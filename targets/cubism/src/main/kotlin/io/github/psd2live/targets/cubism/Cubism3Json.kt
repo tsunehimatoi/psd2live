@@ -8,13 +8,8 @@ import io.github.psd2live.format.model.ExpressionIR
 import io.github.psd2live.format.model.PoseIR
 import io.github.psd2live.format.model.PhysicsGroup
 import io.github.psd2live.format.model.PhysicsSource
-import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.JsonUnquotedLiteral
+import org.umamo.interop.moc3.Moc3Sidecars
 
 /**
  * motion3.json, physics3.json, exp3.json and pose3.json from the IR. The single writer of them: the editor's preview
@@ -190,24 +185,12 @@ public object Cubism3Json {
 		""".trimIndent()
 	}
 
-	private val prettyWriter = Json { prettyPrint = true }
-	private val exponent = Regex("""-?(?:0|[1-9]\d*)(?:\.\d+)?[eE][+-]?\d+""")
-
 	/**
 	 * Cubism Framework's JSON reader accepts a number only when a comma or a line break ends it, and only in
 	 * plain decimal. Pretty-printing supplies the break. Normalize numeric tokens while preserving IDs and events.
 	 */
 	public fun normalize(source: String): String =
-		prettyWriter.encodeToString(JsonElement.serializer(), plainNumbers(Json.parseToJsonElement(source)))
-
-	@OptIn(ExperimentalSerializationApi::class)
-	private fun plainNumbers(value: JsonElement): JsonElement = when (value) {
-		is JsonObject -> JsonObject(value.mapValues { (_, child) -> plainNumbers(child) })
-		is JsonArray -> JsonArray(value.map(::plainNumbers))
-		is JsonPrimitive -> if (!value.isString && exponent.matches(value.content))
-			JsonUnquotedLiteral(java.math.BigDecimal(value.content).toPlainString())
-		else value
-	}
+		Moc3Sidecars.writeSidecarJson(Json.parseToJsonElement(source), plainDecimals = true)
 
 	/** A JSON string literal, escaped the way kotlinx.serialization's JsonPrimitive prints it. */
 	internal fun quote(text: String): String = buildString {

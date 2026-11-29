@@ -1,10 +1,12 @@
 package org.umamo.interop.moc3
 
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonUnquotedLiteral
 import org.umamo.format.FileKind
 import org.umamo.format.moc3.Moc3
 import org.umamo.format.moc3.json.Cdi3Json
@@ -83,11 +85,10 @@ object Moc3Sidecars {
 	class BundleFile(val name: String, val bytes: ByteArray)
 
 	/**
-	 * A retained sidecar carried through untouched.
+	 * A sidecar retained from the source.
 	 *
-	 * Pass-through, not synthesis: physics, poses, expressions, and user data are authored elsewhere
-	 * and reference parameters and parts by id, which the export preserves - so re-emitting the
-	 * original text is both lossless and the only honest option, since Umamo does not model them.
+	 * Physics, poses, expressions, and motions are authored elsewhere. Their original text is kept
+	 * when all referenced objects can be written under their existing IDs.
 	 *
 	 * @property SidecarKind kind     Which sidecar this is, for the manifest wiring below.
 	 * @property String      fileName The name to write it under.
@@ -221,12 +222,12 @@ object Moc3Sidecars {
 	/**
 	 * [sidecar] naming the model's parameters and parts by the ids the moc was written with, as [displayInfo] does.
 	 *
-	 * Expressions, poses and motions name objects by id; an id the record width forced short, or a part the
+	 * Physics, expressions, poses and motions name objects by id; an id the record width forced short, or a part the
 	 * lowering left out (a hidden or guide part the options exclude), would otherwise leave the file naming
 	 * something the moc does not contain.  A pose drops such parts and the groups they empty, and goes when no
-	 * group is left; a motion drops the opacity curves of such parts, with its curve, segment and point counts;
-	 * expression entries are renamed only.  Ids the model does not hold are kept as they are, and a sidecar nothing
-	 * in it changed keeps its text byte for byte.
+	 * group is left. A motion drops the opacity curves of such parts and updates the curve, segment and point counts.
+	 * Physics links and expression entries update their parameter IDs. IDs unknown to the model and sidecars that
+	 * need no changes retain their original text.
 	 *
 	 * @param PassThroughSidecar sidecar    The sidecar to rewrite.
 	 * @param PuppetModel        puppet     The rig.
@@ -239,12 +240,25 @@ object Moc3Sidecars {
 		fun parameter(id: String) = parameters[id] ?: id
 		fun part(id: String): String? = if (id in parts) parts[id] else id
 		val root = when (sidecar.kind) {
-			SidecarKind.Expression, SidecarKind.Pose, SidecarKind.Motion -> runCatching { Json.parseToJsonElement(sidecar.text) as? JsonObject }.getOrNull()
+			SidecarKind.Physics, SidecarKind.Expression, SidecarKind.Pose, SidecarKind.Motion -> runCatching { Json.parseToJsonElement(sidecar.text) as? JsonObject }.getOrNull()
 			else -> null
 		} ?: return sidecar
 		fun JsonObject.withId(id: String): JsonObject = JsonObject(this + ("Id" to JsonPrimitive(id)))
 		fun JsonElement.id(): String? = ((this as? JsonObject)?.get("Id") as? JsonPrimitive)?.takeIf { it.isString }?.content
 		val rewritten: JsonObject? = when (sidecar.kind) {
+			SidecarKind.Physics -> root.mapArray("PhysicsSettings") { setting ->
+				val fields = setting as? JsonObject ?: return@mapArray setting
+				fun rewrite(entry: JsonElement, field: String): JsonElement {
+					val link = entry as? JsonObject ?: return entry
+					val reference = link[field] as? JsonObject ?: return entry
+					if ((reference["Target"] as? JsonPrimitive)?.content != "Parameter") return entry
+					val id = reference.id() ?: return entry
+					val written = parameter(id)
+					return if (written == id) entry else JsonObject(link + (field to reference.withId(written)))
+				}
+				fields.mapArray("Input") { rewrite(it, "Source") }
+					.mapArray("Output") { rewrite(it, "Destination") }
+			}
 			SidecarKind.Expression -> if ("Parameters" !in root) root else JsonObject(root + ("Parameters" to JsonArray((root["Parameters"] as? JsonArray).orEmpty().map { entry ->
 				entry.id()?.let { (entry as JsonObject).withId(parameter(it)) } ?: entry
 			})))
@@ -277,7 +291,13 @@ object Moc3Sidecars {
 		}
 		if (rewritten == null) return null
 		if (rewritten == root) return sidecar
-		return PassThroughSidecar(sidecar.kind, sidecar.fileName, REWRITE_JSON.encodeToString(JsonObject.serializer(), rewritten))
+		return PassThroughSidecar(sidecar.kind, sidecar.fileName, writeSidecarJson(rewritten))
+	}
+
+	private inline fun JsonObject.mapArray(key: String, transform: (JsonElement) -> JsonElement): JsonObject {
+		val original = this[key] as? JsonArray ?: return this
+		val mapped = original.map(transform)
+		return if (mapped == original) this else JsonObject(this + (key to JsonArray(mapped)))
 	}
 
 	/**
@@ -312,8 +332,24 @@ object Moc3Sidecars {
 			"TotalSegmentCount" to JsonPrimitive(segments), "TotalPointCount" to JsonPrimitive(points)))
 	}
 
-	/** How a rewritten sidecar is printed; number literals keep the text they were read with. */
-	private val REWRITE_JSON: Json = Json { prettyPrint = true }
+	private val sidecarWriter = Json { prettyPrint = true }
+	private val jsonNumber = Regex("""-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?""")
+
+	/** Pretty-print sidecar data without coercing numeric literals to floating-point values. */
+	fun writeSidecarJson(value: JsonElement, plainDecimals: Boolean = false): String =
+		sidecarWriter.encodeToString(JsonElement.serializer(), withNumericLiterals(value, plainDecimals))
+
+	@OptIn(ExperimentalSerializationApi::class)
+	private fun withNumericLiterals(value: JsonElement, plainDecimals: Boolean): JsonElement = when (value) {
+		is JsonObject -> JsonObject(value.mapValues { (_, child) -> withNumericLiterals(child, plainDecimals) })
+		is JsonArray -> JsonArray(value.map { withNumericLiterals(it, plainDecimals) })
+		is JsonPrimitive -> {
+			val literal = value.content
+			if (value.isString || !jsonNumber.matches(literal)) value
+			else JsonUnquotedLiteral(if (plainDecimals && literal.contains('e', ignoreCase = true))
+				java.math.BigDecimal(literal).toPlainString() else literal)
+		}
+	}
 
 	/**
 	 * The `userdata3.json` for [puppet]: one `ArtMesh` entry per written drawable with user data.

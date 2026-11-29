@@ -12,7 +12,7 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 
-/** Expression, pose and motion sidecars name the objects as the moc wrote them, and leave out parts it did not write. */
+/** Sidecars name the objects as the moc wrote them, and leave out parts it did not write. */
 class Moc3SidecarIdsTest {
 	/** An id longer than a moc record holds, so the lowering shortens it. */
 	private val longParameter = "Param" + "X".repeat(70)
@@ -63,6 +63,31 @@ class Moc3SidecarIdsTest {
 		// The guide part's curve goes, and the counts a reader allocates from follow: a linear and a bezier segment.
 		val meta = motion.getValue("Meta").jsonObject
 		assertEquals(listOf(2, 2, 6, 1), listOf("CurveCount", "TotalSegmentCount", "TotalPointCount", "Duration").map { meta.getValue(it).jsonPrimitive.int })
+	}
+
+	@Test fun physicsInputsAndOutputsUseTheIdsWrittenInTheMoc() {
+		val model = puppet()
+		val input = """{"Source":{"Target":"Parameter","Id":"$longParameter"},"Weight":0.000000125}"""
+		val output = """{"Destination":{"Target":"Parameter","Id":"$longParameter"},"Scale":1.50}"""
+		val other = """{"Source":{"Target":"Parameter","Id":"ParamElsewhere"}}"""
+		val custom = """{"Source":{"Target":"Custom","Id":"$longParameter"}}"""
+		val physics = sidecar(Moc3Sidecars.SidecarKind.Physics, "m.physics3.json",
+			"""{"Version":3,"PhysicsSettings":[{"Id":"Hair","Input":[$input,$other,$custom],"Output":[$output]}]}""")
+		val bundle = Moc3Sidecars.bundle(model, "m", pages = emptyList(), canvasToParentSpace = canvasToParentSpaceFor(model),
+			sidecars = listOf(physics))
+		val files = bundle.files.associate { it.name to it.bytes }
+		val written = Moc3.read(files.getValue("m.moc3")).parameters.single().id
+		assertNotEquals(longParameter, written)
+		val exported = Json.parseToJsonElement(files.getValue("m.physics3.json").decodeToString()).jsonObject
+		val setting = exported.getValue("PhysicsSettings").jsonArray.single().jsonObject
+		val inputs = setting.getValue("Input").jsonArray.map { it.jsonObject }
+		val destination = setting.getValue("Output").jsonArray.single().jsonObject
+		assertEquals(listOf(written, "ParamElsewhere", longParameter),
+			inputs.map { it.getValue("Source").jsonObject.getValue("Id").jsonPrimitive.content })
+		assertEquals(written, destination.getValue("Destination").jsonObject.getValue("Id").jsonPrimitive.content)
+		assertEquals("0.000000125", inputs.first().getValue("Weight").jsonPrimitive.content)
+		assertEquals("1.50", destination.getValue("Scale").jsonPrimitive.content)
+		assertEquals("m.physics3.json", Moc3.readModel3(files.getValue("m.model3.json").decodeToString()).fileReferences.physics)
 	}
 
 	@Test fun aPoseOfUnwrittenPartsGoesWithItsReference() {
