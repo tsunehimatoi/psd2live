@@ -266,11 +266,13 @@ object SimBake {
         val settings = JsonObject(edit.copy(bake = null).toJson() - "name" - "enabled" - "bake" - "blend_shapes" - "auto_bake" - "exaggeration" - "output_names" - "outputs" -
             listOfNotNull("inputs".takeIf { defaults }))
         text.append(settings.toString())
+        val painted = edit.textureDirections.filter { it.triangles.isNotEmpty() }.mapTo(HashSet()) { it.mesh }
         for (raw in edit.targets) {
             val drawable = model.drawables.firstOrNull { it.id.raw == raw }
             val mesh = drawable?.mesh
             text.append("|mesh:").append(raw).append(':').append(mesh?.vertexCount ?: -1)
             mesh?.positions?.forEach { text.append(',').append(Math.round(it * 100f)) }
+            if (raw in painted) text.append("|texture-direction-topology:").append(mesh?.let(SimTextureDirections::topology))
             for (group in model.vertexGroups.filter { it.drawableId.raw == raw }.sortedBy { it.name }) {
                 text.append("|group:").append(group.name).append(':').append(group.kind.jsonName)
                 group.weights.forEach { text.append(',').append(Math.round(it * 1000f)) }

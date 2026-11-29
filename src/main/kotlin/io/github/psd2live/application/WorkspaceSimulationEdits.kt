@@ -1,5 +1,6 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.bridge.PuppetIr
 import io.github.psd2live.core.*
 import io.github.psd2live.core.sim.*
 import io.github.psd2live.core.modifier.*
@@ -78,8 +79,14 @@ internal object WorkspaceSimulationEdits {
                          owner: RigModifierInstance, work: WorkspaceSimulationWork): WorkspaceSimulationCandidate {
         val saved = RigModifierStack.fromJson(requireNotNull(document.rigEdits.modifierStack))
         val source = RigSimEdit.fromJson(owner.config)
-        val moved = if (operation.operation == "simulation_bake") WorkspaceMeshPointEdits.simulationInput(preview,
-            (source.targets + source.colliders.map { it.mesh }).toSet()) else null
+        val directionPatch = operation.request[SimTextureDirections.FIELD]
+        val paintedTargets = directionPatch?.jsonArray.orEmpty().mapNotNull { raw ->
+            val field = raw.jsonObject
+            field.getValue("mesh").jsonPrimitive.content.takeIf { field.getValue("triangles").jsonArray.isNotEmpty() }
+        }
+        val moved = if (operation.operation == "simulation_bake" || paintedTargets.isNotEmpty()) {
+            WorkspaceMeshPointEdits.simulationInput(preview, (source.targets + source.colliders.map { it.mesh } + paintedTargets).toSet())
+        } else null
         val stack = moved ?: saved
         val next = when (operation.operation) {
             "simulation_delete" -> stack.remove(owner.id)
@@ -87,10 +94,15 @@ internal object WorkspaceSimulationEdits {
             "simulation_bake" -> stack.update(owner.id) { it.copy(enabled = true,
                 config = JsonObject(it.config - setOf("bake", "enabled", "auto_bake")), inputFingerprint = null) }
             "simulation_put" -> {
-                val requested = RigSimEdit.fromJson(JsonObject(source.toJson() + operation.request)).copy(id = source.id)
+                val requested = RigSimEdit.fromJson(JsonObject(source.toJson() + (operation.request - SimTextureDirections.FIELD)))
+                    .copy(id = source.id).withTextureDirectionPatch(directionPatch)
+                if (directionPatch != null) {
+                    val input = if (moved == null) simulationInput(preview, owner.id) else preview.rig.puppet
+                    SimTextureDirections.validatePaint(input, requested, directionPatch)
+                }
                 stack.update(owner.id) { it.copy(enabled = requested.enabled,
                     targets = requested.targets.map { target -> ModifierTarget("mesh", target) },
-                    config = JsonObject(it.config + requested.copy(enabled = true, autoBake = true).toJson())) }
+                    config = JsonObject((it.config - SimTextureDirections.FIELD) + requested.copy(enabled = true, autoBake = true).toJson())) }
             }
             else -> error("Unsupported simulation modifier operation: ${operation.operation}")
         }
@@ -107,6 +119,13 @@ internal object WorkspaceSimulationEdits {
         return WorkspaceSimulationCandidate(document.copy(rigEdits = document.rigEdits.copy(modifierStack = prepared.toJson())),
             if (operation.operation == "simulation_bake") bake?.summary() ?: JsonObject(emptyMap())
             else buildJsonObject { bake?.let { put("bake", it.summary()) } })
+    }
+
+    private fun simulationInput(preview: RigPreviewModel, id: String): org.umamo.runtime.model.PuppetModel {
+        val snapshot = preview.modifierEvaluation ?: return preview.rig.puppet
+        val index = snapshot.stack.instances.indexOfFirst { it.id == id }
+        if (index < 0) return preview.rig.puppet
+        return PuppetIr.toPuppet(if (index == 0) snapshot.authored else snapshot.outputs[index - 1])
     }
 
     fun put(document: WorkspaceDocument, preview: RigPreviewModel, arguments: JsonObject, autoBake: Boolean? = null,

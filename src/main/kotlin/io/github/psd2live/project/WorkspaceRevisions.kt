@@ -2,6 +2,8 @@ package io.github.psd2live.project
 
 import io.github.psd2live.core.RigEditOverlay
 import io.github.psd2live.core.MotionClip
+import io.github.psd2live.core.sim.RigSimEdit
+import io.github.psd2live.core.sim.SimKind
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import org.umamo.format.art.SourceArt
@@ -37,23 +39,36 @@ internal object WorkspaceRevisions {
 
 	// An empty optional field must not change the identity of pre-feature documents.
 	private fun rigText(rig: RigEditOverlay): String {
-		var text = rig.toString()
-		if (rig.motionClips.isNotEmpty()) {
-			// Splice the list at its field boundary: names and event values may themselves contain field-like text.
-			var marker: MotionClip
-			do {
-				val id = "psd2live-motion-${UUID.randomUUID()}"
-				marker = MotionClip(id, id)
-			} while (marker.toString() in text)
-			val template = rig.copy(motionClips = listOf(marker)).toString()
-			val token = "[$marker]"
-			val at = template.indexOf(token)
-			val clips = rig.motionClips.joinToString(prefix = "[", postfix = "]") { clip ->
-				val clipText = if (clip.capturedRanges.isEmpty()) clip.toString().removeSuffix(", capturedRanges={})") + ")" else clip.toString()
+        val original = rig.toString()
+        var marked = rig
+        val substitutions = LinkedHashMap<String, String>()
+        if (rig.motionClips.isNotEmpty()) {
+            // Splice at the field boundary: names and event values may contain field-like text.
+            var marker: MotionClip
+            do {
+                val id = "psd2live-motion-${UUID.randomUUID()}"
+                marker = MotionClip(id, id)
+            } while (marker.toString() in original)
+            marked = marked.copy(motionClips = listOf(marker))
+            substitutions["[$marker]"] = rig.motionClips.joinToString(prefix = "[", postfix = "]") { clip ->
+                val clipText = if (clip.capturedRanges.isEmpty()) clip.toString().removeSuffix(", capturedRanges={})") + ")" else clip.toString()
                 if (clip.fileStem == null) clipText.removeSuffix(", fileStem=null)") + ")" else clipText
-			}
-			text = template.replaceRange(at, at + token.length, clips)
-		}
+            }
+        }
+        if (rig.simEdits.any { it.textureDirections.isEmpty() }) {
+            var marker: RigSimEdit
+            do {
+                val id = "psd2live-simulation-${UUID.randomUUID()}"
+                marker = RigSimEdit(id, id, SimKind.CLOTH, listOf(id))
+            } while (marker.toString() in original)
+            marked = marked.copy(simEdits = listOf(marker))
+            substitutions["[$marker]"] = rig.simEdits.joinToString(prefix = "[", postfix = "]") { edit ->
+                val value = edit.toString()
+                if (edit.textureDirections.isEmpty()) value.removeSuffix(", textureDirections=[])") + ")" else value
+            }
+        }
+        var text = if (marked === rig) original else marked.toString()
+        for ((marker, value) in substitutions) text = text.replace(marker, value)
 		fun strip(token: String) {
 			val index = text.lastIndexOf(token)
 			if (index >= 0) text = text.removeRange(index, index + token.length)

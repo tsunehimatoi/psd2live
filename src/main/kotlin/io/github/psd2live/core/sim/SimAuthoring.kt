@@ -22,6 +22,7 @@ object SimAuthoring {
         val edit = existing?.patched(arguments) ?: RigSimEdit.fromJson(arguments).let { created ->
             if ("inputs" in arguments) created else created.copy(inputs = RigSimEdit.defaultInputs(model.parameters.mapTo(HashSet()) { it.id.raw }, created.kind))
         }
+        SimTextureDirections.validatePaint(model, edit, arguments[SimTextureDirections.FIELD])
         return put(overlay, model, edit)
     }
 
