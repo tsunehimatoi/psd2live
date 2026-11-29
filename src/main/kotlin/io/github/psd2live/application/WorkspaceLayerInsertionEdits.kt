@@ -1,6 +1,7 @@
 package io.github.psd2live.application
 
 import io.github.psd2live.core.*
+import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
 import org.umamo.format.art.SourceLayer
@@ -11,6 +12,44 @@ internal object WorkspaceLayerInsertionEdits {
     fun freeze(document: WorkspaceDocument, model: RigPreviewModel) = document.copy(
         rigEdits = RigLayerDeletion.preserve(model, document.config()),
         generationSource = document.generationSource ?: document.source)
+
+    /** A live modifier's deformer only exists after ordinary creation has replayed. Bind at the owning stage. */
+    fun materializeUnderParent(document: WorkspaceDocument, model: RigPreviewModel, ids: Set<String>, parent: String?,
+                               checkCancelled: () -> Unit): WorkspaceDocument {
+        val owner = parent?.takeIf { id -> model.authored.rig.puppet.deformers.none { it.id.raw == id } }?.let { id ->
+            val graph = DocumentGenerators.graph(document.rigEdits, modifierReport = model.rig.modifierReport)
+            DocumentGenerators.owner(graph, "object:warp:$id")?.id?.removePrefix("modifier:")
+        }
+        val materialized = materialize(document, model, ids, parent.takeIf { owner == null }, checkCancelled)
+        if (owner == null) return materialized
+
+        val overlay = materialized.rigEdits
+        val stack = RigModifierStack.fromJson(requireNotNull(overlay.modifierStack))
+        val overrides = stack.overrides[owner].orEmpty()
+        // Registration edits replace the ordinary mesh under its existing ID. Its existing canvas bind still replays.
+        val lastBinds = overrides.asSequence().filter { it["op"]?.jsonPrimitive?.content == "structure" }
+            .flatMap { it.getValue("edits").jsonArray.asSequence().map(JsonElement::jsonObject) }
+            .filter { it["action"]?.jsonPrimitive?.content == "bind" && it["kind"]?.jsonPrimitive?.content == "mesh" }
+            .associateBy { it.getValue("id") }
+        val meshes = overlay.authoringJournal.asSequence().filter { it["op"]?.jsonPrimitive?.content == RasterMeshCreation.OP &&
+            it["layer_id"]?.jsonPrimitive?.content in ids }.map { it.getValue("id") }.distinct().filter { id ->
+                val bind = lastBinds[id]
+                bind?.get("parent_id")?.jsonPrimitive?.contentOrNull != parent || bind?.get("space")?.jsonPrimitive?.content != "canvas"
+            }.toList()
+        if (meshes.isEmpty()) return materialized
+
+        val binding = buildJsonObject {
+            put("op", "structure")
+            put("generator", "modifier:$owner")
+            putJsonArray("edits") {
+                for (id in meshes) addJsonObject {
+                    put("action", "bind"); put("kind", "mesh"); put("id", id)
+                    put("parent_id", requireNotNull(parent)); put("space", "canvas")
+                }
+            }
+        }
+        return materialized.copy(rigEdits = overlay.copy(modifierStack = stack.withOverrides(owner, overrides + binding).toJson()))
+    }
 
     /**
      * The mesh ID each of [ids] gets: the one its mesh already has, else a fresh `ArtMeshImage…` no rig, journal record or

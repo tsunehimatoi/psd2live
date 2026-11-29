@@ -16,8 +16,13 @@ import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequestParams
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
+import org.umamo.format.art.LayerBounds
+import org.umamo.runtime.model.Deformer
+import org.umamo.runtime.model.PuppetModel
+import java.awt.image.BufferedImage
 import java.nio.file.Files
 import java.nio.file.Path
+import javax.imageio.ImageIO
 import kotlin.test.*
 
 /**
@@ -151,6 +156,125 @@ class HeadlessHostScenario {
 				}
 			}
 		}
+	}
+
+	@Test fun registeredAssetAddsAndRepositionsUnderGeneratedAndAuthoredParents() = runBlocking {
+		val png = temp.resolve("registered-art.png")
+		val pixels = BufferedImage(32, 32, BufferedImage.TYPE_INT_ARGB)
+		for (y in 8..20) for (x in 6..17) pixels.setRGB(x, y, 0xFF6AC340.toInt())
+		ImageIO.write(pixels, "png", png.toFile())
+		val archive = temp.resolve("registered-under-parent.psd2live")
+		var generatedParent = ""
+		var movedMesh = ""
+		var placedMaterial = ""
+		HeadlessPresentation().use { presentation ->
+			WorkspaceHost(presentation, temp.resolve("registered-source")).use { host ->
+				presentation.attach(host)
+				WorkspaceOperations(host).use { operations ->
+					val agent = Agent(host, createAgentMcpServer(host, operations, AgentToolProfile.CORE))
+					agent.edit("project_create", "width" to 128, "height" to 128)
+					agent.edit("material_import", "paths" to listOf(png.toString()))
+					val material = agent.call("material_list", req()).getValue("items").jsonArray.single().jsonObject
+						.getValue("id").jsonPrimitive.content
+					agent.edit("layer_place", "material_id" to material, "layer_id" to "reference")
+					agent.edit("rig_generate")
+					val reference = agent.edit("asset_prepare_reference", "layer_id" to "reference", "piece_id" to "Registered prop",
+						"background_color" to "#FFFFFF",
+						"target_anchors" to mapOf("root" to mapOf("x" to 54, "y" to 54), "tip" to mapOf("x" to 72, "y" to 72)))
+					generatedParent = reference.getValue("source_parent_id").jsonPrimitive.content
+					assertTrue(generatedParent.startsWith("modifier:"))
+					assertIs<Deformer.Warp>(host.captureQueries().currentPuppet()!!.deformers.single { it.id.raw == generatedParent })
+					val asset = agent.edit("asset_import_png", "reference_id" to reference.getValue("id").jsonPrimitive.content,
+						"png_path" to png.toString(), "require_transparency" to true).getValue("assetId").jsonPrimitive.content
+					suspend fun register(x: Int, y: Int) = agent.edit("asset_register", "asset_id" to asset, "mode" to "absolute",
+						"transform" to mapOf("x" to x, "y" to y, "scale_x" to 1)).getValue("id").jsonPrimitive.content
+					val first = register(12, 18)
+					val second = register(38, 42)
+					suspend fun add(id: String, parent: String? = null, trim: Boolean = true): JsonObject {
+						val request = buildList<Pair<String, Any?>> {
+							addAll(listOf("asset_id" to asset, "registration_id" to first, "name" to id,
+								"layer_id" to id, "group_path" to "Props", "trim_transparent" to trim))
+							parent?.let { add("parent_deformer_id" to it) }
+						}
+						return agent.edit("layer_add_from_asset", *request.toTypedArray())
+					}
+					suspend fun reject(reason: String, action: suspend () -> JsonObject) {
+						val history = host.history()
+						val token = host.stateToken()
+						val result = runCatching { action() }
+						val error = result.exceptionOrNull()?.message ?: result.getOrNull()?.get("error")?.toString()
+						assertContains(error.orEmpty(), reason)
+						assertEquals(history, host.history())
+						assertEquals(token, host.stateToken())
+					}
+					fun bounds(id: String) = host.captureQueries().layoutState()!!.layers.single { it.id.raw == id }.bounds
+					reject("Reference parent no longer exists") { add("invalid", "missing") }
+					val beforeDisable = host.history().headNodeId
+					agent.edit("modifier_enable", "id" to generatedParent.split(':', limit = 3)[1], "enabled" to false)
+					reject("Reference parent no longer exists") { add("stale-reference") }
+					agent.edit("history_checkout", "node_id" to beforeDisable)
+					val before = host.history()
+					val result = add("inferred")
+					assertTrue(result.getValue("applied").jsonPrimitive.boolean)
+					assertEquals(listOf("inferred"), result.getValue("affectedLayerIds").jsonArray.map { it.jsonPrimitive.content })
+					val added = host.history()
+					assertEquals(before.nodes.size + 1, added.nodes.size)
+					assertEquals(before.headNodeId, added.nodes.single { it.isHead }.parentId)
+					val made = host.captureQueries().currentPuppet()!!.assetMesh("inferred")
+					assertEquals(generatedParent, made.parentDeformerId?.raw)
+					assertEquals(LayerBounds(18, 26, 12, 13), bounds("inferred"))
+					agent.edit("history_checkout", "node_id" to before.headNodeId)
+					assertTrue(host.captureQueries().layoutState()!!.layers.none { it.id.raw == "inferred" })
+					agent.edit("history_checkout", "node_id" to added.headNodeId)
+					assertEquals(made.id, host.captureQueries().currentPuppet()!!.assetMesh("inferred").id)
+
+					add("explicit", generatedParent, trim = false)
+					assertEquals(generatedParent, host.captureQueries().currentPuppet()!!.assetMesh("explicit").parentDeformerId?.raw)
+					assertEquals(LayerBounds(12, 18, 32, 32), bounds("explicit"))
+					val beforeMove = host.history()
+					agent.edit("layer_set_placement", "layer_id" to "inferred", "registration_id" to second)
+					val moving = host.captureQueries().currentPuppet()!!.assetMesh("inferred")
+					assertEquals(made.id, moving.id)
+					assertEquals(generatedParent, moving.parentDeformerId?.raw)
+					assertEquals(LayerBounds(44, 50, 12, 13), bounds("inferred"))
+					assertEquals(beforeMove.nodes.size + 1, host.history().nodes.size)
+					movedMesh = moving.id.raw
+					placedMaterial = host.captureQueries().layoutState()!!.layout.layerMaterials.getValue("inferred")
+
+					agent.edit("layer_place", "material_id" to material, "layer_id" to "manual-anchor")
+					val anchor = host.captureQueries().currentPuppet()!!.assetMesh("manual-anchor").id.raw
+					agent.edit("canvas_rotation", "id" to "AuthoredParent", "name" to "Authored parent", "meshes" to listOf(anchor))
+					add("authored", "AuthoredParent")
+					assertEquals("AuthoredParent", host.captureQueries().currentPuppet()!!.assetMesh("authored").parentDeformerId?.raw)
+					agent.edit("layer_set_placement", "layer_id" to "authored", "registration_id" to second)
+					assertEquals("AuthoredParent", host.captureQueries().currentPuppet()!!.assetMesh("authored").parentDeformerId?.raw)
+					assertEquals(LayerBounds(44, 50, 12, 13), bounds("authored"))
+					val beforeFinalize = host.history()
+					agent.edit("layer_finalize_placement", "layer_id" to "inferred")
+					assertEquals(beforeFinalize.nodes.size + 1, host.history().nodes.size)
+					reject("Placement is finalized") {
+						agent.edit("layer_set_placement", "layer_id" to "inferred", "registration_id" to first)
+					}
+					agent.edit("project_save_as", "path" to archive.toString())
+				}
+			}
+		}
+		HeadlessPresentation().use { presentation ->
+			WorkspaceHost(presentation, temp.resolve("registered-receiver")).use { host ->
+				presentation.attach(host)
+				host.openProjectAt(archive, discardUnsaved = true)
+				val mesh = host.captureQueries().currentPuppet()!!.assetMesh("inferred")
+				assertEquals(movedMesh, mesh.id.raw)
+				assertEquals(generatedParent, mesh.parentDeformerId?.raw)
+				val layout = host.captureQueries().layoutState()!!
+				assertEquals(placedMaterial, layout.layout.layerMaterials["inferred"])
+				assertEquals(LayerBounds(44, 50, 12, 13), layout.layers.single { it.id.raw == "inferred" }.bounds)
+			}
+		}
+	}
+
+	private fun PuppetModel.assetMesh(layer: String) = drawables.single { drawable ->
+		atlas.tiles.any { it.id == drawable.atlasTileId && it.source?.layerKey == layer }
 	}
 
 	@Test fun timelineAidsKeepTheStateWhenNothingChangesAndADeletedMotionsIdStaysTaken() = runBlocking {

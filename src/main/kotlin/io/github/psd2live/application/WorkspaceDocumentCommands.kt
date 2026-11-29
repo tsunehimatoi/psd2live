@@ -203,15 +203,14 @@ internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<R
         val prepared = withContext(draftInputs) {
             runtime.prepareDraft(projectId, state, draftEdits,
                 editFailure = { index, failure -> WorkspaceBatchEditException(index, edits[index].operation, failure) },
-                validateEdit = { index, before, candidate, model ->
+                validateEdit = { index, before, previousModel, candidate, model ->
                     val edit = edits[index]
-                    if (WorkspaceMaterialEdits.targetedPlacement(edit)) {
-                        try {
-                            WorkspaceMaterialEdits.validatePlacement(edit, before, candidate, model)
-                        } catch (failure: Exception) {
-                            model.modifierBuildOwner?.takeUnless { it.published }?.close()
-                            throw failure
-                        }
+                    try {
+                        if (WorkspaceMaterialEdits.targetedPlacement(edit)) WorkspaceMaterialEdits.validatePlacement(edit, before, candidate, model)
+                        else WorkspaceAssetLayerEdits.validatePlacement(edit, before, previousModel, candidate, model)
+                    } catch (failure: Exception) {
+                        model.modifierBuildOwner?.takeUnless { it.published }?.close()
+                        throw failure
                     }
                 })
         }
