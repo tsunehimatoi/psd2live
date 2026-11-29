@@ -2,8 +2,6 @@ package io.github.psd2live.project
 
 import io.github.psd2live.core.RigEditOverlay
 import io.github.psd2live.core.MotionClip
-import io.github.psd2live.core.sim.RigSimEdit
-import io.github.psd2live.core.sim.SimKind
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import org.umamo.format.art.SourceArt
@@ -56,11 +54,11 @@ internal object WorkspaceRevisions {
             }
         }
         if (rig.simEdits.any { it.textureDirections.isEmpty() }) {
-            var marker: RigSimEdit
-            do {
+            val sample = rig.simEdits.first()
+            val marker = generateSequence {
                 val id = "psd2live-simulation-${UUID.randomUUID()}"
-                marker = RigSimEdit(id, id, SimKind.CLOTH, listOf(id))
-            } while (marker.toString() in original)
+                sample.copy(id = id, name = id)
+            }.first { it.toString() !in original }
             marked = marked.copy(simEdits = listOf(marker))
             substitutions["[$marker]"] = rig.simEdits.joinToString(prefix = "[", postfix = "]") { edit ->
                 val value = edit.toString()
