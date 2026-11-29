@@ -954,6 +954,36 @@ class PSD2LiveViewModel : AutoCloseable {
     }
 
     /**
+     * Patches painted cloth texture directions (`texture_directions`) of simulation [simId] as one history node
+     * via `simulation_put`. Passing an empty array clears all painted directions on the simulation.
+     */
+    internal fun putSimulationTextureDirections(simId: String, patch: kotlinx.serialization.json.JsonArray) {
+        val current = _state.value
+        val sim = io.github.psd2live.core.sim.SimulationCatalog.entries(current.rigEdits).firstOrNull { it.id == simId } ?: return
+        val payload = kotlinx.serialization.json.buildJsonObject {
+            put("id", kotlinx.serialization.json.JsonPrimitive(sim.id))
+            put(io.github.psd2live.core.sim.SimTextureDirections.FIELD, patch)
+        }
+        if (current.rigEdits.modifierStack != null) {
+            editModifier("simulation_put", payload)
+            return
+        }
+        val autoBake = _simulationAutoBake.value
+        runSimulationMutation("Update simulation texture directions $simId", then = { if (autoBake) queueSimulationBakes(listOf(simId), fresh = false) }) { workspace, state ->
+            workspace.putSimulation(payload, state, null, autoBake = false).first
+        }
+    }
+
+    /** Activates canvas cloth texture-direction brush for simulation [simId]. */
+    internal fun beginSimulationTextureDirectionEdit(simId: String) {
+        val current = _state.value
+        if (current.previewModel == null) return
+        selectedSimulationId = simId
+        setCanvasMode(current.activeCanvas.id, CanvasMode.EDIT)
+        canvasEditorFor(current.activeCanvas.id).activateTool(io.github.psd2live.ui.CanvasTool.SIM_TEXTURE_DIRECTION)
+    }
+
+    /**
      * Names output [outputId] (a parameter or pendulum of simulation [simId]'s bake) [name]; blank or
      * [defaultName] goes back to the name after the body. One history node, nothing baked again.
      */

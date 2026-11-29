@@ -102,7 +102,7 @@ import io.github.psd2live.ui.components.CompactTextField
 import java.awt.Cursor
 
 /** The panel's foldable sections: the body list and the selected body's editor sections. */
-private val SECTIONS = setOf("bodies", "bake", "compare", "material", "inputs", "outputs", "obstacles", "glue", "groups")
+private val SECTIONS = setOf("bodies", "bake", "compare", "material", "inputs", "outputs", "obstacles", "texture_directions", "glue", "groups")
 
 /** Whether a simulation exports, and as its current setup. */
 private enum class BakeState { BAKED, STALE, UNBAKED, DISABLED }
@@ -471,6 +471,11 @@ private fun SimulationEditor(
 
 	PhysicsSection(tr("sim.obstacles"), section("obstacles"), { toggle("obstacles") }, count = sim.colliders.size, icon = icon(SimSectionIcon.OBSTACLES)) {
 		SimulationObstaclesSection(viewModel, state, puppet, sim)
+	}
+
+	val paintedGrainTris = sim.textureDirections.sumOf { it.triangles.size }
+	PhysicsSection(tr("sim.textureDirections"), section("texture_directions"), { toggle("texture_directions") }, count = paintedGrainTris, icon = icon(SimSectionIcon.TEXTURE_DIRECTIONS)) {
+		SimulationTextureDirectionSection(viewModel, state, puppet, sim)
 	}
 
 	val glues = puppet.glues.filter { it.meshA.raw in sim.targets || it.meshB.raw in sim.targets }

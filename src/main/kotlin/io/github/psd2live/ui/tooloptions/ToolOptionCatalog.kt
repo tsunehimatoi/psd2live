@@ -622,6 +622,20 @@ private fun MutableList<ToolOption>.addSimulate(editor: CanvasEditor) {
         }
         return
     }
+    if (editor.tool == CanvasTool.SIM_TEXTURE_DIRECTION) {
+        val tool = editor.simTextureDirectionTool
+        add(NoteOption("simTextureDir.missing", { tool.missing() }, warning = { true }, place = OptionPlace.BAR))
+        add(SliderOption("simTextureDir.radius", "sim.textureDir.brushRadius", OptionUnit.PX,
+            { io.github.psd2live.ui.simulation.SimulationTextureDirectionGeometry.MIN_BRUSH_RADIUS..io.github.psd2live.ui.simulation.SimulationTextureDirectionGeometry.MAX_BRUSH_RADIUS },
+            { it.simTextureDirectionTool.brushRadius }, { e, v -> e.simTextureDirectionTool.brushRadius = v },
+            step = 1f, integer = true, role = OptionRole.SIZE))
+        add(ToggleOption("simTextureDir.erase", "sim.textureDir.eraseMode",
+            { it.simTextureDirectionTool.eraseMode }, { e, on -> e.simTextureDirectionTool.eraseMode = on }))
+        add(ActionOption("simTextureDir.clear", "sim.textureDir.clearAll",
+            { it.editable && tool.activeSimulation()?.textureDirections?.isNotEmpty() == true },
+            { tool.clearAll() }, OptionIcon.ERASE, danger = true))
+        return
+    }
     add(WEIGHT_KIND)
     when (editor.tool) {
         CanvasTool.WEIGHT_PAINT -> {

@@ -138,6 +138,7 @@ internal fun DrawScope.drawToolIcon(
         CanvasTool.WEIGHT_PAINT -> pen.weightPaint()
         CanvasTool.WEIGHT_GRADIENT -> pen.weightGradient()
         CanvasTool.SIM_OBSTACLE -> pen.simObstacle()
+        CanvasTool.SIM_TEXTURE_DIRECTION -> pen.simTextureDirection()
         CanvasTool.PAINT_BRUSH -> pen.paintBrush()
         CanvasTool.PAINT_PENCIL -> pen.pencil()
         CanvasTool.PAINT_ERASER -> pen.eraser()
@@ -486,6 +487,13 @@ private fun IconPen.simObstacle() {
     }
 }
 
+/** Cloth texture grain direction: flowing parallel weave lines across a cloth patch. */
+private fun IconPen.simTextureDirection() {
+    outline(path { m(2.6f, 5.4f); q(9f, 2.8f, 15.4f, 5.4f) })
+    outline(path { m(2.6f, 9.2f); q(9f, 6.6f, 15.4f, 9.2f) })
+    outline(path { m(2.6f, 13.0f); q(9f, 10.4f, 15.4f, 13.0f) })
+}
+
 /** Interior handles: the virtual arch over its rest line, held by the handle at its crown. */
 /** An eye's outline with its four handles: the corners and the middles of both lids. */
 private fun IconPen.featureHandles() {
@@ -671,7 +679,7 @@ internal fun DrawScope.drawVertexGroupKindIcon(kind: VertexGroupKind, color: Col
 }
 
 /** The simulation panel's sections. */
-internal enum class SimSectionIcon { BAKE, MATERIAL, INPUTS, OUTPUTS, OBSTACLES, GLUE, GROUPS }
+internal enum class SimSectionIcon { BAKE, MATERIAL, INPUTS, OUTPUTS, OBSTACLES, TEXTURE_DIRECTIONS, GLUE, GROUPS }
 
 @Composable
 internal fun SimSectionIconView(icon: SimSectionIcon, color: Color, size: Dp = 12.dp) {
@@ -715,6 +723,7 @@ internal fun DrawScope.drawSimSectionIcon(icon: SimSectionIcon, color: Color) {
             pen.dot(12.6f, 12.4f, 2.6f)
         }
         SimSectionIcon.OBSTACLES -> pen.simObstacle()
+        SimSectionIcon.TEXTURE_DIRECTIONS -> pen.simTextureDirection()
         SimSectionIcon.GLUE -> pen.glue()
         // Three vertices, each weighted differently.
         SimSectionIcon.GROUPS -> {

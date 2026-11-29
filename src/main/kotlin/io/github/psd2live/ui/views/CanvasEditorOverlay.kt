@@ -111,6 +111,7 @@ import org.umamo.edit.MeshTopology
 import io.github.psd2live.ui.theme.Motion
 import io.github.psd2live.ui.theme.handCursor
 import io.github.psd2live.ui.views.simulation.drawSimulationObstacles
+import io.github.psd2live.ui.views.simulation.drawSimulationTextureDirections
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
 @Composable
@@ -664,6 +665,8 @@ internal fun BoxScope.CanvasEditorOverlay(
         if (editor.tool == CanvasTool.FEATURE) drawFeatureHandles(editor.featureTool, editor.state.recipe, viewport, colors)
         // Simulation capsule obstacles on non-target meshes.
         if (editor.tool == CanvasTool.SIM_OBSTACLE) drawSimulationObstacles(editor.simObstacleTool, viewport, colors)
+        // Simulation cloth texture direction field overlay.
+        if (editor.tool == CanvasTool.SIM_TEXTURE_DIRECTION) drawSimulationTextureDirections(editor.simTextureDirectionTool, viewport, colors)
 
         // 3c-3e. Paint mode: the shape being drawn, the tip, the colour pick and the tip being retuned.
         drawPaintOverlays(editor, viewport, colors, textMeasurer)

@@ -340,7 +340,7 @@ fun CanvasViewportComposable(
             // must not read as the document changing under it.
             // A swing handle drag patches the preview on every move for the same reason; an interior handle drag
             // edits a draft that its earlier release's commit, landing now, must not take back.
-            if (!editor.busy && editor.inGesture && editor.poseDrag == null && !editor.swingDragging && !editor.interiorTool.dragging && !editor.simObstacleTool.dragging)
+            if (!editor.busy && editor.inGesture && editor.poseDrag == null && !editor.swingDragging && !editor.interiorTool.dragging && !editor.simObstacleTool.dragging && !editor.simTextureDirectionTool.dragging)
                 editor.cancel()
             editor.reconcileWithDocument()
             if (!editor.busy && canvasState.previewModel != null) editor.target()?.let { t -> editor.vertices=editor.vertices.filter { it in 0 until t.count }.toSet() }
@@ -984,6 +984,7 @@ fun CanvasViewportComposable(
 			ShortcutAction.TOOL_WEIGHT_PAINT -> { editor.activateTool(CanvasTool.WEIGHT_PAINT); true }
 			ShortcutAction.TOOL_WEIGHT_GRADIENT -> { editor.activateTool(CanvasTool.WEIGHT_GRADIENT); true }
 			ShortcutAction.TOOL_SIM_OBSTACLE -> { editor.activateTool(CanvasTool.SIM_OBSTACLE); true }
+			ShortcutAction.TOOL_SIM_TEXTURE_DIRECTION -> { editor.activateTool(CanvasTool.SIM_TEXTURE_DIRECTION); true }
 			ShortcutAction.TOOL_INTERIOR -> { editor.activateTool(CanvasTool.INTERIOR); true }
 			ShortcutAction.TOOL_FEATURE -> { editor.activateTool(CanvasTool.FEATURE); true }
 			ShortcutAction.SELECTION_STYLE_BOX -> { editor.selectionStyle = SelectionStyle.BOX; true }
@@ -1025,6 +1026,7 @@ fun CanvasViewportComposable(
 					else if (editor.tool == CanvasTool.INTERIOR && editor.cancelInterior()) Unit
 					else if (editor.tool == CanvasTool.FEATURE && editor.cancelFeature()) Unit
 					else if (editor.tool == CanvasTool.SIM_OBSTACLE && editor.cancelSimObstacle()) Unit
+					else if (editor.tool == CanvasTool.SIM_TEXTURE_DIRECTION && editor.cancelSimTextureDirection()) Unit
 					else if (editor.placement != null) editor.cancelPlacement() else editor.cancel()
 					true
 				}

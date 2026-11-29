@@ -129,6 +129,8 @@ internal enum class CanvasTool(val action: ShortcutAction) {
     WEIGHT_GRADIENT(ShortcutAction.TOOL_WEIGHT_GRADIENT),
     /** Edits capsule obstacles (`obstacles` / SimCollider) of a simulation body on the canvas. */
     SIM_OBSTACLE(ShortcutAction.TOOL_SIM_OBSTACLE),
+    /** Paints sparse per-triangle cloth grain texture directions (`texture_directions`) on the canvas. */
+    SIM_TEXTURE_DIRECTION(ShortcutAction.TOOL_SIM_TEXTURE_DIRECTION),
     // Painting mode tools (L1)
     PAINT_BRUSH(ShortcutAction.TOOL_PAINT_BRUSH),
     PAINT_PENCIL(ShortcutAction.TOOL_PAINT_PENCIL),
@@ -334,7 +336,7 @@ internal val TOOLBAR_TOOL_ORDER = listOf(
     CanvasTool.SKELETON_POSE, CanvasTool.SKELETON_EDIT,
     CanvasTool.MESH_POINT, CanvasTool.SUBDIVIDE, CanvasTool.GLUE,
     CanvasTool.INTERIOR, CanvasTool.FEATURE,
-    CanvasTool.WEIGHT_PAINT, CanvasTool.WEIGHT_GRADIENT, CanvasTool.SIM_OBSTACLE,
+    CanvasTool.WEIGHT_PAINT, CanvasTool.WEIGHT_GRADIENT, CanvasTool.SIM_OBSTACLE, CanvasTool.SIM_TEXTURE_DIRECTION,
     CanvasTool.PAINT_BRUSH, CanvasTool.PAINT_PENCIL, CanvasTool.PAINT_ERASER, CanvasTool.PAINT_BLUR,
     CanvasTool.PAINT_BUCKET, CanvasTool.PAINT_GRADIENT, CanvasTool.PAINT_EYEDROPPER,
     CanvasTool.PAINT_SHAPE, CanvasTool.PAINT_SELECT, CanvasTool.PAINT_TRANSFORM,
@@ -368,7 +370,7 @@ internal fun toolbarGroups(mode: EditHierarchyMode): List<List<CanvasTool>> = wh
         listOf(CanvasTool.MESH_POINT, CanvasTool.SUBDIVIDE, CanvasTool.GLUE),
     )
     EditHierarchyMode.SIMULATE -> listOf(
-        listOf(CanvasTool.WEIGHT_PAINT, CanvasTool.WEIGHT_GRADIENT, CanvasTool.SIM_OBSTACLE),
+        listOf(CanvasTool.WEIGHT_PAINT, CanvasTool.WEIGHT_GRADIENT, CanvasTool.SIM_OBSTACLE, CanvasTool.SIM_TEXTURE_DIRECTION),
     )
     EditHierarchyMode.SKELETON -> listOf(
         listOf(CanvasTool.SKELETON_POSE, CanvasTool.SKELETON_EDIT),
@@ -1144,6 +1146,7 @@ internal class CanvasEditor(
             tool == CanvasTool.INTERIOR -> interiorTool.hint()
             tool == CanvasTool.FEATURE -> featureTool.hint()
             tool == CanvasTool.SIM_OBSTACLE -> simObstacleTool.hint()
+            tool == CanvasTool.SIM_TEXTURE_DIRECTION -> simTextureDirectionTool.hint()
             tool == CanvasTool.GLUE && glueCount == 2 -> tr("editor.glueReadyHint")
             tool == CanvasTool.GLUE -> tr("editor.glueNeedTwo", glueCount)
             else -> tr(hintKey)
@@ -2873,6 +2876,7 @@ internal class CanvasEditor(
         interiorTool.cancel()
         featureTool.cancel()
         simObstacleTool.cancel()
+        simTextureDirectionTool.cancel()
         knifeDraft = emptyList(); knifeDrawableId = null; subdividing = false; subdivideEdges = emptySet()
         knifeHover = null; knifeSnapKind = null
         pointStroking = false; pointStroke = emptyList()
@@ -3742,7 +3746,7 @@ internal class CanvasEditor(
         tool == CanvasTool.TRANSFORM || tool == CanvasTool.INTERIOR || tool == CanvasTool.FEATURE -> EditHierarchyMode.SELECT
         tool in SKELETON_TOOLS -> EditHierarchyMode.SKELETON
         tool in PAINT_TOOLS -> EditHierarchyMode.PAINT
-        tool in WEIGHT_TOOLS || tool == CanvasTool.SIM_OBSTACLE -> EditHierarchyMode.SIMULATE
+        tool in WEIGHT_TOOLS || tool == CanvasTool.SIM_OBSTACLE || tool == CanvasTool.SIM_TEXTURE_DIRECTION -> EditHierarchyMode.SIMULATE
         tool == CanvasTool.SUBDIVIDE || tool == CanvasTool.MESH_POINT -> EditHierarchyMode.EDIT
         else -> EditHierarchyMode.DEFORM
     }
@@ -3907,6 +3911,7 @@ internal class CanvasEditor(
         interiorTool.clearHover()
         featureTool.clearHover()
         simObstacleTool.clearHover()
+        simTextureDirectionTool.clearHover()
         altHeld = false
         hoveredVertex = null; hoveredMeshVertex = null
         hoveredPathPoint = null
@@ -4180,6 +4185,10 @@ internal class CanvasEditor(
             simObstacleTool.hover(pos, viewport)
             return
         }
+        if (tool == CanvasTool.SIM_TEXTURE_DIRECTION) {
+            simTextureDirectionTool.hover(pos)
+            return
+        }
         hoveredBezierAnchor = null
         hoveredBezierHandle = null
         hoveredVertex = null; hoveredMeshVertex = null
@@ -4360,6 +4369,7 @@ internal class CanvasEditor(
         if (tool == CanvasTool.INTERIOR) return if (interiorTool.cursorHand()) hand else cross
         if (tool == CanvasTool.FEATURE) return if (featureTool.cursorHand()) hand else cross
         if (tool == CanvasTool.SIM_OBSTACLE) return if (simObstacleTool.cursorHand()) hand else cross
+        if (tool == CanvasTool.SIM_TEXTURE_DIRECTION) return cross
         if (eyedropperArmed) return CanvasCursors.eyedropper
         // The selection and the gradient are drawn point to point, so they aim with a cross.
         if (hierarchyMode == EditHierarchyMode.PAINT && (tool == CanvasTool.PAINT_SELECT || tool == CanvasTool.PAINT_GRADIENT)) return cross
@@ -5421,6 +5431,12 @@ internal class CanvasEditor(
     /** Esc with the simulation obstacle tool: cancels an in-progress drag without committing, or clears selection. */
     fun cancelSimObstacle(): Boolean = simObstacleTool.cancel().also { if (it) dragging = false }
 
+    /** The simulation texture-direction brush: paints cloth grain axes per triangle. */
+    val simTextureDirectionTool = io.github.psd2live.ui.simulation.SimulationTextureDirectionTool(this)
+
+    /** Esc with the texture-direction brush: cancels an active stroke without committing. */
+    fun cancelSimTextureDirection(): Boolean = simTextureDirectionTool.cancel().also { if (it) dragging = false }
+
     /** Esc with the feature tool: drops the handle held, leaving its move as it was. */
     fun cancelFeature(): Boolean = featureTool.cancel().also { if (it) dragging = false }
 
@@ -6382,6 +6398,10 @@ internal class CanvasEditor(
             dragging = simObstacleTool.press(pos, viewport, shift, alt) && simObstacleTool.dragging
             return true
         }
+        if (tool == CanvasTool.SIM_TEXTURE_DIRECTION) {
+            dragging = simTextureDirectionTool.press(pos, viewport, alt) && simTextureDirectionTool.dragging
+            return true
+        }
         if (tool == CanvasTool.INTERIOR) {
             if (interiorTool.press(pos, viewport, ctrl, alt)) {
                 dragging = interiorTool.dragging
@@ -6818,6 +6838,7 @@ internal class CanvasEditor(
         if (interiorTool.dragging) { interiorTool.move(pos, viewport); previous = pos; return }
         if (featureTool.dragging) { featureTool.move(pos, viewport); previous = pos; return }
         if (simObstacleTool.dragging) { simObstacleTool.move(pos, viewport, shift); previous = pos; return }
+        if (simTextureDirectionTool.dragging) { simTextureDirectionTool.move(pos, viewport); previous = pos; return }
         moved = moved || (pos - start).getDistance() > 2f
         if (!moved) return
 
@@ -7127,6 +7148,11 @@ internal class CanvasEditor(
         }
         if (simObstacleTool.dragging) {
             simObstacleTool.release()
+            dragging = false
+            return
+        }
+        if (simTextureDirectionTool.dragging) {
+            simTextureDirectionTool.release()
             dragging = false
             return
         }
