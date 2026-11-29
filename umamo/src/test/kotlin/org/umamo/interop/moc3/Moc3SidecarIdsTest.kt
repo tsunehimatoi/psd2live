@@ -2,6 +2,9 @@ package org.umamo.interop.moc3
 
 import kotlinx.serialization.json.*
 import org.umamo.format.moc3.Moc3
+import org.umamo.format.moc3.json.FileReferences
+import org.umamo.format.moc3.json.Model3Group
+import org.umamo.format.moc3.json.Model3Json
 import org.umamo.interop.mocVersion
 import org.umamo.render.canvasToParentSpaceFor
 import org.umamo.render.restMeshesToCanvasSpace
@@ -88,6 +91,44 @@ class Moc3SidecarIdsTest {
 		assertEquals("0.000000125", inputs.first().getValue("Weight").jsonPrimitive.content)
 		assertEquals("1.50", destination.getValue("Scale").jsonPrimitive.content)
 		assertEquals("m.physics3.json", Moc3.readModel3(files.getValue("m.model3.json").decodeToString()).fileReferences.physics)
+	}
+
+	@Test fun collidingTruncationsUseDistinctWrittenIdsInSidecarsAndModelGroups() {
+		val otherId = "${longParameter}_second"
+		val model = puppet().let { it.copy(parameters = it.parameters + Parameter(ParameterId(otherId), "q", 0f, 1f, 0f)) }
+		val physics = sidecar(Moc3Sidecars.SidecarKind.Physics, "m.physics3.json",
+			"""{"PhysicsSettings":[{"Input":[{"Source":{"Target":"Parameter","Id":"$longParameter"}}],"Output":[{"Destination":{"Target":"Parameter","Id":"$otherId"}}]}]}""")
+		val motion = sidecar(Moc3Sidecars.SidecarKind.Motion, "m.motion3.json",
+			"""{"Curves":[{"Target":"Parameter","Id":"$longParameter"},{"Target":"Parameter","Id":"$otherId"}]}""")
+		val expression = sidecar(Moc3Sidecars.SidecarKind.Expression, "m.exp3.json",
+			"""{"Parameters":[{"Id":"$longParameter"},{"Id":"$otherId"}]}""")
+		val source = Model3Json(version = 3, fileReferences = FileReferences("m.moc3", emptyList()), groups = listOf(
+			Model3Group("Parameter", "EyeBlink", listOf(longParameter, otherId)),
+			Model3Group("Part", "Parts", listOf("PartA", "PartGuide")),
+			Model3Group("Custom", "External", listOf(longParameter)),
+		))
+		val bundle = Moc3Sidecars.bundle(model, "m", pages = emptyList(), canvasToParentSpace = canvasToParentSpaceFor(model),
+			sidecars = listOf(physics, motion, expression), source = source)
+		val files = bundle.files.associate { it.name to it.bytes }
+		val written = Moc3.read(files.getValue("m.moc3")).parameters.map { it.id }
+		assertEquals(2, written.distinct().size)
+		assertEquals(written.first().take(60), written.last().take(60))
+		assertNotEquals(listOf(longParameter, otherId), written)
+
+		fun payload(name: String) = Json.parseToJsonElement(files.getValue(name).decodeToString()).jsonObject
+		fun id(reference: JsonElement) = reference.jsonObject.getValue("Id").jsonPrimitive.content
+		val group = payload("m.physics3.json").getValue("PhysicsSettings").jsonArray.single().jsonObject
+		val input = group.getValue("Input").jsonArray.single().jsonObject.getValue("Source")
+		val output = group.getValue("Output").jsonArray.single().jsonObject.getValue("Destination")
+		assertEquals(written, listOf(id(input), id(output)))
+		assertEquals(written, payload("m.motion3.json").getValue("Curves").jsonArray.map(::id))
+		assertEquals(written, payload("m.exp3.json").getValue("Parameters").jsonArray.map(::id))
+		assertEquals(written, Moc3.readCdi3(files.getValue("m.cdi3.json").decodeToString()).parameters.map { it.id })
+		assertEquals(listOf(
+			Model3Group("Parameter", "EyeBlink", written),
+			Model3Group("Part", "Parts", listOf("PartA")),
+			Model3Group("Custom", "External", listOf(longParameter)),
+		), Moc3.readModel3(files.getValue("m.model3.json").decodeToString()).groups)
 	}
 
 	@Test fun aPoseOfUnwrittenPartsGoesWithItsReference() {

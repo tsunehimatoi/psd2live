@@ -27,6 +27,8 @@ import org.umamo.interop.moc3.export.Moc3Export
 import org.umamo.interop.moc3.export.Moc3WrittenIds
 import org.umamo.interop.mocVersion
 import org.umamo.runtime.model.DrawableId
+import org.umamo.runtime.model.ParameterId
+import org.umamo.runtime.model.PartId
 import org.umamo.runtime.model.ParameterNode
 import org.umamo.runtime.model.PuppetModel
 
@@ -209,10 +211,18 @@ object Moc3Sidecars {
 						expressions = source?.fileReferences?.expressions,
 						motions = source?.fileReferences?.motions,
 					),
-				// Auto-wiring groups (EyeBlink / LipSync) and hit areas are USER DATA that lives only in
-				// the manifest.  Nothing in PuppetModel holds them, so dropping them here would quietly
-				// delete a rigger's eye-blink wiring on the first MOC3 round trip.
-				groups = source?.groups,
+				// Auto-wiring groups live only in the manifest. Keep their bindings on the model's written IDs.
+				groups = source?.groups?.map { group ->
+					when (group.target) {
+						"Parameter" -> group.copy(ids = group.ids.map { lowered.writtenIds.parameterId(ParameterId(it)) })
+						"Part" -> group.copy(ids = group.ids.mapNotNull { id ->
+							val part = PartId(id)
+							if (lowered.writtenIds.wrotePart(part)) lowered.writtenIds.partId(part)
+							else id.takeUnless { puppet.parts.any { it.id == part } }
+						})
+						else -> group
+					}
+				},
 				hitAreas = hitAreas,
 			)
 		files.add(BundleFile("$basename.model3.json", Moc3.writeModel3(manifest).encodeToByteArray()))
