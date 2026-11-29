@@ -71,20 +71,20 @@ object MotionGenerator {
 		val syllables = listOf(0.35f to 'A', 0.2f to 'I', 0.45f to 'O', 0f to ' ', 0.25f to 'E', 0.3f to 'A', 0.15f to 'U', 0.75f to 'A', 0f to ' ',
 			0.2f to 'I', 0.4f to 'E', 0.25f to 'O', 0.35f to 'A', 0.15f to 'U', 0f to ' ', 0.3f to 'E', 0.55f to 'A', 0.2f to 'I', 0f to ' ')
 		val open = mutableListOf(0f to 0f)
-		val vowels = "AIUEO".associateWith { mutableListOf(0f to 0f) }
+		val vowels = LipSyncTracks.VOWELS.associateWith { mutableListOf(0f to 0f) }
 		var t = 0.2f
 		for ((k, entry) in syllables.withIndex()) {
 			val (amount, vowel) = entry
 			val length = if (amount == 0f) 0.45f else 0.2f + 0.06f * (k % 3)
 			val peak = t + length * 0.45f
 			open += listOf(t to 0f, peak to amount, t + length to 0.02f)
-			vowels[vowel]?.let { it += listOf(t to 0f, peak to (0.4f + amount).coerceAtMost(1f), t + length to 0f) }
+			vowels[vowel]?.let { it += listOf(t to 0f, peak to LipSyncTracks.vowelStrength(amount), t + length to 0f) }
 			t += length
 		}
 		open += (t + 0.2f) to 0f
 		val end = t + 0.2f
-		listOf(MotionCurveMath.linear("ParamMouthOpenY", open)) +
-			vowels.map { (v, points) -> MotionCurveMath.linear("Param$v", points + (end to 0f)) } +
+		listOf(MotionCurveMath.linear(LipSyncTracks.openingId, open)) +
+			vowels.map { (v, points) -> MotionCurveMath.linear(LipSyncTracks.vowelId(v), points + (end to 0f)) } +
 			MotionCurveMath.eased("ParamMouthForm", listOf(0f to 0.1f, end * 0.3f to 0.3f, end * 0.6f to 0f, end to 0.1f)) +
 			MotionCurveMath.eased("ParamAngleY", listOf(0f to 0f, 1.3f to -2.5f, 1.8f to 0.5f, 3.4f to -2f, 4.0f to 0.5f, end to 0f)) +
 			MotionCurveMath.eased("ParamBrowLY", listOf(0f to 0f, 1.3f to 0.25f, 2f to 0f, 3.4f to 0.2f, 4.2f to 0f, end to 0f)) +

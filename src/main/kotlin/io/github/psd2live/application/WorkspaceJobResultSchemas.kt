@@ -55,6 +55,7 @@ internal object WorkspaceJobResultSchemas {
         put(WorkspaceStructureMeshEdits.OP, requireNotNull(WorkspaceAuthoringResultSchemas.forOperation(WorkspaceStructureMeshEdits.OP)))
         put("preview_pose", requireNotNull(WorkspaceAuthoringResultSchemas.forOperation("preview_pose")))
         put("paint_session_commit", WorkspacePaintSessionSchemas.commit)
+        put(AUDIO_LIP_SYNC_BAKE, WorkspaceMotionBakeOperations.result)
         put("swing_preview", WorkspaceSwingSessionSchemas.result)
         put("swing_preview_commit", WorkspaceSwingSessionSchemas.result)
         put("simulation_preview", WorkspaceSimulationPreviewSchemas.result)

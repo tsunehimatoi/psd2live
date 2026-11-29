@@ -40,6 +40,7 @@ internal class WorkspaceOperations(private val workspace: WorkspaceBackend,
         registerIntentOperations(registry, workspace, workspace, jobs)
         registerAuxiliaryOperations(registry, workspace, workspace)
         registerTimelineAidsOperations(registry, workspace)
+        registerAudioLipSyncBakeOperation(registry, workspace, jobs)
         registerCanvasVisibilityOperations(registry, workspace)
         registerPhysicsPresetLibraryOperations(registry, presetLibrary)
         registerRigModuleOperations(registry, workspace)
