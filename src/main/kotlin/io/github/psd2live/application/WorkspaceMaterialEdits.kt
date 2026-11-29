@@ -1,7 +1,6 @@
 package io.github.psd2live.application
 
 import io.github.psd2live.core.*
-import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
 import org.umamo.format.art.*
@@ -356,32 +355,7 @@ internal object WorkspaceMaterialEdits {
         val references = ids.filter { it in ordered.layout.referenceLayerIds }
         val classified = if (references.isEmpty()) ordered else ordered.copy(layerOverrides = ordered.layerOverrides +
             references.associateWith { LayerClassificationOverride(LayerType.PRESET, SemanticTag.UNKNOWN, Side.NONE) })
-        // A live modifier's deformer is absent when the ordinary creation journal replays. Create the mesh in
-        // canvas space first and replay its binding after the modifier that owns the deformer.
-        val owner = parent?.takeIf { id -> model.authored.rig.puppet.deformers.none { it.id.raw == id } }?.let { id ->
-            val graph = DocumentGenerators.graph(document.rigEdits, modifierReport = model.rig.modifierReport)
-            DocumentGenerators.owner(graph, "object:warp:$id")?.id?.removePrefix("modifier:")
-        }
-        val materialized = WorkspaceLayerInsertionEdits.materialize(classified, model, ids.toSet(), parent.takeIf { owner == null }, checkCancelled)
-        if (owner == null) return materialized
-
-        val overlay = materialized.rigEdits
-        val stack = RigModifierStack.fromJson(requireNotNull(overlay.modifierStack))
-        val newIds = ids.toHashSet()
-        val meshes = overlay.authoringJournal.filter { it["op"]?.jsonPrimitive?.content == RasterMeshCreation.OP &&
-            it["layer_id"]?.jsonPrimitive?.content in newIds }.map { it.getValue("id") }
-        val binding = buildJsonObject {
-            put("op", "structure")
-            put("generator", "modifier:$owner")
-            putJsonArray("edits") {
-                for (id in meshes) addJsonObject {
-                    put("action", "bind"); put("kind", "mesh"); put("id", id)
-                    put("parent_id", requireNotNull(parent)); put("space", "canvas")
-                }
-            }
-        }
-        return materialized.copy(rigEdits = overlay.copy(modifierStack = stack.withOverrides(owner,
-            stack.overrides[owner].orEmpty() + binding).toJson()))
+        return WorkspaceLayerInsertionEdits.materializeUnderParent(classified, model, ids.toSet(), parent, checkCancelled)
     }
 
     /** A failed live modifier may be diagnosed without throwing, so check the rendered placement before publication. */

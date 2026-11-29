@@ -65,7 +65,7 @@ internal object WorkspaceAssetLayerEdits {
         val (added, id) = document.addLayer(registration?.let { placedAsset(asset, it) } ?: asset, request.copy(parentDeformerId = parent), checkCancelled)
         val placed = if (registration == null) added else placement(added, id, asset, registration, requireNotNull(reference))
         // Like a file import: the layer is the user's, with its own mesh under its parent, which the generators never make.
-        return WorkspaceLayerInsertionEdits.materialize(placed, model, setOf(id), parent, checkCancelled)
+        return WorkspaceLayerInsertionEdits.materializeUnderParent(placed, model, setOf(id), parent, checkCancelled)
     }
 
     private fun place(document: WorkspaceDocument, model: RigPreviewModel, id: String, registrationId: String,
@@ -81,9 +81,30 @@ internal object WorkspaceAssetLayerEdits {
         val candidate = placement(document.replacePlacedLayer(id, placedAsset(asset, registration), checkCancelled), id, asset, registration,
             resources.record(registration.text("reference_id"), "reference"))
         // The layer's own mesh is made again over the new placement, under the parent it hangs from.
-        val parent = model.rig.puppet.drawables.firstOrNull { model.rig.ownLayerIdByDrawableId[it.id.raw] == id }?.parentDeformerId?.raw
+        val parent = placementParent(document, model, id)
+        require(parent == null || model.rig.puppet.deformers.any { it.id.raw == parent }) { "Placement parent no longer exists" }
+        return WorkspaceLayerInsertionEdits.materializeUnderParent(candidate, model, setOf(id), parent, checkCancelled)
+    }
+
+    private fun placementParent(document: WorkspaceDocument, model: RigPreviewModel, id: String) =
+        model.rig.puppet.drawables.firstOrNull { model.rig.ownLayerIdByDrawableId[it.id.raw] == id }?.parentDeformerId?.raw
             ?: document.parentOverrides[id]
-        return WorkspaceLayerInsertionEdits.materialize(candidate, model, setOf(id), parent, checkCancelled)
+
+    /** A modifier stage can report a failure and leave its input mesh visible at the root. Refuse that draft. */
+    fun validatePlacement(operation: WorkspaceDocumentOperation, before: WorkspaceDocument, previousModel: RigPreviewModel,
+                          candidate: WorkspaceDocument, model: RigPreviewModel) {
+        val (id, parent) = when (operation.operation) {
+            "layer_add_from_asset" -> {
+                val prior = before.source.layers.mapTo(HashSet()) { it.id.raw }
+                val added = candidate.source.layers.single { it.id.raw !in prior }.id.raw
+                added to candidate.parentOverrides[added]
+            }
+            "layer_set_placement" -> operation.request.text("layer_id").let { it to placementParent(before, previousModel, it) }
+            else -> return
+        }
+        if (parent == null) return
+        val mesh = model.rig.puppet.drawables.singleOrNull { model.rig.ownLayerIdByDrawableId[it.id.raw] == id }
+        require(mesh?.mesh != null && mesh.parentDeformerId?.raw == parent) { "Could not place layer $id under $parent" }
     }
 
     private fun editable(document: WorkspaceDocument, model: RigPreviewModel, id: String) {
