@@ -4469,26 +4469,99 @@ class PSD2LiveViewModel : AutoCloseable {
 		commitGeneratedMotionClip(clip, onResult)
 	}
 
-	internal fun bakePhysicsToMotion(source: MotionClip, fps: Int, tailSeconds: Float, onResult: (String?) -> Unit) {
-		val model = _state.value.previewModel ?: run {
+	private var motionBakeJob: Job? = null
+
+	/** Cancels any active physics or lip-sync workspace bake job. */
+	internal fun cancelMotionBake() {
+		motionBakeJob?.cancel()
+		motionBakeJob = null
+	}
+
+	/**
+	 * Runs a workspace motion-bake operation ([operation]) via [WorkspaceOperations], mirroring CLI/MCP
+	 * `job_wait`/`job_cancel` semantics, and opens the resulting clip in the timeline editor.
+	 */
+	private fun runWorkspaceBakeOperation(
+		defaultError: String,
+		onResult: (String?) -> Unit,
+		prepareAndBuild: suspend (workspace: WorkspaceBackend, settledState: String) -> Pair<String, kotlinx.serialization.json.JsonObject>,
+	) {
+		val workspace = workspaceBackend ?: run {
 			onResult(tr("animation.editor.noModel"))
 			return
 		}
-		val id = nextGeneratedMotionId()
-		val name = uniqueGeneratedMotionName("${source.name} Physics")
-		scope.launch {
+		if (_state.value.workspaceEditBusy || _state.value.editorDraftBusy) {
+			onResult(tr("error.workspaceCommandBusy"))
+			return
+		}
+		updateState { it.copy(canvasEditBusy = true, errorMessage = null) }
+		lateinit var launched: Job
+		launched = scope.launch {
+			var busyCleared = false
 			try {
-				val baked = withContext(Dispatchers.Default) {
-					io.github.psd2live.core.PhysicsMotionBake.bake(model, source, id, name, fps, tailSeconds)
+				val clipId = withContext(Dispatchers.Default) {
+					val expected = workspace.snapshot()
+					val projectId = expected.projectId ?: error(tr("animation.editor.noModel"))
+					val settledState = workspace.settleEditorDrafts(projectId, expected.state)
+					val (operation, fields) = prepareAndBuild(workspace, settledState)
+					executeWorkspaceBakeOperation(workspace, operation, fields, defaultError)
 				}
-				commitGeneratedMotionClip(baked, onResult)
+				val workspaceClips = workspace.motionClips()
+				if (workspaceClips.any { it.id == clipId }) {
+					updateState { current ->
+						if (MotionCatalog.entries(current.rigEdits).any { it.id == clipId }) current
+						else current.copy(rigEdits = MotionCatalog.replacing(current.rigEdits, workspaceClips))
+					}
+				}
+				updateState { it.copy(canvasEditBusy = false) }
+				busyCleared = true
+				openMotionInEditor(clipId)
+				onResult(null)
+			} catch (cancelled: kotlinx.coroutines.CancellationException) {
+				throw cancelled
 			} catch (failure: Exception) {
-				if (failure is kotlinx.coroutines.CancellationException) throw failure
-				onResult(failure.message ?: tr("animation.bakePhysics.failed"))
+				updateState { it.copy(canvasEditBusy = false) }
+				busyCleared = true
+				onResult(failure.message ?: defaultError)
+			} finally {
+				if (motionBakeJob === launched) motionBakeJob = null
+				if (!busyCleared) updateState { it.copy(canvasEditBusy = false) }
+				runQueuedProjectSave()
+			}
+		}
+		motionBakeJob = launched
+	}
+
+	/** Bakes pendulum physics from [source] via `motion_bake_physics` into a standalone editable clip. */
+	internal fun bakePhysicsToMotion(source: MotionClip, fps: Int, tailSeconds: Float, onResult: (String?) -> Unit) {
+		if (_state.value.previewModel == null) {
+			onResult(tr("animation.editor.noModel"))
+			return
+		}
+		runWorkspaceBakeOperation(tr("animation.bakePhysics.failed"), onResult) { workspace, settledState ->
+			val authoredId = if (workspace.motionClips().any { it.id == source.id }) {
+				source.id
+			} else {
+				val freshId = MotionClips.newId(workspace.motionClips(), workspace.savedProjectData().data.timelineAids.clips.keys)
+				val materialized = source.copy(id = freshId)
+				val put = workspace.editMotion(settledState, kotlinx.serialization.json.buildJsonObject {
+					put("mode", "put")
+					put("id", freshId)
+					put("clip", MotionClips.toJson(materialized))
+				})
+				check(put.applied) { tr("animation.bakePhysics.failed") }
+				freshId
+			}
+			io.github.psd2live.application.PHYSICS_MOTION_BAKE to kotlinx.serialization.json.buildJsonObject {
+				put("source_clip_id", authoredId)
+				put("fps", fps)
+				put("tail_seconds", tailSeconds)
+				put("name", "${source.name} Physics")
 			}
 		}
 	}
 
+	/** Bakes WAV amplitude from [wavPath] via `motion_bake_lip_sync` onto [parameterId]. */
 	internal fun bakeLipSyncToMotion(
 		wavPath: java.nio.file.Path,
 		parameterId: String,
@@ -4504,17 +4577,14 @@ class PSD2LiveViewModel : AutoCloseable {
 			onResult(tr("animation.lipSync.missingParam", parameterId))
 			return
 		}
-		val id = nextGeneratedMotionId()
-		val name = uniqueGeneratedMotionName(tr("animation.lipSync.defaultClipName"))
-		scope.launch {
-			try {
-				val baked = withContext(Dispatchers.Default) {
-					io.github.psd2live.core.AudioLipSync.bake(wavPath, parameter, id, name, fps, gain)
-				}
-				commitGeneratedMotionClip(baked, onResult)
-			} catch (failure: Exception) {
-				if (failure is kotlinx.coroutines.CancellationException) throw failure
-				onResult(failure.message ?: tr("animation.lipSync.failed"))
+		runWorkspaceBakeOperation(tr("animation.lipSync.failed"), onResult) { _, _ ->
+			io.github.psd2live.application.AUDIO_LIP_SYNC_BAKE to kotlinx.serialization.json.buildJsonObject {
+				put("audio_path", wavPath.toAbsolutePath().normalize().toString())
+				put("mouth_parameter_id", parameterId)
+				put("closed_value", parameter.min)
+				put("fps", fps)
+				put("gain", gain)
+				put("name", tr("animation.lipSync.defaultClipName"))
 			}
 		}
 	}
@@ -8919,6 +8989,7 @@ class PSD2LiveViewModel : AutoCloseable {
         structureMesh.close()
         meshSplitCheck.cancel()
 		motionJob?.cancel()
+		motionBakeJob?.cancel()
 		previewRebuildJob?.cancel()
 		activeWorkJob?.cancel()
 		scope.cancel()
@@ -9069,3 +9140,45 @@ internal fun previewFrameMatchesState(
 	frameAnimationEnabled: Boolean,
 ): Boolean = state.previewLive &&
 	(frameAnimationEnabled == (state.animationEnabled && !state.meshOnly))
+
+/**
+ * Invokes [operation] (`motion_bake_physics` or `motion_bake_lip_sync`) through [WorkspaceOperations],
+ * forwards coroutine cancellation to `job_cancel`, and returns the resulting `clip_id`.
+ */
+internal suspend fun executeWorkspaceBakeOperation(
+	workspace: WorkspaceBackend,
+	operation: String,
+	fields: kotlinx.serialization.json.JsonObject,
+	defaultError: String,
+): String = io.github.psd2live.application.WorkspaceOperations(workspace).use { operations ->
+	val snapshot = workspace.snapshot()
+	val state = requireNotNull(snapshot.state) { defaultError }
+	val projectId = requireNotNull(snapshot.projectId) { defaultError }
+	val context = io.github.psd2live.application.WorkspaceOperationContext(io.github.psd2live.project.MutationAuthor.USER)
+	val request = kotlinx.serialization.json.buildJsonObject {
+		fields.forEach { (key, value) -> put(key, value) }
+		put("state", state)
+		put("project_id", projectId)
+		put("request_id", java.util.UUID.randomUUID().toString())
+	}
+	val registry = operations.registry
+	val started = registry.invoke(operation, request, context).data
+	val jobRef = kotlinx.serialization.json.buildJsonObject { put("id", started.getValue("id").jsonPrimitive.content) }
+	var job = started
+	try {
+		while (!job.getValue("terminal").jsonPrimitive.boolean) {
+			job = registry.invoke("job_wait", jobRef, context).data
+		}
+	} catch (cancelled: kotlinx.coroutines.CancellationException) {
+		withContext(kotlinx.coroutines.NonCancellable) {
+			runCatching { registry.invoke("job_cancel", jobRef, context) }
+		}
+		throw cancelled
+	}
+	check(job.getValue("status").jsonPrimitive.content == "completed") {
+		job["error"]?.jsonObject?.get("message")?.jsonPrimitive?.contentOrNull
+			?: job["message"]?.jsonPrimitive?.contentOrNull
+			?: defaultError
+	}
+	job.getValue("result").jsonObject.getValue("clip_id").jsonPrimitive.content
+}

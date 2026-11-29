@@ -472,10 +472,16 @@ private fun BakePhysicsDialog(
 		width = 400.dp,
 		title = tr("animation.bakePhysics.title"),
 		subtitle = source.name,
-		onDismiss = { if (!busy) onDismiss() },
+		onDismiss = {
+			if (busy) viewModel.cancelMotionBake()
+			onDismiss()
+		},
 		dismissible = !busy,
 		footer = {
-			CompactButton(tr("dialog.cancel"), onClick = onDismiss, enabled = !busy)
+			CompactButton(tr("dialog.cancel"), onClick = {
+				if (busy) viewModel.cancelMotionBake()
+				onDismiss()
+			})
 			CompactButton(
 				text = tr("animation.bakePhysics.action"),
 				isPrimary = true,
@@ -529,10 +535,16 @@ private fun BakeLipSyncDialog(
 	ModalDialogFrame(
 		width = 440.dp,
 		title = tr("animation.lipSync.title"),
-		onDismiss = { if (!busy) onDismiss() },
+		onDismiss = {
+			if (busy) viewModel.cancelMotionBake()
+			onDismiss()
+		},
 		dismissible = !busy,
 		footer = {
-			CompactButton(tr("dialog.cancel"), onClick = onDismiss, enabled = !busy)
+			CompactButton(tr("dialog.cancel"), onClick = {
+				if (busy) viewModel.cancelMotionBake()
+				onDismiss()
+			})
 			CompactButton(
 				text = tr("animation.lipSync.action"),
 				isPrimary = true,

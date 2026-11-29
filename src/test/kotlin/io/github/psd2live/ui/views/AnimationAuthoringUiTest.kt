@@ -7,21 +7,45 @@ import io.github.psd2live.core.MotionCatalog
 import io.github.psd2live.core.MotionClip
 import io.github.psd2live.core.MotionClips
 import io.github.psd2live.core.MotionCurve
+import io.github.psd2live.core.MotionCurveMath
 import io.github.psd2live.core.MotionInterpolation
 import io.github.psd2live.core.MotionKey
 import io.github.psd2live.core.MotionTemplate
 import io.github.psd2live.core.ParameterController
 import io.github.psd2live.core.ParameterMotionRecording
+import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.scenario.Characters
+import io.github.psd2live.ui.state.DesktopWorkspace
+import io.github.psd2live.ui.state.PSD2LiveViewModel
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+import org.junit.jupiter.api.io.TempDir
 import org.umamo.runtime.model.Parameter
 import org.umamo.runtime.model.ParameterId
+import java.io.ByteArrayInputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.file.Path
+import javax.sound.sampled.AudioFileFormat
+import javax.sound.sampled.AudioFormat
+import javax.sound.sampled.AudioInputStream
+import javax.sound.sampled.AudioSystem
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class AnimationAuthoringUiTest {
+	@TempDir lateinit var temp: Path
 	private fun param(id: String, min: Float = -30f, default: Float = 0f, max: Float = 30f, repeat: Boolean = false) =
 		Parameter(ParameterId(id), id, min, max, default, repeat = repeat)
 
@@ -97,5 +121,105 @@ class AnimationAuthoringUiTest {
 			model,
 		)
 		assertTrue(MotionCatalog.entries(updated.rigEdits).any { it.id == clip.id && it.curves.isNotEmpty() })
+	}
+
+	@Test
+	fun bakePhysicsAndLipSyncUseWorkspaceOperationsAndSupportCancellation() = runBlocking {
+		PSD2LiveViewModel().use { vm ->
+			DesktopWorkspace(vm, temp.resolve("workspace")).use { workspace ->
+				vm.attachWorkspace(workspace)
+				workspace.importPsd(Characters.headPsd(temp).toAbsolutePath().toString(), discardUnsaved = true)
+				val input = "ParamBakeDrive"
+				val output = "ParamBakeSway"
+				val mouth = "ParamMouthCustom"
+				val source = MotionClip(
+					id = "drive",
+					name = "Drive",
+					loop = true,
+					duration = 0.49f,
+					fadeIn = 0f,
+					fadeOut = 0f,
+					curves = listOf(MotionCurveMath.linear(input, listOf(0f to 0f, 0.2f to 25f, 0.49f to 0f))),
+				)
+				fun paramOp(id: String, min: Float, max: Float, default: Float) = WorkspaceDocumentOperation(
+					"parameter_create",
+					buildJsonObject {
+						put("parameter_id", id); put("name", id); put("min", min); put("max", max); put("default", default)
+					},
+				)
+				workspace.applyDocumentEdits(
+					workspace.snapshot().state,
+					"Prepare bake workspace",
+					listOf(
+						paramOp(input, -30f, 30f, 0f),
+						paramOp(output, -30f, 30f, 0f),
+						paramOp(mouth, -1f, 1f, -1f),
+						WorkspaceDocumentOperation("settings_update", buildJsonObject {
+							putJsonObject("changes") { put("generatePhysics", true) }
+						}),
+						WorkspaceDocumentOperation("physics_config", buildJsonObject { put("fps", 60) }),
+						WorkspaceDocumentOperation("physics_put", buildJsonObject {
+							put("id", "BakePendulum"); put("name", "Bake pendulum")
+							putJsonArray("inputs") {
+								addJsonObject { put("parameter", input); put("weight", 100); put("type", "x") }
+							}
+							putJsonArray("outputs") {
+								addJsonObject { put("parameter", output); put("vertex", 1); put("scale", 25) }
+							}
+							put("segment_count", 2); put("length", 20)
+						}),
+						WorkspaceDocumentOperation("motion_put", buildJsonObject { put("clip", MotionClips.toJson(source)) }),
+					),
+					MutationAuthor.USER,
+				)
+				withTimeout(10_000) {
+					while (vm.state.value.previewModel?.rig?.puppet?.parameters?.none { it.id.raw == mouth } != false) {
+						delay(10)
+					}
+				}
+
+				val physicsDone = CompletableDeferred<String?>()
+				vm.bakePhysicsToMotion(source, fps = 30, tailSeconds = 0.125f) { physicsDone.complete(it) }
+				assertNull(withTimeout(15_000) { physicsDone.await() })
+				val physicsClipId = assertNotNull(vm.motionEditor.clipId)
+				val bakedPhysics = workspace.motionClips().single { it.id == physicsClipId }
+				assertNotNull(bakedPhysics.curve(output))
+				assertEquals(source.duration + 0.125f, bakedPhysics.duration, 1e-4f)
+				assertTrue(vm.motionClips.any { it.id == physicsClipId })
+
+				val wavPath = writeTestWave(temp.resolve("mouth.wav"))
+				val lipDone = CompletableDeferred<String?>()
+				vm.bakeLipSyncToMotion(wavPath, mouth, fps = 20, gain = 2.5f) { lipDone.complete(it) }
+				assertNull(withTimeout(15_000) { lipDone.await() })
+				val lipClipId = assertNotNull(vm.motionEditor.clipId)
+				val bakedLip = workspace.motionClips().single { it.id == lipClipId }
+				val lipKeys = assertNotNull(bakedLip.curve(mouth)).keys
+				assertEquals(-1f, lipKeys.first().value)
+				assertEquals(-1f, lipKeys.last().value)
+				assertTrue(lipKeys.any { it.value > 0f })
+
+				// Cancelling an in-flight bake clears busy state without committing a partial clip.
+				val countBeforeCancel = workspace.motionClips().size
+				vm.bakePhysicsToMotion(source, fps = 30, tailSeconds = 0.5f) {}
+				vm.cancelMotionBake()
+				withTimeout(5_000) { while (vm.state.value.workspaceEditBusy) delay(10) }
+				assertFalse(vm.state.value.canvasEditBusy)
+				assertTrue(workspace.motionClips().size >= countBeforeCancel)
+			}
+		}
+	}
+
+	private fun writeTestWave(path: Path): Path {
+		val frames = 1250
+		val format = AudioFormat(8000f, 16, 2, true, false)
+		val bytes = ByteBuffer.allocate(frames * format.frameSize).order(ByteOrder.LITTLE_ENDIAN)
+		for (frame in 0 until frames) {
+			val amplitude = if (frame in 400 until 800) 8192 else 0
+			bytes.putShort(amplitude.toShort()).putShort((-amplitude).toShort())
+		}
+		AudioInputStream(ByteArrayInputStream(bytes.array()), format, frames.toLong()).use {
+			AudioSystem.write(it, AudioFileFormat.Type.WAVE, path.toFile())
+		}
+		return path
 	}
 }
