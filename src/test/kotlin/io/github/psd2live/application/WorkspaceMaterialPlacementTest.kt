@@ -108,7 +108,7 @@ class WorkspaceMaterialPlacementTest {
     }
 
     @Test
-    fun orderPlanningRefusesASaturatedRangeOrAnUnmovableGeneratedCopy() = runBlocking {
+    fun orderPlanningRefusesASaturatedRangeOrAnUnmovableGeneratedCopy() = runBlocking<Unit> {
         val document = Characters.head(physics = false)
         val model = WorkspacePreviewBuilder().build(document)
         val original = model.rig.puppet.drawables.first()
