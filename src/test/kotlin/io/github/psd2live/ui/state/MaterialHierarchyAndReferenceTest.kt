@@ -3,17 +3,22 @@ package io.github.psd2live.ui.state
 import io.github.psd2live.application.HeadlessPresentation
 import io.github.psd2live.application.WorkspaceDocumentEdits
 import io.github.psd2live.application.WorkspaceDocumentOperation
-import io.github.psd2live.application.WorkspaceDrawOrderEdits
+import io.github.psd2live.application.ImageLayerInsertion
+import io.github.psd2live.application.WorkspaceBatchEditException
 import io.github.psd2live.application.WorkspaceHost
 import io.github.psd2live.application.WorkspaceMaterialEdits
+import io.github.psd2live.application.WorkspaceMaterialFiles
+import io.github.psd2live.application.WorkspaceMaterialStaging
 import io.github.psd2live.application.WorkspacePreviewBuilder
 import io.github.psd2live.application.WorkspaceReferenceModes
 import io.github.psd2live.document.LayerTransform
 import io.github.psd2live.document.transform
 import io.github.psd2live.project.LayerCanvasRect
 import io.github.psd2live.project.MutationAuthor
+import io.github.psd2live.project.WorkspaceMutationResult
 import io.github.psd2live.scenario.Characters
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -24,8 +29,7 @@ import java.nio.file.Path
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFails
-import kotlin.test.assertIs
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -74,154 +78,60 @@ class MaterialHierarchyAndReferenceTest {
     }
 
     @Test
-    fun besideDrawOrderPlanOpensGapsAtZeroThousandAndConsecutiveNeighbors() {
-        val document = Characters.head(false)
-        val model = runBlocking { WorkspacePreviewBuilder().build(document) }
-        val drawables = model.rig.puppet.drawables.sortedBy { it.drawOrder }
-        assertTrue(drawables.size >= 2)
-        val firstLayer = model.rig.ownLayerIdByDrawableId[drawables[0].id.raw] ?: drawables[0].id.raw
-        val secondLayer = model.rig.ownLayerIdByDrawableId[drawables[1].id.raw] ?: drawables[1].id.raw
-
-        val atZero = besideDrawOrderPlan(model, mapOf(firstLayer to 0f, secondLayer to 10f), firstLayer, inFront = false)
-        assertIs<DrawOrderPlacementPlan.Ready>(atZero)
-        assertEquals(0, atZero.order)
-        assertEquals(listOf(firstLayer to 1), atZero.shiftTargets)
-
-        val highOverrides = drawables.dropLast(1).mapIndexed { i, d ->
-            (model.rig.ownLayerIdByDrawableId[d.id.raw] ?: d.id.raw) to (i * 10f)
-        }.toMap()
-        val lastLayer = model.rig.ownLayerIdByDrawableId[drawables.last().id.raw] ?: drawables.last().id.raw
-        val atThousand = besideDrawOrderPlan(model, highOverrides + (lastLayer to 1000f), lastLayer, inFront = true)
-        assertIs<DrawOrderPlacementPlan.Ready>(atThousand)
-        assertEquals(1000, atThousand.order)
-        assertEquals(listOf(lastLayer to 999), atThousand.shiftTargets)
-
-        val consecutive = besideDrawOrderPlan(model, mapOf(firstLayer to 380f, secondLayer to 381f), firstLayer, inFront = true)
-        assertIs<DrawOrderPlacementPlan.Ready>(consecutive)
-        assertEquals(381, consecutive.order)
-        assertEquals(listOf(secondLayer to 382), consecutive.shiftTargets)
-
-        val blocked = besideDrawOrderPlan(
-            model.copy(rig = model.rig.copy(seeThroughCopies = mapOf(drawables[0].id.raw to "copy"))),
-            mapOf(firstLayer to 0f, secondLayer to 1f),
-            firstLayer,
-            inFront = false,
-        )
-        assertIs<DrawOrderPlacementPlan.Blocked>(blocked)
-    }
-
-    @Test
-    fun generatedProjectDropSupportsSingleUndoReopenAndBindFailureRollback() = runBlocking {
+    fun hierarchyDropUsesOneCommandForParentAndOrder() = runBlocking {
         HeadlessPresentation().use { presentation ->
             WorkspaceHost(presentation, temp.resolve("store")).use { host ->
                 presentation.attach(host)
-                // Bootstrap a real generated project via layout + rig_generate
                 host.createLayoutProject(128, 128, discardUnsaved = true)
-                val png = temp.resolve("piece.png")
-                val img = java.awt.image.BufferedImage(32, 32, java.awt.image.BufferedImage.TYPE_INT_ARGB).apply {
-                    for (y in 0 until 32) for (x in 0 until 32) setRGB(x, y, 0xFF336699.toInt())
-                }
-                javax.imageio.ImageIO.write(img, "PNG", png.toFile())
-                val entries = io.github.psd2live.application.WorkspaceMaterialFiles.read(listOf(png))
-                val token = io.github.psd2live.application.WorkspaceMaterialStaging.stage(entries)
-                val baseState = requireNotNull(host.snapshot().state)
-                val matAdded = host.applyDocumentEdits(
-                    baseState,
-                    "Add material",
-                    listOf(WorkspaceDocumentOperation(WorkspaceMaterialEdits.ADD, buildJsonObject { put("staging", token) })),
+                val file = Characters.disc(Files.createDirectories(temp.resolve("material")), size = 20)
+                val staged = WorkspaceMaterialStaging.stage(WorkspaceMaterialFiles.read(listOf(file)))
+                host.applyDocumentEdits(
+                    requireNotNull(host.stateToken()), "Import drop fixture",
+                    listOf(WorkspaceDocumentOperation(WorkspaceMaterialEdits.ADD, buildJsonObject { put("staging", staged) })),
                     MutationAuthor.USER,
                 )
-                val addedMatId = host.captureQueries().layoutState()!!.layout.materials.items.first().id
-                val anchorPlaced = host.applyDocumentEdits(
-                    requireNotNull(matAdded.state),
-                    "Place anchor",
-                    listOf(
-                        WorkspaceDocumentOperation(WorkspaceMaterialEdits.PLACE, buildJsonObject {
-                            put("material_id", addedMatId); put("layer_id", "anchor_layer")
-                        }),
-                        WorkspaceDocumentOperation("layer_tag", buildJsonObject {
-                            putJsonArray("layer_ids") { add(kotlinx.serialization.json.JsonPrimitive("anchor_layer")) }
-                            putJsonArray("set") { add(kotlinx.serialization.json.JsonPrimitive("face")) }
-                        }),
-                        WorkspaceDocumentOperation("rig_generate", buildJsonObject {}),
-                    ),
-                    MutationAuthor.USER,
-                )
-                val beforeHead = anchorPlaced.historyNodeId
-                val modelBefore = requireNotNull(host.captureQueries().currentPuppet())
-                val anchorDrawable = modelBefore.drawables.single()
-                assertTrue(anchorDrawable.mesh != null)
-                val anchorOrder = kotlin.math.round(anchorDrawable.drawOrder).toInt()
-                val targetOrder = if (anchorOrder < 1000) anchorOrder + 10 else anchorOrder - 1
-
-                // Single-step atomic drop beside anchor
-                val placed = host.applyDocumentEdits(
-                    requireNotNull(anchorPlaced.state),
-                    "Place material beside anchor",
-                    listOf(
-                        WorkspaceDocumentOperation(WorkspaceMaterialEdits.PLACE, buildJsonObject {
-                            put("material_id", addedMatId); put("layer_id", "dropped_layer")
-                        }),
-                        WorkspaceDocumentOperation(
-                            WorkspaceDrawOrderEdits.OP,
-                            WorkspaceDrawOrderEdits.request("dropped_layer", targetOrder.toFloat()),
-                        ),
-                    ),
-                    MutationAuthor.USER,
-                )
-                assertTrue(placed.applied)
-                val afterDrop = host.captureQueries()
-                val placedDrawable = afterDrop.currentPuppet()!!.drawables.single { it.id.raw != anchorDrawable.id.raw }
-                assertTrue("mesh:${placedDrawable.id.raw}" in placed.affectedObjectIds)
-                assertTrue(placedDrawable.mesh != null && placedDrawable.mesh!!.vertexCount > 0)
-                assertEquals(targetOrder.toFloat(), placedDrawable.drawOrder)
-
-                // Save and reopen preserves placed layer, mesh and draw order
-                val archive = temp.resolve("drop-check.psd2live")
-                host.saveProjectAt(archive)
-                host.createLayoutProject(32, 32, discardUnsaved = true)
-                host.openProjectAt(archive, discardUnsaved = true)
-                val reopened = host.captureQueries()
-                assertTrue(reopened.currentPuppet()!!.drawables.any { it.id.raw == placedDrawable.id.raw && it.drawOrder == targetOrder.toFloat() })
-
-                // One undo reverts placement + mesh + drawOrder + layer completely
-                host.checkoutHistory(beforeHead, MutationAuthor.USER)
-                val afterUndo = host.captureQueries()
-                assertEquals(1, afterUndo.currentPuppet()!!.drawables.size)
-                assertTrue(afterUndo.layoutState()!!.layers.none { it.id.raw == "dropped_layer" })
-
-                // Bind failure rolls back placed layer cleanly via checkoutHistory
-                val placedForBadBind = host.applyDocumentEdits(
-                    requireNotNull(host.snapshot().state),
-                    "Place before failing bind",
+                val materialId = host.captureQueries().layoutState()!!.layout.materials.items.single().id
+                host.applyDocumentEdits(
+                    requireNotNull(host.stateToken()), "Add anchor",
                     listOf(WorkspaceDocumentOperation(WorkspaceMaterialEdits.PLACE, buildJsonObject {
-                        put("material_id", addedMatId); put("layer_id", "bad_bind_layer")
+                        put("material_id", materialId)
+                        put("layer_id", "anchor")
                     })),
                     MutationAuthor.USER,
                 )
-                val badDrawableId = placedForBadBind.affectedObjectIds
-                    .first { it.startsWith("mesh:") }
-                    .removePrefix("mesh:")
-                assertFails {
-                    host.applyDocumentEdits(
-                        requireNotNull(placedForBadBind.state),
-                        "Bind missing deformer",
-                        listOf(WorkspaceDocumentOperation("rig_edit_structure", buildJsonObject {
-                            putJsonArray("edits") {
-                                add(buildJsonObject {
-                                    put("action", "bind"); put("kind", "mesh")
-                                    put("id", badDrawableId)
-                                    put("parent_id", "missing_deformer"); put("space", "canvas")
-                                })
-                            }
-                        })),
-                        MutationAuthor.USER,
-                    )
+                val anchorMesh = host.captureQueries().currentPuppet()!!.drawables.single().id
+                host.applyDocumentEdits(
+                    requireNotNull(host.stateToken()), "Add anchor's parent",
+                    listOf(WorkspaceDocumentOperation("canvas_warp", buildJsonObject {
+                        put("id", "DropParent")
+                        put("name", "Drop parent")
+                        putJsonArray("meshes") { add(JsonPrimitive(anchorMesh.raw)) }
+                    })),
+                    MutationAuthor.USER,
+                )
+                val actions = mutableListOf<suspend (String) -> WorkspaceMutationResult>()
+                MaterialController(
+                    { PSD2LiveState(recentFiles = emptyList()) }, { host }, { false },
+                    { _, action -> actions.add(action) }, {}, {}, {}, {},
+                    FileDropRouter({ null }, { null }), { _, _ -> },
+                ).use { controller ->
+                    val before = host.history()
+                    controller.placeMaterialInHierarchy(materialId, ImageLayerInsertion("DropParent", "anchor", inFront = false))
+                    assertTrue(actions.removeAt(0)(requireNotNull(host.stateToken())).applied)
+                    assertTrue(actions.isEmpty())
+                    val after = host.history()
+                    assertEquals(before.nodes.size + 1, after.nodes.size)
+                    assertEquals(before.headNodeId, after.nodes.single { it.isHead }.parentId)
+                    val puppet = host.captureQueries().currentPuppet()!!
+                    val dropped = puppet.drawables.single { it.id != anchorMesh }
+                    assertEquals("DropParent", dropped.parentDeformerId?.raw)
+                    assertTrue(dropped.drawOrder < puppet.drawables.single { it.id == anchorMesh }.drawOrder)
+
+                    controller.placeMaterialInHierarchy(materialId, ImageLayerInsertion("missing", "anchor"))
+                    assertFailsWith<WorkspaceBatchEditException> { actions.removeAt(0)(requireNotNull(host.stateToken())) }
+                    assertTrue(actions.isEmpty())
+                    assertEquals(after, host.history())
                 }
-                host.checkoutHistory(beforeHead, MutationAuthor.USER)
-                val afterRollback = host.captureQueries()
-                assertEquals(1, afterRollback.currentPuppet()!!.drawables.size)
-                assertTrue(afterRollback.layoutState()!!.layers.none { it.id.raw == "bad_bind_layer" })
             }
         }
     }
