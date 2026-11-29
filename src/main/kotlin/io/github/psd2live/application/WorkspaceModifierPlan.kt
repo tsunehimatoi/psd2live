@@ -10,7 +10,7 @@ internal object WorkspaceModifierPlan {
     val sourceTypes get() = listOf(RigSourceModifiers.SCAFFOLD) + RigSourceModifiers.PART_TYPES + RigLegacyBindings.specs.map { it.type }.filterNot { it == "face.depth-turn" }
     const val NATURAL_MOTION_PREFIX = "natural:"
     val motionPresetIds = MotionClips.BUILTIN_NAMES + MotionClips.BASIC_NAMES.map { NATURAL_MOTION_PREFIX + it }
-    val nativeTypes = listOf("swing", "physics", "motion", "simulation")
+    val nativeTypes = listOf("swing", "physics", "motion", "simulation", BendAlgorithmPlugin.TYPE)
     val types get() = (sourceTypes + nativeTypes).filter { ModifierPluginStore.shared.builtinsEnabled() } + ModifierPluginStore.shared.runnablePackages().filter { ModifierPluginStore.shared.resolution(it.reference).available }.flatMap { it.manifest.algorithms.map { it.type } }.distinct()
     const val RECOMMENDED_GROUP = "modern-standard"
     val PRESET_EXCLUDED_MODULES = setOf("face.depth-turn", "outfit.skirt", "eye.squash")
@@ -268,6 +268,7 @@ internal object WorkspaceModifierPlan {
 
     private fun nativeConfiguration(model: RigPreviewModel, type: String, targets: List<ModifierTarget>, preset: String?): JsonObject {
         return when (type) {
+            BendAlgorithmPlugin.TYPE -> BendAlgorithmPlugin.algorithm.defaults
             "swing" -> RigSwingEdit.single("template", "Swing", SwingKind.LATERAL, targets.map { it.id }, listOf("output")).toJson()
             "simulation" -> RigSimEdit("template", "Simulation", SimKind.HAIR, targets.map { it.id },
                 inputs = RigSimEdit.defaultInputs(model.rig.puppet.parameters.mapTo(HashSet()) { it.id.raw }, SimKind.HAIR)).toJson()

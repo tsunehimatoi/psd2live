@@ -1,5 +1,6 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.core.modifier.BendAlgorithmPlugin
 import io.github.psd2live.core.modifier.RigModifierAlgorithms
 import io.github.psd2live.core.modifier.RigLegacyBindings
 import io.github.psd2live.core.RigPhysicsEdit
@@ -63,6 +64,7 @@ internal object WorkspaceModifierSchemas {
         "physics" -> physics
         "motion" -> WorkspaceAnimationResultSchemas.motion
         "swing" -> WorkspaceInspectionResultSchemas.swing
+        BendAlgorithmPlugin.TYPE -> BendAlgorithmPlugin.algorithm.configSchema
         "mesh.split" -> s.obj(mapOf(
             "pieceIds" to s.array(s.handle(), 1, 256),
             "names" to s.array(s.handle(), 1, 256),
