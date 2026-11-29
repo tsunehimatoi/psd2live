@@ -935,16 +935,7 @@ class PSD2LiveViewModel : AutoCloseable {
             updated.toJson() + ("obstacles" to kotlinx.serialization.json.JsonArray(colliders.map { it.toJson() })),
         )
         if (current.rigEdits.modifierStack != null) {
-            val owner = io.github.psd2live.core.sim.SimulationCatalog.owner(current.rigEdits, simId)
-            if (colliders.isEmpty() && owner != null) {
-                editModifier("modifier_update", kotlinx.serialization.json.buildJsonObject {
-                    put("id", owner.id)
-                    put("type", owner.type)
-                    put("config", kotlinx.serialization.json.JsonObject((owner.config - "obstacles") + updated.copy(enabled = true, autoBake = true).toJson()))
-                })
-            } else {
-                editModifier("simulation_put", payload)
-            }
+            editModifier("simulation_put", payload)
             return
         }
         val autoBake = _simulationAutoBake.value

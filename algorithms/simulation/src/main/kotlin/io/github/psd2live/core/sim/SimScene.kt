@@ -318,16 +318,30 @@ class SimScene private constructor(
             val edgeA = ArrayList<Int>(); val edgeB = ArrayList<Int>()
             /** Per edge, the triangle on each side (-1 for an outline edge). */
             val edgeLeft = ArrayList<Int>(); val edgeRight = ArrayList<Int>()
+            val fields = if (edit.kind == SimKind.CLOTH) edit.textureDirections.associateBy { it.mesh } else emptyMap()
+            val paintedAxes = HashMap<Int, Pair<Float, Float>>()
             for ((id, mesh) in targets) {
                 checkpoint()
                 val offset = offsets.getValue(id)
                 val positions = world[id] ?: mesh.positions.also { notes += "${id.raw} is hidden at the default pose; using its rest mesh" }
                 positions.copyInto(rest, offset * 2, 0, mesh.vertexCount * 2)
                 val edgeOf = HashMap<Long, Int>()
+                val field = fields[id.raw]
+                val directions = if (field == null) emptyMap() else if (SimTextureDirections.matches(field, mesh)) {
+                    field.triangles.associateBy { it.triangle }
+                } else {
+                    notes += "Texture direction topology has changed for ${id.raw}; using the direction from pins"
+                    emptyMap()
+                }
+                var collapsedDirections = 0
                 for (t in 0 until mesh.indices.size / 3) {
                     if (t % 256 == 0) checkpoint()
                     val triangle = ta.size
                     ta += offset + mesh.indices[t * 3]; tb += offset + mesh.indices[t * 3 + 1]; tc += offset + mesh.indices[t * 3 + 2]
+                    directions[t]?.let { direction ->
+                        val axis = direction.axis(rest, ta[triangle], tb[triangle], tc[triangle])
+                        if (axis == null) collapsedDirections++ else paintedAxes[triangle] = axis
+                    }
                     for (e in 0..2) {
                         val a = mesh.indices[t * 3 + e]
                         val b = mesh.indices[t * 3 + (e + 1) % 3]
@@ -339,6 +353,7 @@ class SimScene private constructor(
                         } else if (edgeRight[edge] < 0 && edgeLeft[edge] != triangle) edgeRight[edge] = triangle
                     }
                 }
+                if (collapsedDirections > 0) notes += "${id.raw}: $collapsedDirections painted directions collapsed at the default pose"
             }
             fun length(i: Int, j: Int) = hypot(rest[i * 2] - rest[j * 2], rest[i * 2 + 1] - rest[j * 2 + 1])
             val triangleArea = FloatArray(ta.size) { t ->
@@ -445,8 +460,23 @@ class SimScene private constructor(
             }
             /** How much edge [e] runs along the grain of the triangles beside it, 0..1. */
             fun along(e: Int): Float {
-                var gx = grainX[edgeLeft[e]]; var gy = grainY[edgeLeft[e]]
+                val left = edgeLeft[e]
                 val right = edgeRight[e]
+                if (paintedAxes.containsKey(left) || paintedAxes.containsKey(right)) {
+                    val a = edgeA[e]
+                    val b = edgeB[e]
+                    val l = length(a, b)
+                    if (l < 1e-6f) return 1f
+                    val dx = (rest[b * 2] - rest[a * 2]) / l
+                    val dy = (rest[b * 2 + 1] - rest[a * 2 + 1]) / l
+                    fun projection(t: Int): Float {
+                        val axis = paintedAxes[t]
+                        val dot = dx * (axis?.first ?: grainX[t]) + dy * (axis?.second ?: grainY[t])
+                        return (dot * dot).coerceAtMost(1f)
+                    }
+                    return if (right < 0) projection(left) else (projection(left) + projection(right)) / 2f
+                }
+                var gx = grainX[left]; var gy = grainY[left]
                 if (right >= 0 && gx * grainX[right] + gy * grainY[right] > 0f) { gx += grainX[right]; gy += grainY[right] }
                 val g = hypot(gx, gy)
                 val l = length(edgeA[e], edgeB[e])

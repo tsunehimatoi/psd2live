@@ -232,6 +232,7 @@ internal data class RigModifierStack(
             })
         }
         retargetObjects("obstacles", "mesh", sourceId, backId)
+        retargetObjects(io.github.psd2live.core.sim.SimTextureDirections.FIELD, "mesh", sourceId, backId)
         retargetObjects("automatic_weights", "target", JsonPrimitive("mesh:$source"), JsonPrimitive("mesh:$back"))
         (config["glue_roles"] as? JsonObject)?.let { roles ->
             updated["glue_roles"] = JsonObject(roles.mapKeys { glueKeys[it.key] ?: it.key })

@@ -6,6 +6,7 @@ import io.github.psd2live.core.modifier.RigLegacyBindings
 import io.github.psd2live.core.RigPhysicsEdit
 import io.github.psd2live.core.sim.GlueRole
 import io.github.psd2live.core.sim.RigSimEdit
+import io.github.psd2live.core.sim.SimTextureDirections
 import kotlinx.serialization.json.*
 
 /** Native generator configurations, shared by insertion, update and captured-stack observations. */
@@ -54,7 +55,8 @@ internal object WorkspaceModifierSchemas {
         "output_names" to s.dictionary(s.handle()), "outputs" to s.dictionary(s.obj(mapOf("id" to s.handle(), "range" to s.number(), "gain" to s.number()), emptySet())),
         "obstacles" to s.array(s.obj(mapOf("mesh" to s.handle(), "a" to s.integer(0), "b" to s.integer(0), "radius" to s.number(0),
             "radius_b" to s.number(0), "friction" to s.number(0, 1)), setOf("mesh", "a", "radius"))),
-        "force_inputs" to s.array(s.handle()), "training_clips" to s.dictionary(s.number(0, 1)))
+        "force_inputs" to s.array(s.handle()), "training_clips" to s.dictionary(s.number(0, 1)),
+        SimTextureDirections.FIELD to WorkspaceSimulationResultSchemas.textureDirections)
     private val simRequired = setOf("id", "name", "kind", "targets", "material", "inputs")
     private val simulation = s.obj(simFields + ("bake" to bake), simRequired)
     internal fun configuration(type: String, summary: Boolean = false): JsonObject = when (type) {

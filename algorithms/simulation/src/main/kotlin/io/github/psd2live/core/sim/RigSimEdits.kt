@@ -263,6 +263,7 @@ data class RigSimEdit(
      * designed motion, within [TRAINING_WEIGHTS]: for a model played mostly through a few motions of its own.
      */
     val trainingClips: Map<String, Float> = emptyMap(),
+    val textureDirections: List<SimMeshTextureDirections> = emptyList(),
 ) {
     init {
         require(listOf(id, name).all { it.isNotBlank() && it.none(Char::isISOControl) }) { "Simulation ID and name are required" }
@@ -281,6 +282,7 @@ data class RigSimEdit(
         require(forcedInputs.distinct().size == forcedInputs.size && forcedInputs.all { forced -> inputs.any { it.parameter == forced } }) {
             "Only listed inputs can be kept"
         }
+        SimTextureDirections.validateSize(textureDirections)
         require(trainingClips.all { (clip, weight) -> clip.isNotBlank() && weight in TRAINING_WEIGHTS }) { "A training motion counts within $TRAINING_WEIGHTS" }
     }
 
@@ -326,15 +328,21 @@ data class RigSimEdit(
         if (colliders.isNotEmpty()) putJsonArray("obstacles") { colliders.forEach { add(it.toJson()) } }
         if (forcedInputs.isNotEmpty()) putJsonArray("force_inputs") { forcedInputs.forEach { add(it) } }
         if (trainingClips.isNotEmpty()) putJsonObject("training_clips") { trainingClips.forEach { (k, v) -> put(k, v) } }
+        val activeDirections = textureDirections.filter { it.mesh in targets && it.triangles.isNotEmpty() }
+        if (activeDirections.isNotEmpty()) put(SimTextureDirections.FIELD, SimTextureDirections.encode(activeDirections))
         bake?.let { put("bake", it.toJson()) }
     }
 
     /**
      * [o] laid over this edit: arrays and maps replace, `material` merges field by field over `material_preset`
-     * when given. `bake` is taken as given (null clears it); leaving it out keeps the bake, which then reads as
+     * when given. Painted directions patch by mesh. `bake` is taken as given (null clears it); leaving it out keeps the bake, which then reads as
      * stale if the setup changed.
      */
+    fun withTextureDirectionPatch(raw: JsonElement?): RigSimEdit =
+        copy(textureDirections = SimTextureDirections.patch(textureDirections, raw, targets))
+
     fun patched(o: JsonObject): RigSimEdit {
+        val nextTargets = o["targets"]?.jsonArray?.map { it.jsonPrimitive.content } ?: targets
         val nextKind = o.string("kind")?.let(SimKind::parse) ?: kind
         val nextInputs = o["inputs"]?.jsonArray?.map { PhysicsInput.fromJson(it.jsonObject) } ?: inputs
         val baseMaterial = o.string("material_preset")?.let(SimMaterialPreset::parse)?.material
@@ -342,7 +350,7 @@ data class RigSimEdit(
         return copy(
             name = o.string("name") ?: name,
             kind = nextKind,
-            targets = o["targets"]?.jsonArray?.map { it.jsonPrimitive.content } ?: targets,
+            targets = nextTargets,
             material = o["material"]?.jsonObject?.let { SimMaterial.fromJson(it, baseMaterial) } ?: baseMaterial,
             groups = o["groups"]?.jsonObject?.filterKeys { it.lowercase() !in VertexGroupKind.RETIRED }
                 ?.map { (k, v) -> VertexGroupKind.parse(k) to v.jsonPrimitive.content }?.toMap() ?: groups,
@@ -382,6 +390,7 @@ data class RigSimEdit(
             forcedInputs = (o["force_inputs"]?.jsonArray?.map { it.jsonPrimitive.content }?.distinct() ?: forcedInputs)
                 .filter { forced -> nextInputs.any { it.parameter == forced } },
             trainingClips = o["training_clips"]?.jsonObject?.mapValues { (_, v) -> v.jsonPrimitive.float } ?: trainingClips,
+            textureDirections = SimTextureDirections.patch(textureDirections, o[SimTextureDirections.FIELD], nextTargets),
         )
     }
 

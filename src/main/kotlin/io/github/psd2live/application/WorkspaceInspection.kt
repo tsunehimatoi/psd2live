@@ -84,8 +84,16 @@ internal fun WorkspaceQueries.inspect(a: JsonObject): JsonObject {
             }))
             "simulations" -> {
                 val puppet = queries.currentPuppet()
+                val drawables = puppet?.drawables.orEmpty().associateBy { it.id.raw }
                 // The bake's arrays stay out; its summary and whether it is stale are what a caller acts on.
                 put("simulations", JsonArray(queries.listSimulations().map { sim -> JsonObject(sim.copy(bake = null).toJson() - "bake" + buildJsonObject {
+                    if (puppet != null && sim.kind == io.github.psd2live.core.sim.SimKind.CLOTH) {
+                        putJsonObject("texture_direction_topology") {
+                            for (id in sim.targets) drawables[id]?.mesh?.let { mesh ->
+                                put(id, io.github.psd2live.core.sim.SimTextureDirections.topology(mesh))
+                            }
+                        }
+                    }
                     sim.bake?.let { bake ->
                         put("bake", bake.summary())
                         if (puppet != null) put("bake_stale", queries.simulationBakeStale(sim))

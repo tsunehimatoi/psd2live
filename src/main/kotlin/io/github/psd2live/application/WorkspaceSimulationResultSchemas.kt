@@ -8,6 +8,11 @@ import org.umamo.runtime.model.VertexGroupKind
 /** Small simulation diagnostics, without serialized vertex arrays or materialized bake keyforms. */
 internal object WorkspaceSimulationResultSchemas {
     private val s = WorkspaceResultSchema
+    val textureDirections = s.array(s.obj(mapOf(
+        "mesh" to s.handle(), "topology" to s.handle(),
+        "triangles" to s.array(s.obj(mapOf("triangle" to s.integer(0), "u" to s.number(), "v" to s.number())),
+            0, SimTextureDirections.MAX_TRIANGLES),
+    )), 0, SimTextureDirections.MAX_MESHES)
     val motion = s.choices("sway", "turn", "compression", "follow_through")
     private val summaryFields = linkedMapOf(
         "modes" to s.array(s.obj(mapOf("parameter" to s.handle(), "amplitude_px" to s.number(), "energy" to s.number(),
@@ -58,7 +63,8 @@ internal object WorkspaceSimulationResultSchemas {
         "static_inputs" to s.array(s.handle(), 0, RigSimEdit.MAX_STATIC_INPUTS), "keys" to s.integer(3, 9),
         "blend_shapes" to s.boolean(), "auto_bake" to s.constant(false), "exaggeration" to s.number(1, 2),
         "output_names" to s.dictionary(s.handle()), "outputs" to s.dictionary(output),
-        "force_inputs" to s.array(s.handle(), 1, Int.MAX_VALUE), "training_clips" to s.dictionary(s.number(0, 1)))
+        "force_inputs" to s.array(s.handle(), 1, Int.MAX_VALUE), "training_clips" to s.dictionary(s.number(0, 1)),
+        SimTextureDirections.FIELD to textureDirections, "texture_direction_topology" to s.dictionary(s.handle()))
     private val simulationRequired = setOf("id", "name", "kind", "targets", "material", "inputs")
     val inspectedSimulation = s.union(listOf(s.obj(simulationFields, simulationRequired),
         s.obj(simulationFields + mapOf("bake" to bakeSummary, "bake_stale" to s.boolean()), simulationRequired + "bake")))
