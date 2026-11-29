@@ -340,7 +340,7 @@ fun CanvasViewportComposable(
             // must not read as the document changing under it.
             // A swing handle drag patches the preview on every move for the same reason; an interior handle drag
             // edits a draft that its earlier release's commit, landing now, must not take back.
-            if (!editor.busy && editor.inGesture && editor.poseDrag == null && !editor.swingDragging && !editor.interiorTool.dragging)
+            if (!editor.busy && editor.inGesture && editor.poseDrag == null && !editor.swingDragging && !editor.interiorTool.dragging && !editor.simObstacleTool.dragging)
                 editor.cancel()
             editor.reconcileWithDocument()
             if (!editor.busy && canvasState.previewModel != null) editor.target()?.let { t -> editor.vertices=editor.vertices.filter { it in 0 until t.count }.toSet() }
@@ -983,6 +983,7 @@ fun CanvasViewportComposable(
 			ShortcutAction.TOOL_MESH_POINT -> { editor.selectMeshPointMode(MeshPointMode.POINT); true }
 			ShortcutAction.TOOL_WEIGHT_PAINT -> { editor.activateTool(CanvasTool.WEIGHT_PAINT); true }
 			ShortcutAction.TOOL_WEIGHT_GRADIENT -> { editor.activateTool(CanvasTool.WEIGHT_GRADIENT); true }
+			ShortcutAction.TOOL_SIM_OBSTACLE -> { editor.activateTool(CanvasTool.SIM_OBSTACLE); true }
 			ShortcutAction.TOOL_INTERIOR -> { editor.activateTool(CanvasTool.INTERIOR); true }
 			ShortcutAction.TOOL_FEATURE -> { editor.activateTool(CanvasTool.FEATURE); true }
 			ShortcutAction.SELECTION_STYLE_BOX -> { editor.selectionStyle = SelectionStyle.BOX; true }
@@ -1023,6 +1024,7 @@ fun CanvasViewportComposable(
 					// The interior tool steps back its own gesture first, leaving the audition running.
 					else if (editor.tool == CanvasTool.INTERIOR && editor.cancelInterior()) Unit
 					else if (editor.tool == CanvasTool.FEATURE && editor.cancelFeature()) Unit
+					else if (editor.tool == CanvasTool.SIM_OBSTACLE && editor.cancelSimObstacle()) Unit
 					else if (editor.placement != null) editor.cancelPlacement() else editor.cancel()
 					true
 				}
@@ -1054,6 +1056,7 @@ fun CanvasViewportComposable(
 				if (selectedReference() != null) { referenceInteraction.cancel(); viewModel.removeReference(requireNotNull(selectedReference()).id) }
 				else if (editor.knifing || editor.drawingPath) editor.undoDraftPoint()
 				else if (editor.tool == CanvasTool.INTERIOR) editor.interiorTool.deleteSelection()
+				else if (editor.tool == CanvasTool.SIM_OBSTACLE) editor.simObstacleTool.deleteSelection()
                         else if (editor.tool == CanvasTool.CREATE_DEFORM_PATH || editor.activePath != null) editor.deletePathPoint()
 				else if (editor.hierarchyMode == EditHierarchyMode.EDIT) editor.deleteMeshSelection()
 				else if (editor.hierarchyMode == EditHierarchyMode.PAINT) editor.deleteInPaint()
@@ -2279,6 +2282,14 @@ fun CanvasViewportComposable(
 		if (hitArea != null && previewModel != null)
 			HitAreaHighlight(hitArea, previewModel, frameFlow, ::informationPose, { currentViewportFor(viewSize) }, { hitAlpha.value })
 		if (mode == CanvasMode.PREVIEW && previewModel != null) {
+			io.github.psd2live.ui.views.simulation.SimulationPreviewObstaclesOverlay(
+				previewModel = previewModel,
+				rigEdits = canvasState.rigEdits,
+				simulationId = canvasState.simulationPreviewId,
+				frameFlow = frameFlow,
+				poseFor = ::informationPose,
+				viewportFor = { currentViewportFor(viewSize) },
+			)
 			MotionTrajectoryOverlay(viewModel, previewModel, canvasState.parameterValues, canvasState.lockedParameters,
 				canvasState.selectedLayerIds.ifEmpty { setOfNotNull(canvasState.selectedLayerId) }, canvasState.selectedDeformerId) {
 				currentViewportFor(viewSize)

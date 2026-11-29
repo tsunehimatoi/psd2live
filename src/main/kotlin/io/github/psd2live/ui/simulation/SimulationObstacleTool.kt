@@ -1,0 +1,425 @@
+package io.github.psd2live.ui.simulation
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import io.github.psd2live.core.CanvasViewport
+import io.github.psd2live.core.sim.RigSimEdit
+import io.github.psd2live.core.sim.SimCollider
+import io.github.psd2live.core.sim.SimulationCatalog
+import io.github.psd2live.i18n.tr
+import io.github.psd2live.ui.CanvasEditor
+import io.github.psd2live.ui.simulation.SimulationObstacleGeometry.PlacedScreenCapsule
+import org.umamo.render.eval.DeformedGeometry
+import org.umamo.runtime.model.Drawable
+import org.umamo.runtime.model.DrawableId
+import org.umamo.runtime.model.PuppetModel
+import java.util.Locale
+import kotlin.math.hypot
+
+/**
+ * Canvas tool for editing capsule obstacles ([SimCollider] / `obstacles`) of a simulation body.
+ *
+ * Interactions:
+ * - Click-drag on any non-target mesh to add a capsule (click for a circle, drag to span two vertices).
+ * - Drag a capsule body to move both endpoints along its bound mesh.
+ * - Drag endpoint A or B to re-anchor it to another vertex on its bound mesh (Shift-drag a circle center to split into a capsule).
+ * - Drag a radius handle to resize radius A or B (Shift locks both radii together).
+ * - Alt-click an obstacle or press Delete/Backspace to remove it.
+ * - Esc during a drag cancels with zero document commit; releasing commits once via `simulation_put` (one history step).
+ */
+internal class SimulationObstacleTool(private val editor: CanvasEditor) {
+	sealed interface Part {
+		val index: Int
+
+		data class Body(override val index: Int) : Part
+		data class EndpointA(override val index: Int) : Part
+		data class EndpointB(override val index: Int) : Part
+		data class RadiusA(override val index: Int) : Part
+		data class RadiusB(override val index: Int) : Part
+	}
+
+	class Scene(
+		val sim: RigSimEdit,
+		val puppet: PuppetModel,
+		val geometry: DeformedGeometry,
+		val candidates: List<Drawable>,
+	)
+
+	var hover by mutableStateOf<Part?>(null)
+		private set
+
+	/** Candidate `(meshId, vertexIndex)` under the pointer when hovering empty space, showing where a new obstacle attaches. */
+	var hoverCandidate by mutableStateOf<Pair<String, Int>?>(null)
+		private set
+
+	/** Selected obstacle index within the active simulation's collider list. */
+	var selectedIndex by mutableStateOf<Int?>(null)
+
+	/** Default radius (world px) for newly created obstacles on the canvas. */
+	var defaultRadius by mutableStateOf(SimulationObstacleGeometry.DEFAULT_RADIUS)
+
+	/** Default friction (0..1) for newly created obstacles on the canvas. */
+	var defaultFriction by mutableStateOf(0f)
+
+	/** Local draft during an active drag; null when idle so the overlay reads committed [RigSimEdit.colliders]. */
+	var draftColliders by mutableStateOf<List<SimCollider>?>(null)
+		private set
+
+	private class Drag(
+		val part: Part,
+		val simId: String,
+		val scene: Scene,
+		val initialColliders: List<SimCollider>,
+		val previousSelected: Int?,
+		val grabWorld: Offset,
+		val original: SimCollider,
+		val origWorldA: Offset,
+		val origWorldB: Offset,
+		val creating: Boolean,
+		val splitCircle: Boolean,
+	) {
+		var changed: Boolean = creating
+	}
+
+	private var drag: Drag? = null
+
+	val dragging: Boolean get() = drag != null
+	val creating: Boolean get() = drag?.creating == true
+	val active: Part? get() = drag?.part
+
+	/** Resolves the simulation body currently targeted by the obstacle tool. */
+	fun activeSimulation(): RigSimEdit? {
+		val state = editor.state
+		val sims = SimulationCatalog.entries(state.rigEdits)
+		if (sims.isEmpty()) return null
+		editor.viewModel.selectedSimulationId?.let { id ->
+			sims.firstOrNull { it.id == id }?.let { return it }
+		}
+		val model = state.previewModel
+		val layerId = state.selectedLayerId
+		if (model != null && layerId != null) {
+			val meshIds = model.rig.puppet.drawables
+				.filter { (model.rig.ownLayerIdByDrawableId[it.id.raw] ?: it.id.raw) == layerId }
+				.mapTo(HashSet()) { it.id.raw }
+			sims.firstOrNull { sim -> sim.targets.any { it in meshIds } }?.let { return it }
+		}
+		return sims.first()
+	}
+
+	fun scene(): Scene? {
+		val state = editor.state
+		val model = state.previewModel ?: return null
+		val sim = activeSimulation() ?: return null
+		val geometry = editor.evaluatedGeometry() ?: return null
+		val candidates = SimulationObstacleGeometry.candidateMeshes(
+			model = model,
+			excludedTargets = sim.targets.toSet(),
+			visibleLayerIds = state.effectiveVisibleLayerIds,
+			pinnedAwayReferenceIds = state.pinnedAwayReferenceIds,
+		)
+		return Scene(sim, model.rig.puppet, geometry, candidates)
+	}
+
+	fun displayedColliders(scene: Scene): List<SimCollider> =
+		draftColliders?.takeIf { drag?.simId == scene.sim.id } ?: scene.sim.colliders
+
+	fun placedColliders(scene: Scene, viewport: CanvasViewport): List<PlacedScreenCapsule> =
+		displayedColliders(scene).mapIndexedNotNull { index, collider ->
+			SimulationObstacleGeometry.place(index, collider, scene.geometry, viewport)
+		}
+
+	/** Why the tool has nothing to edit, for the status bar and options bar. */
+	fun missing(): String? {
+		val state = editor.state
+		val model = state.previewModel ?: return tr("sim.noModel")
+		val sim = activeSimulation() ?: return tr("sim.obstacle.noSimulation")
+		val candidates = SimulationObstacleGeometry.candidateMeshes(
+			model = model,
+			excludedTargets = sim.targets.toSet(),
+			visibleLayerIds = state.effectiveVisibleLayerIds,
+			pinnedAwayReferenceIds = state.pinnedAwayReferenceIds,
+		)
+		if (candidates.isEmpty() && sim.colliders.isEmpty()) return tr("sim.obstacle.noCandidateMesh")
+		return null
+	}
+
+	// ── Hit testing ────────────────────────────────────────────────────────────
+
+	fun hit(scene: Scene, pos: Offset, viewport: CanvasViewport): Part? {
+		val placed = placedColliders(scene, viewport)
+		if (placed.isEmpty()) return null
+		val ordered = buildList {
+			val sel = selectedIndex?.takeIf { it in displayedColliders(scene).indices }
+			if (sel != null) placed.firstOrNull { it.index == sel }?.let(::add)
+			placed.filter { it.index != sel }.reversed().forEach(::add)
+		}
+
+		// 1. Radius handles on selected obstacle first, then endpoints across all obstacles.
+		for (capsule in ordered) {
+			val showRadius = capsule.index == selectedIndex || hover?.index == capsule.index
+			if (!showRadius) continue
+			val hA = SimulationObstacleGeometry.radiusHandle(capsule, endB = false)
+			if ((hA - pos).getDistance() <= HANDLE_REACH) return Part.RadiusA(capsule.index)
+			if (!capsule.isCircle) {
+				val hB = SimulationObstacleGeometry.radiusHandle(capsule, endB = true)
+				if ((hB - pos).getDistance() <= HANDLE_REACH) return Part.RadiusB(capsule.index)
+			}
+		}
+
+		for (capsule in ordered) {
+			if (!capsule.isCircle && (capsule.screenB - pos).getDistance() <= ENDPOINT_REACH) {
+				return Part.EndpointB(capsule.index)
+			}
+			if ((capsule.screenA - pos).getDistance() <= ENDPOINT_REACH) {
+				return Part.EndpointA(capsule.index)
+			}
+		}
+
+		// 2. Capsule interior or spine stroke.
+		for (capsule in ordered) {
+			val dist = SimulationObstacleGeometry.signedDistance(
+				pos, capsule.screenA, capsule.screenRadiusA, capsule.screenB, capsule.screenRadiusB,
+			)
+			if (dist <= BODY_MARGIN) return Part.Body(capsule.index)
+		}
+		return null
+	}
+
+	fun hover(pos: Offset, viewport: CanvasViewport) {
+		if (drag != null) return
+		val scene = scene()
+		if (scene == null) {
+			hover = null
+			hoverCandidate = null
+			return
+		}
+		val hitPart = hit(scene, pos, viewport)
+		hover = hitPart
+		if (hitPart != null) {
+			hoverCandidate = null
+			return
+		}
+		val world = SimulationObstacleGeometry.screenToWorld(pos, viewport)
+		val reachWorld = (CREATE_REACH_SCREEN / viewport.scale.toFloat()).coerceAtLeast(16f)
+		hoverCandidate = SimulationObstacleGeometry.pickCandidateVertex(scene.candidates, scene.geometry, world.x, world.y, reachWorld)
+	}
+
+	fun clearHover() {
+		hover = null
+		hoverCandidate = null
+	}
+
+	// ── Gestures ───────────────────────────────────────────────────────────────
+
+	fun press(pos: Offset, viewport: CanvasViewport, shift: Boolean, alt: Boolean): Boolean {
+		val scene = scene() ?: run {
+			editor.error = missing()
+			return true
+		}
+		if (!editor.editable) return true
+		editor.viewModel.selectedSimulationId = scene.sim.id
+		val colliders = scene.sim.colliders
+		val part = hit(scene, pos, viewport)
+		val world = SimulationObstacleGeometry.screenToWorld(pos, viewport)
+
+		if (part != null) {
+			if (alt) {
+				val next = colliders.filterIndexed { i, _ -> i != part.index }
+				selectedIndex = next.indices.lastOrNull()?.let { part.index.coerceAtMost(it) }
+				hover = null
+				editor.viewModel.putSimulationObstacles(scene.sim.id, next)
+				return true
+			}
+			val orig = colliders.getOrNull(part.index) ?: return true
+			val positions = scene.geometry.worldPositions[DrawableId(orig.mesh)] ?: return true
+			if (maxOf(orig.a, orig.b) * 2 + 1 >= positions.size) return true
+			val origWorldA = Offset(positions[orig.a * 2], positions[orig.a * 2 + 1])
+			val origWorldB = Offset(positions[orig.b * 2], positions[orig.b * 2 + 1])
+			val prevSel = selectedIndex
+			selectedIndex = part.index
+			val splitCircle = part is Part.EndpointA && orig.a == orig.b && shift
+			draftColliders = colliders
+			drag = Drag(
+				part = if (splitCircle) Part.EndpointB(part.index) else part,
+				simId = scene.sim.id,
+				scene = scene,
+				initialColliders = colliders,
+				previousSelected = prevSel,
+				grabWorld = world,
+				original = orig,
+				origWorldA = origWorldA,
+				origWorldB = origWorldB,
+				creating = false,
+				splitCircle = splitCircle,
+			)
+			hover = drag?.part
+			hoverCandidate = null
+			return true
+		}
+
+		// Press off any existing obstacle: start creating a new capsule on the non-target mesh under pointer.
+		val reachWorld = (CREATE_REACH_SCREEN / viewport.scale.toFloat()).coerceAtLeast(16f)
+		val candidate = SimulationObstacleGeometry.pickCandidateVertex(scene.candidates, scene.geometry, world.x, world.y, reachWorld)
+		if (candidate == null) {
+			if (SimulationObstacleGeometry.hitsTargetMesh(scene.puppet, scene.geometry, scene.sim.targets.toSet(), world.x, world.y)) {
+				editor.error = tr("sim.obstacle.cannotAttachTarget")
+			} else {
+				selectedIndex = null
+			}
+			return true
+		}
+
+		val (meshId, vertexA) = candidate
+		val positions = scene.geometry.worldPositions[DrawableId(meshId)] ?: return true
+		val startWorld = Offset(positions[vertexA * 2], positions[vertexA * 2 + 1])
+		val created = SimCollider(
+			mesh = meshId,
+			a = vertexA,
+			b = vertexA,
+			radius = SimulationObstacleGeometry.roundRadius(defaultRadius),
+			radiusB = SimulationObstacleGeometry.roundRadius(defaultRadius),
+			friction = defaultFriction.coerceIn(0f, 1f),
+		)
+		val newIndex = colliders.size
+		val prevSel = selectedIndex
+		draftColliders = colliders + created
+		selectedIndex = newIndex
+		drag = Drag(
+			part = Part.EndpointB(newIndex),
+			simId = scene.sim.id,
+			scene = scene,
+			initialColliders = colliders,
+			previousSelected = prevSel,
+			grabWorld = world,
+			original = created,
+			origWorldA = startWorld,
+			origWorldB = startWorld,
+			creating = true,
+			splitCircle = false,
+		)
+		hover = Part.EndpointB(newIndex)
+		hoverCandidate = null
+		return true
+	}
+
+	fun move(pos: Offset, viewport: CanvasViewport, shift: Boolean) {
+		val d = drag ?: return
+		val currentList = draftColliders ?: return
+		val index = d.part.index
+		val current = currentList.getOrNull(index) ?: return
+		val positions = d.scene.geometry.worldPositions[DrawableId(current.mesh)] ?: return
+		val world = SimulationObstacleGeometry.screenToWorld(pos, viewport)
+
+		val updated = when (d.part) {
+			is Part.EndpointA -> {
+				val nearest = SimulationObstacleGeometry.nearestVertex(positions, world.x, world.y)?.first ?: current.a
+				if (d.original.a == d.original.b && !shift) current.copy(a = nearest, b = nearest)
+				else current.copy(a = nearest)
+			}
+			is Part.EndpointB -> {
+				val nearest = SimulationObstacleGeometry.nearestVertex(positions, world.x, world.y)?.first ?: current.b
+				current.copy(b = nearest)
+			}
+			is Part.Body -> {
+				val dx = world.x - d.grabWorld.x
+				val dy = world.y - d.grabWorld.y
+				val newA = SimulationObstacleGeometry.nearestVertex(positions, d.origWorldA.x + dx, d.origWorldA.y + dy)?.first ?: current.a
+				val newB = if (d.original.a == d.original.b) newA
+				else SimulationObstacleGeometry.nearestVertex(positions, d.origWorldB.x + dx, d.origWorldB.y + dy)?.first ?: current.b
+				current.copy(a = newA, b = newB)
+			}
+			is Part.RadiusA -> {
+				val ax = positions[current.a * 2]; val ay = positions[current.a * 2 + 1]
+				val r = SimulationObstacleGeometry.roundRadius(hypot(world.x - ax, world.y - ay))
+				if (shift || current.a == current.b) current.copy(radius = r, radiusB = r)
+				else current.copy(radius = r)
+			}
+			is Part.RadiusB -> {
+				val bx = positions[current.b * 2]; val by = positions[current.b * 2 + 1]
+				val r = SimulationObstacleGeometry.roundRadius(hypot(world.x - bx, world.y - by))
+				if (shift || current.a == current.b) current.copy(radius = r, radiusB = r)
+				else current.copy(radiusB = r)
+			}
+		}
+
+		if (updated != current) {
+			draftColliders = currentList.toMutableList().also { it[index] = updated }
+			d.changed = true
+		}
+	}
+
+	fun release() {
+		val d = drag ?: return
+		val finalList = draftColliders
+		drag = null
+		draftColliders = null
+		if (finalList != null && (d.creating || finalList != d.initialColliders)) {
+			editor.viewModel.putSimulationObstacles(d.simId, finalList)
+		}
+	}
+
+	/** Esc: cancels an in-progress drag with zero commit, or clears the obstacle selection. */
+	fun cancel(): Boolean {
+		val d = drag
+		if (d != null) {
+			drag = null
+			draftColliders = null
+			if (d.creating) selectedIndex = d.previousSelected
+			hover = null
+			return true
+		}
+		if (selectedIndex == null) return false
+		selectedIndex = null
+		return true
+	}
+
+	fun deleteSelection(): Boolean {
+		if (!editor.editable) return false
+		if (drag != null) {
+			cancel()
+			return true
+		}
+		val scene = scene() ?: return false
+		val idx = selectedIndex?.takeIf { it in scene.sim.colliders.indices } ?: return false
+		val next = scene.sim.colliders.filterIndexed { i, _ -> i != idx }
+		selectedIndex = next.indices.lastOrNull()?.let { idx.coerceAtMost(it) }
+		hover = null
+		editor.viewModel.putSimulationObstacles(scene.sim.id, next)
+		return true
+	}
+
+	fun cursorHand(): Boolean = drag != null || hover != null
+
+	fun hint(): String {
+		missing()?.let { return it }
+		val scene = scene() ?: return tr("sim.obstacle.hint")
+		val colliders = displayedColliders(scene)
+		val part = drag?.part ?: hover
+		if (part != null) {
+			val collider = colliders.getOrNull(part.index)
+			if (collider != null) {
+				val meshName = scene.puppet.drawables.firstOrNull { it.id.raw == collider.mesh }?.name ?: collider.mesh
+				return when (part) {
+					is Part.RadiusA -> tr("sim.obstacle.hintRadius", meshName, String.format(Locale.US, "%.1f", collider.radius))
+					is Part.RadiusB -> tr("sim.obstacle.hintRadius", meshName, String.format(Locale.US, "%.1f", collider.radiusB))
+					is Part.EndpointA, is Part.EndpointB -> tr("sim.obstacle.hintEndpoint", meshName, collider.a, collider.b)
+					is Part.Body -> tr("sim.obstacle.hintBody", meshName)
+				}
+			}
+		}
+		hoverCandidate?.let { (meshId, vertex) ->
+			val meshName = scene.puppet.drawables.firstOrNull { it.id.raw == meshId }?.name ?: meshId
+			return tr("sim.obstacle.hintCreate", meshName, vertex)
+		}
+		return tr("sim.obstacle.hint")
+	}
+
+	companion object {
+		const val HANDLE_REACH = 10f
+		const val ENDPOINT_REACH = 10f
+		const val BODY_MARGIN = 6f
+		const val CREATE_REACH_SCREEN = 36f
+	}
+}

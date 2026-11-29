@@ -110,6 +110,7 @@ import org.umamo.runtime.model.DrawableId
 import org.umamo.edit.MeshTopology
 import io.github.psd2live.ui.theme.Motion
 import io.github.psd2live.ui.theme.handCursor
+import io.github.psd2live.ui.views.simulation.drawSimulationObstacles
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
 @Composable
@@ -661,6 +662,8 @@ internal fun BoxScope.CanvasEditorOverlay(
         if (editor.tool == CanvasTool.INTERIOR) drawInteriorHandles(editor.interiorTool, viewport, colors)
         // The fitted features' handles.
         if (editor.tool == CanvasTool.FEATURE) drawFeatureHandles(editor.featureTool, editor.state.recipe, viewport, colors)
+        // Simulation capsule obstacles on non-target meshes.
+        if (editor.tool == CanvasTool.SIM_OBSTACLE) drawSimulationObstacles(editor.simObstacleTool, viewport, colors)
 
         // 3c-3e. Paint mode: the shape being drawn, the tip, the colour pick and the tip being retuned.
         drawPaintOverlays(editor, viewport, colors, textMeasurer)
@@ -2135,7 +2138,7 @@ internal fun BoxScope.CanvasToolBar(
             { editor.paintSelectShape == it }, { tr(it.labelKey) }, { color, shape -> PaintSelectShapeIcon(shape = shape, color = color) },
             keys = { pickKey(keymap, it) }) { shape -> editor.paintSelectShape = shape; focus() }
         // Picking a group kind is picking which group of the mesh the weight strokes write.
-        RailVariants(editor.hierarchyMode == EditHierarchyMode.SIMULATE, PAINTED_GROUP_KINDS, { editor.weightGroupKind == it },
+        RailVariants(editor.hierarchyMode == EditHierarchyMode.SIMULATE && editor.tool in WEIGHT_TOOLS, PAINTED_GROUP_KINDS, { editor.weightGroupKind == it },
             { tr("sim.group.${it.jsonName}") }, { _, kind -> VertexGroupKindIcon(kind = kind, color = vertexGroupKindColor(kind)) },
             keys = { pickKey(keymap, it) }) { kind ->
             editor.weightGroupKind = kind
