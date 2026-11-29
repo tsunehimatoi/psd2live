@@ -83,4 +83,22 @@ class WorkspaceLayoutRegressionTest {
         assertEquals(WorkspaceMaterialLinks.LAYERS_FOLDER, adopted.layout.materials.folder(item.folderId!!)!!.name)
     }
 
+    @Test fun adoptingLegacyPlacementsReusesAnExistingItemWithoutRenamingLayers() {
+        val art = Characters.head(false)
+        val original = WorkspaceSourceLayer.copyOf(art.source.layers.single { it.id.raw == "face" }, 0) as WorkspaceSourceLayer
+        fun layer(id: String, name: String = "Old prop", assetId: String = "asset-old") = original.copy(
+            id = org.umamo.format.art.LayerId(id), name = name, groupPath = "Props", sourceAssetId = assetId)
+        val before = art.withLayers(listOf(layer("a"), layer("b"), layer("c", "A separate name"), layer("d", assetId = "asset-other")))
+        // The earlier release made the first item's ID from the layer origin, even for a staged asset.
+        val legacy = WorkspaceMaterialEdits.addLinked(before, "Layers", only = setOf("a"))
+        val originalMaterial = legacy.layout.layerMaterials.getValue("a")
+        val adopted = WorkspaceMaterialLinks.adopt(legacy, setOf("b", "c", "d"))
+        assertSame(legacy.source, adopted.source)
+        assertEquals(originalMaterial, adopted.layout.layerMaterials["b"])
+        assertEquals(3, adopted.layout.materials.items.size)
+        assertEquals("A separate name", adopted.layout.materials.item(adopted.layout.layerMaterials.getValue("c"))!!.name)
+        assertNotEquals(originalMaterial, adopted.layout.layerMaterials["d"])
+        assertSame(adopted, WorkspaceMaterialLinks.adopt(adopted, setOf("a", "b", "c", "d")))
+    }
+
 }

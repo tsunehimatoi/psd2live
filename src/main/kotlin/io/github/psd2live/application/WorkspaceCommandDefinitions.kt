@@ -493,7 +493,7 @@ private fun registerCatalogAssetCommands(catalog: WorkspaceCommands, asset: Work
 
 	catalog.register(
 		name = "layer_add_from_asset",
-		description = "Add a staged PNG as a real editable source layer, generate its mesh/rig through the normal pipeline, and append one immutable history node. No approval step is required.",
+		description = "Add a staged PNG as an editable source layer with its own mesh and add or reuse its placed raster under Layers in the material library. Both changes are in one history node.",
 		inputSchema = addLayerSchema(),
 		hints = MUTATING,
 	) { request ->

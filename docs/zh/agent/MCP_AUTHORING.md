@@ -684,7 +684,9 @@ View 从模型数据渲染 PNG，不依赖桌面截图。`canvas_rect` 给出画
 
 四项写入共用独立应用层素材会话：先准备私有候选，再在辅助 CAS 内发布不可变文件及素材清单。实际新增素材使旧 state 失效，但不改变 Rig revision 或追加历史；重复导入同一内容及映射属于无变化。检查和试拼使用捕获的文档与素材清单，不读取 GUI 草稿或后来配准。保存只复制捕获时属于工程的素材（`workspace.json` 的 `assetCatalog`）；PNG 导入在分配像素内存前检查 16 兆像素上限。
 
-对新增素材，通常使用 `reference → import → register → preview → add`，必要时 `place → finalize`。`project_create_artwork` 可从放置素材后台创建新工程，切换时默认拒绝未保存修改；`source_split_polygon` 按画布多边形拆成内部和余部，`source_split_components` 按当前网格的连通块分配现有像素；两者不会补画被遮挡内容。
+普通图片使用 `material_import → layer_place`。需要旧参考包的坐标配准或前景去底时，继续使用 `reference → import → register → preview → add`，必要时 `place → finalize`。`layer_add_from_asset` 把落位后的栅格和图层关联一起写入素材库 `Layers` 的对应分组。相同资产的同名、同组、同位置、同像素和同默认属性的落位共用条目；裁剪或其他落位差异可形成单独条目。未落位的 PNG 和配准仍由旧素材清单保存，已保存的旧素材 ID 和关联也照常读回。旧工程中未关联素材的图层可用 `material_adopt_layers` 补齐，或在素材面板选择「登记到素材库」。
+
+`project_create_artwork` 可从放置素材后台创建新工程，切换时默认拒绝未保存修改；`source_split_polygon` 按画布多边形拆成内部和余部，`source_split_components` 按当前网格的连通块分配现有像素；两者不会补画被遮挡内容。
 
 `source_get_components` 是只读查询，传 `layer_id`，返回捕获时的 `project_id/state/revision`、`can_split/count` 与组件中心 `canvas_x/canvas_y`。组件按源图 Y、再 X 排序；使用该顺序给 `source_split_components` 的 `names` 命名，可选同长度的 `sides` 与唯一 `piece_ids`。名称去除首尾空格后须非空且唯一，数量必须匹配当前组件；省略侧别或使用 `none` 继承原层。组件检测使用查询捕获的当前网格；后续修改不改变旧查询结果，提交须携带该捕获状态。
 

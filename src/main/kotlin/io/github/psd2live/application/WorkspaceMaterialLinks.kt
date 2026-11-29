@@ -121,16 +121,17 @@ internal object WorkspaceMaterialLinks {
         for (id in ids) {
             val layer = document.source.layers.singleOrNull { it.id.raw == id } ?: throw IllegalArgumentException("Layer not found: $id")
             val item = document.layout.layerMaterials[id]?.let(next.layout.materials::item)
-            next = if (item == null) adopt(next, setOf(id)) else if (users(next, item.id).size > 1) fork(next, item, layer) else next
+            next = if (item == null) adopt(next, setOf(id), sharePlacedAssets = false) else if (users(next, item.id).size > 1) fork(next, item, layer) else next
         }
         return next
     }
 
-    /** [document] with those of [layerIds] that show no material given one each, in [LAYERS_FOLDER]. */
-    fun adopt(document: WorkspaceDocument, layerIds: Set<String>, folder: String = LAYERS_FOLDER): WorkspaceDocument {
+    /** Unlinked layers gain materials in [LAYERS_FOLDER], reusing equivalent placements of a legacy asset. */
+    fun adopt(document: WorkspaceDocument, layerIds: Set<String>, folder: String = LAYERS_FOLDER,
+              sharePlacedAssets: Boolean = true): WorkspaceDocument {
         if (layerIds.isEmpty()) return document
         val missing = unlinked(document).filterTo(HashSet()) { it in layerIds }
         if (missing.isEmpty()) return document
-        return WorkspaceMaterialEdits.addLinked(document, folder, folder, only = missing)
+        return WorkspaceMaterialEdits.addLinked(document, folder, folder, only = missing, sharePlacedAssets = sharePlacedAssets)
     }
 }

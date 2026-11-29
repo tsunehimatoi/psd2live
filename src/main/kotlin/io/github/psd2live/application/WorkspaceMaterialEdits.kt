@@ -61,6 +61,7 @@ internal object WorkspaceMaterialEdits {
     val supported = setOf(ADD, FOLDER, MOVE, RENAME, DELETE, TAG, RESOLUTION, PLACE, UNLINK, FORK, ADOPT, REFERENCE, ADD_REFERENCE, ORDER_REFERENCE, WorkspaceReferenceModes.OP, WorkspaceReferenceOpacity.OP, CROP, MARK_REFERENCE) + WorkspaceMaterialPixels.supported +
         WorkspaceDrawingEdits.supported + WorkspaceMaterialPeel.supported
     const val MAX_NAME = 128
+    private const val PLACED_ASSET_PREFIX = "mat_asset_"
 
     fun apply(operation: WorkspaceDocumentOperation, document: WorkspaceDocument, model: RigPreviewModel,
               work: WorkspaceRasterWork = WorkspaceRasterWork.Direct): WorkspaceDocument {
@@ -124,8 +125,12 @@ internal object WorkspaceMaterialEdits {
 
     /** [entries] added under [folderId], each under its folder path, the folders made as needed. */
     fun add(document: WorkspaceDocument, entries: List<WorkspaceMaterialFiles.Entry>, folderId: String?,
-            checkCancelled: () -> Unit = {}): WorkspaceDocument {
-        var library = document.layout.materials
+            checkCancelled: () -> Unit = {}): WorkspaceDocument =
+        addEntries(document, entries, folderId, emptyList(), checkCancelled).first
+
+    private fun addEntries(document: WorkspaceDocument, entries: List<WorkspaceMaterialFiles.Entry>, folderId: String?,
+                           placedAssetIds: List<String?>, checkCancelled: () -> Unit): Pair<WorkspaceDocument, List<String>> {
+        val library = document.layout.materials
         requireFolder(library, folderId)
         val folders = ArrayList(library.folders); val items = ArrayList(library.items)
         val ids = HashSet<String>().apply { folders.mapTo(this) { it.id }; items.mapTo(this) { it.id } }
@@ -141,40 +146,84 @@ internal object WorkspaceMaterialEdits {
             }
             return parent
         }
-        for (entry in entries) {
+        val placedItems = if (placedAssetIds.any { it != null }) indexPlacedAssets(document) else mutableMapOf()
+        val linked = entries.mapIndexed { index, entry ->
             checkCancelled()
             val folder = folderFor(entry)
-            val id = StableIds.fresh(StableIds.stem("mat_", folder, entry.name, WorkspaceRevisions.rasterDigest(entry.raster.rgba), entry.origin)) { it in ids }
-            ids += id
+            val digest = WorkspaceRevisions.rasterDigest(entry.raster.rgba)
+            val name = requireName(entry.name)
             // A drawing renders with the document's drawing kit, which a file read on its own cannot know.
             val raster = entry.svg?.let { WorkspaceVectorDrawing.render(it, document.layout.drawingKit, entry.raster.width, entry.raster.height) } ?: entry.raster
-            items += MaterialItem(id, requireName(entry.name), folder, entry.kind, raster, entry.placement, entry.svg,
+            val candidate = MaterialItem("", name, folder, entry.kind, raster, entry.placement, entry.svg,
                 origin = entry.origin, opacity = entry.opacity, visible = entry.visible,
                 placementWidth = entry.placementWidth, placementHeight = entry.placementHeight, tags = entry.tags, reference = entry.reference)
+            val assetStem = placedAssetIds.getOrNull(index)?.let { assetId -> placedAssetStem(assetId, candidate, digest) }
+            val existing = assetStem?.let(placedItems::get)?.firstOrNull { item ->
+                item.copy(id = "", origin = candidate.origin, raster = raster) == candidate &&
+                    WorkspaceMaterialLinks.shows(item.raster, raster)
+            }
+            if (existing != null) existing.id else {
+                val stem = assetStem ?: StableIds.stem("mat_", folder, entry.name, digest, entry.origin)
+                val id = StableIds.fresh(stem) { it in ids }
+                ids += id
+                val item = candidate.copy(id = id)
+                items += item
+                assetStem?.let { placedItems.getOrPut(it) { arrayListOf() }.add(item) }
+                id
+            }
         }
-        library = MaterialLibrary(folders, items)
-        return document.withLibrary(library)
+        return document.withLibrary(MaterialLibrary(folders, items)) to linked
+    }
+
+    private fun placedAssetStem(assetId: String, item: MaterialItem, digest: String) =
+        StableIds.stem(PLACED_ASSET_PREFIX, assetId, item.folderId, item.name, digest, item.raster.width, item.raster.height,
+            item.placement, item.placementWidth, item.placementHeight, item.opacity, item.visible, item.reference)
+
+    /** Match old library items by the link and origin written by the original Layers adoption. */
+    private fun indexPlacedAssets(document: WorkspaceDocument): MutableMap<String, MutableList<MaterialItem>> {
+        fun stemOf(id: String) = id.substringBeforeLast('_').takeIf { id.substringAfterLast('_').toIntOrNull() != null } ?: id
+        val byLayer = document.source.layers.mapNotNull { layer ->
+            (layer as? WorkspaceSourceMetadata)?.sourceAssetId?.let { layer.id.raw to it }
+        }.toMap()
+        val originPrefix = "${WorkspaceMaterialLinks.LAYERS_FOLDER}#"
+        val result = mutableMapOf<String, MutableList<MaterialItem>>()
+        for (item in document.layout.materials.items) {
+            val stem = if (item.id.startsWith(PLACED_ASSET_PREFIX)) {
+                PLACED_ASSET_PREFIX + item.id.removePrefix(PLACED_ASSET_PREFIX).substringBefore('_')
+            } else {
+                if (!item.origin.startsWith(originPrefix)) continue
+                val layerId = item.origin.removePrefix(originPrefix)
+                val assetId = byLayer[layerId] ?: continue
+                if (document.layout.layerMaterials[layerId] != item.id || layerId in document.deletedLayerIds) continue
+                val digest = WorkspaceRevisions.rasterDigest(item.raster.rgba)
+                // A fork or a material imported from elsewhere is an independent item.
+                val oldStem = StableIds.stem("mat_", item.folderId, item.name, digest, item.origin)
+                if (item.id != oldStem && stemOf(item.id) != oldStem) continue
+                placedAssetStem(assetId, item, digest)
+            }
+            result.getOrPut(stem) { arrayListOf() }.add(item)
+        }
+        return result
     }
 
     /**
      * [document] with its source layers added as materials in a folder named [folderName], after [fileName] unless
      * given (its groups as subfolders), each layer linked to its own material ([WorkspaceLayout.layerMaterials]); only
-     * layers [only] names when given. The materials share the layers' pixels.
+     * layers [only] names when given. The materials share the layers' pixels. [sharePlacedAssets] lets equivalent
+     * snapshots of one placed legacy asset use a single material. Placement and pixel defaults belong to each variant.
      */
     fun addLinked(document: WorkspaceDocument, fileName: String,
                   folderName: String = fileName.substringBeforeLast('.').ifEmpty { fileName },
-                  checkCancelled: () -> Unit = {}, only: Set<String>? = null): WorkspaceDocument {
+                  checkCancelled: () -> Unit = {}, only: Set<String>? = null, sharePlacedAssets: Boolean = false): WorkspaceDocument {
         val layers = document.source.layers.filter { it.raster.width > 0 && it.raster.height > 0 && (only == null || it.id.raw in only) }
         if (layers.isEmpty()) return document
         val art = if (only == null) document.source else WorkspaceSourceArt(document.source.widthPx, document.source.heightPx, layers, document.source.groups)
         // Entries come in the layers' order; a reference layer's material places as a reference again.
         val entries = WorkspaceMaterialFiles.layered(art, listOf(WorkspaceMaterialFiles.name(folderName, "source")), fileName, checkCancelled)
             .mapIndexed { index, entry -> entry.copy(fileFolder = 0, reference = layers.getOrNull(index)?.id?.raw in document.layout.referenceLayerIds) }
-        val before = document.layout.materials.items.size
-        val added = add(document, entries, null, checkCancelled)
-        val items = added.layout.materials.items.drop(before)
-        check(items.size == layers.size) { "Every layer becomes one material" }
-        return added.copy(layout = added.layout.copy(layerMaterials = added.layout.layerMaterials + layers.map { it.id.raw }.zip(items.map { it.id })))
+        val placedAssetIds = if (sharePlacedAssets) layers.map { (it as? WorkspaceSourceMetadata)?.sourceAssetId } else emptyList()
+        val (added, itemIds) = addEntries(document, entries, null, placedAssetIds, checkCancelled)
+        return added.copy(layout = added.layout.copy(layerMaterials = added.layout.layerMaterials + layers.map { it.id.raw }.zip(itemIds)))
     }
 
     fun createFolder(document: WorkspaceDocument, name: String, parentId: String?, id: String?): WorkspaceDocument {

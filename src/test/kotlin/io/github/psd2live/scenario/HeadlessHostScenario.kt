@@ -93,6 +93,66 @@ class HeadlessHostScenario {
 		}
 	}
 
+	@Test fun registeredAssetPlacementsShareMaterialsAndKeepTheirExistingContract() = runBlocking {
+		val image = Characters.disc(temp, size = 32)
+		val archive = temp.resolve("registered.psd2live")
+		var materialId = ""
+		HeadlessPresentation().use { presentation ->
+			WorkspaceHost(presentation, temp.resolve("source")).use { host ->
+				presentation.attach(host)
+				WorkspaceOperations(host).use { operations ->
+					val agent = Agent(host, createAgentMcpServer(host, operations, AgentToolProfile.CORE))
+					agent.edit("project_create", "width" to 128, "height" to 128, "discard_unsaved" to true)
+					agent.edit("material_import", "paths" to listOf(image.toString()))
+					val base = agent.call("material_list", req()).getValue("items").jsonArray.single().jsonObject.getValue("id").jsonPrimitive.content
+					agent.edit("layer_place", "material_id" to base, "layer_id" to "source")
+					val prior = host.snapshot().revisionId
+					val reference = agent.edit("asset_prepare_reference", "layer_id" to "source", "piece_id" to "Generated prop",
+						"background_color" to "#FFFFFF", "target_long_edge" to 64,
+						"target_anchors" to mapOf("root" to mapOf("x" to 65, "y" to 52), "tip" to mapOf("x" to 65, "y" to 75)))
+					val asset = agent.edit("asset_import_png", "reference_id" to reference.getValue("id").jsonPrimitive.content,
+						"png_path" to image.toString(), "require_transparency" to true)
+					val assetId = asset.getValue("assetId").jsonPrimitive.content
+					val registration = agent.edit("asset_register", "asset_id" to assetId, "mode" to "absolute",
+						"transform" to mapOf("x" to 20, "y" to 30, "scale_x" to 1))
+					assertEquals(prior, host.snapshot().revisionId, "Staging and registering are auxiliary edits")
+					val registrationId = registration.getValue("id").jsonPrimitive.content
+					suspend fun place(id: String, trim: Boolean) = agent.edit("layer_add_from_asset", "asset_id" to assetId,
+						"registration_id" to registrationId, "name" to "Generated prop", "layer_id" to id, "trim_transparent" to trim)
+					val first = place("one", false)
+					assertEquals("one", first.getValue("affectedLayerIds").jsonArray.single().jsonPrimitive.content)
+					assertTrue(first.getValue("applied").jsonPrimitive.boolean)
+					place("two", false)
+					place("trimmed", true)
+					val materials = agent.call("material_list", req("recursive" to true, "query" to "Generated prop")).getValue("items").jsonArray.map { it.jsonObject }
+					assertEquals(2, materials.size, "Identical placements share an item; a crop is a separate default")
+					val full = materials.single { it.getValue("width").jsonPrimitive.int == 32 }
+					materialId = full.getValue("id").jsonPrimitive.content
+					assertEquals(2, full.getValue("references").jsonPrimitive.int)
+					for (id in listOf("one", "two")) {
+						val sample = agent.call("source_sample_color", req("layer_id" to id, "x" to 20, "y" to 30))
+						assertEquals(0, sample.getValue("rgba").jsonArray[3].jsonPrimitive.int)
+					}
+					agent.edit("project_save_as", "path" to archive.toString())
+				}
+			}
+		}
+		HeadlessPresentation().use { presentation ->
+			WorkspaceHost(presentation, temp.resolve("receiver")).use { host ->
+				presentation.attach(host)
+				WorkspaceOperations(host).use { operations ->
+					val agent = Agent(host, createAgentMcpServer(host, operations, AgentToolProfile.CORE))
+					agent.edit("project_open", "path" to archive.toString())
+					val item = agent.call("material_get", req("id" to materialId))
+					assertEquals(listOf("one", "two"), item.getValue("layers").jsonArray.map { it.jsonPrimitive.content })
+					agent.edit("layer_place", "material_id" to materialId, "layer_id" to "from-library")
+					val reused = agent.call("material_get", req("id" to materialId))
+					assertEquals(listOf("from-library", "one", "two"), reused.getValue("layers").jsonArray.map { it.jsonPrimitive.content })
+				}
+			}
+		}
+	}
+
 	@Test fun timelineAidsKeepTheStateWhenNothingChangesAndADeletedMotionsIdStaysTaken() = runBlocking {
 		HeadlessPresentation().use { presentation ->
 			WorkspaceHost(presentation, temp.resolve("store")).use { host ->
