@@ -126,7 +126,6 @@ import java.awt.Cursor
 
 private val ROW_HEIGHT = 22.dp
 private val RULER_HEIGHT = 20.dp
-private const val MOTION_KEY_FIELD = "motion-key-field"
 private const val MOTION_CLIP_FIELD = "motion-clip-field"
 
 /** Distinct hues for curves, cycled by track index. */
@@ -1485,7 +1484,7 @@ private fun KeyInspector(
 			ToolbarLabel(tr("animation.editor.time"))
 			CompactNumberSpinner(
 				value = key.time.toDouble(),
-				onValueChange = { value -> viewModel.updateSelectedMotionKeys { _, k -> k.copy(time = value.toFloat()) } },
+				onValueChange = { value -> viewModel.stageMotionKeyField { _, k -> k.copy(time = value.toFloat()) } },
 				min = 0.0,
 				max = clip.duration.toDouble(),
 				step = 1.0 / clip.fps,
@@ -1493,14 +1492,13 @@ private fun KeyInspector(
 				unit = "s",
 				height = 22.dp,
 				modifier = Modifier.width(80.dp),
-				onEditStart = { viewModel.beginEditorField(MOTION_KEY_FIELD) },
-				onEditEnd = { viewModel.endEditorField(MOTION_KEY_FIELD) },
+				onEditEnd = viewModel::commitMotionKeyField,
 			)
 			ToolbarLabel(tr("animation.editor.value"))
 			val span = parameter?.let { it.max - it.min } ?: 1f
 			CompactNumberSpinner(
 				value = key.value.toDouble(),
-				onValueChange = { value -> viewModel.updateSelectedMotionKeys { _, k -> k.copy(value = value.toFloat()) } },
+				onValueChange = { value -> viewModel.stageMotionKeyField { _, k -> k.copy(value = value.toFloat()) } },
 				// A repeating parameter's keys may run turns past its range.
 				min = (parameter?.let { MotionLoops.keyLimits(it).start } ?: -100000f).toDouble(),
 				max = (parameter?.let { MotionLoops.keyLimits(it).endInclusive } ?: 100000f).toDouble(),
@@ -1508,8 +1506,7 @@ private fun KeyInspector(
 				decimals = if (span > 5f) 1 else 2,
 				height = 22.dp,
 				modifier = Modifier.width(80.dp),
-				onEditStart = { viewModel.beginEditorField(MOTION_KEY_FIELD) },
-				onEditEnd = { viewModel.endEditorField(MOTION_KEY_FIELD) },
+				onEditEnd = viewModel::commitMotionKeyField,
 			)
 		} else {
 			Text(tr("animation.editor.selectedKeys", keys.size), color = colors.textPrimary, style = typography.caption.copy(fontSize = 10.5.sp))

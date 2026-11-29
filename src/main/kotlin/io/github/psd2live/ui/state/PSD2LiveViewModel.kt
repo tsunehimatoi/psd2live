@@ -2624,6 +2624,7 @@ class PSD2LiveViewModel : AutoCloseable {
         modifiers.close()
         materials.close()
         timelineGestures.clear()
+        pendingMotionKeyField = null
         canvasGestures.clear()
         previewRebuildJob?.cancel()
         if (cancelActiveWork) activeWorkJob?.cancel()
@@ -3061,6 +3062,7 @@ class PSD2LiveViewModel : AutoCloseable {
 		canvasGestures.flush()
 		commitParameterScrub()
 		editorSessions.flush()
+		commitMotionKeyField()
 	}
 
     private fun editorChanged(summary: String? = null) {
@@ -4778,10 +4780,46 @@ class PSD2LiveViewModel : AutoCloseable {
 		motionEditor.selection = emptySet()
 	}
 
-	/** Edits the selected keys in place: interpolation, handles, or a typed time or value. */
+	private data class MotionKeyFieldEdit(
+		val generation: Long,
+		val expectedState: String,
+		val clip: MotionClip,
+		val selection: Set<MotionKeyRef>,
+		val transform: (String, MotionKey) -> MotionKey,
+	)
+
+	private var pendingMotionKeyField: MotionKeyFieldEdit? = null
+
+	/** Keystrokes update the field's draft. Blur, idle, a step button or project save commits it once. */
+	internal fun stageMotionKeyField(transform: (String, MotionKey) -> MotionKey) {
+		val pending = pendingMotionKeyField
+		if (pending != null) {
+			pendingMotionKeyField = pending.copy(transform = transform)
+			return
+		}
+		val clip = editingMotionClip() ?: return
+		val selection = motionEditor.selection.takeIf { it.isNotEmpty() } ?: return
+		val expected = currentWorkspaceState() ?: return
+		pendingMotionKeyField = MotionKeyFieldEdit(_state.value.projectOpenGeneration, expected, clip, selection, transform)
+	}
+
+	internal fun commitMotionKeyField() {
+		val edit = pendingMotionKeyField ?: return
+		pendingMotionKeyField = null
+		if (_state.value.projectOpenGeneration != edit.generation) return
+		applyMotionKeyEdit(edit.clip, edit.selection, edit.expectedState, edit.transform)
+	}
+
+	/** Edits the selected keys in place, for menu or other single-step actions. */
 	fun updateSelectedMotionKeys(transform: (String, MotionKey) -> MotionKey) {
 		val clip = editingMotionClip() ?: return
 		val selection = motionEditor.selection.takeIf { it.isNotEmpty() } ?: return
+		val expected = currentWorkspaceState() ?: return
+		applyMotionKeyEdit(clip, selection, expected, transform)
+	}
+
+	private fun applyMotionKeyEdit(clip: MotionClip, selection: Set<MotionKeyRef>, expected: String,
+	                               transform: (String, MotionKey) -> MotionKey) {
 		val ranges = motionKeyLimits()
 		val moved = mutableSetOf<MotionKeyRef>()
 		val replacements = mutableListOf<kotlinx.serialization.json.JsonObject>()
@@ -4793,11 +4831,15 @@ class PSD2LiveViewModel : AutoCloseable {
 				value = if (range != null) edited.value.coerceIn(range) else edited.value,
 			).also { next ->
 				moved += MotionKeyRef(id, next.time)
-				replacements += kotlinx.serialization.json.buildJsonObject { put("parameter", id); put("from_time", key.time); put("key", motionKeyJson(next)) }
+				if (next != key) replacements += kotlinx.serialization.json.buildJsonObject {
+					put("parameter", id); put("from_time", key.time); put("key", motionKeyJson(next))
+				}
 			}
 		}
-		editTimeline("replace_keys", kotlinx.serialization.json.buildJsonObject { put("keys", kotlinx.serialization.json.JsonArray(replacements)) })
-		motionEditor.selection = moved
+		if (replacements.isEmpty()) return
+		editTimeline("replace_keys", kotlinx.serialization.json.buildJsonObject { put("keys", kotlinx.serialization.json.JsonArray(replacements)) },
+			source = clip, expectedState = expected)
+		if (editingMotionClip()?.id == clip.id && motionEditor.selection == selection) motionEditor.selection = moved
 	}
 
 	fun copySelectedMotionKeys() {

@@ -10,6 +10,7 @@ import io.github.psd2live.core.MotionCurve
 import io.github.psd2live.core.MotionCurveMath
 import io.github.psd2live.core.MotionInterpolation
 import io.github.psd2live.core.MotionKey
+import io.github.psd2live.core.MotionKeyRef
 import io.github.psd2live.core.MotionTemplate
 import io.github.psd2live.core.ParameterController
 import io.github.psd2live.core.ParameterMotionRecording
@@ -233,6 +234,25 @@ class AnimationAuthoringUiTest {
 				assertEquals(-1f, lipKeys.first().value)
 				assertEquals(-1f, lipKeys.last().value)
 				assertTrue(lipKeys.any { it.value > 0f })
+
+				// Typing into the numeric field stages each valid prefix. Project save flushes only the final value.
+				val beforeField = workspace.history()
+				val selected = lipKeys[1]
+				withContext(Dispatchers.Main) {
+					vm.motionEditor.selection = setOf(MotionKeyRef(mouth, selected.time))
+					vm.stageMotionKeyField { _, key -> key.copy(value = 0f) }
+					vm.stageMotionKeyField { _, key -> key.copy(value = 0.4f) }
+					vm.stageMotionKeyField { _, key -> key.copy(value = 0.42f) }
+					assertFalse(vm.state.value.workspaceEditBusy)
+					assertEquals(bakedLip, workspace.motionClips().single { it.id == lipClipId })
+					vm.flushEditorFields()
+				}
+				withTimeout(5_000) { while (vm.state.value.workspaceEditBusy) delay(10) }
+				val changed = workspace.motionClips().single { it.id == lipClipId }
+				assertEquals(lipKeys.map { if (it == selected) it.copy(value = 0.42f) else it }, changed.curve(mouth)?.keys)
+				val afterField = workspace.history()
+				assertEquals(beforeField.nodes.size + 1, afterField.nodes.size)
+				assertEquals(beforeField.headNodeId, afterField.nodes.single { it.isHead }.parentId)
 
 				// Cancel on Main before the queued bake enters its coroutine body.
 				val clipsBeforeCancel = workspace.motionClips()
