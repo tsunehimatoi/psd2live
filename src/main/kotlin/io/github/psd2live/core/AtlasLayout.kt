@@ -12,6 +12,7 @@ import java.awt.image.BufferedImage
 import java.lang.ref.SoftReference
 import java.nio.file.Path
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import javax.imageio.ImageIO
 
 /**
@@ -148,10 +149,18 @@ internal object AtlasLayout {
         val byPage = items.groupBy { placements.getValue(it.id).page }
         // Pages compose independently, in parallel; the list keeps page order. Workers watch the caller's interrupt.
         val caller = Thread.currentThread()
+        // The global cache does not serialize misses. Within this pack, identical cold pages need one result.
+        val composed = if (pageCount > 1) ConcurrentHashMap<Recipe, AtlasPage>(pageCount) else null
         val compose = java.util.stream.IntStream.range(0, pageCount).mapToObj { index ->
             if (caller.isInterrupted) throw InterruptedException()
             val tiles = byPage[index].orEmpty().map { Tile(it.texture, placements.getValue(it.id), masks[it.id]) }
-            page(pageSize, tiles, previous?.pages?.getOrNull(index), caller)
+            val recipe = recipe(pageSize, tiles)
+            val base = previous?.pages?.getOrNull(index)
+            when {
+                base?.recipe == recipe -> base
+                composed == null -> page(recipe, tiles, base, caller)
+                else -> composed.computeIfAbsent(recipe) { page(it, tiles, base, caller) }
+            }
         }
         val pages: List<AtlasPage> = (if (pageCount > 1) compose.parallel() else compose).toList()
         if (caller.isInterrupted) throw InterruptedException()
@@ -426,9 +435,9 @@ internal object AtlasLayout {
         { t -> compareByDescending<Int> { t[it].height }.thenByDescending { t[it].width }.thenBy { it } },
     )
 
-    /** One tile of a 1:1 page: its rectangle, the digest of the raster drawn there and the cells it may write ("" for all). */
-    internal data class TileKey(val x: Int, val y: Int, val width: Int, val height: Int, val digest: String, val mask: String = "",
-                                val rotation: Float = 0f) {
+    /** One tile's rectangle, source raster shape and digest, and the cells it may write ("" for all). */
+    internal data class TileKey(val x: Int, val y: Int, val width: Int, val height: Int, val rasterWidth: Int,
+                                val rasterHeight: Int, val digest: String, val mask: String, val rotation: Float) {
         /** The page rows the tile writes: its rectangle's, or its turned box's. */
         val rows: IntRange get() = if (rotation == 0f) y until y + height else
             TileTurn.bounds(x.toFloat(), y.toFloat(), width.toFloat(), height.toFloat(), rotation).let { b -> kotlin.math.floor(b[1]).toInt() until kotlin.math.ceil(b[3]).toInt() }
@@ -437,24 +446,26 @@ internal object AtlasLayout {
     /** All a 1:1 page's pixels depend on: its side and its tiles, top to bottom. */
     internal data class Recipe(val size: Int, val tiles: List<TileKey>)
 
+    private fun recipe(size: Int, tiles: List<Tile>): Recipe = Recipe(size, tiles.map { tile ->
+        val raster = tile.texture.raster
+        TileKey(tile.at.x, tile.at.y, tile.at.width, tile.at.height, raster.width, raster.height,
+            RasterDigest.of(raster.rgba), tile.mask?.key ?: "", tile.at.rotation)
+    }.sortedWith(compareBy<TileKey> { it.y }.thenBy { it.x }))
+
     private val pageCache = object : LinkedHashMap<Recipe, SoftReference<AtlasPage>>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Recipe, SoftReference<AtlasPage>>?) = size > PAGE_CACHE_CAPACITY
     }
     private const val PAGE_CACHE_CAPACITY = 8
 
     /**
-     * One page of [tiles] (texture layers and where they go): [base] itself when it has the same recipe, else a
-     * cached page of that recipe, else a newly composed one. A composed page differs from [base] - the page it
+     * One page of [tiles]: a cached page of [recipe] or a newly composed one. A composed page differs from [base] - the page it
      * replaces - only in the rows of the tiles the two recipes do not share, so its preview encoding reuses
      * [base]'s other strips. A tile whose size is not its raster's is resampled ([RasterResample]); its digest
      * and size together still determine its pixels.
      */
-    private fun page(size: Int, tiles: List<Tile>, base: AtlasPage?, caller: Thread): AtlasPage {
-        val recipe = Recipe(size, tiles.map { tile ->
-            TileKey(tile.at.x, tile.at.y, tile.at.width, tile.at.height, RasterDigest.of(tile.texture.raster.rgba), tile.mask?.key ?: "", tile.at.rotation)
-        }.sortedWith(compareBy<TileKey> { it.y }.thenBy { it.x }))
-        if (base?.recipe == recipe) return base
+    private fun page(recipe: Recipe, tiles: List<Tile>, base: AtlasPage?, caller: Thread): AtlasPage {
         synchronized(pageCache) { pageCache[recipe]?.get()?.let { return it } }
+        val size = recipe.size
         val dirtyRows = base?.recipe?.takeIf { it.size == size }?.let { old ->
             val kept = old.tiles.toHashSet().apply { retainAll(recipe.tiles.toSet()) }
             java.util.BitSet().apply { for (tile in old.tiles + recipe.tiles) if (tile !in kept) tile.rows.let { set(maxOf(0, it.first), maxOf(0, it.last + 1)) } }

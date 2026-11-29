@@ -7,16 +7,26 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import io.github.psd2live.application.WorkspaceDocumentCommands
 import io.github.psd2live.application.WorkspaceCloseReason
 import io.github.psd2live.application.WorkspaceRenderCoordinator
 import io.github.psd2live.application.WorkspaceEditObservation
 import io.github.psd2live.application.WorkspaceDocumentOperation
+import io.github.psd2live.application.WorkspacePreviewBuilder
+import io.github.psd2live.application.WorkspaceRuntime
 import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.core.*
 import io.github.psd2live.document.WorkspaceSourceArt
 import io.github.psd2live.document.WorkspaceSourceLayer
+import io.github.psd2live.document.TextureOverride
+import io.github.psd2live.document.TexturePin
+import io.github.psd2live.format.compile.document.ContentHash
 import io.github.psd2live.format.eval.P2lRuntime
 import io.github.psd2live.project.WorkspaceDocument
+import io.github.psd2live.project.ProjectRepository
+import io.github.psd2live.project.ProjectSaveCapture
+import io.github.psd2live.project.WorkspaceStore
+import io.github.psd2live.targets.cubism.Moc3Target
 import io.github.psd2live.render.SkiaGpu
 import io.github.psd2live.render.WindowPixelMeasurements
 import io.github.psd2live.ui.state.CanvasMode
@@ -34,6 +44,7 @@ import kotlinx.serialization.json.*
 import org.umamo.format.art.*
 import java.io.File
 import java.security.MessageDigest
+import java.util.HexFormat
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.ConcurrentHashMap
@@ -96,6 +107,101 @@ class WindowActivationTool {
             out.resolve("report.csv").writeText(report.toString())
         } finally {
             edt { viewModel.close(); desktop.prepareClose(WorkspaceCloseReason.DISCARDED); desktop.close() }
+        }
+    }
+
+    @Test fun auditBatchAtlasPages() = runBlocking<Unit> {
+        requireTools()
+        val (document, model) = fixture(0)
+        val builder = WorkspacePreviewBuilder()
+        val rows = mutableListOf("batch,member,page,canonical_png_sha256")
+        var batch = 0
+        var member = 0
+        val runtime = WorkspaceRuntime<RigPreviewModel>({ builder.build(it) }, rebuildFrom = { next, previous ->
+            builder.build(next, previous).also { candidate ->
+                member++
+                requireNotNull(candidate.modifierAuthorAtlas).pages.forEachIndexed { index, page ->
+                    rows += "$batch,$member,$index,${digest(page.png)}"
+                }
+            }
+        })
+        try {
+            runtime.install(runtime.state.value.state, "atlas-audit", document, model)
+            val commands = WorkspaceDocumentCommands(runtime)
+            for (ordinal in 1..35) {
+                batch = ordinal
+                member = 0
+                val before = runtime.capture()
+                val edits = replacementOperations(ordinal)
+                val commit = commands.execute(before.projectId, before.state, "Atlas audit $ordinal", edits, MutationAuthor.USER)
+                check(commit.applied && member == edits.size)
+            }
+            val out = output("atlas-page-audit")
+            out.resolve("batch-pages.csv").writeText(rows.joinToString("\n", postfix = "\n"))
+            val last = runtime.capture()
+            val exported = exportDigests(last.model)
+            out.resolve("batch-export.txt").writeText(exported)
+            val repository = ProjectRepository()
+            val archive = out.resolve("batch.psd2live").toPath().toAbsolutePath()
+            repository.save(ProjectSaveCapture(last.projectId, runtime.history(), JsonObject(emptyMap()), null,
+                WorkspaceStore(out.resolve("store").toPath()), auxiliary = last.auxiliary), archive)
+            runtime.releaseBuildCaches()
+            repository.open(archive).use { reopened ->
+                val head = reopened.history.head()
+                check(head.node.revisionId == last.revision && reopened.history.nodes().size == 36)
+                val rebuilt = WorkspacePreviewBuilder().build(head.snapshot)
+                try { check(exportDigests(rebuilt) == exported) }
+                finally { rebuilt.modifierBuildOwner?.close() }
+            }
+        } finally { runtime.releaseBuildCaches() }
+    }
+
+    @Test fun measureIdenticalAtlasPages() = runBlocking<Unit> {
+        requireTools()
+        val (document, _) = fixture(0)
+        val rows = mutableListOf("sample,build_ms,atlas_layout_ms,atlas_wait_ms,page_slots,page_objects,canonical_png_objects")
+        val owners = linkedSetOf<ModifierBuildCacheOwner>()
+        val builder = WorkspacePreviewBuilder()
+        val out = output("atlas-page-audit")
+        val wasRecording = RigBuildProfile.recording
+        RigBuildProfile.recording = true
+        try {
+            for (ordinal in 1..35) {
+                val next = document.copy(
+                    source = fixtureSource(ordinal, identicalTiles = true),
+                    settings = JsonObject(document.settings + ("atlasSize" to JsonPrimitive(2048))),
+                    textureOverrides = (0..3).associate { "tile-$it" to TextureOverride(pin = TexturePin(it, 32, 32)) },
+                )
+                val measurement = RigBuildProfile.measureSuspending(RigBuildProfile.Operation("atlas", "", "", "identical pages", 4, 0)) {
+                    builder.build(next)
+                }
+                val model = measurement.value
+                model.modifierBuildOwner?.let(owners::add)
+                val pages = requireNotNull(model.modifierAuthorAtlas).pages
+                check(pages.size == 4 && pages.all { it.hasCanonicalPng && it.image.width == 2048 })
+                check(pages.all { it.png.contentEquals(pages.first().png) })
+                val pngs = pages.map { it.png }.distinct()
+                rows += String.format(Locale.ROOT, "%d,%.3f,%.3f,%.3f,%d,%d,%d", ordinal - 5, measurement.elapsedMillis,
+                    measurement.stages["pipeline: atlas layout"]?.first ?: 0.0,
+                    measurement.stages["modifier author: wait for atlas pages"]?.first ?: 0.0,
+                    pages.size, pages.distinct().size, pngs.size)
+                if (ordinal == 35) out.resolve("identical-export.txt").writeText(exportDigests(model))
+            }
+            out.resolve("identical-pages.csv").writeText(rows.joinToString("\n", postfix = "\n"))
+        } finally {
+            RigBuildProfile.recording = wasRecording
+            owners.forEach { it.close() }
+        }
+    }
+
+    private fun digest(bytes: ByteArray) = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+
+    private fun exportDigests(model: RigPreviewModel): String {
+        val ir = RigIrCompiler.compile(model)
+        val bundle = Moc3Target.bundle(ir, PSD2LivePipeline().moc3ExportOptions("atlas-audit", model.config))
+        return buildString {
+            appendLine("rig-ir ${ContentHash.of(ir)}")
+            bundle.files.sortedBy { it.name }.forEach { appendLine("${it.name} ${digest(it.bytes)}") }
         }
     }
 
@@ -462,14 +568,16 @@ class WindowActivationTool {
         }
     }
 
-    private fun fixture(index: Int): Pair<WorkspaceDocument, RigPreviewModel> {
-        val source = WorkspaceSourceArt(64, 64, List(4) { tile ->
-            val color = WindowPixelAudit.color(index, tile)
+    private fun fixtureSource(index: Int, identicalTiles: Boolean = false) = WorkspaceSourceArt(64, 64, List(4) { tile ->
+            val color = WindowPixelAudit.color(index, if (identicalTiles) 0 else tile)
             val rgba = ByteArray(24 * 24 * 4) { offset -> (color ushr when (offset % 4) { 0 -> 16; 1 -> 8; 2 -> 0; else -> 24 }).toByte() }
             WorkspaceSourceLayer(LayerId("tile-$tile"), "Tile $tile", "", SourceLayerKind.Raster, true, tile,
                 LayerBounds(tile % 2 * 32 + 4, tile / 2 * 32 + 4, 24, 24), 1f, false, LayerBlend.Normal,
                 ChannelMask.ALL, LayerRaster(24, 24, rgba), null, null, false)
         }, emptyList())
+
+    private fun fixture(index: Int): Pair<WorkspaceDocument, RigPreviewModel> {
+        val source = fixtureSource(index)
         val model = PSD2LivePipeline().apply { deferRuntimeBundles = true }.buildRawMeshExport(source,
             PipelineConfig(meshOnly = true, generatePhysics = false, exportMotions = false, exportMoc3 = false, atlasSize = 512))
         check(model.rig.puppet.drawables.isNotEmpty())

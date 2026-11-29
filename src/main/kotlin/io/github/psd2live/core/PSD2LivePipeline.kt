@@ -294,7 +294,7 @@ class PSD2LivePipeline {
 
 	private fun generateWithAtlasEncoding(inputs: GenerationInputs, config: PipelineConfig,
 	                                      progress: ProgressListener): GeneratedBase {
-		val pages = inputs.atlas.pages.filterNot { it.hasCanonicalPng }
+		val pages = inputs.atlas.pages.filterNot { it.hasCanonicalPng }.distinct()
 		if (pages.isEmpty()) return generatedBase(inputs, config, progress, materialsOnly = true)
 		// A fresh ordinary source uses this same atlas for the modifier IR. Mesh generation only needs its layout.
 		val encoding = FutureTask {
