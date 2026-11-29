@@ -3,9 +3,50 @@
 
 # 算法插件
 
-> **单版本与共享运行时架构**：当前绑定修改器使用规范 facade `version = 1`（`rig.scaffold` 保留 `v1` 与 `v2`）。`:algorithms:binding` 通过 `pluginPackages` 任务产出单一共享 `shared/runtime.jar`（入口 `ExpressionWorker`）与各类型的轻量 `<slug>/plugin.json` 清单；类型与清单数量以 `algorithms/binding/build.gradle.kts` 的声明及生成的 `index.txt` 为准。宿主按命令与文件摘要池化常驻工作进程并缓存输入/上下文资源哈希。外部插件可继续以任意语言实现 `protocol: 1` 工作进程协议。
-
 预设中的每个修改器通过算法接口求值。内置算法在应用进程内执行；外部算法是常驻工作进程，可使用 Python、Kotlin、Rust、C、C++ 或 C#。安装包可以包含多个算法。
+
+## 第一个自定义算法插件
+
+先用一个网格练习。[第一次从 PSD 做到导出](USER_GUIDE.md#1-第一次从-psd-做到导出)有可直接导入的 TML 素材。建议把项目另存一份作为练习。
+
+### 从模板编写并更新插件
+
+在 **设置 → MCP** 取本机连接信息，按[连接方法](../agent/MCP_AUTHORING.md)配置仓库的 `tools/mcp_proxy.py`。在运行编辑器的同一台机器上，用 JDK 21 和 Gradle 构建。应用从开发项目的 Gradle Wrapper、`PSD2LIVE_GRADLE_BIN` 或 PATH 等位置寻找 Gradle。若提示缺少 Gradle，可以把 `PSD2LIVE_GRADLE_BIN` 指向本机 Gradle 可执行文件后重新启动应用。对于带空格的路径，用 JSON 请求文件可避免 shell 引号问题。
+
+1. 用 `plugin_dev_contract` 查看 `environment`，再用 `plugin_dev_scaffold` 生成模板。下列路径为示例，请换成当前机器上尚未建立或为空的绝对目录。
+   ```bash
+   python3 tools/mcp_proxy.py call plugin_dev_contract '{"include_example":true}'
+   python3 tools/mcp_proxy.py call plugin_dev_scaffold '{"target_dir":"/absolute/path/learn-fade","plugin_id":"learn.fade","name":"练习透明度"}'
+   ```
+2. 用 `plugin_dev_register` 注册同一目录，传入 `mode: "managed_build"`。将返回的 `source_id` 交给 `plugin_dev_build`。首次构建会从应用准备插件 SDK。使用命令行代理时，它会等待后台任务结束。
+   ```bash
+   python3 tools/mcp_proxy.py call plugin_dev_register '{"source":"/absolute/path/learn-fade","mode":"managed_build"}'
+   python3 tools/mcp_proxy.py call plugin_dev_build '{"source_id":"<上一步返回的 source_id>"}'
+   ```
+3. 在编辑器选一个网格，在右侧 **预设 → 添加预设 → 自定义扩展** 中添加刚构建的「练习透明度」。模板将所选网格的不透明度乘以 `factor`。用默认值 `0.5` 确认效果。改一次倍率，观察同一网格的「检视面板 → 不透明度」，然后改回 `0.5` 并保存练习项目。
+4. 在生成目录找到 `PluginWorker.kt`，把 `mesh.opacity * factor` 改为 `mesh.opacity * factor * factor`。回到修改器详情点 **更新代码…**，选注册的源码目录，再点 **构建并应用**。倍率为 `0.5` 时，结果应从原不透明度的一半变成四分之一。用 `Ctrl+Z` 对照旧结果，重做后保存重开以确认新版仍生效。
+5. 构建失败时，查看对话框显示的错误与构建日志。修正源码或 Gradle 路径，再对同一个实例点 **构建并应用**。正在使用的版本会保留，直到新候选包成功通过求值并提交。采用后的开发产物保留在本地，以供历史重放使用。
+
+### 安装已有的插件包
+
+1. 打开 **设置 → 算法插件**，在「插件路径 / Git 地址」旁点 **浏览**，选择可信的 ZIP，再点 **安装**。在「已安装插件」确认该包已启用。
+2. 回到 **编辑**，选择插件支持的网格等对象，再到 **预设 → 添加预设 → 算法插件** 选中插件并确认。添加完成后，检查修改器状态和实际画面。
+3. 若显示 **插件缺失**，在「算法插件」重新启用它，或重装当时使用的同一个包。项目记录包的版本和摘要。若显示 **出错自动停用**，在实例详情查看失败原因。练习时可撤销本次添加，再从上面的源码模板继续。
+
+要练习构建和安装 ZIP，可在仓库根目录使用 JDK 21 和 Python 3 打包 Kotlin 示例：
+
+```bash
+./gradlew buildPluginExample
+python3 examples/plugins/package.py --payload build/plugin-example --output build/plugins/kotlin.zip --language kotlin --platform jvm -- '$JAVA' -jar worker.jar
+```
+
+安装时选择 `build/plugins/kotlin.zip`。保留命令中 `$JAVA` 的字面值，由 PSD2Live 提供 Java。Windows 上用 `.\gradlew.bat`，在 PowerShell 中可将 `python3` 换成 `python`。
+
+PSD2Live 3.8.5 中，`kotlin · Fade` 可构建并安装，但在 TML 项目只选一个头饰网格时会报 `Plugin write is outside declared targets`。要在该版本练习可见的透明度变化，请用上面的源码模板。
+
+## 内置算法和历史版本
+
+> **单版本与共享运行时架构**：当前绑定修改器使用规范 facade `version = 1`（`rig.scaffold` 保留 `v1` 与 `v2`）。`:algorithms:binding` 通过 `pluginPackages` 任务产出单一共享 `shared/runtime.jar`（入口 `ExpressionWorker`）与各类型的轻量 `<slug>/plugin.json` 清单；类型与清单数量以 `algorithms/binding/build.gradle.kts` 的声明及生成的 `index.txt` 为准。宿主按命令与文件摘要池化常驻工作进程并缓存输入/上下文资源哈希。外部插件可继续以任意语言实现 `protocol: 1` 工作进程协议。
 
 内置算法按类型和算法修订号分别列入插件目录，各项独立启停；摆动、模拟、物理、动作、表情开关、眉眼透发、皮肤裁切及绑定结构具有独立的 Kotlin 实现入口。新建实例记录 `builtin.*` 包身份、完整版本和内容摘要；已独立打包的算法覆盖完整包，其余入口仍使用字节码摘要。摘要不匹配时显示不可用，不自动替换。历史工程中没有插件引用的内置实例继续按原算法修订读取，不在打开时重写历史。`id=builtin,digest=builtin` 仅作为旧接口的整体启停兼容入口。
 

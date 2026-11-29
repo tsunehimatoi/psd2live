@@ -22,7 +22,7 @@ python tools/examples/fetch.py --case tml
 ./gradlew run --args="--input examples/tml/psd-input/tml.psd --output build/example-output"
 ```
 
-Windows 也可以直接运行根目录的 `run-gui.bat`。不带参数启动 GUI；带参数进入 CLI，此时必须提供 `--input`（`--help` 除外）。CLI 从 PSD 直接生成导出文件，不产生可继续编辑的 `.psd2live` 工程。
+Windows 也可以直接运行根目录的 `run-gui.bat`。不带参数启动 GUI。`--input` 从 PSD 直接生成导出文件，适合无显示环境下验证读取和导出。要选择导入引导中的预设、交互试动和保存可编辑的 `.psd2live`，请走[桌面流程](USER_GUIDE.md#1-第一次从-psd-做到导出)。已有 `.psd2live` 可在无界面环境中交给下文的 `export` 命令重开并导出当前历史状态。
 
 ## CLI 参数
 
