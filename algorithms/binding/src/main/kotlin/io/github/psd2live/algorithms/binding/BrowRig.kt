@@ -125,13 +125,19 @@ class BrowRig(val fit: BrowFit, private val lift: Float, private val options: Br
 	/** The brow's grid: its height by its angle (when `brow.shape` is on). Deltas are over the parent [frame]. */
 	fun grid(positions: FloatArray, frame: Bounds, browY: ParameterId, browAngle: ParameterId): KeyformGrid<MeshDeltaForm> {
         checkpoint()
-		val ys = floatArrayOf(-1f, 0f, 1f)
-		val angles = if (options.shape) floatArrayOf(-1f, -0.5f, 0f, 0.5f, 1f) else null
+		val axes = gridAxes(browY, browAngle)
+		val ys = axes.first().keys
+		val angles = axes.getOrNull(1)?.keys
 		val cells = ArrayList<KeyformCell<MeshDeltaForm>>()
 		for ((a, angle) in (angles ?: floatArrayOf(0f)).withIndex()) for ((i, y) in ys.withIndex()) {
 			cells += KeyformCell(if (angles != null) intArrayOf(i, a) else intArrayOf(i), form(positions, frame) { px, py -> delta(px, py, y = y, angle = angle) })
 		}
-		return KeyformGrid(listOfNotNull(KeyformAxis(browY, ys), angles?.let { KeyformAxis(browAngle, it) }), cells)
+		return KeyformGrid(axes, cells)
+	}
+
+	internal fun gridAxes(browY: ParameterId, browAngle: ParameterId): List<KeyformAxis> = buildList {
+		add(KeyformAxis(browY, floatArrayOf(-1f, 0f, 1f)))
+		if (options.shape) add(KeyformAxis(browAngle, floatArrayOf(-1f, -0.5f, 0f, 0.5f, 1f)))
 	}
 
 	/** The brow's additive shapes: sideways and form (`brow.shape`), the blink's dip and a widened eye's lift (`brow.blink`). */
@@ -146,15 +152,24 @@ class BrowRig(val fit: BrowFit, private val lift: Float, private val options: Br
 			add(BlendShapeBinding(browX, floatArrayOf(-1f, 0f, 1f), 1, listOf(shape { x, y -> delta(x, y, x = -1f) }, null, shape { x, y -> delta(x, y, x = 1f) })))
 			add(BlendShapeBinding(browForm, floatArrayOf(-1f, 0f, 1f), 1, listOf(shape { x, y -> delta(x, y, form = -1f) }, null, shape { x, y -> delta(x, y, form = 1f) })))
 		}
-		if (options.blink) {
-			// Closed, the brow settles a little; widened, it lifts with the surprise. The neutral form is the open eye's.
-			val keys = if (wide) floatArrayOf(0f, 1f, 2f) else floatArrayOf(0f, 1f)
-			val forms = listOf(shape { x, y -> delta(x, y, dip = 0.25f * options.blinkDip) }, null) +
-				(if (wide) listOf(shape { x, y -> delta(x, y, y = 0.6f) }) else emptyList())
-			add(BlendShapeBinding(eyeOpen, keys, 1, forms))
-			// A smile closing the eye lifts the brow back, past the blink's dip, so the smile does not read as sorrow.
-			if (eyeSmile != null) add(BlendShapeBinding(eyeSmile, floatArrayOf(0f, 1f), 0, listOf(null, shape { x, y -> delta(x, y, y = 0.35f) })))
+		if (options.blink) addAll(blinkShapes(positions, frame, eyeOpen, if (wide) 2f else 1f, eyeSmile))
+	}
+
+	internal fun blinkShapes(positions: FloatArray, frame: Bounds, eyeOpen: ParameterId, maxOpen: Float,
+	                         eyeSmile: ParameterId?): List<BlendShapeBinding<MeshForm>> = buildList {
+		checkpoint()
+		fun shape(f: (Float, Float) -> Pair<Float, Float>) = MeshForm(form(positions, frame, f).positionDeltas)
+		val closed = shape { x, y -> delta(x, y, dip = 0.25f * options.blinkDip) }
+		// Stop at the live range and retain the interpolation of the original 1..2 widening motion.
+		val opening = if (maxOpen > 1f) {
+			val widened = shape { x, y -> delta(x, y, y = 0.6f * (maxOpen - 1f)) }
+			BlendShapeBinding(eyeOpen, floatArrayOf(0f, 1f, maxOpen), 1, listOf(closed, null, widened))
+		} else {
+			BlendShapeBinding(eyeOpen, floatArrayOf(0f, 1f), 1, listOf(closed, null))
 		}
+		add(opening)
+		// A smile closing the eye lifts the brow back, past the blink's dip.
+		if (eyeSmile != null) add(BlendShapeBinding(eyeSmile, floatArrayOf(0f, 1f), 0, listOf(null, shape { x, y -> delta(x, y, y = 0.35f) })))
 	}
 
 	private fun form(positions: FloatArray, frame: Bounds, f: (Float, Float) -> Pair<Float, Float>): MeshDeltaForm {

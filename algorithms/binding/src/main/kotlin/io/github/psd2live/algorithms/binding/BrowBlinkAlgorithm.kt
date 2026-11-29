@@ -9,9 +9,13 @@ import org.umamo.runtime.model.ParameterId
 /** Adds the fitted brow's blink, widening and smile response in the captured source frame. */
 class BrowBlinkAlgorithm : ReadingModifierAlgorithmPlugin {
     override fun changes(input: ModifierEvaluationInput, instance: RigModifierInstance, checkpoint: () -> Unit): ModifierModelChanges {
-        require(instance.version == VERSION && instance.targets.all { it.kind == "mesh" })
+        require(instance.version == VERSION && instance.targets.all { it.kind == "mesh" }) {
+            "${instance.id}: brow blink requires algorithm v$VERSION and mesh targets"
+        }
         val context = input.context
-        val names = context.values.getValue("carrier_names").jsonObject
+        val names = requireNotNull(context.values["carrier_names"] as? JsonObject) {
+            "${instance.id}: brow blink requires captured carrier names"
+        }
         val source = BrowShapeInputs.decode(ModifierAlgorithmContext(JsonObject(context.values - "carrier_names"), context.resources), checkpoint)
         val scaffold = instance.config.getValue("scaffold")
         val base = instance.config.getValue("base")
@@ -22,7 +26,10 @@ class BrowBlinkAlgorithm : ReadingModifierAlgorithmPlugin {
             it.instanceId == base.jsonPrimitive.content && it.version in 1..2 && it.targets.containsAll(instance.targets) &&
                 it.config["scaffold"] == scaffold
         }) { "Brow blink v2 requires a compatible fitted brow provider" }
-        require(source.targets.keys == names.keys && source.targets.keys.all { ModifierTarget("mesh", it) in instance.targets })
+        val targets = instance.targets.mapTo(HashSet()) { it.id }
+        require(source.targets.keys == names.keys && targets.containsAll(source.targets.keys)) {
+            "${instance.id}: brow blink capture does not match its mesh targets and carrier names"
+        }
         val lift = knob(fitted.config, "lift", 45f, 20f..100f)
         val dip = knob(instance.config, "dip", 100f, 0f..200f)
 
@@ -35,7 +42,9 @@ class BrowBlinkAlgorithm : ReadingModifierAlgorithmPlugin {
             }
             val eye = providers.lastOrNull { it.capability == "eye/fitted" }
             if (source.eyeProvider != null && target.eye != null)
-                require(eye?.instanceId == source.eyeProvider && eye.version in 1..4) { "Missing captured fitted eyes" }
+                require(eye?.instanceId == source.eyeProvider && eye.version in 1..4) {
+                    "$id: brow blink requires captured fitted eyes ${source.eyeProvider} (v1..v4)"
+                }
             // Legacy projection removes the blink axis when its target has no upstream eye binding.
             if (eye == null && providers.none { it.capability == "eye/legacy" }) return@mapNotNull null
 
@@ -45,15 +54,21 @@ class BrowBlinkAlgorithm : ReadingModifierAlgorithmPlugin {
             val smileProvider = providers.lastOrNull { it.capability == "eye.smile" }
                 ?: eye?.takeIf { it.type == "eye" && it.config["smile"]?.jsonPrimitive?.booleanOrNull == true }
             val smile = EyeModules.smile(side).takeIf { target.eye != null && smileProvider != null }
-            val openParam = requireNotNull(input.parameter(open.raw))
-            require(!openParam.blend && openParam.min == 0f && openParam.default == 1f && openParam.max in 1f..2f)
-            // Folded eye providers need not expose eye.wide separately. The resolved axis
-            // is the contract shared by both folded and individual eye plugins.
-            val wide = openParam.max > 1f
-            val smileParam = smile?.let { requireNotNull(input.parameter(it.raw)) }
-            require(smileParam == null || smileParam.min == 0f && smileParam.max == 1f && smileParam.default == 0f)
-            val mesh = requireNotNull(input.mesh(id))
-            val geometry = requireNotNull(mesh.geometry)
+            // Folded eye settings describe requested features. The built opening range describes their result.
+            val openParam = requireNotNull(input.parameter(open.raw)) { "$id: missing eye opening parameter ${open.raw}" }
+            require(!openParam.blend && openParam.min == 0f && openParam.default == 1f && openParam.max in 1f..2f) {
+                "$id: incompatible eye opening parameter ${open.raw} " +
+                    "(min=${openParam.min}, max=${openParam.max}, default=${openParam.default}, blend=${openParam.blend}). " +
+                    "Expected min=0, max=1..2, default=1, blend=false"
+            }
+            val smileParam = smile?.let {
+                requireNotNull(input.parameter(it.raw)) { "$id: missing eye smile parameter ${it.raw}" }
+            }
+            require(smileParam == null || smileParam.min == 0f && smileParam.max == 1f && smileParam.default == 0f) {
+                "$id: incompatible eye smile parameter ${smileParam?.id}. Expected min=0, max=1, default=0"
+            }
+            val mesh = requireNotNull(input.mesh(id)) { "Brow blink v2 requires the fitted source mesh: $id" }
+            val geometry = requireNotNull(mesh.geometry) { "Brow blink v2 requires source mesh geometry: $id" }
             val raw = target.raw
             val frame = target.frame
             val expected = Floats.wrap(FloatArray(raw.rigPositions.size) { i ->
@@ -72,10 +87,8 @@ class BrowBlinkAlgorithm : ReadingModifierAlgorithmPlugin {
             val rig = BrowRig(target.fit, travel, BrowOptions(shape = shape != null, shapeStrength = strength, blink = true, blinkDip = dip), checkpoint)
             val height = ParameterId("ParamBrow${suffix}Y")
             val angle = ParameterId("ParamBrow${suffix}Angle")
-            val grid = rig.grid(raw.rigPositions, frame, height, angle)
-            val expectedGrid = KeyGrid(grid.axes.map { KeyAxis(it.parameterId.raw, Floats.wrap(it.keys)) },
-                grid.cells.map { KeyCell(Ints.wrap(it.coordinate), MeshOffsets(Floats.wrap(it.form.positionDeltas))) })
-            val retainsFittedAxes = expectedGrid.axes.all { axis -> mesh.offsets?.axes?.contains(axis) == true }
+            val fittedAxes = rig.gridAxes(height, angle).map { KeyAxis(it.parameterId.raw, Floats.wrap(it.keys)) }
+            val retainsFittedAxes = fittedAxes.all { axis -> mesh.offsets?.axes?.contains(axis) == true }
             require(retainsFittedAxes && mesh.offsets?.axes?.none { it.parameter == open.raw || it.parameter == smile?.raw } == true &&
                 mesh.channels.isEmpty() && mesh.shapes.all { it.parameter in setOf("ParamBrow${suffix}X", "ParamBrow${suffix}Form", "ParamBrow${suffix}Spring") }) {
                 "Brow blink v2 requires fitted height and angle axes without existing blink or drawing tracks: $id"
@@ -90,8 +103,7 @@ class BrowBlinkAlgorithm : ReadingModifierAlgorithmPlugin {
             val model = PuppetIr.toPuppet(RigIR(input.canvas, input.parameters, meshes = listOfNotNull(mesh, lid?.copy(shapes = emptyList())),
                 deformers = listOfNotNull(parent)))
             val drawable = model.drawables.first()
-            val blink = rig.shapes(raw.rigPositions, frame, ParameterId("ParamBrow${suffix}X"), ParameterId("ParamBrow${suffix}Form"),
-                open, wide, smile).filter { it.parameterId == open || it.parameterId == smile }.map { binding ->
+            val blink = rig.blinkShapes(raw.rigPositions, frame, open, openParam.max, smile).map { binding ->
                 binding.copy(forms = binding.forms.map { form -> form?.let {
                     org.umamo.runtime.model.MeshForm(it.positionDeltas, drawable.drawOrder, drawable.opacity, drawable.multiplyColor, drawable.screenColor)
                 } })
@@ -124,6 +136,8 @@ class BrowBlinkAlgorithm : ReadingModifierAlgorithmPlugin {
         val WRITES = setOf("mesh", "deformer")
 
         private fun knob(config: JsonObject, name: String, default: Float, range: ClosedFloatingPointRange<Float>) =
-            (config["values"]?.jsonObject?.get(name)?.jsonPrimitive?.float ?: default).also { require(it in range) } / 100f
+            (config["values"]?.jsonObject?.get(name)?.jsonPrimitive?.float ?: default).also {
+                require(it in range) { "Invalid brow value $name=$it. Expected ${range.start}..${range.endInclusive}" }
+            } / 100f
     }
 }
