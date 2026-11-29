@@ -1,6 +1,7 @@
 package io.github.psd2live.application
 
 import io.github.psd2live.core.*
+import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
 import org.umamo.format.art.*
@@ -61,6 +62,9 @@ internal object WorkspaceMaterialEdits {
     val supported = setOf(ADD, FOLDER, MOVE, RENAME, DELETE, TAG, RESOLUTION, PLACE, UNLINK, FORK, ADOPT, REFERENCE, ADD_REFERENCE, ORDER_REFERENCE, WorkspaceReferenceModes.OP, WorkspaceReferenceOpacity.OP, CROP, MARK_REFERENCE) + WorkspaceMaterialPixels.supported +
         WorkspaceDrawingEdits.supported + WorkspaceMaterialPeel.supported
     const val MAX_NAME = 128
+
+    fun targetedPlacement(edit: WorkspaceDocumentOperation): Boolean = edit.operation == PLACE &&
+        listOf("parent_deformer_id", "anchor_layer_id").any { edit.request[it]?.jsonPrimitive?.contentOrNull != null }
 
     fun apply(operation: WorkspaceDocumentOperation, document: WorkspaceDocument, model: RigPreviewModel,
               work: WorkspaceRasterWork = WorkspaceRasterWork.Direct): WorkspaceDocument {
@@ -303,10 +307,53 @@ internal object WorkspaceMaterialEdits {
         val references = ids.filter { it in ordered.layout.referenceLayerIds }
         val classified = if (references.isEmpty()) ordered else ordered.copy(layerOverrides = ordered.layerOverrides +
             references.associateWith { LayerClassificationOverride(LayerType.PRESET, SemanticTag.UNKNOWN, Side.NONE) })
-        val materialized = WorkspaceLayerInsertionEdits.materialize(classified, model, ids.toSet(), parent, checkCancelled)
-        val created = WorkspaceReferenceMeshes.createdLayerIds(materialized)
-        require(ids.all { it in created }) { "Unable to create meshes for placed layers: ${ids.filterNot { it in created }.joinToString()}" }
-        return materialized
+        // A live modifier's deformer is absent when the ordinary creation journal replays. Create the mesh in
+        // canvas space first and replay its binding after the modifier that owns the deformer.
+        val owner = parent?.takeIf { id -> model.authored.rig.puppet.deformers.none { it.id.raw == id } }?.let { id ->
+            val graph = DocumentGenerators.graph(document.rigEdits, modifierReport = model.rig.modifierReport)
+            DocumentGenerators.owner(graph, "object:warp:$id")?.id?.removePrefix("modifier:")
+        }
+        val materialized = WorkspaceLayerInsertionEdits.materialize(classified, model, ids.toSet(), parent.takeIf { owner == null }, checkCancelled)
+        if (owner == null) return materialized
+
+        val overlay = materialized.rigEdits
+        val stack = RigModifierStack.fromJson(requireNotNull(overlay.modifierStack))
+        val newIds = ids.toHashSet()
+        val meshes = overlay.authoringJournal.filter { it["op"]?.jsonPrimitive?.content == RasterMeshCreation.OP &&
+            it["layer_id"]?.jsonPrimitive?.content in newIds }.map { it.getValue("id") }
+        val binding = buildJsonObject {
+            put("op", "structure")
+            put("generator", "modifier:$owner")
+            putJsonArray("edits") {
+                for (id in meshes) addJsonObject {
+                    put("action", "bind"); put("kind", "mesh"); put("id", id)
+                    put("parent_id", requireNotNull(parent)); put("space", "canvas")
+                }
+            }
+        }
+        return materialized.copy(rigEdits = overlay.copy(modifierStack = stack.withOverrides(owner,
+            stack.overrides[owner].orEmpty() + binding).toJson()))
+    }
+
+    /** A failed live modifier may be diagnosed without throwing, so check the rendered placement before publication. */
+    fun validatePlacement(edit: WorkspaceDocumentOperation, before: WorkspaceDocument, candidate: WorkspaceDocument, model: RigPreviewModel) {
+        val parent = edit.request["parent_deformer_id"]?.jsonPrimitive?.contentOrNull
+        val placed = candidate.source.layers.drop(before.source.layers.size).mapTo(HashSet()) { it.id.raw }
+        val orders = candidate.settings.getValue("drawOrderOverrides").jsonObject
+        val meshes = model.rig.puppet.drawables.groupBy { model.rig.ownLayerIdByDrawableId[it.id.raw] }
+        val anchor = edit.request["anchor_layer_id"]?.jsonPrimitive?.contentOrNull?.let { id ->
+            requireNotNull(WorkspaceDrawOrderEdits.findAnchor(model, id)) { "Anchor layer is missing after placement: $id" }
+        }
+        val inFront = edit.request["in_front"]?.jsonPrimitive?.boolean ?: true
+        for (id in placed) {
+            val mesh = meshes[id]?.singleOrNull()
+            require(mesh?.mesh != null && mesh.parentDeformerId?.raw == parent && mesh.drawOrder == orders.getValue(id).jsonPrimitive.float) {
+                "Could not place layer $id under ${parent ?: "the model root"} at the requested draw order"
+            }
+            require(anchor == null || if (inFront) mesh.drawOrder > anchor.drawOrder else mesh.drawOrder < anchor.drawOrder) {
+                "Layer $id is on the wrong side of anchor ${anchor?.id?.raw} after placement"
+            }
+        }
     }
 
     /**

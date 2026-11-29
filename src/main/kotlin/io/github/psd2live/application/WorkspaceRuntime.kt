@@ -238,6 +238,7 @@ internal class WorkspaceRuntime<M>(
     suspend fun prepareDraft(
         projectId: String, expectedState: String, edits: List<WorkspaceDraftEdit<M>>,
         editFailure: (Int, Exception) -> Exception = { _, failure -> failure },
+        validateEdit: (Int, WorkspaceDocument, WorkspaceDocument, M) -> Unit = { _, _, _, _ -> },
     ): WorkspacePreparedDraft<M> {
         require(edits.size in 1..128) { "Use 1..128 edits" }
         val before = synchronized(lock) {
@@ -263,6 +264,7 @@ internal class WorkspaceRuntime<M>(
                         else observation.build(nextRevision, model) {
                             rebuildFrom?.invoke(candidate.document, model) ?: rebuild(candidate.document)
                         }
+                    validateEdit(index, document, candidate.document, model)
                     document = adopted(candidate.document, model)
                     revision = WorkspaceRevisions.of(document)
                 }
