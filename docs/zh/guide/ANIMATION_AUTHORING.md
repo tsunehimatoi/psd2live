@@ -39,3 +39,22 @@ psd2live animation record character.psd2live take.json character-take.psd2live
 psd2live animation save-template character-take.psd2live "Head Turn Take" head-turn.json
 psd2live animation apply-template other.psd2live head-turn.json other-take.psd2live ParamAngleX=ParamHeadX
 ```
+
+## 物理烘焙
+
+选择一条已有动作。命令从源动作首帧姿态预热物理组，再把一次播放的结果写入新工程的时间轴。可选尾段保持源动作末帧姿态。CLI 和本地 MCP 的 `motion_bake_physics` 使用同一个工程操作。
+
+```sh
+psd2live animation bake-physics character-take.psd2live "Head Turn Take" character-baked.psd2live 60 0.5
+psd2live export character-baked.psd2live --target moc3 --set physics=false --output cubism-baked
+```
+
+查看烘焙轨时关闭预览中的实时物理。若 Cubism 播放端还会运行同组物理，导出时可关闭实时物理。[物理烘焙指南](ANIMATION_BAKE.md)
+
+## 音频口型烘焙
+
+命令读取本地整数 PCM WAV，将张合写入新工程。末尾可选帧率、增益和开口参数 ID，默认是 30 FPS 和 3 倍增益。增益缩放根据音量得到的开口值。静音落在开口参数最小值，录音和动作一起从零秒开始播放。需要按时码加元音形状时，可用同一烘焙操作的本地 MCP 入口。[口型烘焙指南](AUDIO_LIP_SYNC_BAKE.md)
+
+```sh
+psd2live animation bake-lip character-baked.psd2live dialogue.wav character-dialogue.psd2live 30 3
+```

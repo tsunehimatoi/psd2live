@@ -1,7 +1,12 @@
 package io.github.psd2live
 
+import io.github.psd2live.application.AUDIO_LIP_SYNC_BAKE
+import io.github.psd2live.application.PHYSICS_MOTION_BAKE
 import io.github.psd2live.application.HeadlessPresentation
+import io.github.psd2live.application.WorkspaceBackend
 import io.github.psd2live.application.WorkspaceDocumentOperation
+import io.github.psd2live.application.WorkspaceOperationContext
+import io.github.psd2live.application.WorkspaceOperations
 import io.github.psd2live.application.WorkspaceHost
 import io.github.psd2live.application.WorkspaceInitialModifiers
 import io.github.psd2live.core.*
@@ -13,6 +18,7 @@ import org.umamo.runtime.model.ParameterId
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.util.UUID
 import kotlin.io.path.createTempDirectory
 
 /** Headless access to the same editable curves and history the desktop uses. */
@@ -22,6 +28,8 @@ internal object AnimationCli {
   psd2live animation record <model> <take.json> <new.psd2live>
   psd2live animation save-template <model> <clip-id-or-name> <new-template.json>
   psd2live animation apply-template <model> <template.json> <new.psd2live> [source=target]...
+  psd2live animation bake-physics <model> <clip-id-or-name> <new.psd2live> [fps] [tail-seconds]
+  psd2live animation bake-lip <model> <audio.wav> <new.psd2live> [fps] [gain] [mouth-parameter]
 
 Record accepts timed parameter values or controller positions. All output paths must be new.
 See docs/zh/guide/ANIMATION_AUTHORING.md for examples."""
@@ -39,6 +47,8 @@ See docs/zh/guide/ANIMATION_AUTHORING.md for examples."""
             "list" -> args.size == 2
             "record", "save-template" -> args.size == 4
             "apply-template" -> args.size >= 4
+            "bake-physics" -> args.size in 4..6
+            "bake-lip" -> args.size in 4..7
             else -> false
         }
         if (!valid) {
@@ -94,24 +104,43 @@ See docs/zh/guide/ANIMATION_AUTHORING.md for examples."""
                             println("Saved template for ${clip.name} to $output")
                         }
                         else -> {
-                            val id = MotionClips.newId(clips, host.savedProjectData().data.timelineAids.clips.keys)
+                            val state = requireNotNull(current.stateToken())
                             val clip = when (args[0]) {
-                                "record" -> recording(readJson(args[2]), parameters, id, clips)
-                                "apply-template" -> {
-                                    val template = MotionTemplate.fromJson(readJson(args[2]))
-                                    val entries = args.drop(4).map {
-                                        val parts = it.split('=', limit = 2)
-                                        require(parts.size == 2 && parts.all(String::isNotBlank)) { "Use source=target for parameter mappings" }
-                                        parts[0] to parts[1]
-                                    }
-                                    val targets = entries.toMap()
-                                    require(targets.size == entries.size) { "Duplicate source parameter mapping" }
-                                    template.instantiate(id, MotionClips.uniqueName(clips, template.name), parameters, targets)
+                                "bake-physics" -> {
+                                    val source = requireClip(clips, args[2])
+                                    bake(host, state, PHYSICS_MOTION_BAKE, buildJsonObject {
+                                        put("source_clip_id", source.id)
+                                        args.getOrNull(4)?.let { put("fps", it.toInt()) }
+                                        args.getOrNull(5)?.let { put("tail_seconds", it.toFloat()) }
+                                    })
                                 }
-                                else -> error("Unknown animation command")
+                                "bake-lip" -> {
+                                    val id = args.getOrNull(6) ?: current.resolvedMotionParameterId(LipSyncTracks.openingId)
+                                    val mouth = requireNotNull(parameters.find { it.id.raw == id }) {
+                                        "Mouth opening parameter $id is missing; specify its ID from animation list"
+                                    }
+                                    bake(host, state, AUDIO_LIP_SYNC_BAKE, buildJsonObject {
+                                        put("audio_path", Path.of(args[2]).toAbsolutePath().normalize().toString())
+                                        args.getOrNull(4)?.let { put("fps", it.toInt()) }
+                                        put("gain", args.getOrNull(5)?.toFloat() ?: 3f)
+                                        put("mouth_parameter_id", id)
+                                        put("closed_value", mouth.min)
+                                    })
+                                }
+                                else -> {
+                                    val id = MotionClips.newId(clips, host.savedProjectData().data.timelineAids.clips.keys)
+                                    val authored = when (args[0]) {
+                                        "record" -> recording(readJson(args[2]), parameters, id, clips)
+                                        "apply-template" -> applyTemplate(args, parameters, clips, id)
+                                        else -> error("Unknown animation command")
+                                    }
+                                    host.applyDocumentEdits(state, "Create animation: ${authored.name}",
+                                        listOf(WorkspaceDocumentOperation("motion_put", buildJsonObject {
+                                            put("clip", MotionClips.toJson(authored))
+                                        })), MutationAuthor.USER)
+                                    authored
+                                }
                             }
-                            host.applyDocumentEdits(requireNotNull(current.stateToken()), "Create animation: ${clip.name}",
-                                listOf(WorkspaceDocumentOperation("motion_put", buildJsonObject { put("clip", MotionClips.toJson(clip)) })), MutationAuthor.USER)
                             val destination = requireNotNull(output)
                             val stage = Files.createTempDirectory(destination.parent, ".psd2live-animation-")
                             try {
@@ -122,6 +151,9 @@ See docs/zh/guide/ANIMATION_AUTHORING.md for examples."""
                                 stage.toFile().deleteRecursively()
                             }
                             println("Saved ${clip.name} (${clip.id}, ${clip.curves.size} tracks) to $destination")
+                            if (args[0] == "bake-physics") {
+                                println("For Cubism baked playback, export with --set physics=false to use the sampled tracks.")
+                            }
                         }
                     }
                 }
@@ -129,6 +161,41 @@ See docs/zh/guide/ANIMATION_AUTHORING.md for examples."""
         } finally {
             store.toFile().deleteRecursively()
         }
+    }
+
+    private suspend fun bake(host: WorkspaceBackend, state: String, operation: String, fields: JsonObject): MotionClip =
+        WorkspaceOperations(host).use { operations ->
+            val context = WorkspaceOperationContext(MutationAuthor.USER)
+            val request = buildJsonObject {
+                fields.forEach { (key, value) -> put(key, value) }
+                put("state", state)
+                put("project_id", requireNotNull(host.snapshot().projectId))
+                put("request_id", UUID.randomUUID().toString())
+            }
+            val registry = operations.registry
+            val started = registry.invoke(operation, request, context).data
+            val waitRequest = buildJsonObject { put("id", started.getValue("id")) }
+            var job = started
+            while (!job.getValue("terminal").jsonPrimitive.boolean) {
+                job = registry.invoke("job_wait", waitRequest, context).data
+            }
+            check(job.getValue("status").jsonPrimitive.content == "completed") {
+                job["error"]?.jsonObject?.get("message")?.jsonPrimitive?.content ?: job.getValue("message").jsonPrimitive.content
+            }
+            val id = job.getValue("result").jsonObject.getValue("clip_id").jsonPrimitive.content
+            host.motionClips().single { it.id == id }
+        }
+
+    private fun applyTemplate(args: List<String>, parameters: List<Parameter>, clips: List<MotionClip>, id: String): MotionClip {
+        val template = MotionTemplate.fromJson(readJson(args[2]))
+        val entries = args.drop(4).map {
+            val parts = it.split('=', limit = 2)
+            require(parts.size == 2 && parts.all(String::isNotBlank)) { "Use source=target for parameter mappings" }
+            parts[0] to parts[1]
+        }
+        val targets = entries.toMap()
+        require(targets.size == entries.size) { "Duplicate source parameter mapping" }
+        return template.instantiate(id, MotionClips.uniqueName(clips, template.name), parameters, targets)
     }
 
     private fun requireClip(clips: List<MotionClip>, selector: String): MotionClip =

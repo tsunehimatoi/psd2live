@@ -534,6 +534,7 @@ internal class WorkspaceHost<V>(
     override fun solveSkeletonPose(request: kotlinx.serialization.json.JsonObject): kotlinx.serialization.json.JsonObject = captureQueries().solveSkeletonPose(request)
 
     override fun motionClips(): List<io.github.psd2live.core.MotionClip> = captureQueries().motionClips()
+    override fun resolvedMotionParameterId(standardId: String) = captureQueries().resolvedMotionParameterId(standardId)
 
     override fun modelSidecars(): WorkspaceSidecars = captureQueries().modelSidecars()
 
