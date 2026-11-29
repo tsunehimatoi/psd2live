@@ -131,17 +131,27 @@ internal class MaterialController(
 		setReferencePin(target, if (existing != null) points - existing else points + point)
 	}
 
-	/** Shows [target] behind the model, in the layer stack or in front of it (`reference_set_mode`). */
+	/** Shows [target] behind the model, in the layer stack or in front of it (`reference_set_mode`), preserving rotation into a layer. */
 	fun setReferenceMode(target: ReferenceTarget, mode: ReferenceMode) {
-		if (target is ReferenceTarget.Image && state().selectedReferenceId == target.id && mode == ReferenceMode.LAYER) selectReference(null)
-		layoutEdit(tr("references.moved", tr(mode.labelKey)), io.github.psd2live.application.WorkspaceReferenceModes.OP,
-			kotlinx.serialization.json.buildJsonObject {
-				when (target) {
-					is ReferenceTarget.Image -> put("reference_id", target.id)
-					is ReferenceTarget.Layer -> put("layer_id", target.layerId)
-				}
-				put("mode", mode.key)
-			})
+		val snapshot = state()
+		if (target is ReferenceTarget.Image && snapshot.selectedReferenceId == target.id && mode == ReferenceMode.LAYER) selectReference(null)
+		val edits = buildList {
+			add(io.github.psd2live.application.WorkspaceDocumentOperation(
+				io.github.psd2live.application.WorkspaceReferenceModes.OP,
+				kotlinx.serialization.json.buildJsonObject {
+					when (target) {
+						is ReferenceTarget.Image -> put("reference_id", target.id)
+						is ReferenceTarget.Layer -> put("layer_id", target.layerId)
+					}
+					put("mode", mode.key)
+				},
+			))
+			if (target is ReferenceTarget.Image && mode == ReferenceMode.LAYER) {
+				val reference = snapshot.layout.references.firstOrNull { it.id == target.id }
+				if (reference != null) referenceToLayerTransformOp(reference, knownSourceLayerIds(snapshot))?.let(::add)
+			}
+		}
+		layoutEdits(tr("references.moved", tr(mode.labelKey)), edits)
 	}
 
 	/** Shows or hides [target]: a reference image in the document, a reference layer as any layer. */
@@ -164,11 +174,77 @@ internal class MaterialController(
 		put("rotation", rotation)
 	}
 
-	fun layoutEdit(summary: String, operation: String, request: kotlinx.serialization.json.JsonObject) {
+	fun layoutEdit(summary: String, operation: String, request: kotlinx.serialization.json.JsonObject) =
+		layoutEdits(summary, listOf(io.github.psd2live.application.WorkspaceDocumentOperation(operation, request)))
+
+	fun layoutEdits(summary: String, edits: List<io.github.psd2live.application.WorkspaceDocumentOperation>) {
 		val workspace = documentPort()?.takeUnless { fieldsOpen() } ?: return
 		val port: io.github.psd2live.application.WorkspaceDocumentPort = workspace
-		runWorkspaceCommand(onFinished = {}) { state -> port.applyDocumentEdits(state, summary,
-			listOf(io.github.psd2live.application.WorkspaceDocumentOperation(operation, request)), MutationAuthor.USER) }
+		runWorkspaceCommand(onFinished = {}) { state -> port.applyDocumentEdits(state, summary, edits, MutationAuthor.USER) }
+	}
+
+	/**
+	 * Places material [materialId] at [insertion] in the hierarchy tree: root falls back to `layer_place`, while
+	 * targeted drops on a single material item allocate a deterministic layer id, match the anchor's draw order in the
+	 * same transaction, and bind under any target deformer once the placed mesh exists.
+	 */
+	fun placeMaterialInHierarchy(materialId: String, insertion: io.github.psd2live.application.ImageLayerInsertion) {
+		val snapshot = state()
+		val hasTarget = insertion.parentDeformerId != null || insertion.anchorLayerId != null
+		val item = snapshot.layout.materials.item(materialId)
+		if (!hasTarget || item == null) {
+			placeMaterial(materialId)
+			return
+		}
+		val workspace = documentPort()?.takeUnless { fieldsOpen() } ?: return
+		val port: io.github.psd2live.application.WorkspaceDocumentPort = workspace
+		val taken = knownSourceLayerIds(snapshot)
+		val layerId = io.github.psd2live.core.StableIds.fresh(io.github.psd2live.core.StableIds.stem("placed_", item.id)) { it in taken }
+		val order = insertion.anchorLayerId?.let { anchor ->
+			snapshot.previewModel?.let { besideDrawOrder(it, snapshot.drawOrderOverrides, anchor, insertion.inFront) }
+		}
+		val edits = buildList {
+			add(io.github.psd2live.application.WorkspaceDocumentOperation(
+				io.github.psd2live.application.WorkspaceMaterialEdits.PLACE,
+				kotlinx.serialization.json.buildJsonObject {
+					put("material_id", materialId)
+					put("layer_id", layerId)
+				},
+			))
+			if (order != null) add(io.github.psd2live.application.WorkspaceDocumentOperation(
+				io.github.psd2live.application.WorkspaceDrawOrderEdits.OP,
+				io.github.psd2live.application.WorkspaceDrawOrderEdits.request(layerId, order.toFloat()),
+			))
+		}
+		runWorkspaceCommand(onFinished = {}) { settled ->
+			val placed = port.applyDocumentEdits(settled, tr("materials.placed"), edits, MutationAuthor.USER)
+			val nextState = placed.state
+			val deformerId = insertion.parentDeformerId
+			val drawableId = if (deformerId != null && placed.applied) {
+				placed.affectedObjectIds.singleOrNull()
+					?: state().previewModel?.rig?.ownLayerIdByDrawableId?.entries?.firstOrNull { it.value == layerId }?.key
+			} else null
+			if (nextState == null || drawableId == null || deformerId == null) placed
+			else port.applyDocumentEdits(
+				nextState,
+				tr("status.hierarchyUpdated"),
+				listOf(io.github.psd2live.application.WorkspaceDocumentOperation(
+					"rig_edit_structure",
+					kotlinx.serialization.json.buildJsonObject {
+						putJsonArray("edits") {
+							add(kotlinx.serialization.json.buildJsonObject {
+								put("action", "bind")
+								put("kind", "mesh")
+								put("id", drawableId)
+								put("parent_id", deformerId)
+								put("space", "canvas")
+							})
+						}
+					},
+				)),
+				MutationAuthor.USER,
+			)
+		}
 	}
 
 	private fun strings(values: Collection<String>) = kotlinx.serialization.json.JsonArray(values.map { kotlinx.serialization.json.JsonPrimitive(it) })
@@ -273,4 +349,55 @@ internal class MaterialController(
         _referenceOpacityDraft.value = null
         closeMaterialEditor()
     }
+}
+
+internal fun knownSourceLayerIds(state: PSD2LiveState): HashSet<String> = HashSet<String>().apply {
+	state.analysis?.layers?.forEach { add(it.source.id.raw) }
+	state.generationSource?.layers?.forEach { add(it.id.raw) }
+	state.meshSource?.layers?.forEach { add(it.id.raw) }
+	state.previewModel?.rig?.ownLayerIdByDrawableId?.values?.let(::addAll)
+	state.previewModel?.rig?.layerIdByDrawableId?.values?.let(::addAll)
+	addAll(state.deletedLayerIds)
+}
+
+internal fun referenceToLayerTransformOp(
+	reference: io.github.psd2live.project.LayoutReference,
+	takenLayerIds: Set<String>,
+): io.github.psd2live.application.WorkspaceDocumentOperation? {
+	val normalized = io.github.psd2live.project.normalizedRotation(reference.rotation)
+	val delta = if (normalized > 180f) normalized - 360f else normalized
+	if (kotlin.math.abs(delta) <= 1e-4f) return null
+	val layerId = io.github.psd2live.core.StableIds.fresh(
+		io.github.psd2live.core.StableIds.stem("ref_", reference.id, reference.materialId)
+	) { it in takenLayerIds }
+	return io.github.psd2live.application.WorkspaceDocumentOperation(
+		io.github.psd2live.application.WorkspaceLayerTransform.OP,
+		kotlinx.serialization.json.buildJsonObject {
+			put("layer_id", layerId)
+			put("rotate", delta)
+			putJsonArray("pivot") {
+				add(kotlinx.serialization.json.JsonPrimitive(reference.rect.left + reference.rect.width / 2f))
+				add(kotlinx.serialization.json.JsonPrimitive(reference.rect.top + reference.rect.height / 2f))
+			}
+		},
+	)
+}
+
+internal fun besideDrawOrder(
+	model: io.github.psd2live.core.RigPreviewModel,
+	overrides: Map<String, Float>,
+	anchor: String,
+	inFront: Boolean,
+): Int? {
+	val drawables = model.rig.puppet.drawables
+	fun orderOf(drawable: org.umamo.runtime.model.Drawable): Float {
+		val layer = model.rig.ownLayerIdByDrawableId[drawable.id.raw] ?: drawable.id.raw
+		return overrides[layer] ?: overrides[drawable.id.raw] ?: drawable.drawOrder
+	}
+	val target = drawables.firstOrNull { model.rig.ownLayerIdByDrawableId[it.id.raw] == anchor }
+		?: drawables.firstOrNull { it.id.raw == anchor } ?: return null
+	val at = orderOf(target)
+	val others = drawables.filter { it !== target }.map(::orderOf)
+	val bound = if (inFront) others.filter { it > at }.minOrNull() ?: 1001f else others.filter { it < at }.maxOrNull() ?: -1f
+	return kotlin.math.round((at + bound) / 2f).toInt().coerceIn(0, 1000)
 }
