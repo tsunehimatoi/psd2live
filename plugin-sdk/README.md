@@ -8,6 +8,8 @@ Independent, language-agnostic SDK and dependency manifest for external modifier
 - `python/psd2live_plugin.py` — Zero-dependency Python 3 SDK.
 - `pack.py` — Standalone packager (`plugin.manifest.json` -> `plugin.json` + `.zip`).
 
+For protocol 2, a Python handler can return `(result, response_blobs)` to send binary buffers with its result. Use `write_f32le(response_blobs, key, values)` for the reference placed in the result and `read_f32le(blobs, ref)` to read input coordinates. The [Ribbon Curl worker](../examples/plugins/ribbon-curl/worker.py) shows both.
+
 ## Packaging Usage
 ```bash
 # Package a Rust plugin from its crate directory (outputs dist/<id>-<version>.zip)

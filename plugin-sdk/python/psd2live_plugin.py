@@ -18,7 +18,17 @@ def load_dependencies() -> list[dict[str, str]]:
 
 def read_f32le(blobs: dict[str, bytes], ref: dict[str, Any]) -> list[float]:
     raw = blobs[ref["inline"]]
+    if ref.get("bytes", len(raw)) != len(raw) or ref.get("count", len(raw) // 4) * 4 != len(raw):
+        raise ValueError("Float buffer size mismatch")
     return list(struct.unpack(f"<{len(raw) // 4}f", raw))
+
+
+def write_f32le(blobs: dict[str, bytes], key: str, values: list[float]) -> dict[str, Any]:
+    raw = struct.pack(f"<{len(values)}f", *values)
+    if key in blobs:
+        raise ValueError(f"Duplicate buffer key: {key}")
+    blobs[key] = raw
+    return {"inline": key, "bytes": len(raw), "count": len(values), "format": "f32le"}
 
 
 def _read_exact(stream: Any, size: int) -> bytes:
@@ -64,7 +74,9 @@ def _write_frame(stream: Any, header: dict[str, Any], blobs: dict[str, bytes] | 
     stream.flush()
 
 
-def run(handler: Callable[[dict[str, Any], dict[str, bytes]], dict[str, Any]]) -> None:
+def run(
+    handler: Callable[[dict[str, Any], dict[str, bytes]], dict[str, Any] | tuple[dict[str, Any], dict[str, bytes]]],
+) -> None:
     protocol = 2 if os.environ.get("PSD2LIVE_PLUGIN_PROTOCOL") == "2" else 1
     if protocol == 2:
         stdin = sys.stdin.buffer
@@ -74,12 +86,16 @@ def run(handler: Callable[[dict[str, Any], dict[str, bytes]], dict[str, Any]]) -
             if frame is None:
                 break
             header, blobs = frame
+            response_blobs = None
             try:
                 result = handler(header, blobs)
+                if isinstance(result, tuple):
+                    result, response_blobs = result
                 envelope = {"protocol": 2, "id": header["id"], **result}
             except Exception as exc:
                 envelope = {"protocol": 2, "id": header.get("id", 0), "error": str(exc)}
-            _write_frame(stdout, envelope)
+                response_blobs = None
+            _write_frame(stdout, envelope, response_blobs)
     else:
         for line in sys.stdin:
             line = line.strip()
@@ -88,6 +104,10 @@ def run(handler: Callable[[dict[str, Any], dict[str, bytes]], dict[str, Any]]) -
             header = json.loads(line)
             try:
                 result = handler(header, {})
+                if isinstance(result, tuple):
+                    result, response_blobs = result
+                    if response_blobs:
+                        raise ValueError("Inline response buffers require protocol 2")
                 envelope = {"protocol": 1, "id": header["id"], **result}
             except Exception as exc:
                 envelope = {"protocol": 1, "id": header.get("id", 0), "error": str(exc)}

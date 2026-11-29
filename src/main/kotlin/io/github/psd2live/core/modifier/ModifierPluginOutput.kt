@@ -9,7 +9,7 @@ import org.umamo.runtime.model.*
 /** Candidate-only model commands. Transport and process lifetime are owned by ModifierPluginWorkers. */
 internal object ModifierPluginOutput {
     val operations = setOf("physics", "physics_group_add", "physics_group_inputs_add", "motion", "motion_clip_add",
-        "parameter_add", "mesh_opacity", "mesh_masked_by", "mesh_clone", "mesh_channel_grid_set", "structure", "set", "parameter_keys", "delete", "copy", "warp",
+        "parameter_add", "mesh_opacity", "mesh_positions", "mesh_masked_by", "mesh_clone", "mesh_channel_grid_set", "structure", "set", "parameter_keys", "delete", "copy", "warp",
         "canvas_geometry", "canvas_topology", "canvas_create_warp", "canvas_create_rotation", "canvas_create_glue", "canvas_glue_edit",
         "path_put", "path_delete", "vertex_group_put", "vertex_group_delete")
     val components = setOf("mesh", "deformer", "part", "parameter", "physics", "motion", "glue", "textures", "hierarchy", "relations",
@@ -134,6 +134,21 @@ internal object ModifierPluginOutput {
                     }
                     val combinedRoles = (roles + existingRoles).distinct()
                     output = output.copy(clips = output.clips + clip, parameterRoles = combinedRoles)
+                }
+                "mesh_positions" -> {
+                    val id = command.getValue("id").jsonPrimitive.content
+                    require(instance.targets.any { it.kind == "mesh" && it.id == id } &&
+                        ("mesh" in algorithm.writes || "*" in algorithm.writes)) { "Plugin write is outside declared targets" }
+                    val mesh = output.meshes.singleOrNull { it.id == id } ?: error("Plugin mesh not found: $id")
+                    val geometry = requireNotNull(mesh.geometry) { "Plugin mesh has no geometry: $id" }
+                    val points = command.getValue("positions").jsonArray
+                    require(points.size == geometry.positions.size) { "Plugin positions must preserve the vertex count" }
+                    val positions = io.github.psd2live.format.model.Floats.wrap(FloatArray(points.size) { index ->
+                        points[index].jsonPrimitive.float.also { require(it.isFinite()) { "Plugin position must be finite" } }
+                    })
+                    output = output.copy(meshes = output.meshes.map {
+                        if (it.id == id) it.copy(geometry = geometry.copy(positions = positions)) else it
+                    })
                 }
                 "mesh_masked_by" -> {
                     val id = command.getValue("id").jsonPrimitive.content

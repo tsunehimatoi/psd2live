@@ -129,6 +129,22 @@ internal object PluginDevArtifactStore {
             artifact
         }
 
+        fun export(artifactId: String, destination: Path): ModifierPluginReference {
+            val entry = synchronized(lock) {
+                val artifact = get(artifactId)
+                    ?: throw PluginDevException(PluginDevErrorCodes.ARTIFACT_MISSING, "Dev artifact not found: $artifactId")
+                val resolved = requireNotNull(resolve(artifact.packages.single()))
+                acquireLease(artifactId)
+                resolved
+            }
+            try {
+                ModifierPluginZip.write(entry, destination)
+                return entry.reference
+            } finally {
+                releaseLease(artifactId)
+            }
+        }
+
         fun resolve(reference: ModifierPluginReference): InstalledModifierPlugin? = synchronized(lock) {
             val now = System.currentTimeMillis()
             val match = entries.values.asSequence()

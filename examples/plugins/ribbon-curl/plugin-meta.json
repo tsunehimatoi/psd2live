@@ -1,0 +1,40 @@
+{
+  "protocol": 2,
+  "id": "custom.ribbon",
+  "version": "0.1.0",
+  "name": "Ribbon Curl",
+  "algorithms": [
+    {
+      "type": "custom.ribbon/curl",
+      "version": 1,
+      "name": "Ribbon Curl",
+      "category": "plugins",
+      "targets": ["mesh"],
+      "reads": ["mesh"],
+      "writes": ["mesh"],
+      "composableKinds": ["mesh"],
+      "modifies": ["mesh.positions"],
+      "configSchema": {
+        "type": "object",
+        "properties": {
+          "bend": {
+            "type": "number",
+            "title": "Tip bend",
+            "minimum": 0,
+            "maximum": 0.35,
+            "default": 0.28
+          },
+          "lift": {
+            "type": "number",
+            "title": "Center lift",
+            "minimum": 0,
+            "maximum": 0.2,
+            "default": 0.14
+          }
+        },
+        "additionalProperties": false
+      },
+      "defaults": {"bend": 0.28, "lift": 0.14}
+    }
+  ]
+}
