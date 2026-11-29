@@ -19,6 +19,7 @@ internal class MaterialController(
     private val deleteLayer: (String) -> Unit,
     private val fileDrops: FileDropRouter,
     private val perform: (CarriedFiles, FileDropIntent?) -> Unit,
+    private val setError: (String) -> Unit = setStatus,
 ) : AutoCloseable {
     private fun runWorkspaceCommand(onFinished: () -> Unit = {}, action: suspend (String) -> WorkspaceMutationResult) = runCommand(onFinished, action)
 
@@ -185,8 +186,9 @@ internal class MaterialController(
 
 	/**
 	 * Places material [materialId] at [insertion] in the hierarchy tree: root falls back to `layer_place`, while
-	 * targeted drops on a single material item allocate a deterministic layer id, match the anchor's draw order in the
-	 * same transaction, and bind under any target deformer once the placed mesh exists.
+	 * targeted drops on a single material item compute an unambiguous integer draw-order plan (opening gaps or
+	 * refusing packed/copy-blocked bounds cleanly), apply `layer_place` + `layer_draw_order` together, and bind under
+	 * any target deformer with history rollback if binding fails.
 	 */
 	fun placeMaterialInHierarchy(materialId: String, insertion: io.github.psd2live.application.ImageLayerInsertion) {
 		val snapshot = state()
@@ -196,14 +198,33 @@ internal class MaterialController(
 			placeMaterial(materialId)
 			return
 		}
+		val deformerId = insertion.parentDeformerId
+		if (deformerId != null && snapshot.previewModel?.rig?.puppet?.deformers?.none { it.id.raw == deformerId } != false) {
+			setError("Parent deformer not found: $deformerId")
+			return
+		}
+		val orderPlan = insertion.anchorLayerId?.let { anchor ->
+			val model = snapshot.previewModel ?: return@let null
+			when (val plan = besideDrawOrderPlan(model, snapshot.drawOrderOverrides, anchor, insertion.inFront)) {
+				is DrawOrderPlacementPlan.Blocked -> {
+					setError(plan.reason)
+					return
+				}
+				is DrawOrderPlacementPlan.Ready -> plan
+			}
+		}
 		val workspace = documentPort()?.takeUnless { fieldsOpen() } ?: return
 		val port: io.github.psd2live.application.WorkspaceDocumentPort = workspace
+		val historyPort = workspace as? io.github.psd2live.application.WorkspaceHistoryPort
 		val taken = knownSourceLayerIds(snapshot)
 		val layerId = io.github.psd2live.core.StableIds.fresh(io.github.psd2live.core.StableIds.stem("placed_", item.id)) { it in taken }
-		val order = insertion.anchorLayerId?.let { anchor ->
-			snapshot.previewModel?.let { besideDrawOrder(it, snapshot.drawOrderOverrides, anchor, insertion.inFront) }
-		}
 		val edits = buildList {
+			orderPlan?.shiftTargets?.forEach { (shiftTarget, shiftOrder) ->
+				add(io.github.psd2live.application.WorkspaceDocumentOperation(
+					io.github.psd2live.application.WorkspaceDrawOrderEdits.OP,
+					io.github.psd2live.application.WorkspaceDrawOrderEdits.request(shiftTarget, shiftOrder.toFloat()),
+				))
+			}
 			add(io.github.psd2live.application.WorkspaceDocumentOperation(
 				io.github.psd2live.application.WorkspaceMaterialEdits.PLACE,
 				kotlinx.serialization.json.buildJsonObject {
@@ -211,36 +232,73 @@ internal class MaterialController(
 					put("layer_id", layerId)
 				},
 			))
-			if (order != null) add(io.github.psd2live.application.WorkspaceDocumentOperation(
+			if (orderPlan != null) add(io.github.psd2live.application.WorkspaceDocumentOperation(
 				io.github.psd2live.application.WorkspaceDrawOrderEdits.OP,
-				io.github.psd2live.application.WorkspaceDrawOrderEdits.request(layerId, order.toFloat()),
+				io.github.psd2live.application.WorkspaceDrawOrderEdits.request(layerId, orderPlan.order.toFloat()),
 			))
 		}
+		val beforeHead = snapshot.historySnapshot?.headNodeId
 		runWorkspaceCommand(onFinished = {}) { settled ->
 			val placed = port.applyDocumentEdits(settled, tr("materials.placed"), edits, MutationAuthor.USER)
 			val nextState = placed.state
-			val deformerId = insertion.parentDeformerId
-			val drawableId = if (deformerId != null && placed.applied) {
-				placed.affectedObjectIds.singleOrNull()
-					?: state().previewModel?.rig?.ownLayerIdByDrawableId?.entries?.firstOrNull { it.value == layerId }?.key
-			} else null
-			if (nextState == null || drawableId == null || deformerId == null) placed
-			else port.applyDocumentEdits(
-				nextState,
-				tr("status.hierarchyUpdated"),
+			if (deformerId == null || !placed.applied || nextState == null) return@runWorkspaceCommand placed
+			val drawableId = placed.affectedObjectIds.firstOrNull { it.startsWith("mesh:") }?.removePrefix("mesh:")
+				?: state().previewModel?.rig?.ownLayerIdByDrawableId?.entries?.firstOrNull { it.value == layerId }?.key
+			if (drawableId == null) {
+				rollbackHierarchyPlacement(historyPort, port, beforeHead, nextState, layerId)
+				throw IllegalStateException("Placed layer $layerId has no mesh to bind under deformer $deformerId")
+			}
+			try {
+				val bound = port.applyDocumentEdits(
+					nextState,
+					tr("status.hierarchyUpdated"),
+					listOf(io.github.psd2live.application.WorkspaceDocumentOperation(
+						"rig_edit_structure",
+						kotlinx.serialization.json.buildJsonObject {
+							putJsonArray("edits") {
+								add(kotlinx.serialization.json.buildJsonObject {
+									put("action", "bind")
+									put("kind", "mesh")
+									put("id", drawableId)
+									put("parent_id", deformerId)
+									put("space", "canvas")
+								})
+							}
+						},
+					)),
+					MutationAuthor.USER,
+				)
+				if (!bound.applied) {
+					rollbackHierarchyPlacement(historyPort, port, beforeHead, bound.state ?: nextState, layerId)
+					throw IllegalStateException("Failed to bind placed mesh $drawableId under deformer $deformerId")
+				}
+				bound
+			} catch (failure: Exception) {
+				if (failure is kotlinx.coroutines.CancellationException) throw failure
+				rollbackHierarchyPlacement(historyPort, port, beforeHead, nextState, layerId)
+				throw failure
+			}
+		}
+	}
+
+	private suspend fun rollbackHierarchyPlacement(
+		historyPort: io.github.psd2live.application.WorkspaceHistoryPort?,
+		documentPort: io.github.psd2live.application.WorkspaceDocumentPort,
+		beforeHead: String?,
+		placedState: String,
+		layerId: String,
+	) {
+		if (beforeHead != null && historyPort != null) {
+			runCatching { historyPort.checkoutHistory(beforeHead, MutationAuthor.USER) }
+			return
+		}
+		runCatching {
+			documentPort.applyDocumentEdits(
+				placedState,
+				"Rollback failed hierarchy placement",
 				listOf(io.github.psd2live.application.WorkspaceDocumentOperation(
-					"rig_edit_structure",
-					kotlinx.serialization.json.buildJsonObject {
-						putJsonArray("edits") {
-							add(kotlinx.serialization.json.buildJsonObject {
-								put("action", "bind")
-								put("kind", "mesh")
-								put("id", drawableId)
-								put("parent_id", deformerId)
-								put("space", "canvas")
-							})
-						}
-					},
+					io.github.psd2live.application.WorkspaceLayerEdits.DELETE,
+					kotlinx.serialization.json.buildJsonObject { put("layer_id", layerId) },
 				)),
 				MutationAuthor.USER,
 			)
@@ -383,21 +441,103 @@ internal fun referenceToLayerTransformOp(
 	)
 }
 
+internal sealed interface DrawOrderPlacementPlan {
+	data class Ready(
+		val order: Int,
+		val shiftTargets: List<Pair<String, Int>> = emptyList(),
+	) : DrawOrderPlacementPlan
+
+	data class Blocked(val reason: String) : DrawOrderPlacementPlan
+}
+
+internal fun besideDrawOrderPlan(
+	model: io.github.psd2live.core.RigPreviewModel,
+	overrides: Map<String, Float>,
+	anchor: String,
+	inFront: Boolean,
+): DrawOrderPlacementPlan {
+	val drawables = model.rig.puppet.drawables
+	fun targetKey(drawable: org.umamo.runtime.model.Drawable): String =
+		model.rig.ownLayerIdByDrawableId[drawable.id.raw] ?: drawable.id.raw
+	fun intOrderOf(drawable: org.umamo.runtime.model.Drawable): Int {
+		val layer = model.rig.ownLayerIdByDrawableId[drawable.id.raw] ?: drawable.id.raw
+		val raw = overrides[layer] ?: overrides[drawable.id.raw] ?: drawable.drawOrder
+		return kotlin.math.round(raw).toInt().coerceIn(0, 1000)
+	}
+	val target = drawables.firstOrNull { model.rig.ownLayerIdByDrawableId[it.id.raw] == anchor }
+		?: drawables.firstOrNull { it.id.raw == anchor }
+		?: return DrawOrderPlacementPlan.Blocked("Anchor layer not found: $anchor")
+	val at = intOrderOf(target)
+	val others = drawables.filter { it !== target }
+	val bySlot = drawables.groupBy(::intOrderOf)
+	fun shiftRun(startSlot: Int, endSlot: Int, delta: Int): List<Pair<String, Int>>? {
+		if (startSlot > endSlot) return emptyList()
+		val seen = LinkedHashSet<String>()
+		val shifts = ArrayList<Pair<String, Int>>()
+		for (slot in startSlot..endSlot) {
+			for (drawable in bySlot[slot].orEmpty()) {
+				if (drawable.id.raw in model.rig.seeThroughCopies) return null
+				val next = slot + delta
+				if (next !in 0..1000) return null
+				val key = targetKey(drawable)
+				if (seen.add(key)) shifts += key to next
+			}
+		}
+		return shifts
+	}
+
+	if (inFront) {
+		val nextAbove = others.map(::intOrderOf).filter { it > at }.minOrNull()
+		if (nextAbove == null) {
+			if (at < 1000) {
+				val slot = kotlin.math.round((at + 1001f) / 2f).toInt().coerceIn(at + 1, 1000)
+				return DrawOrderPlacementPlan.Ready(slot)
+			}
+			val freeBelow = (at - 1 downTo 0).firstOrNull { it !in bySlot }
+			val shifts = freeBelow?.let { shiftRun(it + 1, at, -1) }
+			return if (shifts != null) DrawOrderPlacementPlan.Ready(1000, shifts)
+			else DrawOrderPlacementPlan.Blocked("No free integer draw order slot in front of $anchor (at $at/1000)")
+		}
+		if (nextAbove - at > 1) {
+			val slot = kotlin.math.round((at + nextAbove) / 2f).toInt().coerceIn(at + 1, nextAbove - 1)
+			return DrawOrderPlacementPlan.Ready(slot)
+		}
+		val freeAbove = (nextAbove + 1..1000).firstOrNull { it !in bySlot }
+		val upShifts = freeAbove?.let { shiftRun(nextAbove, it - 1, +1) }
+		if (upShifts != null) return DrawOrderPlacementPlan.Ready(at + 1, upShifts)
+		val freeBelow = (at - 1 downTo 0).firstOrNull { it !in bySlot }
+		val downShifts = freeBelow?.let { shiftRun(it + 1, at, -1) }
+		if (downShifts != null) return DrawOrderPlacementPlan.Ready(at, downShifts)
+		return DrawOrderPlacementPlan.Blocked("No free integer draw order slot between $at and $nextAbove")
+	}
+
+	val prevBelow = others.map(::intOrderOf).filter { it < at }.maxOrNull()
+	if (prevBelow == null) {
+		if (at > 0) {
+			val slot = kotlin.math.round((at - 1f) / 2f).toInt().coerceIn(0, at - 1)
+			return DrawOrderPlacementPlan.Ready(slot)
+		}
+		val freeAbove = (at + 1..1000).firstOrNull { it !in bySlot }
+		val shifts = freeAbove?.let { shiftRun(at, it - 1, +1) }
+		return if (shifts != null) DrawOrderPlacementPlan.Ready(0, shifts)
+		else DrawOrderPlacementPlan.Blocked("No free integer draw order slot behind $anchor (at $at/0)")
+	}
+	if (at - prevBelow > 1) {
+		val slot = kotlin.math.round((prevBelow + at) / 2f).toInt().coerceIn(prevBelow + 1, at - 1)
+		return DrawOrderPlacementPlan.Ready(slot)
+	}
+	val freeBelow = (prevBelow - 1 downTo 0).firstOrNull { it !in bySlot }
+	val downShifts = freeBelow?.let { shiftRun(it + 1, prevBelow, -1) }
+	if (downShifts != null) return DrawOrderPlacementPlan.Ready(at - 1, downShifts)
+	val freeAbove = (at + 1..1000).firstOrNull { it !in bySlot }
+	val upShifts = freeAbove?.let { shiftRun(at, it - 1, +1) }
+	if (upShifts != null) return DrawOrderPlacementPlan.Ready(at, upShifts)
+	return DrawOrderPlacementPlan.Blocked("No free integer draw order slot between $prevBelow and $at")
+}
+
 internal fun besideDrawOrder(
 	model: io.github.psd2live.core.RigPreviewModel,
 	overrides: Map<String, Float>,
 	anchor: String,
 	inFront: Boolean,
-): Int? {
-	val drawables = model.rig.puppet.drawables
-	fun orderOf(drawable: org.umamo.runtime.model.Drawable): Float {
-		val layer = model.rig.ownLayerIdByDrawableId[drawable.id.raw] ?: drawable.id.raw
-		return overrides[layer] ?: overrides[drawable.id.raw] ?: drawable.drawOrder
-	}
-	val target = drawables.firstOrNull { model.rig.ownLayerIdByDrawableId[it.id.raw] == anchor }
-		?: drawables.firstOrNull { it.id.raw == anchor } ?: return null
-	val at = orderOf(target)
-	val others = drawables.filter { it !== target }.map(::orderOf)
-	val bound = if (inFront) others.filter { it > at }.minOrNull() ?: 1001f else others.filter { it < at }.maxOrNull() ?: -1f
-	return kotlin.math.round((at + bound) / 2f).toInt().coerceIn(0, 1000)
-}
+): Int? = (besideDrawOrderPlan(model, overrides, anchor, inFront) as? DrawOrderPlacementPlan.Ready)?.order
