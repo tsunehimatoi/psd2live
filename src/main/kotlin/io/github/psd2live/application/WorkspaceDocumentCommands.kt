@@ -66,10 +66,9 @@ internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<R
     /** Same preparation and gate as commit, without projection, CAS, history or resource publication. */
     suspend fun preview(projectId: String, state: String, edits: List<WorkspaceDocumentOperation>): JsonObject {
         require(edits.all { it.operation in WorkspaceGeometrySafety.operations }) { "Preview supports geometry authoring operations only" }
-        require(edits.filter { it.operation == WorkspaceMaterialEdits.PLACE }.all {
-            it.request["parent_deformer_id"]?.jsonPrimitive?.contentOrNull != null ||
-                it.request["anchor_layer_id"]?.jsonPrimitive?.contentOrNull != null
-        }) { "Placement preview requires parent_deformer_id or anchor_layer_id" }
+        require(edits.filter { it.operation == WorkspaceMaterialEdits.PLACE }.all(WorkspaceMaterialEdits::targetedPlacement)) {
+            "Placement preview requires parent_deformer_id or anchor_layer_id"
+        }
         require(edits.filter { it.operation in setOf("canvas_warp", "canvas_rotation", "canvas_glue") }
             .all { !it.request["id"]?.jsonPrimitive?.contentOrNull.isNullOrBlank() }) { "Preview creation requires an explicit id; reuse it when committing" }
         val prepared = prepare(projectId, state, edits, null)
@@ -203,7 +202,18 @@ internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<R
         }
         val prepared = withContext(draftInputs) {
             runtime.prepareDraft(projectId, state, draftEdits,
-                editFailure = { index, failure -> WorkspaceBatchEditException(index, edits[index].operation, failure) })
+                editFailure = { index, failure -> WorkspaceBatchEditException(index, edits[index].operation, failure) },
+                validateEdit = { index, before, candidate, model ->
+                    val edit = edits[index]
+                    if (WorkspaceMaterialEdits.targetedPlacement(edit)) {
+                        try {
+                            WorkspaceMaterialEdits.validatePlacement(edit, before, candidate, model)
+                        } catch (failure: Exception) {
+                            model.modifierBuildOwner?.takeUnless { it.published }?.close()
+                            throw failure
+                        }
+                    }
+                })
         }
         runInterruptible(Dispatchers.Default) {
             WorkspaceAssetLayerEdits.validate(prepared.before.document, prepared.draft.document, prepared.model)

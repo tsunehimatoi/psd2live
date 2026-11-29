@@ -42,6 +42,11 @@ internal object WorkspaceDrawOrderEdits {
     private fun WorkspaceDocument.overrides(model: RigPreviewModel) =
         settings["drawOrderOverrides"]?.jsonObject?.mapValues { it.value.jsonPrimitive.float } ?: model.config.drawOrderOverrides
 
+    fun findAnchor(model: RigPreviewModel, id: String): Drawable? {
+        val drawables = model.rig.puppet.drawables
+        return drawables.firstOrNull { model.rig.ownLayerIdByDrawableId[it.id.raw] == id } ?: drawables.firstOrNull { it.id.raw == id }
+    }
+
     /**
      * [document] with [layerIds] drawn just in front of layer or mesh [anchor] ([inFront]) or just behind it, as [model] draws:
      * whole orders spread through the gap to the next mesh. [separateSlots] requires an unoccupied slot for each
@@ -52,9 +57,7 @@ internal object WorkspaceDrawOrderEdits {
                separateSlots: Boolean = false): WorkspaceDocument {
         if (layerIds.isEmpty()) return document
         val drawables = model.rig.puppet.drawables
-        val target = anchor?.let { id ->
-            drawables.firstOrNull { model.rig.ownLayerIdByDrawableId[it.id.raw] == id } ?: drawables.firstOrNull { it.id.raw == id }
-        }
+        val target = anchor?.let { findAnchor(model, it) }
         if (separateSlots) {
             require(anchor == null || target != null) { "Anchor layer not found: $anchor" }
             if (target != null) model.rig.seeThroughCopies[target.id.raw]?.let { throw WorkspaceGeneratedCopyEdit(target.id.raw, it) }

@@ -131,6 +131,38 @@ class WorkspaceMaterialPlacementTest {
     }
 
     @Test
+    fun placesUnderACurrentGeneratedWarpAndRetainsTheBindingOnReopen() = runBlocking {
+        HeadlessPresentation().use { presentation ->
+            WorkspaceHost(presentation, temp.resolve("store")).use { host ->
+                presentation.attach(host)
+                host.createLayoutProject(128, 128, discardUnsaved = true)
+                val material = addMaterial(host, "piece")
+                host.edit(WorkspaceDocumentOperation("layer_place", placement(material, "anchor")))
+                host.edit(WorkspaceDocumentOperation("rig_generate", buildJsonObject {}))
+                val parent = assertNotNull(host.puppet().meshOf("anchor").parentDeformerId).raw
+                assertTrue(parent.startsWith("modifier:"), "The fixture must select a live generated deformer")
+                assertIs<org.umamo.runtime.model.Deformer.Warp>(host.puppet().deformers.single { it.id.raw == parent })
+                val before = host.history()
+                host.edit(WorkspaceDocumentOperation("layer_place", placement(material, "placed", parent, "anchor")))
+                val after = host.history()
+                assertEquals(before.nodes.size + 1, after.nodes.size)
+                assertEquals(before.headNodeId, after.nodes.single { it.isHead }.parentId)
+                assertEquals(parent, host.puppet().meshOf("placed").parentDeformerId?.raw)
+                assertTrue(host.puppet().meshOf("placed").drawOrder > host.puppet().meshOf("anchor").drawOrder)
+                assertNeutralPlacement(host.puppet(), "placed")
+
+                val archive = temp.resolve("generated-parent.psd2live")
+                host.saveProjectAt(archive)
+                host.createLayoutProject(32, 32, discardUnsaved = true)
+                host.openProjectAt(archive, discardUnsaved = true)
+                assertEquals(parent, host.puppet().meshOf("placed").parentDeformerId?.raw)
+                assertEquals(material, host.captureQueries().layoutState()!!.layout.layerMaterials["placed"])
+                assertNeutralPlacement(host.puppet(), "placed")
+            }
+        }
+    }
+
+    @Test
     fun refusesInvalidTargetsAndDiscardsCandidatesFromFailedBatches() = runBlocking {
         withFixture { host, materialId ->
             host.edit(
