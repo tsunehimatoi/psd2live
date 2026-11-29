@@ -1,5 +1,11 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.core.modifier.RigModifierStack
+import io.github.psd2live.format.model.Canvas
+import io.github.psd2live.format.model.Clip
+import io.github.psd2live.format.model.Curve
+import io.github.psd2live.format.model.Parameter as IrParameter
+import io.github.psd2live.format.model.RigIR
 import org.umamo.runtime.model.Parameter
 import org.umamo.runtime.model.ParameterId
 import kotlin.test.Test
@@ -54,6 +60,27 @@ class AnimationAuthoringTest {
         val target = angle.copy(max = 720f)
         assertEquals(1080f, template.instantiate("scaled", "Scaled", listOf(target)).curves.single().keys.last().value)
         assertFailsWith<IllegalArgumentException> { template.instantiate("clamped", "Clamped", listOf(target.copy(repeat = false))) }
+    }
+
+    @Test fun restoresGeneratedParameterTracksAfterModifierEvaluation() {
+        val authored = IrParameter("head", "Head", -30f, 30f, 0f)
+        val generated = IrParameter("eye", "Eye", 0f, 1f, 1f)
+        val evaluatedCurve = Curve("head", 0f, -5f, emptyList())
+        val evaluatedClip = Clip("mixed", "Mixed", "Mixed", "mixed", 2f, 30f, false, curves = listOf(evaluatedCurve))
+        val removed = evaluatedClip.copy(id = "removed", file = "removed")
+        val input = RigIR(Canvas(1f, 1f), listOf(authored), clips = listOf(evaluatedClip, removed))
+        val output = input.copy(parameters = input.parameters + generated, clips = listOf(evaluatedClip))
+        val eyeCurve = MotionCurve("eye", listOf(linearKey(0f, .5f)))
+        val mixed = MotionClip("mixed", "Mixed", curves = listOf(MotionCurve("head", listOf(linearKey(0f, 0f))), eyeCurve))
+        val onlyGenerated = MotionClip("new", "Mixed", curves = listOf(eyeCurve))
+        val overlay = RigEditOverlay(modifierStack = RigModifierStack().toJson(), motionClips = listOf(
+            mixed, onlyGenerated, mixed.copy(id = "removed"), onlyGenerated.copy(id = "disabled", enabled = false),
+        ))
+        val final = RigIrCompiler.completeDeferredMotionTracks(input, output, listOf(head, eye), PipelineConfig(rigEdits = overlay))
+        assertEquals(listOf("mixed", "new"), final.clips.map { it.id })
+        assertEquals(listOf("mixed", "mixed2"), final.clips.map { it.file })
+        assertEquals(listOf(evaluatedCurve, MotionGenerator.curve(eyeCurve)), final.clips.first().curves)
+        assertEquals(listOf(MotionGenerator.curve(eyeCurve)), final.clips.last().curves)
     }
 
     @Test fun rejectsDuplicateTargetsAndOutOfRangeControllerSettings() {

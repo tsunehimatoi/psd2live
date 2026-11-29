@@ -212,6 +212,46 @@ internal object RigIrCompiler {
         return MotionPresets.renamed(native, renames)
     }
 
+    /** Ordinary clips can key parameters produced by the stack, which the authored input cannot resolve yet. */
+    internal fun completeDeferredMotionTracks(
+        input: RigIR, output: RigIR, parameters: List<org.umamo.runtime.model.Parameter>, config: PipelineConfig,
+    ): RigIR {
+        if (!config.exportMotions || config.rigEdits.motionClips.isEmpty() || authoredMeshOnly(config)) return output
+        val stack = RigModifierStack.fromJson(requireNotNull(config.rigEdits.modifierStack))
+        val owned = stack.instances.filter { it.type == "motion" }.mapTo(HashSet()) { it.outputId("motion") }
+        stack.appliedNodes.values.forEach { owned.addAll(it.motionOutputs) }
+        val authoredParameters = input.parameters.mapTo(HashSet()) { it.id }
+        val generatedParameters = output.parameters.mapTo(HashSet()) { it.id } - authoredParameters
+        val existing = output.clips.associateByTo(LinkedHashMap()) { it.id }
+        val inputClipIds = input.clips.mapTo(HashSet()) { it.id }
+        val deferred = MotionClips.reconcileParameters(config.rigEdits.motionClips.filter { clip ->
+            clip.enabled && clip.builtin == null && clip.id !in owned &&
+                (clip.id !in inputClipIds || clip.id in existing) &&
+                clip.curves.any { it.parameterId in generatedParameters }
+        }, parameters)
+        if (deferred.isEmpty()) return output
+        val stems = MotionClips.exportStems(deferred.filter { it.id !in existing }, existing.values.mapTo(HashSet()) { it.file })
+        for (record in deferred) {
+            val previous = existing[record.id]
+            val group = previous?.group ?: record.exportGroup ?: if (record.loop) "Idle" else record.name
+            val file = previous?.file ?: stems.getValue(record.id)
+            val compiled = authoredClip(record, group, file, config)
+            existing[record.id] = if (previous == null) compiled
+            else {
+                val present = previous.curves.mapTo(HashSet()) { it.parameter }
+                val added = compiled.curves.filter { it.parameter in generatedParameters && it.parameter !in present }
+                previous.copy(curves = previous.curves + added)
+            }
+        }
+        return output.copy(clips = existing.values.toList())
+    }
+
+    private fun authoredClip(clip: MotionClip, group: String, file: String, config: PipelineConfig): Clip =
+        config.rigEdits.motionSources[clip.id]?.let { AppliedMotionRecords.compile(clip, it).copy(group = group, file = file) }
+            ?: Clip(clip.id, clip.name, group, file, clip.duration, clip.fps, clip.loop,
+                clip.fadeIn.takeUnless { clip.runtimeDefaultFades }, clip.fadeOut.takeUnless { clip.runtimeDefaultFades },
+                clip.curves.map(MotionGenerator::curve), clip.events.map { ClipEvent(it.time, it.value) })
+
 	private fun compileClips(rig: BuiltRig, config: PipelineConfig, physicsDriven: Set<String>, parameterIds: Set<String>,
                              generatePresets: Boolean): List<Clip> {
 		val clips = MotionClips.reconcileParameters(config.rigEdits.motionClips, rig.puppet.parameters)
@@ -220,18 +260,13 @@ internal object RigIrCompiler {
 			if (clip != null && (clip.curves.any { it.parameter in parameterIds } || clip.targetCurves.isNotEmpty() ||
                 clip.events.isNotEmpty() || clip.id in config.rigEdits.motionSources)) result += clip.copy(curves = clip.curves.filter { it.parameter in parameterIds })
 		}
-		fun authored(group: String, file: String, clip: MotionClip) = config.rigEdits.motionSources[clip.id]
-            ?.let { AppliedMotionRecords.compile(clip, it).copy(group = group, file = file) }
-            ?: Clip(clip.id, clip.name, group, file, clip.duration, clip.fps, clip.loop,
-			clip.fadeIn.takeUnless { clip.runtimeDefaultFades }, clip.fadeOut.takeUnless { clip.runtimeDefaultFades },
-			clip.curves.map(MotionGenerator::curve), clip.events.map { ClipEvent(it.time, it.value) })
 		fun builtin(name: String, exclude: Set<String> = emptySet()) {
 			val settings = MotionPresetSettings.of(config, name)
 			if (settings.deleted) return
 			val group = MotionPresets.exportGroup(name)
 			val file = MotionPresets.exportFileStem(name)
 			val override = MotionClips.overrideOf(clips, name)
-			if (override != null) return add(authored(group, file, override))
+			if (override != null) return add(authoredClip(override, group, file, config))
 			// Generated tracks name the standard parameters by their standard IDs.
 			val tracks = legacyMotionTracks(config, name, exclude)
 			if (tracks.isEmpty()) return
@@ -257,7 +292,7 @@ internal object RigIrCompiler {
 		// The user's own motions: a loop joins the idles, a one-shot is its own group under its name.
 		val stems = MotionClips.exportStems(clips, result.mapTo(HashSet()) { it.file })
 		for (clip in clips.filter { it.builtin == null && it.enabled })
-			add(authored(clip.exportGroup ?: if (clip.loop) "Idle" else clip.name, stems.getValue(clip.id), clip))
+			add(authoredClip(clip, clip.exportGroup ?: if (clip.loop) "Idle" else clip.name, stems.getValue(clip.id), config))
 		return result
 	}
 }
