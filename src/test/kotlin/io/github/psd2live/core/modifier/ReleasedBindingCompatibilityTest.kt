@@ -13,17 +13,24 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ReleasedBindingCompatibilityTest {
-    @Test fun releasedHairCanUseTheStricterHostDependencies() {
+    @Test fun onlyKnownHistoricalHairCanUseTheStricterHostDependencies() {
         val releasedHair = ModifierPluginReference("builtin.68616972.v1", "1.0.67",
             "2ef615df15e70574377a7fb9ce391e463cb3fed13816a00a1cda0313090f6003")
+        val sourceBuildHair = releasedHair.copy(digest = "18396c7a24bc2016607b56ca44ec0d369ced7abff61469b60ebd04587089b57c")
         val adapter = BuiltinModifierPlugins.definitions(null).single { it.type == "hair" }
         val manifest = ModifierPluginAlgorithm("${releasedHair.id}/part", name = "Hair",
             requires = setOf("rig.scaffold"), configSchema = JsonObject(emptyMap()), defaults = JsonObject(emptyMap()))
-        assertTrue(ReleasedBindingCompatibility.matchesRequirements(releasedHair, adapter, manifest))
-        assertFalse(ReleasedBindingCompatibility.matchesRequirements(releasedHair.copy(digest = "0".repeat(64)), adapter, manifest))
-        assertFalse(ReleasedBindingCompatibility.matchesRequirements(releasedHair.copy(id = "example.hair"), adapter, manifest))
-        assertFalse(ReleasedBindingCompatibility.matchesRequirements(releasedHair, adapter, manifest.copy(requires = emptySet())))
-        assertFalse(ReleasedBindingCompatibility.matchesRequirements(releasedHair, adapter.copy(requires = setOf("rig.scaffold", "other")), manifest))
+        for (pin in listOf(releasedHair, sourceBuildHair)) {
+            assertTrue(ReleasedBindingCompatibility.matchesRequirements(pin, adapter, manifest))
+            assertFalse(ReleasedBindingCompatibility.matchesRequirements(pin.copy(digest = "0".repeat(64)), adapter, manifest))
+            assertFalse(ReleasedBindingCompatibility.matchesRequirements(pin.copy(id = "example.hair"), adapter, manifest))
+            assertFalse(ReleasedBindingCompatibility.matchesRequirements(pin.copy(version = "1.0.68"), adapter, manifest))
+            val otherLock = pin.copy(dependencyDigests = mapOf("example@1.0.0" to "0".repeat(64)))
+            assertFalse(ReleasedBindingCompatibility.matchesRequirements(otherLock, adapter, manifest))
+            assertFalse(ReleasedBindingCompatibility.matchesRequirements(pin, adapter, manifest.copy(type = "${pin.id}/other")))
+            assertFalse(ReleasedBindingCompatibility.matchesRequirements(pin, adapter, manifest.copy(requires = emptySet())))
+            assertFalse(ReleasedBindingCompatibility.matchesRequirements(pin, adapter.copy(requires = setOf("rig.scaffold", "other")), manifest))
+        }
     }
 
     @Test fun releasedEyeSmileDeclaresOnlyTheCapturedStandardAxes() {

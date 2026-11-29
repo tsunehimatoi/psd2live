@@ -236,6 +236,8 @@ GUI 与 MCP 使用相同管理服务。`plugin_list` 返回包身份、启用状
 
 以上为 `plugin_install` 的业务请求；`plugin_inspect` 接受相同输入，只检查、不安装。Git 请求可增加 `ref`。
 
+跨版本重开时，`modifier_stack` 的 `missing_plugin` 条目带工程要求的包 ID、版本及摘要。先核对这些字段，再排查 `missing_dependency` 条目的前置能力。用 `plugin_inspect` 检查原 ZIP 或原始包目录的摘要和依赖，匹配后安装；同版本可能有不同摘要。若只有旧宿主已归档的内置包，且它没有锁定其他包或记录 Git 来源，可把 `plugin.json` 和其中列出的载荷复制到临时目录，检查并安装该目录。安装后重开工程，用 `modifier_stack` 核对原引用已按原摘要恢复。找不到精确载荷时，对应实例仍不可用。
+
 `plugin_enable`、`plugin_disable`、`plugin_uninstall` 使用 `plugin_list` 返回的 `id` 与 `digest`。内置项也使用列表返回的独立身份；旧的两个值均为 `builtin` 的调用只兼容整体启停，不用于卸载。除列表外均返回后台任务，通过 `job_wait`／`job_get` 查询终态。无需已打开工程。
 
 添加和编辑外部修改器继续使用 `modifier_plan`、`modifier_add`、`modifier_update` 等现有操作；配置按插件提供的 schema 校验。计划结果固定包引用，提交期间插件改变则拒绝旧候选。所有公开操作均声明严格结果 schema。

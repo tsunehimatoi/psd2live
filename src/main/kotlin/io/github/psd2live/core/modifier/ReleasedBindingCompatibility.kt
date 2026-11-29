@@ -8,10 +8,16 @@ import io.github.psd2live.algorithms.binding.EyeSmileAlgorithm
 import io.github.psd2live.algorithms.binding.EyeSmileInputs
 import io.github.psd2live.format.model.Parameter
 
-/** Host contracts for specific executable bindings shipped with PSD2Live 3.8.5. */
+/** Host contracts for specific historical executable bindings from the PSD2Live 3.8.5 code line. */
 internal object ReleasedBindingCompatibility {
-    private val hair = ModifierPluginReference("builtin.68616972.v1", "1.0.67",
-        "2ef615df15e70574377a7fb9ce391e463cb3fed13816a00a1cda0313090f6003")
+    private const val HAIR_PACKAGE_ID = "builtin.68616972.v1"
+    // The 75ff3edc source build and the 3.8.5 release used the same hair contract but have distinct payloads.
+    private val historicalHair = setOf(
+        ModifierPluginReference(HAIR_PACKAGE_ID, "1.0.67",
+            "2ef615df15e70574377a7fb9ce391e463cb3fed13816a00a1cda0313090f6003"),
+        ModifierPluginReference(HAIR_PACKAGE_ID, "1.0.67",
+            "18396c7a24bc2016607b56ca44ec0d369ced7abff61469b60ebd04587089b57c"),
+    )
 
     private val smile = ModifierPluginReference("builtin.6579652e736d696c65.v1", "1.0.67",
         "a22360dfc577d82cacc22ac7da9d2c30fc56e17fa43a9e433bcad422e2c78b5b")
@@ -30,8 +36,8 @@ internal object ReleasedBindingCompatibility {
     fun matchesRequirements(reference: ModifierPluginReference, adapter: RigModifierDefinition,
                             algorithm: ModifierPluginAlgorithm): Boolean =
         adapter.requires == algorithm.requires ||
-            reference == hair && adapter.type == "hair" &&
-            algorithm.type == "${hair.id}/part" && algorithm.requires == setOf("rig.scaffold") &&
+            reference in historicalHair && adapter.type == "hair" &&
+            algorithm.type == "$HAIR_PACKAGE_ID/part" && algorithm.requires == setOf("rig.scaffold") &&
             adapter.requires == setOf("rig.scaffold", "body/legacy", "face/legacy")
 
     // These workers predate manifest declarations for their generated standard axes. Derive
