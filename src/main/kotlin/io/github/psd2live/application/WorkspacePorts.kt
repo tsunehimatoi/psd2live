@@ -85,6 +85,8 @@ interface WorkspaceQueries : WorkspaceStatePort {
     fun getObject(target: WorkspaceKeyformTargetRef): WorkspaceObjectSnapshot
     /** Every physics group, generated and authored, as export resolves them. */
     fun listPhysics(): List<PhysicsGroup>
+    /** Physics groups the captured model evaluates, in solver order. */
+    fun activePhysics(): List<RigPhysicsEdit>
     /** Runs the exported physics on scripted inputs; read-only. */
     fun simulatePhysics(arguments: JsonObject, progress: (Float) -> Unit = noSamplingProgress,
                         cancelled: () -> Boolean = noSamplingCancellation): JsonObject

@@ -218,6 +218,7 @@ internal class WorkspaceReadSession(
     }
     override fun listSimulations(): List<io.github.psd2live.core.sim.RigSimEdit> = io.github.psd2live.core.sim.SimulationCatalog.entries(capture().document.rigEdits)
     override fun physicsFps(): Int = capture().document.rigEdits.physicsFps
+    override fun activePhysics() = PhysicsCatalog.active(capture().model)
     override fun previewSession(): JsonObject = PreviewSessions.encode(pose)
     override fun sampleSourceColor(layerId: String, x: Int, y: Int): List<Int> = capture().document.sampleSourceColor(layerId, x, y)
 

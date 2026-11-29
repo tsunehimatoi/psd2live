@@ -28,6 +28,7 @@ internal class WorkspaceOperations(private val workspace: WorkspaceBackend,
         registerSkeletonDraftOperations(registry, workspace)
         registerSimulationPreviewOperations(registry, workspace, workspace, jobs)
         registerPhysicsAuditionOperations(registry, workspace)
+        registerPhysicsMotionBakeOperation(registry, workspace, jobs)
         registerLayoutOperations(registry, workspace, workspace, jobs)
         registerSidecarOperations(registry, workspace, workspace)
         registerModifierOperations(registry, workspace, jobs)

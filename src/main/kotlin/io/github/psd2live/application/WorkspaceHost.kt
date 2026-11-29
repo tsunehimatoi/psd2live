@@ -1625,6 +1625,7 @@ internal class WorkspaceHost<V>(
                                  cancelled: () -> Boolean): kotlinx.serialization.json.JsonObject = captureQueries().simulatePhysics(arguments, progress, cancelled)
 
     override fun physicsFps() = captureQueries().physicsFps()
+    override fun activePhysics() = captureQueries().activePhysics()
 
     override suspend fun configurePhysics(order: List<String>?, fps: Int?, expectedState: String): WorkspaceMutationResult {
         return physicsCommand(WorkspaceDocumentOperation("physics_config", kotlinx.serialization.json.buildJsonObject {

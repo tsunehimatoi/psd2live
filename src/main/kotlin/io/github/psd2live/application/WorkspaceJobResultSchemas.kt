@@ -48,6 +48,7 @@ internal object WorkspaceJobResultSchemas {
         put(WorkspaceLayoutOperations.EXPORT_PSD, psdExport)
         put(WorkspaceLayoutOperations.EXPORT_PNG, WorkspaceLayoutOperations.pngSchema)
         put("project_create", lifecycle)
+        put(PHYSICS_MOTION_BAKE, WorkspaceMotionBakeOperations.result)
         put("interior_put", requireNotNull(WorkspaceAuthoringResultSchemas.forOperation("interior_put")))
         put("interior_delete", requireNotNull(WorkspaceAuthoringResultSchemas.forOperation("interior_delete")))
         for (id in WorkspaceShadowEdits.supported) put(id, requireNotNull(WorkspaceAuthoringResultSchemas.forOperation(id)))
