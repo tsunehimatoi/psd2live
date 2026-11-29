@@ -18,8 +18,10 @@ import io.github.psd2live.scenario.Characters
 import io.github.psd2live.ui.state.DesktopWorkspace
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -232,13 +234,21 @@ class AnimationAuthoringUiTest {
 				assertEquals(-1f, lipKeys.last().value)
 				assertTrue(lipKeys.any { it.value > 0f })
 
-				// Cancelling an in-flight bake clears busy state and leaves no implicit clip edits behind.
-				val countBeforeCancel = workspace.motionClips().size
-				vm.bakePhysicsToMotion(source, fps = 30, tailSeconds = 0.5f) {}
-				vm.cancelMotionBake()
+				// Cancel on Main before the queued bake enters its coroutine body.
+				val clipsBeforeCancel = workspace.motionClips()
+				val historyBeforeCancel = workspace.history()
+				val cancelledResult = CompletableDeferred<String?>()
+				withContext(Dispatchers.Main) {
+					vm.bakePhysicsToMotion(source, fps = 30, tailSeconds = 0.5f) { cancelledResult.complete(it) }
+					assertTrue(vm.state.value.canvasEditBusy)
+					vm.cancelMotionBake()
+				}
 				withTimeout(5_000) { while (vm.state.value.workspaceEditBusy) delay(10) }
 				assertFalse(vm.state.value.canvasEditBusy)
-				assertTrue(workspace.motionClips().size >= countBeforeCancel)
+				assertFalse(cancelledResult.isCompleted)
+				assertEquals(clipsBeforeCancel, workspace.motionClips())
+				assertEquals(historyBeforeCancel.headNodeId, workspace.history().headNodeId)
+				assertEquals(historyBeforeCancel.nodes.size, workspace.history().nodes.size)
 
 				// Solver failure (missing physics) on an authored clip leaves motions and history unchanged.
 				workspace.applyDocumentEdits(

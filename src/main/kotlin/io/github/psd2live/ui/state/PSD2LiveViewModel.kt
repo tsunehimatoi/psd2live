@@ -80,6 +80,7 @@ import io.github.psd2live.i18n.AppLanguage
 import io.github.psd2live.i18n.I18n
 import io.github.psd2live.i18n.tr
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.withLock
@@ -4499,7 +4500,12 @@ class PSD2LiveViewModel : AutoCloseable {
 	/** Cancels any active physics or lip-sync workspace bake job. */
 	internal fun cancelMotionBake() {
 		motionBakeJob?.cancel()
+	}
+
+	private fun releaseMotionBake(job: Job) {
+		if (motionBakeJob !== job) return
 		motionBakeJob = null
+		updateState { it.copy(canvasEditBusy = false) }
 	}
 
 	/**
@@ -4520,9 +4526,8 @@ class PSD2LiveViewModel : AutoCloseable {
 			return
 		}
 		updateState { it.copy(canvasEditBusy = true, errorMessage = null) }
-		lateinit var launched: Job
-		launched = scope.launch {
-			var busyCleared = false
+		val launched = scope.launch(start = CoroutineStart.LAZY) {
+			val job = coroutineContext[Job]!!
 			try {
 				val clipId = withContext(Dispatchers.Default) {
 					val expected = workspace.snapshot()
@@ -4538,23 +4543,25 @@ class PSD2LiveViewModel : AutoCloseable {
 						else current.copy(rigEdits = MotionCatalog.replacing(current.rigEdits, workspaceClips))
 					}
 				}
-				updateState { it.copy(canvasEditBusy = false) }
-				busyCleared = true
+				releaseMotionBake(job)
 				openMotionInEditor(clipId)
 				onResult(null)
 			} catch (cancelled: kotlinx.coroutines.CancellationException) {
 				throw cancelled
 			} catch (failure: Exception) {
-				updateState { it.copy(canvasEditBusy = false) }
-				busyCleared = true
+				releaseMotionBake(job)
 				onResult(failure.message ?: defaultError)
-			} finally {
-				if (motionBakeJob === launched) motionBakeJob = null
-				if (!busyCleared) updateState { it.copy(canvasEditBusy = false) }
-				runQueuedProjectSave()
 			}
 		}
 		motionBakeJob = launched
+		launched.invokeOnCompletion {
+			// Cancellation can complete the job before its body runs. Release from the UI scope in either case.
+			scope.launch {
+				releaseMotionBake(launched)
+				runQueuedProjectSave()
+			}
+		}
+		launched.start()
 	}
 
 	/** Bakes pendulum physics from authored [source] via `motion_bake_physics` into a standalone editable clip. */
