@@ -53,6 +53,7 @@ internal fun modifierName(type: String): String {
     ModifierPluginCatalog.algorithm(type)?.takeUnless { it.first.reference.id.startsWith("builtin.") }?.let { return it.second.name }
     return when {
         type == RigSourceModifiers.SCAFFOLD -> tr("modifier.scaffold")
+        type == BendAlgorithmPlugin.TYPE -> tr("modifier.type.geometry.bend")
         '/' in type && RigLegacyBindings.find(type) == null -> type
         '/' in type -> tr("settings.rig.area.${type.substringBefore('/')}") + " · " + tr("settings.rig.base.${type.replace('/', '.')}")
         '.' in type -> tr("settings.rig.module.$type")
@@ -615,6 +616,12 @@ private fun ModifierSourceValues(
         }
         return
     }
+    if (instance.type == BendAlgorithmPlugin.TYPE) {
+        RememberedModifierSection(stateKey = "${instance.id}:geometry", title = modifierName(instance.type), defaultExpanded = true) {
+            ModifierPluginValues(instance, enabled, vm)
+        }
+        return
+    }
     if (instance.type == RigSourceModifiers.SCAFFOLD) {
         RememberedModifierSection(
             stateKey = "${instance.id}:scaffold",
@@ -810,7 +817,7 @@ private fun ModifierAdditionMenu(state: PSD2LiveState, vm: PSD2LiveViewModel) {
     val isMeshTarget = remember(dialog.targets) { dialog.targets.all { it.kind == "mesh" } }
     val available = remember(isMeshTarget, externalPlugins) {
         val builtins = if (isMeshTarget) {
-            (WorkspaceModifierPlan.sourceTypes + listOf("swing", "physics", "simulation"))
+            (WorkspaceModifierPlan.sourceTypes + listOf("swing", "physics", "simulation", BendAlgorithmPlugin.TYPE))
                 .filterNot { it == RigSourceModifiers.SCAFFOLD }
                 .filter { ModifierPluginStore.shared.builtinsEnabled() }
         } else {

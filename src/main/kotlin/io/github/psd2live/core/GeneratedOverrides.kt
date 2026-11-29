@@ -134,9 +134,22 @@ internal object GeneratedOverrides {
 				}
 				else -> {
 					val cell = meshCell(keyed, id, key) ?: return@map command
-					// The mesh edit's points are where the vertices show; the offsets it keys are what the user made.
-					val edited = runCatching { CanvasEdits.apply(keyed, command) }.getOrNull()?.let { meshCell(it, id, key) } ?: return@map command
-					cell.form.positionDeltas to edited.form.positionDeltas
+                    val offsets = cell.form.positionDeltas
+                    if (key.isEmpty() && generator.startsWith("modifier:")) {
+                        require(command["preserve_image"]?.jsonPrimitive?.booleanOrNull != true) {
+                            "Keeping the image in place requires editing the base mesh"
+                        }
+                        // The ordinary unkeyed gesture moves the rest mesh. Store its displayed
+                        // shift as an offset so the correction stays at this modifier stage.
+                        val displayed = CanvasGeometryJournal.reference(model, command)
+                        val desired = CanvasGeometryJournal.points(command, displayed)
+                        require(desired.size == offsets.size && desired.all(Float::isFinite)) { "Invalid mesh correction points" }
+                        offsets to FloatArray(offsets.size) { offsets[it] + (desired[it] - displayed[it]) }
+                    } else {
+                        val edited = runCatching { CanvasEdits.apply(keyed, command) }.getOrNull()
+                            ?.let { meshCell(it, id, key) } ?: return@map command
+                        offsets to edited.form.positionDeltas
+                    }
 				}
 			}
 			buildJsonObject {
@@ -478,6 +491,15 @@ internal object GeneratedOverrides {
     internal fun withGeometryKeys(source: PuppetModel, kind: String, id: String, key: Map<String, Float>, bindMissingAxes: Boolean = true): PuppetModel {
         var result = if (bindMissingAxes && kind in setOf("mesh", "warp"))
             GeometryKeyforms.bindMissingAxes(source, kind, id, key) else source
+        // A static mesh stores its neutral form in its rest positions. Seed a zero-delta cell
+        // so this stage can record and replay a correction even without a parameter axis.
+        if (kind == "mesh" && key.isEmpty()) {
+            val drawable = result.drawables.firstOrNull { it.id.raw == id }
+            val mesh = drawable?.mesh
+            if (mesh != null && drawable.geometryGrid == null) {
+                result = result.withReplacedGeometryGrid(KeyformOwner.Drawable(drawable.id), RigBuilder.zeroMeshGrid(mesh.positions.size))
+            }
+        }
         val axes = if (kind == "rotation") (result.deformers.firstOrNull { it.id.raw == id } as? Deformer.Rotation)?.geometryGrid?.axes
             else GeometryKeyforms.axes(result, kind, id)
         for (axis in axes.orEmpty()) {

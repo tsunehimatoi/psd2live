@@ -13,6 +13,7 @@ internal object BuiltinModifierPlugins {
         PhysicsAlgorithmPlugin.definition,
         MotionAlgorithmPlugin.definition,
         MeshSplitAlgorithmPlugin.definition,
+        BendAlgorithmPlugin.definition,
     ) + ShadowAlgorithmPlugin.definitions(source) + RigSourceModifiers.definitions(source)
 
     val entries: List<Entry> by lazy {

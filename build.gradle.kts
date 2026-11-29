@@ -72,6 +72,7 @@ dependencies {
 	implementation(project(":algorithms:motion"))
 	implementation(project(":algorithms:swing"))
 	implementation(project(":algorithms:simulation"))
+	implementation(project(":algorithms:geometry"))
 	implementation(project(":algorithms:shadow"))
 	implementation(project(":algorithms:binding"))
 	implementation(platform("io.ktor:ktor-bom:3.5.1"))
@@ -317,6 +318,8 @@ tasks.processResources {
     bundledAlgorithm("swing", module = ":algorithms:swing")
     dependsOn(":algorithms:simulation:pluginPackage")
     bundledAlgorithm("simulation", module = ":algorithms:simulation")
+    dependsOn(":algorithms:geometry:pluginPackage")
+    bundledAlgorithm("geometry", module = ":algorithms:geometry")
     dependsOn(":algorithms:shadow:pluginPackages")
     val shadowPackagesDir = project(":algorithms:shadow").layout.buildDirectory.dir("plugin-packages")
     from(shadowPackagesDir) {
