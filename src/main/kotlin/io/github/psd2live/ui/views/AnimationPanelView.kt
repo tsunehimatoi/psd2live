@@ -249,6 +249,9 @@ private fun NewMotionMenu(
 	val presets = state.rigEdits.motionPresets
 	TreeContextMenu(expanded = open, onDismissRequest = onDismiss) {
 		CompactMenuItem(text = tr("animation.newBlank"), onClick = { onDismiss(); viewModel.createMotionClip() })
+		CompactMenuItem(text = tr("animation.controller.open"), onClick = { onDismiss(); viewModel.openControllerRecorderDialog() })
+		CompactMenuItem(text = tr("animation.template.applyMenu"), onClick = { onDismiss(); viewModel.openApplyTemplateDialog() })
+		CompactMenuItem(text = tr("animation.lipSync.menu"), onClick = { onDismiss(); viewModel.openBakeLipSyncDialog() })
 		val playable = MotionClips.BUILTIN_NAMES.filter {
 			state.motionPresetGroupOn(it) && MotionClips.builtinTracks(it, state.rigEdits.skeleton).isNotEmpty()
 		}
@@ -294,6 +297,8 @@ private fun builtinEntries(viewModel: PSD2LiveViewModel, state: PSD2LiveState, g
 			settings = { PresetSettings(viewModel, name, state.rigEdits.motionPresets[name] ?: MotionPresetSettings(), edited) },
 			menu = { dismiss ->
 				CompactMenuItem(text = tr("animation.duplicateAsCustom"), onClick = { dismiss(); viewModel.createMotionClip(fromBuiltin = name) })
+				CompactMenuItem(text = tr("animation.template.saveAction"), onClick = { dismiss(); viewModel.saveClipAsTemplate(clip) })
+				CompactMenuItem(text = tr("animation.bakePhysics.menu"), onClick = { dismiss(); viewModel.openBakePhysicsDialog(clip) })
 				CompactMenuItem(
 					text = tr("animation.resetDefault"),
 					enabled = edited || state.rigEdits.motionPresets[name]?.values?.isNotEmpty() == true,
@@ -319,6 +324,8 @@ private fun customEntries(viewModel: PSD2LiveViewModel, state: PSD2LiveState): L
 			settings = { ClipSettings(viewModel, clip) },
 			menu = { dismiss ->
 				CompactMenuItem(text = tr("animation.duplicate"), onClick = { dismiss(); viewModel.duplicateMotionClip(clip.id) })
+				CompactMenuItem(text = tr("animation.template.saveAction"), onClick = { dismiss(); viewModel.saveClipAsTemplate(clip) })
+				CompactMenuItem(text = tr("animation.bakePhysics.menu"), onClick = { dismiss(); viewModel.openBakePhysicsDialog(clip) })
 				CompactMenuItem(text = tr("animation.delete"), danger = true, onClick = { dismiss(); viewModel.deleteMotionClip(clip.id) })
 			},
 		)

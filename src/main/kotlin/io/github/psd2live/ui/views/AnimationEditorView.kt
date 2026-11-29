@@ -352,6 +352,7 @@ private fun EditorToolbar(state: PSD2LiveState, viewModel: PSD2LiveViewModel, cl
 			)
 			PanelToolbarSeparator()
 			TimelineAidControls(viewModel, clip, state)
+			AuthoringToolsButton(viewModel, clip)
 			PanelToolbarSeparator()
 			OnionSkinControl(state, viewModel, clip)
 		}
@@ -484,7 +485,12 @@ private fun EmptyEditor(viewModel: PSD2LiveViewModel, hasModel: Boolean) {
 				style = typography.caption.copy(fontSize = 11.sp),
 			)
 			if (hasModel) {
-				CompactButton(text = tr("animation.new"), onClick = { viewModel.createMotionClip() }, isPrimary = true, height = 24.dp)
+				Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+					CompactButton(text = tr("animation.new"), onClick = { viewModel.createMotionClip() }, isPrimary = true, height = 24.dp)
+					CompactButton(text = tr("animation.controller.open"), onClick = { viewModel.openControllerRecorderDialog() }, height = 24.dp)
+					CompactButton(text = tr("animation.template.applyMenu"), onClick = { viewModel.openApplyTemplateDialog() }, height = 24.dp)
+					CompactButton(text = tr("animation.lipSync.menu"), onClick = { viewModel.openBakeLipSyncDialog() }, height = 24.dp)
+				}
 			}
 		}
 	}
@@ -1527,5 +1533,26 @@ private fun KeyInspector(
 		}
 		CompactButton(text = tr("animation.editor.deleteKeys"), onClick = { viewModel.deleteSelectedMotionKeys() }, danger = true, height = 22.dp)
 		Spacer(Modifier.width(4.dp))
+	}
+}
+
+@Composable
+private fun AuthoringToolsButton(viewModel: PSD2LiveViewModel, clip: MotionClip) {
+	var open by remember { mutableStateOf(false) }
+	Box {
+		CompactButton(text = tr("animation.authoring.menu"), onClick = { open = true }, height = 22.dp)
+		io.github.psd2live.ui.components.TreeContextMenu(expanded = open, onDismissRequest = { open = false }) {
+			io.github.psd2live.ui.components.CompactMenuItem(tr("animation.controller.open"),
+				onClick = { open = false; viewModel.openControllerRecorderDialog() })
+			io.github.psd2live.ui.components.CompactMenuItem(tr("animation.template.saveAction"),
+				onClick = { open = false; viewModel.saveClipAsTemplate(clip) })
+			io.github.psd2live.ui.components.CompactMenuItem(tr("animation.template.applyMenu"),
+				onClick = { open = false; viewModel.openApplyTemplateDialog() })
+			io.github.psd2live.ui.components.CompactMenuDivider()
+			io.github.psd2live.ui.components.CompactMenuItem(tr("animation.bakePhysics.menu"),
+				onClick = { open = false; viewModel.openBakePhysicsDialog(clip) })
+			io.github.psd2live.ui.components.CompactMenuItem(tr("animation.lipSync.menu"),
+				onClick = { open = false; viewModel.openBakeLipSyncDialog() })
+		}
 	}
 }

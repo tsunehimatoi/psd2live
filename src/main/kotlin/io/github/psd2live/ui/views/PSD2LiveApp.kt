@@ -811,6 +811,7 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 		)
 		ExportPsdDialog(state, viewModel, window)
 		io.github.psd2live.ui.components.OtherFormatExportDialog(state, viewModel, onChooseOutput = chooseOutputFolder)
+		AnimationAuthoringDialogHost(state, viewModel)
 
 		if (!state.showProjectLocationDialog && state.projectSaveError != null) {
 			ModalDialog(

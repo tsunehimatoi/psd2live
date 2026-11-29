@@ -4342,6 +4342,183 @@ class PSD2LiveViewModel : AutoCloseable {
 		deleteMotionClip(clip.id)
 	}
 
+	internal sealed interface AnimationAuthoringModal {
+		data object ControllerRecorder : AnimationAuthoringModal
+		data class ApplyTemplate(val template: io.github.psd2live.core.MotionTemplate, val fileName: String) : AnimationAuthoringModal
+		data class BakePhysics(val source: MotionClip) : AnimationAuthoringModal
+		data object BakeLipSync : AnimationAuthoringModal
+	}
+
+	internal var animationAuthoringModal by mutableStateOf<AnimationAuthoringModal?>(null)
+		private set
+
+	internal fun closeAnimationAuthoringModal() {
+		animationAuthoringModal = null
+	}
+
+	internal fun openControllerRecorderDialog() {
+		if (_state.value.previewModel == null) return
+		animationAuthoringModal = AnimationAuthoringModal.ControllerRecorder
+	}
+
+	internal fun openBakePhysicsDialog(clip: MotionClip) {
+		if (_state.value.previewModel == null) return
+		animationAuthoringModal = AnimationAuthoringModal.BakePhysics(clip)
+	}
+
+	internal fun openBakeLipSyncDialog() {
+		if (_state.value.previewModel == null) return
+		animationAuthoringModal = AnimationAuthoringModal.BakeLipSync
+	}
+
+	internal fun nextGeneratedMotionId(): String =
+		MotionClips.newId(motionClips, _state.value.timelineAids.clips.keys)
+
+	internal fun uniqueGeneratedMotionName(preferred: String): String =
+		MotionClips.uniqueName(motionClips, preferred)
+
+	internal fun previewControllerPose(controller: io.github.psd2live.core.ParameterController, x: Float, y: Float) {
+		val parameters = _state.value.previewModel?.rig?.puppet?.parameters ?: return
+		val values = runCatching { controller.pose(x, y, parameters) }.getOrNull() ?: return
+		setParameterValues(values, autoKey = null)
+	}
+
+	internal fun commitGeneratedMotionClip(clip: MotionClip, onComplete: (String?) -> Unit = {}) {
+		val state = currentWorkspaceState() ?: run {
+			onComplete(tr("error.workspaceCommandBusy"))
+			return
+		}
+		saveDocumentEdits(
+			state,
+			"Create animation: ${clip.name}",
+			listOf(io.github.psd2live.application.WorkspaceDocumentOperation(
+				"motion_put",
+				kotlinx.serialization.json.buildJsonObject { put("clip", MotionClips.toJson(clip)) },
+			)),
+		) { failure ->
+			if (failure == null) {
+				openMotionInEditor(clip.id)
+			} else {
+				updateState { it.copy(statusText = failure) }
+			}
+			onComplete(failure)
+		}
+	}
+
+	internal fun saveClipAsTemplate(clip: MotionClip) {
+		val parameters = _state.value.previewModel?.rig?.puppet?.parameters ?: return
+		val template = try {
+			io.github.psd2live.core.MotionTemplate.capture(clip, parameters)
+		} catch (failure: Exception) {
+			setErrorMessage(failure.message ?: tr("animation.template.saveFailed"))
+			return
+		}
+		val path = io.github.psd2live.ui.utils.NativeFilePicker.chooseSaveJsonFile(
+			title = tr("animation.template.saveTitle"),
+			defaultName = "${clip.name}.json",
+		) ?: return
+		scope.launch {
+			try {
+				val jsonText = kotlinx.serialization.json.Json { prettyPrint = true }.encodeToString(template.toJson()) + "\n"
+				withContext(Dispatchers.IO) { java.nio.file.Files.writeString(java.nio.file.Path.of(path), jsonText) }
+				updateState { it.copy(statusText = tr("animation.template.saved", clip.name)) }
+			} catch (failure: Exception) {
+				if (failure is kotlinx.coroutines.CancellationException) throw failure
+				setErrorMessage(failure.message ?: tr("animation.template.saveFailed"))
+			}
+		}
+	}
+
+	internal fun openApplyTemplateDialog() {
+		if (_state.value.previewModel == null) return
+		val path = io.github.psd2live.ui.utils.NativeFilePicker.chooseJsonFile(title = tr("animation.template.chooseFile")) ?: return
+		scope.launch {
+			try {
+				val file = java.nio.file.Path.of(path)
+				val template = withContext(Dispatchers.IO) {
+					val raw = kotlinx.serialization.json.Json.parseToJsonElement(java.nio.file.Files.readString(file))
+					io.github.psd2live.core.MotionTemplate.fromJson(raw as? kotlinx.serialization.json.JsonObject
+						?: error("Template file must contain a JSON object"))
+				}
+				animationAuthoringModal = AnimationAuthoringModal.ApplyTemplate(template, file.fileName.toString())
+			} catch (failure: Exception) {
+				if (failure is kotlinx.coroutines.CancellationException) throw failure
+				setErrorMessage(failure.message ?: tr("animation.template.loadFailed"))
+			}
+		}
+	}
+
+	internal fun applyMotionTemplate(
+		template: io.github.psd2live.core.MotionTemplate,
+		clipName: String,
+		mappings: Map<String, String>,
+		onResult: (String?) -> Unit,
+	) {
+		val parameters = _state.value.previewModel?.rig?.puppet?.parameters ?: run {
+			onResult(tr("animation.editor.noModel"))
+			return
+		}
+		val id = nextGeneratedMotionId()
+		val name = uniqueGeneratedMotionName(clipName.trim().ifEmpty { template.name })
+		val clip = try {
+			template.instantiate(id, name, parameters, mappings)
+		} catch (failure: Exception) {
+			onResult(failure.message ?: tr("animation.template.loadFailed"))
+			return
+		}
+		commitGeneratedMotionClip(clip, onResult)
+	}
+
+	internal fun bakePhysicsToMotion(source: MotionClip, fps: Int, tailSeconds: Float, onResult: (String?) -> Unit) {
+		val model = _state.value.previewModel ?: run {
+			onResult(tr("animation.editor.noModel"))
+			return
+		}
+		val id = nextGeneratedMotionId()
+		val name = uniqueGeneratedMotionName("${source.name} Physics")
+		scope.launch {
+			try {
+				val baked = withContext(Dispatchers.Default) {
+					io.github.psd2live.core.PhysicsMotionBake.bake(model, source, id, name, fps, tailSeconds)
+				}
+				commitGeneratedMotionClip(baked, onResult)
+			} catch (failure: Exception) {
+				if (failure is kotlinx.coroutines.CancellationException) throw failure
+				onResult(failure.message ?: tr("animation.bakePhysics.failed"))
+			}
+		}
+	}
+
+	internal fun bakeLipSyncToMotion(
+		wavPath: java.nio.file.Path,
+		parameterId: String,
+		fps: Int,
+		gain: Float,
+		onResult: (String?) -> Unit,
+	) {
+		val parameters = _state.value.previewModel?.rig?.puppet?.parameters ?: run {
+			onResult(tr("animation.editor.noModel"))
+			return
+		}
+		val parameter = parameters.firstOrNull { it.id.raw == parameterId } ?: run {
+			onResult(tr("animation.lipSync.missingParam", parameterId))
+			return
+		}
+		val id = nextGeneratedMotionId()
+		val name = uniqueGeneratedMotionName(tr("animation.lipSync.defaultClipName"))
+		scope.launch {
+			try {
+				val baked = withContext(Dispatchers.Default) {
+					io.github.psd2live.core.AudioLipSync.bake(wavPath, parameter, id, name, fps, gain)
+				}
+				commitGeneratedMotionClip(baked, onResult)
+			} catch (failure: Exception) {
+				if (failure is kotlinx.coroutines.CancellationException) throw failure
+				onResult(failure.message ?: tr("animation.lipSync.failed"))
+			}
+		}
+	}
+
 	/** Opens [id] in the editor; [focus] brings the editor's dock forward. */
 	fun openMotionInEditor(id: String, focus: Boolean = true) {
 		if (motionEditor.clipId != id) {

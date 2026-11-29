@@ -153,6 +153,9 @@ object NativeFilePicker {
 	fun chooseJsonFile(window: Window? = null, title: String): String? =
         chooseSourceFile(window, null, listOf("json"), title, "JSON (*.json)")
 
+	fun chooseAudioWavFile(window: Window? = null, title: String = tr("animation.lipSync.chooseWav")): String? =
+		chooseSourceFile(window, null, listOf("wav"), title, "WAV (*.wav)")
+
     fun choosePluginFile(window: Window? = null, title: String): String? =
         chooseSourceFile(window, null, listOf("zip"), title, "ZIP (*.zip)")
 
