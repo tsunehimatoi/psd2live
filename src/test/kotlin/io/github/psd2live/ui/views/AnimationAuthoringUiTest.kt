@@ -178,6 +178,10 @@ class AnimationAuthoringUiTest {
 					}
 				}
 
+				assertTrue(vm.canBakePhysics(source))
+				val beforeHead = workspace.history().headNodeId
+				val beforeHistorySize = workspace.history().nodes.size
+				val beforeClips = workspace.motionClips()
 				val physicsDone = CompletableDeferred<String?>()
 				vm.bakePhysicsToMotion(source, fps = 30, tailSeconds = 0.125f) { physicsDone.complete(it) }
 				assertNull(withTimeout(15_000) { physicsDone.await() })
@@ -186,6 +190,36 @@ class AnimationAuthoringUiTest {
 				assertNotNull(bakedPhysics.curve(output))
 				assertEquals(source.duration + 0.125f, bakedPhysics.duration, 1e-4f)
 				assertTrue(vm.motionClips.any { it.id == physicsClipId })
+				// Only one new clip and one history node are written (source clip stays untouched).
+				assertEquals(beforeClips.size + 1, workspace.motionClips().size)
+				assertEquals(beforeHistorySize + 1, workspace.history().nodes.size)
+				assertTrue(workspace.history().headNodeId != beforeHead)
+
+				// Unedited built-in presets cannot implicitly materialize an override on failure or cancel.
+				val uneditedIdle = MotionClip(
+					id = "Idle",
+					name = "Idle",
+					loop = true,
+					duration = 1f,
+					curves = source.curves,
+				)
+				val uneditedEditorIdle = uneditedIdle.copy(id = "preset:Idle")
+				assertFalse(vm.canBakePhysics(uneditedIdle))
+				assertFalse(vm.canBakePhysics(uneditedEditorIdle))
+				val headBeforeUnedited = workspace.history().headNodeId
+				val nodesBeforeUnedited = workspace.history().nodes.size
+				val clipsBeforeUnedited = workspace.motionClips()
+				vm.openBakePhysicsDialog(uneditedIdle)
+				assertNull(vm.animationAuthoringModal)
+				assertNotNull(vm.state.value.errorMessage)
+				for (candidate in listOf(uneditedIdle, uneditedEditorIdle)) {
+					val rejected = CompletableDeferred<String?>()
+					vm.bakePhysicsToMotion(candidate, fps = 30, tailSeconds = 0.25f) { rejected.complete(it) }
+					assertNotNull(withTimeout(5_000) { rejected.await() })
+					assertEquals(headBeforeUnedited, workspace.history().headNodeId)
+					assertEquals(nodesBeforeUnedited, workspace.history().nodes.size)
+					assertEquals(clipsBeforeUnedited, workspace.motionClips())
+				}
 
 				val wavPath = writeTestWave(temp.resolve("mouth.wav"))
 				val lipDone = CompletableDeferred<String?>()
@@ -198,13 +232,32 @@ class AnimationAuthoringUiTest {
 				assertEquals(-1f, lipKeys.last().value)
 				assertTrue(lipKeys.any { it.value > 0f })
 
-				// Cancelling an in-flight bake clears busy state without committing a partial clip.
+				// Cancelling an in-flight bake clears busy state and leaves no implicit clip edits behind.
 				val countBeforeCancel = workspace.motionClips().size
 				vm.bakePhysicsToMotion(source, fps = 30, tailSeconds = 0.5f) {}
 				vm.cancelMotionBake()
 				withTimeout(5_000) { while (vm.state.value.workspaceEditBusy) delay(10) }
 				assertFalse(vm.state.value.canvasEditBusy)
 				assertTrue(workspace.motionClips().size >= countBeforeCancel)
+
+				// Solver failure (missing physics) on an authored clip leaves motions and history unchanged.
+				workspace.applyDocumentEdits(
+					workspace.snapshot().state,
+					"Disable physics",
+					listOf(WorkspaceDocumentOperation("settings_update", buildJsonObject {
+						putJsonObject("changes") { put("generatePhysics", false) }
+					})),
+					MutationAuthor.USER,
+				)
+				val headBeforeSolverFail = workspace.history().headNodeId
+				val nodesBeforeSolverFail = workspace.history().nodes.size
+				val clipsBeforeSolverFail = workspace.motionClips()
+				val solverFail = CompletableDeferred<String?>()
+				vm.bakePhysicsToMotion(source, fps = 30, tailSeconds = 0.25f) { solverFail.complete(it) }
+				assertNotNull(withTimeout(10_000) { solverFail.await() })
+				assertEquals(headBeforeSolverFail, workspace.history().headNodeId)
+				assertEquals(nodesBeforeSolverFail, workspace.history().nodes.size)
+				assertEquals(clipsBeforeSolverFail, workspace.motionClips())
 			}
 		}
 	}

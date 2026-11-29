@@ -298,7 +298,7 @@ private fun builtinEntries(viewModel: PSD2LiveViewModel, state: PSD2LiveState, g
 			menu = { dismiss ->
 				CompactMenuItem(text = tr("animation.duplicateAsCustom"), onClick = { dismiss(); viewModel.createMotionClip(fromBuiltin = name) })
 				CompactMenuItem(text = tr("animation.template.saveAction"), onClick = { dismiss(); viewModel.saveClipAsTemplate(clip) })
-				CompactMenuItem(text = tr("animation.bakePhysics.menu"), onClick = { dismiss(); viewModel.openBakePhysicsDialog(clip) })
+				CompactMenuItem(text = tr("animation.bakePhysics.menu"), enabled = edited, onClick = { dismiss(); viewModel.openBakePhysicsDialog(clip) })
 				CompactMenuItem(
 					text = tr("animation.resetDefault"),
 					enabled = edited || state.rigEdits.motionPresets[name]?.values?.isNotEmpty() == true,

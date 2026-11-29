@@ -1550,6 +1550,7 @@ private fun AuthoringToolsButton(viewModel: PSD2LiveViewModel, clip: MotionClip)
 				onClick = { open = false; viewModel.openApplyTemplateDialog() })
 			io.github.psd2live.ui.components.CompactMenuDivider()
 			io.github.psd2live.ui.components.CompactMenuItem(tr("animation.bakePhysics.menu"),
+				enabled = viewModel.canBakePhysics(clip),
 				onClick = { open = false; viewModel.openBakePhysicsDialog(clip) })
 			io.github.psd2live.ui.components.CompactMenuItem(tr("animation.lipSync.menu"),
 				onClick = { open = false; viewModel.openBakeLipSyncDialog() })

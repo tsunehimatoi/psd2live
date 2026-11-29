@@ -4361,8 +4361,15 @@ class PSD2LiveViewModel : AutoCloseable {
 		animationAuthoringModal = AnimationAuthoringModal.ControllerRecorder
 	}
 
+	internal fun canBakePhysics(clip: MotionClip): Boolean =
+		!clip.id.startsWith("preset:") && motionClips.any { it.id == clip.id }
+
 	internal fun openBakePhysicsDialog(clip: MotionClip) {
 		if (_state.value.previewModel == null) return
+		if (!canBakePhysics(clip)) {
+			setErrorMessage(tr("animation.bakePhysics.authoredOnly"))
+			return
+		}
 		animationAuthoringModal = AnimationAuthoringModal.BakePhysics(clip)
 	}
 
@@ -4532,28 +4539,20 @@ class PSD2LiveViewModel : AutoCloseable {
 		motionBakeJob = launched
 	}
 
-	/** Bakes pendulum physics from [source] via `motion_bake_physics` into a standalone editable clip. */
+	/** Bakes pendulum physics from authored [source] via `motion_bake_physics` into a standalone editable clip. */
 	internal fun bakePhysicsToMotion(source: MotionClip, fps: Int, tailSeconds: Float, onResult: (String?) -> Unit) {
 		if (_state.value.previewModel == null) {
 			onResult(tr("animation.editor.noModel"))
 			return
 		}
-		runWorkspaceBakeOperation(tr("animation.bakePhysics.failed"), onResult) { workspace, settledState ->
-			val authoredId = if (workspace.motionClips().any { it.id == source.id }) {
-				source.id
-			} else {
-				val freshId = MotionClips.newId(workspace.motionClips(), workspace.savedProjectData().data.timelineAids.clips.keys)
-				val materialized = source.copy(id = freshId)
-				val put = workspace.editMotion(settledState, kotlinx.serialization.json.buildJsonObject {
-					put("mode", "put")
-					put("id", freshId)
-					put("clip", MotionClips.toJson(materialized))
-				})
-				check(put.applied) { tr("animation.bakePhysics.failed") }
-				freshId
-			}
+		if (!canBakePhysics(source)) {
+			onResult(tr("animation.bakePhysics.authoredOnly"))
+			return
+		}
+		runWorkspaceBakeOperation(tr("animation.bakePhysics.failed"), onResult) { workspace, _ ->
+			check(workspace.motionClips().any { it.id == source.id }) { tr("animation.bakePhysics.authoredOnly") }
 			io.github.psd2live.application.PHYSICS_MOTION_BAKE to kotlinx.serialization.json.buildJsonObject {
-				put("source_clip_id", authoredId)
+				put("source_clip_id", source.id)
 				put("fps", fps)
 				put("tail_seconds", tailSeconds)
 				put("name", "${source.name} Physics")
