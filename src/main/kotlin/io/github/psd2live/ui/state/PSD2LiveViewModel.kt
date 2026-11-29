@@ -8,6 +8,7 @@ import io.github.psd2live.application.PendingPoseCommit
 import io.github.psd2live.application.WorkspacePoseQueue
 import io.github.psd2live.application.WorkspacePoseQueue.Pending as PendingPose
 import io.github.psd2live.application.WorkspaceRenderCoordinator
+import io.github.psd2live.application.WorkspaceLayoutPreview
 import io.github.psd2live.project.HistoryAnnotation
 
 import io.github.psd2live.project.ParameterSnapshot
@@ -3345,6 +3346,10 @@ class PSD2LiveViewModel : AutoCloseable {
 	private val _sdkFrame = MutableStateFlow<PreviewFrame?>(null)
 	val sdkFrame: StateFlow<PreviewFrame?> = _sdkFrame.asStateFlow()
     private val renderCoordinator = WorkspaceRenderCoordinator()
+    private var sdkSourceModel: RigPreviewModel? = null
+    private var sdkDisplayModel: RigPreviewModel? = null
+    private val _layoutAnimationPreview = MutableStateFlow<LayoutAnimationPresentation?>(null)
+    internal val layoutAnimationPreview = _layoutAnimationPreview.asStateFlow()
     fun canvasRenderKey(canvasId: String, mode: CanvasMode = state.value.activeWorkspace.canvases
         .firstOrNull { it.id == canvasId }?.mode ?: CanvasMode.EDIT): String =
         "${state.value.projectOpenGeneration}/${state.value.activeWorkspace.id}/$canvasId/${mode.name}"
@@ -3385,18 +3390,31 @@ class PSD2LiveViewModel : AutoCloseable {
 	private var lastSdkParameterCanvasId: String? = null
 	private fun refreshSdkSession(preview: RigPreviewModel) = synchronized(stateLock) {
 		if (_state.value.previewModel !== preview) return@synchronized
+		val display = _layoutAnimationPreview.value?.forState(_state.value) ?: preview
+		invalidateSdkModel(preview, display)
+		if (renderCoordinator.claimModelLoad(_state.value.previewLive)) sdkSession.load(display, renderCoordinator.presentation)
+	}
+
+	private fun invalidateSdkModel(source: RigPreviewModel, display: RigPreviewModel) {
+		if (source !== display || sdkSourceModel !== sdkDisplayModel) {
+			_sdkFrame.value = null
+			renderCoordinator.clearFrames()
+		}
+		sdkSourceModel = source
+		sdkDisplayModel = display
 		val capturedAt = System.nanoTime()
-		val origin = runCatching { workspaceBackend?.captureTextures()?.presentationOrigin(preview) }.getOrNull()
+		val origin = runCatching { workspaceBackend?.captureTextures()?.presentationOrigin(source) }.getOrNull()
 		// Drafts without a matching committed capture still reject stale frames, but cannot report revision latency.
 		val token = io.github.psd2live.util.PresentationToken(origin?.revision, origin?.state, capturedAt, observation = origin?.observation)
 		renderCoordinator.invalidateModel(token)
-		if (renderCoordinator.claimModelLoad(_state.value.previewLive)) sdkSession.load(preview, token)
 	}
 
 	private fun ensureSdkSessionLoaded() = synchronized(stateLock) {
 		val current = _state.value
 		val preview = current.previewModel ?: return@synchronized
-		if (renderCoordinator.claimModelLoad(current.previewLive)) sdkSession.load(preview, renderCoordinator.presentation)
+		val display = _layoutAnimationPreview.value?.forState(current) ?: preview
+		if (sdkDisplayModel !== display) invalidateSdkModel(preview, display)
+		if (renderCoordinator.claimModelLoad(current.previewLive)) sdkSession.load(display, renderCoordinator.presentation)
 	}
 
 	internal fun acceptSdkFrame(frame: PreviewFrame, nowNanos: Long = System.nanoTime()) {
@@ -8661,6 +8679,31 @@ class PSD2LiveViewModel : AutoCloseable {
 		sdkSession.select(AppSettings.previewBackend)
 		_previewBackend.value = sdkSession.active
 		startMotionLoop()
+		scope.launch {
+			_state.map { it.takeIf(::showsLayoutAnimationPreview) }
+				.distinctUntilChanged(::sameLayoutAnimationInputs)
+				.collectLatest { source ->
+					val model = source?.previewModel
+					val display = if (source == null || model == null) null else try {
+						runInterruptible(Dispatchers.Default) {
+							WorkspaceLayoutPreview.animationModel(WorkspaceStateCodec.document(source), model)
+						}
+					} catch (cancelled: kotlinx.coroutines.CancellationException) {
+						throw cancelled
+					} catch (failure: Exception) {
+						addLog(workspaceFailureMessage(failure), level = LogLevel.WARNING, tag = "Preview")
+						null
+					}
+					synchronized(stateLock) {
+						val current = _state.value
+						if (sameLayoutAnimationInputs(source, current.takeIf(::showsLayoutAnimationPreview))) {
+							_layoutAnimationPreview.value =
+								if (source != null && display != null && display !== model) LayoutAnimationPresentation(source, display) else null
+							if (current.previewLive) ensureSdkSessionLoaded()
+						}
+					}
+				}
+		}
 		// What the atlas layout reports (a fit below 1, pages or locks beyond the budget) goes to the log only, once per change.
 		scope.launch {
 			_state.map { it.previewModel?.atlas?.notices.orEmpty() }.distinctUntilChanged().collect { notices ->
@@ -8849,6 +8892,22 @@ internal fun parameterValuesAfterSoftwareFrame(
 		else -> base
 	}
 }
+
+/** Origin of a display-only Layout model. Match the authored model by identity so a stale job cannot replace it. */
+internal class LayoutAnimationPresentation(private val source: PSD2LiveState, private val model: RigPreviewModel) {
+	fun forState(state: PSD2LiveState): RigPreviewModel? =
+		model.takeIf { showsLayoutAnimationPreview(state) && sameLayoutAnimationInputs(source, state) }
+}
+
+private fun showsLayoutAnimationPreview(state: PSD2LiveState): Boolean =
+	state.activeWorkspace.preset == WorkspacePreset.LAYOUT && state.previewLive && state.previewModel != null &&
+		state.layout.generation.generated && state.layout.generation.pendingLayerIds.isNotEmpty()
+
+private fun sameLayoutAnimationInputs(before: PSD2LiveState?, after: PSD2LiveState?): Boolean =
+	before?.previewModel === after?.previewModel && before?.projectOpenGeneration == after?.projectOpenGeneration &&
+		before?.layout?.generation == after?.layout?.generation &&
+		before?.layout?.referenceLayerIds == after?.layout?.referenceLayerIds &&
+		before?.parentOverrides == after?.parentOverrides
 
 internal fun previewFrameMatchesState(
 	state: PSD2LiveState,
