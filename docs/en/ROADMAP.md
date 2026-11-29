@@ -51,7 +51,7 @@ The following already have an implementation and are no longer listed as to-be-i
 | --- | --- |
 | Automatic generation | Layer-name recognition, adaptive meshes, a head-and-body deformer chain, facial parameters, and preset motions. Brows and eyes (eye white, iris and highlights, eyelashes, closed-eye line) show through the bangs |
 | Skeleton and skinning | Automatic skeleton (torso, limbs, tail), create / extrude / bind, weight editing, FK / IK, saving a pose, and joint shaping. Canvas skinning, baked into native rotation deformers and keyforms. p2lrt advanced mode skins along an arc |
-| Physics and simulation | Pendulum physics, XPBD cloth and hair simulation, vertex-group weights, and baking |
+| Physics and simulation | Pendulum physics, XPBD cloth and hair simulation, vertex-group weights, baking, and [canvas editing for capsule obstacles and cloth texture directions](CHANGELOG.md#unreleased) |
 | Mesh | Automatic topology, subdivision, point placement (point / line, delete edges, retriangulate), replotting points from texture structure, Glue, and copying mesh topology |
 | Deformation and keyforms | Deform brushes, soft selection, Warp / Rotation / deform paths. Keyform copy and paste (mix ratio, flip, several shapes), restore, interpolate, mirror, multi-key editing, and temporary deform |
 | Interior shaping | A virtual surface that keeps the outer contour lets the original texture gather, spread, bias, and crease inside the mesh. It bakes into native mesh keyforms, with optional easing and drive. The panel, the canvas handles, and MCP (`interior_put` / `interior_delete`) share one recipe (the specification) |
@@ -105,7 +105,6 @@ Item-by-item comparison of each mode with PS / SAI and Cubism is in the gap tabl
 - [ ] [Ongoing] **Remaining paint-tool gaps** (p2ledior · deepening): in the order artists need them, pressure (needs native tablet input), rotating / flipping the view, smudge and watercolor mixing, selection transform and liquify, an eyedropper that samples the merged image, and brush presets and flow.
 - [ ] [Ongoing] **Remaining mesh-tool gaps** (p2ledior · deepening): mesh presets, placing points along a strip stroke, a custom symmetry axis, and others.
 - [ ] [Ongoing] **Remaining deform-tool gaps** (p2ledior · deepening): multi-key editing of geometry at once, live symmetry while editing, automatic synthesis of a four-corner shape, "turn over" paste for Warp, flip-paste of an asymmetric mesh (mirror is used today), paste across parents (converted by canvas coordinates), path and perspective modes for temporary deform, and locking and hiding a single point.
-- [ ] [Next] **Canvas editing of simulation obstacles** (p2ledior · deepening): capsule colliders (`obstacles`) can currently be authored only through MCP `simulation_put`. Also add a paintable texture direction.
 - [ ] [Later] **Texture-mapping (UV transform) editing** (p2ledior · deepening): texture-mapping edits at per-layer pixel size.
 - [ ] [Ongoing] Fill in blend-shape creation, limit curves (including Cubism's blend-deform weight limit), and the product editing flow.
 - [ ] [Ongoing] Extend Glue pairing, weight editing, and repair diagnostics.
@@ -121,8 +120,8 @@ Item-by-item comparison of each mode with PS / SAI and Cubism is in the gap tabl
 
 ## Animation
 
-- [ ] [Next] **Parameter controllers and animation templates** (p2ledior · new): Cubism's parameter controllers and target settings, animation templates, and recording parameter operations to generate animation.
-- [ ] [Next] **Physics and lip sync generating animation** (compatible · new): physics simulation generates animation (the simulation bake can be reused). Dynamic sync: audio-driven lip sync and its bake (procedural lip sync already exists).
+- [ ] [Next] **Verify parameter controllers and animation templates** (p2ledior · deepening). An earlier local desktop build recorded controller movements, remapped template parameters, and read back the tracks after reopening. Repeat the workflow on the integrated build.
+- [ ] [Next] **Verify physics and WAV lip-sync baking** (compatible · deepening). Both bakes produced editable tracks in an earlier local desktop build. After reopening, a key could be deleted from the WAV lip-sync track and the change saved. Local automated tests cover cancellation immediately after launch. On the integrated desktop build, recheck cancellation and saving typed key values. Check exported motions in the target host.
 - [ ] [Long-term] **Shape animation, image-sequence tracks, and frame skipping** (compatible · new): related to a flipbook atlas.
 - [ ] [Long-term] **3D motion retargeting** (p2ledior · new): BVH and VMD converted into ordinary motion3 curves.
 - [ ] [Ongoing] Version the default animations: an undoable "upgrade animations" entry that does not overwrite motions edited by hand. Confirm that the native bridge's `CubismLook` / `CubismBreath` are not stacked onto the workspace pose.
@@ -130,8 +129,8 @@ Item-by-item comparison of each mode with PS / SAI and Cubism is in the gap tabl
 
 ## Layout and materials
 
-- [ ] [Next] **Layout follow-ups** (p2ledior · deepening): drag a material in the material panel to a chosen place in the hierarchy tree (system files can already do this), merge the new material library with `asset_*` materials (`asset_*` is no longer used for new flows), and let layers waiting to generate take part in preview animation (batch-editing tags on a multi-selection of layers is already implemented).
-- [ ] [Next] **Remaining material and reference items** (p2ledior · deepening): "Add reference image" in the main menu. A reference image carries its rotation when it enters the layer stack.
+- [ ] [Next] **Verify material placement and preview** (p2ledior · deepening). An earlier local desktop build verified placement at the root, undo, and reopening. A desktop preview with software rendering also showed a layer waiting to generate following a motion. Local automated tests cover single-step placement under a generated deformer. On the integrated desktop build, recheck drops in empty space in a collapsed tree, under a generated deformer, and before or after a sibling layer. Verify the parent, draw order, single-step undo, and reopening. Check native rendering separately.
+- [ ] [Next] **Verify legacy materials and reference images** (p2ledior · deepening). Compatible legacy `asset_*` placements can reuse material library entries. An earlier local desktop build verified that a reference image added from the main menu kept its rotation after moving into the layer stack and reopening. Recheck both workflows on the integrated desktop build.
 - [ ] [Later] **AI assistance for layout** (p2ledior · new): on top of the materials and layout that are already implemented, do alignment, cutout, and completion. See the design draft.
 - [ ] [Ongoing] Improve reimport mapping, and keeping edits after the source artwork changes.
 

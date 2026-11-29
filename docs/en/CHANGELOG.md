@@ -7,13 +7,22 @@
 
 Only changes a user can notice are recorded. Versions v1.4.2 and earlier are on [Releases](https://github.com/tsunehimatoi/psd2live/releases).
 
+## Unreleased
+
+### Improvements and fixes
+
+- On the **simulation canvas**, add, move, or delete capsule obstacles attached to meshes outside the simulation's targets. Paint or erase cloth texture directions. Unpainted areas still use the pinned-vertex gradient.
+- In **Layout**, add a reference image from the File menu and keep its rotation when moving it into the layer stack. Drop materials at a chosen place in the hierarchy, including under a generated deformer, and undo the placement in one step. Layers waiting to generate can move with motions in the preview.
+- In the **animation workspace**, record parameter controller movements, remap and apply motion templates, and bake physics or WAV lip sync into editable tracks. To bake physics from a built-in motion, first use **Duplicate as Custom Motion**.
+- If the first drag on the mouth with **Deform Brush** only snaps the parameters to a keyform, drag again to edit that key.
+
 ## v3.8.4 · 2026-11-21
 
 ### Improvements and fixes
 
 - **Reload PSD**: adds "Model > Reload PSD". After you edit the source image, it updates the layer textures inside the project directly, and it keeps the existing rig, the project file, and the undo history. When needed it rebuilds the mesh automatically and migrates deformation, weights, and path bindings. ([#97](https://github.com/tsunehimatoi/psd2live/pull/97))
 - **Full pixel mesh coverage**: adds an optional mesh setting that covers every non-transparent pixel (alpha > 0), so feathered edges, a faint glow, and thin hair strands are not clipped at the mesh boundary. ([#96](https://github.com/tsunehimatoi/psd2live/pull/96))
-- **Deform and parameter editing**: a Warp deformer can turn on the vertex and Bezier edit levels at the same time, so you can fine-tune them together without switching. Hold `Shift` while dragging a control point, a handle, or the transform box to lock movement to the main axis. Editing an in-between pose snaps to the nearest keyform automatically and shows a notice. Modifier blend-shape override editing and component keyform highlighting are supported as well. ([#81](https://github.com/tsunehimatoi/psd2live/pull/81), [#94](https://github.com/tsunehimatoi/psd2live/pull/94), [#95](https://github.com/tsunehimatoi/psd2live/pull/95))
+- **Deform and parameter editing**: a Warp deformer can turn on the vertex and Bezier edit levels at the same time, so you can fine-tune them together without switching. Hold `Shift` while dragging a control point, a handle, or the transform box to lock movement to the main axis. Editing an in-between pose snaps to the nearest keyform automatically and shows a notice. Modifier blend-shape override editing and component keyform highlighting are supported as well. ([#81](https://github.com/tsunehimatoi/psd2live/issues/81), [#94](https://github.com/tsunehimatoi/psd2live/pull/94), [#95](https://github.com/tsunehimatoi/psd2live/pull/95))
 - **History and layer fixes**: undo, redo, or switching a history entry keeps the current parameter pose, and no longer resets it to the default. Fixes a split layer that stayed in the visible-layer analysis after it was deleted. ([#92](https://github.com/tsunehimatoi/psd2live/pull/92), [#93](https://github.com/tsunehimatoi/psd2live/pull/93))
 - **Interface cleanup**: unifies the Start page and the collapsible Help/Settings sidebars, improves vector-icon drawing and the adaptive width of dropdown menus, and gathers deform-tool options into a more compact dropdown.
 
