@@ -193,7 +193,7 @@ internal object WorkspaceModifierSchemas {
                 "group" to s.handle(),
                 "richness" to s.choices("base", "minimal", "standard", "full"),
             ), setOf("group"))
-            "modifier_remove" -> s.obj(mapOf("id" to s.handle()))
+            "modifier_remove", WorkspaceMouthArtwork.USE_OPENING -> s.obj(mapOf("id" to s.handle()))
             "modifier_apply" -> s.obj(mapOf("id" to s.handle(), "scope" to s.choices("prefix", "selected")), setOf("id"))
             else -> error("Unknown modifier operation $id")
         }

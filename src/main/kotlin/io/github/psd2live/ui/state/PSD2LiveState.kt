@@ -857,7 +857,8 @@ data class PSD2LiveState(
 			layerId.endsWith(":l") || layerId.endsWith(":r") -> layerId.dropLast(2)
 			else -> null
 		}
-		return parentId?.let(layerVisibility::get) ?: defaultVisible
+		return parentId?.let(layerVisibility::get)
+			?: documentLayerVisibility[layerId] ?: parentId?.let(documentLayerVisibility::get) ?: defaultVisible
 	}
 
 	fun isDeformerVisible(deformerId: String, defaultVisible: Boolean = true): Boolean {

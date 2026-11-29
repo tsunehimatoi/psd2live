@@ -7,6 +7,9 @@ import kotlinx.serialization.json.*
 
 internal fun registerModifierOperations(registry: WorkspaceOperationRegistry, workspace: WorkspaceBackend, jobs: WorkspaceJobs) {
     for (id in WorkspaceModifierEdits.supported) registry.register(WorkspaceOperationDefinition(id,
+        if (id == WorkspaceMouthArtwork.USE_OPENING)
+            "Use the unambiguous hidden open-mouth artwork of an active fitted Mouth modifier. Enables only the opening and its matching teeth or tongue in the project. The PSD and fitted keyforms are retained. Creates one undoable history edit. Returns a process job."
+        else
         "Edit explicit modifier content in one atomic history transaction. Add captures stable targets; optional IDs may be fixed before a batch. " +
             "Groups add independent instances with a common origin. Optional index inserts an item explicitly; omission appends. Omitted version selects the highest registered version. Moving changes evaluation order and invalid dependencies fail. " +
             "modifier_organize changes presentation folders and sibling order only; evaluation order is unchanged. " +
@@ -18,7 +21,11 @@ internal fun registerModifierOperations(registry: WorkspaceOperationRegistry, wo
         WorkspaceModifierSchemas.request(id), WorkspaceOperationKind.DOCUMENT, jobBacked = true, batchable = true,
         resultSchema = requireNotNull(WorkspaceJobResultSchemas.operationOutput(id)), jobResultSchema = WorkspaceJobResultSchemas.result(id))) { request, context ->
         startDocumentBatch(workspace, workspace, jobs, id, request.getValue("state").jsonPrimitive.content,
-            if (id == "modifier_convert") "Converted model presets" else "Edited modifier stack", listOf(WorkspaceDocumentOperation(id, JsonObject(request - "state"))), context.author)
+            when (id) {
+                "modifier_convert" -> "Converted model presets"
+                WorkspaceMouthArtwork.USE_OPENING -> "Used hidden opening artwork"
+                else -> "Edited modifier stack"
+            }, listOf(WorkspaceDocumentOperation(id, JsonObject(request - "state"))), context.author)
     }
     registry.register(WorkspaceOperationDefinition("modifier_catalog", "List registered modifier algorithms, versions and dependencies.",
         WorkspaceResultSchema.obj(emptyMap()), WorkspaceOperationKind.QUERY, workspaceBound = false,

@@ -2643,10 +2643,17 @@ class PSD2LiveViewModel : AutoCloseable {
         val status = tr("status.analysisSummary", preview.analysis.source.widthPx, preview.analysis.source.heightPx,
             preview.analysis.layers.size, recognized)
         applyImportedSource(expected, document, preview, path, path?.fileName?.toString() ?: "Generated artwork", projectId, false, status)
+        val hiddenMouthWarnings = preview.modifierEvaluation?.entries.orEmpty().mapNotNull { entry ->
+            val artwork = io.github.psd2live.application.WorkspaceMouthArtwork.hiddenOpening(preview, entry.instance)
+            artwork.takeIf { it.isNotEmpty() }?.let {
+                io.github.psd2live.application.WorkspaceMouthArtwork.openingNotice(it) + " " + tr("mouth.opening.recover")
+            }
+        }.distinct()
         if (path != null) updateState { state ->
             state.withLog(tr("log.analysis", preview.analysis.layers.size,
                 preview.analysis.anchors.character.width.toInt(), preview.analysis.anchors.character.height.toInt()), tag = "Analysis")
-                .withLogs(preview.analysis.warnings.map { warning -> tr("log.warning", warning) }, level = LogLevel.WARNING, tag = "Analysis")
+                .withLogs((preview.analysis.warnings + hiddenMouthWarnings).map { warning -> tr("log.warning", warning) },
+                    level = LogLevel.WARNING, tag = "Analysis")
         }
     }
 

@@ -5,6 +5,7 @@ import androidx.compose.material.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.github.psd2live.application.WorkspaceMouthArtwork
 import io.github.psd2live.core.modifier.ClosedMouthVisibility
 import io.github.psd2live.core.SemanticTag
 import io.github.psd2live.core.modifier.RigModifierInstance
@@ -23,6 +24,13 @@ import org.umamo.runtime.model.*
 internal fun ClosedMouthVisibilitySection(instance: RigModifierInstance, state: PSD2LiveState, enabled: Boolean,
     vm: PSD2LiveViewModel, commit: (JsonObject, String?, (String?) -> Unit) -> Unit) {
     val model = state.previewModel ?: return
+    val hiddenOpening = remember(model, instance) { WorkspaceMouthArtwork.hiddenOpening(model, instance) }
+    if (hiddenOpening.isNotEmpty()) {
+        InspectorHint(WorkspaceMouthArtwork.openingNotice(hiddenOpening))
+        CompactButton(tr("mouth.opening.use"), {
+            vm.editModifier(WorkspaceMouthArtwork.USE_OPENING, buildJsonObject { put("id", instance.id) })
+        }, enabled = enabled, height = 20.dp)
+    }
     val puppet = model.rig.puppet
     val layers = model.analysis.layers.associateBy { it.source.id.raw }
     val targetIds = instance.targets.mapTo(HashSet()) { it.id }

@@ -22,7 +22,8 @@ internal object WorkspaceModifierEdits {
     }
 
     val supported = setOf("modifier_add", "modifier_add_group", "modifier_update", "modifier_enable",
-        "modifier_remove", "modifier_move", "modifier_organize", "modifier_apply", "modifier_convert", "modifier_switch", "modifier_initialize")
+        "modifier_remove", "modifier_move", "modifier_organize", "modifier_apply", "modifier_convert", "modifier_switch", "modifier_initialize",
+        WorkspaceMouthArtwork.USE_OPENING)
 
     fun apply(operation: WorkspaceDocumentOperation, document: WorkspaceDocument, model: RigPreviewModel,
               work: WorkspaceRasterWork = WorkspaceRasterWork.Direct, draftInputs: WorkspaceModifierDraftInputs? = null): WorkspaceDocument {
@@ -46,6 +47,8 @@ internal object WorkspaceModifierEdits {
             return document.copy(rigEdits = document.rigEdits.copy(modifierStack = stack.copy(organization = nodes).toJson()))
         }
         val id = request["id"]?.jsonPrimitive?.content
+        if (operation.operation == WorkspaceMouthArtwork.USE_OPENING)
+            return WorkspaceMouthArtwork.useOpening(document, model, stack.instances[stack.index(requireNotNull(id))])
         val next = when (operation.operation) {
             "modifier_add" -> add(stack, request, model)
             "modifier_add_group" -> {

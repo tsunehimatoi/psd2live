@@ -1,12 +1,80 @@
 package io.github.psd2live.application
 
 import io.github.psd2live.core.*
+import io.github.psd2live.core.modifier.MouthVisibilityCustomization
+import io.github.psd2live.core.modifier.RigModifierInstance
+import io.github.psd2live.i18n.tr
 import io.github.psd2live.project.*
+import kotlinx.serialization.json.*
 import org.umamo.format.art.isEffectivelyVisible
+import org.umamo.runtime.eval.scalarAt
+import org.umamo.runtime.model.FormChannel
+import org.umamo.runtime.model.ParameterId
+import org.umamo.runtime.model.visibleDrawableIds
 import java.util.Locale
 
 /** Select a complete hidden mouth construction when the visible drawing is only a closed seam. */
 internal object WorkspaceMouthArtwork {
+    const val USE_OPENING = "modifier_use_opening_artwork"
+
+    /** An already fitted open-mouth drawing that is off in the source PSD. This never changes the model. */
+    fun hiddenOpening(model: RigPreviewModel, instance: RigModifierInstance): List<ClassifiedLayer> {
+        if (!instance.enabled || !MouthVisibilityCustomization.supports(instance)) return emptyList()
+        val report = model.rig.modifierReport?.get("entries")?.jsonArray.orEmpty()
+        if (report.none { it.jsonObject["id"]?.jsonPrimitive?.content == instance.id &&
+                it.jsonObject["status"]?.jsonPrimitive?.content == "active" }) return emptyList()
+
+        val puppet = model.rig.puppet
+        val open = ParameterId(model.config.rigEdits.idRenames.parameters[StandardParameters.MOUTH_OPEN.raw] ?: StandardParameters.MOUTH_OPEN.raw)
+        val defaults = puppet.parameters.associate { it.id to it.default }
+        if (open !in defaults) return emptyList()
+        val layers = model.analysis.layers.associateBy { it.source.id.raw }
+        val targets = instance.targets.filter { it.kind == "mesh" }.mapTo(HashSet()) { it.id }
+        val visible = puppet.visibleDrawableIds()
+        val mouth = puppet.drawables.mapNotNull { mesh ->
+            if (mesh.id.raw !in targets || mesh.mesh == null) return@mapNotNull null
+            val layer = layers[model.rig.ownLayerIdByDrawableId[mesh.id.raw]] ?: return@mapNotNull null
+            if (layer.semantic.tag !in CharacterAnalyzer.MOUTH_TAGS || layer.semantic.type != LayerType.PRESET ||
+                layer.opaquePixels == 0 || layer.source.opacity <= 0f) return@mapNotNull null
+            fun alpha(value: Float) = mesh.channelGrids.scalarAt(FormChannel.OPACITY, mesh.opacity,
+                { parameter -> if (parameter == open) value else defaults[parameter] ?: 0f })
+            MouthDrawing(layer, mesh.id in visible, alpha(0f), alpha(1f))
+        }
+        if (mouth.any { it.layer.semantic.tag in setOf(SemanticTag.MOUTH, SemanticTag.MOUTH_OPEN) &&
+                it.layer.semantic.role == null && !it.layer.source.clipped && it.visible && it.openAlpha > .01f }) return emptyList()
+        val seams = mouth.filter { it.layer.semantic.tag == SemanticTag.MOUTH_CLOSE && it.visible &&
+            model.analysis.source.isEffectivelyVisible(it.layer.source) &&
+            it.closedAlpha > .01f && it.openAlpha <= .01f }.map { it.layer }
+        val hidden = mouth.filter { drawing ->
+            // An explicitly kept project visibility, a hidden group, or a zero-alpha drawing is a different case.
+            !drawing.visible && !drawing.layer.source.visible && drawing.layer.source.id.raw !in model.config.layerVisibility &&
+                drawing.closedAlpha <= .01f && drawing.openAlpha > .01f
+        }.map { it.layer }.distinctBy { it.source.id }
+        val aperture = hidden.singleOrNull { layer ->
+            layer.semantic.tag == SemanticTag.MOUTH_OPEN && layer.semantic.role == null && !layer.source.clipped &&
+                seams.any { sameMouth(it, layer) }
+        } ?: return emptyList()
+        val details = hidden.filter { it.semantic.tag in setOf(SemanticTag.TOOTH_T, SemanticTag.TOOTH_B, SemanticTag.TONGUE) &&
+            sameMouth(aperture, it) }.groupBy { it.semantic.tag }.values.mapNotNull { it.singleOrNull() }
+        return listOf(aperture) + details
+    }
+
+    private data class MouthDrawing(val layer: ClassifiedLayer, val visible: Boolean, val closedAlpha: Float, val openAlpha: Float)
+
+    private fun sameMouth(a: ClassifiedLayer, b: ClassifiedLayer): Boolean =
+        a.source.groupPath == b.source.groupPath &&
+            maxOf(a.bounds.left, b.bounds.left) < minOf(a.bounds.right, b.bounds.right) &&
+            maxOf(a.bounds.top, b.bounds.top) < minOf(a.bounds.bottom, b.bounds.bottom)
+
+    fun openingNotice(layers: List<ClassifiedLayer>): String =
+        tr("mouth.opening.hidden", layers.joinToString { it.source.name })
+
+    fun useOpening(document: WorkspaceDocument, model: RigPreviewModel, instance: RigModifierInstance): WorkspaceDocument {
+        val layers = hiddenOpening(model, instance)
+        require(layers.isNotEmpty()) { "No unambiguous hidden opening artwork for this modifier" }
+        return document.copy(layerVisibility = document.layerVisibility + layers.associate { it.source.id.raw to true })
+    }
+
     fun prepare(document: WorkspaceDocument): WorkspaceDocument {
         val source = document.source
         val config = document.config()

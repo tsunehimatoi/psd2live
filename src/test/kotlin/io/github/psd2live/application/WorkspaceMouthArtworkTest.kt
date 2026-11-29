@@ -1,8 +1,18 @@
 package io.github.psd2live.application
 
 import io.github.psd2live.core.*
+import io.github.psd2live.core.modifier.MouthVisibilityCustomization
 import io.github.psd2live.project.*
+import io.github.psd2live.scenario.Studio
+import io.github.psd2live.scenario.req
+import org.umamo.format.psd.PsdWriter
 import org.umamo.format.art.*
+import org.umamo.format.moc3.Moc3
+import org.umamo.interop.moc3.import.Moc3Import
+import org.umamo.runtime.eval.scalarAt
+import org.umamo.runtime.model.FormChannel
+import org.umamo.runtime.model.visibleDrawableIds
+import java.nio.file.Files
 import kotlin.test.*
 
 class WorkspaceMouthArtworkTest {
@@ -78,6 +88,67 @@ class WorkspaceMouthArtworkTest {
         val prepared = WorkspaceMouthArtwork.prepare(doc)
         assertEquals(false, prepared.layerVisibility["m2"])
         assertEquals(null, prepared.layerVisibility["m1"])
+    }
+
+    @Test fun usingHiddenOpeningArtworkIsExplicitUndoableAndReopensWithTheSameBindings() = Studio.run(temp, checks = emptySet()) {
+        val source = WorkspaceSourceArt(100, 100, listOf(
+            layer("close", "mouth close", "mouth", LayerBounds(24, 44, 52, 3)),
+            layer("open", "mouth open", "mouth", LayerBounds(24, 40, 52, 22), visible = false),
+            layer("tooth", "upper teeth", "mouth", LayerBounds(29, 40, 42, 5), visible = false),
+            layer("tongue", "tongue", "mouth", LayerBounds(32, 55, 36, 7), visible = false),
+            layer("ordinary", "paper notes", "mouth", LayerBounds(28, 43, 41, 9), visible = false),
+            layer("face", "face", "", LayerBounds(5, 5, 90, 90)),
+        ).mapIndexed { i, layer -> layer.copy(order = i) },
+            listOf(WorkspaceSourceGroup("mouth", "mouth", true, 1f, false, LayerBlend.Normal, true)))
+        val path = temp.resolve("swap.psd")
+        Files.write(path, PsdWriter.write(source.widthPx, source.heightPx, source.layers, source.groups))
+        step("normal PSD import") {
+            WorkspaceSourceImporter(runtime).importPsd(path.toAbsolutePath(), null, runtime.state.value.state,
+                initialConfig = PipelineConfig(atlasSize = 256, generatePhysics = false, seeThroughEyes = false),
+                modifiers = WorkspaceInitialModifiers.CUSTOM, preset = WorkspaceInitialPreset(mouthOutline = false, clothing = false))
+        }
+        val before = now
+        val instance = before.model.modifierEvaluation!!.entries.map { it.instance }.single(MouthVisibilityCustomization::supports)
+        val opening = WorkspaceMouthArtwork.hiddenOpening(before.model, instance)
+        val names = setOf("mouth open", "upper teeth", "tongue")
+        assertEquals(names, opening.map { it.source.name }.toSet())
+        assertTrue(WorkspaceMouthArtwork.openingNotice(opening).contains("mouth open"))
+        assertTrue(before.document.layerVisibility.isEmpty())
+        val openingLayer = opening.single { it.source.name == "mouth open" }.source.id.raw
+        val authorChoseHidden = before.model.copy(config = before.model.config.copy(layerVisibility = mapOf(openingLayer to false)))
+        assertTrue(WorkspaceMouthArtwork.hiddenOpening(authorChoseHidden, instance).isEmpty())
+        assertTrue(WorkspaceMouthArtwork.hiddenOpening(before.model, instance.copy(enabled = false)).isEmpty())
+
+        fun exported(model: RigPreviewModel) = Moc3Import.fromMocDocument(Moc3.read(
+            model.runtimeBundle.assets.single { it.path.endsWith(".moc3") }.bytes), null)
+        val openingLayerIds = opening.mapTo(HashSet()) { it.source.id.raw }
+        val ids = before.model.rig.ownLayerIdByDrawableId.filterValues { it in openingLayerIds }.keys
+        assertEquals(3, ids.size)
+        assertTrue(exported(before.model).drawables.none { it.id.raw in ids })
+        val histBefore = runtime.history()
+        edit("use only the matched artwork", WorkspaceMouthArtwork.USE_OPENING, req("id" to instance.id))
+        assertEquals(histBefore.selections.size + 1, runtime.history().selections.size)
+        assertSame(before.document.source, now.document.source)
+        assertEquals(openingLayerIds.associateWith { true }, now.document.layerVisibility)
+        assertEquals(before.document.rigEdits, now.document.rigEdits)
+        assertTrue(now.document.source.layers.filter { it.name in names + "paper notes" }.none { it.visible })
+        assertTrue(WorkspaceMouthArtwork.hiddenOpening(now.model, instance).isEmpty())
+        assertTrue(puppet.visibleDrawableIds().mapTo(HashSet()) { it.raw }.containsAll(ids))
+        val after = exported(now.model)
+        assertTrue(after.drawables.mapTo(HashSet()) { it.id.raw }.containsAll(ids))
+        val values = after.parameters.associate { it.id to it.default }
+        for (mesh in after.drawables.filter { it.id.raw in ids }) {
+            fun alpha(open: Float) = mesh.channelGrids.scalarAt(FormChannel.OPACITY, mesh.opacity,
+                { param -> if (param == StandardParameters.MOUTH_OPEN) open else values[param] ?: 0f })
+            assertEquals(0f, alpha(0f), .001f)
+            assertEquals(1f, alpha(.5f), .001f)
+            assertEquals(1f, alpha(1f), .001f)
+        }
+        reopen("save and cold reopen the recovered project")
+        assertTrue(exported(now.model).drawables.mapTo(HashSet()) { it.id.raw }.containsAll(ids))
+        undo("return to the original imported revision")
+        assertEquals(before.revision, now.revision)
+        assertTrue(exported(now.model).drawables.none { it.id.raw in ids })
     }
     @Test fun selectionAndClippingSurviveReopeningAndExport() {
         val original = document().copy(settings = WorkspaceSettingsCodec.encode(PipelineConfig(atlasSize = 256)),
