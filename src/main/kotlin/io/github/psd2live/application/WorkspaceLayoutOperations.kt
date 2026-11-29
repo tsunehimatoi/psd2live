@@ -67,7 +67,8 @@ internal object WorkspaceLayoutOperations {
             "height" to integer(1, WorkspaceMaterialFiles.MAX_VECTOR_SIDE)), listOf("state", "id", "width", "height")),
         WorkspaceMaterialEdits.PLACE to schema(state + mapOf("material_id" to string(), "rect" to rect,
             "at" to buildJsonObject { put("type", "array"); put("items", number()); put("minItems", 2); put("maxItems", 2) },
-            "layer_id" to string(), "reference" to boolean()), listOf("state", "material_id")),
+            "layer_id" to string(), "reference" to boolean(), "parent_deformer_id" to string(), "anchor_layer_id" to string(),
+            "in_front" to boolean()), listOf("state", "material_id")),
         WorkspaceMaterialPixels.PAINT to schema(state + mapOf("id" to string()) + gesture + mapOf("gestures" to buildJsonObject {
             put("type", "array"); put("minItems", 1); put("maxItems", WorkspaceMaterialPixels.MAX_GESTURES)
             put("items", schema(gesture, listOf("mode")))
@@ -142,7 +143,9 @@ internal object WorkspaceLayoutOperations {
             "Default size: the item's own place (a PSD layer's position) with the PSD's canvas centred on the project canvas and shrunk to fit it (unchanged when both are one size), else one material pixel per canvas unit fitted into the canvas. Canvas units are the model's coordinates (exported as the Cubism model canvas, one pixel per unit) and set its size, not its sharpness, which comes from the material's own pixels and the atlas budget; rect sets an item's canvas rectangle (the pixels are not resampled, so a smaller rectangle is a denser texture); at [x, y] centres the placement there. " +
             "The material's tags and its folders' tags become the layer's tags. Placed layers paint over the others. Every placed layer immediately has an editable mesh and texture tile; semantic binding waits for rig_generate; " +
             "move them with layer_set_canvas_rect or layer_transform (move, scale, mirror, rotate), replace their pixels with layer_replace_image. layer_id names a single item's new layer. " +
-            "reference true places every layer as a reference layer (layer_mark_reference), false as model layers; omitted, each item follows its own mark (material_mark_reference). The changed list names the new layers (layer:<id>). One history edit.",
+            "reference true places every layer as a reference layer (layer_mark_reference), false as model layers; omitted, each item follows its own mark (material_mark_reference). " +
+            "parent_deformer_id binds every new mesh under that deformer without moving its neutral canvas geometry. anchor_layer_id (a current layer or ArtMesh ID) places the new layers immediately in front, or behind with in_front=false. " +
+            "A targeted placement opens whole-number draw-order slots by shifting nearby layers when necessary, and fails without a history change if no slots can be opened. The changed list names the new layers (layer:<id>). One history edit.",
         WorkspaceMaterialPixels.PAINT to "Paint on a material item's own pixels, in its pixel coordinates (origin at the top left), with the raster engine the paint operation uses: one gesture given by mode and its fields, or gestures, a list of up to ${WorkspaceMaterialPixels.MAX_GESTURES} applied in order (a painting session's strokes as one edit). " +
             "brush, pencil and eraser take points, radius and hardness; bucket a point and tolerance; shape from, to, shape, stroke_width and filled; clear erases everything. color is RGBA bytes (default opaque black), opacity 0..1. " +
             "Every layer showing the item takes the new pixels over its unchanged canvas rectangle, as layer_replace_image does; a vector item becomes a bitmap of its current raster. One history edit.",

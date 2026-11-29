@@ -90,7 +90,13 @@ internal object WorkspaceMaterialEdits {
             RESOLUTION -> resolution(document, model, text("id"), request.getValue("width").jsonPrimitive.int, request.getValue("height").jsonPrimitive.int)
             PLACE -> place(document, model, text("material_id"), request["rect"]?.jsonObject?.let(::rect),
                 request["at"]?.jsonArray?.map { it.jsonPrimitive.float }?.also { require(it.size == 2) { "at takes [x, y]" } },
-                optional("layer_id"), request["reference"]?.jsonPrimitive?.boolean)
+                optional("layer_id"), request["reference"]?.jsonPrimitive?.boolean).let { placed ->
+                    val parent = optional("parent_deformer_id")
+                    val anchor = optional("anchor_layer_id")
+                    if (parent == null && anchor == null) placed else
+                        placeInHierarchy(placed, document.source.layers.size, model, parent, anchor,
+                            request["in_front"]?.jsonPrimitive?.boolean ?: true, work::checkpoint)
+                }
             REFERENCE -> reference(document, request)
             ADD_REFERENCE -> addReference(document, request)
             WorkspaceReferenceOpacity.OP -> WorkspaceReferenceOpacity.apply(document, model, request)
@@ -285,6 +291,22 @@ internal object WorkspaceMaterialEdits {
         var next = document.withLibrary(library.copy(items = library.items.map { if (it.id == id) it.copy(raster = raster) else it }))
         for (layer in references(document, setOf(id))[id].orEmpty()) next = WorkspaceDocumentEdits.replaceImage(next, model, layer, raster)
         return next
+    }
+
+    private fun placeInHierarchy(document: WorkspaceDocument, previousLayerCount: Int, model: RigPreviewModel,
+                                 parent: String?, anchor: String?, inFront: Boolean,
+                                 checkCancelled: () -> Unit): WorkspaceDocument {
+        require(parent == null || model.rig.puppet.deformers.any { it.id.raw == parent }) { "Parent deformer not found: $parent" }
+        val ids = document.source.layers.drop(previousLayerCount).sortedBy { it.order }.map { it.id.raw }
+        val ordered = WorkspaceDrawOrderEdits.beside(document, model, anchor, ids, inFront, separateSlots = true)
+        // Reference creation bypasses the ordinary generators, including when part of a folder.
+        val references = ids.filter { it in ordered.layout.referenceLayerIds }
+        val classified = if (references.isEmpty()) ordered else ordered.copy(layerOverrides = ordered.layerOverrides +
+            references.associateWith { LayerClassificationOverride(LayerType.PRESET, SemanticTag.UNKNOWN, Side.NONE) })
+        val materialized = WorkspaceLayerInsertionEdits.materialize(classified, model, ids.toSet(), parent, checkCancelled)
+        val created = WorkspaceReferenceMeshes.createdLayerIds(materialized)
+        require(ids.all { it in created }) { "Unable to create meshes for placed layers: ${ids.filterNot { it in created }.joinToString()}" }
+        return materialized
     }
 
     /**
