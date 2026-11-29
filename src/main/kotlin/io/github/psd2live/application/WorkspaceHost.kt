@@ -534,6 +534,7 @@ internal class WorkspaceHost<V>(
     override fun solveSkeletonPose(request: kotlinx.serialization.json.JsonObject): kotlinx.serialization.json.JsonObject = captureQueries().solveSkeletonPose(request)
 
     override fun motionClips(): List<io.github.psd2live.core.MotionClip> = captureQueries().motionClips()
+    override fun resolvedMotionParameterId(standardId: String) = captureQueries().resolvedMotionParameterId(standardId)
 
     override fun modelSidecars(): WorkspaceSidecars = captureQueries().modelSidecars()
 
@@ -1625,6 +1626,7 @@ internal class WorkspaceHost<V>(
                                  cancelled: () -> Boolean): kotlinx.serialization.json.JsonObject = captureQueries().simulatePhysics(arguments, progress, cancelled)
 
     override fun physicsFps() = captureQueries().physicsFps()
+    override fun activePhysics() = captureQueries().activePhysics()
 
     override suspend fun configurePhysics(order: List<String>?, fps: Int?, expectedState: String): WorkspaceMutationResult {
         return physicsCommand(WorkspaceDocumentOperation("physics_config", kotlinx.serialization.json.buildJsonObject {

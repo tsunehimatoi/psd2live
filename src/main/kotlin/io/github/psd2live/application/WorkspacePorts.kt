@@ -61,6 +61,8 @@ interface WorkspaceQueries : WorkspaceStatePort {
     /** Solve an FK/IK drag into parameter values without changing the model or preview. */
     fun solveSkeletonPose(request: JsonObject): JsonObject
     fun motionClips(): List<MotionClip>
+    /** An authored ID conversion, if this standard motion parameter has been renamed. */
+    fun resolvedMotionParameterId(standardId: String): String
     /** The captured model's expressions and pose ([WorkspaceSidecarEdits.sidecars]). */
     fun modelSidecars(): WorkspaceSidecars
     fun previewSession(): JsonObject
@@ -85,6 +87,8 @@ interface WorkspaceQueries : WorkspaceStatePort {
     fun getObject(target: WorkspaceKeyformTargetRef): WorkspaceObjectSnapshot
     /** Every physics group, generated and authored, as export resolves them. */
     fun listPhysics(): List<PhysicsGroup>
+    /** Physics groups the captured model evaluates, in solver order. */
+    fun activePhysics(): List<RigPhysicsEdit>
     /** Runs the exported physics on scripted inputs; read-only. */
     fun simulatePhysics(arguments: JsonObject, progress: (Float) -> Unit = noSamplingProgress,
                         cancelled: () -> Boolean = noSamplingCancellation): JsonObject

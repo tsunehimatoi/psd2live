@@ -173,6 +173,8 @@ internal class WorkspaceReadSession(
     override fun currentPuppet(): PuppetModel? = read.runtime.capture?.model?.rig?.puppet
     override fun skeletonSpec(): SkeletonSpec? = read.runtime.capture?.document?.rigEdits?.skeleton
     override fun motionClips(): List<MotionClip> = read.runtime.capture?.document?.rigEdits?.let(MotionCatalog::entries).orEmpty()
+    override fun resolvedMotionParameterId(standardId: String): String =
+        capture().document.rigEdits.idRenames.parameters[standardId] ?: standardId
     override fun modelSidecars(): WorkspaceSidecars = capture().let { WorkspaceSidecarEdits.sidecars(it.document, it.model?.rig?.puppet) }
     override fun projectSettings(): JsonObject {
         val document = capture().document
@@ -218,6 +220,7 @@ internal class WorkspaceReadSession(
     }
     override fun listSimulations(): List<io.github.psd2live.core.sim.RigSimEdit> = io.github.psd2live.core.sim.SimulationCatalog.entries(capture().document.rigEdits)
     override fun physicsFps(): Int = capture().document.rigEdits.physicsFps
+    override fun activePhysics() = PhysicsCatalog.active(capture().model)
     override fun previewSession(): JsonObject = PreviewSessions.encode(pose)
     override fun sampleSourceColor(layerId: String, x: Int, y: Int): List<Int> = capture().document.sampleSourceColor(layerId, x, y)
 
