@@ -29,7 +29,8 @@ internal object ModifierPluginCatalog {
                 fun native(instance: RigModifierInstance): RigModifierInstance {
                     // Reject only consumers of this exact package. An unused incompatible historical
                     // version must not prevent unrelated projects from constructing their registry.
-                    require(adapter.requires == algorithm.requires && adapter.exclusiveFamily == algorithm.exclusiveFamily &&
+                    require(ReleasedBindingCompatibility.matchesRequirements(entry.reference, adapter, algorithm) &&
+                        adapter.exclusiveFamily == algorithm.exclusiveFamily &&
                         adapter.composableKinds == algorithm.composableKinds && adapter.provides == algorithm.provides &&
                         (isBuiltin || adapter.changeWrites?.let { allowed -> algorithm.writes.all { it in allowed } } != false)) {
                         "Source adapter contract mismatch: $type (${entry.reference.id}@${entry.reference.version})"
