@@ -42,7 +42,7 @@ psd2live animation apply-template other.psd2live head-turn.json other-take.psd2l
 
 ## 物理烘焙
 
-选择一条已有动作。命令从源动作首帧姿态预热物理组，再把一次播放的结果写入新工程的时间轴。可选尾段保持源动作末帧姿态。CLI 和本地 MCP 的 `motion_bake_physics` 使用同一个工程操作。
+选择一条已有动作。命令从源动作首帧姿态预热物理组，再把一次播放的结果写入新工程的时间轴。可选尾段保持源动作末帧姿态。CLI 和本地 MCP 的 `motion_bake_physics` 使用同一个工程操作。桌面默认 60 FPS，尾段为 0.5 秒。CLI 和 MCP 默认也是 60 FPS，省略尾段时为 0 秒。要与桌面默认设置对照，在 CLI 末尾填写 `60 0.5`。要保留源动作时长，将尾段设为 0 秒。
 
 ```sh
 psd2live animation bake-physics character-take.psd2live "Head Turn Take" character-baked.psd2live 60 0.5
