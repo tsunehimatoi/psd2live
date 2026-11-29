@@ -24,8 +24,19 @@ internal object ModifierPluginDependencies {
                         (if (entry.dependencyLock != null) it.reference in entry.dependencyLock
                         else !it.reference.id.startsWith("builtin.") || it.reference == BuiltinModifierPlugins.entry(it.reference.id)?.reference) }
                     .maxWithOrNull(compareBy<InstalledModifierPlugin> { ModifierPluginVersion.parse(it.reference.version, legacy = true) }.thenBy { it.reference.version }.thenBy { it.reference.digest })
-                if (candidate == null) issues += "Missing dependency: ${entry.reference.id}@${entry.reference.version} requires ${dependency.id} ${dependency.version}"
-                else { resolved += candidate.reference; visit(candidate) }
+                if (candidate == null) {
+                    val lockedReferences = entry.dependencyLock.orEmpty()
+                        .filter { it.id == dependency.id && dependency.version.accepts(it.version) }
+                    val required = if (lockedReferences.isEmpty()) {
+                        "${dependency.id} ${dependency.version}"
+                    } else {
+                        lockedReferences.joinToString(" or ") { "${it.id}@${it.version} (SHA-256 ${it.digest})" }
+                    }
+                    issues += "Missing dependency: ${entry.reference.id}@${entry.reference.version} requires $required"
+                } else {
+                    resolved += candidate.reference
+                    visit(candidate)
+                }
             }
             path.remove(entry.reference)
         }

@@ -59,13 +59,15 @@ class PluginDevExportTest {
 
             target.install(baseV2.toString())
             assertFalse(target.resolution(pinned).available)
-            assertFailsWith<IllegalArgumentException> { target.install(archive.toString()) }
+            val missingMiddle = assertFailsWith<IllegalArgumentException> { target.install(archive.toString()) }
+            assertContains(missingMiddle.message.orEmpty(), "middle@${pinnedMiddle.reference.version} (SHA-256 ${pinnedMiddle.reference.digest})")
             assertEquals(listOf("base"), target.snapshot().map { it.reference.id })
             target.install(baseV1.toString())
             // Ordinary prebuilt directories continue to resolve against the current catalog.
             val wrongMiddle = target.install(middle.toString())
             assertNotEquals(pinnedMiddle.reference, wrongMiddle.reference)
-            assertFailsWith<IllegalArgumentException> { target.install(archive.toString()) }
+            val mismatchedMiddle = assertFailsWith<IllegalArgumentException> { target.install(archive.toString()) }
+            assertEquals(missingMiddle.message, mismatchedMiddle.message)
 
             other.install(baseV1.toString())
             other.install(middle.toString())
