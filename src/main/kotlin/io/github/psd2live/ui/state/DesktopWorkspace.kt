@@ -21,7 +21,6 @@ import io.github.psd2live.core.PipelineConfig
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.history.WorkspaceHistoryTree
 import io.github.psd2live.i18n.tr
-import io.github.psd2live.project.AtlasArrangementCodec
 import io.github.psd2live.project.WorkspaceAuxiliaryCodec
 import io.github.psd2live.project.WorkspaceAuxiliaryData
 import io.github.psd2live.project.WorkspaceDocument
@@ -212,17 +211,10 @@ internal class DesktopPresentation(private val viewModel: PSD2LiveViewModel) : W
 
     override fun projectInstalled(view: PSD2LiveState, expected: PSD2LiveState, projectId: String, file: Path?, source: Path,
                                   document: WorkspaceDocument, preview: RigPreviewModel, dirty: Boolean) {
-        viewModel.installProjectState(view.copy(
+        // Archives saved without a desktop can omit the document's settings from their UI presentation.
+        viewModel.installProjectState(withDocument(view, document).copy(
             projectId = projectId, projectFile = file?.toString(), inputPath = source.toString(), loadedInputPath = source.toString(),
             analysis = preview.analysis, previewModel = preview,
-            documentLayerVisibility = document.layerVisibility, layerOverrides = document.layerOverrides,
-            deletedLayerIds = document.deletedLayerIds, parentOverrides = document.parentOverrides, rigEdits = document.rigEdits,
-            generationSource = document.generationSource,
-            meshSource = document.meshSource,
-            textureOverrides = document.textureOverrides,
-            layout = document.layout,
-            // Headless archives can omit this setting from the presentation. The document owns the layout.
-            atlasArrangement = AtlasArrangementCodec.decode(document.settings),
         ), expected, dirty = dirty, document = document)
     }
 

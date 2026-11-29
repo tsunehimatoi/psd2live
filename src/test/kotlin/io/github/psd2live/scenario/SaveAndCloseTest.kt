@@ -4,6 +4,7 @@ import io.github.psd2live.application.HeadlessPresentation
 import io.github.psd2live.application.WorkspaceBackend
 import io.github.psd2live.application.WorkspaceHost
 import io.github.psd2live.application.WorkspaceInitialModifiers
+import io.github.psd2live.application.WorkspaceInitialPreset
 import io.github.psd2live.project.*
 import io.github.psd2live.ui.state.*
 import kotlinx.coroutines.*
@@ -21,23 +22,30 @@ import kotlin.test.*
 class SaveAndCloseTest {
     @TempDir lateinit var temp: Path
 
-    @Test fun projectWithDocumentOnlyAtlasCanBeSavedAndClosedFromTheDesktop() = runBlocking {
+    @Test fun projectWithDocumentOnlySettingsCanBeSavedAndClosedFromTheDesktop() = runBlocking {
         val archive = temp.resolve("headless.psd2live")
+        val headStrength = 1.06f
         HeadlessPresentation().use { presentation ->
             WorkspaceHost(presentation, temp.resolve("headless-store")).use { host ->
                 presentation.attach(host)
-                host.importPsd(Characters.headPsd(temp).toString(), modifiers = WorkspaceInitialModifiers.RECOMMENDED)
+                host.importPsd(Characters.headPsd(temp).toString(), modifiers = WorkspaceInitialModifiers.CUSTOM,
+                    preset = WorkspaceInitialPreset(headStrength = headStrength))
                 host.saveProjectAt(archive)
             }
         }
         val arrangement = ProjectRepository().open(archive).use { opened ->
             assertFalse(AtlasArrangementCodec.KEY in opened.presentation)
-            assertNotNull(AtlasArrangementCodec.decode(opened.history.head().snapshot.settings))
+            assertFalse("headStrength" in opened.presentation)
+            val snapshot = opened.history.head().snapshot
+            assertNotNull(snapshot.rigEdits.modifierStack)
+            assertEquals(headStrength, WorkspaceSettingsCodec.decode(snapshot.settings).headTurnStrength)
+            assertNotNull(AtlasArrangementCodec.decode(snapshot.settings))
         }
         PSD2LiveViewModel().use { vm ->
             DesktopWorkspace(vm, temp.resolve("desktop-store")).use { workspace ->
                 vm.attachWorkspace(workspace)
                 vm.openProjectNow(archive)
+                assertEquals(headStrength, vm.state.value.headStrength)
                 val initialMotions = workspace.motionClips()
                 withContext(Dispatchers.Main) { vm.createMotionClip() }
                 withTimeout(20_000) { vm.state.first { !it.workspaceEditBusy && it.projectDirty } }
