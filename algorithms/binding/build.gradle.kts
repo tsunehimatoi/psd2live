@@ -9,7 +9,7 @@ plugins {
 }
 
 group = "io.github.psd2live.algorithms"
-version = "1.0.67"
+version = "1.0.68"
 
 kotlin { jvmToolchain(21) }
 
