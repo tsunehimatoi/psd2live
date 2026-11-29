@@ -19,12 +19,19 @@ object Worker {
                     request.getValue("removed").jsonArray.forEach { objects.remove(it.jsonPrimitive.content) }
                     objects.putAll(request.getValue("changed").jsonObject)
                     val factor = request.getValue("config").jsonObject.getValue("factor").jsonPrimitive.float
+                    val targetIds = request.getValue("targets").jsonArray.map { it.jsonObject }
+                        .filter { it.getValue("kind").jsonPrimitive.content == "mesh" }
+                        .mapTo(HashSet()) { it.getValue("id").jsonPrimitive.content }
                     putJsonArray("commands") {
-                        request.getValue("meshes").jsonArray.forEach { raw -> addJsonObject {
+                        for (raw in request.getValue("meshes").jsonArray) {
                             val mesh = raw.jsonObject
-                            put("op", "mesh_opacity"); put("id", mesh.getValue("id"))
-                            put("value", mesh.getValue("opacity").jsonPrimitive.float * factor)
-                        } }
+                            val id = mesh.getValue("id").jsonPrimitive.content
+                            if (id !in targetIds) continue
+                            addJsonObject {
+                                put("op", "mesh_opacity"); put("id", id)
+                                put("value", mesh.getValue("opacity").jsonPrimitive.float * factor)
+                            }
+                        }
                     }
                 } catch (error: Exception) { put("error", error.message ?: "Algorithm failed") }
             }

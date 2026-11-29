@@ -205,6 +205,8 @@ GUI 与 MCP 使用相同管理服务。`plugin_list` 返回包身份、启用状
 
 可用 [Ribbon Curl 示例](../../../examples/plugins/ribbon-curl/README.md) 跑通脚手架、首次应用、可撤销换包和独立安装。
 
+从本仓库重建的六语言 Fade 示例使用包版本 `1.0.1`。在多网格模型只选一块网格时，该版本只修改选中网格。已使用 `1.0.0` 的实例保留原包引用，练习时安装 `1.0.1` 并添加新实例。
+
 ## 编写插件
 
 JVM 契约已拆为独立的 `:algorithm-api` 模块，应用和插件共用同一份声明。它只依赖中立 `:format-model` 与 JSON 序列化库，不依赖应用、Umamo、Compose、工程或历史。`./gradlew :algorithm-api:build` 生成版本为 `1.7.0` 的 API JAR 与源码 JAR。
