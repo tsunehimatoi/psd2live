@@ -1,0 +1,41 @@
+# 参数操作与动画模板
+
+命令行可用现有 `.psd2live` 工程，或直接用分层 PSD 生成角色。用 `animation list` 查看工程里的动画、参数 ID 和范围。
+
+```sh
+psd2live animation list character.psd2live
+psd2live animation record character.psd2live take.json character-take.psd2live
+```
+
+把下例保存为 `take.json`，按实际模型调整参数 ID 和端点。X、Y 定义为 −1 到 1，0 对应配置的中心。单轴也可以绑定多个参数，交换某个目标的两端即可反相。
+
+```json
+{
+  "name": "Head Turn Take",
+  "fps": 30,
+  "duration": 1.5,
+  "controller": {
+    "horizontal": [
+      {"parameter": "ParamAngleX", "negative": -25, "center": 0, "positive": 25}
+    ],
+    "vertical": [
+      {"parameter": "ParamAngleY", "negative": -12, "center": 0, "positive": 12}
+    ]
+  },
+  "samples": [
+    {"time": 0.0, "x": 0.0, "y": 0.0},
+    {"time": 0.45, "x": -0.8, "y": 0.25},
+    {"time": 0.9, "x": 0.8, "y": -0.25},
+    {"time": 1.4, "x": 0.0, "y": 0.0}
+  ]
+}
+```
+
+也可直接记录 `{"time": 0.5, "values": {"ParamAngleX": 20}}`。时间以秒计，同帧的操作合并，操作间隔内延续上一帧的值。生成的动画可在动画工作区编辑和撤销，保存位置需要使用新的文件名。
+
+模板保存普通参数曲线和时间轴事件。同名参数自动匹配，异名参数可用 `源ID=目标ID` 逐项指定。模板会按模型的中立值和可动范围换算关键帧及控制点。循环参数之间按圈数换算。
+
+```sh
+psd2live animation save-template character-take.psd2live "Head Turn Take" head-turn.json
+psd2live animation apply-template other.psd2live head-turn.json other-take.psd2live ParamAngleX=ParamHeadX
+```

@@ -80,6 +80,9 @@ fun main(arguments: Array<String>) {
 	if (command.first() == "export" || command.first() == "targets") {
 		exitProcess(ExportCli.run(command))
 	}
+	if (command.first() == "animation") {
+		exitProcess(AnimationCli.run(command))
+	}
 	if (command.any { it == "--help" || it == "-h" }) {
 		printUsage()
 		return
@@ -362,6 +365,7 @@ private fun configureLanguage(arguments: Array<String>) {
 
 private fun printUsage() {
     println(tr("cli.usage"))
+    println("  psd2live animation --help")
     println("""
         Texture upscale (optional local nunif):
           --upscale <1|2|4>          Default 1 (off)
