@@ -33,7 +33,7 @@
 2. 回到 **编辑**，选择插件支持的网格等对象，再到 **预设 → 添加预设 → 算法插件** 选中插件并确认。添加完成后，检查修改器状态和实际画面。
 3. 若显示 **插件缺失**，在「算法插件」重新启用它，或重装当时使用的同一个包。项目记录包的版本和摘要。若显示 **出错自动停用**，在实例详情查看失败原因。练习时可撤销本次添加，再从上面的源码模板继续。
 
-要练习构建和安装 ZIP，可在仓库根目录使用 JDK 21 和 Python 3 打包 Kotlin 示例：
+要练习构建和安装 ZIP，请使用已包含 Fade 示例 `1.0.1` 修复的仓库源码，在仓库根目录用 JDK 21 和 Python 3 打包：
 
 ```bash
 ./gradlew buildPluginExample
@@ -42,7 +42,9 @@ python3 examples/plugins/package.py --payload build/plugin-example --output buil
 
 安装时选择 `build/plugins/kotlin.zip`。保留命令中 `$JAVA` 的字面值，由 PSD2Live 提供 Java。Windows 上用 `.\gradlew.bat`，在 PowerShell 中可将 `python3` 换成 `python`。
 
-PSD2Live 3.8.5 中，`kotlin · Fade` 可构建并安装，但在 TML 项目只选一个头饰网格时会报 `Plugin write is outside declared targets`。要在该版本练习可见的透明度变化，请用上面的源码模板。
+PSD2Live 3.8.5 可安装重建的 `kotlin · Fade` 示例包 `1.0.1`。在 TML 练习项目中只选一块头饰网格，并用 `1.0.1` 添加一个新修改器。默认倍率为 `0.5`，选中网格的不透明度应减半，另一块头饰网格应保持原值。保存并重开练习项目，确认效果仍在。
+
+旧示例包 `1.0.0` 在 3.8.5 只选一块头饰网格时会报 `Plugin write is outside declared targets`（插件尝试写入选区之外的网格）。已有修改器仍引用原包的版本和摘要。练习时可撤销刚添加的旧实例，再选 `1.0.1` 添加新实例。手头只有旧版源码或 ZIP 时，也可以从上面的源码模板开始练习。
 
 ## 内置算法和历史版本
 
