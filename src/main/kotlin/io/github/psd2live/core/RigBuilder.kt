@@ -1555,6 +1555,25 @@ object RigBuilder {
             }, front?.let { ScaffoldHead.Hair(it, frontSway) }, back?.let { ScaffoldHead.Hair(it, backSway) })
     }
 
+	/** Existing semantic branches a Layout-only preview can try, from most specific to broadest. */
+	internal fun layoutPreviewParents(analysis: PipelineAnalysis, config: PipelineConfig,
+	                                 layers: List<ClassifiedLayer>): Map<String, List<DeformerId>> {
+		val measured = scaffold(analysis, config.copy(generateDeformers = false), stages = null, neutralScaffold = true)
+		val anchors = analysis.anchors
+		return layers.associate { layer ->
+			val (preferred, _) = defaultParentAndFrame(layer, measured.faceRig, anchors, measured.character,
+				measured.head, measured.face, measured.frontHair, measured.backHair, config.rigEdits.skeleton?.enabled == true,
+				measured.stance.legsFrame, measured.bodyFrame)
+			val fallback = when {
+				layer.semantic.tag in faceTags -> listOf(faceWarpId, headWarpId, headRotationId)
+				inferredGroup(layer, anchors) == LayerGroup.HEAD -> listOf(headWarpId, headRotationId)
+				layer.semantic.tag in setOf(SemanticTag.LEGWEAR, SemanticTag.FOOTWEAR) -> listOf(BodyStance.legsWarpId)
+				else -> listOf(breathWarpId, BodyStance.leanWarpId, bodyWarpId)
+			}
+			layer.source.id.raw to (listOf(preferred) + fallback).distinct()
+		}
+	}
+
 	/** Pending means only that semantic generation waits; these meshes belong to the same replayable base rig. */
 	private fun buildWithPendingMeshes(input: PipelineAnalysis, atlas: PackedAtlas, config: PipelineConfig,
 	                                   meshCache: PreviewMeshCache?): BuiltRig {

@@ -346,7 +346,10 @@ fun CanvasViewportComposable(
             if (!editor.busy && canvasState.previewModel != null) editor.target()?.let { t -> editor.vertices=editor.vertices.filter { it in 0 until t.count }.toSet() }
         }
     }
-    val sourcePreviewModel = canvasState.previewModel
+    val layoutAnimation = if (mode == CanvasMode.PREVIEW)
+        viewModel.layoutAnimationPreview.collectAsState().value?.forState(canvasState) else null
+    val sourcePreviewModel = layoutAnimation ?: canvasState.previewModel
+    val layoutMotionPose = layoutAnimation != null && viewModel.motionEditor.clipId != null
     val editPuppet = if (mode == CanvasMode.EDIT) editor.displayPuppet else null
     val referenceOpacityDraft by viewModel.referenceOpacityDraft.collectAsState()
     val previewModel = remember(sourcePreviewModel, editPuppet, referenceOpacityDraft) {
@@ -571,7 +574,8 @@ fun CanvasViewportComposable(
 	val solidBackground = background.solidColor?.let(::opaqueColor) ?: colors.checkerDark
 	// One pose for the whole tab: artwork, diagnostic geometry and hit-testing. A paused preview
 	// is still live here, because the follow keeps moving the pose after the motion stops.
-	val informationLive = canvasState.animationEnabled || (mode == CanvasMode.PREVIEW && canvasState.mouseTrackingEnabled)
+	val informationLive = canvasState.animationEnabled || layoutMotionPose ||
+		(mode == CanvasMode.PREVIEW && canvasState.mouseTrackingEnabled)
 	fun informationPose(frame: io.github.psd2live.core.PreviewFrame?) =
 		informationPreviewPose(canvasState.parameterValues, canvasState.previewParameterValues, frame, informationLive)
 	val warpPose = if (mode == CanvasMode.PREVIEW)
@@ -705,7 +709,7 @@ fun CanvasViewportComposable(
     val parameterScrubActive = viewModel.parameterScrubActive
     val continuousPump = canvasState.animationEnabled || physicsLive || parameterScrubActive
     val pausedCameraKey = if (continuousPump) Unit else Triple(zoom, panX, panY)
-    val pausedPoseKey = if (continuousPump) Unit else canvasState.parameterValues
+    val pausedPoseKey = if (continuousPump) Unit else if (layoutMotionPose) canvasState.previewParameterValues else canvasState.parameterValues
 	// The preview's own cap paces the pump, by default none: every display refresh asks for a frame. Physics
 	// steps at the project's rate whatever this is, interpolating between its steps.
 	val pumpInterval = frameIntervalNanos(previewFrameRate)
