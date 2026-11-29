@@ -123,7 +123,11 @@ class WorkspaceMaterialPlacementTest {
             assertContains(error.message.orEmpty(), "No free integer draw order slots")
         }
         refuses(withOrders(0..1000))
-        refuses(withOrders(0..1, mapOf("slot0" to "slot1")))
+        val copied = withOrders(0..1, mapOf("slot1" to "slot0"))
+        refuses(copied)
+        assertFailsWith<WorkspaceGeneratedCopyEdit> {
+            WorkspaceDrawOrderEdits.beside(document, copied, "slot1", listOf("placed"), inFront = false, separateSlots = true)
+        }
     }
 
     @Test

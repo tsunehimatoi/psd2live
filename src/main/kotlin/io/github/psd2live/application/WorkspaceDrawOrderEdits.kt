@@ -57,6 +57,7 @@ internal object WorkspaceDrawOrderEdits {
         }
         if (separateSlots) {
             require(anchor == null || target != null) { "Anchor layer not found: $anchor" }
+            if (target != null) model.rig.seeThroughCopies[target.id.raw]?.let { throw WorkspaceGeneratedCopyEdit(target.id.raw, it) }
             return withSeparateSlots(document, model, target, layerIds, inFront || anchor == null)
         }
         if (target == null) return document
