@@ -7,7 +7,7 @@ import kotlinx.serialization.json.*
 /** Limit the gate to the authoring families covered by the geometry safety contract. */
 internal object WorkspaceGeometrySafety {
     val operations = setOf("rig_deform", "keyform_apply", "rig_edit_structure", "object_edit_appearance",
-        "canvas_warp", "canvas_rotation", "canvas_glue", "canvas_topology", "canvas_deform_stroke", "path_deform")
+        "canvas_warp", "canvas_rotation", "canvas_glue", "canvas_topology", "canvas_deform_stroke", "path_deform", WorkspaceMaterialEdits.PLACE)
     private val journalOperations = setOf("set", "copy", "delete", "structure", "warp", "canvas_geometry",
         "canvas_topology", "canvas_create_warp", "canvas_create_rotation", "canvas_create_glue", "canvas_glue_edit")
     private val targetKinds = setOf("mesh", "warp", "rotation")

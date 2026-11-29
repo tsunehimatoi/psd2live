@@ -66,6 +66,10 @@ internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<R
     /** Same preparation and gate as commit, without projection, CAS, history or resource publication. */
     suspend fun preview(projectId: String, state: String, edits: List<WorkspaceDocumentOperation>): JsonObject {
         require(edits.all { it.operation in WorkspaceGeometrySafety.operations }) { "Preview supports geometry authoring operations only" }
+        require(edits.filter { it.operation == WorkspaceMaterialEdits.PLACE }.all {
+            it.request["parent_deformer_id"]?.jsonPrimitive?.contentOrNull != null ||
+                it.request["anchor_layer_id"]?.jsonPrimitive?.contentOrNull != null
+        }) { "Placement preview requires parent_deformer_id or anchor_layer_id" }
         require(edits.filter { it.operation in setOf("canvas_warp", "canvas_rotation", "canvas_glue") }
             .all { !it.request["id"]?.jsonPrimitive?.contentOrNull.isNullOrBlank() }) { "Preview creation requires an explicit id; reuse it when committing" }
         val prepared = prepare(projectId, state, edits, null)

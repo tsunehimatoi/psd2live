@@ -6875,7 +6875,7 @@ class PSD2LiveViewModel : AutoCloseable {
     private val materials by lazy {
         MaterialController({ _state.value }, { workspaceBackend }, { editorSessions.anyOpen },
             { finished, action -> runWorkspaceCommand(onFinished = finished, action = action) }, ::setStatusText,
-            { selectReference(it) }, ::toggleLayerVisibility, ::deleteLayer, fileDrops, ::perform, ::setErrorMessage)
+            { selectReference(it) }, ::toggleLayerVisibility, ::deleteLayer, fileDrops, ::perform)
     }
     fun startMaterialDrag(id: String, label: String, position: androidx.compose.ui.geometry.Offset) = materials.startMaterialDrag(id, label, position)
     fun moveMaterialDrag(position: androidx.compose.ui.geometry.Offset) = materials.moveMaterialDrag(position)
