@@ -188,6 +188,43 @@ class ShadowWorkflowTest {
     }
 
     @Test
+    fun `auto shadow migrates legacy distance without resetting an authored value`(): Unit = runBlocking {
+        val document = shadowPortrait()
+        val model = WorkspacePreviewBuilder().build(document)
+        fun auto(doc: WorkspaceDocument) = WorkspaceShadowEdits.apply(
+            WorkspaceDocumentOperation("shadow_auto_generate", JsonObject(emptyMap())), doc, model)
+        fun bangs(doc: WorkspaceDocument) = WorkspaceShadowEdits.readStack(doc).instances.single { it.presetGroup == "shadow:auto_bangs" }
+        val generated = auto(document)
+        val item = bangs(generated)
+        val scaledDistance = CastShadowConfig.fromJson(item.config).distance
+        assertNotEquals(18f, scaledDistance)
+
+        fun startingAtOldDistance(keepPairs: Boolean): WorkspaceDocument {
+            val stack = WorkspaceShadowEdits.readStack(generated).update(item.id) { current ->
+                val config = CastShadowConfig.fromJson(current.config)
+                current.copy(config = config.copy(distance = 18f,
+                    receiversByCaster = config.receiversByCaster.takeIf { keepPairs }).toJson())
+            }
+            return generated.copy(rigEdits = generated.rigEdits.copy(modifierStack = stack.toJson()))
+        }
+
+        val legacy = startingAtOldDistance(keepPairs = false)
+        assertEquals(scaledDistance, CastShadowConfig.fromJson(bangs(auto(legacy)).config).distance)
+        val current = startingAtOldDistance(keepPairs = true)
+        assertSame(current, auto(current))
+
+        val authored = WorkspaceShadowEdits.apply(WorkspaceDocumentOperation("shadow_put", buildJsonObject {
+            put("id", item.id)
+            put("distance", 18)
+        }), legacy, model)
+        validateOperationSchema(bangs(authored).config, WorkspaceModifierSchemas.configuration("shadow.cast"))
+        val refreshed = auto(authored)
+        assertEquals(item.id, bangs(refreshed).id)
+        assertEquals(18f, CastShadowConfig.fromJson(bangs(refreshed).config).distance)
+        assertSame(refreshed, auto(refreshed))
+    }
+
+    @Test
     fun `auto cast excludes only the actual painted caster and receiver pair`(): Unit = runBlocking {
         val document = shadowPortrait()
         val original = WorkspacePreviewBuilder().build(document)

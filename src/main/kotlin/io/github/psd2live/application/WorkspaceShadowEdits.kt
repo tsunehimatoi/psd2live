@@ -15,6 +15,7 @@ import org.umamo.runtime.model.visibleDrawableIds
 /** Pure candidate edits for world lighting and cast/form shadows backed by the modifier stack. */
 internal object WorkspaceShadowEdits {
     val supported = setOf("shadow_world_set", "shadow_auto_generate", "shadow_put", "shadow_delete", "shadow_apply")
+    const val AUTHORED_DISTANCE = "distanceAuthored"
 
     fun apply(operation: WorkspaceDocumentOperation, document: WorkspaceDocument, model: RigPreviewModel,
               work: WorkspaceRasterWork = WorkspaceRasterWork.Direct): WorkspaceDocument {
@@ -141,12 +142,15 @@ internal object WorkspaceShadowEdits {
                 caster.meshes.map { it.id.raw to receiver }
             }.groupBy({ it.first }, { it.second }).mapValues { (_, matched) -> meshIds(matched) }
             val extent = pairs.maxOfOrNull { (_, receiver) -> receiver.layer.bounds.height }
-            // Automatically chosen distances use the recipient's size in canvas pixels. Stored custom distances stay in pixels.
+            // Before caster/receiver pairs were stored, automatic items used fixed distances.
+            val authoredDistance = existing?.config?.get(AUTHORED_DISTANCE) == JsonPrimitive(true)
+            val legacyDefault = old?.receiversByCaster.isNullOrEmpty() && old?.distance == defaults.distance && !authoredDistance
             val distance = extent?.let { (it * distanceFraction).coerceIn(1f, 200f) } ?: defaults.distance
             val config = (old ?: defaults).copy(casters = casters, receivers = receivers,
-                distance = old?.distance?.takeUnless { it == defaults.distance } ?: distance, skipCoveredCasters = skipCovered,
+                distance = old?.distance?.takeUnless { legacyDefault } ?: distance, skipCoveredCasters = skipCovered,
                 receiversByCaster = receiversByCaster)
-            stack = syncAutoItem(stack, existing, ShadowAlgorithmPlugin.TYPE_CAST, group, casters + receivers, config.toJson(), anchor)
+            stack = syncAutoItem(stack, existing, ShadowAlgorithmPlugin.TYPE_CAST, group, casters + receivers,
+                retainAuthoredDistance(config.toJson(), authoredDistance), anchor)
         }
 
         syncCast("shadow:auto_bangs", CastShadowConfig(name = tr("shadow.auto.bangs"), distance = 18f), fringe, faces, .07f) { caster, receiver ->
@@ -261,8 +265,11 @@ internal object WorkspaceShadowEdits {
                     require(receivers.none { it in casters }) { "A cast shadow needs distinct casters and receivers" }
                 }
                 type = ShadowAlgorithmPlugin.TYPE_CAST
-                config = patched.copy(casters = casters, receivers = receivers,
+                val cast = patched.copy(casters = casters, receivers = receivers,
                     receiversByCaster = if (casters == old.casters && receivers == old.receivers) old.receiversByCaster else null).toJson()
+                val authoredDistance = existing?.presetGroup?.startsWith("shadow:auto_") == true &&
+                    ("distance" in request || existing.config[AUTHORED_DISTANCE] == JsonPrimitive(true))
+                config = retainAuthoredDistance(cast, authoredDistance)
                 targetIds = casters + receivers
             }
             "form" -> {
@@ -289,6 +296,9 @@ internal object WorkspaceShadowEdits {
         }
         return writeStack(document, updated)
     }
+
+    private fun retainAuthoredDistance(config: JsonObject, authored: Boolean): JsonObject =
+        if (authored) JsonObject(config + (AUTHORED_DISTANCE to JsonPrimitive(true))) else config
 
     private fun resolveMeshIds(targets: List<String>, model: RigPreviewModel): List<String> {
         val rig = model.rig

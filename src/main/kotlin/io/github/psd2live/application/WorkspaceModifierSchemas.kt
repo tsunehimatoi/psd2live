@@ -94,6 +94,7 @@ internal object WorkspaceModifierSchemas {
             "placement" to s.choices("ABOVE_FACE", "ABOVE_EYES", "BELOW_CASTER"),
             "skipCoveredCasters" to s.boolean(),
             "receiversByCaster" to s.nullable(s.dictionary(s.array(s.handle(), 1, 4096))),
+            WorkspaceShadowEdits.AUTHORED_DISTANCE to s.boolean(),
         ), emptySet())
         "shadow.form" -> s.obj(mapOf(
             "name" to s.string(),
