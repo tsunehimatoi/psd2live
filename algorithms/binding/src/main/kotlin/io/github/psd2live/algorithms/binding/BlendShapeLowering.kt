@@ -157,8 +157,11 @@ class BlendShapeLowering(
 			// range, as a grid draws nothing past its ends and shapes and limits hold past theirs.
 			val own = axes.firstOrNull { it.parameterId == id }?.keys?.toList()
 			val merged = ArrayList(own.orEmpty())
-			if (own == null) ranges[id]?.let { (min, max) -> values += listOf(min, max) }
+			val range = if (own == null) ranges[id] else null
+			range?.let { (min, max) -> values += listOf(min, max) }
 			for (v in values.sorted()) if (merged.none { kotlin.math.abs(it - v) < EPS_KEY * 2 }) merged += v
+			// The last key must still cover the upper bound at the evaluator's narrower snap tolerance.
+			if (range != null && range.second >= merged.last() + EPS_KEY) merged += range.second
 			KeyformAxis(id, merged.sorted().toFloatArray())
 		}
 	}

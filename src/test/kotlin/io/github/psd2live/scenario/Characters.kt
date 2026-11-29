@@ -74,6 +74,15 @@ internal object Characters {
 	 */
 	fun browed(): WorkspaceDocument = browedCached
 
+	/** Four layers that request eye widening, but the 2×2 eye white cannot be fitted. */
+	fun browWithUnfittableEye(): WorkspaceDocument = document(128, 128, listOf(
+		Part("face", 0, SemanticTag.FACE, Side.NONE, ellipse(64, 64, 47, 55)),
+		Part("white_l", 1, SemanticTag.EYEWHITE, Side.LEFT, box(76, 50, 78, 52)),
+		Part("lash_l", 2, SemanticTag.EYELASH, Side.LEFT, box(69, 48, 88, 51)),
+		Part("brow_l", 3, SemanticTag.EYEBROW, Side.LEFT, box(68, 39, 89, 43)),
+	), PipelineConfig(atlasSize = 256, generatePhysics = false, exportMoc3 = false))
+		.copy(rigEdits = RigEditOverlay(modifierStack = RigModifierStack().toJson()))
+
 	private val eyedCache = java.util.concurrent.ConcurrentHashMap<Boolean, WorkspaceDocument>()
 
 	/**
