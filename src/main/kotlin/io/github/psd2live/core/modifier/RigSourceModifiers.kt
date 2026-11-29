@@ -1174,9 +1174,11 @@ internal class RigModifierSource(
         val (native, context) = RigFittedMouthModuleSource.context(this, scaffold, precedingWithFitted, activeModule = null, neutralScaffold = true)
         val targetLayers = instance.targets.mapNotNull { t -> layersByMesh[t.id]?.let { layersById[it] }?.let { t.id to it } }.toMap()
         val measured = RigFittedMouthModuleSource.measure(this, native, context, precedingWithFitted, targetLayers)
-        // Archived packages have a strict older input schema; retain their captured contract.
+        // Older workers have a strict input schema. The exact released fitted-mouth worker already
+        // supports the coarse scaffold used to upgrade untouched mouths before depth bindings run.
         val pinned = instance.plugin
-        if (pinned != null && pinned.id.startsWith("builtin.") && BuiltinModifierPlugins.entry(pinned.id)?.reference != pinned) {
+        if (pinned != null && pinned.id.startsWith("builtin.") && BuiltinModifierPlugins.entry(pinned.id)?.reference != pinned &&
+            !ReleasedBindingCompatibility.supportsFittedMouthSource(pinned)) {
             // A repackaged worker may have the current payload and contract under a different release or display name.
             val bundled = BundledAlgorithmArtifacts.find(instance.type, instance.version)?.manifest
             val saved = ModifierPluginStore.shared.findRunnable(pinned)?.manifest

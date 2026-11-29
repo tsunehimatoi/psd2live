@@ -22,6 +22,11 @@ internal object ReleasedBindingCompatibility {
     private val bust = ModifierPluginReference("builtin.626f64792e62757374.v1", "1.0.67",
         "72368263eb7e0dffe34d81952dcbfa27f7bec553dbbcaaa1bf7644b3530fea63")
 
+    private val fittedMouth = ModifierPluginReference("builtin.6d6f7574682f666974746564.v1", "1.0.67",
+        "9322eb8660390d4b371459637ef2fdd8664d5e009c9a8114e61196567dbbcb9a")
+
+    fun supportsFittedMouthSource(reference: ModifierPluginReference) = reference == fittedMouth
+
     fun matchesRequirements(reference: ModifierPluginReference, adapter: RigModifierDefinition,
                             algorithm: ModifierPluginAlgorithm): Boolean =
         adapter.requires == algorithm.requires ||
