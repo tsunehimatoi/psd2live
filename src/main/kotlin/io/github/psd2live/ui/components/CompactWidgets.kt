@@ -11,6 +11,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -1604,7 +1605,7 @@ fun CompactRadioButton(
 	}
 }
 
-/** Compact Dropdown Selector */
+/** Compact selector. [menuMaxHeight] lets lists scroll when they exceed the available menu height. */
 @Composable
 fun <T> CompactDropdown(
 	items: List<T>,
@@ -1616,6 +1617,7 @@ fun <T> CompactDropdown(
 	itemDescription: ((T) -> String?)? = null,
 	enabled: Boolean = true,
 	height: Dp = 24.dp,
+	menuMaxHeight: Dp? = null,
 ) {
 	val colors = LocalToolColors.current
 	val typography = LocalToolTypography.current
@@ -1648,6 +1650,8 @@ fun <T> CompactDropdown(
 		AppDropdownMenu(
 			expanded = expanded,
 			onDismissRequest = { expanded = false },
+			modifier = if (menuMaxHeight == null) Modifier
+				else Modifier.heightIn(max = menuMaxHeight).verticalScroll(rememberScrollState()),
 		) {
 			items.forEach { item ->
 				val isItemEnabled = itemEnabled(item)

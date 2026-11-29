@@ -448,6 +448,7 @@ private fun ApplyTemplateDialog(
 					enabled = !busy && parameters.isNotEmpty(),
 					modifier = Modifier.weight(1.3f),
 					height = 24.dp,
+					menuMaxHeight = 320.dp,
 				)
 			}
 		}
