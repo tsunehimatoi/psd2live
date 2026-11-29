@@ -42,9 +42,13 @@ internal object ModifierPluginCatalog {
                     override val canonicalOptInType = (adapter.plugin as? ModifierVersionSelection)?.canonicalOptInType
 
                     override fun evaluate(input: io.github.psd2live.format.model.RigIR, instance: RigModifierInstance,
-                                          context: ModifierAlgorithmContext, checkpoint: () -> Unit): io.github.psd2live.format.model.RigIR =
-                        ModifierPluginWorkers.evaluate(entry, algorithm, input, instance, checkpoint, store,
-                            context = context, resolveRasters = resolveRasters, declaredParameters = adapter.parameters(native(instance)), session = workerSession)
+                                          context: ModifierAlgorithmContext, checkpoint: () -> Unit): io.github.psd2live.format.model.RigIR {
+                        val nativeInstance = native(instance)
+                        val declared = adapter.parameters(nativeInstance) +
+                            ReleasedBindingCompatibility.workerParameters(entry.reference, nativeInstance, context, checkpoint)
+                        return ModifierPluginWorkers.evaluate(entry, algorithm, input, instance, checkpoint, store,
+                            context = context, resolveRasters = resolveRasters, declaredParameters = declared, session = workerSession)
+                    }
                 }
                 adapter.copy(type = type, pluginReference = entry.reference, plugin = worker,
                     parameters = { adapter.parameters(native(it)) },
