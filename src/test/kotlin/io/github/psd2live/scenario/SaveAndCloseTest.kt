@@ -133,6 +133,7 @@ class SaveAndCloseTest {
         workspace.open(temp.resolve("presentation.psd2live"))
         assertEquals(TabCamera(2f, 30f, 40f), vm.state.value.activeCanvas.camera)
         assertFalse(vm.state.value.historyCompressed, "The history view mode must survive save and reopen")
+        assertTrue(vm.state.value.smoothMouseTracking, "The preview tracking preference must survive save and reopen")
         assertFalse(vm.state.value.projectDirty)
         assertEquals(head, workspace.snapshot().historyHeadNodeId)
     }

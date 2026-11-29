@@ -21,6 +21,7 @@ import io.github.psd2live.core.PipelineConfig
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.history.WorkspaceHistoryTree
 import io.github.psd2live.i18n.tr
+import io.github.psd2live.project.AtlasArrangementCodec
 import io.github.psd2live.project.WorkspaceAuxiliaryCodec
 import io.github.psd2live.project.WorkspaceAuxiliaryData
 import io.github.psd2live.project.WorkspaceDocument
@@ -213,6 +214,7 @@ internal class DesktopPresentation(private val viewModel: PSD2LiveViewModel) : W
                                   document: WorkspaceDocument, preview: RigPreviewModel, dirty: Boolean) {
         // Archives saved without a desktop can omit the document's settings from their UI presentation.
         viewModel.installProjectState(withDocument(view, document).copy(
+            atlasArrangement = AtlasArrangementCodec.decode(document.settings),
             projectId = projectId, projectFile = file?.toString(), inputPath = source.toString(), loadedInputPath = source.toString(),
             analysis = preview.analysis, previewModel = preview,
         ), expected, dirty = dirty, document = document)

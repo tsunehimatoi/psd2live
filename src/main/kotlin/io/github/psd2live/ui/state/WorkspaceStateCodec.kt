@@ -676,9 +676,11 @@ internal object WorkspaceStateCodec {
         parameterSearchQuery = value["parameterSearchQuery"]?.jsonPrimitive?.content ?: base.parameterSearchQuery,
         animationEnabled = value["animationEnabled"]?.jsonPrimitive?.boolean ?: base.animationEnabled,
         mouseTrackingEnabled = value["mouseTrackingEnabled"]?.jsonPrimitive?.boolean ?: base.mouseTrackingEnabled,
-        smoothMouseTracking = value["smoothMouseTracking"]?.jsonPrimitive?.boolean ?: false,
+        smoothMouseTracking = value["smoothMouseTracking"]?.jsonPrimitive?.boolean ?: base.smoothMouseTracking,
         activeInspectorTab = value["activeInspectorTab"]?.jsonPrimitive?.content?.let { runCatching { InspectorTab.valueOf(it) }.getOrNull() } ?: base.activeInspectorTab,
-        isolationSnapshot = value["isolationSnapshot"]?.jsonObject?.mapValues { it.value.jsonPrimitive.boolean },
+        isolationSnapshot = if ("isolationSnapshot" in value) {
+            (value["isolationSnapshot"] as? JsonObject)?.mapValues { it.value.jsonPrimitive.boolean }
+        } else base.isolationSnapshot,
         parameterValues = value["parameterValues"]?.jsonObject?.map { (id, v) -> ParameterId(id) to v.jsonPrimitive.float }?.toMap() ?: base.parameterValues,
         lockedParameters = value["lockedParameters"]?.jsonArray?.map { ParameterId(it.jsonPrimitive.content) }?.toSet() ?: base.lockedParameters,
         parameterSnapshots = WorkspaceAuxiliaryCodec.decode(value, base.savedProjectData()).parameterSnapshots,
