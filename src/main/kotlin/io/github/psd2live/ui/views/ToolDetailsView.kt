@@ -522,6 +522,9 @@ internal fun ToolDetailsView(
                     val brush = editor.tool == CanvasTool.WEIGHT_PAINT
                     Text(tr(if (brush) "editor.weightHint" else "editor.weightGradientHint"), style = typography.caption.copy(fontSize = 10.5.sp), color = colors.textMuted)
                 }
+                CanvasTool.SIM_OBSTACLE -> {
+                    Text(editor.simObstacleTool.hint(), style = typography.caption.copy(fontSize = 10.5.sp), color = colors.textMuted)
+                }
                 CanvasTool.SUBDIVIDE -> {
                     Text(
                         text = tr("editor.subdivideHint"),

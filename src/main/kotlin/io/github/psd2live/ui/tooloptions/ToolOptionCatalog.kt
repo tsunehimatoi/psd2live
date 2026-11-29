@@ -607,6 +607,21 @@ internal val ELEMENT_MODE = ChoiceOption("edit.element", "editor.elementMode", {
     captioned = false)
 
 private fun MutableList<ToolOption>.addSimulate(editor: CanvasEditor) {
+    if (editor.tool == CanvasTool.SIM_OBSTACLE) {
+        val tool = editor.simObstacleTool
+        add(NoteOption("simObstacle.missing", { tool.missing() }, warning = { true }, place = OptionPlace.BAR))
+        add(SliderOption("simObstacle.radius", "sim.obstacle.defaultRadius", OptionUnit.PX, { 4f..160f },
+            { it.simObstacleTool.defaultRadius }, { e, v -> e.simObstacleTool.defaultRadius = io.github.psd2live.ui.simulation.SimulationObstacleGeometry.roundRadius(v) },
+            step = 1f, integer = true, role = OptionRole.SIZE))
+        add(SliderOption("simObstacle.friction", "sim.obstacle.defaultFriction", OptionUnit.PERCENT, wholeRange,
+            { it.simObstacleTool.defaultFriction }, { e, v -> e.simObstacleTool.defaultFriction = v.coerceIn(0f, 1f) },
+            step = 0.05f, role = OptionRole.STRENGTH))
+        if (tool.selectedIndex != null) {
+            add(ActionOption("simObstacle.delete", "sim.obstacle.delete", { it.editable && tool.selectedIndex != null },
+                { tool.deleteSelection() }, OptionIcon.DELETE, danger = true))
+        }
+        return
+    }
     add(WEIGHT_KIND)
     when (editor.tool) {
         CanvasTool.WEIGHT_PAINT -> {

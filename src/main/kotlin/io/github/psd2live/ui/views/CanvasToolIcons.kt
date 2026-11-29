@@ -137,6 +137,7 @@ internal fun DrawScope.drawToolIcon(
         CanvasTool.MESH_POINT -> pen.meshPoint(meshPointMode ?: MeshPointMode.POINT)
         CanvasTool.WEIGHT_PAINT -> pen.weightPaint()
         CanvasTool.WEIGHT_GRADIENT -> pen.weightGradient()
+        CanvasTool.SIM_OBSTACLE -> pen.simObstacle()
         CanvasTool.PAINT_BRUSH -> pen.paintBrush()
         CanvasTool.PAINT_PENCIL -> pen.pencil()
         CanvasTool.PAINT_ERASER -> pen.eraser()
@@ -475,6 +476,16 @@ private fun IconPen.weightGradient() {
     box(3.6f, 13f, 10.8f, 2.6f, 1.1f)
 }
 
+/** Simulation capsule obstacle: a tilted capsule silhouette with its two vertex anchors. */
+private fun IconPen.simObstacle() {
+    turned(-35f) {
+        box(3.2f, 5.6f, 11.6f, 6.8f, 3.4f)
+        line(6.4f, 9f, 11.6f, 9f, width = ICON_FINE)
+        dot(6.4f, 9f, 1.5f)
+        dot(11.6f, 9f, 1.5f)
+    }
+}
+
 /** Interior handles: the virtual arch over its rest line, held by the handle at its crown. */
 /** An eye's outline with its four handles: the corners and the middles of both lids. */
 private fun IconPen.featureHandles() {
@@ -660,7 +671,7 @@ internal fun DrawScope.drawVertexGroupKindIcon(kind: VertexGroupKind, color: Col
 }
 
 /** The simulation panel's sections. */
-internal enum class SimSectionIcon { BAKE, MATERIAL, INPUTS, OUTPUTS, GLUE, GROUPS }
+internal enum class SimSectionIcon { BAKE, MATERIAL, INPUTS, OUTPUTS, OBSTACLES, GLUE, GROUPS }
 
 @Composable
 internal fun SimSectionIconView(icon: SimSectionIcon, color: Color, size: Dp = 12.dp) {
@@ -703,6 +714,7 @@ internal fun DrawScope.drawSimSectionIcon(icon: SimSectionIcon, color: Color) {
             pen.line(9f, 3f, 12.2f, 11f)
             pen.dot(12.6f, 12.4f, 2.6f)
         }
+        SimSectionIcon.OBSTACLES -> pen.simObstacle()
         SimSectionIcon.GLUE -> pen.glue()
         // Three vertices, each weighted differently.
         SimSectionIcon.GROUPS -> {

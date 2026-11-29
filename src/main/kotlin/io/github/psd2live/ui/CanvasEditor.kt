@@ -127,6 +127,8 @@ internal enum class CanvasTool(val action: ShortcutAction) {
     WEIGHT_PAINT(ShortcutAction.TOOL_WEIGHT_PAINT),
     /** Drags a linear gradient into the same vertex group the weight brush paints. */
     WEIGHT_GRADIENT(ShortcutAction.TOOL_WEIGHT_GRADIENT),
+    /** Edits capsule obstacles (`obstacles` / SimCollider) of a simulation body on the canvas. */
+    SIM_OBSTACLE(ShortcutAction.TOOL_SIM_OBSTACLE),
     // Painting mode tools (L1)
     PAINT_BRUSH(ShortcutAction.TOOL_PAINT_BRUSH),
     PAINT_PENCIL(ShortcutAction.TOOL_PAINT_PENCIL),
@@ -332,7 +334,7 @@ internal val TOOLBAR_TOOL_ORDER = listOf(
     CanvasTool.SKELETON_POSE, CanvasTool.SKELETON_EDIT,
     CanvasTool.MESH_POINT, CanvasTool.SUBDIVIDE, CanvasTool.GLUE,
     CanvasTool.INTERIOR, CanvasTool.FEATURE,
-    CanvasTool.WEIGHT_PAINT, CanvasTool.WEIGHT_GRADIENT,
+    CanvasTool.WEIGHT_PAINT, CanvasTool.WEIGHT_GRADIENT, CanvasTool.SIM_OBSTACLE,
     CanvasTool.PAINT_BRUSH, CanvasTool.PAINT_PENCIL, CanvasTool.PAINT_ERASER, CanvasTool.PAINT_BLUR,
     CanvasTool.PAINT_BUCKET, CanvasTool.PAINT_GRADIENT, CanvasTool.PAINT_EYEDROPPER,
     CanvasTool.PAINT_SHAPE, CanvasTool.PAINT_SELECT, CanvasTool.PAINT_TRANSFORM,
@@ -366,7 +368,7 @@ internal fun toolbarGroups(mode: EditHierarchyMode): List<List<CanvasTool>> = wh
         listOf(CanvasTool.MESH_POINT, CanvasTool.SUBDIVIDE, CanvasTool.GLUE),
     )
     EditHierarchyMode.SIMULATE -> listOf(
-        listOf(CanvasTool.WEIGHT_PAINT, CanvasTool.WEIGHT_GRADIENT),
+        listOf(CanvasTool.WEIGHT_PAINT, CanvasTool.WEIGHT_GRADIENT, CanvasTool.SIM_OBSTACLE),
     )
     EditHierarchyMode.SKELETON -> listOf(
         listOf(CanvasTool.SKELETON_POSE, CanvasTool.SKELETON_EDIT),
@@ -1141,6 +1143,7 @@ internal class CanvasEditor(
         val hint = when {
             tool == CanvasTool.INTERIOR -> interiorTool.hint()
             tool == CanvasTool.FEATURE -> featureTool.hint()
+            tool == CanvasTool.SIM_OBSTACLE -> simObstacleTool.hint()
             tool == CanvasTool.GLUE && glueCount == 2 -> tr("editor.glueReadyHint")
             tool == CanvasTool.GLUE -> tr("editor.glueNeedTwo", glueCount)
             else -> tr(hintKey)
@@ -2869,6 +2872,7 @@ internal class CanvasEditor(
         swingHandle = null
         interiorTool.cancel()
         featureTool.cancel()
+        simObstacleTool.cancel()
         knifeDraft = emptyList(); knifeDrawableId = null; subdividing = false; subdivideEdges = emptySet()
         knifeHover = null; knifeSnapKind = null
         pointStroking = false; pointStroke = emptyList()
@@ -3725,8 +3729,8 @@ internal class CanvasEditor(
         // Paint repaints one layer's pixels. A deformer is a target these modes can edit but not paint, and
         // entering paint mode on one would leave the session and the tools alike with nothing to draw on.
         mode == EditHierarchyMode.PAINT -> target(deformerId = null)?.kind == "mesh"
-        // Vertex groups live on meshes.
-        mode == EditHierarchyMode.SIMULATE -> target()?.kind == "mesh"
+        // Vertex groups live on meshes; capsule obstacles can also be edited whenever a simulation exists.
+        mode == EditHierarchyMode.SIMULATE -> target()?.kind == "mesh" || io.github.psd2live.core.sim.SimulationCatalog.entries(state.rigEdits).isNotEmpty()
         else -> target() != null
     }
 
@@ -3738,7 +3742,7 @@ internal class CanvasEditor(
         tool == CanvasTool.TRANSFORM || tool == CanvasTool.INTERIOR || tool == CanvasTool.FEATURE -> EditHierarchyMode.SELECT
         tool in SKELETON_TOOLS -> EditHierarchyMode.SKELETON
         tool in PAINT_TOOLS -> EditHierarchyMode.PAINT
-        tool in WEIGHT_TOOLS -> EditHierarchyMode.SIMULATE
+        tool in WEIGHT_TOOLS || tool == CanvasTool.SIM_OBSTACLE -> EditHierarchyMode.SIMULATE
         tool == CanvasTool.SUBDIVIDE || tool == CanvasTool.MESH_POINT -> EditHierarchyMode.EDIT
         else -> EditHierarchyMode.DEFORM
     }
@@ -3902,6 +3906,7 @@ internal class CanvasEditor(
         cursor = null
         interiorTool.clearHover()
         featureTool.clearHover()
+        simObstacleTool.clearHover()
         altHeld = false
         hoveredVertex = null; hoveredMeshVertex = null
         hoveredPathPoint = null
@@ -4030,7 +4035,7 @@ internal class CanvasEditor(
      * evaluation is far too much to run per caller. Keyed on the puppet the canvas is actually drawing,
      * so a gesture's preview is what gets measured, exactly as the painter measures it.
      */
-    private fun evaluatedGeometry(): DeformedGeometry? {
+    internal fun evaluatedGeometry(): DeformedGeometry? {
         val drawn = drawnPreview ?: return null
         val pose = viewModel.canvasPose(state)
         if (cachedGeometrySource !== drawn.rig.puppet || cachedGeometryPose != pose) {
@@ -4169,6 +4174,10 @@ internal class CanvasEditor(
         }
         if (tool == CanvasTool.FEATURE) {
             featureTool.hover(pos, viewport)
+            return
+        }
+        if (tool == CanvasTool.SIM_OBSTACLE) {
+            simObstacleTool.hover(pos, viewport)
             return
         }
         hoveredBezierAnchor = null
@@ -4350,6 +4359,7 @@ internal class CanvasEditor(
         if (viewModel.swingSession != null) return if (swingHandle != null || swingHover != null) hand else arrow
         if (tool == CanvasTool.INTERIOR) return if (interiorTool.cursorHand()) hand else cross
         if (tool == CanvasTool.FEATURE) return if (featureTool.cursorHand()) hand else cross
+        if (tool == CanvasTool.SIM_OBSTACLE) return if (simObstacleTool.cursorHand()) hand else cross
         if (eyedropperArmed) return CanvasCursors.eyedropper
         // The selection and the gradient are drawn point to point, so they aim with a cross.
         if (hierarchyMode == EditHierarchyMode.PAINT && (tool == CanvasTool.PAINT_SELECT || tool == CanvasTool.PAINT_GRADIENT)) return cross
@@ -5405,6 +5415,12 @@ internal class CanvasEditor(
     /** The feature tool's handles on the fitted eyes, brows and mouth. */
     val featureTool = FeatureCanvasTool(this)
 
+    /** The simulation obstacle tool: capsule colliders riding non-target meshes. */
+    val simObstacleTool = io.github.psd2live.ui.simulation.SimulationObstacleTool(this)
+
+    /** Esc with the simulation obstacle tool: cancels an in-progress drag without committing, or clears selection. */
+    fun cancelSimObstacle(): Boolean = simObstacleTool.cancel().also { if (it) dragging = false }
+
     /** Esc with the feature tool: drops the handle held, leaving its move as it was. */
     fun cancelFeature(): Boolean = featureTool.cancel().also { if (it) dragging = false }
 
@@ -6362,6 +6378,10 @@ internal class CanvasEditor(
             dragging = featureTool.press(pos, viewport, alt) && featureTool.dragging
             return true
         }
+        if (tool == CanvasTool.SIM_OBSTACLE) {
+            dragging = simObstacleTool.press(pos, viewport, shift, alt) && simObstacleTool.dragging
+            return true
+        }
         if (tool == CanvasTool.INTERIOR) {
             if (interiorTool.press(pos, viewport, ctrl, alt)) {
                 dragging = interiorTool.dragging
@@ -6797,6 +6817,7 @@ internal class CanvasEditor(
         swingHandle?.let { handle -> dragSwing(handle, pos, viewport); previous = pos; return }
         if (interiorTool.dragging) { interiorTool.move(pos, viewport); previous = pos; return }
         if (featureTool.dragging) { featureTool.move(pos, viewport); previous = pos; return }
+        if (simObstacleTool.dragging) { simObstacleTool.move(pos, viewport, shift); previous = pos; return }
         moved = moved || (pos - start).getDistance() > 2f
         if (!moved) return
 
@@ -7101,6 +7122,11 @@ internal class CanvasEditor(
         }
         if (featureTool.dragging) {
             featureTool.release()
+            dragging = false
+            return
+        }
+        if (simObstacleTool.dragging) {
+            simObstacleTool.release()
             dragging = false
             return
         }

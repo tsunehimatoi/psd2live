@@ -102,7 +102,7 @@ import io.github.psd2live.ui.components.CompactTextField
 import java.awt.Cursor
 
 /** The panel's foldable sections: the body list and the selected body's editor sections. */
-private val SECTIONS = setOf("bodies", "bake", "compare", "material", "inputs", "outputs", "glue", "groups")
+private val SECTIONS = setOf("bodies", "bake", "compare", "material", "inputs", "outputs", "obstacles", "glue", "groups")
 
 /** Whether a simulation exports, and as its current setup. */
 private enum class BakeState { BAKED, STALE, UNBAKED, DISABLED }
@@ -123,8 +123,10 @@ internal fun SimulationPanelView(
 	val colors = LocalToolColors.current
 	val typography = LocalToolTypography.current
 	val sims = io.github.psd2live.core.sim.SimulationCatalog.entries(state.rigEdits)
-	var selectedId by remember { mutableStateOf<String?>(null) }
-	val selected = sims.firstOrNull { it.id == selectedId } ?: sims.firstOrNull()
+	val selected = sims.firstOrNull { it.id == viewModel.selectedSimulationId } ?: sims.firstOrNull()
+	val selectSimulation: (String?) -> Unit = { id ->
+		viewModel.selectedSimulationId = id
+	}
 	val status by viewModel.simulationStatus.collectAsState()
 	val puppet = state.previewModel?.rig?.puppet
 	// Which sections are open survives switching bodies; the toolbar opens or closes them all.
@@ -143,7 +145,7 @@ internal fun SimulationPanelView(
 	}
 
 	Column(modifier.fillMaxSize().background(colors.panelBackground)) {
-		SimulationToolbar(viewModel, state, sims, selected, bakeStates, { open = it }) { selectedId = it }
+		SimulationToolbar(viewModel, state, sims, selected, bakeStates, { open = it }, selectSimulation)
 		if (puppet == null) {
 			Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
 				Text(tr("sim.noModel"), style = typography.caption.copy(fontSize = 11.sp), color = colors.textMuted, modifier = Modifier.padding(12.dp))
@@ -162,7 +164,7 @@ internal fun SimulationPanelView(
 						PhysicsRowDivider()
 					}
 					for (sim in sims) {
-						SimulationRow(viewModel, state, sim, bakeStates[sim.id] ?: BakeState.UNBAKED, sim.id == selected?.id) { selectedId = sim.id }
+						SimulationRow(viewModel, state, sim, bakeStates[sim.id] ?: BakeState.UNBAKED, sim.id == selected?.id) { selectSimulation(sim.id) }
 						PhysicsRowDivider()
 					}
 				}
@@ -465,6 +467,10 @@ private fun SimulationEditor(
 		icon = icon(SimSectionIcon.OUTPUTS)) {
 		if (bake == null) Text(tr("sim.outputsNone"), style = caption, color = colors.textMuted)
 		else OutputsEditor(viewModel, sim, bake)
+	}
+
+	PhysicsSection(tr("sim.obstacles"), section("obstacles"), { toggle("obstacles") }, count = sim.colliders.size, icon = icon(SimSectionIcon.OBSTACLES)) {
+		SimulationObstaclesSection(viewModel, state, puppet, sim)
 	}
 
 	val glues = puppet.glues.filter { it.meshA.raw in sim.targets || it.meshB.raw in sim.targets }
