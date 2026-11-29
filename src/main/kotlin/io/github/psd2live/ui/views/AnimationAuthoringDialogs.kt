@@ -231,7 +231,7 @@ private fun ControllerRecorderDialog(
 		onDismiss = { if (!busy) onDismiss() },
 		dismissible = !busy,
 		footer = {
-			CompactButton(tr("dialog.cancel"), onClick = onDismiss, enabled = !busy)
+			CompactButton(tr("action.cancel"), onClick = onDismiss, enabled = !busy)
 			CompactButton(
 				text = if (recording == null) tr("animation.controller.startRecord") else tr("animation.controller.stopAndSave"),
 				isPrimary = true,
@@ -413,7 +413,7 @@ private fun ApplyTemplateDialog(
 		onDismiss = { if (!busy) onDismiss() },
 		dismissible = !busy,
 		footer = {
-			CompactButton(tr("dialog.cancel"), onClick = onDismiss, enabled = !busy)
+			CompactButton(tr("action.cancel"), onClick = onDismiss, enabled = !busy)
 			CompactButton(
 				text = tr("animation.template.applyAction"),
 				isPrimary = true,
@@ -478,7 +478,7 @@ private fun BakePhysicsDialog(
 		},
 		dismissible = !busy,
 		footer = {
-			CompactButton(tr("dialog.cancel"), onClick = {
+			CompactButton(tr("action.cancel"), onClick = {
 				if (busy) viewModel.cancelMotionBake()
 				onDismiss()
 			})
@@ -541,7 +541,7 @@ private fun BakeLipSyncDialog(
 		},
 		dismissible = !busy,
 		footer = {
-			CompactButton(tr("dialog.cancel"), onClick = {
+			CompactButton(tr("action.cancel"), onClick = {
 				if (busy) viewModel.cancelMotionBake()
 				onDismiss()
 			})
