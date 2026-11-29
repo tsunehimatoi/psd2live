@@ -49,6 +49,9 @@ internal object WorkspaceModifierSimulation {
                 pipeline.buildPreview(document.source, document.config().copy(rigEdits = overlay), previousAtlas = evaluated?.modifierAuthorAtlas ?: evaluated?.atlas)
             }
             work.checkpoint()
+            // Match the evaluator's input at this prefix, before export restores deferred motion tracks.
+            val evaluation = requireNotNull(model.modifierEvaluation)
+            val upstream = evaluation.outputs.lastOrNull() ?: evaluation.authored
             val activeProviders = model.rig.modifierReport?.get("entries")?.jsonArray.orEmpty().map { it.jsonObject }
                 .filter { it.getValue("status").jsonPrimitive.content == "active" }.mapTo(HashSet()) { it.getValue("id").jsonPrimitive.content }
             activeProviders += prefix.appliedCapabilities.mapNotNull { it.id }
@@ -56,16 +59,16 @@ internal object WorkspaceModifierSimulation {
             if (instance.parameterProviders.any { (parameter, provider) -> provider !in activeProviders || parameter !in parameters }) continue
             val held = next.pendingWeightEdits[instance.id]
             if (!held.isNullOrEmpty()) {
-                if (BakedWeightInput.replayInput(requireNotNull(model.rig.modifierOutput), instance, held) != null) continue
+                if (BakedWeightInput.replayInput(upstream, instance, held) != null) continue
                 // The input changed independently of weight painting. Use normal preparation.
                 next = next.copy(pendingWeightEdits = next.pendingWeightEdits - instance.id)
             }
-            val fingerprint = RigModifierInput.simulationFingerprint(requireNotNull(model.rig.modifierOutput), source)
+            val fingerprint = RigModifierInput.simulationFingerprint(upstream, source)
             val weighted = RigSimulationWeights.apply(model.rig.puppet, instance.config)
-            val availableMotions = requireNotNull(model.rig.modifierOutput).clips.mapTo(HashSet()) { it.id }
+            val availableMotions = upstream.clips.mapTo(HashSet()) { it.id }
             if (source.trainingClips.keys.any { it !in availableMotions }) continue
             if (source.bake != null && !SimBake.stale(weighted, source) &&
-                RigModifierInput.simulationMatches(requireNotNull(model.rig.modifierOutput), source, instance.inputFingerprint)) {
+                RigModifierInput.simulationMatches(upstream, source, instance.inputFingerprint)) {
                 if (instance.inputFingerprint != fingerprint) next = next.update(instance.id) { it.copy(inputFingerprint = fingerprint) }
                 continue
             }
