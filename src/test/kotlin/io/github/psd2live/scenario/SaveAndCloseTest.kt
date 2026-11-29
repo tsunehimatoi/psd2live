@@ -1,6 +1,9 @@
 package io.github.psd2live.scenario
 
+import io.github.psd2live.application.HeadlessPresentation
 import io.github.psd2live.application.WorkspaceBackend
+import io.github.psd2live.application.WorkspaceHost
+import io.github.psd2live.application.WorkspaceInitialModifiers
 import io.github.psd2live.project.*
 import io.github.psd2live.ui.state.*
 import kotlinx.coroutines.*
@@ -17,6 +20,48 @@ import kotlin.test.*
 
 class SaveAndCloseTest {
     @TempDir lateinit var temp: Path
+
+    @Test fun projectWithDocumentOnlyAtlasCanBeSavedAndClosedFromTheDesktop() = runBlocking {
+        val archive = temp.resolve("headless.psd2live")
+        HeadlessPresentation().use { presentation ->
+            WorkspaceHost(presentation, temp.resolve("headless-store")).use { host ->
+                presentation.attach(host)
+                host.importPsd(Characters.headPsd(temp).toString(), modifiers = WorkspaceInitialModifiers.RECOMMENDED)
+                host.saveProjectAt(archive)
+            }
+        }
+        val arrangement = ProjectRepository().open(archive).use { opened ->
+            assertFalse(AtlasArrangementCodec.KEY in opened.presentation)
+            assertNotNull(AtlasArrangementCodec.decode(opened.history.head().snapshot.settings))
+        }
+        PSD2LiveViewModel().use { vm ->
+            DesktopWorkspace(vm, temp.resolve("desktop-store")).use { workspace ->
+                vm.attachWorkspace(workspace)
+                vm.openProjectNow(archive)
+                val initialMotions = workspace.motionClips()
+                withContext(Dispatchers.Main) { vm.createMotionClip() }
+                withTimeout(20_000) { vm.state.first { !it.workspaceEditBusy && it.projectDirty } }
+                val head = workspace.snapshot().historyHeadNodeId
+                val motions = workspace.motionClips()
+                assertEquals(initialMotions.size + 1, motions.size)
+
+                vm.saveProjectNow()
+
+                assertFalse(vm.state.value.projectDirty, "Saving current content must clear the desktop dirty flag")
+                assertFalse(workspace.hasUnsavedChanges())
+                assertEquals(arrangement, vm.state.value.atlasArrangement)
+                vm.confirmUnsavedChanges = { fail("Saved current content must close without a prompt") }
+                var closed = false
+                withContext(Dispatchers.Main) { vm.withSavedChanges { closed = true } }
+                assertTrue(closed)
+                workspace.open(archive)
+                assertEquals(head, workspace.snapshot().historyHeadNodeId)
+                assertEquals(motions, workspace.motionClips())
+                assertEquals(arrangement, vm.state.value.atlasArrangement)
+                assertFalse(vm.state.value.projectDirty)
+            }
+        }
+    }
 
     private fun editor(body: suspend (PSD2LiveViewModel, DesktopWorkspace) -> Unit) = runBlocking {
         PSD2LiveViewModel().use { vm ->

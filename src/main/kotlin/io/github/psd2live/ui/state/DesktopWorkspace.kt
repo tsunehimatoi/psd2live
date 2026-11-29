@@ -21,6 +21,7 @@ import io.github.psd2live.core.PipelineConfig
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.history.WorkspaceHistoryTree
 import io.github.psd2live.i18n.tr
+import io.github.psd2live.project.AtlasArrangementCodec
 import io.github.psd2live.project.WorkspaceAuxiliaryCodec
 import io.github.psd2live.project.WorkspaceAuxiliaryData
 import io.github.psd2live.project.WorkspaceDocument
@@ -220,6 +221,8 @@ internal class DesktopPresentation(private val viewModel: PSD2LiveViewModel) : W
             meshSource = document.meshSource,
             textureOverrides = document.textureOverrides,
             layout = document.layout,
+            // Headless archives can omit this setting from the presentation. The document owns the layout.
+            atlasArrangement = AtlasArrangementCodec.decode(document.settings),
         ), expected, dirty = dirty, document = document)
     }
 
