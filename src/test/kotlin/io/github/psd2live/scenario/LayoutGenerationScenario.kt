@@ -1,6 +1,9 @@
 package io.github.psd2live.scenario
 
 import io.github.psd2live.application.WorkspaceLayoutPreview
+import io.github.psd2live.core.RasterMeshCreation
+import io.github.psd2live.core.RigMeshSeed
+import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
@@ -40,6 +43,50 @@ class LayoutGenerationScenario {
 			edit("generate from its tag", "rig_generate", req())
 			expect("bound", mesh(layer) == id && puppet.drawables.single { it.id.raw == id }.mesh!!.indices.toList() == topology &&
 				motion(id, "ParamAngleX", 30f) > 0.1) { "the image was not bound on its existing mesh: $id -> ${mesh(layer)}, parent ${puppet.drawables.single { it.id.raw == id }.parentDeformerId}, motion ${motion(id, "ParamAngleX", 30f)}" }
+		}
+	}
+
+	@Test fun explicitPresetsBindAnImportedMeshWithoutCreatingItAgain() {
+		val head = Characters.head(physics = false)
+		val document = head.copy(rigEdits = head.rigEdits.copy(modifierStack = RigModifierStack().toJson()))
+		Studio.run(temp, document, setOf(Studio.Check.UNDO, Studio.Check.REPLAY)) {
+			edit("initialize presets", "modifier_initialize", req("modifiers" to "recommended"))
+			val originalIds = puppet.drawables.map { it.id }.toSet()
+			val layer = importImages("import onto the generated rig", listOf(Characters.disc(temp, size = 12))).single()
+			val id = mesh(layer)
+			edit("classify the imported paint", "layer_classify", req("layer_id" to layer, "role" to "neck", "part" to "shadow"))
+			structural("give the imported mesh a manual warp", "canvas_warp" to req(
+				"id" to "PaintWarp", "name" to "Paint warp", "meshes" to listOf(id)))
+			edit("create a manual axis", "parameter_create", req("parameter_id" to "ParamPaint", "name" to "Paint", "min" to -1, "max" to 1))
+			edit("key the manual warp", "rig_deform", req("changes" to listOf(mapOf("target" to "warp:PaintWarp",
+				"key" to mapOf("ParamPaint" to 1), "operations" to listOf(mapOf("type" to "translate", "delta" to listOf(0.2, 0)))))))
+			val topology = puppet.drawables.single { it.id.raw == id }.mesh!!.indices.toList()
+			val displacement = motion(id, "ParamPaint", 1f)
+			expect("manual control", displacement > 1) { "the authored key does not move the imported mesh" }
+			val previousHead = now.historyHead
+			val historySize = runtime.history().selections.size
+			edit("generate with the existing presets", "rig_generate", req())
+			fun verify() {
+				val imported = puppet.drawables.single { it.id.raw == id }
+				expect("same identities", mesh(layer) == id && puppet.drawables.map { it.id }.containsAll(originalIds)) {
+					"generation renamed an existing drawable"
+				}
+				val deformers = puppet.deformers.associateBy { it.id }
+				val parents = generateSequence(imported.parentDeformerId) { deformers[it]?.parent }
+				expect("same topology and manual control", imported.mesh!!.indices.toList() == topology &&
+					parents.any { it.raw == "PaintWarp" } && kotlin.math.abs(motion(id, "ParamPaint", 1f) - displacement) < .01) {
+					"generation changed the imported topology or the original warp's control"
+				}
+				val overlay = now.document.rigEdits
+				expect("owned by the journal", layer !in RigMeshSeed.adopted(overlay) && overlay.authoringJournal.count {
+					it["op"] == JsonPrimitive(RasterMeshCreation.OP) && it["id"] == JsonPrimitive(id)
+				} == 1) { "generation added a second mesh owner" }
+				expect("generated once", now.document.layout.generation == WorkspaceGeneration.Generated && head().parentId == previousHead &&
+					runtime.history().selections.size == historySize + 1) { "generation left pending work or added the wrong history" }
+			}
+			verify()
+			reopen()
+			verify()
 		}
 	}
 

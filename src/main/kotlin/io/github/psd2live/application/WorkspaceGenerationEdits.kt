@@ -84,7 +84,11 @@ internal object WorkspaceGenerationEdits {
 
     private fun seeded(document: WorkspaceDocument, model: RigPreviewModel): WorkspaceDocument {
         val pending = (WorkspaceLayoutPreview.pendingIds(document) + document.layout.generation.pendingClassifications.keys) - document.layout.referenceLayerIds
-        val records = RigMeshSeed.capture(model, pending)
+        // Explicit presets bind the meshes after the authoring journal has replayed. Adopting a
+        // journal-owned raster into the generated base would also replay its original creation.
+        val layers = if (document.rigEdits.modifierStack == null) pending
+            else pending - RigGenerationSource.createdCoverage(document.rigEdits).keys
+        val records = RigMeshSeed.capture(model, layers)
         return if (records.isEmpty()) document else document.copy(rigEdits = document.rigEdits.copy(
             authoringJournal = document.rigEdits.authoringJournal + records))
     }
