@@ -12,6 +12,7 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
+import java.util.HexFormat
 import java.util.concurrent.TimeUnit
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
@@ -114,11 +115,18 @@ internal object ProjectArchive {
         Files.setLastModifiedTime(target, Files.getLastModifiedTime(source))
     }
 
-    /** Reads [input] to its end, copying it to [output] when given, and returns its digest; [counted] sees the running length. */
-    private fun measure(input: InputStream, output: OutputStream?, counted: (Long) -> Unit = {}): Digest {
+    private class DigestScratch {
         val hash = MessageDigest.getInstance("SHA-256")
         val crc = CRC32()
         val buffer = ByteArray(1 shl 16)
+    }
+
+    /** Reads [input] to its end, copying it to [output] when given, and returns its digest; [counted] sees the running length. */
+    private fun measure(input: InputStream, output: OutputStream?, scratch: DigestScratch = DigestScratch(),
+                        counted: (Long) -> Unit = {}): Digest {
+        val hash = scratch.hash.apply { reset() }
+        val crc = scratch.crc.apply { reset() }
+        val buffer = scratch.buffer
         var size = 0L
         while (true) {
             val n = input.read(buffer); if (n < 0) break
@@ -126,7 +134,7 @@ internal object ProjectArchive {
             hash.update(buffer, 0, n); crc.update(buffer, 0, n)
             output?.write(buffer, 0, n)
         }
-        return Digest(hash.digest().joinToString("") { "%02x".format(it.toInt() and 255) }, crc.value, size)
+        return Digest(HexFormat.of().formatHex(hash.digest()), crc.value, size)
     }
 
     /** Threads for packing, reading back and unpacking: entries are independent. */
@@ -231,7 +239,7 @@ internal object ProjectArchive {
                             val deflater = java.util.zip.Deflater(plan.level, true)
                             try {
                                 val stream = java.util.zip.DeflaterOutputStream(Channels.newOutputStream(out), deflater, 1 shl 16)
-                                digest = Files.newInputStream(plan.file).use { measure(it, stream, counted) }
+                                digest = Files.newInputStream(plan.file).use { measure(it, stream, counted = counted) }
                                 stream.finish(); stream.flush()
                             } finally { deflater.end() }
                             digest.crc
@@ -337,6 +345,8 @@ internal object ProjectArchive {
         val root = Files.createTempDirectory("psd2live-project-").toAbsolutePath().normalize()
         val zips = java.util.concurrent.ConcurrentLinkedQueue<ZipFile>()
         val local = ThreadLocal.withInitial { ZipFile(file.toFile()).also(zips::add) }
+        // Long histories contain many small entries. Keep one streaming buffer and digest state per writer.
+        val scratch = ThreadLocal.withInitial(::DigestScratch)
         val writers = pool(threads(), "psd2live-archive-extract")
         try {
             ZipFile(file.toFile()).use { zip ->
@@ -369,7 +379,7 @@ internal object ProjectArchive {
                         // Digested while written, so each entry is read from the archive once.
                         reader.getInputStream(reader.getEntry(name)).use { input -> Files.newOutputStream(root.resolve(name)).use { output ->
                             var counted = 0L
-                            measure(input, output) { size ->
+                            measure(input, output, scratch.get()) { size ->
                                 val added = size - counted; counted = size
                                 require(total.addAndGet(added) <= 64L * 1024 * 1024 * 1024) { "Project exceeds 64 GiB unpacked limit" }
                             }
