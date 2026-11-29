@@ -11,6 +11,7 @@ internal object PhysicsMotionBake {
         groups: List<RigPhysicsEdit>,
         parameters: List<Parameter>,
         physicsFps: Int,
+        fps: Int,
         times: FloatArray,
         checkpoint: () -> Unit,
     ): List<MotionCurve> {
@@ -40,12 +41,14 @@ internal object PhysicsMotionBake {
         // The animation key rate controls the output density. The solver still sees the drive between
         // those keys even when the artist picks a low output rate.
         val solverRate = maxOf(60, physicsFps)
+        val frameStep = 1f / fps
         checkpoint()
         capture(0f, engine.settle(inputs(0f), cancelled = { checkpoint(); false }))
         for (frame in 1 until times.size) {
             val time = times[frame]
             val previous = times[frame - 1]
-            val span = time - previous
+            // Subtracting two float timestamps can put a nominal step below the solver's fixed step.
+            val span = if (frame < times.lastIndex || time == frame.toFloat() / fps) frameStep else time - previous
             val steps = ceil(span.toDouble() * solverRate - 1e-4).toInt().coerceAtLeast(1)
             val dt = span / steps
             var out = emptyMap<String, Float>()

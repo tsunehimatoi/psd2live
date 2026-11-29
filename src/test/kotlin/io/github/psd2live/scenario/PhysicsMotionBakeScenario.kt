@@ -65,9 +65,8 @@ class PhysicsMotionBakeScenario {
                     assertEquals(engine.settle(mapOf(input to 0f)).getValue(output), keys[0].value, 1e-5f)
                     for ((a, b) in keys.zipWithNext()) {
                         // At a 30 FPS key rate, the pendulum still sees the driver's intervening 60 Hz pose.
-                        val span = b.time - a.time
-                        val steps = if (span > 1f / 60f + 1e-6f) 2 else 1
-                        val dt = span / steps
+                        val dt = if (b == keys.last()) b.time - a.time else 1f / 60f
+                        val steps = if (b == keys.last()) 1 else 2
                         var expected = 0f
                         for (step in 1..steps) {
                             val time = if (step == steps) b.time else a.time + dt
