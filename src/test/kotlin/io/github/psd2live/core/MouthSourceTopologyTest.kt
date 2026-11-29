@@ -51,6 +51,11 @@ class MouthSourceTopologyTest {
         val historical = source.mouthFittedContext(base.copy(plugin = requireNotNull(base.plugin).copy(digest = "0".repeat(64))))
         assertFalse(MouthFittedSourceAlgorithm.COARSE_CONTEXT in historical.values)
         assertFalse(ModifierParameterI18n.CONTEXT_KEY in historical.values)
+        val releasedPin = ModifierPluginReference("builtin.6d6f7574682f666974746564.v1", "1.0.67",
+            "9322eb8660390d4b371459637ef2fdd8664d5e009c9a8114e61196567dbbcb9a")
+        val released = base.copy(plugin = releasedPin)
+        val releasedContext = source.mouthFittedContext(released).withUpstream(upstream)
+        assertEquals(context, releasedContext)
         val partContext = source(folded).mouthPartContext(part).withUpstream(upstream)
         val mouthLayer = analysis.layers.first { it.semantic.tag == SemanticTag.MOUTH }.source.id.raw
         val mouthId = ordinary.layerIdByDrawableId.entries.first { it.value == mouthLayer }.key
@@ -93,6 +98,7 @@ class MouthSourceTopologyTest {
             val expected = MouthFittedSourceAlgorithm().changes(candidate, base, context) {}.apply(candidate)
             val actual = MouthPartAlgorithm().changes(candidate, part, partContext) {}.apply(candidate)
             assertEquals(expected, actual)
+            assertEquals(expected, MouthFittedSourceAlgorithm().changes(candidate, released, releasedContext) {}.apply(candidate))
             val result = actual.meshes.single { it.id == mouthId }
             if (candidate === input) assertNotEquals(geometry.positions.size, result.geometry!!.positions.size,
                 "Untouched ordinary topology must migrate to the fitted source topology")
