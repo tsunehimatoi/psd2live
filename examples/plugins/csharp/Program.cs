@@ -14,11 +14,19 @@ while ((line = Console.ReadLine()) != null)
         foreach (var pair in request["changed"]!.AsObject()) objects[pair.Key] = pair.Value!.DeepClone();
         var commands = new JsonArray();
         var factor = request["config"]!["factor"]!.GetValue<double>();
+        var targetIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var target in request["targets"]!.AsArray())
+            if (target!["kind"]!.GetValue<string>() == "mesh")
+                targetIds.Add(target["id"]!.GetValue<string>());
         foreach (var mesh in request["meshes"]!.AsArray())
+        {
+            var id = mesh!["id"]!.GetValue<string>();
+            if (!targetIds.Contains(id)) continue;
             commands.Add(new JsonObject {
-                ["op"] = "mesh_opacity", ["id"] = mesh!["id"]!.DeepClone(),
+                ["op"] = "mesh_opacity", ["id"] = id,
                 ["value"] = mesh["opacity"]!.GetValue<double>() * factor
             });
+        }
         response["commands"] = commands;
     }
     catch (Exception error) { response["error"] = error.Message; }

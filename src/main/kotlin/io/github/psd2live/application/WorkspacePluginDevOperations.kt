@@ -8,7 +8,7 @@ import java.nio.file.Path
 
 internal object WorkspacePluginDevSchemas {
     private val s = WorkspaceResultSchema
-    val jobs = setOf("plugin_dev_scaffold", "plugin_dev_build", "modifier_code_apply")
+    val jobs = setOf("plugin_dev_scaffold", "plugin_dev_build", "plugin_dev_export", "modifier_code_apply")
 
     private val reference = s.obj(
         mapOf(
@@ -96,6 +96,7 @@ internal object WorkspacePluginDevSchemas {
         ),
     )
     private val detachResult = s.obj(mapOf("source_id" to s.handle(), "detached" to s.boolean()))
+    private val exportResult = s.obj(mapOf("path" to s.handle(), "package" to reference))
     private val codePlanResult = s.obj(
         mapOf(
             "plan_token" to s.nullable(s.handle()),
@@ -158,6 +159,7 @@ internal object WorkspacePluginDevSchemas {
             setOf("source_id"),
         )
         "plugin_dev_detach" -> s.obj(mapOf("source_id" to s.handle()), setOf("source_id"))
+        "plugin_dev_export" -> s.obj(mapOf("artifact_id" to s.handle(), "path" to s.handle()))
         "modifier_code_plan" -> s.obj(
             mapOf("artifact_id" to s.handle(), "instance_ids" to s.array(s.handle(), 0, 128)),
             setOf("artifact_id"),
@@ -176,6 +178,7 @@ internal object WorkspacePluginDevSchemas {
         "plugin_dev_register" -> source
         "plugin_dev_build" -> buildResult
         "plugin_dev_detach" -> detachResult
+        "plugin_dev_export" -> exportResult
         "modifier_code_plan" -> codePlanResult
         "modifier_code_apply" -> codeApplyResult
         else -> error("Unknown plugin dev operation: $id")
@@ -362,6 +365,36 @@ internal fun registerPluginDevOperations(
                     put("unchanged", built.unchanged)
                     putJsonArray("diagnostics") { built.diagnostics.forEach { add(WorkspacePluginDevSchemas.encodeDiagnostic(it)) } }
                     put("log_ref", built.logRef?.let(::JsonPrimitive) ?: JsonNull)
+                })
+                completion?.committed(result)
+                result
+            }
+        }
+        WorkspaceOperationOutput(job.toJson())
+    }
+
+    registry.register(
+        WorkspaceOperationDefinition(
+            id = "plugin_dev_export",
+            description = "Save one sealed dev artifact as an installable ZIP with its exact package identity and dependency lock. " +
+                "Provide an unused absolute .zip path in an existing folder. Send the resulting ZIP unchanged, and install its exact dependencies first.",
+            requestSchema = WorkspacePluginDevSchemas.request("plugin_dev_export"),
+            kind = WorkspaceOperationKind.SESSION,
+            workspaceBound = false,
+            jobBacked = true,
+            resultSchema = requireNotNull(WorkspaceJobResultSchemas.operationOutput("plugin_dev_export")),
+            jobResultSchema = WorkspacePluginDevSchemas.result("plugin_dev_export"),
+        ),
+    ) { request, _ ->
+        val artifactId = request.getValue("artifact_id").jsonPrimitive.content
+        val path = Path.of(request.getValue("path").jsonPrimitive.content).normalize()
+        val job = jobs.start("plugin_dev_export", null, "plugin_dev", WorkspacePluginDevSchemas.result("plugin_dev_export")) {
+            val completion = kotlin.coroutines.coroutineContext[WorkspaceJobCompletion]
+            runInterruptible(Dispatchers.IO) {
+                val reference = PluginDevArtifactStore.shared.export(artifactId, path)
+                val result = WorkspaceOperationOutput(buildJsonObject {
+                    put("path", path.toString())
+                    put("package", Json.encodeToJsonElement(reference))
                 })
                 completion?.committed(result)
                 result

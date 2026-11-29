@@ -14,7 +14,7 @@ def package(payload, output, language, platform, command):
             raise ValueError('Symlinks are not supported')
         if path.is_file():
             files[path.relative_to(payload).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
-    manifest = dict(protocol=1, id='example-' + language, version='1.0.0', name=language + ' · Fade',
+    manifest = dict(protocol=1, id='example-' + language, version='1.0.1', name=language + ' · Fade',
                     commands={platform: command}, files=files, algorithms=[dict(
                         type='example-' + language + '/fade', version=1, name=language + ' · Fade',
                         category='plugins', targets=['mesh'], requires=[], reads=['mesh'], writes=['mesh'],

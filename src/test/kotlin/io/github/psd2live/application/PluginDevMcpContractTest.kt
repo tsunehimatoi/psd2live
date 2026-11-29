@@ -12,6 +12,7 @@ class PluginDevMcpContractTest {
         "plugin_dev_list",
         "plugin_dev_register",
         "plugin_dev_build",
+        "plugin_dev_export",
         "plugin_dev_detach",
         "modifier_code_plan",
         "modifier_code_apply",
@@ -87,7 +88,8 @@ class PluginDevMcpContractTest {
 
         val pluginDevMembers = pluginDevFamily.members(defs)
         assertEquals(
-            setOf("plugin_dev_contract", "plugin_dev_scaffold", "plugin_dev_list", "plugin_dev_register", "plugin_dev_build", "plugin_dev_detach"),
+            setOf("plugin_dev_contract", "plugin_dev_scaffold", "plugin_dev_list", "plugin_dev_register", "plugin_dev_build",
+                "plugin_dev_export", "plugin_dev_detach"),
             pluginDevMembers.map { it.id }.toSet(),
         )
         checkOperationSchema(pluginDevFamily.inputSchema(pluginDevMembers))

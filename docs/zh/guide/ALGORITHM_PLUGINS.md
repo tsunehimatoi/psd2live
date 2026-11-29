@@ -212,6 +212,8 @@ Gradle 的 `processResources` 从 `bundledAlgorithm` 资源声明生成内置包
 
 打开偏好设置的「算法插件」，选择 ZIP，或输入本地目录、HTTPS／SSH／git:// Git 地址。Git 地址可附分支、标签或完整提交号；安装器记录实际提交。仓库根目录必须是已构建的插件包，不拉取子模块，不运行安装脚本，不在用户机器编译源码。
 
+从 HTTPS 私有仓库安装时，应用进程的 Git 需要能通过已经配置好的非交互凭据助手取到凭据。SSH 使用应用进程能访问的身份文件或 `SSH_AUTH_SOCK`，以及事先核对的 `known_hosts`；常用的 `GIT_SSH_COMMAND` 和 Git 配置仍可使用。图形启动器和终端可能继承不同环境。使用不含秘密的仓库 URL，先用相同进程环境验证 `git ls-remote`。认证失败时安装器返回配置提示，证书与主机密钥校验仍由 Git 和 SSH 执行。
+
 包必须携带当前平台的程序和必要运行环境。Kotlin JAR 使用应用的 JVM；Python 和 .NET 插件不能假设用户另装了开发环境。插件执行本地代码，进程隔离不等于安全沙箱。
 
 安装器校验协议、平台、配置 schema、文件清单和 SHA-256，再原子发布。相同内容重复安装不会产生副本；第三方包同一版本不能用不同内容覆盖。内置包更新允许同一版本的不同 digest 并存：归档保留原内容，新建实例只默认选择当前随附包，历史实例仍按完整引用解析。更新不会自动删除旧包。
@@ -235,6 +237,16 @@ GUI 与 MCP 使用相同管理服务。`plugin_list` 返回包身份、启用状
 `plugin_enable`、`plugin_disable`、`plugin_uninstall` 使用 `plugin_list` 返回的 `id` 与 `digest`。内置项也使用列表返回的独立身份；旧的两个值均为 `builtin` 的调用只兼容整体启停，不用于卸载。除列表外均返回后台任务，通过 `job_wait`／`job_get` 查询终态。无需已打开工程。
 
 添加和编辑外部修改器继续使用 `modifier_plan`、`modifier_add`、`modifier_update` 等现有操作；配置按插件提供的 schema 校验。计划结果固定包引用，提交期间插件改变则拒绝旧候选。所有公开操作均声明严格结果 schema。
+
+### 分享开发构建
+
+从 `plugin_dev_build` 或 `plugin_dev_list` 取得 `artifact_id`，调用 `plugin_dev_export`，传入它和未占用的绝对 ZIP 路径 `path`。后台任务完成后返回生成路径与完整包引用。ZIP 保留原清单、载荷、包版本和内容摘要。ZIP 注释携带依赖锁，无需重新构建或编辑 ZIP。
+
+接收端先安装固定的依赖版本，再用「算法插件」或 `plugin_install` 安装原 ZIP。已保存的历史和撤销分支可能引用多个包，逐个导出这些版本并连同工程一起传递。工程保持原引用，打开时按已安装的精确内容求值。旧版安装器可读取 ZIP 内容，但忽略注释中的依赖锁；有固定依赖的工程应在支持该锁的版本上安装。平台兼容性由原包命令和载荷决定，导出不会为其他系统生成二进制。
+
+可用 [Ribbon Curl 示例](../../../examples/plugins/ribbon-curl/README.md) 跑通脚手架、首次应用、可撤销换包和独立安装。
+
+从本仓库重建的六语言 Fade 示例使用包版本 `1.0.1`。在多网格模型只选一块网格时，该版本只修改选中网格。已使用 `1.0.0` 的实例保留原包引用，练习时安装 `1.0.1` 并添加新实例。
 
 ## 编写插件
 
@@ -273,6 +285,7 @@ API JAR 本身不是可安装算法包。独立编译契约不等于内置实现
 返回命令支持：
 
 - `mesh_opacity`：目标网格 `id` 与范围 0–1 的 `value`。
+- `mesh_positions` 接收目标网格 `id` 和 `positions`。传入与输入等长的父级局部交错坐标，可以用浮点缓冲引用。UV、三角形和关键形偏移保持原样。外部 worker 可先检查 `capabilities` 是否包含该命令。
 - `physics`、`motion`：`config` 使用相应内置修改器的配置格式，输出 ID 由宿主管理。
 - 编辑原语：`structure`、`set`、`parameter_keys`、`delete`、`canvas_geometry`、`canvas_topology`、`canvas_create_warp`、`canvas_create_rotation`、`canvas_create_glue`、`canvas_glue_edit`、`path_put`、`path_delete`，沿用作者编辑记录的格式。它们只在隔离候选内执行，不直接写历史。
 
