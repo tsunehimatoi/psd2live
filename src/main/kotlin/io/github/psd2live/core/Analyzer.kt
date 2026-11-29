@@ -184,6 +184,12 @@ object CharacterAnalyzer {
 				side = if (preserveSide) semantic.side else override.side,
 				confidence = 1f,
 				type = override.type,
+				// A live texture can be classified on its own, without the later role inference pass.
+				role = when (val role = override.role) {
+					null -> semantic.role
+					PartRole.PLAIN -> null
+					else -> role.takeIf { it.fits(override.tag) }
+				},
 				parameter = override.parameter,
 				switchId = override.switchId,
 			),

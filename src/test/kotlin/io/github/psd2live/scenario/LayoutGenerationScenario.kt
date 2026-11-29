@@ -1,6 +1,11 @@
 package io.github.psd2live.scenario
 
+import io.github.psd2live.algorithms.shadow.CastShadowConfig
+import io.github.psd2live.application.ImageLayerInsertion
 import io.github.psd2live.application.WorkspaceLayoutPreview
+import io.github.psd2live.application.WorkspaceShadowEdits
+import io.github.psd2live.application.shadowPortrait
+import io.github.psd2live.core.PartRole
 import io.github.psd2live.core.RasterMeshCreation
 import io.github.psd2live.core.RigMeshSeed
 import io.github.psd2live.core.modifier.RigModifierStack
@@ -87,6 +92,45 @@ class LayoutGenerationScenario {
 			verify()
 			reopen()
 			verify()
+		}
+	}
+
+	@Test fun importedPaintClassifiedAsShadowIsNotASkinReceiver() {
+		val document = shadowPortrait()
+		val neckLayer = document.source.layers.single { it.name == "Neck" }.id.raw
+		val faceLayer = document.source.layers.single { it.name == "Face" }.id.raw
+		Studio.run(temp, document) {
+			val neck = mesh(neckLayer)
+			val face = mesh(faceLayer)
+			val layer = importImages("place painted artwork in front of the neck",
+				listOf(Characters.disc(temp, "wash.png", size = 12)),
+				insertion = ImageLayerInsertion(anchorLayerId = neckLayer, centre = 120f to 168f)).single()
+			edit("classify the imported paint", "layer_classify", req("layer_id" to layer, "type" to "preset",
+				"role" to "neck", "part" to "shadow"))
+			edit("generate the classified rig", "rig_generate", req())
+			fun role() = now.model.analysis.layers.single { it.source.id.raw == layer }.semantic.role
+			fun neckCast() = WorkspaceShadowEdits.readStack(now.document).instances
+				.firstOrNull { it.presetGroup == "shadow:auto_neck" }
+			edit("avoid the painted neck projection by default", "shadow_auto_generate", req())
+			val default = neckCast()?.config?.let(CastShadowConfig::fromJson)
+			expect("painted projection", role() == PartRole.SHADOW && default?.receivers.orEmpty().isEmpty()) {
+				"the imported role was ${role()} and the automatic neck receivers were ${default?.receivers}"
+			}
+			edit("allow a projection on the painted skin", "shadow_auto_generate", req("include_covered" to true))
+			val cast = checkNotNull(neckCast())
+			val receivers = mapOf(face to listOf(neck))
+			expect("only the neck skin", CastShadowConfig.fromJson(cast.config).receiversByCaster == receivers) {
+				"opt-in should restore the face-to-neck pair without targeting the paint mesh"
+			}
+			edit("use the original distance explicitly", "shadow_put", req("id" to cast.id, "distance" to 22))
+			edit("avoid double painting again", "shadow_auto_generate", req("include_covered" to false))
+			reopen()
+			val restored = checkNotNull(neckCast())
+			val settings = CastShadowConfig.fromJson(restored.config)
+			expect("same settings after reopen", role() == PartRole.SHADOW && restored.id == cast.id &&
+				settings.receivers.isEmpty() && settings.distance == 22f) {
+				"reopening changed the imported role, automatic selection or explicit distance"
+			}
 		}
 	}
 
