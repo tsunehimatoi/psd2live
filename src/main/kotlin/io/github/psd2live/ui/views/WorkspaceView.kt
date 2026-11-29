@@ -471,7 +471,19 @@ internal data class ItemLayoutInfo(
 	val bottom: Float,
 	/** The rig object a drag reparents: a mesh row's drawable, whose ID can differ from its layer's. */
 	val objectId: String = id,
+	val isAttached: () -> Boolean = { true },
 )
+
+internal fun Collection<ItemLayoutInfo>.hierarchyRowAt(y: Float, includeRoot: Boolean = false): ItemLayoutInfo? =
+	firstOrNull { (includeRoot || it.id != "ROOT") && y >= it.top && y < it.bottom && it.isAttached() }
+
+/** Each composed row owns its entry, including multiple drawables of one source layer. */
+@Composable
+private fun rememberHierarchyRowKey(id: String, bounds: MutableMap<Any, ItemLayoutInfo>): Any {
+	val token = remember(id) { Any() }
+	DisposableEffect(bounds, token) { onDispose { bounds.remove(token) } }
+	return token
+}
 
 internal fun selectHierarchyItem(viewModel: PSD2LiveViewModel, state: PSD2LiveState, item: ItemLayoutInfo,
                                  orderedLayers: List<String>, additive: Boolean, subtractive: Boolean, toggle: Boolean) {
@@ -515,7 +527,7 @@ internal class TreeDragState {
 		if (isDragging && draggedItem != null) {
 			val dItem = draggedItem!!
 			// Hit-test against all visible rows
-			val hit = itemBounds.firstOrNull { pos.y >= it.top && pos.y <= it.bottom }
+			val hit = itemBounds.hierarchyRowAt(pos.y, includeRoot = true)
 			if (hit != null) {
 				if (hit.id == "ROOT") {
 					hoverTargetId = "ROOT"
@@ -532,7 +544,7 @@ internal class TreeDragState {
 				}
 			} else {
 				// If not over any item: check if below all items
-				val maxBottom = itemBounds.maxOfOrNull { it.bottom } ?: 0f
+				val maxBottom = itemBounds.filter { it.isAttached() }.maxOfOrNull { it.bottom } ?: 0f
 				if (pos.y > maxBottom || pos.y < 35f) {
 					hoverTargetId = "ROOT"
 				} else {
@@ -589,7 +601,7 @@ private fun HierarchyTreeList(
 
 	val searchQuery = state.hierarchySearch
 	val treeDragState = remember { TreeDragState() }
-	val itemBoundsMap = remember { mutableStateMapOf<String, ItemLayoutInfo>() }
+	val itemBoundsMap = remember { mutableMapOf<Any, ItemLayoutInfo>() }
 	var containerCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
 	var treeRowCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 	var rulerSplitterCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -652,7 +664,7 @@ private fun HierarchyTreeList(
 		val draggedFolder = draggedMaterial != null && state.layout.materials.folder(draggedMaterial.id) != null
 		if (!carried.unknown && carried.rasters.isEmpty() && draggedMaterial == null) return@fileDropZone null
 		val root = tr("canvas.hierarchy.root")
-		val hit = itemBoundsMap.values.firstOrNull { local.y >= it.top && local.y <= it.bottom && it.id != "ROOT" }
+		val hit = itemBoundsMap.values.hierarchyRowAt(local.y)
 		if (draggedFolder && hit != null) return@fileDropZone null
 		when {
 			hit == null -> FileDropIntent.InsertLayers(ImageLayerInsertion(), tr("drop.intent.insertInto", root), TreeDropMark.ROOT)
@@ -727,7 +739,7 @@ private fun HierarchyTreeList(
 						val subtractive = event.keyboardModifiers.isAltPressed
 						val toggle = event.keyboardModifiers.isPrimaryPressed
 						val orderedLayers = itemBoundsMap.values
-							.filter { !it.isDeformer }
+							.filter { !it.isDeformer && it.isAttached() }
 							.sortedBy { it.top }
 							.map { it.selectId }
 							.distinct()
@@ -752,6 +764,7 @@ private fun HierarchyTreeList(
 				// Root drop zone banner (visible while dragging)
 				val isRootTarget = treeDragState.isDragging && treeDragState.hoverTargetId == "ROOT"
 				if (treeDragState.isDragging) {
+					val rowKey = rememberHierarchyRowKey("ROOT", itemBoundsMap)
 					Row(
 						modifier = Modifier
 							.fillMaxWidth()
@@ -768,7 +781,7 @@ private fun HierarchyTreeList(
 								val parent = containerCoordinates
 								if (parent != null && parent.isAttached && bannerCoords.isAttached) {
 									val topLeft = parent.localPositionOf(bannerCoords, Offset.Zero)
-									itemBoundsMap["ROOT"] = ItemLayoutInfo(
+									itemBoundsMap[rowKey] = ItemLayoutInfo(
 										id = "ROOT",
 										targetId = "ROOT",
 										selectId = "ROOT",
@@ -777,6 +790,7 @@ private fun HierarchyTreeList(
 										currentParentId = null,
 										top = topLeft.y,
 										bottom = topLeft.y + bannerCoords.size.height,
+										isAttached = { bannerCoords.isAttached },
 									)
 								}
 							}
@@ -1032,7 +1046,7 @@ private fun DeformerTreeItem(
 	drawableChildrenMap: Map<String?, List<org.umamo.runtime.model.Drawable>>,
 	treeDragState: TreeDragState,
 	containerCoordinates: LayoutCoordinates?,
-	itemBoundsMap: MutableMap<String, ItemLayoutInfo>,
+	itemBoundsMap: MutableMap<Any, ItemLayoutInfo>,
 	searchFilter: HierarchySearchFilter = HierarchySearchFilter.Inactive,
 	selectedAncestorDeformerIds: Set<String> = emptySet(),
 	selectedDescendantLabelByAncestor: Map<String, String> = emptyMap(),
@@ -1051,6 +1065,7 @@ private fun DeformerTreeItem(
 	if (!searchFilter.isChainVisible(chain)) {
 		return
 	}
+	val rowKey = rememberHierarchyRowKey(tailId, itemBoundsMap)
 
 	val isExpanded = expandedMap[headId] ?: true
 	val selectedInChain = chain.deformers.firstOrNull { it.id.raw == state.selectedDeformerId }
@@ -1151,7 +1166,7 @@ private fun DeformerTreeItem(
 					val parent = containerCoordinates
 					if (parent != null && parent.isAttached && coords.isAttached) {
 						val topLeft = parent.localPositionOf(coords, Offset.Zero)
-						itemBoundsMap[tailId] = ItemLayoutInfo(
+						itemBoundsMap[rowKey] = ItemLayoutInfo(
 							id = headId,
 							targetId = tailId,
 							selectId = fallbackSelectId,
@@ -1160,6 +1175,7 @@ private fun DeformerTreeItem(
 							currentParentId = effectiveParent(headId, headDeformer.parent?.raw, state.hierarchyParentOverrides),
 							top = topLeft.y,
 							bottom = topLeft.y + coords.size.height,
+							isAttached = { coords.isAttached },
 						)
 					}
 				}
@@ -1533,7 +1549,7 @@ internal fun DrawableTreeItem(
 	viewModel: PSD2LiveViewModel,
 	treeDragState: TreeDragState,
 	containerCoordinates: LayoutCoordinates?,
-	itemBoundsMap: MutableMap<String, ItemLayoutInfo>,
+	itemBoundsMap: MutableMap<Any, ItemLayoutInfo>,
 	searchFilter: HierarchySearchFilter = HierarchySearchFilter.Inactive,
 	onRequestSetOrder: ((targetId: String, name: String, currentOrder: Float, defaultOrder: Float, isOverridden: Boolean) -> Unit)? = null,
 	onRequestOpenDeformPaths: ((String) -> Unit)? = null,
@@ -1557,6 +1573,7 @@ internal fun DrawableTreeItem(
 	if (!searchFilter.isVisible(drawable.id.raw)) {
 		return
 	}
+	val rowKey = rememberHierarchyRowKey(drawable.id.raw, itemBoundsMap)
     val reference = layerId?.takeIf { it in state.layout.referenceLayerIds }?.let { referenceLayerRow(state, it, drawable.name) }
 
 	val guideColor = colors.textPrimary.copy(alpha = 0.42f)
@@ -1593,7 +1610,7 @@ internal fun DrawableTreeItem(
 					val parent = containerCoordinates
 					if (parent != null && parent.isAttached && coords.isAttached) {
 						val topLeft = parent.localPositionOf(coords, Offset.Zero)
-						itemBoundsMap[itemId] = ItemLayoutInfo(
+						itemBoundsMap[rowKey] = ItemLayoutInfo(
 							id = itemId,
 							targetId = itemId,
 							selectId = itemId,
@@ -1603,6 +1620,7 @@ internal fun DrawableTreeItem(
 							top = topLeft.y,
 							bottom = topLeft.y + coords.size.height,
 							objectId = drawable.id.raw,
+							isAttached = { coords.isAttached },
 						)
 					}
 				}
