@@ -99,6 +99,48 @@ class WorkspaceModifierCommandsTest {
         assertEquals("new-body", RigModifierStack.fromJson(f.now.document.rigEdits.modifierStack!!).instances.single().id)
     }
 
+    @Test fun simulationPutCanRemoveTheLastObstacleAndReplayTheEdit(): Unit = runBlocking {
+        val f = fixture(layerCount = 2)
+        val obstacleMesh = f.now.model.rig.puppet.drawables.single { it.id.raw != f.target.id }.id.raw
+        val removed = SimCollider(obstacleMesh, a = 0, b = 1, radius = 3f)
+        val retained = SimCollider(obstacleMesh, a = 1, radius = 2f, friction = .5f)
+        val source = RigSimEdit("new-body", "Body", SimKind.CLOTH, listOf(f.target.id),
+            keys = 7, enabled = false, colliders = listOf(removed, retained))
+        f.edit("simulation_put", source.toJson())
+        fun simulation() = SimulationCatalog.entries(f.now.document.rigEdits).single()
+        assertEquals(source, simulation())
+
+        f.edit("simulation_put", buildJsonObject { put("id", source.id); put("name", "Renamed body") })
+        val renamed = source.copy(name = "Renamed body")
+        assertEquals(renamed, simulation(), "An omitted obstacle list keeps both obstacles")
+        f.edit("simulation_put", buildJsonObject {
+            put("id", source.id)
+            putJsonArray("obstacles") { add(retained.toJson()) }
+        })
+        val remaining = renamed.copy(colliders = listOf(retained))
+        assertEquals(remaining, simulation())
+        val beforeClear = f.now
+
+        f.edit("simulation_put", buildJsonObject {
+            put("id", source.id)
+            put("obstacles", JsonArray(emptyList()))
+        })
+        val cleared = remaining.copy(colliders = emptyList())
+        assertEquals(cleared, simulation())
+        val afterClear = f.now
+        assertNotEquals(beforeClear.historyHead, afterClear.historyHead)
+
+        f.runtime.checkout(f.now.projectId, f.now.state, beforeClear.historyHead)
+        assertEquals(remaining, simulation())
+        f.runtime.checkout(f.now.projectId, f.now.state, afterClear.historyHead)
+        assertEquals(cleared, simulation())
+
+        val store = WorkspaceStore(temp.resolve("simulation-obstacle-project"))
+        store.persistHistory("project", f.runtime.history())
+        val reopened = WorkspaceStore(store.root).loadHistory("project")!!.head().snapshot
+        assertEquals(cleared, SimulationCatalog.entries(reopened.rigEdits).single())
+    }
+
     @Test fun appliedMotionRemainsEditableWithoutChangingItsFrozenConfiguration(): Unit = runBlocking {
         val f = fixture()
         f.edit("modifier_add", add(f, "motion", MotionClips.toJson(motion()), "motion-owner"))

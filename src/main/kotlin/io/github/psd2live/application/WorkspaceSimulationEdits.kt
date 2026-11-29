@@ -88,9 +88,13 @@ internal object WorkspaceSimulationEdits {
                 config = JsonObject(it.config - setOf("bake", "enabled", "auto_bake")), inputFingerprint = null) }
             "simulation_put" -> {
                 val requested = RigSimEdit.fromJson(JsonObject(source.toJson() + operation.request)).copy(id = source.id)
-                stack.update(owner.id) { it.copy(enabled = requested.enabled,
-                    targets = requested.targets.map { target -> ModifierTarget("mesh", target) },
-                    config = JsonObject(it.config + requested.copy(enabled = true, autoBake = true).toJson())) }
+                stack.update(owner.id) {
+                    // RigSimEdit.toJson omits an empty obstacle list.
+                    val config = if ("obstacles" in operation.request && requested.colliders.isEmpty()) it.config - "obstacles" else it.config
+                    it.copy(enabled = requested.enabled,
+                        targets = requested.targets.map { target -> ModifierTarget("mesh", target) },
+                        config = JsonObject(config + requested.copy(enabled = true, autoBake = true).toJson()))
+                }
             }
             else -> error("Unsupported simulation modifier operation: ${operation.operation}")
         }
