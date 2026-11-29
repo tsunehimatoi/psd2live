@@ -14,18 +14,30 @@ import org.umamo.runtime.model.PuppetModel
  * entries then replay on the authored rig to what [shown] showed them doing.
  */
 internal object JournalRecording {
+	data class Entries(val commands: List<JsonObject>, val evaluatedOpacity: List<JsonObject> = emptyList())
+
 	fun record(shown: PuppetModel, authored: PuppetModel, overlay: RigEditOverlay, edits: JsonArray,
-			   skins: PrimitiveSkins = PrimitiveSkins.None, modifierReport: JsonObject? = null, generatorOverride: String? = null): List<JsonObject> {
+			   skins: PrimitiveSkins = PrimitiveSkins.None, modifierReport: JsonObject? = null, generatorOverride: String? = null): Entries {
         val graph = DocumentGenerators.graph(overlay, primitives = skins, modifierReport = modifierReport)
 		val (_, compiled) = RigAuthoringJournal.compile(shown, GeneratedOverrides.capture(shown, overlay, edits, skins, graph, generatorOverride))
 		val owned = GeneratedOverrides.ownedWrites(shown, overlay, GeneratedOverrides.journalOnly(shown, authored, compiled), skins, authored, graph, generatorOverride)
-        if (modifierReport == null) return GeneratedParameterAdoption.adopted(shown, authored, owned)
+        if (modifierReport == null) return Entries(GeneratedParameterAdoption.adopted(shown, authored, owned))
         val ordinary = ArrayList<JsonObject>()
         val routed = ArrayList<JsonObject>()
+        val evaluatedOpacity = ArrayList<JsonObject>()
         for (command in owned) {
             if (command["op"]?.jsonPrimitive?.content != "structure") {
                 if (command["generator"]?.jsonPrimitive?.contentOrNull?.startsWith("modifier:") == true) routed += command
-                else ordinary += command
+                else {
+                    val opacity = if (generatorOverride == null) modifierOpacity(command, graph) else null
+                    if (opacity == null) ordinary += command
+                    else {
+                        evaluatedOpacity += opacity
+                        val remaining = command.getValue("channels").jsonObject - "opacity"
+                        if (remaining.isNotEmpty() || "geometry" in command)
+                            ordinary += JsonObject(command + ("channels" to JsonObject(remaining)))
+                    }
+                }
                 continue
             }
             val edits = command.getValue("edits").jsonArray.map { it.jsonObject }
@@ -76,6 +88,22 @@ internal object JournalRecording {
             }
             if (pending.isNotEmpty()) ordinary += JsonObject(command + ("edits" to JsonArray(pending)))
         }
-        return GeneratedParameterAdoption.adopted(shown, authored, ordinary) + routed
+		return Entries(GeneratedParameterAdoption.adopted(shown, authored, ordinary) + routed, evaluatedOpacity)
+	}
+
+	/** New opacity stops that read generated objects or axes must replay once those inputs exist. */
+	private fun modifierOpacity(command: JsonObject, graph: io.github.psd2live.format.compile.document.GeneratorGraph): JsonObject? {
+		if (command["op"] != JsonPrimitive("set")) return null
+		val target = command.getValue("target").jsonPrimitive.content
+		val opacity = command["channels"]?.jsonObject?.get("opacity") ?: return null
+		if (!target.startsWith("mesh:")) return null
+		val inputs = listOf("object:$target") + command.getValue("key").jsonObject.keys.map { "object:parameter:$it" }
+		val providers = inputs.mapNotNull { DocumentGenerators.owner(graph, it)?.id }
+			.filter { it.startsWith("modifier:") }.map { it.removePrefix("modifier:") }.distinct()
+		if (providers.isEmpty()) return null
+		return JsonObject(command - "geometry" + mapOf(
+			"channels" to buildJsonObject { put("opacity", opacity) },
+			"providers" to JsonArray(providers.map(::JsonPrimitive)),
+		))
 	}
 }

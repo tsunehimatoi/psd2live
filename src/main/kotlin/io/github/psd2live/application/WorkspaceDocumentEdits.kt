@@ -1,6 +1,9 @@
 package io.github.psd2live.application
 
 import io.github.psd2live.core.*
+import io.github.psd2live.core.modifier.ModifierAuthorEdits
+import io.github.psd2live.core.modifier.ModifierTarget
+import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
 import org.umamo.runtime.model.Parameter
@@ -299,20 +302,33 @@ internal object WorkspaceDocumentEdits {
         val selected = GeometryEditStages.resolve(model, stage)
         val clean = GeometryEditStages.clean(edits)
         if (stage != "auto") GeometryEditStages.validateExplicit(selected.puppet, clean)
-        val recorded = if (stage != "auto" && selected.generator == null) RigAuthoringJournal.compile(selected.puppet, clean).second
+        val recorded = if (stage != "auto" && selected.generator == null)
+            JournalRecording.Entries(RigAuthoringJournal.compile(selected.puppet, clean).second)
         else JournalRecording.record(selected.puppet, model.authored.rig.puppet, document.rigEdits, clean, model.primitiveSkins,
             selected.report, selected.generator)
         var overlay = document.rigEdits
-        val journal = if (overlay.modifierStack == null) recorded else {
-            var stack = io.github.psd2live.core.modifier.RigModifierStack.fromJson(overlay.modifierStack)
+        val journal = if (overlay.modifierStack == null) recorded.commands else {
+            var stack = RigModifierStack.fromJson(overlay.modifierStack)
             val ordinary = ArrayList<JsonObject>()
-            for (command in recorded) {
+            for (command in recorded.commands) {
                 val owner = command["generator"]?.jsonPrimitive?.contentOrNull
                 if (owner?.startsWith("modifier:") == true &&
                     (GeneratedOverrides.isOverride(command) || command["op"]?.jsonPrimitive?.content in setOf("structure", "parameter_keys", "delete"))) {
                     val instance = owner.removePrefix("modifier:")
                     stack = stack.withOverrides(instance, stack.overrides[instance].orEmpty() + command)
                 } else ordinary += command
+            }
+            if (recorded.evaluatedOpacity.isNotEmpty()) {
+                val targets = recorded.evaluatedOpacity.map { command ->
+                    ModifierTarget("mesh", command.getValue("target").jsonPrimitive.content.removePrefix("mesh:"))
+                }.distinct()
+                val last = stack.instances.lastOrNull()
+                if (last?.type != ModifierAuthorEdits.TYPE || !last.enabled || last.id !in stack.appliedNodes ||
+                    !last.targets.containsAll(targets)) {
+                    stack = ModifierAuthorEdits.append(stack, targets)
+                }
+                val owner = stack.instances.last().id
+                stack = stack.withOverrides(owner, stack.overrides[owner].orEmpty() + recorded.evaluatedOpacity)
             }
             overlay = overlay.copy(modifierStack = stack.toJson())
             ordinary
