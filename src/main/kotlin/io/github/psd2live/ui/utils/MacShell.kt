@@ -73,6 +73,7 @@ internal object MacShell {
 		var onExport: () -> Unit = {}
 		var onExportUnity: () -> Unit = {}
 		var onNewLayout: () -> Unit = {}
+		var onAddReferenceImage: () -> Unit = {}
 		var onUndo: () -> Unit = {}
 		var onRedo: () -> Unit = {}
 		var onZoomIn: () -> Unit = {}
@@ -101,6 +102,7 @@ internal object MacShell {
 		onExport: () -> Unit,
 		onExportUnity: () -> Unit,
 		onNewLayout: () -> Unit,
+		onAddReferenceImage: () -> Unit = {},
 		onUndo: () -> Unit,
 		onRedo: () -> Unit,
 		onZoomIn: () -> Unit,
@@ -130,6 +132,7 @@ internal object MacShell {
 			actions.onExport = onExport
 			actions.onExportUnity = onExportUnity
 			actions.onNewLayout = onNewLayout
+			actions.onAddReferenceImage = onAddReferenceImage
 			actions.onUndo = onUndo
 			actions.onRedo = onRedo
 			actions.onZoomIn = onZoomIn
@@ -162,6 +165,7 @@ internal object MacShell {
 				item("unity", tr("export.menu.unity")) { actions.onExportUnity() },
 				null,
 				item("layout", tr("menu.file.newLayout")) { actions.onNewLayout() },
+				item("addReferenceImage", tr("references.add")) { actions.onAddReferenceImage() },
 			))
 			bar.add(menu(tr("menu.edit"),
 				item("undo", tr("editor.undo")) { actions.onUndo() },
@@ -194,6 +198,7 @@ internal object MacShell {
 			allow("export", hasInput && !isBusy)
 			allow("unity", hasInput && !isBusy)
 			allow("layout", !isBusy)
+			allow("addReferenceImage", hasInput && !isBusy)
 			allow("undo", !isBusy)
 			allow("redo", !isBusy)
 			enabled["theme"]?.text = tr(if (darkTheme) "theme.toggle.toLight" else "theme.toggle.toDark")

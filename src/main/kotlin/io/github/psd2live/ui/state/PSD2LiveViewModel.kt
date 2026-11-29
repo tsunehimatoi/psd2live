@@ -6485,7 +6485,8 @@ class PSD2LiveViewModel : AutoCloseable {
 			null -> fileDropHint(carried)?.let(::setStatusText)
 			is FileDropIntent.Open -> openDropped(intent.action)
 			is FileDropIntent.ImportMaterials -> importMaterials(carried.files.map { it.toPath() }, intent.folderId)
-			is FileDropIntent.InsertLayers -> importLayersFromFiles(carried.rasters, intent.insertion)
+			is FileDropIntent.InsertLayers -> if (material != null) materials.placeMaterialInHierarchy(material.id, intent.insertion)
+				else importLayersFromFiles(carried.rasters, intent.insertion)
 			is FileDropIntent.PlaceOnCanvas -> if (material != null) placeMaterial(material.id, intent.centre.first, intent.centre.second, reference = false)
 				else importLayersFromFiles(carried.rasters, io.github.psd2live.application.ImageLayerInsertion(centre = intent.centre))
 			is FileDropIntent.SetReference -> when {
@@ -6580,7 +6581,7 @@ class PSD2LiveViewModel : AutoCloseable {
     private val materials by lazy {
         MaterialController({ _state.value }, { workspaceBackend }, { editorSessions.anyOpen },
             { finished, action -> runWorkspaceCommand(onFinished = finished, action = action) }, ::setStatusText,
-            { selectReference(it) }, ::toggleLayerVisibility, ::deleteLayer, fileDrops, ::perform)
+            { selectReference(it) }, ::toggleLayerVisibility, ::deleteLayer, fileDrops, ::perform, ::setErrorMessage)
     }
     fun startMaterialDrag(id: String, label: String, position: androidx.compose.ui.geometry.Offset) = materials.startMaterialDrag(id, label, position)
     fun moveMaterialDrag(position: androidx.compose.ui.geometry.Offset) = materials.moveMaterialDrag(position)
@@ -6629,6 +6630,12 @@ class PSD2LiveViewModel : AutoCloseable {
 	private fun layoutEdit(summary: String, operation: String, request: kotlinx.serialization.json.JsonObject) = materials.layoutEdit(summary, operation, request)
 
 	fun importMaterials(files: List<java.nio.file.Path>, folderId: String?, asReference: Boolean = false, under: Boolean = false) = materials.importMaterials(files, folderId, asReference, under)
+
+	/** Opens the material picker and adds the chosen file as a reference image. */
+	fun addReferenceImage() {
+		val files = io.github.psd2live.ui.utils.NativeFilePicker.chooseMaterialFiles()
+		if (files.isNotEmpty()) importMaterials(files.take(1).map { it.toPath() }, null, asReference = true)
+	}
 
 	fun createMaterialFolder(name: String, parentId: String?) = materials.createMaterialFolder(name, parentId)
 

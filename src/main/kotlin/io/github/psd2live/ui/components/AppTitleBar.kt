@@ -171,6 +171,7 @@ fun AppTitleBar(
     onReplaceCmo3: () -> Unit = {},
     onNewCmo3: () -> Unit = {},
     onNewLayout: () -> Unit = {},
+    onAddReferenceImage: () -> Unit = {},
     onOpenProject: () -> Unit,
 	/** Recently opened projects and PSDs, newest first; File > Open Recent lists those that still exist. */
 	recentFiles: List<String> = emptyList(),
@@ -429,6 +430,13 @@ fun AppTitleBar(
 						AppMenuItem(text = tr("cmo3.new"), enabled = !isBusy, onClick = { activeMenu = null; activeSubmenu = null; onNewCmo3() })
 						AppMenuItem(text = tr("menu.file.newLayout"), enabled = !isBusy, onClick = { activeMenu = null; activeSubmenu = null; onNewLayout() })
 					}
+
+					AppMenuItem(
+						text = tr("references.add"),
+						enabled = hasInput && !isBusy,
+						onHover = { activeSubmenu = null },
+						onClick = { activeMenu = null; activeSubmenu = null; onAddReferenceImage() },
+					)
 
 					AppMenuSeparator()
 

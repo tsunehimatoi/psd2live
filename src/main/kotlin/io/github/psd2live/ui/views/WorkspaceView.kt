@@ -645,12 +645,15 @@ private fun HierarchyTreeList(
 
 	val scrollState = rememberScrollState()
 
-	// Images dropped from the system go where the pointer marks: into a deformer row, just in front of or behind a
-	// mesh row (its upper or lower half), or at the root below the rows.
+	// Images and materials dropped from the system or library go where the pointer marks: into a deformer row,
+	// just in front of or behind a mesh row (its upper or lower half), or at the root below the rows.
 	val treeDropZone = Modifier.fileDropZone(viewModel.fileDrops, "hierarchy") { carried, local, _ ->
-		if (!carried.unknown && carried.rasters.isEmpty()) return@fileDropZone null
+		val draggedMaterial = carried.material
+		val draggedFolder = draggedMaterial != null && state.layout.materials.folder(draggedMaterial.id) != null
+		if (!carried.unknown && carried.rasters.isEmpty() && draggedMaterial == null) return@fileDropZone null
 		val root = tr("canvas.hierarchy.root")
 		val hit = itemBoundsMap.values.firstOrNull { local.y >= it.top && local.y <= it.bottom && it.id != "ROOT" }
+		if (draggedFolder && hit != null) return@fileDropZone null
 		when {
 			hit == null -> FileDropIntent.InsertLayers(ImageLayerInsertion(), tr("drop.intent.insertInto", root), TreeDropMark.ROOT)
 			hit.isDeformer -> FileDropIntent.InsertLayers(ImageLayerInsertion(hit.targetId), tr("drop.intent.insertInto", hit.name),
@@ -677,10 +680,8 @@ private fun HierarchyTreeList(
 				PanelToolbarText(viewModel.canvasTitle(state.activeCanvas), modifier = Modifier.widthIn(max = 108.dp))
 			}
 			// A reference joins the hierarchy as one of its members, in front of the model at first.
-			io.github.psd2live.ui.components.CompactIconButton(onClick = {
-				val files = NativeFilePicker.chooseMaterialFiles()
-				if (files.isNotEmpty()) viewModel.importMaterials(files.take(1).map { it.toPath() }, null, asReference = true)
-			}, enabled = state.analysis != null, tooltip = tr("references.add"), size = 22.dp) { IconReferenceImage(tint = colors.textMuted, size = 13.dp) }
+			io.github.psd2live.ui.components.CompactIconButton(onClick = { viewModel.addReferenceImage() },
+				enabled = state.analysis != null, tooltip = tr("references.add"), size = 22.dp) { IconReferenceImage(tint = colors.textMuted, size = 13.dp) }
 			HierarchySortMenu(sort) { next ->
 				sort = next
 				AppSettings.hierarchySort = next.takeUnless { it.isDefault }?.encode()
