@@ -6,6 +6,10 @@ import io.github.psd2live.format.model.Clip
 import io.github.psd2live.format.model.Curve
 import io.github.psd2live.format.model.Parameter as IrParameter
 import io.github.psd2live.format.model.RigIR
+import io.github.psd2live.targets.cubism.Cubism3Json
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.umamo.runtime.model.Parameter
 import org.umamo.runtime.model.ParameterId
 import kotlin.test.Test
@@ -81,6 +85,16 @@ class AnimationAuthoringTest {
         assertEquals(listOf("mixed", "mixed2"), final.clips.map { it.file })
         assertEquals(listOf(evaluatedCurve, MotionGenerator.curve(eyeCurve)), final.clips.first().curves)
         assertEquals(listOf(MotionGenerator.curve(eyeCurve)), final.clips.last().curves)
+    }
+
+    @Test fun cubismDecimalNormalizationPreservesCurveIdsAndEvents() {
+        val id = "modifier:m6:636861696e2d706172616d65746572"
+        val text = Cubism3Json.normalize("""{"Id":"$id","Event":"2E+2","Next":-2E+2,"Small":1e-7}""")
+        val json = Json.parseToJsonElement(text).jsonObject
+        assertEquals(id, json.getValue("Id").jsonPrimitive.content)
+        assertEquals("2E+2", json.getValue("Event").jsonPrimitive.content)
+        assertEquals("-200", json.getValue("Next").jsonPrimitive.content)
+        assertEquals("0.0000001", json.getValue("Small").jsonPrimitive.content)
     }
 
     @Test fun rejectsDuplicateTargetsAndOutOfRangeControllerSettings() {
