@@ -34,6 +34,7 @@ import kotlinx.serialization.json.*
 import org.umamo.format.art.*
 import java.io.File
 import java.security.MessageDigest
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.ConcurrentHashMap
 import javax.swing.SwingUtilities
@@ -50,6 +51,54 @@ class WindowActivationTool {
         require(samples in 30..1000) { "Document edit measurement requires at least 30 edits" }
         run(samples, benchmark = true, pixels = true, documentEdits = true)
     }
+
+    /** The existing four-layer fixture and desktop command path, with the committed atlas as the endpoint. */
+    @Test fun measureDocumentEditsWithoutWindow() = runBlocking<Unit> {
+        requireTools()
+        val out = output("window-document-edits-without-window")
+        val viewModel = edt { PSD2LiveViewModel() }
+        val desktop = DesktopWorkspace(viewModel, out.resolve("workspace").toPath())
+        try {
+            edt { viewModel.attachWorkspace(desktop) }
+            val (document, model) = fixture(0)
+            edt { viewModel.applySourceImport(viewModel.state.value, document, model, null, "atlas-edit-baseline") }
+            desktop.importedPsd(recoverLegacy = false)
+            edt { viewModel.leaveStartPage(); viewModel.dismissMeshSplitBatch() }
+            val events = mutableListOf<WorkspaceEditObservation.Event>()
+            val report = StringBuilder("sample,publish_ms,build_count,build_ms,atlas_layout_ms,atlas_wait_ms\n")
+            val warmups = 5
+            val samples = 30
+            WorkspaceEditObservation.subscribe(events::add).use {
+                for (ordinal in 1..warmups + samples) {
+                    val operations = replacementOperations(ordinal)
+                    val before = desktop.captureTextures()
+                    val result = desktop.applyDocumentEdits(before.state, "atlas-edit-$ordinal", operations, MutationAuthor.USER)
+                    val publish = checkNotNull(events.last().publication)
+                    check(result.applied && result.revisionId == publish.revision && result.state == publish.state)
+                    check(publish.edit.startState == before.state && events.first().phase == WorkspaceEditObservation.Phase.STARTED)
+                    val builds = events.mapNotNull { it.build }
+                    check(builds.size == operations.size && events.none { it.failure != null })
+                    val atlas = checkNotNull(desktop.captureQueries().hitAreaModel()).atlas
+                    for (tile in 0..3) {
+                        val placement = atlas.placementByLayerId.getValue("tile-$tile")
+                        val pixel = atlas.pages[placement.page].image.getRGB(placement.x + placement.width / 2, placement.y + placement.height / 2)
+                        check(pixel == WindowPixelAudit.color(ordinal, tile)) { "Incorrect committed atlas color at edit $ordinal, tile $tile" }
+                    }
+                    fun stage(name: String) = builds.sumOf { it.stages[name]?.first ?: 0.0 }
+                    val buildMs = builds.sumOf { (it.finishedAtNanos - it.startedAtNanos) / 1e6 }
+                    report.appendLine(String.format(Locale.ROOT, "%d,%.3f,%d,%.3f,%.3f,%.3f", ordinal - warmups,
+                        (publish.publishedAtNanos - publish.edit.requestedAtNanos) / 1e6, builds.size, buildMs,
+                        stage("pipeline: atlas layout"), stage("modifier author: wait for atlas pages")))
+                    events.clear()
+                }
+            }
+            check(desktop.history().nodes.size == 1 + warmups + samples)
+            out.resolve("report.csv").writeText(report.toString())
+        } finally {
+            edt { viewModel.close(); desktop.prepareClose(WorkspaceCloseReason.DISCARDED); desktop.close() }
+        }
+    }
+
     @Test fun measure() {
         requireTools()
         val samples = setting("PSD2LIVE_WINDOW_SAMPLES", "30").toInt()
