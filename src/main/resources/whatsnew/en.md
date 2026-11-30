@@ -1,3 +1,20 @@
+## v3.9.0 · 2026-12-01
+
+### New
+
+- **World lighting and auto shadows.** Added a Shadow panel and world light sphere (azimuth, elevation, style, and automatic skin tone) to generate cast and form shadows, create or adjust shadow distances manually, and bake them while preserving soft shadow masks across preview, raster export, and the runtime.
+- **Geometry Bend modifier.** Added a non-destructive Bend (`geometry.bend`) modifier to the modifier stack, bending neutral meshes along parent Y while preserving existing keyform offsets across save, reopen, and export.
+- **Animation recording, templates, and baking.** Record parameter controller gestures, retarget and apply motion templates, and bake model physics or local WAV audio into editable keyframe tracks in both the desktop editor and CLI. Duplicate built-in clips as custom motions before baking physics.
+- **Simulation canvas tools.** Add, move, and delete capsule obstacles on the simulation canvas that follow non-simulated target meshes, and paint or erase cloth grain directions directly on the canvas (unpainted regions fall back to pin gradients).
+- **Paint mode enhancements.** Added solid contour fill and edge strokes (in both the canvas and MCP), plus an optional mesh rebuild prompt when painted pixels extend beyond the original mesh bounds.
+- **Plugin build sharing.** Export pinned development plugin builds as installable ZIPs so they can be installed and replayed in other environments.
+
+### Improvements and fixes
+
+- **Layout, materials, and reference images.** Add reference images from the File menu and preserve rotation across display modes and layer-stack placement; drop materials directly into hierarchy positions (including under generated deformers) in one undoable step; preview pending layers during motion playback; and reuse compatible legacy material placements.
+- **Mouth rigging and editing.** Opt in to fitted mouth-open artwork hidden in the PSD, and click-drag once more after the mouth push/pull brush snaps to a keyform to edit directly at that key.
+- **Preview, export, and desktop stability.** Restore document settings, atlas arrangement, and saved tracking state when opening desktop projects; fix Cubism preview rebinding and context cleanup after window replacement, atlas page reuse and deduplication, and Cubism export ID remapping, physics links, authored idle clips for custom rigs, and modifier-generated parameter tracks; fix the Fade example write scope (`1.0.1`) and missing plugin dependency reporting.
+
 ## v3.8.5 · 2026-11-26
 
 ### Improvements and fixes
