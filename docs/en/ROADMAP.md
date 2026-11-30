@@ -128,8 +128,8 @@ Item-by-item comparison of each mode with PS / SAI and Cubism is in the gap tabl
 
 ## Layout and materials
 
-- [ ] [Next] **Verify material placement and preview** (p2ledior · deepening). Check draw order, reopening after saving, and single-step undo for a drop on the lower edge of a sibling row. Verify that materials follow motion with native rendering.
-- [ ] [Next] **Verify legacy materials and reference images** (p2ledior · deepening). Compatible legacy `asset_*` placements can reuse material library entries. An earlier local desktop build verified that a reference image added from the main menu kept its rotation after moving into the layer stack and reopening. Recheck both workflows on the integrated desktop build.
+- [x] **Sibling placement and reference images** (p2ledior · deepening). The current Linux software-rendered desktop passed draw order, save and reopen, and single-step undo for a drop on the lower edge of a sibling row. Adding a reference image from the main menu works, and a reference image moved into the layer stack keeps its rotation after reopening.
+- [ ] [Next] **Verify legacy material reuse and native preview** (p2ledior · deepening). Check that compatible legacy `asset_*` placements reuse material library entries on the current desktop build. Verify that materials follow motion with native rendering.
 - [ ] [Later] **AI assistance for layout** (p2ledior · new): on top of the materials and layout that are already implemented, do alignment, cutout, and completion. See the design draft.
 - [ ] [Ongoing] Improve reimport mapping, and keeping edits after the source artwork changes.
 
