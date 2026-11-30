@@ -4525,15 +4525,21 @@ class PSD2LiveViewModel : AutoCloseable {
 	 * `job_wait`/`job_cancel` semantics, and opens the resulting clip in the timeline editor.
 	 */
 	private fun runWorkspaceBakeOperation(
+		operation: String,
+		fields: kotlinx.serialization.json.JsonObject,
 		defaultError: String,
 		onResult: (String?) -> Unit,
-		prepareAndBuild: suspend (workspace: WorkspaceBackend, settledState: String) -> Pair<String, kotlinx.serialization.json.JsonObject>,
 	) {
 		val workspace = workspaceBackend ?: run {
 			onResult(tr("animation.editor.noModel"))
 			return
 		}
-		if (_state.value.workspaceEditBusy || _state.value.editorDraftBusy) {
+		val requestedView = _state.value
+		val projectId = requestedView.projectId ?: run {
+			onResult(tr("animation.editor.noModel"))
+			return
+		}
+		if (requestedView.workspaceEditBusy || requestedView.editorDraftBusy) {
 			onResult(tr("error.workspaceCommandBusy"))
 			return
 		}
@@ -4543,20 +4549,37 @@ class PSD2LiveViewModel : AutoCloseable {
 			try {
 				val clipId = withContext(Dispatchers.Default) {
 					val expected = workspace.snapshot()
-					val projectId = expected.projectId ?: error(tr("animation.editor.noModel"))
+					if (expected.projectId != projectId) throw io.github.psd2live.application.WorkspaceProjectConflict(projectId, expected.projectId)
 					val settledState = workspace.settleEditorDrafts(projectId, expected.state)
-					val (operation, fields) = prepareAndBuild(workspace, settledState)
-					executeWorkspaceBakeOperation(workspace, operation, fields, defaultError)
-				}
-				val workspaceClips = workspace.motionClips()
-				if (workspaceClips.any { it.id == clipId }) {
-					updateState { current ->
-						if (MotionCatalog.entries(current.rigEdits).any { it.id == clipId }) current
-						else current.copy(rigEdits = MotionCatalog.replacing(current.rigEdits, workspaceClips))
-					}
+					executeWorkspaceBakeOperation(workspace, projectId, settledState, operation, fields, defaultError)
 				}
 				releaseMotionBake(job)
-				openMotionInEditor(clipId)
+				val completed = workspace.captureQueries()
+				val completedSnapshot = completed.snapshot()
+				if (completedSnapshot.projectId != projectId) return@launch
+				val workspaceClips = completed.motionClips()
+				if (workspaceClips.none { it.id == clipId }) return@launch
+				var projected = false
+				var shouldSeek = false
+				updateState { current ->
+					projected = workspaceBackend === workspace && current.projectId == projectId &&
+						current.projectOpenGeneration == requestedView.projectOpenGeneration
+					if (!projected) return@updateState current
+					shouldSeek = selectMotionInEditor(clipId)
+					val edits = if (MotionCatalog.entries(current.rigEdits).any { it.id == clipId }) current.rigEdits
+						else MotionCatalog.replacing(current.rigEdits, workspaceClips)
+					current.copy(rigEdits = edits, requestedDockModule = "animationEditor")
+				}
+				if (!projected) return@launch
+				if (shouldSeek) {
+					// Playback takes the host's history lock. Call it after releasing the UI state lock,
+					// and use the captured result state so the seek cannot land in a replacement project.
+					runCatching {
+						workspace.controlPlayback(kotlinx.serialization.json.buildJsonObject {
+							put("state", completedSnapshot.state); put("mode", "seek"); put("clip_id", clipId); put("time", 0f)
+						})
+					}
+				}
 				onResult(null)
 			} catch (cancelled: kotlinx.coroutines.CancellationException) {
 				throw cancelled
@@ -4586,15 +4609,16 @@ class PSD2LiveViewModel : AutoCloseable {
 			onResult(tr("animation.bakePhysics.authoredOnly"))
 			return
 		}
-		runWorkspaceBakeOperation(tr("animation.bakePhysics.failed"), onResult) { workspace, _ ->
-			check(workspace.motionClips().any { it.id == source.id }) { tr("animation.bakePhysics.authoredOnly") }
-			io.github.psd2live.application.PHYSICS_MOTION_BAKE to kotlinx.serialization.json.buildJsonObject {
+		runWorkspaceBakeOperation(
+			io.github.psd2live.application.PHYSICS_MOTION_BAKE,
+			kotlinx.serialization.json.buildJsonObject {
 				put("source_clip_id", source.id)
 				put("fps", fps)
 				put("tail_seconds", tailSeconds)
 				put("name", "${source.name} Physics")
-			}
-		}
+			},
+			tr("animation.bakePhysics.failed"), onResult,
+		)
 	}
 
 	/** Bakes WAV amplitude from [wavPath] via `motion_bake_lip_sync` onto [parameterId]. */
@@ -4613,33 +4637,39 @@ class PSD2LiveViewModel : AutoCloseable {
 			onResult(tr("animation.lipSync.missingParam", parameterId))
 			return
 		}
-		runWorkspaceBakeOperation(tr("animation.lipSync.failed"), onResult) { _, _ ->
-			io.github.psd2live.application.AUDIO_LIP_SYNC_BAKE to kotlinx.serialization.json.buildJsonObject {
+		runWorkspaceBakeOperation(
+			io.github.psd2live.application.AUDIO_LIP_SYNC_BAKE,
+			kotlinx.serialization.json.buildJsonObject {
 				put("audio_path", wavPath.toAbsolutePath().normalize().toString())
 				put("mouth_parameter_id", parameterId)
 				put("closed_value", parameter.min)
 				put("fps", fps)
 				put("gain", gain)
 				put("name", tr("animation.lipSync.defaultClipName"))
-			}
-		}
+			},
+			tr("animation.lipSync.failed"), onResult,
+		)
 	}
 
 	/** Opens [id] in the editor; [focus] brings the editor's dock forward. */
 	fun openMotionInEditor(id: String, focus: Boolean = true) {
-		if (motionEditor.clipId != id) {
+		// The process clock poses the canvases and sliders at the playhead of the motion now open.
+		if (selectMotionInEditor(id) && editingMotionClip() != null)
+			configurePlayback("seek", kotlinx.serialization.json.buildJsonObject { put("clip_id", id); put("time", 0f) })
+		if (focus) requestSelectDockModule("animationEditor")
+	}
+
+	private fun selectMotionInEditor(id: String): Boolean {
+		val opened = motionEditor.clipId != id
+		if (opened) {
 			motionEditor.autoKey = false
 			motionEditor.playing = false
 			motionEditor.selection = emptySet()
 			motionEditor.focusedCurve = null
 			motionEditor.playhead = 0f
+			motionEditor.clipId = id
 		}
-		val opened = motionEditor.clipId != id
-		motionEditor.clipId = id
-		// The process clock poses the canvases and sliders at the playhead of the motion now open.
-		if (opened && editingMotionClip() != null)
-			configurePlayback("seek", kotlinx.serialization.json.buildJsonObject { put("clip_id", id); put("time", 0f) })
-		if (focus) requestSelectDockModule("animationEditor")
+		return opened
 	}
 
 	/** Selects the editor's curve for [parameterId] of the open clip. */
@@ -9280,13 +9310,12 @@ internal fun previewFrameMatchesState(
  */
 internal suspend fun executeWorkspaceBakeOperation(
 	workspace: WorkspaceBackend,
+	projectId: String,
+	state: String,
 	operation: String,
 	fields: kotlinx.serialization.json.JsonObject,
 	defaultError: String,
 ): String = io.github.psd2live.application.WorkspaceOperations(workspace).use { operations ->
-	val snapshot = workspace.snapshot()
-	val state = requireNotNull(snapshot.state) { defaultError }
-	val projectId = requireNotNull(snapshot.projectId) { defaultError }
 	val context = io.github.psd2live.application.WorkspaceOperationContext(io.github.psd2live.project.MutationAuthor.USER)
 	val request = kotlinx.serialization.json.buildJsonObject {
 		fields.forEach { (key, value) -> put(key, value) }

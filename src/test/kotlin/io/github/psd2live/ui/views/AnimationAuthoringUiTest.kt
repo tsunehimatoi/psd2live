@@ -1,5 +1,6 @@
 package io.github.psd2live.ui.views
 
+import io.github.psd2live.application.WorkspaceBackend
 import io.github.psd2live.application.WorkspaceDocumentEdits
 import io.github.psd2live.application.WorkspaceDocumentOperation
 import io.github.psd2live.application.WorkspacePreviewBuilder
@@ -140,6 +141,36 @@ class AnimationAuthoringUiTest {
 
 				assertNull(vm.animationAuthoringModal)
 				assertEquals(focusRequest + 1, vm.state.value.focusCanvasRequest)
+			}
+		}
+	}
+
+	@Test
+	fun bakeKeepsTheProjectCapturedBeforeSettlingEditorDrafts() = runBlocking {
+		val psd = Characters.headPsd(temp).toString()
+		PSD2LiveViewModel().use { vm ->
+			DesktopWorkspace(vm, temp.resolve("workspace-switch")).use { workspace ->
+				vm.attachWorkspace(workspace)
+				workspace.importPsd(psd, discardUnsaved = true)
+				val originalProject = workspace.snapshot().projectId
+				val switchingWorkspace = object : WorkspaceBackend by workspace {
+					override suspend fun settleEditorDrafts(projectId: String, state: String): String {
+						val settled = workspace.settleEditorDrafts(projectId, state)
+						workspace.importPsd(psd, discardUnsaved = true)
+						return settled
+					}
+				}
+				val wav = writeTestWave(temp.resolve("switch.wav"))
+				val result = CompletableDeferred<String?>()
+				withContext(Dispatchers.Main) {
+					vm.attachWorkspace(switchingWorkspace)
+					// Both projects have this parameter, so re-reading the active project would successfully write there.
+					vm.bakeLipSyncToMotion(wav, "ParamAngleX", fps = 30, gain = 1f) { result.complete(it) }
+				}
+				assertNotNull(withTimeout(15_000) { result.await() })
+				assertTrue(originalProject != workspace.snapshot().projectId)
+				assertTrue(workspace.motionClips().isEmpty())
+				assertNull(vm.motionEditor.clipId)
 			}
 		}
 	}
