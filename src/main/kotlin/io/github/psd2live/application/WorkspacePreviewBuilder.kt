@@ -76,7 +76,14 @@ internal class WorkspacePreviewBuilder(
 
     private suspend fun normalizeGenerated(input: WorkspaceDocument, current: RigPreviewModel): WorkspaceDocument {
         // Modifier edits own their generation boundary; never fold a reordered stack into a legacy regeneration.
-        if (input.rigEdits.modifierStack != null || current.config.rigEdits.modifierStack != null) return input
+        if (input.rigEdits.modifierStack != null || current.config.rigEdits.modifierStack != null) {
+            val config = input.config()
+            if (!checkpoints(current, config, deletionOnly = true)) return input
+            // Modifier prefixes also replay the ordinary journal and no longer have the deleted artwork.
+            return runInterruptible(Dispatchers.Default) {
+                input.copy(rigEdits = materialized(current, config).rigEdits)
+            }
+        }
         val progress = progress(0.3f, 0.6f)
         return runInterruptible(Dispatchers.Default) {
             val document = pinnedIdentities(input, current, input.config())
@@ -174,14 +181,14 @@ internal class WorkspacePreviewBuilder(
      * ([io.github.psd2live.core.RigEditOverlay.checkpointsBeforeEntries]): it continues [current]'s journal, adds no
      * checkpoint of its own, and adds entries (any continuing edit, while the journal replays legacy records).
      */
-    private fun checkpoints(current: RigPreviewModel, config: io.github.psd2live.core.PipelineConfig): Boolean {
+    private fun checkpoints(current: RigPreviewModel, config: io.github.psd2live.core.PipelineConfig, deletionOnly: Boolean = false): Boolean {
         val before = current.config.rigEdits
         if (pipeline.materializable(current.config) != pipeline.materializable(config) || !config.rigEdits.continues(before)) return false
         if (config.rigEdits.checkpointIndex >= before.authoringJournal.size) return false
         // A deleted layer takes its artwork along: nothing before its deletion (its own creation record) may replay again.
         val added = config.rigEdits.authoringJournal.subList(before.authoringJournal.size, config.rigEdits.authoringJournal.size)
         if (added.any { it["op"]?.jsonPrimitive?.contentOrNull == io.github.psd2live.core.LayerDeletionJournal.OP }) return true
-        if (!before.checkpointsBeforeEntries) return false
+        if (deletionOnly || !before.checkpointsBeforeEntries) return false
         return before.replaysLegacy || config.rigEdits.authoringJournal.size > before.authoringJournal.size
     }
 

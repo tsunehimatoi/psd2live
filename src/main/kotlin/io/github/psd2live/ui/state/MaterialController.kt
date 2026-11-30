@@ -131,27 +131,16 @@ internal class MaterialController(
 		setReferencePin(target, if (existing != null) points - existing else points + point)
 	}
 
-	/** Shows [target] behind the model, in the layer stack or in front of it (`reference_set_mode`), preserving rotation into a layer. */
+	/** Shows [target] behind the model, in the layer stack or in front of it (`reference_set_mode`). */
 	fun setReferenceMode(target: ReferenceTarget, mode: ReferenceMode) {
-		val snapshot = state()
-		if (target is ReferenceTarget.Image && snapshot.selectedReferenceId == target.id && mode == ReferenceMode.LAYER) selectReference(null)
-		val edits = buildList {
-			add(io.github.psd2live.application.WorkspaceDocumentOperation(
-				io.github.psd2live.application.WorkspaceReferenceModes.OP,
-				kotlinx.serialization.json.buildJsonObject {
-					when (target) {
-						is ReferenceTarget.Image -> put("reference_id", target.id)
-						is ReferenceTarget.Layer -> put("layer_id", target.layerId)
-					}
-					put("mode", mode.key)
-				},
-			))
-			if (target is ReferenceTarget.Image && mode == ReferenceMode.LAYER) {
-				val reference = snapshot.layout.references.firstOrNull { it.id == target.id }
-				if (reference != null) referenceToLayerTransformOp(reference, knownSourceLayerIds(snapshot))?.let(::add)
+		if (target is ReferenceTarget.Image && state().selectedReferenceId == target.id && mode == ReferenceMode.LAYER) selectReference(null)
+		layoutEdit(tr("references.moved", tr(mode.labelKey)), io.github.psd2live.application.WorkspaceReferenceModes.OP, buildJsonObject {
+			when (target) {
+				is ReferenceTarget.Image -> put("reference_id", target.id)
+				is ReferenceTarget.Layer -> put("layer_id", target.layerId)
 			}
-		}
-		layoutEdits(tr("references.moved", tr(mode.labelKey)), edits)
+			put("mode", mode.key)
+		})
 	}
 
 	/** Shows or hides [target]: a reference image in the document, a reference layer as any layer. */
@@ -174,13 +163,11 @@ internal class MaterialController(
 		put("rotation", rotation)
 	}
 
-	fun layoutEdit(summary: String, operation: String, request: kotlinx.serialization.json.JsonObject) =
-		layoutEdits(summary, listOf(io.github.psd2live.application.WorkspaceDocumentOperation(operation, request)))
-
-	fun layoutEdits(summary: String, edits: List<io.github.psd2live.application.WorkspaceDocumentOperation>) {
+	fun layoutEdit(summary: String, operation: String, request: kotlinx.serialization.json.JsonObject) {
 		val workspace = documentPort()?.takeUnless { fieldsOpen() } ?: return
 		val port: io.github.psd2live.application.WorkspaceDocumentPort = workspace
-		runWorkspaceCommand(onFinished = {}) { state -> port.applyDocumentEdits(state, summary, edits, MutationAuthor.USER) }
+		runWorkspaceCommand(onFinished = {}) { state -> port.applyDocumentEdits(state, summary,
+			listOf(io.github.psd2live.application.WorkspaceDocumentOperation(operation, request)), MutationAuthor.USER) }
 	}
 
 	/** Drop one material item or folder at the hierarchy's parent and drawing-order slot. */
@@ -296,36 +283,4 @@ internal class MaterialController(
         _referenceOpacityDraft.value = null
         closeMaterialEditor()
     }
-}
-
-internal fun knownSourceLayerIds(state: PSD2LiveState): HashSet<String> = HashSet<String>().apply {
-	state.analysis?.layers?.forEach { add(it.source.id.raw) }
-	state.generationSource?.layers?.forEach { add(it.id.raw) }
-	state.meshSource?.layers?.forEach { add(it.id.raw) }
-	state.previewModel?.rig?.ownLayerIdByDrawableId?.values?.let(::addAll)
-	state.previewModel?.rig?.layerIdByDrawableId?.values?.let(::addAll)
-	addAll(state.deletedLayerIds)
-}
-
-internal fun referenceToLayerTransformOp(
-	reference: io.github.psd2live.project.LayoutReference,
-	takenLayerIds: Set<String>,
-): io.github.psd2live.application.WorkspaceDocumentOperation? {
-	val normalized = io.github.psd2live.project.normalizedRotation(reference.rotation)
-	val delta = if (normalized > 180f) normalized - 360f else normalized
-	if (kotlin.math.abs(delta) <= 1e-4f) return null
-	val layerId = io.github.psd2live.core.StableIds.fresh(
-		io.github.psd2live.core.StableIds.stem("ref_", reference.id, reference.materialId)
-	) { it in takenLayerIds }
-	return io.github.psd2live.application.WorkspaceDocumentOperation(
-		io.github.psd2live.application.WorkspaceLayerTransform.OP,
-		kotlinx.serialization.json.buildJsonObject {
-			put("layer_id", layerId)
-			put("rotate", delta)
-			putJsonArray("pivot") {
-				add(kotlinx.serialization.json.JsonPrimitive(reference.rect.left + reference.rect.width / 2f))
-				add(kotlinx.serialization.json.JsonPrimitive(reference.rect.top + reference.rect.height / 2f))
-			}
-		},
-	)
 }

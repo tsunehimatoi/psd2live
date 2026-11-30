@@ -646,7 +646,7 @@ View 从模型数据渲染 PNG，不依赖桌面截图。`canvas_rect` 给出画
 | `layout_set_reference` | `state`，可选 `id`（默认第一张，没有时新建）、`material_id`（null 移除）、`rect`、`opacity`（0–1，默认 0.5）、`visible`、`rotation`（绕中心顺时针的角度）、`locked`、`under`（垫在模型下）、`points`（关键形点的数组，每个为参数 ID → 值，在任意一个点上显示；`[]` 取消）或单点 `pin` | 参考图：把条目叠在画布上（或垫在模型下）用于摆放与对照。它不是图层，生成、导出与 Rig 都看不到它；新设时不给 `rect` 则等比放大或缩小到画布内并居中，省略的字段保持原值；参考查询与渲染用第一张；`material_list` 返回第一张（`reference`）与全部（`references`） |
 | `layout_add_reference` | `state`、`material_id`，其余字段同上 | 再加一张参考图，画在其他参考图之上 |
 | `layout_order_reference` | `state`、`id`、`index` | 把参考图移到绘制顺序的 `index`（0 最先画） |
-| `reference_set_mode` | `state`、`mode`（`background` / `layer` / `foreground`），`reference_id` 或 `layer_id` 二选一 | 把一个参考移到背景、图层栈或前景：参考图进图层栈成为参考图层，参考图层出栈成为参考图；素材、矩形、不透明度、显示与钉住保留，参考图的旋转与锁定不带入图层 |
+| `reference_set_mode` | `state`、`mode`（`background` / `layer` / `foreground`），`reference_id` 或 `layer_id` 二选一 | 在背景、图层栈和前景之间移动参考，保留素材、画布位置、旋转、不透明度、可见性与固定点。锁定适用于背景和前景的参考图 |
 | `reference_set_opacity` | `state`、`opacity`（0–1），`reference_id` 或 `layer_id` 二选一 | 调整参考图或层内参考图的不透明度，生成前后均可；一次命令记录一条历史 |
 | `material_crop` | `state`、`id`，`rect`（条目像素）或 `canvas_rect`（画布单位，条目须为参考图或按本画布摆放），可选 `name`、`new_id`、`folder_id` | 无损裁出新条目，新条目记住这些像素在画布上的位置，`layer_place` 不给 `rect` 时正好落回参考图上；保留标签与文件夹 |
 | `material_set_placement` | `state`、`id`，`canvas_rect`（null 清除）或 `from`（另一条目） | 设置条目在画布上的默认位置，像素不变；外部从特写生成的高清图取特写的位置，多出的像素即更高的纹理密度 |
