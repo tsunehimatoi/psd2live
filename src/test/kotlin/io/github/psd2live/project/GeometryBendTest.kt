@@ -207,9 +207,9 @@ class GeometryBendTest {
         Compiler.export(WebTarget, ir, ExportOptions("web")) { name, bytes -> output[name] = bytes }
         val rig = Files.write(temp.resolve("bend.p2lrt"), output.getValue("bend.p2lrt"))
         val wasm = Files.write(temp.resolve("p2l_runtime.wasm"), output.getValue("p2l_runtime.wasm"))
-        val script = """
+        val script = Files.writeString(temp.resolve("read-bend.cjs"), """
             const fs = require("node:fs");
-            const [wasmPath, rigPath, ...poses] = process.argv.slice(1);
+            const [wasmPath, rigPath, ...poses] = process.argv.slice(2);
             const rt = new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(wasmPath))).exports;
             const bytes = fs.readFileSync(rigPath);
             const input = rt.p2l_alloc(bytes.length);
@@ -225,8 +225,8 @@ class GeometryBendTest {
             });
             console.log(JSON.stringify(frames));
             rt.p2l_rig_free(rig);
-        """.trimIndent()
-        val command = listOf("node", "-e", script, wasm.toString(), rig.toString()) + poses.map(Float::toString)
+        """.trimIndent())
+        val command = listOf("node", script.toString(), wasm.toString(), rig.toString()) + poses.map(Float::toString)
         val process = try {
             ProcessBuilder(command).redirectErrorStream(true).start()
         } catch (_: IOException) {
