@@ -10,6 +10,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.DpSize
@@ -41,6 +42,7 @@ import java.io.IOException
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.JOptionPane
+import kotlinx.coroutines.launch
 import kotlin.io.path.absolutePathString
 import kotlin.system.exitProcess
 
@@ -215,15 +217,19 @@ private fun runGui() {
 				else WindowState(placement, position = WindowPosition(bounds.x.dp, bounds.y.dp), size = DpSize(bounds.width.dp, bounds.height.dp))
 			}
 			val mainFrame = remember { java.util.concurrent.atomic.AtomicReference<java.awt.Frame?>() }
+			val closeScope = rememberCoroutineScope()
 			val closeApp: () -> Unit = {
 				viewModel.withSavedChanges {
+					if (!quitByUser.compareAndSet(false, true)) return@withSavedChanges
 					mainFrame.get()?.let { MainWindowModes.windowedSize(it) }?.let { AppSettings.rememberWindowSize(it.width.toFloat(), it.height.toFloat()) }
-					quitByUser.set(true)
                     agentWorkspace.prepareClose(if (viewModel.state.value.projectDirty)
                         io.github.psd2live.application.WorkspaceCloseReason.DISCARDED
                         else io.github.psd2live.application.WorkspaceCloseReason.SAVED)
 					watchdog.arm()
-					exitApplication()
+					closeScope.launch {
+						try { viewModel.closeCubismBeforeWindowDisposal() }
+						finally { exitApplication() }
+					}
 				}
 			}
 			// macOS quits through the app menu and Cmd+Q, which would otherwise exit without asking to save.

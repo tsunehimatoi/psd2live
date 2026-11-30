@@ -9077,6 +9077,8 @@ class PSD2LiveViewModel : AutoCloseable {
 	/** Closes the canvas notice about stale regenerations until the checkpoints change. */
 	internal fun dismissStaleRegenerations() = updateState { it.copy(staleRegenerationsDismissed = true) }
 
+	internal suspend fun closeCubismBeforeWindowDisposal() = sdkSession.cubism.closeBeforeWindowDisposal()
+
 	override fun close() {
         if (!isClosed.compareAndSet(false, true)) return
         psdGuide.clear()

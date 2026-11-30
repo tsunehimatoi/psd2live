@@ -5,6 +5,7 @@ import com.sun.jna.Memory
 import com.sun.jna.Native
 import com.sun.jna.NativeLibrary
 import com.sun.jna.Pointer
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
@@ -60,7 +61,20 @@ internal class CubismNativeBinding(
 	 * create them on their private hidden context, so with the caller's context they load models from files.
 	 */
 	val callerContextModels: Boolean = false,
-)
+) {
+	// The bridge's framework is process-global, even when its API is reached through different sessions.
+	private val runtimeInUse = AtomicBoolean(false)
+
+	fun claimRuntime() {
+		check(runtimeInUse.compareAndSet(false, true)) {
+			"Cubism runtime already has an owner or could not shut down safely. Restart PSD2Live if the context was lost."
+		}
+	}
+
+	fun releaseRuntime() {
+		runtimeInUse.set(false)
+	}
+}
 
 internal data class CubismPointerTrackingBinding(
 	val parameterId: String,
@@ -144,8 +158,11 @@ class CubismSdkPreviewSession internal constructor(
 	@Volatile private var generation = 0L
 	@Volatile private var loadedGeneration = -1L
 	private var loadedPresentation: io.github.psd2live.util.PresentationToken? = null
-	@Volatile private var closed = false
-	private var binding: CubismNativeBinding? = null
+	private val closing = AtomicBoolean(false)
+	private val closed get() = closing.get()
+	private val cleanupDone = CompletableDeferred<Unit>()
+	@Volatile private var contextFailure: IllegalStateException? = null
+	@Volatile private var binding: CubismNativeBinding? = null
 	/** The context's resources while a task runs; null in tests. */
 	private var resources: io.github.psd2live.render.GpuResources? = null
 	/** Native renderer objects belong to the context that initialized the binding. */
@@ -167,6 +184,7 @@ class CubismSdkPreviewSession internal constructor(
     }
     // All handles stay on the same native GL thread, but own their animation/physics state.
     private val nativeCanvases = mutableMapOf<String, NativeCanvas>()
+    private val renderedViews = mutableSetOf<String>()
     private var modelSource: ModelSource? = null
     private var loadedFingerprint: CubismBundleFingerprint? = null
     /** How the newest load reached the native models, for tests and diagnostics. */
@@ -175,18 +193,16 @@ class CubismSdkPreviewSession internal constructor(
     private var hasIdleMotion = false
     private var motionSlots: Map<String, Pair<String, Int>> = emptyMap()
 
-    private fun canvasHandle(native: CubismNativeApi, viewId: String): NativeCanvas = nativeCanvases.getOrPut(viewId) {
-        // The model created while loading can serve the first view. Keeping it idle alongside
-        // per-view copies used an extra full Cubism model for every preview session.
+    private fun canvasHandle(native: CubismNativeApi, viewId: String): NativeCanvas {
+        nativeCanvases[viewId]?.let { return it }
+        // The model created while loading serves the first view.
         val loaded = model
-        val handle = if (loaded != null) {
-            model = null
-            loaded
-        } else {
-            createModel(native, requireNotNull(modelSource), "Could not create canvas preview")
-        }
+        val handle = loaded ?: createModel(native, requireNotNull(modelSource), "Could not create canvas preview")
+        model = null
+        val canvas = NativeCanvas(handle)
+        nativeCanvases[viewId] = canvas
         if (loaded == null && hasIdleMotion) native.Live2D_StartMotion(handle, "Idle", 0, 1)
-        NativeCanvas(handle)
+        return canvas
     }
 
     private fun createModel(native: CubismNativeApi, source: ModelSource, failure: String): Pointer = when (source) {
@@ -201,15 +217,17 @@ class CubismSdkPreviewSession internal constructor(
 	 */
 	fun load(bundle: CubismRuntimeBundle, parameters: List<ParameterId>, presentation: io.github.psd2live.util.PresentationToken? = null) {
 		if (closed) return
-		val targetGeneration = ++generation
+		contextFailure?.let { postStatus(it.message); return }
+		val target = PendingLoad(++generation, bundle, parameters, presentation)
 		loadedGeneration = -1L
-		pendingLoad.set(PendingLoad(targetGeneration, bundle, parameters, presentation))
-		scheduleLoad()
+		pendingLoad.set(target)
+		if (closed || contextFailure != null) pendingLoad.compareAndSet(target, null)
+		else scheduleLoad()
 	}
 
 	private fun scheduleLoad() {
 		if (closed || !loadScheduled.compareAndSet(false, true)) return
-		if (!onNativeThread(::drainLoads)) loadScheduled.set(false)
+		if (!onNativeThread({ loadScheduled.set(false) }, ::drainLoads)) loadScheduled.set(false)
 	}
 
 	private fun drainLoads() {
@@ -229,12 +247,14 @@ class CubismSdkPreviewSession internal constructor(
 		try {
 			val current = binding ?: initializeBinding { stage = it }
 			val native = current.api
+			// Older bridges use their hidden context for in-memory models, even in a window.
+			val memoryModels = current.memoryModels && (!gpu.providesContext || current.callerContextModels)
 			stage = "compare runtime bundle"
 			val fingerprint = CubismBundleFingerprint.of(next.bundle, loadedFingerprint)
 			val live = model != null || nativeCanvases.isNotEmpty()
 			val plan = planCubismPreviewReload(
 				loadedFingerprint.takeIf { live && modelSource is ModelSource.InMemory },
-				fingerprint, current.memoryModels, current.textureReplace,
+				fingerprint, memoryModels, current.textureReplace,
 			)
 			val nextParameterIds = cubismWrittenParameterIds(next.bundle, next.parameters)
 			val manifestText = next.bundle.assets.firstOrNull { it.path == next.bundle.manifestPath }?.bytes?.decodeToString()
@@ -257,8 +277,8 @@ class CubismSdkPreviewSession internal constructor(
 					postStatus(null)
 					stage = "dispose previous Cubism model"
 					disposeModels(native)
-					stage = if (current.memoryModels) "encode runtime bundle" else "materialize exported runtime family"
-					val source = if (current.memoryModels) ModelSource.InMemory(encodeCubismPreviewBundle(next.bundle))
+					stage = if (memoryModels) "encode runtime bundle" else "materialize exported runtime family"
+					val source = if (memoryModels) ModelSource.InMemory(encodeCubismPreviewBundle(next.bundle))
 						else ModelSource.OnDisk(materialize(next.bundle))
 					modelSource = source
 					stage = "create Cubism model"
@@ -319,24 +339,28 @@ class CubismSdkPreviewSession internal constructor(
 			val failure = "Cubism Core rejected the exported MOC3 model"
 			val replacements = nativeCanvases.mapValues { createModel(native, source, failure).also(created::add) }
 			val idle = if (model != null || nativeCanvases.isEmpty()) createModel(native, source, failure).also(created::add) else null
-			created.clear()
-			model?.let(native::Live2D_DestroyModel)
+			val previous = modelHandles()
 			model = idle
+			for ((viewId, canvas) in nativeCanvases) {
+				canvas.handle = replacements.getValue(viewId)
+				canvas.lastPoseRequest = null
+			}
 			modelSource = source
+			// All replacements are owned before the next native call. A failed destroy or pose update
+			// must not leave old handles live in the session or lose track of replacements.
+			created.clear()
+			destroyModels(native, previous)
 			adoptManifest(manifestText)
 			idle?.let { if (hasIdleMotion) native.Live2D_StartMotion(it, "Idle", 0, 1) }
 			for ((viewId, canvas) in nativeCanvases) {
-				native.Live2D_DestroyModel(canvas.handle)
-				val handle = replacements.getValue(viewId)
-				canvas.handle = handle
-				canvas.lastPoseRequest = null
+				val handle = canvas.handle
 				if (hasIdleMotion) native.Live2D_StartMotion(handle, "Idle", 0, 1)
 				val pose = poses.getValue(viewId)
 				for ((id, value) in pose) if (id in known) native.Live2D_SetParameterValue(handle, nextParameterIds[id] ?: id.raw, value)
 				if (pose.isNotEmpty()) native.Live2D_RefreshModel(handle)
 			}
 		} finally {
-			created.forEach(native::Live2D_DestroyModel)
+			destroyModels(native, created)
 		}
 	}
 
@@ -349,20 +373,26 @@ class CubismSdkPreviewSession internal constructor(
 		}
 	}
 
+	private fun modelHandles() = nativeCanvases.values.map { it.handle } + listOfNotNull(model)
+
+	private fun destroyModels(native: CubismNativeApi, handles: List<Pointer>) {
+		finishAll(handles.map { handle -> { native.Live2D_DestroyModel(handle) } })
+	}
+
 	private fun disposeModels(native: CubismNativeApi) {
-		nativeCanvases.values.forEach { native.Live2D_DestroyModel(it.handle) }
+		val handles = modelHandles()
 		nativeCanvases.clear()
-		model?.let(native::Live2D_DestroyModel)
 		model = null
 		modelSource = null
 		loadedFingerprint = null
+		destroyModels(native, handles)
 	}
 
 	/** Waits until queued native work, including work it queues in turn, has run; for tests. */
 	internal fun awaitIdle() {
 		repeat(4) {
 			val done = java.util.concurrent.CompletableFuture<Unit>()
-			if (!onNativeThread { done.complete(Unit) }) return
+			if (!onNativeThread({ done.complete(Unit) }) { done.complete(Unit) }) return
 			done.get(10, TimeUnit.SECONDS)
 		}
 	}
@@ -390,7 +420,8 @@ class CubismSdkPreviewSession internal constructor(
         require(frames in 1..1201 && fps in 15..120)
         val result = java.util.concurrent.CompletableFuture<List<Map<ParameterId, Float>>>()
         if (closed) { result.completeExceptionally(IllegalStateException("Cubism session closed")); return result }
-        val queued = onNativeThread {
+        contextFailure?.let { result.completeExceptionally(it); return result }
+        val queued = onNativeThread({ result.completeExceptionally(it) }) {
             try {
                 fun checkpoint() {
                     if (closed || result.isCancelled || cancelled()) throw java.util.concurrent.CancellationException("Motion sampling cancelled")
@@ -462,20 +493,23 @@ class CubismSdkPreviewSession internal constructor(
         latestRender.remove(viewId)
         latestDelivery.remove(viewId)
         if (!closed) onNativeThread {
-            nativeCanvases.remove(viewId)?.let { binding?.api?.Live2D_DestroyModel(it.handle) }
-            resources?.release(viewId)
+            try {
+                nativeCanvases.remove(viewId)?.let { binding?.api?.Live2D_DestroyModel(it.handle) }
+            } finally {
+                if (renderedViews.remove(viewId)) resources?.release(viewId)
+            }
         }
     }
 
 	fun render(request: PreviewRenderRequest) {
-		if (closed || request.width <= 0 || request.height <= 0) return
+		if (closed || contextFailure != null || request.width <= 0 || request.height <= 0) return
 		latestRender.put(request.viewId, QueuedRender(generation, request))
 		scheduleRenderWorker()
 	}
 
 	private fun scheduleRenderWorker() {
 		if (closed || loadedGeneration != generation || !renderWorkerScheduled.compareAndSet(false, true)) return
-		if (!onNativeThread(::drainRenderRequests)) renderWorkerScheduled.set(false)
+		if (!onNativeThread({ renderWorkerScheduled.set(false) }, ::drainRenderRequests)) renderWorkerScheduled.set(false)
 	}
 
 	private fun drainRenderRequests() {
@@ -569,6 +603,7 @@ class CubismSdkPreviewSession internal constructor(
 			check(target?.coreProfile != true) { "Cubism needs a compatibility OpenGL context; the window's is a core profile" }
 			if (target != null) {
 				// Cubism draws GL's way up; the target turns it upright into the texture the canvas draws.
+				renderedViews += request.viewId
 				target.render(request.viewId, request.width, request.height, bottomUp = true, presentation = presentation) {
 					native.Live2D_Draw(handle, request.width, request.height, request.scale, request.offsetX, request.offsetY)
 				} ?: error("Cubism frame rendering failed")
@@ -636,7 +671,7 @@ class CubismSdkPreviewSession internal constructor(
 	private fun ensureParameterMemory(requiredFloats: Int): Memory {
 		val existing = parameterMemory
 		if (existing != null && parameterMemoryCapacity >= requiredFloats) return existing
-		existing?.close()
+		closeParameterMemory()
 		return Memory(requiredFloats.toLong() * Float.SIZE_BYTES).also {
 			parameterMemory = it
 			parameterMemoryCapacity = requiredFloats
@@ -649,25 +684,24 @@ class CubismSdkPreviewSession internal constructor(
 	 */
 	private fun initializeBinding(stage: (String) -> Unit): CubismNativeBinding {
 		check(resources?.coreProfile != true) { "Cubism needs a compatibility OpenGL context; the window's is a core profile" }
-		bindingResources = resources
 		stage("load native library")
 		val loaded = nativeLoader()
 		val native = loaded.api
+		require(!gpu.providesContext || loaded.drawCurrent) {
+			"This Cubism bridge cannot draw on the window's context; rebuild native/live2d_renderer"
+		}
+		// With no verified teardown after an initialization error, leave the lease claimed.
+		loaded.claimRuntime()
 		if (gpu.providesContext) {
-			require(loaded.drawCurrent) { "This Cubism bridge cannot draw on the window's context; rebuild native/live2d_renderer" }
 			stage("initialize Cubism runtime")
 			require(native.Live2D_Init() != 0) { nativeError(native, "Cubism runtime initialization failed") }
 			renderPath = if (loaded.callerContextModels) "texture" else "texture · models from files (rebuild native/live2d_renderer for in-memory reloads)"
-			if (!loaded.callerContextModels) {
-				// The old bridge's in-memory entry point would move the model onto its hidden context.
-				return CubismNativeBinding(native, memoryModels = false, textureReplace = loaded.textureReplace, drawCurrent = true)
-					.also { binding = it }
-			}
 		} else {
 			stage("initialize offscreen Cubism runtime")
 			require(native.Live2D_InitOffscreen() != 0) { nativeError(native, "Cubism runtime initialization failed") }
 			renderPath = "offscreen"
 		}
+		bindingResources = resources
 		binding = loaded
 		return loaded
 	}
@@ -693,62 +727,98 @@ class CubismSdkPreviewSession internal constructor(
 		native.Live2D_GetLastError()?.getString(0, Charsets.UTF_8.name()).orEmpty().ifBlank { fallback }
 
 	private fun postStatus(status: String?) {
-		if (!closed) SwingUtilities.invokeLater { onStatus(status) }
+		if (!closed) SwingUtilities.invokeLater { if (!closed) onStatus(status) }
+	}
+
+	/** Called by normal desktop quit while the primary window can still drain a render turn. */
+	internal suspend fun closeBeforeWindowDisposal() {
+		val hasOwner = binding != null
+		close()
+		if (hasOwner && withTimeoutOrNull(CLOSE_WINDOW_GRACE_MILLIS) { cleanupDone.await() } == null)
+			System.err.println("Cubism preview owner did not run a final OpenGL turn")
 	}
 
 	override fun close() {
-		if (closed) return
-		closed = true
+		if (!closing.compareAndSet(false, true)) return
 		generation++
 		latestRender.clear()
 		latestDelivery.clear()
 		pendingLoad.set(null)
-		onNativeThread {
-			val native = binding?.api
-			if (native != null) {
-				disposeModels(native)
-				native.Live2D_Shutdown()
+		if (!onNativeThread({ cleanupDone.complete(Unit) }) {
+			try {
+				closeOnNativeThread()
+			} catch (failure: Throwable) {
+				System.err.println("Cubism preview cleanup failed: $failure")
+			} finally {
+				cleanupDone.complete(Unit)
 			}
-			parameterMemory?.close()
-			parameterMemory = null
-		}
+		}) cleanupDone.complete(Unit)
 		gpu.close()
 	}
 
+	private fun closeOnNativeThread() {
+		val active = binding ?: return
+		val owner = resources
+		val views = renderedViews.toList()
+		renderedViews.clear()
+		binding = null
+		bindingResources = null
+		try {
+			finishAll(listOf(
+				{ disposeModels(active.api) },
+				{ if (owner != null) finishAll(views.map { viewId -> { owner.release(viewId) } }) },
+				{ active.api.Live2D_Shutdown() },
+			))
+			active.releaseRuntime()
+		} finally {
+			closeParameterMemory()
+		}
+	}
+
 	/** Queues [task] as a GPU task; false once the executor is closed. */
-	private fun onNativeThread(task: () -> Unit): Boolean =
+	private fun onNativeThread(onUnavailable: (IllegalStateException) -> Unit = {}, task: () -> Unit): Boolean =
 		gpu.execute { context ->
-			if (binding != null && bindingResources !== context) {
-				// Native models and textures belong to the lost context. They cannot be disposed on the new one, but
-				// keeping the binding would make every later task fail: drop it so the next load initializes again.
-				abandonLostContext()
-				postStatus("Cubism cannot reuse a model after its OpenGL context was replaced; loading starts a new runtime")
+			if (binding != null && bindingResources !== context) abandonLostContext()
+			val failure = contextFailure ?: if (gpu.providesContext && context == null)
+				IllegalStateException("Cubism needs the main window OpenGL context") else null
+			if (failure != null) {
+				onUnavailable(failure)
 				return@execute
 			}
 			resources = context
 			try { task() } finally { resources = null }
 		}
 
-	/**
-	 * Forgets the native state of a context that no longer exists. The old binding is intentionally not shut down:
-	 * its API can only be called on the context that initialized it. Native memory it owns stays until the process
-	 * exits, which is bounded; a later load starts a fresh binding on the new context.
-	 */
+	/** The cached bridge still owns the lost context's native state. Its lease stays claimed until exit. */
 	private fun abandonLostContext() {
+		val failure = IllegalStateException("Cubism lost its OpenGL context. Restart PSD2Live to use Cubism preview again.")
+		contextFailure = failure
 		binding = null
 		bindingResources = null
+		renderPath = null
 		model = null
 		nativeCanvases.clear()
+		renderedViews.clear()
 		modelSource = null
 		loadedFingerprint = null
+		loadedPresentation = null
 		loadedGeneration = -1L
+		pendingLoad.set(null)
+		latestRender.clear()
+		latestDelivery.clear()
 		parameterIds = emptyList()
 		writtenParameterIds = emptyMap()
-		parameterMemory?.close()
-		parameterMemory = null
-		parameterMemoryCapacity = 0
+		closeParameterMemory()
 		hasIdleMotion = false
 		motionSlots = emptyMap()
+		postStatus(failure.message)
+	}
+
+	private fun closeParameterMemory() {
+		val memory = parameterMemory
+		parameterMemory = null
+		parameterMemoryCapacity = 0
+		memory?.close()
 	}
 
 	private object CubismNativeRuntime {
@@ -805,7 +875,13 @@ class CubismSdkPreviewSession internal constructor(
 			"FrameworkShaders/VertShaderSrcSetupMask.vert",
 		)
 
-		fun load(): CubismNativeBinding {
+		// Keep one extracted library and proxy per process, including capability checks. Cache a failed
+		// attempt too: a failure after the OS loads the library must not load a second copy.
+		private val loaded by lazy { runCatching(::loadOnce) }
+
+		fun load(): CubismNativeBinding = loaded.getOrThrow()
+
+		private fun loadOnce(): CubismNativeBinding {
 			val platformDir = getPlatformDir()
 			val libraryName = getLibraryName()
 
@@ -897,3 +973,18 @@ internal fun cubismMotionSlots(manifest: String): Map<String, Pair<String, Int>>
 
 /** How long a motion sample may wait for the native runtime before it fails. */
 private const val SAMPLE_TIMEOUT_MILLIS = 45_000L
+private const val CLOSE_WINDOW_GRACE_MILLIS = 1_000L
+
+/** Execute each distinct release once, even if a previous native call throws. */
+private fun finishAll(actions: Iterable<() -> Unit>) {
+	var failure: Throwable? = null
+	for (action in actions) {
+		try {
+			action()
+		} catch (error: Throwable) {
+			val previous = failure
+			if (previous == null) failure = error else if (previous !== error) previous.addSuppressed(error)
+		}
+	}
+	failure?.let { throw it }
+}
