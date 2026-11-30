@@ -1,41 +1,29 @@
-# Native Build Scripts
+# Native Components & Packaging Scripts
 
-This directory contains build and packaging scripts for PSD2Live's optional native components.
+This directory contains optional native wrappers and Linux packaging helpers for PSD2Live. Proprietary Live2D Cubism SDK files are **never included** in this repository; developers must supply a local SDK installation when building native Cubism components.
 
-## Cubism SDK Preview Bridge
+## Components
 
-The `live2d_renderer/` wrapper provides optional native Cubism SDK preview support. Official Live2D SDK files are **never included** in this repository—developers must obtain and build against a local SDK install.
+| Directory | Purpose |
+| --- | --- |
+| [`live2d_renderer/`](live2d_renderer/README.md) | Optional C++ Cubism SDK preview bridge (Windows x64, Linux x86_64 / arm64). See its README for prerequisites, CMake flags, and runtime checks. |
+| [`physics_reference/`](physics_reference/README.md) | Reference harness for comparing `PhysicsEngine` against the official Cubism Native Framework. |
 
-### Build Scripts
+## Quick Build Commands (from Repository Root)
 
-#### Windows
 ```powershell
-# Build and deploy native renderer DLL
+# Windows x64: build and deploy preview bridge DLL
 .\native\build_live2d_renderer.bat -Clean -Deploy
 ```
 
-Requires:
-- Visual Studio 2022 C++ / MSVC 143
-- CMake 3.16+
-- Local Cubism SDK for Native (5-r.5 layout)
-
-#### Linux
 ```bash
-# Build and deploy native renderer shared library
+# Linux x86_64 / arm64: build and deploy preview bridge shared library
 ./native/build_live2d_renderer.sh --clean --deploy
 ```
 
-Requires:
-- Linux x86_64 or arm64 (the SDK's experimental Core) with X11/GLX, including XWayland or `xvfb-run`
-- Not supported: pure Wayland without XWayland, or musl/Alpine systems
-- GCC or Clang with C++14
-- CMake 3.16+
-- OpenGL and X11 development libraries
-- Local Cubism SDK for Native (5-r.5 layout)
+Set `CUBISM_SDK_ROOT` to your local Cubism SDK for Native (5-r.5 layout) directory before running.
 
-Set `CUBISM_SDK_ROOT` to your extracted SDK directory before running.
-
-### Linux Packaging Helper
+## Linux Packaging Helper
 
 ```bash
 # Package without Cubism SDK (for public distribution)
@@ -45,18 +33,16 @@ Set `CUBISM_SDK_ROOT` to your extracted SDK directory before running.
 ./native/package_linux.sh --include-local-cubism
 ```
 
-Default Gradle jars/distributions **exclude** `src/main/resources/cubism/**`. Opt in with `-Ppsd2live.includeCubism=true` (or `PSD2LIVE_INCLUDE_CUBISM=true`). The `--include-local-cubism` flag passes that property and also copies binaries beside the jar, with the launcher setting `CUBISM_SDK_PATH`.
+Default Gradle builds exclude `src/main/resources/cubism/**`. Opt in with `-Ppsd2live.includeCubism=true` (or `PSD2LIVE_INCLUDE_CUBISM=true`). `--include-local-cubism` enables that property and copies local binaries beside the jar with `CUBISM_SDK_PATH` configured in the launcher.
 
-**⚠️ IMPORTANT**: Packages created with `--include-local-cubism` contain proprietary Live2D binaries and **must not be redistributed publicly**. Public distributions should omit Cubism binaries and instruct users to build them locally.
+> [!CAUTION]
+> Packages built with `--include-local-cubism` contain proprietary Live2D binaries and **must not be redistributed publicly**.
 
 ## Documentation
 
-Detailed setup instructions:
-- [中文](../docs/zh/guide/CUBISM_SDK_SETUP.md) · [English](../docs/en/guide/CUBISM_SDK_SETUP.md) · [한국어](../docs/ko/guide/CUBISM_SDK_SETUP.md) · [日本語](../docs/ja/guide/CUBISM_SDK_SETUP.md)
-
-CI and Cubism-inclusive release packaging (GitHub Actions):
-- [中文](../docs/zh/guide/CUBISM_CI_RELEASE.md) · [English](../docs/en/guide/CUBISM_CI_RELEASE.md) · [한국어](../docs/ko/guide/CUBISM_CI_RELEASE.md) · [日本語](../docs/ja/guide/CUBISM_CI_RELEASE.md)
+- Cubism Native preview setup: [中文](../docs/zh/guide/CUBISM_SDK_SETUP.md) · [English](../docs/en/guide/CUBISM_SDK_SETUP.md) · [한국어](../docs/ko/guide/CUBISM_SDK_SETUP.md) · [日本語](../docs/ja/guide/CUBISM_SDK_SETUP.md)
+- CI and Cubism-inclusive release packaging: [中文](../docs/zh/guide/CUBISM_CI_RELEASE.md) · [English](../docs/en/guide/CUBISM_CI_RELEASE.md) · [한국어](../docs/ko/guide/CUBISM_CI_RELEASE.md) · [日本語](../docs/ja/guide/CUBISM_CI_RELEASE.md)
 
 ## License Compliance
 
-This directory contains only open-source wrapper code under GPL v3. The Live2D Cubism SDK (Core, Framework, shaders) is proprietary software owned by Live2D Inc. and governed by their Proprietary Software License. See [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) for details.
+This directory contains only open-source wrapper code under GPL-3.0. Live2D Cubism SDK (Core, Framework, shaders) is proprietary software owned by Live2D Inc. See [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) for details.

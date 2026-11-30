@@ -1,19 +1,19 @@
 <!-- lang: zh en ko ja -->
 > [中文](../../zh/spec/LAYOUT_MANIFEST.md) · **English** · [한국어](../../ko/spec/LAYOUT_MANIFEST.md) · [日本語](../../ja/spec/LAYOUT_MANIFEST.md)
 
-# Layout manifest
+# Layout Manifest
 
-[Documentation](../README.md) · [Usage guide](../guide/LAYOUT.md) · [PSD artwork and naming](PSD_LAYER_SPEC.md)
+[Documentation](../README.md) · [Layout Guide](../guide/LAYOUT.md) · [PSD Assets & Naming](PSD_LAYER_SPEC.md)
 
-A layout manifest is the interchange format PSD2Live uses to read layered artwork: one JSON file that states which images make up a canvas — each image's path and pixel size, its rectangle on the canvas, stacking order, group, semantic tags, variant, visibility, opacity, and whether it is reference only. Any tool can write a manifest by this page. PSD2Live uses it to create an ungenerated layout project, or imports it as artwork.
+The Layout Manifest is PSD2Live's interchange format for layered artwork: a single JSON file describing the images on a canvas — each image's path and pixel dimensions, canvas rectangle, stacking order, group, semantic tags, variants, visibility, opacity, and whether it is reference-only. Any tool can emit a manifest following this spec; PSD2Live opens it as an ungenerated Layout project or imports it as materials.
 
-Unlike a PSD, an image's pixel count does not have to equal its size on the canvas. A small part can carry more pixels than the canvas. PSD2Live keeps them by [per-layer size](DOCUMENT_LAYER.md#per-layer-size), so the texture is denser.
+Unlike PSD, an image's pixel count does not have to match its canvas size: small parts can carry more pixels than their canvas footprint, and PSD2Live preserves them via [per-layer sizing](DOCUMENT_LAYER.md#per-layer-sizing-atlas-and-painting) for denser textures.
 
-## Files and zip archives
+## Files and Archives
 
-- The manifest is a UTF-8 JSON object, extension `.json`, at most 16 MiB. Image paths are relative to the folder that contains the manifest.
-- The manifest and the images can also be packed into a `.zip`: the manifest sits at the archive root, or inside the archive's only top-level folder (common when a folder is zipped directly). PSD2Live finds, at that level, the JSON that declares `format`. Image paths are relative to it. Two manifests at the same level are refused. The macOS extras `__MACOSX/` and `._*` are not content.
-- An image can be any format PSD2Live can decode (PNG, WebP, JPEG, BMP, TIFF). A non-premultiplied PNG is recommended. A single image is at most 16 MP, and a single image file is at most 1 GiB. There is no cap on the images together. As with a PSD, the limit is the memory the decoded images occupy (each image is read and decoded on its own; the raw bytes do not all stay resident at once). At most 4096 layers. The same image can be referenced by several layers.
+- The manifest is a UTF-8 JSON object with extension `.json`, at most 16 MiB. Image paths are relative to the manifest's folder.
+- You can also bundle the manifest and images into a `.zip` (up to 16,384 entries): place the manifest at the archive root or inside the archive's sole top-level folder (common when zipping a folder). PSD2Live finds the JSON declaring `format` at that level and resolves image paths relative to it; two manifests at the same level are rejected. macOS metadata (`__MACOSX/`, `._*`) is ignored.
+- Images may be any format PSD2Live can decode (PNG, WebP, JPEG, BMP, TIFF); unpremultiplied-alpha PNG is recommended. Limits: ≤ 16 MP per image, ≤ 1 GiB per image file, up to 4,096 layers. There is no fixed total-image cap beyond decoded memory (images are read and decoded sequentially without holding all raw bytes at once). Multiple layers may reference the same image.
 
 ## Structure
 
@@ -62,67 +62,67 @@ Unlike a PSD, an image's pixel count does not have to equal its size on the canv
 }
 ```
 
-### Top level
+### Top Level
 
 | Field | Required | Description |
 | --- | --- | --- |
-| `format` | yes | Fixed as `psd2live-layout` |
-| `version` | yes | An integer, currently `1`. PSD2Live refuses a version newer than itself |
-| `canvas` | yes | `{width, height}`: canvas size, integer canvas units, each side 1–8192, and the total at most 16 MP. A canvas unit is a pixel of the model canvas after export to Cubism |
-| `layers` | yes | The layer array, 1–4096 items. Order is described in [Stacking order](#stacking-order) |
-| `groups` | no | Group properties: `path` (required), `visible` (default `true`), `opacity` (0–1, default `1`). Paths cannot repeat |
-| `name` | no | The manifest's name, used as the artwork folder name. When omitted, the file name is used |
+| `format` | Yes | Fixed string `psd2live-layout` |
+| `version` | Yes | Integer, currently `1`. PSD2Live rejects versions newer than it supports |
+| `canvas` | Yes | `{width, height}`: integer canvas units, 1–8192 per side, ≤ 16 MP total. Canvas units map directly to Cubism model canvas pixels |
+| `layers` | Yes | Layer array, 1–4,096 items; see [Layer Order](#layer-order) |
+| `groups` | No | Group properties: `path` (required), `visible` (default `true`), `opacity` (0–1, default `1`). Paths must be unique |
+| `name` | No | Manifest name, used as the material folder name; defaults to the filename |
 
 ### Layers
 
 | Field | Required | Description |
 | --- | --- | --- |
-| `name` | yes | The layer name, at most 128 printable characters |
-| `image` | yes | `{path, width, height}`: the image path (relative, separated by `/`, with no `..` or `.` segment, no backslash, and no drive letter, and it cannot escape the manifest's folder or that level of the archive) and the image's pixel size. The size must match the image |
-| `rect` | yes | `{left, top, width, height}`: the canvas rectangle the image fills, in floating-point canvas units, with positive width and height. It may extend outside the canvas. The ratio of pixel size to the rectangle is the texture density: a `126 × 147` image laid on a `101.65 × 118.63` rectangle is about 1.24 texture pixels per canvas unit |
-| `id` | no | The layer ID, `[A-Za-z0-9_.:#-]{1,96}`, unique in the manifest. Later edits and MCP refer to the layer by it. When omitted, it is derived from the index and the name, and the same manifest yields the same ID every time |
-| `group` | no | The group path, names joined by `/`, such as `head/eyes`. Each level becomes a source-image group |
-| `tags` | no | An array of strings: semantic tags and user tags. See [Tags](#tags) |
-| `variant` | no | The variant. See [Variants](#variants) |
-| `visible` | no | Default `true` |
-| `opacity` | no | 0–1, default `1` |
-| `reference` | no | Default `false`. `true` is a [reference layer](#reference-layers) |
+| `name` | Yes | Layer name, at most 128 printable characters |
+| `image` | Yes | `{path, width, height}`: relative path using `/` (no `..`, `.` segments, backslashes, or drive letters; must stay inside the manifest folder/archive level) and pixel dimensions matching the actual image |
+| `rect` | Yes | `{left, top, width, height}`: floating-point canvas rectangle filled by the image (positive width/height; may extend outside the canvas). Ratio of pixel size to rect gives texture density: e.g., `126 × 147` over `101.65 × 118.63` yields ~1.24 texels per canvas unit |
+| `id` | No | Layer ID matching `[A-Za-z0-9_.:#-]{1,96}`, unique within the manifest. Used by subsequent edits and MCP; if omitted, deterministically derived from index and name |
+| `group` | No | Group path joined by `/`, e.g., `head/eyes`; each segment becomes a source group |
+| `tags` | No | String array of semantic and user tags; see [Tags](#tags) |
+| `variant` | No | Variant definition; see [Variants](#variants) |
+| `visible` | No | Default `true` |
+| `opacity` | No | 0–1, default `1` |
+| `reference` | No | Default `false`. `true` marks a [Reference Layer](#reference-layers) |
 
-Unknown fields are ignored. Fields added within the same version are all optional. When the meaning of an existing field changes, the version number increases by one.
+Unknown fields are ignored; new fields within a version are always optional, and changing the meaning of an existing field increments `version`.
 
-### Stacking order
+### Layer Order
 
-`layers` is ordered from back to front: a layer listed later is drawn above a layer listed earlier. This is the same order as PSD2Live source-image layers (painter's order, which is also the order PSD2Live gets from reading a PSD), and it is the direction in which Cubism draw order increases: the draw order of layer i is not lower than that of layer i−1.
+`layers` is ordered back-to-front: later layers draw on top of earlier ones. This matches PSD2Live's source layer order (painter's order, the same order PSD import produces) and increasing Cubism draw order: layer `i` has draw order ≥ layer `i−1`.
 
-PSD2Live's layer table lists layers in this order, and generation uses it for the base draw order. Generators such as the mouth have their own rules. A setting on the draw-order ruler takes priority.
+PSD2Live's layer table lists layers in this order and uses it for base draw order during generation; specialized generators (such as mouth) have their own rules, and draw-order ruler overrides take precedence.
 
 ### Tags
 
-- Part words and `left` / `right` in `tags` decide the part and the side. For example `["eye", "iris", "left"]` is the left iris, and `["hair", "front"]` is the front hair. The vocabulary and the combinations are in [Semantic tags](PSD_LAYER_SPEC.md#semantic-tags). The other words are user tags. They are only for organizing and search, and they do not affect generation.
-- When a part word is present, both the part and the side come from `tags` (no side word means no side). When there is no part word, or `tags` is omitted, the part and the side are recognized from the layer name, by the same rules as a PSD layer (see [Name reference](PSD_LAYER_SPEC.md#name-reference)). Side words still in `tags` decide the side in that case.
-- Left and right are the character's own left and right: the character's left is usually on the right of the picture.
-- One layer cannot have both `left` and `right`.
+- Part words and `left` / `right` in `tags` determine the semantic part and side — for example `["eye", "iris", "left"]` is the left iris and `["hair", "front"]` is front hair. See [Semantic Tags](PSD_LAYER_SPEC.md#semantic-tags) for the full vocabulary. Other strings are user tags for organization and search only and do not affect generation.
+- When part words are present, both part and side come from `tags` (no side word means un-sided). When part words are absent or `tags` is omitted, part and side are inferred from `name` using PSD naming rules (see [Name Reference](PSD_LAYER_SPEC.md#name-reference)), while any side word in `tags` still overrides the side.
+- Left and right refer to the character's own sides: character left is typically on the viewer's right.
+- A layer cannot specify both `left` and `right`.
 
-### Reference layers
+### Reference Layers
 
-A layer with `reference` set to `true` is reference only: for example the original image before parts were separated, used to compare placement and drawing. It has order, a group, and opacity like any other layer, and it is shown on the canvas, but generators do not read it. The rig and every export omit it. It does not need tags. After opening, it can be restored to a model layer at any time, or another ungenerated layer can be set as reference (see the artwork and layout implementation).
+A layer with `reference: true` is for visual reference only (for example, the unsplit original illustration used for alignment and tracing). It has order, group, and opacity on the canvas like any other layer, but generators ignore it, rigs and all exports exclude it, and it needs no tags. After opening, you can promote it to a model layer or demote other ungenerated layers to reference at any time (see [Layout Guide](../guide/LAYOUT.md)).
 
 ### Variants
 
-`variant` is `{type, parameter, switch_id}`, the same as MCP `layer_set_variant`:
+`variant` is `{type, parameter, switch_id}`, identical to MCP `layer_set_variant`:
 
 | `type` | Meaning | `parameter` | `switch_id` |
 | --- | --- | --- | --- |
-| `none` | No variant (the default) | omitted | omitted or `0` |
-| `toggle` | Shown or hidden by a parameter | required | omitted or `0` |
-| `switch` | The `switch_id`-th choice of the parameter | required | a non-negative integer |
+| `none` | No variant (default) | Omitted | Omitted or `0` |
+| `toggle` | Shown/hidden by parameter | Required | Omitted or `0` |
+| `switch` | `switch_id`-th option of parameter | Required | Non-negative integer |
 
-## How PSD2Live reads it
+## How PSD2Live Reads Manifests
 
-- **Open as a project**: On the Start page or in the open dialog, choose the manifest or the zip, drop it into the window, or use MCP `project_import_layout`. This creates an ungenerated layout project and enters the layout workspace: the canvas is `canvas`, layers are placed as the manifest says, and images keep their original pixels laid on the rectangles. Tags and variants are written as layer classification, user tags become layer tags, and a `reference` layer becomes a reference layer. Each layer is also registered as artwork (in a folder named `name`) and linked to it. Placement and stacking order are then adjusted as usual, and generation comes after that. The project does not keep the manifest or the image files. Pixels are stored in the project history.
-- **Import as artwork**: Import from the artwork panel, or MCP `material_import`. This produces a folder named `name`, with groups as subfolders. Each item's default placement is its `rect`, pixels stay at their original resolution, and they carry `tags`. An item from a `reference` layer is marked to be placed as reference by default. A variant belongs to the layer and does not travel with the artwork. Placing the whole folder keeps the manifest's stacking order. Scanning a folder skips JSON and zip inside it, so the manifest's images are imported once as ordinary images.
-- Reading stops at any error and states the location (for example `layers[3]: parts/face.png is 808x935 pixels, the manifest says 800x935`). There is no partial import.
+- **Open as project**: Choose the manifest or zip from the Start page, Open dialog, drag-and-drop, or MCP `project_import_layout`. Creates an ungenerated Layout project and opens the Layout workspace: canvas set to `canvas`, layers placed at their rects with native pixels preserved, tags and variants written as layer classifications, user tags as layer tags, `reference` layers as reference layers, and each layer registered and linked as a material inside a folder named `name`. The project does not retain external manifest/image paths; pixels live in project history.
+- **Import as materials**: Import from the Materials panel or MCP `material_import`. Creates a folder named `name` with groups as subfolders; each item stores its `rect` as default placement, keeps native resolution and `tags`, and marks `reference` items to place as reference by default. Variants belong to layers, not materials. Placing the whole folder preserves manifest stacking order. Folder scans skip JSON and zip files so manifest images are imported once as ordinary images.
+- Reading stops on the first error with its location (e.g., `layers[3]: parts/face.png is 808x935 pixels, the manifest says 800x935`) and never partially imports.
 
 ## Verification
 
-`LayoutManifestScenario` covers: opening a manifest as an ungenerated project, with images kept at the manifest's pixels and rectangles (a part with 3× pixels keeps its density, including fractional rectangles); stacking order, groups and group opacity, tag classification and user tags, variants, opacity, artwork registration and links; a reference layer stays out of the rig, still stays out after generation, and after restore waits and enters the next generation; generating after a stacking-order change, a generated layer refusing a further change, and save and reopen; a root zip and a top-folder zip reading as the same content; import as artwork carrying the default placement and tags, and a folder scan skipping the manifest; an out-of-bounds path, a size mismatch, a newer version, another format, and two manifests in one archive being refused; placing a whole artwork folder of a PSD or a manifest keeping the original stacking order; reference artwork placed by its mark, with a different choice available at placement time.
+`LayoutManifestScenario` covers: opening manifests as ungenerated projects with native pixel density and fractional rects preserved (e.g., 3× density parts), stacking order, groups and group opacity, semantic/user tags, variants, opacity, material registration/linking, reference layers excluded from rigs before and after generation and included once promoted; reordering before generation, rejecting reorder after generation, save/reopen; identical reads from root-level and top-folder zips; importing as materials with default placement and tags while folder scans skip manifests; rejecting escaping paths, dimension mismatches, newer versions, foreign formats, and duplicate manifests in one zip; preserving stacking order when placing whole PSD or manifest material folders; and reference-flag placement with explicit override.

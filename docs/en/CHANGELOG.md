@@ -7,14 +7,31 @@
 
 Only changes a user can notice are recorded. Versions v1.4.2 and earlier are on [Releases](https://github.com/tsunehimatoi/psd2live/releases).
 
-## Unreleased
+## v3.9.0 · 2026-12-01
+
+### New features
+
+- **World lighting & automatic shadows**: adds the **Shadow** panel and world light sphere (azimuth, elevation, style, and automatic skin tint), supporting auto-generated cast and form shadows, manual creation, distance adjustment, and baking, with consistent soft-edge shadow masks across preview, raster export, and runtime.
+- **Geometric bend modifier (Bend)**: adds the non-destructive **Bend** (`geometry.bend`) modifier to the modifier stack, bending neutral meshes along parent Y while preserving existing keyform displacements, with full save/reopen and export support.
+- **Animation recording, templates & baking**: the Animation workspace now supports parameter controller recording, remapping and applying motion templates, and baking model physics or local WAV audio lip sync into editable keyframe tracks (shared between desktop and CLI). To bake physics from a built-in motion, first use **Duplicate as Custom Motion** to create an editable source motion.
+- **Simulation canvas tools**: add, move, and delete capsule obstacles on the simulation canvas that follow non-simulated target meshes; paint or erase cloth texture directions on the canvas, with unpainted areas continuing to use the pinned-vertex gradient.
+- **Paint mode enhancements**: adds solid contour fill and edge stroke (supported on both canvas and MCP); when applying paint edits whose pixels extend beyond the original mesh bounds, prompts to rebuild the mesh directly.
+- **Shareable plugin builds**: export development builds with pinned dependencies as installable ZIPs so other environments can install them and reproduce project history.
 
 ### Improvements and fixes
 
-- On the **simulation canvas**, add, move, or delete capsule obstacles attached to meshes outside the simulation's targets. Paint or erase cloth texture directions. Unpainted areas still use the pinned-vertex gradient.
-- In **Layout**, add a reference image from the File menu and keep its rotation when moving it into the layer stack. Drop materials at a chosen place in the hierarchy, including under a generated deformer, and undo the placement in one step. Layers waiting to generate can move with motions in the preview.
-- In the **animation workspace**, record parameter controller movements, remap and apply motion templates, and bake physics or WAV lip sync into editable tracks. To bake physics from a built-in motion, first use **Duplicate as Custom Motion**.
-- If the first drag on the mouth with **Deform Brush** only snaps the parameters to a keyform, drag again to edit that key.
+- **Layout, assets & reference images**: add reference images from the File menu and preserve their rotation when switching display modes or moving them into the layer stack; drag and drop assets directly to a target position in the hierarchy tree (including under generated deformers) with single-step undo; layers waiting to generate can preview with motions; legacy asset placement records remain compatible.
+- **Mouth rigging & editing**: supports explicitly enabling hidden fitted open-mouth artwork in PSDs; if the first drag with the mouth push/pull deform brush only snaps parameters to a keyform, drag again to edit at that key.
+- **Preview, export & desktop stability**: restores document settings, atlas layout, and saved tracking state when reopening desktop projects; fixes Cubism preview rebinding and context cleanup after window recreation, atlas page reuse and deduplication, and Cubism export object ID mapping, physics links, custom rig idle motions, and modifier parameter tracks; fixes Fade example write range (`1.0.1`) and missing plugin dependency messages.
+
+## v3.8.5 · 2026-11-26
+
+### Improvements and fixes
+
+- **Depth Split**. Fixes modifier errors after splitting. Front layers follow back-layer deformation, and vertices moved manually before splitting as well as textures of pasted duplicates are preserved.
+- **ID conversion & mesh splitting**. Preserves modifier bindings when converting mesh IDs or splitting source layers. Duplicates keep their draw order after ID changes, and reference images stay pinned to their original pose after parameter ID changes.
+- **CMO3 export**. Populates valid keyforms and metadata for exported objects, fixing projects where this data was missing after export.
+- **Workspace & documentation**. The left workspace rail is collapsible and layout can be adjusted in Settings. Documentation restores Chinese, English, Japanese, and Korean switching.
 
 ## v3.8.4 · 2026-11-21
 

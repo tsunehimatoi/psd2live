@@ -44,6 +44,9 @@ examples/star_lan/webp-output/
 # Everything kept only on this machine: notes, the archive of outdated docs and attempts, reference samples.
 /local/
 
+# Local agent logs, test reports, benchmarks, drafts, and archived docs (never committed).
+/log_md/
+
 # Developer-built algorithm plugin examples
 /examples/plugins/csharp/bin/
 /examples/plugins/csharp/obj/

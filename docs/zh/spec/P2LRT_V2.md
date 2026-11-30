@@ -446,7 +446,7 @@ u32 n × { ref clip,
 - **读取**：同时支持 v1 与 v2，两者解析为同一个内存结构 `Rig`，求值代码只有一份。
 - **写出**：`P2lrtTarget` 默认写 v2；导出选项 `v1` 只写核心内容的 v1 布局，此时若有扩展数据，`CapabilityScan` 报告其以烘焙形式保留。`compress` 用 deflate 压缩能变小的块，`strip_names` 剥离名称。
 - **能力查询**：新增 `p2l_format_support()`，返回支持的主版本和块标签及版本列表；`p2l_rig_load_ex(bytes, len, flags)` 的 flags bit0 要求校验 CRC。
-- **压缩依赖**：Rust 读取端用纯 Rust 的 `miniz_oxide`（deflate）与 `ruzstd`（zstd 解码），可编译到 WASM，运行时只需解码。WASM 构建因此从 208 KB 增至 400 KB，其中版本 2 读取与 deflate 约 79 KB，zstd 约 113 KB。Kotlin 写出端 deflate 用 JDK `Deflater`；zstd 用纯 Java 的 aircompressor。
+- **压缩依赖**：Rust 读取端使用纯 Rust 的 `miniz_oxide`（deflate）与 `ruzstd`（zstd 解码），支持编译到 WASM；Kotlin 写出端 deflate 使用 JDK `Deflater`，zstd 使用纯 Java 的 `aircompressor`。
 - **字节稳定**：同一 IR 两次写出字节相同；名称剥离和数组编码由导出选项决定，不受环境影响。
 
 ## 验证
@@ -459,20 +459,4 @@ u32 n × { ref clip,
 - **数组编码**：f16 / unorm16 模型与 f32 模型的顶点误差在编码精度内，并单独报告，不进入逐位一致语料。
 - **跨语言**：Kotlin 写、Rust 读；WASM 构建通过同一组读取器测试。
 - **扩展存在时 Cubism 模式不变**：带扩展块的文件在特性位为 0 时，与去掉扩展块的同一文件求值逐位一致；开启后再关闭也一致（无残留状态）。
-- **扩展的参考实现**：每个扩展块都有 Kotlin 参考实现，纳入 `RuntimeConformanceTool` 的随机语料，与运行时对拍。
-
-## 与高级模式路线的关系
-
-本格式是运行时高级模式（运行时蒙皮、精确链接、顶点模拟、碰撞，同一文件双模式）的容器基础，对应其“阶段 0 格式管道”，并替代该路线最初设想的“v1 主体后追加分块”方案：核心内容也重新分块，所有内容遵守同一套演进规则。后续阶段各自定义 `BONE`/`SKIN`、`SIMS`、`COLL` 的块内布局，挂点、公共头和特性位以本文为准。
-
-路线中视实测结果再定的几项，决定如下：
-
-- **运行时 ARAP**：不实施。蒙皮修正在每个键上为零，高级模式在烘焙的每个键上与之完全一致（一致性样例全部为 0）；键之间已沿骨骼弧线。
-- **挂在站姿 Warp 上的网格（腿）**：保持烘焙。腿在站姿 Warp 中弯折，骨架没有为腿骨生成旋转框架，蒙皮无从取帧。
-- **四骨权重**：不需要。编辑器的蒙皮每个顶点最多跨两根骨骼。
-
-## 已定事项
-
-- 块压缩：定义 deflate 与 zstd 两种，读取器都必须支持；写出器默认不压缩，导出设置 `compress` 选 deflate，再加 `zstd` 选 zstd。
-- 偏移与长度宽度：u64。
-- 参数分组、二维摇杆与吸附值放入非必需的 `PGUI` 块，`PARM` 与 v1 一一对应；`restPose` 不写出。
+- **扩展的参考实现**：每个扩展块都有 Kotlin 参考实现，纳入一致性对拍语料。

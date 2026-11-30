@@ -1,42 +1,42 @@
 <!-- lang: zh en ko ja -->
 > [中文](../../zh/guide/TEXTURE_UPSCALE.md) · **English** · [한국어](../../ko/guide/TEXTURE_UPSCALE.md) · [日本語](../../ja/guide/TEXTURE_UPSCALE.md)
 
-# Texture upscaling
+# Texture Upscaling
 
-[Documentation](../README.md) · [Quick reference](USER_GUIDE.md) · [Development and the command line](DEVELOPMENT.md)
+[Documentation](../README.md) · [Quick Reference](USER_GUIDE.md) · [Development and CLI](DEVELOPMENT.md)
 
-This corresponds to lesson 19 of the in-app beginner route. Upscaling enlarges textures layer by layer before the atlas is packed. It is off by default. It does not change the original PSD, the canvas size, or the rig. Preview and export use the processed textures.
+Corresponds to Lesson 19 of the in-app beginner path. Upscaling enlarges textures layer by layer before atlas packing and is off by default; it does not alter the source PSD, canvas dimensions, or rig. Both preview and export use the upscaled textures.
 
-## Setup and use
+## Configuration and Usage
 
-Open **Model → Upscale textures…** (default `Ctrl+U`) and fill in:
+Open **Model → Texture Upscaling…** (default `Ctrl+U`) and configure:
 
-| Field | What to enter |
+| Field | Value |
 | --- | --- |
-| Python | The Python executable that has the nunif dependencies installed. It is not a command string with arguments |
-| nunif directory | The local source directory that contains the `nunif` and `waifu2x` subdirectories |
-| Model directory | The directory that actually stores the Art `.pth` weights. The application can detect the `swin_unet_v3/art` and `swin_unet/art` paths |
-| Scale | 1 turns it off. 2× or 4× enlarges |
-| Noise reduction | -1 enlarges only. 0–3 are the noise-reduction levels the model in use supports. The default is 1 |
-| Neural alpha | On by default. When it is off, alpha is enlarged bilinearly |
-| Input tile | 64–512, default 256. Reduce it when video memory is short |
+| Python | Python executable with nunif dependencies installed (not a command string with arguments) |
+| nunif Directory | Local source directory containing the `nunif` and `waifu2x` subdirectories |
+| Model Directory | Directory storing Art `.pth` weights; the app detects `swin_unet_v3/art` and `swin_unet/art` paths |
+| Scale | `1` (off), `2×`, or `4×` |
+| Denoise | `-1` (upscale only) or `0–3` as supported by the model; default `1` |
+| Neural Alpha | Enabled by default; when off, alpha is upscaled bilinearly |
+| Input Tile | `64–512`, default `256`; lower this if VRAM is limited |
 
-Prepare a local Python, PyTorch, nunif, and matching weights before you apply. Installation requirements for a specific upstream version should be read from the notes shipped with the version you use. Release packages do not include a full inference environment. Applying rebuilds the preview, and the configuration is saved with the project. After you move to another computer, check the local paths again.
+Prepare local Python, PyTorch, nunif, and matching weights before applying. If the runtime is installed in the default directory `~/.psd2live/runtime/` (containing `nunif` and Art weights), click **Fill Installed Local Runtime** in the dialog to populate paths automatically. Release packages do not bundle a full inference runtime. Applying rebuilds the preview, and settings are saved with the project (re-check local paths when moving between machines).
 
-4× prefers native 4× weights. When they are missing, the current worker can run a supported 2× model twice. A missing matching model reports an error. Ordinary interpolation is not substituted for upscaling.
+4× prefers native 4× weights; when missing, the worker can run a supported 2× model twice. Missing matching weights report an error rather than silently falling back to ordinary interpolation.
 
-## CLI example
+## CLI Example
 
 ```powershell
 .\gradlew.bat run --args="--input examples/tml/psd-input/tml.psd --output build/upscaled-model --upscale 2 --upscale-python C:/venv/Scripts/python.exe --nunif-dir C:/nunif --upscale-model C:/nunif/waifu2x/pretrained_models/swin_unet_v3/art --upscale-tile 256"
 ```
 
-Turn off neural alpha with `--no-upscale-neural-alpha`. The other parameters are in the [CLI table](DEVELOPMENT.md). Replace the example paths with paths on this machine. When a path contains spaces, quote it by the launcher's rules.
+Disable Neural Alpha with `--no-upscale-neural-alpha`. See the [CLI table](DEVELOPMENT.md) for all flags. Replace example paths with your local paths and quote paths containing spaces according to your shell rules.
 
-## Result and resources
+## Quality and Resources
 
-RGB and alpha are processed separately. Color in transparent areas is extended to reduce sampling-edge contamination. Neural alpha can still change translucent outlines. Check hair strands, eyelashes, lip lines, and mask edges in motion, on both dark and light backgrounds.
+RGB and Alpha are processed separately, with color bleeding into transparent regions to reduce edge fringing; Neural Alpha can still subtly shift semi-transparent edges. Inspect hair tips, eyelashes, lip lines, and mask edges in motion against both light and dark backgrounds.
 
-Inference runs serially per layer. The output and atlas packing also use system memory. The cache is in `.psd2live/cache/upscale` under the user directory, and it includes identifiers related to the artwork, the configuration, the code, and the weights. It can be cleared after the application exits. For a wrong model, a size past the limit, or a timeout, check the log. Do not only enlarge the atlas and retry.
+Inference runs serially per layer, and outputs plus atlas packing consume system RAM. The cache lives under `~/.psd2live/cache/upscale`, keyed by assets, settings, code, and weights, and can be cleared after closing the app. On model errors, size overflows, or timeouts, check the logs instead of simply enlarging the atlas and retrying.
 
-Implementation: [configuration and process management](../../../src/main/kotlin/io/github/psd2live/core/TextureUpscale.kt), [nunif worker](../../../src/main/resources/upscale/nunif_worker.py).
+Implementation reference: [Config & Process Management](../../../src/main/kotlin/io/github/psd2live/core/TextureUpscale.kt), [nunif worker](../../../src/main/resources/upscale/nunif_worker.py).

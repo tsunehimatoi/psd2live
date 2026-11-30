@@ -3,210 +3,113 @@
 
 # 工程格式 v2
 
-[文档目录](../../README.md)
+[文档目录](../../README.md) · [文档层](DOCUMENT_LAYER.md) · [MCP 契约](../agent/MCP_AUTHORING.md)
 
-`.psd2live` 是未加密 ZIP，JSON 使用 UTF-8，栅格资源为 PNG。保存后的工程包含继续编辑所需的源素材与历史，不依赖原 PSD 路径。导出报告 `.psd2live.json` 不是此格式。
+`.psd2live` 是未加密 ZIP 归档，JSON 采用 UTF-8，栅格资源采用 PNG。保存后的工程包含继续编辑所需的全部源素材与分支历史，不依赖外部原 PSD 路径。导出报告 `.psd2live.json` 不是工程归档。
 
-ZIP 条目的压缩方式：PNG（`assets/`、`images/`、观察图）与 CMO3 源文件本身已压缩，以 `STORED`（不压缩）写入；1 MiB 以上的其他非 JSON 文件（如源 PSD）先抽样，按最快级别抽样压缩后不足原大小一半才 DEFLATE（最快级别），否则 `STORED`；JSON 等其余条目照常 DEFLATE。`manifest.json` 为最后一个条目。条目按名称排序，修改时间一律记为 1980-01-01，名称为 UTF-8；条目数、偏移或长度超出经典 ZIP 范围时写 ZIP64 记录。较小的条目在多个线程上预先读取并压缩，再按顺序写入；读回核对与打开时的解包同样按条目并行。读取接受任一压缩方式和任意条目顺序；此前的版本把全部条目 DEFLATE、清单位于其他条目之间，这样的归档照常打开。压缩方式与条目顺序不属于格式身份，清单哈希针对解压后的字节。
+## ZIP 编码与确定性
 
-## 保存状态与项目替换
+- **压缩策略**：PNG（`assets/`、`images/`）与 CMO3 源文件本身已压缩，按 `STORED` 写入；1 MiB 以上的其他非 JSON 文件（如源 PSD）先抽样测试，压缩后不足原大小一半才 DEFLATE，否则 `STORED`；JSON 等其余条目常规 DEFLATE。
+- **确定性布局**：条目按名称排序，修改时间统一写 `1980-01-01`，`manifest.json` 固定为最后一个条目；超出经典 ZIP 上限时写 ZIP64。读取端接受任意压缩方式与条目顺序；清单哈希始终针对解压后字节计算。
+- **原子保存**：捕获不可变状态后写入同目录临时文件、校验清单与 CRC/长度，再原子替换目标；失败时保留原文件。
 
-标题栏的 `*` 和保存 / 放弃确认依据工程内容，与归档是否顺带记录界面状态分开：
+## 保存状态与未保存边界
 
-| 变化 | 是否要求保存 |
+| 变化类型 | 是否标记未保存（`*`） |
 | --- | --- |
-| 源图、模型编辑、生成 / 导出设置、输出目录、历史切换 | 是 |
-| 参数姿态与锁定、快照、历史注释、时间轴辅助（参数书签与各动作的掩盖、冻结轨道和标记）、画布图层 / 变形器可见性、素材与任务记录 | 是 |
-| 创建、删除、重命名或重排工作区，创建或关闭画布 | 是 |
-| 选择与悬停、搜索、镜头、工作区 / 画布焦点、编辑 / 预览模式、布局、面板展开和显示选项 | 否；手动保存时仍记录可恢复的界面状态 |
-| 播放、跟踪开关及实时预览帧、观察日志 | 否 |
-
-保存捕获一个完整版本；写盘期间出现的新内容修改保留未保存状态，界面操作不影响保存完成。未提交字段改回磁盘中的值，不会凭一次修改标记残留 `*`；已提交的历史仍需保存。
-
-GUI 放弃并打开会先等待此前正在执行的编辑与字段提交完成，再捕获替换边界。选择放弃允许替换此前的未保存内容；加载期间的新内容编辑或另一次项目替换仍会使本次打开失败。加载期间的界面操作不阻止替换。取消或加载失败保留原工程与恢复记录；成功替换为干净工程后，在旧恢复写入之后清理已放弃的恢复标记。
+| 源图、模型编辑、生成/导出设置、输出目录、历史切换 | 是 |
+| 参数姿态与锁定、快照、历史注释、时间轴辅助、画布图层/变形器可见性、素材与任务记录 | 是 |
+| 工作区增删/重命名/重排、画布开关 | 是 |
+| 选择与悬停、搜索、镜头、焦点、编辑/预览模式、布局、面板展开与显示选项 | 否（手动保存时一并记录可恢复界面状态） |
+| 播放状态、跟踪开关、实时预览帧、观察日志 | 否 |
 
 ## 归档布局（v2）
 
-保存写出 v2。每个历史修订拆为按内容寻址的文档节点，未改变的部分在修订之间共享；节点各自带 schema 版本。
+每个历史修订按内容寻址拆分为独立文档节点，未变化部分跨修订共享，节点各自带 schema 版本：
 
 | 路径 | 内容 |
 | --- | --- |
-| `manifest.json` | 格式名、版本 `2`、工程 UUID、载荷 SHA-256 清单 |
-| `source/original.psd` 或 `source/original.cmo3` | 原始导入源文件；图片创建工程生成 PSD 源文件 |
+| `manifest.json` | 格式名、版本 `2`、工程 UUID、全部载荷的 SHA-256 清单 |
+| `source/original.psd` 或 `original.cmo3` | 原始导入源文件（图片创建工程由根历史源图生成 PSD） |
 | `history/HEAD.json` | 当前节点与节点顺序 |
-| `history/nodes/` | 不可变父链节点和元数据（与 v1 相同） |
-| `history/revisions/<key>.json` | 每个修订的索引：`{schema, nodes:{类型:哈希}, overrides?, clips?, payloads?}` |
-| `document/nodes/<类型>/<sha256>.json` | 文档节点 `{schema, kind, value}`；类型为 `source`（源图层与组）、`generation-source` / `mesh-source`（旧版写入的 `placement-source` 读取时忽略）、`layers`（可见性、软删除、分类、父级、网格与纹理覆盖）、`settings`、`rig`（参数、骨架、摆动、模拟、物理、点击区域等 Rig 定义）、`journal`（作者编辑日志，不含覆盖）、`layout`（用户标签、素材关联、生成状态）、`materials`（素材库：文件夹与条目，像素引用 `assets/` 中的栅格，SVG 原文内嵌；读自 PSD / CMO3 的文件夹带 `origin` 文件名，其条目的 `placementCanvas` 为默认摆放所在的画布尺寸）、`document`（其余字段）。`layout` 与 `materials` 只在文档带有 Layout 状态时写入，不认识它们的旧版本拒绝打开 |
-| `document/nodes/payload/<sha256>.json` | 大型日志条目的内容寻址载荷节点，由 schema 2 修订在 `payloads` 中列出 |
-| `document/overrides/<sha256>.json` | 生成结果覆盖 `generated_override`，连同其在编辑日志中的位置 |
-| `document/clips/<sha256>.json` | 动作片段（`motions`，含各片段的 `events`）、生成动作设置（`motionPresets`）、表情（`expressions`）与姿势（`pose`）；后两者只在工程编辑过表情或设置了姿势组时写入 |
-| `document/bakes/<sha256>.bin` | 模拟烘焙结果（打包 JSON，见下文“烘焙文件”），由 schema 4 修订在 `bakes` 中列出 |
-| `assets/` | 去重 RGBA 栅格，以 PNG 保存 |
-| `auxiliary/assets/` | 暂存素材元数据 |
-| `auxiliary/views/`、`auxiliary/view-images/` | 观察图的空间映射；较早保存的工程还带有每张渲染图，现在保存时不再写入 |
-| `auxiliary/workflow/` | 素材参考包、注册 / 放置等辅助记录 |
-| `auxiliary/tasks.json` | Agent 任务和事件记录 |
-| `workspace.json` | 布局、镜头、选择、参数预览、历史注释、时间轴辅助（`timelineAids`）和日志等持久 UI 状态 |
+| `history/nodes/` | 不可变父链节点与元数据 |
+| `history/revisions/<key>.json` | 修订索引：`{schema, nodes:{类型:哈希}, overrides?, clips?, payloads?, rig?, bakes?}` |
+| `document/nodes/<类型>/<sha256>.json` | 文档节点 `{schema, kind, value}`（类型见下） |
+| `document/nodes/payload/<sha256>.json` | 512 字符以上的大型日志条目载荷（修订 schema 2+ 的 `payloads` 列出） |
+| `document/overrides/<sha256>.json` | 生成结果覆盖 `generated_override` 及日志位置 |
+| `document/clips/<sha256>.json` | 动作片段（`motions`）、生成动作设置（`motionPresets`）、动作来源（`motionSources`）、表情（`expressions`）与姿势（`pose`） |
+| `document/bakes/<sha256>.bin` | 模拟烘焙结果（打包 JSON `PackedJson`，修订 schema 4 的 `bakes` 列出） |
+| `assets/` | 去重 RGBA 栅格（PNG，保留透明像素下的 RGB） |
+| `auxiliary/` | 暂存素材（`assets/`）、观察映射（`views/`、`view-images/`）、参考配准（`workflow/`）与任务记录（`tasks.json`） |
+| `workspace.json` | 持久 UI 状态、原始来源描述符（`originalSource`）、素材目录清单（`assetCatalog`）与时间轴辅助（`timelineAids`） |
 | `images/<hash>.png` | 日志图片 |
-| `rig/objects/` | Rig 对象：固化点记录引用的对象（含固化点的修订必需），以及各修订作者态 Rig 的对象 |
-| `rig/revisions/` | 可选，各修订的作者态 Rig 索引（见下文“作者态 Rig”） |
-| `cache/head/` | 可选，头部修订重建用的可删除缓存（见下文“头部缓存”） |
-| `thumbnail.png` | 可选，开始页用的预览图：保存时模型的静止姿态，长边不超过 256 px。打开时从不读取，每次保存重新写入 |
+| `rig/objects/<sha256>.bin` | Rig 二进制对象（固化点引用的对象及各修订作者态 Rig 对象） |
+| `rig/revisions/<revision>.json` | 可选，各修订的作者态 Rig 索引 |
+| `cache/head/` | 可选，头部修订的可删除重建缓存（仅加速打开，不参与修订身份） |
+| `thumbnail.png` | 可选，开始页预览图（静止姿态，长边 ≤ 256 px，打开时不读取） |
 
-文档节点和覆盖、片段文件的文件名是其字节的 SHA-256，打开时逐个核对。拆分是无损的：打开时按索引拼回每个修订的完整文档，revision ID、节点 ID 与分支不变。完整的 Rig 模型不保存；修订有作者态 Rig 时打开直接由它构建，否则由源图、设置和编辑重建。辅助目录按是否使用相关功能出现；`cache/` 只放可删除的重建缓存，不参与任何身份。
+文档节点类型包括：`source`（源图层与组）、`generation-source` / `mesh-source`（生成与网格输入快照，旧版 `placement-source` 读取时忽略）、`layers`（可见性、软删除、分类、父级、网格与纹理覆盖）、`settings`、`rig`（参数、骨架、摆动、模拟、物理、点击区域、修改器栈）、`journal`（作者编辑日志，不含覆盖）、`layout`（用户标签、素材关联、生成状态）、`materials`（素材库，含文件夹与条目）与 `document`（其余顶层字段）。`layout` 与 `materials` 仅在含 Layout 状态时写出。
 
-### 固化点
+## 节点与修订 Schema
 
-日志条目 `rig_checkpoint`（`{op, v:1, authored:{header, frame, deformers, meshes}, issues}`）把作者态 Rig 作为数据保存在它在日志中的位置：`authored` 是下文作者态 Rig 的索引（头部与对象哈希），`issues` 是写下它的再生成合并未能干净迁移的内容（`{kind, target, detail}`，见固化 Rig）。重放从最后一个固化点开始：其作者态 Rig（纹理集变化时按画布纹理坐标重新绑定）加上之后的条目；之前的条目只作历史，不再重放。编辑使基础生成的结果发生变化时、生成的模型第一次编辑时、以及最后一个固化点之后满 32 条时由程序写出固化点（见[文档层](DOCUMENT_LAYER.md#固化点)），用户不直接编辑它；后两者保存编辑之前的作者态 Rig，生成快照 `generated` 沿用上一个固化点的。因此本版本编辑过的生成工程都是修订 3。
+节点和修订索引只在包含新字段时升级 schema，不含新字段的节点保持原 schema 逐字节不变：
 
-固化点的对象属于文档：工作目录在写入引用它们的快照之前把对象写到 `<project>/rig-objects/`，保存时归档到 `rig/objects/`。
-
-### 作者态 Rig
-
-`rig/revisions/` 保存各修订的作者态 Rig：基础生成（含骨架烘焙）加上旧格式静态编辑与整条日志之后、摆动、模拟写回与覆盖合并之前的 Rig（设计见固化 Rig）。
-
-| 路径 | 内容 |
-| --- | --- |
-| `rig/objects/<sha256>.bin` | 一个 Rig 对象（`RigIrObjects`）：框架（变形器与网格以外的全部内容）、单个变形器或单个网格，按字节 SHA-256 命名，在修订与固化点之间共享 |
-| `rig/revisions/<revision>.json` | `{header, frame, deformers:[...], meshes:[...]}`：头部与按 Rig 顺序列出的对象哈希 |
-
-- 对象编码为中立 IR 的二进制形式（`RigIrBinary`，浮点按原始位保存），自带魔数、编码版本与对象类型；读取接受 `RigIrObjects.MIN_VERSION` 起的每个版本，IR 新增字段只在其加入的版本起读取。编码版本 5 起浮点数组按字节平面写出（全部值的第一个字节，然后第二个……），数值不变而 DEFLATE 压缩率明显提高；版本 6 加入 IR 的点击区域（旧版本对象照常读取；之后保存新写出的对象都是版本 6 编码，内容未变的对象也会得到新的哈希，因此升级后第一次写入固化点时归档会一次性增大，之后照常共享）；已有对象以其哈希被固化点引用，保持原编码。
-- 头部 `{format:"psd2live-authored-rig", version:1, build, binding_key, pages, layers, bounds, face, warnings, skipped, visibility}`：网格到纹理页、源图层与中性边界的映射，面部中心、半径与初始倾角，生成警告，重放跳过的条目，需应用图层显隐的网格，以及纹理集绑定键。浮点按原始位写成整数。
-- 文件名中的修订键为文档的修订 ID（`WorkspaceRevisions.of`），即构建按其查找的键。
-- 绑定键是生成基础 Rig 时纹理集的放置、页尺寸与纹理图层矩形的摘要。打开时按当前程序为该修订打包纹理集；键相同时直接使用保存的纹理坐标，不同时（本程序打包得不同）按画布纹理坐标把它们移到新的图块上。条目无法读取或校验失败时照常构建。
-- 保存写出当前进程为各修订构建过的作者态 Rig，以及打开归档时读到的条目，但只限头部、各分支末端与日志中没有固化点的修订；其余修订从最后一个固化点构建，不需生成基础 Rig，不再为它们各存一份（每份改动过的网格都是归档中的另一个对象）。没有的修订不写。`-Dpsd2live.materializedRigs=false` 关闭读写。
-- 修订索引不进入修订 ID 或文档节点，没有它的修订照常构建；日志有固化点时从固化点构建，否则生成并重放。导入 CMO3 的模型不写作者态 Rig。
-
-### 头部缓存
-
-保存时可写出 `cache/head/`，保存头部修订重建中昂贵、可安全复用的中间结果，使打开时跳过重算。它不是权威数据：打开仍按源图、设置与编辑日志完整重建，缓存只预先填入生成器的内存缓存，是否使用由该缓存自身的内容键决定，因此带缓存与不带缓存重建得到逐位相同的模型。
-
-| 路径 | 内容 |
-| --- | --- |
-| `cache/head/manifest.json` | `{format:"psd2live-head-cache", version:1, build, generator, revision, language, entries:[{kind, file, sha256, bytes}]}` |
-| `cache/head/skeleton-bake.bin` | 头部的骨架烘焙：JSON 头（烘焙版本、缓存键、骨架定义、读取集、对未读取对象的重挂父级记录、可选完整哈希）+ 输出模型的二进制 IR（`RigIrBinary`，浮点按原始位保存；不含纹理集、源图清单与变形路径，命中时取自新的基础 Rig） |
-
-- 键：头部 revision ID、程序版本（`Compiler.version`）、生成器常量 `ProjectHeadCache.GENERATOR`（生成逻辑变化而条目自身的键察觉不到时递增）和界面语言；任一不同即整体忽略。条目内的骨架缓存键（含 `SkeletonRig.BAKE_VERSION`、烘焙读取的全部内容与语言）再决定是否命中。
-- 只缓存骨架烘焙（冷启动约 5–7 s，命中约 1–7 ms）；单个条目超过 64 MB 不写出。保存时取进程内最近使用、骨架定义与头部相同的烘焙；没有则不写缓存。`-Dpsd2live.headCache=false` 关闭写出与读取。
-- 打开时清单格式、键或条目校验和不符，条目缺失、截断或无法解码，都只记日志并丢弃，从不导致打开失败；读取后删除解包目录中的 `cache/`。
-- 缓存位于 `history/`、`document/` 之外，不进入 revision ID、文档节点或历史；没有该目录的归档照常打开。归档清单照常列出并校验这些文件。此前的 v2 程序把它与其余条目一起解包后不读取，仍可打开带缓存的归档；它们再次保存时不保留该目录。
-
-### 节点 schema
-
-节点和修订索引的 schema 只在用到新字段时升级，其余节点仍写 schema 1，内容逐字节不变，旧工程保存后节点哈希与修订索引与此前相同：
-
-| schema | 适用 | 新字段 |
+| 级别 | 适用节点 / 索引 | 引入字段 |
 | --- | --- | --- |
-| 节点 1 | 不含下列字段的节点 | — |
-| 节点 2 | `source` 及三种附加源图节点中有图层带 `rect`；`layers` 含 `textureOverrides`；`settings` 含 `atlas` 或 `atlasArrangement` | 见下文纹理字段 |
-| 节点 3 | `source` 或附加源图节点中有图层带 `transform` | 图层整体变换 `[a, b, c, d, e, f]`（`x' = a·x + c·y + e`，`y' = b·x + d·y + f`，画布单位、y 向下），作用于图层的帧（整数边界与 `rect`）；纹理坐标锚定在帧上，生成只读帧。单位变换不写 |
-| 节点 4 | `layout` / `materials` 节点含 Layout 节点引入后新增的字段 | 参考图、参考图层与钉点、绘图、素材的画布与参考标记 |
-| 节点 5 | `clips` 节点含 `expressions`、`pose`，或有动作片段带 `events` | 表情 `{id, name, fade_in, fade_out, entries:[{parameter, blend, value}]}`（`blend` 为 `ADD` / `MULTIPLY` / `OVERWRITE`）；姿势 `{fade_in, groups:[[{part, links?}]]}`；事件 `[{time, value}]` |
-| 节点 5 | `rig` 节点含 `hitAreas` | 点击区域 `{id, name, meshes}`，按判定顺序，见[导出目标](EXPORT_TARGETS.md#点击区域) |
-| 节点 6 | `rig` 节点含 `modifierStack` | 显式有序修改器实例、算法版本、固定目标、配置、休眠覆盖、退休实例 ID 和已应用能力；缺省字段表示旧预设流程，空栈表示无附加预设 |
-| 节点 6 | `clips` 节点有动作带 `file` | 已应用动作保留的稳定文件名，不随普通片段改名而改变 |
-| 节点 7 | `clips` 节点有动作带 `captured_ranges` | 固化曲线对应的参数范围 `{min, max, repeat}`，避免重建时改变原控制点 |
-| 修订 1 | 日志不引用载荷节点 | — |
-| 修订 2 | 日志引用载荷节点，索引列出 `payloads` | `{"$payload": "<sha256>"}` 日志条目 |
-| 修订 3 | 日志含固化点记录 `rig_checkpoint` | 索引的 `rig` 列出记录引用的 Rig 对象，归档在 `rig/objects/` 中保存它们；可同时列出 `payloads` |
-| 修订 4 | 有模拟带烘焙结果 | `rig` 节点中每个烘焙写成 `{"$bake": "<sha256>"}`，索引的 `bakes` 列出它们，内容在 `document/bakes/`；可同时列出 `payloads` 与 `rig` |
+| 节点 1 | 所有不含下述新字段的节点 | 基础字段 |
+| 节点 2 | `source` / 附加源图、`layers`、`settings` | 图层浮点 `rect`、`textureOverrides`、`atlas`、`atlasArrangement` |
+| 节点 3 | `source` / 附加源图 | 图层 2×3 仿射变换 `transform: [a, b, c, d, e, f]`（单位变换不写） |
+| 节点 4 | `layout` / `materials` | 参考图、参考图层与钉点、绘图、素材画布与参考标记 |
+| 节点 5 | `clips` | `expressions`、`pose`、动作片段 `events` |
+| 节点 5 | `rig` | `hitAreas`（点击区域列表） |
+| 节点 5 | `settings` | `rig.eyeParts`（眼部结构纠正） |
+| 节点 6 | `rig` | `modifierStack`（显式有序修改器栈、算法版本、配置、休眠覆盖、输入指纹 `inputFingerprint` 等） |
+| 节点 6 | `clips` | 固化动作保留的稳定文件名 `file` |
+| 节点 7 | `clips` | 固化动作参数范围 `captured_ranges`（`{min, max, repeat}`） |
+| 节点 8 | `clips` | 动作来源记录 `motionSources` |
+| 修订 1 | 修订索引 | 无外置载荷 |
+| 修订 2 | 修订索引 | 外置日志载荷 `payloads`（日志中以 `{"$payload": "<sha256>"}` 引用） |
+| 修订 3 | 修订索引 | 固化点引用的 Rig 对象列表 `rig`（位于 `rig/objects/`） |
+| 修订 4 | 修订索引 | 外置模拟烘焙 `bakes`（`rig` 节点中以 `{"$bake": "<sha256>"}` 引用） |
 
-只读取 schema 1 的程序遇到 schema 2 的节点或修订会拒绝打开，不会丢弃新字段；当前程序读取节点 schema 1–4（`settings` 节点 1–5，`rig` 节点 1–6，`clips` 节点 1–7）、修订 schema 1–4，更高 schema 仍拒绝；不认识 schema 5 的程序遇到带表情、姿势或动作事件的 `clips` 节点拒绝打开，而不是丢掉它们。修订 schema 4 的 `rig` 节点只能引用索引列出的烘焙，打开时按哈希核对每个烘焙文件；此前的程序遇到修订 schema 4 拒绝打开，因此带烘焙的工程保存后不能再用它们打开。修订 schema 3 的索引必须列出 `rig`，打开时逐个核对 `rig/objects/` 中有这些对象，缺少任何一个都拒绝打开；不支持 schema 3 的程序无法从这类修订构建模型，因此拒绝打开。修订 schema 2 必须列出至少一个载荷，日志只能引用自己列出的载荷。保存时，已含 schema 2 节点的修订把 512 字符以上的作者日志条目外置为载荷节点（日志节点中的引用不到 80 字符），每个载荷只写一次，修订索引为 schema 2；只读 schema 1 的程序本就打不开这类修订。不含新字段的文档仍全部写 schema 1，节点与索引逐字节不变。这样长历史的每个修订不再各存一份完整日志，归档体积与保存耗时不再随修订数平方增长。
+读取端校验支持上限：通用节点 1–4、`settings` 1–5、`rig` 1–6、`clips` 1–8、修订索引 1–4；遇到未知节点类型或更高 schema 时拒绝打开，不静默丢弃数据。
 
-### 烘焙文件
+## 固化点、作者态 Rig 与二进制编码
 
-模拟烘焙（`rigEdits.simulations[*].bake`）以顶点偏移数组为主，常占一个修订文档的绝大部分，又在许多修订间不变。它不放在 `rig` 节点中：每个不同的烘焙按字节 SHA-256 存为一个打包 JSON 文件，修订之间共享，改动骨骼等其他 Rig 定义不再复制烘焙。
+- **固化点（`rig_checkpoint`）**：日志条目 `{op, v:1, authored:{header, frame, deformers, meshes}, issues}` 将作者态 Rig 索引与合并问题持久化到日志中；其引用的对象归档于 `rig/objects/`，属于文档内容（机制见[文档层](DOCUMENT_LAYER.md#固化点与再生成合并)）。
+- **作者态 Rig（`rig/revisions/`）**：保存头部、各分支末端与无固化点修订的作者态 Rig 索引（头部含网格到纹理页/图层/中性边界映射、面部参数与绑定键 `binding_key`），通过 `-Dpsd2live.materializedRigs=false` 可关闭读写。导入的 CMO3 模型不写作者态 Rig。
+- **二进制对象编码（`RigIrBinary` / `RigIrObjects`）**：每个对象为框架、单个变形器或单个网格的二进制 IR（浮点按原始位保存），按字节 SHA-256 命名共享。
+  - 读取兼容自 `RigIrObjects.MIN_VERSION`（4）起的全部版本；
+  - 版本 5 起浮点数组按字节平面排列提升 DEFLATE 压缩率；版本 6 加入点击区域；当前最高版本为 **7**（保存动作事件、非参数轨道与逐轨道淡入淡出，不含新增字段的对象仍写版本 6 以保持兼容）。
+- **头部缓存（`cache/head/`）**：保存头部修订的骨架烘焙（`skeleton-bake.bin`，上限 64 MB）与清单（按 revision、`Compiler.version`、`ProjectHeadCache.GENERATOR`、语言与 `SkeletonRig.BAKE_VERSION` 校验）。打开时若校验不符则直接丢弃并回退完整构建；`-Dpsd2live.headCache=false` 可关闭。
 
-打包 JSON（`PackedJson`）无损保存一个 JSON 值：至少 8 个元素、且每个数的文本恰为其 float32 值的规范文本（程序写入 float 时的写法）的数组，在 JSON 文本中替换为 `{"$f32": 序号}`，数值以原始位写在文本之后；其余数值保留原文本，解码得到逐元素相同的 JSON。布局：魔数 `P2LJ`、版本 1、标志（1 表示文本中没有引用，原值本身含 `{"$f32": …}` 对象时使用）、文本长度与 UTF-8 文本、数组个数，再依次为每个数组的长度及其 float 按字节平面排列（全部 float 的第一个字节，然后第二个……，便于 DEFLATE 压缩）；整数为大端序。
+## 打包 JSON 与核心子结构
 
-### 纹理字段
+- **打包 JSON（`PackedJson`，`document/bakes/<sha256>.bin`）**：用于无损存储模拟烘焙中的大型浮点数组。魔数 `P2LJ`、版本 1、大端整数；长度 ≥ 8 且为规范 float32 文本的数组在 JSON 中替换为 `{"$f32": 序号}`，原始浮点按字节平面附在文本之后。
+- **骨骼子结构（`rigEdits.skeleton`）**：当前版本为 **11**（独立于归档版本 2），保存显式 `connected`、`parameterOverride`、`mirror`、`ik`、`symmetryAxisX`、`savedPoses`、`ikTargets` 与按三角形插值的 `manualWeights`。旧版本缺省补默认值。
+- **纹理与图集字段**（详见[文档层](DOCUMENT_LAYER.md#逐层尺寸纹理集与绘画)）：
+  - 源图层 `rect: [left, top, width, height]`（浮点画布矩形，等于整数边界时不写）；
+  - `textureOverrides: {<图层 ID>: {density?, lock?, pin?: {page, x, y}}}`（位于 `layers` 节点）；
+  - `atlas: {pageSize, maxPages, padding}` 与 `atlasArrangement: {fitStep, tiles: {<图层 ID>: {page, x, y, rotation?, footprint?}}}`（位于 `settings` 节点）。
 
-四项字段均为可选，缺省即旧语义，不参与旧文档的 revision。生成与图集打包读取它们（规则见[文档层](DOCUMENT_LAYER.md#逐层尺寸)）：
+## 作者日志与源图快照
 
-- 源图层 `rect: [left, top, width, height]`：浮点画布矩形（画布单位），即图层在画布上的位置，像素操作不改变它。缺省或等于整数边界时不写出，整数 `left/top/width/height` 仍是外包框，矩形必须位于其中。图层栅格（`raster` 的宽高）可以是任意分辨率，与矩形无关；栅格像素 / 矩形尺寸即该图层的原生密度，两轴可以不同。
-- 文档 `textureOverrides: {图层 ID: {density?, lock?, pin?: {page, x, y}}}`：逐层纹理密度倍率（缺省 1，即栅格原分辨率）、锁定（图集需要缩小时保持密度）与固定图集位置（页、左上角页面像素）；全为默认值的项不写出。位于 `layers` 节点。
-- 设置 `atlas: {pageSize, maxPages, padding}`：图集预算。缺省时预算为旧的 `atlasSize` / `texturePadding` 加默认页数 8；缺少的子字段同样回退到这两项。
-- 设置 `atlasArrangement: {fitStep, tiles: {图层 ID: {page, x, y, rotation?, footprint?: {cell, columns, rows, bits}}}}`：保存的图集布局。`x`、`y` 为图块未旋转矩形的左上角，`rotation`（度，缺省 0）为绕图块中心的旋转，方向与 Umamo 的放置相同（y 向下时为顺时针）。缺省时每次重建自动排布（旧语义）；存在时各图块保持其位置，所有未锁定图块使用 `fitStep / 4096` 的共同 fit。`footprint` 为网格在图层栅格上覆盖的单元格（每格 `cell` 栅格像素，`bits` 为按行排列的位图，Base64 编码的 `BitSet`），带 footprint 的图块只写入这些单元格。新导入的工程保存其首个布局。
+有序日志 `rigEdits.authoringJournal` 记录可重放的编辑命令，旧版静态字段按原顺序兼容读取且不改写历史节点：
 
-## v1 兼容与迁移
+- **常规与结构命令**：参数创建/更新/删除、独立 Warp 新建（`warp`）、通道与几何关键形编辑（`canvas_geometry` v2 采用稀疏量化增量）均按提交顺序重放。
+- **网格创建与替换**：`canvas_mesh_create` 记录原生成输入中不存在的新建网格；`canvas_mesh_rebuild` 记录拓扑替换及插值来源；`mesh_generation_baseline` 记录网格生成基线。
+- **拆分与删除**：生成模型上的拆分写 `art_primitive` 并紧跟 `rig_checkpoint`；图层真删除写 `layer_delete` 并预先写入固化点；旧版 `canvas_source_partition` / `canvas_depth_split` 与软删除 `deletedLayerIds`（及 `layer_membership` 标记）仅作兼容读取。
+- **附加源图快照**：可选 `generationSource`（冻结的生成输入形状）与 `meshSource`（显式网格重建/唇部轮廓输入）与当前 `source` 共用去重 PNG blob。
 
-v1 归档仍可打开。v1 把每个修订保存为一个完整快照：
+## v1 兼容、工作目录与恢复
 
-| 路径 | 内容 |
-| --- | --- |
-| `workspace/<projectId>/HEAD.json`、`history/nodes/` | 当前节点、节点顺序与节点元数据 |
-| `workspace/<projectId>/history/snapshots/` | 每个修订的完整文档：源图层、配置、结构与编辑覆盖 |
-| `workspace/<projectId>/blobs/` | 去重 RGBA 栅格（PNG） |
-| `workspace/<projectId>/assets/`、`views/`、`view-images/`、`workflow/`、`tasks.json` | 辅助数据 |
+- **v1 迁移**：仍可无损打开 v1（每修订整份快照位于 `workspace/<projectId>/history/snapshots/`），下次保存自动升级为 v2 并在同目录保留 `<名称>.v1.psd2live` 备份。
+- **工作目录优化**：打开 v2 时仅解码头部修订，其余修订按需解码；工作目录 `archive/` 镜像复用已拆分的 v2 节点，`history/journal/` 与 `history/bakes/` 跨修订分块共享日志与烘焙；PNG 通过硬链接复用，避免重复编码。
+- **原始来源与恢复**：导入 PSD/CMO3 时将原始字节复制到工作目录 `sources/<sha256>.<格式>` 并在 `workspace.json` 记录 `originalSource`。自动恢复写入 `recovery.json`（schema `version: 1`），记录加载身份、HEAD、持久姿态与任务记录，正常保存或放弃退出后清理。
 
-其余条目（`manifest.json`、`source/`、`workspace.json`、`images/`）与 v2 相同。打开 v1 时直接读入这些快照，内存中的文档与 v2 一致；下一次保存写出 v2，并在替换目标文件前把原 v1 文件另存为同目录的 `<名称>.v1.psd2live`（已有同名备份时不覆盖）。迁移只改变存储布局，所有修订、分支、注释、素材、观察图与任务记录原样保留。工作目录内部仍使用快照布局：打开时把归档解包为快照；保存不经过快照，直接把内存中的历史编码、拆分为 v2 节点写入暂存目录。
+## 校验边界与入口
 
-工作目录的快照与 v1 不同处只有共享内容：新写入的快照把非空 `rigEdits.authoringJournal` 写成 `{count, chunks:[键...]}`，条目按内容分块保存在 `history/journal/<键>.json`（块在摘要选中的条目后结束，平均约 4 条、不超过 16 条或约 64K 字符；键为块内各条目 SHA-256 的 SHA-256）；64K 字符以上的 `rigEdits.importedCmo3` 写成 `{payload: sha256}`，内容在 `history/payloads/<sha256>.txt`；模拟烘焙写成 `{"$bake": sha256}`，内容为 `history/bakes/<sha256>.bin`（与归档相同的打包 JSON，同一烘焙在各修订间只读一次、解码为同一对象）。追加条目只新增末尾的块，之前关闭的块在修订间共享。读取时按键核对后还原为原快照，键顺序不变；打包成 v2 前同样先还原，因此归档节点不受影响。快照改为紧凑 JSON。不支持分块的旧程序读到对象形式会报错，而不会丢掉日志。v2 解包也按这种共享形式写出快照，读取时同一条目在各修订间只解析一次、共用同一对象（不只限于共享的块：日志末块在日志结尾截断，相邻修订的末尾条目由按内容去重合并）；旧版写出的完整快照照常读取，两种快照可以混存。
+- **校验边界**：打开时校验归档版本（1 或 2）、清单、全部文件与节点哈希、schema 上限、载荷/烘焙/Rig 对象引用及 HEAD；拒绝重复条目与路径越界；解包上限为 1,000,000 条目与 64 GiB 实际解压数据。
+- **入口**：UI 导入 PSD（`Ctrl+Shift+O`）、打开（`Ctrl+O`）、保存 / 另存为（`Ctrl+S` / `Ctrl+Shift+S`）；MCP 提供 `project_save`、`project_save_as`、`project_open`、`history_checkpoint`、`history_list`、`history_checkout`。
 
-内部文件名可使用逻辑 ID 的哈希，不能由显示名推断。PNG 保留透明像素下的 RGB；不同修订共享栅格资源。
-
-## 保存和恢复
-
-导入 PSD / CMO3 时，先把原始字节复制到工作目录的 `sources/<sha256>.<格式>`，再从这份副本解析。外部路径只用于来源说明，原文件移动、删除或改写不影响保存。`workspace.json` 的 `originalSource: {format, sha256}` 描述这份来源，保存复核副本摘要，打开归档时核对并接管来源。没有描述符的旧工程仍可打开；图片创建或缺少原始来源的工程从根历史源图生成 PSD，导入 CMO3 的模型继续保留文档中的原始载荷。
-
-自动恢复使用工作目录中的 `recovery.json`（schema `version: 1`，不改变归档 v2）：包含加载身份、Runtime state、历史 HEAD、持久辅助数据、工作区 presentation 与任务记录。先写历史和引用资源，再原子更新检查点，最后更新会话恢复指针；姿态、快照、注释、可见性或工作区内容独立变化也触发恢复写入，实时帧和纯展示变化不触发。恢复检出检查点 HEAD 并还原这些内容，保持未保存；旧工作目录没有检查点时按历史兼容恢复。任务记录不自动重启执行。
-
-后台写入按目的地确认实际落盘版本。等待中的完整快照可合并，较早凭据由覆盖它的完整版本确认；失败保留在对应目的地，只由同目的地的成功重试清除。保存等待工程相关的关键凭据，无关观察资源的写入不会掩盖恢复失败。正常保存 / 放弃退出排空队列后删除匹配的恢复指针并释放拥有的解包目录；异常退出保留恢复资源。排空超时保留登记，下次启动仅回收没有活进程和恢复引用的已登记临时目录。
-
-骨骼数据位于配置的 `rigEdits.skeleton`，当前骨骼子结构版本为 9（不改变工程格式版本）。骨骼保存显式 `connected`（缺省兼容旧坐标推断）、副本 `parameterOverride`、`mirror` 配对和 `ik` 求解设置；骨架保存 `symmetryAxisX`、命名 `savedPoses`、以骨骼 ID 为键的 `ikTargets`，以及以画元 ID 为键的 `manualWeights`。手工权重包含静止画布 `positions`、`triangles` 和每顶点骨骼 ID → 权重的 `weights`，使加密顶点通过三角形插值读取。旧工程缺省读取为空手工权重、无固定目标和默认 IK 设置，仍可继续编辑。
-
-保存捕获不可变状态，按顺序写入同目录临时文件、校验清单，再原子替换目标。不支持原子替换时报告失败并保留旧工程。捕获后发生的新编辑仍属于未保存内容。
-
-保存不重复编码已有内容：工作目录中已有的栅格 PNG 以硬链接（不支持时为保留修改时间的复制）放入暂存目录，不再从像素重新编码。修订的拆分结果同样只算一次：工作目录的 `archive/` 镜像保存每个已保存或已打开修订的 v2 索引（`archive/revisions/<快照键>.json`：`{version, index, rasters}`）及其引用的文档节点（`archive/document/`），保存时直接链接这些文件，只为新修订编码、拆分与计算哈希，因此再次保存的耗时随改动量而非历史长度增长。打开 v2 归档时，按当前规则拆分的修订（无内联烘焙；含 schema 2 节点时长日志条目已外置）连同其节点直接移入镜像，打开后的第一次保存也只处理新修订；其余修订在保存时重新拆分。镜像记录版本不同或缺少文件时照常拆分；归档写入时核对 `document/` 下每个条目的 SHA-256 与文件名一致，镜像文件损坏会使保存失败而不会写出错误归档。写归档时每个文件只读一次，SHA-256 与 CRC-32 在写入时计算并据此生成清单；`STORED` 条目的摘要按条目名、长度和修改时间在进程内缓存（打开工程解包时也会记下），未变化的栅格再次保存时只复制不重算。临时文件写完并 `fsync` 后，以流式读回核对：条目集合恰为写入的条目加清单，每个条目的长度与 CRC 与写入时一致，清单字节相同；不再把归档解包到磁盘重算哈希。缓存失效不会写出错误归档：`STORED` 条目写入时按 CRC 与长度检查实际字节，读回再核对一次，任何不符都使保存失败并保留原文件。打开时的完整 SHA-256 校验不变。
-
-打开时只读取并解码头部修订；其余修订在第一次用到（切换历史、观察、保存需要它们的内容）时才读取，同一工作目录读取的修订共享日志条目、烘焙与栅格。打开 v2 归档时，按当前规则拆分的修订不写出工作快照，第一次用到时直接由镜像中的节点拼回（各节点、条目与 Rig 对象引用在解包时已逐个核对）。保存不为未读取的修订解码：其固化点 Rig 对象由镜像索引列出，作者态 Rig 按节点的修订 ID 查找。历史中每个不同的栅格只解码一次，一个修订的栅格由多个线程并行解码（线程数受核数和堆内存限制）。工作目录自己写出的 8 位 RGBA/RGB、非隔行 PNG 直接解码为 RGBA 字节，其他 PNG 经 ImageIO 读取；结果都与栅格摘要核对，核对通过的摘要直接填入修订与 Rig 阶段缓存，不再重复计算。素材清单的检查只读素材元数据并确认栅格文件存在，不解码像素（像素在载入素材时核对），且每次打开只检查一次。
-
-当前内容与 HEAD 相同时，普通保存不新增历史；显式 `checkpoint` 可在未变化时留点。保存失败不应被当作已持久化，需检查界面错误。
-
-所有分支保留。撤销沿父节点，重做有多个后继时选择分支；从旧节点编辑会创建新分支。改标题、备注或隐藏分支不改写原始节点，不删除素材。
-
-新参数定义的创建、更新、删除写入 `rigEdits.authoringJournal`，按照实际编辑顺序重放；因此参数删除在此前关键形和最后一次默认值更新之后执行。旧版静态参数覆盖字段保持原读取顺序，已有快照、revision 和节点 ID 不被重写。通道关键形与几何编辑同样持久化。
-
-内部网格替换记录 `canvas_mesh_rebuild` 同样位于有序 journal，保存父级局部顶点、三角形、源画布纹理坐标、旧顶点插值来源和 Glue 顶点映射；可选 `neutral_bounds` 保存替换网格的中立画布边界。导入 CMO3 的画布基形首次替换可保存 `previous_parent_points`：重放先将普通及混合关键形重基到这些父级中性顶点，再迁移到新拓扑，已有路径沿原三角形转换。重放核对旧网格几何 SHA-256、父级和源图身份（记录的父级若已不由基础生成产生，例如启用骨架后的手臂下垂 Warp，则改为只核对顶点数，并把顶点经记录点到画布纹理坐标的仿射拟合换到当前父级空间，见 [DOCUMENT_LAYER](DOCUMENT_LAYER.md#父级不再生成)），从当前贴图位置重建 UV，并迁移关键形、混合形、路径、顶点组和 Glue。独立网格设置变更保留此前日志并追加有序替换，不改写旧创建记录或历史，也不改变工程格式版本。此为内部重放格式。
-
-内部创建记录 `canvas_mesh_create` 保存原生成输入中不存在的网格：固定 ID、源图与图层身份、透明覆盖边界、父级及部件、静态材质、局部顶点/三角形、画布纹理坐标、生成参数/关键形/通道和路径。重放重新解析当前图集，要求网格 ID 未存在（带 `replace: true` 的记录替换已有同 ID 网格并保留其绘制顺序与部件位置，没有则创建；导入图片放置时，若网格已在检查点的 Rig 中，写的就是这种记录）、父级与源图可解析，验证几何、关键形及栅格尺寸。普通透明图层及嘴部首次绘制可见像素时自动创建网格；之后清空保持创建几何与绑定。网格设置变更更新当前候选中的创建几何并持久化重绑路径和权重，之前的历史快照保持原样。此为内部格式，不改变工程格式版本。
-
-旧版的内部分区记录 `canvas_source_partition`（新版本只在导入 CMO3 模型上写出）保存原网格 ID、局部几何指纹、父级、每个原顶点所属分区，以及新网格/源图 ID、名称、可见性、局部顶点、三角形、源画布纹理坐标和顶点插值来源。重放在原日志位置复制绑定并重映射当前图集；原层软删除在全部编辑重放之后过滤。连通块按原顺序迁移 Glue；模拟目标、已有烘焙偏移和 Glue 角色写入同一文档候选。原始生成输入新增透明占位以保留贴图覆盖，已有历史不改写，也不改变归档格式版本。
-
-内部画元记录 `art_primitive` 记下生成模型上的多边形、连通块与前后分层拆分：在记录位置删除 `supersedes` 中的网格，部件取而代之。原图层从 `source` 中移除，只保留在冻结的 `generationSource` 中，不加入 `deletedLayerIds`；部件是普通源图层。拆分是一次再生成：原网格由生成器生成时，记录为版本 2（`v: 2`），只声明生成器据以生成部件的内容（静止画布网格、图层、分类，`authored` 为空对象），原网格上的用户修改经三方合并带到部件上；原网格不是生成的（日志创建的网格）时，记录为版本 1，部件带着全部数据作为用户对象。两种情况下记录之后都紧跟一个 `rig_checkpoint`，记录本身不再重放。字段与生成输入的处理见[文档层](DOCUMENT_LAYER.md#拆分物化画元记录-art_primitive)。
-
-较早版本写下的记录仍可读取：版本 1 记录带着部件的全部数据，版本 2 记录在 `authored` 中保存与生成值不同的材质与用户数据、`geometry_residual` / `channels_residual`，并紧随 `generated_override`；它们之后没有固化点时照旧重放。这样的工程第一次编辑时，在原日志末尾写入当前作者态 Rig 的固化点，此后不再重放这些记录（见[文档层](DOCUMENT_LAYER.md#旧版重放)）。旧工程中的 `canvas_source_partition`、`canvas_depth_split` 同样处理，归档格式版本不变。
-
-内部 `mesh_generation_baseline` 标记保存此前全局网格、逐层覆盖及 alpha 阈值，只影响基础生成。文档当前设置仍表示实际请求；后续网格更新、重置及全局调整从保存的网格输入或当前像素生成替换，在实际父级中性坐标追加 `canvas_mesh_rebuild`。普通、分区、新建及导入 CMO3 网格使用同一替换流程，普通/混合关键形、路径、顶点组、Glue 及模拟烘焙偏移迁移到新拓扑；烘焙保留旧指纹和质量指标，更新顶点数，继续报告输入陈旧。已删除网格也先重生再过滤，恢复使用新拓扑。旧文档只在实际网格修改的新候选中增加标记，旧 revision、历史节点及归档版本不变。导入模型只规范化已替换网格的贴图地址；完全透明的源图保留已有拓扑。每次替换插值前一拓扑的编辑偏移，拓扑变粗后重置设置不能恢复已经丢失的高频细节。
-
-删除图层写日志记录 `layer_delete`（`{op, layer_id, meshes}`，作者态 Rig 删除这些网格及引用它们的遮罩、Glue、路径和权重），图层同时离开 `source` 与生成输入，构建在该记录前写固化点。以下只适用于旧版本的软删除：它使用文档已有的 `deletedLayerIds`，不抹除源像素或有序编辑，也不修改旧历史节点。含创建记录、源图分区、深度拆分或内部 `layer_membership` 标记的工程，在重建/导出时先恢复完整生成输入和编辑，再过滤已删除图层及派生嘴唇，清理活动模型中的遮罩引用、Glue、路径和顶点组；恢复重新重放保存的 ID 和绑定。普通工程首次实际删除或恢复，在新候选中保存当前生成范围及全部源图/Drawable 身份，并追加只有 `op` 字段的 `layer_membership` 标记；恢复后保留该身份基线。导入 CMO3 沿用原模型的 ID 和坐标系，只追加标记。没有上述记录的旧文档仍按原生成规则读取，不自动升级或改写已有 revision、节点。删除期间网格设置变更也重生隐藏网格并保存重绑路径/权重，贴图下限使用完整输入。GUI 与 MCP 的删除、指定/全部恢复共用候选提交，重复操作不追加历史。沿用已有 journal 和基线字段，不改变归档格式版本。
-
-历史文档可选的 `generationSource` 与当前源图使用相同的画布、图层和栅格 blob 格式，保存生成基础 Rig 所需的原始栅格形状。当前 `source` 提供绘画后的实际像素；生成坐标系和基础拓扑使用保存的输入，再按源画布坐标将 UV 重映射到当前贴图。收紧裁剪时补足透明覆盖，避免旧网格采到相邻图片。可选 `meshSource` 使用相同编码，更新显式重建或首次创建的目标图层输入，保存生成嘴唇的轮廓和颜色；保留网格绘画保持该输入。冻结生成输入之后新增、尚不在其中的图层（如 Agent 添加的图片）按当前像素生成；首次绘画或替换其图片时，候选先把它改前的像素按其网格描轮廓的方式写入 `generationSource`：`meshTrace = CANVAS` 按画布分辨率（每画布单位一像素、整数边界），`TEXTURE` 按贴图原密度铺到整数边界（浮点矩形折算进栅格），使保留网格的绘画不改变拓扑，重建网格则从原网格迁移。深度拆分前片、画元部件与分区片段仍按各自记录；再次放置资产图层时移除该条目，网格跟随新放置重新生成。已有 revision 不补写。即使顶点未改变，派生贴图输入的更新也属于持久变化。可选 `placementSource` 同样保存源图格式，保留图片文件导入时裁剪后的原像素，用于识别文件导入图层；导入与放置不再重采样像素，只改变图层画布矩形（`rect`），旧版本按边界缩放过的图层再次放置时恢复为该原像素。四种源图及历史节点共用去重 PNG blob。新增字段缺省时不改变旧 revision 或历史节点。
-
-GUI 捕获的画布像素与 MCP 栅格手势进入同一文档候选；完全擦空即使传入重建标志也保留图层、基础网格和绑定，不隐式软删除。CMO3 绘画保留未编辑网格的原图集与 UV，仅为已绘画网格追加贴图页。
-
-重开工程由修订保存的作者态 Rig 或日志最后一个固化点构建模型，两者都没有时由源图、设置和编辑日志重建。原生句柄、网络连接、正在执行的任务和动画时钟不保存；保存的 Agent 任务是记录，不会自动恢复执行。
-
-已提交姿态及参数锁在运行时辅助状态中按工作区保存；归档仍投影为 `workspace.json` 的原工作区/画布字段。保存逐工作区使用捕获的持久值和锁，排除 GUI 临时显示值及求值缓存。旧姿态在查询、预览修改和快照应用时按当前参数定义规范化，读取和逻辑无变化不改写旧记录或历史节点。复制工作区会登记复制的持久姿态。
-
-`workspace.json` 可选的 `assetCatalog` 保存 `{version:1, assets:[ID...], workflow:[ID...]}`，记录已提交素材及参考/配准的成员集合；资源仍使用现有辅助目录，不进入 Rig journal。素材写入推进运行时持久 state，不改变 Rig revision 或历史节点。保存按捕获清单复制资源，排除后来提交的素材。旧文件缺少清单时，在打开阶段从已有不可变记录固定成员，不改写历史；新工程从空清单开始。打开同时检查清单成员存在、工程身份和参考关系。素材检查/试拼只使用捕获的成员，失败或提交前取消不会发布候选文件。
-
-## 校验边界
-
-打开时校验版本（1 或 2）、清单、哈希、文档节点哈希与 schema、载荷引用、栅格、历史引用与 HEAD。不认识的文档节点类型或更高 schema 拒绝打开，不会丢弃内容。拒绝重复条目、路径越界和不支持版本；解包限制为最多 1,000,000 条目、实际解压数据 64 GiB。不要依赖 ZIP 声明尺寸绕过限制。
-
-可解压查看，但手工修改需同步全部引用与清单哈希。常规操作使用界面和历史工具。旧 `.rgba.gz` 恢复存储属于兼容读取，不是新工程的主写入格式。
-
-## 入口
-
-- 导入 PSD：`Ctrl+Shift+O`；打开工程：`Ctrl+O`。
-- 保存 / 另存为：`Ctrl+S` / `Ctrl+Shift+S`。另存为默认放在当前工程同目录，建议的文件名既不是当前工程文件也不与已有文件重名（`名称-2`、`名称-3`…）；目标已存在时在窗口内确认覆盖，目标正是当前工程文件时另行说明。编辑仍在应用时请求的保存或另存为会排队并在状态栏提示，编辑完成后执行；排队的另存为不会被随后的 `Ctrl+S` 降级为普通保存。系统文件对话框以主窗口为父窗口；已有一个打开时再次请求会把它提到前面。
-- MCP：`project_save`、`project_save_as`、`project_open`，以及 `history_checkpoint`、`history_list`、`history_checkout`。另存为和打开使用绝对路径，不需要先在 UI 选择目的地。修改请求使用当前 `project_id`、不透明 `state` 和唯一 `request_id`；同一节点重开也会使旧状态失效。公开摘要不等于所有内部工程字段均可查询，见 [MCP 契约](../agent/MCP_AUTHORING.md)。
-
-实现：[ProjectArchive](../../../src/main/kotlin/io/github/psd2live/project/ProjectArchive.kt) · [ProjectFormatV2](../../../src/main/kotlin/io/github/psd2live/project/ProjectFormatV2.kt) · [ProjectRepository](../../../src/main/kotlin/io/github/psd2live/project/ProjectRepository.kt) · [WorkspaceStore](../../../src/main/kotlin/io/github/psd2live/project/WorkspaceStore.kt)。
-
-独立 Warp 新建保存在有序 `authoringJournal` 的 `warp` 命令中，记录固定 ID、父级、网格列表及拟合选项；新命令不追加旧静态 Warp/structure 字段。旧版 Warp 记录仍按原重放顺序读取，已存历史节点不改写。
-
-修改器实例可保存 `inputFingerprint`，作为昂贵求值的完整上游输入身份；模拟烘焙与该身份随栈进入 `rig` 节点及文档修订。它独立于配置，旧实例缺省时继续按旧烘焙指纹验证，首次候选准备后补记完整身份。
-
-动作修改器固化的片段可记录 `captured_ranges`，保存每条轨道固化时的参数最小值、最大值和循环属性。含此字段的 `clips` 节点使用 schema 7；范围未变化时重建不再改写已固化的曲线控制点，实际调整范围后才整理曲线并更新记录。不含此字段的节点沿用原 schema。
+实现：[ProjectArchive](../../../src/main/kotlin/io/github/psd2live/project/ProjectArchive.kt) · [ProjectFormatV2](../../../src/main/kotlin/io/github/psd2live/project/ProjectFormatV2.kt) · [ProjectRepository](../../../src/main/kotlin/io/github/psd2live/project/ProjectRepository.kt) · [WorkspaceStore](../../../src/main/kotlin/io/github/psd2live/project/WorkspaceStore.kt)

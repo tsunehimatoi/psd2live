@@ -11,7 +11,7 @@
 
 | 工作流 | 文件 | 作用 |
 | --- | --- | --- |
-| **CI** | `.github/workflows/ci.yml` | `push` / `pull_request` 到 `master`（及 `main`）时，在 Ubuntu 与 Windows 的 x64 和 arm64 上跑 `./gradlew test`。不下载 Cubism SDK，不设置 `PSD2LIVE_INCLUDE_CUBISM`。 |
+| **CI** | `.github/workflows/ci.yml` | `push` / `pull_request` 到 `master`（及 `main`）时，在 Linux、Windows 与 macOS 的 x64 / arm64 上运行 `./gradlew test`（x64 另跑 `pluginBuildTest`）、构建原生运行时并验证打包后的启动器与算法 worker（macOS 构建并验证 DMG）。不下载 Cubism SDK，不设置 `PSD2LIVE_INCLUDE_CUBISM`。 |
 | **Release Cubism** | `.github/workflows/release-cubism.yml` | 手动 `workflow_dispatch` 或推送 `v*` 标签时，打包 Windows、Linux 和 macOS 的 x64 与 ARM64 版本，并可创建 GitHub Release。Windows x64 和 Linux 从私有来源取得 SDK 并编译预览桥。Windows ARM64 和 macOS 使用内置预览。 |
 
 ## 公开仓库与 SDK 泄漏（必读）
@@ -66,7 +66,9 @@
 - ARM64 包尚未实机测试。附件有 ARM64 包时，`release_notes.py` 会在下载区列出这个限制。Linux ARM64 构建所用的 Cubism Core 属于 SDK 的实验版本。
 - v1 不做脆弱的 GUI 冒烟；Linux 侧以 `.deb` 存在且非空为准。
 - Windows 包打两遍：第二遍加 `-Ppsd2live.ffmpegDir=<目录>`，把固定版本的 Gyan.dev ffmpeg essentials 构建（GPLv3，下载后校验 SHA-256，并检查视频与动图导出用到的编码器）连同其 `LICENSE.txt`、`README.txt` 放进应用的 `resources/ffmpeg/`。升级 ffmpeg 时同时修改工作流中的 `FFMPEG_URL` 与 `FFMPEG_SHA256`。Linux 包不内置 ffmpeg。
-- Windows 安装包由 `packageExe` 用 Inno Setup 6 从应用镜像构建，脚本为 `packaging/windows/psd2live.iss`；`ISCC.exe` 依次取 `-Ppsd2live.iscc`、环境变量 `ISCC`、Inno Setup 6 的默认安装目录，工作流用 Chocolatey 安装 Inno Setup。文件就地复制，不像 MSI 那样先把旧文件移到 `Config.Msi`。默认为所有用户安装（需管理员），也可在启动时的对话框或用 `/CURRENTUSER` 只为当前用户安装；升级时装回已安装的目录并沿用当时的安装方式，先删除上一版的 `app`、`runtime` 目录再复制，安装目录中用户自己的文件保留。带与不带 ffmpeg 的包共用同一 AppId，互相替换。安装前若有 PSD2Live 从安装目录运行，会提示关闭后重试（静默安装直接中止）。3.1.x 及更早版本是 jpackage 生成的 MSI：安装程序按其升级码找到它们，默认装到它们的目录，并在复制文件前先清掉它们记录的安装目录（3.0.0 及更早版本卸载时会清空该目录）并删掉它们安装的文件，再用 `msiexec /x` 静默卸载，这时 MSI 只做反注册，不必再把文件移进 `Config.Msi`；卸载日志写在 Setup 日志旁（`PSD2Live MSI removal.log`）；只为当前用户安装而旧版为所有用户安装时，会请求管理员权限。卸载时询问是否同时删除用户数据（默认否；运行应用的 `--clear-user-data`，以运行卸载程序的账户执行；命令行卸载可传 `/CLEARUSERDATA=1`）。每次安装与卸载都会在 `%TEMP%` 写日志（`Setup Log *.txt`）。
+- **Windows 安装包**：由 `packageExe` 使用 Inno Setup 6（`packaging/windows/psd2live.iss`）从应用镜像打包；`ISCC.exe` 依次查找 `-Ppsd2live.iscc`、`ISCC` 环境变量与默认安装目录。
+  - 默认所有用户安装，支持对话框或 `/CURRENTUSER` 仅当前用户安装；升级时就地替换 `app/` 与 `runtime/` 并保留安装目录中的用户文件；带/不带 ffmpeg 的包共用同一 AppId 可互相覆盖。
+  - 若检测到旧版 3.1.x 及更早的 MSI 安装，安装程序会自动迁移目录并静默卸载旧 MSI；卸载时可选择同时清理用户数据（调用 `--clear-user-data`，命令行可用 `/CLEARUSERDATA=1`），安装/卸载日志写入 `%TEMP%\Setup Log *.txt`。
 - 在许可允许范围内分发含 Cubism 预览桥的应用包。SDK 压缩包、头文件、库文件和示例只用于私有构建。
 
 ## 许可提醒

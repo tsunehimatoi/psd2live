@@ -7,275 +7,276 @@
 
 # PSD2Live
 
-**An open-source 2D character rigging and animation editor**
+**Open-source 2D character rigging and animation editor**
 
-It builds a movable first version from a layered PSD, then lets you refine shapes, rig a skeleton, set up physics and simulation, and author animation in the same workspace,<br>
-then export to Cubism, VTube Studio, the built-in runtime, the web, a game engine, or video.
+Automatically build a playable first pass from a layered PSD, then refine shapes, rig skeletons, run physics and simulation, and animate in the same workspace,<br>
+before exporting to Cubism, VTube Studio, the bundled runtime, web, game engines, or video.
 
-[![Release](https://img.shields.io/github/v/release/tsunehimatoi/psd2live?label=download)](https://github.com/tsunehimatoi/psd2live/releases/latest)
+[![Release](https://img.shields.io/github/v/release/tsunehimatoi/psd2live?label=Download)](https://github.com/tsunehimatoi/psd2live/releases/latest)
 [![License](https://img.shields.io/badge/license-GPL--3.0%20%2F%20MIT-blue)](#license)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)](#download)
 [![Cubism](https://img.shields.io/badge/Cubism-3.0%20%E2%80%93%205.3-ff6b9d)](#export-and-playback)
-[![MCP](https://img.shields.io/badge/MCP-180%2B%20ops-8a63d2)](#connect-an-agent-mcp)
+[![MCP](https://img.shields.io/badge/MCP-Local%20Server-8a63d2)](#connect-an-agent-mcp)
 
-[Download](https://github.com/tsunehimatoi/psd2live/releases/latest) · [Quick start](#quick-start) · [Documentation](docs/en/README.md) · [Changelog](docs/en/CHANGELOG.md) · [Roadmap](docs/en/ROADMAP.md)
+[Download](https://github.com/tsunehimatoi/psd2live/releases/latest) · [Quick Start](#quick-start) · [Documentation](docs/en/README.md) · [Changelog](docs/en/CHANGELOG.md) · [Roadmap](docs/en/ROADMAP.md)
 
 </div>
 
-PSD2Live is a complete 2D character-rigging toolchain. It generates meshes, deformers, parameters, motions, and physics from a layered PSD, lets you keep editing them in the desktop editor, and compiles the result to Cubism, the built-in runtime p2lrt, and several general-purpose formats. It has its own evaluation engine, project format, and branch history. One-click generation is the starting point. Every change is stored as a replayable edit and still applies after regeneration.
+PSD2Live is a complete 2D character rigging toolchain. It generates meshes, deformers, parameters, motions, and physics from a layered PSD, lets you refine everything in a desktop editor, and compiles to Cubism, its own `p2lrt` runtime, and other common formats. It ships with an independent evaluation engine, project format, and branching history. One-click generation is only the starting point: every manual edit is stored as a replayable operation and stays intact when you regenerate.
 
 > [!NOTE]
-> Cubism is the primary export target, and it does not define the limit of the editor's capabilities. Features Cubism lacks, such as skeletons and 2D simulation, are baked on export into native deformers, parameters, keyforms, and pendulums. The delivered model does not depend on PSD2Live.
+> Cubism is the primary export target, not the ceiling of what PSD2Live can do. Features Cubism lacks—skeletons, 2D simulation, non-destructive modifiers—are baked on export into native deformers, parameters, keyforms, and pendulums. Delivered models do not depend on PSD2Live.
 
-## Who it is for
+## Who It Is For
 
-| You are | What PSD2Live does |
+| If you are | What PSD2Live can do |
 | --- | --- |
-| **A beginner who only wants a model that moves** | Name the layers to the convention, import, pick a preset, and in a few minutes get a model with idle, blink, nod, and hair physics. Export it straight to VTube Studio or the web |
-| **New to modeling and want to hand the work to AI** | The local MCP server lets agents such as Claude Code and Codex read and edit the project directly. Every step enters the same history, and you can inspect and undo it in the interface |
-| **Experienced and want to skip the repetitive work** | Generate meshes, deformer chains, facial parameters, and physics in one step, then refine each item on the canvas. Manual edits are stored as replayable edits and still apply after regeneration |
-| **Looking for an open-source alternative** | The editor, the engine, and the project format are all open source. You can edit, preview, and export `.moc3` / `.cmo3` without the official SDK |
-| **Past what Cubism itself can do** | Tools Cubism does not have, such as skeletons and IK, 2D cloth and hair simulation, and an automatic skeleton, are baked into native structures on export |
-| **Putting the character into your own program** | The open-source Rust runtime p2lrt connects to C / C++, .NET, Android, the web, and Godot, and includes a software renderer. You can also export video, image sequences, and Spine, glTF, and Unity (experimental) |
+| **A beginner who just wants a moving model** | Name and split your layers by convention, import, pick a preset, and get a model with idle, blink, nod, and hair physics in minutes—ready to export to VTube Studio or the web |
+| **Unfamiliar with rigging and want AI to help** | The local MCP server lets agents like Claude Code and Codex inspect and edit the project directly; every step enters the same undo history so you can review and revert in the UI |
+| **Experienced and tired of repetitive setup** | Generate meshes, deformer chains, facial parameters, shadows, and physics in one click, then refine on the canvas; manual edits are saved as replayable operations and survive regeneration |
+| **Looking for an open-source alternative** | Editor, engine, and project format are all open source; edit, preview, and export `.moc3` / `.cmo3` without relying on the official SDK |
+| **Wanting capabilities beyond Cubism** | Skeletons and IK, 2D cloth and hair simulation, world lighting and shadows, modifiers, and custom algorithm plugins—all baked into native structures on export |
+| **Embedding characters in your own app** | Open-source Rust runtime `p2lrt` for C / C++, .NET, Android, web, and Godot with a built-in software renderer; also exports video, image sequences, and Spine, glTF, and Unity (experimental) |
 
-## Core capabilities
+## Core Capabilities
 
-| Module | Capabilities |
+| Area | Capabilities |
 | --- | --- |
-| **Automatic generation** | Recognizes Chinese, English, Japanese, and Korean layer names. Adaptive meshes, a head-and-body deformer chain, facial parameters, idle / blink / nod / head-shake motions, hair physics, and cloth simulation |
-| **Canvas editing** | Seven modes: select, deform, edit, simulate, skeleton, paint, and preview. Deform brushes, mesh-topology editing, layer splits and depth splits, Warp / Rotation, and Glue |
-| **Skeleton and simulation** | Automatic skeleton, FK / IK, and preset motions. XPBD cloth and hair simulation. All of it bakes into native Cubism structures |
-| **Animation and physics** | Timeline, keyframes, and curves. Visual pendulum editing. Evaluation matches the Cubism Native Framework |
-| **Textures** | Atlas packing, per-layer texture density, and optional 2× / 4× upscaling |
-| **Compile and export** | Every target compiles from the same neutral rig IR, and each export writes a loss report |
-| **p2lrt runtime** | An open-source Rust runtime: a C ABI, a software renderer, a WebAssembly web player, a Godot 4 node, and .NET and Android builds. Pose-by-pose agreement with the editor's evaluation |
-| **Agent** | A local MCP server with 180+ public operations. It shares edit commands and history with the interface, and supports atomic batches and dry runs |
+| **Auto-generation** | Recognizes Chinese, English, Japanese, and Korean layer names; generates adaptive meshes, head/body deformer chains, facial parameters, idle/blink/nod/head-shake motions, hair physics, and cloth simulation |
+| **World Lighting & Shadows** | World light sphere (azimuth, elevation, style, and automatic skin tint), auto-generated cast and form shadows with manual adjustment and baking, and consistent soft-edge shadow masks across preview, raster export, and runtime |
+| **Canvas Editing** | Seven modes: Select, Deform, Edit, Simulation, Skeleton, Paint, and Preview; deform brush, mesh topology editing, depth split, Warp / Rotation, and Glue; Paint supports selections, solid contour fill, edge stroke, and mesh rebuild on apply |
+| **Modifiers & Plugins** | Non-destructive modifier stack (including geometric bend `geometry.bend` and built-in algorithm modules), standalone algorithm plugin development, declarative parameters, hot-swapping without restart, and shareable packaging |
+| **Skeleton & Simulation** | Auto-skeleton, FK / IK, and preset motions; XPBD cloth and hair simulation with canvas capsule obstacles and painted cloth texture directions; all baked to native Cubism structures |
+| **Animation & Physics** | Timeline, keyframes, and curves; parameter controller recording and motion template remapping; bake model physics and local WAV audio lip sync into editable tracks; visual pendulum editing aligned with Cubism Native Framework |
+| **Textures** | Texture atlas packing, per-layer texture density, and optional 2× / 4× upscaling |
+| **Compilation & Export** | All targets compile from the same neutral rig IR and emit a loss report on every export |
+| **p2lrt Runtime** | Open-source Rust runtime: C ABI, software renderer, WebAssembly web player, Godot 4 node, and .NET / Android builds; matches editor evaluation pose-for-pose |
+| **Agent (MCP)** | Local MCP server sharing the same edit commands and history as the UI, with atomic batch commits and dry-run previews |
 
-## Capability verification
+## Visual Showcase
 
-The images below use two PSDs from the [example repository](https://github.com/tsunehimatoi/psd2live-examples) (the knee test and the body-motion animation use a separate long-legged character project). Both examples use the "Full" preset on import and have no manual edits. Hair and skirt are baked simulation. Test images are produced from developer tools and command-line export results. Interface screenshots are rendered frames from the real editor window.
+The images below use two PSDs from the [examples repository](https://github.com/tsunehimatoi/psd2live-examples) (the knee test and body-motion clips use a separate long-legged character project). Both examples were imported with the **Full** preset without manual edits; hair and skirt motion come from baked simulation. Test strips are rendered from CLI exports, and UI screenshots are captured from live editor frames.
 
 ### Editor
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="docs/imgs/readme/workspace-animation.webp" alt="Animation workspace: the motion list, the preview canvas, the parameter panel, and parameter tracks in the animation editor"><br><sub><b>Animation</b>: motion list, timeline, and curve editing. The preview and parameters stay in sync with the playhead</sub></td>
-<td width="50%" valign="top"><img src="docs/imgs/readme/skeleton-ds.webp" alt="Skeleton mode: an inferred torso, limbs, and tail skeleton overlaid on the character"><br><sub><b>Skeleton</b>: adjust joints on the canvas, and pose with FK / IK</sub></td>
+<td width="50%" valign="top"><img src="docs/imgs/readme/workspace-animation.webp" alt="Animation workspace: motion list, preview canvas, parameters panel, and parameter tracks in the animation editor"><br><sub><b>Animation</b>: motion list, timeline, and curve editing, with preview and parameters synced to the playhead</sub></td>
+<td width="50%" valign="top"><img src="docs/imgs/readme/skeleton-ds.webp" alt="Skeleton mode: automatically inferred torso, limb, and tail bones overlaid on the character"><br><sub><b>Skeleton</b>: adjust joints and pose with FK / IK directly on the canvas</sub></td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/imgs/readme/workspace-texture.webp" alt="Texture workspace: tile layout on an atlas page, the model preview, and the texture panel"><br><sub><b>Textures</b>: arrange tiles on the atlas and set texture density per layer</sub></td>
-<td width="50%" valign="top"><img src="docs/imgs/readme/start-screen.webp" alt="Start page: navigation on the left, presets and recent files in the center, and properties on the right"><br><sub><b>Start</b>: pick a preset and drop in a PSD to generate in one step, or create a layout project, or open a recent project</sub></td>
+<td width="50%" valign="top"><img src="docs/imgs/readme/workspace-texture.webp" alt="Texture workspace: atlas page layout, model preview, and texture inspector"><br><sub><b>Texture</b>: arrange tiles on atlas pages and configure per-layer texture density</sub></td>
+<td width="50%" valign="top"><img src="docs/imgs/readme/start-screen.webp" alt="Start screen: left navigation, presets and recent files in the center, properties on the right"><br><sub><b>Start</b>: pick a preset and drop a PSD for one-click generation, start a Layout project, or reopen recent work</sub></td>
 </tr>
 </table>
 
-### Physics and simulation
+### Physics & Simulation
 
-The body angle runs one cycle up and down, one cycle left and right, and one cycle around an ellipse. Hair, skirt, sleeves, and the bow are driven by the baked simulation. They lag behind the rise, fall, and turns, and swing back after the motion stops. On the left are the pin weights of each part: 1 follows the body, 0 is fully free, and values in between pull in proportion.
+Body angles sweep up/down, left/right, and along an ellipse in sequence. Hair, skirt, sleeves, and ribbons are driven by baked simulation, lagging behind motion and swinging back when the character stops. On the left are each part's pin weights: 1 follows the body, 0 moves freely, and intermediate values pull proportionally.
 
-<p align="center"><img src="docs/imgs/readme/star-orbit.webp" alt="Left: pin weights of each simulated part (back hair, front hair, skirt, sleeves, bow). Right: body angle drives the character through up-down, left-right, and elliptical motion, and the hair and cloth lag behind" width="785"></p>
+<p align="center"><img src="docs/imgs/readme/star-orbit.webp" alt="Left: pin weights for simulated parts (back hair, front hair, skirt, sleeves, ribbons); Right: body angles drive up/down, left/right, and elliptical motion while hair and cloth lag and swing" width="785"></p>
 
-<p align="center"><img src="docs/imgs/readme/sim-skirt.webp" alt="Skirt close-up animation: the same body X / Y motion. Simulation is off on the left and the skirt follows the body rigidly. Baked cloth simulation is on on the right, and the skirt lags and swings back" width="660"></p>
+<p align="center"><img src="docs/imgs/readme/sim-skirt.webp" alt="Skirt close-up: under the same body X/Y motion, simulation off (left) moves stiffly with the body, while baked cloth simulation (right) lags and swings back" width="660"></p>
 
-### Automatic rigging
+### Auto-Rigging
 
-Import produces a complete head and face rig. The face Warp, the facial plane, and hair and body follow are driven by the same generated deformer chain.
+Importing produces a complete head and facial rig out of the box: face Warp, facial planes, hair, and body follow are all driven by the same generated deformer chain.
 
-![Head parameter space: poses of two example characters at the nine combinations of AngleX ±45 and AngleY ±30, all generated automatically with no manual edits](docs/imgs/readme/rig-head.webp)
+![Head parameter space: two example characters across nine combinations of AngleX ±45 and AngleY ±30, auto-generated with no manual edits](docs/imgs/readme/rig-head.webp)
 
-![Facial parameters: neutral, blink, smiling eyes, surprised, angry, and sad](docs/imgs/readme/rig-face.webp)
+![Facial parameters: neutral, blink, smile, surprised, angry, and sad states](docs/imgs/readme/rig-face.webp)
 
-### Automatic mesh topology
+### Automatic Mesh Topology
 
-Meshes are generated from the texture outline. Holes, thin bridges, and tips each form their own loops. Parameters are adjustable at the global level and per layer.
+Meshes follow texture contours, forming rings around holes, thin bridges, and tips. Parameters can be tuned both globally and per layer.
 
-![Topology stress test: one synthetic layer contains 20 round holes, 28 radial slots, a 6-hole hub, 12 thin spokes, and 4 tapering tendrils. The automatic mesh fits each of them. A close-up is on the right](docs/imgs/readme/mesh-stress.webp)
+![Topology stress test: a synthetic layer with 20 circular holes, 28 radial slots, a 6-hole hub, 12 thin spokes, and 4 tapering tendrils fitted by the auto-mesher; close-ups on the right](docs/imgs/readme/mesh-stress.webp)
 
-![Parameter matrix for edge layers and interior fill: rows are 1 / 2 / 3 outline rings, columns are graded Poisson, adaptive quadtree, contour paving, and triangular fractal. Each cell is labeled with vertex count, triangle count, and time](docs/imgs/readme/mesh-params.webp)
+![Edge rings and interior fill matrix: rows show 1/2/3 contour rings; columns show graded Poisson, adaptive quadtree, contour paving, and triangular fractal fills with vertex count, triangle count, and timing](docs/imgs/readme/mesh-params.webp)
 
-![Wrap parameters: meshes of 26 hair strands spaced 2–10 pixels apart, at wrap widths 0, 3, 8, and 20. A larger width merges narrow gaps into one outline and uses fewer vertices](docs/imgs/readme/mesh-wrap.webp)
+![Wrap parameter: 26 hair strands spaced 2–10 px apart at wrap widths 0, 3, 8, and 20; larger wrap merges narrow gaps into a single contour with fewer vertices](docs/imgs/readme/mesh-wrap.webp)
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="docs/imgs/readme/mesh-real.webp" alt="Automatic mesh of the example character's long curls in the editor"><br><sub><b>Real artwork</b>: the example character's long curls. The outline follows each lock</sub></td>
-<td width="50%" valign="top"><img src="docs/imgs/readme/sim-weights-hair.webp" alt="Pin weights on the back hair in simulation mode. Red at the top is pinned, fading downward to blue"><br><sub><b>Vertex weights</b>: simulation mode shows and paints pin weights on the same mesh (red is pinned, blue is free)</sub></td>
+<td width="50%" valign="top"><img src="docs/imgs/readme/mesh-real.webp" alt="Automatic mesh on an example character's long curly hair inside the editor"><br><sub><b>Real artwork</b>: long curly hair on an example character, with contours following each curl</sub></td>
+<td width="50%" valign="top"><img src="docs/imgs/readme/sim-weights-hair.webp" alt="Pinned-vertex weights on back hair in Simulation mode, fading from red (pinned) at the top to blue (free) below"><br><sub><b>Vertex weights</b>: Simulation mode displays and paints pin weights on the same mesh (red = pinned, blue = free)</sub></td>
 </tr>
 </table>
 
-### Automatic skeleton
+### Auto-Skeleton
 
-Layer tags infer the torso, limbs, and tail. Bones bake into native deformers and keyforms. Knees and elbows are shaped like human joints: the outside pushes out a knee contour, the inside folds, and the rigid thigh segment does not drift with the lower leg. The same set of preset motions fits different body types.
+Torso, limbs, and tail are inferred from layer tags, and bones bake into native deformers and keyforms. Knees and elbows deform anatomically—projecting the outer contour while folding the inner side without drifting the rigid upper segment. The same preset motions adapt across body proportions.
 
-![Knee-bend test: one lower leg of a long-legged character bent at 0°, 60°, and 120°, plus close-ups of the knee at 0°, 30°, and 120°, showing the outer knee contour and the inner fold](docs/imgs/readme/rig-knee.webp)
+![Knee bend test: one leg bent at 0°, 60°, and 120°, with knee close-ups at 0°, 30°, and 120° showing outer contour projection and inner folding](docs/imgs/readme/rig-knee.webp)
 
-![Skeleton preset poses: two example characters at rest and at the maximum of six preset motions: wave, cheer, squat, weight shift, shy, and head tilt](docs/imgs/readme/rig-body.webp)
+![Skeleton preset poses: two example characters at rest and at peak amplitude for wave, cheer, crouch, weight shift, shy, and head tilt](docs/imgs/readme/rig-body.webp)
 
-### p2lrt runtime consistency
+### p2lrt Runtime Conformance
 
-The Rust runtime replays the editor's reference poses and trajectories one by one. Geometry, physics, and simulation all pass. Four file encodings read back the same result.
+The Rust runtime replays the editor's reference poses and trajectories; geometry, physics, and simulation match across encodings.
 
-![Consistency between the runtime and the editor evaluator: distribution of maximum vertex error across 84 rigs (log scale, all under the 0.02-pixel limit or within their own sensitivity). Physics 16/16 and simulation 12/12 pass](docs/imgs/readme/runtime-conformance.webp)
+![Runtime vs. editor evaluator conformance: maximum vertex error distribution for rigging alongside physics and simulation conformance](docs/imgs/readme/runtime-conformance.webp)
 
-![Blend-mode consistency across hosts: 18 color blend modes, Multiply / Screen, masks and inverted masks, isolated part groups, and 5 opacity compositing modes. Renders from the reference rasterizer, the software renderer, the web player, and the Godot node, and the difference from the reference](docs/imgs/readme/runtime-blend.webp)
+![Blend-mode consistency across hosts: 18 color blend modes, multiply/screen color, masks and inverted masks, isolated part groups, and 5 alpha compositing modes](docs/imgs/readme/runtime-blend.webp)
 
-## Relationship to Cubism
+## Relationship with Cubism
 
-PSD2Live does not depend on Cubism Editor or the SDK to run, and it stays compatible with the Cubism formats. Each capability falls into one of three tiers by whether it can enter Cubism:
+PSD2Live does not require Cubism Editor or the Cubism SDK to run, while staying compatible with Cubism formats. Every feature falls into one of three tiers:
 
 | Tier | Meaning | Examples |
 | :---: | --- | --- |
-| **Lossless** | Cubism supports it natively, or it only affects editing | Meshes, deformers, parameters, physics, and motions; brushes, splits, and automatic generation |
-| **Baked** | Cubism does not have it, but it can be baked into keyforms, parameters, or pendulums | Skeletons and IK, cloth / hair simulation, and swing generation |
-| **Runtime only** | It cannot be baked. It takes effect only in the built-in runtime, the web, Godot, and raster export | Planned dynamic lighting and stylized rendering. See the [roadmap](docs/en/ROADMAP.md) |
+| **Lossless** | Natively supported by Cubism, or editing-only tools | Meshes, deformers, parameters, physics, motions; brushes, splitting, auto-generation |
+| **Baked** | Not native to Cubism, but baked into keyforms, parameters, or pendulums | Skeleton & IK, cloth/hair simulation, swing generation, geometric modifiers, auto-shadows |
+| **Runtime-only** | Cannot be baked; active only in `p2lrt`, web, Godot, and raster exports | Planned dynamic lighting and stylized rendering—see the [Roadmap](docs/en/ROADMAP.md) |
 
-When you export `.moc3` / `.cmo3`, content in the latter two tiers is downgraded for the target version (Cubism 3.0 – 5.3) and written into the loss report.
+When exporting `.moc3` / `.cmo3`, features in the second and third tiers downgrade according to the target version (Cubism 3.0 – 5.3) and are recorded in the loss report.
 
 ## Download
 
-Download the latest version from [Releases](https://github.com/tsunehimatoi/psd2live/releases/latest). Changes in each version are in the [changelog](docs/en/CHANGELOG.md).
+Download the latest release from [Releases](https://github.com/tsunehimatoi/psd2live/releases/latest). See the [Changelog](docs/en/CHANGELOG.md) for what changed in each version.
 
 | Platform | Packages | Notes |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | Portable ZIP, EXE | Bundles a Java runtime. Unpack or install, then run. Each also has an `-ffmpeg` build with ffmpeg built in |
-| Windows 11 ARM64 | Portable ZIP, EXE | Bundles a Java runtime. Cubism native preview is not included (Live2D does not ship Cubism Core for this platform). Preview uses the PSD2Live runtime |
-| Linux x86_64 / arm64 | Deb, tar.gz | Bundles the runtime and Cubism native preview (arm64 uses Live2D's experimental build). Requires X11 / GLX (XWayland works). The tar.gz is for distributions without Deb. After unpacking, run `PSD2Live/bin/PSD2Live` |
-| macOS 13 and later | DMG | Bundles a Java runtime. After opening, drag PSD2Live into Applications. Menus are at the top of the screen, and the window buttons are the system buttons. The package architecture matches the Mac that built it. See [Build from source](#build-from-source) for how to build it. When it is not notarized, after downloading it from the network, right-click it in Finder and choose Open |
+| Windows 10 / 11 x64 | Portable ZIP, EXE | Bundles a Java runtime—extract or install and run; `-ffmpeg` builds also bundle ffmpeg |
+| Windows 11 ARM64 | Portable ZIP, EXE | Bundles a Java runtime; does not include Cubism Native Preview (Live2D does not ship Cubism Core for ARM64), so preview uses the PSD2Live runtime |
+| Linux x86_64 / arm64 | Deb, tar.gz | Bundles runtime and Cubism Native Preview (arm64 experimental); requires X11 / GLX (XWayland works); for tar.gz, extract and run `PSD2Live/bin/PSD2Live` |
+| macOS 13+ | DMG | Bundles a Java runtime; open and drag to Applications; for unnotarized downloads, right-click and choose Open in Finder |
 
 <details>
-<summary>Upgrade, uninstall, and Linux notes</summary>
+<summary>Upgrading, uninstalling, and Linux notes</summary>
 
-- **Upgrade**: install into the directory that is already installed. You do not choose a path again. EXE / MSI installs from 3.1.x and earlier are removed automatically, and the original directory is reused.
-- **Uninstall**: settings and workspace data are kept by default. Uninstall asks whether to delete PSD2Live's data as well. Choose Yes to delete it. Saved project files, and files you placed in the install directory, are always kept.
-- **Linux**: native preview does not support pure Wayland without XWayland, or musl (such as Alpine). Those environments fall back to the built-in renderer automatically. See [Cubism native preview](docs/en/guide/CUBISM_SDK_SETUP.md).
+- **Upgrade**: install into the existing directory without re-picking the path; EXE / MSI installs from 3.1.x and earlier are automatically removed while reusing the original folder.
+- **Uninstall**: keeps settings and workspace data by default, with an option to remove PSD2Live data as well. Saved project files and user files placed inside the install folder are always preserved.
+- **Linux**: Native Preview does not support pure Wayland without XWayland or musl distros (such as Alpine); those environments fall back automatically to the built-in renderer. See [Cubism Native Preview](docs/en/guide/CUBISM_SDK_SETUP.md).
 
 </details>
 
-## Quick start
+## Quick Start
 
-1. **Import a PSD**: **File → New → New project from PSD…** (`Ctrl+Shift+O`), or drop a PSD into the window. Before import, choose a model preset under "Generate from PSD" on the Start page (Minimal / Default / Full). The property panel on the right can adjust each item. After import, generation runs automatically and you enter editing. Left and right parts drawn on the same layer (such as the left and right legs) are separated with **Model → Check disconnected meshes in the whole model…**.
-2. **Check recognition**: in the Layers table, check each layer's part type, side, and variant settings. Correct anything that was recognized wrong.
-3. **Preview and edit**: switch to the Preview workspace to check motions and physics, then open the Edit, Rig, Animation, Physics, and Texture workspaces as needed.
-4. **Save and export**: `Ctrl+S` saves the `.psd2live` project. `Ctrl+G` exports `.moc3` / `.cmo3`. Other formats are under **File → Export as**.
+1. **Prepare a layered PSD**. If you do not have your own artwork yet, [download the TML example ZIP](https://github.com/tsunehimatoi/psd2live-examples/releases/download/assets-v1/tml-1.0.0.zip), extract it, and use `tml/psd-input/tml.psd`.
+2. **Import and pick a preset**. In **Start → Generate from PSD**, click **Import PSD…** or drag the PSD into the window. The import wizard walks through splitting, part/side assignment, presets, and face style. On your first try, keep **Stylized (Recommended)** and **Standard**, then click **Finish** on the Face Style page to create the project.
+3. **Test a motion and make one edit**. Switch to the **Preview** workspace and play **Nod** or **Blink**. Switch back to **Edit**, select a mesh, and drag its opacity slider in the **Inspector**.
+4. **Save, reopen, and export**. Press `Ctrl+S` to save a `.psd2live` project, then reopen it with **File → Open Project** (`Ctrl+O`) to verify your edit persisted. Press `Ctrl+G` to export Live2D. Open `.cmo3` in Cubism Editor, or load the exported folder from `.model3.json` in a Cubism player.
 
-> [!TIP]
-> **The first time you use it, press `F1` and open Tutorials on the Help page.** The in-app tutorial highlights the matching controls and prompts you with your current shortcuts. There are two routes: beginners (19 lessons) and people with Cubism experience (14 lessons). The [quick reference](docs/en/guide/USER_GUIDE.md) is the text version.
+Press `F1` in the app to open the interactive tutorial under **Help**. See the [User Guide](docs/en/guide/USER_GUIDE.md) for the full walkthrough and common pitfalls, then try [Algorithm Plugins](docs/en/guide/ALGORITHM_PLUGINS.md).
 
-### Prepare the artwork
+### Preparing Artwork
 
-The quality of automatic generation depends mostly on how the PSD is layered:
+Auto-generation quality depends primarily on how the PSD is layered:
 
-- Separate the eye white, the pupil, and the upper eyelashes. Keep the part of the pupil that the eyelid covers.
-- Provide an open-mouth artwork (or separate the upper teeth, lower teeth, and tongue).
-- Separate front hair and back hair, and leave margin in occluded areas.
-- Keep the body basically upright. Rasterize layer effects and text beforehand.
+- Split sclera, pupil, and upper eyelashes, keeping the part of the pupil hidden behind the eyelid;
+- Provide open-mouth artwork (or separate upper teeth, lower teeth, and tongue);
+- Separate front hair from back hair with overlap margin for occluded areas;
+- Keep the body roughly upright, and rasterize layer effects and text beforehand.
 
-The full naming table is in [PSD artwork and naming](docs/en/spec/PSD_LAYER_SPEC.md). Unrecognized layers are kept, and you can assign a type manually in the interface.
+See [PSD Layer Spec](docs/en/spec/PSD_LAYER_SPEC.md) for the full naming table. Unrecognized layers are preserved and can be assigned manually in the UI.
 
-## Export and playback
+## Export and Playback
 
 | Destination | Output |
 | --- | --- |
-| **Cubism Editor** | A `.cmo3` model project, for checking and refining in the official editor |
-| **Cubism runtimes** | A `.model3.json` + `.moc3` + textures, physics, motions, and the rest of the file family. Load it from `.model3.json` |
-| **VTube Studio** | The `.moc3` file family plus `.vtube.json`. Face tracking maps to the standard parameters, and each motion has one hotkey |
-| **Your own program / engine / web page** | A `.p2lrt` model for C / C++, .NET, Unity, Godot, and Android, or a WebGL player page that opens directly in a browser |
-| **Images and video** | PNG sequences, sprite sheets, and GIF; APNG, animated WebP, MP4, WebM, and ProRes 4444 (through ffmpeg) |
-| **PSD** | A layered PSD of the current pose, or the source PSD including generated layers |
-| **Experimental** | Spine 4.2, DragonBones 5.5, and glTF 2.0 can be exported only from the command line. The Unity prefab is under **File → Export as** |
+| **Cubism Editor** | `.cmo3` model project (plus `.can3` when motions are included) for inspection and refinement in the official editor |
+| **Cubism Runtime** | `.model3.json` + `.moc3` + textures, physics, motions, etc., loaded from `.model3.json` |
+| **VTube Studio** | `.moc3` bundle plus `.vtube.json` with face-tracking mapped to standard parameters and one hotkey per motion |
+| **Your own app / engine / web** | `.p2lrt` model for C / C++, .NET, Unity, Godot, Android, or a self-contained WebGL player page |
+| **Images & Video** | PNG sequences, sprite sheets, GIF; APNG, animated WebP, MP4, WebM, ProRes 4444 (via ffmpeg) |
+| **PSD** | Layered PSD at the current pose, or source PSD including generated layers |
+| **Experimental** | Spine 4.2, DragonBones 5.5, and glTF 2.0 via CLI; Unity prefab under **File → Export As** |
 
-`Ctrl+G` exports the Cubism format. The target version can be 3.0 – 5.3 (5.0 by default). Everything else is under **File → Export as**. See [Export targets](docs/en/spec/EXPORT_TARGETS.md).
+Press `Ctrl+G` to export Cubism formats (target version 3.0 – 5.3, default 5.0); all other targets are under **File → Export As**. See [Export Targets](docs/en/spec/EXPORT_TARGETS.md).
 
 > [!IMPORTANT]
-> To keep working, save the `.psd2live` project. It contains the original PSD, the artwork, the settings, every edit, and the history branches. The `.psd2live.json` written beside an export is only a diagnostic report. A successful export does not mean the result looks the same in every runtime. Before a formal delivery, check it in the target editor and runtime. The supported range is in [Export targets](docs/en/spec/EXPORT_TARGETS.md).
+> Always save a `.psd2live` project to continue working—it stores the original PSD, assets, settings, all edits, and history branches. The `.psd2live.json` file emitted alongside exports is only a diagnostic report. Verify final deliverables in the target editor and runtime; see [Export Targets](docs/en/spec/EXPORT_TARGETS.md) for supported scope.
 
-The built-in renderer needs no official SDK. [Cubism native preview](docs/en/guide/CUBISM_SDK_SETUP.md) is optional, and is used to compare rendering and physics with the official runtime.
+Built-in rendering requires no official SDK. [Cubism Native Preview](docs/en/guide/CUBISM_SDK_SETUP.md) is optional for comparing against the official runtime's rendering and physics.
 
-## The p2lrt runtime
+## p2lrt Runtime
 
-[`runtime/`](runtime/) is the open-source (MIT) Rust runtime that plays exported `.p2lrt` models. The editor's software preview is evaluated by the same library.
+[`runtime/`](runtime/) is an open-source (MIT) Rust runtime for playing exported `.p2lrt` models. The editor's software preview evaluates through the same library.
 
-| Item | Description |
+| Area | Details |
 | --- | --- |
-| **Core evaluation** | Warp / Rotation deformation equivalent to Cubism, blend shapes, Glue, parts and draw order, and opacity and color channels. Pose-by-pose agreement with the editor's evaluation |
-| **Physics and motions** | Pendulum physics with physics3.json semantics, including wind and stabilization. Up to 16 motion layers stacked by priority, with events and part / model opacity curves. Fade-in and fade-out match Cubism. Several expressions can be active at once |
-| **Procedural behavior** | Blink, breath, eye tracking, and lip sync (optionally driven by audio). The host can stack external parameters (such as face capture) on top of motions |
-| **Advanced extensions** | Optional: runtime joint skinning, exact links, and live XPBD cloth and hair with collision. When they are off, the result matches core evaluation bit for bit |
-| **Rendering** | The host draws by the draw rules in the header, or calls the built-in software renderer `p2l_render` to draw straight into an RGBA image: every color and opacity blend mode, masks, isolated groups, and culling, matching the editor's reference rasterizer. Per-mesh change flags let the host upload only what changed |
-| **Host integration** | One read-only model shared by many instances. Staged updates, part opacity and color overrides, hit areas, logging, and a host memory allocator. An internal error invalidates only that handle and does not abort the host |
-| **File format** | `.p2lrt` 2.0: a chunked container. Core chunks correspond one-to-one with moc3, and extension chunks are optional. deflate / zstd compression is supported. The same IR writes identical bytes |
-| **How to integrate** | The C / C++ header [`p2l_runtime.h`](runtime/include/p2l_runtime.h) and dynamic / static libraries (usable from Unreal), a .NET P/Invoke binding and a Unity component sample, Android (arm64-v8a, armeabi-v7a, x86_64), a WebAssembly web player, and the Godot 4 node `P2LCharacter` ([`runtime/godot/`](runtime/godot/)). See [Other languages and platforms](runtime/bindings/README.md) (English) |
+| **Core Evaluation** | Cubism-equivalent Warp / Rotation deformation, blend shapes, Glue, parts and draw order, opacity, and color channels; matches editor evaluation pose-for-pose |
+| **Physics & Motions** | Pendulum physics following `physics3.json` semantics with wind and stabilization; up to 16 motion layers stacked by priority with events and part/model opacity curves; multiple active expressions |
+| **Procedural Behavior** | Blink, breathing, eye gaze, and lip sync (optionally audio-driven); host code can layer external parameters on top of motions |
+| **Advanced Extensions** | Optional runtime joint skinning, exact links, and real-time XPBD cloth/hair with collision; turning them off matches core evaluation |
+| **Rendering** | Draw in your host following the header rules, or call the built-in software renderer `p2l_render` for RGBA output; supports all blend modes, masks, isolated groups, and culling |
+| **Host Integration** | Read-only shared model across instances; staged updates, hit areas, logging, and custom allocators; internal errors invalidate only the affected handle |
+| **File Format** | `.p2lrt` 2.0 chunked container with 1-to-1 core chunks matching `moc3`, optional extension chunks, deflate / zstd compression, and deterministic output |
+| **Bindings** | C / C++ [`p2l_runtime.h`](runtime/include/p2l_runtime.h) (usable in Unreal), .NET / Unity bindings, Android, WebAssembly web player, and Godot 4 `P2LCharacter` node ([`runtime/godot/`](runtime/godot/)); see [Other Languages & Platforms](runtime/bindings/README.md) |
 
 <table>
 <tr>
-<td width="50%" align="center"><img src="docs/imgs/readme/runtime-web.webp" alt="The web player playing the example character in a browser, with motion, expression, and lip-sync controls below"><br><sub>Web player (WebAssembly + WebGL)</sub></td>
-<td width="50%" align="center"><img src="docs/imgs/readme/runtime-godot.webp" alt="The P2LCharacter node in Godot 4 showing the example character"><br><sub>Godot 4 node</sub></td>
+<td width="50%" align="center"><img src="docs/imgs/readme/runtime-web.webp" alt="Web player running an example character in the browser with motion, expression, and lip-sync controls below"><br><sub>Web Player (WebAssembly + WebGL)</sub></td>
+<td width="50%" align="center"><img src="docs/imgs/readme/runtime-godot.webp" alt="P2LCharacter node displaying an example character inside Godot 4"><br><sub>Godot 4 Node</sub></td>
 </tr>
 </table>
 
-The format and evaluation rules are in [Runtime](docs/en/spec/RUNTIME.md) and [`.p2lrt` 2.0 format](docs/en/spec/P2LRT_V2.md).
+See [Runtime](docs/en/spec/RUNTIME.md) and [`.p2lrt` 2.0 Format](docs/en/spec/P2LRT_V2.md) for format and evaluation rules.
 
-## Connect an agent (MCP)
+## Connect an Agent (MCP)
 
-1. The MCP server is on by default. It starts with PSD2Live and listens on `http://127.0.0.1:23871/mcp`. Open **Settings → MCP** (the gear on the right of the title bar) to turn it off, or to set the port, the access token, and the published tool set (Compact by default). The access token is stored in plain text in the local user preferences (Java Preferences).
-2. Copy the command or configuration for your host (Claude Code, Codex, or generic JSON). Hosts that only support Stdio use [`tools/mcp_proxy.py`](tools/mcp_proxy.py).
-3. Have the agent read the project overview with `workspace_overview` first, and inspect a single object with `workspace_inspect`. For operations that are not listed as tools, look them up with `workspace_list_operations` and call them through `workspace_call`.
+1. The MCP server is enabled by default and listens on `http://127.0.0.1:23871/mcp` when PSD2Live starts. Open **Settings → MCP** (gear icon on the right of the title bar) to disable it, or configure the port, access token, and exposed tool set (slim by default). The access token is stored in local user preferences.
+2. Copy the command or configuration for your host (Claude Code, Codex, or generic JSON). Hosts that only support Stdio can use [`tools/mcp_proxy.py`](tools/mcp_proxy.py).
+3. Have the agent inspect the project first with `workspace_overview` and `workspace_inspect`; discover operations not exposed as top-level tools with `workspace_list_operations` and invoke them via `workspace_call`.
 
-Several edits can be committed atomically with `workspace_apply_edits` (all succeed, or none take effect). You can also dry-run them first with `workspace_preview_edits`. The interface is described in [MCP usage and API](docs/en/agent/MCP_AUTHORING.md). Projects that already have an explicit stack can use the [modifier stack guide](docs/en/guide/MODIFIERS.md), which describes the current entry points and the parts that are still unfinished.
+Multiple edits can be committed atomically with `workspace_apply_edits`, or dry-run first with `workspace_preview_edits`. See [MCP Authoring](docs/en/agent/MCP_AUTHORING.md) for the interface and [Presets & Modifiers](docs/en/guide/MODIFIERS.md) for the modifier stack.
 
 > [!NOTE]
-> MCP itself does not generate images. Adding new artwork requires the host to be able to generate images. A tool being callable does not mean a complex modeling task is already reliable. The [capability record](docs/en/STATUS.md) records success and failure samples from real tasks.
+> MCP does not generate images itself; adding new artwork requires image generation capabilities in the host.
 
-## Build from source
+## Build from Source
 
-You need JDK 21 (Windows release packages use JetBrains Runtime 21; see the [development guide](docs/en/guide/DEVELOPMENT.md#environment)). Gradle uses the wrapper shipped in the repository. When Rust is installed (cargo, rustc 1.87 or later), the Rust runtime is built as well. When cargo is missing or rustc is too old, Linux first downloads the prebuilt library that CI built from the same `runtime/` sources (`-Ppsd2live.prebuiltRuntime=false` turns that off). If the download fails, the build skips it and prints a notice, and the editor uses the built-in evaluator (run `rustup update`, then build). On macOS 13 and later, `./gradlew packageDmg` produces a DMG with a runtime. You do not install JBR separately. See the [development guide](docs/en/guide/DEVELOPMENT.md#tests-and-packaging).
+Requires JDK 21 (Windows release packages use JetBrains Runtime 21; see [Development & CLI](docs/en/guide/DEVELOPMENT.md)) and uses the bundled Gradle Wrapper. When Rust (`cargo`, `rustc` 1.87+) is installed, the Rust runtime is built automatically; without `cargo`, the build falls back to the built-in evaluator. On macOS 13+, run `./gradlew packageDmg` to build a DMG with a bundled runtime.
 
 ```bash
-# 启动 GUI（Windows：.\gradlew.bat run 或 run-gui.bat）
+# Launch the GUI (Windows: .\gradlew.bat run or run-gui.bat)
 ./gradlew run
 
-# 命令行直接从 PSD 生成模型
+# Generate a model directly from a PSD via CLI
 python tools/examples/fetch.py --case tml
 ./gradlew run --args="--input examples/tml/psd-input/tml.psd --output build/example-output"
 
-# 把工程导出为其他格式，例如 GIF
+# Export a project to another format, e.g. GIF
 ./gradlew run --args="export model.psd2live --target gif --set clip=Nod"
 
-# 运行测试 / 打当前平台安装包
+# Run tests / package an installer for the current OS
 ./gradlew test
 ./gradlew packageDistributionForCurrentOS
 ```
 
-A source build uses the built-in renderer by default. The official Cubism SDK has to be obtained separately, and the bridge library is built on its own. Full CLI parameters, packaging, and the native-preview build are in [Development and the command line](docs/en/guide/DEVELOPMENT.md).
+Source builds use the built-in renderer by default; the official Cubism SDK must be obtained separately to build the native preview bridge. See [Development & CLI](docs/en/guide/DEVELOPMENT.md) for full CLI flags, packaging, and native preview builds.
 
 ## Documentation
 
-| Getting started | Rigging and animation | Reference |
+| Getting Started | Rigging & Animation | Reference |
 | --- | --- | --- |
-| [Quick reference](docs/en/guide/USER_GUIDE.md) | [Skeleton and poses](docs/en/guide/SKELETON.md) | [PSD artwork and naming](docs/en/spec/PSD_LAYER_SPEC.md) |
-| [Canvas editing](docs/en/guide/CANVAS_EDITOR.md) | [Swing generation](docs/en/guide/SWING.md) | [Deformers and parameters](docs/en/spec/DEFORMER_AND_PARAMETER_SPEC.md) |
-| [Depth split](docs/en/guide/DEPTH_SPLIT.md) | [Physics](docs/en/guide/PHYSICS.md) | [Export targets](docs/en/spec/EXPORT_TARGETS.md) |
-| [Texture upscaling](docs/en/guide/TEXTURE_UPSCALE.md) | [Simulation and baking](docs/en/guide/SIMULATION.md) | [Runtime](docs/en/spec/RUNTIME.md) |
-| [Deform paths](docs/en/guide/DEFORM_PATHS.md) | [Simulation tutorial](docs/en/guide/SIMULATION_TUTORIAL.md) | [Rig preset architecture](docs/en/spec/RIG_PRESETS.md) |
-| [Development and the command line](docs/en/guide/DEVELOPMENT.md) | [MCP usage and API](docs/en/agent/MCP_AUTHORING.md) | [Project format](docs/en/spec/PROJECT_FORMAT.md) · [Document layer](docs/en/spec/DOCUMENT_LAYER.md) |
+| [User Guide](docs/en/guide/USER_GUIDE.md) | [Skeleton & Posing](docs/en/guide/SKELETON.md) | [PSD Layer Spec](docs/en/spec/PSD_LAYER_SPEC.md) |
+| [Canvas Editor](docs/en/guide/CANVAS_EDITOR.md) | [Swing Generation](docs/en/guide/SWING.md) | [Deformers & Parameters](docs/en/spec/DEFORMER_AND_PARAMETER_SPEC.md) |
+| [Assets & Layout](docs/en/guide/LAYOUT.md) | [Physics](docs/en/guide/PHYSICS.md) | [Export Targets](docs/en/spec/EXPORT_TARGETS.md) |
+| [Depth Split](docs/en/guide/DEPTH_SPLIT.md) | [Simulation & Baking](docs/en/guide/SIMULATION.md) | [Runtime](docs/en/spec/RUNTIME.md) · [`.p2lrt` 2.0](docs/en/spec/P2LRT_V2.md) |
+| [Texture Upscaling](docs/en/guide/TEXTURE_UPSCALE.md) | [Animation Recording, Templates & Baking](docs/en/guide/ANIMATION.md) | [Project Format](docs/en/spec/PROJECT_FORMAT.md) · [Document Layer](docs/en/spec/DOCUMENT_LAYER.md) |
+| [Presets & Modifiers](docs/en/guide/MODIFIERS.md) | [Algorithm Plugins](docs/en/guide/ALGORITHM_PLUGINS.md) | [Algorithm Plugin Protocol](docs/en/spec/ALGORITHM_PLUGIN_PROTOCOL.md) |
+| [Development & CLI](docs/en/guide/DEVELOPMENT.md) | [MCP Authoring](docs/en/agent/MCP_AUTHORING.md) | [Rig Presets Architecture](docs/en/spec/RIG_PRESETS.md) |
 
-All documents are in the [documentation catalog](docs/en/README.md). Example artwork, projects, production cases, prompts, and skills are in the [example repository](https://github.com/tsunehimatoi/psd2live-examples). Later directions are in the [roadmap](docs/en/ROADMAP.md).
+See the [Documentation Index](docs/en/README.md) for all docs, the [examples repository](https://github.com/tsunehimatoi/psd2live-examples) for sample artwork, projects, walkthroughs, prompts, and skills, and the [Roadmap](docs/en/ROADMAP.md) for upcoming directions.
 
 ## Contributing
 
-Issues, reproducible PSDs, documentation fixes, and code improvements are welcome.
+Issues, reproducible PSDs, documentation fixes, and code contributions are all welcome.
 
-Contributions to the [example repository](https://github.com/tsunehimatoi/psd2live-examples/issues/new/choose) are welcome too: artwork, projects, production notes, prompts, or skills. Unfinished or failed attempts are useful as reference as well.
+You can also [submit to the examples repository](https://github.com/tsunehimatoi/psd2live-examples/issues/new/choose) to share artwork, projects, rigging tips, prompts, or skills.
 
-- **Report a problem**: include the version, the operating system, the reproduction steps, the expected and actual results, and the relevant records from the log panel.
-- **Submit code**: first run the tests related to the change (`./gradlew test`). A new editing feature has to be saved with the project and replayed after the project is reopened. See [Development and the command line](docs/en/guide/DEVELOPMENT.md).
-- **Agent cases**: also record the host, the model, the rework count, and the cost. The format is in the [capability record](docs/en/STATUS.md).
+- **Reporting bugs**: include the version, OS, reproduction steps, expected vs. actual behavior, and relevant entries from the log panel.
+- **Submitting code**: run tests related to your change (`./gradlew test`); any new editing feature must save with the project and replay on reopen—see [Development & CLI](docs/en/guide/DEVELOPMENT.md).
 
 ## License
 
-| Part | License |
+| Component | License |
 | --- | --- |
-| The application itself, the `umamo` engine, and the Cubism and PSD export targets | [GPL-3.0](LICENSE) |
-| The neutral rig IR `format-model`, the export framework `format-compile`, the other export targets, and the Rust runtime `runtime/` | MIT, and they can be reused on their own |
+| Application, `umamo` engine, `umamo-ir-bridge`, algorithm contract & built-in modules (`algorithm-api`, `algorithm-worker`, `algorithms/*`), Cubism & PSD export targets (`targets/cubism`, `targets/psd`) | [GPL-3.0](LICENSE) |
+| Neutral rig IR `format-model`, reference evaluator `format-eval`, export compiler framework `format-compile`, other export targets (`targets/raster`, `targets/runtime`, `targets/web`, `targets/spine`, `targets/dragonbones`, `targets/gltf`, `targets/unity`), Rust runtime `runtime/` (including `runtime/godot/`) | MIT, reusable standalone |
 
-The application as a whole is released under GPL-3.0. Each module's license is in its `LICENSE` and in [Export targets](docs/en/spec/EXPORT_TARGETS.md#modules). Third-party components are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Terms of use for example artwork are in each artwork's own notes.
+The application as a whole is released under GPL-3.0; see each module's `LICENSE` and [Export Targets](docs/en/spec/EXPORT_TARGETS.md) for details. Third-party notices are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), and sample artwork terms are documented alongside each asset.
 
-<sub>PSD2Live is an independent project. It is not affiliated with or sponsored by Live2D Inc. This repository does not contain or distribute proprietary components of the Live2D Cubism SDK. Live2D and Cubism are trademarks of Live2D Inc.</sub>
+<sub>PSD2Live is an independent project and is not affiliated with or endorsed by Live2D Inc. This repository does not contain or distribute proprietary components of the Live2D Cubism SDK. Live2D and Cubism are trademarks of Live2D Inc.</sub>

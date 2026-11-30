@@ -1,272 +1,280 @@
 <!-- lang: zh en ko ja -->
 > [中文](../../zh/guide/CANVAS_EDITOR.md) · **English** · [한국어](../../ko/guide/CANVAS_EDITOR.md) · [日本語](../../ja/guide/CANVAS_EDITOR.md)
 
-# Canvas editing quick reference
+# Canvas Editor Quick Reference
 
-[Documentation](../README.md) · [Quick reference](USER_GUIDE.md) · [Depth split illustrated tutorial](DEPTH_SPLIT.md) · [Deform paths](DEFORM_PATHS.md)
+[Documentation](../README.md) · [User Guide](USER_GUIDE.md) · [Depth Split Tutorial](DEPTH_SPLIT.md) · [Deform Paths](DEFORM_PATHS.md)
 
-This page matches lessons 3 and 6–12 of the in-app beginner path. It collects the editing rules on the canvas by topic. Button placement and the current shortcuts follow the **Tutorial** on the Help page.
+Corresponds to lessons 3 and 6–12 of the in-app beginner track. This page organizes canvas editing rules by topic; for exact button locations and current shortcuts, check **Tutorial** in the Help page.
 
-## Choose a mode, then a tool
+## Choose a Mode First, Then a Tool
 
-The mode menu at the top left of the canvas (a mode dropdown like Blender’s) lists every mode. While it is open, press 1–7 to choose directly, move with the arrow keys, and confirm with Enter. Preview is in this menu too, and it does the same job as the old Preview item in the title bar. Choosing any other mode on the preview canvas returns to editing.
+The mode menu at the top-left of the canvas (similar to Blender's mode dropdown) lists every mode. While the menu is open, press `1`–`7` to pick directly, use arrow keys to move, and `Enter` to confirm. **Preview** lives in this same menu and works like the old title-bar Preview toggle; picking any other mode on a preview canvas returns to editing.
 
-| Mode | What it changes | Common tools |
+| Mode | Edits | Common Tools |
 | --- | --- | --- |
-| Object | Object selection | Click, box select, lasso; stays in sync with the hierarchy; interior shape handles; Create on the toolbar |
-| Deform | The base shape, or the keyform of the current parameter | Vertex / edge / face selection, transform, push and pull, smooth, inflate, path control points |
-| Edit | Mesh topology and path bindings | Vertex / edge / face selection, mesh points (points / line), connect, merge, subdivide, delete edges, re-triangulate, delete, Glue (available when two meshes are selected) |
-| Simulate | Vertex weight groups the simulation reads (this application only) | Weight brush and weight gradient; switch the group to paint by kind underneath (pin, stiffness, and so on). The mode bar can create cloth / hair and switch the reference simulation (not exported) |
-| Skeleton | The skeleton | Pose and edit bones. Switching to pose, or leaving the mode, saves the bone edit |
-| Paint | Layer pixels | Brush, pencil, eraser, blur, fill, gradient, eyedropper, shape, selection |
-| Preview | Nothing | Playback, mouse follow, physics, frame rate |
+| Object | Object selection | Click, box, lasso; synced with hierarchy tree; Internal Form handles; toolbar **Create** |
+| Deform | Base shape or active parameter keyform | Vertex / edge / face selection, transform, push/pull, smooth, inflate, path control points |
+| Edit | Mesh topology & path binding | Vertex / edge / face selection, Plot (Point / Line), connect, merge, subdivide, delete edge, retriangulate, delete, Glue (when two meshes are selected) |
+| Simulation | Vertex weight groups read by simulation (app-only) | Weight brush, weight gradient, with group type selectors underneath (Pinned, Stiffness, etc.); mode bar creates Cloth / Hair and toggles reference simulation (not exported) |
+| Skeleton | Armature | Pose, Bone Edit; switching to Pose or leaving the mode commits bone edits |
+| Paint | Layer pixels | Brush, pencil, eraser, blur, fill, gradient, eyedropper, shapes, selection |
+| Preview | Read-only | Playback, mouse tracking, physics, FPS |
 
-Simulate mode, like Edit mode, acts on every selected mesh at once, and always shows the current weight group in Blender’s weight colors (blue 0 → green → yellow → red 1). The weight-brush ring is colored by mode (add white, subtract red, set in the accent color, smooth cyan). While hovering, the ring marks the vertices a press would affect, and the number beside the pointer is the weight of the nearest vertex. Alt + right-drag adjusts radius / hardness and previews the falloff. The weight gradient drags from full value to the fade-out position. The simulation itself runs only inside the editor. Exporting it requires a bake in the Simulation panel; see [Simulation and baking](SIMULATION.md).
+Like Edit mode, Simulation mode operates on all selected meshes at once and always renders the active weight group in Blender weight colors (blue 0 → green → yellow → red 1). The weight brush ring is colored by operation (white add, red subtract, accent set, cyan smooth); hovering marks affected vertices and displays the nearest vertex's weight next to the cursor. `Alt` + right-drag adjusts radius/hardness with a live falloff preview. Weight gradient drags from full weight to fade-out. Simulations run only inside the editor—bake them in the Simulation panel before exporting (see [Simulation & Baking](SIMULATION.md)).
 
-Settings for the current tool are split across several places, each with its own job:
+Settings for the active tool are split across four places by role:
 
-| Place | Contents |
+| Location | Contents |
 | --- | --- |
-| Left toolbar | Tools for the current mode, one tool per row, grouped by category with separators. In Object mode the last group creates Warp, Rotation, and deform paths. Variants of the selected tool (brush shape, paint shape, selection method, Glue and bone sub-tools, weight-group kind) expand under the tool. `1`–`5` selects them too |
-| Mode bar (top of the canvas) | After the mode menu, the items that decide how the canvas operates: vertex / edge / face for selection tools in Deform / Edit mode (`1`–`3`), and confirm and cancel for the current step (placement, cuts, paths, Glue, and so on) |
-| Tool options bar (bottom left of the canvas) | Numbers for the current tool: radius, strength, hardness, opacity, mode, and so on. Drag a number left or right to adjust it; click to pop a slider upward. In Paint mode the foreground / background colors come first |
-| Canvas context menu | The same set of settings as the mode bar and the options bar (one item per row), plus that tool’s actions, each with an icon. Open and hover animation matches the mode menu. In Object mode, creating a Warp, a Rotation, a deform path, bones, and a swing are gathered in the Create submenu. In Object, Edit, and Paint mode, actions on the layer as a whole also have submenus: Mesh holds rebuild the mesh from the current pixels, check this layer’s separate meshes, and depth split when it is available. A layer linked to a material also has Material, which can open the material in the material window or unlink it. When the rest of the menu is 10 rows or fewer, everything is shown directly. Past that, the largest group (such as topology or falloff) collapses to one row and expands on the right while hovered. Context menus of the panels (hierarchy, materials, atlas, motions, physics, and so on) use the same look and open animation as the canvas menu: they expand from the press, and flip to the other side near a window edge |
+| Left toolbar | Tools for the current mode, one per row, grouped by separators. In Object mode, the last group creates Warp, Rotation, and Deform Paths. Variants of the active tool (brush tip, paint shape, selection mode, Glue and Skeleton sub-tools, weight group types) expand below the tool and can also be picked with `1`–`5` |
+| Mode bar (top of canvas) | Next to the mode menu: controls that affect how the canvas behaves, such as Vertex / Edge / Face (`1`–`3`) for selection tools in Deform/Edit mode, and Confirm / Cancel for active sessions (placement, cut, path, Glue, etc.) |
+| Tool options bar (bottom-left of canvas) | Numeric settings for the current tool: radius, strength, hardness, opacity, mode, etc. Drag left/right to scrub, or click to pop up a slider. In Paint mode, foreground/background color swatches appear first |
+| Canvas context menu | Collects settings and actions for the current tool: Object mode's **Create** submenu holds Warp, Rotation, Deform Path, Skeleton, and Swing; Object/Edit/Paint modes provide **Mesh** (Rebuild Mesh, Inspect Independent Mesh, Depth Split) and **Material** (Open or Unlink) submenus. Menus with 10 or fewer rows stay expanded; larger menus auto-collapse the biggest group |
 
-The mode bar, the options bar, and the context menu show the same definition, so their scope matches. Brush shortcuts such as `[` `]` adjust the same value the current tool shows in the options bar. The Tool details panel on the right keeps only the advanced settings that need more room: precise numeric transform, Warp / Rotation creation defaults, the path list, bone binding and weights, and the paint palette. Skin-weight display is toggled in the display bar at the bottom right.
+The mode bar, tool options bar, and context menu share the same definitions and ranges; brush shortcuts such as `[` and `]` adjust the same value shown in the options bar. The right-hand **Tool Details** panel keeps only advanced controls that need more room: numeric transform, Warp/Rotation creation defaults, path list, bone binding & weights, and the paint palette. Skinning weight display is toggled in the bottom-right display bar.
 
-By default the wheel zooms, the middle button or Space + left-drag pans, Shift adds to the selection, and Alt removes from it.
+Default navigation: scroll wheel to zoom, middle-drag or `Space` + left-drag to pan, `Shift` to add to selection, `Alt` to subtract.
 
-Choosing Desktop for the canvas background makes the main window transparent. That choice is kept only after a normal quit. If a transparent-window session crashes or is force-quit, the next launch restores the previous solid or checkerboard background (checkerboard when no setting can be restored). Color settings stay. The recovery note is written to the session log. This avoids a transparent-window failure that would make the app unable to start again and again. It does not mean an underlying graphics-driver or desktop-compositor problem is fixed.
+Choosing **Desktop** as the canvas background makes the main window transparent. This setting is only saved after a clean shutdown; if a transparent session crashes or is force-killed, the next launch restores the previous solid or checkerboard background (or checkerboard if none was stored) while keeping your color settings, and logs the recovery. This prevents repeated startup failures, though it does not fix underlying GPU driver or compositor issues.
 
-Screenshots of the pin weight brush, and the bake flow, are in the [simulation tutorial](SIMULATION_TUTORIAL.md).
+For screenshots of the pinned-weight brush and baking workflow, see [Simulation Tutorial](SIMULATION_TUTORIAL.md).
 
-## Points and lines on the canvas
+## Points and Lines on the Canvas
 
-Editable points and lines look the same in every mode. Each color has a fixed meaning:
+Editable points and lines look consistent across all modes, with fixed color meanings:
 
-| Look | Meaning |
+| Appearance | Meaning |
 | --- | --- |
-| Light thin lines and small points | The mesh or Warp mesh being edited. When several meshes are edited at once, each uses its own color |
-| Accent color, enlarged, with a white rim | Selected vertices, edges, and faces |
-| White outer ring | The hovered point, the one a click would select |
-| Red circles | Points a brush press would push. A larger, more solid circle means a stronger effect. They show while hovering and stay while dragging |
-| Accent-colored circles | Points a selection brush would select |
-| Weight colors (blue → red) | Simulation and bone weights |
+| Light thin lines & small dots | Mesh or Warp grid currently being edited; when editing multiple meshes, each uses its own color |
+| Accent color, enlarged with white outline | Selected vertices, edges, or faces |
+| White outer ring | Hovered point that clicking will select |
+| Red circle | Vertices a brush stroke will push—larger and more opaque means stronger influence; visible on hover and during drag |
+| Accent circle | Vertices a selection brush will select |
+| Weight colors (blue → red) | Simulation and skeleton weights |
 
-The point shape says what it is: mesh vertices are circles, Warp control points are squares, and Glue points are diamonds. Only points that can be clicked directly are drawn. The mesh toggle in the display bar at the bottom right draws only each part’s mesh lines (in that part’s own color), and no longer draws points. The mesh or Warp being edited is drawn by the canvas itself, so the display bar does not draw a second copy.
+Point shapes indicate object type: circles for mesh vertices, squares for Warp control points, diamonds for Glue points. Only directly clickable points are drawn. The bottom-right display bar's mesh toggle draws only mesh wireframes (colored per part), never points; the mesh or Warp currently being edited is drawn directly by the canvas rather than duplicated by the display bar.
 
-## Deformation and keyforms
+## Deformation and Keyforms
 
-An object with no bound parameter edits its base shape. A bound object edits the current parameter combination. When the target is a mesh deformer (Warp), the mode bar can switch Vertices (edit mesh points) and Bezier. Under Bezier only the cyan anchors and amber handles can be dragged; the detailed mesh is dimmed and cannot be edited. Other objects have no difference between the two, so the switch is hidden. Set the target values in the parameter panel first, then move control points. Check the object’s own axes and the motion it inherits from its parent, so a parent pose is not treated as a direct binding of the current object.
+Unbound objects edit their base shape; bound objects edit the active parameter combination. When targeting a Warp deformer, the mode bar switches between **Vertex** (edit grid vertices) and **Bezier** (drag only cyan anchor points and amber handles while the dense grid dims and becomes non-editable); this toggle is hidden for other object types. Set the target parameter values in the Parameters panel before moving control points, and check both the object's own axes and inherited parent motion so you don't confuse parent pose with direct binding.
 
-Mirror keyform in the Deform mode canvas context menu mirrors the current key’s keyform left to right across a vertical line. The result is written as an ordinary keyform and can be undone:
+In Deform mode, **Mirror Keyform** in the canvas context menu mirrors the current keyform across a vertical axis as an undoable standard keyform edit:
 
 | Action | Effect |
 | --- | --- |
-| Mirror to the opposite key | Mirrors the current key onto the opposite key (for example AngleX 30 → −30), then switches to that key to show the result. Shortcut `Shift+M` |
-| Mirror from the opposite key | The reverse: the opposite key’s shape overwrites the current key |
-| Mirror to the opposite object | Writes to the matching object on the other side (left eye → right eye). The key is mirrored with it: a parameter with L/R is swapped to the other side (EyeLOpen → EyeROpen), and left/right parameters are negated |
-| Flip in place | Flips the current key around the object’s own center |
-| Mirror every key to the other side / to the opposite object | Handles every key at once. On the same object, only the keys on the side of the current pose are copied |
+| Mirror to Symmetric Key | Mirrors the current keyform to its symmetric key (e.g. `AngleX` 30 → −30) and switches to that key to show the result (`Shift+M`) |
+| Mirror from Symmetric Key | Reverse: overwrites the current key with the mirrored shape of its symmetric key |
+| Mirror to Opposite Object | Writes to the counterpart object on the opposite side (Left Eye → Right Eye), swapping L/R parameters (`EyeLOpen` → `EyeROpen`) and negating horizontal parameters |
+| Flip Horizontally in Place | Flips the current keyform around the object's own center |
+| Mirror All Keys to Opposite Side / Object | Batch-mirrors all keys; on the same object, copies only keys from the side of the current pose |
 
-The left/right parameters that are negated are those whose range is symmetric about the default value and that are the horizontal axis of a 2D link, or whose ID ends in X or Z (AngleX, AngleZ, BodyAngleX, EyeBallX, and so on). The opposite object is paired first by layer semantics, then by L/R, Left/Right, or 左/右 in the ID or name. Mirroring handles only the object’s own deformation, in the coordinate system of the parent at the default pose. A parent’s keyforms have to be mirrored on their own. With several layers selected, each mesh is mirrored separately, and the edits are committed as one history step.
+Negated "horizontal parameters" are parameters whose range is symmetric around default and that are either a 2D-linked horizontal axis or end in `X`/`Z` (`AngleX`, `AngleZ`, `BodyAngleX`, `EyeBallX`, etc.). Counterpart objects are paired by layer semantics first, then by `L`/`R`, `Left`/`Right`, or localized side markers in ID or name. Mirroring affects only the object's own deformation in its default-pose parent frame; parent keyforms must be mirrored separately. With multiple layers selected, each mesh mirrors independently in a single history step.
 
-Keyform in the same context menu handles the shape of the current key. The result is likewise written as an ordinary keyform and can be undone. The parameters must sit exactly on one of the object’s keys:
+The **Keyform** submenu in the same context menu operates on the current keyform (parameters must sit exactly on one of the object's keys):
 
 | Action | Effect |
 | --- | --- |
-| Copy keyform | Stores the shape the current object shows under the current parameters. Shortcut `Ctrl+Alt+C` |
-| Paste keyform | Writes the shape frozen at copy time onto the current key as a displacement (a mesh relative to its rest shape; a Warp and a rotation deformer relative to the default-key shape). It can be written back to the original object, or to an object of the same kind, with the same triangle count (rows and columns for a Warp) and the same parent. `Ctrl+Alt+V` |
-| Reset to the default-key shape | Sets the current key back to the shape at each parameter’s default value. `Ctrl+Alt+X` |
-| Reset to the mesh rest shape | Meshes only: returns to the undeformed mesh |
-| Interpolate from the neighbouring keys of (parameter) | Rebuilds the current key by interpolating the shapes of the neighbouring keys on either side of that parameter, by position. When several parameters can be interpolated, each is listed. The shortcut `Ctrl+Alt+I` takes the first |
-| Paste with options… | A dialog chooses what to paste (shape, opacity, draw order, multiply color, screen color), the mix (100% is a paste; a smaller value mixes in proportion), a left/right or up/down flip (a Warp reverses columns / rows; a mesh needs a symmetric rest shape, and vertices are matched by mirrored position), and confirms row by row which object receives each copied shape |
-| Restore every key to the default-key shape | Every key of the object returns to the default-key shape, to start over |
-| Multi-key editing… | Selects a range by parameter key values and changes opacity, draw order, and color (overwrite, add, multiply, or screen) of several objects and several keyforms at once |
+| Copy Keyform | Captures the current object's displayed shape at the current parameters (`Ctrl+Alt+C`) |
+| Paste Keyform | Writes the copied shape as offsets onto the current key (relative to rest mesh for ArtMeshes, or default keyform for Warp/Rotation deformers). Works on the same object or any matching-type object with the same topology (or Warp rows/columns) and parent (`Ctrl+Alt+V`) |
+| Reset to Default Keyform | Resets the current key to the shape at default parameter values (`Ctrl+Alt+X`) |
+| Reset to Rest Mesh | ArtMesh only: resets to the undeformed base mesh |
+| Interpolate from Neighbor Keys (<Param>) | Rebuilds the current key by interpolating between the two neighboring keys along that parameter; listed per eligible parameter, with `Ctrl+Alt+I` picking the first |
+| Paste Special… | Dialog to pick attributes (shape, opacity, draw order, multiply color, screen color), blend ratio (100% pastes; lower blends), horizontal/vertical flip (reverses Warp columns/rows; requires symmetric rest shape for meshes), and per-row target mapping |
+| Reset All Keys to Default Keyform | Resets every key on the object back to its default keyform |
+| Multi-Key Edit… | Edit opacity, draw order, and colors (overwrite, add, multiply, or screen) across multiple objects and parameter key ranges at once |
 
-Each selected mesh stores its own shape at copy time. Paste writes them back onto themselves, or assigns them in order to the next selected object that can receive one. Every shape is written as it was at copy time. When points are selected, paste, reset, and interpolate change only the selected points, and the menu row shows the count. A Warp at the Bezier level, and a rotation deformer, are always handled as a whole. Changing the shape of a keyform a generator owns is recorded as a generated-result override. When the parameters are off the object’s keys, or the object binds no parameter, the menu states why.
+Copying with multiple meshes selected captures one shape per mesh; pasting maps each back to itself or sequentially to the next compatible selected object. When vertices are selected, paste, reset, and interpolate affect only the selected vertices (the menu shows the vertex count); Warp in Bezier level and Rotation deformers are always processed whole. Editing shapes on generator-owned keyforms records a generated override. If the parameters are off-key or the object is unbound, the menu explains why.
 
-**Soft selection**: with the select or transform tool, turn on Soft selection in the tool options bar (`O`). Dragging or transforming selected points makes surrounding points follow, falling off with distance to the nearest selected point. Falloff radius is in canvas units and can be adjusted with `[` / `]`. The falloff curve is shared with the deform brushes. Affected points are marked with red circles; a larger circle follows more. What is committed is still one ordinary geometry edit.
+**Soft Selection**: Enable **Soft Selection** (`O`) in the tool options bar for Select or Transform tools. Moving or transforming selected points smoothly drags surrounding points with distance-based falloff from the nearest selected point. **Radius** is in canvas units (adjust with `[` / `]`) and shares falloff curves with deform brushes. Affected points show red circles scaled by influence. Commits as a normal geometry edit.
 
-**Temporary deform**: `Shift+T`, or Temporary deform (lattice) in the context menu, lays a one-shot lattice over the selected points (or over the whole mesh or Warp when nothing is selected). Points inside follow the lattice points by bilinear interpolation while they are dragged. Each release is one history step. If the parameters are off a key, the press snaps onto a key first. If the shape has already been changed by another operation, the press relaids the lattice from the current shape. Neither of those presses starts a drag; press again to drag. Lattice on the toolbar switches 1×1–4×4. Enter, Esc, or Done ends it. The lattice itself is not saved.
+**Temporary Deform**: Press `Shift+T` or choose **Temporary Deform (Lattice)** from the context menu to overlay a disposable lattice over the selected points (or the whole mesh/Warp). Dragging lattice points moves enclosed points via bilinear interpolation, committing one history step per release. If parameters are off-key, the first press snaps to the nearest key; if the shape changed via another tool, the first press refits the lattice—neither begins a drag, so press again to drag. Switch lattice resolution (`1×1`–`4×4`) in the toolbar; finish with `Enter`, `Esc`, or **Done** (the lattice is not saved).
 
-## Multiple canvases, parameters, and animation
+## Multiple Canvases, Parameters, and Animation
 
-Every canvas in the same workspace shares the parameter pose, the parameter locks, and playback. Switching between edit and preview, changing focus, or hiding a canvas does not swap in another pose. Selection, tool, camera, and display settings are still saved per canvas. Different workspaces keep their own poses.
+All canvases in the same workspace share parameter poses, parameter locks, and playback controls. Switching between Edit and Preview modes, changing focus, or hiding a canvas never swaps to a different pose. Selection, active tool, camera, and display settings remain per-canvas; different workspaces keep independent poses.
 
-Dragging a parameter on the edit canvas, or posing with bones, pauses animation and shows the edit values directly. Resetting parameters and snapping to keys does not lock automatically. Dragging the timeline in the animation editor sends the sampled pose to the workspace, so the edit canvas can view it and keep adjusting. Edit values do not use a preview frame left over from earlier playback. While posing, mouse follow and paused physics do not overwrite it. Turning playback back on, or toggling mouse follow, returns to the live preview. Adjusting parameters on the preview canvas still shows how paused physics responds.
+Dragging a parameter on an edit canvas or posing with a skeleton pauses playback and shows the edited values directly; resetting parameters and snapping to keys do not auto-lock. Scrubbing the timeline in the Animation Editor sends sampled poses to the workspace so edit canvases can inspect and adjust them. Editing never reuses stale preview frames from prior playback, and mouse tracking or paused physics will not overwrite your pose while posing. Re-enable playback or toggle mouse tracking to return to live preview. Adjusting parameters on a preview canvas still shows paused-physics response.
 
-The small ruler beside an animation track name shows the parameter keys. The curve view shows the same keys as guides with values. Deleting a parameter removes the matching animation track. Shrinking a parameter’s range limits the animation key values and Bezier control points to match.
+Small tick marks next to animation track names show parameter key points, and the curve view draws labeled reference lines for the same keys. Deleting a parameter removes its animation track; shrinking a parameter's range clamps its animation keyframes and Bezier handles accordingly.
 
-Playback, the timeline, and baking do not create, show, or switch a canvas on their own. When a canvas is needed, open it from the Window menu or from a panel’s show-canvas button.
+Playback, timeline scrubbing, and baking never auto-create, show, or switch canvases. Open canvases manually via the Window menu or panel buttons.
 
-## Deform brushes
+## Deform Brushes
 
-Deform brushes change geometry. They do not change the texture. With no control-point selection they act on every point of the current object. With a selection they stay inside the selected points. Radius is in canvas units. By default Alt + right-drag adjusts radius or hardness, and Esc cancels the current gesture.
+Deform brushes edit geometry, not textures. With no vertex selection they affect all points of the current object; with a selection they affect only selected points. Radius is measured in canvas units. By default, `Alt` + right-drag adjusts radius or hardness, and `Esc` cancels the current stroke.
 
-The tip shape is chosen under the brush on the left toolbar (the weight brush is the same). The other settings are in the tool options bar and the canvas context menu:
+Choose the brush tip shape beneath the brush tool in the left toolbar (same for the weight brush); other settings live in the tool options bar and canvas context menu:
 
 | Setting | Effect |
 | --- | --- |
-| Shape | Circle, line, or rectangle |
-| Radius / hardness / strength | Reach, edge softness, and how hard each push is |
-| Falloff | The weight curve from center to edge: smooth, sphere, root, inverse square, sharp, linear, constant, random |
-| Connected only | Affects only points connected, through the mesh, to the mesh under the pointer. A circle brush then measures distance along mesh edges |
+| Shape | Circle, Line, or Rectangle |
+| Radius / Hardness / Strength | Reach, edge softness, and push intensity per stroke |
+| Falloff | Center-to-edge weight curve: Smooth, Sphere, Root, Inverse Square, Sharp, Linear, Constant, Random |
+| Connected Only | Affects only vertices connected to the mesh under the cursor; circular brushes measure distance along mesh edges |
 
-![Deform brush settings, and the reach with Connected only on](../../imgs/mesh-brush.webp)
+![Deform brush settings panel and the effect of enabling Connected Only](../../imgs/mesh-brush.webp)
 
-*Left: brush settings. Right: with Connected only on, the circle covers the neighbouring lock, but the affected vertices (red) stay on the strand under the pointer. Those vertices are marked with red circles while hovering; a larger circle means a stronger effect. Use this to brush neighbouring strands, or the upper and lower lips, which sit close together.*
+*Left: Brush settings. Right: With **Connected Only** enabled, even though the brush ring overlaps neighboring hair strands, affected vertices (red) stay confined to the strand under the cursor. Hovering previews affected vertices with red circles sized by influence—ideal for sculpting adjacent hair strands or upper/lower lips independently.*
 
-## Mesh topology
+## Mesh Topology
+
+| Operation | Result |
+| --- | --- |
+| Subdivide Edge / Area | Inserts vertices on hit edges and retriangulates; adjacent faces update seams together |
+| Connect / Merge | Connects selected vertices or merges them into a single vertex |
+| Duplicate | Duplicates selected vertices and fully enclosed faces, selecting the copy |
+| Delete | Deletes the selection and attempts to patch the hole; rejected if valid topology cannot be formed |
+| Delete Edge | Deletes selected edges (`Del` in edge mode, or Topology menu → **Delete Edge**): internal edges flip to the other diagonal of their surrounding quad (rejected if the quad is non-convex in rest shape or any keyform/blendshape, preventing flips during posing); boundary edges remove their triangle and orphaned vertices; rejected if it would create a pinch vertex or remove all triangles |
+| Retriangulate | Topology menu: flips thin triangles around selected vertices (or the whole mesh) into more even connections without moving vertices, outline, or texture; reports if already optimal |
+| Plot | Manually refine auto-generated meshes: **Point** adds/moves/deletes vertices; **Line** adds connected edges along a polyline (see below) |
+
+### Plot
+
+The first tool in Edit mode's topology group, usable on both standard meshes and Internal Form meshes. Switch between its two modes in the options bar, under the toolbar icon, or via shortcuts:
+
+| Mode | Shortcut | Purpose |
+| --- | --- | --- |
+| Point | `Alt+M` | Add, move, and delete vertices to adjust mesh density. Each click or stroke commits immediately; surrounding edges are arranged automatically and **edges between new points are not guaranteed** |
+| Line | `K` | Click point by point to draw a polyline and press `Enter` to commit. Every point connects to the previous one with an edge so the mesh can **crease** cleanly (eyelids, mouth lines, folds) |
+
+Both modes share the same placement rules: the cursor snaps to nearby vertices or edges (shared snap radius; hold `Shift` in Line mode to temporarily disable snapping), previews the exact landing spot on hover, and can place points outside the mesh.
+
+#### Point
 
 | Action | Result |
 | --- | --- |
-| Subdivide edge / subdivide region | Adds a point on the hit edge and rebuilds the triangles. Neighbouring faces update the seam together |
-| Connect / merge | Connects the selected points, or merges the selected vertices into one |
-| Duplicate | Duplicates the selected vertices and the faces they fully cover. The new copy becomes the selection |
-| Delete | Deletes the selection and tries to rebuild the gap. The action is refused when the result would not be legal topology |
-| Delete edges | Deletes the selected edges (Del in edge mode, or Delete edges in the topology menu). An interior edge flips to the other diagonal of the quad formed by the two triangles. The action is refused when that quad is non-convex in the rest shape or in any keyform or blend shape, because posing would then flip a face. An outline edge deletes the triangle it belongs to, and vertices that are no longer used are deleted with it. The action is refused when a vertex would be joined at only one point, or when the last triangle would be deleted |
-| Re-triangulate | Topology menu: around the selected vertices (or the whole mesh when nothing is selected), flips skinny triangles into a more even connection. Vertices, the outline, and the texture stay put. When the triangulation is already as even as it can be, a notice says nothing needs doing |
-| Mesh points | When automatic point placement needs a correction, adjust point by point. Points adds, moves, and deletes points. Line adds connected edges along a line. See below |
+| Click empty space | Adds a vertex: splits the enclosing triangle into three, splits a hit edge, or grows a triangle from the nearest visible boundary edge if outside the mesh |
+| Drag across empty space | Places vertices along the stroke at **Plot Spacing** (canvas pixels), committing the whole stroke at once |
+| Drag a vertex | Moves the vertex (same as Select): texture stays fixed and glued vertices move together |
+| `Shift` + click vertex | Connects an edge from the currently selected vertex to the clicked one and moves selection to it; chain `Shift` + clicks to build a polyline |
+| `Alt` + click | Deletes a vertex (patching the hole) or deletes an edge |
 
-### Mesh points
+#### Line
 
-The first tool in the topology group of the Edit mode toolbar. It works on ordinary meshes and on meshes with an interior shape. It has two modes, switched on the options bar or under the toolbar, or by each mode’s own shortcut:
+Click to drop anchor points: hitting a vertex reuses it, hitting an edge splits it, and clicking inside a triangle or outside the mesh creates a new vertex. Consecutive anchors connect with edges, splitting any crossed edges. Press `Enter` (or **Finish Line** on the mode bar) to commit the whole polyline, `Delete` to step back one point, or `Esc` to cancel. If the line cannot connect without overlapping the mesh, the commit is rejected while keeping your draft so you can back up and adjust.
 
-| Mode | Shortcut | Use | Log command |
-| --- | --- | --- | --- |
-| Points | `Alt+M` | Add, move, and delete points to adjust mesh density. Each click or stroke commits at once. Connections around a new point are arranged by the mesh. An edge between points is **not guaranteed** | `add_points` (and `connect` / `delete` / `delete_edges`) |
-| Line | `K` | Click point by point to draw a polyline. Enter commits once. Every point is joined to the previous one by an edge, so the mesh can **fold** along that line (eyelids, a mouth line, creases) | `knife` |
+#### Common Notes
 
-Both modes place points by the same rule. The pointer snaps when it is near a vertex or an edge (one shared snap radius; Shift temporarily turns snap off in Line mode). The hover mark shows where a press would land. Points can land outside the mesh.
+New vertices inherit position, UV, keyforms, blendshapes, and vertex weights from surrounding vertices using the same weights, so adding points never shifts the artwork; surrounding edges flip afterward to reduce sliver triangles without altering the texture. With **Horizontal Symmetry** enabled, adding, deleting, and edge-deleting mirror across the mesh's vertical bounding-box midline (affecting only the active side if no matching vertex/edge exists opposite). The context menu's Selection group also includes **Select Boundary Vertices** and **Select Interior Vertices**.
 
-#### Points
+Meshes with Internal Form automatically rebake their form in the same step after adding/deleting vertices, deleting edges, retriangulating, or moving rest vertices. If the new mesh fails the form's area check, the edit still commits and the Internal Form panel notifies you to regenerate.
 
-| Action | Result |
-| --- | --- |
-| Click empty space | Adds a vertex there. Inside a triangle, the triangle becomes three. On an edge, that edge is split. Outside the mesh, a triangle grows from the nearest visible outline edge |
-| Drag on empty space | Adds a vertex along the stroke every Point spacing (canvas pixels). The whole stroke commits once |
-| Drag a vertex | Moves the vertex, the same way as the select tool. The texture stays put. Glued points move together |
-| Shift + click a vertex | Connects a line from the one currently selected vertex to it, then moves the selection onto it. Repeated Shift + clicks build a polyline |
-| Alt + click | Deletes a vertex (and fills the gap) or deletes an edge |
+Topology updates keep UVs, keyforms, blendshapes, and Glue vertex references in sync and rebind deform paths. Still check existing poses, especially after deleting boundary vertices.
 
-#### Lines
+## Internal Form Handles
 
-Click point by point. Each click drops an anchor: on a vertex it uses that vertex, on an edge it splits the edge, and inside a triangle or outside the mesh it adds a new vertex. Adjacent anchors are joined by an edge, and edges the line crosses are split. Enter (or Finish line on the mode bar) commits the whole line once. Delete steps back one point. Esc cancels. When the line cannot connect (it would overlap the mesh), the whole line is refused and the draft is kept, so the last point can be stepped back and placed again.
-
-#### Shared notes
-
-A new vertex’s position, UV, keyforms, blend shapes, and vertex weights all come from the surrounding original vertices with the same weights, so adding a point does not move the picture. After a point is added, surrounding edges are flipped without changing the texture, which reduces skinny triangles. With Mirror across centre on, adding points, deleting, and deleting edges also happen at the symmetric position across the vertical midline of the mesh’s current bounding box (when that position has no point or edge, only this side is handled). The selection group of the context menu also has Select outline vertices and Select interior vertices, for adjusting only the boundary or only the interior.
-
-On a mesh with an interior shape, adding or deleting points, deleting edges, re-triangulating, or moving rest-shape vertices rebakes the shape from the new mesh in the same step. When the new mesh fails the shape’s area check, the edit still commits, and the interior shape panel says the mesh has changed and needs to be generated again.
-
-A topology update also handles UVs, keyforms, blend shapes, and Glue vertex references, and rebinds paths. Existing poses should still be checked, especially the boundary after outline points are deleted.
-
-## Interior shape handles
-
-Interior handles in Object mode (Shift+I, or Edit on canvas on the interior shape panel toolbar; pressing it in another mode switches to Object mode) adjusts the interior shape directly on the selected mesh. Object mode does not draw mesh vertices, so the handles are not crowded against vertices. When the mesh has no effect yet, or the effect is off, the options bar says so and can turn it on in one step. Clicking another object selects it instead, and the handles move with the selection.
+In Object mode, **Internal Form Handles** (`Shift+I`, or **Canvas Edit** on the Internal Form panel toolbar—pressing it from another mode switches to Object mode) edits Internal Form directly on the selected mesh without mesh vertices getting in the way. If the mesh has no effect or the effect is disabled, the options bar offers a one-click enable button; clicking another object switches selection and moves the handles to it.
 
 | Handle | Effect |
 | --- | --- |
-| Center cross | Upper arm bulge, left arm pressure, right arm horizontal amount, lower arm vertical amount. A longer arm is a larger value. The dashed box edge is 2 |
-| Arch | The solid line is the virtual arch at rest. The dashed line is the arch tilted by pressure at full input (a guide) |
-| Arrow | Shown when easing and propagation are on. Drag either end to change the start / end. Drag the midpoint to move the whole arrow |
-| Guide | Click on the mesh or on empty canvas to start a fold line. Click the last point, or press Enter, to finish. Drag a point to move it. Drag a segment to move the whole line. Ctrl+click adds a point. Alt+click deletes a point. Delete deletes the selected points or the whole line. A selected fold line can drag its radius handle |
+| Center cross | Top arm = bulge, left arm = bias, right arm = horizontal amplitude, bottom arm = vertical amplitude (longer arm = larger value; dashed box edge = 2) |
+| Arch lines | Solid line = virtual arch at rest; dashed line = tilted arch at full input under current bias (illustrative) |
+| Arrow | Shown when easing & transmission are enabled; drag ends to move start/end, drag midpoint to translate |
+| Guide lines | Click on the mesh or empty canvas to draw a crease guide; click the last point or press `Enter` to finish. Drag points to move, drag segments to translate, `Ctrl`+click to add a point, `Alt`+click to delete a point, `Delete` to remove selected point or whole line; drag the radius handle on a selected guide |
 
-Handles and lines highlight while hovered, and the status bar shows the name and the value. Each drag records one history step on release. Esc cancels the drag. Panel values and handles stay in sync. With audition on, the shape change is visible while dragging.
+Hovering highlights handles and lines and shows names/values in the status bar. Each drag commits one history step (`Esc` cancels), and panel numbers stay synced live. Enable preview motion to watch the form deform as you drag.
 
-## Feature points
+## Feature Points
 
-The **Feature points** tool in Object mode (default `Shift+Y`) shows handles fitted to the features: the inner and outer corners and the upper and lower lid midpoints of each eye, both ends and the arch of each brow, and the two corners and the upper and lower lip midpoints of the mouth. They appear only when those parts use the fitted base algorithm. After a handle is dragged and released, the features are fitted again at the new positions, and every pose updates with them: open and close, smiling eyes, emotion, mouth shapes, and the rest. The lid edge or lip edge follows most at the midpoint and follows the eye corner or mouth corner at the ends. The change is stored in the rig recipe. One drag is one history step, and it is kept after regeneration. A handle that has been moved is drawn as a square. `Alt` + click returns it to the drawn position. To nudge a whole feature without changing the fit, drag its driver mesh (the shape deformer of the eye, brow, or mouth): in Edit mode, or in Deform mode while holding `Ctrl`, drag the grid points. The change is added as a displacement to every keyform and blend shape of that deformer, so every pose moves together, and it is kept after regeneration. The options bar shows the base-algorithm values of the part last operated on (for an eye, lower-lid push and eyeball roundness; for the mouth, the front opening and the mouth-shape amount). One drag is one history step. **Reset this feature** and **Reset all features** withdraw the move of that whole feature, or of every feature, at once. MCP changes the same data with `changes.rig.moves` on `settings_update`.
+Object mode's **Feature Points** tool (default `Shift+Y`) adjusts fitted facial landmark positions (shown only for parts using fitting algorithms):
 
-## Creating objects and placing materials
+- **Draggable Handles**: Inner/outer corners and upper/lower lid midpoints for each eye; both ends and peak for each brow; both corners and upper/lower lip midpoints for the mouth. Releasing a handle refits open/close, smile, emotion, and lip shapes to the new position.
+- **Reset & Persistence**: Moved handles appear as squares; `Alt` + click restores the original artwork position. Edits save with the Rig recipe and survive regeneration. The options bar shows basic algorithm parameters for the last-edited feature along with **Reset Feature** and **Reset All Features**.
+- **Moving Features as a Whole**: To shift facial features without refitting, drag their driving Warp deformer in Edit mode (or hold `Ctrl` in Deform mode); the offset applies across all keyforms and blendshapes of that deformer. See [MCP Interface](../agent/MCP_AUTHORING.md) for agent operations.
 
-1. Select the target, then in the last group of the Object mode toolbar choose Warp, Rotation, or Deform path, or press `C` / `R` / `P`. The same choices are on the hierarchy context menu as add a parent / child Warp or Rotation, and in Create on the Object mode canvas context menu.
-2. Adjust the placement preview on the canvas. Check the affected objects, the name, the parent, and the division settings.
-3. Click Confirm on the mode bar, or press Enter, to write it into the project. Click Cancel, or press Esc, to cancel.
+## Creating Deformers and Placing Assets
 
-Dropping a PNG, WebP, TIFF, or BMP onto the hierarchy, or choosing Import layer… from the tree’s context menu, also starts a placement session. Dropping onto a drawable parents the new layer under that drawable’s parent deformer. After placement, check occlusion and multi-parameter poses.
+1. Select a target and choose Warp, Rotation, or Deform Path from the last group of Object mode's toolbar (or press `C` / `R` / `P`). You can also right-click in the hierarchy tree to add a parent/child Warp or Rotation, or use Object mode's canvas context menu → **Create**.
+2. Adjust the placement preview on the canvas and verify affected objects, name, parent, and subdivisions.
+3. Click **Confirm** on the mode bar (or press `Enter`) to commit; click **Cancel** (or `Esc`) to abort.
 
-## Transform box
+Dragging PNG / WebP / TIFF / BMP files into the hierarchy tree, or choosing **Import Layer…** from the tree context menu, opens the same placement session. Dropping onto an ArtMesh places the new layer under that ArtMesh's parent deformer. Check occlusion and multi-parameter poses after placement.
 
-The Transform tool, the placement box of a Warp / layer, and a selected tile on the atlas page use the same transform box, with the same look and the same actions. With nothing selected, the transform tool behaves like the select tool: click or box-select, and the box appears once something is selected.
+## Transform Box
+
+The **Transform** tool, Warp/layer placement boxes, and selected tiles in the Texture Atlas share the same transform box behavior. With nothing selected, Transform behaves like Select (click or box-select) and displays the box once something is selected:
 
 | Action | Effect |
 | --- | --- |
-| Drag inside the box | Move |
-| Drag a corner / edge midpoint | Scale, with the opposite side held still. `Shift` on a corner keeps the proportions. `Alt` scales about the anchor |
-| Drag the round handle outside the top edge, or just outside a corner (an arrowed arc lights up outside the corner while hovered) | Rotate about the anchor. `Shift` steps by 15° |
-| Drag the anchor (a stroked circle with a cross) | Moves the anchor. It snaps near the center, a corner, or an edge midpoint. Dragging it back to where it started restores the default |
+| Drag inside box | Move |
+| Drag corner / edge midpoint | Scale with the opposite edge anchored; `Shift` on corners keeps aspect ratio, `Alt` scales around the pivot |
+| Drag the round handle above the top edge, or outside a corner (a curved arrow lights up on hover) | Rotate around the pivot; `Shift` snaps in 15° steps |
+| Drag pivot (outlined crosshair circle) | Move pivot; snaps to center, corners, and edge midpoints; drag back to reset |
 
-The anchor starts at the selection center (the centroid of the points). Its position inside the box, relative to the selection, stays fixed, so it keeps following the selection through move, scale, and rotate. Rotation and scale in Precise transform use it as the center too. Changing the selection, or leaving the tool with Esc, returns the anchor to the default position. While dragging, the pointer shows the rotation angle, the scale of the two sides, or the move in canvas pixels, and the other handles fade. When the box is under 40 pixels wide or tall on screen, the middle always moves and the anchor cannot be dragged (zoom in). A Warp or layer placement box is created as a rectangle: it can move and scale, and it cannot rotate. An atlas tile’s corners scale density in proportion, and it has no edge midpoints.
+The pivot defaults to the selection centroid and stays anchored relative to the selection across move, scale, and rotate; numeric transforms also use it as their center. Changing selection or pressing `Esc` resets the pivot. While dragging, angle, scale factors, or pixel deltas appear beside the cursor and other handles dim. When a box is narrower or shorter than 40 screen pixels, dragging the center always moves and the pivot cannot be dragged (zoom in to access it). Warp and layer placement boxes are axis-aligned rectangles (move and scale only, no rotation); atlas tile corners scale density proportionally and have no edge midpoints.
 
-## Rotation deformers
+## Rotation Deformers
 
-Drag the origin to translate. Drag the end to rotate. By default, hold `Shift` to snap the angle. `Alt` + drag the end to adjust the scale.
+Drag the origin to translate and drag the tip to rotate. By default, hold `Shift` to snap angles and `Alt` + drag the tip to scale.
 
-## Editing several meshes
+## Multi-Mesh Editing
 
-Edit mode acts on every selected drawable at once:
+Edit mode operates across all selected ArtMeshes simultaneously:
 
-- Vertex click, box select, brush select, the transform box, and deform brushes all work across meshes.
-- Clicking a vertex of a mesh makes that mesh the **primary mesh**. Line in mesh points, edge / face mode, and paths act only on the primary mesh.
-- Vertex actions such as delete commit once per mesh that has a selection, into the same history entry.
+- Vertex click, box select, brush select, transform box, and deform brushes all work across meshes.
+- Clicking a vertex on a mesh makes it the **primary mesh**; Plot's **Line** mode, Edge/Face modes, and Deform Paths operate on the primary mesh.
+- Vertex operations such as Delete commit all affected meshes in one history step.
 
 ## Glue
 
-With two meshes selected, choose the Glue tool in Edit mode. Three sub-tools are listed under it on the toolbar: glue brush, weight brush, and remerge (`1`–`3`). A Glue point is one point shared by the two meshes, drawn as a diamond on the canvas. While it is selected or dragged, the vertices on both sides always move together, so editing does not slip out of the glue.
+Select two meshes and choose the **Glue** tool in Edit mode. Three sub-tools expand underneath: **Glue Brush**, **Weight Brush**, and **Re-merge** (`1`–`3`). A Glue point is shared by both meshes and drawn as a diamond; selecting or dragging moves both sides together without splitting the seam.
 
-As in Cubism, gluing is done on the meshes’ rest shape (every parameter at its default). Glued points coincide at rest and pull nothing. When the parameters are away from their defaults, the glue brush, remerge, Create glue, and gluing the selected vertices ease the parameters back to the defaults before gluing. Adjusting weights and ungluing leave the pose unchanged.
+As in Cubism, gluing operates in rest pose (all parameters at default) so glued vertices coincide without tension. If parameters are not at default, Glue Brush, Re-merge, **Create Glue**, and gluing selected vertices smoothly return parameters to default first; adjusting weights or ungluing leaves the current pose intact.
 
 | Action | Effect |
 | --- | --- |
-| Glue brush | Changes the mesh and leaves the picture unchanged. Where the meshes overlap (or within the weld tolerance), the other mesh gains or slides a vertex, and the UV moves with it. After the insert, edges are flipped without changing the texture, which avoids skinny triangles |
+| Glue Brush | Edits meshes without shifting artwork: inserts or slides a vertex on the opposite mesh where they overlap (or within snap tolerance), updating UVs and flipping edges to avoid sliver triangles |
 | `Alt` + drag | Unglue |
-| Weight brush | Shows the two sides’ weights on the texture, blue (A) / orange (B) |
-| Remerge | Removes the glue already on the brushed vertices, then glues again by the weld tolerance |
-| `Enter`, or Create glue on the mode bar | Glues the whole length of both outlines |
-| `Ctrl+G` (the shortcut that exports the model; it does not open export here) | Glues the vertices selected on either mesh |
-| Remerge the whole seam by distance in the context menu | Removes every glue between the two meshes, then glues along the outlines again |
+| Weight Brush | Displays per-side weights on the texture in blue (A) and orange (B) |
+| Re-merge | Clears existing glue on brushed vertices and re-glues within snap tolerance |
+| `Enter` or mode bar **Create Glue** | Glues along the entire overlapping contour |
+| `Ctrl+G` (overrides Export shortcut while in Glue) | Glues selected vertices on either mesh |
+| Context menu **Re-merge Entire Seam by Distance** | Clears all glue between the two meshes and re-glues along the contour |
 
-## Applying and discarding paint
+## Applying and Discarding Paint
 
-Select a layer before entering Paint. Strokes are kept in a separate paint session, which supports its own undo and redo. After the first stroke, a session bar slides out at the top center of the canvas (the same bar as an atlas adjustment session). It shows the layer being painted and the stroke count, and offers undo, redo, discard, and **Apply**. On a narrow canvas the buttons show icons only, with the name on hover. The Tool details panel has Discard and Confirm apply as well.
+Select a layer before entering Paint mode. Strokes live in an isolated paint session with its own undo/redo. After the first stroke, a session bar appears at the top of the canvas showing the layer name, stroke count, Undo, Redo, Discard, and **Apply & Rebuild Mesh**. The dropdown arrow next to the main button offers **Apply Without Rebuilding Mesh**. The **Tool Details** panel mirrors these actions. On narrow canvases, hover session bar buttons to see their names.
 
-The palette works the Photoshop way. At the front of the tool options bar at the bottom left, the foreground / background colors overlap. Swap is at the top right (X). The bottom left restores the default black / white. Clicking a swatch opens the picker: a saturation / value field on the left, a vertical hue bar on the right, a New / Current comparison swatch (click Current to restore), H S B and R G B values and a hex code, and below that the swatches and recently used colors. The Tool details panel embeds the foreground color’s field and hue bar directly, plus the swatches and recently used colors. Brush, pencil, eraser, and shape sizes are independent of each other. A shape’s stroke width does not change the brush size.
+**Outline Fill & Stroke** extracts a smooth contour from the current layer's opaque area or active selection. You can configure fill and stroke colors, opacities, stroke width, alignment (centered crosses the contour; inside draws along the inner edge), and contour smoothing. It records as one stroke in the paint session and commits when you click **Apply**.
 
-The toolbar has three groups: brush, pencil, eraser, **blur**; paint bucket, **gradient**, eyedropper; shape, **selection**. Each tool’s options are on the options bar at the bottom left. Selection commands are in the Selection group of the canvas context menu:
+The color palette follows Photoshop conventions: overlapping foreground/background swatches lead the bottom-left options bar, with swap (`X`) at top-right and reset black/white at bottom-left. Clicking a swatch opens the color picker with a saturation/brightness field, vertical hue bar, New/Current comparison swatches (click Current to revert), HSB/RGB/Hex values, swatches, and recent colors. **Tool Details** embeds the foreground color field, hue bar, swatches, and recent colors directly. Brush, pencil, eraser, and shape sizes are independent—changing shape line width never alters brush size.
 
-| Feature | How to use it |
+The toolbar has three groups: Brush, Pencil, Eraser, **Blur**; Fill Bucket, **Gradient**, Eyedropper; Shapes, **Selection**. Tool options sit in the bottom-left bar, and selection commands live in the canvas context menu's **Selection** group:
+
+| Feature | Usage |
 | --- | --- |
-| Selection tool (`Alt+L`) | Six variants: rectangle, ellipse, lasso, polygonal lasso, magic wand, and quick selection, switched with `1`–`6`. Drag to box-select. The lasso draws an outline while held. The polygon clicks point by point; click back on the start, or press `Enter`, to close, `Delete` undoes the last point, and `Esc` abandons it. The magic wand selects the color at the click by tolerance; with Contiguous off it selects every pixel of that color in the image. Quick selection is a brush: the painted area, together with connected similar colors (including gradient shadows), is selected, and it stops at an edge where the color changes sharply. Every stroke adds to the selection. Painting while holding `Alt` subtracts. `[` `]` changes the brush size. Tolerance uses Tolerance on the options bar. Colors are compared premultiplied by alpha, so a transparent region counts as one color no matter what color is hidden there. Hold `Shift` to add, `Alt` to subtract, and `Shift+Alt` to intersect, or pin the combine mode on the options bar. A click without a drag clears the selection. The selection is shown as marching ants |
-| Selection commands | `Ctrl+A` selects all, `Ctrl+D` deselects, `Ctrl+I` (or `Ctrl+Shift+I`) inverts, `Alt+Backspace` fills the selection with the foreground color (the whole layer when there is no selection), and `Del` clears the selection. The context menu also has Feather selection, Expand selection, and Contract selection (the distance comes from Feather and Expand/contract on the options bar; contract does not shrink inward from the canvas edge) and Select opaque pixels (the layer’s alpha becomes the selection, as in Ctrl+clicking a layer thumbnail in Photoshop) |
-| What the selection does | With a selection, every tool (brush, eraser, blur, fill, gradient, shape, clear) changes only the inside, and a soft edge fades in proportion. The selection is not part of stroke history: undoing a stroke leaves the selection as it is. Apply, discard, or switching layers clears the selection |
-| Free transform (`Alt+T`; in Paint mode `T` also works) | Choosing the tool puts the pixels inside the selection (or everything on the layer when there is no selection) into a transform box, and the original spot is emptied at once. Drag inside to move. Drag a corner to scale uniformly (`Shift` for non-uniform), an edge handle to scale on one axis, and `Alt` to scale from the center. Drag outside the box to rotate about the center (`Shift` steps by 15°). `Enter` or Apply transform on the options bar commits the stroke. `Esc` or `Ctrl+Z` cancels and puts the pixels back. Switching tools applies. With Smooth off on the options bar, sampling uses the nearest pixel, which suits pixel art. After apply, the whole transform is one step in stroke history, and the selection moves with the pixels |
-| Gradient (`Alt+G`) | Drag to set the start and end, linear or radial, from the foreground color to the background color or to transparent, limited by the selection and by lock transparency |
-| Blur (`Alt+J`) | Painted areas soften. Strength sets how much. Scrubbing back and forth in one stroke does not blur more and more |
-| Stabilizer | Stabilizer on the options bar of the brush, pencil, eraser, and blur, 0–30. A higher value steadies the line and makes it follow more slowly, and the stroke catches up to the release point when the button is let go |
-| Symmetry | The same four tools can mirror left/right, up/down, or four ways. The axis is the canvas center, drawn on the canvas as a dashed line |
-| Lock transparency (`/`) | Colors only pixels that already exist, and does not change alpha. The eraser then paints with the background color |
-| Paint bucket | With Contiguous off, fills every pixel of the same color in the image |
-| Line | `Shift` + click draws a straight line from the end of the previous stroke |
-| Default colors | `Alt+D` restores black / white (`X` swaps foreground / background) |
+| Selection tool (`Alt+L`) | Six variants below the toolbar (first five support `1`–`5`): Rectangle, Ellipse, Lasso, Polygonal Lasso, Magic Wand, Quick Selection. Polygonal clicks point by point (`Enter` closes, `Delete` steps back, `Esc` cancels). Magic Wand & Quick Selection match color by tolerance (premultiplied alpha). `Shift` adds, `Alt` subtracts, `Shift+Alt` intersects; click empty space to deselect |
+| Selection commands | `Ctrl+A` select all, `Ctrl+D` deselect, `Ctrl+I` (or `Ctrl+Shift+I`) invert, `Alt+Backspace` fill foreground, `Del` clear; context menu adds Feather, Expand, Contract, and **Select Pixels by Opacity** |
+| Selection masking | When a selection is active, all paint tools affect only pixels inside it with soft-edge blending. Selections are excluded from stroke history and clear on apply, discard, or layer switch |
+| Free Transform (`Alt+T`, or `T` in Paint mode) | Wraps selected (or full-layer) pixels in a transform box: drag inside to move, corners for proportional scale (`Shift` free, `Alt` from center), outside to rotate (`Shift` 15° steps). `Enter` or switching tools commits; `Esc` / `Ctrl+Z` cancels. Uncheck **Smooth** for nearest-neighbor sampling |
+| Gradient (`Alt+G`) | Drag start to end; supports linear or radial (foreground to background or transparent), respecting selection and Preserve Transparency |
+| Blur (`Alt+J`) | Softens painted areas; **Strength** sets blur intensity without compounding when scrubbing back and forth within one stroke |
+| Stabilizer | Brush, Pencil, Eraser, and Blur support `0–30` smoothing—higher values produce steadier lines |
+| Symmetry | The same four tools support horizontal, vertical, or 4-way mirroring across dashed center axes |
+| Preserve Transparency (`/`) | Paints only existing pixels without changing alpha; Eraser paints with the background color while enabled |
+| Fill Bucket | Uncheck **Contiguous** to fill matching colors across the entire layer |
+| Straight Line | `Shift` + click draws a straight line from the previous stroke's endpoint |
+| Default Colors | `Alt+D` resets to black/white (`X` swaps foreground/background) |
 
-Pressure, rotating / flipping the view, smudge, and watercolor mixing are not supported yet. The full comparison with Photoshop / SAI is in the paint system.
+Pen pressure, view rotation/flip, smudge, and watercolor mixing are not yet supported.
 
-Paint is not limited to the layer rectangle. The whole canvas can be painted. Apply crops by the layer’s mesh:
+Painting is not clipped to the layer's original bounds—you can paint anywhere on the canvas. **Apply & Rebuild Mesh** keeps all new strokes on the current layer and rebuilds its mesh from the updated pixels, migrating keyforms, paths, weights, and glue. On a layer sharing a material, applying changes gives it an independent material.
 
-- **The part on the mesh** stays in the layer. The layer’s mesh, keyforms, and bindings stay as they are.
-- **The part outside the mesh** is split into a new layer, named the original layer name plus “+”, placed directly above the original layer. The new layer has its own mesh and hangs under the original layer’s same parent and same part, so it moves with it. It also appears in the material library as a material, beside the original layer’s material (at the top level when the original layer has no material). The layer is linked to that material.
-- Erasing outside the mesh does nothing: those pixels were never shown, and the layer’s existing soft edge is not split away.
-- A layer that has no mesh yet (for example a transparent layer that has just received its first stroke) is not cropped. The mesh is generated from every pixel.
-- On a layer linked to a material, the part on the mesh is written into the material, so every layer that uses that material changes together. The part outside the mesh is still split into a new layer.
+Choosing **Apply Without Rebuilding Mesh** clips strokes against the layer's existing mesh:
 
-To make the layer’s own mesh cover the newly painted area, use Rebuild mesh in the mesh panel. Keyforms, paths, weights, and glue migrate onto the new mesh.
+- **Inside the mesh**: Stays on the layer; mesh, keyforms, and bindings remain untouched.
+- **Outside the mesh**: Splits into a new layer named `<layer> +` placed directly above the original, with its own mesh under the same parent and part so it moves with the original. It is also registered as a material next to the original's material (or at top level if none existed) and linked to the new layer.
+- Erasing outside the mesh has no effect (those pixels are already invisible), and soft edges of the original layer are not split off.
+- Layers without a mesh yet (such as a freshly painted transparent layer) are not clipped; a mesh is generated from all painted pixels.
+- For layers linked to a material, pixels inside the mesh update the shared material for all linked layers, while pixels outside still split into a new layer.
 
-After apply, check deformation and masks, then save the project. Implementation details are in the paint system.
+Depth-split front layers and standalone Material Windows use plain **Apply**. You can also run **Rebuild Mesh** on a layer's current pixels from the Mesh panel.
 
-## Commit and recovery
+Verify deformation and masks after applying, then save your project.
 
-An ordinary geometry gesture previews while dragging and enters project history when it ends successfully. Create, mesh-point lines, and paint have their own confirm steps. Treat the current draft, history that has already been committed, and the project written to disk as three different states.
+## Committing and Recovery
 
-Mode differences and export limits for paths are in [Deform paths](DEFORM_PATHS.md). Project persistence is in [Project format](../spec/PROJECT_FORMAT.md).
+Standard geometry gestures preview during drag and commit to project history upon release; creation, Plot Line, and Paint have their own confirmation steps. Keep in mind that "active draft", "committed history", and "saved to disk" are three distinct states.
+
+For deform path mode rules and export limits, see [Deform Paths](DEFORM_PATHS.md). For project persistence details, see [Project Format](../spec/PROJECT_FORMAT.md).
