@@ -5,8 +5,17 @@ import io.github.psd2live.application.WorkspaceDocumentOperation
 import io.github.psd2live.application.WorkspaceHost
 import io.github.psd2live.application.WorkspaceOperationContext
 import io.github.psd2live.application.WorkspaceOperations
+import io.github.psd2live.application.WorkspaceReadSession
 import io.github.psd2live.core.*
+import io.github.psd2live.format.model.Clip
+import io.github.psd2live.format.model.ClipEvent
+import io.github.psd2live.format.model.CurveSegment
+import io.github.psd2live.format.model.CurveTarget
+import io.github.psd2live.format.model.TargetCurve
+import io.github.psd2live.history.WorkspaceHistoryTree
 import io.github.psd2live.project.MutationAuthor
+import io.github.psd2live.project.WorkspaceRevisions
+import io.github.psd2live.project.WorkspaceStore
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
@@ -20,9 +29,11 @@ class PhysicsMotionBakeScenario {
 
     @Test fun physicsKeysAreEditableAndSurviveReopenAndExport() = runBlocking {
         HeadlessPresentation().use { presentation ->
-            WorkspaceHost(presentation, temp.resolve("store")).use { host ->
+            val store = WorkspaceStore(temp.resolve("store"))
+            WorkspaceHost(presentation, store.root).use { host ->
                 presentation.attach(host)
-                host.importPsd(Characters.headPsd(temp).toString(), false, null, null)
+                val psd = Characters.headPsd(temp)
+                host.importPsd(psd.toString(), false, null, null)
                 val input = "ParamBakeDrive"
                 val output = "ParamBakeSway"
                 val source = MotionClip("drive", "Drive", loop = true, duration = 0.49f, fadeIn = 0f, fadeOut = 0f,
@@ -41,6 +52,21 @@ class PhysicsMotionBakeScenario {
                             "segment_count" to 2, "length" to 20),
                         WorkspaceDocumentOperation("motion_put", buildJsonObject { put("clip", MotionClips.toJson(source)) }),
                     ), MutationAuthor.USER)
+                val driveCurve = MotionGenerator.curve(source.curves.single()).copy(fadeIn = .3f, fadeOut = .4f)
+                val opacity = TargetCurve(CurveTarget.ModelOpacity, 0f, 1f,
+                    listOf(CurveSegment.Linear(source.duration, .5f)), fadeOut = .2f)
+                val materialized = Clip(source.id, source.name, "Idle", "drive", source.duration, source.fps,
+                    source.loop, fadeOut = source.fadeOut, curves = listOf(driveCurve), targetCurves = listOf(opacity),
+                    events = source.events.map { ClipEvent(it.time, it.value) })
+                val captured = (host.captureQueries() as WorkspaceReadSession).captureSnapshot()
+                val document = captured.document.copy(rigEdits = captured.document.rigEdits.copy(
+                    motionSources = mapOf(source.id to AppliedMotionRecords.source(source, materialized))))
+                val revision = WorkspaceRevisions.of(document)
+                val expectation = host.captureProjectOpen(discardUnsaved = true)
+                host.installProject(captured.projectId, null, psd, expectation.view, WorkspaceHistoryTree(document, revision, revision),
+                    store, expectation, discardUnsaved = true, auxiliary = captured.auxiliary, dirty = true)
+                assertEquals(materialized, RigIrCompiler.compile((host.captureQueries() as WorkspaceReadSession).captureSnapshot().model)
+                    .clips.single { it.id == source.id })
                 val before = host.snapshot()
                 WorkspaceOperations(host).use { operations ->
                     val registry = operations.registry
@@ -101,8 +127,16 @@ class PhysicsMotionBakeScenario {
                         }.toList()
                     }.single { file -> file.getValue("Curves").jsonArray.any { it.jsonObject["Id"] == JsonPrimitive(output) } }
                     assertEquals(0.615f, motion.getValue("Meta").jsonObject.getValue("Duration").jsonPrimitive.float, 1e-6f)
-                    val curve = motion.getValue("Curves").jsonArray.single { it.jsonObject["Id"] == JsonPrimitive(output) }.jsonObject
+                    val exportedCurves = motion.getValue("Curves").jsonArray.map { it.jsonObject }
+                    val curve = exportedCurves.single { it["Id"] == JsonPrimitive(output) }
                     assertTrue(curve.getValue("Segments").jsonArray.any { it.jsonPrimitive.float == key.value })
+                    val drive = exportedCurves.single { it["Id"] == JsonPrimitive(input) }
+                    assertEquals(driveCurve.fadeIn, drive.getValue("FadeInTime").jsonPrimitive.float)
+                    assertEquals(driveCurve.fadeOut, drive.getValue("FadeOutTime").jsonPrimitive.float)
+                    val modelOpacity = exportedCurves.single { it["Target"] == JsonPrimitive("Model") && it["Id"] == JsonPrimitive("Opacity") }
+                    assertEquals(opacity.fadeOut, modelOpacity.getValue("FadeOutTime").jsonPrimitive.float)
+                    assertEquals(.5f, modelOpacity.getValue("Segments").jsonArray.last().jsonPrimitive.float)
+                    assertFalse("FadeInTime" in motion.getValue("Meta").jsonObject)
                 }
             }
         }

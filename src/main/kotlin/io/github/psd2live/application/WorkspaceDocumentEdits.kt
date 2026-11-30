@@ -41,10 +41,12 @@ internal object WorkspaceDocumentEdits {
               physicsWork: WorkspacePhysicsWork = WorkspacePhysicsWork.Direct,
               rasterWork: WorkspaceRasterWork = WorkspaceRasterWork.Direct,
               assetResources: WorkspaceAssetWorkflow? = null,
-              draftInputs: WorkspaceModifierDraftInputs? = null): WorkspaceDocument =
+              draftInputs: WorkspaceModifierDraftInputs? = null,
+              bakeSourceClipId: String? = null): WorkspaceDocument =
         // A layer an edit gave pixels of its own no longer shows its material.
         WorkspaceReferenceMeshes.ensure(WorkspaceMaterialLinks.reconcile(document,
-            applyGenerated(operation, document, model, simulationWork, physicsWork, rasterWork, assetResources, draftInputs)), model)
+            applyGenerated(operation, document, model, simulationWork, physicsWork, rasterWork, assetResources, draftInputs,
+                bakeSourceClipId)), model)
 
     /** [layerId] showing [raster] over its unchanged rectangle, as `layer_replace_image` does. */
     fun replaceImage(document: WorkspaceDocument, model: RigPreviewModel, layerId: String, raster: org.umamo.format.art.LayerRaster,
@@ -53,7 +55,8 @@ internal object WorkspaceDocumentEdits {
 
     private fun applyGenerated(operation: WorkspaceDocumentOperation, document: WorkspaceDocument, model: RigPreviewModel,
               simulationWork: WorkspaceSimulationWork, physicsWork: WorkspacePhysicsWork, rasterWork: WorkspaceRasterWork,
-              assetResources: WorkspaceAssetWorkflow?, draftInputs: WorkspaceModifierDraftInputs?): WorkspaceDocument {
+              assetResources: WorkspaceAssetWorkflow?, draftInputs: WorkspaceModifierDraftInputs?,
+              bakeSourceClipId: String?): WorkspaceDocument {
         val request = operation.request
         WorkspaceArtPrimitives.requireCurrentReferences(document.rigEdits, model, request)
         // Every document operation, not only journal edits: a copy over the bangs is made anew on each build.
@@ -151,7 +154,7 @@ internal object WorkspaceDocumentEdits {
                     JsonObject(request + ("mode" to JsonPrimitive(operation.operation.removePrefix("skeleton_")))))
                 operation.operation == "motion_preset" -> WorkspaceSkeletonMotionEdits.preset(document, request)
                 operation.operation.startsWith("motion_") -> motion(document, model,
-                    JsonObject(request + ("mode" to JsonPrimitive(operation.operation.removePrefix("motion_")))))
+                    JsonObject(request + ("mode" to JsonPrimitive(operation.operation.removePrefix("motion_")))), bakeSourceClipId)
                 else -> throw IllegalArgumentException("Operation cannot edit a document draft: ${operation.operation}")
             }
         }
@@ -425,15 +428,31 @@ internal object WorkspaceDocumentEdits {
         return document.copy(rigEdits = document.rigEdits.copy(skeleton = spec))
     }
 
-    fun motion(document: WorkspaceDocument, model: RigPreviewModel, request: JsonObject): WorkspaceDocument {
+    private fun motion(document: WorkspaceDocument, model: RigPreviewModel, request: JsonObject,
+               bakeSourceClipId: String? = null): WorkspaceDocument {
         val parameters = model.rig.puppet.parameters
         val ranges = parameters.associate { it.id.raw to (it.min..it.max) }
+        val overlay = document.rigEdits
+        val current = MotionCatalog.entries(overlay)
         val clips = WorkspaceSkeletonMotionEdits.motion(
-            MotionCatalog.entries(document.rigEdits), request, ranges, document.rigEdits.skeleton, document.rigEdits.motionPresets,
-            MotionLoops.keyLimits(parameters), parameters, document.rigEdits.idRenames.parameters,
-            reserveBuiltinNames = document.rigEdits.modifierStack == null)
+            current, request, ranges, overlay.skeleton, overlay.motionPresets,
+            MotionLoops.keyLimits(parameters), parameters, overlay.idRenames.parameters,
+            reserveBuiltinNames = overlay.modifierStack == null)
+        if (bakeSourceClipId != null) {
+            require(request["mode"]?.jsonPrimitive?.content == "put")
+            val source = current.single { it.id == bakeSourceClipId }
+            val baked = clips.last()
+            require(current.none { it.id == baked.id }) { "Baking must add a new motion" }
+            val next = MotionCatalog.replacing(overlay, clips)
+            val stack = overlay.modifierStack?.let(RigModifierStack::fromJson)
+            val materialized = materializedMotion(overlay, source, stack) ?: return document.copy(rigEdits = next)
+            val written = AppliedMotionRecords.update(
+                baked.copy(fileStem = MotionClips.exportStems(clips).getValue(baked.id)), source, materialized)
+            return document.copy(rigEdits = next.copy(motionSources = next.motionSources +
+                (baked.id to AppliedMotionRecords.source(baked, written))))
+        }
         if (request["mode"]?.jsonPrimitive?.content == "duplicate") {
-            val stack = document.rigEdits.modifierStack?.let(io.github.psd2live.core.modifier.RigModifierStack::fromJson)
+            val stack = overlay.modifierStack?.let(RigModifierStack::fromJson)
             val owner = stack?.instances?.firstOrNull { it.id !in stack.appliedNodes && it.type == "motion" && it.outputId("motion") == request["id"]?.jsonPrimitive?.content }
             if (owner != null) {
                 val copy = clips.last()
@@ -442,7 +461,7 @@ internal object WorkspaceDocumentEdits {
                 return document.copy(rigEdits = document.rigEdits.copy(modifierStack = next.toJson()))
             }
             val sourceId = request.getValue("id").jsonPrimitive.content
-            val record = MotionCatalog.entries(document.rigEdits).single { it.id == sourceId }
+            val record = current.single { it.id == sourceId }
             val appliedOwner = stack?.instances?.asReversed()?.firstOrNull { instance ->
                 stack.appliedNodes[instance.id]?.authoredMotions.orEmpty().any { MotionClips.fromJson(it).id == sourceId }
             }
@@ -452,21 +471,23 @@ internal object WorkspaceDocumentEdits {
                 return document.copy(rigEdits = document.rigEdits.copy(modifierStack =
                     stack.copy(appliedNodes = stack.appliedNodes + (appliedOwner.id to node)).toJson()))
             }
-            val materialized = document.rigEdits.motionSources[sourceId]?.let { AppliedMotionRecords.compile(record, it) }
-                ?: stack?.instances?.asReversed()?.firstNotNullOfOrNull { instance ->
-                    stack.appliedNodes[instance.id]?.materializedMotions()?.firstOrNull { it.id == sourceId }
-                }
+            val materialized = materializedMotion(overlay, record, stack)
             if (materialized != null) {
                 val copy = clips.last()
                 val raw = materialized.copy(id = copy.id, name = copy.name, file = MotionClips.exportStems(clips).getValue(copy.id),
                     group = copy.exportGroup ?: if (copy.loop) "Idle" else copy.name)
-                val overlay = MotionCatalog.replacing(document.rigEdits, clips.dropLast(1) + copy)
-                return document.copy(rigEdits = overlay.copy(motionSources = overlay.motionSources +
+                val next = MotionCatalog.replacing(overlay, clips.dropLast(1) + copy)
+                return document.copy(rigEdits = next.copy(motionSources = next.motionSources +
                     (copy.id to AppliedMotionRecords.source(copy, raw))))
             }
         }
-        return document.copy(rigEdits = MotionCatalog.replacing(document.rigEdits, clips))
+        return document.copy(rigEdits = MotionCatalog.replacing(overlay, clips))
     }
+
+    private fun materializedMotion(overlay: RigEditOverlay, record: MotionClip, stack: RigModifierStack?) =
+        stack?.instances?.asReversed()?.firstNotNullOfOrNull { instance ->
+            stack.appliedNodes[instance.id]?.materializedMotions()?.firstOrNull { it.id == record.id }
+        } ?: overlay.motionSources[record.id]?.let { AppliedMotionRecords.compile(record, it) }
 
     fun swing(document: WorkspaceDocument, puppet: org.umamo.runtime.model.PuppetModel, edit: RigSwingEdit, estimatePhysics: Boolean): WorkspaceDocument {
         document.rigEdits.modifierStack?.let { raw ->

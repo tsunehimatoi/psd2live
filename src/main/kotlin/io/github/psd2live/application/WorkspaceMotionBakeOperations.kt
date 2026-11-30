@@ -22,6 +22,7 @@ internal object WorkspaceMotionBakeOperations {
         fields: Map<String, JsonObject>,
         required: Set<String>,
         defaultFps: Int,
+        sourceClipField: String? = null,
         bake: (WorkspaceQueries, JsonObject, Int, () -> Unit) -> MotionClip,
     ) {
         val requestSchema = schema.obj(fields + mapOf(
@@ -47,7 +48,7 @@ internal object WorkspaceMotionBakeOperations {
                     put("mode", "put")
                     put("id", clip.id)
                     put("clip", MotionClips.toJson(clip))
-                })
+                }, bakeSourceClipId = sourceClipField?.let { request.getValue(it).jsonPrimitive.content })
                 WorkspaceOperationOutput(JsonObject(mutation.compact() + mapOf(
                     "clip_id" to JsonPrimitive(clip.id), "name" to JsonPrimitive(clip.name),
                     "duration" to JsonPrimitive(clip.duration), "fps" to JsonPrimitive(fps),

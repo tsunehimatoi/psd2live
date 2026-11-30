@@ -538,10 +538,12 @@ internal class WorkspaceHost<V>(
 
     override fun modelSidecars(): WorkspaceSidecars = captureQueries().modelSidecars()
 
-    override suspend fun editMotion(state: String, request: kotlinx.serialization.json.JsonObject): WorkspaceMutationResult {
+    override suspend fun editMotion(state: String, request: kotlinx.serialization.json.JsonObject,
+                                    bakeSourceClipId: String?): WorkspaceMutationResult {
         var changed = emptyList<String>()
         val result = mutateModel(state, null, "Edited motion", request["id"]?.jsonPrimitive?.contentOrNull ?: "motion") { document, model ->
-            val next = WorkspaceDocumentEdits.apply(WorkspaceDocumentOperation("motion_" + request.getValue("mode").jsonPrimitive.content, request), document, model)
+            val operation = WorkspaceDocumentOperation("motion_" + request.getValue("mode").jsonPrimitive.content, request)
+            val next = WorkspaceDocumentEdits.apply(operation, document, model, bakeSourceClipId = bakeSourceClipId)
             changed = (document.rigEdits.motionClips.filter { old -> next.rigEdits.motionClips.none { it == old } }.map { it.id } +
                 next.rigEdits.motionClips.filter { clip -> document.rigEdits.motionClips.none { it == clip } }.map { it.id }).distinct()
             next

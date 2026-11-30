@@ -261,7 +261,8 @@ interface WorkspaceSkeletonDraftPort {
 }
 
 interface WorkspaceMotionPort {
-    suspend fun editMotion(state: String, request: JsonObject): WorkspaceMutationResult
+    /** A bake can retain materialized sidecar data from the source clip at this state. */
+    suspend fun editMotion(state: String, request: JsonObject, bakeSourceClipId: String? = null): WorkspaceMutationResult
 }
 
 interface WorkspacePreviewPort {

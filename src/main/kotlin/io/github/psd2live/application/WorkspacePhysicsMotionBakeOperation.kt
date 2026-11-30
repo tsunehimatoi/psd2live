@@ -15,14 +15,18 @@ internal fun registerPhysicsMotionBakeOperation(registry: WorkspaceOperationRegi
         fields = mapOf("source_clip_id" to schema.handle(), "tail_seconds" to schema.number(0, 30)),
         required = setOf("source_clip_id"),
         defaultFps = 60,
+        sourceClipField = "source_clip_id",
     ) { queries, request, fps, checkpoint ->
         val sourceId = request.getValue("source_clip_id").jsonPrimitive.content
         val source = requireNotNull(queries.motionClips().find { it.id == sourceId }) { "Authored source motion not found: $sourceId" }
         val duration = source.duration + (request["tail_seconds"]?.jsonPrimitive?.float ?: 0f)
         val parameters = requireNotNull(queries.currentPuppet()) { "Generate the rig before baking a motion" }.parameters
-        val curves = PhysicsMotionBake.curves(source, queries.activePhysics(), parameters, queries.physicsFps(), fps,
+        val groups = queries.activePhysics()
+        val curves = PhysicsMotionBake.curves(source, groups, parameters, queries.physicsFps(), fps,
             WorkspaceMotionBakeOperations.sampleTimes(duration, fps), checkpoint)
+        val driven = groups.flatMapTo(HashSet()) { it.outputParameters }
         MotionClip(source.id, source.name + " Physics", duration = duration, fps = fps.toFloat(),
-            fadeIn = source.fadeIn, fadeOut = source.fadeOut, curves = curves, events = source.events)
+            fadeIn = source.fadeIn, fadeOut = source.fadeOut, curves = curves, events = source.events,
+            runtimeDefaultFades = source.runtimeDefaultFades, capturedRanges = source.capturedRanges.filterKeys { it !in driven })
     }
 }
