@@ -56,16 +56,16 @@ class CastShadowAlgorithm : ChangingModifierAlgorithmPlugin {
             val shadowRaster = ShadowRasterGen.generateSolidShadow(srcW, srcH, srcRgba, softness, colorRgb)
             val padded = ShadowGeometry.paddedGeometry(geom, pixels, srcW, srcH, shadowRaster)
             val (rest, offsets) = ShadowGeometry.projectCast(caster, padded, offset, config.rootPinning, config.parallax, input, puppet)
+            val casterOpacityScale = if (useOffscreen) 1f else 0f
             val shadowMesh = Mesh(
                 id = instance.outputId("cast:${caster.id}"),
                 name = "${caster.name} Shadow",
                 parent = caster.parent,
                 geometry = rest,
                 offsets = offsets,
-                opacity = if (useOffscreen) caster.opacity else 0f,
-                shapes = caster.shapes.map { binding -> binding.copy(shapes = binding.shapes.map { shape ->
-                    shape?.copy(opacity = if (useOffscreen) shape.opacity else 0f, multiply = Rgb.White, screen = Rgb.Black)
-                }) },
+                opacity = caster.opacity * casterOpacityScale,
+                channels = if (useOffscreen) opacityChannels(caster, casterOpacityScale) else emptyMap(),
+                shapes = shadowShapes(caster, casterOpacityScale),
             )
             output(caster, shadowMesh, instance.outputId("raster:${caster.id}"), shadowRaster)
         }
@@ -83,6 +83,7 @@ class CastShadowAlgorithm : ChangingModifierAlgorithmPlugin {
                 val (h, rgba) = raster
                 val pixels = ShadowGeometry.rasterPixels(input, receiver, w, h) ?: return@mapNotNull null
                 val tinted = ShadowRasterGen.generateSolidShadow(w, h, rgba, 0f, colorRgb, downscale = 1)
+                val drawOrder = resolveDrawOrder(config.placement, casters.map { it.owner }, listOf(receiver), input)
                 val mesh = Mesh(
                     id = instance.outputId("merged:${receiver.id}"),
                     name = "${receiver.name} Cast Shadow",
@@ -91,9 +92,10 @@ class CastShadowAlgorithm : ChangingModifierAlgorithmPlugin {
                     maskedBy = casters.map { it.mesh.id },
                     geometry = ShadowGeometry.paddedGeometry(geom, pixels, w, h, tinted),
                     offsets = receiver.offsets,
-                    drawOrder = resolveDrawOrder(config.placement, casters.map { it.owner }, listOf(receiver), input),
+                    drawOrder = drawOrder,
                     opacity = opacity * receiver.opacity,
-                    shapes = receiver.shapes,
+                    channels = opacityChannels(receiver, opacity),
+                    shapes = shadowShapes(receiver, opacity, drawOrder - receiver.drawOrder),
                 )
                 output(receiver, mesh, instance.outputId("merged-raster:${receiver.id}"), tinted)
             }
@@ -148,6 +150,19 @@ class CastShadowAlgorithm : ChangingModifierAlgorithmPlugin {
         return ModifierRasterOutput(owner, mesh, layer, ModifierAlgorithmResource(raster.rgba),
             uvSpace = ModifierRasterOutput.UvSpace.RASTER_PIXELS)
     }
+
+    private fun opacityChannels(mesh: Mesh, scale: Float): Channels {
+        val grid = mesh.channels[Channel.OPACITY] ?: return emptyMap()
+        return mapOf(Channel.OPACITY to grid.copy(cells = grid.cells.map { cell ->
+            cell.copy(form = ChannelValue.Scalar((cell.form as ChannelValue.Scalar).value * scale))
+        }))
+    }
+
+    private fun shadowShapes(mesh: Mesh, opacityScale: Float, drawOrderOffset: Float = 0f): List<BlendBinding<MeshShape>> =
+        mesh.shapes.map { binding -> binding.copy(shapes = binding.shapes.map { shape ->
+            shape?.copy(drawOrder = shape.drawOrder + drawOrderOffset, opacity = shape.opacity * opacityScale,
+                multiply = Rgb.White, screen = Rgb.Black)
+        }) }
 
     private fun resolveDrawOrder(
         placement: ShadowPlacement,

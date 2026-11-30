@@ -385,8 +385,7 @@ internal class GlCanvasRenderer(
 		fun drawPart(draw: ArtworkDraw, buffers: MeshBuffers, page: BufferedImage, ref: Int, multisampled: Boolean) {
 			val masked = draw.maskIds.isNotEmpty()
 			if (masked) {
-				// Mask texels at least half opaque write the reference without colour, as the preview's do; the part then
-				// draws where it matches, or where it does not for an inverted mask.
+				// The stencil receives the mask without color. The part tests equality, or inequality for an inverted mask.
 				GL11.glEnable(GL11.GL_STENCIL_TEST)
 				GL11.glColorMask(false, false, false, false)
 				GL11.glStencilFunc(GL11.GL_ALWAYS, ref, 0xff)

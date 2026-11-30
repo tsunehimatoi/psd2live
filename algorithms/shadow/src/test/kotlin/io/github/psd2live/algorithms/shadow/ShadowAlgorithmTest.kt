@@ -153,6 +153,67 @@ class ShadowAlgorithmTest {
     }
 
     @Test
+    fun `cast shadow keeps its intensity under opacity keys and blend shapes`() {
+        val base = sampleRig()
+        val fade = "ParamAngleX"
+        val blend = "ParamShadowShape"
+        val sourceTint = Rgb(0.8f, 0.6f, 0.4f)
+        val opacityGrid = KeyGrid<ChannelValue>(
+            listOf(KeyAxis(fade, Floats.values(0f, 30f))),
+            listOf(KeyCell(Ints.values(0), ChannelValue.Scalar(0.6f)), KeyCell(Ints.values(1), ChannelValue.Scalar(0.2f))),
+        )
+        val tintGrid = KeyGrid<ChannelValue>(
+            opacityGrid.axes,
+            listOf(KeyCell(Ints.values(0), ChannelValue.Color(sourceTint)), KeyCell(Ints.values(1), ChannelValue.Color(Rgb.White))),
+        )
+        val rig = base.copy(
+            parameters = base.parameters + Parameter(blend, "Shadow shape", 0f, 1f, 0f, blend = true),
+            meshes = base.meshes.map { mesh ->
+                val shape = MeshShape(Floats.wrap(FloatArray(8)), mesh.drawOrder, 0.8f, sourceTint, sourceTint)
+                mesh.copy(
+                    opacity = 0.6f,
+                    channels = mapOf(Channel.OPACITY to opacityGrid, Channel.MULTIPLY_COLOR to tintGrid),
+                    shapes = listOf(BlendBinding(blend, Floats.values(0f, 1f), 0, listOf(null, shape))),
+                )
+            },
+        )
+        val config = CastShadowConfig(casters = listOf("bang1"), receivers = listOf("face"), opacityOverride = 0.5f)
+        val instance = RigModifierInstance("m1", "shadow.cast", 1, listOf(ModifierTarget("mesh", "bang1")), config = config.toJson())
+
+        fun generate(mode: ShadowCompositeMode): ModifierModelChanges = CastShadowAlgorithm().changes(
+            rig, instance, ModifierAlgorithmContext(buildJsonObject {
+                put(ShadowWorldConfig.CONTEXT_KEY, ShadowWorldConfig(intensity = 1f, compositeMode = mode).toJson())
+            }),
+        ) {}
+
+        fun assertOpacity(mesh: Mesh, scale: Float) {
+            assertEquals(0.6f * scale, mesh.opacity)
+            val channels = mesh.channels
+            if (scale == 0f) {
+                assertTrue(channels.isEmpty())
+            } else {
+                assertEquals(setOf(Channel.OPACITY), channels.keys)
+                val keyed = channels.getValue(Channel.OPACITY)
+                assertEquals(opacityGrid.axes, keyed.axes)
+                assertEquals(listOf(0.6f * scale, 0.2f * scale), keyed.cells.map { (it.form as ChannelValue.Scalar).value })
+            }
+            val shape = mesh.shapes.single().shapes[1]!!
+            assertEquals(0.8f * scale, shape.opacity)
+            assertEquals(Rgb.White, shape.multiply)
+            assertEquals(Rgb.Black, shape.screen)
+        }
+
+        val compatibility = generate(ShadowCompositeMode.COMPAT_MERGED)
+        assertOpacity(compatibility.rasters.single { it.owner.id == "bang1" }.mesh, 0f)
+        val merged = compatibility.rasters.single { it.owner.id == "face" }.mesh
+        assertOpacity(merged, 0.5f)
+        assertEquals(merged.drawOrder, merged.shapes.single().shapes[1]!!.drawOrder)
+        val isolated = generate(ShadowCompositeMode.OFFSCREEN)
+        assertOpacity(isolated.rasters.single().mesh, 1f)
+        assertEquals(0.5f, isolated.parts.added.single().composite.opacity)
+    }
+
+    @Test
     fun `auto selects a legacy representation on a Cubism 5 point 0 project`() {
         val rig = sampleRig().let { it.copy(authoring = it.authoring.copy(runtime = "Cubism50")) }
         val cfg = CastShadowConfig(casters = listOf("bang1"), receivers = listOf("face"))

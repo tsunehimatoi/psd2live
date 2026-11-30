@@ -11,9 +11,9 @@
 //! viewport of its own that first copies the previous segment and gives the item that copy to read, and the
 //! group composites its last segment.
 //!
-//! Mask coverage is drawn the same way: each distinct set of mask meshes adds its texture alpha into one color
-//! channel of a coverage viewport, which the masked mesh or layer reads at its own pixel (1 - coverage for an
-//! inverted mask). The offscreen viewports draw before the target: coverage first, then the layers, inner
+//! Mask coverage is drawn the same way: each distinct set of mask meshes multiplies the uncovered fraction
+//! into one color channel of a coverage viewport, which the masked mesh or layer reads at its own pixel.
+//! The offscreen viewports draw before the target: coverage first, then the layers, inner
 //! groups before outer ones and each layer's segments in order.
 
 use std::collections::HashMap;
@@ -32,6 +32,7 @@ struct Page {
     canvas: Rid,
     root: Rid,
     texture: Rid,
+    coverage_base: Option<Rid>,
 }
 
 /// A canvas item drawing a mesh, or compositing a layer, through its own material.
@@ -105,10 +106,34 @@ impl Page {
         let root = rs.canvas_item_create();
         rs.canvas_item_set_parent(root, canvas);
         let texture = rs.viewport_get_texture(viewport);
-        Page { viewport, canvas, root, texture }
+        Page { viewport, canvas, root, texture, coverage_base: None }
+    }
+
+    fn coverage(rs: &mut Gd<RenderingServer>, size: Vector2i, hdr: bool) -> Page {
+        let mut page = Self::new(rs, size, hdr);
+        // The viewport clears to transparent. Paint white in viewport coordinates before drawing any mask.
+        let base = rs.canvas_item_create();
+        rs.canvas_item_set_parent(base, page.canvas);
+        rs.canvas_item_set_z_index(base, -1);
+        page.coverage_base = Some(base);
+        page.resize(rs, size);
+        page
+    }
+
+    fn resize(&self, rs: &mut Gd<RenderingServer>, size: Vector2i) {
+        let size = Vector2i::new(size.x.max(1), size.y.max(1));
+        rs.viewport_set_size(self.viewport, size.x, size.y);
+        if let Some(base) = self.coverage_base {
+            rs.canvas_item_clear(base);
+            let rect = Rect2::new(Vector2::ZERO, Vector2::new(size.x as f32, size.y as f32));
+            rs.canvas_item_add_rect(base, rect, Color::WHITE);
+        }
     }
 
     fn free(&self, rs: &mut Gd<RenderingServer>) {
+        if let Some(base) = self.coverage_base {
+            rs.free_rid(base);
+        }
         rs.free_rid(self.root);
         rs.free_rid(self.viewport);
         rs.free_rid(self.canvas);
@@ -188,7 +213,7 @@ impl Drawing {
             owned_shaders.push(shader);
             shader
         };
-        let mask_pages: Vec<Page> = (0..sets.len().div_ceil(3)).map(|_| Page::new(&mut rs, size, hdr)).collect();
+        let mask_pages: Vec<Page> = (0..sets.len().div_ceil(3)).map(|_| Page::coverage(&mut rs, size, hdr)).collect();
         let mut mask_materials = Vec::new();
         if !sets.is_empty() {
             let shader = shared(&mut rs, shaders::MASK);
@@ -324,7 +349,7 @@ impl Drawing {
         let pages = || self.mask_pages.iter().chain(self.layers.iter().flat_map(|l| l.segments.iter()));
         if size != self.size {
             for page in pages() {
-                rs.viewport_set_size(page.viewport, size.x.max(1), size.y.max(1));
+                page.resize(&mut rs, size);
             }
         }
         for page in pages() {
@@ -350,7 +375,7 @@ impl Drawing {
         // Masks cover by their texture alpha at their own vertices, without their colors or opacity.
         for &(item, m) in &self.mask_items {
             rs.canvas_item_clear(item);
-            draw_mesh(&mut rs, item, rig, pose, textures, m, offset, Color::WHITE, false);
+            draw_mesh(&mut rs, item, rig, pose, textures, m, offset, Color::WHITE);
         }
 
         let mut open = vec![Open { layer: None, segment: 0, next: 0, composite: false }];
@@ -421,7 +446,7 @@ impl Drawing {
                     rs.material_set_param(item.material, "screen", &Vector3::new(s[0], s[1], s[2]).to_variant());
                 }
                 let c = pose.multiply[index];
-                draw_mesh(&mut rs, item.rid, rig, pose, textures, index, offset, Color::from_rgba(c[0], c[1], c[2], pose.opacity[index]), true);
+                draw_mesh(&mut rs, item.rid, rig, pose, textures, index, offset, Color::from_rgba(c[0], c[1], c[2], pose.opacity[index]));
             } else {
                 let l = index - mesh_count;
                 let s = pose.part_screen[self.layers[l].part];
@@ -460,10 +485,10 @@ impl Drawing {
     }
 }
 
-/// Mesh [m] of [pose] into [item], its vertices offset by [offset], with vertex color [color]; with [cull] and the
-/// mesh culling, only Cubism's front faces, those with (b - a) x (c - a) < 0 in canvas coordinates.
+/// Mesh [m] of [pose] into [item], its vertices offset by [offset], with vertex color [color]. When culling is
+/// enabled on the mesh, only Cubism's front faces draw, those with (b - a) x (c - a) < 0 in canvas coordinates.
 #[allow(clippy::too_many_arguments)]
-fn draw_mesh(rs: &mut Gd<RenderingServer>, item: Rid, rig: &Rig, pose: &Pose, textures: &[Gd<ImageTexture>], m: usize, offset: Vector2, color: Color, cull: bool) {
+fn draw_mesh(rs: &mut Gd<RenderingServer>, item: Rid, rig: &Rig, pose: &Pose, textures: &[Gd<ImageTexture>], m: usize, offset: Vector2, color: Color) {
     let mesh = &rig.meshes[m];
     let (Some(geometry), Some(vertices)) = (&mesh.geometry, pose.vertices.get(m)) else { return };
     // A mesh without a texture draws nothing, as in the reference.
@@ -475,7 +500,7 @@ fn draw_mesh(rs: &mut Gd<RenderingServer>, item: Rid, rig: &Rig, pose: &Pose, te
         let (a, b, c) = (p(t[0]), p(t[1]), p(t[2]));
         (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0) < 0.0
     };
-    let indices: PackedInt32Array = if cull && mesh.culling {
+    let indices: PackedInt32Array = if mesh.culling {
         geometry.indices.chunks_exact(3).filter(|t| front(t)).flatten().map(|&i| i as i32).collect()
     } else {
         geometry.indices.iter().map(|&i| i as i32).collect()

@@ -70,7 +70,6 @@ internal fun compositeFragmentShader(dialect: GlslDialect): String =
 		void main() {
 			vec2 screenUv = gl_FragCoord.xy / screenTexSize;
 			vec4 layer = texture(layerTexture, screenUv);
-			vec4 dest = texture(destTexture, screenUv);
 			float layerScale = opacity;
 
 			if (useMask == 1) {
@@ -79,6 +78,9 @@ internal fun compositeFragmentShader(dialect: GlslDialect): String =
 			}
 
 			layer *= layerScale;
+			// Keep the framebuffer samples outside the layer, including any accumulated additive color.
+			if (layer.a <= 0.0) discard;
+			vec4 dest = texture(destTexture, screenUv);
 			fragColor = compositeLayer(layer, dest, multiplyColor, screenColor);
 		}
 		"""

@@ -117,28 +117,29 @@ pub fn render(scene: &Scene, transform: Affine, width: usize, height: usize, out
             Some((_, t)) => t,
             None => &mut target,
         };
-        draw_mesh(scene, m, mesh, transform, destination, opacity, coverage.as_deref(), mesh.invert_mask);
+        draw_mesh(scene, m, mesh, transform, destination, opacity, coverage, mesh.invert_mask);
     }
     out.copy_from_slice(&target.pixels);
 }
 
-/// The coverage of the union of [ids] by their texture alpha, cached per set of masks.
-fn mask(scene: &Scene, ids: &[u32], transform: Affine, width: usize, height: usize, cache: &mut Vec<(Vec<u32>, Vec<f32>)>) -> Vec<f32> {
-    if let Some((_, c)) = cache.iter().find(|(k, _)| k == ids) {
-        return c.clone();
+/// The source-over union of the mask textures' alpha, cached per mask set.
+fn mask<'a>(scene: &Scene, ids: &[u32], transform: Affine, width: usize, height: usize, cache: &'a mut Vec<(Vec<u32>, Vec<f32>)>) -> &'a [f32] {
+    if let Some(index) = cache.iter().position(|(k, _)| k == ids) {
+        return &cache[index].1;
     }
     let mut coverage = vec![0.0f32; width * height];
     for &id in ids {
         let m = id as usize;
         let Some(mesh) = scene.rig.meshes.get(m) else { continue };
         let Some(texture) = texture(scene, mesh) else { continue };
-        triangles(scene, m, mesh, transform, width, height, false, |pixel, u, v| {
-            let s = sample(texture, u, v);
-            coverage[pixel] = coverage[pixel].max(s[3]);
+        triangles(scene, m, mesh, transform, width, height, mesh.culling, |pixel, u, v| {
+            let alpha = sample(texture, u, v)[3];
+            coverage[pixel] += alpha * (1.0 - coverage[pixel]);
         });
     }
-    cache.push((ids.to_vec(), coverage.clone()));
-    coverage
+    let index = cache.len();
+    cache.push((ids.to_vec(), coverage));
+    &cache[index].1
 }
 
 fn texture<'a>(scene: &'a Scene, mesh: &Mesh) -> Option<&'a Image> {

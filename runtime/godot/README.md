@@ -40,10 +40,9 @@ layer each item that reads the colors below starts a viewport of its own that co
 and reads that copy. Outside groups such an item reads the screen (copying the back buffer first), whose
 alpha counts as opaque there: exact over an opaque scene, approximate over a transparent window.
 
-Masks are coverage viewports: each distinct set of mask meshes adds its texture alpha into one color
-channel (three sets per viewport), and the masked mesh or layer reads it at its own pixel, taking
-1 - coverage when inverted. Overlapping mask meshes of one set add their alphas (the reference takes the
-largest). Every layer, reading item inside a layer and coverage viewport costs a render target of the
+A coverage viewport stores the uncovered fraction in one color channel per set of mask meshes, up to three
+sets per viewport. Each mask multiplies that fraction by `1 - alpha` from its texture. A mesh or layer
+samples the combined coverage at its own pixel and uses the uncovered fraction for an inverted mask. Every layer, reading item inside a layer and coverage viewport costs a render target of the
 screen's size and a pass per frame.
 
 The demo (`demo/`) loads a rig given on the command line:

@@ -15,28 +15,22 @@ import java.util.IdentityHashMap
 /**
  * Draws a `.p2lrt` rig the PSD2Live runtime evaluated, by the compositing rules of `p2l_runtime.h` ("Drawing"):
  * the runtime's render commands back to front, the mesh's texture times its multiply color under its screen
- * color, masks through the stencil (texels at least half opaque cover), back-face culling where the mesh asks
- * for it. Normal over, and Cubism's add and multiply under any alpha mode, blend in fixed function; every other
+ * color, masks by their combined texture alpha, and back-face culling where the mesh asks for it.
+ * Normal over, and Cubism's add and multiply under any alpha mode, blend in fixed function; every other
  * pair of color and alpha blend modes draws the mesh alone into a layer and composites it with the editor's
  * composite shader (umamo's `CompositeShaders`, whose reference is `BlendMath.compositeReference`). An isolated
  * group draws its commands into a cleared layer and composites it with the group's modes, opacity, multiply
- * and screen colors and mask coverage (the largest texture alpha of its masks); a group that would composite as
- * plain source-over of plain source-over meshes draws in place. Output is premultiplied, as Skia expects it.
+ * and screen colors and mask coverage. A plain source-over group of plain source-over meshes draws in place.
+ * Output is premultiplied, as Skia expects it.
  *
  * Every call runs in a turn of the window whose Skia context created it ([WindowGpu.turn]), into a bound
- * framebuffer with a stencil buffer and the viewport at its origin.
+ * framebuffer with the viewport at its origin.
  */
 internal class P2lrtGlRenderer : AutoCloseable {
 	private class MeshBuffers(val array: Int, val positions: Int, val uvs: Int, val indices: Int, val indexCount: Int,
 		val vertexCount: Int, val mesh: P2lRuntime.Mesh)
 
-	/** An offscreen color texture of the targets' capacity, with a depth-stencil buffer when meshes draw into it. */
-	private class Offscreen(val framebuffer: Int, val texture: Int, val depthStencil: Int)
-
-	/** A framebuffer meshes draw into, and the stencil reference its masks used last. */
-	private class Surface(val framebuffer: Int) {
-		var stencilRef = 0
-	}
+	private class Offscreen(val framebuffer: Int, val texture: Int, val renderbuffer: Int)
 
 	private val program: Int
 	private val view: Int
@@ -68,10 +62,13 @@ internal class P2lrtGlRenderer : AutoCloseable {
 	private val layers = ArrayList<Offscreen>()
 	private var snapshot: Offscreen? = null
 	private var coverage: Offscreen? = null
+	private var multisampleCoverage: Offscreen? = null
+	private var coveredMasks: IntArray? = null
 	private var capacityWidth = 0
 	private var capacityHeight = 0
 	private var frameWidth = 0
 	private var frameHeight = 0
+	private var frameSamples = 0
 	/** Reused per frame: group ends and the stack that finds them, plus one color scratch per nesting depth. */
 	private var groupEndsBuffer = IntArray(0)
 	private var groupStack = IntArray(0)
@@ -87,6 +84,7 @@ internal class P2lrtGlRenderer : AutoCloseable {
 		maskMode = GL20.glGetUniformLocation(program, "maskMode")
 		GL20.glUseProgram(program)
 		GL20.glUniform1i(GL20.glGetUniformLocation(program, "tex"), 0)
+		GL20.glUniform1i(GL20.glGetUniformLocation(program, "maskTexture"), COVERAGE_UNIT)
 		val (compositeVertex, compositeFragment) = desktopCompositeShaderSources()
 		composite = link(compositeVertex, compositeFragment, bindAttributes = false)
 		compositeScreenSize = GL20.glGetUniformLocation(composite, "screenTexSize")
@@ -143,19 +141,22 @@ internal class P2lrtGlRenderer : AutoCloseable {
 	 * Draws [rig] as its last evaluation left it into [framebuffer] (bound) of [width] × [height] pixels.
 	 * Canvas pixel (x, y) lands at view pixel `x * scale + offsetX`, `y * scale + offsetY`, y down.
 	 */
-	fun draw(rig: P2lRuntime.Rig, framebuffer: Int, width: Int, height: Int, scale: Float, offsetX: Float, offsetY: Float) {
+	fun draw(rig: P2lRuntime.Rig, framebuffer: Int, width: Int, height: Int, scale: Float, offsetX: Float, offsetY: Float, samples: Int = 0) {
 		if (meshes.isEmpty()) return
 		filtering.follow { textures.values.asSequence() }
 		frameWidth = width
 		frameHeight = height
-		val target = Surface(framebuffer)
+		if (frameSamples != samples) releaseMultisampleCoverage()
+		frameSamples = samples
+		coveredMasks = null
 		GL20.glUseProgram(program)
 		// The frame's top row goes to clip y = -1, the texture's first row, which Skia samples as the top.
 		val sx = 2f * scale / width
 		val sy = 2f * scale / height
 		GL20.glUniform4f(view, sx, sy, 2f * offsetX / width - 1f, 2f * offsetY / height - 1f)
-		GL20.glUniform1i(maskMode, MASK_NONE)
 		GL11.glEnable(GL11.GL_BLEND)
+		GL14.glBlendEquation(GL14.GL_FUNC_ADD)
+		GL11.glDisable(GL11.GL_STENCIL_TEST)
 		// Drawn upside down in clip space, so what Cubism keeps as counter-clockwise faces is clockwise here.
 		GL11.glFrontFace(GL11.GL_CW)
 		GL13.glActiveTexture(GL13.GL_TEXTURE0)
@@ -167,8 +168,7 @@ internal class P2lrtGlRenderer : AutoCloseable {
 			GL15.glBufferSubData(GL15.GL_ARRAY_BUFFER, 0L, vertices)
 		}
 		val commands = rig.renderCommands()
-		drawSpan(rig, commands, groupEndsInto(commands), 0, commands.size, target, 0)
-		GL11.glDisable(GL11.GL_STENCIL_TEST)
+		drawSpan(rig, commands, groupEndsInto(commands), 0, commands.size, framebuffer, 0)
 		GL11.glDisable(GL11.GL_CULL_FACE)
 		GL30.glBindVertexArray(0)
 		GL20.glUseProgram(0)
@@ -193,7 +193,7 @@ internal class P2lrtGlRenderer : AutoCloseable {
 	}
 
 	/** Draws commands [from] until [to] into [surface]; layers it needs come from [depth] on. */
-	private fun drawSpan(rig: P2lRuntime.Rig, commands: IntArray, ends: IntArray, from: Int, to: Int, surface: Surface, depth: Int) {
+	private fun drawSpan(rig: P2lRuntime.Rig, commands: IntArray, ends: IntArray, from: Int, to: Int, surface: Int, depth: Int) {
 		var i = from
 		while (i < to) {
 			val command = commands[i]
@@ -209,7 +209,7 @@ internal class P2lrtGlRenderer : AutoCloseable {
 		}
 	}
 
-	private fun drawMeshCommand(rig: P2lRuntime.Rig, index: Int, surface: Surface, depth: Int) {
+	private fun drawMeshCommand(rig: P2lRuntime.Rig, index: Int, surface: Int, depth: Int) {
 		val buffers = meshes.getOrNull(index) ?: return
 		val meshOpacity = rig.opacity(index)
 		// Nothing drawn composites to the destination unchanged, whatever the modes.
@@ -222,11 +222,11 @@ internal class P2lrtGlRenderer : AutoCloseable {
 		}
 		// The mesh alone, over nothing, then composited by its modes.
 		val layer = beginLayer(depth)
-		drawColored(rig, index, buffers, meshOpacity, layer, P2L_BLEND_NORMAL)
-		compositeLayer(surface, layers[depth], blend, alphaBlend, 1f, IDENTITY_MULTIPLY, IDENTITY_SCREEN, masked = false, invertMask = false)
+		drawColored(rig, index, buffers, meshOpacity, layer.framebuffer, P2L_BLEND_NORMAL)
+		compositeLayer(surface, layer, blend, alphaBlend, 1f, IDENTITY_MULTIPLY, IDENTITY_SCREEN, masked = false, invertMask = false)
 	}
 
-	private fun drawGroup(rig: P2lRuntime.Rig, part: Int, commands: IntArray, ends: IntArray, from: Int, to: Int, surface: Surface, depth: Int) {
+	private fun drawGroup(rig: P2lRuntime.Rig, part: Int, commands: IntArray, ends: IntArray, from: Int, to: Int, surface: Int, depth: Int) {
 		val info = parts.getOrNull(part) ?: return drawSpan(rig, commands, ends, from, to, surface, depth)
 		// One pair per nesting depth: a child group composites with its own arrays after drawing.
 		val groupMultiply = groupScratch(groupMultiplyScratch, depth)
@@ -240,10 +240,10 @@ internal class P2lrtGlRenderer : AutoCloseable {
 			return
 		}
 		val layer = beginLayer(depth)
-		drawSpan(rig, commands, ends, from, to, layer, depth + 1)
+		drawSpan(rig, commands, ends, from, to, layer.framebuffer, depth + 1)
 		val masked = info.masks.isNotEmpty()
 		if (masked) drawCoverage(info.masks)
-		compositeLayer(surface, layers[depth], blend, alphaBlend, groupOpacity.coerceAtMost(1f), groupMultiply, groupScreen, masked, info.invertMask)
+		compositeLayer(surface, layer, blend, alphaBlend, groupOpacity.coerceAtMost(1f), groupMultiply, groupScreen, masked, info.invertMask)
 	}
 
 	private fun groupScratch(scratch: ArrayList<FloatArray>, depth: Int): FloatArray {
@@ -278,34 +278,27 @@ internal class P2lrtGlRenderer : AutoCloseable {
 	}
 
 	/** Draws mesh [index] with its colors and opacity into [surface], clipped by its masks, blending by [blend]. */
-	private fun drawColored(rig: P2lRuntime.Rig, index: Int, buffers: MeshBuffers, meshOpacity: Float, surface: Surface, blend: Int) {
+	private fun drawColored(rig: P2lRuntime.Rig, index: Int, buffers: MeshBuffers, meshOpacity: Float, surface: Int, blend: Int) {
 		val mesh = buffers.mesh
 		val masked = mesh.masks.isNotEmpty()
 		if (masked) {
-			if (surface.stencilRef == 255) { GL11.glClear(GL11.GL_STENCIL_BUFFER_BIT); surface.stencilRef = 0 }
-			val ref = ++surface.stencilRef
-			// Masks write the reference where they cover, without colour; the mesh draws where it matches (or not).
-			GL11.glEnable(GL11.GL_STENCIL_TEST)
-			GL11.glColorMask(false, false, false, false)
-			GL11.glStencilFunc(GL11.GL_ALWAYS, ref, 0xff)
-			GL11.glStencilOp(GL11.GL_KEEP, GL11.GL_KEEP, GL11.GL_REPLACE)
-			GL11.glDisable(GL11.GL_CULL_FACE)
-			GL20.glUniform1i(maskMode, MASK_STENCIL)
-			GL20.glUniform1f(opacity, 1f)
-			for (mask in mesh.masks) meshes.getOrNull(mask)?.let(::drawMesh)
-			GL11.glColorMask(true, true, true, true)
-			GL11.glStencilFunc(if (mesh.invertMask) GL11.GL_NOTEQUAL else GL11.GL_EQUAL, ref, 0xff)
-			GL11.glStencilOp(GL11.GL_KEEP, GL11.GL_KEEP, GL11.GL_KEEP)
+			drawCoverage(mesh.masks)
+			GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, surface)
+			bindUnit(COVERAGE_UNIT, checkNotNull(coverage).texture)
 		}
 		fixedFunctionBlend(blend)
 		if (mesh.culling) GL11.glEnable(GL11.GL_CULL_FACE) else GL11.glDisable(GL11.GL_CULL_FACE)
 		rig.colors(index, multiplyColor, screenColor)
 		GL20.glUniform3f(multiply, multiplyColor[0], multiplyColor[1], multiplyColor[2])
 		GL20.glUniform3f(screen, screenColor[0], screenColor[1], screenColor[2])
-		GL20.glUniform1i(maskMode, MASK_NONE)
+		GL20.glUniform1i(maskMode, when {
+			!masked -> MASK_NONE
+			mesh.invertMask -> MASK_INVERTED
+			else -> MASK_NORMAL
+		})
 		GL20.glUniform1f(opacity, meshOpacity.coerceIn(0f, 1f))
 		drawMesh(buffers)
-		if (masked) GL11.glDisable(GL11.GL_STENCIL_TEST)
+		if (masked) bindUnit(COVERAGE_UNIT, 0)
 	}
 
 	private fun drawMesh(buffers: MeshBuffers) {
@@ -324,47 +317,55 @@ internal class P2lrtGlRenderer : AutoCloseable {
 		}
 	}
 
-	/** Binds depth [depth]'s layer, cleared to transparent with an empty stencil, for meshes to draw into. */
-	private fun beginLayer(depth: Int): Surface {
+	/** Binds depth [depth]'s layer, cleared to transparent, for meshes to draw into. */
+	private fun beginLayer(depth: Int): Offscreen {
 		ensureCapacity()
-		while (layers.size <= depth) layers += offscreen(depthStencil = true)
+		while (layers.size <= depth) layers += offscreen()
 		val layer = layers[depth]
 		GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, layer.framebuffer)
 		GL11.glClearColor(0f, 0f, 0f, 0f)
-		GL11.glClearStencil(0)
-		GL11.glClear(GL11.GL_COLOR_BUFFER_BIT or GL11.GL_STENCIL_BUFFER_BIT)
-		return Surface(layer.framebuffer)
+		GL11.glClear(GL11.GL_COLOR_BUFFER_BIT)
+		return layer
 	}
 
-	/** Draws the coverage of [masks] (the largest texture alpha at each pixel) into the coverage target. */
+	/** Draws a source-over union of the mask textures' alpha, as in Cubism. */
 	private fun drawCoverage(masks: IntArray) {
-		val target = coverage ?: offscreen(depthStencil = false).also { coverage = it }
-		GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, target.framebuffer)
+		if (coveredMasks?.contentEquals(masks) == true) return
+		ensureCapacity()
+		val target = coverage ?: offscreen().also { coverage = it }
+		val multisample = if (frameSamples > 1) {
+			multisampleCoverage ?: offscreen(frameSamples).also { multisampleCoverage = it }
+		} else null
+		GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, (multisample ?: target).framebuffer)
 		GL11.glClearColor(0f, 0f, 0f, 0f)
 		GL11.glClear(GL11.GL_COLOR_BUFFER_BIT)
-		GL11.glDisable(GL11.GL_STENCIL_TEST)
-		GL11.glDisable(GL11.GL_CULL_FACE)
-		GL14.glBlendEquation(GL14.GL_MAX)
+		fixedFunctionBlend(P2L_BLEND_NORMAL)
 		GL20.glUniform1i(maskMode, MASK_COVERAGE)
-		GL20.glUniform1f(opacity, 1f)
-		for (mask in masks) meshes.getOrNull(mask)?.let(::drawMesh)
-		GL14.glBlendEquation(GL14.GL_FUNC_ADD)
-		GL20.glUniform1i(maskMode, MASK_NONE)
+		for (mask in masks) {
+			val buffers = meshes.getOrNull(mask) ?: continue
+			if (buffers.mesh.culling) GL11.glEnable(GL11.GL_CULL_FACE) else GL11.glDisable(GL11.GL_CULL_FACE)
+			drawMesh(buffers)
+		}
+		if (multisample != null) {
+			GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, multisample.framebuffer)
+			GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, target.framebuffer)
+			GL30.glBlitFramebuffer(0, 0, frameWidth, frameHeight, 0, 0, frameWidth, frameHeight, GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST)
+		}
+		coveredMasks = masks
 	}
 
 	/**
 	 * Composites [layer] into [surface] by [blend] and [alphaBlend] with the group's channels, through the composite
 	 * shader: it reads a snapshot of [surface] and writes the whole result with blending off.
 	 */
-	private fun compositeLayer(surface: Surface, layer: Offscreen, blend: Int, alphaBlend: Int, layerOpacity: Float,
+	private fun compositeLayer(surface: Int, layer: Offscreen, blend: Int, alphaBlend: Int, layerOpacity: Float,
 		layerMultiply: FloatArray, layerScreen: FloatArray, masked: Boolean, invertMask: Boolean) {
-		val destination = snapshot ?: offscreen(depthStencil = false).also { snapshot = it }
-		GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, surface.framebuffer)
+		val destination = snapshot ?: offscreen().also { snapshot = it }
+		GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, surface)
 		GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, destination.framebuffer)
 		GL30.glBlitFramebuffer(0, 0, frameWidth, frameHeight, 0, 0, frameWidth, frameHeight, GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST)
-		GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, surface.framebuffer)
+		GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, surface)
 		GL11.glDisable(GL11.GL_BLEND)
-		GL11.glDisable(GL11.GL_STENCIL_TEST)
 		GL11.glDisable(GL11.GL_CULL_FACE)
 		GL20.glUseProgram(composite)
 		GL20.glUniform2f(compositeScreenSize, capacityWidth.toFloat(), capacityHeight.toFloat())
@@ -402,30 +403,33 @@ internal class P2lrtGlRenderer : AutoCloseable {
 		capacityHeight = roundUp(maxOf(frameHeight, capacityHeight))
 	}
 
-	private fun offscreen(depthStencil: Boolean): Offscreen {
-		val texture = GL11.glGenTextures()
-		GL11.glBindTexture(GL11.GL_TEXTURE_2D, texture)
-		GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, capacityWidth, capacityHeight, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, 0L)
-		GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST)
-		GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST)
-		GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE)
-		GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE)
-		GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0)
-		val renderbuffer = if (depthStencil) GL30.glGenRenderbuffers().also {
-			GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, it)
-			GL30.glRenderbufferStorage(GL30.GL_RENDERBUFFER, GL30.GL_DEPTH24_STENCIL8, capacityWidth, capacityHeight)
-			GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, 0)
-		} else 0
+	private fun offscreen(samples: Int = 0): Offscreen {
 		val framebuffer = GL30.glGenFramebuffers()
 		GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, framebuffer)
-		GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, texture, 0)
-		if (renderbuffer != 0) GL30.glFramebufferRenderbuffer(GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_STENCIL_ATTACHMENT, GL30.GL_RENDERBUFFER, renderbuffer)
+		val target = if (samples > 1) {
+			val buffer = GL30.glGenRenderbuffers()
+			GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, buffer)
+			GL30.glRenderbufferStorageMultisample(GL30.GL_RENDERBUFFER, samples, GL11.GL_RGBA8, capacityWidth, capacityHeight)
+			GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, 0)
+			GL30.glFramebufferRenderbuffer(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL30.GL_RENDERBUFFER, buffer)
+			Offscreen(framebuffer, 0, buffer)
+		} else {
+			val texture = GL11.glGenTextures()
+			GL11.glBindTexture(GL11.GL_TEXTURE_2D, texture)
+			GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, capacityWidth, capacityHeight, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, 0L)
+			GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST)
+			GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST)
+			GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE)
+			GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE)
+			GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0)
+			GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, texture, 0)
+			Offscreen(framebuffer, texture, 0)
+		}
 		val status = GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER)
-		val target = Offscreen(framebuffer, texture, renderbuffer)
 		if (status != GL30.GL_FRAMEBUFFER_COMPLETE) {
 			GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0)
 			release(target)
-			error("Layer target incomplete: 0x${Integer.toHexString(status)}")
+			error("Preview target incomplete: 0x${Integer.toHexString(status)}")
 		}
 		return target
 	}
@@ -433,7 +437,12 @@ internal class P2lrtGlRenderer : AutoCloseable {
 	private fun release(target: Offscreen) {
 		GL30.glDeleteFramebuffers(target.framebuffer)
 		GL11.glDeleteTextures(target.texture)
-		if (target.depthStencil != 0) GL30.glDeleteRenderbuffers(target.depthStencil)
+		GL30.glDeleteRenderbuffers(target.renderbuffer)
+	}
+
+	private fun releaseMultisampleCoverage() {
+		multisampleCoverage?.let(::release)
+		multisampleCoverage = null
 	}
 
 	private fun releaseOffscreen() {
@@ -443,6 +452,8 @@ internal class P2lrtGlRenderer : AutoCloseable {
 		snapshot = null
 		coverage?.let(::release)
 		coverage = null
+		releaseMultisampleCoverage()
+		coveredMasks = null
 		capacityWidth = 0
 		capacityHeight = 0
 	}
@@ -501,8 +512,9 @@ internal class P2lrtGlRenderer : AutoCloseable {
 		private const val P2L_ALPHA_OVER = 0
 		private const val P2L_ALPHA_LAST = 4
 		private const val MASK_NONE = 0
-		private const val MASK_STENCIL = 1
-		private const val MASK_COVERAGE = 2
+		private const val MASK_COVERAGE = 1
+		private const val MASK_NORMAL = 2
+		private const val MASK_INVERTED = 3
 		private const val LAYER_UNIT = 0
 		private const val SNAPSHOT_UNIT = 1
 		private const val COVERAGE_UNIT = 2
@@ -548,28 +560,27 @@ void main() {
 
 		const val FRAGMENT = """#version 150
 uniform sampler2D tex;
+uniform sampler2D maskTexture;
 uniform vec3 multiplyColor;
 uniform vec3 screenColor;
 uniform float opacity;
-uniform int maskMode; // 1: a stencil mask, keeping texels at least half opaque; 2: mask coverage, the texel's alpha
+uniform int maskMode; // 0: unmasked, 1: write coverage, 2: normal mask, 3: inverted mask
 in vec2 vUv;
 out vec4 color;
 void main() {
 	vec4 c = texture(tex, vUv);
 	if (maskMode == 1) {
-		if (c.a < 0.5) discard;
-		color = vec4(0.0);
-		return;
-	}
-	if (maskMode == 2) {
 		color = vec4(c.a);
 		return;
 	}
-	vec3 rgb = c.a > 0.0 ? c.rgb / c.a : vec3(0.0);
-	rgb *= multiplyColor;
-	rgb = rgb + screenColor - rgb * screenColor;
-	float a = c.a * opacity;
-	color = vec4(rgb * a, a);
+	vec3 rgb = c.rgb * multiplyColor;
+	rgb += screenColor * (c.a - rgb);
+	float scale = opacity;
+	if (maskMode >= 2) {
+		float coverage = texelFetch(maskTexture, ivec2(gl_FragCoord.xy), 0).a;
+		scale *= (maskMode == 3) ? (1.0 - coverage) : coverage;
+	}
+	color = vec4(rgb, c.a) * scale;
 }"""
 	}
 }

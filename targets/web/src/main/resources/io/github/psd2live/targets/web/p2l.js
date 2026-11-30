@@ -11,8 +11,8 @@
 //   the destination: the pixels under the mesh are copied into a texture and a shader composites onto them.
 // - Isolated groups (p2l_render_commands) draw their meshes into a cleared layer texture, then composite
 //   the layer with the group's opacity, multiply and screen colors, masks and blend modes.
-// - Masks write the stencil where a mask texel is at least half opaque (coverage 1, else 0); a group's
-//   masks do the same on the target the group composites onto.
+// - Masks retain their texture alpha. Overlapping masks combine by source-over, and inverted masks use
+//   the complement of the combined coverage. Coverage scales both premultiplied color and opacity.
 // Without layer framebuffers isolated groups draw as their meshes alone.
 
 const BLINK = 1, BREATH = 2, LOOK = 4, LIP_SYNC = 8;
@@ -42,10 +42,28 @@ precision mediump float;
 #endif
 `;
 
+const MASK_COVERAGE = `
+uniform sampler2D maskTexture;
+uniform vec2 targetSize;
+uniform int maskMode; // 0: none, 1: regular, 2: inverted
+
+float maskCoverage() {
+  if (maskMode == 0) return 1.0;
+  float coverage = texture2D(maskTexture, gl_FragCoord.xy / targetSize).a;
+  return maskMode == 2 ? 1.0 - coverage : coverage;
+}
+`;
+
+const MASK = `
+uniform sampler2D tex;
+varying vec2 vUv;
+void main() {
+  gl_FragColor = vec4(0.0, 0.0, 0.0, texture2D(tex, vUv).a);
+}`;
+
 // The header's compositing of a premultiplied source s over the destination d.
 const COMPOSITE = `
 uniform sampler2D destination;
-uniform vec2 targetSize;
 uniform int colorBlend;
 uniform int alphaBlend;
 
@@ -137,19 +155,14 @@ uniform sampler2D tex;
 uniform vec3 multiply;
 uniform vec3 screen;
 uniform float opacity;
-uniform float maskThreshold; // above zero: draw as a mask, keeping only covered pixels
 varying vec2 vUv;
 void main() {
   vec4 c = texture2D(tex, vUv);
-  if (maskThreshold > 0.0) {
-    if (c.a < maskThreshold) discard;
-    gl_FragColor = vec4(0.0);
-    return;
-  }
   c.rgb *= multiply;
   c.rgb += screen * c.a - c.rgb * screen;
-  c *= opacity;
+  c *= opacity * maskCoverage();
 #ifdef COMPOSITE
+  if (c.a <= 0.0) discard;
   gl_FragColor = composite(c);
 #else
   gl_FragColor = c;
@@ -159,17 +172,17 @@ void main() {
 // An isolated group's layer pixel: unpremultiplied, multiply, then screen; alpha scaled by the opacity.
 const GROUP = `
 uniform sampler2D layer;
-uniform vec2 layerSize;
 uniform vec3 multiply;
 uniform vec3 screen;
 uniform float opacity;
 void main() {
-  vec4 l = texture2D(layer, gl_FragCoord.xy / layerSize) * opacity;
+  vec4 l = texture2D(layer, gl_FragCoord.xy / targetSize) * (opacity * maskCoverage());
   vec3 c = l.a > 0.0 ? clamp(l.rgb / l.a, 0.0, 1.0) : vec3(0.0);
   c *= multiply;
   c = c + screen - c * screen;
   vec4 s = vec4(c * l.a, l.a);
 #ifdef COMPOSITE
+  if (s.a <= 0.0) discard;
   gl_FragColor = composite(s);
 #else
   gl_FragColor = s;
@@ -386,8 +399,11 @@ export class P2LPlayer {
     gl.deleteBuffer(this.positionBuffer);
     gl.deleteBuffer(this.quadBuffer);
     for (const layer of this.layers) { gl.deleteFramebuffer(layer.framebuffer); gl.deleteTexture(layer.texture); }
+    if (this.maskSurface) {
+      gl.deleteFramebuffer(this.maskSurface.framebuffer);
+      gl.deleteTexture(this.maskSurface.texture);
+    }
     gl.deleteTexture(this.destination);
-    gl.deleteRenderbuffer(this.depthStencil);
     for (const p of Object.values(this.programs)) gl.deleteProgram(p.program);
     this.rt.p2l_dealloc(this.commandsPointer, this.commandCapacity * 4 + 4);
     this.rt.p2l_dealloc(this.colors, 28);
@@ -408,7 +424,7 @@ export class P2LPlayer {
 
   setupGl() {
     // Premultiplied throughout, as the page composites the canvas.
-    const gl = this.canvas.getContext("webgl", { stencil: true, alpha: true, premultipliedAlpha: true });
+    const gl = this.canvas.getContext("webgl", { alpha: true, premultipliedAlpha: true });
     if (!gl) throw new Error("WebGL is not available");
     // 32-bit indices where available; otherwise meshes past 65535 vertices cannot draw.
     const wide = gl.getExtension("OES_element_index_uint") != null;
@@ -433,19 +449,22 @@ export class P2LPlayer {
     const link = (vertex, fragment, composite) => {
       const program = gl.createProgram();
       gl.attachShader(program, shader(gl.VERTEX_SHADER, vertex));
-      gl.attachShader(program, shader(gl.FRAGMENT_SHADER, PRECISION + (composite ? "#define COMPOSITE\n" + COMPOSITE : "") + fragment));
+      const coverage = fragment === MASK ? "" : MASK_COVERAGE;
+      const blend = composite ? "#define COMPOSITE\n" + COMPOSITE : "";
+      gl.attachShader(program, shader(gl.FRAGMENT_SHADER, PRECISION + coverage + blend + fragment));
       // Every program reads positions at 0 and texture coordinates at 1.
       gl.bindAttribLocation(program, 0, "position");
       if (vertex === VERTEX) gl.bindAttribLocation(program, 1, "uv");
       gl.linkProgram(program);
       if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
       const loc = {};
-      const names = ["view", "tex", "multiply", "screen", "opacity", "maskThreshold", "layer", "layerSize", "destination", "targetSize", "colorBlend", "alphaBlend"];
+      const names = ["view", "tex", "multiply", "screen", "opacity", "maskTexture", "maskMode", "layer", "destination", "targetSize", "colorBlend", "alphaBlend"];
       for (const name of names) loc[name] = gl.getUniformLocation(program, name);
       gl.useProgram(program);
       if (loc.tex) gl.uniform1i(loc.tex, 0);
       if (loc.layer) gl.uniform1i(loc.layer, 0);
       if (loc.destination) gl.uniform1i(loc.destination, 1);
+      if (loc.maskTexture) gl.uniform1i(loc.maskTexture, 2);
       return { program, loc };
     };
     this.programs = {
@@ -453,6 +472,7 @@ export class P2LPlayer {
       meshComposite: link(VERTEX, MESH, true),
       group: link(QUAD_VERTEX, GROUP, false),
       groupComposite: link(QUAD_VERTEX, GROUP, true),
+      mask: link(VERTEX, MASK, false),
     };
     gl.enableVertexAttribArray(0);
     this.positionBuffer = gl.createBuffer();
@@ -467,9 +487,9 @@ export class P2LPlayer {
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.indexBuffer);
       gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.STATIC_DRAW);
     }
-    // The destination copy that blend modes read, isolated groups' layers and their stencil, sized with the canvas.
+    // The destination copy, isolated groups' layers and mask coverage, sized with the canvas.
     this.destination = this.targetTexture();
-    this.depthStencil = gl.createRenderbuffer();
+    this.maskSurface = null;
     this.layers = [];
     this.targetWidth = 0;
     this.targetHeight = 0;
@@ -488,7 +508,7 @@ export class P2LPlayer {
     return texture;
   }
 
-  /** Sizes the destination copy, the layers and their stencil to [w] × [h]. */
+  /** Sizes the destination copy, the layers and mask coverage to [w] × [h]. */
   resizeTargets(w, h) {
     const gl = this.gl;
     this.targetWidth = w;
@@ -498,35 +518,40 @@ export class P2LPlayer {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     };
     size(this.destination);
-    gl.bindRenderbuffer(gl.RENDERBUFFER, this.depthStencil);
-    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_STENCIL, w, h);
+    if (this.maskSurface) size(this.maskSurface.texture);
     for (const layer of this.layers) {
       size(layer.texture);
       layer.used = null;
     }
   }
 
+  /** Creates a canvas-sized color attachment, or null if the context cannot render into it. */
+  colorSurface() {
+    const gl = this.gl;
+    const texture = this.targetTexture();
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, this.targetWidth, this.targetHeight, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    const framebuffer = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+    const complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    if (complete) return { texture, framebuffer };
+    gl.deleteFramebuffer(framebuffer);
+    gl.deleteTexture(texture);
+    return null;
+  }
+
   /** The layer at nesting [depth], created on first use; null when the context cannot render into textures. */
   layer(depth) {
-    const gl = this.gl;
     if (!this.isolation) return null;
     while (this.layers.length <= depth) {
-      const texture = this.targetTexture();
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, this.targetWidth, this.targetHeight, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-      const framebuffer = gl.createFramebuffer();
-      gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
-      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, this.depthStencil);
-      const complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      if (!complete) {
-        gl.deleteFramebuffer(framebuffer);
-        gl.deleteTexture(texture);
+      const surface = this.colorSurface();
+      if (!surface) {
         this.isolation = false;
         return null;
       }
       // used: the pixels drawn since the layer was last cleared, to clear before its next group.
-      this.layers.push({ texture, framebuffer, used: null });
+      this.layers.push({ ...surface, used: null });
     }
     return this.layers[depth];
   }
@@ -638,11 +663,8 @@ export class P2LPlayer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, w, h);
     gl.disable(gl.SCISSOR_TEST);
-    gl.disable(gl.STENCIL_TEST);
-    gl.colorMask(true, true, true, true);
     gl.clearColor(0, 0, 0, 0);
-    gl.clearStencil(0);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
+    gl.clear(gl.COLOR_BUFFER_BIT);
     // Fit the rig's canvas into the element, y down, then zoom and pan it.
     const fit = Math.min(w / this.width, h / this.height) * this.view.zoom;
     const sx = (2 * fit) / w, sy = (-2 * fit) / h;
@@ -652,7 +674,6 @@ export class P2LPlayer {
       gl.useProgram(p.program);
       if (p.loc.view) gl.uniform4f(p.loc.view, ...this.transform);
       if (p.loc.targetSize) gl.uniform2f(p.loc.targetSize, w, h);
-      if (p.loc.layerSize) gl.uniform2f(p.loc.layerSize, w, h);
     }
     this.current = null;
     // Clockwise faces in canvas coordinates are counter-clockwise once y points up.
@@ -693,7 +714,6 @@ export class P2LPlayer {
       }
     }
     gl.disable(gl.SCISSOR_TEST);
-    gl.disable(gl.STENCIL_TEST);
     gl.disable(gl.CULL_FACE);
   }
 
@@ -763,25 +783,27 @@ export class P2LPlayer {
     else gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   }
 
-  /**
-   * Writes 1 into the stencil of the bound framebuffer within [r] where [masks] cover, then tests against it:
-   * drawing goes where it is 1, or where it is not when [inverted].
-   */
-  stencilMasks(masks, inverted, r) {
+  /** Draws the masks' texture alpha within [r], then returns to [framebuffer] to sample it. */
+  drawMaskCoverage(masks, framebuffer, r) {
     const gl = this.gl;
+    if (!this.maskSurface) this.maskSurface = this.colorSurface();
+    if (!this.maskSurface) throw new Error("WebGL mask coverage target is unavailable");
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.maskSurface.framebuffer);
     this.scissor(r);
-    gl.enable(gl.STENCIL_TEST);
-    gl.clear(gl.STENCIL_BUFFER_BIT);
-    gl.colorMask(false, false, false, false);
-    gl.disable(gl.BLEND);
-    gl.disable(gl.CULL_FACE);
-    gl.stencilFunc(gl.ALWAYS, 1, 0xff);
-    gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
-    this.use("mesh");
-    for (const mask of masks) this.drawMesh(mask, 1, 0.5);
-    gl.colorMask(true, true, true, true);
-    gl.stencilFunc(inverted ? gl.NOTEQUAL : gl.EQUAL, 1, 0xff);
-    gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    this.blendFunction(0);
+    this.use("mask");
+    for (const mask of masks) {
+      if (this.meshes[mask]?.culling) gl.enable(gl.CULL_FACE); else gl.disable(gl.CULL_FACE);
+      this.drawMesh(mask);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.maskSurface.texture);
+    gl.activeTexture(gl.TEXTURE0);
   }
 
   /** Draws mesh [m] onto [target], the bound framebuffer. */
@@ -793,7 +815,7 @@ export class P2LPlayer {
     if (!(opacity > 0) || !mesh || !this.textures[mesh.texture] || mesh.vertices === 0) return;
     const r = this.meshRect(m);
     if (!r) return;
-    if (mesh.masks.length > 0) this.stencilMasks(mesh.masks, mesh.invertMask, r);
+    if (mesh.masks.length > 0) this.drawMaskCoverage(mesh.masks, target.framebuffer, r);
     this.scissor(r);
     let loc;
     if (mesh.fixed) {
@@ -811,8 +833,9 @@ export class P2LPlayer {
     const colors = new Float32Array(rt.memory.buffer, this.colors, 6);
     gl.uniform3f(loc.multiply, colors[0], colors[1], colors[2]);
     gl.uniform3f(loc.screen, colors[3], colors[4], colors[5]);
-    this.drawMesh(m, Math.min(opacity, 1), 0);
-    if (mesh.masks.length > 0) gl.disable(gl.STENCIL_TEST);
+    gl.uniform1f(loc.opacity, Math.min(opacity, 1));
+    gl.uniform1i(loc.maskMode, mesh.masks.length === 0 ? 0 : mesh.invertMask ? 2 : 1);
+    this.drawMesh(m);
     this.touch(target, r);
   }
 
@@ -828,8 +851,8 @@ export class P2LPlayer {
     const values = new Float32Array(rt.memory.buffer, c, 7);
     const opacity = Math.min(values[0], 1);
     if (!(opacity > 0)) return;
+    if (group.masks.length > 0) this.drawMaskCoverage(group.masks, parent.framebuffer, r);
     gl.disable(gl.CULL_FACE);
-    if (group.masks.length > 0) this.stencilMasks(group.masks, group.invertMask, r);
     this.scissor(r);
     let loc;
     if (group.fixed) {
@@ -843,6 +866,7 @@ export class P2LPlayer {
       gl.uniform1i(loc.alphaBlend, group.alphaBlend);
     }
     gl.uniform1f(loc.opacity, opacity);
+    gl.uniform1i(loc.maskMode, group.masks.length === 0 ? 0 : group.invertMask ? 2 : 1);
     gl.uniform3f(loc.multiply, values[1], values[2], values[3]);
     gl.uniform3f(loc.screen, values[4], values[5], values[6]);
     gl.bindTexture(gl.TEXTURE_2D, layer.texture);
@@ -850,16 +874,14 @@ export class P2LPlayer {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuffer);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    if (group.masks.length > 0) gl.disable(gl.STENCIL_TEST);
     this.touch(parent, r);
   }
 
-  drawMesh(m, opacity, maskThreshold) {
+  drawMesh(m) {
     const gl = this.gl;
     const mesh = this.meshes[m];
     const texture = mesh && this.textures[mesh.texture];
     if (!texture || mesh.vertices === 0) return;
-    const loc = this.current.loc;
     const pointer = this.rt.p2l_mesh_vertices(this.rig, m);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.positionBuffer);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(this.rt.memory.buffer, pointer, mesh.vertices * 2), gl.STREAM_DRAW);
@@ -869,8 +891,6 @@ export class P2LPlayer {
     gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 0, 0);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.indexBuffer);
     gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.uniform1f(loc.opacity, opacity);
-    gl.uniform1f(loc.maskThreshold, maskThreshold);
     gl.drawElements(gl.TRIANGLES, mesh.indices.length, this.indexType, 0);
   }
 }

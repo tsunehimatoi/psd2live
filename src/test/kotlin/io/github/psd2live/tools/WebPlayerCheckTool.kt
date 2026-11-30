@@ -19,7 +19,8 @@ import kotlin.test.Test
  * A synthetic rig for checking the web player against the editor's compositing: every color blend mode under
  * every alpha blend mode over opaque, half-transparent and empty backdrops, isolated groups (each group mode,
  * opacity, multiply and screen colors, masks by meshes and by a part, an inverted mask, a nested group,
- * extended modes inside a layer) and masked meshes with extended modes. Writes build/tools/web-player-check/:
+ * extended modes inside a layer) and masked meshes with extended modes. Soft masks exercise feathering, overlapping
+ * coverage, inversion and culling. Writes build/tools/web-player-check/:
  * the exported web folder plus check.html, which draws one frame and compares it with reference.rgba, the
  * frame drawn here with the editor's per-pixel compositing (BlendMath.compositeReference), premultiplied,
  * rows top down; regions.json names the cells, reference.png shows it.
@@ -35,7 +36,7 @@ class WebPlayerCheckTool {
 
 	private sealed interface Node
 	private class Quad(val id: String, val x0: Int, val y0: Int, val x1: Int, val y1: Int, val block: Int, val look: Look = Look(),
-	                   val visible: Boolean = true) : Node
+	                   val visible: Boolean = true, val culling: Boolean = false) : Node
 	private class Group(val id: String, val look: Look, val children: List<Node>, val maskParts: List<String> = emptyList()) : Node
 
 	private val width = 800
@@ -46,6 +47,8 @@ class WebPlayerCheckTool {
 		0xffcc4d33.toInt(), 0x803380e6.toInt(), 0xff4db366.toInt(), 0x99e6cc1a.toInt(),
 		0xffffffff.toInt(), 0xff404040.toInt(), 0xb3f0a0c0.toInt(), 0x60209090,
 	)
+	private val alphaRamp = intArrayOf(0, 32, 64, 96, 128, 160, 192, 255)
+	private val rampBlock = blocks.size
 
 	@Test fun check() {
 		requireTools()
@@ -142,6 +145,23 @@ class WebPlayerCheckTool {
 		))
 		region("group cubism-inside", x7b, row2, x7b + 90, row2 + 90)
 
+		val row3 = 450
+		for ((cell, invert) in listOf(false, true).withIndex()) {
+			val x = 10 + cell * 97
+			val id = if (invert) "soft-inverted" else "soft"
+			val ramp = "$id-ramp"
+			nodes += Quad(ramp, x + 5, row3 + 5, x + 85, row3 + 85, rampBlock, Look(opacity = 0f), visible = false)
+			nodes += Quad("$id-masked", x + 5, row3 + 5, x + 85, row3 + 85, 3,
+				Look(if (invert) ColorBlend.MULTIPLY else ColorBlend.NORMAL, opacity = 0.5f, masks = listOf(ramp), invert = invert))
+			region("mesh $id", x, row3, x + 90, row3 + 90)
+		}
+		val softGroupX = 10 + 2 * 97
+		nodes += Quad("group-ramp", softGroupX + 5, row3 + 5, softGroupX + 85, row3 + 85, rampBlock, visible = false)
+		nodes += Quad("group-half", softGroupX + 10, row3 + 10, softGroupX + 65, row3 + 80, 1, visible = false)
+		nodes += Quad("group-culled", softGroupX + 5, row3 + 5, softGroupX + 85, row3 + 85, 4, visible = false, culling = true)
+		nodes += groupCell(2, row3, "soft-union", Look(ColorBlend.OVERLAY, opacity = 0.65f,
+			masks = listOf("group-ramp", "group-half", "group-culled")))
+
 		val ir = rig(nodes)
 		File(out, "rig.p2lrt").writeBytes(io.github.psd2live.targets.runtime.P2lrt.write(ir))
 		Compiler.export(WebTarget, ir, ExportOptions("rig")) { path, bytes -> File(out, path).writeBytes(bytes) }
@@ -162,16 +182,20 @@ class WebPlayerCheckTool {
 	private fun quads(nodes: List<Node>): List<Quad> = nodes.flatMap { if (it is Quad) listOf(it) else quads((it as Group).children) }
 
 	private fun rig(nodes: List<Node>): RigIR {
-		val atlas = BufferedImage(64, 8, BufferedImage.TYPE_INT_ARGB)
+		val atlasWidth = (blocks.size + 1) * 8
+		val atlas = BufferedImage(atlasWidth, 8, BufferedImage.TYPE_INT_ARGB)
 		for ((i, c) in blocks.withIndex()) for (x in i * 8 until i * 8 + 8) for (y in 0 until 8) atlas.setRGB(x, y, c)
+		for ((x, a) in alphaRamp.withIndex()) for (y in 0 until 8) atlas.setRGB(rampBlock * 8 + x, y, a shl 24)
 		val png = Bytes.wrap(ByteArrayOutputStream().also { ImageIO.write(atlas, "png", it) }.toByteArray())
 		val meshes = quads(nodes).map { q ->
-			// Every vertex samples the middle of its block, so the quad is one color.
-			val u = (q.block * 8 + 4) / 64f
+			// Sample a constant block at its center, or interpolate between the ramp's outer texel centers.
+			val u0 = (q.block * 8 + if (q.block == rampBlock) 0.5f else 4f) / atlasWidth
+			val u1 = (q.block * 8 + if (q.block == rampBlock) 7.5f else 4f) / atlasWidth
 			val x0 = q.x0.toFloat(); val y0 = q.y0.toFloat(); val x1 = q.x1.toFloat(); val y1 = q.y1.toFloat()
 			Mesh(q.id, q.id, null, blend = q.look.blend, alphaBlend = q.look.alpha, maskedBy = q.look.masks, invertMask = q.look.invert,
-				opacity = q.look.opacity, multiply = q.look.multiply, screen = q.look.screen, page = 0, visible = q.visible, offsets = null,
-				geometry = MeshGeometry(Floats.values(x0, y0, x1, y0, x0, y1, x1, y1), Floats.values(u, 0.5f, u, 0.5f, u, 0.5f, u, 0.5f), Ints.values(0, 1, 2, 1, 3, 2)))
+				opacity = q.look.opacity, multiply = q.look.multiply, screen = q.look.screen, page = 0, visible = q.visible,
+				culling = q.culling, offsets = null, geometry = MeshGeometry(Floats.values(x0, y0, x1, y0, x0, y1, x1, y1),
+					Floats.values(u0, 0.5f, u1, 0.5f, u0, 0.5f, u1, 0.5f), Ints.values(0, 1, 2, 1, 3, 2)))
 		}
 		val parts = ArrayList<Part>()
 		fun composite(g: Group) = Composite(g.look.blend, g.look.alpha, g.look.masks, g.maskParts, g.look.invert, g.look.opacity, g.look.multiply, g.look.screen)
@@ -186,17 +210,28 @@ class WebPlayerCheckTool {
 		val root = RenderGroup(null, RigIR.DEFAULT_DRAW_ORDER, nodes.map(::tree))
 		parts += Part("mask-part", "mask-part", listOf(ChildRef.MeshRef("part-mask-a"), ChildRef.MeshRef("part-mask-b")))
 		return RigIR(Canvas(width.toFloat(), height.toFloat()), emptyList(), meshes = meshes, parts = parts,
-			textures = Textures(pages = listOf(TexturePage(64, 8, png))), renderRoot = root)
+			textures = Textures(pages = listOf(TexturePage(atlasWidth, 8, png))), renderRoot = root)
 	}
 
 	/** The frame as the editor composites it, premultiplied RGBA floats, rows top down. */
 	private fun reference(nodes: List<Node>): FloatArray {
 		val byId = quads(nodes).associateBy { it.id }
 		val maskParts = mapOf("mask-part" to listOf("part-mask-a", "part-mask-b"))
-		// Mask coverage: the mask quads are opaque, so a pixel is covered or not.
-		fun covered(masks: List<String>, invert: Boolean, x: Int, y: Int): Boolean {
-			val inside = masks.any { id -> byId.getValue(id).let { x >= it.x0 && x < it.x1 && y >= it.y0 && y < it.y1 } }
-			return inside != invert
+		fun coverage(masks: List<String>, invert: Boolean, x: Int, y: Int): Float {
+			if (masks.isEmpty()) return 1f
+			var uncovered = 1f
+			for (id in masks) {
+				val q = byId.getValue(id)
+				// The fixture's winding faces back, so a mask with culling enabled contributes no coverage.
+				if (q.culling || x !in q.x0 until q.x1 || y !in q.y0 until q.y1) continue
+				val alpha = if (q.block == rampBlock) {
+					val texel = (x + 0.5f - q.x0) * (alphaRamp.size - 1) / (q.x1 - q.x0)
+					val left = texel.toInt()
+					(alphaRamp[left] + (alphaRamp[left + 1] - alphaRamp[left]) * (texel - left)) / 255f
+				} else (blocks[q.block] ushr 24) / 255f
+				uncovered *= 1f - alpha
+			}
+			return if (invert) uncovered else 1f - uncovered
 		}
 		fun draw(list: List<Node>, target: FloatArray) {
 			for (node in list) when (node) {
@@ -205,7 +240,8 @@ class WebPlayerCheckTool {
 					val a = (c ushr 24) / 255f
 					val l = node.look
 					for (y in node.y0 until node.y1) for (x in node.x0 until node.x1) {
-						if (l.masks.isNotEmpty() && !covered(l.masks, l.invert, x, y)) continue
+						val k = coverage(l.masks, l.invert, x, y) * l.opacity
+						if (k <= 0f) continue
 						val s = FloatArray(4)
 						s[3] = a
 						for (k in 0..2) {
@@ -213,7 +249,7 @@ class WebPlayerCheckTool {
 							val m = channel * l.multiply.at(k)
 							s[k] = m + l.screen.at(k) * a - m * l.screen.at(k)
 						}
-						for (k in 0..3) s[k] *= l.opacity
+						for (i in 0..3) s[i] *= k
 						put(target, x, y, compositeReference(s, get(target, x, y), color(l.blend), alpha(l.alpha)))
 					}
 				}
@@ -224,8 +260,9 @@ class WebPlayerCheckTool {
 					val masks = l.masks + node.maskParts.flatMap { maskParts.getValue(it) }
 					for (y in 0 until height) for (x in 0 until width) {
 						val p = get(layer, x, y)
-						if (p[3] <= 0f || (masks.isNotEmpty() && !covered(masks, l.invert, x, y))) continue
-						val a = p[3] * l.opacity
+						if (p[3] <= 0f) continue
+						val a = p[3] * l.opacity * coverage(masks, l.invert, x, y)
+						if (a <= 0f) continue
 						val s = FloatArray(4)
 						s[3] = a
 						for (k in 0..2) {
@@ -272,6 +309,8 @@ class WebPlayerCheckTool {
 			  if (w !== 800 || h !== 600) throw new Error("canvas is " + w + "x" + h + ", run at a device pixel ratio of 1");
 			  const pixels = new Uint8Array(w * h * 4);
 			  gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+			  const error = gl.getError();
+			  if (error !== gl.NO_ERROR) throw new Error("WebGL error " + error);
 			  const ref = new Uint8Array(reference);
 			  const diff = new Uint8Array(w * h);
 			  let max = 0, over2 = 0, at = null;

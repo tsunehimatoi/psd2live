@@ -261,7 +261,7 @@ class P2lrtPreviewSession(
 			// Supersampled, the whole frame is in the larger target's pixels.
 			val s = target.scale
 			context.renderer.draw(rig, target.framebuffer, request.width * s, request.height * s, pixelsPerCanvas * s,
-				(centerX - canvasWidth * 0.5f * pixelsPerCanvas) * s, (centerY - canvasHeight * 0.5f * pixelsPerCanvas) * s)
+				(centerX - canvasWidth * 0.5f * pixelsPerCanvas) * s, (centerY - canvasHeight * 0.5f * pixelsPerCanvas) * s, target.samples)
 		} ?: return
 		val currentValues = rig.current
 		val parameters = HashMap<ParameterId, Float>(currentValues.size)

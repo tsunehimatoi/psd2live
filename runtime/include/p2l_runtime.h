@@ -25,9 +25,9 @@
  *   premultiplied color (rgb*a, a).
  * - A mesh's fragment: c = texel; c.rgb *= multiply; c.rgb += screen*c.a - c.rgb*screen; then c *= opacity*k,
  *   where k is the mask coverage, 1 without masks.
- * - Masks: coverage is the largest texture alpha of the mask meshes at the point, drawn at their own vertices
- *   without their colors or opacity; an inverted mask takes 1 - coverage. Real-time players may use a stencil
- *   that counts texels at least half opaque as covering (the web player, Godot and the editor do).
+ * - Masks: coverage is the source-over union of the mask meshes' texture alpha at the point,
+ *   1 - product(1 - alpha). Draw mask meshes at their own vertices with their culling flags and ignore
+ *   their colors and opacity. An inverted mask takes 1 - coverage.
  * - Culling: with culling on, only Cubism's front faces draw: those with (b - a) x (c - a) < 0 in canvas
  *   coordinates (x right, y down), which turn counter-clockwise as the picture shows them.
  * - Compositing a source s over the destination d, both premultiplied, by a color blend mode and an alpha

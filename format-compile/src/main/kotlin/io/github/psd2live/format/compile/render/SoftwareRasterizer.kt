@@ -246,16 +246,16 @@ public class SoftwareRasterizer(
 
 	private fun texture(mesh: Mesh): Texture? = textures.getOrNull(ir.textures.bindings[mesh.id] ?: mesh.page)
 
-	/** Coverage of the union of [ids] by their texture alpha, 0..1 per pixel. */
+	/** Source-over union of the mask textures' alpha, 0..1 per pixel. */
 	private fun mask(ids: List<String>, pose: PoseGeometry, view: View): FloatArray {
 		val coverage = FloatArray(view.width * view.height)
 		val sample = FloatArray(4)
 		for (id in ids) {
 			val mesh = meshes[id] ?: continue
 			val texture = texture(mesh) ?: continue
-			triangles(mesh, pose, view) { pixel, u, v ->
+			triangles(mesh, pose, view, cull = mesh.culling) { pixel, u, v ->
 				sampleTexture(texture, u, v, sample)
-				coverage[pixel] = max(coverage[pixel], sample[3])
+				coverage[pixel] += sample[3] * (1f - coverage[pixel])
 			}
 		}
 		return coverage

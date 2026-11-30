@@ -84,8 +84,8 @@ vec3 set_sat(vec3 c, float s) {
 /// A shader drawing a mesh (or a layer) in color blend mode [blend] and alpha blend mode [alpha].
 ///
 /// TEXTURE holds premultiplied color; the vertex color carries the multiply color and the opacity, the
-/// `screen` uniform the screen color. A masked shader multiplies by the coverage in `mask_texture`'s
-/// channel `mask_channel` at the fragment (1 - coverage when inverted). A shader that reads the colors
+/// `screen` uniform the screen color. A masked shader takes the uncovered fraction from `mask_texture`'s
+/// channel `mask_channel` at the fragment. A shader that reads the colors
 /// below takes them from the screen texture, or with [below_uniform] from the texture `below`: Godot's
 /// back buffer copy drops the screen's alpha under the Forward+ and Mobile renderers, so a layer keeps
 /// what lies below a reading item in a viewport of its own (see `drawing`).
@@ -116,8 +116,8 @@ pub fn mesh(blend: u8, alpha: u8, mask: Mask, below_uniform: bool) -> String {
     code += "\tfloat k = clamp(tint.a, 0.0, 1.0);\n";
     match mask {
         Mask::None => {}
-        Mask::Clip => code += "\tk *= min(1.0, dot(texture(mask_texture, SCREEN_UV).rgb, mask_channel));\n",
-        Mask::Invert => code += "\tk *= 1.0 - min(1.0, dot(texture(mask_texture, SCREEN_UV).rgb, mask_channel));\n",
+        Mask::Clip => code += "\tk *= 1.0 - dot(texture(mask_texture, SCREEN_UV).rgb, mask_channel);\n",
+        Mask::Invert => code += "\tk *= dot(texture(mask_texture, SCREEN_UV).rgb, mask_channel);\n",
     }
     code += "\tc *= k;\n";
     match path {
@@ -165,13 +165,13 @@ void fragment() {
 }
 ";
 
-/// A shader adding a mask mesh's texture alpha into channel `channel` of a coverage layer, the other
-/// channels and the alpha kept.
+/// A mask mesh leaves (1 - texture alpha) of the selected channel uncovered. Each channel starts
+/// at 1 and multiplies independently, so combining masks gives 1 - product(1 - alpha) coverage.
 pub const MASK: &str = "shader_type canvas_item;
-render_mode unshaded, blend_premul_alpha;
+render_mode unshaded, blend_mul;
 uniform vec3 channel = vec3(1.0, 0.0, 0.0);
 void fragment() {
-	COLOR = vec4(channel * texture(TEXTURE, UV).a, 0.0);
+	COLOR = vec4(vec3(1.0) - channel * texture(TEXTURE, UV).a, 1.0);
 }
 ";
 
