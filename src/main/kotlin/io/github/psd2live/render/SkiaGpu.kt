@@ -75,6 +75,7 @@ object SkiaGpu {
 	fun capturePrimary(window: Window) {
 		primaryWindow = WeakReference(window)
 		fun attempt(remaining: Int) {
+			if (primaryWindow.get() !== window) return
 			val gpu = of(window)
 			if (gpu != null) {
 				gpu.install()
@@ -90,6 +91,14 @@ object SkiaGpu {
 			javax.swing.Timer(50) { attempt(remaining - 1) }.apply { isRepeats = false }.start()
 		}
 		javax.swing.SwingUtilities.invokeLater { attempt(40) }
+	}
+
+	/** After the runtime has drained on [window], queue new work for the next primary window. */
+	internal fun releasePrimary(window: Window) {
+		if (primaryWindow.get() !== window) return
+		primaryWindow = WeakReference(null)
+		_primary.value = null
+		_status.value = Status.Starting
 	}
 
 	/** [window]'s GPU, or null when it does not render with OpenGL (yet). */

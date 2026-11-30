@@ -9079,6 +9079,20 @@ class PSD2LiveViewModel : AutoCloseable {
 
 	internal suspend fun closeCubismBeforeWindowDisposal() = sdkSession.cubism.closeBeforeWindowDisposal()
 
+	internal suspend fun replacePreviewWindow(replace: () -> Boolean) {
+		closeCubismBeforeWindowDisposal()
+		synchronized(stateLock) {
+			if (isClosed.get() || !replace()) return
+			_sdkFrame.value = null
+			renderCoordinator.clearFrames()
+			renderCoordinator.invalidateModel()
+			sdkSourceModel = null
+			sdkDisplayModel = null
+			updateState { it.copy(sdkStatus = null) }
+			sdkSession.reopenCubismAfterWindowReplacement()
+		}
+	}
+
 	override fun close() {
         if (!isClosed.compareAndSet(false, true)) return
         psdGuide.clear()

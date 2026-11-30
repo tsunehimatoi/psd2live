@@ -161,6 +161,7 @@ class CubismSdkPreviewSession internal constructor(
 	private val closing = AtomicBoolean(false)
 	private val closed get() = closing.get()
 	private val cleanupDone = CompletableDeferred<Unit>()
+	private val motionSamples = java.util.concurrent.ConcurrentHashMap.newKeySet<java.util.concurrent.CompletableFuture<*>>()
 	@Volatile private var contextFailure: IllegalStateException? = null
 	@Volatile private var binding: CubismNativeBinding? = null
 	/** The context's resources while a task runs; null in tests. */
@@ -419,6 +420,8 @@ class CubismSdkPreviewSession internal constructor(
                      frames: Int, fps: Int, progress: (Float) -> Unit = {}, cancelled: () -> Boolean = { false }): java.util.concurrent.CompletableFuture<List<Map<ParameterId, Float>>> {
         require(frames in 1..1201 && fps in 15..120)
         val result = java.util.concurrent.CompletableFuture<List<Map<ParameterId, Float>>>()
+        motionSamples += result
+        result.whenComplete { _, _ -> motionSamples.remove(result) }
         if (closed) { result.completeExceptionally(IllegalStateException("Cubism session closed")); return result }
         contextFailure?.let { result.completeExceptionally(it); return result }
         val queued = onNativeThread({ result.completeExceptionally(it) }) {
@@ -740,6 +743,7 @@ class CubismSdkPreviewSession internal constructor(
 
 	override fun close() {
 		if (!closing.compareAndSet(false, true)) return
+		motionSamples.forEach { it.completeExceptionally(IllegalStateException("Cubism session closed")) }
 		generation++
 		latestRender.clear()
 		latestDelivery.clear()

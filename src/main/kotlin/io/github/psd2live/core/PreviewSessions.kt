@@ -13,11 +13,23 @@ class PreviewSessions(
 	private val onFrame: (PreviewFrame) -> Unit,
 	private val onStatus: (String?) -> Unit,
 	private val onBackend: (PreviewBackend) -> Unit = {},
-	cubismFactory: ((PreviewFrame) -> Unit, (String?) -> Unit) -> CubismSdkPreviewSession =
+	private val cubismFactory: ((PreviewFrame) -> Unit, (String?) -> Unit) -> CubismSdkPreviewSession =
 		{ frames, status -> CubismSdkPreviewSession(frames, status) },
 	private val p2lrtAvailable: () -> Boolean = { P2lrtPreviewSession.runtimeAvailable },
 ) : AutoCloseable {
-	val cubism: CubismSdkPreviewSession = cubismFactory({ if (active == PreviewBackend.CUBISM) onFrame(it) }, ::cubismStatus)
+	@Volatile var cubism: CubismSdkPreviewSession = createCubismSession()
+		private set
+
+	private fun createCubismSession() = cubismFactory({ if (active == PreviewBackend.CUBISM) onFrame(it) }, ::cubismStatus)
+
+	/** The window must release its old session before handing the main GPU to the replacement. */
+	internal fun reopenCubismAfterWindowReplacement() {
+		cubism = createCubismSession()
+		// The next live view provides the latest model. The last loaded one may belong to another project.
+		model = null
+		presentation = null
+		select(requested)
+	}
 	private var p2lrtSession: P2lrtPreviewSession? = null
 	/** The p2lrt session, loaded with the current model the first time anything draws with it. */
 	private val p2lrt: P2lrtPreviewSession

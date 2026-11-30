@@ -5,6 +5,7 @@ import io.github.psd2live.render.GlBinding
 import io.github.psd2live.render.GpuExecutor
 import io.github.psd2live.render.GpuResources
 import io.github.psd2live.render.WindowGpu
+import io.github.psd2live.scenario.Characters
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -48,12 +49,55 @@ class CubismResourceOwnershipTest {
         val gpu = QueuedGpu()
         val native = FakeNative(gpu)
         val session = native.session()
+        val sample = session.sampleMotion(bundle(1), emptyList(), "Idle", 1, 30)
         val closing = async(start = CoroutineStart.UNDISPATCHED) { session.closeBeforeWindowDisposal() }
         assertTrue(closing.isCompleted)
         closing.await()
+        assertTrue(sample.isCompletedExceptionally, "A queued sample must settle even when its window never renders again")
         gpu.drain()
         assertEquals(0, native.initializations)
         assertEquals(0, native.shutdowns)
+    }
+
+    @Test fun plannedWindowReplacementLoadsTheNextLiveModelOnTheNewOwner() = runBlocking {
+        val oldGpu = QueuedGpu()
+        val replacementGpu = QueuedGpu()
+        val native = FakeNative(oldGpu)
+        val executors = ArrayDeque(listOf(oldGpu, replacementGpu))
+        val statuses = mutableListOf<String?>()
+        val sessions = PreviewSessions({}, statuses::add, cubismFactory = { _, status -> native.session(status, executors.removeFirst()) },
+            p2lrtAvailable = { false })
+        val document = Characters.head(physics = false)
+        val model = PSD2LivePipeline().buildPreview(document.source, PipelineConfig(meshOnly = true, generatePhysics = false))
+        val initial = sessions.cubism
+        sessions.load(model)
+        oldGpu.drain()
+        SwingUtilities.invokeAndWait {}
+        assertEquals(setOf(1L), native.live, statuses.toString())
+
+        val handoff = async(start = CoroutineStart.UNDISPATCHED) {
+            initial.closeBeforeWindowDisposal()
+            sessions.reopenCubismAfterWindowReplacement()
+        }
+        assertFalse(handoff.isCompleted)
+        assertEquals(initial, sessions.cubism)
+        oldGpu.drain()
+        handoff.await()
+
+        assertEquals(1, native.shutdowns)
+        assertTrue(native.live.isEmpty())
+        replacementGpu.drain()
+        assertEquals(1, native.initializations, "The new window must wait for the current live model")
+        sessions.load(model)
+        replacementGpu.drain()
+        assertEquals(2, native.initializations)
+        assertEquals(setOf(2L), native.live)
+        assertEquals(PreviewBackend.CUBISM, sessions.active)
+
+        sessions.close()
+        replacementGpu.drain()
+        assertEquals(listOf(1L, 2L), native.destroyed)
+        assertEquals(2, native.shutdowns)
     }
 
     @Test fun replacementContextRejectsQueuedSamplesAndFallsBackWithoutTouchingNativeHandles() {

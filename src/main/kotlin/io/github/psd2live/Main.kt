@@ -9,9 +9,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -22,6 +25,7 @@ import androidx.compose.ui.window.WindowExceptionHandlerFactory
 import androidx.compose.ui.window.application
 import io.github.psd2live.agent.AgentMcpController
 import io.github.psd2live.project.WorkspaceStore
+import io.github.psd2live.render.SkiaGpu
 import io.github.psd2live.ui.state.DesktopWorkspace
 import io.github.psd2live.core.PSD2LivePipeline
 import io.github.psd2live.core.PipelineConfig
@@ -263,6 +267,24 @@ private fun runGui() {
 			val language by remember {
 				derivedStateOf { viewModel.uiState.value.currentLanguage }
 			}
+			var windowPresentation by remember { mutableStateOf(transparent to language) }
+			LaunchedEffect(viewModel) {
+				snapshotFlow { transparent to language }.collect { requested ->
+					if (quitByUser.get() || requested == windowPresentation) return@collect
+					viewModel.replacePreviewWindow {
+						if (quitByUser.get()) false else {
+							// Keep the old context current until Cubism has released its native handles there.
+							val latest = transparent to language
+							if (latest != windowPresentation) {
+								mainFrame.get()?.let(SkiaGpu::releasePrimary)
+								windowPresentation = latest
+							}
+							true
+						}
+					}
+				}
+			}
+			val (windowTransparent, windowLanguage) = windowPresentation
 			// A window's transparency cannot change once it is shown, so switching the canvas
 			// background to or from transparent replaces the window; windowState keeps its bounds. The system only
 			// lets an undecorated window be transparent, so that one draws its whole title bar. Otherwise the window
@@ -271,15 +293,15 @@ private fun runGui() {
 			// A language switch replaces it too: text is read through tr() wherever it is composed,
 			// remembered, or handed to Swing, so only a fresh composition shows none of the old language.
 			CompositionLocalProvider(LocalWindowExceptionHandlerFactory provides exceptionHandlers) {
-				key(transparent, language) {
+				key(windowTransparent, windowLanguage) {
 					Window(
 						onCloseRequest = closeApp,
 						title = tr("app.title"),
 						icon = painterResource("icons/psd2live.png"),
 						state = windowState,
-						undecorated = transparent || (!NativeTitleBar.supported && !io.github.psd2live.ui.utils.MacShell.active &&
-							!NativeTitleBar.useSystemTitleBar(transparent)),
-						transparent = transparent,
+						undecorated = windowTransparent || (!NativeTitleBar.supported && !io.github.psd2live.ui.utils.MacShell.active &&
+							!NativeTitleBar.useSystemTitleBar(windowTransparent)),
+						transparent = windowTransparent,
 					) {
 						if (io.github.psd2live.ui.utils.MacShell.active && !window.isUndecorated && !NativeTitleBar.supported) {
 							io.github.psd2live.ui.utils.MacShell.installChrome(window)
