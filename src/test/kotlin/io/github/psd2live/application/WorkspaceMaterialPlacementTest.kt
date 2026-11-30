@@ -5,8 +5,12 @@ import io.github.psd2live.scenario.Characters
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
+import org.umamo.format.cmo3.Cmo3
+import org.umamo.format.cmo3.model.custom.CModelSource
+import org.umamo.interop.cmo3.Cmo3Import
 import org.umamo.render.eval.CpuDeformationEvaluator
 import org.umamo.runtime.model.DrawableId
+import org.umamo.runtime.model.OrgChild
 import org.umamo.runtime.model.PuppetModel
 import java.nio.file.Files
 import java.nio.file.Path
@@ -132,6 +136,95 @@ class WorkspaceMaterialPlacementTest {
 
     @Test
     fun placesUnderACurrentGeneratedWarpAndRetainsTheBindingOnReopen() = runBlocking {
+        withGeneratedParent { host, material, parent ->
+            val before = host.history()
+            host.edit(WorkspaceDocumentOperation("layer_place", placement(material, "placed", parent, "anchor")))
+            val after = host.history()
+            assertEquals(before.nodes.size + 1, after.nodes.size)
+            assertEquals(before.headNodeId, after.nodes.single { it.isHead }.parentId)
+            assertEquals(parent, host.puppet().meshOf("placed").parentDeformerId?.raw)
+            assertTrue(host.puppet().meshOf("placed").drawOrder > host.puppet().meshOf("anchor").drawOrder)
+            assertNeutralPlacement(host.puppet(), "placed")
+
+            reopen(host)
+            assertEquals(parent, host.puppet().meshOf("placed").parentDeformerId?.raw)
+            assertEquals(material, host.captureQueries().layoutState()!!.layout.layerMaterials["placed"])
+            assertNeutralPlacement(host.puppet(), "placed")
+        }
+    }
+
+    @Test
+    fun importsImagesUnderALiveGeneratedWarpAndRetainsTheirBindings() = runBlocking {
+        withGeneratedParent { host, _, parent ->
+            val before = host.history()
+            val files = listOf(Characters.disc(temp, "first.png", size = 16), Characters.disc(temp, "second.png", size = 18))
+            val layers = host.importImages(requireNotNull(host.stateToken()), files, ImageLayerInsertion(parentDeformerId = parent)).affectedLayerIds
+            assertEquals(files.size, layers.size)
+            val meshIds = layers.associateWith { host.puppet().meshOf(it).id }
+            fun assertBound() {
+                for (layer in layers) {
+                    val puppet = host.puppet()
+                    val mesh = puppet.meshOf(layer)
+                    assertEquals(meshIds.getValue(layer), mesh.id)
+                    assertEquals(parent, mesh.parentDeformerId?.raw)
+                    assertNeutralPlacement(puppet, layer)
+                }
+            }
+            val after = host.history()
+            assertEquals(before.nodes.size + 1, after.nodes.size)
+            assertEquals(before.headNodeId, after.nodes.single { it.isHead }.parentId)
+            assertBound()
+
+            reopen(host)
+            assertBound()
+            host.checkoutHistory(before.headNodeId, MutationAuthor.USER)
+            assertTrue(host.captureQueries().layoutState()!!.layers.none { it.id.raw in layers })
+            host.checkoutHistory(after.headNodeId, MutationAuthor.USER)
+            assertBound()
+
+            val exportDir = temp.resolve("cmo3")
+            val reportedFiles = host.exportTarget(requireNotNull(host.stateToken()), "cmo3", exportDir.toString(), emptyMap())
+            val cmo3 = reportedFiles.getValue("files").jsonArray.single { it.jsonPrimitive.content.endsWith(".cmo3") }.jsonPrimitive.content
+            val exported = Cmo3Import.fromModelSource(Cmo3.read(Files.readAllBytes(exportDir.resolve(cmo3))).root as CModelSource)
+            val parentName = host.puppet().deformers.single { it.id.raw == parent }.name
+            for (layer in layers) {
+                val name = host.puppet().meshOf(layer).name
+                val exportedMesh = exported.drawables.single { it.name == name }
+                assertEquals(parentName, exported.deformers.single { it.id == exportedMesh.parentDeformerId }.name)
+            }
+        }
+    }
+
+    @Test
+    fun overflowPaintInheritsALiveGeneratedWarpAfterReopening() = runBlocking {
+        withGeneratedParent { host, _, parent ->
+            val before = host.history()
+            val original = host.puppet()
+            val part = original.parts.single { OrgChild.Drawable(original.meshOf("anchor").id) in it.children }.id
+            assertTrue(part.raw.startsWith("modifier:"))
+            host.edit(WorkspaceDocumentOperation("source_paint_brush", buildJsonObject {
+                put("layer_id", "anchor")
+                put("points", JsonArray(listOf(listOf(64, 64), listOf(90, 64)).map { point -> JsonArray(point.map(::JsonPrimitive)) }))
+                put("radius", 4)
+                put("color", JsonArray(listOf(255, 0, 0, 255).map(::JsonPrimitive)))
+            }))
+            val overflow = host.captureQueries().layoutState()!!.layers.single { it.id.raw.startsWith("painted_") }.id.raw
+            val id = host.puppet().meshOf(overflow).id
+            fun assertBound() {
+                val puppet = host.puppet()
+                val mesh = puppet.meshOf(overflow)
+                assertEquals(id, mesh.id)
+                assertEquals(parent, mesh.parentDeformerId?.raw)
+                assertTrue(OrgChild.Drawable(mesh.id) in puppet.parts.single { it.id == part }.children)
+            }
+            assertEquals(before.nodes.size + 1, host.history().nodes.size)
+            assertBound()
+            reopen(host)
+            assertBound()
+        }
+    }
+
+    private suspend fun withGeneratedParent(block: suspend (WorkspaceHost<*>, String, String) -> Unit) {
         HeadlessPresentation().use { presentation ->
             WorkspaceHost(presentation, temp.resolve("store")).use { host ->
                 presentation.attach(host)
@@ -142,24 +235,16 @@ class WorkspaceMaterialPlacementTest {
                 val parent = assertNotNull(host.puppet().meshOf("anchor").parentDeformerId).raw
                 assertTrue(parent.startsWith("modifier:"), "The fixture must select a live generated deformer")
                 assertIs<org.umamo.runtime.model.Deformer.Warp>(host.puppet().deformers.single { it.id.raw == parent })
-                val before = host.history()
-                host.edit(WorkspaceDocumentOperation("layer_place", placement(material, "placed", parent, "anchor")))
-                val after = host.history()
-                assertEquals(before.nodes.size + 1, after.nodes.size)
-                assertEquals(before.headNodeId, after.nodes.single { it.isHead }.parentId)
-                assertEquals(parent, host.puppet().meshOf("placed").parentDeformerId?.raw)
-                assertTrue(host.puppet().meshOf("placed").drawOrder > host.puppet().meshOf("anchor").drawOrder)
-                assertNeutralPlacement(host.puppet(), "placed")
-
-                val archive = temp.resolve("generated-parent.psd2live")
-                host.saveProjectAt(archive)
-                host.createLayoutProject(32, 32, discardUnsaved = true)
-                host.openProjectAt(archive, discardUnsaved = true)
-                assertEquals(parent, host.puppet().meshOf("placed").parentDeformerId?.raw)
-                assertEquals(material, host.captureQueries().layoutState()!!.layout.layerMaterials["placed"])
-                assertNeutralPlacement(host.puppet(), "placed")
+                block(host, material, parent)
             }
         }
+    }
+
+    private suspend fun reopen(host: WorkspaceHost<*>) {
+        val archive = temp.resolve("generated-parent.psd2live")
+        host.saveProjectAt(archive)
+        host.createLayoutProject(32, 32, discardUnsaved = true)
+        host.openProjectAt(archive, discardUnsaved = true)
     }
 
     @Test

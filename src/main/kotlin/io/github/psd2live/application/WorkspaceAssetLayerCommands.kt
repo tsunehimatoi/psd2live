@@ -65,7 +65,7 @@ internal object WorkspaceAssetLayerEdits {
         val (added, id) = document.addLayer(registration?.let { placedAsset(asset, it) } ?: asset, request.copy(parentDeformerId = parent), checkCancelled)
         val placed = if (registration == null) added else placement(added, id, asset, registration, requireNotNull(reference))
         // Like a file import: the layer is the user's, with its own mesh under its parent, which the generators never make.
-        return WorkspaceLayerInsertionEdits.materializeUnderParent(placed, model, setOf(id), parent, checkCancelled)
+        return WorkspaceLayerInsertionEdits.materialize(placed, model, setOf(id), parent, checkCancelled)
     }
 
     private fun place(document: WorkspaceDocument, model: RigPreviewModel, id: String, registrationId: String,
@@ -83,7 +83,7 @@ internal object WorkspaceAssetLayerEdits {
         // The layer's own mesh is made again over the new placement, under the parent it hangs from.
         val parent = placementParent(document, model, id)
         require(parent == null || model.rig.puppet.deformers.any { it.id.raw == parent }) { "Placement parent no longer exists" }
-        return WorkspaceLayerInsertionEdits.materializeUnderParent(candidate, model, setOf(id), parent, checkCancelled)
+        return WorkspaceLayerInsertionEdits.materialize(candidate, model, setOf(id), parent, checkCancelled)
     }
 
     private fun placementParent(document: WorkspaceDocument, model: RigPreviewModel, id: String) =

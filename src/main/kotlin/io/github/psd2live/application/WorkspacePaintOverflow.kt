@@ -1,6 +1,7 @@
 package io.github.psd2live.application
 
 import io.github.psd2live.core.*
+import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
 import org.umamo.format.art.LayerRaster
@@ -191,22 +192,56 @@ internal object WorkspacePaintOverflow {
         work.progress(0.6f, "Meshing the paint off the layer's meshes")
         val created = WorkspaceLayerInsertionEdits.materialize(candidate, model, setOf(id), parent, work::checkpoint)
         val owner = meshes.firstNotNullOfOrNull { mesh -> puppet.parts.singleOrNull { OrgChild.Drawable(mesh.id) in it.children } }
+        val authoredParts = model.authored.rig.puppet.parts
+        val authoredOwner = authoredParts.singleOrNull { it.id == owner?.id }
+        val stage = owner?.takeIf { authoredOwner == null }?.let {
+            val graph = DocumentGenerators.graph(created.rigEdits, modifierReport = model.rig.modifierReport)
+            DocumentGenerators.owner(graph, "object:part:${it.id.raw}")?.id?.takeIf { it.startsWith("modifier:") }
+        }
+        // A generated part belongs to its modifier. Creating it in the ordinary journal collides with that modifier.
+        val journalOwner = (authoredOwner ?: owner).takeIf { stage == null }
+        val parts = if (authoredOwner == null) puppet.parts else authoredParts
         val chain = ArrayList<Part>()
-        var part = owner
-        while (part != null && chain.none { it.id == part!!.id }) {
-            chain.add(0, part)
-            val child = OrgChild.Part(part.id)
-            part = puppet.parts.singleOrNull { child in it.children }
+        var part = journalOwner
+        while (part != null) {
+            val current = part
+            if (chain.any { it.id == current.id }) break
+            chain.add(0, current)
+            val child = OrgChild.Part(current.id)
+            part = parts.singleOrNull { child in it.children }
         }
         val order = meshes.maxOfOrNull { it.drawOrder }
-        return created.copy(rigEdits = created.rigEdits.copy(authoringJournal = created.rigEdits.authoringJournal.map { entry ->
-            if (entry["op"]?.jsonPrimitive?.contentOrNull != RasterMeshCreation.OP || entry["layer_id"]?.jsonPrimitive?.contentOrNull != id) entry
-            else JsonObject(entry + buildMap {
+        val overlay = created.rigEdits
+        val newMeshes = mutableListOf<JsonElement>()
+        val journal = overlay.authoringJournal.map { entry ->
+            if (entry["op"]?.jsonPrimitive?.contentOrNull != RasterMeshCreation.OP || entry["layer_id"]?.jsonPrimitive?.contentOrNull != id)
+                return@map entry
+            newMeshes += entry.getValue("id")
+            JsonObject(entry + buildMap {
                 order?.let { put("order", JsonPrimitive(it)) }
-                put("part", owner?.id?.raw?.let(::JsonPrimitive) ?: JsonNull)
+                put("part", journalOwner?.id?.raw?.let(::JsonPrimitive) ?: JsonNull)
                 put("parts", JsonArray(chain.map { buildJsonObject { put("id", it.id.raw); put("name", it.name) } }))
             })
-        }))
+        }
+        if (stage == null || newMeshes.isEmpty()) return created.copy(rigEdits = overlay.copy(authoringJournal = journal))
+
+        val partId = requireNotNull(owner).id.raw
+        val edits = newMeshes.map { mesh ->
+            buildJsonObject {
+                put("op", "structure")
+                put("generator", stage)
+                putJsonArray("edits") {
+                    addJsonObject {
+                        put("action", "move"); put("kind", "mesh"); put("id", mesh)
+                        put("parent_id", partId)
+                    }
+                }
+            }
+        }
+        val stack = RigModifierStack.fromJson(requireNotNull(overlay.modifierStack))
+        val instance = stage.removePrefix("modifier:")
+        return created.copy(rigEdits = overlay.copy(authoringJournal = journal,
+            modifierStack = stack.withOverrides(instance, stack.overrides[instance].orEmpty() + edits).toJson()))
     }
 
     /** Slack on a triangle edge, in barycentric units: a pixel centre on a shared edge belongs to both. */

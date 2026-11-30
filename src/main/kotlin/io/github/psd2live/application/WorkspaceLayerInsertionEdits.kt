@@ -14,13 +14,13 @@ internal object WorkspaceLayerInsertionEdits {
         generationSource = document.generationSource ?: document.source)
 
     /** A live modifier's deformer only exists after ordinary creation has replayed. Bind at the owning stage. */
-    fun materializeUnderParent(document: WorkspaceDocument, model: RigPreviewModel, ids: Set<String>, parent: String?,
-                               checkCancelled: () -> Unit): WorkspaceDocument {
+    fun materialize(document: WorkspaceDocument, model: RigPreviewModel, ids: Set<String>, parent: String?,
+                    checkCancelled: () -> Unit): WorkspaceDocument {
         val owner = parent?.takeIf { id -> model.authored.rig.puppet.deformers.none { it.id.raw == id } }?.let { id ->
             val graph = DocumentGenerators.graph(document.rigEdits, modifierReport = model.rig.modifierReport)
             DocumentGenerators.owner(graph, "object:warp:$id")?.id?.removePrefix("modifier:")
         }
-        val materialized = materialize(document, model, ids, parent.takeIf { owner == null }, checkCancelled)
+        val materialized = recordCreations(document, model, ids, parent.takeIf { owner == null }, checkCancelled)
         if (owner == null) return materialized
 
         val overlay = materialized.rigEdits
@@ -38,17 +38,19 @@ internal object WorkspaceLayerInsertionEdits {
             }.toList()
         if (meshes.isEmpty()) return materialized
 
-        val binding = buildJsonObject {
-            put("op", "structure")
-            put("generator", "modifier:$owner")
-            putJsonArray("edits") {
-                for (id in meshes) addJsonObject {
-                    put("action", "bind"); put("kind", "mesh"); put("id", id)
-                    put("parent_id", requireNotNull(parent)); put("space", "canvas")
+        val bindings = meshes.map { id ->
+            buildJsonObject {
+                put("op", "structure")
+                put("generator", "modifier:$owner")
+                putJsonArray("edits") {
+                    addJsonObject {
+                        put("action", "bind"); put("kind", "mesh"); put("id", id)
+                        put("parent_id", requireNotNull(parent)); put("space", "canvas")
+                    }
                 }
             }
         }
-        return materialized.copy(rigEdits = overlay.copy(modifierStack = stack.withOverrides(owner, overrides + binding).toJson()))
+        return materialized.copy(rigEdits = overlay.copy(modifierStack = stack.withOverrides(owner, overrides + bindings).toJson()))
     }
 
     /**
@@ -72,8 +74,8 @@ internal object WorkspaceLayerInsertionEdits {
     }
 
     /** Generated root geometry is converted through the actual parent's neutral transform. */
-    fun materialize(document: WorkspaceDocument, current: RigPreviewModel, ids: Set<String>, parent: String?,
-                            checkCancelled: () -> Unit): WorkspaceDocument {
+    private fun recordCreations(document: WorkspaceDocument, current: RigPreviewModel, ids: Set<String>, parent: String?,
+                                checkCancelled: () -> Unit): WorkspaceDocument {
         checkCancelled()
         val meshIds = meshIds(document, current, ids)
         val layers = document.source.layers.filter { it.id.raw in ids }

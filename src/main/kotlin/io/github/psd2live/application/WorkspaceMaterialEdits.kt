@@ -355,7 +355,7 @@ internal object WorkspaceMaterialEdits {
         val references = ids.filter { it in ordered.layout.referenceLayerIds }
         val classified = if (references.isEmpty()) ordered else ordered.copy(layerOverrides = ordered.layerOverrides +
             references.associateWith { LayerClassificationOverride(LayerType.PRESET, SemanticTag.UNKNOWN, Side.NONE) })
-        return WorkspaceLayerInsertionEdits.materializeUnderParent(classified, model, ids.toSet(), parent, checkCancelled)
+        return WorkspaceLayerInsertionEdits.materialize(classified, model, ids.toSet(), parent, checkCancelled)
     }
 
     /** A failed live modifier may be diagnosed without throwing, so check the rendered placement before publication. */

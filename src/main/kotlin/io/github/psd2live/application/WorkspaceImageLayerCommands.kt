@@ -46,6 +46,7 @@ internal class WorkspaceImageLayerCommands(private val runtime: WorkspaceRuntime
         }
         context.ensureActive()
         val ids = layers.map { it.id.raw }
+        val layerIds = ids.toSet()
         val committed = commands.executeCandidate(projectId, state, summary, author, mutation = { document, model ->
             context.ensureActive()
             val all = document.source.layers + layers
@@ -57,13 +58,20 @@ internal class WorkspaceImageLayerCommands(private val runtime: WorkspaceRuntime
                     else document.layout.copy(generation = document.layout.generation.let { it.copy(pendingLayerIds = it.pendingLayerIds + ids) }),
                 layerOverrides = document.layerOverrides + ids.associateWith { LayerClassificationOverride(LayerType.PRESET, SemanticTag.UNKNOWN, Side.NONE) })
             // Each image is a material of the library, the one source of its layer's pixels.
-            val linked = WorkspaceMaterialEdits.addLinked(candidate, IMPORTED_FOLDER, IMPORTED_FOLDER, { context.ensureActive() }, ids.toSet())
-            val placed = WorkspaceLayerInsertionEdits.materialize(linked, model, ids.toSet(), parent) { context.ensureActive() }
+            val linked = WorkspaceMaterialEdits.addLinked(candidate, IMPORTED_FOLDER, IMPORTED_FOLDER, { context.ensureActive() }, layerIds)
+            val placed = WorkspaceLayerInsertionEdits.materialize(linked, model, layerIds, parent) { context.ensureActive() }
             insertion.anchorLayerId?.let { anchor -> WorkspaceDrawOrderEdits.beside(placed, model, anchor, ids, insertion.inFront) } ?: placed
         }, beforeCommit = { captured, document, model ->
             context.ensureActive()
             context[WorkspaceJobContext]?.progress(0.95f, "Committing imported images")
-            validateRegisteredNeutral(model, ids.toSet())
+            if (parent != null) {
+                val meshes = model.rig.puppet.drawables.groupBy { model.rig.ownLayerIdByDrawableId[it.id.raw] }
+                for (id in ids) {
+                    val mesh = meshes[id]?.singleOrNull()
+                    require(mesh?.mesh != null && mesh.parentDeformerId?.raw == parent) { "Could not place layer $id under $parent" }
+                }
+            }
+            validateRegisteredNeutral(model, layerIds)
             beforeCommit(captured, document, model)
         })
         val mutation = WorkspaceMutationResult(committed.capture.historyHead, committed.capture.revision,
