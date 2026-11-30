@@ -92,20 +92,23 @@ internal class DesktopPresentation(private val viewModel: PSD2LiveViewModel) : W
     override fun current(): PSD2LiveState = viewModel.state.value
     override fun <T> withCurrent(read: (PSD2LiveState) -> T): T = viewModel.withProjectState(read)
 
-    override fun facts(view: PSD2LiveState) = WorkspaceHostFacts(
-        projectId = view.projectId, openGeneration = view.projectOpenGeneration, analyzing = view.isAnalyzing,
-        generating = view.isGenerating, saving = view.projectSaving, dirty = view.projectDirty,
-        canvasEditBusy = view.canvasEditBusy, workspaceEditBusy = view.workspaceEditBusy,
-        activeWorkspaceId = view.activeWorkspace.id, workspaceIds = view.workspaces.map { it.id },
-        canvasAddresses = {
-            view.workspaces.flatMap { workspace ->
-                workspace.canvases.flatMap { canvas -> CanvasMode.entries.map { CanvasAddress(workspace.id, canvas.id, it.canvasViewMode()) } }
-            }
-        },
-        mouseTracking = view.mouseTrackingEnabled, smoothTracking = view.smoothMouseTracking,
-        sourceName = view.projectSourceName, inputPath = view.loadedInputPath ?: view.inputPath, projectFile = view.projectFile,
-        status = view.statusText, selectedLayerId = view.selectedLayerId, saveError = view.projectSaveError,
-        saveIdentity = { view.saveIdentity })
+    override fun facts(view: PSD2LiveState): WorkspaceHostFacts {
+        val preview = view.previewControlCanvas().session(CanvasMode.PREVIEW).presentation
+        return WorkspaceHostFacts(
+            projectId = view.projectId, openGeneration = view.projectOpenGeneration, analyzing = view.isAnalyzing,
+            generating = view.isGenerating, saving = view.projectSaving, dirty = view.projectDirty,
+            canvasEditBusy = view.canvasEditBusy, workspaceEditBusy = view.workspaceEditBusy,
+            activeWorkspaceId = view.activeWorkspace.id, workspaceIds = view.workspaces.map { it.id },
+            canvasAddresses = {
+                view.workspaces.flatMap { workspace ->
+                    workspace.canvases.flatMap { canvas -> CanvasMode.entries.map { CanvasAddress(workspace.id, canvas.id, it.canvasViewMode()) } }
+                }
+            },
+            mouseTracking = preview.mouseTrackingEnabled, smoothTracking = preview.smoothMouseTracking,
+            sourceName = view.projectSourceName, inputPath = view.loadedInputPath ?: view.inputPath, projectFile = view.projectFile,
+            status = view.statusText, selectedLayerId = view.selectedLayerId, saveError = view.projectSaveError,
+            saveIdentity = { view.saveIdentity })
+    }
 
     override fun visibleLayers(capture: WorkspaceCapture<RigPreviewModel>, view: PSD2LiveState): Set<String> =
         projection(capture, view).effectiveVisibleLayerIds.toSet()

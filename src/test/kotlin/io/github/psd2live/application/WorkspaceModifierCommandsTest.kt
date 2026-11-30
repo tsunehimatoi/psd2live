@@ -86,6 +86,21 @@ class WorkspaceModifierCommandsTest {
         assertTrue(MotionCatalog.entries(f.now.document.rigEdits).isEmpty())
     }
 
+    @Test fun firstPlaybackFrameAfterReopenUsesTheNewTrackingPreferences(): Unit = runBlocking {
+        val f = fixture()
+        val playback = WorkspacePlaybackSessions(f.runtime)
+        val before = f.now
+        val oldFrame = playback.frame("main", 0f)
+        assertFalse(oldFrame.getValue("smooth_tracking").jsonPrimitive.boolean)
+
+        f.runtime.install(before.state, before.projectId, before.document, before.model)
+        val newFrame = playback.frame("main", 0f, initialTracking = true, initialSmoothTracking = true)
+        assertNotEquals(oldFrame.getValue("state"), newFrame.getValue("state"))
+        assertTrue(newFrame.getValue("tracking").jsonPrimitive.boolean)
+        assertTrue(newFrame.getValue("smooth_tracking").jsonPrimitive.boolean)
+        assertTrue(playback.frame("main", 0f).getValue("smooth_tracking").jsonPrimitive.boolean)
+    }
+
     @Test fun newSimulationFromThePanelCreatesAModifier(): Unit = runBlocking {
         val f = fixture()
         val mesh = f.now.model.rig.puppet.drawables.single()

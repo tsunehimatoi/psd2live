@@ -231,7 +231,8 @@ internal class WorkspaceHost<V>(
 
     override fun playbackFrame(dt: Float?): kotlinx.serialization.json.JsonObject = synchronized(historyLock) {
         runtime.capture()
-        playbackSessions.frame(presentation.current().facts().activeWorkspaceId, dt)
+        val current = presentation.current().facts()
+        playbackSessions.frame(current.activeWorkspaceId, dt, current.mouseTracking, current.smoothTracking)
     }
 
     override fun playbackPointer(pointer: Pair<Float, Float>?) =

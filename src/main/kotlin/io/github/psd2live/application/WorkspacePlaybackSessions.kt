@@ -134,11 +134,13 @@ internal class WorkspacePlaybackSessions(private val runtime: WorkspaceRuntime<R
         return result(capture, workspaceId, next)
     }
 
-    @Synchronized fun frame(workspaceId: String, dt: Float? = null): JsonObject {
+    @Synchronized fun frame(workspaceId: String, dt: Float? = null,
+                            initialTracking: Boolean = false, initialSmoothTracking: Boolean = false): JsonObject {
         require(dt == null || (dt.isFinite() && dt in 0f..1f)) { "Frame delta must lie within 0..1 seconds" }
         val capture = runtime.capture()
         val generation = capture.state.substringBeforeLast(':')
-        var session = sessions[workspaceId]?.takeIf { it.projectId == capture.projectId && it.generation == generation } ?: Session(capture.projectId, generation)
+        var session = sessions[workspaceId]?.takeIf { it.projectId == capture.projectId && it.generation == generation }
+            ?: Session(capture.projectId, generation, tracking = initialTracking, smoothTracking = initialSmoothTracking)
         val now = System.nanoTime()
         val delta = dt ?: ((now - session.clockNanos).coerceAtLeast(0L) / 1_000_000_000.0).toFloat()
         val clip = session.clipId?.let { clip(capture, it) }

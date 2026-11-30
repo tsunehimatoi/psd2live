@@ -4915,9 +4915,10 @@ class PSD2LiveViewModel : AutoCloseable {
 	}
 
 	/** False when no workspace session took the command; the caller then only has the GUI projection. */
-	private fun configurePlayback(mode: String, fields: kotlinx.serialization.json.JsonObject = kotlinx.serialization.json.JsonObject(emptyMap())): Boolean {
+	private fun configurePlayback(mode: String, fields: kotlinx.serialization.json.JsonObject = kotlinx.serialization.json.JsonObject(emptyMap()),
+	                              expectedState: String? = currentWorkspaceState()): Boolean {
 		val port = workspaceBackend as? io.github.psd2live.application.WorkspacePreviewPort ?: return false
-		val state = currentWorkspaceState() ?: return false
+		val state = expectedState ?: return false
 		return try {
 			port.controlPlayback(kotlinx.serialization.json.JsonObject(fields + mapOf("state" to kotlinx.serialization.json.JsonPrimitive(state), "mode" to kotlinx.serialization.json.JsonPrimitive(mode))))
 			true
@@ -4933,7 +4934,7 @@ class PSD2LiveViewModel : AutoCloseable {
 	/** The newest session sequence applied: a result computed before it - a restart that lost a race - is dropped. */
 	private var playbackSequence = 0L
 	/** The session the GUI's play and tracking switches were last handed to: load generation and workspace. */
-	private var playbackSyncKey: String? = null
+	@Volatile private var playbackSyncKey: String? = null
 
 	/**
 	 * The process session owns the play and tracking switches; the canvases and panels only project them.
@@ -4943,16 +4944,19 @@ class PSD2LiveViewModel : AutoCloseable {
 	internal fun applyPlaybackFrame(frame: kotlinx.serialization.json.JsonObject, commandsSeen: Long? = null) = synchronized(playbackFrameLock) {
 		val current = _state.value
 		if (frame.getValue("workspace_id").jsonPrimitive.content != current.activeWorkspace.id) return@synchronized
+		val state = frame.getValue("state").jsonPrimitive.content
 		if (frame.getValue("project_id").jsonPrimitive.content != current.projectId ||
-			frame.getValue("state").jsonPrimitive.content != currentWorkspaceState()) return@synchronized
-		if (commandsSeen != null && commandsSeen != playbackCommands) return@synchronized
+			state != currentWorkspaceState()) return@synchronized
+		val syncKey = "${current.projectOpenGeneration}/${current.activeWorkspace.id}/${state.substringBeforeLast(':')}"
+		// A tick that waited while another project opened can receive a frame from the new, unsynchronized session.
+		if (commandsSeen != null && (commandsSeen != playbackCommands || syncKey != playbackSyncKey)) return@synchronized
 		// Commands and restarts reach the GUI from several threads; the session numbers its changes, so one applied
 		// after a newer one (an authored commit's restart, computed before a tracking switch) cannot undo it.
 		val sequence = frame["sequence"]?.jsonPrimitive?.long ?: 0L
 		if (sequence < playbackSequence) return@synchronized
 		playbackSequence = sequence
 		if (commandsSeen == null) playbackCommands++
-		playbackSyncKey = "${current.projectOpenGeneration}/${current.activeWorkspace.id}/${frame.getValue("state").jsonPrimitive.content.substringBeforeLast(':')}"
+		playbackSyncKey = syncKey
 		frame["clip_id"]?.jsonPrimitive?.content?.let {
 			motionEditor.clipId = current.rigEdits.motionClips.firstOrNull { clip -> clip.id == it }?.builtin
 				?.let(MotionEditorState::presetClipId) ?: it
@@ -4974,6 +4978,7 @@ class PSD2LiveViewModel : AutoCloseable {
 		val composePhysics = current.previewLive && current.generatePhysics && !current.meshOnly &&
 			current.activeWorkspace.pose?.authoringPose != true
 		updateCanvasPresentation(current.activeWorkspace.id, current.previewControlCanvas().id, CanvasMode.PREVIEW) {
+			if (it.projectOpenGeneration != current.projectOpenGeneration) return@updateCanvasPresentation it
 			// One play switch: the canvas shows playing whether the idle clock or the open motion runs.
 			// Clock poses publish after physics composition, avoiding an intermediate frame at rest.
 			it.copy(animationEnabled = animation || playing,
@@ -5003,15 +5008,16 @@ class PSD2LiveViewModel : AutoCloseable {
 	 * Hands the GUI's play and tracking switches to a session that has not seen them: a newly loaded project or
 	 * a switched workspace starts a fresh session, while the switches saved with the workspace still show.
 	 */
-	private fun syncPlaybackSession(current: PSD2LiveState) {
+	private fun syncPlaybackSession() {
 		val state = currentWorkspaceState() ?: return
+		val current = _state.value
+		if (current.previewModel == null) return
 		val key = "${current.projectOpenGeneration}/${current.activeWorkspace.id}/${state.substringBeforeLast(':')}"
 		if (key == playbackSyncKey) return
 		val panel = current.previewPanelState()
-		if (!configurePlayback("tracking", kotlinx.serialization.json.buildJsonObject { put("enabled", panel.mouseTrackingEnabled); put("smooth", panel.smoothMouseTracking) })) return
+		if (!configurePlayback("tracking", buildJsonObject { put("enabled", panel.mouseTrackingEnabled); put("smooth", panel.smoothMouseTracking) }, state)) return
 		if (panel.animationEnabled && editingMotionClip(current) == null)
-			configurePlayback("animation", kotlinx.serialization.json.buildJsonObject { put("enabled", true) })
-		playbackSyncKey = key
+			configurePlayback("animation", buildJsonObject { put("enabled", true) }, state)
 	}
 
 	fun setMotionEditorPlaying(playing: Boolean) {
@@ -8836,9 +8842,8 @@ class PSD2LiveViewModel : AutoCloseable {
 		val dt = ((now - lastTick) / 1_000_000_000.0).coerceIn(0.001, 0.08).toFloat()
 		lastTick = now
 
+		syncPlaybackSession()
 		var current = _state.value
-		if (current.previewModel != null) syncPlaybackSession(current)
-		current = _state.value
 		// The timeline plays and poses the edit canvases too, with no preview on screen.
 		val commandsSeen = playbackCommands
 		val processFrame = if ((current.previewLive || motionEditor.clipId != null) && current.previewModel != null && processPlaybackActive)
