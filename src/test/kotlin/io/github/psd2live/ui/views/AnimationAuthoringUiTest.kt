@@ -127,6 +127,24 @@ class AnimationAuthoringUiTest {
 	}
 
 	@Test
+	fun closingRecorderRestoresCanvasFocusForProjectShortcuts() = runBlocking {
+		val model = WorkspacePreviewBuilder().build(Characters.head(false))
+		PSD2LiveViewModel().use { vm ->
+			withContext(Dispatchers.Main) {
+				vm.setStateForTest(vm.state.value.copy(analysis = model.analysis, previewModel = model))
+				val focusRequest = vm.state.value.focusCanvasRequest
+				vm.openControllerRecorderDialog()
+				assertEquals(PSD2LiveViewModel.AnimationAuthoringModal.ControllerRecorder, vm.animationAuthoringModal)
+
+				vm.closeAnimationAuthoringModal()
+
+				assertNull(vm.animationAuthoringModal)
+				assertEquals(focusRequest + 1, vm.state.value.focusCanvasRequest)
+			}
+		}
+	}
+
+	@Test
 	fun bakePhysicsAndLipSyncUseWorkspaceOperationsAndSupportCancellation() = runBlocking {
 		PSD2LiveViewModel().use { vm ->
 			DesktopWorkspace(vm, temp.resolve("workspace")).use { workspace ->

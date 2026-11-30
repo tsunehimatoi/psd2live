@@ -4381,7 +4381,9 @@ class PSD2LiveViewModel : AutoCloseable {
 		private set
 
 	internal fun closeAnimationAuthoringModal() {
+		val wasRecorder = animationAuthoringModal == AnimationAuthoringModal.ControllerRecorder
 		animationAuthoringModal = null
+		if (wasRecorder) requestCanvasFocus(_state.value.activeCanvas.id)
 	}
 
 	internal fun openControllerRecorderDialog() {
