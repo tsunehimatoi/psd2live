@@ -2,8 +2,10 @@ package io.github.psd2live.scenario
 
 import androidx.compose.ui.geometry.Offset
 import io.github.psd2live.core.CanvasViewport
+import io.github.psd2live.core.MeshSettings
 import io.github.psd2live.core.RigCanvasSupport
 import io.github.psd2live.core.sim.RigSimEdit
+import io.github.psd2live.core.sim.SimCollider
 import io.github.psd2live.core.sim.SimKind
 import io.github.psd2live.core.sim.SimMaterial
 import io.github.psd2live.core.sim.SimScene
@@ -286,6 +288,30 @@ class SimulationTextureDirectionCanvasScenario {
 				assertEquals(savedPaintedCount, reopened.textureDirections.single().triangles.size)
 				assertEquals(savedHorizontalFingerprint, assertNotNull(reopened.bake).fingerprint)
 				assertFalse(SimulationCatalog.stale(vm.state.value.rigEdits, vm.state.value.previewModel!!.rig.puppet, reopened))
+
+				val meshId = reopened.targets.single()
+				val preview = assertNotNull(vm.state.value.previewModel)
+				val layerId = preview.rig.layerIdByDrawableId[meshId] ?: meshId
+				withContext(Dispatchers.Main) {
+					vm.setSimulationAutoBake(false)
+					vm.setPartMeshSettings(layerId, MeshSettings(maxEdgeDistance = 12f, interiorDensity = 12f))
+				}
+				settle()
+				val remeshed = assertNotNull(vm.state.value.previewModel).rig.puppet
+				val target = remeshed.drawables.single { it.id.raw == meshId }
+				assertNotEquals(savedTopology, SimTextureDirections.topology(assertNotNull(target.mesh)))
+				fun simulation() = SimulationCatalog.entries(vm.state.value.rigEdits).single { it.id == savedSimId }
+				assertEquals(reopened.textureDirections, simulation().textureDirections)
+
+				withContext(Dispatchers.Main) { vm.putSimulation(simulation().copy(name = "Renamed cloth")) }
+				settle()
+				assertEquals("Renamed cloth", simulation().name)
+				val obstacle = remeshed.drawables.first { it.id != target.id && (it.mesh?.vertexCount ?: 0) > 0 }
+				val colliders = listOf(SimCollider(obstacle.id.raw, 0, radius = 6f))
+				withContext(Dispatchers.Main) { vm.putSimulationObstacles(savedSimId, colliders) }
+				settle()
+				assertEquals(colliders, simulation().colliders)
+				assertEquals(reopened.textureDirections, simulation().textureDirections)
 
 				// Clear all texture directions via canvas tool -> empties cleanly.
 				withContext(Dispatchers.Main) {

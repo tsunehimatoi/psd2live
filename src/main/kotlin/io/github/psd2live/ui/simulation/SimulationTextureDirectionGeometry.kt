@@ -144,15 +144,24 @@ internal object SimulationTextureDirectionGeometry {
 		return u >= -1e-4f && v >= -1e-4f && u + v <= 1.0001f
 	}
 
-	/** Fills every valid triangle of [mesh] with a uniform world-space axis `(dx, dy)`. */
-	fun fillUniform(mesh: DrawableMesh, positions: FloatArray, dx: Float, dy: Float): Map<Int, SimTriangleDirection> {
+	/** Fills every valid triangle with a uniform world-space axis, or returns null if the paint limit is exceeded. */
+	fun fillUniform(mesh: DrawableMesh, positions: FloatArray, dx: Float, dy: Float): Map<Int, SimTriangleDirection>? {
 		val out = LinkedHashMap<Int, SimTriangleDirection>()
 		val triCount = mesh.indices.size / 3
 		for (t in 0 until triCount) {
 			val a = mesh.indices[t * 3]; val b = mesh.indices[t * 3 + 1]; val c = mesh.indices[t * 3 + 2]
-			solveTriangleDirection(positions, t, a, b, c, dx, dy)?.let { out[t] = it }
+			val direction = solveTriangleDirection(positions, t, a, b, c, dx, dy) ?: continue
+			if (out.size == SimTextureDirections.MAX_TRIANGLES) return null
+			out[t] = direction
 		}
 		return out
+	}
+
+	fun patchFits(saved: List<SimMeshTextureDirections>, replacementCounts: Map<String, Int>): Boolean {
+		if (replacementCounts.size > SimTextureDirections.MAX_MESHES) return false
+		val counts = (saved.associate { it.mesh to it.triangles.size } + replacementCounts).values
+		return counts.count { it > 0 } <= SimTextureDirections.MAX_MESHES &&
+			counts.sumOf { it.toLong() } <= SimTextureDirections.MAX_TRIANGLES
 	}
 
 	fun topologyMatches(field: SimMeshTextureDirections, mesh: DrawableMesh): Boolean =

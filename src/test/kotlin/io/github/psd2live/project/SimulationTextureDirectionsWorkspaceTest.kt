@@ -39,10 +39,9 @@ class SimulationTextureDirectionsWorkspaceTest {
             val mesh = requireNotNull(target.mesh)
             val signature = SimTextureDirections.topology(mesh)
             val meshId = target.id.raw
-            fun stored(doc: WorkspaceDocument): RigSimEdit = if (explicitStack) {
-                val stack = RigModifierStack.fromJson(requireNotNull(doc.rigEdits.modifierStack))
-                RigSimEdit.fromJson(stack.instances.single().config)
-            } else doc.rigEdits.simEdits.single()
+            fun modifiers(doc: WorkspaceDocument) = RigModifierStack.fromJson(requireNotNull(doc.rigEdits.modifierStack))
+            fun stored(doc: WorkspaceDocument): RigSimEdit =
+                if (explicitStack) RigSimEdit.fromJson(modifiers(doc).instances.single().config) else doc.rigEdits.simEdits.single()
             suspend fun put(request: JsonObject) {
                 val args = JsonObject(mapOf("id" to JsonPrimitive(body)) + request)
                 document = WorkspaceSimulationEdits.apply(WorkspaceDocumentOperation("simulation_put", args), document, preview).document
@@ -59,6 +58,14 @@ class SimulationTextureDirectionsWorkspaceTest {
             })
             val baseline = assertNotNull(stored(document).bake)
             assertTrue(baseline.modes.isNotEmpty())
+            val currentPackage = if (explicitStack) assertNotNull(modifiers(document).instances.single().plugin) else null
+            if (currentPackage != null) {
+                val prePaintPackage = currentPackage.copy(version = "1.0.13", digest = "a".repeat(64))
+                val pinned = modifiers(document).rebind(body, prePaintPackage)
+                document = document.copy(rigEdits = document.rigEdits.copy(modifierStack = pinned.toJson()))
+                put(buildJsonObject { put("name", "Unpainted Cloth") })
+                assertEquals(prePaintPackage, modifiers(document).instances.single().plugin)
+            }
             val baseRevision = WorkspaceRevisions.of(document)
             val beforePaint = document
 
@@ -72,6 +79,7 @@ class SimulationTextureDirectionsWorkspaceTest {
             }
             validateOperationSchema(paint(1, 0), WorkspaceSimulationResultSchemas.textureDirections, field)
             put(buildJsonObject { put(field, paint(1, 0)) })
+            if (currentPackage != null) assertEquals(currentPackage, modifiers(document).instances.single().plugin)
             val painted = stored(document)
             val first = assertNotNull(painted.bake)
             assertTrue(painted.textureDirections.isNotEmpty())
@@ -89,6 +97,18 @@ class SimulationTextureDirectionsWorkspaceTest {
             assertNotEquals(first.toJson()["modes"], second.toJson()["modes"])
             if (explicitStack) assertEquals(ModifierStatus.ACTIVE, preview.modifierEvaluation?.entries?.single()?.status)
             val written = document
+
+            if (currentPackage != null) {
+                val paintAwarePackage = currentPackage.copy(digest = "b".repeat(64))
+                val pinned = modifiers(document).rebind(body, paintAwarePackage)
+                document = document.copy(rigEdits = document.rigEdits.copy(modifierStack = pinned.toJson()))
+                put(buildJsonObject { put("name", "Keep the worker for settings") })
+                assertEquals(paintAwarePackage, modifiers(document).instances.single().plugin)
+                put(buildJsonObject { put(field, paint(1, 0)) })
+                assertEquals(paintAwarePackage, modifiers(document).instances.single().plugin)
+                document = written
+                preview = builder.build(written, preview)
+            }
 
             assertFailsWith<IllegalArgumentException> {
                 put(buildJsonObject { put(field, paint(1, 0, "v1:" + "0".repeat(64))) })

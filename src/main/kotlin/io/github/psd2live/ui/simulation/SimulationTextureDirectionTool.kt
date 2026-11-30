@@ -215,14 +215,12 @@ internal class SimulationTextureDirectionTool(private val editor: CanvasEditor) 
 		stroke = null
 		draftByMesh = null
 		if (finalDraft == null || s.modifiedMeshes.isEmpty()) return
-		val patches = s.modifiedMeshes.mapNotNull { meshId ->
-			val target = s.scene.targets.firstOrNull { it.drawable.id.raw == meshId } ?: return@mapNotNull null
+		val changes = s.modifiedMeshes.mapNotNull { meshId ->
 			val next = finalDraft[meshId].orEmpty()
 			if (next == s.initialByMesh[meshId].orEmpty()) return@mapNotNull null
-			SimMeshTextureDirections(meshId, target.topology, next.values.sortedBy { it.triangle })
-		}
-		if (patches.isEmpty()) return
-		editor.viewModel.putSimulationTextureDirections(s.simId, SimulationTextureDirectionGeometry.encodePatch(patches))
+			meshId to next
+		}.toMap()
+		submitPaint(s.scene, changes)
 	}
 
 	/** Esc: cancels an in-progress paint/erase stroke with zero document commit. */
@@ -244,12 +242,29 @@ internal class SimulationTextureDirectionTool(private val editor: CanvasEditor) 
 		if (!editor.editable) return
 		val scene = scene() ?: return
 		if (scene.sim.kind != SimKind.CLOTH || scene.targets.isEmpty()) return
-		val patches = scene.targets.mapNotNull { target ->
+		val changes = scene.targets.mapNotNull { target ->
 			val filled = SimulationTextureDirectionGeometry.fillUniform(target.mesh, target.positions, dx, dy)
-			if (filled.isEmpty()) null else SimMeshTextureDirections(target.drawable.id.raw, target.topology, filled.values.sortedBy { it.triangle })
+				?: return rejectOversizedPaint()
+			if (filled.isEmpty()) null else target.drawable.id.raw to filled
+		}.toMap()
+		submitPaint(scene, changes)
+	}
+
+	private fun submitPaint(scene: Scene, changes: Map<String, Map<Int, SimTriangleDirection>>) {
+		if (changes.isEmpty()) return
+		if (!SimulationTextureDirectionGeometry.patchFits(scene.sim.textureDirections, changes.mapValues { it.value.size })) {
+			rejectOversizedPaint()
+			return
 		}
-		if (patches.isEmpty()) return
+		val patches = scene.targets.mapNotNull { target ->
+			val id = target.drawable.id.raw
+			changes[id]?.let { SimMeshTextureDirections(id, target.topology, it.values.sortedBy { direction -> direction.triangle }) }
+		}
 		editor.viewModel.putSimulationTextureDirections(scene.sim.id, SimulationTextureDirectionGeometry.encodePatch(patches))
+	}
+
+	private fun rejectOversizedPaint() {
+		editor.error = tr("sim.textureDir.limit", SimTextureDirections.MAX_MESHES, SimTextureDirections.MAX_TRIANGLES)
 	}
 
 	fun hint(): String {

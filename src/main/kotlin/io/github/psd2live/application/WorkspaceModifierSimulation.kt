@@ -33,22 +33,12 @@ internal object WorkspaceModifierSimulation {
         var next = stack
         for (index in stack.instances.indices) {
             work.checkpoint()
-            var instance = next.instances[index]
+            val instance = next.instances[index]
             if (!instance.enabled || instance.type != "simulation" || instance.id in next.appliedNodes) continue
             try {
             val source = RigSimEdit.fromJson(instance.config)
             require(source.enabled && source.targets == instance.targets.map { it.id } && instance.targets.all { it.kind == "mesh" }) {
                 "${instance.id}: simulation configuration must match its captured mesh targets"
-            }
-            // A painted body opts into the solver version that understands it.
-            val pinned = instance.plugin
-            if (source.textureDirections.isNotEmpty() && pinned != null) {
-                val current = requireNotNull(BuiltinModifierPlugins.reference(instance.type, instance.version))
-                if (pinned != current) {
-                    require(pinned.id == current.id) { "${instance.id}: this package does not support texture directions" }
-                    next = next.rebind(instance.id, current)
-                    instance = next.instances[index]
-                }
             }
             // Only a captured, already evaluated prefix may skip rebuilding its simulation inputs.
             if (index < validatedPrefix && source.bake != null && instance.inputFingerprint != null) continue

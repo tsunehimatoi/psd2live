@@ -914,13 +914,14 @@ class PSD2LiveViewModel : AutoCloseable {
      * bake then follows in the background as its own node.
      */
     internal fun putSimulation(edit: io.github.psd2live.core.sim.RigSimEdit) {
+        val payload = edit.copy(textureDirections = emptyList()).toJson()
         if (_state.value.rigEdits.modifierStack != null) {
-            editModifier("simulation_put", edit.toJson())
+            editModifier("simulation_put", payload)
             return
         }
         val autoBake = _simulationAutoBake.value
         runSimulationMutation("Set simulation ${edit.id}", then = { if (autoBake) queueSimulationBakes(listOf(edit.id), fresh = false) }) { workspace, state ->
-            workspace.putSimulation(edit.toJson(), state, null, autoBake = false).first
+            workspace.putSimulation(payload, state, null, autoBake = false).first
         }
     }
 
@@ -932,10 +933,10 @@ class PSD2LiveViewModel : AutoCloseable {
         val current = _state.value
         val sim = io.github.psd2live.core.sim.SimulationCatalog.entries(current.rigEdits).firstOrNull { it.id == simId } ?: return
         if (sim.colliders == colliders) return
-        val updated = sim.copy(colliders = colliders)
-        val payload = kotlinx.serialization.json.JsonObject(
-            updated.toJson() + ("obstacles" to kotlinx.serialization.json.JsonArray(colliders.map { it.toJson() })),
-        )
+        val payload = kotlinx.serialization.json.buildJsonObject {
+            put("id", kotlinx.serialization.json.JsonPrimitive(simId))
+            put("obstacles", kotlinx.serialization.json.JsonArray(colliders.map { it.toJson() }))
+        }
         if (current.rigEdits.modifierStack != null) {
             editModifier("simulation_put", payload)
             return

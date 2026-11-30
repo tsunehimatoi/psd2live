@@ -100,7 +100,7 @@ internal object WorkspaceSimulationEdits {
                     val input = if (moved == null) simulationInput(preview, owner.id) else preview.rig.puppet
                     SimTextureDirections.validatePaint(input, requested, directionPatch)
                 }
-                stack.update(owner.id) {
+                val updated = stack.update(owner.id) {
                     // Serialization omits empty texture directions and obstacle lists.
                     val config = it.config - SimTextureDirections.FIELD
                     val retained = if ("obstacles" in operation.request && requested.colliders.isEmpty())
@@ -109,6 +109,7 @@ internal object WorkspaceSimulationEdits {
                         targets = requested.targets.map { target -> ModifierTarget("mesh", target) },
                         config = JsonObject(retained + requested.copy(enabled = true, autoBake = true).toJson()))
                 }
+                if (paintedTargets.isEmpty()) updated else upgradePaintPackage(updated, owner)
             }
             else -> error("Unsupported simulation modifier operation: ${operation.operation}")
         }
@@ -125,6 +126,16 @@ internal object WorkspaceSimulationEdits {
         return WorkspaceSimulationCandidate(document.copy(rigEdits = document.rigEdits.copy(modifierStack = prepared.toJson())),
             if (operation.operation == "simulation_bake") bake?.summary() ?: JsonObject(emptyMap())
             else buildJsonObject { bake?.let { put("bake", it.summary()) } })
+    }
+
+    private fun upgradePaintPackage(stack: RigModifierStack, owner: RigModifierInstance): RigModifierStack {
+        val pinned = owner.plugin ?: return stack
+        val bundled = requireNotNull(BuiltinModifierPlugins.reference(owner.type, owner.version))
+        require(pinned.id == bundled.id) { "${owner.id}: this package does not support texture directions" }
+        // The built-in solver first supported paint in 1.0.14. Keep exact revisions that already support it.
+        val firstPaintVersion = ModifierPluginVersion.parse("1.0.14")
+        val oldVersion = ModifierPluginVersion.parse(pinned.version, legacy = true)
+        return if (oldVersion < firstPaintVersion) stack.rebind(owner.id, bundled) else stack
     }
 
     private fun simulationInput(preview: RigPreviewModel, id: String): org.umamo.runtime.model.PuppetModel {
