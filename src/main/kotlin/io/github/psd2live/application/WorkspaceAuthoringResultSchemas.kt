@@ -54,6 +54,8 @@ internal object WorkspaceAuthoringResultSchemas {
         "layer_classify" -> s.obj(s.identity + mapOf("layer_id" to s.handle(), "applied" to s.constant(false), "pending" to s.constant(true)), s.identity.keys + "layer_id")
         WorkspaceStructureMeshEdits.OP -> s.obj(s.identity + mapOf("target" to s.handle(), "applied" to s.constant(false), "interior_rebaked" to s.boolean()),
             s.identity.keys + setOf("target", "interior_rebaked"))
+        WorkspaceMeshFillStrokeEdits.OP -> s.obj(s.identity + mapOf("target" to s.handle(), "layer_id" to s.handle(), "applied" to s.constant(false)),
+            s.identity.keys + setOf("target", "layer_id"))
         WorkspaceStructureMeshEdits.PREVIEW -> WorkspaceStructureMeshEdits.previewResult
         WorkspaceLayerTransform.OP, WorkspaceRasterEdits.REBUILD_MESH -> s.obj(s.identity + mapOf("layer_id" to s.handle(), "applied" to s.constant(false)), s.identity.keys + "layer_id")
         "rig_create_warp" -> compactWith(mapOf("target" to s.handle()))

@@ -1,11 +1,15 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.core.MeshFillStrokeOptions
+import io.github.psd2live.core.MeshStrokePlacement
+import io.github.psd2live.ui.PaintSession
 import kotlinx.serialization.json.*
 import java.awt.image.BufferedImage
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class PaintSessionSelectionTest {
     private fun session(width: Int = 40, height: Int = 40) =
@@ -27,6 +31,27 @@ class PaintSessionSelectionTest {
         assertEquals(java.awt.Rectangle(0, 0, 20, 40), session.selectionBounds, "the selection is not in the stroke history")
         session.select(buildJsonObject { put("mode", "none") })
         assertNull(session.selectionBounds)
+    }
+
+    @Test
+    fun aCenteredContourStrokeRespectsTheDesktopAlphaLock() {
+        val session = session()
+        session.select(buildJsonObject {
+            put("mode", "rectangle"); put("from", point(8, 8)); put("to", point(20, 32)); put("antialias", false)
+        })
+        session.gesture(buildJsonObject { put("mode", "fill"); put("color", rgba(255, 0, 0)) }, "fill")
+        val paint = PaintSession(session)
+        val options = MeshFillStrokeOptions(fillEnabled = false, strokeColor = 0xFF0000FF.toInt(),
+            strokeWidth = 6f, strokePlacement = MeshStrokePlacement.CENTER)
+
+        paint.contourFillStroke(options, "Locked stroke", lockAlpha = true)
+        assertEquals(255, session.sample(19, 20) ushr 24)
+        assertTrue((session.sample(19, 20) and 0xFF) > 0, "The stroke still paints opaque texels")
+        assertEquals(0, session.sample(21, 20), "The stroke keeps transparent texels transparent")
+        session.undo()
+
+        paint.contourFillStroke(options, "Unlocked stroke", lockAlpha = false)
+        assertTrue((session.sample(21, 20) ushr 24) > 0, "A centered stroke crosses the contour without alpha lock")
     }
 
     @Test

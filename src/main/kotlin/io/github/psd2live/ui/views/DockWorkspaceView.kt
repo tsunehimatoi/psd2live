@@ -446,6 +446,14 @@ internal fun DockWorkspaceView(
             io.github.psd2live.ui.components.DepthSplitDialog(offer,
                 onConfirm = viewModel::confirmDepthSplit, onDismiss = viewModel::dismissDepthSplit)
         }
+        viewModel.pendingMeshFillStroke?.takeIf { it.workspaceId == workspace.id }?.let { offer ->
+            io.github.psd2live.ui.components.MeshFillStrokeDialog(
+                offer = offer,
+                onSample = { offer.editor.samplePaintDominantColor() },
+                onConfirm = viewModel::applyPaintFillStroke,
+                onDismiss = viewModel::dismissMeshFillStroke,
+            )
+        }
         io.github.psd2live.ui.components.KeyformDialogHost()
 
         if (state.activeWorkspace.id == workspace.id) when (viewModel.objectDialog) {

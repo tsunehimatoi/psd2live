@@ -118,15 +118,6 @@ class PaintSession(val handle: WorkspacePaintSession) {
     private val published = HashMap<Long, PreviewTile>()
     private val stale = HashMap<Long, Long>()
     private var dirtyVersion = 0L
-    private val detach: () -> Unit
-    init {
-        detach = handle.observe { regions ->
-            regions.forEach(::markDirty)
-            sync()
-            if (!handle.activeStroke) refreshPreview()
-        }
-        sync(); markDirty(Rectangle(0, 0, docWidth, docHeight)); refreshPreview()
-    }
     private fun sync() {
         syncSelection()
         isDirty = handle.isDirty && !handle.finished
@@ -201,6 +192,20 @@ class PaintSession(val handle: WorkspacePaintSession) {
     fun fill(color: Color, opacity: Float, name: String, lockAlpha: Boolean = false) = handle.gesture(buildJsonObject {
         put("mode", "fill"); put("color", rgba(color)); put("opacity", opacity); put("lock_alpha", lockAlpha)
     }, name)
+    /** Fills and/or strokes the smooth Bezier contour of the layer or active selection. */
+    fun contourFillStroke(options: io.github.psd2live.core.MeshFillStrokeOptions, name: String, lockAlpha: Boolean) = handle.gesture(buildJsonObject {
+        put("mode", "contour_fill_stroke")
+        put("lock_alpha", lockAlpha)
+        put("fill_enabled", options.fillEnabled)
+        put("fill_color", rgba(Color(options.fillColor)))
+        put("fill_opacity", options.fillOpacity)
+        put("stroke_enabled", options.strokeEnabled)
+        put("stroke_color", rgba(Color(options.strokeColor)))
+        put("stroke_width", options.strokeWidth)
+        put("stroke_opacity", options.strokeOpacity)
+        put("stroke_placement", options.strokePlacement.name.lowercase())
+        put("smoothness", options.smoothness)
+    }, name)
     fun gradient(x0: Float, y0: Float, x1: Float, y1: Float, from: Color, to: Color, radial: Boolean, opacity: Float,
         name: String, lockAlpha: Boolean = false) = handle.gesture(buildJsonObject {
         put("mode", "gradient"); put("from", JsonArray(listOf(JsonPrimitive(x0), JsonPrimitive(y0))))
@@ -229,6 +234,19 @@ class PaintSession(val handle: WorkspacePaintSession) {
     var selectionOutline by mutableStateOf(FloatArray(0))
         private set
     private var outlineRevision = -1
+
+    private val detach: () -> Unit
+    init {
+        detach = handle.observe { regions ->
+            regions.forEach(::markDirty)
+            sync()
+            if (!handle.activeStroke) refreshPreview()
+        }
+        sync()
+        markDirty(Rectangle(0, 0, docWidth, docHeight))
+        refreshPreview()
+    }
+
     private fun syncSelection() {
         val revision = handle.selectionRevision
         if (revision == outlineRevision) return

@@ -1,0 +1,206 @@
+package io.github.psd2live.application
+
+import io.github.psd2live.core.*
+import io.github.psd2live.project.*
+import io.github.psd2live.scenario.Studio
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.*
+import org.junit.jupiter.api.io.TempDir
+import org.umamo.format.art.*
+import org.umamo.format.psd.PsdReader
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.math.hypot
+import kotlin.test.*
+
+class MeshFillStrokeCommandTest {
+    @TempDir lateinit var temp: Path
+    private val size = 128
+
+    private fun document(): WorkspaceDocument {
+        val rgba = ByteArray(size * size * 4)
+        for (y in 0 until size) {
+            for (x in 0 until size) {
+                if (hypot(x + 0.5 - 64.0, y + 0.5 - 64.0) > 40.0) continue
+                val o = (y * size + x) * 4
+                rgba[o] = 245.toByte(); rgba[o + 1] = 210.toByte(); rgba[o + 2] = 190.toByte(); rgba[o + 3] = -1
+            }
+        }
+        val layer = WorkspaceSourceLayer(
+            id = LayerId("face"), name = "face", groupPath = "", kind = SourceLayerKind.Raster,
+            visible = true, order = 0, bounds = LayerBounds(0, 0, size, size), opacity = 1f,
+            clipped = false, blend = LayerBlend.Normal, channelMask = ChannelMask.ALL,
+            raster = LayerRaster(size, size, rgba), sourceAssetId = null, sourceSpatialReferenceId = null, derived = false,
+        )
+        return WorkspaceDocument(
+            source = WorkspaceSourceArt(size, size, listOf(layer), emptyList()),
+            layerVisibility = emptyMap(),
+            deletedLayerIds = emptySet(),
+            layerOverrides = mapOf("face" to LayerClassificationOverride(type = LayerType.PRESET, tag = SemanticTag.FACE, side = Side.NONE)),
+            parentOverrides = emptyMap(),
+            rigEdits = RigEditOverlay.Empty,
+            settings = WorkspaceSettingsCodec.encode(PipelineConfig(atlasSize = 512, generatePhysics = false, exportMoc3 = false)),
+        )
+    }
+
+    @Test
+    fun publicJobReportsTheLayerOwningTheTargetMesh() = runBlocking {
+        val archive = Studio(temp).use { it.open(document()).save() }
+        HeadlessPresentation().use { presentation ->
+            WorkspaceHost(presentation, temp.resolve("store")).use { host ->
+                presentation.attach(host)
+                host.openProjectAt(archive, discardUnsaved = true)
+                val captured = host.captureQueries()
+                val model = requireNotNull(captured.hitAreaModel())
+                val meshId = model.rig.ownLayerIdByDrawableId.entries.single { it.value == "face" }.key
+                assertNotEquals("face", meshId)
+                val historySize = captured.history().nodes.size
+                val committedHead = WorkspaceOperations(host).use { operations ->
+                    val context = WorkspaceOperationContext(MutationAuthor.AGENT)
+                    val handle = operations.registry.invoke(WorkspaceMeshFillStrokeEdits.OP, buildJsonObject {
+                        put("project_id", captured.snapshot().projectId)
+                        put("state", captured.stateToken())
+                        put("request_id", "fill-stroke-test")
+                        put("target", "mesh:$meshId")
+                        put("fill_color", "#FFE0D0")
+                        put("stroke_enabled", false)
+                    }, context).data.getValue("id").jsonPrimitive.content
+                    val job = operations.registry.invoke("job_wait", buildJsonObject {
+                        put("id", handle)
+                        put("timeout_ms", 30_000)
+                    }, context).data
+                    assertEquals("completed", job.getValue("status").jsonPrimitive.content, job.toString())
+                    val result = job.getValue("result").jsonObject
+                    assertEquals(meshId, result.getValue("target").jsonPrimitive.content)
+                    assertEquals("face", result.getValue("layer_id").jsonPrimitive.content)
+                    assertEquals(host.stateToken(), result.getValue("state").jsonPrimitive.content)
+                    assertEquals(historySize + 1, host.history().nodes.size)
+                    result.getValue("history_node_id").jsonPrimitive.content
+                }
+                val saved = temp.resolve("filled.psd2live")
+                host.saveProjectAt(saved)
+                host.openProjectAt(saved, discardUnsaved = true)
+                assertEquals(committedHead, host.history().headNodeId)
+                val expected = listOf(255, 224, 208, 255)
+                assertEquals(expected, host.sampleSourceColor("face", 64, 64))
+
+                val psd = temp.resolve("filled.psd")
+                host.exportPsd(requireNotNull(host.stateToken()), psd.toString(), scale = 1, includeGeneratedLayers = false)
+                val exported = PsdReader.read(Files.readAllBytes(psd)).layers.single { it.name == "face" }
+                val x = 64 - exported.bounds.left
+                val y = 64 - exported.bounds.top
+                val offset = (y * exported.raster.width + x) * 4
+                assertEquals(expected, exported.raster.rgba.slice(offset until offset + 4).map { it.toInt() and 0xFF })
+            }
+        }
+    }
+
+    @Test
+    fun applyUpdatesTextureAndPreservesMeshTopology() = runBlocking {
+        val doc = document()
+        val builder = WorkspacePreviewBuilder()
+        val model = builder.build(doc)
+        val drawable = model.rig.puppet.drawables.first { model.rig.ownLayerIdByDrawableId[it.id.raw] == "face" && it.mesh != null }
+        val beforeMesh = requireNotNull(drawable.mesh)
+
+        val request = buildJsonObject {
+            put("target", "mesh:${drawable.id.raw}")
+            put("fill_enabled", true)
+            put("fill_color", "#FFE0D0")
+            put("fill_opacity", 1f)
+            put("stroke_enabled", true)
+            put("stroke_color", "#3A2018")
+            put("stroke_width", 3f)
+            put("stroke_opacity", 1f)
+            put("stroke_placement", "inside")
+            put("smoothness", 0.6f)
+        }
+        val after = WorkspaceDocumentEdits.apply(WorkspaceDocumentOperation(WorkspaceMeshFillStrokeEdits.OP, request), doc, model)
+        assertEquals(doc.source.layers.size, after.source.layers.size)
+        val rebuilt = builder.build(after)
+        val afterDrawable = rebuilt.rig.puppet.drawables.first { it.id == drawable.id }
+        val afterMesh = requireNotNull(afterDrawable.mesh)
+        assertEquals(beforeMesh.vertexCount, afterMesh.vertexCount)
+        assertContentEquals(beforeMesh.positions, afterMesh.positions)
+        assertContentEquals(beforeMesh.indices, afterMesh.indices)
+
+        val afterLayer = after.source.layers.single()
+        assertFalse(afterLayer.raster.rgba.contentEquals(doc.source.layers.single().raster.rgba))
+    }
+
+    @Test
+    fun paintSessionContourGestureAndUndoWork() = runBlocking {
+        val doc = document()
+        val model = WorkspacePreviewBuilder().build(doc)
+        val layer = doc.source.layers.single()
+        val space = PaintSpace.of(layer, size, size)
+        val session = WorkspacePaintSession(
+            id = "s1",
+            projectId = "p1",
+            workspaceState = "w1",
+            layerId = layer.id.raw,
+            layerName = layer.name,
+            image = space.image(layer),
+            space = space,
+            canvasWidth = size,
+            canvasHeight = size,
+            validateWorkspace = {},
+        )
+        val beforePixel = session.sample(64, 64)
+        session.gesture(
+            buildJsonObject {
+                put("mode", "contour_fill_stroke")
+                put("fill_enabled", true)
+                put("fill_color", buildJsonArray { add(100); add(150); add(200); add(255) })
+                put("fill_opacity", 1f)
+                put("stroke_enabled", true)
+                put("stroke_color", buildJsonArray { add(20); add(30); add(40); add(255) })
+                put("stroke_width", 2f)
+                put("stroke_opacity", 1f)
+                put("stroke_placement", "inside")
+                put("smoothness", 0.5f)
+            },
+            name = "Contour fill & stroke",
+        )
+        val filledPixel = session.sample(64, 64)
+        assertEquals(100, (filledPixel ushr 16) and 0xFF)
+        assertEquals(150, (filledPixel ushr 8) and 0xFF)
+        assertEquals(200, filledPixel and 0xFF)
+        assertTrue(session.canUndo())
+        session.undo()
+        assertEquals(beforePixel, session.sample(64, 64))
+    }
+
+    @Test
+    fun invalidOptionsAreRejected(): Unit = runBlocking {
+        val doc = document()
+        val model = WorkspacePreviewBuilder().build(doc)
+        val drawable = model.rig.puppet.drawables.first { model.rig.ownLayerIdByDrawableId[it.id.raw] == "face" && it.mesh != null }
+
+        assertFailsWith<IllegalArgumentException> {
+            WorkspaceDocumentEdits.apply(
+                WorkspaceDocumentOperation(
+                    WorkspaceMeshFillStrokeEdits.OP,
+                    buildJsonObject {
+                        put("target", drawable.id.raw)
+                        put("fill_enabled", false)
+                        put("stroke_enabled", false)
+                    },
+                ),
+                doc, model,
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            WorkspaceDocumentEdits.apply(
+                WorkspaceDocumentOperation(
+                    WorkspaceMeshFillStrokeEdits.OP,
+                    buildJsonObject {
+                        put("target", drawable.id.raw)
+                        put("stroke_width", 0f)
+                    },
+                ),
+                doc, model,
+            )
+        }
+    }
+}

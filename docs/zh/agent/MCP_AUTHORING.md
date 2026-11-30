@@ -138,6 +138,8 @@
 
 网格重建使用 `layer_mesh_rebuild`（必需 `state/layer_id`）：按图层当前像素和网格设置重新生成它的网格，关键形、路径、权重与 Glue 迁移到新拓扑，整体移动过的图层保持位置。网格只在这些时候重新生成：导入、本命令、绘画与换图的 `rebuild_mesh` 选项、网格设置变更、再生成；没有网格的图层首次绘画出可见像素时为它建网格。绘画到网格外的像素不显示，界面的网格面板会给出比例并提供“按当前像素重建”。
 
+`layer_mesh_fill_stroke` 根据 `target`（网格 ID 或 `mesh:<ID>`）或 `layer_id` 找到源图层，沿纹理轮廓填充、描边或同时执行两项，保留网格拓扑。它返回进程任务，`job_wait` 的 `data.result` 包含实际更新的 `layer_id`。可分别指定 `fill_enabled`、`stroke_enabled`、`fill_color`、`stroke_color`（`#RRGGBB` 或 `#RRGGBBAA`）和 `fill_opacity`、`stroke_opacity`（0–1）。`stroke_width` 为 0.5–64 个画布单位，`stroke_placement` 可选 `inside` 或 `center`，`smoothness` 为 0–1。批量编辑也支持此操作。
+
 按纹理结构重布点使用 `layer_mesh_structure`（必需 `state/target`，target 为网格 ID 或 `mesh:<ID>`；可选 `settings`：`sensitivity` 0–1、`min_length` 源像素、`near_density` 为线上点距相对保留边缘行点距的倍数（默认 1）、`fill` 是否在线间加点（默认否：只有边缘行与线上有顶点）、`far_density` 为填充时相对原内侧边长的边长、`bands` 是否在画出的褶皱线两侧加行与横档（默认否）、`kinds` 为 `FOLD`/`SHADE`/`PATTERN` 子集、`max_lines` ≤64、`max_vertices` ≤16000）：外轮廓行与边缘带不动，内侧沿纹理中的褶皱、明暗分界与图案线条重建；关键形、路径、权重与 Glue 照常迁移，写一条 `canvas_mesh_rebuild`。目标有内部造型时替换其检测出的 TOPOLOGY 引导线（手绘及已标为 FOLD 的保留），并在同一历史节点中重新烘焙（`interior_rebaked`）。无法成网或超过 `max_vertices` 时报错且不做任何修改。`layer_mesh_structure_preview`（只读，参数同上，无 `state`）返回识别线（类型、是否被采用 `followed`、是否加带 `banded`，源像素与画布坐标）及新网格的画布点与三角形。细节见按纹理结构重布点。
 
 模拟修改器的配置可省略 `bake`；候选准备会在后台对该实例之前的实际栈进行烘焙，并把结果与输入身份一起提交。`auto_bake: false` 时必须提供有效结果，过期输入拒绝整次修改。预览同样不发布烘焙；取消和 CAS 失败不保留候选前缀。
@@ -247,6 +249,8 @@ GUI 字段完成在应用层队列中异步重建和提交，保存会先等待�
 上述任务的能力详情另含 `job_result_schema`，描述 completed 的业务结果；启动及查询的 outputSchema 同时描述任务状态。`queued/running/cancelling` 的 terminal 为 false，均没有 result/error；`cancelled` 没有 result/error，`failed` 要求结构化 error，`completed` 要求与 operation 对应的 result。任务列表返回 `items/total` 和适用的 next，省略成功 result 但保留失败 error。完成结果与持久完成标记均使用同一业务校验，提交后的取消仍保留实际成功。
 
 `settings_update/layer_mesh_update/layer_classify` 同样返回进程任务句柄，要求 `request_id/project_id/state`；用 `job_get/job_wait` 的 `data.result` 取得新状态和历史节点。三项操作共用独立应用命令，准备与重建报告进度，提交前取消或并发冲突保留原文档与历史；CAS 后迟到取消、界面刷新失败及原请求重试保留完整成功终态。分类省略字段在起始状态检查后的捕获模型中合并，无变化不推进状态或追加历史。GUI 连续拖动和分类文字输入在会话结束时提交一次，单层网格临时预览不代替正式持久候选。
+
+`paint_session_control` 的 `gesture` 支持 `mode: contour_fill_stroke`。轮廓取自选区，有选区时可在空图层上填充，没有选区时取自图层的不透明区域。颜色使用四个 RGBA 字节，宽度、位置、平滑度和不透明度与网格填充参数相同。`center` 描边可以跨过选区边缘，`lock_alpha` 仍保留原有透明度。整次手势记作一笔。
 
 PSD 导入与图片创建共用独立应用层导入器。`project_import_psd` 要求绝对 `path`；`project_create_artwork` 给出画布 `width/height` 和 1–32 个 `layers`，每层要求绝对 `path` 与 `name`，可选整数画布位置 `x/y` 及枚举分类 `role/side`；坐标和枚举的发布 schema 与实际校验一致。两者从空工作区创建或切换已加载工程，默认拒绝未保存修改，先保存或明确给出 `discard_unsaved:true`。读取前捕获状态，重建后安装新工程 ID/加载代次，旧 Rig/journal、图层/网格/绘制顺序覆盖和辅助数据不带入新源图。任务成功结果还包含新源图层 `layers` ID。
 

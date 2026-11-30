@@ -563,8 +563,9 @@ internal fun ToolDetailsView(
                     }
                 }
                 CanvasTool.PAINT_BRUSH, CanvasTool.PAINT_PENCIL, CanvasTool.PAINT_ERASER,
-                CanvasTool.PAINT_BUCKET, CanvasTool.PAINT_EYEDROPPER,
-                CanvasTool.PAINT_SHAPE -> {
+                CanvasTool.PAINT_BLUR, CanvasTool.PAINT_BUCKET, CanvasTool.PAINT_EYEDROPPER,
+                CanvasTool.PAINT_GRADIENT, CanvasTool.PAINT_SHAPE, CanvasTool.PAINT_SELECT,
+                CanvasTool.PAINT_TRANSFORM -> {
                     PaintToolDetailsColumn(editor, target) { viewModel.requestCanvasFocus(state.activeCanvas.id) }
                 }
                 else -> Unit
@@ -794,6 +795,37 @@ private fun PaintToolDetailsColumn(editor: CanvasEditor, target: CanvasTarget?, 
             Text(tr("editor.depthSplit.paintHint"), style = typography.caption, color = colors.textMuted)
         }
         if (paintT != null && layerId != null) {
+            val paintSession = editor.paintSession
+            var sampledContourColor by remember(layerId, paintSession) {
+                mutableStateOf(editor.samplePaintDominantColor())
+            }
+            var fillStrokeOptions by remember(layerId, paintSession) {
+                val fill = sampledContourColor ?: io.github.psd2live.core.MeshFillStrokeOptions().fillColor
+                val stroke = sampledContourColor?.let { io.github.psd2live.core.MeshSolidFillStroke.suggestedStrokeColor(it) }
+                    ?: io.github.psd2live.core.MeshFillStrokeOptions().strokeColor
+                mutableStateOf(io.github.psd2live.core.MeshFillStrokeOptions(fillColor = fill, strokeColor = stroke))
+            }
+            InspectorSectionBox(title = tr("paint.fillStroke.title")) {
+                MeshFillStrokeControls(
+                    sampledColor = sampledContourColor,
+                    options = fillStrokeOptions,
+                    onOptionsChange = { fillStrokeOptions = it },
+                    onSampleFillColor = {
+                        editor.samplePaintDominantColor()?.let { c ->
+                            sampledContourColor = c
+                            fillStrokeOptions = fillStrokeOptions.copy(fillColor = c)
+                        }
+                    },
+                    enabled = paintSession != null && editor.editable && !editor.paintWorking &&
+                        !editor.isPainting && !editor.paintTransformInFlight,
+                    showApplyButton = true,
+                    onApply = {
+                        editor.applyContourFillStroke(fillStrokeOptions)
+                        focus()
+                    },
+                )
+            }
+
             Spacer(Modifier.height(4.dp))
 
             // Discard and apply side by side, as the session bar at the top of the canvas has them.

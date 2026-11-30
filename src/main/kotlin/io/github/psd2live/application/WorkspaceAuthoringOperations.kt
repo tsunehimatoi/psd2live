@@ -39,7 +39,8 @@ internal fun registerAuthoringOperations(registry: WorkspaceOperationRegistry, w
         val pose = id == "preview_pose"
         val swing = id in setOf("swing_preview", "swing_preview_commit")
         val shadow = id in WorkspaceShadowEdits.supported
-        val background = id in WorkspaceSimulationEdits.supported || physics || raster || layer || generation || partition || regeneration || warp || asset || sampling || motionObservation || pose || swing || shadow || id in setOf("interior_put", "interior_delete", WorkspaceStructureMeshEdits.OP)
+        val meshFillStroke = id == WorkspaceMeshFillStrokeEdits.OP
+        val background = id in WorkspaceSimulationEdits.supported || physics || raster || layer || generation || partition || regeneration || warp || asset || sampling || motionObservation || pose || swing || shadow || meshFillStroke || id in setOf("interior_put", "interior_delete", WorkspaceStructureMeshEdits.OP)
         registry.register(WorkspaceOperationDefinition(id,
             description + if (background) " Returns a process-owned job handle; use job_wait/job_get for the result, state and diagnostics. Disconnecting does not cancel execution." else "",
             schema, kind, jobBacked = background, workspaceBound = background || kind != WorkspaceOperationKind.QUERY,
@@ -48,7 +49,7 @@ internal fun registerAuthoringOperations(registry: WorkspaceOperationRegistry, w
             if (motionObservation) WorkspaceObservationJobs.start(workspace, jobs, request)
             else if (sampling) WorkspaceSamplingJobs.start(workspace, jobs, id, request)
             else if (!background) handler(request) else startWorkspaceOperationJob(workspace, jobs, id) {
-                if (shadow) return@startWorkspaceOperationJob handler(request)
+                if (shadow || meshFillStroke) return@startWorkspaceOperationJob handler(request)
                 val completion = requireNotNull(kotlinx.coroutines.currentCoroutineContext()[WorkspaceJobCompletion])
                 kotlinx.coroutines.withContext(if (physics) WorkspacePhysicsJobExecution(id, completion)
                     else if (raster) WorkspaceRasterJobExecution(id, completion)
@@ -129,6 +130,31 @@ internal fun registerAuthoringOperations(registry: WorkspaceOperationRegistry, w
             put("layer_id", id)
             if (!result.applied) put("applied", false)
         })
+    }
+
+    register(WorkspaceMeshFillStrokeEdits.OP, "Fill a mesh with a solid color and/or stroke its boundary edges onto the source layer texture without changing mesh geometry. Useful for flat-shaded skin or clean outlines.",
+        objectSchema(buildJsonObject {
+            put("state", string()); put("target", string()); put("layer_id", string())
+            put("fill_enabled", boolean()); put("fill_color", string()); put("fill_opacity", WorkspaceResultSchema.number(0, 1))
+            put("stroke_enabled", boolean()); put("stroke_color", string())
+            put("stroke_width", WorkspaceResultSchema.number(0.5, 64)); put("stroke_opacity", WorkspaceResultSchema.number(0, 1))
+            put("stroke_placement", choices("inside", "center")); put("smoothness", WorkspaceResultSchema.number(0, 1))
+        }, listOf("state")), WorkspaceOperationKind.DOCUMENT) { request ->
+        val target = WorkspaceMeshFillStrokeEdits.targetId(request)
+        val state = request.text("state")
+        val captured = workspace.captureQueries()
+        val capturedState = requireNotNull(captured.stateToken()) { "No workspace is loaded" }
+        if (capturedState != state) throw WorkspaceConflict(state, capturedState)
+        val model = requireNotNull(captured.hitAreaModel()) { "No workspace is loaded" }
+        val (_, layerId) = WorkspaceMeshFillStrokeEdits.resolveTarget(model, target)
+        val completion = requireNotNull(kotlinx.coroutines.currentCoroutineContext()[WorkspaceJobCompletion])
+        val result = workspace.applyDocumentEdits(state, "Filled/stroked mesh $target",
+            listOf(WorkspaceDocumentOperation(WorkspaceMeshFillStrokeEdits.OP, JsonObject(request - "state"))), MutationAuthor.AGENT)
+        WorkspaceOperationOutput(buildJsonObject {
+            put("state", requireNotNull(result.state)); put("history_node_id", result.historyNodeId); put("project_id", requireNotNull(result.projectId))
+            put("target", target); put("layer_id", layerId)
+            if (!result.applied) put("applied", false)
+        }).also(completion::committed)
     }
 
     val structureSchema = buildJsonObject {

@@ -121,6 +121,7 @@ import org.umamo.runtime.model.ParameterId
 import org.umamo.runtime.model.PuppetModel
 import org.umamo.edit.freshParameterGroupId
 import io.github.psd2live.ui.CanvasEditor
+import io.github.psd2live.ui.PaintSession
 import io.github.psd2live.ui.views.sidebars
 import io.github.psd2live.ui.keyformAxesFor
 import io.github.psd2live.ui.EditHierarchyMode
@@ -1349,6 +1350,7 @@ class PSD2LiveViewModel : AutoCloseable {
     /** Paint confirm for whichever canvas still has the dialog open, not only the focused one. */
     private fun resetCanvasPaintSessions() {
         pendingDepthSplit = null
+        pendingMeshFillStroke = null
         editorsSnapshot().forEach { it.resetPaintSession() }
     }
 
@@ -1771,6 +1773,41 @@ class PSD2LiveViewModel : AutoCloseable {
     }
 
     internal fun dismissDepthSplit() { pendingDepthSplit = null }
+
+    internal data class MeshFillStrokeOffer(
+        val workspaceId: String,
+        val editor: CanvasEditor,
+        val session: PaintSession,
+        val sampledColor: Int?,
+    ) {
+        val layerName get() = session.layerName
+    }
+
+    internal var pendingMeshFillStroke by mutableStateOf<MeshFillStrokeOffer?>(null)
+        private set
+
+    internal fun requestPaintFillStroke(editor: CanvasEditor) {
+        val current = _state.value
+        if (current.isBusy || current.workspaceEditBusy) return
+        val session = editor.paintSession ?: return
+        val sampled = editor.samplePaintDominantColor()
+        pendingMeshFillStroke = MeshFillStrokeOffer(
+            workspaceId = current.activeWorkspace.id,
+            editor = editor,
+            session = session,
+            sampledColor = sampled,
+        )
+    }
+
+    internal fun dismissMeshFillStroke() { pendingMeshFillStroke = null }
+
+    internal fun applyPaintFillStroke(options: io.github.psd2live.core.MeshFillStrokeOptions) {
+        val offer = pendingMeshFillStroke ?: return
+        pendingMeshFillStroke = null
+        val current = _state.value
+        if (current.projectId != offer.session.handle.projectId || current.activeWorkspace.id != offer.workspaceId) return
+        offer.editor.applyContourFillStroke(options, expectedSession = offer.session)
+    }
 
     // --- Objects: copy and paste, mesh duplication, find and replace, ID conversion ([WorkspaceObjectEdits]) ---
 

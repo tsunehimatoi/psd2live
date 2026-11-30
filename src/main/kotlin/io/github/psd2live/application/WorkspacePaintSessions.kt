@@ -230,6 +230,7 @@ class WorkspacePaintSession internal constructor(
         expected: String? = null, checkpoint: () -> Unit = {}) = synchronized(lock) {
         val mode = request.getValue("mode").jsonPrimitive.content
         val transform = mode == "transform"
+        val contour = mode == "contour_fill_stroke"
         writable(expected, allowActive = transform && lifted)
         validateOperationSchema(request, WorkspacePaintSessionSchemas.gesture)
         if (lifted) { buffer.abandonStroke(); active = false; lifted = false }
@@ -244,10 +245,12 @@ class WorkspacePaintSession internal constructor(
             paintRasterGesture(buffer.workingImage, request, object : WorkspaceRasterWork {
                 override fun checkpoint() = checkpoint()
                 override fun progress(fraction: Float, message: String) {}
-            }, before = { checkpoint(); buffer.willWrite(it) }, space = space, area = area, selection = selection.takeIf { transform },
+            }, before = { checkpoint(); buffer.willWrite(it) }, space = space, area = area,
+                selection = selection.takeIf { transform || contour },
                 symmetryAxes = canvasWidth / 2f to canvasHeight / 2f)
             // Every gesture lands through the selection, and with lock_alpha only on what is already painted.
-            if (!transform) buffer.confinePending(selection, lockAlpha)
+            // Contour fill/stroke already traces the selection's smooth Bezier boundary and may stroke CENTER outside it.
+            if (!transform && (!contour || lockAlpha)) buffer.confinePending(if (contour) null else selection, lockAlpha)
             checkpoint(); buffer.recordStroke(name)
             // The selection goes where its pixels went.
             if (transform) selection?.let { current ->

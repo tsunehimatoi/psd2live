@@ -35,6 +35,17 @@ internal object WorkspacePaintSessionSchemas {
             setOf("mode", "matrix")),
         branch("gradient", mapOf("from" to s.vector(2), "to" to s.vector(2), "end_color" to color,
             "kind" to s.choices("linear", "radial")), setOf("from", "to")),
+        branch("contour_fill_stroke", mapOf(
+            "fill_enabled" to s.boolean(),
+            "fill_color" to color,
+            "fill_opacity" to s.number(0, 1),
+            "stroke_enabled" to s.boolean(),
+            "stroke_color" to color,
+            "stroke_width" to s.number(0.5, 64),
+            "stroke_opacity" to s.number(0, 1),
+            "stroke_placement" to s.choices("inside", "center"),
+            "smoothness" to s.number(0, 1),
+        ), emptySet()),
     ))
     /** A change of the session's selection; shape points are canvas units like a gesture's. */
     val selection = run {

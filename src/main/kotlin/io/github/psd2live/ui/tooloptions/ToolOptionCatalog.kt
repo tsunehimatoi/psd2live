@@ -720,6 +720,8 @@ private fun MutableList<ToolOption>.addPaint(editor: CanvasEditor) {
             add(PAINT_TOLERANCE)
             add(PAINT_CONTIGUOUS)
             add(PAINT_LOCK_ALPHA)
+            add(ActionOption("paint.contourFillStrokeBar", "paint.fillStroke.short", { it.paintSession != null && !it.busy },
+                { it.openContourFillStrokeDialog() }, OptionIcon.FILL, place = OptionPlace.BAR, opensDialog = true))
         }
         CanvasTool.PAINT_GRADIENT -> {
             add(PAINT_GRADIENT_KIND)
@@ -777,6 +779,8 @@ private fun MutableList<ToolOption>.addPaint(editor: CanvasEditor) {
     add(ActionOption("paint.deleteSelection", "editor.paintSelect.delete", { it.paintHasSelection }, { it.deletePaintSelection() },
         OptionIcon.ERASE, danger = true, place = OptionPlace.MENU))
     add(SectionOption("paint.layerActions", "editor.paintTargetLayer", OptionPlace.MENU))
+    add(ActionOption("paint.contourFillStroke", "paint.fillStroke.menu", session, { it.openContourFillStrokeDialog() },
+        OptionIcon.FILL, place = OptionPlace.MENU, opensDialog = true))
     add(ActionOption("paint.clear", "editor.paintClear", { it.paintSession != null }, { it.clearCurrentLayerPaint() }, OptionIcon.CLEAR,
         danger = true, place = OptionPlace.MENU))
     // A mesh rebuilt from the pixels just painted, or the material they reach.

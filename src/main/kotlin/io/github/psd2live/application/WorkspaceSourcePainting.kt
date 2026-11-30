@@ -245,6 +245,43 @@ internal fun paintRasterGesture(image: BufferedImage, arguments: JsonObject,
                     arguments["smooth"]?.jsonPrimitive?.boolean ?: true, work::checkpoint)
             }
         }
+        "contour_fill_stroke" -> {
+            val fillEnabled = arguments["fill_enabled"]?.jsonPrimitive?.boolean ?: true
+            val strokeEnabled = arguments["stroke_enabled"]?.jsonPrimitive?.boolean ?: true
+            val fillColor = arguments["fill_color"]?.jsonArray?.map { it.jsonPrimitive.int }?.let { c ->
+                require(c.size == 4 && c.all { it in 0..255 }) { "fill_color must be four RGBA bytes" }
+                (c[3] shl 24) or (c[0] shl 16) or (c[1] shl 8) or c[2]
+            } ?: color
+            val strokeColor = arguments["stroke_color"]?.jsonArray?.map { it.jsonPrimitive.int }?.let { c ->
+                require(c.size == 4 && c.all { it in 0..255 }) { "stroke_color must be four RGBA bytes" }
+                (c[3] shl 24) or (c[0] shl 16) or (c[1] shl 8) or c[2]
+            } ?: 0xFF5A3B32.toInt()
+            val fillOpacity = arguments["fill_opacity"]?.jsonPrimitive?.float ?: 1f
+            val strokeOpacity = arguments["stroke_opacity"]?.jsonPrimitive?.float ?: 1f
+            val strokeWidth = arguments["stroke_width"]?.jsonPrimitive?.float ?: 2f
+            val smoothness = arguments["smoothness"]?.jsonPrimitive?.float ?: 0.5f
+            val placement = arguments["stroke_placement"]?.jsonPrimitive?.content?.let {
+                io.github.psd2live.core.MeshStrokePlacement.valueOf(it.trim().uppercase())
+            } ?: io.github.psd2live.core.MeshStrokePlacement.INSIDE
+            io.github.psd2live.core.MeshSolidFillStroke.renderOnImage(
+                image = image,
+                space = space,
+                options = io.github.psd2live.core.MeshFillStrokeOptions(
+                    fillEnabled = fillEnabled,
+                    fillColor = fillColor,
+                    fillOpacity = fillOpacity,
+                    strokeEnabled = strokeEnabled,
+                    strokeColor = strokeColor,
+                    strokeWidth = strokeWidth,
+                    strokeOpacity = strokeOpacity,
+                    strokePlacement = placement,
+                    smoothness = smoothness,
+                ),
+                selection = selection,
+                before = before,
+                checkpoint = work::checkpoint,
+            )
+        }
         else -> throw IllegalArgumentException("Unknown paint mode: $mode")
     }
     work.progress(0.2f, "Rasterized paint gesture")

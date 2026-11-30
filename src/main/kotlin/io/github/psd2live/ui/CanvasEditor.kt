@@ -2351,6 +2351,28 @@ internal class CanvasEditor(
         paintInBackground { session.clear(name) }
     }
 
+    /** Samples the dominant opaque color from the active paint session's working image. */
+    fun samplePaintDominantColor(): Int? {
+        if (paintWorking || isPainting || paintTransformInFlight) return null
+        val session = paintSession ?: return null
+        return io.github.psd2live.core.MeshSolidFillStroke.sampleDominantColor(session.workingImage)
+    }
+
+    /** Applies smooth Bezier solid fill & edge stroke to the current paint layer (or selection) as one undoable paint stroke. */
+    fun applyContourFillStroke(options: io.github.psd2live.core.MeshFillStrokeOptions, expectedSession: PaintSession? = null) {
+        if (!editable || paintTransformInFlight || isPainting || paintWorking) return
+        if (expectedSession != null && paintSession !== expectedSession) return
+        val session = paintSession ?: ensurePaintSession() ?: return
+        val lockAlpha = paintLockAlpha
+        val name = tr("paint.fillStroke.strokeName")
+        paintInBackground { session.contourFillStroke(options, name, lockAlpha) }
+    }
+
+    /** Opens the Paint-mode dialog for smooth Bezier solid fill & edge stroke. */
+    fun openContourFillStrokeDialog() {
+        viewModel.requestPaintFillStroke(this)
+    }
+
     val canRebuildPaintMesh: Boolean
         get() {
             val session = paintSession ?: return false
