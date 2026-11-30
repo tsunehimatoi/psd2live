@@ -171,6 +171,15 @@ public object VTubeStudioTarget : ExportTarget {
 			put("StopsOnLastFrame", false); put("DeactivateAfterKeyTypedAfterMillis", -1)
 		}
 		val motionNames = ir.clips.associate { "$baseName.${it.file}.motion3.json" to it.name }
+		// Preserve the generated default. For an authored rig, use an unambiguous, exported Idle loop.
+		val idleWhenTrackingLost = if (parameters.keys.any { it in moduleMarkers }) {
+			val conventionalIdle = "$baseName.idle.motion3.json"
+			motionFiles.firstOrNull { it == conventionalIdle } ?: ir.clips
+				.filter { it.group == "Idle" && it.loop }
+				.map { "$baseName.${it.file}.motion3.json" }
+				.filter { it in motionFiles }
+				.singleOrNull().orEmpty()
+		} else ""
 		val hotkeys = motionFiles.map { file ->
 			val name = motionNames[file]?.takeIf(String::isNotBlank) ?: file.removePrefix("$baseName.").removeSuffix(".motion3.json")
 			hotkey(file, name, "TriggerAnimation")
@@ -181,9 +190,7 @@ public object VTubeStudioTarget : ExportTarget {
 			put("Name", baseName)
 			put("ModelID", id("$baseName/${ir.canvas.width}x${ir.canvas.height}/${ir.parameters.joinToString(",") { it.id }}"))
 			putJsonObject("FileReferences") {
-				// A module rig's idle carries on when the tracker loses the face, so the model never freezes.
-				val lost = if (parameters.keys.any { it in moduleMarkers }) motionFiles.firstOrNull { it == "$baseName.idle.motion3.json" }.orEmpty() else ""
-				put("Icon", iconFile); put("Model", "$baseName.model3.json"); put("IdleAnimation", ""); put("IdleAnimationWhenTrackingLost", lost)
+				put("Icon", iconFile); put("Model", "$baseName.model3.json"); put("IdleAnimation", ""); put("IdleAnimationWhenTrackingLost", idleWhenTrackingLost)
 			}
 			put("ParameterSettings", JsonArray(settings))
 			put("Hotkeys", JsonArray(hotkeys))

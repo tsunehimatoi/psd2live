@@ -98,6 +98,31 @@ class VTubeStudioTargetTest {
         assertTrue("hero.icon.png" in export(guideRig, mapOf("guide_parts" to "true")))
     }
 
+    @Test fun exportUsesUniqueAuthoredIdleWhenTrackingIsLost() {
+        val original = drawableRig()
+        val watch = original.clips.single().copy(file = "listen", name = "Deep Watch")
+        val showcase = watch.copy(id = "showcase", group = "Showcase", file = "beacon_check", name = "Beacon Check")
+        val model = original.copy(clips = listOf(showcase, watch))
+        val files = export(model)
+        assertEquals("hero.listen.motion3.json", lostTrackingIdle(files.getValue("hero.vtube.json").decodeToString()))
+        assertTrue("hero.listen.motion3.json" in files)
+
+        val anotherIdle = watch.copy(id = "second", file = "another")
+        assertEquals("", lostTrackingIdle(VTubeStudioTarget.config(
+            model.copy(clips = model.clips + anotherIdle), "hero",
+            listOf("hero.beacon_check.motion3.json", "hero.listen.motion3.json", "hero.another.motion3.json"),
+        )))
+        assertEquals("", lostTrackingIdle(VTubeStudioTarget.config(
+            model, "hero", listOf("hero.beacon_check.motion3.json"),
+        )))
+        assertEquals("", lostTrackingIdle(VTubeStudioTarget.config(
+            model.copy(clips = listOf(watch.copy(loop = false))), "hero", listOf("hero.listen.motion3.json"),
+        )))
+    }
+
+    private fun lostTrackingIdle(config: String): String = Json.parseToJsonElement(config).jsonObject
+        .getValue("FileReferences").jsonObject.getValue("IdleAnimationWhenTrackingLost").jsonPrimitive.content
+
     private fun drawableRig(): RigIR {
         val png = PngEncoder.encode(2, 2, IntArray(4) { 0xFFFF0000.toInt() })
         val idle = Clip("idle", "Rest", "Idle", "idle", 1f, 30f, loop = true,
