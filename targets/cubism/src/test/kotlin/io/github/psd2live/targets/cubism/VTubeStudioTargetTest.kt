@@ -120,15 +120,23 @@ class VTubeStudioTargetTest {
         )))
     }
 
+    @Test fun exportUsesUniqueIdleWithoutModuleMarkers() {
+        val original = drawableRig("CustomAxis")
+        val idle = original.clips.single().copy(file = "rest")
+        val files = export(original.copy(clips = listOf(idle)))
+        assertEquals("hero.rest.motion3.json", lostTrackingIdle(files.getValue("hero.vtube.json").decodeToString()))
+        assertTrue("hero.rest.motion3.json" in files)
+    }
+
     private fun lostTrackingIdle(config: String): String = Json.parseToJsonElement(config).jsonObject
         .getValue("FileReferences").jsonObject.getValue("IdleAnimationWhenTrackingLost").jsonPrimitive.content
 
-    private fun drawableRig(): RigIR {
+    private fun drawableRig(axis: String = "ParamA"): RigIR {
         val png = PngEncoder.encode(2, 2, IntArray(4) { 0xFFFF0000.toInt() })
         val idle = Clip("idle", "Rest", "Idle", "idle", 1f, 30f, loop = true,
-            curves = listOf(Curve("ParamA", 0f, 0f, listOf(CurveSegment.Linear(1f, 0f)))))
-        val expression = ExpressionIR("excited", "Excited", 0.2f, 0.2f, listOf(ExpressionParameter("ParamA", ExpressionBlend.ADD, 0.5f)))
-        return rig("ParamA").copy(
+            curves = listOf(Curve(axis, 0f, 0f, listOf(CurveSegment.Linear(1f, 0f)))))
+        val expression = ExpressionIR("excited", "Excited", 0.2f, 0.2f, listOf(ExpressionParameter(axis, ExpressionBlend.ADD, 0.5f)))
+        return rig(axis).copy(
             canvas = Canvas(200f, 150f),
             meshes = listOf(Mesh("ArtMeshBox", "Box", null, geometry = MeshGeometry(
                 Floats.values(20f, 25f, 40f, 25f, 40f, 65f, 20f, 65f),

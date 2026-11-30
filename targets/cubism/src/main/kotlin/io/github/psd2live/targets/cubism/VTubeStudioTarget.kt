@@ -172,14 +172,13 @@ public object VTubeStudioTarget : ExportTarget {
 		}
 		val motionNames = ir.clips.associate { "$baseName.${it.file}.motion3.json" to it.name }
 		// Preserve the generated default. For an authored rig, use an unambiguous, exported Idle loop.
-		val idleWhenTrackingLost = if (parameters.keys.any { it in moduleMarkers }) {
-			val conventionalIdle = "$baseName.idle.motion3.json"
-			motionFiles.firstOrNull { it == conventionalIdle } ?: ir.clips
-				.filter { it.group == "Idle" && it.loop }
-				.map { "$baseName.${it.file}.motion3.json" }
-				.filter { it in motionFiles }
-				.singleOrNull().orEmpty()
-		} else ""
+		val conventionalIdle = "$baseName.idle.motion3.json"
+		val generatedIdle = conventionalIdle.takeIf { it in motionFiles && parameters.keys.any { id -> id in moduleMarkers } }
+		val idleWhenTrackingLost = generatedIdle ?: ir.clips.asSequence()
+			.filter { it.group == "Idle" && it.loop }
+			.map { "$baseName.${it.file}.motion3.json" }
+			.filter { it in motionFiles }
+			.singleOrNull().orEmpty()
 		val hotkeys = motionFiles.map { file ->
 			val name = motionNames[file]?.takeIf(String::isNotBlank) ?: file.removePrefix("$baseName.").removeSuffix(".motion3.json")
 			hotkey(file, name, "TriggerAnimation")
