@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -22,7 +23,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -39,14 +42,19 @@ import io.github.psd2live.ui.components.cross
 import io.github.psd2live.ui.components.undoArrow
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.views.texture.AccentButton
+import io.github.psd2live.ui.views.texture.AccentSplitButton
 import io.github.psd2live.ui.views.texture.BarChip
 import io.github.psd2live.ui.views.texture.BarDivider
 import io.github.psd2live.ui.views.texture.BarTooltip
 import io.github.psd2live.ui.views.texture.FloatingBar
+import io.github.psd2live.ui.views.texture.FloatingMenu
+import io.github.psd2live.ui.views.texture.FloatingMenuRow
 import io.github.psd2live.ui.theme.Motion
 
 /** One button of a [SessionTopBar]: its label, the hint its tooltip adds, and whether it can run. */
 internal class SessionAction(val label: String, val onClick: () -> Unit, val enabled: Boolean = true, val hint: String? = null)
+
+internal class SessionApplyOptions(val label: String, val alternate: SessionAction)
 
 /**
  * The bar of an open edit session - the atlas's tile adjustments, a paint session - that drops in from the top of
@@ -68,6 +76,7 @@ internal fun BoxScope.SessionTopBar(
 	startInset: Dp = 0.dp,
 	endInset: Dp = 0.dp,
 	top: Dp = 8.dp,
+	applyOptions: SessionApplyOptions? = null,
 ) {
 	// The bar keeps saying what it said while it leaves, instead of "0 changed" on its way out.
 	val said = remember { arrayOf(summary, badge) }
@@ -83,9 +92,9 @@ internal fun BoxScope.SessionTopBar(
 			val margin = 8.dp.roundToPx()
 			val start = startInset.roundToPx() + margin
 			val room = constraints.maxWidth - start - endInset.roundToPx() - margin
-			val full = subcompose(false) { SessionBarContent(false, said[0], said[1], undo, redo, discard, apply) }.map { it.measure(loose) }
+			val full = subcompose(false) { SessionBarContent(false, said[0], said[1], undo, redo, discard, apply, applyOptions) }.map { it.measure(loose) }
 			val chosen = if (full.maxOf { it.width } <= room) full
-				else subcompose(true) { SessionBarContent(true, said[0], said[1], undo, redo, discard, apply) }.map { it.measure(loose) }
+				else subcompose(true) { SessionBarContent(true, said[0], said[1], undo, redo, discard, apply, applyOptions) }.map { it.measure(loose) }
 			val width = chosen.maxOf { it.width }
 			val height = chosen.maxOf { it.height }
 			val fits = width <= room
@@ -99,7 +108,7 @@ internal fun BoxScope.SessionTopBar(
 
 @Composable
 private fun SessionBarContent(compact: Boolean, summary: String, badge: String, undo: SessionAction, redo: SessionAction,
-                              discard: SessionAction, apply: SessionAction) {
+                              discard: SessionAction, apply: SessionAction, applyOptions: SessionApplyOptions?) {
 	val colors = LocalToolColors.current
 	FloatingBar {
 		BarTooltip(if (compact) summary else null) {
@@ -116,8 +125,30 @@ private fun SessionBarContent(compact: Boolean, summary: String, badge: String, 
 		SessionChip(redo, compact) { IconSessionRedo(it) }
 		BarDivider()
 		SessionChip(discard, compact) { IconSessionDiscard(it) }
-		AccentButton(if (compact) null else apply.label, apply.onClick, enabled = apply.enabled,
-			tooltip = tooltip(apply, compact), icon = { IconSessionApply(it) })
+		if (applyOptions == null) {
+			AccentButton(if (compact) null else apply.label, apply.onClick, enabled = apply.enabled,
+				tooltip = tooltip(apply, compact), icon = { IconSessionApply(it) })
+		} else {
+			var menu by remember(apply.enabled) { mutableStateOf(false) }
+			Box {
+				AccentSplitButton(
+					label = apply.label,
+					icon = { IconSessionApply(it) },
+					onClick = { menu = false; apply.onClick() },
+					open = menu && apply.enabled,
+					onMenu = { menu = !menu },
+					enabled = apply.enabled,
+					tooltip = tooltip(apply, compact),
+					menuTooltip = applyOptions.label,
+					showLabel = !compact,
+				)
+				val alternate = applyOptions.alternate
+				FloatingMenu(expanded = menu && apply.enabled, onDismiss = { menu = false }, alignment = Alignment.TopEnd) {
+					FloatingMenuRow(alternate.label, { menu = false; alternate.onClick() },
+						enabled = apply.enabled && alternate.enabled, description = alternate.hint)
+				}
+			}
+		}
 	}
 }
 

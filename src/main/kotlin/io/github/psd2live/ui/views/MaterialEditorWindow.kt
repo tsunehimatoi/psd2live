@@ -207,7 +207,7 @@ internal fun MaterialEditor(item: MaterialItem, state: PSD2LiveState, vm: PSD2Li
 			ShortcutAction.CANCEL -> if (menuAt != null) menuAt = null else editor.cancel()
 			ShortcutAction.FINISH_PATH -> when {
 				editor.paintTransform != null -> editor.applyPaintTransform()
-				!editor.finishPaintPolygon() -> editor.promptCommitPaintSession()
+				!editor.finishPaintPolygon() -> editor.commitPaintSession()
 			}
 			ShortcutAction.SELECT_ALL -> editor.selectAllPaint()
 			ShortcutAction.INVERT_SELECTION -> editor.invertPaintSelection()

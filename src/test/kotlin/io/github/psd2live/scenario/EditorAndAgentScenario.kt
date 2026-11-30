@@ -1,8 +1,10 @@
 package io.github.psd2live.scenario
 
+import androidx.compose.ui.graphics.Color
 import io.github.psd2live.agent.AgentToolProfile
 import io.github.psd2live.agent.createAgentMcpServer
 import io.github.psd2live.application.*
+import io.github.psd2live.core.RasterPaintEngine
 import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.ui.state.DesktopWorkspace
 import io.github.psd2live.ui.state.PSD2LiveViewModel
@@ -108,6 +110,59 @@ class EditorAndAgentScenario {
 			assertFalse(canvas.paintWorking)
 			assertNull(canvas.error)
 		}
+	}
+
+	@Test fun canvasPaintRebuildsByDefaultAndCanKeepTheExistingMesh() = editor {
+		workspace.importPsd(Characters.headPsd(temp).toString(), true)
+		consistent("imported for painting")
+		val before = workspace.captureQueries()
+		val layers = assertNotNull(before.layoutState()).layers
+		val layerId = layers.single { it.name == "face" }.id.raw
+		val layerIds = layers.mapTo(HashSet()) { it.id.raw }
+		val rig = assertNotNull(vm.state.value.previewModel).rig
+		val drawableId = rig.ownLayerIdByDrawableId.entries.single { it.value == layerId }.key
+		fun mesh(queries: WorkspaceQueries) = assertNotNull(
+			queries.currentPuppet()?.drawables?.single { it.id.raw == drawableId }?.mesh)
+		val originalMesh = mesh(before)
+		val originalHead = workspace.history().headNodeId
+		val outsideX = 56
+		val brushY = 24
+		val color = Color(0xFF3366CC)
+		val rgba = listOf(0x33, 0x66, 0xCC, 0xFF)
+		assertEquals(0, before.sampleSourceColor(layerId, outsideX, brushY).last())
+
+		suspend fun paint(apply: (io.github.psd2live.ui.CanvasEditor) -> Unit): WorkspaceQueries {
+			val nodeCount = workspace.history().nodes.size
+			withContext(Dispatchers.Main) {
+				val canvas = vm.canvasEditor
+				val session = assertNotNull(canvas.startPaintSession(layerId, forceReload = true))
+				assertTrue(canvas.canRebuildPaintMesh)
+				session.beginStroke()
+				session.segment(32.5f, brushY + 0.5f, 58.5f, brushY + 0.5f,
+					RasterPaintEngine.Tip(4f), color, 1f, erase = false)
+				session.recordStroke("Extend the painted layer")
+				assertTrue(session.isDirty)
+				apply(canvas)
+			}
+			consistent("committed paint")
+			assertEquals(nodeCount + 1, workspace.history().nodes.size)
+			return workspace.captureQueries()
+		}
+
+		val rebuilt = paint { it.commitPaintSession() }
+		assertEquals(layerIds, assertNotNull(rebuilt.layoutState()).layers.mapTo(HashSet()) { it.id.raw })
+		assertEquals(rgba, rebuilt.sampleSourceColor(layerId, outsideX, brushY))
+		assertFalse(originalMesh.positions.contentEquals(mesh(rebuilt).positions))
+
+		workspace.checkoutHistory(originalHead, MutationAuthor.USER)
+		consistent("original paint history restored")
+		val kept = paint { it.commitPaintSession(rebuildMesh = false) }
+		val overflow = assertNotNull(kept.layoutState()).layers.single { it.id.raw !in layerIds }
+		assertEquals(0, kept.sampleSourceColor(layerId, outsideX, brushY).last())
+		assertEquals(rgba, kept.sampleSourceColor(overflow.id.raw, outsideX, brushY))
+		val keptMesh = mesh(kept)
+		assertContentEquals(originalMesh.positions, keptMesh.positions)
+		assertContentEquals(originalMesh.indices, keptMesh.indices)
 	}
 
 	@Test fun presetPatchesKeepTheCommittedJournalEvenWithStalePreviewMetadata() = editor {

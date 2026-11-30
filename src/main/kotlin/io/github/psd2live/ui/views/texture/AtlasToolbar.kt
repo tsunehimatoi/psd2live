@@ -245,6 +245,7 @@ internal fun AccentSplitButton(
 	tooltip: String? = null,
 	menuTooltip: String? = null,
 	emphasis: Boolean = false,
+	showLabel: Boolean = true,
 ) {
 	val colors = LocalToolColors.current
 	val height = if (emphasis) 28.dp else 24.dp
@@ -281,8 +282,10 @@ internal fun AccentSplitButton(
 				verticalAlignment = Alignment.CenterVertically,
 			) {
 				icon(tint)
-				Spacer(Modifier.width(if (emphasis) 6.dp else 5.dp))
-				Text(label, color = tint, fontSize = if (emphasis) 12.sp else 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+				if (showLabel) {
+					Spacer(Modifier.width(if (emphasis) 6.dp else 5.dp))
+					Text(label, color = tint, fontSize = if (emphasis) 12.sp else 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+				}
 			}
 		}
 		Box(Modifier.width(0.5.dp).height(height).background(colors.accent.copy(alpha = if (enabled) 0.4f else 0.15f)))

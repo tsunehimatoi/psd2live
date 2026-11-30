@@ -1509,6 +1509,8 @@ internal fun BoxScope.PaintSessionBar(editor: CanvasEditor, modeBarWidth: Int, e
     val canUndo = session != null && step > 0 && session.canUndo()
     val canRedo = session != null && step < strokes - 1 && session.canRedo()
     val dirty = session?.isDirty == true
+    val canApply = dirty && !editor.busy && !editor.paintWorking
+    val rebuild = editor.canRebuildPaintMesh
     val keymap = editor.state.keymap
     val density = LocalDensity.current
     SessionTopBar(
@@ -1528,8 +1530,21 @@ internal fun BoxScope.PaintSessionBar(editor: CanvasEditor, modeBarWidth: Int, e
             tr("editor.paint.redoHint", keymap.labelFor(ShortcutAction.REDO))),
         discard = SessionAction(tr("texture.session.discard"), { editor.discardPaintSession(); focus() }, dirty,
             tr("editor.paint.discardHint")),
-        apply = SessionAction(tr("texture.session.apply"), { editor.promptCommitPaintSession(); focus() }, dirty && !editor.busy,
-            tr("editor.paint.applyHint")),
+        apply = SessionAction(
+            tr(if (rebuild) "editor.paint.applyRebuild" else "texture.session.apply"),
+            { editor.commitPaintSession(rebuild); focus() },
+            canApply,
+            tr(when {
+                !rebuild -> "editor.paint.applyHint"
+                session?.handle?.materialId != null -> "editor.paint.applyRebuildSharedHint"
+                else -> "editor.paint.applyRebuildHint"
+            }),
+        ),
+        applyOptions = if (rebuild) SessionApplyOptions(
+            tr("editor.paint.applyOptions"),
+            SessionAction(tr("editor.paint.applyKeepMesh"), { editor.commitPaintSession(rebuildMesh = false); focus() }, canApply,
+                tr("editor.paint.applyKeepMeshHint")),
+        ) else null,
         startInset = with(density) { (modeBarWidth + 8.dp.roundToPx()).toDp() },
         endInset = with(density) { if (endBarWidth > 0) (endBarWidth + 8.dp.roundToPx()).toDp() else 0.dp },
     )

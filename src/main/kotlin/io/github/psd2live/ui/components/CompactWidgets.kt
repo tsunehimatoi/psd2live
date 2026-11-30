@@ -88,8 +88,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
@@ -833,6 +836,7 @@ fun CompactButton(
 	danger: Boolean = false,
 	leadingIcon: (@Composable () -> Unit)? = null,
 	height: Dp = 26.dp,
+	shape: Shape = RoundedCornerShape(Corners.Control),
 ) {
 	val colors = LocalToolColors.current
 	val typography = LocalToolTypography.current
@@ -868,8 +872,8 @@ fun CompactButton(
 	Box(
 		modifier = modifier
 			.height(height)
-			.background(bgColor, RoundedCornerShape(Corners.Control))
-			.border(BorderStroke(1.dp, borderColor), RoundedCornerShape(Corners.Control))
+			.background(bgColor, shape)
+			.border(BorderStroke(1.dp, borderColor), shape)
 			.hoverable(interactionSource)
 			.clickable(enabled = enabled, interactionSource = interactionSource, indication = null) { onClick() }
 			.handCursor(enabled)
@@ -896,6 +900,33 @@ fun CompactButton(
 				textAlign = TextAlign.Center,
 			)
 		}
+	}
+}
+
+@Composable
+internal fun CompactSplitButton(
+	text: String,
+	onClick: () -> Unit,
+	optionsLabel: String,
+	modifier: Modifier = Modifier,
+	enabled: Boolean = true,
+	leadingIcon: (@Composable () -> Unit)? = null,
+	height: Dp = 26.dp,
+	options: @Composable ColumnScope.(dismiss: () -> Unit) -> Unit,
+) {
+	var open by remember(enabled) { mutableStateOf(false) }
+	val tint = if (enabled) LocalToolColors.current.textMuted else LocalToolColors.current.textDisabled
+	Box(modifier) {
+		Row {
+			CompactButton(text, { open = false; onClick() }, Modifier.weight(1f), enabled, isPrimary = true,
+				leadingIcon = leadingIcon, height = height, shape = RoundedCornerShape(topStart = Corners.Control, bottomStart = Corners.Control))
+			CompactIconButton({ open = !open },
+				enabled = enabled, tooltip = optionsLabel, size = height,
+				shape = RoundedCornerShape(topEnd = Corners.Control, bottomEnd = Corners.Control), label = optionsLabel) {
+				IconChevron(expanded = true, tint = tint)
+			}
+		}
+		AppDropdownMenu(expanded = open && enabled, onDismissRequest = { open = false }) { options { open = false } }
 	}
 }
 
@@ -979,6 +1010,8 @@ fun CompactIconButton(
 	enabled: Boolean = true,
 	tooltip: String? = null,
 	size: Dp = 24.dp,
+	shape: Shape = RoundedCornerShape(Corners.Control),
+	label: String? = null,
 	content: @Composable () -> Unit,
 ) {
 	val colors = LocalToolColors.current
@@ -998,10 +1031,11 @@ fun CompactIconButton(
 		Box(
 			modifier = (if (tooltip.isNullOrBlank()) modifier else Modifier)
 				.size(size)
-				.background(bgColor, RoundedCornerShape(Corners.Control))
-				.border(BorderStroke(1.dp, if (isHovered && enabled) colors.borderHover else colors.border), RoundedCornerShape(Corners.Control))
+				.background(bgColor, shape)
+				.border(BorderStroke(1.dp, if (isHovered && enabled) colors.borderHover else colors.border), shape)
 				.hoverable(interactionSource)
 				.clickable(enabled = enabled, interactionSource = interactionSource, indication = null) { onClick() }
+				.then(if (label == null) Modifier else Modifier.semantics { contentDescription = label })
 				.handCursor(enabled),
 			contentAlignment = Alignment.Center,
 		) {

@@ -55,11 +55,13 @@ import io.github.psd2live.ui.SkeletonEditSubTool
 import io.github.psd2live.ui.SkeletonPoseSubTool
 import io.github.psd2live.ui.WarpAddTo
 import io.github.psd2live.ui.WarpSizeStrategy
+import io.github.psd2live.ui.components.AppMenuItem
 import io.github.psd2live.ui.components.CompactButton
 import io.github.psd2live.ui.components.CompactCheckbox
 import io.github.psd2live.ui.components.CompactDropdown
 import io.github.psd2live.ui.components.CompactNumberSpinner
 import io.github.psd2live.ui.components.CompactSectionHeader
+import io.github.psd2live.ui.components.CompactSplitButton
 import io.github.psd2live.ui.components.CompactToggleChip
 import io.github.psd2live.ui.components.HexField
 import io.github.psd2live.ui.components.PAINT_SWATCHES
@@ -563,7 +565,7 @@ internal fun ToolDetailsView(
                 CanvasTool.PAINT_BRUSH, CanvasTool.PAINT_PENCIL, CanvasTool.PAINT_ERASER,
                 CanvasTool.PAINT_BUCKET, CanvasTool.PAINT_EYEDROPPER,
                 CanvasTool.PAINT_SHAPE -> {
-                    PaintToolDetailsColumn(editor, target)
+                    PaintToolDetailsColumn(editor, target) { viewModel.requestCanvasFocus(state.activeCanvas.id) }
                 }
                 else -> Unit
             }
@@ -685,7 +687,7 @@ private fun PreciseTransformColumn(editor: CanvasEditor) {
 }
 
 @Composable
-private fun PaintToolDetailsColumn(editor: CanvasEditor, target: CanvasTarget?) {
+private fun PaintToolDetailsColumn(editor: CanvasEditor, target: CanvasTarget?, focus: () -> Unit) {
     val colors = LocalToolColors.current
     val typography = LocalToolTypography.current
     val paintT = editor.paintTarget()
@@ -787,7 +789,6 @@ private fun PaintToolDetailsColumn(editor: CanvasEditor, target: CanvasTarget?) 
         Divider(color = colors.divider, thickness = 0.5.dp)
 
         // Actions
-        val hasSession = editor.paintSession != null
         val uncommittedCount = editor.paintSession?.strokeCount ?: 0
         if (io.github.psd2live.core.DepthSplit.isFrontLayer(editor.state.previewModel, editor.paintSession?.layerId)) {
             Text(tr("editor.depthSplit.paintHint"), style = typography.caption, color = colors.textMuted)
@@ -796,7 +797,12 @@ private fun PaintToolDetailsColumn(editor: CanvasEditor, target: CanvasTarget?) 
             Spacer(Modifier.height(4.dp))
 
             // Discard and apply side by side, as the session bar at the top of the canvas has them.
-            val pending = hasSession && (editor.paintSession?.isDirty == true || uncommittedCount > 0)
+            val pending = editor.paintSession?.isDirty == true
+            val canApply = pending && !editor.busy && !editor.paintWorking
+            fun applyPaint(rebuild: Boolean = editor.canRebuildPaintMesh) {
+                editor.commitPaintSession(rebuild)
+                focus()
+            }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 CompactButton(
                     text = tr("texture.session.discard"),
@@ -806,15 +812,33 @@ private fun PaintToolDetailsColumn(editor: CanvasEditor, target: CanvasTarget?) 
                     modifier = Modifier.weight(1f),
                     height = 28.dp,
                 )
-                CompactButton(
-                    text = if (uncommittedCount > 0) tr("editor.paint.applyCount", uncommittedCount) else tr("editor.paint.apply"),
-                    onClick = { editor.promptCommitPaintSession() },
-                    enabled = pending,
-                    isPrimary = true,
-                    leadingIcon = { IconSessionApply(if (pending) colors.accentText else colors.textDisabled) },
-                    modifier = Modifier.weight(1.4f),
-                    height = 28.dp,
-                )
+                val icon: @Composable () -> Unit = { IconSessionApply(if (canApply) colors.accentText else colors.textDisabled) }
+                if (editor.canRebuildPaintMesh) {
+                    CompactSplitButton(
+                        text = tr("editor.paint.applyRebuild"),
+                        onClick = { applyPaint() },
+                        optionsLabel = tr("editor.paint.applyOptions"),
+                        enabled = canApply,
+                        leadingIcon = icon,
+                        modifier = Modifier.weight(2.5f),
+                        height = 28.dp,
+                    ) { dismiss ->
+                        AppMenuItem(text = tr("editor.paint.applyKeepMesh"), description = tr("editor.paint.applyKeepMeshHint")) {
+                            dismiss()
+                            applyPaint(rebuild = false)
+                        }
+                    }
+                } else {
+                    CompactButton(
+                        text = if (uncommittedCount > 0) tr("editor.paint.applyCount", uncommittedCount) else tr("editor.paint.apply"),
+                        onClick = { applyPaint() },
+                        enabled = canApply,
+                        isPrimary = true,
+                        leadingIcon = icon,
+                        modifier = Modifier.weight(1.4f),
+                        height = 28.dp,
+                    )
+                }
             }
         }
     }

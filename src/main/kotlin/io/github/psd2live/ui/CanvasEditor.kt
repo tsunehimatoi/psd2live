@@ -2351,14 +2351,22 @@ internal class CanvasEditor(
         paintInBackground { session.clear(name) }
     }
 
-    fun promptCommitPaintSession() {
+    val canRebuildPaintMesh: Boolean
+        get() {
+            val session = paintSession ?: return false
+            val preview = state.previewModel ?: return false
+            if (session.handle.paintsMaterial) return false
+            val layer = RasterPaintCommit.sourceLayerFor(preview, preview.analysis, session.layerId) ?: return false
+            return !DepthSplit.isFrontLayer(preview, layer.id.raw)
+        }
+
+    fun commitPaintSession(rebuildMesh: Boolean = canRebuildPaintMesh) {
         // A transform in hand lands first; the commit follows once it has.
-        if (paintTransform != null) { applyPaintTransform { promptCommitPaintSession() }; return }
+        if (paintTransform != null) { applyPaintTransform { commitPaintSession(rebuildMesh) }; return }
         if (paintWorking) return
         val session = paintSession ?: return
         if (!session.isDirty) return
-        // The layer keeps its meshes: the commit cuts the paint along them, what lies off them a new layer of its own.
-        viewModel.savePaintSession(session.handle, false, false, tr("editor.paint.commitSummary", session.layerName)) {
+        viewModel.savePaintSession(session.handle, rebuildMesh && canRebuildPaintMesh, false, tr("editor.paint.commitSummary", session.layerName)) {
             paintSession = startPaintSession(session.layerId, forceReload = true)
             isPainting = false
             paintStrokeStart = null
