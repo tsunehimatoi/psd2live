@@ -136,6 +136,7 @@ internal class GlCanvasRenderer(
 	private val lines = program(Shaders.LINE_VERTEX, Shaders.LINE_FRAGMENT)
 	private val points = program(Shaders.POINT_VERTEX, Shaders.POINT_FRAGMENT)
 	private val textures = IdentityHashMap<BufferedImage, Int>()
+	private var pageCollectionPending = false
 	private val views = HashMap<String, View>()
 	private val lineVao: Int
 	private val lineInstances: Int
@@ -276,7 +277,9 @@ internal class GlCanvasRenderer(
 	}
 
 	/** Frees what [viewId] holds on the GPU; the next render for it starts over. */
-	fun release(viewId: String) {
+	fun release(viewId: String) = release(viewId, handoffInFrame = false)
+
+	internal fun release(viewId: String, handoffInFrame: Boolean) {
 		val view = views.remove(viewId) ?: return
 		view.meshes.values.forEach(::deleteMesh)
 		if (view.framebuffer != 0) GL30.glDeleteFramebuffers(view.framebuffer)
@@ -284,7 +287,9 @@ internal class GlCanvasRenderer(
 		if (view.depthStencil != 0) GL30.glDeleteRenderbuffers(view.depthStencil)
 		if (view.paintTexture != 0) GL11.glDeleteTextures(view.paintTexture)
 		view.rasters.values.forEach(GL11::glDeleteTextures)
-		if (view.pages.isNotEmpty()) dropUnusedTextures()
+		if (view.pages.isNotEmpty()) {
+			if (handoffInFrame) pageCollectionPending = true else dropUnusedTextures()
+		}
 	}
 
 	/** How many atlas page textures are on the GPU. */
@@ -312,8 +317,14 @@ internal class GlCanvasRenderer(
 		dropUnusedTextures()
 	}
 
+	/** Retire pages the frame's replacement views did not pick up. */
+	internal fun finishPageHandoff() {
+		if (pageCollectionPending) dropUnusedTextures()
+	}
+
 	/** Deletes the page textures no view holds; two views can show two atlases at once. */
 	private fun dropUnusedTextures() {
+		pageCollectionPending = false
 		if (textures.isEmpty()) return
 		val held = java.util.Collections.newSetFromMap(IdentityHashMap<BufferedImage, Boolean>())
 		for (view in views.values) held += view.pages

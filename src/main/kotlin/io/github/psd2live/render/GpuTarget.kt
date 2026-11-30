@@ -312,6 +312,16 @@ class GpuResources internal constructor(private val gpu: WindowGpu) {
 	private val targets = HashMap<String, GpuTarget>()
 	private val services = HashMap<Any, AutoCloseable>()
 	private var canvas: GlCanvasRenderer? = null
+	private var recordingWindowFrame = false
+
+	internal fun beginCanvasFrame() {
+		recordingWindowFrame = true
+	}
+
+	internal fun endCanvasFrame(contextCurrent: Boolean) {
+		recordingWindowFrame = false
+		if (contextCurrent) canvas?.finishPageHandoff()
+	}
 
 	internal val skia: DirectContext get() = checkNotNull(gpu.directContext()) { "No Skia context" }
 
@@ -343,7 +353,7 @@ class GpuResources internal constructor(private val gpu: WindowGpu) {
 	/** Frees [viewId]'s target and what the editing renderer keeps for it. */
 	fun release(viewId: String) {
 		targets.remove(viewId)?.dispose()
-		canvas?.release(viewId)
+		canvas?.release(viewId, handoffInFrame = recordingWindowFrame)
 	}
 
 	/**

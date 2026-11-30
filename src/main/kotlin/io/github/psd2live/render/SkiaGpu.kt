@@ -366,6 +366,7 @@ class WindowGpu internal constructor(
 				if (compositor !== composer) return inner.onRender(canvas, width, height, nanoTime)
 				presentation.begin()
 				var presented = false
+				var canvasFrame = false
 				try {
 					val started = System.nanoTime()
 					pacing.frame(started)
@@ -373,6 +374,11 @@ class WindowGpu internal constructor(
 					// Compose records before Skiko makes the context current (on Linux another window's may be): the
 					// canvases drawing in this render need the window's own.
 					val current = makeCurrent()
+					if (current) {
+						// Compose may dispose an old view and draw its replacement with the same atlas in this frame.
+						resources.beginCanvasFrame()
+						canvasFrame = true
+					}
 					drain()
 					if (compositor !== composer) return inner.onRender(canvas, width, height, nanoTime)
 					if (current) directContext()?.let(cacheBudget::apply)
@@ -388,7 +394,11 @@ class WindowGpu internal constructor(
 					frameStats.record(started, System.nanoTime())
 					if (GraphicsSettings.current.performanceOverlay) runCatching { PerformanceOverlay.draw(canvas, width, frameStats, contentScale, description) }
 					presented = true
-				} finally { presentation.end(presented) }
+				} finally {
+					try {
+						if (canvasFrame) resources.endCanvasFrame(isCurrent())
+					} finally { presentation.end(presented) }
+				}
 			}
 		}
 		installed = wrapper
