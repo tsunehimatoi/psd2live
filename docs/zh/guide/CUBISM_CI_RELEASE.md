@@ -41,7 +41,7 @@
 
 ## 发布一个版本
 
-发布前配置 `release-cubism` 环境、SDK 来源和访问密钥。下文以 `<version>` 表示目标版本号，例如 `3.8.5`。
+发布前配置 `release-cubism` 环境、SDK 来源和访问密钥。下文以 `<version>` 表示目标版本号，例如 `3.9.0`。
 
 1. **先提升版本号**。在 `build.gradle.kts` 中改 `version`，安装包与 `psd2live/version.properties` 会使用这个值。同步更新四份 `Messages*.properties` 中 `cli.usage` 的版本号和四份 `src/main/resources/whatsnew/<语言>.md` 的最新版本。`VersionConsistencyTest` 核对这些值。在 `docs/zh/CHANGELOG.md` 添加本版条目，并更新 `.github/release-notes.md`，中文在前，英文放在折叠的 `<details><summary>English</summary>` 内。发布时 `.github/scripts/release_notes.py` 会按附件生成下载区。提交并推送。
 2. 打开 Actions → **Release Cubism** → **Run workflow**，`version` 填 `<version>`（不带 `v`）。

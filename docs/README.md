@@ -42,6 +42,9 @@ docs/
 | [物理](zh/guide/PHYSICS.md) | 物理组来源、摆锤画布、输入输出、预置与导出 |
 | [模拟与烘焙](zh/guide/SIMULATION.md) | 布料 / 头发的 2D 模拟、顶点权重组、胶水角色，烘焙为参数、关键形与摆锤 |
 | [模拟图文教程](zh/guide/SIMULATION_TUTORIAL.md) | 从头发与服装预设开始，调整固定点权重、重新烘焙并检查导出效果 |
+| [参数操作与动画模板](zh/guide/ANIMATION_AUTHORING.md) | 录制参数控制器操作、保存与重映射动画模板 |
+| [物理烘焙](zh/guide/ANIMATION_BAKE.md) | 把模型物理烘焙为可编辑关键帧轨道 |
+| [音频口型烘焙](zh/guide/AUDIO_LIP_SYNC_BAKE.md) | 把本地 WAV 音频烘焙为可编辑口型轨道 |
 | [预设与修改器](zh/guide/MODIFIERS.md) | 预设与修改器用法 |
 | [变形路径（实验性）](zh/guide/DEFORM_PATHS.md) | 路径的创建、绑定与导出方式 |
 | [纹理高清化](zh/guide/TEXTURE_UPSCALE.md) | 本地 nunif 配置、参数与效果检查 |
@@ -68,6 +71,9 @@ docs/
 | [`.p2lrt` 2.0 格式](zh/spec/P2LRT_V2.md) | 分块容器、核心层与扩展层、演进规则 |
 | [文档层](zh/spec/DOCUMENT_LAYER.md) | 生成器依赖图、生成结果覆盖、缓存 |
 | [Rig 预设架构](zh/spec/RIG_PRESETS.md) | 部位、基础算法、模块与配方 |
+| [通用几何修改器分期设计](zh/spec/GEOMETRY_MODIFIERS.md) | 非破坏性几何修改器的文档求值、分期与导出 |
+| [修改器与手工编辑共存](zh/spec/MODIFIER_AUTHORING_AND_APPLY.md) | 修改器与手工编辑、增量覆盖及应用的契约 |
+| [布料模拟纹理方向](zh/spec/SIM_TEXTURE_DIRECTIONS.md) | 布料模拟纹理方向绘制数据与烘焙契约 |
 | [极简工作区与移动端（设计中）](zh/spec/LITE_WORKSPACE.md) | 零门槛精简界面、前后分层触控向导、MCP 接入与移动端分期方案 |
 
 ## Agent（MCP）
