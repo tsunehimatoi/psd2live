@@ -188,6 +188,11 @@ internal class SkeletonArap(private val rest: FloatArray, private val triangles:
 					}
 				}
 			}
+			// The same positive pivots scale both axes in every local/global iteration.
+			for (i in order.indices) {
+				val at = offset[i] + i
+				l[at] = 1.0 / l[at]
+			}
 			return l
 		}
 
@@ -203,13 +208,13 @@ internal class SkeletonArap(private val rest: FloatArray, private val triangles:
 					tx -= coefficient * sx[k]
 					ty -= coefficient * sy[k]
 				}
-				sx[i] = tx / l[row + i]
-				sy[i] = ty / l[row + i]
+				sx[i] = tx * l[row + i]
+				sy[i] = ty * l[row + i]
 			}
 			for (i in order.indices.reversed()) {
 				val row = offset[i]
-				val tx = sx[i] / l[row + i]
-				val ty = sy[i] / l[row + i]
+				val tx = sx[i] * l[row + i]
+				val ty = sy[i] * l[row + i]
 				x[order[i]] = tx
 				y[order[i]] = ty
 				for (k in columns[i]) {
@@ -228,7 +233,8 @@ internal class SkeletonArap(private val rest: FloatArray, private val triangles:
 		val y = DoubleArray(count) { (if (free[it]) seed else target)[it * 2 + 1].toDouble() }
 		val c = DoubleArray(count)
 		val s = DoubleArray(count)
-		val reflected = BooleanArray(count)
+		val signedCos = DoubleArray(count)
+		val signedSin = DoubleArray(count)
 		val dot = DoubleArray(count)
 		val cross = DoubleArray(count)
 		val mirrorDot = DoubleArray(count)
@@ -273,17 +279,24 @@ internal class SkeletonArap(private val rest: FloatArray, private val triangles:
 				// Orthogonal Procrustes in O(2), restricted to intentional folding. Merely
 				// disabling the area gate leaves the SO(2) fit fighting reflected material,
 				// introducing opposing rotations and wrinkles around the contact line.
-				reflected[i] = folding[i] && reflectionLength > rotationLength + 1e-10
-				val length = if (reflected[i]) reflectionLength else rotationLength
-				c[i] = if (length > 1e-12) (if (reflected[i]) mirrorDot[i] else dot[i]) / length else 1.0
-				s[i] = if (length > 1e-12) (if (reflected[i]) mirrorCross[i] else cross[i]) / length else 0.0
+				val reflected = folding[i] && reflectionLength > rotationLength + 1e-10
+				val length = if (reflected) reflectionLength else rotationLength
+				if (length > 1e-12) {
+					val reciprocal = 1.0 / length
+					c[i] = (if (reflected) mirrorDot[i] else dot[i]) * reciprocal
+					s[i] = (if (reflected) mirrorCross[i] else cross[i]) * reciprocal
+				} else {
+					c[i] = 1.0
+					s[i] = 0.0
+				}
+				signedCos[i] = if (reflected) -c[i] else c[i]
+				signedSin[i] = if (reflected) -s[i] else s[i]
 			}
 			for (e in solveEdges) {
 				val a = edgeA[e]; val b = edgeB[e]; val weight = edgeWeight[e]
 				val rx = edgeX[e]; val ry = edgeY[e]
-				val sa = if (reflected[a]) -1 else 1; val sb = if (reflected[b]) -1 else 1
-				val dx = weight * 0.5 * ((c[a] + c[b]) * rx - (sa * s[a] + sb * s[b]) * ry)
-				val dy = weight * 0.5 * ((s[a] + s[b]) * rx + (sa * c[a] + sb * c[b]) * ry)
+				val dx = weight * 0.5 * ((c[a] + c[b]) * rx - (signedSin[a] + signedSin[b]) * ry)
+				val dy = weight * 0.5 * ((s[a] + s[b]) * rx + (signedCos[a] + signedCos[b]) * ry)
 				bx[a] += dx; bx[b] -= dx; by[a] += dy; by[b] -= dy
 				if (!free[b]) { bx[a] += weight * x[b]; by[a] += weight * y[b] }
 				if (!free[a]) { bx[b] += weight * x[a]; by[b] += weight * y[a] }
