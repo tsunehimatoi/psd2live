@@ -1529,7 +1529,8 @@ internal object SkeletonRig {
 	 * The spans read past a failing one are the only extra work, and the result is each side's own.
 	 */
 	internal fun <K> fittedSides(ranges: Map<K, Pair<Float, Float>>, sampling: SkeletonSampling,
-		prefetch: (List<Pair<K, Float>>) -> Unit, width: Int = 1, at: (K, Float) -> FloatArray): Map<K, Pair<Int, Int>> {
+		prefetch: (List<Pair<K, Float>>) -> Unit, width: Int = 1,
+		rigidWitness: ((K, Float) -> FloatArray)? = null, at: (K, Float) -> FloatArray): Map<K, Pair<Int, Int>> {
 		class Side(val key: K, val limit: Float) {
 			val most = ceil(abs(limit) / sampling.minimumStepDegrees - 1e-6).toInt()
 			var found: Int? = if (most < 1) most else null
@@ -1537,11 +1538,26 @@ internal object SkeletonRig {
 			var span = 0
 			fun values(i: Int) = listOf(limit * i / n, limit * (i + 1) / n, limit * (i + 0.5f) / n)
 		}
+		val witnesses = HashMap<Pair<K, Float>, FloatArray>()
+		fun rejects(side: Side): Boolean {
+			val witness = rigidWitness ?: return false
+			fun points(value: Float) = witnesses.getOrPut(side.key to value) { witness(side.key, value) }
+			return (0 until side.n).any { span ->
+				val (a, b, middle) = side.values(span)
+				!straight(points(a), points(b), points(middle), sampling.tolerancePx)
+			}
+		}
 		val memo = HashMap<Pair<K, Float>, FloatArray>()
 		fun sample(key: K, value: Float) = memo.getOrPut(key to value) { at(key, value) }
 		val sides = ranges.map { (key, range) -> Side(key, range.first) to Side(key, range.second) }
 		val all = sides.flatMap { listOf(it.first, it.second) }
 		while (true) {
+			for (side in all) if (side.found == null && side.span == 0) {
+				// One rigid vertex outside tolerance disproves the entire subdivision. At the
+				// configured limit either answer returns this same count.
+				while (side.n < side.most && rejects(side)) side.n++
+				if (side.n == side.most) side.found = side.n
+			}
 			val open = all.filter { it.found == null }
 			if (open.isEmpty()) break
 			val ahead = maxOf(1, width / (open.size * 3))

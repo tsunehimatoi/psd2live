@@ -8,6 +8,26 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 
 class SkeletonJointRefinementTest {
+    @Test fun rigidSamplesRejectSubdivisionsWithoutChangingTheAcceptedGrid() {
+        val ranges = mapOf("arm" to (-75f to 95f))
+        val sampling = SkeletonSampling(tolerancePx = .75f)
+        fun points(angle: Float) = floatArrayOf(angle, angle * angle / 20f, angle, angle * angle / 14f)
+        var referenceCalls = 0
+        val expected = SkeletonRig.fittedSides(ranges, sampling, {}) { _, angle ->
+            referenceCalls++
+            points(angle)
+        }
+        var calls = 0
+        val result = SkeletonRig.fittedSides(ranges, sampling, {}, rigidWitness = { _, angle ->
+            points(angle).copyOf(2)
+        }) { _, angle ->
+            calls++
+            points(angle)
+        }
+        assertEquals(expected, result)
+        kotlin.test.assertTrue(calls < referenceCalls)
+    }
+
     @Test fun repeatedCutsKeepReferenceTopologyAndOriginalVertexWeights() {
         val rest = floatArrayOf(0f, 0f, 80f, 0f, 80f, 60f, 0f, 60f)
         val mesh = DrawableMesh(rest, rest.map { it / 100f }.toFloatArray(), intArrayOf(0, 1, 2, 0, 2, 3))

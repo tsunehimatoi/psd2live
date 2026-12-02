@@ -193,9 +193,31 @@ internal fun skinDrawable(
 	// Stance warps use normalized coordinates, while rotation homes use pixels. Measure the
 	// interpolation error in canvas pixels in both cases; a tolerance in normalized space would
 	// accept almost any inverse rotation arc and shrink the proximal limb between its keys.
+	// Rigid handles never receive an ARAP, template or fairing correction. Four extrema
+	// per bone supply exact counterexamples before a span needs a full surface solve.
+	val witnesses = if (flex != null) emptyList() else skins.indices.filter { skins[it].rigid }
+		.groupBy { skins[it].from }.values.flatMap { vertices ->
+			listOf(vertices.minBy { canvas[2 * it] }, vertices.maxBy { canvas[2 * it] },
+				vertices.minBy { canvas[2 * it + 1] }, vertices.maxBy { canvas[2 * it + 1] })
+		}.distinct()
+	fun rigidPoints(id: ParameterId, value: Float): FloatArray {
+		val posed = if (value == 0f) rest else worlds(base, mapOf(id to value), relevant)
+		val result = FloatArray(2 * witnesses.size)
+		val target = FloatArray(2)
+		for ((index, v) in witnesses.withIndex()) {
+			val local = bindFrom[v]
+			posed.getValue(deformerOf[skins[v].from]).apply(local[0], local[1], target, 0)
+			val atHome = inverse(posed.getValue(homeId), target[0], target[1])
+			val dx = atHome[0] - restBase[2 * v]
+			val dy = atHome[1] - restBase[2 * v + 1]
+			homeRest.apply(restBase[2 * v] + dx, restBase[2 * v + 1] + dy, result, 2 * index)
+		}
+		return result
+	}
 	val sides = RigBuildProfile.stage("skeleton: skin fit") {
 		fittedSides(ranges, sampling, { batch -> prefetch(batch.map { (id, value) -> mapOf(id to value) }) },
-			if (parallelSamples) Runtime.getRuntime().availableProcessors() else 1) { id, value ->
+			if (parallelSamples) Runtime.getRuntime().availableProcessors() else 1,
+			if (witnesses.isEmpty()) null else ::rigidPoints) { id, value ->
 			val deltas = solved(mapOf(id to value))
 			FloatArray(deltas.size).also { points ->
 				for (i in deltas.indices step 2) homeRest.apply(restBase[i] + deltas[i], restBase[i + 1] + deltas[i + 1], points, i)
