@@ -86,20 +86,22 @@ internal fun skinDrawable(
 		restBase[i + 1] = local[1]
 	}
 
-	val bindFrom = skins.mapIndexed { vertex, skin -> inverse(rest.getValue(deformerOf[skin.from]), canvas[vertex * 2], canvas[vertex * 2 + 1]) }
-	val bindTo = skins.mapIndexed { vertex, skin -> inverse(rest.getValue(deformerOf[skin.to]), canvas[vertex * 2], canvas[vertex * 2 + 1]) }
-	val restAngle = FloatArray(tree.size) { angleOf(rest.getValue(deformerOf[it])) }
+	val restWorlds = deformerOf.map(rest::getValue)
+	val bindFrom = skins.mapIndexed { vertex, skin -> inverse(restWorlds[skin.from], canvas[vertex * 2], canvas[vertex * 2 + 1]) }
+	val bindTo = skins.mapIndexed { vertex, skin -> inverse(restWorlds[skin.to], canvas[vertex * 2], canvas[vertex * 2 + 1]) }
+	val restAngle = FloatArray(tree.size) { angleOf(restWorlds[it]) }
 	val flexBones = flex?.chains?.flex
 	fun computeDeltas(values: Map<ParameterId, Float>): FloatArray {
 		if (RigBuildProfile.recording) RigBuildProfile.count("skeleton: skin sample")
 		val posed = if (values.isEmpty()) rest else RigBuildProfile.stage("skeleton: skin worlds") { worlds(base, values, relevant) }
 		val homeWorld = posed.getValue(homeId)
+		val boneWorlds = deformerOf.map(posed::getValue)
 		val out = FloatArray(canvas.size)
 		val scratch = FloatArray(2)
 		val other = FloatArray(2)
 		val target = FloatArray(canvas.size)
 		val seed = FloatArray(canvas.size)
-		val angles = FloatArray(tree.size) { angleOf(posed.getValue(deformerOf[it])) - restAngle[it] }
+		val angles = FloatArray(tree.size) { angleOf(boneWorlds[it]) - restAngle[it] }
 		// The flexible chains at this pose: each a curve through its bones' joints where their deformers put them.
 		val curved = flex?.let { binding ->
 			val posedBones = restBones.mapIndexed { i, bone ->
@@ -113,9 +115,10 @@ internal fun skinDrawable(
 			}
 			FloatArray(canvas.size).also { binding.placed(posedBones, it) }
 		}
+		val jointBends = curved != null || skins.any { !it.rigid && abs(SkeletonIk.wrap((angles[it.to] - angles[it.from]).toDouble())) >= 1e-4 }
 		fun follow(bone: Int, vertex: Int, bind: FloatArray, into: FloatArray) {
 			if (curved != null && flexBones!![bone] && flex.bound(vertex)) { into[0] = curved[vertex * 2]; into[1] = curved[vertex * 2 + 1] }
-			else posed.getValue(deformerOf[bone]).apply(bind[0], bind[1], into, 0)
+			else boneWorlds[bone].apply(bind[0], bind[1], into, 0)
 		}
 		for ((vertex, skin) in skins.withIndex()) {
 			follow(skin.from, vertex, bindFrom[vertex], scratch)
@@ -126,17 +129,17 @@ internal fun skinDrawable(
 			target[vertex * 2] = scratch[0]; target[vertex * 2 + 1] = scratch[1]
 			// The previous angular field is only an initial guess for ARAP, avoiding the
 			// collapsed LBS starting state at a tight bend. It no longer defines the final skin.
+			if (!jointBends) continue
 			if (skin.rigid) { seed[vertex * 2] = scratch[0]; seed[vertex * 2 + 1] = scratch[1] } else {
 				val joint = restBones[skin.to]
 				val p = SkeletonIk.rotate(canvas[vertex * 2].toDouble(), canvas[vertex * 2 + 1].toDouble(), joint.headX, joint.headY,
 					SkeletonIk.wrap((angles[skin.to] - angles[skin.from]).toDouble()) * skin.weight)
-				val local = inverse(rest.getValue(deformerOf[skin.from]), p[0].toFloat(), p[1].toFloat())
-				posed.getValue(deformerOf[skin.from]).apply(local[0], local[1], seed, vertex * 2)
+				val local = inverse(restWorlds[skin.from], p[0].toFloat(), p[1].toFloat())
+				boneWorlds[skin.from].apply(local[0], local[1], seed, vertex * 2)
 			}
 		}
 		// Carry cage residuals with the full parent affine transform, including stance
 		// foreshortening. Rotation alone would detach the correction from scaled limbs.
-		val jointBends = curved != null || skins.any { !it.rigid && abs(SkeletonIk.wrap((angles[it.to] - angles[it.from]).toDouble())) >= 1e-4 }
         val corrected = if (!jointBends) target else {
             val carry = deformerOf.map { id ->
 			val points = FloatArray(6)

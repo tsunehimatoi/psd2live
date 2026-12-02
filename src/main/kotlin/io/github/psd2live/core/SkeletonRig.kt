@@ -1322,7 +1322,7 @@ internal object SkeletonRig {
 		for (v in 0 until corrected.size / 2) if (closedFold[v]) {
 			corrected[v * 2] = guide[v * 2]; corrected[v * 2 + 1] = guide[v * 2 + 1]
 		}
-		RigBuildProfile.stage("skeleton: skin fairing") { surface.apply(corrected, jointTemplates.fairing(angles)) }
+		RigBuildProfile.stage("skeleton: skin fairing") { surface.apply(corrected, jointTemplates.fairing(angles, closedFold)) }
 		return corrected
 	}
 

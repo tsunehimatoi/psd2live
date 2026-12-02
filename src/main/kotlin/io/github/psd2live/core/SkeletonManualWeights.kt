@@ -29,19 +29,42 @@ data class SkeletonWeightMap private constructor(
     }
     private val lookup by lazy { weights.indices.associateBy { positions[it * 2] to positions[it * 2 + 1] } }
 
+    // Refined vertices may miss the exact-position lookup. The pose-independent coefficients
+    // are shared across all queries in this paint stroke, in the original triangle order.
+    private val barycentric by lazy {
+        FloatArray(triangles.size / 3 * 7).also { result ->
+            for (i in triangles.indices step 3) {
+                val a = 2 * triangles[i]
+                val b = 2 * triangles[i + 1]
+                val c = 2 * triangles[i + 2]
+                val j = i / 3 * 7
+                result[j] = positions[c]
+                result[j + 1] = positions[c + 1]
+                result[j + 2] = positions[b + 1] - positions[c + 1]
+                result[j + 3] = positions[c] - positions[b]
+                result[j + 4] = positions[c + 1] - positions[a + 1]
+                result[j + 5] = positions[a] - positions[c]
+                result[j + 6] = result[j + 2] * result[j + 5] + result[j + 3] * (positions[a + 1] - positions[c + 1])
+            }
+        }
+    }
+
     fun sample(x: Float, y: Float): Map<String, Float>? {
         lookup[x to y]?.let { return weights[it] }
-        for (i in triangles.indices step 3) {
-            val a = triangles[i]; val b = triangles[i + 1]; val c = triangles[i + 2]
-            val ax = positions[a * 2]; val ay = positions[a * 2 + 1]
-            val bx = positions[b * 2]; val by = positions[b * 2 + 1]
-            val cx = positions[c * 2]; val cy = positions[c * 2 + 1]
-            val det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
+        val coefficients = barycentric
+        for (j in coefficients.indices step 7) {
+            val det = coefficients[j + 6]
             if (kotlin.math.abs(det) < 1e-8f) continue
-            val u = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / det
-            val v = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / det
+            val dx = x - coefficients[j]
+            val dy = y - coefficients[j + 1]
+            val u = (coefficients[j + 2] * dx + coefficients[j + 3] * dy) / det
+            val v = (coefficients[j + 4] * dx + coefficients[j + 5] * dy) / det
             val w = 1f - u - v
             if (minOf(u, v, w) < -0.0001f) continue
+            val i = j / 7 * 3
+            val a = triangles[i]
+            val b = triangles[i + 1]
+            val c = triangles[i + 2]
             val result = mutableMapOf<String, Float>()
             for ((vertex, factor) in listOf(a to u, b to v, c to w)) for ((id, value) in weights[vertex])
                 result[id] = (result[id] ?: 0f) + value * factor.coerceAtLeast(0f)

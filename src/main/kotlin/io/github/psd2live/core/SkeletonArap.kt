@@ -115,6 +115,8 @@ internal class SkeletonArap(private val rest: FloatArray, private val triangles:
 		private val offset: IntArray
 		private val size: Int
 		private val linkSlot: IntArray
+		private val columns: Array<IntArray>
+		private val below: Array<IntArray>
 
 		init {
 			val neighbors = Array(count) { ArrayList<Int>() }
@@ -144,6 +146,24 @@ internal class SkeletonArap(private val rest: FloatArray, private val triangles:
 				val a = position[links[it].first]; val b = position[links[it].second]
 				offset[maxOf(a, b)] + minOf(a, b)
 			}
+			// Symbolic Cholesky fill: eliminating a column connects its remaining neighbours.
+			// Reuse these nonzero locations for all poses of this topology.
+			val graph = Array(order.size) { java.util.TreeSet<Int>() }
+			for ((a, b) in links) {
+				val x = position[a]
+				val y = position[b]
+				graph[minOf(x, y)].add(maxOf(x, y))
+			}
+			val lower = Array(order.size) { ArrayList<Int>() }
+			below = Array(order.size) { i ->
+				val rows = graph[i].toIntArray()
+				for ((index, row) in rows.withIndex()) {
+					lower[row].add(i)
+					for (j in index + 1 until rows.size) graph[row].add(rows[j])
+				}
+				rows
+			}
+			columns = Array(order.size) { lower[it].toIntArray() }
 		}
 
 		/** The Cholesky factor of the system with [diagonal] (by vertex) and the links' -[weights], or null when it is not positive definite. */
@@ -152,36 +172,52 @@ internal class SkeletonArap(private val rest: FloatArray, private val triangles:
 			for (k in order.indices) l[offset[k] + k] = diagonal(order[k])
 			for (i in weights.indices) l[linkSlot[i]] -= weights[i]
 			for (i in order.indices) {
-				val rowI = offset[i]
-				for (j in first[i] until i) {
-					val rowJ = offset[j]
-					var sum = l[rowI + j]
-					for (k in maxOf(first[i], first[j]) until j) sum -= l[rowI + k] * l[rowJ + k]
-					l[rowI + j] = sum / l[rowJ + j]
-				}
-				var pivot = l[rowI + i]
-				for (k in first[i] until i) pivot -= l[rowI + k] * l[rowI + k]
+				val iDiagonal = offset[i] + i
+				val pivot = l[iDiagonal]
 				if (!(pivot > 1e-300)) return null
-				l[rowI + i] = kotlin.math.sqrt(pivot)
+				val root = kotlin.math.sqrt(pivot)
+				l[iDiagonal] = root
+				val rows = below[i]
+				for (row in rows) l[offset[row] + i] /= root
+				for ((index, row) in rows.withIndex()) {
+					val base = offset[row]
+					val factor = l[base + i]
+					for (j in 0..index) {
+						val col = rows[j]
+						l[base + col] -= factor * l[offset[col] + i]
+					}
+				}
 			}
 			return l
 		}
 
-		/** Solves L Lᵀ x = [rhs] (by vertex) into [out] (by vertex), writing only the free vertices. */
-		fun solve(l: DoubleArray, rhs: DoubleArray, out: DoubleArray, scratch: DoubleArray) {
+		/** Solve both coordinates against the same factor, visiting its packed rows once. */
+		fun solve(l: DoubleArray, bx: DoubleArray, by: DoubleArray, x: DoubleArray, y: DoubleArray,
+		          sx: DoubleArray, sy: DoubleArray) {
 			for (i in order.indices) {
 				val row = offset[i]
-				var sum = rhs[order[i]]
-				for (k in first[i] until i) sum -= l[row + k] * scratch[k]
-				scratch[i] = sum / l[row + i]
+				var tx = bx[order[i]]
+				var ty = by[order[i]]
+				for (k in columns[i]) {
+					val coefficient = l[row + k]
+					tx -= coefficient * sx[k]
+					ty -= coefficient * sy[k]
+				}
+				sx[i] = tx / l[row + i]
+				sy[i] = ty / l[row + i]
 			}
 			for (i in order.indices.reversed()) {
 				val row = offset[i]
-				val value = scratch[i] / l[row + i]
-				scratch[i] = value
-				for (k in first[i] until i) scratch[k] -= l[row + k] * value
+				val tx = sx[i] / l[row + i]
+				val ty = sy[i] / l[row + i]
+				x[order[i]] = tx
+				y[order[i]] = ty
+				for (k in columns[i]) {
+					val coefficient = l[row + k]
+					sx[k] -= coefficient * tx
+					sy[k] -= coefficient * ty
+				}
 			}
-			for (i in order.indices) out[order[i]] = scratch[i]
 		}
 	}
 
@@ -202,7 +238,8 @@ internal class SkeletonArap(private val rest: FloatArray, private val triangles:
 		val nextX = x.copyOf()
 		val nextY = y.copyOf()
 		val factor = envelope?.factor({ diagonal[it] + penalty[it] }, linkWeights)
-		val scratch = DoubleArray(envelope?.order?.size ?: 0)
+		val sx = DoubleArray(envelope?.order?.size ?: 0)
+		val sy = DoubleArray(sx.size)
 		repeat(30) {
 			for (v in rotationVertices) {
                 dot[v] = 0.0
@@ -231,8 +268,8 @@ internal class SkeletonArap(private val rest: FloatArray, private val triangles:
                 }
 			}
 			for (i in rotationVertices) {
-				val rotationLength = hypot(dot[i], cross[i])
-				val reflectionLength = if (folding[i]) hypot(mirrorDot[i], mirrorCross[i]) else 0.0
+				val rotationLength = norm(dot[i], cross[i])
+				val reflectionLength = if (folding[i]) norm(mirrorDot[i], mirrorCross[i]) else 0.0
 				// Orthogonal Procrustes in O(2), restricted to intentional folding. Merely
 				// disabling the area gate leaves the SO(2) fit fighting reflected material,
 				// introducing opposing rotations and wrinkles around the contact line.
@@ -258,7 +295,7 @@ internal class SkeletonArap(private val rest: FloatArray, private val triangles:
                 nextX[v] = x[v]
                 nextY[v] = y[v]
             }
-			if (factor != null) { envelope!!.solve(factor, bx, nextX, scratch); envelope.solve(factor, by, nextY, scratch) }
+			if (factor != null) envelope!!.solve(factor, bx, by, nextX, nextY, sx, sy)
 			else { global(nextX, bx, penalty); global(nextY, by, penalty) }
 			val step = safeStep(x, y, nextX, nextY, folding)
 			var change = 0.0
@@ -269,6 +306,12 @@ internal class SkeletonArap(private val rest: FloatArray, private val triangles:
 			if (change < 1e-4) return pack(x, y)
 		}
 		return pack(x, y)
+	}
+
+	// Underflow here is below the solver's 1e-12 identity threshold.
+	private fun norm(x: Double, y: Double): Double {
+		val squared = x * x + y * y
+		return if (squared.isInfinite()) hypot(x, y) else kotlin.math.sqrt(squared)
 	}
 
 	private fun pack(x: DoubleArray, y: DoubleArray) = FloatArray(rest.size) { if (it % 2 == 0) x[it / 2].toFloat() else y[it / 2].toFloat() }
@@ -296,6 +339,7 @@ internal class SkeletonArap(private val rest: FloatArray, private val triangles:
 			val q = sign * (dux * dvy - duy * dvx)
 			val l = sign * (ux * dvy + dux * vy - uy * dvx - duy * vx)
 			val constant = sign * (ux * vy - uy * vx) - abs(restArea) * 0.01
+			if (q >= 0.0 && l >= 0.0) continue
 			if (constant <= 0.0) continue // a pre-existing invalid seed is not repaired by line search
 			fun cap(root: Double) { if (root > 0.0) step = minOf(step, root * 0.8) }
 			if (abs(q) < 1e-12) { if (l < 0.0) cap(-constant / l) } else {

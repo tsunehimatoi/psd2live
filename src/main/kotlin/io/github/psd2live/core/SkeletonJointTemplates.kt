@@ -17,6 +17,7 @@ internal class SkeletonJointTemplates(
 	private val bones: List<SkinBone>, roles: List<BoneRole>,
 ) {
 	private class Joint(val child: Int, val kind: String, val ux: Double, val uy: Double, val radius: Double, val center: Double)
+	private val profiles = java.util.concurrent.atomic.AtomicReferenceArray<Array<DoubleArray>?>(2 * skins.size)
 	private val joints: Map<Int, Joint>
 	private val boundary = BooleanArray(skins.size)
 
@@ -117,8 +118,13 @@ internal class SkeletonJointTemplates(
 			if (abs(axial) >= 3.0) continue
 			val transverse = side * (-x * joint.uy + y * joint.ux - joint.center) / joint.radius
 			val fraction = ((transverse + 1.0) * 0.5).coerceIn(0.0, 1.0)
-			val neutral = sample(joint.kind, 0.0, axial, fraction)
-			val posed = sample(joint.kind, abs(angle), axial, fraction)
+			// The rest coordinates and material side select a fixed section of the cage.
+			val slot = 2 * vertex + if (side > 0) 1 else 0
+			val profile = profiles.get(slot) ?: section(joint.kind, axial, fraction).also {
+				profiles.compareAndSet(slot, null, it)
+			}
+			val neutral = profile[0]
+			val posed = interpolate(profile, abs(angle))
 			val referenceRotation = abs(rotation)
 			val taper = 1.0 - widthGain
 			// Vanishing correction and tangent at either rigid end, including authored bands
@@ -155,8 +161,7 @@ internal class SkeletonJointTemplates(
 	}
 
 	/** Smooth the whole free joint surface, pinning the closed contact silhouette. */
-	fun fairing(angles: FloatArray): DoubleArray {
-		val closed = folding(angles, closed = true)
+	fun fairing(angles: FloatArray, closed: BooleanArray = folding(angles, closed = true)): DoubleArray {
 		return DoubleArray(skins.size) { v ->
 			val skin = skins[v]
 			if (skin.rigid || closed[v]) 0.0 else {
@@ -198,12 +203,6 @@ internal class SkeletonJointTemplates(
 			val side = if (angle > 0) 1.0 else -1.0
 			val half = Math.toRadians(angle * 0.5)
 			val depth = foldDepth(angle)
-			val points = skins.indices.filter { !skins[it].rigid && skins[it].to == joint.child }.mapNotNull { v ->
-				val x = canvas[v * 2] - bone.headX; val y = canvas[v * 2 + 1] - bone.headY
-				val s = (x * joint.ux + y * joint.uy) / joint.radius
-				val n = side * (-x * joint.uy + y * joint.ux - joint.center) / joint.radius
-				if (n <= 0.0 || abs(s) >= depth) null else v to s
-			}
 			val parentAngle = Math.toRadians(angles[bone.parent].toDouble())
 			val m = carry?.get(bone.parent) ?: doubleArrayOf(cos(parentAngle), -sin(parentAngle), sin(parentAngle), cos(parentAngle))
 			val nx = -joint.uy * cos(half) - joint.ux * sin(half)
@@ -211,9 +210,14 @@ internal class SkeletonJointTemplates(
 			val cx = m[0] * nx + m[1] * ny; val cy = m[2] * nx + m[3] * ny
 			val length2 = cx * cx + cy * cy
 			if (length2 < 1e-10) continue
-			for ((v, s) in points) {
+			for (v in skins.indices) {
+				if (skins[v].rigid || skins[v].to != joint.child) continue
+				val rx = canvas[v * 2] - bone.headX
+				val ry = canvas[v * 2 + 1] - bone.headY
+				val s = (rx * joint.ux + ry * joint.uy) / joint.radius
+				val transverse = (-rx * joint.uy + ry * joint.ux - joint.center) / joint.radius
+				if (side * transverse <= 0.0 || abs(s) >= depth) continue
 				val rotation = Math.toRadians(angle * skins[v].weight)
-				val rx = canvas[v * 2] - bone.headX; val ry = canvas[v * 2 + 1] - bone.headY
 				val vx = cos(rotation) * rx - sin(rotation) * ry; val vy = sin(rotation) * rx + cos(rotation) * ry
 				val ox = seed[v * 2] - (m[0] * vx + m[1] * vy)
 				val oy = seed[v * 2 + 1] - (m[2] * vx + m[3] * vy)
@@ -221,7 +225,6 @@ internal class SkeletonJointTemplates(
 				// section of a constant-width limb onto one point. Project each rigid branch
 				// onto the bend bisector, then saturate locally to keep the contact line short.
 				// Opposite axial coordinates meet, but successive sections keep material order.
-				val transverse = (-rx * joint.uy + ry * joint.ux - joint.center) / joint.radius
 				val t = joint.radius * smoothUnitLimit(transverse * cos(half) + side * abs(s) * abs(sin(half)))
 				val normal = side * (-rx * joint.uy + ry * joint.ux - joint.center) / joint.radius
 				// The silhouette closes fully. The interior fades into it rather than being
@@ -258,18 +261,21 @@ internal class SkeletonJointTemplates(
 					f[0] to Row(f[1].toDouble(), f[2].toDouble(), f.drop(5).map(String::toDouble).toDoubleArray())
 				}.toList().groupBy({ it.first }, { it.second }).mapValues { (_, rows) -> rows.groupBy { it.angle } } }
 		}
-		internal fun sample(kind: String, angle: Double, axial: Double, fraction: Double): DoubleArray {
+		internal fun sample(kind: String, angle: Double, axial: Double, fraction: Double): DoubleArray =
+			interpolate(section(kind, axial, fraction), angle)
+
+		private fun section(kind: String, axial: Double, fraction: Double): Array<DoubleArray> {
 			val rows = cages.getValue(kind)
-			val a = angle.coerceIn(0.0, 150.0); val s = axial.coerceIn(-3.0, 3.0)
-			val lo = kotlin.math.floor(a / 15.0) * 15.0; val hi = minOf(lo + 15.0, 150.0)
-			fun atAngle(value: Double): DoubleArray {
+			val s = axial.coerceIn(-3.0, 3.0)
+			return Array(11) { sample ->
+				val value = sample * 15.0
 				val profile = rows.getValue(value)
 				val index = kotlin.math.floor((s + 3.0) * 4.0).toInt().coerceIn(0, profile.size - 2)
 				val t = ((s - profile[index].axial) * 4.0).coerceIn(0.0, 1.0)
 				fun atRow(row: Row, axis: Int) = row.coordinates[axis] * (1.0 - fraction) + row.coordinates[axis + 2] * fraction
 				// Uniform cubic Hermite interpolation with centred derivatives: a shared
 				// tangent at every sampled section instead of piecewise-linear contour kinks.
-				return DoubleArray(2) { axis ->
+				DoubleArray(2) { axis ->
 					fun value(i: Int) = atRow(profile[i.coerceIn(profile.indices)], axis)
 					val a = value(index); val b = value(index + 1)
 					val da = if (index == 0) b - a else (b - value(index - 1)) * 0.5
@@ -278,12 +284,18 @@ internal class SkeletonJointTemplates(
 					(2 * t3 - 3 * t2 + 1) * a + (t3 - 2 * t2 + t) * da + (-2 * t3 + 3 * t2) * b + (t3 - t2) * db
 				}
 			}
-			val lower = atAngle(lo); val upper = atAngle(hi)
-			val t = if (hi == lo) 0.0 else (a - lo) / (hi - lo)
-			val previous = atAngle(maxOf(lo - 15.0, 0.0)); val next = atAngle(minOf(hi + 15.0, 150.0))
+		}
+
+		private fun interpolate(profile: Array<DoubleArray>, angle: Double): DoubleArray {
+			val a = angle.coerceIn(0.0, 150.0)
+			val lo = kotlin.math.floor(a / 15.0).toInt()
+			val hi = minOf(lo + 1, 10)
+			val lower = profile[lo]; val upper = profile[hi]
+			val t = if (hi == lo) 0.0 else (a - lo * 15.0) / 15.0
+			val previous = profile[maxOf(lo - 1, 0)]; val next = profile[minOf(hi + 1, 10)]
 			return DoubleArray(2) {
-				val da = if (lo == 0.0) upper[it] - lower[it] else (upper[it] - previous[it]) * .5
-				val db = if (hi == 150.0) upper[it] - lower[it] else (next[it] - lower[it]) * .5
+				val da = if (lo == 0) upper[it] - lower[it] else (upper[it] - previous[it]) * .5
+				val db = if (hi == 10) upper[it] - lower[it] else (next[it] - lower[it]) * .5
 				val t2 = t * t; val t3 = t2 * t
 				(2 * t3 - 3 * t2 + 1) * lower[it] + (t3 - 2 * t2 + t) * da + (-2 * t3 + 3 * t2) * upper[it] + (t3 - t2) * db
 			}

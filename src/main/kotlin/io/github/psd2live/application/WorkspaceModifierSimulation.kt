@@ -33,28 +33,19 @@ internal object WorkspaceModifierSimulation {
             val indices = stack.instances.indices.filter { index -> stack.instances[index].let {
                 it.enabled && it.type == "simulation" && it.id !in stack.appliedNodes
             } }
-            // With one simulation, validate its upstream before invoking the archived provider.
-            // Calling it with the old stamp would send a knowingly stale request to the worker.
-            if (indices.size == 1) {
-                val index = indices.single()
-                val previous = requireNotNull(evaluated.modifierEvaluation)
-                val before = previous.outputs.getOrNull(index - 1) ?: previous.authored
-                pipeline.reuseModifierInputs(evaluated)
-                val overlay = document.rigEdits.copy(modifierStack = stack.prefix(index).toJson())
-                val prefix = pipeline.buildPreview(document.source, document.config().copy(rigEdits = overlay),
-                    ProgressListener { _, _ -> work.checkpoint() }, evaluated.modifierAuthorAtlas ?: evaluated.atlas)
-                val result = requireNotNull(prefix.modifierEvaluation)
-                val input = result.outputs.lastOrNull() ?: result.authored
-                val instance = stack.instances[index]
-                val fingerprint = retainedFingerprint(instance, before, input)
-                if (fingerprint != null) {
-                    draft.pipeline = pipeline
-                    return if (fingerprint == instance.inputFingerprint) document else {
-                        val refreshed = stack.update(instance.id) { it.copy(inputFingerprint = fingerprint) }
-                        document.copy(rigEdits = document.rigEdits.copy(modifierStack = refreshed.toJson()))
-                    }
-                }
+            val previous = requireNotNull(evaluated.modifierEvaluation)
+            var refreshed = stack
+            for (index in indices) {
+                val item = stack.instances[index]
+                val input = previous.outputs.getOrNull(index - 1) ?: previous.authored
+                val edit = RigSimEdit.fromJson(item.config)
+                val stamp = previous.simulationBakes[item.id]?.preparedStamp(input, item)
+                    ?: RigModifierInput.skinFingerprint(input, edit)
+                if (item.inputFingerprint != stamp) refreshed = refreshed.update(item.id) { it.copy(inputFingerprint = stamp) }
             }
+            pipeline.reuseModifierInputs(evaluated)
+            draft.pipeline = pipeline
+            return document.copy(rigEdits = document.rigEdits.copy(modifierStack = refreshed.toJson()))
         }
         if (retainPaintBake) {
             // Painting without auto_bake may update a stamp proved equivalent. A changed
@@ -65,37 +56,6 @@ internal object WorkspaceModifierSimulation {
         val next = prepare(document, stack, work, pipeline = pipeline, evaluated = evaluated)
         draft?.pipeline = pipeline
         return if (next == stack) document else document.copy(rigEdits = document.rigEdits.copy(modifierStack = next.toJson()))
-    }
-
-    /** A v2 stamp also includes authoring groups on unrelated meshes. Renew it only when
-     * both actual inputs agree after removing those groups and their disconnected glue. */
-    private fun retainedFingerprint(item: RigModifierInstance, before: RigIR, after: RigIR): String? {
-        val edit = RigSimEdit.fromJson(item.config)
-        val stamp = item.inputFingerprint ?: return null
-        if (edit.bake == null || SimBake.stale(RigSimulationWeights.apply(PuppetIr.toPuppet(after), item.config), edit)) return null
-        val fingerprint = RigModifierInput.simulationFingerprint(after, edit)
-        if (stamp == fingerprint) return stamp
-        if (!stamp.startsWith("simulation-v2:") || !RigModifierInput.simulationMatches(before, edit, stamp)) return null
-        fun comparable(input: RigIR): String {
-            val meshes = simulationMeshes(input, edit)
-            val groups = input.authoring.vertexGroups.filter { it.kind != "bone" || it.mesh in meshes }
-            val normalized = input.copy(authoring = input.authoring.copy(vertexGroups = groups),
-                glues = input.glues.filter { it.meshA in meshes })
-            return RigModifierInput.simulationFingerprint(normalized, edit)
-        }
-        return fingerprint.takeIf { comparable(before) == comparable(after) }
-    }
-
-    private fun simulationMeshes(input: RigIR, edit: RigSimEdit): Set<String> {
-        val meshes = (edit.targets + edit.colliders.map { it.mesh }).toMutableSet()
-        do {
-            val count = meshes.size
-            for (glue in input.glues) if (glue.meshA in meshes || glue.meshB in meshes) {
-                meshes += glue.meshA
-                meshes += glue.meshB
-            }
-        } while (count != meshes.size)
-        return meshes
     }
 
     fun prepare(document: WorkspaceDocument, stack: RigModifierStack, work: WorkspaceRasterWork,
@@ -192,10 +152,19 @@ internal object WorkspaceModifierSimulation {
         val deformers = bones.flatMapTo(hashSetOf()) { listOf(it.deformerId, it.deformerId + "Stance") }
         return stack.instances.withIndex().filter { (_, item) -> item.enabled && item.type == "simulation" &&
             item.id !in stack.appliedNodes }.all { (index, item) ->
-            if (item.inputFingerprint == null || snapshot.entries[index].status != ModifierStatus.ACTIVE) return@all false
+            if (!BakedSimulationReplay.eligible(item) || item.inputFingerprint == null ||
+                snapshot.entries[index].status != ModifierStatus.ACTIVE) return@all false
             val input = snapshot.outputs.getOrNull(index - 1) ?: snapshot.authored
             val sim = RigSimEdit.fromJson(item.config)
-            val targets = simulationMeshes(input, sim)
+            if (snapshot.simulationBakes[item.id]?.preparedStamp(input, item) == null &&
+                !RigModifierInput.simulationMatches(input, sim, item.inputFingerprint)) return@all false
+            val skin = stack.instances.indexOfFirst { it.enabled && it.type == SkeletonSkinModifier.TYPE }
+            if (skin < 0 || skin >= index || (skin + 1 until index).any { pos ->
+                    val node = stack.instances[pos]
+                    node.enabled && (node.type !in setOf("physics", "motion") || node.id in stack.appliedNodes ||
+                        !stack.overrides[node.id].isNullOrEmpty() || !BuiltinModifierPlugins.matches(node))
+                }) return@all false
+            val targets = RigModifierInput.simulationMeshes(input, sim)
             val parents = input.deformers.associate { it.id to it.parent }
             targets.none(meshes::contains) && input.meshes.filter { it.id in targets }.none { mesh ->
                 generateSequence(mesh.parent) { parents[it] }.any(deformers::contains)

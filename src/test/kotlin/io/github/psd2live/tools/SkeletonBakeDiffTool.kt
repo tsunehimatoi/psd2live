@@ -59,6 +59,7 @@ class SkeletonBakeDiffTool {
                 println("Archive exclusions: " + inactive.map { "${it.instance.type} ${it.status} ${it.error}" })
                 check(inactive.none { it.instance.type in setOf("skeleton.skin", "simulation", "rig.scaffold") ||
                     it.status == io.github.psd2live.core.modifier.ModifierStatus.MISSING_PLUGIN })
+                val versions = mutableListOf<Pair<io.github.psd2live.project.WorkspaceDocument, io.github.psd2live.core.RigPreviewModel>>()
                 repeat(4) { pass ->
                     val hits = cache.hits
                     val misses = cache.misses
@@ -88,10 +89,22 @@ class SkeletonBakeDiffTool {
                         "A modifier changed status after edit: " + result.entries.filter { it.status != io.github.psd2live.core.modifier.ModifierStatus.ACTIVE }
                             .map { it.instance.type to it.error }
                     }
+                    versions += studio.now.document to studio.now.model
                     println("archive edit ${pass+1}, ${bone.id}: ${elapsed} ms; hits=${cache.hits-hits} misses=${cache.misses-misses} canvasHits=${canvasCache.hits("skeleton canvas component")-canvasHits}")
                     RigBuildProfile.snapshot().filterValues { it.first >= 5 }.entries.sortedByDescending { it.value.first }
                         .take(45).forEach { (stage, time) -> println("  $stage: ${time.first.toInt()} ms") }
                 }
+                for ((document, warm) in versions) {
+                    val cold = runBlocking { io.github.psd2live.application.WorkspacePreviewBuilder(deferRuntimeBundles = true).build(document) }
+                    try {
+                        val compiler = io.github.psd2live.core.RigIrCompiler
+                        check(compiler.compile(warm, simulations = true) == compiler.compile(cold, simulations = true)) {
+                            "Cached edit differs from a fresh build"
+                        }
+                        check(cold.modifierEvaluation!!.entries.map { it.status } == evaluation.entries.map { it.status })
+                    } finally { cold.modifierBuildOwner?.close() }
+                }
+                println("Cold replay matched all four edited models")
             }
         }
     }
