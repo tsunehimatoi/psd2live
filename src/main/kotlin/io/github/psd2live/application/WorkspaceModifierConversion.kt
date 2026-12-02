@@ -155,7 +155,8 @@ internal object WorkspaceModifierConversion {
             stack = stack.add(type, version, targets, config, presetGroup = "converted", outputAliases = outputAliases)
             providers[type] = stack.instances.last().id
         }
-        add(RigSourceModifiers.SCAFFOLD, 1, buildJsonObject {
+        val scaffoldVersion = if (config.rigEdits.skeleton?.enabled == true) 2 else 1
+        add(RigSourceModifiers.SCAFFOLD, scaffoldVersion, buildJsonObject {
             if (config.featureDisplacementEnabled) put("featureDisplacement", true)
             if (config.hairSimulationFront) put("frontHairSway", false)
             if (config.hairSimulationBack) put("backHairSway", false)
@@ -191,7 +192,9 @@ internal object WorkspaceModifierConversion {
                 }
             })
         }
-        if (config.generateDeformers) for (area in listOf("body", "face", "eye", "brow", "mouth", "hair")) {
+        val areas = if (scaffoldVersion == 2) listOf("eye", "brow", "face", "body", "hair", "mouth")
+            else listOf("body", "face", "eye", "brow", "mouth", "hair")
+        if (config.generateDeformers) for (area in areas) {
             val base = config.recipe.base(area)
             val version = config.recipe.bases[area]?.takeIf { it.base == base.id }?.version ?: base.version
             if (area == "face" && fittedFace) {
