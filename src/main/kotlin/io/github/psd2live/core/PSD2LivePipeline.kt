@@ -465,7 +465,7 @@ class PSD2LivePipeline {
 			val baseRig = if (config.generationSource == null) RigBuilder.build(current.analysis, current.atlas, config, meshCache)
 				else generatedBase(current.analysis, config, progress, current.atlas).rig
 			val rig = baseRig.withRigEdits(config.rigEdits, config.layerVisibility, config.drawOrderOverrides, SeeThroughLayers.Settings.of(config))
-			val bundle = buildRuntimeBundle("psd2live-preview", current.analysis, current.atlas, rig, config).first
+			val bundle = previewBundle(current.analysis, current.atlas, rig, config)
 			return current.copy(rig = rig, config = config, runtimeBundle = bundle, sources = PreviewRigSources.of(baseRig))
 		}
 		val base = current.analysis.copy(layers = current.analysis.layers.filter { it.source !is MouthLipLayer })

@@ -34,12 +34,15 @@ class ArmSwingAlgorithm : ReadingModifierAlgorithmPlugin {
         val source = source(context, checkpoint)
         val targets = context.getValue("targets").jsonObject
         require(targets.keys == instance.targets.mapTo(hashSetOf()) { it.id })
+        val skinned = context["skeleton_targets"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content }.toSet()
+        require(targets.keys.containsAll(skinned))
+        val eligible = targets - skinned
         val provider = RigModifierInstance(scaffoldId, scaffold.type, scaffold.version, scaffold.targets,
             config = scaffold.config, outputAliases = scaffold.outputAliases, plugin = scaffold.plugin)
         val updates = mutableListOf<ModifierObjectUpdate<Deformer>>()
         for ((id, frame) in source.branches.armFrames) {
             checkpoint()
-            val members = targets.filterValues { source.branches.parents[it.jsonPrimitive.content]?.id == id }.keys
+            val members = eligible.filterValues { source.branches.parents[it.jsonPrimitive.content]?.id == id }.keys
             if (members.isEmpty()) continue
             val mesh = members.first()
             val liveId = ScaffoldBinding.deformerId(provider, mesh, id.raw)

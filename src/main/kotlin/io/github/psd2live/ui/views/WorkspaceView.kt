@@ -1,5 +1,7 @@
 package io.github.psd2live.ui.views
 
+import io.github.psd2live.ui.components.CompactButton
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -603,6 +605,14 @@ private fun HierarchyTreeList(
 	val treeDragState = remember { TreeDragState() }
 	val itemBoundsMap = remember { mutableMapOf<Any, ItemLayoutInfo>() }
 	var containerCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    viewModel.pendingSkeletonReparent?.let { change ->
+        androidx.compose.material.AlertDialog(
+            onDismissRequest = { viewModel.resolveSkeletonReparent(false) },
+            text = { Text(tr("skeleton.reparent", change.child)) },
+            confirmButton = { CompactButton(text = tr("materials.editor.apply"), onClick = { viewModel.resolveSkeletonReparent(true) }) },
+            dismissButton = { CompactButton(text = tr("action.cancel"), onClick = { viewModel.resolveSkeletonReparent(false) }) },
+        )
+    }
 	var treeRowCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 	var rulerSplitterCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 	val density = LocalDensity.current
@@ -1067,7 +1077,10 @@ private fun DeformerTreeItem(
 	}
 	val rowKey = rememberHierarchyRowKey(tailId, itemBoundsMap)
 
-	val isExpanded = expandedMap[headId] ?: true
+	val managed = model.rig.skeletonBinding?.bones.orEmpty().any { bone ->
+        chain.deformers.any { it.id == bone.deformer }
+    }
+	val isExpanded = expandedMap[headId] ?: (!managed || searchFilter.active)
 	val selectedInChain = chain.deformers.firstOrNull { it.id.raw == state.selectedDeformerId }
 	val isSelected = selectedInChain != null
 	val isAncestorOfSelected = !isSelected && chain.deformers.any { it.id.raw in selectedAncestorDeformerIds }

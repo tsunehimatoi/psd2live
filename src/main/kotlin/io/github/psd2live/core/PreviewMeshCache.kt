@@ -12,6 +12,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * ([prefetch]). The generator is a pure function of the key, so the order meshes are made in never shows.
  */
 class PreviewMeshCache(private val capacity: Int = 1024) {
+    internal val skeletonSkins = io.github.psd2live.format.compile.document.GenerationCache<SkeletonRig.Skin>(128)
     init { require(capacity > 0) }
 
     /** The rig builder's stage outputs for this pipeline ([RigStageCache]). */

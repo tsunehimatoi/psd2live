@@ -492,11 +492,8 @@ internal fun ModifierPresetControls(
     }
 
     if (category != ModifierPresetCategory.CUSTOM && countTier != ModifierCountTier.EMPTY) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            androidx.compose.material.Checkbox(checked = selection.skeleton,
-                onCheckedChange = { onSelect(selection.copy(skeleton = it)) }, enabled = controlsEnabled)
-            Text(tr("skeleton.tree.create"))
-        }
+        CompactCheckbox(checked = selection.skeleton, onCheckedChange = { onSelect(selection.copy(skeleton = it)) },
+            enabled = controlsEnabled, label = tr("skeleton.tree.create"))
     }
     // Dropdown 1: Preset type + reset button
     Row(

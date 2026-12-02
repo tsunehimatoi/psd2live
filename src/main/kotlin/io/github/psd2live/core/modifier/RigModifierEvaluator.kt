@@ -225,7 +225,7 @@ internal class RigModifierEvaluator(
                 saved.stack.appliedNodes[a.id] == stack.appliedNodes[b.id] &&
                 saved.stack.retryRevisions[a.id] == stack.retryRevisions[b.id] &&
                 saved.stack.initializationFailures[a.id] == stack.initializationFailures[b.id] &&
-                (reuseCapturedAuthorInputs || sameAuthorContext(b))
+                ((reuseCapturedAuthorInputs && b.type != SkeletonSkinModifier.TYPE) || sameAuthorContext(b))
         }?.size ?: 0
         val outputs = ArrayList<RigIR>()
         val instanceIds = stack.instances.mapTo(HashSet()) { it.id }
@@ -491,6 +491,9 @@ internal class RigModifierEvaluator(
 
     private fun validateOrder(stack: RigModifierStack, definitions: List<RigModifierDefinition?>) {
         val instances = stack.instances
+        require(instances.count { it.type == SkeletonSkinModifier.TYPE && it.enabled } <= 1) {
+            "The document skeleton can have only one active skin modifier"
+        }
         // Missing plugins still occupy an enabled position, so they count for explicit provider order.
         val lastEnabled = HashMap<String, Int>(instances.size)
         for ((index, instance) in instances.withIndex()) if (instance.enabled) lastEnabled[instance.id] = index

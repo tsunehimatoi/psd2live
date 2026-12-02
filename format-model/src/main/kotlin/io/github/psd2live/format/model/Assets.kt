@@ -167,3 +167,6 @@ public data class DeformPath(
 
 /** Per-vertex weights of [kind] (pin, stiffness, mass, damping, wind, goal) over one mesh. */
 public data class VertexGroup(val name: String, val mesh: String, val kind: String, val weights: Floats)
+
+/** Cubism-compatible rotation ID for an authored skeleton joint. */
+public fun skeletonDeformerId(id: String): String = "DeformSkel_${id.filter { it.isLetterOrDigit() || it == '_' }}"

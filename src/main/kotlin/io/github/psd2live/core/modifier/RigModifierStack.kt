@@ -242,9 +242,14 @@ internal data class RigModifierStack(
 
     /** Insert once for pre-skin documents. A removed or materialized node must stay removed. */
     fun withSkeleton(spec: io.github.psd2live.core.SkeletonSpec?): RigModifierStack {
-        if (spec == null || instances.any { it.type == SkeletonSkinModifier.TYPE } ||
+        if (spec == null ||
             "skeleton-skin" in retiredIds || appliedCapabilities.any { it.type == SkeletonSkinModifier.TYPE }) return this
         val targets = spec.bones.flatMap { it.drawableIds }.distinct().map { ModifierTarget("mesh", it) }
+        val existing = instances.firstOrNull { it.type == SkeletonSkinModifier.TYPE }
+        if (existing != null) {
+            if (targets.isEmpty() || existing.targets == targets || existing.id in appliedNodes) return this
+            return copy(instances = instances.map { if (it.id == existing.id) it.copy(targets = targets) else it })
+        }
         if (targets.isEmpty()) return this
         val id = if (instances.none { it.id == "skeleton-skin" }) "skeleton-skin" else null
         val appended = add(SkeletonSkinModifier.TYPE, 1, targets, id = id)

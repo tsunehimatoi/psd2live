@@ -458,7 +458,9 @@ internal class CanvasEditor(
 		private set
 
     private var skeletonEditing by mutableStateOf(false)
-    private var gestureSpec by mutableStateOf<io.github.psd2live.core.SkeletonSpec?>(null)
+    internal var gestureSpec by mutableStateOf<io.github.psd2live.core.SkeletonSpec?>(null)
+        private set
+    internal var gesturePuppet by mutableStateOf<PuppetModel?>(null)
     private var skeletonGestureState: String? = null
     val skeletonDraft get() = if (skeletonEditing) gestureSpec ?: committedSkeleton else null
 
@@ -642,6 +644,7 @@ internal class CanvasEditor(
         val expected = skeletonGestureState ?: return
         val candidate = gestureSpec
         gestureSpec = null
+        gesturePuppet = null
         skeletonGestureState = null
         if (commit && candidate != null && candidate != committedSkeleton)
             viewModel.setSkeleton(candidate, expected) { failure -> if (failure != null) error = failure }
@@ -761,6 +764,23 @@ internal class CanvasEditor(
 		editSkeletonDraft(SkeletonDraftIntent.PaintWeights(id, bone, listOf(point),
 			skeletonWeightRadius, skeletonWeightStrength, skeletonWeightBrushMode, skeletonWeightReplaceValue, capture = false))
 	}
+
+    fun gradientSkeletonWeights(start: Offset, end: Offset, viewport: CanvasViewport,
+                                initial: io.github.psd2live.core.SkeletonSpec) {
+        val id = skeletonWeightDrawableId ?: return
+        val bone = selectedBoneId ?: return
+        val map = initial.manualWeights[id] ?: return
+        val target = meshTarget(model, id) ?: return
+        val points = target.geometry.points
+        if (points.size != map.positions.size) return
+        val surface = map.weights.indices.map { v -> CanvasBrushPoint(points[v * 2], points[v * 2 + 1]) }
+        fun point(p: Offset) = CanvasBrushPoint(viewport.canvasX(p.x), viewport.canvasY(p.y))
+        val reach = CanvasWeightAuthoring.gradient(surface, point(start), point(end))
+        val base = FloatArray(map.weights.size) { map.weights[it][bone] ?: 0f }
+        val values = CanvasWeightAuthoring.apply(base, reach, CanvasWeightAuthoring.Mode.SET, skeletonWeightReplaceValue)
+        val weights = SkeletonManualWeights.replaceChannel(initial, map, bone, values.toList())
+        editSkeletonDraft(SkeletonDraftIntent.Restore(initial.withManualWeights(id, weights)))
+    }
 
 	fun cleanupSkeletonWeights() {
 		if (skeletonDraft == null || activeSkeletonWeights() == null) return
@@ -1617,7 +1637,7 @@ internal class CanvasEditor(
             return stageSourcePuppet
         }
     /** The renderer and tools use the same selected stage, including while no gesture is active. */
-    val displayPuppet: PuppetModel? get() = preview ?: if (effectiveEditStage != "auto") editSource else null
+    val displayPuppet: PuppetModel? get() = gesturePuppet ?: preview ?: if (effectiveEditStage != "auto") editSource else null
     fun geometryEditStages(): List<String> = if (state.previewModel?.modifierEvaluation == null) listOf("auto") else
         listOf("auto", "base", "final") + state.previewModel!!.modifierEvaluation!!.entries
             .filter { it.status == io.github.psd2live.core.modifier.ModifierStatus.ACTIVE }.map { "modifier:${it.instance.id}" }

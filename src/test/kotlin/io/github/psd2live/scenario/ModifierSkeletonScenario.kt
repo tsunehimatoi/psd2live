@@ -29,6 +29,32 @@ class ModifierSkeletonScenario {
     @Test fun legacyPresetThenSkeleton() = verifySkeleton("legacy-full", bindFirst = false)
     @Test fun skeletonThenModernPreset() = verifySkeleton("modern-full", bindFirst = true)
 
+    @Test fun canvasAccessoryNeedsNoBodyPreset() = Studio.run(temp, checks = emptySet()) {
+        step("import accessory layout") {
+            WorkspaceSourceImporter(runtime).importLayout(manifest(), null, runtime.state.value.state,
+                initialConfig = PipelineConfig(atlasSize = 512))
+        }
+        val id = mesh("sleeve_r")
+        val bone = io.github.psd2live.core.SkeletonBone("handle", "Handle", null,
+            io.github.psd2live.core.BoneRole.CUSTOM, headX = 82f, headY = 130f, tailX = 150f, tailY = 130f,
+            drawableIds = listOf(id))
+        val spec = io.github.psd2live.core.SkeletonSpec(enabled = true, bones = listOf(bone),
+            attachment = io.github.psd2live.core.BoneAttachment.CanvasAnchor)
+        edit("bind canvas prop", "skeleton_put", req("spec" to spec.toJson()))
+        assertTrue(motion(id, bone.parameterId, 45f) > 5)
+        assertFalse(puppet.parameters.any { it.id.raw.contains("Crouch") })
+        val before = motion(id, bone.parameterId, 45f)
+        for (scope in listOf("selected", "prefix")) {
+            edit("apply $scope", "modifier_apply", req("scope" to scope, "id" to "skeleton-skin"))
+            assertTrue(kotlin.math.abs(before - motion(id, bone.parameterId, 45f)) < .001)
+            reopen()
+            assertTrue(kotlin.math.abs(before - motion(id, bone.parameterId, 45f)) < .001)
+            undo()
+        }
+        reopen()
+        assertTrue(motion(id, bone.parameterId, 45f) > 5)
+    }
+
     private fun manifest(): Path {
         fun layer(id: String, x: Int, y: Int, w: Int, h: Int, vararg tags: String): JsonObject {
             val png = "$id.png"
@@ -53,6 +79,22 @@ class ModifierSkeletonScenario {
         if (bindFirst) edit("bind skeleton before generation", "skeleton_auto", req())
         edit("generate preset", "rig_generate", req("preset_group" to preset))
         if (!bindFirst) edit("bind skeleton after generation", "skeleton_auto", req())
+        if (preset == "modern-full" && !bindFirst) {
+            val upper = requireNotNull(now.model.config.rigEdits.skeleton).bone("arm_upper_r")!!
+            val cache = requireNotNull(now.model.modifierBuildOwner).meshCache().skeletonSkins
+            val hits = cache.hits
+            val misses = cache.misses
+            val prior = puppet
+            val start = System.nanoTime()
+            edit("widen upper right arm band", "skeleton_patch", req("edits" to listOf(
+                req("kind" to "blend_width", "bone_id" to upper.id, "width" to ((upper.blendWidth ?: 1f) + 2f)))))
+            val millis = (System.nanoTime() - start) / 1_000_000
+            assertTrue(prior != puppet)
+            System.getenv("PSD2LIVE_SKELETON_EVIDENCE")?.let {
+                Files.writeString(Path.of(it, "modern-edit.txt"), "Upper right arm edit, complete workspace transaction: ${millis} ms; mesh cache hits=${cache.hits-hits}, misses=${cache.misses-misses}\n")
+            }
+            undo()
+        }
         val original = requireNotNull(now.model.config.rigEdits.skeleton).bones.first()
         edit("rename bone atomically", "skeleton_patch", req("edits" to listOf(
             req("kind" to "rename", "bone_id" to original.id, "name" to "Edited bone"))))
@@ -87,6 +129,36 @@ class ModifierSkeletonScenario {
         assertTrue(exported.parameters.any { it.id.raw == "ParamArmRA" })
         val exportedArm = exported.drawables.single { it.name == puppet.drawables.single { mesh -> mesh.id.raw == arm }.name }
         assertTrue(motion(exportedArm.id.raw, "ParamArmRA", 45f, exported) > 10)
+        if (preset == "modern-full" && !bindFirst) {
+            val cmo = export("cmo3").single { it.toString().endsWith(".cmo3") }
+            val source = org.umamo.format.cmo3.Cmo3.read(Files.readAllBytes(cmo)).root as org.umamo.format.cmo3.model.custom.CModelSource
+            val imported = org.umamo.interop.cmo3.Cmo3Import.fromModelSource(source)
+            assertTrue(imported.parameters.any { it.id.raw == "ParamArmRA" })
+            val runtimeFile = export("p2lrt").single { it.toString().endsWith(".p2lrt") }
+            System.getenv("PSD2LIVE_SKELETON_EVIDENCE")?.let {
+                val ir = RigIrCompiler.compile(now.model)
+                Files.writeString(Path.of(it, "binding-summary.txt"), buildString {
+                    for (g in ir.authoring.vertexGroups.filter { group -> group.kind == "bone" })
+                        appendLine("${g.mesh} ${g.name} ${g.weights.size} ${g.weights.shared().sum()}")
+                    appendLine("virtual: " + ir.advanced.virtualBones.map { d -> d.id })
+                    appendLine("mounted: " + ir.meshes.associate { mesh -> mesh.id to mesh.parent })
+                })
+                Files.copy(runtimeFile, Path.of(it, "arms.p2lrt"), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                Files.copy(cmo, Path.of(it, "arms.cmo3"), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                Files.copy(files.single { f -> f.toString().endsWith(".moc3") }, Path.of(it, "arms.moc3"),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            }
+        }
+        if (preset == "modern-full" && !bindFirst) {
+            val prior = RigIrCompiler.compile(now.model)
+            for (scope in listOf("selected", "prefix")) {
+                edit("apply arm skeleton $scope", "modifier_apply", req("id" to "skeleton-skin", "scope" to scope))
+                assertTrue(RigIrCompiler.compile(now.model) == prior)
+                reopen()
+                assertTrue(RigIrCompiler.compile(now.model) == prior)
+                undo()
+            }
+        }
         edit("disable skeleton", "skeleton_enable", req("enabled" to false))
         assertFalse(puppet.parameters.any { it.id.raw == "ParamArmRA" })
     }

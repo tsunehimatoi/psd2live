@@ -53,7 +53,13 @@ internal object RigModifierPipeline {
         // Saving the initial automatic layout as an explicit arrangement is presentation bookkeeping.
         // Compare the resolved layout and let the evaluator compare the complete authored IR, including
         // page content, before reusing a prefix or its captured inputs.
-        val context = listOf(artwork, config.copy(atlasArrangement = null, rigEdits = config.rigEdits.copy(modifierStack = null)),
+        // Widths and painted channels affect the skin stage itself. Its author capture invalidates
+        // that node while a brush stroke can keep already evaluated scaffold and body stages.
+        val skeleton = config.rigEdits.skeleton
+        val layout = skeleton?.copy(manualWeights = emptyMap(), bones = skeleton.bones.map { it.copy(blendWidth = null) })
+        val skinActive = stack.instances.any { it.enabled && it.type == SkeletonSkinModifier.TYPE } ||
+            stack.appliedCapabilities.any { it.type == SkeletonSkinModifier.TYPE }
+        val context = listOf(artwork, config.copy(atlasArrangement = null, rigEdits = config.rigEdits.copy(modifierStack = null, skeleton = layout)), skinActive,
             base.atlas.placementByLayerId, base.atlas.fit, base.atlas.footprints, io.github.psd2live.i18n.I18n.currentLanguage, pipeline.rawSourceRotations)
         val result = ModifierPluginStore.shared.withArchivedBundles(stack.runtimePluginReferences()) {
             RigModifierAlgorithms.evaluator(source, stack, pipeline.rawSourceRotations,
@@ -65,7 +71,7 @@ internal object RigModifierPipeline {
             }
         }
         val puppet = PuppetIr.toPuppet(result.rig)
-        val skin = stack.instances.singleOrNull { it.type == SkeletonSkinModifier.TYPE }
+        val skin = stack.instances.singleOrNull { it.enabled && it.type == SkeletonSkinModifier.TYPE }
         val binding = config.rigEdits.skeleton?.takeIf { it.enabled && skin != null &&
             result.entries.any { entry -> entry.instance.id == skin.id && entry.status == ModifierStatus.ACTIVE }
         }?.let { SkeletonSkinModifier.bindingInput(puppet, source, it) }

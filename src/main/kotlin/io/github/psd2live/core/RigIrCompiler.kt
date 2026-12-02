@@ -161,7 +161,9 @@ internal object RigIrCompiler {
 		val sims = if (!simulations) null else io.github.psd2live.core.sim.SimExport.export(model, config.rigEdits.simEdits,
 			base.parameters.mapTo(HashSet()) { it.id }, base.physics.groups.mapTo(HashSet()) { it.id })
 		return AdvancedIR(
-			virtualBones = rig.modifierOutput?.advanced?.virtualBones ?: bones.map { PuppetIr.deformerToIr(it) as io.github.psd2live.format.model.Deformer.Rotation },
+			virtualBones = rig.modifierOutput?.advanced?.virtualBones ?: rig.authoredVirtualBones.ifEmpty {
+                bones.map { PuppetIr.deformerToIr(it) as io.github.psd2live.format.model.Deformer.Rotation }
+            },
 			simulations = sims?.simulations.orEmpty(),
 			colliders = sims?.colliders.orEmpty(),
 		)

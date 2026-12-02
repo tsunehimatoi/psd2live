@@ -14,7 +14,36 @@ import kotlin.math.hypot
  * - [arcs]: rotations whose keyed pivot positions lie on one circle, as a folded skeleton link leaves them.
  */
 internal object AdvancedData {
-	class SkinData(val mesh: String, val axes: List<Pair<String, Floats>>, val bones: List<String>)
+	class SkinData(val mesh: String, val axes: List<Pair<String, Floats>>, val bones: List<String>, val weights: Weights?)
+    class Weights(val from: Ints, val to: Ints, val amount: Floats)
+
+    /** Imported keyform-only rigs have no authoring groups and retain the runtime fitting path. */
+    private fun weights(groups: List<VertexGroup>, bones: List<String>, vertices: Int): Weights? {
+        if (groups.isEmpty()) return null
+        val from = IntArray(vertices) { -1 }
+        val to = IntArray(vertices) { -1 }
+        val amount = FloatArray(vertices)
+        val sum = FloatArray(vertices)
+        for (group in groups) {
+            if (group.weights.size != vertices) return null
+            val bone = bones.indexOf(skeletonDeformerId(group.name))
+            for (v in 0 until vertices) {
+                val w = group.weights[v]
+                if (w == 0f) continue
+                if (bone < 0 || w !in 0f..1f) return null
+                if (from[v] < 0) from[v] = bone
+                else if (to[v] < 0) { to[v] = bone; amount[v] = w }
+                else return null
+                sum[v] += w
+            }
+        }
+        for (v in 0 until vertices) {
+            if (from[v] < 0 || abs(sum[v] - 1f) > 0.0001f) return null
+            if (to[v] < 0) to[v] = from[v]
+        }
+        return Weights(Ints.wrap(from), Ints.wrap(to), Floats.wrap(amount))
+    }
+
 	class ArcData(val deformer: String, val parameter: String, val centerX: Float, val centerY: Float)
 
 	private const val MAX_BONES = 16
@@ -27,9 +56,10 @@ internal object AdvancedData {
 		val children = all.filter { it.parent != null }.groupBy { it.parent!! }
 		// The parameters each rotation's pivot is keyed or blended on.
 		fun keyedOn(r: Deformer.Rotation): Set<String> = r.pivot?.axes.orEmpty().map { it.parameter }.toSet() + r.shapes.map { it.parameter }
+		val groups = ir.authoring.vertexGroups.filter { it.kind == "bone" }.groupBy { it.mesh }
 		return ir.meshes.mapNotNull { mesh ->
 			val home = mesh.parent?.let(rotations::get) ?: return@mapNotNull null
-			if (mesh.geometry == null) return@mapNotNull null
+			val geometry = mesh.geometry ?: return@mapNotNull null
 			val axes = LinkedHashMap<String, Floats>()
 			mesh.offsets?.axes?.forEach { axes[it.parameter] = it.keys }
 			mesh.shapes.forEach { axes.putIfAbsent(it.parameter, it.keys) }
@@ -48,9 +78,14 @@ internal object AdvancedData {
 				val chain = generateSequence(joint) { r -> r.parent?.takeIf { it != home.id }?.let(rotations::get) }.toList().asReversed()
 				chain.forEach { bones += it.id }
 			}
+			// The materialized bind may include a terminal joint whose pivot has no separate keyed axis.
+            for (group in groups[mesh.id].orEmpty()) {
+                val id = skeletonDeformerId(group.name)
+                if (id in rotations && group.weights.shared().any { it > 0f }) bones += id
+            }
 			val used = axes.filterKeys { p -> bones.any { b -> p in keyedOn(rotations.getValue(b)) } }
 			if (bones.size > MAX_BONES || used.isEmpty() || used.size > MAX_AXES) return@mapNotNull null
-			SkinData(mesh.id, used.map { it.key to it.value }, bones.toList())
+			SkinData(mesh.id, used.map { it.key to it.value }, bones.toList(), weights(groups[mesh.id].orEmpty(), bones.toList(), geometry.positions.size / 2))
 		}
 	}
 

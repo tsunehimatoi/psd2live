@@ -11,6 +11,9 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.runInterruptible
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -1132,7 +1135,34 @@ internal fun BoxScope.CanvasEditorOverlay(
     if (skeleton != null) {
         val currentSkeleton by rememberUpdatedState(skeleton)
         val preview = editor.state.previewModel
-        val neutralGeometry = remember(preview?.rig?.puppet) { preview?.let { RigCanvasSupport.evaluate(it) } }
+        // Keep workspace history untouched while the latest in-progress gesture is evaluated.
+        LaunchedEffect(editor, preview, editor.gestureSpec != null) {
+            if (preview == null || editor.gestureSpec == null) return@LaunchedEffect
+            val pipeline = io.github.psd2live.core.PSD2LivePipeline()
+            pipeline.deferRuntimeBundles = true
+            pipeline.reuseModifierInputs(preview, shareOwner = false)
+            try {
+                androidx.compose.runtime.snapshotFlow { editor.gestureSpec }.conflate().collect { spec ->
+                    if (spec == null || spec == editor.committedSkeleton) return@collect
+                    val config = preview.config.copy(rigEdits = preview.config.rigEdits.copy(skeleton = spec).withSkeletonNode())
+                    val puppet = runInterruptible(Dispatchers.Default) { pipeline.rebuildPreview(preview, config).rig.puppet }
+                    if (editor.gestureSpec != null) editor.gesturePuppet = puppet
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                editor.viewModel.setErrorMessage(failure.message)
+            } finally {
+                pipeline.modifierBuildOwner.close()
+            }
+        }
+        val pose = editor.state.parameterValues
+        val neutralGeometry = remember(preview, pose, editor.gesturePuppet) {
+            preview?.let { source ->
+                val posed = editor.gesturePuppet?.let { source.copy(rig = source.rig.copy(puppet = it)) } ?: source
+                RigCanvasSupport.evaluate(posed, pose)
+            }
+        }
         val meshOutlines = remember(preview?.rig?.puppet) {
             preview?.rig?.puppet?.drawables?.mapNotNull { d -> d.mesh?.let { d.id.raw to outlineEdges(it.indices) } }?.toMap().orEmpty()
         }
@@ -1221,7 +1251,8 @@ internal fun BoxScope.CanvasEditorOverlay(
                                 moveBefore = editor.skeletonDraft
                                 editor.pickSkeletonDrawable(pressPosition, viewport)?.let(editor::selectSkeletonWeightDrawable)
                                 weightStrokeActive = editor.prepareSkeletonWeightStroke()
-                                if (weightStrokeActive) editor.paintSkeletonWeights(pressPosition, viewport)
+                                if (weightStrokeActive && additiveSelection) moveBefore = editor.skeletonDraft
+                                else if (weightStrokeActive) editor.paintSkeletonWeights(pressPosition, viewport)
                             }
                             SkeletonEditSubTool.BIND -> { boxStart = pressPosition; boxEnd = pos }
                             SkeletonEditSubTool.EDIT -> {
@@ -1276,7 +1307,9 @@ internal fun BoxScope.CanvasEditorOverlay(
                 ) { change, amount ->
                     if (subTool == SkeletonEditSubTool.WEIGHTS) {
                         weightPointer = change.position
-                        if (weightStrokeActive) {
+                        if (weightStrokeActive && additiveSelection) {
+                            moveBefore?.let { editor.gradientSkeletonWeights(pressPosition, change.position, viewport, it) }
+                        } else if (weightStrokeActive) {
                             val spacing = (editor.skeletonWeightRadius * viewport.scale.toFloat() * 0.25f).coerceAtLeast(1f)
                             val steps = kotlin.math.ceil(amount.getDistance() / spacing).toInt().coerceIn(1, 64)
                             for (step in 1..steps) editor.paintSkeletonWeights(change.position - amount * (1f - step.toFloat() / steps), viewport)

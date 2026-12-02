@@ -56,6 +56,7 @@ internal fun skinDrawable(
 	sampling: SkeletonSampling,
 	manual: SkeletonWeightMap?,
 	host: DeformerId? = null,
+    emitGroups: Boolean = false,
 ): PuppetModel {
 	val drawable = base.drawables.firstOrNull { it.id == drawableId } ?: return base
 	val mesh = drawable.mesh ?: return base
@@ -255,7 +256,18 @@ internal fun skinDrawable(
 	val added = poses.map { KeyformAxis(it.id, it.keys) } + blendAxes
 	if (added.isNotEmpty()) prefetch(listOf(emptyMap<ParameterId, Float>()) + added.flatMap { axis -> axis.keys.map { mapOf(axis.parameterId to it) } })
 	val posed = skinned.copy(blendShapes = skinned.blendShapes + RigBuildProfile.stage("skeleton: skin poses") { additiveShapes(base, skinned, added, ::deltasAt) })
-	return base.copy(drawables = base.drawables.map { if (it.id == drawableId) posed else it })
+	val groups = if (!emitGroups) base.vertexGroups else base.vertexGroups + tree.mapIndexed { index, bone ->
+        val weights = FloatArray(skins.size) { v ->
+            val skin = skins[v]
+            when (index) {
+                skin.from -> if (skin.rigid) 1f else 1f - skin.weight
+                skin.to -> skin.weight
+                else -> 0f
+            }
+        }
+        org.umamo.runtime.model.VertexGroup(bone.id, drawableId, org.umamo.runtime.model.VertexGroupKind.BONE, weights)
+    }
+    return base.copy(drawables = base.drawables.map { if (it.id == drawableId) posed else it }, vertexGroups = groups)
 }
 
 /**

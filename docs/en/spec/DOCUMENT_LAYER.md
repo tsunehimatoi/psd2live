@@ -7,6 +7,10 @@
 
 PSD2Live models a project as "intent + user overrides". `PuppetModel` is not persistent state; it is derived deterministically by rebuilding and replaying `WorkspaceDocument` (source image, layer overrides, `RigEditOverlay`, settings, and mesh overrides).
 
+## Skeleton skinning
+
+With an explicit modifier stack, `rigEdits.skeleton` stores the editable joints and rest-space weights. The `skeleton.skin` instance defines when they affect geometry. Older explicit stacks acquire the instance on load. Stackless documents use the legacy replay sequence below. The compiled binding supplies diagnostics and folded rotations for advanced runtime export.
+
 ## Core Infrastructure
 
 | Module / Class | Location | Responsibility |

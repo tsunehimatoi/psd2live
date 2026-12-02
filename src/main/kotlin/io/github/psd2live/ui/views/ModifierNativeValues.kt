@@ -59,6 +59,12 @@ internal fun ModifierNativeValues(type: String, config: JsonObject, state: PSD2L
             }
         }
     }
+    if (type == "skeleton.skin") {
+        toggle("skeleton.followPhysics", config["followPhysics"]?.jsonPrimitive?.booleanOrNull != false) {
+            JsonObject(config + ("followPhysics" to JsonPrimitive(it)))
+        }
+        return
+    }
     if (quickOnly) {
         when (type) {
             "swing" -> {

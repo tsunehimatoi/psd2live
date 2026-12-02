@@ -302,8 +302,9 @@ public object P2lrt {
 						out.u32(mesh(s.mesh))
 						out.u32(s.axes.size); s.axes.forEach { (p, keys) -> out.u32(parameter(p)); out.floats(keys) }
 						out.u32(s.bones.size); s.bones.forEach { out.u32(bone(it)) }
-						// No weights: the runtime fits them to the keyforms.
-						out.indices(Ints.Empty); out.indices(Ints.Empty); out.floats(FloatArray(0))
+						out.indices(s.weights?.from ?: Ints.Empty)
+                        out.indices(s.weights?.to ?: Ints.Empty)
+                        out.floats(s.weights?.amount ?: Floats.Empty)
 					}
 				})
 				if (colliders.isNotEmpty()) add("COLL" to {

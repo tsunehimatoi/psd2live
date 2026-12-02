@@ -429,6 +429,7 @@ internal object SkeletonRig {
 		lockedTopology: Set<String> = emptySet(),
 		stance: BodyStance? = null,
 		canvasSkinned: Set<String> = emptySet(),
+		meshCache: PreviewMeshCache? = null,
 		onFolded: ((List<Deformer.Rotation>) -> Unit)? = null,
 	): PuppetModel {
 		if (!spec.enabled || !spec.attachment.available(base)) return base
@@ -544,7 +545,7 @@ internal object SkeletonRig {
 			val tree = treeBones.getValue(root)
 			val home = plan.homes.getValue(id)
 			model = skinCached(model, drawableId, canvas.getValue(drawableId), drawn.getValue(drawableId), tree, drawnTrees.getValue(root),
-				parentOf, drawnParentOf, poses, home, plan.blend, spec.sampling, spec.manualWeights[id], hosts[tree[home].id])
+				parentOf, drawnParentOf, poses, home, plan.blend, spec.sampling, spec.manualWeights[id], hosts[tree[home].id], onFolded != null, meshCache?.skeletonSkins ?: skins)
 		}
 
 		// 6. The welded parts glued, no deformer left holding nothing, and no joint inside one mesh left as a
@@ -1348,8 +1349,8 @@ internal object SkeletonRig {
 	@Volatile internal var parallelSamples = true
 
 	/** What [skinDrawable] changes on a mesh: the skin, kept by [skinCached]. */
-	private class Skin(val parent: DeformerId?, val mesh: DrawableMesh?, val grid: KeyformGrid<MeshDeltaForm>?,
-					   val blendShapes: List<BlendShapeBinding<MeshForm>>)
+	internal class Skin(val parent: DeformerId?, val mesh: DrawableMesh?, val grid: KeyformGrid<MeshDeltaForm>?,
+					   val blendShapes: List<BlendShapeBinding<MeshForm>>, val groups: List<org.umamo.runtime.model.VertexGroup>)
 
 	/** Version of [skinKey]; raise it whenever [skinDrawable] or what the key covers changes. */
 	private const val SKIN_VERSION = "skin-4"
@@ -1366,10 +1367,10 @@ internal object SkeletonRig {
 	private fun skinCached(
 		base: PuppetModel, drawableId: DrawableId, canvas: FloatArray, drawn: FloatArray, tree: List<SkeletonBone>, drawnTree: List<SkeletonBone>,
 		parentOf: Map<String, SkeletonBone?>, drawnParentOf: Map<String, SkeletonBone?>,
-		poses: List<SkeletonPose>, home: Int, blend: Set<ParameterId>, sampling: SkeletonSampling, manual: SkeletonWeightMap?, host: DeformerId?,
+		poses: List<SkeletonPose>, home: Int, blend: Set<ParameterId>, sampling: SkeletonSampling, manual: SkeletonWeightMap?, host: DeformerId?, emitGroups: Boolean, cache: io.github.psd2live.format.compile.document.GenerationCache<Skin>,
 	): PuppetModel {
 		fun bake() = RigBuildProfile.stage("skeleton: skin mesh (baked)") {
-			skinDrawable(base, drawableId, canvas, drawn, tree, drawnTree, parentOf, drawnParentOf, poses, home, blend, sampling, manual, host)
+			skinDrawable(base, drawableId, canvas, drawn, tree, drawnTree, parentOf, drawnParentOf, poses, home, blend, sampling, manual, host, emitGroups)
 		}
 		val drawable = base.drawables.firstOrNull { it.id == drawableId } ?: return base
 		val mesh = drawable.mesh ?: return base
@@ -1377,11 +1378,17 @@ internal object SkeletonRig {
 		val key = RigBuildProfile.stage("skeleton: skin key") {
 			skinKey(base, drawable, canvas, tree, parentOf, poses, home, blend, sampling, manual, host, drawn.takeUnless { it === canvas })
 		}
-		val cached = skins.getOrPut(key) {
-            val skinned = bake().drawables.single { it.id == drawableId }
-            Skin(skinned.parentDeformerId, skinned.mesh, skinned.geometryGrid, skinned.blendShapes)
+		val cached = cache.getOrPut(if (emitGroups) "$key/groups" else key) {
+            val baked = bake()
+            val skinned = baked.drawables.single { it.id == drawableId }
+            Skin(skinned.parentDeformerId, skinned.mesh, skinned.geometryGrid, skinned.blendShapes, baked.vertexGroups.drop(base.vertexGroups.size))
         }
-        return base.copy(drawables = base.drawables.map {
+        val names = cached.groups.mapTo(hashSetOf()) { it.name }
+        require(base.vertexGroups.none { it.drawableId == drawableId && it.name in names && it.kind != org.umamo.runtime.model.VertexGroupKind.BONE }) {
+            "A bone group conflicts with an authored vertex group on ${drawableId.raw}"
+        }
+        return base.copy(vertexGroups = base.vertexGroups.filterNot { it.drawableId == drawableId && it.name in names } + cached.groups,
+            drawables = base.drawables.map {
             if (it.id == drawableId) it.copy(parentDeformerId = cached.parent, mesh = cached.mesh, geometryGrid = cached.grid, blendShapes = cached.blendShapes)
             else it
         })

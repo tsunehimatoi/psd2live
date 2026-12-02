@@ -38,6 +38,23 @@ class SkeletonBakeDiffTool {
 		var t = System.nanoTime()
 		val built = build(sample.at(path.toPath()))
 		println("build: %.0f ms".format((System.nanoTime() - t) / 1e6))
+        val arm = built.spec.bones.firstOrNull { it.role.limb && it.drawableIds.isNotEmpty() }
+        if (arm != null) {
+            val hits = SkeletonRig.skinCacheHits
+            val misses = SkeletonRig.skinCacheMisses
+            val edited = built.spec.withBone(arm.copy(blendWidth = (arm.blendWidth ?: 1f) + 2f))
+            val start = System.nanoTime()
+            val preview = built.skeletal
+            val pipeline = io.github.psd2live.core.PSD2LivePipeline()
+            pipeline.deferRuntimeBundles = true
+            pipeline.reuseModifierInputs(preview, shareOwner = false)
+            try {
+                pipeline.rebuildPreview(preview, preview.config.copy(rigEdits = preview.config.rigEdits.copy(skeleton = edited)))
+            } finally {
+                pipeline.modifierBuildOwner.close()
+            }
+            println("single limb ${arm.id}: ${(System.nanoTime() - start) / 1_000_000} ms; mesh hits=${SkeletonRig.skinCacheHits-hits} misses=${SkeletonRig.skinCacheMisses-misses}")
+        }
 		val puppet = built.skeletal.rig.puppet
 		println("rig IR: ${ContentHash.of(PuppetIr.toIr(puppet))}")
 		val bound = built.spec.bones.flatMap { it.drawableIds }.toSet()

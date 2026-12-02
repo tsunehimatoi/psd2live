@@ -19,6 +19,11 @@ internal object SkeletonSkinModifier {
     fun definition(source: RigModifierSource?) = RigModifierDefinition(
         type = TYPE, version = 1,
         composableKinds = setOf("mesh", "deformer", "part", "parameter", "glue", "vertex_group", "hierarchy"),
+        authorContext = {
+            ModifierAlgorithmContext(buildJsonObject {
+                source?.config?.rigEdits?.skeleton?.let { put("skeleton", it.toJson()) }
+            })
+        },
         plugin = ModifierAlgorithmPlugin { input, instance, checkpoint ->
             val author = requireNotNull(source) { "Skeleton skinning requires the authoring document" }
             val skel = author.config.rigEdits.skeleton
@@ -58,7 +63,7 @@ internal object SkeletonSkinModifier {
 
     private fun skin(model: PuppetModel, binding: SkeletonBindingInput, source: RigModifierSource,
                      folded: (List<Deformer.Rotation>) -> Unit): PuppetModel {
-        val spec = binding.spec
+        val spec = binding.canonicalSpec()
         val config = source.config
         val frames = binding.frames
         val canonical = ModelIdRemap(deformers = frames.entries.associate { (key, value) -> value to key }).model(model)
@@ -69,11 +74,11 @@ internal object SkeletonSkinModifier {
             .mapTo(hashSetOf()) { it.id.raw }
         val locked = RigBuilder.handEditedTopology(config) + SkeletonCanvasSkin.lockedTopology(canonical, config.rigEdits, carried)
         val remap = ModelIdRemap(deformers = frames)
-        val baked = SkeletonRig.apply(canonical, spec, context.bodyFrame, locked, context.stance, carried) { removed ->
+        val baked = SkeletonRig.apply(canonical, spec, context.bodyFrame, locked, context.stance, carried, source.meshCache) { removed ->
             folded(removed.map { remap.deformer(it) as Deformer.Rotation })
         }
         val posed = SkeletonCanvasSkin.apply(baked, spec, carried)
-        val groups = spec.manualWeights.keys.flatMap { id ->
+        val groups = spec.manualWeights.keys.filter { id -> posed.vertexGroups.none { it.drawableId.raw == id && it.kind == org.umamo.runtime.model.VertexGroupKind.BONE } }.flatMap { id ->
             val map = SkeletonManualWeights.capture(spec, posed, id) ?: return@flatMap emptyList()
             SkeletonManualWeights.treeIds(spec, id).map { bone ->
                 org.umamo.runtime.model.VertexGroup(bone, org.umamo.runtime.model.DrawableId(id), org.umamo.runtime.model.VertexGroupKind.BONE,

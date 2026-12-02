@@ -12,6 +12,10 @@ PSD2Live manages automatic rigging, physics groups, cloth/hair simulation, swing
 
 ---
 
+## Skeleton skinning
+
+Add a skeleton from Presets or when creating a project. Its `skeleton.skin` modifier runs after the body scaffold. Keep it before bend, simulation, projected shadows and motions that need posed geometry. The follow-physics switch controls automatic tail and wing chains. Selected and prefix Apply both verify that the resulting rig is identical before recording the change.
+
 ## 1. Creating and Switching Presets
 
 ### Default Behavior for New Projects

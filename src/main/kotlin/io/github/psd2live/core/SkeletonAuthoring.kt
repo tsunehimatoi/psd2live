@@ -58,8 +58,8 @@ object SkeletonAuthoring {
             val target = if (mirrorAxis != null) drawableMirrors[drawable] else drawable.takeIf { transferBindings }
             if (target == null) continue
             var copied = weights.remapBones(weightMapping)
-            if (mirrorAxis != null) copied = copied.copy(positions = copied.positions.mapIndexed { i, v -> if (i % 2 == 0) 2 * mirrorAxis - v else v })
-            manual[target] = copied
+            if (mirrorAxis != null) copied = copied.withPositions(copied.positions.mapIndexed { i, v -> if (i % 2 == 0) 2 * mirrorAxis - v else v })
+            manual[target] = copied.forDrawable(target)
         }
         return Result(spec.copy(bones = originals + additions, symmetryAxisX = mirrorAxis ?: spec.symmetryAxisX,
             ikTargets = spec.ikTargets + copiedTargets, manualWeights = manual), mapping.values.toSet())
