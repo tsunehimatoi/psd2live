@@ -2045,9 +2045,7 @@ object RigBuilder {
 					SkeletonCanvasSkin.lockedTopology(withParts, config.rigEdits, canvasSkinned)
 				val spec = skeleton?.let { withoutBindings(it, ghostIds) }
 				val skeletal = spec?.let { RigBuildProfile.stage("skeleton") {
-					SkeletonRig.takeLastKey()
-					SkeletonRig.generate(withParts, it, context.bodyFrame, locked, context.stance, canvasSkinned - ghostIds.mapTo(HashSet()) { id -> id.raw })
-						.also { skeletonKey = SkeletonRig.takeLastKey() }
+					SkeletonRig.generate(withParts, it, context.bodyFrame, locked, context.stance, canvasSkinned - ghostIds.mapTo(HashSet()) { id -> id.raw }) { key -> skeletonKey = key }
 				} } ?: withParts
 				val (skinnedBase, skins) = parked(skeletal, parts.mapTo(HashSet()) { it.id }, v2Parts, deferredParts, resolution,
 					generatedMasks, partSlots, partLayerById, partNeutralBounds)
@@ -2060,11 +2058,9 @@ object RigBuilder {
 			}
 			val skeletal = skeleton
 				?.let { RigBuildProfile.stage("skeleton") {
-					SkeletonRig.takeLastKey()
 					val withParts = unbound.copy(drawables = unbound.drawables + parts)
 					SkeletonRig.generate(withParts, it, context.bodyFrame, handEditedTopology(config) +
-						SkeletonCanvasSkin.lockedTopology(withParts, config.rigEdits, canvasSkinned), context.stance, canvasSkinned)
-						.also { skeletonKey = SkeletonRig.takeLastKey() }
+						SkeletonCanvasSkin.lockedTopology(withParts, config.rigEdits, canvasSkinned), context.stance, canvasSkinned) { key -> skeletonKey = key }
 				} } ?: unbound
 			val (skinnedBase, skins) = withoutSkinnedPrimitives(skeletal, parts.mapTo(HashSet()) { it.id })
 			val skeletonPuppet = RigBuildProfile.stage("binding: UvBinding.bind") {
