@@ -1,5 +1,6 @@
 package io.github.psd2live.scenario
 
+import io.github.psd2live.core.CanvasWeightAuthoring
 import io.github.psd2live.core.BoneAttachment
 import io.github.psd2live.core.BoneRole
 import io.github.psd2live.core.GeometryEditStages
@@ -184,6 +185,28 @@ class ModifierSkeletonScenario {
             System.getenv("PSD2LIVE_SKELETON_EVIDENCE")?.let {
                 Files.writeString(Path.of(it, "modern-edit.txt"), "Upper right arm edit, complete workspace transaction: ${millis} ms; mesh cache hits=${cache.hits-hits}, misses=${cache.misses-misses}\n")
             }
+            undo()
+
+            val sleeve = puppet.drawables.single { it.id.raw == mesh("sleeve_r") }.id
+            val raised = mapOf("ParamArmRA" to 35f)
+            val surface = CanvasWeightAuthoring.surfaces(puppet, listOf(sleeve), raised, false).single()
+            val channel = puppet.vertexGroups.single { it.drawableId == sleeve && it.name == upper.id }
+            val vertex = channel.weights.indices.minBy { channel.weights[it] }
+            val point = surface.points[vertex]
+            val originalSpec = requireNotNull(now.model.config.rigEdits.skeleton)
+            edit("paint posed arm", "vertex_group_paint", req("edit" to req("action" to "brush", "mode" to "set",
+                "kind" to "bone", "name" to upper.id, "targets" to listOf(sleeve.raw), "pose" to raised,
+                "points" to listOf(listOf(point.x, point.y)), "strength" to 1f, "radius" to 4f)))
+            val paintedHead = now.historyHead
+            val painted = requireNotNull(now.model.config.rigEdits.skeleton)
+            val changed = puppet.vertexGroups.single { it.drawableId == sleeve && it.name == upper.id }
+            assertTrue(changed.weights[vertex] > channel.weights[vertex])
+            undo()
+            assertTrue(now.model.config.rigEdits.skeleton == originalSpec)
+            redo(child = paintedHead)
+            assertTrue(now.model.config.rigEdits.skeleton == painted)
+            reopen()
+            assertTrue(now.model.config.rigEdits.skeleton == painted)
             undo()
         }
         val original = requireNotNull(now.model.config.rigEdits.skeleton).bones.first()

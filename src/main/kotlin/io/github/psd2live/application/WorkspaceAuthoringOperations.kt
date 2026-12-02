@@ -884,8 +884,6 @@ internal fun registerAuthoringOperations(registry: WorkspaceOperationRegistry, w
                 put("ikTargets", skeletonMap(objectSchema(buildJsonObject {
                     put("x", number()); put("y", number()); put("enabled", boolean())
                 }, listOf("x", "y"))))
-                put("rigPoses", boolean())
-                put("attachment", objectSchema(buildJsonObject { put("kind", choices("canvas", "deformer", "slot")); put("id", string()); put("slot", string()) }, listOf("kind")))
                 put("manualWeights", skeletonMap(objectSchema(buildJsonObject {
                     put("positions", arraySchema(number(), 0, Int.MAX_VALUE))
                     put("triangles", arraySchema(integer(0), 0, Int.MAX_VALUE))
