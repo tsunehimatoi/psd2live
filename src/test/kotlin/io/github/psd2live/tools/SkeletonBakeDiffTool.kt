@@ -1,5 +1,12 @@
 package io.github.psd2live.tools
 
+import io.github.psd2live.core.RigBuildProfile
+import io.github.psd2live.project.ProjectRepository
+import io.github.psd2live.scenario.Studio
+import io.github.psd2live.scenario.req
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 import io.github.psd2live.core.Bounds
 import io.github.psd2live.core.SkeletonRig
 import io.github.psd2live.format.compile.document.ContentHash
@@ -27,8 +34,41 @@ import kotlin.test.Test
  * difference, eight times brighter) and the largest vertex distance per mesh.
  */
 class SkeletonBakeDiffTool {
+    @TempDir lateinit var temp: Path
+
+    /** Optional timing of the entire edit transaction in a saved modifier-stack workspace. */
+    private fun measureArchive(path: Path) {
+        runBlocking { ProjectRepository().open(path) }.use { archive ->
+            Studio(temp, emptySet()).use { studio ->
+                studio.open(archive.history.head().snapshot)
+                val spec = requireNotNull(studio.now.model.config.rigEdits.skeleton)
+                val bone = spec.bones.first { it.role.limb && it.drawableIds.isNotEmpty() }
+                val cache = requireNotNull(studio.now.model.modifierBuildOwner).meshCache().skeletonSkins
+                repeat(3) { pass ->
+                    val hits = cache.hits
+                    val misses = cache.misses
+                    RigBuildProfile.reset()
+                    RigBuildProfile.recording = true
+                    val start = System.nanoTime()
+                    try {
+                        val width = (bone.blendWidth ?: 1f) + 2f + pass
+                        studio.edit("change ${bone.id} width", "skeleton_patch", req("edits" to listOf(
+                            req("kind" to "blend_width", "bone_id" to bone.id, "width" to width))))
+                    } finally {
+                        RigBuildProfile.recording = false
+                    }
+                    val elapsed = (System.nanoTime() - start) / 1_000_000
+                    println("archive edit ${pass+1}, ${bone.id}: ${elapsed} ms; hits=${cache.hits-hits} misses=${cache.misses-misses}")
+                    RigBuildProfile.snapshot().filterValues { it.first >= 5 }.entries.sortedByDescending { it.value.first }
+                        .take(12).forEach { (stage, time) -> println("  $stage: ${time.first.toInt()} ms") }
+                }
+            }
+        }
+    }
+
 	@Test fun bake() {
 		requireTools()
+		System.getenv("PSD2LIVE_SKELETON_ARCHIVE")?.let { measureArchive(Path.of(it)); return }
 		val sample = Sample.fromEnvironment()
 		val factor = setting("PSD2LIVE_SCALE", "2").toInt()
 		val out = output("skeleton-bake")

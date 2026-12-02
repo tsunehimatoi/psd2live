@@ -235,7 +235,10 @@ internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<R
         val work = rasterWork.cancellable(currentCoroutineContext())
         val normalized = previews.normalizeMeshEdits(document, model)
         return runInterruptible(Dispatchers.Default) {
-            WorkspaceModifierSimulation.prepare(normalized, work)
+            // Recheck the actual simulation prefix. A bone edit retains the source and can reuse
+            // the immutable mesh/limb cache that the subsequent full-stack build also consults.
+            val previous = model.takeIf { normalized.source == it.analysis.source && normalized.rigEdits.skeleton != it.config.rigEdits.skeleton }
+            WorkspaceModifierSimulation.prepare(normalized, work, evaluated = previous)
         }
     }
 

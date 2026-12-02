@@ -17,11 +17,11 @@ internal class WorkspaceModifierDraftInputs : AbstractCoroutineContextElement(Ke
 
 /** Resolve each simulation against its actual upstream prefix, inside the isolated document candidate. */
 internal object WorkspaceModifierSimulation {
-    fun prepare(document: WorkspaceDocument, work: WorkspaceRasterWork): WorkspaceDocument {
+    fun prepare(document: WorkspaceDocument, work: WorkspaceRasterWork, evaluated: RigPreviewModel? = null): WorkspaceDocument {
         val raw = document.rigEdits.modifierStack ?: return document
         val stack = RigModifierStack.fromJson(raw)
         if (stack.instances.none { it.type == "simulation" && it.enabled }) return document
-        val next = prepare(document, stack, work)
+        val next = prepare(document, stack, work, evaluated = evaluated)
         return if (next == stack) document else document.copy(rigEdits = document.rigEdits.copy(modifierStack = next.toJson()))
     }
 
