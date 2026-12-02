@@ -2361,7 +2361,7 @@ object RigBuilder {
 			SkeletonCanvasSkin.addressedCounts(config.rigEdits.authoringJournal).filterKeys { it in addressed })
 	}
 
-	private fun handEditedTopology(config: PipelineConfig): Set<String> =
+	internal fun handEditedTopology(config: PipelineConfig): Set<String> =
 		config.rigEdits.authoringJournal
 			.filter { it["op"]?.jsonPrimitive?.contentOrNull == "canvas_topology" }
 			.mapNotNullTo(HashSet()) { it["id"]?.jsonPrimitive?.contentOrNull } +

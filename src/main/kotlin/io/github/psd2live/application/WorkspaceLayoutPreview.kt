@@ -5,9 +5,8 @@ import io.github.psd2live.core.CharacterAnalyzer
 import io.github.psd2live.core.PSD2LivePipeline
 import io.github.psd2live.core.RigBuilder
 import io.github.psd2live.core.RigPreviewModel
-import io.github.psd2live.core.modifier.RigModifierInstance
 import io.github.psd2live.core.modifier.RigModifierStack
-import io.github.psd2live.core.modifier.RigSourceModifiers
+import io.github.psd2live.core.modifier.ModifierScaffoldFrames
 import io.github.psd2live.project.WorkspaceDocument
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -47,14 +46,10 @@ internal object WorkspaceLayoutPreview {
         val deformers = puppet.deformers.mapTo(HashSet()) { it.id }
         val renames = document.rigEdits.idRenames.of("deformer")
         fun existing(id: String) = DeformerId(renames[id] ?: id).takeIf { it in deformers }
-        val scaffoldInstances by lazy { scaffoldInstances(model) }
-        fun currentParent(id: DeformerId): DeformerId? {
-            existing(id.raw)?.let { return it }
-            // An explicit stack can scope the same canonical deformer to several independent rigs.
-            return scaffoldInstances.flatMap { scaffold ->
-                scaffold.targets.mapNotNull { existing(RigSourceModifiers.deformerId(scaffold, it.id, id.raw)) }
-            }.distinct().singleOrNull()
+        val frames by lazy {
+            model.config.rigEdits.modifierStack?.let { ModifierScaffoldFrames(RigModifierStack.fromJson(it), ::existing) }
         }
+        fun currentParent(id: DeformerId) = existing(id.raw) ?: frames?.resolve(id)
         val semanticParents by lazy {
             val analysis = model.analysis
             val layersById = analysis.layers.associateBy { it.source.id.raw }
@@ -89,16 +84,6 @@ internal object WorkspaceLayoutPreview {
         val rig = model.rig.copy(puppet = puppet.copy(drawables = puppet.drawables.map { carried[it.id] ?: it }).withDerivedRenderRoot())
         val bundle = PSD2LivePipeline().previewBundle(model.analysis, model.atlas, rig, model.config, defer = true)
         return model.copy(rig = rig, runtimeBundle = bundle)
-    }
-
-    private fun scaffoldInstances(model: RigPreviewModel): List<RigModifierInstance> {
-        val stack = model.config.rigEdits.modifierStack?.let(RigModifierStack::fromJson) ?: return emptyList()
-        return stack.instances.filter { it.enabled && it.type == RigSourceModifiers.SCAFFOLD } +
-            stack.appliedCapabilities.mapNotNull { capability ->
-                if (capability.type != RigSourceModifiers.SCAFFOLD || capability.id == null) null
-                else RigModifierInstance(capability.id, capability.type, capability.version, capability.targets,
-                    outputAliases = capability.outputAliases)
-            }
     }
 
     fun pendingIds(document: WorkspaceDocument): Set<String> {

@@ -1,0 +1,36 @@
+package io.github.psd2live.core.modifier
+
+import io.github.psd2live.algorithms.binding.BodyStance
+import io.github.psd2live.algorithms.binding.ModelIdRemap
+import io.github.psd2live.core.*
+import org.umamo.runtime.model.DeformerId
+import org.umamo.runtime.model.PuppetModel
+
+/** Bake against the finished binding hierarchy, where the meshes are in their actual parent frames. */
+internal object ModifierSkeletonBake {
+    private val frameIds = listOf(SkeletonRig.bodyId, SkeletonRig.breathId, BodyStance.leanWarpId,
+        BodyStance.legsWarpId, DeformerId("DeformHeadRotation"))
+
+    fun apply(model: PuppetModel, stack: RigModifierStack, analysis: PipelineAnalysis, config: PipelineConfig,
+              meshCache: PreviewMeshCache): PuppetModel {
+        val spec = config.rigEdits.skeleton?.takeIf { it.enabled } ?: return model
+        val present = model.deformers.mapTo(hashSetOf()) { it.id }
+        val renamed = config.rigEdits.idRenames.of("deformer")
+        val scaffold = ModifierScaffoldFrames(stack) { id -> DeformerId(renamed[id] ?: id).takeIf { it in present } }
+        // When generation ran in batches there may be several body frames. Anchor to the torso's provider first.
+        val targets = spec.bones.sortedByDescending { it.role.body }.flatMap { it.drawableIds }.distinct()
+        val frames = frameIds.mapNotNull { canonical ->
+            scaffold.resolve(canonical, targets)?.takeUnless { it == canonical }?.let { canonical to it }
+        }.toMap()
+        if (SkeletonRig.bodyId !in present && SkeletonRig.bodyId !in frames) return model
+        val canonical = ModelIdRemap(deformers = frames.entries.associate { (key, value) -> value to key }).model(model)
+        val context = RigBuilder.rigContext(analysis, config.copy(generateDeformers = false), meshCache)
+        val bound = SkeletonCanvasSkin.boundMeshes(config.rigEdits)
+        // Preserve the mesh's existing modifier and authored parent motion while adding the bone motion in canvas space.
+        val carried = canonical.drawables.filter { it.id.raw in bound && it.parentDeformerId != null }
+            .mapTo(hashSetOf()) { it.id.raw }
+        val locked = RigBuilder.handEditedTopology(config) + SkeletonCanvasSkin.lockedTopology(canonical, config.rigEdits, carried)
+        val baked = SkeletonRig.generate(canonical, spec, context.bodyFrame, locked, context.stance, carried)
+        return ModelIdRemap(deformers = frames).model(SkeletonCanvasSkin.apply(baked, spec, carried))
+    }
+}

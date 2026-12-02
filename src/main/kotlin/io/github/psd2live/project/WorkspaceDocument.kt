@@ -68,7 +68,7 @@ internal object WorkspaceSettingsPolicy {
 
     fun hasMotion(config: PipelineConfig): Boolean =
         (config.motionBasic && (config.motionIdle || config.motionBlink || config.motionNod || config.motionShake)) ||
-            config.motionSkeleton || config.rigEdits.motionClips.any { it.builtin == null && it.enabled }
+            config.motionSkeleton || config.rigEdits.motionClips.any { it.enabled && (it.builtin == null || config.rigEdits.modifierStack != null) }
 
     /**
      * Mesh-only gates deformers, motions and physics. A raw false is honoured except where v1 files cannot tell

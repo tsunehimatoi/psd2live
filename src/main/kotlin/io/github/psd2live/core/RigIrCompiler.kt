@@ -221,16 +221,16 @@ internal object RigIrCompiler {
         val owned = stack.instances.filter { it.type == "motion" }.mapTo(HashSet()) { it.outputId("motion") }
         stack.appliedNodes.values.forEach { owned.addAll(it.motionOutputs) }
         val authoredParameters = input.parameters.mapTo(HashSet()) { it.id }
-        val generatedParameters = output.parameters.mapTo(HashSet()) { it.id } - authoredParameters
+        val generatedParameters = parameters.mapTo(HashSet()) { it.id.raw } - authoredParameters
         val existing = output.clips.associateByTo(LinkedHashMap()) { it.id }
         val inputClipIds = input.clips.mapTo(HashSet()) { it.id }
         val deferred = MotionClips.reconcileParameters(config.rigEdits.motionClips.filter { clip ->
-            clip.enabled && clip.builtin == null && clip.id !in owned &&
+            clip.enabled && clip.id !in owned &&
                 (clip.id !in inputClipIds || clip.id in existing) &&
                 clip.curves.any { it.parameterId in generatedParameters }
         }, parameters)
         if (deferred.isEmpty()) return output
-        val stems = MotionClips.exportStems(deferred.filter { it.id !in existing }, existing.values.mapTo(HashSet()) { it.file })
+        val stems = MotionClips.exportStems(deferred.filter { it.id !in existing }, existing.values.mapTo(HashSet()) { it.file }, includeBuiltins = true)
         for (record in deferred) {
             val previous = existing[record.id]
             val group = previous?.group ?: record.exportGroup ?: if (record.loop) "Idle" else record.name
@@ -290,8 +290,8 @@ internal object RigIrCompiler {
 			}
 		}
 		// The user's own motions: a loop joins the idles, a one-shot is its own group under its name.
-		val stems = MotionClips.exportStems(clips, result.mapTo(HashSet()) { it.file })
-		for (clip in clips.filter { it.builtin == null && it.enabled })
+		val stems = MotionClips.exportStems(clips, result.mapTo(HashSet()) { it.file }, includeBuiltins = !generatePresets)
+		for (clip in clips.filter { it.enabled && (!generatePresets || it.builtin == null) })
 			add(authoredClip(clip, clip.exportGroup ?: if (clip.loop) "Idle" else clip.name, stems.getValue(clip.id), config))
 		return result
 	}

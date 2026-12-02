@@ -22,7 +22,7 @@ internal object RigModifierPipeline {
 
     /** Ordinary content may contain custom motions and physics, but no legacy preset runs implicitly. */
     fun ordinaryConfig(config: PipelineConfig): PipelineConfig = config.copy(
-        rigEdits = config.rigEdits.copy(modifierStack = null),
+        rigEdits = config.rigEdits.copy(modifierStack = null, skeleton = null),
         recipe = RigRecipe.Legacy, generateDeformers = false,
         featureDisplacementEnabled = false, mouthOutlineEnabled = false,
         seeThroughBrows = false, seeThroughEyes = false,
@@ -64,19 +64,18 @@ internal object RigModifierPipeline {
                 progress.update("Evaluating modifier stack", .85)
             }
         }
-        val puppet = PuppetIr.toPuppet(result.rig)
+        val puppet = ModifierSkeletonBake.apply(PuppetIr.toPuppet(result.rig), stack, base.analysis, config, pipeline.meshCache)
         val output = RigIrCompiler.completeDeferredMotionTracks(input, result.rig, puppet.parameters, config)
         val evaluated = base.rig.withModifierMeshes(puppet, output.textures.tileArt)
             .copy(modifierOutput = output, modifierReport = result.report())
         val extra = RigModifierRasterAssets.layers(evaluated, config).filterNot { it.source.id.raw in base.atlas.placementByLayerId }
         val appended = RigModifierRasterAssets.append(base.atlas, extra, config)
         val arranged = RigModifierRasterAssets.arranged(extra, config)
-        val composedSource = when {
+        val composed = when {
             extra.isEmpty() -> base.analysis
             arranged -> base.analysis.copy(layers = RigModifierRasterAssets.sourceOrder(base.analysis.layers, extra))
             else -> base.analysis.copy(layers = base.analysis.layers + extra)
         }
-        val composed = composedSource
         val atlas = if (arranged) AtlasLayout.pack(composed.layers, config, previous = previousAtlas) else appended
         val rig = if (arranged) requireNotNull(RigLayerDeletion.rebind(evaluated, composed, appended, composed, atlas)) {
             "The arranged atlas cannot bind every generated mesh"

@@ -216,7 +216,7 @@ internal object SkeletonRig {
 	)
 
 	/** Version of the bake and its key; raise it whenever the bake or what the key covers changes. */
-	const val BAKE_VERSION = "skeleton-6"
+	const val BAKE_VERSION = "skeleton-7"
 
 	private const val CACHE_CAPACITY = 4
 	private val bakes = object : LinkedHashMap<String, Bake>(16, 0.75f, true) {
@@ -701,6 +701,7 @@ internal object SkeletonRig {
 	 * further out. Each key takes that turn back out and adds the swing.
 	 */
 	private fun withArmSwing(model: PuppetModel, bones: List<SkeletonBone>, stance: BodyStance): PuppetModel {
+		if (model.parameters.none { it.id == StandardParameters.BODY_X }) return model
 		val keys = floatArrayOf(-10f, 0f, 10f)
 		val hosts = setOf(torsoWarpId, breathId, BodyStance.leanWarpId, bodyId)
 		val byDeformer = bones.filter { it.role == BoneRole.UPPER_ARM }.associateBy { it.deformerId }
