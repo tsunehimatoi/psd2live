@@ -154,6 +154,9 @@ internal class WorkspacePsdGuide(
         }
 
     companion object {
+        fun isPairedSkeletonArt(tag: SemanticTag, side: Side) = side == Side.NONE &&
+            tag in setOf(SemanticTag.HANDWEAR, SemanticTag.LEGWEAR, SemanticTag.FOOTWEAR, SemanticTag.WINGS)
+
         fun defaultSplit(layerId: String, layerName: String, plan: MeshComponentSplit.Plan): Split {
             val components = plan.components
             val count = components.size

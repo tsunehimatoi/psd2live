@@ -12,7 +12,6 @@ import androidx.compose.runtime.produceState
 import io.github.psd2live.application.WorkspaceDocumentOperation
 import io.github.psd2live.application.WorkspacePartitionEdits
 import io.github.psd2live.application.WorkspacePsdGuide
-import io.github.psd2live.core.SemanticTag
 import io.github.psd2live.core.Side
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
@@ -60,8 +59,7 @@ internal fun SkeletonSplitAction(editor: CanvasEditor) {
     val model = editor.state.previewModel ?: return
     val splits by produceState(emptyList<WorkspacePsdGuide.Split>(), model) {
         value = runInterruptible(Dispatchers.Default) {
-            model.analysis.layers.filter { it.semantic.side == Side.NONE &&
-                it.semantic.tag in setOf(SemanticTag.HANDWEAR, SemanticTag.LEGWEAR, SemanticTag.FOOTWEAR) }.mapNotNull { layer ->
+            model.analysis.layers.filter { WorkspacePsdGuide.isPairedSkeletonArt(it.semantic.tag, it.semantic.side) }.mapNotNull { layer ->
                 val id = layer.source.id.raw
                 val plan = WorkspacePartitionEdits.componentPlan(model, id) ?: return@mapNotNull null
                 WorkspacePsdGuide.defaultSplit(id, layer.source.name, plan).takeIf { it.sides.toSet() == setOf(Side.LEFT, Side.RIGHT) }
