@@ -864,7 +864,7 @@ internal class WorkspaceStore(
 					channels = obj.optionalArray("channels").map { it.jsonPrimitive.content }.takeIf { it.isNotEmpty() },
 				)
 			},
-		)
+		).withSkeletonNode()
 		val meshOverrides = value.optionalObject("meshOverrides").mapValues { (_, element) ->
 			val obj = element.jsonObject
 			io.github.psd2live.core.MeshSettings(

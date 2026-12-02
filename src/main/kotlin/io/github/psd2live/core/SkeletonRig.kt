@@ -429,6 +429,7 @@ internal object SkeletonRig {
 		lockedTopology: Set<String> = emptySet(),
 		stance: BodyStance? = null,
 		canvasSkinned: Set<String> = emptySet(),
+		onFolded: ((List<Deformer.Rotation>) -> Unit)? = null,
 	): PuppetModel {
 		if (!spec.enabled || !spec.attachment.available(base)) return base
 		val bones = limbBones(spec)
@@ -553,8 +554,14 @@ internal object SkeletonRig {
 		val held = drawableRoot.filterKeys { it in canvasSkinned }.mapTo(HashSet()) { (id, root) ->
 			DeformerId(treeBones.getValue(root)[plan.homes.getValue(id)].deformerId)
 		}
+		val jointIds = if (onFolded == null) emptySet() else joints.filter { it.role !in legRoles }.mapTo(hashSetOf()) { it.deformerId }
+        val rotations = if (onFolded == null) emptyList() else model.deformers.filterIsInstance<Deformer.Rotation>().filter { it.id.raw in jointIds }
 		model = pruneEmptyBones(model, joints, held)
 		model = RigBuildProfile.stage("skeleton: fold links") { foldLinkBones(model, joints, spec.sampling, held) }
+        onFolded?.let { capture ->
+            val surviving = model.deformers.mapTo(hashSetOf()) { it.id }
+            capture(rotations.filterNot { it.id in surviving })
+        }
 		stance?.let { model = RigBuildProfile.stage("skeleton: lean") { withLean(model, joints, it) } }
 		model = RigBuildProfile.stage("skeleton: arm swing") { withArmSwing(model, joints, standing) }
 		model = withSkeletonGroup(model, bones, poses)

@@ -54,7 +54,7 @@ class ModifierSkeletonScenario {
         edit("generate preset", "rig_generate", req("preset_group" to preset))
         if (!bindFirst) edit("bind skeleton after generation", "skeleton_auto", req())
         val arm = mesh("sleeve_r")
-        val binding = requireNotNull(now.model.rig.skeletonBinding)
+        val binding = requireNotNull(now.model.rig.skeletonBinding) { now.model.rig.modifierReport.toString() }
         assertTrue(binding.meshes[arm] == io.github.psd2live.core.SkeletonMount.BoneHierarchy, "arm parent: ${puppet.drawables.single { it.id.raw == arm }.parentDeformerId}")
         assertTrue(binding.issues.none { it.mesh == arm })
         assertTrue(puppet.parameters.any { it.id.raw == "ParamArmRA" })

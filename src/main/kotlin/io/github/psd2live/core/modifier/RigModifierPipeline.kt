@@ -64,7 +64,11 @@ internal object RigModifierPipeline {
                 progress.update("Evaluating modifier stack", .85)
             }
         }
-        val (puppet, binding) = ModifierSkeletonBake.apply(PuppetIr.toPuppet(result.rig), stack, base.analysis, config, pipeline.meshCache)
+        val puppet = PuppetIr.toPuppet(result.rig)
+        val skin = stack.instances.singleOrNull { it.type == SkeletonSkinModifier.TYPE }
+        val binding = config.rigEdits.skeleton?.takeIf { it.enabled && skin != null &&
+            result.entries.any { entry -> entry.instance.id == skin.id && entry.status == ModifierStatus.ACTIVE }
+        }?.let { SkeletonSkinModifier.bindingInput(puppet, source, it) }
         val output = RigIrCompiler.completeDeferredMotionTracks(input, result.rig, puppet.parameters, config)
         val evaluated = base.rig.withModifierMeshes(puppet, output.textures.tileArt)
             .copy(modifierOutput = output, modifierReport = result.report(), skeletonInput = binding)

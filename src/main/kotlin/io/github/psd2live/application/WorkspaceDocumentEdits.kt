@@ -426,7 +426,7 @@ internal object WorkspaceDocumentEdits {
         }
         SkeletonDraftEdits.validated(spec, model.rig.puppet.drawables.mapTo(HashSet()) { it.id.raw })
         WorkspaceObjectEdits.refuseUnbakedBindings(spec, document.rigEdits.skeleton, document.rigEdits, model.rig)
-        return document.copy(rigEdits = document.rigEdits.copy(skeleton = spec))
+        return document.copy(rigEdits = document.rigEdits.copy(skeleton = spec).withSkeletonNode())
     }
 
     private fun motion(document: WorkspaceDocument, model: RigPreviewModel, request: JsonObject,

@@ -281,6 +281,8 @@ public object PuppetIr {
 		ParameterId(binding.parameter), binding.keys.shared(), binding.neutralIndex, binding.shapes.map { it?.let(form) },
 		binding.limits.map { limit -> BlendWeightLimit(ParameterId(limit.parameter), limit.points.map { BlendWeightLimitPoint(it.value, it.weight) }) })
 
+	public fun rotationFromIr(rotation: IrDeformer.Rotation): Deformer.Rotation = engineDeformer(rotation) as Deformer.Rotation
+
 	private fun engineDeformer(deformer: IrDeformer): Deformer = when (deformer) {
 		is IrDeformer.Warp -> Deformer.Warp(DeformerId(deformer.id), deformer.name, deformer.parent?.let(::DeformerId),
 			deformer.part?.let(::PartId), deformer.rows, deformer.columns, deformer.bilinear,

@@ -21,10 +21,10 @@ data class SkeletonBindingInput(
     val frame: Bounds,
     val frames: Map<DeformerId, DeformerId> = emptyMap(),
 ) {
-    internal fun resolve(model: PuppetModel): ResolvedSkeletonBinding {
+    internal fun resolve(model: PuppetModel, captured: List<Deformer.Rotation>? = null): ResolvedSkeletonBinding {
         val canonical = ModelIdRemap(deformers = frames.entries.associate { it.value to it.key }).model(model)
         val actual = ModelIdRemap(deformers = frames)
-        val virtual = SkeletonRig.virtualBones(canonical, spec, frame)
+        val virtual = captured ?: SkeletonRig.virtualBones(canonical, spec, frame)
         val deformers = canonical.deformers.associateBy { it.id }
         val parameters = canonical.parameters.mapTo(hashSetOf()) { it.id }
         val folded = virtual.mapTo(hashSetOf()) { it.id }

@@ -239,7 +239,7 @@ internal object WorkspacePresetInitialization {
         stack = RigBuildProfile.stage("source preset: simulation preparation") {
             WorkspaceModifierSimulation.prepare(current(), stack, work, pipeline = pipeline, isolateFailures = true)
         }
-        val candidate = current()
+        val candidate = current().let { it.copy(rigEdits = it.rigEdits.withSkeletonNode()) }
         return Plan(candidate) {
             val finalModel = build("final preview", candidate)
             work.checkpoint()

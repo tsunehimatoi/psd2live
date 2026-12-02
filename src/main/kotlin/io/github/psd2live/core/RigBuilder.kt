@@ -225,7 +225,7 @@ data class BuiltRig(
     internal val generatedChains: List<io.github.psd2live.core.fit.HairChain> = emptyList(),
     val skeletonInput: SkeletonBindingInput? = null,
 ) {
-    val skeletonBinding: ResolvedSkeletonBinding? by lazy { skeletonInput?.resolve(puppet) }
+    val skeletonBinding: ResolvedSkeletonBinding? by lazy { skeletonInput?.resolve(puppet, modifierOutput?.advanced?.virtualBones?.map { io.github.psd2live.bridge.PuppetIr.rotationFromIr(it) }) }
 	/** The source layer whose art [drawableId] shows: its own, or for a copy over the bangs its original's. */
 	fun layerOf(drawableId: String): String? =
 		layerIdByDrawableId[drawableId] ?: seeThroughCopies[drawableId]?.let(layerIdByDrawableId::get)

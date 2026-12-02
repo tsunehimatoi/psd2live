@@ -240,6 +240,19 @@ internal data class RigModifierStack(
         return JsonObject(updated)
     }
 
+    /** Insert once for pre-skin documents. A removed or materialized node must stay removed. */
+    fun withSkeleton(spec: io.github.psd2live.core.SkeletonSpec?): RigModifierStack {
+        if (spec == null || instances.any { it.type == SkeletonSkinModifier.TYPE } ||
+            "skeleton-skin" in retiredIds || appliedCapabilities.any { it.type == SkeletonSkinModifier.TYPE }) return this
+        val targets = spec.bones.flatMap { it.drawableIds }.distinct().map { ModifierTarget("mesh", it) }
+        if (targets.isEmpty()) return this
+        val id = if (instances.none { it.id == "skeleton-skin" }) "skeleton-skin" else null
+        val appended = add(SkeletonSkinModifier.TYPE, 1, targets, id = id)
+        val index = instances.indexOfFirst { it.type in setOf("geometry.bend", "simulation", "physics", "motion", "swing") ||
+            it.type.startsWith("shadow.") }
+        return if (index < 0) appended else appended.move(appended.instances.last().id, index)
+    }
+
     fun index(id: String): Int = instances.indexOfFirst { it.id == id }.also { require(it >= 0) { "Unknown modifier: $id" } }
 
     fun toJson(): JsonObject = codec.encodeToJsonElement(serializer(), this) as JsonObject

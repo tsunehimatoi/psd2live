@@ -17,7 +17,7 @@ import org.umamo.runtime.model.*
 internal class RigModifierSource(
     internal val analysis: PipelineAnalysis,
     internal val atlas: PackedAtlas,
-    private val config: PipelineConfig,
+    internal val config: PipelineConfig,
     internal val layersByMesh: Map<String, String>,
     copiedMeshes: Set<String> = emptySet(),
     private val materialBase: PuppetModel,

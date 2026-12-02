@@ -276,6 +276,16 @@ data class RigEditOverlay(
 		}
 	}
 
+    /** Materialize the implicit skin once at document creation or load, never inside a stack prefix. */
+    fun withSkeletonNode(): RigEditOverlay {
+        val json = modifierStack ?: return this
+        val spec = skeleton ?: return this
+        val stack = io.github.psd2live.core.modifier.RigModifierStack.fromJson(json)
+        val next = stack.withSkeleton(spec)
+        return if (next === stack) this else copy(modifierStack = next.toJson())
+    }
+
+
 	/**
 	 * Replays the overlay on [base]. [skins] are the split parts the skeleton skinned with that base rig
 	 * ([BuiltRig.primitiveSkins]); their records place them as skinned.
@@ -726,6 +736,8 @@ internal fun keyformChannelOf(name: String): FormChannel? {
         "flipy" -> "FLIP_Y"
         else -> name.uppercase()
     }
+
+
     return FormChannel.entries.firstOrNull { it.name == canonical }
         ?: throw IllegalArgumentException("Unknown keyform channel: $name")
 }

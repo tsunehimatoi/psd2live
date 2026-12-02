@@ -40,7 +40,7 @@ internal object WorkspaceModifierConversion {
     internal fun capture(document: WorkspaceDocument, model: RigPreviewModel): WorkspaceDocument {
         val config = model.config
         val ordinaryOnly = config.meshOnly || config.rigEdits.importedCmo3 != null
-        val stack = dynamics(model, if (ordinaryOnly) RigModifierStack() else bindings(model))
+        val stack = dynamics(model, if (ordinaryOnly) RigModifierStack() else bindings(model)).withSkeleton(model.config.rigEdits.skeleton)
         val journal = document.rigEdits.authoringJournal
         val candidateJournal = if (ordinaryOnly && config.rigEdits.importedCmo3 == null) {
             val binding = model.sources.bindingKey ?: PSD2LivePipeline().bindingKey(document.source, config)

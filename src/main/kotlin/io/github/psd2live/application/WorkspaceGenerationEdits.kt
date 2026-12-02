@@ -75,11 +75,17 @@ internal object WorkspaceGenerationEdits {
         val targets = built.rig.puppet.drawables.filter { it.mesh != null && it.id.raw !in covered &&
             built.rig.ownLayerIdByDrawableId[it.id.raw]?.let { layer -> layer !in candidate.layout.referenceLayerIds } == true }
         if (targets.isEmpty()) return candidate
+        val skin = stack.instances.singleOrNull { it.type == SkeletonSkinModifier.TYPE && it.id !in stack.appliedNodes }
         val next = WorkspaceModifierPlan.plan(built, stack, buildJsonObject {
             put("group", group)
             putJsonArray("targets") { targets.forEach { addJsonObject { put("kind", "mesh"); put("id", it.id.raw) } } }
         }).first
-        return candidate.copy(rigEdits = candidate.rigEdits.copy(modifierStack = next.toJson()))
+        return candidate.copy(rigEdits = candidate.rigEdits.copy(modifierStack = (if (skin == null) next else {
+            val later = next.instances.filterNot { it.id == skin.id }.indexOfFirst {
+                it.type in setOf("geometry.bend", "simulation", "swing", "physics", "motion") || it.type.startsWith("shadow.")
+            }
+            next.move(skin.id, if (later < 0) next.instances.lastIndex else later)
+        }).toJson()).withSkeletonNode())
     }
 
     private fun seeded(document: WorkspaceDocument, model: RigPreviewModel): WorkspaceDocument {
