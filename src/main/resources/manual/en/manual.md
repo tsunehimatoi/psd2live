@@ -708,6 +708,12 @@ Layers not yet generated move up or down one step with {key:LAYER_FORWARD} / {ke
 - Every layer has a material as the one source of its pixels: importing a PSD, a CMO3 or images and splitting a layer register them. When layers share a material, painting any of them paints the material; to change only one, right-click **Make material its own**. In older projects, layers without a material are offered **Add to library** at the top of the Materials panel.
 - Reference images such as the original art or drafts can be placed as reference images or reference layers; see [[sketch]].
 
+## Review an HD vector and its paint order
+1. Right-click the source artwork in the hierarchy and measure a 2× SVG candidate. The menu also shows the count for selected rasters and for the whole project. A successful measurement stages the SVG and keeps the original visible.
+2. Open the original/SVG comparison. Freeze a pose, set the canvas origin of the detail and compare at 1×, 2× and 4×. Check ink, soft paint and overlaps. Use **Try on the model** for motion, then explicitly adopt the reviewed SVG or restore the original raster. Restoration works after reopening.
+3. Right-click the layer or vector material and choose **Review SVG paint order**. Step from zero through the complete drawing. A candidate uses the original bitmap as its reference. An imported vector uses the full SVG. For a raster alone, open the raw response from this layer’s HD request and enter its recorded matte for retries or controlled captures.
+4. Open the SVG parts dialog on a vector material or its linked layer. Select named, artist-authored groups and confirm the concealed artwork, line ownership and clipping. The default creates materials and retains the source. Placing parts adds separate layers. On a project copy, check independent movement, runtime clipping and each member’s visibility. A hidden base drawable can still supply its texture as a mask.
+
 @@ modeling | Modeling
 @@ psd-import-folder | PSD Import
 @@ psd-import | Import PSDs

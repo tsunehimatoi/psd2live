@@ -539,6 +539,7 @@ internal fun MaterialsPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
 				if (item?.kind == MaterialKind.VECTOR) {
 					add(MenuLine.Action(tr("materials.menu.resolution"), { close(); vm.requestSvgResolution(item.id) },
 						trailing = "${item.raster.width}×${item.raster.height}"))
+					add(MenuLine.Action(tr("svg.order.title"), { close(); vm.showSvgOrder(materialId = item.id) }))
 					add(MenuLine.Action(tr("materials.menu.splitSvg"), { close(); vm.requestSvgSplit(item.id) }))
 				}
 				val ids = items.mapTo(HashSet()) { it.id }

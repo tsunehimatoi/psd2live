@@ -28,6 +28,8 @@ import io.github.psd2live.project.HistoryAnnotation
 
 /** Pending request to open the SVG part splitting dialog. */
 @Immutable
+data class SvgOrderRequest(val layerId: String? = null, val materialId: String? = null)
+
 data class SvgSplitRequest(
 	val materialId: String,
 	val layerId: String? = null,
@@ -469,6 +471,7 @@ data class PSD2LiveState(
     val showExportPsdDialog: Boolean = false,
     val svgResolutionMaterialId: String? = null,
     val hdComparisonLayerId: String? = null,
+    val svgOrderRequest: SvgOrderRequest? = null,
     val svgSplitRequest: SvgSplitRequest? = null,
     /** The neutral export target whose dialog is open, or null. */
     val otherExportTarget: String? = null,

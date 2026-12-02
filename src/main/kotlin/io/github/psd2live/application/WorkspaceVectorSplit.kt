@@ -64,17 +64,24 @@ internal object WorkspaceVectorSplit {
     )
 
     /** Lists candidate top-level drawable groups/elements of [svg], unwrapping single-child `<g>` wrappers. */
-    fun inspectParts(svg: String): List<SvgPartSummary> {
+    fun inspectParts(svg: String): List<SvgPartSummary> = inspectParts(svg, namedGroupsOnly = false)
+
+    /** Explicitly labelled drawable groups available to the artist in the split dialog. */
+    fun namedGroups(svg: String): List<SvgPartSummary> = inspectParts(svg, namedGroupsOnly = true)
+
+    private fun inspectParts(svg: String, namedGroupsOnly: Boolean): List<SvgPartSummary> {
         val prepared = WorkspaceVectorDrawing.prepareExternal(svg)
         val document = WorkspaceVectorDrawing.parse(prepared.svg)
         val unwrapped = unwrapSingleGroup(document.documentElement)
         val children = visibleDrawableChildren(unwrapped)
-        return children.mapIndexed { index, element ->
+        return children.mapIndexedNotNull { index, element ->
+            val name = explicitName(element)
+            if (namedGroupsOnly && (element.tagName != "g" || name == null)) return@mapIndexedNotNull null
             SvgPartSummary(
                 index = index,
                 id = element.getAttribute("id").takeIf { it.isNotBlank() },
                 tag = element.tagName,
-                name = elementName(element, index),
+                name = name ?: fallbackName(element, index),
                 childCount = visibleDrawableChildren(element).size,
             )
         }
@@ -83,7 +90,7 @@ internal object WorkspaceVectorSplit {
     /**
      * Splits [svg] into independent vector parts rendered at [density] texture pixels per canvas unit.
      *
-     * When [requestedParts] is null or empty, splits automatically by `mode` (`"groups"` or `"elements"`).
+     * Without [requestedParts], only a drawing composed entirely of named top-level groups can be split.
      * When [requestedParts] is provided, extracts each requested element set in document order and optionally keeps
      * uncovered drawable elements in a `"remainder"` part.
      */
@@ -138,12 +145,10 @@ internal object WorkspaceVectorSplit {
 
         val candidates: List<CandidateGroup> = if (!requestedParts.isNullOrEmpty()) {
             buildExplicitCandidates(root, topCandidates, allById, requestedParts, keepRemainder)
-        } else if (mode == "elements") {
-            val leaves = collectLeaves(unwrapped)
-            leaves.mapIndexed { index, leaf ->
-                CandidateGroup(null, elementName(leaf, index), emptySet(), listOf(leaf), skipEmpty = true)
-            }
         } else {
+            require(mode == "groups" && topCandidates.all { it.tagName == "g" && explicitName(it) != null }) {
+                "Select explicit authored parts. Ungrouped drawing elements are available in the paint order preview."
+            }
             topCandidates.mapIndexed { index, el ->
                 CandidateGroup(null, elementName(el, index), emptySet(), listOf(el), skipEmpty = true)
             }
@@ -281,7 +286,7 @@ internal object WorkspaceVectorSplit {
         return out
     }
 
-    private fun collectLeaves(node: Element): List<Element> {
+    internal fun collectLeaves(node: Element): List<Element> {
         val out = ArrayList<Element>()
         fun visit(el: Element) {
             if (el.tagName in NON_DRAWABLE_TAGS || !isVisible(el)) return
@@ -328,7 +333,11 @@ internal object WorkspaceVectorSplit {
         return false
     }
 
-    private fun elementName(el: Element, index: Int): String {
+    private fun fallbackName(el: Element, index: Int) = "${el.tagName} ${index + 1}"
+
+    private fun elementName(el: Element, index: Int) = explicitName(el) ?: fallbackName(el, index)
+
+    private fun explicitName(el: Element): String? {
         for (attr in listOf("inkscape:label", "serif:id", "data-name")) {
             el.getAttribute(attr).trim().takeIf { it.isNotEmpty() }?.let { return it }
         }
@@ -340,7 +349,7 @@ internal object WorkspaceVectorSplit {
             }
         }
         el.getAttribute("id").trim().takeIf { it.isNotEmpty() }?.let { return it }
-        return "${el.tagName} ${index + 1}"
+        return null
     }
 
     private fun buildSubSvg(

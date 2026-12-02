@@ -211,7 +211,7 @@ internal object WorkspaceLayoutOperations {
             "(.line { stroke: var(--line) }) and defs SVG definitions (gradients, filters with ids) every drawing can use; both replace the kit's. A drawing's own rules and ids win. " +
             "Every vector material renders again with the new kit at its resolution and layers showing one that changed take its pixels; refused when a drawing would use a colour the kit no longer has. One history edit.",
         WorkspaceDrawingEdits.SPLIT to "Split a composite vector (SVG) material — named by id or by a source layer layer_id showing it — into independent vector sub-materials that share exact canvas coordinates and keep DrawingKit bindings. " +
-            "When parts is omitted, mode=groups (default) splits by top-level drawable groups/elements (unwrapping single-child <g> wrappers) and mode=elements splits every leaf shape; " +
+            "Without parts, mode=groups requires all top-level drawable nodes to be named groups. HD materials and mode=elements require explicit parts; " +
             "parts extracts explicit groups of element ids (#id or @index from material_get.svg_parts), with keep_remainder=true keeping uncovered elements in a remainder part. " +
             "crop_to_bounds (default true) tightens each part's viewBox to its visible alpha bounds and maps its placement on the canvas; density sets texture pixels per canvas unit. " +
             "place_layers (default true when layer_id is given) places each part on the canvas, and replace_source_layer (default true for layer_id) replaces the source layer in place. One history edit.",

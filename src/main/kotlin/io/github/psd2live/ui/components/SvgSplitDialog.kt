@@ -1,17 +1,12 @@
 package io.github.psd2live.ui.components
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -21,12 +16,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.psd2live.application.WorkspaceDrawingEdits
 import io.github.psd2live.application.WorkspaceVectorSplit
 import io.github.psd2live.i18n.tr
-import io.github.psd2live.ui.theme.Corners
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
 import kotlin.math.abs
@@ -146,17 +139,17 @@ internal fun SvgSplitDialog(
 	materialName: String,
 	svgContent: String,
 	defaultDensity: Float,
-	hasLinkedLayer: Boolean,
 	onDismiss: () -> Unit,
-	onConfirm: (mode: String, density: Float, placeLayers: Boolean, replaceSourceLayer: Boolean) -> Unit,
+	onConfirm: (groups: List<WorkspaceVectorSplit.SvgPartSummary>, density: Float, placeLayers: Boolean) -> Unit,
 ) {
 	val colors = LocalToolColors.current
 	val typography = LocalToolTypography.current
 
 	val inspectedParts = remember(svgContent) {
-		runCatching { WorkspaceVectorSplit.inspectParts(svgContent) }.getOrDefault(emptyList())
+		runCatching { WorkspaceVectorSplit.namedGroups(svgContent) }.getOrDefault(emptyList())
 	}
-	var mode by remember { mutableStateOf("groups") }
+	var chosen by remember(svgContent) { mutableStateOf(emptySet<Int>()) }
+	var confirmed by remember(svgContent, chosen) { mutableStateOf(false) }
 	var densityText by remember(defaultDensity) {
 		val clamped = defaultDensity.coerceIn(WorkspaceDrawingEdits.MIN_DENSITY, WorkspaceDrawingEdits.MAX_DENSITY)
 		mutableStateOf(
@@ -164,8 +157,7 @@ internal fun SvgSplitDialog(
 			else "%.2f".format(clamped).trimEnd('0').trimEnd('.'),
 		)
 	}
-	var placeLayers by remember(hasLinkedLayer) { mutableStateOf(true) }
-	var replaceSourceLayer by remember(hasLinkedLayer) { mutableStateOf(hasLinkedLayer) }
+	var placeLayers by remember(svgContent) { mutableStateOf(false) }
 	var validationError by remember { mutableStateOf<String?>(null) }
 
 	val parsedDensity = densityText.trim().toFloatOrNull()
@@ -181,7 +173,7 @@ internal fun SvgSplitDialog(
 			)
 			return
 		}
-		onConfirm(mode, d, placeLayers, placeLayers && hasLinkedLayer && replaceSourceLayer)
+		if (confirmed && chosen.isNotEmpty()) onConfirm(inspectedParts.filter { it.index in chosen }, d, placeLayers)
 	}
 
 	ModalDialogFrame(
@@ -196,59 +188,22 @@ internal fun SvgSplitDialog(
 			CompactButton(
 				tr("svg.split.confirm"),
 				onClick = ::submit,
-				enabled = parsedDensity != null,
+				enabled = parsedDensity != null && confirmed && chosen.isNotEmpty(),
 				isPrimary = true,
 			)
 		},
 	) {
-		Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-			Text(
-				text = tr("svg.split.mode"),
-				style = typography.body.copy(fontWeight = FontWeight.Medium),
-				color = colors.textPrimary,
-			)
-			FlowRow(
-				horizontalArrangement = Arrangement.spacedBy(6.dp),
-				verticalArrangement = Arrangement.spacedBy(6.dp),
-			) {
-				CompactToggleChip(
-					text = tr("svg.split.mode.groups"),
-					selected = mode == "groups",
-					onToggle = { mode = "groups" },
-				)
-				CompactToggleChip(
-					text = tr("svg.split.mode.elements"),
-					selected = mode == "elements",
-					onToggle = { mode = "elements" },
-				)
-			}
-		}
-
-		Column(
-			modifier = Modifier
-				.fillMaxWidth()
-				.background(colors.panelElevated, RoundedCornerShape(Corners.Control))
-				.border(1.dp, colors.border, RoundedCornerShape(Corners.Control))
-				.padding(8.dp),
-			verticalArrangement = Arrangement.spacedBy(4.dp),
-		) {
-			Text(
-				text = tr("svg.split.detectedGroups", inspectedParts.size),
-				style = typography.caption.copy(fontWeight = FontWeight.Medium),
-				color = colors.textPrimary,
-			)
-			if (inspectedParts.isNotEmpty()) {
-				val previewNames = inspectedParts.take(6).joinToString(", ") { it.name }
-				val suffix = if (inspectedParts.size > 6) " …" else ""
-				Text(
-					text = previewNames + suffix,
-					style = typography.caption,
-					color = colors.textMuted,
-					maxLines = 2,
-					overflow = TextOverflow.Ellipsis,
-				)
-			}
-		}
+        if (inspectedParts.isEmpty()) Text(tr("svg.split.noNamedGroups"))
+        else {
+            Text(tr("svg.split.selectGroups"))
+            inspectedParts.forEach { group ->
+                CompactCheckbox(checked = group.index in chosen, onCheckedChange = { on ->
+                    chosen = if (on) chosen + group.index else chosen - group.index
+                }, label = group.name)
+            }
+            CompactCheckbox(checked = confirmed, onCheckedChange = { confirmed = it },
+                label = tr("svg.split.artistConfirmed"))
+        }
 
 		Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
 			Text(
@@ -291,13 +246,7 @@ internal fun SvgSplitDialog(
 				onCheckedChange = { placeLayers = it },
 				label = tr("svg.split.placeLayers"),
 			)
-			if (hasLinkedLayer && placeLayers) {
-				CompactCheckbox(
-					checked = replaceSourceLayer,
-					onCheckedChange = { replaceSourceLayer = it },
-					label = tr("svg.split.replaceSourceLayer"),
-				)
-			}
+
 		}
 
 		validationError?.let { err ->

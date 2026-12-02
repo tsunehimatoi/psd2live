@@ -222,6 +222,22 @@ internal class MaterialController(
 		if (restore) io.github.psd2live.application.WorkspaceHdVector.REVERT else io.github.psd2live.application.WorkspaceHdVector.UPGRADE,
 		kotlinx.serialization.json.buildJsonObject { put("layer_ids", strings(listOf(layerId))) })
 
+    fun measureHdLayers(layerIds: Collection<String>) {
+        val port = documentPort()?.takeUnless { fieldsOpen() } ?: return
+        val ids = layerIds.distinct()
+        if (ids.isEmpty()) return
+        val edits = ids.chunked(128).map { batch ->
+            io.github.psd2live.application.WorkspaceDocumentOperation(io.github.psd2live.application.WorkspaceHdVector.UPGRADE,
+                buildJsonObject { put("layer_ids", strings(batch)) })
+        }
+        runWorkspaceCommand(onFinished = {}) { state ->
+            port.applyDocumentEdits(state, tr("layers.hd.measureSelection", ids.size), edits, MutationAuthor.USER)
+        }
+    }
+
+    fun previewHd(layerId: String) = layoutEdit(tr("layers.hd.tryPose"), io.github.psd2live.application.WorkspaceHdVector.PREVIEW,
+        buildJsonObject { put("layer_ids", strings(listOf(layerId))) })
+
 	fun adoptHd(layerId: String) = layoutEdit(tr("layers.hd.adopt"), io.github.psd2live.application.WorkspaceHdVector.ADOPT,
 		kotlinx.serialization.json.buildJsonObject { put("layer_ids", strings(listOf(layerId))) })
 
@@ -231,23 +247,28 @@ internal class MaterialController(
 	fun setMaterialDensity(id: String, density: Float) = layoutEdit(tr("materials.resolution.set"), io.github.psd2live.application.WorkspaceMaterialEdits.RESOLUTION,
 		kotlinx.serialization.json.buildJsonObject { put("id", id); put("density", density.toDouble()) })
 
-	fun splitSvgMaterial(
+	internal fun splitSvgMaterial(
 		id: String?,
 		layerId: String?,
-		mode: String,
+		groups: List<io.github.psd2live.application.WorkspaceVectorSplit.SvgPartSummary>,
 		density: Float,
 		placeLayers: Boolean,
-		replaceSourceLayer: Boolean,
 	) = layoutEdit(
 		tr("svg.split.undoLabel"),
 		io.github.psd2live.application.WorkspaceDrawingEdits.SPLIT,
 		kotlinx.serialization.json.buildJsonObject {
 			if (id != null) put("id", id)
 			if (layerId != null) put("layer_id", layerId)
-			put("mode", mode)
+			require(groups.isNotEmpty()) { "Select a named group" }
+            putJsonArray("parts") {
+                groups.forEach { group -> add(buildJsonObject {
+                    put("name", group.name)
+                    put("elements", strings(listOf("@${group.index}")))
+                }) }
+            }
 			put("density", density.toDouble())
 			put("place_layers", placeLayers)
-			put("replace_source_layer", replaceSourceLayer)
+			put("replace_source_layer", false)
 		},
 	)
 

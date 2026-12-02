@@ -166,6 +166,9 @@ internal object WorkspaceDrawingEdits {
                 tags = tags,
             )
         }
+        require(item.hdOriginal == null || !requestedParts.isNullOrEmpty()) {
+            "An HD drawing requires explicit, artist-confirmed parts. Use the paint order preview to inspect it."
+        }
         val keepRemainder = request["keep_remainder"]?.jsonPrimitive?.boolean ?: false
         val cropToBounds = request["crop_to_bounds"]?.jsonPrimitive?.boolean ?: true
         val basePlacement = sourceLayer?.displayedRect() ?: item.placement ?: WorkspaceVectorDrawing.viewBox(svg)

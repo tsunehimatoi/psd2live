@@ -150,6 +150,9 @@ object NativeFilePicker {
 	fun choosePsdFile(window: Window? = null, initialPath: String? = null): String? =
 		chooseSourceFile(window, initialPath, listOf("psd", "json", "zip"), tr("dialog.choosePsd"), tr("dialog.psdFilter"))
 
+    fun chooseModelSvg(): String? =
+        chooseSourceFile(null, null, listOf("svg"), tr("svg.order.openRaw"), "SVG (*.svg)")
+
 	fun chooseJsonFile(window: Window? = null, title: String): String? =
         chooseSourceFile(window, null, listOf("json"), title, "JSON (*.json)")
 

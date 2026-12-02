@@ -99,6 +99,7 @@ internal fun ArtMeshMenu(
             ?.takeIf { it.kind == io.github.psd2live.project.MaterialKind.VECTOR }
         val linkedMaterial = state.layout.layerMaterials[layerId]?.let(state.layout.materials::item)
         val restore = linkedMaterial?.hdOriginal != null
+        if (ownLayer != null) add { FloatingMenuRow(tr("svg.order.title"), { close(); viewModel.showSvgOrder(layerId = ownLayer) }) }
         if (layerId in state.layout.hdCandidates) {
             add { FloatingMenuRow(tr("layers.hd.compare"), { close(); viewModel.showHdComparison(layerId) }) }
         }
@@ -106,6 +107,15 @@ internal fun ArtMeshMenu(
             add(highlight = editable) { FloatingMenuRow(tr(if (restore) "layers.hd.restore" else "layers.hd.upgrade"),
                 { close(); viewModel.vectorizeHd(layerId, restore) }, enabled = editable) }
         }
+        val rasterIds = state.previewModel?.analysis?.source?.layers.orEmpty().map { it.id.raw }.filter { id ->
+            id !in state.deletedLayerIds && id !in state.layout.referenceLayerIds &&
+                state.layout.layerMaterials[id]?.let(state.layout.materials::item)?.kind != io.github.psd2live.project.MaterialKind.VECTOR
+        }
+        val selectedRasters = rasterIds.filter { it in state.selectedLayerIds }
+        if (selectedRasters.size > 1) add { FloatingMenuRow(tr("layers.hd.measureSelection", selectedRasters.size),
+            { close(); viewModel.measureHdLayers(selectedRasters) }, enabled = editable) }
+        if (rasterIds.size > 1) add { FloatingMenuRow(tr("layers.hd.measureProject", rasterIds.size),
+            { close(); viewModel.measureHdLayers(rasterIds) }, enabled = editable) }
         if (vectorMaterial != null) {
             add(highlight = editable) { FloatingMenuRow(tr("materials.menu.resolution"),
                 { close(); viewModel.requestSvgResolution(vectorMaterial.id) }, enabled = editable,

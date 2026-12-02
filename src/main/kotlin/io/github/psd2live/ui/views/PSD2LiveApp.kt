@@ -1,5 +1,6 @@
 package io.github.psd2live.ui.views
 
+import io.github.psd2live.document.canvasRect
 import io.github.psd2live.ui.components.AppDropdownMenu
 import io.github.psd2live.ui.theme.Spacing
 import androidx.compose.foundation.BorderStroke
@@ -367,7 +368,7 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 			state.showExportDialog ||
 			state.showExportPsdDialog ||
 			state.svgResolutionMaterialId != null ||
-			state.svgSplitRequest != null ||
+			state.svgSplitRequest != null || state.svgOrderRequest != null || state.hdComparisonLayerId != null ||
 			state.otherExportTarget != null ||
 			state.projectSaveError != null ||
 			state.errorMessage != null ||
@@ -796,10 +797,20 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 		io.github.psd2live.ui.components.OtherFormatExportDialog(state, viewModel, onChooseOutput = chooseOutputFolder)
 		AnimationAuthoringDialogHost(state, viewModel)
 
+        state.svgOrderRequest?.let { request ->
+            androidx.compose.runtime.key(state.projectOpenGeneration, request) {
+                val layer = state.previewModel?.analysis?.source?.layers?.firstOrNull { it.id.raw == request.layerId }
+                val item = (request.materialId ?: state.layout.layerMaterials[request.layerId])?.let(state.layout.materials::item)
+                val original = item?.hdOriginal ?: layer?.raster?.takeIf { item?.svg == null }
+                io.github.psd2live.ui.components.SvgPaintOrderDialog(layer?.name ?: item?.name.orEmpty(),
+                    request.layerId?.let { state.layout.hdCandidates[it]?.svg } ?: item?.svg,
+                    original, layer?.canvasRect() ?: item?.placement, state.layout.drawingKit) { viewModel.showSvgOrder() }
+            }
+        }
 		val resolutionMaterial = state.svgResolutionMaterialId?.let(state.layout.materials::item)
 		state.hdComparisonLayerId?.takeIf { it in state.layout.hdCandidates }?.let { id ->
 			val pose = if (state.activeCanvas.mode == io.github.psd2live.ui.state.CanvasMode.PREVIEW) state.previewParameterValues else state.parameterValues
-			io.github.psd2live.ui.components.HdComparisonDialog(id, pose, viewModel)
+			io.github.psd2live.ui.components.HdComparisonDialog(id, pose, state.layout.layerMaterials[id]?.let(state.layout.materials::item)?.hdOriginal == null, viewModel)
 		}
 		if (resolutionMaterial != null && resolutionMaterial.kind == io.github.psd2live.project.MaterialKind.VECTOR) {
 			val approxDensity = resolutionMaterial.placement?.takeIf { it.width > 0 }?.let {
@@ -832,23 +843,19 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 					io.github.psd2live.application.WorkspaceDrawingEdits.MAX_DENSITY,
 				)
 			} ?: 2f
-			val hasLinkedLayer = splitRequest.layerId != null ||
-				state.layout.layerMaterials.values.any { it == splitMaterial.id }
 			io.github.psd2live.ui.components.SvgSplitDialog(
 				materialName = splitMaterial.name,
 				svgContent = splitSvg,
 				defaultDensity = defaultDensity,
-				hasLinkedLayer = hasLinkedLayer,
 				onDismiss = { viewModel.dismissSvgSplit() },
-				onConfirm = { mode, density, placeLayers, replaceSourceLayer ->
+				onConfirm = { groups, density, placeLayers ->
 					viewModel.dismissSvgSplit()
 					viewModel.splitSvgMaterial(
 						id = if (splitRequest.layerId == null) splitMaterial.id else null,
 						layerId = splitRequest.layerId,
-						mode = mode,
+						groups = groups,
 						density = density,
 						placeLayers = placeLayers,
-						replaceSourceLayer = replaceSourceLayer,
 					)
 				},
 			)

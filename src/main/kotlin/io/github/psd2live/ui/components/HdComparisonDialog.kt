@@ -20,7 +20,7 @@ import org.umamo.runtime.model.ParameterId
 import javax.imageio.ImageIO
 
 @Composable
-internal fun HdComparisonDialog(id: String, pose: Map<ParameterId, Float>, vm: PSD2LiveViewModel) {
+internal fun HdComparisonDialog(id: String, pose: Map<ParameterId, Float>, canPreview: Boolean, vm: PSD2LiveViewModel) {
     // A comparison freezes the pose on opening. Playback must not change one side of the pair.
     val fixedPose = remember(id) { pose.toMap() }
     var scale by remember(id) { mutableStateOf(1) }
@@ -42,6 +42,7 @@ internal fun HdComparisonDialog(id: String, pose: Map<ParameterId, Float>, vm: P
     ModalDialogFrame(title = tr("layers.hd.compare"), width = 740.dp, onDismiss = { vm.showHdComparison(null) },
         footer = {
             CompactButton(tr("action.cancel"), onClick = { vm.showHdComparison(null) })
+            if (canPreview) CompactButton(tr("layers.hd.tryPose"), onClick = { vm.previewHd(id) }, enabled = images.size == 2)
             CompactButton(tr("layers.hd.adopt"), onClick = { vm.adoptHd(id) }, enabled = images.size == 2, isPrimary = true)
         }) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

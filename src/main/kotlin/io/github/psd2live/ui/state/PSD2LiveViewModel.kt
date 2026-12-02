@@ -2736,6 +2736,7 @@ class PSD2LiveViewModel : AutoCloseable {
             deformerVisibility = if (replacing) current.deformerVisibility else emptyMap(),
             selectedReferenceId = null, selectedLayerId = null, selectedLayerIds = emptySet(), selectedDeformerId = null,
             hoveredLayerId = null, hoveredDeformerId = null, isolatedLayerId = null, isolationSnapshot = null, clipMaskPickSourceId = null,
+            svgOrderRequest = null, svgSplitRequest = null, hdComparisonLayerId = null,
             parameterValues = preview.rig.puppet.parameters.associate { it.id to it.default },
             previewParameterValues = emptyMap(), lockedParameters = emptySet(),
             parameterSnapshots = if (replacing) current.parameterSnapshots else emptyList(),
@@ -7042,6 +7043,11 @@ class PSD2LiveViewModel : AutoCloseable {
 	fun tagMaterials(ids: Collection<String>, set: Set<String>) = materials.tagMaterials(ids, set)
 
 	fun vectorizeHd(layerId: String, restore: Boolean) = materials.vectorizeHd(layerId, restore)
+    fun showSvgOrder(layerId: String? = null, materialId: String? = null) = updateState {
+        it.copy(svgOrderRequest = if (layerId == null && materialId == null) null else SvgOrderRequest(layerId, materialId))
+    }
+    fun previewHd(id: String) { showHdComparison(null); materials.previewHd(id) }
+    fun measureHdLayers(ids: Collection<String>) = materials.measureHdLayers(ids)
 	fun showHdComparison(id: String?) = updateState { it.copy(hdComparisonLayerId = id) }
 	fun adoptHd(id: String) { showHdComparison(null); materials.adoptHd(id) }
 
@@ -7055,14 +7061,13 @@ class PSD2LiveViewModel : AutoCloseable {
 
 	fun setMaterialDensity(id: String, density: Float) = materials.setMaterialDensity(id, density)
 
-	fun splitSvgMaterial(
+	internal fun splitSvgMaterial(
 		id: String?,
 		layerId: String?,
-		mode: String,
+		groups: List<io.github.psd2live.application.WorkspaceVectorSplit.SvgPartSummary>,
 		density: Float,
 		placeLayers: Boolean,
-		replaceSourceLayer: Boolean,
-	) = materials.splitSvgMaterial(id, layerId, mode, density, placeLayers, replaceSourceLayer)
+	) = materials.splitSvgMaterial(id, layerId, groups, density, placeLayers)
 
 	fun requestSvgResolution(materialId: String) {
 		updateState { it.copy(svgResolutionMaterialId = materialId) }

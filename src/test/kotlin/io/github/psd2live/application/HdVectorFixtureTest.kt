@@ -34,6 +34,35 @@ class HdVectorFixtureTest {
     private fun svg(part: String,mode: String)=Files.readString(bench.resolve("runs").resolve(part).resolve(mode).resolve("raw.svg"))
     private fun color(mode: JsonObject)=mode.getValue("rgb").jsonArray.fold(0) { rgb,v -> (rgb shl 8)+v.jsonPrimitive.int }
 
+    @Test fun threeCraftRoundsRetainTheOriginalOrderAndFullLayerRegistration() {
+        val output = System.getenv("PSD2LIVE_PAINT_ORDER_EVIDENCE")?.let(Path::of)
+        for (part in listOf("eliza_ear_r", "tml_neck_shirt", "ds_sclera_iris")) {
+            val (src, place, metadata) = fixture(part)
+            val mode = metadata.getValue("modes").jsonObject.getValue("crop_auto").jsonObject
+            val frame = requireNotNull(HdLayerFrame.frame(src))
+            val aligned = frame.align(svg(part, "crop_auto"), color(mode), place).svg
+            val sequence = WorkspaceSvgPaintOrder(aligned, null)
+            assertEquals(place, WorkspaceVectorDrawing.viewBox(aligned))
+            assertTrue(sequence.count >= 2, part)
+            val cut = sequence.count / 2
+            val half = sequence.render(cut, src.width, src.height)
+            val full = sequence.render(sequence.count, src.width, src.height)
+            val ordinary = WorkspaceVectorDrawing.render(aligned, null, src.width, src.height)
+            assertContentEquals(ordinary.rgba, full.rgba, part)
+            assertTrue(half.rgba.indices.any { it % 4 == 3 && half.rgba[it] != 0.toByte() }, part)
+            assertFalse(half.rgba.contentEquals(full.rgba), part)
+            assertTrue(sequence.render(0, src.width, src.height).rgba.all { it == 0.toByte() }, part)
+            output?.resolve(part)?.let { dir ->
+                Files.createDirectories(dir)
+                Files.writeString(dir.resolve("aligned.svg"), aligned)
+                for ((name, raster) in listOf("source" to src, "prefix-$cut" to half, "full-${sequence.count}" to full)) {
+                    ImageIO.write(PreviewRenderer.rasterImage(raster.width, raster.height, raster.rgba),
+                        "png", dir.resolve("$name.png").toFile())
+                }
+            }
+        }
+    }
+
     @Test fun historicalPairsUseTheMatteActuallySent() {
         val rows=mutableListOf<String>()
         for (part in listOf("ds_sclera","tml_sclera","ds_tail","ds_face","ds_lash","eliza_blush")) {
