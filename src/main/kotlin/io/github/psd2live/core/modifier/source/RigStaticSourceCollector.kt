@@ -1157,6 +1157,7 @@ internal object RigStaticSourceCollector {
         torso: TorsoFrame,
         targetLayers: Map<String, String>,
         primaryByLayer: Map<String, String>,
+        skeletonTargets: Set<String> = emptySet(),
     ): ModifierAlgorithmContext {
         val targets = kotlinx.serialization.json.buildJsonObject {
             for ((targetId, layerId) in targetLayers) {
@@ -1171,6 +1172,7 @@ internal object RigStaticSourceCollector {
             put("frames", scaffoldContext.values.getValue("frames"))
             put("branches", scaffoldContext.values.getValue("branches"))
             put("targets", targets)
+            if (skeletonTargets.isNotEmpty()) put("skeleton_targets", JsonArray(skeletonTargets.sorted().map(::JsonPrimitive)))
             put("parameter_names", kotlinx.serialization.json.buildJsonObject {
                 put("L", tr("model.parameter.armLSwing"))
                 put("R", tr("model.parameter.armRSwing"))

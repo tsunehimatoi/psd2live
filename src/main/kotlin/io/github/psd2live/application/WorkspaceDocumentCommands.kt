@@ -194,10 +194,11 @@ internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<R
                     batch?.painting(index, fraction, message) ?: context[WorkspaceJobContext]?.progress(0.05f + 0.75f * fraction, message)
                 }, resources, draftInputs) }
                 val paintOnly = operation.operation == "vertex_group_paint" && operation.request["auto_bake"]?.jsonPrimitive?.boolean != true
-                val skipSimulationBake = paintOnly || operation.operation in WorkspaceModifierEdits.supported ||
-                    operation.operation == "modifier_rebind" || WorkspaceMeshPointEdits.simulationInputsUnchanged(document, candidate)
+                val bonePaint = paintOnly && document.rigEdits.skeleton != candidate.rigEdits.skeleton
+                val skipSimulationBake = (paintOnly && !bonePaint) || operation.operation in WorkspaceModifierEdits.supported ||
+                    operation.operation == "modifier_rebind" || (!bonePaint && WorkspaceMeshPointEdits.simulationInputsUnchanged(document, candidate))
                 draft.copy(document = if (skipSimulationBake) previews.normalizeMeshEdits(candidate, model)
-                    else normalizeCandidate(candidate, model))
+                    else normalizeCandidate(candidate, model, retainPaintBake = bonePaint))
             }
         }
         val prepared = withContext(draftInputs) {
@@ -231,11 +232,15 @@ internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<R
         return prepared
     }
 
-    private suspend fun normalizeCandidate(document: WorkspaceDocument, model: RigPreviewModel): WorkspaceDocument {
+    private suspend fun normalizeCandidate(document: WorkspaceDocument, model: RigPreviewModel, retainPaintBake: Boolean = false): WorkspaceDocument {
         val work = rasterWork.cancellable(currentCoroutineContext())
+        val draft = currentCoroutineContext()[WorkspaceModifierDraftInputs]
         val normalized = previews.normalizeMeshEdits(document, model)
         return runInterruptible(Dispatchers.Default) {
-            WorkspaceModifierSimulation.prepare(normalized, work)
+            // Recheck the actual simulation prefix. A bone edit retains the source and can reuse
+            // the immutable mesh/limb cache that the subsequent full-stack build also consults.
+            val previous = model.takeIf { normalized.source == it.analysis.source && normalized.rigEdits.skeleton != it.config.rigEdits.skeleton }
+            WorkspaceModifierSimulation.prepare(normalized, work, evaluated = previous, draft = draft, retainPaintBake = retainPaintBake)
         }
     }
 

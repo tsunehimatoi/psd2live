@@ -40,7 +40,7 @@ internal object DirectSimBaker {
         }
         val parameters = model.parameters.associateBy { it.id.raw }
         val inputs = edit.inputs.mapNotNull { parameters[it.parameter] }
-            .filter { it.kind == ParameterKind.NORMAL && it.max > it.min }
+            .filter { it.max > it.min }
         val staticInputs = edit.staticInputs.orEmpty().mapNotNull(parameters::get)
             .filter { it.kind == ParameterKind.NORMAL && it.max > it.min }
         require(inputs.isNotEmpty() || staticInputs.isNotEmpty()) { "Add an input to bake ${edit.id}" }

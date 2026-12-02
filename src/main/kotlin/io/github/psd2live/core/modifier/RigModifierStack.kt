@@ -41,6 +41,10 @@ internal data class RigModifierStack(
     val retiredIds: Set<String> = emptySet(),
     val appliedCapabilities: List<ModifierCapability> = emptyList(),
     val nextId: Long = 1,
+    /** Preserve the export switches of a converted mesh-only recipe. */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val meshOnlyExport: Boolean = false,
     /** Presentation folders and sibling order never change evaluation order. */
     val organization: List<ModifierPanelNode>? = null,
     /** Preparation failures remain visible after saving and reopening. */
@@ -238,6 +242,24 @@ internal data class RigModifierStack(
             updated["glue_roles"] = JsonObject(roles.mapKeys { glueKeys[it.key] ?: it.key })
         }
         return JsonObject(updated)
+    }
+
+    /** Insert once for pre-skin documents. A removed or materialized node must stay removed. */
+    fun withSkeleton(spec: io.github.psd2live.core.SkeletonSpec?): RigModifierStack {
+        if (spec == null ||
+            "skeleton-skin" in retiredIds || appliedCapabilities.any { it.type == SkeletonSkinModifier.TYPE }) return this
+        val targets = spec.bones.flatMap { it.drawableIds }.distinct().map { ModifierTarget("mesh", it) }
+        val existing = instances.firstOrNull { it.type == SkeletonSkinModifier.TYPE }
+        if (existing != null) {
+            if (targets.isEmpty() || existing.targets == targets || existing.id in appliedNodes) return this
+            return copy(instances = instances.map { if (it.id == existing.id) it.copy(targets = targets) else it })
+        }
+        if (targets.isEmpty()) return this
+        val id = if (instances.none { it.id == "skeleton-skin" }) "skeleton-skin" else null
+        val appended = add(SkeletonSkinModifier.TYPE, 1, targets, id = id)
+        val index = instances.indexOfFirst { it.type in setOf("geometry.bend", "simulation", "physics", "motion", "swing") ||
+            it.type.startsWith("shadow.") }
+        return if (index < 0) appended else appended.move(appended.instances.last().id, index)
     }
 
     fun index(id: String): Int = instances.indexOfFirst { it.id == id }.also { require(it >= 0) { "Unknown modifier: $id" } }

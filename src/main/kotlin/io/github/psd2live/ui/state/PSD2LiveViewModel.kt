@@ -1828,8 +1828,8 @@ class PSD2LiveViewModel : AutoCloseable {
     internal fun dismissModifierAddition() = modifiers.dismissModifierAddition()
     internal fun previewModifierAddition(type: String?, group: String?, configuration: kotlinx.serialization.json.JsonObject? = null, preset: String? = null) =
         modifiers.previewModifierAddition(type, group, configuration, preset)
-    internal fun switchModifierPreset(group: String, richness: String = "standard") =
-        modifiers.switchModifierPreset(group, richness)
+    internal fun switchModifierPreset(group: String, richness: String = "standard", skeleton: Boolean = false) =
+        modifiers.switchModifierPreset(group, richness, skeleton)
     internal fun confirmModifierAddition() = modifiers.confirmModifierAddition()
     internal fun modifierEditOrigin(): ModifierEditOrigin? = modifiers.modifierEditOrigin()
     internal fun modifierEditState(origin: ModifierEditOrigin? = null): String? = modifiers.modifierEditState(origin)
@@ -6815,7 +6815,25 @@ class PSD2LiveViewModel : AutoCloseable {
         }
     }
 	/** A hierarchy drag commits one structure journal edit; old v1 parentOverrides are never rewritten. */
-	fun reparentItem(childId: String, newParentId: String?) {
+    internal data class SkeletonReparent(val child: String, val parent: String?, val state: String)
+    internal var pendingSkeletonReparent by mutableStateOf<SkeletonReparent?>(null)
+        private set
+
+    internal fun resolveSkeletonReparent(apply: Boolean) {
+        val change = pendingSkeletonReparent ?: return
+        pendingSkeletonReparent = null
+        if (apply && change.state == currentWorkspaceState()) commitReparent(change.child, change.parent)
+    }
+
+    fun reparentItem(childId: String, newParentId: String?) {
+        val rig = _state.value.previewModel?.rig ?: return
+        if (rig.skeletonBinding?.meshes?.containsKey(childId) == true ||
+            rig.skeletonBinding?.bones?.any { it.deformer?.raw == childId } == true) {
+            pendingSkeletonReparent = SkeletonReparent(childId, newParentId, currentWorkspaceState() ?: return)
+        } else commitReparent(childId, newParentId)
+    }
+
+	private fun commitReparent(childId: String, newParentId: String?) {
 		val puppet = _state.value.previewModel?.rig?.puppet ?: return
 		val edit = try { io.github.psd2live.application.WorkspaceHierarchyEdits.reparent(puppet, childId, newParentId) }
 			catch (failure: IllegalArgumentException) { setErrorMessage(failure.message); return }

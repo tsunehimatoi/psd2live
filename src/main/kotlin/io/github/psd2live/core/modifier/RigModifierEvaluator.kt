@@ -151,7 +151,8 @@ internal class RigModifierEvaluationCache {
                         val readAlgorithms: Map<String, ModifierInputCache.ReadEntry> = emptyMap(),
                         /** Immutable caller provenance; never part of the evaluator's semantic cache key. */
                         val buildInputs: Any? = null,
-                        val capabilities: Map<String, ModifierCapability> = emptyMap())
+                        val capabilities: Map<String, ModifierCapability> = emptyMap(),
+                        val simulationBakes: Map<String, BakedSimulationReplay> = emptyMap())
     @Volatile var snapshot: Snapshot? = null
 }
 
@@ -225,10 +226,11 @@ internal class RigModifierEvaluator(
                 saved.stack.appliedNodes[a.id] == stack.appliedNodes[b.id] &&
                 saved.stack.retryRevisions[a.id] == stack.retryRevisions[b.id] &&
                 saved.stack.initializationFailures[a.id] == stack.initializationFailures[b.id] &&
-                (reuseCapturedAuthorInputs || sameAuthorContext(b))
+                ((reuseCapturedAuthorInputs && b.type != SkeletonSkinModifier.TYPE) || sameAuthorContext(b))
         }?.size ?: 0
         val outputs = ArrayList<RigIR>()
         val instanceIds = stack.instances.mapTo(HashSet()) { it.id }
+        val simulationBakes = saved?.simulationBakes.orEmpty().filterKeys { it in instanceIds }.toMutableMap()
         val algorithmCache = saved?.algorithms.orEmpty().filterKeys { it in instanceIds }.toMutableMap()
         // Tracked changes are checked against their actual reads and write preconditions.
         val readCache = previous?.readAlgorithms.orEmpty().filterKeys { it in instanceIds }.toMutableMap()
@@ -342,11 +344,18 @@ internal class RigModifierEvaluator(
                 val inputKey = if (definition.plugin is ReadingModifierAlgorithmPlugin) null else
                     definition.cacheReads?.let { ModifierInputCache.input(before, it) to authorContext }
                 val cached = algorithmCache[instance.id]?.takeIf { it.instance == instance && it.input == inputKey }
-                val invocation = algorithmInstance(instance)
-                val evaluated = if (cached != null) {
+                val reuseBake = instance.id !in stack.appliedNodes && bakedWeights.isEmpty() && BakedSimulationReplay.eligible(instance) &&
+                    saved?.stack?.retryRevisions?.get(instance.id) == stack.retryRevisions[instance.id]
+                val replay = if (reuseBake && RigModifierInput.isSkinStamp(instance.inputFingerprint))
+                    simulationBakes[instance.id]?.replay(before, instance, authorContext) else null
+                val evaluated = if (replay != null) {
+                    RigBuildProfile.count("simulation: baked response reused")
+                    replay
+                } else if (cached != null) {
                     io.github.psd2live.core.RigBuildProfile.count("modifier dependency cache hits")
                     cached.patch.apply(before)
                 } else RigBuildProfile.modifierStage("evaluate", instance.type) {
+                    val invocation = RigModifierInput.workerInstance(before, algorithmInstance(instance))
                     val plugin = definition.plugin
                     when (plugin) {
                         is ReadingModifierAlgorithmPlugin -> {
@@ -402,9 +411,11 @@ internal class RigModifierEvaluator(
                 }
                 // Both caches retain raw changes. Derived parameter order must be recomputed from the
                 // actual prefix rather than replayed as an algorithm-owned replacement of all parameters.
-                val raw = if (rawSourceRotations && cached == null)
+                val raw = if (rawSourceRotations && cached == null && replay == null)
                     RawSourceRotationTransfer.apply(before, evaluated, instance, authorContext) else evaluated
                 // Keep the worker's generated defaults while showing the author's current weight groups.
+                if (reuseBake) simulationBakes[instance.id] = BakedSimulationReplay(instance, authorContext, before, raw)
+                else simulationBakes.remove(instance.id)
                 val visible = if (bakedWeights.isEmpty()) raw else {
                     val live = current.authoring.vertexGroups
                     val keys = live.mapTo(HashSet()) { it.mesh to it.name }
@@ -465,6 +476,7 @@ internal class RigModifierEvaluator(
                 exclusive.clear(); exclusive.putAll(beforeExclusive)
                 writers.clear(); writers.putAll(beforeWriters)
                 algorithmCache.remove(instance.id)
+                simulationBakes.remove(instance.id)
                 readCache.remove(instance.id)
                 authorContexts.remove(instance.id)
                 entries += ModifierEvaluation(instance, ModifierStatus.FAILED,
@@ -476,7 +488,8 @@ internal class RigModifierEvaluator(
         checkpoint()
         require(pluginRevision == ModifierPluginStore.shared.revision.value) { "Algorithm plugins changed during evaluation; retry the edit" }
         cache?.snapshot = RigModifierEvaluationCache.Snapshot(context, authored, stack, entries, outputs, pluginRevision, algorithmCache, authorContexts, readCache,
-            capabilities = available.mapNotNull { capability -> capability.id?.let { it to capability } }.toMap())
+            capabilities = available.mapNotNull { capability -> capability.id?.let { it to capability } }.toMap(),
+            simulationBakes = simulationBakes)
         return RigModifierResult(current, entries)
     }
 
@@ -491,6 +504,9 @@ internal class RigModifierEvaluator(
 
     private fun validateOrder(stack: RigModifierStack, definitions: List<RigModifierDefinition?>) {
         val instances = stack.instances
+        require(instances.count { it.type == SkeletonSkinModifier.TYPE && it.enabled } <= 1) {
+            "The document skeleton can have only one active skin modifier"
+        }
         // Missing plugins still occupy an enabled position, so they count for explicit provider order.
         val lastEnabled = HashMap<String, Int>(instances.size)
         for ((index, instance) in instances.withIndex()) if (instance.enabled) lastEnabled[instance.id] = index

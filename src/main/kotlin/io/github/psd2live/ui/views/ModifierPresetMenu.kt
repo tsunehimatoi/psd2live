@@ -93,6 +93,7 @@ internal data class ModifierPresetSelection(
     val simulation: ModifierSimulationMode,
     val countTier: ModifierCountTier,
     val customId: String?,
+    val skeleton: Boolean = false,
 )
 
 /** Kept outside the popup so dismissing it or restarting the app retains every control. */
@@ -267,8 +268,10 @@ internal fun ModifierPresetMenu(
     var countTier by remember { mutableStateOf(initial.countTier) }
     var customId by remember { mutableStateOf(initial.customId) }
 
-    LaunchedEffect(category, simulation, countTier, customId) {
-        ModifierPresetSelectionStore.shared.save(ModifierPresetSelection(category, simulation, countTier, customId))
+    var skeleton by remember { mutableStateOf(initial.skeleton) }
+
+    LaunchedEffect(category, simulation, countTier, customId, skeleton) {
+        ModifierPresetSelectionStore.shared.save(ModifierPresetSelection(category, simulation, countTier, customId, skeleton))
     }
     LaunchedEffect(entries) {
         if (category == ModifierPresetCategory.CUSTOM && entries.none { ModifierPresetMenuModel.isCustom(it) }) {
@@ -280,7 +283,7 @@ internal fun ModifierPresetMenu(
     }
 
     val model = state.previewModel
-    val choice = presetChoice(ModifierPresetSelection(category, simulation, countTier, customId), entries)
+    val choice = presetChoice(ModifierPresetSelection(category, simulation, countTier, customId, skeleton), entries)
 
     val scope = rememberCoroutineScope()
     var naming by remember { mutableStateOf(false) }
@@ -329,12 +332,13 @@ internal fun ModifierPresetMenu(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            ModifierPresetControls(ModifierPresetSelection(category, simulation, countTier, customId), entries,
+            ModifierPresetControls(ModifierPresetSelection(category, simulation, countTier, customId, skeleton), entries,
                 model, controlsEnabled) { next ->
                 category = next.category
                 simulation = next.simulation
                 countTier = next.countTier
                 customId = next.customId
+                skeleton = next.skeleton
             }
 
             dialog.error?.let { err ->
@@ -346,7 +350,7 @@ internal fun ModifierPresetMenu(
 
             CompactButton(
                 text = if (dialog.committing) tr("modifier.adding") else tr("modifier.preset.apply"),
-                onClick = { choice?.let { (entry, richness) -> vm.switchModifierPreset(entry.id, richness) } },
+                onClick = { choice?.let { (entry, richness) -> vm.switchModifierPreset(entry.id, richness, skeleton) } },
                 enabled = controlsEnabled && choice != null,
                 isPrimary = true,
                 height = 22.dp,
@@ -487,6 +491,10 @@ internal fun ModifierPresetControls(
         ModifierPresetCategory.CUSTOM -> tr("modifier.preset.type.custom")
     }
 
+    if (category != ModifierPresetCategory.CUSTOM && countTier != ModifierCountTier.EMPTY) {
+        CompactCheckbox(checked = selection.skeleton, onCheckedChange = { onSelect(selection.copy(skeleton = it)) },
+            enabled = controlsEnabled, label = tr("skeleton.tree.create"))
+    }
     // Dropdown 1: Preset type + reset button
     Row(
         modifier = Modifier.fillMaxWidth(),

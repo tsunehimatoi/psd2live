@@ -40,7 +40,7 @@ internal object WorkspaceModifierConversion {
     internal fun capture(document: WorkspaceDocument, model: RigPreviewModel): WorkspaceDocument {
         val config = model.config
         val ordinaryOnly = config.meshOnly || config.rigEdits.importedCmo3 != null
-        val stack = dynamics(model, if (ordinaryOnly) RigModifierStack() else bindings(model))
+        val stack = dynamics(model, if (ordinaryOnly) RigModifierStack(meshOnlyExport = config.meshOnly) else bindings(model)).withSkeleton(model.config.rigEdits.skeleton)
         val journal = document.rigEdits.authoringJournal
         val candidateJournal = if (ordinaryOnly && config.rigEdits.importedCmo3 == null) {
             val binding = model.sources.bindingKey ?: PSD2LivePipeline().bindingKey(document.source, config)
@@ -80,6 +80,7 @@ internal object WorkspaceModifierConversion {
             compare("deformer", previous.deformers, next.deformers) { it.id }
             compare("part", previous.parts, next.parts) { it.id }
             compare("parameter", previous.parameters, next.parameters) { it.id }
+            compare("vertex_group", previous.authoring.vertexGroups, next.authoring.vertexGroups) { "${it.mesh}/${it.kind}/${it.name}" }
             compare("physics", previous.physics.groups, next.physics.groups) { it.id }
             compare("motion", previous.clips, next.clips) { it.id }
             compare("simulation", previous.advanced.simulations, next.advanced.simulations) { it.id }
@@ -145,7 +146,11 @@ internal object WorkspaceModifierConversion {
         val chains = model.baseRig.generatedChains.map(RigModifierChains::Binding)
         val chainWarps = chains.mapTo(HashSet()) { it.native.warpId }
         val nativePhysics = PhysicsCatalog.active(model)
-        val hierarchyAliases = model.baseRig.puppet.deformers.filter { it.id.raw !in chainWarps }
+        val skeleton = config.rigEdits.skeleton?.takeIf { it.enabled }
+        // Scaffold captures the neutral hierarchy before anatomical binding replaces its limb carriers.
+        val neutral = if (skeleton == null) model.baseRig else PSD2LivePipeline().generatedBaseOf(
+            model.analysis.source, config.copy(rigEdits = config.rigEdits.copy(skeleton = null))).first
+        val hierarchyAliases = neutral.puppet.deformers.filter { it.id.raw !in chainWarps }
             .associate { "shared/deformer:${it.id.raw}" to it.id.raw } +
             chains.associate { "shared/deformer:${it.warp.raw}" to it.native.warpId } +
             model.baseRig.puppet.parts.associate { "shared/part:${it.id.raw}" to it.id.raw } +
@@ -155,7 +160,8 @@ internal object WorkspaceModifierConversion {
             stack = stack.add(type, version, targets, config, presetGroup = "converted", outputAliases = outputAliases)
             providers[type] = stack.instances.last().id
         }
-        add(RigSourceModifiers.SCAFFOLD, 1, buildJsonObject {
+        val scaffoldVersion = if (config.rigEdits.skeleton?.enabled == true) 2 else 1
+        add(RigSourceModifiers.SCAFFOLD, scaffoldVersion, buildJsonObject {
             if (config.featureDisplacementEnabled) put("featureDisplacement", true)
             if (config.hairSimulationFront) put("frontHairSway", false)
             if (config.hairSimulationBack) put("backHairSway", false)
@@ -191,7 +197,9 @@ internal object WorkspaceModifierConversion {
                 }
             })
         }
-        if (config.generateDeformers) for (area in listOf("body", "face", "eye", "brow", "mouth", "hair")) {
+        val areas = if (scaffoldVersion == 2) listOf("eye", "brow", "face", "body", "hair", "mouth")
+            else listOf("body", "face", "eye", "brow", "mouth", "hair")
+        if (config.generateDeformers) for (area in areas) {
             val base = config.recipe.base(area)
             val version = config.recipe.bases[area]?.takeIf { it.base == base.id }?.version ?: base.version
             if (area == "face" && fittedFace) {
@@ -203,7 +211,11 @@ internal object WorkspaceModifierConversion {
         }
         val subject = RecipeSubject.of(model.analysis)
         // Legacy lip ribbons used the final mouth poses and see-through copies used the final bind.
-        val modules = RigModules.modules.filter { RigModules.builds(it, config, subject) && !(fittedFace && it == RigModules.FACE_DEPTH_TURN) }
+        val replaced = if (skeleton == null) emptySet() else buildSet {
+            add(RigModules.BODY_ARMS)
+            if (chains.none { it.native.kind == io.github.psd2live.core.fit.HairKind.EAR }) add(RigModules.OUTFIT_CREATURE)
+        }
+        val modules = RigModules.modules.filterNot { it in replaced }.filter { RigModules.builds(it, config, subject) && !(fittedFace && it == RigModules.FACE_DEPTH_TURN) }
             .mapNotNull { RigLegacyBindings.find(it.id) }.sortedBy {
                 when {
                     it.seeThrough -> 2

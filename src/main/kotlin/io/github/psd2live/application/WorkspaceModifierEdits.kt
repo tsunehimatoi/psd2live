@@ -35,7 +35,7 @@ internal object WorkspaceModifierEdits {
             work,
             model,
             operation.request["richness"]?.jsonPrimitive?.contentOrNull,
-            draftInputs,
+            draftInputs, skeleton = operation.request["skeleton"]?.jsonPrimitive?.booleanOrNull == true,
         )
         val stack = RigModifierStack.fromJson(requireNotNull(document.rigEdits.modifierStack) {
             "Convert legacy presets before editing a modifier stack"
@@ -278,7 +278,7 @@ internal object WorkspaceModifierEdits {
         val authored = model.authored.copy(rig = model.authored.rig.withModifierMeshes(
             PuppetIr.toPuppet(applied.authored), applied.authored.textures.tileArt).copy(
             modifierOutput = null, modifierReport = null, authoredRestPose = applied.authored.restPose,
-            authoredParameterRoles = applied.authored.parameterRoles))
+            authoredVirtualBones = applied.authored.advanced.virtualBones, authoredParameterRoles = applied.authored.parameterRoles))
         val binding = model.sources.bindingKey ?: if (model.config.rigEdits.importedCmo3 != null) "cmo3-import"
             else PSD2LivePipeline().bindingKey(document.source, RigModifierPipeline.ordinaryConfig(model.config).copy(meshOnly = true))
         val checkpoint = RigCheckpoint.encode(authored, binding)

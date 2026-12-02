@@ -35,6 +35,7 @@ class WorkspaceModifierSchemasTest {
         "body/legacy" -> buildJsonObject { put("scaffold", "structure"); put("strength", 1f); putJsonObject("tuning") { put("breathLift", 2f) } }
         "motion" -> MotionClips.toJson(MotionClip("template", "Motion", curves = listOf(MotionCurve("P", listOf(MotionKey(0f, 0f), MotionKey(1f, 1f))))))
         "physics" -> RigPhysicsEdit("template", "Physics", listOf(PhysicsInput("P")), listOf(PhysicsOutput("Q"))).toJson()
+        "skeleton.skin" -> buildJsonObject { put("followPhysics", true) }
         "swing" -> RigSwingEdit.single("template", "Swing", SwingKind.LATERAL, listOf("warp"), listOf("P")).toJson()
         BendAlgorithmPlugin.TYPE -> buildJsonObject { put("angleDegrees", 30) }
         "mesh.split" -> JsonObject(emptyMap())
@@ -131,7 +132,7 @@ class WorkspaceModifierSchemasTest {
                 validateOperationSchema(JsonObject(request + ("config" to JsonObject(config + ("unknown" to JsonPrimitive(true))))), schema)
             }
         }
-        assertEquals(setOf("swing", "simulation", "physics", "motion", "mesh.split", BendAlgorithmPlugin.TYPE, "shadow.world", "shadow.cast", "shadow.form", "rig.scaffold", "eye", "brow", "mouth", "face", "body", "hair", "body/legacy", "face/legacy",
+        assertEquals(setOf("skeleton.skin", "swing", "simulation", "physics", "motion", "mesh.split", BendAlgorithmPlugin.TYPE, "shadow.world", "shadow.cast", "shadow.form", "rig.scaffold", "eye", "brow", "mouth", "face", "body", "hair", "body/legacy", "face/legacy",
             "eye/legacy", "brow/legacy", "mouth/legacy", "hair/legacy", "face/fitted", "eye/fitted", "brow/fitted", "mouth/fitted", "eye.smile", "eye.squash", "eye.wide", "eye.lid-fade", "eye.highlight", "eye.aftershock", "brow.shape", "brow.spring", "eye.emotion", "mouth.vowel", "eye.gaze-lid", "brow.blink", "brow.lid-coupling", "mouth.cheek-lid", "mouth.capture", "mouth.tongue", "mouth.jaw", "mouth.interior-depth", "mouth.spring", "mouth.outline", "expression.cheek", "expression.gloom", "expression.toggles", "face.skin-clip", "face.neck", "face.depth-turn", "eye.see-through", "brow.see-through", "hair/chains", "body.bust", "body.arms", "outfit.skirt", "outfit.ribbons", "outfit.creature"), WorkspaceModifierSchemas.types.toSet())
     }
 

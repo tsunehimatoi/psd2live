@@ -17,7 +17,7 @@ import org.umamo.runtime.model.*
 internal class RigModifierSource(
     internal val analysis: PipelineAnalysis,
     internal val atlas: PackedAtlas,
-    private val config: PipelineConfig,
+    internal val config: PipelineConfig,
     internal val layersByMesh: Map<String, String>,
     copiedMeshes: Set<String> = emptySet(),
     private val materialBase: PuppetModel,
@@ -25,6 +25,11 @@ internal class RigModifierSource(
 ) {
     fun resolveRasters(input: RigIR, outputs: List<ModifierRasterOutput>, checkpoint: () -> Unit): RigIR =
         RigModifierRasterAssets.attach(input, outputs, config, checkpoint)
+    internal val skeletonContext by lazy {
+        RigBuildProfile.stage("skeleton: frame context") {
+            RigBuilder.rigContext(analysis, config.copy(generateDeformers = false), meshCache)
+        }
+    }
     val physicsOrder: List<String> get() = config.rigEdits.physicsOrder
     internal val stack by lazy { RigModifierStack.fromJson(requireNotNull(config.rigEdits.modifierStack)) }
     /** Raw persisted providers, including anonymous legacy records; source candidates decide their own eligibility. */
@@ -769,13 +774,21 @@ internal class RigModifierSource(
         )
     }
 
+    /** Only the meshes covered by enabled skinning leave their legacy arm/creature generator. */
+    private val skeletonMeshes: Set<String> by lazy {
+        val spec = config.rigEdits.skeleton?.takeIf { it.enabled }
+        val owns = stack.instances.any { it.type == SkeletonSkinModifier.TYPE && it.enabled } ||
+            stack.appliedCapabilities.any { it.type == SkeletonSkinModifier.TYPE }
+        if (spec == null || !owns) emptySet() else spec.bones.flatMapTo(hashSetOf()) { it.drawableIds }
+    }
+
     fun armSwingContext(instance: RigModifierInstance): ModifierAlgorithmContext {
         val scaffold = provider(instance)
         val context = scaffoldContext(scaffold)
         val torso = requireNotNull(scaffoldTorsos[scaffold]) { "Arm swing requires captured scaffold measurements" }
         val targetLayers = instance.targets.mapNotNull { t -> layersByMesh[t.id]?.let { t.id to it } }.toMap()
         return io.github.psd2live.core.modifier.source.RigStaticSourceCollector.armSwingSourceInputs(
-            context, torso, targetLayers, primaryByLayer,
+            context, torso, targetLayers, primaryByLayer, skeletonMeshes.intersect(targetLayers.keys),
         )
     }
 
@@ -821,7 +834,7 @@ internal class RigModifierSource(
 
     fun creatureContext(instance: RigModifierInstance): ModifierAlgorithmContext =
         io.github.psd2live.core.modifier.source.RigStaticSourceCollector.creatureSourceInputs(
-            analysis, sourceConfig(), meshCache, meshesByLayer, instance.targets.mapTo(HashSet()) { it.id },
+            analysis, sourceConfig(), meshCache, meshesByLayer, instance.targets.map { it.id }.toSet() - skeletonMeshes,
             precedingExpressionIds(instance), outfitMeshContext(instance)).withChainLabels()
 
     fun workerBindingContext(instance: RigModifierInstance): ModifierAlgorithmContext {

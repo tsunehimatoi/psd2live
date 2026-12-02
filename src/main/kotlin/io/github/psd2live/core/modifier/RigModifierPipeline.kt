@@ -22,7 +22,7 @@ internal object RigModifierPipeline {
 
     /** Ordinary content may contain custom motions and physics, but no legacy preset runs implicitly. */
     fun ordinaryConfig(config: PipelineConfig): PipelineConfig = config.copy(
-        rigEdits = config.rigEdits.copy(modifierStack = null),
+        rigEdits = config.rigEdits.copy(modifierStack = null, skeleton = null),
         recipe = RigRecipe.Legacy, generateDeformers = false,
         featureDisplacementEnabled = false, mouthOutlineEnabled = false,
         seeThroughBrows = false, seeThroughEyes = false,
@@ -53,7 +53,13 @@ internal object RigModifierPipeline {
         // Saving the initial automatic layout as an explicit arrangement is presentation bookkeeping.
         // Compare the resolved layout and let the evaluator compare the complete authored IR, including
         // page content, before reusing a prefix or its captured inputs.
-        val context = listOf(artwork, config.copy(atlasArrangement = null, rigEdits = config.rigEdits.copy(modifierStack = null)),
+        // Widths and painted channels affect the skin stage itself. Its author capture invalidates
+        // that node while a brush stroke can keep already evaluated scaffold and body stages.
+        val skeleton = config.rigEdits.skeleton
+        val layout = skeleton?.copy(manualWeights = emptyMap(), bones = skeleton.bones.map { it.copy(blendWidth = null) })
+        val skinActive = stack.instances.any { it.enabled && it.type == SkeletonSkinModifier.TYPE } ||
+            stack.appliedCapabilities.any { it.type == SkeletonSkinModifier.TYPE }
+        val context = listOf(artwork, config.copy(atlasArrangement = null, rigEdits = config.rigEdits.copy(modifierStack = null, skeleton = layout)), skinActive,
             base.atlas.placementByLayerId, base.atlas.fit, base.atlas.footprints, io.github.psd2live.i18n.I18n.currentLanguage, pipeline.rawSourceRotations)
         val result = ModifierPluginStore.shared.withArchivedBundles(stack.runtimePluginReferences()) {
             RigModifierAlgorithms.evaluator(source, stack, pipeline.rawSourceRotations,
@@ -65,18 +71,21 @@ internal object RigModifierPipeline {
             }
         }
         val puppet = PuppetIr.toPuppet(result.rig)
+        val skin = stack.instances.singleOrNull { it.enabled && it.type == SkeletonSkinModifier.TYPE }
+        val binding = config.rigEdits.skeleton?.takeIf { it.enabled && skin != null &&
+            result.entries.any { entry -> entry.instance.id == skin.id && entry.status == ModifierStatus.ACTIVE }
+        }?.let { SkeletonSkinModifier.bindingInput(puppet, source, it) }
         val output = RigIrCompiler.completeDeferredMotionTracks(input, result.rig, puppet.parameters, config)
         val evaluated = base.rig.withModifierMeshes(puppet, output.textures.tileArt)
-            .copy(modifierOutput = output, modifierReport = result.report())
+            .copy(modifierOutput = output, modifierReport = result.report(), skeletonInput = binding)
         val extra = RigModifierRasterAssets.layers(evaluated, config).filterNot { it.source.id.raw in base.atlas.placementByLayerId }
         val appended = RigModifierRasterAssets.append(base.atlas, extra, config)
         val arranged = RigModifierRasterAssets.arranged(extra, config)
-        val composedSource = when {
+        val composed = when {
             extra.isEmpty() -> base.analysis
             arranged -> base.analysis.copy(layers = RigModifierRasterAssets.sourceOrder(base.analysis.layers, extra))
             else -> base.analysis.copy(layers = base.analysis.layers + extra)
         }
-        val composed = composedSource
         val atlas = if (arranged) AtlasLayout.pack(composed.layers, config, previous = previousAtlas) else appended
         val rig = if (arranged) requireNotNull(RigLayerDeletion.rebind(evaluated, composed, appended, composed, atlas)) {
             "The arranged atlas cannot bind every generated mesh"

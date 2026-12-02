@@ -90,7 +90,8 @@ internal object SkeletonPoses {
 		val hasLegs = SkeletonRig.legs(spec).isNotEmpty()
 		val skinned = skinnedBones(spec)
 		return all.filter { pose ->
-			if (pose.legs) hasLegs
+			if (pose.rig && !spec.rigPoses) false
+			else if (pose.legs) hasLegs
 			else pose.keys.any { key -> boneTurns(spec, pose, key).keys.any(skinned::contains) }
 		}
 	}

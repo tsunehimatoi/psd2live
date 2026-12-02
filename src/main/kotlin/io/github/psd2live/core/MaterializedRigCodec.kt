@@ -47,6 +47,7 @@ internal object MaterializedRigCodec {
 		}
 		val ir = PuppetIr.toIr(rig.puppet)
         return Encoded(header, RigIrObjects.split(ir.copy(textures = ir.textures.copy(tileArt = rig.modifierRasterAssets),
+            advanced = ir.advanced.copy(virtualBones = rig.authoredVirtualBones),
             restPose = rig.authoredRestPose, parameterRoles = rig.authoredParameterRoles)))
 	}
 
@@ -62,6 +63,7 @@ internal object MaterializedRigCodec {
 			puppet = puppet,
 			modifierRasterAssets = ir.textures.tileArt,
             authoredRestPose = ir.restPose,
+            authoredVirtualBones = ir.advanced.virtualBones,
             authoredParameterRoles = ir.parameterRoles,
 			pageByDrawableId = header.getValue("pages").jsonObject.mapValues { it.value.jsonPrimitive.int },
 			sourceBoundsByDrawableId = header.getValue("bounds").jsonObject.mapValues { (_, value) ->

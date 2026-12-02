@@ -67,7 +67,8 @@ internal object WorkspacePresetInitialization {
             val checkpoint = RigCheckpoint.encode(ordinary.authored, binding)
             document.copy(rigEdits = document.rigEdits.copy(authoringJournal = document.rigEdits.authoringJournal.filterNot(RigCheckpoint::isRecord) + checkpoint))
         }
-        fun current() = baseDocument.copy(rigEdits = baseDocument.rigEdits.copy(modifierStack = stack.toJson()))
+        var skeleton = baseDocument.rigEdits.skeleton
+        fun current() = baseDocument.copy(rigEdits = baseDocument.rigEdits.copy(skeleton = skeleton, modifierStack = stack.toJson()))
         fun build(stage: String, candidate: WorkspaceDocument = current()): RigPreviewModel = RigBuildProfile.stage("source preset: $stage") {
             work.checkpoint()
             var lastProgress: Pair<String, Double>? = null
@@ -178,7 +179,13 @@ internal object WorkspacePresetInitialization {
                 freshInstanceIds = stack.instances.filter { it.type !in requestedVersions }.mapTo(hashSetOf()) { it.id }))
         }
         if (cliBindings != null) stack = cliBindings.bindings(model, stack)
+        stack = stack.withSkeleton(skeleton)
         model = build("binding preview")
+        if (choices.skeleton && skeleton == null) {
+            skeleton = SkeletonAutoBuilder.build(model)
+            stack = stack.withSkeleton(skeleton)
+            model = build("skeleton preview")
+        }
         val parameters = model.rig.puppet.parameters.associateBy { it.id.raw }
         val available = parameters.keys
         val claimed = model.rig.modifierOutput!!.physics.groups.flatMapTo(HashSet()) { it.outputs.map { output -> output.parameter } }
@@ -200,7 +207,7 @@ internal object WorkspacePresetInitialization {
             }
             val settings = MotionPresetSettings.of(config, name)
             if (!enabled || settings.deleted || settings.disabled) continue
-            val tracks = MotionPresets.tracks(name, config.rigEdits.skeleton, settings,
+            val tracks = MotionPresets.tracks(name, skeleton, settings,
                 if (name == "Idle" && config.exportIncludePhysics) claimed else emptySet())
             val curves = tracks.filter { it.parameterId in available }.distinctBy { it.parameterId }
             if (curves.isEmpty()) continue
@@ -239,7 +246,7 @@ internal object WorkspacePresetInitialization {
         stack = RigBuildProfile.stage("source preset: simulation preparation") {
             WorkspaceModifierSimulation.prepare(current(), stack, work, pipeline = pipeline, isolateFailures = true)
         }
-        val candidate = current()
+        val candidate = current().let { it.copy(rigEdits = it.rigEdits.withSkeletonNode()) }
         return Plan(candidate) {
             val finalModel = build("final preview", candidate)
             work.checkpoint()

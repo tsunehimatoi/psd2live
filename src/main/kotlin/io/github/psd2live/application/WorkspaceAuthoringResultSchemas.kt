@@ -21,7 +21,7 @@ internal object WorkspaceAuthoringResultSchemas {
         "settings_update", "layer_mesh_update", "rig_deform", "keyform_apply", "vertex_group_update",
         "object_edit_appearance", "rig_edit_structure", "simulation_delete", "simulation_clear_bake",
         "source_paint_brush", "source_paint_pencil", "source_paint_eraser", "source_paint_bucket", "source_paint_shape", "source_paint_clear",
-        "skeleton_auto", "skeleton_put", "skeleton_enable", "skeleton_bone", "skeleton_move", "skeleton_bind", "skeleton_remove", "skeleton_delete",
+        "skeleton_auto", "skeleton_patch", "skeleton_put", "skeleton_enable", "skeleton_bone", "skeleton_move", "skeleton_bind", "skeleton_remove", "skeleton_delete",
         "motion_put", "motion_delete", "motion_seed_builtin", "motion_set_key", "motion_delete_key", "motion_remove_curve",
         "motion_pose", "motion_move_keys", "motion_delete_keys", "motion_paste_keys", "motion_replace_keys", "motion_preset",
         "motion_create", "motion_duplicate", "motion_rename", "motion_properties", "motion_close_loop", "motion_set_event", "motion_delete_event",
@@ -113,12 +113,18 @@ internal object WorkspaceAnimationResultSchemas {
     private val bone = s.obj(boneFields, boneFields.keys - setOf("parent", "blendWidth", "connected", "parameterOverride", "mirror", "flex", "drawnBend"))
     private val skeletonFields = linkedMapOf(
         "version" to buildJsonObject { put("type", "integer"); put("const", SkeletonSpec.VERSION) }, "enabled" to s.boolean(), "symmetryAxisX" to s.number(),
+        "rigPoses" to s.boolean(),
+        "attachment" to s.union(listOf(
+            s.obj(mapOf("kind" to s.constant("canvas"))),
+            s.obj(mapOf("kind" to s.constant("deformer"), "id" to s.handle())),
+            s.obj(mapOf("kind" to s.constant("slot"), "slot" to s.choices("body.torso", "body.legs", "head.pivot"))),
+        )),
         "manualWeights" to s.dictionary(s.obj(mapOf("positions" to s.array(s.number()), "triangles" to s.array(s.integer(0)), "weights" to s.array(values)))),
         "ikTargets" to s.dictionary(s.obj(mapOf("x" to s.number(), "y" to s.number(), "enabled" to s.boolean()))),
         "savedPoses" to s.dictionary(values), "sampling" to s.obj(mapOf("tolerancePx" to s.number(0.25, 4), "minimumStepDegrees" to s.number(2.5, 20), "maxMeshKeyforms" to s.integer(100, 1200), "jointMeshSegments" to s.integer(4, 32))),
         "bones" to s.array(bone),
     )
-    val skeleton = s.obj(skeletonFields, skeletonFields.keys - "symmetryAxisX")
+    val skeleton = s.obj(skeletonFields, skeletonFields.keys - setOf("symmetryAxisX", "attachment", "rigPoses"))
     private val motionKeyFields = mapOf("time" to s.number(), "value" to s.number(),
         "interpolation" to s.choices(*MotionInterpolation.entries.map { it.name }.toTypedArray()), "out" to s.vector(2), "in" to s.vector(2))
     private val motionKey = s.obj(motionKeyFields, setOf("time", "value"))

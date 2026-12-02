@@ -11,6 +11,9 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.runInterruptible
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -1132,7 +1135,34 @@ internal fun BoxScope.CanvasEditorOverlay(
     if (skeleton != null) {
         val currentSkeleton by rememberUpdatedState(skeleton)
         val preview = editor.state.previewModel
-        val neutralGeometry = remember(preview?.rig?.puppet) { preview?.let { RigCanvasSupport.evaluate(it) } }
+        // Keep workspace history untouched while the latest in-progress gesture is evaluated.
+        LaunchedEffect(editor, preview, editor.gestureSpec != null) {
+            if (preview == null || editor.gestureSpec == null) return@LaunchedEffect
+            val pipeline = io.github.psd2live.core.PSD2LivePipeline()
+            pipeline.deferRuntimeBundles = true
+            pipeline.reuseModifierInputs(preview, shareOwner = false)
+            try {
+                androidx.compose.runtime.snapshotFlow { editor.gestureSpec }.conflate().collect { spec ->
+                    if (spec == null || spec == editor.committedSkeleton) return@collect
+                    val config = preview.config.copy(rigEdits = preview.config.rigEdits.copy(skeleton = spec).withSkeletonNode())
+                    val puppet = runInterruptible(Dispatchers.Default) { pipeline.rebuildPreview(preview, config).rig.puppet }
+                    if (editor.gestureSpec != null) editor.gesturePuppet = puppet
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                editor.viewModel.setErrorMessage(failure.message)
+            } finally {
+                pipeline.modifierBuildOwner.close()
+            }
+        }
+        val pose = editor.state.parameterValues
+        val neutralGeometry = remember(preview, pose, editor.gesturePuppet) {
+            preview?.let { source ->
+                val posed = editor.gesturePuppet?.let { source.copy(rig = source.rig.copy(puppet = it)) } ?: source
+                RigCanvasSupport.evaluate(posed, pose)
+            }
+        }
         val meshOutlines = remember(preview?.rig?.puppet) {
             preview?.rig?.puppet?.drawables?.mapNotNull { d -> d.mesh?.let { d.id.raw to outlineEdges(it.indices) } }?.toMap().orEmpty()
         }
@@ -1215,12 +1245,14 @@ internal fun BoxScope.CanvasEditorOverlay(
             .pointerInput(editor, viewport, subTool) {
                 detectDragGestures(
                     onDragStart = { pos ->
+                        editor.beginSkeletonGesture()
                         when (subTool) {
                             SkeletonEditSubTool.WEIGHTS -> {
                                 moveBefore = editor.skeletonDraft
                                 editor.pickSkeletonDrawable(pressPosition, viewport)?.let(editor::selectSkeletonWeightDrawable)
                                 weightStrokeActive = editor.prepareSkeletonWeightStroke()
-                                if (weightStrokeActive) editor.paintSkeletonWeights(pressPosition, viewport)
+                                if (weightStrokeActive && additiveSelection) moveBefore = editor.skeletonDraft
+                                else if (weightStrokeActive) editor.paintSkeletonWeights(pressPosition, viewport)
                             }
                             SkeletonEditSubTool.BIND -> { boxStart = pressPosition; boxEnd = pos }
                             SkeletonEditSubTool.EDIT -> {
@@ -1266,15 +1298,18 @@ internal fun BoxScope.CanvasEditorOverlay(
                                 viewport.canvasX(end.x), viewport.canvasY(end.y)), additiveSelection)
                         } }
                         draggedJoint = null; draggedHandle = null; movingBones = false; weightStrokeActive = false; moveBefore = null; boxStart = null; boxEnd = null; finishCreation()
+                        editor.endSkeletonGesture(true)
                     },
                     onDragCancel = {
-                        moveBefore?.let(editor::restoreSkeletonDraft)
+                        editor.endSkeletonGesture(false)
                         draggedJoint = null; draggedHandle = null; movingBones = false; weightStrokeActive = false; moveBefore = null; boxStart = null; boxEnd = null; clearCreation()
                     },
                 ) { change, amount ->
                     if (subTool == SkeletonEditSubTool.WEIGHTS) {
                         weightPointer = change.position
-                        if (weightStrokeActive) {
+                        if (weightStrokeActive && additiveSelection) {
+                            moveBefore?.let { editor.gradientSkeletonWeights(pressPosition, change.position, viewport, it) }
+                        } else if (weightStrokeActive) {
                             val spacing = (editor.skeletonWeightRadius * viewport.scale.toFloat() * 0.25f).coerceAtLeast(1f)
                             val steps = kotlin.math.ceil(amount.getDistance() / spacing).toInt().coerceIn(1, 64)
                             for (step in 1..steps) editor.paintSkeletonWeights(change.position - amount * (1f - step.toFloat() / steps), viewport)
@@ -1303,7 +1338,9 @@ internal fun BoxScope.CanvasEditorOverlay(
                     if (subTool == SkeletonEditSubTool.NEW_BONE) return@detectTapGestures
                     if (subTool == SkeletonEditSubTool.WEIGHTS) {
                         editor.pickSkeletonDrawable(pos, viewport)?.let(editor::selectSkeletonWeightDrawable)
+                        editor.beginSkeletonGesture()
                         if (editor.prepareSkeletonWeightStroke()) editor.paintSkeletonWeights(pos, viewport)
+                        editor.endSkeletonGesture(true)
                         return@detectTapGestures
                     }
                     if (subTool == SkeletonEditSubTool.BIND) {
@@ -1455,7 +1492,7 @@ internal fun BoxScope.CanvasEditorOverlay(
 
     if (skeleton == null && editor.posing()) {
         SkeletonPoseLayer(editor, viewport)
-    } else if (skeleton == null && editor.hierarchyMode == EditHierarchyMode.SELECT && editor.bakedSkeleton != null &&
+    } else if (skeleton == null && (editor.hierarchyMode == EditHierarchyMode.SELECT || editor.inlinePoseAvailable()) && editor.bakedSkeleton != null &&
         editor.state.showSkeleton) {
         // Object mode shows the bones faintly so they can be clicked, which is how the skeleton is picked.
         SkeletonPoseLayer(editor, viewport, passive = true)
@@ -2342,7 +2379,6 @@ private fun BoxScope.HierarchyModeBar(
             ) {
                 BarDivider()
                 if (editor.skeletonDraft != null) {
-                    BarChip(tr("skeleton.panel.cancel"), selected = false, onClick = { editor.cancelSkeletonEdit(); focus() })
                     AccentButton(tr("skeleton.panel.done"), onClick = { editor.finishSkeletonEdit(); focus() })
                 } else {
                     BarChip(
@@ -2532,6 +2568,7 @@ internal fun vertexGroupKindColor(kind: org.umamo.runtime.model.VertexGroupKind)
     org.umamo.runtime.model.VertexGroupKind.MASS -> Color(0xFFB07BE0)
     org.umamo.runtime.model.VertexGroupKind.DAMPING -> Color(0xFF3FBCD6)
     org.umamo.runtime.model.VertexGroupKind.WIND -> Color(0xFF7FD4F0)
+    org.umamo.runtime.model.VertexGroupKind.BONE -> Color(0xFFEAC569)
     org.umamo.runtime.model.VertexGroupKind.GOAL -> Color(0xFF3FC46B)
 }
 
@@ -2856,7 +2893,7 @@ private fun DrawScope.drawDeformPathInfluencePreview(
  * is dotted in the color of the bone it follows, mixed toward the next bone across a joint band.
  */
 @Composable
-private fun SkeletonPoseLayer(editor: CanvasEditor, viewport: CanvasViewport, passive: Boolean = false) {
+internal fun SkeletonPoseLayer(editor: CanvasEditor, viewport: CanvasViewport, passive: Boolean = false) {
     val colors = LocalToolColors.current
     val spec = editor.bakedSkeleton ?: return
     val model = editor.model

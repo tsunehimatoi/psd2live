@@ -1,5 +1,12 @@
 package io.github.psd2live.tools
 
+import io.github.psd2live.core.RigBuildProfile
+import io.github.psd2live.project.ProjectRepository
+import io.github.psd2live.scenario.Studio
+import io.github.psd2live.scenario.req
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 import io.github.psd2live.core.Bounds
 import io.github.psd2live.core.SkeletonRig
 import io.github.psd2live.format.compile.document.ContentHash
@@ -27,8 +34,84 @@ import kotlin.test.Test
  * difference, eight times brighter) and the largest vertex distance per mesh.
  */
 class SkeletonBakeDiffTool {
+    @TempDir lateinit var temp: Path
+
+    /** Optional timing of the entire edit transaction in a saved modifier-stack workspace. */
+    private fun measureArchive(path: Path) {
+        System.getenv("PSD2LIVE_BENCH_PLUGIN_DIR")?.let { directory ->
+            java.util.prefs.Preferences.userRoot().node("io.github.psd2live.settings/algorithm-plugins").put("directory", directory)
+        }
+        runBlocking { ProjectRepository().open(path) }.use { archive ->
+            Studio(temp, emptySet()).use { studio ->
+                studio.open(archive.history.head().snapshot)
+                val spec = requireNotNull(studio.now.model.config.rigEdits.skeleton)
+                val joints = SkeletonRig.jointBones(spec)
+                val rootOf = SkeletonRig.skinRoots(joints, SkeletonRig.jointParents(spec))
+                val arm = joints.first { it.role.limb && it.drawableIds.isNotEmpty() }
+                val bone = if (System.getenv("PSD2LIVE_BENCH_JOINT") == "elbow")
+                    joints.first { it.id != arm.id && rootOf[it.id] == rootOf[arm.id] } else arm
+                val meshId = arm.drawableIds.first()
+                val evaluation = requireNotNull(studio.now.model.modifierEvaluation)
+                println("editing ${bone.id}, mesh=$meshId, simulation targets=" +
+                    evaluation.entries.filter { it.instance.type == "simulation" }.map { it.instance.targets to it.status })
+                val cache = requireNotNull(studio.now.model.modifierBuildOwner).meshCache().skeletonSkins
+                val inactive = evaluation.entries.filter { it.instance.enabled && it.status != io.github.psd2live.core.modifier.ModifierStatus.ACTIVE }
+                println("Archive exclusions: " + inactive.map { "${it.instance.type} ${it.status} ${it.error}" })
+                check(inactive.none { it.instance.type in setOf("skeleton.skin", "simulation", "rig.scaffold") ||
+                    it.status == io.github.psd2live.core.modifier.ModifierStatus.MISSING_PLUGIN })
+                val versions = mutableListOf<Pair<io.github.psd2live.project.WorkspaceDocument, io.github.psd2live.core.RigPreviewModel>>()
+                repeat(4) { pass ->
+                    val hits = cache.hits
+                    val misses = cache.misses
+                    val canvasCache = requireNotNull(studio.now.model.modifierBuildOwner).meshCache().stages
+                    val canvasHits = canvasCache.hits("skeleton canvas component")
+                    RigBuildProfile.reset()
+                    RigBuildProfile.recording = true
+                    val start = System.nanoTime()
+                    try {
+                        val width = (bone.blendWidth ?: 1f) + 2f + pass
+                        if (pass == 3) {
+                            val mesh = studio.puppet.drawables.single { it.id.raw == meshId }
+                            val surface = io.github.psd2live.core.CanvasWeightAuthoring.surfaces(studio.puppet, listOf(mesh.id), emptyMap(), false).single()
+                            val old = studio.puppet.vertexGroups.single { it.drawableId == mesh.id && it.name == bone.id }
+                            val point = surface.points[old.weights.indices.minBy { old.weights[it] }]
+                            studio.edit("paint one limb", "vertex_group_paint", req("edit" to req("action" to "brush", "mode" to "set", "kind" to "bone",
+                                "name" to bone.id, "targets" to listOf(mesh.id.raw), "points" to listOf(listOf(point.x, point.y)), "strength" to 1f, "radius" to 4f)))
+                            check(studio.now.document.rigEdits.skeleton?.manualWeights?.containsKey(mesh.id.raw) == true)
+                        } else studio.edit("change ${bone.id} width", "skeleton_patch", req("edits" to listOf(
+                            req("kind" to "blend_width", "bone_id" to bone.id, "width" to width))))
+                    } finally {
+                        RigBuildProfile.recording = false
+                    }
+                    val elapsed = (System.nanoTime() - start) / 1_000_000
+                    val result = requireNotNull(studio.now.model.modifierEvaluation)
+                    check(result.entries.map { it.status } == evaluation.entries.map { it.status }) {
+                        "A modifier changed status after edit: " + result.entries.filter { it.status != io.github.psd2live.core.modifier.ModifierStatus.ACTIVE }
+                            .map { it.instance.type to it.error }
+                    }
+                    versions += studio.now.document to studio.now.model
+                    println("archive edit ${pass+1}, ${bone.id}: ${elapsed} ms; hits=${cache.hits-hits} misses=${cache.misses-misses} canvasHits=${canvasCache.hits("skeleton canvas component")-canvasHits}")
+                    RigBuildProfile.snapshot().filterValues { it.first >= 5 }.entries.sortedByDescending { it.value.first }
+                        .take(45).forEach { (stage, time) -> println("  $stage: ${time.first.toInt()} ms") }
+                }
+                for ((document, warm) in versions) {
+                    val cold = runBlocking { io.github.psd2live.application.WorkspacePreviewBuilder(deferRuntimeBundles = true).build(document) }
+                    try {
+                        val compiler = io.github.psd2live.core.RigIrCompiler
+                        check(compiler.compile(warm, simulations = true) == compiler.compile(cold, simulations = true)) {
+                            "Cached edit differs from a fresh build"
+                        }
+                        check(cold.modifierEvaluation!!.entries.map { it.status } == evaluation.entries.map { it.status })
+                    } finally { cold.modifierBuildOwner?.close() }
+                }
+                println("Cold replay matched all four edited models")
+            }
+        }
+    }
+
 	@Test fun bake() {
 		requireTools()
+		System.getenv("PSD2LIVE_SKELETON_ARCHIVE")?.let { measureArchive(Path.of(it)); return }
 		val sample = Sample.fromEnvironment()
 		val factor = setting("PSD2LIVE_SCALE", "2").toInt()
 		val out = output("skeleton-bake")
@@ -38,6 +121,23 @@ class SkeletonBakeDiffTool {
 		var t = System.nanoTime()
 		val built = build(sample.at(path.toPath()))
 		println("build: %.0f ms".format((System.nanoTime() - t) / 1e6))
+        val arm = built.spec.bones.firstOrNull { it.role.limb && it.drawableIds.isNotEmpty() }
+        if (arm != null) {
+            val hits = SkeletonRig.skinCacheHits
+            val misses = SkeletonRig.skinCacheMisses
+            val edited = built.spec.withBone(arm.copy(blendWidth = (arm.blendWidth ?: 1f) + 2f))
+            val start = System.nanoTime()
+            val preview = built.skeletal
+            val pipeline = io.github.psd2live.core.PSD2LivePipeline()
+            pipeline.deferRuntimeBundles = true
+            pipeline.reuseModifierInputs(preview, shareOwner = false)
+            try {
+                pipeline.rebuildPreview(preview, preview.config.copy(rigEdits = preview.config.rigEdits.copy(skeleton = edited)))
+            } finally {
+                pipeline.modifierBuildOwner.close()
+            }
+            println("single limb ${arm.id}: ${(System.nanoTime() - start) / 1_000_000} ms; mesh hits=${SkeletonRig.skinCacheHits-hits} misses=${SkeletonRig.skinCacheMisses-misses}")
+        }
 		val puppet = built.skeletal.rig.puppet
 		println("rig IR: ${ContentHash.of(PuppetIr.toIr(puppet))}")
 		val bound = built.spec.bones.flatMap { it.drawableIds }.toSet()

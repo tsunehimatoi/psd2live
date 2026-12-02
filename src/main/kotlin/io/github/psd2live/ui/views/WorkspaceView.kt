@@ -1,5 +1,7 @@
 package io.github.psd2live.ui.views
 
+import io.github.psd2live.ui.components.CompactButton
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -603,6 +605,14 @@ private fun HierarchyTreeList(
 	val treeDragState = remember { TreeDragState() }
 	val itemBoundsMap = remember { mutableMapOf<Any, ItemLayoutInfo>() }
 	var containerCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    viewModel.pendingSkeletonReparent?.let { change ->
+        androidx.compose.material.AlertDialog(
+            onDismissRequest = { viewModel.resolveSkeletonReparent(false) },
+            text = { Text(tr("skeleton.reparent", change.child)) },
+            confirmButton = { CompactButton(text = tr("materials.editor.apply"), onClick = { viewModel.resolveSkeletonReparent(true) }) },
+            dismissButton = { CompactButton(text = tr("action.cancel"), onClick = { viewModel.resolveSkeletonReparent(false) }) },
+        )
+    }
 	var treeRowCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 	var rulerSplitterCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 	val density = LocalDensity.current
@@ -1067,7 +1077,10 @@ private fun DeformerTreeItem(
 	}
 	val rowKey = rememberHierarchyRowKey(tailId, itemBoundsMap)
 
-	val isExpanded = expandedMap[headId] ?: true
+	val managed = model.rig.skeletonBinding?.bones.orEmpty().any { bone ->
+        chain.deformers.any { it.id == bone.deformer }
+    }
+	val isExpanded = expandedMap[headId] ?: (!managed || searchFilter.active)
 	val selectedInChain = chain.deformers.firstOrNull { it.id.raw == state.selectedDeformerId }
 	val isSelected = selectedInChain != null
 	val isAncestorOfSelected = !isSelected && chain.deformers.any { it.id.raw in selectedAncestorDeformerIds }
@@ -1739,6 +1752,15 @@ internal fun DrawableTreeItem(
 				modifier = Modifier.weight(1f),
 			)
 
+            val owner = remember(model, drawable.id) {
+                model.config.rigEdits.skeleton?.bones?.firstOrNull { drawable.id.raw in it.drawableIds }
+            }
+            if (owner != null) {
+                val editor = skeletonEditor(state, viewModel)
+                Text(owner.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = typography.caption, color = colors.accent,
+                    modifier = Modifier.widthIn(max = 80.dp).clickable { editor.selectSkeleton(owner.id) }.padding(horizontal = 3.dp))
+            }
             if (reference?.pinned == true) {
                 IconPin(true, Modifier.size(11.dp), if (isLayerSelected) colors.selectionText else colors.accent)
                 Spacer(Modifier.width(4.dp))

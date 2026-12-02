@@ -66,7 +66,18 @@ internal fun BoneInspector(editor: CanvasEditor, viewModel: PSD2LiveViewModel, s
 		return
 	}
 	Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-		InspectorSectionBox(tr("skeleton.section.bone")) { BoneSection(editor, spec, bone, editable = draft != null) }
+		InspectorSectionBox(tr("skeleton.section.bone")) {
+            BoneSection(editor, spec, bone, editable = draft != null)
+            val binding = state.previewModel?.rig?.skeletonBinding
+            val channel = binding?.bones?.firstOrNull { it.id == bone.id }?.parameter
+            channel?.let { Text(it.raw, style = typography.caption, color = colors.textMuted) }
+            for (id in bone.drawableIds) {
+                val mount = binding?.meshes?.get(id) ?: io.github.psd2live.core.SkeletonMount.Unbound
+                val layer = state.previewModel?.rig?.layerIdByDrawableId?.get(id)
+                CompactButton(text = "$id · ${tr("skeleton.mount.${mount.name}")}", enabled = layer != null,
+                    onClick = { layer?.let(viewModel::selectLayer) })
+            }
+        }
 		if (draft != null && !bone.role.anchor) InspectorSectionBox(tr("skeleton.section.joint")) { JointSection(editor, draft, bone) }
 		InspectorSectionBox(tr("skeleton.section.ik")) { IkSection(editor, spec, bone) }
 		if (draft != null && editor.skeletonEditSubTool.editsBones) {

@@ -7,6 +7,10 @@
 
 PSD2Live 将工程建模为“意图 + 用户覆盖”。`PuppetModel` 不是持久状态，而是由 `WorkspaceDocument`（源图、图层覆盖、`RigEditOverlay`、设置与网格覆盖）经确定性重建与重放得到的派生结果。
 
+## 骨骼蒙皮
+
+显式修改器栈把可编辑关节和静止空间权重保存在 `rigEdits.skeleton`，由 `skeleton.skin` 的位置决定何时蒙皮。旧栈在读取时补入节点，无栈工程沿用下文的历史回放顺序。绑定结果提供质检数据以及高级运行时导出所需的折叠旋转骨。
+
 ## 核心基础设施
 
 | 模块 / 类 | 位置 | 职责 |
@@ -71,7 +75,7 @@ PSD2Live 将工程建模为“意图 + 用户覆盖”。`PuppetModel` 不是持
 - **确定性 ID**：未指定 ID 的新建对象由 `StableIds` 按请求内容派生确定性 ID（重名依次加 `_2`、`_3`）；眼唇变形路径按网格 ID 与角色派生，禁止随机 UUID。
 - **Rig 阶段缓存**：`RigBuilder.build` 按足迹（`footprint`）、框架、变形器（`deformers`）、面部前倾（`lean`）、逐层网格（`mesh:<图层>`）、通道（`channels`）、嘴唇（`lips`）与绑定骨架（`bound`）分阶段，由 `RigStageCache` 按各阶段最小读取集与 `RasterDigest` 缓存。
 - **未绑定 Rig 与骨架缓存**：`RigBuilder` 先产出画布单位偏移的未绑定 Rig，骨架在其上烘焙，再由 `UvBinding` / `LayerTexture` 映射到当前图集页 UV。图集排布变化不触发骨架重烘。
-- **骨架两级缓存**：`SkeletonRig` 按读取集缓存整次烘焙（`BAKE_VERSION = "skeleton-6"`）与单网格蒙皮（`SKIN_VERSION = "skin-4"`），关节细分（`SkeletonMeshRefine`）独立缓存；ARAP 采用逆 Cuthill-McKee 排序与包络 Cholesky 分解，并行采样后按确定顺序回写，结果与线程数无关。
+- **骨架两级缓存**：`SkeletonRig` 按读取集缓存整次烘焙（`BAKE_VERSION = "skeleton-7"`）与单网格蒙皮（`SKIN_VERSION = "skin-4"`），关节细分（`SkeletonMeshRefine`）独立缓存；ARAP 采用逆 Cuthill-McKee 排序与包络 Cholesky 分解，并行采样后按确定顺序回写，结果与线程数无关。
 - **日志安放的网格**：骨骼绑定但被日志挂到非骨骼变形器下的网格（`SkeletonCanvasSkin`），烘焙阶段仅保留关节细分与焊接而不改挂，由日志之后的 `skeleton.skin` 节点在画布空间求值并逆映射回最终父级空间。
 - **动作与导出缓存**：生成动作按预设与骨架定义接入 `GenerationCache`；`Moc3Target` 缓存未变的物理/动作旁车文本；编辑器预览使用惰性条带 PNG 编码（`AtlasPage.previewPng`），导出使用规范 PNG 编码（`AtlasPage.png`），两者解码像素完全一致。
 

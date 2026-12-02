@@ -219,6 +219,47 @@ internal object SkeletonCanvasSkin {
 			model.deformers.mapTo(HashSet()) { it.id.raw }, model.deformers, ids, ids.map { byId[it] })
 	}
 
+    /** Glued subjects share pose grids. Cache them together, with any external baked partner as a read. */
+    fun cached(model: PuppetModel, spec: SkeletonSpec, placed: Set<String>, cache: PreviewMeshCache): PuppetModel {
+        if (placed.isEmpty()) return model
+        val joints = SkeletonRig.jointBones(spec)
+        val roots = SkeletonRig.skinRoots(joints, SkeletonRig.jointParents(spec))
+        val remaining = placed.toMutableSet()
+        val replacements = HashMap<DrawableId, Drawable>()
+        while (remaining.isNotEmpty()) {
+            val component = mutableSetOf(remaining.first())
+            val queue = ArrayDeque(component)
+            while (queue.isNotEmpty()) {
+                val id = queue.removeFirst()
+                for (glue in model.glues) {
+                    val peer = when (id) {
+                        glue.meshA.raw -> glue.meshB.raw
+                        glue.meshB.raw -> glue.meshA.raw
+                        else -> continue
+                    }
+                    if (peer in placed && component.add(peer)) queue.addLast(peer)
+                }
+            }
+            remaining.removeAll(component)
+            val trees = joints.filter { bone -> bone.drawableIds.any(component::contains) }.mapTo(hashSetOf()) { roots[it.id] }
+            val settings = spec.copy(bones = spec.bones.map {
+                if (it.role.body || roots[it.id] in trees) it else it.copy(blendWidth = null)
+            }, manualWeights = spec.manualWeights.filterKeys(component::contains))
+            val glues = model.glues.filter { it.meshA.raw in component || it.meshB.raw in component }
+            val meshes = component + glues.flatMap { listOf(it.meshA.raw, it.meshB.raw) }
+            // Keep the exact source meshes, joint frames and parameter definitions used by the pose solver.
+            val input = model.copy(drawables = model.drawables.filter { it.id.raw in meshes },
+                glues = glues, deformPaths = emptyList(), vertexGroups = emptyList(),
+                sources = emptyList(), atlas = org.umamo.runtime.model.PuppetAtlas.Empty)
+            val key = listOf(component, settings, io.github.psd2live.bridge.PuppetIr.toIr(input))
+            val rendered = cache.stages.get("skeleton canvas component", 16, key) {
+                apply(model, spec, component).drawables.filter { it.id.raw in component }
+            }
+            for (mesh in rendered) replacements[mesh.id] = mesh
+        }
+        return model.copy(drawables = model.drawables.map { replacements[it.id] ?: it })
+    }
+
 	/** One mesh this stage skins, with everything its poses share. */
 	private class Subject(
 		val drawable: Drawable,

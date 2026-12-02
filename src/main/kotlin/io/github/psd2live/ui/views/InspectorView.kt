@@ -116,6 +116,11 @@ internal fun ModelPresetsSection(
             io.github.psd2live.ui.components.CompactButton(tr("modifier.convert"), {
                 viewModel.editModifier("modifier_convert", kotlinx.serialization.json.JsonObject(emptyMap()))
             }, enabled = !isBusy && state.previewModel != null, height = 22.dp)
+            io.github.psd2live.ui.components.CompactButton(tr("modifier.upgradeModern"), {
+                viewModel.editModifier("modifier_switch", kotlinx.serialization.json.buildJsonObject {
+                    put("group", kotlinx.serialization.json.JsonPrimitive("modern"))
+                })
+            }, enabled = !isBusy && state.previewModel != null, height = 22.dp)
 			Spacer(Modifier.weight(1f))
 			PanelExpandCollapseButtons(onExpandAll = { expandAll(true) }, onCollapseAll = { expandAll(false) }, enabled = !state.meshOnly)
 			PanelResetButton(onClick = { viewModel.resetModelPresetsToDefault() }, enabled = !isBusy, tooltip = tr("settings.resetHint"))

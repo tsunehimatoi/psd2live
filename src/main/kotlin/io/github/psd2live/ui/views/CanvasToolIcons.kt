@@ -642,6 +642,7 @@ internal fun DrawScope.drawVertexGroupKindIcon(kind: VertexGroupKind, color: Col
     val pen = IconPen(this, color)
     when (kind) {
         // A pushpin: the head, and the needle into the mesh.
+        VertexGroupKind.BONE -> { pen.line(4f, 14f, 14f, 4f); pen.ring(4f, 14f, 2f); pen.ring(14f, 4f, 2f) }
         VertexGroupKind.PIN -> {
             pen.dot(9f, 6f, 3.6f, pen.soft)
             pen.ring(9f, 6f, 3.6f)

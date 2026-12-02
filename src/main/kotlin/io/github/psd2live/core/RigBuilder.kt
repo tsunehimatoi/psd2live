@@ -216,6 +216,7 @@ data class BuiltRig(
 	val copiedDrawableIds: Set<String> = emptySet(),
     /** Independent source pixels materialized with an applied modifier. Tile metadata lives in the puppet. */
     internal val modifierRasterAssets: List<io.github.psd2live.format.model.TileArt> = emptyList(),
+    internal val authoredVirtualBones: List<io.github.psd2live.format.model.Deformer.Rotation> = emptyList(),
     internal val authoredRestPose: Map<String, Float> = emptyMap(),
     internal val authoredParameterRoles: List<io.github.psd2live.format.model.ParameterRole> = emptyList(),
     /** Derived modifier sidecars and contributions; the document stores instances, never this result. */
@@ -223,7 +224,9 @@ data class BuiltRig(
     val modifierReport: kotlinx.serialization.json.JsonObject? = null,
     /** Native chain inventory for adapters that must keep the public identity independent of temporary numbering. */
     internal val generatedChains: List<io.github.psd2live.core.fit.HairChain> = emptyList(),
+    val skeletonInput: SkeletonBindingInput? = null,
 ) {
+    val skeletonBinding: ResolvedSkeletonBinding? by lazy { skeletonInput?.resolve(puppet, modifierOutput?.advanced?.virtualBones?.map { io.github.psd2live.bridge.PuppetIr.rotationFromIr(it) }) }
 	/** The source layer whose art [drawableId] shows: its own, or for a copy over the bangs its original's. */
 	fun layerOf(drawableId: String): String? =
 		layerIdByDrawableId[drawableId] ?: seeThroughCopies[drawableId]?.let(layerIdByDrawableId::get)
@@ -2043,9 +2046,7 @@ object RigBuilder {
 					SkeletonCanvasSkin.lockedTopology(withParts, config.rigEdits, canvasSkinned)
 				val spec = skeleton?.let { withoutBindings(it, ghostIds) }
 				val skeletal = spec?.let { RigBuildProfile.stage("skeleton") {
-					SkeletonRig.takeLastKey()
-					SkeletonRig.generate(withParts, it, context.bodyFrame, locked, context.stance, canvasSkinned - ghostIds.mapTo(HashSet()) { id -> id.raw })
-						.also { skeletonKey = SkeletonRig.takeLastKey() }
+					SkeletonRig.generate(withParts, it, context.bodyFrame, locked, context.stance, canvasSkinned - ghostIds.mapTo(HashSet()) { id -> id.raw }) { key -> skeletonKey = key }
 				} } ?: withParts
 				val (skinnedBase, skins) = parked(skeletal, parts.mapTo(HashSet()) { it.id }, v2Parts, deferredParts, resolution,
 					generatedMasks, partSlots, partLayerById, partNeutralBounds)
@@ -2054,15 +2055,13 @@ object RigBuilder {
 				}
 				return BuiltRig(skeletonPuppet, pageByDrawable, sourceBoundsByDrawable, layerIdByDrawable, faceCenterCanvas.first,
 					faceCenterCanvas.second, faceRig.radiusX, faceRig.radiusY, warnings, faceRig.initialAngleZ, unbound, primitiveSkins = skins,
-					seeThrough = seeThrough(skeletonPuppet), copiedDrawableIds = generatedCopies.toSet(), generatedChains = generatedChains)
+					seeThrough = seeThrough(skeletonPuppet), copiedDrawableIds = generatedCopies.toSet(), skeletonInput = skeleton?.let { SkeletonBindingInput(it, context.bodyFrame) }, generatedChains = generatedChains)
 			}
 			val skeletal = skeleton
 				?.let { RigBuildProfile.stage("skeleton") {
-					SkeletonRig.takeLastKey()
 					val withParts = unbound.copy(drawables = unbound.drawables + parts)
 					SkeletonRig.generate(withParts, it, context.bodyFrame, handEditedTopology(config) +
-						SkeletonCanvasSkin.lockedTopology(withParts, config.rigEdits, canvasSkinned), context.stance, canvasSkinned)
-						.also { skeletonKey = SkeletonRig.takeLastKey() }
+						SkeletonCanvasSkin.lockedTopology(withParts, config.rigEdits, canvasSkinned), context.stance, canvasSkinned) { key -> skeletonKey = key }
 				} } ?: unbound
 			val (skinnedBase, skins) = withoutSkinnedPrimitives(skeletal, parts.mapTo(HashSet()) { it.id })
 			val skeletonPuppet = RigBuildProfile.stage("binding: UvBinding.bind") {
@@ -2081,7 +2080,7 @@ object RigBuilder {
 				faceRig.initialAngleZ,
 				unbound,
 				primitiveSkins = skins,
-				seeThrough = seeThrough(skeletonPuppet), copiedDrawableIds = generatedCopies.toSet(), generatedChains = generatedChains,
+				seeThrough = seeThrough(skeletonPuppet), copiedDrawableIds = generatedCopies.toSet(), skeletonInput = skeleton?.let { SkeletonBindingInput(it, context.bodyFrame) }, generatedChains = generatedChains,
 			)
 		}
 		if (stages == null) return finish()
@@ -2361,7 +2360,7 @@ object RigBuilder {
 			SkeletonCanvasSkin.addressedCounts(config.rigEdits.authoringJournal).filterKeys { it in addressed })
 	}
 
-	private fun handEditedTopology(config: PipelineConfig): Set<String> =
+	internal fun handEditedTopology(config: PipelineConfig): Set<String> =
 		config.rigEdits.authoringJournal
 			.filter { it["op"]?.jsonPrimitive?.contentOrNull == "canvas_topology" }
 			.mapNotNullTo(HashSet()) { it["id"]?.jsonPrimitive?.contentOrNull } +

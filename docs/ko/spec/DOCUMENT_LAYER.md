@@ -7,6 +7,10 @@
 
 PSD2Live는 프로젝트를 "의도 + 사용자 덮어쓰기"로 모델링합니다. `PuppetModel`은 영속 상태가 아니며, `WorkspaceDocument`(소스 이미지, 레이어 덮어쓰기, `RigEditOverlay`, 설정, 메시 덮어쓰기)를 결정론적으로 재구축하고 재생해 얻는 파생 결과입니다.
 
+## 본 스키닝
+
+명시적 스택은 편집할 관절과 정지 공간 가중치를 `rigEdits.skeleton`에 저장합니다. `skeleton.skin`의 위치에서 스키닝을 계산합니다. 이전 스택은 읽을 때 노드를 추가하며, 스택이 없는 문서는 아래의 기존 재생 순서를 유지합니다. 바인딩 결과는 진단과 고급 런타임으로 내보낼 접힌 회전 본을 제공합니다.
+
 ## 핵심 인프라
 
 | 모듈 / 클래스 | 위치 | 역할 |
@@ -71,7 +75,7 @@ PSD2Live는 프로젝트를 "의도 + 사용자 덮어쓰기"로 모델링합니
 - **결정론적 ID**: ID를 지정하지 않은 신규 객체는 `StableIds`가 요청 내용으로 결정론적 ID를 파생합니다(중복 이름은 `_2`, `_3` 순으로 접미사 부여). 눈·입술 변형 경로는 메시 ID와 역할에서 파생하며 무작위 UUID는 금지합니다.
 - **Rig 단계 캐시**: `RigBuilder.build`는 풋프린트(`footprint`), 스캐폴드, 디포머(`deformers`), 얼굴 기울기(`lean`), 레이어별 메시(`mesh:<레이어>`), 채널(`channels`), 입술(`lips`), 바인딩 스켈레톤(`bound`) 단계로 나뉘며, `RigStageCache`가 각 단계의 최소 읽기 집합과 `RasterDigest` 기준으로 캐시합니다.
 - **언바운드 Rig와 스켈레톤 캐시**: `RigBuilder`는 먼저 캔버스 단위 오프셋 기준의 언바운드 Rig를 만들고 스켈레톤을 그 위에 베이크한 뒤, `UvBinding` / `LayerTexture`로 현재 아틀라스 페이지 UV에 매핑합니다. 아틀라스 배치 변경은 스켈레톤 재베이크를 유발하지 않습니다.
-- **스켈레톤 2단계 캐시**: `SkeletonRig`는 읽기 집합 기준으로 전체 베이크(`BAKE_VERSION = "skeleton-6"`)와 단일 메시 스키닝(`SKIN_VERSION = "skin-4"`)을 캐시하고, 관절 세분화(`SkeletonMeshRefine`)는 별도로 캐시합니다. ARAP는 역 Cuthill-McKee 정렬과 밴드 Cholesky 분해를 사용하며 병렬 샘플링 후 결정론적 순서로 기록해 스레드 수와 무관하게 같은 결과를 냅니다.
+- **스켈레톤 2단계 캐시**: `SkeletonRig`는 읽기 집합 기준으로 전체 베이크(`BAKE_VERSION = "skeleton-7"`)와 단일 메시 스키닝(`SKIN_VERSION = "skin-4"`)을 캐시하고, 관절 세분화(`SkeletonMeshRefine`)는 별도로 캐시합니다. ARAP는 역 Cuthill-McKee 정렬과 밴드 Cholesky 분해를 사용하며 병렬 샘플링 후 결정론적 순서로 기록해 스레드 수와 무관하게 같은 결과를 냅니다.
 - **로그 배치 메시**: 본에 바인딩되었지만 로그에 의해 비-본 디포머 아래로 옮겨진 메시(`SkeletonCanvasSkin`)는 베이크 단계에서 관절 세분화와 용접만 유지하고 부모를 바꾸지 않으며, 로그 이후의 `skeleton.skin` 노드가 캔버스 공간에서 평가한 뒤 최종 부모 공간으로 역매핑합니다.
 - **모션과 내보내기 캐시**: 생성 모션은 프리셋과 스켈레톤 정의 기준으로 `GenerationCache`에 연결합니다. `Moc3Target`은 미변경 물리/모션 사이드카 텍스트를 캐시합니다. 편집기 미리보기는 지연 스트립 PNG 인코딩(`AtlasPage.previewPng`)을, 내보내기는 정규 PNG 인코딩(`AtlasPage.png`)을 사용하며 두 디코딩 픽셀은 완전히 동일합니다.
 

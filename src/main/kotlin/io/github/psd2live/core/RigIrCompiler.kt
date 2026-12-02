@@ -82,7 +82,7 @@ internal object RigIrCompiler {
     private fun authoredMeshOnly(config: PipelineConfig): Boolean {
         if (!config.meshOnly) return false
         val stack = config.rigEdits.modifierStack?.let(RigModifierStack::fromJson) ?: return false
-        return stack.instances.none { it.enabled } && stack.appliedCapabilities.isEmpty()
+        return stack.meshOnlyExport || (stack.instances.none { it.enabled } && stack.appliedCapabilities.isEmpty())
     }
 
     private fun parameterIds(rig: BuiltRig): Set<String> = rig.puppet.parameters.mapTo(HashSet()) { it.id.raw }
@@ -157,14 +157,13 @@ internal object RigIrCompiler {
 	 */
 	private fun advanced(rig: BuiltRig, config: PipelineConfig, base: RigIR, simulations: Boolean): AdvancedIR {
 		val model = rig.puppet
-		val bones = config.rigEdits.skeleton?.let { spec ->
-			val frame = Bounds(0f, 0f, model.canvasWidth.coerceAtLeast(1f), model.canvasHeight.coerceAtLeast(1f))
-			runCatching { SkeletonRig.virtualBones(model, spec, frame) }.getOrElse { emptyList() }
-		}.orEmpty()
+		val bones = rig.skeletonBinding?.virtualBones.orEmpty()
 		val sims = if (!simulations) null else io.github.psd2live.core.sim.SimExport.export(model, config.rigEdits.simEdits,
 			base.parameters.mapTo(HashSet()) { it.id }, base.physics.groups.mapTo(HashSet()) { it.id })
 		return AdvancedIR(
-			virtualBones = bones.map { PuppetIr.deformerToIr(it) as io.github.psd2live.format.model.Deformer.Rotation },
+			virtualBones = rig.modifierOutput?.advanced?.virtualBones ?: rig.authoredVirtualBones.ifEmpty {
+                bones.map { PuppetIr.deformerToIr(it) as io.github.psd2live.format.model.Deformer.Rotation }
+            },
 			simulations = sims?.simulations.orEmpty(),
 			colliders = sims?.colliders.orEmpty(),
 		)
@@ -221,16 +220,16 @@ internal object RigIrCompiler {
         val owned = stack.instances.filter { it.type == "motion" }.mapTo(HashSet()) { it.outputId("motion") }
         stack.appliedNodes.values.forEach { owned.addAll(it.motionOutputs) }
         val authoredParameters = input.parameters.mapTo(HashSet()) { it.id }
-        val generatedParameters = output.parameters.mapTo(HashSet()) { it.id } - authoredParameters
+        val generatedParameters = parameters.mapTo(HashSet()) { it.id.raw } - authoredParameters
         val existing = output.clips.associateByTo(LinkedHashMap()) { it.id }
         val inputClipIds = input.clips.mapTo(HashSet()) { it.id }
         val deferred = MotionClips.reconcileParameters(config.rigEdits.motionClips.filter { clip ->
-            clip.enabled && clip.builtin == null && clip.id !in owned &&
+            clip.enabled && clip.id !in owned &&
                 (clip.id !in inputClipIds || clip.id in existing) &&
                 clip.curves.any { it.parameterId in generatedParameters }
         }, parameters)
         if (deferred.isEmpty()) return output
-        val stems = MotionClips.exportStems(deferred.filter { it.id !in existing }, existing.values.mapTo(HashSet()) { it.file })
+        val stems = MotionClips.exportStems(deferred.filter { it.id !in existing }, existing.values.mapTo(HashSet()) { it.file }, includeBuiltins = true)
         for (record in deferred) {
             val previous = existing[record.id]
             val group = previous?.group ?: record.exportGroup ?: if (record.loop) "Idle" else record.name
@@ -290,8 +289,8 @@ internal object RigIrCompiler {
 			}
 		}
 		// The user's own motions: a loop joins the idles, a one-shot is its own group under its name.
-		val stems = MotionClips.exportStems(clips, result.mapTo(HashSet()) { it.file })
-		for (clip in clips.filter { it.builtin == null && it.enabled })
+		val stems = MotionClips.exportStems(clips, result.mapTo(HashSet()) { it.file }, includeBuiltins = !generatePresets)
+		for (clip in clips.filter { it.enabled && (!generatePresets || it.builtin == null) })
 			add(authoredClip(clip, clip.exportGroup ?: if (clip.loop) "Idle" else clip.name, stems.getValue(clip.id), config))
 		return result
 	}

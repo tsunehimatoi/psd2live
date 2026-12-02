@@ -59,6 +59,19 @@ internal fun ModifierNativeValues(type: String, config: JsonObject, state: PSD2L
             }
         }
     }
+    if (type == "skeleton.skin") {
+        val skeleton = state.rigEdits.skeleton
+        if (skeleton != null && instanceId != null) InspectorFormRow(tr("skeleton.rigPoses")) {
+            CompactCheckbox(skeleton.rigPoses, { value ->
+                val revision = vm.modifierEditState()
+                if (revision != null) vm.setSkeleton(skeleton.copy(rigPoses = value), revision)
+            }, enabled = enabled)
+        }
+        toggle("skeleton.followPhysics", config["followPhysics"]?.jsonPrimitive?.booleanOrNull != false) {
+            JsonObject(config + ("followPhysics" to JsonPrimitive(it)))
+        }
+        return
+    }
     if (quickOnly) {
         when (type) {
             "swing" -> {

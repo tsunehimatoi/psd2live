@@ -7,6 +7,11 @@ import org.umamo.format.art.SourceLayer
 import kotlin.test.*
 
 class PsdGuideBindingsTest {
+    @Test fun pairedWingArtworkIsOfferedForSkeletonSplitting() {
+        assertTrue(WorkspacePsdGuide.isPairedSkeletonArt(SemanticTag.WINGS, Side.NONE))
+        assertFalse(WorkspacePsdGuide.isPairedSkeletonArt(SemanticTag.WINGS, Side.LEFT))
+    }
+
     private val artwork = Characters.eyed()
     private val raw = CharacterAnalyzer.analyze(artwork.source, artwork.config())
     private val eyeIds = setOf("white_r", "white_l", "iris_r", "iris_l")

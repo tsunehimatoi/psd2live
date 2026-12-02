@@ -81,24 +81,12 @@ import kotlin.math.max
 internal object SkeletonRig {
 	internal val bodyId = DeformerId("DeformBodyXY")
 	internal val breathId = DeformerId("DeformBodyZBreath")
-	private val headRotationId = DeformerId("DeformHeadRotation")
+	internal val headRotationId = DeformerId("DeformHeadRotation")
 
 	/** The torso's bend: under the breath warp, over every mesh and limb the torso carries. */
 	val torsoWarpId = DeformerId("DeformSkelTorso")
 	private val skeletonGroupId = ParameterGroupId("ParamGroupSkeleton")
 
-	/**
-	 * How far, in canvas pixels, a vertex of one part may sit from a vertex or the outline of another and
-	 * still be welded to it, as the glue brush's matching distance.
-	 */
-	private const val GLUE_TOLERANCE = 2f
-
-	/**
-	 * Weld weights of a glue across a joint. The two sides sum to 1, so a pair still meets on one point,
-	 * and that point lies near the child part: the child keeps its shape and the parent's end follows it.
-	 */
-	private const val GLUE_CHILD_WEIGHT = 0.2f
-	private const val GLUE_PARENT_WEIGHT = 1f - GLUE_CHILD_WEIGHT
 
 	/** Default half width of a body half's waist band, as a fraction of the bone's length. */
 	private const val WAIST_BAND = 0.25f
@@ -216,7 +204,7 @@ internal object SkeletonRig {
 	)
 
 	/** Version of the bake and its key; raise it whenever the bake or what the key covers changes. */
-	const val BAKE_VERSION = "skeleton-6"
+	const val BAKE_VERSION = "skeleton-8"
 
 	private const val CACHE_CAPACITY = 4
 	private val bakes = object : LinkedHashMap<String, Bake>(16, 0.75f, true) {
@@ -224,11 +212,6 @@ internal object SkeletonRig {
 	}
 	private var hits = 0
 	private var misses = 0
-	private val lastKey = ThreadLocal<String?>()
-
-	/** The cache key of the last [generate] on this thread that baked or looked up a bake, then forgets it. */
-	internal fun takeLastKey(): String? = lastKey.get().also { lastKey.remove() }
-
 	/**
 	 * Marks the bake under [key] most recently used, as a hit would: a caller that reuses a rig with that bake
 	 * without asking again (the rig builder's stage cache) keeps it the one [storedBake] hands a saved project.
@@ -243,11 +226,12 @@ internal object SkeletonRig {
 		lockedTopology: Set<String> = emptySet(),
 		stance: BodyStance? = null,
 		canvasSkinned: Set<String> = emptySet(),
+		onBakeKey: (String) -> Unit = {},
 	): PuppetModel {
-		if (!spec.enabled || base.deformers.none { it.id == bodyId } || limbBones(spec).isEmpty()) return base
+		if (!spec.enabled || !spec.attachment.available(base) || limbBones(spec).isEmpty()) return base
 		val inputs = bakeInputs(base, spec)
 		val key = RigBuildProfile.stage("skeleton: key") { keyOf(base, spec, frame, lockedTopology, stance, inputs, canvasSkinned) }
-		lastKey.set(key)
+		onBakeKey(key)
 		synchronized(bakes) {
 			val cached = bakes[key]
 			if (cached != null && (cached.exact == null || cached.exact == RigBuildProfile.stage("skeleton: exact hash") { fullHash(base) })) {
@@ -266,6 +250,7 @@ internal object SkeletonRig {
 		val bones = limbBones(spec)
 		val drawables = bones.flatMapTo(HashSet()) { bone -> bone.drawableIds.map(::DrawableId) }
 		val roots = hashSetOf(bodyId, breathId, headRotationId, torsoWarpId, BodyStance.legsWarpId, BodyStance.leanWarpId)
+		(spec.attachment as? BoneAttachment.DeformerAnchor)?.let { roots += DeformerId(it.id) }
 		for (bone in bones) { roots += DeformerId(bone.deformerId); roots += DeformerId(bone.deformerId + "Stance") }
 		for (drawable in base.drawables) if (drawable.id in drawables) drawable.parentDeformerId?.let(roots::add)
 		val byId = base.deformers.associateBy { it.id }
@@ -444,8 +429,10 @@ internal object SkeletonRig {
 		lockedTopology: Set<String> = emptySet(),
 		stance: BodyStance? = null,
 		canvasSkinned: Set<String> = emptySet(),
+		meshCache: PreviewMeshCache? = null,
+		onFolded: ((List<Deformer.Rotation>) -> Unit)? = null,
 	): PuppetModel {
-		if (!spec.enabled || base.deformers.none { it.id == bodyId }) return base
+		if (!spec.enabled || !spec.attachment.available(base)) return base
 		val bones = limbBones(spec)
 		if (bones.isEmpty()) return base
 		val joints = bones.filterNot { it.role.body }
@@ -491,12 +478,12 @@ internal object SkeletonRig {
 
 		// 2b. Split parts of one limb welded wherever they overlap, before skinning so every new vertex
 		// gets its joints baked like the rest.
-		val seams = weldSplitParts(model, canvas, drawableRoot, drawnTrees, drawnParentOf, lockedTopology, candidates, spec.manualWeights)
+		val seams = RigBuildProfile.stage("skeleton: seams") { weldSplitParts(model, canvas, drawableRoot, drawnTrees, drawnParentOf, lockedTopology, candidates, spec.manualWeights, meshCache?.stages) }
 		model = seams.model
 		canvas = seams.canvas
 
 		// 2c. The bone each mesh hangs under, and the bone parameters whose turns only ever add.
-		val plan = planBlend(model, canvas, drawableRoot, drawnTrees, drawnParentOf, candidates, spec.manualWeights, canvasSkinned)
+		val plan = RigBuildProfile.stage("skeleton: plan") { planBlend(model, canvas, drawableRoot, drawnTrees, drawnParentOf, candidates, spec.manualWeights, canvasSkinned) }
 
 		// 2d. Meshes on a straightened chain rest unrolled along it: the drawn canvas binds, the rest canvas rests.
 		val drawn = canvas
@@ -558,7 +545,7 @@ internal object SkeletonRig {
 			val tree = treeBones.getValue(root)
 			val home = plan.homes.getValue(id)
 			model = skinCached(model, drawableId, canvas.getValue(drawableId), drawn.getValue(drawableId), tree, drawnTrees.getValue(root),
-				parentOf, drawnParentOf, poses, home, plan.blend, spec.sampling, spec.manualWeights[id], hosts[tree[home].id])
+				parentOf, drawnParentOf, poses, home, plan.blend, spec.sampling, spec.manualWeights[id], hosts[tree[home].id], meshCache?.skeletonSkins ?: skins)
 		}
 
 		// 6. The welded parts glued, no deformer left holding nothing, and no joint inside one mesh left as a
@@ -568,8 +555,14 @@ internal object SkeletonRig {
 		val held = drawableRoot.filterKeys { it in canvasSkinned }.mapTo(HashSet()) { (id, root) ->
 			DeformerId(treeBones.getValue(root)[plan.homes.getValue(id)].deformerId)
 		}
+		val jointIds = if (onFolded == null) emptySet() else joints.filter { it.role !in legRoles }.mapTo(hashSetOf()) { it.deformerId }
+        val rotations = if (onFolded == null) emptyList() else model.deformers.filterIsInstance<Deformer.Rotation>().filter { it.id.raw in jointIds }
 		model = pruneEmptyBones(model, joints, held)
 		model = RigBuildProfile.stage("skeleton: fold links") { foldLinkBones(model, joints, spec.sampling, held) }
+        onFolded?.let { capture ->
+            val surviving = model.deformers.mapTo(hashSetOf()) { it.id }
+            capture(rotations.filterNot { it.id in surviving })
+        }
 		stance?.let { model = RigBuildProfile.stage("skeleton: lean") { withLean(model, joints, it) } }
 		model = RigBuildProfile.stage("skeleton: arm swing") { withArmSwing(model, joints, standing) }
 		model = withSkeletonGroup(model, bones, poses)
@@ -583,7 +576,7 @@ internal object SkeletonRig {
 	 * along their arcs instead of the keyforms' chords. Legs bend in their stance warps and are left out.
 	 */
 	fun virtualBones(model: PuppetModel, spec: SkeletonSpec, frame: Bounds): List<Deformer.Rotation> {
-		if (!spec.enabled || model.deformers.none { it.id == bodyId || it.id == torsoWarpId }) return emptyList()
+		if (!spec.enabled || !spec.attachment.available(model)) return emptyList()
 		val bones = limbBones(spec)
 		val present = model.deformers.mapTo(HashSet()) { it.id }
 		val missing = bones.filter { !it.role.body && it.role !in legRoles && DeformerId(it.deformerId) !in present }
@@ -701,6 +694,7 @@ internal object SkeletonRig {
 	 * further out. Each key takes that turn back out and adds the swing.
 	 */
 	private fun withArmSwing(model: PuppetModel, bones: List<SkeletonBone>, stance: BodyStance): PuppetModel {
+		if (model.parameters.none { it.id == StandardParameters.BODY_X }) return model
 		val keys = floatArrayOf(-10f, 0f, 10f)
 		val hosts = setOf(torsoWarpId, breathId, BodyStance.leanWarpId, bodyId)
 		val byDeformer = bones.filter { it.role == BoneRole.UPPER_ARM }.associateBy { it.deformerId }
@@ -953,26 +947,11 @@ internal object SkeletonRig {
 		else -> torsoWarpId
 	}
 
-	private val legRoles = setOf(BoneRole.THIGH, BoneRole.SHIN, BoneRole.FOOT)
+	internal val legRoles = setOf(BoneRole.THIGH, BoneRole.SHIN, BoneRole.FOOT)
 
 	// ---------------------------------------------------------------------------------------------------
 	// Rotation deformers
 
-	/**
-	 * The deformer a limb bone with no limb parent hangs from. Bones on the head turn with the head Z
-	 * rotation, and a leg stands in the legs warp; any other limb of a body half hangs from that half's
-	 * warp, so it rides every bend of the body chain down to there. Without one, an upper limb takes the
-	 * breath warp and anything else the body warp.
-	 */
-	private fun attachDeformer(model: PuppetModel, spec: SkeletonSpec, bone: SkeletonBone, bends: Map<String, DeformerId>): DeformerId {
-		val lineage = generateSequence(bone) { it.parentId?.let(spec::bone) }
-		val present = model.deformers.mapTo(HashSet()) { it.id }
-		if (lineage.any { it.role == BoneRole.HEAD } && headRotationId in present) return headRotationId
-		if (lineage.any { it.role in legRoles } && BodyStance.legsWarpId in present) return BodyStance.legsWarpId
-		val body = lineage.firstOrNull { it.role.body }
-		body?.let { bends[it.id] }?.let { return it }
-		return if (body?.role == BoneRole.UPPER_BODY && breathId in present) breathId else bodyId
-	}
 
 	private fun addRotations(
 		base: PuppetModel,
@@ -994,6 +973,8 @@ internal object SkeletonRig {
 				val local = SkeletonIk.rotate((bone.headX - parentBone.headX).toDouble(), (bone.headY - parentBone.headY).toDouble(),
 					0.0, 0.0, -restOrientation(parentBone))
 				floatArrayOf(local[0].toFloat(), local[1].toFloat())
+			} else if (parentId == null) {
+				floatArrayOf(bone.headX, bone.headY)
 			} else {
 				LegacyBodyMotion.invertWorld(
 					restWorlds.getValue(parentId), bone.headX, bone.headY,
@@ -1133,96 +1114,6 @@ internal object SkeletonRig {
 		return thighTurn to shinTurn
 	}
 
-	/**
-	 * Adds every rig pose of [SkeletonPoses.available] as a blend-shape parameter; the gestures play on
-	 * the bones' own parameters instead (see [SkeletonPoses]).
-	 *
-	 * Cubism parameters cannot drive other parameters, so a pose is baked where it acts: the leg poses
-	 * move the pelvis by the hip motion, bend the legs warp under it as a [BodyStance] pose, and turn every
-	 * skinned leg's rotation deformers by the joint angles that keep its ankle planted, solved by two-bone
-	 * IK at each key; the other poses turn their bones by
-	 * [SkeletonPoses.rigTurns] - a body half by turning its warp's lattice about the waist, as its own
-	 * parameter does. Each is a blend shape on those deformers, so it adds to the bones' own
-	 * parameters - a posed limb can still be swung by hand - and poses add to each other instead of
-	 * multiplying keyforms. Each leg pose is solved with the other at rest, so both at once only
-	 * approximate the joint solve. The knee gives outward, which is how a front-facing figure reads as
-	 * bending its knees, except under [SkeletonPoses.kneesIn].
-	 */
-	private fun addPoses(
-		base: PuppetModel,
-		spec: SkeletonSpec,
-		bones: List<SkeletonBone>,
-		poses: List<SkeletonPose>,
-		bends: Map<String, BodyBend>,
-		stance: BodyStance,
-	): PuppetModel {
-		if (poses.isEmpty()) return base
-		var model = base.copy(
-			parameters = base.parameters.filterNot { p -> SkeletonPoses.all.any { it.id == p.id } } +
-				poses.map { Parameter(it.id, tr(it.nameKey), it.min, it.max, 0f, kind = ParameterKind.BLEND_SHAPE) },
-		)
-		// World degrees each bone turns per pose, one entry per key of the pose.
-		val offsets = HashMap<String, LinkedHashMap<SkeletonPose, FloatArray>>()
-		fun offset(boneId: String, pose: SkeletonPose) =
-			offsets.getOrPut(boneId) { LinkedHashMap() }.getOrPut(pose) { FloatArray(pose.keys.size) }
-		val legPoses = poses.filter { it.legs }
-		val joints: Map<String, LegJointPose> = if (legPoses.isEmpty()) emptyMap() else addLegPoses(model, spec, legPoses, stance).let { (posed, joints) ->
-			model = posed
-			joints
-		}
-		for ((boneId, joint) in joints) for ((pose, turns) in joint.turns) {
-			if (pose in legPoses) offset(boneId, pose).let { for (i in it.indices) it[i] += turns[i] }
-		}
-		val byId = bones.associateBy { it.id }
-		for (pose in poses) for ((ki, key) in pose.keys.withIndex()) {
-			for ((boneId, turn) in SkeletonPoses.rigTurns(spec, pose, key)) {
-				val bone = byId[boneId] ?: continue
-				offset(boneId, pose)[ki] += turn * bone.direction
-			}
-		}
-		val defaults = model.parameters.associate { it.id to it.default }
-		val default: (ParameterId) -> Float = { defaults[it] ?: 0f }
-		val bendById = bends.values.associateBy { it.id }
-		return model.copy(deformers = model.deformers.map { deformer ->
-			when (deformer) {
-				is Deformer.Rotation -> {
-					val bone = bones.firstOrNull { it.deformerId == deformer.id.raw && !it.role.body }
-					val table = bone?.let { offsets[it.id] } ?: return@map deformer
-					val reference = rotationFormAt(deformer.geometryGrid, default) ?: RotationPivotForm(0f, 0f, 0f, 1f)
-					deformer.copy(blendShapes = deformer.blendShapes.filterNot { b -> table.keys.any { it.id == b.parameterId } } +
-						table.map { (pose, angles) ->
-							poseBinding(pose) { ki ->
-								RotationForm(reference.originX, reference.originY, reference.angle + angles[ki],
-									reference.scale * (joints[bone.id]?.scales?.get(pose)?.get(ki) ?: 1f), false, false,
-									deformer.opacity, deformer.multiplyColor, deformer.screenColor)
-							}
-						})
-				}
-				// A bend warp turns its lattice about the waist by what each of its halves takes from the pose, on
-				// top of whatever the halves' own parameters hold.
-				is Deformer.Warp -> {
-					val bend = bendById[deformer.id] ?: return@map deformer
-					val posed = poses.filter { pose -> bend.bones.any { offsets[it.id]?.containsKey(pose) == true } }
-					if (posed.isEmpty()) return@map deformer
-					val reference = warpControlPointsAt(deformer.geometryGrid, default) ?: return@map deformer
-					val straight = bend.lattice(DoubleArray(bend.bones.size))
-					deformer.copy(blendShapes = deformer.blendShapes.filterNot { b -> posed.any { it.id == b.parameterId } } +
-						posed.map { pose ->
-							poseBinding(pose) { ki ->
-								val turned = bend.lattice(DoubleArray(bend.bones.size) { b ->
-									offsets[bend.bones[b].id]?.get(pose)?.get(ki)?.toDouble() ?: 0.0
-								})
-								WarpForm(FloatArray(reference.size) { reference[it] + turned[it] - straight[it] },
-									deformer.opacity, deformer.multiplyColor, deformer.screenColor)
-							}
-						})
-				}
-			}
-		})
-	}
-
-	/** A blend binding of [pose] over its keys, with [form] at every key but the neutral one. */
-	private fun <T : Any> poseBinding(pose: SkeletonPose, form: (Int) -> T): BlendShapeBinding<T> = blendBinding(pose.id, pose.keys, form)
 
 	/** A blend binding of [parameterId] over [keys], which hold 0, with [form] at every key but the neutral one. */
 	internal fun <T : Any> blendBinding(parameterId: ParameterId, keys: FloatArray, form: (Int) -> T): BlendShapeBinding<T> {
@@ -1230,52 +1121,6 @@ internal object SkeletonRig {
 		return BlendShapeBinding(parameterId, keys, neutral, keys.indices.map { if (it == neutral) null else form(it) })
 	}
 
-	/**
-	 * The leg [poses] as blend shapes: the hips' motion on the body warp, the legs bending under it on the
-	 * legs warp, and how every skinned leg joint turns under them
-	 * (see [solveLegPoses]).
-	 */
-	private fun addLegPoses(
-		base: PuppetModel,
-		spec: SkeletonSpec,
-		poses: List<SkeletonPose>,
-		stance: BodyStance,
-	): Pair<PuppetModel, Map<String, LegJointPose>> {
-		val legs = legs(spec)
-		if (legs.isEmpty()) return base to emptyMap()
-		val hipsId = bodyId
-		val defaults = base.parameters.associate { it.id to it.default }
-		val default: (ParameterId) -> Float = { defaults[it] ?: 0f }
-		// Both warps are roots, so their control points are canvas pixels.
-		fun shaped(warp: Deformer.Warp, moved: (SkeletonPose, Float, Double, Double) -> DoubleArray): Deformer.Warp {
-			val reference = warpControlPointsAt(warp.geometryGrid, default) ?: return warp
-			val opacity = warp.channelGrids.scalarAt(FormChannel.OPACITY, warp.opacity, default)
-			val multiply = warp.channelGrids.colorAt(FormChannel.MULTIPLY_COLOR, warp.multiplyColor, default)
-			val screen = warp.channelGrids.colorAt(FormChannel.SCREEN_COLOR, warp.screenColor, default)
-			return warp.copy(blendShapes = warp.blendShapes.filterNot { b -> poses.any { it.id == b.parameterId } } + poses.map { pose ->
-				poseBinding(pose) { ki ->
-					val out = FloatArray(reference.size)
-					for (i in reference.indices step 2) {
-						val p = moved(pose, pose.keys[ki], reference[i].toDouble(), reference[i + 1].toDouble())
-						out[i] = p[0].toFloat()
-						out[i + 1] = p[1].toFloat()
-					}
-					WarpForm(out, opacity, multiply, screen)
-				}
-			})
-		}
-		val solved = HashMap<Pair<SkeletonPose, Float>, BodyStance.Solved>()
-		fun solve(pose: SkeletonPose, key: Float) = solved.getOrPut(pose to key) { stance.Solved(stancePose(pose, key, stance)) }
-		val model = base.copy(deformers = base.deformers.map { deformer ->
-			when {
-				deformer !is Deformer.Warp -> deformer
-				deformer.id == hipsId -> shaped(deformer) { pose, key, x, y -> solve(pose, key).pelvis.apply(x, y) }
-				deformer.id == BodyStance.legsWarpId -> shaped(deformer) { pose, key, x, y -> solve(pose, key).legPoint(x, y) }
-				else -> deformer
-			}
-		})
-		return model to solveLegPoses(model, legs, stance)
-	}
 
 	/** Hips lowered at a full crouch, in leg lengths. */
 	private const val CROUCH_DROP = 0.1
@@ -1462,230 +1307,6 @@ internal object SkeletonRig {
 	// ---------------------------------------------------------------------------------------------------
 	// Skinning
 
-	/**
-	 * Re-homes one mesh under its proximal covered joint (or the best geometric fallback) and bakes the rest of its limb into
-	 * corrective keyforms.
-	 *
-	 * Each keyform is computed against the deformer transforms the evaluator itself builds for that cell,
-	 * so a rigid part of the mesh lands exactly where the bone's own deformer would put it and the joint
-	 * blend starts and ends on those same positions.
-	 */
-	private fun skinDrawable(
-		base: PuppetModel,
-		drawableId: DrawableId,
-		canvas: FloatArray,
-		drawn: FloatArray,
-		tree: List<SkeletonBone>,
-		drawnTree: List<SkeletonBone>,
-		parentOf: Map<String, SkeletonBone?>,
-		drawnParentOf: Map<String, SkeletonBone?>,
-		poses: List<SkeletonPose>,
-		home: Int,
-		blend: Set<ParameterId>,
-		sampling: SkeletonSampling,
-		manual: SkeletonWeightMap?,
-		host: DeformerId? = null,
-	): PuppetModel {
-		val drawable = base.drawables.firstOrNull { it.id == drawableId } ?: return base
-		val mesh = drawable.mesh ?: return base
-		if (canvas.size != mesh.positions.size || drawn.size != canvas.size) return base
-		// Weights are read off the art as drawn and the bones posed from their rest geometry: the same unless a flexible
-		// chain was straightened, and then the chain carries every vertex it binds.
-		val skinBones = skinBones(drawnTree, drawnParentOf)
-		val restBones = skinBones(tree, parentOf)
-		val (skins, flex) = SkeletonManualWeights.weightsAndFlex(drawn, mesh.indices, drawnTree, drawnParentOf, manual)
-		val arap = SkeletonArap(drawn, mesh.indices, BooleanArray(skins.size) { !skins[it].rigid })
-		val surface = SkeletonSurfaceFairing(drawn, mesh.indices)
-		val jointTemplates = SkeletonJointTemplates(drawn, mesh.indices, skins, skinBones, tree.map { it.role })
-		val deformerOf = tree.map { DeformerId(it.deformerId) }
-
-		// Bones whose angle changes where a vertex sits relative to home.
-		val driving = sortedSetOf<Int>()
-		for (moving in dependencies(skins, skinBones, home, flex)) driving += moving
-
-		// The mesh hangs from its home bone, or from the warp under it that carries it on the body parameters.
-		val homeId = host ?: deformerOf[home]
-		val relevant = deformerOf.toSet() + listOfNotNull(drawable.parentDeformerId, homeId)
-		val rest = worlds(base, emptyMap(), relevant)
-		val homeRest = rest.getValue(homeId)
-		val restBase = FloatArray(canvas.size)
-		for (i in canvas.indices step 2) {
-			val local = inverse(homeRest, canvas[i], canvas[i + 1])
-			restBase[i] = local[0]
-			restBase[i + 1] = local[1]
-		}
-
-		val bindFrom = skins.mapIndexed { vertex, skin -> inverse(rest.getValue(deformerOf[skin.from]), canvas[vertex * 2], canvas[vertex * 2 + 1]) }
-		val bindTo = skins.mapIndexed { vertex, skin -> inverse(rest.getValue(deformerOf[skin.to]), canvas[vertex * 2], canvas[vertex * 2 + 1]) }
-		val restAngle = FloatArray(tree.size) { angleOf(rest.getValue(deformerOf[it])) }
-		val flexBones = flex?.chains?.flex
-		fun computeDeltas(values: Map<ParameterId, Float>): FloatArray {
-			if (RigBuildProfile.recording) RigBuildProfile.count("skeleton: skin sample")
-			val posed = if (values.isEmpty()) rest else RigBuildProfile.stage("skeleton: skin worlds") { worlds(base, values, relevant) }
-			val homeWorld = posed.getValue(homeId)
-			val out = FloatArray(canvas.size)
-			val scratch = FloatArray(2)
-			val other = FloatArray(2)
-			val target = FloatArray(canvas.size)
-			val seed = FloatArray(canvas.size)
-			val angles = FloatArray(tree.size) { angleOf(posed.getValue(deformerOf[it])) - restAngle[it] }
-			// The flexible chains at this pose: each a curve through its bones' joints where their deformers put them.
-			val curved = flex?.let { binding ->
-				val posedBones = restBones.mapIndexed { i, bone ->
-					val world = posed.getValue(deformerOf[i])
-					val restWorld = rest.getValue(deformerOf[i])
-					val head = inverse(restWorld, bone.headX.toFloat(), bone.headY.toFloat())
-					val tail = inverse(restWorld, bone.tailX.toFloat(), bone.tailY.toFloat())
-					val h = FloatArray(2).also { world.apply(head[0], head[1], it, 0) }
-					val t = FloatArray(2).also { world.apply(tail[0], tail[1], it, 0) }
-					SkinBone(bone.parent, h[0].toDouble(), h[1].toDouble(), t[0].toDouble(), t[1].toDouble(), bone.blend)
-				}
-				FloatArray(canvas.size).also { binding.placed(posedBones, it) }
-			}
-			fun follow(bone: Int, vertex: Int, bind: FloatArray, into: FloatArray) {
-				if (curved != null && flexBones!![bone] && flex.bound(vertex)) { into[0] = curved[vertex * 2]; into[1] = curved[vertex * 2 + 1] }
-				else posed.getValue(deformerOf[bone]).apply(bind[0], bind[1], into, 0)
-			}
-			for ((vertex, skin) in skins.withIndex()) {
-				follow(skin.from, vertex, bindFrom[vertex], scratch)
-				if (!skin.rigid) {
-					follow(skin.to, vertex, bindTo[vertex], other)
-					for (axis in 0..1) scratch[axis] += (other[axis] - scratch[axis]) * skin.weight
-				}
-				target[vertex * 2] = scratch[0]; target[vertex * 2 + 1] = scratch[1]
-				// The previous angular field is only an initial guess for ARAP, avoiding the
-				// collapsed LBS starting state at a tight bend. It no longer defines the final skin.
-				if (skin.rigid) { seed[vertex * 2] = scratch[0]; seed[vertex * 2 + 1] = scratch[1] } else {
-					val joint = restBones[skin.to]
-					val p = SkeletonIk.rotate(canvas[vertex * 2].toDouble(), canvas[vertex * 2 + 1].toDouble(), joint.headX, joint.headY,
-						SkeletonIk.wrap((angles[skin.to] - angles[skin.from]).toDouble()) * skin.weight)
-					val local = inverse(rest.getValue(deformerOf[skin.from]), p[0].toFloat(), p[1].toFloat())
-					posed.getValue(deformerOf[skin.from]).apply(local[0], local[1], seed, vertex * 2)
-				}
-			}
-			// Carry cage residuals with the full parent affine transform, including stance
-			// foreshortening. Rotation alone would detach the correction from scaled limbs.
-			val carry = deformerOf.map { id ->
-				val points = FloatArray(6)
-				for ((i, point) in listOf(0f to 0f, 1f to 0f, 0f to 1f).withIndex()) {
-					val local = inverse(rest.getValue(id), point.first, point.second)
-					posed.getValue(id).apply(local[0], local[1], points, i * 2)
-				}
-				doubleArrayOf((points[2] - points[0]).toDouble(), (points[4] - points[0]).toDouble(),
-					(points[3] - points[1]).toDouble(), (points[5] - points[1]).toDouble())
-			}
-			val corrected = corrected(arap, jointTemplates, surface, target, seed, angles, carry)
-			// A chain carries its vertices exactly; no correction reaches them.
-			if (flex != null) for (vertex in skins.indices) if (skins[vertex].rigid && flex.bound(vertex)) {
-				corrected[vertex * 2] = target[vertex * 2]; corrected[vertex * 2 + 1] = target[vertex * 2 + 1]
-			}
-			for (vertex in skins.indices) {
-				val inHome = inverse(homeWorld, corrected[vertex * 2], corrected[vertex * 2 + 1])
-				out[vertex * 2] = inHome[0] - restBase[vertex * 2]
-				out[vertex * 2 + 1] = inHome[1] - restBase[vertex * 2 + 1]
-			}
-			return out
-		}
-		// Fitting, grid baking and pose shapes often request the same sample. Cache the solve;
-		// return a copy because additive pose shapes subtract their reference in place. Each sample is a
-		// pure function of its parameter values, so [prefetch] solves a batch of them on the common pool
-		// and the bake reads them back in its own order: the result does not depend on the thread count.
-		val caller = Thread.currentThread()
-		val samples = java.util.concurrent.ConcurrentHashMap<Map<ParameterId, Float>, Lazy<FloatArray>>()
-		fun solved(values: Map<ParameterId, Float>): FloatArray {
-			val key = values.filterValues { it != 0f }
-			return samples.computeIfAbsent(key) { lazy {
-				if (caller.isInterrupted) throw InterruptedException()
-				computeDeltas(key)
-			} }.value
-		}
-		fun deltasAt(values: Map<ParameterId, Float>): FloatArray = solved(values).copyOf()
-		fun prefetch(batch: Collection<Map<ParameterId, Float>>) {
-			val missing = batch.map { values -> values.filterValues { it != 0f } }.distinct().filter { samples[it]?.isInitialized() != true }
-			if (missing.size > 1 && parallelSamples) missing.parallelStream().forEach { solved(it) }
-			if (caller.isInterrupted) throw InterruptedException()
-		}
-
-		// Each bone keyed as sparsely as its arcs allow; the blend-shape bones add, the rest multiply.
-		val ranges = LinkedHashMap<ParameterId, Pair<Float, Float>>()
-		for (bone in driving.map { tree[it] }) {
-			val id = ParameterId(bone.parameterId)
-			val range = ranges[id]
-			ranges[id] = if (range == null) bone.minAngle to bone.maxAngle else minOf(range.first, bone.minAngle) to maxOf(range.second, bone.maxAngle)
-		}
-		// Stance warps use normalized coordinates, while rotation homes use pixels. Measure the
-		// interpolation error in canvas pixels in both cases; a tolerance in normalized space would
-		// accept almost any inverse rotation arc and shrink the proximal limb between its keys.
-		val sides = RigBuildProfile.stage("skeleton: skin fit") {
-			fittedSides(ranges, sampling, { batch -> prefetch(batch.map { (id, value) -> mapOf(id to value) }) },
-				if (parallelSamples) Runtime.getRuntime().availableProcessors() else 1) { id, value ->
-				val deltas = solved(mapOf(id to value))
-				FloatArray(deltas.size).also { points ->
-					for (i in deltas.indices step 2) homeRest.apply(restBase[i] + deltas[i], restBase[i + 1] + deltas[i + 1], points, i)
-				}
-			}
-		}
-		// A straightened chain's drawing is one of its poses: its joints' drawn bends are keys, so it comes back exactly.
-		val drawnKeys = driving.map { tree[it] }.filter { it.flex && it.drawnBend != 0f }
-			.groupBy({ ParameterId(it.parameterId) }, { it.drawnBend * it.direction })
-		val axes = gridAxes(sides.filterKeys { it !in blend }, ranges, sampling).map { axis ->
-			val extra = drawnKeys[axis.parameterId]?.filter { value -> value in axis.keys.first()..axis.keys.last() && axis.keys.none { abs(it - value) < 1e-3f } }
-			if (extra.isNullOrEmpty()) axis else KeyformAxis(axis.parameterId, (axis.keys.toList() + extra).distinct().sorted().toFloatArray())
-		}
-		val blendAxes = sides.filterKeys { it in blend }.map { (id, side) -> KeyformAxis(id, keysOf(ranges.getValue(id), side.first, side.second)) }
-
-		val skinGrid = if (axes.isEmpty()) null else RigBuildProfile.stage("skeleton: skin grid") {
-			val cells = cartesian(axes).map { coordinate ->
-				coordinate to axes.indices.associate { axes[it].parameterId to axes[it].keys[coordinate[it]] }
-			}
-			prefetch(cells.map { it.second })
-			KeyformGrid(axes, cells.map { (coordinate, values) -> KeyformCell(coordinate, MeshDeltaForm(deltasAt(values))) })
-		}
-
-		// Whatever the mesh was keyed on before, carried into the new space and laid under the skin. On a straightened
-		// chain each vertex's offset from the drawing turns with the chain's frame into the rest it was unrolled to.
-		val parentWorld = drawable.parentDeformerId?.let { rest[it] }
-		val unrolled = flex?.takeIf { drawn !== canvas }?.restTurns(skinBones, restBones)
-		val drawnBase = FloatArray(2)
-		fun carried(deltas: FloatArray): FloatArray {
-			val out = FloatArray(deltas.size)
-			val scratch = FloatArray(2)
-			for (i in deltas.indices step 2) {
-				val x = mesh.positions[i] + deltas[i]
-				val y = mesh.positions[i + 1] + deltas[i + 1]
-				if (parentWorld != null) parentWorld.apply(x, y, scratch, 0) else { scratch[0] = x; scratch[1] = y }
-				if (unrolled != null) {
-					if (parentWorld != null) parentWorld.apply(mesh.positions[i], mesh.positions[i + 1], drawnBase, 0)
-					else { drawnBase[0] = mesh.positions[i]; drawnBase[1] = mesh.positions[i + 1] }
-					val turned = SkeletonIk.rotate((scratch[0] - drawnBase[0]).toDouble(), (scratch[1] - drawnBase[1]).toDouble(), 0.0, 0.0, unrolled[i / 2])
-					scratch[0] = canvas[i] + turned[0].toFloat(); scratch[1] = canvas[i + 1] + turned[1].toFloat()
-				}
-				val local = inverse(homeRest, scratch[0], scratch[1])
-				out[i] = local[0] - restBase[i]
-				out[i + 1] = local[1] - restBase[i + 1]
-			}
-			return out
-		}
-		val carriedGrid = drawable.geometryGrid?.let { grid ->
-			KeyformGrid(grid.axes, grid.cells.map { KeyformCell(it.coordinate, MeshDeltaForm(carried(it.form.positionDeltas))) })
-		}
-		val grid = combine(carriedGrid, skinGrid)
-		val blendShapes = drawable.blendShapes.map { binding ->
-			binding.copy(forms = binding.forms.map { form ->
-				form?.let { MeshForm(carried(it.positionDeltas), it.drawOrder, it.opacity, it.multiplyColor, it.screenColor) }
-			})
-		}
-		val skinned = drawable.copy(
-			parentDeformerId = homeId,
-			mesh = DrawableMesh(restBase, mesh.uvs, foldDrawOrder(drawn, mesh.indices, skins, skinBones)),
-			geometryGrid = grid,
-			blendShapes = blendShapes,
-		)
-		val added = poses.map { KeyformAxis(it.id, it.keys) } + blendAxes
-		if (added.isNotEmpty()) prefetch(listOf(emptyMap<ParameterId, Float>()) + added.flatMap { axis -> axis.keys.map { mapOf(axis.parameterId to it) } })
-		val posed = skinned.copy(blendShapes = skinned.blendShapes + RigBuildProfile.stage("skeleton: skin poses") { additiveShapes(base, skinned, added, ::deltasAt) })
-		return base.copy(drawables = base.drawables.map { if (it.id == drawableId) posed else it })
-	}
 
 	/**
 	 * The skin at one pose: [target] (each vertex where its bones carry it, blended across its joint) corrected by
@@ -1701,7 +1322,7 @@ internal object SkeletonRig {
 		for (v in 0 until corrected.size / 2) if (closedFold[v]) {
 			corrected[v * 2] = guide[v * 2]; corrected[v * 2 + 1] = guide[v * 2 + 1]
 		}
-		RigBuildProfile.stage("skeleton: skin fairing") { surface.apply(corrected, jointTemplates.fairing(angles)) }
+		RigBuildProfile.stage("skeleton: skin fairing") { surface.apply(corrected, jointTemplates.fairing(angles, closedFold)) }
 		return corrected
 	}
 
@@ -1728,21 +1349,15 @@ internal object SkeletonRig {
 	@Volatile internal var parallelSamples = true
 
 	/** What [skinDrawable] changes on a mesh: the skin, kept by [skinCached]. */
-	private class Skin(val parent: DeformerId?, val mesh: DrawableMesh?, val grid: KeyformGrid<MeshDeltaForm>?,
-					   val blendShapes: List<BlendShapeBinding<MeshForm>>)
+	internal class Skin(val parent: DeformerId?, val mesh: DrawableMesh?, val grid: KeyformGrid<MeshDeltaForm>?,
+					   val blendShapes: List<BlendShapeBinding<MeshForm>>, val groups: List<org.umamo.runtime.model.VertexGroup>)
 
 	/** Version of [skinKey]; raise it whenever [skinDrawable] or what the key covers changes. */
 	private const val SKIN_VERSION = "skin-4"
 	private const val SKIN_CAPACITY = 128
-	private val skins = object : LinkedHashMap<String, java.lang.ref.SoftReference<Skin>>(16, 0.75f, true) {
-		override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, java.lang.ref.SoftReference<Skin>>?): Boolean = size > SKIN_CAPACITY
-	}
-	@Volatile private var skinHits = 0
-	@Volatile private var skinMisses = 0
-
-	/** Hits and misses of the per-mesh skin cache, for tests and measurements. */
-	internal val skinCacheHits: Int get() = synchronized(skins) { skinHits }
-	internal val skinCacheMisses: Int get() = synchronized(skins) { skinMisses }
+	private val skins = io.github.psd2live.format.compile.document.GenerationCache<Skin>(SKIN_CAPACITY)
+    internal val skinCacheHits get() = synchronized(skins) { skins.hits }
+    internal val skinCacheMisses get() = synchronized(skins) { skins.misses }
 
 	/**
 	 * [skinDrawable] through a cache of single-mesh skins, keyed by everything it reads ([skinKey]). A skeleton edit
@@ -1752,7 +1367,7 @@ internal object SkeletonRig {
 	private fun skinCached(
 		base: PuppetModel, drawableId: DrawableId, canvas: FloatArray, drawn: FloatArray, tree: List<SkeletonBone>, drawnTree: List<SkeletonBone>,
 		parentOf: Map<String, SkeletonBone?>, drawnParentOf: Map<String, SkeletonBone?>,
-		poses: List<SkeletonPose>, home: Int, blend: Set<ParameterId>, sampling: SkeletonSampling, manual: SkeletonWeightMap?, host: DeformerId?,
+		poses: List<SkeletonPose>, home: Int, blend: Set<ParameterId>, sampling: SkeletonSampling, manual: SkeletonWeightMap?, host: DeformerId?, cache: io.github.psd2live.format.compile.document.GenerationCache<Skin>,
 	): PuppetModel {
 		fun bake() = RigBuildProfile.stage("skeleton: skin mesh (baked)") {
 			skinDrawable(base, drawableId, canvas, drawn, tree, drawnTree, parentOf, drawnParentOf, poses, home, blend, sampling, manual, host)
@@ -1763,15 +1378,20 @@ internal object SkeletonRig {
 		val key = RigBuildProfile.stage("skeleton: skin key") {
 			skinKey(base, drawable, canvas, tree, parentOf, poses, home, blend, sampling, manual, host, drawn.takeUnless { it === canvas })
 		}
-		val cached = synchronized(skins) { skins[key]?.get().also { if (it != null) skinHits++ else skinMisses++ } }
-		if (cached != null) return base.copy(drawables = base.drawables.map {
-			if (it.id == drawableId) it.copy(parentDeformerId = cached.parent, mesh = cached.mesh, geometryGrid = cached.grid, blendShapes = cached.blendShapes)
-			else it
-		})
-		val output = bake()
-		val skinned = output.drawables.first { it.id == drawableId }
-		synchronized(skins) { skins[key] = java.lang.ref.SoftReference(Skin(skinned.parentDeformerId, skinned.mesh, skinned.geometryGrid, skinned.blendShapes)) }
-		return output
+		val cached = cache.getOrPut("$key/groups") {
+            val baked = bake()
+            val skinned = baked.drawables.single { it.id == drawableId }
+            Skin(skinned.parentDeformerId, skinned.mesh, skinned.geometryGrid, skinned.blendShapes, baked.vertexGroups.drop(base.vertexGroups.size))
+        }
+        val names = cached.groups.mapTo(hashSetOf()) { it.name }
+        require(base.vertexGroups.none { it.drawableId == drawableId && it.name in names && it.kind != org.umamo.runtime.model.VertexGroupKind.BONE }) {
+            "A bone group conflicts with an authored vertex group on ${drawableId.raw}"
+        }
+        return base.copy(vertexGroups = base.vertexGroups.filterNot { it.drawableId == drawableId && it.name in names } + cached.groups,
+            drawables = base.drawables.map {
+            if (it.id == drawableId) it.copy(parentDeformerId = cached.parent, mesh = cached.mesh, geometryGrid = cached.grid, blendShapes = cached.blendShapes)
+            else it
+        })
 	}
 
 	/**
@@ -1816,38 +1436,6 @@ internal object SkeletonRig {
 			*listOfNotNull(drawn?.contentToString()).toTypedArray())
 	}
 
-	/**
-	 * The blend shapes the poses and the blend-shape bones in [axes] bend [drawable] by: at each key, how
-	 * far that parameter alone moves every vertex relative to its home bone, as [deltasAt] measures it
-	 * through the deformers it turns. One that only carries the mesh rigidly with its home bone leaves it
-	 * no shape.
-	 */
-	private fun additiveShapes(
-		model: PuppetModel,
-		drawable: Drawable,
-		axes: List<KeyformAxis>,
-		deltasAt: (Map<ParameterId, Float>) -> FloatArray,
-	): List<BlendShapeBinding<MeshForm>> {
-		if (axes.isEmpty()) return emptyList()
-		val defaults = model.parameters.associate { it.id to it.default }
-		val default: (ParameterId) -> Float = { defaults[it] ?: 0f }
-		val rest = deltasAt(emptyMap())
-		val reference = meshGridDefaultDeltas(drawable, default) ?: FloatArray(rest.size)
-		val drawOrder = drawable.channelGrids.scalarAt(FormChannel.DRAW_ORDER, drawable.drawOrder, default)
-		val opacity = drawable.channelGrids.scalarAt(FormChannel.OPACITY, drawable.opacity, default)
-		val multiply = drawable.channelGrids.colorAt(FormChannel.MULTIPLY_COLOR, drawable.multiplyColor, default)
-		val screen = drawable.channelGrids.colorAt(FormChannel.SCREEN_COLOR, drawable.screenColor, default)
-		return axes.mapNotNull { axis ->
-			val shapes = axis.keys.map { key ->
-				if (key == 0f) null else deltasAt(mapOf(axis.parameterId to key)).also { for (i in it.indices) it[i] -= rest[i] }
-			}
-			if (shapes.all { shape -> shape == null || shape.all { abs(it) < POSE_EPSILON } }) return@mapNotNull null
-			blendBinding(axis.parameterId, axis.keys) { ki ->
-				val shape = shapes[ki]!!
-				MeshForm(FloatArray(shape.size) { reference[it] + shape[it] }, drawOrder, opacity, multiply, screen)
-			}
-		}
-	}
 
 	/**
 	 * The bone a mesh hangs under: its most proximal covered joint, then a geometric fallback.
@@ -1903,7 +1491,7 @@ internal object SkeletonRig {
 	 * Per vertex, the bones whose turn moves it relative to [home]: every joint between the bone it
 	 * follows and home, and the joint it blends across.
 	 */
-	private fun dependencies(skins: List<VertexSkin>, bones: List<SkinBone>, home: Int, flex: SkeletonFlex.Binding? = null): List<Set<Int>> {
+	internal fun dependencies(skins: List<VertexSkin>, bones: List<SkinBone>, home: Int, flex: SkeletonFlex.Binding? = null): List<Set<Int>> {
 		fun chain(index: Int): Set<Int> = generateSequence(index) { bones[it].parent.takeIf { p -> p >= 0 } }.toSet()
 		val homeChain = chain(home)
 		val chains = HashMap<Int, Set<Int>>()
@@ -1941,7 +1529,8 @@ internal object SkeletonRig {
 	 * The spans read past a failing one are the only extra work, and the result is each side's own.
 	 */
 	internal fun <K> fittedSides(ranges: Map<K, Pair<Float, Float>>, sampling: SkeletonSampling,
-		prefetch: (List<Pair<K, Float>>) -> Unit, width: Int = 1, at: (K, Float) -> FloatArray): Map<K, Pair<Int, Int>> {
+		prefetch: (List<Pair<K, Float>>) -> Unit, width: Int = 1,
+		rigidWitness: ((K, Float) -> FloatArray)? = null, at: (K, Float) -> FloatArray): Map<K, Pair<Int, Int>> {
 		class Side(val key: K, val limit: Float) {
 			val most = ceil(abs(limit) / sampling.minimumStepDegrees - 1e-6).toInt()
 			var found: Int? = if (most < 1) most else null
@@ -1949,11 +1538,26 @@ internal object SkeletonRig {
 			var span = 0
 			fun values(i: Int) = listOf(limit * i / n, limit * (i + 1) / n, limit * (i + 0.5f) / n)
 		}
+		val witnesses = HashMap<Pair<K, Float>, FloatArray>()
+		fun rejects(side: Side): Boolean {
+			val witness = rigidWitness ?: return false
+			fun points(value: Float) = witnesses.getOrPut(side.key to value) { witness(side.key, value) }
+			return (0 until side.n).any { span ->
+				val (a, b, middle) = side.values(span)
+				!straight(points(a), points(b), points(middle), sampling.tolerancePx)
+			}
+		}
 		val memo = HashMap<Pair<K, Float>, FloatArray>()
 		fun sample(key: K, value: Float) = memo.getOrPut(key to value) { at(key, value) }
 		val sides = ranges.map { (key, range) -> Side(key, range.first) to Side(key, range.second) }
 		val all = sides.flatMap { listOf(it.first, it.second) }
 		while (true) {
+			for (side in all) if (side.found == null && side.span == 0) {
+				// One rigid vertex outside tolerance disproves the entire subdivision. At the
+				// configured limit either answer returns this same count.
+				while (side.n < side.most && rejects(side)) side.n++
+				if (side.n == side.most) side.found = side.n
+			}
 			val open = all.filter { it.found == null }
 			if (open.isEmpty()) break
 			val ahead = maxOf(1, width / (open.size * 3))
@@ -2037,230 +1641,8 @@ internal object SkeletonRig {
 		}
 	}
 
-	/**
-	 * Two independent delta grids summed over the union of their axes. When they share an axis the sum is
-	 * not defined per cell, and the skin wins: it is the deformation the skeleton exists for.
-	 */
-	private fun combine(first: KeyformGrid<MeshDeltaForm>?, second: KeyformGrid<MeshDeltaForm>?): KeyformGrid<MeshDeltaForm>? {
-		if (first == null) return second
-		if (second == null) return first
-		if (first.axes.any { a -> second.axes.any { it.parameterId == a.parameterId } }) return second
-		val axes = first.axes + second.axes
-		val firstCells = first.cellsByLinearIndex
-		val secondCells = second.cellsByLinearIndex
-		return KeyformGrid(axes, cartesian(axes).mapNotNull { coordinate ->
-			val a = firstCells[first.linearIndexOf(coordinate.copyOfRange(0, first.axes.size))] ?: return@mapNotNull null
-			val b = secondCells[second.linearIndexOf(coordinate.copyOfRange(first.axes.size, coordinate.size))] ?: return@mapNotNull null
-			KeyformCell(coordinate, MeshDeltaForm(FloatArray(a.form.positionDeltas.size) { a.form.positionDeltas[it] + b.form.positionDeltas[it] }))
-		})
-	}
 
-	/** Split parts welded at rest: the model, every mesh's rest vertices after, and the glues to add. */
-	private class Seams(val model: PuppetModel, val canvas: Map<DrawableId, FloatArray>, val glues: List<Glue>)
 
-	/**
-	 * Welds the parts of a split limb together wherever they overlap, the way the glue brush welds a
-	 * stroke over the whole of both meshes.
-	 *
-	 * Every vertex of one part that lies over the other, or within [GLUE_TOLERANCE] of its outline, gets a
-	 * partner there: a nearby vertex of the other part slides onto it, or the other part gains a vertex
-	 * exactly there. Both only rearrange the mesh under the same picture, and each pair starts on one
-	 * point, so the glue never pulls the artwork at rest. Skinning alone moves two overlapping parts almost
-	 * alike; the glue closes what their different triangles and keys leave, and holds through any keyform
-	 * later added to one side only.
-	 *
-	 * Parts hanging under the same bone move identically and are left alone. A part in [lockedTopology]
-	 * keeps its vertices and only pairs with seeds already on one of them.
-	 */
-	private fun weldSplitParts(
-		base: PuppetModel,
-		baseCanvas: Map<DrawableId, FloatArray>,
-		drawableRoot: Map<String, String>,
-		treeBones: Map<String, List<SkeletonBone>>,
-		parentOf: Map<String, SkeletonBone?>,
-		lockedTopology: Set<String>,
-		candidates: Set<String>,
-		manualWeights: Map<String, SkeletonWeightMap>,
-	): Seams {
-		var model = base
-		val canvas = HashMap(baseCanvas)
-		val glues = ArrayList<Glue>()
-		for ((root, tree) in treeBones) {
-			val members = drawableRoot.filterValues { it == root }.keys.map(::DrawableId)
-			if (members.size < 2) continue
-			val skinBones = skinBones(tree, parentOf)
-			val home = members.associateWith { id ->
-				val frame = canvas.getValue(id)
-				val triangles = model.drawables.first { it.id == id }.mesh!!.indices
-				homeBone(SkeletonManualWeights.weights(frame, triangles, tree, parentOf, manualWeights[id.raw]), skinBones, frame, triangles) { tree[it].parameterId in candidates }
-			}
-			fun isAncestor(ancestor: Int, bone: Int) =
-				generateSequence(skinBones[bone].parent.takeIf { it >= 0 }) { skinBones[it].parent.takeIf { p -> p >= 0 } }.any { it == ancestor }
-			for (i in members.indices) for (j in i + 1 until members.size) {
-				val a = members[i]
-				val b = members[j]
-				val homeA = home.getValue(a)
-				val homeB = home.getValue(b)
-				if (homeA == homeB) continue
-				if (model.glues.any { (it.meshA == a && it.meshB == b) || (it.meshA == b && it.meshB == a) }) continue
-				val frameA = canvas.getValue(a)
-				val frameB = canvas.getValue(b)
-				val welded = weldGlueFrames(
-					model, a, b, frameA, frameB,
-					hitsA = (0 until frameA.size / 2).toSet(),
-					hitsB = (0 until frameB.size / 2).toSet(),
-					tolerance = GLUE_TOLERANCE,
-					fixedA = a.raw in lockedTopology,
-					fixedB = b.raw in lockedTopology,
-				)
-				model = welded.model
-				canvas[a] = welded.frameA
-				canvas[b] = welded.frameB
-				if (welded.pairs.isEmpty()) continue
-				val (weightA, weightB) = when {
-					isAncestor(homeA, homeB) -> GLUE_PARENT_WEIGHT to GLUE_CHILD_WEIGHT
-					isAncestor(homeB, homeA) -> GLUE_CHILD_WEIGHT to GLUE_PARENT_WEIGHT
-					else -> GLUE_DEFAULT_WEIGHT to GLUE_DEFAULT_WEIGHT
-				}
-				val pairs = welded.pairs.map { GluePair(it.indexA, it.indexB, weightA, weightB) }
-				glues += Glue(a, b, pairs, intensity = 1f, id = "GlueSkel__${a.raw}__${b.raw}")
-			}
-		}
-		return Seams(model, canvas, glues)
-	}
-
-	/**
-	 * Bone deformers with nothing under them - no mesh and no other deformer - removed, deepest first, and
-	 * the legs bend with them when no leg or tail hangs from it.
-	 */
-	private fun pruneEmptyBones(model: PuppetModel, bones: List<SkeletonBone>, held: Set<DeformerId>): PuppetModel {
-		val boneDeformers = bones.mapTo(HashSet()) { DeformerId(it.deformerId) }
-		var deformers = model.deformers
-		while (true) {
-			val used = HashSet<DeformerId>(held)
-			deformers.forEach { d -> d.parent?.let(used::add) }
-			model.drawables.forEach { d -> d.parentDeformerId?.let(used::add) }
-			val empty = deformers.filter { it.id in boneDeformers && it.id !in used }.mapTo(HashSet()) { it.id }
-			if (empty.isEmpty()) break
-			deformers = deformers.filterNot { it.id in empty }
-		}
-		return model.copy(deformers = deformers)
-	}
-
-	/**
-	 * Bone rotations that hold no mesh but still carry the bones below them folded into those bones, top
-	 * down, so one mesh never has more than one rotation deformer: a thigh and shin drawn as one mesh hang
-	 * under the thigh alone, and the shoe below takes the knee into its own keyforms instead of hanging
-	 * from a shin rotation that turns nothing else.
-	 *
-	 * Only a link under another bone's rotation folds: angles add across two rotations, so the child's
-	 * angle is the sum of both and only its pivot needs keys along the link's arc (see [foldLink]).
-	 */
-	private fun foldLinkBones(model: PuppetModel, bones: List<SkeletonBone>, sampling: SkeletonSampling, held: Set<DeformerId>): PuppetModel {
-		val boneDeformers = bones.mapTo(HashSet()) { DeformerId(it.deformerId) }
-		val boneParameters = bones.mapTo(HashSet()) { ParameterId(it.parameterId) }
-		var result = model
-		for (bone in bones) {
-			val id = DeformerId(bone.deformerId)
-			val link = result.deformers.firstOrNull { it.id == id } as? Deformer.Rotation ?: continue
-			val parent = link.parent?.takeIf { it in boneDeformers } ?: continue
-			if (result.deformers.none { it.id == parent && it is Deformer.Rotation }) continue
-			if (id in held || result.drawables.any { it.parentDeformerId == id }) continue
-			val children = result.deformers.filter { it.parent == id }
-			if (children.isEmpty() || children.any { it !is Deformer.Rotation }) continue
-			result = foldLink(result, link, parent, children.map { it as Deformer.Rotation }, boneParameters, sampling)
-		}
-		return result
-	}
-
-	/**
-	 * Re-hangs [children] from [link]'s parent [host] with [link] folded into each. The link's axes join
-	 * each child's, keyed densely enough that the child's pivot keeps to its arc between keys as closely
-	 * as the meshes around it keep to theirs; its angle and scale compose with the child's, and its pose
-	 * shapes add to the child's. A link whose own turn is a blend shape passes it on the same way, re-keyed
-	 * along the arc.
-	 */
-	private fun foldLink(
-		model: PuppetModel,
-		link: Deformer.Rotation,
-		host: DeformerId,
-		children: List<Deformer.Rotation>,
-		boneParameters: Set<ParameterId>,
-		sampling: SkeletonSampling,
-	): PuppetModel {
-		val defaults = model.parameters.associate { it.id to it.default }
-		val default: (ParameterId) -> Float = { defaults[it] ?: 0f }
-		// The children's pivots swing round the link's at this reach, keyed to stay as close to the arc as the
-		// meshes around them stay to theirs.
-		val reach = children.maxOf { child -> rotationFormAt(child.geometryGrid, default)?.let { hypot(it.originX, it.originY) } ?: 0f }
-		val step = arcStep(reach.toDouble(), sampling)
-		val linkAxes = link.geometryGrid!!.axes.map { axis -> KeyformAxis(axis.parameterId, angleKeys(axis.keys.first() to axis.keys.last(), step)) }
-		val linkRest = rotationFormAt(link.geometryGrid, default) ?: RotationPivotForm(0f, 0f, 0f, 1f)
-		val linkShapes = link.blendShapes.map { binding ->
-			if (binding.parameterId !in boneParameters || binding.keys.size < 2) binding
-			else resampled(binding, linkRest, angleKeys(binding.keys.first() to binding.keys.last(), step))
-		}
-
-		val folded = children.associate { child ->
-			val keys = LinkedHashMap<ParameterId, FloatArray>()
-			for (axis in linkAxes + child.geometryGrid!!.axes) {
-				keys[axis.parameterId] = (keys[axis.parameterId]?.let { it + axis.keys } ?: axis.keys).distinct().sorted().toFloatArray()
-			}
-			val axes = keys.map { KeyformAxis(it.key, it.value) }
-			val childRest = rotationFormAt(child.geometryGrid, default) ?: RotationPivotForm(0f, 0f, 0f, 1f)
-
-			// The child's pivot in the host's space, where the evaluator puts it at [values].
-			fun pivot(values: Map<ParameterId, Float>): FloatArray {
-				val worlds = worlds(model, values, setOf(child.id))
-				val world = worlds.getValue(child.id) as RotationWorld
-				return inverse(worlds.getValue(host), world.xform.ox, world.xform.oy)
-			}
-
-			val grid = KeyformGrid(axes, cartesian(axes).map { coordinate ->
-				val values = axes.indices.associate { axes[it].parameterId to axes[it].keys[coordinate[it]] }
-				val at: (ParameterId) -> Float = { values[it] ?: default(it) }
-				val l = rotationFormAt(link.geometryGrid, at)!!
-				val c = rotationFormAt(child.geometryGrid, at)!!
-				val origin = pivot(values)
-				KeyformCell(coordinate, RotationPivotForm(origin[0], origin[1], l.angle + c.angle, l.scale * c.scale))
-			})
-
-			val poses = (linkShapes + child.blendShapes).map { it.parameterId }.distinct()
-			val blendShapes = child.blendShapes.filterNot { it.parameterId in poses } + poses.map { pose ->
-				val linkShape = linkShapes.firstOrNull { it.parameterId == pose }
-				val childShape = child.blendShapes.firstOrNull { it.parameterId == pose }
-				val binding = childShape ?: linkShape!!
-				binding.copy(forms = binding.keys.indices.map { ki ->
-					if (ki == binding.neutralIndex) return@map null
-					val l = linkShape?.forms?.getOrNull(ki)
-					val c = childShape?.forms?.getOrNull(ki)
-					val origin = pivot(mapOf(pose to binding.keys[ki]))
-					RotationForm(origin[0], origin[1], (l?.angle ?: linkRest.angle) + (c?.angle ?: childRest.angle),
-						(l?.scale ?: linkRest.scale) * (c?.scale ?: childRest.scale), false, false,
-						child.opacity, child.multiplyColor, child.screenColor)
-				})
-			}
-			child.id to child.copy(parent = host, baseAngle = link.baseAngle + child.baseAngle, geometryGrid = grid, blendShapes = blendShapes)
-		}
-		return model.copy(deformers = model.deformers.mapNotNull { if (it.id == link.id) null else folded[it.id] ?: it })
-	}
-
-	/** [binding], a turn linear between its keys, re-keyed at [keys]; [rest] stands at its neutral key. */
-	private fun resampled(binding: BlendShapeBinding<RotationForm>, rest: RotationPivotForm, keys: FloatArray): BlendShapeBinding<RotationForm> {
-		val sample = binding.forms.firstNotNullOf { it }
-		fun at(i: Int) = binding.forms[i] ?: RotationForm(rest.originX, rest.originY, rest.angle, rest.scale,
-			sample.flipX, sample.flipY, sample.opacity, sample.multiplyColor, sample.screenColor)
-		return blendBinding(binding.parameterId, keys) { k ->
-			val value = keys[k]
-			val upper = binding.keys.indexOfFirst { it >= value }.coerceIn(1, binding.keys.size - 1)
-			val a = at(upper - 1)
-			val b = at(upper)
-			val t = ((value - binding.keys[upper - 1]) / (binding.keys[upper] - binding.keys[upper - 1])).coerceIn(0f, 1f)
-			fun mix(x: Float, y: Float) = x + (y - x) * t
-			RotationForm(mix(a.originX, b.originX), mix(a.originY, b.originY), mix(a.angle, b.angle), mix(a.scale, b.scale),
-				a.flipX, a.flipY, a.opacity, a.multiplyColor, a.screenColor)
-		}
-	}
 
 	// ---------------------------------------------------------------------------------------------------
 	// Deformer transforms

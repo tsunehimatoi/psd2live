@@ -1,8 +1,8 @@
 package org.umamo.runtime.model
 
 /**
- * What a [VertexGroup]'s weights mean to the simulation. Editor-only: no runtime format has vertex groups,
- * so every exporter ignores them and the simulation bakes their effect into ordinary keyforms.
+ * Interpretation of a mesh weight channel. Simulation groups bake into keyforms. Bone groups can also
+ * supply explicit joint influences to the advanced runtime.
  */
 enum class VertexGroupKind(val jsonName: String) {
 	/** Held to an anchor that follows the rig; the weight is how firmly, below 1 a soft hold. */
@@ -16,7 +16,9 @@ enum class VertexGroupKind(val jsonName: String) {
 	/** How much wind and force fields act. */
 	WIND("wind"),
 	/** Spring back toward the rest shape, which keeps the drawn silhouette. */
-	GOAL("goal");
+	GOAL("goal"),
+	/** Influence of the joint named by the group on each vertex. */
+	BONE("bone");
 
 	companion object {
 		/** Kinds older projects may still name; their groups are dropped on load. */

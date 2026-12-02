@@ -180,13 +180,14 @@ object MotionClips {
 	 * The file stem each user clip exports under, by clip id: its name's [slug], numbered past the generated
 	 * motions' stems and the clips before it. The preview plays a motion by this stem.
 	 */
-	fun exportStems(clips: List<MotionClip>, generatedFiles: Set<String> = emptySet()): Map<String, String> {
+	fun exportStems(clips: List<MotionClip>, generatedFiles: Set<String> = emptySet(), includeBuiltins: Boolean = false): Map<String, String> {
+        val exported = if (includeBuiltins) clips else clips.filter { it.builtin == null }
 		val used = BUILTIN_NAMES.mapTo(HashSet()) { it.lowercase() }
-        val fixed = clips.filter { it.builtin == null }.mapNotNull { it.fileStem }
+        val fixed = exported.mapNotNull { it.fileStem }
         val occupied = generatedFiles.mapTo(HashSet()) { it.lowercase() }
         require(fixed.all { occupied.add(it.lowercase()) }) { "Motion file stems must be unique and must not replace generated files" }
         used += occupied
-		return clips.filter { it.builtin == null }.associate { clip ->
+		return exported.associate { clip ->
 			clip.fileStem?.let { return@associate clip.id to it }
 			val slug = slug(clip.name)
 			var stem = slug

@@ -1,12 +1,27 @@
 package io.github.psd2live.core
 
 import kotlinx.serialization.json.*
+import org.umamo.runtime.model.VertexGroup
+import org.umamo.runtime.model.VertexGroupKind
 import org.umamo.runtime.model.DrawableId
 import org.umamo.runtime.model.PuppetModel
 import kotlin.math.hypot
 
 /** Authored samples in rest canvas space. Triangles interpolate new/refined vertices without index assumptions. */
-data class SkeletonWeightMap(val positions: List<Float>, val triangles: List<Int>, val weights: List<Map<String, Float>>) {
+data class SkeletonWeightMap private constructor(
+    val positions: List<Float>,
+    val triangles: List<Int>,
+    val drawableId: DrawableId,
+    val groups: List<VertexGroup>,
+    private val legacyRows: List<Map<String, Float>>?,
+) {
+    // Rows are a view for the angular solver and the original document/command wire format.
+    val weights: List<Map<String, Float>> by lazy {
+        legacyRows ?: List(positions.size / 2) { i ->
+            buildMap { for (group in groups) if (group.weights[i] > 0f) put(group.name, group.weights[i]) }
+        }
+    }
+
     init {
         require(positions.size % 2 == 0 && positions.all(Float::isFinite) && weights.size * 2 == positions.size)
         require(triangles.size % 3 == 0 && triangles.all { it in weights.indices })
@@ -14,19 +29,42 @@ data class SkeletonWeightMap(val positions: List<Float>, val triangles: List<Int
     }
     private val lookup by lazy { weights.indices.associateBy { positions[it * 2] to positions[it * 2 + 1] } }
 
+    // Refined vertices may miss the exact-position lookup. The pose-independent coefficients
+    // are shared across all queries in this paint stroke, in the original triangle order.
+    private val barycentric by lazy {
+        FloatArray(triangles.size / 3 * 7).also { result ->
+            for (i in triangles.indices step 3) {
+                val a = 2 * triangles[i]
+                val b = 2 * triangles[i + 1]
+                val c = 2 * triangles[i + 2]
+                val j = i / 3 * 7
+                result[j] = positions[c]
+                result[j + 1] = positions[c + 1]
+                result[j + 2] = positions[b + 1] - positions[c + 1]
+                result[j + 3] = positions[c] - positions[b]
+                result[j + 4] = positions[c + 1] - positions[a + 1]
+                result[j + 5] = positions[a] - positions[c]
+                result[j + 6] = result[j + 2] * result[j + 5] + result[j + 3] * (positions[a + 1] - positions[c + 1])
+            }
+        }
+    }
+
     fun sample(x: Float, y: Float): Map<String, Float>? {
         lookup[x to y]?.let { return weights[it] }
-        for (i in triangles.indices step 3) {
-            val a = triangles[i]; val b = triangles[i + 1]; val c = triangles[i + 2]
-            val ax = positions[a * 2]; val ay = positions[a * 2 + 1]
-            val bx = positions[b * 2]; val by = positions[b * 2 + 1]
-            val cx = positions[c * 2]; val cy = positions[c * 2 + 1]
-            val det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
+        val coefficients = barycentric
+        for (j in coefficients.indices step 7) {
+            val det = coefficients[j + 6]
             if (kotlin.math.abs(det) < 1e-8f) continue
-            val u = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / det
-            val v = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / det
+            val dx = x - coefficients[j]
+            val dy = y - coefficients[j + 1]
+            val u = (coefficients[j + 2] * dx + coefficients[j + 3] * dy) / det
+            val v = (coefficients[j + 4] * dx + coefficients[j + 5] * dy) / det
             val w = 1f - u - v
             if (minOf(u, v, w) < -0.0001f) continue
+            val i = j / 7 * 3
+            val a = triangles[i]
+            val b = triangles[i + 1]
+            val c = triangles[i + 2]
             val result = mutableMapOf<String, Float>()
             for ((vertex, factor) in listOf(a to u, b to v, c to w)) for ((id, value) in weights[vertex])
                 result[id] = (result[id] ?: 0f) + value * factor.coerceAtLeast(0f)
@@ -35,7 +73,7 @@ data class SkeletonWeightMap(val positions: List<Float>, val triangles: List<Int
         return null
     }
 
-    fun remapBones(mapping: Map<String, String?>): SkeletonWeightMap = copy(weights = weights.map { row ->
+    fun remapBones(mapping: Map<String, String?>): SkeletonWeightMap = withRows(weights.map { row ->
         val next = mutableMapOf<String, Float>()
         for ((id, w) in row) {
             val target = if (mapping.containsKey(id)) mapping[id] else id
@@ -44,13 +82,39 @@ data class SkeletonWeightMap(val positions: List<Float>, val triangles: List<Int
         next.toMap()
     })
 
+    fun withPositions(points: List<Float>) = copy(positions = points)
+
+    fun withRows(rows: List<Map<String, Float>>) = fromRows(drawableId, positions, triangles,
+        rows.map { row -> row.filterValues { it != 0f }.toSortedMap() })
+
+    fun forDrawable(id: String): SkeletonWeightMap {
+        val target = DrawableId(id)
+        return if (target == drawableId) this else copy(drawableId = target, groups = groups.map { it.copy(drawableId = target) })
+    }
+
     fun toJson() = buildJsonObject {
         putJsonArray("positions") { positions.forEach { add(JsonPrimitive(it)) } }
         putJsonArray("triangles") { triangles.forEach { add(JsonPrimitive(it)) } }
         putJsonArray("weights") { weights.forEach { row -> add(buildJsonObject { row.forEach { (id, value) -> put(id, value) } }) } }
     }
     companion object {
-        fun fromJson(o: JsonObject) = SkeletonWeightMap(o.getValue("positions").jsonArray.map { it.jsonPrimitive.float },
+        fun fromGroups(positions: List<Float>, triangles: List<Int>, id: DrawableId, groups: List<VertexGroup>): SkeletonWeightMap {
+            require(groups.all { it.drawableId == id && it.kind == VertexGroupKind.BONE && it.weights.size * 2 == positions.size })
+            require(groups.distinctBy { it.name }.size == groups.size)
+            return SkeletonWeightMap(positions, triangles, id, groups.filter { group -> group.weights.any { it > 0f } }.sortedBy { it.name }, null)
+        }
+
+        private fun fromRows(id: DrawableId, positions: List<Float>, triangles: List<Int>, rows: List<Map<String, Float>>): SkeletonWeightMap {
+            require(rows.size * 2 == positions.size)
+            val names = rows.flatMapTo(linkedSetOf()) { it.keys }
+            // Preserve old sparse rows exactly if the normalized channel representation cannot round trip them.
+            if (rows.any { row -> row.keys.toList() != row.keys.sorted() || row.any { (name, weight) -> weight !in 0f..1f || weight == 0f || name.any(Char::isISOControl) } })
+                return SkeletonWeightMap(positions, triangles, id, emptyList(), rows)
+            val groups = names.map { name -> VertexGroup(name, id, VertexGroupKind.BONE, FloatArray(rows.size) { rows[it][name] ?: 0f }) }
+            return fromGroups(positions, triangles, id, groups)
+        }
+
+        fun fromJson(id: String, o: JsonObject) = fromRows(DrawableId(id), o.getValue("positions").jsonArray.map { it.jsonPrimitive.float },
             o.getValue("triangles").jsonArray.map { it.jsonPrimitive.int },
             o.getValue("weights").jsonArray.map { row -> row.jsonObject.mapValues { it.value.jsonPrimitive.float } })
     }
@@ -127,10 +191,16 @@ object SkeletonManualWeights {
         val id = DrawableId(drawableId)
         val mesh = model.drawables.firstOrNull { it.id == id }?.mesh ?: return null
         val positions = SkeletonRig.restCanvas(model)[id] ?: return null
+        val ids = tree.mapTo(hashSetOf()) { it.id }
+        val groups = model.vertexGroups.filter { it.drawableId == id && it.kind == VertexGroupKind.BONE && it.name in ids }
+        if (groups.isNotEmpty()) return SkeletonWeightMap.fromGroups(positions.toList(), mesh.indices.toList(), id, groups)
         val skins = weights(positions, mesh.indices, tree, parentOf, spec.manualWeights[drawableId])
         val rows = skins.map { s -> if (s.rigid) mapOf(tree[s.from].id to 1f)
             else mapOf(tree[s.from].id to 1f - s.weight, tree[s.to].id to s.weight) }
-        return SkeletonWeightMap(positions.toList(), mesh.indices.toList(), rows)
+        val channels = rows.flatMapTo(linkedSetOf()) { it.keys }.map { name ->
+            VertexGroup(name, id, VertexGroupKind.BONE, FloatArray(rows.size) { index -> rows[index][name] ?: 0f })
+        }
+        return SkeletonWeightMap.fromGroups(positions.toList(), mesh.indices.toList(), id, channels)
     }
 
     fun paint(spec: SkeletonSpec, map: SkeletonWeightMap, boneId: String, x: Float, y: Float, radius: Float,
@@ -144,21 +214,22 @@ object SkeletonManualWeights {
             adjacency[a] += b; adjacency[b] += a
         }
         val normalized = map.weights.map { canonical(it, parents) }
-        val rows = normalized.mapIndexed { v, row ->
+        val sharedMode = when (mode) {
+            SkeletonWeightBrushMode.ADD -> CanvasWeightAuthoring.Mode.ADD
+            SkeletonWeightBrushMode.SUBTRACT -> CanvasWeightAuthoring.Mode.SUBTRACT
+            SkeletonWeightBrushMode.REPLACE -> CanvasWeightAuthoring.Mode.SET
+            SkeletonWeightBrushMode.SMOOTH -> CanvasWeightAuthoring.Mode.SMOOTH
+        }
+        val reach = FloatArray(normalized.size) { v ->
             val distance = hypot(map.positions[v * 2] - x, map.positions[v * 2 + 1] - y)
-            if (distance > radius) return@mapIndexed row
-            val alpha = strength * (1f - distance / radius)
-            val old = row[boneId] ?: 0f
-            val value = when (mode) {
-                SkeletonWeightBrushMode.ADD -> old + alpha
-                SkeletonWeightBrushMode.SUBTRACT -> old - alpha
-                SkeletonWeightBrushMode.REPLACE -> old + (replaceValue - old) * alpha
-                SkeletonWeightBrushMode.SMOOTH -> {
-                    val adjacent = adjacency[v]
-                    val average = if (adjacent.isEmpty()) old else adjacent.sumOf { (normalized[it][boneId] ?: 0f).toDouble() }.toFloat() / adjacent.size
-                    old + (average - old) * alpha
-                }
-            }.coerceIn(0f, 1f)
+            strength * (1f - distance / radius).coerceIn(0f, 1f)
+        }
+        val channel = CanvasWeightAuthoring.apply(FloatArray(normalized.size) { normalized[it][boneId] ?: 0f },
+            reach, sharedMode, if (mode == SkeletonWeightBrushMode.REPLACE) replaceValue else 1f,
+            if (mode == SkeletonWeightBrushMode.SMOOTH) adjacency.map { it.toIntArray() } else null)
+        val rows = normalized.mapIndexed { v, row ->
+            if (reach[v] == 0f) return@mapIndexed row
+            val value = channel[v]
             var others = row.filterKeys { it != boneId }
             if (mode == SkeletonWeightBrushMode.SMOOTH && adjacency[v].isNotEmpty()) {
                 val average = mutableMapOf<String, Float>()
@@ -180,7 +251,21 @@ object SkeletonManualWeights {
             val next = others.mapValues { if (sum > 0f) it.value * (1f - value) / sum else 0f } + (boneId to value)
             canonical(next, parents, preferred = boneId).ifEmpty { row }
         }
-        return map.copy(weights = rows)
+        return map.withRows(rows)
+    }
+
+    /** Keep a normalized adjacent pair when the shared vertex brush replaces one influence. */
+    internal fun replaceChannel(spec: SkeletonSpec, map: SkeletonWeightMap, bone: String, values: List<Float>): SkeletonWeightMap {
+        require(values.size == map.weights.size)
+        val hierarchy = parents(spec)
+        val adjacent = hierarchy.filter { (id, parent) -> id == hierarchy[bone] || parent == bone }.keys
+        return map.withRows(map.weights.mapIndexed { index, row ->
+            val weight = values[index].coerceIn(0f, 1f)
+            if (weight == (row[bone] ?: 0f)) return@mapIndexed row
+            val other = adjacent.maxByOrNull { row[it] ?: 0f }
+            if (other == null) mapOf(bone to 1f) else
+                mapOf(bone to weight, other to 1f - weight).filterValues { it > 0f }
+        })
     }
 
     fun cleanup(spec: SkeletonSpec, map: SkeletonWeightMap, fallback: SkeletonWeightMap,
@@ -190,7 +275,7 @@ object SkeletonManualWeights {
         fun root(id: String) = generateSequence(id) { allParents[it] }.last()
         val roots = fallback.weights.flatMap { it.keys }.filter { it in allParents }.map(::root).toSet()
         val parents = allParents.filterKeys { root(it) in roots }
-        return map.copy(weights = map.weights.mapIndexed { i, row ->
+        return map.withRows(map.weights.mapIndexed { i, row ->
             canonical(row, parents, maxInfluences, cutoff).ifEmpty {
                 canonical(fallback.sample(map.positions[i * 2], map.positions[i * 2 + 1]).orEmpty(), parents, maxInfluences)
             }
@@ -200,7 +285,7 @@ object SkeletonManualWeights {
     fun transfer(source: SkeletonWeightMap, target: SkeletonWeightMap, boneMapping: Map<String, String>,
         mode: SkeletonWeightTransferMode, tolerancePx: Float = 10f, mirrorAxis: Float? = null): Transfer {
         require(tolerancePx.isFinite() && tolerancePx >= 0f && (mirrorAxis == null || mirrorAxis.isFinite()))
-        val projected = if (mirrorAxis == null) source else source.copy(positions = source.positions.mapIndexed { i, v -> if (i % 2 == 0) 2 * mirrorAxis - v else v })
+        val projected = if (mirrorAxis == null) source else source.withPositions(source.positions.mapIndexed { i, v -> if (i % 2 == 0) 2 * mirrorAxis - v else v })
         if (mode == SkeletonWeightTransferMode.TOPOLOGY) require(source.weights.size == target.weights.size && source.triangles == target.triangles) { "Meshes do not share topology" }
         var matched = 0
         val rows = target.weights.indices.map { i ->
@@ -216,6 +301,6 @@ object SkeletonManualWeights {
             if (row.isNotEmpty()) matched++
             row.toMap()
         }
-        return Transfer(target.copy(weights = rows), matched, rows.size - matched)
+        return Transfer(target.withRows(rows), matched, rows.size - matched)
     }
 }

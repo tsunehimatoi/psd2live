@@ -81,6 +81,7 @@ internal object ModifierPluginCatalog {
 
     fun available(instance: RigModifierInstance, store: ModifierPluginStore = ModifierPluginStore.shared,
                   overlayPackages: List<InstalledModifierPlugin> = emptyList()): Boolean {
+        if (instance.plugin == null && instance.type == SkeletonSkinModifier.TYPE && instance.version == 1) return true
         instance.plugin?.let { exact ->
             val matched = overlayPackages.firstOrNull { it.reference == exact }
                 ?: store.packages().firstOrNull { it.reference == exact }
@@ -107,6 +108,7 @@ internal object ModifierPluginCatalog {
     fun available(type: String, version: Int, plugin: ModifierPluginReference? = null,
                   store: ModifierPluginStore = ModifierPluginStore.shared,
                   overlayPackages: List<InstalledModifierPlugin> = emptyList()): Boolean {
+        if (plugin == null && type == SkeletonSkinModifier.TYPE && version == 1) return true
         if (plugin != null) {
             val entry = overlayPackages.firstOrNull { it.reference == plugin }
                 ?: store.packages().firstOrNull { it.reference == plugin }

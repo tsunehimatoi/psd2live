@@ -13,6 +13,8 @@ The skeleton system automatically bakes the body, limbs, tails, and wings into n
 
 Skeleton management lives in the **Skeleton** tab alongside **Hierarchy** (also accessible from the **Window** menu). The tree lists bones hierarchically together with their bound artmeshes, tinted by owning bone.
 
+In the Presets panel, the position of `skeleton.skin` determines which later modifiers can see the posed mesh.
+
 **The skeleton is an independent selectable object** (alongside artmeshes and deformers):
 
 | Canvas Mode | Shortcut | Behavior |
@@ -53,7 +55,9 @@ Five sub-tools appear below **Edit Skeleton** in the left toolbar and in the can
 - **Flexible Chains & Straightening**: Checking **Flexible (Smooth Curve)** bends tails, fins, fingers, etc. along a smooth curve (branching at joints is supported). Clicking **Straighten Chain** straightens curved artwork along the bones and saves the original curve as a named pose (`<BoneName> drawn`); click **Restore Drawn Curve** anytime to revert.
 - **Joint Settings & Weight Tools**: Select a bone to adjust **Joint Bandwidth** and **Min / Max Angle** (parameter range) at the bottom. The Weights sub-tool supports auto-normalize, weight cleanup, restore auto weights, and copy/mirror weights.
 - **Parameter Sampling Settings**: After editing, adjust tolerance (default 1 px), minimum angle step (default 7.5°), per-mesh keyform limit (default 600), and **Joint Mesh Density** (default 16 segments) under **Skeleton Parameter Sampling**; settings are saved with the project.
-- **Save & Cancel**: Switching to Pose, switching modes, selecting another layer, or clicking **Done** commits one history step and rebuilds the model; only **Cancel** discards the draft.
+- Each command or completed drag creates one undo step. Keep the current pose while adjusting a joint or painting weights.
+
+In the PSD import wizard or Add Preset, enable **Create skeleton** with a modern or legacy preset. In Deform mode, hold Alt and drag a visible bone. An open animation clip uses the same handles in Object mode. Enable Auto Key to record changed parameters at the playhead. In the Weights tool, Shift-drag to paint a linear weight gradient.
 
 ---
 

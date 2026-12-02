@@ -286,7 +286,7 @@ internal class WorkspacePreviewBuilder(
                         return@runInterruptible current.copy(config = config).retainModifierCachesFrom(current).also {
                             it.modifierEvaluation = it.modifierEvaluation?.copy(buildInputs = inputs)
                         }
-                    val existing = prepared?.apply { deferRuntimeBundles = false }
+                    val existing = prepared?.apply { deferRuntimeBundles = pipeline.deferRuntimeBundles }
                         ?: pipeline.apply { reuseModifierInputs(current) }
                     return@runInterruptible existing.buildPreview(document.source, config, progress, current?.atlas)
                         .also { model -> model.modifierEvaluation = model.modifierEvaluation?.copy(buildInputs = inputs) }

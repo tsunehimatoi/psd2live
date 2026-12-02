@@ -165,6 +165,7 @@ internal data class WorkspaceSourceLayer(
 	override val derived: Boolean,
 	override val rect: LayerCanvasRect? = null,
 	override val layerTransform: LayerTransform? = null,
+	override val idIsStable: Boolean = true,
 ) : WorkspaceSourceMetadata {
 	init {
 		require(rect == null || rect.within(bounds)) { "Layer rectangle must lie within its integer bounds" }
@@ -173,6 +174,7 @@ internal data class WorkspaceSourceLayer(
 	companion object {
 		fun copyOf(layer: SourceLayer, order: Int): SourceLayer = WorkspaceSourceLayer(
 			id = layer.id,
+			idIsStable = layer.idIsStable,
 			name = layer.name,
 			groupPath = layer.groupPath,
 			kind = layer.kind,

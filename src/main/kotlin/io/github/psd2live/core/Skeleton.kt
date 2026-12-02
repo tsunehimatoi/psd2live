@@ -3,6 +3,7 @@ package io.github.psd2live.core
 import io.github.psd2live.i18n.tr
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -145,7 +146,7 @@ data class SkeletonBone(
 			}
 		}
 
-	val deformerId: String get() = "DeformSkel_${id.filter { it.isLetterOrDigit() || it == '_' }}"
+	val deformerId: String get() = io.github.psd2live.format.model.skeletonDeformerId(id)
 
 	fun toJson(): JsonObject = buildJsonObject {
 		put("id", id)
@@ -260,6 +261,8 @@ data class SkeletonSpec(
 	val savedPoses: Map<String, Map<String, Float>> = emptyMap(),
 	val ikTargets: Map<String, SkeletonIkTarget> = emptyMap(),
 	val manualWeights: Map<String, SkeletonWeightMap> = emptyMap(),
+	val attachment: BoneAttachment = BoneAttachment.SemanticSlot(),
+	val rigPoses: Boolean = attachment == BoneAttachment.SemanticSlot(),
 ) {
 	init {
 		require(symmetryAxisX == null || symmetryAxisX.isFinite())
@@ -433,7 +436,7 @@ data class SkeletonSpec(
 	}
 
 	fun withManualWeights(drawableId: String, weights: SkeletonWeightMap?): SkeletonSpec =
-		copy(manualWeights = if (weights == null) manualWeights - drawableId else manualWeights + (drawableId to weights))
+		copy(manualWeights = if (weights == null) manualWeights - drawableId else manualWeights + (drawableId to weights.forDrawable(drawableId)))
 
 	fun withBone(bone: SkeletonBone): SkeletonSpec {
 		val index = bones.indexOfFirst { it.id == bone.id }
@@ -464,6 +467,8 @@ data class SkeletonSpec(
 
 	fun toJson(): JsonObject = buildJsonObject {
 		put("version", VERSION)
+		if (attachment != BoneAttachment.SemanticSlot()) put("attachment", attachment.toJson())
+		if (!rigPoses || attachment != BoneAttachment.SemanticSlot()) put("rigPoses", rigPoses)
 		putJsonObject("manualWeights") { manualWeights.forEach { (id, map) -> put(id, map.toJson()) } }
 		putJsonObject("ikTargets") { ikTargets.forEach { (id, target) -> put(id, target.toJson()) } }
 		symmetryAxisX?.let { put("symmetryAxisX", it) }
@@ -487,7 +492,9 @@ data class SkeletonSpec(
 				symmetryAxisX = o["symmetryAxisX"]?.jsonPrimitive?.floatOrNull,
 				savedPoses = o["savedPoses"]?.jsonObject?.mapValues { (_, values) -> values.jsonObject.mapValues { it.value.jsonPrimitive.float } }.orEmpty(),
 				ikTargets = o["ikTargets"]?.jsonObject?.mapValues { SkeletonIkTarget.fromJson(it.value.jsonObject) }.orEmpty(),
-				manualWeights = o["manualWeights"]?.jsonObject?.mapValues { SkeletonWeightMap.fromJson(it.value.jsonObject) }.orEmpty(),
+				attachment = BoneAttachment.fromJson(o["attachment"]?.jsonObject),
+				rigPoses = o["rigPoses"]?.jsonPrimitive?.boolean ?: (BoneAttachment.fromJson(o["attachment"]?.jsonObject) == BoneAttachment.SemanticSlot()),
+				manualWeights = o["manualWeights"]?.jsonObject?.mapValues { SkeletonWeightMap.fromJson(it.key, it.value.jsonObject) }.orEmpty(),
 			)
 			val anchored = migrateAnchors(spec, raw.associate { it.getValue("id").jsonPrimitive.content to it.getValue("role").jsonPrimitive.content })
 			val version = o["version"]?.jsonPrimitive?.intOrNull ?: 0

@@ -60,6 +60,7 @@ internal object WorkspaceModifierSchemas {
     private val simRequired = setOf("id", "name", "kind", "targets", "material", "inputs")
     private val simulation = s.obj(simFields + ("bake" to bake), simRequired)
     internal fun configuration(type: String, summary: Boolean = false): JsonObject = when (type) {
+        "skeleton.skin" -> s.obj(mapOf("followPhysics" to s.boolean()), emptySet())
         "rig.scaffold" -> s.obj(mapOf("featureDisplacement" to s.boolean(), "frontHairSway" to s.boolean(), "backHairSway" to s.boolean(), "corrections" to
             s.obj(RigModuleSchemas.stored.getValue("properties").jsonObject.filterKeys { it in setOf("moves", "eyeParts") }
                 .mapValues { it.value.jsonObject }, emptySet())), emptySet())
@@ -176,7 +177,7 @@ internal object WorkspaceModifierSchemas {
     val organization = s.array(s.obj(mapOf("id" to s.handle(), "parent" to s.nullable(s.handle()), "name" to s.nullable(s.handle()))), 0, 8192)
     private val initialPreset = s.obj(
         listOf("headStrength", "bodyStrength").associateWith { s.number(0, 4) } +
-            listOf("featureDisplacement", "mouthOutline", "motionBasic", "motionSkeleton", "clothing", "eyeJelly").associateWith { s.boolean() } +
+            listOf("featureDisplacement", "mouthOutline", "motionBasic", "motionSkeleton", "clothing", "eyeJelly", "skeleton").associateWith { s.boolean() } +
             listOf("frontHair", "backHair").associateWith { s.choices("CLASSIC", "SIMULATION", "OFF") }, emptySet())
     fun request(id: String): JsonObject {
         val business = when (id) {
@@ -191,7 +192,7 @@ internal object WorkspaceModifierSchemas {
                 "modifiers" to s.choices(*WorkspaceInitialModifiers.entries.map { it.name.lowercase() }.toTypedArray()),
                 "preset" to initialPreset), setOf("modifiers"))
             "modifier_switch" -> s.obj(mapOf(
-                "group" to s.handle(),
+                "skeleton" to s.boolean(), "group" to s.handle(),
                 "richness" to s.choices("base", "minimal", "standard", "full"),
             ), setOf("group"))
             "modifier_remove", WorkspaceMouthArtwork.USE_OPENING -> s.obj(mapOf("id" to s.handle()))

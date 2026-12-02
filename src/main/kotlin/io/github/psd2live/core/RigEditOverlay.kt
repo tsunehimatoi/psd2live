@@ -276,6 +276,16 @@ data class RigEditOverlay(
 		}
 	}
 
+    /** Materialize the implicit skin once at document creation or load, never inside a stack prefix. */
+    fun withSkeletonNode(): RigEditOverlay {
+        val json = modifierStack ?: return this
+        val spec = skeleton ?: return this
+        val stack = io.github.psd2live.core.modifier.RigModifierStack.fromJson(json)
+        val next = stack.withSkeleton(spec)
+        return if (next === stack) this else copy(modifierStack = next.toJson())
+    }
+
+
 	/**
 	 * Replays the overlay on [base]. [skins] are the split parts the skeleton skinned with that base rig
 	 * ([BuiltRig.primitiveSkins]); their records place them as skinned.
@@ -695,7 +705,17 @@ internal fun AuthoredRig.finished(overlay: RigEditOverlay, layerVisibility: Map<
                                   seeThrough: SeeThroughLayers.Settings = SeeThroughLayers.Settings.OFF): BuiltRig {
 	// Without edits the base is the rig: no generator runs (as [withRigEdits] has it).
 	if (overlay == RigEditOverlay.Empty) return rig.withDrawOrderOverrides(drawOrderOverrides).withSeeThrough(seeThrough)
-	val outcome = overlay.finish(rig.puppet, rig.supersededEntryNotes)
+	val standalone = overlay.skeleton?.takeIf { it.enabled && overlay.modifierStack == null &&
+        rig.skeletonInput == null && it.attachment !is BoneAttachment.SemanticSlot && it.attachment.available(rig.puppet) &&
+        SkeletonRig.jointBones(it).none { bone -> rig.puppet.parameters.any { p -> p.id.raw == bone.parameterId } }
+    }
+    val binding = standalone?.let { SkeletonBindingInput.standalone(it, rig.puppet) }
+    var virtual = rig.authoredVirtualBones
+    val input = if (binding == null) rig.puppet else SkeletonRig.apply(rig.puppet, binding.spec, binding.frame,
+        lockedTopology = SkeletonCanvasSkin.lockedTopology(rig.puppet, overlay, emptySet())) { folded ->
+            virtual = folded.map { io.github.psd2live.bridge.PuppetIr.deformerToIr(it) as io.github.psd2live.format.model.Deformer.Rotation }
+        }
+    val outcome = overlay.finish(input, rig.supersededEntryNotes)
 	var model = outcome.model
 	for ((id, layer) in visibilityTargets) {
 		val visible = layerVisibility[layer] ?: continue
@@ -707,7 +727,7 @@ internal fun AuthoredRig.finished(overlay: RigEditOverlay, layerVisibility: Map<
 	val candidates = if (renamed.isEmpty()) rig.seeThrough else rig.seeThrough?.map { candidate ->
 		candidate.copy(original = renamed[candidate.original] ?: candidate.original, bangs = candidate.bangs.map { renamed[it] ?: it })
 	}
-	return rig.copy(puppet = model, overrideIssues = outcome.issues, supersededEntryNotes = outcome.notes, seeThrough = candidates)
+	return rig.copy(puppet = model, authoredVirtualBones = virtual, skeletonInput = binding ?: rig.skeletonInput, overrideIssues = outcome.issues, supersededEntryNotes = outcome.notes, seeThrough = candidates)
 		.withDrawOrderOverrides(drawOrderOverrides).withSeeThrough(seeThrough)
 }
 
@@ -726,6 +746,8 @@ internal fun keyformChannelOf(name: String): FormChannel? {
         "flipy" -> "FLIP_Y"
         else -> name.uppercase()
     }
+
+
     return FormChannel.entries.firstOrNull { it.name == canonical }
         ?: throw IllegalArgumentException("Unknown keyform channel: $name")
 }

@@ -23,7 +23,7 @@ internal object RigModifierAlgorithms {
                             workerSession: ModifierPluginWorkers.Session? = null,
                             overlayPackages: List<InstalledModifierPlugin> = emptyList()): RigModifierRegistry =
         RigBuildProfile.stage("modifier source registry") {
-            val builtins = BuiltinModifierPlugins.definitions(source)
+            val builtins = BuiltinModifierPlugins.definitions(source) + SkeletonSkinModifier.definition(source)
             val resolveRasters = source?.let { it::resolveRasters } ?: RigModifierRasterAssets::resolve
             // Current canonical packages use the in-process definitions. Explicit worker names and older package
             // digests still resolve through the catalog, including providers preserved by prefix application.
