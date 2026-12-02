@@ -2893,7 +2893,7 @@ private fun DrawScope.drawDeformPathInfluencePreview(
  * is dotted in the color of the bone it follows, mixed toward the next bone across a joint band.
  */
 @Composable
-private fun SkeletonPoseLayer(editor: CanvasEditor, viewport: CanvasViewport, passive: Boolean = false) {
+internal fun SkeletonPoseLayer(editor: CanvasEditor, viewport: CanvasViewport, passive: Boolean = false) {
     val colors = LocalToolColors.current
     val spec = editor.bakedSkeleton ?: return
     val model = editor.model

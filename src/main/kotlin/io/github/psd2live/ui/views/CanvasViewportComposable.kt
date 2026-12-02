@@ -349,6 +349,11 @@ fun CanvasViewportComposable(
     val layoutAnimation = if (mode == CanvasMode.PREVIEW)
         viewModel.layoutAnimationPreview.collectAsState().value?.forState(canvasState) else null
     val sourcePreviewModel = layoutAnimation ?: canvasState.previewModel
+    val timelineSkeleton = mode == CanvasMode.PREVIEW && layoutAnimation == null && viewModel.motionEditor.clipId != null &&
+        !viewModel.motionEditor.playing && canvasState.showSkeleton && editor.bakedSkeleton != null
+    DisposableEffect(editor, timelineSkeleton) {
+        onDispose { if (timelineSkeleton && editor.poseDrag != null) editor.endPose() }
+    }
     val layoutMotionPose = layoutAnimation != null && viewModel.motionEditor.clipId != null
     val editPuppet = if (mode == CanvasMode.EDIT) editor.displayPuppet else null
     val referenceOpacityDraft by viewModel.referenceOpacityDraft.collectAsState()
@@ -1259,6 +1264,12 @@ fun CanvasViewportComposable(
                 // The floating bars and rails consume the presses that land on them (canvasChrome), whatever
                 // their size at the moment; the strips along the top and bottom edge stay out of reach.
                 if(change.isConsumed) return@onPointerEvent
+                if (timelineSkeleton && event.button == PointerButton.Primary && event.keyboardModifiers.isAltPressed &&
+                    !canvasState.workspaceEditBusy && !canvasState.isBusy && editor.beginPose(change.position, currentViewportFor(viewSize))) {
+                    focusRequester.requestFocus()
+                    change.consume()
+                    return@onPointerEvent
+                }
                 if (mode == CanvasMode.EDIT && event.button == PointerButton.Primary && !editor.space && !editor.inGesture &&
                     !referenceInteraction.active &&
                     guidePress(change.position, event.keyboardModifiers.isShiftPressed, event.keyboardModifiers.isAltPressed)) {
@@ -1372,6 +1383,11 @@ fun CanvasViewportComposable(
 			}
 			.onPointerEvent(PointerEventType.Release) { event ->
 				val change = event.changes.firstOrNull()
+                if (timelineSkeleton && editor.poseDrag != null && !event.buttons.isPrimaryPressed) {
+                    editor.endPose()
+                    change?.consume()
+                    return@onPointerEvent
+                }
                 if (event.button == PointerButton.Primary && guideRelease()) {
                     change?.consume()
                     return@onPointerEvent
@@ -1469,6 +1485,12 @@ fun CanvasViewportComposable(
 
 
 				val change = event.changes.firstOrNull() ?: return@onPointerEvent
+                if (timelineSkeleton && editor.poseDrag != null) {
+                    if (event.buttons.isPrimaryPressed) editor.dragPose(change.position, currentViewportFor(viewSize), event.keyboardModifiers.isShiftPressed)
+                    else editor.endPose()
+                    change.consume()
+                    return@onPointerEvent
+                }
                 // The key latch misses a release that lands elsewhere (Alt+Tab, a swallowed key-up) and
                 // would leave every paint tool picking; the pointer's own modifiers are the truth.
                 if (mode == CanvasMode.EDIT) editor.altHeld = event.keyboardModifiers.isAltPressed
@@ -2225,6 +2247,10 @@ fun CanvasViewportComposable(
 				}
 			}
 		}
+
+        if (timelineSkeleton && sized && previewModel != null) {
+            SkeletonPoseLayer(editor, viewportFor(viewSize), passive = true)
+        }
 
 		if(mode == CanvasMode.EDIT && previewModel != null && snapshotGeometry == null && sized) {
             val vp = viewportFor(viewSize)
