@@ -1,3 +1,13 @@
+## v3.9.1 · 2026-12-02
+
+### New
+
+- **Native SVG import, HD re-rendering, and part splitting.** Preserve native `MaterialKind.VECTOR` materials across the material library, drag-and-drop, layer image import/replacement, and Layout manifests, with improved compatibility for external SVGs using UTF-8 BOM, namespace prefixes, CSS `<style>` variables/descendant selectors, and `<circle>`/`<ellipse>` gradients. Re-rasterize vector materials via density presets (`1×` / `2×` / `4×`) or custom pixel dimensions without altering canvas size, and split composite SVGs by top-level `<g>` groups, leaf elements, or explicit rules into aligned vector parts and layers (GUI & MCP `material_split_svg`). Removed the obsolete local `nunif` texture upscaling pipeline (legacy settings are safely ignored on load).
+
+### Improvements and fixes
+
+- **Unified skeleton architecture & modifier stack integration.** Evaluate skeleton skinning, folded rotations, and follow physics inside the modifier stack so skeletons bake reliably in modifier-stack projects, restoring `ParamArm*` parameters and Wave/Cheer preset motions ([#100](https://github.com/tsunehimatoi/psd2live/issues/100)). Preserve authored skeletons and weights across preset upgrades, strict conversions, and cold reopen, and integrate skeleton editing with timeline preview keying, posed painting undo/reload, compound pose controls, paired wing split-and-bind, and simulation/joint solve reuse.
+
 ## v3.9.0 · 2026-12-01
 
 ### New
