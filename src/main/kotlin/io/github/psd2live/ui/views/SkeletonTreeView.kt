@@ -158,6 +158,7 @@ internal fun SkeletonTreeView(state: PSD2LiveState, viewModel: PSD2LiveViewModel
 					)
 				}
 			} else if (committed == null) {
+                SkeletonSplitAction(editor)
 				CompactButton(text = tr("skeleton.tree.create"), onClick = { editor.createSkeleton() }, enabled = !editor.skeletonCreating,
 					isPrimary = true, height = PanelToolHeight)
 			}

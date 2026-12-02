@@ -35,7 +35,7 @@ internal object WorkspaceModifierEdits {
             work,
             model,
             operation.request["richness"]?.jsonPrimitive?.contentOrNull,
-            draftInputs,
+            draftInputs, skeleton = operation.request["skeleton"]?.jsonPrimitive?.booleanOrNull == true,
         )
         val stack = RigModifierStack.fromJson(requireNotNull(document.rigEdits.modifierStack) {
             "Convert legacy presets before editing a modifier stack"

@@ -1739,6 +1739,15 @@ internal fun DrawableTreeItem(
 				modifier = Modifier.weight(1f),
 			)
 
+            val owner = remember(model, drawable.id) {
+                model.config.rigEdits.skeleton?.bones?.firstOrNull { drawable.id.raw in it.drawableIds }
+            }
+            if (owner != null) {
+                val editor = skeletonEditor(state, viewModel)
+                Text(owner.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = typography.caption, color = colors.accent,
+                    modifier = Modifier.widthIn(max = 80.dp).clickable { editor.selectSkeleton(owner.id) }.padding(horizontal = 3.dp))
+            }
             if (reference?.pinned == true) {
                 IconPin(true, Modifier.size(11.dp), if (isLayerSelected) colors.selectionText else colors.accent)
                 Spacer(Modifier.width(4.dp))

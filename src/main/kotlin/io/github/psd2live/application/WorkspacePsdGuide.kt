@@ -69,13 +69,13 @@ internal class WorkspacePsdGuide(
     suspend fun bindings(candidate: Candidate, overrides: Map<String, LayerClassificationOverride>): PsdGuideBindings.Result =
         runInterruptible(Dispatchers.Default) { PsdGuideBindings.inspect(candidate.model.analysis, overrides) }
 
-    suspend fun preset(candidate: Candidate, bindings: PsdGuideBindings.Result, id: String, richness: String): Candidate {
+    suspend fun preset(candidate: Candidate, bindings: PsdGuideBindings.Result, id: String, richness: String, skeleton: Boolean = false): Candidate {
         val classified = candidate.document.copy(layerOverrides = candidate.document.layerOverrides + bindings.overrides)
         val baseline = if (classified.layerOverrides == candidate.document.layerOverrides) candidate.model
             else builder.build(classified, candidate.model)
         val context = currentCoroutineContext()
         val document = runInterruptible(Dispatchers.Default) {
-            WorkspacePresetSwitch.apply(classified, id, WorkspaceRasterWork.Direct.cancellable(context), baseline, richness)
+            WorkspacePresetSwitch.apply(classified, id, WorkspaceRasterWork.Direct.cancellable(context), baseline, richness, skeleton = skeleton)
         }
         return Candidate(document, builder.build(document, baseline))
     }

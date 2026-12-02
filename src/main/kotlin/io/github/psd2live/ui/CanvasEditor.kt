@@ -938,6 +938,9 @@ internal class CanvasEditor(
 	fun posing(): Boolean = tool == CanvasTool.SKELETON_POSE && skeletonSelected &&
 		hierarchyMode == EditHierarchyMode.SKELETON && bakedSkeleton != null
 
+    fun inlinePoseAvailable(): Boolean = state.showSkeleton && bakedSkeleton != null &&
+        (hierarchyMode == EditHierarchyMode.DEFORM || hierarchyMode == EditHierarchyMode.SELECT && viewModel.motionEditor.clipId != null)
+
 	fun hoverPose(pos: Offset, viewport: CanvasViewport) {
 		poseHover = SkeletonPoseTool.hit(posedBones(), pos, viewport)
 	}
@@ -6444,6 +6447,7 @@ internal class CanvasEditor(
 
         // 0. The pose tool turns bones; a press off every bone does nothing, so a stray click cannot
         //    select or move points while the tool is armed.
+        if (alt && inlinePoseAvailable() && beginPose(pos, viewport)) { dragging = true; return true }
         if (posing()) {
             if (beginPose(pos, viewport)) dragging = true
             return true

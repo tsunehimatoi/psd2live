@@ -19,6 +19,7 @@ data class WorkspaceInitialPreset(
     val backHair: WorkspaceInitialHair = WorkspaceInitialHair.CLASSIC,
     val clothing: Boolean = true,
     val eyeJelly: Boolean = true,
+    val skeleton: Boolean = false,
 ) {
     init {
         require(headStrength.isFinite() && headStrength in 0f..4f && bodyStrength.isFinite() && bodyStrength in 0f..4f) {

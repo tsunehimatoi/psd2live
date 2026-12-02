@@ -1833,8 +1833,8 @@ class PSD2LiveViewModel : AutoCloseable {
     internal fun dismissModifierAddition() = modifiers.dismissModifierAddition()
     internal fun previewModifierAddition(type: String?, group: String?, configuration: kotlinx.serialization.json.JsonObject? = null, preset: String? = null) =
         modifiers.previewModifierAddition(type, group, configuration, preset)
-    internal fun switchModifierPreset(group: String, richness: String = "standard") =
-        modifiers.switchModifierPreset(group, richness)
+    internal fun switchModifierPreset(group: String, richness: String = "standard", skeleton: Boolean = false) =
+        modifiers.switchModifierPreset(group, richness, skeleton)
     internal fun confirmModifierAddition() = modifiers.confirmModifierAddition()
     internal fun modifierEditOrigin(): ModifierEditOrigin? = modifiers.modifierEditOrigin()
     internal fun modifierEditState(origin: ModifierEditOrigin? = null): String? = modifiers.modifierEditState(origin)

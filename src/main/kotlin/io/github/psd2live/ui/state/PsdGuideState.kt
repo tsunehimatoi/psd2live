@@ -312,7 +312,7 @@ internal class PsdGuideState(private val scope: CoroutineScope) {
             if (target == PsdGuideStep.PRESET && finalCandidate == null) {
                 val choice = presetChoice(selection, WorkspaceModelPresetLibrary.shared.state.value)
                 if (choice != null) {
-                    val built = guide.preset(candidate, report, choice.first.id, choice.second)
+                    val built = guide.preset(candidate, report, choice.first.id, choice.second, selection.skeleton)
                     val previous = preset
                     resetStyles()
                     preset = built
@@ -339,7 +339,7 @@ internal class PsdGuideState(private val scope: CoroutineScope) {
         reached = minOf(reached, PsdGuideStep.PRESET)
         work("psdGuide.working") {
             if (value != preparedSelection) {
-                val candidate = guide.preset(source, report, choice.first.id, choice.second)
+                val candidate = guide.preset(source, report, choice.first.id, choice.second, value.skeleton)
                 val previous = preset
                 resetStyles()
                 preset = candidate

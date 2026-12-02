@@ -84,7 +84,7 @@ internal class ModifierController(
         }
     }
 
-    fun switchModifierPreset(group: String, richness: String = "standard") {
+    fun switchModifierPreset(group: String, richness: String = "standard", skeleton: Boolean = false) {
         val dialog = modifierAddition ?: return
         if (dialog.committing) return
         val owner = session
@@ -95,6 +95,7 @@ internal class ModifierController(
             "modifier_switch", kotlinx.serialization.json.buildJsonObject {
                 put("group", group)
                 put("richness", richness)
+                put("skeleton", skeleton)
             }))) { failure ->
             if (owner != session) return@submit
             if (failure == null) dismissModifierAddition()
