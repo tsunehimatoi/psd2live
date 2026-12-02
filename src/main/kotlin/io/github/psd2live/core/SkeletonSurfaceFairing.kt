@@ -16,8 +16,6 @@ internal class SkeletonSurfaceFairing(rest: FloatArray, triangles: IntArray) {
     private val weights: DoubleArray
 
     init {
-        val neighbors = Array(rest.size / 2) { mutableListOf<Pair<Int, Double>>() }
-        val surface = Array(rest.size / 2) { mutableListOf<Pair<Int, Double>>() }
 		val edges = HashMap<Long, Int>()
 		val cotangents = HashMap<Long, Double>()
 		for (i in triangles.indices step 3) for (k in 0..2) {
@@ -30,35 +28,56 @@ internal class SkeletonSurfaceFairing(rest: FloatArray, triangles: IntArray) {
 			val area = abs(ux * vy - uy * vx)
 			cotangents[key] = (cotangents[key] ?: 0.0) + if (area > 1e-8) (ux * vx + uy * vy) / area else 0.0
 		}
-		for ((key, cotangent) in cotangents) {
-			val a = (key ushr 32).toInt(); val b = key.toInt(); val weight = cotangent.coerceAtLeast(1e-6)
-			surface[a] += b to weight; surface[b] += a to weight
-		}
-		for ((key, count) in edges) if (count == 1) {
-			val a = (key ushr 32).toInt(); val b = key.toInt()
-			val length = hypot((rest[a * 2] - rest[b * 2]).toDouble(), (rest[a * 2 + 1] - rest[b * 2 + 1]).toDouble()).coerceAtLeast(1e-6)
-			neighbors[a] += b to length; neighbors[b] += a to length
-		}
-        // Two contour neighbours interpolate by opposite edge length. Leave junctions fixed.
-        for (v in surface.indices) {
-            val boundary = neighbors[v]
-            if (boundary.isNotEmpty()) {
-                surface[v].clear()
-                if (boundary.size == 2) {
-                    surface[v].add(boundary[0].first to boundary[1].second)
-                    surface[v].add(boundary[1].first to boundary[0].second)
-                }
+        val degree = IntArray(rest.size / 2)
+        val boundary = IntArray(degree.size)
+        for ((key, count) in edges) {
+            val a = (key ushr 32).toInt()
+            val b = key.toInt()
+            degree[a]++
+            degree[b]++
+            if (count == 1) {
+                boundary[a]++
+                boundary[b]++
             }
-            offsets[v + 1] = offsets[v] + surface[v].size
+        }
+        for (v in degree.indices) {
+            val count = when (boundary[v]) { 0 -> degree[v]; 2 -> 2; else -> 0 }
+            offsets[v + 1] = offsets[v] + count
         }
         adjacent = IntArray(offsets.last())
         weights = DoubleArray(adjacent.size)
-        for (v in surface.indices) {
-            val sum = surface[v].sumOf { it.second }
-            for ((index, edge) in surface[v].withIndex()) {
-                adjacent[offsets[v] + index] = edge.first * 2
-                weights[offsets[v] + index] = edge.second / sum
+        val cursor = offsets.copyOf()
+        fun append(v: Int, neighbor: Int, weight: Double) {
+            val slot = cursor[v]++
+            adjacent[slot] = 2 * neighbor
+            weights[slot] = weight
+        }
+        for ((key, cotangent) in cotangents) {
+            val a = (key ushr 32).toInt()
+            val b = key.toInt()
+            val weight = cotangent.coerceAtLeast(1e-6)
+            if (boundary[a] == 0) append(a, b, weight)
+            if (boundary[b] == 0) append(b, a, weight)
+        }
+        for ((key, count) in edges) if (count == 1) {
+            val a = (key ushr 32).toInt()
+            val b = key.toInt()
+            val length = hypot((rest[a * 2] - rest[b * 2]).toDouble(),
+                (rest[a * 2 + 1] - rest[b * 2 + 1]).toDouble()).coerceAtLeast(1e-6)
+            if (boundary[a] == 2) append(a, b, length)
+            if (boundary[b] == 2) append(b, a, length)
+        }
+        for (v in degree.indices) {
+            val start = offsets[v]
+            if (boundary[v] == 2) {
+                // Contour interpolation uses the opposite edge length.
+                val first = weights[start]
+                weights[start] = weights[start + 1]
+                weights[start + 1] = first
             }
+            var sum = 0.0
+            for (i in start until offsets[v + 1]) sum += weights[i]
+            for (i in start until offsets[v + 1]) weights[i] /= sum
         }
     }
 

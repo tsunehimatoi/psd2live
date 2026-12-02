@@ -80,6 +80,7 @@ internal object WorkspaceModifierConversion {
             compare("deformer", previous.deformers, next.deformers) { it.id }
             compare("part", previous.parts, next.parts) { it.id }
             compare("parameter", previous.parameters, next.parameters) { it.id }
+            compare("vertex_group", previous.authoring.vertexGroups, next.authoring.vertexGroups) { "${it.mesh}/${it.kind}/${it.name}" }
             compare("physics", previous.physics.groups, next.physics.groups) { it.id }
             compare("motion", previous.clips, next.clips) { it.id }
             compare("simulation", previous.advanced.simulations, next.advanced.simulations) { it.id }

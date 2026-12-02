@@ -19,7 +19,8 @@ internal class WorkspaceModifierDraftInputs : AbstractCoroutineContextElement(Ke
 
 /** Resolve each simulation against its actual upstream prefix, inside the isolated document candidate. */
 internal object WorkspaceModifierSimulation {
-    fun prepare(document: WorkspaceDocument, work: WorkspaceRasterWork, evaluated: RigPreviewModel? = null, draft: WorkspaceModifierDraftInputs? = null): WorkspaceDocument {
+    fun prepare(document: WorkspaceDocument, work: WorkspaceRasterWork, evaluated: RigPreviewModel? = null, draft: WorkspaceModifierDraftInputs? = null,
+                retainPaintBake: Boolean = false): WorkspaceDocument {
         val raw = document.rigEdits.modifierStack ?: return document
         val stack = RigModifierStack.fromJson(raw)
         if (stack.instances.none { it.type == "simulation" && it.enabled }) return document
@@ -54,6 +55,12 @@ internal object WorkspaceModifierSimulation {
                     }
                 }
             }
+        }
+        if (retainPaintBake) {
+            // Painting without auto_bake may update a stamp proved equivalent. A changed
+            // simulation dependency still needs the explicitly requested Bake operation.
+            draft?.pipeline = pipeline
+            return document
         }
         val next = prepare(document, stack, work, pipeline = pipeline, evaluated = evaluated)
         draft?.pipeline = pipeline
