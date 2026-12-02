@@ -99,6 +99,9 @@ internal fun ArtMeshMenu(
             ?.takeIf { it.kind == io.github.psd2live.project.MaterialKind.VECTOR }
         val linkedMaterial = state.layout.layerMaterials[layerId]?.let(state.layout.materials::item)
         val restore = linkedMaterial?.hdOriginal != null
+        if (layerId in state.layout.hdCandidates) {
+            add { FloatingMenuRow(tr("layers.hd.compare"), { close(); viewModel.showHdComparison(layerId) }) }
+        }
         if ((vectorMaterial == null || restore) && ownLayer != null) {
             add(highlight = editable) { FloatingMenuRow(tr(if (restore) "layers.hd.restore" else "layers.hd.upgrade"),
                 { close(); viewModel.vectorizeHd(layerId, restore) }, enabled = editable) }

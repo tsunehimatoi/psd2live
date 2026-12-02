@@ -7042,6 +7042,15 @@ class PSD2LiveViewModel : AutoCloseable {
 	fun tagMaterials(ids: Collection<String>, set: Set<String>) = materials.tagMaterials(ids, set)
 
 	fun vectorizeHd(layerId: String, restore: Boolean) = materials.vectorizeHd(layerId, restore)
+	fun showHdComparison(id: String?) = updateState { it.copy(hdComparisonLayerId = id) }
+	fun adoptHd(id: String) { showHdComparison(null); materials.adoptHd(id) }
+
+	internal suspend fun compareHd(id: String, scale: Int, origin: Pair<Int, Int>?, pose: Map<ParameterId, Float>) =
+		requireNotNull(workspaceBackend).captureObservation().observeAuthoring(buildJsonObject {
+			put("kind", "hd"); put("layer_id", id); put("scale", scale)
+			origin?.let { putJsonArray("origin") { add(JsonPrimitive(it.first)); add(JsonPrimitive(it.second)) } }
+			putJsonObject("parameters") { pose.forEach { (parameter, value) -> put(parameter.raw, value) } }
+		})
 	fun setMaterialResolution(id: String, width: Int, height: Int) = materials.setMaterialResolution(id, width, height)
 
 	fun setMaterialDensity(id: String, density: Float) = materials.setMaterialDensity(id, density)

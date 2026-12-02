@@ -468,6 +468,7 @@ data class PSD2LiveState(
     val showExportDialog: Boolean = false,
     val showExportPsdDialog: Boolean = false,
     val svgResolutionMaterialId: String? = null,
+    val hdComparisonLayerId: String? = null,
     val svgSplitRequest: SvgSplitRequest? = null,
     /** The neutral export target whose dialog is open, or null. */
     val otherExportTarget: String? = null,

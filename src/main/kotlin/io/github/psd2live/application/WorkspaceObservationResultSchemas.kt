@@ -57,6 +57,8 @@ internal object WorkspaceObservationResultSchemas {
         "view_render_poses" -> sheet(versions = false, physics = false)
         "view_render_pad" -> WorkspacePadSheet.resultSchema
         "view_compare_history" -> sheet(versions = true, physics = false)
+        "view_compare_hd" -> s.obj(mapOf("layer_id" to s.handle(), "scale" to s.integer(1, 4),
+            "rect" to s.vector(4), "images" to s.array(s.choices("original", "candidate"), 2, 2)))
         "view_sample_motion" -> sheet(versions = false, physics = true)
         "view_check_coverage" -> s.obj(mapOf("view" to view, "coverage" to coverage))
         else -> null

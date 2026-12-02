@@ -116,6 +116,7 @@ internal class LayerTexture(
 		 * canvas offsets onto its own raster.
 		 */
 		fun generatorSpace(layer: ClassifiedLayer): LayerSpace {
+			layer.bindingTexture?.let { return LayerSpace.of(it.textureLayer) }
 			val source = layer.source
 			val texture = source.textureLayer
 			if (texture === source && !CanvasDensity.dense(source))

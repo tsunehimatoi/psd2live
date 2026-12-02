@@ -1860,8 +1860,12 @@ internal class RigModifierSource(
     }
 
     companion object {
-        fun of(model: RigPreviewModel) = RigModifierSource(model.modifierAuthorAnalysis ?: model.analysis, model.modifierAuthorAtlas ?: model.atlas,
-            model.config, model.authored.rig.layerIdByDrawableId, model.authored.rig.copiedDrawableIds, model.authored.rig.puppet)
+        fun of(model: RigPreviewModel): RigModifierSource {
+            val textures = model.modifierAuthorAnalysis ?: model.analysis
+            val config = RigModifierPipeline.ordinaryConfig(model.config).copy(meshOnly = true)
+            return RigModifierSource(RigModifierPipeline.bindingAnalysis(textures, config), model.modifierAuthorAtlas ?: model.atlas,
+                model.config, model.authored.rig.layerIdByDrawableId, model.authored.rig.copiedDrawableIds, model.authored.rig.puppet)
+        }
     }
 }
 

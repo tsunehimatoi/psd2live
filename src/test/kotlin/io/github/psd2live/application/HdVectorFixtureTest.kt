@@ -127,7 +127,7 @@ class HdVectorFixtureTest {
                 headers+=it.requestHeaders.toMap()
                 if (System.getProperty("os.name").equals("Linux", true)) {
                     // A real util-linux flock must conflict while the JNA client owns this inode.
-                    assertEquals(1, ProcessBuilder("flock", "-xn", temp.resolve("gpu.lock").toString(), "true").start().waitFor())
+                    assertEquals(1, ProcessBuilder("flock", "-xn", temp.resolve("shared/locks/gpu.lock").toString(), "true").start().waitFor())
                 }
                 calls+=it.requestURI.query to (square.getRGB(0,0) and 0xffffff)
                 val code=listOf(503,422,200).getOrElse(calls.lastIndex) { 500 }
@@ -138,12 +138,31 @@ class HdVectorFixtureTest {
         }
         server.start()
         val uri=URI("http://127.0.0.1:"+server.address.port)
-        val settings = mapOf("psd2live.svg.endpoint" to uri.toString(), "psd2live.svg.lock" to temp.resolve("gpu.lock").toString())
+        val captures = temp.resolve("capture")
+        val settings = mapOf("psd2live.svg.endpoint" to uri.toString(),
+            "psd2live.svg.lock" to temp.resolve("shared/locks/gpu.lock").toString(),
+            "psd2live.svg.captureDirectory" to captures.toString())
         val previous = settings.mapValues { (key, value) -> System.setProperty(key, value) }
         try {
             fun op(name: String)=WorkspaceDocumentOperation(name,buildJsonObject { putJsonArray("layer_ids") { add("face"); add("hair") } })
-            val upgraded=WorkspaceDocumentEdits.apply(op(WorkspaceHdVector.UPGRADE),doc,model)
+            val measured=WorkspaceDocumentEdits.apply(op(WorkspaceHdVector.UPGRADE),doc,model)
+            assertSame(doc.source, measured.source)
+            assertEquals(doc.layout.layerMaterials, measured.layout.layerMaterials)
+            assertEquals("candidate", measured.layout.hdReports.getValue("face").getValue("status").jsonPrimitive.content)
+            val selected = buildJsonObject { putJsonArray("layer_ids") { add("face") } }
+            val preview=WorkspaceDocumentEdits.apply(WorkspaceDocumentOperation(WorkspaceHdVector.PREVIEW, selected),measured,model)
+            assertEquals("preview", preview.layout.hdReports.getValue("face").getValue("status").jsonPrimitive.content)
+            val upgraded=WorkspaceDocumentEdits.apply(WorkspaceDocumentOperation(WorkspaceHdVector.ADOPT, selected),preview,model)
+            assertEquals("adopted", upgraded.layout.hdReports.getValue("face").getValue("status").jsonPrimitive.content)
             assertEquals(3,calls.size)
+            val exchanges = captures.toFile().listFiles()!!.toList()
+            assertEquals(3, exchanges.size)
+            assertEquals(setOf(503, 422, 200), exchanges.map {
+                assertTrue(it.resolve("input.png").length() > 0)
+                assertEquals(2048, ImageIO.read(it.resolve("input.png")).width)
+                Json.parseToJsonElement(it.resolve("response.json").readText()).jsonObject.getValue("http").jsonPrimitive.int
+            }.toSet())
+            assertEquals(svg("ds_sclera", "crop_auto"), exchanges.single { it.resolve("raw.svg").exists() }.resolve("raw.svg").readText())
             assertTrue(calls.last().first.contains("repetition_penalty=1.05"))
             assertTrue(calls.all { it.second==0x162036 })
             for (header in headers) {
@@ -171,6 +190,7 @@ class HdVectorFixtureTest {
             ProjectRepository(writeHeadCache = false).save(project.capture(), archive)
             val loaded = ProjectRepository().open(archive).use { it.history.head().snapshot }
             assertEquals(four.layout.hdReports, loaded.layout.hdReports)
+            assertEquals(four.layout.hdCandidates, loaded.layout.hdCandidates)
             val restored=WorkspaceDocumentEdits.apply(op(WorkspaceHdVector.REVERT),loaded,model)
             assertContentEquals(eye.rgba,restored.source.layers.single { it.id.raw=="face" }.raster.rgba)
             assertEquals(doc.layout.layerMaterials,restored.layout.layerMaterials)
@@ -258,6 +278,65 @@ class HdVectorFixtureTest {
         for (result in listOf(WorkspaceVectorDrawing.prepareExternal(svg).svg,WorkspaceVectorDrawing.resolve(svg,null))) {
             val stops=WorkspaceVectorDrawing.parse(result).getElementsByTagName("stop")
             assertEquals(listOf(0.0,.45,.45,1.0),(0 until stops.length).map { (stops.item(it) as org.w3c.dom.Element).getAttribute("offset").toDouble() })
+        }
+    }
+
+    @Test fun measuredEyeKeepsItsFittedRigWhenPreviewedAndReopened() {
+        val (_, _, geo) = fixture("ds_sclera")
+        val psd = Path.of(geo.getValue("source").jsonPrimitive.content)
+        assumeTrue(Files.isRegularFile(psd))
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/v1/vectorize") { ex -> ex.use {
+            it.requestBody.readBytes()
+            val response = svg("ds_sclera","crop_auto").encodeToByteArray()
+            it.sendResponseHeaders(200,response.size.toLong())
+            it.responseBody.use { body -> body.write(response) }
+        } }
+        server.start()
+        val settings = mapOf("psd2live.svg.endpoint" to "http://127.0.0.1:" + server.address.port,
+            "psd2live.svg.lock" to temp.resolve("test.lock").toString())
+        val previous = settings.mapValues { (key, value) -> System.setProperty(key, value) }
+        try {
+            io.github.psd2live.scenario.Studio.run(temp, checks = emptySet()) {
+                step("Import with fitted eyes and skeleton") {
+                    WorkspaceSourceImporter(runtime).importPsd(psd, null, runtime.state.value.state,
+                        modifiers = WorkspaceInitialModifiers.CUSTOM,
+                        preset = WorkspaceInitialPreset.forMode(WorkspaceInitialModifiers.DEFAULT).copy(skeleton = true))
+                }
+                val before = now.model
+                val artwork = now.document.source
+                val id = artwork.layers.single { it.name == "eyewhite-r" }.id.raw
+                val request = buildJsonObject { putJsonArray("layer_ids") { add(id) } }
+                edit("Measure", WorkspaceHdVector.UPGRADE, request)
+                assertSame(artwork, now.document.source)
+                val candidate = now.document.layout.hdCandidates.getValue(id)
+                save(); reopen()
+                assertEquals(candidate, now.document.layout.hdCandidates.getValue(id))
+                edit("Preview the candidate", WorkspaceHdVector.PREVIEW, request)
+                save(); reopen()
+                val after = now.model
+                assertEquals(before.rig.puppet.parameters, after.rig.puppet.parameters)
+                val old = before.rig.puppet.drawables.associateBy { it.id }
+                val fresh = after.rig.puppet.drawables.associateBy { it.id }
+                assertEquals(old.keys, fresh.keys)
+                for ((key, mesh) in old) {
+                    assertContentEquals(mesh.mesh?.indices, fresh.getValue(key).mesh?.indices, key.raw)
+                    assertEquals(mesh.parentDeformerId, fresh.getValue(key).parentDeformerId)
+                }
+                for ((axis,value) in listOf("ParamEyeROpen" to 0f, "ParamEyeROpen" to .5f, "ParamEyeROpen" to 2f, "ParamAngleX" to 30f)) {
+                    val pose = mapOf(org.umamo.runtime.model.ParameterId(axis) to value)
+                    val a = io.github.psd2live.core.RigCanvasSupport.evaluateExact(before, pose).worldPositions
+                    val b = io.github.psd2live.core.RigCanvasSupport.evaluateExact(after, pose).worldPositions
+                    for ((mesh, points) in a) {
+                        val updated = b.getValue(mesh)
+                        assertEquals(points.size, updated.size)
+                        assertTrue(points.indices.all { abs(points[it] - updated[it]) < .01f }, mesh.raw + " " + axis)
+                    }
+                }
+            }
+        } finally {
+            for ((key, value) in previous) if (value == null) System.clearProperty(key) else System.setProperty(key, value)
+            server.stop(0)
         }
     }
 }

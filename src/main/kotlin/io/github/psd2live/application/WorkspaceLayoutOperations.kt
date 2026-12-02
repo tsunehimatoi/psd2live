@@ -58,6 +58,8 @@ internal object WorkspaceLayoutOperations {
     val materialSchemas: Map<String, JsonObject> = mapOf(
         WorkspaceHdVector.UPGRADE to schema(state + mapOf("layer_ids" to strings(1,128), "density" to range(WorkspaceDrawingEdits.MIN_DENSITY,WorkspaceDrawingEdits.MAX_DENSITY)), listOf("state","layer_ids")),
         WorkspaceHdVector.REVERT to schema(state + mapOf("layer_ids" to strings(1,128)), listOf("state","layer_ids")),
+        WorkspaceHdVector.PREVIEW to schema(state + mapOf("layer_ids" to strings(1,128)), listOf("state","layer_ids")),
+        WorkspaceHdVector.ADOPT to schema(state + mapOf("layer_ids" to strings(1,128)), listOf("state","layer_ids")),
         WorkspaceMaterialEdits.ADD to schema(state + mapOf("staging" to string(), "folder_id" to nullableString(), "as_reference" to boolean(), "reference_under" to boolean()), listOf("state", "staging")),
         WorkspaceMaterialEdits.FOLDER to schema(state + mapOf("name" to string(), "parent_id" to nullableString(), "id" to string()), listOf("state", "name")),
         WorkspaceMaterialEdits.MOVE to schema(state + mapOf("ids" to strings(1, 1024), "folder_id" to nullableString()), listOf("state", "ids")),
@@ -159,7 +161,9 @@ internal object WorkspaceLayoutOperations {
     )
 
     val materialDescriptions: Map<String, String> = mapOf(
-        WorkspaceHdVector.UPGRADE to "Inspect source layers, send eligible rasters to the configured SVG service and adopt only drawings passing native and 4x rendering checks. Default density 2. Read material_hd_report for each layer. Original rasters stay recoverable.",
+        WorkspaceHdVector.UPGRADE to "Measure SVG candidates at native and 4x resolution. The layer keeps its original raster. Inspect material_hd_report, preview the candidate in its rig and explicitly adopt it after visual review.",
+        WorkspaceHdVector.PREVIEW to "Display a measured candidate on its original layer in the current rig for visual inspection. material_revert_hd restores the source for comparison. No inference is needed.",
+        WorkspaceHdVector.ADOPT to "Explicitly adopt a previously measured candidate after visual review in its original group and pose. Its original raster remains recoverable.",
         WorkspaceHdVector.REVERT to "Restore the original raster of each HD layer over its current canvas rectangle. Other layers retain their materials.",
         WorkspaceMaterialEdits.ADD to "Add materials material_import read and staged (staging token) to the library under folder_id; material_import runs it; as_reference=true also lays the first of them over the canvas as a reference image (behind the model with reference_under=true). One history edit.",
         WorkspaceMaterialEdits.FOLDER to "Create a folder in the material library under parent_id (top level when omitted); give id to name it for later batch members. One history edit.",
@@ -244,6 +248,8 @@ internal object WorkspaceLayoutOperations {
         WorkspaceMaterialEdits.DELETE -> "Deleted materials"
         WorkspaceMaterialEdits.TAG -> "Tagged materials"
         WorkspaceHdVector.UPGRADE -> "Checked layers for HD vector replacement"
+        WorkspaceHdVector.PREVIEW -> "Previewed measured candidate on original layer"
+        WorkspaceHdVector.ADOPT -> "Adopted visually reviewed HD candidate"
         WorkspaceHdVector.REVERT -> "Restored original raster layers"
         WorkspaceMaterialEdits.RESOLUTION -> "Set vector resolution"
         WorkspaceMaterialEdits.PLACE -> "Placed material ${request.getValue("material_id").jsonPrimitive.content}"
@@ -401,7 +407,7 @@ internal fun registerLayoutOperations(registry: WorkspaceOperationRegistry, port
     referenceQuery(WorkspaceHdVector.REPORT, "Return the most recent HD decision, source route, attempted mattes and quality metrics for a source layer.",
         WorkspaceLayoutOperations.schema(mapOf("layer_id" to r.string()), listOf("layer_id")),
         r.obj(mapOf("layer_id" to r.string(), "decision" to r.obj(mapOf(
-            "status" to r.choices("accepted", "retained", "restored", "unexamined"), "route" to r.string(),
+            "status" to r.choices("accepted", "retained", "candidate", "preview", "adopted", "restored", "unexamined"), "route" to r.string(),
             "attempts" to r.array(r.obj(mapOf("matte" to r.string(), "penalty" to r.number(),
                 "reasons" to r.array(r.string()), "metrics" to r.dictionary(r.number()))), 0, 2)), setOf("status"))))) { state, request ->
         val id = request.getValue("layer_id").jsonPrimitive.content

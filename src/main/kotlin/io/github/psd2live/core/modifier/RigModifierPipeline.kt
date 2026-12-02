@@ -49,7 +49,8 @@ internal object RigModifierPipeline {
         val input = retained?.input ?: RigIrCompiler.compileAuthored(base.analysis, base.atlas, base.rig, config)
         // A failed binding does not invalidate its immutable ordinary artwork input.
         pipeline.modifierBase = ModifierBaseSnapshot(baseKey, base, input)
-        val source = RigModifierSource(base.analysis, base.atlas, config, base.rig.layerIdByDrawableId, base.rig.copiedDrawableIds, base.rig.puppet, pipeline.meshCache)
+        val source = RigModifierSource(bindingAnalysis(base.analysis, base.config), base.atlas, config, base.rig.layerIdByDrawableId,
+            base.rig.copiedDrawableIds, base.rig.puppet, pipeline.meshCache)
         // Saving the initial automatic layout as an explicit arrangement is presentation bookkeeping.
         // Compare the resolved layout and let the evaluator compare the complete authored IR, including
         // page content, before reusing a prefix or its captured inputs.
@@ -99,6 +100,20 @@ internal object RigModifierPipeline {
                 it.modifierBaseSnapshot = pipeline.modifierBase
                 it.modifierBuildOwner = pipeline.modifierBuildOwner
             }
+    }
+
+    /** A texture-only edit freezes the geometry that produced the authored mesh. The scaffold and
+     * fitted modifiers reconstruct that same mesh from pixels, then bind its offsets to today's tile. */
+    internal fun bindingAnalysis(textures: PipelineAnalysis, config: PipelineConfig): PipelineAnalysis {
+        val reference = config.generationSource ?: return textures
+        if (config.rigEdits.importedCmo3 != null) return textures
+        val frozen = RigGenerationSource.geometrySource(textures.source, reference, config.rigEdits)
+        val geometry = CharacterAnalyzer.analyze(frozen, config) { textures.preview }
+        val byId = geometry.layers.associateBy { it.source.id }
+        return geometry.copy(layers = textures.layers.map { texture ->
+            val layer = byId[texture.source.id] ?: return@map texture
+            layer.copy(bindingTexture = texture.source)
+        })
     }
 }
 

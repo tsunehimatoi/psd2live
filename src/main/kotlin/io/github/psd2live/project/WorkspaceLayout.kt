@@ -9,6 +9,9 @@ import kotlinx.serialization.json.*
 import org.umamo.format.art.LayerRaster
 import org.umamo.runtime.model.Parameter
 
+/** A measured candidate remains separate from the editable material library until preview or adoption. */
+data class HdLayerCandidate(val svg: String, val source: String, val density: Float)
+
 /**
  * The document's Layout state: what the material library holds, which source layers come from which material, the
  * user's own layer tags, and where generation stands. Every part is empty in a document written before Layout, which
@@ -37,6 +40,7 @@ data class WorkspaceLayout(
 	val referencePins: Map<String, List<PinPoint>> = emptyMap(),
 	/** Last HD decision per layer, including raster fallbacks that never created a vector material. */
 	val hdReports: Map<String, JsonObject> = emptyMap(),
+	val hdCandidates: Map<String, HdLayerCandidate> = emptyMap(),
 ) {
 	val isEmpty: Boolean get() = this == Empty
 
@@ -51,6 +55,7 @@ data class WorkspaceLayout(
 		layerMaterials = layerMaterials.filterKeys { it in layerIds },
 		generation = generation.retaining(layerIds),
 		hdReports = hdReports.filterKeys { it in layerIds },
+		hdCandidates = hdCandidates.filterKeys { it in layerIds },
 		referenceLayerIds = referenceLayerIds.filterTo(LinkedHashSet()) { it in layerIds },
 		referencePins = referencePins.filterKeys { it in layerIds },
 	)
@@ -280,7 +285,7 @@ internal object WorkspaceLayoutCodec {
 
 	fun encodeLayout(layout: WorkspaceLayout): JsonObject? {
 		if (layout.layerTags.isEmpty() && layout.layerMaterials.isEmpty() && layout.generation == WorkspaceGeneration.Generated && layout.references.isEmpty() && layout.drawingKit == null &&
-			layout.referenceLayerIds.isEmpty() && layout.referencePins.isEmpty() && layout.hdReports.isEmpty()) return null
+			layout.referenceLayerIds.isEmpty() && layout.referencePins.isEmpty() && layout.hdReports.isEmpty() && layout.hdCandidates.isEmpty()) return null
 		return buildJsonObject {
 			if (layout.layerTags.isNotEmpty()) putJsonObject("layerTags") {
 				layout.layerTags.toSortedMap().forEach { (id, tags) -> putJsonArray(id) { tags.sorted().forEach { add(JsonPrimitive(it)) } } }
@@ -289,6 +294,11 @@ internal object WorkspaceLayoutCodec {
 				layout.layerMaterials.toSortedMap().forEach { (id, material) -> put(id, material) }
 			}
 			if (layout.hdReports.isNotEmpty()) put("hdReports", JsonObject(layout.hdReports.toSortedMap()))
+			if (layout.hdCandidates.isNotEmpty()) putJsonObject("hdCandidates") {
+				for ((id, item) in layout.hdCandidates.toSortedMap()) putJsonObject(id) {
+					put("svg", item.svg); put("source", item.source); put("density", item.density)
+				}
+			}
 			val generation = layout.generation
 			if (generation != WorkspaceGeneration.Generated) putJsonObject("generation") {
 				put("generated", generation.generated)
@@ -408,6 +418,11 @@ internal object WorkspaceLayoutCodec {
 			},
 			referenceLayerIds = strings(layout?.get("referenceLayerIds")),
 			hdReports = layout?.get("hdReports")?.jsonObject?.mapValues { it.value.jsonObject }.orEmpty(),
+			hdCandidates = layout?.get("hdCandidates")?.jsonObject?.mapValues { (_, item) ->
+				val value = item.jsonObject
+				HdLayerCandidate(value.getValue("svg").jsonPrimitive.content, value.getValue("source").jsonPrimitive.content,
+					value.getValue("density").jsonPrimitive.float)
+			}.orEmpty(),
 			referencePins = layout?.get("referencePins")?.jsonObject?.mapValues { ReferencePins.decode(it.value) }?.filterValues { it.isNotEmpty() }.orEmpty(),
 		)
 	}

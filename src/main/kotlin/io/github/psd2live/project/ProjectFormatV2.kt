@@ -52,6 +52,7 @@ internal object ProjectFormatV2 {
 	const val NODE_SCHEMA_LAYOUT = 4
 	/** Only layout/materials nodes carrying HD diagnostics or an original-raster backup require this reader. */
 	const val NODE_SCHEMA_HD = 5
+	const val NODE_SCHEMA_HD_CANDIDATES = 6
 	/**
 	 * A clips node holding what older readers would drop: the document's expressions or pose, or motion events. Only
 	 * clips nodes take it ([NODE_SCHEMA_HIT_AREAS] is the same number for rig nodes); one without these fields keeps schema 1.
@@ -329,6 +330,7 @@ internal object ProjectFormatV2 {
 		if (kind == "rig" && (value["rigEdits"] as? JsonObject)?.containsKey("hitAreas") == true) return NODE_SCHEMA_HIT_AREAS
 		// Layout nodes hold their state under one key ([layoutParts]), as source parts do.
 		val layoutValue = value[kind] as? JsonObject
+		if (kind == "layout" && layoutValue?.containsKey("hdCandidates") == true) return NODE_SCHEMA_HD_CANDIDATES
 		if (kind == "layout" && layoutValue?.containsKey("hdReports") == true ||
 			kind == "materials" && layoutValue?.get("items")?.jsonArray.orEmpty().any { (it as? JsonObject)?.containsKey("hdOriginal") == true })
 			return NODE_SCHEMA_HD
@@ -391,7 +393,8 @@ internal object ProjectFormatV2 {
 				"rig" -> NODE_SCHEMA_MODIFIERS
 				"settings" -> NODE_SCHEMA_EYE_PARTS
 				"clips" -> NODE_SCHEMA_MOTION_SOURCES
-				"layout", "materials" -> NODE_SCHEMA_HD
+				"layout" -> NODE_SCHEMA_HD_CANDIDATES
+				"materials" -> NODE_SCHEMA_HD
 				else -> NODE_SCHEMA_LAYOUT
 			}
 			require(value["schema"]?.jsonPrimitive?.intOrNull in NODE_SCHEMA..newest && value["kind"]?.jsonPrimitive?.contentOrNull == kind) {

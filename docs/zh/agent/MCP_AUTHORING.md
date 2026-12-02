@@ -327,7 +327,15 @@ View 系列直接从捕获的已提交模型渲染 PNG，不依赖桌面截图�
 
 ---
 
-## 7. 相关实现
+## 7. 对照图层高清候选
+
+`material_vectorize_hd` 接受 `layer_ids` 和 `density`。通过静态测量的 SVG 随工程保存为候选，当前图层继续使用原材质。用 `material_hd_report` 的 `route`、`attempts` 和 `status` 查看分流、衬底、门禁指标及退回原因。
+
+`view_compare_hd` 接受 `layer_id`、`scale`（1、2 或 4）、可选姿态 `parameters` 和局部左上角 `origin: [x,y]`。两张 PNG 依次为原稿与候选，在当前可见层组中使用同一姿态和 128 × 128 画布像素的选区。可用返回的 `rect` 锁定位置，或平移检查细笔触、柔光和交界线。图层菜单也可打开对照。明确采用时调用 `material_adopt_hd`。需要临时换装查看完整动作可用 `material_preview_hd`，再以 `material_revert_hd` 切回原层。两种换装都保留原材质引用。
+
+桌面安装默认通过 `~/.psd2live/locks/unlimited-svg.lock` 排队。共用一台推理服务的进程应设置同一 `PSD2LIVE_SVG_LOCK` 绝对路径。JVM 参数 `-Dpsd2live.svg.lock=...` 优先。客户端持排他锁直至收到响应，遇 503 释放锁并退避。服务地址和超时可分别用 `-Dpsd2live.svg.endpoint=...` 和 `-Dpsd2live.svg.timeoutMs=...` 配置。
+
+## 8. 相关实现
 
 - [应用层操作总注册](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceOperations.kt)
 - [作者操作与 Schema](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceAuthoringOperations.kt)

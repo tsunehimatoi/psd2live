@@ -11,6 +11,15 @@ internal fun registerObservationCommands(catalog: WorkspaceCommands, workspace: 
     val time = buildJsonObject { put("type", "number"); put("minimum", 0); put("maximum", 10) }
     val pose = buildJsonObject { put("type", "object"); put("additionalProperties", number) }
     fun array(items: JsonObject, min: Int, max: Int) = buildJsonObject { put("type", "array"); put("items", items); put("minItems", min); put("maxItems", max) }
+    catalog.register("view_compare_hd", "Render original and measured candidate in the same rig, pose and 128x128 canvas region at exact 1x, 2x or 4x. Optional origin [left, top] defaults to the posed layer centre. Returns two PNGs in that order and keeps the document unchanged.",
+        WorkspaceCommandSchema(properties = buildJsonObject {
+            put("layer_id", WorkspaceResultSchema.handle()); put("parameters", pose)
+            put("origin", array(buildJsonObject { put("type", "integer") }, 2, 2))
+            putJsonObject("scale") { put("type", "integer"); putJsonArray("enum") { add(1); add(2); add(4) } }
+        }, required = listOf("layer_id", "scale")), hints = WorkspaceCommandHints(readOnlyHint = true, destructiveHint = false, openWorldHint = false)) { request ->
+        val result = workspace.captureObservation().observeAuthoring(JsonObject(request.arguments + ("kind" to JsonPrimitive("hd"))))
+        WorkspaceOperationOutput(result.metadata, result.images)
+    }
     for (kind in listOf("history", "motion")) {
         val schema = WorkspaceCommandSchema(properties = buildJsonObject {
             put("rect", array(number, 4, 4))

@@ -14,6 +14,9 @@ internal object WorkspaceHdVector {
     const val UPGRADE = "material_vectorize_hd"
     const val REVERT = "material_revert_hd"
     const val REPORT = "material_hd_report"
+    const val PREVIEW = "material_preview_hd"
+    const val ADOPT = "material_adopt_hd"
+    val edits = setOf(UPGRADE, REVERT, PREVIEW, ADOPT)
 
     data class Candidate(val svg: String?, val raster: LayerRaster?, val report: JsonObject)
     private fun report(status: String, route: String, attempts: List<JsonObject> = emptyList()) = buildJsonObject {
@@ -99,6 +102,7 @@ internal object WorkspaceHdVector {
         val density = operation.request["density"]?.jsonPrimitive?.float ?: 2f
         var next = document
         val reports = document.layout.hdReports.toMutableMap()
+        val candidates = document.layout.hdCandidates.toMutableMap()
         for (id in ids) {
             work.checkpoint()
             val layer = layers.getValue(id)
@@ -106,27 +110,49 @@ internal object WorkspaceHdVector {
             if (operation.operation == REVERT) {
                 if (linked?.hdOriginal != null) {
                     next = restore(next, model, id, linked)
-                    reports[id] = report("restored", "original_raster")
+                    reports[id] = withStatus(reports[id], "restored")
                 }
                 continue
             }
-            require(operation.operation == UPGRADE)
+            if (operation.operation == ADOPT && linked?.hdOriginal != null && reports[id]?.get("status")?.jsonPrimitive?.content == "preview") {
+                reports[id] = withStatus(reports[id], "adopted")
+                continue
+            }
             if (linked?.kind == MaterialKind.VECTOR) continue
             val place = layer.canvasRect()
-            val result = candidate(layer.raster, place, density, next.layout.drawingKit, client, work::checkpoint)
-            reports[id] = result.report
-            val pixels = result.raster ?: continue
+            fun sourceKey() = "${layer.raster.width}x${layer.raster.height}:" + WorkspaceRevisions.sha256(layer.raster.rgba)
+            if (operation.operation == UPGRADE) {
+                val result = candidate(layer.raster, place, density, next.layout.drawingKit, client, work::checkpoint)
+                candidates.remove(id)
+                if (result.svg == null) reports[id] = result.report else {
+                    candidates[id] = HdLayerCandidate(result.svg, sourceKey(), density)
+                    reports[id] = withStatus(result.report, "candidate")
+                }
+                continue
+            }
+            require(operation.operation == PREVIEW || operation.operation == ADOPT)
+            val item = requireNotNull(candidates[id]) { "No measured HD candidate for $id" }
+            require(item.source == sourceKey() && WorkspaceVectorDrawing.viewBox(item.svg) == place) {
+                "The source image or its placement changed. Measure a new HD candidate."
+            }
+            val (w, h) = WorkspaceVectorDrawing.clampRasterSize(place.width * item.density, place.height * item.density)
+            val pixels = WorkspaceVectorDrawing.render(item.svg, next.layout.drawingKit, w, h)
+            reports[id] = withStatus(reports[id], if (operation.operation == PREVIEW) "preview" else "adopted")
             val lib = next.layout.materials
             val vectorId = StableIds.fresh(StableIds.stem("hd_", id)) { lib.item(it) != null || lib.folder(it) != null }
-            val vector = MaterialItem(vectorId, linked?.name ?: layer.name, linked?.folderId, MaterialKind.VECTOR, pixels, place, result.svg,
+            val vector = MaterialItem(vectorId, linked?.name ?: layer.name, linked?.folderId, MaterialKind.VECTOR, pixels, place, item.svg,
                 linked?.tags ?: next.layout.layerTags[id].orEmpty(), linked?.origin.orEmpty(), linked?.opacity ?: layer.opacity,
                 linked?.visible ?: layer.visible, next.source.widthPx, next.source.heightPx, linked?.reference ?: false, layer.raster, linked?.id)
             val updated = WorkspaceDocumentEdits.replaceImage(next, model, id, pixels)
             next = updated.copy(layout = updated.layout.copy(materials = lib.copy(items = lib.items + vector),
                 layerMaterials = updated.layout.layerMaterials + (id to vectorId)))
         }
-        return if (reports == next.layout.hdReports) next else next.copy(layout = next.layout.copy(hdReports = reports))
+        return if (reports == next.layout.hdReports && candidates == next.layout.hdCandidates) next
+            else next.copy(layout = next.layout.copy(hdReports = reports, hdCandidates = candidates))
     }
+
+    private fun withStatus(previous: JsonObject?, status: String) =
+        JsonObject(previous.orEmpty() + ("status" to JsonPrimitive(status)))
 
     private fun restore(doc: WorkspaceDocument, model: RigPreviewModel, id: String, vector: MaterialItem): WorkspaceDocument {
         val original = requireNotNull(vector.hdOriginal)

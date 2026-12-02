@@ -25,7 +25,7 @@ internal class HdHttpError(val status: Int) : IOException("SVG inference HTTP " 
 /** Host settings are local configuration, never taken from a project or model response. */
 internal class UnlimitedSvgClient(
     private val endpoint: URI = URI(System.getProperty("psd2live.svg.endpoint", "http://127.0.0.1:7864")),
-    private val lockPath: Path = Path.of(System.getProperty("psd2live.svg.lock", "/var/lib/openbot/OpenBot/Shared/开发/svg-live2d-lab/gpu.lock")),
+    private val lockPath: Path = configuredLock(),
     private val timeoutMs: Int = Integer.getInteger("psd2live.svg.timeoutMs", 720_000),
     private val backoffMs: Long = 5_000,
 ) : HdInference {
@@ -73,7 +73,7 @@ internal class UnlimitedSvgClient(
                         .timeout(Duration.ofMillis(timeoutMs.toLong()))
                         .POST(HttpRequest.BodyPublishers.ofByteArray(png)).build()
                     // The client supplies Host and the publisher's exact Content-Length.
-                    val response = http.send(request) { limitedBody() }
+                    val response = HdExchangeCapture.send(request, png) { http.send(request) { limitedBody() } }
                     if (response.statusCode() != 200) throw HdHttpError(response.statusCode())
                     response.body().decodeToString(throwOnInvalidSequence = true)
                 }
@@ -92,6 +92,7 @@ internal class UnlimitedSvgClient(
     }
 
     private fun <T> locked(checkpoint: () -> Unit, action: () -> T): T {
+        Files.createDirectories(lockPath.toAbsolutePath().parent)
         Files.newByteChannel(lockPath, CREATE, WRITE).close()
         if (Platform.isWindows()) return FileChannel.open(lockPath, WRITE).use { channel ->
             while (true) {
@@ -118,6 +119,15 @@ internal class UnlimitedSvgClient(
     }
 
     companion object {
+        internal fun configuredLock(
+            property: String? = System.getProperty("psd2live.svg.lock"),
+            environment: String? = System.getenv("PSD2LIVE_SVG_LOCK"),
+            home: Path = Path.of(System.getProperty("user.home")),
+        ): Path {
+            val explicit = property?.takeIf(String::isNotBlank) ?: environment?.takeIf(String::isNotBlank)
+            return explicit?.let(Path::of) ?: home.resolve(".psd2live/locks/unlimited-svg.lock")
+        }
+
         private val libc: Posix by lazy { Native.load(Platform.C_LIBRARY_NAME, Posix::class.java) }
     }
 }

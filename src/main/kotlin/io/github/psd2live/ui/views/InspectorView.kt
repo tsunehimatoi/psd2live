@@ -766,7 +766,8 @@ internal fun LayersTableView(
 									onResolution = if (isVector) ({ viewModel.requestSvgResolution(material.id) }) else null,
 									onSplitSvg = if (isVector) ({ viewModel.requestSvgSplit(material.id, layerId) }) else null,
 									hdAction = when {
-										material.hdOriginal != null -> "layers.hd.restore" to { viewModel.vectorizeHd(layerId, true) }
+											material.hdOriginal != null -> "layers.hd.restore" to { viewModel.vectorizeHd(layerId, true) }
+											layerId in state.layout.hdCandidates -> "layers.hd.compare" to { viewModel.showHdComparison(layerId) }
 										!isVector -> "layers.hd.upgrade" to { viewModel.vectorizeHd(layerId, false) }
 										else -> null
 									},

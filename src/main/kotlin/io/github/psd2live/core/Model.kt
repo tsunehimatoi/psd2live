@@ -65,6 +65,8 @@ data class ClassifiedLayer(
 	val centroidX: Float,
 	val centroidY: Float,
 	val opaquePixels: Int,
+	/** For frozen binding geometry, the current art whose raster supplies atlas coordinates. */
+	val bindingTexture: SourceLayer? = null,
 )
 
 typealias Bounds = io.github.psd2live.algorithms.binding.Bounds

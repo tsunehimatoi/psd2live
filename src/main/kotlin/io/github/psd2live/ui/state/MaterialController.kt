@@ -222,6 +222,9 @@ internal class MaterialController(
 		if (restore) io.github.psd2live.application.WorkspaceHdVector.REVERT else io.github.psd2live.application.WorkspaceHdVector.UPGRADE,
 		kotlinx.serialization.json.buildJsonObject { put("layer_ids", strings(listOf(layerId))) })
 
+	fun adoptHd(layerId: String) = layoutEdit(tr("layers.hd.adopt"), io.github.psd2live.application.WorkspaceHdVector.ADOPT,
+		kotlinx.serialization.json.buildJsonObject { put("layer_ids", strings(listOf(layerId))) })
+
 	fun setMaterialResolution(id: String, width: Int, height: Int) = layoutEdit(tr("materials.resolution.set"), io.github.psd2live.application.WorkspaceMaterialEdits.RESOLUTION,
 		kotlinx.serialization.json.buildJsonObject { put("id", id); put("width", width); put("height", height) })
 

@@ -6,6 +6,15 @@ import kotlin.math.*
 import kotlin.test.*
 
 class HdVectorControlsTest {
+    @Test fun desktopLockIsPerUserAndSharedInstallationsCanSelectTheirQueue() {
+        val home = java.nio.file.Path.of("test-user")
+        val shared = home.resolve("shared/gpu.lock")
+        val override = home.resolve("override/gpu.lock")
+        assertEquals(home.resolve(".psd2live/locks/unlimited-svg.lock"), UnlimitedSvgClient.configuredLock(null, null, home))
+        assertEquals(shared, UnlimitedSvgClient.configuredLock("", shared.toString(), home))
+        assertEquals(override, UnlimitedSvgClient.configuredLock(override.toString(), shared.toString(), home))
+    }
+
     private fun image(w: Int,h: Int,rgba: (Int,Int)->Int): LayerRaster {
         val data=ByteArray(w*h*4)
         for (p in 0 until w*h) {

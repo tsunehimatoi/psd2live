@@ -797,6 +797,10 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 		AnimationAuthoringDialogHost(state, viewModel)
 
 		val resolutionMaterial = state.svgResolutionMaterialId?.let(state.layout.materials::item)
+		state.hdComparisonLayerId?.takeIf { it in state.layout.hdCandidates }?.let { id ->
+			val pose = if (state.activeCanvas.mode == io.github.psd2live.ui.state.CanvasMode.PREVIEW) state.previewParameterValues else state.parameterValues
+			io.github.psd2live.ui.components.HdComparisonDialog(id, pose, viewModel)
+		}
 		if (resolutionMaterial != null && resolutionMaterial.kind == io.github.psd2live.project.MaterialKind.VECTOR) {
 			val approxDensity = resolutionMaterial.placement?.takeIf { it.width > 0 }?.let {
 				resolutionMaterial.raster.width.toFloat() / it.width.toFloat()

@@ -26,6 +26,47 @@ internal class WorkspaceObservationSession(
     private val visibleLayerIds = visibleLayerIds?.toSet()
     override fun snapshot() = WorkspaceReadSession(read).snapshot()
 
+    /** Both variants are transient document captures. Keep the same visible stack, pose and camera. */
+    private suspend fun compareHd(current: WorkspaceCapture<RigPreviewModel>, args: JsonObject): WorkspaceWorkflowResult {
+        val id = args.getValue("layer_id").jsonPrimitive.content
+        val scale = args.getValue("scale").jsonPrimitive.int
+        require(scale in setOf(1, 2, 4))
+        val pose = args["parameters"]?.jsonObject.orEmpty().mapValues { it.value.jsonPrimitive.float }
+        val explicit = args["origin"]?.jsonArray?.map { it.jsonPrimitive.int }
+        val doc = current.document
+        require(id in doc.layout.hdCandidates) { "No measured candidate on this layer" }
+        fun change(operation: String, input: WorkspaceDocument) = WorkspaceDocumentEdits.apply(
+            WorkspaceDocumentOperation(operation, buildJsonObject { putJsonArray("layer_ids") { add(id) } }), input, current.model)
+        val linked = doc.layout.layerMaterials[id]?.let(doc.layout.materials::item)
+        val source = if (linked?.hdOriginal == null) doc else change(WorkspaceHdVector.REVERT, doc)
+        val candidate = if (source !== doc) doc else change(WorkspaceHdVector.PREVIEW, doc)
+        val transient = builder.build(if (source === doc) candidate else source, current.model)
+        val sourceModel = if (source === doc) current.model else transient
+        val candidateModel = if (candidate === doc) current.model else transient
+        try {
+            val bounds = RigCanvasSupport.boundsByDrawable(RigCanvasSupport.evaluateExact(sourceModel, pose.mapKeys { ParameterId(it.key) }))
+            val layerBounds = bounds.filterKeys { sourceModel.rig.layerOf(it) == id }.values.reduceOrNull(Bounds::union)
+            val layer = source.source.layers.single { it.id.raw == id }
+            val x = explicit?.get(0) ?: floor((layerBounds?.centerX ?: (layer.bounds.left + layer.bounds.width / 2f)) - 64).toInt()
+            val y = explicit?.get(1) ?: floor((layerBounds?.centerY ?: (layer.bounds.top + layer.bounds.height / 2f)) - 64).toInt()
+            val rect = WorkspaceViewFrame.CanvasRect(Bounds(x.toFloat(), y.toFloat(), x + 128f, y + 128f))
+            val images = listOf(source to sourceModel, candidate to candidateModel).map { (document, model) ->
+                val visible = visibleLayerIds ?: document.renderVisibleLayers(model)
+                val view = renderer.renderModel(model, WorkspaceRevisions.of(document), WorkspaceModelViewRequest(
+                    parameters = pose, includeLayerIds = visible, frame = rect, output = WorkspaceViewOutputSpec(128 * scale)),
+                    referencePins = document.layout.referencePins)
+                check(view.renderedWidth == 128 * scale && view.renderedHeight == 128 * scale)
+                view.png
+            }
+            return WorkspaceWorkflowResult(buildJsonObject {
+                put("layer_id", id); put("scale", scale); putJsonArray("rect") { add(x); add(y); add(128); add(128) }
+                putJsonArray("images") { add("original"); add("candidate") }
+            }, images)
+        } finally {
+            transient.modifierBuildOwner?.takeUnless { it === current.model.modifierBuildOwner || it.published }?.close()
+        }
+    }
+
     override suspend fun observeAuthoring(arguments: JsonObject): WorkspaceWorkflowResult {
         val captured = requireNotNull(read.runtime.capture) { "No workspace is loaded" }
         val context = currentCoroutineContext()
@@ -34,6 +75,7 @@ internal class WorkspaceObservationSession(
         val cancelled = { context.ensureActive(); false }
         progress(0.05f, "Preparing observation")
         val kind = arguments.getValue("kind").jsonPrimitive.content
+        if (kind == "hd") return compareHd(captured, arguments)
         val rect = arguments.getValue("rect").jsonArray.map { it.jsonPrimitive.float }
         require(rect.size == 4 && rect.all(Float::isFinite) && rect[2] > 0 && rect[3] > 0) { "rect is [left,top,width,height] in canvas pixels" }
         val frame = WorkspaceViewFrame.CanvasRect(Bounds(rect[0], rect[1], rect[0] + rect[2], rect[1] + rect[3]))
