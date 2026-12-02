@@ -10,7 +10,11 @@ internal object WorkspacePresetSwitch {
     fun apply(document: WorkspaceDocument, id: String, work: WorkspaceRasterWork, model: RigPreviewModel? = null,
               richness: String? = null, draftInputs: WorkspaceModifierDraftInputs? = null, skeleton: Boolean = false): WorkspaceDocument {
         val preset = WorkspaceModelPresetLibrary.shared.get(id)
-        val previous = RigModifierStack.fromJson(requireNotNull(document.rigEdits.modifierStack))
+        val previous = document.rigEdits.modifierStack?.let(RigModifierStack::fromJson) ?: run {
+            require(preset.baseline in setOf("modern", "legacy")) { "Choose a complete preset when upgrading a legacy project" }
+            require(document.rigEdits.interiorEffects.isEmpty()) { "Apply interior effects before upgrading a legacy project" }
+            RigModifierStack()
+        }
         require(previous.appliedNodes.isEmpty()) { "Applied content remains at its authored position; apply its prefix before switching presets" }
         require(previous.overrides.values.all { it.isEmpty() }) {
             "Preset content has authored overrides. Apply the affected presets before switching the complete preset."
@@ -25,11 +29,14 @@ internal object WorkspacePresetSwitch {
         }
         val config = WorkspacePresetBaseline.configure(document.config(), preset)
         val candidate = document.copy(settings = WorkspaceSettingsCodec.encode(config),
-            rigEdits = document.rigEdits.copy(modifierStack = cleared.toJson()))
+            rigEdits = document.rigEdits.copy(modifierStack = cleared.toJson(), swingEdits = emptyList(), simEdits = emptyList()))
         val initialized = WorkspacePresetInitialization.create(candidate, work, preset.choices.copy(skeleton = skeleton || preset.choices.skeleton), richness ?: preset.richness, draftInputs)
         val stack = RigModifierStack.fromJson(requireNotNull(initialized.rigEdits.modifierStack))
-        return initialized.copy(rigEdits = initialized.rigEdits.copy(modifierStack = stack.copy(
-            instances = stack.instances.map { it.copy(presetGroup = id) }).toJson()))
+        val named = stack.copy(instances = stack.instances.map { it.copy(presetGroup = id) })
+        val dynamics = if (document.rigEdits.swingEdits.isEmpty() && document.rigEdits.simEdits.isEmpty()) named
+            else WorkspaceModifierConversion.dynamics(requireNotNull(model), named)
+        val result = initialized.copy(rigEdits = initialized.rigEdits.copy(modifierStack = dynamics.toJson()))
+        return if (dynamics == named) result else WorkspaceModifierSimulation.prepare(result, work)
     }
 
     /** Resolve only exact references or unique names; ambiguous or missing targets never silently widen scope. */

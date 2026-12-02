@@ -21,6 +21,11 @@ data class SkeletonBindingInput(
     val frame: Bounds,
     val frames: Map<DeformerId, DeformerId> = emptyMap(),
 ) {
+    companion object {
+        internal fun standalone(spec: SkeletonSpec, model: PuppetModel) =
+            SkeletonBindingInput(spec, Bounds(0f, 0f, model.canvasWidth, model.canvasHeight))
+    }
+
     internal fun canonicalSpec(): SkeletonSpec {
         val anchor = spec.attachment as? BoneAttachment.DeformerAnchor ?: return spec
         val canonical = frames.entries.firstOrNull { it.value.raw == anchor.id }?.key ?: return spec

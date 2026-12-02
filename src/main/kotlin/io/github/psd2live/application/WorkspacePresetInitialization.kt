@@ -179,6 +179,7 @@ internal object WorkspacePresetInitialization {
                 freshInstanceIds = stack.instances.filter { it.type !in requestedVersions }.mapTo(hashSetOf()) { it.id }))
         }
         if (cliBindings != null) stack = cliBindings.bindings(model, stack)
+        stack = stack.withSkeleton(skeleton)
         model = build("binding preview")
         if (choices.skeleton && skeleton == null) {
             skeleton = SkeletonAutoBuilder.build(model)

@@ -10,6 +10,8 @@ PSD2Live manages automatic rigging, physics groups, cloth/hair simulation, swing
 - New PSD projects create a modifier stack from the recommended preset by default and show the **Presets** panel.
 - Opening an older project without a modifier stack continues to show the legacy **Model Presets** panel, with a **Convert to Editable Presets** button at the top for explicit migration (consistency checks run before migration).
 
+Conversion checks the model for exact equivalence. If a legacy binding produces different geometry with the current plugins, you can choose **Upgrade to modern preset**. The upgrade regenerates the bindings and keeps your edited skeleton, painted bone weights and custom motion clips.
+
 ---
 
 ## Skeleton skinning

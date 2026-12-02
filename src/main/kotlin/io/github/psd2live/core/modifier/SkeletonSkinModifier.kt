@@ -35,7 +35,7 @@ internal object SkeletonSkinModifier {
                 val puppet = skin(model, binding, author) { virtual = it }
                 val available = puppet.parameters.mapTo(hashSetOf()) { it.id.raw }
                 val claimed = input.physics.groups.flatMapTo(hashSetOf()) { group -> Physics3Json.setting(group).outputParameters }
-                val rules = if (instance.config["followPhysics"]?.jsonPrimitive?.booleanOrNull == false) emptyList()
+                val rules = if (author.stack.meshOnlyExport || instance.config["followPhysics"]?.jsonPrimitive?.booleanOrNull == false) emptyList()
                     else PhysicsGenerator.skeletonRules(skel, available).filter { rule ->
                         rule.id !in author.config.rigEdits.disabledPhysicsIds && rule.outputParameters.none { it in claimed } &&
                             input.physics.groups.none { it.id == rule.id }
@@ -66,6 +66,8 @@ internal object SkeletonSkinModifier {
         val frames = frameIds.mapNotNull { canonical ->
             scaffold.resolve(canonical, targets)?.takeUnless { it == canonical }?.let { canonical to it }
         }.toMap()
+        if (config.meshOnly && frames.isEmpty() && spec.attachment !is BoneAttachment.SemanticSlot)
+            return SkeletonBindingInput.standalone(spec, model)
         val context = source.skeletonContext
         return SkeletonBindingInput(spec, context.bodyFrame, frames)
     }
@@ -76,14 +78,14 @@ internal object SkeletonSkinModifier {
         val config = source.config
         val frames = binding.frames
         val canonical = RigBuildProfile.stage("skeleton: resolve frames") { ModelIdRemap(deformers = frames.entries.associate { (key, value) -> value to key }).model(model) }
-        val context = source.skeletonContext
+        val stance = if (config.meshOnly && frames.isEmpty() && spec.attachment !is BoneAttachment.SemanticSlot) null else source.skeletonContext.stance
         val bound = SkeletonCanvasSkin.boundMeshes(config.rigEdits)
         // Public carriers are replaced by the anatomical hierarchy. Keep authored and instance-local parents.
         val carried = canonical.drawables.filter { it.id.raw in bound && it.parentDeformerId != null && it.parentDeformerId !in frameIds }
             .mapTo(hashSetOf()) { it.id.raw }
         val locked = RigBuilder.handEditedTopology(config) + SkeletonCanvasSkin.lockedTopology(canonical, config.rigEdits, carried)
         val remap = ModelIdRemap(deformers = frames)
-        val baked = RigBuildProfile.stage("skeleton: bind limbs") { SkeletonRig.apply(canonical, spec, context.bodyFrame, locked, context.stance, carried, source.meshCache) { removed ->
+        val baked = RigBuildProfile.stage("skeleton: bind limbs") { SkeletonRig.apply(canonical, spec, binding.frame, locked, stance, carried, source.meshCache) { removed ->
             folded(removed.map { remap.deformer(it) as Deformer.Rotation })
         } }
         val posed = RigBuildProfile.stage("skeleton: canvas skin") { SkeletonCanvasSkin.cached(baked, spec, carried, source.meshCache) }

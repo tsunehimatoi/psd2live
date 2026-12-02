@@ -41,6 +41,10 @@ internal data class RigModifierStack(
     val retiredIds: Set<String> = emptySet(),
     val appliedCapabilities: List<ModifierCapability> = emptyList(),
     val nextId: Long = 1,
+    /** Preserve the export switches of a converted mesh-only recipe. */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val meshOnlyExport: Boolean = false,
     /** Presentation folders and sibling order never change evaluation order. */
     val organization: List<ModifierPanelNode>? = null,
     /** Preparation failures remain visible after saving and reopening. */

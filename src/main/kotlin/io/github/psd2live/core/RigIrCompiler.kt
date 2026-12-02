@@ -82,7 +82,7 @@ internal object RigIrCompiler {
     private fun authoredMeshOnly(config: PipelineConfig): Boolean {
         if (!config.meshOnly) return false
         val stack = config.rigEdits.modifierStack?.let(RigModifierStack::fromJson) ?: return false
-        return stack.instances.none { it.enabled } && stack.appliedCapabilities.isEmpty()
+        return stack.meshOnlyExport || (stack.instances.none { it.enabled } && stack.appliedCapabilities.isEmpty())
     }
 
     private fun parameterIds(rig: BuiltRig): Set<String> = rig.puppet.parameters.mapTo(HashSet()) { it.id.raw }

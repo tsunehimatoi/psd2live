@@ -118,6 +118,7 @@ internal object WorkspaceRevisions {
 	private fun StringBuilder.appendLayers(source: SourceArt) {
 		source.layers.forEachIndexed { index, layer ->
 			append("|layer:").append(index).append(':').append(layer.id.raw)
+			if (!layer.idIsStable) append("|fallback-key")
 			append(':').append(layer.name).append(':').append(layer.groupPath).append(':').append(layer.kind)
 			append(':').append(layer.visible).append(':').append(layer.order).append(':').append(layer.bounds)
 			append(':').append(layer.opacity).append(':').append(layer.clipped).append(':').append(layer.blend).append(':').append(layer.channelMask)

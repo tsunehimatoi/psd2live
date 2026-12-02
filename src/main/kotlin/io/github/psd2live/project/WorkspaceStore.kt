@@ -945,6 +945,7 @@ internal class WorkspaceStore(
 					put("rasterWidth", layer.raster.width)
 					put("rasterHeight", layer.raster.height)
 					put("rgbaBlob", blobHash)
+					if (!layer.idIsStable) put("idIsStable", false)
 					put("derived", workspaceLayer?.derived == true)
 					workspaceLayer?.sourceAssetId?.let { put("sourceAssetId", it) }
 					workspaceLayer?.sourceSpatialReferenceId?.let { put("sourceSpatialReferenceId", it) }
@@ -967,6 +968,7 @@ internal class WorkspaceStore(
 			val blobHash = layer.requiredString("rgbaBlob")
 			WorkspaceSourceLayer(
 				id = LayerId(layer.requiredString("id")),
+				idIsStable = layer["idIsStable"]?.jsonPrimitive?.booleanOrNull ?: true,
 				name = layer.requiredString("name"),
 				groupPath = layer.requiredString("groupPath"),
 				kind = enumValue(layer.requiredString("kind")),
