@@ -904,6 +904,7 @@ internal fun MaterialLinkChip(
 	onUnlink: () -> Unit,
 	onResolution: (() -> Unit)? = null,
 	onSplitSvg: (() -> Unit)? = null,
+	hdAction: Pair<String, () -> Unit>? = null,
 ) {
 	val colors = LocalToolColors.current
 	var open by remember { mutableStateOf(false) }
@@ -918,6 +919,7 @@ internal fun MaterialLinkChip(
 			FloatingMenuRow(tr("materials.menu.edit"), { open = false; onOpen() })
 			if (onResolution != null) FloatingMenuRow(tr("materials.menu.resolution"), { open = false; onResolution() })
 			if (onSplitSvg != null) FloatingMenuRow(tr("layers.menu.splitSvg"), { open = false; onSplitSvg() })
+			hdAction?.let { (label, action) -> FloatingMenuRow(tr(label), { open = false; action() }) }
 			FloatingMenuRow(tr("materials.link.unlink"), { open = false; onUnlink() })
 		}
 	}

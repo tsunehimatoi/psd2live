@@ -59,7 +59,7 @@ internal object WorkspaceMaterialEdits {
     const val FORK = "material_fork"
     const val ADOPT = "material_adopt_layers"
     val supported = setOf(ADD, FOLDER, MOVE, RENAME, DELETE, TAG, RESOLUTION, PLACE, UNLINK, FORK, ADOPT, REFERENCE, ADD_REFERENCE, ORDER_REFERENCE, WorkspaceReferenceModes.OP, WorkspaceReferenceOpacity.OP, CROP, MARK_REFERENCE) + WorkspaceMaterialPixels.supported +
-        WorkspaceDrawingEdits.supported + WorkspaceMaterialPeel.supported
+        WorkspaceDrawingEdits.supported + WorkspaceMaterialPeel.supported + setOf(WorkspaceHdVector.UPGRADE, WorkspaceHdVector.REVERT)
     const val MAX_NAME = 128
     private const val PLACED_ASSET_PREFIX = "mat_asset_"
 
@@ -69,6 +69,8 @@ internal object WorkspaceMaterialEdits {
     fun apply(operation: WorkspaceDocumentOperation, document: WorkspaceDocument, model: RigPreviewModel,
               work: WorkspaceRasterWork = WorkspaceRasterWork.Direct): WorkspaceDocument {
         val request = operation.request
+        if (operation.operation == WorkspaceHdVector.UPGRADE || operation.operation == WorkspaceHdVector.REVERT)
+            return WorkspaceHdVector.apply(operation, document, model, work)
         if (operation.operation in WorkspaceMaterialPixels.supported) return WorkspaceMaterialPixels.apply(operation, document, model, work)
         if (operation.operation in WorkspaceDrawingEdits.supported) return WorkspaceDrawingEdits.apply(operation, document, model, work)
         if (operation.operation in WorkspaceMaterialPeel.supported) return WorkspaceMaterialPeel.apply(operation, document, work)

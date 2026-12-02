@@ -7041,6 +7041,7 @@ class PSD2LiveViewModel : AutoCloseable {
 
 	fun tagMaterials(ids: Collection<String>, set: Set<String>) = materials.tagMaterials(ids, set)
 
+	fun vectorizeHd(layerId: String, restore: Boolean) = materials.vectorizeHd(layerId, restore)
 	fun setMaterialResolution(id: String, width: Int, height: Int) = materials.setMaterialResolution(id, width, height)
 
 	fun setMaterialDensity(id: String, density: Float) = materials.setMaterialDensity(id, density)

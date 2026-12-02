@@ -35,6 +35,8 @@ data class WorkspaceLayout(
 	 * pinned parameter sits at its value ([ReferencePins]); an unpinned one shows at every pose.
 	 */
 	val referencePins: Map<String, List<PinPoint>> = emptyMap(),
+	/** Last HD decision per layer, including raster fallbacks that never created a vector material. */
+	val hdReports: Map<String, JsonObject> = emptyMap(),
 ) {
 	val isEmpty: Boolean get() = this == Empty
 
@@ -48,6 +50,7 @@ data class WorkspaceLayout(
 		layerTags = layerTags.filterKeys { it in layerIds },
 		layerMaterials = layerMaterials.filterKeys { it in layerIds },
 		generation = generation.retaining(layerIds),
+		hdReports = hdReports.filterKeys { it in layerIds },
 		referenceLayerIds = referenceLayerIds.filterTo(LinkedHashSet()) { it in layerIds },
 		referencePins = referencePins.filterKeys { it in layerIds },
 	)
@@ -206,6 +209,9 @@ data class MaterialItem(
 	val placementHeight: Int = 0,
 	/** Placed as a reference layer unless the placement says otherwise ([WorkspaceLayout.referenceLayerIds]). */
 	val reference: Boolean = false,
+	/** Immutable original pixels of an HD drawing. Stored as a content-addressed raster in project archives. */
+	val hdOriginal: LayerRaster? = null,
+	val hdOriginalMaterial: String? = null,
 ) {
 	init {
 		require(kind != MaterialKind.VECTOR || svg != null) { "A vector material keeps its drawing" }
@@ -274,7 +280,7 @@ internal object WorkspaceLayoutCodec {
 
 	fun encodeLayout(layout: WorkspaceLayout): JsonObject? {
 		if (layout.layerTags.isEmpty() && layout.layerMaterials.isEmpty() && layout.generation == WorkspaceGeneration.Generated && layout.references.isEmpty() && layout.drawingKit == null &&
-			layout.referenceLayerIds.isEmpty() && layout.referencePins.isEmpty()) return null
+			layout.referenceLayerIds.isEmpty() && layout.referencePins.isEmpty() && layout.hdReports.isEmpty()) return null
 		return buildJsonObject {
 			if (layout.layerTags.isNotEmpty()) putJsonObject("layerTags") {
 				layout.layerTags.toSortedMap().forEach { (id, tags) -> putJsonArray(id) { tags.sorted().forEach { add(JsonPrimitive(it)) } } }
@@ -282,6 +288,7 @@ internal object WorkspaceLayoutCodec {
 			if (layout.layerMaterials.isNotEmpty()) putJsonObject("layerMaterials") {
 				layout.layerMaterials.toSortedMap().forEach { (id, material) -> put(id, material) }
 			}
+			if (layout.hdReports.isNotEmpty()) put("hdReports", JsonObject(layout.hdReports.toSortedMap()))
 			val generation = layout.generation
 			if (generation != WorkspaceGeneration.Generated) putJsonObject("generation") {
 				put("generated", generation.generated)
@@ -324,6 +331,10 @@ internal object WorkspaceLayoutCodec {
 					put("kind", item.kind.name)
 					put("rasterWidth", item.raster.width); put("rasterHeight", item.raster.height)
 					put("rgbaBlob", rasterRef(item.raster))
+					item.hdOriginal?.let { original -> putJsonObject("hdOriginal") {
+						put("rgbaBlob", rasterRef(original)); put("rasterWidth", original.width); put("rasterHeight", original.height)
+						item.hdOriginalMaterial?.let { put("material", it) }
+					} }
 					item.placement?.let { rect -> putJsonArray("placement") { listOf(rect.left, rect.top, rect.width, rect.height).forEach { add(JsonPrimitive(it)) } } }
 					if (item.placementWidth > 0 && item.placementHeight > 0) putJsonArray("placementCanvas") { add(JsonPrimitive(item.placementWidth)); add(JsonPrimitive(item.placementHeight)) }
 					item.svg?.let { put("svg", it) }
@@ -374,6 +385,12 @@ internal object WorkspaceLayoutCodec {
 						placementWidth = item["placementCanvas"]?.jsonArray?.get(0)?.jsonPrimitive?.int ?: 0,
 						placementHeight = item["placementCanvas"]?.jsonArray?.get(1)?.jsonPrimitive?.int ?: 0,
 						reference = item["reference"]?.jsonPrimitive?.boolean ?: false,
+						hdOriginal = item["hdOriginal"]?.jsonObject?.let { original ->
+							val w = original.getValue("rasterWidth").jsonPrimitive.int
+							val h = original.getValue("rasterHeight").jsonPrimitive.int
+							LayerRaster(w, h, rasterOf(original.getValue("rgbaBlob").jsonPrimitive.content, w, h))
+						},
+						hdOriginalMaterial = item["hdOriginal"]?.jsonObject?.get("material")?.jsonPrimitive?.content,
 					)
 				},
 			)
@@ -390,15 +407,22 @@ internal object WorkspaceLayoutCodec {
 					value["styles"]?.jsonPrimitive?.content.orEmpty(), value["defs"]?.jsonPrimitive?.content.orEmpty())
 			},
 			referenceLayerIds = strings(layout?.get("referenceLayerIds")),
+			hdReports = layout?.get("hdReports")?.jsonObject?.mapValues { it.value.jsonObject }.orEmpty(),
 			referencePins = layout?.get("referencePins")?.jsonObject?.mapValues { ReferencePins.decode(it.value) }?.filterValues { it.isNotEmpty() }.orEmpty(),
 		)
 	}
 
 	/** The rasters [materials] names, as `(hash, width, height)`, for loading them ahead of decoding. */
-	fun rasterRefs(materials: JsonObject?): List<Triple<String, Int, Int>> = materials?.get("items")?.jsonArray.orEmpty().mapNotNull { element ->
-		val item = element as? JsonObject ?: return@mapNotNull null
-		val hash = item["rgbaBlob"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-		Triple(hash, item["rasterWidth"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null, item["rasterHeight"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null)
+	fun rasterRefs(materials: JsonObject?): List<Triple<String, Int, Int>> = buildList {
+		for (element in materials?.get("items")?.jsonArray.orEmpty()) {
+			val item = element as? JsonObject ?: continue
+			for (raster in listOfNotNull(item, item["hdOriginal"] as? JsonObject)) {
+				val hash = raster["rgbaBlob"]?.jsonPrimitive?.contentOrNull ?: continue
+				val w = raster["rasterWidth"]?.jsonPrimitive?.intOrNull ?: continue
+				val h = raster["rasterHeight"]?.jsonPrimitive?.intOrNull ?: continue
+				add(Triple(hash, w, h))
+			}
+		}
 	}
 
 	fun encodeClassification(value: LayerClassificationOverride) = buildJsonObject {

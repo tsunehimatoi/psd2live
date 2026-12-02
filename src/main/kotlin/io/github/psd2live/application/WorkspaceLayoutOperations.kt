@@ -25,7 +25,7 @@ internal object WorkspaceLayoutOperations {
     const val PREVIEW = "material_preview"
     const val EXPORT_PSD = "material_export_psd"
     const val EXPORT_PNG = "material_export_png"
-    val queries = setOf(LIST, GET, PREVIEW)
+    val queries = setOf(LIST, GET, PREVIEW, WorkspaceHdVector.REPORT)
 
     private fun string() = buildJsonObject { put("type", "string"); put("minLength", 1) }
     private fun nullableString() = buildJsonObject { put("type", JsonArray(listOf(JsonPrimitive("string"), JsonPrimitive("null")))) }
@@ -44,7 +44,7 @@ internal object WorkspaceLayoutOperations {
     private val rect = schema(listOf("left", "top", "width", "height").associateWith { number() }, listOf("left", "top", "width", "height"))
     private val state = mapOf("state" to string())
     private fun choices(vararg values: String) = buildJsonObject { put("type", "string"); put("enum", JsonArray(values.map(::JsonPrimitive))) }
-    private fun range(min: Int, max: Int) = buildJsonObject { put("type", "number"); put("minimum", min); put("maximum", max) }
+    private fun range(min: Number, max: Number) = buildJsonObject { put("type", "number"); put("minimum", min); put("maximum", max) }
     private val point = buildJsonObject { put("type", "array"); put("items", number()); put("minItems", 2); put("maxItems", 2) }
     /** The fields of one paint gesture, as `paint` takes them. */
     private val gesture = mapOf("mode" to choices("brush", "pencil", "eraser", "bucket", "shape", "clear"),
@@ -56,6 +56,8 @@ internal object WorkspaceLayoutOperations {
 
     /** Request schemas and descriptions of the material edits. */
     val materialSchemas: Map<String, JsonObject> = mapOf(
+        WorkspaceHdVector.UPGRADE to schema(state + mapOf("layer_ids" to strings(1,128), "density" to range(WorkspaceDrawingEdits.MIN_DENSITY,WorkspaceDrawingEdits.MAX_DENSITY)), listOf("state","layer_ids")),
+        WorkspaceHdVector.REVERT to schema(state + mapOf("layer_ids" to strings(1,128)), listOf("state","layer_ids")),
         WorkspaceMaterialEdits.ADD to schema(state + mapOf("staging" to string(), "folder_id" to nullableString(), "as_reference" to boolean(), "reference_under" to boolean()), listOf("state", "staging")),
         WorkspaceMaterialEdits.FOLDER to schema(state + mapOf("name" to string(), "parent_id" to nullableString(), "id" to string()), listOf("state", "name")),
         WorkspaceMaterialEdits.MOVE to schema(state + mapOf("ids" to strings(1, 1024), "folder_id" to nullableString()), listOf("state", "ids")),
@@ -157,6 +159,8 @@ internal object WorkspaceLayoutOperations {
     )
 
     val materialDescriptions: Map<String, String> = mapOf(
+        WorkspaceHdVector.UPGRADE to "Inspect source layers, send eligible rasters to the configured SVG service and adopt only drawings passing native and 4x rendering checks. Default density 2. Read material_hd_report for each layer. Original rasters stay recoverable.",
+        WorkspaceHdVector.REVERT to "Restore the original raster of each HD layer over its current canvas rectangle. Other layers retain their materials.",
         WorkspaceMaterialEdits.ADD to "Add materials material_import read and staged (staging token) to the library under folder_id; material_import runs it; as_reference=true also lays the first of them over the canvas as a reference image (behind the model with reference_under=true). One history edit.",
         WorkspaceMaterialEdits.FOLDER to "Create a folder in the material library under parent_id (top level when omitted); give id to name it for later batch members. One history edit.",
         WorkspaceMaterialEdits.MOVE to "Move material items and folders into folder_id (null: the top level). A folder cannot move into itself. One history edit.",
@@ -239,6 +243,8 @@ internal object WorkspaceLayoutOperations {
         WorkspaceMaterialEdits.RENAME -> "Renamed material"
         WorkspaceMaterialEdits.DELETE -> "Deleted materials"
         WorkspaceMaterialEdits.TAG -> "Tagged materials"
+        WorkspaceHdVector.UPGRADE -> "Checked layers for HD vector replacement"
+        WorkspaceHdVector.REVERT -> "Restored original raster layers"
         WorkspaceMaterialEdits.RESOLUTION -> "Set vector resolution"
         WorkspaceMaterialEdits.PLACE -> "Placed material ${request.getValue("material_id").jsonPrimitive.content}"
         WorkspaceMaterialPixels.PAINT -> "Painted material ${request.getValue("id").jsonPrimitive.content}"
@@ -392,6 +398,19 @@ internal fun registerLayoutOperations(registry: WorkspaceOperationRegistry, port
             val state = reads.captureQueries().layoutState() ?: throw IllegalStateException("No workspace is loaded")
             WorkspaceOperationOutput(read(state, arguments))
         }
+    referenceQuery(WorkspaceHdVector.REPORT, "Return the most recent HD decision, source route, attempted mattes and quality metrics for a source layer.",
+        WorkspaceLayoutOperations.schema(mapOf("layer_id" to r.string()), listOf("layer_id")),
+        r.obj(mapOf("layer_id" to r.string(), "decision" to r.obj(mapOf(
+            "status" to r.choices("accepted", "retained", "restored", "unexamined"), "route" to r.string(),
+            "attempts" to r.array(r.obj(mapOf("matte" to r.string(), "penalty" to r.number(),
+                "reasons" to r.array(r.string()), "metrics" to r.dictionary(r.number()))), 0, 2)), setOf("status"))))) { state, request ->
+        val id = request.getValue("layer_id").jsonPrimitive.content
+        require(state.layers.any { it.id.raw == id }) { "Unknown source layer" }
+        buildJsonObject {
+            put("layer_id", id)
+            put("decision", state.layout.hdReports[id] ?: buildJsonObject { put("status", "unexamined") })
+        }
+    }
     referenceQuery(WorkspaceReferenceQueries.SAMPLE,
         "Read colours off the reference image (layout_set_reference), in canvas units: the colour and alpha at each of points (the mean within radius canvas units when given), " +
             "and with rect the palette of its opaque pixels - colors main colours (default 6) with their shares, darkest first - to set drawing kit colours from.",

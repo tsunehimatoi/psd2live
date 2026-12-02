@@ -765,6 +765,11 @@ internal fun LayersTableView(
 									onUnlink = { viewModel.unlinkMaterials(listOf(layerId)) },
 									onResolution = if (isVector) ({ viewModel.requestSvgResolution(material.id) }) else null,
 									onSplitSvg = if (isVector) ({ viewModel.requestSvgSplit(material.id, layerId) }) else null,
+									hdAction = when {
+										material.hdOriginal != null -> "layers.hd.restore" to { viewModel.vectorizeHd(layerId, true) }
+										!isVector -> "layers.hd.upgrade" to { viewModel.vectorizeHd(layerId, false) }
+										else -> null
+									},
 								)
 							}
 						}

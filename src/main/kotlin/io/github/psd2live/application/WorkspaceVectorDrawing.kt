@@ -98,6 +98,7 @@ internal object WorkspaceVectorDrawing {
         val document = parse(svg)
         normalizePrefixes(document)
         val root = document.documentElement
+        normalizeStops(root)
         val explicitW = parseLengthPx(root.getAttribute("width"))
         val explicitH = parseLengthPx(root.getAttribute("height"))
         val existingBox = parseViewBox(root.getAttribute("viewBox"))
@@ -241,13 +242,30 @@ internal object WorkspaceVectorDrawing {
             if (element.tagName in setOf("use", "image", "linearGradient", "radialGradient", "pattern") &&
                 element.hasAttribute("href") && !element.hasAttribute("xlink:href")
             ) {
+                if (!root.hasAttribute("xmlns:xlink")) root.setAttribute("xmlns:xlink", XLINK_NS)
                 element.setAttribute("xlink:href", element.getAttribute("href"))
             }
         }
         require(unknown.isEmpty()) { "Colours not in the drawing kit: ${unknown.joinToString { "--$it" }}; layout_set_drawing_kit adds them" }
+        normalizeStops(root)
         for (element in all.filter { it.tagName == "ellipse" || it.tagName == "circle" }) ellipsePath(document, element)
         for (element in root.descendants().filter { it.tagName == "path" && it.hasAttribute(TAPER) }) taper(element)
         return write(document)
+    }
+
+    /** Skia discards stops without an offset. SVG defaults them to zero and clamps against preceding stops. */
+    private fun normalizeStops(root: Element) {
+        for (gradient in root.descendants().filter { it.tagName in setOf("linearGradient", "radialGradient") }) {
+            var previous = 0.0
+            for (i in 0 until gradient.childNodes.length) {
+                val stop = gradient.childNodes.item(i) as? Element ?: continue
+                if (stop.tagName != "stop") continue
+                val raw = stop.getAttribute("offset").trim()
+                val value = raw.removeSuffix("%").toDoubleOrNull()?.takeIf(Double::isFinite) ?: 0.0
+                previous = (if (raw.endsWith('%')) value / 100 else value).coerceIn(previous, 1.0)
+                stop.setAttribute("offset", previous.toString())
+            }
+        }
     }
 
     internal fun parse(svg: String): Document {

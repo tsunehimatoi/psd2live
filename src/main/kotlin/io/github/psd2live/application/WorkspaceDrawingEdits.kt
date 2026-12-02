@@ -65,8 +65,10 @@ internal object WorkspaceDrawingEdits {
         require(name.isNotEmpty() && name.length <= 128 && name.none(Char::isISOControl)) { "A name must be 1-128 printable characters" }
         val raster = existing?.takeIf { it.svg == svg && it.raster.width == width && it.raster.height == height }?.raster
             ?: WorkspaceVectorDrawing.render(svg, document.layout.drawingKit, width, height)
-        val item = MaterialItem(id, name, folderId, MaterialKind.VECTOR, raster, box, svg, existing?.tags.orEmpty(),
-            existing?.origin ?: "drawing", existing?.opacity ?: 1f, existing?.visible ?: true, document.source.widthPx, document.source.heightPx)
+        val item = existing?.copy(name = name, folderId = folderId, raster = raster, placement = box, svg = svg,
+            placementWidth = document.source.widthPx, placementHeight = document.source.heightPx)
+            ?: MaterialItem(id, name, folderId, MaterialKind.VECTOR, raster, box, svg,
+                origin = "drawing", placementWidth = document.source.widthPx, placementHeight = document.source.heightPx)
         if (existing == item) return document
         val items = if (existing == null) library.items + item else library.items.map { if (it.id == id) item else it }
         val next = document.copy(layout = document.layout.copy(materials = library.copy(items = items)))

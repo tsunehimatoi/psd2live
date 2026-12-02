@@ -97,6 +97,12 @@ internal fun ArtMeshMenu(
             icon = { IconMeshWireframe(it, Modifier.size(12.dp)) }) }
         val vectorMaterial = state.layout.layerMaterials[layerId]?.let(state.layout.materials::item)
             ?.takeIf { it.kind == io.github.psd2live.project.MaterialKind.VECTOR }
+        val linkedMaterial = state.layout.layerMaterials[layerId]?.let(state.layout.materials::item)
+        val restore = linkedMaterial?.hdOriginal != null
+        if ((vectorMaterial == null || restore) && ownLayer != null) {
+            add(highlight = editable) { FloatingMenuRow(tr(if (restore) "layers.hd.restore" else "layers.hd.upgrade"),
+                { close(); viewModel.vectorizeHd(layerId, restore) }, enabled = editable) }
+        }
         if (vectorMaterial != null) {
             add(highlight = editable) { FloatingMenuRow(tr("materials.menu.resolution"),
                 { close(); viewModel.requestSvgResolution(vectorMaterial.id) }, enabled = editable,

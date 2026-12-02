@@ -218,6 +218,10 @@ internal class MaterialController(
 	fun tagMaterials(ids: Collection<String>, set: Set<String>) = layoutEdit(tr("materials.tagged"), io.github.psd2live.application.WorkspaceMaterialEdits.TAG,
 		kotlinx.serialization.json.buildJsonObject { put("ids", strings(ids)); put("set", strings(set)) })
 
+	fun vectorizeHd(layerId: String, restore: Boolean) = layoutEdit(tr(if (restore) "layers.hd.restore" else "layers.hd.upgrade"),
+		if (restore) io.github.psd2live.application.WorkspaceHdVector.REVERT else io.github.psd2live.application.WorkspaceHdVector.UPGRADE,
+		kotlinx.serialization.json.buildJsonObject { put("layer_ids", strings(listOf(layerId))) })
+
 	fun setMaterialResolution(id: String, width: Int, height: Int) = layoutEdit(tr("materials.resolution.set"), io.github.psd2live.application.WorkspaceMaterialEdits.RESOLUTION,
 		kotlinx.serialization.json.buildJsonObject { put("id", id); put("width", width); put("height", height) })
 
