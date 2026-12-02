@@ -19,7 +19,7 @@ internal object WorkspacePresetSwitch {
         require(previous.overrides.values.all { it.isEmpty() }) {
             "Preset content has authored overrides. Apply the affected presets before switching the complete preset."
         }
-        val cleared = previous.instances.fold(previous) { stack, entry -> stack.remove(entry.id) }.copy(organization = null)
+        val cleared = previous.instances.fold(previous) { stack, entry -> stack.remove(entry.id) }.copy(organization = null, meshOnlyExport = false)
         if (preset.baseline == "empty") return document.copy(rigEdits = document.rigEdits.copy(modifierStack = cleared.toJson()))
         require(previous.appliedCapabilities.isEmpty()) { "Applied preset content already exists; switch presets before applying them" }
         if (preset.stack != null) {
@@ -122,7 +122,7 @@ internal object WorkspacePresetSwitch {
             )
         }
         val tree = template.organization?.map { node -> node.copy(id = ids[node.id] ?: node.id) }
-        return reserved.copy(instances = instances, organization = tree,
+        return reserved.copy(instances = instances, organization = tree, meshOnlyExport = template.meshOnlyExport,
             overrides = reserved.overrides + template.overrides.map { (id, commands) ->
                 provider(id) to commands.map { command ->
                     val remapped = json(command).jsonObject.toMutableMap()
