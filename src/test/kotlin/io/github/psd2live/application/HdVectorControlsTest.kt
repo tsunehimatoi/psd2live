@@ -42,11 +42,12 @@ class HdVectorControlsTest {
             assertEquals(if (x in 12..65 && y in 7..53) 255 else 0,native.channel(y*80+x,3))
     }
 
-    @Test fun sourceRoutingSkipsEmptyFeatheredAndTexturedPaintBeforeTransport() {
+    @Test fun sourceRoutingSkipsOnlyEmptyAndBroadFeatherEffects() {
         val empty=image(64,64) { _,_->0 }
         val soft=image(64,64) { x,y -> ((255*(1-hypot(x-32.0,y-32.0)/32)).toInt().coerceIn(0,255) shl 24) or 0xff5678 }
         val texture=image(80,80) { x,y -> if ((x+y)%2==0) -1 else 0xff000000.toInt() }
-        for ((src,route) in listOf(empty to "empty",soft to "raster_soft_alpha",texture to "raster_texture")) {
+        assertEquals("vector_candidate", HdCraftGate.inspect(texture).route)
+        for ((src,route) in listOf(empty to "empty",soft to "raster_soft_alpha")) {
             val retained=WorkspaceHdVector.candidate(src,LayerCanvasRect(0f,0f,80f,80f),4f,null,HdInference { _,_,_-> error("Unexpected inference") })
             assertNull(retained.raster); assertEquals(route,retained.report["route"].toString().trim('"'))
         }

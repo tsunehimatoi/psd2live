@@ -109,18 +109,30 @@ internal fun ArtMeshMenu(
         }
         val rasterIds = state.previewModel?.analysis?.source?.layers.orEmpty().map { it.id.raw }.filter { id ->
             id !in state.deletedLayerIds && id !in state.layout.referenceLayerIds &&
-                state.layout.layerMaterials[id]?.let(state.layout.materials::item)?.kind != io.github.psd2live.project.MaterialKind.VECTOR
+                state.layout.layerMaterials[id]?.let(state.layout.materials::item)?.let { it.kind == io.github.psd2live.project.MaterialKind.VECTOR || it.hdOriginal != null } != true
         }
         val selectedRasters = rasterIds.filter { it in state.selectedLayerIds }
         if (selectedRasters.size > 1) add { FloatingMenuRow(tr("layers.hd.measureSelection", selectedRasters.size),
             { close(); viewModel.measureHdLayers(selectedRasters) }, enabled = editable) }
         if (rasterIds.size > 1) add { FloatingMenuRow(tr("layers.hd.measureProject", rasterIds.size),
             { close(); viewModel.measureHdLayers(rasterIds) }, enabled = editable) }
-        if (vectorMaterial != null) {
+        val recommendedIds = rasterIds + state.layout.hdReports.keys.filter { id ->
+            id !in state.deletedLayerIds && id !in state.layout.referenceLayerIds &&
+                state.layout.hdReports[id]?.get("status") == kotlinx.serialization.json.JsonPrimitive("preview")
+        }
+        if (recommendedIds.isNotEmpty()) add { FloatingMenuRow(tr("layers.hd.applyProject", recommendedIds.size),
+            { close(); viewModel.measureHdLayers(recommendedIds, applyRecommended = true) }, enabled = editable) }
+        val activeHd = state.layout.layerMaterials.filter { (id, material) -> id !in state.deletedLayerIds &&
+            state.layout.materials.item(material)?.hdOriginal != null }.keys
+        if (activeHd.isNotEmpty()) add { FloatingMenuRow(tr("layers.hd.restoreProject", activeHd.size),
+            { close(); viewModel.restoreHdLayers(activeHd) }, enabled = editable) }
+        if (linkedMaterial != null && state.layout.canSetResolution(linkedMaterial)) {
             add(highlight = editable) { FloatingMenuRow(tr("materials.menu.resolution"),
-                { close(); viewModel.requestSvgResolution(vectorMaterial.id) }, enabled = editable,
-                trailing = "${vectorMaterial.raster.width}×${vectorMaterial.raster.height}",
+                { close(); viewModel.requestSvgResolution(linkedMaterial.id) }, enabled = editable,
+                trailing = "${linkedMaterial.raster.width}×${linkedMaterial.raster.height}",
                 icon = { IconSelectionBounds(it, Modifier.size(12.dp)) }) }
+        }
+        if (vectorMaterial != null) {
             add(highlight = editable) { FloatingMenuRow(tr("layers.menu.splitSvg"),
                 { close(); viewModel.requestSvgSplit(vectorMaterial.id, layerId) }, enabled = editable,
                 icon = { IconMeshWireframe(it, Modifier.size(12.dp)) }) }

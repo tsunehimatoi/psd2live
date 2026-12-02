@@ -536,9 +536,11 @@ internal fun MaterialsPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
 						trailing = tr("references.inModel")))
 					if (item != null) add(MenuLine.Action(tr("references.mode.foreground"), { close(); vm.setLayoutReference(item.id) }, trailing = out))
 				}))
-				if (item?.kind == MaterialKind.VECTOR) {
+				if (item != null && state.layout.canSetResolution(item)) {
 					add(MenuLine.Action(tr("materials.menu.resolution"), { close(); vm.requestSvgResolution(item.id) },
 						trailing = "${item.raster.width}×${item.raster.height}"))
+				}
+				if (item?.kind == MaterialKind.VECTOR) {
 					add(MenuLine.Action(tr("svg.order.title"), { close(); vm.showSvgOrder(materialId = item.id) }))
 					add(MenuLine.Action(tr("materials.menu.splitSvg"), { close(); vm.requestSvgSplit(item.id) }))
 				}

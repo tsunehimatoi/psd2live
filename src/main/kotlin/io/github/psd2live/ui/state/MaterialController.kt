@@ -222,16 +222,22 @@ internal class MaterialController(
 		if (restore) io.github.psd2live.application.WorkspaceHdVector.REVERT else io.github.psd2live.application.WorkspaceHdVector.UPGRADE,
 		kotlinx.serialization.json.buildJsonObject { put("layer_ids", strings(listOf(layerId))) })
 
-    fun measureHdLayers(layerIds: Collection<String>) {
+    fun measureHdLayers(layerIds: Collection<String>, applyRecommended: Boolean = false) = batchHd(layerIds,
+        if (applyRecommended) io.github.psd2live.application.WorkspaceHdVector.RECOMMEND else io.github.psd2live.application.WorkspaceHdVector.UPGRADE,
+        if (applyRecommended) "layers.hd.applyProject" else "layers.hd.measureSelection")
+
+    fun restoreHdLayers(layerIds: Collection<String>) = batchHd(layerIds, io.github.psd2live.application.WorkspaceHdVector.REVERT, "layers.hd.restoreProject")
+
+    private fun batchHd(layerIds: Collection<String>, operation: String, label: String) {
         val port = documentPort()?.takeUnless { fieldsOpen() } ?: return
         val ids = layerIds.distinct()
         if (ids.isEmpty()) return
         val edits = ids.chunked(128).map { batch ->
-            io.github.psd2live.application.WorkspaceDocumentOperation(io.github.psd2live.application.WorkspaceHdVector.UPGRADE,
+            io.github.psd2live.application.WorkspaceDocumentOperation(operation,
                 buildJsonObject { put("layer_ids", strings(batch)) })
         }
         runWorkspaceCommand(onFinished = {}) { state ->
-            port.applyDocumentEdits(state, tr("layers.hd.measureSelection", ids.size), edits, MutationAuthor.USER)
+            port.applyDocumentEdits(state, tr(label, ids.size), edits, MutationAuthor.USER)
         }
     }
 

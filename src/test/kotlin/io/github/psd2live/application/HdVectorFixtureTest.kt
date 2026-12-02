@@ -94,7 +94,7 @@ class HdVectorFixtureTest {
         for (text in rows) {
             val row=Json.parseToJsonElement(text).jsonObject
             val part=row["part"]!!.jsonPrimitive.content
-            val expected=part in setOf("ds_sclera","tml_sclera","ds_tail") && row["mode"]!!.jsonPrimitive.content=="crop_auto"
+            val expected=part in setOf("ds_sclera","tml_sclera","ds_tail","ds_face") && row["mode"]!!.jsonPrimitive.content=="crop_auto"
             assertEquals(expected,row["pass"]!!.jsonPrimitive.boolean,text)
             if (part=="eliza_blush") assertEquals("raster_soft_alpha",row["route"]!!.jsonPrimitive.content)
             if (part=="ds_lash" && row["mode"]!!.jsonPrimitive.content=="crop_auto")
@@ -179,6 +179,11 @@ class HdVectorFixtureTest {
             assertEquals(doc.layout.layerMaterials, measured.layout.layerMaterials)
             assertEquals("candidate", measured.layout.hdReports.getValue("face").getValue("status").jsonPrimitive.content)
             val selected = buildJsonObject { putJsonArray("layer_ids") { add("face") } }
+            val recommended = WorkspaceHdVector.apply(WorkspaceDocumentOperation(WorkspaceHdVector.RECOMMEND, selected),
+                measured, model, WorkspaceRasterWork.Direct, HdInference { _, _, _ -> error("A measured candidate must reuse its stored source and artwork") })
+            assertEquals("adopted", recommended.layout.hdReports.getValue("face").getValue("status").jsonPrimitive.content)
+            val recommendedRestored = WorkspaceDocumentEdits.apply(WorkspaceDocumentOperation(WorkspaceHdVector.REVERT, selected), recommended, model)
+            assertContentEquals(eye.rgba, recommendedRestored.source.layers.single { it.id.raw == "face" }.raster.rgba)
             val preview=WorkspaceDocumentEdits.apply(WorkspaceDocumentOperation(WorkspaceHdVector.PREVIEW, selected),measured,model)
             assertEquals("preview", preview.layout.hdReports.getValue("face").getValue("status").jsonPrimitive.content)
             val upgraded=WorkspaceDocumentEdits.apply(WorkspaceDocumentOperation(WorkspaceHdVector.ADOPT, selected),preview,model)
@@ -200,7 +205,8 @@ class HdVectorFixtureTest {
                 assertEquals("image/png",field("Content-Type")); assertTrue(field("Content-Length")!!.toInt()>0)
             }
             val item=upgraded.layout.materials.item(upgraded.layout.layerMaterials.getValue("face"))!!
-            assertEquals(MaterialKind.VECTOR,item.kind,upgraded.layout.hdReports.toString())
+            assertEquals(MaterialKind.BITMAP,item.kind,upgraded.layout.hdReports.toString())
+            assertEquals(HdFusion.SOFT, upgraded.layout.hdCandidates.getValue("face").track)
             assertEquals(place,item.placement)
             assertEquals("raster_soft_alpha",upgraded.layout.hdReports.getValue("hair")["route"]!!.jsonPrimitive.content)
             assertSame(blush,upgraded.source.layers.single { it.id.raw=="hair" }.raster)
@@ -273,8 +279,12 @@ class HdVectorFixtureTest {
                     val result = if (route=="vector_candidate")
                         WorkspaceHdVector.redraw(frame.copy(matte=expectedMatte,contrastMatte=expectedMatte),place,2f,null,client)
                     else WorkspaceHdVector.candidate(src,place,2f,null,client)
-                    val expected = mode=="crop_auto" && part in setOf("ds_sclera","tml_sclera","ds_tail")
-                    assertEquals(expected,result.raster!=null,part+" "+mode+" "+result.report)
+                    if (mode == "crop_auto" && part in setOf("ds_sclera","tml_sclera","ds_tail","ds_face")) assertNotNull(result.raster,part)
+                    if (part == "ds_sclera" && mode == "crop_white") {
+                        assertNotNull(result.raster); assertEquals(HdFusion.HYBRID,result.track)
+                    }
+                    if (part == "eliza_blush") assertNull(result.raster)
+                    if (result.raster != null) assertEquals(place, WorkspaceVectorDrawing.viewBox(requireNotNull(result.svg)))
                     if (route!="vector_candidate") assertEquals(before,calls)
                 }
             }
@@ -286,7 +296,7 @@ class HdVectorFixtureTest {
             val (src,_,geo) = fixture(part)
             val rgb = color(geo.getValue("modes").jsonObject.getValue(mode).jsonObject)
             val frame = HdLayerFrame.frame(src)!!
-            val actual = ImageIO.read(frame.upload(rgb).inputStream())
+            val actual = ImageIO.read(frame.upload(rgb, cleaned = src).inputStream())
             val expected = ImageIO.read(bench.resolve("samples").resolve(part).resolve(mode+".png").toFile())
             assertFalse(actual.colorModel.hasAlpha())
             val w = actual.width

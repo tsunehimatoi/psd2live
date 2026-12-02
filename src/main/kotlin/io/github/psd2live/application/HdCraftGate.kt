@@ -9,7 +9,9 @@ internal object HdCraftGate {
         val pass get() = reasons.isEmpty()
     }
 
-    fun inspect(src: LayerRaster): Inspection {
+    fun inspect(src: LayerRaster): Inspection = HdFusion.inspect(src)
+
+    fun inspectStructure(src: LayerRaster): Inspection {
         val grid = HdMask(src.width, src.height)
         val a = IntArray(grid.size) { src.channel(it, 3) }
         val peak = a.maxOrNull() ?: 0

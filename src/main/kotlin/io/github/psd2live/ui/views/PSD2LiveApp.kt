@@ -812,7 +812,7 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 			val pose = if (state.activeCanvas.mode == io.github.psd2live.ui.state.CanvasMode.PREVIEW) state.previewParameterValues else state.parameterValues
 			io.github.psd2live.ui.components.HdComparisonDialog(id, pose, state.layout.layerMaterials[id]?.let(state.layout.materials::item)?.hdOriginal == null, viewModel)
 		}
-		if (resolutionMaterial != null && resolutionMaterial.kind == io.github.psd2live.project.MaterialKind.VECTOR) {
+		if (resolutionMaterial != null && state.layout.canSetResolution(resolutionMaterial)) {
 			val approxDensity = resolutionMaterial.placement?.takeIf { it.width > 0 }?.let {
 				resolutionMaterial.raster.width.toFloat() / it.width.toFloat()
 			}

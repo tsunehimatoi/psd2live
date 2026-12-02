@@ -740,12 +740,15 @@ internal object WorkspaceAtlasFootprints {
     private class Covered(val rasterWidth: Int, val rasterHeight: Int, val triangles: MutableList<FloatArray> = ArrayList())
 
     /** Every textured mesh's triangles in its layer's raster pixels, by layer. */
-    private fun covered(model: RigPreviewModel): Map<String, Covered> {
+    internal fun trianglesForLayer(model: RigPreviewModel, id: String): List<FloatArray> = covered(model, id)[id]?.triangles.orEmpty()
+
+    private fun covered(model: RigPreviewModel, only: String? = null): Map<String, Covered> {
         val atlas = model.atlas
         val out = LinkedHashMap<String, Covered>()
         for (drawable in model.rig.puppet.drawables) {
             val mesh = drawable.mesh ?: continue
             val layerId = model.rig.layerIdByDrawableId[drawable.id.raw] ?: continue
+            if (only != null && layerId != only) continue
             val at = atlas.placementByLayerId[layerId] ?: continue
             val page = atlas.pages.getOrNull(at.page)?.image ?: continue
             val covered = out.getOrPut(layerId) {

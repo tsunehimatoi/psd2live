@@ -94,10 +94,11 @@ internal object WorkspaceVectorDrawing {
      * strips BOM/benign DOCTYPE, normalises namespace prefixes, ensures a positive `viewBox`, removes fixed
      * root `width`/`height` so `SVGDOM.setContainerSize` scales to any resolution, and computes natural pixel size.
      */
-    fun prepareExternal(svg: String): PreparedSvg {
+    fun prepareExternal(svg: String, modelDrawing: Boolean = false): PreparedSvg {
         val document = parse(svg)
         normalizePrefixes(document)
         val root = document.documentElement
+        if (modelDrawing) HdSvgCompatibility.normalize(root)
         normalizeStops(root)
         val explicitW = parseLengthPx(root.getAttribute("width"))
         val explicitH = parseLengthPx(root.getAttribute("height"))

@@ -7047,7 +7047,8 @@ class PSD2LiveViewModel : AutoCloseable {
         it.copy(svgOrderRequest = if (layerId == null && materialId == null) null else SvgOrderRequest(layerId, materialId))
     }
     fun previewHd(id: String) { showHdComparison(null); materials.previewHd(id) }
-    fun measureHdLayers(ids: Collection<String>) = materials.measureHdLayers(ids)
+    fun restoreHdLayers(ids: Collection<String>) = materials.restoreHdLayers(ids)
+    fun measureHdLayers(ids: Collection<String>, applyRecommended: Boolean = false) = materials.measureHdLayers(ids, applyRecommended)
 	fun showHdComparison(id: String?) = updateState { it.copy(hdComparisonLayerId = id) }
 	fun adoptHd(id: String) { showHdComparison(null); materials.adoptHd(id) }
 

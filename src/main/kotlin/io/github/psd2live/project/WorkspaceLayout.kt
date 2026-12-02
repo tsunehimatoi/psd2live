@@ -10,7 +10,7 @@ import org.umamo.format.art.LayerRaster
 import org.umamo.runtime.model.Parameter
 
 /** A measured candidate remains separate from the editable material library until preview or adoption. */
-data class HdLayerCandidate(val svg: String, val source: String, val density: Float)
+data class HdLayerCandidate(val svg: String, val source: String, val density: Float, val track: String = "pure_vector")
 
 /**
  * The document's Layout state: what the material library holds, which source layers come from which material, the
@@ -43,6 +43,15 @@ data class WorkspaceLayout(
 	val hdCandidates: Map<String, HdLayerCandidate> = emptyMap(),
 ) {
 	val isEmpty: Boolean get() = this == Empty
+
+	fun hdRasterRecipe(item: MaterialItem): HdLayerCandidate? {
+		if (item.kind != MaterialKind.BITMAP || item.hdOriginal == null) return null
+		return layerMaterials.entries.firstNotNullOfOrNull { (layerId, materialId) ->
+			if (materialId == item.id) hdCandidates[layerId] else null
+		}
+	}
+
+	fun canSetResolution(item: MaterialItem): Boolean = item.kind == MaterialKind.VECTOR || hdRasterRecipe(item) != null
 
 	/** The first reference image: the one the reference queries and renders compare against. */
 	val reference: LayoutReference? get() = references.firstOrNull()
@@ -297,6 +306,7 @@ internal object WorkspaceLayoutCodec {
 			if (layout.hdCandidates.isNotEmpty()) putJsonObject("hdCandidates") {
 				for ((id, item) in layout.hdCandidates.toSortedMap()) putJsonObject(id) {
 					put("svg", item.svg); put("source", item.source); put("density", item.density)
+					if (item.track != "pure_vector") put("track", item.track)
 				}
 			}
 			val generation = layout.generation
@@ -421,7 +431,7 @@ internal object WorkspaceLayoutCodec {
 			hdCandidates = layout?.get("hdCandidates")?.jsonObject?.mapValues { (_, item) ->
 				val value = item.jsonObject
 				HdLayerCandidate(value.getValue("svg").jsonPrimitive.content, value.getValue("source").jsonPrimitive.content,
-					value.getValue("density").jsonPrimitive.float)
+					value.getValue("density").jsonPrimitive.float, value["track"]?.jsonPrimitive?.content ?: "pure_vector")
 			}.orEmpty(),
 			referencePins = layout?.get("referencePins")?.jsonObject?.mapValues { ReferencePins.decode(it.value) }?.filterValues { it.isNotEmpty() }.orEmpty(),
 		)

@@ -23,14 +23,14 @@ internal data class HdLayerFrame(val source: LayerRaster, val tight: Rectangle, 
     val vw = tight.width * rw.toDouble() / cw * .5
     val vh = tight.height * rh.toDouble() / ch * .5
 
-    fun upload(rgb: Int): ByteArray {
+    fun upload(rgb: Int, cleaned: LayerRaster = HdFusion.clean(source)): ByteArray {
         val window = IntArray(cw * ch) { rgb }
         for (y in 0 until tight.height) for (x in 0 until tight.width) {
             val pixel = (tight.y + y) * source.width + tight.x + x
-            val alpha = source.channel(pixel, 3)
+            val alpha = cleaned.channel(pixel, 3)
             fun composite(channel: Int, shift: Int): Int {
                 val matteValue = rgb ushr shift and 255
-                return (source.channel(pixel, channel) * alpha + matteValue * (255 - alpha) + 127) / 255
+                return (cleaned.channel(pixel, channel) * alpha + matteValue * (255 - alpha) + 127) / 255
             }
             window[(margin + y) * cw + margin + x] = (composite(0, 16) shl 16) or (composite(1, 8) shl 8) or composite(2, 0)
         }
@@ -42,35 +42,44 @@ internal data class HdLayerFrame(val source: LayerRaster, val tight: Rectangle, 
         return png(square)
     }
 
-    data class Aligned(val svg: String, val ambiguousIds: Set<String>) {
-        fun compare(source: LayerRaster, native: LayerRaster, high: LayerRaster, matte: Int): HdCraftGate.Comparison {
-            val pixels = HdCraftGate.compareVectorUpscale(source, native, high, matte)
-            // A diagnostic render of one binding cannot certify a model SVG with ambiguous paint references.
-            return if (ambiguousIds.isEmpty()) pixels else pixels.copy(reasons = pixels.reasons + "ambiguous_svg_id")
-        }
+    data class Aligned(val svg: String) {
+        fun compare(source: LayerRaster, native: LayerRaster, high: LayerRaster, matte: Int) =
+            HdCraftGate.compareVectorUpscale(source, native, high, matte)
     }
 
     /** Use the full original placement, including any transparent inset already present in the raster. */
-    fun align(raw: String, rgb: Int, place: LayerCanvasRect, checkpoint: () -> Unit = {}): Aligned {
-        val normalized = WorkspaceVectorDrawing.prepareExternal(raw)
+    fun align(raw: String, rgb: Int, place: LayerCanvasRect, modelRect: LayerCanvasRect? = null, checkpoint: () -> Unit = {}): Aligned {
+        val normalized = WorkspaceVectorDrawing.prepareExternal(raw, modelDrawing = true)
         require(normalized.viewBox == LayerCanvasRect(0f, 0f, 1024f, 1024f)) { "Unexpected model viewBox" }
         val document = WorkspaceVectorDrawing.parse(normalized.svg)
         val root = document.documentElement
         requireLocalDrawing(root)
-        val ambiguous = disambiguatePaintIds(root)
         stripBackground(root, rgb, checkpoint)
         val unitX = place.width.toDouble() / source.width
         val unitY = place.height.toDouble() / source.height
-        val sx = tight.width * unitX / vw
-        val sy = tight.height * unitY / vh
-        val tx = place.left + tight.x * unitX - vx * sx
-        val ty = place.top + tight.y * unitY - vy * sy
+        val sx = modelRect?.width?.div(1024.0) ?: (tight.width * unitX / vw)
+        val sy = modelRect?.height?.div(1024.0) ?: (tight.height * unitY / vh)
+        val tx = modelRect?.left?.toDouble() ?: (place.left + tight.x * unitX - vx * sx)
+        val ty = modelRect?.top?.toDouble() ?: (place.top + tight.y * unitY - vy * sy)
+        return placed(root, place, sx, sy, tx, ty)
+    }
+
+    fun registerRefinement(svg: String, place: LayerCanvasRect): Aligned {
+        val prepared = WorkspaceVectorDrawing.prepareExternal(svg, modelDrawing = true)
+        require(prepared.viewBox == LayerCanvasRect(0f,0f,source.width.toFloat(),source.height.toFloat())) { "Refinement must use layer-local source coordinates" }
+        val root = WorkspaceVectorDrawing.parse(prepared.svg).documentElement
+        requireLocalDrawing(root)
+        return placed(root,place,place.width.toDouble()/source.width,place.height.toDouble()/source.height,place.left.toDouble(),place.top.toDouble())
+    }
+
+    private fun placed(root: Element, place: LayerCanvasRect, sx: Double, sy: Double, tx: Double, ty: Double): Aligned {
+        val document=root.ownerDocument
         val group = document.createElement("g")
         group.setAttribute("transform", "matrix(" + listOf(sx, 0, 0, sy, tx, ty).joinToString(" ") + ")")
         children(root).filter { it.tagName !in definitions }.forEach(group::appendChild)
         root.appendChild(group)
         root.setAttribute("viewBox", listOf(place.left, place.top, place.width, place.height).joinToString(" "))
-        return Aligned(WorkspaceVectorDrawing.write(document), ambiguous)
+        return Aligned(WorkspaceVectorDrawing.write(document))
     }
 
     companion object {
@@ -148,26 +157,6 @@ internal data class HdLayerFrame(val source: LayerRaster, val tight: Rectangle, 
             require(!value.contains("@import", ignoreCase = true) && paintUrl.findAll(value).all {
                 it.groupValues[1].trim().trim('"', '\'').startsWith("#")
             }) { "Expected local SVG paint" }
-        }
-
-        /** Some captures reuse a gradient ID as the name of a later group. Skia binds the last
-         * occurrence and paints its users black. Keep the first SVG ID target and name the later group uniquely. */
-        private fun disambiguatePaintIds(root: Element): Set<String> {
-            val elements = root.getElementsByTagName("*")
-            val ids = (0 until elements.length).map { elements.item(it) as Element }
-                .filter { it.hasAttribute("id") }.groupBy { it.getAttribute("id") }
-            val taken = ids.keys.toMutableSet()
-            val ambiguous = ids.filterValues { it.size > 1 }
-            for ((id, matches) in ambiguous) {
-                require(matches.first().tagName in setOf("linearGradient", "radialGradient") &&
-                    matches.drop(1).all { it.tagName == "g" }) { "Ambiguous model SVG identifier" }
-                for (group in matches.drop(1)) {
-                    var n = 1
-                    while (!taken.add(id + "-group-" + n)) n++
-                    group.setAttribute("id", id + "-group-" + n)
-                }
-            }
-            return ambiguous.keys
         }
 
         private fun leaves(root: Element): List<Element> = buildList {

@@ -763,7 +763,7 @@ internal fun LayersTableView(
 									shared = state.layout.layerMaterials.count { it.value == material.id },
 									onOpen = { viewModel.openMaterialEditor(material.id) },
 									onUnlink = { viewModel.unlinkMaterials(listOf(layerId)) },
-									onResolution = if (isVector) ({ viewModel.requestSvgResolution(material.id) }) else null,
+									onResolution = if (state.layout.canSetResolution(material)) ({ viewModel.requestSvgResolution(material.id) }) else null,
 									onSplitSvg = if (isVector) ({ viewModel.requestSvgSplit(material.id, layerId) }) else null,
 									hdAction = when {
 											material.hdOriginal != null -> "layers.hd.restore" to { viewModel.vectorizeHd(layerId, true) }

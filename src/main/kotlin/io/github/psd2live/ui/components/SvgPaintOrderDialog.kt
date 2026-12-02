@@ -49,7 +49,6 @@ internal fun SvgPaintOrderDialog(name: String, svg: String?, original: LayerRast
                             matte.substring(1).toInt(16)
                         }
                         val aligned = frame.align(bytes.decodeToString(throwOnInvalidSequence = true), color, rect)
-                        require(aligned.ambiguousIds.isEmpty()) { tr("svg.order.ambiguous") }
                         aligned.svg
                     }
                 } ?: svg ?: return@withContext null

@@ -57,6 +57,9 @@ internal object WorkspaceLayoutOperations {
     /** Request schemas and descriptions of the material edits. */
     val materialSchemas: Map<String, JsonObject> = mapOf(
         WorkspaceHdVector.UPGRADE to schema(state + mapOf("layer_ids" to strings(1,128), "density" to range(WorkspaceDrawingEdits.MIN_DENSITY,WorkspaceDrawingEdits.MAX_DENSITY)), listOf("state","layer_ids")),
+        WorkspaceHdVector.RECOMMEND to schema(state + mapOf("layer_ids" to strings(1,128), "density" to range(WorkspaceDrawingEdits.MIN_DENSITY,WorkspaceDrawingEdits.MAX_DENSITY)), listOf("state","layer_ids")),
+        WorkspaceHdVector.RECORDING to schema(state + mapOf("layer_ids" to strings(1,1), "source_key" to string(), "svg" to string(),
+            "matte" to string(), "model_rect" to rect, "refinement_svg" to string(), "refinement_kind" to choices("ink","iris","silhouette","soft_silhouette"), "density" to range(WorkspaceDrawingEdits.MIN_DENSITY,WorkspaceDrawingEdits.MAX_DENSITY)), listOf("state","layer_ids","source_key","svg","matte")),
         WorkspaceHdVector.REVERT to schema(state + mapOf("layer_ids" to strings(1,128)), listOf("state","layer_ids")),
         WorkspaceHdVector.PREVIEW to schema(state + mapOf("layer_ids" to strings(1,128)), listOf("state","layer_ids")),
         WorkspaceHdVector.ADOPT to schema(state + mapOf("layer_ids" to strings(1,128)), listOf("state","layer_ids")),
@@ -161,6 +164,8 @@ internal object WorkspaceLayoutOperations {
     )
 
     val materialDescriptions: Map<String, String> = mapOf(
+        WorkspaceHdVector.RECOMMEND to "Measure and apply recommended HD artwork with reversible original pixels and frozen rig geometry. Defaults to adaptive 4x–8x.",
+        WorkspaceHdVector.RECORDING to "Measure a local recorded model response against the same source (WIDTHxHEIGHT:SHA256 of RGBA), using its actual matte and optional full model viewport in canvas units. No inference.",
         WorkspaceHdVector.UPGRADE to "Measure SVG candidates at native and 4x resolution. The layer keeps its original raster. Inspect material_hd_report, preview the candidate in its rig and explicitly adopt it after visual review.",
         WorkspaceHdVector.PREVIEW to "Display a measured candidate on its original layer in the current rig for visual inspection. material_revert_hd restores the source for comparison. No inference is needed.",
         WorkspaceHdVector.ADOPT to "Explicitly adopt a previously measured candidate after visual review in its original group and pose. Its original raster remains recoverable.",
@@ -247,6 +252,8 @@ internal object WorkspaceLayoutOperations {
         WorkspaceMaterialEdits.RENAME -> "Renamed material"
         WorkspaceMaterialEdits.DELETE -> "Deleted materials"
         WorkspaceMaterialEdits.TAG -> "Tagged materials"
+        WorkspaceHdVector.RECOMMEND -> "Applied recommended HD artwork"
+        WorkspaceHdVector.RECORDING -> "Measured recorded HD artwork"
         WorkspaceHdVector.UPGRADE -> "Checked layers for HD vector replacement"
         WorkspaceHdVector.PREVIEW -> "Previewed measured candidate on original layer"
         WorkspaceHdVector.ADOPT -> "Adopted visually reviewed HD candidate"

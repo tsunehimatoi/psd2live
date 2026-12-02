@@ -370,7 +370,9 @@ internal object WorkspaceMaterialEdits {
                    density: Float? = null): WorkspaceDocument {
         val library = document.layout.materials
         val item = library.item(id) ?: throw IllegalArgumentException("Material not found: $id")
-        require(item.kind == MaterialKind.VECTOR) { "Only a vector material has a resolution: $id" }
+        val recipe = document.layout.hdRasterRecipe(item)
+        val drawing = recipe?.svg ?: item.svg
+        require(drawing != null && (item.kind == MaterialKind.VECTOR || recipe != null)) { "Material has no scalable drawing: $id" }
         val explicitSize = width != null || height != null
         require(explicitSize xor (density != null)) { "Give width and height, or density, not both" }
         val (targetW, targetH) = if (explicitSize) {
@@ -388,12 +390,13 @@ internal object WorkspaceMaterialEdits {
             }
             val refs = references(document, setOf(id))[id].orEmpty()
             val rects = refs.mapNotNull { layerId -> document.source.layers.firstOrNull { it.id.raw == layerId }?.displayedRect() }
-            val spanW = rects.maxOfOrNull { it.width } ?: item.placement?.width ?: WorkspaceVectorDrawing.viewBox(requireNotNull(item.svg)).width
-            val spanH = rects.maxOfOrNull { it.height } ?: item.placement?.height ?: WorkspaceVectorDrawing.viewBox(requireNotNull(item.svg)).height
+            val spanW = rects.maxOfOrNull { it.width } ?: item.placement?.width ?: WorkspaceVectorDrawing.viewBox(drawing).width
+            val spanH = rects.maxOfOrNull { it.height } ?: item.placement?.height ?: WorkspaceVectorDrawing.viewBox(drawing).height
             WorkspaceVectorDrawing.clampRasterSize(spanW * d, spanH * d)
         }
         if (item.raster.width == targetW && item.raster.height == targetH) return document
-        val raster = WorkspaceVectorDrawing.render(requireNotNull(item.svg), document.layout.drawingKit, targetW, targetH)
+        val guide = WorkspaceVectorDrawing.render(drawing, document.layout.drawingKit, targetW, targetH)
+        val raster = if (recipe == null) guide else HdFusion.render(recipe.track, requireNotNull(item.hdOriginal), guide)
         var next = document.withLibrary(library.copy(items = library.items.map { if (it.id == id) it.copy(raster = raster) else it }))
         for (layer in references(document, setOf(id))[id].orEmpty()) next = WorkspaceDocumentEdits.replaceImage(next, model, layer, raster)
         return next
