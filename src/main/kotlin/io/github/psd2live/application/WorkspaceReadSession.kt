@@ -213,7 +213,8 @@ internal class WorkspaceReadSession(
         read.runtime.capture?.model?.let { io.github.psd2live.core.RigRegenerationCheckpoint.staleMerges(it) }.orEmpty()
     override fun skeletonBindingIssues(): List<io.github.psd2live.core.quality.SkeletonBindingIssue> {
         val captured = read.runtime.capture ?: return emptyList()
-        return io.github.psd2live.core.quality.SkeletonBindingQuality.issues(captured.model.rig.puppet, captured.document.rigEdits.skeleton)
+        return captured.model.rig.skeletonBinding?.issues
+            ?: io.github.psd2live.core.quality.SkeletonBindingQuality.issues(captured.model.rig.puppet, captured.document.rigEdits.skeleton)
     }
     override fun simulationBakeStale(sim: io.github.psd2live.core.sim.RigSimEdit): Boolean = capture().let {
         io.github.psd2live.core.sim.SimulationCatalog.stale(it.document.rigEdits, it.model.rig.puppet, sim)

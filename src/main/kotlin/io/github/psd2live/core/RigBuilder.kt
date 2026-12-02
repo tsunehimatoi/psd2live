@@ -223,7 +223,9 @@ data class BuiltRig(
     val modifierReport: kotlinx.serialization.json.JsonObject? = null,
     /** Native chain inventory for adapters that must keep the public identity independent of temporary numbering. */
     internal val generatedChains: List<io.github.psd2live.core.fit.HairChain> = emptyList(),
+    val skeletonInput: SkeletonBindingInput? = null,
 ) {
+    val skeletonBinding: ResolvedSkeletonBinding? by lazy { skeletonInput?.resolve(puppet) }
 	/** The source layer whose art [drawableId] shows: its own, or for a copy over the bangs its original's. */
 	fun layerOf(drawableId: String): String? =
 		layerIdByDrawableId[drawableId] ?: seeThroughCopies[drawableId]?.let(layerIdByDrawableId::get)
@@ -2054,7 +2056,7 @@ object RigBuilder {
 				}
 				return BuiltRig(skeletonPuppet, pageByDrawable, sourceBoundsByDrawable, layerIdByDrawable, faceCenterCanvas.first,
 					faceCenterCanvas.second, faceRig.radiusX, faceRig.radiusY, warnings, faceRig.initialAngleZ, unbound, primitiveSkins = skins,
-					seeThrough = seeThrough(skeletonPuppet), copiedDrawableIds = generatedCopies.toSet(), generatedChains = generatedChains)
+					seeThrough = seeThrough(skeletonPuppet), copiedDrawableIds = generatedCopies.toSet(), skeletonInput = skeleton?.let { SkeletonBindingInput(it, context.bodyFrame) }, generatedChains = generatedChains)
 			}
 			val skeletal = skeleton
 				?.let { RigBuildProfile.stage("skeleton") {
@@ -2081,7 +2083,7 @@ object RigBuilder {
 				faceRig.initialAngleZ,
 				unbound,
 				primitiveSkins = skins,
-				seeThrough = seeThrough(skeletonPuppet), copiedDrawableIds = generatedCopies.toSet(), generatedChains = generatedChains,
+				seeThrough = seeThrough(skeletonPuppet), copiedDrawableIds = generatedCopies.toSet(), skeletonInput = skeleton?.let { SkeletonBindingInput(it, context.bodyFrame) }, generatedChains = generatedChains,
 			)
 		}
 		if (stages == null) return finish()

@@ -26,6 +26,9 @@ class ModifierSkeletonScenario {
     @Test fun modernPresetThenSkeleton() = verifySkeleton("modern-full", bindFirst = false)
     @Test fun skeletonThenLegacyPreset() = verifySkeleton("legacy-full", bindFirst = true)
 
+    @Test fun legacyPresetThenSkeleton() = verifySkeleton("legacy-full", bindFirst = false)
+    @Test fun skeletonThenModernPreset() = verifySkeleton("modern-full", bindFirst = true)
+
     private fun manifest(): Path {
         fun layer(id: String, x: Int, y: Int, w: Int, h: Int, vararg tags: String): JsonObject {
             val png = "$id.png"
@@ -51,6 +54,9 @@ class ModifierSkeletonScenario {
         edit("generate preset", "rig_generate", req("preset_group" to preset))
         if (!bindFirst) edit("bind skeleton after generation", "skeleton_auto", req())
         val arm = mesh("sleeve_r")
+        val binding = requireNotNull(now.model.rig.skeletonBinding)
+        assertTrue(binding.meshes[arm] == io.github.psd2live.core.SkeletonMount.BoneHierarchy, "arm parent: ${puppet.drawables.single { it.id.raw == arm }.parentDeformerId}")
+        assertTrue(binding.issues.none { it.mesh == arm })
         assertTrue(puppet.parameters.any { it.id.raw == "ParamArmRA" })
         assertTrue(puppet.deformers.any { it.id.raw.startsWith("DeformSkel_") })
         assertTrue(motion(arm, "ParamArmRA", 45f) > 10)

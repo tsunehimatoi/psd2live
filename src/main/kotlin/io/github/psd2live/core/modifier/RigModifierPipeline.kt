@@ -64,10 +64,10 @@ internal object RigModifierPipeline {
                 progress.update("Evaluating modifier stack", .85)
             }
         }
-        val puppet = ModifierSkeletonBake.apply(PuppetIr.toPuppet(result.rig), stack, base.analysis, config, pipeline.meshCache)
+        val (puppet, binding) = ModifierSkeletonBake.apply(PuppetIr.toPuppet(result.rig), stack, base.analysis, config, pipeline.meshCache)
         val output = RigIrCompiler.completeDeferredMotionTracks(input, result.rig, puppet.parameters, config)
         val evaluated = base.rig.withModifierMeshes(puppet, output.textures.tileArt)
-            .copy(modifierOutput = output, modifierReport = result.report())
+            .copy(modifierOutput = output, modifierReport = result.report(), skeletonInput = binding)
         val extra = RigModifierRasterAssets.layers(evaluated, config).filterNot { it.source.id.raw in base.atlas.placementByLayerId }
         val appended = RigModifierRasterAssets.append(base.atlas, extra, config)
         val arranged = RigModifierRasterAssets.arranged(extra, config)

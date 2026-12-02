@@ -38,7 +38,7 @@ object SkeletonBindingQuality {
 
 	/** The findings for [model], the finished rig, and [spec], the document's skeleton; bindings first, in bone order. */
 	fun issues(model: PuppetModel, spec: SkeletonSpec?): List<SkeletonBindingIssue> {
-		if (spec == null || !spec.enabled || model.deformers.none { it.id == SkeletonRig.bodyId }) return emptyList()
+		if (spec == null || !spec.enabled) return emptyList()
 		val present = model.drawables.mapTo(HashSet()) { it.id.raw }
 		val out = ArrayList<SkeletonBindingIssue>()
 		val unskinned = SkeletonCanvasSkin.unskinned(model, spec)

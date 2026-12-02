@@ -157,10 +157,7 @@ internal object RigIrCompiler {
 	 */
 	private fun advanced(rig: BuiltRig, config: PipelineConfig, base: RigIR, simulations: Boolean): AdvancedIR {
 		val model = rig.puppet
-		val bones = config.rigEdits.skeleton?.let { spec ->
-			val frame = Bounds(0f, 0f, model.canvasWidth.coerceAtLeast(1f), model.canvasHeight.coerceAtLeast(1f))
-			runCatching { SkeletonRig.virtualBones(model, spec, frame) }.getOrElse { emptyList() }
-		}.orEmpty()
+		val bones = rig.skeletonBinding?.virtualBones.orEmpty()
 		val sims = if (!simulations) null else io.github.psd2live.core.sim.SimExport.export(model, config.rigEdits.simEdits,
 			base.parameters.mapTo(HashSet()) { it.id }, base.physics.groups.mapTo(HashSet()) { it.id })
 		return AdvancedIR(
