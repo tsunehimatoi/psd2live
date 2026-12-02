@@ -11,9 +11,13 @@ import kotlin.math.abs
  * straight contour sections fixed. The pose mask pins rigid handles and closed contact points.
  */
 internal class SkeletonSurfaceFairing(rest: FloatArray, triangles: IntArray) {
-	private val neighbors = Array(rest.size / 2) { mutableListOf<Pair<Int, Double>>() }
-	private val surface = Array(rest.size / 2) { mutableListOf<Pair<Int, Double>>() }
-	init {
+    private val offsets = IntArray(rest.size / 2 + 1)
+    private val adjacent: IntArray
+    private val weights: DoubleArray
+
+    init {
+        val neighbors = Array(rest.size / 2) { mutableListOf<Pair<Int, Double>>() }
+        val surface = Array(rest.size / 2) { mutableListOf<Pair<Int, Double>>() }
 		val edges = HashMap<Long, Int>()
 		val cotangents = HashMap<Long, Double>()
 		for (i in triangles.indices step 3) for (k in 0..2) {
@@ -35,29 +39,53 @@ internal class SkeletonSurfaceFairing(rest: FloatArray, triangles: IntArray) {
 			val length = hypot((rest[a * 2] - rest[b * 2]).toDouble(), (rest[a * 2 + 1] - rest[b * 2 + 1]).toDouble()).coerceAtLeast(1e-6)
 			neighbors[a] += b to length; neighbors[b] += a to length
 		}
-	}
+        // Two contour neighbours interpolate by opposite edge length. Leave junctions fixed.
+        for (v in surface.indices) {
+            val boundary = neighbors[v]
+            if (boundary.isNotEmpty()) {
+                surface[v].clear()
+                if (boundary.size == 2) {
+                    surface[v].add(boundary[0].first to boundary[1].second)
+                    surface[v].add(boundary[1].first to boundary[0].second)
+                }
+            }
+            offsets[v + 1] = offsets[v] + surface[v].size
+        }
+        adjacent = IntArray(offsets.last())
+        weights = DoubleArray(adjacent.size)
+        for (v in surface.indices) {
+            val sum = surface[v].sumOf { it.second }
+            for ((index, edge) in surface[v].withIndex()) {
+                adjacent[offsets[v] + index] = edge.first * 2
+                weights[offsets[v] + index] = edge.second / sum
+            }
+        }
+    }
 
-	fun apply(points: FloatArray, mask: DoubleArray) {
-		if (mask.none { it > 0.0 }) return
-		var source = points.copyOf(); var destination = FloatArray(points.size)
-		repeat(4) {
-			for (coefficient in doubleArrayOf(.5, -1.0 / 1.9)) {
-				source.copyInto(destination)
-				for (v in neighbors.indices) {
-					if (mask[v] <= 0.0 || surface[v].isEmpty()) continue
-					for (axis in 0..1) {
-						val average = if (neighbors[v].size == 2) {
-							val (a, la) = neighbors[v][0]; val (b, lb) = neighbors[v][1]
-							(source[a * 2 + axis] * lb + source[b * 2 + axis] * la) / (la + lb)
-						} else if (neighbors[v].isEmpty()) {
-							surface[v].sumOf { (next, weight) -> source[next * 2 + axis] * weight } / surface[v].sumOf { it.second }
-						} else source[v * 2 + axis].toDouble() // keep non-manifold boundary junctions fixed
-						destination[v * 2 + axis] = (source[v * 2 + axis] + coefficient * mask[v] * (average - source[v * 2 + axis])).toFloat()
-					}
-				}
-				val swap = source; source = destination; destination = swap
-			}
-		}
-		source.copyInto(points)
-	}
+    fun apply(points: FloatArray, mask: DoubleArray) {
+        val active = IntArray(mask.size)
+        var count = 0
+        for (v in mask.indices) if (mask[v] > 0.0 && offsets[v] < offsets[v + 1]) active[count++] = v
+        if (count == 0) return
+        var source = points
+        var destination = points.copyOf()
+        repeat(8) { pass ->
+            val coefficient = if (pass % 2 == 0) .5 else -1.0 / 1.9
+            for (index in 0 until count) {
+                val v = active[index]
+                var x = 0.0
+                var y = 0.0
+                for (j in offsets[v] until offsets[v + 1]) {
+                    x += source[adjacent[j]] * weights[j]
+                    y += source[adjacent[j] + 1] * weights[j]
+                }
+                val gain = coefficient * mask[v]
+                destination[2 * v] = (source[2 * v] + gain * (x - source[2 * v])).toFloat()
+                destination[2 * v + 1] = (source[2 * v + 1] + gain * (y - source[2 * v + 1])).toFloat()
+            }
+            val swap = source
+            source = destination
+            destination = swap
+        }
+    }
 }

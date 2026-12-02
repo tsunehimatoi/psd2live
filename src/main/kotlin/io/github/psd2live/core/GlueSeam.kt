@@ -1,5 +1,8 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.Ints
+
 import org.umamo.edit.MeshElement
 import org.umamo.edit.MeshRefinementOps
 import org.umamo.edit.MeshTopology
@@ -51,6 +54,17 @@ internal fun planGlueWelds(
     tolerance: Float,
     targetUsed: Set<Int> = emptySet(),
 ): List<GlueWeldPlan> {
+    if (target.isEmpty()) return emptyList()
+    var left = target[0]
+    var right = target[0]
+    var top = target[1]
+    var bottom = target[1]
+    for (i in target.indices step 2) {
+        left = minOf(left, target[i])
+        right = maxOf(right, target[i])
+        top = minOf(top, target[i + 1])
+        bottom = maxOf(bottom, target[i + 1])
+    }
     val claimed = targetUsed.toHashSet()
     val outline = outlineEdges(targetIndices)
     val plans = ArrayList<GlueWeldPlan>()
@@ -59,6 +73,8 @@ internal fun planGlueWelds(
         if (seed !in 0 until source.size / 2) continue
         val x = source[seed * 2]
         val y = source[seed * 2 + 1]
+        // Neither a triangle nor an outline edge can reach a seed outside the expanded box.
+        if (x < left - tolerance || x > right + tolerance || y < top - tolerance || y > bottom + tolerance) continue
         val nearest = nearestVertex(target, x, y)
         if (nearest != null && nearest.second <= tolerance) {
             if (nearest.first in claimed) continue
@@ -128,6 +144,7 @@ internal fun weldGlueFrames(
     occupiedB: Set<Int> = emptySet(),
     fixedA: Boolean = false,
     fixedB: Boolean = false,
+    cache: RigStageCache? = null,
 ): GlueFrameWeld {
     var frameA = startFrameA
     var frameB = startFrameB
@@ -144,11 +161,16 @@ internal fun weldGlueFrames(
         val targetMesh = working.drawables.first { it.id == targetId }.mesh ?: return
         val targetFrame = if (fromA) frameB else frameA
         val fixed = if (fromA) fixedB else fixedA
-        val plans = planGlueWelds(source, seeds - usedSource, targetFrame, targetMesh.indices, tolerance, usedTarget)
+        val freeSeeds = seeds - usedSource
+        fun plan() = planGlueWelds(source, freeSeeds, targetFrame, targetMesh.indices, tolerance, usedTarget)
             .filter { !fixed || it.existing != null }
+        val plans = cache?.get("skeleton seam plan", 32, listOf(Floats.of(source), freeSeeds, Floats.of(targetFrame),
+            Ints.of(targetMesh.indices), tolerance, usedTarget.toSet(), fixed), ::plan) ?: plan()
         if (plans.isEmpty()) return
         val partners = if (fixed) plans.map { it.existing } else {
-            val placed = GlueTargetEdit(targetMesh, targetFrame).apply(plans, tolerance)
+            fun place() = GlueTargetEdit(targetMesh, targetFrame).apply(plans, tolerance)
+            val placed = cache?.get("skeleton seam topology", 32, listOf(Floats.of(targetMesh.positions), Floats.of(targetMesh.uvs),
+                Ints.of(targetMesh.indices), Floats.of(targetFrame), plans, tolerance), ::place) ?: place()
             if (placed.edit != null) working = working.withMeshTopologyEdit(targetId, placed.edit)
             working = working.copy(drawables = working.drawables.map { if (it.id == targetId) it.copy(mesh = placed.mesh) else it })
             if (fromA) frameB = placed.frame else frameA = placed.frame

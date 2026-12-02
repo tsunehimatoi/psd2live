@@ -21,7 +21,7 @@ internal object SkeletonSkinModifier {
         composableKinds = setOf("mesh", "deformer", "part", "parameter", "glue", "vertex_group", "hierarchy"),
         authorContext = {
             ModifierAlgorithmContext(buildJsonObject {
-                source?.config?.rigEdits?.skeleton?.let { put("skeleton", it.toJson()) }
+                source?.config?.rigEdits?.skeleton?.let { put("skeleton", bakeSpec(it).toJson()) }
             })
         },
         plugin = ModifierAlgorithmPlugin { input, instance, checkpoint ->
@@ -29,7 +29,7 @@ internal object SkeletonSkinModifier {
             val skel = author.config.rigEdits.skeleton
             if (skel?.enabled != true) input else {
                 checkpoint()
-                val model = PuppetIr.toPuppet(input)
+                val model = RigBuildProfile.stage("skeleton: read puppet") { PuppetIr.toPuppet(input) }
                 val binding = bindingInput(model, author, skel)
                 var virtual = emptyList<Deformer.Rotation>()
                 val puppet = skin(model, binding, author) { virtual = it }
@@ -40,11 +40,20 @@ internal object SkeletonSkinModifier {
                         rule.id !in author.config.rigEdits.disabledPhysicsIds && rule.outputParameters.none { it in claimed } &&
                             input.physics.groups.none { it.id == rule.id }
                     }
-                val generated = input.withPuppet(puppet)
+                val generated = RigBuildProfile.stage("skeleton: write puppet") { input.withPuppet(puppet) }
                 generated.copy(advanced = generated.advanced.copy(virtualBones = virtual.map { PuppetIr.deformerToIr(it) as io.github.psd2live.format.model.Deformer.Rotation }), physics = input.physics.copy(groups = input.physics.groups + rules.map(Physics3Json::group)))
             }
         },
     )
+
+    /** Root joints have no parent band. Keep their authored widths for a future reparent. */
+    fun bakeSpec(spec: SkeletonSpec): SkeletonSpec {
+        val parents = SkeletonRig.jointParents(spec)
+        return spec.copy(bones = spec.bones.map { bone ->
+            if (bone.blendWidth != null && parents.containsKey(bone.id) && parents[bone.id] == null)
+                bone.copy(blendWidth = null) else bone
+        })
+    }
 
     fun bindingInput(model: PuppetModel, source: RigModifierSource, spec: SkeletonSpec): SkeletonBindingInput {
         val config = source.config
@@ -57,7 +66,7 @@ internal object SkeletonSkinModifier {
         val frames = frameIds.mapNotNull { canonical ->
             scaffold.resolve(canonical, targets)?.takeUnless { it == canonical }?.let { canonical to it }
         }.toMap()
-        val context = RigBuilder.rigContext(source.analysis, config.copy(generateDeformers = false), source.meshCache)
+        val context = source.skeletonContext
         return SkeletonBindingInput(spec, context.bodyFrame, frames)
     }
 
@@ -66,18 +75,18 @@ internal object SkeletonSkinModifier {
         val spec = binding.canonicalSpec()
         val config = source.config
         val frames = binding.frames
-        val canonical = ModelIdRemap(deformers = frames.entries.associate { (key, value) -> value to key }).model(model)
-        val context = RigBuilder.rigContext(source.analysis, config.copy(generateDeformers = false), source.meshCache)
+        val canonical = RigBuildProfile.stage("skeleton: resolve frames") { ModelIdRemap(deformers = frames.entries.associate { (key, value) -> value to key }).model(model) }
+        val context = source.skeletonContext
         val bound = SkeletonCanvasSkin.boundMeshes(config.rigEdits)
         // Public carriers are replaced by the anatomical hierarchy. Keep authored and instance-local parents.
         val carried = canonical.drawables.filter { it.id.raw in bound && it.parentDeformerId != null && it.parentDeformerId !in frameIds }
             .mapTo(hashSetOf()) { it.id.raw }
         val locked = RigBuilder.handEditedTopology(config) + SkeletonCanvasSkin.lockedTopology(canonical, config.rigEdits, carried)
         val remap = ModelIdRemap(deformers = frames)
-        val baked = SkeletonRig.apply(canonical, spec, context.bodyFrame, locked, context.stance, carried, source.meshCache) { removed ->
+        val baked = RigBuildProfile.stage("skeleton: bind limbs") { SkeletonRig.apply(canonical, spec, context.bodyFrame, locked, context.stance, carried, source.meshCache) { removed ->
             folded(removed.map { remap.deformer(it) as Deformer.Rotation })
-        }
-        val posed = SkeletonCanvasSkin.apply(baked, spec, carried)
+        } }
+        val posed = RigBuildProfile.stage("skeleton: canvas skin") { SkeletonCanvasSkin.cached(baked, spec, carried, source.meshCache) }
         val groups = spec.manualWeights.keys.filter { id -> posed.vertexGroups.none { it.drawableId.raw == id && it.kind == org.umamo.runtime.model.VertexGroupKind.BONE } }.flatMap { id ->
             val map = SkeletonManualWeights.capture(spec, posed, id) ?: return@flatMap emptyList()
             SkeletonManualWeights.treeIds(spec, id).map { bone ->

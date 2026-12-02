@@ -38,6 +38,7 @@ internal class SkeletonArap(private val rest: FloatArray, private val triangles:
 	private val rotationVertices: IntArray
 	private val rotationEdges: IntArray
 	private val movingFaces: IntArray
+	private val signedRestAreas: DoubleArray
 
 	init {
 		val weights = HashMap<Long, Double>()
@@ -91,6 +92,14 @@ internal class SkeletonArap(private val rest: FloatArray, private val triangles:
 		rotationVertices = rotates.indices.filter { rotates[it] }.toIntArray()
 		rotationEdges = edges.indices.filter { rotates[edgeA[it]] || rotates[edgeB[it]] }.toIntArray()
 		movingFaces = (triangles.indices step 3).filter { free[triangles[it]] || free[triangles[it + 1]] || free[triangles[it + 2]] }.toIntArray()
+        signedRestAreas = DoubleArray(movingFaces.size) { face ->
+            val i = movingFaces[face]
+            val a = triangles[i] * 2
+            val b = triangles[i + 1] * 2
+            val c = triangles[i + 2] * 2
+            (rest[b] - rest[a]).toDouble() * (rest[c + 1] - rest[a + 1]) -
+                (rest[b + 1] - rest[a + 1]).toDouble() * (rest[c] - rest[a])
+        }
 		val links = edges.filter { free[it.a] && free[it.b] }
 		linkWeights = DoubleArray(links.size) { links[it].weight }
 		envelope = if (factored && free.any { it }) Envelope(count, free, links.map { it.a to it.b }) else null
@@ -190,12 +199,21 @@ internal class SkeletonArap(private val rest: FloatArray, private val triangles:
 		val mirrorCross = DoubleArray(count)
 		val bx = DoubleArray(count)
 		val by = DoubleArray(count)
-		val nextX = DoubleArray(count)
-		val nextY = DoubleArray(count)
+		val nextX = x.copyOf()
+		val nextY = y.copyOf()
 		val factor = envelope?.factor({ diagonal[it] + penalty[it] }, linkWeights)
 		val scratch = DoubleArray(envelope?.order?.size ?: 0)
 		repeat(30) {
-			dot.fill(0.0); cross.fill(0.0); mirrorDot.fill(0.0); mirrorCross.fill(0.0); bx.fill(0.0); by.fill(0.0)
+			for (v in rotationVertices) {
+                dot[v] = 0.0
+                cross[v] = 0.0
+                mirrorDot[v] = 0.0
+                mirrorCross[v] = 0.0
+            }
+            for (v in freeVertices) {
+                bx[v] = 0.0
+                by[v] = 0.0
+            }
 			for (e in rotationEdges) {
 				val a = edgeA[e]; val b = edgeB[e]; val weight = edgeWeight[e]
 				val rx = edgeX[e]; val ry = edgeY[e]
@@ -203,9 +221,14 @@ internal class SkeletonArap(private val rest: FloatArray, private val triangles:
 				val d = weight * (rx * dx + ry * dy)
 				val t = weight * (rx * dy - ry * dx)
 				dot[a] += d; dot[b] += d; cross[a] += t; cross[b] += t
-				val md = weight * (rx * dx - ry * dy)
-				val mt = weight * (ry * dx + rx * dy)
-				mirrorDot[a] += md; mirrorDot[b] += md; mirrorCross[a] += mt; mirrorCross[b] += mt
+                if (folding[a] || folding[b]) {
+                    val md = weight * (rx * dx - ry * dy)
+                    val mt = weight * (ry * dx + rx * dy)
+                    mirrorDot[a] += md
+                    mirrorDot[b] += md
+                    mirrorCross[a] += mt
+                    mirrorCross[b] += mt
+                }
 			}
 			for (i in rotationVertices) {
 				val rotationLength = hypot(dot[i], cross[i])
@@ -231,7 +254,10 @@ internal class SkeletonArap(private val rest: FloatArray, private val triangles:
 			for (i in freeVertices) {
 				bx[i] += penalty[i] * guide[i * 2]; by[i] += penalty[i] * guide[i * 2 + 1]
 			}
-			x.copyInto(nextX); y.copyInto(nextY)
+			if (factor == null) for (v in freeVertices) {
+                nextX[v] = x[v]
+                nextY[v] = y[v]
+            }
 			if (factor != null) { envelope!!.solve(factor, bx, nextX, scratch); envelope.solve(factor, by, nextY, scratch) }
 			else { global(nextX, bx, penalty); global(nextY, by, penalty) }
 			val step = safeStep(x, y, nextX, nextY, folding)
@@ -254,7 +280,8 @@ internal class SkeletonArap(private val rest: FloatArray, private val triangles:
 	 */
 	private fun safeStep(x: DoubleArray, y: DoubleArray, nx: DoubleArray, ny: DoubleArray, folding: BooleanArray): Double {
 		var step = 1.0
-		for (i in movingFaces) {
+		for (face in movingFaces.indices) {
+			val i = movingFaces[face]
 			val a = triangles[i]; val b = triangles[i + 1]; val c = triangles[i + 2]
 			// Include faces bridging the fold and its transition. Even one contact vertex
 			// can cross an adjacent face during overlap; requiring two prevented closure
@@ -263,8 +290,7 @@ internal class SkeletonArap(private val rest: FloatArray, private val triangles:
 			val ux = x[b] - x[a]; val uy = y[b] - y[a]; val vx = x[c] - x[a]; val vy = y[c] - y[a]
 			val dux = nx[b] - nx[a] - ux; val duy = ny[b] - ny[a] - uy
 			val dvx = nx[c] - nx[a] - vx; val dvy = ny[c] - ny[a] - vy
-			val restArea = (rest[b * 2] - rest[a * 2]).toDouble() * (rest[c * 2 + 1] - rest[a * 2 + 1]) -
-				(rest[b * 2 + 1] - rest[a * 2 + 1]).toDouble() * (rest[c * 2] - rest[a * 2])
+			val restArea = signedRestAreas[face]
 			if (abs(restArea) < 1e-8) continue
 			val sign = if (restArea > 0) 1.0 else -1.0
 			val q = sign * (dux * dvy - duy * dvx)

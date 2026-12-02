@@ -25,6 +25,11 @@ internal class RigModifierSource(
 ) {
     fun resolveRasters(input: RigIR, outputs: List<ModifierRasterOutput>, checkpoint: () -> Unit): RigIR =
         RigModifierRasterAssets.attach(input, outputs, config, checkpoint)
+    internal val skeletonContext by lazy {
+        RigBuildProfile.stage("skeleton: frame context") {
+            RigBuilder.rigContext(analysis, config.copy(generateDeformers = false), meshCache)
+        }
+    }
     val physicsOrder: List<String> get() = config.rigEdits.physicsOrder
     internal val stack by lazy { RigModifierStack.fromJson(requireNotNull(config.rigEdits.modifierStack)) }
     /** Raw persisted providers, including anonymous legacy records; source candidates decide their own eligibility. */

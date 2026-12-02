@@ -204,7 +204,7 @@ internal object SkeletonRig {
 	)
 
 	/** Version of the bake and its key; raise it whenever the bake or what the key covers changes. */
-	const val BAKE_VERSION = "skeleton-7"
+	const val BAKE_VERSION = "skeleton-8"
 
 	private const val CACHE_CAPACITY = 4
 	private val bakes = object : LinkedHashMap<String, Bake>(16, 0.75f, true) {
@@ -478,12 +478,12 @@ internal object SkeletonRig {
 
 		// 2b. Split parts of one limb welded wherever they overlap, before skinning so every new vertex
 		// gets its joints baked like the rest.
-		val seams = weldSplitParts(model, canvas, drawableRoot, drawnTrees, drawnParentOf, lockedTopology, candidates, spec.manualWeights)
+		val seams = RigBuildProfile.stage("skeleton: seams") { weldSplitParts(model, canvas, drawableRoot, drawnTrees, drawnParentOf, lockedTopology, candidates, spec.manualWeights, meshCache?.stages) }
 		model = seams.model
 		canvas = seams.canvas
 
 		// 2c. The bone each mesh hangs under, and the bone parameters whose turns only ever add.
-		val plan = planBlend(model, canvas, drawableRoot, drawnTrees, drawnParentOf, candidates, spec.manualWeights, canvasSkinned)
+		val plan = RigBuildProfile.stage("skeleton: plan") { planBlend(model, canvas, drawableRoot, drawnTrees, drawnParentOf, candidates, spec.manualWeights, canvasSkinned) }
 
 		// 2d. Meshes on a straightened chain rest unrolled along it: the drawn canvas binds, the rest canvas rests.
 		val drawn = canvas
@@ -545,7 +545,7 @@ internal object SkeletonRig {
 			val tree = treeBones.getValue(root)
 			val home = plan.homes.getValue(id)
 			model = skinCached(model, drawableId, canvas.getValue(drawableId), drawn.getValue(drawableId), tree, drawnTrees.getValue(root),
-				parentOf, drawnParentOf, poses, home, plan.blend, spec.sampling, spec.manualWeights[id], hosts[tree[home].id], onFolded != null, meshCache?.skeletonSkins ?: skins)
+				parentOf, drawnParentOf, poses, home, plan.blend, spec.sampling, spec.manualWeights[id], hosts[tree[home].id], meshCache?.skeletonSkins ?: skins)
 		}
 
 		// 6. The welded parts glued, no deformer left holding nothing, and no joint inside one mesh left as a
@@ -1367,10 +1367,10 @@ internal object SkeletonRig {
 	private fun skinCached(
 		base: PuppetModel, drawableId: DrawableId, canvas: FloatArray, drawn: FloatArray, tree: List<SkeletonBone>, drawnTree: List<SkeletonBone>,
 		parentOf: Map<String, SkeletonBone?>, drawnParentOf: Map<String, SkeletonBone?>,
-		poses: List<SkeletonPose>, home: Int, blend: Set<ParameterId>, sampling: SkeletonSampling, manual: SkeletonWeightMap?, host: DeformerId?, emitGroups: Boolean, cache: io.github.psd2live.format.compile.document.GenerationCache<Skin>,
+		poses: List<SkeletonPose>, home: Int, blend: Set<ParameterId>, sampling: SkeletonSampling, manual: SkeletonWeightMap?, host: DeformerId?, cache: io.github.psd2live.format.compile.document.GenerationCache<Skin>,
 	): PuppetModel {
 		fun bake() = RigBuildProfile.stage("skeleton: skin mesh (baked)") {
-			skinDrawable(base, drawableId, canvas, drawn, tree, drawnTree, parentOf, drawnParentOf, poses, home, blend, sampling, manual, host, emitGroups)
+			skinDrawable(base, drawableId, canvas, drawn, tree, drawnTree, parentOf, drawnParentOf, poses, home, blend, sampling, manual, host)
 		}
 		val drawable = base.drawables.firstOrNull { it.id == drawableId } ?: return base
 		val mesh = drawable.mesh ?: return base
@@ -1378,7 +1378,7 @@ internal object SkeletonRig {
 		val key = RigBuildProfile.stage("skeleton: skin key") {
 			skinKey(base, drawable, canvas, tree, parentOf, poses, home, blend, sampling, manual, host, drawn.takeUnless { it === canvas })
 		}
-		val cached = cache.getOrPut(if (emitGroups) "$key/groups" else key) {
+		val cached = cache.getOrPut("$key/groups") {
             val baked = bake()
             val skinned = baked.drawables.single { it.id == drawableId }
             Skin(skinned.parentDeformerId, skinned.mesh, skinned.geometryGrid, skinned.blendShapes, baked.vertexGroups.drop(base.vertexGroups.size))

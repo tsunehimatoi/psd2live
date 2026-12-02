@@ -46,6 +46,7 @@ internal fun weldSplitParts(
 	lockedTopology: Set<String>,
 	candidates: Set<String>,
 	manualWeights: Map<String, SkeletonWeightMap>,
+    cache: RigStageCache? = null,
 ): Seams {
 	var model = base
 	val canvas = HashMap(baseCanvas)
@@ -77,6 +78,7 @@ internal fun weldSplitParts(
 				tolerance = GLUE_TOLERANCE,
 				fixedA = a.raw in lockedTopology,
 				fixedB = b.raw in lockedTopology,
+                cache = cache,
 			)
 			model = welded.model
 			canvas[a] = welded.frameA

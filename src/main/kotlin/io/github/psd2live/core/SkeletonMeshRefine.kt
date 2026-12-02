@@ -79,11 +79,11 @@ internal object SkeletonMeshRefine {
 	private fun compute(mesh: DrawableMesh, canvas: FloatArray, bands: List<JointBand>, segments: Int): Refined? {
 		val points = bands.flatMap { rowPoints(canvas, mesh.indices, it, segments) }
 		if (points.isEmpty()) return null
-		val inserted = MeshRefinementOps.insertPoints(mesh, canvas, points, extend = false, edgeSnap = 0.5f) ?: return null
+		val inserted = RigBuildProfile.stage("skeleton: insert joint vertices") { MeshRefinementOps.insertPoints(mesh, canvas, points, extend = false, edgeSnap = 0.5f) } ?: return null
 		val edit = inserted.result.edit
 		val created = (mesh.vertexCount until edit.newMesh.vertexCount).toSet()
 		if (created.isEmpty()) return null
-		val flipped = MeshRefinementOps.flipTowardDelaunay(edit.newMesh, inserted.frame, created, uvTolerance = OFFSET_UV_TOLERANCE)
+		val flipped = RigBuildProfile.stage("skeleton: flip joint edges") { MeshRefinementOps.flipTowardDelaunay(edit.newMesh, inserted.frame, created, uvTolerance = OFFSET_UV_TOLERANCE) }
 		val tidy = MeshTopologyEdit(DrawableMesh(edit.newMesh.positions, edit.newMesh.uvs, flipped), edit.vertexSources)
 		return Refined(tidy, inserted.frame.copyOf())
 	}

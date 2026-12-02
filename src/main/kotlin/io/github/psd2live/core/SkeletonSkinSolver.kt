@@ -56,7 +56,6 @@ internal fun skinDrawable(
 	sampling: SkeletonSampling,
 	manual: SkeletonWeightMap?,
 	host: DeformerId? = null,
-    emitGroups: Boolean = false,
 ): PuppetModel {
 	val drawable = base.drawables.firstOrNull { it.id == drawableId } ?: return base
 	val mesh = drawable.mesh ?: return base
@@ -137,7 +136,9 @@ internal fun skinDrawable(
 		}
 		// Carry cage residuals with the full parent affine transform, including stance
 		// foreshortening. Rotation alone would detach the correction from scaled limbs.
-		val carry = deformerOf.map { id ->
+		val jointBends = curved != null || skins.any { !it.rigid && abs(SkeletonIk.wrap((angles[it.to] - angles[it.from]).toDouble())) >= 1e-4 }
+        val corrected = if (!jointBends) target else {
+            val carry = deformerOf.map { id ->
 			val points = FloatArray(6)
 			for ((i, point) in listOf(0f to 0f, 1f to 0f, 0f to 1f).withIndex()) {
 				val local = inverse(rest.getValue(id), point.first, point.second)
@@ -146,7 +147,8 @@ internal fun skinDrawable(
 			doubleArrayOf((points[2] - points[0]).toDouble(), (points[4] - points[0]).toDouble(),
 				(points[3] - points[1]).toDouble(), (points[5] - points[1]).toDouble())
 		}
-		val corrected = corrected(arap, jointTemplates, surface, target, seed, angles, carry)
+		    corrected(arap, jointTemplates, surface, target, seed, angles, carry)
+        }
 		// A chain carries its vertices exactly; no correction reaches them.
 		if (flex != null) for (vertex in skins.indices) if (skins[vertex].rigid && flex.bound(vertex)) {
 			corrected[vertex * 2] = target[vertex * 2]; corrected[vertex * 2 + 1] = target[vertex * 2 + 1]
@@ -256,7 +258,7 @@ internal fun skinDrawable(
 	val added = poses.map { KeyformAxis(it.id, it.keys) } + blendAxes
 	if (added.isNotEmpty()) prefetch(listOf(emptyMap<ParameterId, Float>()) + added.flatMap { axis -> axis.keys.map { mapOf(axis.parameterId to it) } })
 	val posed = skinned.copy(blendShapes = skinned.blendShapes + RigBuildProfile.stage("skeleton: skin poses") { additiveShapes(base, skinned, added, ::deltasAt) })
-	val groups = if (!emitGroups) base.vertexGroups else base.vertexGroups + tree.mapIndexed { index, bone ->
+	val groups = base.vertexGroups + tree.mapIndexed { index, bone ->
         val weights = FloatArray(skins.size) { v ->
             val skin = skins[v]
             when (index) {
