@@ -16,7 +16,8 @@ enum class VertexGroupKind(val jsonName: String) {
 	/** How much wind and force fields act. */
 	WIND("wind"),
 	/** Spring back toward the rest shape, which keeps the drawn silhouette. */
-	GOAL("goal");
+	GOAL("goal"),
+	BONE("bone");
 
 	companion object {
 		/** Kinds older projects may still name; their groups are dropped on load. */

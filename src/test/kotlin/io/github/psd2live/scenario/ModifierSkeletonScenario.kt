@@ -53,6 +53,12 @@ class ModifierSkeletonScenario {
         if (bindFirst) edit("bind skeleton before generation", "skeleton_auto", req())
         edit("generate preset", "rig_generate", req("preset_group" to preset))
         if (!bindFirst) edit("bind skeleton after generation", "skeleton_auto", req())
+        val original = requireNotNull(now.model.config.rigEdits.skeleton).bones.first()
+        edit("rename bone atomically", "skeleton_patch", req("edits" to listOf(
+            req("kind" to "rename", "bone_id" to original.id, "name" to "Edited bone"))))
+        assertTrue(now.model.config.rigEdits.skeleton?.bone(original.id)?.name == "Edited bone")
+        undo()
+        assertTrue(now.model.config.rigEdits.skeleton?.bone(original.id)?.name == original.name)
         val arm = mesh("sleeve_r")
         val binding = requireNotNull(now.model.rig.skeletonBinding) { now.model.rig.modifierReport.toString() }
         assertTrue(binding.meshes[arm] == io.github.psd2live.core.SkeletonMount.BoneHierarchy, "arm parent: ${puppet.drawables.single { it.id.raw == arm }.parentDeformerId}")

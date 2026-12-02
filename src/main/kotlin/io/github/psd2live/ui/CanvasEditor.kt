@@ -457,12 +457,11 @@ internal class CanvasEditor(
 	var skeletonSelected by mutableStateOf(false)
 		private set
 
-	/** The Skeleton Edit tool's working copy of the armature. Leaving the tool writes it back as one history entry. */
-	var skeletonDraft by mutableStateOf<io.github.psd2live.core.SkeletonSpec?>(null)
-		private set
-	/** The application session [skeletonDraft] mirrors; every draft change and the commit go through it. */
-	private var skeletonSession: io.github.psd2live.application.WorkspaceSkeletonDraft? = null
-	private var skeletonDraftOpening = false
+    private var skeletonEditing by mutableStateOf(false)
+    private var gestureSpec by mutableStateOf<io.github.psd2live.core.SkeletonSpec?>(null)
+    private var skeletonGestureState: String? = null
+    val skeletonDraft get() = if (skeletonEditing) gestureSpec ?: committedSkeleton else null
+
 	private val boneSelection = BoneSelection()
 	val selectedBoneIds: Set<String> get() = boneSelection.ids
 	val selectedBoneId: String? get() = boneSelection.primary
@@ -556,9 +555,8 @@ internal class CanvasEditor(
 	fun deleteSkeleton() {
 		if (busy || committedSkeleton == null) return
 		skeletonEntrySerial++
-		skeletonSession?.let { session -> runCatching { viewModel.skeletonDraftPort?.cancelSkeletonDraft(session.id) } }
-		skeletonDraft = null
-		skeletonSession = null
+		endSkeletonGesture(false)
+		skeletonEditing = false
 		boneSelection.set(null)
 		pendingSkeletonDrawableIds = emptySet()
 		skeletonWeightDrawableId = null
@@ -627,53 +625,47 @@ internal class CanvasEditor(
 	/** The mode Skeleton mode was entered from, where cancelling an edit of a disabled armature returns. */
 	private var modeBeforeSkeleton: EditHierarchyMode? = null
 
-	/**
-	 * Bones are placed on the rest pose. The application session resets it as its own commit and the draft builds
-	 * on that state, so a pose or document change made meanwhile makes the final commit conflict.
-	 */
-	private fun openSkeletonDraft() {
-		if (committedSkeleton == null || skeletonDraftOpening) return
-		skeletonDraftOpening = true
-		pendingSkeletonDrawableIds = emptySet()
-		val started = viewModel.uiState.value
-		viewModel.openSkeletonDraft done@{ opened, failure ->
-			skeletonDraftOpening = false
-			val current = viewModel.uiState.value
-			val wanted = skeletonDraft == null && tool == CanvasTool.SKELETON_EDIT && hierarchyMode == EditHierarchyMode.SKELETON &&
-				current.projectId == started.projectId && current.projectOpenGeneration == started.projectOpenGeneration &&
-				current.activeWorkspace.id == workspaceId
-			if (opened == null) { if (wanted && failure != null) error = failure; return@done }
-			if (!wanted) { runCatching { viewModel.skeletonDraftPort?.cancelSkeletonDraft(opened.id) }; return@done }
-			skeletonSession = opened
-			skeletonDraft = opened.draft
-			if (selectedBoneId == null || opened.draft.bone(selectedBoneId!!) == null) boneSelection.set(opened.draft.bones.firstOrNull { !it.role.anchor }?.id)
-		}
-	}
+    private fun openSkeletonDraft() {
+        val spec = committedSkeleton ?: return
+        skeletonEditing = true
+        pendingSkeletonDrawableIds = emptySet()
+        if (selectedBoneId?.let(spec::bone) == null) boneSelection.set(spec.bones.firstOrNull { !it.role.anchor }?.id)
+    }
 
-	/** Applies [intents] to the session's draft, all or none; the editor's draft is only ever the session's result. */
-	private fun editSkeletonDraft(vararg intents: SkeletonDraftIntent): io.github.psd2live.application.WorkspaceSkeletonDraft? {
-		val session = skeletonSession ?: return null
-		val port = viewModel.skeletonDraftPort ?: return null
-		return try {
-			port.editSkeletonDraft(session.id, session.state, session.sessionState, intents.toList()).also {
-				skeletonSession = it
-				skeletonDraft = it.draft
-			}
-		} catch (failure: Exception) {
-			error = failure.message
-			null
-		}
-	}
+    fun beginSkeletonGesture() {
+        if (state.workspaceEditBusy || skeletonGestureState != null) return
+        skeletonGestureState = viewModel.currentWorkspaceState()
+        gestureSpec = committedSkeleton
+    }
 
-	/** Writes the draft back on the session's own lineage; an untouched draft is simply closed. */
-	fun commitSkeletonDraft() {
-		val session = skeletonSession
-		skeletonDraft = null
-		skeletonSession = null
-		if (session == null) return
-		if (session.revision == 0L) runCatching { viewModel.skeletonDraftPort?.cancelSkeletonDraft(session.id) }
-		else viewModel.commitSkeletonDraft(session)
-	}
+    fun endSkeletonGesture(commit: Boolean) {
+        val expected = skeletonGestureState ?: return
+        val candidate = gestureSpec
+        gestureSpec = null
+        skeletonGestureState = null
+        if (commit && candidate != null && candidate != committedSkeleton)
+            viewModel.setSkeleton(candidate, expected) { failure -> if (failure != null) error = failure }
+    }
+
+    private fun editSkeletonDraft(vararg intents: SkeletonDraftIntent): io.github.psd2live.core.SkeletonDraftResult? {
+        val spec = skeletonDraft ?: return null
+        val preview = state.previewModel ?: return null
+        if (state.workspaceEditBusy) return null
+        return try {
+            io.github.psd2live.core.SkeletonDraftEdits.applyAll(spec, preview, intents.toList()).also { result ->
+                if (skeletonGestureState != null) gestureSpec = result.spec
+                else if (result.spec != spec) viewModel.setSkeleton(result.spec) { failure -> if (failure != null) error = failure }
+            }
+        } catch (failure: IllegalArgumentException) {
+            error = failure.message
+            null
+        }
+    }
+
+    fun commitSkeletonDraft() {
+        endSkeletonGesture(true)
+        skeletonEditing = false
+    }
 
 	/** Ends the edit, keeping it: on to posing when the armature is enabled, else back where the mode was entered from. */
 	fun finishSkeletonEdit() {
@@ -685,9 +677,8 @@ internal class CanvasEditor(
 	/** Ends the edit and throws it away. */
 	fun cancelSkeletonEdit() {
 		if (skeletonDraft == null) return
-		skeletonSession?.let { session -> runCatching { viewModel.skeletonDraftPort?.cancelSkeletonDraft(session.id) } }
-		skeletonDraft = null
-		skeletonSession = null
+		endSkeletonGesture(false)
+		skeletonEditing = false
 		leaveSkeletonEdit(committedSkeleton?.enabled == true)
 	}
 
@@ -702,7 +693,7 @@ internal class CanvasEditor(
 	 * the Edit tool is open the flag belongs to its draft, which commits it with the rest of the edit.
 	 */
 	fun setSkeletonEnabled(enabled: Boolean) {
-		if (skeletonSession != null) { editSkeletonDraft(SkeletonDraftIntent.Enabled(enabled)); return }
+		if (skeletonEditing) { editSkeletonDraft(SkeletonDraftIntent.Enabled(enabled)); return }
 		val committed = committedSkeleton ?: return
 		if (committed.enabled != enabled) viewModel.setSkeleton(committed.copy(enabled = enabled))
 	}
@@ -763,7 +754,11 @@ internal class CanvasEditor(
 		val id = skeletonWeightDrawableId ?: return
 		val bone = selectedBoneId ?: return
 		if (bone !in io.github.psd2live.core.SkeletonManualWeights.treeIds(spec, id) || spec.manualWeights[id] == null) return
-		editSkeletonDraft(SkeletonDraftIntent.PaintWeights(id, bone, listOf(viewport.canvasX(pos.x) to viewport.canvasY(pos.y)),
+		val target = meshTarget(model, id) ?: return
+		val rest = spec.manualWeights.getValue(id).positions.toFloatArray()
+		if (rest.size != target.geometry.points.size || target.indices.isEmpty()) return
+		val point = DeformPathTools.bind(target.geometry.points, target.indices, viewport.canvasX(pos.x), viewport.canvasY(pos.y)).position(rest)
+		editSkeletonDraft(SkeletonDraftIntent.PaintWeights(id, bone, listOf(point),
 			skeletonWeightRadius, skeletonWeightStrength, skeletonWeightBrushMode, skeletonWeightReplaceValue, capture = false))
 	}
 
@@ -788,9 +783,10 @@ internal class CanvasEditor(
 
 	/** What the transfer would write, computed by the session on its own model, as the apply will be. */
 	fun skeletonWeightTransferPreview(): io.github.psd2live.core.SkeletonManualWeights.Transfer? {
-		val session = skeletonSession ?: return null
+		val spec = skeletonDraft ?: return null
+		val preview = state.previewModel ?: return null
 		val transfer = skeletonWeightTransfer() ?: return null
-		return runCatching { viewModel.skeletonDraftPort?.previewSkeletonWeightTransfer(session.id, transfer)?.second }.getOrNull()
+		return runCatching { io.github.psd2live.core.SkeletonDraftEdits.transfer(spec, preview, transfer) }.getOrNull()
 	}
 
 	fun applySkeletonWeightTransfer() {
@@ -1025,7 +1021,7 @@ internal class CanvasEditor(
 		require(role == io.github.psd2live.core.BoneRole.TAIL || role == io.github.psd2live.core.BoneRole.WING)
 		if (skeletonDraft == null) return
 		val result = editSkeletonDraft(SkeletonDraftIntent.OptionalChain(role, enabled)) ?: return
-		if (selectedBoneId != null && result.draft.bone(selectedBoneId!!) == null) boneSelection.set(io.github.psd2live.core.SkeletonSpec.LOWER_BODY_ID)
+		if (selectedBoneId != null && result.spec.bone(selectedBoneId!!) == null) boneSelection.set(io.github.psd2live.core.SkeletonSpec.LOWER_BODY_ID)
 	}
     val state: PSD2LiveState
         get() = viewModel.uiState.value.forCanvas(canvasId, workspaceId, CanvasMode.EDIT)

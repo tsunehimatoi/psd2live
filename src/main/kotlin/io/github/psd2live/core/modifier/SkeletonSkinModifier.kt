@@ -72,6 +72,18 @@ internal object SkeletonSkinModifier {
         val baked = SkeletonRig.apply(canonical, spec, context.bodyFrame, locked, context.stance, carried) { removed ->
             folded(removed.map { remap.deformer(it) as Deformer.Rotation })
         }
-        return ModelIdRemap(deformers = frames).model(SkeletonCanvasSkin.apply(baked, spec, carried))
+        val posed = SkeletonCanvasSkin.apply(baked, spec, carried)
+        val groups = spec.manualWeights.keys.flatMap { id ->
+            val map = SkeletonManualWeights.capture(spec, posed, id) ?: return@flatMap emptyList()
+            SkeletonManualWeights.treeIds(spec, id).map { bone ->
+                org.umamo.runtime.model.VertexGroup(bone, org.umamo.runtime.model.DrawableId(id), org.umamo.runtime.model.VertexGroupKind.BONE,
+                    FloatArray(map.weights.size) { index -> map.weights[index][bone] ?: 0f })
+            }
+        }
+        val names = groups.mapTo(hashSetOf()) { it.drawableId to it.name }
+        require(posed.vertexGroups.none { it.kind != org.umamo.runtime.model.VertexGroupKind.BONE && (it.drawableId to it.name) in names }) {
+            "A bone group conflicts with an authored vertex group"
+        }
+        return remap.model(posed.copy(vertexGroups = posed.vertexGroups.filterNot { (it.drawableId to it.name) in names } + groups))
     }
 }

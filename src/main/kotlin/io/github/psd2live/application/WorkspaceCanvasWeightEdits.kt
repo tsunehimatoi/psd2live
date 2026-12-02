@@ -12,6 +12,32 @@ internal object WorkspaceCanvasWeightEdits {
     val supported = setOf("canvas_glue_edit", "vertex_group_paint")
 
     fun apply(operation: WorkspaceDocumentOperation, document: WorkspaceDocument, model: RigPreviewModel): WorkspaceDocument {
+        val edit = operation.request["edit"] as? JsonObject
+        if (operation.operation == "vertex_group_paint" && edit?.get("kind")?.jsonPrimitive?.content == "bone") {
+            val spec = requireNotNull(document.rigEdits.skeleton) { "Create a skeleton before painting a bone" }
+            val bone = requireNotNull(edit["name"]?.jsonPrimitive?.content) { "Select a bone ID as the group name" }
+            require(spec.bone(bone) != null) { "Unknown bone: $bone" }
+            val puppet = model.rig.puppet
+            val maps = edit.getValue("targets").jsonArray.associate { target ->
+                val id = mesh(puppet, target.jsonPrimitive.content)
+                require(bone in SkeletonManualWeights.treeIds(spec, id.raw)) { "Bone does not bind mesh ${id.raw}" }
+                id to requireNotNull(SkeletonManualWeights.capture(spec, puppet, id.raw))
+            }
+            val groups = maps.map { (id, map) -> VertexGroup(bone, id, VertexGroupKind.BONE,
+                FloatArray(map.weights.size) { map.weights[it][bone] ?: 0f }) }
+            require(puppet.vertexGroups.none { it.drawableId in maps && it.name == bone && it.kind != VertexGroupKind.BONE }) {
+                "Group name belongs to a different weight kind"
+            }
+            val projected = puppet.copy(vertexGroups = puppet.vertexGroups.filterNot { it.drawableId in maps && it.name == bone } + groups)
+            val writes = commands(projected, operation)
+            val updated = writes.fold(spec) { next, command ->
+                val record = command.jsonObject
+                val id = mesh(puppet, record.getValue("target").jsonPrimitive.content)
+                val weights = record.getValue("weights").jsonArray.map { it.jsonPrimitive.float }
+                next.withManualWeights(id.raw, SkeletonManualWeights.replaceChannel(next, maps.getValue(id), bone, weights))
+            }
+            return document.copy(rigEdits = document.rigEdits.copy(skeleton = updated))
+        }
         val changes = commands(model.rig.puppet, operation)
         if (operation.operation != "vertex_group_paint" || document.rigEdits.modifierStack == null)
             return WorkspaceDocumentEdits.journal(document, model, changes)

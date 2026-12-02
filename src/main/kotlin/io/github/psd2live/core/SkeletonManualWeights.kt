@@ -183,6 +183,20 @@ object SkeletonManualWeights {
         return map.copy(weights = rows)
     }
 
+    /** Keep a normalized adjacent pair when the shared vertex brush replaces one influence. */
+    internal fun replaceChannel(spec: SkeletonSpec, map: SkeletonWeightMap, bone: String, values: List<Float>): SkeletonWeightMap {
+        require(values.size == map.weights.size)
+        val hierarchy = parents(spec)
+        val adjacent = hierarchy.filter { (id, parent) -> id == hierarchy[bone] || parent == bone }.keys
+        return map.copy(weights = map.weights.mapIndexed { index, row ->
+            val weight = values[index].coerceIn(0f, 1f)
+            if (weight == (row[bone] ?: 0f)) return@mapIndexed row
+            val other = adjacent.maxByOrNull { row[it] ?: 0f }
+            if (other == null) mapOf(bone to 1f) else
+                mapOf(bone to weight, other to 1f - weight).filterValues { it > 0f }
+        })
+    }
+
     fun cleanup(spec: SkeletonSpec, map: SkeletonWeightMap, fallback: SkeletonWeightMap,
         maxInfluences: Int = 2, cutoff: Float = 0.001f): SkeletonWeightMap {
         require(maxInfluences in 1..2 && cutoff.isFinite() && cutoff in 0f..1f)

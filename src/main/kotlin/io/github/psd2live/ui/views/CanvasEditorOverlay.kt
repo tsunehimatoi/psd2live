@@ -1215,6 +1215,7 @@ internal fun BoxScope.CanvasEditorOverlay(
             .pointerInput(editor, viewport, subTool) {
                 detectDragGestures(
                     onDragStart = { pos ->
+                        editor.beginSkeletonGesture()
                         when (subTool) {
                             SkeletonEditSubTool.WEIGHTS -> {
                                 moveBefore = editor.skeletonDraft
@@ -1266,9 +1267,10 @@ internal fun BoxScope.CanvasEditorOverlay(
                                 viewport.canvasX(end.x), viewport.canvasY(end.y)), additiveSelection)
                         } }
                         draggedJoint = null; draggedHandle = null; movingBones = false; weightStrokeActive = false; moveBefore = null; boxStart = null; boxEnd = null; finishCreation()
+                        editor.endSkeletonGesture(true)
                     },
                     onDragCancel = {
-                        moveBefore?.let(editor::restoreSkeletonDraft)
+                        editor.endSkeletonGesture(false)
                         draggedJoint = null; draggedHandle = null; movingBones = false; weightStrokeActive = false; moveBefore = null; boxStart = null; boxEnd = null; clearCreation()
                     },
                 ) { change, amount ->
@@ -1303,7 +1305,9 @@ internal fun BoxScope.CanvasEditorOverlay(
                     if (subTool == SkeletonEditSubTool.NEW_BONE) return@detectTapGestures
                     if (subTool == SkeletonEditSubTool.WEIGHTS) {
                         editor.pickSkeletonDrawable(pos, viewport)?.let(editor::selectSkeletonWeightDrawable)
+                        editor.beginSkeletonGesture()
                         if (editor.prepareSkeletonWeightStroke()) editor.paintSkeletonWeights(pos, viewport)
+                        editor.endSkeletonGesture(true)
                         return@detectTapGestures
                     }
                     if (subTool == SkeletonEditSubTool.BIND) {
@@ -2342,7 +2346,6 @@ private fun BoxScope.HierarchyModeBar(
             ) {
                 BarDivider()
                 if (editor.skeletonDraft != null) {
-                    BarChip(tr("skeleton.panel.cancel"), selected = false, onClick = { editor.cancelSkeletonEdit(); focus() })
                     AccentButton(tr("skeleton.panel.done"), onClick = { editor.finishSkeletonEdit(); focus() })
                 } else {
                     BarChip(
@@ -2532,6 +2535,7 @@ internal fun vertexGroupKindColor(kind: org.umamo.runtime.model.VertexGroupKind)
     org.umamo.runtime.model.VertexGroupKind.MASS -> Color(0xFFB07BE0)
     org.umamo.runtime.model.VertexGroupKind.DAMPING -> Color(0xFF3FBCD6)
     org.umamo.runtime.model.VertexGroupKind.WIND -> Color(0xFF7FD4F0)
+    org.umamo.runtime.model.VertexGroupKind.BONE -> Color(0xFFEAC569)
     org.umamo.runtime.model.VertexGroupKind.GOAL -> Color(0xFF3FC46B)
 }
 

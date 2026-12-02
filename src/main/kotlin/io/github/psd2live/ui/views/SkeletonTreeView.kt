@@ -259,7 +259,6 @@ internal fun SkeletonTreeView(state: PSD2LiveState, viewModel: PSD2LiveViewModel
 					CompactButton(text = tr("skeleton.panel.disable"), onClick = { editor.setSkeletonEnabled(false) }, height = 22.dp)
 				}
 				Spacer(Modifier.weight(1f))
-				CompactButton(text = tr("skeleton.panel.cancel"), onClick = { editor.cancelSkeletonEdit() }, height = 22.dp)
 				CompactButton(text = tr("skeleton.panel.done"), onClick = { editor.finishSkeletonEdit() }, isPrimary = true, height = 22.dp)
 			}
 		} else {

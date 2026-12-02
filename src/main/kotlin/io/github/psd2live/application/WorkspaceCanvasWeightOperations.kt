@@ -24,7 +24,7 @@ internal object WorkspaceCanvasWeightSchemas {
         "hits_b" to array(buildJsonObject { put("type", "integer"); put("minimum", 0) }),
         "distance" to buildJsonObject { put("type", "number"); put("exclusiveMinimum", 0) },
         "weight_mode" to choice("a", "b", "balance"), "delta" to number(-1f, 1f)), listOf("action", "mesh_a", "mesh_b"))
-    private val common = mapOf("targets" to array(text(), 1, 64), "kind" to choice("pin", "stiffness", "mass", "damping", "wind", "goal"),
+    private val common = mapOf("targets" to array(text(), 1, 64), "kind" to choice("pin", "stiffness", "mass", "damping", "wind", "goal", "bone"),
         "name" to text(), "pose" to pose, "mode" to choice("add", "subtract", "set", "smooth"), "strength" to number(0f, 1f))
     private fun variant(action: String, fields: Map<String, JsonObject>, required: List<String>) = obj(common + fields +
         ("action" to buildJsonObject { put("type", "string"); put("const", action) }), listOf("action", "targets", "kind") + required)

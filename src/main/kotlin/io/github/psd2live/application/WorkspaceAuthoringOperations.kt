@@ -870,6 +870,7 @@ internal fun registerAuthoringOperations(registry: WorkspaceOperationRegistry, w
         variant("mode", "get", buildJsonObject {}, emptyList()),
         variant("mode", "propose", buildJsonObject {}, emptyList()),
         variant("mode", "auto", buildJsonObject { put("state", string()) }, listOf("state")),
+        variant("mode", "patch", buildJsonObject { put("state", string()); put("edits", arraySchema(WorkspaceSkeletonDraftSchemas.intents, 1, 128)) }, listOf("state", "edits")),
         variant("mode", "put", buildJsonObject {
             put("state", string()); put("spec", objectSchema(buildJsonObject {
                 put("version", integer(1, io.github.psd2live.core.SkeletonSpec.VERSION)); put("enabled", boolean())
