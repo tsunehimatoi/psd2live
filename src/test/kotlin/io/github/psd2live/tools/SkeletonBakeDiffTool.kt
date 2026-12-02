@@ -38,29 +38,59 @@ class SkeletonBakeDiffTool {
 
     /** Optional timing of the entire edit transaction in a saved modifier-stack workspace. */
     private fun measureArchive(path: Path) {
+        System.getenv("PSD2LIVE_BENCH_PLUGIN_DIR")?.let { directory ->
+            java.util.prefs.Preferences.userRoot().node("io.github.psd2live.settings/algorithm-plugins").put("directory", directory)
+        }
         runBlocking { ProjectRepository().open(path) }.use { archive ->
             Studio(temp, emptySet()).use { studio ->
                 studio.open(archive.history.head().snapshot)
                 val spec = requireNotNull(studio.now.model.config.rigEdits.skeleton)
-                val bone = spec.bones.first { it.role.limb && it.drawableIds.isNotEmpty() }
+                val joints = SkeletonRig.jointBones(spec)
+                val rootOf = SkeletonRig.skinRoots(joints, SkeletonRig.jointParents(spec))
+                val arm = joints.first { it.role.limb && it.drawableIds.isNotEmpty() }
+                val bone = if (System.getenv("PSD2LIVE_BENCH_JOINT") == "elbow")
+                    joints.first { it.id != arm.id && rootOf[it.id] == rootOf[arm.id] } else arm
+                val meshId = arm.drawableIds.first()
+                val evaluation = requireNotNull(studio.now.model.modifierEvaluation)
+                println("editing ${bone.id}, mesh=$meshId, simulation targets=" +
+                    evaluation.entries.filter { it.instance.type == "simulation" }.map { it.instance.targets to it.status })
                 val cache = requireNotNull(studio.now.model.modifierBuildOwner).meshCache().skeletonSkins
-                repeat(3) { pass ->
+                val inactive = evaluation.entries.filter { it.instance.enabled && it.status != io.github.psd2live.core.modifier.ModifierStatus.ACTIVE }
+                println("Archive exclusions: " + inactive.map { "${it.instance.type} ${it.status} ${it.error}" })
+                check(inactive.none { it.instance.type in setOf("skeleton.skin", "simulation", "rig.scaffold") ||
+                    it.status == io.github.psd2live.core.modifier.ModifierStatus.MISSING_PLUGIN })
+                repeat(4) { pass ->
                     val hits = cache.hits
                     val misses = cache.misses
+                    val canvasCache = requireNotNull(studio.now.model.modifierBuildOwner).meshCache().stages
+                    val canvasHits = canvasCache.hits("skeleton canvas component")
                     RigBuildProfile.reset()
                     RigBuildProfile.recording = true
                     val start = System.nanoTime()
                     try {
                         val width = (bone.blendWidth ?: 1f) + 2f + pass
-                        studio.edit("change ${bone.id} width", "skeleton_patch", req("edits" to listOf(
+                        if (pass == 3) {
+                            val mesh = studio.puppet.drawables.single { it.id.raw == meshId }
+                            val surface = io.github.psd2live.core.CanvasWeightAuthoring.surfaces(studio.puppet, listOf(mesh.id), emptyMap(), false).single()
+                            val old = studio.puppet.vertexGroups.single { it.drawableId == mesh.id && it.name == bone.id }
+                            val point = surface.points[old.weights.indices.minBy { old.weights[it] }]
+                            studio.edit("paint one limb", "vertex_group_paint", req("edit" to req("action" to "brush", "mode" to "set", "kind" to "bone",
+                                "name" to bone.id, "targets" to listOf(mesh.id.raw), "points" to listOf(listOf(point.x, point.y)), "strength" to 1f, "radius" to 4f)))
+                            check(studio.now.document.rigEdits.skeleton?.manualWeights?.containsKey(mesh.id.raw) == true)
+                        } else studio.edit("change ${bone.id} width", "skeleton_patch", req("edits" to listOf(
                             req("kind" to "blend_width", "bone_id" to bone.id, "width" to width))))
                     } finally {
                         RigBuildProfile.recording = false
                     }
                     val elapsed = (System.nanoTime() - start) / 1_000_000
-                    println("archive edit ${pass+1}, ${bone.id}: ${elapsed} ms; hits=${cache.hits-hits} misses=${cache.misses-misses}")
+                    val result = requireNotNull(studio.now.model.modifierEvaluation)
+                    check(result.entries.map { it.status } == evaluation.entries.map { it.status }) {
+                        "A modifier changed status after edit: " + result.entries.filter { it.status != io.github.psd2live.core.modifier.ModifierStatus.ACTIVE }
+                            .map { it.instance.type to it.error }
+                    }
+                    println("archive edit ${pass+1}, ${bone.id}: ${elapsed} ms; hits=${cache.hits-hits} misses=${cache.misses-misses} canvasHits=${canvasCache.hits("skeleton canvas component")-canvasHits}")
                     RigBuildProfile.snapshot().filterValues { it.first >= 5 }.entries.sortedByDescending { it.value.first }
-                        .take(12).forEach { (stage, time) -> println("  $stage: ${time.first.toInt()} ms") }
+                        .take(45).forEach { (stage, time) -> println("  $stage: ${time.first.toInt()} ms") }
                 }
             }
         }

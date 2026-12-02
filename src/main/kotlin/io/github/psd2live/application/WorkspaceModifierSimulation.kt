@@ -1,5 +1,7 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.core.sim.*
@@ -17,12 +19,76 @@ internal class WorkspaceModifierDraftInputs : AbstractCoroutineContextElement(Ke
 
 /** Resolve each simulation against its actual upstream prefix, inside the isolated document candidate. */
 internal object WorkspaceModifierSimulation {
-    fun prepare(document: WorkspaceDocument, work: WorkspaceRasterWork, evaluated: RigPreviewModel? = null): WorkspaceDocument {
+    fun prepare(document: WorkspaceDocument, work: WorkspaceRasterWork, evaluated: RigPreviewModel? = null, draft: WorkspaceModifierDraftInputs? = null): WorkspaceDocument {
         val raw = document.rigEdits.modifierStack ?: return document
         val stack = RigModifierStack.fromJson(raw)
         if (stack.instances.none { it.type == "simulation" && it.enabled }) return document
-        val next = prepare(document, stack, work, evaluated = evaluated)
+        val pipeline = draft?.pipeline ?: PSD2LivePipeline()
+        pipeline.deferRuntimeBundles = true
+        if (draft != null && evaluated != null && disjointSkeletonEdit(document, evaluated, stack)) {
+            val previousSpec = requireNotNull(evaluated.config.rigEdits.skeleton)
+            val candidateSpec = requireNotNull(document.rigEdits.skeleton)
+            if (SkeletonSkinModifier.bakeSpec(previousSpec) == SkeletonSkinModifier.bakeSpec(candidateSpec)) return document
+            val indices = stack.instances.indices.filter { index -> stack.instances[index].let {
+                it.enabled && it.type == "simulation" && it.id !in stack.appliedNodes
+            } }
+            // With one simulation, validate its upstream before invoking the archived provider.
+            // Calling it with the old stamp would send a knowingly stale request to the worker.
+            if (indices.size == 1) {
+                val index = indices.single()
+                val previous = requireNotNull(evaluated.modifierEvaluation)
+                val before = previous.outputs.getOrNull(index - 1) ?: previous.authored
+                pipeline.reuseModifierInputs(evaluated)
+                val overlay = document.rigEdits.copy(modifierStack = stack.prefix(index).toJson())
+                val prefix = pipeline.buildPreview(document.source, document.config().copy(rigEdits = overlay),
+                    ProgressListener { _, _ -> work.checkpoint() }, evaluated.modifierAuthorAtlas ?: evaluated.atlas)
+                val result = requireNotNull(prefix.modifierEvaluation)
+                val input = result.outputs.lastOrNull() ?: result.authored
+                val instance = stack.instances[index]
+                val fingerprint = retainedFingerprint(instance, before, input)
+                if (fingerprint != null) {
+                    draft.pipeline = pipeline
+                    return if (fingerprint == instance.inputFingerprint) document else {
+                        val refreshed = stack.update(instance.id) { it.copy(inputFingerprint = fingerprint) }
+                        document.copy(rigEdits = document.rigEdits.copy(modifierStack = refreshed.toJson()))
+                    }
+                }
+            }
+        }
+        val next = prepare(document, stack, work, pipeline = pipeline, evaluated = evaluated)
+        draft?.pipeline = pipeline
         return if (next == stack) document else document.copy(rigEdits = document.rigEdits.copy(modifierStack = next.toJson()))
+    }
+
+    /** A v2 stamp also includes authoring groups on unrelated meshes. Renew it only when
+     * both actual inputs agree after removing those groups and their disconnected glue. */
+    private fun retainedFingerprint(item: RigModifierInstance, before: RigIR, after: RigIR): String? {
+        val edit = RigSimEdit.fromJson(item.config)
+        val stamp = item.inputFingerprint ?: return null
+        if (edit.bake == null || SimBake.stale(RigSimulationWeights.apply(PuppetIr.toPuppet(after), item.config), edit)) return null
+        val fingerprint = RigModifierInput.simulationFingerprint(after, edit)
+        if (stamp == fingerprint) return stamp
+        if (!stamp.startsWith("simulation-v2:") || !RigModifierInput.simulationMatches(before, edit, stamp)) return null
+        fun comparable(input: RigIR): String {
+            val meshes = simulationMeshes(input, edit)
+            val groups = input.authoring.vertexGroups.filter { it.kind != "bone" || it.mesh in meshes }
+            val normalized = input.copy(authoring = input.authoring.copy(vertexGroups = groups),
+                glues = input.glues.filter { it.meshA in meshes })
+            return RigModifierInput.simulationFingerprint(normalized, edit)
+        }
+        return fingerprint.takeIf { comparable(before) == comparable(after) }
+    }
+
+    private fun simulationMeshes(input: RigIR, edit: RigSimEdit): Set<String> {
+        val meshes = (edit.targets + edit.colliders.map { it.mesh }).toMutableSet()
+        do {
+            val count = meshes.size
+            for (glue in input.glues) if (glue.meshA in meshes || glue.meshB in meshes) {
+                meshes += glue.meshA
+                meshes += glue.meshB
+            }
+        } while (count != meshes.size)
+        return meshes
     }
 
     fun prepare(document: WorkspaceDocument, stack: RigModifierStack, work: WorkspaceRasterWork,
@@ -93,6 +159,41 @@ internal object WorkspaceModifierSimulation {
             }
         }
         return next
+    }
+
+    private fun disjointSkeletonEdit(document: WorkspaceDocument, model: RigPreviewModel, stack: RigModifierStack): Boolean {
+        val snapshot = model.modifierEvaluation ?: return false
+        val before = model.config.rigEdits.skeleton ?: return false
+        val after = document.rigEdits.skeleton ?: return false
+        if (snapshot.stack != stack || before == after || before.bones.size != after.bones.size) return false
+        if (before.copy(bones = after.bones, manualWeights = after.manualWeights) != after ||
+            model.config.rigEdits.copy(skeleton = after) != document.rigEdits) return false
+        val edited = mutableSetOf<String>()
+        for ((a, b) in before.bones.zip(after.bones)) {
+            if (a.copy(blendWidth = b.blendWidth) != b) return false
+            if (a.blendWidth != b.blendWidth) edited += a.id
+        }
+        val weights = (before.manualWeights.keys + after.manualWeights.keys)
+            .filter { before.manualWeights[it] != after.manualWeights[it] }
+        val joints = SkeletonRig.jointBones(after)
+        val roots = SkeletonRig.skinRoots(joints, SkeletonRig.jointParents(after))
+        if (edited.any { it !in roots }) return false
+        val affected = joints.filter { it.id in edited || it.drawableIds.any(weights::contains) }
+            .mapTo(hashSetOf()) { roots.getValue(it.id) }
+        val bones = joints.filter { roots[it.id] in affected }
+        val meshes = bones.flatMapTo(hashSetOf()) { it.drawableIds }
+        val deformers = bones.flatMapTo(hashSetOf()) { listOf(it.deformerId, it.deformerId + "Stance") }
+        return stack.instances.withIndex().filter { (_, item) -> item.enabled && item.type == "simulation" &&
+            item.id !in stack.appliedNodes }.all { (index, item) ->
+            if (item.inputFingerprint == null || snapshot.entries[index].status != ModifierStatus.ACTIVE) return@all false
+            val input = snapshot.outputs.getOrNull(index - 1) ?: snapshot.authored
+            val sim = RigSimEdit.fromJson(item.config)
+            val targets = simulationMeshes(input, sim)
+            val parents = input.deformers.associate { it.id to it.parent }
+            targets.none(meshes::contains) && input.meshes.filter { it.id in targets }.none { mesh ->
+                generateSequence(mesh.parent) { parents[it] }.any(deformers::contains)
+            }
+        }
     }
 
     fun unchangedPrefix(before: RigModifierStack, after: RigModifierStack): Int {
