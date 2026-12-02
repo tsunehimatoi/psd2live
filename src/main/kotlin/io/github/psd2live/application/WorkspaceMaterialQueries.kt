@@ -89,7 +89,21 @@ internal object WorkspaceMaterialQueries {
                 put("type", "item")
                 putJsonArray("layers") { references[id].orEmpty().sorted().forEach { add(JsonPrimitive(it)) } }
                 putJsonArray("folder_path") { library.path(item.folderId).forEach { add(JsonPrimitive(it)) } }
-                if (item.kind == MaterialKind.VECTOR) put("vector_size", JsonArray(WorkspaceMaterialFiles.svgSize(requireNotNull(item.svg)).toList().map(::JsonPrimitive)))
+                if (item.kind == MaterialKind.VECTOR) {
+                    val svg = requireNotNull(item.svg)
+                    put("vector_size", JsonArray(WorkspaceMaterialFiles.svgSize(svg).toList().map(::JsonPrimitive)))
+                    putJsonArray("svg_parts") {
+                        WorkspaceVectorSplit.inspectParts(svg).forEach { part ->
+                            add(buildJsonObject {
+                                put("index", part.index)
+                                part.id?.let { put("id", it) }
+                                put("tag", part.tag)
+                                put("name", part.name)
+                                put("child_count", part.childCount)
+                            })
+                        }
+                    }
+                }
                 if (includeSvg) item.svg?.let { put("svg", it) }
             })
         }

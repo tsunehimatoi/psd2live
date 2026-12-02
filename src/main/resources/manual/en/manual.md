@@ -169,7 +169,7 @@ The Settings page stores machine-level preferences unrelated to any project: int
 | Canvas Interaction | Whether the editing canvas and atlas page render in software, and the rendering method currently in use |
 | Prompts | The list of windows for which "Don't show again" was ticked; re-enable them one by one or **Show all prompts again** |
 | Shortcuts | Presets and per-key rebinding (see [[shortcut]]) |
-| Files & data | Recent files, the last export folder, and the locations and sizes of the install, workspace storage, downloaded runtimes, upscale cache, error logs and so on |
+| Files & data | Recent files, the last export folder, and the locations and sizes of the install, workspace storage, error logs and so on |
 | MCP | Status and settings of the local MCP service; after changing the port, token and so on, click **Apply and restart** |
 **Reset Defaults** at the bottom of the list resets all settings. Settings, layouts and shortcuts are stored on this machine and do not travel with the project.
 
@@ -216,7 +216,6 @@ The **Model** menu in the title bar holds commands that act on the whole model. 
 | Reload PSD | Re-reads the images of the project's PSD, keeping the rig and history (see [[psd-re-import]]) |
 | Replace the model with a CMO3… | Replaces objects in the current model with those in the CMO3 by ID, adds new objects, and keeps what the file does not have |
 | Split Layers by Mesh… | Splits parts drawn on one layer but separate from each other (such as the left and right legs) into independent layers |
-| Texture Upscale… | Upscales layer pixels 2× / 4× ({key:TEXTURE_UPSCALE}, see [[texture-upscale]]) |
 | Update Generated Rig | Switches to the result of the current generator version and merges your edits (see [[update-generated-rig]]) |
 | Preview Generated Rig Update | Shows only what an update would change; the project stays as it is |
 *> After upgrading the program, first use **Preview Generated Rig Update** to see the difference, and run **Update Generated Rig** when you are satisfied.
@@ -804,7 +803,7 @@ With no layer selected, the **Texture** panel shows each page's size, tile count
 To modify a texture in a drawing program, export it first, and after editing, replace it back per layer; the atlas is repacked automatically, and tile positions do not have to stay the same.
 ## Export
 - Right-click empty space on the atlas page in [[texture-atlas-edit]] and choose **Save page as PNG…**; the content is byte-for-byte identical to the texture in the exported model.
-- **File → Export as → Source PSD…** ({key:REEXPORT_PSD}) exports a layered PSD at 1× or an upscale factor, and can **Include generated auxiliary layers**; it suits touching up layer by layer in a drawing program.
+- **File → Export as → Source PSD…** ({key:REEXPORT_PSD}) exports a layered PSD and can **Include generated auxiliary layers**; it suits touching up layer by layer in a drawing program.
 - In the Materials panel, right-click a folder and choose **Export folder as PSD…**.
 ## Replace
 1. Select the layer to replace.
@@ -813,28 +812,6 @@ To modify a texture in a drawing program, export it first, and after editing, re
 The new image can be any resolution; the canvas rectangle stays the same, and a larger image raises the layer's density. You can also right-click in the Materials panel and choose **Replace selected layer's image**.
 !> For a layer that already has authored edits, bindings or materialized meshes, replacing the image and rebuilding the mesh is refused, and the reason is shown above the atlas page.
 *> To fix only a few pixels, [[paint-mode]] is easier.
-
-@@ texture-upscale | Texture upscale
-When the artwork resolution is low, texture upscale enlarges textures layer by layer with AI before the atlas is packed, so lines and details stay clear at large display sizes. It does not change the original PSD, the canvas size or the bindings; the preview and export use the processed textures, and you can change the factor or turn it off at any time.
-## Usage
-1. Open **Model → Texture Upscale…** ({key:TEXTURE_UPSCALE}), or click **Texture Upscale…** in the **Texture** panel.
-2. Fill in the local runtime environment. If no upscale model is detected, click **One-Click Download Model (110MB)** to download it automatically and fill in the model folder and nunif folder; if the machine already has an environment, click **Use detected local runtime**.
-3. Choose the **Scale** and the denoise level, then click **Apply**. The program processes layer by layer and rebuilds the preview, and the configuration is saved with the project.
-4. Check the meshes and deformation on the editing page, confirm in the preview, and export again.
-{tutorial=TEXTURE_UPSCALE}
-| Item | Contents |
-|---|---|
-| Python | A Python executable with the nunif dependencies (including PyTorch) installed |
-| nunif source folder | A local source folder containing the `nunif` and `waifu2x` subfolders |
-| Art weights folder | The folder that holds the Art `.pth` weights |
-| Scale | 1 is off; 2× or 4× enlargement |
-| Denoise and line sharpening | No denoise (enlarge only), or Level 0–3, default Level 1 |
-| Neural alpha channel | On by default; when off, alpha is enlarged bilinearly |
-| Input tile size | 64–512, default 256; reduce it when video memory runs short |
-## Notes
-- The release package does not include Python or PyTorch; you must install them yourself, and the local paths must be checked again after changing computers.
-- A missing matching model causes an error; ordinary interpolation is not passed off as upscaling.
-- The neural alpha channel may change semi-transparent outlines; check hair strands, eyelashes, lip lines and moving mask edges against both light and dark backgrounds.
 
 @@ paint-mode | Paint mode
 Touch up edges, fill in color, erase a stray line, all without going back to a drawing program: Paint mode edits layer pixels right in the editor. Strokes are first placed in a separate paint session and only written into the project as one history step once you confirm, so you can discard it whenever it goes wrong.
@@ -1905,7 +1882,7 @@ Place the entire VTube Studio export folder in `Live2DModels` and restart VTube 
 
 ## Layered PSD
 - **PSD at a pose…**: poses the model by a motion's moment or by given parameter values, one layer per visible mesh; deformers and parameters are not kept.
-- **Source PSD…** (with generated layers): exports the project's source layers, optionally at 1× or an upscaled ratio, and can include the automatically split layers, so you can go back to your drawing software for fine touch-ups (also available with {key:REEXPORT_PSD}).
+- **Source PSD…** (with generated layers): exports the project's source layers, optionally include the automatically split layers, so you can go back to your drawing software for fine touch-ups (also available with {key:REEXPORT_PSD}).
 For images and video see [[exporting-images]].
 @@ userdata | User Data and Events
 User data is a piece of text attached to an ArtMesh that an application can read, for example to mark clickable regions.

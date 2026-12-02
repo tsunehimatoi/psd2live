@@ -250,7 +250,6 @@ internal object WorkspaceSettingsCodec {
 
     fun encode(config: io.github.psd2live.core.PipelineConfig): JsonObject = buildJsonObject {
         put("atlasSize", config.atlasSize)
-        put("textureUpscale", Json.encodeToJsonElement(config.textureUpscale))
         put("meshSpacing", config.meshSpacing)
         put("meshUnits", config.meshUnits.name)
         // Absent means the canvas trace, so the settings of projects saved before it keep their exact text.
@@ -336,7 +335,6 @@ internal object WorkspaceSettingsCodec {
     /** Decode the existing v1 setting names without constructing UI state. */
     fun decode(value: JsonObject, base: io.github.psd2live.core.PipelineConfig = io.github.psd2live.core.PipelineConfig()): io.github.psd2live.core.PipelineConfig = base.copy(
         atlasSize = value["atlasSize"]?.jsonPrimitive?.intOrNull ?: base.atlasSize,
-        textureUpscale = value["textureUpscale"]?.let { Json.decodeFromJsonElement<io.github.psd2live.core.TextureUpscaleConfig>(it) } ?: base.textureUpscale,
         drawOrderOverrides = value["drawOrderOverrides"]?.jsonObject?.mapValues { it.value.jsonPrimitive.float.coerceIn(0f, 1000f) } ?: base.drawOrderOverrides,
         // A settings payload without a step is a document generated with consecutive orders, whose authored orders assume them.
         drawOrderStep = value["drawOrderStep"]?.jsonPrimitive?.intOrNull?.coerceIn(1, 100)

@@ -752,8 +752,15 @@ internal fun LayersTableView(
 							}
 							// The material this layer shows, which painting it paints.
 							state.layout.layerMaterials[layerId]?.let { materialId -> state.layout.materials.item(materialId) }?.let { material ->
-								MaterialLinkChip(material.name, state.layout.layerMaterials.count { it.value == material.id },
-									onOpen = { viewModel.openMaterialEditor(material.id) }, onUnlink = { viewModel.unlinkMaterials(listOf(layerId)) })
+								val isVector = material.kind == io.github.psd2live.project.MaterialKind.VECTOR
+								MaterialLinkChip(
+									name = material.name,
+									shared = state.layout.layerMaterials.count { it.value == material.id },
+									onOpen = { viewModel.openMaterialEditor(material.id) },
+									onUnlink = { viewModel.unlinkMaterials(listOf(layerId)) },
+									onResolution = if (isVector) ({ viewModel.requestSvgResolution(material.id) }) else null,
+									onSplitSvg = if (isVector) ({ viewModel.requestSvgSplit(material.id, layerId) }) else null,
+								)
 							}
 						}
 

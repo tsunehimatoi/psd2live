@@ -29,6 +29,8 @@ sealed interface WorkspaceTextureImage {
     class Raster(val raster: LayerRaster) : WorkspaceTextureImage
     /** The pixels of a material of the document's library; the layer then shows that material. */
     data class Material(val id: String) : WorkspaceTextureImage
+    /** A local SVG vector drawing; replaces the layer's pixels and registers a linked vector material. */
+    data class Vector(val name: String, val svg: String, val naturalWidth: Int, val naturalHeight: Int, val origin: String) : WorkspaceTextureImage
 }
 
 /** One texture edit. Each is a pure document candidate; single commands and atomic batches share it. */
@@ -233,13 +235,9 @@ class WorkspaceTextureView internal constructor(private val capture: WorkspaceCa
     }
 
     /**
-     * The raster [layerId]'s tile shows, resampled to the tile's size; null when it packs none. The pages hold it
-     * as it is unless [upscaled].
+     * The raster [layerId]'s tile shows, resampled to the tile's size; null when it packs none.
      */
     fun tileRaster(layerId: String): LayerRaster? = tileRasters[layerId]?.takeIf { layerId in model.atlas.placementByLayerId }
-
-    /** Whether the pages hold upscaled textures rather than the layers' own rasters. */
-    val upscaled: Boolean get() = model.config.textureUpscale.scale != 1
 
     /** The mesh footprint [layerId]'s tile was arranged by, or null when it owns its whole rectangle. */
     fun footprint(layerId: String): TextureFootprint? = model.atlas.footprints[layerId]
@@ -408,6 +406,30 @@ internal object WorkspaceTextureEdits {
             val replaced = apply(document, model, edit.copy(image = WorkspaceTextureImage.Raster(item.raster)), checkCancelled)
             return replaced.copy(layout = replaced.layout.copy(layerMaterials = replaced.layout.layerMaterials + (edit.layerId to item.id)))
         }
+        if (edit is WorkspaceTextureEdit.ReplaceImage && edit.image is WorkspaceTextureImage.Vector) {
+            val layer = sourceLayer(document, edit.layerId)
+            val shown = layer.displayedRect()
+            val (w, h) = WorkspaceVectorDrawing.clampRasterSize(
+                maxOf(edit.image.naturalWidth.toFloat(), shown?.width ?: 1f),
+                maxOf(edit.image.naturalHeight.toFloat(), shown?.height ?: 1f),
+            )
+            val raster = WorkspaceVectorDrawing.render(edit.image.svg, document.layout.drawingKit, w, h)
+            val replaced = apply(document, model, edit.copy(image = WorkspaceTextureImage.Raster(raster)), checkCancelled)
+            val updatedLayer = replaced.source.layers.single { it.id.raw == edit.layerId }
+            val entry = WorkspaceMaterialFiles.Entry(
+                name = edit.image.name,
+                folder = listOf(WorkspaceMaterialLinks.LAYERS_FOLDER),
+                kind = MaterialKind.VECTOR,
+                raster = updatedLayer.raster,
+                placement = updatedLayer.storedCanvasRect ?: LayerCanvasRect.of(updatedLayer.bounds),
+                svg = edit.image.svg,
+                origin = edit.image.origin,
+                placementWidth = replaced.source.widthPx,
+                placementHeight = replaced.source.heightPx,
+            )
+            val (withItem, itemIds) = WorkspaceMaterialEdits.addEntries(replaced, listOf(entry), null, emptyList(), checkCancelled)
+            return withItem.copy(layout = withItem.layout.copy(layerMaterials = withItem.layout.layerMaterials + (edit.layerId to itemIds.single())))
+        }
         val edited = applyGenerated(document, model, edit, checkCancelled)
         return if (edit is WorkspaceTextureEdit.ReplaceImage && edited !== document) WorkspaceGenerationEdits.replacedGenerated(edited, edit.layerId) else edited
     }
@@ -519,6 +541,7 @@ internal object WorkspaceTextureEdits {
         is WorkspaceTextureImage.File -> throw IllegalArgumentException(
             "A file path is read only by a single layer_replace_image; in a batch give png_base64")
         is WorkspaceTextureImage.Material -> throw IllegalArgumentException("A material is read with the document")
+        is WorkspaceTextureImage.Vector -> throw IllegalArgumentException("A vector drawing is rendered with the document")
     }
 
     private fun density(document: WorkspaceDocument, model: RigPreviewModel, edit: WorkspaceTextureEdit.SetPixelDensity): WorkspaceDocument {

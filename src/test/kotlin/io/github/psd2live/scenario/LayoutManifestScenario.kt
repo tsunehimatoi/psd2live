@@ -297,6 +297,44 @@ class LayoutManifestScenario {
 		return LayerBounds(left, top, right - left, bottom - top)
 	}
 
+	@Test fun aManifestWithSvgLayersImportsVectorMaterials() = Studio.run(temp) {
+		val dir = Files.createDirectories(temp.resolve("svg_manifest"))
+		val parts = Files.createDirectories(dir.resolve("parts"))
+		Files.writeString(parts.resolve("badge.svg"), """<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20" viewBox="0 0 40 20"><rect width="40" height="20" fill="#e05252"/></svg>""")
+		Files.writeString(parts.resolve("crest.svg"), """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#4b7ee8"/></svg>""")
+		val manifestPath = dir.resolve("layout.json").also {
+			Files.writeString(it, buildJsonObject {
+				put("format", LayoutManifest.FORMAT)
+				put("version", LayoutManifest.VERSION)
+				put("name", "svg_demo")
+				put("canvas", buildJsonObject { put("width", 256); put("height", 256) })
+				put("layers", buildJsonArray {
+					add(buildJsonObject {
+						put("id", "badge")
+						put("name", "badge")
+						put("image", buildJsonObject { put("path", "parts/badge.svg"); put("density", 3.0) })
+						put("rect", buildJsonObject { put("left", 10); put("top", 20); put("width", 40); put("height", 20) })
+					})
+					add(buildJsonObject {
+						put("id", "crest")
+						put("name", "crest")
+						put("image", buildJsonObject { put("path", "parts/crest.svg"); put("width", 96); put("height", 96) })
+						put("rect", buildJsonObject { put("left", 80); put("top", 40); put("width", 24); put("height", 24) })
+					})
+				})
+			}.toString())
+		}
+		step("open svg manifest") { WorkspaceSourceImporter(runtime).importLayout(manifestPath, null, runtime.state.value.state, initialConfig = config) }
+		val badge = now.document.source.layers.single { it.id.raw == "badge" }
+		val crest = now.document.source.layers.single { it.id.raw == "crest" }
+		expect("svg density", badge.raster.width == 120 && badge.raster.height == 60) { "badge raster=${badge.raster.width}x${badge.raster.height}" }
+		expect("svg explicit size", crest.raster.width == 96 && crest.raster.height == 96) { "crest raster=${crest.raster.width}x${crest.raster.height}" }
+		val badgeMat = now.document.layout.layerMaterials["badge"]?.let(now.document.layout.materials::item)
+		val crestMat = now.document.layout.layerMaterials["crest"]?.let(now.document.layout.materials::item)
+		expect("vector materials", badgeMat?.kind == MaterialKind.VECTOR && crestMat?.kind == MaterialKind.VECTOR) {
+			"manifest SVG layers lost VECTOR material kind: $badgeMat, $crestMat" }
+	}
+
 	/** The pixels of [box] in [raster], each repeated [scale] times across and down. */
 	private fun crop(raster: LayerRaster, box: LayerBounds, scale: Int): ByteArray {
 		val w = box.width * scale; val h = box.height * scale

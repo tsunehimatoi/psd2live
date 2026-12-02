@@ -15,10 +15,10 @@ fun PipelineConfig.defaultMeshSettings(tag: SemanticTag?): MeshSettings {
         meshSuppressBoundaryDiagonals, meshFillParameters, meshWrap)
 }
 
-fun minimumAtlasSize(analysis: PipelineAnalysis?, scale: Int, padding: Int): Int {
+fun minimumAtlasSize(analysis: PipelineAnalysis?, padding: Int): Int {
     val valid = analysis?.layers?.filter { it.source.raster.width > 0 && it.source.raster.height > 0 && it.opaquePixels > 0 }
         ?.takeIf { it.isNotEmpty() } ?: return 1024
-    val largest = valid.maxOf { maxOf(it.source.raster.width * scale, it.source.raster.height * scale) + padding * 2 }
+    val largest = valid.maxOf { maxOf(it.source.raster.width, it.source.raster.height) + padding * 2 }
     var size = 256
     while (size < largest && size < 16384) size = size shl 1
     return size.coerceIn(256, 16384)

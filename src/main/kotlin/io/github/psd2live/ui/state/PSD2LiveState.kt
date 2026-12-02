@@ -26,6 +26,13 @@ import io.github.psd2live.project.WorkspaceHistorySnapshot
 import io.github.psd2live.project.ParameterSnapshot
 import io.github.psd2live.project.HistoryAnnotation
 
+/** Pending request to open the SVG part splitting dialog. */
+@Immutable
+data class SvgSplitRequest(
+	val materialId: String,
+	val layerId: String? = null,
+)
+
 /** Canvas rendering mode; [EDIT] shows rig geometry for editing, [PREVIEW] runs the animation. */
 enum class CanvasMode {
 	EDIT,
@@ -460,6 +467,8 @@ data class PSD2LiveState(
     val showProjectLocationDialog: Boolean = false,
     val showExportDialog: Boolean = false,
     val showExportPsdDialog: Boolean = false,
+    val svgResolutionMaterialId: String? = null,
+    val svgSplitRequest: SvgSplitRequest? = null,
     /** The neutral export target whose dialog is open, or null. */
     val otherExportTarget: String? = null,
     val isExportingPsd: Boolean = false,
@@ -493,7 +502,6 @@ data class PSD2LiveState(
 	val loadedInputFileSignature: String? = null,
 	val outputPath: String = "",
 	val atlasSize: Int = 4096,
-	val textureUpscale: io.github.psd2live.core.TextureUpscaleConfig = io.github.psd2live.core.TextureUpscaleConfig(),
 	val meshSpacing: Int = 40,
 	val meshOuterMargin: Float = 1.0f,
 	val meshEdgeMode: MeshEdgeMode = MeshEdgeMode.SINGLE,
@@ -567,7 +575,6 @@ data class PSD2LiveState(
 	val advancedExpanded: Boolean = false,
 	val isAnalyzing: Boolean = false,
 	val isGenerating: Boolean = false,
-	val isUpscaling: Boolean = false,
 	val progress: Float = 0f,
 	val isIndeterminateProgress: Boolean = false,
 	val statusText: String = "",
@@ -631,8 +638,6 @@ data class PSD2LiveState(
 	val toolColors: ToolColors = ThemeCatalog.resolve(themeId, customThemes),
 	/** Shared by every canvas; an application preference, absent from WorkspaceStateCodec. */
 	val canvasBackground: CanvasBackground = AppSettings.canvasBackground,
-	/** App-level texture upscale prompt; must not be mounted inside a Column (scrim is fillMaxSize). */
-	val showTextureUpscaleDialog: Boolean = false,
 	/** The texture workspace's page, overlays and drag draft; UI-transient, never saved. */
 	val textureWorkspace: TextureWorkspaceState = TextureWorkspaceState(),
 	/**
@@ -753,7 +758,6 @@ data class PSD2LiveState(
     private val authoredConfig: PipelineConfig by lazy {
         PipelineConfig(
 			atlasSize = atlasSize,
-			textureUpscale = textureUpscale,
 			texturePadding = texturePadding,
 			meshSpacing = meshSpacing,
 			meshOuterMargin = meshOuterMargin,
@@ -921,14 +925,14 @@ data class PSD2LiveState(
 		}
 
 	val isBusy: Boolean
-		get() = isAnalyzing || isGenerating || isUpscaling
+		get() = isAnalyzing || isGenerating
 
 	/** A workspace edit or a queued authored pose is still being committed; a new edit would start from a stale state. */
 	val workspaceEditBusy: Boolean
 		get() = canvasEditBusy || poseCommitBusy
 
-	fun minRequiredAtlasSize(scale: Int = textureUpscale.scale): Int =
-        minimumAtlasSize(previewModel?.analysis ?: analysis, scale, texturePadding)
+	fun minRequiredAtlasSize(): Int =
+        minimumAtlasSize(previewModel?.analysis ?: analysis, texturePadding)
 }
 
 /**

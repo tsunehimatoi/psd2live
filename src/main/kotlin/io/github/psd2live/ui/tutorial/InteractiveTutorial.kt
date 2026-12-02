@@ -21,7 +21,6 @@ enum class TutorialId {
 	INSPECTOR,
 	TOOL_DETAILS,
 	PROJECT_HISTORY,
-	TEXTURE_UPSCALE,
 	SKELETON,
 	ANIMATION,
 	PHYSICS,
@@ -45,7 +44,6 @@ enum class TutorialId {
 			INSPECTOR -> "inspector"
 			TOOL_DETAILS -> "tools"
 			PROJECT_HISTORY -> "project"
-			TEXTURE_UPSCALE -> "upscale"
 			SKELETON -> "skeleton"
 			ANIMATION -> "animation"
 			PHYSICS -> "physics"
@@ -74,7 +72,7 @@ enum class TutorialPath(val i18nKey: String, val chapters: List<TutorialId>) {
 			TutorialId.PARAMETERS, TutorialId.SELECT_MODE, TutorialId.CREATE_DEFORMER,
 			TutorialId.DEFORM_MODE, TutorialId.EDIT_MODE, TutorialId.PAINT_MODE,
 			TutorialId.INSPECTOR, TutorialId.TOOL_DETAILS, TutorialId.SKELETON, TutorialId.ANIMATION,
-			TutorialId.PHYSICS, TutorialId.SIMULATION, TutorialId.PROJECT_HISTORY, TutorialId.TEXTURE_UPSCALE,
+			TutorialId.PHYSICS, TutorialId.SIMULATION, TutorialId.PROJECT_HISTORY,
 		),
 	),
 	EXPERIENCED(
@@ -83,7 +81,7 @@ enum class TutorialPath(val i18nKey: String, val chapters: List<TutorialId>) {
 			TutorialId.LIVE2D_BRIDGE, TutorialId.WORKSPACE, TutorialId.HIERARCHY, TutorialId.LAYOUT,
 			TutorialId.PARAMETERS, TutorialId.DEFORM_MODE, TutorialId.EDIT_MODE,
 			TutorialId.INSPECTOR, TutorialId.SKELETON, TutorialId.ANIMATION,
-			TutorialId.PHYSICS, TutorialId.SIMULATION, TutorialId.PROJECT_HISTORY, TutorialId.TEXTURE_UPSCALE,
+			TutorialId.PHYSICS, TutorialId.SIMULATION, TutorialId.PROJECT_HISTORY,
 		),
 	),
 	;
@@ -524,22 +522,6 @@ private fun buildTutorialCatalog(): Map<TutorialId, TutorialDefinition> = mapOf(
 			TutorialStep("generate", TutorialTargetId.CANVAS_VIEWPORT, ensureEditTab = true, showAction = true),
 			TutorialStep("again", TutorialTargetId.CANVAS_VIEWPORT, ensureEditTab = true),
 			TutorialStep("done", isDone = true, preferSideBubble = false),
-		),
-	),
-	TutorialId.TEXTURE_UPSCALE to TutorialDefinition(
-		TutorialId.TEXTURE_UPSCALE,
-		listOf(
-			step(
-				"entry",
-				TutorialTargetId.TOOLS_TEXTURE_UPSCALE,
-				coachBesideMenu = true,
-				forcesMenu = "tools",
-				preferSideBubble = false,
-				showAction = true,
-			),
-			step("scale", TutorialTargetId.MODE_BAR, preferSideBubble = false),
-			step("check", TutorialTargetId.EDIT_TAB, ensureEditTab = true),
-			step("done", isDone = true, preferSideBubble = false),
 		),
 	),
 	TutorialId.SKELETON to TutorialDefinition(

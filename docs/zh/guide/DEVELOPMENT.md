@@ -52,11 +52,6 @@ python tools/examples/fetch.py --case tml         # 下载固定示例素材
 | `--see-through-opacity <0..1>` | `0.5` | 眉眼透过刘海的不透明度 |
 | `--no-motions` / `--no-physics` | 关闭 | 关闭动作或物理生成 |
 | `--no-cmo3` / `--no-moc3` / `--no-json` | 关闭 | 关闭对应输出（三者至少保留一项） |
-| `--upscale <1\|2\|4>` | `1` | 纹理高清化倍率（详见 [纹理高清化](TEXTURE_UPSCALE.md)） |
-| `--upscale-python <path>` | `python`（Win）/ `python3` | 装有 nunif 依赖的 Python 解释器 |
-| `--nunif-dir <path>` / `--upscale-model <path>` | 空 | nunif 源码目录与 Art 权重目录 |
-| `--upscale-tile <64..512>` / `--upscale-noise <-1..3>` | `256` / `1` | 推理分块大小与降噪等级（`-1` 为不降噪） |
-| `--no-upscale-neural-alpha` | 关闭 | 改用双线性放大 Alpha（`--upscale-neural-alpha` 保留兼容） |
 | `--clear-user-data` | — | 单独使用：清理当前用户设置、工作区存储与 `~/.psd2live` 后退出（编辑器运行中返回 1） |
 
 ### 子命令
@@ -178,4 +173,4 @@ psd2live/
 
 ---
 
-相关：[Cubism Native 预览](CUBISM_SDK_SETUP.md) · [CI 与发行](CUBISM_CI_RELEASE.md) · [纹理高清化](TEXTURE_UPSCALE.md) · [算法插件](ALGORITHM_PLUGINS.md) · [`build.gradle.kts`](../../../build.gradle.kts)
+相关：[Cubism Native 预览](CUBISM_SDK_SETUP.md) · [CI 与发行](CUBISM_CI_RELEASE.md) · [算法插件](ALGORITHM_PLUGINS.md) · [`build.gradle.kts`](../../../build.gradle.kts)

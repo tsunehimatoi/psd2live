@@ -52,7 +52,7 @@ class ExportDialogTool {
 										currentLanguage = language, onOpenPsd = {}, onOpenProject = {}, onSaveProject = {},
 										onSaveProjectAs = {}, projectTitle = "tml", onReanalyze = {}, onReexportPsd = {},
 										onShowExport = {}, onClose = {}, onSetLanguage = {},
-										onShowTextureUpscale = {}, onShowHistory = {},
+										onShowHistory = {},
 										tutorialMenuForce = "file",
 									)
 								}

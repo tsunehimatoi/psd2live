@@ -5,7 +5,7 @@
 
 [Project Home](../../README.en.md) · [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md)
 
-To learn the UI hands-on, start with the in-app **Tutorial** under Help (`F1`): 19 lessons on the beginner track and 14 lessons on the Cubism-experienced track. Use the documents below as a reference for workflows, formats, and interfaces.
+To learn the UI hands-on, start with the in-app **Tutorial** under Help (`F1`): 18 lessons on the beginner track and 13 lessons on the Cubism-experienced track. Use the documents below as a reference for workflows, formats, and interfaces.
 
 ## Directory Layout
 
@@ -45,7 +45,6 @@ docs/
 | [Animation Recording, Templates & Baking](./guide/ANIMATION.md) | Parameter controller recording, motion template remapping, physics baking, and WAV audio lip-sync baking |
 | [Presets & Modifiers](./guide/MODIFIERS.md) | Using presets and the modifier stack |
 | [Deform Paths (Experimental)](./guide/DEFORM_PATHS.md) | Creating, binding, and exporting deform paths |
-| [Texture Upscaling](./guide/TEXTURE_UPSCALE.md) | Local nunif setup, parameters, and quality checks |
 | [Algorithm Plugins](./guide/ALGORITHM_PLUGINS.md) | Installing, managing, and developing algorithm plugins |
 
 ## Build & Release

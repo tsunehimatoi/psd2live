@@ -197,7 +197,6 @@ fun AppTitleBar(
 	/** Whether the settings page is the one shown: its title-bar button reads as pressed. */
 	settingsShown: Boolean = false,
 	onShowSettings: () -> Unit = {},
-	onShowTextureUpscale: () -> Unit,
 	onStartScreen: () -> Unit = {},
 	onMeshSplitScan: () -> Unit = {},
 	onFindReplace: () -> Unit = {},
@@ -664,8 +663,6 @@ fun AppTitleBar(
 				},
 				modifier = Modifier.tutorialTarget(TutorialTargetId.TOOLS_MENU),
 			) {
-				val showToolsCoach = tutorialId != null && tutorialStep != null &&
-					tutorialHighlightTarget == TutorialTargetId.TOOLS_TEXTURE_UPSCALE
 				AppSeamlessDropdownMenu(
 					expanded = activeMenu == "tools" || tutorialMenuForce == "tools",
 					onDismissRequest = {
@@ -675,26 +672,6 @@ fun AppTitleBar(
 						}
 					},
 					modifier = Modifier.widthIn(min = 180.dp, max = 240.dp),
-					tutorialOverlay = if (showToolsCoach) {
-						{
-							LocalTutorialTargets.current?.let { registry ->
-								TutorialOverlay(
-									tutorialId = tutorialId,
-									step = tutorialStep,
-									stepIndex = tutorialStepIndex,
-									registry = registry,
-									keymap = keymap,
-									reviewing = tutorialReviewing,
-									isFirstStep = tutorialIsFirstStep,
-									onNext = onTutorialNext,
-									onPrevious = onTutorialPrevious,
-									onSkip = onTutorialSkip,
-									onExit = onTutorialExit,
-									onFinish = onTutorialExit,
-								)
-							}
-						}
-					} else null,
 				) {
 					AppMenuItem(
 						text = tr("menu.file.reanalyze"),
@@ -724,15 +701,6 @@ fun AppTitleBar(
 						enabled = canScanMeshSplits && !isBusy,
 						onHover = { activeSubmenu = null },
 						onClick = { activeMenu = null; activeSubmenu = null; onMeshSplitScan() },
-					)
-					AppMenuItem(
-						text = tr("menu.tools.textureUpscale"),
-						shortcut = keymap.labelFor(ShortcutAction.TEXTURE_UPSCALE),
-						enabled = hasInput && !isBusy,
-						highlighted = tutorialHighlightTarget == TutorialTargetId.TOOLS_TEXTURE_UPSCALE,
-						modifier = Modifier.tutorialTarget(TutorialTargetId.TOOLS_TEXTURE_UPSCALE),
-						onHover = { activeSubmenu = null },
-						onClick = { activeMenu = null; activeSubmenu = null; onShowTextureUpscale() },
 					)
 
 					AppMenuSeparator()

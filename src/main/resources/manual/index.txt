@@ -74,7 +74,6 @@
   + texture
     - texture-atlas-edit different cubism=texture-atlas-edit
     - png-file-export-replacement different cubism=png-file-export-replacement
-    - texture-upscale exclusive
     - paint-mode exclusive
   + parts-folder
     - parts different cubism=parts

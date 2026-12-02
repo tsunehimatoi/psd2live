@@ -1,6 +1,9 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.core.LayerTags
+import io.github.psd2live.core.RigLayerDeletion
 import io.github.psd2live.core.RigPreviewModel
+import io.github.psd2live.core.StableIds
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
 import kotlin.math.abs
@@ -14,7 +17,8 @@ import kotlin.math.roundToInt
 internal object WorkspaceDrawingEdits {
     const val DRAW = "material_draw"
     const val KIT = "layout_set_drawing_kit"
-    val supported = setOf(DRAW, KIT)
+    const val SPLIT = "material_split_svg"
+    val supported = setOf(DRAW, KIT, SPLIT)
     const val MIN_DENSITY = 0.05f
     const val MAX_DENSITY = 16f
     private val ID = Regex("[A-Za-z0-9_.:-]{1,64}")
@@ -23,6 +27,7 @@ internal object WorkspaceDrawingEdits {
         when (operation.operation) {
             DRAW -> draw(document, model, operation.request)
             KIT -> kit(document, model, operation.request, work)
+            SPLIT -> split(document, model, operation.request, work)
             else -> throw IllegalArgumentException("Not a drawing edit: ${operation.operation}")
         }
 
@@ -119,6 +124,152 @@ internal object WorkspaceDrawingEdits {
             next = follow(next, model, item, redrawn)
         }
         require(failures.isEmpty()) { "The kit would leave drawings unresolved - ${failures.joinToString("; ")}" }
+        return next
+    }
+
+    /**
+     * Splits a vector (SVG) material — named by `id` or by a source layer `layer_id` showing it — into independent
+     * vector sub-materials sharing exact canvas coordinates, optionally placing them as layers and replacing the
+     * source layer in place.
+     */
+    fun split(document: WorkspaceDocument, model: RigPreviewModel, request: JsonObject, work: WorkspaceRasterWork): WorkspaceDocument {
+        val givenId = request["id"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content
+        val givenLayerId = request["layer_id"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content
+        require((givenId == null) != (givenLayerId == null)) { "Give id (a vector material) or layer_id (a layer showing one), not both" }
+
+        val sourceLayer = givenLayerId?.let { layerId ->
+            require(layerId !in document.deletedLayerIds) { "Layer is deleted: $layerId" }
+            document.source.layers.singleOrNull { it.id.raw == layerId } ?: throw IllegalArgumentException("Source layer not found: $layerId")
+        }
+        val materialId = givenId ?: document.layout.layerMaterials[requireNotNull(givenLayerId)]
+            ?: throw IllegalArgumentException("Layer $givenLayerId is not linked to a material")
+        val library = document.layout.materials
+        val item = library.item(materialId) ?: throw IllegalArgumentException("Material item not found: $materialId")
+        require(item.kind == MaterialKind.VECTOR) { "Only a vector (SVG) material can be split: $materialId" }
+        val svg = requireNotNull(item.svg)
+
+        val mode = request["mode"]?.jsonPrimitive?.content ?: "groups"
+        val requestedParts = request["parts"]?.jsonArray?.map { el ->
+            val obj = el.jsonObject
+            val explicitId = obj["id"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content?.also {
+                require(it.matches(ID)) { "A material id is 1-64 letters, digits, _ . : -: $it" }
+            }
+            val tags = obj["tags"]?.jsonArray?.mapTo(LinkedHashSet()) { t ->
+                LayerTags.normalize(t.jsonPrimitive.content).also(LayerTags::requireValid)
+            }.orEmpty()
+            WorkspaceVectorSplit.PartSpec(
+                id = explicitId,
+                name = obj["name"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content,
+                elements = obj.getValue("elements").jsonArray.map { it.jsonPrimitive.content },
+                tags = tags,
+            )
+        }
+        val keepRemainder = request["keep_remainder"]?.jsonPrimitive?.boolean ?: false
+        val cropToBounds = request["crop_to_bounds"]?.jsonPrimitive?.boolean ?: true
+        val basePlacement = sourceLayer?.displayedRect() ?: item.placement ?: WorkspaceVectorDrawing.viewBox(svg)
+        val inheritedDensity = sourceLayer?.let { l ->
+            (l.raster.width / basePlacement.width + l.raster.height / basePlacement.height) / 2f
+        } ?: density(item) ?: 1f
+        val targetDensity = (request["density"]?.jsonPrimitive?.float ?: inheritedDensity)
+            .coerceIn(MIN_DENSITY, MAX_DENSITY)
+
+        val parts = WorkspaceVectorSplit.split(
+            svg = svg,
+            kit = document.layout.drawingKit,
+            mode = mode,
+            requestedParts = requestedParts,
+            keepRemainder = keepRemainder,
+            cropToBounds = cropToBounds,
+            density = targetDensity,
+            basePlacement = basePlacement,
+            checkCancelled = work::checkpoint,
+        )
+
+        val destinationParent = if ("folder_id" in request) {
+            request["folder_id"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content?.also {
+                requireNotNull(library.folder(it)) { "Material folder not found: $it" }
+            }
+        } else {
+            item.folderId
+        }
+
+        val takenIds = HashSet<String>().apply {
+            library.folders.mapTo(this) { it.id }
+            library.items.mapTo(this) { it.id }
+        }
+        val folderName = "${item.name} parts".take(WorkspaceMaterialEdits.MAX_NAME)
+        val splitFolderId = StableIds.fresh(StableIds.stem("folder_", destinationParent, item.id, "parts")) { it in takenIds }
+        takenIds += splitFolderId
+        val newFolder = MaterialFolder(splitFolderId, folderName, destinationParent, tags = item.tags, origin = item.origin)
+
+        val canvasW = document.source.widthPx
+        val canvasH = document.source.heightPx
+        val newItems = ArrayList<MaterialItem>(parts.size)
+        for ((index, part) in parts.withIndex()) {
+            val partId = part.id?.also {
+                require(it !in takenIds) { "Material id is already taken: $it" }
+            } ?: StableIds.fresh(StableIds.stem("mat_", item.id, index, part.name)) { it in takenIds }
+            takenIds += partId
+            newItems += MaterialItem(
+                id = partId,
+                name = part.name.trim().take(WorkspaceMaterialEdits.MAX_NAME).ifEmpty { "part ${index + 1}" },
+                folderId = splitFolderId,
+                kind = MaterialKind.VECTOR,
+                raster = part.raster,
+                placement = part.placement,
+                svg = part.svg,
+                tags = part.tags,
+                origin = "split:${item.id}#$index",
+                opacity = item.opacity,
+                visible = item.visible,
+                placementWidth = canvasW,
+                placementHeight = canvasH,
+                reference = item.reference,
+            )
+        }
+
+        var next = document.copy(
+            layout = document.layout.copy(
+                materials = MaterialLibrary(library.folders + newFolder, library.items + newItems),
+            ),
+        )
+
+        val placeLayers = request["place_layers"]?.jsonPrimitive?.boolean ?: (givenLayerId != null)
+        if (!placeLayers) return next
+
+        val replaceSource = request["replace_source_layer"]?.jsonPrimitive?.boolean ?: (givenLayerId != null)
+        val parentDeformerId = if (givenLayerId != null) {
+            model.rig.puppet.drawables.firstOrNull { model.rig.ownLayerIdByDrawableId[it.id.raw] == givenLayerId }?.parentDeformerId?.raw
+        } else null
+
+        val takenLayers = HashSet<String>().apply {
+            next.source.layers.mapTo(this) { it.id.raw }
+            addAll(next.deletedLayerIds)
+        }
+        val placedIds = ArrayList<String>(newItems.size)
+        val isReference = givenLayerId != null && givenLayerId in document.layout.referenceLayerIds
+        for (newItem in newItems) {
+            work.checkpoint()
+            val layerId = StableIds.fresh(StableIds.stem("placed_", newItem.id)) { it in takenLayers }
+            takenLayers += layerId
+            placedIds += layerId
+            next = WorkspaceMaterialEdits.place(next, model, newItem.id, newItem.placement, null, layerId, reference = isReference)
+        }
+
+        if (givenLayerId != null) {
+            next = WorkspaceDrawOrderEdits.beside(next, model, givenLayerId, placedIds, inFront = true, separateSlots = true)
+            if (parentDeformerId != null) {
+                next = WorkspaceLayerInsertionEdits.materialize(next, model, placedIds.toSet(), parentDeformerId, work::checkpoint)
+            }
+            if (replaceSource) {
+                next = next.copy(
+                    deletedLayerIds = next.deletedLayerIds + givenLayerId,
+                    rigEdits = RigLayerDeletion.preserve(model, next.config()),
+                )
+            }
+        } else {
+            next = WorkspaceLayerInsertionEdits.materialize(next, model, placedIds.toSet(), null, work::checkpoint)
+        }
         return next
     }
 }

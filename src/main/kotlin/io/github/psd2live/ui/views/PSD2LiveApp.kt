@@ -80,7 +80,6 @@ import io.github.psd2live.ui.components.ImageLightboxDialog
 import io.github.psd2live.ui.components.ExportDialog
 import io.github.psd2live.ui.components.ExportPsdDialog
 import io.github.psd2live.ui.state.Manual
-import io.github.psd2live.ui.components.TextureUpscaleDialog
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.state.ShortcutAction
@@ -172,10 +171,9 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 ) {
 	val state by viewModel.uiState
 	val baking by viewModel.simulationBaking.collectAsState()
-	val download by viewModel.modelDownloadState.collectAsState()
 	val projectProgress by viewModel.projectProgress.collectAsState()
 	val guideProgress = if (AppPage.PSD_GUIDE in viewModel.openPages || viewModel.psdGuide.saving) viewModel.psdGuide.taskProgress else null
-	val task = io.github.psd2live.ui.state.taskProgress(state, baking, download, projectProgress, guideProgress)
+	val task = io.github.psd2live.ui.state.taskProgress(state, baking, projectProgress, guideProgress)
 	var tutorial by remember { mutableStateOf(InteractiveTutorialState()) }
 	val tutorialTargets = rememberTutorialTargetRegistry()
 	// The performance overlay draws outside Compose, in the theme's colours.
@@ -364,11 +362,12 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 		// A modal owns the keyboard: the root dispatcher stands down so shortcuts cannot fire behind
 		// a dialog (Ctrl+O with Help open used to raise a file picker behind it). Returning false
 		// rather than true is deliberate — the dialogs keep their own key handling and text input.
-		val modalOpen = state.showTextureUpscaleDialog ||
-			state.lightboxImage != null ||
+		val modalOpen = state.lightboxImage != null ||
 			state.showProjectLocationDialog ||
 			state.showExportDialog ||
 			state.showExportPsdDialog ||
+			state.svgResolutionMaterialId != null ||
+			state.svgSplitRequest != null ||
 			state.otherExportTarget != null ||
 			state.projectSaveError != null ||
 			state.errorMessage != null ||
@@ -469,10 +468,6 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 				// Falls through when there is no source PSD, as the old Shift-gated branch did.
 				ShortcutAction.REEXPORT_PSD ->
 					if (hasInput && !isBusy) { viewModel.openExportPsdDialog(); true } else false
-				ShortcutAction.TEXTURE_UPSCALE -> {
-					if (hasInput && !isBusy) viewModel.openTextureUpscaleDialog()
-					true
-				}
 				ShortcutAction.UNDO -> {
 					val ed = viewModel.canvasEditor
 					// An open atlas edit session steps back first, as a paint session does.
@@ -652,7 +647,6 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 						onToggleTheme = { viewModel.toggleDarkTheme() },
 						settingsShown = viewModel.activePage == AppPage.START && viewModel.startSection == StartSection.SETTINGS,
 						onShowSettings = { viewModel.toggleStartSection(StartSection.SETTINGS) },
-						onShowTextureUpscale = { viewModel.openTextureUpscaleDialog() },
 						onStartScreen = { viewModel.showStartPage(StartSection.GENERATE) },
 						onMeshSplitScan = { viewModel.requestMeshSplitScan() },
 						onFindReplace = { viewModel.openObjectDialog(PSD2LiveViewModel.ObjectDialog.FIND_REPLACE) },
@@ -783,17 +777,6 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 			)
 		}
 
-		if (state.showTextureUpscaleDialog) {
-			TextureUpscaleDialog(
-				config = state.textureUpscale,
-				isBusy = isBusy,
-				isUpscaling = state.isUpscaling,
-				onDownloadStateChange = viewModel::reportModelDownload,
-				onDismiss = { viewModel.closeTextureUpscaleDialog() },
-				onApply = viewModel::setTextureUpscale,
-			)
-		}
-
 		state.lightboxImage?.let { imgBytes ->
 			ImageLightboxDialog(
 				imageBytes = imgBytes,
@@ -812,6 +795,60 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 		ExportPsdDialog(state, viewModel, window)
 		io.github.psd2live.ui.components.OtherFormatExportDialog(state, viewModel, onChooseOutput = chooseOutputFolder)
 		AnimationAuthoringDialogHost(state, viewModel)
+
+		val resolutionMaterial = state.svgResolutionMaterialId?.let(state.layout.materials::item)
+		if (resolutionMaterial != null && resolutionMaterial.kind == io.github.psd2live.project.MaterialKind.VECTOR) {
+			val approxDensity = resolutionMaterial.placement?.takeIf { it.width > 0 }?.let {
+				resolutionMaterial.raster.width.toFloat() / it.width.toFloat()
+			}
+			io.github.psd2live.ui.components.SvgResolutionDialog(
+				itemName = resolutionMaterial.name,
+				currentWidth = resolutionMaterial.raster.width,
+				currentHeight = resolutionMaterial.raster.height,
+				currentDensity = approxDensity,
+				onDismiss = { viewModel.dismissSvgResolution() },
+				onApplyDensity = { density ->
+					viewModel.dismissSvgResolution()
+					viewModel.setMaterialDensity(resolutionMaterial.id, density)
+				},
+				onApplySize = { width, height ->
+					viewModel.dismissSvgResolution()
+					viewModel.setMaterialResolution(resolutionMaterial.id, width, height)
+				},
+			)
+		}
+
+		val splitRequest = state.svgSplitRequest
+		val splitMaterial = splitRequest?.materialId?.let(state.layout.materials::item)
+		val splitSvg = splitMaterial?.svg
+		if (splitRequest != null && splitMaterial != null && splitMaterial.kind == io.github.psd2live.project.MaterialKind.VECTOR && splitSvg != null) {
+			val defaultDensity = splitMaterial.placement?.takeIf { it.width > 0 }?.let {
+				(splitMaterial.raster.width.toFloat() / it.width.toFloat()).coerceIn(
+					io.github.psd2live.application.WorkspaceDrawingEdits.MIN_DENSITY,
+					io.github.psd2live.application.WorkspaceDrawingEdits.MAX_DENSITY,
+				)
+			} ?: 2f
+			val hasLinkedLayer = splitRequest.layerId != null ||
+				state.layout.layerMaterials.values.any { it == splitMaterial.id }
+			io.github.psd2live.ui.components.SvgSplitDialog(
+				materialName = splitMaterial.name,
+				svgContent = splitSvg,
+				defaultDensity = defaultDensity,
+				hasLinkedLayer = hasLinkedLayer,
+				onDismiss = { viewModel.dismissSvgSplit() },
+				onConfirm = { mode, density, placeLayers, replaceSourceLayer ->
+					viewModel.dismissSvgSplit()
+					viewModel.splitSvgMaterial(
+						id = if (splitRequest.layerId == null) splitMaterial.id else null,
+						layerId = splitRequest.layerId,
+						mode = mode,
+						density = density,
+						placeLayers = placeLayers,
+						replaceSourceLayer = replaceSourceLayer,
+					)
+				},
+			)
+		}
 
 		if (!state.showProjectLocationDialog && state.projectSaveError != null) {
 			ModalDialog(

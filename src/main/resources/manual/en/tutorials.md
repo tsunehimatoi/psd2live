@@ -246,7 +246,6 @@ The biggest time saver in PSD2Live is "generate automatically first, then edit o
 ## Material and textures
 - **Split by mesh / front-back layering**: split parts drawn on the same layer; see [[split-by-mesh]] and [[depth-split]].
 - **Paint mode**: edit layer pixels directly in the project; see [[paint-mode]].
-- **Texture upscale**: **Model → Texture Upscale…** ({key:TEXTURE_UPSCALE}), for when the original art resolution is low; see [[texture-upscale]].
 ## Project management
 - **Branching history**: the history is kept as a tree, and you can return to any version and continue from it; see [[history-palette]].
 - **Parameter snapshots**: save the current parameter combination in the Parameters panel and load it back any time.

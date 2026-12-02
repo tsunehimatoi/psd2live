@@ -10,10 +10,8 @@ import io.github.psd2live.document.TexturePin
 import org.umamo.format.art.SourceLayer
 import java.awt.image.BufferedImage
 import java.lang.ref.SoftReference
-import java.nio.file.Path
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
-import javax.imageio.ImageIO
 
 /**
  * Where layer rasters go on the atlas pages, and the pages themselves.
@@ -76,13 +74,13 @@ internal object AtlasLayout {
     /** No page-count limit, for callers that only name a page size. */
     const val UNLIMITED_PAGES: Int = Int.MAX_VALUE
 
-    /** The canonical layout of [layers] under [config]'s atlas budget, texture overrides and upscale. */
+    /** The canonical layout of [layers] under [config]'s atlas budget and texture overrides. */
     fun pack(
         layers: List<ClassifiedLayer>,
         config: PipelineConfig,
         progress: ProgressListener = ProgressListener { _, _ -> },
         previous: PackedAtlas? = null,
-    ): PackedAtlas = pack(layers, config.effectiveAtlasBudget(), config.textureOverrides, config.textureUpscale, progress, previous,
+    ): PackedAtlas = pack(layers, config.effectiveAtlasBudget(), config.textureOverrides, progress, previous,
         config.atlasArrangement)
 
     /**
@@ -94,58 +92,29 @@ internal object AtlasLayout {
         layers: List<ClassifiedLayer>,
         requestedSize: Int,
         padding: Int,
-        upscale: TextureUpscaleConfig = TextureUpscaleConfig(),
         progress: ProgressListener = ProgressListener { _, _ -> },
         previous: PackedAtlas? = null,
-    ): PackedAtlas = pack(layers, unlimited(requestedSize, padding), emptyMap(), upscale, progress, previous)
+    ): PackedAtlas = pack(layers, unlimited(requestedSize, padding), emptyMap(), progress, previous)
+
+    private fun unlimited(requestedSize: Int, padding: Int) = AtlasBudget(requestedSize.coerceAtLeast(1), UNLIMITED_PAGES, padding.coerceAtLeast(0))
 
     fun pack(
         layers: List<ClassifiedLayer>,
         budget: AtlasBudget,
         overrides: Map<String, TextureOverride>,
-        upscale: TextureUpscaleConfig = TextureUpscaleConfig(),
         progress: ProgressListener = ProgressListener { _, _ -> },
         previous: PackedAtlas? = null,
         arrangement: AtlasArrangement? = null,
-    ): PackedAtlas = packWithTextures(layers, budget, overrides, upscale, progress, previous, arrangement) { l, c -> TextureUpscale.prepare(l, c, progress) }
-
-    internal fun packWithTextures(
-        layers: List<ClassifiedLayer>, requestedSize: Int, padding: Int,
-        upscale: TextureUpscaleConfig,
-        progress: ProgressListener = ProgressListener { _, _ -> },
-        previous: PackedAtlas? = null,
-        prepareTextures: (List<ClassifiedLayer>, TextureUpscaleConfig) -> Map<String, Path>,
-    ): PackedAtlas = packWithTextures(layers, unlimited(requestedSize, padding), emptyMap(), upscale, progress, previous, prepareTextures = prepareTextures)
-
-    private fun unlimited(requestedSize: Int, padding: Int) = AtlasBudget(requestedSize.coerceAtLeast(1), UNLIMITED_PAGES, padding.coerceAtLeast(0))
-
-    internal fun packWithTextures(
-        layers: List<ClassifiedLayer>,
-        budget: AtlasBudget,
-        overrides: Map<String, TextureOverride>,
-        upscale: TextureUpscaleConfig,
-        progress: ProgressListener = ProgressListener { _, _ -> },
-        previous: PackedAtlas? = null,
-        arrangement: AtlasArrangement? = null,
-        prepareTextures: (List<ClassifiedLayer>, TextureUpscaleConfig) -> Map<String, Path>,
     ): PackedAtlas {
         val safePadding = budget.padding.coerceIn(0, 32)
-        val items = items(layers, upscale.scale, overrides)
+        val items = items(layers, 1, overrides)
         val pageSize = pageSize(items, budget.pageSize, safePadding)
         val solved = if (arrangement != null) kept(items, arrangement, pageSize, safePadding, budget.maxPages)
             else solve(items, pageSize, safePadding, budget.maxPages)
         val placements = solved.placements
         val masks = solved.masks
         val pageCount = solved.pageCount
-        // Fail before inference or large allocations; encoded PNGs and render copies cost extra memory.
-        require(upscale.scale == 1 || pageCount.toLong() * pageSize * pageSize * 4 <= 512L * 1024 * 1024) {
-            "Upscaled atlas exceeds 512 MiB of raw pixels. Reduce texture scale or atlas size."
-        }
         progress.update(tr("progress.atlas"), 0.96)
-        if (upscale.scale != 1) {
-            return PackedAtlas(upscaledPages(items, placements, masks, pageSize, pageCount, budget.padding, prepareTextures(items.map { it.layer }, upscale)),
-                placements, solved.fit, solved.notices, solved.footprints, arrangement != null)
-        }
         val byPage = items.groupBy { placements.getValue(it.id).page }
         // Pages compose independently, in parallel; the list keeps page order. Workers watch the caller's interrupt.
         val caller = Thread.currentThread()
@@ -233,7 +202,7 @@ internal object AtlasLayout {
                 current: PackedAtlas?, only: Set<String>? = null): AtlasArrangement? {
         val budget = config.effectiveAtlasBudget()
         val padding = budget.padding.coerceIn(0, 32)
-        val items = items(layers, config.textureUpscale.scale, config.textureOverrides)
+        val items = items(layers, 1, config.textureOverrides)
         val pageSize = pageSize(items, budget.pageSize, padding)
         val fixedItems = if (only == null || current == null) emptyList() else items.filter { it.id !in only && it.id in current.placementByLayerId }
         val moving = items.filter { it !in fixedItems }
@@ -566,56 +535,6 @@ internal object AtlasLayout {
         val offset = index * 4
         ((rgba[offset + 3].toInt() and 0xff) shl 24) or ((rgba[offset].toInt() and 0xff) shl 16) or
             ((rgba[offset + 1].toInt() and 0xff) shl 8) or (rgba[offset + 2].toInt() and 0xff)
-    }
-
-    /**
-     * Upscaled pages read each tile from the inference output - resampled when the density or fit make the tile
-     * another size - and extrude its edge into the padding.
-     */
-    private fun upscaledPages(items: List<Item>, placements: Map<String, AtlasPlacement>, masks: Map<String, AtlasArrange.Shape>, pageSize: Int, pageCount: Int,
-                              padding: Int, textures: Map<String, Path>): List<AtlasPage> = (0 until pageCount).map { index ->
-        if (Thread.currentThread().isInterrupted) throw InterruptedException()
-        val page = BufferedImage(pageSize, pageSize, BufferedImage.TYPE_INT_ARGB)
-        for (item in items) {
-            val placement = placements.getValue(item.id)
-            if (placement.page != index) continue
-            if (Thread.currentThread().isInterrupted) throw InterruptedException()
-            val upscaled = requireNotNull(ImageIO.read(textures.getValue(item.id).toFile())) { "Invalid upscaled PNG" }
-            val width = placement.width; val height = placement.height
-            val image = if (upscaled.width == width && upscaled.height == height) upscaled else {
-                val pixels = upscaled.getRGB(0, 0, upscaled.width, upscaled.height, null, 0, upscaled.width)
-                val rgba = ByteArray(pixels.size * 4)
-                for (i in pixels.indices) {
-                    val p = pixels[i]
-                    rgba[i * 4] = (p ushr 16).toByte(); rgba[i * 4 + 1] = (p ushr 8).toByte(); rgba[i * 4 + 2] = p.toByte(); rgba[i * 4 + 3] = (p ushr 24).toByte()
-                }
-                PreviewRenderer.rasterImage(width, height, RasterResample.resize(rgba, upscaled.width, upscaled.height, width, height))
-            }
-            require(image.colorModel.hasAlpha()) { "Upscaled RGBA texture size mismatch" }
-            val pixels = image.getRGB(0, 0, width, height, null, 0, width)
-            val mask = masks[item.id]
-            if (placement.rotation != 0f) {
-                // A turned tile writes through its turn; its edge is not extruded.
-                writeTurned(page, placement, pixels, mask)
-                continue
-            }
-            if (mask != null) {
-                // A mesh-arranged tile writes only its own cells; its edge is not extruded over a neighbour.
-                writeMasked(page, placement, mask) { x, y, length, offset -> page.setRGB(x, y, length, 1, pixels, offset, width) }
-                continue
-            }
-            page.setRGB(placement.x, placement.y, width, height, pixels, 0, width)
-            if (padding > 0) {
-                for (dy in -padding until height + padding) for (dx in -padding until width + padding) {
-                    if (dx in 0 until width && dy in 0 until height) continue
-                    val tx = placement.x + dx; val ty = placement.y + dy
-                    if (tx in 0 until pageSize && ty in 0 until pageSize) {
-                        page.setRGB(tx, ty, image.getRGB(dx.coerceIn(0, width - 1), dy.coerceIn(0, height - 1)) and 0x00ffffff)
-                    }
-                }
-            }
-        }
-        AtlasPage(page)
     }
 
     private fun nextPowerOfTwo(value: Int): Int {

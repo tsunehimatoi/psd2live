@@ -52,11 +52,6 @@ python tools/examples/fetch.py --case tml         # 固定サンプル素材を�
 | `--see-through-opacity <0..1>` | `0.5` | 眉・目の前髪透過時の不透明度 |
 | `--no-motions` / `--no-physics` | オフ | モーションまたは物理生成を無効化 |
 | `--no-cmo3` / `--no-moc3` / `--no-json` | オフ | 対応する出力を無効化（3 つのうち最低 1 つは残すこと） |
-| `--upscale <1\|2\|4>` | `1` | テクスチャ高解像度化倍率（詳細は [テクスチャ高解像度化](TEXTURE_UPSCALE.md)） |
-| `--upscale-python <path>` | `python`（Win）/ `python3` | nunif 依存関係が入った Python 実行ファイル |
-| `--nunif-dir <path>` / `--upscale-model <path>` | 空 | nunif ソースディレクトリと Art 重みディレクトリ |
-| `--upscale-tile <64..512>` / `--upscale-noise <-1..3>` | `256` / `1` | 推論タイルサイズとノイズ除去レベル（`-1` はノイズ除去なし） |
-| `--no-upscale-neural-alpha` | オフ | Alpha の拡大にバイリニアを使用（`--upscale-neural-alpha` は互換維持） |
 | `--clear-user-data` | — | 単独使用：現在のユーザー設定・ワークスペース保存先・`~/.psd2live` を消去して終了（エディター起動中は終了コード 1） |
 
 ### サブコマンド
@@ -178,4 +173,4 @@ psd2live/
 
 ---
 
-関連：[Cubism Native プレビュー](CUBISM_SDK_SETUP.md) · [CI とリリース](CUBISM_CI_RELEASE.md) · [テクスチャ高解像度化](TEXTURE_UPSCALE.md) · [アルゴリズムプラグイン](ALGORITHM_PLUGINS.md) · [`build.gradle.kts`](../../../build.gradle.kts)
+関連：[Cubism Native プレビュー](CUBISM_SDK_SETUP.md) · [CI とリリース](CUBISM_CI_RELEASE.md) · [アルゴリズムプラグイン](ALGORITHM_PLUGINS.md) · [`build.gradle.kts`](../../../build.gradle.kts)

@@ -283,7 +283,6 @@ internal fun MaterialsPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
 	var menuBackground by remember { mutableStateOf(false) }
 	var menuAt by remember { mutableStateOf(Offset.Zero) }
 	var renaming by remember { mutableStateOf<String?>(null) }
-	var resolution by remember { mutableStateOf<String?>(null) }
 	var tagging by remember { mutableStateOf<String?>(null) }
 	val loaded = state.analysis != null
 	val editable = loaded && !state.isBusy && !state.workspaceEditBusy && !state.editorDraftBusy
@@ -537,8 +536,11 @@ internal fun MaterialsPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
 						trailing = tr("references.inModel")))
 					if (item != null) add(MenuLine.Action(tr("references.mode.foreground"), { close(); vm.setLayoutReference(item.id) }, trailing = out))
 				}))
-				if (item?.kind == MaterialKind.VECTOR) add(MenuLine.Action(tr("materials.menu.resolution"), { close(); resolution = item.id },
-					trailing = "${item.raster.width}×${item.raster.height}"))
+				if (item?.kind == MaterialKind.VECTOR) {
+					add(MenuLine.Action(tr("materials.menu.resolution"), { close(); vm.requestSvgResolution(item.id) },
+						trailing = "${item.raster.width}×${item.raster.height}"))
+					add(MenuLine.Action(tr("materials.menu.splitSvg"), { close(); vm.requestSvgSplit(item.id) }))
+				}
 				val ids = items.mapTo(HashSet()) { it.id }
 				val users = items.flatMap { references[it.id].orEmpty() }.distinct()
 				val referenceCount = state.layout.references.count { it.materialId in ids }
@@ -591,15 +593,6 @@ internal fun MaterialsPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
 		renaming?.let { id ->
 			val current = library.item(id)?.name ?: library.folder(id)?.name ?: run { renaming = null; return@let }
 			NameDialog(tr("materials.menu.rename"), current, onDismiss = { renaming = null }) { name -> renaming = null; vm.renameMaterial(id, name) }
-		}
-		resolution?.let { id ->
-			val item = library.item(id) ?: run { resolution = null; return@let }
-			NameDialog(tr("materials.menu.resolution"), "${item.raster.width}x${item.raster.height}", onDismiss = { resolution = null }) { text ->
-				resolution = null
-				val parts = text.lowercase().split('x', '×', ' ', ',').mapNotNull { it.trim().toIntOrNull() }
-				if (parts.size == 2) vm.setMaterialResolution(id, parts[0], parts[1])
-				else vm.setErrorMessage(tr("materials.resolution.invalid"))
-			}
 		}
 	}
 }
@@ -904,7 +897,14 @@ internal fun MaterialDragGhost(vm: PSD2LiveViewModel) {
  * follow. A click opens the material in its window or unlinks the layer, whose pixels then become its own.
  */
 @Composable
-internal fun MaterialLinkChip(name: String, shared: Int, onOpen: () -> Unit, onUnlink: () -> Unit) {
+internal fun MaterialLinkChip(
+	name: String,
+	shared: Int,
+	onOpen: () -> Unit,
+	onUnlink: () -> Unit,
+	onResolution: (() -> Unit)? = null,
+	onSplitSvg: (() -> Unit)? = null,
+) {
 	val colors = LocalToolColors.current
 	var open by remember { mutableStateOf(false) }
 	Box {
@@ -916,6 +916,8 @@ internal fun MaterialLinkChip(name: String, shared: Int, onOpen: () -> Unit, onU
 		io.github.psd2live.ui.views.texture.FloatingMenu(expanded = open, onDismiss = { open = false }) {
 			FloatingMenuSection(name)
 			FloatingMenuRow(tr("materials.menu.edit"), { open = false; onOpen() })
+			if (onResolution != null) FloatingMenuRow(tr("materials.menu.resolution"), { open = false; onResolution() })
+			if (onSplitSvg != null) FloatingMenuRow(tr("layers.menu.splitSvg"), { open = false; onSplitSvg() })
 			FloatingMenuRow(tr("materials.link.unlink"), { open = false; onUnlink() })
 		}
 	}

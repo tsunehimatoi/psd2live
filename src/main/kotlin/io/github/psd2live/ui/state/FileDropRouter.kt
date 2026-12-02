@@ -15,8 +15,8 @@ data class CarriedMaterial(val id: String, val name: String)
  * [material] from the materials panel. Every target takes either the same way.
  */
 class CarriedFiles(val files: List<File>, val material: CarriedMaterial? = null) {
-	/** Images that import as layers. */
-	val rasters: List<File> by lazy { LayerImport.transparentRasterFiles(files) }
+	/** Images (including SVG) that import as layers. */
+	val rasters: List<File> by lazy { LayerImport.layerImageFiles(files) }
 
 	/** What the files open as a project; null when they open nothing. */
 	val opens: DesktopDropTarget.DroppedAction? by lazy {

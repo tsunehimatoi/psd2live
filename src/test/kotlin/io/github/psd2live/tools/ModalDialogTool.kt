@@ -2,14 +2,12 @@ package io.github.psd2live.tools
 
 import io.github.psd2live.core.PSD2LivePipeline
 import io.github.psd2live.core.PipelineConfig
-import io.github.psd2live.core.TextureUpscaleConfig
 import io.github.psd2live.i18n.AppLanguage
 import io.github.psd2live.project.WorkspaceProjectSnapshot
 import io.github.psd2live.project.WorkspaceSourceArt
 import io.github.psd2live.project.WorkspaceSourceLayer
 import io.github.psd2live.ui.components.DepthSplitDialog
 import io.github.psd2live.ui.components.DrawOrderInputDialog
-import io.github.psd2live.ui.components.TextureUpscaleDialog
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.theme.ToolColors
 import org.umamo.format.art.*
@@ -18,7 +16,7 @@ import kotlin.test.Test
 
 /**
  * The app's modal dialogs on the shared frame (ModalDialogFrame), in Chinese: PSD2LIVE_TOOLS=1 ./gradlew test --tests
- * '*ModalDialogTool'. [renderDialogs] writes the texture upscale and draw order dialogs
+ * '*ModalDialogTool'. [renderDialogs] writes the draw order dialog
  * in the dark theme to build/tools/modal-dialog/<dialog>.png; [depthSplit] the depth split dialog in the dark and light
  * themes and with large text to depth-split-{dark,light,large-text}.png.
  */
@@ -27,9 +25,6 @@ class ModalDialogTool {
 		requireTools()
 		val directory = output("modal-dialog")
 		keepingLanguage(AppLanguage.CHINESE) {
-			renderPng(File(directory, "upscale.png"), 700, 760) {
-				TextureUpscaleDialog(TextureUpscaleConfig(), isBusy = false, onDownloadStateChange = {}, onDismiss = {}, onApply = {})
-			}
 			renderPng(File(directory, "draw-order.png"), 520, 420) {
 				DrawOrderInputDialog("layer", "前发", 500f, 480f, isOverridden = true, onConfirm = {}, onReset = {}, onDismiss = {})
 			}

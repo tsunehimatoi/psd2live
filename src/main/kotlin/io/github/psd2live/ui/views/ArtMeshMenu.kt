@@ -95,6 +95,17 @@ internal fun ArtMeshMenu(
         add(highlight = canCheckMesh) { FloatingMenuRow(tr("canvas.hierarchy.splitMeshComponents"),
             { close(); viewModel.requestMeshSplit(layerId) }, enabled = canCheckMesh,
             icon = { IconMeshWireframe(it, Modifier.size(12.dp)) }) }
+        val vectorMaterial = state.layout.layerMaterials[layerId]?.let(state.layout.materials::item)
+            ?.takeIf { it.kind == io.github.psd2live.project.MaterialKind.VECTOR }
+        if (vectorMaterial != null) {
+            add(highlight = editable) { FloatingMenuRow(tr("materials.menu.resolution"),
+                { close(); viewModel.requestSvgResolution(vectorMaterial.id) }, enabled = editable,
+                trailing = "${vectorMaterial.raster.width}×${vectorMaterial.raster.height}",
+                icon = { IconSelectionBounds(it, Modifier.size(12.dp)) }) }
+            add(highlight = editable) { FloatingMenuRow(tr("layers.menu.splitSvg"),
+                { close(); viewModel.requestSvgSplit(vectorMaterial.id, layerId) }, enabled = editable,
+                icon = { IconMeshWireframe(it, Modifier.size(12.dp)) }) }
+        }
         objectRows(drawable, state, viewModel, editable, close, ::add)
         add(highlight = editable, danger = true) { FloatingMenuRow(tr("canvas.hierarchy.deleteLayer"),
             { close(); viewModel.deleteLayer(layerId) }, enabled = editable,

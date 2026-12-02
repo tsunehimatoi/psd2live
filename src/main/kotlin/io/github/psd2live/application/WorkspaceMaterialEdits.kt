@@ -91,7 +91,8 @@ internal object WorkspaceMaterialEdits {
             TAG -> tag(document, strings("ids").orEmpty(), strings("set"), strings("add").orEmpty(), strings("remove").orEmpty())
             UNLINK, FORK -> WorkspaceMaterialLinks.forkLayers(document, strings("layer_ids").orEmpty())
             ADOPT -> WorkspaceMaterialLinks.adopt(document, WorkspaceMaterialLinks.unlinked(document).toSet())
-            RESOLUTION -> resolution(document, model, text("id"), request.getValue("width").jsonPrimitive.int, request.getValue("height").jsonPrimitive.int)
+            RESOLUTION -> resolution(document, model, text("id"), request["width"]?.jsonPrimitive?.intOrNull,
+                request["height"]?.jsonPrimitive?.intOrNull, request["density"]?.jsonPrimitive?.floatOrNull)
             PLACE -> place(document, model, text("material_id"), request["rect"]?.jsonObject?.let(::rect),
                 request["at"]?.jsonArray?.map { it.jsonPrimitive.float }?.also { require(it.size == 2) { "at takes [x, y]" } },
                 optional("layer_id"), request["reference"]?.jsonPrimitive?.boolean).let { placed ->
@@ -137,7 +138,7 @@ internal object WorkspaceMaterialEdits {
             checkCancelled: () -> Unit = {}): WorkspaceDocument =
         addEntries(document, entries, folderId, emptyList(), checkCancelled).first
 
-    private fun addEntries(document: WorkspaceDocument, entries: List<WorkspaceMaterialFiles.Entry>, folderId: String?,
+    internal fun addEntries(document: WorkspaceDocument, entries: List<WorkspaceMaterialFiles.Entry>, folderId: String?,
                            placedAssetIds: List<String?>, checkCancelled: () -> Unit): Pair<WorkspaceDocument, List<String>> {
         val library = document.layout.materials
         requireFolder(library, folderId)
@@ -233,6 +234,35 @@ internal object WorkspaceMaterialEdits {
         val placedAssetIds = if (sharePlacedAssets) layers.map { (it as? WorkspaceSourceMetadata)?.sourceAssetId } else emptyList()
         val (added, itemIds) = addEntries(document, entries, null, placedAssetIds, checkCancelled)
         return added.copy(layout = added.layout.copy(layerMaterials = added.layout.layerMaterials + layers.map { it.id.raw }.zip(itemIds)))
+    }
+
+    /**
+     * [document] with [entries] (matching its present non-empty layers in order, e.g. from a Layout manifest) added
+     * as materials and linked via `layerMaterials`, preserving vector items and re-syncing pixels when rendered with
+     * the document's drawing kit.
+     */
+    fun addLinkedEntries(document: WorkspaceDocument, entries: List<WorkspaceMaterialFiles.Entry>,
+                         checkCancelled: () -> Unit = {}): WorkspaceDocument {
+        val layers = document.source.layers.filter { it.raster.width > 0 && it.raster.height > 0 }
+        if (layers.isEmpty() || entries.isEmpty()) return document
+        require(layers.size == entries.size) { "Expected ${layers.size} material entries, got ${entries.size}" }
+        val (added, itemIds) = addEntries(document, entries, null, emptyList(), checkCancelled)
+        val links = added.layout.layerMaterials + layers.map { it.id.raw }.zip(itemIds)
+        val byLayer = layers.mapIndexed { index, layer -> layer.id.raw to added.layout.materials.item(itemIds[index]) }
+            .filter { (layerId, item) -> item != null && !WorkspaceMaterialLinks.shows(layers.first { it.id.raw == layerId }.raster, item.raster) }
+            .associate { (layerId, item) -> layerId to requireNotNull(item).raster }
+        val updatedSource = if (byLayer.isEmpty()) added.source else WorkspaceSourceArt(
+            added.source.widthPx, added.source.heightPx,
+            added.source.layers.map { layer ->
+                val raster = byLayer[layer.id.raw] ?: return@map layer
+                val meta = layer as? WorkspaceSourceMetadata
+                WorkspaceSourceLayer(layer.id, layer.name, layer.groupPath, layer.kind, layer.visible, layer.order, layer.bounds,
+                    layer.opacity, layer.clipped, layer.blend, layer.channelMask, raster, meta?.sourceAssetId, meta?.sourceSpatialReferenceId,
+                    meta?.derived == true, meta?.rect, meta?.layerTransform)
+            },
+            added.source.groups,
+        )
+        return added.copy(source = updatedSource, layout = added.layout.copy(layerMaterials = links))
     }
 
     fun createFolder(document: WorkspaceDocument, name: String, parentId: String?, id: String?): WorkspaceDocument {
@@ -331,15 +361,37 @@ internal object WorkspaceMaterialEdits {
     }
 
     /**
-     * Vector item [id] rendered at [width] x [height] pixels; every layer showing it takes the new raster over its
-     * unchanged rectangle, as an image replacement does.
+     * Vector item [id] rendered at [width] x [height] pixels, or at [density] texture pixels per canvas unit; every
+     * layer showing it takes the new raster over its unchanged rectangle, as an image replacement does.
      */
-    fun resolution(document: WorkspaceDocument, model: RigPreviewModel, id: String, width: Int, height: Int): WorkspaceDocument {
+    fun resolution(document: WorkspaceDocument, model: RigPreviewModel, id: String, width: Int?, height: Int?,
+                   density: Float? = null): WorkspaceDocument {
         val library = document.layout.materials
         val item = library.item(id) ?: throw IllegalArgumentException("Material not found: $id")
         require(item.kind == MaterialKind.VECTOR) { "Only a vector material has a resolution: $id" }
-        if (item.raster.width == width && item.raster.height == height) return document
-        val raster = WorkspaceVectorDrawing.render(requireNotNull(item.svg), document.layout.drawingKit, width, height)
+        val explicitSize = width != null || height != null
+        require(explicitSize xor (density != null)) { "Give width and height, or density, not both" }
+        val (targetW, targetH) = if (explicitSize) {
+            val w = requireNotNull(width) { "Give both width and height" }
+            val h = requireNotNull(height) { "Give both width and height" }
+            require(w in 1..WorkspaceMaterialFiles.MAX_VECTOR_SIDE && h in 1..WorkspaceMaterialFiles.MAX_VECTOR_SIDE &&
+                w.toLong() * h <= LayerSizeBudget.MAX_PIXELS) {
+                "Vector resolution must be 1..${WorkspaceMaterialFiles.MAX_VECTOR_SIDE} per side and at most 16 megapixels"
+            }
+            w to h
+        } else {
+            val d = requireNotNull(density)
+            require(d.isFinite() && d in WorkspaceDrawingEdits.MIN_DENSITY..WorkspaceDrawingEdits.MAX_DENSITY) {
+                "density must lie in ${WorkspaceDrawingEdits.MIN_DENSITY}..${WorkspaceDrawingEdits.MAX_DENSITY}"
+            }
+            val refs = references(document, setOf(id))[id].orEmpty()
+            val rects = refs.mapNotNull { layerId -> document.source.layers.firstOrNull { it.id.raw == layerId }?.displayedRect() }
+            val spanW = rects.maxOfOrNull { it.width } ?: item.placement?.width ?: WorkspaceVectorDrawing.viewBox(requireNotNull(item.svg)).width
+            val spanH = rects.maxOfOrNull { it.height } ?: item.placement?.height ?: WorkspaceVectorDrawing.viewBox(requireNotNull(item.svg)).height
+            WorkspaceVectorDrawing.clampRasterSize(spanW * d, spanH * d)
+        }
+        if (item.raster.width == targetW && item.raster.height == targetH) return document
+        val raster = WorkspaceVectorDrawing.render(requireNotNull(item.svg), document.layout.drawingKit, targetW, targetH)
         var next = document.withLibrary(library.copy(items = library.items.map { if (it.id == id) it.copy(raster = raster) else it }))
         for (layer in references(document, setOf(id))[id].orEmpty()) next = WorkspaceDocumentEdits.replaceImage(next, model, layer, raster)
         return next

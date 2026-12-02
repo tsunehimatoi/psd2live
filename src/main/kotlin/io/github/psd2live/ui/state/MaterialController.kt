@@ -221,6 +221,29 @@ internal class MaterialController(
 	fun setMaterialResolution(id: String, width: Int, height: Int) = layoutEdit(tr("materials.resolution.set"), io.github.psd2live.application.WorkspaceMaterialEdits.RESOLUTION,
 		kotlinx.serialization.json.buildJsonObject { put("id", id); put("width", width); put("height", height) })
 
+	fun setMaterialDensity(id: String, density: Float) = layoutEdit(tr("materials.resolution.set"), io.github.psd2live.application.WorkspaceMaterialEdits.RESOLUTION,
+		kotlinx.serialization.json.buildJsonObject { put("id", id); put("density", density.toDouble()) })
+
+	fun splitSvgMaterial(
+		id: String?,
+		layerId: String?,
+		mode: String,
+		density: Float,
+		placeLayers: Boolean,
+		replaceSourceLayer: Boolean,
+	) = layoutEdit(
+		tr("svg.split.undoLabel"),
+		io.github.psd2live.application.WorkspaceDrawingEdits.SPLIT,
+		kotlinx.serialization.json.buildJsonObject {
+			if (id != null) put("id", id)
+			if (layerId != null) put("layer_id", layerId)
+			put("mode", mode)
+			put("density", density.toDouble())
+			put("place_layers", placeLayers)
+			put("replace_source_layer", replaceSourceLayer)
+		},
+	)
+
 	/** Places material [id] on the canvas, centred at ([x], [y]) in canvas units, or at its own place when null. */
 	fun placeMaterial(id: String, x: Float? = null, y: Float? = null, reference: Boolean? = null) = layoutEdit(tr("materials.placed"), io.github.psd2live.application.WorkspaceMaterialEdits.PLACE,
 		kotlinx.serialization.json.buildJsonObject {

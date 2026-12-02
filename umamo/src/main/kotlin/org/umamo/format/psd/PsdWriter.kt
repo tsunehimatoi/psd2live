@@ -11,9 +11,6 @@ import org.umamo.format.binary.encodeUtf16Be
 import java.awt.AlphaComposite
 import java.awt.Color
 import java.awt.image.BufferedImage
-import java.nio.file.Files
-import java.nio.file.Path
-import javax.imageio.ImageIO
 import kotlin.math.roundToInt
 
 /**
@@ -148,7 +145,6 @@ object PsdWriter {
 	 * @param layers Layers in painter's (bottom-to-top) order.
 	 * @param groups Folder hierarchy metadata.
 	 * @param scale Integer scale factor (1, 2, or 4).
-	 * @param upscaledTextures Optional map from layer ID to upscaled PNG file paths.
 	 * @param fitToBounds Resample each layer to its canvas rectangle times [scale]. A layer whose raster is denser
 	 *   than its rectangle (a replaced higher-resolution image) is otherwise written pixel for pixel and overruns the
 	 *   canvas; without it the raster is written as is, which keeps a stored source exactly as read.
@@ -159,7 +155,6 @@ object PsdWriter {
 		layers: List<SourceLayer>,
 		groups: List<SourceGroup> = emptyList(),
 		scale: Int = 1,
-		upscaledTextures: Map<String, Path> = emptyMap(),
 		fitToBounds: Boolean = false,
 	): ByteArray {
 		require(scale in listOf(1, 2, 4)) { "Scale must be 1, 2, or 4" }
@@ -212,13 +207,8 @@ object PsdWriter {
 			val dstW = if (fitToBounds) layer.bounds.width * scale else raster.width * scale
 			val dstH = if (fitToBounds) layer.bounds.height * scale else raster.height * scale
 			if (raster.width == dstW && raster.height == dstH) return raster
-			val upscaledPath = upscaledTextures[layer.id.raw]
-			if (upscaledPath != null && Files.isRegularFile(upscaledPath)) {
-				val img = ImageIO.read(upscaledPath.toFile())
-				if (img != null && img.width == dstW && img.height == dstH) return rasterOf(img)
-			}
 			if (raster.width <= 0 || raster.height <= 0 || dstW <= 0 || dstH <= 0) return LayerRaster(0, 0, ByteArray(0))
-			// A dense layer shrinks by area averaging; bilinear is the fallback for layers without a neural upscale PNG.
+			// A dense layer shrinks by area averaging; bilinear resamples upward.
 			if (dstW <= raster.width && dstH <= raster.height) return areaAverage(raster, dstW, dstH)
 			val srcImg = rgbaImage(raster.width, raster.height, raster.rgba)
 			val dstImg = BufferedImage(dstW, dstH, BufferedImage.TYPE_INT_ARGB)

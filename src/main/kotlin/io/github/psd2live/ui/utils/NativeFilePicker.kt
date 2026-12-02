@@ -587,10 +587,10 @@ object NativeFilePicker {
 	}
 
 	/**
-	 * Opens a multi-select picker for transparent raster images (PNG / WebP / TIFF / BMP).
+	 * Opens a multi-select picker for transparent raster images and SVG files (PNG / WebP / TIFF / BMP / SVG).
 	 */
 	fun chooseTransparentImages(window: Window? = null, initialPath: String? = null): List<File> {
-		if (isLinux) return chooseLinux(window, tr("dialog.chooseTransparentImages"), listOf("png", "webp", "tif", "tiff", "bmp"),
+		if (isLinux) return chooseLinux(window, tr("dialog.chooseTransparentImages"), listOf("png", "webp", "tif", "tiff", "bmp", "svg"),
 			tr("dialog.transparentImageFilter"), initialPath, multiple = true).filter { it.isFile }
 		if (!isPicking.compareAndSet(false, true)) {
 			focusOpenPicker()
@@ -598,7 +598,7 @@ object NativeFilePicker {
 		}
 		try {
 			val title = tr("dialog.chooseTransparentImages")
-			val extensions = arrayOf("png", "webp", "tif", "tiff", "bmp")
+			val extensions = arrayOf("png", "webp", "tif", "tiff", "bmp", "svg")
 			try {
 				UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName())
 				val chooser = chooser().apply {

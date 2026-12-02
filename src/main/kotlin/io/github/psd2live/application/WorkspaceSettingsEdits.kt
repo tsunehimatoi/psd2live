@@ -1,6 +1,5 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.core.TextureUpscaleConfig
 import io.github.psd2live.project.WorkspaceSettingsCodec
 import kotlinx.serialization.json.*
 
@@ -8,11 +7,6 @@ import kotlinx.serialization.json.*
 internal fun mergeProjectSettings(current: JsonObject, changes: JsonObject): JsonObject {
     require(changes.isNotEmpty()) { "Provide at least one setting" }
     val nested = mutableMapOf<String, JsonElement>()
-    changes["textureUpscale"]?.let { update ->
-        val base = current["textureUpscale"] as? JsonObject
-            ?: Json.encodeToJsonElement(TextureUpscaleConfig()).jsonObject
-        nested["textureUpscale"] = JsonObject(base + update.jsonObject)
-    }
     changes["meshFillParameters"]?.let { update ->
         nested["meshFillParameters"] = WorkspaceSettingsCodec.encodeFillParameters(
             WorkspaceSettingsCodec.mergeFillParameters(WorkspaceSettingsCodec.decodeFillParameters(current["meshFillParameters"]), update.jsonObject))
@@ -57,7 +51,7 @@ private val booleans = setOf(
     "exportGuideImageParts", "exportIncludePhysics", "exportIncludeUserData", "exportIncludeDisplayInfo",
 )
 internal val workspaceProjectSettingKeys = ranges.keys + booleans +
-    setOf("textureUpscale", "mouthShape", "runtimeTarget", "meshEdgeMode", "meshUnits", "meshTrace", "meshFillParameters", "rigTuning", "meshFillAlgorithm", "mouthCurve", "mouthColor",
+    setOf("mouthShape", "runtimeTarget", "meshEdgeMode", "meshUnits", "meshTrace", "meshFillParameters", "rigTuning", "meshFillAlgorithm", "mouthCurve", "mouthColor",
         WorkspaceSettingsCodec.RIG)
 
 internal fun validateProjectSettings(merged: JsonObject, changes: JsonObject) {
@@ -82,8 +76,5 @@ internal fun validateProjectSettings(merged: JsonObject, changes: JsonObject) {
             key == "meshTrace" -> require(io.github.psd2live.core.MeshTrace.entries.any { it.name == value.jsonPrimitive.content }) { "Unknown mesh trace" }
             key == "runtimeTarget" -> require(org.umamo.runtime.model.RuntimeTarget.entries.any { it.name == value.jsonPrimitive.content }) { "Unknown runtime target" }
         }
-    }
-    merged["textureUpscale"]?.let {
-        kotlinx.serialization.json.Json.decodeFromJsonElement<TextureUpscaleConfig>(it)
     }
 }

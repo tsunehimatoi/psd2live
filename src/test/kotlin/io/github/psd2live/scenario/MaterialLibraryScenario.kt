@@ -203,5 +203,89 @@ class MaterialLibraryScenario {
 		expect("reopened", now.document.layout.layerMaterials == mapOf("a" to own, "b" to item.id, off.id.raw to offMaterial!!.id)) { "the links did not survive a save: ${now.document.layout.layerMaterials}" }
 	}
 
+	@Test fun vectorImportReplaceDensityAndSplitSupportUndoAndSave() = Studio.run(temp, Characters.figure()) {
+		val files = Files.createDirectories(temp.resolve("svg_files"))
+		val singleSvg = """<svg xmlns="http://www.w3.org/2000/svg" width="30" height="20" viewBox="0 0 30 20"><rect x="2" y="2" width="26" height="16" fill="#3399ff"/></svg>"""
+		val singlePath = files.resolve("ribbon.svg").also { Files.writeString(it, singleSvg) }
+		val compositeSvg = """
+			<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 80 80">
+			  <g id="part_a"><rect x="4" y="4" width="24" height="24" fill="#cc4466"/></g>
+			  <g id="part_b"><circle cx="60" cy="60" r="12" fill="#44aa88"/></g>
+			</svg>
+		""".trimIndent()
+		val compositePath = files.resolve("composite.svg").also { Files.writeString(it, compositeSvg) }
+
+		// 1. layer_import_images with .svg creates a linked VECTOR material.
+		step("import svg as layer") {
+			io.github.psd2live.application.WorkspaceImageLayerCommands(runtime).importImages(
+				now.projectId,
+				now.state,
+				listOf(singlePath),
+				io.github.psd2live.application.ImageLayerInsertion(),
+				"import svg",
+				MutationAuthor.USER,
+			)
+		}
+		val importedLayer = now.document.source.layers.single { it.name == "ribbon" }
+		val importedMatId = now.document.layout.layerMaterials[importedLayer.id.raw]
+		expect("imported svg", importedMatId != null && now.document.layout.materials.item(importedMatId)?.kind == MaterialKind.VECTOR) {
+			"layer_import_images did not link a VECTOR material: $importedMatId" }
+
+		// 2. material_set_resolution with density = 4.0 re-renders at 4x.
+		edit("set svg density 4x", "material_set_resolution", req("id" to importedMatId!!, "density" to 4.0))
+		val scaledLayer = now.document.source.layers.single { it.id == importedLayer.id }
+		expect("density 4x", scaledLayer.raster.width == 120 && scaledLayer.raster.height == 80 && scaledLayer.canvasRect() == importedLayer.canvasRect()) {
+			"density scaling produced ${scaledLayer.raster.width}x${scaledLayer.raster.height}" }
+
+		// 3. layer_replace_image with a local composite .svg path replaces pixels and links a VECTOR material.
+		step("replace layer with composite svg") {
+			io.github.psd2live.application.WorkspaceTextureCommands(runtime).execute(
+				now.projectId,
+				now.state,
+				io.github.psd2live.application.WorkspaceTextureEdit.ReplaceImage(
+					importedLayer.id.raw,
+					io.github.psd2live.application.WorkspaceTextureImage.File(compositePath),
+				),
+				MutationAuthor.USER,
+			)
+		}
+		val compMatId = now.document.layout.layerMaterials[importedLayer.id.raw]
+		expect("replaced svg", compMatId != null && now.document.layout.materials.item(compMatId)?.kind == MaterialKind.VECTOR) {
+			"layer_replace_image with .svg did not link a VECTOR material" }
+
+		// 4. material_get includes svg_parts.
+		val state = WorkspaceLayoutState(now.document.layout, now.document.source.layers, emptySet(), now.document.deletedLayerIds,
+			now.document.source.widthPx, now.document.source.heightPx)
+		val matInfo = WorkspaceMaterialQueries.get(state, compMatId!!)
+		expect("svg_parts", matInfo["svg_parts"]?.let { it is kotlinx.serialization.json.JsonArray && it.size == 2 } == true) {
+			"material_get missing svg_parts: $matInfo" }
+
+		// 5. material_split_svg replaces the source layer with 2 aligned VECTOR layers, supports undo/redo and save/reopen.
+		edit("split composite svg layer", "material_split_svg", req(
+			"layer_id" to importedLayer.id.raw,
+			"mode" to "groups",
+			"density" to 2.0,
+			"place_layers" to true,
+			"replace_source_layer" to true,
+		))
+		expect("split replaced", importedLayer.id.raw in now.document.deletedLayerIds) { "source layer was not marked deleted" }
+		val splitLayers = now.document.source.layers.filter { it.name == "part_a" || it.name == "part_b" }
+		expect("split created", splitLayers.size == 2 && splitLayers.all {
+			now.document.layout.layerMaterials[it.id.raw]?.let(now.document.layout.materials::item)?.kind == MaterialKind.VECTOR
+		}) { "expected 2 VECTOR split layers, got ${splitLayers.map { it.name }}" }
+
+		undo()
+		expect("undo split", importedLayer.id.raw !in now.document.deletedLayerIds) { "undo did not restore original SVG layer" }
+		redo()
+		expect("redo split", importedLayer.id.raw in now.document.deletedLayerIds &&
+			now.document.source.layers.count { it.name == "part_a" || it.name == "part_b" } == 2) { "redo did not restore split layers" }
+
+		reopen()
+		val reopenedSplit = now.document.source.layers.filter { it.name == "part_a" || it.name == "part_b" }
+		expect("reopen split", reopenedSplit.size == 2 && reopenedSplit.all {
+			now.document.layout.layerMaterials[it.id.raw]?.let(now.document.layout.materials::item)?.svg != null
+		}) { "split vector materials did not survive save/reopen" }
+	}
+
 	private fun WorkspaceMaterialEdits(item: MaterialItem) = io.github.psd2live.application.WorkspaceMaterialEdits.enclosing(requireNotNull(item.placement))
 }

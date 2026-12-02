@@ -88,10 +88,6 @@ internal object WorkspaceSettingsResultTypes {
     val layerMesh = s.obj(meshFields + ("overridden" to s.boolean()))
     /** A stored override leaves out a wrap of zero. */
     private val storedMesh = s.obj(meshFields, meshFields.keys - "wrap")
-    private val upscaleFields = mapOf("scale" to s.integer(1, 4), "python" to s.string(), "nunifDirectory" to s.string(),
-        "modelDirectory" to s.string(), "tileSize" to s.integer(64, 512), "noiseLevel" to s.integer(-1, 3), "neuralAlpha" to s.boolean())
-    // TextureUpscaleConfig serialization intentionally omits default values.
-    private val upscale = s.obj(upscaleFields, emptySet())
     private val booleanFields = listOf("meshSuppressBoundaryDiagonals", "meshOnly", "generateDeformers", "featureDisplacementEnabled", "mouthOutlineEnabled",
         "seeThroughBrows", "seeThroughEyes", "exportMotions", "motionBasic", "motionIdle", "motionBlink", "motionNod", "motionShake", "motionSkeleton", "generatePhysics",
         "physicsFrontHair", "physicsBackHair", "physicsEyeJelly", "hairSimulationFront", "hairSimulationBack", "exportCmo3", "exportMoc3", "exportJson", "exportCan3",
@@ -99,7 +95,7 @@ internal object WorkspaceSettingsResultTypes {
     private val settingFields = booleanFields.associateWith { s.boolean() } +
         listOf("atlasSize", "meshSpacing", "texturePadding", "alphaThreshold").associateWith { s.integer() } +
         listOf("meshOuterMargin", "meshEdgeWidth", "meshMaxEdgeDistance", "meshInteriorDensity", "headStrength", "bodyStrength", "mouthThickness", "seeThroughOpacity").associateWith { s.number() } +
-        mapOf("textureUpscale" to upscale, "meshEdgeMode" to meshFields.getValue("edgeMode"), "meshFillAlgorithm" to meshFields.getValue("fillAlgorithm"),
+        mapOf("meshEdgeMode" to meshFields.getValue("edgeMode"), "meshFillAlgorithm" to meshFields.getValue("fillAlgorithm"),
             "meshUnits" to s.choices(*io.github.psd2live.core.MeshUnits.entries.map { it.name }.toTypedArray()),
             "meshFillParameters" to fill, "meshOverrides" to s.dictionary(storedMesh), "drawOrderOverrides" to s.dictionary(s.number()),
             "rigTuning" to s.obj(RigTuning.fields.associate { it.id to s.number() }), "mouthShape" to s.choices("flat", "smile", "w", "custom"),

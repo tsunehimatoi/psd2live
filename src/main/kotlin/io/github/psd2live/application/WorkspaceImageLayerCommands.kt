@@ -4,11 +4,24 @@ import io.github.psd2live.core.*
 import io.github.psd2live.project.*
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
+import org.umamo.format.art.ChannelMask
+import org.umamo.format.art.LayerBlend
+import org.umamo.format.art.LayerId
+import org.umamo.format.art.SourceLayer
+import org.umamo.format.art.SourceLayerKind
+import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 /** Decode privately, then publish the complete insertion as one document transaction. */
 internal class WorkspaceImageLayerCommands(private val runtime: WorkspaceRuntime<RigPreviewModel>) {
     private val commands = WorkspaceDocumentCommands(runtime)
+
+    private class PreparedImport(
+        val layer: WorkspaceSourceLayer,
+        val svgEntry: WorkspaceMaterialFiles.Entry?,
+    )
 
     suspend fun importImages(projectId: String, state: String, paths: List<Path>, insertion: ImageLayerInsertion, summary: String,
                              author: MutationAuthor,
@@ -26,7 +39,10 @@ internal class WorkspaceImageLayerCommands(private val runtime: WorkspaceRuntime
         require(parent == null || before.model.rig.puppet.deformers.any { it.id.raw == parent }) { "Parent deformer not found" }
         require(insertion.anchorLayerId == null || before.document.source.layers.any { it.id.raw == insertion.anchorLayerId } ||
             before.model.rig.puppet.drawables.any { it.id.raw == insertion.anchorLayerId }) { "Anchor layer not found: ${insertion.anchorLayerId}" }
-        val layers = runInterruptible(Dispatchers.Default) {
+        val canvasW = before.document.source.widthPx
+        val canvasH = before.document.source.heightPx
+        val kit = before.document.layout.drawingKit
+        val imports = runInterruptible(Dispatchers.Default) {
             var pixels = 0L
             // A fresh ID per imported layer: undoing an import and importing the same file again never revives state kept
             // under the earlier layer's ID.
@@ -35,18 +51,78 @@ internal class WorkspaceImageLayerCommands(private val runtime: WorkspaceRuntime
                 context.ensureActive()
                 context[WorkspaceJobContext]?.progress(0.05f + 0.2f * index / paths.size, "Reading image ${index + 1}/${paths.size}")
                 val file = path.toFile()
-                val image = LayerImport.decodeRasterFile(file, { context.ensureActive() })
-                pixels += image.width.toLong() * image.height
-                require(pixels <= 33_554_432L) { "Image batch exceeds 32 megapixels" }
-                val id = StableIds.fresh("import:" + java.util.UUID.randomUUID().toString().replace("-", "").take(12)) { it in taken }
+                val displayName = LayerImport.displayNameOf(file)
+                val id = StableIds.fresh(StableIds.stem("import:", displayName, index, before.state)) { it in taken }
                 taken += id
-                LayerImport.placedLayer(image, before.document.source.widthPx, before.document.source.heightPx,
-                    LayerImport.displayNameOf(file), id, checkCancelled = { context.ensureActive() }, centre = insertion.centre)
+                if (LayerImport.isSvgFile(file)) {
+                    require(Files.isRegularFile(path) && Files.size(path) <= WorkspaceVectorDrawing.MAX_LENGTH) {
+                        "SVG must be a readable file of at most ${WorkspaceVectorDrawing.MAX_LENGTH / 1024 / 1024} MiB: ${file.name}"
+                    }
+                    val prepared = WorkspaceVectorDrawing.prepareExternal(Files.readString(path))
+                    val baseRect = LayerImport.fittedRect(
+                        prepared.viewBox.width.roundToInt().coerceAtLeast(1),
+                        prepared.viewBox.height.roundToInt().coerceAtLeast(1),
+                        canvasW,
+                        canvasH,
+                    )
+                    val rect = insertion.centre?.let { LayerImport.centred(baseRect, it, canvasW, canvasH) } ?: baseRect
+                    val (w, h) = WorkspaceVectorDrawing.clampRasterSize(
+                        maxOf(prepared.naturalWidth.toFloat(), ceil(rect.width)),
+                        maxOf(prepared.naturalHeight.toFloat(), ceil(rect.height)),
+                    )
+                    val raster = WorkspaceVectorDrawing.render(prepared.svg, kit, w, h)
+                    pixels += w.toLong() * h
+                    require(pixels <= 33_554_432L) { "Image batch exceeds 32 megapixels" }
+                    LayerSizeBudget.require(raster.width, raster.height, rect)
+                    val (bounds, stored) = LayerSizeBudget.enclosing(rect)
+                    val layer = WorkspaceSourceLayer(
+                        id = LayerId(id),
+                        name = displayName,
+                        groupPath = "",
+                        kind = SourceLayerKind.Raster,
+                        visible = true,
+                        order = 0,
+                        bounds = bounds,
+                        opacity = 1f,
+                        clipped = false,
+                        blend = LayerBlend.Normal,
+                        channelMask = ChannelMask.ALL,
+                        raster = raster,
+                        sourceAssetId = null,
+                        sourceSpatialReferenceId = null,
+                        derived = true,
+                        rect = stored,
+                    )
+                    val entry = WorkspaceMaterialFiles.Entry(
+                        name = displayName,
+                        folder = listOf(IMPORTED_FOLDER),
+                        kind = MaterialKind.VECTOR,
+                        raster = raster,
+                        placement = rect,
+                        svg = prepared.svg,
+                        origin = file.name,
+                        placementWidth = canvasW,
+                        placementHeight = canvasH,
+                    )
+                    PreparedImport(layer, entry)
+                } else {
+                    val image = LayerImport.decodeRasterFile(file, { context.ensureActive() })
+                    pixels += image.width.toLong() * image.height
+                    require(pixels <= 33_554_432L) { "Image batch exceeds 32 megapixels" }
+                    PreparedImport(
+                        LayerImport.placedLayer(image, canvasW, canvasH, displayName, id,
+                            checkCancelled = { context.ensureActive() }, centre = insertion.centre),
+                        null,
+                    )
+                }
             }
         }
+        val layers = imports.map { it.layer }
+        val svgByLayer = imports.mapNotNull { imp -> imp.svgEntry?.let { imp.layer.id.raw to it } }
         context.ensureActive()
         val ids = layers.map { it.id.raw }
         val layerIds = ids.toSet()
+        val rasterLayerIds = layerIds - svgByLayer.mapTo(HashSet()) { it.first }
         val committed = commands.executeCandidate(projectId, state, summary, author, mutation = { document, model ->
             context.ensureActive()
             val all = document.source.layers + layers
@@ -58,7 +134,14 @@ internal class WorkspaceImageLayerCommands(private val runtime: WorkspaceRuntime
                     else document.layout.copy(generation = document.layout.generation.let { it.copy(pendingLayerIds = it.pendingLayerIds + ids) }),
                 layerOverrides = document.layerOverrides + ids.associateWith { LayerClassificationOverride(LayerType.PRESET, SemanticTag.UNKNOWN, Side.NONE) })
             // Each image is a material of the library, the one source of its layer's pixels.
-            val linked = WorkspaceMaterialEdits.addLinked(candidate, IMPORTED_FOLDER, IMPORTED_FOLDER, { context.ensureActive() }, layerIds)
+            var linked = if (rasterLayerIds.isEmpty()) candidate else
+                WorkspaceMaterialEdits.addLinked(candidate, IMPORTED_FOLDER, IMPORTED_FOLDER, { context.ensureActive() }, rasterLayerIds)
+            if (svgByLayer.isNotEmpty()) {
+                val (withVectors, vectorIds) = WorkspaceMaterialEdits.addEntries(linked, svgByLayer.map { it.second }, null, emptyList()) { context.ensureActive() }
+                linked = withVectors.copy(layout = withVectors.layout.copy(
+                    layerMaterials = withVectors.layout.layerMaterials + svgByLayer.map { it.first }.zip(vectorIds),
+                ))
+            }
             val placed = WorkspaceLayerInsertionEdits.materialize(linked, model, layerIds, parent) { context.ensureActive() }
             insertion.anchorLayerId?.let { anchor -> WorkspaceDrawOrderEdits.beside(placed, model, anchor, ids, insertion.inFront) } ?: placed
         }, beforeCommit = { captured, document, model ->

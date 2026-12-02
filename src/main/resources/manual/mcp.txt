@@ -22,12 +22,12 @@ layers-palette: layer_classify layer_tag layer_set_variant layer_mark_reference 
 timelinepalatte: motion_list motion_get motion_create motion_set_key motion_pose motion_put
 history-palette: history_list history_checkout history_annotation_put history_checkpoint view_compare_history
 convert-id: object_convert_id object_find object_rename
-divide-the-material: layer_tag layer_classify source_split_components
+divide-the-material: layer_tag layer_classify source_split_components material_split_svg material_split_svg material_split_svg
 reimport-psd: project_import_psd layer_classify layer_tag layer_set_variant
 precautions-for-psd-data: layer_classify layer_tag
 split-by-mesh: source_get_components source_split_components source_split_polygon
 depth-split: source_split_depth paint_session_begin paint_session_commit
-layout-project: project_create material_import layer_place layer_tag rig_generate layer_reorder
+layout-project: project_create material_import material_set_resolution material_split_svg layer_place layer_tag rig_generate layer_reorder
 psd-import: project_import_psd layer_classify layer_set_variant project_save_as
 psd-re-import: material_import layer_replace_image rig_generate layer_mesh_rebuild
 model-presets: model_apply_preset settings_update workspace_preview_regeneration
@@ -35,7 +35,6 @@ update-generated-rig: rig_update_generation workspace_preview_regeneration
 cmo3-import: project_import_cmo3
 texture-atlas-edit: atlas_get atlas_set_tile atlas_pack atlas_set_budget layer_set_pixel_density atlas_render_page
 png-file-export-replacement: atlas_render_page layer_replace_image project_export_psd material_export_psd
-texture-upscale: settings_update
 paint-mode: paint_session_begin paint_session_control paint_session_commit source_paint_brush source_paint_eraser layer_mesh_rebuild
 parts: workspace_overview workspace_inspect rig_edit_structure
 edit-parts: rig_edit_structure object_edit_appearance

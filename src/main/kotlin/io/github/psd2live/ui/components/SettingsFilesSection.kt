@@ -13,7 +13,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.psd2live.core.ModelDownloader
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.project.WorkspaceStore
 import io.github.psd2live.ui.state.PSD2LiveState
@@ -31,8 +30,6 @@ import kotlin.io.path.isRegularFile
 /** Where the app keeps things outside projects: the folders the files topic lists. */
 internal object AppDataFolders {
 	val workspaces: Path get() = WorkspaceStore.defaultRoot()
-	val runtime: Path get() = ModelDownloader.defaultRuntimeDir()
-	val upscaleCache: Path get() = Path.of(System.getProperty("user.home"), ".psd2live", "cache", "upscale")
 	val home: Path get() = Path.of(System.getProperty("user.home"), ".psd2live")
 	val logs: Path get() = home.resolve("logs")
 	/** The `mcp` command's default store; a run with `--store` keeps its own elsewhere. */
@@ -70,7 +67,7 @@ internal object AppDataFolders {
 	}.getOrDefault(emptyList())
 
 	private val TempPrefixes = listOf(
-		"psd2live-preview-model-", "psd2live-cubism-", "psd2live-motion-sample-", "psd2live-upscale-", "psd2live-download-",
+		"psd2live-preview-model-", "psd2live-cubism-", "psd2live-motion-sample-",
 	)
 
 	/**
@@ -114,8 +111,6 @@ internal fun SettingsFilesSection(state: PSD2LiveState, viewModel: PSD2LiveViewM
 	SettingsGroup(tr("settings.files.data")) {
 		FolderRow(tr("settings.files.data.install"), AppDataFolders.install)
 		FolderRow(tr("settings.files.data.workspaces"), AppDataFolders.workspaces)
-		FolderRow(tr("settings.files.data.runtime"), AppDataFolders.runtime)
-		FolderRow(tr("settings.files.data.upscaleCache"), AppDataFolders.upscaleCache, clearable = !state.isUpscaling)
 		FolderRow(tr("settings.files.data.logs"), AppDataFolders.logs, clearable = true)
 		FolderRow(tr("settings.files.data.headlessStore"), AppDataFolders.headlessStore)
 		TempLeftoversRow()
@@ -126,6 +121,13 @@ internal fun SettingsFilesSection(state: PSD2LiveState, viewModel: PSD2LiveViewM
 		)
 		SettingsHint(tr("settings.files.data.clearHint"))
 	}
+}
+
+/** Formats a byte count for display in the Files & Data settings page. */
+private fun formatBytes(bytes: Long): String = when {
+	bytes >= 1024 * 1024 -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
+	bytes >= 1024 -> "%.1f KB".format(bytes / 1024.0)
+	else -> "$bytes B"
 }
 
 /** A folder with its size, opened in the file manager; [clearable] (null for never) offers deleting what is in it. */
@@ -142,7 +144,7 @@ private fun FolderRow(label: String, folder: Path, clearable: Boolean? = null) {
 		info = when (val bytes = size) {
 			null -> "…"
 			-1L -> tr("settings.files.data.missing")
-			else -> ModelDownloader.formatBytes(bytes)
+			else -> formatBytes(bytes)
 		},
 		open = RowAction(tr("settings.files.open"), exists) { DesktopUtils.openDirectory(folder) },
 		clear = clearable?.let { allowed ->
@@ -171,7 +173,7 @@ private fun TempLeftoversRow() {
 		label = tr("settings.files.data.temp"),
 		value = AppDataFolders.temp.toString(),
 		info = found?.let { (count, bytes) ->
-			if (count == 0) tr("settings.files.data.temp.none") else tr("settings.files.data.temp.found", count.toString(), ModelDownloader.formatBytes(bytes))
+			if (count == 0) tr("settings.files.data.temp.none") else tr("settings.files.data.temp.found", count.toString(), formatBytes(bytes))
 		} ?: "…",
 		open = RowAction(tr("settings.files.open")) { DesktopUtils.openDirectory(AppDataFolders.temp) },
 		clear = RowAction(tr("settings.files.data.clear"), (found?.first ?: 0) > 0) {

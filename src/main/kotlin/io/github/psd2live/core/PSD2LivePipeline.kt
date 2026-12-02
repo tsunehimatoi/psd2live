@@ -638,9 +638,6 @@ class PSD2LivePipeline {
 		baseName: String = "psd2live-preview",
 		progress: ProgressListener = ProgressListener { _, _ -> },
 	): RigPreviewModel {
-		if (config.textureUpscale != current.config.textureUpscale) {
-			return buildPreview(current.analysis, config, progress)
-		}
 		val (runtimeBundle, _) = buildRuntimeBundle(baseName, current.analysis, current.atlas, current.rig, config)
 		return current.copy(config = config, runtimeBundle = runtimeBundle)
 	}

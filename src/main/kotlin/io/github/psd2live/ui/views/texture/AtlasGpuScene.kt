@@ -67,8 +67,6 @@ internal class AtlasSceneInput(
 	val meshes: AtlasMeshes?,
 	val masks: Map<String, FloatArray>,
 	val selected: Set<String>,
-	/** The live atlas page an upscaled page's tiles are cut from; null samples each layer's raster. */
-	val pageImage: BufferedImage?,
 	val wireColor: Int,
 	val accentColor: Int,
 )
@@ -105,23 +103,15 @@ internal fun atlasScene(input: AtlasSceneInput, moved: (WorkspaceAtlasTile) -> T
 	val snapshot = input.snapshot
 	val nearest = input.viewport.scale >= 2.0
 	val art = if (input.heatmap) 0.45f else 1f
-	val page = input.pageImage
 	/** World corners (page y flipped) of [frame], top left, top right, bottom right, bottom left. */
 	fun world(frame: TileFrame) = frame.corners().also { c -> for (i in 1 until 8 step 2) c[i] = -c[i] }
 	/** [tile]'s pixels into [frame]; a tile standing at its own frame keeps to its cells when it has a footprint. */
 	fun pixels(tile: WorkspaceAtlasTile, frame: TileFrame, alpha: Float, own: Boolean) {
 		val clip = if (!own) null else input.masks[tile.layerId]?.let { cells -> FloatArray(cells.size) { i -> if (i % 2 == 0) cells[i] else -cells[i] } }
 		val corners = world(frame)
-		// An upscaled page holds the tile where it was committed.
-		val source = snapshot.tilesByLayer[tile.layerId] ?: tile
-		val quad = if (page != null) TextureQuad(ImageTexture(page), corners[0], corners[1], corners[4], corners[5],
-			source.x.toFloat() / page.width, source.y.toFloat() / page.height,
-			(source.x + source.width).toFloat() / page.width, (source.y + source.height).toFloat() / page.height, alpha, nearest, clip, corners)
-		else {
-			val raster = snapshot.tileRaster(tile.layerId) ?: return
-			TextureQuad(RasterTexture(raster.width, raster.height, raster.rgba), corners[0], corners[1], corners[4], corners[5],
-				alpha = alpha, nearest = nearest, clip = clip, corners = corners)
-		}
+		val raster = snapshot.tileRaster(tile.layerId) ?: return
+		val quad = TextureQuad(RasterTexture(raster.width, raster.height, raster.rgba), corners[0], corners[1], corners[4], corners[5],
+			alpha = alpha, nearest = nearest, clip = clip, corners = corners)
 		items += quad
 	}
 	/** [tile]'s wireframe: it lies where the committed tile is, and goes along to [frame] when the tile shows elsewhere. */

@@ -96,15 +96,6 @@ fun main(arguments: Array<String>) {
 	val options = CliOptions.parse(command.toTypedArray())
 	val config = PipelineConfig(
 		atlasSize = options.int("--atlas", 4096),
-        textureUpscale = io.github.psd2live.core.TextureUpscaleConfig(
-            scale = options.int("--upscale", 1),
-            python = options.value("--upscale-python") ?: io.github.psd2live.core.TextureUpscaleConfig.defaultPython,
-            nunifDirectory = options.value("--nunif-dir") ?: "",
-            modelDirectory = options.value("--upscale-model") ?: "",
-            tileSize = options.int("--upscale-tile", 256),
-            noiseLevel = options.int("--upscale-noise", 1),
-            neuralAlpha = !options.flags.contains("--no-upscale-neural-alpha"),
-        ),
 		meshSpacing = options.int("--mesh-spacing", 64),
 		meshUnits = if (options.flags.contains("--mesh-pixels")) io.github.psd2live.core.MeshUnits.PIXELS
 			else io.github.psd2live.core.MeshUnits.DOCUMENT,
@@ -394,16 +385,6 @@ private fun configureLanguage(arguments: Array<String>) {
 private fun printUsage() {
     println(tr("cli.usage"))
     println("  psd2live animation --help")
-    println("""
-        Texture upscale (optional local nunif):
-          --upscale <1|2|4>          Default 1 (off)
-          --upscale-python <path>    Python executable with nunif dependencies
-          --nunif-dir <path>         nunif source checkout
-          --upscale-model <path>     Explicit Art weights directory
-          --upscale-tile <64..512>   Input tile size; default 256, batch 1, no TTA
-          --upscale-noise <-1..3>    Denoise/sharpen level: -1 (none), 0 (clean art/sharp), 1 (medium, default), 2 (high), 3 (max)
-          --no-upscale-neural-alpha  Disable neural alpha (use bilinear fallback)
-    """.trimIndent())
 }
 
 internal data class CliOptions(val values: Map<String, String>, val flags: Set<String>) {
@@ -413,9 +394,9 @@ internal data class CliOptions(val values: Map<String, String>, val flags: Set<S
 	fun float(name: String, default: Float): Float = value(name)?.let { it.toFloatOrNull() ?: error(tr("cli.invalidNumber", name, it)) } ?: default
 
 	companion object {
-		internal val flagNames = setOf("--no-upscale-neural-alpha", "--upscale-neural-alpha", "--mesh-pixels", "--no-physics", "--no-cmo3", "--no-moc3", "--mesh-only", "--no-deformers", "--no-motions", "--no-json",
+		internal val flagNames = setOf("--mesh-pixels", "--no-physics", "--no-cmo3", "--no-moc3", "--mesh-only", "--no-deformers", "--no-motions", "--no-json",
 			"--no-see-through", "--no-see-through-eyes", "--see-through-eyes")
-		internal val valueNames = setOf("--upscale", "--upscale-noise", "--upscale-python", "--nunif-dir", "--upscale-model", "--upscale-tile", "--input", "--output", "--lang", "--atlas", "--mesh-spacing", "--mesh-wrap", "--head-strength", "--body-strength",
+		internal val valueNames = setOf("--input", "--output", "--lang", "--atlas", "--mesh-spacing", "--mesh-wrap", "--head-strength", "--body-strength",
 			"--see-through-opacity")
 		fun parse(arguments: Array<String>): CliOptions {
 			val values = linkedMapOf<String, String>()

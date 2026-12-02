@@ -48,7 +48,7 @@ PSD2Live は 2D キャラクターリギングのための統合ツールチェ�
 | **モディファイアとプラグイン** | 非破壊モディファイアスタック（ジオメトリ曲げ `geometry.bend` や組み込みアルゴリズム群）。独立アルゴリズムプラグインの開発、宣言的パラメータ、再起動なしの差し替え、ZIP 共有に対応 |
 | **ボーンとシミュレーション** | 自動スケルトン、FK / IK、プリセットポーズ。XPBD による布・髪シミュレーション（キャンバス上のカプセル障害物・布の織り目方向ペイント対応）。すべて Cubism ネイティブ構造へベイク可能 |
 | **アニメーションと物理** | タイムライン・キーフレーム・カーブ編集。パラメータコントローラー録画、モーションテンプレートの再割り当て。モデル物理とローカル WAV 音声リップシンクを編集可能なトラックへベイク。視覚的な振り子編集（Cubism Native Framework 準拠の評価） |
-| **テクスチャ** | テクスチャアトラス配置、レイヤーごとのテクスチャ密度設定、任意の 2× / 4× 高解像度化 |
+| **テクスチャ** | テクスチャアトラス配置、レイヤーごとのテクスチャ密度設定、SVG ベクター高解像度化・パーツ分割 |
 | **コンパイルと書き出し** | すべての書き出し先を共通の中立リグ IR からコンパイルし、毎回ロスレポートを出力 |
 | **p2lrt ランタイム** | オープンソースの Rust ランタイム：C ABI、ソフトウェアレンダラー、WebAssembly Web プレイヤー、Godot 4 ノード、.NET / Android ビルド。エディターとポーズ単位で一致 |
 | **Agent（MCP）** | ローカル MCP サーバー。UI と編集コマンド・履歴を共有し、アトミックな一括コミットとドライランに対応 |
@@ -255,9 +255,9 @@ python tools/examples/fetch.py --case tml
 | [キャンバス編集](docs/ja/guide/CANVAS_EDITOR.md) | [揺れ生成](docs/ja/guide/SWING.md) | [デフォーマとパラメータ](docs/ja/spec/DEFORMER_AND_PARAMETER_SPEC.md) |
 | [素材と Layout](docs/ja/guide/LAYOUT.md) | [物理演算](docs/ja/guide/PHYSICS.md) | [書き出しターゲット](docs/ja/spec/EXPORT_TARGETS.md) |
 | [前後分割](docs/ja/guide/DEPTH_SPLIT.md) | [シミュレーションとベイク](docs/ja/guide/SIMULATION.md) | [ランタイム](docs/ja/spec/RUNTIME.md) · [`.p2lrt` 2.0](docs/ja/spec/P2LRT_V2.md) |
-| [テクスチャ高解像度化](docs/ja/guide/TEXTURE_UPSCALE.md) | [アニメーション録画・テンプレート・ベイク](docs/ja/guide/ANIMATION.md) | [プロジェクト形式](docs/ja/spec/PROJECT_FORMAT.md) · [ドキュメント層](docs/ja/spec/DOCUMENT_LAYER.md) |
-| [プリセットとモディファイア](docs/ja/guide/MODIFIERS.md) | [アルゴリズムプラグイン](docs/ja/guide/ALGORITHM_PLUGINS.md) | [アルゴリズムプラグインプロトコル](docs/ja/spec/ALGORITHM_PLUGIN_PROTOCOL.md) |
-| [開発とコマンドライン](docs/ja/guide/DEVELOPMENT.md) | [MCP の利用とインターフェース](docs/ja/agent/MCP_AUTHORING.md) | [Rig プリセットアーキテクチャ](docs/ja/spec/RIG_PRESETS.md) |
+| [アニメーション録画・テンプレート・ベイク](docs/ja/guide/ANIMATION.md) | [アルゴリズムプラグイン](docs/ja/guide/ALGORITHM_PLUGINS.md) | [プロジェクト形式](docs/ja/spec/PROJECT_FORMAT.md) · [ドキュメント層](docs/ja/spec/DOCUMENT_LAYER.md) |
+| [プリセットとモディファイア](docs/ja/guide/MODIFIERS.md) | [MCP の利用とインターフェース](docs/ja/agent/MCP_AUTHORING.md) | [アルゴリズムプラグインプロトコル](docs/ja/spec/ALGORITHM_PLUGIN_PROTOCOL.md) |
+| [開発とコマンドライン](docs/ja/guide/DEVELOPMENT.md) | | [Rig プリセットアーキテクチャ](docs/ja/spec/RIG_PRESETS.md) |
 
 すべてのドキュメントは[ドキュメント目次](docs/ja/README.md)、サンプル素材・プロジェクト・制作事例・Prompt / Skill は[サンプルリポジトリ](https://github.com/tsunehimatoi/psd2live-examples)、今後の方向性は[ロードマップ](docs/ja/ROADMAP.md)をご覧ください。
 

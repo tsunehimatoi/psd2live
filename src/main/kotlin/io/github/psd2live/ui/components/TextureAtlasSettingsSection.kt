@@ -44,8 +44,7 @@ internal fun TextureAtlasSettingsSection(state: PSD2LiveState, viewModel: PSD2Li
 		Column(Modifier.weight(1f)) {
 			Text(tr("settings.group.texture"), style = typography.body.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium), color = colors.textPrimary)
 			val summary = snapshot?.atlas?.let { atlas ->
-				tr("export.atlasSummary", atlas.pages.size, atlas.budget.pageSize, "%.0f".format(atlas.fit * 100f)) +
-					if (state.textureUpscale.scale > 1) "  ·  " + tr("export.atlasUpscale", state.textureUpscale.scale) else ""
+				tr("export.atlasSummary", atlas.pages.size, atlas.budget.pageSize, "%.0f".format(atlas.fit * 100f))
 			} ?: tr("texture.atlas.empty")
 			Text(summary, style = typography.caption.copy(fontSize = 10.5.sp),
 				color = if ((snapshot?.atlas?.fit ?: 1f) < 1f) colors.warning else colors.textMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)

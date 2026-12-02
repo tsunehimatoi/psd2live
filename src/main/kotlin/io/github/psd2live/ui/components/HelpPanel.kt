@@ -684,7 +684,6 @@ private val ThirdPartyComponents = listOf(
 	ThirdPartyComponent("MHR v1.0.1", "Apache-2.0", "help.licenses.use.mhr"),
 	ThirdPartyComponent("Stretchy Studio", "MIT", "help.licenses.use.stretchy"),
 	ThirdPartyComponent("FFmpeg", "GPL-3.0", "help.licenses.use.ffmpeg"),
-	ThirdPartyComponent("waifu2x (nunif)", "MIT", "help.licenses.use.nunif"),
 	ThirdPartyComponent("Live2D Cubism SDK", "Live2D Proprietary Software License", "help.licenses.use.cubism"),
 )
 

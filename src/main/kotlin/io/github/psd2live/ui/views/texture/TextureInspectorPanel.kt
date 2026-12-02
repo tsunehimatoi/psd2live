@@ -205,7 +205,7 @@ private fun RotationRow(vm: PSD2LiveViewModel, snapshot: TextureSnapshot, tile: 
 	}
 }
 
-/** The layer's pixels: replace them at any resolution, or upscale them. */
+/** The layer's pixels: replace them at any resolution. */
 @Composable
 private fun PixelsSection(state: PSD2LiveState, vm: PSD2LiveViewModel, snapshot: TextureSnapshot, layer: WorkspaceLayerTexture, busy: Boolean) {
 	val texture = state.textureWorkspace
@@ -221,7 +221,6 @@ private fun PixelsSection(state: PSD2LiveState, vm: PSD2LiveViewModel, snapshot:
 		CompactButton(tr("texture.inspector.replace"), onClick = {
 			NativeFilePicker.chooseTransparentImages().firstOrNull()?.let { vm.replaceLayerImage(snapshot, layer.layerId, it) }
 		}, enabled = !busy, height = 22.dp)
-		CompactButton(tr("texture.inspector.upscale"), onClick = vm::openTextureUpscaleDialog, enabled = !busy, height = 22.dp)
 	}
 	Text(tr("texture.inspector.replaceHint"), style = LocalToolTypography.current.caption.copy(fontSize = 10.sp), color = LocalToolColors.current.textMuted)
 }
@@ -277,7 +276,7 @@ private fun AtlasSummary(vm: PSD2LiveViewModel, snapshot: TextureSnapshot, busy:
 	}
 	// RGBA, one byte a channel, as the runtime uploads the pages.
 	val memory = "%.1f MB".format(area * 4.0 / (1024.0 * 1024.0))
-	ValueRow(tr("texture.inspector.memory"), if (snapshot.upscaled) memory + tr("texture.inspector.upscaled") else memory)
+	ValueRow(tr("texture.inspector.memory"), memory)
 	ValueRow(tr("texture.inspector.locked"), shown.count { it.locked }.toString())
 	ValueRow(tr("texture.inspector.fitLabel"), "%.0f%%".format(atlas.fit * 100f))
 	Text(tr("texture.inspector.fitHint"), style = typography.caption.copy(fontSize = 10.sp),

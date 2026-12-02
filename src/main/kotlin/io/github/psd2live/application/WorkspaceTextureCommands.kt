@@ -26,9 +26,25 @@ internal class WorkspaceTextureCommands(private val runtime: WorkspaceRuntime<Ri
         val progress = context[WorkspaceJobContext]
         progress?.progress(0.05f, "Preparing ${edit.operation}")
         // A file is read only after the state check, and never inside the pure candidate.
-        val resolved = if (edit is WorkspaceTextureEdit.ReplaceImage && edit.image is WorkspaceTextureImage.File)
-            edit.copy(image = WorkspaceTextureImage.Raster(WorkspaceTextureEdits.decodeFile(edit.image.path) { context.ensureActive() }))
-        else edit
+        val resolved = if (edit is WorkspaceTextureEdit.ReplaceImage && edit.image is WorkspaceTextureImage.File) {
+            val file = edit.image.path.toFile()
+            if (io.github.psd2live.core.LayerImport.isSvgFile(file)) {
+                require(java.nio.file.Files.isRegularFile(edit.image.path) &&
+                    java.nio.file.Files.size(edit.image.path) <= WorkspaceVectorDrawing.MAX_LENGTH) {
+                    "SVG must be a readable file of at most ${WorkspaceVectorDrawing.MAX_LENGTH / 1024 / 1024} MiB: ${file.name}"
+                }
+                val prepared = WorkspaceVectorDrawing.prepareExternal(java.nio.file.Files.readString(edit.image.path))
+                edit.copy(image = WorkspaceTextureImage.Vector(
+                    io.github.psd2live.core.LayerImport.displayNameOf(file),
+                    prepared.svg,
+                    prepared.naturalWidth,
+                    prepared.naturalHeight,
+                    file.name,
+                ))
+            } else {
+                edit.copy(image = WorkspaceTextureImage.Raster(WorkspaceTextureEdits.decodeFile(edit.image.path) { context.ensureActive() }))
+            }
+        } else edit
         val summary = summary(resolved)
         val result = commands.executeCandidate(projectId, state, summary, author, taskId, mutation = { document, model ->
             WorkspaceMaterialLinks.reconcile(document,

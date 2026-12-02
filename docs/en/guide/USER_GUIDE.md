@@ -6,7 +6,7 @@
 [Documentation](../README.md) · [PSD Layer Spec](../spec/PSD_LAYER_SPEC.md) · [Canvas Editing](CANVAS_EDITOR.md) · [Development and CLI](DEVELOPMENT.md)
 
 > [!TIP]
-> If this is your first time, press `F1` inside the app to open Help and start the interactive tutorial under **Workflow** (19 lessons for beginners / 14 lessons for Cubism users). Use this page for quick lookups and shortcuts.
+> If this is your first time, press `F1` inside the app to open Help and start the interactive tutorial under **Workflow** (18 lessons for beginners / 13 lessons for Cubism users). Use this page for quick lookups and shortcuts.
 
 ---
 
@@ -68,7 +68,7 @@ Shown automatically on launch (collapses once a project is open; reopen via **Fi
 ### Title Bar Menus
 - **File**: New, Open, Save, Export, and Open Folder (Project / Source / Output / App Data).
 - **View**: Canvas, UI scale, guides, and workspace controls; the **Window** menu at the top right of a workspace toggles panels or **Reset Layout**.
-- **Model**: Whole-model actions (Re-analyze PSD, Replace with CMO3, Check Separate Meshes, Texture Upscaling, Update Generated Results).
+- **Model**: Whole-model actions (Re-analyze PSD, Replace with CMO3, Check Separate Meshes, Update Generated Results).
 - **Help**: Open Help and online links (GitHub, Docs, Examples, Releases, Issues).
 - **Right Controls**: Sidebar toggle, language, light/dark theme, and **Settings** (gear).
 
@@ -82,7 +82,7 @@ Press `F1` again to return to your workspace. Includes **Manual**, **Tutorial**,
 Covers Scale & Display, Theme, Language, Display, Graphics, Hints, Shortcuts, Files & Data, and MCP. Most changes apply immediately (MCP requires **Apply & Restart**):
 - **Display**: Windowed / Maximized / Fullscreen (`F11`).
 - **Graphics & Performance**: Quality presets (Low / Medium / High / Ultra), render path (GPU / GPU Window + Software Canvas / Full Software), GPU selection, VSync, anti-aliasing, texture filtering, and performance overlay. If the canvas renders abnormally, try **GPU Window, Software Canvas** first.
-- **Files & Data**: Inspect and clear upscale cache, error logs, crash-recovery leftovers, and recent files.
+- **Files & Data**: Inspect and clear error logs, crash-recovery leftovers, and recent files.
 
 ---
 
@@ -123,7 +123,7 @@ Each layer has three sizes: **Canvas Rect** (canvas units), **Own Raster Pixels*
 
 ## 5. Interactive Tutorial Index (20 Topics)
 
-The beginner path covers the 19 lessons below; the Cubism-experienced path starts with a terminology map and skips introductory lessons.
+The beginner path covers the 18 lessons below; the Cubism-experienced path starts with a terminology map and skips introductory lessons.
 
 | # | Topic | Key Points |
 | --- | --- | --- |
@@ -145,7 +145,6 @@ The beginner path covers the 19 lessons below; the Cubism-experienced path start
 | 16 | Physics Canvas Tuning | Configure inputs, pendulums, and outputs; calibrate scale from measured peaks |
 | 17 | Cloth & Hair Simulation | Create simulations, paint pin/stiffness weights, and bake into parameters and pendulums |
 | 18 | Projects & History | Save `.psd2live`, search/checkout branches; use **Update Generated Results** to merge upgrades |
-| 19 | Texture Upscaling | Configure local backend, choose 2× / 4×, and check edges and export output |
 
 ---
 

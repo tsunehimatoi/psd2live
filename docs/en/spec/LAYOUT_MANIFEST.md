@@ -13,7 +13,7 @@ Unlike PSD, an image's pixel count does not have to match its canvas size: small
 
 - The manifest is a UTF-8 JSON object with extension `.json`, at most 16 MiB. Image paths are relative to the manifest's folder.
 - You can also bundle the manifest and images into a `.zip` (up to 16,384 entries): place the manifest at the archive root or inside the archive's sole top-level folder (common when zipping a folder). PSD2Live finds the JSON declaring `format` at that level and resolves image paths relative to it; two manifests at the same level are rejected. macOS metadata (`__MACOSX/`, `._*`) is ignored.
-- Images may be any format PSD2Live can decode (PNG, WebP, JPEG, BMP, TIFF); unpremultiplied-alpha PNG is recommended. Limits: ≤ 16 MP per image, ≤ 1 GiB per image file, up to 4,096 layers. There is no fixed total-image cap beyond decoded memory (images are read and decoded sequentially without holding all raw bytes at once). Multiple layers may reference the same image.
+- Images may be any format PSD2Live can decode (PNG, WebP, JPEG, BMP, TIFF, SVG); unpremultiplied-alpha PNG is recommended for rasters. Limits: ≤ 16 MP per image, ≤ 1 GiB per image file, up to 4,096 layers. There is no fixed total-image cap beyond decoded memory (images are read and decoded sequentially without holding all raw bytes at once). Multiple layers may reference the same image.
 
 ## Structure
 
@@ -78,7 +78,7 @@ Unlike PSD, an image's pixel count does not have to match its canvas size: small
 | Field | Required | Description |
 | --- | --- | --- |
 | `name` | Yes | Layer name, at most 128 printable characters |
-| `image` | Yes | `{path, width, height}`: relative path using `/` (no `..`, `.` segments, backslashes, or drive letters; must stay inside the manifest folder/archive level) and pixel dimensions matching the actual image |
+| `image` | Yes | `{path, width, height}`: relative path using `/` (no `..`, `.` segments, backslashes, or drive letters; must stay inside the manifest folder/archive level) and pixel dimensions (must match the actual image for rasters; for SVG, `width`/`height` may be omitted or replaced by `density` to rasterize relative to `rect`) |
 | `rect` | Yes | `{left, top, width, height}`: floating-point canvas rectangle filled by the image (positive width/height; may extend outside the canvas). Ratio of pixel size to rect gives texture density: e.g., `126 × 147` over `101.65 × 118.63` yields ~1.24 texels per canvas unit |
 | `id` | No | Layer ID matching `[A-Za-z0-9_.:#-]{1,96}`, unique within the manifest. Used by subsequent edits and MCP; if omitted, deterministically derived from index and name |
 | `group` | No | Group path joined by `/`, e.g., `head/eyes`; each segment becomes a source group |

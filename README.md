@@ -48,7 +48,7 @@ PSD2Live 是一套完整的 2D 角色绑定工具链：从分层 PSD 自动生�
 | **修改器与插件** | 非破坏性修改器栈（含几何弯曲 `geometry.bend` 与内置算法模块），支持独立算法插件开发、声明式参数、无重启换包与打包分享 |
 | **骨骼与模拟** | 自动骨架、FK / IK、预设动作；XPBD 布料与头发模拟，支持画布胶囊障碍物与布料纹理方向绘制；全部烘焙为 Cubism 原生结构 |
 | **动画与物理** | 时间轴、关键帧与曲线；参数控制器录制、动画模板重映射；模型物理与本地 WAV 音频口型烘焙为可编辑轨道；可视化摆锤编辑，求值与 Cubism Native Framework 对齐 |
-| **纹理** | 纹理集排布、逐层纹理密度、可选 2× / 4× 高清化 |
+| **纹理** | 纹理集排布、逐层纹理密度、SVG 矢量高清化与部件拆分 |
 | **编译与导出** | 所有目标从同一份中立绑定 IR 编译，逐次输出损失报告 |
 | **p2lrt 运行时** | 开源 Rust 运行时：C ABI、软件渲染器、WebAssembly 网页播放器、Godot 4 节点、.NET 与 Android 构建；与编辑器求值逐姿势一致 |
 | **Agent（MCP）** | 本地 MCP 服务，与界面共用编辑命令与历史，支持原子批量提交与试运行 |
@@ -255,9 +255,9 @@ python tools/examples/fetch.py --case tml
 | [画布编辑](docs/zh/guide/CANVAS_EDITOR.md) | [摇摆生成](docs/zh/guide/SWING.md) | [变形器与参数](docs/zh/spec/DEFORMER_AND_PARAMETER_SPEC.md) |
 | [素材与 Layout](docs/zh/guide/LAYOUT.md) | [物理](docs/zh/guide/PHYSICS.md) | [导出目标](docs/zh/spec/EXPORT_TARGETS.md) |
 | [前后分层](docs/zh/guide/DEPTH_SPLIT.md) | [模拟与烘焙](docs/zh/guide/SIMULATION.md) | [运行时](docs/zh/spec/RUNTIME.md) · [`.p2lrt` 2.0](docs/zh/spec/P2LRT_V2.md) |
-| [纹理高清化](docs/zh/guide/TEXTURE_UPSCALE.md) | [动画录制、模板与烘焙](docs/zh/guide/ANIMATION.md) | [工程格式](docs/zh/spec/PROJECT_FORMAT.md) · [文档层](docs/zh/spec/DOCUMENT_LAYER.md) |
-| [预设与修改器](docs/zh/guide/MODIFIERS.md) | [算法插件](docs/zh/guide/ALGORITHM_PLUGINS.md) | [算法插件协议](docs/zh/spec/ALGORITHM_PLUGIN_PROTOCOL.md) |
-| [开发与命令行](docs/zh/guide/DEVELOPMENT.md) | [MCP 使用与接口](docs/zh/agent/MCP_AUTHORING.md) | [Rig 预设架构](docs/zh/spec/RIG_PRESETS.md) |
+| [动画录制、模板与烘焙](docs/zh/guide/ANIMATION.md) | [算法插件](docs/zh/guide/ALGORITHM_PLUGINS.md) | [工程格式](docs/zh/spec/PROJECT_FORMAT.md) · [文档层](docs/zh/spec/DOCUMENT_LAYER.md) |
+| [预设与修改器](docs/zh/guide/MODIFIERS.md) | [MCP 使用与接口](docs/zh/agent/MCP_AUTHORING.md) | [算法插件协议](docs/zh/spec/ALGORITHM_PLUGIN_PROTOCOL.md) |
+| [开发与命令行](docs/zh/guide/DEVELOPMENT.md) | | [Rig 预设架构](docs/zh/spec/RIG_PRESETS.md) |
 
 全部文档见[文档目录](docs/README.md)，示例素材、工程、制作案例、Prompt 与 Skill 见[示例仓库](https://github.com/tsunehimatoi/psd2live-examples)，后续方向见[路线图](docs/zh/ROADMAP.md)。
 

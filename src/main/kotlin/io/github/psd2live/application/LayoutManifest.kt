@@ -30,7 +30,8 @@ internal object LayoutManifest {
     private val ID = Regex("[A-Za-z0-9_.:#-]{1,96}")
 
     data class Layer(val id: String?, val name: String, val raster: LayerRaster, val rect: LayerCanvasRect, val group: String,
-                     val tags: Set<String>?, val variant: LayerVariant, val visible: Boolean, val opacity: Float, val reference: Boolean = false)
+                     val tags: Set<String>?, val variant: LayerVariant, val visible: Boolean, val opacity: Float,
+                     val reference: Boolean = false, val svg: String? = null)
     data class Group(val path: String, val visible: Boolean, val opacity: Float)
     /** A manifest read with its images: [layers] back to front, [groups] the properties it gives group paths. */
     data class Layout(val name: String, val width: Int, val height: Int, val layers: List<Layer>, val groups: Map<String, Group>)
@@ -110,8 +111,9 @@ internal object LayoutManifest {
     fun materials(layout: Layout, folder: List<String>, origin: String): List<WorkspaceMaterialFiles.Entry> =
         layout.layers.withIndex().map { (index, layer) ->
             val hidden = prefixes(layer.group).any { layout.groups[it]?.visible == false }
-            WorkspaceMaterialFiles.Entry(layer.name, folder + layer.group.split('/').filter { it.isNotEmpty() }, MaterialKind.BITMAP,
-                layer.raster, layer.rect, origin = "$origin#$index", opacity = layer.opacity, visible = layer.visible && !hidden,
+            WorkspaceMaterialFiles.Entry(layer.name, folder + layer.group.split('/').filter { it.isNotEmpty() },
+                if (layer.svg != null) MaterialKind.VECTOR else MaterialKind.BITMAP,
+                layer.raster, layer.rect, svg = layer.svg, origin = "$origin#$index", opacity = layer.opacity, visible = layer.visible && !hidden,
                 placementWidth = layout.width, placementHeight = layout.height, tags = layer.tags.orEmpty(), reference = layer.reference)
         }
 
@@ -144,6 +146,7 @@ internal object LayoutManifest {
         val entries = root["layers"]?.jsonArray ?: throw IllegalArgumentException("The layout manifest has no layers")
         require(entries.size in 1..MAX_LAYERS) { "A layout manifest lists 1..$MAX_LAYERS layers" }
         val images = HashMap<String, LayerRaster>()
+        val svgs = HashMap<String, WorkspaceVectorDrawing.PreparedSvg>()
         val ids = HashSet<String>()
         val layers = entries.mapIndexed { index, element ->
             checkCancelled()
@@ -152,21 +155,49 @@ internal object LayoutManifest {
             val name = layer.text("name")?.filterNot(Char::isISOControl)?.trim()?.take(128)?.trim()?.takeIf { it.isNotEmpty() }
                 ?: throw IllegalArgumentException("$at has no name")
             val id = layer.text("id")?.also { require(it.matches(ID) && ids.add(it)) { "$at: id must be unique and match ${ID.pattern}" } }
-            val image = layer.objectAt("image", at)
-            val path = imagePath(image.text("path") ?: throw IllegalArgumentException("$at: image has no path"), at)
-            // Each file is decoded as it is read, so only the decoded layers stay in memory.
-            val raster = images.getOrPut(path) { WorkspaceMaterialFiles.bitmap(load(path), path) }
-            val pixelsWide = image.integer("width", "$at.image"); val pixelsHigh = image.integer("height", "$at.image")
-            require(raster.width == pixelsWide && raster.height == pixelsHigh) {
-                "$at: $path is ${raster.width}x${raster.height} pixels, the manifest says ${pixelsWide}x$pixelsHigh" }
             val r = layer.objectAt("rect", at)
             val rect = LayerCanvasRect(r.number("left", "$at.rect"), r.number("top", "$at.rect"), r.number("width", "$at.rect"), r.number("height", "$at.rect"))
             require(rect.width > 0f && rect.height > 0f) { "$at: rect needs a positive width and height" }
+            val image = layer.objectAt("image", at)
+            val path = imagePath(image.text("path") ?: throw IllegalArgumentException("$at: image has no path"), at)
+            val isSvg = path.endsWith(".svg", ignoreCase = true)
+            val svgPrepared = if (isSvg) svgs.getOrPut(path) { WorkspaceVectorDrawing.prepareExternal(load(path).decodeToString()) } else null
+            // Each file is decoded or rendered as it is read, so only the decoded layers stay in memory.
+            val raster = if (svgPrepared != null) {
+                val explicitW = image["width"]?.let { image.integer("width", "$at.image") }
+                val explicitH = image["height"]?.let { image.integer("height", "$at.image") }
+                require((explicitW == null) == (explicitH == null)) { "$at.image: give both width and height, or neither" }
+                val density = image["density"]?.jsonPrimitive?.floatOrNull?.also {
+                    require(it.isFinite() && it in WorkspaceDrawingEdits.MIN_DENSITY..WorkspaceDrawingEdits.MAX_DENSITY) {
+                        "$at.image.density must lie in ${WorkspaceDrawingEdits.MIN_DENSITY}..${WorkspaceDrawingEdits.MAX_DENSITY}"
+                    }
+                }
+                val (targetW, targetH) = when {
+                    explicitW != null && explicitH != null -> {
+                        require(explicitW in 1..WorkspaceMaterialFiles.MAX_VECTOR_SIDE && explicitH in 1..WorkspaceMaterialFiles.MAX_VECTOR_SIDE &&
+                            explicitW.toLong() * explicitH <= LayerSizeBudget.MAX_PIXELS) {
+                            "$at.image: SVG dimensions must be 1..${WorkspaceMaterialFiles.MAX_VECTOR_SIDE} and at most 16 megapixels"
+                        }
+                        explicitW to explicitH
+                    }
+                    density != null -> WorkspaceVectorDrawing.clampRasterSize(rect.width * density, rect.height * density)
+                    else -> svgPrepared.naturalWidth to svgPrepared.naturalHeight
+                }
+                images.getOrPut("$path#$targetW,$targetH") {
+                    WorkspaceVectorDrawing.render(svgPrepared.svg, null, targetW, targetH)
+                }
+            } else {
+                val decoded = images.getOrPut(path) { WorkspaceMaterialFiles.bitmap(load(path), path) }
+                val pixelsWide = image.integer("width", "$at.image"); val pixelsHigh = image.integer("height", "$at.image")
+                require(decoded.width == pixelsWide && decoded.height == pixelsHigh) {
+                    "$at: $path is ${decoded.width}x${decoded.height} pixels, the manifest says ${pixelsWide}x$pixelsHigh" }
+                decoded
+            }
             val tags = layer["tags"]?.jsonArray?.mapTo(LinkedHashSet()) { LayerTags.normalize(it.jsonPrimitive.content).also(LayerTags::requireValid) }
             require(tags == null || !(LayerTags.LEFT in tags && LayerTags.RIGHT in tags)) { "$at: a layer is left or right, not both" }
             Layer(id, name, raster, rect, layer.text("group")?.let(::groupPath).orEmpty(), tags,
                 layer["variant"]?.let { variant(it.jsonObject, at) } ?: LayerVariant.NONE, layer.flag("visible") ?: true, layer.opacity(at),
-                layer.flag("reference") ?: false)
+                layer.flag("reference") ?: false, svg = svgPrepared?.svg)
         }
         return Layout(root.text("name")?.let { WorkspaceMaterialFiles.name(it, fallbackName) } ?: fallbackName, width, height, layers, groups)
     }

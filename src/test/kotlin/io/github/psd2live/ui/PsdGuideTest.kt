@@ -2,7 +2,6 @@ package io.github.psd2live.ui
 
 import io.github.psd2live.application.PsdGuideBindings
 import io.github.psd2live.application.WorkspacePsdGuide
-import io.github.psd2live.core.DownloadState
 import io.github.psd2live.core.MeshComponentSplit
 import io.github.psd2live.core.SemanticTag
 import io.github.psd2live.core.Side
@@ -83,7 +82,7 @@ class PsdGuideTest {
         vm.openRecentFile(second.toString())
         val guide = vm.psdGuide
         assertEquals(TaskProgress(tr("psdGuide.reading")),
-            taskProgress(vm.state.value, null, DownloadState.Idle, guide = guide.taskProgress))
+            taskProgress(vm.state.value, null, guide = guide.taskProgress))
         settled(guide)
         assertEquals(AppPage.PSD_GUIDE, vm.activePage)
         assertOriginal()
@@ -151,7 +150,7 @@ class PsdGuideTest {
         guide.trackStyleProgress(previousLoader, guide.batch, 0)
         guide.trackStyleProgress(loader, guide.batch, 3)
         guide.clearStyleProgress(previousLoader)
-        assertEquals(3f / 9f, taskProgress(vm.state.value, null, DownloadState.Idle, guide = guide.taskProgress)?.fraction)
+        assertEquals(3f / 9f, taskProgress(vm.state.value, null, guide = guide.taskProgress)?.fraction)
         guide.trackStyleProgress(loader, guide.batch, 9)
         assertNull(guide.taskProgress)
         val option = guide.batch.first()

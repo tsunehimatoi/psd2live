@@ -70,8 +70,7 @@ internal class WorkspaceSettingsIntent private constructor(
             val before = document.rawConfig()
             var settings = patchSettings(document.settings, changes, document.rigEdits.importedCmo3 != null)
             val after = WorkspaceSettingsCodec.decode(settings)
-            val minimum = minimumAtlasSize(RigLayerDeletion.generationAnalysis(model.analysis, model.config),
-                after.textureUpscale.scale, after.texturePadding)
+            val minimum = minimumAtlasSize(RigLayerDeletion.generationAnalysis(model.analysis, model.config), after.texturePadding)
             if (after.atlasSize < minimum) settings = JsonObject(settings + ("atlasSize" to JsonPrimitive(minimum)))
             return WorkspaceSettingsIntent(settings, released(document, model, before, after))
         }

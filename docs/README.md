@@ -5,7 +5,7 @@
 
 [项目首页](../README.md) · [更新日志](zh/CHANGELOG.md) · [路线图](zh/ROADMAP.md)
 
-学习操作请先用程序内帮助页的 **教程**（`F1`）：零基础路线 19 课，Cubism 经验者路线 14 课。下列文档用于回看操作与查阅核心格式及接口。
+学习操作请先用程序内帮助页的 **教程**（`F1`）：零基础路线 18 课，Cubism 经验者路线 13 课。下列文档用于回看操作与查阅核心格式及接口。
 
 ## 目录结构
 
@@ -44,7 +44,6 @@ docs/
 | [动画录制、模板与烘焙](zh/guide/ANIMATION.md) | 参数控制器录制、动画模板重映射、物理烘焙与 WAV 音频口型烘焙 |
 | [预设与修改器](zh/guide/MODIFIERS.md) | 预设与修改器栈用法 |
 | [变形路径（实验性）](zh/guide/DEFORM_PATHS.md) | 路径的创建、绑定与导出方式 |
-| [纹理高清化](zh/guide/TEXTURE_UPSCALE.md) | 本地 nunif 配置、参数与效果检查 |
 | [算法插件](zh/guide/ALGORITHM_PLUGINS.md) | 算法插件安装、管理与开发入门 |
 
 ## 构建与发布

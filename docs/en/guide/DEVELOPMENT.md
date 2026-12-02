@@ -52,11 +52,6 @@ Defaults match [`Main.kt`](../../../src/main/kotlin/io/github/psd2live/Main.kt) 
 | `--see-through-opacity <0..1>` | `0.5` | Opacity of brows/eyes seen through bangs |
 | `--no-motions` / `--no-physics` | Off | Disable motion or physics generation |
 | `--no-cmo3` / `--no-moc3` / `--no-json` | Off | Disable individual outputs (at least one must remain enabled) |
-| `--upscale <1\|2\|4>` | `1` | Texture upscale factor (see [Texture Upscaling](TEXTURE_UPSCALE.md)) |
-| `--upscale-python <path>` | `python` (Win) / `python3` | Python interpreter with nunif dependencies installed |
-| `--nunif-dir <path>` / `--upscale-model <path>` | Empty | nunif source directory and Art weights directory |
-| `--upscale-tile <64..512>` / `--upscale-noise <-1..3>` | `256` / `1` | Inference tile size and denoise level (`-1` disables denoising) |
-| `--no-upscale-neural-alpha` | Off | Use bilinear alpha upscaling instead (`--upscale-neural-alpha` kept for compatibility) |
 | `--clear-user-data` | — | Standalone: clear current user settings, workspace store, and `~/.psd2live`, then exit (returns 1 if editor is running) |
 
 ### Subcommands
@@ -178,4 +173,4 @@ psd2live/
 
 ---
 
-Related: [Cubism Native Preview](CUBISM_SDK_SETUP.md) · [CI & Release](CUBISM_CI_RELEASE.md) · [Texture Upscaling](TEXTURE_UPSCALE.md) · [Algorithm Plugins](ALGORITHM_PLUGINS.md) · [`build.gradle.kts`](../../../build.gradle.kts)
+Related: [Cubism Native Preview](CUBISM_SDK_SETUP.md) · [CI & Release](CUBISM_CI_RELEASE.md) · [Algorithm Plugins](ALGORITHM_PLUGINS.md) · [`build.gradle.kts`](../../../build.gradle.kts)

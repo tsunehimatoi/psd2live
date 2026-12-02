@@ -59,8 +59,10 @@ internal class WorkspaceSourceImporter(
             require(path.isAbsolute && Files.isRegularFile(path)) { "Provide an absolute local layout manifest path" }
             val layout = readLayout(path)
             val source = LayoutManifest.source(layout)
+            val entries = LayoutManifest.materials(layout, listOf(WorkspaceMaterialFiles.name(layout.name, "source")), path.fileName.toString())
+                .map { it.copy(fileFolder = 0) }
             Prepared(source.art, source.overrides, source.userTags, materials = path.fileName.toString(), materialFolder = layout.name,
-                references = source.references)
+                references = source.references, materialEntries = entries)
         }, project, layout = true, modifiers = WorkspaceInitialModifiers.EMPTY)
 
     suspend fun createArtwork(arguments: JsonObject, projectId: String?, state: String, discardUnsaved: Boolean = false,
@@ -83,7 +85,7 @@ internal class WorkspaceSourceImporter(
      */
     private class Prepared(val source: SourceArt, val overrides: Map<String, LayerClassificationOverride>,
                            val userTags: Map<String, Set<String>> = emptyMap(), val materials: String? = null, val materialFolder: String? = null,
-                           val references: Set<String> = emptySet())
+                           val references: Set<String> = emptySet(), val materialEntries: List<WorkspaceMaterialFiles.Entry>? = null)
 
     private suspend fun install(projectId: String?, state: String, discardUnsaved: Boolean, initialConfig: PipelineConfig,
                                 summary: String, prepare: suspend () -> Prepared,
@@ -167,7 +169,10 @@ internal class WorkspaceSourceImporter(
         val context = currentCoroutineContext()
         return runInterruptible(Dispatchers.Default) {
             RigBuildProfile.threadStage("source import: linked materials and raster hashes") {
-                input.materials?.let { file ->
+                val entries = input.materialEntries
+                if (entries != null) {
+                    WorkspaceMaterialEdits.addLinkedEntries(created, entries, context::ensureActive)
+                } else input.materials?.let { file ->
                     input.materialFolder?.let { WorkspaceMaterialEdits.addLinked(created, file, it, context::ensureActive) }
                         ?: WorkspaceMaterialEdits.addLinked(created, file, checkCancelled = context::ensureActive)
                 } ?: created

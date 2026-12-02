@@ -184,7 +184,7 @@ internal class WorkspaceOperations(private val workspace: WorkspaceBackend,
                     request["settings"]?.jsonObject?.mapValues { it.value.jsonPrimitive.content }.orEmpty())
             }
         }
-        register("project_export_psd", "Export editable source layers to an absolute PSD path. Returns a job handle. Scale 2 or 4 uses the project's configured texture upscale models.",
+        register("project_export_psd", "Export editable source layers to an absolute PSD path. Returns a job handle. Scale 1, 2, or 4 exports the canvas at that multiplier.",
             schema(mapOf("request_id" to string(), "state" to string(), "path" to string(), "scale" to buildJsonObject {
                 put("type", "integer"); put("enum", JsonArray(listOf(1, 2, 4).map(::JsonPrimitive)))
             }, "include_generated_layers" to buildJsonObject { put("type", "boolean") }), listOf("request_id", "state", "path")),

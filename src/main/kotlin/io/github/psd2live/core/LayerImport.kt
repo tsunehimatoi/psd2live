@@ -48,8 +48,15 @@ internal object LayerImport {
 		}.getOrDefault(false)
 	}
 
+	fun isSvgFile(file: File): Boolean = file.isFile && file.extension.equals("svg", ignoreCase = true)
+
+	fun isLayerImageFile(file: File): Boolean = isTransparentRasterFile(file) || isSvgFile(file)
+
 	fun transparentRasterFiles(files: List<File>): List<File> =
 		files.filter(::isTransparentRasterFile)
+
+	fun layerImageFiles(files: List<File>): List<File> =
+		files.filter(::isLayerImageFile)
 
 	fun decodeRasterFile(file: File, checkCancelled: () -> Unit = {}): RasterImage {
 		checkCancelled()

@@ -52,11 +52,6 @@ python tools/examples/fetch.py --case tml         # 고정 예제 소재 다운�
 | `--see-through-opacity <0..1>` | `0.5` | 눈썹·눈 앞머리 투과 불투명도 |
 | `--no-motions` / `--no-physics` | 꺼짐 | 모션 또는 물리 생성 끄기 |
 | `--no-cmo3` / `--no-moc3` / `--no-json` | 꺼짐 | 해당 출력 끄기(셋 중 하나 이상 유지 필요) |
-| `--upscale <1\|2\|4>` | `1` | 텍스처 업스케일 배율(자세한 내용은 [텍스처 업스케일](TEXTURE_UPSCALE.md)) |
-| `--upscale-python <path>` | `python`(Win) / `python3` | nunif 의존성이 설치된 Python 인터프리터 |
-| `--nunif-dir <path>` / `--upscale-model <path>` | 비어 있음 | nunif 소스 폴더 및 Art 가중치 폴더 |
-| `--upscale-tile <64..512>` / `--upscale-noise <-1..3>` | `256` / `1` | 추론 타일 크기 및 노이즈 제거 단계(`-1`은 미적용) |
-| `--no-upscale-neural-alpha` | 꺼짐 | 알파 채널을 이중선형 확대로 전환(`--upscale-neural-alpha`는 호환용 유지) |
 | `--clear-user-data` | — | 단독 실행: 현재 사용자 설정, 작업 공간 저장소 및 `~/.psd2live` 삭제 후 종료(에디터 실행 중이면 1 반환) |
 
 ### 하위 명령
@@ -178,4 +173,4 @@ psd2live/
 
 ---
 
-관련 문서: [Cubism Native 미리보기](CUBISM_SDK_SETUP.md) · [CI 및 릴리스](CUBISM_CI_RELEASE.md) · [텍스처 업스케일](TEXTURE_UPSCALE.md) · [알고리즘 플러그인](ALGORITHM_PLUGINS.md) · [`build.gradle.kts`](../../../build.gradle.kts)
+관련 문서: [Cubism Native 미리보기](CUBISM_SDK_SETUP.md) · [CI 및 릴리스](CUBISM_CI_RELEASE.md) · [알고리즘 플러그인](ALGORITHM_PLUGINS.md) · [`build.gradle.kts`](../../../build.gradle.kts)

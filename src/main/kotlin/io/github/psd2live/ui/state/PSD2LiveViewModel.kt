@@ -541,11 +541,6 @@ class PSD2LiveViewModel : AutoCloseable {
     private val _simulationChecks = MutableStateFlow<Map<String, SimulationCheck>>(emptyMap())
     val simulationChecks: StateFlow<Map<String, SimulationCheck>> = _simulationChecks.asStateFlow()
     private var simChecking: kotlinx.coroutines.Job? = null
-    private val _modelDownloadState = MutableStateFlow<io.github.psd2live.core.DownloadState>(io.github.psd2live.core.DownloadState.Idle)
-    internal val modelDownloadState = _modelDownloadState.asStateFlow()
-    internal fun reportModelDownload(state: io.github.psd2live.core.DownloadState) {
-        _modelDownloadState.value = state
-    }
     private var simBaking: kotlinx.coroutines.Job? = null
 
     /**
@@ -3696,37 +3691,6 @@ class PSD2LiveViewModel : AutoCloseable {
 		return path.normalize()
 	}
 
-	fun setTextureUpscale(config: io.github.psd2live.core.TextureUpscaleConfig) {
-		val current = _state.value
-		val prevScale = current.textureUpscale.scale
-		val minRequired = current.minRequiredAtlasSize(config.scale)
-		val shouldAutoExpand = config.scale > 1 && current.atlasSize < minRequired
-		val newAtlasSize = if (shouldAutoExpand) minRequired else current.atlasSize
-		if (config.scale > 1) {
-			addLog(
-				message = tr("log.upscaleConfigured", config.scale, config.noiseLevel, config.tileSize),
-				level = LogLevel.INFO,
-				tag = "Upscale",
-			)
-		} else if (prevScale > 1) {
-			addLog(
-				message = tr("log.upscaleDisabled"),
-				level = LogLevel.INFO,
-				tag = "Upscale",
-			)
-		}
-		if (shouldAutoExpand) {
-			addLog(
-				message = tr("log.atlasAutoExpanded", newAtlasSize),
-				level = LogLevel.INFO,
-				tag = "Upscale",
-			)
-		}
-		updateState { it.copy(textureUpscale = config, atlasSize = newAtlasSize) }
-		schedulePreviewRebuild()
-		editorChanged()
-	}
-
 	fun setAtlasSize(size: Int) {
 		val minRequired = _state.value.minRequiredAtlasSize()
 		val validSize = maxOf(size, minRequired)
@@ -3861,7 +3825,6 @@ class PSD2LiveViewModel : AutoCloseable {
 					previewModel = baseline,
 					analysis = baseline.analysis,
 					rigEdits = baseline.config.rigEdits,
-					isUpscaling = false,
 					progress = 1f,
 					statusText = tr("status.layerChangesApplied"),
 					errorMessage = null,
@@ -5852,19 +5815,6 @@ class PSD2LiveViewModel : AutoCloseable {
 		}
 	}
 
-	fun openTextureUpscaleDialog() {
-		updateState { it.copy(showTextureUpscaleDialog = true) }
-	}
-
-	fun closeTextureUpscaleDialog() {
-		updateState {
-			it.copy(
-				showTextureUpscaleDialog = false,
-				focusCanvasRequest = it.focusCanvasRequest + 1,
-			)
-		}
-	}
-
 	// -------------------------------------------------------------------------------------
 	// Keyboard shortcuts
 	//
@@ -7074,6 +7024,33 @@ class PSD2LiveViewModel : AutoCloseable {
 	fun tagMaterials(ids: Collection<String>, set: Set<String>) = materials.tagMaterials(ids, set)
 
 	fun setMaterialResolution(id: String, width: Int, height: Int) = materials.setMaterialResolution(id, width, height)
+
+	fun setMaterialDensity(id: String, density: Float) = materials.setMaterialDensity(id, density)
+
+	fun splitSvgMaterial(
+		id: String?,
+		layerId: String?,
+		mode: String,
+		density: Float,
+		placeLayers: Boolean,
+		replaceSourceLayer: Boolean,
+	) = materials.splitSvgMaterial(id, layerId, mode, density, placeLayers, replaceSourceLayer)
+
+	fun requestSvgResolution(materialId: String) {
+		updateState { it.copy(svgResolutionMaterialId = materialId) }
+	}
+
+	fun dismissSvgResolution() {
+		updateState { it.copy(svgResolutionMaterialId = null) }
+	}
+
+	fun requestSvgSplit(materialId: String, layerId: String? = null) {
+		updateState { it.copy(svgSplitRequest = SvgSplitRequest(materialId = materialId, layerId = layerId)) }
+	}
+
+	fun dismissSvgSplit() {
+		updateState { it.copy(svgSplitRequest = null) }
+	}
 
 	fun placeMaterial(id: String, x: Float? = null, y: Float? = null, reference: Boolean? = null) = materials.placeMaterial(id, x, y, reference)
 
@@ -8602,20 +8579,9 @@ class PSD2LiveViewModel : AutoCloseable {
 		val token = synchronized(stateLock) { ++previewRebuildToken }
 		previewRebuildJob = scope.launch {
 			delay(60)
-			val isUpscalingJob = _state.value.textureUpscale.scale > 1 && _state.value.textureUpscale != previous.config.textureUpscale
 			updateState { current ->
-				val base = if (isUpscalingJob) {
-					current.withLog(
-						message = tr("log.upscaleStarting", current.textureUpscale.scale),
-						level = LogLevel.INFO,
-						tag = "Upscale",
-					).updateActiveWorkspace { it.copy(hiddenModules = it.hiddenModules - "log") }
-				} else {
-					current
-				}
-				base.copy(
-					statusText = if (isUpscalingJob) tr("upscale.startingInference") else tr("status.applyingLayerChanges"),
-					isUpscaling = isUpscalingJob,
+				current.copy(
+					statusText = tr("status.applyingLayerChanges"),
 					progress = 0f,
 				)
 			}
@@ -8629,11 +8595,10 @@ class PSD2LiveViewModel : AutoCloseable {
 							lastReportedStage = stage
 						}
 						val base = if (shouldLog) {
-							val tag = if (current.isUpscaling) "Upscale" else "Preview"
 							current.withLog(
 								message = "%3d%%  %s".format((frac * 100).toInt(), stage),
 								level = LogLevel.INFO,
-								tag = tag,
+								tag = "Preview",
 							)
 						} else {
 							current
@@ -8667,22 +8632,16 @@ class PSD2LiveViewModel : AutoCloseable {
 					if (previewRebuildToken != token) return@updateState current
 					published = true
 					val validParamIds = rebuilt.rig.puppet.parameters.mapTo(mutableSetOf()) { it.id }
-					val completionMsg = if (isUpscalingJob) {
-						tr("log.upscaleCompleted", rebuilt.analysis.layers.size, packedAtlasSize, packedAtlasSize)
-					} else {
-						tr("log.previewUpdated")
-					}
 					val base = current.withLog(
-						message = completionMsg,
+						message = tr("log.previewUpdated"),
 						level = LogLevel.SUCCESS,
-						tag = if (isUpscalingJob) "Upscale" else "Preview",
+						tag = "Preview",
 					)
 					base.copy(
 						previewModel = rebuilt,
 						analysis = rebuilt.analysis,
 						rigEdits = if (backend == null && previewMeshSettingsOverrides.isEmpty()) rebuilt.config.rigEdits else current.rigEdits,
 						atlasSize = maxOf(current.atlasSize, packedAtlasSize),
-						isUpscaling = false,
 						progress = 1f,
 						lockedParameters = current.lockedParameters.intersect(validParamIds),
 						parameterValues = rebuilt.rig.puppet.parameters.associate { param ->
@@ -8693,26 +8652,20 @@ class PSD2LiveViewModel : AutoCloseable {
 					)
 				}
 				if (published) refreshSdkSession(rebuilt)
-				else if (isUpscalingJob) updateState { it.copy(isUpscaling = false) }
 			} catch (failure: Throwable) {
                 if (failure is kotlinx.coroutines.CancellationException) {
-                    // A superseded upscale must not leave the editor busy; the job replacing it sets its own flag.
-                    if (isUpscalingJob) updateState { it.copy(isUpscaling = false) }
                     throw failure
                 }
                 if (failure is io.github.psd2live.application.WorkspaceConflict) {
-                    // A commit landed while the draft preview was built; showing that commit schedules the next one.
-                    if (isUpscalingJob) updateState { it.copy(isUpscaling = false) }
                     return@launch
                 }
 				val detail = workspaceFailureMessage(failure)
 				updateState {
 					it.withLog(
-						message = if (isUpscalingJob) tr("log.upscaleFailed", detail) else tr("log.previewUpdateFailed", detail),
+						message = tr("log.previewUpdateFailed", detail),
 						level = LogLevel.ERROR,
-						tag = if (isUpscalingJob) "Upscale" else "Preview",
+						tag = "Preview",
 					).copy(
-						isUpscaling = false,
 						statusText = tr("status.previewUpdateFailed", detail),
 						errorMessage = detail,
 					)

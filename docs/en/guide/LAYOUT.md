@@ -33,7 +33,7 @@ Default **Materials** workspace layout: Materials panel on the left, Object-mode
 
 - **Move & Context Menu**: Drag materials or folders onto a target folder, tree node, or breadcrumb. Right-click to create a folder, import, rename, edit tags (comma-separated; folder tags are inherited by materials placed on the canvas), move up a level, or delete. Materials referenced by layers or reference images—and folders containing them—cannot be deleted.
 - **Default Reference Layer**: Right-click a material or folder and enable **Place as Reference by Default** so dragging it onto the canvas creates a reference layer (you can still choose Model Layer or Reference explicitly from the menu).
-- **SVG Resolution**: Right-click an SVG material and choose **Texture Resolution…** (e.g. `512x256`) to set its atlas pixel size without changing its canvas display size.
+- **SVG HD Re-rendering & Splitting**: Right-click an SVG material or linked SVG layer to choose **Texture Resolution…** (scale by density presets `1×` / `2×` / `4×` or custom `width x height` without changing canvas display size), or choose **Split SVG parts…** / **Split SVG layer…** to split a composite SVG by top-level `<g>` groups or leaf elements into independent vector parts and layers aligned to the original canvas coordinates.
 - **Export PSD**: Right-click any folder and choose **Export Folder as PSD…**.
 
 ### Material–Layer Links

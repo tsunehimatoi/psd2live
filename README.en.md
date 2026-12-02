@@ -48,7 +48,7 @@ PSD2Live is a complete 2D character rigging toolchain. It generates meshes, defo
 | **Modifiers & Plugins** | Non-destructive modifier stack (including geometric bend `geometry.bend` and built-in algorithm modules), standalone algorithm plugin development, declarative parameters, hot-swapping without restart, and shareable packaging |
 | **Skeleton & Simulation** | Auto-skeleton, FK / IK, and preset motions; XPBD cloth and hair simulation with canvas capsule obstacles and painted cloth texture directions; all baked to native Cubism structures |
 | **Animation & Physics** | Timeline, keyframes, and curves; parameter controller recording and motion template remapping; bake model physics and local WAV audio lip sync into editable tracks; visual pendulum editing aligned with Cubism Native Framework |
-| **Textures** | Texture atlas packing, per-layer texture density, and optional 2× / 4× upscaling |
+| **Textures** | Texture atlas packing, per-layer texture density, SVG vector HD rendering and part splitting |
 | **Compilation & Export** | All targets compile from the same neutral rig IR and emit a loss report on every export |
 | **p2lrt Runtime** | Open-source Rust runtime: C ABI, software renderer, WebAssembly web player, Godot 4 node, and .NET / Android builds; matches editor evaluation pose-for-pose |
 | **Agent (MCP)** | Local MCP server sharing the same edit commands and history as the UI, with atomic batch commits and dry-run previews |
@@ -255,9 +255,9 @@ Source builds use the built-in renderer by default; the official Cubism SDK must
 | [Canvas Editor](docs/en/guide/CANVAS_EDITOR.md) | [Swing Generation](docs/en/guide/SWING.md) | [Deformers & Parameters](docs/en/spec/DEFORMER_AND_PARAMETER_SPEC.md) |
 | [Assets & Layout](docs/en/guide/LAYOUT.md) | [Physics](docs/en/guide/PHYSICS.md) | [Export Targets](docs/en/spec/EXPORT_TARGETS.md) |
 | [Depth Split](docs/en/guide/DEPTH_SPLIT.md) | [Simulation & Baking](docs/en/guide/SIMULATION.md) | [Runtime](docs/en/spec/RUNTIME.md) · [`.p2lrt` 2.0](docs/en/spec/P2LRT_V2.md) |
-| [Texture Upscaling](docs/en/guide/TEXTURE_UPSCALE.md) | [Animation Recording, Templates & Baking](docs/en/guide/ANIMATION.md) | [Project Format](docs/en/spec/PROJECT_FORMAT.md) · [Document Layer](docs/en/spec/DOCUMENT_LAYER.md) |
-| [Presets & Modifiers](docs/en/guide/MODIFIERS.md) | [Algorithm Plugins](docs/en/guide/ALGORITHM_PLUGINS.md) | [Algorithm Plugin Protocol](docs/en/spec/ALGORITHM_PLUGIN_PROTOCOL.md) |
-| [Development & CLI](docs/en/guide/DEVELOPMENT.md) | [MCP Authoring](docs/en/agent/MCP_AUTHORING.md) | [Rig Presets Architecture](docs/en/spec/RIG_PRESETS.md) |
+| [Animation Recording, Templates & Baking](docs/en/guide/ANIMATION.md) | [Algorithm Plugins](docs/en/guide/ALGORITHM_PLUGINS.md) | [Project Format](docs/en/spec/PROJECT_FORMAT.md) · [Document Layer](docs/en/spec/DOCUMENT_LAYER.md) |
+| [Presets & Modifiers](docs/en/guide/MODIFIERS.md) | [MCP Authoring](docs/en/agent/MCP_AUTHORING.md) | [Algorithm Plugin Protocol](docs/en/spec/ALGORITHM_PLUGIN_PROTOCOL.md) |
+| [Development & CLI](docs/en/guide/DEVELOPMENT.md) | | [Rig Presets Architecture](docs/en/spec/RIG_PRESETS.md) |
 
 See the [Documentation Index](docs/en/README.md) for all docs, the [examples repository](https://github.com/tsunehimatoi/psd2live-examples) for sample artwork, projects, walkthroughs, prompts, and skills, and the [Roadmap](docs/en/ROADMAP.md) for upcoming directions.
 

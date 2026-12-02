@@ -66,7 +66,6 @@ project/WorkspaceSettingsCodec.kt: io.github.psd2live.core.MouthCurvePoint
 project/WorkspaceSettingsCodec.kt: io.github.psd2live.core.PipelineConfig
 project/WorkspaceSettingsCodec.kt: io.github.psd2live.core.RigTuning
 project/WorkspaceSettingsCodec.kt: io.github.psd2live.core.SeeThroughLayers
-project/WorkspaceSettingsCodec.kt: io.github.psd2live.core.TextureUpscaleConfig
 project/WorkspaceSettingsCodec.kt: io.github.psd2live.core.fit.FeatureHandles
 project/WorkspaceSettingsCodec.kt: io.github.psd2live.core.recipe.BaseChoice
 project/WorkspaceSettingsCodec.kt: io.github.psd2live.core.recipe.FeatureMove

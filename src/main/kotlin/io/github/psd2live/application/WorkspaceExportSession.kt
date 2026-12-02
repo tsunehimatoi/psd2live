@@ -91,16 +91,11 @@ internal class WorkspaceExportSession(
         context.ensureActive()
         val analysis = captured.model.analysis
         val layers = if (includeGeneratedLayers) analysis.layers.map { it.source } else captured.document.source.layers
-        val upscaleProgress = progress(context, 0.05f, 0.8f)
         val bytes = runInterruptible(Dispatchers.Default) {
-            val upscaled = if (scale > 1) TextureUpscale.prepare(analysis.layers,
-                captured.document.config().textureUpscale.copy(scale = scale)) { message, fraction ->
-                upscaleProgress.update(message, fraction)
-            } else emptyMap()
             context.ensureActive()
-            progress(context, 0f, 1f).update("Writing PSD", 0.85)
+            progress(context, 0f, 1f).update("Writing PSD", 0.5)
             org.umamo.format.psd.PsdWriter.write(captured.document.source.widthPx, captured.document.source.heightPx,
-                layers, captured.document.source.groups, scale, upscaled, fitToBounds = true)
+                layers, captured.document.source.groups, scale, fitToBounds = true)
         }
         val target = path.normalize()
         val stage = staging(target.parent)

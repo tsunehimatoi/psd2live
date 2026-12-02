@@ -248,22 +248,18 @@ private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapsho
 	val overlay = texture.shown
 	val tiles = remember(snapshot, page, overlay) { snapshot.shownTiles(page, overlay) }
 	// Tiles are drawn from their layers' rasters, so a moved or rescaled tile shows at once, without waiting for
-	// the page to be composed and converted; only upscaled pages, which hold pixels no raster has, are drawn whole.
+	// the page to be composed and converted.
 	// The GPU renderer draws the page's texels and wireframes when it can, as it does the edit canvas's artwork; the
-	// Compose drawing below stays the fallback. An upscaled page needs the live page image to cut its tiles from.
+	// Compose drawing below stays the fallback.
 	val softwareCanvas by AppSettings.softwareCanvasFlow.collectAsState()
 	val awtWindow = io.github.psd2live.ui.views.LocalAwtWindow.current
 	val gpuPrimary by io.github.psd2live.render.SkiaGpu.primaryFlow.collectAsState()
 	val gpuContextChanges by io.github.psd2live.render.SkiaGpu.contextChanges.collectAsState()
 	val gpuAvailable = remember(gpuPrimary, gpuContextChanges, awtWindow) { CanvasGpu.available(awtWindow) }
-	val livePage = remember(state.previewModel, snapshot, page) {
-		if (!snapshot.upscaled) null else state.previewModel?.atlas?.takeIf(snapshot::matches)?.pages?.getOrNull(page)?.image
-	}
-	val gpuReady = !softwareCanvas && gpuAvailable && !CanvasGpu.failed && (!snapshot.upscaled || livePage != null)
+	val gpuReady = !softwareCanvas && gpuAvailable && !CanvasGpu.failed
 	val renderKey = remember { "atlas-page-" + java.util.UUID.randomUUID() }
 	DisposableEffect(renderKey) { onDispose { CanvasGpu.release(renderKey) } }
 	val tileImages = rememberTileImages(snapshot, enabled = !gpuReady)
-	val pageImage = rememberPageImage(state, snapshot, page, enabled = snapshot.upscaled && !gpuReady)
 	val masks = remember(snapshot, tiles) { tiles.filter { it.shaped }.associate { it.layerId to maskPath(snapshot.shape(it, it.x, it.y)) } }
 	val maskCells = remember(snapshot, tiles) { tiles.filter { it.shaped }.associate { it.layerId to maskRects(snapshot.shape(it, it.x, it.y), it) } }
 	val selection = remember(state.selectedLayerIds, state.selectedLayerId, snapshot) { textureSelection(state, snapshot) }
@@ -664,11 +660,9 @@ private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapsho
 				close()
 			}
 			val filter = if (transform.scale >= 2f) FilterQuality.None else FilterQuality.Low
-			/** Draws [tile]'s pixels - its raster, or that part of the page - into [frame], in page pixels, inside [mask]. */
+			/** Draws [tile]'s pixels into [frame], in page pixels, inside [mask]. */
 			fun DrawScope.tilePixels(tile: WorkspaceAtlasTile, frame: TileFrame, alpha: Float, mask: Path?) {
-				val image = tileImages[tile.layerId]
-				val source = if (image == null) pageImage ?: return else null
-				val committed = snapshot.tilesByLayer[tile.layerId] ?: tile
+				val image = tileImages[tile.layerId] ?: return
 				val draw: DrawScope.() -> Unit = {
 					withTransform({
 						translate(frame.centre.x, frame.centre.y)
@@ -676,9 +670,7 @@ private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapsho
 						scale(frame.width / tile.width, frame.height / tile.height, Offset.Zero)
 						translate(-tile.width / 2f, -tile.height / 2f)
 					}) {
-						if (image != null) drawImage(image, dstSize = IntSize(tile.width, tile.height), alpha = alpha, filterQuality = filter)
-						else drawImage(source!!, srcOffset = IntOffset(committed.x, committed.y), srcSize = IntSize(committed.width, committed.height),
-							dstSize = IntSize(tile.width, tile.height), alpha = alpha, filterQuality = filter)
+						drawImage(image, dstSize = IntSize(tile.width, tile.height), alpha = alpha, filterQuality = filter)
 					}
 				}
 				if (mask != null) clipPath(mask) { draw() } else draw()
@@ -694,20 +686,14 @@ private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapsho
 					val liftedKey = tiles.mapNotNull { tile -> moved(tile)?.let { tile.layerId to it } }
 					// Drawn here, in the window's Skia context, for this very frame: no queue, no read-back, no reprojection.
 					CanvasGpu.draw(awtWindow, renderKey, listOf(snapshot, page, w, h, viewport, texture.showPage, texture.heatmap, texture.showMeshes, meshes,
-						selected, liftedKey, livePage, tiles, colors.accent, colors.textPrimary)) {
+						selected, liftedKey, tiles, colors.accent, colors.textPrimary)) {
 						atlasScene(AtlasSceneInput(snapshot, tiles, w, h, viewport, texture.showPage, texture.heatmap,
-							meshes?.takeIf { texture.showMeshes }, maskCells, selected, livePage,
+							meshes?.takeIf { texture.showMeshes }, maskCells, selected,
 							colors.textPrimary.copy(alpha = 0.35f).toArgb(), colors.accent.copy(alpha = 0.9f).toArgb()), ::moved)
 							.also { if (liftedKey.isNotEmpty()) AtlasPageProbe.liftedGpuFrames.incrementAndGet() }
 					}?.let { drawGpuFrame(it) }
 				} else withTransform({ translate(transform.left, transform.top); scale(transform.scale, transform.scale, Offset.Zero) }) {
-					if (texture.showPage && tileImages.isEmpty() && pageImage != null && overlay.isEmpty()) {
-						// Upscaled pages hold pixels no layer raster has; they are drawn as they are.
-						drawImage(pageImage, dstSize = IntSize(pageInfo.width, pageInfo.height), alpha = art, filterQuality = filter)
-						// Packed space no shown tile owns (a deleted layer's leftover), and tiles a gesture lifts, read as empty page.
-						for (tile in atlas.tiles) if (tile.page == page && (tile.layerId !in shownIds || moved(tile) != null))
-							drawRect(colors.checkerDark, Offset(tile.x.toFloat(), tile.y.toFloat()), Size(tile.width.toFloat(), tile.height.toFloat()))
-					} else if (texture.showPage) {
+					if (texture.showPage) {
 						for (tile in tiles) if (moved(tile) == null) tilePixels(tile, TileFrame.of(tile), art, masks[tile.layerId])
 					}
 				}
@@ -1116,13 +1102,12 @@ private fun rememberMeshes(state: PSD2LiveState, snapshot: TextureSnapshot, page
 
 /**
  * Each tile's raster as a Compose image, made off the UI thread. Images are kept by raster identity, so a commit
- * converts only the rasters it changed; empty while the pages are upscaled, which only the page image shows, and
- * while the GPU draws the page from the rasters themselves.
+ * converts only the rasters it changed; empty while the GPU draws the page from the rasters themselves.
  */
 @Composable
 private fun rememberTileImages(snapshot: TextureSnapshot, enabled: Boolean): Map<String, ImageBitmap> {
 	val value by produceState(emptyMap<String, ImageBitmap>(), snapshot, enabled) {
-		value = if (snapshot.upscaled || !enabled) emptyMap() else withContext(Dispatchers.Default) {
+		value = if (!enabled) emptyMap() else withContext(Dispatchers.Default) {
 			snapshot.atlas.tiles.mapNotNull { tile ->
 				val raster = snapshot.tileRaster(tile.layerId) ?: return@mapNotNull null
 				tile.layerId to synchronized(tileImageCache) {
@@ -1144,23 +1129,4 @@ private fun maskPath(shape: io.github.psd2live.core.AtlasArrange.Shape): Path = 
 		for (k in run.indices step 2) addRect(Rect((shape.column + run[k]) * cell, (shape.row + r) * cell,
 			(shape.column + run[k + 1]) * cell, (shape.row + r + 1) * cell))
 	}
-}
-
-/**
- * The page's pixels as a Compose image, made off the UI thread: the preview model's page when it is this
- * version's atlas, otherwise the page PNG of the captured version.
- */
-@Composable
-private fun rememberPageImage(state: PSD2LiveState, snapshot: TextureSnapshot, page: Int, enabled: Boolean): ImageBitmap? {
-	val atlas = state.previewModel?.atlas
-	val value by produceState<ImageBitmap?>(null, snapshot, atlas, page, enabled) {
-		if (!enabled) { value = null; return@produceState }
-		value = withContext(Dispatchers.Default) {
-			runCatching {
-				val live = atlas?.takeIf { snapshot.matches(it) }?.pages?.getOrNull(page)?.image
-				(live ?: ImageIO.read(ByteArrayInputStream(snapshot.pagePng(page))))?.toImageBitmapFast()
-			}.getOrNull()
-		}
-	}
-	return value
 }

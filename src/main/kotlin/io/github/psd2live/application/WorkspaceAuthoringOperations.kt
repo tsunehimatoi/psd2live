@@ -221,11 +221,6 @@ internal fun registerAuthoringOperations(registry: WorkspaceOperationRegistry, w
         }
     }
 
-    val upscaleSettings = objectSchema(buildJsonObject {
-        put("scale", integer(1, 4))
-        put("python", string()); put("nunifDirectory", string()); put("modelDirectory", string())
-        put("tileSize", integer(64, 512)); put("noiseLevel", integer(-1, 3)); put("neuralAlpha", boolean())
-    })
     // Each fill algorithm reads only its own group; omitted groups and fields keep their values.
     val fillParameterFields = objectSchema(buildJsonObject {
         put("poisson", objectSchema(buildJsonObject { put("edgeRatio", number()); put("gradation", number()); put("jitter", number()) }))
@@ -282,12 +277,12 @@ internal fun registerAuthoringOperations(registry: WorkspaceOperationRegistry, w
             put("description", "Generated meshes cover every pixel with any alpha, not only those above alphaThreshold, so soft " +
                 "antialiased edges are never clipped; false (default) meshes what alphaThreshold keeps")
         })
-        put("runtimeTarget", string()); put("textureUpscale", upscaleSettings)
+        put("runtimeTarget", string())
         put("meshFillParameters", fillParameterFields)
         put("rigTuning", rigTuningFields)
         put("rig", RigModuleSchemas.change)
     })
-    registerJsonOperation("settings", "Update the project generation/export configuration used by the UI. Inspect scope=settings first. Rebuilds the model and commits history; textureUpscale, meshFillParameters, rigTuning and rig fields are merged with the existing configuration; rigTuning sets how far the rig moves each part at the parameters' full values (head turn and face, eyes, brows, mouth, nose and ears, hair, body turn, open, lean, proportion, breath, depth); rig sets how the rig is built area by area (module_catalog lists areas, bases and modules): bases {area: {base, values}} and modules {id: {on, values}}, null entries returning to the default, and moves {feature: {handle: [dx, dy]}} shifts a fitted feature's handle by canvas pixels (eye.L/eye.R inner, outer, upper, lower; brow.L/brow.R inner, outer, arch; mouth left, right, upper, lower), null returning it to the fit; rig {} upgrades a project saved before modules, rig null returns it to the legacy rig.",
+    registerJsonOperation("settings", "Update the project generation/export configuration used by the UI. Inspect scope=settings first. Rebuilds the model and commits history; meshFillParameters, rigTuning and rig fields are merged with the existing configuration; rigTuning sets how far the rig moves each part at the parameters' full values (head turn and face, eyes, brows, mouth, nose and ears, hair, body turn, open, lean, proportion, breath, depth); rig sets how the rig is built area by area (module_catalog lists areas, bases and modules): bases {area: {base, values}} and modules {id: {on, values}}, null entries returning to the default, and moves {feature: {handle: [dx, dy]}} shifts a fitted feature's handle by canvas pixels (eye.L/eye.R inner, outer, upper, lower; brow.L/brow.R inner, outer, arch; mouth left, right, upper, lower), null returning it to the fit; rig {} upgrades a project saved before modules, rig null returns it to the legacy rig.",
         buildJsonObject { put("state", string()); put("changes", projectSettingFields) }, listOf("state", "changes"), true) { a ->
         workspace.updateProjectSettings(a.text("state"), a.getValue("changes").jsonObject).compact()
     }

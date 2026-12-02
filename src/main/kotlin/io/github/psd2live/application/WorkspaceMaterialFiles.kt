@@ -16,7 +16,6 @@ import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
 import org.jetbrains.skia.Surface
 import org.jetbrains.skia.svg.SVGDOM
-import org.jetbrains.skia.svg.SVGLengthUnit
 import org.umamo.format.FormatRegistry
 import org.umamo.format.raster.RasterCodec
 import org.umamo.format.art.LayerRaster
@@ -205,21 +204,18 @@ internal object WorkspaceMaterialFiles {
         return layered(art, folder, origin, checkCancelled)
     }
 
-    /** An SVG drawing as a vector material, rendered at its own size (its width and height, else its view box). */
+    /** An SVG drawing as a vector material, normalised and rendered at its natural size. */
     fun vector(svg: String, name: String, folder: List<String> = emptyList(), origin: String = ""): Entry {
-        val (width, height) = svgSize(svg)
-        return Entry(name, folder, MaterialKind.VECTOR, rasterize(svg, width, height), svg = svg, origin = origin)
+        val prepared = WorkspaceVectorDrawing.prepareExternal(svg)
+        val placement = prepared.viewBox.takeIf { it.left != 0f || it.top != 0f }
+        return Entry(name, folder, MaterialKind.VECTOR,
+            WorkspaceVectorDrawing.render(prepared.svg, null, prepared.naturalWidth, prepared.naturalHeight),
+            placement = placement, svg = prepared.svg, origin = origin)
     }
 
     /** The size an SVG drawing asks for, in pixels, clamped to [MAX_VECTOR_SIDE]. */
-    fun svgSize(svg: String): Pair<Int, Int> = SVGDOM(Data.makeFromBytes(svg.encodeToByteArray())).use { dom ->
-        val root = requireNotNull(dom.root) { "Not an SVG drawing" }
-        fun length(value: org.jetbrains.skia.svg.SVGLength) = value.value.takeIf { value.unit != SVGLengthUnit.PERCENTAGE && it > 0f }
-        val box = root.viewBox
-        val width = length(root.width) ?: box?.width ?: 512f
-        val height = length(root.height) ?: box?.height ?: 512f
-        val scale = minOf(1f, MAX_VECTOR_SIDE / maxOf(width, height))
-        (width * scale).roundToInt().coerceIn(1, MAX_VECTOR_SIDE) to (height * scale).roundToInt().coerceIn(1, MAX_VECTOR_SIDE)
+    fun svgSize(svg: String): Pair<Int, Int> = WorkspaceVectorDrawing.prepareExternal(svg).let {
+        it.naturalWidth to it.naturalHeight
     }
 
     /** [svg] rendered over [width] x [height] pixels, straight-alpha RGBA. */

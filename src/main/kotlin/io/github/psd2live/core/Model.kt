@@ -169,7 +169,6 @@ const val LEGACY_DRAW_ORDER_STEP = 1
 
 data class PipelineConfig(
 	val atlasSize: Int = 4096,
-	val textureUpscale: TextureUpscaleConfig = TextureUpscaleConfig(),
 	val texturePadding: Int = 2,
 	val meshSpacing: Int = 40,
 	val meshOuterMargin: Float = 1.0f,

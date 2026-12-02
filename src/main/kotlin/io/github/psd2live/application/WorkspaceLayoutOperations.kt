@@ -64,7 +64,8 @@ internal object WorkspaceLayoutOperations {
         WorkspaceMaterialEdits.TAG to schema(state + mapOf("ids" to strings(1, 1024), "set" to strings(0, 64), "add" to strings(0, 64),
             "remove" to strings(0, 64)), listOf("state", "ids")),
         WorkspaceMaterialEdits.RESOLUTION to schema(state + mapOf("id" to string(), "width" to integer(1, WorkspaceMaterialFiles.MAX_VECTOR_SIDE),
-            "height" to integer(1, WorkspaceMaterialFiles.MAX_VECTOR_SIDE)), listOf("state", "id", "width", "height")),
+            "height" to integer(1, WorkspaceMaterialFiles.MAX_VECTOR_SIDE),
+            "density" to buildJsonObject { put("type", "number"); put("minimum", WorkspaceDrawingEdits.MIN_DENSITY); put("maximum", WorkspaceDrawingEdits.MAX_DENSITY) }), listOf("state", "id")),
         WorkspaceMaterialEdits.PLACE to schema(state + mapOf("material_id" to string(), "rect" to rect,
             "at" to buildJsonObject { put("type", "array"); put("items", number()); put("minItems", 2); put("maxItems", 2) },
             "layer_id" to string(), "reference" to boolean(), "parent_deformer_id" to string(), "anchor_layer_id" to string(),
@@ -115,6 +116,30 @@ internal object WorkspaceLayoutOperations {
                 }) },
             "styles" to buildJsonObject { put("type", "string"); put("maxLength", 262144) },
             "defs" to buildJsonObject { put("type", "string"); put("maxLength", WorkspaceVectorDrawing.MAX_LENGTH) }), listOf("state")),
+        WorkspaceDrawingEdits.SPLIT to schema(state + mapOf(
+            "id" to string(),
+            "layer_id" to string(),
+            "mode" to choices("groups", "elements"),
+            "parts" to buildJsonObject {
+                put("type", "array"); put("minItems", 1); put("maxItems", 256)
+                put("items", schema(mapOf(
+                    "id" to string(),
+                    "name" to string(),
+                    "elements" to strings(1, 256),
+                    "tags" to strings(0, 64),
+                ), listOf("elements")))
+            },
+            "keep_remainder" to boolean(),
+            "crop_to_bounds" to boolean(),
+            "density" to buildJsonObject {
+                put("type", "number")
+                put("minimum", WorkspaceDrawingEdits.MIN_DENSITY)
+                put("maximum", WorkspaceDrawingEdits.MAX_DENSITY)
+            },
+            "folder_id" to nullableString(),
+            "place_layers" to boolean(),
+            "replace_source_layer" to boolean(),
+        ), listOf("state")),
         WorkspaceMaterialPixels.ADJUST to schema(state + mapOf("id" to string(), "flip" to choices(*WorkspaceMaterialPixels.flips.toTypedArray()),
             "hue" to range(-180, 180), "saturation" to range(-100, 100), "lightness" to range(-100, 100), "contrast" to range(-100, 100)),
             listOf("state", "id")),
@@ -138,7 +163,7 @@ internal object WorkspaceLayoutOperations {
         WorkspaceMaterialEdits.RENAME to "Rename a material item or folder. One history edit.",
         WorkspaceMaterialEdits.DELETE to "Delete material items and folders with everything in them. Refused while a layer shows one of the items; the error lists those layers. Undo brings them back. One history edit.",
         WorkspaceMaterialEdits.TAG to "Set, add or remove tags on material items and folders. When a material is placed, its tags and its folders' tags become the layer's tags (see layer_tag). One history edit.",
-        WorkspaceMaterialEdits.RESOLUTION to "Render a vector (SVG) material at width x height pixels, its texture resolution. Every layer showing it takes the new pixels over its unchanged canvas rectangle, as layer_replace_image does. One history edit.",
+        WorkspaceMaterialEdits.RESOLUTION to "Render a vector (SVG) material at width x height pixels, or at density texture pixels per canvas unit (${WorkspaceDrawingEdits.MIN_DENSITY}..${WorkspaceDrawingEdits.MAX_DENSITY}). Every layer showing it takes the new pixels over its unchanged canvas rectangle, as layer_replace_image does. One history edit.",
         WorkspaceMaterialEdits.PLACE to "Place a material on the canvas as new source layers: an item as one layer, a folder as one layer per item in it with its subfolders as source groups, items keeping their places relative to each other. " +
             "Default size: the item's own place (a PSD layer's position) with the PSD's canvas centred on the project canvas and shrunk to fit it (unchanged when both are one size), else one material pixel per canvas unit fitted into the canvas. Canvas units are the model's coordinates (exported as the Cubism model canvas, one pixel per unit) and set its size, not its sharpness, which comes from the material's own pixels and the atlas budget; rect sets an item's canvas rectangle (the pixels are not resampled, so a smaller rectangle is a denser texture); at [x, y] centres the placement there. " +
             "The material's tags and its folders' tags become the layer's tags. Placed layers paint over the others. Every placed layer immediately has an editable mesh and texture tile; semantic binding waits for rig_generate; " +
@@ -177,6 +202,11 @@ internal object WorkspaceLayoutOperations {
         WorkspaceDrawingEdits.KIT to "Set what every drawing shares (material_draw): colors names #rgb or #rrggbb colours for var(--name) and merges into the kit (null removes one), styles is a style sheet of class rules " +
             "(.line { stroke: var(--line) }) and defs SVG definitions (gradients, filters with ids) every drawing can use; both replace the kit's. A drawing's own rules and ids win. " +
             "Every vector material renders again with the new kit at its resolution and layers showing one that changed take its pixels; refused when a drawing would use a colour the kit no longer has. One history edit.",
+        WorkspaceDrawingEdits.SPLIT to "Split a composite vector (SVG) material — named by id or by a source layer layer_id showing it — into independent vector sub-materials that share exact canvas coordinates and keep DrawingKit bindings. " +
+            "When parts is omitted, mode=groups (default) splits by top-level drawable groups/elements (unwrapping single-child <g> wrappers) and mode=elements splits every leaf shape; " +
+            "parts extracts explicit groups of element ids (#id or @index from material_get.svg_parts), with keep_remainder=true keeping uncovered elements in a remainder part. " +
+            "crop_to_bounds (default true) tightens each part's viewBox to its visible alpha bounds and maps its placement on the canvas; density sets texture pixels per canvas unit. " +
+            "place_layers (default true when layer_id is given) places each part on the canvas, and replace_source_layer (default true for layer_id) replaces the source layer in place. One history edit.",
         WorkspaceMaterialPixels.SET_PIXELS to "Write the pixels a material paint session committed (staging names them; paint_session_commit stages and runs this). The item keeps its size; every layer showing it takes the new pixels over its unchanged canvas rectangle; a vector item becomes a bitmap. One history edit.",
         WorkspaceMaterialPixels.ADJUST to "Adjust a material item's pixels: flip (horizontal or vertical), then hue (-180..180 degrees), saturation, lightness and contrast (-100..100 each, 0 unchanged). " +
             "The item keeps its size; every layer showing it takes the new pixels over its unchanged canvas rectangle; a vector item becomes a bitmap of its current raster. One history edit.",
@@ -223,6 +253,7 @@ internal object WorkspaceLayoutOperations {
         WorkspaceMaterialPixels.SET_PIXELS -> "Painted material ${request.getValue("id").jsonPrimitive.content}"
         WorkspaceDrawingEdits.DRAW -> "Drew ${request.getValue("id").jsonPrimitive.content}"
         WorkspaceDrawingEdits.KIT -> "Set the drawing kit"
+        WorkspaceDrawingEdits.SPLIT -> "Split SVG ${request["id"]?.jsonPrimitive?.contentOrNull ?: request["layer_id"]?.jsonPrimitive?.contentOrNull ?: ""}".trim()
         WorkspaceMaterialPixels.ADJUST -> "Adjusted material ${request.getValue("id").jsonPrimitive.content}"
         WorkspaceMaterialPeel.PEEL -> "Peeled ${request["name"]?.jsonPrimitive?.content ?: "a part"} off ${request.getValue("id").jsonPrimitive.content}"
         WorkspaceMaterialPeel.PLACEMENT -> "Placed material ${request.getValue("id").jsonPrimitive.content} on the canvas"
@@ -251,6 +282,7 @@ internal object WorkspaceLayoutOperations {
             "parent_id" to s.handle(), "kind" to s.choices("bitmap", "vector"), "width" to s.integer(1), "height" to s.integer(1),
             "tags" to s.array(s.string()), "origin" to s.string(), "placement" to s.vector(4), "references" to s.integer(0), "reference" to s.boolean(),
             "layers" to s.array(s.handle()), "folder_path" to s.array(s.string()), "vector_size" to s.array(s.integer(1), 2, 2), "svg" to s.string(),
+            "svg_parts" to s.array(s.obj(mapOf("index" to s.integer(0), "id" to s.string(), "tag" to s.string(), "name" to s.string(), "child_count" to s.integer(0)), setOf("index", "tag", "name", "child_count"))),
             "folders" to s.integer(0), "items" to s.integer(0)), setOf("type", "id", "name", "tags", "folder_path"))
     }
     val previewSchema: JsonObject by lazy {

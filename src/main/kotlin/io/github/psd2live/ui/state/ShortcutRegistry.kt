@@ -66,7 +66,6 @@ enum class ShortcutAction(
     REEXPORT_PSD(ShortcutCategory.FILE, "help.shortcuts.reexportPsd"),
     GENERATE(ShortcutCategory.FILE, "help.shortcuts.generate"),
     OPEN_OUTPUT(ShortcutCategory.FILE, "help.shortcuts.openOutput"),
-    TEXTURE_UPSCALE(ShortcutCategory.FILE, "help.shortcuts.textureUpscale"),
 
     // Edit & history
     UNDO(ShortcutCategory.EDIT, "help.shortcuts.undo"),
@@ -292,7 +291,6 @@ private val PS_DEFAULTS: Map<ShortcutAction, List<KeyBinding>> = mapOf(
     ShortcutAction.REEXPORT_PSD to keys("Ctrl+Shift+E"),
     ShortcutAction.GENERATE to keys("Ctrl+G"),
     ShortcutAction.OPEN_OUTPUT to emptyList(),
-    ShortcutAction.TEXTURE_UPSCALE to keys("Ctrl+U", "Ctrl+Shift+U"),
 
     ShortcutAction.UNDO to keys("Ctrl+Z"),
     ShortcutAction.REDO to keys("Ctrl+Shift+Z", "Ctrl+Y"),

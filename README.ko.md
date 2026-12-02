@@ -48,7 +48,7 @@ PSD2Live는 완전한 2D 캐릭터 리깅 도구 체인입니다. 레이어가 �
 | **모디파이어와 플러그인** | 비파괴 모디파이어 스택(기하 굽힘 `geometry.bend` 및 내장 알고리즘 모듈 포함). 독립 알고리즘 플러그인 개발, 선언적 파라미터, 재시작 없는 교체, 패키징 공유 지원 |
 | **스켈레톤과 시뮬레이션** | 자동 골격, FK / IK, 프리셋 모션. XPBD 천·머리카락 시뮬레이션, 캔버스 캡슐 장애물과 천 결 방향 그리기 지원. 모두 Cubism 네이티브 구조로 베이크 |
 | **애니메이션과 물리** | 타임라인, 키프레임, 커브. 파라미터 컨트롤러 녹화, 애니메이션 템플릿 리매핑. 모델 물리와 로컬 WAV 오디오 립싱크를 편집 가능한 트랙으로 베이크. 시각적 진자 편집, Cubism Native Framework와 일치하는 평가 |
-| **텍스처** | 텍스처 아틀라스 배치, 레이어별 텍스처 밀도, 선택적 2× / 4× 업스케일 |
+| **텍스처** | 텍스처 아틀라스 배치, 레이어별 텍스처 밀도, SVG 벡터 고해상도화 및 파츠 분할 |
 | **컴파일과 내보내기** | 모든 대상이 동일한 중립 리그 IR에서 컴파일되며, 매번 손실 보고서를 출력 |
 | **p2lrt 런타임** | 오픈소스 Rust 런타임: C ABI, 소프트웨어 렌더러, WebAssembly 웹 플레이어, Godot 4 노드, .NET 및 Android 빌드. 편집기 평가와 자세별 일치 |
 | **Agent(MCP)** | 로컬 MCP 서버, UI와 동일한 편집 명령 및 히스토리 공유, 원자적 일괄 커밋과 미리보기(드라이런) 지원 |
@@ -255,9 +255,9 @@ python tools/examples/fetch.py --case tml
 | [캔버스 편집](docs/ko/guide/CANVAS_EDITOR.md) | [스윙 생성](docs/ko/guide/SWING.md) | [디포머와 파라미터](docs/ko/spec/DEFORMER_AND_PARAMETER_SPEC.md) |
 | [소재와 Layout](docs/ko/guide/LAYOUT.md) | [물리](docs/ko/guide/PHYSICS.md) | [내보내기 대상](docs/ko/spec/EXPORT_TARGETS.md) |
 | [전후 분리](docs/ko/guide/DEPTH_SPLIT.md) | [시뮬레이션과 베이크](docs/ko/guide/SIMULATION.md) | [런타임](docs/ko/spec/RUNTIME.md) · [`.p2lrt` 2.0](docs/ko/spec/P2LRT_V2.md) |
-| [텍스처 업스케일](docs/ko/guide/TEXTURE_UPSCALE.md) | [애니메이션 녹화, 템플릿 및 베이크](docs/ko/guide/ANIMATION.md) | [프로젝트 형식](docs/ko/spec/PROJECT_FORMAT.md) · [문서 계층](docs/ko/spec/DOCUMENT_LAYER.md) |
-| [프리셋과 모디파이어](docs/ko/guide/MODIFIERS.md) | [알고리즘 플러그인](docs/ko/guide/ALGORITHM_PLUGINS.md) | [알고리즘 플러그인 프로토콜](docs/ko/spec/ALGORITHM_PLUGIN_PROTOCOL.md) |
-| [개발과 명령줄](docs/ko/guide/DEVELOPMENT.md) | [MCP 사용 및 인터페이스](docs/ko/agent/MCP_AUTHORING.md) | [Rig 프리셋 아키텍처](docs/ko/spec/RIG_PRESETS.md) |
+| [애니메이션 녹화, 템플릿 및 베이크](docs/ko/guide/ANIMATION.md) | [알고리즘 플러그인](docs/ko/guide/ALGORITHM_PLUGINS.md) | [프로젝트 형식](docs/ko/spec/PROJECT_FORMAT.md) · [문서 계층](docs/ko/spec/DOCUMENT_LAYER.md) |
+| [프리셋과 모디파이어](docs/ko/guide/MODIFIERS.md) | [MCP 사용 및 인터페이스](docs/ko/agent/MCP_AUTHORING.md) | [알고리즘 플러그인 프로토콜](docs/ko/spec/ALGORITHM_PLUGIN_PROTOCOL.md) |
+| [개발과 명령줄](docs/ko/guide/DEVELOPMENT.md) | | [Rig 프리셋 아키텍처](docs/ko/spec/RIG_PRESETS.md) |
 
 전체 문서는 [문서 목록](docs/ko/README.md), 예제 소재·프로젝트·제작 사례·프롬프트·스킬은 [예제 저장소](https://github.com/tsunehimatoi/psd2live-examples), 향후 방향은 [로드맵](docs/ko/ROADMAP.md)에서 확인할 수 있습니다.
 
