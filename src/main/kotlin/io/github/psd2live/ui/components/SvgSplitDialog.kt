@@ -193,9 +193,9 @@ internal fun SvgSplitDialog(
 			)
 		},
 	) {
-        if (inspectedParts.isEmpty()) Text(tr("svg.split.noNamedGroups"))
+        if (inspectedParts.isEmpty()) Text(tr("svg.split.noNamedGroups"), color = colors.textMuted)
         else {
-            Text(tr("svg.split.selectGroups"))
+            Text(tr("svg.split.selectGroups"), color = colors.textPrimary)
             inspectedParts.forEach { group ->
                 CompactCheckbox(checked = group.index in chosen, onCheckedChange = { on ->
                     chosen = if (on) chosen + group.index else chosen - group.index

@@ -26,6 +26,7 @@ import kotlin.math.roundToInt
 @Composable
 internal fun SvgPaintOrderDialog(name: String, svg: String?, original: LayerRaster?, rect: LayerCanvasRect?,
                                 kit: DrawingKit?, onDismiss: () -> Unit) {
+    val colors = io.github.psd2live.ui.theme.LocalToolColors.current
     var rawFile by remember { mutableStateOf<String?>(null) }
     var matte by remember { mutableStateOf("") }
     var sequence by remember(svg, rawFile, matte, original, rect, kit) { mutableStateOf<WorkspaceSvgPaintOrder?>(null) }
@@ -90,16 +91,16 @@ internal fun SvgPaintOrderDialog(name: String, svg: String?, original: LayerRast
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 CompactButton(tr("svg.order.openRaw"), onClick = { NativeFilePicker.chooseModelSvg()?.let { rawFile = it } })
                 if (rawFile != null) {
-                    Text(tr("svg.order.matte"))
+                    Text(tr("svg.order.matte"), color = colors.textPrimary)
                     CompactTextField(matte, { matte = it.trim() }, Modifier.width(95.dp), placeholder = "#RRGGBB")
                 }
             }
-            rawFile?.let { Text(Path.of(it).fileName.toString()) }
+            rawFile?.let { Text(Path.of(it).fileName.toString(), color = colors.textMuted) }
         }
         if (order != null) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 CompactButton("−", onClick = { index-- }, enabled = index > 0)
-                Text(tr("svg.order.step", index, order.count))
+                Text(tr("svg.order.step", index, order.count), color = colors.textPrimary)
                 CompactButton("+", onClick = { index++ }, enabled = index < order.count)
             }
             if (order.count > 0) CompactSlider(index.toFloat(), { index = it.roundToInt().coerceIn(0, order.count) },
@@ -108,18 +109,21 @@ internal fun SvgPaintOrderDialog(name: String, svg: String?, original: LayerRast
                 listOf(tr(if (original == null) "svg.order.full" else "layers.hd.original") to reference,
                     tr("svg.order.prefix") to prefix).forEach { (label, image) ->
                     Column(Modifier.weight(1f)) {
-                        Text(label)
+                        Text(label, color = colors.textPrimary)
                         BoxWithConstraints(Modifier.fillMaxWidth().height(240.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
                             val aspect = size.first.toFloat() / size.second
                             val width = minOf(maxWidth, maxHeight * aspect)
-                            if (image != null) Image(image, label, Modifier.size(width, width / aspect),
-                                contentScale = androidx.compose.ui.layout.ContentScale.FillBounds)
+                            Box(Modifier.size(width, width / aspect)) {
+                                CheckerboardBackground(Modifier.matchParentSize())
+                                if (image != null) Image(image, label, Modifier.fillMaxSize(),
+                                    contentScale = androidx.compose.ui.layout.ContentScale.FillBounds)
+                            }
                         }
                     }
                 }
             }
         }
-        if (error != null) Text(error!!)
-        else if (order == null) Text(tr(if (svg == null && rawFile == null) "svg.order.hint" else "layers.hd.rendering"))
+        if (error != null) Text(error!!, color = colors.error)
+        else if (order == null) Text(tr(if (svg == null && rawFile == null) "svg.order.hint" else "layers.hd.rendering"), color = colors.textMuted)
     }
 }

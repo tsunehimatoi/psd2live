@@ -22,6 +22,7 @@ import javax.imageio.ImageIO
 @Composable
 internal fun HdComparisonDialog(id: String, pose: Map<ParameterId, Float>, canPreview: Boolean, vm: PSD2LiveViewModel) {
     // A comparison freezes the pose on opening. Playback must not change one side of the pair.
+    val colors = io.github.psd2live.ui.theme.LocalToolColors.current
     val fixedPose = remember(id) { pose.toMap() }
     var scale by remember(id) { mutableStateOf(1) }
     var origin by remember(id) { mutableStateOf<Pair<Int, Int>?>(null) }
@@ -47,17 +48,17 @@ internal fun HdComparisonDialog(id: String, pose: Map<ParameterId, Float>, canPr
         }) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (level in listOf(1, 2, 4)) CompactButton("${level}×", onClick = { scale = level }, isPrimary = level == scale)
-            Text("X"); CompactTextField(x, { x = it }, Modifier.width(64.dp))
-            Text("Y"); CompactTextField(y, { y = it }, Modifier.width(64.dp))
+            Text("X", color = colors.textPrimary); CompactTextField(x, { x = it }, Modifier.width(64.dp))
+            Text("Y", color = colors.textPrimary); CompactTextField(y, { y = it }, Modifier.width(64.dp))
             CompactButton(tr("layers.hd.region"), enabled = x.toIntOrNull() != null && y.toIntOrNull() != null,
                 onClick = { origin = x.toInt() to y.toInt() })
         }
-        if (images.isEmpty()) Text(error ?: tr("layers.hd.rendering"))
+        if (images.isEmpty()) Text(error ?: tr("layers.hd.rendering"), color = if (error == null) colors.textMuted else colors.error)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             images.forEachIndexed { index, bitmap ->
                 val label = tr(if (index == 0) "layers.hd.original" else "layers.hd.candidate")
                 Column {
-                    Text(label)
+                    Text(label, color = colors.textPrimary)
                     Image(bitmap, label, Modifier.size(with(LocalDensity.current) { bitmap.width.toDp() }))
                 }
             }
