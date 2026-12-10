@@ -51,3 +51,6 @@ examples/star_lan/webp-output/
 /examples/plugins/csharp/bin/
 /examples/plugins/csharp/obj/
 /examples/plugins/rust/target/
+
+# Agent paste dumps
+/pastes/
