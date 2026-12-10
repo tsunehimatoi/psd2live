@@ -7,7 +7,8 @@ internal object ModifierPluginCatalog {
                     resolveRasters: ModifierRasterResolver = RigModifierRasterAssets::resolve,
                     references: Set<ModifierPluginReference>? = null,
                     workerSession: ModifierPluginWorkers.Session? = null,
-                    overlayPackages: List<InstalledModifierPlugin> = emptyList()): List<RigModifierDefinition> {
+                    overlayPackages: List<InstalledModifierPlugin> = emptyList(),
+                    referencePinsContext: (() -> ModifierAlgorithmContext)? = null): List<RigModifierDefinition> {
         val defaults = store.defaultPackages().mapTo(HashSet()) { it.reference }
         val devResolved = if (references == null) emptyList() else references.mapNotNull { store.findRunnable(it) }
         val candidates = (overlayPackages + devResolved + store.runnablePackages()).distinctBy { it.reference }
@@ -65,6 +66,12 @@ internal object ModifierPluginCatalog {
                         ModifierPluginWorkers.evaluate(entry, algorithm, input, instance, checkpoint, store, context = context,
                             resolveRasters = resolveRasters, session = workerSession)
                 }
+                val standaloneAuthorCtx: (RigModifierInstance) -> ModifierAlgorithmContext =
+                    if (algorithm.authorContext == RigReferencePinsCapture.SCHEMA && referencePinsContext != null) {
+                        { referencePinsContext() }
+                    } else {
+                        { ModifierAlgorithmContext.Empty }
+                    }
                 RigModifierDefinition(type, algorithm.version, requires = algorithm.requires, provides = algorithm.provides,
                 references = { before, after, _ -> ModifierPluginOutput.sidecars(before, after) },
                 parameters = { algorithm.parameters.map { it.definition() } },
@@ -73,7 +80,8 @@ internal object ModifierPluginCatalog {
                     require(instance.targets.all { it.kind in algorithm.targets }) { "Unsupported plugin target" }
                     ModifierPluginSchema.validate(instance.config, algorithm.configSchema)
                 },
-                pluginReference = entry.reference, plugin = worker, cacheReads = algorithm.reads + algorithm.writes, upstreamInputs = algorithm.contextVersion >= 2)
+                pluginReference = entry.reference, plugin = worker, cacheReads = algorithm.reads + algorithm.writes,
+                upstreamInputs = algorithm.contextVersion >= 2, authorContext = standaloneAuthorCtx)
             }
         }.map { it.copy(defaultSelection = entry.reference in defaults) } }
     }

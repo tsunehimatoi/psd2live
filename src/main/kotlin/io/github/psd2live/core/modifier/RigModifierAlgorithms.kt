@@ -38,9 +38,12 @@ internal object RigModifierAlgorithms {
                         .forEach { provider -> include(provider.type, provider.version, provider.plugin) }
                 }
             }
+            val referencePinsContext: (() -> ModifierAlgorithmContext)? = source?.let { src ->
+                { RigReferencePinsCapture.capture(src.rawArtwork, src.config.referencePins) }
+            }
             val workers = if (references?.isEmpty() == true && overlayPackages.isEmpty()) emptyList() else ModifierPluginCatalog.definitions(
                 captured = builtins, resolveRasters = resolveRasters, references = references, workerSession = workerSession,
-                overlayPackages = overlayPackages)
+                overlayPackages = overlayPackages, referencePinsContext = referencePinsContext)
             RigModifierRegistry(builtins + workers)
         }
 

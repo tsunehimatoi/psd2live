@@ -54,6 +54,7 @@ internal fun WorkspaceDocument.rawConfig(base: PipelineConfig = PipelineConfig()
         deferRig = !layout.generation.generated,
         rigPendingLayerIds = (if (layout.generation.generated) layout.generation.pendingLayerIds
             else source.layers.mapTo(LinkedHashSet()) { it.id.raw }) + layout.referenceLayerIds,
+        referencePins = layout.referencePins,
     )
 
 /** The document, rather than a renderer or UI projection, supplies all durable generation inputs. */

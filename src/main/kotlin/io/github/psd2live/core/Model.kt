@@ -298,6 +298,8 @@ data class PipelineConfig(
 	val textureOverrides: Map<String, io.github.psd2live.document.TextureOverride> = emptyMap(),
 	/** The stored atlas layout (`atlasArrangement` setting); null arranges the atlas automatically on every build. */
 	val atlasArrangement: io.github.psd2live.document.AtlasArrangement? = null,
+	/** Reference layers pinned to parameter keyforms (`layerId -> list of {paramId -> value}`), captured only for `reference_pins/1` plugins. */
+	val referencePins: Map<String, List<Map<String, Float>>> = emptyMap(),
 ) {
 	/** The budget the atlas is packed within: [atlasBudget], else the legacy page size and padding with the default page count. */
 	fun effectiveAtlasBudget(): AtlasBudget = atlasBudget ?: AtlasBudget(atlasSize.coerceAtLeast(1), AtlasBudget.DEFAULT_MAX_PAGES, texturePadding.coerceAtLeast(0))

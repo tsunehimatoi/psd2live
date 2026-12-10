@@ -29,6 +29,7 @@ internal object RigModifierPipeline {
         physicsFrontHair = false, physicsBackHair = false, physicsEyeJelly = false,
         hairSimulationFront = false, hairSimulationBack = false,
         motionBasic = false, motionSkeleton = false,
+        referencePins = emptyMap(),
     )
 
     fun build(pipeline: PSD2LivePipeline, artwork: SourceArt, config: PipelineConfig,
@@ -50,7 +51,7 @@ internal object RigModifierPipeline {
         // A failed binding does not invalidate its immutable ordinary artwork input.
         pipeline.modifierBase = ModifierBaseSnapshot(baseKey, base, input)
         val source = RigModifierSource(bindingAnalysis(base.analysis, base.config), base.atlas, config, base.rig.layerIdByDrawableId,
-            base.rig.copiedDrawableIds, base.rig.puppet, pipeline.meshCache)
+            base.rig.copiedDrawableIds, base.rig.puppet, pipeline.meshCache, artwork)
         // Saving the initial automatic layout as an explicit arrangement is presentation bookkeeping.
         // Compare the resolved layout and let the evaluator compare the complete authored IR, including
         // page content, before reusing a prefix or its captured inputs.
