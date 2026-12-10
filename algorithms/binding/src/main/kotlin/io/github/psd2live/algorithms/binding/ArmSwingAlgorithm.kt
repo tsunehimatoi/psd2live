@@ -27,8 +27,17 @@ class ArmSwingAlgorithm : ReadingModifierAlgorithmPlugin {
         }
         val body = upstream("body/legacy", dependencies.getValue("body/legacy").jsonPrimitive.content)
         val face = upstream("face/legacy", dependencies.getValue("face/legacy").jsonPrimitive.content)
-        require(body.type == "body/legacy" && body.version in 1..2 && body.config["scaffold"] == JsonPrimitive(scaffoldId) &&
-            face.type in setOf("face/legacy", "face/fitted", "face") && face.config["scaffold"] == JsonPrimitive(scaffoldId)) {
+        val bodyOnScaffold = if (body.type == "body/legacy") {
+            body.version in 1..2 && body.config["scaffold"] == JsonPrimitive(scaffoldId)
+        } else {
+            body.config["scaffold"] == null || body.config["scaffold"] == JsonPrimitive(scaffoldId)
+        }
+        val faceOnScaffold = if (face.type in setOf("face/legacy", "face/fitted", "face")) {
+            face.config["scaffold"] == JsonPrimitive(scaffoldId)
+        } else {
+            face.config["scaffold"] == null || face.config["scaffold"] == JsonPrimitive(scaffoldId)
+        }
+        require(bodyOnScaffold && faceOnScaffold) {
             "Arm swing requires body and face binding on the same scaffold"
         }
         val source = source(context, checkpoint)
