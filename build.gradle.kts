@@ -100,10 +100,18 @@ dependencies {
 	// The editing canvas renders on its own hidden-window GL context (io.github.psd2live.render).
 	implementation("org.lwjgl:lwjgl-glfw")
 	implementation("org.lwjgl:lwjgl-stb")
+	implementation("org.lwjgl:lwjgl-nfd")
 	runtimeOnly("org.lwjgl:lwjgl::$lwjglNatives")
 	runtimeOnly("org.lwjgl:lwjgl-opengl::$lwjglNatives")
 	runtimeOnly("org.lwjgl:lwjgl-glfw::$lwjglNatives")
 	runtimeOnly("org.lwjgl:lwjgl-stb::$lwjglNatives")
+	runtimeOnly("org.lwjgl:lwjgl-nfd::$lwjglNatives")
+	// Dear ImGui (1.92.7.1) with bundled FreeType + Docking + Multi-Viewport support
+	implementation("io.github.spair:imgui-java-binding:1.92.7.1")
+	implementation("io.github.spair:imgui-java-lwjgl3:1.92.7.1") {
+		exclude(group = "org.lwjgl", module = "lwjgl-sdl")
+	}
+	runtimeOnly("io.github.spair:imgui-java-natives-$hostOs:1.92.7.1")
 	implementation("com.github.weisj:jsvg:2.2.0")
 	implementation("com.twelvemonkeys.imageio:imageio-webp:3.13.1")
 	implementation("com.squareup.okio:okio:3.17.0")
