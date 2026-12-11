@@ -1,12 +1,12 @@
 package io.github.psd2live.scenario
 
 import androidx.compose.ui.geometry.Offset
-import io.github.psd2live.core.CanvasViewport
+import io.github.psd2live.document.CanvasViewport
 import io.github.psd2live.core.RigCanvasSupport
 import io.github.psd2live.core.sim.PlacedCollider
-import io.github.psd2live.core.sim.RigSimEdit
-import io.github.psd2live.core.sim.SimCollider
-import io.github.psd2live.core.sim.SimKind
+import io.github.psd2live.algorithms.simulation.RigSimEdit
+import io.github.psd2live.algorithms.simulation.SimCollider
+import io.github.psd2live.algorithms.simulation.SimKind
 import io.github.psd2live.core.sim.SimScene
 import io.github.psd2live.core.sim.SimulationCatalog
 import io.github.psd2live.ui.CanvasTool

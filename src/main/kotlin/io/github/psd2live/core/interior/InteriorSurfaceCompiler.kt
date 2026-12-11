@@ -1,5 +1,6 @@
 package io.github.psd2live.core.interior
 
+import io.github.psd2live.document.interior.*
 import io.github.psd2live.core.mesh.*
 import java.util.PriorityQueue
 import kotlin.math.*

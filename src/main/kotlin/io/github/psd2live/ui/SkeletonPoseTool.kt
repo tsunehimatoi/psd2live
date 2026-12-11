@@ -1,13 +1,13 @@
 package io.github.psd2live.ui
 
-import io.github.psd2live.core.CanvasViewport
+import io.github.psd2live.document.CanvasViewport
 
 import androidx.compose.ui.geometry.Offset
-import io.github.psd2live.core.SkeletonBone
+import io.github.psd2live.document.SkeletonBone
 import io.github.psd2live.core.SkeletonPoseSolver
 import io.github.psd2live.core.SkeletonPoses
 import io.github.psd2live.core.SkeletonRig
-import io.github.psd2live.core.SkeletonSpec
+import io.github.psd2live.document.SkeletonSpec
 import io.github.psd2live.core.SkeletonWeights
 import org.umamo.runtime.model.DrawableId
 import org.umamo.runtime.model.ParameterId

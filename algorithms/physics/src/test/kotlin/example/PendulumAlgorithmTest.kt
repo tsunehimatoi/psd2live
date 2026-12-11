@@ -1,9 +1,9 @@
 package example
 
 import io.github.psd2live.algorithms.physics.PendulumAlgorithm
-import io.github.psd2live.core.RigPhysicsEdit
-import io.github.psd2live.core.PhysicsInput
-import io.github.psd2live.core.PhysicsOutput
+import io.github.psd2live.algorithms.physics.RigPhysicsEdit
+import io.github.psd2live.algorithms.physics.PhysicsInput
+import io.github.psd2live.algorithms.physics.PhysicsOutput
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.format.model.Canvas
 import io.github.psd2live.format.model.Parameter

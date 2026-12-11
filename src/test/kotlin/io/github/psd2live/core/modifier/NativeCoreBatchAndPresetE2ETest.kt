@@ -1,17 +1,22 @@
 package io.github.psd2live.core.modifier
 
+import io.github.psd2live.core.recipe.of
+import io.github.psd2live.document.*
+import io.github.psd2live.algorithms.motion.*
+import io.github.psd2live.algorithms.physics.*
+import io.github.psd2live.algorithms.simulation.*
 import io.github.psd2live.algorithms.binding.SkinClipAlgorithm
 import io.github.psd2live.application.WorkspaceInitialPreset
 import io.github.psd2live.application.WorkspacePresetInitialization
 import io.github.psd2live.application.WorkspaceRasterWork
 import io.github.psd2live.core.*
-import io.github.psd2live.core.recipe.RecipeSubject
-import io.github.psd2live.core.recipe.RigModules
+import io.github.psd2live.document.RecipeSubject
+import io.github.psd2live.document.RigModules
 import io.github.psd2live.core.sim.*
 import io.github.psd2live.format.model.*
 import io.github.psd2live.bridge.PuppetIr
 import io.github.psd2live.project.WorkspaceDocument
-import io.github.psd2live.project.WorkspaceSettingsCodec
+import io.github.psd2live.document.WorkspaceSettingsCodec
 import io.github.psd2live.project.rawConfig
 import io.github.psd2live.scenario.Characters
 import kotlinx.serialization.encodeToString
@@ -147,8 +152,8 @@ class NativeCoreBatchAndPresetE2ETest {
             val physCfg = RigPhysicsEdit(
                 id = "ignored",
                 name = "Hair Sway",
-                inputs = listOf(io.github.psd2live.core.PhysicsInput("ParamAngleX", 100f, PhysicsSourceType.ANGLE)),
-                outputs = listOf(io.github.psd2live.core.PhysicsOutput("ParamHairFront", 1, 1f, 100f, PhysicsSourceType.ANGLE)),
+                inputs = listOf(io.github.psd2live.algorithms.physics.PhysicsInput("ParamAngleX", 100f, PhysicsSourceType.ANGLE)),
+                outputs = listOf(io.github.psd2live.algorithms.physics.PhysicsOutput("ParamHairFront", 1, 1f, 100f, PhysicsSourceType.ANGLE)),
             ).toJson()
             val motCfg = MotionClips.toJson(
                 MotionClip(
@@ -343,9 +348,9 @@ class NativeCoreBatchAndPresetE2ETest {
             val simPhys = RigPhysicsEdit(
                 id = "PhysicsSim_cloth",
                 name = "Cloth Sim",
-                inputs = listOf(io.github.psd2live.core.PhysicsInput("ParamAngleX", 60f, PhysicsSourceType.X)),
-                outputs = listOf(io.github.psd2live.core.PhysicsOutput(simModeParam, 1, 1f, 100f, PhysicsSourceType.ANGLE)),
-                segments = listOf(io.github.psd2live.core.PhysicsSegment(15f, 0.9f, 0.8f, 1f)),
+                inputs = listOf(io.github.psd2live.algorithms.physics.PhysicsInput("ParamAngleX", 60f, PhysicsSourceType.X)),
+                outputs = listOf(io.github.psd2live.algorithms.physics.PhysicsOutput(simModeParam, 1, 1f, 100f, PhysicsSourceType.ANGLE)),
+                segments = listOf(io.github.psd2live.algorithms.physics.PhysicsSegment(15f, 0.9f, 0.8f, 1f)),
             )
             val simBake = SimBakeResult(
                 fingerprint = simFp,

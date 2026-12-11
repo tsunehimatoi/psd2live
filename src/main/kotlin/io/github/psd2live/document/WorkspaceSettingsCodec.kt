@@ -1,4 +1,4 @@
-package io.github.psd2live.project
+package io.github.psd2live.document
 
 import kotlinx.serialization.json.*
 
@@ -6,20 +6,20 @@ import kotlinx.serialization.json.*
 internal object WorkspaceSettingsCodec {
     private val fillJson = Json { encodeDefaults = true; ignoreUnknownKeys = true }
 
-    fun encodeFillParameters(value: io.github.psd2live.core.MeshFillParameters): JsonElement =
+    fun encodeFillParameters(value: MeshFillParameters): JsonElement =
         fillJson.encodeToJsonElement(value)
 
     /** Missing groups or fields keep their defaults; a malformed value falls back to [fallback]. */
     fun decodeFillParameters(
-        value: JsonElement?, fallback: io.github.psd2live.core.MeshFillParameters = io.github.psd2live.core.MeshFillParameters(),
-    ): io.github.psd2live.core.MeshFillParameters =
-        value?.let { runCatching { fillJson.decodeFromJsonElement<io.github.psd2live.core.MeshFillParameters>(it) }.getOrNull() }
+        value: JsonElement?, fallback: MeshFillParameters = MeshFillParameters(),
+    ): MeshFillParameters =
+        value?.let { runCatching { fillJson.decodeFromJsonElement<MeshFillParameters>(it) }.getOrNull() }
             ?: fallback
 
     /** Applies per-group [changes] onto [base]; omitted groups and fields keep their values. Rejects unknown or out-of-range fields. */
     fun mergeFillParameters(
-        base: io.github.psd2live.core.MeshFillParameters, changes: JsonObject,
-    ): io.github.psd2live.core.MeshFillParameters {
+        base: MeshFillParameters, changes: JsonObject,
+    ): MeshFillParameters {
         val current = encodeFillParameters(base).jsonObject
         val merged = buildJsonObject {
             current.forEach { (group, fields) -> put(group, fields) }
@@ -31,8 +31,8 @@ internal object WorkspaceSettingsCodec {
                 put(group, JsonObject(known + update))
             }
         }
-        val result = Json.decodeFromJsonElement<io.github.psd2live.core.MeshFillParameters>(merged)
-        val r = io.github.psd2live.core.MeshFillRanges
+        val result = Json.decodeFromJsonElement<MeshFillParameters>(merged)
+        val r = MeshFillRanges
         fun check(name: String, value: Float, range: ClosedFloatingPointRange<Float>) =
             require(value in range) { "$name is outside its UI range $range" }
         listOf("poisson" to result.poisson.edgeRatio, "quadtree" to result.quadtree.edgeRatio,
@@ -48,34 +48,34 @@ internal object WorkspaceSettingsCodec {
         return result
     }
 
-    fun encodeRigTuning(value: io.github.psd2live.core.RigTuning): JsonObject = buildJsonObject {
+    fun encodeRigTuning(value: RigTuning): JsonObject = buildJsonObject {
         value.toMap().forEach { (id, v) -> put(id, v) }
     }
 
     /** Missing or unknown values keep [fallback]'s; every value is clamped to its range. */
     fun decodeRigTuning(
-        value: JsonElement?, fallback: io.github.psd2live.core.RigTuning = io.github.psd2live.core.RigTuning(),
-    ): io.github.psd2live.core.RigTuning {
+        value: JsonElement?, fallback: RigTuning = RigTuning(),
+    ): RigTuning {
         val obj = (value as? JsonObject) ?: return fallback
-        return io.github.psd2live.core.RigTuning.fromMap(
+        return RigTuning.fromMap(
             obj.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.floatOrNull?.let { k to it } }.toMap(), fallback)
     }
 
     /** Applies [changes] onto [base]; omitted values keep theirs. Rejects unknown, non-numeric or out-of-range values. */
     fun mergeRigTuning(
-        base: io.github.psd2live.core.RigTuning, changes: JsonObject,
-    ): io.github.psd2live.core.RigTuning = changes.entries.fold(base) { tuning, (id, value) ->
-        val field = requireNotNull(io.github.psd2live.core.RigTuning.fieldById[id]) { "Unknown rigTuning value: $id" }
+        base: RigTuning, changes: JsonObject,
+    ): RigTuning = changes.entries.fold(base) { tuning, (id, value) ->
+        val field = requireNotNull(RigTuning.fieldById[id]) { "Unknown rigTuning value: $id" }
         val number = (value as? JsonPrimitive)?.floatOrNull?.takeIf { it.isFinite() } ?: error("rigTuning.$id must be a number")
         require(number in field.range) { "rigTuning.$id is outside its UI range ${field.range}" }
         field.set(tuning, number)
     }
 
-    /** Settings key of the rig recipe ([io.github.psd2live.core.recipe.RigRecipe]); absent in a project saved before it, which reads as legacy. */
+    /** Settings key of the rig recipe ([RigRecipe]); absent in a project saved before it, which reads as legacy. */
     const val RIG = "rig"
 
     /** The stored form of a modern [value]: the bases and modules it changed. A legacy recipe has none ([encode] leaves the key out). */
-    fun encodeRecipe(value: io.github.psd2live.core.recipe.RigRecipe): JsonObject = buildJsonObject {
+    fun encodeRecipe(value: RigRecipe): JsonObject = buildJsonObject {
         val recipe = value.normalized()
         if (recipe.bases.isNotEmpty()) putJsonObject("bases") {
             recipe.bases.forEach { (area, choice) ->
@@ -106,25 +106,25 @@ internal object WorkspaceSettingsCodec {
         }
     }
 
-    private fun move(value: JsonElement?): io.github.psd2live.core.recipe.FeatureMove? = (value as? JsonArray)?.takeIf { it.size == 2 }?.let { pair ->
+    private fun move(value: JsonElement?): FeatureMove? = (value as? JsonArray)?.takeIf { it.size == 2 }?.let { pair ->
         val dx = (pair[0] as? JsonPrimitive)?.floatOrNull; val dy = (pair[1] as? JsonPrimitive)?.floatOrNull
-        if (dx == null || dy == null || !dx.isFinite() || !dy.isFinite()) null else io.github.psd2live.core.recipe.FeatureMove(dx, dy)
+        if (dx == null || dy == null || !dx.isFinite() || !dy.isFinite()) null else FeatureMove(dx, dy)
     }
 
     private fun numbers(value: JsonElement?): Map<String, Float> =
         (value as? JsonObject).orEmpty().mapNotNull { (k, v) -> (v as? JsonPrimitive)?.floatOrNull?.let { k to it } }.toMap()
 
     /** A stored recipe; areas, bases, modules and values this version does not know are skipped, so a later project still opens. */
-    fun decodeRecipe(value: JsonElement?): io.github.psd2live.core.recipe.RigRecipe {
-        val obj = value as? JsonObject ?: return io.github.psd2live.core.recipe.RigRecipe.Legacy
+    fun decodeRecipe(value: JsonElement?): RigRecipe {
+        val obj = value as? JsonObject ?: return RigRecipe.Legacy
         val bases = (obj["bases"] as? JsonObject).orEmpty().mapNotNull { (area, entry) ->
             val choice = entry as? JsonObject ?: return@mapNotNull null
             val base = (choice["base"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
-            area to io.github.psd2live.core.recipe.BaseChoice(base, (choice["version"] as? JsonPrimitive)?.intOrNull ?: 1, numbers(choice["values"]))
+            area to BaseChoice(base, (choice["version"] as? JsonPrimitive)?.intOrNull ?: 1, numbers(choice["values"]))
         }.toMap()
         val modules = (obj["modules"] as? JsonObject).orEmpty().mapNotNull { (id, entry) ->
             val choice = entry as? JsonObject ?: return@mapNotNull null
-            id to io.github.psd2live.core.recipe.ModuleChoice((choice["on"] as? JsonPrimitive)?.booleanOrNull,
+            id to ModuleChoice((choice["on"] as? JsonPrimitive)?.booleanOrNull,
                 (choice["version"] as? JsonPrimitive)?.intOrNull ?: 1, numbers(choice["values"]))
         }.toMap()
         val moves = (obj["moves"] as? JsonObject).orEmpty().mapValues { (_, handles) ->
@@ -135,7 +135,7 @@ internal object WorkspaceSettingsCodec {
                 runCatching { EyePartOverrideCodec.decode(entry.jsonObject) }.getOrNull()?.let { id to it }
             }.toMap()
         }
-        return io.github.psd2live.core.recipe.RigRecipe(true, bases, modules, moves, eyeParts).normalized()
+        return RigRecipe(true, bases, modules, moves, eyeParts).normalized()
     }
 
     private fun JsonElement?.objectOrEmpty(what: String): JsonObject = when (this) {
@@ -148,21 +148,21 @@ internal object WorkspaceSettingsCodec {
      * Applies a `rig` change onto [base]: null returns the project to the legacy recipe; an object upgrades a legacy
      * project and then sets, per area of `bases`, its base and values (null back to the default), and per module of
      * `modules` whether it is `on` and its values (null back to on at the defaults). Values of a kept base or module
-     * merge with the ones it had. A module standing for an older setting ([io.github.psd2live.core.recipe.RigModule.setting])
+     * merge with the ones it had. A module standing for an older setting ([RigModule.setting])
      * is switched through that setting: its `on` comes back in the second value, keyed by the setting. Rejects unknown
      * areas, bases, modules and values, values outside their ranges, and values for a setting's module.
      */
     fun mergeRecipe(
-        base: io.github.psd2live.core.recipe.RigRecipe, changes: JsonElement,
-    ): Pair<io.github.psd2live.core.recipe.RigRecipe, Map<String, Boolean>> {
-        if (changes == JsonNull) return io.github.psd2live.core.recipe.RigRecipe.Legacy to emptyMap()
+        base: RigRecipe, changes: JsonElement,
+    ): Pair<RigRecipe, Map<String, Boolean>> {
+        if (changes == JsonNull) return RigRecipe.Legacy to emptyMap()
         val obj = changes as? JsonObject ?: error("rig must be an object or null")
         require(obj.keys.all { it in setOf("bases", "modules", "moves", "eyeParts") }) { "rig takes bases, modules, moves and eyeParts" }
-        val start = if (base.modern) base else io.github.psd2live.core.recipe.RigRecipe.Modern
+        val start = if (base.modern) base else RigRecipe.Modern
         val bases = start.bases.toMutableMap()
         val modules = start.modules.toMutableMap()
         val settings = LinkedHashMap<String, Boolean>()
-        fun values(where: String, entry: JsonObject, knob: (String) -> io.github.psd2live.core.recipe.RecipeKnob?) =
+        fun values(where: String, entry: JsonObject, knob: (String) -> RecipeKnob?) =
             (entry["values"] as? JsonObject).orEmpty().mapValues { (knobId, v) ->
                 val descriptor = requireNotNull(knob(knobId)) { "Unknown value of $where: $knobId" }
                 val number = (v as? JsonPrimitive)?.floatOrNull?.takeIf { it.isFinite() } ?: error("$where.values.$knobId must be a number")
@@ -170,17 +170,17 @@ internal object WorkspaceSettingsCodec {
                 number
             }
         obj["bases"].objectOrEmpty("rig.bases").forEach { (areaId, entry) ->
-            val area = requireNotNull(io.github.psd2live.core.recipe.RigModules.area(areaId)) { "Unknown rig area: $areaId" }
+            val area = requireNotNull(RigModules.area(areaId)) { "Unknown rig area: $areaId" }
             if (entry == JsonNull) { bases -= areaId; return@forEach }
             val choice = entry as? JsonObject ?: error("rig.bases.$areaId must be an object or null")
             require(choice.keys.all { it == "base" || it == "version" || it == "values" }) { "rig.bases.$areaId takes base, version and values" }
             val id = (choice["base"] as? JsonPrimitive)?.contentOrNull ?: start.base(areaId).id
             val chosen = requireNotNull(area.bases.firstOrNull { it.id == id }) { "Unknown base for $areaId: $id" }
             val kept = bases[areaId]?.takeIf { it.base == id }?.values.orEmpty()
-            bases[areaId] = io.github.psd2live.core.recipe.BaseChoice(id, chosen.version, kept + values("rig.bases.$areaId", choice, chosen::knob))
+            bases[areaId] = BaseChoice(id, chosen.version, kept + values("rig.bases.$areaId", choice, chosen::knob))
         }
         obj["modules"].objectOrEmpty("rig.modules").forEach { (id, entry) ->
-            val module = requireNotNull(io.github.psd2live.core.recipe.RigModules.module(id)) { "Unknown rig module: $id" }
+            val module = requireNotNull(RigModules.module(id)) { "Unknown rig module: $id" }
             if (entry == JsonNull) {
                 val setting = module.setting
                 if (setting != null) settings[setting] = true else modules.remove(id)
@@ -196,28 +196,28 @@ internal object WorkspaceSettingsCodec {
                 return@forEach
             }
             val kept = modules[id]
-            modules[id] = io.github.psd2live.core.recipe.ModuleChoice(on ?: kept?.on, module.version,
+            modules[id] = ModuleChoice(on ?: kept?.on, module.version,
                 kept?.values.orEmpty() + values("rig.modules.$id", choice, module::knob))
         }
         // Moved feature handles: [dx, dy] canvas pixels replaces a handle's move, null returns it (or a whole feature) to the fit.
         val moves = start.moves.mapValues { it.value.toMutableMap() }.toMutableMap()
         obj["moves"].objectOrEmpty("rig.moves").forEach { (feature, entry) ->
-            require(feature in io.github.psd2live.core.fit.FeatureHandles.features) { "Unknown feature: $feature" }
+            require(feature in FeatureHandles.features) { "Unknown feature: $feature" }
             if (entry == JsonNull) { moves -= feature; return@forEach }
             val handles = entry as? JsonObject ?: error("rig.moves.$feature must be an object or null")
             val current = moves.getOrPut(feature) { mutableMapOf() }
             handles.forEach { (handle, v) ->
-                require(io.github.psd2live.core.fit.FeatureHandles.known(feature, handle)) { "Unknown handle of $feature: $handle" }
+                require(FeatureHandles.known(feature, handle)) { "Unknown handle of $feature: $handle" }
                 if (v == JsonNull) current -= handle else current[handle] = move(v) ?: error("rig.moves.$feature.$handle must be [dx, dy] or null")
             }
         }
         val eyeParts = obj["eyeParts"]?.let { EyePartOverrideCodec.merge(start.eyeParts, it) } ?: start.eyeParts
-        return io.github.psd2live.core.recipe.RigRecipe(true, bases, modules, moves, eyeParts).normalized() to settings
+        return RigRecipe(true, bases, modules, moves, eyeParts).normalized() to settings
     }
 
-    fun decodeMouthCurve(value: JsonElement?): io.github.psd2live.core.MouthCurve? = runCatching {
-        io.github.psd2live.core.MouthCurve(value!!.jsonArray.map { p ->
-            io.github.psd2live.core.MouthCurvePoint(p.jsonObject.getValue("x").jsonPrimitive.float,
+    fun decodeMouthCurve(value: JsonElement?): MouthCurve? = runCatching {
+        MouthCurve(value!!.jsonArray.map { p ->
+            MouthCurvePoint(p.jsonObject.getValue("x").jsonPrimitive.float,
                 p.jsonObject.getValue("y").jsonPrimitive.float)
         })
     }.getOrNull()
@@ -225,35 +225,35 @@ internal object WorkspaceSettingsCodec {
     /** Settings key of the optional atlas budget; absent keeps the legacy atlasSize/texturePadding behaviour. */
     const val ATLAS = "atlas"
 
-    fun encodeAtlasBudget(value: io.github.psd2live.core.AtlasBudget): JsonObject = buildJsonObject {
+    fun encodeAtlasBudget(value: AtlasBudget): JsonObject = buildJsonObject {
         put("pageSize", value.pageSize); put("maxPages", value.maxPages); put("padding", value.padding)
     }
 
     /** The stored budget, or null when [settings] has none. Missing fields fall back to the legacy settings. */
-    fun decodeAtlasBudget(settings: JsonObject): io.github.psd2live.core.AtlasBudget? {
+    fun decodeAtlasBudget(settings: JsonObject): AtlasBudget? {
         val value = settings[ATLAS] as? JsonObject ?: return null
         fun int(name: String) = value[name]?.let { it.jsonPrimitive.intOrNull ?: throw IllegalArgumentException("Invalid atlas $name") }
         val legacy = legacyAtlasBudget(settings)
-        return io.github.psd2live.core.AtlasBudget(int("pageSize") ?: legacy.pageSize, int("maxPages") ?: legacy.maxPages, int("padding") ?: legacy.padding)
+        return AtlasBudget(int("pageSize") ?: legacy.pageSize, int("maxPages") ?: legacy.maxPages, int("padding") ?: legacy.padding)
     }
 
     /** The budget the packer works within: the stored one, or the legacy page size and padding with the default page count. */
-    fun atlasBudget(settings: JsonObject): io.github.psd2live.core.AtlasBudget = decodeAtlasBudget(settings) ?: legacyAtlasBudget(settings)
+    fun atlasBudget(settings: JsonObject): AtlasBudget = decodeAtlasBudget(settings) ?: legacyAtlasBudget(settings)
 
-    private fun legacyAtlasBudget(settings: JsonObject): io.github.psd2live.core.AtlasBudget {
-        val defaults = io.github.psd2live.core.PipelineConfig()
-        return io.github.psd2live.core.AtlasBudget(
+    private fun legacyAtlasBudget(settings: JsonObject): AtlasBudget {
+        val defaults = PipelineConfig()
+        return AtlasBudget(
             pageSize = settings["atlasSize"]?.jsonPrimitive?.intOrNull ?: defaults.atlasSize,
             padding = settings["texturePadding"]?.jsonPrimitive?.intOrNull ?: defaults.texturePadding,
         )
     }
 
-    fun encode(config: io.github.psd2live.core.PipelineConfig): JsonObject = buildJsonObject {
+    fun encode(config: PipelineConfig): JsonObject = buildJsonObject {
         put("atlasSize", config.atlasSize)
         put("meshSpacing", config.meshSpacing)
         put("meshUnits", config.meshUnits.name)
         // Absent means the canvas trace, so the settings of projects saved before it keep their exact text.
-        if (config.meshTrace != io.github.psd2live.core.MeshTrace.CANVAS) put("meshTrace", config.meshTrace.name)
+        if (config.meshTrace != MeshTrace.CANVAS) put("meshTrace", config.meshTrace.name)
         if (config.meshAlphaCoverage) put("meshAlphaCoverage", true)
         // Absent means no wrap, likewise.
         if (config.meshWrap != 0f) put("meshWrap", config.meshWrap)
@@ -328,37 +328,37 @@ internal object WorkspaceSettingsCodec {
         put("exportIncludeDisplayInfo", config.exportIncludeDisplayInfo)
         put("exportPixelsPerUnit", config.exportPixelsPerUnit?.let(::JsonPrimitive) ?: JsonNull)
     }
-    /** A stored [io.github.psd2live.core.MeshSettings.wrap]: absent or invalid is no wrap. */
+    /** A stored [MeshSettings.wrap]: absent or invalid is no wrap. */
     fun decodeWrap(value: JsonElement?): Float = (value as? JsonPrimitive)?.floatOrNull
-        ?.takeIf { it.isFinite() }?.coerceIn(io.github.psd2live.core.MeshWrap.range) ?: 0f
+        ?.takeIf { it.isFinite() }?.coerceIn(MeshWrapRange) ?: 0f
 
     /** Decode the existing v1 setting names without constructing UI state. */
-    fun decode(value: JsonObject, base: io.github.psd2live.core.PipelineConfig = io.github.psd2live.core.PipelineConfig()): io.github.psd2live.core.PipelineConfig = base.copy(
+    fun decode(value: JsonObject, base: PipelineConfig = PipelineConfig()): PipelineConfig = base.copy(
         atlasSize = value["atlasSize"]?.jsonPrimitive?.intOrNull ?: base.atlasSize,
         drawOrderOverrides = value["drawOrderOverrides"]?.jsonObject?.mapValues { it.value.jsonPrimitive.float.coerceIn(0f, 1000f) } ?: base.drawOrderOverrides,
         // A settings payload without a step is a document generated with consecutive orders, whose authored orders assume them.
         drawOrderStep = value["drawOrderStep"]?.jsonPrimitive?.intOrNull?.coerceIn(1, 100)
-            ?: if ("atlasSize" in value) io.github.psd2live.core.LEGACY_DRAW_ORDER_STEP else base.drawOrderStep,
+            ?: if ("atlasSize" in value) LEGACY_DRAW_ORDER_STEP else base.drawOrderStep,
         texturePadding = value["texturePadding"]?.jsonPrimitive?.intOrNull ?: base.texturePadding,
         meshSpacing = value["meshSpacing"]?.jsonPrimitive?.intOrNull ?: base.meshSpacing,
         // v1 settings written before units measured every length in source pixels.
         meshUnits = value["meshUnits"]?.jsonPrimitive?.contentOrNull
-            ?.let { runCatching { io.github.psd2live.core.MeshUnits.valueOf(it) }.getOrNull() }
-            ?: if ("meshSpacing" in value) io.github.psd2live.core.MeshUnits.PIXELS else base.meshUnits,
+            ?.let { runCatching { MeshUnits.valueOf(it) }.getOrNull() }
+            ?: if ("meshSpacing" in value) MeshUnits.PIXELS else base.meshUnits,
         // Complete settings without a trace were saved before the texture trace, or chose the canvas one.
         meshTrace = value["meshTrace"]?.jsonPrimitive?.contentOrNull
-            ?.let { runCatching { io.github.psd2live.core.MeshTrace.valueOf(it) }.getOrNull() }
-            ?: if ("meshSpacing" in value) io.github.psd2live.core.MeshTrace.CANVAS else base.meshTrace,
+            ?.let { runCatching { MeshTrace.valueOf(it) }.getOrNull() }
+            ?: if ("meshSpacing" in value) MeshTrace.CANVAS else base.meshTrace,
         // Complete settings without a wrap wrap nothing.
         meshWrap = value["meshWrap"]?.let(::decodeWrap) ?: if ("meshSpacing" in value) 0f else base.meshWrap,
         meshAlphaCoverage = value["meshAlphaCoverage"]?.jsonPrimitive?.booleanOrNull
             ?: if ("meshSpacing" in value) false else base.meshAlphaCoverage,
         meshOuterMargin = value["meshOuterMargin"]?.jsonPrimitive?.floatOrNull ?: base.meshOuterMargin,
-        meshEdgeMode = value["meshEdgeMode"]?.jsonPrimitive?.contentOrNull?.let { runCatching { io.github.psd2live.core.MeshEdgeMode.valueOf(it) }.getOrNull() } ?: base.meshEdgeMode,
+        meshEdgeMode = value["meshEdgeMode"]?.jsonPrimitive?.contentOrNull?.let { runCatching { MeshEdgeMode.valueOf(it) }.getOrNull() } ?: base.meshEdgeMode,
         meshEdgeWidth = value["meshEdgeWidth"]?.jsonPrimitive?.floatOrNull ?: value["meshInnerMargin"]?.jsonPrimitive?.floatOrNull?.let { (value["meshOuterMargin"]?.jsonPrimitive?.floatOrNull ?: base.meshOuterMargin) + it } ?: base.meshEdgeWidth,
         meshMaxEdgeDistance = value["meshMaxEdgeDistance"]?.jsonPrimitive?.floatOrNull ?: base.meshMaxEdgeDistance,
         meshInteriorDensity = value["meshInteriorDensity"]?.jsonPrimitive?.floatOrNull ?: base.meshInteriorDensity,
-        meshFillAlgorithm = value["meshFillAlgorithm"]?.jsonPrimitive?.contentOrNull?.let { runCatching { io.github.psd2live.core.MeshFillAlgorithm.valueOf(it) }.getOrNull() } ?: base.meshFillAlgorithm,
+        meshFillAlgorithm = value["meshFillAlgorithm"]?.jsonPrimitive?.contentOrNull?.let { runCatching { MeshFillAlgorithm.valueOf(it) }.getOrNull() } ?: base.meshFillAlgorithm,
         meshSuppressBoundaryDiagonals = value["meshSuppressBoundaryDiagonals"]?.jsonPrimitive?.booleanOrNull ?: base.meshSuppressBoundaryDiagonals,
         meshFillParameters = decodeFillParameters(value["meshFillParameters"], base.meshFillParameters),
         alphaThreshold = value["alphaThreshold"]?.jsonPrimitive?.intOrNull ?: base.alphaThreshold,
@@ -367,7 +367,7 @@ internal object WorkspaceSettingsCodec {
         rigTuning = decodeRigTuning(value["rigTuning"] ?: value["bodyTuning"], base.rigTuning),
         // Complete settings without a recipe were saved before it: they generate as they did.
         recipe = if (RIG in value) decodeRecipe(value[RIG])
-            else if ("atlasSize" in value) io.github.psd2live.core.recipe.RigRecipe.Legacy else base.recipe,
+            else if ("atlasSize" in value) RigRecipe.Legacy else base.recipe,
         meshOnly = value["meshOnly"]?.jsonPrimitive?.booleanOrNull ?: base.meshOnly,
         generateDeformers = value["generateDeformers"]?.jsonPrimitive?.booleanOrNull ?: base.generateDeformers,
         featureDisplacementEnabled = value["featureDisplacementEnabled"]?.jsonPrimitive?.booleanOrNull ?: base.featureDisplacementEnabled,
@@ -380,7 +380,7 @@ internal object WorkspaceSettingsCodec {
         seeThroughBrows = value["seeThroughBrows"]?.jsonPrimitive?.booleanOrNull ?: if ("atlasSize" in value) false else base.seeThroughBrows,
         seeThroughEyes = value["seeThroughEyes"]?.jsonPrimitive?.booleanOrNull ?: if ("atlasSize" in value) false else base.seeThroughEyes,
         seeThroughOpacity = value["seeThroughOpacity"]?.jsonPrimitive?.floatOrNull?.takeIf { it.isFinite() }
-            ?.coerceIn(io.github.psd2live.core.SeeThroughLayers.OPACITY_RANGE) ?: base.seeThroughOpacity,
+            ?.coerceIn(SeeThroughDefaults.OPACITY_RANGE) ?: base.seeThroughOpacity,
         exportMotions = value["exportMotions"]?.jsonPrimitive?.booleanOrNull ?: base.exportMotions,
         motionBasic = value["motionBasic"]?.jsonPrimitive?.booleanOrNull ?: base.motionBasic,
         motionIdle = value["motionIdle"]?.jsonPrimitive?.booleanOrNull ?: base.motionIdle,

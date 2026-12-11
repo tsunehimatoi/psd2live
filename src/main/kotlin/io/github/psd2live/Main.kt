@@ -28,7 +28,7 @@ import io.github.psd2live.project.WorkspaceStore
 import io.github.psd2live.render.SkiaGpu
 import io.github.psd2live.ui.state.DesktopWorkspace
 import io.github.psd2live.core.PSD2LivePipeline
-import io.github.psd2live.core.PipelineConfig
+import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.core.ProgressListener
 import io.github.psd2live.i18n.AppLanguage
 import io.github.psd2live.i18n.I18n
@@ -97,8 +97,8 @@ fun main(arguments: Array<String>) {
 	val config = PipelineConfig(
 		atlasSize = options.int("--atlas", 4096),
 		meshSpacing = options.int("--mesh-spacing", 64),
-		meshUnits = if (options.flags.contains("--mesh-pixels")) io.github.psd2live.core.MeshUnits.PIXELS
-			else io.github.psd2live.core.MeshUnits.DOCUMENT,
+		meshUnits = if (options.flags.contains("--mesh-pixels")) io.github.psd2live.document.MeshUnits.PIXELS
+			else io.github.psd2live.document.MeshUnits.DOCUMENT,
 		meshWrap = options.float("--mesh-wrap", 0f).takeIf { it.isFinite() }?.coerceIn(io.github.psd2live.core.MeshWrap.range) ?: 0f,
 		headTurnStrength = options.float("--head-strength", 1f),
 		bodyStrength = options.float("--body-strength", 1f),

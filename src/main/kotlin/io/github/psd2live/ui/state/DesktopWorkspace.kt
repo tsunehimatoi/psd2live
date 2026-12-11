@@ -1,5 +1,6 @@
 package io.github.psd2live.ui.state
 
+import io.github.psd2live.core.applyTo
 import io.github.psd2live.application.CanvasAddress
 import io.github.psd2live.application.CanvasVisibility
 import io.github.psd2live.application.CanvasVisibilityCodec
@@ -17,7 +18,7 @@ import io.github.psd2live.application.WorkspaceProjectStep
 import io.github.psd2live.application.WorkspaceSimulationPreview
 import io.github.psd2live.application.WorkspaceSwingPreview
 import io.github.psd2live.core.CubismRuntimeBundle
-import io.github.psd2live.core.PipelineConfig
+import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.history.WorkspaceHistoryTree
 import io.github.psd2live.i18n.tr

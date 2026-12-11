@@ -3,9 +3,9 @@ package io.github.psd2live.application
 import io.github.psd2live.core.modifier.BendAlgorithmPlugin
 import io.github.psd2live.core.modifier.RigModifierAlgorithms
 import io.github.psd2live.core.modifier.RigLegacyBindings
-import io.github.psd2live.core.RigPhysicsEdit
-import io.github.psd2live.core.sim.GlueRole
-import io.github.psd2live.core.sim.RigSimEdit
+import io.github.psd2live.algorithms.physics.RigPhysicsEdit
+import io.github.psd2live.algorithms.simulation.GlueRole
+import io.github.psd2live.algorithms.simulation.RigSimEdit
 import io.github.psd2live.core.sim.SimTextureDirections
 import kotlinx.serialization.json.*
 

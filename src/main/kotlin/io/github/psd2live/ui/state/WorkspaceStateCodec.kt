@@ -1,22 +1,23 @@
 package io.github.psd2live.ui.state
 
+import io.github.psd2live.core.applyTo
 import io.github.psd2live.project.HistoryAnnotation
 import io.github.psd2live.project.WorkspaceAuxiliaryCodec
 import io.github.psd2live.project.WorkspaceAuxiliaryData
 
 import io.github.psd2live.project.ParameterSnapshot
 
-import io.github.psd2live.project.WorkspaceSettingsCodec.encodeFillParameters
-import io.github.psd2live.project.WorkspaceSettingsCodec.decodeFillParameters
-import io.github.psd2live.project.WorkspaceSettingsCodec.mergeFillParameters
-import io.github.psd2live.project.WorkspaceSettingsCodec.encodeRigTuning
-import io.github.psd2live.project.WorkspaceSettingsCodec.decodeRigTuning
-import io.github.psd2live.project.WorkspaceSettingsCodec.mergeRigTuning
-import io.github.psd2live.project.WorkspaceSettingsCodec.decodeMouthCurve
+import io.github.psd2live.document.WorkspaceSettingsCodec.encodeFillParameters
+import io.github.psd2live.document.WorkspaceSettingsCodec.decodeFillParameters
+import io.github.psd2live.document.WorkspaceSettingsCodec.mergeFillParameters
+import io.github.psd2live.document.WorkspaceSettingsCodec.encodeRigTuning
+import io.github.psd2live.document.WorkspaceSettingsCodec.decodeRigTuning
+import io.github.psd2live.document.WorkspaceSettingsCodec.mergeRigTuning
+import io.github.psd2live.document.WorkspaceSettingsCodec.decodeMouthCurve
 
-import io.github.psd2live.core.MeshSettings
-import io.github.psd2live.core.MeshFillAlgorithm
-import io.github.psd2live.core.MeshEdgeMode
+import io.github.psd2live.document.MeshSettings
+import io.github.psd2live.document.MeshFillAlgorithm
+import io.github.psd2live.document.MeshEdgeMode
 
 import io.github.psd2live.ui.CanvasAidColor
 import io.github.psd2live.ui.CanvasAidOptions
@@ -371,8 +372,8 @@ internal object WorkspaceStateCodec {
      * them keep their settings text and revision.
      */
     fun settings(state: PSD2LiveState): JsonObject = buildJsonObject {
-        io.github.psd2live.project.WorkspaceSettingsCodec.encode(state.rawConfig()).forEach { (key, value) -> put(key, value) }
-        state.atlasBudget?.let { put(io.github.psd2live.project.WorkspaceSettingsCodec.ATLAS, io.github.psd2live.project.WorkspaceSettingsCodec.encodeAtlasBudget(it)) }
+        io.github.psd2live.document.WorkspaceSettingsCodec.encode(state.rawConfig()).forEach { (key, value) -> put(key, value) }
+        state.atlasBudget?.let { put(io.github.psd2live.document.WorkspaceSettingsCodec.ATLAS, io.github.psd2live.document.WorkspaceSettingsCodec.encodeAtlasBudget(it)) }
         state.atlasArrangement?.let { put(io.github.psd2live.project.AtlasArrangementCodec.KEY, io.github.psd2live.project.AtlasArrangementCodec.encode(it)) }
     }
     fun encode(state: PSD2LiveState, includeLogs: Boolean = true, includePreviewControls: Boolean = true): JsonObject = buildJsonObject {
@@ -433,7 +434,7 @@ internal object WorkspaceStateCodec {
         put("meshSuppressBoundaryDiagonals", state.meshSuppressBoundaryDiagonals)
         put("meshFillParameters", encodeFillParameters(state.meshFillParameters))
         put("meshUnits", state.meshUnits.name)
-        if (state.meshTrace != io.github.psd2live.core.MeshTrace.CANVAS) put("meshTrace", state.meshTrace.name)
+        if (state.meshTrace != io.github.psd2live.document.MeshTrace.CANVAS) put("meshTrace", state.meshTrace.name)
         if (state.meshAlphaCoverage) put("meshAlphaCoverage", true)
         if (state.meshWrap != 0f) put("meshWrap", state.meshWrap)
         putJsonObject("meshOverrides") {
@@ -456,7 +457,7 @@ internal object WorkspaceStateCodec {
         put("headStrength", state.headStrength)
         put("bodyStrength", state.bodyStrength)
         put("rigTuning", encodeRigTuning(state.rigTuning))
-        if (state.recipe.modern) put(io.github.psd2live.project.WorkspaceSettingsCodec.RIG, io.github.psd2live.project.WorkspaceSettingsCodec.encodeRecipe(state.recipe))
+        if (state.recipe.modern) put(io.github.psd2live.document.WorkspaceSettingsCodec.RIG, io.github.psd2live.document.WorkspaceSettingsCodec.encodeRecipe(state.recipe))
         put("meshOnly", state.meshOnly)
         put("generateDeformers", state.generateDeformers)
         put("featureDisplacementEnabled", state.featureDisplacementEnabled)
@@ -496,7 +497,7 @@ internal object WorkspaceStateCodec {
         put("exportIncludeDisplayInfo", state.exportIncludeDisplayInfo)
         put("exportPixelsPerUnit", state.exportPixelsPerUnit?.let(::JsonPrimitive) ?: JsonNull)
         put("drawOrderStep", state.drawOrderStep)
-        state.atlasBudget?.let { put(io.github.psd2live.project.WorkspaceSettingsCodec.ATLAS, io.github.psd2live.project.WorkspaceSettingsCodec.encodeAtlasBudget(it)) }
+        state.atlasBudget?.let { put(io.github.psd2live.document.WorkspaceSettingsCodec.ATLAS, io.github.psd2live.document.WorkspaceSettingsCodec.encodeAtlasBudget(it)) }
         state.atlasArrangement?.let { put(io.github.psd2live.project.AtlasArrangementCodec.KEY, io.github.psd2live.project.AtlasArrangementCodec.encode(it)) }
         put("exportOptionsExpanded", state.exportOptionsExpanded)
         put("motionSubExpanded", state.motionSubExpanded)
@@ -568,15 +569,15 @@ internal object WorkspaceStateCodec {
         meshFillParameters = decodeFillParameters(value["meshFillParameters"], base.meshFillParameters),
         // Settings saved before mesh units were source pixels; keep them so the same meshes come back.
         meshUnits = value["meshUnits"]?.jsonPrimitive?.contentOrNull
-            ?.let { runCatching { io.github.psd2live.core.MeshUnits.valueOf(it) }.getOrNull() }
-            ?: if ("meshSpacing" in value) io.github.psd2live.core.MeshUnits.PIXELS else base.meshUnits,
+            ?.let { runCatching { io.github.psd2live.document.MeshUnits.valueOf(it) }.getOrNull() }
+            ?: if ("meshSpacing" in value) io.github.psd2live.document.MeshUnits.PIXELS else base.meshUnits,
         // Likewise traced from the canvas view before the texture trace.
         meshTrace = value["meshTrace"]?.jsonPrimitive?.contentOrNull
-            ?.let { runCatching { io.github.psd2live.core.MeshTrace.valueOf(it) }.getOrNull() }
-            ?: if ("meshSpacing" in value) io.github.psd2live.core.MeshTrace.CANVAS else base.meshTrace,
+            ?.let { runCatching { io.github.psd2live.document.MeshTrace.valueOf(it) }.getOrNull() }
+            ?: if ("meshSpacing" in value) io.github.psd2live.document.MeshTrace.CANVAS else base.meshTrace,
         meshAlphaCoverage = value["meshAlphaCoverage"]?.jsonPrimitive?.booleanOrNull
             ?: if ("meshSpacing" in value) false else base.meshAlphaCoverage,
-        meshWrap = value["meshWrap"]?.let(io.github.psd2live.project.WorkspaceSettingsCodec::decodeWrap)
+        meshWrap = value["meshWrap"]?.let(io.github.psd2live.document.WorkspaceSettingsCodec::decodeWrap)
             ?: if ("meshSpacing" in value) 0f else base.meshWrap,
         meshOverrides = value["meshOverrides"]?.jsonObject?.mapNotNull { (k, v) ->
             val obj = v.jsonObject
@@ -594,16 +595,16 @@ internal object WorkspaceStateCodec {
             val suppressBoundaryDiagonals = obj["suppressBoundaryDiagonals"]?.jsonPrimitive?.booleanOrNull ?: false
             k to MeshSettings(outerMargin, edgeMode, edgeWidth, maxEdgeDistance, interiorDensity,
                 fillAlgorithm, suppressBoundaryDiagonals, decodeFillParameters(obj["fillParameters"]),
-                io.github.psd2live.project.WorkspaceSettingsCodec.decodeWrap(obj["wrap"]))
+                io.github.psd2live.document.WorkspaceSettingsCodec.decodeWrap(obj["wrap"]))
         }?.toMap() ?: base.meshOverrides,
         texturePadding = value["texturePadding"]?.jsonPrimitive?.int ?: base.texturePadding,
         alphaThreshold = value["alphaThreshold"]?.jsonPrimitive?.int ?: base.alphaThreshold,
         headStrength = value["headStrength"]?.jsonPrimitive?.float ?: base.headStrength,
         bodyStrength = value["bodyStrength"]?.jsonPrimitive?.float ?: base.bodyStrength,
         rigTuning = decodeRigTuning(value["rigTuning"] ?: value["bodyTuning"], base.rigTuning),
-        recipe = if (io.github.psd2live.project.WorkspaceSettingsCodec.RIG in value)
-            io.github.psd2live.project.WorkspaceSettingsCodec.decodeRecipe(value[io.github.psd2live.project.WorkspaceSettingsCodec.RIG])
-            else if ("atlasSize" in value) io.github.psd2live.core.recipe.RigRecipe.Legacy else base.recipe,
+        recipe = if (io.github.psd2live.document.WorkspaceSettingsCodec.RIG in value)
+            io.github.psd2live.document.WorkspaceSettingsCodec.decodeRecipe(value[io.github.psd2live.document.WorkspaceSettingsCodec.RIG])
+            else if ("atlasSize" in value) io.github.psd2live.document.RigRecipe.Legacy else base.recipe,
         meshOnly = value["meshOnly"]?.jsonPrimitive?.boolean ?: base.meshOnly,
         generateDeformers = value["generateDeformers"]?.jsonPrimitive?.boolean ?: base.generateDeformers,
         mouthOutlineEnabled = value["mouthOutlineEnabled"]?.jsonPrimitive?.boolean ?: base.mouthOutlineEnabled,
@@ -648,9 +649,9 @@ internal object WorkspaceStateCodec {
         } else base.exportPixelsPerUnit,
         // A settings payload without a step is a document generated with consecutive orders.
         drawOrderStep = value["drawOrderStep"]?.jsonPrimitive?.intOrNull?.coerceIn(1, 100)
-            ?: if ("atlasSize" in value) io.github.psd2live.core.LEGACY_DRAW_ORDER_STEP else base.drawOrderStep,
+            ?: if ("atlasSize" in value) io.github.psd2live.document.LEGACY_DRAW_ORDER_STEP else base.drawOrderStep,
         // A settings payload (it always has atlasSize) without a budget means none; other payloads keep base's.
-        atlasBudget = if (io.github.psd2live.project.WorkspaceSettingsCodec.ATLAS in value) io.github.psd2live.project.WorkspaceSettingsCodec.decodeAtlasBudget(value)
+        atlasBudget = if (io.github.psd2live.document.WorkspaceSettingsCodec.ATLAS in value) io.github.psd2live.document.WorkspaceSettingsCodec.decodeAtlasBudget(value)
             else if ("atlasSize" in value) null else base.atlasBudget,
         atlasArrangement = if (io.github.psd2live.project.AtlasArrangementCodec.KEY in value) io.github.psd2live.project.AtlasArrangementCodec.decode(value)
             else if ("atlasSize" in value) null else base.atlasArrangement,

@@ -1,5 +1,7 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.document.*
+import io.github.psd2live.algorithms.swing.*
 import io.github.psd2live.core.*
 import kotlinx.serialization.json.*
 import org.umamo.runtime.model.RuntimeTarget
@@ -96,12 +98,12 @@ internal object WorkspaceSettingsResultTypes {
         listOf("atlasSize", "meshSpacing", "texturePadding", "alphaThreshold").associateWith { s.integer() } +
         listOf("meshOuterMargin", "meshEdgeWidth", "meshMaxEdgeDistance", "meshInteriorDensity", "headStrength", "bodyStrength", "mouthThickness", "seeThroughOpacity").associateWith { s.number() } +
         mapOf("meshEdgeMode" to meshFields.getValue("edgeMode"), "meshFillAlgorithm" to meshFields.getValue("fillAlgorithm"),
-            "meshUnits" to s.choices(*io.github.psd2live.core.MeshUnits.entries.map { it.name }.toTypedArray()),
+            "meshUnits" to s.choices(*io.github.psd2live.document.MeshUnits.entries.map { it.name }.toTypedArray()),
             "meshFillParameters" to fill, "meshOverrides" to s.dictionary(storedMesh), "drawOrderOverrides" to s.dictionary(s.number()),
             "rigTuning" to s.obj(RigTuning.fields.associate { it.id to s.number() }), "mouthShape" to s.choices("flat", "smile", "w", "custom"),
             "mouthCurve" to s.array(s.obj(mapOf("x" to s.number(), "y" to s.number()))), "mouthColor" to s.nullable(s.integer(0, 0xFFFFFF)),
             "runtimeTarget" to s.choices(*RuntimeTarget.entries.map { it.name }.toTypedArray()), "exportPixelsPerUnit" to s.nullable(s.number()),
-            "meshTrace" to s.choices(*io.github.psd2live.core.MeshTrace.entries.map { it.name }.toTypedArray()),
+            "meshTrace" to s.choices(*io.github.psd2live.document.MeshTrace.entries.map { it.name }.toTypedArray()),
             "meshWrap" to s.number(), "meshAlphaCoverage" to s.boolean(), "rig" to RigModuleSchemas.stored)
     /**
      * A canvas-traced project leaves the trace out, one without wrap the wrap, as projects saved before them did, and one

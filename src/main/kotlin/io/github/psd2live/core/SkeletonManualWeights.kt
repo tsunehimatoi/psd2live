@@ -1,124 +1,12 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import kotlinx.serialization.json.*
 import org.umamo.runtime.model.VertexGroup
 import org.umamo.runtime.model.VertexGroupKind
 import org.umamo.runtime.model.DrawableId
 import org.umamo.runtime.model.PuppetModel
 import kotlin.math.hypot
-
-/** Authored samples in rest canvas space. Triangles interpolate new/refined vertices without index assumptions. */
-data class SkeletonWeightMap private constructor(
-    val positions: List<Float>,
-    val triangles: List<Int>,
-    val drawableId: DrawableId,
-    val groups: List<VertexGroup>,
-    private val legacyRows: List<Map<String, Float>>?,
-) {
-    // Rows are a view for the angular solver and the original document/command wire format.
-    val weights: List<Map<String, Float>> by lazy {
-        legacyRows ?: List(positions.size / 2) { i ->
-            buildMap { for (group in groups) if (group.weights[i] > 0f) put(group.name, group.weights[i]) }
-        }
-    }
-
-    init {
-        require(positions.size % 2 == 0 && positions.all(Float::isFinite) && weights.size * 2 == positions.size)
-        require(triangles.size % 3 == 0 && triangles.all { it in weights.indices })
-        require(weights.all { row -> row.all { (id, w) -> id.isNotBlank() && w.isFinite() && w >= 0f } })
-    }
-    private val lookup by lazy { weights.indices.associateBy { positions[it * 2] to positions[it * 2 + 1] } }
-
-    // Refined vertices may miss the exact-position lookup. The pose-independent coefficients
-    // are shared across all queries in this paint stroke, in the original triangle order.
-    private val barycentric by lazy {
-        FloatArray(triangles.size / 3 * 7).also { result ->
-            for (i in triangles.indices step 3) {
-                val a = 2 * triangles[i]
-                val b = 2 * triangles[i + 1]
-                val c = 2 * triangles[i + 2]
-                val j = i / 3 * 7
-                result[j] = positions[c]
-                result[j + 1] = positions[c + 1]
-                result[j + 2] = positions[b + 1] - positions[c + 1]
-                result[j + 3] = positions[c] - positions[b]
-                result[j + 4] = positions[c + 1] - positions[a + 1]
-                result[j + 5] = positions[a] - positions[c]
-                result[j + 6] = result[j + 2] * result[j + 5] + result[j + 3] * (positions[a + 1] - positions[c + 1])
-            }
-        }
-    }
-
-    fun sample(x: Float, y: Float): Map<String, Float>? {
-        lookup[x to y]?.let { return weights[it] }
-        val coefficients = barycentric
-        for (j in coefficients.indices step 7) {
-            val det = coefficients[j + 6]
-            if (kotlin.math.abs(det) < 1e-8f) continue
-            val dx = x - coefficients[j]
-            val dy = y - coefficients[j + 1]
-            val u = (coefficients[j + 2] * dx + coefficients[j + 3] * dy) / det
-            val v = (coefficients[j + 4] * dx + coefficients[j + 5] * dy) / det
-            val w = 1f - u - v
-            if (minOf(u, v, w) < -0.0001f) continue
-            val i = j / 7 * 3
-            val a = triangles[i]
-            val b = triangles[i + 1]
-            val c = triangles[i + 2]
-            val result = mutableMapOf<String, Float>()
-            for ((vertex, factor) in listOf(a to u, b to v, c to w)) for ((id, value) in weights[vertex])
-                result[id] = (result[id] ?: 0f) + value * factor.coerceAtLeast(0f)
-            return result
-        }
-        return null
-    }
-
-    fun remapBones(mapping: Map<String, String?>): SkeletonWeightMap = withRows(weights.map { row ->
-        val next = mutableMapOf<String, Float>()
-        for ((id, w) in row) {
-            val target = if (mapping.containsKey(id)) mapping[id] else id
-            if (target != null) next[target] = (next[target] ?: 0f) + w
-        }
-        next.toMap()
-    })
-
-    fun withPositions(points: List<Float>) = copy(positions = points)
-
-    fun withRows(rows: List<Map<String, Float>>) = fromRows(drawableId, positions, triangles,
-        rows.map { row -> row.filterValues { it != 0f }.toSortedMap() })
-
-    fun forDrawable(id: String): SkeletonWeightMap {
-        val target = DrawableId(id)
-        return if (target == drawableId) this else copy(drawableId = target, groups = groups.map { it.copy(drawableId = target) })
-    }
-
-    fun toJson() = buildJsonObject {
-        putJsonArray("positions") { positions.forEach { add(JsonPrimitive(it)) } }
-        putJsonArray("triangles") { triangles.forEach { add(JsonPrimitive(it)) } }
-        putJsonArray("weights") { weights.forEach { row -> add(buildJsonObject { row.forEach { (id, value) -> put(id, value) } }) } }
-    }
-    companion object {
-        fun fromGroups(positions: List<Float>, triangles: List<Int>, id: DrawableId, groups: List<VertexGroup>): SkeletonWeightMap {
-            require(groups.all { it.drawableId == id && it.kind == VertexGroupKind.BONE && it.weights.size * 2 == positions.size })
-            require(groups.distinctBy { it.name }.size == groups.size)
-            return SkeletonWeightMap(positions, triangles, id, groups.filter { group -> group.weights.any { it > 0f } }.sortedBy { it.name }, null)
-        }
-
-        private fun fromRows(id: DrawableId, positions: List<Float>, triangles: List<Int>, rows: List<Map<String, Float>>): SkeletonWeightMap {
-            require(rows.size * 2 == positions.size)
-            val names = rows.flatMapTo(linkedSetOf()) { it.keys }
-            // Preserve old sparse rows exactly if the normalized channel representation cannot round trip them.
-            if (rows.any { row -> row.keys.toList() != row.keys.sorted() || row.any { (name, weight) -> weight !in 0f..1f || weight == 0f || name.any(Char::isISOControl) } })
-                return SkeletonWeightMap(positions, triangles, id, emptyList(), rows)
-            val groups = names.map { name -> VertexGroup(name, id, VertexGroupKind.BONE, FloatArray(rows.size) { rows[it][name] ?: 0f }) }
-            return fromGroups(positions, triangles, id, groups)
-        }
-
-        fun fromJson(id: String, o: JsonObject) = fromRows(DrawableId(id), o.getValue("positions").jsonArray.map { it.jsonPrimitive.float },
-            o.getValue("triangles").jsonArray.map { it.jsonPrimitive.int },
-            o.getValue("weights").jsonArray.map { row -> row.jsonObject.mapValues { it.value.jsonPrimitive.float } })
-    }
-}
 
 enum class SkeletonWeightBrushMode { ADD, SUBTRACT, REPLACE, SMOOTH }
 enum class SkeletonWeightTransferMode { INTERPOLATE, NEAREST, TOPOLOGY }

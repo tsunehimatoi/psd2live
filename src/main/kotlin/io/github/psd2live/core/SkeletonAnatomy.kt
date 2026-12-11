@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot

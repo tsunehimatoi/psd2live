@@ -29,14 +29,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.psd2live.core.MeshEdgeMode
-import io.github.psd2live.core.MeshFillAlgorithm
-import io.github.psd2live.core.MeshFillParameters
+import io.github.psd2live.document.MeshEdgeMode
+import io.github.psd2live.document.MeshFillAlgorithm
+import io.github.psd2live.document.MeshFillParameters
 import io.github.psd2live.core.MeshResolution
-import io.github.psd2live.core.MeshSettings
-import io.github.psd2live.core.MeshUnits
+import io.github.psd2live.document.MeshSettings
+import io.github.psd2live.document.MeshUnits
 import io.github.psd2live.i18n.tr
-import io.github.psd2live.core.ComponentPalette
+import io.github.psd2live.document.ComponentPalette
 import io.github.psd2live.ui.components.CompactButton
 import io.github.psd2live.ui.components.CompactCheckbox
 import io.github.psd2live.ui.components.CompactDropdown
@@ -242,8 +242,8 @@ private fun MeshUnitsToggle(
 		)
 	}
 	CompactCheckbox(
-		checked = state.meshTrace == io.github.psd2live.core.MeshTrace.TEXTURE,
-		onCheckedChange = { viewModel.setMeshTrace(if (it) io.github.psd2live.core.MeshTrace.TEXTURE else io.github.psd2live.core.MeshTrace.CANVAS) },
+		checked = state.meshTrace == io.github.psd2live.document.MeshTrace.TEXTURE,
+		onCheckedChange = { viewModel.setMeshTrace(if (it) io.github.psd2live.document.MeshTrace.TEXTURE else io.github.psd2live.document.MeshTrace.CANVAS) },
 		label = tr("mesh.settings.traceTexture"),
 		enabled = enabled,
 	)

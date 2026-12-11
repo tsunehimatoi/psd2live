@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import io.github.psd2live.document.TextureOverride
 import io.github.psd2live.document.TexturePin
 import io.github.psd2live.document.WorkspaceSourceLayer

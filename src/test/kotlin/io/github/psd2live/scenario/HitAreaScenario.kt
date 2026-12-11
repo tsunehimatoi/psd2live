@@ -1,7 +1,7 @@
 package io.github.psd2live.scenario
 
 import io.github.psd2live.application.WorkspaceHitAreaEdits
-import io.github.psd2live.core.RigHitArea
+import io.github.psd2live.document.RigHitArea
 import io.github.psd2live.format.compile.CapabilityProfile
 import io.github.psd2live.format.compile.CapabilityScan
 import io.github.psd2live.format.compile.ExportOptions

@@ -1,6 +1,7 @@
 package io.github.psd2live.project
 
-import io.github.psd2live.core.Bounds
+import io.github.psd2live.document.*
+import io.github.psd2live.document.Bounds
 import kotlin.math.abs
 
 /**

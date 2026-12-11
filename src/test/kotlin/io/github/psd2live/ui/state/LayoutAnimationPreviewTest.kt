@@ -1,6 +1,6 @@
 package io.github.psd2live.ui.state
 
-import io.github.psd2live.core.MotionClip
+import io.github.psd2live.algorithms.motion.MotionClip
 import io.github.psd2live.core.MotionClips
 import io.github.psd2live.core.MotionCurveMath
 import io.github.psd2live.core.RigCanvasSupport

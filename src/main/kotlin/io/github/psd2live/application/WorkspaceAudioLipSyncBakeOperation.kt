@@ -2,7 +2,7 @@ package io.github.psd2live.application
 
 import io.github.psd2live.core.AudioLipSyncBake
 import io.github.psd2live.core.LipSyncTracks
-import io.github.psd2live.core.MotionClip
+import io.github.psd2live.algorithms.motion.MotionClip
 import kotlinx.serialization.json.*
 import java.nio.file.Path
 

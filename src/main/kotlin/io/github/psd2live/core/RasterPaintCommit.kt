@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import io.github.psd2live.document.LayerCanvasRect
 import io.github.psd2live.document.WorkspaceSourceArt
 import io.github.psd2live.document.WorkspaceSourceLayer

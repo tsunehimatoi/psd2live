@@ -1,54 +1,20 @@
 package io.github.psd2live.core.interior
 
+import io.github.psd2live.document.interior.*
+import io.github.psd2live.document.interior.InteriorPoint
+import io.github.psd2live.document.interior.InteriorGuide
+import io.github.psd2live.document.interior.InteriorGuidePurpose
+import io.github.psd2live.document.interior.StructureKind
 import io.github.psd2live.core.mesh.Edge
 import io.github.psd2live.core.mesh.Point
 import io.github.psd2live.core.mesh.Triangle
 import io.github.psd2live.core.mesh.cross
 import io.github.psd2live.core.mesh.triangleEdges
-import io.github.psd2live.core.mesh.structure.StructureKind
 import io.github.psd2live.core.mesh.structure.TextureStructure
 import kotlin.math.abs
 
-/** Source-raster coordinates. Neither atlas UVs, document placement nor canvas zoom belong here. */
-internal data class InteriorPoint(val x: Float, val y: Float) {
-	init {
-		require(x.isFinite() && y.isFinite()) { "Interior points must be finite" }
-	}
 
-	internal fun geometry() = Point(x.toDouble(), y.toDouble())
-}
-
-/** Image edges suggest topology only. A user must explicitly mark a guide as a fold. */
-internal enum class InteriorGuidePurpose {
-	TOPOLOGY,
-	FOLD,
-}
-
-internal data class InteriorGuide(
-	val id: String,
-	val points: List<InteriorPoint>,
-	val purpose: InteriorGuidePurpose = InteriorGuidePurpose.TOPOLOGY,
-	/** Fold support radius in source pixels, not screen pixels. */
-	val radius: Float = 16f,
-	val amount: Float = 1f,
-	/** A longitudinal-only crease, as in the reference material binding. */
-	val pitchOnly: Boolean = false,
-	/**
-	 * What the texture analysis took the line for, when it came from one ([TextureStructure]); null for a guide the
-	 * author drew. A detected line stays [InteriorGuidePurpose.TOPOLOGY] until the author marks it a fold.
-	 */
-	val detected: StructureKind? = null,
-) {
-	init {
-		require(id.isNotBlank() && id.none(Char::isISOControl)) { "Interior guide needs an ID" }
-		require(points.size in 2..256 && points.zipWithNext().all { (a, b) -> a != b }) {
-			"Interior guide needs distinct consecutive points"
-		}
-		require(radius.isFinite() && radius > 0 && amount.isFinite() && amount in 0f..2f) {
-			"Invalid fold settings"
-		}
-	}
-}
+internal fun InteriorPoint.geometry() = Point(x.toDouble(), y.toDouble())
 
 /** The first `fold<n>` no guide uses, counting from the guide count: the same name every replay, never a clock. */
 internal fun nextInteriorFoldId(guides: List<InteriorGuide>): String =

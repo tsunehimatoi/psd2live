@@ -1,8 +1,6 @@
 package io.github.psd2live.core
 
 import com.sun.jna.Pointer
-import io.github.psd2live.render.GpuExecutor
-import io.github.psd2live.render.GpuResources
 import java.lang.reflect.Proxy
 import javax.swing.SwingUtilities
 import kotlin.test.*
@@ -44,9 +42,9 @@ class PreviewSessionsTest {
                 else -> null
             }
         } as CubismNativeApi
-        val executor = object : GpuExecutor {
+        val executor = object : PreviewGpuExecutor {
             override val providesContext = false
-            override fun execute(task: (GpuResources?) -> Unit): Boolean { task(null); return true }
+            override fun execute(task: (PreviewGpuResources?) -> Unit): Boolean { task(null); return true }
         }
         return PreviewSessions({}, { statuses += it }, cubismFactory = { frames, status ->
             CubismSdkPreviewSession(frames, status, null,

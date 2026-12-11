@@ -3,7 +3,7 @@ package io.github.psd2live.scenario
 import io.github.psd2live.application.WorkspaceLayoutPreview
 import io.github.psd2live.application.WorkspaceMaterialEdits
 import io.github.psd2live.application.WorkspacePlaybackSessions
-import io.github.psd2live.core.MotionClip
+import io.github.psd2live.algorithms.motion.MotionClip
 import io.github.psd2live.core.MotionClips
 import io.github.psd2live.core.MotionCurveMath
 import io.github.psd2live.core.RigCanvasSupport

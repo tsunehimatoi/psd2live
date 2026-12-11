@@ -18,8 +18,13 @@ internal object RigBuildProfile {
         set(value) { synchronized(this) { requestedRecording = value; updateAlgorithmObserver() } }
 
     private fun updateAlgorithmObserver() {
-        ModifierAlgorithmStages.observer = if (requestedRecording || observationSubscribers != 0) { name, elapsed ->
+        val active = requestedRecording || observationSubscribers != 0
+        ModifierAlgorithmStages.observer = if (active) { name, elapsed ->
             if (recording) add("algorithm stage: $name", elapsed)
+        } else null
+        io.github.psd2live.util.StageProfiler.enabled = active
+        io.github.psd2live.util.StageProfiler.recorder = if (active) { name, elapsed ->
+            if (recording) add(name, elapsed)
         } else null
     }
 
@@ -137,10 +142,8 @@ internal object RigBuildProfile {
 	}
 
     /** Opt-in import measurements include the actual executing thread, without building labels when disabled. */
-    inline fun <T> threadStage(name: String, block: () -> T): T {
-        if (!recording) return block()
-        return stage("$name [${Thread.currentThread().name}]", block)
-    }
+    inline fun <T> threadStage(name: String, block: () -> T): T =
+        io.github.psd2live.util.StageProfiler.threadStage(name, block)
 
 	fun add(name: String, elapsed: Long) {
 		record(name, elapsed)

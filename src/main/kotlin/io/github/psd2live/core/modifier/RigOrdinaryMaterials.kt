@@ -1,5 +1,6 @@
 package io.github.psd2live.core.modifier
 
+import io.github.psd2live.document.*
 import io.github.psd2live.core.*
 import org.umamo.format.art.SourceArt
 import org.umamo.format.art.LayerBlend

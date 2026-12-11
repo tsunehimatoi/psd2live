@@ -1,6 +1,7 @@
 package io.github.psd2live.core
 
-import io.github.psd2live.project.WorkspaceSettingsCodec
+import io.github.psd2live.document.*
+import io.github.psd2live.document.WorkspaceSettingsCodec
 import kotlinx.serialization.json.*
 import org.umamo.runtime.model.PuppetModel
 

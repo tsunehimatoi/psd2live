@@ -2,7 +2,7 @@ package io.github.psd2live.core.modifier
 
 import io.github.psd2live.format.compile.RigIrBinary
 import io.github.psd2live.format.model.RigIR
-import io.github.psd2live.core.sim.RigSimEdit
+import io.github.psd2live.algorithms.simulation.RigSimEdit
 import org.umamo.runtime.model.PuppetModel
 import java.security.MessageDigest
 
@@ -49,7 +49,7 @@ object SimulationInput {
         return "simulation-v2:" + fingerprint(input)
     }
 
-    fun simulationMatches(rig: RigIR, edit: io.github.psd2live.core.sim.RigSimEdit, expected: String?): Boolean =
+    fun simulationMatches(rig: RigIR, edit: io.github.psd2live.algorithms.simulation.RigSimEdit, expected: String?): Boolean =
         expected == null || expected == if (expected.startsWith("simulation-v2:")) simulationFingerprint(rig, edit) else fingerprint(rig)
 
 }

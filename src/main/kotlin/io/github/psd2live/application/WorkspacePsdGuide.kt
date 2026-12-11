@@ -1,5 +1,6 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.document.*
 import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.ModifierPartConfig
 import io.github.psd2live.core.modifier.ModifierStatus
@@ -102,7 +103,7 @@ internal class WorkspacePsdGuide(
             config
         }
         val stored = sourceConfig["values"]?.jsonObject.orEmpty()
-        return io.github.psd2live.core.recipe.RigModules.FACE_DEPTH_TURN.knobs.associate { knob ->
+        return io.github.psd2live.document.RigModules.FACE_DEPTH_TURN.knobs.associate { knob ->
             knob.id to (stored[knob.id]?.jsonPrimitive?.floatOrNull ?: knob.default)
         }
     }

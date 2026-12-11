@@ -1,12 +1,13 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import io.github.psd2live.application.mergeProjectSettings
-import io.github.psd2live.core.recipe.ModuleChoice
-import io.github.psd2live.core.recipe.ModuleTier
-import io.github.psd2live.core.recipe.RigModule
-import io.github.psd2live.core.recipe.RigModules
-import io.github.psd2live.core.recipe.RigRecipe
-import io.github.psd2live.project.WorkspaceSettingsCodec
+import io.github.psd2live.document.ModuleChoice
+import io.github.psd2live.document.ModuleTier
+import io.github.psd2live.document.RigModule
+import io.github.psd2live.document.RigModules
+import io.github.psd2live.document.RigRecipe
+import io.github.psd2live.document.WorkspaceSettingsCodec
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
@@ -32,7 +33,7 @@ class RigRecipeTest {
 	}
 
 	@Test fun aRigValueShowsOnlyWhileItMovesSomething() {
-		val face = io.github.psd2live.core.recipe.RecipeSubject(listOf(io.github.psd2live.core.recipe.RecipeSubject.Piece(SemanticTag.FACE, Side.NONE, null)))
+		val face = io.github.psd2live.document.RecipeSubject(listOf(io.github.psd2live.document.RecipeSubject.Piece(SemanticTag.FACE, Side.NONE, null)))
 		val modern = PipelineConfig()
 		assertFalse(RigModules.tuningInEffect("faceTurn", modern, face), "the turn's style draws the face's turn")
 		assertTrue(RigModules.tuningInEffect("headShellTurn", modern, face), "the head container still turns")

@@ -161,7 +161,7 @@ internal class WorkspaceOperations(private val workspace: WorkspaceBackend,
                 workspace.exportModel(request.text("state"), request.text("output_directory"))
             }
         }
-        val exportTargets = io.github.psd2live.core.ExportService.registry(io.github.psd2live.core.PipelineConfig()).targets
+        val exportTargets = io.github.psd2live.core.ExportService.registry(io.github.psd2live.document.PipelineConfig()).targets
             .filterNot { it.id in io.github.psd2live.core.ExportService.experimental }
         val targets = exportTargets.map { it.id }
         // Each target's keys as `key=<values> (default)`, so an agent need not find the CLI to learn them.

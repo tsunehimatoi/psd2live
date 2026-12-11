@@ -28,10 +28,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.psd2live.core.PhysicsInput
-import io.github.psd2live.core.PhysicsOutput
-import io.github.psd2live.core.PhysicsSourceType
-import io.github.psd2live.core.RigPhysicsEdit
+import io.github.psd2live.algorithms.physics.PhysicsInput
+import io.github.psd2live.algorithms.physics.PhysicsOutput
+import io.github.psd2live.algorithms.physics.PhysicsSourceType
+import io.github.psd2live.algorithms.physics.RigPhysicsEdit
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.CompactButton
 import io.github.psd2live.ui.components.IconAdd

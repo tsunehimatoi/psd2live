@@ -3,7 +3,7 @@ package io.github.psd2live.application
 import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.project.config
-import io.github.psd2live.project.WorkspaceSettingsCodec
+import io.github.psd2live.document.WorkspaceSettingsCodec
 import kotlinx.serialization.json.*
 
 /** Finish source import after artwork splitting/naming, without replacing any existing bindings. */

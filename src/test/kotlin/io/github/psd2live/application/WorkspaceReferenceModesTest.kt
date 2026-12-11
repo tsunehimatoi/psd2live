@@ -1,6 +1,6 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.project.LayerCanvasRect
+import io.github.psd2live.document.LayerCanvasRect
 import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.scenario.Characters
 import kotlinx.coroutines.runBlocking

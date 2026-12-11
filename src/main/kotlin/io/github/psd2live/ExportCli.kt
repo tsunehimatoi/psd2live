@@ -1,7 +1,7 @@
 package io.github.psd2live
 
 import io.github.psd2live.core.ExportService
-import io.github.psd2live.core.PipelineConfig
+import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.format.compile.TargetSetting
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Path

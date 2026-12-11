@@ -245,7 +245,7 @@ internal data class RigModifierStack(
     }
 
     /** Insert once for pre-skin documents. A removed or materialized node must stay removed. */
-    fun withSkeleton(spec: io.github.psd2live.core.SkeletonSpec?): RigModifierStack {
+    fun withSkeleton(spec: io.github.psd2live.document.SkeletonSpec?): RigModifierStack {
         if (spec == null ||
             "skeleton-skin" in retiredIds || appliedCapabilities.any { it.type == SkeletonSkinModifier.TYPE }) return this
         val targets = spec.bones.flatMap { it.drawableIds }.distinct().map { ModifierTarget("mesh", it) }
@@ -276,6 +276,15 @@ internal data class RigModifierStack(
     companion object {
         // Reject unknown state rather than silently discard ownership or a newer algorithm's configuration.
         private val codec = Json { encodeDefaults = true }
+        init {
+            io.github.psd2live.document.RigModifierHooks.validator = { fromJson(it) }
+            io.github.psd2live.document.RigModifierHooks.skeletonSync = { json, spec ->
+                val stack = fromJson(json)
+                val next = stack.withSkeleton(spec)
+                if (next === stack) json else next.toJson()
+            }
+        }
+        fun decodePluginReference(value: JsonObject): ModifierPluginReference = codec.decodeFromJsonElement(value)
         fun fromJson(value: JsonObject): RigModifierStack = codec.decodeFromJsonElement(serializer(), value)
 
         /** Read only lock metadata when archiving a history whose snapshots are still lazy. */

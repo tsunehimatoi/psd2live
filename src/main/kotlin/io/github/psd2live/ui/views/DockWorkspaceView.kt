@@ -1,5 +1,6 @@
 package io.github.psd2live.ui.views
 
+import io.github.psd2live.core.finish
 import io.github.psd2live.ui.theme.Spacing
 import io.github.psd2live.ui.theme.Corners
 import io.github.psd2live.ui.theme.Motion

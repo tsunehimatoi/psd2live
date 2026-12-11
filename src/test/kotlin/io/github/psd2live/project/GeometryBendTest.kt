@@ -1,5 +1,6 @@
 package io.github.psd2live.project
 
+import io.github.psd2live.document.*
 import io.github.psd2live.application.WorkspaceDocumentCommands
 import io.github.psd2live.application.WorkspaceDocumentOperation
 import io.github.psd2live.application.WorkspaceModifierPlan
@@ -8,11 +9,11 @@ import io.github.psd2live.application.WorkspaceRuntime
 import io.github.psd2live.bridge.PuppetIr
 import io.github.psd2live.core.AtlasPagePng
 import io.github.psd2live.core.IrGeometryEvaluator
-import io.github.psd2live.core.PipelineConfig
-import io.github.psd2live.core.RigEditOverlay
+import io.github.psd2live.document.PipelineConfig
+import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.core.RigGeometryTools
 import io.github.psd2live.core.RigIrCompiler
-import io.github.psd2live.core.RigParameterEdit
+import io.github.psd2live.document.RigParameterEdit
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.format.compile.Compiler

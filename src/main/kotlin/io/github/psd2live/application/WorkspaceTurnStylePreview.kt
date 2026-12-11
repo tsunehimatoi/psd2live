@@ -1,6 +1,6 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.core.CanvasViewport
+import io.github.psd2live.document.CanvasViewport
 import io.github.psd2live.core.RigCanvasSupport
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.StandardParameters

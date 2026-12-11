@@ -1,11 +1,11 @@
 package io.github.psd2live.core.fit
 
 import io.github.psd2live.core.ClassifiedLayer
-import io.github.psd2live.core.SemanticTag
-import io.github.psd2live.core.Side
-import io.github.psd2live.core.RasterDigest
+import io.github.psd2live.document.SemanticTag
+import io.github.psd2live.document.Side
+import io.github.psd2live.document.RasterDigest
 import io.github.psd2live.core.modifier.RigSourceCapture
-import io.github.psd2live.core.recipe.EyePartOverride
+import io.github.psd2live.document.EyePartOverride
 import java.security.MessageDigest
 
 typealias EyeRegion = io.github.psd2live.algorithms.binding.EyeRegion

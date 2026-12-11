@@ -1,5 +1,6 @@
 package io.github.psd2live.project
 
+import io.github.psd2live.document.*
 import io.github.psd2live.document.AtlasArrangement
 import io.github.psd2live.document.ArrangedTile
 import io.github.psd2live.document.TextureFootprint

@@ -1,11 +1,9 @@
-package io.github.psd2live.project
+package io.github.psd2live.document
 
-import io.github.psd2live.core.Side
-import io.github.psd2live.core.fit.EyePoint
-import io.github.psd2live.core.fit.EyeRegion
-import io.github.psd2live.core.fit.EyePrimitive
-import io.github.psd2live.core.fit.EyeContact
-import io.github.psd2live.core.recipe.EyePartOverride
+import io.github.psd2live.algorithms.binding.EyePoint
+import io.github.psd2live.algorithms.binding.EyeRegion
+import io.github.psd2live.algorithms.binding.EyePrimitive
+import io.github.psd2live.algorithms.binding.EyeContact
 import kotlinx.serialization.json.*
 
 internal object EyePartOverrideCodec {

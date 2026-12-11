@@ -1,6 +1,6 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.core.Bounds
+import io.github.psd2live.document.Bounds
 import kotlinx.serialization.json.*
 import java.awt.geom.AffineTransform
 import kotlin.math.*

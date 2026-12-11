@@ -4,7 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
-import io.github.psd2live.project.LayerTransform
+import io.github.psd2live.document.LayerTransform
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2

@@ -1,5 +1,6 @@
 package io.github.psd2live.core.interior
 
+import io.github.psd2live.document.interior.*
 import java.util.Base64
 import kotlin.math.abs
 import kotlin.math.max

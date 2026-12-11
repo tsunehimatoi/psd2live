@@ -1,9 +1,9 @@
 package io.github.psd2live.ui
 
 import androidx.compose.ui.geometry.Offset
-import io.github.psd2live.core.SkeletonBone
+import io.github.psd2live.document.SkeletonBone
 import io.github.psd2live.core.SkeletonRig
-import io.github.psd2live.core.SkeletonSpec
+import io.github.psd2live.document.SkeletonSpec
 import io.github.psd2live.core.SkeletonWeights
 import kotlin.math.atan2
 import kotlin.math.cos

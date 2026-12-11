@@ -2,12 +2,12 @@ package io.github.psd2live.tools
 
 import io.github.psd2live.core.AdaptiveMeshGenerator
 import io.github.psd2live.core.CanvasDensity
-import io.github.psd2live.core.MeshEdgeMode
-import io.github.psd2live.core.MeshFillAlgorithm
+import io.github.psd2live.document.MeshEdgeMode
+import io.github.psd2live.document.MeshFillAlgorithm
 import io.github.psd2live.core.MeshResolution
-import io.github.psd2live.core.MeshSettings
-import io.github.psd2live.core.MeshTrace
-import io.github.psd2live.project.WorkspaceSourceLayer
+import io.github.psd2live.document.MeshSettings
+import io.github.psd2live.document.MeshTrace
+import io.github.psd2live.document.WorkspaceSourceLayer
 import org.umamo.format.art.ChannelMask
 import org.umamo.format.art.LayerBlend
 import org.umamo.format.art.LayerBounds
@@ -290,7 +290,7 @@ class ReadmeShowcaseTool {
 	// ---- generated rig ----
 
 	/** [model] posed at [values] over canvas [rect], as an image [size] pixels on its longer side, transparent. */
-	private fun pose(model: io.github.psd2live.core.RigPreviewModel, values: Map<String, Float>, rect: io.github.psd2live.core.Bounds, size: Int): BufferedImage {
+	private fun pose(model: io.github.psd2live.core.RigPreviewModel, values: Map<String, Float>, rect: io.github.psd2live.document.Bounds, size: Int): BufferedImage {
 		val layers = model.rig.layerIdByDrawableId.values.toSet()
 		val view = io.github.psd2live.application.WorkspaceViewRenderer.modelComposite(model, "r", values, layers, emptySet(),
 			io.github.psd2live.project.WorkspaceViewFrame.CanvasRect(rect), io.github.psd2live.project.WorkspaceViewBackground.TRANSPARENT,
@@ -309,19 +309,19 @@ class ReadmeShowcaseTool {
 		g.font = Look.mono(12.5f); g.color = Look.meta; g.drawString(meta, x + 12, y + h + 42)
 	}
 
-	private fun headRect(model: io.github.psd2live.core.RigPreviewModel): io.github.psd2live.core.Bounds {
+	private fun headRect(model: io.github.psd2live.core.RigPreviewModel): io.github.psd2live.document.Bounds {
 		val face = model.analysis.layers.first { it.source.name == "face" }.source.bounds
 		val cx = face.left + face.width / 2f; val cy = face.top + face.height * 0.42f
 		val half = face.width * 1.25f
-		return io.github.psd2live.core.Bounds(cx - half, cy - half, cx + half, cy + half)
+		return io.github.psd2live.document.Bounds(cx - half, cy - half, cx + half, cy + half)
 	}
 
-	private fun bodyRect(model: io.github.psd2live.core.RigPreviewModel, margin: Float = 0.04f): io.github.psd2live.core.Bounds {
+	private fun bodyRect(model: io.github.psd2live.core.RigPreviewModel, margin: Float = 0.04f): io.github.psd2live.document.Bounds {
 		val boxes = model.analysis.layers.filter { it.opaquePixels > 0 }.map { it.source.bounds }
 		val l = boxes.minOf { it.left }.toFloat(); val t = boxes.minOf { it.top }.toFloat()
 		val r = boxes.maxOf { it.left + it.width }.toFloat(); val b = boxes.maxOf { it.top + it.height }.toFloat()
 		val m = (b - t) * margin
-		return io.github.psd2live.core.Bounds(l - m * 3, t - m, r + m * 3, b + m)
+		return io.github.psd2live.document.Bounds(l - m * 3, t - m, r + m * 3, b + m)
 	}
 
 	private fun samples() = listOf("tml", "ds").map { Sample(it, java.nio.file.Path.of("examples/$it/psd-input/$it.psd")) }
@@ -363,7 +363,7 @@ class ReadmeShowcaseTool {
 		header(g, 40, 30, "Generated facial parameters", "Fitted lids, brows and mouth as generated: the lids close along the head's own level, brows move the lids, the mouth opens in stages")
 		for ((m, model) in models.withIndex()) {
 			val head = headRect(model)
-			val rect = io.github.psd2live.core.Bounds(head.left + head.width * 0.18f, head.top + head.height * 0.22f, head.right - head.width * 0.18f, head.bottom - head.height * 0.14f)
+			val rect = io.github.psd2live.document.Bounds(head.left + head.width * 0.18f, head.top + head.height * 0.22f, head.right - head.width * 0.18f, head.bottom - head.height * 0.14f)
 			for ((c, pose) in poses.withIndex()) {
 				val shot = pose(model, pose.second, rect, 460)
 				picture(g, 40 + c * (cell + gap), 110 + m * (cell + 54 + gap), cell, cell, shot, pose.first,
@@ -428,8 +428,8 @@ class ReadmeShowcaseTool {
 			io.github.psd2live.application.WorkspaceSourceImporter(runtime).importPsd(path.toAbsolutePath(), null, runtime.state.value.state)
 			var captured = runtime.capture()
 			var document = captured.document; var current = captured.model
-			for (tag in listOf(io.github.psd2live.core.SemanticTag.LEGWEAR, io.github.psd2live.core.SemanticTag.FOOTWEAR)) {
-				val layer = current.analysis.layers.firstOrNull { it.semantic.tag == tag && it.semantic.side == io.github.psd2live.core.Side.NONE } ?: continue
+			for (tag in listOf(io.github.psd2live.document.SemanticTag.LEGWEAR, io.github.psd2live.document.SemanticTag.FOOTWEAR)) {
+				val layer = current.analysis.layers.firstOrNull { it.semantic.tag == tag && it.semantic.side == io.github.psd2live.document.Side.NONE } ?: continue
 				val plan = io.github.psd2live.application.WorkspacePartitionEdits.componentPlan(current, layer.source.id.raw) ?: continue
 				val mid = plan.components.let { c -> (c.minOf { it.centerX } + c.maxOf { it.centerX }) / 2f }
 				println("${layer.source.name} islands: ${plan.components.map { it.centerX }}")
@@ -449,18 +449,18 @@ class ReadmeShowcaseTool {
 			skeletal to spec
 		}
 		println("leg params: ${model.rig.puppet.parameters.map { it.id.raw }.filter { it.startsWith("ParamLeg") }}")
-		val shins = skeleton.bones.filter { it.role == io.github.psd2live.core.BoneRole.SHIN }
+		val shins = skeleton.bones.filter { it.role == io.github.psd2live.document.BoneRole.SHIN }
 		require(shins.isNotEmpty()) { "no shin bones: ${skeleton.bones.map { it.id }}" }
 		println("shins: ${shins.map { "${it.id} ${it.parameterId} ${it.minAngle}..${it.maxAngle}" }}")
-		val thighs = skeleton.bones.filter { it.role == io.github.psd2live.core.BoneRole.THIGH }
+		val thighs = skeleton.bones.filter { it.role == io.github.psd2live.document.BoneRole.THIGH }
 		val character = model.analysis.anchors.character
-		val legs = io.github.psd2live.core.Bounds(character.left, thighs.minOf { it.headY } - character.height * 0.02f, character.right, character.bottom + character.height * 0.01f)
+		val legs = io.github.psd2live.document.Bounds(character.left, thighs.minOf { it.headY } - character.height * 0.02f, character.right, character.bottom + character.height * 0.01f)
 		val shin = shins.first()
 		val thigh = skeleton.bones.single { it.id == shin.parentId }
 		val w = 220; val h = 330; val gap = 14
 		val radius = minOf(thigh.length, shin.length) * 0.42f
 		val kh = radius * 1.25f; val kw = kh * w / h
-		val knee = io.github.psd2live.core.Bounds(shin.headX - kw, shin.headY - kh, shin.headX + kw, shin.headY + kh)
+		val knee = io.github.psd2live.document.Bounds(shin.headX - kw, shin.headY - kh, shin.headX + kw, shin.headY + kh)
 		val shinAngles = listOf(0f, 60f, 120f).map { it.coerceIn(shin.minAngle, shin.maxAngle) }
 		val kneeAngles = listOf(0f, 30f, 120f).map { it.coerceIn(shin.minAngle, shin.maxAngle) }
 		val (image, g) = canvas(40 + 6 * (w + gap) + 26, 120 + h + 54 + 40)
@@ -502,9 +502,9 @@ class ReadmeShowcaseTool {
 		}
 		val steps = (duration * 40).toInt()
 		val times = (0..steps).map { it * duration / steps }
-		val clip = io.github.psd2live.core.MotionClip("ReadmeOrbit", "ReadmeOrbit", duration = duration, fadeIn = 0f, fadeOut = 0f, curves = listOf(
-			io.github.psd2live.core.MotionCurve("ParamBodyAngleX", times.map { io.github.psd2live.core.MotionKey(it, body(it).first.toFloat(), io.github.psd2live.core.MotionInterpolation.LINEAR) }),
-			io.github.psd2live.core.MotionCurve("ParamBodyAngleY", times.map { io.github.psd2live.core.MotionKey(it, body(it).second.toFloat(), io.github.psd2live.core.MotionInterpolation.LINEAR) })))
+		val clip = io.github.psd2live.algorithms.motion.MotionClip("ReadmeOrbit", "ReadmeOrbit", duration = duration, fadeIn = 0f, fadeOut = 0f, curves = listOf(
+			io.github.psd2live.algorithms.motion.MotionCurve("ParamBodyAngleX", times.map { io.github.psd2live.algorithms.motion.MotionKey(it, body(it).first.toFloat(), io.github.psd2live.algorithms.motion.MotionInterpolation.LINEAR) }),
+			io.github.psd2live.algorithms.motion.MotionCurve("ParamBodyAngleY", times.map { io.github.psd2live.algorithms.motion.MotionKey(it, body(it).second.toFloat(), io.github.psd2live.algorithms.motion.MotionInterpolation.LINEAR) })))
 		for (raw in setting("PSD2LIVE_ORBIT_PROJECTS", "").split(',').filter { it.isNotBlank() }) {
 			val path = java.nio.file.Path.of(raw.trim())
 			val name = path.fileName.toString().substringBefore('.')
@@ -530,7 +530,7 @@ class ReadmeShowcaseTool {
 	 * Each simulation's meshes at rest, washed in their pin weight (Blender's ramp, as the editor shows it) at twice the
 	 * exported frames' pixels: build/tools/readme-orbit/<name>-pins/pins-<i>.png, the simulations listed in pins.txt.
 	 */
-	private fun pinMap(puppet: org.umamo.runtime.model.PuppetModel, sims: List<io.github.psd2live.core.sim.RigSimEdit>, frames: File, dir: File) {
+	private fun pinMap(puppet: org.umamo.runtime.model.PuppetModel, sims: List<io.github.psd2live.algorithms.simulation.RigSimEdit>, frames: File, dir: File) {
 		val first = ImageIO.read(frames.listFiles { f -> f.extension == "png" }!!.minBy { it.name })
 		val zoom = 2
 		val scale = zoom * first.width / puppet.canvasWidth

@@ -43,8 +43,8 @@ import androidx.compose.ui.unit.sp
 import io.github.psd2live.core.PhysicsEngine
 import io.github.psd2live.core.PhysicsAudition
 import io.github.psd2live.core.PhysicsAuditionFrame
-import io.github.psd2live.core.PhysicsSourceType
-import io.github.psd2live.core.RigPhysicsEdit
+import io.github.psd2live.algorithms.physics.PhysicsSourceType
+import io.github.psd2live.algorithms.physics.RigPhysicsEdit
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.CompactIconButton
 import io.github.psd2live.ui.components.IconReset

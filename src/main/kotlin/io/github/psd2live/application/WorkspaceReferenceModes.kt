@@ -4,11 +4,11 @@ import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.StableIds
 import io.github.psd2live.document.canvasRect
 import io.github.psd2live.document.transform
-import io.github.psd2live.project.LayerCanvasRect
+import io.github.psd2live.document.LayerCanvasRect
 import io.github.psd2live.project.WorkspaceDocument
-import io.github.psd2live.project.WorkspaceSourceArt
-import io.github.psd2live.project.WorkspaceSourceLayer
-import io.github.psd2live.project.normalizedRotation
+import io.github.psd2live.document.WorkspaceSourceArt
+import io.github.psd2live.document.WorkspaceSourceLayer
+import io.github.psd2live.document.normalizedRotation
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive

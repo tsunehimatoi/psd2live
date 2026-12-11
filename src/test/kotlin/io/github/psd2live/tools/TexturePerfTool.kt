@@ -5,10 +5,10 @@ import io.github.psd2live.application.WorkspaceRuntime
 import io.github.psd2live.application.WorkspaceSourceImporter
 import io.github.psd2live.application.WorkspaceTextureCommands
 import io.github.psd2live.application.WorkspaceTextureEdit
-import io.github.psd2live.core.PipelineConfig
+import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.project.MutationAuthor
-import io.github.psd2live.project.TexturePin
+import io.github.psd2live.document.TexturePin
 import io.github.psd2live.project.config
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test

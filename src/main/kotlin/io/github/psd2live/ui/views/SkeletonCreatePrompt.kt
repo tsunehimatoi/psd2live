@@ -12,7 +12,7 @@ import androidx.compose.runtime.produceState
 import io.github.psd2live.application.WorkspaceDocumentOperation
 import io.github.psd2live.application.WorkspacePartitionEdits
 import io.github.psd2live.application.WorkspacePsdGuide
-import io.github.psd2live.core.Side
+import io.github.psd2live.document.Side
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import kotlinx.serialization.json.JsonObject

@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import org.umamo.render.eval.CpuDeformationEvaluator

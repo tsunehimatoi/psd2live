@@ -1,7 +1,7 @@
 package io.github.psd2live.application
 
 import io.github.psd2live.core.StableIds
-import io.github.psd2live.project.LayerCanvasRect
+import io.github.psd2live.document.LayerCanvasRect
 import io.github.psd2live.project.MaterialItem
 import io.github.psd2live.project.MaterialKind
 import io.github.psd2live.project.WorkspaceDocument

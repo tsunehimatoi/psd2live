@@ -1,9 +1,9 @@
 package io.github.psd2live.core.fit
 
-import io.github.psd2live.core.Bounds
+import io.github.psd2live.document.Bounds
 import io.github.psd2live.core.ClassifiedLayer
-import io.github.psd2live.core.PartRole
-import io.github.psd2live.core.SemanticTag
+import io.github.psd2live.document.PartRole
+import io.github.psd2live.document.SemanticTag
 import io.github.psd2live.algorithms.binding.ChainKind
 import io.github.psd2live.algorithms.binding.ChainMotion
 import org.umamo.runtime.model.ParameterId

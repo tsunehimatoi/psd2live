@@ -1,10 +1,11 @@
 package io.github.psd2live.ui
 
+import io.github.psd2live.document.interior.*
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
-import io.github.psd2live.core.CanvasViewport
+import io.github.psd2live.document.CanvasViewport
 import io.github.psd2live.core.textureLayer
 import io.github.psd2live.core.interior.*
 import io.github.psd2live.i18n.tr

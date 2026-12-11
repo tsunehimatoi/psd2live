@@ -1,7 +1,7 @@
 package io.github.psd2live.application
 
 import io.github.psd2live.core.PhysicsPresets
-import io.github.psd2live.core.RigPhysicsEdit
+import io.github.psd2live.algorithms.physics.RigPhysicsEdit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow

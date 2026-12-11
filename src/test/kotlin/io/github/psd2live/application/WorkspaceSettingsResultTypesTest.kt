@@ -1,7 +1,7 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.core.PipelineConfig
-import io.github.psd2live.project.WorkspaceSettingsCodec
+import io.github.psd2live.document.PipelineConfig
+import io.github.psd2live.document.WorkspaceSettingsCodec
 import kotlin.test.Test
 import kotlin.test.assertEquals
 

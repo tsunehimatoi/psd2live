@@ -1,7 +1,7 @@
 package io.github.psd2live.ui
 
 import io.github.psd2live.application.PsdGuideBindings
-import io.github.psd2live.core.Side
+import io.github.psd2live.document.Side
 import io.github.psd2live.scenario.Characters
 import io.github.psd2live.tools.output
 import io.github.psd2live.tools.renderPng

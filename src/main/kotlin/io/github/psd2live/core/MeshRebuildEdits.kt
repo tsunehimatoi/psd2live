@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import kotlinx.serialization.json.*
 
 /** Drops mesh edits whose vertex references belong to the mesh that was replaced. */

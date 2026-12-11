@@ -1,5 +1,6 @@
-﻿package io.github.psd2live.core
+package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import io.github.psd2live.core.mesh.EdgeBandBuilder
 import io.github.psd2live.core.mesh.Edge
 import io.github.psd2live.core.mesh.GEOMETRY_EPSILON

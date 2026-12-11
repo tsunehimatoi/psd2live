@@ -1,6 +1,5 @@
 package io.github.psd2live.project
 
-import io.github.psd2live.core.modifier.ModifierPluginReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -198,7 +197,7 @@ internal class OpenedProject(
     val store: WorkspaceStore,
     /** The archive's format version; a v1 project migrates to v2 on its next save. */
     val formatVersion: Int = ProjectFormatV2.VERSION,
-    val pluginReferences: Set<ModifierPluginReference> = emptySet(),
+    val pluginReferences: Set<JsonObject> = emptySet(),
 ) : AutoCloseable {
     private var owned = true
     fun transferDirectory(): Path {

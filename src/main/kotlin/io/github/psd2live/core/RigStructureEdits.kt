@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import kotlinx.serialization.json.*
 import kotlin.math.abs
 import org.umamo.edit.withParameterCreated

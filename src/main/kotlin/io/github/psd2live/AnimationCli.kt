@@ -1,5 +1,6 @@
 package io.github.psd2live
 
+import io.github.psd2live.algorithms.motion.*
 import io.github.psd2live.application.AUDIO_LIP_SYNC_BAKE
 import io.github.psd2live.application.PHYSICS_MOTION_BAKE
 import io.github.psd2live.application.HeadlessPresentation

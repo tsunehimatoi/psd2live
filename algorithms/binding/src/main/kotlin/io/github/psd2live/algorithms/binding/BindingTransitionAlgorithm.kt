@@ -1,7 +1,7 @@
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.algorithms.physics.PhysicsGroups
-import io.github.psd2live.core.RigPhysicsEdit
+import io.github.psd2live.algorithms.physics.RigPhysicsEdit
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.format.compile.RigIrBinary
 import io.github.psd2live.format.model.Parameter

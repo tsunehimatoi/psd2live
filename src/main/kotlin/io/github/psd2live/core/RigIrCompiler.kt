@@ -1,5 +1,8 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
+import io.github.psd2live.algorithms.motion.*
+import io.github.psd2live.algorithms.physics.*
 import io.github.psd2live.format.model.AdvancedIR
 import io.github.psd2live.format.model.Bytes
 import io.github.psd2live.format.model.Clip
@@ -13,7 +16,7 @@ import io.github.psd2live.bridge.PuppetIr
 import io.github.psd2live.core.modifier.RigModifierAlgorithms
 import io.github.psd2live.core.modifier.ModifierPluginCatalog
 import io.github.psd2live.core.modifier.RigModifierStack
-import io.github.psd2live.core.sim.RigSimEdit
+import io.github.psd2live.algorithms.simulation.RigSimEdit
 import io.github.psd2live.core.sim.SimExport
 import kotlinx.serialization.json.*
 

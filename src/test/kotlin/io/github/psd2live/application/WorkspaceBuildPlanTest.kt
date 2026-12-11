@@ -1,10 +1,10 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.core.PipelineConfig
-import io.github.psd2live.core.RigEditOverlay
+import io.github.psd2live.document.PipelineConfig
+import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.project.WorkspaceDocument
-import io.github.psd2live.project.WorkspaceSourceArt
+import io.github.psd2live.document.WorkspaceSourceArt
 import kotlinx.serialization.json.*
 import kotlin.test.*
 

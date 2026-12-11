@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.binding.BodyStance
 import io.github.psd2live.algorithms.binding.LegacyBodyMotion
 
@@ -191,20 +192,15 @@ internal object SkeletonRig {
 	 * record of what the bake did to the objects the key leaves out. Seeding it makes a later [generate] with the
 	 * same inputs hit as if this process had baked it; with other inputs the key differs and it is never used.
 	 */
-	class StoredBake(
-		val key: String,
-		val spec: String,
-		val output: io.github.psd2live.format.model.RigIR,
-		val drawables: List<String>,
-		val deformers: List<String>,
-		val unread: List<String>,
-		val reparentedDrawables: Map<String, String?>,
-		val reparentedDeformers: Map<String, String?>,
-		val exact: String?,
-	)
+	typealias StoredBake = io.github.psd2live.document.SkeletonStoredBake
 
-	/** Version of the bake and its key; raise it whenever the bake or what the key covers changes. */
-	const val BAKE_VERSION = "skeleton-8"
+	const val BAKE_VERSION = io.github.psd2live.document.SkeletonBakeMemo.BAKE_VERSION
+
+	init {
+		io.github.psd2live.document.SkeletonBakeMemo.exporter = ::storedBakeForJson
+		io.github.psd2live.document.SkeletonBakeMemo.seeder = ::seed
+		io.github.psd2live.document.SkeletonBakeMemo.drainPending().forEach(::seed)
+	}
 
 	private const val CACHE_CAPACITY = 4
 	private val bakes = object : LinkedHashMap<String, Bake>(16, 0.75f, true) {
@@ -382,8 +378,9 @@ internal object SkeletonRig {
 		private set
 
 	/** The most recently used bake of [spec], to store with a project whose head has that skeleton; null when none. */
-	fun storedBake(spec: SkeletonSpec): StoredBake? {
-		val text = spec.toJson().toString()
+	fun storedBake(spec: SkeletonSpec): StoredBake? = storedBakeForJson(spec.toJson().toString())
+
+	private fun storedBakeForJson(text: String): StoredBake? {
 		val (key, bake) = synchronized(bakes) { bakes.entries.lastOrNull { it.value.spec == text }?.toPair() } ?: return null
 		val output = bake.output.copy(atlas = org.umamo.runtime.model.PuppetAtlas.Empty, sources = emptyList(), deformPaths = emptyList())
 		// A hit takes every unread drawable and deformer from its new base ([rebased]): only their ids and order matter.

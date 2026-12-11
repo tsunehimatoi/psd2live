@@ -1,6 +1,6 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.core.RigPhysicsEdit
+import io.github.psd2live.algorithms.physics.RigPhysicsEdit
 import kotlinx.serialization.json.*
 
 internal object WorkspacePhysicsPresetSchemas {

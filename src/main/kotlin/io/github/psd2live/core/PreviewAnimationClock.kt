@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import org.umamo.runtime.model.ParameterId
 import kotlin.math.PI
 import kotlin.math.exp

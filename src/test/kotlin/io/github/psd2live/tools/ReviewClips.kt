@@ -117,9 +117,9 @@ internal object ReviewClips {
 			e.name to e.entries.associate { entry ->
 				val rest = if (entry.parameterId == "ParamEyeLOpen" || entry.parameterId == "ParamEyeROpen") 1f else 0f
 				entry.parameterId to when (entry.blend) {
-					io.github.psd2live.core.ExpressionBlend.OVERWRITE -> entry.value
-					io.github.psd2live.core.ExpressionBlend.ADD -> rest + entry.value
-					io.github.psd2live.core.ExpressionBlend.MULTIPLY -> rest * entry.value
+					io.github.psd2live.document.ExpressionBlend.OVERWRITE -> entry.value
+					io.github.psd2live.document.ExpressionBlend.ADD -> rest + entry.value
+					io.github.psd2live.document.ExpressionBlend.MULTIPLY -> rest * entry.value
 				}
 			}
 		},

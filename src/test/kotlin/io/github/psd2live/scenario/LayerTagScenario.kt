@@ -1,5 +1,6 @@
 package io.github.psd2live.scenario
 
+import io.github.psd2live.document.*
 import io.github.psd2live.core.*
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject

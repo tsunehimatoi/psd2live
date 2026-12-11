@@ -1,12 +1,12 @@
 package io.github.psd2live.application
 
 import io.github.psd2live.core.IrFrameRenderer
-import io.github.psd2live.core.RigEditOverlay
+import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.core.RigIrCompiler
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.format.compile.FrameSpec
-import io.github.psd2live.project.WorkspaceSourceArt
+import io.github.psd2live.document.WorkspaceSourceArt
 import io.github.psd2live.project.WorkspaceSourceGroup
 import io.github.psd2live.scenario.Characters
 import org.umamo.format.art.LayerBlend

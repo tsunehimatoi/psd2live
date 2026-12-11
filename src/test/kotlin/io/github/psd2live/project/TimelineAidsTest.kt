@@ -1,5 +1,6 @@
 package io.github.psd2live.project
 
+import io.github.psd2live.algorithms.motion.*
 import io.github.psd2live.application.*
 import io.github.psd2live.core.*
 import io.github.psd2live.ui.state.PSD2LiveState

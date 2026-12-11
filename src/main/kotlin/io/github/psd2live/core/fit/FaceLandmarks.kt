@@ -1,10 +1,10 @@
 package io.github.psd2live.core.fit
 
 import io.github.psd2live.core.ClassifiedLayer
-import io.github.psd2live.core.PartRole
+import io.github.psd2live.document.PartRole
 import io.github.psd2live.core.PartRoles
-import io.github.psd2live.core.SemanticTag
-import io.github.psd2live.core.Side
+import io.github.psd2live.document.SemanticTag
+import io.github.psd2live.document.Side
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos

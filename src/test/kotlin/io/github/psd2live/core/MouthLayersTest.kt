@@ -1,12 +1,13 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import io.github.psd2live.core.fit.FittedMouth
 import io.github.psd2live.core.fit.MouthFit
 import io.github.psd2live.core.fit.MouthFitting
 import io.github.psd2live.core.fit.MouthOptions
 import io.github.psd2live.algorithms.binding.MouthRig
 import io.github.psd2live.algorithms.binding.MouthRig.Follow
-import io.github.psd2live.project.WorkspaceSourceLayer
+import io.github.psd2live.document.WorkspaceSourceLayer
 import org.umamo.format.art.ChannelMask
 import org.umamo.format.art.LayerBlend
 import org.umamo.format.art.LayerBounds
@@ -246,7 +247,7 @@ class MouthLayersTest {
 			(drawn("teeth", 14, 20, 50, 25).source as WorkspaceSourceLayer).copy(name = "上牙", order = 3),
 			(drawn("opening", 10, 20, 54, 40).source as WorkspaceSourceLayer).copy(name = "口腔", order = 4, opacity = 0f),
 		)
-		val source = io.github.psd2live.project.WorkspaceSourceArt(64, 64, layers, emptyList())
+		val source = io.github.psd2live.document.WorkspaceSourceArt(64, 64, layers, emptyList())
 		val preview = PSD2LivePipeline().buildPreview(source, PipelineConfig(atlasSize = 256, generatePhysics = false, exportMoc3 = false))
 		val rig = preview.rig
 		val tongueId = rig.layerIdByDrawableId.entries.single { it.value == "tongue" && it.key !in rig.copiedDrawableIds }.key
@@ -270,7 +271,7 @@ class MouthLayersTest {
 		assertTrue(readback.maskedBy.isEmpty())
 		assertEquals(0f, readback.opacity)
 		val document = io.github.psd2live.project.WorkspaceDocument(source, emptyMap(), emptySet(), emptyMap(), emptyMap(), RigEditOverlay(),
-			settings = io.github.psd2live.project.WorkspaceSettingsCodec.encode(preview.config))
+			settings = io.github.psd2live.document.WorkspaceSettingsCodec.encode(preview.config))
 		io.github.psd2live.scenario.Studio.run(temp, checks = emptySet()) {
 			open(document)
 			val savedCopies = now.model.rig.copiedDrawableIds
@@ -289,12 +290,12 @@ class MouthLayersTest {
 		)
 		val rearTongue = layers.single { it.id.raw == "tongue" }.copy(
 			id = LayerId("tongue-rear"), order = 3)
-		val source = io.github.psd2live.project.WorkspaceSourceArt(64, 64,
+		val source = io.github.psd2live.document.WorkspaceSourceArt(64, 64,
 			layers.map { if (it.id.raw == "opening") it.copy(order = 4) else it } + rearTongue, emptyList())
 		val document = io.github.psd2live.project.WorkspaceDocument(source, emptyMap(), emptySet(), emptyMap(), emptyMap(),
 			RigEditOverlay(modifierStack = io.github.psd2live.core.modifier.RigModifierStack().toJson()),
-			settings = io.github.psd2live.project.WorkspaceSettingsCodec.encode(PipelineConfig(exportMoc3 = false,
-				recipe = io.github.psd2live.core.recipe.RigRecipe.Modern)))
+			settings = io.github.psd2live.document.WorkspaceSettingsCodec.encode(PipelineConfig(exportMoc3 = false,
+				recipe = io.github.psd2live.document.RigRecipe.Modern)))
 		val (_, preview) = io.github.psd2live.application.WorkspacePresetInitialization.prepare(document,
 			io.github.psd2live.application.WorkspaceRasterWork.Direct)
 		val entry = assertNotNull(preview.modifierEvaluation?.entries?.singleOrNull { it.instance.type in setOf("mouth.tongue", "mouth") })
@@ -320,7 +321,7 @@ class MouthLayersTest {
 		val visibleBase = (drawn("mouth", 14, 24, 50, 38).source as WorkspaceSourceLayer).copy(name = "嘴", order = 0, opacity = 1f)
 		val swapOpen = (drawn("swap-open", 10, 16, 54, 48).source as WorkspaceSourceLayer).copy(name = "张嘴", order = 1, opacity = 0f)
 		val swapTeeth = (drawn("swap-teeth", 16, 20, 48, 30).source as WorkspaceSourceLayer).copy(name = "上牙", order = 2, opacity = 0f)
-		val source = io.github.psd2live.project.WorkspaceSourceArt(64, 64, listOf(visibleBase, swapOpen, swapTeeth), emptyList())
+		val source = io.github.psd2live.document.WorkspaceSourceArt(64, 64, listOf(visibleBase, swapOpen, swapTeeth), emptyList())
 		val preview = PSD2LivePipeline().buildPreview(source, PipelineConfig(atlasSize = 256, generatePhysics = false, exportMoc3 = false))
 		val evaluator = org.umamo.render.eval.CpuDeformationEvaluator()
 		val open = evaluator.evaluate(preview.rig.puppet, mapOf(StandardParameters.MOUTH_OPEN to 1f))
@@ -401,7 +402,7 @@ class MouthLayersTest {
 	@Test fun closedLineSwapsOutWhenAnOpenMouthIsFitted() {
 		val cavity = (drawn("cavity", 12, 18, 52, 42).source as WorkspaceSourceLayer).copy(name = "口腔", order = 0)
 		val seam = (drawn("seam", 14, 29, 50, 31).source as WorkspaceSourceLayer).copy(name = "嘴唇中线", order = 1)
-		val source = io.github.psd2live.project.WorkspaceSourceArt(64, 64, listOf(cavity, seam), emptyList())
+		val source = io.github.psd2live.document.WorkspaceSourceArt(64, 64, listOf(cavity, seam), emptyList())
 		val preview = PSD2LivePipeline().buildPreview(source, PipelineConfig(atlasSize = 256, generatePhysics = false, exportMoc3 = false))
 		val seamDrawable = preview.rig.puppet.drawables.single { preview.rig.layerIdByDrawableId[it.id.raw] == "seam" }
 		val evaluator = org.umamo.render.eval.CpuDeformationEvaluator()

@@ -4,9 +4,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
-import io.github.psd2live.core.CanvasViewport
-import io.github.psd2live.core.sim.RigSimEdit
-import io.github.psd2live.core.sim.SimKind
+import io.github.psd2live.document.CanvasViewport
+import io.github.psd2live.algorithms.simulation.RigSimEdit
+import io.github.psd2live.algorithms.simulation.SimKind
 import io.github.psd2live.core.sim.SimMeshTextureDirections
 import io.github.psd2live.core.sim.SimTextureDirections
 import io.github.psd2live.core.sim.SimTriangleDirection

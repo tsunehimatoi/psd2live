@@ -1,5 +1,6 @@
 package io.github.psd2live.ui.views
 
+import io.github.psd2live.core.idRenames
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -60,9 +61,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.psd2live.core.MotionClip
+import io.github.psd2live.algorithms.motion.MotionClip
 import io.github.psd2live.core.MotionClips
-import io.github.psd2live.core.MotionPresetSettings
+import io.github.psd2live.document.MotionPresetSettings
 import io.github.psd2live.core.MotionPresets
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.CompactButton

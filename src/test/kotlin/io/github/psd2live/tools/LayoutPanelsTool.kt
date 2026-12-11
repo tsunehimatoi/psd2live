@@ -126,7 +126,7 @@ class LayoutPanelsTool {
 					Thread.sleep(100)
 				}
 				val dropped = vm.state.value.analysis!!.source.layers.last()
-				val rect = io.github.psd2live.project.LayerCanvasRect.of(dropped.bounds)
+				val rect = io.github.psd2live.document.LayerCanvasRect.of(dropped.bounds)
 				println("LAYOUT PANELS drop placed ${dropped.id.raw} centred at (${rect.left + rect.width / 2}, ${rect.top + rect.height / 2}); expected (200, 200)")
 				check(kotlin.math.abs(rect.left + rect.width / 2 - 200f) <= 1f && kotlin.math.abs(rect.top + rect.height / 2 - 200f) <= 1f) { "the drop landed elsewhere" }
 				shot("dropped")

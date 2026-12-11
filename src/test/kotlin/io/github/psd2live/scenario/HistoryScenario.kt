@@ -1,7 +1,7 @@
 package io.github.psd2live.scenario
 
 import io.github.psd2live.core.RigCheckpoint
-import io.github.psd2live.core.RigEditOverlay
+import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.project.WorkspaceRevisions
 import org.junit.jupiter.api.io.TempDir
 import org.umamo.runtime.model.DrawableId

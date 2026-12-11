@@ -1,9 +1,10 @@
 package io.github.psd2live.core.sim
 
+import io.github.psd2live.algorithms.simulation.*
 import io.github.psd2live.core.PhysicsEngine
-import io.github.psd2live.core.PhysicsInput
+import io.github.psd2live.algorithms.physics.PhysicsInput
 import io.github.psd2live.core.PhysicsKernel
-import io.github.psd2live.core.PhysicsSourceType
+import io.github.psd2live.algorithms.physics.PhysicsSourceType
 import org.umamo.runtime.model.Parameter
 import org.umamo.runtime.model.ParameterId
 import kotlin.math.PI

@@ -1,5 +1,6 @@
 package io.github.psd2live.core.modifier
 
+import io.github.psd2live.algorithms.swing.*
 import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.source.ModifierParameterContext
 import kotlinx.serialization.json.buildJsonObject

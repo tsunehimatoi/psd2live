@@ -1,5 +1,6 @@
 package io.github.psd2live.ui.state
 
+import io.github.psd2live.core.finish
 import java.util.UUID
 import java.util.prefs.Preferences
 import kotlin.test.Test

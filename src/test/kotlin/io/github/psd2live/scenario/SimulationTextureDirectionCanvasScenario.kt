@@ -1,13 +1,13 @@
 package io.github.psd2live.scenario
 
 import androidx.compose.ui.geometry.Offset
-import io.github.psd2live.core.CanvasViewport
-import io.github.psd2live.core.MeshSettings
+import io.github.psd2live.document.CanvasViewport
+import io.github.psd2live.document.MeshSettings
 import io.github.psd2live.core.RigCanvasSupport
-import io.github.psd2live.core.sim.RigSimEdit
-import io.github.psd2live.core.sim.SimCollider
-import io.github.psd2live.core.sim.SimKind
-import io.github.psd2live.core.sim.SimMaterial
+import io.github.psd2live.algorithms.simulation.RigSimEdit
+import io.github.psd2live.algorithms.simulation.SimCollider
+import io.github.psd2live.algorithms.simulation.SimKind
+import io.github.psd2live.algorithms.simulation.SimMaterial
 import io.github.psd2live.core.sim.SimScene
 import io.github.psd2live.core.sim.SimTextureDirections
 import io.github.psd2live.core.sim.SimulationCatalog
@@ -228,7 +228,7 @@ class SimulationTextureDirectionCanvasScenario {
 				savedTopology = bakedHorizontal.textureDirections.single().topology
 				savedPaintedCount = bakedHorizontal.textureDirections.single().triangles.size
 				savedHorizontalFingerprint = assertNotNull(bakedHorizontal.bake).fingerprint
-				val verticalFingerprint = io.github.psd2live.core.sim.SimBake.fingerprint(vm.state.value.previewModel!!.rig.puppet, verticalSim)
+				val verticalFingerprint = io.github.psd2live.algorithms.simulation.SimBake.fingerprint(vm.state.value.previewModel!!.rig.puppet, verticalSim)
 				assertNotEquals(verticalFingerprint, savedHorizontalFingerprint, "horizontal and vertical painted grain produce distinct bake fingerprints")
 
 				workspace.save(projectFile)

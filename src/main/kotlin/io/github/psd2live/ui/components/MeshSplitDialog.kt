@@ -24,7 +24,7 @@ import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.psd2live.core.Side
+import io.github.psd2live.document.Side
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.state.AppPrompt
 import io.github.psd2live.ui.state.AppSettings

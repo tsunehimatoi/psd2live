@@ -1,12 +1,13 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.binding.EyeRig
 import io.github.psd2live.algorithms.binding.LidFadeInputs
 import io.github.psd2live.core.fit.*
 import io.github.psd2live.core.modifier.ModifierAlgorithmContext
 import io.github.psd2live.core.recipe.*
-import io.github.psd2live.project.WorkspaceSourceArt
-import io.github.psd2live.project.WorkspaceSourceLayer
+import io.github.psd2live.document.WorkspaceSourceArt
+import io.github.psd2live.document.WorkspaceSourceLayer
 import kotlinx.serialization.json.jsonObject
 import org.umamo.format.art.*
 import kotlin.math.abs

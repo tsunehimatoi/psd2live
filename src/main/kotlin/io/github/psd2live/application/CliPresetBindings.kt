@@ -1,13 +1,16 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.core.recipe.of
+import io.github.psd2live.document.*
+import io.github.psd2live.algorithms.motion.*
 import io.github.psd2live.algorithms.binding.MouthOutlineOwner
 import io.github.psd2live.algorithms.binding.ScaffoldParts
 import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.RigLegacyBindings
 import io.github.psd2live.core.modifier.RigModifierChains
 import io.github.psd2live.core.modifier.RigModifierStack
-import io.github.psd2live.core.recipe.RecipeSubject
-import io.github.psd2live.core.recipe.RigModules
+import io.github.psd2live.document.RecipeSubject
+import io.github.psd2live.document.RigModules
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.project.WorkspaceDocument
 import org.umamo.format.art.SourceArt

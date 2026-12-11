@@ -1,5 +1,8 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.document.*
+import io.github.psd2live.algorithms.motion.*
+import io.github.psd2live.algorithms.swing.*
 import io.github.psd2live.core.PhysicsCatalog
 
 import io.github.psd2live.core.*
@@ -216,10 +219,10 @@ internal class WorkspaceReadSession(
         return captured.model.rig.skeletonBinding?.issues
             ?: io.github.psd2live.core.quality.SkeletonBindingQuality.issues(captured.model.rig.puppet, captured.document.rigEdits.skeleton)
     }
-    override fun simulationBakeStale(sim: io.github.psd2live.core.sim.RigSimEdit): Boolean = capture().let {
+    override fun simulationBakeStale(sim: io.github.psd2live.algorithms.simulation.RigSimEdit): Boolean = capture().let {
         io.github.psd2live.core.sim.SimulationCatalog.stale(it.document.rigEdits, it.model.rig.puppet, sim)
     }
-    override fun listSimulations(): List<io.github.psd2live.core.sim.RigSimEdit> = io.github.psd2live.core.sim.SimulationCatalog.entries(capture().document.rigEdits)
+    override fun listSimulations(): List<io.github.psd2live.algorithms.simulation.RigSimEdit> = io.github.psd2live.core.sim.SimulationCatalog.entries(capture().document.rigEdits)
     override fun physicsFps(): Int = capture().document.rigEdits.physicsFps
     override fun activePhysics() = PhysicsCatalog.active(capture().model)
     override fun previewSession(): JsonObject = PreviewSessions.encode(pose)
@@ -521,7 +524,7 @@ internal class WorkspaceReadSession(
             progress = progress, cancelled = cancelled)
         return buildJsonObject {
             put("id", id)
-            putJsonArray("motions") { for (result in results) add(io.github.psd2live.core.sim.SimMotionCheck(result.motion, result.check).toJson()) }
+            putJsonArray("motions") { for (result in results) add(io.github.psd2live.algorithms.simulation.SimMotionCheck(result.motion, result.check).toJson()) }
         }
     }
 

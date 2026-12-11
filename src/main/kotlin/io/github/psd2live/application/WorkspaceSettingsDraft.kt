@@ -11,7 +11,7 @@ internal object WorkspaceSettingsDraft {
             "seeThroughBrows", "seeThroughEyes", "seeThroughOpacity", "exportMotions",
             "motionBasic", "motionIdle", "motionBlink", "motionNod", "motionShake", "motionSkeleton",
             "generatePhysics", "physicsFrontHair", "physicsBackHair", "physicsEyeJelly")
-        return JsonObject(io.github.psd2live.project.WorkspaceSettingsCodec.encode(io.github.psd2live.core.PipelineConfig()).filterKeys { it in keys })
+        return JsonObject(io.github.psd2live.document.WorkspaceSettingsCodec.encode(io.github.psd2live.document.PipelineConfig()).filterKeys { it in keys })
     }
 
     // These switches can release an authored pose. Keep their transitions, including off then on.

@@ -1,5 +1,6 @@
 package io.github.psd2live.scenario
 
+import io.github.psd2live.document.*
 import io.github.psd2live.agent.AgentToolCatalog
 import io.github.psd2live.agent.AgentToolProfile
 import io.github.psd2live.application.*

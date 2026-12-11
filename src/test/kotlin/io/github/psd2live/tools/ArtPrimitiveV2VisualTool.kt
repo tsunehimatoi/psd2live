@@ -7,7 +7,7 @@ import io.github.psd2live.application.WorkspaceRuntime
 import io.github.psd2live.application.WorkspaceSourceImporter
 import io.github.psd2live.core.ArtPrimitiveJournal
 import io.github.psd2live.core.ArtPrimitiveV2
-import io.github.psd2live.core.Bounds
+import io.github.psd2live.document.Bounds
 import io.github.psd2live.core.RigCheckpoint
 import io.github.psd2live.core.RigPreviewModel
 import kotlinx.coroutines.runBlocking

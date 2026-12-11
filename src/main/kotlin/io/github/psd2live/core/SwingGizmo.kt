@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.algorithms.swing.*
 import org.umamo.runtime.model.Deformer
 import org.umamo.runtime.model.ParameterId
 import org.umamo.runtime.model.PuppetModel

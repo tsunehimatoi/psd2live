@@ -1,6 +1,6 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.project.WorkspaceSettingsCodec
+import io.github.psd2live.document.WorkspaceSettingsCodec
 import kotlinx.serialization.json.*
 
 /** Nested patches preserve omitted generation inputs; invalid changes never produce a draft. */
@@ -69,11 +69,11 @@ internal fun validateProjectSettings(merged: JsonObject, changes: JsonObject) {
             key in booleans -> require(value.jsonPrimitive.booleanOrNull != null) { "$key must be boolean" }
             key == "mouthColor" -> require(value == JsonNull || value.jsonPrimitive.intOrNull?.let { it in 0..0xFFFFFF } == true) { "mouthColor must be RGB or null" }
             key == "mouthCurve" -> require(WorkspaceSettingsCodec.decodeMouthCurve(value) != null) { "Invalid mouth curve" }
-            key == "meshFillAlgorithm" -> require(io.github.psd2live.core.MeshFillAlgorithm.entries.any { it.name == value.jsonPrimitive.content }) { "Unknown mesh fill algorithm" }
+            key == "meshFillAlgorithm" -> require(io.github.psd2live.document.MeshFillAlgorithm.entries.any { it.name == value.jsonPrimitive.content }) { "Unknown mesh fill algorithm" }
             key == "mouthShape" -> require(value.jsonPrimitive.content in setOf("flat", "smile", "w", "custom")) { "Unknown mouth shape" }
-            key == "meshEdgeMode" -> require(io.github.psd2live.core.MeshEdgeMode.entries.any { it.name == value.jsonPrimitive.content }) { "Unknown mesh edge mode" }
-            key == "meshUnits" -> require(io.github.psd2live.core.MeshUnits.entries.any { it.name == value.jsonPrimitive.content }) { "Unknown mesh units" }
-            key == "meshTrace" -> require(io.github.psd2live.core.MeshTrace.entries.any { it.name == value.jsonPrimitive.content }) { "Unknown mesh trace" }
+            key == "meshEdgeMode" -> require(io.github.psd2live.document.MeshEdgeMode.entries.any { it.name == value.jsonPrimitive.content }) { "Unknown mesh edge mode" }
+            key == "meshUnits" -> require(io.github.psd2live.document.MeshUnits.entries.any { it.name == value.jsonPrimitive.content }) { "Unknown mesh units" }
+            key == "meshTrace" -> require(io.github.psd2live.document.MeshTrace.entries.any { it.name == value.jsonPrimitive.content }) { "Unknown mesh trace" }
             key == "runtimeTarget" -> require(org.umamo.runtime.model.RuntimeTarget.entries.any { it.name == value.jsonPrimitive.content }) { "Unknown runtime target" }
         }
     }

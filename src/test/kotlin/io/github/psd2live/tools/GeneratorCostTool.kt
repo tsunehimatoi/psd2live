@@ -1,11 +1,13 @@
 package io.github.psd2live.tools
 
+import io.github.psd2live.document.*
+import io.github.psd2live.algorithms.swing.*
 import io.github.psd2live.core.*
-import io.github.psd2live.core.sim.RigSimEdit
+import io.github.psd2live.algorithms.simulation.RigSimEdit
 import io.github.psd2live.core.sim.SimAuthoring
 import io.github.psd2live.core.sim.SimBaker
 import io.github.psd2live.core.sim.SimGenerator
-import io.github.psd2live.core.sim.SimKind
+import io.github.psd2live.algorithms.simulation.SimKind
 import io.github.psd2live.format.compile.document.ContentHash
 import io.github.psd2live.bridge.PuppetIr
 import kotlin.test.Test

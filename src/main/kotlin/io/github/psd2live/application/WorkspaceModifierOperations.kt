@@ -2,7 +2,7 @@ package io.github.psd2live.application
 
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.modifier.*
-import io.github.psd2live.core.sim.RigSimEdit
+import io.github.psd2live.algorithms.simulation.RigSimEdit
 import kotlinx.serialization.json.*
 
 internal fun registerModifierOperations(registry: WorkspaceOperationRegistry, workspace: WorkspaceBackend, jobs: WorkspaceJobs) {

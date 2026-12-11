@@ -1,5 +1,6 @@
 package io.github.psd2live.tools
 
+import io.github.psd2live.document.*
 import io.github.psd2live.core.*
 import io.github.psd2live.scenario.*
 import org.junit.jupiter.api.BeforeEach

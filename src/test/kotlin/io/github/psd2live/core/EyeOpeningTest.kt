@@ -1,10 +1,11 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import io.github.psd2live.core.fit.EyeFit
 import io.github.psd2live.core.fit.EyeModules
 import io.github.psd2live.core.fit.EyeOptions
 import io.github.psd2live.algorithms.binding.EyeRig
-import io.github.psd2live.core.recipe.RigModules
+import io.github.psd2live.document.RigModules
 import org.umamo.runtime.eval.scalarAt
 import org.umamo.runtime.model.ChannelGrids
 import org.umamo.runtime.model.FormChannel

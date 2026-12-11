@@ -3,8 +3,8 @@ package io.github.psd2live.ui
 import io.github.psd2live.application.PsdGuideBindings
 import io.github.psd2live.application.WorkspacePsdGuide
 import io.github.psd2live.core.MeshComponentSplit
-import io.github.psd2live.core.SemanticTag
-import io.github.psd2live.core.Side
+import io.github.psd2live.document.SemanticTag
+import io.github.psd2live.document.Side
 import io.github.psd2live.core.StandardParameters
 import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.document.WorkspaceSourceLayer

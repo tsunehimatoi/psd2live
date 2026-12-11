@@ -1,10 +1,11 @@
 package io.github.psd2live.core
 
-import io.github.psd2live.project.WorkspaceDocument
+import io.github.psd2live.document.*
 import io.github.psd2live.document.WorkspaceSourceArt
 import io.github.psd2live.document.WorkspaceSourceLayer
 import io.github.psd2live.document.canvasRect
 import org.umamo.format.art.LayerRaster
+import org.umamo.format.art.SourceArt
 import kotlin.math.roundToInt
 
 /**
@@ -35,11 +36,21 @@ internal object LayerImageReplace {
 	 * [document] with layer [layerId]'s raster replaced by [raster] laid onto its unchanged canvas rectangle
 	 * by [fit]. The pixels before the first replacement or paint become the generation input.
 	 */
-	fun replace(document: WorkspaceDocument, layerId: String, raster: LayerRaster, fit: Fit): WorkspaceDocument {
+	data class Result(val source: SourceArt, val generationSource: SourceArt?)
+
+	fun replace(
+		documentSource: SourceArt,
+		documentGenerationSource: SourceArt?,
+		rigEdits: io.github.psd2live.document.RigEditOverlay,
+		meshTrace: io.github.psd2live.document.MeshTrace,
+		layerId: String,
+		raster: LayerRaster,
+		fit: Fit,
+	): Result {
 		require(raster.width > 0 && raster.height > 0) { "Replacement raster is empty" }
 		require(raster.rgba.size.toLong() == raster.width.toLong() * raster.height * 4) { "Replacement raster does not match its size" }
 		require(raster.width.toLong() * raster.height <= MAX_PIXELS) { "Replacement raster exceeds ${MAX_PIXELS / (1024 * 1024)} megapixels" }
-		val layers = document.source.layers
+		val layers = documentSource.layers
 		val index = layers.indexOfFirst { it.id.raw == layerId }
 		require(index >= 0) { "Unknown source layer: $layerId" }
 		val layer = layers[index]
@@ -50,11 +61,10 @@ internal object LayerImageReplace {
 			Fit.CONTAIN -> contained(raster, rect.width / rect.height)
 		}
 		val replaced = (WorkspaceSourceLayer.copyOf(layer, layer.order) as WorkspaceSourceLayer).copy(raster = laid)
-		val source = WorkspaceSourceArt(document.source.widthPx, document.source.heightPx,
-			layers.mapIndexed { i, old -> if (i == index) replaced else old }, document.source.groups)
-		return document.copy(source = source,
-			generationSource = RigGenerationSource.pinned(document.generationSource, document.source, layer, document.rigEdits,
-				io.github.psd2live.project.WorkspaceSettingsCodec.decode(document.settings).meshTrace))
+		val source = WorkspaceSourceArt(documentSource.widthPx, documentSource.heightPx,
+			layers.mapIndexed { i, old -> if (i == index) replaced else old }, documentSource.groups)
+		return Result(source = source,
+			generationSource = RigGenerationSource.pinned(documentGenerationSource, documentSource, layer, rigEdits, meshTrace))
 	}
 
 	/** [raster] centred on transparent pixels so its aspect ratio becomes [aspect] (width over height). */

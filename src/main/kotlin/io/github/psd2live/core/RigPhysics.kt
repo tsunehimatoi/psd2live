@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.algorithms.physics.*
 import kotlinx.serialization.json.*
 
 /** Where a physics group comes from. Every generated group can be replaced or turned off. */

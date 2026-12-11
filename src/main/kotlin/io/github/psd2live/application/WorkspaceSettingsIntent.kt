@@ -1,13 +1,13 @@
 package io.github.psd2live.application
 
 import io.github.psd2live.core.PhysicsCatalog
-import io.github.psd2live.core.PipelineConfig
+import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.StandardParameters
 import io.github.psd2live.core.RigLayerDeletion
 import io.github.psd2live.core.minimumAtlasSize
 import io.github.psd2live.project.WorkspaceDocument
-import io.github.psd2live.project.WorkspaceSettingsCodec
+import io.github.psd2live.document.WorkspaceSettingsCodec
 import io.github.psd2live.project.WorkspaceSettingsPolicy
 import io.github.psd2live.project.config
 import io.github.psd2live.project.rawConfig

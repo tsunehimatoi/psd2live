@@ -1,5 +1,6 @@
 package io.github.psd2live.core.modifier
 
+import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.binding.BodyStance
 import io.github.psd2live.algorithms.binding.ModelIdRemap
 import io.github.psd2live.core.*

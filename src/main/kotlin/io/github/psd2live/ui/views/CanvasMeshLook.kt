@@ -141,9 +141,9 @@ internal fun DrawScope.drawStructurePreview(preview: io.github.psd2live.ui.state
 	drawMeshWires(wires, MeshLook.Structure, alpha = StructureLook.WIRE_ALPHA)
 	for (line in preview.lines) {
 		val tone = when (line.kind) {
-			io.github.psd2live.core.mesh.structure.StructureKind.FOLD -> StructureLook.Fold
-			io.github.psd2live.core.mesh.structure.StructureKind.SHADE -> StructureLook.Shade
-			io.github.psd2live.core.mesh.structure.StructureKind.PATTERN -> StructureLook.Pattern
+			io.github.psd2live.document.interior.StructureKind.FOLD -> StructureLook.Fold
+			io.github.psd2live.document.interior.StructureKind.SHADE -> StructureLook.Shade
+			io.github.psd2live.document.interior.StructureKind.PATTERN -> StructureLook.Pattern
 		}
 		val points = (0 until line.points.size / 2).map { screen(line.points[it * 2], line.points[it * 2 + 1]) }
 		if (points.size < 2) continue

@@ -1,8 +1,9 @@
 package io.github.psd2live.project
 
-import io.github.psd2live.core.LayerClassificationOverride
-import io.github.psd2live.core.PipelineConfig
-import io.github.psd2live.core.RigEditOverlay
+import io.github.psd2live.document.*
+import io.github.psd2live.document.LayerClassificationOverride
+import io.github.psd2live.document.PipelineConfig
+import io.github.psd2live.document.RigEditOverlay
 import kotlinx.serialization.json.JsonObject
 import org.umamo.format.art.*
 
@@ -15,7 +16,7 @@ data class WorkspaceDocument(
 	val parentOverrides: Map<String, String?>,
 	val rigEdits: RigEditOverlay,
     val settings: kotlinx.serialization.json.JsonObject = kotlinx.serialization.json.JsonObject(emptyMap()),
-	val meshOverrides: Map<String, io.github.psd2live.core.MeshSettings> = emptyMap(),
+	val meshOverrides: Map<String, io.github.psd2live.document.MeshSettings> = emptyMap(),
 	/** Original raster geometry used to generate the rig when subsequent paint keeps its bindings. */
 	val generationSource: SourceArt? = null,
 	/** Pixels at the last explicit mesh rebuild, used by generated contour textures. */

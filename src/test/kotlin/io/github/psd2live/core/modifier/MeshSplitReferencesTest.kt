@@ -1,5 +1,6 @@
 package io.github.psd2live.core.modifier
 
+import io.github.psd2live.document.*
 import io.github.psd2live.algorithm.worker.AlgorithmResultValidation
 import io.github.psd2live.algorithms.binding.MeshSplitAlgorithm
 import io.github.psd2live.algorithms.binding.MeshSplitRejected

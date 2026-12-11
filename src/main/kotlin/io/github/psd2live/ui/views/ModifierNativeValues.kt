@@ -1,5 +1,9 @@
 package io.github.psd2live.ui.views
 
+import io.github.psd2live.algorithms.motion.*
+import io.github.psd2live.algorithms.physics.*
+import io.github.psd2live.algorithms.swing.*
+import io.github.psd2live.algorithms.simulation.*
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VisibilityThreshold

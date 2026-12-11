@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.binding.BrowFittedInputs
 import io.github.psd2live.i18n.tr
 

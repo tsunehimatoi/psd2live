@@ -1,5 +1,6 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.algorithms.physics.*
 import io.github.psd2live.core.*
 import io.github.psd2live.project.WorkspaceDocument
 import kotlinx.serialization.json.*

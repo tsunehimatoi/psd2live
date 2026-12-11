@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import java.text.Normalizer
 import java.util.Locale
 

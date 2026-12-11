@@ -1,8 +1,10 @@
 package io.github.psd2live.render
 
-import io.github.psd2live.core.CanvasViewport
-import io.github.psd2live.core.RigCanvasSupport
-import io.github.psd2live.core.RigInformationOverlay
+import io.github.psd2live.document.Bounds
+import io.github.psd2live.document.CanvasViewport
+import io.github.psd2live.document.DeformPathLook
+import io.github.psd2live.document.RotationNeedle
+import io.github.psd2live.document.WarpLayer
 import java.awt.Color
 import java.awt.geom.Area
 import java.awt.geom.PathIterator
@@ -28,7 +30,7 @@ internal class RigGuides(private val viewport: CanvasViewport) {
 	private fun wy(sy: Float) = ((viewport.offsetY - sy) / viewport.scale).toFloat()
 
 	/** Every lattice with its points, then its corner mark, one warp after another as the Java2D pass paints. */
-	fun warps(layers: List<RigInformationOverlay.WarpLayer>, corners: Map<String, Area>) {
+	fun warps(layers: List<WarpLayer>, corners: Map<String, Area>) {
 		for (layer in layers) {
 			val warp = layer.warp
 			val p = layer.points
@@ -53,7 +55,7 @@ internal class RigGuides(private val viewport: CanvasViewport) {
 	}
 
 	/** The needle [RigInformationOverlay] paints: a shadow, the tapered body with round caps, a white edge and the hub. */
-	fun rotations(needles: List<RigInformationOverlay.RotationNeedle>) {
+	fun rotations(needles: List<RotationNeedle>) {
 		for (needle in needles) {
 			val px = needle.pivot.x; val py = needle.pivot.y
 			val tx = needle.tip.x; val ty = needle.tip.y
@@ -95,7 +97,7 @@ internal class RigGuides(private val viewport: CanvasViewport) {
 	}
 
 	/** [RigCanvasSupport.paintSelectionBounds]'s solid box with its heavier corner brackets. */
-	fun selectionBox(bounds: io.github.psd2live.core.Bounds, color: Color, stroke: Float = 2f, cornerBracketLength: Int = 10) {
+	fun selectionBox(bounds: Bounds, color: Color, stroke: Float = 2f, cornerBracketLength: Int = 10) {
 		val x = viewport.x(bounds.left).toInt().toFloat()
 		val y = (viewport.offsetY + bounds.top * viewport.scale).toInt().toFloat()
 		val w = (bounds.width * viewport.scale).toInt().coerceAtLeast(2).toFloat()
@@ -118,7 +120,7 @@ internal class RigGuides(private val viewport: CanvasViewport) {
 	 * [RigInformationOverlay.paintDeformPaths]'s guides: each curve with its halo, the width and hardness rings
 	 * round its points when asked for, then its points, corners as diamonds.
 	 */
-	fun paths(looks: List<RigInformationOverlay.DeformPathLook>) {
+	fun paths(looks: List<DeformPathLook>) {
 		for (look in looks) {
 			val curve = look.curvePoints
 			if (curve.size >= 2) {

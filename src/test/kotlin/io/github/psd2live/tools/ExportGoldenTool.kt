@@ -2,12 +2,12 @@ package io.github.psd2live.tools
 
 import io.github.psd2live.application.run
 
-import io.github.psd2live.core.MotionClip
-import io.github.psd2live.core.MotionCurve
-import io.github.psd2live.core.MotionInterpolation
-import io.github.psd2live.core.MotionKey
+import io.github.psd2live.algorithms.motion.MotionClip
+import io.github.psd2live.algorithms.motion.MotionCurve
+import io.github.psd2live.algorithms.motion.MotionInterpolation
+import io.github.psd2live.algorithms.motion.MotionKey
 import io.github.psd2live.core.PSD2LivePipeline
-import io.github.psd2live.core.PipelineConfig
+import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.core.SkeletonAutoBuilder
 import java.io.File
 import kotlin.test.Test
@@ -32,7 +32,7 @@ class ExportGoldenTool {
 		val report = StringBuilder()
 		for (sample in listOf("tml", "ds")) {
 			val psd = File("examples/$sample/psd-input/$sample.psd").toPath()
-			val plain = PSD2LivePipeline().buildPreview(psd, if (legacy) PipelineConfig(recipe = io.github.psd2live.core.recipe.RigRecipe.Legacy) else PipelineConfig())
+			val plain = PSD2LivePipeline().buildPreview(psd, if (legacy) PipelineConfig(recipe = io.github.psd2live.document.RigRecipe.Legacy) else PipelineConfig())
 			val skeletal = PSD2LivePipeline().buildPreview(plain.analysis, plain.config.copy(
 				rigEdits = plain.config.rigEdits.copy(skeleton = SkeletonAutoBuilder.build(plain.analysis, plain.rig))))
 			val wave = MotionClip("wave", "Wave", duration = 1.5f, curves = listOf(MotionCurve("ParamAngleX", listOf(MotionKey(0.2f, 0f),

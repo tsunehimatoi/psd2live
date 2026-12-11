@@ -1,5 +1,8 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
+import io.github.psd2live.core.interior.apply as applyInteriorEffect
+import io.github.psd2live.algorithms.swing.*
 import io.github.psd2live.core.sim.SimGenerator
 import io.github.psd2live.format.compile.document.GeneratorGraph
 import io.github.psd2live.format.compile.document.GeneratorNode
@@ -69,7 +72,7 @@ internal object DocumentGenerators {
     }
 
 	fun swingId(swing: RigSwingEdit) = SWING + swing.id
-	fun simulationId(sim: io.github.psd2live.core.sim.RigSimEdit) = SIMULATION + sim.id
+	fun simulationId(sim: io.github.psd2live.algorithms.simulation.RigSimEdit) = SIMULATION + sim.id
 
 	/**
 	 * The graph of [overlay]'s generators. A generated object only one generator may own; should a document
@@ -248,7 +251,7 @@ internal object DocumentGenerators {
 							setOf(effect.target),
 							listOf(drawable),
 						)
-					current = GeneratorReuse.run(node.id, effect, current, reads) { effect.apply(it) }
+					current = GeneratorReuse.run(node.id, effect, current, reads) { effect.applyInteriorEffect(it) }
 				}
 			sims[node.id]?.let { sim ->
 				current = GeneratorReuse.run(node.id, sim, current, simulationReads(current, sim)) {
@@ -280,7 +283,7 @@ internal object DocumentGenerators {
 	 * channels), the parameters and their tree and the runtime target (whether blend shapes are available).
 	 * It writes its parameters, the tree and those meshes.
 	 */
-	fun simulationReads(model: PuppetModel, sim: io.github.psd2live.core.sim.RigSimEdit): GeneratorReuse.Reads {
+	fun simulationReads(model: PuppetModel, sim: io.github.psd2live.algorithms.simulation.RigSimEdit): GeneratorReuse.Reads {
 		val bake = sim.bake?.takeIf { sim.enabled } ?: return GeneratorReuse.Reads.NONE
 		val ids = (sim.targets + bake.vertexCounts.keys).toSortedSet()
 		val byId = HashMap<String, org.umamo.runtime.model.Drawable>().apply { model.drawables.forEach { putIfAbsent(it.id.raw, it) } }

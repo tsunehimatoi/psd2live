@@ -36,7 +36,7 @@ import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.rememberWindowState
 import io.github.psd2live.application.WorkspaceMaterialPixels
 import io.github.psd2live.application.WorkspacePaintSession
-import io.github.psd2live.core.CanvasViewport
+import io.github.psd2live.document.CanvasViewport
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.project.MaterialItem
 import io.github.psd2live.project.MaterialKind

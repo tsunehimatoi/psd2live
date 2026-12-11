@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.algorithms.physics.*
 import io.github.psd2live.format.model.PhysicsSource
 import io.github.psd2live.targets.cubism.Cubism3Json
 import io.github.psd2live.format.model.PhysicsGroup as IrPhysicsGroup

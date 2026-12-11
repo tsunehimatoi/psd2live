@@ -41,7 +41,7 @@ internal object ModifierPluginOutput {
             when (command["op"]?.jsonPrimitive?.content) {
                 "physics_group_add" -> {
                     require("physics" in algorithm.writes || "*" in algorithm.writes) { "Plugin write is outside declared targets" }
-                    val edit = io.github.psd2live.core.RigPhysicsEdit.fromJson(command.getValue("group").jsonObject)
+                    val edit = io.github.psd2live.algorithms.physics.RigPhysicsEdit.fromJson(command.getValue("group").jsonObject)
                     val group = io.github.psd2live.algorithms.physics.PhysicsGroups.fromSetting(edit)
                     output = io.github.psd2live.algorithms.physics.PhysicsGroups.append(output, listOf(group))
                 }
@@ -108,7 +108,7 @@ internal object ModifierPluginOutput {
                 }
                 "motion_clip_add" -> {
                     require("motion" in algorithm.writes || "*" in algorithm.writes) { "Plugin write is outside declared targets" }
-                    val source = io.github.psd2live.core.MotionData.fromJson(command.getValue("clip").jsonObject)
+                    val source = io.github.psd2live.algorithms.motion.MotionData.fromJson(command.getValue("clip").jsonObject)
                     val id = command.getValue("id").jsonPrimitive.content
                     val file = command.getValue("file").jsonPrimitive.content
                     val clip = io.github.psd2live.format.model.Clip(
@@ -121,7 +121,7 @@ internal object ModifierPluginOutput {
                         loop = source.loop,
                         fadeIn = source.fadeIn.takeUnless { source.runtimeDefaultFades },
                         fadeOut = source.fadeOut.takeUnless { source.runtimeDefaultFades },
-                        curves = source.curves.map(io.github.psd2live.core.MotionData::curve),
+                        curves = source.curves.map(io.github.psd2live.algorithms.motion.MotionData::curve),
                         events = source.events.map { io.github.psd2live.format.model.ClipEvent(it.time, it.value) },
                     )
                     require(output.clips.none { it.id == clip.id || it.file.equals(clip.file, ignoreCase = true) }) {

@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.binding.MouthOutlineAlgorithm
 import io.github.psd2live.algorithms.binding.MouthOutlineInputs
 import io.github.psd2live.core.modifier.*

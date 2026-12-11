@@ -1,8 +1,9 @@
 package io.github.psd2live.core.mesh.structure
 
+import io.github.psd2live.document.interior.*
 import io.github.psd2live.core.AdaptiveMeshGenerator
-import io.github.psd2live.core.MeshEdgeMode
-import io.github.psd2live.core.MeshSettings
+import io.github.psd2live.document.MeshEdgeMode
+import io.github.psd2live.document.MeshSettings
 import io.github.psd2live.core.mesh.*
 import org.umamo.format.art.analyzeAlpha
 import org.umamo.format.art.simplified

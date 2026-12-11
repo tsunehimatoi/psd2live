@@ -159,7 +159,7 @@ internal fun WorkspaceTextureView.checkPlacement(request: JsonObject): JsonObjec
         val ratio = entry["density"]?.jsonPrimitive?.float?.let { it / tile.density } ?: 1f
         id to tile.copy(page = entry["page"]?.jsonPrimitive?.int ?: tile.page, x = entry["x"]?.jsonPrimitive?.int ?: tile.x,
             y = entry["y"]?.jsonPrimitive?.int ?: tile.y,
-            rotation = entry["rotation"]?.jsonPrimitive?.float?.let { io.github.psd2live.project.normalizedRotation(it) } ?: tile.rotation,
+            rotation = entry["rotation"]?.jsonPrimitive?.float?.let { io.github.psd2live.document.normalizedRotation(it) } ?: tile.rotation,
             width = Math.round(tile.width * ratio).coerceAtLeast(1), height = Math.round(tile.height * ratio).coerceAtLeast(1))
     }
     val conflicts = conflicts(placed).associateBy { it.layerId }

@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import io.github.psd2live.format.compile.RasterResample
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.document.ArrangedTile

@@ -2,12 +2,12 @@ package io.github.psd2live.application
 
 import io.github.psd2live.core.Cmo3ImportMode
 import io.github.psd2live.core.Cmo3ModelImport
-import io.github.psd2live.core.PipelineConfig
+import io.github.psd2live.document.PipelineConfig
 
 import io.github.psd2live.core.LayerSizeBudget
-import io.github.psd2live.project.LayerCanvasRect
+import io.github.psd2live.document.LayerCanvasRect
 import io.github.psd2live.project.MaterialKind
-import io.github.psd2live.project.storedCanvasRect
+import io.github.psd2live.document.storedCanvasRect
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType

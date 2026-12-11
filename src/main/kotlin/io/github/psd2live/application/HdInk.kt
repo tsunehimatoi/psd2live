@@ -1,8 +1,8 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.core.SemanticTag
+import io.github.psd2live.document.SemanticTag
 import io.github.psd2live.project.DrawingKit
-import io.github.psd2live.project.LayerCanvasRect
+import io.github.psd2live.document.LayerCanvasRect
 import org.umamo.format.art.LayerRaster
 import org.w3c.dom.Element
 import kotlin.math.*

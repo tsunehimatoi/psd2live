@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 /** Defaults used by both generation editors and neutral document commands. */
 fun PipelineConfig.defaultMeshSettings(tag: SemanticTag?): MeshSettings {
     val density = when (tag) {

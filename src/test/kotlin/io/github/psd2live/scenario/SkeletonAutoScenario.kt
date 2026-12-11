@@ -1,8 +1,8 @@
 package io.github.psd2live.scenario
 
-import io.github.psd2live.core.BoneRole
-import io.github.psd2live.core.Side
-import io.github.psd2live.core.SkeletonSpec
+import io.github.psd2live.document.BoneRole
+import io.github.psd2live.document.Side
+import io.github.psd2live.document.SkeletonSpec
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.math.abs

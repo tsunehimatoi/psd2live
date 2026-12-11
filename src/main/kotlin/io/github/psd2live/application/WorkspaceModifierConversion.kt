@@ -1,9 +1,11 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.core.recipe.of
+import io.github.psd2live.algorithms.motion.*
 import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.*
-import io.github.psd2live.core.recipe.RecipeSubject
-import io.github.psd2live.core.recipe.RigModules
+import io.github.psd2live.document.RecipeSubject
+import io.github.psd2live.document.RigModules
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.project.AtlasArrangementCodec
 import io.github.psd2live.project.WorkspaceDocument
@@ -165,7 +167,7 @@ internal object WorkspaceModifierConversion {
             if (config.featureDisplacementEnabled) put("featureDisplacement", true)
             if (config.hairSimulationFront) put("frontHairSway", false)
             if (config.hairSimulationBack) put("backHairSway", false)
-            val corrections = io.github.psd2live.project.WorkspaceSettingsCodec.encodeRecipe(config.recipe)
+            val corrections = io.github.psd2live.document.WorkspaceSettingsCodec.encodeRecipe(config.recipe)
                 .filterKeys { it in setOf("moves", "eyeParts") }
             if (corrections.isNotEmpty()) put("corrections", JsonObject(corrections))
         }, hierarchyAliases)

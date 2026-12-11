@@ -1,8 +1,8 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.core.PipelineConfig
-import io.github.psd2live.core.RigTuning
-import io.github.psd2live.core.recipe.RigRecipe
+import io.github.psd2live.document.PipelineConfig
+import io.github.psd2live.document.RigTuning
+import io.github.psd2live.document.RigRecipe
 
 /** Complete pre-stack defaults, independent of the previous project's recipe or preset tier. */
 internal object WorkspacePresetBaseline {

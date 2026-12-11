@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.algorithms.motion.*
 import kotlinx.serialization.json.*
 import org.umamo.runtime.model.Parameter
 

@@ -4,12 +4,12 @@ import io.github.psd2live.core.AtlasLayout
 import io.github.psd2live.core.AtlasPage
 import io.github.psd2live.core.PSD2LivePipeline
 import io.github.psd2live.core.PackedAtlas
-import io.github.psd2live.core.PipelineConfig
+import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.core.RigBuildProfile
 import io.github.psd2live.core.RigPreviewModel
-import io.github.psd2live.project.LayerCanvasRect
-import io.github.psd2live.project.WorkspaceSourceArt
-import io.github.psd2live.project.WorkspaceSourceLayer
+import io.github.psd2live.document.LayerCanvasRect
+import io.github.psd2live.document.WorkspaceSourceArt
+import io.github.psd2live.document.WorkspaceSourceLayer
 import org.umamo.format.art.LayerBounds
 import org.umamo.format.art.LayerRaster
 import org.umamo.format.art.SourceArt

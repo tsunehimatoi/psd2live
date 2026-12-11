@@ -1,5 +1,10 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.document.*
+import io.github.psd2live.algorithms.motion.*
+import io.github.psd2live.algorithms.physics.*
+import io.github.psd2live.algorithms.swing.*
+import io.github.psd2live.algorithms.simulation.*
 import io.github.psd2live.core.*
 import io.github.psd2live.core.sim.*
 import io.github.psd2live.project.*
@@ -95,17 +100,17 @@ interface WorkspaceQueries : WorkspaceStatePort {
     /** The physics rate the model declares. */
     fun physicsFps(): Int
     fun listSimulations(): List<RigSimEdit>
-    fun simulationBakeStale(sim: RigSimEdit): Boolean = currentPuppet()?.let { io.github.psd2live.core.sim.SimBake.stale(it, sim) } ?: false
+    fun simulationBakeStale(sim: RigSimEdit): Boolean = currentPuppet()?.let { io.github.psd2live.algorithms.simulation.SimBake.stale(it, sim) } ?: false
     /** Runs simulation [id] on the current rig and reports how it moves; read-only. */
     fun reportSimulation(id: String, hold: Float, release: Float, wind: Pair<Float, Float>?,
                          progress: (Float) -> Unit = noSamplingProgress, cancelled: () -> Boolean = noSamplingCancellation): JsonObject
     /** Plays [motions] through baked simulation [id] and its reference and reports how the bake follows; read-only. */
     fun compareSimulation(id: String, motions: List<String>, progress: (Float) -> Unit = noSamplingProgress,
                           cancelled: () -> Boolean = noSamplingCancellation): JsonObject
-    fun listInteriorEffects(): List<io.github.psd2live.core.interior.NativeInteriorEffect> = emptyList()
+    fun listInteriorEffects(): List<io.github.psd2live.document.interior.NativeInteriorEffect> = emptyList()
     fun listSwings(): List<RigSwingEdit>
     /** The captured document's hit areas, in test order. */
-    fun hitAreas(): List<io.github.psd2live.core.RigHitArea>
+    fun hitAreas(): List<io.github.psd2live.document.RigHitArea>
     /** The captured model hit areas are tested on; null when nothing is loaded. */
     fun hitAreaModel(): io.github.psd2live.core.RigPreviewModel?
     /** Generated overrides of the captured model that did not apply as recorded, in journal order. */

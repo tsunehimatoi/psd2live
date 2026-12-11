@@ -1,9 +1,11 @@
 package io.github.psd2live.core
 
-import io.github.psd2live.core.MotionClip
+import io.github.psd2live.document.*
+import io.github.psd2live.algorithms.motion.*
+import io.github.psd2live.algorithms.motion.MotionClip
 import io.github.psd2live.core.MotionClips
-import io.github.psd2live.core.MotionPresetSettings
-import io.github.psd2live.core.SkeletonSpec
+import io.github.psd2live.document.MotionPresetSettings
+import io.github.psd2live.document.SkeletonSpec
 import org.umamo.runtime.model.ParameterId
 
 /**

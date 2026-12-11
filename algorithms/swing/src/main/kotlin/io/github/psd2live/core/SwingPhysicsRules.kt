@@ -1,5 +1,7 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.algorithms.physics.*
+import io.github.psd2live.algorithms.swing.*
 /** Swing-specific pendulum definitions, independent of generation settings and localization. */
 object SwingPhysicsRules {
 	private fun headAndBodyInputs() = listOf(

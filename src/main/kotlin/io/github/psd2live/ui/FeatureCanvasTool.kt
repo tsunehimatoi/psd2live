@@ -4,13 +4,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
-import io.github.psd2live.core.CanvasViewport
+import io.github.psd2live.document.CanvasViewport
 import io.github.psd2live.core.RigBuilder
 import io.github.psd2live.i18n.tr
 import kotlin.math.hypot
 
 /**
- * The feature tool: the fitted eyes', brows' and mouth's handles on the canvas ([io.github.psd2live.core.fit.FeatureHandles]).
+ * The feature tool: the fitted eyes', brows' and mouth's handles on the canvas ([io.github.psd2live.document.FeatureHandles]).
  * Dragging a handle moves the feature's fit and every pose built from it; a gesture commits once on release as one
  * change of the rig recipe's moves, so it records one history step and replays like any setting. Alt-click returns a
  * handle to where the art put it.

@@ -1,5 +1,7 @@
 package io.github.psd2live.project
 
+import io.github.psd2live.document.*
+import io.github.psd2live.algorithms.physics.*
 import io.github.psd2live.application.WorkspaceDocumentOperation
 import io.github.psd2live.application.WorkspaceDocumentEdits
 import io.github.psd2live.application.WorkspaceModifierEdits

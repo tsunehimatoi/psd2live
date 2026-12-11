@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import kotlinx.serialization.json.*
 import org.umamo.runtime.model.ArtSource
 import org.umamo.runtime.model.DrawableMesh

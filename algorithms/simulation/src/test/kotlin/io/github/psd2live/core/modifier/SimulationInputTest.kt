@@ -1,9 +1,9 @@
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.bridge.PuppetIr
-import io.github.psd2live.core.sim.RigSimEdit
-import io.github.psd2live.core.sim.SimCollider
-import io.github.psd2live.core.sim.SimKind
+import io.github.psd2live.algorithms.simulation.RigSimEdit
+import io.github.psd2live.algorithms.simulation.SimCollider
+import io.github.psd2live.algorithms.simulation.SimKind
 import io.github.psd2live.format.model.*
 import org.umamo.render.eval.CpuDeformationEvaluator
 import org.umamo.runtime.model.ParameterId

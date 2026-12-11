@@ -1,5 +1,6 @@
 package io.github.psd2live.render
 
+import io.github.psd2live.core.applyTo
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals

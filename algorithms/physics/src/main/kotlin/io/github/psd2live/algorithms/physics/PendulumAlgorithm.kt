@@ -1,13 +1,17 @@
 package io.github.psd2live.algorithms.physics
 
-import io.github.psd2live.core.RigPhysicsEdit
-import io.github.psd2live.core.PhysicsSourceType
+import io.github.psd2live.algorithms.physics.RigPhysicsEdit
+import io.github.psd2live.algorithms.physics.PhysicsSourceType
 import io.github.psd2live.core.modifier.ReadingModifierAlgorithmPlugin
 import io.github.psd2live.core.modifier.ModifierEvaluationInput
 import io.github.psd2live.core.modifier.ModifierModelChanges
 import io.github.psd2live.core.modifier.ModifierObjectChanges
 import io.github.psd2live.core.modifier.RigModifierInstance
 import io.github.psd2live.format.model.*
+import io.github.psd2live.format.model.PhysicsInput as IrPhysicsInput
+import io.github.psd2live.format.model.PhysicsNormalization as IrPhysicsNormalization
+import io.github.psd2live.format.model.PhysicsOutput as IrPhysicsOutput
+import io.github.psd2live.format.model.PhysicsSegment as IrPhysicsSegment
 
 /** Complete physics-group implementation; no application services or mutable workspace access. */
 class PendulumAlgorithm : ReadingModifierAlgorithmPlugin {
@@ -27,10 +31,10 @@ class PendulumAlgorithm : ReadingModifierAlgorithmPlugin {
 /** Shared neutral conversion and conflict validation for generated and authored physics groups. */
 object PhysicsGroups {
     fun fromSetting(setting: RigPhysicsEdit): PhysicsGroup = PhysicsGroup(setting.id, setting.name,
-        setting.inputs.map { PhysicsInput(it.parameter, it.weight, source(it.type), it.reflect) },
-        setting.outputs.map { PhysicsOutput(it.parameter, it.vertex, it.scale, it.weight, source(it.type), it.reflect) },
-        setting.segments.map { PhysicsSegment(it.length, it.mobility, it.delay, it.acceleration) },
-        setting.normalization.let { PhysicsNormalization(it.positionMin, it.positionDefault, it.positionMax,
+        setting.inputs.map { IrPhysicsInput(it.parameter, it.weight, source(it.type), it.reflect) },
+        setting.outputs.map { IrPhysicsOutput(it.parameter, it.vertex, it.scale, it.weight, source(it.type), it.reflect) },
+        setting.segments.map { IrPhysicsSegment(it.length, it.mobility, it.delay, it.acceleration) },
+        setting.normalization.let { IrPhysicsNormalization(it.positionMin, it.positionDefault, it.positionMax,
             it.angleMin, it.angleDefault, it.angleMax) })
 
     private fun source(type: PhysicsSourceType) = if (type == PhysicsSourceType.ANGLE) PhysicsSource.ANGLE else PhysicsSource.X

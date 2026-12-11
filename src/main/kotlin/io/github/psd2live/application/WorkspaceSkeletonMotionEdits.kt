@@ -1,21 +1,21 @@
 package io.github.psd2live.application
 
 
-import io.github.psd2live.core.BoneEnd
-import io.github.psd2live.core.MotionClip
+import io.github.psd2live.document.BoneEnd
+import io.github.psd2live.algorithms.motion.MotionClip
 import io.github.psd2live.core.MotionClips
-import io.github.psd2live.core.MotionCurve
-import io.github.psd2live.core.MotionEvent
-import io.github.psd2live.core.MotionHandle
-import io.github.psd2live.core.MotionInterpolation
-import io.github.psd2live.core.MotionKey
+import io.github.psd2live.algorithms.motion.MotionCurve
+import io.github.psd2live.algorithms.motion.MotionEvent
+import io.github.psd2live.algorithms.motion.MotionHandle
+import io.github.psd2live.algorithms.motion.MotionInterpolation
+import io.github.psd2live.algorithms.motion.MotionKey
 import io.github.psd2live.core.MotionKeyEdits
 import io.github.psd2live.core.MotionKeyRef
 import io.github.psd2live.core.MotionPresets
-import io.github.psd2live.core.MotionPresetSettings
-import io.github.psd2live.core.SkeletonBone
+import io.github.psd2live.document.MotionPresetSettings
+import io.github.psd2live.document.SkeletonBone
 import io.github.psd2live.core.SkeletonDraftEdits
-import io.github.psd2live.core.SkeletonSpec
+import io.github.psd2live.document.SkeletonSpec
 import kotlinx.serialization.json.*
 import kotlin.math.abs
 

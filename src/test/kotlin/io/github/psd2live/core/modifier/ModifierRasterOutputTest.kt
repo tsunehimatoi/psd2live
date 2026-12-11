@@ -1,6 +1,6 @@
 package io.github.psd2live.core.modifier
 
-import io.github.psd2live.core.PipelineConfig
+import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.format.model.*
 import kotlin.test.*
 

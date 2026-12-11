@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import org.umamo.edit.MeshRefinementOps
 import org.umamo.edit.VertexSource
 import org.umamo.runtime.model.DrawableMesh

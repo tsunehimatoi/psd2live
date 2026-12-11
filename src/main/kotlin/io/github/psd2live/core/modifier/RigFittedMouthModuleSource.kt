@@ -1,11 +1,12 @@
 package io.github.psd2live.core.modifier
 
+import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.binding.MouthFittedInputs
 import io.github.psd2live.algorithms.binding.ScaffoldMesh
 import io.github.psd2live.algorithms.binding.ScaffoldMeshContext
 import io.github.psd2live.core.*
 import io.github.psd2live.core.recipe.*
-import io.github.psd2live.project.WorkspaceSettingsCodec
+import io.github.psd2live.document.WorkspaceSettingsCodec
 import kotlinx.serialization.json.*
 
 /** Source fitting and raw vertex measurements shared by fitted-mouth add-ons. */

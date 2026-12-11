@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import org.umamo.render.eval.buildDeformerWorlds
 import org.umamo.runtime.model.ParameterId
 import org.umamo.runtime.model.PuppetModel

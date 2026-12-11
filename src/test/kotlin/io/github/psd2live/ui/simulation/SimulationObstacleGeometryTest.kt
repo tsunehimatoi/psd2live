@@ -1,8 +1,8 @@
 package io.github.psd2live.ui.simulation
 
 import androidx.compose.ui.geometry.Offset
-import io.github.psd2live.core.CanvasViewport
-import io.github.psd2live.core.sim.SimCollider
+import io.github.psd2live.document.CanvasViewport
+import io.github.psd2live.algorithms.simulation.SimCollider
 import org.umamo.render.eval.DeformedGeometry
 import org.umamo.runtime.model.BlendMode
 import org.umamo.runtime.model.Drawable

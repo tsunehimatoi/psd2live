@@ -1,62 +1,13 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import org.umamo.format.art.LayerBlend
 import java.text.Normalizer
 import java.util.Locale
 
-/**
- * What a layer is within its part, finer than its [SemanticTag]: the iris layer that is a highlight, the lash layer
- * that is the lower lash or the double-eyelid line, the front-hair layer that is a side lock. The rig's modules read it
- * to give each piece its own motion - a highlight drifts against the iris, a lid line fades before the lid closes.
- *
- * Each role has one tag [word] (the layer's tags hold it beside its part's words, [LayerTags]) and the [tags] it can
- * refine; a role on another part means nothing and is dropped. [PLAIN] is the user's word that a layer has no role,
- * so the analysis no longer guesses one; it has no tag word.
- */
-enum class PartRole(val word: String, val tags: Set<SemanticTag>) {
-	HIGHLIGHT("highlight", setOf(SemanticTag.IRIDES, SemanticTag.FRONT_HAIR, SemanticTag.BACK_HAIR, SemanticTag.FACE_DETAIL, SemanticTag.MOUTH, SemanticTag.MOUTH_OPEN)),
-	PUPIL("pupil", setOf(SemanticTag.IRIDES)),
-	LOWER("lower", setOf(SemanticTag.EYELASH)),
-	LID("lid", setOf(SemanticTag.EYELASH)),
-	SHADOW("shadow", setOf(SemanticTag.EYELASH, SemanticTag.FACE_DETAIL, SemanticTag.FRONT_HAIR, SemanticTag.BACK_HAIR, SemanticTag.NECK,
-		SemanticTag.TOPWEAR, SemanticTag.BOTTOMWEAR, SemanticTag.MOUTH, SemanticTag.MOUTH_OPEN)),
-	/** A mouth's upper lip with the skin about it, its colour and gloss painted in: it rides the upper lip whole. */
-	UPPER_LIP("upperlip", setOf(SemanticTag.MOUTH, SemanticTag.MOUTH_OPEN)),
-	/** The lower lip with the skin about it. */
-	LOWER_LIP("lowerlip", setOf(SemanticTag.MOUTH, SemanticTag.MOUTH_OPEN)),
-	/** Separate neutral seam, excluded from the open cavity and drawing-swap binding. */
-	CLOSED_LINE("closedline", setOf(SemanticTag.MOUTH, SemanticTag.MOUTH_OPEN)),
-	/** The upper lip's edge line, drawn apart from the lip. */
-	UPPER_LINE("upperline", setOf(SemanticTag.MOUTH, SemanticTag.MOUTH_OPEN)),
-	/** The lower lip's edge line. */
-	LOWER_LINE("lowerline", setOf(SemanticTag.MOUTH, SemanticTag.MOUTH_OPEN)),
-	BLUSH("blush", setOf(SemanticTag.FACE_DETAIL)),
-	SIDE("side", setOf(SemanticTag.FRONT_HAIR, SemanticTag.BACK_HAIR)),
-	AHOGE("ahoge", setOf(SemanticTag.FRONT_HAIR, SemanticTag.BACK_HAIR)),
-	TAIL("ponytail", setOf(SemanticTag.BACK_HAIR)),
-	BRAID("braid", setOf(SemanticTag.FRONT_HAIR, SemanticTag.BACK_HAIR)),
-	ANIMAL("animal", setOf(SemanticTag.HEADWEAR, SemanticTag.EARS)),
-	RIBBON("ribbon", setOf(SemanticTag.HEADWEAR, SemanticTag.NECKWEAR, SemanticTag.TOPWEAR, SemanticTag.BOTTOMWEAR, SemanticTag.BACK_HAIR)),
-	PENDANT("pendant", setOf(SemanticTag.HEADWEAR, SemanticTag.EARWEAR, SemanticTag.NECKWEAR, SemanticTag.TOPWEAR, SemanticTag.BOTTOMWEAR)),
-	RIGID("rigid", setOf(SemanticTag.HEADWEAR, SemanticTag.NECKWEAR, SemanticTag.TOPWEAR, SemanticTag.BOTTOMWEAR, SemanticTag.HANDWEAR)),
-	REAR_HEADWEAR("rear-headwear", setOf(SemanticTag.HEADWEAR)),
-	SLEEVE("sleeve", setOf(SemanticTag.TOPWEAR, SemanticTag.HANDWEAR)),
-	SKIRT("skirt", setOf(SemanticTag.BOTTOMWEAR, SemanticTag.TOPWEAR)),
-	EYE_DETAIL("eye-detail", setOf(SemanticTag.EYELASH)),
-	BROW_DETAIL("brow-detail", setOf(SemanticTag.EYEBROW)),
-	PLAIN("", SemanticTag.entries.toSet());
 
-	/** Whether this role can refine a layer of [tag]. */
-	fun fits(tag: SemanticTag): Boolean = tag in tags
-
-	companion object {
-		/** The roles that are tag words, every one but [PLAIN]. */
-		val worded: List<PartRole> = entries.filter { it != PLAIN }
-		private val byWord = worded.associateBy { it.word }
-
-		fun ofWord(word: String): PartRole? = byWord[word]
-	}
-}
+import io.github.psd2live.document.PartRole
+import io.github.psd2live.document.SemanticTag
 
 /**
  * Guesses each layer's [PartRole] from what the art shows: first its name and folder (Chinese, Japanese, English and
@@ -207,7 +158,7 @@ object PartRoles {
 				}
 				else -> null
 			}
-			SemanticTag.BOTTOMWEAR -> if (darkening) PartRole.SHADOW else if (layer.semantic.side == io.github.psd2live.core.Side.NONE && skirtShaped(layer)) PartRole.SKIRT else null
+			SemanticTag.BOTTOMWEAR -> if (darkening) PartRole.SHADOW else if (layer.semantic.side == io.github.psd2live.document.Side.NONE && skirtShaped(layer)) PartRole.SKIRT else null
 			SemanticTag.NECK, SemanticTag.TOPWEAR -> if (darkening) PartRole.SHADOW else null
 			SemanticTag.MOUTH, SemanticTag.MOUTH_OPEN -> {
 				val label = normalize(layer.source.name)

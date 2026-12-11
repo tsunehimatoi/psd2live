@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 /** Structural edits always return a complete valid armature, with old IDs retained where possible. */
 object SkeletonAuthoring {
     data class Result(val spec: SkeletonSpec, val selected: Set<String>)

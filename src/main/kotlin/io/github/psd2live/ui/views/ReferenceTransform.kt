@@ -1,10 +1,10 @@
 package io.github.psd2live.ui.views
 
 import androidx.compose.ui.geometry.Offset
-import io.github.psd2live.core.CanvasViewport
-import io.github.psd2live.project.LayerCanvasRect
+import io.github.psd2live.document.CanvasViewport
+import io.github.psd2live.document.LayerCanvasRect
 import io.github.psd2live.project.LayoutReference
-import io.github.psd2live.project.normalizedRotation
+import io.github.psd2live.document.normalizedRotation
 import io.github.psd2live.ui.BoundingBox
 import io.github.psd2live.ui.TransformDragResult
 import io.github.psd2live.ui.TransformFrame

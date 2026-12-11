@@ -74,7 +74,7 @@ import io.github.psd2live.ui.components.IconMeshWireframe
 import io.github.psd2live.ui.components.IconTextureView
 import io.github.psd2live.ui.components.IconLock
 import io.github.psd2live.ui.components.TreeContextMenu
-import io.github.psd2live.core.CanvasViewport
+import io.github.psd2live.document.CanvasViewport
 import io.github.psd2live.core.TileTurn
 import io.github.psd2live.render.CanvasGpu
 import io.github.psd2live.ui.views.drawGpuFrame
@@ -512,8 +512,8 @@ private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapsho
 							val move = awaitPointerEvent()
 							val change = move.changes.firstOrNull { it.id == down.id } ?: break
 							if (!change.pressed || !move.buttons.isPrimaryPressed) break
-							var rotation = io.github.psd2live.project.normalizedRotation(tile.rotation + turnDegrees(anchor, pressed, currentTransform.toPage(change.position), false))
-							if (move.keyboardModifiers.isShiftPressed) rotation = io.github.psd2live.project.normalizedRotation(Math.round(rotation / 15f) * 15f)
+							var rotation = io.github.psd2live.document.normalizedRotation(tile.rotation + turnDegrees(anchor, pressed, currentTransform.toPage(change.position), false))
+							if (move.keyboardModifiers.isShiftPressed) rotation = io.github.psd2live.document.normalizedRotation(Math.round(rotation / 15f) * 15f)
 							val turned = turnedTile(tile, anchor, rotation)
 							drag = drag.copy(rotation = rotation, x = turned.x, y = turned.y,
 								collides = vm.texturePlacementCollides(snapshotAtStart, mapOf(tile.layerId to turned)))

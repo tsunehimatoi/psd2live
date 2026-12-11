@@ -1,7 +1,7 @@
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.application.WorkspaceDocumentOperation
-import io.github.psd2live.core.ExpressionBlend
+import io.github.psd2live.document.ExpressionBlend
 import io.github.psd2live.core.ModelExpressions
 import io.github.psd2live.core.MotionClips
 import io.github.psd2live.i18n.tr

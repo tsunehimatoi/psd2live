@@ -16,7 +16,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.psd2live.core.PreviewBackend
-import io.github.psd2live.core.RigEditOverlay
+import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.IconMouse
 import io.github.psd2live.ui.components.IconPause

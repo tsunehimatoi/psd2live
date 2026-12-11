@@ -1,5 +1,7 @@
 package io.github.psd2live.scenario
 
+import io.github.psd2live.document.*
+import io.github.psd2live.algorithms.motion.*
 import io.github.psd2live.core.*
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir

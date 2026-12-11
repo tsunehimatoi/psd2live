@@ -1,5 +1,7 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
+import io.github.psd2live.algorithms.motion.*
 import io.github.psd2live.format.model.Clip
 import io.github.psd2live.targets.cubism.Cubism3Json
 import io.github.psd2live.format.model.Curve as IrCurve

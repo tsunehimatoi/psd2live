@@ -1,23 +1,7 @@
 package io.github.psd2live.project
 
+import io.github.psd2live.document.*
 import io.github.psd2live.util.IdentityWeakCache
-import io.github.psd2live.core.LayerClassificationOverride
-import io.github.psd2live.core.LayerType
-import io.github.psd2live.core.PartRole
-import io.github.psd2live.core.RigEditOverlay
-import io.github.psd2live.core.RigKeyformChannelsEdit
-import io.github.psd2live.core.RigKeyformCopyEdit
-import io.github.psd2live.core.RigKeyformDeleteEdit
-import io.github.psd2live.core.RigKeyformGeometryEdit
-import io.github.psd2live.core.RigKeyformSetEdit
-import io.github.psd2live.core.RigParameterEdit
-import io.github.psd2live.core.RigTargetKind
-import io.github.psd2live.core.RigTargetRef
-import io.github.psd2live.core.SemanticTag
-import io.github.psd2live.core.Side
-import io.github.psd2live.core.SkeletonSpec
-import io.github.psd2live.core.modifier.ModifierPluginReference
-import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.history.WorkspaceHistoryNode
 import io.github.psd2live.history.WorkspaceHistorySelection
 import io.github.psd2live.history.WorkspaceHistoryState
@@ -131,7 +115,7 @@ internal class WorkspaceStore(
 		val headFile = project.resolve("HEAD.json")
 		val nodesDirectory = project.resolve("history/nodes")
 		if (!Files.isRegularFile(headFile) || !Files.isDirectory(nodesDirectory)) return null
-		io.github.psd2live.core.RigObjects.addFolder(project.resolve(ProjectFormatV2.WORKING_RIG_OBJECTS))
+		io.github.psd2live.document.RigObjects.addFolder(project.resolve(ProjectFormatV2.WORKING_RIG_OBJECTS))
 		val headDocument = readJson(headFile)
         val headId = headDocument.requiredString("headNodeId")
 		val nodeFiles = Files.list(nodesDirectory).use { stream ->
@@ -188,14 +172,13 @@ internal class WorkspaceStore(
 		return ArchiveMirror(project.resolve(ArchiveMirror.FOLDER)).snapshot(key, shared)
 	}
 
-	/** Read plugin locks from a v1 archive's snapshot metadata without loading its raster blobs. */
-	internal fun legacyPluginReferences(projectId: String, snapshotHashes: Collection<String>): Set<ModifierPluginReference> = buildSet {
+	internal fun legacyPluginReferences(projectId: String, snapshotHashes: Collection<String>): Set<JsonObject> = buildSet {
 		val snapshots = projectRoot(projectId).resolve("history/snapshots")
 		for (hash in snapshotHashes.toSet()) {
 			val file = snapshots.resolve("${fileKey(hash)}.json")
 			if (!Files.isRegularFile(file)) continue
 			val stack = ((readJson(file)["rigEdits"] as? JsonObject)?.get("modifierStack") as? JsonObject) ?: continue
-			addAll(RigModifierStack.pluginReferences(stack))
+			addAll(RigModifierJson.pluginReferenceObjects(stack))
 		}
 	}
 
@@ -311,7 +294,7 @@ internal class WorkspaceStore(
 			val snapshotPath = project.resolve("history/snapshots/${fileKey(selection.node.snapshotHash)}.json")
 			val key = fileKey(selection.node.snapshotHash)
 			if (!hasSnapshot(project, key)) {
-				io.github.psd2live.core.RigObjects.writeTo(rigObjects, io.github.psd2live.core.RigCheckpoint.hashes(selection.snapshot.rigEdits.authoringJournal))
+				RigObjects.writeTo(rigObjects, RigObjects.checkpointHashes(selection.snapshot.rigEdits.authoringJournal))
 				val snapshotBytes = shareContent(encodeDocument(selection.snapshot, project), project).toString().encodeToByteArray()
 				writeAtomic(snapshotPath, snapshotBytes, replace = false, pretty = false)
 				stored.add(snapshotPath)
@@ -350,7 +333,7 @@ internal class WorkspaceStore(
 		for (selection in state.selections) {
 			val key = fileKey(selection.node.snapshotHash)
 			if (key !in staged && key !in packed) {
-				io.github.psd2live.core.RigObjects.writeTo(rigObjects, io.github.psd2live.core.RigCheckpoint.hashes(selection.snapshot.rigEdits.authoringJournal).filter(written::add))
+				RigObjects.writeTo(rigObjects, RigObjects.checkpointHashes(selection.snapshot.rigEdits.authoringJournal).filter(written::add))
 				val snapshot = encodeDocument(selection.snapshot, project)
 				val index = ProjectFormatV2.split(root, snapshot, ProjectFormatV2.PAYLOAD_MIN_CHARS.takeIf { ProjectFormatV2.needsNewerSchema(snapshot) }, payloads)
 				ProjectFormatV2.writeRevision(root, key, index)
@@ -433,7 +416,7 @@ internal class WorkspaceStore(
 		val width = objectValue.requiredInt("pixelWidth")
 		val height = objectValue.requiredInt("pixelHeight")
 		val rect = objectValue.requiredObject("canvasRect")
-		val bounds = io.github.psd2live.core.Bounds(rect.requiredFloat("left"), rect.requiredFloat("top"), rect.requiredFloat("right"), rect.requiredFloat("bottom"))
+		val bounds = io.github.psd2live.document.Bounds(rect.requiredFloat("left"), rect.requiredFloat("top"), rect.requiredFloat("right"), rect.requiredFloat("bottom"))
 		val placement = WorkspaceCanvasPlacement(
 			coordinateSpace = objectValue.requiredString("coordinateSpace"),
 			canvasRect = bounds,
@@ -490,9 +473,9 @@ internal class WorkspaceStore(
 		if (!Files.isRegularFile(file)) return null
 		val metadata = readJson(file)
 		require(metadata.requiredString("viewId") == viewId) { "Stored View identity mismatch" }
-		fun bounds(name: String): io.github.psd2live.core.Bounds {
+		fun bounds(name: String): io.github.psd2live.document.Bounds {
 			val value = metadata.requiredObject(name)
-			return io.github.psd2live.core.Bounds(
+			return io.github.psd2live.document.Bounds(
 				value.requiredFloat("left"),
 				value.requiredFloat("top"),
 				value.requiredFloat("right"),
@@ -594,7 +577,7 @@ internal class WorkspaceStore(
 					put("interiorDensity", s.interiorDensity)
 					put("fillAlgorithm", s.fillAlgorithm.name)
 					put("suppressBoundaryDiagonals", s.suppressBoundaryDiagonals)
-					put("fillParameters", io.github.psd2live.project.WorkspaceSettingsCodec.encodeFillParameters(s.fillParameters))
+					put("fillParameters", io.github.psd2live.document.WorkspaceSettingsCodec.encodeFillParameters(s.fillParameters))
 					if (s.wrap != 0f) put("wrap", s.wrap)
 				})
 			}
@@ -620,17 +603,17 @@ internal class WorkspaceStore(
             putJsonArray("physics") { document.rigEdits.physicsEdits.forEach { add(it.toJson()) } }
             if (document.rigEdits.disabledPhysicsIds.isNotEmpty()) putJsonArray("physicsDisabled") { document.rigEdits.disabledPhysicsIds.sorted().forEach { add(JsonPrimitive(it)) } }
             if (document.rigEdits.physicsOrder.isNotEmpty()) putJsonArray("physicsOrder") { document.rigEdits.physicsOrder.forEach { add(JsonPrimitive(it)) } }
-            if (document.rigEdits.physicsFps != io.github.psd2live.core.RigEditOverlay.DEFAULT_PHYSICS_FPS) put("physicsFps", document.rigEdits.physicsFps)
+            if (document.rigEdits.physicsFps != io.github.psd2live.document.RigEditOverlay.DEFAULT_PHYSICS_FPS) put("physicsFps", document.rigEdits.physicsFps)
             if (document.rigEdits.interiorEffects.isNotEmpty()) putJsonArray("interiorEffects") { document.rigEdits.interiorEffects.forEach { add(it.toJson()) } }
             putJsonArray("swings") { document.rigEdits.swingEdits.forEach { add(it.toJson()) } }
-            putJsonArray("motions") { document.rigEdits.motionClips.forEach { add(io.github.psd2live.core.MotionClips.toJson(it)) } }
+            putJsonArray("motions") { document.rigEdits.motionClips.forEach { add(io.github.psd2live.algorithms.motion.MotionData.toJson(it)) } }
             if (document.rigEdits.motionSources.isNotEmpty()) put("motionSources", JsonObject(document.rigEdits.motionSources))
-            if (document.rigEdits.motionPresets.isNotEmpty()) put("motionPresets", io.github.psd2live.core.MotionPresets.toJson(document.rigEdits.motionPresets))
+            if (document.rigEdits.motionPresets.isNotEmpty()) put("motionPresets", MotionPresetSettings.toJson(document.rigEdits.motionPresets))
             // Only a document that took its expressions in or has a pose writes them, so others keep their stored form.
-            document.rigEdits.expressions?.let { expressions -> putJsonArray("expressions") { expressions.forEach { add(io.github.psd2live.core.ModelExpressions.toJson(it)) } } }
-            document.rigEdits.pose?.let { put("pose", io.github.psd2live.core.ModelPoses.toJson(it)) }
+            document.rigEdits.expressions?.let { expressions -> putJsonArray("expressions") { expressions.forEach { add(ModelSidecarSpecs.toJson(it)) } } }
+            document.rigEdits.pose?.let { put("pose", ModelSidecarSpecs.toJson(it)) }
             if (document.rigEdits.simEdits.isNotEmpty()) putJsonArray("simulations") { document.rigEdits.simEdits.forEach { add(encodeSimulation(it)) } }
-            if (document.rigEdits.hitAreas.isNotEmpty()) putJsonArray("hitAreas") { document.rigEdits.hitAreas.forEach { add(io.github.psd2live.core.RigHitAreas.toJson(it)) } }
+            if (document.rigEdits.hitAreas.isNotEmpty()) putJsonArray("hitAreas") { document.rigEdits.hitAreas.forEach { add(RigHitAreaSpec.toJson(it)) } }
 			putJsonArray("parameters") {
 				document.rigEdits.parameterEdits.forEach { edit ->
 					add(buildJsonObject {
@@ -733,7 +716,7 @@ internal class WorkspaceStore(
 		value: JsonObject,
 		project: Path,
 		rasterCache: MutableMap<String, ByteArray> = mutableMapOf(),
-		bakes: MutableMap<JsonObject, io.github.psd2live.core.sim.SimBakeResult> = java.util.IdentityHashMap(),
+		bakes: MutableMap<JsonObject, io.github.psd2live.algorithms.simulation.SimBakeResult> = java.util.IdentityHashMap(),
 	): WorkspaceDocument {
 		val source = decodeSource(value, project, rasterCache)
 		val overrides = value.optionalObject("layerOverrides").mapValues { (_, element) ->
@@ -765,21 +748,21 @@ internal class WorkspaceStore(
             splitDrawableIds = rigEditObject.optionalObject("splitDrawableIds").mapValues { it.value.jsonPrimitive.content },
             structureEdits = rigEditObject.optionalArray("structure").map { it.jsonObject },
             authoringJournal = rigEditObject.optionalArray("authoringJournal").map { it.jsonObject },
-            warpEdits = rigEditObject.optionalArray("warps").map { io.github.psd2live.core.RigWarpEdit.fromJson(it.jsonObject) },
-            physicsEdits = rigEditObject.optionalArray("physics").map { io.github.psd2live.core.RigPhysicsEdit.fromJson(it.jsonObject) },
+            warpEdits = rigEditObject.optionalArray("warps").map { io.github.psd2live.document.RigWarpEdit.fromJson(it.jsonObject) },
+            physicsEdits = rigEditObject.optionalArray("physics").map { io.github.psd2live.algorithms.physics.RigPhysicsEdit.fromJson(it.jsonObject) },
             disabledPhysicsIds = rigEditObject.optionalArray("physicsDisabled").map { it.jsonPrimitive.content }.toSet(),
             physicsOrder = rigEditObject.optionalArray("physicsOrder").map { it.jsonPrimitive.content },
-            physicsFps = rigEditObject["physicsFps"]?.jsonPrimitive?.intOrNull ?: io.github.psd2live.core.RigEditOverlay.DEFAULT_PHYSICS_FPS,
-            interiorEffects = rigEditObject.optionalArray("interiorEffects").map { io.github.psd2live.core.interior.NativeInteriorEffect.fromJson(it.jsonObject) },
-            swingEdits = rigEditObject.optionalArray("swings").map { io.github.psd2live.core.RigSwingEdit.fromJson(it.jsonObject) },
-            motionClips = rigEditObject.optionalArray("motions").map { io.github.psd2live.core.MotionClips.fromJson(it.jsonObject) },
+            physicsFps = rigEditObject["physicsFps"]?.jsonPrimitive?.intOrNull ?: io.github.psd2live.document.RigEditOverlay.DEFAULT_PHYSICS_FPS,
+            interiorEffects = rigEditObject.optionalArray("interiorEffects").map { io.github.psd2live.document.interior.NativeInteriorEffect.fromJson(it.jsonObject) },
+            swingEdits = rigEditObject.optionalArray("swings").map { io.github.psd2live.algorithms.swing.RigSwingEdit.fromJson(it.jsonObject) },
+            motionClips = rigEditObject.optionalArray("motions").map { io.github.psd2live.algorithms.motion.MotionData.fromJson(it.jsonObject) },
             motionSources = rigEditObject["motionSources"]?.jsonObject?.mapValues { it.value.jsonObject }.orEmpty(),
-            motionPresets = io.github.psd2live.core.MotionPresets.fromJson(rigEditObject["motionPresets"]?.jsonObject),
-            expressions = rigEditObject["expressions"]?.jsonArray?.map { io.github.psd2live.core.ModelExpressions.fromJson(it.jsonObject) },
-            pose = rigEditObject["pose"]?.jsonObject?.let(io.github.psd2live.core.ModelPoses::fromJson),
+            motionPresets = MotionPresetSettings.fromJson(rigEditObject["motionPresets"]?.jsonObject),
+            expressions = rigEditObject["expressions"]?.jsonArray?.map { ModelSidecarSpecs.fromJson(it.jsonObject) },
+            pose = rigEditObject["pose"]?.jsonObject?.let(ModelSidecarSpecs::fromPoseJson),
             modifierStack = rigEditObject["modifierStack"]?.jsonObject,
             simEdits = rigEditObject.optionalArray("simulations").map { decodeSimulation(it.jsonObject, bakes) },
-            hitAreas = rigEditObject.optionalArray("hitAreas").map { io.github.psd2live.core.RigHitAreas.fromJson(it.jsonObject) },
+            hitAreas = rigEditObject.optionalArray("hitAreas").map { RigHitAreaSpec.fromJson(it.jsonObject) },
 			parameterEdits = rigEditObject.optionalArray("parameters").map { element ->
 				val edit = element.jsonObject
 				RigParameterEdit(
@@ -867,23 +850,23 @@ internal class WorkspaceStore(
 		).withSkeletonNode()
 		val meshOverrides = value.optionalObject("meshOverrides").mapValues { (_, element) ->
 			val obj = element.jsonObject
-			io.github.psd2live.core.MeshSettings(
+			io.github.psd2live.document.MeshSettings(
 				outerMargin = obj["outerMargin"]?.jsonPrimitive?.floatOrNull ?: 2.0f,
 				edgeMode = obj["edgeMode"]?.jsonPrimitive?.contentOrNull?.let {
-					runCatching { io.github.psd2live.core.MeshEdgeMode.valueOf(it) }.getOrNull()
+					runCatching { io.github.psd2live.document.MeshEdgeMode.valueOf(it) }.getOrNull()
 				} ?: if (obj["innerMarginEnabled"]?.jsonPrimitive?.booleanOrNull == true)
-					io.github.psd2live.core.MeshEdgeMode.DOUBLE else io.github.psd2live.core.MeshEdgeMode.SINGLE,
+					io.github.psd2live.document.MeshEdgeMode.DOUBLE else io.github.psd2live.document.MeshEdgeMode.SINGLE,
 				edgeWidth = obj["edgeWidth"]?.jsonPrimitive?.floatOrNull
 					?: ((obj["outerMargin"]?.jsonPrimitive?.floatOrNull ?: 2.0f) +
 						(obj["innerMargin"]?.jsonPrimitive?.floatOrNull ?: 2.0f)),
 				maxEdgeDistance = obj["maxEdgeDistance"]?.jsonPrimitive?.floatOrNull ?: 48.0f,
 				interiorDensity = obj["interiorDensity"]?.jsonPrimitive?.floatOrNull ?: 48.0f,
 				fillAlgorithm = obj["fillAlgorithm"]?.jsonPrimitive?.contentOrNull
-					?.let { runCatching { io.github.psd2live.core.MeshFillAlgorithm.valueOf(it) }.getOrNull() }
-					?: io.github.psd2live.core.MeshFillAlgorithm.GRADED_POISSON,
+					?.let { runCatching { io.github.psd2live.document.MeshFillAlgorithm.valueOf(it) }.getOrNull() }
+					?: io.github.psd2live.document.MeshFillAlgorithm.GRADED_POISSON,
 				suppressBoundaryDiagonals = obj["suppressBoundaryDiagonals"]?.jsonPrimitive?.booleanOrNull ?: false,
-				fillParameters = io.github.psd2live.project.WorkspaceSettingsCodec.decodeFillParameters(obj["fillParameters"]),
-				wrap = io.github.psd2live.project.WorkspaceSettingsCodec.decodeWrap(obj["wrap"]),
+				fillParameters = io.github.psd2live.document.WorkspaceSettingsCodec.decodeFillParameters(obj["fillParameters"]),
+				wrap = io.github.psd2live.document.WorkspaceSettingsCodec.decodeWrap(obj["wrap"]),
 			)
 		}
 		return WorkspaceDocument(
@@ -1104,7 +1087,7 @@ internal class WorkspaceStore(
         if (isStored(path)) return hash
         val existing = rasterSource?.projectRoot(project.fileName.toString())?.resolve("blobs/$name")
         if (existing != null && linkRaster(existing, path)) { stored.add(path); return hash }
-        val image = io.github.psd2live.core.PreviewRenderer.rasterImage(width, height, rgba)
+        val image = RasterImages.rasterImage(width, height, rgba)
         val bytes = ByteArrayOutputStream().use { out -> javax.imageio.ImageIO.write(image, "png", out); out.toByteArray() }
         writeImmutable(path, bytes)
 		stored.add(path)
@@ -1193,7 +1176,7 @@ internal class WorkspaceStore(
 	/** The raster digest is the SHA-256 just checked: the revision and rig-stage memos take it instead of hashing again. */
 	private fun verifiedRaster(rgba: ByteArray, hash: String): ByteArray {
 		WorkspaceRevisions.seedRasterDigest(rgba, hash)
-		io.github.psd2live.core.RasterDigest.seed(rgba, hash)
+		io.github.psd2live.document.RasterDigest.seed(rgba, hash)
 		return rgba
 	}
 
@@ -1231,18 +1214,18 @@ internal class WorkspaceStore(
 	}
 
 	/** [edit] as stored; a bake already written keeps its JSON object, so sharing it finds the file it made. */
-	private fun encodeSimulation(edit: io.github.psd2live.core.sim.RigSimEdit): JsonObject {
+	private fun encodeSimulation(edit: io.github.psd2live.algorithms.simulation.RigSimEdit): JsonObject {
 		val bake = edit.bake ?: return edit.toJson()
 		// The bake is the edit's last field.
 		return JsonObject(edit.copy(bake = null).toJson() + ("bake" to storedBakeJson(bake)))
 	}
 
 	/** [value] as an edit; revisions loaded together hold one bake object per bake ([bakes], by JSON object). */
-	private fun decodeSimulation(value: JsonObject, bakes: MutableMap<JsonObject, io.github.psd2live.core.sim.SimBakeResult>): io.github.psd2live.core.sim.RigSimEdit {
-		val bake = value["bake"] as? JsonObject ?: return io.github.psd2live.core.sim.RigSimEdit.fromJson(value)
-		val edit = io.github.psd2live.core.sim.RigSimEdit.fromJson(JsonObject(value - "bake"))
+	private fun decodeSimulation(value: JsonObject, bakes: MutableMap<JsonObject, io.github.psd2live.algorithms.simulation.SimBakeResult>): io.github.psd2live.algorithms.simulation.RigSimEdit {
+		val bake = value["bake"] as? JsonObject ?: return io.github.psd2live.algorithms.simulation.RigSimEdit.fromJson(value)
+		val edit = io.github.psd2live.algorithms.simulation.RigSimEdit.fromJson(JsonObject(value - "bake"))
 		// Saving the bake again writes the JSON it was read from.
-		val result = bakes.getOrPut(bake) { io.github.psd2live.core.sim.SimBakeResult.fromJson(bake).also { bakeJson.put(it, SoftReference(bake)) } }
+		val result = bakes.getOrPut(bake) { io.github.psd2live.algorithms.simulation.SimBakeResult.fromJson(bake).also { bakeJson.put(it, SoftReference(bake)) } }
 		return edit.copy(bake = result)
 	}
 
@@ -1361,7 +1344,7 @@ internal class WorkspaceStore(
 		/** One object per distinct bake written inline, as snapshots from before bakes were shared hold them. */
 		val inlineBakes = HashMap<JsonObject, JsonObject>()
 		/** Each bake object's decoded result, so revisions with one bake share it. */
-		val bakeResults = java.util.IdentityHashMap<JsonObject, io.github.psd2live.core.sim.SimBakeResult>()
+		val bakeResults = java.util.IdentityHashMap<JsonObject, io.github.psd2live.algorithms.simulation.SimBakeResult>()
 		/**
 		 * One object per distinct entry: a journal's last chunk ends at its end, so a revision and the next one
 		 * hold the same trailing entries in different chunks.
@@ -1389,9 +1372,9 @@ internal class WorkspaceStore(
 		/** Each bake's packed bytes and their hash, by the identity of its JSON object. */
 		private val packedBakes = IdentityWeakCache<JsonObject, Pair<String, ByteArray>>()
 		/** Each bake's JSON as last stored, while memory allows, so encoding a commit does not write its numbers out again. */
-		private val bakeJson = IdentityWeakCache<io.github.psd2live.core.sim.SimBakeResult, SoftReference<JsonObject>>()
+		private val bakeJson = IdentityWeakCache<io.github.psd2live.algorithms.simulation.SimBakeResult, SoftReference<JsonObject>>()
 
-		private fun storedBakeJson(bake: io.github.psd2live.core.sim.SimBakeResult): JsonObject =
+		private fun storedBakeJson(bake: io.github.psd2live.algorithms.simulation.SimBakeResult): JsonObject =
 			bakeJson.getOrPut(bake) { SoftReference(bake.toJson()) }.get() ?: bake.toJson().also { bakeJson.put(bake, SoftReference(it)) }
 
 		/** [bake] packed ([PackedJson]) with the SHA-256 of those bytes, its file name. */

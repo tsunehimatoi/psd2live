@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import io.github.psd2live.i18n.tr
 import org.umamo.format.art.SourceGroup
 import org.umamo.runtime.model.Drawable
@@ -34,8 +35,8 @@ import org.umamo.runtime.model.withDerivedRenderRoot
 object SeeThroughLayers {
 	/** Appended to the original's id: the copy's id, fixed for every build. */
 	const val SUFFIX = "_SeeThrough"
-	const val DEFAULT_OPACITY = 0.5f
-	val OPACITY_RANGE = 0f..1f
+	const val DEFAULT_OPACITY = io.github.psd2live.document.SeeThroughDefaults.DEFAULT_OPACITY
+	val OPACITY_RANGE = io.github.psd2live.document.SeeThroughDefaults.OPACITY_RANGE
 
 	fun copyId(original: DrawableId) = DrawableId(original.raw + SUFFIX)
 

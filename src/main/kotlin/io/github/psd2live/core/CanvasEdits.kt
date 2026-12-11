@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import kotlinx.serialization.json.*
 import org.umamo.edit.MergeTarget
 import org.umamo.edit.MeshRefinementOps

@@ -100,7 +100,7 @@ class ReadmeShotsTool {
 		fun outdated(): List<String> {
 			val current = vm.state.value
 			val puppet = current.previewModel?.rig?.puppet ?: return emptyList()
-			return current.rigEdits.simEdits.filter { it.enabled && (it.bake == null || io.github.psd2live.core.sim.SimBake.stale(puppet, it)) }.map { it.id }
+			return current.rigEdits.simEdits.filter { it.enabled && (it.bake == null || io.github.psd2live.algorithms.simulation.SimBake.stale(puppet, it)) }.map { it.id }
 		}
 		fun bakes() {
 			Thread.sleep(1500)

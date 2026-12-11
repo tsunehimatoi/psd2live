@@ -1,8 +1,9 @@
 package io.github.psd2live.tools
 
+import io.github.psd2live.core.applyTo
 import io.github.psd2live.core.PhysicsEngine
 import io.github.psd2live.core.sim.SimAuthoring
-import io.github.psd2live.core.sim.SimBakeResult
+import io.github.psd2live.algorithms.simulation.SimBakeResult
 import io.github.psd2live.core.sim.SimBaker
 import io.github.psd2live.core.sim.SimGenerator
 import io.github.psd2live.core.sim.SimScene

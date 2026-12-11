@@ -35,9 +35,9 @@ class PaintSession(val handle: WorkspacePaintSession) {
     val scaleY get() = handle.scaleY
     /**
      * Where the canvas shows the layer's own frame - the space the session paints in - after the layer was moved,
-     * scaled or turned as a whole ([io.github.psd2live.project.LayerTransform]); identity for a layer never moved.
+     * scaled or turned as a whole ([io.github.psd2live.document.LayerTransform]); identity for a layer never moved.
      */
-    var frame: io.github.psd2live.project.LayerTransform = io.github.psd2live.project.LayerTransform.IDENTITY
+    var frame: io.github.psd2live.document.LayerTransform = io.github.psd2live.document.LayerTransform.IDENTITY
     /**
      * The session raster's corners on the canvas as shown, in canvas units: top-left, top-right, bottom-left,
      * bottom-right, as x, y pairs. A rectangle only while the layer is not turned.
@@ -215,7 +215,7 @@ class PaintSession(val handle: WorkspacePaintSession) {
     /** Takes the selection's pixels - the layer's without one - off the raster for a free transform; null with nothing to take. */
     internal fun lift() = handle.lift()
     /** Lays the lifted pixels down through [matrix], in the layer's frame, as one stroke. */
-    fun transform(matrix: io.github.psd2live.project.LayerTransform, smooth: Boolean, name: String) = handle.gesture(buildJsonObject {
+    fun transform(matrix: io.github.psd2live.document.LayerTransform, smooth: Boolean, name: String) = handle.gesture(buildJsonObject {
         put("mode", "transform"); put("matrix", JsonArray(matrix.toList().map(::JsonPrimitive))); put("smooth", smooth)
     }, name)
     /** Changes the selection with one [io.github.psd2live.application.WorkspacePaintSessionSchemas.selection] request. */

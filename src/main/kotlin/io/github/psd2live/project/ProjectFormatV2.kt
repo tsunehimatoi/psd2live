@@ -1,7 +1,8 @@
 package io.github.psd2live.project
 
-import io.github.psd2live.core.modifier.ModifierPluginReference
-import io.github.psd2live.core.modifier.RigModifierStack
+import io.github.psd2live.document.*
+import io.github.psd2live.document.RigModifierJson
+import io.github.psd2live.document.RigObjects
 import kotlinx.serialization.json.*
 import java.nio.file.Files
 import java.nio.file.Path
@@ -82,7 +83,7 @@ internal object ProjectFormatV2 {
 	 */
 	const val REVISION_SCHEMA_BAKES = 4
 	const val BAKES = "document/bakes"
-	/** Where an archive keeps rig objects ([io.github.psd2live.core.RigObjects]); the working store keeps them in [WORKING_RIG_OBJECTS]. */
+	/** Where an archive keeps rig objects ([io.github.psd2live.document.RigObjects]); the working store keeps them in [WORKING_RIG_OBJECTS]. */
 	const val RIG_OBJECTS = "rig/objects"
 	const val WORKING_RIG_OBJECTS = "rig-objects"
 	/** Kind and folder of content-addressed payload nodes for large journal entries. */
@@ -171,7 +172,7 @@ internal object ProjectFormatV2 {
 	}
 
 	/** Rebuilds the working-store layout under [root]/workspace/[projectId] from an extracted v2 archive. */
-	fun unpack(root: Path, projectId: String): Set<ModifierPluginReference> {
+	fun unpack(root: Path, projectId: String): Set<JsonObject> {
 		require(projectId.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]*"))) { "Invalid project ID" }
 		val history = root.resolve("history")
 		require(Files.isRegularFile(history.resolve("HEAD.json"))) { "Project has no history" }
@@ -185,14 +186,14 @@ internal object ProjectFormatV2 {
 		val adopted = LinkedHashMap<String, Pair<JsonObject, Collection<String>>>()
 		val present = HashSet<String>()
 		val scannedRigs = HashSet<JsonElement>()
-		val pluginReferences = LinkedHashSet<ModifierPluginReference>()
+		val pluginReferences = LinkedHashSet<JsonObject>()
 		if (Files.isDirectory(revisions)) Files.list(revisions).use { paths -> paths.sorted().toList() }.forEach { file ->
 			val index = json.parseToJsonElement(Files.readString(file)).jsonObject
 			// Revisions name mostly the same rig objects: each is looked for once.
 			val snapshot = join(root, index, cache) { hash -> hash in present || Files.isRegularFile(root.resolve(RIG_OBJECTS).resolve("$hash.bin")).also { if (it) present.add(hash) } }
 			index.getValue("nodes").jsonObject["rig"]?.takeIf(scannedRigs::add)?.let {
 				((snapshot["rigEdits"] as? JsonObject)?.get("modifierStack") as? JsonObject)?.let { stack ->
-					pluginReferences.addAll(RigModifierStack.pluginReferences(stack))
+					pluginReferences.addAll(RigModifierJson.pluginReferenceObjects(stack))
 				}
 			}
 			val key = file.fileName.toString().removeSuffix(".json")
@@ -257,7 +258,7 @@ internal object ProjectFormatV2 {
 		}
 		val known = sourceKeys + layerKeys + "settings" + sourceParts.keys + layoutParts.keys + "rigEdits"
 		nodes["document"] = node(root, "document", JsonObject(snapshot.filterKeys { it !in known }))
-		val rigObjects = io.github.psd2live.core.RigCheckpoint.hashes(snapshot["rigEdits"]?.jsonObject?.get(JOURNAL)?.jsonArray.orEmpty()
+		val rigObjects = RigObjects.checkpointHashes(snapshot["rigEdits"]?.jsonObject?.get(JOURNAL)?.jsonArray.orEmpty()
 			.mapNotNull { it as? JsonObject }).distinct()
 		return buildJsonObject {
 			put("schema", when {

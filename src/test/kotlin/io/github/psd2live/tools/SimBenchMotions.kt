@@ -1,9 +1,9 @@
 package io.github.psd2live.tools
 
-import io.github.psd2live.core.MotionPresetSettings
+import io.github.psd2live.document.MotionPresetSettings
 import io.github.psd2live.core.MotionPresets
 import io.github.psd2live.core.PreviewAnimationClock
-import io.github.psd2live.core.RigEditOverlay
+import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.core.SkeletonMotions
 import io.github.psd2live.core.sim.SimMotions
 import org.umamo.runtime.model.ParameterId

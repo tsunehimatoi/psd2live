@@ -1,6 +1,6 @@
 package io.github.psd2live.core.mesh
 
-import io.github.psd2live.core.MeshEdgeMode
+import io.github.psd2live.document.MeshEdgeMode
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min

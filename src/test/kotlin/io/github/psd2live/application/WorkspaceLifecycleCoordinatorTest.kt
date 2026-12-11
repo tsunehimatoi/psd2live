@@ -1,6 +1,6 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.core.PipelineConfig
+import io.github.psd2live.document.PipelineConfig
 import kotlin.test.*
 
 class WorkspaceLifecycleCoordinatorTest {

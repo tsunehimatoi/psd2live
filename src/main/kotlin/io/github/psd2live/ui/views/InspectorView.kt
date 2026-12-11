@@ -2,9 +2,9 @@ package io.github.psd2live.ui.views
 
 import io.github.psd2live.ui.components.AppMenuItem
 import io.github.psd2live.ui.components.AppDropdownMenu
-import io.github.psd2live.project.displayedRect
-import io.github.psd2live.project.canvasRect
-import io.github.psd2live.project.transform
+import io.github.psd2live.document.displayedRect
+import io.github.psd2live.document.canvasRect
+import io.github.psd2live.document.transform
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import androidx.compose.foundation.BorderStroke
@@ -58,12 +58,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.material.DropdownMenu
 import androidx.compose.material.DropdownMenuItem
 import io.github.psd2live.core.ClassifiedLayer
-import io.github.psd2live.core.LayerClassificationOverride
-import io.github.psd2live.core.LayerType
+import io.github.psd2live.document.LayerClassificationOverride
+import io.github.psd2live.document.LayerType
 import io.github.psd2live.core.MouthLipLayer
 import io.github.psd2live.core.MouthLipLayers
-import io.github.psd2live.core.SemanticTag
-import io.github.psd2live.core.Side
+import io.github.psd2live.document.SemanticTag
+import io.github.psd2live.document.Side
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.ColorPickerSwatch
 import io.github.psd2live.ui.components.CompactCheckbox
@@ -684,7 +684,7 @@ internal fun LayersTableView(
 					val currentSwitchId = override?.switchId ?: layer.semantic.switchId
 					// The role the user set (null leaves it to the analysis); what the rig reads is the analysed layer's.
 					val currentRole = override?.role
-					val shownRole = when (currentRole) { null -> layer.semantic.role; io.github.psd2live.core.PartRole.PLAIN -> null; else -> currentRole }
+					val shownRole = when (currentRole) { null -> layer.semantic.role; io.github.psd2live.document.PartRole.PLAIN -> null; else -> currentRole }
 
 					val rowBg = when {
 						isSelected -> colors.selection

@@ -43,18 +43,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.psd2live.core.PhysicsInput
-import io.github.psd2live.core.PhysicsSourceType
-import io.github.psd2live.core.sim.GlueRole
-import io.github.psd2live.core.sim.RigSimEdit
-import io.github.psd2live.core.sim.SimBake
+import io.github.psd2live.algorithms.physics.PhysicsInput
+import io.github.psd2live.algorithms.physics.PhysicsSourceType
+import io.github.psd2live.algorithms.simulation.GlueRole
+import io.github.psd2live.algorithms.simulation.RigSimEdit
+import io.github.psd2live.algorithms.simulation.SimBake
 import io.github.psd2live.core.sim.SimGenerator
-import io.github.psd2live.core.sim.SimInputRange
-import io.github.psd2live.core.sim.SimKind
-import io.github.psd2live.core.sim.SimMaterial
-import io.github.psd2live.core.sim.SimMaterialPreset
-import io.github.psd2live.core.sim.SimOutput
-import io.github.psd2live.core.sim.glueKey
+import io.github.psd2live.algorithms.simulation.SimInputRange
+import io.github.psd2live.algorithms.simulation.SimKind
+import io.github.psd2live.algorithms.simulation.SimMaterial
+import io.github.psd2live.algorithms.simulation.SimMaterialPreset
+import io.github.psd2live.algorithms.simulation.SimOutput
+import io.github.psd2live.algorithms.simulation.glueKey
 import io.github.psd2live.ui.state.CanvasMode
 import io.github.psd2live.ui.state.SimulationView
 import io.github.psd2live.i18n.tr
@@ -544,7 +544,7 @@ private fun RemoveButton(onRemove: () -> Unit) =
  * simulation, so the next rebuild and bake keep it; clearing it goes back to the name after the body.
  */
 @Composable
-private fun OutputsEditor(viewModel: PSD2LiveViewModel, sim: RigSimEdit, bake: io.github.psd2live.core.sim.SimBakeResult) {
+private fun OutputsEditor(viewModel: PSD2LiveViewModel, sim: RigSimEdit, bake: io.github.psd2live.algorithms.simulation.SimBakeResult) {
 	val colors = LocalToolColors.current
 	val caption = LocalToolTypography.current.caption.copy(fontSize = 9.5.sp)
 	val vertical = SimGenerator.verticalParameterId(sim)

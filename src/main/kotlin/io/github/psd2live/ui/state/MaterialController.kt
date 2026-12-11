@@ -158,7 +158,7 @@ internal class MaterialController(
 	}
 
 	/** Reference image [id] moved, scaled or turned on the canvas to [rect] and [rotation]. */
-	fun placeReference(id: String, rect: io.github.psd2live.project.LayerCanvasRect, rotation: Float) = editReference(id) {
+	fun placeReference(id: String, rect: io.github.psd2live.document.LayerCanvasRect, rotation: Float) = editReference(id) {
 		put("rect", kotlinx.serialization.json.buildJsonObject { put("left", rect.left); put("top", rect.top); put("width", rect.width); put("height", rect.height) })
 		put("rotation", rotation)
 	}

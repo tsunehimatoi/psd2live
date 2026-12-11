@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import io.github.psd2live.format.compile.Compiler
 import io.github.psd2live.format.compile.ExportOptions
 import io.github.psd2live.format.compile.ExportRegistry

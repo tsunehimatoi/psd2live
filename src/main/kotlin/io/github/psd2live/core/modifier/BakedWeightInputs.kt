@@ -4,8 +4,8 @@ import io.github.psd2live.format.model.Floats
 import io.github.psd2live.format.model.VertexGroup
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.bridge.PuppetIr
-import io.github.psd2live.core.sim.RigSimEdit
-import io.github.psd2live.core.sim.SimBake
+import io.github.psd2live.algorithms.simulation.RigSimEdit
+import io.github.psd2live.algorithms.simulation.SimBake
 import kotlinx.serialization.Serializable
 
 /** Original values of painted groups, sufficient to replay the last bake with its exact input.

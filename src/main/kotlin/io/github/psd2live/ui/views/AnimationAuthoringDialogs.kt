@@ -1,5 +1,7 @@
 package io.github.psd2live.ui.views
 
+import io.github.psd2live.core.finish
+import io.github.psd2live.core.idRenames
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -459,7 +461,7 @@ private fun ApplyTemplateDialog(
 @Composable
 private fun BakePhysicsDialog(
 	viewModel: PSD2LiveViewModel,
-	source: io.github.psd2live.core.MotionClip,
+	source: io.github.psd2live.algorithms.motion.MotionClip,
 	onDismiss: () -> Unit,
 ) {
 	val colors = LocalToolColors.current

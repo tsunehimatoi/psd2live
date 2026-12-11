@@ -1,10 +1,13 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.core.recipe.of
+import io.github.psd2live.core.recipe.turnStyle
+import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.binding.DepthTurnMotion
 import io.github.psd2live.algorithms.binding.FittedFaceLattices
 import io.github.psd2live.algorithms.binding.FittedHeadTurnSource
-import io.github.psd2live.core.recipe.RecipeSubject
-import io.github.psd2live.core.recipe.RigModules
+import io.github.psd2live.document.RecipeSubject
+import io.github.psd2live.document.RigModules
 import org.umamo.runtime.model.DeformerId
 
 /** Captures the source side of the styled face transition, without sampling any generated pose. */

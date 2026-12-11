@@ -1,10 +1,10 @@
 package io.github.psd2live.core.fit
 
 import io.github.psd2live.algorithms.binding.MouthThreeLayerModel
-import io.github.psd2live.core.Bounds
+import io.github.psd2live.document.Bounds
 import io.github.psd2live.core.ClassifiedLayer
-import io.github.psd2live.core.PartRole
-import io.github.psd2live.core.SemanticTag
+import io.github.psd2live.document.PartRole
+import io.github.psd2live.document.SemanticTag
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.exp

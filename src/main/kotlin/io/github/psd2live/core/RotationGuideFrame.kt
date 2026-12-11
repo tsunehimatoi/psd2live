@@ -3,11 +3,7 @@ package io.github.psd2live.core
 import org.umamo.render.eval.DrawableSpaceMapping
 import kotlin.math.abs
 
-internal data class RenderPoint(val x: Float, val y: Float) {
-    operator fun plus(other: RenderPoint) = RenderPoint(x + other.x, y + other.y)
-    operator fun minus(other: RenderPoint) = RenderPoint(x - other.x, y - other.y)
-    operator fun times(scale: Float) = RenderPoint(x * scale, y * scale)
-}
+internal typealias RenderPoint = io.github.psd2live.document.RenderPoint
 
 /** Shared rigid frame for creation, selection, overview and pointer inversion. */
 internal class RotationGuideFrame(

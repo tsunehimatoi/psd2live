@@ -10,8 +10,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.ExperimentalComposeUiApi
 import io.github.psd2live.ui.TransformHandles
 import androidx.compose.ui.unit.Density
-import io.github.psd2live.core.CanvasViewport
-import io.github.psd2live.project.LayerCanvasRect
+import io.github.psd2live.document.CanvasViewport
+import io.github.psd2live.document.LayerCanvasRect
 import io.github.psd2live.project.LayoutReference
 import io.github.psd2live.ui.theme.CompactToolTheme
 import kotlinx.coroutines.Dispatchers

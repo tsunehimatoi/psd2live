@@ -1,5 +1,6 @@
 package io.github.psd2live.ui.tooloptions
 
+import io.github.psd2live.core.finish
 import io.github.psd2live.core.SkeletonWeightBrushMode
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.BrushFalloff
@@ -797,7 +798,7 @@ private fun MutableList<ToolOption>.addFeature(editor: CanvasEditor) {
     // The last feature's base values beside its handles: a drag on one is one history step.
     val area = tool.last?.substringBefore('.')
     val base = area?.let { a -> editor.state.recipe.base(a).takeIf { it.id.endsWith("/fitted") } }
-    if (area != null && base != null) for (knob in base.knobs.filter { it.unit == io.github.psd2live.core.RigTuning.Unit.PERCENT && !it.advanced }) {
+    if (area != null && base != null) for (knob in base.knobs.filter { it.unit == io.github.psd2live.document.RigTuning.Unit.PERCENT && !it.advanced }) {
         add(SliderOption("feature.knob.${knob.id}", "settings.rig.knob.${base.id.replace('/', '.')}.${knob.id}", OptionUnit.PERCENT,
             { knob.range.start / 100f..knob.range.endInclusive / 100f },
             { e -> e.state.recipe.baseValue(area, knob.id) / 100f },

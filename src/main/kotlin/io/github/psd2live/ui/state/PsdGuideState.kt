@@ -2,7 +2,7 @@ package io.github.psd2live.ui.state
 
 import androidx.compose.runtime.*
 import io.github.psd2live.application.*
-import io.github.psd2live.core.LayerClassificationOverride
+import io.github.psd2live.document.LayerClassificationOverride
 import io.github.psd2live.core.MeshComponentSplit
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.BatchSplitItemState

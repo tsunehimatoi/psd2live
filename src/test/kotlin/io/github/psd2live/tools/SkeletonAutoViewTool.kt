@@ -29,13 +29,13 @@ class SkeletonAutoViewTool {
 			println("== ${sample.name}")
 			val a = plain.analysis.anchors
 			println("  anchors shoulderY=%.0f hipY=%.0f body=%s character=%s".format(a.shoulderY, a.hipY, a.body, a.character))
-			for (l in plain.analysis.layers.filter { it.semantic.tag in io.github.psd2live.core.SkeletonAutoBuilder.limbTags || it.semantic.tag == io.github.psd2live.core.SemanticTag.TOPWEAR || it.semantic.tag == io.github.psd2live.core.SemanticTag.BOTTOMWEAR })
+			for (l in plain.analysis.layers.filter { it.semantic.tag in io.github.psd2live.core.SkeletonAutoBuilder.limbTags || it.semantic.tag == io.github.psd2live.document.SemanticTag.TOPWEAR || it.semantic.tag == io.github.psd2live.document.SemanticTag.BOTTOMWEAR })
 				println("  layer %-30s %-10s side=%-5s type=%s bounds=%s".format(l.source.name.take(30), l.semantic.tag, l.semantic.side, l.semantic.type, l.bounds))
 			val verts = SkeletonAutoBuilder.canvasVertices(plain.rig.puppet)
 			val layerTag = plain.analysis.layers.associate { it.source.id.raw to it.semantic.tag }
 			for ((d, v) in verts) {
 				val tag = layerTag[plain.rig.layerIdByDrawableId[d] ?: d] ?: continue
-				if (tag !in io.github.psd2live.core.SkeletonAutoBuilder.limbTags && tag != io.github.psd2live.core.SemanticTag.TOPWEAR && tag != io.github.psd2live.core.SemanticTag.BOTTOMWEAR) continue
+				if (tag !in io.github.psd2live.core.SkeletonAutoBuilder.limbTags && tag != io.github.psd2live.document.SemanticTag.TOPWEAR && tag != io.github.psd2live.document.SemanticTag.BOTTOMWEAR) continue
 				val xs = (0 until v.size / 2).map { v[it * 2] }; val ys = (0 until v.size / 2).map { v[it * 2 + 1] }
 				println("  mesh %-24s %-10s n=%d x=%.0f..%.0f y=%.0f..%.0f".format(d.take(24), tag, v.size / 2, xs.min(), xs.max(), ys.min(), ys.max()))
 			}
@@ -44,8 +44,8 @@ class SkeletonAutoViewTool {
 			val canvas = Renderer(plain, 900).canvas
 			val c = plain.analysis.anchors.character
 			val zoom = System.getenv("PSD2LIVE_ZOOM")?.split(",")?.map { it.toFloat() }
-			val rect = zoom?.let { io.github.psd2live.core.Bounds(it[0], it[1], it[2], it[3]) }
-				?: io.github.psd2live.core.Bounds(maxOf(0f, c.left - 20f), maxOf(0f, c.top - 20f), minOf(canvas.right, c.right + 20f), minOf(canvas.bottom, c.bottom + 20f))
+			val rect = zoom?.let { io.github.psd2live.document.Bounds(it[0], it[1], it[2], it[3]) }
+				?: io.github.psd2live.document.Bounds(maxOf(0f, c.left - 20f), maxOf(0f, c.top - 20f), minOf(canvas.right, c.right + 20f), minOf(canvas.bottom, c.bottom + 20f))
 			val image = Renderer(plain, 900).render(emptyMap(), rect)
 			val scale = image.width / rect.width
 			val g = image.createGraphics()

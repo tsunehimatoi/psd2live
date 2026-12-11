@@ -1,5 +1,6 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.shadow.CastShadowConfig
 import io.github.psd2live.algorithms.shadow.FormShadowConfig
 import io.github.psd2live.algorithms.shadow.ShadowWorldConfig

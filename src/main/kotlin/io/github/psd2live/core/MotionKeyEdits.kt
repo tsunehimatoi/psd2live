@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.algorithms.motion.*
 import kotlin.math.abs
 
 internal data class MotionKeyRef(val parameterId: String, val time: Float) {

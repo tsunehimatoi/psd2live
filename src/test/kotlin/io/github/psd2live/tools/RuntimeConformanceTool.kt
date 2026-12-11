@@ -1,5 +1,7 @@
 package io.github.psd2live.tools
 
+import io.github.psd2live.core.applyTo
+import io.github.psd2live.algorithms.simulation.*
 import io.github.psd2live.core.ExportService
 import io.github.psd2live.core.IrGeometryEvaluator
 import io.github.psd2live.core.PSD2LivePipeline
@@ -47,7 +49,7 @@ class RuntimeConformanceTool {
 		for (sample in listOf("tml", "ds")) {
 			val plain = PSD2LivePipeline().buildPreview(File("examples/$sample/psd-input/$sample.psd").toPath())
 			val spec = SkeletonAutoBuilder.build(plain.analysis, plain.rig)
-			val fine = spec.copy(sampling = io.github.psd2live.core.SkeletonSampling(tolerancePx = 0.25f, minimumStepDegrees = 2.5f, maxMeshKeyforms = 1200))
+			val fine = spec.copy(sampling = io.github.psd2live.document.SkeletonSampling(tolerancePx = 0.25f, minimumStepDegrees = 2.5f, maxMeshKeyforms = 1200))
 			val skeletal = PSD2LivePipeline().buildPreview(plain.analysis, plain.config.copy(rigEdits = plain.config.rigEdits.copy(skeleton = fine)))
 			File(root, "$sample-skeleton/rig.fine.p2lrt").writeBytes(P2lrt.write(RigIrCompiler.compile(skeletal)))
 		}
@@ -120,7 +122,7 @@ class RuntimeConformanceTool {
 		val puppet = initial.rig.puppet
 		val layers = initial.analysis.layers.associateBy { it.source.id.raw }
 		val back = puppet.drawables.first { d ->
-			d.mesh != null && layers[initial.rig.layerIdByDrawableId[d.id.raw] ?: d.id.raw]?.semantic?.tag == io.github.psd2live.core.SemanticTag.BACK_HAIR
+			d.mesh != null && layers[initial.rig.layerIdByDrawableId[d.id.raw] ?: d.id.raw]?.semantic?.tag == io.github.psd2live.document.SemanticTag.BACK_HAIR
 		}
 		val world = org.umamo.render.eval.CpuDeformationEvaluator().evaluate(puppet, emptyMap()).worldPositions.getValue(back.id)
 		val ys = (1 until world.size step 2).map { world[it] }
@@ -239,12 +241,12 @@ class RuntimeConformanceTool {
 
 	private fun trace(dir: File, ir: RigIR, random: Random) {
 		val settings = ir.physics.groups.map { g ->
-			fun type(s: PhysicsSource) = if (s == PhysicsSource.ANGLE) io.github.psd2live.core.PhysicsSourceType.ANGLE else io.github.psd2live.core.PhysicsSourceType.X
-			io.github.psd2live.core.RigPhysicsEdit(g.id, g.name,
-				g.inputs.map { io.github.psd2live.core.PhysicsInput(it.parameter, it.weight, type(it.source), it.reflect) },
-				g.outputs.map { io.github.psd2live.core.PhysicsOutput(it.parameter, it.vertex, it.scale, it.weight, type(it.source), it.reflect) },
-				g.segments.map { io.github.psd2live.core.PhysicsSegment(it.length, it.mobility, it.delay, it.acceleration) },
-				g.normalization.let { io.github.psd2live.core.PhysicsNormalization(it.positionMin, it.positionDefault, it.positionMax, it.angleMin, it.angleDefault, it.angleMax) })
+			fun type(s: PhysicsSource) = if (s == PhysicsSource.ANGLE) io.github.psd2live.algorithms.physics.PhysicsSourceType.ANGLE else io.github.psd2live.algorithms.physics.PhysicsSourceType.X
+			io.github.psd2live.algorithms.physics.RigPhysicsEdit(g.id, g.name,
+				g.inputs.map { io.github.psd2live.algorithms.physics.PhysicsInput(it.parameter, it.weight, type(it.source), it.reflect) },
+				g.outputs.map { io.github.psd2live.algorithms.physics.PhysicsOutput(it.parameter, it.vertex, it.scale, it.weight, type(it.source), it.reflect) },
+				g.segments.map { io.github.psd2live.algorithms.physics.PhysicsSegment(it.length, it.mobility, it.delay, it.acceleration) },
+				g.normalization.let { io.github.psd2live.algorithms.physics.PhysicsNormalization(it.positionMin, it.positionDefault, it.positionMax, it.angleMin, it.angleDefault, it.angleMax) })
 		}
 		val ranges = ir.parameters.associate { it.id to io.github.psd2live.core.PhysicsEngine.Range(it.min, it.max, it.default) }
 		val engine = io.github.psd2live.core.PhysicsEngine(settings, ranges, ir.physics.fps)

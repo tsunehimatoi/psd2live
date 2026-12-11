@@ -1,5 +1,6 @@
 package io.github.psd2live.ui.state
 
+import io.github.psd2live.document.interior.*
 import io.github.psd2live.application.WorkspaceBackend
 import io.github.psd2live.core.interior.*
 import kotlin.test.*

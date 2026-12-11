@@ -1,5 +1,6 @@
 package io.github.psd2live.core.sim
 
+import io.github.psd2live.algorithms.simulation.*
 import io.github.psd2live.bridge.PuppetIr
 import io.github.psd2live.format.model.Canvas
 import io.github.psd2live.format.model.Floats

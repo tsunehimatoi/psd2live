@@ -1,11 +1,12 @@
 package io.github.psd2live.scenario
 
+import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.shadow.CastShadowConfig
 import io.github.psd2live.application.ImageLayerInsertion
 import io.github.psd2live.application.WorkspaceLayoutPreview
 import io.github.psd2live.application.WorkspaceShadowEdits
 import io.github.psd2live.application.shadowPortrait
-import io.github.psd2live.core.PartRole
+import io.github.psd2live.document.PartRole
 import io.github.psd2live.core.RasterMeshCreation
 import io.github.psd2live.core.RigMeshSeed
 import io.github.psd2live.core.modifier.RigModifierStack
@@ -206,7 +207,7 @@ class LayoutGenerationScenario {
 		allow("REGENERATION_CONFLICT")
 		edit("generate", "rig_generate", req())
 		val generated = hash()
-		expect("generated", generated != before && now.document.layerOverrides["sleeve_r"]?.tag == io.github.psd2live.core.SemanticTag.OBJECTS) {
+		expect("generated", generated != before && now.document.layerOverrides["sleeve_r"]?.tag == io.github.psd2live.document.SemanticTag.OBJECTS) {
 			"generating did not apply the classification"
 		}
 		undo("back to the waiting classification"); undo("back to the original")

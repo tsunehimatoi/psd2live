@@ -1,8 +1,8 @@
 package io.github.psd2live.ui.views
 
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import io.github.psd2live.core.CanvasViewport
-import io.github.psd2live.core.recipe.RigRecipe
+import io.github.psd2live.document.CanvasViewport
+import io.github.psd2live.document.RigRecipe
 import io.github.psd2live.ui.FeatureCanvasTool
 import io.github.psd2live.ui.theme.ToolColors
 

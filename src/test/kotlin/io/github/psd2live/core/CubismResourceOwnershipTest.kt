@@ -1,8 +1,9 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import com.sun.jna.Pointer
+import io.github.psd2live.application.RenderPreviewBridge
 import io.github.psd2live.render.GlBinding
-import io.github.psd2live.render.GpuExecutor
 import io.github.psd2live.render.GpuResources
 import io.github.psd2live.render.WindowGpu
 import io.github.psd2live.scenario.Characters
@@ -264,17 +265,17 @@ class CubismResourceOwnershipTest {
         assertEquals(0, native.shutdowns)
     }
 
-    private class QueuedGpu(var owner: GpuResources = owner()) : GpuExecutor {
+    private class QueuedGpu(var owner: GpuResources = owner()) : PreviewGpuExecutor {
         override val providesContext = true
-        private val tasks = ArrayDeque<(GpuResources?) -> Unit>()
+        private val tasks = ArrayDeque<(PreviewGpuResources?) -> Unit>()
         private var closed = false
-        override fun execute(task: (GpuResources?) -> Unit): Boolean {
+        override fun execute(task: (PreviewGpuResources?) -> Unit): Boolean {
             if (closed) return false
             tasks.addLast(task)
             return true
         }
         fun drain() {
-            while (tasks.isNotEmpty()) tasks.removeFirst()(owner)
+            while (tasks.isNotEmpty()) tasks.removeFirst()(RenderPreviewBridge.wrapResources(owner))
         }
         override fun close() { closed = true }
     }

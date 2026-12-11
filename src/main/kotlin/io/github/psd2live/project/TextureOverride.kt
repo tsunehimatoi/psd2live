@@ -1,5 +1,6 @@
 package io.github.psd2live.project
 
+import io.github.psd2live.document.*
 import kotlinx.serialization.json.*
 
 /** JSON form of [TextureOverride] in the document's `textureOverrides`; only non-default fields are written. */

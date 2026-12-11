@@ -1,5 +1,7 @@
 package io.github.psd2live.ui.views
 
+import io.github.psd2live.core.recipe.of
+import io.github.psd2live.core.recipe.measure
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.TooltipArea
@@ -40,16 +42,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.psd2live.application.WorkspaceDocumentOperation
-import io.github.psd2live.core.RigTuning
+import io.github.psd2live.document.RigTuning
 import io.github.psd2live.core.PhysicsGenerator
 import io.github.psd2live.core.sim.ModelPresets
-import io.github.psd2live.core.recipe.ModuleCost
-import io.github.psd2live.core.recipe.ModuleTier
-import io.github.psd2live.core.recipe.RecipeKnob
-import io.github.psd2live.core.recipe.RecipeSubject
-import io.github.psd2live.core.recipe.RigModule
-import io.github.psd2live.core.recipe.RigModules
-import io.github.psd2live.core.recipe.RigRecipe
+import io.github.psd2live.document.ModuleCost
+import io.github.psd2live.document.ModuleTier
+import io.github.psd2live.document.RecipeKnob
+import io.github.psd2live.document.RecipeSubject
+import io.github.psd2live.document.RigModule
+import io.github.psd2live.document.RigModules
+import io.github.psd2live.document.RigRecipe
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.CompactButton
 import io.github.psd2live.ui.components.CompactCheckbox
@@ -712,7 +714,7 @@ internal fun RigModulePresets(state: PSD2LiveState, viewModel: PSD2LiveViewModel
 						TurnStyleRow(recipe.value(module.id, "style"), usable, viewModel::applyTurnStyle)
 						TurnStyleExploreButton(usable, viewModel) { chosen ->
 							WorkspaceDocumentOperation("settings_update", buildJsonObject {
-								putJsonObject("changes") { putJsonObject(io.github.psd2live.project.WorkspaceSettingsCodec.RIG) {
+								putJsonObject("changes") { putJsonObject(io.github.psd2live.document.WorkspaceSettingsCodec.RIG) {
 									putJsonObject("modules") { putJsonObject(module.id) { putJsonObject("values") {
 										chosen.forEach { (id, value) -> put(id, value) }
 									} } }

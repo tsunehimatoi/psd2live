@@ -1,5 +1,6 @@
 package io.github.psd2live.core.interior
 
+import io.github.psd2live.document.interior.*
 import io.github.psd2live.core.Physics3Json
 import io.github.psd2live.core.deletionExport
 import kotlin.math.*
@@ -82,7 +83,7 @@ class InteriorMotionTest {
 	fun followsDuringMovementAndSettlesToTheSameShapeAfterPhysicsRoundtrip() {
 		val plan = InteriorMotionGenerator.prepare(base, d.id, inputs, InteriorMotionSettings())
 		assertEquals(
-			io.github.psd2live.core.RigEditOverlay.DEFAULT_PHYSICS_FPS,
+			io.github.psd2live.document.RigEditOverlay.DEFAULT_PHYSICS_FPS,
 			plan.physicsFps,
 			"new effect must not change the project's shared physics rate",
 		)

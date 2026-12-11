@@ -1,5 +1,9 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.algorithms.motion.*
+import io.github.psd2live.algorithms.physics.*
+import io.github.psd2live.algorithms.swing.*
+import io.github.psd2live.algorithms.simulation.*
 import io.github.psd2live.algorithms.shadow.CastShadowConfig
 import io.github.psd2live.algorithms.shadow.FormShadowConfig
 import io.github.psd2live.algorithms.shadow.ShadowWorldConfig

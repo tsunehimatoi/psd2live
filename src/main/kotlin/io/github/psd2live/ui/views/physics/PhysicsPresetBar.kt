@@ -15,7 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.psd2live.core.PhysicsPresets
-import io.github.psd2live.core.RigPhysicsEdit
+import io.github.psd2live.algorithms.physics.RigPhysicsEdit
 import io.github.psd2live.application.WorkspacePhysicsPresetEntry
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.CompactButton

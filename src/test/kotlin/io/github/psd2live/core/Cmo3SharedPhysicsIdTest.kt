@@ -1,5 +1,7 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
+import io.github.psd2live.algorithms.physics.*
 import org.umamo.format.cmo3.Cmo3
 import org.umamo.format.cmo3.model.custom.CModelSource
 import org.umamo.interop.cmo3.Cmo3Conversion

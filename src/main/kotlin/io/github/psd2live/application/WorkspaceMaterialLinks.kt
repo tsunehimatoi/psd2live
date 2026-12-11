@@ -1,11 +1,11 @@
 package io.github.psd2live.application
 
 import io.github.psd2live.core.StableIds
-import io.github.psd2live.project.LayerCanvasRect
+import io.github.psd2live.document.LayerCanvasRect
 import io.github.psd2live.project.MaterialItem
 import io.github.psd2live.project.MaterialKind
 import io.github.psd2live.project.WorkspaceDocument
-import io.github.psd2live.project.storedCanvasRect
+import io.github.psd2live.document.storedCanvasRect
 import org.umamo.format.art.SourceLayer
 import org.umamo.format.art.LayerRaster
 

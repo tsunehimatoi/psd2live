@@ -7,7 +7,7 @@ import java.lang.ref.WeakReference
 import io.github.psd2live.core.RigBuildProfile
 
 /**
- * Intermediate models of the journal replay of a document without a checkpoint ([io.github.psd2live.core.RigEditOverlay.replayAuthored]),
+ * Intermediate models of the journal replay of a document without a checkpoint ([io.github.psd2live.document.RigEditOverlay.replayAuthored]),
  * so a document that appends to, undoes or branches from a recently replayed journal replays only the entries after
  * the longest replayed prefix. A journal with a checkpoint replays at most the entries after it, without these: only
  * journals older builds wrote, and a new document's before its first edit, come here.

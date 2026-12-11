@@ -1,6 +1,9 @@
 package io.github.psd2live.ui.views
 
+import io.github.psd2live.core.finish
 import io.github.psd2live.ui.SELECTION_TOOLS
+import io.github.psd2live.ui.build
+import io.github.psd2live.ui.toRenderSnapshot
 
 import io.github.psd2live.core.RigInformationOverlay
 
@@ -106,16 +109,16 @@ import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.psd2live.core.Bounds
+import io.github.psd2live.document.Bounds
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.i18n.tr
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import io.github.psd2live.core.CanvasViewport
-import io.github.psd2live.core.ComponentPalette
-import io.github.psd2live.core.CubismViewport
+import io.github.psd2live.document.CanvasViewport
+import io.github.psd2live.document.ComponentPalette
+import io.github.psd2live.document.CubismViewport
 import io.github.psd2live.core.RigCanvasSupport
 import io.github.psd2live.ui.parameterKeyMarks
 import io.github.psd2live.ui.selectedParameterOwner
@@ -254,7 +257,7 @@ fun CanvasViewportComposable(
 	var showContextMenu by remember { mutableStateOf(false) }
 	var contextMenuOffset by remember { mutableStateOf(Offset.Zero) }
 	// The hit area the last preview click hit, highlighted until the next click; it fades in as other highlights do.
-	var hitShown by remember { mutableStateOf<io.github.psd2live.core.RigHitArea?>(null) }
+	var hitShown by remember { mutableStateOf<io.github.psd2live.document.RigHitArea?>(null) }
 	val hitAlpha = remember { androidx.compose.animation.core.Animatable(0f) }
 	LaunchedEffect(hitShown) {
 		if (hitShown == null) hitAlpha.snapTo(0f)
@@ -836,14 +839,14 @@ fun CanvasViewportComposable(
 		editor.hierarchyMode != EditHierarchyMode.PAINT &&
 		(editor.tool in io.github.psd2live.ui.SELECTION_TOOLS || editor.tool == io.github.psd2live.ui.CanvasTool.TRANSFORM) &&
 		!editor.hoversHandle()
-	fun guidePosition(at: Offset, vertical: Boolean, viewport: io.github.psd2live.core.CanvasViewport): Float {
+	fun guidePosition(at: Offset, vertical: Boolean, viewport: io.github.psd2live.document.CanvasViewport): Float {
 		val raw = if (vertical) viewport.canvasX(at.x) else viewport.canvasY(at.y)
 		if (!aids.snap || !aids.showGrid) return raw
 		val line = io.github.psd2live.ui.CanvasGrid.nearest(raw, aids.gridSpacing, aids.gridSubdivisions, viewport.scale / density)
 		val tolerance = (io.github.psd2live.ui.CanvasSnap.SCREEN_TOLERANCE * density / viewport.scale).toFloat()
 		return if (kotlin.math.abs(line - raw) <= tolerance) line else raw
 	}
-	fun guideAt(at: Offset, viewport: io.github.psd2live.core.CanvasViewport): io.github.psd2live.project.CanvasGuide? =
+	fun guideAt(at: Offset, viewport: io.github.psd2live.document.CanvasViewport): io.github.psd2live.project.CanvasGuide? =
 		io.github.psd2live.ui.CanvasGuides.hit(shownGuides, viewport.canvasX(at.x), viewport.canvasY(at.y),
 			(GUIDE_HIT_DP * density / viewport.scale).toFloat())
 	fun guidePress(at: Offset, shift: Boolean, alt: Boolean): Boolean {
@@ -1905,7 +1908,7 @@ fun CanvasViewportComposable(
 								io.github.psd2live.render.PaintScene(session, session.docWidth, session.docHeight,
 									listOfNotNull(session.takeGpuUpload(full)), session.shownCorners)
 							}
-							CanvasScene(w, h, viewport, model, geometry,
+							CanvasScene(w, h, viewport, model.toRenderSnapshot(), geometry,
 								if (showTexture) ArtworkDrawList.build(model, geometry, options) else emptyList(),
 								OverlayScene(MeshWireframe.overlay(geometry, wireItems, showTexture).items + gpuRigGuides()),
 								paint)
@@ -2184,7 +2187,7 @@ fun CanvasViewportComposable(
 					val tint = (if (before) aids.onionBeforeColor else aids.onionAfterColor).color(colors)
 					if (gpuReady) {
 						CanvasGpu.draw(awtWindow, "$onionKey$index", listOf(model.rig.puppet, model.atlas, ghostGeometry, viewport, w, h, options)) {
-							CanvasScene(w, h, viewport, model, ghostGeometry, ArtworkDrawList.build(model, ghostGeometry, options))
+							CanvasScene(w, h, viewport, model.toRenderSnapshot(), ghostGeometry, ArtworkDrawList.build(model, ghostGeometry, options))
 						}?.let { drawGpuFrame(it, alpha = alpha, tint = tint) }
 					} else if (editingPainter != null) drawIntoCanvas { target ->
 						org.jetbrains.skia.Paint().use { fade ->
@@ -2210,7 +2213,7 @@ fun CanvasViewportComposable(
 					drawOrderOverrides = canvasState.drawOrderOverrides)
 				if (gpuReady) {
 					CanvasGpu.draw(awtWindow, simulationKey, listOf(model.rig.puppet, model.atlas, ghost, viewport, w, h, options)) {
-						CanvasScene(w, h, viewport, model, ghost, ArtworkDrawList.build(model, ghost, options))
+						CanvasScene(w, h, viewport, model.toRenderSnapshot(), ghost, ArtworkDrawList.build(model, ghost, options))
 					}?.let { drawGpuFrame(it, alpha = SIMULATION_GHOST_ALPHA) }
 				} else if (editingPainter != null) drawIntoCanvas { target ->
 					org.jetbrains.skia.Paint().use { fade ->
@@ -2230,7 +2233,7 @@ fun CanvasViewportComposable(
 				// The GPU frame is already one flattened layer, so fading the whole of it is the ghost.
 				val options = ArtworkOptions(visibleLayerIds = targetVisibleLayerIds, drawOrderOverrides = canvasState.drawOrderOverrides)
 				CanvasGpu.draw(awtWindow, ghostKey, listOf(model.rig.puppet, model.atlas, snapshotGeometry, viewport, w, h, options)) {
-					CanvasScene(w, h, viewport, model, snapshotGeometry, ArtworkDrawList.build(model, snapshotGeometry, options))
+					CanvasScene(w, h, viewport, model.toRenderSnapshot(), snapshotGeometry, ArtworkDrawList.build(model, snapshotGeometry, options))
 				}?.let { drawGpuFrame(it, alpha = 0.6f) }
 			} else if (snapshotGeometry != null && editingPainter != null) drawIntoCanvas { target ->
 				val key = listOf(editingPainter, model, snapshotGeometry, viewport, w, h,
@@ -2589,7 +2592,7 @@ private class DrawnGeometryMemo {
  * evaluated off the UI thread for each frame. A composable of its own, so the frames recompose only it.
  */
 @Composable
-private fun HitAreaHighlight(area: io.github.psd2live.core.RigHitArea, model: RigPreviewModel,
+private fun HitAreaHighlight(area: io.github.psd2live.document.RigHitArea, model: RigPreviewModel,
                              frames: kotlinx.coroutines.flow.StateFlow<io.github.psd2live.core.PreviewFrame?>,
                              pose: (io.github.psd2live.core.PreviewFrame?) -> Map<org.umamo.runtime.model.ParameterId, Float>,
                              viewport: () -> CanvasViewport, alpha: () -> Float) {

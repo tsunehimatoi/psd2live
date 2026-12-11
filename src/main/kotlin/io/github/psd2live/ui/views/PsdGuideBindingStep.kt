@@ -84,12 +84,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.psd2live.application.PsdGuideBindings
 import io.github.psd2live.application.WorkspacePsdGuide
-import io.github.psd2live.core.Bounds
+import io.github.psd2live.document.Bounds
 import io.github.psd2live.core.ClassifiedLayer
-import io.github.psd2live.core.LayerClassificationOverride
+import io.github.psd2live.document.LayerClassificationOverride
 import io.github.psd2live.core.LayerTags
-import io.github.psd2live.core.SemanticTag
-import io.github.psd2live.core.Side
+import io.github.psd2live.document.SemanticTag
+import io.github.psd2live.document.Side
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.CompactIconButton
 import io.github.psd2live.ui.components.CompactSelect

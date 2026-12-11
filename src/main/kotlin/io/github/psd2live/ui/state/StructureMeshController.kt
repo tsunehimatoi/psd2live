@@ -2,7 +2,7 @@ package io.github.psd2live.ui.state
 
 import androidx.compose.runtime.*
 import io.github.psd2live.application.*
-import io.github.psd2live.core.mesh.structure.StructureKind
+import io.github.psd2live.document.interior.StructureKind
 import io.github.psd2live.project.MutationAuthor
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*

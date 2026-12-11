@@ -1,7 +1,7 @@
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.core.*
-import io.github.psd2live.core.sim.RigSimEdit
+import io.github.psd2live.algorithms.simulation.RigSimEdit
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.bridge.PuppetIr
 import org.umamo.runtime.model.PuppetModel

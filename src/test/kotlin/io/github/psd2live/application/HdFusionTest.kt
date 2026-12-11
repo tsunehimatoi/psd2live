@@ -1,8 +1,8 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.core.SemanticTag
+import io.github.psd2live.document.SemanticTag
 import io.github.psd2live.document.canvasRect
-import io.github.psd2live.project.LayerCanvasRect
+import io.github.psd2live.document.LayerCanvasRect
 import io.github.psd2live.project.ProjectRepository
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.Assumptions.assumeTrue

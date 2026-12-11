@@ -6,7 +6,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import io.github.psd2live.core.CanvasViewport
+import io.github.psd2live.document.CanvasViewport
 import io.github.psd2live.ui.simulation.SimulationObstacleGeometry
 import io.github.psd2live.ui.simulation.SimulationTextureDirectionGeometry
 import io.github.psd2live.ui.simulation.SimulationTextureDirectionTool

@@ -1,8 +1,9 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.document.*
 import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.*
-import io.github.psd2live.core.recipe.RigRecipe
+import io.github.psd2live.document.RigRecipe
 import io.github.psd2live.format.compile.FrameSpec
 import io.github.psd2live.project.*
 import io.github.psd2live.scenario.Characters
@@ -296,7 +297,7 @@ class WorkspacePresetInitializeTest {
     @Test fun initializationSucceedsWithLegacyRecipeAndDisabledDepthTurn(): Unit = runBlocking {
         val base = Characters.head(physics = false)
         val builder = WorkspacePreviewBuilder()
-        val legacySettings = WorkspaceSettingsCodec.encode(base.config().copy(recipe = io.github.psd2live.core.recipe.RigRecipe.Legacy))
+        val legacySettings = WorkspaceSettingsCodec.encode(base.config().copy(recipe = io.github.psd2live.document.RigRecipe.Legacy))
         val legacyDoc = base.copy(settings = legacySettings, rigEdits = base.rigEdits.copy(modifierStack = RigModifierStack().toJson()))
         val legacyPreview = builder.build(legacyDoc)
         for (mode in listOf(
@@ -312,8 +313,8 @@ class WorkspacePresetInitializeTest {
             assertTrue(RigModifierStack.fromJson(requireNotNull(initialized.rigEdits.modifierStack)).instances.isNotEmpty())
         }
 
-        val noDepthTurnRecipe = io.github.psd2live.core.recipe.RigRecipe.Modern.let { r ->
-            r.copy(modules = r.modules + (io.github.psd2live.core.recipe.RigModules.FACE_DEPTH_TURN.id to io.github.psd2live.core.recipe.ModuleChoice(on = false)))
+        val noDepthTurnRecipe = io.github.psd2live.document.RigRecipe.Modern.let { r ->
+            r.copy(modules = r.modules + (io.github.psd2live.document.RigModules.FACE_DEPTH_TURN.id to io.github.psd2live.document.ModuleChoice(on = false)))
         }
         val noDepthDoc = base.copy(
             settings = WorkspaceSettingsCodec.encode(base.config().copy(recipe = noDepthTurnRecipe)),

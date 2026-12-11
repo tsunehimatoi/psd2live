@@ -1,4 +1,4 @@
-package io.github.psd2live.core
+package io.github.psd2live.document
 
 /**
  * The space the atlas packer may use: square pages of [pageSize] texture pixels, at most [maxPages]

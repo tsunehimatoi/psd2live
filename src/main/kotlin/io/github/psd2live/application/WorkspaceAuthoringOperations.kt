@@ -7,13 +7,13 @@ import io.github.psd2live.application.WorkspaceBackend
 import io.github.psd2live.project.WorkspaceKeyformTargetRef
 import io.github.psd2live.project.WorkspaceMutationResult
 
-import io.github.psd2live.core.LayerType
-import io.github.psd2live.core.SemanticTag
-import io.github.psd2live.core.Side
-import io.github.psd2live.core.PartRole
+import io.github.psd2live.document.LayerType
+import io.github.psd2live.document.SemanticTag
+import io.github.psd2live.document.Side
+import io.github.psd2live.document.PartRole
 import io.github.psd2live.core.MotionClips
-import io.github.psd2live.core.MotionEvent
-import io.github.psd2live.core.sim.SimMaterialPreset
+import io.github.psd2live.algorithms.motion.MotionEvent
+import io.github.psd2live.algorithms.simulation.SimMaterialPreset
 import kotlinx.serialization.json.*
 import java.util.UUID
 
@@ -231,7 +231,7 @@ internal fun registerAuthoringOperations(registry: WorkspaceOperationRegistry, w
     })
     // How far the rig moves each part at the parameters' full values, in the units the model presets show; omitted values keep theirs.
     val rigTuningFields = objectSchema(buildJsonObject {
-        io.github.psd2live.core.RigTuning.fields.forEach { f ->
+        io.github.psd2live.document.RigTuning.fields.forEach { f ->
             put(f.id, buildJsonObject { put("type", "number"); put("minimum", f.range.start); put("maximum", f.range.endInclusive)
                 put("description", "${f.group.name.lowercase()} group${if (f.advanced) " (advanced)" else ""}, in ${f.unit.name.lowercase().replace('_', ' ')}, default ${f.default}") })
         }
@@ -254,14 +254,14 @@ internal fun registerAuthoringOperations(registry: WorkspaceOperationRegistry, w
             put("y", buildJsonObject { put("type", "number"); put("minimum", -0.5); put("maximum", 0.5) })
         }, listOf("x", "y")), 7, 7))
         put("meshEdgeMode", choices("SINGLE", "DOUBLE", "TRIPLE"))
-        put("meshFillAlgorithm", choices(*io.github.psd2live.core.MeshFillAlgorithm.entries.map { it.name }.toTypedArray()))
+        put("meshFillAlgorithm", choices(*io.github.psd2live.document.MeshFillAlgorithm.entries.map { it.name }.toTypedArray()))
         put("meshUnits", buildJsonObject {
             put("type", "string"); put("enum", JsonArray(listOf(JsonPrimitive("DOCUMENT"), JsonPrimitive("PIXELS"))))
             put("description", "Unit of every mesh length: DOCUMENT is pixels of the document scaled to a " +
                 "${io.github.psd2live.core.MeshResolution.REFERENCE_SIDE} px long side (same mesh at any resolution); PIXELS is source pixels")
         })
         put("meshTrace", buildJsonObject {
-            put("type", "string"); put("enum", JsonArray(io.github.psd2live.core.MeshTrace.entries.map { JsonPrimitive(it.name) }))
+            put("type", "string"); put("enum", JsonArray(io.github.psd2live.document.MeshTrace.entries.map { JsonPrimitive(it.name) }))
             put("description", "What mesh outlines are traced from: TEXTURE traces each layer's own pixels (alpha reduced by " +
                 "maximum, up to ${io.github.psd2live.core.MeshResolution.MAX_DETAIL.toInt()}x finer than a mesh unit), so strokes thinner " +
                 "than a canvas pixel stay inside the mesh; CANVAS traces the layer averaged to canvas resolution, as projects saved before it")
@@ -292,7 +292,7 @@ internal fun registerAuthoringOperations(registry: WorkspaceOperationRegistry, w
             put("changes", objectSchema(buildJsonObject {
                 put("outerMargin", number()); put("edgeMode", choices("SINGLE", "DOUBLE", "TRIPLE"))
                 put("edgeWidth", number()); put("maxEdgeDistance", number()); put("interiorDensity", number())
-                put("fillAlgorithm", choices(*io.github.psd2live.core.MeshFillAlgorithm.entries.map { it.name }.toTypedArray()))
+                put("fillAlgorithm", choices(*io.github.psd2live.document.MeshFillAlgorithm.entries.map { it.name }.toTypedArray()))
                 put("suppressBoundaryDiagonals", boolean())
                 put("fillParameters", fillParameterFields)
                 put("wrap", buildJsonObject { put("type", "number"); put("minimum", 0); put("maximum", io.github.psd2live.core.MeshWrap.range.endInclusive)
@@ -539,7 +539,7 @@ internal fun registerAuthoringOperations(registry: WorkspaceOperationRegistry, w
         val bounds = it.getValue("bounds").jsonArray.map { value -> value.jsonPrimitive.float }
         val view = workspace.renderSwingPreview(it.text("session_id"), io.github.psd2live.project.WorkspaceModelViewRequest(
             parameters = it["parameters"]?.jsonObject.orEmpty().mapValues { value -> value.value.jsonPrimitive.float },
-            frame = io.github.psd2live.project.WorkspaceViewFrame.CanvasRect(io.github.psd2live.core.Bounds(bounds[0], bounds[1], bounds[2], bounds[3])),
+            frame = io.github.psd2live.project.WorkspaceViewFrame.CanvasRect(io.github.psd2live.document.Bounds(bounds[0], bounds[1], bounds[2], bounds[3])),
             output = io.github.psd2live.project.WorkspaceViewOutputSpec(it["size"]?.jsonPrimitive?.int ?: 512)))
         WorkspaceOperationOutput(view.toJson(), listOf(view.png))
     }
@@ -571,7 +571,7 @@ internal fun registerAuthoringOperations(registry: WorkspaceOperationRegistry, w
         put("output_names", buildJsonObject { put("type", "object"); put("additionalProperties", string()) })
         put("force_inputs", arraySchema(string(), 0, 16))
         put("training_clips", buildJsonObject { put("type", "object"); put("additionalProperties", buildJsonObject {
-            put("type", "number"); put("minimum", io.github.psd2live.core.sim.RigSimEdit.TRAINING_WEIGHTS.start.toDouble()); put("maximum", io.github.psd2live.core.sim.RigSimEdit.TRAINING_WEIGHTS.endInclusive.toDouble()) }) })
+            put("type", "number"); put("minimum", io.github.psd2live.algorithms.simulation.RigSimEdit.TRAINING_WEIGHTS.start.toDouble()); put("maximum", io.github.psd2live.algorithms.simulation.RigSimEdit.TRAINING_WEIGHTS.endInclusive.toDouble()) }) })
         put("texture_directions", WorkspaceSimulationResultSchemas.textureDirections)
         put("obstacles", arraySchema(objectSchema(buildJsonObject {
             put("mesh", string()); put("a", integer(0, 65535)); put("b", integer(0, 65535))
@@ -850,7 +850,7 @@ internal fun registerAuthoringOperations(registry: WorkspaceOperationRegistry, w
     })
     val boneFields = buildJsonObject {
         put("id", string()); put("name", string()); put("parent", string())
-        put("role", choices(*io.github.psd2live.core.BoneRole.entries.map { it.name }.toTypedArray()))
+        put("role", choices(*io.github.psd2live.document.BoneRole.entries.map { it.name }.toTypedArray()))
         put("side", choices(*Side.entries.map { it.name }.toTypedArray()))
         put("head", vector(2)); put("tail", vector(2))
         put("drawables", arraySchema(string(), 0, 256)); put("chainIndex", integer(0))
@@ -868,7 +868,7 @@ internal fun registerAuthoringOperations(registry: WorkspaceOperationRegistry, w
         variant("mode", "patch", buildJsonObject { put("state", string()); put("edits", arraySchema(WorkspaceSkeletonDraftSchemas.intents, 1, 128)) }, listOf("state", "edits")),
         variant("mode", "put", buildJsonObject {
             put("state", string()); put("spec", objectSchema(buildJsonObject {
-                put("version", integer(1, io.github.psd2live.core.SkeletonSpec.VERSION)); put("enabled", boolean())
+                put("version", integer(1, io.github.psd2live.document.SkeletonSpec.VERSION)); put("enabled", boolean())
                 put("symmetryAxisX", number()); put("rigPoses", boolean())
                 put("attachment", oneOf(listOf(
                     variant("kind", "canvas", buildJsonObject {}, emptyList()),
@@ -919,7 +919,7 @@ internal fun registerAuthoringOperations(registry: WorkspaceOperationRegistry, w
     val motionHandle = vector(2)
     val motionKey = objectSchema(buildJsonObject {
         put("time", number()); put("value", number())
-        put("interpolation", choices(*io.github.psd2live.core.MotionInterpolation.entries.map { it.name }.toTypedArray()))
+        put("interpolation", choices(*io.github.psd2live.algorithms.motion.MotionInterpolation.entries.map { it.name }.toTypedArray()))
         put("out", motionHandle); put("in", motionHandle)
     }, listOf("time", "value"))
     val motionClip = objectSchema(buildJsonObject {

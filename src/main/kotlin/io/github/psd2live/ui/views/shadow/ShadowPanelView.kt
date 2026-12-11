@@ -19,7 +19,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.psd2live.algorithms.shadow.*
 import io.github.psd2live.application.WorkspaceDocumentOperation
-import io.github.psd2live.core.SemanticTag
+import io.github.psd2live.document.SemanticTag
 import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.core.modifier.ShadowAlgorithmPlugin
 import io.github.psd2live.i18n.tr

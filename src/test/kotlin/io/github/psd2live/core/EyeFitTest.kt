@@ -1,12 +1,13 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import io.github.psd2live.core.fit.BiharmonicField
 import io.github.psd2live.core.fit.EyeFit
 import io.github.psd2live.core.fit.EyeFitting
 import io.github.psd2live.algorithms.binding.EyeRig
 import io.github.psd2live.core.fit.EyelidModel
 import io.github.psd2live.core.fit.ThinPlateSpline
-import io.github.psd2live.project.WorkspaceSourceLayer
+import io.github.psd2live.document.WorkspaceSourceLayer
 import org.umamo.format.art.ChannelMask
 import org.umamo.format.art.LayerBlend
 import org.umamo.format.art.LayerBounds

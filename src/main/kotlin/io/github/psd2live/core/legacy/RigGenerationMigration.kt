@@ -1,5 +1,7 @@
 package io.github.psd2live.core.legacy
 
+import io.github.psd2live.document.*
+import io.github.psd2live.algorithms.simulation.*
 import io.github.psd2live.core.*
 
 import kotlinx.serialization.json.*

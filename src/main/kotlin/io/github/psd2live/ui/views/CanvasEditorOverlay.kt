@@ -1,10 +1,11 @@
 package io.github.psd2live.ui.views
 
-import io.github.psd2live.core.ComponentPalette
+import io.github.psd2live.document.*
+import io.github.psd2live.document.ComponentPalette
 
 import io.github.psd2live.core.RigCanvasSupport
 
-import io.github.psd2live.core.CanvasViewport
+import io.github.psd2live.document.CanvasViewport
 
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
@@ -79,7 +80,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import io.github.psd2live.core.*
 import io.github.psd2live.i18n.tr
-import io.github.psd2live.core.SkeletonBone
+import io.github.psd2live.document.SkeletonBone
 import io.github.psd2live.core.SkeletonRig
 import io.github.psd2live.core.SkeletonWeights
 import io.github.psd2live.ui.*
@@ -1219,7 +1220,7 @@ internal fun BoxScope.CanvasEditorOverlay(
         var draggedHandle by remember(viewport, subTool) { mutableStateOf<BoneHandle?>(null) }
         var boxStart by remember(viewport, subTool) { mutableStateOf<Offset?>(null) }
         var boxEnd by remember(viewport, subTool) { mutableStateOf<Offset?>(null) }
-        var moveBefore by remember { mutableStateOf<io.github.psd2live.core.SkeletonSpec?>(null) }
+        var moveBefore by remember { mutableStateOf<io.github.psd2live.document.SkeletonSpec?>(null) }
         var weightStrokeActive by remember(viewport, subTool) { mutableStateOf(false) }
         var weightPointer by remember(viewport, subTool) { mutableStateOf<Offset?>(null) }
         val weightMap = remember(skeleton, preview?.rig?.puppet, editor.skeletonWeightDrawableId, subTool) {
@@ -2539,13 +2540,13 @@ private fun SimulateModeExtras(editor: CanvasEditor, focus: () -> Unit) {
             BarChip(
                 label = tr("sim.newCloth"),
                 selected = false,
-                onClick = { viewModel.createSimulationFromSelection(io.github.psd2live.core.sim.SimKind.CLOTH); focus() },
+                onClick = { viewModel.createSimulationFromSelection(io.github.psd2live.algorithms.simulation.SimKind.CLOTH); focus() },
                 enabled = meshes.isNotEmpty(),
             )
             BarChip(
                 label = tr("sim.newHair"),
                 selected = false,
-                onClick = { viewModel.createSimulationFromSelection(io.github.psd2live.core.sim.SimKind.HAIR); focus() },
+                onClick = { viewModel.createSimulationFromSelection(io.github.psd2live.algorithms.simulation.SimKind.HAIR); focus() },
                 enabled = meshes.isNotEmpty(),
             )
         } else {
@@ -2957,7 +2958,7 @@ internal fun SkeletonPoseLayer(editor: CanvasEditor, viewport: CanvasViewport, p
 private const val MAX_ANT_SEGMENTS = 200_000
 
 /** Each selection outline as one path in canvas units, traced while that outline is the session's. */
-private val selectionPathCache = java.util.WeakHashMap<FloatArray, Pair<io.github.psd2live.project.LayerTransform, androidx.compose.ui.graphics.Path>>()
+private val selectionPathCache = java.util.WeakHashMap<FloatArray, Pair<io.github.psd2live.document.LayerTransform, androidx.compose.ui.graphics.Path>>()
 
 /**
  * The paint selection and the drafts of the tools that make one: the marching ants around what is selected, the
@@ -2972,9 +2973,9 @@ private fun DrawScope.drawPaintTransform(editor: CanvasEditor, hand: CanvasEdito
     val session = editor.paintSession ?: return
     val scale = viewport.scale.toFloat()
     val region = hand.region
-    val raster = io.github.psd2live.project.LayerTransform(1f / session.scaleX, 0f, 0f, 1f / session.scaleY,
+    val raster = io.github.psd2live.document.LayerTransform(1f / session.scaleX, 0f, 0f, 1f / session.scaleY,
         session.originX + region.x / session.scaleX, session.originY + region.y / session.scaleY)
-    val view = io.github.psd2live.project.LayerTransform(scale, 0f, 0f, scale, viewport.offsetX.toFloat(), viewport.offsetY.toFloat())
+    val view = io.github.psd2live.document.LayerTransform(scale, 0f, 0f, scale, viewport.offsetX.toFloat(), viewport.offsetY.toFloat())
     val m = view.after(hand.box.transform.after(session.frame.after(raster)))
     val matrix = androidx.compose.ui.graphics.Matrix().apply {
         this[0, 0] = m.a; this[0, 1] = m.b; this[1, 0] = m.c; this[1, 1] = m.d; this[3, 0] = m.e; this[3, 1] = m.f
@@ -3133,7 +3134,7 @@ internal fun DrawScope.drawPaintOverlays(editor: CanvasEditor, viewport: CanvasV
             val s = editor.paintStrokeStart!!
             val c = editor.paintStrokeCurrent!!
             val fill = editor.paintShapeFilled && editor.paintShape.canFill
-            val frame = editor.paintSession?.frame ?: io.github.psd2live.project.LayerTransform.IDENTITY
+            val frame = editor.paintSession?.frame ?: io.github.psd2live.document.LayerTransform.IDENTITY
             if (editor.paintShape != PaintShape.LINE && !frame.isIdentity && !frame.isAxisAligned) {
                 // A turned layer takes the shape in its own frame, so the box turns with the layer: drawn there,
                 // through the layer's transform and the viewport.

@@ -3,7 +3,7 @@ package io.github.psd2live.core.modifier
 import io.github.psd2live.core.Physics3Json
 import io.github.psd2live.core.PhysicsGenerator
 import io.github.psd2live.core.PhysicsCatalog
-import io.github.psd2live.core.RigPhysicsEdit
+import io.github.psd2live.algorithms.physics.RigPhysicsEdit
 import kotlinx.serialization.json.*
 import io.github.psd2live.format.model.PhysicsGroup
 import io.github.psd2live.format.model.RigIR

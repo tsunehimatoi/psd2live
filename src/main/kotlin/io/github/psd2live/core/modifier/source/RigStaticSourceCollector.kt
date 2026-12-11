@@ -1,5 +1,6 @@
 package io.github.psd2live.core.modifier.source
 
+import io.github.psd2live.core.recipe.of
 import io.github.psd2live.algorithms.binding.BindingProjection
 import io.github.psd2live.algorithms.binding.BodyStance
 import io.github.psd2live.algorithms.binding.BrowFittedInputs
@@ -39,17 +40,17 @@ import io.github.psd2live.algorithms.binding.SkirtAlgorithm
 import io.github.psd2live.algorithms.binding.SkirtInputs
 import io.github.psd2live.algorithms.binding.TorsoFrame
 import io.github.psd2live.core.modifier.legacyFaceTuning
-import io.github.psd2live.core.Bounds
+import io.github.psd2live.document.Bounds
 import io.github.psd2live.core.ClassifiedLayer
-import io.github.psd2live.core.LayerGroup
+import io.github.psd2live.document.LayerGroup
 import io.github.psd2live.core.LayerTexture
-import io.github.psd2live.core.LayerType
+import io.github.psd2live.document.LayerType
 import io.github.psd2live.core.MeshResolution
-import io.github.psd2live.core.MouthCurve
+import io.github.psd2live.document.MouthCurve
 import io.github.psd2live.core.PackedAtlas
-import io.github.psd2live.core.PartRole
+import io.github.psd2live.document.PartRole
 import io.github.psd2live.core.PipelineAnalysis
-import io.github.psd2live.core.PipelineConfig
+import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.core.PreviewMeshCache
 import io.github.psd2live.core.RigBuilder
 import io.github.psd2live.core.fit.HairKind
@@ -57,8 +58,8 @@ import org.umamo.runtime.model.DeformerId
 import org.umamo.runtime.model.ParameterId
 import org.umamo.runtime.model.PartId
 import org.umamo.runtime.model.PuppetModel
-import io.github.psd2live.core.SemanticTag
-import io.github.psd2live.core.Side
+import io.github.psd2live.document.SemanticTag
+import io.github.psd2live.document.Side
 import io.github.psd2live.core.StandardParameters
 import io.github.psd2live.core.fit.EyeArtworkFitting
 import io.github.psd2live.core.fit.EyeModules
@@ -66,8 +67,8 @@ import io.github.psd2live.core.modifier.ModifierAlgorithmContext
 import io.github.psd2live.core.modifier.ModifierSourceBounds
 import io.github.psd2live.core.modifier.RigFittedEyeSource
 import io.github.psd2live.core.modifier.RigSourceCapture
-import io.github.psd2live.core.recipe.RecipeSubject
-import io.github.psd2live.core.recipe.RigModules
+import io.github.psd2live.document.RecipeSubject
+import io.github.psd2live.document.RigModules
 import io.github.psd2live.format.model.Deformer
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.bridge.PuppetIr
@@ -442,7 +443,7 @@ internal object RigStaticSourceCollector {
         frameConfig: PipelineConfig = config,
     ): BrowSpringInputs {
         val effective = config.copy(featureDisplacementEnabled = false)
-        val scaffoldConfig = effective.copy(recipe = io.github.psd2live.core.recipe.RigRecipe.Legacy.copy(
+        val scaffoldConfig = effective.copy(recipe = io.github.psd2live.document.RigRecipe.Legacy.copy(
             moves = effective.recipe.moves,
             eyeParts = effective.recipe.eyeParts,
         ))
@@ -460,9 +461,9 @@ internal object RigStaticSourceCollector {
         val defaultOrders = ordered.mapIndexed { index, layer ->
             layer.source.id.raw to ((ordered.size - index) * step).toFloat()
         }.toMap()
-        val meshConfig = effective.copy(recipe = io.github.psd2live.core.recipe.RigRecipe.Legacy.copy(
+        val meshConfig = effective.copy(recipe = io.github.psd2live.document.RigRecipe.Legacy.copy(
             modern = effective.recipe.modern,
-            bases = io.github.psd2live.core.recipe.RigRecipe.Legacy.bases +
+            bases = io.github.psd2live.document.RigRecipe.Legacy.bases +
                 ("brow" to effective.recipe.bases.getValue("brow")),
             moves = effective.recipe.moves,
             eyeParts = effective.recipe.eyeParts,
@@ -887,10 +888,10 @@ internal object RigStaticSourceCollector {
         val inputs = io.github.psd2live.core.RigFittedBrowSource.capture(
             context, config, scaffoldId, capturedLayers, eyeProvider, frameContext, frameConfig,
         )
-        val meshConfig = config.copy(recipe = io.github.psd2live.core.recipe.RigRecipe.Legacy.copy(
+        val meshConfig = config.copy(recipe = io.github.psd2live.document.RigRecipe.Legacy.copy(
             modern = true,
-            bases = io.github.psd2live.core.recipe.RigRecipe.Legacy.bases +
-                ("brow" to io.github.psd2live.core.recipe.BaseChoice("brow/fitted")),
+            bases = io.github.psd2live.document.RigRecipe.Legacy.bases +
+                ("brow" to io.github.psd2live.document.BaseChoice("brow/fitted")),
             moves = config.recipe.moves,
             eyeParts = config.recipe.eyeParts,
         ))
@@ -1016,7 +1017,7 @@ internal object RigStaticSourceCollector {
         cache: PreviewMeshCache,
         scaffoldContext: ModifierAlgorithmContext,
         strength: Float,
-        tuning: io.github.psd2live.core.RigTuning,
+        tuning: io.github.psd2live.document.RigTuning,
         parameterNames: List<String>,
     ): ModifierAlgorithmContext {
         val context = RigBuilder.rigContext(analysis, config, cache, neutralScaffold = true)
@@ -1074,7 +1075,7 @@ internal object RigStaticSourceCollector {
         targetLayers: Map<String, String>,
         primaryByLayer: Map<String, String>,
         strength: Float,
-        tuning: io.github.psd2live.core.RigTuning,
+        tuning: io.github.psd2live.document.RigTuning,
         parameterNames: List<String>,
         upstream: List<io.github.psd2live.core.modifier.ModifierUpstreamCapability>,
     ): ModifierAlgorithmContext {
@@ -1102,10 +1103,10 @@ internal object RigStaticSourceCollector {
     ): ModifierAlgorithmContext {
         val byLayer = analysis.layers.associateBy { it.source.id.raw }
         val excludedRoles = setOf(
-            io.github.psd2live.core.PartRole.SLEEVE,
-            io.github.psd2live.core.PartRole.SKIRT,
-            io.github.psd2live.core.PartRole.RIBBON,
-            io.github.psd2live.core.PartRole.PENDANT,
+            io.github.psd2live.document.PartRole.SLEEVE,
+            io.github.psd2live.document.PartRole.SKIRT,
+            io.github.psd2live.document.PartRole.RIBBON,
+            io.github.psd2live.document.PartRole.PENDANT,
         )
         val layers = LinkedHashMap<String, BustBindingInputs.Layer>()
         val targets = LinkedHashMap<String, String>()
@@ -1118,7 +1119,7 @@ internal object RigStaticSourceCollector {
             val canonical = primaryByLayer[layerId] ?: continue
             layers[canonical] = BustBindingInputs.Layer(
                 layerId,
-                layer.semantic.role == io.github.psd2live.core.PartRole.RIGID,
+                layer.semantic.role == io.github.psd2live.document.PartRole.RIGID,
                 meshTiles[canonical] ?: io.github.psd2live.core.PuppetSourceAtlas.tileIdFor(layerId).raw,
             )
             targets[targetId] = canonical
@@ -1146,8 +1147,8 @@ internal object RigStaticSourceCollector {
             textureSpace,
             BustBindingInputs.Names(tr("model.parameter.bustY"), tr("model.parameter.bustX"), tr("model.group.physics")),
             physics,
-            applies = io.github.psd2live.core.recipe.RigModules.BODY_BUST.applies(
-                io.github.psd2live.core.recipe.RecipeSubject.of(analysis),
+            applies = io.github.psd2live.document.RigModules.BODY_BUST.applies(
+                RecipeSubject.of(analysis),
             ),
         ).encode()
     }
@@ -1205,11 +1206,11 @@ internal object RigStaticSourceCollector {
         val pivot = ScaffoldHead.Point(pivotCanvas.first, pivotCanvas.second)
         val headBounds = toModelBounds(context.head)
         val chinY = context.face.bottom
-        fun tuningFor(plane: HairLegacyMotion.Plane, t: io.github.psd2live.core.RigTuning) = when (plane) {
+        fun tuningFor(plane: HairLegacyMotion.Plane, t: io.github.psd2live.document.RigTuning) = when (plane) {
             HairLegacyMotion.Plane.FRONT -> HairLegacyMotion.Tuning(t.frontHairTurn, t.frontHairTilt, t.frontHairPerspective, t.frontHairSway, t.frontHairCurl, t.hairRollHold)
             HairLegacyMotion.Plane.BACK -> HairLegacyMotion.Tuning(t.backHairTurn, t.backHairTilt, 0f, t.backHairSway, t.backHairCurl, t.hairRollHold)
         }
-        val defaults = io.github.psd2live.core.RigTuning()
+        val defaults = io.github.psd2live.document.RigTuning()
         val planes = linkedMapOf<HairLegacyMotion.Plane, HairLegacyInputs.Source>()
         context.frontHair?.let { frame ->
             planes[HairLegacyMotion.Plane.FRONT] = HairLegacyInputs.Source(
@@ -1458,7 +1459,7 @@ internal object RigStaticSourceCollector {
         val width = fit?.width ?: mouthBox.width.coerceAtLeast(1f)
         val opening = fit?.opening ?: mouthBox.height.coerceAtLeast(1f)
         val chin = fitted?.chin ?: 0.6f
-        val reach = if (config.recipe.base("mouth") === io.github.psd2live.core.recipe.RigModules.MOUTH_FITTED) {
+        val reach = if (config.recipe.base("mouth") === io.github.psd2live.document.RigModules.MOUTH_FITTED) {
             config.recipe.baseValue("mouth", "reach") / 100f
         } else 1f
         val targetsJson = buildJsonObject {

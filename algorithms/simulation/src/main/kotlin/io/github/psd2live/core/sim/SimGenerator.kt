@@ -1,7 +1,8 @@
 package io.github.psd2live.core.sim
 
-import io.github.psd2live.core.RigPhysicsEdit
-import io.github.psd2live.core.SwingGenerator
+import io.github.psd2live.algorithms.simulation.*
+import io.github.psd2live.algorithms.physics.RigPhysicsEdit
+import io.github.psd2live.algorithms.swing.SwingGenerator
 import io.github.psd2live.core.modifier.ModifierParameterGroups
 import org.umamo.edit.withParameterCreated
 import org.umamo.edit.withParameterKeys

@@ -1,6 +1,6 @@
 package io.github.psd2live.render
 
-import io.github.psd2live.core.CanvasViewport
+import io.github.psd2live.document.CanvasViewport
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
@@ -302,7 +302,7 @@ internal class GlCanvasRenderer(
 	 */
 	private fun holdPages(view: View, scene: GpuScene) {
 		val pages = ArrayList<BufferedImage>()
-		if (scene is CanvasScene) scene.model.atlas.pages.mapTo(pages) { it.image }
+		if (scene is CanvasScene) pages.addAll(scene.rig.atlasPages)
 		val overlay = when (scene) {
 			is CanvasScene -> scene.overlay
 			is AtlasScene -> scene.overlay
@@ -359,9 +359,8 @@ internal class GlCanvasRenderer(
 	}
 
 	private fun drawArtwork(view: View, scene: CanvasScene) {
-		val model = scene.model
-		val drawables = model.rig.puppet.drawables.associateBy { it.id }
-		val pages = model.atlas.pages
+		val drawables = scene.rig.drawables.associateBy { it.id }
+		val pages = scene.rig.atlasPages
 		GL20.glUseProgram(artwork.id)
 		GL20.glUniform4fv(artwork.uniform("u_world"), worldUniform)
 		GL20.glUniform1i(artwork.uniform("u_texture"), 0)
@@ -398,7 +397,7 @@ internal class GlCanvasRenderer(
 				draw.maskIds.forEachIndexed { index, maskId ->
 					val mask = meshFor(maskId) ?: return@forEachIndexed
 					val maskPage = pages.getOrNull(draw.maskPages.getOrElse(index) { draw.page }) ?: return@forEachIndexed
-					GL11.glBindTexture(GL11.GL_TEXTURE_2D, texture(maskPage.image))
+					GL11.glBindTexture(GL11.GL_TEXTURE_2D, texture(maskPage))
 					drawMesh(mask)
 				}
 				if (coverage) GL11.glDisable(GL13.GL_SAMPLE_ALPHA_TO_COVERAGE)
@@ -441,7 +440,7 @@ internal class GlCanvasRenderer(
 					}
 					ref = ++view.stencilRef
 				}
-				drawPart(draw, buffers, page.image, ref, target.samples > 1)
+				drawPart(draw, buffers, page, ref, target.samples > 1)
 			} else {
 				// The other modes read what is under the part: it draws alone into a layer, which then composites onto
 				// a copy of the frame by the preview's own composite program.
@@ -454,7 +453,7 @@ internal class GlCanvasRenderer(
 				GL11.glEnable(GL11.GL_SCISSOR_TEST)
 				GL11.glScissor(region[0], region[1], region[2], region[3])
 				GL11.glClear(GL11.GL_COLOR_BUFFER_BIT or GL11.GL_STENCIL_BUFFER_BIT)
-				drawPart(draw, buffers, page.image, 1, multisampled = false)
+				drawPart(draw, buffers, page, 1, multisampled = false)
 				GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, target)
 				GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, layers.snapshotFramebuffer)
 				val x1 = region[0] + region[2]; val y1 = region[1] + region[3]

@@ -1,17 +1,18 @@
 package io.github.psd2live.tools
 
+import io.github.psd2live.core.applyTo
 import io.github.psd2live.application.WorkspaceViewRenderer
-import io.github.psd2live.core.Bounds
+import io.github.psd2live.document.Bounds
 import io.github.psd2live.core.PSD2LivePipeline
 import io.github.psd2live.core.Physics3Json
 import io.github.psd2live.core.PhysicsEngine
-import io.github.psd2live.core.PhysicsInput
-import io.github.psd2live.core.PhysicsSourceType
-import io.github.psd2live.core.PipelineConfig
+import io.github.psd2live.algorithms.physics.PhysicsInput
+import io.github.psd2live.algorithms.physics.PhysicsSourceType
+import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.sim.ModelPresets
 import io.github.psd2live.core.sim.SimAuthoring
-import io.github.psd2live.core.sim.SimBakeResult
+import io.github.psd2live.algorithms.simulation.SimBakeResult
 import io.github.psd2live.core.sim.SimBaker
 import io.github.psd2live.core.sim.SimGenerator
 import io.github.psd2live.core.sim.SimScene

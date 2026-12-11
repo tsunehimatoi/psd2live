@@ -1,6 +1,6 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.project.LayerCanvasRect
+import io.github.psd2live.document.LayerCanvasRect
 import io.github.psd2live.project.LayoutReference
 import io.github.psd2live.project.WorkspaceLayoutCodec
 import io.github.psd2live.scenario.Characters

@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 /**
  * Whether an edit changes what the generators make: a generation setting, or a layer's classification. A generated
  * model then merges the new generation onto the user's rig ([RigRegenerationCheckpoint]); an imported one migrates.

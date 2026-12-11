@@ -10,7 +10,7 @@ import io.github.psd2live.format.model.Ints
 import io.github.psd2live.format.model.Mesh
 import io.github.psd2live.format.model.MeshGeometry
 import io.github.psd2live.format.model.RigIR
-import io.github.psd2live.project.WorkspaceSourceLayer
+import io.github.psd2live.document.WorkspaceSourceLayer
 import kotlinx.coroutines.*
 import org.umamo.format.art.*
 import org.umamo.runtime.model.DrawableMesh

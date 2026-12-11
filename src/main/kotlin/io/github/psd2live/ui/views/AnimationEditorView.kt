@@ -75,11 +75,11 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.psd2live.core.MotionClip
+import io.github.psd2live.algorithms.motion.MotionClip
 import io.github.psd2live.core.MotionClips
-import io.github.psd2live.core.MotionCurve
-import io.github.psd2live.core.MotionHandle
-import io.github.psd2live.core.MotionInterpolation
+import io.github.psd2live.algorithms.motion.MotionCurve
+import io.github.psd2live.algorithms.motion.MotionHandle
+import io.github.psd2live.algorithms.motion.MotionInterpolation
 import io.github.psd2live.core.MotionLoops
 import io.github.psd2live.project.MotionTimelineAids
 import io.github.psd2live.project.TimelineMarker

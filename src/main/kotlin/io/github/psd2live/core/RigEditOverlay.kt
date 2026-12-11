@@ -1,5 +1,8 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.algorithms.motion.*
+import io.github.psd2live.algorithms.physics.*
+import io.github.psd2live.algorithms.swing.*
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -60,350 +63,83 @@ import io.github.psd2live.core.legacy.SupersededEntryNote
 import io.github.psd2live.core.legacy.StubTolerance
 import io.github.psd2live.core.legacy.ReplayCheckpoints
 
-/**
- * A durable, replayable edit to one parameter. The complete desired value is stored instead of a
- * sequence of UI gestures, so rebuilding meshes or the generated base rig cannot silently lose it.
- */
-data class RigParameterEdit(
-	val id: String,
-	val name: String,
-	val min: Float,
-	val max: Float,
-	val default: Float,
-	val kind: ParameterKind = ParameterKind.NORMAL,
-	val repeat: Boolean = false,
-	/** True when this parameter did not exist in the generated base rig at creation time. */
-	val created: Boolean = false,
-) {
-	init {
-		require(id.isNotBlank() && id.none(Char::isISOControl)) { "Parameter ID must not be blank or contain control characters" }
-		require(name.isNotBlank() && name.none(Char::isISOControl)) { "Parameter name must not be blank or contain control characters" }
-		require(min.isFinite() && max.isFinite() && default.isFinite()) { "Parameter range values must be finite" }
-		require(min < max) { "Parameter minimum must be less than maximum" }
-		require(default in min..max) { "Parameter default must be within its range" }
-	}
+import io.github.psd2live.document.*
+import io.github.psd2live.core.interior.*
+import java.util.Collections
+import java.util.WeakHashMap
 
-	fun asParameter(): Parameter = Parameter(ParameterId(id), name.trim(), min, max, default, kind, repeat)
+fun RigParameterEdit.asParameter(): Parameter = Parameter(ParameterId(id), name.trim(), min, max, default, kind, repeat)
+
+fun RigTargetRef.asKeyformOwner(): KeyformOwner = when (kind) {
+	RigTargetKind.ART_MESH -> KeyformOwner.Drawable(DrawableId(id))
+	RigTargetKind.WARP_DEFORMER, RigTargetKind.ROTATION_DEFORMER -> KeyformOwner.Deformer(DeformerId(id))
+	RigTargetKind.PART -> KeyformOwner.Part(PartId(id))
+	RigTargetKind.GLUE -> KeyformOwner.Glue(DrawableId(id), DrawableId(secondaryId ?: id), glueId)
 }
 
-enum class RigTargetKind {
-	ART_MESH,
-	WARP_DEFORMER,
-	ROTATION_DEFORMER,
-	PART,
-	GLUE;
-
-	companion object {
-		fun fromString(raw: String): RigTargetKind = when (raw.trim().lowercase()) {
-			"art_mesh", "artmesh", "drawable", "mesh" -> ART_MESH
-			"warp_deformer", "warp", "warpdeformer" -> WARP_DEFORMER
-			"rotation_deformer", "rotation", "rotationdeformer" -> ROTATION_DEFORMER
-			"part" -> PART
-			"glue" -> GLUE
-			else -> throw IllegalArgumentException("Unknown target kind: $raw")
-		}
-	}
-}
-
-data class RigTargetRef(
-	val kind: RigTargetKind,
-	val id: String,
-	val secondaryId: String? = null,
-	val glueId: String? = null,
-) {
-	init {
-		require(id.isNotBlank()) { "Target ID must not be blank" }
-		if (kind == RigTargetKind.GLUE) {
-			require(!secondaryId.isNullOrBlank()) { "Glue target requires secondaryId (meshB)" }
-		}
-	}
-
-	fun asKeyformOwner(): KeyformOwner = when (kind) {
-		RigTargetKind.ART_MESH -> KeyformOwner.Drawable(DrawableId(id))
-		RigTargetKind.WARP_DEFORMER, RigTargetKind.ROTATION_DEFORMER -> KeyformOwner.Deformer(DeformerId(id))
-		RigTargetKind.PART -> KeyformOwner.Part(PartId(id))
-		RigTargetKind.GLUE -> KeyformOwner.Glue(DrawableId(id), DrawableId(secondaryId ?: id), glueId)
-	}
-}
-
-data class RigKeyformGeometryEdit(
-	val controlPoints: List<Float>? = null,
-	val originX: Float? = null,
-	val originY: Float? = null,
-	val angle: Float? = null,
-	val scale: Float? = null,
-	val positionDeltas: List<Float>? = null,
-) {
-	init {
-		controlPoints?.forEach { require(it.isFinite()) { "Control point values must be finite" } }
-		positionDeltas?.forEach { require(it.isFinite()) { "Position delta values must be finite" } }
-		originX?.let { require(it.isFinite()) { "originX must be finite" } }
-		originY?.let { require(it.isFinite()) { "originY must be finite" } }
-		angle?.let { require(it.isFinite()) { "angle must be finite" } }
-		scale?.let { require(it.isFinite()) { "scale must be finite" } }
-	}
-}
-
-typealias RigKeyformChannelsEdit = org.umamo.edit.KeyformChannelsEdit
-
-data class RigKeyformSetEdit(
-	val target: RigTargetRef,
-	val coordinate: Map<String, Float>,
-	val geometry: RigKeyformGeometryEdit? = null,
-	val channels: RigKeyformChannelsEdit? = null,
-) {
-	init {
-		require(coordinate.isNotEmpty()) { "Keyform coordinate must not be empty" }
-		require(coordinate.keys.all { it.isNotBlank() }) { "Parameter IDs in coordinate must not be blank" }
-		require(coordinate.values.all { it.isFinite() }) { "Coordinate values must be finite" }
-		require(geometry != null || channels != null) { "Keyform set edit must specify geometry or channels" }
-	}
-}
-
-data class RigKeyformDeleteEdit(
-	val target: RigTargetRef,
-	val parameterId: String,
-	val keyValue: Float? = null,
-	val channel: String? = null,
-) {
-	init {
-		require(parameterId.isNotBlank()) { "Parameter ID must not be blank" }
-		require(keyValue == null || keyValue.isFinite()) { "Key value must be finite" }
-	}
-}
-
-data class RigKeyformCopyEdit(
-	val sourceTarget: RigTargetRef,
-	val sourceCoordinate: Map<String, Float>,
-	val destinationTarget: RigTargetRef = sourceTarget,
-	val destinationCoordinate: Map<String, Float>,
-	val channels: List<String>? = null,
-) {
-	init {
-		require(sourceCoordinate.isNotEmpty() && destinationCoordinate.isNotEmpty()) {
-			"Source and destination coordinates must not be empty"
-		}
-	}
-}
-
-/**
- * Authoritative rig customization applied after every deterministic base-rig build. This value is
- * included in Agent history snapshots and export configuration.
- */
-/** The rig after the legacy edits and the journal ([RigEditOverlay.replayAuthored]), with the entries that replay skipped. */
-/** The state a journal replay carries: the model and the entries skipped so far. */
 internal class ReplayState(val model: PuppetModel, val notes: List<SupersededEntryNote>)
 
 internal class AuthoredReplay(val model: PuppetModel, val notes: List<SupersededEntryNote>)
 
-data class RigEditOverlay(
-	/** Embedded CMO3 baseline; imported rigs rebuild from this instead of generating a PSD rig. */
-	val importedCmo3: String? = null,
-	val importedLayerIds: Map<String, String> = emptyMap(),
-	/** Null means no skeleton has been authored yet; [SkeletonSpec.Disabled] is an explicit opt-out. */
-	val skeleton: SkeletonSpec? = null,
-	val parameterEdits: List<RigParameterEdit> = emptyList(),
-	val deletedParameterIds: Set<String> = emptySet(),
-	val keyformSetEdits: List<RigKeyformSetEdit> = emptyList(),
-	val keyformDeleteEdits: List<RigKeyformDeleteEdit> = emptyList(),
-	val keyformCopyEdits: List<RigKeyformCopyEdit> = emptyList(),
-    val warpEdits: List<RigWarpEdit> = emptyList(),
-    /** The user's physics groups; one with a generated group's ID replaces it. */
-    val physicsEdits: List<RigPhysicsEdit> = emptyList(),
-    /** Generated and user physics groups turned off; the hair and eye presets use their own settings. */
-    val disabledPhysicsIds: Set<String> = emptySet(),
-    /**
-     * Evaluation order of physics groups by ID; Cubism runs groups in order and a later group reads an
-     * earlier one's outputs within a step. Groups not listed keep their catalog place after the listed ones.
-     */
-    val physicsOrder: List<String> = emptyList(),
-    /**
-     * The project's one frame rate: the preview, the parameters it reports and physics all step at it, and
-     * the model declares it (physics3.json `Fps`, CMO3 physics FPS). [UNLIMITED_FPS] follows the display and
-     * declares none, so a runtime steps physics with its own frames.
-     */
-    val physicsFps: Int = DEFAULT_PHYSICS_FPS,
-    /** Regenerating sways; replayed after the journal so a changed setting rebuilds their forms. */
-    val swingEdits: List<RigSwingEdit> = emptyList(),
-    val assetLayers: Map<String, kotlinx.serialization.json.JsonObject> = emptyMap(),
-    val calibrationLayerIds: Set<String> = emptySet(),
-    /**
-     * Source layers active before the first mesh split; preserves the generated Warp frames on rebuild. Kept sorted,
-     * as the store writes it: the revision hashes this text, so another order would change it on reopen.
-     */
-    val splitBaselineLayerIds: Set<String> = emptySet(),
-    /** Committed drawable ids, including formally named split pieces, preserved across rebuilds. */
-    val splitDrawableIds: Map<String, String> = emptyMap(),
-    val structureEdits: List<kotlinx.serialization.json.JsonObject> = emptyList(),
-    /** New authoring commands replay in actual order, after the legacy baseline. */
-    val authoringJournal: List<kotlinx.serialization.json.JsonObject> = emptyList(),
-    /** Authored motions and overrides of the generated ones; they do not touch the rig. */
-    val motionClips: List<MotionClip> = emptyList(),
-    /** Exact materialized clips paired with the editable record from which subsequent edits are measured. */
-    val motionSources: Map<String, JsonObject> = emptyMap(),
-    /** How the user tuned each generated motion, by name, and which ones they deleted. */
-    val motionPresets: Map<String, MotionPresetSettings> = emptyMap(),
-    /** Simulated bodies; they read the rebuilt rig and, once baked, write back through their own generator. */
-    val simEdits: List<io.github.psd2live.core.sim.RigSimEdit> = emptyList(),
-    val interiorEffects: List<io.github.psd2live.core.interior.NativeInteriorEffect> = emptyList(),
-    /** The hit areas the user set up, in test order; they do not touch the rig. Empty leaves the runtime its automatic ones. */
-    val hitAreas: List<RigHitArea> = emptyList(),
-    /** The model's expressions; null until first edited, when the model has the standard ones ([ModelExpressions]). */
-    val expressions: List<ModelExpression>? = null,
-    /** The part groups of which one shows at a time; like the motions and expressions, they do not touch the rig. */
-    val pose: ModelPose? = null,
-    /** Explicit ordered preset instances; absent on projects that still use the legacy generation settings. */
-    val modifierStack: JsonObject? = null,
-) {
-	init {
-        modifierStack?.let(io.github.psd2live.core.modifier.RigModifierStack::fromJson)
-        RigHitAreas.problem(hitAreas)?.let { throw IllegalArgumentException(it) }
-        expressions?.let(ModelExpressions::validated)
-        require(motionClips.map { it.id }.distinct().size == motionClips.size) { "Duplicate motion IDs" }
-        require(motionClips.mapNotNull { it.builtin?.lowercase() }.let { it.distinct().size == it.size }) { "A generated motion has one override" }
-		require(warpEdits.map { it.id }.distinct().size == warpEdits.size) { "Duplicate Warp IDs" }
-        require(physicsEdits.map { it.id }.distinct().size == physicsEdits.size) { "Duplicate physics IDs" }
-        require(validFps(physicsFps)) { "FPS must be $UNLIMITED_FPS (unlimited) or within $PHYSICS_FPS_RANGE" }
-        require(swingEdits.map { it.id }.distinct().size == swingEdits.size) { "Duplicate swing IDs" }
-        require(simEdits.map { it.id }.distinct().size == simEdits.size) { "Duplicate simulation IDs" }
-        require(simEdits.flatMap { it.outputParameters }.let { it.distinct().size == it.size }) { "Each simulation needs its own parameters" }
-        require(swingEdits.flatMap { it.parameterIds }.let { it.distinct().size == it.size }) { "Each swing needs its own parameters" }
-		require(parameterEdits.map(RigParameterEdit::id).distinct().size == parameterEdits.size) {
-			"Rig parameter edits contain duplicate IDs"
-		}
-		require(parameterEdits.none { it.id in deletedParameterIds }) {
-			"A parameter cannot be both edited and deleted"
-		}
-	}
 
-    /** Materialize the implicit skin once at document creation or load, never inside a stack prefix. */
-    fun withSkeletonNode(): RigEditOverlay {
-        val json = modifierStack ?: return this
-        val spec = skeleton ?: return this
-        val stack = io.github.psd2live.core.modifier.RigModifierStack.fromJson(json)
-        val next = stack.withSkeleton(spec)
-        return if (next === stack) this else copy(modifierStack = next.toJson())
-    }
+private val idRenamesCache = Collections.synchronizedMap(WeakHashMap<RigEditOverlay, RigIdConversion.Renames>())
+private val deferredPanelIdsCache = Collections.synchronizedMap(WeakHashMap<RigEditOverlay, Set<String>>())
+private val stubToleranceCache = Collections.synchronizedMap(WeakHashMap<RigEditOverlay, java.util.IdentityHashMap<JsonObject, Set<String>>>())
 
-
-	/**
-	 * Replays the overlay on [base]. [skins] are the split parts the skeleton skinned with that base rig
-	 * ([BuiltRig.primitiveSkins]); their records place them as skinned.
-	 */
-	fun applyTo(base: PuppetModel, skins: PrimitiveSkins = PrimitiveSkins.None): PuppetModel =
-		replay(base, authoredOnly = false, skins).model
-
-	/** [applyTo], with what the generated overrides could not apply as recorded. */
-	internal fun applyToReporting(base: PuppetModel, skins: PrimitiveSkins = PrimitiveSkins.None): GeneratedOverrides.Outcome =
-		replay(base, authoredOnly = false, skins)
-
-	/**
-	 * The rig after the legacy edits and the whole journal, before any swing or simulation writes its
-	 * keyforms: the authored state a split materializes into its parts.
-	 */
-	fun authored(base: PuppetModel, skins: PrimitiveSkins = PrimitiveSkins.None): PuppetModel = replay(base, authoredOnly = true, skins).model
-
-	/** [authored] on [rig]'s base, with the parts its skeleton skinned. */
-	fun authored(rig: BuiltRig): PuppetModel = authored(rig.puppet, rig.primitiveSkins)
-
-	private fun replay(base: PuppetModel, authoredOnly: Boolean, skins: PrimitiveSkins): GeneratedOverrides.Outcome {
-		val authored = replayAuthored(base, skins)
-		if (authoredOnly) return GeneratedOverrides.Outcome(authored.model, emptyList(), authored.notes)
-		return finish(authored.model, authored.notes)
-	}
-
-	/** The index of the journal's last `rig_checkpoint` record, where replay starts; -1 without one. */
-	internal val checkpointIndex: Int by lazy { RigCheckpoint.latest(authoringJournal) }
-
-	/** The journal entries replay applies: those after the last checkpoint, else all. */
-	internal val afterCheckpoint: List<kotlinx.serialization.json.JsonObject>
-		get() = if (checkpointIndex < 0) authoringJournal else authoringJournal.subList(checkpointIndex + 1, authoringJournal.size)
-
-	/**
-	 * Whether building this overlay's authored state replays what only older builds wrote: after the last checkpoint, a
-	 * split record (whose parts the generated base holds), a generation migration or a legacy partition; without a
-	 * checkpoint, also the legacy static edits. Edits that continue such an overlay checkpoint its authored rig first
-	 * ([RigCheckpoint]), so these replay once and no more.
-	 */
-	internal val replaysLegacy: Boolean by lazy {
-		(checkpointIndex < 0 && (parameterEdits.isNotEmpty() || deletedParameterIds.isNotEmpty() || warpEdits.isNotEmpty() ||
-			structureEdits.isNotEmpty() || keyformSetEdits.isNotEmpty() || keyformCopyEdits.isNotEmpty() || keyformDeleteEdits.isNotEmpty())) ||
-			afterCheckpoint.any { it["op"]?.jsonPrimitive?.contentOrNull in LEGACY_OPS }
-	}
-
-	/**
-	 * Whether an edit that adds entries to this journal checkpoints its authored rig first, where the journal ends, so a
-	 * build of the result - any edit of the entries after the checkpoint included - replays at most
-	 * [CHECKPOINT_INTERVAL] entries and the edit's own, without the base: the journal replays legacy records
-	 * ([replaysLegacy]), has no checkpoint yet, or has [CHECKPOINT_INTERVAL] entries after its last.
-	 */
-	internal val checkpointsBeforeEntries: Boolean
-		get() = replaysLegacy || checkpointIndex < 0 || afterCheckpoint.size >= CHECKPOINT_INTERVAL
-
-	/** One journal entry replayed onto [state]; an entry that only addresses parts a later split supersedes is skipped and noted. */
-	private fun replayEntry(state: ReplayState, command: kotlinx.serialization.json.JsonObject, skins: PrimitiveSkins): ReplayState {
-		val model = state.model
-		return try {
-			ReplayState(when (command["op"]?.jsonPrimitive?.contentOrNull) {
-				"structure" -> RigStructureEdits.replay(model, command.getValue("edits").jsonArray.map { it.jsonObject }.filterNot(::generatedPanelEdit))
-				GeneratedOverrides.OP -> model
-				else -> RigAuthoringJournal.replay(model, command, skins)
-			}, state.notes)
-		} catch (failure: java.util.concurrent.CancellationException) {
-			throw failure
-		} catch (failure: RuntimeException) {
-			val stubs = stubTolerance[command] ?: throw failure
-			if (!StubTolerance.onlyStubs(model, command, stubs)) throw failure
-			ReplayState(model, state.notes + SupersededEntryNote(authoringJournal.indexOfFirst { it === command },
-				command["op"]?.jsonPrimitive?.contentOrNull.orEmpty(), StubTolerance.targets(model, command, stubs).sorted(),
-				failure.message ?: failure.javaClass.simpleName))
-		}
-	}
-
-	/**
-	 * Where the journal's ID conversions took each object: what generators naming standard parameters by their
-	 * standard IDs (physics presets, motion presets, expressions) look them up through.
-	 */
-	internal val idRenames: RigIdConversion.Renames by lazy { RigIdConversion.renames(authoringJournal) }
-
-	/** Generated axes do not exist until swing/simulation materialization: panel moves and links that name them. */
-	private val generatedIds: Set<String> by lazy { swingEdits.flatMap { it.parameterIds }.toSet() + simEdits.flatMap { it.outputParameters } + interiorEffects.flatMap { it.parameterIds } }
-
-	/** Retained generator parameters keep the panel phase in which their edits were recorded.
-	 * An explicit later parameter deletion ends that lifetime, including across checkpoints. */
-	private val deferredPanelIds: Set<String> by lazy {
-		val retained = LinkedHashSet<String>()
-		for (command in authoringJournal) {
-			(command[PANEL_AFTER_GENERATION] as? kotlinx.serialization.json.JsonArray)?.forEach {
-				retained += it.jsonPrimitive.content
-			}
-			// A converted parameter keeps its phase under its new ID.
-			if (RigIdConversion.isConversion(command)) for (rename in RigIdConversion.renames(command))
-				if (rename.kind == "parameter" && retained.remove(rename.from)) retained += rename.to
-			if (command["op"]?.jsonPrimitive?.contentOrNull == "structure") {
-				for (entry in (command["edits"] as? kotlinx.serialization.json.JsonArray).orEmpty()) {
-					val edit = entry.jsonObject
-					if (edit["kind"]?.jsonPrimitive?.contentOrNull == "parameter" && edit["action"]?.jsonPrimitive?.contentOrNull == "delete") {
-						retained -= edit.getValue("id").jsonPrimitive.content
-					}
+internal val RigEditOverlay.idRenames: RigIdConversion.Renames get() = idRenamesCache[this] ?: RigIdConversion.renames(authoringJournal).also { idRenamesCache[this] = it }
+private val RigEditOverlay.generatedIds: Set<String> get() = swingEdits.flatMap { it.parameterIds }.toSet() + simEdits.flatMap { it.outputParameters } + interiorEffects.flatMap { it.parameterIds }
+private val RigEditOverlay.deferredPanelIds: Set<String> get() = deferredPanelIdsCache[this] ?: buildSet {
+	val retained = LinkedHashSet<String>()
+	for (command in authoringJournal) {
+		(command[RigEditOverlay.PANEL_AFTER_GENERATION] as? kotlinx.serialization.json.JsonArray)?.forEach { retained += it.jsonPrimitive.content }
+		if (RigIdConversion.isConversion(command)) for (rename in RigIdConversion.renames(command))
+			if (rename.kind == "parameter" && retained.remove(rename.from)) retained += rename.to
+		if (command["op"]?.jsonPrimitive?.contentOrNull == "structure") {
+			for (entry in (command["edits"] as? kotlinx.serialization.json.JsonArray).orEmpty()) {
+				val edit = entry.jsonObject
+				if (edit["kind"]?.jsonPrimitive?.contentOrNull == "parameter" && edit["action"]?.jsonPrimitive?.contentOrNull == "delete") {
+					retained -= edit.getValue("id").jsonPrimitive.content
 				}
 			}
 		}
-		generatedIds + retained
 	}
+	addAll(generatedIds + retained)
+}.also { deferredPanelIdsCache[this] = it }
 
-	internal fun generatedPanelEdit(edit: kotlinx.serialization.json.JsonObject): Boolean =
-		edit["kind"]?.jsonPrimitive?.contentOrNull == "parameter" &&
-			edit["action"]?.jsonPrimitive?.contentOrNull in setOf("move", "link") &&
-			listOf("id", "partner_id", "before_id").any { field ->
-				edit[field]?.jsonPrimitive?.contentOrNull in deferredPanelIds
-			}
+private val RigEditOverlay.stubTolerance: java.util.IdentityHashMap<JsonObject, Set<String>> get() =
+	stubToleranceCache[this] ?: StubTolerance.of(authoringJournal).also { stubToleranceCache[this] = it }
 
-	/**
-	 * The authored rig: the legacy edits and the journal replayed on [base], before any swing, simulation or override
-	 * writes its keyforms - the state [finish] completes. [skins] are the split parts the skeleton skinned with [base].
-	 */
-	internal fun replayAuthored(base: PuppetModel, skins: PrimitiveSkins = PrimitiveSkins.None): AuthoredReplay {
+fun RigEditOverlay.applyTo(base: PuppetModel, skins: PrimitiveSkins = PrimitiveSkins.None): PuppetModel = replay(base, authoredOnly = false, skins).model
+internal fun RigEditOverlay.applyToReporting(base: PuppetModel, skins: PrimitiveSkins = PrimitiveSkins.None): GeneratedOverrides.Outcome = replay(base, authoredOnly = false, skins)
+fun RigEditOverlay.authored(base: PuppetModel, skins: PrimitiveSkins = PrimitiveSkins.None): PuppetModel = replay(base, authoredOnly = true, skins).model
+fun RigEditOverlay.authored(rig: BuiltRig): PuppetModel = authored(rig.puppet, rig.primitiveSkins)
+private fun RigEditOverlay.replay(base: PuppetModel, authoredOnly: Boolean, skins: PrimitiveSkins): GeneratedOverrides.Outcome {
+	val authored = replayAuthored(base, skins)
+	if (authoredOnly) return GeneratedOverrides.Outcome(authored.model, emptyList(), authored.notes)
+	return finish(authored.model, authored.notes)
+}
+private fun RigEditOverlay.replayEntry(state: ReplayState, command: JsonObject, skins: PrimitiveSkins): ReplayState {
+	val model = state.model
+	return try {
+		ReplayState(when (command["op"]?.jsonPrimitive?.contentOrNull) {
+			"structure" -> RigStructureEdits.replay(model, command.getValue("edits").jsonArray.map { it.jsonObject }.filterNot(::generatedPanelEdit))
+			GeneratedOverrides.OP -> model
+			else -> RigAuthoringJournal.replay(model, command, skins)
+		}, state.notes)
+	} catch (failure: java.util.concurrent.CancellationException) { throw failure } catch (failure: RuntimeException) {
+		val stubs = stubTolerance[command] ?: throw failure
+		if (!StubTolerance.onlyStubs(model, command, stubs)) throw failure
+		ReplayState(model, state.notes + SupersededEntryNote(authoringJournal.indexOfFirst { it === command },
+			command["op"]?.jsonPrimitive?.contentOrNull.orEmpty(), StubTolerance.targets(model, command, stubs).sorted(),
+			failure.message ?: failure.javaClass.simpleName))
+	}
+}
+internal fun RigEditOverlay.generatedPanelEdit(edit: JsonObject): Boolean =
+	edit["kind"]?.jsonPrimitive?.contentOrNull == "parameter" &&
+		edit["action"]?.jsonPrimitive?.contentOrNull in setOf("move", "link") &&
+		listOf("id", "partner_id", "before_id").any { field -> edit[field]?.jsonPrimitive?.contentOrNull in deferredPanelIds }
+
+internal fun RigEditOverlay.replayAuthored(base: PuppetModel, skins: PrimitiveSkins = PrimitiveSkins.None): AuthoredReplay {
 		// From the last checkpoint: its stored rig, bound to the base's atlas, then the entries after it.
 		if (checkpointIndex >= 0) {
 			val record = authoringJournal[checkpointIndex]
@@ -454,13 +190,7 @@ data class RigEditOverlay(
 		return AuthoredReplay(replayed.model, replayed.notes)
 	}
 
-	/**
-	 * The authored state from the journal's last checkpoint without the base: its stored rig and the entries after it,
-	 * with the binding key of the atlas it is bound to. Null without a checkpoint, or when an entry after it needs the
-	 * base (an `art_primitive` record places parts the base generated, a mesh creation samples artwork the stored
-	 * atlas has no tile for).
-	 */
-	internal fun authoredFromCheckpoint(): Pair<AuthoredRig, String>? {
+internal fun RigEditOverlay.authoredFromCheckpoint(): Pair<AuthoredRig, String>? {
 		if (checkpointIndex < 0) return null
 		val after = afterCheckpoint
 		if (after.any { it["op"]?.jsonPrimitive?.contentOrNull == ArtPrimitiveJournal.OP }) return null
@@ -477,31 +207,7 @@ data class RigEditOverlay(
 			.withJournalMeshes(after) to stored.bindingKey
 	}
 
-	/**
-	 * Whether this overlay continues [previous]: its journal starts with [previous]'s and everything else the legacy
-	 * stage reads is equal - what a regeneration checkpoint between the two journals needs ([RigRegenerationCheckpoint]).
-	 * Past a checkpoint in that shared start nothing reads the legacy fields, so they may differ.
-	 */
-	internal fun continues(previous: RigEditOverlay): Boolean {
-		if (previous === this) return true
-		val journal = authoringJournal
-		val before = previous.authoringJournal
-		if (journal.size < before.size || (0 until before.size).any { journal[it] !== before[it] && journal[it] != before[it] }) return false
-		return previous.checkpointIndex >= 0 || sameLegacyStage(previous)
-	}
-
-	/** Whether the static fields only a journal without a checkpoint replays are [previous]'s. */
-	private fun sameLegacyStage(previous: RigEditOverlay) =
-		deletedParameterIds == previous.deletedParameterIds && parameterEdits == previous.parameterEdits && warpEdits == previous.warpEdits &&
-			structureEdits == previous.structureEdits && keyformSetEdits == previous.keyformSetEdits && keyformCopyEdits == previous.keyformCopyEdits &&
-			keyformDeleteEdits == previous.keyformDeleteEdits
-
-	/**
-	 * Whether this overlay's authored state is [previous]'s with entries added to the journal ([appendedTo]): the
-	 * journal starts with [previous]'s, everything else the authored stage reads is equal (the legacy fields only
-	 * without a checkpoint), and no added entry is an `art_primitive` record.
-	 */
-	internal fun extends(previous: RigEditOverlay): Boolean {
+internal fun RigEditOverlay.extends(previous: RigEditOverlay): Boolean {
 		if (previous === this) return true
 		val journal = authoringJournal
 		val before = previous.authoringJournal
@@ -510,13 +216,7 @@ data class RigEditOverlay(
 		return (before.size until journal.size).none { journal[it]["op"]?.jsonPrimitive?.contentOrNull in setOf(ArtPrimitiveJournal.OP, RigCheckpoint.OP) }
 	}
 
-	/**
-	 * [authored] - [previous]'s authored state - with the journal entries this overlay has past [previous]'s: the
-	 * authored state of this overlay, as [replayAuthored] would give it from the base, without the base. Null when
-	 * this overlay differs from [previous] in anything else the authored stage reads, or an added entry needs the base
-	 * (an `art_primitive` record places parts the skeleton skinned with it).
-	 */
-	internal fun appendedTo(previous: RigEditOverlay, authored: AuthoredRig): AuthoredRig? {
+internal fun RigEditOverlay.appendedTo(previous: RigEditOverlay, authored: AuthoredRig): AuthoredRig? {
 		if (previous === this) return authored
 		if (!extends(previous)) return null
 		val added = authoringJournal.subList(previous.authoringJournal.size, authoringJournal.size)
@@ -529,11 +229,7 @@ data class RigEditOverlay(
 		return AuthoredRig(authored.rig.copy(puppet = model), authored.visibilityTargets).withJournalMeshes(added)
 	}
 
-	/**
-	 * [authored] - this overlay's [replayAuthored] output - completed: swings and simulations write their keyforms, edits
-	 * of generated keyforms merge, and panel edits of generated parameters apply. [notes] pass through to the outcome.
-	 */
-	internal fun finish(authored: PuppetModel, notes: List<SupersededEntryNote> = emptyList()): GeneratedOverrides.Outcome {
+internal fun RigEditOverlay.finish(authored: PuppetModel, notes: List<SupersededEntryNote> = emptyList()): GeneratedOverrides.Outcome {
 		// Generated axes exist only now: their panel placement and links replay afterwards, including moves of
 		// another parameter relative to them.
 		// They replay after the whole journal, so they name what its ID conversions after them made of their objects.
@@ -556,32 +252,6 @@ data class RigEditOverlay(
 		model = overrides.model
 		return GeneratedOverrides.Outcome(RigStructureEdits.replay(model, generatedPanelEdits + deferredJournalEdits).withParametersSyncedFromTree(), overrides.issues, notes)
 	}
-
-	/** Per journal entry (by identity) before a version 2 split, the drawables later v2 records supersede ([StubTolerance]). */
-	private val stubTolerance: java.util.IdentityHashMap<kotlinx.serialization.json.JsonObject, Set<String>> by lazy { StubTolerance.of(authoringJournal) }
-
-	companion object {
-		/** Internal structure-record metadata for user-retained parameter panel edits. */
-		internal const val PANEL_AFTER_GENERATION = "panel_after_generation"
-		/** Cubism Editor's default physics rate. */
-		const val DEFAULT_PHYSICS_FPS = 60
-		// Before [Empty], which checks against it while the companion initializes.
-		val PHYSICS_FPS_RANGE = 1..240
-		/** No fixed rate: physics steps with each rendered frame. */
-		const val UNLIMITED_FPS = 0
-		/** The rates the preview toolbar offers. */
-		val FPS_CHOICES = listOf(30, 60, 90, 120, UNLIMITED_FPS)
-		fun validFps(fps: Int) = fps == UNLIMITED_FPS || fps in PHYSICS_FPS_RANGE
-		/** Journal records only older builds write and only the legacy replay reads ([replaysLegacy]). */
-		/** How many entries may follow the journal's last checkpoint before an edit adding more checkpoints it ([checkpointsBeforeEntries]). */
-		internal const val CHECKPOINT_INTERVAL = 32
-		/** Whether [entry] is a record that replays on the base rather than acting on the authored rig. */
-		internal fun isLegacyRecord(entry: kotlinx.serialization.json.JsonObject) = entry["op"]?.jsonPrimitive?.contentOrNull in LEGACY_OPS
-		private val LEGACY_OPS = setOf(ArtPrimitiveJournal.OP, RigGenerationJournal.OP, RigGenerationFrames.OP, RigGenerationScaffold.OP,
-			RigMeshActivation.OP, SourcePartitionJournal.OP, DepthSplit.OP)
-		val Empty = RigEditOverlay()
-	}
-}
 
 internal fun BuiltRig.withRigEdits(overlay: RigEditOverlay, layerVisibility: Map<String, Boolean> = emptyMap(),
                                  drawOrderOverrides: Map<String, Float> = emptyMap(),

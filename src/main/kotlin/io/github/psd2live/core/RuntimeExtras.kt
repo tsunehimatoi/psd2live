@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import io.github.psd2live.format.model.ExpressionIR
 import io.github.psd2live.format.model.ExpressionParameter
 import io.github.psd2live.format.model.HitAreaIR

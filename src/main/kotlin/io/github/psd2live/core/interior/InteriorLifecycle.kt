@@ -1,5 +1,7 @@
 package io.github.psd2live.core.interior
 
+import io.github.psd2live.document.*
+import io.github.psd2live.algorithms.physics.*
 import io.github.psd2live.core.*
 import io.github.psd2live.format.compile.Feature
 import io.github.psd2live.format.compile.Handling

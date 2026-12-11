@@ -1,4 +1,4 @@
-package io.github.psd2live.core
+package io.github.psd2live.document
 
 /**
  * How far the generated rig moves each part at the parameters' full values, before the head turn and body
@@ -212,7 +212,7 @@ data class RigTuning(
 	/** How far in front of the torso the lean is seen from, in torso lengths: nearer draws a lean in larger. */
 	val leanCameraDistance: Float = 9f,
 ) {
-	/** The panel's groups, in order, each in the rig area ([io.github.psd2live.core.recipe.RigArea]) whose card shows it. */
+	/** The panel's groups, in order, each in the rig area ([RigArea]) whose card shows it. */
 	enum class Group(val area: String) {
 		HEAD("face"), EYES("eye"), BROWS("brow"), MOUTH("mouth"), NOSE_EARS("face"), HAIR("hair"),
 		TURN("body"), OPEN("body"), LEAN("body"), PROPORTION("body"), BREATH("body"), DEPTH("body"),
@@ -250,7 +250,7 @@ data class RigTuning(
 
 	companion object {
 		/**
-		 * The values a rig module or base ([io.github.psd2live.core.recipe.RigModules]) draws its own way, by the module's
+		 * The values a rig module or base ([RigModules]) draws its own way, by the module's
 		 * or base's id: while it is built they move nothing. The nine-pose turn of the face, its features and the hair
 		 * gives way to the turn's style (`face.depth-turn`); the drawn blink, brow lift and mouth shapes to the fitted
 		 * eyes, brows and mouth; the one sway of the front and back hair to the hair's chains. A rig without them (a

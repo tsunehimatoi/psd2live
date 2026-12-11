@@ -2,7 +2,7 @@ package io.github.psd2live.core.modifier
 
 import io.github.psd2live.core.ClassifiedLayer
 import io.github.psd2live.core.RigBuilder
-import io.github.psd2live.core.SemanticTag
+import io.github.psd2live.document.SemanticTag
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 

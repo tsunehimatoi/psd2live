@@ -1,7 +1,7 @@
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigCanvasSupport
-import io.github.psd2live.core.RigHitArea
+import io.github.psd2live.document.RigHitArea
 import io.github.psd2live.core.RigHitAreas
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.project.WorkspaceDocument
@@ -9,7 +9,7 @@ import kotlinx.serialization.json.*
 import org.umamo.runtime.model.ParameterId
 
 /**
- * The document's hit areas ([io.github.psd2live.core.RigEditOverlay.hitAreas]): the inspector, the hierarchy menu and the
+ * The document's hit areas ([io.github.psd2live.document.RigEditOverlay.hitAreas]): the inspector, the hierarchy menu and the
  * public operations edit them through the same candidates.
  */
 internal object WorkspaceHitAreaEdits {

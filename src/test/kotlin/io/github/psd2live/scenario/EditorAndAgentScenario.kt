@@ -171,7 +171,7 @@ class EditorAndAgentScenario {
 		call("parameter_update", req("state" to state(), "parameter_id" to "ParamAngleX", "name" to "Authored turn")).data()
 		consistent("authored parameter")
 		val original = vm.state.value.rigEdits.authoringJournal.toList()
-		vm.setStateForTest(vm.state.value.copy(rigEdits = io.github.psd2live.core.RigEditOverlay.Empty))
+		vm.setStateForTest(vm.state.value.copy(rigEdits = io.github.psd2live.document.RigEditOverlay.Empty))
 		vm.setMouthThickness(4f)
 		consistent("settings patch with stale preview metadata")
 		assertEquals(original, vm.state.value.rigEdits.authoringJournal.take(original.size))
@@ -220,7 +220,7 @@ class EditorAndAgentScenario {
 		repeat(100) { vm.setMouthColor(0x440000 + it * 16) }
 		vm.setMouthColor(0xAABBCC)
 		vm.setMouthThickness(5f)
-		vm.setMouthShapeCurve("w", io.github.psd2live.core.MouthCurve.preset("w"))
+		vm.setMouthShapeCurve("w", io.github.psd2live.document.MouthCurve.preset("w"))
 		withTimeout(20_000) { vm.state.first { it.previewModel?.config?.mouthColor == 0xAABBCC && it.previewModel.config.mouthThickness == 5f } }
 		assertEquals(nodes, workspace.history().nodes.size, "color samples must remain transient")
 		vm.endEditorField("mouthColor")
@@ -297,7 +297,7 @@ class EditorAndAgentScenario {
 			canvas.vertices = setOf(middle)
 			canvas.softSelection = true
 			val puppet = vm.state.value.previewModel!!.rig.puppet
-			val viewport = io.github.psd2live.core.CanvasViewport(1.0, 0.0, 0.0, puppet.canvasWidth, puppet.canvasHeight)
+			val viewport = io.github.psd2live.document.CanvasViewport(1.0, 0.0, 0.0, puppet.canvasWidth, puppet.canvasHeight)
 			canvas.softRadius = puppet.canvasWidth
 			val t = assertNotNull(canvas.target())
 			val at = canvas.screen(t.geometry.points, t, viewport)[middle]
@@ -353,7 +353,7 @@ class EditorAndAgentScenario {
 			canvas.temporaryWarpDivisions = 1
 			canvas.beginTemporaryWarp()
 			val puppet = vm.state.value.previewModel!!.rig.puppet
-			val viewport = io.github.psd2live.core.CanvasViewport(1.0, 0.0, 0.0, puppet.canvasWidth, puppet.canvasHeight)
+			val viewport = io.github.psd2live.document.CanvasViewport(1.0, 0.0, 0.0, puppet.canvasWidth, puppet.canvasHeight)
 			val corner = canvas.temporaryWarpScreen(viewport).last()
 			canvas.press(corner, viewport, shift = false, alt = false)
 			canvas.move(corner + androidx.compose.ui.geometry.Offset(10f, 10f), viewport, shift = false)
@@ -374,7 +374,7 @@ class EditorAndAgentScenario {
 		val history = workspace.history().nodes.size
 		withContext(Dispatchers.Main) {
 			val puppet = vm.state.value.previewModel!!.rig.puppet
-			val viewport = io.github.psd2live.core.CanvasViewport(1.0, 0.0, 0.0, puppet.canvasWidth, puppet.canvasHeight)
+			val viewport = io.github.psd2live.document.CanvasViewport(1.0, 0.0, 0.0, puppet.canvasWidth, puppet.canvasHeight)
 			val stale = canvas.temporaryWarpScreen(viewport).last()
 			canvas.press(stale, viewport, shift = false, alt = false)
 			canvas.release()
@@ -399,7 +399,7 @@ class EditorAndAgentScenario {
 		settle()
 		withContext(Dispatchers.Main) {
 			val puppet = vm.state.value.previewModel!!.rig.puppet
-			val viewport = io.github.psd2live.core.CanvasViewport(1.0, 0.0, 0.0, puppet.canvasWidth, puppet.canvasHeight)
+			val viewport = io.github.psd2live.document.CanvasViewport(1.0, 0.0, 0.0, puppet.canvasWidth, puppet.canvasHeight)
 			val point = canvas.temporaryWarpScreen(viewport).first()
 			canvas.press(point, viewport, shift = false, alt = false)
 			canvas.move(point + androidx.compose.ui.geometry.Offset(4f, 0f), viewport, shift = false)
@@ -432,7 +432,7 @@ class EditorAndAgentScenario {
 		}
 		settle()
 		val puppet = vm.state.value.previewModel!!.rig.puppet
-		val viewport = io.github.psd2live.core.CanvasViewport(4.0, 0.0, 0.0, puppet.canvasWidth, puppet.canvasHeight)
+		val viewport = io.github.psd2live.document.CanvasViewport(4.0, 0.0, 0.0, puppet.canvasWidth, puppet.canvasHeight)
 		fun points() = canvas.target()!!.let { canvas.screen(it.geometry.points, it, viewport) }
 		// A lattice point clear of every anchor and handle, and a handle's place on screen.
 		val (point, handle) = withContext(Dispatchers.Main) {
@@ -525,7 +525,7 @@ class EditorAndAgentScenario {
 		}
 		settle()
 		val puppet = vm.state.value.previewModel!!.rig.puppet
-		val viewport = io.github.psd2live.core.CanvasViewport(4.0, 0.0, 0.0, puppet.canvasWidth, puppet.canvasHeight)
+		val viewport = io.github.psd2live.document.CanvasViewport(4.0, 0.0, 0.0, puppet.canvasWidth, puppet.canvasHeight)
 		fun points() = canvas.target()!!.let { canvas.screen(it.geometry.points, it, viewport) }
 		val drag = androidx.compose.ui.geometry.Offset(30f, 9f)
 

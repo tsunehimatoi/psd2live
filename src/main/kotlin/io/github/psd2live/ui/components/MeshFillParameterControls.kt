@@ -18,9 +18,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.psd2live.core.MeshFillAlgorithm
-import io.github.psd2live.core.MeshFillParameters
-import io.github.psd2live.core.MeshFillRanges
+import io.github.psd2live.document.MeshFillAlgorithm
+import io.github.psd2live.document.MeshFillParameters
+import io.github.psd2live.document.MeshFillRanges
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography

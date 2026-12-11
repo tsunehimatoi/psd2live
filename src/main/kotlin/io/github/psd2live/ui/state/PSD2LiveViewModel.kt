@@ -1,5 +1,7 @@
 package io.github.psd2live.ui.state
 
+import io.github.psd2live.core.finished
+import io.github.psd2live.core.idRenames
 import io.github.psd2live.core.withRigEdits
 import io.github.psd2live.core.authoredMasksOf
 import io.github.psd2live.application.SessionRecovery
@@ -14,8 +16,8 @@ import io.github.psd2live.project.HistoryAnnotation
 import io.github.psd2live.project.ParameterSnapshot
 
 import io.github.psd2live.project.MutationAuthor
-import io.github.psd2live.project.WorkspaceSourceArt
-import io.github.psd2live.project.WorkspaceSourceLayer
+import io.github.psd2live.document.WorkspaceSourceArt
+import io.github.psd2live.document.WorkspaceSourceLayer
 import io.github.psd2live.project.WorkspaceMutationResult
 import io.github.psd2live.project.WorkspaceProjectSnapshot
 
@@ -28,13 +30,13 @@ import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.key
-import io.github.psd2live.core.MeshSettings
-import io.github.psd2live.core.MotionClip
+import io.github.psd2live.document.MeshSettings
+import io.github.psd2live.algorithms.motion.MotionClip
 import io.github.psd2live.core.MotionCatalog
 import io.github.psd2live.core.MotionClips
-import io.github.psd2live.core.MotionHandle
-import io.github.psd2live.core.MotionKey
-import io.github.psd2live.core.MotionPresetSettings
+import io.github.psd2live.algorithms.motion.MotionHandle
+import io.github.psd2live.algorithms.motion.MotionKey
+import io.github.psd2live.document.MotionPresetSettings
 import io.github.psd2live.core.MotionPresets
 import io.github.psd2live.core.MeshComponentSplit
 import io.github.psd2live.core.PackedAtlas
@@ -45,32 +47,32 @@ import io.github.psd2live.core.PreviewFrame
 import io.github.psd2live.core.PreviewSessions
 import io.github.psd2live.core.PreviewBackend
 import io.github.psd2live.core.PreviewRenderRequest
-import io.github.psd2live.core.LayerClassificationOverride
+import io.github.psd2live.document.LayerClassificationOverride
 import io.github.psd2live.core.layerSelectionRange
 import io.github.psd2live.core.LayerImport
-import io.github.psd2live.core.LayerType
+import io.github.psd2live.document.LayerType
 import io.github.psd2live.core.PipelineAnalysis
-import io.github.psd2live.core.PipelineConfig
+import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.core.ProgressListener
 import io.github.psd2live.core.RigPreviewModel
-import io.github.psd2live.core.RigEditOverlay
-import io.github.psd2live.core.RigPhysicsEdit
+import io.github.psd2live.document.RigEditOverlay
+import io.github.psd2live.algorithms.physics.RigPhysicsEdit
 import io.github.psd2live.core.PhysicsAuthoring
 import io.github.psd2live.core.PhysicsCatalog
 import io.github.psd2live.core.PhysicsGenerator
 import io.github.psd2live.core.PhysicsGroup
 import io.github.psd2live.core.RigAuthoringJournal
 import io.github.psd2live.core.RigGeometryTools
-import io.github.psd2live.core.RigSwingEdit
+import io.github.psd2live.algorithms.swing.RigSwingEdit
 import io.github.psd2live.core.SwingAuthoring
-import io.github.psd2live.core.SwingGenerator
-import io.github.psd2live.core.SwingKind
-import io.github.psd2live.core.SwingPreset
-import io.github.psd2live.core.SwingPresets
+import io.github.psd2live.algorithms.swing.SwingGenerator
+import io.github.psd2live.algorithms.swing.SwingKind
+import io.github.psd2live.algorithms.swing.SwingPreset
+import io.github.psd2live.algorithms.swing.SwingPresets
 import org.umamo.runtime.model.Deformer
 import io.github.psd2live.ui.selectedParameterOwner
-import io.github.psd2live.core.SemanticTag
-import io.github.psd2live.core.Side
+import io.github.psd2live.document.SemanticTag
+import io.github.psd2live.document.Side
 import io.github.psd2live.core.StandardParameters
 import io.github.psd2live.application.WorkspaceBackend
 import io.github.psd2live.application.WorkspaceSwingPort
@@ -618,7 +620,7 @@ class PSD2LiveViewModel : AutoCloseable {
         val ids = withContext(Dispatchers.Default) {
             round.keys.filter { id ->
                 val edit = start.rigEdits.simEdits.firstOrNull { it.id == id && it.enabled } ?: return@filter false
-                round.getValue(id) || edit.bake == null || io.github.psd2live.core.sim.SimBake.stale(model.rig.puppet, edit)
+                round.getValue(id) || edit.bake == null || io.github.psd2live.algorithms.simulation.SimBake.stale(model.rig.puppet, edit)
             }
         }
         if (ids.isEmpty()) return
@@ -627,7 +629,7 @@ class PSD2LiveViewModel : AutoCloseable {
             val job = coroutineContext[kotlinx.coroutines.Job]
             val cancelled = { job?.isCancelled == true || simBakeRestart }
             var overlay = start.rigEdits
-            val bakes = LinkedHashMap<String, io.github.psd2live.core.sim.SimBakeResult>()
+            val bakes = LinkedHashMap<String, io.github.psd2live.algorithms.simulation.SimBakeResult>()
             val failures = ArrayList<String>()
             ids.forEachIndexed { index, id ->
                 val progress = { value: Float -> _simulationBaking.value = SimulationBaking(id, value, index, ids.size) }
@@ -660,7 +662,7 @@ class PSD2LiveViewModel : AutoCloseable {
      * Commits [bakes] as one history node once no other edit is applying, on the version current then. A
      * simulation deleted meanwhile is dropped; one whose setup changed is queued again instead.
      */
-    private suspend fun commitBakes(bakes: Map<String, io.github.psd2live.core.sim.SimBakeResult>, round: Map<String, Boolean>,
+    private suspend fun commitBakes(bakes: Map<String, io.github.psd2live.algorithms.simulation.SimBakeResult>, round: Map<String, Boolean>,
                                     projectId: String?, baked: org.umamo.runtime.model.PuppetModel) {
         while (true) {
             _state.first { !it.workspaceEditBusy }
@@ -673,7 +675,7 @@ class PSD2LiveViewModel : AutoCloseable {
             // The rig the round started on needs no check; on a newer one each bake must still match its setup.
             val changed = if (puppet === baked) emptySet() else withContext(Dispatchers.Default) {
                 present.filter { (id, bake) ->
-                    bake.fingerprint != io.github.psd2live.core.sim.SimBake.fingerprint(puppet, head.rigEdits.simEdits.first { it.id == id })
+                    bake.fingerprint != io.github.psd2live.algorithms.simulation.SimBake.fingerprint(puppet, head.rigEdits.simEdits.first { it.id == id })
                 }.keys
             }
             changed.forEach { id -> simBakeQueue[id] = round.getValue(id) || simBakeQueue[id] == true }
@@ -828,7 +830,7 @@ class PSD2LiveViewModel : AutoCloseable {
             val result = try {
                 val results = io.github.psd2live.core.sim.SimulationCatalog.compare(model, overlay, id, motions,
                     cancelled = { job?.isCancelled == true })
-                SimulationCheck(motions, results.map { io.github.psd2live.core.sim.SimMotionCheck(it.motion, it.check) })
+                SimulationCheck(motions, results.map { io.github.psd2live.algorithms.simulation.SimMotionCheck(it.motion, it.check) })
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (failure: Exception) { SimulationCheck(motions, emptyList(), error = failure.message ?: failure.toString()) }
             _simulationChecks.update { it + (id to result) }
@@ -909,7 +911,7 @@ class PSD2LiveViewModel : AutoCloseable {
      * Creates or replaces [edit] as one history node at once; with [simulationAutoBake] on, a missing or stale
      * bake then follows in the background as its own node.
      */
-    internal fun putSimulation(edit: io.github.psd2live.core.sim.RigSimEdit) {
+    internal fun putSimulation(edit: io.github.psd2live.algorithms.simulation.RigSimEdit) {
         val payload = edit.copy(textureDirections = emptyList()).toJson()
         if (_state.value.rigEdits.modifierStack != null) {
             editModifier("simulation_put", payload)
@@ -925,7 +927,7 @@ class PSD2LiveViewModel : AutoCloseable {
      * Updates capsule obstacles ([colliders]) of simulation [simId] as one history node via `simulation_put`.
      * Explicitly includes `"obstacles"` (even when empty) so clearing the last obstacle persists cleanly.
      */
-    internal fun putSimulationObstacles(simId: String, colliders: List<io.github.psd2live.core.sim.SimCollider>) {
+    internal fun putSimulationObstacles(simId: String, colliders: List<io.github.psd2live.algorithms.simulation.SimCollider>) {
         val current = _state.value
         val sim = io.github.psd2live.core.sim.SimulationCatalog.entries(current.rigEdits).firstOrNull { it.id == simId } ?: return
         if (sim.colliders == colliders) return
@@ -1000,7 +1002,7 @@ class PSD2LiveViewModel : AutoCloseable {
      * Writes mode [baked] (as simulation [simId]'s bake names it) as [output] says: its ID, range and gain.
      * One history node, nothing baked again; the default setting clears it.
      */
-    internal fun setSimulationOutput(simId: String, baked: String, output: io.github.psd2live.core.sim.SimOutput) {
+    internal fun setSimulationOutput(simId: String, baked: String, output: io.github.psd2live.algorithms.simulation.SimOutput) {
         val sim = io.github.psd2live.core.sim.SimulationCatalog.entries(_state.value.rigEdits).firstOrNull { it.id == simId } ?: return
         val outputs = if (output.isDefault) sim.outputs - baked else sim.outputs + (baked to output)
         if (outputs != sim.outputs) putSimulation(sim.copy(outputs = outputs))
@@ -1060,7 +1062,7 @@ class PSD2LiveViewModel : AutoCloseable {
     }
 
     /** A new simulation of the meshes of the selected layers; returns its ID, or null with nothing selected. */
-    internal fun createSimulationFromSelection(kind: io.github.psd2live.core.sim.SimKind): String? {
+    internal fun createSimulationFromSelection(kind: io.github.psd2live.algorithms.simulation.SimKind): String? {
         val current = _state.value
         val model = current.previewModel ?: return null
         val layers = current.selectedLayerIds.ifEmpty { setOfNotNull(current.selectedLayerId) }
@@ -1070,7 +1072,7 @@ class PSD2LiveViewModel : AutoCloseable {
         if (meshes.isEmpty()) return null
         val id = io.github.psd2live.core.sim.SimAuthoring.nextId(current.rigEdits, meshes)
         val available = model.rig.puppet.parameters.mapTo(HashSet()) { it.id.raw }
-        putSimulation(io.github.psd2live.core.sim.RigSimEdit(id, id, kind, meshes, inputs = io.github.psd2live.core.sim.RigSimEdit.defaultInputs(available, kind)))
+        putSimulation(io.github.psd2live.algorithms.simulation.RigSimEdit(id, id, kind, meshes, inputs = io.github.psd2live.algorithms.simulation.RigSimEdit.defaultInputs(available, kind)))
         return id
     }
 
@@ -3023,7 +3025,7 @@ class PSD2LiveViewModel : AutoCloseable {
 		editorSessions.end(SLIDER_SESSION)
 	}
 
-	fun endIkTargetScrub(id: String, target: io.github.psd2live.core.SkeletonIkTarget?) {
+	fun endIkTargetScrub(id: String, target: io.github.psd2live.document.SkeletonIkTarget?) {
 		commitParameterScrub(kotlinx.serialization.json.buildJsonObject { put("ik_target", ikTargetRequest(id, target)) })
 		editorSessions.end(SLIDER_SESSION)
 	}
@@ -3043,16 +3045,16 @@ class PSD2LiveViewModel : AutoCloseable {
 		}
 		(workspaceBackend as? DesktopWorkspace)?.projectPresentationChanged(state)
 	}
-	private fun ikTargetRequest(id: String, target: io.github.psd2live.core.SkeletonIkTarget?) = kotlinx.serialization.json.buildJsonObject {
+	private fun ikTargetRequest(id: String, target: io.github.psd2live.document.SkeletonIkTarget?) = kotlinx.serialization.json.buildJsonObject {
 		put("bone_id", id)
 		put("point", target?.let { kotlinx.serialization.json.JsonArray(listOf(kotlinx.serialization.json.JsonPrimitive(it.x), kotlinx.serialization.json.JsonPrimitive(it.y))) } ?: kotlinx.serialization.json.JsonNull)
 		target?.let { put("enabled", it.enabled) }
 	}
-	internal fun editIkTarget(id: String, target: io.github.psd2live.core.SkeletonIkTarget?) {
+	internal fun editIkTarget(id: String, target: io.github.psd2live.document.SkeletonIkTarget?) {
 		submitParameterValues(emptyMap(), currentWorkspaceState() ?: return,
 			kotlinx.serialization.json.buildJsonObject { put("ik_target", ikTargetRequest(id, target)) })
 	}
-	internal fun editBoneIk(id: String, settings: io.github.psd2live.core.SkeletonIkSettings) {
+	internal fun editBoneIk(id: String, settings: io.github.psd2live.document.SkeletonIkSettings) {
 		submitParameterValues(emptyMap(), currentWorkspaceState() ?: return,
 			kotlinx.serialization.json.buildJsonObject { putJsonObject("bone_ik") { put("bone_id", id); put("settings", settings.toJson()) } })
 	}
@@ -3553,7 +3555,9 @@ class PSD2LiveViewModel : AutoCloseable {
 	/** The runtime that draws the preview canvases: the user's pick, or p2lrt when Cubism cannot start. */
 	val previewBackend: StateFlow<PreviewBackend> = _previewBackend.asStateFlow()
 
-	private val sdkSession: PreviewSessions = PreviewSessions(
+	private val sdkSession: PreviewSessions = run {
+        io.github.psd2live.application.RenderPreviewBridge.install()
+        PreviewSessions(
         onFrame = { frame -> acceptSdkFrame(frame) },
 		onStatus = { status ->
 			if (status != "ready") { _sdkFrame.value = null; renderCoordinator.clearFrames() }
@@ -3561,7 +3565,7 @@ class PSD2LiveViewModel : AutoCloseable {
 			if (status == "ready") logPreviewRenderPath()
 		},
 		onBackend = { backend -> previewBackendChanged(backend) },
-	)
+	) }
 	private var loggedPreviewPath: String? = null
 
 	private fun previewBackendChanged(backend: PreviewBackend) {
@@ -3709,7 +3713,7 @@ class PSD2LiveViewModel : AutoCloseable {
                 put("meshEdgeWidth", settings.edgeWidth.coerceIn(0.5f, 32f)); put("meshMaxEdgeDistance", settings.maxEdgeDistance.coerceIn(6f, 128f))
                 put("meshSpacing", settings.maxEdgeDistance.toInt().coerceIn(16, 128)); put("meshInteriorDensity", settings.interiorDensity.coerceIn(6f, 128f))
                 put("meshFillAlgorithm", settings.fillAlgorithm.name); put("meshSuppressBoundaryDiagonals", settings.suppressBoundaryDiagonals)
-                put("meshFillParameters", io.github.psd2live.project.WorkspaceSettingsCodec.encodeFillParameters(settings.fillParameters))
+                put("meshFillParameters", io.github.psd2live.document.WorkspaceSettingsCodec.encodeFillParameters(settings.fillParameters))
                 put("meshWrap", settings.wrap.coerceIn(io.github.psd2live.core.MeshWrap.range))
             }) }
             return
@@ -3733,7 +3737,7 @@ class PSD2LiveViewModel : AutoCloseable {
 	}
 
 	/** Switches what every mesh length is measured in; the meshes are rebuilt like any global mesh change. */
-	fun setMeshUnits(units: io.github.psd2live.core.MeshUnits) {
+	fun setMeshUnits(units: io.github.psd2live.document.MeshUnits) {
 		if (state.value.meshUnits == units) return
         workspaceBackend?.takeUnless { editorSessions.anyOpen }?.let { workspace ->
             val port: io.github.psd2live.application.WorkspaceSettingsPort = workspace
@@ -3747,7 +3751,7 @@ class PSD2LiveViewModel : AutoCloseable {
 	}
 
 	/** Switches what mesh outlines are traced from; the meshes are rebuilt like any global mesh change. */
-	fun setMeshTrace(trace: io.github.psd2live.core.MeshTrace) {
+	fun setMeshTrace(trace: io.github.psd2live.document.MeshTrace) {
 		if (state.value.meshTrace == trace) return
         workspaceBackend?.takeUnless { editorSessions.anyOpen }?.let { workspace ->
             val port: io.github.psd2live.application.WorkspaceSettingsPort = workspace
@@ -3881,30 +3885,30 @@ class PSD2LiveViewModel : AutoCloseable {
     fun setBodyStrength(strength: Float) = editPresetSettings(buildJsonObject { put("bodyStrength", strength.coerceIn(0f, 4f)) })
 
     fun setRigTuning(id: String, value: Float) = editPresetSettings(buildJsonObject {
-        put("rigTuning", io.github.psd2live.project.WorkspaceSettingsCodec.encodeRigTuning(_state.value.rigTuning.with(id, value)))
+        put("rigTuning", io.github.psd2live.document.WorkspaceSettingsCodec.encodeRigTuning(_state.value.rigTuning.with(id, value)))
     })
 
     /** Puts the rig values [ids] back to their defaults. */
     fun resetRigTuning(ids: List<String>) = editPresetSettings(buildJsonObject {
-        val defaults = io.github.psd2live.core.RigTuning()
+        val defaults = io.github.psd2live.document.RigTuning()
         val reset = ids.fold(_state.value.rigTuning) { t, id -> t.with(id, defaults.toMap().getValue(id)) }
-        put("rigTuning", io.github.psd2live.project.WorkspaceSettingsCodec.encodeRigTuning(reset))
+        put("rigTuning", io.github.psd2live.document.WorkspaceSettingsCodec.encodeRigTuning(reset))
     })
 
     private fun editRig(change: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit) = editPresetSettings(buildJsonObject {
-        putJsonObject(io.github.psd2live.project.WorkspaceSettingsCodec.RIG, change)
+        putJsonObject(io.github.psd2live.document.WorkspaceSettingsCodec.RIG, change)
     })
 
-    /** Switches the rig module [id] on or off; the modules that build on it go with it ([io.github.psd2live.core.recipe.RigModules.dependents]). */
+    /** Switches the rig module [id] on or off; the modules that build on it go with it ([io.github.psd2live.document.RigModules.dependents]). */
     fun setRigModule(id: String, on: Boolean) = editRig {
         putJsonObject("modules") {
             putJsonObject(id) { put("on", on) }
-            if (!on) io.github.psd2live.core.recipe.RigModules.dependents(id).forEach { putJsonObject(it.id) { put("on", false) } }
+            if (!on) io.github.psd2live.document.RigModules.dependents(id).forEach { putJsonObject(it.id) { put("on", false) } }
         }
     }
 
     fun setRigModuleValue(id: String, knob: String, value: Float) = editRig {
-        val range = requireNotNull(io.github.psd2live.core.recipe.RigModules.module(id)?.knob(knob)).range
+        val range = requireNotNull(io.github.psd2live.document.RigModules.module(id)?.knob(knob)).range
         putJsonObject("modules") { putJsonObject(id) { putJsonObject("values") { put(knob, value.coerceIn(range)) } } }
     }
 
@@ -3913,7 +3917,7 @@ class PSD2LiveViewModel : AutoCloseable {
      * every other value of `face.depth-turn` goes back to its default, so the style shows as it is.
      */
     fun applyTurnStyle(index: Int) = editRig {
-        val module = io.github.psd2live.core.recipe.RigModules.FACE_DEPTH_TURN
+        val module = io.github.psd2live.document.RigModules.FACE_DEPTH_TURN
         putJsonObject("modules") { putJsonObject(module.id) { putJsonObject("values") {
             for (knob in module.knobs) put(knob.id, if (knob.id == "style") index.toFloat().coerceIn(knob.range) else knob.default)
         } } }
@@ -3934,13 +3938,13 @@ class PSD2LiveViewModel : AutoCloseable {
      */
     fun setRigModules(on: Set<String>) = editRig {
         putJsonObject("modules") {
-            for (module in io.github.psd2live.core.recipe.RigModules.modules) putJsonObject(module.id) { put("on", module.id in on) }
+            for (module in io.github.psd2live.document.RigModules.modules) putJsonObject(module.id) { put("on", module.id in on) }
         }
     }
 
     /**
      * Moves [feature]'s [handle] to ([move] canvas pixels from where the fit put it), or returns it there when null: one
-     * change of the rig recipe, one history step ([io.github.psd2live.core.fit.FeatureHandles]).
+     * change of the rig recipe, one history step ([io.github.psd2live.document.FeatureHandles]).
      */
     fun moveFeatureHandle(feature: String, handle: String, move: Pair<Float, Float>?) = editRig {
         putJsonObject("moves") {
@@ -3963,8 +3967,8 @@ class PSD2LiveViewModel : AutoCloseable {
 
     /** Every area back on its default base and every module on at its defaults. */
     fun resetRig() = editRig {
-        putJsonObject("bases") { io.github.psd2live.core.recipe.RigModules.areas.forEach { put(it.id, kotlinx.serialization.json.JsonNull) } }
-        putJsonObject("modules") { io.github.psd2live.core.recipe.RigModules.modules.forEach { put(it.id, kotlinx.serialization.json.JsonNull) } }
+        putJsonObject("bases") { io.github.psd2live.document.RigModules.areas.forEach { put(it.id, kotlinx.serialization.json.JsonNull) } }
+        putJsonObject("modules") { io.github.psd2live.document.RigModules.modules.forEach { put(it.id, kotlinx.serialization.json.JsonNull) } }
     }
 
     fun setRigModulesExpanded(expanded: Boolean) = updateState { it.copy(rigModulesExpanded = expanded) }
@@ -3988,8 +3992,8 @@ class PSD2LiveViewModel : AutoCloseable {
 
     fun setMouthOutlineEnabled(enabled: Boolean) = editPresetSettings(buildJsonObject { put("mouthOutlineEnabled", enabled) })
 
-    fun setMouthShapeCurve(shape: String, curve: io.github.psd2live.core.MouthCurve) {
-        require(shape in io.github.psd2live.core.MouthCurve.presets + "custom")
+    fun setMouthShapeCurve(shape: String, curve: io.github.psd2live.document.MouthCurve) {
+        require(shape in io.github.psd2live.document.MouthCurve.presets + "custom")
         editPresetSettings(buildJsonObject {
             put("mouthShape", shape)
             putJsonArray("mouthCurve") { curve.points.forEach { point ->
@@ -4214,7 +4218,7 @@ class PSD2LiveViewModel : AutoCloseable {
 		return MotionCatalog.entries(state.rigEdits).firstOrNull { it.id == id }
 	}
 
-	private class PresetClip(val name: String, val skeleton: io.github.psd2live.core.SkeletonSpec?, val settings: MotionPresetSettings, val clip: MotionClip,
+	private class PresetClip(val name: String, val skeleton: io.github.psd2live.document.SkeletonSpec?, val settings: MotionPresetSettings, val clip: MotionClip,
 		val renames: Map<String, String>)
 	@Volatile private var presetClipCache: PresetClip? = null
 
@@ -4763,7 +4767,7 @@ class PSD2LiveViewModel : AutoCloseable {
 	 * The key [keyCurrentPose] writes on [curve]: its own value where the preview still shows it, so an untouched
 	 * track keeps a repeating axis's turns, else the shown value at the turn nearest the curve.
 	 */
-	private fun posedKeyValue(curve: io.github.psd2live.core.MotionCurve, time: Float, parameter: org.umamo.runtime.model.Parameter?): Float {
+	private fun posedKeyValue(curve: io.github.psd2live.algorithms.motion.MotionCurve, time: Float, parameter: org.umamo.runtime.model.Parameter?): Float {
 		val raw = MotionClips.sample(curve, time)
 		val shown = currentMotionParameterValue(curve.parameterId)
 		val played = parameter?.let { io.github.psd2live.core.boundedPreviewPose(mapOf(it.id to raw), listOf(it)).getValue(it.id) } ?: raw
@@ -5112,7 +5116,7 @@ class PSD2LiveViewModel : AutoCloseable {
 	// endregion
 
 	/** Commit an edited armature as one undoable project change and rebuild its derived rig. */
-	fun setSkeleton(spec: io.github.psd2live.core.SkeletonSpec, expectedState: String? = currentWorkspaceState(),
+	fun setSkeleton(spec: io.github.psd2live.document.SkeletonSpec, expectedState: String? = currentWorkspaceState(),
 		onComplete: (String?) -> Unit = {}) = editSkeleton("Edit skeleton", io.github.psd2live.application.WorkspaceDocumentOperation("skeleton_put",
 			kotlinx.serialization.json.buildJsonObject { put("spec", spec.toJson()) }), expectedState, onComplete)
 
@@ -5146,7 +5150,7 @@ class PSD2LiveViewModel : AutoCloseable {
 		}
 	}
 
-	fun setSkeletonPoseMetadata(spec: io.github.psd2live.core.SkeletonSpec) = setSkeleton(spec)
+	fun setSkeletonPoseMetadata(spec: io.github.psd2live.document.SkeletonSpec) = setSkeleton(spec)
 
 	/** The application session the Skeleton Edit tool drafts in; public operations reach the same sessions. */
 	internal val skeletonDraftPort: io.github.psd2live.application.WorkspaceSkeletonDraftPort? get() = workspaceBackend
@@ -5499,7 +5503,7 @@ class PSD2LiveViewModel : AutoCloseable {
 		updateTextureWorkspace { texture ->
 			texture.copy(error = null, sessionUndo = (texture.sessionUndo + listOf(texture.session)).takeLast(200), sessionRedo = emptyList(),
 				session = texture.session + placed.mapValues { (_, tile) ->
-					PendingTile(tile.page, tile.x, tile.y, tile.width, tile.height, tile.density, 0L, io.github.psd2live.project.normalizedRotation(tile.rotation))
+					PendingTile(tile.page, tile.x, tile.y, tile.width, tile.height, tile.density, 0L, io.github.psd2live.document.normalizedRotation(tile.rotation))
 				})
 		}
 		return true
@@ -5528,7 +5532,7 @@ class PSD2LiveViewModel : AutoCloseable {
 		val overlay = _state.value.textureWorkspace.shown
 		val placed = layerIds.mapNotNull { id ->
 			val tile = snapshot.tilesByLayer[id]?.shownAs(overlay) ?: return@mapNotNull null
-			val turned = io.github.psd2live.project.normalizedRotation(turn(tile.rotation))
+			val turned = io.github.psd2live.document.normalizedRotation(turn(tile.rotation))
 			if (turned == tile.rotation) null else id to tile.copy(rotation = turned)
 		}.toMap()
 		return placeTextureTiles(snapshot, placed, "texture.rotate.collides")
@@ -5679,7 +5683,7 @@ class PSD2LiveViewModel : AutoCloseable {
 		queueTextureEdits(groups.map { (density, ids) -> io.github.psd2live.application.WorkspaceTextureEdit.SetPixelDensity(ids, density, lock) })
 	}
 
-	fun setLayerCanvasRect(snapshot: TextureSnapshot, layerId: String, rect: io.github.psd2live.project.LayerCanvasRect) =
+	fun setLayerCanvasRect(snapshot: TextureSnapshot, layerId: String, rect: io.github.psd2live.document.LayerCanvasRect) =
 		queueTextureEdits(listOf(io.github.psd2live.application.WorkspaceTextureEdit.SetCanvasRect(layerId, rect)))
 
 	/** Replaces [layerId]'s pixels from [file] with the workspace's fit and rebuild choices; the file is read by the command. */
@@ -5715,7 +5719,7 @@ class PSD2LiveViewModel : AutoCloseable {
 
 	/** The atlas budget back to its defaults; nothing is sent when it already is. */
 	fun resetAtlasBudget(snapshot: TextureSnapshot) {
-		val defaults = io.github.psd2live.core.AtlasBudget()
+		val defaults = io.github.psd2live.document.AtlasBudget()
 		setAtlasBudget(snapshot, defaults.pageSize, defaults.maxPages, defaults.padding)
 	}
 
@@ -6791,7 +6795,7 @@ class PSD2LiveViewModel : AutoCloseable {
         put("outerMargin", settings.outerMargin); put("edgeMode", settings.edgeMode.name); put("edgeWidth", settings.edgeWidth)
         put("maxEdgeDistance", settings.maxEdgeDistance); put("interiorDensity", settings.interiorDensity)
         put("fillAlgorithm", settings.fillAlgorithm.name); put("suppressBoundaryDiagonals", settings.suppressBoundaryDiagonals)
-        put("fillParameters", io.github.psd2live.project.WorkspaceSettingsCodec.encodeFillParameters(settings.fillParameters))
+        put("fillParameters", io.github.psd2live.document.WorkspaceSettingsCodec.encodeFillParameters(settings.fillParameters))
         put("wrap", settings.wrap)
     }
 
@@ -7020,7 +7024,7 @@ class PSD2LiveViewModel : AutoCloseable {
 
 	fun removeReference(target: ReferenceTarget) = materials.removeReference(target)
 
-	fun placeReference(id: String, rect: io.github.psd2live.project.LayerCanvasRect, rotation: Float) = materials.placeReference(id, rect, rotation)
+	fun placeReference(id: String, rect: io.github.psd2live.document.LayerCanvasRect, rotation: Float) = materials.placeReference(id, rect, rotation)
 
 	private fun layoutEdit(summary: String, operation: String, request: kotlinx.serialization.json.JsonObject) = materials.layoutEdit(summary, operation, request)
 
@@ -7341,7 +7345,7 @@ class PSD2LiveViewModel : AutoCloseable {
      * A click on the preview at world point ([worldX], [worldY]) of [geometry]: the hit area there, as the runtime tests
      * it, also written to the log so a setup can be checked.
      */
-    internal fun previewHitTest(model: RigPreviewModel, geometry: org.umamo.render.eval.DeformedGeometry, worldX: Float, worldY: Float): io.github.psd2live.core.RigHitArea? {
+    internal fun previewHitTest(model: RigPreviewModel, geometry: org.umamo.render.eval.DeformedGeometry, worldX: Float, worldY: Float): io.github.psd2live.document.RigHitArea? {
         val areas = _state.value.rigEdits.hitAreas
         if (areas.isEmpty()) return null
         val hit = io.github.psd2live.core.RigHitAreas.areaAt(areas, model.rig.puppet, geometry, worldX, worldY)
@@ -9065,7 +9069,7 @@ class PSD2LiveViewModel : AutoCloseable {
 				lockedParameters = presentation.lockedParameters,
 				frameTimeNanos = frameTimeNanos,
                 viewId = viewId,
-				gpu = gpu,
+				gpu = io.github.psd2live.application.RenderPreviewBridge.wrapWindow(gpu),
 				advanced = AppSettings.previewAdvanced,
 				physics = snapshot.generatePhysics && !snapshot.meshOnly,
 			),

@@ -1,6 +1,8 @@
-package io.github.psd2live.core.sim
+package io.github.psd2live.algorithms.simulation
 
-import io.github.psd2live.core.RigPhysicsEdit
+import io.github.psd2live.algorithms.physics.RigPhysicsEdit
+import io.github.psd2live.core.sim.SimTextureDirections
+import io.github.psd2live.core.sim.SimVisualCheck
 import kotlinx.serialization.json.*
 import org.umamo.runtime.model.BlendWeightLimit
 import org.umamo.runtime.model.BlendWeightLimitPoint

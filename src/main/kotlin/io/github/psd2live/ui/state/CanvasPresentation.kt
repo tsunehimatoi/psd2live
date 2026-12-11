@@ -1,5 +1,6 @@
 package io.github.psd2live.ui.state
 
+import io.github.psd2live.core.applyTo
 import androidx.compose.runtime.Immutable
 import org.umamo.runtime.model.ParameterId
 

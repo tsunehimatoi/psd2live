@@ -2,8 +2,8 @@ package io.github.psd2live.application
 
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.project.WorkspaceDocument
-import io.github.psd2live.project.WorkspaceSourceArt
-import io.github.psd2live.project.WorkspaceSourceLayer
+import io.github.psd2live.document.WorkspaceSourceArt
+import io.github.psd2live.document.WorkspaceSourceLayer
 import kotlinx.serialization.json.*
 
 /** One opacity edit for a reference image, a pending reference quad or an authored reference mesh. */

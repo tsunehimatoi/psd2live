@@ -2,7 +2,7 @@ package io.github.psd2live.core.quality
 
 import io.github.psd2live.core.SkeletonCanvasSkin
 import io.github.psd2live.core.SkeletonRig
-import io.github.psd2live.core.SkeletonSpec
+import io.github.psd2live.document.SkeletonSpec
 import kotlinx.serialization.json.*
 import org.umamo.runtime.model.PuppetModel
 

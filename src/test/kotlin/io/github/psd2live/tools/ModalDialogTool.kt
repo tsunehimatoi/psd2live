@@ -1,11 +1,11 @@
 package io.github.psd2live.tools
 
 import io.github.psd2live.core.PSD2LivePipeline
-import io.github.psd2live.core.PipelineConfig
+import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.i18n.AppLanguage
 import io.github.psd2live.project.WorkspaceProjectSnapshot
-import io.github.psd2live.project.WorkspaceSourceArt
-import io.github.psd2live.project.WorkspaceSourceLayer
+import io.github.psd2live.document.WorkspaceSourceArt
+import io.github.psd2live.document.WorkspaceSourceLayer
 import io.github.psd2live.ui.components.DepthSplitDialog
 import io.github.psd2live.ui.components.DrawOrderInputDialog
 import io.github.psd2live.ui.state.PSD2LiveViewModel

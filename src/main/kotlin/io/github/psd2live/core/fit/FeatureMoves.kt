@@ -1,22 +1,10 @@
 package io.github.psd2live.core.fit
 
+import io.github.psd2live.document.FeatureHandles
 import io.github.psd2live.algorithms.binding.FeatureInterpolation
 import io.github.psd2live.algorithms.binding.moved as moveEyeHandles
 
-/**
- * The features a user can correct on the canvas, each with its handles: an eye's corners and the middles of its lid
- * edges, a brow's ends and arch, the mouth's corners and the middles of its lips. A handle moved by ([dx], [dy])
- * canvas pixels moves its feature's fit; the lid or lip edges bend with the handles at their middles and follow the
- * corners at their ends, and every pose of the feature is rebuilt from the moved fit.
- */
-object FeatureHandles {
-	private val EYE = listOf("inner", "outer", "upper", "lower")
-	private val BROW = listOf("inner", "outer", "arch")
-	private val MOUTH = listOf("left", "right", "upper", "lower")
-	val features: Map<String, List<String>> = mapOf("eye.L" to EYE, "eye.R" to EYE, "brow.L" to BROW, "brow.R" to BROW, "mouth" to MOUTH)
 
-	fun known(feature: String, handle: String): Boolean = features[feature]?.contains(handle) == true
-}
 
 /** A rig-space move of a feature's handle. */
 typealias RigMove = Pair<Float, Float>

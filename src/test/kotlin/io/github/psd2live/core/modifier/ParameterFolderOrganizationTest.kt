@@ -1,5 +1,9 @@
 package io.github.psd2live.core.modifier
 
+import io.github.psd2live.document.*
+import io.github.psd2live.algorithms.physics.*
+import io.github.psd2live.algorithms.swing.*
+import io.github.psd2live.algorithms.simulation.*
 import io.github.psd2live.application.WorkspaceDocumentOperation
 import io.github.psd2live.application.WorkspaceInitialPreset
 import io.github.psd2live.application.WorkspaceModifierEdits
@@ -8,7 +12,7 @@ import io.github.psd2live.application.WorkspacePresetInitialization
 import io.github.psd2live.application.WorkspaceRasterWork
 import io.github.psd2live.bridge.PuppetIr
 import io.github.psd2live.core.*
-import io.github.psd2live.core.recipe.RigRecipe
+import io.github.psd2live.document.RigRecipe
 import io.github.psd2live.core.sim.*
 import io.github.psd2live.document.WorkspaceSourceArt
 import io.github.psd2live.document.WorkspaceSourceLayer

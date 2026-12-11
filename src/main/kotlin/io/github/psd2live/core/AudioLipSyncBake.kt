@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.algorithms.motion.*
 import org.umamo.runtime.model.Parameter
 import java.nio.file.Files
 import java.nio.file.Path

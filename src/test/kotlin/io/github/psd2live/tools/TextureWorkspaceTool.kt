@@ -10,7 +10,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.psd2live.application.WorkspaceTextureEdit
-import io.github.psd2live.core.CanvasViewport
+import io.github.psd2live.document.CanvasViewport
 import io.github.psd2live.core.RigCanvasSupport
 import io.github.psd2live.i18n.AppLanguage
 import io.github.psd2live.i18n.I18n

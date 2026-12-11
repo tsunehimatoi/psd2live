@@ -1,8 +1,11 @@
 package io.github.psd2live.core.sim
 
-import io.github.psd2live.core.PhysicsSourceType
+import io.github.psd2live.core.finish
+import io.github.psd2live.core.replayAuthored
+import io.github.psd2live.algorithms.simulation.*
+import io.github.psd2live.algorithms.physics.PhysicsSourceType
 import io.github.psd2live.core.PrimitiveSkins
-import io.github.psd2live.core.RigEditOverlay
+import io.github.psd2live.document.RigEditOverlay
 import kotlinx.serialization.json.*
 import org.umamo.runtime.model.DrawableId
 import org.umamo.runtime.model.ParameterId
@@ -82,14 +85,14 @@ object SimAuthoring {
      * its ratio to the new one. Outputs pair with [base]'s by parameter and with [theirs] by place, so they
      * follow a renamed parameter; outputs the user added stay, and ones the user removed stay removed.
      */
-    internal fun merged(base: io.github.psd2live.core.RigPhysicsEdit, mine: io.github.psd2live.core.RigPhysicsEdit,
-                        theirs: io.github.psd2live.core.RigPhysicsEdit): io.github.psd2live.core.RigPhysicsEdit {
+    internal fun merged(base: io.github.psd2live.algorithms.physics.RigPhysicsEdit, mine: io.github.psd2live.algorithms.physics.RigPhysicsEdit,
+                        theirs: io.github.psd2live.algorithms.physics.RigPhysicsEdit): io.github.psd2live.algorithms.physics.RigPhysicsEdit {
         fun <T> pick(b: T, m: T, t: T) = if (m == b) t else m
         val segments = when {
             mine.segments == base.segments -> theirs.segments
             mine.segments.size == base.segments.size && base.segments.size == theirs.segments.size -> theirs.segments.indices.map { i ->
                 val b = base.segments[i]; val m = mine.segments[i]; val t = theirs.segments[i]
-                io.github.psd2live.core.PhysicsSegment(pick(b.length, m.length, t.length), pick(b.mobility, m.mobility, t.mobility),
+                io.github.psd2live.algorithms.physics.PhysicsSegment(pick(b.length, m.length, t.length), pick(b.mobility, m.mobility, t.mobility),
                     pick(b.delay, m.delay, t.delay), pick(b.acceleration, m.acceleration, t.acceleration))
             }
             else -> mine.segments

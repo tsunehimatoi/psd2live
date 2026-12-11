@@ -7,7 +7,7 @@ import io.github.psd2live.application.WorkspaceAtlasTile
 import io.github.psd2live.core.AtlasArrange
 import io.github.psd2live.core.TileTurn
 import androidx.compose.ui.geometry.Offset
-import io.github.psd2live.core.CanvasViewport
+import io.github.psd2live.document.CanvasViewport
 import io.github.psd2live.render.AtlasScene
 import io.github.psd2live.render.FillBatch
 import io.github.psd2live.render.ImageTexture

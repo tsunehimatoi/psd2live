@@ -24,8 +24,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.psd2live.core.RigCanvasSupport
-import io.github.psd2live.core.sim.RigSimEdit
-import io.github.psd2live.core.sim.SimCollider
+import io.github.psd2live.algorithms.simulation.RigSimEdit
+import io.github.psd2live.algorithms.simulation.SimCollider
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.CanvasTool
 import io.github.psd2live.ui.components.CompactButton

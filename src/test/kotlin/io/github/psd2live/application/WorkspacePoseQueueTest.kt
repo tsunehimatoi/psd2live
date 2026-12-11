@@ -1,5 +1,6 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.core.finished
 import org.umamo.runtime.model.ParameterId
 import kotlin.test.*
 

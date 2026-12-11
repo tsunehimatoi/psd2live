@@ -1,10 +1,11 @@
 package io.github.psd2live.core.modifier
 
+import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.binding.SeeThroughAlgorithm
 import io.github.psd2live.core.*
-import io.github.psd2live.core.recipe.RigModule
-import io.github.psd2live.core.recipe.RigModules
-import io.github.psd2live.core.recipe.RecipeKnob
+import io.github.psd2live.document.RigModule
+import io.github.psd2live.document.RigModules
+import io.github.psd2live.document.RecipeKnob
 import io.github.psd2live.format.model.Mesh
 import io.github.psd2live.format.model.RigIR
 import kotlinx.serialization.builtins.ListSerializer

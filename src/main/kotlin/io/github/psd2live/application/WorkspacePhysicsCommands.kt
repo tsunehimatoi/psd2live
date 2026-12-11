@@ -29,7 +29,7 @@ internal class WorkspacePhysicsCommands(private val runtime: WorkspaceRuntime<Ri
         require(projectId == before.projectId) { "Operation targets another project" }
         context.ensureActive()
         val frozen = when (intent) {
-            is WorkspacePhysicsIntent.Put -> WorkspacePhysicsIntent.Put(io.github.psd2live.core.RigPhysicsEdit.fromJson(intent.edit.toJson()))
+            is WorkspacePhysicsIntent.Put -> WorkspacePhysicsIntent.Put(io.github.psd2live.algorithms.physics.RigPhysicsEdit.fromJson(intent.edit.toJson()))
             is WorkspacePhysicsIntent.Preset -> intent.copy(preset = io.github.psd2live.core.PhysicsPresets.Preset.fromJson(intent.preset.toJson()))
             is WorkspacePhysicsIntent.FitObserved -> intent.copy(peaks = intent.peaks.toMap())
             else -> intent

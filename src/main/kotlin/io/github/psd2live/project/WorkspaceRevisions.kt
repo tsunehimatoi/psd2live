@@ -1,7 +1,8 @@
 package io.github.psd2live.project
 
-import io.github.psd2live.core.RigEditOverlay
-import io.github.psd2live.core.MotionClip
+import io.github.psd2live.document.*
+import io.github.psd2live.document.RigEditOverlay
+import io.github.psd2live.algorithms.motion.MotionClip
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import org.umamo.format.art.SourceArt
@@ -133,7 +134,7 @@ internal object WorkspaceRevisions {
 	}
 
 	/** SHA-256 of an immutable raster, cached by array identity. */
-	fun rasterDigest(rgba: ByteArray): String = rasterDigests[rgba] ?: io.github.psd2live.core.RigBuildProfile.threadStage("raster: SHA-256") {
+	fun rasterDigest(rgba: ByteArray): String = rasterDigests[rgba] ?: io.github.psd2live.util.StageProfiler.threadStage("raster: SHA-256") {
         sha256(rgba).also { rasterDigests[rgba] = it }
     }
 

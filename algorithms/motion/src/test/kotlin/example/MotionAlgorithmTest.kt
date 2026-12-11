@@ -1,5 +1,6 @@
 package example
 
+import io.github.psd2live.algorithms.motion.*
 import io.github.psd2live.algorithms.motion.MotionAlgorithm
 import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.*

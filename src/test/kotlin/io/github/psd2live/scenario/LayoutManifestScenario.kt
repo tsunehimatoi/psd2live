@@ -1,5 +1,6 @@
 package io.github.psd2live.scenario
 
+import io.github.psd2live.document.*
 import io.github.psd2live.application.LayoutManifest
 import io.github.psd2live.application.WorkspaceLayoutEdits
 import io.github.psd2live.application.WorkspaceMaterialFiles

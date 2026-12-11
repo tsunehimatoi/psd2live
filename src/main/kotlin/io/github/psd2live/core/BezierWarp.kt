@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import org.umamo.format.cmo3.model.custom.CModelSource
 import org.umamo.format.cmo3.model.gen.CDeformerSourceSet
 import org.umamo.format.cmo3.model.gen.CWarpDeformerBezierExtension

@@ -1,7 +1,7 @@
 package io.github.psd2live.application
 
 import io.github.psd2live.application.TurnStyleCandidates.Distance
-import io.github.psd2live.core.recipe.RigModules
+import io.github.psd2live.document.RigModules
 import kotlin.math.abs
 import kotlin.random.Random
 import kotlin.test.Test

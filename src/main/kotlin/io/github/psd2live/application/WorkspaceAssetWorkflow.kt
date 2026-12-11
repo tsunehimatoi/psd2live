@@ -1,5 +1,6 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.document.*
 
 import io.github.psd2live.project.preview
 
@@ -9,7 +10,7 @@ import io.github.psd2live.project.WorkspacePngImportRequest
 import io.github.psd2live.project.WorkspaceViewSpatialMetadata
 import io.github.psd2live.project.WorkspaceWorkflowResult
 import io.github.psd2live.project.WorkspaceDocument
-import io.github.psd2live.project.WorkspaceSourceMetadata
+import io.github.psd2live.document.WorkspaceSourceMetadata
 import io.github.psd2live.project.WorkspaceStore
 
 import io.github.psd2live.core.*

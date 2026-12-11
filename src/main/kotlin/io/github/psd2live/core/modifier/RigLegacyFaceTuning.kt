@@ -1,7 +1,7 @@
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.algorithms.binding.LegacyFaceTuning
-import io.github.psd2live.core.RigTuning
+import io.github.psd2live.document.RigTuning
 
 internal fun RigTuning.legacyFaceTuning() = LegacyFaceTuning(
     faceTurn = faceTurn,

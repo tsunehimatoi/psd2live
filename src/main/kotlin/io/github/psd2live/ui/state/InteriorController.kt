@@ -1,5 +1,6 @@
 package io.github.psd2live.ui.state
 
+import io.github.psd2live.document.interior.*
 import androidx.compose.runtime.*
 import io.github.psd2live.application.*
 import io.github.psd2live.core.*

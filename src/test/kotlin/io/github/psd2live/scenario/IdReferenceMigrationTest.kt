@@ -2,7 +2,7 @@ package io.github.psd2live.scenario
 
 import io.github.psd2live.application.WorkspaceInitialModifiers
 import io.github.psd2live.application.WorkspaceSourceImporter
-import io.github.psd2live.core.PipelineConfig
+import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.core.RigGeometryTools
 import io.github.psd2live.core.RigObjectPaste
 import io.github.psd2live.core.modifier.ModifierStatus

@@ -13,10 +13,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.psd2live.core.PhysicsNormalization
-import io.github.psd2live.core.PhysicsOutput
-import io.github.psd2live.core.PhysicsSegment
-import io.github.psd2live.core.RigPhysicsEdit
+import io.github.psd2live.algorithms.physics.PhysicsNormalization
+import io.github.psd2live.algorithms.physics.PhysicsOutput
+import io.github.psd2live.algorithms.physics.PhysicsSegment
+import io.github.psd2live.algorithms.physics.RigPhysicsEdit
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.CompactNumberSpinner
 import io.github.psd2live.ui.state.PSD2LiveViewModel

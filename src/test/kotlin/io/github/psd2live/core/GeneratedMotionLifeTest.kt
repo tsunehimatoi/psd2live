@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.algorithms.motion.*
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals

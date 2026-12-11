@@ -1,7 +1,7 @@
 package io.github.psd2live.application
 
 import java.awt.image.DataBufferInt
-import io.github.psd2live.project.LayerCanvasRect
+import io.github.psd2live.document.LayerCanvasRect
 import org.umamo.format.art.LayerRaster
 import org.w3c.dom.Element
 import java.util.Arrays

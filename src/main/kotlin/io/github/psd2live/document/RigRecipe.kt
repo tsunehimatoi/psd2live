@@ -1,7 +1,253 @@
-package io.github.psd2live.core.recipe
+package io.github.psd2live.document
 
-import io.github.psd2live.core.PhysicsGenerator
-import io.github.psd2live.core.SemanticTag
+const val TURN_STYLE_PRESET_COUNT = 5
+
+/** What features and handle names [RigRecipe.moves] records. */
+object FeatureHandles {
+	private val EYE = listOf("inner", "outer", "upper", "lower")
+	private val BROW = listOf("inner", "outer", "arch")
+	private val MOUTH = listOf("left", "right", "upper", "lower")
+	val features: Map<String, List<String>> = mapOf("eye.L" to EYE, "eye.R" to EYE, "brow.L" to BROW, "brow.R" to BROW, "mouth" to MOUTH)
+	fun known(feature: String, handle: String): Boolean = features[feature]?.contains(handle) == true
+}
+
+/**
+ * One adjustable value of a [RigBase] or [RigModule]: its [id] within its owner, the [unit] the panel shows it in,
+ * its [range] and [default], and whether the panel folds it under Advanced. A module's knobs are few and broad - each
+ * drives a group of the values its algorithm reads - so the common ones stay on top and the rest fold away. A percent
+ * is of the measure the module names (an eye's height, the mouth's width...), so the same value fits any art.
+ */
+class RecipeKnob(
+	val id: String,
+	val unit: RigTuning.Unit,
+	val range: ClosedFloatingPointRange<Float>,
+	val default: Float,
+	val advanced: Boolean = false,
+) {
+	init { require(default in range) { "$id: default $default outside $range" } }
+}
+
+/**
+ * A parameter a module adds to the rig: its [id] (a Cubism standard name where there is one), the message key of its
+ * name, its range and default, and the parameter group ([group], a `ParamGroup…` id) it is listed in.
+ */
+class ModuleParameter(val id: String, val nameKey: String, val min: Float, val max: Float, val default: Float, val group: String)
+
+/**
+ * How much a module matters to the look: [CORE] modules are what a part needs to look finished, [MAJOR] ones add a
+ * visible quality, [MINOR] ones a finish. The presets and the parameter budget turn the least important off first.
+ */
+enum class ModuleTier { CORE, MAJOR, MINOR }
+
+/**
+ * One of the mutually exclusive ways an area builds its base - the eyelids closing as the legacy U or by a fitted
+ * template. Its [id] is `<area>/<name>` and never changes once a project may have stored it; [version] is the
+ * algorithm's revision, and a change that alters an existing project's rig is a new version.
+ */
+class RigBase(val id: String, val version: Int = 1, val knobs: List<RecipeKnob> = emptyList()) {
+	val area: String get() = id.substringBefore('/')
+	private val knobById = knobs.associateBy { it.id }
+
+	fun knob(id: String): RecipeKnob? = knobById[id]
+
+	init {
+		require(id.matches(Regex("[a-z]+/[a-z][a-z-]*"))) { "Bad base id: $id" }
+		require(knobById.size == knobs.size) { "$id: duplicate knob" }
+	}
+}
+
+/**
+ * One capability of an area that adds to the rest - the eye smile, gaze moving the lids, the lids' aftershock - each
+ * switched on or off on its own. Its [id] is `<area>.<name>`.
+ *
+ * [requires] lists modules it builds on: switching one of those off switches this one off with it. [base] is the base
+ * of its area it works on (the eye modules on the fitted lids): under another base it is not built. [setting] names
+ * the project setting that already switches a capability older than the registry (eye jelly, eyes through the bangs):
+ * such a module's state is that setting's, in legacy projects too. [applies] says whether the art has what the module
+ * works on, [defines] the parameters it adds, and [estimate] what it costs when it is off and nothing built shows it
+ * ([ModuleCost.measure] reads the built rig when it is on).
+ */
+class RigModule(
+	val id: String,
+	val tier: ModuleTier,
+	val version: Int = 1,
+	val knobs: List<RecipeKnob> = emptyList(),
+	val requires: List<String> = emptyList(),
+	val base: String? = null,
+	val setting: String? = null,
+	val physicsGroups: List<String> = emptyList(),
+	val applies: (RecipeSubject) -> Boolean = { true },
+	val defines: List<ModuleParameter> = emptyList(),
+	val estimate: (RecipeSubject) -> ModuleCost = { ModuleCost(defines.map { it.id }, physicsGroups = physicsGroups.size) },
+) {
+	/** The ids of the parameters it adds for the art [subject]. */
+	val parameters: (RecipeSubject) -> List<String> = { defines.map { it.id } }
+
+	val area: String get() = id.substringBefore('.')
+	private val knobById = knobs.associateBy { it.id }
+
+	fun knob(id: String): RecipeKnob? = knobById[id]
+
+	init {
+		require(id.matches(Regex("[a-z]+\\.[a-z][a-z-]*"))) { "Bad module id: $id" }
+		require(knobById.size == knobs.size) { "$id: duplicate knob" }
+	}
+}
+
+/**
+ * One card of the rig: the [bases] it can build with (the first is the legacy one, what a project from before the
+ * registry generates) and the [modules] it can add.
+ */
+class RigArea(val id: String, val bases: List<RigBase>, val modules: List<RigModule>) {
+	val legacy: RigBase get() = bases.first()
+
+	/** The base a project that chose none generates with: the newest one, the last registered. */
+	val default: RigBase get() = bases.last()
+
+	init {
+		require(bases.isNotEmpty() && bases.all { it.area == id }) { "$id: bases must belong to the area" }
+		require(modules.all { it.area == id }) { "$id: modules must belong to the area" }
+	}
+}
+
+/** A base an area builds with, the [version] it was chosen at and the [values] of its knobs that differ from the defaults. */
+data class BaseChoice(val base: String, val version: Int = 1, val values: Map<String, Float> = emptyMap())
+
+/**
+ * A module the project changed: [on] false switches it off (null keeps the default, on where it applies), [values] are
+ * its knobs that differ from their defaults and [version] the module's when they were set.
+ */
+data class ModuleChoice(val on: Boolean? = null, val version: Int = 1, val values: Map<String, Float> = emptyMap())
+
+/**
+ * How a project builds its rig: each area's base and the modules it switched off or adjusted.
+ *
+ * A [modern] recipe is a project's from the registry on: an area without a choice builds with its [RigArea.default]
+ * base and every module that applies is on. A legacy recipe ([Legacy]) is that of a project saved before: every area
+ * builds with its legacy base and no module is on - except those standing for an older [RigModule.setting], which
+ * the setting switches - so the project generates exactly what it did. A legacy project becomes modern only when
+ * the user upgrades it.
+ */
+/** A feature handle moved on the canvas by ([dx], [dy]) pixels ([FeatureHandles]). */
+data class FeatureMove(val dx: Float, val dy: Float) {
+	init { require(dx.isFinite() && dy.isFinite()) { "A feature move must be finite" } }
+}
+
+data class RigRecipe(
+	val modern: Boolean,
+	val bases: Map<String, BaseChoice> = emptyMap(),
+	val modules: Map<String, ModuleChoice> = emptyMap(),
+	/** The feature handles the user moved on the canvas, by feature (`eye.L`, `mouth`...) and handle. */
+	val moves: Map<String, Map<String, FeatureMove>> = emptyMap(),
+	/** Structural corrections by source layer and material component. */
+	val eyeParts: Map<String, Map<String, EyePartOverride>> = emptyMap(),
+) {
+	/** The handles of [feature] the user moved. */
+	fun moves(feature: String): Map<String, FeatureMove> = if (modern) moves[feature].orEmpty() else emptyMap()
+
+	/** The base [area] builds with. */
+	fun base(area: String): RigBase {
+		val known = RigModules.area(area) ?: error("Unknown rig area: $area")
+		if (!modern) return known.legacy
+		val chosen = bases[area]?.base ?: return known.default
+		return known.bases.firstOrNull { it.id == chosen } ?: known.default
+	}
+
+	/** [knob]'s value in [area]'s base: the chosen value clamped to its range, or the default. */
+	fun baseValue(area: String, knob: String): Float {
+		val base = base(area)
+		val descriptor = requireNotNull(base.knob(knob)) { "${base.id} has no value $knob" }
+		val chosen = bases[area]?.takeIf { it.base == base.id }?.values?.get(knob)
+		return chosen?.takeIf { it.isFinite() }?.coerceIn(descriptor.range) ?: descriptor.default
+	}
+
+	/**
+	 * Whether the project switched [module] on, its prerequisites included; [setting] reads a [RigModule.setting]. A
+	 * module that does not apply to the art is not built whatever this says.
+	 */
+	fun switchedOn(module: RigModule, setting: (String) -> Boolean): Boolean {
+		val own = when {
+			module.setting != null -> setting(module.setting)
+			!modern -> false
+			else -> modules[module.id]?.on ?: true
+		}
+		return own && module.requires.all { id -> RigModules.module(id)?.let { switchedOn(it, setting) } == true }
+	}
+
+	/** [knob]'s value in [module]: the chosen value clamped to its range, or the default. */
+	fun value(module: String, knob: String): Float {
+		val known = RigModules.module(module) ?: error("Unknown rig module: $module")
+		val descriptor = requireNotNull(known.knob(knob)) { "$module has no value $knob" }
+		val chosen = modules[module]?.values?.get(knob)
+		return chosen?.takeIf { it.isFinite() }?.coerceIn(descriptor.range) ?: descriptor.default
+	}
+
+	/**
+	 * This recipe without choices that change nothing or that the registry no longer knows: an area on its default
+	 * base with its values at their defaults, a module on with its values at their defaults. A legacy recipe has none.
+	 */
+	fun normalized(): RigRecipe {
+		if (!modern) return Legacy
+		val baseChoices = bases.mapNotNull { (areaId, choice) ->
+			val area = RigModules.area(areaId) ?: return@mapNotNull null
+			val base = area.bases.firstOrNull { it.id == choice.base } ?: return@mapNotNull null
+			val values = choice.values.filter { (id, value) -> base.knob(id)?.let { value.isFinite() && value != it.default } == true }
+			if (base === area.default && values.isEmpty()) null else areaId to BaseChoice(base.id, base.version, values.toSortedMap())
+		}.toMap().toSortedMap()
+		val moduleChoices = modules.mapNotNull { (id, choice) ->
+			val module = RigModules.module(id)?.takeIf { it.setting == null } ?: return@mapNotNull null
+			val values = choice.values.filter { (knob, value) -> module.knob(knob)?.let { value.isFinite() && value != it.default } == true }
+			val on = choice.on?.takeIf { !it }
+			if (on == null && values.isEmpty()) null else id to ModuleChoice(on, module.version, values.toSortedMap())
+		}.toMap().toSortedMap()
+		val moved = moves.mapNotNull { (feature, handles) ->
+			val kept = handles.filter { (handle, move) -> FeatureHandles.known(feature, handle) && (move.dx != 0f || move.dy != 0f) }
+			if (kept.isEmpty()) null else feature to kept.toSortedMap()
+		}.toMap().toSortedMap()
+		return RigRecipe(true, baseChoices, moduleChoices, moved,
+			eyeParts.filterValues { it.isNotEmpty() }.toSortedMap().mapValues { it.value.toSortedMap() })
+	}
+
+	companion object {
+		/** The recipe of a project saved before the registry: legacy bases, no module but the settings' own. */
+		val Legacy = RigRecipe(false)
+
+		/** A new project's recipe: every area on its default base, every module that applies on. */
+		val Modern = RigRecipe(true)
+	}
+}
+
+/**
+ * What the art gives the rig's modules to work on: each visible layer's part, side and role. A module [RigModule.applies]
+ * to art that has what it moves, and adds parameters for the sides the art has.
+ */
+class RecipeSubject(private val pieces: List<Piece>) {
+	data class Piece(val tag: SemanticTag, val side: Side, val role: PartRole?)
+
+	/** Whether a visible layer is [tag] (with [role] when given; [anyRole] false asks for the part itself, without a role). */
+	fun has(tag: SemanticTag, role: PartRole? = null, anyRole: Boolean = true): Boolean =
+		pieces.any { it.tag == tag && (if (role != null) it.role == role else anyRole || it.role == null) }
+
+	/** The sides [tag]'s layers are on; a layer without a side counts as both. */
+	fun sides(tag: SemanticTag): Set<Side> = pieces.filter { it.tag == tag }.flatMapTo(LinkedHashSet()) {
+		if (it.side == Side.NONE) listOf(Side.LEFT, Side.RIGHT) else listOf(it.side)
+	}
+
+	companion object {
+		val Empty = RecipeSubject(emptyList())
+
+	}
+}
+
+data class ModuleCost(
+	val parameters: List<String>,
+	val keyforms: Int = 0,
+	val blendShapes: Int = 0,
+	val physicsGroups: Int = 0,
+	val estimated: Boolean = true,
+) {
+	companion object
+}
 
 /**
  * Every area of the generated rig with its bases and modules: the one registry the generator, the model-preset panel,
@@ -16,8 +262,8 @@ object RigModules {
 
 	private val eyeTags = setOf(SemanticTag.IRIDES, SemanticTag.EYEWHITE, SemanticTag.EYELASH, SemanticTag.EYE_CLOSE)
 
-	/** The eye jelly pendulum: the irides wobble after a blink. A switch older than the registry ([io.github.psd2live.core.PipelineConfig.physicsEyeJelly]). */
-	val EYE_JELLY = RigModule("eye.jelly", ModuleTier.MAJOR, setting = "physicsEyeJelly", physicsGroups = listOf(PhysicsGenerator.EYE_JELLY_ID),
+	/** The eye jelly pendulum: the irides wobble after a blink. A switch older than the registry ([PipelineConfig.physicsEyeJelly]). */
+	val EYE_JELLY = RigModule("eye.jelly", ModuleTier.MAJOR, setting = "physicsEyeJelly", physicsGroups = listOf(PhysicsGroupIds.EYE_JELLY_ID),
 		applies = { it.has(SemanticTag.IRIDES) },
 		estimate = { ModuleCost(emptyList(), physicsGroups = 1) })
 
@@ -33,7 +279,7 @@ object RigModules {
 	val MOUTH_OUTLINE = RigModule("mouth.outline", ModuleTier.CORE, setting = "mouthOutlineEnabled",
 		applies = { it.has(SemanticTag.MOUTH) || it.has(SemanticTag.MOUTH_OPEN) })
 
-	private val P = io.github.psd2live.core.RigTuning.Unit.PERCENT
+	private val P = RigTuning.Unit.PERCENT
 
 	/**
 	 * The eyes fitted from their drawn outline ([io.github.psd2live.algorithms.binding.EyeRig]): the lids close over a pseudo-3D
@@ -74,17 +320,17 @@ object RigModules {
 
 	/** Lid lines and lid shadows sinking into the closing lid before it shuts. */
 	val EYE_LID_FADE = RigModule("eye.lid-fade", ModuleTier.MAJOR, base = FITTED_EYE,
-		applies = { it.has(SemanticTag.EYELASH, io.github.psd2live.core.PartRole.LID) || it.has(SemanticTag.EYELASH, io.github.psd2live.core.PartRole.SHADOW) })
+		applies = { it.has(SemanticTag.EYELASH, PartRole.LID) || it.has(SemanticTag.EYELASH, PartRole.SHADOW) })
 
 	/** The aftershock of a blink: the lid overshoots and settles, the lashes flick, driven by a pendulum on the openness. */
 	val EYE_AFTERSHOCK = RigModule("eye.aftershock", ModuleTier.MINOR, base = FITTED_EYE, applies = ::fittedEye,
 		knobs = listOf(RecipeKnob("softness", P, 0f..200f, 100f)),
 		defines = pair("Bounce", -1f, 1f, 0f, "ParamGroupPhysics"),
-		physicsGroups = listOf(PhysicsGenerator.EYE_L_BOUNCE_ID, PhysicsGenerator.EYE_R_BOUNCE_ID))
+		physicsGroups = listOf(PhysicsGroupIds.EYE_L_BOUNCE_ID, PhysicsGroupIds.EYE_R_BOUNCE_ID))
 
 	/** The highlights drifting against the turn of the head, as a light that stays put, and going out before the lid covers them. */
 	val EYE_HIGHLIGHT = RigModule("eye.highlight", ModuleTier.MAJOR, base = FITTED_EYE,
-		applies = { it.has(SemanticTag.IRIDES, io.github.psd2live.core.PartRole.HIGHLIGHT) },
+		applies = { it.has(SemanticTag.IRIDES, PartRole.HIGHLIGHT) },
 		knobs = listOf(RecipeKnob("parallax", P, 0f..200f, 100f)))
 
 	/** The iris squashing toward its bottom as the lid closes over it. */
@@ -165,7 +411,7 @@ object RigModules {
 	val MOUTH_SPRING = RigModule("mouth.spring", ModuleTier.MINOR, requires = listOf("mouth.jaw"), base = FITTED_MOUTH,
 		applies = { mouthOpen(it) && it.has(SemanticTag.FACE) },
 		defines = listOf(mouth("ParamMouthSpring", "mouthSpring", -1f, 1f, "ParamGroupPhysics")),
-		physicsGroups = listOf(PhysicsGenerator.MOUTH_SPRING_ID))
+		physicsGroups = listOf(PhysicsGroupIds.MOUTH_SPRING_ID))
 
 	/**
 	 * The head turning in depth: the face, its parts and the hair drawn by the turn's style
@@ -173,14 +419,17 @@ object RigModules {
 	 * round its own shell of the head ([io.github.psd2live.core.fit.HeadTurn]). Its knobs are the style's controls: how
 	 * far it turns and looks, its artistic sliders (one spread of a style either way at 100) and the hair's ([turnStyle]).
 	 */
+	private val STYLE_KNOBS get() = listOf("perspective", "gazeHold", "cheekSwing", "cornerRoll", "nodDepth", "accessory")
+	private val HAIR_KNOBS get() = listOf("hairFollow", "hairLead", "backParallax")
+
 	val FACE_DEPTH_TURN = RigModule("face.depth-turn", ModuleTier.CORE, applies = { it.has(SemanticTag.FACE) },
-		knobs = listOf(RecipeKnob("style", P, 0f..io.github.psd2live.core.fit.TurnStyle.PRESETS.size.toFloat(), 0f, advanced = true),
+		knobs = listOf(RecipeKnob("style", P, 0f..TURN_STYLE_PRESET_COUNT.toFloat(), 0f, advanced = true),
 			RecipeKnob("turn", P, 0f..100f, 45f), RecipeKnob("look", P, 0f..200f, 100f), RecipeKnob("depth", P, 0f..200f, 100f)) +
 			STYLE_KNOBS.map { RecipeKnob(it, P, -200f..200f, 0f) } + HAIR_KNOBS.map { RecipeKnob(it, P, -100f..100f, 0f) })
 
 	/** The skin's overlays - blush, shading, the bangs' shadow on the face - clipped to the face, so a turn never carries them off it. */
 	val FACE_SKIN_CLIP = RigModule("face.skin-clip", ModuleTier.MAJOR,
-		applies = { it.has(SemanticTag.FACE) && (it.has(SemanticTag.FACE_DETAIL) || it.has(SemanticTag.FRONT_HAIR, io.github.psd2live.core.PartRole.SHADOW)) })
+		applies = { it.has(SemanticTag.FACE) && (it.has(SemanticTag.FACE_DETAIL) || it.has(SemanticTag.FRONT_HAIR, PartRole.SHADOW)) })
 
 	/**
 	 * Hair in chains ([io.github.psd2live.core.fit.HairChain]): every hair layer bends in segments on pendulums of its
@@ -191,13 +440,13 @@ object RigModules {
 	val HAIR_CHAINS = RigBase("hair/chains", knobs = listOf(RecipeKnob("swing", P, 30f..200f, 100f), RecipeKnob("softness", P, 0f..100f, 50f)))
 
 	/** A skirt swaying from the waist in three panels out of step, its hem flaring out and drawing in. */
-	val OUTFIT_SKIRT = RigModule("outfit.skirt", ModuleTier.CORE, applies = { it.has(SemanticTag.BOTTOMWEAR, io.github.psd2live.core.PartRole.SKIRT) ||
-		it.has(SemanticTag.TOPWEAR, io.github.psd2live.core.PartRole.SKIRT) }, knobs = listOf(RecipeKnob("swing", P, 30f..200f, 100f)))
+	val OUTFIT_SKIRT = RigModule("outfit.skirt", ModuleTier.CORE, applies = { it.has(SemanticTag.BOTTOMWEAR, PartRole.SKIRT) ||
+		it.has(SemanticTag.TOPWEAR, PartRole.SKIRT) }, knobs = listOf(RecipeKnob("swing", P, 30f..200f, 100f)))
 
 	/** Ribbons trailing and pendants swinging from where they hang, each on its own pendulum. */
 	val OUTFIT_RIBBONS = RigModule("outfit.ribbons", ModuleTier.MAJOR, applies = { subject ->
-		io.github.psd2live.core.PartRole.RIBBON.tags.any { subject.has(it, io.github.psd2live.core.PartRole.RIBBON) } ||
-			io.github.psd2live.core.PartRole.PENDANT.tags.any { subject.has(it, io.github.psd2live.core.PartRole.PENDANT) }
+		PartRole.RIBBON.tags.any { subject.has(it, PartRole.RIBBON) } ||
+			PartRole.PENDANT.tags.any { subject.has(it, PartRole.PENDANT) }
 	}, knobs = listOf(RecipeKnob("swing", P, 30f..200f, 100f)))
 
 	/**
@@ -236,7 +485,7 @@ object RigModules {
 
 	/** Animal ears, tails and wings swinging in chains of their own; the ears twitch with the blink. */
 	val OUTFIT_CREATURE = RigModule("outfit.creature", ModuleTier.MAJOR, applies = { subject ->
-		subject.has(SemanticTag.EARS, io.github.psd2live.core.PartRole.ANIMAL) || subject.has(SemanticTag.HEADWEAR, io.github.psd2live.core.PartRole.ANIMAL) ||
+		subject.has(SemanticTag.EARS, PartRole.ANIMAL) || subject.has(SemanticTag.HEADWEAR, PartRole.ANIMAL) ||
 			subject.has(SemanticTag.TAIL) || subject.has(SemanticTag.WINGS)
 	}, knobs = listOf(RecipeKnob("swing", P, 30f..200f, 100f)))
 
@@ -286,7 +535,7 @@ object RigModules {
 	}
 
 	/** The value of a module's older [setting] in [config]: the switch the module stands for. */
-	fun setting(config: io.github.psd2live.core.PipelineConfig, setting: String): Boolean = when (setting) {
+	fun setting(config: PipelineConfig, setting: String): Boolean = when (setting) {
 		"physicsEyeJelly" -> config.physicsEyeJelly
 		"seeThroughEyes" -> config.seeThroughEyes
 		"seeThroughBrows" -> config.seeThroughBrows
@@ -294,45 +543,24 @@ object RigModules {
 		else -> error("Unknown module setting: $setting")
 	}
 
-	/** The turn's style's sliders past `depth`, and the hair's, as `face.depth-turn` knobs in the table's order ([io.github.psd2live.core.fit.TurnStyle.SLIDERS]). */
-	private val STYLE_KNOBS get() = listOf("perspective", "gazeHold", "cheekSwing", "cornerRoll", "nodDepth", "accessory")
-	private val HAIR_KNOBS get() = listOf("hairFollow", "hairLead", "backParallax")
 
 	/**
-	 * The turn's style under [config]: the style it starts from (`style`: 0 the default, then one of
-	 * [io.github.psd2live.core.fit.TurnStyle.PRESETS] by its place, from 1), the turn's amount (its knob at 45 is the
-	 * style's own, scaled by the head-turn strength) and the look's, `depth` about 100 as the depth slider, the other
-	 * sliders and the hair's in hundredths.
+	 * Whether the rig value [field] ([RigTuning.fields]) moves anything under [config] for
+	 * [subject]: not while the module or base it gives way to ([RigTuning.replacedBy]) is built.
 	 */
-	fun turnStyle(config: io.github.psd2live.core.PipelineConfig): io.github.psd2live.core.fit.TurnStyle.Setting {
-		val id = FACE_DEPTH_TURN.id; val r = config.recipe
-		val names = io.github.psd2live.core.fit.TurnStyle.SLIDERS
-		return io.github.psd2live.core.fit.TurnStyle.Setting(
-			preset = io.github.psd2live.core.fit.TurnStyle.PRESETS.getOrNull(kotlin.math.round(r.value(id, "style")).toInt() - 1),
-			turn = config.headTurnStrength * r.value(id, "turn") / 45f,
-			look = config.headTurnStrength * r.value(id, "look") / 100f,
-			sliders = mapOf(names[0] to (r.value(id, "depth") - 100f) / 100f) + STYLE_KNOBS.withIndex().associate { (i, k) -> names[i + 1] to r.value(id, k) / 100f },
-			hair = HAIR_KNOBS.withIndex().associate { (i, k) -> io.github.psd2live.core.fit.TurnStyle.HAIR_SLIDERS[i] to r.value(id, k) / 100f },
-		)
-	}
-
-	/**
-	 * Whether the rig value [field] ([io.github.psd2live.core.RigTuning.fields]) moves anything under [config] for
-	 * [subject]: not while the module or base it gives way to ([io.github.psd2live.core.RigTuning.replacedBy]) is built.
-	 */
-	fun tuningInEffect(field: String, config: io.github.psd2live.core.PipelineConfig, subject: RecipeSubject): Boolean {
-		val by = io.github.psd2live.core.RigTuning.replacedBy[field] ?: return true
+	fun tuningInEffect(field: String, config: PipelineConfig, subject: RecipeSubject): Boolean {
+		val by = RigTuning.replacedBy[field] ?: return true
 		module(by)?.let { return !builds(it, config, subject) }
 		return config.recipe.base(by.substringBefore('/')).id != by
 	}
 
 	/** Whether [config] builds [module] for the art [subject] shows: switched on, its prerequisites too, and applying. */
-	fun builds(module: RigModule, config: io.github.psd2live.core.PipelineConfig, subject: RecipeSubject): Boolean =
+	fun builds(module: RigModule, config: PipelineConfig, subject: RecipeSubject): Boolean =
 		module.applies(subject) && config.recipe.switchedOn(module) { setting(config, it) } &&
 			(module.base == null || config.recipe.base(module.area).id == module.base)
 
 	/** The parameters the modules [config] builds for [subject] add, in registry order. */
-	fun parameters(config: io.github.psd2live.core.PipelineConfig, subject: RecipeSubject): List<ModuleParameter> =
+	fun parameters(config: PipelineConfig, subject: RecipeSubject): List<ModuleParameter> =
 		modules.filter { builds(it, config, subject) }.flatMap { it.defines }
 
 	fun area(id: String): RigArea? = areaById[id]

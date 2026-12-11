@@ -1,5 +1,6 @@
 package io.github.psd2live.core.sim
 
+import io.github.psd2live.algorithms.simulation.*
 import org.umamo.runtime.model.DrawableId
 import org.umamo.runtime.model.ParameterId
 import org.umamo.runtime.model.PuppetModel

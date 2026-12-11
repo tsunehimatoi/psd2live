@@ -1,5 +1,7 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
+import io.github.psd2live.algorithms.motion.*
 import io.github.psd2live.format.model.*
 import io.github.psd2live.core.modifier.AppliedModifierNode
 import kotlinx.serialization.json.*

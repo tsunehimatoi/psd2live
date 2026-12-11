@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import org.umamo.format.art.BinaryAlphaMask
 import kotlin.math.ceil
 import kotlin.math.max
@@ -19,7 +20,7 @@ import kotlin.math.max
  */
 internal object MeshWrap {
 	/** UI and command range of [MeshSettings.wrap], in mesh units. */
-	val range = 0f..64f
+	val range get() = io.github.psd2live.document.MeshWrapRange
 
 	private const val INF = Int.MAX_VALUE / 4
 

@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import io.github.psd2live.i18n.tr
 import org.umamo.render.eval.CpuDeformationEvaluator
 import org.umamo.runtime.model.Deformer

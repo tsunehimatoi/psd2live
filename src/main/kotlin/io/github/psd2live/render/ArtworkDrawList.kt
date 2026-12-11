@@ -1,11 +1,10 @@
 package io.github.psd2live.render
 
-import io.github.psd2live.core.RigPreviewModel
-import io.github.psd2live.core.RigCanvasSupport
 import org.umamo.render.eval.DeformedGeometry
 import org.umamo.runtime.model.AlphaBlendMode
 import org.umamo.runtime.model.BlendMode
 import org.umamo.runtime.model.ColorRgb
+import org.umamo.runtime.model.Drawable
 import org.umamo.runtime.model.DrawableId
 
 /**
@@ -63,17 +62,25 @@ data class ArtworkOptions(
 )
 
 internal object ArtworkDrawList {
-	/** The meshes of [model] at [geometry] to draw, back to front. */
-	fun build(model: RigPreviewModel, geometry: DeformedGeometry, options: ArtworkOptions): List<ArtworkDraw> {
-		val drawables = model.rig.puppet.drawables.filter { it.mesh != null && it.id in geometry.worldPositions }
-			.sortedBy { RigCanvasSupport.displayOrder(model, it, geometry, options.drawOrderOverrides) }
-		val byId = model.rig.puppet.drawables.associateBy { it.id }
+	/** The meshes of [drawables] at [geometry] to draw, back to front. */
+	fun build(
+		allDrawables: List<Drawable>,
+		layerIdByDrawableId: Map<String, String>,
+		pageByDrawableId: Map<String, Int>,
+		referenceLayerIds: Set<String>,
+		displayOrder: (Drawable) -> Float,
+		geometry: DeformedGeometry,
+		options: ArtworkOptions,
+	): List<ArtworkDraw> {
+		val drawables = allDrawables.filter { it.mesh != null && it.id in geometry.worldPositions }
+			.sortedBy(displayOrder)
+		val byId = allDrawables.associateBy { it.id }
 		val visible = options.visibleLayerIds
 		val out = ArrayList<ArtworkDraw>(drawables.size)
 		for (drawable in drawables) {
-			val layerId = model.rig.layerIdByDrawableId[drawable.id.raw]
+			val layerId = layerIdByDrawableId[drawable.id.raw]
 			// A reference layer's quad has no atlas tile: the canvas draws its pixels on their own.
-			if (layerId != null && layerId in model.referenceLayerIds) continue
+			if (layerId != null && layerId in referenceLayerIds) continue
 			if (visible != null && layerId != null && layerId !in visible) continue
 			if (visible != null && layerId == null && drawable.id.raw !in visible && !drawable.isVisible) continue
 			val highlighted = options.highlightedLayerIds == null ||
@@ -81,7 +88,7 @@ internal object ArtworkDrawList {
 			val dim = if (options.dimUnselected && !highlighted) options.dimmedAlphaMultiplier else 1f
 			val opacity = ((geometry.opacity[drawable.id] ?: drawable.opacity) * options.alpha * dim).coerceIn(0f, 1f)
 			if (opacity <= 0.001f) continue
-			val page = model.rig.pageByDrawableId[drawable.id.raw] ?: drawable.texturePage
+			val page = pageByDrawableId[drawable.id.raw] ?: drawable.texturePage
 			val tinted = options.tintColor != 0 && options.tintLayerIds != null &&
 				((layerId != null && layerId in options.tintLayerIds) || drawable.id.raw in options.tintLayerIds)
 			val masks = if (drawable.maskedBy.isEmpty()) emptyList()
@@ -89,7 +96,7 @@ internal object ArtworkDrawList {
 					val source = byId[id]
 					source != null && source.isVisible && source.mesh != null && id in geometry.worldPositions
 				}
-			val maskPages = IntArray(masks.size) { model.rig.pageByDrawableId[masks[it].raw] ?: byId.getValue(masks[it]).texturePage }
+			val maskPages = IntArray(masks.size) { pageByDrawableId[masks[it].raw] ?: byId.getValue(masks[it]).texturePage }
 			out += ArtworkDraw(drawable.id, page, opacity, if (tinted) options.tintColor else 0, options.tintAlpha, masks, maskPages,
 				invertMask = masks.isNotEmpty() && drawable.invertMask, blendMode = drawable.blendMode, alphaBlend = drawable.alphaBlendMode,
 				multiply = geometry.multiplyColor[drawable.id] ?: ColorRgb.MultiplyIdentity,

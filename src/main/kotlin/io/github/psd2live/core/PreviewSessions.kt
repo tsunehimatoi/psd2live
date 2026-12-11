@@ -74,8 +74,8 @@ class PreviewSessions(
 		this.presentation = presentation
 		this.model = model
 		// Both runtimes draw in the window's Skia OpenGL context; without one the canvas paints in software.
-		(io.github.psd2live.render.SkiaGpu.status.value as? io.github.psd2live.render.SkiaGpu.Status.Unavailable)?.let {
-			onStatus("The preview needs the window drawn with OpenGL: ${it.reason}")
+		PreviewRenderHost.gpuUnavailableReason()?.let { reason ->
+			onStatus("The preview needs the window drawn with OpenGL: $reason")
 			return
 		}
 		loadActive(model)
@@ -96,7 +96,7 @@ class PreviewSessions(
 	 * view in another window (a floating dock window) is drawn by p2lrt there.
 	 */
 	fun render(request: PreviewRenderRequest) {
-		val cubismHere = request.gpu == null || request.gpu === io.github.psd2live.render.SkiaGpu.primary
+		val cubismHere = PreviewRenderHost.isPrimaryWindowGpu(request.gpu)
 		when {
 			active == PreviewBackend.CUBISM && cubismHere -> { p2lrtViews.remove(request.viewId); cubism.render(request) }
 			active == PreviewBackend.CUBISM && p2lrtAvailable() -> { p2lrtViews += request.viewId; p2lrt.render(request) }

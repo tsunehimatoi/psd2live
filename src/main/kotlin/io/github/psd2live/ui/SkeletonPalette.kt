@@ -2,10 +2,10 @@ package io.github.psd2live.ui
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
-import io.github.psd2live.core.BoneRole
-import io.github.psd2live.core.Side
-import io.github.psd2live.core.SkeletonBone
-import io.github.psd2live.core.SkeletonSpec
+import io.github.psd2live.document.BoneRole
+import io.github.psd2live.document.Side
+import io.github.psd2live.document.SkeletonBone
+import io.github.psd2live.document.SkeletonSpec
 import io.github.psd2live.ui.components.BoneKind
 
 /** How a bone is drawn: its silhouette follows what it is, whatever its color. */

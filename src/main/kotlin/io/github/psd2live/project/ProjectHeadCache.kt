@@ -1,6 +1,7 @@
 package io.github.psd2live.project
 
-import io.github.psd2live.core.SkeletonRig
+import io.github.psd2live.document.SkeletonBakeMemo
+import io.github.psd2live.document.SkeletonStoredBake
 import io.github.psd2live.format.compile.Compiler
 import io.github.psd2live.format.compile.RigIrBinary
 import kotlinx.serialization.json.*
@@ -55,7 +56,7 @@ internal object ProjectHeadCache {
 	fun write(root: Path, head: WorkspaceDocument, key: Key, maxEntryBytes: Int = MAX_ENTRY_BYTES): Boolean = if (!enabled) false else try {
 		val entries = buildJsonArray {
 			val skeleton = head.rigEdits.skeleton?.takeIf { it.enabled }
-			val bake = skeleton?.let(SkeletonRig::storedBake)?.let(::encodeBake)
+			val bake = skeleton?.let { SkeletonBakeMemo.storedBake(it.toJson().toString()) }?.let(::encodeBake)
 			if (bake != null && bake.size <= maxEntryBytes) add(entry(root, SKELETON, "$SKELETON.bin", bake))
 		}
 		if (entries.isEmpty()) false else {
@@ -99,7 +100,7 @@ internal object ProjectHeadCache {
 				val kind = item["kind"]?.jsonPrimitive?.contentOrNull
 				val bytes = read(folder, item) ?: continue
 				when (kind) {
-					SKELETON -> { SkeletonRig.seed(decodeBake(bytes)); seeded += SKELETON }
+					SKELETON -> { SkeletonBakeMemo.seed(decodeBake(bytes)); seeded += SKELETON }
 				}
 			}
 			return seeded
@@ -129,9 +130,9 @@ internal object ProjectHeadCache {
 		return bytes
 	}
 
-	internal fun encodeBake(bake: SkeletonRig.StoredBake): ByteArray {
+	internal fun encodeBake(bake: SkeletonStoredBake): ByteArray {
 		val header = buildJsonObject {
-			put("bakeVersion", SkeletonRig.BAKE_VERSION); put("key", bake.key); put("spec", bake.spec)
+			put("bakeVersion", SkeletonBakeMemo.BAKE_VERSION); put("key", bake.key); put("spec", bake.spec)
 			put("drawables", JsonArray(bake.drawables.map(::JsonPrimitive))); put("deformers", JsonArray(bake.deformers.map(::JsonPrimitive)))
 			put("unread", JsonArray(bake.unread.map(::JsonPrimitive)))
 			put("reparentedDrawables", JsonObject(bake.reparentedDrawables.mapValues { JsonPrimitive(it.value) }))
@@ -144,15 +145,15 @@ internal object ProjectHeadCache {
 		}.toByteArray()
 	}
 
-	internal fun decodeBake(bytes: ByteArray): SkeletonRig.StoredBake {
+	internal fun decodeBake(bytes: ByteArray): SkeletonStoredBake {
 		val input = DataInputStream(bytes.inputStream())
 		val size = input.readInt()
 		if (size < 0 || size > bytes.size - 4) throw IOException("Invalid head cache entry")
 		val header = json.parseToJsonElement(ByteArray(size).also(input::readFully).decodeToString()).jsonObject
-		if (header["bakeVersion"]?.jsonPrimitive?.contentOrNull != SkeletonRig.BAKE_VERSION) throw IOException("Skeleton bake of another version")
+		if (header["bakeVersion"]?.jsonPrimitive?.contentOrNull != SkeletonBakeMemo.BAKE_VERSION) throw IOException("Skeleton bake of another version")
 		fun strings(name: String) = header.getValue(name).jsonArray.map { it.jsonPrimitive.content }
 		fun parents(name: String) = header.getValue(name).jsonObject.mapValues { it.value.jsonPrimitive.contentOrNull }
-		return SkeletonRig.StoredBake(header.getValue("key").jsonPrimitive.content, header.getValue("spec").jsonPrimitive.content,
+		return SkeletonStoredBake(header.getValue("key").jsonPrimitive.content, header.getValue("spec").jsonPrimitive.content,
 			RigIrBinary.decode(bytes.copyOfRange(4 + size, bytes.size)), strings("drawables"), strings("deformers"), strings("unread"),
 			parents("reparentedDrawables"), parents("reparentedDeformers"), header["exact"]?.jsonPrimitive?.contentOrNull)
 	}

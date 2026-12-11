@@ -1,6 +1,6 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.core.RigEditOverlay
+import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.project.WorkspaceDocument
 import kotlinx.serialization.json.JsonObject
 

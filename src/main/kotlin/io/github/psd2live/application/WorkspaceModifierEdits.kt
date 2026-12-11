@@ -1,5 +1,7 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.algorithms.motion.*
+import io.github.psd2live.algorithms.physics.*
 import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.project.*
@@ -189,7 +191,7 @@ internal object WorkspaceModifierEdits {
         val parameters = when (instance.type) {
             "physics" -> RigPhysicsEdit.fromJson(instance.config).parameters.toSet()
             "motion" -> MotionClips.fromJson(instance.config).curves.mapTo(HashSet()) { it.parameterId }
-            "simulation" -> io.github.psd2live.core.sim.RigSimEdit.fromJson(instance.config).let {
+            "simulation" -> io.github.psd2live.algorithms.simulation.RigSimEdit.fromJson(instance.config).let {
                 it.inputs.mapTo(HashSet()) { input -> input.parameter } + it.staticInputs.orEmpty()
             }
             else -> return instance

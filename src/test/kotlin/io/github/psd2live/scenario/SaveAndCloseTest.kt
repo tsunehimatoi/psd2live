@@ -1,5 +1,6 @@
 package io.github.psd2live.scenario
 
+import io.github.psd2live.document.*
 import io.github.psd2live.application.HeadlessPresentation
 import io.github.psd2live.application.WorkspaceBackend
 import io.github.psd2live.application.WorkspaceHost

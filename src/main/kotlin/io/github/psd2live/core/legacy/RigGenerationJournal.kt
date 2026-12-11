@@ -1,5 +1,6 @@
 package io.github.psd2live.core.legacy
 
+import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.binding.GeometryResidual
 import io.github.psd2live.core.*
 

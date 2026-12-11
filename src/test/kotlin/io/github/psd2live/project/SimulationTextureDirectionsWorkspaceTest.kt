@@ -1,20 +1,21 @@
 package io.github.psd2live.project
 
+import io.github.psd2live.document.*
 import io.github.psd2live.application.WorkspaceDocumentOperation
 import io.github.psd2live.application.WorkspacePreviewBuilder
 import io.github.psd2live.application.WorkspaceSimulationEdits
 import io.github.psd2live.application.WorkspaceSimulationResultSchemas
 import io.github.psd2live.application.validateOperationSchema
-import io.github.psd2live.core.MotionClip
-import io.github.psd2live.core.PipelineConfig
+import io.github.psd2live.algorithms.motion.MotionClip
+import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.core.RigCheckpoint
-import io.github.psd2live.core.RigEditOverlay
-import io.github.psd2live.core.RigParameterEdit
+import io.github.psd2live.document.RigEditOverlay
+import io.github.psd2live.document.RigParameterEdit
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.modifier.ModifierStatus
 import io.github.psd2live.core.modifier.RigModifierStack
-import io.github.psd2live.core.sim.RigSimEdit
-import io.github.psd2live.core.sim.SimKind
+import io.github.psd2live.algorithms.simulation.RigSimEdit
+import io.github.psd2live.algorithms.simulation.SimKind
 import io.github.psd2live.core.sim.SimTextureDirections
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*

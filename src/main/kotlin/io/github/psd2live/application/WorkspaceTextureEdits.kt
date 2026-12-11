@@ -1,5 +1,6 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.document.*
 import io.github.psd2live.core.*
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
@@ -522,7 +523,12 @@ internal object WorkspaceTextureEdits {
         val raster = raster(edit.image, checkCancelled)
         checkCancelled()
         val fit = if (edit.fit == WorkspaceImageFit.CONTAIN) LayerImageReplace.Fit.CONTAIN else LayerImageReplace.Fit.STRETCH
-        val replaced = LayerImageReplace.replace(document, edit.layerId, raster, fit)
+        val replacedResult = LayerImageReplace.replace(
+            document.source, document.generationSource, document.rigEdits,
+            io.github.psd2live.document.WorkspaceSettingsCodec.decode(document.settings).meshTrace,
+            edit.layerId, raster, fit,
+        )
+        val replaced = document.copy(source = replacedResult.source, generationSource = replacedResult.generationSource)
         val laid = replaced.source.layers.single { it.id.raw == edit.layerId }
         val samePixels = laid.raster.width == layer.raster.width && laid.raster.height == layer.raster.height &&
             laid.raster.rgba.contentEquals(layer.raster.rgba)

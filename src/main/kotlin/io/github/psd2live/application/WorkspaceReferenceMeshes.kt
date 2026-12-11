@@ -1,11 +1,11 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.core.LayerClassificationOverride
-import io.github.psd2live.core.LayerType
+import io.github.psd2live.document.LayerClassificationOverride
+import io.github.psd2live.document.LayerType
 import io.github.psd2live.core.RasterMeshCreation
 import io.github.psd2live.core.RigPreviewModel
-import io.github.psd2live.core.SemanticTag
-import io.github.psd2live.core.Side
+import io.github.psd2live.document.SemanticTag
+import io.github.psd2live.document.Side
 import io.github.psd2live.project.WorkspaceDocument
 import kotlinx.serialization.json.jsonPrimitive
 import org.umamo.runtime.model.OrgChild

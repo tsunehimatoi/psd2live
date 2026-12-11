@@ -1,11 +1,11 @@
 package io.github.psd2live.algorithms.binding
 
-import io.github.psd2live.core.PhysicsInput
-import io.github.psd2live.core.PhysicsOutput
-import io.github.psd2live.core.PhysicsSourceType
-import io.github.psd2live.core.RigPhysicsEdit
-import io.github.psd2live.core.PhysicsSegment
-import io.github.psd2live.core.PhysicsNormalization
+import io.github.psd2live.algorithms.physics.PhysicsInput
+import io.github.psd2live.algorithms.physics.PhysicsOutput
+import io.github.psd2live.algorithms.physics.PhysicsSourceType
+import io.github.psd2live.algorithms.physics.RigPhysicsEdit
+import io.github.psd2live.algorithms.physics.PhysicsSegment
+import io.github.psd2live.algorithms.physics.PhysicsNormalization
 import org.umamo.runtime.model.BlendShapeBinding
 import org.umamo.runtime.model.ParameterId
 import org.umamo.runtime.model.WarpForm

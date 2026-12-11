@@ -1,9 +1,10 @@
 package io.github.psd2live.render
 
-import io.github.psd2live.core.RigPreviewModel
-import io.github.psd2live.core.CanvasViewport
+import io.github.psd2live.document.CanvasViewport
 import org.jetbrains.skia.Bitmap
 import org.umamo.render.eval.DeformedGeometry
+import org.umamo.runtime.model.Drawable
+import java.awt.image.BufferedImage
 
 /** One frame for the GPU renderer to draw: its size in device pixels and the camera it is drawn with. */
 internal sealed interface GpuScene {
@@ -26,11 +27,16 @@ internal sealed interface GpuScene {
  * @property height   Target height in device pixels.
  * @property viewport The camera, in the same device pixels.
  */
+internal class RenderRigSnapshot(
+	val atlasPages: List<BufferedImage>,
+	val drawables: List<Drawable>,
+)
+
 internal class CanvasScene(
 	override val width: Int,
 	override val height: Int,
 	override val viewport: CanvasViewport,
-	val model: RigPreviewModel,
+	val rig: RenderRigSnapshot,
 	val geometry: DeformedGeometry,
 	val draws: List<ArtworkDraw>,
 	val overlay: OverlayScene = OverlayScene.EMPTY,
@@ -40,7 +46,7 @@ internal class CanvasScene(
 	override fun after(earlier: GpuScene): GpuScene {
 		if (earlier !is CanvasScene) return this
 		val merged = paint?.after(earlier.paint) ?: return this
-		return if (merged === paint) this else CanvasScene(width, height, viewport, model, geometry, draws, overlay, merged)
+		return if (merged === paint) this else CanvasScene(width, height, viewport, rig, geometry, draws, overlay, merged)
 	}
 }
 

@@ -1,6 +1,9 @@
 package io.github.psd2live.core
 
-import io.github.psd2live.core.Bounds
+import io.github.psd2live.document.*
+import io.github.psd2live.document.Bounds
+import io.github.psd2live.document.CanvasViewport
+import io.github.psd2live.document.CubismViewport
 import io.github.psd2live.core.RigPreviewModel
 import org.umamo.render.eval.CpuDeformationEvaluator
 import org.umamo.render.eval.DeformedGeometry
@@ -34,25 +37,6 @@ import java.awt.image.DataBufferInt
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.min
-
-internal data class CanvasViewport(
-	val scale: Double,
-	val offsetX: Double,
-	val offsetY: Double,
-	val canvasWidth: Float,
-	val canvasHeight: Float,
-) {
-	fun x(canvasX: Float): Double = offsetX + canvasX * scale
-	fun yFromWorld(worldY: Float): Double = offsetY - worldY * scale
-	fun canvasX(screenX: Int): Float = canvasX(screenX.toFloat())
-	fun canvasY(screenY: Int): Float = canvasY(screenY.toFloat())
-	/** The float form the paint tips use: a stroke belongs between two pixels, not on one of them. */
-	fun canvasX(screenX: Float): Float = ((screenX - offsetX) / scale).toFloat()
-	fun canvasY(screenY: Float): Float = ((screenY - offsetY) / scale).toFloat()
-}
-
-/** Normalized viewport passed to the native Cubism renderer. */
-internal data class CubismViewport(val scale: Float, val offsetX: Float, val offsetY: Float)
 
 internal object RigCanvasSupport {
 	private val evaluator = CpuDeformationEvaluator()

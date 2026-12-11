@@ -69,7 +69,7 @@ import androidx.compose.ui.unit.sp
 import io.github.psd2live.application.TurnStyleCandidates
 import io.github.psd2live.application.WorkspacePsdGuide
 import io.github.psd2live.core.fit.TurnStyle
-import io.github.psd2live.core.recipe.RigModules
+import io.github.psd2live.document.RigModules
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.ParameterKeyMarks
 import io.github.psd2live.ui.components.CompactButton

@@ -1,26 +1,10 @@
 package io.github.psd2live.core.interior
 
+import io.github.psd2live.document.interior.*
+import io.github.psd2live.document.interior.InteriorSurfaceSettings
 import io.github.psd2live.core.mesh.cross
 import kotlin.math.*
 
-/** Independent absolute gains, in units of 100%. Contour is 0 = free, 1 = retained. */
-internal data class InteriorSurfaceSettings(
-	val horizontal: Float = 1f,
-	val vertical: Float = 1f,
-	val bulge: Float = .85f,
-	val press: Float = 1f,
-	val folds: Float = .85f,
-	val contour: Float = 1f,
-) {
-	init {
-		require(
-			listOf(horizontal, vertical, bulge, press, folds).all { it.isFinite() && it in 0f..2f }
-		) {
-			"Invalid interior surface amounts"
-		}
-		require(contour.isFinite() && contour in 0f..1f) { "Invalid interior contour retention" }
-	}
-}
 
 /** Static longitudinal-arch material projection. No input timing or independent physics state. */
 internal object InteriorSurface {

@@ -1,5 +1,6 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.document.*
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.StableIds
 import io.github.psd2live.project.*

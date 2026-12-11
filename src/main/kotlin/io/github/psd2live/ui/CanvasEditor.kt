@@ -1,10 +1,11 @@
 package io.github.psd2live.ui
 
+import io.github.psd2live.document.*
 import io.github.psd2live.core.RigInformationOverlay
 
 import io.github.psd2live.core.RigCanvasSupport
 
-import io.github.psd2live.core.CanvasViewport
+import io.github.psd2live.document.CanvasViewport
 
 import androidx.compose.runtime.*
 import androidx.compose.ui.geometry.Offset
@@ -13,7 +14,7 @@ import io.github.psd2live.application.CanvasDraftScope
 import io.github.psd2live.application.CanvasDraftSubmit
 import io.github.psd2live.application.WorkspaceCanvasInputDraft
 import io.github.psd2live.core.*
-import io.github.psd2live.project.transform
+import io.github.psd2live.document.transform
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.tutorial.expandShortcutMarkup
 import io.github.psd2live.ui.state.*
@@ -458,7 +459,7 @@ internal class CanvasEditor(
 		private set
 
     private var skeletonEditing by mutableStateOf(false)
-    internal var gestureSpec by mutableStateOf<io.github.psd2live.core.SkeletonSpec?>(null)
+    internal var gestureSpec by mutableStateOf<io.github.psd2live.document.SkeletonSpec?>(null)
         private set
     internal var gesturePuppet by mutableStateOf<PuppetModel?>(null)
     private var skeletonGestureState: String? = null
@@ -490,10 +491,10 @@ internal class CanvasEditor(
 		private set
 
 	/** The armature the panels show: the edit in progress, else the authored one. */
-	val currentSkeleton: io.github.psd2live.core.SkeletonSpec? get() = skeletonDraft ?: committedSkeleton
+	val currentSkeleton: io.github.psd2live.document.SkeletonSpec? get() = skeletonDraft ?: committedSkeleton
 
 	/** The authored armature, enabled or not, once it has bones. */
-	val committedSkeleton: io.github.psd2live.core.SkeletonSpec?
+	val committedSkeleton: io.github.psd2live.document.SkeletonSpec?
 		get() = state.rigEdits.skeleton?.takeIf { it.bones.isNotEmpty() }
 			?: state.previewModel?.config?.rigEdits?.skeleton?.takeIf { it.bones.isNotEmpty() }
 
@@ -715,7 +716,7 @@ internal class CanvasEditor(
 		editSkeletonDraft(SkeletonDraftIntent.Transform(selectedBoneIds, dx, dy, degrees, scale, transformBoneDescendants, editBonesSymmetrically))
 	}
 
-	fun restoreSkeletonDraft(spec: io.github.psd2live.core.SkeletonSpec) { if (skeletonDraft != null) editSkeletonDraft(SkeletonDraftIntent.Restore(spec)) }
+	fun restoreSkeletonDraft(spec: io.github.psd2live.document.SkeletonSpec) { if (skeletonDraft != null) editSkeletonDraft(SkeletonDraftIntent.Restore(spec)) }
 
 	fun selectSkeletonBindingDrawables(ids: Set<String>, additive: Boolean = false) {
 		pendingSkeletonDrawableIds = if (additive) pendingSkeletonDrawableIds + ids else ids
@@ -738,7 +739,7 @@ internal class CanvasEditor(
 		skeletonWeightBoneMapping = emptyMap()
 	}
 
-	fun activeSkeletonWeights(): io.github.psd2live.core.SkeletonWeightMap? = skeletonDraft?.let { spec ->
+	fun activeSkeletonWeights(): io.github.psd2live.document.SkeletonWeightMap? = skeletonDraft?.let { spec ->
 		skeletonWeightDrawableId?.let { io.github.psd2live.core.SkeletonManualWeights.capture(spec, model, it) }
 	}
 
@@ -766,7 +767,7 @@ internal class CanvasEditor(
 	}
 
     fun gradientSkeletonWeights(start: Offset, end: Offset, viewport: CanvasViewport,
-                                initial: io.github.psd2live.core.SkeletonSpec) {
+                                initial: io.github.psd2live.document.SkeletonSpec) {
         val id = skeletonWeightDrawableId ?: return
         val bone = selectedBoneId ?: return
         val map = initial.manualWeights[id] ?: return
@@ -850,7 +851,7 @@ internal class CanvasEditor(
 		editSkeletonDraft(SkeletonDraftIntent.Parent(selectedBoneId ?: return, parentId, connect))
 	}
 
-	fun moveBoneJoint(id: String, end: io.github.psd2live.core.BoneEnd, x: Float, y: Float) {
+	fun moveBoneJoint(id: String, end: io.github.psd2live.document.BoneEnd, x: Float, y: Float) {
 		if (skeletonDraft?.bone(id) == null) return
 		editSkeletonDraft(SkeletonDraftIntent.MoveJoint(id, end, x, y, editBonesSymmetrically)) ?: return
 		boneSelection.set(id)
@@ -886,22 +887,22 @@ internal class CanvasEditor(
 	}
 
 	/** The skeleton the rig was built with, which is what the pose tool drives. */
-	val bakedSkeleton: io.github.psd2live.core.SkeletonSpec?
+	val bakedSkeleton: io.github.psd2live.document.SkeletonSpec?
 		get() = (ikTargetPoseDraft ?: state.previewModel?.config?.rigEdits?.skeleton)?.takeIf { it.enabled }
 
 	/** Bone under the pointer while the pose tool is armed, and the bone being dragged. */
 	var poseHover by mutableStateOf<BoneHit?>(null)
 	var poseDrag by mutableStateOf<BoneHit?>(null)
 	private var draggingIkTargetId: String? = null
-	private var ikTargetDragOrigin: io.github.psd2live.core.SkeletonSpec? = null
+	private var ikTargetDragOrigin: io.github.psd2live.document.SkeletonSpec? = null
 	private var ikTargetDragValues: Map<ParameterId, Float>? = null
-	private var ikTargetPoseDraft: io.github.psd2live.core.SkeletonSpec? = null
+	private var ikTargetPoseDraft: io.github.psd2live.document.SkeletonSpec? = null
 
 	/** Whether the pose tool shades each skinned mesh by the bones it follows. */
 	var showSkeletonWeights by mutableStateOf(false)
 
 	private var posedCache: Triple<PuppetModel, Map<ParameterId, Float>, List<PosedBone>>? = null
-	private var posedCacheSpec: io.github.psd2live.core.SkeletonSpec? = null
+	private var posedCacheSpec: io.github.psd2live.document.SkeletonSpec? = null
 
 	/** The bones where the current pose holds them, cached per model and pose: hover asks on every move. */
 	fun posedBones(): List<PosedBone> {
@@ -929,7 +930,7 @@ internal class CanvasEditor(
 
 	fun dragPose(pos: Offset, viewport: CanvasViewport, ik: Boolean) {
 		draggingIkTargetId?.let { id ->
-			val next = (ikTargetDragOrigin ?: return).withIkTarget(id, io.github.psd2live.core.SkeletonIkTarget(viewport.canvasX(pos.x), viewport.canvasY(pos.y)))
+			val next = (ikTargetDragOrigin ?: return).withIkTarget(id, io.github.psd2live.document.SkeletonIkTarget(viewport.canvasX(pos.x), viewport.canvasY(pos.y)))
 			ikTargetPoseDraft = next
 			viewModel.setParameterValues(io.github.psd2live.core.SkeletonPoseSolver.solveTargets(model, next, viewModel.parameterScrubPose(state, state.parameterValues)))
 			return
@@ -991,7 +992,7 @@ internal class CanvasEditor(
 		viewModel.setSkeletonPoseMetadata(spec.withoutSavedPose(name))
 	}
 
-	fun setSelectedBoneIk(settings: io.github.psd2live.core.SkeletonIkSettings) {
+	fun setSelectedBoneIk(settings: io.github.psd2live.document.SkeletonIkSettings) {
 		val spec = skeletonDraft ?: committedSkeleton ?: return
 		val bone = spec.bone(selectedBoneId ?: return) ?: return
 		if (skeletonDraft != null) editSkeletonDraft(SkeletonDraftIntent.Ik(bone.id, settings)) else {
@@ -1001,10 +1002,10 @@ internal class CanvasEditor(
 
 	fun pinSelectedBone() {
 		val posed = posedBones().firstOrNull { it.bone.id == selectedBoneId } ?: return
-		updateIkTarget(posed.bone.id, io.github.psd2live.core.SkeletonIkTarget(posed.tailX, posed.tailY))
+		updateIkTarget(posed.bone.id, io.github.psd2live.document.SkeletonIkTarget(posed.tailX, posed.tailY))
 	}
 
-	fun updateIkTarget(id: String, target: io.github.psd2live.core.SkeletonIkTarget?) {
+	fun updateIkTarget(id: String, target: io.github.psd2live.document.SkeletonIkTarget?) {
 		if (committedSkeleton == null) return
 		viewModel.editIkTarget(id, target)
 	}
@@ -1040,11 +1041,11 @@ internal class CanvasEditor(
 		boneSelection.set(bone.parentId)
 	}
 
-	fun setOptionalSkeletonChain(role: io.github.psd2live.core.BoneRole, enabled: Boolean) {
-		require(role == io.github.psd2live.core.BoneRole.TAIL || role == io.github.psd2live.core.BoneRole.WING)
+	fun setOptionalSkeletonChain(role: io.github.psd2live.document.BoneRole, enabled: Boolean) {
+		require(role == io.github.psd2live.document.BoneRole.TAIL || role == io.github.psd2live.document.BoneRole.WING)
 		if (skeletonDraft == null) return
 		val result = editSkeletonDraft(SkeletonDraftIntent.OptionalChain(role, enabled)) ?: return
-		if (selectedBoneId != null && result.spec.bone(selectedBoneId!!) == null) boneSelection.set(io.github.psd2live.core.SkeletonSpec.LOWER_BODY_ID)
+		if (selectedBoneId != null && result.spec.bone(selectedBoneId!!) == null) boneSelection.set(io.github.psd2live.document.SkeletonSpec.LOWER_BODY_ID)
 	}
     val state: PSD2LiveState
         get() = viewModel.uiState.value.forCanvas(canvasId, workspaceId, CanvasMode.EDIT)
@@ -2286,7 +2287,7 @@ internal class CanvasEditor(
         }
         // The session paints in the layer's own frame; the canvas shows it where the layer was moved, scaled or turned to.
         val frame = state.previewModel?.analysis?.source?.layers?.singleOrNull { it.id.raw == targetLid }?.transform
-            ?: io.github.psd2live.project.LayerTransform.IDENTITY
+            ?: io.github.psd2live.document.LayerTransform.IDENTITY
         val handle = viewModel.beginPaintSession(targetLid) ?: return null
         val newSession = PaintSession(handle).also { it.frame = frame }
         paintSession = newSession
@@ -2766,7 +2767,7 @@ internal class CanvasEditor(
     /** Bumped whenever a transform is dropped, so a lift arriving after is put back rather than shown. */
     private var paintTransformSerial = 0
     private var paintTransformHandle: PaintTransformBox.Handle? = null
-    private var paintTransformStart = io.github.psd2live.project.LayerTransform.IDENTITY
+    private var paintTransformStart = io.github.psd2live.document.LayerTransform.IDENTITY
     private var paintTransformFrom = Offset.Zero
 
     /** Whether a free transform is in hand or on its way: the other paint commands wait for it to be applied or cancelled. */
@@ -4458,7 +4459,7 @@ internal class CanvasEditor(
     }
 
     /** The layers a Select-mode box drag moves as wholes, and the canvas transform it applies to all of them. */
-    private class LayerMove(val layerIds: List<String>, val transform: io.github.psd2live.project.LayerTransform)
+    private class LayerMove(val layerIds: List<String>, val transform: io.github.psd2live.document.LayerTransform)
     private var pendingLayers: LayerMove? = null
 
     /**
@@ -4486,7 +4487,7 @@ internal class CanvasEditor(
             }
         }
         val fit = io.github.psd2live.core.AffineFit.fit(before.toFloatArray(), after.toFloatArray()) ?: return null
-        val transform = runCatching { io.github.psd2live.project.LayerTransform.of(fit.toList()) }.getOrNull() ?: return null
+        val transform = runCatching { io.github.psd2live.document.LayerTransform.of(fit.toList()) }.getOrNull() ?: return null
         return LayerMove(layers, transform)
     }
 

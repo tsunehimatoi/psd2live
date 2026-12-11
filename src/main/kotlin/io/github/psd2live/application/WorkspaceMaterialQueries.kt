@@ -1,5 +1,6 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.document.*
 import io.github.psd2live.core.PreviewRenderer
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*

@@ -1,5 +1,6 @@
 package io.github.psd2live.core.sim
 
+import io.github.psd2live.algorithms.simulation.*
 import org.umamo.render.eval.CpuDeformationEvaluator
 import org.umamo.runtime.model.DrawableId
 import org.umamo.runtime.model.ParameterId

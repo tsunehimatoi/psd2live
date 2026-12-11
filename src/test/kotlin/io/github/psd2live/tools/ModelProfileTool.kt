@@ -70,7 +70,7 @@ class ModelProfileTool {
 		val built = build(sample)
 		val text = buildString {
 			appendLine("== body layers")
-			for (layer in built.plain.analysis.layers) if (layer.semantic.tag.group == io.github.psd2live.core.LayerGroup.BODY) {
+			for (layer in built.plain.analysis.layers) if (layer.semantic.tag.group == io.github.psd2live.document.LayerGroup.BODY) {
 				appendLine("  ${layer.source.id} '${layer.source.name}' ${layer.semantic.tag} ${layer.semantic.side} ${layer.bounds}")
 			}
 			appendLine("== auto skeleton")

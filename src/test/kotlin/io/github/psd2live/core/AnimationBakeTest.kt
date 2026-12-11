@@ -1,5 +1,7 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.algorithms.motion.*
+import io.github.psd2live.algorithms.physics.*
 import io.github.psd2live.application.WorkspaceMotionBakeOperations
 import org.junit.jupiter.api.io.TempDir
 import org.umamo.runtime.model.Parameter

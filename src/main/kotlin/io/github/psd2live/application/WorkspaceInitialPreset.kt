@@ -1,6 +1,6 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.core.PipelineConfig
+import io.github.psd2live.document.PipelineConfig
 import kotlinx.serialization.Serializable
 
 /** Captured start-page choices, shared by desktop and source commands. */
@@ -50,7 +50,7 @@ data class WorkspaceInitialPreset(
             }
         }
 
-        internal fun applyToConfig(mode: WorkspaceInitialModifiers?, choices: WorkspaceInitialPreset?, base: io.github.psd2live.core.PipelineConfig): io.github.psd2live.core.PipelineConfig {
+        internal fun applyToConfig(mode: WorkspaceInitialModifiers?, choices: WorkspaceInitialPreset?, base: io.github.psd2live.document.PipelineConfig): io.github.psd2live.document.PipelineConfig {
             val baseline = if (mode == WorkspaceInitialModifiers.RECOMMENDED) WorkspacePresetBaseline.configure(base, "modern") else base
             return (choices?.configure(baseline) ?: baseline).copy(
                 hairSimulationFront = choices?.frontHair == WorkspaceInitialHair.SIMULATION,

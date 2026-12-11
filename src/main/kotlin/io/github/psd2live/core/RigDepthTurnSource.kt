@@ -1,10 +1,12 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.core.recipe.turnStyle
+import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.binding.DepthTurnInputs
 import io.github.psd2live.algorithms.binding.DepthTurnMotion
 import io.github.psd2live.algorithms.binding.DepthTurnMouthWarp
 import io.github.psd2live.core.modifier.ModifierAlgorithmResource
-import io.github.psd2live.core.recipe.RigModules
+import io.github.psd2live.document.RigModules
 import io.github.psd2live.i18n.tr
 import org.umamo.runtime.model.DeformerId
 import org.umamo.format.art.SourceLayer

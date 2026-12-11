@@ -5,7 +5,7 @@ import io.github.psd2live.application.WorkspacePreviewBuilder
 import io.github.psd2live.application.WorkspaceRuntime
 import io.github.psd2live.application.WorkspaceSourceImporter
 import io.github.psd2live.core.GeometrySafetyEvaluator
-import io.github.psd2live.core.PipelineConfig
+import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.project.WorkspaceRevisions

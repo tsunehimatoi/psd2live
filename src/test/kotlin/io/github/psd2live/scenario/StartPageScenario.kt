@@ -1,7 +1,7 @@
 package io.github.psd2live.scenario
 
 import io.github.psd2live.application.ImageLayerInsertion
-import io.github.psd2live.core.Side
+import io.github.psd2live.document.Side
 import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.ui.state.*
 import kotlinx.coroutines.*

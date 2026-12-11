@@ -1,6 +1,7 @@
 package io.github.psd2live.core
 
-import io.github.psd2live.project.WorkspaceSourceArt
+import io.github.psd2live.document.*
+import io.github.psd2live.document.WorkspaceSourceArt
 import io.github.psd2live.ui.SkiaRigPainter
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Surface

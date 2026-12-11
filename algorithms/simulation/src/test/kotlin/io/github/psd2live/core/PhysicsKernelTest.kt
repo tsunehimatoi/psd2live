@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.algorithms.physics.*
 import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals

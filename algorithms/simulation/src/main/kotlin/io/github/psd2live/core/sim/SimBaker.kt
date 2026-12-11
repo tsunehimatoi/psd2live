@@ -1,5 +1,6 @@
 package io.github.psd2live.core.sim
 
+import io.github.psd2live.algorithms.simulation.*
 import io.github.psd2live.core.PhysicsEngine
 import io.github.psd2live.core.modifier.SimulationInput
 import io.github.psd2live.core.modifier.ModifierAlgorithmStages.stage
@@ -50,9 +51,9 @@ object SimBaker {
         /** Pendulum segments above the driven ones: they add lag without adding parameters. */
         val extraSegments: Int = 0,
         /** The pendulum of the bake being replaced: the fit starts from it and searches close by, which is quicker. */
-        val previous: io.github.psd2live.core.RigPhysicsEdit? = null,
+        val previous: io.github.psd2live.algorithms.physics.RigPhysicsEdit? = null,
         /** That bake's pendulums of their own, likewise. */
-        val previousExtra: List<io.github.psd2live.core.RigPhysicsEdit> = emptyList(),
+        val previousExtra: List<io.github.psd2live.algorithms.physics.RigPhysicsEdit> = emptyList(),
         val progress: (Float) -> Unit = {},
         val cancelled: () -> Boolean = { false },
         /** How the motion the pendulum is fitted on is made. */
@@ -212,7 +213,7 @@ object SimBaker {
         // Out to the parameters' own span: a keyform axis snaps a value within 0.001 of a key onto it, which
         // over -1..1 would jolt a large body every time a mode swings through rest.
         val range = SimGenerator.MODE_RANGE
-        fun spanned(setting: io.github.psd2live.core.RigPhysicsEdit) = setting.copy(outputs = setting.outputs.map { it.copy(scale = it.scale * range) })
+        fun spanned(setting: io.github.psd2live.algorithms.physics.RigPhysicsEdit) = setting.copy(outputs = setting.outputs.map { it.copy(scale = it.scale * range) })
         val total = groups.sumOf { it.total }.coerceAtLeast(1e-12)
         val modes = groups.flatMap { group ->
             group.modes.map { mode ->
@@ -246,8 +247,8 @@ object SimBaker {
      */
     private class Dynamic(
         val modes: List<SimBakedMode>,
-        val setting: io.github.psd2live.core.RigPhysicsEdit,
-        val extra: List<io.github.psd2live.core.RigPhysicsEdit>,
+        val setting: io.github.psd2live.algorithms.physics.RigPhysicsEdit,
+        val extra: List<io.github.psd2live.algorithms.physics.RigPhysicsEdit>,
         val total: Double,
         val missed: Double,
         val moved: Double,
@@ -329,8 +330,8 @@ object SimBaker {
         id: String,
         translations: Boolean,
         segments: Int,
-        previous: io.github.psd2live.core.RigPhysicsEdit?,
-        previousExtra: List<io.github.psd2live.core.RigPhysicsEdit>,
+        previous: io.github.psd2live.algorithms.physics.RigPhysicsEdit?,
+        previousExtra: List<io.github.psd2live.algorithms.physics.RigPhysicsEdit>,
         minimum: Float,
         progress: (Float) -> Unit,
     ): Dynamic? {
@@ -465,7 +466,7 @@ object SimBaker {
                 simulated.indices.map { f -> FloatArray(kept.size) { checkPlayed[kept[it]][f] } }, moving), space.grain, space.grainRest, options.fps)
         }
         val keptParameters = kept.map { outputs[it] }.toSet()
-        fun owned(setting: io.github.psd2live.core.RigPhysicsEdit) = setting.copy(outputs = setting.outputs.filter { it.parameter in keptParameters })
+        fun owned(setting: io.github.psd2live.algorithms.physics.RigPhysicsEdit) = setting.copy(outputs = setting.outputs.filter { it.parameter in keptParameters })
         return Dynamic(modes, owned(fit.setting), fit.extra.map(::owned).filter { it.outputs.isNotEmpty() }, total,
             missed, checkTotal, errors, peak, clipped, checkPlayed.first().size, jerkEnergy(baked), jerkEnergy(simulated), visual)
     }

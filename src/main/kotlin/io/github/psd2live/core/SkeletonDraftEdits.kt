@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 /**
  * One reshaping step of an open skeleton draft. The canvas editor and the public draft session both build these,
  * so a gesture and an agent request run through the same candidate code.

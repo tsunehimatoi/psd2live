@@ -12,7 +12,7 @@ import io.github.psd2live.application.WorkspaceSvgPaintOrder
 import io.github.psd2live.application.WorkspaceVectorDrawing
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.project.DrawingKit
-import io.github.psd2live.project.LayerCanvasRect
+import io.github.psd2live.document.LayerCanvasRect
 import io.github.psd2live.ui.utils.NativeFilePicker
 import io.github.psd2live.ui.utils.toImageBitmapFast
 import kotlinx.coroutines.CancellationException

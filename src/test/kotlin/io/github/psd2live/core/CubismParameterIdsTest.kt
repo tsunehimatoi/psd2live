@@ -6,8 +6,6 @@ import io.github.psd2live.format.model.Canvas
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.format.model.Parameter
 import io.github.psd2live.targets.cubism.Moc3Target
-import io.github.psd2live.render.GpuExecutor
-import io.github.psd2live.render.GpuResources
 import org.umamo.runtime.model.ParameterId
 import java.lang.reflect.Proxy
 import javax.swing.SwingUtilities
@@ -46,9 +44,9 @@ class CubismParameterIdsTest {
                 else -> null
             }
         } as CubismNativeApi
-        val executor = object : GpuExecutor {
+        val executor = object : PreviewGpuExecutor {
             override val providesContext = false
-            override fun execute(task: (GpuResources?) -> Unit): Boolean { task(null); return true }
+            override fun execute(task: (PreviewGpuResources?) -> Unit): Boolean { task(null); return true }
         }
         CubismSdkPreviewSession({ frames += it }, { statuses += it }, null,
             { CubismNativeBinding(native, memoryModels = true, textureReplace = false) }, executor).use { session ->

@@ -1,5 +1,10 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.core.recipe.of
+import io.github.psd2live.document.RecipeSubject
+import io.github.psd2live.document.*
+import io.github.psd2live.algorithms.physics.*
+import io.github.psd2live.algorithms.swing.*
 import io.github.psd2live.algorithms.binding.BrowSpringPhysics
 
 import io.github.psd2live.i18n.tr
@@ -9,13 +14,13 @@ import io.github.psd2live.i18n.tr
  * pendulums. [PhysicsCatalog] lays the user's groups over them.
  */
 object PhysicsGenerator {
-	const val FRONT_HAIR_ID = "PhysicsHairFront"
-	const val BACK_HAIR_ID = "PhysicsHairBack"
-	const val EYE_JELLY_ID = "PhysicsEyeJelly"
-	const val EYE_L_BOUNCE_ID = "PhysicsEyeLBounce"
-	const val EYE_R_BOUNCE_ID = "PhysicsEyeRBounce"
-	const val MOUTH_SPRING_ID = "PhysicsMouthSpring"
-	val presetIds = listOf(BACK_HAIR_ID, FRONT_HAIR_ID, EYE_JELLY_ID)
+	const val FRONT_HAIR_ID = io.github.psd2live.document.PhysicsGroupIds.FRONT_HAIR_ID
+	const val BACK_HAIR_ID = io.github.psd2live.document.PhysicsGroupIds.BACK_HAIR_ID
+	const val EYE_JELLY_ID = io.github.psd2live.document.PhysicsGroupIds.EYE_JELLY_ID
+	const val EYE_L_BOUNCE_ID = io.github.psd2live.document.PhysicsGroupIds.EYE_L_BOUNCE_ID
+	const val EYE_R_BOUNCE_ID = io.github.psd2live.document.PhysicsGroupIds.EYE_R_BOUNCE_ID
+	const val MOUTH_SPRING_ID = io.github.psd2live.document.PhysicsGroupIds.MOUTH_SPRING_ID
+	val presetIds = io.github.psd2live.document.PhysicsGroupIds.presetIds
 
 	/** One flag per preset: whether the art has the part, or whether the user left the preset on. */
 	data class Presets(val frontHair: Boolean, val backHair: Boolean, val eyeJelly: Boolean, val hairSoftness: Float = 0.5f,
@@ -44,10 +49,10 @@ object PhysicsGenerator {
 			 * chains move that hair.
 			 */
 			fun present(analysis: PipelineAnalysis?, config: PipelineConfig): Presets {
-				val chains = config.recipe.base("hair") === io.github.psd2live.core.recipe.RigModules.HAIR_CHAINS
-				val m = io.github.psd2live.core.recipe.RigModules
+				val chains = config.recipe.base("hair") === io.github.psd2live.document.RigModules.HAIR_CHAINS
+				val m = io.github.psd2live.document.RigModules
 				// Toggles and switches nudge the chains as they flip (`expression.toggles`).
-				val impulses = if (analysis == null || !m.builds(m.EXPRESSION_TOGGLES, config, io.github.psd2live.core.recipe.RecipeSubject.of(analysis))) emptyList()
+				val impulses = if (analysis == null || !m.builds(m.EXPRESSION_TOGGLES, config, RecipeSubject.of(analysis))) emptyList()
 					else analysis.layers.mapNotNull { layer ->
 						val override = config.layerOverrides[layer.source.id.raw]
 						val type = override?.type ?: layer.semantic.type

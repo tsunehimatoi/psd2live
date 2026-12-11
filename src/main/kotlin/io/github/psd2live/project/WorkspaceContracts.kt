@@ -1,9 +1,10 @@
 package io.github.psd2live.project
 
+import io.github.psd2live.document.*
 import kotlinx.serialization.json.JsonObject
 
 
-import io.github.psd2live.core.Bounds
+import io.github.psd2live.document.Bounds
 
 /** A stable, UI-independent description of the project currently open in PSD2Live. */
 data class WorkspaceProjectSnapshot(

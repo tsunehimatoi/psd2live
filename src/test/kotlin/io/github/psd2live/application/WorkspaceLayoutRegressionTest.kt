@@ -1,7 +1,8 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.core.SemanticTag
-import io.github.psd2live.core.Side
+import io.github.psd2live.document.*
+import io.github.psd2live.document.SemanticTag
+import io.github.psd2live.document.Side
 import io.github.psd2live.project.*
 import io.github.psd2live.scenario.Characters
 import kotlinx.coroutines.runBlocking

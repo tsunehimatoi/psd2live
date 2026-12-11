@@ -1,5 +1,8 @@
 package io.github.psd2live.project
 
+import io.github.psd2live.document.*
+import io.github.psd2live.algorithms.motion.*
+import io.github.psd2live.algorithms.physics.*
 import io.github.psd2live.application.WorkspacePreviewBuilder
 import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.*

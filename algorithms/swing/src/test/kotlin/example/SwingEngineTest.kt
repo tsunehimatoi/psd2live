@@ -1,5 +1,6 @@
 package example
 
+import io.github.psd2live.algorithms.swing.*
 import io.github.psd2live.core.*
 import org.umamo.runtime.model.*
 import kotlin.test.*

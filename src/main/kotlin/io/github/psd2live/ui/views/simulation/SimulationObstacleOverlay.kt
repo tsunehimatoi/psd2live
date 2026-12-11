@@ -16,10 +16,10 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import io.github.psd2live.core.CanvasViewport
+import io.github.psd2live.document.CanvasViewport
 import io.github.psd2live.core.RigCanvasSupport
 import io.github.psd2live.core.RigPreviewModel
-import io.github.psd2live.core.sim.RigSimEdit
+import io.github.psd2live.algorithms.simulation.RigSimEdit
 import io.github.psd2live.core.sim.SimulationCatalog
 import io.github.psd2live.ui.simulation.SimulationObstacleGeometry
 import io.github.psd2live.ui.simulation.SimulationObstacleGeometry.CapsuleContour
@@ -153,7 +153,7 @@ internal fun DrawScope.drawSimulationObstacles(
 @Composable
 internal fun SimulationPreviewObstaclesOverlay(
 	previewModel: RigPreviewModel,
-	rigEdits: io.github.psd2live.core.RigEditOverlay,
+	rigEdits: io.github.psd2live.document.RigEditOverlay,
 	simulationId: String?,
 	frameFlow: kotlinx.coroutines.flow.StateFlow<io.github.psd2live.core.PreviewFrame?>,
 	poseFor: (io.github.psd2live.core.PreviewFrame?) -> Map<ParameterId, Float>,

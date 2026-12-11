@@ -1,6 +1,5 @@
 package io.github.psd2live.core
 
-import io.github.psd2live.render.WindowGpu
 import org.umamo.runtime.model.ParameterId
 
 /** What draws the preview canvas: the official Cubism runtime on the exported moc3, or PSD2Live's own runtime on the exported `.p2lrt`. */
@@ -48,7 +47,7 @@ data class PreviewRenderRequest(
 	val frameTimeNanos: Long = System.nanoTime(),
 	val viewId: String = "",
 	/** The window the view draws in; its Skia context holds the frame. */
-	val gpu: WindowGpu? = null,
+	val gpu: PreviewWindowGpu? = null,
 	/** The p2lrt runtime's advanced mode; Cubism ignores it. */
 	val advanced: Boolean = false,
 	/**

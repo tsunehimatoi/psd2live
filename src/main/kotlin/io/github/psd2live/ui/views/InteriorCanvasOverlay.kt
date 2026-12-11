@@ -1,5 +1,6 @@
 package io.github.psd2live.ui.views
 
+import io.github.psd2live.document.interior.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -8,9 +9,9 @@ import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import io.github.psd2live.core.CanvasViewport
+import io.github.psd2live.document.CanvasViewport
 import io.github.psd2live.core.interior.*
-import io.github.psd2live.core.mesh.structure.StructureKind
+import io.github.psd2live.document.interior.StructureKind
 import io.github.psd2live.ui.InteriorCanvasTool
 import io.github.psd2live.ui.InteriorCanvasTool.Part
 import io.github.psd2live.ui.theme.ToolColors

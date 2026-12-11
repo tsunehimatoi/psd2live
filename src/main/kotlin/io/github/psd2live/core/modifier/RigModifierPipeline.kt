@@ -1,7 +1,8 @@
 package io.github.psd2live.core.modifier
 
+import io.github.psd2live.document.*
 import io.github.psd2live.core.*
-import io.github.psd2live.core.recipe.RigRecipe
+import io.github.psd2live.document.RigRecipe
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.format.model.TileArt
 import io.github.psd2live.bridge.PuppetIr

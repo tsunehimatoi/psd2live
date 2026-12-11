@@ -4,7 +4,7 @@ import io.github.psd2live.application.WorkspaceLayoutEdits
 import io.github.psd2live.application.WorkspaceMaterialFiles
 import io.github.psd2live.application.WorkspaceMaterialStaging
 import io.github.psd2live.application.WorkspaceRenderSession
-import io.github.psd2live.core.Bounds
+import io.github.psd2live.document.Bounds
 import io.github.psd2live.project.*
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*

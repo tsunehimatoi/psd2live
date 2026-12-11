@@ -1,9 +1,9 @@
 package io.github.psd2live.tools
 
-import io.github.psd2live.core.BoneRole
-import io.github.psd2live.core.Bounds
+import io.github.psd2live.document.BoneRole
+import io.github.psd2live.document.Bounds
 import io.github.psd2live.core.MotionCurveMath
-import io.github.psd2live.core.SemanticTag
+import io.github.psd2live.document.SemanticTag
 import io.github.psd2live.core.SkeletonAutoBuilder
 import io.github.psd2live.core.SkeletonMotions
 import java.awt.Color

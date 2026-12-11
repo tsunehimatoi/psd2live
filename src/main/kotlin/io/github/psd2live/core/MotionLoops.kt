@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.algorithms.motion.*
 import org.umamo.runtime.model.Parameter
 import kotlin.math.abs
 import kotlin.math.roundToInt

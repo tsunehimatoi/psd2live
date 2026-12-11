@@ -1,6 +1,6 @@
 package io.github.psd2live.core.modifier
 
-import io.github.psd2live.core.RigTuning
+import io.github.psd2live.document.RigTuning
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put

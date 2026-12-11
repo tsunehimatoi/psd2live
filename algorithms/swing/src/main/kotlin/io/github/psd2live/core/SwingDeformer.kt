@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.algorithms.swing.*
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot

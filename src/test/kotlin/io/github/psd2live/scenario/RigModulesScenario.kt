@@ -1,7 +1,8 @@
 package io.github.psd2live.scenario
 
+import io.github.psd2live.document.*
 import io.github.psd2live.core.*
-import io.github.psd2live.project.WorkspaceSettingsCodec
+import io.github.psd2live.document.WorkspaceSettingsCodec
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
@@ -42,7 +43,7 @@ class RigModulesScenario {
 		settings("legacy rig", buildJsonObject { put(WorkspaceSettingsCodec.RIG, JsonNull) })
 		expect("legacy", WorkspaceSettingsCodec.RIG !in now.document.settings) { "a legacy project stores no recipe" }
 		reopen()
-		expect("reopened legacy", WorkspaceSettingsCodec.decode(now.document.settings).recipe == io.github.psd2live.core.recipe.RigRecipe.Legacy) {
+		expect("reopened legacy", WorkspaceSettingsCodec.decode(now.document.settings).recipe == io.github.psd2live.document.RigRecipe.Legacy) {
 			"the legacy recipe did not survive a reopen" }
 		settings("upgrade", buildJsonObject { putJsonObject(WorkspaceSettingsCodec.RIG) {} })
 		expect("upgraded", now.document.settings[WorkspaceSettingsCodec.RIG] == JsonObject(emptyMap())) { "the upgrade stores an empty modern recipe" }

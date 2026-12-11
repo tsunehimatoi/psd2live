@@ -1,77 +1,16 @@
 package io.github.psd2live.core.interior
 
+import io.github.psd2live.document.*
+import io.github.psd2live.document.interior.*
+import io.github.psd2live.document.interior.InteriorMotionSettings
+import io.github.psd2live.document.interior.InteriorPoint
+import io.github.psd2live.document.RigEditOverlay
+import io.github.psd2live.algorithms.physics.*
 import io.github.psd2live.core.*
 import kotlin.math.*
 import kotlinx.serialization.json.*
 import org.umamo.runtime.model.*
 
-/** Optional parameter-time layer. The approved static surface and its bake never change. */
-internal data class InteriorMotionSettings(
-	val enabled: Boolean = true,
-	val sensitivityX: Float = .65f,
-	val sensitivityY: Float = .65f,
-	val responseSeconds: Float = .10f,
-	val transmissionSeconds: Float = .16f,
-	val transmissionStrength: Float = .55f,
-	val from: InteriorPoint = InteriorPoint(.5f, .05f),
-	val to: InteriorPoint = InteriorPoint(.5f, .95f),
-) {
-	init {
-		require(
-			sensitivityX.isFinite() &&
-				sensitivityX in .1f..1f &&
-				sensitivityY.isFinite() &&
-				sensitivityY in .1f..1f
-		)
-		require(responseSeconds.isFinite() && responseSeconds in 0f..0.6f)
-		require(transmissionSeconds.isFinite() && transmissionSeconds in 0f..0.5f)
-		require(transmissionStrength.isFinite() && transmissionStrength in 0f..1f)
-		require(listOf(from.x, from.y, to.x, to.y).all { it in 0f..1f })
-		require(hypot((to.x - from.x).toDouble(), (to.y - from.y).toDouble()) >= .05)
-	}
-
-	/**
-	 * Mouse preview gain only. Explicit poses bypass this; the saved maximum shape is unchanged.
-	 */
-	fun pointer(x: Float, y: Float): Pair<Float, Float> {
-		require(x.isFinite() && y.isFinite())
-		fun map(v: Float, s: Float) = v.coerceIn(-1f, 1f) * s
-		return map(x, sensitivityX) to map(y, sensitivityY)
-	}
-
-	fun toJson() = buildJsonObject {
-		put("schema", 1)
-		put("enabled", enabled)
-		put("sensitivityX", sensitivityX)
-		put("sensitivityY", sensitivityY)
-		put("responseSeconds", responseSeconds)
-		put("transmissionSeconds", transmissionSeconds)
-		put("transmissionStrength", transmissionStrength)
-		put("from", JsonArray(listOf(JsonPrimitive(from.x), JsonPrimitive(from.y))))
-		put("to", JsonArray(listOf(JsonPrimitive(to.x), JsonPrimitive(to.y))))
-	}
-
-	companion object {
-		fun fromJson(o: JsonObject): InteriorMotionSettings {
-			require(o.getValue("schema").jsonPrimitive.int == 1)
-			fun point(name: String): InteriorPoint {
-				val a = o.getValue(name).jsonArray
-				require(a.size == 2)
-				return InteriorPoint(a[0].jsonPrimitive.float, a[1].jsonPrimitive.float)
-			}
-			return InteriorMotionSettings(
-				o.getValue("enabled").jsonPrimitive.boolean,
-				o.getValue("sensitivityX").jsonPrimitive.float,
-				o.getValue("sensitivityY").jsonPrimitive.float,
-				o.getValue("responseSeconds").jsonPrimitive.float,
-				o.getValue("transmissionSeconds").jsonPrimitive.float,
-				o.getValue("transmissionStrength").jsonPrimitive.float,
-				point("from"),
-				point("to"),
-			)
-		}
-	}
-}
 
 /**
  * Each output has one owner. All temporal behaviour is ordinary project physics3, not a browser

@@ -1,9 +1,11 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.document.*
+import io.github.psd2live.document.interior.*
 import io.github.psd2live.core.*
-import io.github.psd2live.core.interior.InteriorGuide
-import io.github.psd2live.core.interior.InteriorGuidePurpose
-import io.github.psd2live.core.interior.InteriorPoint
+import io.github.psd2live.document.interior.InteriorGuide
+import io.github.psd2live.document.interior.InteriorGuidePurpose
+import io.github.psd2live.document.interior.InteriorPoint
 import io.github.psd2live.core.interior.NativeInteriorAuthoring
 import io.github.psd2live.core.mesh.Point
 import io.github.psd2live.core.mesh.distanceSquaredToSegment

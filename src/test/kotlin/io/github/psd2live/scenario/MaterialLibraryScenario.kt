@@ -1,11 +1,12 @@
 package io.github.psd2live.scenario
 
+import io.github.psd2live.document.*
 import io.github.psd2live.application.WorkspaceLayoutPreview
 import io.github.psd2live.application.WorkspaceLayoutState
 import io.github.psd2live.application.WorkspaceMaterialFiles
 import io.github.psd2live.application.WorkspaceMaterialQueries
 import io.github.psd2live.application.WorkspaceMaterialStaging
-import io.github.psd2live.core.SemanticTag
+import io.github.psd2live.document.SemanticTag
 import io.github.psd2live.project.*
 import org.junit.jupiter.api.io.TempDir
 import org.umamo.format.psd.PsdReader
@@ -129,7 +130,7 @@ class MaterialLibraryScenario {
 
 	@Test fun anEmptyLayoutProjectIsPlacedThenGenerated() = Studio.run(temp,
 		WorkspaceDocument(WorkspaceSourceArt(840, 600, emptyList(), emptyList()), emptyMap(), emptySet(), emptyMap(), emptyMap(),
-			io.github.psd2live.core.RigEditOverlay.Empty, Characters.figure().settings, layout = WorkspaceLayout(generation = WorkspaceGeneration.NotGenerated))) {
+			io.github.psd2live.document.RigEditOverlay.Empty, Characters.figure().settings, layout = WorkspaceLayout(generation = WorkspaceGeneration.NotGenerated))) {
 		expect("created", puppet.drawables.isEmpty()) { "an empty project shows meshes" }
 		val entries = WorkspaceMaterialFiles.read(listOf(Characters.figurePsd(Files.createDirectories(temp.resolve("files")))))
 		edit("import the figure", "material_add", req("staging" to WorkspaceMaterialStaging.stage(entries)))

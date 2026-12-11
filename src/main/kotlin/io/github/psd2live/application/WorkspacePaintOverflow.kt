@@ -1,5 +1,6 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.document.*
 import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.project.*
@@ -185,7 +186,7 @@ internal object WorkspacePaintOverflow {
         val candidate = document.copy(source = source, layerVisibility = document.layerVisibility + (id to true),
             layout = document.layout.copy(materials = library.copy(items = items), layerMaterials = document.layout.layerMaterials + (id to itemId)),
             layerOverrides = document.layerOverrides + (id to (document.layerOverrides[original.id.raw]
-                ?: LayerClassificationOverride(io.github.psd2live.core.LayerType.PRESET, SemanticTag.UNKNOWN, Side.NONE))))
+                ?: LayerClassificationOverride(io.github.psd2live.document.LayerType.PRESET, SemanticTag.UNKNOWN, Side.NONE))))
         val puppet = model.rig.puppet
         val meshes = puppet.drawables.filter { model.rig.ownLayerIdByDrawableId[it.id.raw] == original.id.raw }
         val parent = meshes.firstNotNullOfOrNull { it.parentDeformerId?.raw }

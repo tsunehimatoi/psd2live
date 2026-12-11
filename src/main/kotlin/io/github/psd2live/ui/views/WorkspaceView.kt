@@ -91,7 +91,7 @@ import io.github.psd2live.core.RigCanvasSupport
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.CreatePlacementKind
 import io.github.psd2live.ui.CreateRelation
-import io.github.psd2live.core.ComponentPalette
+import io.github.psd2live.document.ComponentPalette
 import io.github.psd2live.ui.components.CompactToggleChip
 import io.github.psd2live.ui.components.IconChevron
 import io.github.psd2live.ui.components.IconCollapseBranch

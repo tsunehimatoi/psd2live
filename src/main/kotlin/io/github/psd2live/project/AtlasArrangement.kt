@@ -1,5 +1,6 @@
 package io.github.psd2live.project
 
+import io.github.psd2live.document.*
 import kotlinx.serialization.json.*
 import java.util.BitSet
 

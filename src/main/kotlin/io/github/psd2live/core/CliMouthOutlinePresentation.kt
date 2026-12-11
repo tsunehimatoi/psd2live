@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import io.github.psd2live.core.modifier.RigModifierStack
 import org.umamo.runtime.model.DrawableId
 import org.umamo.runtime.model.OrgChild

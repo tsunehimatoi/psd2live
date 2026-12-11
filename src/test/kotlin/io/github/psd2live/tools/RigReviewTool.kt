@@ -1,13 +1,13 @@
 package io.github.psd2live.tools
 
-import io.github.psd2live.core.Bounds
+import io.github.psd2live.document.Bounds
 import io.github.psd2live.core.CharacterAnalyzer
-import io.github.psd2live.core.SemanticTag
+import io.github.psd2live.document.SemanticTag
 import io.github.psd2live.core.PSD2LivePipeline
 import io.github.psd2live.core.PhysicsCatalog
 import io.github.psd2live.core.PhysicsEngine
 import io.github.psd2live.core.RigPreviewModel
-import io.github.psd2live.core.recipe.RigRecipe
+import io.github.psd2live.document.RigRecipe
 import java.awt.image.BufferedImage
 import kotlin.test.Test
 

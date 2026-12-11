@@ -7,7 +7,7 @@ import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Density
 import io.github.psd2live.i18n.tr
-import io.github.psd2live.project.LayerCanvasRect
+import io.github.psd2live.document.LayerCanvasRect
 import io.github.psd2live.ui.components.SvgPaintOrderDialog
 import io.github.psd2live.ui.components.SvgSplitDialog
 import io.github.psd2live.ui.theme.CompactToolTheme

@@ -3,10 +3,10 @@ package io.github.psd2live.ui.state
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import io.github.psd2live.core.MotionClip
+import io.github.psd2live.algorithms.motion.MotionClip
 import io.github.psd2live.core.MotionClips
-import io.github.psd2live.core.MotionCurve
-import io.github.psd2live.core.MotionKey
+import io.github.psd2live.algorithms.motion.MotionCurve
+import io.github.psd2live.algorithms.motion.MotionKey
 import kotlin.math.abs
 
 internal enum class MotionEditorView { DOPESHEET, CURVES }

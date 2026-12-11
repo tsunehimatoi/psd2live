@@ -1,5 +1,6 @@
 package io.github.psd2live.tools
 
+import io.github.psd2live.document.*
 import io.github.psd2live.application.WorkspaceDocumentCommands
 import io.github.psd2live.application.WorkspaceDocumentOperation
 import io.github.psd2live.application.WorkspacePreviewBuilder

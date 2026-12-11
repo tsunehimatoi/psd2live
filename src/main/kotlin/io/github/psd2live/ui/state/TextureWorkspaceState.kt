@@ -141,7 +141,7 @@ class TextureSnapshot(private val view: WorkspaceTextureView) {
 		return io.github.psd2live.application.WorkspaceAtlasPlacements.shape(tile).also { collisionShapes[key] = it }
 	}
 
-	private fun shapeOf(tile: WorkspaceAtlasTile, x: Int, y: Int, footprint: io.github.psd2live.project.TextureFootprint?): io.github.psd2live.core.AtlasArrange.Shape {
+	private fun shapeOf(tile: WorkspaceAtlasTile, x: Int, y: Int, footprint: io.github.psd2live.document.TextureFootprint?): io.github.psd2live.core.AtlasArrange.Shape {
 		val layer = layer(tile.layerId)
 		val rasterWidth = layer?.rasterWidth ?: tile.width; val rasterHeight = layer?.rasterHeight ?: tile.height
 		return io.github.psd2live.core.AtlasArrange.shape(x, y, tile.width, tile.height, rasterWidth, rasterHeight, footprint, tile.rotation)

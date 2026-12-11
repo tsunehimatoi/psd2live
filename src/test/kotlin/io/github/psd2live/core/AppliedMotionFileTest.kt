@@ -1,5 +1,7 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
+import io.github.psd2live.algorithms.motion.*
 import io.github.psd2live.application.WorkspaceDocumentOperation
 import io.github.psd2live.application.WorkspaceModifierEdits
 import io.github.psd2live.core.modifier.ModifierTarget

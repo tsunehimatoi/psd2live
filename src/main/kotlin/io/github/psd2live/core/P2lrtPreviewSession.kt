@@ -1,9 +1,6 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.format.eval.P2lRuntime
-import io.github.psd2live.render.GpuResources
-import io.github.psd2live.render.P2lrtGlRenderer
-import io.github.psd2live.render.WindowGpu
 import io.github.psd2live.targets.runtime.P2lrt
 import org.umamo.runtime.model.ParameterId
 import java.util.concurrent.ConcurrentHashMap
@@ -32,7 +29,7 @@ class P2lrtPreviewSession(
 	private class PendingModel(val generation: Long, val model: RigPreviewModel, val presentation: io.github.psd2live.util.PresentationToken?)
 	private class Delivery(val generation: Long, val frame: PreviewFrame)
 
-	private class View(val rig: P2lRuntime.Rig, val gpu: WindowGpu, val generation: Long) {
+	private class View(val rig: P2lRuntime.Rig, val gpu: PreviewWindowGpu, val generation: Long) {
 		/** Serializes this rig's native use with a close on another window's thread, if the view moves between windows. */
 		val native = Any()
 		var advanced = -1
@@ -45,7 +42,7 @@ class P2lrtPreviewSession(
 	}
 
 	/** One context's renderer and the rig generation its meshes and pages are uploaded for. */
-	private class ContextRenderer(val renderer: P2lrtGlRenderer) : AutoCloseable {
+	private class ContextRenderer(val renderer: PreviewP2lrtRenderer) : AutoCloseable {
 		var generation = -1L
 		/** The generation whose upload failed (a page past the GPU's limit, or out of memory): not retried every frame. */
 		var failedGeneration = -1L
@@ -54,7 +51,7 @@ class P2lrtPreviewSession(
 
 	private val compiler = Executors.newSingleThreadExecutor { Thread(it, "p2lrt-preview-compile").apply { isDaemon = true } }
 	private val latestRender = CanvasLatestQueue<PreviewRenderRequest>()
-	private val renderScheduled = ConcurrentHashMap<WindowGpu, CanvasRenderWake>()
+	private val renderScheduled = ConcurrentHashMap<PreviewWindowGpu, CanvasRenderWake>()
 	private val latestDelivery = CanvasLatestQueue<Delivery>()
 	private val deliveryScheduled = AtomicBoolean(false)
 	private val pendingModel = AtomicReference<PendingModel?>(null)
@@ -155,13 +152,13 @@ class P2lrtPreviewSession(
 		scheduleRender(gpu)
 	}
 
-	private fun scheduleRender(gpu: WindowGpu) {
+	private fun scheduleRender(gpu: PreviewWindowGpu) {
 		val wake = renderScheduled.getOrPut(gpu) { CanvasRenderWake() }
 		if (closed || loaded == null || !wake.request()) return
 		postRender(gpu, wake)
 	}
 
-	private fun postRender(gpu: WindowGpu, wake: CanvasRenderWake) {
+	private fun postRender(gpu: PreviewWindowGpu, wake: CanvasRenderWake) {
 		gpu.post { resources ->
 			wake.begin()
 			try { drainRenders(gpu, resources) }
@@ -169,7 +166,7 @@ class P2lrtPreviewSession(
 		}
 	}
 
-	private fun drainRenders(gpu: WindowGpu, resources: GpuResources) {
+	private fun drainRenders(gpu: PreviewWindowGpu, resources: PreviewGpuResources) {
 		val current = loaded ?: return
 		val others = ArrayList<PreviewRenderRequest>()
 		val rendered = HashSet<String>()
@@ -191,7 +188,7 @@ class P2lrtPreviewSession(
 		others.mapNotNull { it.gpu }.toSet().forEach(::scheduleRender)
 	}
 
-	private fun renderFrame(current: Loaded, resources: GpuResources, gpu: WindowGpu, request: PreviewRenderRequest) {
+	private fun renderFrame(current: Loaded, resources: PreviewGpuResources, gpu: PreviewWindowGpu, request: PreviewRenderRequest) {
 		// The global lock only guards the maps and the loaded model: evaluation and drawing below run without it, so a
 		// slow frame cannot hold up the UI's next request or a finished compile.
 		val view = synchronized(lock) {
@@ -212,8 +209,8 @@ class P2lrtPreviewSession(
 		}
 	}
 
-	private fun draw(view: View, current: Loaded, resources: GpuResources, request: PreviewRenderRequest) {
-		val context = resources.service(serviceKey) { ContextRenderer(P2lrtGlRenderer()) }
+	private fun draw(view: View, current: Loaded, resources: PreviewGpuResources, request: PreviewRenderRequest) {
+		val context = resources.service(serviceKey) { ContextRenderer(PreviewRenderHost.p2lrtRendererFactory()) }
 		if (context.generation != current.generation) {
 			if (context.failedGeneration == current.generation) return
 			context.failedGeneration = current.generation
@@ -254,15 +251,13 @@ class P2lrtPreviewSession(
 		val pixelsPerCanvas = request.scale * minOf(request.width, request.height) / canvasHeight.coerceAtLeast(1f)
 		val centerX = request.width * 0.5f * (1f + request.offsetX)
 		val centerY = request.height * 0.5f * (1f - request.offsetY)
-		val quality = io.github.psd2live.render.TargetQuality.of(io.github.psd2live.render.GraphicsSettings.current.canvasAntialiasing)
 		val presentation = current.presentation?.frame(request.viewId, if (io.github.psd2live.util.PresentationMeasurements.onCompleted != null)
                 io.github.psd2live.util.PresentationCamera(request.width, request.height, request.scale, request.offsetX, request.offsetY) else null)
-		resources.render(request.viewId, request.width, request.height, bottomUp = false, quality, presentation) { target ->
+		if (!resources.render(request.viewId, request.width, request.height, bottomUp = false, useCanvasAntialiasing = true, presentation = presentation) { framebuffer, s, samples ->
 			// Supersampled, the whole frame is in the larger target's pixels.
-			val s = target.scale
-			context.renderer.draw(rig, target.framebuffer, request.width * s, request.height * s, pixelsPerCanvas * s,
-				(centerX - canvasWidth * 0.5f * pixelsPerCanvas) * s, (centerY - canvasHeight * 0.5f * pixelsPerCanvas) * s, target.samples)
-		} ?: return
+			context.renderer.draw(rig, framebuffer, request.width * s, request.height * s, pixelsPerCanvas * s,
+				(centerX - canvasWidth * 0.5f * pixelsPerCanvas) * s, (centerY - canvasHeight * 0.5f * pixelsPerCanvas) * s, samples)
+		}) return
 		val currentValues = rig.current
 		val parameters = HashMap<ParameterId, Float>(currentValues.size)
 		for ((i, id) in rig.parameterIds.withIndex()) parameters[ParameterId(id)] = currentValues[i]

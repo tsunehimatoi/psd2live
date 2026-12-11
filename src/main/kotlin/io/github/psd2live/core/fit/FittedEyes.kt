@@ -2,7 +2,7 @@ package io.github.psd2live.core.fit
 
 import io.github.psd2live.algorithms.binding.EyeRig
 
-import io.github.psd2live.core.Side
+import io.github.psd2live.document.Side
 
 /**
  * The eyes of the `eye/fitted` base: what the fit read ([fitting], with the reasons an eye was left out), each read eye's

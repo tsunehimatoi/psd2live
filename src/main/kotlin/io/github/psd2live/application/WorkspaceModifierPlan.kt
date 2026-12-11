@@ -1,5 +1,11 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.core.recipe.of
+import io.github.psd2live.document.RecipeSubject
+import io.github.psd2live.document.*
+import io.github.psd2live.algorithms.physics.*
+import io.github.psd2live.algorithms.swing.*
+import io.github.psd2live.algorithms.simulation.*
 import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.core.sim.*
@@ -20,9 +26,9 @@ internal object WorkspaceModifierPlan {
             val bases = if (algorithm == "legacy") listOf("eye/legacy", "brow/legacy", "mouth/legacy", "body/legacy", "face/legacy", "hair/legacy")
                 else listOf("eye/fitted", "brow/fitted", "mouth/fitted", "body/legacy", RigLegacyBindings.FITTED_FACE, "hair/chains")
             val tiers = when (richness) {
-                "minimal" -> setOf(io.github.psd2live.core.recipe.ModuleTier.CORE)
-                "standard" -> setOf(io.github.psd2live.core.recipe.ModuleTier.CORE, io.github.psd2live.core.recipe.ModuleTier.MAJOR)
-                else -> io.github.psd2live.core.recipe.ModuleTier.entries.toSet()
+                "minimal" -> setOf(io.github.psd2live.document.ModuleTier.CORE)
+                "standard" -> setOf(io.github.psd2live.document.ModuleTier.CORE, io.github.psd2live.document.ModuleTier.MAJOR)
+                else -> io.github.psd2live.document.ModuleTier.entries.toSet()
             }
             val modules = RigLegacyBindings.specs.mapNotNull { it.module }.filter { module ->
                 module.id !in PRESET_EXCLUDED_MODULES && module.tier in tiers &&
@@ -145,7 +151,7 @@ internal object WorkspaceModifierPlan {
                 val vowel = RigLegacyBindings.spec("mouth.vowel")
                 val hasLegacyMouth = available.any { it.type == "mouth/legacy" && it.targets.any(targets::contains) }
                 if (!hasLegacyMouth && vowel.parameters.any { it.raw in missing } &&
-                    requireNotNull(vowel.module).applies(io.github.psd2live.core.recipe.RecipeSubject.of(model.analysis))) {
+                    requireNotNull(vowel.module).applies(RecipeSubject.of(model.analysis))) {
                     ensure(vowel.type)
                     for (definition in vowel.module.defines) {
                         if (parameters.any { it.id.raw == definition.id }) continue
@@ -189,7 +195,7 @@ internal object WorkspaceModifierPlan {
             planned[instance.id] = describe(cap, "added")
             return cap
         }
-        val subject = io.github.psd2live.core.recipe.RecipeSubject.of(model.analysis)
+        val subject = RecipeSubject.of(model.analysis)
         requested.filter { group == null || RigLegacyBindings.find(it)?.module?.applies?.invoke(subject) != false }
             .forEach { ensure(it, reuse = it in sourceTypes, equivalent = false) }
         RigModifierAlgorithms.evaluator().validateOrder(candidate)

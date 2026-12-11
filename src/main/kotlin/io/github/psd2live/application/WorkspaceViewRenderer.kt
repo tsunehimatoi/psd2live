@@ -9,14 +9,14 @@ import io.github.psd2live.project.WorkspaceViewFrame
 import io.github.psd2live.project.WorkspaceViewOutputSpec
 import io.github.psd2live.project.WorkspaceViewSpatialMetadata
 
-import io.github.psd2live.core.Bounds
+import io.github.psd2live.document.Bounds
 import io.github.psd2live.core.CanvasDensity
 import io.github.psd2live.core.LayerSpace
 import io.github.psd2live.core.textureLayer
 import io.github.psd2live.project.WorkspaceViewReferenceMode
 import io.github.psd2live.core.PreviewRenderer
 import io.github.psd2live.core.RigPreviewModel
-import io.github.psd2live.core.CanvasViewport
+import io.github.psd2live.document.CanvasViewport
 import io.github.psd2live.core.RigCanvasSupport
 import org.umamo.format.art.SourceLayer
 import org.umamo.runtime.model.ParameterId
@@ -34,11 +34,11 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /** The reference image as a view draws it: its pixels over [rect] on the canvas, turned [rotation] degrees about its centre. */
-class ViewReferenceImage(val image: BufferedImage, val rect: io.github.psd2live.project.LayerCanvasRect,
+class ViewReferenceImage(val image: BufferedImage, val rect: io.github.psd2live.document.LayerCanvasRect,
                                   val mode: io.github.psd2live.project.WorkspaceViewReferenceMode, val opacity: Float, val rotation: Float = 0f)
 
 /** A material item a view outlines: its pixels over [rect] on the canvas. */
-class ViewOutline(val id: String, val image: BufferedImage, val rect: io.github.psd2live.project.LayerCanvasRect)
+class ViewOutline(val id: String, val image: BufferedImage, val rect: io.github.psd2live.document.LayerCanvasRect)
 
 object WorkspaceViewRenderer {
 	private val OUTLINE_COLORS = listOf(Color(0x00, 0xE5, 0xFF), Color(0xFF, 0x3D, 0xC8), Color(0xFF, 0xD6, 0x00), Color(0x64, 0xFF, 0x5A),

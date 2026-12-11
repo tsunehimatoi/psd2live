@@ -4,7 +4,7 @@ import com.sun.jna.Library
 import com.sun.jna.Memory
 import com.sun.jna.Native
 import com.sun.jna.Pointer
-import io.github.psd2live.core.Bounds
+import io.github.psd2live.document.Bounds
 import io.github.psd2live.core.PSD2LivePipeline
 import io.github.psd2live.core.encodeCubismPreviewBundle
 import java.awt.RenderingHints
@@ -39,9 +39,9 @@ class CubismParityTool {
 		// PSD2LIVE_PARITY_REACH=160: the mouth opening on past its drawing to 160% (the mouth/fitted reach).
 		val reach = setting("PSD2LIVE_PARITY_REACH", "").toFloatOrNull()
 		val preview = when {
-			legacy -> PSD2LivePipeline().buildPreview(built.analysis, built.config.copy(recipe = io.github.psd2live.core.recipe.RigRecipe.Legacy))
+			legacy -> PSD2LivePipeline().buildPreview(built.analysis, built.config.copy(recipe = io.github.psd2live.document.RigRecipe.Legacy))
 			reach != null -> built.config.recipe.let { recipe ->
-				val mouth = recipe.bases["mouth"] ?: io.github.psd2live.core.recipe.BaseChoice(recipe.base("mouth").id)
+				val mouth = recipe.bases["mouth"] ?: io.github.psd2live.document.BaseChoice(recipe.base("mouth").id)
 				PSD2LivePipeline().buildPreview(built.analysis, built.config.copy(recipe = recipe.copy(bases = recipe.bases +
 					("mouth" to mouth.copy(values = mouth.values + ("reach" to reach))))))
 			}

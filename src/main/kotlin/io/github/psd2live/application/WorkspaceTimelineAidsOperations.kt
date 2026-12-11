@@ -134,10 +134,10 @@ internal object WorkspaceTimelineAidsResultSchemas {
 internal object WorkspaceMotionIds {
     private val fields = mapOf("motion_create" to "id", "motion_duplicate" to "new_id", "motion_seed_builtin" to "id")
 
-    fun chosen(edit: WorkspaceDocumentOperation, clips: List<io.github.psd2live.core.MotionClip>, aids: TimelineAids) =
+    fun chosen(edit: WorkspaceDocumentOperation, clips: List<io.github.psd2live.algorithms.motion.MotionClip>, aids: TimelineAids) =
         chosen(listOf(edit), clips, aids).single()
 
-    fun chosen(edits: List<WorkspaceDocumentOperation>, clips: List<io.github.psd2live.core.MotionClip>, aids: TimelineAids):
+    fun chosen(edits: List<WorkspaceDocumentOperation>, clips: List<io.github.psd2live.algorithms.motion.MotionClip>, aids: TimelineAids):
         List<WorkspaceDocumentOperation> {
         if (edits.none { it.operation in fields }) return edits
         val reserved = HashSet(aids.clips.keys)

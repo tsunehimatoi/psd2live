@@ -1,7 +1,8 @@
 package io.github.psd2live.project
 
+import io.github.psd2live.document.*
 import io.github.psd2live.application.WorkspaceSettingsDraft
-import io.github.psd2live.core.Side
+import io.github.psd2live.document.Side
 import io.github.psd2live.core.fit.*
 import io.github.psd2live.core.recipe.*
 import kotlinx.serialization.json.*

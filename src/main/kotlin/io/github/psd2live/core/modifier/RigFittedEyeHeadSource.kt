@@ -1,17 +1,18 @@
 package io.github.psd2live.core.modifier
 
+import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.binding.LegacyBodyInputs
 import io.github.psd2live.algorithms.binding.LegacyFaceInputs
 import io.github.psd2live.algorithms.binding.ScaffoldBranchesContext
 import io.github.psd2live.algorithms.binding.ScaffoldFramesContext
 import io.github.psd2live.algorithms.binding.ScaffoldHead
 import io.github.psd2live.core.*
-import io.github.psd2live.core.recipe.BaseChoice
-import io.github.psd2live.core.recipe.ModuleChoice
-import io.github.psd2live.core.recipe.RigModules
-import io.github.psd2live.core.recipe.RigRecipe
+import io.github.psd2live.document.BaseChoice
+import io.github.psd2live.document.ModuleChoice
+import io.github.psd2live.document.RigModules
+import io.github.psd2live.document.RigRecipe
 import io.github.psd2live.i18n.tr
-import io.github.psd2live.project.WorkspaceSettingsCodec
+import io.github.psd2live.document.WorkspaceSettingsCodec
 import kotlinx.serialization.json.*
 
 /** Source observations for the head before and after its fitted-eye landmarks are available. */

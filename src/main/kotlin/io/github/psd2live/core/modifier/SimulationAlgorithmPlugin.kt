@@ -2,7 +2,7 @@ package io.github.psd2live.core.modifier
 
 import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.source.ModifierParameterContext
-import io.github.psd2live.core.sim.RigSimEdit
+import io.github.psd2live.algorithms.simulation.RigSimEdit
 import kotlinx.serialization.json.buildJsonObject
 
 /** Bundled in-process algorithm entrypoint. */

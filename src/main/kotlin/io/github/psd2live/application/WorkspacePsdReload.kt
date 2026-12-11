@@ -1,5 +1,6 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.document.*
 import io.github.psd2live.core.*
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.project.*
@@ -62,7 +63,7 @@ internal object WorkspacePsdReload {
                 val hasMesh = model.rig.puppet.drawables.any { it.mesh != null && model.rig.layerIdByDrawableId[it.id.raw] == layer.id.raw }
                 if (current.bounds != layer.bounds || current.raster.width != layer.raster.width || current.raster.height != layer.raster.height) {
                     if (!hasMesh || layer.id.raw in WorkspaceLayoutPreview.pendingIds(candidate)) {
-                        val trace = io.github.psd2live.project.WorkspaceSettingsCodec.decode(candidate.settings).meshTrace
+                        val trace = io.github.psd2live.document.WorkspaceSettingsCodec.decode(candidate.settings).meshTrace
                         val pinned = RigGenerationSource.pinned(candidate.generationSource, candidate.source, current, candidate.rigEdits, trace)
                         candidate = candidate.copy(
                             source = WorkspaceSourceArt(candidate.source.widthPx, candidate.source.heightPx,

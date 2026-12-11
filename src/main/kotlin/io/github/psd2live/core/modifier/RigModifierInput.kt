@@ -1,7 +1,7 @@
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.format.model.RigIR
-import io.github.psd2live.core.sim.RigSimEdit
+import io.github.psd2live.algorithms.simulation.RigSimEdit
 
 internal object RigModifierInput {
     fun fingerprint(rig: RigIR): String = SimulationInput.fingerprint(rig)

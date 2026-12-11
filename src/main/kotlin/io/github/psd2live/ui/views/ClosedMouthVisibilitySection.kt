@@ -7,7 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.psd2live.application.WorkspaceMouthArtwork
 import io.github.psd2live.core.modifier.ClosedMouthVisibility
-import io.github.psd2live.core.SemanticTag
+import io.github.psd2live.document.SemanticTag
 import io.github.psd2live.core.modifier.RigModifierInstance
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.*

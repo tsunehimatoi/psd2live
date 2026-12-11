@@ -1,6 +1,7 @@
 package io.github.psd2live.project
 
-import io.github.psd2live.core.RigEditOverlay
+import io.github.psd2live.document.*
+import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.history.WorkspaceHistoryTree
 import kotlinx.serialization.json.JsonObject
 import org.umamo.format.art.*

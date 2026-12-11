@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.algorithms.physics.*
 import io.github.psd2live.format.compile.FrameRenderer
 import io.github.psd2live.format.compile.FrameSession
 import io.github.psd2live.format.compile.FrameSpec

@@ -6,7 +6,7 @@ import io.github.psd2live.application.HeadlessPresentation
 import io.github.psd2live.application.WorkspaceBackend
 import io.github.psd2live.application.WorkspaceHost
 import io.github.psd2live.application.WorkspaceOperations
-import io.github.psd2live.core.PipelineConfig
+import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.ui.state.DesktopWorkspace
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.modelcontextprotocol.kotlin.sdk.server.ClientConnection

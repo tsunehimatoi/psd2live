@@ -1,5 +1,7 @@
 package io.github.psd2live.core.modifier
 
+import io.github.psd2live.algorithms.motion.*
+import io.github.psd2live.algorithms.physics.*
 import io.github.psd2live.core.*
 import io.github.psd2live.format.compile.RigIrObjects
 import io.github.psd2live.format.model.*

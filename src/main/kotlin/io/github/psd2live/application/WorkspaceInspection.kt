@@ -1,5 +1,6 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.core.interior.issue
 import io.github.psd2live.project.WorkspaceKeyformTargetRef
 import kotlinx.serialization.json.*
 import org.umamo.runtime.model.*
@@ -87,7 +88,7 @@ internal fun WorkspaceQueries.inspect(a: JsonObject): JsonObject {
                 val drawables = puppet?.drawables.orEmpty().associateBy { it.id.raw }
                 // The bake's arrays stay out; its summary and whether it is stale are what a caller acts on.
                 put("simulations", JsonArray(queries.listSimulations().map { sim -> JsonObject(sim.copy(bake = null).toJson() - "bake" + buildJsonObject {
-                    if (puppet != null && sim.kind == io.github.psd2live.core.sim.SimKind.CLOTH) {
+                    if (puppet != null && sim.kind == io.github.psd2live.algorithms.simulation.SimKind.CLOTH) {
                         putJsonObject("texture_direction_topology") {
                             for (id in sim.targets) drawables[id]?.mesh?.let { mesh ->
                                 put(id, io.github.psd2live.core.sim.SimTextureDirections.topology(mesh))
@@ -101,7 +102,7 @@ internal fun WorkspaceQueries.inspect(a: JsonObject): JsonObject {
                 }) }))
                 // Glue keys are what glue_roles take.
                 put("glues", JsonArray(queries.currentPuppet()?.glues.orEmpty().map { glue -> buildJsonObject {
-                    put("key", io.github.psd2live.core.sim.glueKey(glue)); put("pairs", glue.pairs.size)
+                    put("key", io.github.psd2live.algorithms.simulation.glueKey(glue)); put("pairs", glue.pairs.size)
                 } }))
             }
             "settings" -> put("settings", queries.projectSettings())

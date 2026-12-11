@@ -7,7 +7,7 @@ import io.github.psd2live.scenario.req
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
-import io.github.psd2live.core.Bounds
+import io.github.psd2live.document.Bounds
 import io.github.psd2live.core.SkeletonRig
 import io.github.psd2live.format.compile.document.ContentHash
 import io.github.psd2live.bridge.PuppetIr

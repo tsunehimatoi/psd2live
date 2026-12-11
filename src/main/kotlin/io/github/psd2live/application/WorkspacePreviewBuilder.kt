@@ -1,5 +1,10 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.core.authoredFromCheckpoint
+import io.github.psd2live.core.extends
+import io.github.psd2live.core.AuthoredRig
+import io.github.psd2live.core.MaterializedRigCodec
+import io.github.psd2live.core.PreviewRigSources
 import io.github.psd2live.core.PSD2LivePipeline
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.ProgressListener
@@ -48,13 +53,13 @@ internal class WorkspacePreviewBuilder(
     }
 
     /**
-     * [document] with every mesh of [current] pinned to the ID it has now ([io.github.psd2live.core.RigEditOverlay.splitDrawableIds]),
+     * [document] with every mesh of [current] pinned to the ID it has now ([io.github.psd2live.document.RigEditOverlay.splitDrawableIds]),
      * when the edit changes what the generators read - a layer added or removed, a classification or generation setting
      * changed. Generated mesh IDs are otherwise derived from classification and sibling order, so such an edit would
      * rename a mesh (or renumber its siblings) and the regeneration merge would keep the user's old mesh beside a new
      * one. A layer's mesh keeps its ID for good once pinned; new layers get theirs when they first generate.
      */
-    private fun pinnedIdentities(document: WorkspaceDocument, current: RigPreviewModel, config: io.github.psd2live.core.PipelineConfig): WorkspaceDocument {
+    private fun pinnedIdentities(document: WorkspaceDocument, current: RigPreviewModel, config: io.github.psd2live.document.PipelineConfig): WorkspaceDocument {
         if (!pipeline.materializable(current.config) || !pipeline.materializable(config)) return document
         val layers = document.source.layers.mapTo(HashSet()) { it.id.raw }
         val sameLayers = current.analysis.source.layers.size == layers.size && current.analysis.source.layers.all { it.id.raw in layers }
@@ -156,7 +161,7 @@ internal class WorkspacePreviewBuilder(
      * has not changed since, or a regeneration would have checkpointed), else [current]'s base, so a later "update
      * generation" has the generation to compare against.
      */
-    private fun materialized(current: RigPreviewModel, config: io.github.psd2live.core.PipelineConfig): io.github.psd2live.core.PipelineConfig {
+    private fun materialized(current: RigPreviewModel, config: io.github.psd2live.document.PipelineConfig): io.github.psd2live.document.PipelineConfig {
         val before = current.config.rigEdits
         val authored = current.authored
         // An imported model's rig is bound to the import's own atlas, which no binding key describes: its checkpoint is only
@@ -178,10 +183,10 @@ internal class WorkspacePreviewBuilder(
 
     /**
      * Whether [config] - an edit of [current]'s document - checkpoints [current]'s authored rig before its entries
-     * ([io.github.psd2live.core.RigEditOverlay.checkpointsBeforeEntries]): it continues [current]'s journal, adds no
+     * ([io.github.psd2live.document.RigEditOverlay.checkpointsBeforeEntries]): it continues [current]'s journal, adds no
      * checkpoint of its own, and adds entries (any continuing edit, while the journal replays legacy records).
      */
-    private fun checkpoints(current: RigPreviewModel, config: io.github.psd2live.core.PipelineConfig, deletionOnly: Boolean = false): Boolean {
+    private fun checkpoints(current: RigPreviewModel, config: io.github.psd2live.document.PipelineConfig, deletionOnly: Boolean = false): Boolean {
         val before = current.config.rigEdits
         if (pipeline.materializable(current.config) != pipeline.materializable(config) || !config.rigEdits.continues(before)) return false
         if (config.rigEdits.checkpointIndex >= before.authoringJournal.size) return false
@@ -204,7 +209,7 @@ internal class WorkspacePreviewBuilder(
         val before = current.config.rigEdits.authoringJournal
         if (!overlay.continues(current.config.rigEdits) || overlay.authoringJournal.size <= before.size) return model
         val added = overlay.authoringJournal.subList(before.size, overlay.authoringJournal.size)
-        if (added.none(io.github.psd2live.core.RigEditOverlay::isLegacyRecord)) return model
+        if (added.none(io.github.psd2live.document.RigEditOverlay::isLegacyRecord)) return model
         val record = io.github.psd2live.core.RigCheckpoint.encode(model.authored, IMPORTED_BINDING)
         return model.copy(config = model.config.copy(rigEdits = overlay.copy(authoringJournal = overlay.authoringJournal + record)))
     }
@@ -214,7 +219,7 @@ internal class WorkspacePreviewBuilder(
      * creation records own, added or removed - and in layer moves: then the generated rig cannot have changed, and the
      * build skips generating it again to compare.
      */
-    private fun onlyUsersLayersChanged(current: RigPreviewModel, document: WorkspaceDocument, config: io.github.psd2live.core.PipelineConfig): Boolean {
+    private fun onlyUsersLayersChanged(current: RigPreviewModel, document: WorkspaceDocument, config: io.github.psd2live.document.PipelineConfig): Boolean {
         // Only the journal may differ (the edit's own entries); the skeleton, pins and the rest of the overlay feed generation.
         if (current.config.copy(rigEdits = config.rigEdits) != config ||
             current.config.rigEdits.copy(authoringJournal = config.rigEdits.authoringJournal) != config.rigEdits) return false
@@ -226,7 +231,7 @@ internal class WorkspacePreviewBuilder(
         val references = document.layout.referenceLayerIds
         for ((id, layer) in after) {
             val old = before[id] ?: if (id in created) continue else return false
-            if (old !== layer && old != layer && !(old is io.github.psd2live.project.WorkspaceSourceLayer && layer is io.github.psd2live.project.WorkspaceSourceLayer &&
+            if (old !== layer && old != layer && !(old is io.github.psd2live.document.WorkspaceSourceLayer && layer is io.github.psd2live.document.WorkspaceSourceLayer &&
                     (id in created || old.order == layer.order) &&
                     (old.copy(layerTransform = null, order = 0) == layer.copy(layerTransform = null, order = 0) ||
                         (id in references && old.copy(layerTransform = null, order = 0, opacity = layer.opacity) ==
@@ -318,7 +323,7 @@ internal class WorkspacePreviewBuilder(
             val cheaper = fast && (current.sources.baseKnown || config.rigEdits.checkpointIndex >= 0 || config.rigEdits.extends(current.config.rigEdits))
             // A stored rig is the revision's data: on an atlas this build packs differently it moves onto the new
             // tiles rather than giving way to a replay this build may not reproduce.
-            if (revision != null && !cheaper) MaterializedRigStore.lookup(revision)?.let { stored ->
+            if (revision != null && !cheaper) lookupMaterialized(revision)?.let { stored ->
                 pipeline.materializedPreview(document.source, config, stored.authored, stored.bindingKey, progress, current?.atlas, rebind = true)
                     ?.let { model -> return@runInterruptible model }
             }
@@ -330,7 +335,7 @@ internal class WorkspacePreviewBuilder(
                     currentSource = RigGenerationChange.changed(current, config))
                     ?.let { checkpointed ->
                         val model = pipeline.buildPreview(document.source, checkpointed, progress, current.atlas)
-                        MaterializedRigStore.remember(WorkspaceRevisions.of(document.copy(rigEdits = checkpointed.rigEdits)), checkpointed.rigEdits,
+                        rememberMaterialized(WorkspaceRevisions.of(document.copy(rigEdits = checkpointed.rigEdits)), checkpointed.rigEdits,
                             model.sources) { model.sources.bindingKey }
                         return@runInterruptible model
                     }
@@ -345,7 +350,7 @@ internal class WorkspacePreviewBuilder(
                         pipeline.materializedPreview(document.source, materialized, authored, bindingKey, progress, current.atlas, rebind = true)
                     } else null)
                     ?: pipeline.buildPreview(document.source, materialized, progress, current.atlas)
-                if (revision != null) MaterializedRigStore.remember(WorkspaceRevisions.of(document.copy(rigEdits = materialized.rigEdits)),
+                if (revision != null) rememberMaterialized(WorkspaceRevisions.of(document.copy(rigEdits = materialized.rigEdits)),
                     materialized.rigEdits, model.sources) { pipeline.bindingKey(document.source, materialized) }
                 return@runInterruptible model
             }
@@ -353,13 +358,13 @@ internal class WorkspacePreviewBuilder(
             if (revision != null && !cheaper) config.rigEdits.authoredFromCheckpoint()?.let { (authored, bindingKey) ->
                 pipeline.materializedPreview(document.source, config, authored, bindingKey, progress, current?.atlas, rebind = true)
                     ?.let { model ->
-                        MaterializedRigStore.remember(revision, config.rigEdits, model.sources) { model.sources.bindingKey }
+                        rememberMaterialized(revision, config.rigEdits, model.sources) { model.sources.bindingKey }
                         return@runInterruptible model
                     }
             }
             val model = when {
                 fast -> pipeline.updateRigEdits(current, config, stored = revision?.takeIf { !config.rigEdits.extends(current.config.rigEdits) }
-                    ?.let(MaterializedRigStore::lookup)?.authored)
+                    ?.let(::lookupMaterialized)?.authored)
                 current != null && (current.analysis.source === document.source || current.analysis.source == document.source) &&
                     current.config.copy(parentOverrides = config.parentOverrides, rigEdits = config.rigEdits,
                         drawOrderOverrides = config.drawOrderOverrides, hairSimulationFront = config.hairSimulationFront,
@@ -370,10 +375,29 @@ internal class WorkspacePreviewBuilder(
                 // the pages and preview PNG strips its pixels did not change.
                 else -> pipeline.buildPreview(document.source, config, progress, current?.atlas)
             }
-            if (revision != null) MaterializedRigStore.remember(revision, config.rigEdits, model.sources) {
+            if (revision != null) rememberMaterialized(revision, config.rigEdits, model.sources) {
                 pipeline.bindingKey(document.source, config)
             }
             model
         }
     }
+
+    private fun rememberMaterialized(
+        revision: String,
+        overlay: io.github.psd2live.document.RigEditOverlay,
+        sources: PreviewRigSources,
+        bindingKey: () -> String?,
+    ) = MaterializedRigStore.remember(
+        revision = revision,
+        immediateBindingKey = { sources.bindingKey },
+        saveBindingKey = bindingKey,
+        authored = { sources.authored(overlay) },
+        encode = { authored, key -> MaterializedRigCodec.index(authored, key) },
+    )
+
+    private fun lookupMaterialized(revision: String): MaterializedRigStore.Entry<AuthoredRig>? =
+        MaterializedRigStore.lookup(revision) { index ->
+            val decoded = MaterializedRigCodec.fromIndex(index)
+            MaterializedRigStore.Entry(decoded.authored, decoded.bindingKey)
+        }
 }

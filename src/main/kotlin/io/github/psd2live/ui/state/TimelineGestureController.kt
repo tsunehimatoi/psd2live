@@ -1,5 +1,6 @@
 package io.github.psd2live.ui.state
 
+import io.github.psd2live.algorithms.motion.*
 import io.github.psd2live.application.WorkspaceDocumentPort
 import io.github.psd2live.application.WorkspaceDocumentOperation
 import io.github.psd2live.core.*

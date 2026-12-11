@@ -1,5 +1,6 @@
 package io.github.psd2live.core.sim
 
+import io.github.psd2live.algorithms.simulation.*
 import org.umamo.runtime.model.PuppetModel
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
@@ -8,7 +9,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertEquals
 import io.github.psd2live.bridge.PuppetIr
 import io.github.psd2live.format.model.*
-import io.github.psd2live.core.PhysicsInput
+import io.github.psd2live.algorithms.physics.PhysicsInput
 
 class SimExportTest {
     @Test fun stationaryInputsBakeAsZeroResponseAndRemainExportable() {

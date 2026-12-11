@@ -1,5 +1,7 @@
 package io.github.psd2live.tools
 
+import io.github.psd2live.document.*
+import io.github.psd2live.algorithms.swing.*
 import io.github.psd2live.application.WorkspaceCapture
 import io.github.psd2live.application.WorkspaceDocumentCommands
 import io.github.psd2live.application.WorkspaceDocumentEdits
@@ -12,10 +14,10 @@ import io.github.psd2live.application.WorkspaceSourceImporter
 import io.github.psd2live.application.layerPaintImage
 import io.github.psd2live.application.sourceLayerImage
 import io.github.psd2live.core.*
-import io.github.psd2live.core.sim.RigSimEdit
+import io.github.psd2live.algorithms.simulation.RigSimEdit
 import io.github.psd2live.core.sim.SimAuthoring
 import io.github.psd2live.core.sim.SimBaker
-import io.github.psd2live.core.sim.SimKind
+import io.github.psd2live.algorithms.simulation.SimKind
 import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.project.WorkspaceRevisions
@@ -431,7 +433,7 @@ internal class CommitBaseline(private val sample: Sample, private val out: File,
 		var classifyDocument = "scenario a (skeleton, swings, simulation)"
 		val variants = listOf(classifyDocument to base.document,
 			"scenario a without the skeleton" to base.document.copy(rigEdits = base.document.rigEdits.copy(skeleton = null)),
-			"plain import" to base.document.copy(rigEdits = io.github.psd2live.core.RigEditOverlay.Empty))
+			"plain import" to base.document.copy(rigEdits = io.github.psd2live.document.RigEditOverlay.Empty))
 		val totals = ArrayList<Double>(); val rebuilds = ArrayList<Double>(); val titles = ArrayList<String>()
 		var stages: Map<String, Pair<Double, Long>> = emptyMap()
 		for ((label, document) in variants) {
@@ -519,8 +521,8 @@ internal class CommitBaseline(private val sample: Sample, private val out: File,
 		stages.putAll(bundleStages(model))
 		stages["revision hash (warm raster digests)"] = mean(5) { WorkspaceRevisions.of(document) }
 		stages["revision hash (cold raster digests)"] = mean(2) {
-			WorkspaceRevisions.of(document.copy(source = io.github.psd2live.project.WorkspaceSourceArt(document.source.widthPx, document.source.heightPx,
-				document.source.layers.map { l -> io.github.psd2live.project.WorkspaceSourceLayer(l.id, l.name, l.groupPath, l.kind, l.visible, l.order, l.bounds,
+			WorkspaceRevisions.of(document.copy(source = io.github.psd2live.document.WorkspaceSourceArt(document.source.widthPx, document.source.heightPx,
+				document.source.layers.map { l -> io.github.psd2live.document.WorkspaceSourceLayer(l.id, l.name, l.groupPath, l.kind, l.visible, l.order, l.bounds,
 					l.opacity, l.clipped, l.blend, l.channelMask, org.umamo.format.art.LayerRaster(l.raster.width, l.raster.height, l.raster.rgba.copyOf()),
 					null, null, false) }, document.source.groups)))
 		}

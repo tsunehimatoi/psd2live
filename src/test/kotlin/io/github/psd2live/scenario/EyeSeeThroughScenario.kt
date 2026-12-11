@@ -2,11 +2,11 @@ package io.github.psd2live.scenario
 
 import io.github.psd2live.application.WorkspaceFailure
 import io.github.psd2live.core.MaterializedRigCodec
-import io.github.psd2live.core.PipelineConfig
+import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.core.RigIrCompiler
 import io.github.psd2live.core.SeeThroughLayers
 import io.github.psd2live.core.authoredMasksOf
-import io.github.psd2live.project.WorkspaceSettingsCodec
+import io.github.psd2live.document.WorkspaceSettingsCodec
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.io.TempDir

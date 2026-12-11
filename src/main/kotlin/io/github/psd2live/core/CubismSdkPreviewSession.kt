@@ -108,18 +108,18 @@ class CubismSdkPreviewSession internal constructor(
 	/** Where observation sampling stages its temporary model files; the system temp directory by default. */
 	private val stagingRoot: java.nio.file.Path?,
 	private val nativeLoader: () -> CubismNativeBinding,
-	private val gpu: io.github.psd2live.render.GpuExecutor = io.github.psd2live.render.ThreadGpuExecutor("cubism-sdk-preview"),
+	private val gpu: PreviewGpuExecutor = PreviewRenderHost.threadGpuExecutor("cubism-sdk-preview"),
 ) : AutoCloseable {
 	constructor(
 		onFrame: (PreviewFrame) -> Unit,
 		onStatus: (String?) -> Unit,
 		stagingRoot: java.nio.file.Path? = null,
-	) : this(onFrame, onStatus, stagingRoot, CubismNativeRuntime::load, io.github.psd2live.render.PrimaryGpuExecutor())
+	) : this(onFrame, onStatus, stagingRoot, CubismNativeRuntime::load, PreviewRenderHost.primaryGpuExecutor())
 
 	companion object {
 		/** A session drawing nothing, on a thread of its own without a window: samples motions for a host with no canvas. */
 		internal fun windowless(name: String = "cubism-sdk-windowless"): CubismSdkPreviewSession =
-			CubismSdkPreviewSession({}, {}, null, CubismNativeRuntime::load, io.github.psd2live.render.ThreadGpuExecutor(name))
+			CubismSdkPreviewSession({}, {}, null, CubismNativeRuntime::load, PreviewRenderHost.threadGpuExecutor(name))
 
 		/** Whether this build carries a Cubism Core for this platform; loading it is how to know. */
 		internal fun coreAvailable(): Boolean = runCatching { CubismNativeRuntime.load() }.isSuccess
@@ -165,9 +165,9 @@ class CubismSdkPreviewSession internal constructor(
 	@Volatile private var contextFailure: IllegalStateException? = null
 	@Volatile private var binding: CubismNativeBinding? = null
 	/** The context's resources while a task runs; null in tests. */
-	private var resources: io.github.psd2live.render.GpuResources? = null
+	private var resources: PreviewGpuResources? = null
 	/** Native renderer objects belong to the context that initialized the binding. */
-	private var bindingResources: io.github.psd2live.render.GpuResources? = null
+	private var bindingResources: PreviewGpuResources? = null
 	/** How the session renders, for the log; null until the library is loaded. */
 	@Volatile var renderPath: String? = null
 		private set
@@ -607,9 +607,9 @@ class CubismSdkPreviewSession internal constructor(
 			if (target != null) {
 				// Cubism draws GL's way up; the target turns it upright into the texture the canvas draws.
 				renderedViews += request.viewId
-				target.render(request.viewId, request.width, request.height, bottomUp = true, presentation = presentation) {
+				check(target.render(request.viewId, request.width, request.height, bottomUp = true, presentation = presentation) { _, _, _ ->
 					native.Live2D_Draw(handle, request.width, request.height, request.scale, request.offsetX, request.offsetY)
-				} ?: error("Cubism frame rendering failed")
+				}) { "Cubism frame rendering failed" }
 			} else {
 				native.Live2D_Draw(handle, request.width, request.height, request.scale, request.offsetX, request.offsetY)
 			}

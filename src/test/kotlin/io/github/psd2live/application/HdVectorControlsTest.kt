@@ -1,6 +1,6 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.project.LayerCanvasRect
+import io.github.psd2live.document.LayerCanvasRect
 import org.umamo.format.art.LayerRaster
 import kotlin.math.*
 import kotlin.test.*

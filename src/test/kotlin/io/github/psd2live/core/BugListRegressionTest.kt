@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.algorithms.motion.*
 import io.github.psd2live.commandArguments
 import io.github.psd2live.format.compile.ClipSampler
 import io.github.psd2live.format.model.Clip

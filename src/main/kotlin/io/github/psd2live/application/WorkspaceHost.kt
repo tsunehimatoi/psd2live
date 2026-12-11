@@ -1,5 +1,7 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.core.authored
+import io.github.psd2live.core.finish
 import io.github.psd2live.project.ParameterSnapshot
 
 
@@ -11,7 +13,7 @@ import io.github.psd2live.application.*
 
 import io.github.psd2live.project.rawConfig
 
-import io.github.psd2live.project.WorkspaceSettingsCodec
+import io.github.psd2live.document.WorkspaceSettingsCodec
 
 import io.github.psd2live.project.preview
 
@@ -45,24 +47,24 @@ import io.github.psd2live.project.WorkspaceViewSpatialMetadata
 import io.github.psd2live.project.WorkspaceWorkflowResult
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.project.WorkspaceMutationResult
-import io.github.psd2live.project.WorkspaceSourceMetadata
+import io.github.psd2live.document.WorkspaceSourceMetadata
 import io.github.psd2live.project.WorkspaceStore
 
 import io.github.psd2live.core.withRigEdits
 import io.github.psd2live.core.RigAuthoringJournal
-import io.github.psd2live.core.Bounds
-import io.github.psd2live.core.LayerClassificationOverride
+import io.github.psd2live.document.Bounds
+import io.github.psd2live.document.LayerClassificationOverride
 import io.github.psd2live.core.ProgressListener
-import io.github.psd2live.core.PipelineConfig
-import io.github.psd2live.core.MeshSettings
-import io.github.psd2live.core.RigKeyformChannelsEdit
-import io.github.psd2live.core.RigKeyformCopyEdit
-import io.github.psd2live.core.RigKeyformDeleteEdit
-import io.github.psd2live.core.RigKeyformGeometryEdit
-import io.github.psd2live.core.RigKeyformSetEdit
-import io.github.psd2live.core.RigParameterEdit
-import io.github.psd2live.core.RigTargetKind
-import io.github.psd2live.core.RigTargetRef
+import io.github.psd2live.document.PipelineConfig
+import io.github.psd2live.document.MeshSettings
+import io.github.psd2live.document.RigKeyformChannelsEdit
+import io.github.psd2live.document.RigKeyformCopyEdit
+import io.github.psd2live.document.RigKeyformDeleteEdit
+import io.github.psd2live.document.RigKeyformGeometryEdit
+import io.github.psd2live.document.RigKeyformSetEdit
+import io.github.psd2live.document.RigParameterEdit
+import io.github.psd2live.document.RigTargetKind
+import io.github.psd2live.document.RigTargetRef
 import io.github.psd2live.core.findDrawable
 import io.github.psd2live.core.SkeletonAutoBuilder
 import io.github.psd2live.history.StaleWorkspaceHeadException
@@ -480,9 +482,9 @@ internal class WorkspaceHost<V>(
     }
     override fun projectSettings(): kotlinx.serialization.json.JsonObject = captureQueries().projectSettings()
 
-    override fun skeletonSpec(): io.github.psd2live.core.SkeletonSpec? = captureQueries().skeletonSpec()
+    override fun skeletonSpec(): io.github.psd2live.document.SkeletonSpec? = captureQueries().skeletonSpec()
 
-    override fun proposeSkeleton(): io.github.psd2live.core.SkeletonSpec = captureQueries().proposeSkeleton()
+    override fun proposeSkeleton(): io.github.psd2live.document.SkeletonSpec = captureQueries().proposeSkeleton()
 
     override suspend fun editSkeleton(state: String, request: kotlinx.serialization.json.JsonObject): WorkspaceMutationResult =
         mutateModel(state, null, "Edited skeleton", "skeleton") { document, model -> WorkspaceDocumentEdits.skeleton(document, model, request) }
@@ -503,7 +505,7 @@ internal class WorkspaceHost<V>(
 
     override fun skeletonDraft(sessionId: String): WorkspaceSkeletonDraft = skeletonDraftSessions.get(sessionId)
 
-    override fun skeletonDraftRevision(sessionId: String, revision: Long): io.github.psd2live.core.SkeletonSpec? =
+    override fun skeletonDraftRevision(sessionId: String, revision: Long): io.github.psd2live.document.SkeletonSpec? =
         skeletonDraftSessions.revision(sessionId, revision)
 
     override fun editSkeletonDraft(sessionId: String, state: String, sessionState: String,
@@ -534,7 +536,7 @@ internal class WorkspaceHost<V>(
 
     override fun solveSkeletonPose(request: kotlinx.serialization.json.JsonObject): kotlinx.serialization.json.JsonObject = captureQueries().solveSkeletonPose(request)
 
-    override fun motionClips(): List<io.github.psd2live.core.MotionClip> = captureQueries().motionClips()
+    override fun motionClips(): List<io.github.psd2live.algorithms.motion.MotionClip> = captureQueries().motionClips()
     override fun resolvedMotionParameterId(standardId: String) = captureQueries().resolvedMotionParameterId(standardId)
 
     override fun modelSidecars(): WorkspaceSidecars = captureQueries().modelSidecars()
@@ -1422,7 +1424,7 @@ internal class WorkspaceHost<V>(
     override fun staleRegenerations() = captureQueries().staleRegenerations()
 
     override fun listSimulations() = captureQueries().listSimulations()
-    override fun simulationBakeStale(sim: io.github.psd2live.core.sim.RigSimEdit) = captureQueries().simulationBakeStale(sim)
+    override fun simulationBakeStale(sim: io.github.psd2live.algorithms.simulation.RigSimEdit) = captureQueries().simulationBakeStale(sim)
 
     private suspend fun simulationCommand(operation: WorkspaceDocumentOperation, expectedState: String, summary: String,
                                           author: MutationAuthor = MutationAuthor.AGENT, taskId: String? = null,
@@ -1471,17 +1473,17 @@ internal class WorkspaceHost<V>(
         simulationCommand(WorkspaceDocumentOperation("simulation_bake", kotlinx.serialization.json.buildJsonObject { put("id", id) }),
             expectedState, "Baked simulation $id")
 
-    override suspend fun putSimulationBake(id: String, bake: io.github.psd2live.core.sim.SimBakeResult?, expectedState: String) =
+    override suspend fun putSimulationBake(id: String, bake: io.github.psd2live.algorithms.simulation.SimBakeResult?, expectedState: String) =
         if (bake == null) simulationCommand(WorkspaceDocumentOperation("simulation_clear_bake", kotlinx.serialization.json.buildJsonObject { put("id", id) }),
             expectedState, "Cleared simulation bake $id").first
         else putSimulationBakes(mapOf(id to bake), expectedState, "Baked simulation $id", id)
 
-    override suspend fun putSimulationBakes(bakes: Map<String, io.github.psd2live.core.sim.SimBakeResult?>, expectedState: String) =
+    override suspend fun putSimulationBakes(bakes: Map<String, io.github.psd2live.algorithms.simulation.SimBakeResult?>, expectedState: String) =
         putSimulationBakes(bakes, expectedState,
             if (bakes.values.any { it != null }) "Baked simulations ${bakes.keys.joinToString()}" else "Cleared simulation bakes ${bakes.keys.joinToString()}",
             bakes.keys.firstOrNull() ?: "simulation")
 
-    private suspend fun putSimulationBakes(bakes: Map<String, io.github.psd2live.core.sim.SimBakeResult?>, expectedState: String, summary: String, affected: String) =
+    private suspend fun putSimulationBakes(bakes: Map<String, io.github.psd2live.algorithms.simulation.SimBakeResult?>, expectedState: String, summary: String, affected: String) =
         mutateRigKeyform(expectedState, null, summary, affected) { document, _ ->
             WorkspaceSimulationEdits.withBakes(document, bakes)
         }
@@ -1573,7 +1575,7 @@ internal class WorkspaceHost<V>(
                 includeLayerIds = request.includeLayerIds ?: capture.document.renderVisibleLayers(preview.model)))
     }
 
-    override suspend fun putSwing(edit: io.github.psd2live.core.RigSwingEdit, estimatePhysics: Boolean, expectedState: String,
+    override suspend fun putSwing(edit: io.github.psd2live.algorithms.swing.RigSwingEdit, estimatePhysics: Boolean, expectedState: String,
         taskId: String?, author: MutationAuthor) =
         mutateRigKeyform(expectedState, taskId, "Set swing ${edit.id}", edit.id, author) { document, puppet ->
             WorkspaceDocumentEdits.swing(document, puppet, edit, estimatePhysics)
@@ -1926,7 +1928,7 @@ internal class WorkspaceHost<V>(
         val source = model.analysis.source
         val layers = model.rig.layerIdByDrawableId.values.filterTo(mutableSetOf()) { capture.layerVisibility[it] != false }
         WorkspaceViewRenderer.modelComposite(model, "thumbnail", emptyMap(), layers, emptySet(),
-            io.github.psd2live.project.WorkspaceViewFrame.CanvasRect(io.github.psd2live.core.Bounds(0f, 0f, source.widthPx.toFloat(), source.heightPx.toFloat())),
+            io.github.psd2live.project.WorkspaceViewFrame.CanvasRect(io.github.psd2live.document.Bounds(0f, 0f, source.widthPx.toFloat(), source.heightPx.toFloat())),
             io.github.psd2live.project.WorkspaceViewBackground.TRANSPARENT,
             io.github.psd2live.project.WorkspaceViewOutputSpec(io.github.psd2live.project.ProjectThumbnail.LONG_EDGE)).png
     }.getOrNull()
@@ -1947,7 +1949,9 @@ internal class WorkspaceHost<V>(
                 val state = presentation.decode(opened.presentation)
                 progress(WorkspaceProjectStep.BUILDING, path, 0.6f, 1f)
                 runInterruptible(Dispatchers.IO) {
-                    io.github.psd2live.core.modifier.ModifierPluginStore.shared.retainBundledReferences(opened.pluginReferences)
+                    io.github.psd2live.core.modifier.ModifierPluginStore.shared.retainBundledReferences(
+                        opened.pluginReferences.mapTo(HashSet(), io.github.psd2live.core.modifier.RigModifierStack::decodePluginReference)
+                    )
                 }
                 val installed = withContext(WorkspacePreviewProgress { progress(WorkspaceProjectStep.BUILDING, path, 0.6f, 1f, it.toDouble()) }) {
                     installProject(opened.projectId, opened.file, opened.source, state,

@@ -1,9 +1,10 @@
 package io.github.psd2live.scenario
 
+import io.github.psd2live.document.*
 import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.RigModifierStack
-import io.github.psd2live.core.recipe.BaseChoice
-import io.github.psd2live.core.recipe.RigRecipe
+import io.github.psd2live.document.BaseChoice
+import io.github.psd2live.document.RigRecipe
 import io.github.psd2live.project.*
 import org.umamo.format.art.*
 import org.umamo.format.png.PngCodec

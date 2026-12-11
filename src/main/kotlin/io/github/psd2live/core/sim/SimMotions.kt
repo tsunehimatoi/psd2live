@@ -1,11 +1,12 @@
 package io.github.psd2live.core.sim
 
-import io.github.psd2live.core.MotionClip
+import io.github.psd2live.core.idRenames
+import io.github.psd2live.algorithms.motion.MotionClip
 import io.github.psd2live.core.MotionClips
-import io.github.psd2live.core.MotionPresetSettings
+import io.github.psd2live.document.MotionPresetSettings
 import io.github.psd2live.core.MotionPresets
 import io.github.psd2live.core.OneShotMotionPlayer
-import io.github.psd2live.core.RigEditOverlay
+import io.github.psd2live.document.RigEditOverlay
 
 /** The model's motions as a simulation trains on them or is checked against them. */
 internal object SimMotions {

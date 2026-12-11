@@ -53,11 +53,11 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import io.github.psd2live.application.WorkspacePsdGuide
-import io.github.psd2live.core.Bounds
+import io.github.psd2live.document.Bounds
 import io.github.psd2live.core.Cmo3ModelImport
 import io.github.psd2live.core.LayerTags
 import io.github.psd2live.core.RigPreviewModel
-import io.github.psd2live.core.Side
+import io.github.psd2live.document.Side
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.BatchSplitItemState
 import io.github.psd2live.ui.state.Keymap

@@ -1,7 +1,7 @@
 package io.github.psd2live.tools
 
 import io.github.psd2live.application.*
-import io.github.psd2live.core.PipelineConfig
+import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.project.MutationAuthor
 import kotlinx.coroutines.runBlocking
@@ -43,8 +43,8 @@ class LayerFlowPerfTool {
 					capture.document.source.widthPx, capture.document.source.heightPx, "probe", "import:probe", checkCancelled = {})
 				report.appendLine("  decode+place: %.0f ms".format(since(t)))
 				val all = capture.document.source.layers + layer
-				val document = capture.document.copy(source = io.github.psd2live.project.WorkspaceSourceArt(capture.document.source.widthPx,
-					capture.document.source.heightPx, all.mapIndexed { i, l -> io.github.psd2live.project.WorkspaceSourceLayer.copyOf(l, all.lastIndex - i) },
+				val document = capture.document.copy(source = io.github.psd2live.document.WorkspaceSourceArt(capture.document.source.widthPx,
+					capture.document.source.heightPx, all.mapIndexed { i, l -> io.github.psd2live.document.WorkspaceSourceLayer.copyOf(l, all.lastIndex - i) },
 					capture.document.source.groups))
 				t = System.nanoTime()
 				io.github.psd2live.core.RigBuildProfile.reset(); io.github.psd2live.core.RigBuildProfile.recording = true

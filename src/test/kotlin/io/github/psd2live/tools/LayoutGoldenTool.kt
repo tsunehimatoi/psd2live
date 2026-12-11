@@ -2,12 +2,12 @@ package io.github.psd2live.tools
 
 import io.github.psd2live.application.run
 
-import io.github.psd2live.core.MotionClip
-import io.github.psd2live.core.MotionCurve
-import io.github.psd2live.core.MotionInterpolation
-import io.github.psd2live.core.MotionKey
+import io.github.psd2live.algorithms.motion.MotionClip
+import io.github.psd2live.algorithms.motion.MotionCurve
+import io.github.psd2live.algorithms.motion.MotionInterpolation
+import io.github.psd2live.algorithms.motion.MotionKey
 import io.github.psd2live.core.PSD2LivePipeline
-import io.github.psd2live.core.PipelineConfig
+import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.core.SkeletonAutoBuilder
 import io.github.psd2live.scenario.Characters
 import io.github.psd2live.scenario.Studio

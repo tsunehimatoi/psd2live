@@ -1,5 +1,6 @@
 package io.github.psd2live.tools
 
+import io.github.psd2live.document.*
 import io.github.psd2live.application.*
 import io.github.psd2live.core.*
 import kotlinx.coroutines.runBlocking
@@ -64,7 +65,7 @@ class ModifierPerfTool {
                 val requiredMethod = setting("PSD2LIVE_EXPECT_BAKE_METHOD", "")
                 if (requiredMethod.isNotEmpty()) {
                     val required = setOf("preset_front_hair", "preset_back_hair", "preset_top", "preset_skirt")
-                    val baked = simulations.map { io.github.psd2live.core.sim.RigSimEdit.fromJson(it.config) }
+                    val baked = simulations.map { io.github.psd2live.algorithms.simulation.RigSimEdit.fromJson(it.config) }
                     check(required.all { id -> baked.any { it.id == id && it.bake?.let { result -> result.method == requiredMethod && result.modes.isNotEmpty() } == true } }) {
                         "Expected each of the four simulation bakes to use $requiredMethod"
                     }
@@ -73,7 +74,7 @@ class ModifierPerfTool {
                     ) }) { "Continuous-frame training ran during the preset bake" }
                 }
                 for (entry in simulations) {
-                    val simulation = io.github.psd2live.core.sim.RigSimEdit.fromJson(entry.config)
+                    val simulation = io.github.psd2live.algorithms.simulation.RigSimEdit.fromJson(entry.config)
                     report.appendLine("${simulation.id} bake method ${simulation.bake?.method} modes ${simulation.bake?.modes?.size ?: 0}")
                     val bake = entry.config["bake"]
                     report.appendLine("${entry.id} bake " + (bake?.let { sha256(it.toString().toByteArray()) } ?: "absent"))

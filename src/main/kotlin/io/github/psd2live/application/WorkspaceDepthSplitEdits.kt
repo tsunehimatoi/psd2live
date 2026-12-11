@@ -1,8 +1,9 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.document.*
 import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.RigModifierStack
-import io.github.psd2live.core.sim.glueKey
+import io.github.psd2live.algorithms.simulation.glueKey
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
 

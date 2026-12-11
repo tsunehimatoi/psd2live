@@ -1,10 +1,11 @@
 package io.github.psd2live.core.sim
 
+import io.github.psd2live.algorithms.simulation.*
 import io.github.psd2live.core.ClassifiedLayer
 import io.github.psd2live.core.PipelineAnalysis
 import io.github.psd2live.core.RigAuthoringJournal
-import io.github.psd2live.core.RigEditOverlay
-import io.github.psd2live.core.SemanticTag
+import io.github.psd2live.document.RigEditOverlay
+import io.github.psd2live.document.SemanticTag
 import io.github.psd2live.core.VertexGroupJournal
 import io.github.psd2live.i18n.tr
 import kotlinx.serialization.json.*

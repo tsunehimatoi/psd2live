@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import kotlinx.serialization.json.*
 import io.github.psd2live.algorithms.binding.BodyStance
 import io.github.psd2live.core.SkeletonRig.bodyId
@@ -34,33 +35,6 @@ internal fun attachDeformer(model: PuppetModel, spec: SkeletonSpec, bone: Skelet
 	return if (body?.role == BoneRole.UPPER_BODY && breathId in present) breathId else bodyId
 }
 
-
-/** The coordinate space of roots without a skeletal parent. Absent in legacy documents. */
-sealed interface BoneAttachment {
-    data object CanvasAnchor : BoneAttachment
-    data class DeformerAnchor(val id: String) : BoneAttachment { init { require(id.isNotBlank()) } }
-    data class SemanticSlot(val slot: String = "body.torso") : BoneAttachment {
-        init { require(slot in setOf("body.torso", "body.legs", "head.pivot")) }
-    }
-
-    fun toJson(): JsonObject = buildJsonObject {
-        when (this@BoneAttachment) {
-            CanvasAnchor -> put("kind", "canvas")
-            is DeformerAnchor -> { put("kind", "deformer"); put("id", id) }
-            is SemanticSlot -> { put("kind", "slot"); put("slot", slot) }
-        }
-    }
-
-    companion object {
-        fun fromJson(json: JsonObject?): BoneAttachment = when (json?.get("kind")?.jsonPrimitive?.content) {
-            null -> SemanticSlot()
-            "canvas" -> CanvasAnchor
-            "deformer" -> DeformerAnchor(json.getValue("id").jsonPrimitive.content)
-            "slot" -> SemanticSlot(json.getValue("slot").jsonPrimitive.content)
-            else -> error("Unknown skeleton attachment: $json")
-        }
-    }
-}
 
 internal fun BoneAttachment.available(model: PuppetModel): Boolean {
     val id = when (this) {

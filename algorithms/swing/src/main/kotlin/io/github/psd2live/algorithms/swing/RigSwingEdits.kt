@@ -1,5 +1,6 @@
-package io.github.psd2live.core
+package io.github.psd2live.algorithms.swing
 
+import io.github.psd2live.core.SwingDeformer
 import io.github.psd2live.core.modifier.ModifierParameterGroups
 import kotlinx.serialization.json.*
 import org.umamo.edit.withParameterCreated

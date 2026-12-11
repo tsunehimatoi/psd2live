@@ -1,16 +1,17 @@
 package io.github.psd2live.ui.views
 
+import io.github.psd2live.core.finish
 import io.github.psd2live.application.WorkspaceBackend
 import io.github.psd2live.application.WorkspaceDocumentEdits
 import io.github.psd2live.application.WorkspaceDocumentOperation
 import io.github.psd2live.application.WorkspacePreviewBuilder
 import io.github.psd2live.core.MotionCatalog
-import io.github.psd2live.core.MotionClip
+import io.github.psd2live.algorithms.motion.MotionClip
 import io.github.psd2live.core.MotionClips
-import io.github.psd2live.core.MotionCurve
+import io.github.psd2live.algorithms.motion.MotionCurve
 import io.github.psd2live.core.MotionCurveMath
-import io.github.psd2live.core.MotionInterpolation
-import io.github.psd2live.core.MotionKey
+import io.github.psd2live.algorithms.motion.MotionInterpolation
+import io.github.psd2live.algorithms.motion.MotionKey
 import io.github.psd2live.core.MotionKeyRef
 import io.github.psd2live.core.MotionTemplate
 import io.github.psd2live.core.ParameterController

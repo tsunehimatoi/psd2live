@@ -3,11 +3,11 @@ package io.github.psd2live.tools
 import io.github.psd2live.core.CanvasDensity
 import io.github.psd2live.core.LayerSpace
 import io.github.psd2live.core.MeshResolution
-import io.github.psd2live.core.MeshSettings
-import io.github.psd2live.core.MeshTrace
-import io.github.psd2live.core.MeshUnits
+import io.github.psd2live.document.MeshSettings
+import io.github.psd2live.document.MeshTrace
+import io.github.psd2live.document.MeshUnits
 import io.github.psd2live.core.AdaptiveMeshGenerator
-import io.github.psd2live.project.WorkspaceSourceLayer
+import io.github.psd2live.document.WorkspaceSourceLayer
 import org.umamo.format.art.ChannelMask
 import org.umamo.format.art.LayerBlend
 import org.umamo.format.art.LayerBounds

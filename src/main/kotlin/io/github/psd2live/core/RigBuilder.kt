@@ -1,5 +1,10 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.core.recipe.of
+import io.github.psd2live.document.RecipeSubject
+import io.github.psd2live.core.recipe.turnStyle
+import io.github.psd2live.document.RigModules
+import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.binding.MouthStrokeMesh
 import io.github.psd2live.algorithms.binding.BodyStance
 import io.github.psd2live.algorithms.binding.BindingProjection
@@ -132,7 +137,7 @@ object StandardParameters {
 
 	internal fun tree(custom: List<ParameterId> = emptyList(), modules: List<ParameterId> = emptyList(),
 	                  available: Set<ParameterId>? = null): List<ParameterNode> {
-		val moduleGroups = io.github.psd2live.core.recipe.RigModules.modules.flatMap { it.defines }.associate { ParameterId(it.id) to it.group }
+		val moduleGroups = io.github.psd2live.document.RigModules.modules.flatMap { it.defines }.associate { ParameterId(it.id) to it.group }
 		fun group(id: String, name: String, parameters: List<ParameterId>) = ParameterNode.Group(
 			ParameterGroupId(id), name, true, (parameters + modules.filter { moduleGroups[it] == id })
 				.distinct().filter { available == null || it in available }.map { ParameterNode.Param(it) },
@@ -390,7 +395,7 @@ object RigBuilder {
 		/** A closed mouth draws the mouth at rest, so an open mouth beside it fades out there; see [buildChannels]. */
 		val hasClosedMouth: Boolean = analysis.layers.any { it.semantic.tag == SemanticTag.MOUTH && it.opaquePixels > 0 }
 
-		private val recipeSubject by lazy { io.github.psd2live.core.recipe.RecipeSubject.of(analysis) }
+		private val recipeSubject by lazy { RecipeSubject.of(analysis) }
 		private val fittedEyes = java.util.concurrent.ConcurrentHashMap<Identity, io.github.psd2live.core.fit.FittedEyes>()
 		private val hairLayersById by lazy { analysis.layers.associateBy { it.source.id.raw } }
 		private val hairCarriers by lazy {
@@ -419,7 +424,7 @@ object RigBuilder {
 		 * builds the eyes another way. An eye the fit could not read is left out, and its layers fall back to the legacy rig.
 		 */
 		fun fittedEyes(config: PipelineConfig): io.github.psd2live.core.fit.FittedEyes? {
-			if (config.recipe.base("eye") !== io.github.psd2live.core.recipe.RigModules.EYE_FITTED) return null
+			if (config.recipe.base("eye") !== io.github.psd2live.document.RigModules.EYE_FITTED) return null
 			return fittedEyes.getOrPut(Identity(config)) {
 				val space = analysis.layers.firstOrNull { it.semantic.tag == SemanticTag.EYEWHITE && it.opaquePixels > 0 }?.let { headSpaceFor(it, config) }
 				fitEyes(config, space)
@@ -432,7 +437,7 @@ object RigBuilder {
 			require(config.parentOverrides.isEmpty() && config.rigEdits.skeleton?.enabled != true) {
 				"Source lid fade measurements require inferred parents without a skeleton"
 			}
-			if (config.recipe.base("eye") !== io.github.psd2live.core.recipe.RigModules.EYE_FITTED) return null
+			if (config.recipe.base("eye") !== io.github.psd2live.document.RigModules.EYE_FITTED) return null
 			val firstWhite = analysis.layers.firstOrNull { it.semantic.tag == SemanticTag.EYEWHITE && it.opaquePixels > 0 }
 			val space = headSpace.takeIf { config.generateDeformers && !config.meshOnly && firstWhite != null &&
 				inferredGroup(firstWhite, analysis.anchors) == LayerGroup.HEAD }
@@ -440,7 +445,7 @@ object RigBuilder {
 		}
 
 		private fun fitEyes(config: PipelineConfig, space: HeadCoordinateSpace?): io.github.psd2live.core.fit.FittedEyes {
-			val values = io.github.psd2live.core.recipe.RigModules.EYE_FITTED.knobs.map { config.recipe.baseValue("eye", it.id) }
+			val values = io.github.psd2live.document.RigModules.EYE_FITTED.knobs.map { config.recipe.baseValue("eye", it.id) }
 			val options = eyeOptions(config)
 			val toRig = { x: Float, y: Float -> space?.toAligned(x, y) ?: (x to y) }
 			val result = sourceEyes(space)
@@ -466,9 +471,9 @@ object RigBuilder {
 		/** Which eye modules [config] builds on this art, with their values. */
 		fun eyeOptions(config: PipelineConfig): io.github.psd2live.core.fit.EyeOptions {
 			val recipe = config.recipe
-			fun on(module: io.github.psd2live.core.recipe.RigModule) = io.github.psd2live.core.recipe.RigModules.builds(module, config, recipeSubject)
-			fun value(module: io.github.psd2live.core.recipe.RigModule, knob: String) = recipe.value(module.id, knob) / 100f
-			val m = io.github.psd2live.core.recipe.RigModules
+			fun on(module: io.github.psd2live.document.RigModule) = io.github.psd2live.document.RigModules.builds(module, config, recipeSubject)
+			fun value(module: io.github.psd2live.document.RigModule, knob: String) = recipe.value(module.id, knob) / 100f
+			val m = io.github.psd2live.document.RigModules
 			return io.github.psd2live.core.fit.EyeOptions(
 				smile = on(m.EYE_SMILE), smileArc = 0.12f * value(m.EYE_SMILE, "arch"), smilePush = value(m.EYE_SMILE, "push"),
 				wide = on(m.EYE_WIDE), wideLift = value(m.EYE_WIDE, "lift"),
@@ -533,7 +538,7 @@ object RigBuilder {
 		 * the face has what the style needs; null otherwise, and the face then turns as it did.
 		 */
 		fun faceTurn(config: PipelineConfig): io.github.psd2live.core.fit.FaceTurn? = faceTurns.getOrPut(Identity(config)) {
-			val m = io.github.psd2live.core.recipe.RigModules
+			val m = io.github.psd2live.document.RigModules
 			if (!m.builds(m.FACE_DEPTH_TURN, config, recipeSubject)) java.util.Optional.empty()
 			else java.util.Optional.ofNullable(io.github.psd2live.core.fit.FaceTurn(faceLandmarks(config), m.turnStyle(config)).takeIf { it.usable })
 		}.orElse(null)
@@ -560,11 +565,11 @@ object RigBuilder {
 
 		/** The mouth of the `mouth/fitted` base under [config]; null when the recipe builds the mouth another way. */
 		fun fittedMouth(config: PipelineConfig): io.github.psd2live.core.fit.FittedMouth? {
-			if (config.recipe.base("mouth") !== io.github.psd2live.core.recipe.RigModules.MOUTH_FITTED) return null
+			if (config.recipe.base("mouth") !== io.github.psd2live.document.RigModules.MOUTH_FITTED) return null
 			return fittedMouths.getOrPut(Identity(config)) {
-				val m = io.github.psd2live.core.recipe.RigModules
-				fun on(module: io.github.psd2live.core.recipe.RigModule) = m.builds(module, config, recipeSubject)
-				fun value(module: io.github.psd2live.core.recipe.RigModule, knob: String) = config.recipe.value(module.id, knob) / 100f
+				val m = io.github.psd2live.document.RigModules
+				fun on(module: io.github.psd2live.document.RigModule) = m.builds(module, config, recipeSubject)
+				fun value(module: io.github.psd2live.document.RigModule, knob: String) = config.recipe.value(module.id, knob) / 100f
 				val options = io.github.psd2live.core.fit.MouthOptions(
 					early = config.recipe.baseValue("mouth", "early") / 100f, formStrength = config.recipe.baseValue("mouth", "form") / 100f,
 					curve = if (config.mouthShape == "custom") config.mouthCurve else MouthCurve.preset(config.mouthShape),
@@ -619,9 +624,9 @@ object RigBuilder {
 
 		/** The brows of the `brow/fitted` base under [config], by side; empty when the recipe builds the brows another way. */
 		fun fittedBrows(config: PipelineConfig): Map<Side, io.github.psd2live.core.fit.BrowRig> {
-			if (config.recipe.base("brow") !== io.github.psd2live.core.recipe.RigModules.BROW_FITTED) return emptyMap()
+			if (config.recipe.base("brow") !== io.github.psd2live.document.RigModules.BROW_FITTED) return emptyMap()
 			return fittedBrows.getOrPut(Identity(config)) {
-				val m = io.github.psd2live.core.recipe.RigModules
+				val m = io.github.psd2live.document.RigModules
 				val options = io.github.psd2live.core.fit.BrowOptions(
 					shape = m.builds(m.BROW_SHAPE, config, recipeSubject), shapeStrength = config.recipe.value(m.BROW_SHAPE.id, "strength") / 100f,
 					blink = m.builds(m.BROW_BLINK, config, recipeSubject), blinkDip = config.recipe.value(m.BROW_BLINK.id, "dip") / 100f,
@@ -767,7 +772,7 @@ object RigBuilder {
 	 * Call it once per rig build and keep the result: two contexts derived from different analyses
 	 * describe the same deformers' frames only while every layer bound that feeds them is unchanged.
 	 */
-	/** One feature handle where it sits on the canvas ([io.github.psd2live.core.fit.FeatureHandles]). */
+	/** One feature handle where it sits on the canvas ([io.github.psd2live.document.FeatureHandles]). */
 	data class FeatureHandle(val feature: String, val handle: String, val x: Float, val y: Float)
 
 	/**
@@ -861,8 +866,8 @@ object RigBuilder {
 			config.rigEdits.skeleton?.enabled != true && config.rigEdits.warpEdits.isEmpty()) {
 			"Source skin measurements require unedited native source framing"
 		}
-		val modules = io.github.psd2live.core.recipe.RigModules
-		val subject = io.github.psd2live.core.recipe.RecipeSubject.of(analysis)
+		val modules = io.github.psd2live.document.RigModules
+		val subject = RecipeSubject.of(analysis)
 		require(listOf(modules.OUTFIT_SKIRT, modules.OUTFIT_RIBBONS, modules.OUTFIT_CREATURE).none {
 			modules.builds(it, config, subject)
 		}) { "Source skin measurements do not provide clothing or creature chain parents" }
@@ -1073,7 +1078,7 @@ object RigBuilder {
 
     /** Mesh-local expressions and lip artwork do not change the shared deformer scaffold. */
     private fun deformerConfig(config: PipelineConfig): PipelineConfig {
-        val m = io.github.psd2live.core.recipe.RigModules
+        val m = io.github.psd2live.document.RigModules
         val modules = setOf(m.FACE_DEPTH_TURN.id, m.EYE_GAZE_LID.id, m.BODY_ARMS.id,
             m.OUTFIT_SKIRT.id, m.OUTFIT_RIBBONS.id, m.OUTFIT_CREATURE.id)
         return PipelineConfig(bodyStrength = config.bodyStrength, headTurnStrength = config.headTurnStrength,
@@ -1296,9 +1301,9 @@ object RigBuilder {
             if (type == LayerType.PRESET || parameter.isBlank()) null else
                 ExpressionChannels.Layer(parameter, if (type == LayerType.SWITCH) override?.switchId ?: layer.semantic.switchId else null)
         }
-        val modules = io.github.psd2live.core.recipe.RigModules
+        val modules = io.github.psd2live.document.RigModules
         return ExpressionChannels.catalog(layers, modules.builds(modules.EXPRESSION_TOGGLES, config,
-            io.github.psd2live.core.recipe.RecipeSubject.of(analysis)))
+            RecipeSubject.of(analysis)))
     }
 
     private fun sourceChannels(layer: ClassifiedLayer, context: RigContext, config: PipelineConfig,
@@ -1329,9 +1334,9 @@ object RigBuilder {
             fittedMouth != null && layer.semantic.tag in setOf(SemanticTag.MOUTH, SemanticTag.MOUTH_OPEN) && (layer.semantic.role != null || layer.source.clipped) && fittedMouth.covers(layer) &&
             fittedMouth.follow(layer).let { it == io.github.psd2live.algorithms.binding.MouthRig.Follow.DEEP || it == io.github.psd2live.algorithms.binding.MouthRig.Follow.INSIDE ||
                 it == io.github.psd2live.algorithms.binding.MouthRig.Follow.OPENING }
-        val skinClip = io.github.psd2live.core.recipe.RigModules.let { it.builds(it.FACE_SKIN_CLIP, config, io.github.psd2live.core.recipe.RecipeSubject.of(context.analysis)) }
+        val skinClip = io.github.psd2live.document.RigModules.let { it.builds(it.FACE_SKIN_CLIP, config, RecipeSubject.of(context.analysis)) }
         val faceMasks = if (!skinClip) emptyList() else maskSources.filter { classifiedByDrawable.getValue(it.id).semantic.tag == SemanticTag.FACE }
-        val neckClip = io.github.psd2live.core.recipe.RigModules.let { it.builds(it.FACE_NECK, config, io.github.psd2live.core.recipe.RecipeSubject.of(context.analysis)) }
+        val neckClip = io.github.psd2live.document.RigModules.let { it.builds(it.FACE_NECK, config, RecipeSubject.of(context.analysis)) }
         val neckMasks = if (!neckClip) emptyList() else maskSources.filter { classifiedByDrawable.getValue(it.id).semantic.let { s -> s.tag == SemanticTag.NECK && s.role == null } }
         val faceBounds = faceMasks.map { classifiedByDrawable.getValue(it.id).bounds }.reduceOrNull(Bounds::union)
         // A skin overlay mostly on the face: blush, shading, the bangs' shadow. One reaching well past it is something else.
@@ -2175,7 +2180,7 @@ object RigBuilder {
 				layerVisibility(config, lip.source.id.raw, lip.source.visible))
 		} }
 		val key = listOf(owner, layer.source.id.raw, Identity(parts), parentFrame, lips, meshConfig, io.github.psd2live.i18n.I18n.currentLanguage.tag, rig?.fit, rig?.options,
-			turn?.let { config.recipe.value(io.github.psd2live.core.recipe.RigModules.FACE_DEPTH_TURN.id, "turn") to config.recipe.value(io.github.psd2live.core.recipe.RigModules.FACE_DEPTH_TURN.id, "depth") })
+			turn?.let { config.recipe.value(io.github.psd2live.document.RigModules.FACE_DEPTH_TURN.id, "turn") to config.recipe.value(io.github.psd2live.document.RigModules.FACE_DEPTH_TURN.id, "depth") })
 		// A kept lip carries the layer of the build that made it; hand out this build's layer of the same content.
 		return stages.get(RigStageCache.LIPS, 64, key, build).map { lip ->
 			val current = generatedLips[lip.layer.source.id.raw] ?: lip.layer
@@ -2198,8 +2203,8 @@ object RigBuilder {
 
 	/** Animal ears, tails and wings (`outfit.creature`); a skeleton moving tails and wings keeps them. */
 	private fun creatureChains(analysis: PipelineAnalysis, config: PipelineConfig): List<io.github.psd2live.core.fit.HairChain> {
-		val m = io.github.psd2live.core.recipe.RigModules
-		if (config.meshOnly || !m.builds(m.OUTFIT_CREATURE, config, io.github.psd2live.core.recipe.RecipeSubject.of(analysis))) return emptyList()
+		val m = io.github.psd2live.document.RigModules
+		if (config.meshOnly || !m.builds(m.OUTFIT_CREATURE, config, RecipeSubject.of(analysis))) return emptyList()
 		val skeleton = config.rigEdits.skeleton?.enabled == true
 		val swing = config.recipe.value(m.OUTFIT_CREATURE.id, "swing") / 100f
 		return io.github.psd2live.core.fit.HairChain.plan(analysis.layers, Float.MAX_VALUE, { kind, frame ->
@@ -2215,8 +2220,8 @@ object RigBuilder {
 	 */
 	private fun clothChains(analysis: PipelineAnalysis, config: PipelineConfig): List<io.github.psd2live.core.fit.HairChain> {
 		if (config.meshOnly) return emptyList()
-		val m = io.github.psd2live.core.recipe.RigModules
-		val subject = io.github.psd2live.core.recipe.RecipeSubject.of(analysis)
+		val m = io.github.psd2live.document.RigModules
+		val subject = RecipeSubject.of(analysis)
 		val skirt = m.builds(m.OUTFIT_SKIRT, config, subject); val ribbons = m.builds(m.OUTFIT_RIBBONS, config, subject)
 		if (!skirt && !ribbons) return emptyList()
 		return io.github.psd2live.core.fit.HairChain.plan(analysis.layers, Float.MAX_VALUE, { kind, frame ->
@@ -2233,7 +2238,7 @@ object RigBuilder {
 	}
 
 	private fun hairOnlyChains(analysis: PipelineAnalysis, faceRig: NinePoseFaceRig, config: PipelineConfig): List<io.github.psd2live.core.fit.HairChain> {
-		if (config.recipe.base("hair") !== io.github.psd2live.core.recipe.RigModules.HAIR_CHAINS || config.meshOnly) return emptyList()
+		if (config.recipe.base("hair") !== io.github.psd2live.document.RigModules.HAIR_CHAINS || config.meshOnly) return emptyList()
 		val layers = analysis.layers.filter { layer ->
 			!(layer.semantic.tag == SemanticTag.FRONT_HAIR && config.hairSimulationFront) && !(layer.semantic.tag == SemanticTag.BACK_HAIR && config.hairSimulationBack)
 		}.map { it.riggedIn(analysis.anchors, faceRig.coordinateSpace) }
@@ -2259,7 +2264,7 @@ object RigBuilder {
 
 	private fun withoutLegacyHairSway(puppet: PuppetModel, config: PipelineConfig): PuppetModel {
 		var model = puppet
-		val chains = config.recipe.base("hair") === io.github.psd2live.core.recipe.RigModules.HAIR_CHAINS && !config.meshOnly
+		val chains = config.recipe.base("hair") === io.github.psd2live.document.RigModules.HAIR_CHAINS && !config.meshOnly
 		if (config.hairSimulationFront || chains && model.deformers.any { it.id == frontHairPhysicsWarpId }) {
 			model = model.withParameterDeleted(StandardParameters.HAIR_FRONT).withDeformerDeleted(frontHairPhysicsWarpId)
 		}
@@ -2570,7 +2575,7 @@ object RigBuilder {
 			MeshResolution.input(layer.source, config.meshTrace, MeshResolution.unitScale(config, context.analysis.source), config.meshAlphaCoverage).key,
 			rigLayer.bounds, rigLayer.centroidX, rigLayer.centroidY, parentId, parentFrame, headSpace,
 			listOf(rigLayer.semantic, if (eyeGeometry) faceSignature(context.faceRig) else null, localEyes, localBrow, localMouth, context.headTurn(config)?.let {
-				listOf(faceSignature(context.faceRig), headShell(rigLayer), io.github.psd2live.core.recipe.RigModules.FACE_DEPTH_TURN.let { m ->
+				listOf(faceSignature(context.faceRig), headShell(rigLayer), io.github.psd2live.document.RigModules.FACE_DEPTH_TURN.let { m ->
 					m.knobs.map { config.recipe.value(m.id, it.id) } }, config.headTurnStrength, styledFace, styledTurn)
 			}),
 			matchingEyeWhiteBounds(rigLayer, context.eyeWhiteLayers),
@@ -3041,7 +3046,7 @@ object RigBuilder {
 					config,
 				)
 				deformers += irisShape
-				deformers += gazeWarp(irisRegion, irisShape.id, facePartId, config.rigTuning, io.github.psd2live.core.recipe.RigModules.let { it.builds(it.EYE_GAZE_LID, config, io.github.psd2live.core.recipe.RecipeSubject.of(analysis)) })
+				deformers += gazeWarp(irisRegion, irisShape.id, facePartId, config.rigTuning, io.github.psd2live.document.RigModules.let { it.builds(it.EYE_GAZE_LID, config, RecipeSubject.of(analysis)) })
 			}
 			frontHair?.let { frame ->
 				deformers += hairFollowWarp(
@@ -3172,7 +3177,7 @@ object RigBuilder {
 					for (id in arm.layerIds) pairedParentByLayerId[id] = arm.warp.id to arm.bounds
 				}
 			} else {
-				val armSwing = io.github.psd2live.core.recipe.RigModules.let { it.builds(it.BODY_ARMS, config, io.github.psd2live.core.recipe.RecipeSubject.of(analysis)) }
+				val armSwing = io.github.psd2live.document.RigModules.let { it.builds(it.BODY_ARMS, config, RecipeSubject.of(analysis)) }
 				deformers += armHangWarps(analysis, stance, rigLayerById, deformers, pairedParentByLayerId, pairFrames, bodyPartId, armSwing, ::parent)
 			}
 		}
@@ -3334,14 +3339,14 @@ object RigBuilder {
 
 	/** The head turning in depth under [config] (`face.depth-turn`), or null when the recipe leaves it out. */
 	private fun headTurnOf(analysis: PipelineAnalysis, faceRig: NinePoseFaceRig, config: PipelineConfig): io.github.psd2live.core.fit.HeadTurn? {
-		val m = io.github.psd2live.core.recipe.RigModules
-		if (!m.builds(m.FACE_DEPTH_TURN, config, io.github.psd2live.core.recipe.RecipeSubject.of(analysis))) return null
+		val m = io.github.psd2live.document.RigModules
+		if (!m.builds(m.FACE_DEPTH_TURN, config, RecipeSubject.of(analysis))) return null
 		val shell = headTurnMeasurements(faceRig, config)
 		return io.github.psd2live.core.fit.HeadTurn(shell[0], shell[1], shell[2], shell[3], shell[4], shell[5], shell[6])
 	}
 
 	internal fun headTurnMeasurements(faceRig: NinePoseFaceRig, config: PipelineConfig): List<Float> {
-		val depth = io.github.psd2live.core.recipe.RigModules.FACE_DEPTH_TURN.id
+		val depth = io.github.psd2live.document.RigModules.FACE_DEPTH_TURN.id
 		return listOf(faceRig.centerX, faceRig.centerY, faceRig.radiusX, faceRig.radiusY,
 			config.recipe.value(depth, "turn") / 100f * config.headTurnStrength,
 			config.recipe.value(depth, "depth") / 100f, faceRig.chinY)
@@ -3888,8 +3893,8 @@ object RigBuilder {
 	private fun neckShapes(layer: ClassifiedLayer, positions: FloatArray, frame: Bounds, context: RigContext, config: PipelineConfig):
 		List<org.umamo.runtime.model.BlendShapeBinding<org.umamo.runtime.model.MeshForm>> {
 		if (layer.semantic.tag != SemanticTag.NECK) return emptyList()
-		val m = io.github.psd2live.core.recipe.RigModules
-		if (!m.builds(m.FACE_NECK, config, io.github.psd2live.core.recipe.RecipeSubject.of(context.analysis))) return emptyList()
+		val m = io.github.psd2live.document.RigModules
+		if (!m.builds(m.FACE_NECK, config, RecipeSubject.of(context.analysis))) return emptyList()
 		val (px, py) = context.faceRig.coordinateSpace.toCanvas(context.faceRig.centerX, context.faceRig.mouthLineY)
 		val neck = context.analysis.layers.filter { it.semantic.tag == SemanticTag.NECK && it.semantic.role == null && it.opaquePixels > 0 }
 			.map { it.bounds }.reduceOrNull(Bounds::union) ?: layer.bounds
@@ -3930,8 +3935,8 @@ object RigBuilder {
 		if (layer.semantic.tag != SemanticTag.TOPWEAR && layer.semantic.tag != SemanticTag.NECKWEAR) return emptyList()
 		if (layer.semantic.role == PartRole.SLEEVE || layer.semantic.role == PartRole.SKIRT || layer.semantic.role == PartRole.RIBBON ||
 			layer.semantic.role == PartRole.PENDANT) return emptyList()
-		val m = io.github.psd2live.core.recipe.RigModules
-		if (!m.builds(m.BODY_BUST, config, io.github.psd2live.core.recipe.RecipeSubject.of(context.analysis))) return emptyList()
+		val m = io.github.psd2live.document.RigModules
+		if (!m.builds(m.BODY_BUST, config, RecipeSubject.of(context.analysis))) return emptyList()
 		val torso = context.stance.torso
 		return io.github.psd2live.core.fit.BustRig(torso.centerX, torso.shoulderY, torso.waistY, torso.halfWidth, config.recipe.value(m.BODY_BUST.id, "bounce") / 100f)
 			.shapes(positions, frame, ParameterId("ParamBustY"), ParameterId("ParamBustX"), rigid = layer.semantic.role == PartRole.RIGID)
@@ -4093,8 +4098,8 @@ object RigBuilder {
 	 * highlights going out.
 	 */
 	private fun withMoodChannels(grids: ChannelGrids, context: RigContext, config: PipelineConfig, layer: ClassifiedLayer): ChannelGrids {
-		val m = io.github.psd2live.core.recipe.RigModules
-		val subject = io.github.psd2live.core.recipe.RecipeSubject.of(context.analysis)
+		val m = io.github.psd2live.document.RigModules
+		val subject = RecipeSubject.of(context.analysis)
 		val cheek = m.builds(m.EXPRESSION_CHEEK, config, subject); val gloom = m.builds(m.EXPRESSION_GLOOM, config, subject)
 		if (!cheek && !gloom) return grids
 		val tag = layer.semantic.tag; val role = layer.semantic.role
@@ -4579,10 +4584,10 @@ object RigBuilder {
 		}
 	}
 
-	/** The parameters the rig modules [config] builds add ([io.github.psd2live.core.recipe.RigModules.parameters]). */
+	/** The parameters the rig modules [config] builds add ([io.github.psd2live.document.RigModules.parameters]). */
 	internal fun moduleParameters(context: RigContext, config: PipelineConfig, chains: List<io.github.psd2live.core.fit.HairChain>): List<Parameter> {
 		val eyesFitted = context.fittedEyes(config)?.rigs?.isNotEmpty() == true
-		return io.github.psd2live.core.recipe.RigModules.parameters(config, io.github.psd2live.core.recipe.RecipeSubject.of(context.analysis))
+		return io.github.psd2live.document.RigModules.parameters(config, RecipeSubject.of(context.analysis))
 			.filter { eyesFitted || !it.id.startsWith("ParamEye") }
 			.map { Parameter(ParameterId(it.id), tr(it.nameKey), it.min, it.max, it.default) } +
 			chainParameters(chains)
@@ -4875,7 +4880,7 @@ object RigBuilder {
 		// Content keys: unrelated recipe modules must not solve the same facial lattices again.
 		val key = listOf(deformers.map(io.github.psd2live.bridge.PuppetIr::deformerToIr),
 			context.head, context.face, faceSignature(context.faceRig), config.rigTuning, config.headTurnStrength,
-			io.github.psd2live.core.recipe.RigModules.turnStyle(config), marks.points, marks.contour, marks.measures,
+			RigModules.turnStyle(config), marks.points, marks.contour, marks.measures,
 			context.fittedEyes(config)?.fitting?.fits.orEmpty().keys, context.fittedBrows(config).keys,
 			deformers.map { it.parent?.let { parent -> context.resolveFrame(parent, config) } }, context.underFace)
 		return stages.get("face-turn", 64, key) {

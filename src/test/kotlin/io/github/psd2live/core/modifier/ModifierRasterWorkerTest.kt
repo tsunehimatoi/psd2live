@@ -2,7 +2,7 @@ package io.github.psd2live.core.modifier
 
 import io.github.psd2live.algorithm.worker.AlgorithmChanges
 import io.github.psd2live.algorithm.worker.AlgorithmObjects
-import io.github.psd2live.core.PipelineConfig
+import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.format.model.*
 import kotlinx.serialization.json.*
 import java.nio.file.Files

@@ -1,18 +1,19 @@
 package io.github.psd2live.core.modifier
 
+import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.binding.EyeFittedInputs
 import io.github.psd2live.algorithms.binding.ScaffoldBinding
 import io.github.psd2live.algorithms.binding.ScaffoldBranchesContext
 import io.github.psd2live.algorithms.binding.ScaffoldFramesContext
 import io.github.psd2live.algorithms.binding.ScaffoldHead
 import io.github.psd2live.core.*
-import io.github.psd2live.core.recipe.BaseChoice
-import io.github.psd2live.core.recipe.ModuleChoice
-import io.github.psd2live.core.recipe.RigModules
-import io.github.psd2live.core.recipe.RigRecipe
+import io.github.psd2live.document.BaseChoice
+import io.github.psd2live.document.ModuleChoice
+import io.github.psd2live.document.RigModules
+import io.github.psd2live.document.RigRecipe
 import io.github.psd2live.core.fit.EyeArtworkFitting
 import io.github.psd2live.core.fit.EyeOpeningAssociation
-import io.github.psd2live.project.WorkspaceSettingsCodec
+import io.github.psd2live.document.WorkspaceSettingsCodec
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonArray
@@ -113,7 +114,7 @@ internal object RigFittedEyeSource {
         require(structure.version == 2) { "Fitted eye v3 requires a version 2 source scaffold" }
         val ordinary = owner.scaffoldContext(structure)
         val options = structure.config
-        val corrections = io.github.psd2live.project.WorkspaceSettingsCodec.decodeRecipe(options["corrections"])
+        val corrections = io.github.psd2live.document.WorkspaceSettingsCodec.decodeRecipe(options["corrections"])
         val fitted = owner.sourceConfig().copy(
             recipe = RigRecipe(true, bases = mapOf("eye" to BaseChoice("eye/fitted", instance.version)),
                 modules = RigModules.modules.associate { it.id to ModuleChoice(false) },

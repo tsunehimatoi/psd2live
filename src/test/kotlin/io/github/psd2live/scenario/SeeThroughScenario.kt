@@ -3,14 +3,14 @@ package io.github.psd2live.scenario
 import io.github.psd2live.application.WorkspaceFailure
 import io.github.psd2live.algorithms.binding.ScaffoldHead
 import io.github.psd2live.core.IrGeometryEvaluator
-import io.github.psd2live.core.PipelineConfig
+import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.core.RigIrCompiler
 import io.github.psd2live.core.SeeThroughLayers
-import io.github.psd2live.core.Side
+import io.github.psd2live.document.Side
 import io.github.psd2live.format.eval.NativeGeometryEvaluator
 import io.github.psd2live.format.eval.P2lRuntime
-import io.github.psd2live.project.WorkspaceSourceLayer
-import io.github.psd2live.project.WorkspaceSettingsCodec
+import io.github.psd2live.document.WorkspaceSourceLayer
+import io.github.psd2live.document.WorkspaceSettingsCodec
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -47,7 +47,7 @@ class SeeThroughScenario {
 		val original = document.source.layers.single { it.id.raw == "brow_l" } as WorkspaceSourceLayer
 		val cover = original.copy(id = LayerId("brow_cover"), name = "eyebrow cover-l", order = 0, opacity = .5f)
 		val detail = original.copy(id = LayerId("brow_detail"), name = "eyebrow detail-l", order = 1)
-		val source = io.github.psd2live.project.WorkspaceSourceArt(document.source.widthPx, document.source.heightPx,
+		val source = io.github.psd2live.document.WorkspaceSourceArt(document.source.widthPx, document.source.heightPx,
 			listOf(cover, detail) + document.source.layers, document.source.groups)
 		Studio.run(temp, document.copy(source = source)) {
 			val brow = puppet.drawables.single { it.id.raw == mesh("brow_l") }
@@ -79,7 +79,7 @@ class SeeThroughScenario {
 		val document = Characters.browed()
 		val fringe = document.source.layers.single { it.id.raw == "front_hair" } as WorkspaceSourceLayer
 		val shadow = fringe.copy(id = LayerId("fringe_shadow"), name = "发阴影软边", groupPath = "face", opacity = .4f)
-		val source = io.github.psd2live.project.WorkspaceSourceArt(document.source.widthPx, document.source.heightPx,
+		val source = io.github.psd2live.document.WorkspaceSourceArt(document.source.widthPx, document.source.heightPx,
 			listOf(shadow) + document.source.layers, document.source.groups)
 		Studio.run(temp, document.copy(source = source)) {
 			val projected = mesh("fringe_shadow")

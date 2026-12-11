@@ -1,5 +1,6 @@
 package io.github.psd2live.scenario
 
+import io.github.psd2live.document.*
 import io.github.psd2live.application.WorkspaceMaterialFiles
 import io.github.psd2live.application.WorkspaceMaterialStaging
 import io.github.psd2live.application.WorkspaceRenderSession
@@ -54,7 +55,7 @@ class ReferenceLayoutScenario {
 		expect("placed", placed.canvasRect() == place) { "the close-up did not land on the reference: ${placed.canvasRect()} vs $place" }
 
 		val render = WorkspaceRenderSession(runtime.read(), { it })
-		val frame = WorkspaceViewFrame.CanvasRect(io.github.psd2live.core.Bounds(0f, 0f, width, height))
+		val frame = WorkspaceViewFrame.CanvasRect(io.github.psd2live.document.Bounds(0f, 0f, width, height))
 		fun view(reference: WorkspaceViewReference?, density: Boolean = false) = runBlocking {
 			render.renderModel(WorkspaceModelViewRequest(includeLayerIds = setOf("close"), frame = frame, reference = reference, density = density,
 				output = WorkspaceViewOutputSpec(targetLongEdge = 256)))

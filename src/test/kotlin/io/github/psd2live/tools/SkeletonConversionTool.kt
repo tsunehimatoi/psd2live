@@ -1,9 +1,12 @@
 package io.github.psd2live.tools
 
+import io.github.psd2live.document.*
+import io.github.psd2live.algorithms.motion.*
+import io.github.psd2live.algorithms.physics.*
 import io.github.psd2live.application.WorkspaceModifierConversionMismatch
 import io.github.psd2live.core.*
 import io.github.psd2live.project.WorkspaceDocument
-import io.github.psd2live.project.WorkspaceSettingsCodec
+import io.github.psd2live.document.WorkspaceSettingsCodec
 import io.github.psd2live.scenario.Studio
 import io.github.psd2live.scenario.req
 import org.junit.jupiter.api.io.TempDir
@@ -23,7 +26,7 @@ class SkeletonConversionTool {
         val mesh = mode == "mesh"
         val upgrade = mode == "upgrade"
         val plain = PSD2LivePipeline().buildPreview(sample.path, PipelineConfig(
-            meshOnly = mesh, recipe = if (legacy) io.github.psd2live.core.recipe.RigRecipe.Legacy else PipelineConfig().recipe))
+            meshOnly = mesh, recipe = if (legacy) io.github.psd2live.document.RigRecipe.Legacy else PipelineConfig().recipe))
         val automatic = SkeletonAutoBuilder.build(plain.analysis, plain.rig)
         val tail = System.getenv("PSD2LIVE_TEST_TAIL") == "1"
         val baseSpec = if (!tail) automatic else {
@@ -57,7 +60,7 @@ class SkeletonConversionTool {
                     "kind" to "lateral", "parameters" to listOf("ParamSwingProbe"), "physics_enabled" to false))
                 val cloth = puppet.drawables.first { it.mesh != null && it.id.raw.contains("wear", ignoreCase = true) &&
                     it.id.raw !in SkeletonCanvasSkin.boundMeshes(now.document.rigEdits) }
-                val sim = io.github.psd2live.core.sim.RigSimEdit("cloth_probe", "Cloth", io.github.psd2live.core.sim.SimKind.CLOTH,
+                val sim = io.github.psd2live.algorithms.simulation.RigSimEdit("cloth_probe", "Cloth", io.github.psd2live.algorithms.simulation.SimKind.CLOTH,
                     listOf(cloth.id.raw), inputs = listOf(PhysicsInput("ParamAngleX")))
                 edit("author simulation", "simulation_put", sim.toJson())
                 check(now.document.rigEdits.simEdits.single().bake != null)

@@ -4,8 +4,8 @@ import io.github.psd2live.application.WorkspaceDocumentOperation
 import io.github.psd2live.application.WorkspacePreviewBuilder
 import io.github.psd2live.application.WorkspaceShadowEdits
 import io.github.psd2live.application.shadowPortrait
-import io.github.psd2live.core.Bounds
-import io.github.psd2live.project.WorkspaceSettingsCodec
+import io.github.psd2live.document.Bounds
+import io.github.psd2live.document.WorkspaceSettingsCodec
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put

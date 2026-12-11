@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import io.github.psd2live.core.fit.EyeArtworkFitting
 import io.github.psd2live.core.fit.EyeFit
 import io.github.psd2live.core.fit.EyePrimitive
@@ -10,8 +11,8 @@ import io.github.psd2live.core.fit.EyeModules
 import io.github.psd2live.core.fit.EyeOptions
 import io.github.psd2live.core.fit.EyeFitting
 import io.github.psd2live.core.fit.FittedEyes
-import io.github.psd2live.core.recipe.EyePartOverride
-import io.github.psd2live.project.WorkspaceSourceLayer
+import io.github.psd2live.document.EyePartOverride
+import io.github.psd2live.document.WorkspaceSourceLayer
 import org.umamo.format.art.*
 import kotlin.math.PI
 import kotlin.math.abs

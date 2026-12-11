@@ -28,7 +28,7 @@ import io.github.psd2live.project.WorkspaceViewFrame
 import io.github.psd2live.project.WorkspaceViewOutputSpec
 import io.github.psd2live.project.WorkspaceMutationResult
 
-import io.github.psd2live.core.Bounds
+import io.github.psd2live.document.Bounds
 import kotlinx.serialization.json.*
 import java.util.Base64
 

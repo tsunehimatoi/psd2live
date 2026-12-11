@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.binding.DepthTurnInputs
 import io.github.psd2live.algorithms.binding.DepthTurnMotion
 import io.github.psd2live.core.fit.BrowFit
@@ -7,7 +8,7 @@ import io.github.psd2live.core.fit.EyeFit
 import io.github.psd2live.core.fit.EyeFitting
 import io.github.psd2live.core.fit.TurnStyle
 import io.github.psd2live.core.fit.FaceLandmarking
-import io.github.psd2live.project.WorkspaceSourceLayer
+import io.github.psd2live.document.WorkspaceSourceLayer
 import org.umamo.format.art.*
 import kotlin.test.Test
 import kotlin.test.assertEquals

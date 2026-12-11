@@ -39,7 +39,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.i18n.tr
-import io.github.psd2live.core.ComponentPalette
+import io.github.psd2live.document.ComponentPalette
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.theme.LocalToolColors

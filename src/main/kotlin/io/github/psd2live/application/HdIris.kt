@@ -2,7 +2,7 @@ package io.github.psd2live.application
 
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.project.DrawingKit
-import io.github.psd2live.project.LayerCanvasRect
+import io.github.psd2live.document.LayerCanvasRect
 import org.umamo.format.art.LayerRaster
 import java.awt.geom.Area
 import java.awt.geom.Path2D

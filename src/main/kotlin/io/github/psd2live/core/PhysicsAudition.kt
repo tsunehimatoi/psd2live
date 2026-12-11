@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.algorithms.physics.*
 /** Copied selected-group frame. No engine, mutable particle array or drag escapes the processor. */
 internal data class PhysicsAuditionFrame(
     val setting: RigPhysicsEdit,

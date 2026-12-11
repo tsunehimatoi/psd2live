@@ -1,6 +1,10 @@
-package io.github.psd2live.core.sim
+package io.github.psd2live.algorithms.simulation
 
-import io.github.psd2live.core.PhysicsInput
+import io.github.psd2live.algorithms.physics.PhysicsInput
+import io.github.psd2live.algorithms.physics.PhysicsSourceType
+import io.github.psd2live.core.sim.SimGenerator
+import io.github.psd2live.core.sim.SimMeshTextureDirections
+import io.github.psd2live.core.sim.SimTextureDirections
 import kotlinx.serialization.json.*
 import org.umamo.runtime.model.Glue
 import org.umamo.runtime.model.VertexGroupKind
@@ -413,13 +417,13 @@ data class RigSimEdit(
          */
         fun defaultInputs(available: Set<String>?, kind: SimKind? = null): List<PhysicsInput> =
             listOf(
-                PhysicsInput("ParamAngleX", 60f, io.github.psd2live.core.PhysicsSourceType.X),
-                PhysicsInput("ParamAngleZ", 60f, io.github.psd2live.core.PhysicsSourceType.ANGLE),
-                PhysicsInput("ParamBodyAngleX", 40f, io.github.psd2live.core.PhysicsSourceType.X),
-                PhysicsInput("ParamBodyAngleZ", 40f, io.github.psd2live.core.PhysicsSourceType.ANGLE),
+                PhysicsInput("ParamAngleX", 60f, PhysicsSourceType.X),
+                PhysicsInput("ParamAngleZ", 60f, PhysicsSourceType.ANGLE),
+                PhysicsInput("ParamBodyAngleX", 40f, PhysicsSourceType.X),
+                PhysicsInput("ParamBodyAngleZ", 40f, PhysicsSourceType.ANGLE),
             ).filter { available == null || it.parameter in available } +
                 VERTICAL_INPUTS.filter { (available == null || it in available) && (kind != SimKind.CLOTH || it == CLOTH_VERTICAL_INPUT) }
-                    .map { PhysicsInput(it, 40f, io.github.psd2live.core.PhysicsSourceType.X) }
+                    .map { PhysicsInput(it, 40f, PhysicsSourceType.X) }
 
         val VERTICAL_INPUTS = listOf("ParamAngleY", "ParamBodyAngleY", "ParamBodyLean")
 

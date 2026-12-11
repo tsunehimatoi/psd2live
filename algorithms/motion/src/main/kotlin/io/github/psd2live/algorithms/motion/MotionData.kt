@@ -1,4 +1,4 @@
-package io.github.psd2live.core
+package io.github.psd2live.algorithms.motion
 
 import kotlinx.serialization.json.*
 import kotlin.math.abs

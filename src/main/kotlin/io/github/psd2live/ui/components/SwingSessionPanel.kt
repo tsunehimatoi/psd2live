@@ -13,11 +13,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.psd2live.core.RigSwingEdit
-import io.github.psd2live.core.SwingFulcrum
-import io.github.psd2live.core.SwingKind
-import io.github.psd2live.core.SwingPhysics
-import io.github.psd2live.core.SwingPreset
+import io.github.psd2live.algorithms.swing.RigSwingEdit
+import io.github.psd2live.algorithms.swing.SwingFulcrum
+import io.github.psd2live.algorithms.swing.SwingKind
+import io.github.psd2live.algorithms.swing.SwingPhysics
+import io.github.psd2live.algorithms.swing.SwingPreset
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.theme.LocalToolColors

@@ -45,11 +45,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.psd2live.core.BoneRole
-import io.github.psd2live.core.SkeletonBone
+import io.github.psd2live.document.BoneRole
+import io.github.psd2live.document.SkeletonBone
 import io.github.psd2live.core.SkeletonRig
-import io.github.psd2live.core.SkeletonSampling
-import io.github.psd2live.core.SkeletonSpec
+import io.github.psd2live.document.SkeletonSampling
+import io.github.psd2live.document.SkeletonSpec
 import io.github.psd2live.core.SkeletonWeights
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.CanvasEditor

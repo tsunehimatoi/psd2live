@@ -1,8 +1,9 @@
 package io.github.psd2live.tools
 
+import io.github.psd2live.document.*
 import io.github.psd2live.application.WorkspaceStructureMeshEdits
 import io.github.psd2live.core.*
-import io.github.psd2live.core.mesh.structure.StructureKind
+import io.github.psd2live.document.interior.StructureKind
 import kotlinx.serialization.json.*
 import java.awt.BasicStroke
 import java.awt.Color

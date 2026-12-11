@@ -1,8 +1,8 @@
 package io.github.psd2live.core.fit
 
 import io.github.psd2live.core.ClassifiedLayer
-import io.github.psd2live.core.SemanticTag
-import io.github.psd2live.core.Side
+import io.github.psd2live.document.SemanticTag
+import io.github.psd2live.document.Side
 import io.github.psd2live.core.modifier.RigSourceCapture
 
 typealias EyeFit = io.github.psd2live.algorithms.binding.EyeFit

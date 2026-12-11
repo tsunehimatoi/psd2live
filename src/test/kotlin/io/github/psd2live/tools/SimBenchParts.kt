@@ -1,15 +1,16 @@
 package io.github.psd2live.tools
 
+import io.github.psd2live.core.applyTo
 import io.github.psd2live.core.PSD2LivePipeline
-import io.github.psd2live.core.PipelineConfig
+import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.core.PrimitiveSkins
-import io.github.psd2live.core.RigEditOverlay
-import io.github.psd2live.core.SemanticTag
+import io.github.psd2live.document.RigEditOverlay
+import io.github.psd2live.document.SemanticTag
 import io.github.psd2live.core.VertexGroupJournal
 import io.github.psd2live.core.sim.ModelPresets
-import io.github.psd2live.core.sim.RigSimEdit
+import io.github.psd2live.algorithms.simulation.RigSimEdit
 import io.github.psd2live.core.sim.SimAuthoring
-import io.github.psd2live.core.sim.SimKind
+import io.github.psd2live.algorithms.simulation.SimKind
 import org.umamo.render.eval.CpuDeformationEvaluator
 import org.umamo.runtime.model.PuppetModel
 import org.umamo.runtime.model.VertexGroup

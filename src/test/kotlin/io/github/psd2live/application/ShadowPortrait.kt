@@ -1,12 +1,12 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.core.PipelineConfig
-import io.github.psd2live.core.RigEditOverlay
+import io.github.psd2live.document.PipelineConfig
+import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.project.WorkspaceDocument
-import io.github.psd2live.project.WorkspaceSettingsCodec
-import io.github.psd2live.project.WorkspaceSourceArt
-import io.github.psd2live.project.WorkspaceSourceLayer
+import io.github.psd2live.document.WorkspaceSettingsCodec
+import io.github.psd2live.document.WorkspaceSourceArt
+import io.github.psd2live.document.WorkspaceSourceLayer
 import java.awt.Color
 import java.awt.Polygon
 import java.awt.RenderingHints

@@ -1,7 +1,7 @@
 package io.github.psd2live.tools
 
 import io.github.psd2live.core.RigCheckpoint
-import io.github.psd2live.core.RigEditOverlay
+import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.scenario.*
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.io.TempDir

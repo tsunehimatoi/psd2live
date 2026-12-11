@@ -1,11 +1,12 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import io.github.psd2live.application.WorkspacePreviewBuilder
 import io.github.psd2live.document.LayerCanvasRect
 import io.github.psd2live.document.WorkspaceSourceArt
 import io.github.psd2live.document.WorkspaceSourceLayer
 import io.github.psd2live.project.WorkspaceDocument
-import io.github.psd2live.project.WorkspaceSettingsCodec
+import io.github.psd2live.document.WorkspaceSettingsCodec
 import kotlinx.coroutines.runBlocking
 import org.umamo.format.art.ChannelMask
 import org.umamo.format.art.LayerBlend

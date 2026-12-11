@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.binding.*
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.format.model.*
@@ -13,7 +14,7 @@ class MouthSourceTopologyTest {
     @Test fun smallMouthKeepsItsMeshWhenBlankCanvasIsAdded() {
         val document = Characters.mouthed()
         fun sourceMesh(canvas: Int): MeshData {
-            val art = io.github.psd2live.project.WorkspaceSourceArt(canvas, canvas, document.source.layers, document.source.groups)
+            val art = io.github.psd2live.document.WorkspaceSourceArt(canvas, canvas, document.source.layers, document.source.groups)
             val config = document.rawConfig().copy(meshUnits = MeshUnits.DOCUMENT, mouthOutlineEnabled = false)
             val analysis = CharacterAnalyzer.analyze(art, config)
             val cache = PreviewMeshCache()

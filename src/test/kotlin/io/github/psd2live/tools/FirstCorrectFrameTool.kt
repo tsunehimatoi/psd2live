@@ -1,5 +1,6 @@
 package io.github.psd2live.tools
 
+import io.github.psd2live.document.*
 import io.github.psd2live.application.WorkspaceCapture
 import io.github.psd2live.application.WorkspaceRuntime
 import io.github.psd2live.core.*
@@ -7,6 +8,8 @@ import io.github.psd2live.document.WorkspaceSourceArt
 import io.github.psd2live.document.WorkspaceSourceLayer
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.render.*
+import io.github.psd2live.ui.build
+import io.github.psd2live.ui.toRenderSnapshot
 import kotlinx.serialization.json.*
 import org.lwjgl.glfw.GLFW.*
 import org.lwjgl.opengl.GL
@@ -120,7 +123,7 @@ class FirstCorrectFrameTool {
             val pose = RigCanvasSupport.evaluateExact(model)
             val visible = captured.document.source.layers.filter { captured.document.layerVisibility[it.id.raw] != false }
                 .mapTo(HashSet()) { it.id.raw }
-            CanvasScene(SIZE, SIZE, fixture.viewport, model, pose,
+            CanvasScene(SIZE, SIZE, fixture.viewport, model.toRenderSnapshot(), pose,
                 ArtworkDrawList.build(model, pose, ArtworkOptions(visibleLayerIds = visible)))
         }
         return RigBuildProfile.stage("first frame: draw and GPU readback") {
@@ -129,7 +132,7 @@ class FirstCorrectFrameTool {
                 val completed = System.nanoTime()
                 check(GL11.glGetError() == GL11.GL_NO_ERROR) { "OpenGL reported an error" }
                 check(bitmap.width == SIZE && bitmap.height == SIZE)
-                Readback(scene.model, fixture.centres.map { (x, y) -> bitmap.getColor(x, y) }, scene.draws.size, completed)
+                Readback(model, fixture.centres.map { (x, y) -> bitmap.getColor(x, y) }, scene.draws.size, completed)
             }
         }
     }

@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import io.github.psd2live.core.DeformPathTools
 import io.github.psd2live.core.RigGeometryTools
 import org.umamo.runtime.model.*
@@ -160,20 +161,7 @@ internal object RigInformationOverlay {
      * a different dimming than the lattice it belongs to - the two would then be able to disagree about
      * which deformer is selected.
      */
-    class WarpLayer(
-        val warp: Deformer.Warp,
-        val points: FloatArray,
-        val baseColor: Color,
-        val wireColor: Color,
-        val strokeWidth: Float,
-        val pointRadius: Int,
-        /** Selected or hovered - the deformer currently being worked on. */
-        val isActive: Boolean,
-        val isDimmed: Boolean,
-    ) {
-        /** The colour of the corner mark: brighter while the deformer is the one being worked on. */
-        fun accent(): Color = if (isActive) baseColor.brighter() else baseColor
-    }
+    typealias WarpLayer = io.github.psd2live.document.WarpLayer
 
     /**
      * Global rotation-deformer channel: pivot→tip needles in the same parent-composed space the
@@ -207,7 +195,7 @@ internal object RigInformationOverlay {
     }
 
     /** One rotation guide: its pivot and tip on screen and the colour it is drawn in. */
-    class RotationNeedle(val rotation: Deformer.Rotation, val pivot: RenderPoint, val tip: RenderPoint, val color: Color, val dimmed: Boolean)
+    typealias RotationNeedle = io.github.psd2live.document.RotationNeedle
 
     /** The rotation needles [paintRotations] draws, for the GPU guides to draw alike. */
     fun rotationNeedles(
@@ -311,25 +299,7 @@ internal object RigInformationOverlay {
      * One deform path as the guides draw it: its points and curve on screen, which points are corners, and the
      * look its selection, hover and dimming give it. Shared by the Java2D and GPU guides.
      */
-    class DeformPathLook(
-        val path: DeformPath,
-        val screenPoints: List<Pair<Float, Float>>,
-        val curvePoints: List<Pair<Float, Float>>,
-        val isSelected: Boolean,
-        val isHovered: Boolean,
-        val isDimmed: Boolean,
-        val curveColor: Color,
-        val strokeWidth: Float,
-        val drawWidth: Boolean,
-        val drawHardness: Boolean,
-        val outerRadiusPx: Float,
-        val innerRadiusPx: Float,
-    ) {
-        fun isCorner(i: Int) = path.points.getOrNull(i)?.corner == true
-        val haloColor: Color get() = if (isDimmed) Color(20, 20, 24, 25) else Color(20, 20, 24, 180)
-        fun pointRadius(): Int = if (isSelected || isHovered) 5 else if (isDimmed) 2 else 4
-        fun diamondSize(): Float = if (isSelected || isHovered) 6f else if (isDimmed) 3f else 4.5f
-    }
+    typealias DeformPathLook = io.github.psd2live.document.DeformPathLook
 
     fun deformPathLooks(
         model: PuppetModel,

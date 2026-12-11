@@ -2,7 +2,7 @@ package io.github.psd2live.application
 
 import io.github.psd2live.core.LayerSizeBudget
 import io.github.psd2live.project.DrawingKit
-import io.github.psd2live.project.LayerCanvasRect
+import io.github.psd2live.document.LayerCanvasRect
 import org.jetbrains.skia.Path
 import org.jetbrains.skia.PathMeasure
 import org.umamo.format.art.LayerRaster

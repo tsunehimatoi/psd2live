@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import io.github.psd2live.history.WorkspaceHistoryTree
 import io.github.psd2live.project.*
 import kotlinx.coroutines.runBlocking

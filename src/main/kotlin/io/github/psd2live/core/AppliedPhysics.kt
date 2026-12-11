@@ -1,5 +1,7 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
+import io.github.psd2live.algorithms.physics.*
 import io.github.psd2live.core.modifier.*
 
 /** Routes ordinary physics editing to materialized output at its original evaluation position. */

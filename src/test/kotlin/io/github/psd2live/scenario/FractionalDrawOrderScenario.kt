@@ -1,6 +1,6 @@
 package io.github.psd2live.scenario
 
-import io.github.psd2live.core.PipelineConfig
+import io.github.psd2live.document.PipelineConfig
 import org.junit.jupiter.api.io.TempDir
 import org.umamo.format.cmo3.Cmo3
 import org.umamo.format.cmo3.model.custom.CModelSource
@@ -45,9 +45,9 @@ class DrawOrderSpacingScenario {
 	@TempDir lateinit var temp: Path
 
 	@Test fun aDocumentWithoutTheSettingKeepsConsecutiveOrders() {
-		val legacy = io.github.psd2live.project.WorkspaceSettingsCodec.encode(PipelineConfig()).let { kotlinx.serialization.json.JsonObject(it - "drawOrderStep") }
-		kotlin.test.assertEquals(1, io.github.psd2live.project.WorkspaceSettingsCodec.decode(legacy).drawOrderStep)
-		kotlin.test.assertEquals(10, io.github.psd2live.project.WorkspaceSettingsCodec.decode(io.github.psd2live.project.WorkspaceSettingsCodec.encode(PipelineConfig())).drawOrderStep)
+		val legacy = io.github.psd2live.document.WorkspaceSettingsCodec.encode(PipelineConfig()).let { kotlinx.serialization.json.JsonObject(it - "drawOrderStep") }
+		kotlin.test.assertEquals(1, io.github.psd2live.document.WorkspaceSettingsCodec.decode(legacy).drawOrderStep)
+		kotlin.test.assertEquals(10, io.github.psd2live.document.WorkspaceSettingsCodec.decode(io.github.psd2live.document.WorkspaceSettingsCodec.encode(PipelineConfig())).drawOrderStep)
 		kotlin.test.assertEquals(listOf(10, 10, 5, 2, 1), listOf(1, 100, 101, 400, 900).map { io.github.psd2live.core.RigBuilder.generatedOrderStep(10, it) })
 	}
 }

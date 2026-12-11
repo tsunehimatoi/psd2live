@@ -1,20 +1,12 @@
 package io.github.psd2live.core.mesh.structure
 
+import io.github.psd2live.document.interior.*
 import io.github.psd2live.core.mesh.Point
 import io.github.psd2live.core.mesh.distance
 import io.github.psd2live.core.mesh.distanceSquaredToSegment
 import kotlin.math.*
 
-/** What a structure line most likely is; only the author decides that a line folds the material. */
-internal enum class StructureKind {
-	/** A crease: a dark stroke with free or tapered ends or shading on one side, or the axis of a shadow wedge. */
-	FOLD,
-	/** The boundary of a shading tone. */
-	SHADE,
-	/** A printed or drawn line: colour boundaries, closed rings, evenly repeated strokes, trims along the outline. */
-	PATTERN,
-}
-
+import io.github.psd2live.document.interior.StructureKind
 /**
  * A polyline in source pixels (pixel centres at `i + 0.5`). [width] is the stroke scale the line was found at,
  * [freeEnds] the ends that stop inside the material (not at the outline or another line), and [banded] whether the

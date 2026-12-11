@@ -1,5 +1,7 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.algorithms.motion.*
+import io.github.psd2live.algorithms.physics.*
 import org.umamo.runtime.model.Parameter
 import org.umamo.runtime.model.ParameterId
 import kotlin.math.ceil

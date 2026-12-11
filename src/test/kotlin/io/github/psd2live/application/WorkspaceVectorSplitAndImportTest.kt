@@ -1,9 +1,9 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.core.PipelineConfig
+import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.project.DrawingKit
-import io.github.psd2live.project.LayerCanvasRect
-import io.github.psd2live.project.WorkspaceSettingsCodec
+import io.github.psd2live.document.LayerCanvasRect
+import io.github.psd2live.document.WorkspaceSettingsCodec
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject

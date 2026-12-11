@@ -7,7 +7,7 @@ import io.github.psd2live.application.WorkspaceHostPresentation
 import io.github.psd2live.application.WorkspacePreviewBuilder
 import io.github.psd2live.application.WorkspaceProjectStep
 import io.github.psd2live.core.RigIrCompiler
-import io.github.psd2live.core.RigParameterEdit
+import io.github.psd2live.document.RigParameterEdit
 import io.github.psd2live.format.compile.document.ContentHash
 import io.github.psd2live.history.WorkspaceHistorySelection
 import io.github.psd2live.history.WorkspaceHistoryTree

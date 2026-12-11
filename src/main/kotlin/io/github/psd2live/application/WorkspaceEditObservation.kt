@@ -1,5 +1,6 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.core.finish
 import io.github.psd2live.core.RigBuildProfile
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.util.WorkspaceBuildCorrelation

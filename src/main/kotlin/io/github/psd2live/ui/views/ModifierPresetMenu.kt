@@ -1,5 +1,6 @@
 package io.github.psd2live.ui.views
 
+import io.github.psd2live.core.recipe.of
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -26,12 +27,12 @@ import io.github.psd2live.application.WorkspaceModelPresetEntry
 import io.github.psd2live.application.WorkspaceModelPresetLibrary
 import io.github.psd2live.application.WorkspacePresetBaseline
 import io.github.psd2live.core.PhysicsGenerator
-import io.github.psd2live.core.PipelineConfig
+import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.modifier.RigModifierStack
-import io.github.psd2live.core.recipe.ModuleTier
-import io.github.psd2live.core.recipe.RecipeSubject
-import io.github.psd2live.core.recipe.RigModules
+import io.github.psd2live.document.ModuleTier
+import io.github.psd2live.document.RecipeSubject
+import io.github.psd2live.document.RigModules
 import io.github.psd2live.core.sim.ModelPresets
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.*

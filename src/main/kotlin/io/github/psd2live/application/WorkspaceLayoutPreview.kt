@@ -1,5 +1,6 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.core.idRenames
 import io.github.psd2live.algorithms.binding.BindingFrames
 import io.github.psd2live.core.CharacterAnalyzer
 import io.github.psd2live.core.PSD2LivePipeline

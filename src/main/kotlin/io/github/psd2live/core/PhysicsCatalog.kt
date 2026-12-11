@@ -1,5 +1,8 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
+import io.github.psd2live.core.interior.issue
+import io.github.psd2live.algorithms.physics.*
 /**
  * Every physics group a model carries, as export, preview, the panel and MCP see it: generated groups
  * (see [PhysicsGenerator]) with the user's replacements, then the user's own, in evaluation order.

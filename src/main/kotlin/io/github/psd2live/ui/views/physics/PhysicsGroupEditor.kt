@@ -33,11 +33,11 @@ import io.github.psd2live.core.PhysicsGenerator
 import io.github.psd2live.core.PhysicsPresets
 import io.github.psd2live.core.PhysicsResponse
 import io.github.psd2live.core.PhysicsGroup
-import io.github.psd2live.core.PhysicsInput
+import io.github.psd2live.algorithms.physics.PhysicsInput
 import io.github.psd2live.core.PhysicsOrigin
-import io.github.psd2live.core.PhysicsOutput
-import io.github.psd2live.core.PhysicsSourceType
-import io.github.psd2live.core.RigPhysicsEdit
+import io.github.psd2live.algorithms.physics.PhysicsOutput
+import io.github.psd2live.algorithms.physics.PhysicsSourceType
+import io.github.psd2live.algorithms.physics.RigPhysicsEdit
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.CompactIconButton
 import io.github.psd2live.ui.components.CompactTextField
@@ -283,7 +283,7 @@ internal fun GroupTitle(
 	group.issue?.let { Text(issueText(it), style = typography.caption.copy(fontSize = 9.5.sp), color = colors.warning) }
 	// What keeps the swing from moving its Warps (one gone, one with no lattice), as the simulation panel shows its own.
 	val puppet = state.previewModel?.rig?.puppet
-	if (swing != null && puppet != null) remember(puppet, swing) { io.github.psd2live.core.SwingGenerator.issues(puppet, swing) }.forEach {
+	if (swing != null && puppet != null) remember(puppet, swing) { io.github.psd2live.algorithms.swing.SwingGenerator.issues(puppet, swing) }.forEach {
 		Text(it, style = typography.caption.copy(fontSize = 9.5.sp), color = colors.warning)
 	}
 	group.shadowedBy?.let { Text(tr("physics.replacedBy", it), style = typography.caption.copy(fontSize = 9.5.sp), color = colors.textMuted) }

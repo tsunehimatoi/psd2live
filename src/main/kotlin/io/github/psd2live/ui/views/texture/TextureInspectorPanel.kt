@@ -31,7 +31,7 @@ import io.github.psd2live.application.WorkspaceAtlasTile
 import io.github.psd2live.application.WorkspaceImageFit
 import io.github.psd2live.application.WorkspaceLayerTexture
 import io.github.psd2live.i18n.tr
-import io.github.psd2live.project.LayerCanvasRect
+import io.github.psd2live.document.LayerCanvasRect
 import io.github.psd2live.ui.components.CompactButton
 import io.github.psd2live.ui.components.CompactCheckbox
 import io.github.psd2live.ui.components.CompactSectionHeader

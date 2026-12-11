@@ -3,7 +3,7 @@ package io.github.psd2live.application
 import io.github.psd2live.core.RigInformationOverlay
 
 import io.github.psd2live.core.RigGeometryTools
-import io.github.psd2live.core.RigEditOverlay
+import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.core.RigBezierJournal
 import kotlinx.serialization.json.*
 import org.umamo.runtime.model.*

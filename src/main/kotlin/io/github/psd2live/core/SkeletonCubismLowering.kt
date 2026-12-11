@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import io.github.psd2live.core.SkeletonRig.angleKeys
 import io.github.psd2live.core.SkeletonRig.arcStep
 import io.github.psd2live.core.SkeletonRig.blendBinding

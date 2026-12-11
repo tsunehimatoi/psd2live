@@ -7,7 +7,7 @@ import io.github.psd2live.core.modifier.BuiltinModifierPlugins
 import io.github.psd2live.core.modifier.RigModifierPipeline
 import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.core.modifier.RigOrdinaryMaterials
-import io.github.psd2live.core.recipe.RigRecipe
+import io.github.psd2live.document.RigRecipe
 import io.github.psd2live.project.WorkspaceRevisions
 import io.github.psd2live.project.rawConfig
 import io.github.psd2live.scenario.Characters

@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.*
 import kotlin.math.max
 
 /** Mesh footprints shared by the generator and source-aware binding capture. */
@@ -201,10 +202,10 @@ internal object RigSourceMeasurements {
 		val effectiveInteriorDensity = override?.interiorDensity ?: max(12f, config.meshInteriorDensity * semanticDensity)
 		// Fitted lids bend the lashes, white and closed line along their length into arcs: a mesh a few vertices long
 		// shows its polygon edges, so these layers are meshed about four times as finely.
-		val fittedLid = config.recipe.base("eye") === io.github.psd2live.core.recipe.RigModules.EYE_FITTED &&
+		val fittedLid = config.recipe.base("eye") === io.github.psd2live.document.RigModules.EYE_FITTED &&
 			layer.semantic.tag in setOf(SemanticTag.EYELASH, SemanticTag.EYEWHITE, SemanticTag.EYE_CLOSE) ||
-			config.recipe.base("brow") === io.github.psd2live.core.recipe.RigModules.BROW_FITTED && layer.semantic.tag == SemanticTag.EYEBROW ||
-			config.recipe.base("mouth") === io.github.psd2live.core.recipe.RigModules.MOUTH_FITTED &&
+			config.recipe.base("brow") === io.github.psd2live.document.RigModules.BROW_FITTED && layer.semantic.tag == SemanticTag.EYEBROW ||
+			config.recipe.base("mouth") === io.github.psd2live.document.RigModules.MOUTH_FITTED &&
 				layer.semantic.tag in setOf(SemanticTag.MOUTH, SemanticTag.MOUTH_OPEN, SemanticTag.MOUTH_CLOSE, SemanticTag.TONGUE, SemanticTag.TOOTH_T, SemanticTag.TOOTH_B)
 		if (fittedLid) {
 			val fine = MeshSettings(outerMargin, edgeMode, edgeWidth, override?.maxEdgeDistance ?: max(4f, config.meshMaxEdgeDistance * 0.12f),

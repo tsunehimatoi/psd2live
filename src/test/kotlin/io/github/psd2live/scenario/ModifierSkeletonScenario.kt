@@ -1,18 +1,18 @@
 package io.github.psd2live.scenario
 
 import io.github.psd2live.core.CanvasWeightAuthoring
-import io.github.psd2live.core.BoneAttachment
-import io.github.psd2live.core.BoneRole
+import io.github.psd2live.document.BoneAttachment
+import io.github.psd2live.document.BoneRole
 import io.github.psd2live.core.GeometryEditStages
-import io.github.psd2live.core.PhysicsInput
+import io.github.psd2live.algorithms.physics.PhysicsInput
 import io.github.psd2live.core.RigGeometryTools
-import io.github.psd2live.core.SkeletonBone
+import io.github.psd2live.document.SkeletonBone
 import io.github.psd2live.core.SkeletonMount
-import io.github.psd2live.core.SkeletonSpec
+import io.github.psd2live.document.SkeletonSpec
 import io.github.psd2live.core.VertexGroupJournal
-import io.github.psd2live.core.sim.RigSimEdit
-import io.github.psd2live.core.sim.SimCollider
-import io.github.psd2live.core.sim.SimKind
+import io.github.psd2live.algorithms.simulation.RigSimEdit
+import io.github.psd2live.algorithms.simulation.SimCollider
+import io.github.psd2live.algorithms.simulation.SimKind
 import java.nio.file.StandardCopyOption
 import kotlin.math.abs
 import kotlinx.serialization.json.JsonArray
@@ -23,7 +23,7 @@ import org.umamo.runtime.model.VertexGroup
 import org.umamo.runtime.model.VertexGroupKind
 import io.github.psd2live.application.LayoutManifest
 import io.github.psd2live.application.WorkspaceSourceImporter
-import io.github.psd2live.core.PipelineConfig
+import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.core.RigIrCompiler
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject

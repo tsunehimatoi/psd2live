@@ -1,6 +1,7 @@
 package io.github.psd2live.core.sim
 
-import io.github.psd2live.core.RigEditOverlay
+import io.github.psd2live.algorithms.simulation.*
+import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.core.modifier.*
 import org.umamo.runtime.model.PuppetModel
 

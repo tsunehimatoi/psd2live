@@ -1,16 +1,16 @@
 package io.github.psd2live.ui.state
 
-import io.github.psd2live.core.MeshSettings
-import io.github.psd2live.core.MeshEdgeMode
-import io.github.psd2live.core.MeshFillAlgorithm
-import io.github.psd2live.core.SemanticTag
+import io.github.psd2live.document.MeshSettings
+import io.github.psd2live.document.MeshEdgeMode
+import io.github.psd2live.document.MeshFillAlgorithm
+import io.github.psd2live.document.SemanticTag
 
 import androidx.compose.runtime.Immutable
-import io.github.psd2live.core.LayerClassificationOverride
+import io.github.psd2live.document.LayerClassificationOverride
 import io.github.psd2live.core.PipelineAnalysis
-import io.github.psd2live.core.PipelineConfig
+import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.core.RigPreviewModel
-import io.github.psd2live.core.RigEditOverlay
+import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.i18n.AppLanguage
 import io.github.psd2live.i18n.I18n
 import io.github.psd2live.i18n.tr
@@ -158,7 +158,7 @@ data class TabViewOptions(
 /** How a baked simulation followed its reference over [motions]: per motion its check, or why it could not be made. */
 data class SimulationCheck(
 	val motions: List<String>,
-	val results: List<io.github.psd2live.core.sim.SimMotionCheck>,
+	val results: List<io.github.psd2live.algorithms.simulation.SimMotionCheck>,
 	val running: Boolean = false,
 	val error: String? = null,
 )
@@ -514,26 +514,26 @@ data class PSD2LiveState(
 	val meshInteriorDensity: Float = 40.0f,
 	val meshFillAlgorithm: MeshFillAlgorithm = MeshFillAlgorithm.GRADED_POISSON,
 	val meshSuppressBoundaryDiagonals: Boolean = false,
-	val meshFillParameters: io.github.psd2live.core.MeshFillParameters = io.github.psd2live.core.MeshFillParameters(),
+	val meshFillParameters: io.github.psd2live.document.MeshFillParameters = io.github.psd2live.document.MeshFillParameters(),
 	val meshOverrides: Map<String, MeshSettings> = emptyMap(),
 	/** New projects measure mesh lengths at the reference document size; older ones keep source pixels. */
-	val meshUnits: io.github.psd2live.core.MeshUnits = io.github.psd2live.core.MeshUnits.DOCUMENT,
-	val meshTrace: io.github.psd2live.core.MeshTrace = io.github.psd2live.core.MeshTrace.TEXTURE,
+	val meshUnits: io.github.psd2live.document.MeshUnits = io.github.psd2live.document.MeshUnits.DOCUMENT,
+	val meshTrace: io.github.psd2live.document.MeshTrace = io.github.psd2live.document.MeshTrace.TEXTURE,
 	val meshAlphaCoverage: Boolean = false,
 	val meshWrap: Float = 0f,
 	val texturePadding: Int = 2,
 	val alphaThreshold: Int = 8,
 	val headStrength: Float = 1.0f,
 	val bodyStrength: Float = 1.0f,
-	val rigTuning: io.github.psd2live.core.RigTuning = io.github.psd2live.core.RigTuning(),
-	/** How the rig is built area by area ([io.github.psd2live.core.recipe.RigModules]); a project saved before modules reads as legacy. */
-	val recipe: io.github.psd2live.core.recipe.RigRecipe = io.github.psd2live.core.recipe.RigRecipe.Modern,
+	val rigTuning: io.github.psd2live.document.RigTuning = io.github.psd2live.document.RigTuning(),
+	/** How the rig is built area by area ([io.github.psd2live.document.RigModules]); a project saved before modules reads as legacy. */
+	val recipe: io.github.psd2live.document.RigRecipe = io.github.psd2live.document.RigRecipe.Modern,
 	val meshOnly: Boolean = false,
 	val generateDeformers: Boolean = true,
 	val featureDisplacementEnabled: Boolean = false,
 	val mouthOutlineEnabled: Boolean = true,
 	val mouthShape: String = "smile",
-    val mouthCurve: io.github.psd2live.core.MouthCurve = io.github.psd2live.core.MouthCurve.preset("smile"),
+    val mouthCurve: io.github.psd2live.document.MouthCurve = io.github.psd2live.document.MouthCurve.preset("smile"),
     val mouthColor: Int? = null,
     val mouthThickness: Float = 1.5f,
 	val seeThroughBrows: Boolean = true,
@@ -564,8 +564,8 @@ data class PSD2LiveState(
 	val exportIncludeUserData: Boolean = true,
 	val exportIncludeDisplayInfo: Boolean = true,
 	val exportPixelsPerUnit: Float? = null,
-	/** [io.github.psd2live.core.PipelineConfig.drawOrderStep] of the open document. */
-	val drawOrderStep: Int = io.github.psd2live.core.DRAW_ORDER_STEP,
+	/** [io.github.psd2live.document.PipelineConfig.drawOrderStep] of the open document. */
+	val drawOrderStep: Int = io.github.psd2live.document.DRAW_ORDER_STEP,
 	val exportOptionsExpanded: Boolean = true,
 	val motionSubExpanded: Boolean = false,
 	val physicsSubExpanded: Boolean = false,
@@ -661,13 +661,13 @@ data class PSD2LiveState(
 	val generationSource: org.umamo.format.art.SourceArt? = null,
 	val meshSource: org.umamo.format.art.SourceArt? = null,
 	/** Projection of the document's per-layer texture overrides; kept so GUI commits do not drop them. */
-	val textureOverrides: Map<String, io.github.psd2live.project.TextureOverride> = emptyMap(),
+	val textureOverrides: Map<String, io.github.psd2live.document.TextureOverride> = emptyMap(),
 	/** Projection of the document's Layout state (materials, user tags, generation); changed only through commands. */
 	val layout: io.github.psd2live.project.WorkspaceLayout = io.github.psd2live.project.WorkspaceLayout.Empty,
 	/** Projection of the optional `atlas` budget setting; null keeps the legacy atlasSize/texturePadding behaviour. */
-	val atlasBudget: io.github.psd2live.core.AtlasBudget? = null,
+	val atlasBudget: io.github.psd2live.document.AtlasBudget? = null,
 	/** Projection of the optional stored atlas arrangement; kept so GUI commits do not drop it. */
-	val atlasArrangement: io.github.psd2live.project.AtlasArrangement? = null,
+	val atlasArrangement: io.github.psd2live.document.AtlasArrangement? = null,
 	/** The simulation the preview runs live over the rig, or null; the canvas then draws in software. */
 	val simulationPreviewId: String? = null,
 	val errorMessage: String? = null,

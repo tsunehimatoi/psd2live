@@ -105,7 +105,10 @@ class ProjectFormatV2SchemaTest {
 		ProjectFormatV2.writeRevision(root, "2".repeat(64), emptyHead)
 		java.nio.file.Files.writeString(root.resolve("history/HEAD.json"), "{}")
 
-		assertEquals(setOf(swing, physics), ProjectFormatV2.unpack(root, "project"))
+		assertEquals(
+			setOf(swing, physics),
+			ProjectFormatV2.unpack(root, "project").mapTo(HashSet(), io.github.psd2live.core.modifier.RigModifierStack::decodePluginReference),
+		)
 	}
 
 }

@@ -1,5 +1,8 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.algorithms.physics.*
+import io.github.psd2live.algorithms.physics.PhysicsInput
+import io.github.psd2live.algorithms.physics.PhysicsOutput
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.format.model.*
 import kotlinx.serialization.json.*
@@ -438,7 +441,7 @@ class ModifierPluginTest {
         val eye = Mesh("eye", "Eye", null, geometry = null, offsets = null)
         val parent = Deformer.Rotation("parent", "Parent", null, null, 0f, null)
         val rig = RigIR(Canvas(1f, 1f), emptyList(), meshes = listOf(body, eye), deformers = listOf(parent))
-        val edit = io.github.psd2live.core.sim.RigSimEdit("simulation", "Simulation", io.github.psd2live.core.sim.SimKind.CLOTH, listOf("body"))
+        val edit = io.github.psd2live.algorithms.simulation.RigSimEdit("simulation", "Simulation", io.github.psd2live.algorithms.simulation.SimKind.CLOTH, listOf("body"))
         val captured = RigModifierInput.simulationFingerprint(rig, edit)
         assertTrue(RigModifierInput.simulationMatches(rig.copy(meshes = listOf(body, eye.copy(opacity = .5f))), edit, captured))
         assertFalse(RigModifierInput.simulationMatches(rig.copy(deformers = listOf(parent.copy(baseAngle = 5f))), edit, captured))
