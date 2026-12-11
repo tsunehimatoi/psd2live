@@ -244,6 +244,70 @@ class PsdGuideTest {
         assertEquals(listOf(Side.NONE, Side.NONE, Side.NONE), threePart.sides)
     }
 
+    @Test fun defaultSplitDoesNotAssignLeftRightToSingleSideOrNonMidlineSplits() {
+        fun planAt(offsetX: Int, vararg xs: Int): MeshComponentSplit.Plan {
+            val width = (xs.maxOrNull() ?: 0) + 2
+            val rgba = ByteArray(width * 4)
+            val owners = IntArray(width)
+            xs.forEachIndexed { idx, x ->
+                rgba[x * 4 + 3] = (-1).toByte()
+                owners[x] = idx
+            }
+            val source = WorkspaceSourceLayer(
+                id = LayerId("lash"),
+                name = "lash",
+                groupPath = "",
+                kind = SourceLayerKind.Raster,
+                visible = true,
+                order = 0,
+                bounds = LayerBounds(offsetX, 0, width, 1),
+                opacity = 1f,
+                clipped = false,
+                blend = LayerBlend.Normal,
+                channelMask = ChannelMask.ALL,
+                raster = LayerRaster(width, 1, rgba),
+                sourceAssetId = null,
+                sourceSpatialReferenceId = null,
+                derived = false,
+            )
+            val components = xs.map { x -> MeshComponentSplit.Component(x + 0.5f, 0.5f) }
+            return MeshComponentSplit.Plan(components, owners, source)
+        }
+
+        // An already-sided horizontal two-piece eyelash (e.g. crease + lash) stays numbered, not L/R.
+        val alreadySided = WorkspacePsdGuide.defaultSplit(
+            "lash-l",
+            "eyelash-l",
+            planAt(100, 0, 10),
+            sourceSide = Side.LEFT,
+            midlineX = 50f,
+        )
+        assertEquals(listOf("eyelash-l-1", "eyelash-l-2"), alreadySided.names)
+        assertEquals(listOf(Side.NONE, Side.NONE), alreadySided.sides)
+
+        // Even with Side.NONE, two pieces wholly on one side of faceCenterX do not become L/R.
+        val oneSide = WorkspacePsdGuide.defaultSplit(
+            "lash-none",
+            "eyelash",
+            planAt(100, 0, 10),
+            sourceSide = Side.NONE,
+            midlineX = 50f,
+        )
+        assertEquals(listOf("eyelash-1", "eyelash-2"), oneSide.names)
+        assertEquals(listOf(Side.NONE, Side.NONE), oneSide.sides)
+
+        // Two pieces straddling faceCenterX with Side.NONE still default to mirrored R/L.
+        val straddling = WorkspacePsdGuide.defaultSplit(
+            "eyes-none",
+            "eyes",
+            planAt(0, 10, 90),
+            sourceSide = Side.NONE,
+            midlineX = 50f,
+        )
+        assertEquals(listOf("eyes-r", "eyes-l"), straddling.names)
+        assertEquals(listOf(Side.RIGHT, Side.LEFT), straddling.sides)
+    }
+
     @Test fun skipPsdGuideOnceAppliesDefaultsAndKeepsGuideEnabled() = editor { vm, workspace ->
         val path = Characters.eyesPsd(temp)
         vm.openExternalFile(path.toString())

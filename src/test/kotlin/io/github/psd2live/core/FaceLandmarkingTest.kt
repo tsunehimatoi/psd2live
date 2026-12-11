@@ -242,4 +242,15 @@ class FaceLandmarkingTest {
             marks.points.map { it.id }.toSet())
     }
 
+    @Test fun crossSideEyelidTaggedLayerDoesNotPopulateOppositeEyeLandmarks() {
+        fun eye(side: Side, inner: Float, outward: Float) = EyeFit(side, inner, 39f, outward, 0f, 32f,
+            List(17) { -minOf(it, 16 - it) / 32f }, List(17) { minOf(it, 16 - it) / 32f }, null, null)
+        val eyes = EyeFitting.Result(mapOf(Side.RIGHT to eye(Side.RIGHT, 45f, -1f), Side.LEFT to eye(Side.LEFT, 55f, 1f)), emptyMap())
+        val crossSideLid = lid("stray-lid", Side.RIGHT, lidStroke(68..82, 26, 75))
+        val marks = FaceLandmarking.read(listOf(crossSideLid), eyes, emptyMap(), null, 50f) { x, y -> x to y }
+        assertEquals(null, marks["eye.R.lidTop"])
+        assertEquals(null, marks["eye.R.lidOuter"])
+        assertEquals(null, marks["eye.R.lidInner"])
+    }
+
 }

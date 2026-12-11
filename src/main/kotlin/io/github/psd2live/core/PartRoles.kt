@@ -134,6 +134,10 @@ object PartRoles {
 				val upper = lashes.maxByOrNull { area(it.bounds) } ?: return null
 				if (upper === layer) return null
 				val eye = white ?: upper.bounds
+				val spanLeft = minOf(eye.left, upper.bounds.left)
+				val spanRight = maxOf(eye.right, upper.bounds.right)
+				val slackX = (spanRight - spanLeft) * 0.25f
+				if (layer.bounds.right < spanLeft - slackX || layer.bounds.left > spanRight + slackX) return null
 				when {
 					// Below the eye's middle: the lower lash.
 					layer.centroidY > eye.centerY + eye.height * 0.1f -> PartRole.LOWER

@@ -113,6 +113,10 @@ object FaceLandmarking {
 				}
 				val (overlays, primary) = candidates.partition { it.source.groupPath.split('/').any(PartRoles::isThroughHairGroup) }
 				fun largestLocalInk(from: List<ClassifiedLayer>): List<Pair<Float, Float>> = from.asSequence().map { layer ->
+					if (nearestEye != null && layer.semantic.side != Side.NONE) {
+						val (cx, cy) = toRig(layer.centroidX, layer.centroidY)
+						if (nearestEye(cx, cy) != side) return@map emptyList()
+					}
 					val p = lashPixels.getOrPut(layer) { pixels(layer) }
 					val sampleSide = nearestEye.takeIf { layer.semantic.side == Side.NONE }
 					buildList {
