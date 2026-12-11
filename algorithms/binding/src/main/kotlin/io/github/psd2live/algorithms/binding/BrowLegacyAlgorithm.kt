@@ -1,14 +1,11 @@
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*
+import io.github.psd2live.format.eval.VertexSource
 import io.github.psd2live.format.model.*
-import io.github.psd2live.bridge.PuppetIr
 import kotlinx.serialization.json.float
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import org.umamo.edit.VertexSource
-import org.umamo.runtime.model.DeformerId
-import org.umamo.runtime.model.DrawableId
 
 /** Generates the legacy brow translation in its measured scaffold frame. */
 class BrowLegacyAlgorithm : ReadingModifierAlgorithmPlugin {
@@ -53,23 +50,20 @@ class BrowLegacyAlgorithm : ReadingModifierAlgorithmPlugin {
             parent = node.parent
         }
         val parameters = input.parameters.let { existing -> existing + definitions.filter { added -> existing.none { it.id == added.id } } }
-        val current = PuppetIr.toPuppet(RigIR(input.canvas, parameters, deformers = parents.values.toList(), meshes = listOf(mesh)))
-        val drawable = current.drawables.single()
+        val current = RigIR(input.canvas, parameters, deformers = parents.values.toList(), meshes = listOf(mesh))
         val neutral = BindingProjection.retain(current, emptySet(), checkpoint = checkpoint)
-        val sourceMesh = neutral.drawables.single().copy(geometryGrid = null)
-        val before = if (mesh.parent == brow.parent) neutral.copy(drawables = listOf(sourceMesh)) else {
-            val from = neutral.copy(drawables = listOf(sourceMesh))
-            val to = from.copy(drawables = listOf(sourceMesh.copy(parentDeformerId = brow.parent?.let(::DeformerId))))
-            BindingFrames.carriedToParent(from, to, DrawableId(mesh.id), checkpoint)
+        val sourceMesh = neutral.meshes.single().copy(offsets = null)
+        val before = if (mesh.parent == brow.parent) neutral.copy(meshes = listOf(sourceMesh)) else {
+            val from = neutral.copy(meshes = listOf(sourceMesh))
+            val to = from.copy(meshes = listOf(sourceMesh.copy(parent = brow.parent)))
+            BindingFrames.carriedToParent(from, to, mesh.id, checkpoint)
         }
-        val canonical = before.drawables.single()
-        val count = requireNotNull(canonical.mesh).positions.size
+        val canonical = before.meshes.single()
+        val count = requireNotNull(canonical.geometry).positions.size
         val grid = grid(brow, lift, count)
-        val desiredGrid = PuppetIr.toPuppet(RigIR(input.canvas, definitions, meshes = listOf(mesh.copy(offsets = grid)))).drawables.single().geometryGrid
-        val desired = before.copy(drawables = listOf(canonical.copy(geometryGrid = desiredGrid)))
+        val desired = before.copy(meshes = listOf(canonical.copy(offsets = grid)))
         val vertices = List(count / 2) { VertexSource.FromOld(it) }
-        val offsets = GeometryResidual.geometry(current, before, desired, DrawableId(mesh.id), vertices, vertices, checkpoint)
-        return PuppetIr.meshToIr(drawable.copy(geometryGrid = offsets)).offsets
+        return GeometryResidual.geometry(current, before, desired, mesh.id, vertices, vertices, checkpoint)
     }
 
     companion object {

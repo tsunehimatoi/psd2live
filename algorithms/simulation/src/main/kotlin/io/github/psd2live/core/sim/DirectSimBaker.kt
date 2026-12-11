@@ -3,11 +3,9 @@ package io.github.psd2live.core.sim
 import io.github.psd2live.algorithms.simulation.*
 import io.github.psd2live.core.modifier.ModifierAlgorithmStages.stage
 import io.github.psd2live.core.modifier.SimulationInput
-import org.umamo.runtime.model.BlendWeightLimit
-import org.umamo.runtime.model.BlendWeightLimitPoint
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.ParameterKind
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.format.model.BlendLimit
+import io.github.psd2live.format.model.BlendLimitPoint
+import io.github.psd2live.format.model.RigIR
 import java.util.concurrent.CancellationException
 import kotlin.math.abs
 import kotlin.math.cos
@@ -35,15 +33,15 @@ internal class DirectPhysicsMode(
 
 /** Compiles static geometry and discrete pendulum poles. No step, settle, replay or frame training is used here. */
 internal object DirectSimBaker {
-    fun bake(model: PuppetModel, edit: RigSimEdit, options: SimBaker.Options): SimBakeResult {
+    fun bake(model: RigIR, edit: RigSimEdit, options: SimBaker.Options): SimBakeResult {
         require(edit.trainingClips.isEmpty() && options.trainingMotions.isEmpty()) {
             "Direct simulation baking uses rig poses; clear the motion training clips to rebake this simulation"
         }
-        val parameters = model.parameters.associateBy { it.id.raw }
+        val parameters = model.parameters.associateBy { it.id }
         val inputs = edit.inputs.mapNotNull { parameters[it.parameter] }
             .filter { it.max > it.min }
         val staticInputs = edit.staticInputs.orEmpty().mapNotNull(parameters::get)
-            .filter { it.kind == ParameterKind.NORMAL && it.max > it.min }
+            .filter { !it.blend && it.max > it.min }
         require(inputs.isNotEmpty() || staticInputs.isNotEmpty()) { "Add an input to bake ${edit.id}" }
         fun checkpoint() {
             if (Thread.currentThread().isInterrupted || options.cancelled()) throw CancellationException("Bake cancelled")
@@ -112,7 +110,7 @@ internal object DirectSimBaker {
             }
             val projected = projector.project(keyPositions, bounded, reach, mobility)
             if (projected.safe) projected.offsets to noLimits
-            else bounded to geometry.blendLimits(used.map { ParameterId(it.first) }, bounded)
+            else bounded to geometry.blendLimits(used.map { it.first }, bounded)
         }
         val (mixedOffsets, blend) = mixing
         val amplitudes = mixedOffsets.map { it.maxOf(SimBaker::maxDistance) }
@@ -141,7 +139,7 @@ internal object DirectSimBaker {
             }
             if (offsets.maxOf(SimBaker::maxDistance) < 0.5f) return@mapNotNull null
             val limit = DirectGeometryLimit(scene, space.rest, ::checkpoint).axisGain(offsets)
-            SimBakedAxis(parameter.id.raw, at, space.split(offsets.map { row -> space.fromPx(FloatArray(row.size) { row[it] * limit }) }))
+            SimBakedAxis(parameter.id, at, space.split(offsets.map { row -> space.fromPx(FloatArray(row.size) { row[it] * limit }) }))
         }
         val inputChecks = active.map { input ->
             SimInputCheck(input.id, input.motion, input.rigid, when (input) {
@@ -173,10 +171,10 @@ internal class DirectGeometryLimit(scene: SimScene, private val rest: FloatArray
         return gain(forms + midpoints)
     }
 
-    class BlendLimits(val curves: List<List<BlendWeightLimit>>, val normalWeight: Float)
+    class BlendLimits(val curves: List<List<BlendLimit>>, val normalWeight: Float)
 
-    fun blendLimits(ids: List<ParameterId>, axes: List<List<FloatArray>>): BlendLimits {
-        val result = List(axes.size) { ArrayList<BlendWeightLimit>() }
+    fun blendLimits(ids: List<String>, axes: List<List<FloatArray>>): BlendLimits {
+        val result = List(axes.size) { ArrayList<BlendLimit>() }
         if (axes.size < 2) return BlendLimits(result, 1f)
 
         fun corners(indices: List<Int>, drive: Float): List<FloatArray> =
@@ -207,10 +205,10 @@ internal class DirectGeometryLimit(scene: SimScene, private val rest: FloatArray
                 0.56f to (1f + (regular - 1f) * 0.75f),
                 0.72f to regular, 0.86f to (regular + extreme) * 0.5f, 1f to extreme,
             )
-            val points = half.drop(1).asReversed().map { (at, weight) -> BlendWeightLimitPoint(-at * SimGenerator.MODE_RANGE, weight) } +
-                half.map { (at, weight) -> BlendWeightLimitPoint(at * SimGenerator.MODE_RANGE, weight) }
-            result[a] += BlendWeightLimit(ids[b], points)
-            result[b] += BlendWeightLimit(ids[a], points)
+            val points = half.drop(1).asReversed().map { (at, weight) -> BlendLimitPoint(-at * SimGenerator.MODE_RANGE, weight) } +
+                half.map { (at, weight) -> BlendLimitPoint(at * SimGenerator.MODE_RANGE, weight) }
+            result[a] += BlendLimit(ids[b], points)
+            result[b] += BlendLimit(ids[a], points)
         }
         return BlendLimits(result, normalWeight)
     }

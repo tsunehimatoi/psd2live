@@ -1,38 +1,40 @@
 package io.github.psd2live.algorithms.binding
 
-import org.umamo.edit.VertexSource
-import org.umamo.runtime.eval.warpControlPointsAt
-import org.umamo.runtime.model.*
+import io.github.psd2live.format.eval.VertexSource
+import io.github.psd2live.format.eval.warpControlPointsAt
+import io.github.psd2live.format.model.*
 
 /** Reuse the mesh morph transport for a Warp's control-point inventory in its parent's coordinate space. */
 object WarpBlendResidual {
-    fun warp(current: PuppetModel, previous: PuppetModel, desired: PuppetModel, actual: Deformer.Warp, before: Deformer.Warp,
-             next: Deformer.Warp, result: Deformer.Warp, scratch: DrawableId, checkpoint: () -> Unit): List<BlendShapeBinding<WarpForm>> {
-        if (actual.blendShapes.isEmpty() && before.blendShapes.isEmpty() && next.blendShapes.isEmpty()) return emptyList()
-        fun synthetic(model: PuppetModel, warp: Deformer.Warp): PuppetModel {
-            require(model.drawables.none { it.id == scratch }) { "Generated Warp morph scratch ID collision" }
+    fun warp(current: RigIR, previous: RigIR, desired: RigIR, actual: Deformer.Warp, before: Deformer.Warp,
+             next: Deformer.Warp, result: Deformer.Warp, scratch: String, checkpoint: () -> Unit): List<BlendBinding<LatticeShape>> {
+        if (actual.shapes.isEmpty() && before.shapes.isEmpty() && next.shapes.isEmpty()) return emptyList()
+        fun synthetic(model: RigIR, warp: Deformer.Warp): RigIR {
+            require(model.meshes.none { it.id == scratch }) { "Generated Warp morph scratch ID collision" }
             val defaults = model.parameters.associate { it.id to it.default }
-            val points = requireNotNull(warpControlPointsAt(warp.geometryGrid) { defaults[it] ?: 0f })
-            fun deltas(values: FloatArray): FloatArray {
+            val points = requireNotNull(warpControlPointsAt(warp.lattice) { defaults[it] ?: 0f })
+            fun deltas(values: FloatArray): Floats {
                 require(values.size == points.size) { "A generated Warp morph has stale lattice dimensions" }
-                return FloatArray(values.size) { values[it] - points[it] }
+                return Floats.wrap(FloatArray(values.size) { values[it] - points[it] })
             }
-            val mesh = Drawable(scratch, warp.name, warp.parent, BlendMode.Normal, emptyList(), DrawableMesh(points, FloatArray(points.size), IntArray(0)),
-                geometryGrid = warp.geometryGrid?.let { grid -> KeyformGrid(grid.axes, grid.cells.map { KeyformCell(it.coordinate, MeshDeltaForm(deltas(it.form.controlPoints))) }) },
-                channelGrids = warp.channelGrids, opacity = warp.opacity, multiplyColor = warp.multiplyColor, screenColor = warp.screenColor,
-                blendShapes = warp.blendShapes.map { binding -> BlendShapeBinding(binding.parameterId, binding.keys, binding.neutralIndex, binding.forms.map { form -> form?.let {
-                    MeshForm(deltas(it.controlPoints), opacity = it.opacity, multiplyColor = it.multiplyColor, screenColor = it.screenColor)
+            val mesh = Mesh(scratch, warp.name, warp.parent, ColorBlend.NORMAL, AlphaBlend.OVER, emptyList(), false,
+                MeshGeometry(Floats.wrap(points), Floats.wrap(FloatArray(points.size)), Ints.Empty),
+                offsets = warp.lattice?.let { grid -> KeyGrid(grid.axes, grid.cells.map { KeyCell(it.coordinate, MeshOffsets(deltas(it.form.points.shared()))) }) },
+                channels = warp.channels, opacity = warp.opacity, multiply = warp.multiply, screen = warp.screen,
+                shapes = warp.shapes.map { binding -> BlendBinding(binding.parameter, binding.keys, binding.neutralIndex, binding.shapes.map { form -> form?.let {
+                    MeshShape(deltas(it.points.shared()), RigIR.DEFAULT_DRAW_ORDER.toFloat(), opacity = it.opacity, multiply = it.multiply, screen = it.screen)
                 } }, binding.limits) })
-            return model.copy(drawables = model.drawables + mesh)
+            return model.copy(meshes = model.meshes + mesh)
         }
         val authored = synthetic(current, actual)
         val completed = synthetic(current, result)
         val old = synthetic(previous, before); val following = synthetic(desired, next)
-        val points = requireNotNull(completed.drawables.last().mesh).positions
+        val points = requireNotNull(completed.meshes.last().geometry).positions.shared()
         val sources = List(points.size / 2) { VertexSource.FromOld(it) }
         return MeshBlendResidual.merge(authored, completed, old, following, scratch, sources, sources, checkpoint).map { binding ->
-            BlendShapeBinding(binding.parameterId, binding.keys, binding.neutralIndex, binding.forms.map { form -> form?.let {
-                WarpForm(FloatArray(points.size) { i -> points[i] + it.positionDeltas[i] }, it.opacity, it.multiplyColor, it.screenColor)
+            BlendBinding(binding.parameter, binding.keys, binding.neutralIndex, binding.shapes.map { form -> form?.let {
+                val formDeltas = it.deltas.shared()
+                LatticeShape(Floats.wrap(FloatArray(points.size) { i -> points[i] + formDeltas[i] }), it.opacity, it.multiply, it.screen)
             } }, binding.limits)
         }
     }

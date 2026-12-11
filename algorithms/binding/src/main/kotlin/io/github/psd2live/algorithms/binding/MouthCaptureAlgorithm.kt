@@ -1,16 +1,10 @@
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*
+import io.github.psd2live.format.eval.colorAt
+import io.github.psd2live.format.eval.scalarAt
 import io.github.psd2live.format.model.*
-import io.github.psd2live.bridge.PuppetIr
 import kotlinx.serialization.json.*
-import org.umamo.runtime.eval.colorAt
-import org.umamo.runtime.eval.scalarAt
-import org.umamo.runtime.model.FormChannel
-import org.umamo.runtime.model.MeshForm
-import org.umamo.runtime.model.ParameterGroupId
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.ParameterNode as PuppetParameterNode
 
 /** Adds facial capture axes to the fitted mouth and its surrounding skin. */
 class MouthCaptureAlgorithm : ReadingModifierAlgorithmPlugin {
@@ -50,16 +44,16 @@ class MouthCaptureAlgorithm : ReadingModifierAlgorithmPlugin {
             }
             existing == null
         }
-        val mouthOpen = ParameterId("ParamMouthOpenY")
-        val mouthForm = ParameterId("ParamMouthForm")
-        require(listOf(mouthOpen, mouthForm).all { axis -> input.parameter(axis.raw)?.let { !it.blend && it.default == 0f } == true })
-        val rest = { parameter: ParameterId -> byParameter[parameter.raw]?.default ?: if (parameter.raw in eyeOpen) 1f else 0f }
+        val mouthOpen = "ParamMouthOpenY"
+        val mouthForm = "ParamMouthForm"
+        require(listOf(mouthOpen, mouthForm).all { axis -> input.parameter(axis)?.let { !it.blend && it.default == 0f } == true })
+        val rest: (String) -> Float = { parameter -> byParameter[parameter]?.default ?: if (parameter in eyeOpen) 1f else 0f }
         val meshes = captured.layers.keys.map { requireNotNull(input.mesh(it)) }
         val tree = input.parameterTree
-        val model = PuppetIr.toPuppet(RigIR(input.canvas, live + additions, meshes = meshes, parameterTree = tree))
+        val model = RigIR(input.canvas, live + additions, meshes = meshes, parameterTree = tree)
         val carriers = ArrayList<Deformer>()
         val untouchedShapes = HashMap<String, List<BlendBinding<MeshShape>>>()
-        val drawables = meshes.zip(model.drawables).map { (mesh, drawable) ->
+        val drawables = meshes.map { mesh ->
             checkpoint()
             val id = mesh.id
             val layer = captured.layers.getValue(id)
@@ -94,8 +88,7 @@ class MouthCaptureAlgorithm : ReadingModifierAlgorithmPlugin {
                 else -> null
             }
             val baseline = fittedGrid?.let { targetGrid ->
-                val expanded = requireNotNull(PuppetIr.meshToIr(drawable.copy(geometryGrid = targetGrid)).offsets)
-                KeyGrid(expanded.axes.dropLast(1), expanded.cells.mapNotNull { cell ->
+                KeyGrid(targetGrid.axes.dropLast(1), targetGrid.cells.mapNotNull { cell ->
                     val coordinate = cell.coordinate.shared()
                     if (coordinate.last() != 1) null else cell.copy(coordinate = Ints.wrap(coordinate.copyOf(coordinate.size - 1)))
                 })
@@ -106,25 +99,25 @@ class MouthCaptureAlgorithm : ReadingModifierAlgorithmPlugin {
                 mouth.shapes(points, frame, closed, { opens -> if (!opens) Float.NaN else if (closed) 0f else 1f },
                     layer.tag == "TONGUE", role, chin = captured.chin)
             }
-            val opacity = if (drawable.opacity <= 0f) 0f else drawable.channelGrids.scalarAt(FormChannel.OPACITY, drawable.opacity, rest)
-            val order = drawable.channelGrids.scalarAt(FormChannel.DRAW_ORDER, drawable.drawOrder, { byParameter[it.raw]?.default ?: 0f })
-            val multiply = drawable.channelGrids.colorAt(FormChannel.MULTIPLY_COLOR, drawable.multiplyColor, rest)
-            val screen = drawable.channelGrids.colorAt(FormChannel.SCREEN_COLOR, drawable.screenColor, rest)
-            val neutralized = shapes.filter { it.parameterId.raw in captureIds }.map { binding ->
-                binding.copy(forms = binding.forms.map { form ->
-                    form?.let { MeshForm(it.positionDeltas, order,
-                        if (drawable.opacity <= 0f) 0f else if (it.opacity.isNaN()) opacity else it.opacity * drawable.opacity,
+            val opacity = if (mesh.opacity <= 0f) 0f else mesh.channels.scalarAt(Channel.OPACITY, mesh.opacity, rest)
+            val order = mesh.channels.scalarAt(Channel.DRAW_ORDER, mesh.drawOrder, { byParameter[it]?.default ?: 0f })
+            val multiply = mesh.channels.colorAt(Channel.MULTIPLY_COLOR, mesh.multiply, rest)
+            val screen = mesh.channels.colorAt(Channel.SCREEN_COLOR, mesh.screen, rest)
+            val neutralized = shapes.filter { it.parameter in captureIds }.map { binding ->
+                binding.copy(shapes = binding.shapes.map { form ->
+                    form?.let { MeshShape(it.deltas, order,
+                        if (mesh.opacity <= 0f) 0f else if (it.opacity.isNaN()) opacity else it.opacity * mesh.opacity,
                         multiply, screen) }
                 })
             }
-            val (vowels, otherShapes) = drawable.blendShapes.partition { it.parameterId in vowelIds }
+            val (vowels, _) = mesh.shapes.partition { it.parameter in vowelIds }
             untouchedShapes[id] = mesh.shapes.filter { binding ->
-                binding.parameter !in captureIds && vowelIds.none { it.raw == binding.parameter }
+                binding.parameter !in captureIds && binding.parameter !in vowelIds
             }
             val canReplaceGrid = mesh.parent == parent && (fittedGrid == null || mesh.offsets == baseline)
             if (canReplaceGrid) {
-                val grid = fittedGrid ?: drawable.geometryGrid
-                drawable.copy(geometryGrid = grid, blendShapes = vowels + neutralized)
+                val grid = fittedGrid ?: mesh.offsets
+                mesh.copy(offsets = grid, shapes = vowels + neutralized)
             } else {
                 val expandedGrid = if (mesh.parent == parent && fittedGrid != null && mesh.offsets != null) {
                     expandOffsetsWithPress(mesh.offsets!!, fittedGrid, baseline!!)
@@ -138,69 +131,65 @@ class MouthCaptureAlgorithm : ReadingModifierAlgorithmPlugin {
                     val pressForms = MouthRig.PRESS_KEYS.mapIndexed { pIdx, press ->
                         if (press == 0f) null else {
                             val cellDeltas = pressSliceDeltas(fittedGrid, pIdx)
-                            val formOpacity = if (press > 0f && role != null) 1f * drawable.opacity else opacity
-                            MeshForm(cellDeltas, order, formOpacity, multiply, screen)
+                            val formOpacity = if (press > 0f && role != null) 1f * mesh.opacity else opacity
+                            MeshShape(cellDeltas, order, formOpacity, multiply, screen)
                         }
                     }
-                    listOf(org.umamo.runtime.model.BlendShapeBinding(MouthRig.PRESS_OPEN, MouthRig.PRESS_KEYS, 1, pressForms))
+                    listOf(BlendBinding(MouthRig.PRESS_OPEN, Floats.wrap(MouthRig.PRESS_KEYS), 1, pressForms))
                 }
                 val toProject = neutralized + pressShape
-                val projected = mouthProjectShapes(input, live + additions, mesh, drawable, target.parent, parent,
+                val projected = mouthProjectShapes(input, live + additions, mesh, target.parent, parent,
                     points, positions, frame, sourceGrid, toProject, checkpoint)
-                val baseGrid = expandedGrid?.let { PuppetIr.toPuppet(RigIR(input.canvas, live + additions, meshes = listOf(mesh.copy(offsets = it)))).drawables.single().geometryGrid }
-                    ?: drawable.geometryGrid
-                drawable.copy(geometryGrid = baseGrid, blendShapes = vowels + projected)
+                mesh.copy(offsets = expandedGrid ?: mesh.offsets, shapes = vowels + projected)
             }
         }
         // Fold lip-press opacity into channel tracks using the same keyed axis as the fitted geometry.
-        val lowered = BlendShapeLowering({ _, name -> name }, checkpoint).lawful(model.copy(drawables = drawables))
+        val lowered = BlendShapeLowering({ _, name -> name }, checkpoint).lawful(model.copy(meshes = drawables))
         val addedCarriers = lowered.deformers.drop(model.deformers.size)
         val remap = ModelIdRemap(deformers = addedCarriers.associate {
-            it.id to org.umamo.runtime.model.DeformerId(instance.outputId("carrier:${it.id.raw}"))
+            it.id to instance.outputId("carrier:${it.id}")
         })
-        carriers += addedCarriers.map { PuppetIr.deformerToIr(remap.deformer(it)) }
-        val updates = meshes.zip(lowered.drawables).mapNotNull { (mesh, drawable) ->
-            val next = PuppetIr.meshToIr(remap.drawable(drawable))
+        carriers += addedCarriers.map(remap::deformer)
+        val updates = meshes.zip(lowered.meshes).mapNotNull { (mesh, drawable) ->
+            val next = remap.drawable(drawable)
             val extra = untouchedShapes[mesh.id].orEmpty()
             val after = mesh.copy(parent = next.parent, geometry = next.geometry,
                 shapes = next.shapes + extra, offsets = next.offsets, channels = next.channels)
             after.takeIf { it != mesh }?.let { ModifierObjectUpdate(mesh, it) }
         }
         val ribbonUpdates = mouthOutlineRibbonUpdates(input, live, context, mouth, ranges.keys, rest, checkpoint)
-        val parameterView = model.copy(parameters = model.parameters.filter { it.id.raw in byParameter })
-        val folder = PuppetParameterNode.Group(ParameterGroupId(ModifierParameterGroups.resolveId(instance, ModifierParameterGroups.MOUTH)),
-            context.values.getValue("folder").jsonPrimitive.content, true, declared.map { PuppetParameterNode.Param(ParameterId(it.id)) })
-        val updatedTree = BindingMerge.appendTree(parameterView, listOf(folder), additions.mapTo(hashSetOf()) { ParameterId(it.id) },
+        val parameterView = model.copy(parameters = model.parameters.filter { it.id in byParameter })
+        val folder = ParameterNode.Group(ModifierParameterGroups.resolveId(instance, ModifierParameterGroups.MOUTH),
+            context.values.getValue("folder").jsonPrimitive.content, true, declared.map { ParameterNode.Param(it.id) })
+        val updatedTree = BindingMerge.appendTree(parameterView, listOf(folder), additions.mapTo(hashSetOf()) { it.id },
             instance.outputAliases.keys.any { it.startsWith("parameter-folder:") })
-        val convertedTree = PuppetIr.toIr(parameterView.copy(parameterTree = updatedTree)).parameterTree
         return ModifierModelChanges(parameters = ModifierObjectChanges(added = additions),
             meshes = ModifierObjectChanges(updated = updates + ribbonUpdates),
             deformers = ModifierObjectChanges(added = carriers),
-            parameterTree = convertedTree.takeIf { it != tree }?.let { ModifierFieldChange(tree, it) })
+            parameterTree = updatedTree.takeIf { it != tree }?.let { ModifierFieldChange(tree, it) })
     }
 
-    private fun pressSliceDeltas(grid: org.umamo.runtime.model.KeyformGrid<org.umamo.runtime.model.MeshDeltaForm>, pressIndex: Int): FloatArray {
-        val formIdx = grid.axes[0].keys.indexOfFirst { it == 0f }.coerceAtLeast(0)
-        val openIdx = grid.axes[1].keys.indexOfFirst { it == 0f }.coerceAtLeast(0)
+    private fun pressSliceDeltas(grid: KeyGrid<MeshOffsets>, pressIndex: Int): Floats {
+        val formIdx = grid.axes[0].keys.shared().indexOfFirst { it == 0f }.coerceAtLeast(0)
+        val openIdx = grid.axes[1].keys.shared().indexOfFirst { it == 0f }.coerceAtLeast(0)
         val n0 = grid.axes[0].keys.size
         val n1 = grid.axes[1].keys.size
-        return grid.cells[pressIndex * n0 * n1 + openIdx * n0 + formIdx].form.positionDeltas
+        return grid.cells[pressIndex * n0 * n1 + openIdx * n0 + formIdx].form.deltas
     }
 
     private fun expandOffsetsWithPress(
         existing: KeyGrid<MeshOffsets>,
-        fittedGrid: org.umamo.runtime.model.KeyformGrid<org.umamo.runtime.model.MeshDeltaForm>,
+        fittedGrid: KeyGrid<MeshOffsets>,
         baseline: KeyGrid<MeshOffsets>,
     ): KeyGrid<MeshOffsets>? {
         val fAxis = existing.axes.indexOfFirst { it.parameter == "ParamMouthForm" }
         val oAxis = existing.axes.indexOfFirst { it.parameter == "ParamMouthOpenY" }
-        if (fAxis < 0 || oAxis < 0 || existing.axes.any { it.parameter == MouthRig.PRESS_OPEN.raw }) return null
+        if (fAxis < 0 || oAxis < 0 || existing.axes.any { it.parameter == MouthRig.PRESS_OPEN }) return null
         if (existing.cells.size * MouthRig.PRESS_KEYS.size > 1024) return null
         val pressKeys = MouthRig.PRESS_KEYS
-        val baseIr = KeyGrid(baseline.axes, baseline.cells)
-        val baseLookup = baseIr.cells.associate { it.coordinate.shared().toList() to it.form.deltas.shared() }
-        val fKeys = fittedGrid.axes[0].keys
-        val oKeys = fittedGrid.axes[1].keys
+        val baseLookup = baseline.cells.associate { it.coordinate.shared().toList() to it.form.deltas.shared() }
+        val fKeys = fittedGrid.axes[0].keys.shared()
+        val oKeys = fittedGrid.axes[1].keys.shared()
         val n0 = fKeys.size
         val n1 = oKeys.size
         val size = existing.cells.firstOrNull()?.form?.deltas?.size ?: return null
@@ -208,13 +197,13 @@ class MouthCaptureAlgorithm : ReadingModifierAlgorithmPlugin {
             val fi = fKeys.indexOfFirst { kotlin.math.abs(it - fVal) < 1e-4f }
             val oi = oKeys.indexOfFirst { kotlin.math.abs(it - oVal) < 1e-4f }
             if (fi >= 0 && oi >= 0) {
-                val pDeltas = fittedGrid.cells[pressIdx * n0 * n1 + oi * n0 + fi].form.positionDeltas
+                val pDeltas = fittedGrid.cells[pressIdx * n0 * n1 + oi * n0 + fi].form.deltas.shared()
                 val bDeltas = baseLookup[listOf(fi, oi)] ?: FloatArray(size)
                 return FloatArray(size) { i -> pDeltas[i] - bDeltas[i] }
             }
             return FloatArray(size)
         }
-        val newAxes = existing.axes + KeyAxis(MouthRig.PRESS_OPEN.raw, Floats.wrap(pressKeys))
+        val newAxes = existing.axes + KeyAxis(MouthRig.PRESS_OPEN, Floats.wrap(pressKeys))
         val newCells = ArrayList<KeyCell<MeshOffsets>>(existing.cells.size * pressKeys.size)
         for ((pIdx, press) in pressKeys.withIndex()) {
             for (cell in existing.cells) {
@@ -244,7 +233,7 @@ class MouthCaptureAlgorithm : ReadingModifierAlgorithmPlugin {
             MouthRig.CORNER_R to -1f, MouthRig.PUCKER_WIDEN_L to -1f, MouthRig.PUCKER_WIDEN_R to -1f,
             MouthRig.CHEEK_PUFF to 0f, MouthRig.JAW_OPEN to 0f,
         )
-        private val captureIds = ranges.keys.mapTo(hashSetOf()) { it.raw }
+        private val captureIds = ranges.keys
         private val vowelIds = MouthRig.VOWELS.mapTo(hashSetOf()) { it.second }
 
         fun context(source: ModifierAlgorithmContext, follows: Map<String, MouthRig.Follow?>, lippedSkin: Set<String>,
@@ -265,7 +254,7 @@ class MouthCaptureAlgorithm : ReadingModifierAlgorithmPlugin {
             val names = context.values.getValue("names").jsonObject
             return ranges.map { (id, min) ->
                 val blend = id != MouthRig.PRESS_OPEN
-                Parameter(id.raw, names.getValue(id.raw).jsonPrimitive.content, min, 1f, 0f, blend = blend,
+                Parameter(id, names.getValue(id).jsonPrimitive.content, min, 1f, 0f, blend = blend,
                     keys = if (!blend) null else Floats.wrap(if (min < 0f) floatArrayOf(-1f, 0f, 1f) else floatArrayOf(0f, 1f)))
             }
         }

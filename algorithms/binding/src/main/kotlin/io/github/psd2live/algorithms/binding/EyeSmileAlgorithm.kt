@@ -1,15 +1,9 @@
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*
+import io.github.psd2live.format.eval.VertexSource
 import io.github.psd2live.format.model.*
-import io.github.psd2live.bridge.PuppetIr
 import kotlinx.serialization.json.*
-import org.umamo.edit.VertexSource
-import org.umamo.runtime.model.KeyformGrid
-import org.umamo.runtime.model.MeshDeltaForm
-import org.umamo.runtime.model.ParameterGroupId
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.ParameterNode as PuppetParameterNode
 
 /** Adds smile keys to fitted lids in their captured source frame. */
 class EyeSmileAlgorithm : ReadingModifierAlgorithmPlugin {
@@ -62,7 +56,7 @@ class EyeSmileAlgorithm : ReadingModifierAlgorithmPlugin {
             val options = EyeOptions(wide = wide != null, wideLift = knob(wide?.config?.get("values")?.jsonObject.orEmpty(), "lift", 10f, 0f..80f))
             val raw = captured.topology.getValue(material.layer)
             val frame = material.frame.let { Bounds(it.left, it.top, it.right, it.bottom) }
-            val after = grid(layer, raw.rigPositions, frame, motion(options.copy(smile = true, smileArc = arch, smilePush = push)))
+            val afterOffsets = grid(layer, raw.rigPositions, frame, motion(options.copy(smile = true, smileArc = arch, smilePush = push)))
                 ?: return@mapNotNull null
             val mesh = requireNotNull(input.mesh(target.id)) { "Missing fitted lid: ${target.id}" }
             require(mesh.parent == material.parent) { "Eye smile v2 cannot migrate a fitted lid carrier: ${target.id}" }
@@ -76,8 +70,7 @@ class EyeSmileAlgorithm : ReadingModifierAlgorithmPlugin {
                 else if (i % 2 == 0) (value - frame.left) / frame.width.coerceAtLeast(1e-4f)
                 else (value - frame.top) / frame.height.coerceAtLeast(1e-4f)
             })
-            val afterOffsets = after.offsets()
-            val before = grid(layer, raw.rigPositions, frame, motion(options))?.offsets()
+            val before = grid(layer, raw.rigPositions, frame, motion(options))
             val unchanged = if (before != null) mesh.offsets == before else mesh.offsets?.let {
                 it.axes.isEmpty() && it.cells.singleOrNull()?.form?.deltas?.shared()?.all { value -> value == 0f } == true
             } ?: true
@@ -87,16 +80,15 @@ class EyeSmileAlgorithm : ReadingModifierAlgorithmPlugin {
             val parameters = (mesh.offsets?.axes.orEmpty() + afterOffsets.axes).map { it.parameter }.distinct()
                 .mapNotNull { id -> input.parameter(id) ?: declaredById[id] }
             val branch = input.parentsOfMesh(mesh.id)
-            val current = PuppetIr.toPuppet(RigIR(input.canvas, parameters, deformers = branch, meshes = listOf(mesh)))
+            val current = RigIR(input.canvas, parameters, deformers = branch, meshes = listOf(mesh))
             val canonical = mesh.copy(geometry = geometry.copy(positions = original), offsets = null, shapes = emptyList(), channels = emptyMap())
-            val stationary = BindingProjection.retain(PuppetIr.toPuppet(RigIR(input.canvas, input.parameters + declared,
-                deformers = branch, meshes = listOf(canonical))), emptySet(), checkpoint = checkpoint)
-            fun projection(offsets: KeyGrid<MeshOffsets>?) = stationary.copy(parameters = current.parameters, drawables =
-                PuppetIr.toPuppet(RigIR(input.canvas, parameters, meshes = listOf(canonical.copy(offsets = offsets)))).drawables)
-            val drawable = current.drawables.single()
+            val stationary = BindingProjection.retain(RigIR(input.canvas, input.parameters + declared,
+                deformers = branch, meshes = listOf(canonical)), emptySet(), checkpoint = checkpoint)
+            fun projection(offsets: KeyGrid<MeshOffsets>?) = stationary.copy(parameters = current.parameters,
+                meshes = listOf(canonical.copy(offsets = offsets)))
             val vertices = List(original.size / 2) { VertexSource.FromOld(it) }
-            val merged = GeometryResidual.geometry(current, projection(before), projection(afterOffsets), drawable.id, vertices, vertices, checkpoint)
-            ModifierObjectUpdate(mesh, mesh.copy(offsets = merged?.offsets())).takeIf { it.before != it.after }
+            val merged = GeometryResidual.geometry(current, projection(before), projection(afterOffsets), mesh.id, vertices, vertices, checkpoint)
+            ModifierObjectUpdate(mesh, mesh.copy(offsets = merged)).takeIf { it.before != it.after }
         }
         val live = input.parameters
         val additions = declared.filter { parameter ->
@@ -107,19 +99,17 @@ class EyeSmileAlgorithm : ReadingModifierAlgorithmPlugin {
             existing == null
         }
         val tree = input.parameterTree
-        val treeModel = PuppetIr.toPuppet(RigIR(input.canvas, live, parameterTree = tree))
-        val folder = PuppetParameterNode.Group(ParameterGroupId(ModifierParameterGroups.resolveId(instance, ModifierParameterGroups.EYES)), source.folderName, true,
-            (eyeParameterIds + declared.map { it.id }).map { PuppetParameterNode.Param(ParameterId(it)) })
-        val updatedTree = BindingMerge.appendTree(treeModel, listOf(folder), additions.mapTo(hashSetOf()) { ParameterId(it.id) },
+        val folder = ParameterNode.Group(ModifierParameterGroups.resolveId(instance, ModifierParameterGroups.EYES), source.folderName, true,
+            (eyeParameterIds + declared.map { it.id }).map { ParameterNode.Param(it) })
+        val updatedTree = BindingMerge.appendTree(RigIR(input.canvas, live, parameterTree = tree), listOf(folder), additions.mapTo(hashSetOf()) { it.id },
             instance.outputAliases.keys.any { it.startsWith("parameter-folder:") })
-        val convertedTree = PuppetIr.toIr(treeModel.copy(parameterTree = updatedTree)).parameterTree
         return ModifierModelChanges(parameters = ModifierObjectChanges(added = additions),
             meshes = ModifierObjectChanges(updated = updates),
-            parameterTree = convertedTree.takeIf { it != tree }?.let { ModifierFieldChange(tree, it) })
+            parameterTree = updatedTree.takeIf { it != tree }?.let { ModifierFieldChange(tree, it) })
     }
 
     private fun grid(layer: ModifierSourceLayer, positions: FloatArray, frame: Bounds,
-                     motion: FittedEyeMotion): KeyformGrid<MeshDeltaForm>? {
+                     motion: FittedEyeMotion): KeyGrid<MeshOffsets>? {
         val side = Side.valueOf(layer.side)
         val eye = motion.rigs[side]
         val lid = EyeModules.meshOf(layer.tag, layer.role)
@@ -141,16 +131,11 @@ class EyeSmileAlgorithm : ReadingModifierAlgorithmPlugin {
         private val eyeParameterIds = listOf("ParamEyeLOpen", "ParamEyeROpen", "ParamEyeBallX", "ParamEyeBallY", "ParamEyeBallForm")
 
         fun parameters(names: Map<String, String>) = listOf(Side.LEFT, Side.RIGHT).map {
-            val id = EyeModules.smile(it).raw
+            val id = EyeModules.smile(it)
             Parameter(id, names.getValue(id), 0f, 1f, 0f)
         }
 
         private fun knob(values: Map<String, JsonElement>, id: String, default: Float, range: ClosedFloatingPointRange<Float>) =
             (values[id]?.jsonPrimitive?.float ?: default).also { require(it in range) { "Invalid eye value: $id" } } / 100f
-
-        private fun KeyformGrid<MeshDeltaForm>.offsets() = KeyGrid(
-            axes.map { KeyAxis(it.parameterId.raw, Floats.wrap(it.keys)) },
-            cells.map { KeyCell(Ints.wrap(it.coordinate), MeshOffsets(Floats.wrap(it.form.positionDeltas))) },
-        )
     }
 }

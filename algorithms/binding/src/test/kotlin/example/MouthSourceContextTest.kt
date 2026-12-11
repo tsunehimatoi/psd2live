@@ -10,7 +10,6 @@ import io.github.psd2live.core.modifier.ModifierAlgorithmContext
 import io.github.psd2live.core.modifier.ModifierAlgorithmResource
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import org.umamo.runtime.model.ParameterId
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -34,8 +33,8 @@ class MouthSourceContextTest {
             val decoded = MouthSourceContext.decode(encoded)
             assertEquals(captured, decoded)
             assertEquals(encoded, decoded.encode())
-            val mouthForm = ParameterId("ParamMouthForm")
-            val mouthOpen = ParameterId("ParamMouthOpenY")
+            val mouthForm = "ParamMouthForm"
+            val mouthOpen = "ParamMouthOpenY"
             fun points(context: MouthSourceContext) = context.rig().let { rig ->
                 rig.keyed(mouthForm, mouthOpen) { pose -> rig.point(27f, 18f, pose) }
             }
@@ -43,11 +42,11 @@ class MouthSourceContextTest {
             val after = points(decoded)
             assertTrue(before.cells.all { it.form.first.isFinite() && it.form.second.isFinite() })
             assertTrue(before.cells.map { it.form }.distinct().size > 1)
-            assertEquals(before.axes.map { it.parameterId }, after.axes.map { it.parameterId })
-            before.axes.zip(after.axes).forEach { (a, b) -> assertContentEquals(a.keys, b.keys) }
+            assertEquals(before.axes.map { it.parameter }, after.axes.map { it.parameter })
+            before.axes.zip(after.axes).forEach { (a, b) -> assertContentEquals(a.keys.shared(), b.keys.shared()) }
             assertEquals(before.cells.size, after.cells.size)
             before.cells.zip(after.cells).forEach { (a, b) ->
-                assertContentEquals(a.coordinate, b.coordinate)
+                assertContentEquals(a.coordinate.shared(), b.coordinate.shared())
                 assertEquals(a.form, b.form)
             }
         }

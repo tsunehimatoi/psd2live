@@ -8,21 +8,11 @@ import io.github.psd2live.algorithms.physics.PhysicsSegment
 import io.github.psd2live.algorithms.physics.PhysicsSourceType
 import io.github.psd2live.algorithms.physics.RigPhysicsEdit
 import io.github.psd2live.core.modifier.*
+import io.github.psd2live.format.eval.colorAt
+import io.github.psd2live.format.eval.meshSpaceMapping
+import io.github.psd2live.format.eval.scalarAt
 import io.github.psd2live.format.model.*
-import io.github.psd2live.format.model.Parameter
-import io.github.psd2live.format.model.PhysicsGroup
-import io.github.psd2live.bridge.PuppetIr
 import kotlinx.serialization.json.*
-import org.umamo.render.eval.drawableSpaceMapping
-import org.umamo.runtime.eval.colorAt
-import org.umamo.runtime.eval.scalarAt
-import org.umamo.runtime.model.BlendShapeBinding
-import org.umamo.runtime.model.FormChannel
-import org.umamo.runtime.model.Drawable
-import org.umamo.runtime.model.MeshForm
-import org.umamo.runtime.model.ParameterGroupId
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.ParameterNode as PuppetParameterNode
 
 /** Computes the blink spring's lid shapes and pendulums from the captured fitted-eye artwork. */
 class EyeAftershockAlgorithm : ReadingModifierAlgorithmPlugin {
@@ -97,8 +87,8 @@ class EyeAftershockAlgorithm : ReadingModifierAlgorithmPlugin {
                 }
                 motion.rigs.flatMap { (eyeSide, eye) ->
                     EyeModules.lidShapes(lid, eyeSide, raw.rigPositions, frame, eye, options, layer.id).map { shape ->
-                        shape.copy(forms = shape.forms.map { form -> form?.let {
-                            MeshForm(FloatArray(it.positionDeltas.size) { i -> if (owner[i / 2] == eyeSide) it.positionDeltas[i] else 0f })
+                        shape.copy(shapes = shape.shapes.map { form -> form?.let {
+                            meshShape(FloatArray(it.deltas.size) { i -> if (owner[i / 2] == eyeSide) it.deltas[i] else 0f })
                         } })
                     }
                 }
@@ -121,12 +111,8 @@ class EyeAftershockAlgorithm : ReadingModifierAlgorithmPlugin {
                     (0 until original.size).all { kotlin.math.abs(geometry.positions[it] - original[it]) <= 1e-4f } &&
                     geometry.uvs == Floats.wrap(raw.atlasUvs) &&
                     geometry.indices == Ints.wrap(raw.triangles)) { "Blink aftershock v2 requires the captured lid topology and positions: ${target.id}" }
-                val grid = if (side == Side.NONE) EyeModules.pairedLidGrid(lid, layer.id, raw.rigPositions, frame, motion)
+                val expected = if (side == Side.NONE) EyeModules.pairedLidGrid(lid, layer.id, raw.rigPositions, frame, motion)
                 else EyeModules.lidGrid(lid, side, raw.rigPositions, frame, motion.rigs.getValue(side), motion.options, layer.id)
-                val expected = grid?.let {
-                    KeyGrid(it.axes.map { axis -> KeyAxis(axis.parameterId.raw, Floats.wrap(axis.keys)) },
-                        it.cells.map { cell -> KeyCell(Ints.wrap(cell.coordinate), MeshOffsets(Floats.wrap(cell.form.positionDeltas))) })
-                }
                 require(mesh.offsets == expected || (expected != null &&
                     expected.axes.all { axis -> mesh.offsets?.axes?.any { it.parameter == axis.parameter } == true })) {
                     "Blink aftershock v2 cannot migrate edited or lowered lid geometry: ${target.id}"
@@ -137,9 +123,8 @@ class EyeAftershockAlgorithm : ReadingModifierAlgorithmPlugin {
                     geometry.indices == Ints.wrap(raw.triangles)) { "Blink aftershock v2 requires the captured lid topology and positions: ${target.id}" }
             }
             val branch = input.parentsOfMesh(target.id)
-            val model = PuppetIr.toPuppet(RigIR(input.canvas, live, deformers = branch, meshes = listOf(mesh)))
-            val drawable = model.drawables.single()
-            val mapping = requireNotNull(drawableSpaceMapping(model, emptyMap(), drawable.id))
+            val model = RigIR(input.canvas, live, deformers = branch, meshes = listOf(mesh))
+            val mapping = requireNotNull(meshSpaceMapping(model, emptyMap(), mesh.id))
             val world = mapping.localToWorld(geometry.positions.shared())
             if (loweredCarrier) {
                 val original = FloatArray(raw.rigPositions.size) { i ->
@@ -150,9 +135,9 @@ class EyeAftershockAlgorithm : ReadingModifierAlgorithmPlugin {
                 }
                 // Both frames must pass through the same live ancestors; their neutral
                 // deformation is not an authored edit to the original lid.
-                val reference = PuppetIr.toPuppet(RigIR(input.canvas, live, deformers = branch,
-                    meshes = listOf(mesh.copy(parent = material.parent, geometry = geometry.copy(positions = Floats.wrap(original))))))
-                val referenceMapping = requireNotNull(drawableSpaceMapping(reference, emptyMap(), reference.drawables.single().id))
+                val reference = RigIR(input.canvas, live, deformers = branch,
+                    meshes = listOf(mesh.copy(parent = material.parent, geometry = geometry.copy(positions = Floats.wrap(original)))))
+                val referenceMapping = requireNotNull(meshSpaceMapping(reference, emptyMap(), mesh.id))
                 val expected = referenceMapping.localToWorld(original)
                 require(world.indices.all { kotlin.math.abs(world[it] - expected[it]) <= .5f }) {
                     "Blink aftershock v2 cannot migrate an edited neutral lid frame: ${target.id}"
@@ -167,43 +152,41 @@ class EyeAftershockAlgorithm : ReadingModifierAlgorithmPlugin {
                 val sx = refW / carrierW
                 val sy = refH / carrierH
                 shapes.map { binding ->
-                    binding.copy(forms = binding.forms.map { form ->
+                    binding.copy(shapes = binding.shapes.map { form ->
                         form?.let {
-                            MeshForm(FloatArray(it.positionDeltas.size) { k ->
-                                it.positionDeltas[k] * (if (k % 2 == 0) sx else sy)
-                            }, it.drawOrder, it.opacity, it.multiplyColor, it.screenColor)
+                            MeshShape(Floats.wrap(FloatArray(it.deltas.size) { k ->
+                                it.deltas[k] * (if (k % 2 == 0) sx else sy)
+                            }), it.drawOrder, it.opacity, it.multiply, it.screen)
                         }
                     })
                 }
             }
-            val generated = PuppetIr.meshToIr(drawable.copy(blendShapes = neutralized(scaledShapes, drawable, live))).shapes
+            val generated = neutralized(scaledShapes, mesh, live)
             ModifierObjectUpdate(mesh, mesh.copy(shapes = mesh.shapes + generated))
         }
 
         val tree = input.parameterTree
-        val treeModel = PuppetIr.toPuppet(RigIR(input.canvas, live, parameterTree = tree))
-        val folder = PuppetParameterNode.Group(ParameterGroupId(ModifierParameterGroups.resolveId(instance, ModifierParameterGroups.PHYSICS)),
+        val folder = ParameterNode.Group(ModifierParameterGroups.resolveId(instance, ModifierParameterGroups.PHYSICS),
             input.context.values.getValue("folder").jsonPrimitive.content, true,
-            declared.map { PuppetParameterNode.Param(ParameterId(it.id)) })
-        val updatedTree = BindingMerge.appendTree(treeModel, listOf(folder), additions.mapTo(hashSetOf()) { ParameterId(it.id) },
+            declared.map { ParameterNode.Param(it.id) })
+        val updatedTree = BindingMerge.appendTree(RigIR(input.canvas, live, parameterTree = tree), listOf(folder), additions.mapTo(hashSetOf()) { it.id },
             instance.outputAliases.keys.any { it.startsWith("parameter-folder:") })
-        val convertedTree = PuppetIr.toIr(treeModel.copy(parameterTree = updatedTree)).parameterTree
         val physics = physicsChanges(input, instance, (live + additions).mapTo(hashSetOf()) { it.id })
         return ModifierModelChanges(parameters = ModifierObjectChanges(added = additions),
             meshes = ModifierObjectChanges(updated = updates), physicsGroups = physics,
-            parameterTree = convertedTree.takeIf { it != tree }?.let { ModifierFieldChange(tree, it) })
+            parameterTree = updatedTree.takeIf { it != tree }?.let { ModifierFieldChange(tree, it) })
     }
 
-    private fun neutralized(shapes: List<BlendShapeBinding<MeshForm>>, drawable: Drawable,
-                            parameters: List<Parameter>): List<BlendShapeBinding<MeshForm>> {
-        val rest = { id: ParameterId -> if (id.raw in openIds) 1f else 0f }
-        val defaults = parameters.associate { ParameterId(it.id) to it.default }
-        val order = drawable.channelGrids.scalarAt(FormChannel.DRAW_ORDER, drawable.drawOrder, { defaults[it] ?: 0f })
-        val opacity = drawable.channelGrids.scalarAt(FormChannel.OPACITY, drawable.opacity, rest)
-        val multiply = drawable.channelGrids.colorAt(FormChannel.MULTIPLY_COLOR, drawable.multiplyColor, rest)
-        val screen = drawable.channelGrids.colorAt(FormChannel.SCREEN_COLOR, drawable.screenColor, rest)
-        return shapes.map { binding -> binding.copy(forms = binding.forms.map { form ->
-            form?.let { MeshForm(it.positionDeltas, order, opacity, multiply, screen) }
+    private fun neutralized(shapes: List<BlendBinding<MeshShape>>, mesh: Mesh,
+                            parameters: List<Parameter>): List<BlendBinding<MeshShape>> {
+        val rest = { id: String -> if (id in openIds) 1f else 0f }
+        val defaults = parameters.associate { it.id to it.default }
+        val order = mesh.channels.scalarAt(Channel.DRAW_ORDER, mesh.drawOrder, { defaults[it] ?: 0f })
+        val opacity = mesh.channels.scalarAt(Channel.OPACITY, mesh.opacity, rest)
+        val multiply = mesh.channels.colorAt(Channel.MULTIPLY_COLOR, mesh.multiply, rest)
+        val screen = mesh.channels.colorAt(Channel.SCREEN_COLOR, mesh.screen, rest)
+        return shapes.map { binding -> binding.copy(shapes = binding.shapes.map { form ->
+            form?.let { MeshShape(it.deltas, order, opacity, multiply, screen) }
         }) }
     }
 

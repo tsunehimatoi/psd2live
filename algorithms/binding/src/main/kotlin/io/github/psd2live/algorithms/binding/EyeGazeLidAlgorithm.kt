@@ -1,20 +1,10 @@
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*
+import io.github.psd2live.format.eval.colorAt
+import io.github.psd2live.format.eval.scalarAt
 import io.github.psd2live.format.model.*
-import io.github.psd2live.format.model.Parameter
-import io.github.psd2live.bridge.PuppetIr
 import kotlinx.serialization.json.*
-import org.umamo.runtime.eval.colorAt
-import org.umamo.runtime.eval.scalarAt
-import org.umamo.runtime.model.BlendShapeBinding
-import org.umamo.runtime.model.FormChannel
-import org.umamo.runtime.model.DeformerId
-import org.umamo.runtime.model.Drawable
-import org.umamo.runtime.model.MeshForm
-import org.umamo.runtime.model.ParameterGroupId
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.ParameterNode as PuppetParameterNode
 
 /** Computes shared and per-eye gaze from captured lid artwork and the fitted iris carriers. */
 class EyeGazeLidAlgorithm : ReadingModifierAlgorithmPlugin {
@@ -81,14 +71,14 @@ class EyeGazeLidAlgorithm : ReadingModifierAlgorithmPlugin {
                 smilePush = knob(smileValues, "push", 50f, 0f..100f),
             )
             val motion = motion(lidOptions)
-            fun shapes(options: EyeOptions): List<BlendShapeBinding<MeshForm>> = if (side == Side.NONE) {
+            fun shapes(options: EyeOptions): List<BlendBinding<MeshShape>> = if (side == Side.NONE) {
                 val owner = List(raw.rigPositions.size / 2) { i ->
                     motion.sideAt(layer.id, raw.rigPositions[i * 2], raw.rigPositions[i * 2 + 1])
                 }
                 motion.rigs.flatMap { (eyeSide, eye) ->
                     EyeModules.lidShapes(lid, eyeSide, raw.rigPositions, frame, eye, options, layer.id).map { shape ->
-                        shape.copy(forms = shape.forms.map { form -> form?.let {
-                            MeshForm(FloatArray(it.positionDeltas.size) { i -> if (owner[i / 2] == eyeSide) it.positionDeltas[i] else 0f })
+                        shape.copy(shapes = shape.shapes.map { form -> form?.let {
+                            meshShape(FloatArray(it.deltas.size) { i -> if (owner[i / 2] == eyeSide) it.deltas[i] else 0f })
                         } })
                     }
                 }
@@ -108,27 +98,20 @@ class EyeGazeLidAlgorithm : ReadingModifierAlgorithmPlugin {
                 (0 until original.size).all { kotlin.math.abs(geometry.positions[it] - original[it]) <= 1e-4f } &&
                 geometry.uvs == Floats.wrap(raw.atlasUvs) &&
                 geometry.indices == Ints.wrap(raw.triangles)) { "Lid gaze v2 requires the captured lid topology and positions: ${target.id}" }
-            val grid = if (side == Side.NONE) EyeModules.pairedLidGrid(lid, layer.id, raw.rigPositions, frame, motion)
+            val expected = if (side == Side.NONE) EyeModules.pairedLidGrid(lid, layer.id, raw.rigPositions, frame, motion)
             else EyeModules.lidGrid(lid, side, raw.rigPositions, frame, motion.rigs.getValue(side), motion.options, layer.id)
-            val expected = grid?.let {
-                KeyGrid(it.axes.map { axis -> KeyAxis(axis.parameterId.raw, Floats.wrap(axis.keys)) },
-                    it.cells.map { cell -> KeyCell(Ints.wrap(cell.coordinate), MeshOffsets(Floats.wrap(cell.form.positionDeltas))) })
-            }
             require(mesh.offsets == expected || (expected != null &&
                 expected.axes.all { axis -> mesh.offsets?.axes?.any { it.parameter == axis.parameter } == true })) {
                 "Lid gaze v2 cannot migrate edited or lowered lid geometry: ${target.id}"
             }
-            val branch = input.parentsOfMesh(target.id)
-            val model = PuppetIr.toPuppet(RigIR(input.canvas, live, deformers = branch, meshes = listOf(mesh)))
-            val drawable = model.drawables.single()
             // Shapes and captured topology share this unchanged parent-local frame. Ancestor
             // motion (including the scaffold's neutral warps) composes after these local deltas;
             // it need not map the undeformed vertices back onto the original PSD pixels.
-            val previousShapes = neutralized(shapes(lidOptions.copy(gaze = false)), drawable, live)
-            require(shapesMatch(PuppetIr.meshToIr(drawable.copy(blendShapes = previousShapes)).shapes, mesh.shapes)) {
+            val previousShapes = neutralized(shapes(lidOptions.copy(gaze = false)), mesh, live)
+            require(shapesMatch(previousShapes, mesh.shapes)) {
                 "Lid gaze v2 cannot migrate edited or lowered lid shapes: ${target.id}"
             }
-            mesh to drawable.copy(blendShapes = neutralized(gaze, drawable, live))
+            mesh to mesh.copy(shapes = neutralized(gaze, mesh, live))
         }
 
         val links = input.parameterLinks
@@ -154,22 +137,22 @@ class EyeGazeLidAlgorithm : ReadingModifierAlgorithmPlugin {
         val byId = carrierUpdates.associateBy { it.before.id }
         val branches = lids.mapNotNull { (mesh, _) -> mesh.parent?.let(input::deformer) }
         val contextDeformers = (carrierRefs + branches).distinctBy { it.id }
-        val model = PuppetIr.toPuppet(RigIR(input.canvas, live.filterNot { it.id in declaredIds } + declared,
-            deformers = contextDeformers.map { byId[it.id]?.after ?: it }))
+        val model = RigIR(input.canvas, live.filterNot { it.id in declaredIds } + declared,
+            deformers = contextDeformers.map { byId[it.id]?.after ?: it })
         val localizedName = input.context.values.getValue("shapeName").jsonPrimitive.content
         val lowered = BlendShapeLowering({ _, name -> localizedName.replace("{meshName}", name) }, checkpoint)
-            .lawful(model.copy(drawables = lids.map { it.second }))
+            .lawful(model.copy(meshes = lids.map { it.second }))
         val newCarriers = lowered.deformers.drop(contextDeformers.size)
         val remap = ModelIdRemap(deformers = newCarriers.associate { carrier ->
-            carrier.id to DeformerId(ScaffoldBinding.deformerId(instance, "", carrier.id.raw, shared = true))
+            carrier.id to ScaffoldBinding.deformerId(instance, "", carrier.id, shared = true)
         })
-        val updates = lids.zip(lowered.drawables).map { (lid, drawable) ->
+        val updates = lids.zip(lowered.meshes).map { (lid, mesh) ->
             val before = lid.first
-            val after = PuppetIr.meshToIr(remap.drawable(drawable))
+            val after = remap.drawable(mesh)
             ModifierObjectUpdate(before, before.copy(parent = after.parent, geometry = after.geometry,
                 offsets = after.offsets, channels = after.channels, shapes = after.shapes))
         }
-        val additions = PuppetIr.parametersToIr(lowered).filter { parameter ->
+        val additions = lowered.parameters.filter { parameter ->
             if (parameter.id !in declaredIds) return@filter false
             val existing = input.parameter(parameter.id)
             require(existing == null || existing.copy(name = parameter.name) == parameter) {
@@ -178,17 +161,15 @@ class EyeGazeLidAlgorithm : ReadingModifierAlgorithmPlugin {
             existing == null
         }
         val tree = input.parameterTree
-        val treeModel = PuppetIr.toPuppet(RigIR(input.canvas, live, parameterTree = tree))
-        val folder = PuppetParameterNode.Group(ParameterGroupId(ModifierParameterGroups.resolveId(instance, ModifierParameterGroups.EYES)),
+        val folder = ParameterNode.Group(ModifierParameterGroups.resolveId(instance, ModifierParameterGroups.EYES),
             source.folderName, true,
-            (eyeParameterIds + smileIds + declared.map { it.id } + emotionIds).map { PuppetParameterNode.Param(ParameterId(it)) })
-        val updatedTree = BindingMerge.appendTree(treeModel, listOf(folder), additions.mapTo(hashSetOf()) { ParameterId(it.id) },
+            (eyeParameterIds + smileIds + declared.map { it.id } + emotionIds).map { ParameterNode.Param(it) })
+        val updatedTree = BindingMerge.appendTree(RigIR(input.canvas, live, parameterTree = tree), listOf(folder), additions.mapTo(hashSetOf()) { it.id },
             instance.outputAliases.keys.any { it.startsWith("parameter-folder:") })
-        val convertedTree = PuppetIr.toIr(treeModel.copy(parameterTree = updatedTree)).parameterTree
         return ModifierModelChanges(parameters = ModifierObjectChanges(added = additions),
             meshes = ModifierObjectChanges(updated = updates), deformers = ModifierObjectChanges(
-                added = newCarriers.map { PuppetIr.deformerToIr(remap.deformer(it)) }, updated = carrierUpdates),
-            parameterTree = convertedTree.takeIf { it != tree }?.let { ModifierFieldChange(tree, it) },
+                added = newCarriers.map { remap.deformer(it) }, updated = carrierUpdates),
+            parameterTree = updatedTree.takeIf { it != tree }?.let { ModifierFieldChange(tree, it) },
             parameterLinks = desiredLinks.takeIf { it != links }?.let { ModifierFieldChange(links, it) })
     }
 
@@ -205,16 +186,16 @@ class EyeGazeLidAlgorithm : ReadingModifierAlgorithmPlugin {
             }
         }
 
-    private fun neutralized(shapes: List<BlendShapeBinding<MeshForm>>, drawable: Drawable,
-                            parameters: List<Parameter>): List<BlendShapeBinding<MeshForm>> {
-        val rest = { id: ParameterId -> if (id.raw in openIds) 1f else 0f }
-        val defaults = parameters.associate { ParameterId(it.id) to it.default }
-        val order = drawable.channelGrids.scalarAt(FormChannel.DRAW_ORDER, drawable.drawOrder, { defaults[it] ?: 0f })
-        val opacity = drawable.channelGrids.scalarAt(FormChannel.OPACITY, drawable.opacity, rest)
-        val multiply = drawable.channelGrids.colorAt(FormChannel.MULTIPLY_COLOR, drawable.multiplyColor, rest)
-        val screen = drawable.channelGrids.colorAt(FormChannel.SCREEN_COLOR, drawable.screenColor, rest)
-        return shapes.map { binding -> binding.copy(forms = binding.forms.map { form ->
-            form?.let { MeshForm(it.positionDeltas, order, opacity, multiply, screen) }
+    private fun neutralized(shapes: List<BlendBinding<MeshShape>>, mesh: Mesh,
+                            parameters: List<Parameter>): List<BlendBinding<MeshShape>> {
+        val rest = { id: String -> if (id in openIds) 1f else 0f }
+        val defaults = parameters.associate { it.id to it.default }
+        val order = mesh.channels.scalarAt(Channel.DRAW_ORDER, mesh.drawOrder, { defaults[it] ?: 0f })
+        val opacity = mesh.channels.scalarAt(Channel.OPACITY, mesh.opacity, rest)
+        val multiply = mesh.channels.colorAt(Channel.MULTIPLY_COLOR, mesh.multiply, rest)
+        val screen = mesh.channels.colorAt(Channel.SCREEN_COLOR, mesh.screen, rest)
+        return shapes.map { binding -> binding.copy(shapes = binding.shapes.map { form ->
+            form?.let { MeshShape(it.deltas, order, opacity, multiply, screen) }
         }) }
     }
 

@@ -2,12 +2,7 @@ package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.format.model.*
-import io.github.psd2live.bridge.PuppetIr
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.BlendMode
-import org.umamo.runtime.model.ChannelGrids
-import org.umamo.runtime.model.Drawable
-import org.umamo.runtime.model.DrawableId
 
 /**
  * Color-only input. The host certifies that adding a mood axis does not change blend-shape lowering
@@ -93,7 +88,7 @@ class CheekAlgorithm : ChangingModifierAlgorithmPlugin {
         val existing = input.parameters.firstOrNull { it.id == parameter.id }
         require(existing == null || existing.copy(name = parameter.name) == parameter) { "Incompatible cheek parameter" }
         val parameters = if (existing == null) input.parameters + parameter else input.parameters
-        val runtime = PuppetIr.toPuppet(RigIR(input.canvas, parameters))
+        val runtime = RigIR(input.canvas, parameters)
         val meshes = input.meshes.associateBy { it.id }
         val updates = instance.targets.mapNotNull { target ->
             checkpoint()
@@ -103,19 +98,16 @@ class CheekAlgorithm : ChangingModifierAlgorithmPlugin {
             val before = tracks(layer, layer.priorCheek)
             val after = tracks(layer, strength)
             val channel = Channel.MULTIPLY_COLOR
-            val beforeGrid = PuppetIr.meshToIr(sample(mesh.id, before)).channels[channel]
-            val afterGrid = PuppetIr.meshToIr(sample(mesh.id, after)).channels[channel]
+            val beforeGrid = before[channel]
+            val afterGrid = after[channel]
             if (beforeGrid == afterGrid) return@mapNotNull null
 
             val actual = mesh.channels[channel]
             val next = if (actual == beforeGrid && mesh.multiply == Rgb.White) afterGrid else {
                 // Compose just this channel. Geometry and unrelated authored tracks retain their references.
-                val live = PuppetIr.toPuppet(RigIR(input.canvas, emptyList(), meshes = listOf(
-                    Mesh(mesh.id, mesh.id, null, geometry = null, offsets = null, multiply = mesh.multiply,
-                        channels = actual?.let { mapOf(channel to it) }.orEmpty())
-                ))).drawables.single()
-                val merged = ChannelResidual.channels(runtime, live, sample(mesh.id, before), sample(mesh.id, after), checkpoint)
-                PuppetIr.meshToIr(sample(mesh.id, merged)).channels[channel]
+                val live = Mesh(mesh.id, mesh.id, null, geometry = null, offsets = null, multiply = mesh.multiply,
+                    channels = actual?.let { mapOf(channel to it) }.orEmpty())
+                ChannelResidual.channels(runtime, live, sample(mesh.id, before), sample(mesh.id, after), checkpoint)[channel]
             }
             ModifierObjectUpdate(mesh, mesh.copy(channels = if (next == null) mesh.channels - channel else mesh.channels + (channel to next)))
         }
@@ -128,16 +120,13 @@ class CheekAlgorithm : ChangingModifierAlgorithmPlugin {
         )
     }
 
-    private fun tracks(layer: CheekSource.Layer, strength: Float?): ChannelGrids {
+    private fun tracks(layer: CheekSource.Layer, strength: Float?): Channels {
         val influence = layer.influence(strength ?: 0f)
-        return MoodChannels.apply(ChannelGrids.Empty, influence.warmth, influence.darkness,
+        return MoodChannels.apply(emptyMap(), influence.warmth, influence.darkness,
             influence.highlight, strength != null, layer.priorGloom != null, restOpacity = 1f)
     }
 
-    private fun sample(id: String, tracks: ChannelGrids) = Drawable(
-        DrawableId(id), id, null, BlendMode.Normal, emptyList(), null, null,
-        channelGrids = tracks,
-    )
+    private fun sample(id: String, tracks: Channels) = Mesh(id, id, null, geometry = null, offsets = null, channels = tracks)
 
     private fun insertParameter(input: RigIR, instance: RigModifierInstance, source: CheekSource): ModifierFieldChange<List<ParameterNode>>? {
         val folder = ModifierParameterGroups.resolveId(instance, ModifierParameterGroups.FACE)

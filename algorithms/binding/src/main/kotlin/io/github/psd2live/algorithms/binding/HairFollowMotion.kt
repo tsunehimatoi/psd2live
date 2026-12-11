@@ -1,6 +1,11 @@
 package io.github.psd2live.algorithms.binding
 
-import org.umamo.runtime.model.*
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.Ints
+import io.github.psd2live.format.model.KeyAxis
+import io.github.psd2live.format.model.KeyCell
+import io.github.psd2live.format.model.KeyGrid
+import io.github.psd2live.format.model.LatticePoints
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -48,7 +53,7 @@ object HairFollowMotion {
     internal fun defaults(front: Boolean) =
         if (front) Tuning(2f, 0.6f, 10f, 80f) else Tuning(1.8f, -0.4f, 0f, 80f)
 
-    internal fun grid(frame: Bounds, head: Head, tuning: Tuning): KeyformGrid<WarpLatticeForm> {
+    internal fun grid(frame: Bounds, head: Head, tuning: Tuning): KeyGrid<LatticePoints> {
         val bounds = head.frame
         val width = bounds.width.coerceAtLeast(1e-4f)
         val height = bounds.height.coerceAtLeast(1e-4f)
@@ -56,11 +61,11 @@ object HairFollowMotion {
             (frame.right - bounds.left) / width, (frame.bottom - bounds.top) / height)
         val roll = Roll(head.pivotX, head.pivotY, head.chinY, tuning.hold / 100f)
         val bends = roll.hold > 0f && frame.bottom > roll.chinY + frame.height * 0.1f
-        val axes = listOf(KeyformAxis(ParameterId("ParamAngleX"), floatArrayOf(-45f, 0f, 45f)),
-            KeyformAxis(ParameterId("ParamAngleY"), floatArrayOf(-30f, 0f, 30f))) +
-            listOf(KeyformAxis(ParameterId("ParamAngleZ"), floatArrayOf(-30f, 0f, 30f))).takeIf { bends }.orEmpty()
-        return KeyformGrid(axes, BindingAxes.coordinates(axes.asReversed()).map { coordinate ->
-            val keys = coordinate.reversedArray()
+        val axes = listOf(KeyAxis("ParamAngleX", Floats.values(-45f, 0f, 45f)),
+            KeyAxis("ParamAngleY", Floats.values(-30f, 0f, 30f))) +
+            listOf(KeyAxis("ParamAngleZ", Floats.values(-30f, 0f, 30f))).takeIf { bends }.orEmpty()
+        return KeyGrid(axes, BindingAxes.coordinates(axes.asReversed()).map { coordinate ->
+            val keys = IntArray(coordinate.size) { coordinate[coordinate.size - 1 - it] }
             val yaw = axes[0].keys[keys[0]]
             val pitch = axes[1].keys[keys[1]]
             val points = FloatArray(40)
@@ -78,7 +83,7 @@ object HairFollowMotion {
                     points[i++] = y
                 }
             }
-            KeyformCell(keys, WarpLatticeForm(points))
+            KeyCell(Ints.wrap(keys), latticePoints(points))
         })
     }
 }

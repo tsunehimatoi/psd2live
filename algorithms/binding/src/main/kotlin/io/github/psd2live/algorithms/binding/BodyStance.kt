@@ -1,6 +1,5 @@
 package io.github.psd2live.algorithms.binding
 
-import org.umamo.runtime.model.DeformerId
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -635,8 +634,8 @@ class BodyStance(
 
 	companion object {
 		/** The legs' root warp, and the lean's warp under the body warp. */
-		val legsWarpId = DeformerId("DeformLegs")
-		val leanWarpId = DeformerId("DeformBodyLean")
+		val legsWarpId = "DeformLegs"
+		val leanWarpId = "DeformBodyLean"
 
 		/** The pelvis's tilt up over the standing leg in the weight pose, degrees. */
 		const val HIP_TILT = 1.5

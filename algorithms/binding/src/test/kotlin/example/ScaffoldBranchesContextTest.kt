@@ -2,9 +2,7 @@ package example
 
 import io.github.psd2live.algorithms.binding.*
 import io.github.psd2live.algorithms.binding.ScaffoldParts.Slot
-import io.github.psd2live.bridge.PuppetIr
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.DeformerId
 import kotlin.test.*
 
 class ScaffoldBranchesContextTest {
@@ -31,23 +29,23 @@ class ScaffoldBranchesContextTest {
         val captured = ScaffoldBranchesContext.capture(layers, body, null, head, { "组 $it" }, { "$it hang" })
         val encoded = Json.parseToJsonElement(captured.toString()).jsonObject
         val branches = ScaffoldBranchesContext.build(encoded, base)
-        val sleevePair = DeformerId("DeformPair_Sleeve")
-        val hairPair = DeformerId("DeformPair_Locks")
-        val hairFollow = DeformerId("DeformHairFrontFollow")
+        val sleevePair = "DeformPair_Sleeve"
+        val hairPair = "DeformPair_Locks"
+        val hairFollow = "DeformHairFrontFollow"
         assertEquals(listOf("DeformPair_Sleeve", "DeformPair_Locks", "DeformArmHang_L", "DeformArmHang_R"),
-            branches.deformers.map { it.id.raw })
+            branches.deformers.map { it.id })
         val armsFrame = padded(armRight.union(armLeft))
         val locksFrame = padded(layers[2].bounds.union(layers[3].bounds))
         val expected = listOf(
             ScaffoldPairs.identityWarp(sleevePair, "组 Sleeve", ScaffoldHead.breathId, armsFrame, body, Slot.BODY.id),
             ScaffoldPairs.identityWarp(hairPair, "组 Locks", hairFollow, locksFrame, hair, Slot.FRONT_HAIR.id),
-            ScaffoldPairs.identityWarp(DeformerId("DeformArmHang_L"), "Sleeve_L hang", sleevePair,
+            ScaffoldPairs.identityWarp("DeformArmHang_L", "Sleeve_L hang", sleevePair,
                 armLeft.expanded(0.06f), armsFrame, Slot.BODY.id, 6, 3),
-            ScaffoldPairs.identityWarp(DeformerId("DeformArmHang_R"), "Sleeve_R hang", sleevePair,
+            ScaffoldPairs.identityWarp("DeformArmHang_R", "Sleeve_R hang", sleevePair,
                 armRight.expanded(0.06f), armsFrame, Slot.BODY.id, 6, 3),
         )
-        assertEquals(expected.map(PuppetIr::deformerToIr), branches.deformers.map(PuppetIr::deformerToIr))
-        assertEquals(DeformerId("DeformArmHang_L"), branches.parents.getValue("sleeve-l").id)
+        assertEquals(expected, branches.deformers)
+        assertEquals("DeformArmHang_L", branches.parents.getValue("sleeve-l").id)
         assertEquals(hairPair, branches.parents.getValue("locks-r").id)
         assertEquals(ScaffoldHead.featureId(ScaffoldHead.Feature.EYE, Side.NONE), branches.parents.getValue("eye-r").id)
     }

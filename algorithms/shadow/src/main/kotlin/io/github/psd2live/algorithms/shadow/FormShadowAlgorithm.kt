@@ -1,8 +1,8 @@
 package io.github.psd2live.algorithms.shadow
 
 import io.github.psd2live.core.modifier.*
+import io.github.psd2live.format.eval.IrMeshSpaceMapping
 import io.github.psd2live.format.model.*
-import org.umamo.render.eval.DrawableSpaceMapping
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -169,7 +169,7 @@ class FormShadowAlgorithm : ChangingModifierAlgorithmPlugin {
     private fun shapeCutter(
         rig: RigIR,
         target: Mesh,
-        mapping: DrawableSpaceMapping,
+        mapping: IrMeshSpaceMapping,
         geometry: MeshGeometry,
         shift: ShadowOffset2D,
         spanX: Float,

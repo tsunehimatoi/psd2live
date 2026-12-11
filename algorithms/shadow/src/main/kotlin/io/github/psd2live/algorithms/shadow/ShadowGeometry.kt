@@ -1,16 +1,11 @@
 package io.github.psd2live.algorithms.shadow
 
 import io.github.psd2live.core.modifier.ModifierAlgorithmContext
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.format.eval.IrMeshSpaceMapping
+import io.github.psd2live.format.eval.inversePlacementAffine
+import io.github.psd2live.format.eval.meshSpaceMapping
 import io.github.psd2live.format.model.*
 import kotlinx.serialization.json.jsonObject
-import org.umamo.render.eval.DrawableSpaceMapping
-import org.umamo.render.eval.drawableSpaceMapping
-import org.umamo.runtime.model.AtlasPlacement
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.PuppetModel
-import org.umamo.runtime.model.inversePlacementAffine
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -90,9 +85,7 @@ internal object ShadowGeometry {
         val renderPage = textures.pages.getOrNull(textures.bindings[mesh.id] ?: mesh.page)
         val pageWidth = page?.width ?: renderPage?.width ?: return null
         val pageHeight = page?.height ?: renderPage?.height ?: return null
-        val inverse = inversePlacementAffine(AtlasPlacement(
-            placement.page, placement.x, placement.y, placement.scaleX, placement.scaleY, placement.rotation,
-        )) ?: return null
+        val inverse = inversePlacementAffine(placement) ?: return null
         for (i in uv.indices step 2) {
             val x = uv[i] * pageWidth
             val y = uv[i + 1] * pageHeight
@@ -158,11 +151,8 @@ internal object ShadowGeometry {
         return geometry.copy(positions = Floats.wrap(positions), uvs = Floats.wrap(pixels))
     }
 
-    fun spaceMapping(rig: RigIR, mesh: Mesh, values: Map<String, Float> = emptyMap()): DrawableSpaceMapping =
-        spaceMapping(PuppetIr.toPuppet(rig), mesh, values)
-
-    private fun spaceMapping(puppet: PuppetModel, mesh: Mesh, values: Map<String, Float>): DrawableSpaceMapping =
-        drawableSpaceMapping(puppet, values.mapKeys { ParameterId(it.key) }, DrawableId(mesh.id)) ?: DrawableSpaceMapping(null)
+    fun spaceMapping(rig: RigIR, mesh: Mesh, values: Map<String, Float> = emptyMap()): IrMeshSpaceMapping =
+        meshSpaceMapping(rig, values, mesh.id) ?: IrMeshSpaceMapping(null)
 
     /**
      * Moves each keyed caster in canvas pixels before mapping the new shape back through its actual parent chain.
@@ -175,7 +165,6 @@ internal object ShadowGeometry {
         rootPinning: Float,
         parallax: Float,
         rig: RigIR,
-        puppet: PuppetModel,
     ): Pair<MeshGeometry, KeyGrid<MeshOffsets>?> {
         val positions = geometry.positions.shared()
         val vertices = (0 until positions.size / 2).toSet()
@@ -193,7 +182,7 @@ internal object ShadowGeometry {
         }
         fun projected(values: Map<String, Float>, delta: FloatArray?): FloatArray {
             val posed = if (delta == null) positions else FloatArray(positions.size) { positions[it] + delta[it] }
-            val mapping = spaceMapping(puppet, source, values)
+            val mapping = spaceMapping(rig, source, values)
             val before = mapping.localToWorld(posed)
             val after = before.copyOf()
             val top = vertices.maxOf { before[it * 2 + 1] }

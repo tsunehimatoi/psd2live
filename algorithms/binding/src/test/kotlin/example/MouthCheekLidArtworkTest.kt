@@ -1,13 +1,10 @@
 package example
 
 import io.github.psd2live.algorithms.binding.*
-import io.github.psd2live.bridge.PuppetIr
 import io.github.psd2live.core.modifier.*
+import io.github.psd2live.format.eval.IrDeformationEvaluator
 import io.github.psd2live.format.model.*
 import kotlinx.serialization.json.*
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.ParameterId
 import kotlin.math.abs
 import kotlin.test.*
 
@@ -60,18 +57,17 @@ class MouthCheekLidArtworkTest {
         assertEquals(source.parameters, result.parameters)
         assertEquals(mouth, result.meshes.single { it.id == "mouth" })
         assertEquals(iris, result.meshes.single { it.id == "iris" })
-        val evaluator = CpuDeformationEvaluator()
-        fun points(model: RigIR, open: Float, smile: Float): FloatArray = evaluator.evaluate(PuppetIr.toPuppet(model),
-            mapOf(ParameterId("ParamEyeLOpen") to open, ParameterId("ParamMouthForm") to smile))
-            .worldPositions.getValue(DrawableId("eye"))
+        fun points(model: RigIR, open: Float, smile: Float): FloatArray = IrDeformationEvaluator.evaluate(model,
+            mapOf("ParamEyeLOpen" to open, "ParamMouthForm" to smile))
+            .worldPositions.getValue("eye")
         for (open in listOf(0f, .4f, 1f)) {
             val before = points(source, open, 0f)
             val after = points(result, open, 0f)
             before.indices.forEach { assertEquals(before[it], after[it], 1e-4f) }
         }
         val rest = points(result, 1f, 0f)
-        val gaze = evaluator.evaluate(PuppetIr.toPuppet(result), mapOf(ParameterId("ParamEyeBallX") to 1f))
-            .worldPositions.getValue(DrawableId("eye"))
+        val gaze = IrDeformationEvaluator.evaluate(result, mapOf("ParamEyeBallX" to 1f))
+            .worldPositions.getValue("eye")
         for (i in rest.indices) assertEquals(rest[i] + if (i % 2 == 0) 1f else 0f, gaze[i], 1e-4f)
         val smiling = points(result, 1f, 1f)
         assertTrue(rest.indices.any { abs(smiling[it] - rest[it]) > .1f }, "Cheeks must visibly move the white-only eye boundary")

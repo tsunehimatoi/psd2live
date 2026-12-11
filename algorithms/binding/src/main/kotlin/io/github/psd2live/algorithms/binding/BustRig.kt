@@ -1,8 +1,8 @@
 package io.github.psd2live.algorithms.binding
 
-import org.umamo.runtime.model.BlendShapeBinding
-import org.umamo.runtime.model.MeshForm
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.format.model.BlendBinding
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.MeshShape
 
 /**
  * The chest's bounce (`body.bust`): a soft round region of the upper torso - centred a third of the way from the
@@ -24,7 +24,7 @@ class BustRig(private val centerX: Float, private val shoulderY: Float, private 
 	}
 
 	/** A mesh's bounce shapes; [positions] in the rig's space, deltas over the parent [frame]. */
-	fun shapes(positions: FloatArray, frame: Bounds, bustY: ParameterId, bustX: ParameterId, rigid: Boolean = false): List<BlendShapeBinding<MeshForm>> {
+	fun shapes(positions: FloatArray, frame: Bounds, bustY: String, bustX: String, rigid: Boolean = false): List<BlendBinding<MeshShape>> {
         checkpoint()
 		if ((0 until positions.size / 2).none { weight(positions[it * 2], positions[it * 2 + 1]) > 0f }) return emptyList()
 		// A rigid ornament - a button, a badge - is pinned on the cloth: it rides where its middle goes, unbent.
@@ -35,7 +35,7 @@ class BustRig(private val centerX: Float, private val shoulderY: Float, private 
 			val pinned = FloatArray(positions.size) { if (it % 2 == 0) cx else cy }
 			return shapes(pinned, frame, bustY, bustX)
 		}
-		fun form(change: (Float, Float, Float) -> Pair<Float, Float>) = MeshForm(FloatArray(positions.size).also { out ->
+		fun form(change: (Float, Float, Float) -> Pair<Float, Float>) = meshShape(FloatArray(positions.size).also { out ->
 			for (i in 0 until positions.size / 2) {
                 checkpoint()
 				val x = positions[i * 2]; val y = positions[i * 2 + 1]
@@ -45,12 +45,13 @@ class BustRig(private val centerX: Float, private val shoulderY: Float, private 
 		}, opacity = Float.NaN)
 		val lift = length * 0.035f * amount
 		val sway = halfWidth * 0.06f * amount
+		val keys = Floats.values(-1f, 0f, 1f)
 		return listOf(
 			// Lifted, the chest also gathers a little toward its middle; settling, it spreads.
-			BlendShapeBinding(bustY, floatArrayOf(-1f, 0f, 1f), 1, listOf(
+			BlendBinding(bustY, keys, 1, listOf(
 				form { x, _, w -> (x - centerX) * 0.03f * amount * w to lift * w }, null,
 				form { x, _, w -> -(x - centerX) * 0.03f * amount * w to -lift * w })),
-			BlendShapeBinding(bustX, floatArrayOf(-1f, 0f, 1f), 1, listOf(form { _, _, w -> -sway * w to 0f }, null, form { _, _, w -> sway * w to 0f })),
+			BlendBinding(bustX, keys, 1, listOf(form { _, _, w -> -sway * w to 0f }, null, form { _, _, w -> sway * w to 0f })),
 		)
 	}
 }

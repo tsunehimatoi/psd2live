@@ -1,4 +1,4 @@
-// GPL algorithm: uses Umamo; not part of the MIT format/API modules.
+// Swing algorithm: uses RigIR and :format-eval; not part of the MIT format/API modules.
 import java.util.HexFormat
 import java.security.MessageDigest
 
@@ -14,8 +14,7 @@ java { withSourcesJar() }
 
 dependencies {
     api(project(":algorithm-api"))
-    api(project(":umamo"))
-    implementation(project(":umamo-ir-bridge"))
+    api(project(":format-eval"))
     implementation(project(":algorithms:physics"))
     implementation(project(":algorithm-worker"))
     testImplementation(kotlin("test"))

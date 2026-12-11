@@ -5,9 +5,7 @@ import io.github.psd2live.algorithms.binding.ScaffoldBody
 import io.github.psd2live.algorithms.binding.ScaffoldFramesContext
 import io.github.psd2live.algorithms.binding.ScaffoldHead
 import io.github.psd2live.algorithms.binding.Side
-import io.github.psd2live.bridge.PuppetIr
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.DeformerId
 import kotlin.test.*
 
 class ScaffoldFramesContextTest {
@@ -46,10 +44,10 @@ class ScaffoldFramesContextTest {
 
         val direct = ScaffoldBody.build(body, standing, label) + ScaffoldHead.build(head, label).deformers
         val actual = ScaffoldFramesContext.build(decoded)
-        assertEquals(direct.map(PuppetIr::deformerToIr), actual.map(PuppetIr::deformerToIr))
+        assertEquals(direct, actual)
         assertTrue(actual.all { ScaffoldFramesContext.owns(it.id) })
-        assertTrue(ScaffoldFramesContext.owns(DeformerId("DeformEarOcclusionBoth")))
-        assertFalse(ScaffoldFramesContext.owns(DeformerId("DeformArmHang_L")))
+        assertTrue(ScaffoldFramesContext.owns("DeformEarOcclusionBoth"))
+        assertFalse(ScaffoldFramesContext.owns("DeformArmHang_L"))
     }
 
     @Test fun unknownSchemaEnumsAndInvalidCoordinatesAreRejected() {

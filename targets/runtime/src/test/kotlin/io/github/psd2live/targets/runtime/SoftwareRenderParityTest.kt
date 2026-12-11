@@ -1,4 +1,4 @@
-package io.github.psd2live.format.eval
+package io.github.psd2live.targets.runtime
 
 import com.sun.jna.Library
 import com.sun.jna.Native
@@ -8,7 +8,6 @@ import io.github.psd2live.format.compile.PoseGeometry
 import io.github.psd2live.format.compile.render.IrColors
 import io.github.psd2live.format.compile.render.SoftwareRasterizer
 import io.github.psd2live.format.model.*
-import io.github.psd2live.targets.runtime.P2lrt
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import javax.imageio.ImageIO

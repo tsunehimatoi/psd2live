@@ -14,7 +14,7 @@ import kotlinx.serialization.json.jsonPrimitive
 internal val ChainMotion.key get() = "${kind.word}:${layerId.length}:$layerId"
 internal fun ChainMotion.suffix(parameter: String) = parameter.removePrefix(kind.prefix + kind.word + index)
 internal fun ChainMotion.aliases(instance: RigModifierInstance) =
-    parameters.associate { it.raw to instance.outputId("chain-parameter:$key:${suffix(it.raw)}") }
+    parameters.associate { it to instance.outputId("chain-parameter:$key:${suffix(it)}") }
 
 internal object HairChainsPhysics {
     fun groups(input: RigIR, instance: RigModifierInstance, active: List<ChainMotion>, parameters: Set<String>,

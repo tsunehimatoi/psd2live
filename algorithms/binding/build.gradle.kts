@@ -1,7 +1,7 @@
 import java.security.MessageDigest
 import java.util.HexFormat
 
-// Binding kernels use the GPL engine; they are separate from the MIT API/format modules.
+// Binding kernels use RigIR and :format-eval; they are separate from the MIT API/format modules.
 plugins {
     `java-library`
     kotlin("jvm")
@@ -14,12 +14,10 @@ version = "1.0.68"
 kotlin { jvmToolchain(21) }
 
 dependencies {
-    api(project(":umamo"))
+    api(project(":format-eval"))
     api(project(":algorithm-api"))
-    implementation(project(":format-compile"))
     api(project(":algorithms:physics"))
     implementation(project(":algorithm-worker"))
-    implementation(project(":umamo-ir-bridge"))
     testImplementation(kotlin("test"))
 }
 

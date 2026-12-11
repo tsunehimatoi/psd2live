@@ -1,5 +1,6 @@
-package io.github.psd2live.format.eval
+package io.github.psd2live.targets.runtime
 
+import io.github.psd2live.format.eval.P2lRuntime
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.io.File
 import kotlin.test.assertNotNull

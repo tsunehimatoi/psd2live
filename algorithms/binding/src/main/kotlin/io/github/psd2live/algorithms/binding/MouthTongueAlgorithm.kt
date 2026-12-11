@@ -1,18 +1,10 @@
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*
+import io.github.psd2live.format.eval.colorAt
+import io.github.psd2live.format.eval.scalarAt
 import io.github.psd2live.format.model.*
-import io.github.psd2live.bridge.PuppetIr
 import kotlinx.serialization.json.*
-import org.umamo.runtime.eval.colorAt
-import org.umamo.runtime.eval.scalarAt
-import org.umamo.runtime.model.ChannelGrids
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.FormChannel
-import org.umamo.runtime.model.MeshForm
-import org.umamo.runtime.model.ParameterGroupId
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.ParameterNode as PuppetParameterNode
 
 /** Adds tongue-out forms to the captured fitted mouth, using original source vertices. */
 class MouthTongueAlgorithm : ReadingModifierAlgorithmPlugin {
@@ -51,14 +43,14 @@ class MouthTongueAlgorithm : ReadingModifierAlgorithmPlugin {
         val existing = live.singleOrNull { it.id == declared.id }
         require(existing == null || existing.copy(name = declared.name) == declared) { "Incompatible tongue-out parameter" }
         require(live.any { it.id == "ParamMouthOpenY" && !it.blend && it.default == 0f } &&
-            live.any { it.id == MouthRig.MOUTH_X.raw && it.blend }) { "Missing fitted mouth capture axes" }
+            live.any { it.id == MouthRig.MOUTH_X && it.blend }) { "Missing fitted mouth capture axes" }
         val additions = if (existing == null) listOf(declared) else emptyList()
         val meshes = captured.layers.keys.map { requireNotNull(input.mesh(it)) }
         val tree = input.parameterTree
-        val model = PuppetIr.toPuppet(RigIR(input.canvas, live, meshes = meshes, parameterTree = tree))
-        val defaults = live.associate { ParameterId(it.id) to it.default }
-        val rest = { id: ParameterId -> defaults[id] ?: if (id.raw in eyeOpen) 1f else 0f }
-        val activeIds = (live + additions).mapTo(hashSetOf()) { ParameterId(it.id) }
+        val model = RigIR(input.canvas, live, meshes = meshes, parameterTree = tree)
+        val defaults = live.associate { it.id to it.default }
+        val rest: (String) -> Float = { id -> defaults[id] ?: if (id in eyeOpen) 1f else 0f }
+        val activeIds = (live + additions).mapTo(hashSetOf()) { it.id }
         val copies = ArrayList<Mesh>()
         val ownerToCopy = LinkedHashMap<String, String>()
         val lowerOrder = meshes.filter { captured.layers.getValue(it.id).role in setOf("LOWER_LIP", "LOWER_LINE") }
@@ -75,7 +67,7 @@ class MouthTongueAlgorithm : ReadingModifierAlgorithmPlugin {
                     w * h > .5f * minOf(a.bounds.width * a.bounds.height, b.bounds.width * b.bounds.height)
             }
         }.mapTo(hashSetOf()) { it.id }
-        val updates = meshes.zip(model.drawables).map { (mesh, drawable) ->
+        val updates = meshes.map { mesh ->
             checkpoint()
             val id = mesh.id
             val layer = captured.layers.getValue(id)
@@ -87,8 +79,8 @@ class MouthTongueAlgorithm : ReadingModifierAlgorithmPlugin {
             val parent = target.parent?.let { ScaffoldBinding.deformerId(scaffoldInstance, id, it) }
             val matchesSource = mesh.parent == parent &&
                 geometry == MeshGeometry(Floats.wrap(rawPositions), Floats.wrap(material.atlasUvs), Ints.wrap(material.triangles))
-            require(drawable.blendShapes.none { it.parameterId == MouthRig.TONGUE_OUT } &&
-                drawable.blendShapes.any { it.parameterId == MouthRig.MOUTH_X }) {
+            require(mesh.shapes.none { it.parameter == MouthRig.TONGUE_OUT } &&
+                mesh.shapes.any { it.parameter == MouthRig.MOUTH_X }) {
                 "Mouth tongue v2 requires the captured mesh without existing tongue tracks: $id"
             }
             val points = when {
@@ -99,72 +91,69 @@ class MouthTongueAlgorithm : ReadingModifierAlgorithmPlugin {
             }
             val positions = if (matchesSource) rawPositions else mouthLayerPositions(points, frame, target.parent, checkpoint)
             val role = follows.getValue(id)
-            if (mouth.fit.layered != null && role == MouthRig.Follow.TONGUE && id in tips && lowerOrder != null && drawable.opacity > 0f) {
+            if (mouth.fit.layered != null && role == MouthRig.Follow.TONGUE && id in tips && lowerOrder != null && mesh.opacity > 0f) {
                 // Reuse the layered-mouth companion: clipped inside at rest, with an
                 // independent transparent copy above the lower lip when protruding.
                 val copyId = instance.outputId("tongue-out:$id")
                 require(input.mesh(copyId) == null) { "Generated tongue ID already exists: $copyId" }
                 ownerToCopy[id] = copyId
                 val copyOrder = lowerOrder + 1f
-                val multiply = drawable.channelGrids.colorAt(FormChannel.MULTIPLY_COLOR, drawable.multiplyColor, rest)
-                val screen = drawable.channelGrids.colorAt(FormChannel.SCREEN_COLOR, drawable.screenColor, rest)
-                val bindings = mouth.protrudingTongueShapes(points, frame, drawable.opacity, chin = captured.chin)
-                    .filter { it.parameterId in activeIds }
+                val multiply = mesh.channels.colorAt(Channel.MULTIPLY_COLOR, mesh.multiply, rest)
+                val screen = mesh.channels.colorAt(Channel.SCREEN_COLOR, mesh.screen, rest)
+                val bindings = mouth.protrudingTongueShapes(points, frame, mesh.opacity, chin = captured.chin)
+                    .filter { it.parameter in activeIds }
                     .map { shape ->
-                        shape.copy(forms = shape.forms.map { form -> form?.let {
-                            MeshForm(it.positionDeltas, copyOrder,
-                                if (shape.parameterId == MouthRig.TONGUE_OUT) it.opacity else 0f, multiply, screen)
+                        shape.copy(shapes = shape.shapes.map { form -> form?.let {
+                            MeshShape(it.deltas, copyOrder,
+                                if (shape.parameter == MouthRig.TONGUE_OUT) it.opacity else 0f, multiply, screen)
                         } })
                     }
-                val copyParent = if (mesh.parent == parent) drawable.parentDeformerId
-                    else parent?.takeIf { input.deformer(it) != null }?.let { org.umamo.runtime.model.DeformerId(it) }
-                val copy = drawable.copy(id = DrawableId(copyId), parentDeformerId = copyParent,
-                    textureSourceId = drawable.textureSourceId ?: drawable.id,
-                    maskedBy = emptyList(), channelGrids = ChannelGrids.Empty, opacity = 0f, drawOrder = copyOrder,
-                    geometryGrid = mouth.grid(points, frame, ParameterId("ParamMouthForm"), ParameterId("ParamMouthOpenY"),
-                        MouthRig.Follow.PROTRUDING_TONGUE, captured.chin), blendShapes = bindings)
-                copies += PuppetIr.meshToIr(copy).let {
-                    if (mesh.parent == parent) it
-                    else it.copy(geometry = geometry.copy(positions = Floats.wrap(if (copyParent != null) positions else points)))
-                }
+                val copyParent = if (mesh.parent == parent) mesh.parent
+                    else parent?.takeIf { input.deformer(it) != null }
+                val copy = mesh.copy(id = copyId, parent = copyParent,
+                    textureSource = mesh.textureSource ?: mesh.id,
+                    maskedBy = emptyList(), channels = emptyMap(), opacity = 0f, drawOrder = copyOrder,
+                    offsets = mouth.grid(points, frame, "ParamMouthForm", "ParamMouthOpenY",
+                        MouthRig.Follow.PROTRUDING_TONGUE, captured.chin), shapes = bindings)
+                copies += if (mesh.parent == parent) copy
+                    else copy.copy(geometry = geometry.copy(positions = Floats.wrap(if (copyParent != null) positions else points)))
             }
             val closed = layer.tag == "MOUTH_CLOSE"
             val mouthShapes = mouth.shapes(points, frame, closed,
                 { opens -> if (!opens) Float.NaN else if (closed) 0f else 1f },
                 layer.tag == "TONGUE", role, chin = captured.chin)
-            val tongue = mouthShapes.single { it.parameterId == MouthRig.TONGUE_OUT }
-            val precedingShapes = mouthShapes.takeWhile { it !== tongue }.mapTo(hashSetOf()) { it.parameterId }
-            val order = drawable.channelGrids.scalarAt(FormChannel.DRAW_ORDER, drawable.drawOrder, { defaults[it] ?: 0f })
-            val multiply = drawable.channelGrids.colorAt(FormChannel.MULTIPLY_COLOR, drawable.multiplyColor, rest)
-            val screen = drawable.channelGrids.colorAt(FormChannel.SCREEN_COLOR, drawable.screenColor, rest)
-            val binding = tongue.copy(forms = tongue.forms.map { form ->
+            val tongue = mouthShapes.single { it.parameter == MouthRig.TONGUE_OUT }
+            val precedingShapes = mouthShapes.takeWhile { it !== tongue }.mapTo(hashSetOf()) { it.parameter }
+            val order = mesh.channels.scalarAt(Channel.DRAW_ORDER, mesh.drawOrder, { defaults[it] ?: 0f })
+            val multiply = mesh.channels.colorAt(Channel.MULTIPLY_COLOR, mesh.multiply, rest)
+            val screen = mesh.channels.colorAt(Channel.SCREEN_COLOR, mesh.screen, rest)
+            val binding = tongue.copy(shapes = tongue.shapes.map { form ->
                 form?.let {
-                    MeshForm(it.positionDeltas, order,
-                        if (drawable.opacity <= 0f) 0f else it.opacity * drawable.opacity, multiply, screen)
+                    MeshShape(it.deltas, order,
+                        if (mesh.opacity <= 0f) 0f else it.opacity * mesh.opacity, multiply, screen)
                 }
             })
             val projected = if (mesh.parent == parent) binding else {
-                val sourceGrid = if (closed) mouth.closedGrid(points, frame, ParameterId("ParamMouthForm"))
-                    else mouth.grid(points, frame, ParameterId("ParamMouthForm"), ParameterId("ParamMouthOpenY"), role, captured.chin)
-                mouthProjectShapes(input, live, mesh, drawable, target.parent, parent,
+                val sourceGrid = if (closed) mouth.closedGrid(points, frame, "ParamMouthForm")
+                    else mouth.grid(points, frame, "ParamMouthForm", "ParamMouthOpenY", role, captured.chin)
+                mouthProjectShapes(input, live, mesh, target.parent, parent,
                     points, positions, frame, sourceGrid, listOf(binding), checkpoint).single()
             }
-            val shapes = drawable.blendShapes.toMutableList()
-            val index = shapes.indexOfFirst { it.parameterId !in precedingShapes }.takeIf { it >= 0 } ?: shapes.size
+            val shapes = mesh.shapes.toMutableList()
+            val index = shapes.indexOfFirst { it.parameter !in precedingShapes }.takeIf { it >= 0 } ?: shapes.size
             shapes.add(index, projected)
-            ModifierObjectUpdate(mesh, mesh.copy(shapes = PuppetIr.meshToIr(drawable.copy(blendShapes = shapes)).shapes))
+            ModifierObjectUpdate(mesh, mesh.copy(shapes = shapes))
         }
         val ribbonUpdates = mouthOutlineRibbonUpdates(input, live, context, mouth, setOf(MouthRig.TONGUE_OUT), rest, checkpoint)
         val (partUpdates, rootChildrenChange, renderRootChange) = placeTongueCopies(input, ownerToCopy)
-        val folder = PuppetParameterNode.Group(ParameterGroupId(ModifierParameterGroups.resolveId(instance, ModifierParameterGroups.MOUTH)),
-            context.values.getValue("folder").jsonPrimitive.content, true, listOf(PuppetParameterNode.Param(MouthRig.TONGUE_OUT)))
-        val updatedTree = BindingMerge.appendTree(model, listOf(folder), additions.mapTo(hashSetOf()) { ParameterId(it.id) },
+        val folder = ParameterNode.Group(ModifierParameterGroups.resolveId(instance, ModifierParameterGroups.MOUTH),
+            context.values.getValue("folder").jsonPrimitive.content, true, listOf(ParameterNode.Param(MouthRig.TONGUE_OUT)))
+        val updatedTree = BindingMerge.appendTree(model, listOf(folder), additions.mapTo(hashSetOf()) { it.id },
             instance.outputAliases.keys.any { it.startsWith("parameter-folder:") })
-        val convertedTree = PuppetIr.toIr(model.copy(parameterTree = updatedTree)).parameterTree
         return ModifierModelChanges(parameters = ModifierObjectChanges(added = additions),
             parts = ModifierObjectChanges(updated = partUpdates),
             meshes = ModifierObjectChanges(added = copies, updated = updates + ribbonUpdates),
-            parameterTree = convertedTree.takeIf { it != tree }?.let { ModifierFieldChange(tree, it) },
+            parameterTree = updatedTree.takeIf { it != tree }?.let { ModifierFieldChange(tree, it) },
             rootChildren = rootChildrenChange,
             renderRoot = renderRootChange)
     }
@@ -241,7 +230,7 @@ class MouthTongueAlgorithm : ReadingModifierAlgorithmPlugin {
         fun parameter(context: ModifierAlgorithmContext): Parameter {
             require((context.values.keys - "outlineRibbons") == setOf("schema", "source", "follows", "name", "folder") &&
                 context.values.getValue("schema").jsonPrimitive.content == "mouth-tongue/1")
-            return Parameter(MouthRig.TONGUE_OUT.raw, context.values.getValue("name").jsonPrimitive.content,
+            return Parameter(MouthRig.TONGUE_OUT, context.values.getValue("name").jsonPrimitive.content,
                 0f, 1f, 0f, blend = true, keys = Floats.wrap(floatArrayOf(0f, 1f)))
         }
     }

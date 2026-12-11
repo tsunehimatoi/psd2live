@@ -25,7 +25,6 @@ import io.github.psd2live.core.modifier.ModifierTarget
 import io.github.psd2live.core.modifier.ModifierUpstreamCapability
 import io.github.psd2live.core.modifier.RigModifierInstance
 import io.github.psd2live.format.model.*
-import io.github.psd2live.bridge.PuppetIr
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -148,8 +147,8 @@ class MouthFittedAlgorithmTest {
         val instance = RigModifierInstance("mouth", "mouth/fitted", 1, targets)
         val algorithm = MouthFittedAlgorithm()
         var bindingInput = emptyList<Mesh>()
-        algorithm.project(PuppetIr.toPuppet(input), targets.mapTo(linkedSetOf()) { it.id }, context,
-            onBindingInput = { model -> bindingInput = model.drawables.map(PuppetIr::meshToIr) })
+        algorithm.project(input, targets.mapTo(linkedSetOf()) { it.id }, context,
+            onBindingInput = { model -> bindingInput = model.meshes })
         val sourceAlgorithm = MouthFittedSourceAlgorithm()
         val provider = ModifierUpstreamCapability("face.depth-turn", "face.depth-turn", 1, targets, "head")
         val captured = context.encode().withUpstream(listOf(provider))

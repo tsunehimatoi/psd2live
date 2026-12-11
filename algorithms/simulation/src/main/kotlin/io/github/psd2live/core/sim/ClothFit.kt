@@ -1,8 +1,8 @@
 package io.github.psd2live.core.sim
 
+import io.github.psd2live.format.model.TileArt
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import org.umamo.format.art.LayerRaster
 import java.util.PriorityQueue
 import kotlin.math.ceil
 import kotlin.math.sqrt
@@ -72,13 +72,13 @@ object ClothFit {
      * [waist] is the canvas y a top stops resting on the torso at, or a skirt or trousers start at.
      */
     fun analyze(
-        raster: LayerRaster,
+        raster: TileArt,
         rasterLeft: Float,
         rasterTop: Float,
         wear: Wear,
         waist: Float? = null,
         alphaThreshold: Int = 8,
-    ): Field = analyze(raster.width, raster.height, raster.rgba, rasterLeft, rasterTop, wear, waist, alphaThreshold)
+    ): Field = analyze(raster.width, raster.height, raster.rgba.shared(), rasterLeft, rasterTop, wear, waist, alphaThreshold)
 
     /**
      * The looseness of a straight-alpha RGBA [rgba] raster ([width] x [height]), placed at
@@ -153,8 +153,8 @@ object ClothFit {
     }
 
     /** Canvas bounds (left, top, right, bottom) of the cloth in [raster] placed at ([left], [top]), specks left out. */
-    fun clothBounds(raster: LayerRaster, left: Float, top: Float, alphaThreshold: Int = 8): FloatArray? =
-        clothBounds(raster.width, raster.height, raster.rgba, left, top, alphaThreshold)
+    fun clothBounds(raster: TileArt, left: Float, top: Float, alphaThreshold: Int = 8): FloatArray? =
+        clothBounds(raster.width, raster.height, raster.rgba.shared(), left, top, alphaThreshold)
 
     /** Canvas bounds (left, top, right, bottom) of the cloth in [width] x [height] [rgba] placed at ([left], [top]), specks left out. */
     fun clothBounds(width: Int, height: Int, rgba: ByteArray, left: Float, top: Float, alphaThreshold: Int = 8): FloatArray? =

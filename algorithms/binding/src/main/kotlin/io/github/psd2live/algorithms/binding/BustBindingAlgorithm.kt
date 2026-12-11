@@ -1,18 +1,10 @@
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*
-import io.github.psd2live.format.model.Authoring
-import io.github.psd2live.format.model.Floats
-import io.github.psd2live.format.model.Mesh
-import io.github.psd2live.format.model.Parameter
-import io.github.psd2live.format.model.ParameterNode
-import io.github.psd2live.format.model.PhysicsGroup
-import io.github.psd2live.format.model.RigIR
-import io.github.psd2live.format.model.Textures
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.format.eval.VertexSource
+import io.github.psd2live.format.eval.inversePlacementAffine
+import io.github.psd2live.format.model.*
 import kotlinx.serialization.json.*
-import org.umamo.edit.VertexSource
-import org.umamo.runtime.model.*
 import kotlin.math.abs
 
 /** Computes chest-only shapes in the neutral scaffold branch and adds their residual to the authored mesh. */
@@ -48,34 +40,33 @@ class BustBindingAlgorithm : ReadingModifierAlgorithmPlugin {
                 val shapes = chest.shapes(raw.rigPositions, parent.frame, bustY, bustX, layer.rigid)
                 if (shapes.isEmpty()) return@mapNotNull null
                 val (sourceMesh, rest) = ScaffoldMesh.build(raw, parent, ScaffoldMesh.Geometry.Zero, checkpoint)
-                val actual = PuppetIr.toPuppet(RigIR(input.canvas, parameters, deformers = input.parentsOfMesh(id), meshes = listOf(original)))
-                val drawable = actual.drawables.single()
-                fun neutralized(bindings: List<BlendShapeBinding<MeshForm>>) = bindings.map { binding ->
-                        binding.copy(forms = binding.forms.map { form ->
-                            form?.let { MeshForm(it.positionDeltas, drawable.drawOrder, drawable.opacity, drawable.multiplyColor, drawable.screenColor) }
+                val actual = RigIR(input.canvas, parameters, deformers = input.parentsOfMesh(id), meshes = listOf(original))
+                fun neutralized(bindings: List<BlendBinding<MeshShape>>) = bindings.map { binding ->
+                        binding.copy(shapes = binding.shapes.map { form ->
+                            form?.let { MeshShape(it.deltas, original.drawOrder, original.opacity, original.multiply, original.screen) }
                         })
                 }
-                val generated = drawable.copy(parentDeformerId = parent.id, mesh = sourceMesh, geometryGrid = rest,
-                    channelGrids = ChannelGrids.Empty, blendShapes = neutralized(shapes))
+                val generated = original.copy(parent = parent.id, geometry = sourceMesh, offsets = rest,
+                    channels = emptyMap(), shapes = neutralized(shapes))
                 val prior = source.previousBounce[id]?.let {
                     rig(source, it, checkpoint).shapes(raw.rigPositions, parent.frame, bustY, bustX, layer.rigid)
                 }.orEmpty()
                 val branch = generateSequence(parent.id) { node -> scaffold.single { it.id == node }.parent }
                     .map { node -> scaffold.single { it.id == node } }.toList()
-                val before = actual.copy(deformers = branch, drawables = listOf(generated.copy(blendShapes = neutralized(prior))))
-                val desired = before.copy(drawables = listOf(generated))
+                val before = actual.copy(deformers = branch, meshes = listOf(generated.copy(shapes = neutralized(prior))))
+                val desired = before.copy(meshes = listOf(generated))
                 val originalUV = canvasUV(raw.atlasUvs, layer.tile, source.textureSpace.textures, source.textureSpace.authoring)
                 val liveUV = canvasUV(geometry.uvs.shared(), original.tile, input.textures, input.authoring)
                 val vertices = correspondences(originalUV, raw.triangles, liveUV, geometry.indices.shared(), checkpoint)
-                fun chestBinding(binding: BlendShapeBinding<MeshForm>) = shapes.any {
-                    it.parameterId == binding.parameterId && it.keys.contentEquals(binding.keys) &&
+                fun chestBinding(binding: BlendBinding<MeshShape>) = shapes.any {
+                    it.parameter == binding.parameter && it.keys == binding.keys &&
                         it.neutralIndex == binding.neutralIndex && it.limits == binding.limits
                 }
-                val current = actual.copy(drawables = listOf(drawable.copy(blendShapes = drawable.blendShapes.filter(::chestBinding))))
-                val merged = MeshBlendResidual.merge(current, actual, before, desired, drawable.id, vertices, vertices, checkpoint)
-                val replacement = PuppetIr.meshToIr(drawable.copy(blendShapes = merged)).shapes.associateBy { it.parameter }.toMutableMap()
+                val current = actual.copy(meshes = listOf(original.copy(shapes = original.shapes.filter(::chestBinding))))
+                val merged = MeshBlendResidual.merge(current, actual, before, desired, original.id, vertices, vertices, checkpoint)
+                val replacement = merged.associateBy { it.parameter }.toMutableMap()
                 val changed = original.copy(shapes = original.shapes.mapIndexedNotNull { index, shape ->
-                    if (chestBinding(drawable.blendShapes[index])) replacement.remove(shape.parameter) else shape
+                    if (chestBinding(original.shapes[index])) replacement.remove(shape.parameter) else shape
                 } + replacement.values)
                 ModifierObjectUpdate(original, changed).takeIf { original != changed }
             }
@@ -123,8 +114,8 @@ class BustBindingAlgorithm : ReadingModifierAlgorithmPlugin {
         const val ENTRYPOINT = "builtin.626f64792e62757374.v2/bust"
         val WRITES = setOf("mesh", "parameter", "hierarchy", "physics")
         private const val GROUP = ModifierParameterGroups.PHYSICS
-        private val bustY = ParameterId("ParamBustY")
-        private val bustX = ParameterId("ParamBustX")
+        private const val bustY = "ParamBustY"
+        private const val bustX = "ParamBustX"
 
         fun parameters(source: BustBindingInputs, instance: RigModifierInstance, checkpoint: () -> Unit = {}): List<Parameter> {
             if (!source.applies) return emptyList()
@@ -133,7 +124,7 @@ class BustBindingAlgorithm : ReadingModifierAlgorithmPlugin {
 
         private fun definitions(source: BustBindingInputs, meshes: Map<String, ScaffoldMesh.RawMesh>, rig: BustRig): List<Parameter> {
             val blend = source.layers.any { (id, layer) -> rig.shapes(meshes.getValue(id).rigPositions, Bounds(0f, 0f, 1f, 1f), bustY, bustX, layer.rigid).isNotEmpty() }
-            return listOf(bustY.raw to source.names.y, bustX.raw to source.names.x).map { (id, name) ->
+            return listOf(bustY to source.names.y, bustX to source.names.x).map { (id, name) ->
                 Parameter(id, name, -1f, 1f, 0f, blend = blend, keys = if (blend) Floats.values(-1f, 0f, 1f) else null)
             }
         }
@@ -165,7 +156,7 @@ class BustBindingAlgorithm : ReadingModifierAlgorithmPlugin {
             val scaleY = tile.height / bounds.height.toFloat()
             val placement = tile.placement?.takeIf { textures.uvsAddressPages }
             val page = placement?.let { textures.tilePages[it.page] }
-            val transform = placement?.let { AtlasPlacement(it.page, it.x, it.y, it.scaleX, it.scaleY, it.rotation) }
+            val inverse = placement?.let { inversePlacementAffine(it) }
             return FloatArray(uvs.size).also { canvas ->
                 for (index in uvs.indices step 2) {
                     val x = uvs[index]
@@ -175,8 +166,12 @@ class BustBindingAlgorithm : ReadingModifierAlgorithmPlugin {
                         placement.rotation == 0f -> floatArrayOf(
                             (x * requireNotNull(page).width - placement.x) / placement.scaleX,
                             (y * requireNotNull(page).height - placement.y) / placement.scaleY)
-                        else -> requireNotNull(layerPixelOf(requireNotNull(transform), x * requireNotNull(page).width,
-                            y * requireNotNull(page).height)) { "Degenerate chest texture placement" }
+                        else -> {
+                            val inv = requireNotNull(inverse) { "Degenerate chest texture placement" }
+                            val ax = x * requireNotNull(page).width
+                            val ay = y * requireNotNull(page).height
+                            floatArrayOf(inv[0] * ax + inv[1] * ay + inv[2], inv[3] * ax + inv[4] * ay + inv[5])
+                        }
                     }
                     canvas[index] = bounds.left + raster[0] / scaleX
                     canvas[index + 1] = bounds.top + raster[1] / scaleY

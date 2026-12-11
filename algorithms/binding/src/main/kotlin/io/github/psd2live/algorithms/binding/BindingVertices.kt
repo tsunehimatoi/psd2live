@@ -1,6 +1,6 @@
 package io.github.psd2live.algorithms.binding
 
-import org.umamo.edit.VertexSource
+import io.github.psd2live.format.eval.VertexSource
 
 /** Transfers x/y vertex values using captured index or barycentric correspondences. */
 object BindingVertices {
@@ -13,5 +13,4 @@ object BindingVertices {
 			else -> error("Unsupported art primitive vertex source")
 		}
 	}
-
 }

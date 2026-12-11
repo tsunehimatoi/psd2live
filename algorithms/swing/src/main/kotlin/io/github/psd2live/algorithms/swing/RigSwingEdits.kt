@@ -2,14 +2,15 @@ package io.github.psd2live.algorithms.swing
 
 import io.github.psd2live.core.SwingDeformer
 import io.github.psd2live.core.modifier.ModifierParameterGroups
+import io.github.psd2live.format.eval.IrDeformerWorld
+import io.github.psd2live.format.eval.buildDeformerWorlds
+import io.github.psd2live.format.eval.cellsByLinearIndex
+import io.github.psd2live.format.eval.gridCorners
+import io.github.psd2live.format.eval.isDense
+import io.github.psd2live.format.eval.withParameterCreated
+import io.github.psd2live.format.eval.withParameterKeys
+import io.github.psd2live.format.model.*
 import kotlinx.serialization.json.*
-import org.umamo.edit.withParameterCreated
-import org.umamo.edit.withParameterKeys
-import org.umamo.render.eval.DeformerWorld
-import org.umamo.render.eval.buildDeformerWorlds
-import org.umamo.runtime.eval.gridCorners
-import org.umamo.runtime.keyform.isDense
-import org.umamo.runtime.model.*
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -240,22 +241,22 @@ object SwingPresets {
 object SwingGenerator {
     fun asciiStem(text: String): String = text.filter { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' }.take(24).ifEmpty { "Swing" }
 
-    private val physicsGroupId = ParameterGroupId(ModifierParameterGroups.PHYSICS)
+    private val physicsGroupId = ModifierParameterGroups.PHYSICS
 
     fun apply(
-        model: PuppetModel,
+        model: RigIR,
         swings: List<RigSwingEdit>,
-        physicsFolderId: ParameterGroupId = physicsGroupId,
+        physicsFolderId: String = physicsGroupId,
         physicsFolderName: String? = null,
-    ): PuppetModel =
+    ): RigIR =
         swings.fold(model) { current, swing -> applyOne(current, swing, physicsFolderId, physicsFolderName).first }
 
     private fun withPhysicsGroup(
-        model: PuppetModel,
-        ids: List<ParameterId>,
-        folderId: ParameterGroupId = physicsGroupId,
+        model: RigIR,
+        ids: List<String>,
+        folderId: String = physicsGroupId,
         folderName: String? = null,
-    ): PuppetModel {
+    ): RigIR {
         if (ids.isEmpty()) return model
         val moved = ids.toSet()
         var placed = false
@@ -276,21 +277,21 @@ object SwingGenerator {
         if (placed) return model.copy(parameterTree = tree)
         if (folderName == null) return model
         val group = ParameterNode.Group(folderId, folderName, true, ids.map { ParameterNode.Param(it) })
-        val rank = ModifierParameterGroups.canonicalRank(folderId.raw)
+        val rank = ModifierParameterGroups.canonicalRank(folderId)
         val inserted = if (rank == null) tree + group else {
             val index = tree.indexOfFirst { node ->
-                node is ParameterNode.Group && (ModifierParameterGroups.canonicalRank(node.id.raw)?.let { it > rank } == true)
+                node is ParameterNode.Group && (ModifierParameterGroups.canonicalRank(node.id)?.let { it > rank } == true)
             }
             if (index < 0) tree + group else tree.toMutableList().apply { add(index, group) }
         }
         return model.copy(parameterTree = inserted)
     }
 
-    fun issues(model: PuppetModel, swing: RigSwingEdit): List<String> = applyOne(model, swing).second
+    fun issues(model: RigIR, swing: RigSwingEdit): List<String> = applyOne(model, swing).second
 
     /** The resolved pivot of [warpId] and its pinned-edge-to-tip length in canvas pixels, at defaults. */
-    fun measure(model: PuppetModel, warpId: String, fulcrum: SwingFulcrum = SwingFulcrum.AUTO): Pair<SwingFulcrum, Float>? {
-        val warp = model.deformers.firstOrNull { it.id.raw == warpId } as? Deformer.Warp ?: return null
+    fun measure(model: RigIR, warpId: String, fulcrum: SwingFulcrum = SwingFulcrum.AUTO): Pair<SwingFulcrum, Float>? {
+        val warp = model.deformers.firstOrNull { it.id == warpId } as? Deformer.Warp ?: return null
         val space = SwingSpace(model, warp)
         val rest = space.rest ?: return null
         val resolved = if (fulcrum == SwingFulcrum.AUTO) space.autoFulcrum(rest) else fulcrum
@@ -302,11 +303,11 @@ object SwingGenerator {
      * [model] without [swing]'s forms: its axes collapsed to their defaults. A baked swing's forms are
      * ordinary keys by then, so they stay.
      */
-    fun strip(model: PuppetModel, swing: RigSwingEdit): PuppetModel {
+    fun strip(model: RigIR, swing: RigSwingEdit): RigIR {
         if (swing.baked) return model
-        val parameters = model.parameters.filter { it.id.raw in swing.parameterIds }
+        val parameters = model.parameters.filter { it.id in swing.parameterIds }
         return model.copy(deformers = model.deformers.map { d ->
-            if (d !is Deformer.Warp) d else d.geometryGrid?.let { grid -> d.copy(geometryGrid = parameters.fold(grid) { g, p -> g.collapsed(p) }) } ?: d
+            if (d !is Deformer.Warp) d else d.lattice?.let { grid -> d.copy(lattice = parameters.fold(grid) { g, p -> g.collapsed(p) }) } ?: d
         })
     }
 
@@ -320,65 +321,64 @@ object SwingGenerator {
     private class Axis(val motion: Int, val segment: Int, val parameter: Parameter, val keys: List<Float>)
 
     fun applyOne(
-        model: PuppetModel,
+        model: RigIR,
         swing: RigSwingEdit,
-        physicsFolderId: ParameterGroupId = physicsGroupId,
+        physicsFolderId: String = physicsGroupId,
         physicsFolderName: String? = null,
-    ): Pair<PuppetModel, List<String>> {
+    ): Pair<RigIR, List<String>> {
         if (swing.baked) return model to emptyList()
         val issues = mutableListOf<String>()
         var current = model
-        val created = ArrayList<ParameterId>()
+        val created = ArrayList<String>()
         val parameters = swing.parameterIds.map { raw ->
-            val id = ParameterId(raw)
-            if (current.parameters.none { it.id == id }) created += id
-            current = current.withParameterCreated(id, parameterName(swing, raw))
-            current.parameters.single { it.id == id }
+            if (current.parameters.none { it.id == raw }) created += raw
+            current = current.withParameterCreated(raw, parameterName(swing, raw))
+            current.parameters.single { it.id == raw }
         }
-        if (parameters.any { it.kind != ParameterKind.NORMAL }) return model to listOf("${swing.id}: swing parameters must be normal parameters")
+        if (parameters.any { it.blend }) return model to listOf("${swing.id}: swing parameters must be normal parameters")
         current = withPhysicsGroup(current, created, physicsFolderId, physicsFolderName)
-        val byId = parameters.associateBy { it.id.raw }
-        val keys = parameters.associate { p -> p.id.raw to listOf(p.min, p.default, p.max).distinct().sorted() }
+        val byId = parameters.associateBy { it.id }
+        val keys = parameters.associate { p -> p.id to listOf(p.min, p.default, p.max).distinct().sorted() }
         val axes = swing.motions.flatMapIndexed { m, motion ->
             motion.parameterIds.mapIndexed { j, raw -> Axis(m, j, byId.getValue(raw), keys.getValue(raw)) }
         }
         val combinations = axes.fold(1L) { n, a -> n * a.keys.size }
         for (target in swing.targets) {
-            val warp = current.deformers.firstOrNull { it.id.raw == target } as? Deformer.Warp
+            val warp = current.deformers.firstOrNull { it.id == target } as? Deformer.Warp
             if (warp == null) { issues += "${swing.id}: target Warp not found: $target"; continue }
-            val grid = warp.geometryGrid
+            val grid = warp.lattice
             if (grid == null || !grid.isDense) { issues += "${swing.id}: $target has no dense Warp geometry"; continue }
             // The swing owns its axes: earlier keys on them collapse to the parameter default.
-            var base: KeyformGrid<WarpLatticeForm> = grid
+            var base: KeyGrid<LatticePoints> = grid
             for (p in parameters) base = base.collapsed(p)
             if (base.cells.size * combinations > 1_000_000L) { issues += "${swing.id}: $target has too many keyform cells"; continue }
-            val space = SwingSpace(current, warp.copy(geometryGrid = base))
+            val space = SwingSpace(current, warp.copy(lattice = base))
             val rest = space.rest ?: continue
             val fulcrum = if (swing.fulcrum == SwingFulcrum.AUTO) space.autoFulcrum(rest) else swing.fulcrum
             val shapes = swing.motions.map { it.shape.deformer(it.kind, fulcrum, it.segments, swing.placement) }
-            val cells = ArrayList<KeyformCell<WarpLatticeForm>>(base.cells.size * combinations.toInt())
+            val cells = ArrayList<KeyCell<LatticePoints>>(base.cells.size * combinations.toInt())
             val combo = IntArray(axes.size)
             repeat(combinations.toInt()) {
                 val values = swing.motions.map { FloatArray(it.segments) }
                 for ((i, a) in axes.withIndex()) values[a.motion][a.segment] = normalized(a.parameter, a.keys[combo[i]])
                 val still = values.all { v -> v.all { it == 0f } }
                 for (cell in base.cells) {
-                    val lattice = cell.form.controlPoints
+                    val lattice = cell.form.points.shared()
                     val points = if (still) lattice else SwingDeformer.compose(shapes, lattice) { m, targets ->
                         SwingDeformer.transform(lattice, warp.rows, warp.columns, space.sx, space.sy, shapes[m], values[m], targets)
                     }
-                    cells += KeyformCell(cell.coordinate + combo, WarpLatticeForm(points))
+                    cells += KeyCell(Ints.wrap(cell.coordinate.shared() + combo), LatticePoints(Floats.of(points)))
                 }
                 for (k in combo.indices) { if (++combo[k] < axes[k].keys.size) break; combo[k] = 0 }
             }
-            val gridAxes = base.axes + axes.map { KeyformAxis(it.parameter.id, it.keys.toFloatArray()) }
+            val gridAxes = base.axes + axes.map { KeyAxis(it.parameter.id, Floats.wrap(it.keys.toFloatArray())) }
             current = current.copy(deformers = current.deformers.map { deformer ->
-                if (deformer.id == warp.id && deformer is Deformer.Warp) deformer.copy(geometryGrid = KeyformGrid(gridAxes, cells)) else deformer
+                if (deformer.id == warp.id && deformer is Deformer.Warp) deformer.copy(lattice = KeyGrid(gridAxes, cells)) else deformer
             })
         }
         for (p in parameters) {
             val authored = current.parameters.single { it.id == p.id }.keys ?: continue
-            current = current.withParameterKeys(p.id, (authored + keys.getValue(p.id.raw)).distinct().sorted())
+            current = current.withParameterKeys(p.id, (authored.shared().toList() + keys.getValue(p.id)).distinct().sorted())
         }
         return current to issues
     }
@@ -390,34 +390,35 @@ object SwingGenerator {
         else -> 0f
     }
 
-    private fun <T> KeyformGrid<T>.collapsed(p: Parameter): KeyformGrid<T> {
-        val axis = axes.indexOfFirst { it.parameterId == p.id }
+    private fun <T> KeyGrid<T>.collapsed(p: Parameter): KeyGrid<T> {
+        val axis = axes.indexOfFirst { it.parameter == p.id }
         if (axis < 0) return this
-        val keep = axes[axis].keys.indices.minBy { abs(axes[axis].keys[it] - p.default) }
+        val keys = axes[axis].keys.shared()
+        val keep = keys.indices.minBy { abs(keys[it] - p.default) }
         fun IntArray.without() = IntArray(size - 1) { if (it < axis) this[it] else this[it + 1] }
-        return KeyformGrid(axes.filterIndexed { i, _ -> i != axis },
-            cells.filter { it.coordinate[axis] == keep }.map { KeyformCell(it.coordinate.without(), it.form) })
+        return KeyGrid(axes.filterIndexed { i, _ -> i != axis },
+            cells.filter { it.coordinate[axis] == keep }.map { KeyCell(Ints.wrap(it.coordinate.shared().without()), it.form) })
     }
 }
 
 /** A Warp's rest lattice, its parent's world mapping and the local-to-proportional scale of that space. */
 class SwingSpace(
-    val model: PuppetModel,
+    val model: RigIR,
     val warp: Deformer.Warp,
     /** The pose to measure in; generation uses the defaults, the canvas handles the pose on screen. */
-    values: ((ParameterId) -> Float)? = null,
+    values: ((String) -> Float)? = null,
 ) {
-    private val defaults: (ParameterId) -> Float = { id -> model.parameters.firstOrNull { it.id == id }?.default ?: 0f }
+    private val defaults: (String) -> Float = { id -> model.parameters.firstOrNull { it.id == id }?.default ?: 0f }
     private val pose = values ?: defaults
-    private val parent: DeformerWorld? = warp.parent?.let { buildDeformerWorlds(model.deformers, pose, defaults)[it] }
+    private val parent: IrDeformerWorld? = warp.parent?.let { buildDeformerWorlds(model.deformers, pose, defaults)[it] }
 
     /** The lattice blended at [values], in the parent space. */
-    val rest: FloatArray? = warp.geometryGrid?.let { grid ->
-        val corners = gridCorners(grid, pose) ?: return@let grid.cells.firstOrNull()?.form?.controlPoints
-        val cells = grid.cellsByLinearIndex
+    val rest: FloatArray? = warp.lattice?.let { grid ->
+        val corners = gridCorners(grid, pose) ?: return@let grid.cells.firstOrNull()?.form?.points?.shared()
+        val cells = cellsByLinearIndex(grid)
         val points = FloatArray((warp.rows + 1) * (warp.columns + 1) * 2)
         for (corner in corners) {
-            val form = cells[corner.linearIndex]?.form?.controlPoints ?: continue
+            val form = cells[corner.linearIndex]?.form?.points ?: continue
             for (i in 0 until minOf(points.size, form.size)) points[i] += corner.weight * form[i]
         }
         points
@@ -467,7 +468,7 @@ class SwingSpace(
         val height = hypot(bottom.first - top.first, bottom.second - top.second)
         val width = hypot(right.first - left.first, right.second - left.second)
         if (height >= width * 0.8f) return SwingFulcrum.TOP
-        val center = model.worldOriginX
+        val center = model.canvas.originX
         return if (abs(left.first - center) <= abs(right.first - center)) SwingFulcrum.LEFT else SwingFulcrum.RIGHT
     }
 }

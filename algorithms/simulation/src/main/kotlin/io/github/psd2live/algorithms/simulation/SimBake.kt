@@ -3,11 +3,10 @@ package io.github.psd2live.algorithms.simulation
 import io.github.psd2live.algorithms.physics.RigPhysicsEdit
 import io.github.psd2live.core.sim.SimTextureDirections
 import io.github.psd2live.core.sim.SimVisualCheck
+import io.github.psd2live.format.model.BlendLimit
+import io.github.psd2live.format.model.BlendLimitPoint
+import io.github.psd2live.format.model.RigIR
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.BlendWeightLimit
-import org.umamo.runtime.model.BlendWeightLimitPoint
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.PuppetModel
 import java.security.MessageDigest
 
 /**
@@ -19,7 +18,7 @@ class SimBakedAxis @JvmOverloads constructor(
     val keys: FloatArray,
     val offsets: Map<String, List<FloatArray>>,
     /** Weight caps against other baked parameter IDs, in their base parameter ranges. */
-    val limits: List<BlendWeightLimit> = emptyList(),
+    val limits: List<BlendLimit> = emptyList(),
     /** Constant limit when the target only supports ordinary keyform grids. */
     val normalWeight: Float = 1f,
 ) {
@@ -51,7 +50,7 @@ class SimBakedAxis @JvmOverloads constructor(
         }
         if (normalWeight != 1f) put("normal_weight", normalWeight)
         if (limits.isNotEmpty()) putJsonObject("limits") {
-            for (limit in limits) putJsonArray(limit.parameterId.raw) {
+            for (limit in limits) putJsonArray(limit.parameter) {
                 for (point in limit.points) addJsonArray { add(point.value); add(point.weight) }
             }
         }
@@ -63,9 +62,9 @@ class SimBakedAxis @JvmOverloads constructor(
             o.getValue("keys").jsonArray.map { it.jsonPrimitive.float }.toFloatArray(),
             o.getValue("offsets").jsonObject.mapValues { (_, per) -> per.jsonArray.map { form -> form.jsonArray.map { it.jsonPrimitive.float }.toFloatArray() } },
             o["limits"]?.jsonObject?.map { (id, curve) ->
-                BlendWeightLimit(ParameterId(id), curve.jsonArray.map { point ->
+                BlendLimit(id, curve.jsonArray.map { point ->
                     val (value, weight) = point.jsonArray
-                    BlendWeightLimitPoint(value.jsonPrimitive.float, weight.jsonPrimitive.float)
+                    BlendLimitPoint(value.jsonPrimitive.float, weight.jsonPrimitive.float)
                 })
             }.orEmpty(),
             o["normal_weight"]?.jsonPrimitive?.floatOrNull ?: 1f,
@@ -260,35 +259,35 @@ object SimBake {
      * groups and the glues touching them. A bake's own keys change none of these,
      * so the model with or without them gives the same answer.
      */
-    fun fingerprint(model: PuppetModel, edit: RigSimEdit): String {
+    fun fingerprint(model: RigIR, edit: RigSimEdit): String {
         val text = StringBuilder("solver:").append(SOLVER_VERSION).append('|')
         // The default inputs hash as no inputs did when that meant them, so a bake from then stays current.
-        val available = model.parameters.mapTo(HashSet()) { it.id.raw }
+        val available = model.parameters.mapTo(HashSet()) { it.id }
         val defaults = edit.inputs.filter { it.parameter in available } == RigSimEdit.defaultInputs(available)
         val settings = JsonObject(edit.copy(bake = null).toJson() - "name" - "enabled" - "bake" - "blend_shapes" - "auto_bake" - "exaggeration" - "output_names" - "outputs" -
             listOfNotNull("inputs".takeIf { defaults }))
         text.append(settings.toString())
         val painted = edit.textureDirections.filter { it.triangles.isNotEmpty() }.mapTo(HashSet()) { it.mesh }
         for (raw in edit.targets) {
-            val drawable = model.drawables.firstOrNull { it.id.raw == raw }
-            val mesh = drawable?.mesh
-            text.append("|mesh:").append(raw).append(':').append(mesh?.vertexCount ?: -1)
-            mesh?.positions?.forEach { text.append(',').append(Math.round(it * 100f)) }
+            val mesh = model.meshes.firstOrNull { it.id == raw }?.geometry
+            val vertexCount = mesh?.positions?.size?.div(2) ?: -1
+            text.append("|mesh:").append(raw).append(':').append(vertexCount)
+            mesh?.positions?.shared()?.forEach { text.append(',').append(Math.round(it * 100f)) }
             if (raw in painted) text.append("|texture-direction-topology:").append(mesh?.let(SimTextureDirections::topology))
-            for (group in model.vertexGroups.filter { it.drawableId.raw == raw }.sortedBy { it.name }) {
-                text.append("|group:").append(group.name).append(':').append(group.kind.jsonName)
-                group.weights.forEach { text.append(',').append(Math.round(it * 1000f)) }
+            for (group in model.authoring.vertexGroups.filter { it.mesh == raw }.sortedBy { it.name }) {
+                text.append("|group:").append(group.name).append(':').append(group.kind)
+                group.weights.shared().forEach { text.append(',').append(Math.round(it * 1000f)) }
             }
         }
-        for (glue in model.glues.filter { it.meshA.raw in edit.targets || it.meshB.raw in edit.targets }) {
+        for (glue in model.glues.filter { it.meshA in edit.targets || it.meshB in edit.targets }) {
             text.append("|glue:").append(glueKey(glue)).append(':').append(glue.intensity)
-            glue.pairs.forEach { text.append(',').append(it.indexA).append('/').append(it.indexB).append('/').append(it.weightA).append('/').append(it.weightB) }
+            glue.pairs.forEach { text.append(',').append(it.a).append('/').append(it.b).append('/').append(it.weightA).append('/').append(it.weightB) }
         }
         return sha1(text.toString())
     }
 
     /** Whether [edit]'s bake no longer matches its setup in [model]. */
-    fun stale(model: PuppetModel, edit: RigSimEdit): Boolean = edit.bake != null && edit.bake.fingerprint != fingerprint(model, edit)
+    fun stale(model: RigIR, edit: RigSimEdit): Boolean = edit.bake != null && edit.bake.fingerprint != fingerprint(model, edit)
 
     fun sha1(text: String): String =
         MessageDigest.getInstance("SHA-1").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }.take(16)

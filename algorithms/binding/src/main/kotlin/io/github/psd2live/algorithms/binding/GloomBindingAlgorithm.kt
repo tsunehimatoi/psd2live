@@ -5,13 +5,10 @@ import io.github.psd2live.core.modifier.ModifierModelChanges
 import io.github.psd2live.core.modifier.ModifierObjectChanges
 import io.github.psd2live.core.modifier.ReadingModifierAlgorithmPlugin
 import io.github.psd2live.core.modifier.RigModifierInstance
-import io.github.psd2live.format.model.Canvas
 import io.github.psd2live.format.model.Channel
 import io.github.psd2live.format.model.ChannelValue
 import io.github.psd2live.format.model.KeyGrid
 import io.github.psd2live.format.model.Mesh
-import io.github.psd2live.format.model.RigIR
-import io.github.psd2live.bridge.PuppetIr
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -51,12 +48,11 @@ class GloomBindingAlgorithm : ReadingModifierAlgorithmPlugin {
 
     private fun hasGeneratedMultiply(mesh: Mesh, neutral: Mesh, layer: GloomInputs.Layer): Boolean {
         if (mesh.multiply != neutral.multiply) return false
-        val baseline = PuppetIr.toPuppet(RigIR(Canvas(1f, 1f), emptyList(), meshes = listOf(neutral))).drawables.single()
         val cheek = layer.precedingCheekStrength
         val gloom = layer.precedingGloomStrength
         val influence = MoodBinding.Influence(layer.cheekWarmth * (cheek ?: 0f) / 100f, (gloom ?: 0f) / 100f, false)
-        val generated = MoodBinding.applyChannels(baseline, influence, cheek != null, gloom != null)
-        return PuppetIr.meshToIr(generated).channels[Channel.MULTIPLY_COLOR] == mesh.channels[Channel.MULTIPLY_COLOR]
+        val generated = MoodBinding.applyChannels(neutral, influence, cheek != null, gloom != null)
+        return generated.channels[Channel.MULTIPLY_COLOR] == mesh.channels[Channel.MULTIPLY_COLOR]
     }
 
     private fun requireCompatibleLowering(mesh: Mesh, channels: Map<Channel, KeyGrid<ChannelValue>>) {

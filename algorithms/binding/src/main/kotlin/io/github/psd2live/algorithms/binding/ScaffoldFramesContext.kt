@@ -1,8 +1,7 @@
 package io.github.psd2live.algorithms.binding
 
+import io.github.psd2live.format.model.Deformer
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.Deformer
-import org.umamo.runtime.model.DeformerId
 
 /** Captures source measurements for the default body and head branches. */
 object ScaffoldFramesContext {
@@ -18,11 +17,11 @@ object ScaffoldFramesContext {
         ScaffoldHead.breathId, ScaffoldHead.rotationId, ScaffoldHead.headId,
         ScaffoldHead.faceId, ScaffoldHead.contourId, ScaffoldHead.displacementId,
     ) + listOf("Eyes", "Brows", "Ears", "HairFrontFollow", "HairFrontPhysics", "HairBackFollow", "HairBackPhysics")
-        .map { DeformerId("Deform$it") } +
+        .map { "Deform$it" } +
         ScaffoldHead.Feature.entries.flatMap { feature -> Side.entries.map { ScaffoldHead.featureId(feature, it) } } +
         Side.entries.map(ScaffoldHead::gazeId)
 
-    fun owns(id: DeformerId): Boolean = id in ownedIds
+    fun owns(id: String): Boolean = id in ownedIds
 
     fun capture(
         body: Bounds, standing: ScaffoldBody.Standing?, head: ScaffoldHead.Input, label: (String) -> String,

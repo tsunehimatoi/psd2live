@@ -1,12 +1,10 @@
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*
+import io.github.psd2live.format.eval.withParametersSyncedFromTree
 import io.github.psd2live.format.model.RigIR
-import io.github.psd2live.bridge.PuppetIr
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.*
-import org.umamo.edit.withParametersSyncedFromTree
-import org.umamo.runtime.model.DrawableId
 
 /** Source-aware eyebrow/eye visibility algorithm, shared by bundled and external workers. */
 class SeeThroughAlgorithm : ContextualModifierAlgorithmPlugin {
@@ -18,8 +16,7 @@ class SeeThroughAlgorithm : ContextualModifierAlgorithmPlugin {
         val pattern = source.getValue("name_pattern").jsonPrimitive.content
         require(pattern.split("{meshName}").size == 2) { "Invalid see-through name pattern" }
         val owners = Json.decodeFromJsonElement(ListSerializer(RigModifierInstance.serializer()), source.getValue("earlier_owners"))
-        val model = PuppetIr.toPuppet(input)
-        val order = model.drawables.withIndex().associate { it.value.id.raw to it.index }
+        val order = input.meshes.withIndex().associate { it.value.id to it.index }
         val present = order.keys
         val earlier = present.filterTo(HashSet()) { id -> owners.any { it.localOutputName(id)?.startsWith("see-through:") == true } }
         val targets = instance.targets.mapTo(HashSet()) { it.id }
@@ -34,20 +31,18 @@ class SeeThroughAlgorithm : ContextualModifierAlgorithmPlugin {
         val ordered = candidates.sortedBy { order.getValue(it.original) }
         val opacity = instance.config["values"]?.jsonObject?.get("opacity")?.jsonPrimitive?.float ?: 50f
         require(opacity.isFinite() && opacity in 0f..100f) { "See-through opacity must be within 0..100" }
-        val result = SeeThroughBinding({ pattern.replace("{meshName}", it) }, checkpoint).apply(model, ordered,
+        val result = SeeThroughBinding({ pattern.replace("{meshName}", it) }, checkpoint).apply(input, ordered,
             SeeThroughBinding.Settings(!eyes, eyes, opacity / 100f, source.getValue("draw_order_step").jsonPrimitive.int,
                 source.getValue("inverted_masks").jsonPrimitive.boolean,
                 source["composite_masks"]?.jsonPrimitive?.boolean ?: false),
-            idFor = { DrawableId(instance.outputId("see-through:${it.raw}")) }, earlierCopies = earlier)
+            idFor = { instance.outputId("see-through:$it") }, earlierCopies = earlier)
         require(result.notes.none { it.reason == SeeThroughBinding.DropReason.ID_TAKEN || it.reason == SeeThroughBinding.DropReason.BANGS_CLIPPED }) {
             "${instance.id}: see-through output conflicts with existing meshes or masks"
         }
         checkpoint()
         if (result.copies.isEmpty()) return input
-        val changed = result.model.copy(drawables = result.model.drawables.map {
-            if (it.id.raw in result.copies) it.copy(isSelectable = true) else it
+        return result.model.copy(meshes = result.model.meshes.map {
+            if (it.id in result.copies) it.copy(selectable = true) else it
         }).withParametersSyncedFromTree()
-        return PuppetIr.toIr(changed).copy(textures = input.textures, physics = input.physics, clips = input.clips,
-            parameterRoles = input.parameterRoles, restPose = input.restPose, advanced = input.advanced, hitAreas = input.hitAreas)
     }
 }

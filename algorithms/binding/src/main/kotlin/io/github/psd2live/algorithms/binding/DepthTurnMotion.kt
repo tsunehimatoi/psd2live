@@ -4,18 +4,21 @@ import io.github.psd2live.core.fit.FaceLandmarks
 import io.github.psd2live.core.fit.FaceTurn
 import io.github.psd2live.core.fit.FeatureTurn
 import io.github.psd2live.core.fit.HairTurn
-import org.umamo.runtime.model.*
+import io.github.psd2live.format.eval.cellsByLinearIndex
+import io.github.psd2live.format.eval.linearIndexOf
+import io.github.psd2live.format.eval.warpControlPointsAt
+import io.github.psd2live.format.model.*
 import kotlin.math.PI
 import kotlin.math.sin
 
 /** The styled face field solved back through the head, face and nested feature lattices. */
 object DepthTurnMotion {
-    private val ANGLE_X = ParameterId("ParamAngleX")
-    private val ANGLE_Y = ParameterId("ParamAngleY")
-    private val FACE = DeformerId("DeformFaceNinePose")
-    private val CONTOUR = DeformerId("DeformFaceContour")
-    private val FRONT_FOLLOW = DeformerId("DeformHairFrontFollow")
-    private val BACK_FOLLOW = DeformerId("DeformHairBackFollow")
+    private const val ANGLE_X = "ParamAngleX"
+    private const val ANGLE_Y = "ParamAngleY"
+    private const val FACE = "DeformFaceNinePose"
+    private const val CONTOUR = "DeformFaceContour"
+    private const val FRONT_FOLLOW = "DeformHairFrontFollow"
+    private const val BACK_FOLLOW = "DeformHairBackFollow"
 
     data class Container(val pivotX: Float, val pivotY: Float, val strength: Float,
                          val shellTurn: Float, val shellCrown: Float, val shellTilt: Float) {
@@ -34,7 +37,7 @@ object DepthTurnMotion {
 
     fun deformers(
         deformers: List<Deformer>, turn: FaceTurn, head: Bounds, faceFrame: Bounds,
-        container: Container, parentFrames: Map<DeformerId, Bounds>, underFace: Set<DeformerId>,
+        container: Container, parentFrames: Map<String, Bounds>, underFace: Set<String>,
         fittedEyes: Set<String>, fittedBrows: Set<String>, marks: FaceLandmarks, checkpoint: () -> Unit = {},
     ): List<Deformer> {
         val face = deformers.firstOrNull { it.id == FACE } as? Deformer.Warp ?: return deformers
@@ -42,7 +45,7 @@ object DepthTurnMotion {
         val pivotX = container.pivotX; val pivotY = container.pivotY
         val xKeys = FaceTurn.YAW_KEYS
         val yKeys = FaceTurn.PITCH_KEYS
-        val axes = listOf(KeyformAxis(ANGLE_X, xKeys), KeyformAxis(ANGLE_Y, yKeys))
+        val axes = listOf(KeyAxis(ANGLE_X, Floats.wrap(xKeys)), KeyAxis(ANGLE_Y, Floats.wrap(yKeys)))
         // The head container's lattice at a pose, as it is built.
         val headCols = 4; val headRows = 5
         fun headLattice(yaw: Float, pitch: Float) = FloatArray((headCols + 1) * (headRows + 1) * 2).also { out ->
@@ -52,11 +55,11 @@ object DepthTurnMotion {
                 out[i++] = x; out[i++] = y
             }
         }
-        val restFace = face.geometryGrid?.let { org.umamo.runtime.eval.warpControlPointsAt(it) { 0f } } ?: return deformers
+        val restFace = face.lattice?.let { warpControlPointsAt(it) { 0f } } ?: return deformers
         val faceCount = (face.columns + 1) * (face.rows + 1)
         val contourCols = 16; val contourRows = 16
-        val faceCells = ArrayList<KeyformCell<WarpLatticeForm>>()
-        val contourCells = ArrayList<KeyformCell<WarpLatticeForm>>()
+        val faceCells = ArrayList<KeyCell<LatticePoints>>()
+        val contourCells = ArrayList<KeyCell<LatticePoints>>()
         // The parts' own warps - the eyes, their irises, the brows, the ears, the nose, the mouth - placed by the style's
         // moves for each ([FeatureTurn]): a rule per pose giving where a rest point goes.
         val byId = deformers.associateBy { it.id }
@@ -87,13 +90,13 @@ object DepthTurnMotion {
                 }
             }
         }
-        class Feature(val warp: Deformer.Warp, val parentFrame: Bounds, val rest: FloatArray, val inside: DeformerId?,
+        class Feature(val warp: Deformer.Warp, val parentFrame: Bounds, val rest: FloatArray, val inside: String?,
             val rule: (FaceTurn.Pose) -> ((Float, Float) -> Pair<Float, Float>)?)
         val features = buildList {
-            fun feature(id: String, inside: DeformerId?, rule: (FaceTurn.Pose) -> ((Float, Float) -> Pair<Float, Float>)?) {
-                val warp = byId[DeformerId(id)] as? Deformer.Warp ?: return
+            fun feature(id: String, inside: String?, rule: (FaceTurn.Pose) -> ((Float, Float) -> Pair<Float, Float>)?) {
+                val warp = byId[id] as? Deformer.Warp ?: return
                 val frame = warp.parent?.let(parentFrames::get) ?: return
-                val rest = warp.geometryGrid?.let { org.umamo.runtime.eval.warpControlPointsAt(it) { 0f } } ?: return
+                val rest = warp.lattice?.let { warpControlPointsAt(it) { 0f } } ?: return
                 add(Feature(warp, frame, rest, inside, rule))
             }
             fun brow(side: String, sign: Float, pose: FaceTurn.Pose) =
@@ -104,7 +107,7 @@ object DepthTurnMotion {
                 val eye = eyes[name]
                 if (eye != null) {
                     feature("DeformEyeShape$token", null) { pose -> pose.eye(eye).eye }
-                    feature("DeformIrisPreserve$token", DeformerId("DeformEyeShape$token")) { pose -> pose.eye(eye).iris }
+                    feature("DeformIrisPreserve$token", "DeformEyeShape$token") { pose -> pose.eye(eye).iris }
                 }
                 if (name in fittedBrows) {
                     feature("DeformBrowShape$token", null) { pose -> brow(name, sign, pose) }
@@ -119,7 +122,7 @@ object DepthTurnMotion {
                 feature("DeformEyeShapeBoth", null) { pose ->
                     bilateral(pose, eyes["R"]?.let(pose::eye)?.eye, eyes["L"]?.let(pose::eye)?.eye)
                 }
-                feature("DeformIrisPreserveBoth", DeformerId("DeformEyeShapeBoth")) { pose ->
+                feature("DeformIrisPreserveBoth", "DeformEyeShapeBoth") { pose ->
                     bilateral(pose, eyes["R"]?.let(pose::eye)?.iris, eyes["L"]?.let(pose::eye)?.iris)
                 }
             }
@@ -129,7 +132,7 @@ object DepthTurnMotion {
             feature("DeformNoseShapeBoth", null, FeatureTurn::nose)
             feature("DeformMouthShapeBoth", null) { pose -> turns.mouth(marks, turn, pose) }
         }
-        val featureCells = features.associate { it.warp.id to ArrayList<KeyformCell<WarpLatticeForm>>() }
+        val featureCells = features.associate { it.warp.id to ArrayList<KeyCell<LatticePoints>>() }
         for ((xi, yaw) in xKeys.withIndex()) for ((yi, pitch) in yKeys.withIndex()) {
             checkpoint()
             val pose = turn.pose(yaw, pitch)
@@ -143,7 +146,7 @@ object DepthTurnMotion {
                 val (iu, iv) = invertLattice(hl, headCols, headRows, tx - pivotX, ty - pivotY, u, v)
                 fl[k * 2] = iu; fl[k * 2 + 1] = iv
             }
-            faceCells += KeyformCell(intArrayOf(xi, yi), WarpLatticeForm(fl))
+            faceCells += KeyCell(Ints.values(xi, yi), latticePoints(fl))
             // A rig point's place, at this pose, in a frame under the face's warp - through the head's lattice and the
             // face's - the warps between them resting as they are drawn.
             fun underFace(x: Float, y: Float, frame: Bounds): Pair<Float, Float> {
@@ -151,7 +154,7 @@ object DepthTurnMotion {
                 val (fs, ft) = invertLattice(fl, face.columns, face.rows, hu, hv, (x - faceFrame.left) / faceFrame.width, (y - faceFrame.top) / faceFrame.height)
                 return (faceFrame.left + fs * faceFrame.width - frame.left) / frame.width to (faceFrame.top + ft * faceFrame.height - frame.top) / frame.height
             }
-            val placed = HashMap<DeformerId, FloatArray>()
+            val placed = HashMap<String, FloatArray>()
             for (f in features.sortedBy { if (it.inside == null) 0 else 1 }) {
                 val rule = if (yaw == 0f && pitch == 0f) { x: Float, y: Float -> x to y }
                 else f.rule(pose) ?: pose.field
@@ -173,7 +176,7 @@ object DepthTurnMotion {
                     }
                 }
                 placed[f.warp.id] = out
-                featureCells.getValue(f.warp.id) += KeyformCell(intArrayOf(xi, yi), WarpLatticeForm(out))
+                featureCells.getValue(f.warp.id) += KeyCell(Ints.values(xi, yi), latticePoints(out))
             }
             // The skin's lattice in the face's space: through the face's lattice, then the head's, to the field's place.
             val cl = FloatArray((contourCols + 1) * (contourRows + 1) * 2)
@@ -187,18 +190,17 @@ object DepthTurnMotion {
                 val (fs, ft) = invertLattice(fl, face.columns, face.rows, hu, hv, s0, t0)
                 cl[j++] = fs; cl[j++] = ft
             }
-            contourCells += KeyformCell(intArrayOf(xi, yi), WarpLatticeForm(cl))
+            contourCells += KeyCell(Ints.values(xi, yi), latticePoints(cl))
         }
         // Everything else under the face rides the field alone: its own turn keys are held at rest, or it would turn twice.
         return deformers.map { d ->
             when {
-                d.id == FACE -> face.copy(geometryGrid = KeyformGrid(axes, faceCells))
-                d.id == CONTOUR -> contour?.copy(rows = contourRows, columns = contourCols, geometryGrid = KeyformGrid(axes, contourCells)) ?: d
-                d.id in featureCells -> (d as Deformer.Warp).copy(geometryGrid = KeyformGrid(axes, featureCells.getValue(d.id)), channelGrids = d.channelGrids)
+                d.id == FACE -> face.copy(lattice = KeyGrid(axes, faceCells))
+                d.id == CONTOUR -> contour?.copy(rows = contourRows, columns = contourCols, lattice = KeyGrid(axes, contourCells)) ?: d
+                d.id in featureCells -> (d as Deformer.Warp).copy(lattice = KeyGrid(axes, featureCells.getValue(d.id)))
                 d.id in underFace || d.id == FRONT_FOLLOW || d.id == BACK_FOLLOW -> when (d) {
-                    is Deformer.Warp -> d.copy(geometryGrid = d.geometryGrid?.let(::heldTurn))
-                    is Deformer.Rotation -> d.copy(geometryGrid = d.geometryGrid?.let(::heldTurn))
-                    else -> d
+                    is Deformer.Warp -> d.copy(lattice = d.lattice?.let(::heldTurn))
+                    is Deformer.Rotation -> d.copy(pivot = d.pivot?.let(::heldTurn))
                 }
                 else -> d
             }
@@ -206,14 +208,14 @@ object DepthTurnMotion {
     }
 
     /** [grid] with every key on Angle X and Angle Y holding the form at their rest key. */
-    private fun <T> heldTurn(grid: KeyformGrid<T>): KeyformGrid<T> {
-        val turned = grid.axes.withIndex().filter { it.value.parameterId == ANGLE_X || it.value.parameterId == ANGLE_Y }
+    private fun <T> heldTurn(grid: KeyGrid<T>): KeyGrid<T> {
+        val turned = grid.axes.withIndex().filter { it.value.parameter == ANGLE_X || it.value.parameter == ANGLE_Y }
         if (turned.isEmpty()) return grid
-        val rest = turned.map { (i, a) -> i to a.keys.withIndex().minBy { kotlin.math.abs(it.value) }.index }
-        val byIndex = grid.cellsByLinearIndex
-        return KeyformGrid(grid.axes, grid.cells.map { cell ->
-            val at = cell.coordinate.copyOf(); for ((i, k) in rest) at[i] = k
-            KeyformCell(cell.coordinate, (byIndex[grid.linearIndexOf(at)] ?: cell).form)
+        val rest = turned.map { (i, a) -> i to (0 until a.keys.size).minBy { kotlin.math.abs(a.keys[it]) } }
+        val byIndex = cellsByLinearIndex(grid)
+        return KeyGrid(grid.axes, grid.cells.map { cell ->
+            val at = cell.coordinate.toArray(); for ((i, k) in rest) at[i] = k
+            KeyCell(cell.coordinate, (byIndex[grid.linearIndexOf(at)] ?: cell).form)
         })
     }
 
@@ -246,9 +248,9 @@ object DepthTurnMotion {
 
     fun styledShapes(tag: String, positions: FloatArray, frame: Bounds, head: Bounds, container: Container,
                      turn: FaceTurn, hairDepth: HairTurn.LockDepth? = null,
-                     checkpoint: () -> Unit = {}): List<BlendShapeBinding<MeshForm>> {
+                     checkpoint: () -> Unit = {}): List<BlendBinding<MeshShape>> {
         val lockDepth = if (tag == "FRONT_HAIR" || tag == "BACK_HAIR") hairDepth ?: HairTurn.depthProfile(positions) else null
-        fun form(yaw: Float, pitch: Float): MeshForm {
+        fun form(yaw: Float, pitch: Float): MeshShape {
             checkpoint()
             val pose = turn.pose(yaw, pitch)
             val moved = when (tag) {
@@ -266,12 +268,12 @@ object DepthTurnMotion {
                 out[i * 2] = (moved[i * 2] - x - (hx - rx)) / frame.width.coerceAtLeast(1e-4f)
                 out[i * 2 + 1] = (moved[i * 2 + 1] - y - (hy - ry)) / frame.height.coerceAtLeast(1e-4f)
             }
-            return MeshForm(out, opacity = Float.NaN)
+            return meshShape(out, opacity = Float.NaN)
         }
         val yaws = FaceTurn.YAW_KEYS; val pitches = FaceTurn.PITCH_KEYS
         return listOf(
-            BlendShapeBinding(ANGLE_X, yaws, yaws.indexOfFirst { it == 0f }, yaws.map { if (it == 0f) null else form(it, 0f) }),
-            BlendShapeBinding(ANGLE_Y, pitches, pitches.indexOfFirst { it == 0f }, pitches.map { if (it == 0f) null else form(0f, it) }),
+            BlendBinding(ANGLE_X, Floats.wrap(yaws), yaws.indexOfFirst { it == 0f }, yaws.map { if (it == 0f) null else form(it, 0f) }),
+            BlendBinding(ANGLE_Y, Floats.wrap(pitches), pitches.indexOfFirst { it == 0f }, pitches.map { if (it == 0f) null else form(0f, it) }),
         )
     }
 
@@ -296,15 +298,15 @@ object DepthTurnMotion {
             else -> null
         }
     }
-    fun sideLock(drawable: Drawable, faceOrder: Float, farRight: Boolean): Drawable {
-        if (drawable.drawOrder <= faceOrder || FormChannel.DRAW_ORDER in drawable.channelGrids.gridsByChannel) return drawable
+    fun sideLock(drawable: Mesh, faceOrder: Float, farRight: Boolean): Mesh {
+        if (drawable.drawOrder <= faceOrder || Channel.DRAW_ORDER in drawable.channels) return drawable
         val far = if (farRight) 1f else -1f
         val behind = (faceOrder - 1f).coerceAtLeast(0f)
         val keys = if (farRight) floatArrayOf(-45f, 0f, 40f, 45f) else floatArrayOf(-45f, -40f, 0f, 45f)
-        val grid = KeyformGrid<ChannelValue>(listOf(KeyformAxis(ANGLE_X, keys)), keys.mapIndexed { i, angle ->
-            KeyformCell(intArrayOf(i), ChannelValue.Scalar(if (angle * far >= 45f) behind else drawable.drawOrder))
+        val grid = KeyGrid<ChannelValue>(listOf(KeyAxis(ANGLE_X, Floats.wrap(keys))), keys.mapIndexed { i, angle ->
+            KeyCell(Ints.values(i), ChannelValue.Scalar(if (angle * far >= 45f) behind else drawable.drawOrder))
         })
-        return drawable.copy(channelGrids = ChannelGrids(drawable.channelGrids.gridsByChannel + (FormChannel.DRAW_ORDER to grid)))
+        return drawable.copy(channels = drawable.channels + (Channel.DRAW_ORDER to grid))
     }
     fun withFaceLean(deformers: List<Deformer>, leanDown: Float, leanUp: Float): List<Deformer> =
         LegacyBodyMotion.withFaceLean(deformers, leanDown, leanUp)

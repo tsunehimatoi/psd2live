@@ -1,10 +1,9 @@
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierAlgorithmContext
+import io.github.psd2live.format.model.MeshGeometry
 import io.github.psd2live.format.model.Parameter
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.DrawableMesh
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.HexFormat
@@ -23,7 +22,7 @@ object HairLegacyInputs {
         val sway: String?,
         val head: String,
         val earlierBinding: Boolean,
-        val activeTurnAxes: Set<ParameterId>,
+        val activeTurnAxes: Set<String>,
         val fittedFace: String?,
         val neutralMesh: String?,
     )
@@ -58,7 +57,7 @@ object HairLegacyInputs {
                 put("sway", target.sway?.let(::JsonPrimitive) ?: JsonNull)
                 put("head", target.head)
                 put("earlier_binding", target.earlierBinding)
-                put("axes", JsonArray(target.activeTurnAxes.map { JsonPrimitive(it.raw) }))
+                put("axes", JsonArray(target.activeTurnAxes.map(::JsonPrimitive)))
                 put("fitted_face", target.fittedFace?.let(::JsonPrimitive) ?: JsonNull)
                 put("neutral_mesh", target.neutralMesh?.let(::JsonPrimitive) ?: JsonNull)
             }
@@ -78,33 +77,33 @@ object HairLegacyInputs {
         }
         val names = values.getValue("parameters").jsonObject
         val parameters = HairLegacyMotion.Plane.entries.mapNotNull { plane ->
-            names[plane.parameter.raw]?.jsonPrimitive?.content?.let { parameter(plane, it) }
+            names[plane.parameter]?.jsonPrimitive?.content?.let { parameter(plane, it) }
         }
         require(names.size == parameters.size) { "Unknown legacy hair parameter" }
         val targets = values.getValue("targets").jsonObject.mapValues { (_, value) ->
             val target = value.jsonObject
             val plane = HairLegacyMotion.Plane.valueOf(target.getValue("plane").jsonPrimitive.content)
             require(plane in planes) { "Missing legacy hair plane measurements" }
-            val axes = target.getValue("axes").jsonArray.mapTo(linkedSetOf()) { ParameterId(it.jsonPrimitive.content) }
+            val axes = target.getValue("axes").jsonArray.mapTo(linkedSetOf()) { it.jsonPrimitive.content }
             require(HairLegacyMotion.turnAxes.containsAll(axes)) { "Invalid legacy hair turn axes" }
             val sway = target.getValue("sway").jsonPrimitive.contentOrNull
-            require(sway == null || plane.parameter.raw in names) { "Missing legacy hair sway parameter" }
+            require(sway == null || plane.parameter in names) { "Missing legacy hair sway parameter" }
             Target(plane, target.getValue("follow").jsonPrimitive.content, sway, target.getValue("head").jsonPrimitive.content,
                 target.getValue("earlier_binding").jsonPrimitive.boolean, axes, target.getValue("fitted_face").jsonPrimitive.contentOrNull, target.getValue("neutral_mesh").jsonPrimitive.contentOrNull)
         }
         return Input(planes, targets, parameters, values.getValue("physics_folder").jsonPrimitive.content)
     }
 
-    fun parameter(plane: HairLegacyMotion.Plane, name: String) = Parameter(plane.parameter.raw, name, -1f, 1f, 0f)
+    fun parameter(plane: HairLegacyMotion.Plane, name: String) = Parameter(plane.parameter, name, -1f, 1f, 0f)
 
-    fun meshIdentity(mesh: DrawableMesh): String {
+    fun meshIdentity(mesh: MeshGeometry): String {
         val digest = MessageDigest.getInstance("SHA-256")
         val word = ByteBuffer.allocate(Int.SIZE_BYTES)
         fun number(bits: Int) { digest.update(word.putInt(0, bits).array()) }
         number(mesh.positions.size)
-        for (value in mesh.positions) number(value.toRawBits())
-        for (value in mesh.uvs) number(value.toRawBits())
-        for (index in mesh.indices) number(index)
+        for (value in mesh.positions.shared()) number(value.toRawBits())
+        for (value in mesh.uvs.shared()) number(value.toRawBits())
+        for (index in mesh.indices.shared()) number(index)
         return HexFormat.of().formatHex(digest.digest())
     }
 

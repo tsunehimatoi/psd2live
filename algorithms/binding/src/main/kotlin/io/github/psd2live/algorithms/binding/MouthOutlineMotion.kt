@@ -1,11 +1,12 @@
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierSourceBounds
-import org.umamo.runtime.model.KeyformAxis
-import org.umamo.runtime.model.KeyformCell
-import org.umamo.runtime.model.KeyformGrid
-import org.umamo.runtime.model.MeshDeltaForm
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.Ints
+import io.github.psd2live.format.model.KeyAxis
+import io.github.psd2live.format.model.KeyCell
+import io.github.psd2live.format.model.KeyGrid
+import io.github.psd2live.format.model.MeshOffsets
 import kotlin.math.abs
 import kotlin.math.pow
 
@@ -56,10 +57,10 @@ class MouthOutlineMotion(
     fun ribbonGrid(
         stroke: MouthOutlineStroke,
         frame: ModifierSourceBounds,
-        mouthForm: ParameterId,
-        mouthOpen: ParameterId,
+        mouthForm: String,
+        mouthOpen: String,
         checkpoint: () -> Unit = {},
-    ): KeyformGrid<MeshDeltaForm> {
+    ): KeyGrid<MeshOffsets> {
         val formKeys = floatArrayOf(-1f, 0f, 1f)
         val openKeys = floatArrayOf(0f, 0.5f, 1f)
         val rest = stroke.parentPositions(frame)
@@ -67,10 +68,10 @@ class MouthOutlineMotion(
             for ((f, form) in formKeys.withIndex()) for ((o, open) in openKeys.withIndex()) {
                 checkpoint()
                 val delta = stroke.delta(frame, rest) { x, y -> point(x, y, form, open, exactClose = true) }
-                add(KeyformCell(intArrayOf(f, o), MeshDeltaForm(delta)))
+                add(KeyCell(Ints.values(f, o), meshOffsets(delta)))
             }
         }
-        return KeyformGrid(listOf(KeyformAxis(mouthForm, formKeys), KeyformAxis(mouthOpen, openKeys)), cells)
+        return KeyGrid(listOf(KeyAxis(mouthForm, Floats.wrap(formKeys)), KeyAxis(mouthOpen, Floats.wrap(openKeys))), cells)
     }
 
     private fun curveHeight(x: Float): Float {

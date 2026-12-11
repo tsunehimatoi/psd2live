@@ -1,11 +1,10 @@
 package io.github.psd2live.algorithms.shadow
 
-import io.github.psd2live.bridge.PuppetIr
 import io.github.psd2live.core.modifier.*
+import io.github.psd2live.format.eval.RuntimeFeature
+import io.github.psd2live.format.eval.RuntimeTarget
+import io.github.psd2live.format.eval.withDerivedRenderRoot
 import io.github.psd2live.format.model.*
-import org.umamo.runtime.model.RuntimeFeature
-import org.umamo.runtime.model.RuntimeTarget
-import org.umamo.runtime.model.withDerivedRenderRoot
 import kotlin.math.ceil
 
 /**
@@ -45,7 +44,6 @@ class CastShadowAlgorithm : ChangingModifierAlgorithmPlugin {
         val offset = ShadowGeometry.lightOffset(world.azimuth, world.elevation, config.distance)
         val target = RuntimeTarget.valueOf(input.authoring.runtime)
         val useOffscreen = target.supports(RuntimeFeature.PartComposite) && world.compositeMode != ShadowCompositeMode.COMPAT_MERGED
-        val puppet = PuppetIr.toPuppet(input)
 
         val projected = casterMeshes.mapNotNull { caster ->
             checkpoint()
@@ -55,7 +53,7 @@ class CastShadowAlgorithm : ChangingModifierAlgorithmPlugin {
             val pixels = ShadowGeometry.rasterPixels(input, caster, srcW, srcH) ?: return@mapNotNull null
             val shadowRaster = ShadowRasterGen.generateSolidShadow(srcW, srcH, srcRgba, softness, colorRgb)
             val padded = ShadowGeometry.paddedGeometry(geom, pixels, srcW, srcH, shadowRaster)
-            val (rest, offsets) = ShadowGeometry.projectCast(caster, padded, offset, config.rootPinning, config.parallax, input, puppet)
+            val (rest, offsets) = ShadowGeometry.projectCast(caster, padded, offset, config.rootPinning, config.parallax, input)
             val casterOpacityScale = if (useOffscreen) 1f else 0f
             val shadowMesh = Mesh(
                 id = instance.outputId("cast:${caster.id}"),
@@ -136,7 +134,7 @@ class CastShadowAlgorithm : ChangingModifierAlgorithmPlugin {
         if (parts.isEmpty()) return ModifierModelChanges()
         val nextRootChildren = input.rootChildren + parts.map { ChildRef.PartRef(it.id) }
         val withPart = input.copy(parts = input.parts + parts, rootChildren = nextRootChildren)
-        val derivedRoot = PuppetIr.toIr(PuppetIr.toPuppet(withPart).withDerivedRenderRoot()).renderRoot
+        val derivedRoot = withPart.withDerivedRenderRoot().renderRoot
         return ModifierModelChanges(
             parts = ModifierObjectChanges(added = parts),
             rootChildren = ModifierFieldChange(input.rootChildren, nextRootChildren),

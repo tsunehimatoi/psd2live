@@ -1,17 +1,17 @@
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierParameterGroups
-import org.umamo.runtime.model.*
+import io.github.psd2live.format.model.*
 
 /** The source coordinates are measured before binding. The neutral scaffold supplies carrier identities and topology. */
 object LegacyFaceBinding {
-    val angleX = ParameterId("ParamAngleX")
-    val angleY = ParameterId("ParamAngleY")
-    val angleZ = ParameterId("ParamAngleZ")
-    private val bodyLean = ParameterId("ParamBodyLean")
-    private val x = KeyformAxis(angleX, floatArrayOf(-45f, 0f, 45f))
-    private val y = KeyformAxis(angleY, floatArrayOf(-30f, 0f, 30f))
-    private val z = KeyformAxis(angleZ, floatArrayOf(-30f, 0f, 30f))
+    const val angleX = "ParamAngleX"
+    const val angleY = "ParamAngleY"
+    const val angleZ = "ParamAngleZ"
+    private const val bodyLean = "ParamBodyLean"
+    private val x = KeyAxis(angleX, Floats.values(-45f, 0f, 45f))
+    private val y = KeyAxis(angleY, Floats.values(-30f, 0f, 30f))
+    private val z = KeyAxis(angleZ, Floats.values(-30f, 0f, 30f))
     private val xy = listOf(x, y)
 
     data class Measurements(
@@ -23,15 +23,15 @@ object LegacyFaceBinding {
     )
 
     fun bind(
-        before: PuppetModel,
+        before: RigIR,
         source: Measurements,
         tuning: LegacyFaceTuning,
         strength: Float,
         angleParameters: List<Parameter>,
         folderName: String,
         checkpoint: () -> Unit = {},
-        folderId: ParameterGroupId = ParameterGroupId(ModifierParameterGroups.FACE),
-    ): PuppetModel {
+        folderId: String = ModifierParameterGroups.FACE,
+    ): RigIR {
         require(strength.isFinite() && strength in 0f..4f)
         require(angleParameters.map { it.id } == listOf(angleX, angleY, angleZ))
         val head = source.head
@@ -45,16 +45,18 @@ object LegacyFaceBinding {
             checkpoint()
             when (deformer) {
                 is Deformer.Rotation -> if (deformer.id != ScaffoldHead.rotationId) deformer else {
-                    val rest = requireNotNull(deformer.geometryGrid) { "Missing scaffold head pivot" }
-                    val cells = z.keys.flatMapIndexed { index, angle ->
+                    val rest = requireNotNull(deformer.pivot) { "Missing scaffold head pivot" }
+                    val zKeys = z.keys.shared()
+                    val cells = zKeys.indices.flatMap { index ->
+                        val angle = zKeys[index]
                         rest.cells.map { cell ->
                             checkpoint()
                             val form = cell.form
-                            KeyformCell(intArrayOf(index) + cell.coordinate,
-                                RotationPivotForm(form.originX, form.originY, angle, form.scale))
+                            KeyCell(Ints.wrap(intArrayOf(index) + cell.coordinate.shared()),
+                                Pivot(form.x, form.y, angle, form.scale))
                         }
                     }
-                    deformer.copy(geometryGrid = KeyformGrid(listOf(z) + rest.axes, cells))
+                    deformer.copy(pivot = KeyGrid(listOf(z) + rest.axes, cells))
                 }
                 is Deformer.Warp -> {
                     val warp = when (deformer.id) {
@@ -74,7 +76,7 @@ object LegacyFaceBinding {
                             LegacyFaceMotion.featureDisplacementPoint(u, v, a[0], a[1], strength, tuning,
                                 face.width / face.height.coerceAtLeast(1e-4f))
                         }
-                        else -> when (deformer.id.raw) {
+                        else -> when (deformer.id) {
                             "DeformHairFrontFollow" -> hair(deformer, head, requireNotNull(head.frontHair).bounds, true, tuning, checkpoint)
                             "DeformHairBackFollow" -> hair(deformer, head, requireNotNull(head.backHair).bounds, false, tuning, checkpoint)
                             else -> regions[deformer.id]?.let { region ->
@@ -86,8 +88,8 @@ object LegacyFaceBinding {
                                         (bounds.top + v * bounds.height + dy / parent.height.coerceAtLeast(1e-4f))
                                 }
                                 if (region.feature != ScaffoldHead.Feature.EAR) shaped else shaped.copy(
-                                    channelGrids = ChannelGrids(shaped.channelGrids.gridsByChannel + (FormChannel.OPACITY to
-                                        grid<ChannelValue>(listOf(x), checkpoint) { ChannelValue.Scalar(motion.earOpacity(region.bounds, it[0], strength)) })))
+                                    channels = shaped.channels + (Channel.OPACITY to
+                                        grid<ChannelValue>(listOf(x), checkpoint) { ChannelValue.Scalar(motion.earOpacity(region.bounds, it[0], strength)) }))
                             } ?: deformer
                         }
                     }
@@ -100,7 +102,7 @@ object LegacyFaceBinding {
         val baseTree = before.parameterTree.ifEmpty {
             before.parameters.filter { it.id !in angleIds }.map { ParameterNode.Param(it.id) }
         }
-        val placed = HashSet<ParameterId>()
+        val placed = HashSet<String>()
         fun collectPlaced(nodes: List<ParameterNode>) {
             for (node in nodes) when (node) {
                 is ParameterNode.Param -> placed += node.id
@@ -151,16 +153,16 @@ object LegacyFaceBinding {
     }
 
     private fun lean(deformer: Deformer.Warp, tuning: LegacyFaceTuning): Deformer.Warp {
-        val grid = requireNotNull(deformer.geometryGrid)
-        val yi = grid.axes.indexOfFirst { it.parameterId == angleY }
+        val grid = requireNotNull(deformer.lattice)
+        val yi = grid.axes.indexOfFirst { it.parameter == angleY }
         if (yi < 0) return deformer
-        val keys = grid.axes[yi].keys
-        val forms = grid.cells.associateBy { it.coordinate.toList() }
+        val keys = grid.axes[yi].keys.shared()
+        val forms = grid.cells.associateBy { it.coordinate.shared().toList() }
         val leans = floatArrayOf(-10f, 0f, 10f)
         val shifts = floatArrayOf(tuning.faceLeanUp, 0f, -tuning.faceLeanDown)
         val cells = grid.cells.flatMap { cell ->
             leans.indices.map { l ->
-                fun at(index: Int) = forms.getValue(cell.coordinate.copyOf().also { it[yi] = index }.toList()).form.controlPoints
+                fun at(index: Int) = forms.getValue(cell.coordinate.shared().copyOf().also { it[yi] = index }.toList()).form.points.shared()
                 val form = if (shifts[l] == 0f) cell.form else {
                     val target = (keys[cell.coordinate[yi]] + shifts[l]).coerceIn(keys.first(), keys.last())
                     var j = 0
@@ -168,17 +170,17 @@ object LegacyFaceBinding {
                     val t = ((target - keys[j]) / (keys[j + 1] - keys[j])).coerceIn(0f, 1f)
                     val a = at(j)
                     val b = at(j + 1)
-                    WarpLatticeForm(FloatArray(a.size) { a[it] + (b[it] - a[it]) * t })
+                    latticePoints(FloatArray(a.size) { a[it] + (b[it] - a[it]) * t })
                 }
-                KeyformCell(cell.coordinate + l, form)
+                KeyCell(Ints.wrap(cell.coordinate.shared() + l), form)
             }
         }
-        return deformer.copy(geometryGrid = KeyformGrid(grid.axes + KeyformAxis(bodyLean, leans), cells))
+        return deformer.copy(lattice = KeyGrid(grid.axes + KeyAxis(bodyLean, Floats.wrap(leans)), cells))
     }
 
-    private fun lattice(deformer: Deformer.Warp, axes: List<KeyformAxis>, checkpoint: () -> Unit,
+    private fun lattice(deformer: Deformer.Warp, axes: List<KeyAxis>, checkpoint: () -> Unit,
                         point: (Float, Float, FloatArray) -> Pair<Float, Float>): Deformer.Warp =
-        deformer.copy(geometryGrid = grid(axes, checkpoint) { values ->
+        deformer.copy(lattice = grid(axes, checkpoint) { values ->
             val points = FloatArray((deformer.columns + 1) * (deformer.rows + 1) * 2)
             var i = 0
             for (row in 0..deformer.rows) for (column in 0..deformer.columns) {
@@ -186,27 +188,27 @@ object LegacyFaceBinding {
                 points[i++] = u
                 points[i++] = v
             }
-            WarpLatticeForm(points)
+            latticePoints(points)
         })
 
-    private fun <T> grid(axes: List<KeyformAxis>, checkpoint: () -> Unit, form: (FloatArray) -> T): KeyformGrid<T> {
-        val cells = mutableListOf<KeyformCell<T>>()
+    private fun <T> grid(axes: List<KeyAxis>, checkpoint: () -> Unit, form: (FloatArray) -> T): KeyGrid<T> {
+        val cells = mutableListOf<KeyCell<T>>()
         val coordinate = IntArray(axes.size)
         val values = FloatArray(axes.size)
         fun visit(axis: Int) {
             if (axis == axes.size) {
                 checkpoint()
-                cells += KeyformCell(coordinate.copyOf(), form(values))
+                cells += KeyCell(Ints.of(coordinate), form(values))
                 return
             }
-            for ((index, value) in axes[axis].keys.withIndex()) {
+            for (index in 0 until axes[axis].keys.size) {
                 coordinate[axis] = index
-                values[axis] = value
+                values[axis] = axes[axis].keys[index]
                 visit(axis + 1)
             }
         }
         visit(0)
-        return KeyformGrid(axes, cells)
+        return KeyGrid(axes, cells)
     }
 
     private fun normalize(value: Float, start: Float, extent: Float) = (value - start) / extent.coerceAtLeast(1e-4f)

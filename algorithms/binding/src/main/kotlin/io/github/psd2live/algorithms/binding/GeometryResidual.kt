@@ -1,56 +1,63 @@
 package io.github.psd2live.algorithms.binding
 
-
-import org.umamo.edit.VertexSource
-import org.umamo.render.eval.drawableSpaceMapping
-import org.umamo.runtime.eval.*
-import org.umamo.runtime.model.*
+import io.github.psd2live.format.eval.EPS_KEY
+import io.github.psd2live.format.eval.VertexSource
+import io.github.psd2live.format.eval.cellsByLinearIndex
+import io.github.psd2live.format.eval.colorAt
+import io.github.psd2live.format.eval.flagAt
+import io.github.psd2live.format.eval.gridCorners
+import io.github.psd2live.format.eval.meshSpaceMapping
+import io.github.psd2live.format.eval.scalarAt
+import io.github.psd2live.format.model.*
+import kotlin.math.abs
 
 /** Mesh corrections stay local; automatic and authored ancestor interpolation remains in the hierarchy. */
 object GeometryResidual {
-    fun geometry(current: PuppetModel, previous: PuppetModel, desired: PuppetModel, id: DrawableId,
-                 previousSources: List<VertexSource>, desiredSources: List<VertexSource>, checkpoint: () -> Unit): KeyformGrid<MeshDeltaForm>? {
-        val actual = current.drawables.single { it.id == id }
-        val old = previous.drawables.single { it.id == id }; val next = desired.drawables.single { it.id == id }
-        val mesh = requireNotNull(actual.mesh)
+    fun geometry(current: RigIR, previous: RigIR, desired: RigIR, id: String,
+                 previousSources: List<VertexSource>, desiredSources: List<VertexSource>, checkpoint: () -> Unit): KeyGrid<MeshOffsets>? {
+        val actual = current.meshes.single { it.id == id }
+        val old = previous.meshes.single { it.id == id }; val next = desired.meshes.single { it.id == id }
+        val mesh = requireNotNull(actual.geometry)
         val live = current.parameters.associate { it.id to it.default }
         val oldBranch = branch(previous, old)
         val nextBranch = branch(desired, next)
-        val axes = unionAxes((actual.geometryGrid?.axes.orEmpty() + geometryAxes(old, oldBranch) + geometryAxes(next, nextBranch))
-            .filter { it.parameterId in live })
-        val oldProjection = previous.copy(drawables = listOf(old), deformers = oldBranch.asReversed())
-        val nextProjection = desired.copy(drawables = listOf(next), deformers = nextBranch.asReversed())
+        val axes = unionAxes((actual.offsets?.axes.orEmpty() + geometryAxes(old, oldBranch) + geometryAxes(next, nextBranch))
+            .filter { it.parameter in live })
+        val oldProjection = previous.copy(meshes = listOf(old), deformers = oldBranch.asReversed())
+        val nextProjection = desired.copy(meshes = listOf(next), deformers = nextBranch.asReversed())
         val oldDefaults = previous.parameters.associate { it.id to it.default }
         val nextDefaults = desired.parameters.associate { it.id to it.default }
-        val mapping = requireNotNull(drawableSpaceMapping(current, emptyMap(), id))
-        val indices = (0 until mesh.vertexCount).toSet()
+        val mapping = requireNotNull(meshSpaceMapping(current, emptyMap(), id))
+        val vertexCount = mesh.positions.size / 2
+        val indices = (0 until vertexCount).toSet()
         val coordinates = coordinates(axes, mesh.positions.size)
+        val basePositions = mesh.positions.shared()
         var unchanged = true
         val cells = coordinates.map { coordinate ->
             checkpoint()
-            val pose = live + axes.indices.associate { axes[it].parameterId to axes[it].keys[coordinate[it]] }
+            val pose = live + axes.indices.associate { axes[it].parameter to axes[it].keys[coordinate[it]] }
             val before = transfer(world(oldProjection, old, pose, oldDefaults), previousSources)
             val after = transfer(world(nextProjection, next, pose, nextDefaults), desiredSources)
             if (!before.contentEquals(after)) unchanged = false
             val authored = local(actual, pose, live)
-            val oldLocal = mapping.worldToLocalLinearized(before, mesh.positions, before, indices)
-            val newLocal = mapping.worldToLocalLinearized(after, mesh.positions, after, indices)
+            val oldLocal = mapping.worldToLocalLinearized(before, basePositions, before, indices)
+            val newLocal = mapping.worldToLocalLinearized(after, basePositions, after, indices)
             val reconstructed = mapping.localToWorld(newLocal)
-            require(reconstructed.indices.all { kotlin.math.abs(reconstructed[it] - after[it]) <= 0.05f }) {
+            require(reconstructed.indices.all { abs(reconstructed[it] - after[it]) <= 0.05f }) {
                 "Generation migration cannot invert the authored neutral frame"
             }
             val local = FloatArray(authored.size) { authored[it] - oldLocal[it] + newLocal[it] }
-            KeyformCell(coordinate, MeshDeltaForm(FloatArray(local.size) { local[it] - mesh.positions[it] }))
+            KeyCell(coordinate, MeshOffsets(Floats.wrap(FloatArray(local.size) { local[it] - basePositions[it] })))
         }
         // An exactly zero generated correction must not round-trip authored keyforms
         // through inverse mapping and subtraction, which can manufacture tiny residuals.
-        if (unchanged) return actual.geometryGrid
-        if (axes.isEmpty() && cells.single().form.positionDeltas.all { it == 0f }) return null
-        return KeyformGrid(axes, cells)
+        if (unchanged) return actual.offsets
+        if (axes.isEmpty() && cells.single().form.deltas.shared().all { it == 0f }) return null
+        return KeyGrid(axes, cells)
     }
 
-    fun channels(current: PuppetModel, actual: Drawable, previous: Drawable, desired: Drawable,
-                 checkpoint: () -> Unit): ChannelGrids =
+    fun channels(current: RigIR, actual: Mesh, previous: Mesh, desired: Mesh,
+                 checkpoint: () -> Unit): Channels =
         io.github.psd2live.algorithms.binding.ChannelResidual.channels(current, actual, previous, desired, checkpoint)
 
     /**
@@ -61,33 +68,35 @@ object GeometryResidual {
      * [VertexSource.BarycentricOf] into this drawable); null keeps this drawable's vertices. Null when nothing differs.
      * Adding the result to a generated grid over the same frame gives back the authored shape.
      */
-    fun geometryDelta(authored: PuppetModel, generated: PuppetModel, id: DrawableId, sources: List<VertexSource>? = null,
-                      checkpoint: () -> Unit = {}): KeyformGrid<MeshDeltaForm>? {
-        val actual = authored.drawables.single { it.id == id }
-        val base = generated.drawables.single { it.id == id }
-        val mesh = requireNotNull(actual.mesh)
-        require(base.mesh?.vertexCount == mesh.vertexCount) { "Generation residual needs the same vertices on both drawables" }
+    fun geometryDelta(authored: RigIR, generated: RigIR, id: String, sources: List<VertexSource>? = null,
+                      checkpoint: () -> Unit = {}): KeyGrid<MeshOffsets>? {
+        val actual = authored.meshes.single { it.id == id }
+        val base = generated.meshes.single { it.id == id }
+        val mesh = requireNotNull(actual.geometry)
+        val vertexCount = mesh.positions.size / 2
+        require(base.geometry?.positions?.size?.div(2) == vertexCount) { "Generation residual needs the same vertices on both drawables" }
         val live = authored.parameters.associate { it.id to it.default }
         val branch = branch(generated, base)
-        val axes = unionAxes((actual.geometryGrid?.axes.orEmpty() + geometryAxes(base, branch)).filter { it.parameterId in live })
-        val projection = generated.copy(drawables = listOf(base), deformers = branch.asReversed())
+        val axes = unionAxes((actual.offsets?.axes.orEmpty() + geometryAxes(base, branch)).filter { it.parameter in live })
+        val projection = generated.copy(meshes = listOf(base), deformers = branch.asReversed())
         val defaults = generated.parameters.associate { it.id to it.default }
-        val mapping = requireNotNull(drawableSpaceMapping(authored, emptyMap(), id))
-        val indices = (0 until mesh.vertexCount).toSet()
-        val count = sources?.size ?: mesh.vertexCount
+        val mapping = requireNotNull(meshSpaceMapping(authored, emptyMap(), id))
+        val indices = (0 until vertexCount).toSet()
+        val count = sources?.size ?: vertexCount
+        val basePositions = mesh.positions.shared()
         var changed = false
         val cells = coordinates(axes, count * 2).map { coordinate ->
             checkpoint()
-            val pose = live + axes.indices.associate { axes[it].parameterId to axes[it].keys[coordinate[it]] }
+            val pose = live + axes.indices.associate { axes[it].parameter to axes[it].keys[coordinate[it]] }
             val before = world(projection, base, pose, defaults)
-            val generatedLocal = mapping.worldToLocalLinearized(before, mesh.positions, before, indices)
+            val generatedLocal = mapping.worldToLocalLinearized(before, basePositions, before, indices)
             val own = local(actual, pose, live)
             val delta = FloatArray(own.size) { own[it] - generatedLocal[it] }
             val moved = if (sources == null) delta else transfer(delta, sources)
-            if (moved.any { kotlin.math.abs(it) > 1e-6f }) changed = true
-            KeyformCell(coordinate, MeshDeltaForm(moved))
+            if (moved.any { abs(it) > 1e-6f }) changed = true
+            KeyCell(coordinate, MeshOffsets(Floats.wrap(moved)))
         }
-        return if (changed) KeyformGrid(axes, cells) else null
+        return if (changed) KeyGrid(axes, cells) else null
     }
 
     /**
@@ -96,59 +105,62 @@ object GeometryResidual {
      * exclusive or). Axes are the union of both drawables' channel axes that are parameters of [current]. Adding the
      * result to a generated drawable's channels over the same axes gives back the authored values.
      */
-    fun channelsDelta(current: PuppetModel, actual: Drawable, generated: Drawable, checkpoint: () -> Unit = {}): ChannelGrids {
+    fun channelsDelta(current: RigIR, actual: Mesh, generated: Mesh, checkpoint: () -> Unit = {}): Channels {
         val live = current.parameters.associateBy { it.id }
-        val channelIds = actual.channelGrids.gridsByChannel.keys + generated.channelGrids.gridsByChannel.keys
-        return ChannelGrids(channelIds.associateWith { channel ->
-            val axes = unionAxes((actual.channelGrids[channel]?.axes.orEmpty() + generated.channelGrids[channel]?.axes.orEmpty())
-                .filter { it.parameterId in live })
+        val channelIds = actual.channels.keys + generated.channels.keys
+        return channelIds.associateWith { channel ->
+            val axes = unionAxes((actual.channels[channel]?.axes.orEmpty() + generated.channels[channel]?.axes.orEmpty())
+                .filter { it.parameter in live })
             val cells = coordinates(axes, 4).map { coordinate ->
                 checkpoint()
-                val pose = axes.indices.associate { axes[it].parameterId to axes[it].keys[coordinate[it]] }
-                fun parameter(id: ParameterId) = pose[id] ?: live[id]?.default ?: 0f
-                fun scalar(d: Drawable) = d.channelGrids.scalarAt(channel,
-                    if (channel == FormChannel.DRAW_ORDER) d.drawOrder else d.opacity, paramValue = ::parameter)
-                fun color(d: Drawable) = d.channelGrids.colorAt(channel,
-                    if (channel == FormChannel.MULTIPLY_COLOR) d.multiplyColor else d.screenColor, paramValue = ::parameter)
-                val value = when (channel.valueKind) {
-                    ChannelValueKind.SCALAR -> ChannelValue.Scalar(scalar(actual) - scalar(generated))
-                    ChannelValueKind.COLOR -> {
+                val pose = axes.indices.associate { axes[it].parameter to axes[it].keys[coordinate[it]] }
+                fun parameter(id: String) = pose[id] ?: live[id]?.default ?: 0f
+                fun scalar(d: Mesh) = d.channels.scalarAt(channel,
+                    if (channel == Channel.DRAW_ORDER) d.drawOrder else d.opacity, paramValue = ::parameter)
+                fun color(d: Mesh) = d.channels.colorAt(channel,
+                    if (channel == Channel.MULTIPLY_COLOR) d.multiply else d.screen, paramValue = ::parameter)
+                val value = when (channel) {
+                    Channel.DRAW_ORDER, Channel.OPACITY, Channel.GLUE_INTENSITY ->
+                        ChannelValue.Scalar(scalar(actual) - scalar(generated))
+                    Channel.MULTIPLY_COLOR, Channel.SCREEN_COLOR -> {
                         val a = color(actual); val b = color(generated)
-                        ChannelValue.Color(ColorRgb(a.red - b.red, a.green - b.green, a.blue - b.blue))
+                        ChannelValue.Color(Rgb(a.red - b.red, a.green - b.green, a.blue - b.blue))
                     }
-                    ChannelValueKind.FLAG -> ChannelValue.Flag(actual.channelGrids.flagAt(channel, false, paramValue = ::parameter) !=
-                        generated.channelGrids.flagAt(channel, false, paramValue = ::parameter))
+                    Channel.FLIP_X, Channel.FLIP_Y -> ChannelValue.Flag(
+                        actual.channels.flagAt(channel, false, paramValue = ::parameter) !=
+                            generated.channels.flagAt(channel, false, paramValue = ::parameter)
+                    )
                 }
-                KeyformCell(coordinate, value)
+                KeyCell(coordinate, value)
             }
-            KeyformGrid(axes, cells)
-        })
+            KeyGrid(axes, cells)
+        }
     }
 
     /** All current knot values survive; generated near-duplicates use the existing knot. */
-    private fun unionAxes(input: List<KeyformAxis>): List<KeyformAxis> = input.groupBy { it.parameterId }.map { (id, axes) ->
+    private fun unionAxes(input: List<KeyAxis>): List<KeyAxis> = input.groupBy { it.parameter }.map { (id, axes) ->
         val values = mutableListOf<Float>()
-        axes.forEach { axis -> axis.keys.forEach { value -> if (values.none { kotlin.math.abs(it - value) < EPS_KEY }) values += value } }
-        KeyformAxis(id, values.sorted().toFloatArray())
+        axes.forEach { axis -> axis.keys.shared().forEach { value -> if (values.none { abs(it - value) < EPS_KEY }) values += value } }
+        KeyAxis(id, Floats.wrap(values.sorted().toFloatArray()))
     }
 
-    private fun coordinates(axes: List<KeyformAxis>, components: Int): List<IntArray> {
+    private fun coordinates(axes: List<KeyAxis>, components: Int): List<Ints> {
         var count = 1L
         for (axis in axes) {
-            require(axis.keys.isNotEmpty()) { "Generation migration has an empty axis" }
+            require(!axis.keys.isEmpty()) { "Generation migration has an empty axis" }
             count = Math.multiplyExact(count, axis.keys.size.toLong())
             require(count <= 262144 && count * components <= 16777216) { "Generation migration exceeds the keyform allocation limit" }
         }
         return (0 until count.toInt()).map { index ->
             var value = index
-            IntArray(axes.size) { axis -> (value % axes[axis].keys.size).also { value /= axes[axis].keys.size } }
+            Ints.wrap(IntArray(axes.size) { axis -> (value % axes[axis].keys.size).also { value /= axes[axis].keys.size } })
         }
     }
 
     /** Only this chain can affect a drawable's space at any of the sampled poses. */
-    private fun branch(model: PuppetModel, drawable: Drawable): List<Deformer> = buildList {
-        var parent = drawable.parentDeformerId
-        val seen = mutableSetOf<DeformerId>()
+    private fun branch(model: RigIR, drawable: Mesh): List<Deformer> = buildList {
+        var parent = drawable.parent
+        val seen = mutableSetOf<String>()
         while (parent != null) {
             require(seen.add(parent)) { "Generation migration parent hierarchy contains a cycle" }
             val deformer = requireNotNull(model.deformers.singleOrNull { it.id == parent }) { "Generation migration parent is missing" }
@@ -157,29 +169,30 @@ object GeometryResidual {
         }
     }
 
-    private fun geometryAxes(drawable: Drawable, branch: List<Deformer>): List<KeyformAxis> =
-        drawable.geometryGrid?.axes.orEmpty() + branch.flatMap { deformer ->
+    private fun geometryAxes(drawable: Mesh, branch: List<Deformer>): List<KeyAxis> =
+        drawable.offsets?.axes.orEmpty() + branch.flatMap { deformer ->
             when (deformer) {
-                is Deformer.Warp -> deformer.geometryGrid?.axes.orEmpty()
-                is Deformer.Rotation -> deformer.geometryGrid?.axes.orEmpty()
+                is Deformer.Warp -> deformer.lattice?.axes.orEmpty()
+                is Deformer.Rotation -> deformer.pivot?.axes.orEmpty()
             }
         }
 
-    private fun world(model: PuppetModel, drawable: Drawable, pose: Map<ParameterId, Float>, defaults: Map<ParameterId, Float>): FloatArray =
-        requireNotNull(drawableSpaceMapping(model, pose, drawable.id)) { "Generation migration parent cannot be evaluated" }
+    private fun world(model: RigIR, drawable: Mesh, pose: Map<String, Float>, defaults: Map<String, Float>): FloatArray =
+        requireNotNull(meshSpaceMapping(model, pose, drawable.id)) { "Generation migration parent cannot be evaluated" }
             .localToWorld(local(drawable, pose, defaults))
 
-    private fun local(drawable: Drawable, pose: Map<ParameterId, Float>, defaults: Map<ParameterId, Float>): FloatArray {
-        val mesh = requireNotNull(drawable.mesh)
-        val local = mesh.positions.copyOf()
-        val grid = drawable.geometryGrid
+    private fun local(drawable: Mesh, pose: Map<String, Float>, defaults: Map<String, Float>): FloatArray {
+        val mesh = requireNotNull(drawable.geometry)
+        val local = mesh.positions.toArray()
+        val grid = drawable.offsets
         if (grid != null) {
             val corners = requireNotNull(gridCorners(grid) { id ->
-                val axis = grid.axes.single { it.parameterId == id }
-                (pose[id] ?: defaults[id] ?: 0f).coerceIn(axis.keys.first(), axis.keys.last())
+                val axis = grid.axes.single { it.parameter == id }
+                (pose[id] ?: defaults[id] ?: 0f).coerceIn(axis.keys[0], axis.keys[axis.keys.size - 1])
             })
+            val byLinear = cellsByLinearIndex(grid)
             for (corner in corners) {
-                val values = grid.cellsByLinearIndex[corner.linearIndex]?.form?.positionDeltas ?: continue
+                val values = byLinear[corner.linearIndex]?.form?.deltas?.shared() ?: continue
                 require(values.size == local.size) { "Generation migration has stale keyform dimensions" }
                 for (index in values.indices) local[index] += values[index] * corner.weight
             }

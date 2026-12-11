@@ -3,7 +3,6 @@ package io.github.psd2live.algorithms.binding
 import io.github.psd2live.core.modifier.ModifierAlgorithmContext
 import io.github.psd2live.core.modifier.ModifierAlgorithmResource
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.*
 
 /** Source measurements for eye/legacy, keyed by canonical scaffold mesh ID. */
 data class EyeLegacyInputs(

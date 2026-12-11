@@ -1,13 +1,11 @@
 package example
 
 import io.github.psd2live.algorithms.binding.SeeThroughBinding
-import io.github.psd2live.bridge.PuppetIr
 import io.github.psd2live.format.compile.FrameSpec
 import io.github.psd2live.format.compile.PoseGeometry
 import io.github.psd2live.format.compile.render.IrColors
 import io.github.psd2live.format.compile.render.SoftwareRasterizer
 import io.github.psd2live.format.model.*
-import org.umamo.runtime.model.DrawableId
 import kotlin.math.abs
 import kotlin.test.*
 
@@ -29,12 +27,12 @@ class SeeThroughPixelsTest {
             val source = RigIR(Canvas(16f, 16f), emptyList(), meshes = meshes,
                 rootChildren = meshes.map { ChildRef.MeshRef(it.id) },
                 textures = Textures(pages = listOf(TexturePage(1, 1))))
-            val built = SeeThroughBinding({ "$it copy" }).apply(PuppetIr.toPuppet(source),
+            val built = SeeThroughBinding({ "$it copy" }).apply(source,
                 listOf(SeeThroughBinding.Candidate("eye", true, listOf("hair"))),
                 SeeThroughBinding.Settings(false, true, opacity, 10, compositeMasks = true),
-                { DrawableId("generated:${it.raw}") })
+                { "generated:$it" })
             assertTrue(built.notes.isEmpty())
-            val rig = PuppetIr.toIr(built.model).copy(textures = source.textures)
+            val rig = built.model
             val pose = PoseGeometry(rig.meshes.associate { it.id to it.geometry!!.positions.shared() },
                 rig.meshes.associate { it.id to it.opacity }, rig.meshes.associate { it.id to it.drawOrder })
             val colors = IrColors(rig)

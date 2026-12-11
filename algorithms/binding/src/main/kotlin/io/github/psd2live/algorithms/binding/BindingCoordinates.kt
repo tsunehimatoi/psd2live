@@ -1,16 +1,13 @@
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*
+import io.github.psd2live.format.eval.IrMeshSpaceMapping
+import io.github.psd2live.format.eval.meshSpaceMapping
 import io.github.psd2live.format.model.*
-import io.github.psd2live.bridge.PuppetIr
-import org.umamo.render.eval.DrawableSpaceMapping
-import org.umamo.render.eval.drawableSpaceMapping
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.ParameterId
 import kotlin.math.abs
 
 /** Captured parent-space mapping. Public points use canvas pixels, Y down, never renderer world coordinates. */
-class BindingCoordinates private constructor(private val mapping: DrawableSpaceMapping, private val checkpoint: () -> Unit) {
+class BindingCoordinates private constructor(private val mapping: IrMeshSpaceMapping, private val checkpoint: () -> Unit) {
     private fun check(points: FloatArray) {
         checkpoint()
         require(points.size % 2 == 0 && points.all(Float::isFinite)) { "Expected finite XY pairs" }
@@ -42,8 +39,8 @@ class BindingCoordinates private constructor(private val mapping: DrawableSpaceM
             require(pose.values.all(Float::isFinite)) { "Pose must be finite" }
             val mesh = requireNotNull(input.mesh(meshId)) { "Missing mesh: $meshId" }
             val parents = input.parentsOfMesh(meshId)
-            val model = PuppetIr.toPuppet(frame(input, mesh, parents))
-            val mapping = requireNotNull(drawableSpaceMapping(model, pose.mapKeys { ParameterId(it.key) }, DrawableId(meshId))) {
+            val model = frame(input, mesh, parents)
+            val mapping = requireNotNull(meshSpaceMapping(model, pose, meshId)) {
                 "Parent cannot place mesh: $meshId"
             }
             checkpoint()
@@ -67,9 +64,9 @@ class BindingCoordinates private constructor(private val mapping: DrawableSpaceM
                 id = node.parent
             }
             if (mesh.parent == parent) return ModifierModelChanges(meshes = ModifierObjectChanges(reused = listOf(mesh)))
-            val before = PuppetIr.toPuppet(frame(input, mesh, parents.values.toList()))
-            val after = before.copy(drawables = before.drawables.map { it.copy(parentDeformerId = parent?.let { id -> org.umamo.runtime.model.DeformerId(id) }) })
-            val carried = PuppetIr.toIr(BindingFrames.carriedToParent(before, after, DrawableId(meshId), checkpoint)).meshes.single()
+            val before = frame(input, mesh, parents.values.toList())
+            val after = before.copy(meshes = before.meshes.map { it.copy(parent = parent) })
+            val carried = BindingFrames.carriedToParent(before, after, meshId, checkpoint).meshes.single()
             val updated = mesh.copy(parent = parent, geometry = carried.geometry, offsets = carried.offsets, shapes = carried.shapes)
             return ModifierModelChanges(meshes = ModifierObjectChanges(updated = listOf(ModifierObjectUpdate(mesh, updated))))
         }

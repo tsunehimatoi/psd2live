@@ -7,8 +7,8 @@ import io.github.psd2live.format.compile.GeometryEvaluator
 import io.github.psd2live.format.compile.GeometrySession
 import io.github.psd2live.format.compile.PoseGeometry
 import io.github.psd2live.format.model.RigIR
-import io.github.psd2live.targets.runtime.P2lrt
 import java.io.File
+import java.util.ServiceLoader
 
 /**
  * The PSD2Live runtime (runtime/, a native library) loaded through JNA. [locate] finds it from the
@@ -80,7 +80,7 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		return Rig(handle)
 	}
 
-	public fun load(ir: RigIR): Rig = load(P2lrt.write(ir))
+	public fun load(ir: RigIR): Rig = load(encodeIr(ir))
 
 	/** Reads a model once; instances share its immutable data and fitted skinning, with independent poses and simulation. */
 	public fun loadModel(bytes: ByteArray): Model {
@@ -331,7 +331,19 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 			}
 			return runtime.takeIf { (abi ushr 16) == ABI_MAJOR && (abi and 0xffff) >= ABI_MINOR }
 		}
+
+		private val encoder: RuntimeRigEncoder? by lazy {
+			ServiceLoader.load(RuntimeRigEncoder::class.java).firstOrNull()
+		}
+
+		private fun encodeIr(ir: RigIR): ByteArray =
+			(encoder ?: error("No RuntimeRigEncoder provider found on classpath (missing :targets:runtime)")).encode(ir)
 	}
+}
+
+/** Encodes a [RigIR] to `.p2lrt` bytes for [P2lRuntime.load]; provided by `:targets:runtime` via [ServiceLoader]. */
+public fun interface RuntimeRigEncoder {
+	public fun encode(ir: RigIR): ByteArray
 }
 
 /** Deforms rigs with the native runtime, as a target bakes them; poses match the editor's evaluator. */

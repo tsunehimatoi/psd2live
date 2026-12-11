@@ -2,11 +2,8 @@ package example
 
 import io.github.psd2live.algorithms.binding.BindingCoordinates
 import io.github.psd2live.core.modifier.*
+import io.github.psd2live.format.eval.meshSpaceMapping
 import io.github.psd2live.format.model.*
-import io.github.psd2live.bridge.PuppetIr
-import org.umamo.render.eval.drawableSpaceMapping
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.ParameterId
 import kotlin.test.*
 
 class BindingCoordinatesTest {
@@ -27,7 +24,7 @@ class BindingCoordinatesTest {
         val input = ModifierEvaluationInput(model)
         val coordinates = BindingCoordinates.forMesh(input, "mesh", mapOf("turn" to .5f))
         val local = mesh.geometry!!.positions.toArray()
-        val expected = requireNotNull(drawableSpaceMapping(PuppetIr.toPuppet(model), mapOf(ParameterId("turn") to .5f), DrawableId("mesh")))
+        val expected = requireNotNull(meshSpaceMapping(model, mapOf("turn" to .5f), "mesh"))
             .localToWorld(local).also { for (i in 1 until it.size step 2) it[i] = -it[i] }
         assertContentEquals(expected, coordinates.toCanvas(local))
         val restored = coordinates.fromCanvas(expected, local)

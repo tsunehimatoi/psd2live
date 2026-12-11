@@ -1,13 +1,10 @@
 package example
 
 import io.github.psd2live.algorithms.binding.*
-import io.github.psd2live.bridge.PuppetIr
 import io.github.psd2live.core.modifier.*
+import io.github.psd2live.format.eval.IrDeformationEvaluator
 import io.github.psd2live.format.model.*
 import kotlinx.serialization.json.*
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.ParameterId
 import kotlin.test.*
 
 class BrowSpringCompositionTest {
@@ -51,15 +48,14 @@ class BrowSpringCompositionTest {
             assertEquals(source.deformers, result.deformers)
             assertEquals(mesh.offsets, result.meshes.single().offsets)
             assertEquals(mesh.geometry, result.meshes.single().geometry)
-            val evaluator = CpuDeformationEvaluator()
-            val id = DrawableId("brow")
+            val id = "brow"
             for (height in listOf(-1f, 0f, .4f, 1f)) for (expression in listOf(0f, .5f, 1f)) {
-                val pose = mapOf(ParameterId("ParamBrowLY") to height, ParameterId("Expression") to expression)
-                val before = evaluator.evaluate(PuppetIr.toPuppet(source), pose)
-                val rest = evaluator.evaluate(PuppetIr.toPuppet(result), pose)
+                val pose = mapOf("ParamBrowLY" to height, "Expression" to expression)
+                val before = IrDeformationEvaluator.evaluate(source, pose)
+                val rest = IrDeformationEvaluator.evaluate(result, pose)
                 assertContentEquals(before.worldPositions.getValue(id), rest.worldPositions.getValue(id))
                 for (amount in listOf(-1f, 1f)) {
-                    val moved = evaluator.evaluate(PuppetIr.toPuppet(result), pose + (ParameterId("ParamBrowLSpring") to amount))
+                    val moved = IrDeformationEvaluator.evaluate(result, pose + ("ParamBrowLSpring" to amount))
                     val a = rest.worldPositions.getValue(id); val b = moved.worldPositions.getValue(id)
                     for (i in a.indices step 2) {
                         assertEquals(a[i], b[i], .001f)

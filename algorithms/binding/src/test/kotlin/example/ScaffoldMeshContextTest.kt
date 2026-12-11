@@ -9,14 +9,13 @@ import io.github.psd2live.core.modifier.ModifierAlgorithmContext
 import io.github.psd2live.core.modifier.ModifierAlgorithmResource
 import io.github.psd2live.format.compile.RigIrBinary
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.DeformerId
 import kotlin.test.*
 
 class ScaffoldMeshContextTest {
     private val bounds = Bounds(0f, 0f, 100f, 100f)
     private val raw = ScaffoldMesh.RawMesh(floatArrayOf(0.1f, 20f, 1f, -0f, 2f, 4f),
         floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f), intArrayOf(0, 1, 2))
-    private val parents = mapOf("source" to ScaffoldArms.Parent(DeformerId("frame"), bounds))
+    private val parents = mapOf("source" to ScaffoldArms.Parent("frame", bounds))
     private val materials = listOf(
         Geometry.Zero,
         Geometry.Eye(true, bounds, listOf(bounds), 10f, -2, floatArrayOf(9f, 1f, 11f), 34f, 38f, 88f),
@@ -37,18 +36,18 @@ class ScaffoldMeshContextTest {
             resource.meshes.first().geometry!!.positions.toArray().map { it.toRawBits() }.toIntArray())
         val parsed = ModifierAlgorithmContext(Json.parseToJsonElement(captured.values.toString()).jsonObject, captured.resources)
         val output = ScaffoldMeshContext.build(parsed, parents)
-        assertEquals(materials.map { it.id }, output.map { it.id.raw })
+        assertEquals(materials.map { it.id }, output.map { it.id })
         for ((material, drawable) in materials.zip(output)) {
             val parent = parents.getValue(material.sourceId)
             val (mesh, grid) = ScaffoldMesh.build(material.raw, parent, material.geometry)
-            assertEquals(parent.id, drawable.parentDeformerId)
-            assertContentEquals(mesh.positions, drawable.mesh!!.positions)
-            assertContentEquals(mesh.uvs, drawable.mesh!!.uvs)
-            assertContentEquals(mesh.indices, drawable.mesh!!.indices)
-            val actual = drawable.geometryGrid!!
+            assertEquals(parent.id, drawable.parent)
+            assertContentEquals(mesh.positions.shared(), drawable.geometry!!.positions.shared())
+            assertContentEquals(mesh.uvs.shared(), drawable.geometry!!.uvs.shared())
+            assertContentEquals(mesh.indices.shared(), drawable.geometry!!.indices.shared())
+            val actual = drawable.offsets!!
             assertTrue(actual.axes.isEmpty())
-            assertContentEquals(grid.cells.single().form.positionDeltas.map { it.toRawBits() }.toIntArray(),
-                actual.cells.single().form.positionDeltas.map { it.toRawBits() }.toIntArray())
+            assertContentEquals(grid.cells.single().form.deltas.shared().map { it.toRawBits() }.toIntArray(),
+                actual.cells.single().form.deltas.shared().map { it.toRawBits() }.toIntArray())
         }
     }
 

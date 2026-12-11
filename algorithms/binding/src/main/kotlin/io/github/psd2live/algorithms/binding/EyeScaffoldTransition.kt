@@ -8,7 +8,6 @@ import io.github.psd2live.core.modifier.RigModifierInstance
 import io.github.psd2live.format.model.Deformer
 import io.github.psd2live.format.model.Mesh
 import io.github.psd2live.format.model.RigIR
-import io.github.psd2live.bridge.PuppetIr
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -40,8 +39,8 @@ object EyeScaffoldTransition {
             "Fitted and ordinary scaffold captures must share source material identities"
         }
         val algorithm = ScaffoldAlgorithm()
-        val old = PuppetIr.toIr(algorithm.buildSource(ordinary, checkpoint))
-        val new = PuppetIr.toIr(algorithm.buildSource(fitted, checkpoint))
+        val old = algorithm.buildSource(ordinary, checkpoint)
+        val new = algorithm.buildSource(fitted, checkpoint)
         val oldMeshes = old.meshes.associateBy { it.id }
         val newMeshes = new.meshes.associateBy { it.id }
         val oldDeformers = old.deformers.associateBy { it.id }

@@ -1,19 +1,17 @@
 package io.github.psd2live.algorithms.binding
 
-import org.umamo.runtime.model.Deformer
-import org.umamo.runtime.model.DeformerId
-import org.umamo.runtime.model.PartId
+import io.github.psd2live.format.model.Deformer
 
 /** Generates arm hang lattices in the captured parents' default coordinate frames. */
 object ScaffoldArms {
-    data class Parent(val id: DeformerId, val frame: Bounds)
+    data class Parent(val id: String, val frame: Bounds)
     data class Layer(val id: String, val name: String, val side: Side, val bounds: Bounds, val parent: Parent)
     data class ArmFrame(val warp: Deformer.Warp, val bounds: Bounds, val layerIds: List<String>)
 
     fun build(
         layers: List<Layer>,
-        availableParents: Set<DeformerId>,
-        partId: PartId,
+        availableParents: Set<String>,
+        partId: String,
         nameForArm: (String) -> String,
         checkpoint: () -> Unit = {},
     ): List<ArmFrame> = buildList {
@@ -26,7 +24,7 @@ object ScaffoldArms {
             val frame = arms.map { it.bounds }.reduce(Bounds::union).expanded(0.06f)
             val sideToken = if (side == Side.LEFT) "L" else "R"
             val warp = ScaffoldPairs.identityWarp(
-                DeformerId("DeformArmHang_$sideToken"), nameForArm(arms.first().name), parent.id,
+                "DeformArmHang_$sideToken", nameForArm(arms.first().name), parent.id,
                 frame, parent.frame, partId, rows = 6, columns = 3,
             )
             add(ArmFrame(warp, frame, arms.map { it.id }))

@@ -2,9 +2,8 @@ package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.format.compile.RigIrBinary
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.format.model.*
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.*
 
 /** Source-frame hierarchy algorithm executable in process or in an external worker. */
 class ScaffoldAlgorithm : ReadingModifierAlgorithmPlugin {
@@ -13,18 +12,18 @@ class ScaffoldAlgorithm : ReadingModifierAlgorithmPlugin {
         require(instance.version in 1..2) { "Unsupported scaffold algorithm version" }
         val context = input.context
         val template = buildSource(context, checkpoint)
-        val materials = PuppetIr.toPuppet(RigIrBinary.decode(context.resources.getValue("materials").read())).drawables.associateBy { it.id }
+        val materials = RigIrBinary.decode(context.resources.getValue("materials").read()).meshes.associateBy { it.id }
         val canonical = context.values.getValue("canonical_targets").jsonObject
-        val projections = HashMap<String, PuppetModel>()
+        val projections = HashMap<String, RigIR>()
         val source = object : ScaffoldBinding.Source {
-            override fun scaffoldFor(instance: RigModifierInstance, target: ModifierTarget, checkpoint: () -> Unit): PuppetModel {
+            override fun scaffoldFor(instance: RigModifierInstance, target: ModifierTarget, checkpoint: () -> Unit): RigIR {
                 checkpoint()
                 return projections.getOrPut(target.id) {
                     val id = canonical.getValue(target.id).jsonPrimitive.content
-                    if (id == target.id) template else ModelIdRemap(drawables = mapOf(DrawableId(id) to DrawableId(target.id))).model(template)
+                    if (id == target.id) template else ModelIdRemap(drawables = mapOf(id to target.id)).model(template)
                 }
             }
-            override fun originalMaterial(actual: Drawable, desired: Drawable) =
+            override fun originalMaterial(actual: Mesh, desired: Mesh) =
                 ScaffoldBinding.isOriginalMaterial(actual, desired, materials[actual.id])
         }
         val projection = ScaffoldReadInputs.capture(input, instance, checkpoint)
@@ -32,16 +31,16 @@ class ScaffoldAlgorithm : ReadingModifierAlgorithmPlugin {
     }
 
     /** Builds canonical source structure for execution and downstream ownership queries. */
-    fun buildSource(context: ModifierAlgorithmContext, checkpoint: () -> Unit = {}): PuppetModel {
+    fun buildSource(context: ModifierAlgorithmContext, checkpoint: () -> Unit = {}): RigIR {
         checkpoint()
         val schema = context.values["schema"]?.jsonPrimitive?.content
         require(schema in setOf("scaffold/1", "scaffold/2", "scaffold/3", "scaffold/4", "scaffold/5")) { "Missing scaffold author inputs" }
         val captured = if (schema == "scaffold/5") {
             require("template" !in context.resources) { "Source scaffold does not accept a generated template" }
-            PuppetModel(emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), null)
-        } else PuppetIr.toPuppet(RigIrBinary.decode(context.resources.getValue("template").read()))
+            RigIR(Canvas(0f, 0f), emptyList())
+        } else RigIrBinary.decode(context.resources.getValue("template").read())
         return if (schema != "scaffold/1") {
-            require(captured.parts.isEmpty() && captured.rootChildren.isEmpty() && captured.rootPartId == null) {
+            require(captured.parts.isEmpty() && captured.rootChildren.isEmpty() && captured.rootPart == null) {
                 "Source organization must be computed by the scaffold plugin"
             }
             val organization = ScaffoldPartsContext.build(context.values.getValue("organization").jsonObject, checkpoint)
@@ -55,15 +54,15 @@ class ScaffoldAlgorithm : ReadingModifierAlgorithmPlugin {
                 require(captured.deformers.isEmpty()) { "Source structure must be computed by the scaffold plugin" }
                 ScaffoldBranchesContext.build(context.values.getValue("branches").jsonObject, frames, checkpoint)
             } else null
-            val drawables = if (schema == "scaffold/5")
-                ScaffoldMeshContext.build(context, requireNotNull(branches).parents, checkpoint) else captured.drawables
+            val meshes = if (schema == "scaffold/5")
+                ScaffoldMeshContext.build(context, requireNotNull(branches).parents, checkpoint) else captured.meshes
             captured.copy(parts = organization.parts, rootChildren = organization.rootChildren,
-                deformers = frames + (branches?.deformers ?: captured.deformers), drawables = drawables)
+                deformers = frames + (branches?.deformers ?: captured.deformers), meshes = meshes)
         } else captured
     }
 
     companion object {
-        fun captureSource(materials: PuppetModel, canonicalTargets: Map<String, String>, organization: JsonObject,
+        fun captureSource(materials: RigIR, canonicalTargets: Map<String, String>, organization: JsonObject,
                           frames: JsonObject, branches: JsonObject, meshes: ModifierAlgorithmContext): ModifierAlgorithmContext =
             ModifierAlgorithmContext(buildJsonObject {
                 put("schema", "scaffold/5")
@@ -75,27 +74,29 @@ class ScaffoldAlgorithm : ReadingModifierAlgorithmPlugin {
             }, resources = mapOf("materials" to materialsResource(materials, canonicalTargets.keys),
                 "source_meshes" to meshes.resources.getValue("source_meshes")))
 
-        private fun materialsResource(materials: PuppetModel, targets: Set<String>): ModifierAlgorithmResource {
-            val original = PuppetModel(emptyList(), emptyList(), emptyList(),
-                materials.drawables.filter { it.id.raw in targets }.map {
-                    Drawable(it.id, it.id.raw, null, BlendMode.Normal, emptyList(), it.mesh, null)
-                }, emptyList(), null)
-            return ModifierAlgorithmResource(RigIrBinary.encode(PuppetIr.toIr(original)))
+        private fun materialsResource(materials: RigIR, targets: Set<String>): ModifierAlgorithmResource {
+            val original = RigIR(Canvas(0f, 0f), emptyList(), meshes = materials.meshes.filter { it.id in targets }.map {
+                Mesh(id = it.id, name = it.id, parent = null, geometry = it.geometry, offsets = null)
+            })
+            return ModifierAlgorithmResource(RigIrBinary.encode(original))
         }
 
         /** Capture immutable binary model resources once; no live source or application callbacks cross the boundary. */
-        fun capture(template: PuppetModel, materials: PuppetModel, canonicalTargets: Map<String, String>,
+        fun capture(template: RigIR, materials: RigIR, canonicalTargets: Map<String, String>,
                     organization: JsonObject? = null, frames: JsonObject? = null, branches: JsonObject? = null): ModifierAlgorithmContext {
             require(branches == null || frames != null) { "Source branches require body and head measurements" }
             require(frames == null || organization != null) { "Source frames require source organization" }
             val sourceIds = canonicalTargets.values.toHashSet()
             // The executor reads source hierarchy and target rest geometry, not texture inventory,
             // editor metadata or source appearance. Keep full part order for materialized aliases.
-            val model = PuppetModel(template.parameters, if (organization == null) template.parts else emptyList(),
-                if (branches != null) emptyList() else template.deformers.filter { frames == null || !ScaffoldFramesContext.owns(it.id) },
-                template.drawables.filter { it.id.raw in sourceIds }.map {
-                    Drawable(it.id, it.id.raw, it.parentDeformerId, BlendMode.Normal, emptyList(), it.mesh, it.geometryGrid)
-                }, if (organization == null) template.rootChildren else emptyList(), if (organization == null) template.rootPartId else null)
+            val model = RigIR(Canvas(0f, 0f), template.parameters,
+                parts = if (organization == null) template.parts else emptyList(),
+                rootChildren = if (organization == null) template.rootChildren else emptyList(),
+                rootPart = if (organization == null) template.rootPart else null,
+                deformers = if (branches != null) emptyList() else template.deformers.filter { frames == null || !ScaffoldFramesContext.owns(it.id) },
+                meshes = template.meshes.filter { it.id in sourceIds }.map {
+                    Mesh(id = it.id, name = it.id, parent = it.parent, geometry = it.geometry, offsets = it.offsets)
+                })
             return ModifierAlgorithmContext(buildJsonObject {
                 put("schema", if (organization == null) "scaffold/1" else if (frames == null) "scaffold/2" else if (branches == null) "scaffold/3" else "scaffold/4")
                 organization?.let { put("organization", it) }
@@ -103,7 +104,7 @@ class ScaffoldAlgorithm : ReadingModifierAlgorithmPlugin {
                 branches?.let { put("branches", it) }
                 put("canonical_targets", JsonObject(canonicalTargets.mapValues { JsonPrimitive(it.value) }))
             }, resources = mapOf(
-                "template" to ModifierAlgorithmResource(RigIrBinary.encode(PuppetIr.toIr(model))),
+                "template" to ModifierAlgorithmResource(RigIrBinary.encode(model)),
                 "materials" to materialsResource(materials, canonicalTargets.keys),
             ))
         }

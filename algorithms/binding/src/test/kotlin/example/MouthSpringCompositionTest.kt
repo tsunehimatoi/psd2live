@@ -1,13 +1,10 @@
 package example
 
 import io.github.psd2live.algorithms.binding.*
-import io.github.psd2live.bridge.PuppetIr
 import io.github.psd2live.core.modifier.*
+import io.github.psd2live.format.eval.IrDeformationEvaluator
 import io.github.psd2live.format.model.*
 import kotlinx.serialization.json.*
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.ParameterId
 import kotlin.math.abs
 import kotlin.test.*
 
@@ -69,22 +66,21 @@ class MouthSpringCompositionTest {
             assertEquals(grid, result.meshes.single().offsets)
             assertEquals(custom, result.meshes.single().shapes.single { it.parameter == "Expression" })
             val rig = source.rig()
-            val expected = rig.faceShapes(points, frame, .9f, false, ParameterId("ParamMouthOpenY"), MouthRig.SPRING, lipped)
-                .single { it.parameterId == MouthRig.SPRING }.forms.last()!!.positionDeltas
+            val expected = rig.faceShapes(points, frame, .9f, false, "ParamMouthOpenY", MouthRig.SPRING, lipped)
+                .single { it.parameter == MouthRig.SPRING }.shapes.last()!!.deltas.shared()
             val neutral = if (!lipped) FloatArray(points.size) else rig.faceGrid(points, frame,
-                ParameterId("ParamMouthForm"), ParameterId("ParamMouthOpenY"), .9f).let { fitted ->
-                fitted.cells.single { cell -> fitted.axes.indices.all { i -> fitted.axes[i].keys[cell.coordinate[i]] == 0f } }.form.positionDeltas
+                "ParamMouthForm", "ParamMouthOpenY", .9f).let { fitted ->
+                fitted.cells.single { cell -> fitted.axes.indices.all { i -> fitted.axes[i].keys[cell.coordinate[i]] == 0f } }.form.deltas.shared()
             }
-            val evaluator = CpuDeformationEvaluator()
-            val id = DrawableId("face")
+            val id = "face"
             var maximum = 0f
             for (open in listOf(0f, .5f, 1f)) for (press in listOf(-1f, 0f, 1f)) for (expression in listOf(0f, 1f)) {
-                val pose = mapOf(ParameterId("ParamMouthOpenY") to open, ParameterId("ParamMouthPressLipOpen") to press,
-                    ParameterId("Expression") to expression)
-                val before = evaluator.evaluate(PuppetIr.toPuppet(input), pose)
-                val rest = evaluator.evaluate(PuppetIr.toPuppet(result), pose)
+                val pose = mapOf("ParamMouthOpenY" to open, "ParamMouthPressLipOpen" to press,
+                    "Expression" to expression)
+                val before = IrDeformationEvaluator.evaluate(input, pose)
+                val rest = IrDeformationEvaluator.evaluate(result, pose)
                 assertContentEquals(before.worldPositions.getValue(id), rest.worldPositions.getValue(id))
-                val moved = evaluator.evaluate(PuppetIr.toPuppet(result), pose + (MouthRig.SPRING to 1f))
+                val moved = IrDeformationEvaluator.evaluate(result, pose + (MouthRig.SPRING to 1f))
                 val a = rest.worldPositions.getValue(id); val b = moved.worldPositions.getValue(id)
                 for (i in a.indices) {
                     val delta = b[i] - a[i]

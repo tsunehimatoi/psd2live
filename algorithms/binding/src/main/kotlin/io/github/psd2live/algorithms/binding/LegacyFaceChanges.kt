@@ -5,34 +5,30 @@ import io.github.psd2live.core.modifier.ModifierModelChanges
 import io.github.psd2live.core.modifier.ModifierObjectChanges
 import io.github.psd2live.core.modifier.ModifierObjectUpdate
 import io.github.psd2live.format.model.RigIR
-import io.github.psd2live.bridge.PuppetIr
-import org.umamo.runtime.model.PuppetModel
 
 /** Lowers the local face transition after shared authored residual composition. */
 object LegacyFaceChanges {
-    fun lower(input: RigIR, before: PuppetModel, result: PuppetModel): ModifierModelChanges {
+    fun lower(input: RigIR, before: RigIR, result: RigIR): ModifierModelChanges {
         val after = result
-        require(before.parts == after.parts && before.rootChildren == after.rootChildren && before.rootPartId == after.rootPartId)
-        require(before.glues == after.glues && before.deformPaths == after.deformPaths && before.vertexGroups == after.vertexGroups)
+        require(before.parts == after.parts && before.rootChildren == after.rootChildren && before.rootPart == after.rootPart)
+        require(before.glues == after.glues && before.authoring.paths == after.authoring.paths &&
+            before.authoring.vertexGroups == after.authoring.vertexGroups)
         val oldIds = before.parameters.mapTo(hashSetOf()) { it.id }
         require(after.parameters.filter { it.id in oldIds } == before.parameters) { "Face binding must preserve parameter order" }
-        val metadata = PuppetIr.toIr(after.copy(parts = emptyList(), deformers = emptyList(), drawables = emptyList(),
-            atlas = before.atlas.copy(tiles = emptyList(), pages = emptyList()), sources = emptyList()))
-        val deformers = updates(input.deformers, before.deformers, after.deformers, { it.id }, PuppetIr::deformerToIr)
-        val meshes = updates(input.meshes, before.drawables, after.drawables, { it.id }, PuppetIr::meshToIr)
-        val oldRawIds = oldIds.mapTo(hashSetOf()) { it.raw }
+        val deformers = updates(input.deformers, before.deformers, after.deformers) { it.id }
+        val meshes = updates(input.meshes, before.meshes, after.meshes) { it.id }
         return ModifierModelChanges(
-            parameters = ModifierObjectChanges(added = metadata.parameters.filter { it.id !in oldRawIds }),
+            parameters = ModifierObjectChanges(added = after.parameters.filter { it.id !in oldIds }),
             deformers = ModifierObjectChanges(updated = deformers),
             meshes = ModifierObjectChanges(updated = meshes),
-            parameterLinks = field(input.parameterLinks, metadata.parameterLinks),
-            parameterTree = field(input.parameterTree, metadata.parameterTree),
-            renderRoot = field(input.renderRoot, metadata.renderRoot),
+            parameterLinks = field(input.parameterLinks, after.parameterLinks),
+            parameterTree = field(input.parameterTree, after.parameterTree),
+            renderRoot = field(input.renderRoot, after.renderRoot),
         )
     }
 
-    private fun <E : Any, I : Any, K> updates(original: List<I>, before: List<E>, after: List<E>,
-                                              id: (E) -> K, encode: (E) -> I): List<ModifierObjectUpdate<I>> {
+    private fun <I : Any, K> updates(original: List<I>, before: List<I>, after: List<I>,
+                                     id: (I) -> K): List<ModifierObjectUpdate<I>> {
         require(original.size == before.size && before.size == after.size)
         return before.indices.mapNotNull { index ->
             val old = before[index]
@@ -40,8 +36,7 @@ object LegacyFaceChanges {
             if (old === next) return@mapNotNull null
             require(id(old) == id(next)) { "Face binding must preserve object identities and order" }
             val expected = original[index]
-            val replacement = encode(next)
-            if (expected == replacement) null else ModifierObjectUpdate(expected, replacement)
+            if (expected == next) null else ModifierObjectUpdate(expected, next)
         }
     }
 

@@ -1,16 +1,11 @@
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*
+import io.github.psd2live.format.eval.colorAt
+import io.github.psd2live.format.eval.meshSpaceMapping
+import io.github.psd2live.format.eval.scalarAt
 import io.github.psd2live.format.model.*
-import io.github.psd2live.bridge.PuppetIr
 import kotlinx.serialization.json.*
-import org.umamo.render.eval.drawableSpaceMapping
-import org.umamo.runtime.eval.colorAt
-import org.umamo.runtime.eval.scalarAt
-import org.umamo.runtime.model.DeformerId
-import org.umamo.runtime.model.FormChannel
-import org.umamo.runtime.model.MeshForm
-import org.umamo.runtime.model.ParameterId
 
 /** Rebuilds the cheek-driven lid shapes from fitted eye artwork and lowers them against the live mouth axis. */
 class MouthCheekLidAlgorithm : ReadingModifierAlgorithmPlugin {
@@ -67,8 +62,8 @@ class MouthCheekLidAlgorithm : ReadingModifierAlgorithmPlugin {
         val mouthMesh = mouth.targets.asSequence().mapNotNull { input.mesh(it.id) }
             .firstOrNull { mesh -> mesh.id !in materials.targets && mesh.offsets?.axes.orEmpty().any { it.parameter == MOUTH_FORM } }
         requireNotNull(mouthMesh) { "Cheek and lid v2 requires a live fitted mouth form grid" }
-        val defaults = parameters.associate { ParameterId(it.id) to it.default }
-        val atDefault = { id: ParameterId -> defaults[id] ?: 0f }
+        val defaults = parameters.associate { it.id to it.default }
+        val atDefault: (String) -> Float = { id -> defaults[id] ?: 0f }
         val carriers = LinkedHashMap<String, Deformer>()
         val updates = instance.targets.mapNotNull { target ->
             checkpoint()
@@ -97,8 +92,8 @@ class MouthCheekLidAlgorithm : ReadingModifierAlgorithmPlugin {
             } else emptyList()
             val shapes = motion.rigs.filterKeys { side == Side.NONE || side == it }.flatMap { (owner, rig) ->
                 val local = EyeModules.lidShapes(lid, owner, positions, frame, rig, options, layer.id)
-                if (side != Side.NONE) local else local.map { shape -> shape.copy(forms = shape.forms.map { form ->
-                    form?.let { MeshForm(FloatArray(positions.size) { i -> if (vertexOwners[i / 2] == owner) it.positionDeltas[i] else 0f }) }
+                if (side != Side.NONE) local else local.map { shape -> shape.copy(shapes = shape.shapes.map { form ->
+                    form?.let { meshShape(FloatArray(positions.size) { i -> if (vertexOwners[i / 2] == owner) it.deltas[i] else 0f }) }
                 }) }
             }
             val mesh = requireNotNull(input.mesh(target.id))
@@ -127,47 +122,46 @@ class MouthCheekLidAlgorithm : ReadingModifierAlgorithmPlugin {
                     is Deformer.Rotation -> deformer.copy(shapes = emptyList())
                 }
             }
-            val model = PuppetIr.toPuppet(RigIR(input.canvas, parameters,
+            val model = RigIR(input.canvas, parameters,
                 meshes = listOf(mesh.copy(id = nativeId), mouthMesh.copy(shapes = emptyList())),
-                deformers = contextDeformers))
-            val drawable = model.drawables.first()
-            val mapping = requireNotNull(drawableSpaceMapping(model, emptyMap(), drawable.id))
+                deformers = contextDeformers)
+            val drawable = model.meshes.first()
+            val mapping = requireNotNull(meshSpaceMapping(model, emptyMap(), drawable.id))
             val world = mapping.localToWorld(requireNotNull(mesh.geometry).positions.shared())
             // Compare both frames through the same live ancestors. A scaffold's neutral
             // deformation is not an edit to the captured lid geometry.
-            val reference = PuppetIr.toPuppet(RigIR(input.canvas, parameters, deformers = contextDeformers,
+            val reference = RigIR(input.canvas, parameters, deformers = contextDeformers,
                 meshes = listOf(mesh.copy(parent = material.parent,
-                    geometry = mesh.geometry!!.copy(positions = points)))))
-            val referenceMapping = requireNotNull(drawableSpaceMapping(reference, emptyMap(), reference.drawables.single().id))
+                    geometry = mesh.geometry!!.copy(positions = points))))
+            val referenceMapping = requireNotNull(meshSpaceMapping(reference, emptyMap(), reference.meshes.single().id))
             val expectedWorld = referenceMapping.localToWorld(points.shared())
             require((world.indices step 2).all { i ->
                 kotlin.math.abs(world[i] - expectedWorld[i]) <= .5f && kotlin.math.abs(world[i + 1] - expectedWorld[i + 1]) <= .5f
             }) { "Cheek and lid v2 cannot migrate an edited neutral lid frame: ${target.id}" }
-            val opacity = drawable.channelGrids.scalarAt(FormChannel.OPACITY, drawable.opacity, atDefault)
-            val order = drawable.channelGrids.scalarAt(FormChannel.DRAW_ORDER, drawable.drawOrder, atDefault)
-            val multiply = drawable.channelGrids.colorAt(FormChannel.MULTIPLY_COLOR, drawable.multiplyColor, atDefault)
-            val screen = drawable.channelGrids.colorAt(FormChannel.SCREEN_COLOR, drawable.screenColor, atDefault)
-            val newShapes = shapes.map { shape -> shape.copy(forms = shape.forms.map { form ->
-                form?.let { MeshForm(it.positionDeltas, order, opacity, multiply, screen) }
+            val opacity = drawable.channels.scalarAt(Channel.OPACITY, drawable.opacity, atDefault)
+            val order = drawable.channels.scalarAt(Channel.DRAW_ORDER, drawable.drawOrder, atDefault)
+            val multiply = drawable.channels.colorAt(Channel.MULTIPLY_COLOR, drawable.multiply, atDefault)
+            val screen = drawable.channels.colorAt(Channel.SCREEN_COLOR, drawable.screen, atDefault)
+            val newShapes = shapes.map { shape -> shape.copy(shapes = shape.shapes.map { form ->
+                form?.let { MeshShape(it.deltas, order, opacity, multiply, screen) }
             }) }
             // This is a local lowering pass. Ordinary axes may be keyed on meshes outside
             // the lid's branch (for example shared gaze on the iris), so retain their kinds.
-            val used = ((drawable.blendShapes + newShapes).map { it.parameterId.raw } +
+            val used = ((drawable.shapes + newShapes).map { it.parameter } +
                 model.deformers.flatMap { deformer -> when (deformer) {
-                    is org.umamo.runtime.model.Deformer.Warp -> deformer.blendShapes.map { it.parameterId.raw }
-                    is org.umamo.runtime.model.Deformer.Rotation -> deformer.blendShapes.map { it.parameterId.raw }
+                    is Deformer.Warp -> deformer.shapes.map { it.parameter }
+                    is Deformer.Rotation -> deformer.shapes.map { it.parameter }
                 } }).toSet()
             val witnesses = parameters.filter { !it.blend && it.id in used }.map { parameter ->
                 val keys = listOf(parameter.min, parameter.default, parameter.max).distinct().sorted().toFloatArray()
-                drawable.copy(id = org.umamo.runtime.model.DrawableId("$nativeId:axis:${parameter.id}"),
-                    parentDeformerId = null, blendShapes = emptyList(), channelGrids = org.umamo.runtime.model.ChannelGrids.Empty,
-                    geometryGrid = org.umamo.runtime.model.KeyformGrid(
-                        listOf(org.umamo.runtime.model.KeyformAxis(ParameterId(parameter.id), keys)),
-                        keys.indices.map { org.umamo.runtime.model.KeyformCell(intArrayOf(it),
-                            org.umamo.runtime.model.MeshDeltaForm(FloatArray(geometry.positions.size))) }))
+                drawable.copy(id = "$nativeId:axis:${parameter.id}",
+                    parent = null, shapes = emptyList(), channels = emptyMap(),
+                    offsets = KeyGrid(
+                        listOf(KeyAxis(parameter.id, Floats.wrap(keys))),
+                        keys.indices.map { KeyCell(Ints.values(it), meshOffsets(FloatArray(geometry.positions.size))) }))
             }
             val lowered = BlendShapeLowering({ _, _ -> name }, checkpoint).lawful(model.copy(
-                drawables = listOf(drawable.copy(blendShapes = drawable.blendShapes + newShapes)) + model.drawables.drop(1) + witnesses))
+                meshes = listOf(drawable.copy(shapes = drawable.shapes + newShapes)) + model.meshes.drop(1) + witnesses))
             require(lowered.parameters == model.parameters && lowered.deformers.take(model.deformers.size) == model.deformers) {
                 "Cheek and lid v2 cannot change existing parameter kinds or parent deformers: " +
                     "parameters=${lowered.parameters.filter { it !in model.parameters }.map { it.id }}, " +
@@ -175,14 +169,14 @@ class MouthCheekLidAlgorithm : ReadingModifierAlgorithmPlugin {
             }
             val added = lowered.deformers.drop(model.deformers.size)
             val remap = ModelIdRemap(deformers = added.associate {
-                it.id to DeformerId(ScaffoldBinding.deformerId(instance, target.id, it.id.raw, shared = true))
+                it.id to ScaffoldBinding.deformerId(instance, target.id, it.id, shared = true)
             })
             for (item in added) {
-                val converted = PuppetIr.deformerToIr(remap.deformer(item))
+                val converted = remap.deformer(item)
                 val existing = carriers.putIfAbsent(converted.id, converted)
                 require(existing == null || existing == converted) { "Incompatible shared lid carrier: ${converted.id}" }
             }
-            val result = PuppetIr.meshToIr(remap.drawable(lowered.drawables.first()))
+            val result = remap.drawable(lowered.meshes.first())
             val next = mesh.copy(parent = result.parent, geometry = result.geometry,
                 offsets = result.offsets, channels = result.channels, shapes = result.shapes)
             ModifierObjectUpdate(mesh, next).takeIf { mesh != next }

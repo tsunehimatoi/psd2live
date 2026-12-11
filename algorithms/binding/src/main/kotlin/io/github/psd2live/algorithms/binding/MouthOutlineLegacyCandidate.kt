@@ -3,18 +3,23 @@ package io.github.psd2live.algorithms.binding
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.format.model.DeformPath
 import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.KeyCell
+import io.github.psd2live.format.model.KeyGrid
 import io.github.psd2live.format.model.Mesh
+import io.github.psd2live.format.model.MeshGeometry
 import io.github.psd2live.format.model.PathPoint
 import io.github.psd2live.format.model.RigIR
-import io.github.psd2live.bridge.PuppetIr
-import org.umamo.runtime.model.*
+import io.github.psd2live.format.model.TilePlacement
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 /** Independent legacy outline transition, including the opening and its attached ribbons. */
 class MouthOutlineLegacyCandidate {
     /** Unbound source vertices and their correspondence to the preceding scaffold. */
     data class NeutralOwner(
-        val parent: DeformerId?,
-        val mesh: DrawableMesh,
+        val parent: String?,
+        val mesh: MeshGeometry,
         val sourcePoints: FloatArray,
         val frame: ModifierSourceBounds,
         val aperture: ModifierSourceBounds,
@@ -26,7 +31,7 @@ class MouthOutlineLegacyCandidate {
     }
 
     data class TextureFrame(
-        val placement: AtlasPlacement?,
+        val placement: TilePlacement?,
         val width: Int,
         val height: Int,
         val offsetX: Float,
@@ -38,10 +43,20 @@ class MouthOutlineLegacyCandidate {
             for (index in offsets.indices step 2) {
                 val x = (offsets[index] - offsetX) * scaleX
                 val y = (offsets[index + 1] - offsetY) * scaleY
-                val pixel = placement?.let { atlasPixelOf(it, x, y) }
-                uvs[index] = (pixel?.get(0) ?: x) / width
-                uvs[index + 1] = (pixel?.get(1) ?: y) / height
+                val pixel = placement?.let { atlasPixel(it, x, y) }
+                uvs[index] = (pixel?.first ?: x) / width
+                uvs[index + 1] = (pixel?.second ?: y) / height
             }
+        }
+
+        private fun atlasPixel(placement: TilePlacement, layerX: Float, layerY: Float): Pair<Float, Float> {
+            val radians = placement.rotation.toDouble() * PI / 180.0
+            val cosine = cos(radians)
+            val sine = sin(radians)
+            val scaledX = layerX * placement.scaleX
+            val scaledY = layerY * placement.scaleY
+            return ((cosine * scaledX - sine * scaledY).toFloat() + placement.x) to
+                ((sine * scaledX + cosine * scaledY).toFloat() + placement.y)
         }
     }
 
@@ -64,48 +79,46 @@ class MouthOutlineLegacyCandidate {
         val model = RigIR(input.canvas, input.parameters, parts = input.parts, deformers = input.deformers,
             meshes = before.values.toList(), glues = glues)
         val changes = MouthOutlineAlgorithm().changes(model, instance, outline, checkpoint)
-        val live = PuppetIr.toPuppet(model.copy(parts = emptyList(), deformers = emptyList(), glues = emptyList()))
+        val live = model.copy(parts = emptyList(), deformers = emptyList(), glues = emptyList())
         val authoring = input.authoring
         val updates = mutableListOf<ModifierObjectUpdate<Mesh>>()
         val paths = mutableListOf<DeformPath>()
-        for (actual in live.drawables) {
+        for (actual in live.meshes) {
             checkpoint()
-            val id = actual.id.raw
+            val id = actual.id
             val target = captured.targets.getValue(id)
             if (!target.contourOwner || target.rasterColumns.isEmpty() || target.sides.isEmpty()) continue
             val topology = captured.topology(target, checkpoint)
             val contour = MouthContour.ownerContour(topology.positions, topology.triangles) ?: continue
             val source = captured.artwork.layerForTarget(id)
             val neutral = neutralOwners.getValue(id)
-            require(actual.parentDeformerId == neutral.parent) { "Outline owner frame changed: $id" }
+            require(actual.parent == neutral.parent) { "Outline owner frame changed: $id" }
             val unbound = MouthOutlineOwner.mesh(contour, target.frame, source.left, source.top,
                 source.width.toFloat(), source.height.toFloat(), target::toCanvas)
             val transform = frameTransform(neutral, target, retainParentFrame)
-            val points = if (neutral.parent == null) contour.positions else transform?.positions(unbound.positions) ?: unbound.positions
-            val mesh = DrawableMesh(points, neutral.texture.bind(unbound.uvs), unbound.indices)
+            val points = if (neutral.parent == null) contour.positions else transform?.positions(unbound.positions.shared()) ?: unbound.positions.shared()
+            val mesh = MeshGeometry(Floats.wrap(points), Floats.wrap(neutral.texture.bind(unbound.uvs.shared())), unbound.indices)
             val curve = captured.curve.points.map { it.x to it.y }
             val previousMotion = MouthOutlineMotion(neutral.aperture, curve, captured.tuning)
             val desiredMotion = MouthOutlineMotion(target.aperture, curve, captured.tuning)
-            val previous = actual.copy(mesh = neutral.mesh, blendShapes = emptyList(),
-                geometryGrid = MouthOutlineLegacyOwner.grid(neutral.sourcePoints, neutral.frame, previousMotion, false, checkpoint))
+            val previous = actual.copy(geometry = neutral.mesh, shapes = emptyList(),
+                offsets = MouthOutlineLegacyOwner.grid(neutral.sourcePoints, neutral.frame, previousMotion, false, checkpoint))
             val grid = MouthOutlineLegacyOwner.grid(contour.positions, target.frame, desiredMotion, true, checkpoint)
-            val desired = previous.copy(mesh = mesh, geometryGrid = if (transform == null) grid else KeyformGrid(grid.axes,
-                grid.cells.map { KeyformCell(it.coordinate, MeshDeltaForm(transform.offsets(it.form.positionDeltas))) }))
+            val desired = previous.copy(geometry = mesh, offsets = if (transform == null) grid else KeyGrid(grid.axes,
+                grid.cells.map { KeyCell(it.coordinate, meshOffsets(transform.offsets(it.form.deltas.shared()))) }))
             val hasSidecars = authoring.paths.any { it.mesh == id } || authoring.vertexGroups.any { it.mesh == id } ||
                 glues.any { it.meshA == id || it.meshB == id }
             val updated = MouthOutlineLegacyOwner.merge(live, actual, previous, desired, hasSidecars, checkpoint)
-            val original = before.getValue(id)
-            val converted = PuppetIr.meshToIr(updated)
-            val output = original.copy(geometry = converted.geometry, offsets = converted.offsets)
-            if (output != original) updates += ModifierObjectUpdate(original, output)
-            val ownerMesh = requireNotNull(updated.mesh)
-            paths += MouthOutlineOwner.paths(DrawableId(source.id), unbound).map { path ->
+            val output = actual.copy(geometry = updated.geometry, offsets = updated.offsets)
+            if (output != actual) updates += ModifierObjectUpdate(actual, output)
+            val ownerMesh = requireNotNull(updated.geometry)
+            paths += MouthOutlineOwner.paths(source.id, unbound).map { path ->
                 val points = path.points.map { point ->
                     val bound = if (ownerMesh === mesh) point else {
-                        val uv = mesh.uvs
+                        val uv = mesh.uvs.shared()
                         fun at(axis: Int) = uv[point.a * 2 + axis] * point.wa +
                             uv[point.b * 2 + axis] * point.wb + uv[point.c * 2 + axis] * point.wc
-                        BindingPaths.bind(ownerMesh.uvs, ownerMesh.indices, at(0), at(1), point.corner)
+                        BindingPaths.bind(ownerMesh.uvs.shared(), ownerMesh.indices.shared(), at(0), at(1), point.corner)
                     }
                     PathPoint(bound.a, bound.b, bound.c, bound.wa, bound.wb, bound.wc, bound.corner)
                 }

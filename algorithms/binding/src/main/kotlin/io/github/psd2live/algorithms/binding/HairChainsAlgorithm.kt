@@ -1,13 +1,9 @@
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*
-import io.github.psd2live.format.model.Floats
-import io.github.psd2live.format.model.RigIR
-import io.github.psd2live.format.model.Parameter as IrParameter
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.format.eval.withDeformerDeleted
+import io.github.psd2live.format.model.*
 import kotlinx.serialization.json.*
-import org.umamo.edit.withDeformerDeleted
-import org.umamo.runtime.model.*
 
 /** Builds the chain lattice and pendulums from source geometry and the preceding hair planes. */
 class HairChainsAlgorithm : ChangingModifierAlgorithmPlugin {
@@ -56,14 +52,14 @@ class HairChainsAlgorithm : ChangingModifierAlgorithmPlugin {
         val affected = source.layers.flatMap { layer ->
             layer.meshes.filter { it in targets && (it in meshOwners || layer.plane in replacePlanes || instance.config["tuning"] != null) }.map { it to layer }
         }.toMap()
-        val model = PuppetIr.toPuppet(RigIR(input.canvas, input.parameters, parts = input.parts, deformers = input.deformers,
-            meshes = input.meshes.filter { it.id in affected }))
-        val branch = model.deformers.associateBy { it.id.raw }
-        val drawables = model.drawables.associateBy { it.id.raw }
-        val parameters = linkedMapOf<String, IrParameter>()
+        val model = RigIR(input.canvas, input.parameters, parts = input.parts, deformers = input.deformers,
+            meshes = input.meshes.filter { it.id in affected })
+        val branch = model.deformers.associateBy { it.id }
+        val drawables = model.meshes.associateBy { it.id }
+        val parameters = linkedMapOf<String, Parameter>()
         val newWarps = linkedMapOf<String, Deformer.Warp>()
         val oldCarriers = linkedSetOf<String>()
-        val tuned = linkedMapOf<String, ModifierObjectUpdate<io.github.psd2live.format.model.Deformer>>()
+        val tuned = linkedMapOf<String, ModifierObjectUpdate<Deformer>>()
         val tuning = instance.config["tuning"]?.jsonObject.orEmpty()
         val defaults = model.parameters.associate { it.id to it.default }
         val updatedMeshes = buildList {
@@ -77,8 +73,8 @@ class HairChainsAlgorithm : ChangingModifierAlgorithmPlugin {
                 val provider = RigModifierInstance(requireNotNull(capability.instanceId), capability.type, capability.version,
                     capability.targets, config = capability.config, outputAliases = capability.outputAliases, plugin = capability.plugin)
                 fun deformer(canonical: String) = ScaffoldBinding.deformerId(provider, target.id, canonical)
-                val follow = DeformerId(deformer(plane.follow))
-                if (tuning.isNotEmpty() && follow.raw !in tuned) {
+                val follow = deformer(plane.follow)
+                if (tuning.isNotEmpty() && follow !in tuned) {
                     val native = HairFollowMotion.defaults(layer.plane == "Front")
                     val prefix = layer.plane.lowercase() + "Hair"
                     fun value(id: String, default: Float) = tuning[id]?.jsonPrimitive?.float ?: default
@@ -86,51 +82,50 @@ class HairChainsAlgorithm : ChangingModifierAlgorithmPlugin {
                         if (layer.plane == "Front") value("frontHairPerspective", native.perspective) else native.perspective,
                         value("hairRollHold", native.hold))
                     if (native != desired) {
-                        val live = branch[follow.raw] as? Deformer.Warp ?: error("Missing hair follow Warp")
-                        val grid = BindingMerge.warpDelta(live.geometryGrid, HairFollowMotion.grid(plane.frame, source.head, native),
+                        val live = branch[follow] as? Deformer.Warp ?: error("Missing hair follow Warp")
+                        val grid = BindingMerge.warpDelta(live.lattice, HairFollowMotion.grid(plane.frame, source.head, native),
                             HairFollowMotion.grid(plane.frame, source.head, desired), defaults, checkpoint)
-                        val beforeWarp = inputDeformers.getValue(follow.raw)
-                        val afterWarp = PuppetIr.deformerToIr(live.copy(geometryGrid = grid))
-                        if (beforeWarp != afterWarp) tuned[follow.raw] = ModifierObjectUpdate(beforeWarp, afterWarp)
+                        val beforeWarp = inputDeformers.getValue(follow)
+                        val afterWarp = live.copy(lattice = grid)
+                        if (beforeWarp != afterWarp) tuned[follow] = ModifierObjectUpdate(beforeWarp, afterWarp)
                     }
                 }
                 val sway = plane.sway?.let { branch[deformer(it)] } as? Deformer.Warp
-                val bypass = sway != null && sample.parentDeformerId == sway.id && isNeutralSway(sway, follow)
+                val bypass = sway != null && sample.parent == sway.id && isNeutralSway(sway, follow)
                 val anchor = follow
-                val actualParent = if (bypass) follow else sample.parentDeformerId
+                val actualParent = if (bypass) follow else sample.parent
                 val chain = meshOwners[target.id]
-                if (bypass) oldCarriers += requireNotNull(sway).id.raw
+                if (bypass) oldCarriers += requireNotNull(sway).id
                 if (chain == null && !bypass) continue
                 val destination = if (chain == null) follow else {
                     val owner = layers.getValue(chain.layerId)
                     val key = chain.key
-                    val id = DeformerId(ScaffoldBinding.deformerId(instance, target.id, "SourceChain:$key", provider.version >= 2))
+                    val id = ScaffoldBinding.deformerId(instance, target.id, "SourceChain:$key", provider.version >= 2)
                     val aliases = chain.aliases(instance)
                     for ((native, alias) in aliases) {
-                        parameters.putIfAbsent(alias, IrParameter(alias,
-                            owner.parameterName.replace(NAME_TOKEN, ChainLabels.parameter(context, chain, native)), -1f, 1f, 0f, blend = true, keys = Floats.of(floatArrayOf(-1f, 0f, 1f))))
+                        parameters.putIfAbsent(alias, Parameter(alias,
+                            owner.parameterName.replace(NAME_TOKEN, ChainLabels.parameter(context, chain, native)), -1f, 1f, 0f, blend = true, keys = Floats.values(-1f, 0f, 1f)))
                     }
                     val rawWarp = warp(chain, id, owner.warpName, anchor, plane.frame,
-                        PartId(ScaffoldBinding.partId(provider, target.id, plane.part)), aliases)
+                        ScaffoldBinding.partId(provider, target.id, plane.part), aliases)
                     val newWarp = if (anchor == actualParent) rawWarp else BindingFrames.reparent(model, sample, rawWarp, anchor,
                         actualParent, instance.outputId("${target.id}/carrier-frame"), checkpoint)
-                    val existing = newWarps.putIfAbsent(id.raw, newWarp)
-                    require(existing == null || PuppetIr.deformerToIr(existing) == PuppetIr.deformerToIr(newWarp)) {
+                    val existing = newWarps.putIfAbsent(id, newWarp)
+                    require(existing == null || existing == newWarp) {
                         "${instance.id}: incompatible shared hair carrier $id"
                     }
                     id
                 }
-                val next = sample.copy(parentDeformerId = destination)
+                val next = sample.copy(parent = destination)
                 val staged = model.copy(deformers = model.deformers + newWarps.values,
-                    drawables = model.drawables.map { if (it.id == sample.id) next else it })
+                    meshes = model.meshes.map { if (it.id == sample.id) next else it })
                 val moved = if (actualParent == anchor && chain != null) {
                     // Both frames are affine here. Keep the geometry and all pose offsets in the new units.
                     affine(next, plane.frame, chain.frame)
                 } else if (bypass && chain == null) {
-                    model.withDeformerDeleted(requireNotNull(sway).id).drawables.single { it.id == sample.id }
-                } else BindingFrames.carriedToParent(model, staged, sample.id, checkpoint).drawables.single { it.id == sample.id }
-                val geometry = PuppetIr.meshToIr(moved)
-                val after = before.copy(parent = geometry.parent, geometry = geometry.geometry, offsets = geometry.offsets, shapes = geometry.shapes)
+                    model.withDeformerDeleted(requireNotNull(sway).id).meshes.single { it.id == sample.id }
+                } else BindingFrames.carriedToParent(model, staged, sample.id, checkpoint).meshes.single { it.id == sample.id }
+                val after = before.copy(parent = moved.parent, geometry = moved.geometry, offsets = moved.offsets, shapes = moved.shapes)
                 if (before != after) add(ModifierObjectUpdate(before, after))
             }
         }
@@ -143,7 +138,7 @@ class HairChainsAlgorithm : ChangingModifierAlgorithmPlugin {
         val edited = updatedMeshes.associate { it.before.id to it.after }
         val deleted = oldCarriers.filter { carrier ->
             input.meshes.none { (edited[it.id] ?: it).parent == carrier } &&
-                input.deformers.none { it.parent == carrier } && newWarps.values.none { it.parent?.raw == carrier }
+                input.deformers.none { it.parent == carrier } && newWarps.values.none { it.parent == carrier }
         }.map(inputDeformers::getValue)
         val groupId = ModifierParameterGroups.resolveId(instance, ModifierParameterGroups.PHYSICS)
         val tree = appendParameters(input, groupId, source.physicsFolder, added.map { it.id })
@@ -152,12 +147,12 @@ class HairChainsAlgorithm : ChangingModifierAlgorithmPlugin {
             parameters = ModifierObjectChanges(added = added),
             parameterTree = if (tree == input.parameterTree) null else ModifierFieldChange(input.parameterTree, tree),
             meshes = ModifierObjectChanges(updated = updatedMeshes),
-            deformers = ModifierObjectChanges(added = newWarps.values.map(PuppetIr::deformerToIr), updated = tuned.values.toList(), removed = deleted),
+            deformers = ModifierObjectChanges(added = newWarps.values.toList(), updated = tuned.values.toList(), removed = deleted),
             physicsGroups = ModifierObjectChanges(added = physics),
         )
     }
 
-    private fun warp(chain: ChainMotion, id: DeformerId, name: String, parent: DeformerId, parentFrame: Bounds, part: PartId,
+    private fun warp(chain: ChainMotion, id: String, name: String, parent: String, parentFrame: Bounds, part: String,
                      aliases: Map<String, String>): Deformer.Warp {
         val rows = ChainMotion.ROWS
         val columns = ChainMotion.COLUMNS
@@ -172,23 +167,23 @@ class HairChainsAlgorithm : ChangingModifierAlgorithmPlugin {
         val shapes = chain.shapes(rest, rows, columns) { points -> FloatArray(points.size) { index ->
             if (index % 2 == 0) (points[index] - parentFrame.left) / parentFrame.width.coerceAtLeast(1e-4f)
             else (points[index] - parentFrame.top) / parentFrame.height.coerceAtLeast(1e-4f)
-        } }.map { it.copy(parameterId = ParameterId(aliases.getValue(it.parameterId.raw))) }
-        return warp.copy(blendShapes = shapes)
+        } }.map { it.copy(parameter = aliases.getValue(it.parameter)) }
+        return warp.copy(shapes = shapes)
     }
 
-    private fun isNeutralSway(warp: Deformer.Warp, follow: DeformerId): Boolean {
-        if (warp.parent != follow || warp.blendShapes.isNotEmpty() || warp.channelGrids != ChannelGrids.Empty ||
-            warp.opacity != 1f || !warp.isQuadTransform) return false
+    private fun isNeutralSway(warp: Deformer.Warp, follow: String): Boolean {
+        if (warp.parent != follow || warp.shapes.isNotEmpty() || warp.channels.isNotEmpty() ||
+            warp.opacity != 1f || !warp.bilinear) return false
         val unit = Bounds(0f, 0f, 1f, 1f)
         val expected = ScaffoldPairs.identityWarp(warp.id, warp.name, follow, unit, unit,
-            warp.partId ?: return false, warp.rows, warp.columns)
-        val grid = warp.geometryGrid ?: return true
-        return grid.axes.isEmpty() && grid.cells.singleOrNull()?.form?.controlPoints
-            ?.contentEquals(requireNotNull(expected.geometryGrid).cells.single().form.controlPoints) == true
+            warp.part ?: return false, warp.rows, warp.columns)
+        val grid = warp.lattice ?: return true
+        return grid.axes.isEmpty() && grid.cells.singleOrNull()?.form?.points?.shared()
+            ?.contentEquals(requireNotNull(expected.lattice).cells.single().form.points.shared()) == true
     }
 
-    private fun affine(drawable: Drawable, from: Bounds, to: Bounds): Drawable {
-        val mesh = requireNotNull(drawable.mesh)
+    private fun affine(drawable: Mesh, from: Bounds, to: Bounds): Mesh {
+        val mesh = requireNotNull(drawable.geometry)
         fun map(points: FloatArray, delta: Boolean) = FloatArray(points.size) { index ->
             val x = index % 2 == 0
             val sourceScale = (if (x) from.width else from.height).coerceAtLeast(1e-4f)
@@ -198,16 +193,16 @@ class HairChainsAlgorithm : ChangingModifierAlgorithmPlugin {
             val scaled = points[index] * sourceScale
             (if (delta) scaled else (scaled + origin) - destination) / destScale
         }
-        return drawable.copy(mesh = DrawableMesh(map(mesh.positions, false), mesh.uvs, mesh.indices),
-            geometryGrid = drawable.geometryGrid?.let { grid -> KeyformGrid(grid.axes, grid.cells.map {
-                KeyformCell(it.coordinate, MeshDeltaForm(map(it.form.positionDeltas, true)))
+        return drawable.copy(geometry = MeshGeometry(Floats.wrap(map(mesh.positions.shared(), false)), mesh.uvs, mesh.indices),
+            offsets = drawable.offsets?.let { grid -> KeyGrid(grid.axes, grid.cells.map {
+                KeyCell(it.coordinate, meshOffsets(map(it.form.deltas.shared(), true)))
             }) },
-            blendShapes = drawable.blendShapes.map { binding -> binding.copy(forms = binding.forms.map { form ->
-                form?.let { MeshForm(map(it.positionDeltas, true), it.drawOrder, it.opacity, it.multiplyColor, it.screenColor) }
+            shapes = drawable.shapes.map { binding -> binding.copy(shapes = binding.shapes.map { form ->
+                form?.let { MeshShape(Floats.wrap(map(it.deltas.shared(), true)), it.drawOrder, it.opacity, it.multiply, it.screen) }
             }) })
     }
 
-    private fun appendParameters(input: RigIR, folder: String, name: String, ids: List<String>): List<io.github.psd2live.format.model.ParameterNode> {
+    private fun appendParameters(input: RigIR, folder: String, name: String, ids: List<String>): List<ParameterNode> {
         if (ids.isEmpty()) return input.parameterTree
         return HairChainsParameterTree.append(input, folder, name, ids)
     }

@@ -11,7 +11,6 @@ kotlin {
 
 dependencies {
 	api(project(":format-compile"))
-	implementation(project(":targets:runtime"))
 	implementation("net.java.dev.jna:jna:5.18.0")
 	testImplementation(kotlin("test"))
 }

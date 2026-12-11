@@ -1,18 +1,7 @@
 package io.github.psd2live.core.sim
 
 import io.github.psd2live.algorithms.simulation.*
-import io.github.psd2live.bridge.PuppetIr
-import io.github.psd2live.format.model.Canvas
-import io.github.psd2live.format.model.Floats
-import io.github.psd2live.format.model.Glue
-import io.github.psd2live.format.model.GluePair
-import io.github.psd2live.format.model.Ints
-import io.github.psd2live.format.model.Mesh
-import io.github.psd2live.format.model.MeshGeometry
-import io.github.psd2live.format.model.RigIR
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.VertexGroup
-import org.umamo.runtime.model.VertexGroupKind
+import io.github.psd2live.format.model.*
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.test.Test
@@ -143,10 +132,15 @@ class DirectHairShapesTest {
             offsets = null)
         val meshes = if (weld) listOf(strand("a", 0f), strand("b", 11f)) else listOf(strand("a", 0f))
         val glues = if (weld) listOf(Glue(null, "a", "b", listOf(GluePair(5, 4, 0.5f, 0.5f)))) else emptyList()
-        val model = PuppetIr.toPuppet(RigIR(Canvas(200f, 200f), emptyList(), meshes = meshes, glues = glues)).copy(
-            vertexGroups = meshes.map {
-                VertexGroup("pin", DrawableId(it.id), VertexGroupKind.PIN, floatArrayOf(1f, 1f, 0f, 0f, 0f, 0f))
-            })
+        val model = RigIR(
+            Canvas(200f, 200f),
+            emptyList(),
+            meshes = meshes,
+            glues = glues,
+            authoring = Authoring(vertexGroups = meshes.map {
+                VertexGroup("pin", it.id, VertexGroupKind.PIN.jsonName, Floats.values(1f, 1f, 0f, 0f, 0f, 0f))
+            }),
+        )
         val edit = RigSimEdit("hair", "Hair", SimKind.HAIR, meshes.map { it.id }, material = SimMaterial(goal = 0f),
             glueRoles = if (weld) mapOf("a|b" to GlueRole.CONSTRAINT) else emptyMap())
         return SimScene.build(model, edit).also { it.reset(model, emptyMap()) }

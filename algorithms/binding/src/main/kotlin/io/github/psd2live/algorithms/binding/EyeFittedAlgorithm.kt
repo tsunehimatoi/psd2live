@@ -1,16 +1,11 @@
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*
-import io.github.psd2live.format.model.Parameter
-import io.github.psd2live.format.model.ParameterLink
-import io.github.psd2live.format.model.ParameterNode
-import io.github.psd2live.format.model.RigIR
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.format.eval.meshGridDefaultDeltas
+import io.github.psd2live.format.eval.scalarAt
+import io.github.psd2live.format.eval.warpControlPointsAt
+import io.github.psd2live.format.model.*
 import kotlinx.serialization.json.*
-import org.umamo.runtime.eval.meshGridDefaultDeltas
-import org.umamo.runtime.eval.scalarAt
-import org.umamo.runtime.eval.warpControlPointsAt
-import org.umamo.runtime.model.*
 
 /**
  * Builds fitted eye motion on the source scaffold's existing topology and coordinate frames.
@@ -28,38 +23,35 @@ class EyeFittedAlgorithm : ChangingModifierAlgorithmPlugin {
         require(targets.all { it in meshIds })
         val eyeTargets = captured.materials.keys.intersect(targets)
         val eye = fit(captured, sources, instance, checkpoint)
-        val gaze = input.deformers.filterIsInstance<io.github.psd2live.format.model.Deformer.Warp>()
+        val gaze = input.deformers.filterIsInstance<Deformer.Warp>()
             .filter { it.id in captured.gazeCarriers }
         val openings = input.meshes.mapNotNull { mesh -> captured.openings[mesh.id]?.let { mesh.id to it } }.toMap()
         val materialMeshes = input.meshes.filter { it.id in eyeTargets }
-        val model = PuppetIr.toPuppet(RigIR(input.canvas, input.parameters, deformers = gaze, meshes = materialMeshes))
         val defaults = input.parameters.associate { it.id to it.default }
-        val pose: (ParameterId) -> Float = { defaults[it.raw] ?: if (it == leftOpen || it == rightOpen) 1f else 0f }
+        val pose: (String) -> Float = { defaults[it] ?: if (it == leftOpen || it == rightOpen) 1f else 0f }
         val coordinateInput = ModifierEvaluationInput(input)
-        val meshUpdates = model.drawables.zip(materialMeshes).mapNotNull { (drawable, original) ->
+        val meshUpdates = materialMeshes.mapNotNull { original ->
             checkpoint()
             val id = original.id
             val material = captured.materials.getValue(id)
             val coordinates = if (original.parent != material.parent && original.geometry != null)
                 BindingCoordinates.forMesh(coordinateInput, id, checkpoint = checkpoint) else null
-            val updated = project(drawable, sources.layerForTarget(id), material,
+            val updated = project(original, sources.layerForTarget(id), material,
                 captured.tuning, captured.faceCenterX, captured.meshAlignment, coordinates,
                 sources, raw.getValue(material.canonical), eye, openings, pose, checkpoint)
-            val converted = PuppetIr.meshToIr(updated)
-            val after = original.copy(offsets = converted.offsets,
-                channels = converted.channels, maskedBy = converted.maskedBy)
+            val after = original.copy(offsets = updated.offsets,
+                channels = updated.channels, maskedBy = updated.maskedBy)
             if (after == original) null else ModifierObjectUpdate(original, after)
         }
-        val warpUpdates = model.deformers.filterIsInstance<Deformer.Warp>().zip(gaze).mapNotNull { (warp, original) ->
+        val warpUpdates = gaze.mapNotNull { original ->
             checkpoint()
-            val grid = gazeGrid(warp, captured.tuning, pose)
-            val converted = PuppetIr.deformerToIr(warp.copy(geometryGrid = grid)) as io.github.psd2live.format.model.Deformer.Warp
-            val after = original.copy(lattice = converted.lattice)
-            if (after == original) null else ModifierObjectUpdate<io.github.psd2live.format.model.Deformer>(original, after)
+            val grid = gazeGrid(original, captured.tuning, pose)
+            val after = original.copy(lattice = grid)
+            if (after == original) null else ModifierObjectUpdate<Deformer>(original, after)
         }
         val additions = parameters(captured.parameterNames).filter { it.id !in defaults }
         val tree = parameterTree(input, instance, captured.folderName, additions)
-        val link = ParameterLink(gazeX.raw, gazeY.raw)
+        val link = ParameterLink(gazeX, gazeY)
         val links = if (link in input.parameterLinks) null else {
             require(input.parameterLinks.none { it.horizontal in setOf(link.horizontal, link.vertical) ||
                 it.vertical in setOf(link.horizontal, link.vertical) }) { "Incompatible eye gaze parameter link" }
@@ -90,22 +82,22 @@ class EyeFittedAlgorithm : ChangingModifierAlgorithmPlugin {
     }
 
     private fun project(
-        original: Drawable, layer: ModifierSourceLayer, material: EyeFittedInputs.Material, tuning: EyeFittedInputs.Tuning, faceCenterX: Float,
+        original: Mesh, layer: ModifierSourceLayer, material: EyeFittedInputs.Material, tuning: EyeFittedInputs.Tuning, faceCenterX: Float,
         alignment: EyeFittedInputs.Alignment?, coordinates: BindingCoordinates?,
         sources: ModifierSourceInputs, raw: ScaffoldMesh.RawMesh,
         eyes: FittedEyeMotion, openings: Map<String, EyeOpeningAssociation.Layer>,
-        pose: (ParameterId) -> Float, checkpoint: () -> Unit,
-    ): Drawable {
-        val mesh = original.mesh ?: return original
+        pose: (String) -> Float, checkpoint: () -> Unit,
+    ): Mesh {
+        val mesh = original.geometry ?: return original
         val side = Side.valueOf(layer.side)
         val frame = material.frame.bounds()
         val width = frame.width.coerceAtLeast(1e-4f)
         val height = frame.height.coerceAtLeast(1e-4f)
-        val offsets = original.geometryGrid
-        val originalFrame = original.parentDeformerId?.raw == material.parent
+        val offsets = original.offsets
+        val originalFrame = original.parent == material.parent
         // Exact source vertices avoid reconstructing and rounding unchanged parent-local positions.
         val sourceGeometry = originalFrame && raw.rigPositions.size == mesh.positions.size &&
-            raw.triangles.contentEquals(mesh.indices) && raw.atlasUvs.contentEquals(mesh.uvs) &&
+            raw.triangles.contentEquals(mesh.indices.shared()) && raw.atlasUvs.contentEquals(mesh.uvs.shared()) &&
             raw.rigPositions.indices.all { i ->
                 val value = if (i % 2 == 0) (raw.rigPositions[i] - frame.left) / width else (raw.rigPositions[i] - frame.top) / height
                 value.toRawBits() == mesh.positions[i].toRawBits()
@@ -122,16 +114,16 @@ class EyeFittedAlgorithm : ChangingModifierAlgorithmPlugin {
             layer.tag == "IRIDES" -> iris
             else -> ScaffoldMesh.Geometry.Zero
         }
-        val parent = ScaffoldArms.Parent(original.parentDeformerId ?: DeformerId("eye-source"), frame)
-        val rest = offsets?.takeIf { it.axes.isEmpty() }?.cells?.singleOrNull()?.form?.positionDeltas
+        val parent = ScaffoldArms.Parent(original.parent ?: "eye-source", frame)
+        val rest = offsets?.takeIf { it.axes.isEmpty() }?.cells?.singleOrNull()?.form?.deltas?.shared()
         val canonicalRest = if (sourceGeometry && rest != null)
-            ScaffoldMesh.build(raw, parent, neutralGeometry, checkpoint).second.cells.single().form.positionDeltas else null
+            ScaffoldMesh.build(raw, parent, neutralGeometry, checkpoint).second.cells.single().form.deltas.shared() else null
         val sourceRest = offsets == null || rest != null && canonicalRest != null &&
             rest.indices.all { rest[it] == canonicalRest[it] }
         val space = alignment.takeIf { material.aligned }
         val points = when {
             sourceGeometry -> raw.rigPositions
-            coordinates != null -> coordinates.toCanvas(mesh.positions).also { points ->
+            coordinates != null -> coordinates.toCanvas(mesh.positions.shared()).also { points ->
                 if (space != null) for (i in points.indices step 2) {
                     val (x, y) = space.point(points[i], points[i + 1])
                     points[i] = x
@@ -151,9 +143,9 @@ class EyeFittedAlgorithm : ChangingModifierAlgorithmPlugin {
             layer.tag == "IRIDES" -> jelly(points, frame, iris, checkpoint)
             else -> null
         }
-        val localGrid = if (coordinates != null && generated != null) KeyformGrid(generated.axes, generated.cells.map { cell ->
+        val localGrid = if (coordinates != null && generated != null) KeyGrid(generated.axes, generated.cells.map { cell ->
             checkpoint()
-            val deltas = cell.form.positionDeltas
+            val deltas = cell.form.deltas
             val posed = FloatArray(points.size)
             for (i in points.indices step 2) {
                 val x = points[i] + deltas[i] * width
@@ -162,8 +154,8 @@ class EyeFittedAlgorithm : ChangingModifierAlgorithmPlugin {
                 posed[i] = canvas.first
                 posed[i + 1] = canvas.second
             }
-            val local = coordinates.fromCanvas(posed, mesh.positions)
-            KeyformCell(cell.coordinate, MeshDeltaForm(FloatArray(local.size) { i -> local[i] - mesh.positions[i] }))
+            val local = coordinates.fromCanvas(posed, mesh.positions.shared())
+            KeyCell(cell.coordinate, meshOffsets(FloatArray(local.size) { i -> local[i] - mesh.positions[i] }))
         }) else generated
         val retained = when {
             localGrid == null -> offsets
@@ -171,7 +163,7 @@ class EyeFittedAlgorithm : ChangingModifierAlgorithmPlugin {
             else -> addOffsets(original, localGrid, pose, checkpoint)
         }
         val swap = eye?.fit?.closed != null
-        val oldOpacity = original.channelGrids[FormChannel.OPACITY]
+        val oldOpacity = original.channels[Channel.OPACITY]
         val opacity = if (!material.preset) null else when {
             layer.tag == "EYE_CLOSE" -> EyeModules.drawingOpacity(side, true, swap, 1f)
             layer.tag == "EYELASH" && swap && (layer.role == null || layer.role == "LOWER") ->
@@ -180,38 +172,38 @@ class EyeFittedAlgorithm : ChangingModifierAlgorithmPlugin {
         }
         val masks = if (layer.tag != "IRIDES") original.maskedBy else {
             val selected = EyeOpeningAssociation.select(material.opening, openings.values.toList()).mapTo(hashSetOf()) { it.id }
-            val before = listOfNotNull(material.ordinaryMask?.let(::DrawableId))
-            val after = openings.filterValues { it.id in selected }.keys.map(::DrawableId)
+            val before = listOfNotNull(material.ordinaryMask)
+            val after = openings.filterValues { it.id in selected }.keys.toList()
             if (before != after) {
                 require(!original.invertMask && (original.maskedBy == before || original.maskedBy == after)) {
-                    "Incompatible authored iris masks on ${original.id.raw}"
+                    "Incompatible authored iris masks on ${original.id}"
                 }
                 after
             } else original.maskedBy
         }
         val channel = if (opacity != null && oldOpacity != null) {
-            val desired = ChannelGrids(mapOf(FormChannel.OPACITY to opacity))
+            val desired = mapOf(Channel.OPACITY to opacity)
             val axes = BindingAxes.unionAxes(oldOpacity.axes + opacity.axes)
             grid<ChannelValue>(axes) { keys ->
                 checkpoint()
-                val byId = axes.mapIndexed { i, axis -> axis.parameterId to keys[i] }.toMap()
-                val sample: (ParameterId) -> Float = { byId[it] ?: pose(it) }
-                val authored = original.channelGrids.scalarAt(FormChannel.OPACITY, original.opacity, sample)
-                val generatedOpacity = desired.scalarAt(FormChannel.OPACITY, original.opacity, sample)
+                val byId = axes.mapIndexed { i, axis -> axis.parameter to keys[i] }.toMap()
+                val sample: (String) -> Float = { byId[it] ?: pose(it) }
+                val authored = original.channels.scalarAt(Channel.OPACITY, original.opacity, sample)
+                val generatedOpacity = desired.scalarAt(Channel.OPACITY, original.opacity, sample)
                 ChannelValue.Scalar(authored - original.opacity + generatedOpacity)
             }
         } else opacity
-        return original.copy(geometryGrid = retained, maskedBy = masks,
-            channelGrids = if (channel == null) original.channelGrids
-                else ChannelGrids(original.channelGrids.gridsByChannel + (FormChannel.OPACITY to channel)))
+        return original.copy(offsets = retained, maskedBy = masks,
+            channels = if (channel == null) original.channels
+                else original.channels + (Channel.OPACITY to channel))
     }
 
-    private fun closure(points: FloatArray, frame: Bounds, side: Side, eye: ScaffoldMesh.Geometry.Eye, faceCenterX: Float, checkpoint: () -> Unit): KeyformGrid<MeshDeltaForm> {
-        val opens = floatArrayOf(0f, 1f)
+    private fun closure(points: FloatArray, frame: Bounds, side: Side, eye: ScaffoldMesh.Geometry.Eye, faceCenterX: Float, checkpoint: () -> Unit): KeyGrid<MeshOffsets> {
+        val opens = Floats.values(0f, 1f)
         val axes = when (side) {
-            Side.LEFT -> listOf(KeyformAxis(leftOpen, opens))
-            Side.RIGHT -> listOf(KeyformAxis(rightOpen, opens))
-            Side.NONE -> listOf(KeyformAxis(leftOpen, opens), KeyformAxis(rightOpen, opens))
+            Side.LEFT -> listOf(KeyAxis(leftOpen, opens))
+            Side.RIGHT -> listOf(KeyAxis(rightOpen, opens))
+            Side.NONE -> listOf(KeyAxis(leftOpen, opens), KeyAxis(rightOpen, opens))
         }
         return grid(axes) { keys ->
             val deltas = offsets(points, frame, checkpoint) { x, y -> ScaffoldMesh.eyePoint(x, y, eye) }
@@ -220,13 +212,13 @@ class EyeFittedAlgorithm : ChangingModifierAlgorithmPlugin {
                 deltas[i] *= 1f - keys[index]
                 deltas[i + 1] *= 1f - keys[index]
             }
-            MeshDeltaForm(deltas)
+            meshOffsets(deltas)
         }
     }
 
     private fun jelly(points: FloatArray, frame: Bounds, iris: ScaffoldMesh.Geometry.Iris, checkpoint: () -> Unit) =
-        grid(listOf(KeyformAxis(jelly, symmetric))) { keys ->
-            MeshDeltaForm(offsets(points, frame, checkpoint) { x, y -> ScaffoldMesh.irisPoint(x, y, iris, keys[0]) })
+        grid(listOf(KeyAxis(jelly, symmetric))) { keys ->
+            meshOffsets(offsets(points, frame, checkpoint) { x, y -> ScaffoldMesh.irisPoint(x, y, iris, keys[0]) })
         }
 
     private fun offsets(points: FloatArray, frame: Bounds, checkpoint: () -> Unit, point: (Float, Float) -> Pair<Float, Float>): FloatArray {
@@ -242,37 +234,37 @@ class EyeFittedAlgorithm : ChangingModifierAlgorithmPlugin {
         return delta
     }
 
-    private fun addOffsets(original: Drawable, generated: KeyformGrid<MeshDeltaForm>, defaults: (ParameterId) -> Float,
-                           checkpoint: () -> Unit): KeyformGrid<MeshDeltaForm> {
-        val axes = BindingAxes.unionAxes(generated.axes + original.geometryGrid?.axes.orEmpty())
-        val neutral = meshGridDefaultDeltas(original.copy(geometryGrid = generated), defaults)
+    private fun addOffsets(original: Mesh, generated: KeyGrid<MeshOffsets>, defaults: (String) -> Float,
+                           checkpoint: () -> Unit): KeyGrid<MeshOffsets> {
+        val axes = BindingAxes.unionAxes(generated.axes + original.offsets?.axes.orEmpty())
+        val neutral = meshGridDefaultDeltas(original.copy(offsets = generated), defaults)
         return grid(axes) { keys ->
             checkpoint()
-            val byId = axes.mapIndexed { i, axis -> axis.parameterId to keys[i] }.toMap()
-            val pose: (ParameterId) -> Float = { byId[it] ?: defaults(it) }
+            val byId = axes.mapIndexed { i, axis -> axis.parameter to keys[i] }.toMap()
+            val pose: (String) -> Float = { byId[it] ?: defaults(it) }
             val authored = meshGridDefaultDeltas(original, pose)
-            val added = requireNotNull(meshGridDefaultDeltas(original.copy(geometryGrid = generated), pose))
-            MeshDeltaForm(FloatArray(added.size) { i -> (authored?.get(i) ?: 0f) + (added[i] - (neutral?.get(i) ?: 0f)) })
+            val added = requireNotNull(meshGridDefaultDeltas(original.copy(offsets = generated), pose))
+            meshOffsets(FloatArray(added.size) { i -> (authored?.get(i) ?: 0f) + (added[i] - (neutral?.get(i) ?: 0f)) })
         }
     }
 
-    private fun gazeGrid(warp: Deformer.Warp, tuning: EyeFittedInputs.Tuning, defaults: (ParameterId) -> Float): KeyformGrid<WarpLatticeForm> {
-        val axes = BindingAxes.unionAxes(listOf(KeyformAxis(gazeX, symmetric), KeyformAxis(gazeY, symmetric)) + warp.geometryGrid?.axes.orEmpty())
+    private fun gazeGrid(warp: Deformer.Warp, tuning: EyeFittedInputs.Tuning, defaults: (String) -> Float): KeyGrid<LatticePoints> {
+        val axes = BindingAxes.unionAxes(listOf(KeyAxis(gazeX, symmetric), KeyAxis(gazeY, symmetric)) + warp.lattice?.axes.orEmpty())
         return grid(axes) { keys ->
-            val values = axes.mapIndexed { i, axis -> axis.parameterId to keys[i] }.toMap()
-            val base = requireNotNull(warpControlPointsAt(warp.geometryGrid) { values[it] ?: defaults(it) })
-            WarpLatticeForm(FloatArray(base.size) { i ->
+            val values = axes.mapIndexed { i, axis -> axis.parameter to keys[i] }.toMap()
+            val base = requireNotNull(warpControlPointsAt(warp.lattice) { values[it] ?: defaults(it) })
+            latticePoints(FloatArray(base.size) { i ->
                 if (i % 2 == 0) base[i] + values.getValue(gazeX) * tuning.gazeX / 100f
                 else base[i] - values.getValue(gazeY) * tuning.gazeY / 100f
             })
         }
     }
 
-    private fun <T> grid(axes: List<KeyformAxis>, form: (FloatArray) -> T): KeyformGrid<T> {
+    private fun <T> grid(axes: List<KeyAxis>, form: (FloatArray) -> T): KeyGrid<T> {
         val coordinates = BindingAxes.coordinates(axes.asReversed())
-        return KeyformGrid(axes, coordinates.map { reversed ->
-            val at = reversed.reversedArray()
-            KeyformCell(at, form(FloatArray(at.size) { i -> axes[i].keys[at[i]] }))
+        return KeyGrid(axes, coordinates.map { reversed ->
+            val at = reversed.shared().reversedArray()
+            KeyCell(Ints.wrap(at), form(FloatArray(at.size) { i -> axes[i].keys[at[i]] }))
         })
     }
 
@@ -289,16 +281,16 @@ class EyeFittedAlgorithm : ChangingModifierAlgorithmPlugin {
         const val VERSION = 3
         private val leftOpen = EyeModules.open(Side.LEFT)
         private val rightOpen = EyeModules.open(Side.RIGHT)
-        private val gazeX = ParameterId("ParamEyeBallX")
-        private val gazeY = ParameterId("ParamEyeBallY")
-        private val jelly = ParameterId("ParamEyeBallForm")
-        private val symmetric = floatArrayOf(-1f, 0f, 1f)
+        private const val gazeX = "ParamEyeBallX"
+        private const val gazeY = "ParamEyeBallY"
+        private const val jelly = "ParamEyeBallForm"
+        private val symmetric = Floats.values(-1f, 0f, 1f)
         private fun ModifierSourceBounds.bounds() = Bounds(left, top, right, bottom)
 
         fun parameters(names: Map<String, String>): List<Parameter> =
             listOf(leftOpen, rightOpen, gazeX, gazeY, jelly).map { parameter ->
                 val opens = parameter == leftOpen || parameter == rightOpen
-                Parameter(parameter.raw, names.getValue(parameter.raw), if (opens) 0f else -1f, 1f, if (opens) 1f else 0f)
+                Parameter(parameter, names.getValue(parameter), if (opens) 0f else -1f, 1f, if (opens) 1f else 0f)
             }
 
         private fun centerline(raster: ModifierSourceInputs.Raster, top: Float, checkpoint: () -> Unit): FloatArray? {

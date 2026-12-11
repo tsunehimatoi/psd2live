@@ -1,7 +1,7 @@
 package example
 
 import io.github.psd2live.algorithms.binding.ExpressionChannels
-import org.umamo.runtime.model.ChannelValue
+import io.github.psd2live.format.model.ChannelValue
 import kotlin.test.*
 
 class ExpressionChannelsTest {
@@ -9,7 +9,7 @@ class ExpressionChannelsTest {
         val layers = listOf(ExpressionChannels.Layer("ToggleB"), ExpressionChannels.Layer("ToggleA"),
             ExpressionChannels.Layer("Mood", 1), ExpressionChannels.Layer("Mood", 3))
         val catalog = ExpressionChannels.catalog(layers, staggered = true)
-        assertEquals(listOf("ToggleA", "ToggleB", "Mood"), catalog.parameters.map { it.id.raw })
+        assertEquals(listOf("ToggleA", "ToggleB", "Mood"), catalog.parameters.map { it.id })
         assertContentEquals(floatArrayOf(1f, 1.5f, 2f, 2.5f, 3f), catalog.switchKeys.getValue("Mood"))
         val mood = catalog.parameters.last()
         assertEquals(1f, mood.min); assertEquals(3f, mood.max); assertEquals(1f, mood.default)
