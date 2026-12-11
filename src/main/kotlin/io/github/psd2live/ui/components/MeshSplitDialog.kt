@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.psd2live.core.MeshComponentSplit
 import io.github.psd2live.core.Side
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.state.AppPrompt
@@ -47,10 +48,19 @@ internal fun MeshSplitDialog(
     val components = offer.plan.components
     val count = components.size
     val previews = remember(offer) { offer.plan.previewImages.map { it.toImageBitmapFast() } }
-    val horizontal = count == 2 &&
-        kotlin.math.abs(components[0].centerX - components[1].centerX) >=
-        kotlin.math.abs(components[0].centerY - components[1].centerY)
-    var mode by remember(offer) { mutableStateOf(if (count == 2) { if (horizontal) SplitNames.LR else SplitNames.TB } else SplitNames.NUMBER) }
+    val sourceSide = offer.preview.analysis.layers.firstOrNull { it.source.id.raw == offer.layerId }?.semantic?.side ?: Side.NONE
+    val midlineX = offer.preview.analysis.anchors.faceCenterX
+    val defaultLeftRight = MeshComponentSplit.prefersLeftRight(offer.plan, sourceSide, midlineX)
+    val defaultTopBottom = !defaultLeftRight && MeshComponentSplit.prefersTopBottom(offer.plan)
+    var mode by remember(offer) {
+        mutableStateOf(
+            when {
+                defaultLeftRight -> SplitNames.LR
+                defaultTopBottom -> SplitNames.TB
+                else -> SplitNames.NUMBER
+            },
+        )
+    }
     var custom by remember(offer) { mutableStateOf(List(count) { "${offer.layerName}-${it + 1}" }) }
 
     val order = when (mode) {

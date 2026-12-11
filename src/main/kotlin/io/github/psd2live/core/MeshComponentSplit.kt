@@ -14,6 +14,36 @@ import kotlin.math.roundToInt
 internal object MeshComponentSplit {
     data class Component(val centerX: Float, val centerY: Float)
 
+    /**
+     * Two-part islands default to mirrored L/R naming only when horizontal, not already assigned
+     * to a single side, and straddling the face midline (when both are known).
+     */
+    fun prefersLeftRight(plan: Plan, sourceSide: Side = Side.NONE, midlineX: Float? = null): Boolean {
+        val components = plan.components
+        if (components.size != 2) return false
+        val horizontal = kotlin.math.abs(components[0].centerX - components[1].centerX) >=
+            kotlin.math.abs(components[0].centerY - components[1].centerY)
+        if (!horizontal) return false
+        if (sourceSide != Side.NONE) return false
+        if (midlineX != null) {
+            val bounds = plan.componentBounds
+            if (bounds.size == 2) {
+                val left = minOf(bounds[0].centerX, bounds[1].centerX)
+                val right = maxOf(bounds[0].centerX, bounds[1].centerX)
+                if (!(left < midlineX && right > midlineX)) return false
+            }
+        }
+        return true
+    }
+
+    /** True when a two-part island split separates vertically rather than horizontally. */
+    fun prefersTopBottom(plan: Plan): Boolean {
+        val components = plan.components
+        if (components.size != 2) return false
+        return kotlin.math.abs(components[0].centerX - components[1].centerX) <
+            kotlin.math.abs(components[0].centerY - components[1].centerY)
+    }
+
     class Plan(
         val components: List<Component>,
         private val ownerByPixel: IntArray,

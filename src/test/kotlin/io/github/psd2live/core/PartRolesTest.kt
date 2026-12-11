@@ -84,4 +84,15 @@ class PartRolesTest {
 		assertEquals("LayerClassificationOverride(type=PRESET, tag=FACE, side=NONE, parameter=, switchId=0)",
 			LayerClassificationOverride(SemanticTag.FACE, Side.NONE).toString())
 	}
+
+	@Test fun crossSideEyelashIsNotInferredAsOppositeEyesLid() {
+		val rightWhite = layer("white-r", SemanticTag.EYEWHITE, Side.RIGHT, 8, 24, 18, 32)
+		val rightLash = layer("lash-r", SemanticTag.EYELASH, Side.RIGHT, 6, 22, 20, 27)
+		val strayUpperRight = layer("stray-lid", SemanticTag.EYELASH, Side.RIGHT, 46, 18, 54, 21)
+
+		val inferred = PartRoles.infer(listOf(rightWhite, rightLash, strayUpperRight), emptyMap())
+			.associate { it.source.id.raw to it.semantic.role }
+
+		assertNull(inferred["stray-lid"])
+	}
 }

@@ -51,8 +51,12 @@ internal class WorkspacePsdGuide(
     }
 
     suspend fun defaultSplits(candidate: Candidate): List<Split> {
-        val namesById = candidate.model.analysis.layers.associate { it.source.id.raw to it.source.name }
-        return splits(candidate).map { (id, plan) -> defaultSplit(id, namesById.getValue(id), plan) }
+        val layersById = candidate.model.analysis.layers.associateBy { it.source.id.raw }
+        val midlineX = candidate.model.analysis.anchors.faceCenterX
+        return splits(candidate).map { (id, plan) ->
+            val layer = layersById.getValue(id)
+            defaultSplit(id, layer.source.name, plan, layer.semantic.side, midlineX)
+        }
     }
 
     suspend fun split(candidate: Candidate, decisions: List<Split>): Candidate {
@@ -157,16 +161,21 @@ internal class WorkspacePsdGuide(
         fun isPairedSkeletonArt(tag: SemanticTag, side: Side) = side == Side.NONE &&
             tag in setOf(SemanticTag.HANDWEAR, SemanticTag.LEGWEAR, SemanticTag.FOOTWEAR, SemanticTag.WINGS)
 
-        fun defaultSplit(layerId: String, layerName: String, plan: MeshComponentSplit.Plan): Split {
+        fun defaultSplit(
+            layerId: String,
+            layerName: String,
+            plan: MeshComponentSplit.Plan,
+            sourceSide: Side = Side.NONE,
+            midlineX: Float? = null,
+        ): Split {
             val components = plan.components
             val count = components.size
-            val horizontal = count == 2 &&
-                kotlin.math.abs(components[0].centerX - components[1].centerX) >=
-                kotlin.math.abs(components[0].centerY - components[1].centerY)
+            val leftRight = MeshComponentSplit.prefersLeftRight(plan, sourceSide, midlineX)
+            val topBottom = !leftRight && MeshComponentSplit.prefersTopBottom(plan)
             val names = MutableList(count) { "" }
             val sides = MutableList(count) { Side.NONE }
             when {
-                count == 2 && horizontal -> {
+                leftRight -> {
                     val suffixes = listOf("r", "l")
                     val lrSides = listOf(Side.RIGHT, Side.LEFT)
                     components.indices.sortedBy { components[it].centerX }.forEachIndexed { position, component ->
@@ -174,7 +183,7 @@ internal class WorkspacePsdGuide(
                         sides[component] = lrSides[position]
                     }
                 }
-                count == 2 && !horizontal -> {
+                topBottom -> {
                     val suffixes = listOf("t", "b")
                     components.indices.sortedBy { components[it].centerY }.forEachIndexed { position, component ->
                         names[component] = "$layerName-${suffixes[position]}"

@@ -36,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.psd2live.core.MeshComponentSplit
 import io.github.psd2live.core.Side
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.state.AppPrompt
@@ -59,16 +60,23 @@ internal class BatchSplitItemState(
     var isSelected by mutableStateOf(initialSelected)
     val components = offer.plan.components
     val count = components.size
-    val horizontal = count == 2 &&
-        kotlin.math.abs(components[0].centerX - components[1].centerX) >=
-        kotlin.math.abs(components[0].centerY - components[1].centerY)
-    var mode by mutableStateOf(if (count == 2) { if (horizontal) SplitNamesMode.LR else SplitNamesMode.TB } else SplitNamesMode.NUMBER)
+    val sourceSide = offer.preview.analysis.layers.firstOrNull { it.source.id.raw == offer.layerId }?.semantic?.side ?: Side.NONE
+    val midlineX = offer.preview.analysis.anchors.faceCenterX
+    val defaultLeftRight = MeshComponentSplit.prefersLeftRight(offer.plan, sourceSide, midlineX)
+    val defaultTopBottom = !defaultLeftRight && MeshComponentSplit.prefersTopBottom(offer.plan)
+    var mode by mutableStateOf(
+        when {
+            defaultLeftRight -> SplitNamesMode.LR
+            defaultTopBottom -> SplitNamesMode.TB
+            else -> SplitNamesMode.NUMBER
+        },
+    )
     var customNames by mutableStateOf(List(count) { "${offer.layerName}-${it + 1}" })
     var customSides by mutableStateOf(initialSides())
 
     private fun initialSides(): List<Side> {
         val sides = MutableList(count) { Side.NONE }
-        if (count == 2 && horizontal) {
+        if (defaultLeftRight) {
             components.indices.sortedBy { components[it].centerX }.forEachIndexed { position, component ->
                 sides[component] = if (position == 0) Side.RIGHT else Side.LEFT
             }

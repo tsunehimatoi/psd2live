@@ -4,6 +4,7 @@ import androidx.compose.runtime.*
 import io.github.psd2live.application.*
 import io.github.psd2live.core.LayerClassificationOverride
 import io.github.psd2live.core.MeshComponentSplit
+import io.github.psd2live.core.Side
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.BatchSplitItemState
 import io.github.psd2live.ui.views.ModifierPresetMenuModel
@@ -508,7 +509,17 @@ internal class PsdGuideState(private val scope: CoroutineScope) {
         var current = base
         if (current === draft.base && (autoSplit || splitScanned)) {
             val decisions = if (splitScanned) {
-                splitItems.map { WorkspacePsdGuide.defaultSplit(it.offer.layerId, it.offer.layerName, it.offer.plan) }
+                val sideById = current.model.analysis.layers.associate { it.source.id.raw to it.semantic.side }
+                val midlineX = current.model.analysis.anchors.faceCenterX
+                splitItems.map {
+                    WorkspacePsdGuide.defaultSplit(
+                        it.offer.layerId,
+                        it.offer.layerName,
+                        it.offer.plan,
+                        sideById[it.offer.layerId] ?: Side.NONE,
+                        midlineX,
+                    )
+                }
             } else {
                 workLabel = "start.splits.scanning"
                 draft.defaultSplits(current)
