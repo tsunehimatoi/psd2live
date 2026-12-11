@@ -1,7 +1,6 @@
 package example
 
 import io.github.psd2live.algorithms.binding.*
-import org.umamo.runtime.model.ParameterId
 import kotlin.test.*
 
 class BrowRigTest {
@@ -23,11 +22,11 @@ class BrowRigTest {
         assertEquals(-4f, raised.second, 1e-5f)
         val points = floatArrayOf(center.first, center.second)
         val frame = Bounds(0f, 0f, 100f, 100f)
-        val grid = rig.grid(points, frame, ParameterId("browY"), ParameterId("browAngle"))
+        val grid = rig.grid(points, frame, "browY", "browAngle")
         assertEquals(2, grid.axes.size)
-        val shapes = rig.shapes(points, frame, ParameterId("browX"), ParameterId("browForm"),
-            ParameterId("eyeOpen"), true, ParameterId("smile"), ParameterId("spring"))
-        assertEquals(setOf("spring", "browX", "browForm", "eyeOpen", "smile"), shapes.map { it.parameterId.raw }.toSet())
+        val shapes = rig.shapes(points, frame, "browX", "browForm",
+            "eyeOpen", true, "smile", "spring")
+        assertEquals(setOf("spring", "browX", "browForm", "eyeOpen", "smile"), shapes.map { it.parameter }.toSet())
         assertContentEquals(floatArrayOf(center.first, center.second), points)
     }
 
@@ -39,7 +38,7 @@ class BrowRigTest {
         }
         val rig = BrowRig(fit(), 4f, BrowOptions()) { throw InterruptedException() }
         assertFailsWith<InterruptedException> {
-            rig.grid(floatArrayOf(10f, 10f), Bounds(0f, 0f, 100f, 100f), ParameterId("y"), ParameterId("a"))
+            rig.grid(floatArrayOf(10f, 10f), Bounds(0f, 0f, 100f, 100f), "y", "a")
         }
     }
 }

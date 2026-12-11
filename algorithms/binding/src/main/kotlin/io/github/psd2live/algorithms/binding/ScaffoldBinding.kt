@@ -3,41 +3,44 @@ package io.github.psd2live.algorithms.binding
 import io.github.psd2live.core.modifier.ModifierTarget
 import io.github.psd2live.core.modifier.ModifierModelChanges
 import io.github.psd2live.core.modifier.RigModifierInstance
-import io.github.psd2live.format.model.RigIR
-import org.umamo.edit.withOrgChildMoved
-import org.umamo.runtime.model.*
+import io.github.psd2live.format.eval.withDerivedRenderRoot
+import io.github.psd2live.format.eval.withOrgChildMoved
+import io.github.psd2live.format.model.*
 
 /** Builds deterministic binding hierarchy from captured static source frames. */
 object ScaffoldBinding {
     interface Source {
-        fun scaffoldFor(instance: RigModifierInstance, target: ModifierTarget, checkpoint: () -> Unit): PuppetModel
-        fun originalMaterial(actual: Drawable, desired: Drawable): Boolean
+        fun scaffoldFor(instance: RigModifierInstance, target: ModifierTarget, checkpoint: () -> Unit): RigIR
+        fun originalMaterial(actual: Mesh, desired: Mesh): Boolean
     }
 
     /** Read-only source adapter for callers that captured their templates and ordinary material meshes. */
-    class CapturedSource(templates: Map<String, PuppetModel>, materials: List<Drawable>) : Source {
+    class CapturedSource(templates: Map<String, RigIR>, materials: List<Mesh>) : Source {
         private val templates = templates.toMap()
         private val materials = materials.associateBy { it.id }
-        override fun scaffoldFor(instance: RigModifierInstance, target: ModifierTarget, checkpoint: () -> Unit): PuppetModel {
+        override fun scaffoldFor(instance: RigModifierInstance, target: ModifierTarget, checkpoint: () -> Unit): RigIR {
             checkpoint()
             return templates[target.id] ?: error("Missing captured scaffold for ${target.id}")
         }
-        override fun originalMaterial(actual: Drawable, desired: Drawable) =
+        override fun originalMaterial(actual: Mesh, desired: Mesh) =
             isOriginalMaterial(actual, desired, materials[actual.id])
     }
 
     /** Exact untouched material can use the source frame without inverse coordinate transport. */
-    fun isOriginalMaterial(actual: Drawable, desired: Drawable, original: Drawable?): Boolean {
-        val mesh = actual.mesh ?: return false
-        val base = original?.mesh ?: return false
-        val native = desired.mesh ?: return false
-        return actual.parentDeformerId == null && isZeroGrid(actual.geometryGrid) && actual.blendShapes.isEmpty() &&
-            mesh.positions.contentEquals(base.positions) && mesh.uvs.contentEquals(base.uvs) && mesh.indices.contentEquals(base.indices) &&
-            uvsMatch(mesh.uvs, native.uvs) && mesh.indices.contentEquals(native.indices)
+    fun isOriginalMaterial(actual: Mesh, desired: Mesh, original: Mesh?): Boolean {
+        val mesh = actual.geometry ?: return false
+        val base = original?.geometry ?: return false
+        val native = desired.geometry ?: return false
+        return actual.parent == null && isZeroGrid(actual.offsets) && actual.shapes.isEmpty() &&
+            mesh.positions.shared().contentEquals(base.positions.shared()) &&
+            mesh.uvs.shared().contentEquals(base.uvs.shared()) &&
+            mesh.indices.shared().contentEquals(base.indices.shared()) &&
+            uvsMatch(mesh.uvs.shared(), native.uvs.shared()) &&
+            mesh.indices.shared().contentEquals(native.indices.shared())
     }
 
-    private fun isZeroGrid(grid: KeyformGrid<MeshDeltaForm>?): Boolean =
-        grid == null || (grid.axes.isEmpty() && grid.cells.singleOrNull()?.form?.positionDeltas?.all { it == 0f } == true)
+    private fun isZeroGrid(grid: KeyGrid<MeshOffsets>?): Boolean =
+        grid == null || (grid.axes.isEmpty() && grid.cells.singleOrNull()?.form?.deltas?.shared()?.all { it == 0f } == true)
 
     private fun uvsMatch(a: FloatArray, b: FloatArray): Boolean =
         a.size == b.size && a.indices.all { kotlin.math.abs(a[it] - b[it]) <= 1e-4f }
@@ -47,7 +50,7 @@ object ScaffoldBinding {
     fun partId(instance: RigModifierInstance, mesh: String, canonical: String, shared: Boolean = instance.type == "rig.scaffold" && instance.version >= 2) =
         instance.outputAliases["shared/part:$canonical"] ?: instance.outputId(if (shared) "shared/part:$canonical" else "$mesh/part:$canonical")
 
-    fun apply(input: PuppetModel, instance: RigModifierInstance, source: Source, checkpoint: () -> Unit): PuppetModel =
+    fun apply(input: RigIR, instance: RigModifierInstance, source: Source, checkpoint: () -> Unit): RigIR =
         bind(input, instance, source, checkpoint, null)
 
     fun applyChanges(input: RigIR, instance: RigModifierInstance, source: Source, checkpoint: () -> Unit): ModifierModelChanges =
@@ -56,30 +59,30 @@ object ScaffoldBinding {
         }
 
     /** A deformer binding must keep the source visibility or whole-group alpha on the drawing. */
-    private fun sourceGroupMeshes(model: PuppetModel): Set<DrawableId> = buildSet {
+    private fun sourceGroupMeshes(model: RigIR): Set<String> = buildSet {
         val parts = model.parts.associateBy { it.id }
-        val visited = HashSet<PartId>()
+        val visited = HashSet<String>()
         fun preserve(part: Part) {
             if (!visited.add(part.id)) return
             for (child in part.children) when (child) {
-                is OrgChild.Drawable -> add(child.id)
-                is OrgChild.Part -> parts[child.id]?.let(::preserve)
+                is ChildRef.MeshRef -> add(child.id)
+                is ChildRef.PartRef -> parts[child.id]?.let(::preserve)
             }
         }
-        model.parts.filter { it.id.raw.startsWith("source-group:") && (it.isIsolated || !it.isVisible) }.forEach(::preserve)
+        model.parts.filter { it.id.startsWith("source-group:") && (it.groupMode == GroupMode.ISOLATED || !it.visible) }.forEach(::preserve)
     }
 
     private fun bind(
-        input: PuppetModel, instance: RigModifierInstance, source: Source, checkpoint: () -> Unit,
+        input: RigIR, instance: RigModifierInstance, source: Source, checkpoint: () -> Unit,
         writes: ScaffoldChanges.Writes?,
-    ): PuppetModel {
+    ): RigIR {
         var current = input
         if (instance.version >= 2) {
-            val parents = instance.targets.map { target -> current.drawables.single { it.id.raw == target.id }.parentDeformerId }.distinct()
+            val parents = instance.targets.map { target -> current.meshes.single { it.id == target.id }.parent }.distinct()
             require(parents.size == 1) { "A shared binding hierarchy requires targets in the same authored frame" }
         }
-        val emittedDeformers = HashSet<DeformerId>()
-        val emittedParts = HashSet<PartId>()
+        val emittedDeformers = HashSet<String>()
+        val emittedParts = HashSet<String>()
         val sourceGroupMeshes = sourceGroupMeshes(input)
         val sharedTemplate = if (instance.outputAliases.keys.any { it.startsWith("shared/deformer:") })
             source.scaffoldFor(instance, instance.targets.first(), checkpoint) else null
@@ -87,23 +90,23 @@ object ScaffoldBinding {
             checkpoint()
             val template = source.scaffoldFor(instance, target, checkpoint)
             val deformers = template.deformers.associateBy { it.id }
-            val partParents = template.parts.flatMap { part -> part.children.filterIsInstance<OrgChild.Part>().map { it.id to part.id } }.toMap()
-            val meshId = DrawableId(target.id)
-            val actual = current.drawables.single { it.id == meshId }
-            val upstreamParent = actual.parentDeformerId
-            val desired = requireNotNull(template.drawables.singleOrNull { it.id == meshId }) { "No binding scaffold for ${target.id}" }
-            val branch = LinkedHashSet<DeformerId>()
-            var ancestor = desired.parentDeformerId
+            val partParents = template.parts.flatMap { part -> part.children.filterIsInstance<ChildRef.PartRef>().map { it.id to part.id } }.toMap()
+            val meshId = target.id
+            val actual = current.meshes.single { it.id == meshId }
+            val upstreamParent = actual.parent
+            val desired = requireNotNull(template.meshes.singleOrNull { it.id == meshId }) { "No binding scaffold for ${target.id}" }
+            val branch = LinkedHashSet<String>()
+            var ancestor = desired.parent
             while (ancestor != null) {
                 require(branch.add(ancestor)) { "Cyclic source binding scaffold" }
                 ancestor = deformers.getValue(ancestor).parent
             }
             require(branch.isNotEmpty()) { "The source layer has no binding hierarchy: ${target.id}" }
-            val orgParent = template.parts.singleOrNull { OrgChild.Drawable(meshId) in it.children }?.id
-            val partBranch = LinkedHashSet<PartId>()
-            for (start in branch.mapNotNull { deformers.getValue(it).partId } + listOfNotNull(orgParent)) {
-                var part: PartId? = start
-                val seen = HashSet<PartId>()
+            val orgParent = template.parts.singleOrNull { ChildRef.MeshRef(meshId) in it.children }?.id
+            val partBranch = LinkedHashSet<String>()
+            for (start in branch.mapNotNull { deformers.getValue(it).part } + listOfNotNull(orgParent)) {
+                var part: String? = start
+                val seen = HashSet<String>()
                 while (part != null) {
                     require(seen.add(part)) { "Cyclic source part hierarchy" }
                     partBranch += part
@@ -111,25 +114,24 @@ object ScaffoldBinding {
                 }
             }
             if (sharedTemplate != null) partBranch += template.parts.filter {
-                "shared/part:${it.id.raw}" in instance.outputAliases
+                "shared/part:${it.id}" in instance.outputAliases
             }.map { it.id }
             val remap = ModelIdRemap(
-                deformers = branch.associateWith { DeformerId(deformerId(instance, target.id, it.raw)) },
-                parts = partBranch.associateWith { PartId(partId(instance, target.id, it.raw)) })
+                deformers = branch.associateWith { deformerId(instance, target.id, it) },
+                parts = partBranch.associateWith { partId(instance, target.id, it) })
             val clonedDeformers = template.deformers.filter { it.id in branch }.map { original ->
                 val cloned = remap.deformer(original)
                 if (original.parent != null || upstreamParent == null) cloned else {
                     require(cloned is Deformer.Warp) { "The binding scaffold root must be a Warp" }
-                    val grid = requireNotNull(cloned.geometryGrid)
+                    val grid = requireNotNull(cloned.lattice)
                     require(grid.axes.isEmpty() && grid.cells.size == 1) { "The binding scaffold must be static" }
-                    val points = grid.cells.single().form.controlPoints
+                    val points = grid.cells.single().form.points.shared()
                     val carried = BindingFrames.pointsInParent(current, actual, points, upstreamParent, instance.outputId("$meshId/frame"), checkpoint)
-                    cloned.copy(parent = upstreamParent, geometryGrid = KeyformGrid(emptyList(),
-                        listOf(KeyformCell(IntArray(0), WarpLatticeForm(carried)))))
+                    cloned.copy(parent = upstreamParent, lattice = KeyGrid.single(latticePoints(carried)))
                 }
             }
             val clonedParts = template.parts.filter { it.id in partBranch }.map { original ->
-                remap.part(original.copy(children = original.children.filter { it is OrgChild.Part && it.id in partBranch }))
+                remap.part(original.copy(children = original.children.filter { it is ChildRef.PartRef && it.id in partBranch }))
             }
             require(clonedDeformers.all { added -> current.deformers.none { it.id == added.id } ||
                 added.id in emittedDeformers && current.deformers.single { it.id == added.id } == added }) { "Binding scaffold output ID collision: ${instance.id}" }
@@ -142,20 +144,20 @@ object ScaffoldBinding {
                 part.copy(children = (part.children + next.children).distinct())
             } ?: part }
             current = current.copy(deformers = current.deformers + newDeformers, parts = parts + newParts,
-                rootChildren = (current.rootChildren + partBranch.filter { partParents[it] !in partBranch }.map { OrgChild.Part(remap.part(it)) }).distinct())
+                rootChildren = (current.rootChildren + partBranch.filter { partParents[it] !in partBranch }.map { ChildRef.PartRef(remap.part(it)) }).distinct())
                 .withDerivedRenderRoot()
-            val destination = remap.deformer(requireNotNull(desired.parentDeformerId))
-            current = if (source.originalMaterial(actual, desired)) current.copy(drawables = current.drawables.map {
-                if (it.id == meshId) it.copy(parentDeformerId = destination, mesh = desired.mesh, geometryGrid = desired.geometryGrid) else it
+            val destination = remap.deformer(requireNotNull(desired.parent))
+            current = if (source.originalMaterial(actual, desired)) current.copy(meshes = current.meshes.map {
+                if (it.id == meshId) it.copy(parent = destination, geometry = desired.geometry, offsets = desired.offsets) else it
             }) else {
-                val rebound = current.copy(drawables = current.drawables.map {
-                    if (it.id == meshId) it.copy(parentDeformerId = destination) else it
+                val rebound = current.copy(meshes = current.meshes.map {
+                    if (it.id == meshId) it.copy(parent = destination) else it
                 }).withDerivedRenderRoot()
-                if (actual.parentDeformerId != destination) BindingFrames.carriedToParent(current, rebound, meshId, checkpoint) else rebound
+                if (actual.parent != destination) BindingFrames.carriedToParent(current, rebound, meshId, checkpoint) else rebound
             }
             writes?.meshes?.add(meshId)
             if (orgParent != null && meshId !in sourceGroupMeshes) {
-                val child = OrgChild.Drawable(meshId)
+                val child = ChildRef.MeshRef(meshId)
                 if (writes != null) {
                     // Moving the target detaches every existing membership before attaching to the new part.
                     for (part in current.parts) {
@@ -168,13 +170,13 @@ object ScaffoldBinding {
         if (sharedTemplate != null) {
             val mesh = instance.targets.first().id
             val remap = ModelIdRemap(parts = sharedTemplate.parts.associate {
-                it.id to PartId(partId(instance, mesh, it.id.raw))
+                it.id to partId(instance, mesh, it.id)
             })
             val desiredParts = sharedTemplate.parts.map(remap::part).associateBy { it.id }
             val deformerOrder = instance.targets.flatMap { target -> sharedTemplate.deformers.mapIndexed { index, value ->
-                DeformerId(deformerId(instance, target.id, value.id.raw)) to index
+                deformerId(instance, target.id, value.id) to index
             } }.toMap()
-            fun ordered(children: List<OrgChild>, desired: List<OrgChild>) =
+            fun ordered(children: List<ChildRef>, desired: List<ChildRef>) =
                 children.filter { it !in desired } + desired.filter { it in children }
             current = current.copy(
                 deformers = current.deformers.filter { it.id !in emittedDeformers } +
@@ -192,5 +194,4 @@ object ScaffoldBinding {
         checkpoint()
         return current.withDerivedRenderRoot()
     }
-
 }

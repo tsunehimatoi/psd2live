@@ -1,14 +1,21 @@
 package io.github.psd2live.algorithms.binding
 
-import org.umamo.runtime.model.*
+import io.github.psd2live.format.model.ChannelValue
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.Ints
+import io.github.psd2live.format.model.KeyAxis
+import io.github.psd2live.format.model.KeyCell
+import io.github.psd2live.format.model.KeyGrid
+import io.github.psd2live.format.model.LatticePoints
+import io.github.psd2live.format.model.MeshOffsets
 
 /** Legacy eye motion in head-aligned source pixels, with offsets expressed in the scaffold parent. */
 object EyeLegacyMotion {
-    val leftOpen = ParameterId("ParamEyeLOpen")
-    val rightOpen = ParameterId("ParamEyeROpen")
-    val gazeX = ParameterId("ParamEyeBallX")
-    val gazeY = ParameterId("ParamEyeBallY")
-    val irisForm = ParameterId("ParamEyeBallForm")
+    const val leftOpen = "ParamEyeLOpen"
+    const val rightOpen = "ParamEyeROpen"
+    const val gazeX = "ParamEyeBallX"
+    const val gazeY = "ParamEyeBallY"
+    const val irisForm = "ParamEyeBallForm"
 
     data class Tuning(
         val blinkCorner: Float,
@@ -31,9 +38,9 @@ object EyeLegacyMotion {
         side: Side,
         faceCenterX: Float,
         checkpoint: () -> Unit = {},
-    ): KeyformGrid<MeshDeltaForm> {
+    ): KeyGrid<MeshOffsets> {
         val parameters = if (side == Side.NONE) listOf(leftOpen, rightOpen) else listOf(open(side))
-        val axes = parameters.map { KeyformAxis(it, floatArrayOf(0f, 1f)) }
+        val axes = parameters.map { KeyAxis(it, Floats.values(0f, 1f)) }
         val width = frame.width.coerceAtLeast(1e-4f)
         val height = frame.height.coerceAtLeast(1e-4f)
         val closed = FloatArray(positions.size)
@@ -44,14 +51,14 @@ object EyeLegacyMotion {
             closed[i + 1] = (y - positions[i + 1]) / height
         }
         // Native grids enumerate the last axis first. Open keys preserve the sign of zero.
-        val coordinates = if (side == Side.NONE) listOf(intArrayOf(0, 0), intArrayOf(0, 1), intArrayOf(1, 0), intArrayOf(1, 1))
-            else listOf(intArrayOf(0), intArrayOf(1))
-        return KeyformGrid(axes, coordinates.map { coordinate ->
+        val coordinates = if (side == Side.NONE) listOf(Ints.values(0, 0), Ints.values(0, 1), Ints.values(1, 0), Ints.values(1, 1))
+            else listOf(Ints.values(0), Ints.values(1))
+        return KeyGrid(axes, coordinates.map { coordinate ->
             val deltas = FloatArray(positions.size) { i ->
                 val axis = if (side == Side.NONE && positions[i - i % 2] < faceCenterX) 1 else 0
                 closed[i] * (1f - coordinate[axis])
             }
-            KeyformCell(coordinate, MeshDeltaForm(deltas))
+            KeyCell(coordinate, meshOffsets(deltas))
         })
     }
 
@@ -60,11 +67,12 @@ object EyeLegacyMotion {
         frame: Bounds,
         iris: ScaffoldMesh.Geometry.Iris,
         checkpoint: () -> Unit = {},
-    ): KeyformGrid<MeshDeltaForm> {
-        val keys = floatArrayOf(-1f, 0f, 1f)
+    ): KeyGrid<MeshOffsets> {
+        val keys = Floats.values(-1f, 0f, 1f)
         val width = frame.width.coerceAtLeast(1e-4f)
         val height = frame.height.coerceAtLeast(1e-4f)
-        return KeyformGrid(listOf(KeyformAxis(irisForm, keys)), keys.mapIndexed { index, key ->
+        return KeyGrid(listOf(KeyAxis(irisForm, keys)), (0 until keys.size).map { index ->
+            val key = keys[index]
             val deltas = FloatArray(positions.size)
             for (i in positions.indices step 2) {
                 if (i % 1024 == 0) checkpoint()
@@ -72,29 +80,31 @@ object EyeLegacyMotion {
                 deltas[i] = (x - positions[i]) / width
                 deltas[i + 1] = (y - positions[i + 1]) / height
             }
-            KeyformCell(intArrayOf(index), MeshDeltaForm(deltas))
+            KeyCell(Ints.values(index), meshOffsets(deltas))
         })
     }
 
-    fun gaze(tuning: Tuning): KeyformGrid<WarpLatticeForm> {
-        val keys = floatArrayOf(-1f, 0f, 1f)
-        return KeyformGrid(listOf(KeyformAxis(gazeX, keys), KeyformAxis(gazeY, keys)), buildList {
-            for ((xIndex, x) in keys.withIndex()) for ((yIndex, y) in keys.withIndex()) {
+    fun gaze(tuning: Tuning): KeyGrid<LatticePoints> {
+        val keys = Floats.values(-1f, 0f, 1f)
+        return KeyGrid(listOf(KeyAxis(gazeX, keys), KeyAxis(gazeY, keys)), buildList {
+            for (xIndex in 0 until keys.size) for (yIndex in 0 until keys.size) {
+                val x = keys[xIndex]
+                val y = keys[yIndex]
                 val points = FloatArray(18)
                 for (row in 0..2) for (column in 0..2) {
                     val i = (row * 3 + column) * 2
                     points[i] = column / 2f + x * tuning.gazeX / 100f
                     points[i + 1] = row / 2f - y * tuning.gazeY / 100f
                 }
-                add(KeyformCell(intArrayOf(xIndex, yIndex), WarpLatticeForm(points)))
+                add(KeyCell(Ints.values(xIndex, yIndex), latticePoints(points)))
             }
         })
     }
 
-    fun closedDrawing(side: Side): KeyformGrid<ChannelValue> {
-        val keys = floatArrayOf(0f, 1f)
-        return KeyformGrid(listOf(KeyformAxis(open(side), keys)), keys.mapIndexed { index, key ->
-            KeyformCell(intArrayOf(index), ChannelValue.Scalar(1f - key))
+    fun closedDrawing(side: Side): KeyGrid<ChannelValue> {
+        val keys = Floats.values(0f, 1f)
+        return KeyGrid(listOf(KeyAxis(open(side), keys)), (0 until keys.size).map { index ->
+            KeyCell(Ints.values(index), ChannelValue.Scalar(1f - keys[index]))
         })
     }
 

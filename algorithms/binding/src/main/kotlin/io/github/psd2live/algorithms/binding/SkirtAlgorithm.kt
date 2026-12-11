@@ -3,14 +3,8 @@ package io.github.psd2live.algorithms.binding
 import io.github.psd2live.algorithms.physics.PhysicsGroups
 import io.github.psd2live.algorithms.physics.RigPhysicsEdit
 import io.github.psd2live.core.modifier.*
-import io.github.psd2live.format.model.Floats
-import io.github.psd2live.format.model.Parameter
-import io.github.psd2live.format.model.PhysicsGroup
-import io.github.psd2live.format.model.RigIR
-import io.github.psd2live.format.model.Deformer as IrDeformer
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.format.model.*
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.*
 
 /** Binds each skirt's waistband, panel sway and hem flare in the live torso branch. */
 class SkirtAlgorithm : ReadingModifierAlgorithmPlugin {
@@ -52,7 +46,7 @@ class SkirtAlgorithm : ReadingModifierAlgorithmPlugin {
         val raw = ScaffoldMeshContext.decodeRawMeshes(input.context.resources.getValue("source_meshes"), checkpoint)
         val beforeParameters = input.parameters
         val parameters = linkedMapOf<String, Parameter>()
-        val warps = linkedMapOf<String, IrDeformer>()
+        val warps = linkedMapOf<String, Deformer>()
         val active = linkedMapOf<String, ChainMotion>()
         val meshes = buildList {
             for (target in selected) {
@@ -68,23 +62,20 @@ class SkirtAlgorithm : ReadingModifierAlgorithmPlugin {
                     blend = true, keys = Floats.values(-1f, 0f, 1f)))
                 val before = requireNotNull(input.mesh(id)) { "Missing skirt mesh: $id" }
                 val branch = input.parentsOfMesh(id)
-                val model = PuppetIr.toPuppet(RigIR(input.canvas, beforeParameters, deformers = branch, meshes = listOf(before)))
-                val mesh = model.drawables.single()
-                val anchor = DeformerId(ScaffoldBinding.deformerId(scaffold, id, ScaffoldHead.breathId.raw))
-                require(branch.any { it.id == anchor.raw }) { "Skirt $id requires the torso branch" }
-                val part = PartId(ScaffoldBinding.partId(scaffold, id, ScaffoldParts.Slot.BODY.id.raw))
-                val warpId = DeformerId(ScaffoldBinding.deformerId(instance, id, "SourceChain:${chain.key}", scaffold.version >= 2))
+                val model = RigIR(input.canvas, beforeParameters, deformers = branch, meshes = listOf(before))
+                val anchor = ScaffoldBinding.deformerId(scaffold, id, ScaffoldHead.breathId)
+                require(branch.any { it.id == anchor }) { "Skirt $id requires the torso branch" }
+                val part = ScaffoldBinding.partId(scaffold, id, ScaffoldParts.Slot.BODY.id)
+                val warpId = ScaffoldBinding.deformerId(instance, id, "SourceChain:${chain.key}", scaffold.version >= 2)
                 val native = warp(chain, warpId, layer.warpName, anchor, body, part, aliases)
-                val carrier = if (mesh.parentDeformerId == anchor) native else BindingFrames.reparent(model, mesh, native, anchor,
-                    mesh.parentDeformerId, instance.outputId("$id/carrier-frame"), checkpoint)
-                val encoded = PuppetIr.deformerToIr(carrier)
-                val existing = warps.putIfAbsent(encoded.id, encoded)
-                require(existing == null || existing == encoded) { "Conflicting shared skirt carrier: $warpId" }
+                val carrier = if (before.parent == anchor) native else BindingFrames.reparent(model, before, native, anchor,
+                    before.parent, instance.outputId("$id/carrier-frame"), checkpoint)
+                val existing = warps.putIfAbsent(carrier.id, carrier)
+                require(existing == null || existing == carrier) { "Conflicting shared skirt carrier: $warpId" }
                 val sourceMesh = raw.getValue(layer.id)
-                val moved = move(model, mesh, carrier, anchor, body, chain.frame, sourceMesh, checkpoint)
-                val geometry = PuppetIr.meshToIr(moved)
-                add(ModifierObjectUpdate(before, before.copy(parent = geometry.parent, geometry = geometry.geometry,
-                    offsets = geometry.offsets, shapes = geometry.shapes)))
+                val moved = move(model, before, carrier, anchor, body, chain.frame, sourceMesh, checkpoint)
+                add(ModifierObjectUpdate(before, before.copy(parent = moved.parent, geometry = moved.geometry,
+                    offsets = moved.offsets, shapes = moved.shapes)))
             }
         }
         val added = parameters.values.filter { candidate ->
@@ -102,23 +93,23 @@ class SkirtAlgorithm : ReadingModifierAlgorithmPlugin {
             parameterTree = nextTree.takeIf { it != tree }?.let { ModifierFieldChange(tree, it) })
     }
 
-    private fun move(model: PuppetModel, mesh: Drawable, carrier: Deformer.Warp, anchor: DeformerId, body: Bounds,
-                     frame: Bounds, raw: ScaffoldMesh.RawMesh, checkpoint: () -> Unit): Drawable {
-        val geometry = requireNotNull(mesh.mesh)
-        val next = mesh.copy(parentDeformerId = carrier.id)
-        fun normalized(bounds: Bounds) = FloatArray(raw.rigPositions.size) { i ->
+    private fun move(model: RigIR, mesh: Mesh, carrier: Deformer.Warp, anchor: String, body: Bounds,
+                     frame: Bounds, raw: ScaffoldMesh.RawMesh, checkpoint: () -> Unit): Mesh {
+        val geometry = requireNotNull(mesh.geometry)
+        val next = mesh.copy(parent = carrier.id)
+        fun normalized(bounds: Bounds) = Floats.wrap(FloatArray(raw.rigPositions.size) { i ->
             if (i % 2 == 0) (raw.rigPositions[i] - bounds.left) / bounds.width.coerceAtLeast(1e-4f)
             else (raw.rigPositions[i] - bounds.top) / bounds.height.coerceAtLeast(1e-4f)
+        })
+        if (mesh.parent == anchor && geometry.positions == normalized(body) &&
+            mesh.shapes.isEmpty() && mesh.offsets?.cells.orEmpty().all { it.form.deltas.shared().all { delta -> delta == 0f } }) {
+            return next.copy(geometry = MeshGeometry(normalized(frame), geometry.uvs, geometry.indices))
         }
-        if (mesh.parentDeformerId == anchor && geometry.positions.contentEquals(normalized(body)) &&
-            mesh.blendShapes.isEmpty() && mesh.geometryGrid?.cells.orEmpty().all { it.form.positionDeltas.all { delta -> delta == 0f } }) {
-            return next.copy(mesh = DrawableMesh(normalized(frame), geometry.uvs, geometry.indices))
-        }
-        val staged = model.copy(deformers = model.deformers + carrier, drawables = listOf(next))
-        return BindingFrames.carriedToParent(model, staged, mesh.id, checkpoint).drawables.single()
+        val staged = model.copy(deformers = model.deformers + carrier, meshes = listOf(next))
+        return BindingFrames.carriedToParent(model, staged, mesh.id, checkpoint).meshes.single()
     }
 
-    private fun warp(chain: ChainMotion, id: DeformerId, name: String, parent: DeformerId, body: Bounds, part: PartId,
+    private fun warp(chain: ChainMotion, id: String, name: String, parent: String, body: Bounds, part: String,
                      aliases: Map<String, String>): Deformer.Warp {
         val rows = ChainMotion.ROWS
         val columns = ChainMotion.COLUMNS
@@ -133,8 +124,8 @@ class SkirtAlgorithm : ReadingModifierAlgorithmPlugin {
         val shapes = chain.shapes(rest, rows, columns) { points -> FloatArray(points.size) { index ->
             if (index % 2 == 0) (points[index] - body.left) / body.width.coerceAtLeast(1e-4f)
             else (points[index] - body.top) / body.height.coerceAtLeast(1e-4f)
-        } }.map { it.copy(parameterId = ParameterId(aliases.getValue(it.parameterId.raw))) }
-        return carrier.copy(blendShapes = shapes)
+        } }.map { it.copy(parameter = aliases.getValue(it.parameter)) }
+        return carrier.copy(shapes = shapes)
     }
 
     private fun physics(input: ModifierEvaluationInput, instance: RigModifierInstance, active: Collection<ChainMotion>,

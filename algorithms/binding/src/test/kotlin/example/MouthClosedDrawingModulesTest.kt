@@ -1,13 +1,10 @@
 package example
 
 import io.github.psd2live.algorithms.binding.*
-import io.github.psd2live.bridge.PuppetIr
 import io.github.psd2live.core.modifier.*
+import io.github.psd2live.format.eval.IrDeformationEvaluator
 import io.github.psd2live.format.model.*
 import kotlinx.serialization.json.*
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.ParameterId
 import kotlin.math.abs
 import kotlin.math.sin
 import kotlin.test.*
@@ -39,7 +36,7 @@ class MouthClosedDrawingModulesTest {
             maskSources = listOf("opening"),
             sourceVertices = MouthFittedInputs.SourceVertices(resource,
                 raws.mapValues { (id, _) -> MouthFittedInputs.SourceVertexTarget(id, null) }))
-        val base = PuppetIr.toIr(MouthFittedAlgorithm().project(PuppetIr.toPuppet(input), raws.keys, source))
+        val base = MouthFittedAlgorithm().project(input, raws.keys, source)
         val targets = raws.keys.map { ModifierTarget("mesh", it) }
         val config = buildJsonObject { put("scaffold", "scaffold"); put("base", "base") }
         val providers = listOf(
@@ -48,14 +45,14 @@ class MouthClosedDrawingModulesTest {
         val follows = raws.mapValues { (id, _) -> if (id == "tongue") MouthRig.Follow.TONGUE else MouthRig.Follow.WHOLE_TIGHT }
         val vowelSource = source.copy(source = MouthSourceContext(fit, MouthOptions(vowels = true), null))
         val vowelContext = MouthVowelAlgorithm.context(vowelSource.encode(), follows,
-            MouthRig.VOWELS.associate { it.second.raw to it.first.toString() }, "Mouth").withUpstream(providers)
+            MouthRig.VOWELS.associate { it.second to it.first.toString() }, "Mouth").withUpstream(providers)
         val vowel = MouthVowelAlgorithm().changes(ModifierEvaluationInput(base, vowelContext),
             RigModifierInstance("vowels", "mouth.vowel", 2, targets, config = config)) {}.apply(base)
 
         val captureNames = listOf(MouthRig.MOUTH_X, MouthRig.PUCKER_WIDEN, MouthRig.SHRUG,
             MouthRig.PRESS_OPEN, MouthRig.FUNNEL, MouthRig.CORNER_L, MouthRig.CORNER_R,
             MouthRig.PUCKER_WIDEN_L, MouthRig.PUCKER_WIDEN_R, MouthRig.CHEEK_PUFF, MouthRig.JAW_OPEN)
-            .associate { it.raw to it.raw }
+            .associateWith { it }
         val captureSource = source.copy(source = MouthSourceContext(fit, MouthOptions(vowels = true, capture = true), null))
         val captureContext = MouthCaptureAlgorithm.context(captureSource.encode(), follows, emptySet(), captureNames, "Mouth")
             .withUpstream(providers)
@@ -67,24 +64,22 @@ class MouthClosedDrawingModulesTest {
             .withUpstream(providers + ModifierUpstreamCapability("mouth.capture", "mouth.capture", 2, targets, "capture", config))
         val captured = MouthTongueAlgorithm().changes(ModifierEvaluationInput(capture, tongueContext),
             RigModifierInstance("tongue", "mouth.tongue", 2, targets, config = tongueConfig)) {}.apply(capture)
-        val evaluator = CpuDeformationEvaluator()
-        fun pose(model: RigIR, vararg parameters: Pair<String, Float>) = evaluator.evaluate(PuppetIr.toPuppet(model),
-            parameters.associate { ParameterId(it.first) to it.second })
+        fun pose(model: RigIR, vararg parameters: Pair<String, Float>) = IrDeformationEvaluator.evaluate(model, parameters.toMap())
         val rest = pose(captured)
-        assertEquals(1f, rest.opacity.getValue(DrawableId("closed")), 1e-5f)
-        assertEquals(0f, rest.opacity.getValue(DrawableId("opening")), 1e-5f)
+        assertEquals(1f, rest.opacity.getValue("closed"), 1e-5f)
+        assertEquals(0f, rest.opacity.getValue("opening"), 1e-5f)
         for (axis in listOf("ParamA", "ParamMouthFunnel", "ParamMouthPressLipOpen", "ParamTongueOut")) {
             val opened = pose(captured, axis to 1f)
-            assertEquals(0f, opened.opacity.getValue(DrawableId("closed")), 1e-5f, axis)
-            assertTrue(opened.opacity.getValue(DrawableId("opening")) > .9f, axis)
-            val before = rest.worldPositions.getValue(DrawableId("opening"))
-            val after = opened.worldPositions.getValue(DrawableId("opening"))
+            assertEquals(0f, opened.opacity.getValue("closed"), 1e-5f, axis)
+            assertTrue(opened.opacity.getValue("opening") > .9f, axis)
+            val before = rest.worldPositions.getValue("opening")
+            val after = opened.worldPositions.getValue("opening")
             assertTrue(before.indices.any { abs(before[it] - after[it]) > .01f }, "$axis must actually open the mouth")
         }
         for (open in listOf(0f, .5f, 1f)) {
             val before = pose(vowel, "ParamMouthOpenY" to open)
             val after = pose(captured, "ParamMouthOpenY" to open)
-            for (id in raws.keys.map(::DrawableId)) {
+            for (id in raws.keys) {
                 before.worldPositions.getValue(id).indices.forEach { i ->
                     assertEquals(before.worldPositions.getValue(id)[i], after.worldPositions.getValue(id)[i], 1e-5f)
                 }
@@ -92,13 +87,13 @@ class MouthClosedDrawingModulesTest {
             }
         }
         val shifted = pose(captured, "ParamMouthX" to 1f)
-        assertTrue(rest.worldPositions.getValue(DrawableId("closed")).indices.any { i ->
-            abs(rest.worldPositions.getValue(DrawableId("closed"))[i] - shifted.worldPositions.getValue(DrawableId("closed"))[i]) > .01f
+        assertTrue(rest.worldPositions.getValue("closed").indices.any { i ->
+            abs(rest.worldPositions.getValue("closed")[i] - shifted.worldPositions.getValue("closed")[i]) > .01f
         }, "Closed artwork follows capture while visible")
         val extended = pose(captured, "ParamTongueOut" to 1f)
-        assertTrue(extended.opacity.getValue(DrawableId("tongue")) > .9f)
-        assertTrue(rest.worldPositions.getValue(DrawableId("tongue")).indices.any { i ->
-            abs(rest.worldPositions.getValue(DrawableId("tongue"))[i] - extended.worldPositions.getValue(DrawableId("tongue"))[i]) > .01f
+        assertTrue(extended.opacity.getValue("tongue") > .9f)
+        assertTrue(rest.worldPositions.getValue("tongue").indices.any { i ->
+            abs(rest.worldPositions.getValue("tongue")[i] - extended.worldPositions.getValue("tongue")[i]) > .01f
         }, "Tongue artwork must move when extended")
     }
 
@@ -172,7 +167,7 @@ class MouthClosedDrawingModulesTest {
             maskSources = listOf("cavity"),
             sourceVertices = MouthFittedInputs.SourceVertices(resource,
                 raws.mapValues { (id, _) -> MouthFittedInputs.SourceVertexTarget(id, null) }))
-        val base = PuppetIr.toIr(MouthFittedAlgorithm().project(PuppetIr.toPuppet(input), raws.keys, source))
+        val base = MouthFittedAlgorithm().project(input, raws.keys, source)
         val targets = raws.keys.map { ModifierTarget("mesh", it) }
         val config = buildJsonObject { put("scaffold", "scaffold"); put("base", "base") }
         val providers = listOf(
@@ -188,12 +183,12 @@ class MouthClosedDrawingModulesTest {
         } }
         val vowel = MouthVowelAlgorithm().changes(ModifierEvaluationInput(base, MouthVowelAlgorithm.context(
             source.copy(source = MouthSourceContext(fit, MouthOptions(vowels = true), null)).encode(),
-            follows, MouthRig.VOWELS.associate { it.second.raw to it.first.toString() }, "Mouth").withUpstream(providers)),
+            follows, MouthRig.VOWELS.associate { it.second to it.first.toString() }, "Mouth").withUpstream(providers)),
             RigModifierInstance("vowels", "mouth.vowel", 2, targets, config = config)) {}.apply(base)
         val captureNames = listOf(MouthRig.MOUTH_X, MouthRig.PUCKER_WIDEN, MouthRig.SHRUG,
             MouthRig.PRESS_OPEN, MouthRig.FUNNEL, MouthRig.CORNER_L, MouthRig.CORNER_R,
             MouthRig.PUCKER_WIDEN_L, MouthRig.PUCKER_WIDEN_R, MouthRig.CHEEK_PUFF, MouthRig.JAW_OPEN)
-            .associate { it.raw to it.raw }
+            .associateWith { it }
         val capture = MouthCaptureAlgorithm().changes(ModifierEvaluationInput(vowel, MouthCaptureAlgorithm.context(
             source.copy(source = MouthSourceContext(fit, MouthOptions(vowels = true, capture = true), null)).encode(),
             follows, setOf("upperLip", "lowerLip"), captureNames, "Mouth").withUpstream(providers)),
@@ -211,10 +206,9 @@ class MouthClosedDrawingModulesTest {
         assertTrue(tongue.parts.single { it.id == "part:mouth" }.children.any { it == ChildRef.MeshRef(copyId) })
         assertTrue(tongue.renderRoot.children.any { (it as? RenderMesh)?.id == copyId })
 
-        val evaluator = CpuDeformationEvaluator()
         for (axis in listOf("ParamMouthOpenY" to 1f, "ParamA" to 1f, "ParamMouthFunnel" to 1f, "ParamTongueOut" to 1f)) {
-            val evaluated = evaluator.evaluate(PuppetIr.toPuppet(tongue), mapOf(ParameterId(axis.first) to axis.second))
-            assertEquals(0f, evaluated.opacity.getValue(DrawableId("hiddenTongue")), 1e-6f,
+            val evaluated = IrDeformationEvaluator.evaluate(tongue, mapOf(axis.first to axis.second))
+            assertEquals(0f, evaluated.opacity.getValue("hiddenTongue"), 1e-6f,
                 "Zero-opacity layer must remain invisible for ${axis.first}")
         }
     }
@@ -251,7 +245,7 @@ class MouthClosedDrawingModulesTest {
         val follows = mapOf("mouth" to MouthRig.Follow.WHOLE_TIGHT)
         val vowelResult = MouthVowelAlgorithm().changes(ModifierEvaluationInput(input,
             MouthVowelAlgorithm.context(fallback.encode(), follows,
-                MouthRig.VOWELS.associate { it.second.raw to it.first.toString() }, "Mouth").withUpstream(providers)),
+                MouthRig.VOWELS.associate { it.second to it.first.toString() }, "Mouth").withUpstream(providers)),
             RigModifierInstance("vowels", "mouth.vowel", 2, targets, config = config)) {}.apply(input)
         assertEquals(input.meshes, vowelResult.meshes)
         assertTrue(vowelResult.parameters.any { it.id == "ParamA" })
@@ -259,7 +253,7 @@ class MouthClosedDrawingModulesTest {
         val captureNames = listOf(MouthRig.MOUTH_X, MouthRig.PUCKER_WIDEN, MouthRig.SHRUG,
             MouthRig.PRESS_OPEN, MouthRig.FUNNEL, MouthRig.CORNER_L, MouthRig.CORNER_R,
             MouthRig.PUCKER_WIDEN_L, MouthRig.PUCKER_WIDEN_R, MouthRig.CHEEK_PUFF, MouthRig.JAW_OPEN)
-            .associate { it.raw to it.raw }
+            .associateWith { it }
         val captureResult = MouthCaptureAlgorithm().changes(ModifierEvaluationInput(input,
             MouthCaptureAlgorithm.context(fallback.encode(), follows, emptySet(),
                 captureNames, "Mouth").withUpstream(providers)),

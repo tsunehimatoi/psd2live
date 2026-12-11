@@ -194,16 +194,15 @@ class MouthLayeredCoordinatesTest {
         val frameBounds = Bounds(-60f, -40f, 120f, 80f)
         // Closed-drawn upper lip cover extends down to the seam (y = 0) across the middle.
         val closedUpperCover = floatArrayOf(-20f, -20f, 0f, -20f, 20f, -20f, -20f, 0f, 0f, 0f, 20f, 0f)
-        val grid = rig.grid(closedUpperCover, frameBounds, org.umamo.runtime.model.ParameterId("ParamMouthForm"),
-            org.umamo.runtime.model.ParameterId("ParamMouthOpenY"), MouthRig.Follow.UPPER_LIP)
+        val grid = rig.grid(closedUpperCover, frameBounds, "ParamMouthForm", "ParamMouthOpenY", MouthRig.Follow.UPPER_LIP)
         val shutCell = grid.cells.single {
             grid.axes[0].keys[it.coordinate[0]] == 0f && grid.axes[1].keys[it.coordinate[1]] == 0f
         }
-        for (d in shutCell.form.positionDeltas) assertEquals(0f, d, 1e-5f)
+        for (d in shutCell.form.deltas.shared()) assertEquals(0f, d, 1e-5f)
         val openCell = grid.cells.single {
             grid.axes[0].keys[it.coordinate[0]] == 0f && grid.axes[1].keys[it.coordinate[1]] == 1f
         }
-        val midBottomNewY = closedUpperCover[9] + openCell.form.positionDeltas[9] * frameBounds.height
+        val midBottomNewY = closedUpperCover[9] + openCell.form.deltas[9] * frameBounds.height
         assertTrue(midBottomNewY < -8f, "Closed-drawn upper lip cover must lift clear of cavity at open=1: y=$midBottomNewY")
     }
 }

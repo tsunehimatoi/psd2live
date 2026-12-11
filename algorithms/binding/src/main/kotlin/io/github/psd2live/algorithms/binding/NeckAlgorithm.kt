@@ -1,13 +1,11 @@
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*
+import io.github.psd2live.format.eval.VertexSource
+import io.github.psd2live.format.eval.colorAt
+import io.github.psd2live.format.eval.meshGridDefaultDeltas
+import io.github.psd2live.format.eval.scalarAt
 import io.github.psd2live.format.model.*
-import io.github.psd2live.bridge.PuppetIr
-import org.umamo.edit.VertexSource
-import org.umamo.runtime.eval.colorAt
-import org.umamo.runtime.eval.meshGridDefaultDeltas
-import org.umamo.runtime.eval.scalarAt
-import org.umamo.runtime.model.FormChannel
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -33,15 +31,12 @@ class NeckAlgorithm : ReadingModifierAlgorithmPlugin {
             val geometry = mesh.geometry ?: return@mapNotNull null
             val original = raw.getValue(target.sourceMesh)
             val correspondence = correspondence(original, geometry, checkpoint)
-            val drawable = PuppetIr.toPuppet(RigIR(input.canvas, emptyList(), meshes = listOf(mesh))).drawables.single()
-            val defaults = { id: org.umamo.runtime.model.ParameterId -> input.parameter(id.raw)?.default ?: 0f }
-            val base = meshGridDefaultDeltas(drawable, defaults) ?: FloatArray(geometry.positions.size)
-            val order = drawable.channelGrids.scalarAt(FormChannel.DRAW_ORDER, mesh.drawOrder, defaults)
-            val opacity = drawable.channelGrids.scalarAt(FormChannel.OPACITY, mesh.opacity, defaults)
-            fun rgb(channel: FormChannel, fallback: org.umamo.runtime.model.ColorRgb): Rgb =
-                drawable.channelGrids.colorAt(channel, fallback, defaults).let { Rgb(it.red, it.green, it.blue) }
-            val multiply = rgb(FormChannel.MULTIPLY_COLOR, drawable.multiplyColor)
-            val screen = rgb(FormChannel.SCREEN_COLOR, drawable.screenColor)
+            val defaults = { id: String -> input.parameter(id)?.default ?: 0f }
+            val base = meshGridDefaultDeltas(mesh, defaults) ?: FloatArray(geometry.positions.size)
+            val order = mesh.channels.scalarAt(Channel.DRAW_ORDER, mesh.drawOrder, defaults)
+            val opacity = mesh.channels.scalarAt(Channel.OPACITY, mesh.opacity, defaults)
+            val multiply = mesh.channels.colorAt(Channel.MULTIPLY_COLOR, mesh.multiply, defaults)
+            val screen = mesh.channels.colorAt(Channel.SCREEN_COLOR, mesh.screen, defaults)
             val coordinates by lazy { BindingCoordinates.forMesh(input, mesh.id, checkpoint = checkpoint) }
             val local by lazy { FloatArray(base.size) { geometry.positions[it] + base[it] } }
             val canvas by lazy { coordinates.toCanvas(local) }

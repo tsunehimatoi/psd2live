@@ -6,7 +6,6 @@ import io.github.psd2live.core.fit.TurnStyle
 import io.github.psd2live.core.modifier.ModifierAlgorithmContext
 import io.github.psd2live.core.modifier.ModifierAlgorithmResource
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.DeformerId
 
 /**
  * depth_turn/1 measures positions in aligned head pixels. The model input is the native, pre-lowering output
@@ -18,7 +17,7 @@ data class DepthTurnInputs(
     val centerY: Float, val radiusX: Float, val radiusY: Float, val chinY: Float,
     val shellTurn: Float, val shellDepth: Float, val style: TurnStyle.Setting,
     val landmarks: FaceLandmarks, val fittedEyes: Set<String>, val fittedBrows: Set<String>,
-    val frames: Map<DeformerId, Bounds>, val layers: Map<String, Layer>,
+    val frames: Map<String, Bounds>, val layers: Map<String, Layer>,
     val leanDown: Float, val leanUp: Float,
     val mouthWarp: DepthTurnMouthWarp? = null,
     val mouth: MouthSourceContext? = null, val mouthChin: Float = .6f,
@@ -66,7 +65,7 @@ data class DepthTurnInputs(
             put("measures", floatMap(landmarks.measures))
             put("eyes", JsonArray(fittedEyes.sorted().map(::JsonPrimitive)))
             put("brows", JsonArray(fittedBrows.sorted().map(::JsonPrimitive)))
-            putJsonObject("frames") { frames.forEach { (id, bounds) -> put(id.raw, bounds.json()) } }
+            putJsonObject("frames") { frames.forEach { (id, bounds) -> put(id, bounds.json()) } }
             putJsonObject("layers") {
                 layers.forEach { (id, layer) -> putJsonObject(id) {
                     put("tag", layer.tag); layer.role?.let { put("role", it) }; put("frame", layer.frame.json())
@@ -134,7 +133,7 @@ data class DepthTurnInputs(
                 TurnStyle.Setting(style.getValue("turn").number(), style.getValue("look").number(),
                     style.getValue("sliders").floatMap(), style.getValue("hair").floatMap(), style["preset"]?.jsonPrimitive?.content),
                 FaceLandmarks(points, contour, values.getValue("measures").floatMap()), sides("eyes"), sides("brows"),
-                values.getValue("frames").jsonObject.map { (id, frame) -> DeformerId(id) to frame.bounds() }.toMap(),
+                values.getValue("frames").jsonObject.mapValues { (_, frame) -> frame.bounds() },
                 layers, lean[0], lean[1], mouthWarp, mouth, values["mouthChin"]?.number() ?: .6f, source,
                 values.getValue("shapeName").jsonPrimitive.content, values.getValue("turnName").jsonPrimitive.content)
         }

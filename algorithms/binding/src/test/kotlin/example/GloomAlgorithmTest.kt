@@ -5,8 +5,6 @@ import io.github.psd2live.algorithms.binding.GloomInputs
 import io.github.psd2live.algorithms.binding.MoodBinding
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.format.model.*
-import io.github.psd2live.bridge.PuppetIr
-import org.umamo.runtime.model.ParameterId
 import kotlin.test.*
 
 class GloomAlgorithmTest {
@@ -28,19 +26,18 @@ class GloomAlgorithmTest {
     @Test fun channelsMatchLegacyMoodWithAndWithoutCheek() {
         for (withCheek in listOf(false, true)) {
             val definitions = if (withCheek) listOf(cheek, gloom) else listOf(gloom)
-            val raw = RigIR(canvas, definitions.dropLast(1), meshes = listOf(face, light, other))
-            val source = PuppetIr.toPuppet(raw)
-            val influences = mapOf(source.drawables[0].id to MoodBinding.Influence(.06f, 1f, false),
-                source.drawables[1].id to MoodBinding.Influence(0f, 0f, true))
+            val source = RigIR(canvas, definitions.dropLast(1), meshes = listOf(face, light, other))
+            val influences = mapOf(source.meshes[0].id to MoodBinding.Influence(.06f, 1f, false),
+                source.meshes[1].id to MoodBinding.Influence(0f, 0f, true))
             val binding = MoodBinding({ _, _ -> error("Neutral fixture has no carriers") })
-            val legacy = binding.evaluate(source, PuppetIr.toPuppet(RigIR(canvas, definitions)).parameters,
-                definitions.withIndex().associate { ParameterId(it.value.id) to it.index }, emptySet(), influences, withCheek, true)
+            val legacy = binding.evaluate(source, definitions,
+                definitions.withIndex().associate { it.value.id to it.index }, emptySet(), influences, withCheek, true)
             val prior = binding.evaluate(source, source.parameters, emptyMap(), emptySet(), influences, withCheek, false)
-            val input = raw.copy(meshes = prior.model.drawables.map(PuppetIr::meshToIr))
+            val input = source.copy(meshes = prior.model.meshes)
             val changes = GloomAlgorithm().changes(input, instance, context(withCheek)) {}
             assertEquals(setOf("parameter", "hierarchy", "mesh"), changes.writeKinds())
             val actual = changes.apply(input)
-            assertEquals(legacy.model.drawables.map(PuppetIr::meshToIr).map { it.channels }, actual.meshes.map { it.channels })
+            assertEquals(legacy.model.meshes.map { it.channels }, actual.meshes.map { it.channels })
             assertEquals(definitions, actual.parameters)
             assertEquals("face-parameters", (actual.parameterTree.last() as ParameterNode.Group).id)
             assertSame(input.meshes.last(), actual.meshes.last())

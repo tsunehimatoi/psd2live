@@ -1,6 +1,11 @@
 package io.github.psd2live.algorithms.binding
 
-import org.umamo.runtime.model.*
+import io.github.psd2live.format.model.Deformer
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.Ints
+import io.github.psd2live.format.model.KeyAxis
+import io.github.psd2live.format.model.KeyCell
+import io.github.psd2live.format.model.KeyGrid
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.pow
@@ -55,12 +60,12 @@ data class DepthTurnMouthWarp(
                     points[point++] = left + u * width + (x + dx) / parentWidth
                     points[point++] = top + v * height + (y + dy) / parentHeight
                 }
-                add(KeyformCell(intArrayOf(xi, yi), WarpLatticeForm(points)))
+                add(KeyCell(Ints.values(xi, yi), latticePoints(points)))
             }
         }
-        return warp.copy(geometryGrid = KeyformGrid(listOf(
-            KeyformAxis(ParameterId("ParamAngleX"), HeadTurn.YAW_KEYS),
-            KeyformAxis(ParameterId("ParamAngleY"), HeadTurn.PITCH_KEYS),
+        return warp.copy(lattice = KeyGrid(listOf(
+            KeyAxis("ParamAngleX", Floats.wrap(HeadTurn.YAW_KEYS)),
+            KeyAxis("ParamAngleY", Floats.wrap(HeadTurn.PITCH_KEYS)),
         ), cells))
     }
 

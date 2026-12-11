@@ -6,9 +6,9 @@ import io.github.psd2live.algorithms.physics.PhysicsSourceType
 import io.github.psd2live.algorithms.physics.RigPhysicsEdit
 import io.github.psd2live.algorithms.physics.PhysicsSegment
 import io.github.psd2live.algorithms.physics.PhysicsNormalization
-import org.umamo.runtime.model.BlendShapeBinding
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.WarpForm
+import io.github.psd2live.format.model.BlendBinding
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.LatticeShape
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
@@ -55,9 +55,9 @@ data class ChainMotion(
 	private fun region(j: Int) = if (regions == 1) "" else REGION_NAMES[j]
 
 	/** The parameter of segment [k] of region [j], root first. */
-	fun segment(j: Int, k: Int) = ParameterId("$stem${region(j)}${k + 1}")
-	val bounce: ParameterId get() = ParameterId("${stem}Y")
-	val parameters: List<ParameterId> get() = (0 until regions).flatMap { j -> (0 until kind.segments).map { segment(j, it) } } + bounce
+	fun segment(j: Int, k: Int): String = "$stem${region(j)}${k + 1}"
+	val bounce: String get() = "${stem}Y"
+	val parameters: List<String> get() = (0 until regions).flatMap { j -> (0 until kind.segments).map { segment(j, it) } } + bounce
 
 	private val upward: Boolean get() = kind == ChainKind.AHOGE || kind == ChainKind.EAR
 
@@ -123,22 +123,23 @@ data class ChainMotion(
 	}
 
 	/** The chain's additive shapes on its warp: each segment of each region at ±1, the bounce at ±1. [toParent] maps rig points to the warp's parent space. */
-	fun shapes(rest: FloatArray, rows: Int, columns: Int, toParent: (FloatArray) -> FloatArray): List<BlendShapeBinding<WarpForm>> = buildList {
+	fun shapes(rest: FloatArray, rows: Int, columns: Int, toParent: (FloatArray) -> FloatArray): List<BlendBinding<LatticeShape>> = buildList {
 		val n = kind.segments
 		fun ramp(t: Float, k: Int) = (t * n - k).coerceIn(0f, 1f)
 		// A soft strand bends mostly near its tip, a stiff one evenly.
 		fun profile(t: Float) = t + (t * t - t) * softness
 		val sign = if (upward) -1f else 1f
+		val keys = Floats.values(-1f, 0f, 1f)
 		for (j in 0 until regions) for (k in 0 until n) {
 			val forms = listOf(-1f, 0f, 1f).map { value ->
-				if (value == 0f) null else WarpForm(toParent(bent(rest, rows, columns, { u, t ->
+				if (value == 0f) null else latticeShape(toParent(bent(rest, rows, columns, { u, t ->
 					sign * value * kind.swing * strength * weight(j, u) * ramp(profile(t), k)
 				}, 0f)))
 			}
-			add(BlendShapeBinding(segment(j, k), floatArrayOf(-1f, 0f, 1f), 1, forms))
+			add(BlendBinding(segment(j, k), keys, 1, forms))
 		}
-		add(BlendShapeBinding(bounce, floatArrayOf(-1f, 0f, 1f), 1, listOf(-1f, 0f, 1f).map { value ->
-			if (value == 0f) null else WarpForm(toParent(if (kind == ChainKind.SKIRT) flared(rest, rows, columns, value * kind.bounce * strength)
+		add(BlendBinding(bounce, keys, 1, listOf(-1f, 0f, 1f).map { value ->
+			if (value == 0f) null else latticeShape(toParent(if (kind == ChainKind.SKIRT) flared(rest, rows, columns, value * kind.bounce * strength)
 				else bent(rest, rows, columns, { _, _ -> 0f }, value * kind.bounce * strength)))
 		}))
 	}

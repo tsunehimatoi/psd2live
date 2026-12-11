@@ -1,12 +1,13 @@
 package io.github.psd2live.algorithms.binding
 
-import org.umamo.runtime.model.BlendShapeBinding
-import org.umamo.runtime.model.KeyformAxis
-import org.umamo.runtime.model.KeyformCell
-import org.umamo.runtime.model.KeyformGrid
-import org.umamo.runtime.model.MeshDeltaForm
-import org.umamo.runtime.model.MeshForm
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.format.model.BlendBinding
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.Ints
+import io.github.psd2live.format.model.KeyAxis
+import io.github.psd2live.format.model.KeyCell
+import io.github.psd2live.format.model.KeyGrid
+import io.github.psd2live.format.model.MeshOffsets
+import io.github.psd2live.format.model.MeshShape
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -123,62 +124,62 @@ class BrowRig(val fit: BrowFit, private val lift: Float, private val options: Br
 	}
 
 	/** The brow's grid: its height by its angle (when `brow.shape` is on). Deltas are over the parent [frame]. */
-	fun grid(positions: FloatArray, frame: Bounds, browY: ParameterId, browAngle: ParameterId): KeyformGrid<MeshDeltaForm> {
+	fun grid(positions: FloatArray, frame: Bounds, browY: String, browAngle: String): KeyGrid<MeshOffsets> {
         checkpoint()
 		val axes = gridAxes(browY, browAngle)
-		val ys = axes.first().keys
-		val angles = axes.getOrNull(1)?.keys
-		val cells = ArrayList<KeyformCell<MeshDeltaForm>>()
+		val ys = axes.first().keys.shared()
+		val angles = axes.getOrNull(1)?.keys?.shared()
+		val cells = ArrayList<KeyCell<MeshOffsets>>()
 		for ((a, angle) in (angles ?: floatArrayOf(0f)).withIndex()) for ((i, y) in ys.withIndex()) {
-			cells += KeyformCell(if (angles != null) intArrayOf(i, a) else intArrayOf(i), form(positions, frame) { px, py -> delta(px, py, y = y, angle = angle) })
+			cells += KeyCell(Ints.wrap(if (angles != null) intArrayOf(i, a) else intArrayOf(i)), form(positions, frame) { px, py -> delta(px, py, y = y, angle = angle) })
 		}
-		return KeyformGrid(axes, cells)
+		return KeyGrid(axes, cells)
 	}
 
-	internal fun gridAxes(browY: ParameterId, browAngle: ParameterId): List<KeyformAxis> = buildList {
-		add(KeyformAxis(browY, floatArrayOf(-1f, 0f, 1f)))
-		if (options.shape) add(KeyformAxis(browAngle, floatArrayOf(-1f, -0.5f, 0f, 0.5f, 1f)))
+	internal fun gridAxes(browY: String, browAngle: String): List<KeyAxis> = buildList {
+		add(KeyAxis(browY, Floats.values(-1f, 0f, 1f)))
+		if (options.shape) add(KeyAxis(browAngle, Floats.values(-1f, -0.5f, 0f, 0.5f, 1f)))
 	}
 
 	/** The brow's additive shapes: sideways and form (`brow.shape`), the blink's dip and a widened eye's lift (`brow.blink`). */
-	fun shapes(positions: FloatArray, frame: Bounds, browX: ParameterId, browForm: ParameterId, eyeOpen: ParameterId, wide: Boolean,
-	           eyeSmile: ParameterId? = null, spring: ParameterId? = null): List<BlendShapeBinding<MeshForm>> = buildList {
+	fun shapes(positions: FloatArray, frame: Bounds, browX: String, browForm: String, eyeOpen: String, wide: Boolean,
+	           eyeSmile: String? = null, spring: String? = null): List<BlendBinding<MeshShape>> = buildList {
         checkpoint()
-		fun shape(f: (Float, Float) -> Pair<Float, Float>) = MeshForm(form(positions, frame, f).positionDeltas)
+		fun shape(f: (Float, Float) -> Pair<Float, Float>) = meshShape(form(positions, frame, f).deltas.shared())
 		// The brow's overshoot as it stops (`brow.spring`): a pendulum on its height and angle bobs it a little.
-		if (options.spring && spring != null) add(BlendShapeBinding(spring, floatArrayOf(-1f, 0f, 1f), 1,
+		if (options.spring && spring != null) add(BlendBinding(spring, Floats.values(-1f, 0f, 1f), 1,
 			listOf(shape { x, y -> delta(x, y, y = -0.18f) }, null, shape { x, y -> delta(x, y, y = 0.18f) })))
 		if (options.shape) {
-			add(BlendShapeBinding(browX, floatArrayOf(-1f, 0f, 1f), 1, listOf(shape { x, y -> delta(x, y, x = -1f) }, null, shape { x, y -> delta(x, y, x = 1f) })))
-			add(BlendShapeBinding(browForm, floatArrayOf(-1f, 0f, 1f), 1, listOf(shape { x, y -> delta(x, y, form = -1f) }, null, shape { x, y -> delta(x, y, form = 1f) })))
+			add(BlendBinding(browX, Floats.values(-1f, 0f, 1f), 1, listOf(shape { x, y -> delta(x, y, x = -1f) }, null, shape { x, y -> delta(x, y, x = 1f) })))
+			add(BlendBinding(browForm, Floats.values(-1f, 0f, 1f), 1, listOf(shape { x, y -> delta(x, y, form = -1f) }, null, shape { x, y -> delta(x, y, form = 1f) })))
 		}
 		if (options.blink) addAll(blinkShapes(positions, frame, eyeOpen, if (wide) 2f else 1f, eyeSmile))
 	}
 
-	internal fun blinkShapes(positions: FloatArray, frame: Bounds, eyeOpen: ParameterId, maxOpen: Float,
-	                         eyeSmile: ParameterId?): List<BlendShapeBinding<MeshForm>> = buildList {
+	internal fun blinkShapes(positions: FloatArray, frame: Bounds, eyeOpen: String, maxOpen: Float,
+	                         eyeSmile: String?): List<BlendBinding<MeshShape>> = buildList {
 		checkpoint()
-		fun shape(f: (Float, Float) -> Pair<Float, Float>) = MeshForm(form(positions, frame, f).positionDeltas)
+		fun shape(f: (Float, Float) -> Pair<Float, Float>) = meshShape(form(positions, frame, f).deltas.shared())
 		val closed = shape { x, y -> delta(x, y, dip = 0.25f * options.blinkDip) }
 		// Stop at the live range and retain the interpolation of the original 1..2 widening motion.
 		val opening = if (maxOpen > 1f) {
 			val widened = shape { x, y -> delta(x, y, y = 0.6f * (maxOpen - 1f)) }
-			BlendShapeBinding(eyeOpen, floatArrayOf(0f, 1f, maxOpen), 1, listOf(closed, null, widened))
+			BlendBinding(eyeOpen, Floats.values(0f, 1f, maxOpen), 1, listOf(closed, null, widened))
 		} else {
-			BlendShapeBinding(eyeOpen, floatArrayOf(0f, 1f), 1, listOf(closed, null))
+			BlendBinding(eyeOpen, Floats.values(0f, 1f), 1, listOf(closed, null))
 		}
 		add(opening)
 		// A smile closing the eye lifts the brow back, past the blink's dip.
-		if (eyeSmile != null) add(BlendShapeBinding(eyeSmile, floatArrayOf(0f, 1f), 0, listOf(null, shape { x, y -> delta(x, y, y = 0.35f) })))
+		if (eyeSmile != null) add(BlendBinding(eyeSmile, Floats.values(0f, 1f), 0, listOf(null, shape { x, y -> delta(x, y, y = 0.35f) })))
 	}
 
-	private fun form(positions: FloatArray, frame: Bounds, f: (Float, Float) -> Pair<Float, Float>): MeshDeltaForm {
+	private fun form(positions: FloatArray, frame: Bounds, f: (Float, Float) -> Pair<Float, Float>): MeshOffsets {
 		val out = FloatArray(positions.size)
 		for (i in positions.indices step 2) {
             checkpoint()
 			val (dx, dy) = f(positions[i], positions[i + 1])
 			out[i] = dx / frame.width.coerceAtLeast(1e-4f); out[i + 1] = dy / frame.height.coerceAtLeast(1e-4f)
 		}
-		return MeshDeltaForm(out)
+		return meshOffsets(out)
 	}
 }

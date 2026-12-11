@@ -4,12 +4,11 @@ import io.github.psd2live.algorithms.physics.PhysicsGroups
 import io.github.psd2live.algorithms.physics.RigPhysicsEdit
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.format.compile.RigIrBinary
-import io.github.psd2live.format.model.Parameter
+import io.github.psd2live.format.model.Mesh
+import io.github.psd2live.format.model.ParameterNode
 import io.github.psd2live.format.model.PhysicsGroup
 import io.github.psd2live.format.model.RigIR
-import io.github.psd2live.bridge.PuppetIr
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.*
 
 /**
  * Shared transition worker algorithm for binding modifiers. When source before/after transitions
@@ -48,17 +47,17 @@ class BindingTransitionAlgorithm(
         context: ModifierAlgorithmContext,
         checkpoint: () -> Unit,
     ): ModifierModelChanges {
-        fun phase(name: String) = PuppetIr.toPuppet(RigIrBinary.decode(context.resources.getValue(name).read()))
+        fun phase(name: String) = RigIrBinary.decode(context.resources.getValue(name).read())
         val prior = phase("before")
         val after = phase("after")
         val oldParameters = prior.parameters.mapTo(hashSetOf()) { it.id }
         val controls = after.parameters.filterNot { it.id in oldParameters }
         val groupName = context.values["group"]?.jsonPrimitive?.contentOrNull
         val desired = if (groupName == null) after else after.copy(
-            parameterTree = listOf(ParameterNode.Group(ParameterGroupId("ParamGroupPhysics"), groupName, true, controls.map { ParameterNode.Param(it.id) }))
+            parameterTree = listOf(ParameterNode.Group("ParamGroupPhysics", groupName, true, controls.map { ParameterNode.Param(it.id) }))
         )
-        val ids = prior.drawables.mapTo(linkedSetOf()) { it.id.raw }
-        require(ids.isNotEmpty() && ids == desired.drawables.mapTo(linkedSetOf()) { it.id.raw } &&
+        val ids = prior.meshes.mapTo(linkedSetOf()) { it.id }
+        require(ids.isNotEmpty() && ids == desired.meshes.mapTo(linkedSetOf()) { it.id } &&
             ids.all { ModifierTarget("mesh", it) in instance.targets }) {
             "Invalid transition targets for ${instance.type}"
         }
@@ -72,9 +71,8 @@ class BindingTransitionAlgorithm(
         val scaffold = scaffoldId?.let { sid -> upstream.singleOrNull { it.id == sid && it.type == "rig.scaffold" } }
             ?: instance
         val owners = listOf(scaffold) + upstream.filterNot { it.id == scaffold.id }
-        val live = PuppetIr.toPuppet(input)
-        val liveDeformers = live.deformers.mapTo(hashSetOf()) { it.id }
-        val liveParts = live.parts.mapTo(hashSetOf()) { it.id }
+        val liveDeformers = input.deformers.mapTo(hashSetOf()) { it.id }
+        val liveParts = input.parts.mapTo(hashSetOf()) { it.id }
         val canonicalDeformers = (prior.deformers + desired.deformers).map { it.id }.distinct()
         val hair = context.values["hair"]?.jsonObject.orEmpty()
         val hairProvider = upstream.singleOrNull { it.type == "hair/chains" }
@@ -83,37 +81,37 @@ class BindingTransitionAlgorithm(
         val source = object : BindingMerge.Source {
             override fun provider(instance: RigModifierInstance) = scaffold
             override fun transition(instance: RigModifierInstance, target: ModifierTarget, checkpoint: () -> Unit) = prior to desired
-            override fun resolveParameter(instance: RigModifierInstance, before: Parameter, declared: Parameter): Parameter? = null
-            override fun static(model: PuppetModel) =
-                BindingProjection.retain(model, emptySet(), mapOf(ParameterId("ParamMouthOpenY") to 1f))
-            override fun onlyMasksChange(before: PuppetModel, after: PuppetModel, target: ModifierTarget, branch: Set<DeformerId>) =
-                comparison.onlyMasksChange(before, after, DrawableId(target.id), branch)
+            override fun resolveParameter(instance: RigModifierInstance, before: io.github.psd2live.format.model.Parameter, declared: io.github.psd2live.format.model.Parameter): io.github.psd2live.format.model.Parameter? = null
+            override fun static(model: RigIR) =
+                BindingProjection.retain(model, emptySet(), mapOf("ParamMouthOpenY" to 1f))
+            override fun onlyMasksChange(before: RigIR, after: RigIR, target: ModifierTarget, branch: Set<String>) =
+                comparison.onlyMasksChange(before, after, target.id, branch)
             override fun deformerIds(instance: RigModifierInstance, target: ModifierTarget, checkpoint: () -> Unit) =
                 canonicalDeformers.associateWith { canonical ->
-                    val chain = hair[canonical.raw]?.jsonPrimitive?.contentOrNull
+                    val chain = hair[canonical]?.jsonPrimitive?.contentOrNull
                     val provider = hairProvider?.takeIf { target in it.targets }
                     val hairAlias = if (chain != null && provider != null)
-                        DeformerId(ScaffoldBinding.deformerId(provider, target.id, chain, shared = sharedScaffold)) else null
+                        ScaffoldBinding.deformerId(provider, target.id, chain, shared = sharedScaffold) else null
                     hairAlias?.takeIf { it in liveDeformers }
                         ?: owners.asSequence().filter { target in it.targets }
-                            .map { DeformerId(ScaffoldBinding.deformerId(it, target.id, canonical.raw, shared = sharedScaffold)) }
+                            .map { ScaffoldBinding.deformerId(it, target.id, canonical, shared = sharedScaffold) }
                             .firstOrNull { it in liveDeformers }
-                        ?: DeformerId(ScaffoldBinding.deformerId(instance, target.id, canonical.raw, shared = sharedScaffold))
+                        ?: ScaffoldBinding.deformerId(instance, target.id, canonical, shared = sharedScaffold)
                 }
             override fun partIds(instance: RigModifierInstance, target: ModifierTarget, checkpoint: () -> Unit) =
-                (prior.deformers + desired.deformers).mapNotNull { it.partId }.distinct().associateWith { canonical ->
-                    owners.asSequence().map { PartId(ScaffoldBinding.partId(it, target.id, canonical.raw, shared = sharedScaffold)) }
+                (prior.deformers + desired.deformers).mapNotNull { it.part }.distinct().associateWith { canonical ->
+                    owners.asSequence().map { ScaffoldBinding.partId(it, target.id, canonical, shared = sharedScaffold) }
                         .firstOrNull { it in liveParts }
-                        ?: PartId(ScaffoldBinding.partId(scaffold, target.id, canonical.raw, shared = sharedScaffold))
+                        ?: ScaffoldBinding.partId(scaffold, target.id, canonical, shared = sharedScaffold)
                 }
-            override fun requiredParts(model: PuppetModel, target: ModifierTarget) = emptySet<PartId>()
+            override fun requiredParts(model: RigIR, target: ModifierTarget) = emptySet<String>()
             override fun partId(instance: RigModifierInstance, mesh: String, canonical: String, shared: Boolean) =
                 ScaffoldBinding.partId(instance, mesh, canonical, shared)
-            override fun vertexSources(from: PuppetModel, original: Drawable, to: PuppetModel, target: Drawable, checkpoint: () -> Unit) =
+            override fun vertexSources(from: RigIR, original: Mesh, to: RigIR, target: Mesh, checkpoint: () -> Unit) =
                 BodyVertexSources.match(to, original, target, checkpoint)
         }
         val scoped = instance.copy(targets = instance.targets.filter { it.id in ids })
-        val bound = PuppetIr.toIr(BindingMerge.apply(live, scoped, source, checkpoint))
+        val bound = BindingMerge.apply(input, scoped, source, checkpoint)
         fun <T> objects(before: List<T>, after: List<T>, id: (T) -> String): ModifierObjectChanges<T> {
             val old = before.associateBy(id)
             val next = after.associateBy(id)

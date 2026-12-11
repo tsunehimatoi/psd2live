@@ -1,7 +1,6 @@
 package io.github.psd2live.algorithms.shadow
 
 import io.github.psd2live.core.modifier.*
-import io.github.psd2live.bridge.PuppetIr
 import io.github.psd2live.format.model.*
 import kotlinx.serialization.json.buildJsonObject
 import org.junit.jupiter.api.Test
@@ -106,7 +105,7 @@ class ShadowAlgorithmTest {
         val caster = plain.meshes[1].copy(parent = rotation.id)
         val rig = plain.copy(meshes = plain.meshes.map { if (it.id == caster.id) caster else it }, deformers = listOf(rotation))
         val geom = requireNotNull(caster.geometry)
-        val (shifted, grid) = ShadowGeometry.projectCast(caster, geom, ShadowOffset2D(8f, 12f), 0f, 0f, rig, PuppetIr.toPuppet(rig))
+        val (shifted, grid) = ShadowGeometry.projectCast(caster, geom, ShadowOffset2D(8f, 12f), 0f, 0f, rig)
         assertEquals(null, grid)
         val mapping = ShadowGeometry.spaceMapping(rig, caster)
         val before = mapping.localToWorld(geom.positions.shared())

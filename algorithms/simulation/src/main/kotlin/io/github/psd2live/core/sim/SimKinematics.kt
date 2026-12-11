@@ -1,9 +1,8 @@
 package io.github.psd2live.core.sim
 
 import io.github.psd2live.algorithms.simulation.*
-import org.umamo.runtime.model.Parameter
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.format.model.Parameter
+import io.github.psd2live.format.model.RigIR
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -41,7 +40,7 @@ internal object SimKinematics {
         /** Whether the goals move more sideways than up and down. */
         val sideways: Boolean,
     ) {
-        val id: String get() = parameter.id.raw
+        val id: String get() = parameter.id
         val moves: Boolean get() = motion >= MIN_MOTION_PX
         /** Whether carrying and turning the root is all the input does to the body. */
         val rigid: Boolean get() = reshape <= maxOf(RESHAPE_SHARE * motion, RESHAPE_PX)
@@ -75,7 +74,7 @@ internal object SimKinematics {
     const val TURN = 2
 
     /** [inputs] on bodies of [model] from [body], each reset at the input's sampled values; inputs side by side when [parallel]. */
-    fun analyze(model: PuppetModel, edit: RigSimEdit, body: () -> SimScene, inputs: List<Parameter>, parallel: Boolean = true,
+    fun analyze(model: RigIR, edit: RigSimEdit, body: () -> SimScene, inputs: List<Parameter>, parallel: Boolean = true,
                 samplesPerSide: Int = SIDE, checkpoint: () -> Unit = {}): Analysis {
         val scene = body()
         val s = scene.state
@@ -97,7 +96,7 @@ internal object SimKinematics {
             val s = scene.state
             fun rootX(i: Int) = if (useAnchors) s.anchorX[i] else s.goalX[i]
             fun rootY(i: Int) = if (useAnchors) s.anchorY[i] else s.goalY[i]
-            val (low, rest, high) = SimBaker.trainingSpan(parameter, edit.inputRanges[parameter.id.raw])
+            val (low, rest, high) = SimBaker.trainingSpan(parameter, edit.inputRanges[parameter.id])
             val values = (List(samplesPerSide) { low + (rest - low) * it / samplesPerSide } + rest + List(samplesPerSide) { rest + (high - rest) * (it + 1) / samplesPerSide })
                 .distinct().toFloatArray()
             var motion = 0f; var reshape = 0f; var across = 0.0; var along = 0.0

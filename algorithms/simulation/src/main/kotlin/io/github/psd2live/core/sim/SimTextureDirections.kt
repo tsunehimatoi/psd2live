@@ -1,9 +1,9 @@
 package io.github.psd2live.core.sim
 
 import io.github.psd2live.algorithms.simulation.*
+import io.github.psd2live.format.model.MeshGeometry
+import io.github.psd2live.format.model.RigIR
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.DrawableMesh
-import org.umamo.runtime.model.PuppetModel
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.HexFormat
@@ -58,16 +58,16 @@ object SimTextureDirections {
     internal fun isTopology(value: String): Boolean = version1.matches(value)
 
     /** Coordinates, UVs and atlas placement can change without altering vertex or triangle identity. */
-    fun topology(mesh: DrawableMesh): String {
+    fun topology(mesh: MeshGeometry): String {
         val digest = MessageDigest.getInstance("SHA-256")
         val word = ByteBuffer.allocate(Int.SIZE_BYTES)
         fun add(value: Int) {
             word.putInt(0, value)
             digest.update(word.array())
         }
-        add(mesh.vertexCount)
+        add(mesh.positions.size / 2)
         add(mesh.indices.size)
-        mesh.indices.forEach(::add)
+        mesh.indices.shared().forEach(::add)
         return "v1:" + HexFormat.of().formatHex(digest.digest())
     }
 
@@ -120,12 +120,12 @@ object SimTextureDirections {
     }
 
     /** Only supplied paint must match now. Older strokes may remain dormant after remeshing. */
-    fun validatePaint(model: PuppetModel, edit: RigSimEdit, raw: JsonElement?) {
+    fun validatePaint(model: RigIR, edit: RigSimEdit, raw: JsonElement?) {
         if (raw == null) return
         for (field in decode(raw)) {
             if (field.triangles.isEmpty()) continue
             require(edit.kind == SimKind.CLOTH) { "Painting texture directions requires a cloth simulation" }
-            val mesh = requireNotNull(model.drawables.firstOrNull { it.id.raw == field.mesh }?.mesh) {
+            val mesh = requireNotNull(model.meshes.firstOrNull { it.id == field.mesh }?.geometry) {
                 "Texture direction mesh not found: ${field.mesh}"
             }
             require(field.mesh in edit.targets && matches(field, mesh)) {
@@ -134,6 +134,6 @@ object SimTextureDirections {
         }
     }
 
-    internal fun matches(field: SimMeshTextureDirections, mesh: DrawableMesh): Boolean =
+    internal fun matches(field: SimMeshTextureDirections, mesh: MeshGeometry): Boolean =
         field.topology == topology(mesh) && field.triangles.all { it.triangle < mesh.indices.size / 3 }
 }

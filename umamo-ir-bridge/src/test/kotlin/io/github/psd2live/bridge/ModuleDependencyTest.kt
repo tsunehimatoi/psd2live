@@ -28,9 +28,11 @@ class ModuleDependencyTest {
     }
 
     @Test fun genericAlgorithmsCannotPullCubismBackInTransitively() {
-        for (module in listOf(":algorithms:binding", ":algorithms:swing", ":algorithms:simulation")) {
+        for (module in listOf(":algorithms:binding", ":algorithms:swing", ":algorithms:simulation", ":algorithms:shadow")) {
             val dependencies = closure(module)
-            assertContains(dependencies, ":umamo-ir-bridge")
+            assertContains(dependencies, ":format-eval")
+            assertFalse(":umamo" in dependencies, "$module: $dependencies")
+            assertFalse(":umamo-ir-bridge" in dependencies, "$module: $dependencies")
             assertFalse(dependencies.any { it.startsWith(":targets:") }, "$module: $dependencies")
         }
     }

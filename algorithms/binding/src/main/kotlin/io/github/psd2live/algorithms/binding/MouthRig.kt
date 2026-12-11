@@ -1,14 +1,15 @@
 package io.github.psd2live.algorithms.binding
 
-import org.umamo.runtime.model.BlendShapeBinding
-import org.umamo.runtime.model.BlendWeightLimit
-import org.umamo.runtime.model.BlendWeightLimitPoint
-import org.umamo.runtime.model.KeyformAxis
-import org.umamo.runtime.model.KeyformCell
-import org.umamo.runtime.model.KeyformGrid
-import org.umamo.runtime.model.MeshDeltaForm
-import org.umamo.runtime.model.MeshForm
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.format.model.BlendBinding
+import io.github.psd2live.format.model.BlendLimit
+import io.github.psd2live.format.model.BlendLimitPoint
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.Ints
+import io.github.psd2live.format.model.KeyAxis
+import io.github.psd2live.format.model.KeyCell
+import io.github.psd2live.format.model.KeyGrid
+import io.github.psd2live.format.model.MeshOffsets
+import io.github.psd2live.format.model.MeshShape
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan
@@ -1353,7 +1354,7 @@ class MouthRig(val fit: MouthFit, val options: MouthOptions, lineWidth: Float? =
 		return depth
 	}
 
-	private fun form(positions: FloatArray, frame: Bounds, pose: Pose, follow: Follow = Follow.WHOLE, chin: Float = 0.6f, closedLip: Boolean = false): MeshDeltaForm {
+	private fun form(positions: FloatArray, frame: Bounds, pose: Pose, follow: Follow = Follow.WHOLE, chin: Float = 0.6f, closedLip: Boolean = false): MeshOffsets {
 		val depth = if (follow == Follow.UPPER_TEETH) teethDepth(positions) else 0f
 		return form(positions, frame) { u, v ->
 			if (closedLip && (follow == Follow.UPPER_LIP || follow == Follow.LOWER_LIP)) {
@@ -1362,7 +1363,7 @@ class MouthRig(val fit: MouthFit, val options: MouthOptions, lineWidth: Float? =
 		}
 	}
 
-	private fun form(positions: FloatArray, frame: Bounds, change: (Float, Float) -> Pair<Float, Float>): MeshDeltaForm {
+	private fun form(positions: FloatArray, frame: Bounds, change: (Float, Float) -> Pair<Float, Float>): MeshOffsets {
 		val out = FloatArray(positions.size)
 		val invW = 1f / frame.width.coerceAtLeast(1e-4f)
 		val invH = 1f / frame.height.coerceAtLeast(1e-4f)
@@ -1373,10 +1374,10 @@ class MouthRig(val fit: MouthFit, val options: MouthOptions, lineWidth: Float? =
 			out[i] = dx * invW
 			out[i + 1] = dy * invH
 		}
-		return MeshDeltaForm(out)
+		return meshOffsets(out)
 	}
 
-	private fun faceForm(positions: FloatArray, frame: Bounds, pose: Pose, chin: Float): MeshDeltaForm {
+	private fun faceForm(positions: FloatArray, frame: Bounds, pose: Pose, chin: Float): MeshOffsets {
 		val ep = eval(pose)
 		val out = FloatArray(positions.size)
 		val invW = 1f / frame.width.coerceAtLeast(1e-4f)
@@ -1388,7 +1389,7 @@ class MouthRig(val fit: MouthFit, val options: MouthOptions, lineWidth: Float? =
 			out[i] = dxRig * invW
 			out[i + 1] = dyRig * invH
 		}
-		return MeshDeltaForm(out)
+		return meshOffsets(out)
 	}
 
 	/** [positions] (x, y pairs) where the mouth at rest - shut - holds them, a layer moving as [follow]. */
@@ -1423,28 +1424,28 @@ class MouthRig(val fit: MouthFit, val options: MouthOptions, lineWidth: Float? =
 	}
 
 	/** A mouth layer's grid: its form by its openness. Deltas are over the parent [frame]; the layer moves as [follow]. */
-	fun grid(positions: FloatArray, frame: Bounds, mouthForm: ParameterId, mouthOpen: ParameterId, follow: Follow = Follow.WHOLE, chin: Float = 0.6f): KeyformGrid<MeshDeltaForm> {
+	fun grid(positions: FloatArray, frame: Bounds, mouthForm: String, mouthOpen: String, follow: Follow = Follow.WHOLE, chin: Float = 0.6f): KeyGrid<MeshOffsets> {
 		val closedLip = (follow == Follow.UPPER_LIP || follow == Follow.LOWER_LIP) && isClosedDrawnLip(follow == Follow.UPPER_LIP, positions)
 		return keyed(mouthForm, mouthOpen) { pose -> form(positions, frame, pose, follow, chin, closedLip) }
 	}
 
 	/** A lip-skin mouth's shared perioral + jaw grid on `FACE`, matching `UPPER_LIP`/`LOWER_LIP` outer borders with zero seam. */
-	fun faceGrid(positions: FloatArray, frame: Bounds, mouthForm: ParameterId, mouthOpen: ParameterId, chin: Float): KeyformGrid<MeshDeltaForm> =
+	fun faceGrid(positions: FloatArray, frame: Bounds, mouthForm: String, mouthOpen: String, chin: Float): KeyGrid<MeshOffsets> =
 		keyed(mouthForm, mouthOpen) { pose -> faceForm(positions, frame, pose, chin) }
 
 	/**
 	 * A grid over the form and the openness - and with the face capture, the lips pressed or parted ([pressed]).
 	 */
-	fun <T> keyed(mouthForm: ParameterId, mouthOpen: ParameterId, form: (Pose) -> T): KeyformGrid<T> {
-		val cells = ArrayList<KeyformCell<T>>()
+	fun <T> keyed(mouthForm: String, mouthOpen: String, form: (Pose) -> T): KeyGrid<T> {
+		val cells = ArrayList<KeyCell<T>>()
 		val presses = if (options.capture) PRESS_KEYS else floatArrayOf(0f)
 		for ((p, press) in presses.withIndex()) for ((o, open) in openKeys.withIndex()) for ((f, value) in FORM_KEYS.withIndex()) {
 			val pose = pressed(pose(value, open), press, open)
-			cells += KeyformCell(if (options.capture) intArrayOf(f, o, p) else intArrayOf(f, o), form(pose))
+			cells += KeyCell(Ints.wrap(if (options.capture) intArrayOf(f, o, p) else intArrayOf(f, o)), form(pose))
 		}
-		val axes = listOf(KeyformAxis(mouthForm, FORM_KEYS), KeyformAxis(mouthOpen, openKeys)) +
-			if (options.capture) listOf(KeyformAxis(PRESS_OPEN, PRESS_KEYS)) else emptyList()
-		return KeyformGrid(axes, cells)
+		val axes = listOf(KeyAxis(mouthForm, Floats.wrap(FORM_KEYS)), KeyAxis(mouthOpen, Floats.wrap(openKeys))) +
+			if (options.capture) listOf(KeyAxis(PRESS_OPEN, Floats.wrap(PRESS_KEYS))) else emptyList()
+		return KeyGrid(axes, cells)
 	}
 
 	/** Where the point ([x], [y]) of the mouth (in the rig's space) goes in [pose]. */
@@ -1492,9 +1493,9 @@ class MouthRig(val fit: MouthFit, val options: MouthOptions, lineWidth: Float? =
 	 * A drawn closed mouth's grid: it bends with the form - corners up into a smile, down into a pout - narrowing or
 	 * widening about its middle. It shows only while the mouth is shut.
 	 */
-	fun closedGrid(positions: FloatArray, frame: Bounds, mouthForm: ParameterId): KeyformGrid<MeshDeltaForm> =
-		KeyformGrid(listOf(KeyformAxis(mouthForm, FORM_KEYS)), FORM_KEYS.mapIndexed { f, formVal ->
-			KeyformCell(intArrayOf(f), form(positions, frame) { u, v -> closedMove(u, v, pose(formVal, 0f)) })
+	fun closedGrid(positions: FloatArray, frame: Bounds, mouthForm: String): KeyGrid<MeshOffsets> =
+		KeyGrid(listOf(KeyAxis(mouthForm, Floats.wrap(FORM_KEYS))), FORM_KEYS.mapIndexed { f, formVal ->
+			KeyCell(Ints.values(f), form(positions, frame) { u, v -> closedMove(u, v, pose(formVal, 0f)) })
 		})
 
 	private fun closedMove(u: Float, v: Float, pose: Pose): Pair<Float, Float> {
@@ -1526,48 +1527,48 @@ class MouthRig(val fit: MouthFit, val options: MouthOptions, lineWidth: Float? =
 		visible: (Boolean) -> Float,
 		tongue: Boolean = false,
 		follow: Follow = Follow.WHOLE,
-		mouthOpen: ParameterId = ParameterId("ParamMouthOpenY"),
+		mouthOpen: String = "ParamMouthOpenY",
 		chin: Float = 0.6f,
-	): List<BlendShapeBinding<MeshForm>> {
+	): List<BlendBinding<MeshShape>> {
 		val innerCaptureAtOpen = !closedLayer && (follow == Follow.UPPER_TEETH || follow == Follow.LOWER_TEETH ||
 			follow == Follow.TONGUE || follow == Follow.PROTRUDING_TONGUE)
 		val closedLip = (follow == Follow.UPPER_LIP || follow == Follow.LOWER_LIP) && isClosedDrawnLip(follow == Follow.UPPER_LIP, positions)
 		val baseFn: (Pose) -> FloatArray = { pose ->
 			(if (closedLayer) form(positions, frame) { u, v -> closedMove(u, v, pose) }
-			else form(positions, frame, pose, follow, chin, closedLip)).positionDeltas
+			else form(positions, frame, pose, follow, chin, closedLip)).deltas.shared()
 		}
 		return buildShapeBindings(baseFn, innerCaptureAtOpen, pressKeyed = !closedLayer, visible = visible, mouthOpen = mouthOpen) +
 			tongueShapes(positions, frame, closedLayer, follow, visible, mouthOpen, chin) +
 			if (options.capture && follow in setOf(Follow.UPPER_LIP, Follow.LOWER_LIP)) listOf(
-				BlendShapeBinding(CHEEK_PUFF, floatArrayOf(0f, 1f), 0, listOf(null,
-					MeshForm(baseFn(pose(0f, 0f).copy(cheek = 1f)), opacity = Float.NaN)))) else emptyList()
+				BlendBinding(CHEEK_PUFF, Floats.values(0f, 1f), 0, listOf(null,
+					meshShape(baseFn(pose(0f, 0f).copy(cheek = 1f)), opacity = Float.NaN)))) else emptyList()
 	}
 
 	/**
 	 * Companion unclipped protruding tongue bindings (`<tongueId>_Out`): completely transparent (`0f`) at rest and on all
 	 * non-tongue bindings, ramping to [sourceOpacity] on `ParamTongueOut > 0` while keeping `ParamTongueOut` a pure
-	 * `ParameterKind.BLEND_SHAPE`.
+	 * blend shape parameter.
 	 */
 	fun protrudingTongueShapes(
 		positions: FloatArray,
 		frame: Bounds,
 		sourceOpacity: Float,
-		mouthOpen: ParameterId = ParameterId("ParamMouthOpenY"),
+		mouthOpen: String = "ParamMouthOpenY",
 		chin: Float = 0.6f,
-	): List<BlendShapeBinding<MeshForm>> {
-		val baseFn: (Pose) -> FloatArray = { pose -> form(positions, frame, pose, Follow.PROTRUDING_TONGUE, chin).positionDeltas }
+	): List<BlendBinding<MeshShape>> {
+		val baseFn: (Pose) -> FloatArray = { pose -> form(positions, frame, pose, Follow.PROTRUDING_TONGUE, chin).deltas.shared() }
 		val nonTongue = buildShapeBindings(baseFn, innerCaptureAtOpen = true, pressKeyed = true, visible = { Float.NaN }, mouthOpen = mouthOpen)
 		if (!options.capture || !options.tongue) return nonTongue
 		val poseEarly = Pose(open = 0.48f, width = -0.05f, tongueOut = 0.12f)
 		val poseFull = Pose(open = 0.56f, width = -0.05f, tongueOut = 1f)
-		val tngBinding = BlendShapeBinding(
+		val tngBinding = BlendBinding(
 			TONGUE_OUT,
-			floatArrayOf(0f, 0.12f, 1f),
+			Floats.values(0f, 0.12f, 1f),
 			0,
 			listOf(
 				null,
-				MeshForm(baseFn(poseEarly), opacity = sourceOpacity),
-				MeshForm(baseFn(poseFull), opacity = sourceOpacity),
+				meshShape(baseFn(poseEarly), opacity = sourceOpacity),
+				meshShape(baseFn(poseFull), opacity = sourceOpacity),
 			),
 		)
 		return nonTongue + tngBinding
@@ -1579,23 +1580,23 @@ class MouthRig(val fit: MouthFit, val options: MouthOptions, lineWidth: Float? =
 		closedLayer: Boolean,
 		follow: Follow,
 		visible: (Boolean) -> Float,
-		mouthOpen: ParameterId,
+		mouthOpen: String,
 		chin: Float,
-	): List<BlendShapeBinding<MeshForm>> {
+	): List<BlendBinding<MeshShape>> {
 		if (!options.capture || !options.tongue) return emptyList()
 		val openPose = Pose(open = 0.56f, width = -0.05f, tongueOut = 1f)
 		val closedLip = (follow == Follow.UPPER_LIP || follow == Follow.LOWER_LIP) && isClosedDrawnLip(follow == Follow.UPPER_LIP, positions)
-		val deltas = if (closedLayer) form(positions, frame) { u, v -> closedMove(u, v, openPose) }.positionDeltas
-			else form(positions, frame, openPose, follow, chin, closedLip).positionDeltas
+		val deltas = if (closedLayer) form(positions, frame) { u, v -> closedMove(u, v, openPose) }.deltas.shared()
+			else form(positions, frame, openPose, follow, chin, closedLip).deltas.shared()
 		val isTongueMesh = follow == Follow.TONGUE || follow == Follow.PROTRUDING_TONGUE
 		val limits = if (isTongueMesh || closedLayer) emptyList() else listOf(
-			BlendWeightLimit(mouthOpen, listOf(
-				BlendWeightLimitPoint(0f, 1f),
-				BlendWeightLimitPoint(0.55f, 0.25f),
-				BlendWeightLimitPoint(1f, 0.08f),
+			BlendLimit(mouthOpen, listOf(
+				BlendLimitPoint(0f, 1f),
+				BlendLimitPoint(0.55f, 0.25f),
+				BlendLimitPoint(1f, 0.08f),
 			)),
 		)
-		return listOf(BlendShapeBinding(TONGUE_OUT, floatArrayOf(0f, 1f), 0, listOf(null, MeshForm(deltas, opacity = visible(true))), limits = limits))
+		return listOf(BlendBinding(TONGUE_OUT, Floats.values(0f, 1f), 0, listOf(null, meshShape(deltas, opacity = visible(true))), limits = limits))
 	}
 
 	/**
@@ -1605,78 +1606,80 @@ class MouthRig(val fit: MouthFit, val options: MouthOptions, lineWidth: Float? =
 		deltas: (Pose) -> FloatArray,
 		pressKeyed: Boolean = true,
 		visible: (Boolean) -> Float,
-		mouthOpen: ParameterId = ParameterId("ParamMouthOpenY"),
-	): List<BlendShapeBinding<MeshForm>> = buildShapeBindings(deltas, innerCaptureAtOpen = false, pressKeyed = pressKeyed, visible = visible, mouthOpen = mouthOpen)
+		mouthOpen: String = "ParamMouthOpenY",
+	): List<BlendBinding<MeshShape>> = buildShapeBindings(deltas, innerCaptureAtOpen = false, pressKeyed = pressKeyed, visible = visible, mouthOpen = mouthOpen)
 
 	private fun buildShapeBindings(
 		deltas: (Pose) -> FloatArray,
 		innerCaptureAtOpen: Boolean,
 		pressKeyed: Boolean,
 		visible: (Boolean) -> Float,
-		mouthOpen: ParameterId,
-	): List<BlendShapeBinding<MeshForm>> = buildList {
-		fun shapeOf(pose: Pose, opens: Boolean): MeshForm = MeshForm(deltas(pose), opacity = visible(opens))
+		mouthOpen: String,
+	): List<BlendBinding<MeshShape>> = buildList {
+		fun shapeOf(pose: Pose, opens: Boolean): MeshShape = meshShape(deltas(pose), opacity = visible(opens))
 		val rest = pose(0f, 0f)
 		val restDeltas by lazy { deltas(rest) }
 		val openRef = Pose(open = 0.30f)
 		val openRefDeltas by lazy { deltas(openRef) }
 
-		fun captureForm(poseAtZero: Pose): MeshForm {
+		fun captureForm(poseAtZero: Pose): MeshShape {
 			if (!innerCaptureAtOpen) return shapeOf(poseAtZero, false)
 			val posedAtOpen = deltas(poseAtZero.copy(open = 0.30f))
 			val combined = FloatArray(restDeltas.size) { i -> restDeltas[i] + (posedAtOpen[i] - openRefDeltas[i]) }
-			return MeshForm(combined, opacity = visible(false))
+			return meshShape(combined, opacity = visible(false))
 		}
 
 		if (options.vowels) {
 			for ((name, id) in VOWELS) {
-				val vLimits = listOf(BlendWeightLimit(mouthOpen, vowelLimitPoints(name)))
-				add(BlendShapeBinding(id, floatArrayOf(0f, 1f), 0, listOf(null, shapeOf(vowel(name), true)), limits = vLimits))
+				val vLimits = listOf(BlendLimit(mouthOpen, vowelLimitPoints(name)))
+				add(BlendBinding(id, Floats.values(0f, 1f), 0, listOf(null, shapeOf(vowel(name), true)), limits = vLimits))
 			}
 		}
 		if (options.capture) {
-			add(BlendShapeBinding(MOUTH_X, floatArrayOf(-1f, 0f, 1f), 1, listOf(
+			val symKeys = Floats.values(-1f, 0f, 1f)
+			val uniKeys = Floats.values(0f, 1f)
+			add(BlendBinding(MOUTH_X, symKeys, 1, listOf(
 				captureForm(rest.copy(mouthX = -1f)), null, captureForm(rest.copy(mouthX = 1f)),
 			)))
-			add(BlendShapeBinding(CORNER_L, floatArrayOf(-1f, 0f, 1f), 1, listOf(
+			add(BlendBinding(CORNER_L, symKeys, 1, listOf(
 				captureForm(rest.copy(cornerLDown = 1f)), null, captureForm(rest.copy(cornerLUp = 1f)),
 			)))
-			add(BlendShapeBinding(CORNER_R, floatArrayOf(-1f, 0f, 1f), 1, listOf(
+			add(BlendBinding(CORNER_R, symKeys, 1, listOf(
 				captureForm(rest.copy(cornerRDown = 1f)), null, captureForm(rest.copy(cornerRUp = 1f)),
 			)))
-			add(BlendShapeBinding(PUCKER_WIDEN, floatArrayOf(-1f, 0f, 1f), 1, listOf(
+			add(BlendBinding(PUCKER_WIDEN, symKeys, 1, listOf(
 				captureForm(rest.copy(width = -1f)), null, captureForm(rest.copy(width = 1f)),
 			)))
-			add(BlendShapeBinding(PUCKER_WIDEN_L, floatArrayOf(-1f, 0f, 1f), 1, listOf(
+			add(BlendBinding(PUCKER_WIDEN_L, symKeys, 1, listOf(
 				captureForm(rest.copy(puckerL = 1f)), null, captureForm(rest.copy(cornerLOut = 1f)),
 			)))
-			add(BlendShapeBinding(PUCKER_WIDEN_R, floatArrayOf(-1f, 0f, 1f), 1, listOf(
+			add(BlendBinding(PUCKER_WIDEN_R, symKeys, 1, listOf(
 				captureForm(rest.copy(puckerR = 1f)), null, captureForm(rest.copy(cornerROut = 1f)),
 			)))
-			add(BlendShapeBinding(SHRUG, floatArrayOf(0f, 1f), 0, listOf(
+			add(BlendBinding(SHRUG, uniKeys, 0, listOf(
 				null, captureForm(rest.copy(shrug = 1f)),
 			)))
-			val funnelLimits = listOf(BlendWeightLimit(mouthOpen, listOf(
-				BlendWeightLimitPoint(0f, 1f),
-				BlendWeightLimitPoint(0.45f, 0.65f),
-				BlendWeightLimitPoint(0.95f, 0.35f),
+			val funnelLimits = listOf(BlendLimit(mouthOpen, listOf(
+				BlendLimitPoint(0f, 1f),
+				BlendLimitPoint(0.45f, 0.65f),
+				BlendLimitPoint(0.95f, 0.35f),
 			)))
-			add(BlendShapeBinding(FUNNEL, floatArrayOf(0f, 1f), 0, listOf(
+			add(BlendBinding(FUNNEL, uniKeys, 0, listOf(
 				null, shapeOf(Pose(open = 0.34f, funnel = 1f, width = -0.35f), true),
 			), limits = funnelLimits))
-			val jawLimits = listOf(BlendWeightLimit(mouthOpen, listOf(
-				BlendWeightLimitPoint(0f, 1f),
-				BlendWeightLimitPoint(0.25f, 0.17f),
-				BlendWeightLimitPoint(0.55f, 0f),
+			val jawLimits = listOf(BlendLimit(mouthOpen, listOf(
+				BlendLimitPoint(0f, 1f),
+				BlendLimitPoint(0.25f, 0.17f),
+				BlendLimitPoint(0.55f, 0f),
 			)))
-			add(BlendShapeBinding(JAW_OPEN, floatArrayOf(0f, 1f), 0, listOf(
+			add(BlendBinding(JAW_OPEN, uniKeys, 0, listOf(
 				null, shapeOf(rest.copy(jaw = 1f), false),
 			), limits = jawLimits))
 			if (pressKeyed) {
 				val shows = visible(true)
-				if (!shows.isNaN()) add(BlendShapeBinding(PRESS_OPEN, floatArrayOf(0f, 1f), 0, listOf(null, MeshForm(restDeltas, opacity = shows))))
+				if (!shows.isNaN()) add(BlendBinding(PRESS_OPEN, uniKeys, 0, listOf(null, meshShape(restDeltas, opacity = shows))))
 			} else {
-				add(BlendShapeBinding(PRESS_OPEN, floatArrayOf(-1f, 0f, 1f), 1, listOf(
+				add(BlendBinding(PRESS_OPEN, symKeys, 1, listOf(
 					shapeOf(pressed(rest, -1f, 0f), false), null, shapeOf(pressed(rest, 1f, 0f), true),
 				)))
 			}
@@ -1691,36 +1694,36 @@ class MouthRig(val fit: MouthFit, val options: MouthOptions, lineWidth: Float? =
 		frame: Bounds,
 		chin: Float,
 		nose: Boolean,
-		mouthOpen: ParameterId,
-		spring: ParameterId?,
+		mouthOpen: String,
+		spring: String?,
 		lippedSkin: Boolean = false,
-	): List<BlendShapeBinding<MeshForm>> {
+	): List<BlendBinding<MeshShape>> {
 		if (lippedSkin && !nose) {
-			val baseFn: (Pose) -> FloatArray = { pose -> faceForm(positions, frame, pose, chin).positionDeltas }
+			val baseFn: (Pose) -> FloatArray = { pose -> faceForm(positions, frame, pose, chin).deltas.shared() }
 			return buildList {
 				addAll(buildShapeBindings(baseFn, innerCaptureAtOpen = false, pressKeyed = true, visible = { Float.NaN }, mouthOpen = mouthOpen))
 				if (options.capture && options.tongue) {
 					val openPose = Pose(open = 0.56f, width = -0.05f, tongueOut = 1f)
-					val limits = listOf(BlendWeightLimit(mouthOpen, listOf(
-						BlendWeightLimitPoint(0f, 1f),
-						BlendWeightLimitPoint(0.55f, 0.25f),
-						BlendWeightLimitPoint(1f, 0.08f),
+					val limits = listOf(BlendLimit(mouthOpen, listOf(
+						BlendLimitPoint(0f, 1f),
+						BlendLimitPoint(0.55f, 0.25f),
+						BlendLimitPoint(1f, 0.08f),
 					)))
-					add(BlendShapeBinding(TONGUE_OUT, floatArrayOf(0f, 1f), 0, listOf(null, MeshForm(baseFn(openPose), opacity = Float.NaN)), limits = limits))
+					add(BlendBinding(TONGUE_OUT, Floats.values(0f, 1f), 0, listOf(null, meshShape(baseFn(openPose), opacity = Float.NaN)), limits = limits))
 				}
 				if (options.capture) {
-					add(BlendShapeBinding(CHEEK_PUFF, floatArrayOf(0f, 1f), 0, listOf(
-						null, MeshForm(baseFn(pose(0f, 0f).copy(cheek = 1f)), opacity = Float.NaN),
+					add(BlendBinding(CHEEK_PUFF, Floats.values(0f, 1f), 0, listOf(
+						null, meshShape(baseFn(pose(0f, 0f).copy(cheek = 1f)), opacity = Float.NaN),
 					)))
 				}
 				if (options.jaw && spring != null) {
 					val restD = baseFn(pose(0f, 0f))
 					val openD = baseFn(pose(0f, 1f))
-					fun springForm(scale: Float) = MeshForm(
+					fun springForm(scale: Float) = meshShape(
 						FloatArray(restD.size) { i -> restD[i] + scale * (openD[i] - restD[i]) },
 						opacity = Float.NaN,
 					)
-					add(BlendShapeBinding(spring, floatArrayOf(-1f, 0f, 1f), 1, listOf(springForm(-0.35f), null, springForm(0.35f))))
+					add(BlendBinding(spring, Floats.values(-1f, 0f, 1f), 1, listOf(springForm(-0.35f), null, springForm(0.35f))))
 				}
 			}
 		}
@@ -1728,45 +1731,46 @@ class MouthRig(val fit: MouthFit, val options: MouthOptions, lineWidth: Float? =
 		return buildList {
 			val drop = options.jawShare * h
 			fun weight(v: Float) = ((v - 0.02f) / (chin - 0.02f).coerceAtLeast(0.05f)).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
-			fun jaw(amount: Float) = MeshForm(form(positions, frame) { u, v ->
+			fun jaw(amount: Float) = meshShape(form(positions, frame) { u, v ->
 				if (nose) 0f to amount * drop * 0.08f
 				else weight(v).let { w -> -(u - 0.5f) * 0.25f * amount * drop * w to amount * drop * w }
-			}.positionDeltas, opacity = Float.NaN)
+			}.deltas.shared(), opacity = Float.NaN)
 			if (options.jaw) {
-				add(if (options.reach > 1.001f) BlendShapeBinding(mouthOpen, floatArrayOf(0f, 1f, options.reach), 0, listOf(null, jaw(1f), jaw(options.reach)))
-					else BlendShapeBinding(mouthOpen, floatArrayOf(0f, 1f), 0, listOf(null, jaw(1f))))
-				if (spring != null) add(BlendShapeBinding(spring, floatArrayOf(-1f, 0f, 1f), 1, listOf(jaw(-0.35f), null, jaw(0.35f))))
+				add(if (options.reach > 1.001f) BlendBinding(mouthOpen, Floats.values(0f, 1f, options.reach), 0, listOf(null, jaw(1f), jaw(options.reach)))
+					else BlendBinding(mouthOpen, Floats.values(0f, 1f), 0, listOf(null, jaw(1f))))
+				if (spring != null) add(BlendBinding(spring, Floats.values(-1f, 0f, 1f), 1, listOf(jaw(-0.35f), null, jaw(0.35f))))
 			}
 			if (options.capture) {
-				val jawLimits = listOf(BlendWeightLimit(mouthOpen, listOf(
-					BlendWeightLimitPoint(0f, 1f),
-					BlendWeightLimitPoint(0.25f, 0.17f),
-					BlendWeightLimitPoint(0.55f, 0f),
+				val jawLimits = listOf(BlendLimit(mouthOpen, listOf(
+					BlendLimitPoint(0f, 1f),
+					BlendLimitPoint(0.25f, 0.17f),
+					BlendLimitPoint(0.55f, 0f),
 				)))
-				add(BlendShapeBinding(JAW_OPEN, floatArrayOf(0f, 1f), 0, listOf(null, jaw(1.2f)), limits = jawLimits))
+				add(BlendBinding(JAW_OPEN, Floats.values(0f, 1f), 0, listOf(null, jaw(1.2f)), limits = jawLimits))
 			}
-			if (options.capture && !nose) add(BlendShapeBinding(CHEEK_PUFF, floatArrayOf(0f, 1f), 0, listOf(null, MeshForm(form(positions, frame) { u, v ->
+			if (options.capture && !nose) add(BlendBinding(CHEEK_PUFF, Floats.values(0f, 1f), 0, listOf(null, meshShape(form(positions, frame) { u, v ->
 				val side = u - 0.5f
 				val across = ((abs(side) - 0.35f) / 0.6f).coerceIn(0f, 1f)
 				val down = (1f - abs(v - 0.15f) / 0.75f).coerceIn(0f, 1f)
 				val w = sin(across * PI.toFloat() / 2f) * down * down
 				(if (side >= 0f) 1f else -1f) * 0.1f * w to 0.02f * w
-			}.positionDeltas, opacity = Float.NaN))))
+			}.deltas.shared(), opacity = Float.NaN))))
 		}
 	}
 
 	/**
 	 * The mouth's inside lagging behind its lips as the head turns (`mouth.interior-depth`).
 	 */
-	fun depthShapes(positions: FloatArray, frame: Bounds, depth: Float, angleX: ParameterId, angleY: ParameterId): List<BlendShapeBinding<MeshForm>> {
+	fun depthShapes(positions: FloatArray, frame: Bounds, depth: Float, angleX: String, angleY: String): List<BlendBinding<MeshShape>> {
 		if (!options.depth) return emptyList()
 		val d = depth * options.depthAmount
-		fun shift(du: Float, dv: Float) = MeshForm(form(positions, frame) { _, _ -> du to dv }.positionDeltas, opacity = Float.NaN)
+		fun shift(du: Float, dv: Float) = meshShape(form(positions, frame) { _, _ -> du to dv }.deltas.shared(), opacity = Float.NaN)
 		val yaw = sin(Math.toRadians(30.0)).toFloat() * d
+		val angleKeys = Floats.values(-30f, 0f, 30f)
 		return listOf(
-			BlendShapeBinding(angleX, floatArrayOf(-30f, 0f, 30f), 1, listOf(shift(yaw * (if (fit.axisX >= 0f) 1f else -1f), 0f), null,
+			BlendBinding(angleX, angleKeys, 1, listOf(shift(yaw * (if (fit.axisX >= 0f) 1f else -1f), 0f), null,
 				shift(-yaw * (if (fit.axisX >= 0f) 1f else -1f), 0f))),
-			BlendShapeBinding(angleY, floatArrayOf(-30f, 0f, 30f), 1, listOf(shift(0f, -yaw * 0.6f), null, shift(0f, yaw * 0.6f))),
+			BlendBinding(angleY, angleKeys, 1, listOf(shift(0f, -yaw * 0.6f), null, shift(0f, yaw * 0.6f))),
 		)
 	}
 
@@ -1781,48 +1785,48 @@ class MouthRig(val fit: MouthFit, val options: MouthOptions, lineWidth: Float? =
 		private const val SMILE_TEETH_SHOW = 0.5f
 		private const val TONGUE_SHARE = 0.35f
 
-		val VOWELS = listOf('A', 'I', 'U', 'E', 'O').map { it to ParameterId("Param$it") }
-		val MOUTH_X = ParameterId("ParamMouthX")
-		val CORNER_L = ParameterId("ParamMouthCornerL")
-		val CORNER_R = ParameterId("ParamMouthCornerR")
-		val PUCKER_WIDEN = ParameterId("ParamMouthPuckerWiden")
-		val PUCKER_WIDEN_L = ParameterId("ParamMouthPuckerWidenL")
-		val PUCKER_WIDEN_R = ParameterId("ParamMouthPuckerWidenR")
-		val SHRUG = ParameterId("ParamMouthShrug")
-		val FUNNEL = ParameterId("ParamMouthFunnel")
-		val PRESS_OPEN = ParameterId("ParamMouthPressLipOpen")
-		val CHEEK_PUFF = ParameterId("ParamCheekPuff")
-		val JAW_OPEN = ParameterId("ParamJawOpen")
-		val TONGUE_OUT = ParameterId("ParamTongueOut")
-		val SPRING = ParameterId("ParamMouthSpring")
+		val VOWELS = listOf('A', 'I', 'U', 'E', 'O').map { it to "Param$it" }
+		const val MOUTH_X = "ParamMouthX"
+		const val CORNER_L = "ParamMouthCornerL"
+		const val CORNER_R = "ParamMouthCornerR"
+		const val PUCKER_WIDEN = "ParamMouthPuckerWiden"
+		const val PUCKER_WIDEN_L = "ParamMouthPuckerWidenL"
+		const val PUCKER_WIDEN_R = "ParamMouthPuckerWidenR"
+		const val SHRUG = "ParamMouthShrug"
+		const val FUNNEL = "ParamMouthFunnel"
+		const val PRESS_OPEN = "ParamMouthPressLipOpen"
+		const val CHEEK_PUFF = "ParamCheekPuff"
+		const val JAW_OPEN = "ParamJawOpen"
+		const val TONGUE_OUT = "ParamTongueOut"
+		const val SPRING = "ParamMouthSpring"
 		/** The shapes that open the mouth: they show its open parts and hide a drawn closed mouth. */
 		val OPENING = VOWELS.map { it.second }.toSet() + PRESS_OPEN + TONGUE_OUT + FUNNEL
 
-		private fun vowelLimitPoints(name: Char): List<BlendWeightLimitPoint> = when (name) {
+		private fun vowelLimitPoints(name: Char): List<BlendLimitPoint> = when (name) {
 			'A' -> listOf(
-				BlendWeightLimitPoint(0f, 1f),
-				BlendWeightLimitPoint(0.55f, 0.45f),
-				BlendWeightLimitPoint(0.95f, 0.08f),
+				BlendLimitPoint(0f, 1f),
+				BlendLimitPoint(0.55f, 0.45f),
+				BlendLimitPoint(0.95f, 0.08f),
 			)
 			'I' -> listOf(
-				BlendWeightLimitPoint(0f, 1f),
-				BlendWeightLimitPoint(0.35f, 0.55f),
-				BlendWeightLimitPoint(0.85f, 0.30f),
+				BlendLimitPoint(0f, 1f),
+				BlendLimitPoint(0.35f, 0.55f),
+				BlendLimitPoint(0.85f, 0.30f),
 			)
 			'U' -> listOf(
-				BlendWeightLimitPoint(0f, 1f),
-				BlendWeightLimitPoint(0.35f, 0.60f),
-				BlendWeightLimitPoint(0.85f, 0.30f),
+				BlendLimitPoint(0f, 1f),
+				BlendLimitPoint(0.35f, 0.60f),
+				BlendLimitPoint(0.85f, 0.30f),
 			)
 			'E' -> listOf(
-				BlendWeightLimitPoint(0f, 1f),
-				BlendWeightLimitPoint(0.45f, 0.50f),
-				BlendWeightLimitPoint(0.85f, 0.22f),
+				BlendLimitPoint(0f, 1f),
+				BlendLimitPoint(0.45f, 0.50f),
+				BlendLimitPoint(0.85f, 0.22f),
 			)
 			else -> listOf(
-				BlendWeightLimitPoint(0f, 1f),
-				BlendWeightLimitPoint(0.45f, 0.55f),
-				BlendWeightLimitPoint(0.85f, 0.28f),
+				BlendLimitPoint(0f, 1f),
+				BlendLimitPoint(0.45f, 0.55f),
+				BlendLimitPoint(0.85f, 0.28f),
 			)
 		}
 

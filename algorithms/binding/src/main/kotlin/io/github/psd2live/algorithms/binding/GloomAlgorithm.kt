@@ -2,7 +2,6 @@ package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.format.model.*
-import io.github.psd2live.bridge.PuppetIr
 import kotlinx.serialization.json.float
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -28,23 +27,21 @@ class GloomAlgorithm : ReadingModifierAlgorithmPlugin {
             val gloom = layer.precedingGloomStrength
             fun influence(amount: Float) = MoodBinding.Influence(layer.cheekWarmth * (cheek ?: 0f) / 100f,
                 (if (layer.skin) 1f else 0f) * amount / 100f, layer.highlight)
-            val model = PuppetIr.toPuppet(RigIR(Canvas(1f, 1f), emptyList(),
-                meshes = listOf(mesh.copy(id = "actual", parent = null, geometry = null, offsets = null, shapes = emptyList()),
-                    neutral.copy(id = "neutral"))))
-            val (actual, baseline) = model.drawables
+            val actual = mesh.copy(id = "actual", parent = null, geometry = null, offsets = null, shapes = emptyList())
+            val baseline = neutral.copy(id = "neutral")
             val previous = MoodBinding.applyChannels(baseline, influence(gloom ?: 0f), cheek != null, gloom != null)
             val desired = MoodBinding.applyChannels(baseline, influence(strength), cheek != null, true)
-            if (previous.channelGrids === desired.channelGrids) return@mapNotNull null
-            val before = PuppetIr.meshToIr(previous).channels
-            val after = PuppetIr.meshToIr(desired).channels
+            if (previous.channels === desired.channels) return@mapNotNull null
+            val before = previous.channels
+            val after = desired.channels
             if (before == after) return@mapNotNull null
             val channels = if (mesh.channels == before && actual.opacity == previous.opacity &&
-                actual.drawOrder == previous.drawOrder && actual.multiplyColor == previous.multiplyColor &&
-                actual.screenColor == previous.screenColor) after else {
+                actual.drawOrder == previous.drawOrder && actual.multiply == previous.multiply &&
+                actual.screen == previous.screen) after else {
                 val ids = (mesh.channels.values + before.values + after.values).flatMap { it.axes }.map { it.parameter }.distinct()
                 val parameters = ids.mapNotNull { id -> if (id == PARAMETER) existing ?: definition else input.parameter(id) }
-                val current = PuppetIr.toPuppet(RigIR(Canvas(1f, 1f), parameters))
-                PuppetIr.meshToIr(actual.copy(channelGrids = ChannelResidual.channels(current, actual, previous, desired, checkpoint))).channels
+                val current = RigIR(Canvas(1f, 1f), parameters)
+                ChannelResidual.channels(current, actual, previous, desired, checkpoint)
             }
             if (channels == mesh.channels) null else ModifierObjectUpdate(mesh, mesh.copy(channels = channels))
         }

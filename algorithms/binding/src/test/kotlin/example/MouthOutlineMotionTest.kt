@@ -4,7 +4,6 @@ import io.github.psd2live.algorithms.binding.MouthColumn
 import io.github.psd2live.algorithms.binding.MouthOutlineMotion
 import io.github.psd2live.algorithms.binding.MouthOutlineStroke
 import io.github.psd2live.core.modifier.ModifierSourceBounds
-import org.umamo.runtime.model.ParameterId
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -21,22 +20,22 @@ class MouthOutlineMotionTest {
         }
         val upper = MouthOutlineStroke(columns, 0, 1.5f)
         val lower = MouthOutlineStroke(columns, 1, 1.5f)
-        val form = ParameterId("ParamMouthForm")
-        val open = ParameterId("ParamMouthOpenY")
+        val form = "ParamMouthForm"
+        val open = "ParamMouthOpenY"
         val upperGrid = motion.ribbonGrid(upper, frame, form, open)
         val lowerGrid = motion.ribbonGrid(lower, frame, form, open)
-        assertEquals(listOf(form, open), upperGrid.axes.map { it.parameterId })
+        assertEquals(listOf(form, open), upperGrid.axes.map { it.parameter })
         assertEquals(9, upperGrid.cells.size)
         val upperRest = upper.parentPositions(frame)
         val lowerRest = lower.parentPositions(frame)
         for (f in 0..2) {
-            val upperDelta = upperGrid.cells[f * 3].form.positionDeltas
-            val lowerDelta = lowerGrid.cells[f * 3].form.positionDeltas
+            val upperDelta = upperGrid.cells[f * 3].form.deltas.shared()
+            val lowerDelta = lowerGrid.cells[f * 3].form.deltas.shared()
             for (i in upperRest.indices) {
                 assertEquals(upperRest[i] + upperDelta[i], lowerRest[i] + lowerDelta[i], 1e-6f)
             }
         }
-        assertContentEquals(FloatArray(upperRest.size), upperGrid.cells[5].form.positionDeltas)
+        assertContentEquals(FloatArray(upperRest.size), upperGrid.cells[5].form.deltas.shared())
         assertNotEquals(motion.point(12f, 2f, 0f, 0f, exactClose = false),
             motion.point(12f, 6f, 0f, 0f, exactClose = false))
     }

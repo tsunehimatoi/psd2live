@@ -262,8 +262,8 @@ class PhysicsEngine(settings: List<RigPhysicsEdit>, ranges: Map<String, Range>, 
 		 */
 		fun scaleOf(o: PhysicsOutput): Float = if (o.type == PhysicsSourceType.ANGLE) o.scale else 0f
 
-		fun ranges(parameters: List<org.umamo.runtime.model.Parameter>): Map<String, Range> =
-			parameters.associate { it.id.raw to Range(it.min, it.max, it.default) }
+		fun ranges(parameters: List<io.github.psd2live.format.model.Parameter>): Map<String, Range> =
+			parameters.associate { it.id to Range(it.min, it.max, it.default) }
 
 		/** Cubism's NormalizeParameterValue: the value's side of the range's midpoint, scaled onto the normalized side. */
 		internal fun normalize(value: Float, range: Range, normMin: Float, normMax: Float, normDefault: Float, inverted: Boolean): Float {

@@ -6,12 +6,9 @@ import io.github.psd2live.algorithms.binding.MoodBinding
 import io.github.psd2live.core.modifier.ModifierTarget
 import io.github.psd2live.core.modifier.RigModifierInstance
 import io.github.psd2live.format.model.*
-import io.github.psd2live.bridge.PuppetIr
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.ParameterId
 import kotlin.test.*
 
 class CheekAlgorithmTest {
@@ -28,13 +25,12 @@ class CheekAlgorithmTest {
         outputAliases = mapOf("parameter-folder:ParamGroupFace" to "legacy-face-folder"))
 
     @Test fun combinedTracksMatchTheLegacyUnloweredMoodPath() {
-        val order = listOf(cheek, gloom).mapIndexed { i, p -> ParameterId(p.id) to i }.toMap()
+        val order = listOf(cheek, gloom).mapIndexed { i, p -> p.id to i }.toMap()
         val kernel = MoodBinding(carrierName = { _, _ -> error("No geometry to lower") })
-        val canonical = PuppetIr.toPuppet(source)
-        val old = kernel.evaluate(canonical, emptyList(), order, emptySet(),
+        val old = kernel.evaluate(source, emptyList(), order, emptySet(),
             legacyInfluences(0f), cheek = false, gloom = true).source
-        val current = source.copy(meshes = old.drawables.map(PuppetIr::meshToIr))
-        val desired = kernel.evaluate(old, PuppetIr.toPuppet(RigIR(source.canvas, listOf(cheek))).parameters,
+        val current = source.copy(meshes = old.meshes)
+        val desired = kernel.evaluate(old, listOf(cheek),
             order, emptySet(), legacyInfluences(150f), cheek = true, gloom = true).model
         val capture = CheekSource(true, "Cheek", "Face", mapOf(
             face.id to CheekSource.Layer(CheekSource.LayerKind.FACE, priorGloom = 200f),
@@ -46,7 +42,7 @@ class CheekAlgorithmTest {
         assertEquals(listOf(cheek), changes.parameters.added)
         assertEquals(listOf(face.id, blush.id, ear.id), changes.meshes.updated.map { it.before.id })
         val result = changes.apply(current)
-        assertEquals(desired.drawables.map { PuppetIr.meshToIr(it).channels }, result.meshes.map { it.channels })
+        assertEquals(desired.meshes.map { it.channels }, result.meshes.map { it.channels })
         assertSame(current.meshes.last(), result.meshes.last())
         val folder = result.parameterTree.filterIsInstance<ParameterNode.Group>().single()
         assertEquals("legacy-face-folder", folder.id)
@@ -70,9 +66,9 @@ class CheekAlgorithmTest {
     }
 
     private fun legacyInfluences(strength: Float) = mapOf(
-        DrawableId(face.id) to MoodBinding.Influence(.06f * strength / 100f, 2f, false),
-        DrawableId(blush.id) to MoodBinding.Influence(.3f * strength / 100f, 2f, false),
-        DrawableId(ear.id) to MoodBinding.Influence(.05f * strength / 100f, 2f, false),
-        DrawableId(highlight.id) to MoodBinding.Influence(0f, 0f, true),
+        face.id to MoodBinding.Influence(.06f * strength / 100f, 2f, false),
+        blush.id to MoodBinding.Influence(.3f * strength / 100f, 2f, false),
+        ear.id to MoodBinding.Influence(.05f * strength / 100f, 2f, false),
+        highlight.id to MoodBinding.Influence(0f, 0f, true),
     )
 }

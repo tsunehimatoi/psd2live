@@ -1,12 +1,13 @@
 package io.github.psd2live.algorithms.binding
 
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.Ints
+import io.github.psd2live.format.model.KeyGrid
+import io.github.psd2live.format.model.MeshGeometry
+import io.github.psd2live.format.model.MeshOffsets
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.pow
-import org.umamo.runtime.model.DrawableMesh
-import org.umamo.runtime.model.KeyformCell
-import org.umamo.runtime.model.KeyformGrid
-import org.umamo.runtime.model.MeshDeltaForm
 
 /** Binds source topology in its generated parent and computes the legacy source pose. */
 object ScaffoldMesh {
@@ -48,7 +49,7 @@ object ScaffoldMesh {
 
     fun build(
         raw: RawMesh, parent: ScaffoldArms.Parent, geometry: Geometry, checkpoint: () -> Unit = {},
-    ): Pair<DrawableMesh, KeyformGrid<MeshDeltaForm>> {
+    ): Pair<MeshGeometry, KeyGrid<MeshOffsets>> {
         checkpoint()
         val source = raw.rigPositions
         require(source.size % 2 == 0 && raw.atlasUvs.size == source.size && raw.triangles.size % 3 == 0) {
@@ -89,8 +90,8 @@ object ScaffoldMesh {
             }
         }
         checkpoint()
-        val mesh = DrawableMesh(positions, raw.atlasUvs, raw.triangles)
-        return mesh to KeyformGrid(emptyList(), listOf(KeyformCell(IntArray(0), MeshDeltaForm(deltas))))
+        val mesh = MeshGeometry(Floats.wrap(positions), Floats.wrap(raw.atlasUvs), Ints.wrap(raw.triangles))
+        return mesh to KeyGrid.single(meshOffsets(deltas))
     }
 
     internal fun eyePoint(x: Float, y: Float, eye: Geometry.Eye): Pair<Float, Float> {

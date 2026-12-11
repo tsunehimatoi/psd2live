@@ -1,13 +1,15 @@
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierSourceBounds
-import org.umamo.runtime.model.BlendShapeBinding
-import org.umamo.runtime.model.ColorRgb
-import org.umamo.runtime.model.KeyformAxis
-import org.umamo.runtime.model.KeyformCell
-import org.umamo.runtime.model.KeyformGrid
-import org.umamo.runtime.model.MeshDeltaForm
-import org.umamo.runtime.model.MeshForm
+import io.github.psd2live.format.model.BlendBinding
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.Ints
+import io.github.psd2live.format.model.KeyAxis
+import io.github.psd2live.format.model.KeyCell
+import io.github.psd2live.format.model.KeyGrid
+import io.github.psd2live.format.model.MeshOffsets
+import io.github.psd2live.format.model.MeshShape
+import io.github.psd2live.format.model.Rgb
 
 /** A fitted-mouth provider samples this ribbon's centerline in aligned canvas pixels. */
 class MouthOutlineFittedMotion(
@@ -27,27 +29,27 @@ class MouthOutlineFittedMotion(
     data class ShapePose(val pose: PathPose, val openingOpacity: Float? = null)
 
     data class Input(
-        val geometry: KeyformGrid<PathPose>,
-        val shapes: List<BlendShapeBinding<ShapePose>> = emptyList(),
+        val geometry: KeyGrid<PathPose>,
+        val shapes: List<BlendBinding<ShapePose>> = emptyList(),
     )
 
     data class RestChannels(
         val sourceOpacity: Float,
         val opacity: Float,
         val drawOrder: Float,
-        val multiplyColor: ColorRgb,
-        val screenColor: ColorRgb,
+        val multiplyColor: Rgb,
+        val screenColor: Rgb,
     )
 
     data class Result(
-        val geometry: KeyformGrid<MeshDeltaForm>,
-        val shapes: List<BlendShapeBinding<MeshForm>>,
+        val geometry: KeyGrid<MeshOffsets>,
+        val shapes: List<BlendBinding<MeshShape>>,
     )
 
-    fun geometry(input: KeyformGrid<PathPose>, checkpoint: () -> Unit = {}): KeyformGrid<MeshDeltaForm> {
+    fun geometry(input: KeyGrid<PathPose>, checkpoint: () -> Unit = {}): KeyGrid<MeshOffsets> {
         val axes = input.axes
-        require(axes.map { it.parameterId }.distinct().size == axes.size)
-        require(axes.all { axis -> axis.keys.isNotEmpty() && ordered(axis.keys) })
+        require(axes.map { it.parameter }.distinct().size == axes.size)
+        require(axes.all { axis -> !axis.keys.isEmpty() && ordered(axis.keys.shared()) })
         val expected = axes.fold(1L) { count, axis ->
             (count * axis.keys.size).also { require(it <= 262144) }
         }
@@ -55,25 +57,25 @@ class MouthOutlineFittedMotion(
         val seen = HashSet<List<Int>>()
         val cells = input.cells.map { cell ->
             checkpoint()
-            val key = cell.coordinate
-            require(key.size == axes.size && key.indices.all { key[it] in axes[it].keys.indices } && seen.add(key.toList()))
-            KeyformCell(key.copyOf(), MeshDeltaForm(delta(cell.form)))
+            val key = cell.coordinate.shared()
+            require(key.size == axes.size && key.indices.all { key[it] in 0 until axes[it].keys.size } && seen.add(key.toList()))
+            KeyCell(Ints.of(key), meshOffsets(delta(cell.form)))
         }
-        return KeyformGrid(axes.map { KeyformAxis(it.parameterId, it.keys.copyOf()) }, cells)
+        return KeyGrid(axes.map { KeyAxis(it.parameter, Floats.of(it.keys.shared())) }, cells)
     }
 
     fun evaluate(input: Input, channels: RestChannels, checkpoint: () -> Unit = {}): Result {
         val geometry = geometry(input.geometry, checkpoint)
         val shapes = input.shapes.map { binding ->
             checkpoint()
-            require(ordered(binding.keys) && binding.forms.size == binding.keys.size && binding.neutralIndex in binding.keys.indices)
-            BlendShapeBinding(binding.parameterId, binding.keys.copyOf(), binding.neutralIndex,
-                binding.forms.map { sample ->
+            require(ordered(binding.keys.shared()) && binding.shapes.size == binding.keys.size && binding.neutralIndex in 0 until binding.keys.size)
+            BlendBinding(binding.parameter, Floats.of(binding.keys.shared()), binding.neutralIndex,
+                binding.shapes.map { sample ->
                     sample?.let {
                         checkpoint()
                         val opening = it.openingOpacity
                         require(opening == null || opening in 0f..1f)
-                        MeshForm(delta(it.pose), channels.drawOrder,
+                        meshShape(delta(it.pose), channels.drawOrder,
                             opening?.times(channels.sourceOpacity) ?: channels.opacity,
                             channels.multiplyColor, channels.screenColor)
                     }

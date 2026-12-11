@@ -8,17 +8,11 @@ import io.github.psd2live.algorithms.physics.PhysicsSegment
 import io.github.psd2live.algorithms.physics.PhysicsSourceType
 import io.github.psd2live.algorithms.physics.RigPhysicsEdit
 import io.github.psd2live.core.modifier.*
+import io.github.psd2live.format.eval.VertexSource
+import io.github.psd2live.format.eval.colorAt
+import io.github.psd2live.format.eval.scalarAt
 import io.github.psd2live.format.model.*
-import io.github.psd2live.bridge.PuppetIr
 import kotlinx.serialization.json.*
-import org.umamo.edit.VertexSource
-import org.umamo.runtime.eval.colorAt
-import org.umamo.runtime.eval.scalarAt
-import org.umamo.runtime.model.FormChannel
-import org.umamo.runtime.model.MeshForm
-import org.umamo.runtime.model.ParameterGroupId
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.ParameterNode as PuppetParameterNode
 
 /** Binds the jaw's overshoot and drives it with a local pendulum. */
 class MouthSpringAlgorithm : ReadingModifierAlgorithmPlugin {
@@ -61,8 +55,8 @@ class MouthSpringAlgorithm : ReadingModifierAlgorithmPlugin {
         val additions = if (existing == null) listOf(declared) else emptyList()
         val tree = input.parameterTree
         val meshes = captured.layers.keys.map { requireNotNull(input.mesh(it)) }
-        val model = PuppetIr.toPuppet(RigIR(input.canvas, live, meshes = meshes, parameterTree = tree))
-        val updates = meshes.zip(model.drawables).map { (mesh, drawable) ->
+        val model = RigIR(input.canvas, live, meshes = meshes, parameterTree = tree)
+        val updates = meshes.map { mesh ->
             checkpoint()
             val layer = captured.layers.getValue(mesh.id)
             val target = vertices.targets.getValue(mesh.id)
@@ -72,30 +66,28 @@ class MouthSpringAlgorithm : ReadingModifierAlgorithmPlugin {
             val frame = layer.frame
             val positions = mouthLayerPositions(points, frame, target.parent, checkpoint)
             val capturedParent = target.parent?.let { ScaffoldBinding.deformerId(structure, mesh.id, it) }
-            val parent = capturedParent?.takeIf { input.deformer(it) != null }
             require(mesh.shapes.none { it.parameter == SPRING } &&
                 mesh.offsets?.axes.orEmpty().none { it.parameter == SPRING } &&
                 mesh.channels.values.none { track -> track.axes.any { it.parameter == SPRING } }) {
                 "Mouth spring already has a track: ${mesh.id}"
             }
             val lipped = mesh.id in lippedSkin
-            val shapes = mouth.faceShapes(points, frame, captured.chin, layer.tag == "NOSE", ParameterId(OPEN), MouthRig.SPRING,
+            val shapes = mouth.faceShapes(points, frame, captured.chin, layer.tag == "NOSE", OPEN, MouthRig.SPRING,
                 lippedSkin = lipped)
-            val shape = shapes.single { it.parameterId == MouthRig.SPRING }
-            val rest = { parameter: ParameterId -> defaults[parameter.raw] ?: 0f }
-            val opacity = drawable.channelGrids.scalarAt(FormChannel.OPACITY, drawable.opacity, rest)
-            val order = drawable.channelGrids.scalarAt(FormChannel.DRAW_ORDER, drawable.drawOrder, { defaults[it.raw] ?: 0f })
-            val multiply = drawable.channelGrids.colorAt(FormChannel.MULTIPLY_COLOR, drawable.multiplyColor, rest)
-            val screen = drawable.channelGrids.colorAt(FormChannel.SCREEN_COLOR, drawable.screenColor, rest)
-            val sourceGrid = if (!lipped || layer.tag == "NOSE") null else mouth.faceGrid(points, frame, ParameterId(FORM), ParameterId(OPEN), captured.chin)
-            val neutralized = shape.copy(forms = shape.forms.map { form -> form?.let {
-                MeshForm(it.positionDeltas, order, opacity, multiply, screen)
+            val shape = shapes.single { it.parameter == MouthRig.SPRING }
+            val rest: (String) -> Float = { parameter -> defaults[parameter] ?: 0f }
+            val opacity = mesh.channels.scalarAt(Channel.OPACITY, mesh.opacity, rest)
+            val order = mesh.channels.scalarAt(Channel.DRAW_ORDER, mesh.drawOrder, rest)
+            val multiply = mesh.channels.colorAt(Channel.MULTIPLY_COLOR, mesh.multiply, rest)
+            val screen = mesh.channels.colorAt(Channel.SCREEN_COLOR, mesh.screen, rest)
+            val sourceGrid = if (!lipped || layer.tag == "NOSE") null else mouth.faceGrid(points, frame, FORM, OPEN, captured.chin)
+            val neutralized = shape.copy(shapes = shape.shapes.map { form -> form?.let {
+                MeshShape(it.deltas, order, opacity, multiply, screen)
             } })
             // Capture can add a press axis and jaw lowering can replace the local parent frame.
             // Project only spring's new contribution, keeping every existing grid and shape untouched.
-            val merged = mouthProjectShapes(input, live, mesh, drawable, target.parent, capturedParent,
-                points, positions, frame, sourceGrid, listOf(neutralized), checkpoint)
-            val next = PuppetIr.meshToIr(drawable.copy(blendShapes = merged)).shapes.single()
+            val next = mouthProjectShapes(input, live, mesh, target.parent, capturedParent,
+                points, positions, frame, sourceGrid, listOf(neutralized), checkpoint).single()
             // Skin following the lip rim emits its capture shapes before spring. A plain jaw emits
             // spring before the capture jaw and cheek tracks. Head shapes follow the mouth in both cases.
             val split = if (lipped) mesh.shapes.indexOfFirst { it.parameter in headAxes }.let {
@@ -103,14 +95,13 @@ class MouthSpringAlgorithm : ReadingModifierAlgorithmPlugin {
             } else 0
             ModifierObjectUpdate(mesh, mesh.copy(shapes = mesh.shapes.take(split) + next + mesh.shapes.drop(split)))
         }
-        val folder = PuppetParameterNode.Group(ParameterGroupId(ModifierParameterGroups.resolveId(instance, ModifierParameterGroups.PHYSICS)),
-            context.values.getValue("folder").jsonPrimitive.content, true, listOf(PuppetParameterNode.Param(MouthRig.SPRING)))
-        val updatedTree = BindingMerge.appendTree(model, listOf(folder), additions.mapTo(hashSetOf()) { ParameterId(it.id) },
+        val folder = ParameterNode.Group(ModifierParameterGroups.resolveId(instance, ModifierParameterGroups.PHYSICS),
+            context.values.getValue("folder").jsonPrimitive.content, true, listOf(ParameterNode.Param(MouthRig.SPRING)))
+        val updatedTree = BindingMerge.appendTree(model, listOf(folder), additions.mapTo(hashSetOf()) { it.id },
             instance.outputAliases.keys.any { it.startsWith("parameter-folder:") })
-        val convertedTree = PuppetIr.toIr(model.copy(parameterTree = updatedTree)).parameterTree
         val physics = physics(input, instance, (live + additions).mapTo(hashSetOf()) { it.id }, context)
         return ModifierModelChanges(parameters = ModifierObjectChanges(added = additions, reused = listOfNotNull(existing)),
-            meshes = ModifierObjectChanges(updated = updates), parameterTree = convertedTree.takeIf { it != tree }?.let { ModifierFieldChange(tree, it) },
+            meshes = ModifierObjectChanges(updated = updates), parameterTree = updatedTree.takeIf { it != tree }?.let { ModifierFieldChange(tree, it) },
             physicsGroups = physics)
     }
 
@@ -221,40 +212,39 @@ internal fun mouthProjectShapes(
     input: ModifierEvaluationInput,
     live: List<Parameter>,
     mesh: Mesh,
-    drawable: org.umamo.runtime.model.Drawable,
     targetParent: String?,
     capturedParent: String?,
     points: FloatArray,
     positions: FloatArray,
     frame: Bounds,
-    sourceGrid: org.umamo.runtime.model.KeyformGrid<org.umamo.runtime.model.MeshDeltaForm>?,
-    shapes: List<org.umamo.runtime.model.BlendShapeBinding<MeshForm>>,
+    sourceGrid: KeyGrid<MeshOffsets>?,
+    shapes: List<BlendBinding<MeshShape>>,
     checkpoint: () -> Unit,
-): List<org.umamo.runtime.model.BlendShapeBinding<MeshForm>> {
+): List<BlendBinding<MeshShape>> {
     if (shapes.isEmpty()) return emptyList()
     val parent = capturedParent?.takeIf { input.deformer(it) != null }
     fun sourceDelta(delta: FloatArray) = if (parent != null || targetParent == null) delta else
         FloatArray(delta.size) { i -> delta[i] * if (i % 2 == 0) frame.width else frame.height }
     val sourceOffsets = sourceGrid?.let { grid -> KeyGrid(
-        grid.axes.map { KeyAxis(it.parameterId.raw, Floats.wrap(it.keys)) },
-        grid.cells.map { KeyCell(Ints.wrap(it.coordinate), MeshOffsets(Floats.wrap(sourceDelta(it.form.positionDeltas)))) }) }
+        grid.axes,
+        grid.cells.map { KeyCell(it.coordinate, MeshOffsets(Floats.wrap(sourceDelta(it.form.deltas.shared())))) }) }
     val geometry = requireNotNull(mesh.geometry)
     val sourceMesh = mesh.copy(parent = parent,
         geometry = geometry.copy(positions = Floats.wrap(if (parent != null) positions else points)),
         offsets = sourceOffsets, shapes = emptyList())
     val sourceBranch = generateSequence(parent?.let(input::deformer)) { it.parent?.let(input::deformer) }.toList()
-    val previous = PuppetIr.toPuppet(RigIR(input.canvas, live, meshes = listOf(sourceMesh), deformers = sourceBranch))
+    val previous = RigIR(input.canvas, live, meshes = listOf(sourceMesh), deformers = sourceBranch)
     val desiredShapes = shapes.map { shape ->
-        shape.copy(forms = shape.forms.map { form ->
-            form?.let { MeshForm(sourceDelta(it.positionDeltas), it.drawOrder, it.opacity, it.multiplyColor, it.screenColor) }
+        shape.copy(shapes = shape.shapes.map { form ->
+            form?.let { MeshShape(Floats.wrap(sourceDelta(it.deltas.shared())), it.drawOrder, it.opacity, it.multiply, it.screen) }
         })
     }
-    val desired = previous.copy(drawables = listOf(previous.drawables.single().copy(blendShapes = desiredShapes)))
+    val desired = previous.copy(meshes = listOf(sourceMesh.copy(shapes = desiredShapes)))
     val branch = input.parentsOfMesh(mesh.id)
-    val current = PuppetIr.toPuppet(RigIR(input.canvas, live, meshes = listOf(mesh), deformers = branch))
-    val contribution = current.copy(drawables = listOf(current.drawables.single().copy(blendShapes = emptyList())))
+    val current = RigIR(input.canvas, live, meshes = listOf(mesh), deformers = branch)
+    val contribution = current.copy(meshes = listOf(mesh.copy(shapes = emptyList())))
     val correspondence = List(points.size / 2) { VertexSource.FromOld(it) }
-    return MeshBlendResidual.merge(contribution, contribution, previous, desired, drawable.id,
+    return MeshBlendResidual.merge(contribution, contribution, previous, desired, mesh.id,
         correspondence, correspondence, checkpoint)
 }
 
@@ -264,8 +254,8 @@ internal fun mouthOutlineRibbonUpdates(
     live: List<Parameter>,
     context: ModifierAlgorithmContext,
     mouth: MouthRig,
-    parameterIds: Set<ParameterId>,
-    rest: (ParameterId) -> Float,
+    parameterIds: Set<String>,
+    rest: (String) -> Float,
     checkpoint: () -> Unit,
 ): List<ModifierObjectUpdate<Mesh>> {
     val entries = context.values["outlineRibbons"]?.jsonArray ?: return emptyList()
@@ -289,27 +279,24 @@ internal fun mouthOutlineRibbonUpdates(
         if (geometry.positions.size != restPositions.size) return@mapNotNull null
         val shapes = mouth.shapes({ pose ->
             stroke.ribbonDelta(frame, restPositions) { upper, x, y -> mouth.strokeCenterPoint(upper, x, y, pose) }
-        }, visible = { if (it) 1f else Float.NaN }).filter { it.parameterId in parameterIds }
+        }, visible = { if (it) 1f else Float.NaN }).filter { it.parameter in parameterIds }
         if (shapes.isEmpty()) return@mapNotNull null
-        val model = PuppetIr.toPuppet(RigIR(input.canvas, live, meshes = listOf(mesh)))
-        val drawable = model.drawables.single()
-        val opacity = if (drawable.opacity <= 0f) 0f else drawable.channelGrids.scalarAt(FormChannel.OPACITY, drawable.opacity, rest)
-        val order = drawable.channelGrids.scalarAt(FormChannel.DRAW_ORDER, drawable.drawOrder, rest)
-        val multiply = drawable.channelGrids.colorAt(FormChannel.MULTIPLY_COLOR, drawable.multiplyColor, rest)
-        val screen = drawable.channelGrids.colorAt(FormChannel.SCREEN_COLOR, drawable.screenColor, rest)
-        val existingIds = drawable.blendShapes.mapTo(hashSetOf()) { it.parameterId }
-        val neutralized = shapes.filterNot { it.parameterId in existingIds }.map { binding ->
-            binding.copy(forms = binding.forms.map { form ->
+        val opacity = if (mesh.opacity <= 0f) 0f else mesh.channels.scalarAt(Channel.OPACITY, mesh.opacity, rest)
+        val order = mesh.channels.scalarAt(Channel.DRAW_ORDER, mesh.drawOrder, rest)
+        val multiply = mesh.channels.colorAt(Channel.MULTIPLY_COLOR, mesh.multiply, rest)
+        val screen = mesh.channels.colorAt(Channel.SCREEN_COLOR, mesh.screen, rest)
+        val existingIds = mesh.shapes.mapTo(hashSetOf()) { it.parameter }
+        val neutralized = shapes.filterNot { it.parameter in existingIds }.map { binding ->
+            binding.copy(shapes = binding.shapes.map { form ->
                 form?.let {
-                    MeshForm(it.positionDeltas, order,
-                        if (drawable.opacity <= 0f) 0f else if (it.opacity.isNaN()) opacity else it.opacity * drawable.opacity,
+                    MeshShape(it.deltas, order,
+                        if (mesh.opacity <= 0f) 0f else if (it.opacity.isNaN()) opacity else it.opacity * mesh.opacity,
                         multiply, screen)
                 }
             })
         }
         if (neutralized.isEmpty()) return@mapNotNull null
-        val next = PuppetIr.meshToIr(drawable.copy(blendShapes = drawable.blendShapes + neutralized))
-        ModifierObjectUpdate(mesh, mesh.copy(shapes = next.shapes))
+        ModifierObjectUpdate(mesh, mesh.copy(shapes = mesh.shapes + neutralized))
     }
 }
 
@@ -332,13 +319,12 @@ internal fun mouthParameterOnlyChanges(
         existing == null
     }
     val tree = input.parameterTree
-    val parameterView = PuppetIr.toPuppet(RigIR(input.canvas, live, parameterTree = tree))
-    val folder = PuppetParameterNode.Group(ParameterGroupId(ModifierParameterGroups.resolveId(instance, standardGroup)),
-        folderName, true, declared.map { PuppetParameterNode.Param(ParameterId(it.id)) })
-    val updatedTree = BindingMerge.appendTree(parameterView, listOf(folder), additions.mapTo(hashSetOf()) { ParameterId(it.id) },
+    val parameterView = RigIR(input.canvas, live, parameterTree = tree)
+    val folder = ParameterNode.Group(ModifierParameterGroups.resolveId(instance, standardGroup),
+        folderName, true, declared.map { ParameterNode.Param(it.id) })
+    val updatedTree = BindingMerge.appendTree(parameterView, listOf(folder), additions.mapTo(hashSetOf()) { it.id },
         instance.outputAliases.keys.any { it.startsWith("parameter-folder:") })
-    val convertedTree = PuppetIr.toIr(parameterView.copy(parameterTree = updatedTree)).parameterTree
     return ModifierModelChanges(
         parameters = ModifierObjectChanges(added = additions, reused = reused),
-        parameterTree = convertedTree.takeIf { it != tree }?.let { ModifierFieldChange(tree, it) })
+        parameterTree = updatedTree.takeIf { it != tree }?.let { ModifierFieldChange(tree, it) })
 }

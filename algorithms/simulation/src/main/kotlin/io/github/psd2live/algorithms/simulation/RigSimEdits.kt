@@ -5,9 +5,34 @@ import io.github.psd2live.algorithms.physics.PhysicsSourceType
 import io.github.psd2live.core.sim.SimGenerator
 import io.github.psd2live.core.sim.SimMeshTextureDirections
 import io.github.psd2live.core.sim.SimTextureDirections
+import io.github.psd2live.format.model.Glue
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.Glue
-import org.umamo.runtime.model.VertexGroupKind
+
+enum class VertexGroupKind(val jsonName: String) {
+    /** Held to an anchor that follows the rig; the weight is how firmly, below 1 a soft hold. */
+    PIN("pin"),
+    /** Stretch and bend stiffness multiplier. */
+    STIFFNESS("stiffness"),
+    /** Mass multiplier: heavier hems and tips lag and overshoot more. */
+    MASS("mass"),
+    /** Local damping. */
+    DAMPING("damping"),
+    /** How much wind and force fields act. */
+    WIND("wind"),
+    /** Spring back toward the rest shape, which keeps the drawn silhouette. */
+    GOAL("goal"),
+    /** Influence of the joint named by the group on each vertex. */
+    BONE("bone");
+
+    companion object {
+        /** Kinds older projects may still name; their groups are dropped on load. */
+        val RETIRED = setOf("collide", "collider")
+
+        fun parse(text: String): VertexGroupKind = entries.firstOrNull {
+            it.jsonName.equals(text, ignoreCase = true) || it.name.equals(text, ignoreCase = true)
+        } ?: throw IllegalArgumentException("Unknown vertex group kind: $text (${entries.joinToString { it.jsonName }})")
+    }
+}
 
 /** What a simulated body is made of. Rigid and soft bodies come later. */
 enum class SimKind(val jsonName: String) {
@@ -38,7 +63,7 @@ enum class GlueRole(val jsonName: String) {
 }
 
 /** The key a glue role is stored under: its two meshes, as the glue itself is addressed. */
-fun glueKey(glue: Glue): String = "${glue.meshA.raw}|${glue.meshB.raw}"
+fun glueKey(glue: Glue): String = "${glue.meshA}|${glue.meshB}"
 
 /**
  * Material values, each 0..1 except [mass]. A vertex group of the matching kind multiplies its value per

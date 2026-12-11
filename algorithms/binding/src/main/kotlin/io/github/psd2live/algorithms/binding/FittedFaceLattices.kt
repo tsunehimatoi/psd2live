@@ -5,9 +5,7 @@ import io.github.psd2live.core.modifier.ModifierModelChanges
 import io.github.psd2live.core.modifier.ModifierObjectChanges
 import io.github.psd2live.core.modifier.ModifierObjectUpdate
 import io.github.psd2live.format.model.RigIR
-import io.github.psd2live.bridge.PuppetIr
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.DeformerId
 
 /**
  * Styled lattice stage of fitted-face binding. Input uses canonical scaffold IDs and neutral frames;
@@ -21,7 +19,7 @@ object FittedFaceLattices {
         val head: Bounds,
         val container: DepthTurnMotion.Container,
         val face: Bounds,
-        val frames: Map<DeformerId, Bounds>,
+        val frames: Map<String, Bounds>,
         val fittedEyes: Set<Side>,
         val fittedBrows: Set<Side>,
     ) {
@@ -41,7 +39,7 @@ object FittedFaceLattices {
             put("container", FittedHeadTurnSource.tuple(container.pivotX, container.pivotY, container.strength,
                 container.shellTurn, container.shellCrown, container.shellTilt))
             put("face", bounds(face))
-            put("frames", JsonObject(frames.mapKeys { it.key.raw }.mapValues { bounds(it.value) }))
+            put("frames", JsonObject(frames.mapValues { bounds(it.value) }))
             put("fitted_eyes", JsonArray(fittedEyes.sortedBy { it.ordinal }.map { JsonPrimitive(it.name) }))
             put("fitted_brows", JsonArray(fittedBrows.sortedBy { it.ordinal }.map { JsonPrimitive(it.name) }))
         })
@@ -55,7 +53,7 @@ object FittedFaceLattices {
                     readBounds(value.getValue("head")),
                     DepthTurnMotion.Container(container[0], container[1], container[2], container[3], container[4], container[5]),
                     readBounds(value.getValue("face")),
-                    value.getValue("frames").jsonObject.mapKeys { DeformerId(it.key) }.mapValues { readBounds(it.value) },
+                    value.getValue("frames").jsonObject.mapValues { readBounds(it.value) },
                     readSides(value.getValue("fitted_eyes")), readSides(value.getValue("fitted_brows")))
             }
 
@@ -71,10 +69,10 @@ object FittedFaceLattices {
     fun changes(input: RigIR, source: Inputs, checkpoint: () -> Unit = {}): ModifierModelChanges {
         checkpoint()
         val turn = source.source.styledTurn() ?: return ModifierModelChanges()
-        val before = PuppetIr.toPuppet(RigIR(input.canvas, parameters = emptyList(), deformers = input.deformers)).deformers
+        val before = input.deformers
         val children = before.groupBy { it.parent }
-        val descendants = linkedSetOf<DeformerId>()
-        val pending = ArrayDeque<DeformerId>()
+        val descendants = linkedSetOf<String>()
+        val pending = ArrayDeque<String>()
         pending += ScaffoldHead.faceId
         while (pending.isNotEmpty()) {
             checkpoint()
@@ -87,9 +85,7 @@ object FittedFaceLattices {
             descendants, source.fittedEyes.featureLabels(), source.fittedBrows.featureLabels(), source.source.landmarks, checkpoint)
         val updates = input.deformers.indices.mapNotNull { i ->
             if (after[i] === before[i]) return@mapNotNull null
-            val replacement = PuppetIr.deformerToIr(after[i])
-            val original = input.deformers[i]
-            replacement.takeUnless { it == original }?.let { ModifierObjectUpdate(original, it) }
+            after[i].takeUnless { it == before[i] }?.let { ModifierObjectUpdate(before[i], it) }
         }
         return ModifierModelChanges(deformers = ModifierObjectChanges(updated = updates))
     }

@@ -1,30 +1,31 @@
 package io.github.psd2live.algorithms.binding
 
-import org.umamo.runtime.eval.EPS_KEY
-import org.umamo.runtime.eval.colorAt
-import org.umamo.runtime.eval.gridCorners
-import org.umamo.runtime.eval.meshGridDefaultDeltas
-import org.umamo.runtime.eval.scalarAt
-import org.umamo.runtime.eval.warpControlPointsAt
-import org.umamo.runtime.model.BlendShapeBinding
-import org.umamo.runtime.model.ChannelGrids
-import org.umamo.runtime.model.ChannelValue
-import org.umamo.runtime.model.ColorRgb
-import org.umamo.runtime.model.Deformer
-import org.umamo.runtime.model.DeformerId
-import org.umamo.runtime.model.Drawable
-import org.umamo.runtime.model.DrawableMesh
-import org.umamo.runtime.model.FormChannel
-import org.umamo.runtime.model.KeyformAxis
-import org.umamo.runtime.model.KeyformCell
-import org.umamo.runtime.model.KeyformGrid
-import org.umamo.runtime.model.MeshDeltaForm
-import org.umamo.runtime.model.MeshForm
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.ParameterKind
-import org.umamo.runtime.model.PuppetModel
-import org.umamo.runtime.model.WarpForm
-import org.umamo.runtime.model.WarpLatticeForm
+import io.github.psd2live.format.eval.EPS_KEY
+import io.github.psd2live.format.eval.cellsByLinearIndex
+import io.github.psd2live.format.eval.colorAt
+import io.github.psd2live.format.eval.gridCorners
+import io.github.psd2live.format.eval.meshGridDefaultDeltas
+import io.github.psd2live.format.eval.scalarAt
+import io.github.psd2live.format.eval.warpControlPointsAt
+import io.github.psd2live.format.model.BlendBinding
+import io.github.psd2live.format.model.Channel
+import io.github.psd2live.format.model.ChannelValue
+import io.github.psd2live.format.model.Channels
+import io.github.psd2live.format.model.Deformer
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.Ints
+import io.github.psd2live.format.model.KeyAxis
+import io.github.psd2live.format.model.KeyCell
+import io.github.psd2live.format.model.KeyGrid
+import io.github.psd2live.format.model.LatticePoints
+import io.github.psd2live.format.model.LatticeShape
+import io.github.psd2live.format.model.Mesh
+import io.github.psd2live.format.model.MeshGeometry
+import io.github.psd2live.format.model.MeshOffsets
+import io.github.psd2live.format.model.MeshShape
+import io.github.psd2live.format.model.Rgb
+import io.github.psd2live.format.model.RigIR
+import kotlin.math.abs
 
 /**
  * The generated rig's blend shapes put the way Cubism takes them. Cubism adds a blend shape only on a parameter of the
@@ -52,77 +53,80 @@ class BlendShapeLowering(
 	private val LATTICE = 8
 	/** Most of a mesh's own keyforms whose vertices a warp is fitted at. */
 	private val SAMPLED_CELLS = 32
-	private val HEAD = setOf(ParameterId("ParamAngleX"), ParameterId("ParamAngleY"), ParameterId("ParamAngleZ"))
+	private val HEAD = setOf("ParamAngleX", "ParamAngleY", "ParamAngleZ")
 
-	fun lawful(generated: PuppetModel): PuppetModel {
+	fun lawful(generated: RigIR): RigIR {
 		checkpoint()
 		// No generated shape changes a mesh's place in the draw order; the order is settled after the shapes are made,
 		// so their forms take it as it ended.
-		val puppet = generated.copy(drawables = generated.drawables.map { d ->
-			if (d.blendShapes.isEmpty()) d
+		val model = generated.copy(meshes = generated.meshes.map { d ->
+			if (d.shapes.isEmpty()) d
 			else {
-				val order = d.channelGrids.scalarAt(FormChannel.DRAW_ORDER, d.drawOrder, { id: ParameterId -> generated.parameters.firstOrNull { it.id == id }?.default ?: 0f })
-				if (d.blendShapes.all { b -> b.forms.all { it == null || it.drawOrder == order } }) d
-				else d.copy(blendShapes = d.blendShapes.map { b -> b.copy(forms = b.forms.map { f -> f?.let {
-					MeshForm(it.positionDeltas, order, it.opacity, it.multiplyColor, it.screenColor) } }) })
+				val order = d.channels.scalarAt(Channel.DRAW_ORDER, d.drawOrder, { id -> generated.parameters.firstOrNull { it.id == id }?.default ?: 0f })
+				if (d.shapes.all { b -> b.shapes.all { it == null || it.drawOrder == order } }) d
+				else d.copy(shapes = d.shapes.map { b -> b.copy(shapes = b.shapes.map { f -> f?.let {
+					MeshShape(it.deltas, order, it.opacity, it.multiply, it.screen) } }) })
 			}
 		})
-		val axes = gridParameters(puppet)
-		val kinds = puppet.parameters.associate { it.id to it.kind }
-		val defaults = puppet.parameters.associate { it.id to it.default }
-		val bindings = puppet.drawables.flatMap { it.blendShapes } +
-			puppet.deformers.flatMap { d -> if (d is Deformer.Warp) d.blendShapes else if (d is Deformer.Rotation) d.blendShapes else emptyList() } +
-			puppet.parts.flatMap { it.blendShapes }
-		val ordinary = bindings.filter { kinds[it.parameterId] == ParameterKind.NORMAL }
-		if (ordinary.isEmpty()) return if (puppet.drawables.indices.all { puppet.drawables[it] === generated.drawables[it] }) generated else puppet
+		val axes = gridParameters(model)
+		val isBlend = model.parameters.associate { it.id to it.blend }
+		val defaults = model.parameters.associate { it.id to it.default }
+		val bindings = model.meshes.flatMap { it.shapes } +
+			model.deformers.flatMap { d -> if (d is Deformer.Warp) d.shapes else if (d is Deformer.Rotation) d.shapes else emptyList() } +
+			model.parts.flatMap { it.shapes }
+		val ordinary = bindings.filter { isBlend[it.parameter] == false }
+		if (ordinary.isEmpty()) return if (model.meshes.indices.all { model.meshes[it] === generated.meshes[it] }) generated else model
 		// A parameter only shapes ride, resting at 0 where every shape rests: a blend shape parameter.
-		val retyped = ordinary.groupBy { it.parameterId }.filter { (id, ridden) ->
-			id !in axes && (defaults[id] ?: 0f) == 0f && ridden.all { b -> kotlin.math.abs(b.keys[b.neutralIndex]) < EPS_KEY }
+		val retyped = ordinary.groupBy { it.parameter }.filter { (id, ridden) ->
+			id !in axes && (defaults[id] ?: 0f) == 0f && ridden.all { b -> abs(b.keys[b.neutralIndex]) < EPS_KEY }
 		}.keys
-		val folded = ordinary.map { it.parameterId }.toSet() - retyped
-		val value = { id: ParameterId -> defaults[id] ?: 0f }
-		val ranges = puppet.parameters.associate { it.id to (it.min to it.max) }
+		val folded = ordinary.map { it.parameter }.toSet() - retyped
+		val value = { id: String -> defaults[id] ?: 0f }
+		val ranges = model.parameters.associate { it.id to (it.min to it.max) }
 		val carriers = ArrayList<Deformer.Warp>()
-		val partOf = puppet.deformers.associate { it.id to it.partId }
-		val drawables = puppet.drawables.map { d ->
+		val partOf = model.deformers.associate { it.id to it.part }
+		val meshes = model.meshes.map { d ->
 			checkpoint()
-			if (d.blendShapes.none { it.parameterId in folded }) d
-			else foldDrawable(d, folded, value, ranges, partOf[d.parentDeformerId]) { id ->
+			if (d.shapes.none { it.parameter in folded }) d
+			else foldMesh(d, folded, value, ranges, partOf[d.parent]) { id ->
 				// A warp's ID is the mesh's and its role's, numbered on where one is already taken.
-				generateSequence(1) { it + 1 }.map { n -> DeformerId(if (n == 1) id else "${id}_$n") }
-					.first { c -> puppet.deformers.none { it.id == c } && carriers.none { it.id == c } }
+				generateSequence(1) { it + 1 }.map { n -> if (n == 1) id else "${id}_$n" }
+					.first { c -> model.deformers.none { it.id == c } && carriers.none { it.id == c } }
 			}.also { (_, warps) -> carriers += warps }.first
 		}
-		return puppet.copy(
-			parameters = puppet.parameters.map { p ->
+		return model.copy(
+			parameters = model.parameters.map { p ->
 				if (p.id !in retyped) p
-				else p.copy(kind = ParameterKind.BLEND_SHAPE, keys = (p.keys.orEmpty() + bindings.filter { it.parameterId == p.id }.flatMap { it.keys.toList() })
-					.distinct().sorted())
+				else {
+					val merged = (p.keys?.shared()?.toList().orEmpty() + bindings.filter { it.parameter == p.id }.flatMap { it.keys.shared().toList() })
+						.distinct().sorted()
+					p.copy(blend = true, keys = Floats.wrap(merged.toFloatArray()))
+				}
 			},
-			drawables = drawables,
-			deformers = puppet.deformers.map { d -> if (d is Deformer.Warp && d.blendShapes.any { it.parameterId in folded }) foldWarp(d, folded, value, ranges) else d } + carriers,
+			meshes = meshes,
+			deformers = model.deformers.map { d -> if (d is Deformer.Warp && d.shapes.any { it.parameter in folded }) foldWarp(d, folded, value, ranges) else d } + carriers,
 		)
 	}
 
 	/** Every parameter some keyform grid has as an axis. */
-	private fun gridParameters(puppet: PuppetModel): Set<ParameterId> = buildSet {
-		fun add(grid: KeyformGrid<*>?) { grid?.axes?.forEach { add(it.parameterId) } }
-		fun add(grids: ChannelGrids) { grids.gridsByChannel.values.forEach { add(it) } }
-		for (d in puppet.drawables) { add(d.geometryGrid); add(d.channelGrids) }
-		for (d in puppet.deformers) when (d) {
-			is Deformer.Warp -> { add(d.geometryGrid); add(d.channelGrids) }
-			is Deformer.Rotation -> { add(d.geometryGrid); add(d.channelGrids) }
+	private fun gridParameters(model: RigIR): Set<String> = buildSet {
+		fun add(grid: KeyGrid<*>?) { grid?.axes?.forEach { add(it.parameter) } }
+		fun add(channels: Channels) { channels.values.forEach { add(it) } }
+		for (d in model.meshes) { add(d.offsets); add(d.channels) }
+		for (d in model.deformers) when (d) {
+			is Deformer.Warp -> { add(d.lattice); add(d.channels) }
+			is Deformer.Rotation -> { add(d.pivot); add(d.channels) }
 		}
-		for (p in puppet.parts) add(p.channelGrids)
-		for (g in puppet.glues) add(g.channelGrids)
+		for (p in model.parts) add(p.channels)
+		for (g in model.glues) add(g.channels)
 	}
 
 	/** The weight each key of [binding] adds at the pose [value]: linear between its keys, held past its ends, times its limit. */
-	private fun weights(binding: BlendShapeBinding<*>, value: (ParameterId) -> Float): List<Pair<Int, Float>> {
+	private fun weights(binding: BlendBinding<*>, value: (String) -> Float): List<Pair<Int, Float>> {
 		val keys = binding.keys
 		if (keys.size < 2) return emptyList()
 		val limit = binding.limits.minOfOrNull { l ->
-			val x = value(l.parameterId); val points = l.points
+			val x = value(l.parameter); val points = l.points
 			when {
 				points.isEmpty() -> 1f
 				x <= points.first().value -> points.first().weight
@@ -133,7 +137,7 @@ class BlendShapeLowering(
 			}
 		} ?: 1f
 		if (limit <= 0f) return emptyList()
-		val x = value(binding.parameterId)
+		val x = value(binding.parameter)
 		var lower = 0
 		while (lower + 1 < keys.size && keys[lower + 1] <= x) lower++
 		val fraction = when {
@@ -145,47 +149,47 @@ class BlendShapeLowering(
 	}
 
 	/** [axes] with each of [bindings]' parameters and limit parameters keyed at the shapes' keys and the limits' points. */
-	private fun mergedAxes(axes: List<KeyformAxis>, bindings: List<BlendShapeBinding<*>>, ranges: Map<ParameterId, Pair<Float, Float>>): List<KeyformAxis> {
-		val keys = LinkedHashMap<ParameterId, MutableList<Float>>()
-		for (axis in axes) keys[axis.parameterId] = axis.keys.toMutableList()
+	private fun mergedAxes(axes: List<KeyAxis>, bindings: List<BlendBinding<*>>, ranges: Map<String, Pair<Float, Float>>): List<KeyAxis> {
+		val keys = LinkedHashMap<String, MutableList<Float>>()
+		for (axis in axes) keys[axis.parameter] = axis.keys.toArray().toMutableList()
 		for (b in bindings) {
-			keys.getOrPut(b.parameterId) { mutableListOf() } += b.keys.toList()
-			for (l in b.limits) keys.getOrPut(l.parameterId) { mutableListOf() } += l.points.map { it.value }
+			keys.getOrPut(b.parameter) { mutableListOf() } += b.keys.shared().toList()
+			for (l in b.limits) keys.getOrPut(l.parameter) { mutableListOf() } += l.points.map { it.value }
 		}
 		return keys.map { (id, values) ->
 			// Keys closer than the grid's snapping are one key; an axis's own keys win. A new axis spans the parameter's
 			// range, as a grid draws nothing past its ends and shapes and limits hold past theirs.
-			val own = axes.firstOrNull { it.parameterId == id }?.keys?.toList()
+			val own = axes.firstOrNull { it.parameter == id }?.keys?.shared()?.toList()
 			val merged = ArrayList(own.orEmpty())
 			val range = if (own == null) ranges[id] else null
 			range?.let { (min, max) -> values += listOf(min, max) }
-			for (v in values.sorted()) if (merged.none { kotlin.math.abs(it - v) < EPS_KEY * 2 }) merged += v
+			for (v in values.sorted()) if (merged.none { abs(it - v) < EPS_KEY * 2 }) merged += v
 			// The last key must still cover the upper bound at the evaluator's narrower snap tolerance.
 			if (range != null && range.second >= merged.last() + EPS_KEY) merged += range.second
-			KeyformAxis(id, merged.sorted().toFloatArray())
+			KeyAxis(id, Floats.wrap(merged.sorted().toFloatArray()))
 		}
 	}
 
-	private fun cellCount(axes: List<KeyformAxis>) = axes.fold(1L) { n, a -> n * a.keys.size }
+	private fun cellCount(axes: List<KeyAxis>) = axes.fold(1L) { n, a -> n * a.keys.size }
 
 	/** Every cell of a full grid over [axes], with the pose at it; parameters off the axes at their defaults. */
-	private fun <T> cells(axes: List<KeyformAxis>, value: (ParameterId) -> Float, form: ((ParameterId) -> Float) -> T): List<KeyformCell<T>> {
+	private fun <T> cells(axes: List<KeyAxis>, value: (String) -> Float, form: ((String) -> Float) -> T): List<KeyCell<T>> {
 		val count = cellCount(axes).toInt()
 		return (0 until count).map { linear ->
 			checkpoint()
 			var rest = linear
 			val coordinate = IntArray(axes.size) { i -> (rest % axes[i].keys.size).also { rest /= axes[i].keys.size } }
-			val at = HashMap<ParameterId, Float>(axes.size * 2)
-			for (i in axes.indices) at[axes[i].parameterId] = axes[i].keys[coordinate[i]]
-			KeyformCell(coordinate, form { id -> at[id] ?: value(id) })
+			val at = HashMap<String, Float>(axes.size * 2)
+			for (i in axes.indices) at[axes[i].parameter] = axes[i].keys[coordinate[i]]
+			KeyCell(Ints.wrap(coordinate), form { id -> at[id] ?: value(id) })
 		}
 	}
 
 	/** What [bindings] add to [rest] at [pose]: each active key's form less the rest, by its weight. */
-	private fun added(bindings: List<BlendShapeBinding<MeshForm>>, pose: (ParameterId) -> Float, part: (MeshForm) -> FloatArray, rest: FloatArray): FloatArray {
+	private fun added(bindings: List<BlendBinding<MeshShape>>, pose: (String) -> Float, part: (MeshShape) -> FloatArray, rest: FloatArray): FloatArray {
 		val out = FloatArray(rest.size)
 		for (b in bindings) for ((k, w) in weights(b, pose)) {
-			val v = part(b.forms[k] ?: continue)
+			val v = part(b.shapes[k] ?: continue)
 			for (i in out.indices) out[i] += w * (v.getOrElse(i) { 0f } - rest[i])
 		}
 		return out
@@ -195,86 +199,85 @@ class BlendShapeLowering(
 	 * [d] with its shapes on the [folded] parameters made keyforms: into its grid where that stays small, the rest into
 	 * warps of its own, returned beside it.
 	 */
-	private fun foldDrawable(d: Drawable, folded: Set<ParameterId>, value: (ParameterId) -> Float, ranges: Map<ParameterId, Pair<Float, Float>>, part: org.umamo.runtime.model.PartId?,
-	                         unique: (String) -> DeformerId):
-		Pair<Drawable, List<Deformer.Warp>> {
-		val (fold, keep) = d.blendShapes.partition { it.parameterId in folded }
-		val mesh = d.mesh ?: return d.copy(blendShapes = keep) to emptyList()
+	private fun foldMesh(d: Mesh, folded: Set<String>, value: (String) -> Float, ranges: Map<String, Pair<Float, Float>>, part: String?,
+	                     unique: (String) -> String): Pair<Mesh, List<Deformer.Warp>> {
+		val (fold, keep) = d.shapes.partition { it.parameter in folded }
+		val mesh = d.geometry ?: return d.copy(shapes = keep) to emptyList()
 		val size = mesh.positions.size
 		// A shape adds the difference between its form and the drawable at the default pose.
 		val restDeltas = meshGridDefaultDeltas(d, value) ?: FloatArray(size)
 		// Shapes on one parameter go together, each with its limits' parameters; the head's turn is one group. Shapes add,
 		// so groups sharing a limit's parameter may still go to different warps.
-		val head = fold.filter { it.parameterId in HEAD }
-		val groups = (fold - head.toSet()).groupBy { it.parameterId }.values.map { it.toMutableList() }
+		val head = fold.filter { it.parameter in HEAD }
+		val groups = (fold - head.toSet()).groupBy { it.parameter }.values.map { it.toMutableList() }
 		// Into the mesh's grid while it stays small, the head's turn last; whatever is left to warps.
-		val own = d.geometryGrid?.axes.orEmpty()
+		val own = d.offsets?.axes.orEmpty()
 		// A moc3 keys a mesh's geometry and its channels on one grid, over all their axes.
-		val channelAxes = d.channelGrids.gridsByChannel.values.flatMap { it.axes }.filter { a -> own.none { it.parameterId == a.parameterId } }
-			.distinctBy { it.parameterId }
-		val inMesh = ArrayList<BlendShapeBinding<MeshForm>>()
-		val toWarps = ArrayList<List<BlendShapeBinding<MeshForm>>>()
+		val channelAxes = d.channels.values.flatMap { it.axes }.filter { a -> own.none { it.parameter == a.parameter } }
+			.distinctBy { it.parameter }
+		val inMesh = ArrayList<BlendBinding<MeshShape>>()
+		val toWarps = ArrayList<List<BlendBinding<MeshShape>>>()
 		for (g in groups + listOf(head).filter { it.isNotEmpty() }) {
 			val axes = mergedAxes(own + channelAxes, inMesh + g, ranges)
 			if (cellCount(axes) <= MESH_CELLS && cellCount(axes) * size <= MESH_VALUES) inMesh += g else toWarps += g
 		}
 		// Warps take the groups a few at a time: the head's turn alone, the couplings packed while each warp stays small.
-		val packed = ArrayList<MutableList<BlendShapeBinding<MeshForm>>>()
+		val packed = ArrayList<MutableList<BlendBinding<MeshShape>>>()
 		for (g in toWarps) {
-			val into = packed.firstOrNull { p -> p.none { it.parameterId in HEAD } && g.none { it.parameterId in HEAD } &&
+			val into = packed.firstOrNull { p -> p.none { it.parameter in HEAD } && g.none { it.parameter in HEAD } &&
 				cellCount(mergedAxes(emptyList(), p + g, ranges)) <= WARP_CELLS }
 			if (into != null) into += g else packed += g.toMutableList()
 		}
 		// The head's turn outermost, as the head carries the features it holds.
-		packed.sortBy { p -> if (p.any { it.parameterId in HEAD }) 0 else 1 }
-		var geometry = d.geometryGrid
+		packed.sortBy { p -> if (p.any { it.parameter in HEAD }) 0 else 1 }
+		var geometry = d.offsets
 		if (inMesh.isNotEmpty()) {
 			val axes = mergedAxes(own, inMesh, ranges)
-			geometry = KeyformGrid(axes, cells(axes, value) { pose ->
-				val base = d.geometryGrid?.let { grid -> gridAt(grid, pose) { it.positionDeltas } } ?: FloatArray(size)
-				val add = added(inMesh, pose, { it.positionDeltas }, restDeltas)
-				MeshDeltaForm(FloatArray(size) { i -> base.getOrElse(i) { 0f } + add[i] })
+			geometry = KeyGrid(axes, cells(axes, value) { pose ->
+				val base = d.offsets?.let { grid -> gridAt(grid, pose) { it.deltas.shared() } } ?: FloatArray(size)
+				val add = added(inMesh, pose, { it.deltas.shared() }, restDeltas)
+				meshOffsets(FloatArray(size) { i -> base.getOrElse(i) { 0f } + add[i] })
 			})
 		}
 		val channels = foldedChannels(d, fold, value, ranges)
-		var drawable = d.copy(geometryGrid = geometry, channelGrids = channels, blendShapes = keep)
-		if (packed.isEmpty()) return drawable to emptyList()
-		return carried(drawable, packed, restDeltas, value, ranges, part, unique)
+		val updated = d.copy(offsets = geometry, channels = channels, shapes = keep)
+		if (packed.isEmpty()) return updated to emptyList()
+		return carried(updated, packed, restDeltas, value, ranges, part, unique)
 	}
 
 	/** [d]'s channel tracks with what [fold]'s shapes do to its opacity, draw order and colors. */
-	private fun foldedChannels(d: Drawable, fold: List<BlendShapeBinding<MeshForm>>, value: (ParameterId) -> Float, ranges: Map<ParameterId, Pair<Float, Float>>): ChannelGrids {
-		var channels = d.channelGrids.gridsByChannel
-		fun changes(part: (MeshForm) -> FloatArray, rest: FloatArray) =
-			fold.any { b -> b.forms.any { f -> f != null && part(f).withIndex().any { (i, v) -> kotlin.math.abs(v - rest[i]) > 1e-3f } } }
-		fun scalar(channel: FormChannel, static: Float, part: (MeshForm) -> Float) {
-			val rest = floatArrayOf(d.channelGrids.scalarAt(channel, static, value))
-			val parts = { f: MeshForm -> floatArrayOf(part(f)) }
+	private fun foldedChannels(d: Mesh, fold: List<BlendBinding<MeshShape>>, value: (String) -> Float, ranges: Map<String, Pair<Float, Float>>): Channels {
+		var channels = d.channels
+		fun changes(part: (MeshShape) -> FloatArray, rest: FloatArray) =
+			fold.any { b -> b.shapes.any { f -> f != null && part(f).withIndex().any { (i, v) -> abs(v - rest[i]) > 1e-3f } } }
+		fun scalar(channel: Channel, static: Float, part: (MeshShape) -> Float) {
+			val rest = floatArrayOf(d.channels.scalarAt(channel, static, value))
+			val parts = { f: MeshShape -> floatArrayOf(part(f)) }
 			if (!changes(parts, rest)) return
 			val a = mergedAxes(channels[channel]?.axes.orEmpty(), fold, ranges)
-			val before = ChannelGrids(channels)
-			channels = channels + (channel to KeyformGrid<ChannelValue>(a, cells(a, value) { pose ->
+			val before = channels
+			channels = channels + (channel to KeyGrid(a, cells(a, value) { pose ->
 				ChannelValue.Scalar(before.scalarAt(channel, static, pose) + added(fold, pose, parts, rest)[0])
 			}))
 		}
-		fun color(channel: FormChannel, static: ColorRgb, part: (MeshForm) -> ColorRgb) {
-			val restColor = d.channelGrids.colorAt(channel, static, value)
+		fun color(channel: Channel, static: Rgb, part: (MeshShape) -> Rgb) {
+			val restColor = d.channels.colorAt(channel, static, value)
 			val rest = floatArrayOf(restColor.red, restColor.green, restColor.blue)
-			val parts = { f: MeshForm -> part(f).let { floatArrayOf(it.red, it.green, it.blue) } }
+			val parts = { f: MeshShape -> part(f).let { floatArrayOf(it.red, it.green, it.blue) } }
 			if (!changes(parts, rest)) return
 			val a = mergedAxes(channels[channel]?.axes.orEmpty(), fold, ranges)
-			val before = ChannelGrids(channels)
-			channels = channels + (channel to KeyformGrid<ChannelValue>(a, cells(a, value) { pose ->
+			val before = channels
+			channels = channels + (channel to KeyGrid(a, cells(a, value) { pose ->
 				val base = before.colorAt(channel, static, pose)
 				val add = added(fold, pose, parts, rest)
-				ChannelValue.Color(ColorRgb(base.red + add[0], base.green + add[1], base.blue + add[2]))
+				ChannelValue.Color(Rgb(base.red + add[0], base.green + add[1], base.blue + add[2]))
 			}))
 		}
-		scalar(FormChannel.OPACITY, d.opacity) { it.opacity }
-		scalar(FormChannel.DRAW_ORDER, d.drawOrder) { it.drawOrder }
-		color(FormChannel.MULTIPLY_COLOR, d.multiplyColor) { it.multiplyColor }
-		color(FormChannel.SCREEN_COLOR, d.screenColor) { it.screenColor }
-		return ChannelGrids(channels)
+		scalar(Channel.OPACITY, d.opacity) { it.opacity }
+		scalar(Channel.DRAW_ORDER, d.drawOrder) { it.drawOrder }
+		color(Channel.MULTIPLY_COLOR, d.multiply) { it.multiply }
+		color(Channel.SCREEN_COLOR, d.screen) { it.screen }
+		return channels
 	}
 
 	/**
@@ -282,16 +285,16 @@ class BlendShapeLowering(
 	 * move the mesh by. The mesh and what keys it are carried into the innermost warp's space, which maps them back to
 	 * where they were at rest.
 	 */
-	private fun carried(d: Drawable, groups: List<List<BlendShapeBinding<MeshForm>>>, restDeltas: FloatArray, value: (ParameterId) -> Float,
-	                    ranges: Map<ParameterId, Pair<Float, Float>>,
-	                    part: org.umamo.runtime.model.PartId?, unique: (String) -> DeformerId): Pair<Drawable, List<Deformer.Warp>> {
-		val positions = d.mesh!!.positions
+	private fun carried(d: Mesh, groups: List<List<BlendBinding<MeshShape>>>, restDeltas: FloatArray, value: (String) -> Float,
+	                    ranges: Map<String, Pair<Float, Float>>,
+	                    part: String?, unique: (String) -> String): Pair<Mesh, List<Deformer.Warp>> {
+		val positions = d.geometry!!.positions.shared()
 		val n = positions.size / 2
 		// Where the mesh's own keyforms take its vertices - a mouth opens, an eye shuts - each vertex moved by its shapes
 		// wherever it is: the warps are fitted to all of them, not to the rest pose alone.
-		val own = d.geometryGrid?.cells.orEmpty()
+		val own = d.offsets?.cells.orEmpty()
 		val stride = (own.size / SAMPLED_CELLS).coerceAtLeast(1)
-		val samples = listOf(restDeltas) + own.filterIndexed { i, _ -> i % stride == 0 }.map { it.form.positionDeltas }
+		val samples = listOf(restDeltas) + own.filterIndexed { i, _ -> i % stride == 0 }.map { it.form.deltas.shared() }
 		var minX = Float.MAX_VALUE; var minY = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
 		for (deltas in samples) for (i in 0 until n) {
 			val x = positions[i * 2] + deltas[i * 2]; val y = positions[i * 2 + 1] + deltas[i * 2 + 1]
@@ -301,7 +304,7 @@ class BlendShapeLowering(
 		minX -= padX; maxX += padX; minY -= padY; maxY += padY
 		// The current space as an affine of the parent's: x' = (x - ox) / sx.
 		var ox = 0f; var oy = 0f; var sx = 1f; var sy = 1f
-		var parent = d.parentDeformerId
+		var parent = d.parent
 		val warps = ArrayList<Deformer.Warp>()
 		val points = LATTICE + 1
 		// Each vertex's weights on the lattice: bilinear in its cell, as the warp maps it.
@@ -314,27 +317,27 @@ class BlendShapeLowering(
 			val left = (minX - ox) / sx; val top = (minY - oy) / sy
 			val width = (maxX - minX) / sx; val height = (maxY - minY) / sy
 			val axes = mergedAxes(emptyList(), group, ranges)
-			val grid = KeyformGrid(axes, cells(axes, value) { pose ->
-				val move = added(group, pose, { it.positionDeltas }, restDeltas)
+			val grid = KeyGrid(axes, cells(axes, value) { pose ->
+				val move = added(group, pose, { it.deltas.shared() }, restDeltas)
 				val dx = solve(FloatArray(n) { move[it * 2] / sx }); val dy = solve(FloatArray(n) { move[it * 2 + 1] / sy })
-				WarpLatticeForm(FloatArray(points * points * 2) { k ->
+				latticePoints(FloatArray(points * points * 2) { k ->
 					val j = k / 2; val column = j % points; val row = j / points
 					if (k % 2 == 0) left + column.toFloat() / LATTICE * width + dx[j] else top + row.toFloat() / LATTICE * height + dy[j]
 				})
 			})
-			val head = group.any { it.parameterId in HEAD }
-			val id = unique("${d.id.raw}_${if (head) "Turn" else "Shape$index"}")
+			val head = group.any { it.parameter in HEAD }
+			val id = unique("${d.id}_${if (head) "Turn" else "Shape$index"}")
 			warps += Deformer.Warp(id, carrierName(head, d.name), parent, part,
 				LATTICE, LATTICE, true, grid)
 			parent = id
 			ox += left * sx; oy += top * sy; sx *= width; sy *= height
 		}
 		fun scaled(deltas: FloatArray) = FloatArray(deltas.size) { i -> deltas[i] / if (i % 2 == 0) sx else sy }
-		val mesh = DrawableMesh(FloatArray(positions.size) { i -> if (i % 2 == 0) (positions[i] - ox) / sx else (positions[i] - oy) / sy },
-			d.mesh!!.uvs, d.mesh!!.indices)
-		val geometry = d.geometryGrid?.let { g -> KeyformGrid(g.axes, g.cells.map { KeyformCell(it.coordinate, MeshDeltaForm(scaled(it.form.positionDeltas))) }) }
-		val shapes = d.blendShapes.map { b -> b.copy(forms = b.forms.map { f -> f?.let { MeshForm(scaled(it.positionDeltas), it.drawOrder, it.opacity, it.multiplyColor, it.screenColor) } }) }
-		return d.copy(parentDeformerId = parent, mesh = mesh, geometryGrid = geometry, blendShapes = shapes) to warps
+		val mesh = MeshGeometry(Floats.wrap(FloatArray(positions.size) { i -> if (i % 2 == 0) (positions[i] - ox) / sx else (positions[i] - oy) / sy }),
+			d.geometry!!.uvs, d.geometry!!.indices)
+		val geometry = d.offsets?.let { g -> KeyGrid(g.axes, g.cells.map { KeyCell(it.coordinate, meshOffsets(scaled(it.form.deltas.shared()))) }) }
+		val shapes = d.shapes.map { b -> b.copy(shapes = b.shapes.map { f -> f?.let { MeshShape(Floats.wrap(scaled(it.deltas.shared())), it.drawOrder, it.opacity, it.multiply, it.screen) } }) }
+		return d.copy(parent = parent, geometry = mesh, offsets = geometry, shapes = shapes) to warps
 	}
 
 	/**
@@ -381,25 +384,26 @@ class BlendShapeLowering(
 		}
 	}
 
-	private fun foldWarp(d: Deformer.Warp, folded: Set<ParameterId>, value: (ParameterId) -> Float, ranges: Map<ParameterId, Pair<Float, Float>>): Deformer.Warp {
-		val (fold, keep) = d.blendShapes.partition { it.parameterId in folded }
-		val rest = warpControlPointsAt(d.geometryGrid, value) ?: return d.copy(blendShapes = keep)
-		val axes = mergedAxes(d.geometryGrid?.axes.orEmpty(), fold, ranges)
-		val geometry = KeyformGrid(axes, cells(axes, value) { pose ->
-			val out = (warpControlPointsAt(d.geometryGrid, pose) ?: rest).copyOf()
+	private fun foldWarp(d: Deformer.Warp, folded: Set<String>, value: (String) -> Float, ranges: Map<String, Pair<Float, Float>>): Deformer.Warp {
+		val (fold, keep) = d.shapes.partition { it.parameter in folded }
+		val rest = warpControlPointsAt(d.lattice, value) ?: return d.copy(shapes = keep)
+		val axes = mergedAxes(d.lattice?.axes.orEmpty(), fold, ranges)
+		val geometry = KeyGrid(axes, cells(axes, value) { pose ->
+			val out = (warpControlPointsAt(d.lattice, pose) ?: rest).copyOf()
 			for (b in fold) for ((k, w) in weights(b, pose)) {
-				val form: WarpForm = b.forms[k] ?: continue
-				for (i in out.indices) out[i] += w * (form.controlPoints[i] - rest[i])
+				val form: LatticeShape = b.shapes[k] ?: continue
+				val pts = form.points.shared()
+				for (i in out.indices) out[i] += w * (pts[i] - rest[i])
 			}
-			WarpLatticeForm(out)
+			latticePoints(out)
 		})
-		return d.copy(geometryGrid = geometry, blendShapes = keep)
+		return d.copy(lattice = geometry, shapes = keep)
 	}
 
 	/** [grid]'s form at [pose], blended from its corners. */
-	private fun <T> gridAt(grid: KeyformGrid<T>, pose: (ParameterId) -> Float, values: (T) -> FloatArray): FloatArray? {
+	private fun <T> gridAt(grid: KeyGrid<T>, pose: (String) -> Float, values: (T) -> FloatArray): FloatArray? {
 		val corners = gridCorners(grid, pose) ?: return null
-		val cells = grid.cellsByLinearIndex
+		val cells = cellsByLinearIndex(grid)
 		var out: FloatArray? = null
 		for (c in corners) {
 			val v = values(cells[c.linearIndex]?.form ?: continue)

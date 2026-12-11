@@ -1,13 +1,11 @@
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*
+import io.github.psd2live.format.eval.colorAt
+import io.github.psd2live.format.eval.meshGridDefaultDeltas
+import io.github.psd2live.format.eval.scalarAt
 import io.github.psd2live.format.model.*
-import io.github.psd2live.bridge.PuppetIr
 import kotlinx.serialization.json.*
-import org.umamo.runtime.eval.colorAt
-import org.umamo.runtime.eval.meshGridDefaultDeltas
-import org.umamo.runtime.eval.scalarAt
-import org.umamo.runtime.model.FormChannel
 
 /** Adds the fitted mouth's local lower-face drop on the existing openness axis. */
 class MouthJawAlgorithm : ReadingModifierAlgorithmPlugin {
@@ -61,15 +59,11 @@ class MouthJawAlgorithm : ReadingModifierAlgorithmPlugin {
             val rawGeometry = MeshGeometry(Floats.wrap(positions), Floats.wrap(source.atlasUvs), Ints.wrap(source.triangles))
             val preserved = mesh.parent != parent || geometry != rawGeometry
             require(mesh.shapes.none { it.parameter == open.id }) { "Mouth jaw v2 requires an unedited openness track: $id" }
-            val localModel = PuppetIr.toPuppet(RigIR(input.canvas, parameters, meshes = listOf(mesh)))
-            val drawable = localModel.drawables.single()
-            val rest: (org.umamo.runtime.model.ParameterId) -> Float = {
-                defaults[it.raw] ?: 0f
-            }
-            val order = drawable.channelGrids.scalarAt(FormChannel.DRAW_ORDER, drawable.drawOrder, { defaults[it.raw] ?: 0f })
-            val opacity = drawable.channelGrids.scalarAt(FormChannel.OPACITY, drawable.opacity, rest)
-            val multiply = drawable.channelGrids.colorAt(FormChannel.MULTIPLY_COLOR, drawable.multiplyColor, rest)
-            val screen = drawable.channelGrids.colorAt(FormChannel.SCREEN_COLOR, drawable.screenColor, rest)
+            val rest: (String) -> Float = { defaults[it] ?: 0f }
+            val order = mesh.channels.scalarAt(Channel.DRAW_ORDER, mesh.drawOrder, rest)
+            val opacity = mesh.channels.scalarAt(Channel.OPACITY, mesh.opacity, rest)
+            val multiply = mesh.channels.colorAt(Channel.MULTIPLY_COLOR, mesh.multiply, rest)
+            val screen = mesh.channels.colorAt(Channel.SCREEN_COLOR, mesh.screen, rest)
             fun pose(amount: Float, strength: Float = share): MeshShape {
                 val drop = strength / 100f * opening
                 val deltas = FloatArray(points.size)
@@ -86,23 +80,19 @@ class MouthJawAlgorithm : ReadingModifierAlgorithmPlugin {
                     deltas[i] = (du * axisX + dv * -axisY) * width * invW
                     deltas[i + 1] = (du * axisY + dv * axisX) * width * invH
                 }
-                return MeshShape(Floats.wrap(deltas), order, opacity,
-                    Rgb(multiply.red, multiply.green, multiply.blue), Rgb(screen.red, screen.green, screen.blue))
+                return MeshShape(Floats.wrap(deltas), order, opacity, multiply, screen)
             }
             val keys = if (reach > 1.001f) floatArrayOf(0f, 1f, reach) else floatArrayOf(0f, 1f)
-            val neutralDeltas = meshGridDefaultDeltas(drawable, rest) ?: FloatArray(points.size)
+            val neutralDeltas = meshGridDefaultDeltas(mesh, rest) ?: FloatArray(points.size)
             val jaw = BlendBinding(open.id, Floats.wrap(keys), 0, keys.map { amount ->
                 if (amount == 0f) null else pose(amount).let { form ->
                     form.copy(deltas = Floats.wrap(FloatArray(points.size) { i -> neutralDeltas[i] + form.deltas[i] }))
                 }
             })
             val projectedJaw = if (!preserved) emptyList() else {
-                val rawJaw = org.umamo.runtime.model.BlendShapeBinding(org.umamo.runtime.model.ParameterId(open.id), keys, 0,
-                    keys.map { amount ->
-                        if (amount == 0f) null
-                        else org.umamo.runtime.model.MeshForm(pose(amount).deltas.shared(), order, opacity, multiply, screen)
-                    })
-                mouthProjectShapes(input, parameters, mesh, drawable, parent, parent, points, positions, frame, null,
+                val rawJaw = BlendBinding(open.id, Floats.wrap(keys), 0,
+                    keys.map { amount -> if (amount == 0f) null else pose(amount) })
+                mouthProjectShapes(input, parameters, mesh, parent, parent, points, positions, frame, null,
                     listOf(rawJaw), checkpoint)
             }
             // Keep the complete upstream grid, including coupled cells and interpolated defaults.
@@ -125,26 +115,26 @@ class MouthJawAlgorithm : ReadingModifierAlgorithmPlugin {
                 }
             }
             val parents = input.parentsOfMesh(id)
-            val local = PuppetIr.toPuppet(RigIR(input.canvas, parameters,
-                meshes = listOf(mesh.copy(shapes = if (preserved) shapes else shapes + jaw), witness), deformers = parents))
+            val local = RigIR(input.canvas, parameters,
+                meshes = listOf(mesh.copy(shapes = if (preserved) shapes else shapes + jaw), witness), deformers = parents)
             val loweredInput = if (!preserved) local else local.copy(
-                drawables = listOf(local.drawables.first().let { it.copy(blendShapes = it.blendShapes + projectedJaw) }) + local.drawables.drop(1))
+                meshes = listOf(local.meshes.first().let { it.copy(shapes = it.shapes + projectedJaw) }) + local.meshes.drop(1))
             val candidate = loweredInput.copy(deformers = loweredInput.deformers.map {
                 when (it) {
-                    is org.umamo.runtime.model.Deformer.Warp -> it.copy(blendShapes = emptyList())
-                    is org.umamo.runtime.model.Deformer.Rotation -> it.copy(blendShapes = emptyList())
+                    is Deformer.Warp -> it.copy(shapes = emptyList())
+                    is Deformer.Rotation -> it.copy(shapes = emptyList())
                 }
             })
             val lowered = BlendShapeLowering({ _, name -> name }, checkpoint).lawful(candidate)
             val added = lowered.deformers.drop(candidate.deformers.size)
             val remap = ModelIdRemap(deformers = added.associate {
-                it.id to org.umamo.runtime.model.DeformerId(instance.outputId("$id/carrier:${it.id.raw}"))
+                it.id to instance.outputId("$id/carrier:${it.id}")
             })
-            carriers += added.map { PuppetIr.deformerToIr(remap.deformer(it)) }
-            val result = lowered.drawables.first().let {
-                it.copy(parentDeformerId = it.parentDeformerId?.let(remap::deformer))
+            carriers += added.map(remap::deformer)
+            val result = lowered.meshes.first().let {
+                it.copy(parent = it.parent?.let(remap::deformer))
             }
-            ModifierObjectUpdate(mesh, PuppetIr.meshToIr(result))
+            ModifierObjectUpdate(mesh, result)
         }
         return ModifierModelChanges(meshes = ModifierObjectChanges(updated = updates),
             deformers = ModifierObjectChanges(added = carriers))

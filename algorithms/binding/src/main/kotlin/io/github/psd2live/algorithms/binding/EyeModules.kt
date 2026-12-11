@@ -1,15 +1,16 @@
 package io.github.psd2live.algorithms.binding
 
-import org.umamo.runtime.model.BlendShapeBinding
-import org.umamo.runtime.model.BlendWeightLimit
-import org.umamo.runtime.model.BlendWeightLimitPoint
-import org.umamo.runtime.model.ChannelValue
-import org.umamo.runtime.model.KeyformAxis
-import org.umamo.runtime.model.KeyformCell
-import org.umamo.runtime.model.KeyformGrid
-import org.umamo.runtime.model.MeshDeltaForm
-import org.umamo.runtime.model.MeshForm
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.format.model.BlendBinding
+import io.github.psd2live.format.model.BlendLimit
+import io.github.psd2live.format.model.BlendLimitPoint
+import io.github.psd2live.format.model.ChannelValue
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.Ints
+import io.github.psd2live.format.model.KeyAxis
+import io.github.psd2live.format.model.KeyCell
+import io.github.psd2live.format.model.KeyGrid
+import io.github.psd2live.format.model.MeshOffsets
+import io.github.psd2live.format.model.MeshShape
 
 /**
  * Which eye modules a project builds on its fitted eyes, with their values (the knobs, as fractions). Strength values
@@ -36,26 +37,26 @@ data class EyeOptions(
  * head's turn (`eye.highlight`) and the lid lines fading before the lid closes (`eye.lid-fade`).
  */
 object EyeModules {
-	val EYE_BALL_L_X = ParameterId("ParamEyeBallLX")
-	val EYE_BALL_L_Y = ParameterId("ParamEyeBallLY")
-	val EYE_BALL_R_X = ParameterId("ParamEyeBallRX")
-	val EYE_BALL_R_Y = ParameterId("ParamEyeBallRY")
-	val EYE_L_SMILE = ParameterId("ParamEyeLSmile")
-	val EYE_R_SMILE = ParameterId("ParamEyeRSmile")
-	val EYE_L_FORM = ParameterId("ParamEyeLForm")
-	val EYE_R_FORM = ParameterId("ParamEyeRForm")
-	val EYE_L_SQUINT = ParameterId("ParamEyeLSquint")
-	val EYE_R_SQUINT = ParameterId("ParamEyeRSquint")
-	val EYE_L_BOUNCE = ParameterId("ParamEyeLBounce")
-	val EYE_R_BOUNCE = ParameterId("ParamEyeRBounce")
-	private val EYE_L_OPEN = ParameterId("ParamEyeLOpen")
-	private val EYE_R_OPEN = ParameterId("ParamEyeROpen")
-	private val EYE_BALL_X = ParameterId("ParamEyeBallX")
-	private val EYE_BALL_Y = ParameterId("ParamEyeBallY")
-	private val EYE_BALL_FORM = ParameterId("ParamEyeBallForm")
-	private val ANGLE_X = ParameterId("ParamAngleX")
-	private val MOUTH_FORM = ParameterId("ParamMouthForm")
-	private val ANGLE_Y = ParameterId("ParamAngleY")
+	const val EYE_BALL_L_X = "ParamEyeBallLX"
+	const val EYE_BALL_L_Y = "ParamEyeBallLY"
+	const val EYE_BALL_R_X = "ParamEyeBallRX"
+	const val EYE_BALL_R_Y = "ParamEyeBallRY"
+	const val EYE_L_SMILE = "ParamEyeLSmile"
+	const val EYE_R_SMILE = "ParamEyeRSmile"
+	const val EYE_L_FORM = "ParamEyeLForm"
+	const val EYE_R_FORM = "ParamEyeRForm"
+	const val EYE_L_SQUINT = "ParamEyeLSquint"
+	const val EYE_R_SQUINT = "ParamEyeRSquint"
+	const val EYE_L_BOUNCE = "ParamEyeLBounce"
+	const val EYE_R_BOUNCE = "ParamEyeRBounce"
+	private const val EYE_L_OPEN = "ParamEyeLOpen"
+	private const val EYE_R_OPEN = "ParamEyeROpen"
+	private const val EYE_BALL_X = "ParamEyeBallX"
+	private const val EYE_BALL_Y = "ParamEyeBallY"
+	private const val EYE_BALL_FORM = "ParamEyeBallForm"
+	private const val ANGLE_X = "ParamAngleX"
+	private const val MOUTH_FORM = "ParamMouthForm"
+	private const val ANGLE_Y = "ParamAngleY"
 
 	fun open(side: Side) = if (side == Side.LEFT) EYE_L_OPEN else EYE_R_OPEN
 	fun smile(side: Side) = if (side == Side.LEFT) EYE_L_SMILE else EYE_R_SMILE
@@ -78,14 +79,14 @@ object EyeModules {
 	fun openKeys(eye: EyeRig, options: EyeOptions): FloatArray = if (options.wide) eye.keys + floatArrayOf(1.5f, 2f) else eye.keys
 
 	/** The closed drawing and liner handover, held explicitly through the entire openness range. */
-	fun drawingOpacity(side: Side, closedLine: Boolean, swap: Boolean, maxOpen: Float): KeyformGrid<ChannelValue> {
+	fun drawingOpacity(side: Side, closedLine: Boolean, swap: Boolean, maxOpen: Float): KeyGrid<ChannelValue> {
 		val basic = if (swap) floatArrayOf(0f, EyeRig.SWAP, 1f) else floatArrayOf(0f, 1f)
 		val keys = if (maxOpen > 1f) basic + maxOpen else basic
-		return KeyformGrid(listOf(KeyformAxis(open(side), keys)), keys.mapIndexed { i, value ->
+		return KeyGrid(listOf(KeyAxis(open(side), Floats.wrap(keys))), keys.mapIndexed { i, value ->
 			val alpha = if (!closedLine) { if (value == 0f) 0f else 1f }
 				else if (swap) { if (value == 0f) 1f else 0f }
 				else (1f - value).coerceIn(0f, 1f)
-			KeyformCell(intArrayOf(i), ChannelValue.Scalar(alpha))
+			KeyCell(Ints.values(i), ChannelValue.Scalar(alpha))
 		})
 	}
 
@@ -93,59 +94,59 @@ object EyeModules {
 	 * A lid mesh's grid: the openness keys, by the smile when the eye smiles. [positions] are the mesh's canvas points
 	 * in the rig's space, [frame] the parent frame the deltas are normalized by.
 	 */
-	fun lidGrid(mesh: EyeRig.EyeMesh, side: Side, positions: FloatArray, frame: Bounds, eye: EyeRig, options: EyeOptions, layerId: String? = null): KeyformGrid<MeshDeltaForm> {
+	fun lidGrid(mesh: EyeRig.EyeMesh, side: Side, positions: FloatArray, frame: Bounds, eye: EyeRig, options: EyeOptions, layerId: String? = null): KeyGrid<MeshOffsets> {
 		val keys = openKeys(eye, options)
-		val axes = listOfNotNull(KeyformAxis(open(side), keys), if (options.smile) KeyformAxis(smile(side), floatArrayOf(0f, 1f)) else null)
+		val axes = listOfNotNull(KeyAxis(open(side), Floats.wrap(keys)), if (options.smile) KeyAxis(smile(side), Floats.values(0f, 1f)) else null)
 		val smiles = if (options.smile) floatArrayOf(0f, 1f) else floatArrayOf(0f)
-		val cells = ArrayList<KeyformCell<MeshDeltaForm>>()
+		val cells = ArrayList<KeyCell<MeshOffsets>>()
 		for ((s, smileValue) in smiles.withIndex()) for ((o, open) in keys.withIndex()) {
 			val pose = if (smileValue == 0f || open > 1f) eye.pose(open) else eye.smilePose(open)
-			cells += KeyformCell(if (options.smile) intArrayOf(o, s) else intArrayOf(o),
-				if (open == 1f && smileValue == 0f) MeshDeltaForm(FloatArray(positions.size)) else form(mesh, positions, frame, eye, pose, layerId))
+			cells += KeyCell(Ints.wrap(if (options.smile) intArrayOf(o, s) else intArrayOf(o)),
+				if (open == 1f && smileValue == 0f) meshOffsets(FloatArray(positions.size)) else form(mesh, positions, frame, eye, pose, layerId))
 		}
-		return KeyformGrid(axes, cells)
+		return KeyGrid(axes, cells)
 	}
 
 	/** A dual-eye source mesh retains its vertices and independently keyed left and right material. */
-	fun pairedLidGrid(mesh: EyeRig.EyeMesh, layerId: String, positions: FloatArray, frame: Bounds, eyes: FittedEyeMotion): KeyformGrid<MeshDeltaForm>? {
+	fun pairedLidGrid(mesh: EyeRig.EyeMesh, layerId: String, positions: FloatArray, frame: Bounds, eyes: FittedEyeMotion): KeyGrid<MeshOffsets>? {
 		if (eyes.rigs.isEmpty()) return null
 		val owner = IntArray(positions.size / 2) { i ->
 			eyes.rigs.keys.indexOf(eyes.sideAt(layerId, positions[i * 2], positions[i * 2 + 1]))
 		}
 		val grids = eyes.rigs.map { (side, eye) -> lidGrid(mesh, side, positions, frame, eye, eyes.options, layerId) }
-		var cells = listOf(KeyformCell(intArrayOf(), MeshDeltaForm(FloatArray(positions.size))))
+		var cells = listOf(KeyCell(Ints.Empty, meshOffsets(FloatArray(positions.size))))
 		for ((index, grid) in grids.withIndex()) cells = cells.flatMap { prefix -> grid.cells.map { cell ->
-			val delta = prefix.form.positionDeltas.copyOf()
-			for (i in delta.indices) if (owner[i / 2] == index) delta[i] = cell.form.positionDeltas[i]
-			KeyformCell(prefix.coordinate + cell.coordinate, MeshDeltaForm(delta))
+			val delta = prefix.form.deltas.toArray()
+			for (i in delta.indices) if (owner[i / 2] == index) delta[i] = cell.form.deltas[i]
+			KeyCell(Ints.wrap(prefix.coordinate.shared() + cell.coordinate.shared()), meshOffsets(delta))
 		} }
-		return KeyformGrid(grids.flatMap { it.axes }, cells)
+		return KeyGrid(grids.flatMap { it.axes }, cells)
 	}
 
-	private fun form(mesh: EyeRig.EyeMesh, positions: FloatArray, frame: Bounds, eye: EyeRig, pose: EyeRig.Pose, layerId: String? = null): MeshDeltaForm {
+	private fun form(mesh: EyeRig.EyeMesh, positions: FloatArray, frame: Bounds, eye: EyeRig, pose: EyeRig.Pose, layerId: String? = null): MeshOffsets {
 		val delta = FloatArray(positions.size)
 		for (i in positions.indices step 2) {
 			val (dx, dy) = eye.move(mesh, positions[i], positions[i + 1], pose, layerId)
 			delta[i] = dx / frame.width.coerceAtLeast(1e-4f); delta[i + 1] = dy / frame.height.coerceAtLeast(1e-4f)
 		}
-		return MeshDeltaForm(delta)
+		return meshOffsets(delta)
 	}
 
 	/** An additive shape keyed on [parameter] at [keys], its forms at each key from [poseAt] (null at the neutral key). */
-	private fun shape(parameter: ParameterId, keys: FloatArray, neutral: Int, mesh: EyeRig.EyeMesh, positions: FloatArray, frame: Bounds,
-	                  eye: EyeRig, limit: BlendWeightLimit?, layerId: String? = null, poseAt: (Float) -> EyeRig.Pose): BlendShapeBinding<MeshForm> =
-		BlendShapeBinding(parameter, keys, neutral, keys.mapIndexed { i, key ->
-			if (i == neutral) null else MeshForm(form(mesh, positions, frame, eye, poseAt(key), layerId).positionDeltas)
+	private fun shape(parameter: String, keys: FloatArray, neutral: Int, mesh: EyeRig.EyeMesh, positions: FloatArray, frame: Bounds,
+	                  eye: EyeRig, limit: BlendLimit?, layerId: String? = null, poseAt: (Float) -> EyeRig.Pose): BlendBinding<MeshShape> =
+		BlendBinding(parameter, Floats.wrap(keys), neutral, keys.mapIndexed { i, key ->
+			if (i == neutral) null else meshShape(form(mesh, positions, frame, eye, poseAt(key), layerId).deltas.shared())
 		}, listOfNotNull(limit))
 
 	/**
 	 * A lid mesh's additive shapes: the lids following the gaze, the emotion and squint, and the blink's aftershock.
-	 * Each fades out as the eye closes ([BlendWeightLimit] on the openness), so a shut eye keeps its closed line.
+	 * Each fades out as the eye closes ([BlendLimit] on the openness), so a shut eye keeps its closed line.
 	 */
-	fun lidShapes(mesh: EyeRig.EyeMesh, side: Side, positions: FloatArray, frame: Bounds, eye: EyeRig, options: EyeOptions, layerId: String? = null): List<BlendShapeBinding<MeshForm>> {
+	fun lidShapes(mesh: EyeRig.EyeMesh, side: Side, positions: FloatArray, frame: Bounds, eye: EyeRig, options: EyeOptions, layerId: String? = null): List<BlendBinding<MeshShape>> {
 		val h = eye.opening
 		val hump = EyeRig::hump
-		val fade = BlendWeightLimit(open(side), listOf(BlendWeightLimitPoint(eye.crease, 0f), BlendWeightLimitPoint((eye.crease + 1f) / 2f, 1f)))
+		val fade = BlendLimit(open(side), listOf(BlendLimitPoint(eye.crease, 0f), BlendLimitPoint((eye.crease + 1f) / 2f, 1f)))
 		// u runs from the inner corner (0) to the outer one (1).
 		return buildList {
 			if (options.gaze) {
@@ -164,8 +165,8 @@ object EyeModules {
 			if (options.gaze && side != Side.NONE) {
 				val x = if (side == Side.LEFT) EYE_BALL_L_X else EYE_BALL_R_X
 				val y = if (side == Side.LEFT) EYE_BALL_L_Y else EYE_BALL_R_Y
-				addAll(toList().filter { it.parameterId == EYE_BALL_X || it.parameterId == EYE_BALL_Y }
-					.map { it.copy(parameterId = if (it.parameterId == EYE_BALL_X) x else y) })
+				addAll(toList().filter { it.parameter == EYE_BALL_X || it.parameter == EYE_BALL_Y }
+					.map { it.copy(parameter = if (it.parameter == EYE_BALL_X) x else y) })
 			}
 			if (options.emotion) {
 				val k = options.emotionStrength
@@ -192,8 +193,8 @@ object EyeModules {
 			}
 			if (options.browCoupling) {
 				val k = options.browStrength
-				val y = ParameterId(if (side == Side.LEFT) "ParamBrowLY" else "ParamBrowRY")
-				val angle = ParameterId(if (side == Side.LEFT) "ParamBrowLAngle" else "ParamBrowRAngle")
+				val y = if (side == Side.LEFT) "ParamBrowLY" else "ParamBrowRY"
+				val angle = if (side == Side.LEFT) "ParamBrowLAngle" else "ParamBrowRAngle"
 				add(shape(y, floatArrayOf(-1f, 0f, 1f), 1, mesh, positions, frame, eye, fade, layerId) { b ->
 					// The brow and the upper lid are one skin: lowered, the brow presses the lid down and flat; raised, it lifts it.
 					if (b < 0f) eye.shape({ u -> 0.16f * k * h * hump(u) * (1.1f - 0.4f * u) }, { 0f })
@@ -218,7 +219,7 @@ object EyeModules {
 	 * The drawn closed line of a smiling eye: bent from its drawn downward arc onto the smile's upward one, along the
 	 * smile axis; null when the eye does not smile or draws no closed line.
 	 */
-	fun closedLineGrid(side: Side, positions: FloatArray, frame: Bounds, eye: EyeRig, options: EyeOptions): KeyformGrid<MeshDeltaForm>? {
+	fun closedLineGrid(side: Side, positions: FloatArray, frame: Bounds, eye: EyeRig, options: EyeOptions): KeyGrid<MeshOffsets>? {
 		val drawn = eye.fit.closed ?: return null
 		if (!options.smile) return null
 		val bent = FloatArray(positions.size)
@@ -227,8 +228,8 @@ object EyeModules {
 			val (dx, dy) = eye.fit.canvasDelta(0f, EyeFit.sample(eye.smileStrokeClosed, u) - EyeFit.sample(drawn, u))
 			bent[i] = dx / frame.width.coerceAtLeast(1e-4f); bent[i + 1] = dy / frame.height.coerceAtLeast(1e-4f)
 		}
-		return KeyformGrid(listOf(KeyformAxis(smile(side), floatArrayOf(0f, 1f))),
-			listOf(KeyformCell(intArrayOf(0), MeshDeltaForm(FloatArray(positions.size))), KeyformCell(intArrayOf(1), MeshDeltaForm(bent))))
+		return KeyGrid(listOf(KeyAxis(smile(side), Floats.values(0f, 1f))),
+			listOf(KeyCell(Ints.values(0), meshOffsets(FloatArray(positions.size))), KeyCell(Ints.values(1), meshOffsets(bent))))
 	}
 
 	/**
@@ -237,7 +238,7 @@ object EyeModules {
 	 * belong to the separate expression shapes. Null when squashing is off.
 	 */
 	fun irisGrid(side: Side, positions: FloatArray, frame: Bounds, iris: Bounds, eye: EyeRig, options: EyeOptions,
-	             jelly: (Float, Float, Float) -> Pair<Float, Float>): KeyformGrid<MeshDeltaForm>? {
+	             jelly: (Float, Float, Float) -> Pair<Float, Float>): KeyGrid<MeshOffsets>? {
 		if (!options.squash) return null
 		val opens = buildList {
 			if (options.squash) { add(0f); add(eye.crease) }
@@ -245,7 +246,7 @@ object EyeModules {
 			if (options.wide) add(2f)
 		}.toFloatArray()
 		val jellies = floatArrayOf(-1f, 0f, 1f)
-		val cells = ArrayList<KeyformCell<MeshDeltaForm>>()
+		val cells = ArrayList<KeyCell<MeshOffsets>>()
 		for ((o, open) in opens.withIndex()) for ((j, value) in jellies.withIndex()) {
 			val scaleY = when {
 				open < 1f -> 0.82f + 0.18f * (open / eye.crease).coerceIn(0f, 1f)
@@ -258,9 +259,9 @@ object EyeModules {
 				val y = iris.bottom + (jy - iris.bottom) * scaleY
 				delta[i] = (x - positions[i]) / frame.width.coerceAtLeast(1e-4f); delta[i + 1] = (y - positions[i + 1]) / frame.height.coerceAtLeast(1e-4f)
 			}
-			cells += KeyformCell(intArrayOf(j, o), MeshDeltaForm(delta))
+			cells += KeyCell(Ints.values(j, o), meshOffsets(delta))
 		}
-		return KeyformGrid(listOf(KeyformAxis(EYE_BALL_FORM, jellies), KeyformAxis(open(side), opens)), cells)
+		return KeyGrid(listOf(KeyAxis(EYE_BALL_FORM, Floats.wrap(jellies)), KeyAxis(open(side), Floats.wrap(opens))), cells)
 	}
 
 	/**
@@ -271,26 +272,26 @@ object EyeModules {
 	 * The pupil's share of the mood (`brow.lid-coupling`): raised brows - surprise - draw the iris in a little, lowered
 	 * brows let it open, about the iris's middle ([iris]).
 	 */
-	fun pupilShapes(side: Side, positions: FloatArray, frame: Bounds, iris: Bounds, options: EyeOptions): List<BlendShapeBinding<MeshForm>> {
+	fun pupilShapes(side: Side, positions: FloatArray, frame: Bounds, iris: Bounds, options: EyeOptions): List<BlendBinding<MeshShape>> {
 		if (!options.browCoupling) return emptyList()
-		fun scaled(k: Float) = MeshForm(FloatArray(positions.size) { i ->
+		fun scaled(k: Float) = meshShape(FloatArray(positions.size) { i ->
 			if (i % 2 == 0) (positions[i] - iris.centerX) * (k - 1f) / frame.width.coerceAtLeast(1e-4f)
 			else (positions[i] - iris.centerY) * (k - 1f) / frame.height.coerceAtLeast(1e-4f)
 		})
-		val y = ParameterId(if (side == Side.LEFT) "ParamBrowLY" else "ParamBrowRY")
+		val y = if (side == Side.LEFT) "ParamBrowLY" else "ParamBrowRY"
 		val k = 0.08f * options.browStrength
-		return listOf(BlendShapeBinding(y, floatArrayOf(-1f, 0f, 1f), 1, listOf(scaled(1f + k * 0.5f), null, scaled(1f - k))))
+		return listOf(BlendBinding(y, Floats.values(-1f, 0f, 1f), 1, listOf(scaled(1f + k * 0.5f), null, scaled(1f - k))))
 	}
 
-	fun highlightShapes(positions: FloatArray, frame: Bounds, iris: Bounds, options: EyeOptions): List<BlendShapeBinding<MeshForm>> {
+	fun highlightShapes(positions: FloatArray, frame: Bounds, iris: Bounds, options: EyeOptions): List<BlendBinding<MeshShape>> {
 		if (!options.highlight) return emptyList()
-		fun shift(dx: Float, dy: Float) = MeshForm(FloatArray(positions.size) { i ->
+		fun shift(dx: Float, dy: Float) = meshShape(FloatArray(positions.size) { i ->
 			if (i % 2 == 0) dx / frame.width.coerceAtLeast(1e-4f) else dy / frame.height.coerceAtLeast(1e-4f)
 		})
 		val reach = 0.2f * iris.width * options.parallax
 		return listOf(
-			BlendShapeBinding(ANGLE_X, floatArrayOf(-30f, 0f, 30f), 1, listOf(shift(reach, 0f), null, shift(-reach, 0f))),
-			BlendShapeBinding(ANGLE_Y, floatArrayOf(-30f, 0f, 30f), 1, listOf(shift(0f, -0.6f * reach), null, shift(0f, 0.6f * reach))),
+			BlendBinding(ANGLE_X, Floats.values(-30f, 0f, 30f), 1, listOf(shift(reach, 0f), null, shift(-reach, 0f))),
+			BlendBinding(ANGLE_Y, Floats.values(-30f, 0f, 30f), 1, listOf(shift(0f, -0.6f * reach), null, shift(0f, 0.6f * reach))),
 		)
 	}
 
@@ -299,7 +300,7 @@ object EyeModules {
 	 * the closing lid well before it shuts (`eye.lid-fade`); highlights go out before the white folds over them
 	 * (`eye.highlight`). Null for other layers.
 	 */
-	fun opacity(tag: String, role: String?, side: Side, eye: EyeRig, options: EyeOptions): KeyformGrid<ChannelValue>? {
+	fun opacity(tag: String, role: String?, side: Side, eye: EyeRig, options: EyeOptions): KeyGrid<ChannelValue>? {
 		val keys = when {
 			options.lidFade && tag == "EYELASH" && (role == "LID" || role == "SHADOW") ->
 				floatArrayOf(0f, eye.crease + 0.15f, 0.75f, 1f) to floatArrayOf(0f, 0f, 1f, 1f)
@@ -309,7 +310,7 @@ object EyeModules {
 		}
 		val opens = if (options.wide) keys.first + 2f else keys.first
 		val values = if (options.wide) keys.second + keys.second.last() else keys.second
-		return KeyformGrid(listOf(KeyformAxis(open(side), opens)),
-			opens.indices.map { KeyformCell(intArrayOf(it), ChannelValue.Scalar(values[it])) })
+		return KeyGrid(listOf(KeyAxis(open(side), Floats.wrap(opens))),
+			opens.indices.map { KeyCell(Ints.values(it), ChannelValue.Scalar(values[it])) })
 	}
 }

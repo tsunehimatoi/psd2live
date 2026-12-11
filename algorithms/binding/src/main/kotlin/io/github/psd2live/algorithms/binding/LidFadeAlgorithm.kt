@@ -1,11 +1,9 @@
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*
+import io.github.psd2live.format.eval.scalarAt
 import io.github.psd2live.format.model.*
-import io.github.psd2live.bridge.PuppetIr
 import kotlinx.serialization.json.jsonPrimitive
-import org.umamo.runtime.eval.scalarAt
-import org.umamo.runtime.model.FormChannel
 
 /** The fitted lid line and shadow share a fade on their eye's opening axis. */
 class LidFadeAlgorithm : ReadingModifierAlgorithmPlugin {
@@ -38,23 +36,16 @@ class LidFadeAlgorithm : ReadingModifierAlgorithmPlugin {
                 val actual = Mesh("actual", "actual", null, geometry = null, offsets = null, channels = channels, opacity = mesh.opacity)
                 val neutral = actual.copy(id = "neutral", opacity = measured.opacity, channels = emptyMap())
                 val generated = neutral.copy(id = "generated", channels = mapOf(Channel.OPACITY to desired))
-                val model = PuppetIr.toPuppet(RigIR(Canvas(1f, 1f), axes.mapNotNull(input::parameter), meshes = listOf(actual, neutral, generated)))
-                val (live, before, after) = model.drawables
-                PuppetIr.meshToIr(live.copy(channelGrids = ChannelResidual.channels(model, live, before, after, checkpoint)))
-                    .channels.getValue(Channel.OPACITY)
+                val model = RigIR(Canvas(1f, 1f), axes.mapNotNull(input::parameter))
+                ChannelResidual.channels(model, actual, neutral, generated, checkpoint).getValue(Channel.OPACITY)
             }
             val updated = mesh.copy(channels = mesh.channels + (Channel.OPACITY to opacity)).let { faded ->
                 if (faded.shapes.isEmpty()) faded else {
                     val axes = listOf(mesh, faded).flatMap { it.channels[Channel.OPACITY]?.axes.orEmpty() }
                     val parameters = axes.map { it.parameter }.distinct().mapNotNull(input::parameter)
                     val defaults = parameters.associate { it.id to it.default }
-                    val samples = listOf(mesh, faded).mapIndexed { index, sample ->
-                        sample.copy(id = "sample-$index", parent = null, maskedBy = emptyList(),
-                            geometry = null, offsets = null, channels = sample.channels.filterKeys { it == Channel.OPACITY }, shapes = emptyList())
-                    }
-                    val model = PuppetIr.toPuppet(RigIR(Canvas(1f, 1f), parameters, meshes = samples))
-                    val (previous, current) = model.drawables.map { drawable ->
-                        drawable.channelGrids.scalarAt(FormChannel.OPACITY, drawable.opacity, paramValue = { defaults[it.raw] ?: 0f })
+                    val (previous, current) = listOf(mesh, faded).map { sample ->
+                        sample.channels.scalarAt(Channel.OPACITY, sample.opacity, paramValue = { defaults[it] ?: 0f })
                     }
                     if (current == previous) faded else faded.copy(shapes = faded.shapes.map { binding ->
                         binding.copy(shapes = binding.shapes.map { shape ->

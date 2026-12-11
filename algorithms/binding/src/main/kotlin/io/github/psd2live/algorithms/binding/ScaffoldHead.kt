@@ -1,6 +1,8 @@
 package io.github.psd2live.algorithms.binding
 
-import org.umamo.runtime.model.*
+import io.github.psd2live.format.model.Deformer
+import io.github.psd2live.format.model.KeyGrid
+import io.github.psd2live.format.model.Pivot
 
 /** Generates the rest frames of the head, face features and hair planes from source measurements. */
 object ScaffoldHead {
@@ -29,26 +31,26 @@ object ScaffoldHead {
         val backHair: Hair? = null,
     )
 
-    data class Result(val deformers: List<Deformer>, val frames: Map<DeformerId, Bounds>)
+    data class Result(val deformers: List<Deformer>, val frames: Map<String, Bounds>)
 
-    val leanId = DeformerId("DeformBodyLean")
-    val breathId = DeformerId("DeformBodyZBreath")
-    val rotationId = DeformerId("DeformHeadRotation")
-    val headId = DeformerId("DeformHeadContainer")
-    val faceId = DeformerId("DeformFaceNinePose")
-    val contourId = DeformerId("DeformFaceContour")
-    val displacementId = DeformerId("DeformFeatureDisplacement")
-    private val bodyPart = PartId("PartBody")
-    private val headPart = PartId("PartHead")
-    private val facePart = PartId("PartFace")
+    const val leanId = "DeformBodyLean"
+    const val breathId = "DeformBodyZBreath"
+    const val rotationId = "DeformHeadRotation"
+    const val headId = "DeformHeadContainer"
+    const val faceId = "DeformFaceNinePose"
+    const val contourId = "DeformFaceContour"
+    const val displacementId = "DeformFeatureDisplacement"
+    private const val bodyPart = "PartBody"
+    private const val headPart = "PartHead"
+    private const val facePart = "PartFace"
     private val unit = Bounds(0f, 0f, 1f, 1f)
 
-    fun featureId(feature: Feature, side: Side) = DeformerId("Deform${feature.idStem}${sideToken(side)}")
-    fun gazeId(side: Side) = DeformerId("DeformEyeGaze${sideToken(side)}")
+    fun featureId(feature: Feature, side: Side) = "Deform${feature.idStem}${sideToken(side)}"
+    fun gazeId(side: Side) = "DeformEyeGaze${sideToken(side)}"
 
     fun build(input: Input, label: (String) -> String, checkpoint: () -> Unit = {}): Result {
         val deformers = mutableListOf<Deformer>()
-        val frames = linkedMapOf<DeformerId, Bounds>()
+        val frames = linkedMapOf<String, Bounds>()
         fun add(deformer: Deformer, frame: Bounds) {
             checkpoint()
             deformers += deformer
@@ -66,7 +68,7 @@ object ScaffoldHead {
         val alignedPivot = input.alignedPivot
         val rotationFrame = Bounds(alignedPivot.x, alignedPivot.y, alignedPivot.x + 1f, alignedPivot.y + 1f)
         add(Deformer.Rotation(rotationId, label("model.deformer.headRotation"), breathId, headPart, input.initialAngle,
-            static(RotationPivotForm(normalize(pivot.x, body.left, body.width), normalize(pivot.y, body.top, body.height),
+            KeyGrid.single(Pivot(normalize(pivot.x, body.left, body.width), normalize(pivot.y, body.top, body.height),
                 0f, 1f))), rotationFrame)
         add(warp(headId, label("model.deformer.headContainer"), rotationId, headPart, 5, 4) { u, v ->
             (head.left + u * head.width - input.alignedPivot.x) to (head.top + v * head.height - input.alignedPivot.y)
@@ -83,12 +85,12 @@ object ScaffoldHead {
         }
 
         val featureParent = if (input.featureDisplacement) displacementId else faceId
-        val shared = mutableMapOf<Feature, Pair<DeformerId, Bounds>>()
+        val shared = mutableMapOf<Feature, Pair<String, Bounds>>()
         for ((feature, name) in listOf(Feature.EYE to "Eyes", Feature.BROW to "Brows", Feature.EAR to "Ears")) {
             val left = input.regions.firstOrNull { it.feature == feature && it.side == Side.LEFT } ?: continue
             val right = input.regions.firstOrNull { it.feature == feature && it.side == Side.RIGHT } ?: continue
             val bounds = left.bounds.union(right.bounds).expanded(0.04f)
-            val id = DeformerId("Deform$name")
+            val id = "Deform$name"
             val parent = if (feature == Feature.EAR) faceId else featureParent
             add(ScaffoldPairs.identityWarp(id, label("model.deformer.${name.lowercase()}"), parent, bounds, face, facePart, 3, 4), bounds)
             shared[feature] = id to bounds
@@ -114,12 +116,12 @@ object ScaffoldHead {
         }
 
         fun addHair(hair: Hair, side: String, physicsRows: Int) {
-            val part = PartId("PartHair$side")
-            val follow = DeformerId("DeformHair${side}Follow")
+            val part = "PartHair$side"
+            val follow = "DeformHair${side}Follow"
             val key = "${side.lowercase()}Hair"
             add(ScaffoldPairs.identityWarp(follow, label("model.deformer.${key}Follow"), headId, hair.bounds, head, part, 4, 3), hair.bounds)
             if (hair.sway) {
-                val sway = DeformerId("DeformHair${side}Physics")
+                val sway = "DeformHair${side}Physics"
                 add(ScaffoldPairs.identityWarp(sway, label("model.deformer.${key}Physics"), follow,
                     unit, unit, part, physicsRows, 3), hair.bounds)
             }
@@ -129,7 +131,7 @@ object ScaffoldHead {
         return Result(deformers, frames)
     }
 
-    private fun featureWarp(region: Region, parent: DeformerId, parentFrame: Bounds): Deformer.Warp =
+    private fun featureWarp(region: Region, parent: String, parentFrame: Bounds): Deformer.Warp =
         ScaffoldPairs.identityWarp(featureId(region.feature, region.side), region.name, parent, region.bounds,
             parentFrame, facePart, region.feature.rows, region.feature.columns)
 
@@ -141,10 +143,8 @@ object ScaffoldHead {
 
     private fun normalize(value: Float, start: Float, extent: Float) = (value - start) / extent.coerceAtLeast(1e-4f)
 
-    private fun <T> static(form: T) = KeyformGrid(emptyList(), listOf(KeyformCell(IntArray(0), form)))
-
     private fun warp(
-        id: DeformerId, name: String, parent: DeformerId, part: PartId, rows: Int, columns: Int,
+        id: String, name: String, parent: String, part: String, rows: Int, columns: Int,
         point: (Float, Float) -> Pair<Float, Float>,
     ): Deformer.Warp {
         val points = FloatArray((rows + 1) * (columns + 1) * 2)
@@ -154,6 +154,6 @@ object ScaffoldHead {
             points[index++] = x
             points[index++] = y
         }
-        return Deformer.Warp(id, name, parent, part, rows, columns, true, static(WarpLatticeForm(points)))
+        return Deformer.Warp(id, name, parent, part, rows, columns, true, KeyGrid.single(latticePoints(points)))
     }
 }

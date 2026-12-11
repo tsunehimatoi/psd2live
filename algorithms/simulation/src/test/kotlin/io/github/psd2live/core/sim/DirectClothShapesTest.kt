@@ -1,18 +1,7 @@
 package io.github.psd2live.core.sim
 
 import io.github.psd2live.algorithms.simulation.*
-import io.github.psd2live.bridge.PuppetIr
-import io.github.psd2live.format.model.Canvas
-import io.github.psd2live.format.model.Floats
-import io.github.psd2live.format.model.Glue
-import io.github.psd2live.format.model.GluePair
-import io.github.psd2live.format.model.Ints
-import io.github.psd2live.format.model.Mesh
-import io.github.psd2live.format.model.MeshGeometry
-import io.github.psd2live.format.model.RigIR
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.VertexGroup
-import org.umamo.runtime.model.VertexGroupKind
+import io.github.psd2live.format.model.*
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -165,10 +154,15 @@ class DirectClothShapesTest {
         val left = panel("left", 0f)
         val right = panel("right", 60f)
         val glue = Glue(null, left.id, right.id, listOf(GluePair(2, 0, .5f, .5f), GluePair(5, 3, .5f, .5f), GluePair(8, 6, .5f, .5f)))
-        val rig = PuppetIr.toPuppet(RigIR(Canvas(120f, 120f), emptyList(), meshes = listOf(left, right), glues = listOf(glue)))
-        val model = rig.copy(vertexGroups = listOf(left, right).map {
-            VertexGroup("roots", DrawableId(it.id), VertexGroupKind.PIN, FloatArray(9) { i -> if (i < 3) 1f else 0f })
-        })
+        val model = RigIR(
+            Canvas(120f, 120f),
+            emptyList(),
+            meshes = listOf(left, right),
+            glues = listOf(glue),
+            authoring = Authoring(vertexGroups = listOf(left, right).map {
+                VertexGroup("roots", it.id, VertexGroupKind.PIN.jsonName, Floats.wrap(FloatArray(9) { i -> if (i < 3) 1f else 0f }))
+            }),
+        )
         val edit = RigSimEdit("test", "Test", SimKind.CLOTH, listOf(left.id, right.id),
             glueRoles = mapOf("left|right" to GlueRole.CONSTRAINT))
         return SimScene.build(model, edit).also { it.reset(model, emptyMap()) }

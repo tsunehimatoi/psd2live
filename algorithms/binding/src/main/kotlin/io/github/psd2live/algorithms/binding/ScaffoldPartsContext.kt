@@ -1,7 +1,6 @@
 package io.github.psd2live.algorithms.binding
 
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.DrawableId
 
 /** Source classifications and localized labels used to construct the scaffold's organization tree. */
 object ScaffoldPartsContext {
@@ -12,15 +11,15 @@ object ScaffoldPartsContext {
 
     fun capture(materials: List<ScaffoldParts.Material>, label: (String) -> String, checkpoint: () -> Unit = {}): JsonObject {
         checkpoint()
-        val ids = HashSet<DrawableId>()
+        val ids = HashSet<String>()
         return buildJsonObject {
             put("schema", SCHEMA)
             put("materials", buildJsonArray {
                 for (material in materials) {
                     checkpoint()
-                    require(material.id.raw.isNotBlank() && ids.add(material.id)) { "Invalid or duplicate scaffold material ID" }
+                    require(material.id.isNotBlank() && ids.add(material.id)) { "Invalid or duplicate scaffold material ID" }
                     add(buildJsonObject {
-                        put("id", material.id.raw)
+                        put("id", material.id)
                         put("slot", material.slot.name)
                         put("order", material.sourceOrder)
                     })
@@ -40,13 +39,13 @@ object ScaffoldPartsContext {
         require(context.keys == setOf("schema", "materials", "labels") && string(context["schema"]) == SCHEMA) {
             "Invalid scaffold parts context"
         }
-        val ids = HashSet<DrawableId>()
+        val ids = HashSet<String>()
         val records = requireNotNull(context["materials"] as? JsonArray) { "Invalid scaffold materials" }
         val materials = records.map { record ->
             checkpoint()
             require(record is JsonObject && record.keys == setOf("id", "slot", "order")) { "Invalid scaffold material" }
-            val id = DrawableId(string(record["id"]))
-            require(id.raw.isNotBlank() && ids.add(id)) { "Invalid or duplicate scaffold material ID" }
+            val id = string(record["id"])
+            require(id.isNotBlank() && ids.add(id)) { "Invalid or duplicate scaffold material ID" }
             val name = string(record["slot"])
             val slot = requireNotNull(ScaffoldParts.Slot.entries.find { it.name == name }) { "Unknown scaffold part slot: $name" }
             val order = (record["order"] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull

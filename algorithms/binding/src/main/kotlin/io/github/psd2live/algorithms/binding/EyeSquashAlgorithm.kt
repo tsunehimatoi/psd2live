@@ -1,10 +1,9 @@
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*
+import io.github.psd2live.format.eval.VertexSource
 import io.github.psd2live.format.model.*
-import io.github.psd2live.bridge.PuppetIr
 import kotlinx.serialization.json.jsonPrimitive
-import org.umamo.edit.VertexSource
 
 /** Adds the fitted iris's closing motion to the jelly grid without changing its topology. */
 class EyeSquashAlgorithm : ReadingModifierAlgorithmPlugin {
@@ -37,7 +36,7 @@ class EyeSquashAlgorithm : ReadingModifierAlgorithmPlugin {
             require(geometry.uvs == Floats.wrap(measured.raw.atlasUvs) && geometry.indices == Ints.wrap(measured.raw.triangles)) {
                 "Eye squash requires the captured iris topology"
             }
-            val opening = EyeModules.open(measured.side).raw
+            val opening = EyeModules.open(measured.side)
             val jelly = "ParamEyeBallForm"
             require(input.parameter(opening) != null && input.parameter(jelly) != null)
             val before = grid(measured, jelly, opening, null, checkpoint)
@@ -102,17 +101,15 @@ class EyeSquashAlgorithm : ReadingModifierAlgorithmPlugin {
             }
         }
         val parameters = input.parameters
-        val current = PuppetIr.toPuppet(RigIR(input.canvas, parameters, deformers = liveBranch, meshes = listOf(mesh)))
+        val current = RigIR(input.canvas, parameters, deformers = liveBranch, meshes = listOf(mesh))
         val canonical = mesh.copy(parent = source.parent, geometry = geometry.copy(positions = positions),
             offsets = null, shapes = emptyList(), channels = emptyMap())
-        val stationary = BindingProjection.retain(PuppetIr.toPuppet(RigIR(input.canvas, parameters,
-            deformers = canonicalBranch, meshes = listOf(canonical))), emptySet(), checkpoint = checkpoint)
-        fun projection(offsets: KeyGrid<MeshOffsets>) = stationary.copy(parameters = current.parameters, drawables =
-            PuppetIr.toPuppet(RigIR(input.canvas, parameters, meshes = listOf(canonical.copy(offsets = offsets)))).drawables)
-        val drawable = current.drawables.single()
+        val stationary = BindingProjection.retain(RigIR(input.canvas, parameters,
+            deformers = canonicalBranch, meshes = listOf(canonical)), emptySet(), checkpoint = checkpoint)
+        fun projection(offsets: KeyGrid<MeshOffsets>) = stationary.copy(parameters = current.parameters,
+            meshes = listOf(canonical.copy(offsets = offsets)))
         val vertices = List(original.size / 2) { VertexSource.FromOld(it) }
-        val offsets = GeometryResidual.geometry(current, projection(before), projection(after), drawable.id, vertices, vertices, checkpoint)
-        return PuppetIr.meshToIr(drawable.copy(geometryGrid = offsets)).offsets
+        return GeometryResidual.geometry(current, projection(before), projection(after), mesh.id, vertices, vertices, checkpoint)
     }
 
     companion object {

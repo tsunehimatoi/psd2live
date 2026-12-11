@@ -1,11 +1,12 @@
 package io.github.psd2live.algorithms.binding
 
+import io.github.psd2live.format.model.Deformer
+import io.github.psd2live.format.model.KeyGrid
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.sign
 import kotlin.math.sin
 import kotlin.math.sqrt
-import org.umamo.runtime.model.*
 
 /** Body and legs at the source pose, without evaluating motion keys. All measurements are canvas pixels. */
 object ScaffoldBody {
@@ -20,10 +21,10 @@ object ScaffoldBody {
         init { require(legs.isNotEmpty()) { "A standing frame requires at least one leg" } }
     }
 
-    val bodyId = DeformerId("DeformBodyXY")
-    val leanId = DeformerId("DeformBodyLean")
-    val legsId = DeformerId("DeformLegs")
-    private val bodyPart = PartId("PartBody")
+    const val bodyId = "DeformBodyXY"
+    const val leanId = "DeformBodyLean"
+    const val legsId = "DeformLegs"
+    private const val bodyPart = "PartBody"
 
     fun build(
         body: Bounds,
@@ -192,7 +193,7 @@ object ScaffoldBody {
         Joint((frame.left + u * frame.width).toDouble(), (frame.top + v * frame.height).toDouble())
 
     private fun warp(
-        id: DeformerId, name: String, parent: DeformerId?, rows: Int, columns: Int, checkpoint: () -> Unit,
+        id: String, name: String, parent: String?, rows: Int, columns: Int, checkpoint: () -> Unit,
         point: (Float, Float) -> Joint,
     ): Deformer.Warp {
         val points = FloatArray((columns + 1) * (rows + 1) * 2)
@@ -205,7 +206,7 @@ object ScaffoldBody {
                 points[index++] = p.y.toFloat()
             }
         }
-        val grid = KeyformGrid(emptyList(), listOf(KeyformCell(IntArray(0), WarpLatticeForm(points))))
+        val grid = KeyGrid.single(latticePoints(points))
         return Deformer.Warp(id, name, parent, bodyPart, rows, columns, true, grid)
     }
 }

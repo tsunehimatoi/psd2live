@@ -1,16 +1,11 @@
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*
+import io.github.psd2live.format.eval.colorAt
+import io.github.psd2live.format.eval.meshSpaceMapping
+import io.github.psd2live.format.eval.scalarAt
 import io.github.psd2live.format.model.*
-import io.github.psd2live.bridge.PuppetIr
 import kotlinx.serialization.json.*
-import org.umamo.render.eval.drawableSpaceMapping
-import org.umamo.runtime.eval.colorAt
-import org.umamo.runtime.eval.scalarAt
-import org.umamo.runtime.model.FormChannel
-import org.umamo.runtime.model.MeshForm
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.DeformerId
 
 /** Couples the fitted lids and iris to the live fitted brow parameters. */
 class BrowLidAlgorithm : ReadingModifierAlgorithmPlugin {
@@ -39,8 +34,8 @@ class BrowLidAlgorithm : ReadingModifierAlgorithmPlugin {
         require(browIds.distinct().size == browIds.size && browIds.all { ModifierTarget("mesh", it) in brow.targets })
         val browMeshes = browIds.mapNotNull(input::mesh).map { it.copy(shapes = emptyList()) }
         val parameters = input.parameters
-        val defaults = parameters.associate { ParameterId(it.id) to it.default }
-        val atDefault = { id: ParameterId -> defaults[id] ?: 0f }
+        val defaults = parameters.associate { it.id to it.default }
+        val atDefault = { id: String -> defaults[id] ?: 0f }
         val cover = context.values.getValue("brow_cover").jsonPrimitive.float
         require(cover in 0f..1f)
         val source = EyeWideInputs.decode(ModifierAlgorithmContext(
@@ -73,8 +68,8 @@ class BrowLidAlgorithm : ReadingModifierAlgorithmPlugin {
                     val local = EyeModules.lidShapes(lid, owner, positions, frame, rig, options, layer.id)
                     if (side != Side.NONE) local else {
                         val vertexSides = List(positions.size / 2) { i -> motion.sideAt(layer.id, positions[i * 2], positions[i * 2 + 1]) }
-                        local.map { shape -> shape.copy(forms = shape.forms.map { form ->
-                            form?.let { MeshForm(FloatArray(positions.size) { i -> if (vertexSides[i / 2] == owner) it.positionDeltas[i] else 0f }) }
+                        local.map { shape -> shape.copy(shapes = shape.shapes.map { form ->
+                            form?.let { meshShape(FloatArray(positions.size) { i -> if (vertexSides[i / 2] == owner) it.deltas[i] else 0f }) }
                         }) }
                     }
                 }
@@ -93,10 +88,10 @@ class BrowLidAlgorithm : ReadingModifierAlgorithmPlugin {
                 geometry.positions.size == positions.size &&
                 geometry.uvs == Floats.wrap(raw.atlasUvs) &&
                 geometry.indices == Ints.wrap(raw.triangles) &&
-                mesh.shapes.none { binding -> shapes.any { it.parameterId.raw == binding.parameter } }) {
+                mesh.shapes.none { binding -> shapes.any { it.parameter == binding.parameter } }) {
                 "Brow and lid v2 requires the fitted eye source mesh and parent frame: ${target.id} " +
                     "(pos=${geometry.positions.size}/${positions.size}, uvs=${geometry.uvs == Floats.wrap(raw.atlasUvs)}, " +
-                    "idx=${geometry.indices == Ints.wrap(raw.triangles)}, overlap=${mesh.shapes.map { it.parameter }.intersect(shapes.map { it.parameterId.raw }.toSet())})"
+                    "idx=${geometry.indices == Ints.wrap(raw.triangles)}, overlap=${mesh.shapes.map { it.parameter }.intersect(shapes.map { it.parameter }.toSet())})"
             }
             if (!loweredCarrier) {
                 val points = FloatArray(positions.size) { i ->
@@ -109,7 +104,7 @@ class BrowLidAlgorithm : ReadingModifierAlgorithmPlugin {
                     "Brow and lid v2 requires the fitted eye source mesh and parent frame: ${target.id}"
                 }
             }
-            val parameterIds = shapes.mapTo(hashSetOf()) { it.parameterId.raw }
+            val parameterIds = shapes.mapTo(hashSetOf()) { it.parameter }
 
             require(parameterIds.all { id ->
                 val parameter = input.parameter(id)
@@ -119,11 +114,11 @@ class BrowLidAlgorithm : ReadingModifierAlgorithmPlugin {
                     (id.endsWith("Angle") || browMeshes.any { other -> other.offsets?.axes.orEmpty().any { it.parameter == id } })
             }) { "Brow and lid v2 requires ordinary fitted brow axes" }
             val nativeId = nativeIds.getValue(target.id).jsonPrimitive.content
-            val model = PuppetIr.toPuppet(RigIR(input.canvas, parameters, meshes = listOf(mesh.copy(id = nativeId)) + browMeshes,
-                deformers = branch))
-            val drawable = model.drawables.first()
+            val model = RigIR(input.canvas, parameters, meshes = listOf(mesh.copy(id = nativeId)) + browMeshes,
+                deformers = branch)
+            val drawable = model.meshes.first()
             val scaledShapes = if (!loweredCarrier) shapes else {
-                val mapping = requireNotNull(drawableSpaceMapping(model, emptyMap(), drawable.id))
+                val mapping = requireNotNull(meshSpaceMapping(model, emptyMap(), drawable.id))
                 val world = mapping.localToWorld(geometry.positions.shared())
                 require((world.indices step 2).all { i ->
                     val x = positions[i]
@@ -139,35 +134,35 @@ class BrowLidAlgorithm : ReadingModifierAlgorithmPlugin {
                 val sx = refW / carrierW
                 val sy = refH / carrierH
                 shapes.map { binding ->
-                    binding.copy(forms = binding.forms.map { form ->
+                    binding.copy(shapes = binding.shapes.map { form ->
                         form?.let {
-                            MeshForm(FloatArray(it.positionDeltas.size) { k ->
-                                it.positionDeltas[k] * (if (k % 2 == 0) sx else sy)
-                            }, it.drawOrder, it.opacity, it.multiplyColor, it.screenColor)
+                            MeshShape(Floats.wrap(FloatArray(it.deltas.size) { k ->
+                                it.deltas[k] * (if (k % 2 == 0) sx else sy)
+                            }), it.drawOrder, it.opacity, it.multiply, it.screen)
                         }
                     })
                 }
             }
             val lowering = BlendShapeLowering({ _, _ -> names.getValue(target.id).jsonPrimitive.content }, checkpoint)
-            val restOpacity = drawable.channelGrids.scalarAt(FormChannel.OPACITY, drawable.opacity, atDefault)
-            val restOrder = drawable.channelGrids.scalarAt(FormChannel.DRAW_ORDER, drawable.drawOrder, atDefault)
-            val restMultiply = drawable.channelGrids.colorAt(FormChannel.MULTIPLY_COLOR, drawable.multiplyColor, atDefault)
-            val restScreen = drawable.channelGrids.colorAt(FormChannel.SCREEN_COLOR, drawable.screenColor, atDefault)
-            val lowered = lowering.lawful(model.copy(drawables = listOf(drawable.copy(
-                blendShapes = drawable.blendShapes + scaledShapes.map { shape -> shape.copy(forms = shape.forms.map { form ->
-                    form?.let { MeshForm(it.positionDeltas, restOrder, restOpacity, restMultiply, restScreen) }
-                }) })) + model.drawables.drop(1)))
+            val restOpacity = drawable.channels.scalarAt(Channel.OPACITY, drawable.opacity, atDefault)
+            val restOrder = drawable.channels.scalarAt(Channel.DRAW_ORDER, drawable.drawOrder, atDefault)
+            val restMultiply = drawable.channels.colorAt(Channel.MULTIPLY_COLOR, drawable.multiply, atDefault)
+            val restScreen = drawable.channels.colorAt(Channel.SCREEN_COLOR, drawable.screen, atDefault)
+            val lowered = lowering.lawful(model.copy(meshes = listOf(drawable.copy(
+                shapes = drawable.shapes + scaledShapes.map { shape -> shape.copy(shapes = shape.shapes.map { form ->
+                    form?.let { MeshShape(it.deltas, restOrder, restOpacity, restMultiply, restScreen) }
+                }) })) + model.meshes.drop(1)))
             val added = lowered.deformers.drop(model.deformers.size)
             val remap = ModelIdRemap(deformers = added.associate {
-                it.id to DeformerId(ScaffoldBinding.deformerId(instance, target.id, it.id.raw, shared = true))
+                it.id to ScaffoldBinding.deformerId(instance, target.id, it.id, shared = true)
             })
             for (carrier in added) {
-                val converted = PuppetIr.deformerToIr(remap.deformer(carrier))
+                val converted = remap.deformer(carrier)
                 val existing = carriers.putIfAbsent(converted.id, converted)
                 require(existing == null || existing == converted) { "Incompatible shared eye carrier: ${converted.id}" }
             }
-            val after = lowered.drawables.first()
-            val result = PuppetIr.meshToIr(after).copy(id = mesh.id, parent = after.parentDeformerId?.let(remap::deformer)?.raw)
+            val after = lowered.meshes.first()
+            val result = after.copy(id = mesh.id, parent = after.parent?.let(remap::deformer))
             val next = mesh.copy(parent = result.parent, geometry = result.geometry,
                 offsets = result.offsets, channels = result.channels, shapes = result.shapes)
             ModifierObjectUpdate(mesh, next).takeIf { mesh != next }

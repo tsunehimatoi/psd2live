@@ -1,8 +1,7 @@
 package io.github.psd2live.algorithms.binding
 
+import io.github.psd2live.format.model.Deformer
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.Deformer
-import org.umamo.runtime.model.DeformerId
 
 /** Source inputs for the paired and hanging-arm branches of the legacy scaffold. */
 object ScaffoldBranchesContext {
@@ -14,7 +13,7 @@ object ScaffoldBranchesContext {
     )
 
     data class Result(val deformers: List<Deformer.Warp>, val parents: Map<String, ScaffoldArms.Parent>,
-                      val armFrames: Map<DeformerId, Bounds>)
+                      val armFrames: Map<String, Bounds>)
 
     fun capture(
         layers: List<Layer>, body: Bounds, legs: Bounds?, head: ScaffoldHead.Input,
@@ -123,7 +122,7 @@ object ScaffoldBranchesContext {
                 }
             }
         }
-        val pairs = ScaffoldPairs.build(candidates, available.mapTo(HashSet()) { it.raw }, pairLabel, checkpoint)
+        val pairs = ScaffoldPairs.build(candidates, available, pairLabel, checkpoint)
         for (pair in pairs) {
             checkpoint()
             val parent = pair.warp.parent
@@ -145,7 +144,7 @@ object ScaffoldBranchesContext {
     }
 
     private data class Region(val feature: ScaffoldHead.Feature, val side: Side, val bounds: Bounds)
-    private data class Hair(val bounds: Bounds, val sway: Boolean, val physics: DeformerId, val follow: DeformerId)
+    private data class Hair(val bounds: Bounds, val sway: Boolean, val physics: String, val follow: String)
 
     private fun featureFor(tag: String): ScaffoldHead.Feature? = when (tag) {
         "IRIDES" -> ScaffoldHead.Feature.IRIS
@@ -183,7 +182,7 @@ object ScaffoldBranchesContext {
     private fun readHair(value: JsonElement, side: String): Hair? = optional(value) {
         val hair = fields(it, "bounds", "sway")
         val sway = requireNotNull(literal(hair.getValue("sway")).booleanOrNull) { "Invalid scaffold hair sway" }
-        Hair(readBounds(hair.getValue("bounds")), sway, DeformerId("DeformHair${side}Physics"), DeformerId("DeformHair${side}Follow"))
+        Hair(readBounds(hair.getValue("bounds")), sway, "DeformHair${side}Physics", "DeformHair${side}Follow")
     }
 
     private fun encodeBounds(value: Bounds): JsonArray = validateBounds(value).let {

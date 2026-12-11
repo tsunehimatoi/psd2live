@@ -1,14 +1,9 @@
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*
+import io.github.psd2live.format.eval.VertexSource
 import io.github.psd2live.format.model.*
-import io.github.psd2live.bridge.PuppetIr
 import kotlinx.serialization.json.*
-import org.umamo.edit.VertexSource
-import org.umamo.runtime.model.FormChannel
-import org.umamo.runtime.model.KeyformGrid
-import org.umamo.runtime.model.MeshDeltaForm
-import org.umamo.runtime.model.ChannelValue as PuppetChannelValue
 
 /** Extends the fitted eye's opening in the current binding's source frame. */
 class EyeWideAlgorithm : ReadingModifierAlgorithmPlugin {
@@ -95,7 +90,7 @@ class EyeWideAlgorithm : ReadingModifierAlgorithmPlugin {
         val frame = material.frame.bounds()
         val eye = eyes[side]
         val lid = EyeModules.meshOf(layer.tag, layer.role)
-        val generated = when {
+        return when {
             lid != null && side == Side.NONE -> EyeModules.pairedLidGrid(lid, layer.id, positions, frame, FittedEyeMotion(eyes, options))
             lid != null && eye != null -> EyeModules.lidGrid(lid, side, positions, frame, eye, options, layer.id)
             layer.tag == "IRIDES" && eye != null && options.squash -> {
@@ -107,7 +102,6 @@ class EyeWideAlgorithm : ReadingModifierAlgorithmPlugin {
             }
             else -> null
         }
-        return generated?.offsets()
     }
 
     private fun opacity(layer: ModifierSourceLayer, material: EyeWideInputs.Target, eyes: Map<Side, EyeRig>,
@@ -123,11 +117,7 @@ class EyeWideAlgorithm : ReadingModifierAlgorithmPlugin {
                 EyeModules.drawingOpacity(side, false, true, max)
             else -> null
         }
-        val generated = drawing ?: eye?.let { EyeModules.opacity(layer.tag, layer.role, side, it, options) }
-        return generated?.let { grid ->
-            KeyGrid(grid.axes.map { KeyAxis(it.parameterId.raw, Floats.wrap(it.keys)) },
-                grid.cells.map { KeyCell<ChannelValue>(Ints.wrap(it.coordinate), ChannelValue.Scalar((it.form as PuppetChannelValue.Scalar).value)) })
-        }
+        return drawing ?: eye?.let { EyeModules.opacity(layer.tag, layer.role, side, it, options) }
     }
 
     private fun widenGeometry(input: ModifierEvaluationInput, mesh: Mesh, material: EyeWideInputs.Target,
@@ -148,16 +138,14 @@ class EyeWideAlgorithm : ReadingModifierAlgorithmPlugin {
         if (geometry.positions == original && mesh.offsets == before) return after
         val parameters = (mesh.offsets?.axes.orEmpty() + after.axes).map { it.parameter }.distinct().mapNotNull(input::parameter)
         val branch = input.parentsOfMesh(mesh.id)
-        val current = PuppetIr.toPuppet(RigIR(input.canvas, parameters, deformers = branch, meshes = listOf(mesh)))
+        val current = RigIR(input.canvas, parameters, deformers = branch, meshes = listOf(mesh))
         val canonical = mesh.copy(geometry = geometry.copy(positions = original), offsets = null, shapes = emptyList(), channels = emptyMap())
-        val stationary = BindingProjection.retain(PuppetIr.toPuppet(RigIR(input.canvas, input.parameters,
-            deformers = branch, meshes = listOf(canonical))), emptySet(), checkpoint = checkpoint)
-        fun projection(offsets: KeyGrid<MeshOffsets>) = stationary.copy(parameters = current.parameters, drawables =
-            PuppetIr.toPuppet(RigIR(input.canvas, parameters, meshes = listOf(canonical.copy(offsets = offsets)))).drawables)
-        val drawable = current.drawables.single()
+        val stationary = BindingProjection.retain(RigIR(input.canvas, input.parameters,
+            deformers = branch, meshes = listOf(canonical)), emptySet(), checkpoint = checkpoint)
+        fun projection(offsets: KeyGrid<MeshOffsets>) = stationary.copy(parameters = current.parameters,
+            meshes = listOf(canonical.copy(offsets = offsets)))
         val vertices = List(original.size / 2) { VertexSource.FromOld(it) }
-        val offsets = GeometryResidual.geometry(current, projection(before), projection(after), drawable.id, vertices, vertices, checkpoint)
-        return offsets?.offsets()
+        return GeometryResidual.geometry(current, projection(before), projection(after), mesh.id, vertices, vertices, checkpoint)
     }
 
     private fun widenOpacity(input: ModifierEvaluationInput, mesh: Mesh, material: EyeWideInputs.Target,
@@ -171,17 +159,15 @@ class EyeWideAlgorithm : ReadingModifierAlgorithmPlugin {
         val previous = live.copy(id = "previous", opacity = material.opacity,
             channels = before?.let { mapOf(Channel.OPACITY to it) }.orEmpty())
         val desired = previous.copy(id = "desired", channels = mapOf(Channel.OPACITY to after))
-        val model = PuppetIr.toPuppet(RigIR(Canvas(1f, 1f), axes.mapNotNull(input::parameter), meshes = listOf(live, previous, desired)))
-        val (drawable, old, next) = model.drawables
-        val channels = ChannelResidual.channels(model, drawable, old, next, checkpoint)
-        return PuppetIr.meshToIr(drawable.copy(channelGrids = channels)).channels.getValue(Channel.OPACITY)
+        val model = RigIR(Canvas(1f, 1f), axes.mapNotNull(input::parameter))
+        return ChannelResidual.channels(model, live, previous, desired, checkpoint).getValue(Channel.OPACITY)
     }
 
     companion object {
         const val TYPE = "eye.wide"
         const val VERSION = 2
         const val ENTRYPOINT = "builtin.6579652e77696465.v2/wide"
-        val openings = listOf(EyeModules.open(Side.LEFT).raw, EyeModules.open(Side.RIGHT).raw)
+        val openings = listOf(EyeModules.open(Side.LEFT), EyeModules.open(Side.RIGHT))
         private val headTurn = setOf("face/fitted", "face.depth-turn")
         private val coupled = setOf("eye.gaze-lid", "eye.highlight", "brow.blink", "brow.lid-coupling", "mouth.cheek-lid")
         val optionalUpstream = headTurn + coupled + setOf(TYPE, "eye.smile", "eye.squash", "eye.lid-fade")
@@ -190,9 +176,5 @@ class EyeWideAlgorithm : ReadingModifierAlgorithmPlugin {
         private fun ModifierSourceBounds.bounds() = Bounds(left, top, right, bottom)
         private fun knob(values: Map<String, JsonElement>, id: String, default: Float, range: ClosedFloatingPointRange<Float>) =
             (values[id]?.jsonPrimitive?.float ?: default).also { require(it in range) { "Invalid eye value: $id" } } / 100f
-        private fun KeyformGrid<MeshDeltaForm>.offsets() = KeyGrid(
-            axes.map { KeyAxis(it.parameterId.raw, Floats.wrap(it.keys)) },
-            cells.map { KeyCell(Ints.wrap(it.coordinate), MeshOffsets(Floats.wrap(it.form.positionDeltas))) },
-        )
     }
 }

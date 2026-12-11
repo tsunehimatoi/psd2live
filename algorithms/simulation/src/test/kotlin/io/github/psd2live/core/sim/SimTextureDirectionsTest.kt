@@ -1,30 +1,26 @@
 package io.github.psd2live.core.sim
 
-import io.github.psd2live.algorithms.simulation.*
-import io.github.psd2live.bridge.PuppetIr
 import io.github.psd2live.algorithms.physics.PhysicsInput
+import io.github.psd2live.algorithms.simulation.*
 import io.github.psd2live.format.model.*
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.DrawableMesh
-import org.umamo.runtime.model.VertexGroup
-import org.umamo.runtime.model.VertexGroupKind
 import kotlin.test.*
 
 class SimTextureDirectionsTest {
     private val positions = Floats.values(0f, 0f, 30f, 0f, 0f, 40f, 30f, 40f, 0f, 80f, 30f, 80f)
     private val topology = Ints.values(0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4)
     private val parameter = "Input"
-    private val model = PuppetIr.toPuppet(RigIR(Canvas(90f, 100f), listOf(Parameter(parameter, parameter, -1f, 1f, 0f)),
+    private val model = RigIR(Canvas(90f, 100f), listOf(Parameter(parameter, parameter, -1f, 1f, 0f)),
         meshes = listOf(Mesh("cloth", "Cloth", null, geometry = MeshGeometry(positions, positions, topology),
             offsets = KeyGrid(listOf(KeyAxis(parameter, Floats.values(-1f, 0f, 1f))),
                 listOf(-15f, 0f, 15f).mapIndexed { i, offset ->
                     KeyCell(Ints.values(i), MeshOffsets(Floats.of(FloatArray(positions.size) { if (it % 2 == 0) offset else 0f })))
-                }))))).let { it.copy(vertexGroups = listOf(VertexGroup("pins", DrawableId("cloth"), VertexGroupKind.PIN,
-                    floatArrayOf(1f, 1f, 0f, 0f, 0f, 0f)))) }
+                }))),
+        authoring = Authoring(vertexGroups = listOf(VertexGroup("pins", "cloth", VertexGroupKind.PIN.jsonName,
+            Floats.values(1f, 1f, 0f, 0f, 0f, 0f)))))
     private val base = RigSimEdit("cloth", "Cloth", SimKind.CLOTH, listOf("cloth"),
         material = SimMaterial.preset(SimKind.CLOTH).copy(anisotropy = 1f), inputs = listOf(PhysicsInput(parameter)))
-    private val mesh = requireNotNull(model.drawables.single().mesh)
+    private val mesh = requireNotNull(model.meshes.single().geometry)
     private val signature = SimTextureDirections.topology(mesh)
 
     @Test fun partialPaintChangesOnlyEdgesThatTouchPaintAndFeedsBothBakers() {
@@ -52,11 +48,11 @@ class SimTextureDirectionsTest {
 
     @Test fun topologyChangesInvalidateAStoredBakeWithoutApplyingTheOldPaint() {
         val edit = base.withTextureDirectionPatch(patch(field("cloth", 2, 1f, 0f)))
-        val changed = mesh.indices.copyOf().apply { val first = this[6]; this[6] = this[7]; this[7] = first }
-        val changedMesh = DrawableMesh(mesh.positions, mesh.uvs, changed)
-        val changedModel = model.copy(drawables = model.drawables.map { it.copy(mesh = changedMesh) })
+        val changed = mesh.indices.toArray().apply { val first = this[6]; this[6] = this[7]; this[7] = first }
+        val changedMesh = MeshGeometry(mesh.positions, mesh.uvs, Ints.wrap(changed))
+        val changedModel = model.copy(meshes = model.meshes.map { it.copy(geometry = changedMesh) })
         assertNotEquals(signature, SimTextureDirections.topology(changedMesh))
-        assertEquals(signature, SimTextureDirections.topology(DrawableMesh(mesh.positions.copyOf(), mesh.uvs.copyOf(), mesh.indices.copyOf())))
+        assertEquals(signature, SimTextureDirections.topology(MeshGeometry(Floats.of(mesh.positions.shared()), Floats.of(mesh.uvs.shared()), Ints.of(mesh.indices.shared()))))
         assertNotEquals(SimBake.fingerprint(model, edit), SimBake.fingerprint(changedModel, edit))
         assertEquals(SimBake.fingerprint(model, base), SimBake.fingerprint(changedModel, base),
             "An unpainted document retains the previous fingerprint")

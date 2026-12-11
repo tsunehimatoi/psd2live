@@ -2,8 +2,7 @@ package io.github.psd2live.core.sim
 
 import io.github.psd2live.algorithms.simulation.*
 import io.github.psd2live.core.PhysicsEngine
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.format.model.RigIR
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.PI
 import kotlin.math.abs
@@ -63,7 +62,7 @@ internal object SimDofTraining {
      * ([body]), each group's inputs together through the held-out motion, and the model's own motions to train on
      * ([SimBaker.Options.trainingMotions]), each in the group whose inputs it moves most. [progress] runs 0..1.
      */
-    fun train(model: PuppetModel, groups: List<List<SimKinematics.Input>>, space: SimSpace, statics: List<SimBakedAxis>,
+    fun train(model: RigIR, groups: List<List<SimKinematics.Input>>, space: SimSpace, statics: List<SimBakedAxis>,
               body: () -> SimScene, check: () -> Unit, dt: Float, options: SimBaker.Options, progress: (Float) -> Unit): List<SimBaker.Training?> {
         val fps = options.fps
         /** Per input it moves, its value each frame; which group it trains when only one ([group] -1 for any input's own); how much it counts. */
@@ -97,7 +96,7 @@ internal object SimDofTraining {
                 scene.drive(model, pose, dt)
                 // An input that moves the body rigidly moves its keyform space with it: the rest pose's, turned.
                 val r = if (input.rigid) space.residualRigid(scene, s.frameAngle) else space.residual(scene, pose) ?: FloatArray(space.size)
-                for (axis in statics) pose[ParameterId(axis.parameter)]?.let { space.subtract(r, axis, it) }
+                for (axis in statics) pose[axis.parameter]?.let { space.subtract(r, axis, it) }
                 residuals += r
                 values += v
                 var fastest = 0f
@@ -155,7 +154,7 @@ internal object SimDofTraining {
                 val pose = values.entries.associate { (input, track) -> input.parameter.id to track[f] }
                 scene.drive(model, pose, dt)
                 val r = space.residual(scene, pose) ?: FloatArray(space.size)
-                for (axis in statics) pose[ParameterId(axis.parameter)]?.let { space.subtract(r, axis, it) }
+                for (axis in statics) pose[axis.parameter]?.let { space.subtract(r, axis, it) }
                 r
             }
             progress(done.incrementAndGet().toFloat() / total)
@@ -174,7 +173,7 @@ internal object SimDofTraining {
                 val pose = group.indices.associate { group[it].parameter.id to track[it][f] }
                 scene.drive(model, pose, dt)
                 val r = space.residual(scene, pose) ?: FloatArray(space.size)
-                for (axis in statics) pose[ParameterId(axis.parameter)]?.let { space.subtract(r, axis, it) }
+                for (axis in statics) pose[axis.parameter]?.let { space.subtract(r, axis, it) }
                 r
             }
             progress(done.incrementAndGet().toFloat() / total)

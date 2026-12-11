@@ -1,12 +1,10 @@
 package io.github.psd2live.core.sim
 
 import io.github.psd2live.algorithms.simulation.*
-import org.umamo.render.eval.DrawableSpaceMapping
-import org.umamo.render.eval.drawableLocalPosed
-import org.umamo.render.eval.drawableSpaceMapping
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.format.eval.IrMeshSpaceMapping
+import io.github.psd2live.format.eval.meshLocalPosed
+import io.github.psd2live.format.eval.meshSpaceMapping
+import io.github.psd2live.format.model.RigIR
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -16,12 +14,12 @@ import kotlin.math.sin
  * The targets' keyform spaces: residuals in local coordinates, and the default-pose Jacobian that
  * turns them into px so modes are measured the same way everywhere on the body.
  */
-class SimSpace(val model: PuppetModel, scene: SimScene) {
-    val offsets: Map<DrawableId, Int> = scene.offsets
-    val vertexCounts: Map<DrawableId, Int> = scene.vertexCounts
-    val meshes: List<DrawableId> = offsets.keys.toList()
+class SimSpace(val model: RigIR, scene: SimScene) {
+    val offsets: Map<String, Int> = scene.offsets
+    val vertexCounts: Map<String, Int> = scene.vertexCounts
+    val meshes: List<String> = offsets.keys.toList()
     val size = scene.state.count * 2
-    val counts: Map<String, Int> = meshes.associate { it.raw to vertexCounts.getValue(it) }
+    val counts: Map<String, Int> = meshes.associateWith { vertexCounts.getValue(it) }
     /** Where the body rests at the default pose, world space (x, y per particle). */
     val rest: FloatArray = scene.state.positions()
     /** The edges along the body's grain, as particle pairs, and their rest lengths: what a strand's length is read on. */
@@ -31,7 +29,7 @@ class SimSpace(val model: PuppetModel, scene: SimScene) {
     private val jacobian = FloatArray(scene.state.count * 4)
     private val inverse = FloatArray(scene.state.count * 4)
 
-    private data class NeutralMapping(val offset: Int, val mapping: DrawableSpaceMapping, val local: FloatArray, val world: FloatArray)
+    private data class NeutralMapping(val offset: Int, val mapping: IrMeshSpaceMapping, val local: FloatArray, val world: FloatArray)
     private val neutralMappings = ArrayList<NeutralMapping>()
 
     init {
@@ -41,8 +39,8 @@ class SimSpace(val model: PuppetModel, scene: SimScene) {
         grainRest = FloatArray(along.size) { stretch.rest[along[it]] }
         for (id in meshes) {
             val offset = offsets.getValue(id)
-            val mapping = drawableSpaceMapping(model, emptyMap(), id)
-            val local = drawableLocalPosed(model, emptyMap(), id)
+            val mapping = meshSpaceMapping(model, emptyMap(), id)
+            val local = meshLocalPosed(model, emptyMap(), id)
             val count = vertexCounts.getValue(id)
             for (v in 0 until count) { val i = (offset + v) * 4; jacobian[i] = 1f; jacobian[i + 3] = 1f }
             if (mapping == null || local == null) continue
@@ -110,14 +108,14 @@ class SimSpace(val model: PuppetModel, scene: SimScene) {
     fun motionPx(local: FloatArray): Float = SimBaker.maxDistance(toPx(local))
 
     /** Where [scene] has the body at [pose], minus where the rig has it, in local coordinates. */
-    fun residual(scene: SimScene, pose: Map<ParameterId, Float>): FloatArray? {
+    fun residual(scene: SimScene, pose: Map<String, Float>): FloatArray? {
         val out = FloatArray(size)
         val s = scene.state
         for (id in meshes) {
             val offset = offsets.getValue(id)
             val count = vertexCounts.getValue(id)
-            val mapping = drawableSpaceMapping(model, pose, id) ?: return null
-            val seed = drawableLocalPosed(model, pose, id) ?: return null
+            val mapping = meshSpaceMapping(model, pose, id) ?: return null
+            val seed = meshLocalPosed(model, pose, id) ?: return null
             val all = (0 until count).toSet()
             val simulated = FloatArray(count * 2) { if (it % 2 == 0) s.x[offset + it / 2] else s.y[offset + it / 2] }
             val rigged = FloatArray(count * 2) { if (it % 2 == 0) s.goalX[offset + it / 2] else s.goalY[offset + it / 2] }
@@ -148,7 +146,7 @@ class SimSpace(val model: PuppetModel, scene: SimScene) {
     }
 
     /** Poses the rig, lets [scene] settle there and returns what is left against the rig. */
-    fun settle(scene: SimScene, pose: Map<ParameterId, Float>, dt: Float): FloatArray {
+    fun settle(scene: SimScene, pose: Map<String, Float>, dt: Float): FloatArray {
         val s = scene.state
         for (i in 0 until s.count) s.damping[i] = maxOf(s.damping[i], 8f)
         scene.reset(model, pose)
@@ -159,7 +157,7 @@ class SimSpace(val model: PuppetModel, scene: SimScene) {
     /** [r] minus [axis]'s offsets at [value]. */
     fun subtract(r: FloatArray, axis: SimBakedAxis, value: Float) {
         for (id in meshes) {
-            val offsets = axis.at(id.raw, value) ?: continue
+            val offsets = axis.at(id, value) ?: continue
             val offset = this.offsets.getValue(id) * 2
             for (k in offsets.indices) r[offset + k] -= offsets[k]
         }
@@ -169,13 +167,13 @@ class SimSpace(val model: PuppetModel, scene: SimScene) {
     fun split(perKey: List<FloatArray>): Map<String, List<FloatArray>> = meshes.associate { id ->
         val offset = offsets.getValue(id) * 2
         val count = vertexCounts.getValue(id) * 2
-        id.raw to perKey.map { it.copyOfRange(offset, offset + count) }
+        id to perKey.map { it.copyOfRange(offset, offset + count) }
     }
 
     /** [axis]'s offsets at [value] over every particle. */
     fun join(axis: SimBakedAxis, value: Float): FloatArray {
         val out = FloatArray(size)
-        for (id in meshes) axis.at(id.raw, value)?.copyInto(out, offsets.getValue(id) * 2)
+        for (id in meshes) axis.at(id, value)?.copyInto(out, offsets.getValue(id) * 2)
         return out
     }
 

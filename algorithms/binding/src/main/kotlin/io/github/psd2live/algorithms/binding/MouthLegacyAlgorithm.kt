@@ -1,13 +1,9 @@
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*
-import io.github.psd2live.format.model.Parameter as IrParameter
-import io.github.psd2live.format.model.ParameterNode
-import io.github.psd2live.format.model.RigIR
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.format.eval.VertexSource
+import io.github.psd2live.format.model.*
 import kotlinx.serialization.json.jsonPrimitive
-import org.umamo.edit.VertexSource
-import org.umamo.runtime.model.*
 import kotlin.math.abs
 
 /** Computes the legacy mouth's geometry, fade and clipping on the preceding authored rig. */
@@ -33,34 +29,32 @@ class MouthLegacyAlgorithm : ChangingModifierAlgorithmPlugin {
         val neutral by lazy { ScaffoldAlgorithm().buildSource(captured.scaffold, checkpoint) }
         val candidates = captured.layers.values.filter { it.maskSource && it.canonical in meshes }
         val live by lazy {
-            PuppetIr.toPuppet(input.copy(parameters = input.parameters + added, meshes = input.meshes.filter { it.id in targets && it.id in captured.layers }))
+            input.copy(parameters = input.parameters + added, meshes = input.meshes.filter { it.id in targets && it.id in captured.layers })
         }
         val changes = instance.targets.mapNotNull { target ->
             checkpoint()
             val before = meshes.getValue(target.id)
             val layer = captured.layers[target.id] ?: return@mapNotNull null
-            val actual = live.drawables.single { it.id.raw == target.id }
-            val grid = if (layer.tag in MouthLegacyInputs.OPEN_TAGS && actual.mesh != null) {
+            val actual = live.meshes.single { it.id == target.id }
+            val grid = if (layer.tag in MouthLegacyInputs.OPEN_TAGS && actual.geometry != null) {
                 val raw = sources.getValue(layer.canonical)
-                val original = neutral.drawables.single { it.id.raw == layer.canonical }.copy(id = actual.id)
-                val authoredMesh = requireNotNull(actual.mesh)
-                val originalMesh = requireNotNull(original.mesh)
-                val parent = original.parentDeformerId?.let { ScaffoldBinding.deformerId(scaffold, target.id, it.raw) }
+                val original = neutral.meshes.single { it.id == layer.canonical }.copy(id = actual.id)
+                val authoredMesh = requireNotNull(actual.geometry)
+                val originalMesh = requireNotNull(original.geometry)
+                val parent = original.parent?.let { ScaffoldBinding.deformerId(scaffold, target.id, it) }
                 val desired = geometry(raw.rigPositions, layer, captured.motion, checkpoint)
-                val unchanged = actual.parentDeformerId?.raw == parent &&
-                    authoredMesh.positions.contentEquals(originalMesh.positions) &&
-                    authoredMesh.indices.contentEquals(originalMesh.indices) &&
-                    authoredMesh.uvs.contentEquals(originalMesh.uvs) &&
-                    before.offsets == PuppetIr.meshToIr(original).offsets
+                val unchanged = actual.parent == parent &&
+                    authoredMesh.positions == originalMesh.positions &&
+                    authoredMesh.indices == originalMesh.indices &&
+                    authoredMesh.uvs == originalMesh.uvs &&
+                    before.offsets == original.offsets
                 if (unchanged) desired else {
                     val vertices = correspondence(originalMesh, authoredMesh, checkpoint)
-                    val baseline = neutral.copy(drawables = listOf(original),
-                        canvasWidth = live.canvasWidth, canvasHeight = live.canvasHeight,
-                        worldOriginX = live.worldOriginX, worldOriginY = live.worldOriginY)
-                    GeometryResidual.geometry(live, baseline, baseline.copy(drawables = listOf(original.copy(geometryGrid = desired))),
+                    val baseline = neutral.copy(meshes = listOf(original), canvas = live.canvas)
+                    GeometryResidual.geometry(live, baseline, baseline.copy(meshes = listOf(original.copy(offsets = desired))),
                         actual.id, vertices, vertices, checkpoint)
                 }
-            } else actual.geometryGrid
+            } else actual.offsets
             val opacity = opacity(layer, captured, live, actual, checkpoint)
             val mask = if (layer.tag in MouthLegacyInputs.COMPONENTS) {
                 val expected = listOfNotNull(layer.originalMask)
@@ -72,12 +66,11 @@ class MouthLegacyAlgorithm : ChangingModifierAlgorithmPlugin {
                     desired
                 }
             } else before.maskedBy
-            val converted = PuppetIr.meshToIr(actual.copy(geometryGrid = grid, channelGrids = opacity))
-            before.copy(offsets = converted.offsets, channels = converted.channels, maskedBy = mask)
+            before.copy(offsets = grid, channels = opacity, maskedBy = mask)
                 .takeIf { it != before }?.let { ModifierObjectUpdate(before, it) }
         }
         val tree = parameterTree(input, instance, added, captured.groupName)
-        val pose = input.restPose + (OPEN.raw to 1f)
+        val pose = input.restPose + (OPEN to 1f)
         return ModifierModelChanges(
             parameters = ModifierObjectChanges(added = added, reused = definitions.mapNotNull { existing[it.id] }),
             meshes = ModifierObjectChanges(updated = changes),
@@ -86,7 +79,7 @@ class MouthLegacyAlgorithm : ChangingModifierAlgorithmPlugin {
         )
     }
 
-    private fun parameterTree(input: RigIR, instance: RigModifierInstance, added: List<IrParameter>, name: String): List<ParameterNode> {
+    private fun parameterTree(input: RigIR, instance: RigModifierInstance, added: List<Parameter>, name: String): List<ParameterNode> {
         if (added.isEmpty()) return input.parameterTree
         val id = ModifierParameterGroups.resolveId(instance, ModifierParameterGroups.MOUTH)
         return ModifierParameterGroups.appendToFolder(input.parameterTree, input.parameters.map { it.id }, added.map { it.id }, id, name)
@@ -102,30 +95,30 @@ class MouthLegacyAlgorithm : ChangingModifierAlgorithmPlugin {
         }
     }
 
-    private fun opacity(layer: MouthLegacyInputs.Layer, inputs: MouthLegacyInputs, model: PuppetModel, actual: Drawable,
-                        checkpoint: () -> Unit): ChannelGrids {
-        if (!layer.preset) return actual.channelGrids
+    private fun opacity(layer: MouthLegacyInputs.Layer, inputs: MouthLegacyInputs, model: RigIR, actual: Mesh,
+                        checkpoint: () -> Unit): Channels {
+        if (!layer.preset) return actual.channels
         val closed = layer.tag == "MOUTH_CLOSE"
         if (!closed && layer.tag !in MouthLegacyInputs.COMPONENTS &&
-            !(layer.tag == "MOUTH_OPEN" && inputs.closedMouth)) return actual.channelGrids
+            !(layer.tag == "MOUTH_OPEN" && inputs.closedMouth)) return actual.channels
         val fade = (inputs.teethFade / 100f).coerceAtLeast(0.01f)
         val keys = if (closed) floatArrayOf(0f, 1f) else floatArrayOf(0f, fade, 1f)
-        val grid = KeyformGrid(listOf(KeyformAxis(OPEN, keys)), keys.mapIndexed { i, open ->
-            KeyformCell<ChannelValue>(intArrayOf(i), ChannelValue.Scalar(if (closed) 1f - open else (open / fade).coerceIn(0f, 1f)))
+        val grid = KeyGrid(listOf(KeyAxis(OPEN, Floats.wrap(keys))), keys.mapIndexed { i, open ->
+            KeyCell<ChannelValue>(Ints.values(i), ChannelValue.Scalar(if (closed) 1f - open else (open / fade).coerceIn(0f, 1f)))
         })
         val rest = if (closed) 0f else layer.opacity
-        val existing = actual.channelGrids
-        if (existing[FormChannel.OPACITY] == null && actual.opacity == rest)
-            return ChannelGrids(existing.gridsByChannel + (FormChannel.OPACITY to grid))
-        val before = actual.copy(opacity = rest, channelGrids = ChannelGrids.Empty)
-        val after = before.copy(opacity = layer.opacity, channelGrids = ChannelGrids(mapOf(FormChannel.OPACITY to grid)))
-        val merged = ChannelResidual.channels(model, actual.copy(channelGrids =
-            ChannelGrids(existing.gridsByChannel.filterKeys { it == FormChannel.OPACITY })), before, after, checkpoint)
-        return ChannelGrids(existing.gridsByChannel + merged.gridsByChannel)
+        val existing = actual.channels
+        if (existing[Channel.OPACITY] == null && actual.opacity == rest)
+            return existing + (Channel.OPACITY to grid)
+        val before = actual.copy(opacity = rest, channels = emptyMap())
+        val after = before.copy(opacity = layer.opacity, channels = mapOf(Channel.OPACITY to grid))
+        val merged = ChannelResidual.channels(model, actual.copy(channels = existing.filterKeys { it == Channel.OPACITY }),
+            before, after, checkpoint)
+        return existing + merged
     }
 
     private fun geometry(source: FloatArray, layer: MouthLegacyInputs.Layer, motion: MouthFittedInputs.Fallback,
-                         checkpoint: () -> Unit): KeyformGrid<MeshDeltaForm> {
+                         checkpoint: () -> Unit): KeyGrid<MeshOffsets> {
         val formKeys = floatArrayOf(-1f, 0f, 1f)
         val openKeys = floatArrayOf(0f, 0.5f, 1f)
         val width = layer.frame.width.coerceAtLeast(1e-4f)
@@ -140,28 +133,33 @@ class MouthLegacyAlgorithm : ChangingModifierAlgorithmPlugin {
                     deltas[i] = (x - source[i]) / width
                     deltas[i + 1] = (y - source[i + 1]) / height
                 }
-                add(KeyformCell(intArrayOf(f, o), MeshDeltaForm(deltas)))
+                add(KeyCell(Ints.values(f, o), meshOffsets(deltas)))
             }
         }
-        return KeyformGrid(listOf(KeyformAxis(FORM, formKeys), KeyformAxis(OPEN, openKeys)), cells)
+        return KeyGrid(listOf(KeyAxis(FORM, Floats.wrap(formKeys)), KeyAxis(OPEN, Floats.wrap(openKeys))), cells)
     }
 
     /** UVs identify source artwork on authored tessellations, independently of their posed positions. */
-    private fun correspondence(source: DrawableMesh, authored: DrawableMesh, checkpoint: () -> Unit): List<VertexSource> {
-        if (source.uvs.contentEquals(authored.uvs)) return List(authored.vertexCount) { VertexSource.FromOld(it) }
-        return List(authored.vertexCount) { index ->
+    private fun correspondence(source: MeshGeometry, authored: MeshGeometry, checkpoint: () -> Unit): List<VertexSource> {
+        val srcUvs = source.uvs.shared()
+        val srcIndices = source.indices.shared()
+        val srcCount = srcUvs.size / 2
+        val dstUvs = authored.uvs.shared()
+        val dstCount = dstUvs.size / 2
+        if (srcUvs.contentEquals(dstUvs)) return List(dstCount) { VertexSource.FromOld(it) }
+        return List(dstCount) { index ->
             checkpoint()
-            val x = authored.uvs[index * 2]
-            val y = authored.uvs[index * 2 + 1]
-            val nearest = (0 until source.vertexCount).minBy { vertex ->
-                val dx = source.uvs[vertex * 2].toDouble() - x
-                val dy = source.uvs[vertex * 2 + 1].toDouble() - y
+            val x = dstUvs[index * 2]
+            val y = dstUvs[index * 2 + 1]
+            val nearest = (0 until srcCount).minBy { vertex ->
+                val dx = srcUvs[vertex * 2].toDouble() - x
+                val dy = srcUvs[vertex * 2 + 1].toDouble() - y
                 dx * dx + dy * dy
             }
-            if (abs(source.uvs[nearest * 2] - x) <= 1e-7f && abs(source.uvs[nearest * 2 + 1] - y) <= 1e-7f) {
+            if (abs(srcUvs[nearest * 2] - x) <= 1e-7f && abs(srcUvs[nearest * 2 + 1] - y) <= 1e-7f) {
                 VertexSource.FromOld(nearest)
             } else {
-                val point = BindingPaths.bind(source.uvs, source.indices, x, y)
+                val point = BindingPaths.bind(srcUvs, srcIndices, x, y)
                 if (minOf(point.wa, point.wb, point.wc) < -1e-4f) VertexSource.FromOld(nearest)
                 else {
                     val a = point.wa.coerceAtLeast(0f)
@@ -177,11 +175,11 @@ class MouthLegacyAlgorithm : ChangingModifierAlgorithmPlugin {
     companion object {
         const val TYPE = "mouth/legacy"
         const val VERSION = 2
-        private val FORM = ParameterId("ParamMouthForm")
-        private val OPEN = ParameterId("ParamMouthOpenY")
+        private const val FORM = "ParamMouthForm"
+        private const val OPEN = "ParamMouthOpenY"
 
         fun parameters(formName: String, openName: String) = listOf(
-            IrParameter(FORM.raw, formName, -1f, 1f, 0f), IrParameter(OPEN.raw, openName, 0f, 1f, 0f),
+            Parameter(FORM, formName, -1f, 1f, 0f), Parameter(OPEN, openName, 0f, 1f, 0f),
         )
     }
 }

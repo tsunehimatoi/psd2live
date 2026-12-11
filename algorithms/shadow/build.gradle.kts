@@ -1,4 +1,4 @@
-// GPL algorithm: uses Umamo; not part of the MIT format/API modules.
+// Shadow algorithm: uses RigIR and :format-eval; not part of the MIT format/API modules.
 import java.security.MessageDigest
 import java.util.HexFormat
 
@@ -15,8 +15,7 @@ java { withSourcesJar() }
 
 dependencies {
     api(project(":algorithm-api"))
-    api(project(":umamo"))
-    implementation(project(":umamo-ir-bridge"))
+    api(project(":format-eval"))
     implementation(project(":algorithm-worker"))
     testImplementation(kotlin("test"))
 }

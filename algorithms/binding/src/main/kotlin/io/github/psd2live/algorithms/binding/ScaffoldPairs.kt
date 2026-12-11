@@ -1,8 +1,9 @@
 package io.github.psd2live.algorithms.binding
 
+import io.github.psd2live.format.model.Deformer
+import io.github.psd2live.format.model.KeyGrid
 import java.text.Normalizer
 import java.util.Locale
-import org.umamo.runtime.model.*
 
 /** Builds static common parents for sided source layers in captured source order. */
 object ScaffoldPairs {
@@ -12,9 +13,9 @@ object ScaffoldPairs {
         val semanticTag: String,
         val side: Side,
         val bounds: Bounds,
-        val defaultParent: DeformerId,
+        val defaultParent: String,
         val defaultParentFrame: Bounds,
-        val part: PartId,
+        val part: String,
     )
 
     data class PairFrame(val warp: Deformer.Warp, val bounds: Bounds, val layerIds: List<String>)
@@ -48,12 +49,12 @@ object ScaffoldPairs {
     }
 
     fun identityWarp(
-        id: DeformerId,
+        id: String,
         name: String,
-        parent: DeformerId,
+        parent: String,
         frame: Bounds,
         parentFrame: Bounds,
-        partId: PartId,
+        partId: String,
         rows: Int = 3,
         columns: Int = 3,
     ): Deformer.Warp {
@@ -69,7 +70,7 @@ object ScaffoldPairs {
             points[index++] = local.left + (column.toFloat() / columns) * local.width
             points[index++] = local.top + (row.toFloat() / rows) * local.height
         }
-        val geometry = KeyformGrid(emptyList(), listOf(KeyformCell(IntArray(0), WarpLatticeForm(points))))
+        val geometry = KeyGrid.single(latticePoints(points))
         return Deformer.Warp(id, name, parent, partId, rows, columns, true, geometry)
     }
 
@@ -83,7 +84,7 @@ object ScaffoldPairs {
         return clean.ifBlank { name.trim() }
     }
 
-    private fun pairId(name: String, semanticTag: String, usedIds: MutableSet<String>): DeformerId {
+    private fun pairId(name: String, semanticTag: String, usedIds: MutableSet<String>): String {
         val words = name.split(Regex("[^a-zA-Z0-9]+")).filter { it.isNotBlank() }
         val pascal = words.joinToString("") { it.replaceFirstChar(Char::uppercaseChar) }
         val suffix = when {
@@ -96,6 +97,6 @@ object ScaffoldPairs {
         var id = base
         var ordinal = 2
         while (!usedIds.add(id)) id = "${base}_${ordinal++}"
-        return DeformerId(id)
+        return id
     }
 }

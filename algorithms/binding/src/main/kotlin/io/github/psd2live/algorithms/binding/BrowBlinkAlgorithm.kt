@@ -2,9 +2,7 @@ package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.format.model.*
-import io.github.psd2live.bridge.PuppetIr
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.ParameterId
 
 /** Adds the fitted brow's blink, widening and smile response in the captured source frame. */
 class BrowBlinkAlgorithm : ReadingModifierAlgorithmPlugin {
@@ -55,14 +53,14 @@ class BrowBlinkAlgorithm : ReadingModifierAlgorithmPlugin {
                 ?: eye?.takeIf { it.type == "eye" && it.config["smile"]?.jsonPrimitive?.booleanOrNull == true }
             val smile = EyeModules.smile(side).takeIf { target.eye != null && smileProvider != null }
             // Folded eye settings describe requested features. The built opening range describes their result.
-            val openParam = requireNotNull(input.parameter(open.raw)) { "$id: missing eye opening parameter ${open.raw}" }
+            val openParam = requireNotNull(input.parameter(open)) { "$id: missing eye opening parameter $open" }
             require(!openParam.blend && openParam.min == 0f && openParam.default == 1f && openParam.max in 1f..2f) {
-                "$id: incompatible eye opening parameter ${open.raw} " +
+                "$id: incompatible eye opening parameter $open " +
                     "(min=${openParam.min}, max=${openParam.max}, default=${openParam.default}, blend=${openParam.blend}). " +
                     "Expected min=0, max=1..2, default=1, blend=false"
             }
             val smileParam = smile?.let {
-                requireNotNull(input.parameter(it.raw)) { "$id: missing eye smile parameter ${it.raw}" }
+                requireNotNull(input.parameter(it)) { "$id: missing eye smile parameter $it" }
             }
             require(smileParam == null || smileParam.min == 0f && smileParam.max == 1f && smileParam.default == 0f) {
                 "$id: incompatible eye smile parameter ${smileParam?.id}. Expected min=0, max=1, default=0"
@@ -85,44 +83,43 @@ class BrowBlinkAlgorithm : ReadingModifierAlgorithmPlugin {
             val strength = shape?.let { knob(it.config, "strength", 100f, 0f..200f) } ?: 1f
             val travel = target.eye?.let { it.opening * it.width * lift } ?: (target.fit.length * .25f * lift / .45f)
             val rig = BrowRig(target.fit, travel, BrowOptions(shape = shape != null, shapeStrength = strength, blink = true, blinkDip = dip), checkpoint)
-            val height = ParameterId("ParamBrow${suffix}Y")
-            val angle = ParameterId("ParamBrow${suffix}Angle")
-            val fittedAxes = rig.gridAxes(height, angle).map { KeyAxis(it.parameterId.raw, Floats.wrap(it.keys)) }
+            val height = "ParamBrow${suffix}Y"
+            val angle = "ParamBrow${suffix}Angle"
+            val fittedAxes = rig.gridAxes(height, angle)
             val retainsFittedAxes = fittedAxes.all { axis -> mesh.offsets?.axes?.contains(axis) == true }
-            require(retainsFittedAxes && mesh.offsets?.axes?.none { it.parameter == open.raw || it.parameter == smile?.raw } == true &&
+            require(retainsFittedAxes && mesh.offsets?.axes?.none { it.parameter == open || it.parameter == smile } == true &&
                 mesh.channels.isEmpty() && mesh.shapes.all { it.parameter in setOf("ParamBrow${suffix}X", "ParamBrow${suffix}Form", "ParamBrow${suffix}Spring") }) {
                 "Brow blink v2 requires fitted height and angle axes without existing blink or drawing tracks: $id"
             }
             val lid = smile?.takeIf { smileParam?.blend != true }?.let { parameter ->
                 requireNotNull(requireNotNull(smileProvider).targets.asSequence().mapNotNull { input.mesh(it.id) }
-                    .firstOrNull { other -> other.offsets?.axes?.any { it.parameter == parameter.raw } == true }) {
-                    "Brow blink v2 requires an upstream lid grid keyed by ${parameter.raw}"
+                    .firstOrNull { other -> other.offsets?.axes?.any { it.parameter == parameter } == true }) {
+                    "Brow blink v2 requires an upstream lid grid keyed by $parameter"
                 }
             }
             val parent = mesh.parent?.let(input::deformer)
-            val model = PuppetIr.toPuppet(RigIR(input.canvas, input.parameters, meshes = listOfNotNull(mesh, lid?.copy(shapes = emptyList())),
-                deformers = listOfNotNull(parent)))
-            val drawable = model.drawables.first()
+            val model = RigIR(input.canvas, input.parameters, meshes = listOfNotNull(mesh, lid?.copy(shapes = emptyList())),
+                deformers = listOfNotNull(parent))
             val blink = rig.blinkShapes(raw.rigPositions, frame, open, openParam.max, smile).map { binding ->
-                binding.copy(forms = binding.forms.map { form -> form?.let {
-                    org.umamo.runtime.model.MeshForm(it.positionDeltas, drawable.drawOrder, drawable.opacity, drawable.multiplyColor, drawable.screenColor)
+                binding.copy(shapes = binding.shapes.map { form -> form?.let {
+                    MeshShape(it.deltas, mesh.drawOrder, mesh.opacity, mesh.multiply, mesh.screen)
                 } })
             }
             val lowering = BlendShapeLowering({ _, _ -> names.getValue(id).jsonPrimitive.content }, checkpoint)
-            val candidate = model.copy(drawables = listOf(drawable.copy(blendShapes = drawable.blendShapes + blink)) + model.drawables.drop(1),
+            val candidate = model.copy(meshes = listOf(mesh.copy(shapes = mesh.shapes + blink)) + model.meshes.drop(1),
                 deformers = model.deformers.map { deformer ->
                     when (deformer) {
-                        is org.umamo.runtime.model.Deformer.Warp -> deformer.copy(blendShapes = emptyList())
-                        is org.umamo.runtime.model.Deformer.Rotation -> deformer.copy(blendShapes = emptyList())
+                        is Deformer.Warp -> deformer.copy(shapes = emptyList())
+                        is Deformer.Rotation -> deformer.copy(shapes = emptyList())
                     }
                 })
             val lowered = lowering.lawful(candidate)
             val added = lowered.deformers.drop(candidate.deformers.size)
             val remap = ModelIdRemap(deformers = added.associate {
-                it.id to org.umamo.runtime.model.DeformerId(ScaffoldBinding.deformerId(instance, id, it.id.raw, shared = true))
+                it.id to ScaffoldBinding.deformerId(instance, id, it.id, shared = true)
             })
-            carriers += added.map { PuppetIr.deformerToIr(remap.deformer(it)) }
-            val next = PuppetIr.meshToIr(lowered.drawables.first().let { it.copy(parentDeformerId = it.parentDeformerId?.let(remap::deformer)) })
+            carriers += added.map { remap.deformer(it) }
+            val next = lowered.meshes.first().let { it.copy(parent = it.parent?.let(remap::deformer)) }
             ModifierObjectUpdate(mesh, next).takeIf { mesh != next }
         }
         return ModifierModelChanges(meshes = ModifierObjectChanges(updated = updates), deformers = ModifierObjectChanges(added = carriers))

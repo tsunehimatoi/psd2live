@@ -6,7 +6,8 @@ import io.github.psd2live.algorithms.binding.ScaffoldHead.Feature
 import io.github.psd2live.algorithms.binding.ScaffoldParts
 import io.github.psd2live.algorithms.binding.ScaffoldParts.Slot
 import io.github.psd2live.algorithms.binding.Side
-import org.umamo.runtime.model.*
+import io.github.psd2live.format.model.ChildRef
+import io.github.psd2live.format.model.Deformer
 import kotlin.test.*
 
 class ScaffoldHeadTest {
@@ -21,9 +22,9 @@ class ScaffoldHeadTest {
         val rotation = result.deformers.filterIsInstance<Deformer.Rotation>().single()
         assertEquals(ScaffoldHead.breathId, rotation.parent)
         assertEquals(12f, rotation.baseAngle)
-        val pivot = assertNotNull(rotation.geometryGrid).cells.single().form
-        assertEquals(0.45f, pivot.originX)
-        assertEquals(0.25f, pivot.originY)
+        val pivot = assertNotNull(rotation.pivot).cells.single().form
+        assertEquals(0.45f, pivot.x)
+        assertEquals(0.25f, pivot.y)
         assertEquals(0f, pivot.angle)
         assertEquals(1f, pivot.scale)
         val points = lattice(result, "DeformHeadContainer")
@@ -49,19 +50,19 @@ class ScaffoldHeadTest {
         val afterMainChain = result.deformers.drop(6)
         assertEquals(listOf("DeformEyes", "DeformEyeShapeL", "DeformEyeShapeR", "DeformMouthShapeBoth",
             "DeformIrisPreserveL", "DeformEyeGazeL", "DeformHairFrontFollow", "DeformHairBackFollow", "DeformHairBackPhysics"),
-            afterMainChain.map { it.id.raw })
+            afterMainChain.map { it.id })
         assertEquals(listOf("DeformFeatureDisplacement", "DeformEyes", "DeformEyes", "DeformFeatureDisplacement",
             "DeformEyeShapeL", "DeformIrisPreserveL", "DeformHeadContainer", "DeformHeadContainer", "DeformHairBackFollow"),
-            afterMainChain.map { it.parent?.raw })
-        assertEquals(leftEye.union(rightEye).expanded(0.04f), result.frames[DeformerId("DeformEyes")])
+            afterMainChain.map { it.parent })
+        assertEquals(leftEye.union(rightEye).expanded(0.04f), result.frames["DeformEyes"])
         assertContentEquals(floatArrayOf(0f, 0f, 0.5f, 0f, 1f, 0f), lattice(result, "DeformEyeGazeL").take(6).toFloatArray())
     }
 
     @Test fun sourcePartTreeKeepsEmptySlotsAndPlacesUnknownAfterBody() {
-        val unknown = DrawableId("unknown")
-        val body = DrawableId("body")
-        val faceA = DrawableId("faceA")
-        val faceB = DrawableId("faceB")
+        val unknown = "unknown"
+        val body = "body"
+        val faceA = "faceA"
+        val faceB = "faceB"
         val tree = ScaffoldParts.build(listOf(
             ScaffoldParts.Material(unknown, Slot.UNKNOWN, 0),
             ScaffoldParts.Material(faceB, Slot.FACE, 2),
@@ -69,10 +70,10 @@ class ScaffoldHeadTest {
             ScaffoldParts.Material(faceA, Slot.FACE, 1),
         ), { it })
         assertEquals(listOf("PartHead", "PartHairBack", "PartFace", "PartHairFront", "PartHeadAccessories", "PartExtra", "PartBody"),
-            tree.parts.map { it.id.raw })
-        assertEquals(listOf("PartHead", "PartExtra", "PartBody").map { OrgChild.Part(PartId(it)) }, tree.rootChildren)
-        assertEquals(listOf(faceA, faceB).map { OrgChild.Drawable(it) }, tree.parts.single { it.id == Slot.FACE.id }.children)
-        assertEquals(listOf(body, unknown).map { OrgChild.Drawable(it) }, tree.parts.single { it.id == Slot.BODY.id }.children)
+            tree.parts.map { it.id })
+        assertEquals(listOf("PartHead", "PartExtra", "PartBody").map { ChildRef.PartRef(it) }, tree.rootChildren)
+        assertEquals(listOf(faceA, faceB).map { ChildRef.MeshRef(it) }, tree.parts.single { it.id == Slot.FACE.id }.children)
+        assertEquals(listOf(body, unknown).map { ChildRef.MeshRef(it) }, tree.parts.single { it.id == Slot.BODY.id }.children)
     }
 
     private fun input() = ScaffoldHead.Input(
@@ -81,9 +82,9 @@ class ScaffoldHeadTest {
     )
 
     private fun lattice(result: ScaffoldHead.Result, id: String): FloatArray {
-        val warp = result.deformers.filterIsInstance<Deformer.Warp>().single { it.id.raw == id }
-        val grid = assertNotNull(warp.geometryGrid)
+        val warp = result.deformers.filterIsInstance<Deformer.Warp>().single { it.id == id }
+        val grid = assertNotNull(warp.lattice)
         assertTrue(grid.axes.isEmpty())
-        return grid.cells.single().form.controlPoints
+        return grid.cells.single().form.points.shared()
     }
 }

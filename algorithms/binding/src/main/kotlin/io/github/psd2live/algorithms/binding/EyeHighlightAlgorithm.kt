@@ -1,18 +1,14 @@
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*
+import io.github.psd2live.format.eval.colorAt
+import io.github.psd2live.format.eval.meshGridDefaultDeltas
+import io.github.psd2live.format.eval.scalarAt
 import io.github.psd2live.format.model.*
-import io.github.psd2live.bridge.PuppetIr
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.*
-import org.umamo.runtime.eval.colorAt
-import org.umamo.runtime.eval.meshGridDefaultDeltas
-import org.umamo.runtime.eval.scalarAt
-import org.umamo.runtime.model.FormChannel
-import org.umamo.runtime.model.MeshForm
-import org.umamo.runtime.model.ParameterId
 
 /** Source measurements for the fitted eye and the neutral frame of its highlight. */
 @Serializable
@@ -98,10 +94,8 @@ class EyeHighlightAlgorithm : ReadingModifierAlgorithmPlugin {
             val actual = Mesh("actual", "actual", null, geometry = null, offsets = null, channels = live, opacity = mesh.opacity)
             val neutral = actual.copy(id = "neutral", opacity = source.opacity, channels = emptyMap())
             val generated = neutral.copy(id = "generated", channels = mapOf(Channel.OPACITY to desired))
-            val model = PuppetIr.toPuppet(RigIR(Canvas(1f, 1f), axes.mapNotNull(input::parameter), meshes = listOf(actual, neutral, generated)))
-            val (a, b, c) = model.drawables
-            PuppetIr.meshToIr(a.copy(channelGrids = ChannelResidual.channels(model, a, b, c, checkpoint)))
-                .channels.getValue(Channel.OPACITY)
+            val model = RigIR(Canvas(1f, 1f), axes.mapNotNull(input::parameter))
+            ChannelResidual.channels(model, actual, neutral, generated, checkpoint).getValue(Channel.OPACITY)
         }
         return mesh.channels + (Channel.OPACITY to opacity)
     }
@@ -113,31 +107,30 @@ class EyeHighlightAlgorithm : ReadingModifierAlgorithmPlugin {
         val parameters = (axes + mesh.offsets?.axes.orEmpty().map { it.parameter } +
             channels.values.flatMap { it.axes }.map { it.parameter }).distinct().mapNotNull(input::parameter)
         require(axes.all { axis -> parameters.any { it.id == axis } }) { "Missing head angle parameters" }
-        val model = PuppetIr.toPuppet(RigIR(input.canvas, parameters, deformers = parentChain, meshes = listOf(mesh.copy(channels = channels))))
-        val drawable = model.drawables.single()
+        val drawable = mesh.copy(channels = channels)
+        val model = RigIR(input.canvas, parameters, deformers = parentChain, meshes = listOf(drawable))
         val size = requireNotNull(mesh.geometry).positions.size
-        val rest = { id: ParameterId -> if (id.raw == "ParamEyeLOpen" || id.raw == "ParamEyeROpen") 1f else 0f }
-        val defaults = parameters.associate { ParameterId(it.id) to it.default }
-        val order = drawable.channelGrids.scalarAt(FormChannel.DRAW_ORDER, drawable.drawOrder, { defaults[it] ?: 0f })
-        val opacity = drawable.channelGrids.scalarAt(FormChannel.OPACITY, drawable.opacity, rest)
-        val multiply = drawable.channelGrids.colorAt(FormChannel.MULTIPLY_COLOR, drawable.multiplyColor, rest)
-        val screen = drawable.channelGrids.colorAt(FormChannel.SCREEN_COLOR, drawable.screenColor, rest)
+        val rest = { id: String -> if (id == "ParamEyeLOpen" || id == "ParamEyeROpen") 1f else 0f }
+        val defaults = parameters.associate { it.id to it.default }
+        val order = drawable.channels.scalarAt(Channel.DRAW_ORDER, drawable.drawOrder, { defaults[it] ?: 0f })
+        val opacity = drawable.channels.scalarAt(Channel.OPACITY, drawable.opacity, rest)
+        val multiply = drawable.channels.colorAt(Channel.MULTIPLY_COLOR, drawable.multiply, rest)
+        val screen = drawable.channels.colorAt(Channel.SCREEN_COLOR, drawable.screen, rest)
         val neutral = meshGridDefaultDeltas(drawable, rest)
         val frame = Bounds(0f, 0f, source.width, source.height)
         val iris = Bounds(0f, 0f, source.irisWidth, 0f)
         val shapes = EyeModules.highlightShapes(FloatArray(size), frame, iris, EyeOptions(highlight = true, parallax = parallax))
-            .map { binding -> binding.copy(forms = binding.forms.map { form -> form?.let {
-                val deltas = if (neutral == null) it.positionDeltas else FloatArray(size) { i -> it.positionDeltas[i] + neutral[i] }
-                MeshForm(deltas, order, opacity, multiply, screen)
+            .map { binding -> binding.copy(shapes = binding.shapes.map { form -> form?.let {
+                val deltas = if (neutral == null) it.deltas else Floats.wrap(FloatArray(size) { i -> it.deltas[i] + neutral[i] })
+                MeshShape(deltas, order, opacity, multiply, screen)
             } }) }
-        val withHighlight = drawable.copy(blendShapes = shapes)
+        val withHighlight = drawable.copy(shapes = shapes)
         val lowered = BlendShapeLowering({ _, _ -> error("Eye highlight v2 cannot create a lowered head-turn carrier") }, checkpoint)
-            .lawful(model.copy(drawables = listOf(withHighlight)))
+            .lawful(model.copy(meshes = listOf(withHighlight)))
         require(lowered.parameters == model.parameters) { "Eye highlight v2 requires bound head angles" }
-        val result = PuppetIr.meshToIr(lowered.drawables.single())
+        val result = lowered.meshes.single()
         val priorOpacity = if (mesh.channels == channels || mesh.shapes.isEmpty()) opacity else {
-            val original = PuppetIr.toPuppet(RigIR(input.canvas, parameters, meshes = listOf(mesh))).drawables.single()
-            original.channelGrids.scalarAt(FormChannel.OPACITY, original.opacity, rest)
+            mesh.channels.scalarAt(Channel.OPACITY, mesh.opacity, rest)
         }
         val existing = if (priorOpacity == opacity) mesh.shapes else mesh.shapes.map { binding ->
             binding.copy(shapes = binding.shapes.map { it?.copy(opacity = opacity + (it.opacity - priorOpacity)) })

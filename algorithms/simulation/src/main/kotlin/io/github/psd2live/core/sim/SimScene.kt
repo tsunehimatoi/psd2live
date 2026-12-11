@@ -1,12 +1,10 @@
 package io.github.psd2live.core.sim
 
 import io.github.psd2live.algorithms.simulation.*
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.PuppetModel
-import org.umamo.runtime.model.VertexGroup
-import org.umamo.runtime.model.VertexGroupKind
+import io.github.psd2live.format.eval.IrDeformationEvaluator
+import io.github.psd2live.format.model.MeshGeometry
+import io.github.psd2live.format.model.RigIR
+import io.github.psd2live.format.model.VertexGroup
 import java.util.PriorityQueue
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -23,28 +21,27 @@ import kotlin.math.pow
  */
 
 /** Where particle anchors come from: the particle's own rig position, or another mesh's vertex. */
-private class Anchor(val drawable: DrawableId, val vertex: Int)
+private class Anchor(val drawable: String, val vertex: Int)
 
 class SimScene private constructor(
     val edit: RigSimEdit,
     val solver: XpbdSolver,
     /** Particle offset of each target mesh. */
-    val offsets: Map<DrawableId, Int>,
-    val vertexCounts: Map<DrawableId, Int>,
+    val offsets: Map<String, Int>,
+    val vertexCounts: Map<String, Int>,
     private val anchors: Array<Anchor?>,
     /** Why a part of the setup was skipped; shown in the panel. */
     val notes: List<String>,
     /** Per stretch edge, how much it runs along the grain, 0..1: for measuring how the body bunches up. */
     val edgeAlong: FloatArray,
 ) {
-    private val evaluator = CpuDeformationEvaluator()
-    private var posedModel: PuppetModel? = null
-    private var posedParameters: Map<ParameterId, Float> = emptyMap()
-    private var posedWorld: Map<DrawableId, FloatArray>? = null
+    private var posedModel: RigIR? = null
+    private var posedParameters: Map<String, Float> = emptyMap()
+    private var posedWorld: Map<String, FloatArray>? = null
 
-    private fun world(model: PuppetModel, pose: Map<ParameterId, Float>): Map<DrawableId, FloatArray> {
+    private fun world(model: RigIR, pose: Map<String, Float>): Map<String, FloatArray> {
         if (posedModel === model && posedParameters == pose) posedWorld?.let { return it }
-        return evaluator.evaluate(model, pose).worldPositions.also {
+        return IrDeformationEvaluator.evaluate(model, pose).worldPositions.also {
             posedModel = model
             posedParameters = pose.toMap()
             posedWorld = it
@@ -63,7 +60,7 @@ class SimScene private constructor(
      * Moves the rig to [pose] and advances [dt] seconds. Returns false when a target mesh is hidden at this
      * pose, in which case nothing moves.
      */
-    fun drive(model: PuppetModel, pose: Map<ParameterId, Float>, dt: Float, checkpoint: () -> Unit = {}): Boolean {
+    fun drive(model: RigIR, pose: Map<String, Float>, dt: Float, checkpoint: () -> Unit = {}): Boolean {
         checkpoint()
         val world = world(model, pose)
         if (!place(world)) return false
@@ -72,7 +69,7 @@ class SimScene private constructor(
     }
 
     /** Puts every particle at rest at [pose], with no motion. */
-    fun reset(model: PuppetModel, pose: Map<ParameterId, Float>) {
+    fun reset(model: RigIR, pose: Map<String, Float>) {
         val world = world(model, pose)
         val rest = FloatArray(state.count * 2)
         for ((id, offset) in offsets) {
@@ -95,7 +92,7 @@ class SimScene private constructor(
      *
      * Returns the largest distance from rest left after the last pass, in px.
      */
-    fun calibrate(model: PuppetModel, pose: Map<ParameterId, Float> = emptyMap(), passes: Int = 6, frames: Int = 90,
+    fun calibrate(model: RigIR, pose: Map<String, Float> = emptyMap(), passes: Int = 6, frames: Int = 90,
                   progress: (Float) -> Unit = {}, cancelled: () -> Boolean = { false }): Float {
         val s = state
         s.goalOffsetX.fill(0f); s.goalOffsetY.fill(0f)
@@ -154,10 +151,10 @@ class SimScene private constructor(
     }
 
     /** Writes goals, anchors and colliders for this frame. */
-    private fun place(world: Map<DrawableId, FloatArray>): Boolean {
+    private fun place(world: Map<String, FloatArray>): Boolean {
         val s = state
         s.colliders = edit.colliders.mapNotNull { c ->
-            val positions = world[DrawableId(c.mesh)] ?: return@mapNotNull null
+            val positions = world[c.mesh] ?: return@mapNotNull null
             if (maxOf(c.a, c.b) * 2 + 1 >= positions.size) return@mapNotNull null
             PlacedCollider(positions[c.a * 2], positions[c.a * 2 + 1], positions[c.b * 2], positions[c.b * 2 + 1], c.radius, c.radiusB, c.friction)
         }
@@ -198,10 +195,10 @@ class SimScene private constructor(
     }
 
     /** The mesh and vertex particle [i]'s pin follows, or null for its own position. */
-    fun anchorOf(i: Int): Pair<DrawableId, Int>? = anchors[i]?.let { it.drawable to it.vertex }
+    fun anchorOf(i: Int): Pair<String, Int>? = anchors[i]?.let { it.drawable to it.vertex }
 
     /** The simulated vertices of [id], world space. */
-    fun positions(id: DrawableId): FloatArray? {
+    fun positions(id: String): FloatArray? {
         val offset = offsets[id] ?: return null
         val count = vertexCounts.getValue(id)
         return FloatArray(count * 2) { if (it % 2 == 0) state.x[offset + it / 2] else state.y[offset + it / 2] }
@@ -275,31 +272,39 @@ class SimScene private constructor(
         private fun centroid(rest: FloatArray, a: List<Int>, b: List<Int>, c: List<Int>, t: Int, axis: Int) =
             (rest[a[t] * 2 + axis] + rest[b[t] * 2 + axis] + rest[c[t] * 2 + axis]) / 3f
 
-        fun build(model: PuppetModel, edit: RigSimEdit, settings: SimSettings = SimSettings(), checkpoint: () -> Unit = {}): SimScene {
+        fun build(model: RigIR, edit: RigSimEdit, settings: SimSettings = SimSettings(), checkpoint: () -> Unit = {}): SimScene {
             checkpoint()
             val notes = ArrayList<String>()
-            val targets = edit.targets.map { raw ->
+            val targets: List<Pair<String, MeshGeometry>> = edit.targets.map { raw ->
                 checkpoint()
-                val drawable = requireNotNull(model.drawables.firstOrNull { it.id.raw == raw }) { "Simulation target not found: $raw" }
-                drawable.id to requireNotNull(drawable.mesh) { "Simulation target has no mesh: $raw" }
+                val mesh = requireNotNull(model.meshes.firstOrNull { it.id == raw }) { "Simulation target not found: $raw" }
+                mesh.id to requireNotNull(mesh.geometry) { "Simulation target has no mesh: $raw" }
             }
-            val offsets = LinkedHashMap<DrawableId, Int>()
-            val counts = LinkedHashMap<DrawableId, Int>()
+            val offsets = LinkedHashMap<String, Int>()
+            val counts = LinkedHashMap<String, Int>()
             var total = 0
-            for ((id, mesh) in targets) { offsets[id] = total; counts[id] = mesh.vertexCount; total += mesh.vertexCount }
+            for ((id, mesh) in targets) {
+                val vertexCount = mesh.positions.size / 2
+                offsets[id] = total
+                counts[id] = vertexCount
+                total += vertexCount
+            }
             val state = SimState(total)
 
-            fun group(id: DrawableId, kind: VertexGroupKind): VertexGroup? {
+            fun group(id: String, kind: VertexGroupKind): VertexGroup? {
                 val named = edit.groups[kind]
-                val candidates = model.vertexGroups.filter { it.drawableId == id && it.kind == kind }
+                val candidates = model.authoring.vertexGroups.filter { it.mesh == id && it.kind == kind.jsonName }
                 return (if (named != null) candidates.firstOrNull { it.name == named } else candidates.firstOrNull())
                     ?.takeIf { it.weights.size == counts.getValue(id) }
             }
             fun perVertex(kind: VertexGroupKind, fallback: Float): FloatArray {
                 val out = FloatArray(total) { fallback }
-                for ((id, offset) in offsets) group(id, kind)?.weights?.forEachIndexed { v, w ->
-                    if (v % 256 == 0) checkpoint()
-                    out[offset + v] = w
+                for ((id, offset) in offsets) {
+                    val weights = group(id, kind)?.weights?.shared() ?: continue
+                    for (v in weights.indices) {
+                        if (v % 256 == 0) checkpoint()
+                        out[offset + v] = weights[v]
+                    }
                 }
                 return out
             }
@@ -313,7 +318,7 @@ class SimScene private constructor(
             val pin = perVertex(VertexGroupKind.PIN, 0f)
 
             // The rest shape at the default pose: triangles, edges and, per edge, the triangles beside it.
-            val world = CpuDeformationEvaluator().evaluate(model, emptyMap()).worldPositions
+            val world = IrDeformationEvaluator.evaluate(model, emptyMap()).worldPositions
             val rest = FloatArray(total * 2)
             val ta = ArrayList<Int>(); val tb = ArrayList<Int>(); val tc = ArrayList<Int>()
             val edgeA = ArrayList<Int>(); val edgeB = ArrayList<Int>()
@@ -324,28 +329,30 @@ class SimScene private constructor(
             for ((id, mesh) in targets) {
                 checkpoint()
                 val offset = offsets.getValue(id)
-                val positions = world[id] ?: mesh.positions.also { notes += "${id.raw} is hidden at the default pose; using its rest mesh" }
-                positions.copyInto(rest, offset * 2, 0, mesh.vertexCount * 2)
+                val vertexCount = counts.getValue(id)
+                val positions = world[id] ?: mesh.positions.shared().also { notes += "$id is hidden at the default pose; using its rest mesh" }
+                positions.copyInto(rest, offset * 2, 0, vertexCount * 2)
                 val edgeOf = HashMap<Long, Int>()
-                val field = fields[id.raw]
+                val field = fields[id]
                 val directions = if (field == null) emptyMap() else if (SimTextureDirections.matches(field, mesh)) {
                     field.triangles.associateBy { it.triangle }
                 } else {
-                    notes += "Texture direction topology has changed for ${id.raw}; using the direction from pins"
+                    notes += "Texture direction topology has changed for $id; using the direction from pins"
                     emptyMap()
                 }
                 var collapsedDirections = 0
-                for (t in 0 until mesh.indices.size / 3) {
+                val indices = mesh.indices.shared()
+                for (t in 0 until indices.size / 3) {
                     if (t % 256 == 0) checkpoint()
                     val triangle = ta.size
-                    ta += offset + mesh.indices[t * 3]; tb += offset + mesh.indices[t * 3 + 1]; tc += offset + mesh.indices[t * 3 + 2]
+                    ta += offset + indices[t * 3]; tb += offset + indices[t * 3 + 1]; tc += offset + indices[t * 3 + 2]
                     directions[t]?.let { direction ->
                         val axis = direction.axis(rest, ta[triangle], tb[triangle], tc[triangle])
                         if (axis == null) collapsedDirections++ else paintedAxes[triangle] = axis
                     }
                     for (e in 0..2) {
-                        val a = mesh.indices[t * 3 + e]
-                        val b = mesh.indices[t * 3 + (e + 1) % 3]
+                        val a = indices[t * 3 + e]
+                        val b = indices[t * 3 + (e + 1) % 3]
                         val key = minOf(a, b).toLong() shl 32 or maxOf(a, b).toLong()
                         val edge = edgeOf[key]
                         if (edge == null) {
@@ -354,7 +361,7 @@ class SimScene private constructor(
                         } else if (edgeRight[edge] < 0 && edgeLeft[edge] != triangle) edgeRight[edge] = triangle
                     }
                 }
-                if (collapsedDirections > 0) notes += "${id.raw}: $collapsedDirections painted directions collapsed at the default pose"
+                if (collapsedDirections > 0) notes += "$id: $collapsedDirections painted directions collapsed at the default pose"
             }
             fun length(i: Int, j: Int) = hypot(rest[i * 2] - rest[j * 2], rest[i * 2 + 1] - rest[j * 2 + 1])
             val triangleArea = FloatArray(ta.size) { t ->
@@ -387,8 +394,8 @@ class SimScene private constructor(
                 when {
                     role == GlueRole.CONSTRAINT && offsetA != null && offsetB != null -> for (pair in glue.pairs) {
                         checkpoint()
-                        if (pair.indexA >= counts.getValue(glue.meshA) || pair.indexB >= counts.getValue(glue.meshB)) continue
-                        weldA += offsetA + pair.indexA; weldB += offsetB + pair.indexB
+                        if (pair.a >= counts.getValue(glue.meshA) || pair.b >= counts.getValue(glue.meshB)) continue
+                        weldA += offsetA + pair.a; weldB += offsetB + pair.b
                         weldWA += pair.weightA; weldWB += pair.weightB
                     }
                     role == GlueRole.CONSTRAINT -> notes += "Glue ${glueKey(glue)} is a constraint but only one side is simulated"
@@ -397,8 +404,8 @@ class SimScene private constructor(
                     else -> for (pair in glue.pairs) {
                         checkpoint()
                         val simulatedIsA = offsetA != null
-                        val own = if (simulatedIsA) pair.indexA else pair.indexB
-                        val other = if (simulatedIsA) pair.indexB else pair.indexA
+                        val own = if (simulatedIsA) pair.a else pair.b
+                        val other = if (simulatedIsA) pair.b else pair.a
                         val id = if (simulatedIsA) glue.meshA else glue.meshB
                         if (own >= counts.getValue(id)) continue
                         val i = offsets.getValue(id) + own

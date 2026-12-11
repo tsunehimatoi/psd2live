@@ -1,7 +1,6 @@
 package example
 
 import io.github.psd2live.algorithms.binding.*
-import org.umamo.runtime.model.ParameterId
 import kotlin.test.*
 
 class BindingMotionKernelsTest {
@@ -32,20 +31,20 @@ class BindingMotionKernelsTest {
         assertEquals(0f, neutral.second, 0f)
         val points = floatArrayOf(45f, 40f, 55f, 40f)
         val frame = Bounds(0f, 0f, 100f, 100f)
-        val shapes = turn.shapes(points, frame, HeadShell.RIGID, ParameterId("x"), ParameterId("y"))
-        for (shape in shapes) for (form in shape.forms.filterNotNull()) {
-            assertEquals(form.positionDeltas[0], form.positionDeltas[2])
-            assertEquals(form.positionDeltas[1], form.positionDeltas[3])
+        val shapes = turn.shapes(points, frame, HeadShell.RIGID, "x", "y")
+        for (shape in shapes) for (form in shape.shapes.filterNotNull()) {
+            assertEquals(form.deltas[0], form.deltas[2])
+            assertEquals(form.deltas[1], form.deltas[3])
         }
         val chest = BustRig(50f, 0f, 100f, 40f)
         val pinned = chest.shapes(floatArrayOf(45f, 33f, 55f, 33f), frame,
-            ParameterId("bustY"), ParameterId("bustX"), rigid = true)
+            "bustY", "bustX", rigid = true)
         assertEquals(2, pinned.size)
-        pinned.flatMap { it.forms.filterNotNull() }.forEach {
-            assertEquals(it.positionDeltas[0], it.positionDeltas[2])
-            assertEquals(it.positionDeltas[1], it.positionDeltas[3])
+        pinned.flatMap { it.shapes.filterNotNull() }.forEach {
+            assertEquals(it.deltas[0], it.deltas[2])
+            assertEquals(it.deltas[1], it.deltas[3])
         }
-        assertTrue(chest.shapes(floatArrayOf(500f, 500f), frame, ParameterId("y"), ParameterId("x")).isEmpty())
+        assertTrue(chest.shapes(floatArrayOf(500f, 500f), frame, "y", "x").isEmpty())
     }
 
     @Test fun interpolationPreservesAffineMapsAndFixedNodes() {
@@ -64,11 +63,11 @@ class BindingMotionKernelsTest {
         val frame = Bounds(0f, 0f, 100f, 100f)
         assertFailsWith<InterruptedException> {
             HeadTurn(50f, 50f, 40f, 45f, checkpoint = cancel).shapes(floatArrayOf(50f, 50f), frame,
-                HeadShell.SKIN, ParameterId("x"), ParameterId("y"))
+                HeadShell.SKIN, "x", "y")
         }
         assertFailsWith<InterruptedException> {
             BustRig(50f, 0f, 100f, 40f, checkpoint = cancel).shapes(floatArrayOf(50f, 33f), frame,
-                ParameterId("y"), ParameterId("x"))
+                "y", "x")
         }
         assertFailsWith<InterruptedException> {
             ThinPlateSpline(listOf(0f to 0f, 1f to 0f, 0f to 1f), listOf(0f to 0f, 1f to 0f, 0f to 1f), checkpoint = cancel)

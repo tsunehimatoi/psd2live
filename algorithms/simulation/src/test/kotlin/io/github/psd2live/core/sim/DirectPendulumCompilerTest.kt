@@ -1,12 +1,11 @@
 package io.github.psd2live.core.sim
 
+import io.github.psd2live.algorithms.physics.PhysicsInput
+import io.github.psd2live.algorithms.physics.PhysicsSourceType
 import io.github.psd2live.algorithms.simulation.*
 import io.github.psd2live.core.PhysicsEngine
-import io.github.psd2live.algorithms.physics.PhysicsInput
 import io.github.psd2live.core.PhysicsKernel
-import io.github.psd2live.algorithms.physics.PhysicsSourceType
-import org.umamo.runtime.model.Parameter
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.format.model.Parameter
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
@@ -217,7 +216,7 @@ class DirectPendulumCompilerTest {
 
     private fun input(id: String, x: Float, y: Float, turn: Float, reshape: Float = 0f): SimKinematics.Input =
         SimKinematics.Input(
-            Parameter(ParameterId(id), id, -1f, 1f, 0f),
+            Parameter(id, id, -1f, 1f, 0f),
             -1f, 0f, 1f, floatArrayOf(-1f, 0f, 1f),
             arrayOf(floatArrayOf(-x, -y, -turn), floatArrayOf(0f, 0f, 0f), floatArrayOf(x, y, turn)),
             maxOf(abs(x), abs(y), abs(turn) * 180f), reshape, abs(x) >= abs(y),

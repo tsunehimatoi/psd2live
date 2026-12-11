@@ -4,7 +4,6 @@ import io.github.psd2live.algorithms.binding.*
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.format.model.*
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.ParameterId
 import kotlin.test.*
 
 class BrowBlinkAlgorithmTest {
@@ -21,12 +20,12 @@ class BrowBlinkAlgorithmTest {
         val fit = BrowFit(Side.LEFT, 20f, 10f, 1f, 0f, 15f, List(BrowFit.SAMPLES) { 0f })
         val eye = BrowShapeInputs.Eye(.5f, 12f)
         val grid = BrowRig(fit, .5f * 12f * .45f, BrowOptions()).grid(raw.rigPositions, frame,
-            ParameterId("ParamBrowLY"), ParameterId("ParamBrowLAngle"))
-        val offsets = KeyGrid(grid.axes.map { KeyAxis(it.parameterId.raw, Floats.wrap(it.keys)) } +
+            "ParamBrowLY", "ParamBrowLAngle")
+        val offsets = KeyGrid(grid.axes +
             KeyAxis("Expression", Floats.values(0f, 1f)), (0..1).flatMap { expression ->
-                grid.cells.map { cell -> KeyCell(Ints.wrap(cell.coordinate + expression),
+                grid.cells.map { cell -> KeyCell(Ints.wrap(cell.coordinate.shared() + expression),
                     MeshOffsets(Floats.wrap(FloatArray(raw.rigPositions.size) { i ->
-                        cell.form.positionDeltas[i] + expression * .2f
+                        cell.form.deltas[i] + expression * .2f
                     }))) }
             })
         val mesh = Mesh(targetId, "Brow", null, geometry = MeshGeometry(Floats.wrap(raw.rigPositions),

@@ -2,12 +2,10 @@ package io.github.psd2live.core.sim
 
 import io.github.psd2live.algorithms.simulation.*
 import io.github.psd2live.core.PhysicsEngine
-import io.github.psd2live.core.modifier.SimulationInput
 import io.github.psd2live.core.modifier.ModifierAlgorithmStages.stage
-import org.umamo.runtime.model.Parameter
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.ParameterKind
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.core.modifier.SimulationInput
+import io.github.psd2live.format.model.Parameter
+import io.github.psd2live.format.model.RigIR
 import java.util.concurrent.CancellationException
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -94,11 +92,11 @@ object SimBaker {
     private const val JERK_ALLOWANCE = 1.2
     private const val JERK_COST = 0.5
 
-    fun bake(model: PuppetModel, edit: RigSimEdit, options: Options = Options()): SimBakeResult =
+    fun bake(model: RigIR, edit: RigSimEdit, options: Options = Options()): SimBakeResult =
         DirectSimBaker.bake(model, edit, options)
 
     /** Opt-in reference for development comparisons. Product entry points only call [bake]. */
-    fun bakeReference(model: PuppetModel, edit: RigSimEdit, options: Options): SimBakeResult {
+    fun bakeReference(model: RigIR, edit: RigSimEdit, options: Options): SimBakeResult {
         require(options.method != Method.DIRECT)
         val poseModel = SimulationInput.bakeModel(model, edit)
         fun newBody() = SimScene.build(poseModel, edit).also { it.solver.fixedRestTopology = true }
@@ -107,7 +105,7 @@ object SimBaker {
         }
         val space = SimSpace(poseModel, calibrated)
         val dt = 1f / options.fps
-        val parameters = model.parameters.associateBy { it.id.raw }
+        val parameters = model.parameters.associateBy { it.id }
         fun check() { if (options.cancelled()) throw CancellationException("Bake cancelled") }
         /** A copy of the calibrated body for one piece of work. */
         fun body() = newBody().also { it.adopt(calibrated) }
@@ -117,7 +115,7 @@ object SimBaker {
         // 1. Static response, every key of every static input settled on its own body.
         options.progress(0.02f)
         val staticAxes = edit.staticInputs.orEmpty().mapNotNull { raw ->
-            val parameter = parameters[raw]?.takeIf { it.kind == ParameterKind.NORMAL } ?: return@mapNotNull null
+            val parameter = parameters[raw]?.takeIf { !it.blend } ?: return@mapNotNull null
             staticKeys(parameter, edit.keys).takeIf { it.size >= 2 }?.let { parameter to it }
         }
         val settled = stage("simulation: static response") {
@@ -129,7 +127,7 @@ object SimBaker {
         var cursor = 0
         val statics = staticAxes.mapNotNull { (parameter, keys) ->
             val perKey = keys.map { settled[cursor++] }
-            if (perKey.maxOf { space.motionPx(it) } < MIN_MOTION_PX) null else SimBakedAxis(parameter.id.raw, keys, space.split(perKey))
+            if (perKey.maxOf { space.motionPx(it) } < MIN_MOTION_PX) null else SimBakedAxis(parameter.id, keys, space.split(perKey))
         }
 
         // 2. The dynamic inputs, grouped as an artist sets up a model's physics, with what moves the body up and
@@ -138,7 +136,7 @@ object SimBaker {
         // own, fed as translations (the one way it answers them), and a parameter of their own whose shapes are
         // how the body lags and bounces up and down.
         val inputs = edit.inputs.map { it.parameter }
-            .filter { input -> parameters[input]?.let { it.kind == ParameterKind.NORMAL && it.max > it.min } == true }
+            .filter { input -> parameters[input]?.let { !it.blend && it.max > it.min } == true }
         require(inputs.isNotEmpty() || statics.isNotEmpty()) { "No input parameter moves ${edit.id}; add inputs to bake it" }
         // Turned off, the vertical inputs take no part; on, they bake however little they move the body.
         val vertical = if (edit.vertical == false) emptyList() else inputs.filter { it in VERTICAL_INPUTS }
@@ -283,9 +281,9 @@ object SimBaker {
      * Step 2 as [SimMotionLibrary] plays it for one group of [inputs], the others held at their defaults: each
      * piece from rest on its own body, and the held-out piece.
      */
-    private fun libraryTraining(model: PuppetModel, edit: RigSimEdit, space: SimSpace, statics: List<SimBakedAxis>, body: () -> SimScene,
+    private fun libraryTraining(model: RigIR, edit: RigSimEdit, space: SimSpace, statics: List<SimBakedAxis>, body: () -> SimScene,
                                 check: () -> Unit, dt: Float, options: Options, inputs: List<String>): Training {
-        val parameters = model.parameters.associateBy { it.id.raw }
+        val parameters = model.parameters.associateBy { it.id }
         val spans = inputs.map { trainingSpan(parameters.getValue(it), edit.inputRanges[it]) }
         /** Library values (-1..1 about the default) as parameter values within each input's training span. */
         fun values(piece: List<FloatArray>) = spans.indices.map { i ->
@@ -301,11 +299,11 @@ object SimBaker {
             val frames = piece.firstOrNull()?.size ?: 0
             List(frames) { f ->
                 if (f % 30 == 0) check()
-                val pose = HashMap<ParameterId, Float>()
-                for ((i, input) in inputs.withIndex()) pose[ParameterId(input)] = piece[i][f]
+                val pose = HashMap<String, Float>()
+                for ((i, input) in inputs.withIndex()) pose[input] = piece[i][f]
                 scene.drive(model, pose, dt)
                 val r = space.residual(scene, pose) ?: FloatArray(space.size)
-                for (axis in statics) pose[ParameterId(axis.parameter)]?.let { space.subtract(r, axis, it) }
+                for (axis in statics) pose[axis.parameter]?.let { space.subtract(r, axis, it) }
                 r
             }
         }.toList()
@@ -319,7 +317,7 @@ object SimBaker {
      * [minimum] px.
      */
     private fun dynamic(
-        model: PuppetModel,
+        model: RigIR,
         edit: RigSimEdit,
         space: SimSpace,
         check: () -> Unit,

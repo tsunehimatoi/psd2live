@@ -1,16 +1,10 @@
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*
+import io.github.psd2live.format.eval.colorAt
+import io.github.psd2live.format.eval.scalarAt
 import io.github.psd2live.format.model.*
-import io.github.psd2live.bridge.PuppetIr
 import kotlinx.serialization.json.*
-import org.umamo.runtime.eval.colorAt
-import org.umamo.runtime.eval.scalarAt
-import org.umamo.runtime.model.FormChannel
-import org.umamo.runtime.model.MeshForm
-import org.umamo.runtime.model.ParameterGroupId
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.ParameterNode as PuppetParameterNode
 
 /** Adds only the vowel parameters and the fitted mouth's additive vowel tracks. */
 class MouthVowelAlgorithm : ReadingModifierAlgorithmPlugin {
@@ -51,9 +45,9 @@ class MouthVowelAlgorithm : ReadingModifierAlgorithmPlugin {
         }
         val open = requireNotNull(input.parameter("ParamMouthOpenY"))
         require(!open.blend && open.default == 0f)
-        val mouthForm = ParameterId("ParamMouthForm")
-        val mouthOpen = ParameterId(open.id)
-        val rest = { parameter: ParameterId -> byParameter[parameter.raw]?.default ?: if (parameter.raw in eyeOpen) 1f else 0f }
+        val mouthForm = "ParamMouthForm"
+        val mouthOpen = open.id
+        val rest: (String) -> Float = { parameter -> byParameter[parameter]?.default ?: if (parameter in eyeOpen) 1f else 0f }
         val updates = captured.layers.map { (id, layer) ->
             checkpoint()
             val mesh = requireNotNull(input.mesh(id))
@@ -61,7 +55,7 @@ class MouthVowelAlgorithm : ReadingModifierAlgorithmPlugin {
             val geometry = requireNotNull(mesh.geometry)
             val material = raw.getValue(target.canonical)
             val parent = target.parent?.let { ScaffoldBinding.deformerId(structure, id, it) }
-            require(mesh.shapes.none { it.parameter in vowelIds.mapTo(hashSetOf()) { param -> param.raw } }) {
+            require(mesh.shapes.none { it.parameter in vowelIds }) {
                 "Mouth vowel v2 requires a mesh without existing vowel tracks: $id"
             }
             val frame = layer.frame
@@ -70,9 +64,6 @@ class MouthVowelAlgorithm : ReadingModifierAlgorithmPlugin {
                 geometry == MeshGeometry(Floats.wrap(rawPositions), Floats.wrap(material.atlasUvs), Ints.wrap(material.triangles))
             val points = if (matchesSource) material.rigPositions else mouthSourcePoints(material, geometry, checkpoint)
             val positions = if (matchesSource) rawPositions else mouthLayerPositions(points, frame, target.parent, checkpoint)
-            val branch = if (matchesSource) emptyList() else input.parentsOfMesh(id)
-            val model = PuppetIr.toPuppet(RigIR(input.canvas, live, meshes = listOf(mesh), deformers = branch))
-            val drawable = model.drawables.single()
             val follow = follows.getValue(id).jsonPrimitive.contentOrNull
             val role = follow?.let(MouthRig.Follow::valueOf)
             val closed = layer.tag == "MOUTH_CLOSE"
@@ -82,14 +73,14 @@ class MouthVowelAlgorithm : ReadingModifierAlgorithmPlugin {
                 mouth.shapes(points, frame, closed, { opens -> if (!opens) Float.NaN else if (closed) 0f else 1f },
                     layer.tag == "TONGUE", role, chin = captured.chin)
             }
-            val opacity = if (drawable.opacity <= 0f) 0f else drawable.channelGrids.scalarAt(FormChannel.OPACITY, drawable.opacity, rest)
-            val order = drawable.channelGrids.scalarAt(FormChannel.DRAW_ORDER, drawable.drawOrder, { byParameter[it.raw]?.default ?: 0f })
-            val multiply = drawable.channelGrids.colorAt(FormChannel.MULTIPLY_COLOR, drawable.multiplyColor, rest)
-            val screen = drawable.channelGrids.colorAt(FormChannel.SCREEN_COLOR, drawable.screenColor, rest)
-            val neutralized = shapes.filter { it.parameterId in vowelIds }.map { binding ->
-                binding.copy(forms = binding.forms.map { form ->
-                    form?.let { MeshForm(it.positionDeltas, order,
-                        if (drawable.opacity <= 0f) 0f else if (it.opacity.isNaN()) opacity else it.opacity * drawable.opacity,
+            val opacity = if (mesh.opacity <= 0f) 0f else mesh.channels.scalarAt(Channel.OPACITY, mesh.opacity, rest)
+            val order = mesh.channels.scalarAt(Channel.DRAW_ORDER, mesh.drawOrder, { byParameter[it]?.default ?: 0f })
+            val multiply = mesh.channels.colorAt(Channel.MULTIPLY_COLOR, mesh.multiply, rest)
+            val screen = mesh.channels.colorAt(Channel.SCREEN_COLOR, mesh.screen, rest)
+            val neutralized = shapes.filter { it.parameter in vowelIds }.map { binding ->
+                binding.copy(shapes = binding.shapes.map { form ->
+                    form?.let { MeshShape(it.deltas, order,
+                        if (mesh.opacity <= 0f) 0f else if (it.opacity.isNaN()) opacity else it.opacity * mesh.opacity,
                         multiply, screen) }
                 })
             }
@@ -99,23 +90,21 @@ class MouthVowelAlgorithm : ReadingModifierAlgorithmPlugin {
                     closed -> mouth.closedGrid(points, frame, mouthForm)
                     else -> mouth.grid(points, frame, mouthForm, mouthOpen, role, captured.chin)
                 }
-                mouthProjectShapes(input, live, mesh, drawable, target.parent, parent,
+                mouthProjectShapes(input, live, mesh, target.parent, parent,
                     points, positions, frame, sourceGrid, neutralized, checkpoint)
             }
-            val next = PuppetIr.meshToIr(drawable.copy(blendShapes = drawable.blendShapes + projected))
-            ModifierObjectUpdate(mesh, mesh.copy(shapes = next.shapes))
+            ModifierObjectUpdate(mesh, mesh.copy(shapes = mesh.shapes + projected))
         }
         val ribbonUpdates = mouthOutlineRibbonUpdates(input, live, context, mouth, vowelIds, rest, checkpoint)
         val tree = input.parameterTree
-        val parameterView = PuppetIr.toPuppet(RigIR(input.canvas, live, parameterTree = tree))
-        val folder = PuppetParameterNode.Group(ParameterGroupId(ModifierParameterGroups.resolveId(instance, ModifierParameterGroups.MOUTH)),
-            context.values.getValue("folder").jsonPrimitive.content, true, declared.map { PuppetParameterNode.Param(ParameterId(it.id)) })
-        val updatedTree = BindingMerge.appendTree(parameterView, listOf(folder), additions.mapTo(hashSetOf()) { ParameterId(it.id) },
+        val parameterView = RigIR(input.canvas, live, parameterTree = tree)
+        val folder = ParameterNode.Group(ModifierParameterGroups.resolveId(instance, ModifierParameterGroups.MOUTH),
+            context.values.getValue("folder").jsonPrimitive.content, true, declared.map { ParameterNode.Param(it.id) })
+        val updatedTree = BindingMerge.appendTree(parameterView, listOf(folder), additions.mapTo(hashSetOf()) { it.id },
             instance.outputAliases.keys.any { it.startsWith("parameter-folder:") })
-        val convertedTree = PuppetIr.toIr(parameterView.copy(parameterTree = updatedTree)).parameterTree
         return ModifierModelChanges(parameters = ModifierObjectChanges(added = additions),
             meshes = ModifierObjectChanges(updated = updates + ribbonUpdates),
-            parameterTree = convertedTree.takeIf { it != tree }?.let { ModifierFieldChange(tree, it) })
+            parameterTree = updatedTree.takeIf { it != tree }?.let { ModifierFieldChange(tree, it) })
     }
 
     companion object {
@@ -143,7 +132,7 @@ class MouthVowelAlgorithm : ReadingModifierAlgorithmPlugin {
                 context.values.getValue("schema").jsonPrimitive.content == "mouth-vowel/1")
             val names = context.values.getValue("names").jsonObject
             return MouthRig.VOWELS.map { (_, id) ->
-                Parameter(id.raw, names.getValue(id.raw).jsonPrimitive.content, 0f, 1f, 0f, blend = true,
+                Parameter(id, names.getValue(id).jsonPrimitive.content, 0f, 1f, 0f, blend = true,
                     keys = Floats.wrap(floatArrayOf(0f, 1f)))
             }
         }

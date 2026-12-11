@@ -4,10 +4,7 @@ import io.github.psd2live.algorithms.binding.ExpressionAlgorithm
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.format.compile.RigIrBinary
 import io.github.psd2live.format.model.*
-import io.github.psd2live.bridge.PuppetIr
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.FormChannel
-import org.umamo.runtime.model.ChannelValue
 import kotlin.test.*
 
 class ExpressionAlgorithmTest {
@@ -28,7 +25,7 @@ class ExpressionAlgorithmTest {
         val result = algorithm.evaluate(rig, instance, source) {}
         assertEquals("Expression", result.parameters.single().id)
         assertEquals(rig.meshes.last(), result.meshes.last())
-        val grid = PuppetIr.toPuppet(result).drawables.first().channelGrids[FormChannel.OPACITY]!!
+        val grid = result.meshes.first().channels[Channel.OPACITY]!!
         assertEquals(2, grid.cells.size)
         assertEquals(.2f, (grid.cells[0].form as ChannelValue.Scalar).value, .00001f)
         assertEquals(1.2f, (grid.cells[1].form as ChannelValue.Scalar).value, .00001f)

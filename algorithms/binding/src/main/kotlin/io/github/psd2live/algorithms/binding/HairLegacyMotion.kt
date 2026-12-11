@@ -1,29 +1,34 @@
 package io.github.psd2live.algorithms.binding
 
-import org.umamo.runtime.keyform.WarpLatticeInterpolator
-import org.umamo.runtime.model.*
+import io.github.psd2live.format.eval.LatticePointsInterpolator
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.Ints
+import io.github.psd2live.format.model.KeyAxis
+import io.github.psd2live.format.model.KeyCell
+import io.github.psd2live.format.model.KeyGrid
+import io.github.psd2live.format.model.LatticePoints
 
 /** Source measurements are in aligned canvas pixels, except for the roll pivot in canvas pixels. */
 object HairLegacyMotion {
     enum class Plane(val token: String, val rows: Int) {
         FRONT("Front", 4), BACK("Back", 6);
 
-        val follow = DeformerId("DeformHair${token}Follow")
-        val sway = DeformerId("DeformHair${token}Physics")
-        val parameter = ParameterId("ParamHair$token")
+        val follow = "DeformHair${token}Follow"
+        val sway = "DeformHair${token}Physics"
+        val parameter = "ParamHair$token"
     }
 
     data class Tuning(val turn: Float, val tilt: Float, val perspective: Float, val sway: Float, val curl: Float, val roll: Float)
     data class Frame(val hair: Bounds, val head: Bounds, val pivot: ScaffoldHead.Point, val chinY: Float)
 
-    val turnAxes = setOf(ParameterId("ParamAngleX"), ParameterId("ParamAngleY"), ParameterId("ParamAngleZ"))
+    val turnAxes = setOf("ParamAngleX", "ParamAngleY", "ParamAngleZ")
     private val headAxes = turnAxes.mapIndexed { index, id ->
         val limit = if (index == 0) 45f else 30f
-        KeyformAxis(id, floatArrayOf(-limit, 0f, limit))
+        KeyAxis(id, Floats.values(-limit, 0f, limit))
     }
 
-    fun follow(frame: Frame, tuning: Tuning, activeAxes: Set<ParameterId>, holdTurn: Boolean,
-               checkpoint: () -> Unit = {}): KeyformGrid<WarpLatticeForm> {
+    fun follow(frame: Frame, tuning: Tuning, activeAxes: Set<String>, holdTurn: Boolean,
+               checkpoint: () -> Unit = {}): KeyGrid<LatticePoints> {
         val (hair, head, pivot, chin) = frame
         fun x(value: Float) = (value - head.left) / head.width.coerceAtLeast(1e-4f)
         fun y(value: Float) = (value - head.top) / head.height.coerceAtLeast(1e-4f)
@@ -40,28 +45,28 @@ object HairLegacyMotion {
                 px + dx / head.width to py + dy / head.height
             }
         }
-        return requireNotNull(BindingProjection.restrict(grid, activeAxes, emptyMap(), WarpLatticeInterpolator, checkpoint))
+        return requireNotNull(BindingProjection.restrict(grid, activeAxes, emptyMap(), LatticePointsInterpolator, checkpoint))
     }
 
     fun sway(plane: Plane, frame: Bounds, tuning: Tuning, active: Boolean,
-             checkpoint: () -> Unit = {}): KeyformGrid<WarpLatticeForm> {
+             checkpoint: () -> Unit = {}): KeyGrid<LatticePoints> {
         val scale = minOf(frame.width, frame.height).coerceAtLeast(1f)
         val sway = scale / frame.width.coerceAtLeast(1f) * (tuning.sway / 100f)
         val curl = scale / frame.height.coerceAtLeast(1f) * (tuning.curl / 100f)
-        val axis = KeyformAxis(plane.parameter, floatArrayOf(-1f, 0f, 1f))
+        val axis = KeyAxis(plane.parameter, Floats.values(-1f, 0f, 1f))
         val grid = lattice(plane.rows, listOf(axis), checkpoint) { u, v, values ->
             val swing = values[0]
             val weight = v * v * v
             (u + swing * sway * weight) to (v - swing * swing * curl * weight)
         }
-        return if (active) grid else requireNotNull(BindingProjection.restrict(grid, emptySet(), emptyMap(), WarpLatticeInterpolator, checkpoint))
+        return if (active) grid else requireNotNull(BindingProjection.restrict(grid, emptySet(), emptyMap(), LatticePointsInterpolator, checkpoint))
     }
 
-    private fun lattice(rows: Int, axes: List<KeyformAxis>, checkpoint: () -> Unit,
-                        point: (Float, Float, FloatArray) -> Pair<Float, Float>): KeyformGrid<WarpLatticeForm> =
-        KeyformGrid(axes, BindingAxes.coordinates(axes.asReversed()).map { reversed ->
+    private fun lattice(rows: Int, axes: List<KeyAxis>, checkpoint: () -> Unit,
+                        point: (Float, Float, FloatArray) -> Pair<Float, Float>): KeyGrid<LatticePoints> =
+        KeyGrid(axes, BindingAxes.coordinates(axes.asReversed()).map { reversed ->
             checkpoint()
-            val coordinate = reversed.reversedArray()
+            val coordinate = IntArray(reversed.size) { reversed[reversed.size - 1 - it] }
             val values = FloatArray(axes.size) { axes[it].keys[coordinate[it]] }
             val points = FloatArray((rows + 1) * 4 * 2)
             var index = 0
@@ -70,6 +75,6 @@ object HairLegacyMotion {
                 points[index++] = x
                 points[index++] = y
             }
-            KeyformCell(coordinate, WarpLatticeForm(points))
+            KeyCell(Ints.wrap(coordinate), latticePoints(points))
         })
 }

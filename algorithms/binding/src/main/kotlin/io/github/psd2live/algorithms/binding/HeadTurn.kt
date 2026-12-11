@@ -1,8 +1,8 @@
 package io.github.psd2live.algorithms.binding
 
-import org.umamo.runtime.model.BlendShapeBinding
-import org.umamo.runtime.model.MeshForm
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.format.model.BlendBinding
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.MeshShape
 import kotlin.math.PI
 import kotlin.math.asin
 import kotlin.math.cos
@@ -82,12 +82,12 @@ class HeadTurn(
 	 * A mesh's turn shapes over Angle X and Angle Y; [positions] in the rig's space, deltas over the parent [frame]. A
 	 * rigid shell moves every point as its middle does.
 	 */
-	fun shapes(positions: FloatArray, frame: Bounds, shell: HeadShell, angleX: ParameterId, angleY: ParameterId): List<BlendShapeBinding<MeshForm>> {
+	fun shapes(positions: FloatArray, frame: Bounds, shell: HeadShell, angleX: String, angleY: String): List<BlendBinding<MeshShape>> {
         checkpoint()
 		var cx = 0f; var cy = 0f
 		val n = positions.size / 2
 		if (shell.rigid) { for (i in 0 until n) { cx += positions[i * 2]; cy += positions[i * 2 + 1] }; cx /= n.coerceAtLeast(1); cy /= n.coerceAtLeast(1) }
-		fun form(yaw: Float, pitch: Float): MeshForm {
+		fun form(yaw: Float, pitch: Float): MeshShape {
 			val out = FloatArray(positions.size)
 			for (i in 0 until n) {
                 checkpoint()
@@ -95,11 +95,11 @@ class HeadTurn(
 				val (dx, dy) = delta(px, py, shell, yaw, pitch)
 				out[i * 2] = dx / frame.width.coerceAtLeast(1e-4f); out[i * 2 + 1] = dy / frame.height.coerceAtLeast(1e-4f)
 			}
-			return MeshForm(out, opacity = Float.NaN)
+			return meshShape(out, opacity = Float.NaN)
 		}
 		return listOf(
-			BlendShapeBinding(angleX, YAW_KEYS, YAW_KEYS.toList().indexOf(0f), YAW_KEYS.map { if (it == 0f) null else form(it, 0f) }),
-			BlendShapeBinding(angleY, PITCH_KEYS, PITCH_KEYS.toList().indexOf(0f), PITCH_KEYS.map { if (it == 0f) null else form(0f, it) }),
+			BlendBinding(angleX, Floats.wrap(YAW_KEYS), YAW_KEYS.indexOfFirst { it == 0f }, YAW_KEYS.map { if (it == 0f) null else form(it, 0f) }),
+			BlendBinding(angleY, Floats.wrap(PITCH_KEYS), PITCH_KEYS.indexOfFirst { it == 0f }, PITCH_KEYS.map { if (it == 0f) null else form(0f, it) }),
 		)
 	}
 

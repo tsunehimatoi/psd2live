@@ -1,7 +1,7 @@
 import java.util.HexFormat
 import java.security.MessageDigest
 
-// GPL simulation adapter using Umamo.
+// Simulation adapter using RigIR and :format-eval.
 plugins { `java-library`; kotlin("jvm") }
 group = "io.github.psd2live.algorithms"
 version = "1.0.14"
@@ -10,10 +10,8 @@ java { withSourcesJar() }
 dependencies {
     api(project(":algorithm-api"))
     api(project(":algorithms:physics"))
-    api(project(":umamo"))
+    api(project(":format-eval"))
     implementation(project(":algorithms:swing"))
-    implementation(project(":format-compile"))
-    implementation(project(":umamo-ir-bridge"))
     implementation(project(":algorithm-worker"))
     testImplementation(kotlin("test"))
 }

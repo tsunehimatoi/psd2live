@@ -2,10 +2,9 @@ package example
 
 import io.github.psd2live.algorithms.binding.*
 import io.github.psd2live.core.modifier.*
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.format.model.*
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import org.umamo.runtime.model.*
 import kotlin.test.*
 
 class BrowFittedAlgorithmTest {
@@ -13,12 +12,12 @@ class BrowFittedAlgorithmTest {
         val frame = Bounds(0f, 0f, 100f, 100f)
         val raw = ScaffoldMesh.RawMesh(floatArrayOf(20f, 10f, 35f, 11f, 24f, 14f),
             floatArrayOf(.2f, .1f, .35f, .11f, .24f, .14f), intArrayOf(0, 1, 2))
-        val (mesh, neutral) = ScaffoldMesh.build(raw, ScaffoldArms.Parent(DeformerId("brows"), frame),
+        val (mesh, neutral) = ScaffoldMesh.build(raw, ScaffoldArms.Parent("brows", frame),
             ScaffoldMesh.Geometry.Brow(4f, 50f))
         val targets = listOf("left", "right", "shadow", "other").map { ModifierTarget("mesh", it) }
-        val source = PuppetIr.toIr(PuppetModel(emptyList(), emptyList(), emptyList(), targets.map {
-            Drawable(DrawableId(it.id), it.id, null, BlendMode.Normal, emptyList(), mesh, neutral, opacity = .7f)
-        }, emptyList(), null))
+        val source = RigIR(Canvas(0f, 0f), emptyList(), meshes = targets.map {
+            Mesh(it.id, it.id, null, ColorBlend.NORMAL, geometry = mesh, offsets = neutral, opacity = .7f)
+        })
         val vertices = ScaffoldMeshContext.capture(listOf(ScaffoldMeshContext.Material("source", "source", raw, ScaffoldMesh.Geometry.Zero)))
             .resources.getValue(BrowFittedInputs.VERTICES)
         val left = BrowFit(Side.LEFT, 20f, 10f, 1f, 0f, 15f, List(BrowFit.SAMPLES) { 0f })
@@ -40,23 +39,23 @@ class BrowFittedAlgorithmTest {
         assertEquals(listOf("left", "right", "shadow"), changes.meshes.updated.map { it.before.id })
         val output = changes.apply(source)
         assertSame(source.meshes.last(), output.meshes.last())
-        val group = output.parameterTree.single() as io.github.psd2live.format.model.ParameterNode.Group
+        val group = output.parameterTree.single() as ParameterNode.Group
         assertEquals("ParamGroupBrows", group.id)
-        val drawables = PuppetIr.toPuppet(output).drawables
+        val meshes = output.meshes
         for ((index, fit, travel) in listOf(Triple(0, left, .5f * 12f * .45f), Triple(1, right, 15f * .25f * .45f / .45f))) {
-            val actual = drawables[index]
+            val actual = meshes[index]
             val expected = BrowRig(fit, travel, BrowOptions()).grid(raw.rigPositions, frame,
-                ParameterId(if (index == 0) "ParamBrowLY" else "ParamBrowRY"), ParameterId("angle"))
-            val grid = assertNotNull(actual.geometryGrid)
-            assertEquals(expected.axes.single().parameterId, grid.axes.single().parameterId)
+                if (index == 0) "ParamBrowLY" else "ParamBrowRY", "angle")
+            val grid = assertNotNull(actual.offsets)
+            assertEquals(expected.axes.single().parameter, grid.axes.single().parameter)
             expected.cells.zip(grid.cells).forEach { (old, new) ->
-                assertContentEquals(old.form.positionDeltas, new.form.positionDeltas)
+                assertEquals(old.form.deltas, new.form.deltas)
             }
-            assertTrue(actual.blendShapes.isEmpty())
+            assertTrue(actual.shapes.isEmpty())
         }
-        val fallback = assertNotNull(drawables[2].geometryGrid)
-        assertEquals(ParameterId("ParamBrowRY"), fallback.axes.single().parameterId)
-        assertEquals(-.02f, fallback.cells.last().form.positionDeltas[1], 1e-6f)
+        val fallback = assertNotNull(meshes[2].offsets)
+        assertEquals("ParamBrowRY", fallback.axes.single().parameter)
+        assertEquals(-.02f, fallback.cells.last().form.deltas[1], 1e-6f)
         assertFailsWith<IllegalArgumentException> {
             BrowFittedAlgorithm().changes(source, instance, context.withUpstream(context.upstream.take(1))) {}
         }

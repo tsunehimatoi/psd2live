@@ -3,9 +3,8 @@ package example
 import io.github.psd2live.algorithms.binding.ScaffoldParts
 import io.github.psd2live.algorithms.binding.ScaffoldParts.Slot
 import io.github.psd2live.algorithms.binding.ScaffoldPartsContext
+import io.github.psd2live.format.model.ChildRef
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.OrgChild
 import kotlin.test.*
 
 class ScaffoldPartsContextTest {
@@ -23,9 +22,9 @@ class ScaffoldPartsContextTest {
         assertEquals(materials, ScaffoldPartsContext.decode(encoded).materials)
         val result = ScaffoldPartsContext.build(encoded)
         assertEquals(ScaffoldParts.build(materials, label), result)
-        assertEquals(listOf("faceFirst", "faceB", "faceA").map { OrgChild.Drawable(DrawableId(it)) },
+        assertEquals(listOf("faceFirst", "faceB", "faceA").map { ChildRef.MeshRef(it) },
             result.parts.single { it.id == Slot.FACE.id }.children)
-        assertEquals(listOf("body", "unknown").map { OrgChild.Drawable(DrawableId(it)) },
+        assertEquals(listOf("body", "unknown").map { ChildRef.MeshRef(it) },
             result.parts.single { it.id == Slot.BODY.id }.children)
         assertTrue(result.parts.single { it.id == Slot.BACK_HAIR.id }.children.isEmpty())
         assertEquals("名称 backHair", result.parts.single { it.id == Slot.BACK_HAIR.id }.name)
@@ -56,5 +55,5 @@ class ScaffoldPartsContextTest {
         assertEquals(7, ScaffoldPartsContext.build(captured).parts.size)
     }
 
-    private fun material(id: String, slot: Slot, order: Int) = ScaffoldParts.Material(DrawableId(id), slot, order)
+    private fun material(id: String, slot: Slot, order: Int) = ScaffoldParts.Material(id, slot, order)
 }

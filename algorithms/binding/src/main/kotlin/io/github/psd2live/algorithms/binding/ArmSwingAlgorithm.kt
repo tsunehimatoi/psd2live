@@ -4,7 +4,6 @@ import io.github.psd2live.algorithms.physics.PhysicsGroups
 import io.github.psd2live.algorithms.physics.RigPhysicsEdit
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.format.model.*
-import io.github.psd2live.bridge.PuppetIr
 import kotlinx.serialization.json.*
 
 /** Adds arm swing to the existing hanging-arm lattices. Body pose grids remain upstream. */
@@ -54,20 +53,20 @@ class ArmSwingAlgorithm : ReadingModifierAlgorithmPlugin {
             val members = eligible.filterValues { source.branches.parents[it.jsonPrimitive.content]?.id == id }.keys
             if (members.isEmpty()) continue
             val mesh = members.first()
-            val liveId = ScaffoldBinding.deformerId(provider, mesh, id.raw)
+            val liveId = ScaffoldBinding.deformerId(provider, mesh, id)
             val live = input.deformer(liveId) as? Deformer.Warp ?: error("Missing hanging-arm warp: $liveId")
             val native = source.branches.deformers.single { it.id == id }
             val parent = requireNotNull(native.parent)
-            require(live.parent == ScaffoldBinding.deformerId(provider, mesh, parent.raw) &&
+            require(live.parent == ScaffoldBinding.deformerId(provider, mesh, parent) &&
                 members.all { input.mesh(it)?.parent == liveId }) { "Arm swing requires the source arm hierarchy" }
-            val rest = (PuppetIr.deformerToIr(native) as Deformer.Warp).lattice!!.cells.single().form
+            val rest = native.lattice!!.cells.single().form
             val lattice = requireNotNull(live.lattice)
             val defaults = lattice.axes.map { axis ->
                 val default = requireNotNull(input.parameter(axis.parameter)).default
                 axis.keys.shared().indexOfFirst { it == default }
             }
             val liveRest = lattice.cells.singleOrNull { it.coordinate.shared().contentEquals(defaults.toIntArray()) }?.form
-            require(live.rows == native.rows && live.columns == native.columns && live.bilinear == native.isQuadTransform &&
+            require(live.rows == native.rows && live.columns == native.columns && live.bilinear == native.bilinear &&
                 liveRest == rest && live.opacity == 1f && live.multiply == Rgb.White && live.screen == Rgb.Black) {
                 "Arm swing requires the source neutral arm lattice and channels"
             }
@@ -75,8 +74,7 @@ class ArmSwingAlgorithm : ReadingModifierAlgorithmPlugin {
             require(parentFrame.id == parent)
             val torso = source.torso
             val shoulderX = torso.centerX + (if (frame.centerX >= torso.centerX) 1f else -1f) * torso.halfWidth
-            val binding = ArmSwingMotion.shape(id.raw.substringAfterLast('_'), native.rows, native.columns, frame, parentFrame.frame, shoulderX)
-            val shape = (PuppetIr.deformerToIr(native.copy(blendShapes = listOf(binding))) as Deformer.Warp).shapes.single()
+            val shape = ArmSwingMotion.shape(id.substringAfterLast('_'), native.rows, native.columns, frame, parentFrame.frame, shoulderX)
             val existing = live.shapes.singleOrNull { it.parameter == shape.parameter }
             require(existing == null || existing == shape) { "Arm swing shape was already edited: ${shape.parameter}" }
             if (existing == null) updates += ModifierObjectUpdate(live, live.copy(shapes = live.shapes + shape))
@@ -155,7 +153,7 @@ class ArmSwingAlgorithm : ReadingModifierAlgorithmPlugin {
             val names = context.getValue("parameter_names").jsonObject
             return listOf("L", "R").map { side ->
                 val id = "ParamArm${side}Swing"
-                val blend = source.branches.armFrames.keys.any { it.raw == "DeformArmHang_$side" }
+                val blend = source.branches.armFrames.keys.any { it == "DeformArmHang_$side" }
                 Parameter(id, names.getValue(side).jsonPrimitive.content, -1f, 1f, 0f, blend = blend,
                     keys = if (blend) Floats.values(-1f, 0f, 1f) else null)
             }

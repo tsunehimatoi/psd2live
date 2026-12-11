@@ -10,9 +10,6 @@ import io.github.psd2live.format.model.Mesh
 import io.github.psd2live.format.model.MeshGeometry
 import io.github.psd2live.format.model.RigIR
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.BlendMode
-import org.umamo.runtime.model.Drawable
-import org.umamo.runtime.model.DrawableId
 
 /** Transfers source topology and pose measurements before any scaffold binding. */
 object ScaffoldMeshContext {
@@ -46,7 +43,7 @@ object ScaffoldMeshContext {
         )
     }
 
-    fun build(context: ModifierAlgorithmContext, parents: Map<String, ScaffoldArms.Parent>, checkpoint: () -> Unit = {}): List<Drawable> {
+    fun build(context: ModifierAlgorithmContext, parents: Map<String, ScaffoldArms.Parent>, checkpoint: () -> Unit = {}): List<Mesh> {
         checkpoint()
         val inputs = fields(requireNotNull(context.values[INPUTS]) { "Missing scaffold mesh measurements" }, "schema", "materials")
         require(string(inputs.getValue("schema")) == SCHEMA) { "Unknown scaffold mesh schema" }
@@ -64,7 +61,7 @@ object ScaffoldMeshContext {
             val parent = requireNotNull(parents[sourceId]) { "Missing scaffold parent for $sourceId" }
             validateBounds(parent.frame)
             val (geometry, grid) = ScaffoldMesh.build(raw, parent, decode(record.getValue("geometry")), checkpoint)
-            Drawable(DrawableId(id), id, parent.id, BlendMode.Normal, emptyList(), geometry, grid)
+            Mesh(id, id, parent.id, geometry = geometry, offsets = grid)
         }
         checkpoint()
         return result

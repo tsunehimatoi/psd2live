@@ -1,12 +1,11 @@
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*
-import io.github.psd2live.format.model.RigIR
-import io.github.psd2live.bridge.PuppetIr
-import org.umamo.runtime.eval.colorAt
-import org.umamo.runtime.eval.meshGridDefaultDeltas
-import org.umamo.runtime.eval.scalarAt
-import org.umamo.runtime.model.*
+import io.github.psd2live.format.eval.colorAt
+import io.github.psd2live.format.eval.meshGridDefaultDeltas
+import io.github.psd2live.format.eval.scalarAt
+import io.github.psd2live.format.eval.withDerivedRenderRoot
+import io.github.psd2live.format.model.*
 import kotlinx.serialization.json.jsonObject
 
 /** Builds the fitted mouth transition from neutral upstream geometry and source measurements. */
@@ -24,103 +23,89 @@ class MouthFittedAlgorithm(
         val scaffoldProvider = context.upstream.singleOrNull { it.type == "rig.scaffold" && it.instanceId != null }?.let {
             RigModifierInstance(requireNotNull(it.instanceId), it.type, it.version, it.targets, config = it.config, outputAliases = it.outputAliases, plugin = it.plugin)
         }
-        val source = PuppetIr.toPuppet(input)
         val targets = instance.targets.mapTo(linkedSetOf()) { it.id }
         val tongues = linkedMapOf<String, String>()
-        val prepared = withParameters(source, instance, context)
+        val prepared = withParameters(input, instance, context)
         val posed = sourceCandidate(prepared, targets, inputs, checkpoint, scaffold = scaffoldProvider, tongueId = { id ->
-            instance.outputId("tongue-out:${id.raw}").also { tongues[it] = id.raw }
+            instance.outputId("tongue-out:$id").also { tongues[it] = id }
         })
         val model = if (lowerShapes) lower(posed, inputs, checkpoint) else posed
-        val parameters = objectChanges(source.parameters, model.parameters, input.parameters.associateBy { it.id }, { it.id.raw }) {
-            PuppetIr.parametersToIr(model.copy(parameters = listOf(it))).single()
-        }
-        val meshes = objectChanges(source.drawables, model.drawables, input.meshes.associateBy { it.id }, { it.id.raw }, PuppetIr::meshToIr)
-        val deformers = objectChanges(source.deformers, model.deformers, input.deformers.associateBy { it.id }, { it.id.raw }, PuppetIr::deformerToIr)
-        val parts = objectChanges(source.parts, model.parts, input.parts.associateBy { it.id }, { it.id.raw }) {
-            PuppetIr.toIr(source.copy(parts = listOf(it), drawables = emptyList(), deformers = emptyList())).parts.single()
-        }
+        val parameters = objectChanges(input.parameters, model.parameters) { it.id }
+        val meshes = objectChanges(input.meshes, model.meshes) { it.id }
+        val deformers = objectChanges(input.deformers, model.deformers) { it.id }
+        val parts = objectChanges(input.parts, model.parts) { it.id }
         val textureBindings = tongues.mapNotNull { (copy, owner) -> input.textures.bindings[owner]?.let { copy to it } }.toMap()
-        val hierarchy = if (tongues.isEmpty()) null else PuppetIr.toIr(model.copy(
-            parts = emptyList(), drawables = emptyList(), deformers = emptyList()))
         return ModifierModelChanges(parameters = parameters, meshes = meshes, parts = parts, deformers = deformers,
-            parameterTree = PuppetIr.toIr(model.copy(drawables = emptyList(), deformers = emptyList(), parts = emptyList())).parameterTree
-                .takeIf { it != input.parameterTree }?.let { ModifierFieldChange(input.parameterTree, it) },
-            rootChildren = hierarchy?.rootChildren?.takeIf { it != input.rootChildren }?.let { ModifierFieldChange(input.rootChildren, it) },
-            renderRoot = hierarchy?.renderRoot?.takeIf { it != input.renderRoot }?.let { ModifierFieldChange(input.renderRoot, it) },
+            parameterTree = model.parameterTree.takeIf { it != input.parameterTree }?.let { ModifierFieldChange(input.parameterTree, it) },
+            rootChildren = if (tongues.isEmpty()) null else model.rootChildren.takeIf { it != input.rootChildren }?.let { ModifierFieldChange(input.rootChildren, it) },
+            renderRoot = if (tongues.isEmpty()) null else model.renderRoot.takeIf { it != input.renderRoot }?.let { ModifierFieldChange(input.renderRoot, it) },
             textures = textureBindings.takeIf { it.isNotEmpty() }?.let {
                 ModifierFieldChange(input.textures, input.textures.copy(bindings = input.textures.bindings + it))
             })
     }
 
-    private fun withParameters(source: PuppetModel, instance: RigModifierInstance, context: ModifierAlgorithmContext): PuppetModel {
+    private fun withParameters(source: RigIR, instance: RigModifierInstance, context: ModifierAlgorithmContext): RigIR {
         val i18n = ModifierParameterI18n.fromContext(context)
         val missing = listOf(
-            Parameter(ParameterId("ParamMouthForm"), i18n.resolveName("ParamMouthForm", "Mouth Form"), -1f, 1f, 0f),
-            Parameter(ParameterId("ParamMouthOpenY"), i18n.resolveName("ParamMouthOpenY", "Mouth Open"), 0f, 1f, 0f),
+            Parameter(mouthForm, i18n.resolveName(mouthForm, "Mouth Form"), -1f, 1f, 0f),
+            Parameter(mouthOpen, i18n.resolveName(mouthOpen, "Mouth Open"), 0f, 1f, 0f),
         ).filter { candidate -> source.parameters.none { it.id == candidate.id } }
         if (missing.isEmpty()) return source
         val group = ModifierParameterGroups.resolveId(instance, ModifierParameterGroups.MOUTH)
         val groupName = i18n.resolveGroup(ModifierParameterGroups.MOUTH).let { if (it == ModifierParameterGroups.MOUTH) "Mouth" else it }
-        val folder = ParameterNode.Group(ParameterGroupId(group), groupName, true, missing.map { ParameterNode.Param(it.id) })
+        val folder = ParameterNode.Group(group, groupName, true, missing.map { ParameterNode.Param(it.id) })
         return source.copy(parameters = source.parameters + missing,
             parameterTree = BindingMerge.appendTree(source, listOf(folder), missing.mapTo(hashSetOf()) { it.id },
                 instance.outputAliases.keys.any { it.startsWith("parameter-folder:") }))
     }
 
-    /** Unchanged engine objects retain their identity. Convert only the objects the transition wrote. */
-    private fun <E : Any, I> objectChanges(before: List<E>, after: List<E>, original: Map<String, I>, id: (E) -> String,
-                                           convert: (E) -> I): ModifierObjectChanges<I> {
+    /** Unchanged objects retain their identity. Diff only the objects the transition wrote. */
+    private fun <T : Any> objectChanges(before: List<T>, after: List<T>, id: (T) -> String): ModifierObjectChanges<T> {
         val existing = before.associateBy(id)
-        val additions = mutableListOf<I>()
-        val updates = mutableListOf<ModifierObjectUpdate<I>>()
+        val additions = mutableListOf<T>()
+        val updates = mutableListOf<ModifierObjectUpdate<T>>()
         for (value in after) {
-            val key = id(value)
-            val old = existing[key]
+            val old = existing[id(value)]
             if (old === value) continue
-            val converted = convert(value)
-            if (old == null) additions += converted
-            else {
-                val originalValue = original.getValue(key)
-                if (originalValue != converted) updates += ModifierObjectUpdate(originalValue, converted)
-            }
+            if (old == null) additions += value
+            else if (old != value) updates += ModifierObjectUpdate(old, value)
         }
         return ModifierObjectChanges(added = additions, updated = updates)
     }
 
     fun project(
-        source: PuppetModel,
+        source: RigIR,
         targets: Set<String>,
         inputs: MouthFittedInputs,
         checkpoint: () -> Unit = {},
-        onBindingInput: ((PuppetModel) -> Unit)? = null,
-        tongueId: (DrawableId) -> String = { "${it.raw}_Out" },
+        onBindingInput: ((RigIR) -> Unit)? = null,
+        tongueId: (String) -> String = { "${it}_Out" },
         sourcePositions: Map<String, FloatArray> = emptyMap(),
-    ): PuppetModel {
+    ): RigIR {
         val posed = sourceCandidate(source, targets, inputs, checkpoint, sourcePositions, tongueId)
         onBindingInput?.invoke(posed)
         return lower(posed, inputs, checkpoint)
     }
 
-    private fun lower(posed: PuppetModel, inputs: MouthFittedInputs, checkpoint: () -> Unit): PuppetModel =
+    private fun lower(posed: RigIR, inputs: MouthFittedInputs, checkpoint: () -> Unit): RigIR =
         BlendShapeLowering({ turn, name -> (if (turn) inputs.turnCarrierName else inputs.shapeCarrierName)
             .replace("{meshName}", name) }, checkpoint).lawful(posed)
 
     private fun sourceCandidate(
-        source: PuppetModel,
+        source: RigIR,
         targets: Set<String>,
         inputs: MouthFittedInputs,
         checkpoint: () -> Unit,
         sourcePositions: Map<String, FloatArray> = emptyMap(),
-        tongueId: (DrawableId) -> String,
+        tongueId: (String) -> String,
         scaffold: RigModifierInstance? = null,
-    ): PuppetModel {
+    ): RigIR {
         val mouth = inputs.source?.rig()
         val own = inputs.layers.values.filter { covers(it, inputs, mouth) && it.opaque }
         val layered = mouth?.fit?.layered != null && own.any { it.role in lips }
         val lipped = mouth?.fit?.layered != null && own.any { it.role in lipSkin }
         val closedLine = own.any { it.tag == "MOUTH_CLOSE" }
-        val byId = source.drawables.associateBy { it.id.raw }
+        val byId = source.meshes.associateBy { it.id }
         require(targets.all { it in byId } && inputs.layers.keys.all { it in byId }) { "Unknown fitted mouth mesh" }
         val vertexInputs = inputs.sourceVertices
         val rawMeshes = vertexInputs?.let {
@@ -130,71 +115,70 @@ class MouthFittedAlgorithm(
         }.orEmpty()
         val head = inputs.head?.rig(checkpoint)
         val active = source.parameters.mapTo(hashSetOf()) { it.id }
-        val drawables = source.drawables.map { original ->
+        val drawables = source.meshes.map { original ->
             checkpoint()
-            val layer = inputs.layers[original.id.raw]
-            val geometry = original.mesh
-            if (original.id.raw !in targets || layer == null || geometry == null) return@map original
+            val layer = inputs.layers[original.id]
+            val geometry = original.geometry
+            if (original.id !in targets || layer == null || geometry == null) return@map original
             val covered = covers(layer, inputs, mouth)
             val follow = if (mouth != null && covered) follow(mouth, layer, layered, lipped) else null
             val faceSkin = mouth != null && lipped && !mouth.fit.hasLines && layer.tag == "FACE" && layer.role == null
             val mouthFace = mouth != null && (layer.role == null || layer.role == "SHADOW") &&
                 (layer.tag in setOf("FACE", "NOSE") || layer.tag == "FACE_DETAIL" && mouth.fit.toMouth(layer.centroidX, layer.centroidY).second > 0f)
-            val raw = vertexInputs?.targets?.get(original.id.raw)?.takeIf { target ->
-                val expectedParent = target.parent?.let { p -> scaffold?.let { ScaffoldBinding.deformerId(it, original.id.raw, p) } ?: p }
-                expectedParent == original.parentDeformerId?.raw
+            val raw = vertexInputs?.targets?.get(original.id)?.takeIf { target ->
+                val expectedParent = target.parent?.let { p -> scaffold?.let { ScaffoldBinding.deformerId(it, original.id, p) } ?: p }
+                expectedParent == original.parent
             }?.let { rawMeshes.getValue(it.canonical) }
-            val suppliedPositions = sourcePositions[original.id.raw]
+            val suppliedPositions = sourcePositions[original.id]
             val matches = raw != null && matchesSource(raw, geometry, layer.frame, checkpoint)
             // Only the opening and lip skin replace their geometry grid below. Surrounding
             // face/nose meshes receive additive mouth shapes on their existing topology;
             // changing their vertices here would strand the preceding face grid and shapes.
-            val upgradeMesh = upgradeToSource && original.id.raw !in preservedMeshes && (covered || faceSkin) &&
+            val upgradeMesh = upgradeToSource && original.id !in preservedMeshes && (covered || faceSkin) &&
                 raw != null && suppliedPositions == null && !matches
             val nextMesh = if (!upgradeMesh) geometry else {
                 val frame = layer.frame
                 val normalized = FloatArray(raw!!.rigPositions.size) { index ->
                     val coordinate = raw.rigPositions[index]
-                    if (original.parentDeformerId == null) coordinate
+                    if (original.parent == null) coordinate
                     else if (index % 2 == 0) (coordinate - frame.left) / frame.width.coerceAtLeast(1e-4f)
                     else (coordinate - frame.top) / frame.height.coerceAtLeast(1e-4f)
                 }
-                DrawableMesh(normalized, raw.atlasUvs, raw.triangles)
+                MeshGeometry(Floats.wrap(normalized), Floats.wrap(raw.atlasUvs), Ints.wrap(raw.triangles))
             }
             val positions by lazy {
-                suppliedPositions ?: if (matches || upgradeMesh) raw!!.rigPositions else positions(geometry.positions, layer.frame)
+                suppliedPositions ?: if (matches || upgradeMesh) raw!!.rigPositions else positions(geometry.positions.shared(), layer.frame)
             }
             val grid = when {
                 mouth != null && follow != null -> if (layer.tag == "MOUTH_CLOSE") mouth.closedGrid(positions, layer.frame, mouthForm)
                     else mouth.grid(positions, layer.frame, mouthForm, mouthOpen, follow, inputs.chin)
                 mouth != null && faceSkin -> mouth.faceGrid(positions, layer.frame, mouthForm, mouthOpen, inputs.chin)
                 layer.tag in openTags && inputs.fallback != null -> fallbackGrid(positions, layer, inputs.fallback)
-                layer.tag in tags && original.geometryGrid == null ->
-                    KeyformGrid(emptyList(), listOf(KeyformCell(IntArray(0), MeshDeltaForm(FloatArray(positions.size)))))
-                else -> original.geometryGrid
+                layer.tag in tags && original.offsets == null -> KeyGrid.single(meshOffsets(FloatArray(positions.size)))
+                else -> original.offsets
             }
             val masks = if (layer.tag in components || covered && layer.tag in openTags &&
                 (layer.role != null || layer.clipped) && follow in inner) {
-                mouthMask(layer, inputs, byId.keys)?.let { listOf(DrawableId(it)) }.orEmpty()
+                mouthMask(layer, inputs, byId.keys)?.let { listOf(it) }.orEmpty()
             } else original.maskedBy
-            val channels = original.channelGrids.gridsByChannel.toMutableMap()
+            val channels = original.channels.toMutableMap()
             if (layer.preset && layer.tag in tags) {
                 val opacity = opacity(layer.tag, closedLine && covered, inputs.closedMouth,
                     mouth?.fit?.layered != null && covered, inputs.teethFade, original.opacity)
-                if (opacity != null) channels[FormChannel.OPACITY] = opacity
-                else if (channels[FormChannel.OPACITY]?.axes?.any { it.parameterId == mouthOpen } == true)
-                    channels.remove(FormChannel.OPACITY)
+                if (opacity != null) channels[Channel.OPACITY] = opacity
+                else if (channels[Channel.OPACITY]?.axes?.any { it.parameter == mouthOpen } == true)
+                    channels.remove(Channel.OPACITY)
             }
-            if (mouth?.options?.depth == true && covered && FormChannel.MULTIPLY_COLOR !in channels &&
+            if (mouth?.options?.depth == true && covered && Channel.MULTIPLY_COLOR !in channels &&
                 (follow in inner || follow == MouthRig.Follow.TONGUE ||
                     layer.tag == "MOUTH_OPEN" && layer.role == null && inputs.separateInside)) {
-                channels[FormChannel.MULTIPLY_COLOR] = channel(floatArrayOf(0f, 0.25f, 1f)) { key ->
+                channels[Channel.MULTIPLY_COLOR] = channel(floatArrayOf(0f, 0.25f, 1f)) { key ->
                     val light = if (key == 0f) 0.72f else if (key < 1f) 0.82f else 1f
-                    ChannelValue.Color(ColorRgb(light, light * 0.97f, light * 0.97f))
+                    ChannelValue.Color(Rgb(light, light * 0.97f, light * 0.97f))
                 }
             }
-            val updated = if (nextMesh === geometry && grid === original.geometryGrid && channels == original.channelGrids.gridsByChannel && masks == original.maskedBy)
-                original else original.copy(mesh = nextMesh, geometryGrid = grid, channelGrids = ChannelGrids(channels), maskedBy = masks)
+            val updated = if (nextMesh === geometry && grid === original.offsets && channels == original.channels && masks == original.maskedBy)
+                original else original.copy(geometry = nextMesh, offsets = grid, channels = channels, maskedBy = masks)
             val rebuiltMouthMesh = suppliedPositions != null && layer.tag in tags
             if (!rebuiltMouthMesh && (mouth == null || follow == null && !mouthFace)) return@map updated
             val mouthShapes = if (mouth != null && follow != null) {
@@ -225,70 +209,71 @@ class MouthFittedAlgorithm(
                 }
                 head.shapes(rest, layer.frame, HeadShell.SKIN, angleX, angleY)
             } else emptyList()
-            val replaced = headShapes.mapTo(hashSetOf()) { it.parameterId }
-            val retained = original.blendShapes.filterNot { it.parameterId in replaced }
-            val shapes = retained + neutralize(mouthShapes.filter { it.parameterId in active } + headShapes, updated)
-            if (shapes == updated.blendShapes) updated else updated.copy(blendShapes = shapes)
+            val replaced = headShapes.mapTo(hashSetOf()) { it.parameter }
+            val retained = original.shapes.filterNot { it.parameter in replaced }
+            val shapes = retained + neutralize(mouthShapes.filter { it.parameter in active } + headShapes, updated)
+            if (shapes == updated.shapes) updated else updated.copy(shapes = shapes)
         }
         val parameters = source.parameters.map {
             if (it.id == mouthOpen && mouth != null && mouth.openKeys.last() > it.max) it.copy(max = mouth.openKeys.last()) else it
         }
-        return withTongues(source.copy(drawables = drawables, parameters = parameters), targets, inputs, mouth, tongueId)
+        return withTongues(source.copy(meshes = drawables, parameters = parameters), targets, inputs, mouth, tongueId)
     }
 
     private fun withTongues(
-        model: PuppetModel, targets: Set<String>, inputs: MouthFittedInputs, mouth: MouthRig?, tongueId: (DrawableId) -> String,
-    ): PuppetModel {
+        model: RigIR, targets: Set<String>, inputs: MouthFittedInputs, mouth: MouthRig?, tongueId: (String) -> String,
+    ): RigIR {
         if (mouth?.fit?.layered == null || !mouth.options.capture || !mouth.options.tongue ||
             model.parameters.none { it.id == MouthRig.TONGUE_OUT }) return model
-        val lower = model.drawables.filter { inputs.layers[it.id.raw]?.role in setOf("LOWER_LIP", "LOWER_LINE") }
+        val lower = model.meshes.filter { inputs.layers[it.id]?.role in setOf("LOWER_LIP", "LOWER_LINE") }
             .maxOfOrNull { it.drawOrder } ?: return model
-        val copies = model.drawables.mapNotNull { original ->
-            val layer = inputs.layers[original.id.raw] ?: return@mapNotNull null
-            if (original.id.raw !in targets || layer.tag != "TONGUE" || !covers(layer, inputs, mouth)) return@mapNotNull null
-            val mesh = original.mesh ?: return@mapNotNull null
-            val positions = positions(mesh.positions, layer.frame)
-            val id = DrawableId(tongueId(original.id))
-            require(model.drawables.none { it.id == id }) { "Generated tongue ID already exists: ${id.raw}" }
-            val base = original.copy(id = id, maskedBy = emptyList(), channelGrids = ChannelGrids.Empty, opacity = 0f,
-                drawOrder = lower + 1f, geometryGrid = mouth.grid(positions, layer.frame, mouthForm, mouthOpen,
+        val copies = model.meshes.mapNotNull { original ->
+            val layer = inputs.layers[original.id] ?: return@mapNotNull null
+            if (original.id !in targets || layer.tag != "TONGUE" || !covers(layer, inputs, mouth)) return@mapNotNull null
+            val mesh = original.geometry ?: return@mapNotNull null
+            val positions = positions(mesh.positions.shared(), layer.frame)
+            val id = tongueId(original.id)
+            require(model.meshes.none { it.id == id }) { "Generated tongue ID already exists: $id" }
+            val base = original.copy(id = id, maskedBy = emptyList(), channels = emptyMap(), opacity = 0f,
+                drawOrder = lower + 1f, offsets = mouth.grid(positions, layer.frame, mouthForm, mouthOpen,
                     MouthRig.Follow.PROTRUDING_TONGUE, inputs.chin))
             val shapes = mouth.protrudingTongueShapes(positions, layer.frame, original.opacity, chin = inputs.chin)
             val normalized = neutralize(shapes, base).mapIndexed { bindingIndex, binding ->
-                if (binding.parameterId != MouthRig.TONGUE_OUT) binding else binding.copy(forms = binding.forms.mapIndexed { i, form ->
-                    form?.let { MeshForm(it.positionDeltas, it.drawOrder, shapes[bindingIndex].forms[i]!!.opacity, it.multiplyColor, it.screenColor) }
+                if (binding.parameter != MouthRig.TONGUE_OUT) binding else binding.copy(shapes = binding.shapes.mapIndexed { i, form ->
+                    form?.let { MeshShape(it.deltas, it.drawOrder, shapes[bindingIndex].shapes[i]!!.opacity, it.multiply, it.screen) }
                 })
             }
-            original.id to base.copy(blendShapes = normalized)
+            original.id to base.copy(shapes = normalized)
         }.toMap()
         if (copies.isEmpty()) return model
-        val needsGap = model.drawables.any { it.drawOrder > lower && it.drawOrder < lower + 2f }
-        fun children(children: List<OrgChild>): List<OrgChild> = children.flatMap { child ->
-            val copy = (child as? OrgChild.Drawable)?.let { copies[it.id] }
-            if (copy == null) listOf(child) else listOf(OrgChild.Drawable(copy.id), child)
+        val needsGap = model.meshes.any { it.drawOrder > lower && it.drawOrder < lower + 2f }
+        fun children(children: List<ChildRef>): List<ChildRef> = children.flatMap { child ->
+            val copy = (child as? ChildRef.MeshRef)?.let { copies[it.id] }
+            if (copy == null) listOf(child) else listOf(ChildRef.MeshRef(copy.id), child)
         }
-        val drawables = model.drawables.map { drawable ->
-            if (needsGap && drawable.drawOrder > lower && inputs.layers[drawable.id.raw]?.overridesDrawOrder == false)
+        val drawables = model.meshes.map { drawable ->
+            if (needsGap && drawable.drawOrder > lower && inputs.layers[drawable.id]?.overridesDrawOrder == false)
                 drawable.copy(drawOrder = drawable.drawOrder + 1f) else drawable
         } + copies.values
-        return model.copy(drawables = drawables, parts = model.parts.map { it.copy(children = children(it.children)) },
-            rootChildren = children(model.rootChildren)).let { it.copy(renderRoot = it.deriveRenderRoot()) }
+        return model.copy(meshes = drawables, parts = model.parts.map { it.copy(children = children(it.children)) },
+            rootChildren = children(model.rootChildren)).withDerivedRenderRoot()
     }
 
-    private fun neutralize(shapes: List<BlendShapeBinding<MeshForm>>, drawable: Drawable): List<BlendShapeBinding<MeshForm>> {
-        val pose = { id: ParameterId -> if (id.raw == "ParamEyeLOpen" || id.raw == "ParamEyeROpen") 1f else 0f }
-        val rest by lazy { drawable.channelGrids.scalarAt(FormChannel.OPACITY, drawable.opacity, pose) }
-        val order by lazy { drawable.channelGrids.scalarAt(FormChannel.DRAW_ORDER, drawable.drawOrder, pose) }
-        val multiply by lazy { drawable.channelGrids.colorAt(FormChannel.MULTIPLY_COLOR, drawable.multiplyColor, pose) }
-        val screen by lazy { drawable.channelGrids.colorAt(FormChannel.SCREEN_COLOR, drawable.screenColor, pose) }
+    private fun neutralize(shapes: List<BlendBinding<MeshShape>>, drawable: Mesh): List<BlendBinding<MeshShape>> {
+        val pose: (String) -> Float = { id -> if (id == "ParamEyeLOpen" || id == "ParamEyeROpen") 1f else 0f }
+        val rest by lazy { drawable.channels.scalarAt(Channel.OPACITY, drawable.opacity, pose) }
+        val order by lazy { drawable.channels.scalarAt(Channel.DRAW_ORDER, drawable.drawOrder, pose) }
+        val multiply by lazy { drawable.channels.colorAt(Channel.MULTIPLY_COLOR, drawable.multiply, pose) }
+        val screen by lazy { drawable.channels.colorAt(Channel.SCREEN_COLOR, drawable.screen, pose) }
         val deltas by lazy { meshGridDefaultDeltas(drawable, pose) }
         return shapes.map { binding ->
-            binding.copy(forms = binding.forms.map { form ->
+            binding.copy(shapes = binding.shapes.map { form ->
                 form?.let {
-                    val opacity = if (binding.parameterId in MouthRig.OPENING && !it.opacity.isNaN()) it.opacity * drawable.opacity else rest
-                    val base = if (binding.parameterId in angles) deltas?.takeIf { d -> d.size == it.positionDeltas.size } else null
-                    val positions = if (base == null) it.positionDeltas else FloatArray(base.size) { i -> it.positionDeltas[i] + base[i] }
-                    MeshForm(positions, order, opacity, multiply, screen)
+                    val opacity = if (binding.parameter in MouthRig.OPENING && !it.opacity.isNaN()) it.opacity * drawable.opacity else rest
+                    val base = if (binding.parameter in angles) deltas?.takeIf { d -> d.size == it.deltas.size } else null
+                    val src = it.deltas.shared()
+                    val positions = if (base == null) it.deltas else Floats.wrap(FloatArray(base.size) { i -> src[i] + base[i] })
+                    MeshShape(positions, order, opacity, multiply, screen)
                 }
             })
         }
@@ -308,8 +293,8 @@ class MouthFittedAlgorithm(
     }
 
     /** Compare the exact source normalization, including same-topology edits to rest vertices. */
-    private fun matchesSource(raw: ScaffoldMesh.RawMesh, geometry: DrawableMesh, frame: Bounds, checkpoint: () -> Unit): Boolean {
-        if (raw.rigPositions.size != geometry.positions.size || !raw.triangles.contentEquals(geometry.indices)) return false
+    private fun matchesSource(raw: ScaffoldMesh.RawMesh, geometry: MeshGeometry, frame: Bounds, checkpoint: () -> Unit): Boolean {
+        if (raw.rigPositions.size != geometry.positions.size || !raw.triangles.contentEquals(geometry.indices.shared())) return false
         val width = frame.width.coerceAtLeast(1e-4f)
         val height = frame.height.coerceAtLeast(1e-4f)
         for (i in raw.rigPositions.indices step 2) {
@@ -321,20 +306,20 @@ class MouthFittedAlgorithm(
         return true
     }
 
-    private fun fallbackGrid(positions: FloatArray, layer: MouthFittedInputs.Layer, fallback: MouthFittedInputs.Fallback): KeyformGrid<MeshDeltaForm> {
-        val axes = listOf(KeyformAxis(mouthForm, floatArrayOf(-1f, 0f, 1f)), KeyformAxis(mouthOpen, floatArrayOf(0f, 0.5f, 1f)))
+    private fun fallbackGrid(positions: FloatArray, layer: MouthFittedInputs.Layer, fallback: MouthFittedInputs.Fallback): KeyGrid<MeshOffsets> {
+        val axes = listOf(KeyAxis(mouthForm, Floats.values(-1f, 0f, 1f)), KeyAxis(mouthOpen, Floats.values(0f, 0.5f, 1f)))
         val cells = buildList {
-            for ((f, form) in axes[0].keys.withIndex()) for ((o, open) in axes[1].keys.withIndex()) {
+            for ((f, form) in axes[0].keys.shared().withIndex()) for ((o, open) in axes[1].keys.shared().withIndex()) {
                 val deltas = FloatArray(positions.size)
                 for (i in positions.indices step 2) {
                     val (x, y) = fallback.point(positions[i], positions[i + 1], layer.aperture ?: layer.bounds, form, open)
                     deltas[i] = (x - positions[i]) / layer.frame.width.coerceAtLeast(1e-4f)
                     deltas[i + 1] = (y - positions[i + 1]) / layer.frame.height.coerceAtLeast(1e-4f)
                 }
-                add(KeyformCell(intArrayOf(f, o), MeshDeltaForm(deltas)))
+                add(KeyCell(Ints.values(f, o), meshOffsets(deltas)))
             }
         }
-        return KeyformGrid(axes, cells)
+        return KeyGrid(axes, cells)
     }
 
     private fun covers(layer: MouthFittedInputs.Layer, inputs: MouthFittedInputs, mouth: MouthRig?): Boolean =
@@ -370,7 +355,7 @@ class MouthFittedAlgorithm(
         }
     }
 
-    private fun opacity(tag: String, swap: Boolean, closed: Boolean, layered: Boolean, fadePercent: Float, layerOpacity: Float): KeyformGrid<ChannelValue>? {
+    private fun opacity(tag: String, swap: Boolean, closed: Boolean, layered: Boolean, fadePercent: Float, layerOpacity: Float): KeyGrid<ChannelValue>? {
         if (layerOpacity <= 0f) return null
         val fade = (fadePercent / 100f).coerceAtLeast(0.01f)
         fun fadeIn() = channel(floatArrayOf(0f, fade, 1f)) { ChannelValue.Scalar((it / fade).coerceIn(0f, 1f) * layerOpacity) }
@@ -386,14 +371,14 @@ class MouthFittedAlgorithm(
     }
 
     private fun channel(keys: FloatArray, value: (Float) -> ChannelValue) =
-        KeyformGrid(listOf(KeyformAxis(mouthOpen, keys)), keys.mapIndexed { index, key -> KeyformCell(intArrayOf(index), value(key)) })
+        KeyGrid(listOf(KeyAxis(mouthOpen, Floats.wrap(keys))), keys.mapIndexed { index, key -> KeyCell(Ints.values(index), value(key)) })
 
     private companion object {
-        val mouthForm = ParameterId("ParamMouthForm")
-        val mouthOpen = ParameterId("ParamMouthOpenY")
-        val angleX = ParameterId("ParamAngleX")
-        val angleY = ParameterId("ParamAngleY")
-        val angles = setOf(angleX, angleY, ParameterId("ParamAngleZ"))
+        const val mouthForm = "ParamMouthForm"
+        const val mouthOpen = "ParamMouthOpenY"
+        const val angleX = "ParamAngleX"
+        const val angleY = "ParamAngleY"
+        val angles = setOf(angleX, angleY, "ParamAngleZ")
         val openTags = setOf("MOUTH", "MOUTH_OPEN")
         val components = setOf("TOOTH_T", "TOOTH_B", "TONGUE")
         val tags = openTags + components + "MOUTH_CLOSE"
@@ -413,7 +398,7 @@ class MouthFittedSourceAlgorithm : ChangingModifierAlgorithmPlugin {
         val vertices = requireNotNull(captured.sourceVertices)
         val ordinary = ScaffoldAlgorithm().buildSource(ModifierAlgorithmContext(coarse,
             context.resources.filterKeys { it.startsWith("ordinary:") }.mapKeys { it.key.removePrefix("ordinary:") }), checkpoint)
-            .drawables.associate { it.id.raw to PuppetIr.meshToIr(it).geometry }
+            .meshes.associate { it.id to it.geometry }
         // Upgrade untouched ordinary geometry only. Authored or split topology keeps its own
         // vertices, UVs and indices; sub-features retain their explicit eligibility checks.
         val indexed = buildSet {

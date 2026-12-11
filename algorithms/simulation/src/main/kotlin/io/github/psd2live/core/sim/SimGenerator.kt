@@ -1,19 +1,21 @@
 package io.github.psd2live.core.sim
 
-import io.github.psd2live.algorithms.simulation.*
 import io.github.psd2live.algorithms.physics.RigPhysicsEdit
+import io.github.psd2live.algorithms.simulation.*
 import io.github.psd2live.algorithms.swing.SwingGenerator
 import io.github.psd2live.core.modifier.ModifierParameterGroups
-import org.umamo.edit.withParameterCreated
-import org.umamo.edit.withParameterKeys
-import org.umamo.runtime.keyform.MeshDeltaInterpolator
-import org.umamo.runtime.keyform.axisIndexOf
-import org.umamo.runtime.keyform.isDense
-import org.umamo.runtime.keyform.withKeyInserted
-import org.umamo.runtime.eval.colorAt
-import org.umamo.runtime.eval.meshGridDefaultDeltas
-import org.umamo.runtime.eval.scalarAt
-import org.umamo.runtime.model.*
+import io.github.psd2live.format.eval.MeshOffsetsInterpolator
+import io.github.psd2live.format.eval.RuntimeFeature
+import io.github.psd2live.format.eval.RuntimeTarget
+import io.github.psd2live.format.eval.axisIndexOf
+import io.github.psd2live.format.eval.colorAt
+import io.github.psd2live.format.eval.isDense
+import io.github.psd2live.format.eval.meshGridDefaultDeltas
+import io.github.psd2live.format.eval.scalarAt
+import io.github.psd2live.format.eval.withKeyInserted
+import io.github.psd2live.format.eval.withParameterCreated
+import io.github.psd2live.format.eval.withParameterKeys
+import io.github.psd2live.format.model.*
 
 /**
  * Writes baked simulations back onto a rebuilt rig, after the swings: adds the static corrections to the
@@ -35,14 +37,14 @@ object SimGenerator {
     const val AUTO_BLEND_CELLS = 64L
 
     fun apply(
-        model: PuppetModel,
+        model: RigIR,
         sims: List<RigSimEdit>,
-        physicsFolderId: ParameterGroupId = physicsGroupId,
+        physicsFolderId: String = physicsGroupId,
         physicsFolderName: String? = null,
-    ): PuppetModel =
+    ): RigIR =
         sims.fold(model) { current, sim -> applyOne(current, sim, physicsFolderId, physicsFolderName).first }
 
-    fun issues(model: PuppetModel, sim: RigSimEdit): List<String> = applyOne(model, sim).second
+    fun issues(model: RigIR, sim: RigSimEdit): List<String> = applyOne(model, sim).second
 
     /** `ParamSim<id>_<k>` for mode [k] (1-based). */
     fun parameterId(sim: RigSimEdit, k: Int) = "ParamSim${SwingGenerator.asciiStem(sim.id)}_$k"
@@ -96,9 +98,9 @@ object SimGenerator {
         return SimBakedAxis(sim.outputId(axis.parameter), FloatArray(axis.keys.size) { axis.keys[it] * stretch },
             if (gain == 1f) axis.offsets else axis.offsets.mapValues { (_, per) -> per.map { form -> FloatArray(form.size) { form[it] * gain } } },
             axis.limits.map { limit ->
-                val source = limit.parameterId.raw
+                val source = limit.parameter
                 val sourceStretch = sim.outputRange(source) / MODE_RANGE
-                BlendWeightLimit(ParameterId(sim.outputId(source)), limit.points.map { it.copy(value = it.value * sourceStretch) })
+                BlendLimit(sim.outputId(source), limit.points.map { it.copy(value = it.value * sourceStretch) })
             }, axis.normalWeight)
     }
 
@@ -106,10 +108,10 @@ object SimGenerator {
     fun simulationOf(groupId: String, sims: List<RigSimEdit>): RigSimEdit? = sims.firstOrNull { sim -> sim.bake?.pendulums.orEmpty().any { it.id == groupId } }
 
     /** [pose] without the parameters [sim]'s bake drives, so they sit at their defaults under the live simulation. */
-    fun withoutModes(pose: Map<ParameterId, Float>, sim: RigSimEdit): Map<ParameterId, Float> {
+    fun withoutModes(pose: Map<String, Float>, sim: RigSimEdit): Map<String, Float> {
         if (sim.bake == null) return pose
         val owned = sim.outputParameters.toSet()
-        return pose.filterKeys { it.raw !in owned }
+        return pose.filterKeys { it !in owned }
     }
 
     /**
@@ -117,32 +119,32 @@ object SimGenerator {
      * version reads them, so left to choose, blend shapes are used only where the axes would multiply a
      * target's keyforms past [AUTO_BLEND_CELLS].
      */
-    fun usesBlendShapes(model: PuppetModel, sim: RigSimEdit): Boolean {
-        if (!model.runtimeTarget.supports(RuntimeFeature.MeshWarpBlendShapes)) return false
+    fun usesBlendShapes(model: RigIR, sim: RigSimEdit): Boolean {
+        if (!RuntimeTarget.valueOf(model.authoring.runtime).supports(RuntimeFeature.MeshWarpBlendShapes)) return false
         sim.blendShapes?.let { return it }
         if (sim.bake?.modes?.any { it.axis.limits.isNotEmpty() } == true) return true
         val modes = sim.bake?.modes?.map { it.axis.keys.size } ?: List(sim.modes) { sim.keys }
-        val own = (sim.bake?.parameters ?: (1..sim.modes).map { parameterId(sim, it) }).map { ParameterId(sim.outputId(it)) }.toSet()
+        val own = (sim.bake?.parameters ?: (1..sim.modes).map { parameterId(sim, it) }).map { sim.outputId(it) }.toSet()
         val added = modes.fold(1L) { n, keys -> n * keys }
         return sim.targets.any { target ->
-            val grid = model.drawables.firstOrNull { it.id.raw == target }?.geometryGrid
-            val cells = grid?.axes?.filter { it.parameterId !in own }?.fold(1L) { n, axis -> n * axis.keys.size } ?: 1L
+            val grid = model.meshes.firstOrNull { it.id == target }?.offsets
+            val cells = grid?.axes?.filter { it.parameter !in own }?.fold(1L) { n, axis -> n * axis.keys.size } ?: 1L
             cells * added > AUTO_BLEND_CELLS
         }
     }
 
-    private val physicsGroupId = ParameterGroupId(ModifierParameterGroups.PHYSICS)
+    private const val physicsGroupId = ModifierParameterGroups.PHYSICS
 
     /**
      * [ids] moved from the root of the parameter tree to [folderId], wherever the user has put it,
      * or creates [folderId] in canonical order when [folderName] is supplied.
      */
     private fun withPhysicsGroup(
-        model: PuppetModel,
-        ids: List<ParameterId>,
-        folderId: ParameterGroupId = physicsGroupId,
+        model: RigIR,
+        ids: List<String>,
+        folderId: String = physicsGroupId,
         folderName: String? = null,
-    ): PuppetModel {
+    ): RigIR {
         if (ids.isEmpty()) return model
         val moved = ids.toSet()
         var placed = false
@@ -163,10 +165,10 @@ object SimGenerator {
         if (placed) return model.copy(parameterTree = tree)
         if (folderName == null) return model
         val group = ParameterNode.Group(folderId, folderName, true, ids.map { ParameterNode.Param(it) })
-        val rank = ModifierParameterGroups.canonicalRank(folderId.raw)
+        val rank = ModifierParameterGroups.canonicalRank(folderId)
         val inserted = if (rank == null) tree + group else {
             val index = tree.indexOfFirst { node ->
-                node is ParameterNode.Group && (ModifierParameterGroups.canonicalRank(node.id.raw)?.let { it > rank } == true)
+                node is ParameterNode.Group && (ModifierParameterGroups.canonicalRank(node.id)?.let { it > rank } == true)
             }
             if (index < 0) tree + group else tree.toMutableList().apply { add(index, group) }
         }
@@ -174,18 +176,18 @@ object SimGenerator {
     }
 
     fun applyOne(
-        model: PuppetModel,
+        model: RigIR,
         sim: RigSimEdit,
-        physicsFolderId: ParameterGroupId = physicsGroupId,
+        physicsFolderId: String = physicsGroupId,
         physicsFolderName: String? = null,
-    ): Pair<PuppetModel, List<String>> {
+    ): Pair<RigIR, List<String>> {
         val bake = sim.bake?.takeIf { sim.enabled } ?: return model to emptyList()
         val issues = ArrayList<String>()
         var current = model
         val blend = usesBlendShapes(model, sim)
         val vertical = verticalParameterId(sim)
         val sideways = bake.modes.count { it.axis.parameter != vertical }
-        val created = ArrayList<ParameterId>()
+        val created = ArrayList<String>()
         val modes = bake.modes.map { mode ->
             val axis = written(sim, mode.axis)
             if (blend || axis.normalWeight == 1f) axis else axis.withMeshOffsets(axis.offsets.mapValues { (_, forms) ->
@@ -195,46 +197,47 @@ object SimGenerator {
         for ((k, mode) in bake.modes.withIndex()) {
             val baked = mode.axis.parameter
             val keys = modes[k].keys
-            val id = ParameterId(modes[k].parameter)
+            val id = modes[k].parameter
             if (current.parameters.any { it.id == id }) continue
             val name = sim.outputNames[baked] ?: defaultParameterName(sim, baked, k, sideways)
-            current = current.withParameterCreated(id, name, if (blend) ParameterKind.BLEND_SHAPE else ParameterKind.NORMAL)
+            current = current.withParameterCreated(id, name, blend)
             created += id
             current = current.copy(parameters = current.parameters.map {
                 if (it.id != id) it
-                else it.copy(min = keys.first(), max = keys.last(), default = 0f, keys = if (blend) keys.toList() else it.keys)
+                else it.copy(min = keys.first(), max = keys.last(), default = 0f, keys = if (blend) Floats.of(keys) else it.keys)
             })
         }
         current = withPhysicsGroup(current, created, physicsFolderId, physicsFolderName)
         // Static corrections first: blend shapes add to the grid as it is at the default pose. The modes
         // swing as far as the simulation times their gain, over their output range; the statics stay exact.
         for (axis in bake.statics + modes) {
-            val parameter = current.parameters.firstOrNull { it.id.raw == axis.parameter }
+            val parameter = current.parameters.firstOrNull { it.id == axis.parameter }
             if (parameter == null) { issues += "${sim.id}: parameter ${axis.parameter} no longer exists"; continue }
             val asBlend = blend && axis !in bake.statics
-            if (parameter.kind != (if (asBlend) ParameterKind.BLEND_SHAPE else ParameterKind.NORMAL)) {
+            if (parameter.blend != asBlend) {
                 issues += "${sim.id}: ${axis.parameter} is not a ${if (asBlend) "blend shape" else "normal"} parameter"; continue
             }
             for ((mesh, count) in bake.vertexCounts) {
                 val offsets = axis.offsets[mesh] ?: continue
-                val drawable = current.drawables.firstOrNull { it.id.raw == mesh }
-                val target = drawable?.mesh
+                val drawable = current.meshes.firstOrNull { it.id == mesh }
+                val target = drawable?.geometry
                 if (target == null) { issues += "${sim.id}: mesh $mesh not found"; continue }
-                if (target.vertexCount != count || offsets.any { it.size != count * 2 }) {
+                val vertexCount = target.positions.size / 2
+                if (vertexCount != count || offsets.any { it.size != count * 2 }) {
                     issues += "${sim.id}: $mesh was remeshed since the bake"; continue
                 }
-                val next = if (asBlend) drawable.copy(blendShapes = drawable.blendShapes.filter { it.parameterId != parameter.id } +
+                val next = if (asBlend) drawable.copy(shapes = drawable.shapes.filter { it.parameter != parameter.id } +
                     blendBinding(current, drawable, parameter.id, axis, mesh))
                 else {
-                    val grid = drawable.geometryGrid ?: KeyformGrid(emptyList(), listOf(KeyformCell(intArrayOf(), MeshDeltaForm(FloatArray(count * 2)))))
+                    val grid = drawable.offsets ?: KeyGrid.single(MeshOffsets(Floats.wrap(FloatArray(count * 2))))
                     val cells = withOffsets(grid, parameter, axis, mesh)?.takeIf { it.cells.size <= MAX_CELLS }
                     if (cells == null) { issues += "${sim.id}: $mesh keyforms cannot take ${axis.parameter}"; continue }
-                    drawable.copy(geometryGrid = cells)
+                    drawable.copy(offsets = cells)
                 }
-                current = current.copy(drawables = current.drawables.map { if (it.id == drawable.id) next else it })
+                current = current.copy(meshes = current.meshes.map { if (it.id == drawable.id) next else it })
             }
             val authored = current.parameters.single { it.id == parameter.id }.keys
-            if (authored != null) current = current.withParameterKeys(parameter.id, (authored + axis.keys.toList()).distinct().sorted())
+            if (authored != null) current = current.withParameterKeys(parameter.id, (authored.shared().toList() + axis.keys.toList()).distinct().sorted())
         }
         return current to issues.distinct()
     }
@@ -243,21 +246,21 @@ object SimGenerator {
      * [axis]'s offsets as a blend shape on [drawable]: each key's form is the grid at the default pose plus
      * the offsets, with the channels as they are there, so only the shape moves.
      */
-    private fun blendBinding(model: PuppetModel, drawable: Drawable, parameter: ParameterId, axis: SimBakedAxis, mesh: String): BlendShapeBinding<MeshForm> {
+    private fun blendBinding(model: RigIR, drawable: Mesh, parameter: String, axis: SimBakedAxis, mesh: String): BlendBinding<MeshShape> {
         val defaults = model.parameters.associate { it.id to it.default }
-        val defaultValue: (ParameterId) -> Float = { defaults[it] ?: 0f }
-        val count = drawable.mesh!!.vertexCount * 2
+        val defaultValue: (String) -> Float = { defaults[it] ?: 0f }
+        val count = drawable.geometry!!.positions.size
         val reference = meshGridDefaultDeltas(drawable, defaultValue) ?: FloatArray(count)
-        val drawOrder = drawable.channelGrids.scalarAt(FormChannel.DRAW_ORDER, drawable.drawOrder.toFloat(), defaultValue)
-        val opacity = drawable.channelGrids.scalarAt(FormChannel.OPACITY, drawable.opacity, defaultValue)
-        val multiply = drawable.channelGrids.colorAt(FormChannel.MULTIPLY_COLOR, drawable.multiplyColor, defaultValue)
-        val screen = drawable.channelGrids.colorAt(FormChannel.SCREEN_COLOR, drawable.screenColor, defaultValue)
+        val drawOrder = drawable.channels.scalarAt(Channel.DRAW_ORDER, drawable.drawOrder, defaultValue)
+        val opacity = drawable.channels.scalarAt(Channel.OPACITY, drawable.opacity, defaultValue)
+        val multiply = drawable.channels.colorAt(Channel.MULTIPLY_COLOR, drawable.multiply, defaultValue)
+        val screen = drawable.channels.colorAt(Channel.SCREEN_COLOR, drawable.screen, defaultValue)
         val neutral = axis.keys.indexOfFirst { it == 0f }
-        val limits = axis.limits.filter { limit -> model.parameters.any { it.id == limit.parameterId } }
-        return BlendShapeBinding(parameter, axis.keys.copyOf(), neutral, axis.keys.indices.map { k ->
+        val limits = axis.limits.filter { limit -> model.parameters.any { it.id == limit.parameter } }
+        return BlendBinding(parameter, Floats.of(axis.keys), neutral, axis.keys.indices.map { k ->
             if (k == neutral) null else {
                 val add = axis.offsets.getValue(mesh)[k]
-                MeshForm(FloatArray(count) { reference[it] + add[it] }, drawOrder, opacity, multiply, screen)
+                MeshShape(Floats.wrap(FloatArray(count) { reference[it] + add[it] }), drawOrder, opacity, multiply, screen)
             }
         }, limits)
     }
@@ -267,25 +270,25 @@ object SimGenerator {
      * its offsets added; an axis the grid already has gains the baked keys and every cell adds the offsets
      * at its key, so what was keyed there before is kept.
      */
-    fun withOffsets(grid: KeyformGrid<MeshDeltaForm>, parameter: Parameter, axis: SimBakedAxis, mesh: String): KeyformGrid<MeshDeltaForm>? {
+    fun withOffsets(grid: KeyGrid<MeshOffsets>, parameter: Parameter, axis: SimBakedAxis, mesh: String): KeyGrid<MeshOffsets>? {
         if (!grid.isDense) return null
-        val count = grid.cells.first().form.positionDeltas.size
+        val count = grid.cells.first().form.deltas.size
         var next = grid
         var index = next.axisIndexOf(parameter.id)
         if (index < 0) {
-            val cells = ArrayList<KeyformCell<MeshDeltaForm>>(next.cells.size * axis.keys.size)
-            for (k in axis.keys.indices) for (cell in next.cells) cells += KeyformCell(cell.coordinate + k, cell.form)
-            next = KeyformGrid(next.axes + KeyformAxis(parameter.id, axis.keys.copyOf()), cells)
+            val cells = ArrayList<KeyCell<MeshOffsets>>(next.cells.size * axis.keys.size)
+            for (k in axis.keys.indices) for (cell in next.cells) cells += KeyCell(Ints.wrap(cell.coordinate.shared() + k), cell.form)
+            next = KeyGrid(next.axes + KeyAxis(parameter.id, Floats.of(axis.keys)), cells)
             index = next.axes.size - 1
         } else {
-            for (key in axis.keys) next = next.withKeyInserted(parameter.id, key, MeshDeltaInterpolator)
+            for (key in axis.keys) next = next.withKeyInserted(parameter.id, key, MeshOffsetsInterpolator)
         }
         val keys = next.axes[index].keys
-        return KeyformGrid(next.axes, next.cells.map { cell ->
+        return KeyGrid(next.axes, next.cells.map { cell ->
             val add = axis.at(mesh, keys[cell.coordinate[index]]) ?: return null
             if (add.size != count) return null
-            val base = cell.form.positionDeltas
-            KeyformCell(cell.coordinate, MeshDeltaForm(FloatArray(count) { base[it] + add[it] }))
+            val base = cell.form.deltas.shared()
+            KeyCell(cell.coordinate, MeshOffsets(Floats.wrap(FloatArray(count) { base[it] + add[it] })))
         })
     }
 }

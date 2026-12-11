@@ -4,23 +4,22 @@ import io.github.psd2live.algorithms.binding.Bounds
 import io.github.psd2live.algorithms.binding.ScaffoldArms
 import io.github.psd2live.algorithms.binding.ScaffoldMesh
 import io.github.psd2live.algorithms.binding.ScaffoldMesh.Geometry
-import org.umamo.runtime.model.DeformerId
 import kotlin.test.*
 
 class ScaffoldMeshTest {
-    private val parent = ScaffoldArms.Parent(DeformerId("parent"), Bounds(0f, 0f, 100f, 100f))
+    private val parent = ScaffoldArms.Parent("parent", Bounds(0f, 0f, 100f, 100f))
     private val raw = ScaffoldMesh.RawMesh(floatArrayOf(0.1f, 20f, 1f, 0f, 2f, 4f),
         floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f), intArrayOf(0, 1, 2))
 
     @Test fun normalizesSourcePointsAndPreservesTopologyWithoutAddingAxes() {
         val (mesh, grid) = ScaffoldMesh.build(raw, parent, Geometry.Zero)
-        assertNotSame(raw.rigPositions, mesh.positions)
-        assertSame(raw.atlasUvs, mesh.uvs)
-        assertSame(raw.triangles, mesh.indices)
-        assertContentEquals(raw.rigPositions.map { it / 100f }.toFloatArray(), mesh.positions)
+        assertNotSame(raw.rigPositions, mesh.positions.shared())
+        assertSame(raw.atlasUvs, mesh.uvs.shared())
+        assertSame(raw.triangles, mesh.indices.shared())
+        assertContentEquals(raw.rigPositions.map { it / 100f }.toFloatArray(), mesh.positions.shared())
         assertTrue(grid.axes.isEmpty())
-        assertTrue(grid.cells.single().coordinate.isEmpty())
-        assertContentEquals(FloatArray(raw.rigPositions.size), grid.cells.single().form.positionDeltas)
+        assertTrue(grid.cells.single().coordinate.size == 0)
+        assertContentEquals(FloatArray(raw.rigPositions.size), grid.cells.single().form.deltas.shared())
     }
 
     @Test fun openEyeAndRestBrowKeepSignedZeroDeltas() {
@@ -55,5 +54,5 @@ class ScaffoldMeshTest {
     }
 
     private fun deltas(geometry: Geometry): FloatArray =
-        ScaffoldMesh.build(raw, parent, geometry).second.cells.single().form.positionDeltas
+        ScaffoldMesh.build(raw, parent, geometry).second.cells.single().form.deltas.shared()
 }

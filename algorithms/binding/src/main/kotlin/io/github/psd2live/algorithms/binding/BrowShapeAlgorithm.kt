@@ -1,16 +1,12 @@
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*
+import io.github.psd2live.format.eval.VertexSource
 import io.github.psd2live.format.model.*
-import io.github.psd2live.bridge.PuppetIr
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.float
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import org.umamo.edit.VertexSource
-import org.umamo.runtime.model.KeyformGrid
-import org.umamo.runtime.model.MeshDeltaForm
-import org.umamo.runtime.model.ParameterId
 
 /** Binds the angle sweep, sideways motion and arch to the fitted brow's source vertices. */
 class BrowShapeAlgorithm : ReadingModifierAlgorithmPlugin {
@@ -63,9 +59,9 @@ class BrowShapeAlgorithm : ReadingModifierAlgorithmPlugin {
         checkpoint: () -> Unit,
     ): Mesh {
         val side = if (target.fit.side == Side.LEFT) "L" else "R"
-        val height = ParameterId("ParamBrow${side}Y")
-        val angle = ParameterId("ParamBrow${side}Angle")
-        require(input.parameter(height.raw)?.let { it.min == -1f && it.max == 1f && it.default == 0f && !it.blend } == true)
+        val height = "ParamBrow${side}Y"
+        val angle = "ParamBrow${side}Angle"
+        require(input.parameter(height)?.let { it.min == -1f && it.max == 1f && it.default == 0f && !it.blend } == true)
         val raw = target.raw
         val geometry = requireNotNull(mesh.geometry)
         val positions = FloatArray(raw.rigPositions.size) { i ->
@@ -83,44 +79,36 @@ class BrowShapeAlgorithm : ReadingModifierAlgorithmPlugin {
         require(parentOk && posOk && uvOk && idxOk) { "Brow shape v2 requires the fitted source mesh and parent frame" }
 
         val travel = target.eye?.let { it.opening * it.width * lift } ?: (target.fit.length * .25f * lift / .45f)
-        val prior = BrowRig(target.fit, travel, BrowOptions(), checkpoint).grid(raw.rigPositions, target.frame, height, angle)
-        val expectedOffsets = offsets(prior)
+        val expectedOffsets = BrowRig(target.fit, travel, BrowOptions(), checkpoint).grid(raw.rigPositions, target.frame, height, angle)
         val extraAxes = mesh.offsets != expectedOffsets &&
             expectedOffsets.axes.all { axis -> mesh.offsets?.axes?.any { it.parameter == axis.parameter } == true }
         require((mesh.offsets == expectedOffsets || extraAxes) && mesh.shapes.isEmpty() && mesh.channels.isEmpty()) {
             "Brow shape v2 requires the unedited fitted height grid, without earlier mesh motion or drawing tracks"
         }
         val rig = BrowRig(target.fit, travel, BrowOptions(shape = true, shapeStrength = strength), checkpoint)
-        val grid = rig.grid(raw.rigPositions, target.frame, height, angle)
-        val afterOffsets = offsets(grid)
+        val afterOffsets = rig.grid(raw.rigPositions, target.frame, height, angle)
         val mergedOffsets = if (!extraAxes) afterOffsets else {
             // Residual composition samples only declared live parameters. The angle is new
             // in this change, so resolving solely against input silently drops its motion.
             val parameters = input.parameters + addedParameters
             val branch = input.parentsOfMesh(mesh.id)
-            val current = PuppetIr.toPuppet(RigIR(input.canvas, parameters, deformers = branch, meshes = listOf(mesh)))
+            val current = RigIR(input.canvas, parameters, deformers = branch, meshes = listOf(mesh))
             val canonical = mesh.copy(geometry = geometry.copy(positions = Floats.wrap(positions)), offsets = null, shapes = emptyList(), channels = emptyMap())
-            val stationary = BindingProjection.retain(PuppetIr.toPuppet(RigIR(input.canvas, input.parameters,
-                deformers = branch, meshes = listOf(canonical))), emptySet(), checkpoint = checkpoint)
-            fun projection(offsets: KeyGrid<MeshOffsets>) = stationary.copy(parameters = current.parameters, drawables =
-                PuppetIr.toPuppet(RigIR(input.canvas, parameters, meshes = listOf(canonical.copy(offsets = offsets)))).drawables)
-            val drawable = current.drawables.single()
+            val stationary = BindingProjection.retain(RigIR(input.canvas, input.parameters,
+                deformers = branch, meshes = listOf(canonical)), emptySet(), checkpoint = checkpoint)
+            fun projection(offsets: KeyGrid<MeshOffsets>) = stationary.copy(parameters = current.parameters,
+                meshes = listOf(canonical.copy(offsets = offsets)))
             val vertices = List(positions.size / 2) { VertexSource.FromOld(it) }
-            GeometryResidual.geometry(current, projection(expectedOffsets), projection(afterOffsets), drawable.id, vertices, vertices, checkpoint)?.let(::offsets)
+            GeometryResidual.geometry(current, projection(expectedOffsets), projection(afterOffsets), mesh.id, vertices, vertices, checkpoint)
         }
-        val shapes = rig.shapes(raw.rigPositions, target.frame, ParameterId("ParamBrow${side}X"),
-            ParameterId("ParamBrow${side}Form"), EyeModules.open(target.fit.side), wide = false).map { shape ->
-            BlendBinding(shape.parameterId.raw, Floats.wrap(shape.keys), shape.neutralIndex, shape.forms.map { form ->
-                form?.let { MeshShape(Floats.wrap(it.positionDeltas), mesh.drawOrder, mesh.opacity, mesh.multiply, mesh.screen) }
+        val shapes = rig.shapes(raw.rigPositions, target.frame, "ParamBrow${side}X",
+            "ParamBrow${side}Form", EyeModules.open(target.fit.side), wide = false).map { shape ->
+            shape.copy(shapes = shape.shapes.map { form ->
+                form?.let { MeshShape(it.deltas, mesh.drawOrder, mesh.opacity, mesh.multiply, mesh.screen) }
             })
         }
         return mesh.copy(offsets = mergedOffsets, shapes = shapes)
     }
-
-    private fun offsets(grid: KeyformGrid<MeshDeltaForm>) = KeyGrid(
-        grid.axes.map { KeyAxis(it.parameterId.raw, Floats.wrap(it.keys)) },
-        grid.cells.map { KeyCell(Ints.wrap(it.coordinate), MeshOffsets(Floats.wrap(it.form.positionDeltas))) },
-    )
 
     private fun value(config: JsonObject, key: String, default: Float, range: ClosedFloatingPointRange<Float>): Float =
         ((config["values"]?.jsonObject?.get(key)?.jsonPrimitive?.float ?: default) / 100f).also {

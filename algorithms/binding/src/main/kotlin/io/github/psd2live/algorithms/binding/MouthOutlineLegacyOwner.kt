@@ -1,15 +1,22 @@
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierSourceBounds
-import io.github.psd2live.bridge.PuppetIr
-import org.umamo.edit.VertexSource
-import org.umamo.runtime.model.*
+import io.github.psd2live.format.eval.VertexSource
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.Ints
+import io.github.psd2live.format.model.KeyAxis
+import io.github.psd2live.format.model.KeyCell
+import io.github.psd2live.format.model.KeyGrid
+import io.github.psd2live.format.model.Mesh
+import io.github.psd2live.format.model.MeshGeometry
+import io.github.psd2live.format.model.MeshOffsets
+import io.github.psd2live.format.model.RigIR
 import kotlin.math.abs
 
 /** Legacy opening motion and the geometry correction on an authored tessellation. */
 object MouthOutlineLegacyOwner {
-    private val form = ParameterId("ParamMouthForm")
-    private val open = ParameterId("ParamMouthOpenY")
+    private const val form = "ParamMouthForm"
+    private const val open = "ParamMouthOpenY"
 
     fun grid(
         points: FloatArray,
@@ -17,7 +24,7 @@ object MouthOutlineLegacyOwner {
         motion: MouthOutlineMotion,
         exactClose: Boolean,
         checkpoint: () -> Unit = {},
-    ): KeyformGrid<MeshDeltaForm> {
+    ): KeyGrid<MeshOffsets> {
         val forms = floatArrayOf(-1f, 0f, 1f)
         val openings = floatArrayOf(0f, 0.5f, 1f)
         val width = (frame.right - frame.left).coerceAtLeast(1e-4f)
@@ -32,10 +39,10 @@ object MouthOutlineLegacyOwner {
                     offsets[i] = (x - points[i]) / width
                     offsets[i + 1] = (y - points[i + 1]) / height
                 }
-                add(KeyformCell(intArrayOf(f, o), MeshDeltaForm(offsets)))
+                add(KeyCell(Ints.values(f, o), meshOffsets(offsets)))
             }
         }
-        return KeyformGrid(listOf(KeyformAxis(form, forms), KeyformAxis(open, openings)), cells)
+        return KeyGrid(listOf(KeyAxis(form, Floats.wrap(forms)), KeyAxis(open, Floats.wrap(openings))), cells)
     }
 
     /**
@@ -45,49 +52,54 @@ object MouthOutlineLegacyOwner {
      * automatic motion changes, with both native surfaces sampled at the authored UVs.
      */
     fun merge(
-        model: PuppetModel,
-        actual: Drawable,
-        previous: Drawable,
-        desired: Drawable,
+        model: RigIR,
+        actual: Mesh,
+        previous: Mesh,
+        desired: Mesh,
         preserveTopology: Boolean,
         checkpoint: () -> Unit = {},
-    ): Drawable {
+    ): Mesh {
         require(actual.id == previous.id && actual.id == desired.id)
-        require(actual.parentDeformerId == previous.parentDeformerId && actual.parentDeformerId == desired.parentDeformerId)
-        require(previous.blendShapes.isEmpty() && desired.blendShapes.isEmpty()) {
+        require(actual.parent == previous.parent && actual.parent == desired.parent)
+        require(previous.shapes.isEmpty() && desired.shapes.isEmpty()) {
             "Legacy outline owner does not generate blend shapes"
         }
-        val mesh = requireNotNull(actual.mesh)
-        val old = requireNotNull(previous.mesh)
-        val next = requireNotNull(desired.mesh)
-        if (!preserveTopology && actual.blendShapes.isEmpty() &&
-            mesh.positions.contentEquals(old.positions) && mesh.uvs.contentEquals(old.uvs) &&
-            mesh.indices.contentEquals(old.indices) && PuppetIr.meshToIr(actual).offsets == PuppetIr.meshToIr(previous).offsets
-        ) return actual.copy(mesh = next, geometryGrid = desired.geometryGrid)
+        val mesh = requireNotNull(actual.geometry)
+        val old = requireNotNull(previous.geometry)
+        val next = requireNotNull(desired.geometry)
+        if (!preserveTopology && actual.shapes.isEmpty() &&
+            mesh.positions == old.positions && mesh.uvs == old.uvs &&
+            mesh.indices == old.indices && actual.offsets == previous.offsets
+        ) return actual.copy(geometry = next, offsets = desired.offsets)
 
-        val local = model.copy(drawables = listOf(actual.copy(parentDeformerId = null)), deformers = emptyList(), glues = emptyList())
-        val oldProjection = local.copy(drawables = listOf(previous.copy(parentDeformerId = null)))
-        val newProjection = local.copy(drawables = listOf(desired.copy(parentDeformerId = null)))
+        val local = model.copy(meshes = listOf(actual.copy(parent = null)), deformers = emptyList(), glues = emptyList())
+        val oldProjection = local.copy(meshes = listOf(previous.copy(parent = null)))
+        val newProjection = local.copy(meshes = listOf(desired.copy(parent = null)))
         val geometry = GeometryResidual.geometry(local, oldProjection, newProjection, actual.id,
             sources(old, mesh, checkpoint), sources(next, mesh, checkpoint), checkpoint)
-        return actual.copy(geometryGrid = geometry)
+        return actual.copy(offsets = geometry)
     }
 
-    private fun sources(from: DrawableMesh, to: DrawableMesh, checkpoint: () -> Unit): List<VertexSource> {
-        if (from.uvs.contentEquals(to.uvs)) return List(to.vertexCount) { VertexSource.FromOld(it) }
-        return List(to.vertexCount) { vertex ->
+    private fun sources(from: MeshGeometry, to: MeshGeometry, checkpoint: () -> Unit): List<VertexSource> {
+        val fromUvs = from.uvs.shared()
+        val fromIndices = from.indices.shared()
+        val fromCount = fromUvs.size / 2
+        val toUvs = to.uvs.shared()
+        val toCount = toUvs.size / 2
+        if (fromUvs.contentEquals(toUvs)) return List(toCount) { VertexSource.FromOld(it) }
+        return List(toCount) { vertex ->
             checkpoint()
-            val x = to.uvs[vertex * 2]
-            val y = to.uvs[vertex * 2 + 1]
-            val nearest = (0 until from.vertexCount).minBy { index ->
-                val dx = from.uvs[index * 2] - x
-                val dy = from.uvs[index * 2 + 1] - y
+            val x = toUvs[vertex * 2]
+            val y = toUvs[vertex * 2 + 1]
+            val nearest = (0 until fromCount).minBy { index ->
+                val dx = fromUvs[index * 2] - x
+                val dy = fromUvs[index * 2 + 1] - y
                 dx * dx + dy * dy
             }
-            if (abs(from.uvs[nearest * 2] - x) <= 1e-7f && abs(from.uvs[nearest * 2 + 1] - y) <= 1e-7f) {
+            if (abs(fromUvs[nearest * 2] - x) <= 1e-7f && abs(fromUvs[nearest * 2 + 1] - y) <= 1e-7f) {
                 VertexSource.FromOld(nearest)
             } else {
-                val point = BindingPaths.bind(from.uvs, from.indices, x, y)
+                val point = BindingPaths.bind(fromUvs, fromIndices, x, y)
                 if (minOf(point.wa, point.wb, point.wc) < -1e-4f) VertexSource.FromOld(nearest)
                 else {
                     val a = point.wa.coerceAtLeast(0f)

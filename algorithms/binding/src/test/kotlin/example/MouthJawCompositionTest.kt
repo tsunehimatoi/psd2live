@@ -1,14 +1,11 @@
 package example
 
 import io.github.psd2live.algorithms.binding.*
-import io.github.psd2live.bridge.PuppetIr
 import io.github.psd2live.core.modifier.*
+import io.github.psd2live.format.eval.IrDeformationEvaluator
+import io.github.psd2live.format.eval.meshGridDefaultDeltas
 import io.github.psd2live.format.model.*
 import kotlinx.serialization.json.*
-import org.umamo.runtime.eval.meshGridDefaultDeltas
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.ParameterId
 import kotlin.test.*
 
 class MouthJawCompositionTest {
@@ -55,13 +52,13 @@ class MouthJawCompositionTest {
         val result = MouthJawAlgorithm().changes(ModifierEvaluationInput(source, context), instance) {}.apply(source)
         assertTrue(result.deformers.isEmpty())
         assertEquals(source.parameters, result.parameters)
-        val before = PuppetIr.toPuppet(source).drawables.single()
-        val after = PuppetIr.toPuppet(result).drawables.single()
+        val before = source.meshes.single()
+        val after = result.meshes.single()
         for (x in listOf(0f, .23f, .5f, 1f)) for (y in listOf(0f, .61f, 1f)) {
             fun sample(open: Float) = requireNotNull(meshGridDefaultDeltas(after) {
-                when (it.raw) { "Turn" -> x; "Expression" -> y; else -> open }
+                when (it) { "Turn" -> x; "Expression" -> y; else -> open }
             })
-            val original = requireNotNull(meshGridDefaultDeltas(before) { if (it.raw == "Turn") x else y })
+            val original = requireNotNull(meshGridDefaultDeltas(before) { if (it == "Turn") x else y })
             val closed = sample(0f)
             val opened = sample(1f)
             original.indices.forEach { assertEquals(original[it], closed[it], 1e-6f) }
@@ -94,13 +91,13 @@ class MouthJawCompositionTest {
         assertEquals(authored, baseline.meshes.single().shapes.single())
         val edited = stronger.meshes.single().shapes.single()
         assertEquals(keys, edited.keys)
-        val baselineDrawable = PuppetIr.toPuppet(baseline).drawables.single()
-        val strongerDrawable = PuppetIr.toPuppet(stronger).drawables.single()
-        fun openDeltas(drawable: org.umamo.runtime.model.Drawable) = requireNotNull(meshGridDefaultDeltas(drawable) {
-            when (it.raw) { "ParamMouthOpenY" -> 1f; "Turn" -> .37f; "Expression" -> .61f; else -> 0f }
+        val baselineMesh = baseline.meshes.single()
+        val strongerMesh = stronger.meshes.single()
+        fun openDeltas(mesh: Mesh) = requireNotNull(meshGridDefaultDeltas(mesh) {
+            when (it) { "ParamMouthOpenY" -> 1f; "Turn" -> .37f; "Expression" -> .61f; else -> 0f }
         })
-        val before = openDeltas(baselineDrawable)
-        val after = openDeltas(strongerDrawable)
+        val before = openDeltas(baselineMesh)
+        val after = openDeltas(strongerMesh)
         for (index in 1..2) {
             val original = authored.shapes[index]!!
             val changed = edited.shapes[index]!!
@@ -108,10 +105,9 @@ class MouthJawCompositionTest {
             for (i in before.indices)
                 assertEquals(original.deltas[i] + (after[i] - before[i]) * 1.2f * keys[index], changed.deltas[i], 1e-6f)
         }
-        val evaluator = CpuDeformationEvaluator()
-        val pose = mapOf(ParameterId("ParamJawOpen") to 1f)
-        val oldWorld = evaluator.evaluate(PuppetIr.toPuppet(baseline), pose).worldPositions.getValue(DrawableId("face"))
-        val newWorld = evaluator.evaluate(PuppetIr.toPuppet(stronger), pose).worldPositions.getValue(DrawableId("face"))
+        val pose = mapOf("ParamJawOpen" to 1f)
+        val oldWorld = IrDeformationEvaluator.evaluate(baseline, pose).worldPositions.getValue("face")
+        val newWorld = IrDeformationEvaluator.evaluate(stronger, pose).worldPositions.getValue("face")
         assertTrue(kotlin.math.abs(oldWorld[5] - newWorld[5]) > .03f)
         assertEquals(stronger, build(25), "Replaying from the same source must not accumulate the share adjustment")
     }
@@ -128,16 +124,13 @@ class MouthJawCompositionTest {
         assertEquals(289, grid.cells.size)
         assertTrue(grid.cells.flatMap { it.form.deltas.shared().toList() }.all(Float::isFinite))
         assertTrue(result.deformers.any { it.id == result.meshes.single().parent })
-        val evaluator = CpuDeformationEvaluator()
-        val before = PuppetIr.toPuppet(source)
-        val after = PuppetIr.toPuppet(result)
         for (x in listOf(0f, .37f, 1f)) for (y in listOf(0f, .61f, 1f)) {
-            val pose = mapOf(ParameterId("Turn") to x, ParameterId("Expression") to y)
-            val original = evaluator.evaluate(before, pose).worldPositions.getValue(DrawableId("face"))
-            val closed = evaluator.evaluate(after, pose).worldPositions.getValue(DrawableId("face"))
+            val pose = mapOf("Turn" to x, "Expression" to y)
+            val original = IrDeformationEvaluator.evaluate(source, pose).worldPositions.getValue("face")
+            val closed = IrDeformationEvaluator.evaluate(result, pose).worldPositions.getValue("face")
             original.indices.forEach { assertEquals(original[it], closed[it], 1e-5f) }
-            val opened = evaluator.evaluate(after, pose + (ParameterId("ParamMouthOpenY") to 1f))
-                .worldPositions.getValue(DrawableId("face"))
+            val opened = IrDeformationEvaluator.evaluate(result, pose + ("ParamMouthOpenY" to 1f))
+                .worldPositions.getValue("face")
             assertTrue(kotlin.math.abs(opened[5] - closed[5]) > .025f)
         }
     }

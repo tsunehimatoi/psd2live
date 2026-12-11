@@ -1,12 +1,10 @@
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*
-import io.github.psd2live.format.model.RigIR
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.format.model.*
 import kotlinx.serialization.json.float
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import org.umamo.runtime.model.*
 
 /** The height-only fitted base. Angle, form, blink and spring belong to their own modifiers. */
 class BrowFittedAlgorithm : ChangingModifierAlgorithmPlugin {
@@ -22,24 +20,23 @@ class BrowFittedAlgorithm : ChangingModifierAlgorithmPlugin {
             "Fitted brow requires its captured eye measurements provider"
         }
         val targets = instance.targets.mapTo(hashSetOf()) { it.id }
-        val source = PuppetIr.toPuppet(input.copy(meshes = input.meshes.filter { it.id in targets }))
-        require(source.drawables.filter { it.id.raw in inputs.layers }.all { mesh ->
-            mesh.geometryGrid?.axes.isNullOrEmpty() && mesh.blendShapes.isEmpty()
+        val source = input.copy(meshes = input.meshes.filter { it.id in targets })
+        require(source.meshes.filter { it.id in inputs.layers }.all { mesh ->
+            mesh.offsets?.axes.isNullOrEmpty() && mesh.shapes.isEmpty()
         }) { "Fitted brow requires a neutral scaffold before authored motion is merged" }
         val desired = project(source, instance, inputs, context.resources.getValue(BrowFittedInputs.VERTICES), checkpoint)
-        val declared = PuppetIr.parametersToIr(desired)
+        val declared = desired.parameters
         val existing = input.parameters.associateBy { it.id }
         val added = declared.filter { it.id !in existing }
         for (parameter in declared) require(existing[parameter.id]?.let { it.copy(name = parameter.name) == parameter } != false) {
             "Incompatible fitted brow parameter ${parameter.id}"
         }
         val original = input.meshes.associateBy { it.id }
-        val before = source.drawables.associateBy { it.id }
-        val updated = desired.drawables.mapNotNull { mesh ->
+        val before = source.meshes.associateBy { it.id }
+        val updated = desired.meshes.mapNotNull { mesh ->
             if (mesh === before[mesh.id]) null else {
-                val old = original.getValue(mesh.id.raw)
-                val irMesh = PuppetIr.meshToIr(mesh)
-                val next = old.copy(geometry = irMesh.geometry, offsets = irMesh.offsets)
+                val old = original.getValue(mesh.id)
+                val next = old.copy(geometry = mesh.geometry, offsets = mesh.offsets)
                 ModifierObjectUpdate(old, next).takeIf { old != next }
             }
         }
@@ -53,57 +50,57 @@ class BrowFittedAlgorithm : ChangingModifierAlgorithmPlugin {
 
     /** Produces the canonical local transition for the host's authored residual merge. */
     fun project(
-        source: PuppetModel,
+        source: RigIR,
         instance: RigModifierInstance,
         inputs: BrowFittedInputs,
         vertices: ModifierAlgorithmResource,
         checkpoint: () -> Unit = {},
-    ): PuppetModel {
+    ): RigIR {
         require(instance.version >= 1 && instance.targets.all { it.kind == "mesh" }) { "Unsupported fitted brow instance" }
         require(instance.config["scaffold"]?.jsonPrimitive?.content == inputs.scaffold) { "Mismatched fitted brow scaffold" }
         val lift = (instance.config["values"]?.jsonObject?.get("lift")?.jsonPrimitive?.float ?: 45f) / 100f
         require(lift in 0.2f..1f) { "Invalid fitted brow lift" }
         val raw = ScaffoldMeshContext.decodeRawMeshes(vertices, checkpoint)
         val targets = instance.targets.mapTo(hashSetOf()) { it.id }
-        require(source.drawables.mapTo(hashSetOf()) { it.id.raw }.containsAll(targets))
+        require(source.meshes.mapTo(hashSetOf()) { it.id }.containsAll(targets))
         val rigs = inputs.fits.mapValues { (side, fit) ->
             val travel = inputs.eyes[side]?.let { it.opening * it.width * lift } ?: (fit.length * 0.25f * lift / 0.45f)
             BrowRig(fit, travel, BrowOptions(), checkpoint)
         }
-        val left = ParameterId("ParamBrowLY")
-        val right = ParameterId("ParamBrowRY")
+        val left = "ParamBrowLY"
+        val right = "ParamBrowRY"
         val parameters = listOf(Parameter(left, inputs.leftName, -1f, 1f, 0f), Parameter(right, inputs.rightName, -1f, 1f, 0f))
-        val meshes = source.drawables.map { mesh ->
+        val meshes = source.meshes.map { mesh ->
             checkpoint()
-            if (mesh.id.raw !in targets) return@map mesh
-            val layer = inputs.layers[mesh.id.raw] ?: return@map mesh
-            val geometry = mesh.mesh ?: return@map mesh
+            if (mesh.id !in targets) return@map mesh
+            val layer = inputs.layers[mesh.id] ?: return@map mesh
+            mesh.geometry ?: return@map mesh
             val captured = raw.getValue(layer.canonical)
             val positions = captured.rigPositions
             val frame = layer.frame
             val normalized = FloatArray(positions.size) { index ->
                 val coordinate = positions[index]
-                if (mesh.parentDeformerId == null) coordinate
+                if (mesh.parent == null) coordinate
                 else if (index % 2 == 0) (coordinate - frame.left) / frame.width.coerceAtLeast(1e-4f)
                 else (coordinate - frame.top) / frame.height.coerceAtLeast(1e-4f)
             }
-            val nextMesh = DrawableMesh(normalized, captured.atlasUvs, captured.triangles)
+            val nextMesh = MeshGeometry(Floats.wrap(normalized), Floats.wrap(captured.atlasUvs), Ints.wrap(captured.triangles))
             val y = if (layer.side == Side.LEFT) left else right
             val brow = rigs[layer.side]?.takeIf { layer.primary }
-            val grid = brow?.grid(positions, frame, y, ParameterId(if (layer.side == Side.LEFT) "ParamBrowLAngle" else "ParamBrowRAngle"))
+            val grid = brow?.grid(positions, frame, y, if (layer.side == Side.LEFT) "ParamBrowLAngle" else "ParamBrowRAngle")
                 ?: fallback(positions.size, layer, y, inputs.fallbackLift)
-            mesh.copy(mesh = nextMesh, geometryGrid = grid)
+            mesh.copy(geometry = nextMesh, offsets = grid)
         }
-        val group = ParameterNode.Group(ParameterGroupId("ParamGroupBrows"), inputs.groupName, true,
+        val group = ParameterNode.Group("ParamGroupBrows", inputs.groupName, true,
             parameters.map { ParameterNode.Param(it.id) })
-        return source.copy(drawables = meshes, parameters = parameters, parameterTree = listOf(group))
+        return source.copy(meshes = meshes, parameters = parameters, parameterTree = listOf(group))
     }
 
-    private fun fallback(size: Int, layer: BrowFittedInputs.Layer, parameter: ParameterId, lift: Float): KeyformGrid<MeshDeltaForm> {
-        val keys = floatArrayOf(-1f, 0f, 1f)
-        return KeyformGrid(listOf(KeyformAxis(parameter, keys)), keys.mapIndexed { index, value ->
-            val dy = -value * layer.height * lift / 100f / layer.frame.height
-            KeyformCell(intArrayOf(index), MeshDeltaForm(FloatArray(size) { if (it % 2 == 0) 0f else dy }))
+    private fun fallback(size: Int, layer: BrowFittedInputs.Layer, parameter: String, lift: Float): KeyGrid<MeshOffsets> {
+        val keys = Floats.values(-1f, 0f, 1f)
+        return KeyGrid(listOf(KeyAxis(parameter, keys)), (0 until keys.size).map { index ->
+            val dy = -keys[index] * layer.height * lift / 100f / layer.frame.height
+            KeyCell(Ints.values(index), meshOffsets(FloatArray(size) { if (it % 2 == 0) 0f else dy }))
         })
     }
 }

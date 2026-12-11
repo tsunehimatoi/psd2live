@@ -1,15 +1,11 @@
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*
+import io.github.psd2live.format.eval.VertexSource
+import io.github.psd2live.format.eval.colorAt
+import io.github.psd2live.format.eval.scalarAt
 import io.github.psd2live.format.model.*
 import kotlinx.serialization.json.*
-import io.github.psd2live.bridge.PuppetIr
-import org.umamo.edit.VertexSource
-import org.umamo.runtime.eval.colorAt
-import org.umamo.runtime.eval.scalarAt
-import org.umamo.runtime.model.FormChannel
-import org.umamo.runtime.model.MeshForm
-import org.umamo.runtime.model.ParameterId
 
 /** Adds the fitted brow's own overshoot shapes and pendulums to the live binding. */
 class BrowSpringAlgorithm : ReadingModifierAlgorithmPlugin {
@@ -67,10 +63,10 @@ class BrowSpringAlgorithm : ReadingModifierAlgorithmPlugin {
         options: BrowOptions, checkpoint: () -> Unit,
     ): Mesh {
         val side = suffix(target.fit.side)
-        val height = ParameterId("ParamBrow${side}Y")
-        val angle = ParameterId("ParamBrow${side}Angle")
-        require(input.parameter(height.raw)?.let { it.min == -1f && it.max == 1f && it.default == 0f && !it.blend } == true)
-        if (options.shape) require(input.parameter(angle.raw)?.let { it.min == -1f && it.max == 1f && it.default == 0f && !it.blend } == true)
+        val height = "ParamBrow${side}Y"
+        val angle = "ParamBrow${side}Angle"
+        require(input.parameter(height)?.let { it.min == -1f && it.max == 1f && it.default == 0f && !it.blend } == true)
+        if (options.shape) require(input.parameter(angle)?.let { it.min == -1f && it.max == 1f && it.default == 0f && !it.blend } == true)
         val raw = target.raw
         val frame = target.frame
         val positions = FloatArray(raw.rigPositions.size) { index ->
@@ -85,21 +81,20 @@ class BrowSpringAlgorithm : ReadingModifierAlgorithmPlugin {
             geometry.indices == Ints.wrap(raw.triangles)) { "Brow spring requires the captured vertex correspondence: ${mesh.id}" }
         val travel = target.eye?.let { it.opening * it.width * lift } ?: (target.fit.length * .25f * lift / .45f)
         val rig = BrowRig(target.fit, travel, options, checkpoint)
-        val spring = ParameterId("ParamBrow${side}Spring")
-        require(mesh.shapes.none { it.parameter == spring.raw } && mesh.offsets?.axes.orEmpty().none { it.parameter == spring.raw }) {
+        val spring = "ParamBrow${side}Spring"
+        require(mesh.shapes.none { it.parameter == spring } && mesh.offsets?.axes.orEmpty().none { it.parameter == spring }) {
             "Brow spring already has a track: ${mesh.id}"
         }
-        val shape = rig.shapes(raw.rigPositions, frame, ParameterId("ParamBrow${side}X"), ParameterId("ParamBrow${side}Form"),
-            EyeModules.open(target.fit.side), wide = false, spring = spring).single { it.parameterId == spring }
+        val shape = rig.shapes(raw.rigPositions, frame, "ParamBrow${side}X", "ParamBrow${side}Form",
+            EyeModules.open(target.fit.side), wide = false, spring = spring).single { it.parameter == spring }
         val branch = input.parentsOfMesh(mesh.id)
-        val current = PuppetIr.toPuppet(RigIR(input.canvas, input.parameters, meshes = listOf(mesh), deformers = branch))
-        val drawable = current.drawables.single()
+        val current = RigIR(input.canvas, input.parameters, meshes = listOf(mesh), deformers = branch)
         val defaults = current.parameters.associate { it.id to it.default }
-        val rest = { id: ParameterId -> defaults[id] ?: 0f }
-        val order = drawable.channelGrids.scalarAt(FormChannel.DRAW_ORDER, drawable.drawOrder, rest)
-        val opacity = drawable.channelGrids.scalarAt(FormChannel.OPACITY, drawable.opacity, rest)
-        val multiply = drawable.channelGrids.colorAt(FormChannel.MULTIPLY_COLOR, drawable.multiplyColor, rest)
-        val screen = drawable.channelGrids.colorAt(FormChannel.SCREEN_COLOR, drawable.screenColor, rest)
+        val rest = { id: String -> defaults[id] ?: 0f }
+        val order = mesh.channels.scalarAt(Channel.DRAW_ORDER, mesh.drawOrder, rest)
+        val opacity = mesh.channels.scalarAt(Channel.OPACITY, mesh.opacity, rest)
+        val multiply = mesh.channels.colorAt(Channel.MULTIPLY_COLOR, mesh.multiply, rest)
+        val screen = mesh.channels.colorAt(Channel.SCREEN_COLOR, mesh.screen, rest)
         // Lowered blink grids may introduce a carrier and renormalize the mesh. Locate the
         // captured source parent still in that chain; authored ancestors remain on the live mesh.
         val sourceParent = target.branch.firstOrNull()?.let { fingerprint ->
@@ -108,18 +103,18 @@ class BrowSpringAlgorithm : ReadingModifierAlgorithmPlugin {
         val sourcePositions = if (sourceParent != null) positions else raw.rigPositions
         val sourceMesh = mesh.copy(parent = sourceParent, geometry = geometry.copy(positions = Floats.wrap(sourcePositions)),
             offsets = null, shapes = emptyList())
-        val previous = PuppetIr.toPuppet(RigIR(input.canvas, input.parameters, meshes = listOf(sourceMesh), deformers = branch))
-        val generated = shape.copy(forms = shape.forms.map { form -> form?.let {
-            val delta = if (sourceParent != null || target.branch.isEmpty()) it.positionDeltas else
-                FloatArray(it.positionDeltas.size) { i -> it.positionDeltas[i] * if (i % 2 == 0) frame.width else frame.height }
-            MeshForm(delta, order, opacity, multiply, screen)
+        val previous = RigIR(input.canvas, input.parameters, meshes = listOf(sourceMesh), deformers = branch)
+        val generated = shape.copy(shapes = shape.shapes.map { form -> form?.let {
+            val delta = if (sourceParent != null || target.branch.isEmpty()) it.deltas else
+                Floats.wrap(FloatArray(it.deltas.size) { i -> it.deltas[i] * if (i % 2 == 0) frame.width else frame.height })
+            MeshShape(delta, order, opacity, multiply, screen)
         } })
-        val desired = previous.copy(drawables = listOf(previous.drawables.single().copy(blendShapes = listOf(generated))))
+        val desired = previous.copy(meshes = listOf(sourceMesh.copy(shapes = listOf(generated))))
         val correspondence = (0 until positions.size / 2).map { VertexSource.FromOld(it) }
-        val contribution = current.copy(drawables = listOf(drawable.copy(blendShapes = emptyList())))
-        val merged = MeshBlendResidual.merge(contribution, contribution, previous, desired, drawable.id,
+        val contribution = current.copy(meshes = listOf(mesh.copy(shapes = emptyList())))
+        val merged = MeshBlendResidual.merge(contribution, contribution, previous, desired, mesh.id,
             correspondence, correspondence, checkpoint)
-        return mesh.copy(shapes = PuppetIr.meshToIr(drawable.copy(blendShapes = merged)).shapes + mesh.shapes)
+        return mesh.copy(shapes = merged + mesh.shapes)
     }
 
     private fun value(config: JsonObject, key: String, default: Float, range: ClosedFloatingPointRange<Float>): Float =

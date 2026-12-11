@@ -6,16 +6,16 @@ import io.github.psd2live.algorithms.physics.PhysicsOutput
 import io.github.psd2live.algorithms.physics.PhysicsSegment
 import io.github.psd2live.algorithms.physics.PhysicsSourceType
 import io.github.psd2live.algorithms.physics.RigPhysicsEdit
-import org.umamo.runtime.model.BlendShapeBinding
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.WarpForm
+import io.github.psd2live.format.model.BlendBinding
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.LatticeShape
 import kotlin.math.cos
 import kotlin.math.sin
 
 /** Native arm swing in the scaffold warp's parent-local frame. */
 object ArmSwingMotion {
-    fun shape(side: String, rows: Int, columns: Int, frame: Bounds, parent: Bounds, shoulderX: Float): BlendShapeBinding<WarpForm> {
-        fun turned(degrees: Float): WarpForm {
+    fun shape(side: String, rows: Int, columns: Int, frame: Bounds, parent: Bounds, shoulderX: Float): BlendBinding<LatticeShape> {
+        fun turned(degrees: Float): LatticeShape {
             val points = FloatArray((rows + 1) * (columns + 1) * 2)
             for (row in 0..rows) for (column in 0..columns) {
                 val i = (row * (columns + 1) + column) * 2
@@ -30,9 +30,9 @@ object ArmSwingMotion {
                 points[i] = (rx - parent.left) / parent.width.coerceAtLeast(1e-4f)
                 points[i + 1] = (ry - parent.top) / parent.height.coerceAtLeast(1e-4f)
             }
-            return WarpForm(points)
+            return latticeShape(points)
         }
-        return BlendShapeBinding(ParameterId("ParamArm${side}Swing"), floatArrayOf(-1f, 0f, 1f), 1,
+        return BlendBinding("ParamArm${side}Swing", Floats.values(-1f, 0f, 1f), 1,
             listOf(turned(-7f), null, turned(7f)))
     }
 

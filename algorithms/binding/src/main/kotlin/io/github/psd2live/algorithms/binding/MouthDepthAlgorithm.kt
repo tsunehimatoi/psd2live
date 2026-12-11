@@ -1,15 +1,11 @@
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*
+import io.github.psd2live.format.eval.colorAt
+import io.github.psd2live.format.eval.meshGridDefaultDeltas
+import io.github.psd2live.format.eval.scalarAt
 import io.github.psd2live.format.model.*
-import io.github.psd2live.bridge.PuppetIr
 import kotlinx.serialization.json.*
-import org.umamo.runtime.eval.colorAt
-import org.umamo.runtime.eval.meshGridDefaultDeltas
-import org.umamo.runtime.eval.scalarAt
-import org.umamo.runtime.model.FormChannel
-import org.umamo.runtime.model.MeshForm
-import org.umamo.runtime.model.ParameterId
 
 /** Applies depth parallax and opening-dependent shading to the existing interior mouth meshes. */
 class MouthDepthAlgorithm : ReadingModifierAlgorithmPlugin {
@@ -93,33 +89,33 @@ class MouthDepthAlgorithm : ReadingModifierAlgorithmPlugin {
                          points: FloatArray, frame: Bounds, depth: Float, carrierName: String,
                          checkpoint: () -> Unit): Pair<Mesh, Deformer.Warp?> {
         val parents = input.parentsOfMesh(mesh.id)
-        val model = PuppetIr.toPuppet(RigIR(input.canvas, input.parameters, deformers = parents, meshes = listOf(mesh)))
-        val drawable = model.drawables.single()
+        val model = RigIR(input.canvas, input.parameters, deformers = parents, meshes = listOf(mesh))
         val defaults = model.parameters.associate { it.id to it.default }
-        val rest = { axis: ParameterId -> if (axis.raw in setOf("ParamEyeLOpen", "ParamEyeROpen")) 1f else 0f }
-        val order = drawable.channelGrids.scalarAt(FormChannel.DRAW_ORDER, drawable.drawOrder, { defaults[it] ?: 0f })
-        val opacity = drawable.channelGrids.scalarAt(FormChannel.OPACITY, drawable.opacity, rest)
-        val multiply = drawable.channelGrids.colorAt(FormChannel.MULTIPLY_COLOR, drawable.multiplyColor, rest)
-        val screen = drawable.channelGrids.colorAt(FormChannel.SCREEN_COLOR, drawable.screenColor, rest)
-        val neutral = meshGridDefaultDeltas(drawable, rest)
-        val shifts = mouth.depthShapes(points, frame, depth, ParameterId("ParamAngleX"), ParameterId("ParamAngleY")).map { binding ->
-            binding.copy(forms = binding.forms.map { form -> form?.let {
-                val delta = if (neutral == null) it.positionDeltas else FloatArray(points.size) { i -> it.positionDeltas[i] + neutral[i] }
-                MeshForm(delta, order, opacity, multiply, screen)
+        val rest: (String) -> Float = { axis -> if (axis in setOf("ParamEyeLOpen", "ParamEyeROpen")) 1f else 0f }
+        val order = mesh.channels.scalarAt(Channel.DRAW_ORDER, mesh.drawOrder, { defaults[it] ?: 0f })
+        val opacity = mesh.channels.scalarAt(Channel.OPACITY, mesh.opacity, rest)
+        val multiply = mesh.channels.colorAt(Channel.MULTIPLY_COLOR, mesh.multiply, rest)
+        val screen = mesh.channels.colorAt(Channel.SCREEN_COLOR, mesh.screen, rest)
+        val neutral = meshGridDefaultDeltas(mesh, rest)
+        val shifts = mouth.depthShapes(points, frame, depth, "ParamAngleX", "ParamAngleY").map { binding ->
+            binding.copy(shapes = binding.shapes.map { form -> form?.let {
+                val src = it.deltas.shared()
+                val delta = if (neutral == null) it.deltas else Floats.wrap(FloatArray(points.size) { i -> src[i] + neutral[i] })
+                MeshShape(delta, order, opacity, multiply, screen)
             } })
         }
         val lowered = BlendShapeLowering({ head, name ->
             require(head) { "Mouth interior depth v2 cannot add a non-head carrier" }
             carrierName.replace("{meshName}", name)
-        }, checkpoint).lawful(model.copy(drawables = listOf(drawable.copy(blendShapes = drawable.blendShapes + shifts))))
+        }, checkpoint).lawful(model.copy(meshes = listOf(mesh.copy(shapes = mesh.shapes + shifts))))
         require(lowered.parameters == model.parameters) { "Mouth interior depth v2 requires bound head angles" }
-        val result = PuppetIr.meshToIr(lowered.drawables.single())
+        val result = lowered.meshes.single()
         val newCarriers = lowered.deformers.drop(model.deformers.size)
         require(newCarriers.size <= 1 && lowered.deformers.take(model.deformers.size) == model.deformers) {
             "Mouth interior depth v2 cannot rewrite ancestor deformers"
         }
         val carrier = newCarriers.singleOrNull()?.let {
-            val warp = PuppetIr.deformerToIr(it) as Deformer.Warp
+            val warp = it as Deformer.Warp
             warp.copy(id = ScaffoldBinding.deformerId(instance, mesh.id, warp.id, shared = true))
         }
         val channels = expandPressOpacity(result.channels, input, checkpoint)
