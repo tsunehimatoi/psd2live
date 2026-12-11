@@ -352,6 +352,11 @@ class WindowGpu internal constructor(
 	 * asked for only once the limit allows it: previews are what keep a window drawing continuously.
 	 */
 	suspend fun awaitFrame(): Long {
+		if (GraphicsSettings.pauseInBackground) {
+			while (GraphicsSettings.pauseInBackground && !windowActive()) {
+				kotlinx.coroutines.delay(100L)
+			}
+		}
 		val cap = GraphicsSettings.frameRateCap(active = windowActive())
 		if (cap > 0) {
 			// Asked for half a refresh early: the frame then starts at the refresh nearest the time due, rather than

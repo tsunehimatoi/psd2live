@@ -110,14 +110,26 @@ internal fun SettingsGraphicsSection() {
 			tr(if (vsync == VsyncMode.OFF && GraphicsSettings.isLinux) "settings.graphics.vsync.off.linux.desc" else vsync.descriptionKey),
 			enabled = gpuWindow) { mode -> update { it.copy(vsync = mode) } }
 
-		GraphicsRow(tr("settings.graphics.frameRate"), FrameRateLimit.entries, graphics.frameRateLimit) { limit -> update { it.copy(frameRateLimit = limit) } }
-		GraphicsRow(tr("settings.graphics.backgroundFrameRate"), BackgroundFrameRate.entries, graphics.backgroundFrameRate,
-			tr("settings.graphics.frameRate.desc")) { limit -> update { it.copy(backgroundFrameRate = limit) } }
+		GraphicsRow(tr("settings.graphics.frameRate"), FrameRateLimit.entries, graphics.frameRateLimit,
+			tr("settings.graphics.frameRate.desc")) { limit -> update { it.copy(frameRateLimit = limit) } }
 
 		if (GraphicsSettings.isLinux) {
 			GraphicsRow(tr("settings.graphics.threadedGl"), ThreadedGl.entries, graphics.threadedGl, tr("settings.graphics.threadedGl.desc"),
 				enabled = gpuWindow) { threaded -> update { it.copy(threadedGl = threaded) } }
 		}
+	}
+
+	SettingsGroup(tr("settings.graphics.powerSaving")) {
+		SettingsRow(tr("settings.graphics.powerSavingMode"), description = tr("settings.graphics.powerSavingMode.desc")) {
+			CompactCheckbox(checked = graphics.powerSavingMode, onCheckedChange = { on -> update { it.copy(powerSavingMode = on) } },
+				label = tr("settings.graphics.powerSavingMode.label"))
+		}
+		SettingsRow(tr("settings.graphics.pauseInBackground"), description = tr("settings.graphics.pauseInBackground.desc")) {
+			CompactCheckbox(checked = graphics.pauseInBackground, onCheckedChange = { on -> update { it.copy(pauseInBackground = on) } },
+				label = tr("settings.graphics.pauseInBackground.label"))
+		}
+		GraphicsRow(tr("settings.graphics.backgroundFrameRate"), BackgroundFrameRate.entries, graphics.backgroundFrameRate,
+			tr("settings.graphics.backgroundFrameRate.desc"), enabled = !graphics.pauseInBackground) { limit -> update { it.copy(backgroundFrameRate = limit) } }
 	}
 
 	SettingsGroup(tr("settings.graphics.antialiasing")) {

@@ -75,7 +75,7 @@ enum class VsyncMode : GraphicsChoice {
  * sets the same value.
  */
 enum class FrameRateLimit(val fps: Int) : GraphicsChoice {
-	DISPLAY(0), FPS_30(30), FPS_60(60), FPS_120(120);
+	DISPLAY(0), FPS_30(30), FPS_60(60), FPS_120(120), FPS_144(144), FPS_240(240);
 
 	override val labelKey get() = if (fps == 0) "settings.graphics.frameRate.display" else "settings.graphics.fps"
 	override val labelArg get() = fps.takeIf { it > 0 }
@@ -203,9 +203,11 @@ enum class QualityPreset(
 data class GraphicsOptions(
 	val renderPath: RenderPath = RenderPath.GPU,
 	val gpu: GpuChoice = GpuChoice.Auto,
-	val vsync: VsyncMode = VsyncMode.ON,
+	val vsync: VsyncMode = VsyncMode.OFF,
 	val frameRateLimit: FrameRateLimit = FrameRateLimit.DISPLAY,
 	val backgroundFrameRate: BackgroundFrameRate = BackgroundFrameRate.SAME,
+	val powerSavingMode: Boolean = false,
+	val pauseInBackground: Boolean = false,
 	val windowAntialiasing: WindowAntialiasing = WindowAntialiasing.MSAA_4,
 	val canvasAntialiasing: CanvasAntialiasing = CanvasAntialiasing.MSAA_4,
 	val textureFiltering: TextureFiltering = TextureFiltering.TRILINEAR,
@@ -232,12 +234,19 @@ data class GraphicsOptions(
 		fun stored(read: (String) -> String?): GraphicsOptions {
 			val defaults = GraphicsOptions()
 			fun <T : Enum<T>> choice(key: String, entries: List<T>, default: T): T = read(key)?.let { value -> entries.firstOrNull { it.name == value } } ?: default
+			val legacyVsync = when (read("vsync")) {
+				"true" -> VsyncMode.ON
+				"false" -> VsyncMode.OFF
+				else -> defaults.vsync
+			}
 			return GraphicsOptions(
 				renderPath = choice("render_path", RenderPath.entries, if (read("software_canvas") == "true") RenderPath.SOFTWARE_CANVAS else RenderPath.GPU),
 				gpu = GpuChoice.parse(read("gpu")),
-				vsync = choice("vsync_mode", VsyncMode.entries, if (read("vsync") == "false") VsyncMode.OFF else VsyncMode.ON),
+				vsync = choice("vsync_mode", VsyncMode.entries, legacyVsync),
 				frameRateLimit = read("preview_frame_rate")?.toIntOrNull()?.let(FrameRateLimit::ofFps) ?: defaults.frameRateLimit,
 				backgroundFrameRate = choice("background_frame_rate", BackgroundFrameRate.entries, defaults.backgroundFrameRate),
+				powerSavingMode = read("power_saving_mode") == "true",
+				pauseInBackground = read("pause_in_background") == "true",
 				windowAntialiasing = read("antialiasing_samples")?.toIntOrNull()?.let(WindowAntialiasing::ofSamples) ?: defaults.windowAntialiasing,
 				canvasAntialiasing = choice("canvas_antialiasing", CanvasAntialiasing.entries, defaults.canvasAntialiasing),
 				textureFiltering = choice("texture_filtering", TextureFiltering.entries, defaults.textureFiltering),
@@ -256,6 +265,8 @@ data class GraphicsOptions(
 		"vsync_mode" to vsync.name,
 		"preview_frame_rate" to frameRateLimit.fps.toString(),
 		"background_frame_rate" to backgroundFrameRate.name,
+		"power_saving_mode" to powerSavingMode.toString(),
+		"pause_in_background" to pauseInBackground.toString(),
 		"antialiasing_samples" to windowAntialiasing.samples.toString(),
 		"canvas_antialiasing" to canvasAntialiasing.name,
 		"texture_filtering" to textureFiltering.name,
@@ -306,12 +317,23 @@ object GraphicsSettings {
 	/** Whether vsync stops waiting while frames miss the refresh ([AdaptiveVsync]); Windows only. */
 	val adaptiveVsync: Boolean get() = adaptiveOverride || (isWindows && current.vsync == VsyncMode.ADAPTIVE)
 
-	/** The most frames a second a preview asks for, 0 for the display's rate; [active] is whether its window is. */
+	internal const val POWER_SAVING_FOREGROUND_FPS = 30
+	internal const val POWER_SAVING_BACKGROUND_FPS = 10
+
+	/** Whether live preview rendering pauses while its window is not the active one. */
+	val pauseInBackground: Boolean get() = current.pauseInBackground
+
+	/** The most frames a second a preview asks for, 0 for no cap; [active] is whether its window is. */
 	fun frameRateCap(active: Boolean): Int {
 		val foreground = current.frameRateLimit.fps
 		val background = current.backgroundFrameRate.fps
-		if (active || background == 0) return foreground
-		return if (foreground == 0) background else minOf(foreground, background)
+		var cap = if (active || background == 0) foreground
+		else if (foreground == 0) background else minOf(foreground, background)
+		if (current.powerSavingMode) {
+			val powerCap = if (active) POWER_SAVING_FOREGROUND_FPS else POWER_SAVING_BACKGROUND_FPS
+			cap = if (cap == 0) powerCap else minOf(cap, powerCap)
+		}
+		return cap
 	}
 
 	fun update(options: GraphicsOptions) {
