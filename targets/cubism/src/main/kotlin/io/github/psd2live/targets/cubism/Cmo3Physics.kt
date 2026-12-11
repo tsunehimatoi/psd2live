@@ -4,19 +4,19 @@ import io.github.psd2live.format.model.PhysicsGroup
 import io.github.psd2live.format.model.PhysicsInput
 import io.github.psd2live.format.model.PhysicsSegment
 import io.github.psd2live.format.model.PhysicsSource
-import org.umamo.format.cmo3.model.custom.CModelSource
-import org.umamo.format.cmo3.model.gen.CParameterSource
-import org.umamo.format.cmo3.model.gen.CParameterSourceSet
-import org.umamo.format.cmo3.model.gen.CPhysicsInput
-import org.umamo.format.cmo3.model.gen.CPhysicsOutput
-import org.umamo.format.cmo3.model.gen.CPhysicsSettingsSource
-import org.umamo.format.cmo3.model.gen.CPhysicsSettingsSourceSet
-import org.umamo.format.cmo3.model.gen.CPhysicsSourceType
-import org.umamo.format.cmo3.model.gen.CPhysicsVertex
-import org.umamo.format.cmo3.model.identity.Guid
-import org.umamo.format.cmo3.model.identity.Id
-import org.umamo.format.cmo3.model.type.GVector2
-import org.umamo.format.cmo3.type.CArrayList
+import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource
+import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CParameterSource
+import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CParameterSourceSet
+import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CPhysicsInput
+import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CPhysicsOutput
+import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CPhysicsSettingsSource
+import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CPhysicsSettingsSourceSet
+import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CPhysicsSourceType
+import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CPhysicsVertex
+import io.github.psd2live.targets.cubism.cmo3.format.model.identity.Guid
+import io.github.psd2live.targets.cubism.cmo3.format.model.identity.Id
+import io.github.psd2live.targets.cubism.cmo3.format.model.type.GVector2
+import io.github.psd2live.targets.cubism.cmo3.format.type.CArrayList
 import java.util.UUID
 
 /** Writes editable Cubism physics settings into a fresh CMO3 graph. */

@@ -1,25 +1,21 @@
 package io.github.psd2live.targets.cubism
 
-import io.github.psd2live.bridge.PuppetIr
-
 import io.github.psd2live.format.compile.*
 import io.github.psd2live.format.model.ColorBlend
+import io.github.psd2live.format.model.Deformer
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.KeyGrid
+import io.github.psd2live.format.model.LatticePoints
+import io.github.psd2live.format.model.MeshOffsets
+import io.github.psd2live.format.model.Pivot
 import io.github.psd2live.format.model.RigIR
-import org.umamo.format.cmo3.Cmo3
-import org.umamo.format.cmo3.model.custom.CModelSource
-import org.umamo.format.raster.RasterImage
-import org.umamo.interop.cmo3.Cmo3Conversion
-import org.umamo.interop.cmo3.Cmo3GraphIndex
-import org.umamo.interop.cmo3.Cmo3Import
-import org.umamo.render.restMeshesToCanvasSpace
-import org.umamo.runtime.model.AtlasTileId
-import org.umamo.runtime.model.Deformer
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.KeyformGrid
-import org.umamo.runtime.model.KeyformCell
-import org.umamo.runtime.model.MeshDeltaForm
-import org.umamo.runtime.model.RotationPivotForm
-import org.umamo.runtime.model.WarpLatticeForm
+import io.github.psd2live.targets.cubism.cmo3.Cmo3Conversion
+import io.github.psd2live.targets.cubism.cmo3.Cmo3GraphIndex
+import io.github.psd2live.targets.cubism.cmo3.Cmo3Import
+import io.github.psd2live.targets.cubism.cmo3.format.Cmo3
+import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource
+import io.github.psd2live.targets.cubism.internal.RasterImage
+import io.github.psd2live.targets.cubism.internal.restMeshesToCanvasSpace
 
 /**
  * A Cubism Editor project (`.cmo3`): the baked rig with editable source layers and physics. Generator
@@ -103,35 +99,34 @@ public class Cmo3Target(
 		if (options.flag(TargetSetting.CLIPS.key, true)) Can3.losses(ir) else emptyList()
 
 	private fun convertLowered(ir: RigIR, options: ExportOptions, decorate: (CModelSource) -> Unit): Cmo3Conversion.Result {
-		val puppet = PuppetIr.toPuppet(ir)
 		// CMO3 stores rest meshes in canvas space, but evaluates mesh forms in their parent's space.
 		// Keep an explicit static form for unkeyed children before rebasing their rest mesh for export,
 		// and for unkeyed deformers so every deformer in CMO3 carries a default keyform.
-		val withStaticChildren = puppet.copy(
-			drawables = puppet.drawables.map { drawable ->
-				val mesh = drawable.mesh
-				if (drawable.parentDeformerId == null || mesh == null || drawable.geometryGrid != null) drawable
-				else drawable.copy(geometryGrid = KeyformGrid(emptyList(), listOf(KeyformCell(IntArray(0), MeshDeltaForm(FloatArray(mesh.positions.size))))))
+		val withStaticChildren = ir.copy(
+			meshes = ir.meshes.map { mesh ->
+				val geometry = mesh.geometry
+				if (mesh.parent == null || geometry == null || mesh.offsets != null) mesh
+				else mesh.copy(offsets = KeyGrid.single(MeshOffsets(Floats.wrap(FloatArray(geometry.positions.size)))))
 			},
-			deformers = puppet.deformers.map { deformer ->
+			deformers = ir.deformers.map { deformer ->
 				when (deformer) {
 					is Deformer.Warp ->
-						if (deformer.geometryGrid != null) deformer
-						else deformer.copy(geometryGrid = KeyformGrid(emptyList(), listOf(KeyformCell(IntArray(0), WarpLatticeForm(FloatArray((deformer.rows + 1) * (deformer.columns + 1) * 2))))))
+						if (deformer.lattice != null) deformer
+						else deformer.copy(lattice = KeyGrid.single(LatticePoints(Floats.wrap(FloatArray((deformer.rows + 1) * (deformer.columns + 1) * 2)))))
 					is Deformer.Rotation ->
-						if (deformer.geometryGrid != null) deformer
-						else deformer.copy(geometryGrid = KeyformGrid(emptyList(), listOf(KeyformCell(IntArray(0), RotationPivotForm(0f, 0f, deformer.baseAngle, 1f)))))
+						if (deformer.pivot != null) deformer
+						else deformer.copy(pivot = KeyGrid.single(Pivot(0f, 0f, deformer.baseAngle, 1f)))
 				}
 			},
 		)
-		val exportPuppet = restMeshesToCanvasSpace(withStaticChildren, ir.restPose.mapKeys { ParameterId(it.key) })
+		val exportIr = restMeshesToCanvasSpace(withStaticChildren, ir.restPose)
 		val pages = ir.textures.pages.mapIndexed { index, page ->
 			require(page.png.size > 0) { "Texture page $index has no pixels" }
 			Cmo3Conversion.AtlasPage(page.png.shared(), page.width, page.height)
 		}
-		val art = ir.textures.tileArt.associate { AtlasTileId(it.tile) to RasterImage(it.width, it.height, it.rgba.shared()) }
+		val art = ir.textures.tileArt.associate { it.tile to RasterImage(it.width, it.height, it.rgba.shared()) }
 		val converted = Cmo3Conversion.freshCmo3(
-			puppet = exportPuppet,
+			ir = exportIr,
 			pages = pages,
 			pageIndexByDrawableId = ir.textures.bindings,
 			modelName = options.baseName,

@@ -1,6 +1,7 @@
 // Cubism export target (GPL-3): target lowering and moc3/cmo3 writers behind the neutral export interface.
 plugins {
 	kotlin("jvm")
+	kotlin("plugin.serialization")
 }
 
 kotlin {
@@ -13,7 +14,10 @@ kotlin {
 dependencies {
 	api(project(":format-model"))
 	api(project(":format-compile"))
-	api(project(":umamo-ir-bridge"))
+	implementation(kotlin("reflect"))
+	implementation("org.jdom:jdom:1.1.3")
+	implementation("com.squareup.okio:okio:3.17.0")
+	api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
 	testImplementation(kotlin("test"))
 }
 
