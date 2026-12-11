@@ -1,12 +1,16 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.binding.*
+import io.github.psd2live.application.buildSourceExport
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.format.model.*
+import io.github.psd2live.project.WorkspaceSourceArt
+import io.github.psd2live.project.WorkspaceSourceLayer
 import io.github.psd2live.project.rawConfig
 import io.github.psd2live.scenario.Characters
 import io.github.psd2live.bridge.PuppetIr
 import kotlinx.serialization.json.*
+import org.umamo.format.art.*
 import kotlin.test.*
 
 class MouthSourceTopologyTest {
@@ -123,5 +127,76 @@ class MouthSourceTopologyTest {
         assertEquals(evaluator.evaluate(material, interleaved).rig, result.rig)
         assertTrue(result.rig.parameters.any { it.id == "ParamA" })
         assertEquals(saved, interleaved.toJson())
+    }
+
+    @Test fun mouthFittedInputsAcceptsEverySemanticTagAndPartRole() {
+        val frame = Bounds(0f, 0f, 10f, 10f)
+        val layers = buildMap {
+            SemanticTag.entries.forEachIndexed { index, tag ->
+                put("tag-$index", MouthFittedInputs.Layer(
+                    tag.name, null, Side.NONE.name, null, frame, frame, 5f, 5f,
+                    opaque = true, clipped = false, preset = true,
+                ))
+            }
+            PartRole.entries.forEachIndexed { index, role ->
+                put("role-$index", MouthFittedInputs.Layer(
+                    SemanticTag.UNKNOWN.name, role.name, Side.NONE.name, null, frame, frame, 5f, 5f,
+                    opaque = true, clipped = false, preset = true,
+                ))
+            }
+        }
+        val inputs = MouthFittedInputs(
+            source = null,
+            chin = 0.6f,
+            variant = null,
+            closedMouth = false,
+            separateInside = false,
+            teethFade = 20f,
+            layers = layers,
+            maskSources = emptyList(),
+        )
+        assertEquals(inputs, MouthFittedInputs.decode(inputs.encode()))
+    }
+
+    @Test fun largeCanvasExportWithDetailRolesKeepsFittedMouthAndOutlineRibbons() {
+        fun detailLayer(name: String, order: Int, left: Int, top: Int, width: Int, height: Int): WorkspaceSourceLayer {
+            val rgba = ByteArray(width * height * 4) { index -> if (index % 4 == 3) -1 else 80 }
+            return WorkspaceSourceLayer(
+                LayerId(name), name, "", SourceLayerKind.Raster, true, order,
+                LayerBounds(left, top, width, height), 1f, false, LayerBlend.Normal, ChannelMask.ALL,
+                LayerRaster(width, height, rgba), null, null, false,
+            )
+        }
+        val document = Characters.mouthed()
+        val extra = listOf(
+            detailLayer("后置头饰", 19, 190, 10, 20, 20),
+            detailLayer("眼角红晕", 20, 214, 58, 16, 10),
+            detailLayer("眉前阴影", 21, 214, 48, 16, 8),
+        )
+        val art = WorkspaceSourceArt(4096, 4096, document.source.layers + extra, document.source.groups)
+        val config = document.rawConfig().copy(
+            meshUnits = MeshUnits.DOCUMENT,
+            mouthOutlineEnabled = true,
+            generatePhysics = false,
+        )
+        val preview = PSD2LivePipeline().buildSourceExport(art, config)
+        val roles = preview.analysis.layers.mapNotNull { it.semantic.role }.toSet()
+        assertTrue(PartRole.REAR_HEADWEAR in roles, "Expected REAR_HEADWEAR in $roles")
+        assertTrue(PartRole.EYE_DETAIL in roles, "Expected EYE_DETAIL in $roles")
+        assertTrue(PartRole.BROW_DETAIL in roles, "Expected BROW_DETAIL in $roles")
+
+        val parameterIds = preview.rig.puppet.parameters.map { it.id.raw }.toSet()
+        assertTrue("ParamMouthOpenY" in parameterIds, "Missing ParamMouthOpenY in $parameterIds")
+        assertTrue("ParamMouthForm" in parameterIds, "Missing ParamMouthForm in $parameterIds")
+        val drawableIds = preview.rig.puppet.drawables.map { it.id.raw }
+        assertTrue(drawableIds.any { it.endsWith("_lip_0") }, "Missing _lip_0 in $drawableIds")
+        assertTrue(drawableIds.any { it.endsWith("_lip_1") }, "Missing _lip_1 in $drawableIds")
+
+        val evaluated = PSD2LivePipeline().buildPreview(art, preview.config)
+        val evaluations = requireNotNull(evaluated.modifierEvaluation).entries
+        assertTrue(evaluations.none { it.status == ModifierStatus.FAILED },
+            "Unexpected modifier failures: ${evaluations.filter { it.status == ModifierStatus.FAILED }}")
+        assertEquals(ModifierStatus.ACTIVE, evaluations.single { it.instance.type == "mouth/fitted" }.status)
+        assertEquals(ModifierStatus.ACTIVE, evaluations.single { it.instance.type == "mouth.outline" }.status)
     }
 }

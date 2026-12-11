@@ -42,7 +42,7 @@ internal object RigMouthOutlineSource {
         val layers = linkedMapOf<String, ModifierSourceLayer>()
         val resources = linkedMapOf<String, ModifierAlgorithmResource>()
         val topologies = linkedMapOf<String, ModifierAlgorithmResource>()
-        val topologyByLayer = hashMapOf<String, String>()
+        val topologyByLayer = hashMapOf<Pair<String, Float>, String>()
         val traces = hashMapOf<String, List<MouthColumn>>()
         if (eligible.isNotEmpty() && !config.meshOnly && !config.deferRig) for ((id, owner) in owners) {
             checkpoint()
@@ -60,9 +60,12 @@ internal object RigMouthOutlineSource {
             val alignment = if (owner.retainedFrame != null) geometry.headSpace.takeIf {
                 RigBuilder.scaffoldSlot(framed, geometry.analysis.anchors) == ScaffoldParts.Slot.FACE
             } else geometry.headSpaceFor(framed, outlineConfig)
+            val topologyUnitScale = if (owner.fittedProvider != null)
+                RigBuilder.fittedMouthUnitScale(framed, geometry, outlineConfig)
+            else unitScale
             // The native opening uses the outline-specific edge margin and the selected mouth recipe's density.
-            val topology = topologyByLayer.getOrPut(owner.layer) {
-                val neutral = RigBuilder.mouthOutlineSourceMesh(framed, alignment, outlineConfig, cache, unitScale)
+            val topology = topologyByLayer.getOrPut(owner.layer to topologyUnitScale) {
+                val neutral = RigBuilder.mouthOutlineSourceMesh(framed, alignment, outlineConfig, cache, topologyUnitScale)
                 val resource = MouthOutlineInputs.Topology(neutral.rigPositions, neutral.mesh.indices).resource()
                 topologies.putIfAbsent(resource.digest, resource)
                 resource.digest

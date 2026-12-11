@@ -3505,16 +3505,20 @@ object RigBuilder {
 		return Deformer.Warp(id, name, parent, part, rows, 3, true, grid)
 	}
 
+	/** Preserves local mouth detail on large canvases; the mesher floors spacing at six units. */
+	internal fun fittedMouthUnitScale(layer: ClassifiedLayer, context: RigContext, config: PipelineConfig): Float {
+		val documentUnit = MeshResolution.unitScale(config, context.analysis.source)
+		val mouthWidth = context.fittedMouth(config)?.rig?.fit?.width
+		return if (mouthWidth == null || layer.semantic.tag !in CharacterAnalyzer.MOUTH_TAGS || layer.source.id.raw in config.meshOverrides) documentUnit
+		else minOf(documentUnit, maxOf(1f, mouthWidth / (32f * 6f)))
+	}
+
 	/** Uses the fitted recipe's mesh density and the native aligned source coordinates. */
 	internal fun fittedMouthSourceMesh(layer: ClassifiedLayer, context: RigContext, config: PipelineConfig,
 	                                  atlas: PackedAtlas, cache: PreviewMeshCache): MeshData {
 		val (parent, frame) = context.parentAndFrame(layer, config)
 		val space = context.headSpaceFor(layer, config)
-		val documentUnit = MeshResolution.unitScale(config, context.analysis.source)
-		// Preserve local mouth detail on large canvases; the mesher floors spacing at six units.
-		val mouthWidth = context.fittedMouth(config)?.rig?.fit?.width
-		val unitScale = if (mouthWidth == null || layer.semantic.tag !in CharacterAnalyzer.MOUTH_TAGS || layer.source.id.raw in config.meshOverrides) documentUnit
-			else minOf(documentUnit, maxOf(1f, mouthWidth / (32f * 6f)))
+		val unitScale = fittedMouthUnitScale(layer, context, config)
 		val contour = config.mouthOutlineEnabled && layer.semantic.tag in setOf(SemanticTag.MOUTH, SemanticTag.MOUTH_OPEN) &&
 			context.fittedMouth(config)?.layered != true
 		val placement = atlas.placementByLayerId.getValue(layer.source.id.raw)

@@ -189,7 +189,7 @@ data class MouthFittedInputs(
         """.trim().split(Regex("\\s+")).toSet()
         private val semanticRoles = """
             HIGHLIGHT PUPIL LOWER LID SHADOW UPPER_LIP LOWER_LIP UPPER_LINE LOWER_LINE CLOSED_LINE BLUSH SIDE AHOGE TAIL
-            BRAID ANIMAL RIBBON PENDANT RIGID SLEEVE SKIRT PLAIN
+            BRAID ANIMAL RIBBON PENDANT RIGID REAR_HEADWEAR SLEEVE SKIRT EYE_DETAIL BROW_DETAIL PLAIN
         """.trim().split(Regex("\\s+")).toSet()
 
         fun decode(context: ModifierAlgorithmContext): MouthFittedInputs {
