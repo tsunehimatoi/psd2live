@@ -78,7 +78,7 @@ class SimBakeProfileTool {
 			while (running.get()) {
 				for ((thread, stack) in Thread.getAllStackTraces()) {
 					if (thread === Thread.currentThread() || thread.state != Thread.State.RUNNABLE || stack.isEmpty()) continue
-					val ours = stack.filter { it.className.startsWith("org.umamo") || it.className.startsWith("io.github.psd2live") }
+					val ours = stack.filter { it.className.startsWith("io.github.psd2live") }
 					if (ours.none { it.className.contains(".sim.") || it.className.endsWith("PhysicsKernel") }) continue
 					total++
 					self.merge(stack.first().let { "${it.className}.${it.methodName}:${it.lineNumber}" }, 1, Int::plus)

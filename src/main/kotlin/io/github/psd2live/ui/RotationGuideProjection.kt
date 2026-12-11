@@ -3,7 +3,7 @@ package io.github.psd2live.ui
 import androidx.compose.ui.geometry.Offset
 import io.github.psd2live.core.RenderPoint
 import io.github.psd2live.core.RotationGuideFrame
-import org.umamo.render.eval.DrawableSpaceMapping
+import io.github.psd2live.rig.eval.DrawableSpaceMapping
 
 /** Compose coordinates adapt the shared rotation-guide frame. */
 internal class RotationGuideProjection(origin: Offset, mapping: DrawableSpaceMapping,

@@ -8,7 +8,7 @@ import org.lwjgl.opengl.GL14
 import org.lwjgl.opengl.GL15
 import org.lwjgl.opengl.GL20
 import org.lwjgl.opengl.GL30
-import org.umamo.render.glsl.desktopCompositeShaderSources
+import io.github.psd2live.render.glsl.desktopCompositeShaderSources
 import java.awt.image.BufferedImage
 import java.util.IdentityHashMap
 
@@ -18,7 +18,7 @@ import java.util.IdentityHashMap
  * color, masks by their combined texture alpha, and back-face culling where the mesh asks for it.
  * Normal over, and Cubism's add and multiply under any alpha mode, blend in fixed function; every other
  * pair of color and alpha blend modes draws the mesh alone into a layer and composites it with the editor's
- * composite shader (umamo's `CompositeShaders`, whose reference is `BlendMath.compositeReference`). An isolated
+ * composite shader (`CompositeShaders`, whose reference is `BlendMath.compositeReference`). An isolated
  * group draws its commands into a cleared layer and composites it with the group's modes, opacity, multiply
  * and screen colors and mask coverage. A plain source-over group of plain source-over meshes draws in place.
  * Output is premultiplied, as Skia expects it.

@@ -59,8 +59,6 @@ import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.rig.model.PartId
 import io.github.psd2live.rig.model.PuppetModel
-import io.github.psd2live.rig.model.toRig
-import io.github.psd2live.rig.model.toUmamo
 import io.github.psd2live.document.SemanticTag
 import io.github.psd2live.document.Side
 import io.github.psd2live.core.StandardParameters

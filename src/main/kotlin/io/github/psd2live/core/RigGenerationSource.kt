@@ -26,7 +26,7 @@ internal object RigGenerationSource {
      * The last few analyses, by their inputs: the very source and generation source objects, and the configuration
      * without its texture layout. A texture atlas edit (a moved tile, a density, a lock, an arrangement) changes only
      * the layout, which no analysis reads, so its rebuild takes the analyses of the version it starts from instead of
-     * classifying every layer again - as umamo moves a tile without rebuilding the puppet.
+     * classifying every layer again - as the atlas moves a tile without rebuilding the puppet.
      */
     private object AnalysisMemo {
         private class Key(val source: SourceArt, val reference: SourceArt?, val config: PipelineConfig, val stage: String) {

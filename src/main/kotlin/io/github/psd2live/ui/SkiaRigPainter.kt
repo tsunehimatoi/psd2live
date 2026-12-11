@@ -17,7 +17,7 @@ import io.github.psd2live.render.ArtworkDraw
 import io.github.psd2live.render.ArtworkDrawList
 import io.github.psd2live.render.ArtworkOptions
 import io.github.psd2live.render.HOVER_TINT_STRENGTH
-import org.umamo.render.glsl.skslCompositeBlender
+import io.github.psd2live.render.glsl.skslCompositeBlender
 import io.github.psd2live.rig.model.packedAlphaModeRig
 import io.github.psd2live.rig.model.packedColorModeRig
 import io.github.psd2live.rig.model.AlphaBlendMode

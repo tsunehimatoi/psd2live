@@ -3,7 +3,7 @@ import io.github.psd2live.document.ParameterKind
 
 import kotlinx.serialization.json.*
 import io.github.psd2live.rig.edit.MeshTopology
-import org.umamo.render.eval.DrawableSpaceMapping
+import io.github.psd2live.rig.eval.DrawableSpaceMapping
 import io.github.psd2live.rig.model.buildRigDeformerWorlds
 import io.github.psd2live.rig.model.*
 

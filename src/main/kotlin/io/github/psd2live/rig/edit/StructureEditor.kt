@@ -2,9 +2,9 @@ package io.github.psd2live.rig.edit
 
 import io.github.psd2live.document.RuntimeTarget
 import io.github.psd2live.rig.model.*
-import org.umamo.render.eval.RotationXform
-import org.umamo.render.eval.rotationXform
-import org.umamo.render.eval.warpApply
+import io.github.psd2live.rig.eval.RotationXform
+import io.github.psd2live.rig.eval.rotationXform
+import io.github.psd2live.rig.eval.warpApply
 
 fun PuppetModel.withPartVisibility(id: PartId, visible: Boolean): PuppetModel {
 	val index = parts.indexOfFirst { part -> part.id == id }

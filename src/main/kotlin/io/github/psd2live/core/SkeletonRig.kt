@@ -5,12 +5,10 @@ import io.github.psd2live.algorithms.binding.BodyStance
 import io.github.psd2live.algorithms.binding.LegacyBodyMotion
 
 import io.github.psd2live.rig.model.RigDeformationEvaluator
-import io.github.psd2live.rig.model.toRig
-import io.github.psd2live.rig.model.toRig
 import io.github.psd2live.format.eval.buildDeformerWorlds as buildIrDeformerWorlds
 import io.github.psd2live.rig.model.RigIrMapper
-import org.umamo.render.eval.DeformerWorld
-import org.umamo.render.eval.RotationWorld
+import io.github.psd2live.rig.eval.DeformerWorld
+import io.github.psd2live.rig.eval.RotationWorld
 import io.github.psd2live.rig.model.buildRigDeformerWorlds
 import io.github.psd2live.rig.model.colorAt
 import io.github.psd2live.rig.model.meshGridDefaultDeltas

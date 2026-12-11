@@ -37,7 +37,7 @@ class LayerDependencyTest {
 		val offenders = listOf("core", "project", "render", "rig", "history", "document", "codec", "util").flatMap { owner ->
 			files(owner).flatMap { file -> references(file).filter { reference ->
 				layer(reference) in setOf("application", "agent", "ui") ||
-					(owner in setOf("rig", "document", "util", "history", "codec") && layer(reference) in setOf("core", "project", "render")) ||
+					(owner in setOf("rig", "document", "util", "history", "codec") && layer(reference) in setOf("core", "project", "render", "targets")) ||
 					(owner == "document" && layer(reference) in setOf("codec", "rig"))
 			}.map { "${sources.relativize(file)}: $it" } }
 		}

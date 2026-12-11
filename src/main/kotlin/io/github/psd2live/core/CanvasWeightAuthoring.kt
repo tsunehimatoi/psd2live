@@ -1,6 +1,6 @@
 package io.github.psd2live.core
 
-import org.umamo.render.eval.DrawableSpaceMapping
+import io.github.psd2live.rig.eval.DrawableSpaceMapping
 import io.github.psd2live.rig.model.buildRigDeformerWorlds
 import io.github.psd2live.rig.model.*
 

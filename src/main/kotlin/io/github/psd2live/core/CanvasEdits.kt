@@ -11,10 +11,10 @@ import io.github.psd2live.rig.edit.MeshTopologyOps
 import io.github.psd2live.rig.edit.VertexSource
 import io.github.psd2live.rig.edit.withDeformerPart
 import io.github.psd2live.rig.edit.withMeshTopologyEdit
-import org.umamo.render.eval.warpApply
-import org.umamo.render.eval.warpInverseToleranceSquared
-import org.umamo.render.eval.warpRemapPoint
-import org.umamo.render.eval.warpRemapPoints
+import io.github.psd2live.rig.eval.warpApply
+import io.github.psd2live.rig.eval.warpInverseToleranceSquared
+import io.github.psd2live.rig.eval.warpRemapPoint
+import io.github.psd2live.rig.eval.warpRemapPoints
 import io.github.psd2live.rig.model.*
 import kotlin.math.abs
 import kotlin.math.atan2

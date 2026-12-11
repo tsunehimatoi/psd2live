@@ -34,7 +34,7 @@ class BundleProfileTool {
 				val stack = target.stackTrace
 				if (stack.isNotEmpty()) {
 					total++
-					val frames = stack.filter { it.className.startsWith("org.umamo") || it.className.startsWith("io.github.psd2live") || it.className.startsWith("kotlinx") || it.className.startsWith("java.") }
+					val frames = stack.filter { it.className.startsWith("io.github.psd2live") || it.className.startsWith("kotlinx") || it.className.startsWith("java.") }
 					stack.firstOrNull()?.let { self.merge("${it.className}.${it.methodName}:${it.lineNumber}", 1, Int::plus) }
 					frames.map { "${it.className}.${it.methodName}" }.distinct().forEach { inclusive.merge(it, 1, Int::plus) }
 				}

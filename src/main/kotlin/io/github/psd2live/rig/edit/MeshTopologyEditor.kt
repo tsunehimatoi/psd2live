@@ -1,5 +1,6 @@
 package io.github.psd2live.rig.edit
 
+import io.github.psd2live.format.eval.VertexSource as IrVertexSource
 import io.github.psd2live.rig.model.*
 import kotlin.math.abs
 
@@ -39,6 +40,14 @@ sealed interface VertexSource {
 		val wc: Float,
 	) : VertexSource
 	data class WeightedOf(val indices: IntArray, val weights: FloatArray) : VertexSource
+}
+
+fun VertexSource.toIr(): IrVertexSource = when (this) {
+	is VertexSource.FromOld -> IrVertexSource.FromOld(oldIndex)
+	is VertexSource.AverageOf -> IrVertexSource.AverageOf(oldIndices)
+	is VertexSource.LerpOf -> IrVertexSource.LerpOf(oldA, oldB, t)
+	is VertexSource.BarycentricOf -> IrVertexSource.BarycentricOf(oldA, oldB, oldC, wa, wb, wc)
+	is VertexSource.WeightedOf -> IrVertexSource.WeightedOf(indices, weights)
 }
 
 class MeshTopologyEdit(

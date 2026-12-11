@@ -2,7 +2,7 @@ package io.github.psd2live.core.legacy
 
 import io.github.psd2live.core.*
 
-import org.umamo.render.eval.DrawableSpaceMapping
+import io.github.psd2live.rig.eval.DrawableSpaceMapping
 import io.github.psd2live.rig.model.drawableSpaceMappingRig
 import io.github.psd2live.rig.model.Drawable
 import io.github.psd2live.rig.model.PuppetModel

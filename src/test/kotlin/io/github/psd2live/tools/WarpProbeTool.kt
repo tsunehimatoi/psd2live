@@ -24,7 +24,7 @@ class WarpProbeTool {
 		val point = FloatArray(2)
 		val values = listOf(-3f, -1.5f, -0.6f, -0.2f, -0.01f, 0f, 0.13f, 0.37f, 0.5f, 0.71f, 0.99f, 1f, 1.01f, 1.3f, 2f, 3.5f)
 		for ((cols, rows, cp) in lattices) for (bilinear in listOf(true, false)) for (u in values) for (v in values) {
-			org.umamo.render.eval.warpApply(cp, cols, rows, bilinear, u, v, point, 0)
+			io.github.psd2live.rig.eval.warpApply(cp, cols, rows, bilinear, u, v, point, 0)
 			out.append(if (bilinear) "quad" else "tri").append('\t').append(cols).append('\t').append(rows).append('\t')
 				.append(u).append('\t').append(v).append('\t').append(point[0]).append('\t').append(point[1]).append('\n')
 		}

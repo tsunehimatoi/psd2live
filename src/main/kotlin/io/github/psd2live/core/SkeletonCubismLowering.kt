@@ -9,7 +9,7 @@ import io.github.psd2live.core.SkeletonRig.inverse
 import io.github.psd2live.core.SkeletonRig.legs
 import io.github.psd2live.core.SkeletonRig.worlds
 import kotlin.math.hypot
-import org.umamo.render.eval.RotationWorld
+import io.github.psd2live.rig.eval.RotationWorld
 import io.github.psd2live.rig.model.rotationFormAt
 import io.github.psd2live.rig.model.BlendShapeBinding
 import io.github.psd2live.rig.model.Deformer

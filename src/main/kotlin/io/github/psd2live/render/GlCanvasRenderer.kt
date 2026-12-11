@@ -19,7 +19,7 @@ import io.github.psd2live.rig.model.BlendMode
 import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.packedAlphaModeRig
 import io.github.psd2live.rig.model.packedColorModeRig
-import org.umamo.render.glsl.desktopCompositeShaderSources
+import io.github.psd2live.render.glsl.desktopCompositeShaderSources
 import java.awt.image.BufferedImage
 import java.util.IdentityHashMap
 

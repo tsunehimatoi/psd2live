@@ -13,7 +13,7 @@ import io.github.psd2live.document.art.RasterImage
  * RGBA8888 top-first [RasterImage] (16-bit channels are down-converted to 8-bit, roadmap
  * invariant #6).  Encodes 8-bit RGBA (color type 6, non-interlaced) - the form the atlas /
  * thumbnail pipeline needs.  DEFLATE is the codec's only platform dependency, reached through the
- * zlib bridge in org.umamo.format.raster, so it decodes byte-identically on every target (no
+ * zlib bridge in io.github.psd2live.codec.binary, so it decodes byte-identically on every target (no
  * javax.imageio / BitmapFactory, which is exactly what this replaces).
  */
 public object PngCodec : RasterCodec {

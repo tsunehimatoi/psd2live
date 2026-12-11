@@ -76,10 +76,6 @@ dependencies {
 	implementation(project(":algorithms:shadow"))
 	implementation(project(":algorithms:binding"))
 	implementation(platform("io.ktor:ktor-bom:3.5.1"))
-	// Engine ported from Umamo (format, runtime, interop, render, edit); it brings its own libraries.
-	implementation(project(":umamo"))
-	implementation(project(":umamo-ir-bridge"))
-	implementation(project(path = ":umamo", configuration = "contourVariantsElements"))
 	// Neutral rig IR, export framework and targets (see docs/zh/spec/EXPORT_TARGETS.md).
 	implementation(project(":targets:cubism"))
 	implementation(project(":targets:raster"))
@@ -201,7 +197,7 @@ allprojects {
 
 // Preserve the module-level quickTest entry points.
 subprojects {
-	if (path == ":umamo" || path.startsWith(":format-") || path.startsWith(":targets:")) {
+	if (path.startsWith(":format-") || path.startsWith(":targets:")) {
 		plugins.withId("org.jetbrains.kotlin.jvm") {
 			tasks.register("quickTest") {
 				group = "verification"

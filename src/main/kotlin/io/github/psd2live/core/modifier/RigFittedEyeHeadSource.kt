@@ -13,9 +13,6 @@ import io.github.psd2live.document.RigModules
 import io.github.psd2live.document.RigRecipe
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.document.WorkspaceSettingsCodec
-import io.github.psd2live.rig.model.toRig
-import io.github.psd2live.rig.model.toRig
-import io.github.psd2live.rig.model.toRig
 import kotlinx.serialization.json.*
 
 /** Source observations for the head before and after its fitted-eye landmarks are available. */

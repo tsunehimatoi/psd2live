@@ -6,7 +6,7 @@ import io.github.psd2live.core.RigGeometryTools
 import io.github.psd2live.rig.model.*
 import io.github.psd2live.rig.model.RigDeformationEvaluator
 import io.github.psd2live.rig.model.RigDeformedGeometry
-import org.umamo.render.eval.DrawableSpaceMapping
+import io.github.psd2live.rig.eval.DrawableSpaceMapping
 import io.github.psd2live.rig.model.buildRigDeformerWorlds
 import java.awt.BasicStroke
 import java.awt.Color

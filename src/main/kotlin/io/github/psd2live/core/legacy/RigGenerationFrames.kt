@@ -4,9 +4,9 @@ import io.github.psd2live.document.*
 import io.github.psd2live.core.*
 
 import kotlinx.serialization.json.*
-import org.umamo.render.eval.DrawableSpaceMapping
+import io.github.psd2live.rig.eval.DrawableSpaceMapping
 import io.github.psd2live.rig.model.drawableSpaceMappingRig
-import org.umamo.render.eval.warpApply
+import io.github.psd2live.rig.eval.warpApply
 import io.github.psd2live.rig.model.*
 import io.github.psd2live.rig.model.*
 import kotlin.math.atan2

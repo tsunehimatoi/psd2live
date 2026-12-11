@@ -8,8 +8,6 @@ import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.OrgChild
 import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.rig.model.RigIrMapper
-import io.github.psd2live.rig.model.toRig
-import io.github.psd2live.rig.model.toUmamo
 import io.github.psd2live.document.RuntimeFeature
 import io.github.psd2live.rig.model.withDerivedRenderRoot
 

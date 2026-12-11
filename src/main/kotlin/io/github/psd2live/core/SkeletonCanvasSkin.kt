@@ -6,7 +6,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import io.github.psd2live.rig.model.RigDeformationEvaluator
-import org.umamo.render.eval.DeformerWorld
+import io.github.psd2live.rig.eval.DeformerWorld
 import io.github.psd2live.rig.model.buildRigDeformerWorlds
 import io.github.psd2live.rig.model.colorAt
 import io.github.psd2live.rig.model.gridCorners

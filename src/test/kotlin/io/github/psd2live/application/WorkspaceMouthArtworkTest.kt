@@ -16,7 +16,6 @@ import io.github.psd2live.rig.model.FormChannel
 import io.github.psd2live.rig.model.visibleDrawableIds
 import java.nio.file.Files
 import kotlin.test.*
-import io.github.psd2live.rig.model.toRig
 
 class WorkspaceMouthArtworkTest {
     @org.junit.jupiter.api.io.TempDir lateinit var temp: java.nio.file.Path

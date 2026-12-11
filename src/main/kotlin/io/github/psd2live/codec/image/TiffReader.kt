@@ -1,7 +1,7 @@
 // TIFF decoder, ported from TwelveMonkeys imageio-tiff (BSD-3-Clause, Copyright (c) 2012 Harald
 // Kuhr).  The container/IFD parse, codecs, and pixel assembly follow TIFFReader / TIFFImageReader /
 // LZWDecoder / PackBitsDecoder / HorizontalDeDifferencingStream / CCITTFaxDecoderStream; see
-// CREDITS.md.  JPEG-in-TIFF strips are handed to org.umamo.format.jpeg, which is our own code.
+// CREDITS.md.  JPEG-in-TIFF strips are handed to io.github.psd2live.codec.image, which is our own code.
 
 package io.github.psd2live.codec.image
 

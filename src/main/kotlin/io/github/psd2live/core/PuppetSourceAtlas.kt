@@ -11,8 +11,8 @@ import io.github.psd2live.rig.model.PuppetAtlas
 import io.github.psd2live.rig.model.SourceLayerRef
 
 /**
- * Bridges PSD2Live's packed atlas into Umamo's document-side [PuppetAtlas] / [ArtSource] model so
- * [org.umamo.interop.cmo3.Cmo3Conversion.freshCmo3] can write real source layers instead of crop stand-ins.
+ * Bridges PSD2Live's packed atlas into the document-side [PuppetAtlas] / [ArtSource] model so
+ * [io.github.psd2live.targets.cubism.cmo3.Cmo3Conversion.freshCmo3] can write real source layers instead of crop stand-ins.
  */
 internal object PuppetSourceAtlas {
 	const val SOURCE_ID_RAW = "art-0"

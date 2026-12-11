@@ -15,9 +15,6 @@ import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.rig.model.RigIrMapper
-import io.github.psd2live.rig.model.cmo3FileFormatVersionRig
-import io.github.psd2live.rig.model.cmo3TargetVersionNoRig
-import io.github.psd2live.rig.model.mocVersionRig
 import io.github.psd2live.rig.model.restMeshesToCanvasSpaceRig
 import io.github.psd2live.targets.cubism.ExportNotice
 import io.github.psd2live.targets.cubism.ExportReport

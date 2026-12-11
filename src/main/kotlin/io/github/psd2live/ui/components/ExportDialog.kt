@@ -40,8 +40,8 @@ import io.github.psd2live.ui.state.ShortcutScope
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.document.RuntimeTarget
-import io.github.psd2live.rig.model.stripForCmo3NoticesRig
-import io.github.psd2live.rig.model.stripForMoc3NoticesRig
+import io.github.psd2live.core.stripForCmo3NoticesRig
+import io.github.psd2live.core.stripForMoc3NoticesRig
 
 private val exportRuntimeTargets = listOf(
 	RuntimeTarget.Cubism30,

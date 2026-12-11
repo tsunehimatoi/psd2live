@@ -25,9 +25,6 @@ import io.github.psd2live.rig.model.RenderDrawable
 import io.github.psd2live.rig.model.RenderGroup
 import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.rig.model.RenderNode
-import io.github.psd2live.rig.model.toRig
-import io.github.psd2live.rig.model.toRigMeshGrid
-import io.github.psd2live.rig.model.toUmamo
 
 /** Rewrites ID references across a [PuppetModel] while preserving unchanged subobject identities. */
 internal class RigModelIdRemap(

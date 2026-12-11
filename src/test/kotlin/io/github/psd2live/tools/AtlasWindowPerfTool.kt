@@ -244,7 +244,7 @@ class AtlasWindowPerfTool {
 				val seen = HashSet<String>()
 				for (f in stack) {
 					val type = f.method.type.name
-					if (!type.startsWith("io.github.psd2live") && !type.startsWith("org.umamo")) continue
+					if (!type.startsWith("io.github.psd2live")) continue
 					val k = "${type.substringAfterLast('.')}.${f.method.name}"
 					if (seen.add(k)) inclusive[k] = (inclusive[k] ?: 0) + 1
 				}

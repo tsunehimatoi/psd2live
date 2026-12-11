@@ -10,7 +10,7 @@ import io.github.psd2live.codec.binary.inflateZlib
  * zlib (de)compression the IDAT stream uses.
  *
  * No host image library, so decode is byte-identical on every target; the only platform dependency is
- * the zlib bridge in org.umamo.format.raster.  Spec citations are to the W3C PNG Specification
+ * the zlib bridge in io.github.psd2live.codec.binary.  Spec citations are to the W3C PNG Specification
  * (equivalently RFC 2083).
  */
 

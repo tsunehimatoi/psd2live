@@ -1390,7 +1390,7 @@ class WorkspaceModifierCommandsTest {
             val actual = evaluator.evaluate(b.rig.puppet, pose).worldPositions
             // Child compensation uses the runtime warp inverse, whose world tolerance scales with lattice extent.
             val lattice = RigGeometryTools.geometry(b.rig.puppet, "warp", "warp", key).points
-            val tolerance = kotlin.math.sqrt(org.umamo.render.eval.warpInverseToleranceSquared(lattice)) * 2f
+            val tolerance = kotlin.math.sqrt(io.github.psd2live.rig.eval.warpInverseToleranceSquared(lattice)) * 2f
             expected.forEach { (id, points) -> points.indices.forEach { i ->
                 assertEquals(points[i], actual.getValue(id)[i], tolerance)
             } }
@@ -1463,7 +1463,7 @@ class WorkspaceModifierCommandsTest {
             val actual = evaluator.evaluate(b.rig.puppet, childPose).worldPositions
             // Child compensation uses the runtime warp inverse, whose world tolerance scales with lattice extent.
             val lattice = RigGeometryTools.geometry(b.rig.puppet, "warp", "warp", key).points
-            val tolerance = kotlin.math.sqrt(org.umamo.render.eval.warpInverseToleranceSquared(lattice)) * 2f
+            val tolerance = kotlin.math.sqrt(io.github.psd2live.rig.eval.warpInverseToleranceSquared(lattice)) * 2f
             expected.forEach { (id, points) -> points.indices.forEach { i ->
                 assertEquals(points[i], actual.getValue(id)[i], tolerance, "child parameter=$value target=$id component=$i")
             } }

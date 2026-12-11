@@ -1,7 +1,7 @@
 package io.github.psd2live.ui
 
 import org.jetbrains.skia.*
-import org.umamo.render.glsl.skslCompositeBlender
+import io.github.psd2live.render.glsl.skslCompositeBlender
 import io.github.psd2live.rig.model.compositeReferenceRig
 import io.github.psd2live.rig.model.packedAlphaModeRig
 import io.github.psd2live.rig.model.packedColorModeRig
