@@ -64,6 +64,10 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 	private var hooked: Boolean? = null
 	private var sceneLazy: Lazy<*>? = null
 	private var hookedScene: Any? = null
+	private var directMediator = false
+	private var sceneHasInvalidationsMethod: java.lang.reflect.Method? = null
+	private var frameClock: Any? = null
+	private var frameClockHasAwaitersMethod: java.lang.reflect.Method? = null
 	private var sceneOffset: () -> Pair<Float, Float> = { 0f to 0f }
 	private var updateSceneOffset: (() -> Unit)? = null
 	private var offsetX = 0f
@@ -163,25 +167,35 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 			invalidated.set(true)
 		}
 		val target = surface ?: return false
-		active = true
-		val picture = try {
-			val recording = recorder.beginRecording(windowRect)
-			inner.onRender(recording, width, height, nanoTime)
-			recorder.finishRecordingAsPicture()
-		} finally {
-			active = false
+		val recordCompose = sizeChanged || samplesNow != samples || composeNeedsRender()
+		if (recordCompose) {
+			active = true
+			val picture = try {
+				val recording = recorder.beginRecording(windowRect)
+				inner.onRender(recording, width, height, nanoTime)
+				recorder.finishRecordingAsPicture()
+			} finally {
+				active = false
+			}
+			// Requests made while Compose rendered (the snapshot changes it applied first) are this frame's.
+			if (invalidated.getAndSet(false) || image == null) {
+				pictureFrames.incrementAndGet()
+				image?.close(); image = null
+				// Skiko's last frame may still hold the old image: new pixels rather than a copy of them.
+				target.notifyContentWillChange(org.jetbrains.skia.ContentChangeMode.DISCARD)
+				target.canvas.clear(0)
+				target.canvas.drawPicture(picture)
+				image = target.makeImageSnapshot()
+			}
+			picture.close()
+		} else if (!directMediator && gpu.hasReplacedWrapper) {
+			gpu.skipInnerComposeRender = true
+			try {
+				inner.onRender(canvas, width, height, nanoTime)
+			} finally {
+				gpu.skipInnerComposeRender = false
+			}
 		}
-		// Requests made while Compose rendered (the snapshot changes it applied first) are this frame's.
-		if (invalidated.getAndSet(false) || image == null) {
-			pictureFrames.incrementAndGet()
-			image?.close(); image = null
-			// Skiko's last frame may still hold the old image: new pixels rather than a copy of them.
-			target.notifyContentWillChange(org.jetbrains.skia.ContentChangeMode.DISCARD)
-			target.canvas.clear(0)
-			target.canvas.drawPicture(picture)
-			image = target.makeImageSnapshot()
-		}
-		picture.close()
 		updateSceneOffset?.invoke()
 		val dx = offsetX
 		val dy = offsetY
@@ -247,6 +261,19 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 		@Volatile var onInvalidate: (() -> Unit)? = null
 	}
 
+	private fun composeNeedsRender(): Boolean {
+		androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+		if (invalidated.get() || image == null) return true
+		val scene = hookedScene ?: return true
+		val hasInvalidations = sceneHasInvalidationsMethod ?: return true
+		val clock = frameClock ?: return true
+		val hasAwaiters = frameClockHasAwaitersMethod ?: return true
+		if (!directMediator && !gpu.hasReplacedWrapper) return true
+		return runCatching {
+			(hasInvalidations.invoke(scene) as Boolean) || (hasAwaiters.invoke(clock) as Boolean) || invalidated.get()
+		}.getOrDefault(true)
+	}
+
 	/**
 	 * Wraps the invalidation callback of [inner]'s scene, so a draw or layout request marks the cached picture
 	 * stale; also finds how the mediator places the scene in the window. False when Compose is not as expected.
@@ -261,6 +288,10 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 			val scene = lazy.value ?: error("no scene")
 			sceneLazy = lazy
 			hookedScene = scene
+			directMediator = (inner === mediator)
+			sceneHasInvalidationsMethod = runCatching { scene.javaClass.getMethod("hasInvalidations") }.getOrNull()
+			frameClock = runCatching { field(scene.javaClass, "frameClock").get(scene) }.getOrNull()
+			frameClockHasAwaitersMethod = frameClock?.let { fc -> runCatching { fc.javaClass.getMethod("getHasAwaiters") }.getOrNull() }
 			val tracker = field(scene.javaClass, "snapshotInvalidationTracker").get(scene) ?: error("no tracker")
 			val invalidateField = field(tracker.javaClass, "invalidate")
 			@Suppress("UNCHECKED_CAST")

@@ -69,7 +69,8 @@ internal class P2lrtGlRenderer : AutoCloseable {
 	private var frameWidth = 0
 	private var frameHeight = 0
 	private var frameSamples = 0
-	/** Reused per frame: group ends and the stack that finds them, plus one color scratch per nesting depth. */
+	/** Reused per frame: render commands, group ends and the stack that finds them, plus one color scratch per nesting depth. */
+	private var renderCommandsScratch = IntArray(0)
 	private var groupEndsBuffer = IntArray(0)
 	private var groupStack = IntArray(0)
 	private val groupMultiplyScratch = ArrayList<FloatArray>()
@@ -167,8 +168,13 @@ internal class P2lrtGlRenderer : AutoCloseable {
 			GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, buffers.positions)
 			GL15.glBufferSubData(GL15.GL_ARRAY_BUFFER, 0L, vertices)
 		}
-		val commands = rig.renderCommands()
-		drawSpan(rig, commands, groupEndsInto(commands), 0, commands.size, framebuffer, 0)
+		var count = rig.renderCommandsInto(renderCommandsScratch)
+		if (count > renderCommandsScratch.size) {
+			renderCommandsScratch = IntArray(count)
+			count = rig.renderCommandsInto(renderCommandsScratch)
+		}
+		val commands = renderCommandsScratch
+		drawSpan(rig, commands, groupEndsInto(commands, count), 0, count, framebuffer, 0)
 		GL11.glDisable(GL11.GL_CULL_FACE)
 		GL30.glBindVertexArray(0)
 		GL20.glUseProgram(0)
@@ -178,17 +184,17 @@ internal class P2lrtGlRenderer : AutoCloseable {
 	 * [groupEnds]' result in a buffer reused between frames: the commands' group structure changes with visibility,
 	 * but its length is bounded by the command count, so allocating each frame is avoidable.
 	 */
-	private fun groupEndsInto(commands: IntArray): IntArray {
-		if (groupEndsBuffer.size < commands.size) groupEndsBuffer = IntArray(commands.size)
-		else java.util.Arrays.fill(groupEndsBuffer, 0, commands.size, 0)
-		if (groupStack.size < commands.size) groupStack = IntArray(commands.size)
+	private fun groupEndsInto(commands: IntArray, count: Int): IntArray {
+		if (groupEndsBuffer.size < count) groupEndsBuffer = IntArray(count)
+		else java.util.Arrays.fill(groupEndsBuffer, 0, count, 0)
+		if (groupStack.size < count) groupStack = IntArray(count)
 		var depth = 0
-		for (i in commands.indices) {
+		for (i in 0 until count) {
 			val command = commands[i]
 			if (command <= -2) groupStack[depth++] = i
 			else if (command == P2lRuntime.END_GROUP && depth > 0) groupEndsBuffer[groupStack[--depth]] = i
 		}
-		while (depth > 0) groupEndsBuffer[groupStack[--depth]] = commands.size
+		while (depth > 0) groupEndsBuffer[groupStack[--depth]] = count
 		return groupEndsBuffer
 	}
 

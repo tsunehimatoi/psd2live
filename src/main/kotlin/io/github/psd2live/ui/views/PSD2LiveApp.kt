@@ -809,7 +809,9 @@ private fun FrameWindowScope.PSD2LiveAppContent(
         }
 		val resolutionMaterial = state.svgResolutionMaterialId?.let(state.layout.materials::item)
 		state.hdComparisonLayerId?.takeIf { it in state.layout.hdCandidates }?.let { id ->
-			val pose = if (state.activeCanvas.mode == io.github.psd2live.ui.state.CanvasMode.PREVIEW) state.previewParameterValues else state.parameterValues
+			val pose = if (state.activeCanvas.mode == io.github.psd2live.ui.state.CanvasMode.PREVIEW) {
+				viewModel.livePose.value.ifEmpty { state.previewParameterValues }
+			} else state.parameterValues
 			io.github.psd2live.ui.components.HdComparisonDialog(id, pose, state.layout.layerMaterials[id]?.let(state.layout.materials::item)?.hdOriginal == null, viewModel)
 		}
 		if (resolutionMaterial != null && state.layout.canSetResolution(resolutionMaterial)) {

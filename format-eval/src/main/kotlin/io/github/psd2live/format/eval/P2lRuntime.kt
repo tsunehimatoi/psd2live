@@ -2,6 +2,7 @@ package io.github.psd2live.format.eval
 
 import com.sun.jna.Library
 import com.sun.jna.Native
+import com.sun.jna.NativeLibrary
 import com.sun.jna.Pointer
 import io.github.psd2live.format.compile.GeometryEvaluator
 import io.github.psd2live.format.compile.GeometrySession
@@ -113,11 +114,22 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		public val clipIds: List<String> = List(native.p2l_clip_count(h())) { native.p2l_clip_id(h(), it)!! }
 		public val partIds: List<String> = List(native.p2l_part_count(h())) { native.p2l_part_id(h(), it)!! }
 		private val parameterIndex = parameterIds.withIndex().associate { it.value to it.index }
+		private val parameterValuesPointer: Pointer = native.p2l_parameter_values(h())
+		private val meshVertexCounts: IntArray = IntArray(meshIds.size) { native.p2l_mesh_vertex_count(h(), it) }
+		private val cachedAdvancedAvailable: Int = native.p2l_advanced_available(h())
+		private val partOpacityScratch: FloatArray = FloatArray(1)
 
 		/** The values the next update reads and writes, one per parameter. */
 		public var values: FloatArray
-			get() = native.p2l_parameter_values(h()).getFloatArray(0, parameterIds.size)
-			set(value) { require(value.size == parameterIds.size) { "One value per parameter" }; native.p2l_parameter_values(h()).write(0, value, 0, value.size) }
+			get() {
+				h()
+				return parameterValuesPointer.getFloatArray(0, parameterIds.size)
+			}
+			set(value) {
+				h()
+				require(value.size == parameterIds.size) { "One value per parameter" }
+				parameterValuesPointer.write(0, value, 0, value.size)
+			}
 
 		/** Sets the named parameters, leaving the others as they are. */
 		public fun set(parameters: Map<String, Float>) {
@@ -159,15 +171,18 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		}
 
 		/** Mesh [index]'s vertices from the last evaluation, canvas pixels with y down. */
-		public fun vertices(index: Int): FloatArray =
-			native.p2l_mesh_vertices(h(), index)?.getFloatArray(0, native.p2l_mesh_vertex_count(h(), index) * 2) ?: FloatArray(0)
+		public fun vertices(index: Int): FloatArray {
+			val count = meshVertexCounts[index]
+			if (count == 0) return FloatArray(0)
+			return native.p2l_mesh_vertices(h(), index)?.getFloatArray(0, count * 2) ?: FloatArray(0)
+		}
 
 		/**
 		 * Mesh [index]'s vertices from the last evaluation as a view of the runtime's own memory (canvas pixels,
 		 * y down, native byte order), valid until the next evaluation; null for a mesh without vertices.
 		 */
 		public fun verticesBuffer(index: Int): java.nio.ByteBuffer? {
-			val count = native.p2l_mesh_vertex_count(h(), index)
+			val count = meshVertexCounts[index]
 			if (count == 0) return null
 			return native.p2l_mesh_vertices(h(), index)?.getByteBuffer(0, count * 8L)?.order(java.nio.ByteOrder.nativeOrder())
 		}
@@ -190,6 +205,10 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 			return IntArray(n).also { if (n > 0) native.p2l_render_commands(h(), it, n) }
 		}
 
+		/** Writes [renderCommands] into [out] when it fits and returns the total command count needed. */
+		public fun renderCommandsInto(out: IntArray): Int =
+			native.p2l_render_commands(h(), out.takeIf { it.isNotEmpty() }, out.size)
+
 		/** The canvas size in pixels. */
 		public val canvas: Pair<Float, Float> = FloatArray(1).let { w -> FloatArray(1).let { hh -> native.p2l_canvas(h(), w, hh); w[0] to hh[0] } }
 
@@ -206,7 +225,7 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		public fun behaviors(flags: Int): Unit = native.p2l_behaviors(h(), flags)
 
 		/** The advanced features the file offers (1 skin, 2 exact links, 4 simulation, 8 collision). */
-		public val advancedAvailable: Int get() = native.p2l_advanced_available(h())
+		public val advancedAvailable: Int get() = cachedAdvancedAvailable
 
 		/** Turns advanced [features] on, the rest off; returns those now on. */
 		public fun setAdvanced(features: Int): Int {
@@ -253,7 +272,7 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		 * [multiply] and [screen]; returns its opacity, NaN when there is no such part.
 		 */
 		public fun partComposite(index: Int, multiply: FloatArray, screen: FloatArray): Float {
-			val opacity = FloatArray(1)
+			val opacity = partOpacityScratch
 			return if (native.p2l_part_composite(h(), index, opacity, multiply, screen).toInt() != 0) opacity[0] else Float.NaN
 		}
 
@@ -317,19 +336,139 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		public const val ABI_MAJOR: Int = 1
 		public const val ABI_MINOR: Int = 1
 
+		private val directLock: Any = Any()
+		private var directRegisteredPath: String? = null
+
 		/**
 		 * The runtime from [library] (or [locate]d), or null when there is none or its ABI does not match the
 		 * bindings' (a library without `p2l_abi_version` predates ABI 1.0).
 		 */
 		public fun load(library: File? = locate()): P2lRuntime? {
 			library ?: return null
-			val runtime = P2lRuntime(Native.load(library.absolutePath, Bindings::class.java))
+			val canonical = library.canonicalPath
+			val bindings = synchronized(directLock) {
+				if (directRegisteredPath == null) {
+					Native.register(DirectNative::class.java, NativeLibrary.getInstance(library.absolutePath))
+					directRegisteredPath = canonical
+					DirectBindingsAdapter
+				} else if (directRegisteredPath == canonical) {
+					DirectBindingsAdapter
+				} else {
+					Native.load(library.absolutePath, Bindings::class.java)
+				}
+			}
+			val runtime = P2lRuntime(bindings)
 			val abi = try {
 				runtime.abiVersion
 			} catch (_: UnsatisfiedLinkError) {
 				return null
 			}
 			return runtime.takeIf { (abi ushr 16) == ABI_MAJOR && (abi and 0xffff) >= ABI_MINOR }
+		}
+
+		private object DirectBindingsAdapter : Bindings {
+			override fun p2l_rig_load(bytes: ByteArray, len: Long, error: ByteArray, errorCapacity: Long): Pointer? =
+				DirectNative.p2l_rig_load(bytes, len, error, errorCapacity)
+			override fun p2l_rig_free(rig: Pointer): Unit = DirectNative.p2l_rig_free(rig)
+			override fun p2l_model_load(bytes: ByteArray, len: Long, flags: Int, error: ByteArray, errorCapacity: Long): Pointer? =
+				DirectNative.p2l_model_load(bytes, len, flags, error, errorCapacity)
+			override fun p2l_model_free(model: Pointer): Unit = DirectNative.p2l_model_free(model)
+			override fun p2l_rig_create(model: Pointer, error: ByteArray, errorCapacity: Long): Pointer? =
+				DirectNative.p2l_rig_create(model, error, errorCapacity)
+			override fun p2l_rig_failure(rig: Pointer): String? = DirectNative.p2l_rig_failure(rig)
+			override fun p2l_version(): String = DirectNative.p2l_version()
+			override fun p2l_abi_version(): Int = DirectNative.p2l_abi_version()
+			override fun p2l_parameter_count(rig: Pointer): Int = DirectNative.p2l_parameter_count(rig)
+			override fun p2l_parameter_id(rig: Pointer, index: Int): String? = DirectNative.p2l_parameter_id(rig, index)
+			override fun p2l_parameter_values(rig: Pointer): Pointer = DirectNative.p2l_parameter_values(rig)
+			override fun p2l_evaluate(rig: Pointer): Unit = DirectNative.p2l_evaluate(rig)
+			override fun p2l_update(rig: Pointer, dt: Float): Unit = DirectNative.p2l_update(rig, dt)
+			override fun p2l_update_stages(rig: Pointer, dt: Float, stages: Int): Unit = DirectNative.p2l_update_stages(rig, dt, stages)
+			override fun p2l_physics_reset(rig: Pointer): Unit = DirectNative.p2l_physics_reset(rig)
+			override fun p2l_clip_count(rig: Pointer): Int = DirectNative.p2l_clip_count(rig)
+			override fun p2l_clip_id(rig: Pointer, index: Int): String? = DirectNative.p2l_clip_id(rig, index)
+			override fun p2l_play(rig: Pointer, index: Int): Unit = DirectNative.p2l_play(rig, index)
+			override fun p2l_mesh_count(rig: Pointer): Int = DirectNative.p2l_mesh_count(rig)
+			override fun p2l_mesh_id(rig: Pointer, index: Int): String? = DirectNative.p2l_mesh_id(rig, index)
+			override fun p2l_mesh_vertex_count(rig: Pointer, index: Int): Int = DirectNative.p2l_mesh_vertex_count(rig, index)
+			override fun p2l_mesh_vertices(rig: Pointer, index: Int): Pointer? = DirectNative.p2l_mesh_vertices(rig, index)
+			override fun p2l_mesh_opacity(rig: Pointer, index: Int): Float = DirectNative.p2l_mesh_opacity(rig, index)
+			override fun p2l_mesh_draw_order(rig: Pointer, index: Int): Float = DirectNative.p2l_mesh_draw_order(rig, index)
+			override fun p2l_render_order(rig: Pointer, out: IntArray?, capacity: Int): Int = DirectNative.p2l_render_order(rig, out, capacity)
+			override fun p2l_canvas(rig: Pointer, width: FloatArray, height: FloatArray): Unit = DirectNative.p2l_canvas(rig, width, height)
+			override fun p2l_parameter_range(rig: Pointer, index: Int, min: FloatArray?, max: FloatArray?, defaultValue: FloatArray?): Byte =
+				DirectNative.p2l_parameter_range(rig, index, min, max, defaultValue)
+			override fun p2l_parameter_current(rig: Pointer): Pointer? = DirectNative.p2l_parameter_current(rig)
+			override fun p2l_behaviors(rig: Pointer, flags: Int): Unit = DirectNative.p2l_behaviors(rig, flags)
+			override fun p2l_mesh_uvs(rig: Pointer, index: Int): Pointer? = DirectNative.p2l_mesh_uvs(rig, index)
+			override fun p2l_mesh_indices(rig: Pointer, index: Int, count: IntArray): Pointer? = DirectNative.p2l_mesh_indices(rig, index, count)
+			override fun p2l_mesh_texture(rig: Pointer, index: Int): Int = DirectNative.p2l_mesh_texture(rig, index)
+			override fun p2l_mesh_blend(rig: Pointer, index: Int, culling: ByteArray): Int = DirectNative.p2l_mesh_blend(rig, index, culling)
+			override fun p2l_mesh_masks(rig: Pointer, index: Int, out: IntArray?, capacity: Int, inverted: ByteArray?): Int =
+				DirectNative.p2l_mesh_masks(rig, index, out, capacity, inverted)
+			override fun p2l_mesh_colors(rig: Pointer, index: Int, multiply: FloatArray, screen: FloatArray): Unit =
+				DirectNative.p2l_mesh_colors(rig, index, multiply, screen)
+			override fun p2l_mesh_alpha_blend(rig: Pointer, index: Int): Int = DirectNative.p2l_mesh_alpha_blend(rig, index)
+			override fun p2l_render_commands(rig: Pointer, out: IntArray?, capacity: Int): Int = DirectNative.p2l_render_commands(rig, out, capacity)
+			override fun p2l_part_count(rig: Pointer): Int = DirectNative.p2l_part_count(rig)
+			override fun p2l_part_id(rig: Pointer, index: Int): String? = DirectNative.p2l_part_id(rig, index)
+			override fun p2l_part_group(rig: Pointer, index: Int, blend: IntArray?, alphaBlend: IntArray?, invertMask: ByteArray?): Int =
+				DirectNative.p2l_part_group(rig, index, blend, alphaBlend, invertMask)
+			override fun p2l_part_masks(rig: Pointer, index: Int, out: IntArray?, capacity: Int): Int = DirectNative.p2l_part_masks(rig, index, out, capacity)
+			override fun p2l_part_composite(rig: Pointer, index: Int, opacity: FloatArray?, multiply: FloatArray?, screen: FloatArray?): Byte =
+				DirectNative.p2l_part_composite(rig, index, opacity, multiply, screen)
+			override fun p2l_advanced_available(rig: Pointer): Int = DirectNative.p2l_advanced_available(rig)
+			override fun p2l_set_advanced(rig: Pointer, features: Int): Int = DirectNative.p2l_set_advanced(rig, features)
+			override fun p2l_sim_reset(rig: Pointer): Unit = DirectNative.p2l_sim_reset(rig)
+		}
+
+		@Suppress("FunctionName", "LocalVariableName")
+		private object DirectNative {
+			@JvmStatic external fun p2l_rig_load(bytes: ByteArray, len: Long, error: ByteArray, errorCapacity: Long): Pointer?
+			@JvmStatic external fun p2l_rig_free(rig: Pointer)
+			@JvmStatic external fun p2l_model_load(bytes: ByteArray, len: Long, flags: Int, error: ByteArray, errorCapacity: Long): Pointer?
+			@JvmStatic external fun p2l_model_free(model: Pointer)
+			@JvmStatic external fun p2l_rig_create(model: Pointer, error: ByteArray, errorCapacity: Long): Pointer?
+			@JvmStatic external fun p2l_rig_failure(rig: Pointer): String?
+			@JvmStatic external fun p2l_version(): String
+			@JvmStatic external fun p2l_abi_version(): Int
+			@JvmStatic external fun p2l_parameter_count(rig: Pointer): Int
+			@JvmStatic external fun p2l_parameter_id(rig: Pointer, index: Int): String?
+			@JvmStatic external fun p2l_parameter_values(rig: Pointer): Pointer
+			@JvmStatic external fun p2l_evaluate(rig: Pointer)
+			@JvmStatic external fun p2l_update(rig: Pointer, dt: Float)
+			@JvmStatic external fun p2l_update_stages(rig: Pointer, dt: Float, stages: Int)
+			@JvmStatic external fun p2l_physics_reset(rig: Pointer)
+			@JvmStatic external fun p2l_clip_count(rig: Pointer): Int
+			@JvmStatic external fun p2l_clip_id(rig: Pointer, index: Int): String?
+			@JvmStatic external fun p2l_play(rig: Pointer, index: Int)
+			@JvmStatic external fun p2l_mesh_count(rig: Pointer): Int
+			@JvmStatic external fun p2l_mesh_id(rig: Pointer, index: Int): String?
+			@JvmStatic external fun p2l_mesh_vertex_count(rig: Pointer, index: Int): Int
+			@JvmStatic external fun p2l_mesh_vertices(rig: Pointer, index: Int): Pointer?
+			@JvmStatic external fun p2l_mesh_opacity(rig: Pointer, index: Int): Float
+			@JvmStatic external fun p2l_mesh_draw_order(rig: Pointer, index: Int): Float
+			@JvmStatic external fun p2l_render_order(rig: Pointer, out: IntArray?, capacity: Int): Int
+			@JvmStatic external fun p2l_canvas(rig: Pointer, width: FloatArray, height: FloatArray)
+			@JvmStatic external fun p2l_parameter_range(rig: Pointer, index: Int, min: FloatArray?, max: FloatArray?, defaultValue: FloatArray?): Byte
+			@JvmStatic external fun p2l_parameter_current(rig: Pointer): Pointer?
+			@JvmStatic external fun p2l_behaviors(rig: Pointer, flags: Int)
+			@JvmStatic external fun p2l_mesh_uvs(rig: Pointer, index: Int): Pointer?
+			@JvmStatic external fun p2l_mesh_indices(rig: Pointer, index: Int, count: IntArray): Pointer?
+			@JvmStatic external fun p2l_mesh_texture(rig: Pointer, index: Int): Int
+			@JvmStatic external fun p2l_mesh_blend(rig: Pointer, index: Int, culling: ByteArray): Int
+			@JvmStatic external fun p2l_mesh_masks(rig: Pointer, index: Int, out: IntArray?, capacity: Int, inverted: ByteArray?): Int
+			@JvmStatic external fun p2l_mesh_colors(rig: Pointer, index: Int, multiply: FloatArray, screen: FloatArray)
+			@JvmStatic external fun p2l_mesh_alpha_blend(rig: Pointer, index: Int): Int
+			@JvmStatic external fun p2l_render_commands(rig: Pointer, out: IntArray?, capacity: Int): Int
+			@JvmStatic external fun p2l_part_count(rig: Pointer): Int
+			@JvmStatic external fun p2l_part_id(rig: Pointer, index: Int): String?
+			@JvmStatic external fun p2l_part_group(rig: Pointer, index: Int, blend: IntArray?, alphaBlend: IntArray?, invertMask: ByteArray?): Int
+			@JvmStatic external fun p2l_part_masks(rig: Pointer, index: Int, out: IntArray?, capacity: Int): Int
+			@JvmStatic external fun p2l_part_composite(rig: Pointer, index: Int, opacity: FloatArray?, multiply: FloatArray?, screen: FloatArray?): Byte
+			@JvmStatic external fun p2l_advanced_available(rig: Pointer): Int
+			@JvmStatic external fun p2l_set_advanced(rig: Pointer, features: Int): Int
+			@JvmStatic external fun p2l_sim_reset(rig: Pointer)
 		}
 
 		private val encoder: RuntimeRigEncoder? by lazy {

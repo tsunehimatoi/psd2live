@@ -32,6 +32,8 @@ import org.jetbrains.skia.Paint
 import org.jetbrains.skia.Picture
 import org.jetbrains.skia.PictureRecorder
 import org.jetbrains.skia.Rect
+import org.jetbrains.skia.TextBlob
+import org.jetbrains.skia.TextBlobBuilder
 import org.jetbrains.skia.TextLine
 import org.jetbrains.skia.Typeface
 import kotlin.math.abs
@@ -391,8 +393,10 @@ internal class SkiaMonoValuePainter(
 	private val alignEnd: Boolean = false,
 ) : AutoCloseable {
 	private val paint = Paint().apply { isAntiAlias = true }
+	private val blobBuilder = TextBlobBuilder()
 	private var font: Font? = null
 	private var fontSizePx = -1f
+	private var textBlob: TextBlob? = null
 	private var textLine: TextLine? = null
 	private var textWidth = 0f
 	private var baselineOffset = 0f
@@ -400,6 +404,12 @@ internal class SkiaMonoValuePainter(
 	private var lastModeTag = -1
 	private var lastColorArgb = 0
 	private var lastNonFinite = false
+
+	private val asciiGlyphs = ShortArray(128)
+	private val asciiWidths = FloatArray(128)
+	private var asciiReady = false
+	private val glyphBuckets = arrayOfNulls<ShortArray>(24)
+	private val xposBuckets = arrayOfNulls<FloatArray>(24)
 
 	fun draw(
 		canvas: Canvas,
@@ -430,11 +440,13 @@ internal class SkiaMonoValuePainter(
 			quantized = (value.toDouble() * scale).roundToLong()
 		}
 
-		if (textLine == null ||
+		if ((textBlob == null && textLine == null) ||
 			nonFinite != lastNonFinite ||
 			quantized != lastQuantized ||
 			modeTag != lastModeTag
 		) {
+			textBlob?.close()
+			textBlob = null
 			textLine?.close()
 			textLine = null
 			val text = if (fixedDecimals < 0) {
@@ -442,9 +454,34 @@ internal class SkiaMonoValuePainter(
 			} else {
 				formatFixedDecimalValue(value, fixedDecimals, suffix)
 			}
-			val line = TextLine.make(text, f)
-			textWidth = line.width
-			textLine = line
+			val len = text.length
+			var useAscii = asciiReady && len in 1 until glyphBuckets.size
+			if (useAscii) {
+				for (i in 0 until len) {
+					val ch = text[i].code
+					if (ch !in 32..126 || asciiGlyphs[ch] == 0.toShort()) {
+						useAscii = false
+						break
+					}
+				}
+			}
+			if (useAscii) {
+				val glyphs = glyphBuckets[len] ?: ShortArray(len).also { glyphBuckets[len] = it }
+				val xpos = xposBuckets[len] ?: FloatArray(len).also { xposBuckets[len] = it }
+				var x = 0f
+				for (i in 0 until len) {
+					val ch = text[i].code
+					glyphs[i] = asciiGlyphs[ch]
+					xpos[i] = x
+					x += asciiWidths[ch]
+				}
+				textBlob = blobBuilder.appendRunPosH(f, glyphs, xpos, 0f).build()
+				textWidth = x
+			} else {
+				val line = TextLine.make(text, f)
+				textWidth = line.width
+				textLine = line
+			}
 			lastNonFinite = nonFinite
 			lastQuantized = quantized
 			lastModeTag = modeTag
@@ -454,10 +491,10 @@ internal class SkiaMonoValuePainter(
 			paint.color = colorArgb
 			lastColorArgb = colorArgb
 		}
-		val line = textLine ?: return
 		val drawX = if (alignEnd) widthPx - xPadPx - textWidth else xPadPx
 		val baselineY = heightPx * 0.5f + baselineOffset
-		canvas.drawTextLine(line, drawX, baselineY, paint)
+		textBlob?.let { canvas.drawTextBlob(it, drawX, baselineY, paint) }
+			?: textLine?.let { canvas.drawTextLine(it, drawX, baselineY, paint) }
 	}
 
 	private fun ensureFont(sizePx: Float): Font {
@@ -470,8 +507,16 @@ internal class SkiaMonoValuePainter(
 		}
 		val metrics = created.metrics
 		baselineOffset = -(metrics.ascent + metrics.descent) * 0.5f
+		for (c in 32..126) {
+			asciiGlyphs[c] = created.getUTF32Glyph(c)
+		}
+		val measured = created.getWidths(asciiGlyphs)
+		System.arraycopy(measured, 0, asciiWidths, 0, 128)
+		asciiReady = true
 		font = created
 		fontSizePx = sizePx
+		textBlob?.close()
+		textBlob = null
 		textLine?.close()
 		textLine = null
 		lastQuantized = Long.MIN_VALUE
@@ -479,8 +524,11 @@ internal class SkiaMonoValuePainter(
 	}
 
 	override fun close() {
+		textBlob?.close()
+		textBlob = null
 		textLine?.close()
 		textLine = null
+		blobBuilder.close()
 		font?.close()
 		font = null
 		paint.close()

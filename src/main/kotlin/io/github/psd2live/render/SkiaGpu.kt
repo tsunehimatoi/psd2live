@@ -227,6 +227,8 @@ class WindowGpu internal constructor(
 	private val tasks = ConcurrentLinkedQueue<(GpuResources) -> Unit>()
 	private var installed: SkikoRenderDelegate? = null
 	private var compositor: WindowCompositor? = null
+	internal var hasReplacedWrapper = false
+	internal var skipInnerComposeRender = false
 	private val frameWaiters = ArrayList<kotlinx.coroutines.CancellableContinuation<Long>>()
 	private val _composited = androidx.compose.runtime.mutableStateOf(false)
 
@@ -404,13 +406,19 @@ class WindowGpu internal constructor(
 		// The replaced compositor is not closed: its wrapper may be rendering now (this runs inside a frame's turn).
 		val previous = compositor
 		val composer = WindowCompositor(this, inner)
-		if (previous != null) composer.copyViewsFrom(previous)
+		if (previous != null) {
+			hasReplacedWrapper = true
+			composer.copyViewsFrom(previous)
+		}
 		compositor = composer
 		val wrapper = object : SkikoRenderDelegate {
 			override fun onRender(canvas: org.jetbrains.skia.Canvas, width: Int, height: Int, nanoTime: Long) {
 				if (!valid()) return inner.onRender(canvas, width, height, nanoTime)
 				// Replaced by a wrapper around this one (another delegate wrapped it meanwhile): that one does the work.
-				if (compositor !== composer) return inner.onRender(canvas, width, height, nanoTime)
+				if (compositor !== composer) {
+					if (skipInnerComposeRender) return
+					return inner.onRender(canvas, width, height, nanoTime)
+				}
 				presentation.begin()
 				var presented = false
 				var canvasFrame = false

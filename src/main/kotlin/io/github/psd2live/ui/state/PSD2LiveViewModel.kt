@@ -1849,7 +1849,7 @@ class PSD2LiveViewModel : AutoCloseable {
         val current = _state.value
         if (current.isBusy || current.workspaceEditBusy || current.editorDraftBusy) return null
         val expected = modifierEditState() ?: return null
-        val pose = current.parameterValues + current.previewParameterValues.takeIf { current.previewLive }.orEmpty()
+        val pose = current.parameterValues + _livePose.value.ifEmpty { current.previewParameterValues }.takeIf { current.previewLive }.orEmpty()
         return workspace.host.turnStylePreview(expected, pose, current.effectiveVisibleLayerIds)
             ?: run { setErrorMessage(tr("modifier.stale")); null }
     }
@@ -3529,8 +3529,10 @@ class PSD2LiveViewModel : AutoCloseable {
 			if (canvas == null || canvas.id == current.previewControlCanvas().id) publishLivePose(current, frame)
 			val activeAnimatedCanvas = canvas != null && canvas.id == current.previewControlCanvas().id &&
 				animationEnabled && !current.meshOnly
-			val publishParameters = activeAnimatedCanvas &&
-				(lastSdkParameterCanvasId != frame.viewId || nowNanos - lastSdkParameterPublishNanos >= SDK_PARAMETER_PUBLISH_INTERVAL_NANOS)
+			val canvasSwitched = lastSdkParameterCanvasId != frame.viewId
+			val periodicPublish = !io.github.psd2live.render.SkiaGpu.hasActiveCompositor() &&
+				(nowNanos - lastSdkParameterPublishNanos >= SDK_PARAMETER_PUBLISH_INTERVAL_NANOS)
+			val publishParameters = activeAnimatedCanvas && (canvasSwitched || periodicPublish)
 			if (publishParameters) {
 				lastSdkParameterCanvasId = frame.viewId
 				lastSdkParameterPublishNanos = nowNanos
