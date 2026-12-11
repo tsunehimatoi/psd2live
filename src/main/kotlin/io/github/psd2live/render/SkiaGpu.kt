@@ -39,6 +39,7 @@ object SkiaGpu {
 	val status: StateFlow<Status> = _status.asStateFlow()
 
 	private val windows = WeakHashMap<Window, WindowGpu?>()
+	@Volatile private var activeGpus: Array<WindowGpu> = emptyArray()
 	private val observedLayers = WeakHashMap<SkiaLayer, Boolean>()
 	private var primaryWindow = WeakReference<Window>(null)
 	private val _contextChanges = MutableStateFlow(0L)
@@ -105,11 +106,46 @@ object SkiaGpu {
 	fun of(window: Window?): WindowGpu? {
 		window ?: return null
 		synchronized(windows) {
-			windows[window]?.let { if (it.valid()) return it else it.rendererLost() }
+			windows[window]?.let {
+				if (it.valid()) {
+					if (javax.swing.SwingUtilities.isEventDispatchThread()) it.install()
+					return it
+				} else {
+					it.rendererLost()
+				}
+			}
 			val made = runCatching { resolve(window) }.getOrNull()
 			windows[window] = made
+			if (made != null && javax.swing.SwingUtilities.isEventDispatchThread()) made.install()
+			rebuildActiveGpusLocked()
 			return made
 		}
+	}
+
+	private fun rebuildActiveGpusLocked() {
+		val list = ArrayList<WindowGpu>(windows.size)
+		for ((win, gpu) in windows) {
+			if (gpu != null && win.isDisplayable && gpu.valid()) list.add(gpu)
+		}
+		activeGpus = list.toTypedArray()
+	}
+
+	/** Requests a redraw on every active OpenGL window (main + floating docks); zero allocation on the caller thread. */
+	fun requestAllRedraws() {
+		val gpus = activeGpus
+		for (i in gpus.indices) {
+			val gpu = gpus[i]
+			if (gpu.valid()) gpu.requestRedraw()
+		}
+	}
+
+	/** True when any open OpenGL window currently composites via [WindowCompositor]. */
+	fun hasActiveCompositor(): Boolean {
+		val gpus = activeGpus
+		for (i in gpus.indices) {
+			if (gpus[i].valid() && gpus[i].composited.value) return true
+		}
+		return false
 	}
 
 	private fun failure(window: Window): String = runCatching {
@@ -366,7 +402,9 @@ class WindowGpu internal constructor(
 		if (current === installed) return
 		val inner = current
 		// The replaced compositor is not closed: its wrapper may be rendering now (this runs inside a frame's turn).
+		val previous = compositor
 		val composer = WindowCompositor(this, inner)
+		if (previous != null) composer.copyViewsFrom(previous)
 		compositor = composer
 		val wrapper = object : SkikoRenderDelegate {
 			override fun onRender(canvas: org.jetbrains.skia.Canvas, width: Int, height: Int, nanoTime: Long) {

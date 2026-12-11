@@ -1264,7 +1264,12 @@ class PSD2LiveViewModel : AutoCloseable {
             }
             // With no preview on screen no frame will replace the last one the sliders show.
             if (before.previewLive && !after.previewLive) setLivePose(emptyMap())
+            livePoseChannel.syncParameters(after.previewModel?.rig?.puppet?.parameters.orEmpty())
+            livePoseChannel.syncAuthored(after.parameterValues)
             _uiState.value = _state.value
+            if (before.parameterValues != after.parameterValues) {
+                io.github.psd2live.render.SkiaGpu.requestAllRedraws()
+            }
             resumeSave = (before.workspaceEditBusy || before.editorDraftBusy) &&
                 !_state.value.workspaceEditBusy && !_state.value.editorDraftBusy
         }
@@ -1290,7 +1295,10 @@ class PSD2LiveViewModel : AutoCloseable {
             val logged = trackProjectChanges(_state.value, next).withStateChangeLog(_state.value)
             _state.value = logged
             pruneParameterSnapshotPreview(logged)
+            livePoseChannel.syncParameters(logged.previewModel?.rig?.puppet?.parameters.orEmpty())
+            livePoseChannel.syncAuthored(logged.parameterValues)
             _uiState.value = logged
+            io.github.psd2live.render.SkiaGpu.requestAllRedraws()
         }
     }
 
@@ -3007,6 +3015,7 @@ class PSD2LiveViewModel : AutoCloseable {
 		}
 		stopPlaybackForAuthoring()
 		motionEditor.playing = false
+		motionEditor.syncPlayheadSnapshot()
 		// One state change pauses motion; each sample after it only moves the authored pose.
 		val suppressPreviewEffects = current.activeCanvas.mode == CanvasMode.EDIT
 		if (current.animationEnabled || current.previewParameterValues.isNotEmpty() ||
@@ -3033,6 +3042,8 @@ class PSD2LiveViewModel : AutoCloseable {
 	fun cancelParameterScrub() {
 		parameterScrub?.let { discardPendingPose(it.pending) }
 		parameterScrub = null; parameterScrubValues.clear(); parameterScrubActive = false
+		livePoseChannel.clearScrubValues()
+		io.github.psd2live.render.SkiaGpu.requestAllRedraws()
 		flushScrubDurableChange()
 		editorSessions.end(SLIDER_SESSION)
 	}
@@ -3076,6 +3087,8 @@ class PSD2LiveViewModel : AutoCloseable {
 			discardPendingPose(scrub.pending)
 		}
 		parameterScrubValues.clear()
+		livePoseChannel.clearScrubValues()
+		io.github.psd2live.render.SkiaGpu.requestAllRedraws()
 		parameterScrubActive = false
 		flushScrubDurableChange()
 	}
@@ -4687,6 +4700,7 @@ class PSD2LiveViewModel : AutoCloseable {
 		val open = motionEditor.clipId != null
 		motionEditor.autoKey = false
 		motionEditor.playing = false
+		motionEditor.syncPlayheadSnapshot()
 		motionEditor.clipId = null
 		motionEditor.selection = emptySet()
 		motionEditor.focusedCurve = null
@@ -4734,7 +4748,7 @@ class PSD2LiveViewModel : AutoCloseable {
 		val clip = editingMotionClip() ?: return
 		motionEditor.focusedCurve = parameterId
 		if (clip.curve(parameterId) != null) return
-		val time = motionEditor.playhead.coerceIn(0f, clip.duration)
+		val time = motionEditor.livePlayhead.coerceIn(0f, clip.duration)
 		editTimeline("set_key", kotlinx.serialization.json.buildJsonObject { put("parameter", parameterId); put("key", motionKeyJson(MotionKey(time, currentMotionParameterValue(parameterId)))) })
 		motionEditor.selection = setOf(MotionKeyRef(parameterId, time))
 	}
@@ -4743,7 +4757,7 @@ class PSD2LiveViewModel : AutoCloseable {
 	fun addMotionCurves(parameterIds: List<String>) {
 		val clip = editingMotionClip() ?: return
 		val missing = parameterIds.filter { clip.curve(it) == null }.ifEmpty { return }
-		val time = motionEditor.playhead.coerceIn(0f, clip.duration)
+		val time = motionEditor.livePlayhead.coerceIn(0f, clip.duration)
 		editTimeline("pose", kotlinx.serialization.json.buildJsonObject {
 			put("time", time); putJsonObject("values") { missing.forEach { put(it, currentMotionParameterValue(it)) } }
 		})
@@ -4792,7 +4806,7 @@ class PSD2LiveViewModel : AutoCloseable {
 	/** Keys every curve of the open clip at the playhead with the pose the preview shows now. */
 	fun keyCurrentPose() {
 		val clip = editingMotionClip() ?: return
-		val time = motionEditor.playhead.coerceIn(0f, clip.duration)
+		val time = motionEditor.livePlayhead.coerceIn(0f, clip.duration)
 		val frozen = openMotionAids().frozen
 		val curves = clip.curves.filter { it.parameterId !in frozen }.ifEmpty { return }
 		val parameters = _state.value.previewModel?.rig?.puppet?.parameters.orEmpty().associateBy { it.id.raw }
@@ -4808,7 +4822,7 @@ class PSD2LiveViewModel : AutoCloseable {
 		val clip = editingMotionClip() ?: return
 		val parameters = current.previewModel?.rig?.puppet?.parameters.orEmpty().associateBy { it.id.raw }
 		val values = saved.mapNotNull { (id, value) -> parameters[id]?.let { id to value.coerceIn(it.min, it.max) } }.toMap()
-		val time = motionEditor.playhead.coerceIn(0f, clip.duration)
+		val time = motionEditor.livePlayhead.coerceIn(0f, clip.duration)
 		editTimeline("pose", kotlinx.serialization.json.buildJsonObject { put("time", time); putJsonObject("values") { values.forEach { (id, value) -> put(id, value) } } })
 		motionEditor.selection = values.keys.mapTo(linkedSetOf()) { MotionKeyRef(it, time) }
 	}
@@ -4889,9 +4903,10 @@ class PSD2LiveViewModel : AutoCloseable {
 	fun pasteMotionKeys() {
 		val keys = motionEditor.clipboard.takeIf { it.isNotEmpty() } ?: return
 		val clip = editingMotionClip() ?: return
-		val (next, pasted) = MotionKeyEdits.paste(clip, keys, motionEditor.playhead)
+		val at = motionEditor.livePlayhead
+		val (next, pasted) = MotionKeyEdits.paste(clip, keys, at)
 		editTimeline("paste_keys", kotlinx.serialization.json.buildJsonObject {
-			put("time", motionEditor.playhead); putJsonArray("keys") { keys.forEach { (id, key) -> add(kotlinx.serialization.json.buildJsonObject { put("parameter", id); put("key", motionKeyJson(key)) }) } }
+			put("time", at); putJsonArray("keys") { keys.forEach { (id, key) -> add(kotlinx.serialization.json.buildJsonObject { put("parameter", id); put("key", motionKeyJson(key)) }) } }
 		})
 		motionEditor.selection = pasted
 	}
@@ -4964,14 +4979,23 @@ class PSD2LiveViewModel : AutoCloseable {
 		if (commandsSeen == null) playbackCommands++
 		playbackSyncKey = syncKey
 		frame["clip_id"]?.jsonPrimitive?.content?.let {
-			motionEditor.clipId = current.rigEdits.motionClips.firstOrNull { clip -> clip.id == it }?.builtin
+			val resolvedClipId = current.rigEdits.motionClips.firstOrNull { clip -> clip.id == it }?.builtin
 				?.let(MotionEditorState::presetClipId) ?: it
-			motionEditor.playhead = frame.getValue("time").jsonPrimitive.float
+			if (motionEditor.clipId != resolvedClipId) motionEditor.clipId = resolvedClipId
+			val t = frame.getValue("time").jsonPrimitive.float
+			val playingNow = frame.getValue("playing").jsonPrimitive.boolean
+			if (playingNow && compositedTimelinePanels.get() > 0 && io.github.psd2live.render.SkiaGpu.hasActiveCompositor()) {
+				motionEditor.setLivePlayheadOnly(t)
+				io.github.psd2live.render.SkiaGpu.requestAllRedraws()
+			} else {
+				motionEditor.playhead = t
+			}
 		}
 		val playing = frame.getValue("playing").jsonPrimitive.boolean
 		val animation = frame.getValue("animation").jsonPrimitive.boolean
 		val tracking = frame.getValue("tracking").jsonPrimitive.boolean
-		motionEditor.playing = playing
+		if (motionEditor.playing != playing) motionEditor.playing = playing
+		if (!playing) motionEditor.syncPlayheadSnapshot()
 		processActiveMotion = frame["active_motion"]?.jsonPrimitive?.content
 		processPlaybackActive = animation || playing || tracking || frame["clip_id"] != null
 		val values = frame.getValue("values").jsonObject.map { (id, value) -> ParameterId(id) to value.jsonPrimitive.float }.toMap()
@@ -5029,12 +5053,16 @@ class PSD2LiveViewModel : AutoCloseable {
 	fun setMotionEditorPlaying(playing: Boolean) {
 		val clip = editingMotionClip()
 		if (playing && clip == null) return
+		motionEditor.syncPlayheadSnapshot()
 		if (playing && clip != null) {
-			val time = motionEditor.playhead.takeIf { it < clip.duration - 1e-4f } ?: 0f
+			val time = motionEditor.livePlayhead.takeIf { it < clip.duration - 1e-4f } ?: 0f
 			configurePlayback("start", kotlinx.serialization.json.buildJsonObject { put("clip_id", motionEditor.clipId ?: clip.id); put("time", time) })
 		} else configurePlayback("pause")
 	}
-	fun stopMotionEditorPlayback() = configurePlayback("stop")
+	fun stopMotionEditorPlayback() {
+		motionEditor.syncPlayheadSnapshot()
+		configurePlayback("stop")
+	}
 
 	// Timeline aids: saved project data on the auxiliary CAS (the timeline_* operations), never rig history.
 	/** Bookmarks aside, the aids of the motion open in the editor. */
@@ -5066,17 +5094,17 @@ class PSD2LiveViewModel : AutoCloseable {
 		val clip = editingMotionClip() ?: return
 		val frozen = parameterId in openMotionAids().frozen
 		val value = if (frozen) null
-			else clip.curve(parameterId)?.let { MotionClips.sample(it, motionEditor.playhead.coerceIn(0f, clip.duration)) } ?: return
+			else clip.curve(parameterId)?.let { MotionClips.sample(it, motionEditor.livePlayhead.coerceIn(0f, clip.duration)) } ?: return
 		// An easing curve may overshoot the range between keys; the held value is one the parameter takes.
 		val limits = motionKeyLimits()[parameterId]
 		editTimelineAids(io.github.psd2live.project.TimelineAidsEdit.Freeze(clipId, parameterId, value?.let { v -> limits?.let(v::coerceIn) ?: v }))
 		if (!frozen) motionEditor.selection = motionEditor.selection.filterTo(HashSet()) { it.parameterId != parameterId }
 		// The paused session poses again with the track held (or released).
-		if (!motionEditor.playing) setMotionPlayhead(motionEditor.playhead)
+		if (!motionEditor.playing) setMotionPlayhead(motionEditor.livePlayhead)
 	}
 
 	/** A marker at [time] (the playhead), on the frame grid while snapping; none where one already is. */
-	fun addMotionMarker(time: Float = motionEditor.playhead) {
+	fun addMotionMarker(time: Float = motionEditor.livePlayhead) {
 		val clipId = motionEditor.clipId ?: return
 		val clip = editingMotionClip() ?: return
 		val aids = openMotionAids()
@@ -5098,7 +5126,7 @@ class PSD2LiveViewModel : AutoCloseable {
 
 	/** The playhead to the next marker after it, or the last one before it. */
 	fun jumpToMotionMarker(forward: Boolean) {
-		val now = motionEditor.playhead
+		val now = motionEditor.livePlayhead
 		val times = openMotionAids().markers.map { it.time }
 		val target = if (forward) times.filter { it > now + MotionClips.TIME_EPSILON }.minOrNull()
 			else times.filter { it < now - MotionClips.TIME_EPSILON }.maxOrNull()
@@ -7429,7 +7457,7 @@ class PSD2LiveViewModel : AutoCloseable {
 	}
 
 	private fun currentAutoKey(): kotlinx.serialization.json.JsonObject? = editingMotionClip().takeIf { motionEditor.autoKey }?.let { clip ->
-		kotlinx.serialization.json.buildJsonObject { put("clip_id", clip.id); put("time", motionEditor.playhead.coerceIn(0f, clip.duration)); put("snap", motionEditor.snapToFrames) }
+		kotlinx.serialization.json.buildJsonObject { put("clip_id", clip.id); put("time", motionEditor.livePlayhead.coerceIn(0f, clip.duration)); put("snap", motionEditor.snapToFrames) }
 	}
 	private fun submitParameterValues(values: Map<ParameterId, Float>, expectedState: String,
 		extras: kotlinx.serialization.json.JsonObject = kotlinx.serialization.json.JsonObject(emptyMap()), autoKey: kotlinx.serialization.json.JsonObject? = currentAutoKey()) {
@@ -7461,13 +7489,16 @@ class PSD2LiveViewModel : AutoCloseable {
 		if (current.projectOpenGeneration != scrub.generation || current.activeWorkspace.id != scrub.workspaceId) return false
 		var overrides = scrub.overrides
 		val changed = HashMap<ParameterId, Float>()
+		val scrubComposited = compositedParameterPanels.get() > 0 && io.github.psd2live.render.SkiaGpu.hasActiveCompositor()
 		for ((id, value) in values) {
 			if (overrides[id] == value) continue
 			overrides = overrides + (id to value)
-			parameterScrubValues[id] = value
+			if (!scrubComposited) parameterScrubValues[id] = value
 			changed[id] = value
 		}
 		if (changed.isEmpty()) return true
+		livePoseChannel.setScrubValues(changed, overrides)
+		io.github.psd2live.render.SkiaGpu.requestAllRedraws()
 		parameterScrub = scrub.copy(overrides = overrides)
 		// The edit canvas, the software preview, guides and the physics panel all read the authored pose.
 		synchronized(stateLock) {
@@ -8722,6 +8753,36 @@ class PSD2LiveViewModel : AutoCloseable {
 
 	@Volatile private var latestLiveParameters: Map<ParameterId, Float> = emptyMap()
 
+	private val livePoseChannel = LivePoseChannel()
+	private val compositedParameterPanels = java.util.concurrent.atomic.AtomicInteger(0)
+	private val compositedTimelinePanels = java.util.concurrent.atomic.AtomicInteger(0)
+
+	internal fun registerCompositedParameterPanel(): () -> Unit {
+		compositedParameterPanels.incrementAndGet()
+		return { compositedParameterPanels.decrementAndGet() }
+	}
+
+	internal fun registerCompositedTimelinePanel(): () -> Unit {
+		compositedTimelinePanels.incrementAndGet()
+		return { compositedTimelinePanels.decrementAndGet() }
+	}
+
+	private val _livePoseActiveState = mutableStateOf(false)
+	/** Coarse state that flips only when live playback starts or stops, never per frame. */
+	val livePoseActive: androidx.compose.runtime.State<Boolean> get() = _livePoseActiveState
+
+	private val _livePoseDrivenIdsState = mutableStateOf<Set<ParameterId>>(emptySet())
+	/** Coarse state updating only when the set of parameters driven by live playback changes keys. */
+	val livePoseDrivenIds: androidx.compose.runtime.State<Set<ParameterId>> get() = _livePoseDrivenIdsState
+
+	fun liveParameterSlotOf(id: ParameterId): Int = livePoseChannel.slotOf(id)
+
+	fun liveParameterValueAtSlot(slot: Int, id: ParameterId, authoredFallback: Float): Float =
+		livePoseChannel.readValueAtSlot(slot, id, authoredFallback)
+
+	fun liveParameterValueNonSnapshot(id: ParameterId, authoredFallback: Float): Float =
+		livePoseChannel.readValue(id, authoredFallback)
+
 	private val _livePose = MutableStateFlow<Map<ParameterId, Float>>(emptyMap())
 	private val _livePoseShown = MutableStateFlow<Map<ParameterId, Float>>(emptyMap())
 	/**
@@ -8785,12 +8846,24 @@ class PSD2LiveViewModel : AutoCloseable {
 		val next = if (motion.isEmpty()) frame else if (frame.isEmpty()) motion else motion + frame
 		if (next == _livePose.value) return
 		_livePose.value = next
+		livePoseChannel.publishLivePose(next)
+		if (compositedParameterPanels.get() > 0 && io.github.psd2live.render.SkiaGpu.hasActiveCompositor()) {
+			io.github.psd2live.render.SkiaGpu.requestAllRedraws()
+		}
 		showLivePose()
 	}
 
 	/** Shows [livePose] now, or once [LIVE_POSE_SHOWN_INTERVAL_NANOS] has passed since it was last shown. */
 	private fun showLivePose() {
 		val next = _livePose.value
+		val activeNow = next.isNotEmpty()
+		if (_livePoseActiveState.value != activeNow) {
+			_livePoseActiveState.value = activeNow
+		}
+		val currentDriven = _livePoseDrivenIdsState.value
+		if (next.size != currentDriven.size || !currentDriven.containsAll(next.keys)) {
+			_livePoseDrivenIdsState.value = if (next.isEmpty()) emptySet() else next.keys.toSet()
+		}
 		val wait = livePoseShownNanos + LIVE_POSE_SHOWN_INTERVAL_NANOS - System.nanoTime()
 		if (wait > 0 && next.isNotEmpty()) {
 			if (livePoseShowScheduled.compareAndSet(false, true)) scope.launch {
@@ -8805,6 +8878,10 @@ class PSD2LiveViewModel : AutoCloseable {
 		_livePoseShown.value = next
 		if (next.isEmpty()) {
 			if (_livePoseSnapshot.isNotEmpty()) _livePoseSnapshot.clear()
+			return
+		}
+		// Skip per-parameter Compose snapshot writes when all mounted parameter panels render via compositor holes.
+		if (compositedParameterPanels.get() > 0 && io.github.psd2live.render.SkiaGpu.hasActiveCompositor()) {
 			return
 		}
 		if (_livePoseSnapshot.isNotEmpty()) {

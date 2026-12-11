@@ -22,7 +22,18 @@ internal typealias MotionKeyEdits = io.github.psd2live.core.MotionKeyEdits
  */
 internal class MotionEditorState {
 	var clipId: String? by mutableStateOf(null)
-	var playhead: Float by mutableStateOf(0f)
+	@Volatile var livePlayhead: Float = 0f
+		internal set
+	@Volatile var livePlayheadVersion: Long = 0L
+		internal set
+	private var playheadSnapshot: Float by mutableStateOf(0f)
+	var playhead: Float
+		get() = playheadSnapshot
+		set(value) {
+			livePlayhead = value
+			livePlayheadVersion++
+			if (playheadSnapshot != value) playheadSnapshot = value
+		}
 	var selection: Set<MotionKeyRef> by mutableStateOf(emptySet())
 	/** The curve last clicked; the curve view shows it alone when no key is selected. */
 	var focusedCurve: String? by mutableStateOf(null)
@@ -38,6 +49,16 @@ internal class MotionEditorState {
 	var showTrajectory: Boolean by mutableStateOf(false)
 	/** Copied keys, times relative to the earliest. */
 	var clipboard: List<Pair<String, MotionKey>> = emptyList()
+
+	fun setLivePlayheadOnly(time: Float) {
+		livePlayhead = time
+		livePlayheadVersion++
+	}
+
+	fun syncPlayheadSnapshot() {
+		val t = livePlayhead
+		if (playheadSnapshot != t) playheadSnapshot = t
+	}
 
 	companion object {
 		private const val PRESET_PREFIX = "preset:"

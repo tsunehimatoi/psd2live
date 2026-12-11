@@ -30,6 +30,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -55,12 +57,25 @@ import io.github.psd2live.ui.state.FramePacer
 import io.github.psd2live.ui.state.frameIntervalNanos
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
+import io.github.psd2live.ui.views.LiveCompositedHole
+import io.github.psd2live.ui.views.LiveSkiaFonts
+import io.github.psd2live.ui.views.rememberWindowGpu
+import io.github.psd2live.ui.views.toSkiaArgb
 import java.awt.Cursor
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
+import org.jetbrains.skia.Font as SkiaFont
+import org.jetbrains.skia.FontEdging as SkiaFontEdging
+import org.jetbrains.skia.Paint as SkiaPaint
+import org.jetbrains.skia.PaintMode as SkiaPaintMode
+import org.jetbrains.skia.PathEffect as SkiaPathEffect
+import org.jetbrains.skia.RRect as SkiaRRect
+import org.jetbrains.skia.Rect as SkiaRect
+import org.jetbrains.skia.TextLine as SkiaTextLine
 
 /** What a press on the pendulum grabs. */
 internal sealed interface PendulumHandle {
@@ -159,6 +174,9 @@ internal fun PendulumEditor(
 	val typography = LocalToolTypography.current
 	val measurer = rememberTextMeasurer(cacheSize = 32)
 	val fps = state.rigEdits.physicsFps
+	val windowGpu = rememberWindowGpu()
+	val compositedPanel = windowGpu != null && windowGpu.composited.value
+	val holeViewId = remember { "pendulum@${pendulumHoleSeq.incrementAndGet()}" }
 	// A retuned pendulum keeps swinging from where it is; a group the audition cannot run shows nothing.
 	remember(setting, ranges, fps) {
 		runCatching { runtime.audition.configure(setting, ranges, fps) }.onFailure { runtime.audition.clear() }
@@ -166,13 +184,21 @@ internal fun PendulumEditor(
 	// The inputs are the pose the preview shows, frame for frame; the edit pose while it holds still.
 	val previewState = state.previewPanelState()
 	val staticValues = previewState.parameterValues
+	val inputScratch = remember { HashMap<String, Float>(32) }
 	val inputs by rememberUpdatedState {
 		// The frame and open motion the sliders show; authoring clears the frame part, never the motion's curves.
+		inputScratch.clear()
+		for ((id, v) in staticValues) {
+			val r = ranges[id.raw] ?: continue
+			if (v.isFinite()) inputScratch[id.raw] = v.coerceIn(minOf(r.min, r.max), maxOf(r.min, r.max))
+		}
 		val live = viewModel.livePose.value
 		// The audition applies the drag itself and takes only values within a known parameter's range.
-		(staticValues + live).mapKeys { it.key.raw }.mapNotNull { (id, value) ->
-			ranges[id]?.takeIf { value.isFinite() }?.let { id to value.coerceIn(minOf(it.min, it.max), maxOf(it.min, it.max)) }
-		}.toMap()
+		for ((id, v) in live) {
+			val r = ranges[id.raw] ?: continue
+			if (v.isFinite()) inputScratch[id.raw] = v.coerceIn(minOf(r.min, r.max), maxOf(r.min, r.max))
+		}
+		inputScratch
 	}
 	val editBy by rememberUpdatedState(edit)
 	val selectSegment by rememberUpdatedState(onSelectSegment)
@@ -181,19 +207,34 @@ internal fun PendulumEditor(
 	val outputSelected by rememberUpdatedState(selectedOutput)
 	var tick by remember { mutableLongStateOf(0L) }
 
-	LaunchedEffect(fps) {
+	LaunchedEffect(fps, windowGpu, compositedPanel) {
 		var last = 0L
 		val pacer = FramePacer(frameIntervalNanos(fps))
-		while (true) withFrameNanos { now ->
-			if (!pacer.due(now)) return@withFrameNanos
-			val dt = if (last == 0L) 0f else ((now - last) / 1e9f).coerceAtMost(0.1f)
-			last = now
-			if (dt > 0f && runtime.audition.frameOrNull() != null) {
-				val frame = runtime.audition.step(inputs(), dt)
-				runtime.outputs = frame.outputs
-				runtime.publishPeaks(now, frame)
+		if (compositedPanel && windowGpu != null) {
+			while (true) {
+				val now = windowGpu.awaitFrame()
+				if (!pacer.due(now)) continue
+				val dt = if (last == 0L) 0f else ((now - last) / 1e9f).coerceAtMost(0.1f)
+				last = now
+				if (dt > 0f && runtime.audition.frameOrNull() != null) {
+					val frame = runtime.audition.step(inputs(), dt)
+					runtime.outputs = frame.outputs
+					runtime.publishPeaks(now, frame)
+				}
+				windowGpu.requestRedraw()
 			}
-			tick = now
+		} else {
+			while (true) withFrameNanos { now ->
+				if (!pacer.due(now)) return@withFrameNanos
+				val dt = if (last == 0L) 0f else ((now - last) / 1e9f).coerceAtMost(0.1f)
+				last = now
+				if (dt > 0f && runtime.audition.frameOrNull() != null) {
+					val frame = runtime.audition.step(inputs(), dt)
+					runtime.outputs = frame.outputs
+					runtime.publishPeaks(now, frame)
+				}
+				tick = now
+			}
 		}
 	}
 
@@ -211,85 +252,299 @@ internal fun PendulumEditor(
 			is PendulumHandle.Range -> Cursor.CROSSHAIR_CURSOR
 			null -> Cursor.HAND_CURSOR
 		}
-		Canvas(
-			modifier = Modifier.fillMaxSize()
-				.pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(cursor)))
-				.pointerInput(Unit) {
-					awaitEachGesture {
-						val down = awaitFirstDown()
-						val start = runtime.setting ?: return@awaitEachGesture
-						val handle = hit(down.position, 10.dp.toPx())
-						val slop = viewConfiguration.touchSlop
-						val w = size.width.toFloat()
-						val h = size.height.toFloat()
-						runtime.frozenScale = pendulumScale(start, w, h)
-						runtime.pointer = down.position
-						var moved = false
-						try {
-							do {
-								val event = awaitPointerEvent()
-								val change = event.changes.firstOrNull { it.id == down.id } ?: break
-								if (!change.pressed) break
-								val p = change.position
-								runtime.pointer = p
-								if (!moved && (p - down.position).getDistance() > slop) {
-									moved = true
-									// A drag edits the handle it began on; a drag from empty space pulls the model.
-									if (handle != null) { runtime.active = handle; viewModel.beginEditorGesture() }
-								}
-								if (moved) when (handle) {
-									// Only sideways: the pull turns the head and body, as a horizontal drag in Cubism's viewer.
-									null -> runtime.audition.target(((p.x - down.position.x) / (w * 0.35f)).coerceIn(-1f, 1f), 0f)
-									is PendulumHandle.Length -> {
-										val above = runtime.rest.getOrNull(handle.segment) ?: break
-										val length = ((p.y - above.y) / runtime.frozenScale).coerceIn(0.2f, 200f)
-										editBy { s -> s.copy(segments = s.segments.mapIndexed { i, g -> if (i == handle.segment) g.copy(length = round1(length)) else g }) }
-									}
-									is PendulumHandle.Range -> {
-										val o = start.outputs.getOrNull(handle.output) ?: break
-										val (pivot, along) = runtime.pivots[handle.output] ?: break
-										val v = p - pivot
-										val angle = abs(atan2(along.x * v.y - along.y * v.x, along.x * v.x + along.y * v.y)).coerceIn(MIN_ARC, MAX_ARC)
-										val scale = halfRange(ranges[o.parameter]) / angle
-										editBy { s -> s.copy(outputs = s.outputs.mapIndexed { i, x -> if (i == handle.output) x.copy(scale = round2(scale)) else x }) }
-									}
-									is PendulumHandle.Label -> runtime.dropVertex = nearestVertex(runtime.rest, p.y)
-								}
-								change.consume()
-							} while (true)
-						} finally {
-							when {
-								!moved -> when (handle) {
-									// A click selects: a vertex (again for all), an output (again for none), or nothing.
-									is PendulumHandle.Length -> selectSegment(if (segmentSelected == handle.segment) null else handle.segment)
-									is PendulumHandle.Label -> selectOutput(if (outputSelected == handle.output) null else handle.output)
-									is PendulumHandle.Range -> Unit
-									null -> selectOutput(null)
-								}
-								handle is PendulumHandle.Label -> {
-									// Dropped: the output reads the vertex it was level with from now on.
-									val vertex = runtime.dropVertex
-									if (vertex != null) editBy { s -> s.copy(outputs = s.outputs.mapIndexed { i, x -> if (i == handle.output) x.copy(vertex = vertex) else x }) }
-								}
+		val pointerModifier = Modifier.fillMaxSize().padding(1.dp)
+			.pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(cursor)))
+			.pointerInput(Unit) {
+				awaitEachGesture {
+					val down = awaitFirstDown()
+					val start = runtime.setting ?: return@awaitEachGesture
+					val handle = hit(down.position, 10.dp.toPx())
+					val slop = viewConfiguration.touchSlop
+					val w = size.width.toFloat()
+					val h = size.height.toFloat()
+					runtime.frozenScale = pendulumScale(start, w, h)
+					runtime.pointer = down.position
+					var moved = false
+					try {
+						do {
+							val event = awaitPointerEvent()
+							val change = event.changes.firstOrNull { it.id == down.id } ?: break
+							if (!change.pressed) break
+							val p = change.position
+							runtime.pointer = p
+							if (!moved && (p - down.position).getDistance() > slop) {
+								moved = true
+								// A drag edits the handle it began on; a drag from empty space pulls the model.
+								if (handle != null) { runtime.active = handle; viewModel.beginEditorGesture() }
 							}
-							if (moved && handle != null) viewModel.endEditorGesture()
-							runtime.active = null
-							runtime.dropVertex = null
-							runtime.audition.release()
+							if (moved) when (handle) {
+								// Only sideways: the pull turns the head and body, as a horizontal drag in Cubism's viewer.
+								null -> runtime.audition.target(((p.x - down.position.x) / (w * 0.35f)).coerceIn(-1f, 1f), 0f)
+								is PendulumHandle.Length -> {
+									val above = runtime.rest.getOrNull(handle.segment) ?: break
+									val length = ((p.y - above.y) / runtime.frozenScale).coerceIn(0.2f, 200f)
+									editBy { s -> s.copy(segments = s.segments.mapIndexed { i, g -> if (i == handle.segment) g.copy(length = round1(length)) else g }) }
+								}
+								is PendulumHandle.Range -> {
+									val o = start.outputs.getOrNull(handle.output) ?: break
+									val (pivot, along) = runtime.pivots[handle.output] ?: break
+									val v = p - pivot
+									val angle = abs(atan2(along.x * v.y - along.y * v.x, along.x * v.x + along.y * v.y)).coerceIn(MIN_ARC, MAX_ARC)
+									val scale = halfRange(ranges[o.parameter]) / angle
+									editBy { s -> s.copy(outputs = s.outputs.mapIndexed { i, x -> if (i == handle.output) x.copy(scale = round2(scale)) else x }) }
+								}
+								is PendulumHandle.Label -> runtime.dropVertex = nearestVertex(runtime.rest, p.y)
+							}
+							change.consume()
+						} while (true)
+					} finally {
+						when {
+							!moved -> when (handle) {
+								// A click selects: a vertex (again for all), an output (again for none), or nothing.
+								is PendulumHandle.Length -> selectSegment(if (segmentSelected == handle.segment) null else handle.segment)
+								is PendulumHandle.Label -> selectOutput(if (outputSelected == handle.output) null else handle.output)
+								is PendulumHandle.Range -> Unit
+								null -> selectOutput(null)
+							}
+							handle is PendulumHandle.Label -> {
+								// Dropped: the output reads the vertex it was level with from now on.
+								val vertex = runtime.dropVertex
+								if (vertex != null) editBy { s -> s.copy(outputs = s.outputs.mapIndexed { i, x -> if (i == handle.output) x.copy(vertex = vertex) else x }) }
+							}
 						}
+						if (moved && handle != null) viewModel.endEditorGesture()
+						runtime.active = null
+						runtime.dropVertex = null
+						runtime.audition.release()
 					}
 				}
-				.pointerInput(Unit) {
-					awaitPointerEventScope {
-						while (true) {
-							val event = awaitPointerEvent()
-							if (event.type == PointerEventType.Exit) { runtime.hovered = null; continue }
-							if (event.type != PointerEventType.Move || runtime.active != null) continue
-							runtime.hovered = hit(event.changes.first().position, 10.dp.toPx())
-						}
+			}
+			.pointerInput(Unit) {
+				awaitPointerEventScope {
+					while (true) {
+						val event = awaitPointerEvent()
+						if (event.type == PointerEventType.Exit) { runtime.hovered = null; continue }
+						if (event.type != PointerEventType.Move || runtime.active != null) continue
+						runtime.hovered = hit(event.changes.first().position, 10.dp.toPx())
+					}
+				}
+			}
+
+		if (compositedPanel && windowGpu != null) {
+			val resources = remember { PendulumSkiaResources() }
+			val labelBy = { paramId: String -> label(paramId) }
+			val latestLabel by rememberUpdatedState(labelBy)
+			val latestRanges by rememberUpdatedState(ranges)
+			val inputBgArgb = colors.inputBackground.toSkiaArgb()
+			val borderArgb = colors.border.toSkiaArgb()
+			val borderFadeArgb = colors.border.copy(alpha = 0.6f).toSkiaArgb()
+			val restDashArgb = colors.textMuted.copy(alpha = 0.5f).toSkiaArgb()
+			val accentArgb = colors.accent.toSkiaArgb()
+			val accentFadeArgb = colors.accent.copy(alpha = 0.5f).toSkiaArgb()
+			val textPrimaryArgb = colors.textPrimary.toSkiaArgb()
+			val textMutedArgb = colors.textMuted.toSkiaArgb()
+			val windowBgArgb = colors.windowBackground.copy(alpha = 0.85f).toSkiaArgb()
+
+			fun paintPendulumSkia(canvas: org.jetbrains.skia.Canvas, w: Float, h: Float, d: Float, fs: Float, fillBg: Boolean) {
+				if (fillBg) {
+					resources.fillPaint.color = inputBgArgb
+					canvas.drawRect(SkiaRect.makeWH(w, h), resources.fillPaint)
+				}
+				val strand = runtime.audition.frameOrNull() ?: return
+				val s = strand.setting
+				val k = if (runtime.active != null && runtime.frozenScale > 0f) runtime.frozenScale else pendulumScale(s, w, h)
+				val cx = w * PENDULUM_AREA / 2f
+				val handles = ArrayList<Pair<PendulumHandle, Offset>>(8)
+				val focus = runtime.active ?: runtime.hovered
+				val segSel = segmentSelected
+				val outSel = outputSelected
+				val rangeMap = latestRanges
+
+				fun live(i: Int) = Offset(cx - strand.x[i] * k, PENDULUM_TOP + (strand.y[i] - strand.y[0]) * k)
+				val root = live(0)
+
+				resources.strokePaint.pathEffect = null
+				resources.strokePaint.strokeWidth = 1f
+				resources.strokePaint.color = borderArgb
+				canvas.drawLine(cx, 0f, cx, h, resources.strokePaint)
+				resources.strokePaint.color = borderFadeArgb
+				canvas.drawLine(0f, PENDULUM_TOP, w * PENDULUM_AREA, PENDULUM_TOP, resources.strokePaint)
+
+				var y = root.y
+				val rest = ArrayList<Offset>(s.segments.size + 1)
+				rest.add(root)
+				for (g in s.segments) {
+					y += g.length * k
+					rest.add(Offset(root.x, y))
+				}
+				runtime.rest = rest
+
+				resources.strokePaint.color = restDashArgb
+				resources.strokePaint.strokeWidth = 1.2f
+				resources.strokePaint.pathEffect = resources.dashEffect
+				canvas.drawLine(rest.first().x, rest.first().y, rest.last().x, rest.last().y, resources.strokePaint)
+				resources.strokePaint.pathEffect = null
+
+				if (segSel != null && segSel + 1 < rest.size) {
+					resources.strokePaint.color = accentFadeArgb
+					resources.strokePaint.strokeWidth = 3f
+					canvas.drawLine(rest[segSel].x, rest[segSel].y, rest[segSel + 1].x, rest[segSel + 1].y, resources.strokePaint)
+				}
+
+				val pivots = HashMap<Int, Pair<Offset, Offset>>()
+				s.outputs.forEachIndexed { j, o ->
+					if (o.vertex !in 1 until strand.size) return@forEachIndexed
+					val pivot = live(o.vertex - 1)
+					val along = if (o.vertex >= 2) (pivot - live(o.vertex - 2)).let { it / it.getDistance().coerceAtLeast(1e-3f) } else Offset(0f, 1f)
+					pivots[j] = pivot to along
+					if (j != outSel || o.type != PhysicsSourceType.ANGLE) return@forEachIndexed
+					val angle = (halfRange(rangeMap[o.parameter]) / abs(o.scale).coerceAtLeast(1e-3f)).coerceIn(MIN_ARC, MAX_ARC)
+					val radius = s.segments[o.vertex - 1].length * k * 0.85f
+					val alongAngle = atan2(along.y, along.x)
+					val base = Math.toDegrees(alongAngle.toDouble()).toFloat()
+					val degrees = Math.toDegrees(angle.toDouble()).toFloat()
+					val color = outputColor(j)
+					resources.fillPaint.color = color.copy(alpha = 0.16f).toSkiaArgb()
+					canvas.drawArc(
+						pivot.x - radius, pivot.y - radius,
+						pivot.x + radius, pivot.y + radius,
+						base - degrees, degrees * 2f, true, resources.fillPaint,
+					)
+					resources.strokePaint.color = color.copy(alpha = 0.8f).toSkiaArgb()
+					resources.strokePaint.strokeWidth = 1.2f
+					for (side in -1..1 step 2) {
+						val a = alongAngle + side * angle
+						canvas.drawLine(pivot.x, pivot.y, pivot.x + cos(a) * radius, pivot.y + sin(a) * radius, resources.strokePaint)
+					}
+					val edge = Offset(pivot.x + cos(alongAngle - angle) * radius, pivot.y + sin(alongAngle - angle) * radius)
+					resources.fillPaint.color = color.toSkiaArgb()
+					canvas.drawCircle(edge.x, edge.y, if (focus == PendulumHandle.Range(j)) 6f else 4.5f, resources.fillPaint)
+					handles += PendulumHandle.Range(j) to edge
+				}
+				runtime.pivots = pivots
+
+				// Live strand.
+				resources.strokePaint.color = textPrimaryArgb
+				resources.strokePaint.strokeWidth = 2f
+				for (i in 1 until strand.size) {
+					val a = live(i - 1)
+					val b = live(i)
+					canvas.drawLine(a.x, a.y, b.x, b.y, resources.strokePaint)
+				}
+				resources.fillPaint.color = accentArgb
+				for (i in 1 until strand.size) {
+					val p = live(i)
+					canvas.drawCircle(p.x, p.y, 4.5f, resources.fillPaint)
+				}
+				resources.fillPaint.color = textPrimaryArgb
+				canvas.drawCircle(root.x, root.y, 4f, resources.fillPaint)
+
+				// Rings on the rest pose.
+				for (i in 1 until rest.size) {
+					val segIndex = i - 1
+					val at = rest[i]
+					val handle = PendulumHandle.Length(segIndex)
+					val on = focus == handle || segSel == segIndex
+					resources.strokePaint.color = if (on) accentArgb else textMutedArgb
+					resources.strokePaint.strokeWidth = if (on) 2f else 1.3f
+					canvas.drawCircle(at.x, at.y, if (focus == handle) 7f else 5.5f, resources.strokePaint)
+					handles += handle to at
+				}
+
+				// Output labels at the side.
+				val labelLeft = w * PENDULUM_AREA + 6f
+				val labelWidth = (w - labelLeft - 6f).coerceAtLeast(20f)
+				val maxTextW = (labelWidth - 14f).coerceAtLeast(1f)
+				val labelFont = resources.ensureLabelFont(9.5f * d * fs)
+				resources.textPaint.color = textPrimaryArgb
+				val stacked = resources.stackedScratch
+				stacked.clear()
+				s.outputs.forEachIndexed { j, o ->
+					if (o.vertex >= strand.size) return@forEachIndexed
+					val handle = PendulumHandle.Label(j)
+					val dragging = runtime.active == handle
+					val row = (stacked[o.vertex] ?: 0).also { stacked[o.vertex] = it + 1 }
+					val anchorY = if (dragging) runtime.pointer.y else rest[o.vertex].y + row * 26f
+					val color = outputColor(j)
+					val colorArgb = color.toSkiaArgb()
+					val chosen = j == outSel
+					if (!dragging) {
+						val lv = live(o.vertex)
+						resources.strokePaint.color = color.copy(alpha = 0.5f).toSkiaArgb()
+						resources.strokePaint.strokeWidth = 1f
+						canvas.drawLine(lv.x, lv.y, labelLeft, anchorY, resources.strokePaint)
+					}
+					val boxTop = anchorY - 11f
+					resources.fillPaint.color = if (chosen || focus == handle) color.copy(alpha = 0.22f).toSkiaArgb() else windowBgArgb
+					canvas.drawRRect(SkiaRRect.makeXYWH(labelLeft, boxTop, labelWidth, 22f, 3f), resources.fillPaint)
+					resources.fillPaint.color = colorArgb
+					canvas.drawCircle(labelLeft + 6f, boxTop + 6f, 3.5f, resources.fillPaint)
+
+					val rawText = latestLabel(o.parameter)
+					val line = resources.labelLine(rawText, maxTextW, labelFont)
+					if (line != null) {
+						canvas.drawTextLine(line, labelLeft + 12f, boxTop - labelFont.metrics.ascent - 0.5f, resources.textPaint)
+					}
+
+					val range = rangeMap[o.parameter]
+					val v = runtime.outputs[o.parameter] ?: range?.default ?: 0f
+					val f = ((v - (range?.default ?: 0f)) / halfRange(range)).coerceIn(-1f, 1f)
+					val mid = labelLeft + labelWidth / 2f
+					resources.strokePaint.strokeWidth = 2f
+					resources.strokePaint.color = borderArgb
+					canvas.drawLine(labelLeft + 4f, boxTop + 18f, labelLeft + labelWidth - 4f, boxTop + 18f, resources.strokePaint)
+					resources.strokePaint.color = colorArgb
+					canvas.drawLine(mid, boxTop + 18f, mid + f * (labelWidth / 2f - 4f), boxTop + 18f, resources.strokePaint)
+					if (!dragging) handles += handle to Offset(labelLeft, anchorY)
+				}
+
+				runtime.dropVertex?.let { v ->
+					rest.getOrNull(v)?.let { at ->
+						resources.strokePaint.color = accentArgb
+						resources.strokePaint.strokeWidth = 1.6f
+						canvas.drawCircle(at.x, at.y, 10f, resources.strokePaint)
+					}
+				}
+				runtime.handles = handles
+
+				val caption = when (val f = focus) {
+					is PendulumHandle.Length -> s.segments.getOrNull(f.segment)?.let {
+						tr("physics.segmentLength", f.segment + 1, String.format(Locale.US, "%.1f", it.length))
+					}
+					is PendulumHandle.Range -> s.outputs.getOrNull(f.output)?.let { o ->
+						val degrees = Math.toDegrees((halfRange(rangeMap[o.parameter]) / abs(o.scale).coerceAtLeast(1e-3f)).toDouble())
+						tr("physics.scaleHandle", latestLabel(o.parameter), String.format(Locale.US, "%.0f", degrees), String.format(Locale.US, "%.2f", o.scale))
+					}
+					is PendulumHandle.Label -> tr("physics.badgeHandle")
+					null -> null
+				}
+				if (caption != null) {
+					val capFont = resources.ensureCaptionFont(10f * d * fs)
+					val capLine = resources.captionLine(caption, capFont)
+					if (capLine != null) {
+						resources.textPaint.color = accentArgb
+						canvas.drawTextLine(capLine, 6f, 3f - capFont.metrics.ascent, resources.textPaint)
+					}
+				}
+			}
+
+			LiveCompositedHole(
+				modifier = pointerModifier,
+				gpu = windowGpu,
+				viewId = holeViewId,
+				enabled = true,
+				closeables = resources,
+				onFallbackDraw = {
+					drawIntoCanvas { canvas ->
+						paintPendulumSkia(canvas.nativeCanvas, size.width, size.height, density, fontScale, fillBg = false)
 					}
 				},
-		) {
+				onSkiaDraw = { canvas, w, h, d, fs ->
+					paintPendulumSkia(canvas, w, h, d, fs, fillBg = true)
+				},
+			)
+		} else {
+			Canvas(modifier = pointerModifier) {
 			if (tick < 0L) return@Canvas // Reading the frame tick redraws only the canvas.
 			val strand = runtime.audition.frameOrNull() ?: return@Canvas
 			val s = strand.setting
@@ -395,6 +650,7 @@ internal fun PendulumEditor(
 				null -> null
 			}
 			if (caption != null) drawText(measurer.measure(caption, TextStyle(fontSize = 10.sp, color = colors.accent)), topLeft = Offset(6f, 3f))
+			}
 		}
 		Text(
 			tr("physics.canvasHint"), style = typography.caption.copy(fontSize = 9.sp), color = colors.textMuted,
@@ -414,3 +670,108 @@ internal fun nearestVertex(rest: List<Offset>, y: Float): Int? =
 internal fun round1(v: Float) = kotlin.math.round(v * 10f) / 10f
 
 internal fun round2(v: Float) = kotlin.math.round(v * 100f) / 100f
+
+private val pendulumHoleSeq = AtomicLong(0L)
+
+private class PendulumSkiaResources : AutoCloseable {
+	val fillPaint = SkiaPaint().apply { isAntiAlias = true }
+	val strokePaint = SkiaPaint().apply {
+		isAntiAlias = true
+		mode = SkiaPaintMode.STROKE
+	}
+	val textPaint = SkiaPaint().apply { isAntiAlias = true }
+	val dashEffect = SkiaPathEffect.makeDash(floatArrayOf(4f, 4f), 0f)
+	val stackedScratch = HashMap<Int, Int>(8)
+
+	private var labelFont: SkiaFont? = null
+	private var labelFontPx = -1f
+	private var captionFont: SkiaFont? = null
+	private var captionFontPx = -1f
+	private val labelLines = HashMap<String, CachedLine>()
+	private var captionText: String? = null
+	private var captionSizePx = -1f
+	private var captionLine: SkiaTextLine? = null
+
+	private class CachedLine(val maxWidth: Float, val fontSizePx: Float, var line: SkiaTextLine?)
+
+	fun ensureLabelFont(sizePx: Float): SkiaFont {
+		val existing = labelFont
+		if (existing != null && abs(sizePx - labelFontPx) < 0.05f) return existing
+		existing?.close()
+		val created = SkiaFont(LiveSkiaFonts.uiTypeface, sizePx).apply {
+			edging = SkiaFontEdging.SUBPIXEL_ANTI_ALIAS
+			isSubpixel = true
+		}
+		labelFont = created
+		labelFontPx = sizePx
+		clearLabelLines()
+		return created
+	}
+
+	fun ensureCaptionFont(sizePx: Float): SkiaFont {
+		val existing = captionFont
+		if (existing != null && abs(sizePx - captionFontPx) < 0.05f) return existing
+		existing?.close()
+		val created = SkiaFont(LiveSkiaFonts.uiTypeface, sizePx).apply {
+			edging = SkiaFontEdging.SUBPIXEL_ANTI_ALIAS
+			isSubpixel = true
+		}
+		captionFont = created
+		captionFontPx = sizePx
+		captionLine?.close()
+		captionLine = null
+		captionText = null
+		return created
+	}
+
+	fun labelLine(text: String, maxWidth: Float, font: SkiaFont): SkiaTextLine? {
+		val cached = labelLines[text]
+		if (cached != null && abs(cached.maxWidth - maxWidth) < 0.5f && abs(cached.fontSizePx - labelFontPx) < 0.05f) {
+			return cached.line
+		}
+		cached?.line?.close()
+		val shown = ellipsizeToWidth(text, maxWidth, font)
+		val created = if (shown.isEmpty()) null else SkiaTextLine.make(shown, font)
+		labelLines[text] = CachedLine(maxWidth, labelFontPx, created)
+		return created
+	}
+
+	fun captionLine(text: String, font: SkiaFont): SkiaTextLine? {
+		if (captionLine != null && text == captionText && abs(captionSizePx - captionFontPx) < 0.05f) {
+			return captionLine
+		}
+		captionLine?.close()
+		captionText = text
+		captionSizePx = captionFontPx
+		captionLine = if (text.isEmpty()) null else SkiaTextLine.make(text, font)
+		return captionLine
+	}
+
+	private fun ellipsizeToWidth(text: String, maxWidth: Float, font: SkiaFont): String {
+		if (text.isEmpty() || font.measureTextWidth(text) <= maxWidth) return text
+		val ellipsis = "…"
+		val ellipsisW = font.measureTextWidth(ellipsis)
+		if (ellipsisW >= maxWidth) return ""
+		var end = text.length - 1
+		while (end > 0 && font.measureTextWidth(text.substring(0, end)) + ellipsisW > maxWidth) {
+			end--
+		}
+		return if (end <= 0) ellipsis else text.substring(0, end) + ellipsis
+	}
+
+	private fun clearLabelLines() {
+		for (entry in labelLines.values) entry.line?.close()
+		labelLines.clear()
+	}
+
+	override fun close() {
+		clearLabelLines()
+		captionLine?.close(); captionLine = null
+		labelFont?.close(); labelFont = null
+		captionFont?.close(); captionFont = null
+		dashEffect.close()
+		textPaint.close()
+		strokePaint.close()
+		fillPaint.close()
+	}
+}

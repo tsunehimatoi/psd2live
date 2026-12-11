@@ -2325,8 +2325,17 @@ fun CanvasViewportComposable(
 				poseFor = ::informationPose,
 				viewportFor = { currentViewportFor(viewSize) },
 			)
-			MotionTrajectoryOverlay(viewModel, previewModel, canvasState.parameterValues, canvasState.lockedParameters,
-				canvasState.selectedLayerIds.ifEmpty { setOfNotNull(canvasState.selectedLayerId) }, canvasState.selectedDeformerId) {
+			MotionTrajectoryOverlay(
+				viewModel = viewModel,
+				model = previewModel,
+				pose = canvasState.parameterValues,
+				locked = canvasState.lockedParameters,
+				selectedLayerIds = canvasState.selectedLayerIds.ifEmpty { setOfNotNull(canvasState.selectedLayerId) },
+				selectedDeformerId = canvasState.selectedDeformerId,
+				gpu = if (snapshotGeometry == null) previewGpu else null,
+				viewId = "$renderKey/trajectory",
+				holeEnabled = { previewHole.get() },
+			) {
 				currentViewportFor(viewSize)
 			}
 			// The same mode menu as the edit canvas, on Preview: any other row goes back to editing.

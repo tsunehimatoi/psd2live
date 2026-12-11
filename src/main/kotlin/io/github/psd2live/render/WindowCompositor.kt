@@ -58,19 +58,26 @@ class CompositedView(
 internal class WindowCompositor(private val gpu: WindowGpu, private val inner: SkikoRenderDelegate) {
 	private val views = ConcurrentHashMap<String, CompositedView>()
 	@Volatile private var painted: List<Map.Entry<String, CompositedView>> = emptyList()
+	private var viewsDirty = false
+	private var layersDirty = false
 	private val invalidated = AtomicBoolean(true)
 	private var hooked: Boolean? = null
 	private var sceneLazy: Lazy<*>? = null
 	private var hookedScene: Any? = null
 	private var sceneOffset: () -> Pair<Float, Float> = { 0f to 0f }
+	private var updateSceneOffset: (() -> Unit)? = null
+	private var offsetX = 0f
+	private var offsetY = 0f
 	private val recorder = PictureRecorder()
 	private var surface: Surface? = null
 	private var image: Image? = null
 	private var width = 0
 	private var height = 0
+	private var windowRect: Rect = Rect.makeWH(0f, 0f)
 	/** The antialiasing samples [surface] and the layers were made with; a change of setting makes them again. */
 	private var samples = 0
 	private val layers = HashMap<String, Layer>()
+	private val viewComparator = compareBy<Map.Entry<String, CompositedView>>({ it.value.layer ?: it.key }, { it.value.order })
 
 	private class Layer(val surface: Surface, val width: Int, val height: Int) {
 		var image: Image? = null
@@ -86,17 +93,44 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 	@Volatile var active = false
 		private set
 
-	fun show(viewId: String, view: CompositedView) { views[viewId] = view; sortViews() }
+	fun show(viewId: String, view: CompositedView) {
+		val prev = views.put(viewId, view)
+		if (prev === view) return
+		synchronized(views) {
+			viewsDirty = true
+			if (prev == null || prev.layer != view.layer) layersDirty = true
+		}
+	}
 
-	fun hide(viewId: String) { if (views.remove(viewId) != null) sortViews() }
+	fun hide(viewId: String) {
+		if (views.remove(viewId) != null) {
+			synchronized(views) {
+				viewsDirty = true
+				layersDirty = true
+			}
+		}
+	}
+
+	internal fun copyViewsFrom(previous: WindowCompositor) {
+		if (previous.views.isEmpty()) return
+		views.putAll(previous.views)
+		synchronized(views) {
+			viewsDirty = true
+			layersDirty = true
+		}
+	}
 
 	/** Root coordinates to the window surface; only queried by opt-in pixel diagnostics when not compositing. */
 	internal fun presentationOffset(): Pair<Float, Float>? = if (hook()) sceneOffset() else null
 
-	private fun sortViews() = synchronized(views) {
+	private fun sortViewsIfNeeded() = synchronized(views) {
+		if (!viewsDirty) return@synchronized painted
+		viewsDirty = false
 		// Views of different places do not overlap: only a layer's members need an order, and they stay together.
-		painted = views.entries.map { java.util.AbstractMap.SimpleImmutableEntry(it) }
-			.sortedWith(compareBy({ it.value.layer ?: it.key }, { it.value.order }))
+		val list = views.entries.mapTo(ArrayList(views.size)) { java.util.AbstractMap.SimpleImmutableEntry(it) }
+		list.sortWith(viewComparator)
+		painted = list
+		list
 	}
 
 	/** Draws the next frame of the picture as the window did (no holes, no cache). */
@@ -124,13 +158,14 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 				?: runCatching { Surface.makeRenderTarget(skia, false, info, 0, props) }.getOrNull() ?: return false
 			this.width = width
 			this.height = height
+			this.windowRect = Rect.makeWH(width.toFloat(), height.toFloat())
 			samples = samplesNow
 			invalidated.set(true)
 		}
 		val target = surface ?: return false
 		active = true
 		val picture = try {
-			val recording = recorder.beginRecording(Rect.makeWH(width.toFloat(), height.toFloat()))
+			val recording = recorder.beginRecording(windowRect)
 			inner.onRender(recording, width, height, nanoTime)
 			recorder.finishRecordingAsPicture()
 		} finally {
@@ -147,8 +182,10 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 			image = target.makeImageSnapshot()
 		}
 		picture.close()
-		val (dx, dy) = sceneOffset()
-		val shown = painted
+		updateSceneOffset?.invoke()
+		val dx = offsetX
+		val dy = offsetY
+		val shown = sortViewsIfNeeded()
 		var i = 0
 		while (i < shown.size) {
 			val view = shown[i].value
@@ -167,9 +204,12 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 			}
 			i = end
 		}
-		if (layers.isNotEmpty()) {
+		if (layersDirty && layers.isNotEmpty()) {
+			layersDirty = false
 			val kept = shown.mapNotNullTo(HashSet()) { it.value.layer }
 			layers.entries.removeIf { (name, layer) -> (name !in kept).also { if (it) layer.close() } }
+		} else {
+			layersDirty = false
 		}
 		image?.let { canvas.drawImage(it, 0f, 0f) }
 		return true
@@ -238,15 +278,21 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 	private fun offsetOf(mediator: Any): () -> Pair<Float, Float> {
 		val bounds = runCatching { field(mediator.javaClass, "sceneBoundsInPx") }.getOrNull()
 		val component = runCatching { mediator.javaClass.getMethod("getContentComponent") }.getOrNull()
-		return offset@{
+		updateSceneOffset = {
 			runCatching {
 				val rect = bounds?.get(mediator) as? androidx.compose.ui.geometry.Rect
 				val content = component?.invoke(mediator) as? java.awt.Component
 				val scale = gpu.contentScale
-				val x = (rect?.left ?: 0f) - (content?.x ?: 0) * scale
-				val y = (rect?.top ?: 0f) - (content?.y ?: 0) * scale
-				-x to -y
-			}.getOrDefault(0f to 0f)
+				offsetX = -((rect?.left ?: 0f) - (content?.x ?: 0) * scale)
+				offsetY = -((rect?.top ?: 0f) - (content?.y ?: 0) * scale)
+			}.onFailure {
+				offsetX = 0f
+				offsetY = 0f
+			}
+		}
+		return offset@{
+			updateSceneOffset?.invoke()
+			offsetX to offsetY
 		}
 	}
 

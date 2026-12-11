@@ -78,7 +78,15 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import io.github.psd2live.render.WindowGpu
+import java.util.concurrent.atomic.AtomicLong
+import org.jetbrains.skia.Paint as SkiaPaint
+import org.jetbrains.skia.RRect as SkiaRRect
+import org.jetbrains.skia.Rect as SkiaRect
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -468,6 +476,16 @@ internal fun ParametersListView(
 	val query = state.parameterSearchQuery.trim().lowercase()
 	val latestState = rememberUpdatedState(state)
 	val rowState = remember { ParameterRowState(latestState) }
+	val windowGpu = rememberWindowGpu()
+	val compositedPanel = windowGpu != null && windowGpu.composited.value
+	val holePrefix = remember { "params@${parameterHolePanelSeq.incrementAndGet()}" }
+	DisposableEffect(viewModel, compositedPanel) {
+		if (!compositedPanel) onDispose {}
+		else {
+			val release = viewModel.registerCompositedParameterPanel()
+			onDispose(release)
+		}
+	}
 	val openOverrides = remember { mutableStateMapOf<String, Boolean>() }
 	val padHeights = remember { mutableStateMapOf<Pair<ParameterId, ParameterId>, Dp>() }
 	var renamingGroupId by remember { mutableStateOf<String?>(null) }
@@ -737,6 +755,9 @@ internal fun ParametersListView(
 							is ParameterPanelRow.Linked -> row.folderLabelColor.displayArgb()
 							is ParameterPanelRow.Folder -> null
 						}?.let { Color(it).copy(alpha = 0.10f) }
+						val panelBgArgb = colors.panelBackground.toSkiaArgb()
+						val folderBgArgb = folderTint?.let { compositeOverArgb(it.toSkiaArgb(), panelBgArgb) } ?: panelBgArgb
+						val holeEnabled = compositedPanel && !dragState.isDragging
 
 
 						Column(
@@ -853,6 +874,10 @@ internal fun ParametersListView(
 													)
 												}
 											},
+											holeGpu = windowGpu,
+											holePrefix = holePrefix,
+											holeEnabled = holeEnabled,
+											rowParentBgArgb = folderBgArgb,
 										)
 									}
 									is ParameterPanelRow.Linked -> {
@@ -904,6 +929,10 @@ internal fun ParametersListView(
 													)
 												}
 											},
+											holeGpu = windowGpu,
+											holePrefix = holePrefix,
+											holeEnabled = holeEnabled,
+											rowParentBgArgb = folderBgArgb,
 										)
 									}
 								}
@@ -1392,7 +1421,14 @@ private fun ParameterName(param: Parameter, locked: Boolean = false, modifier: M
  * rest of the row. Focus (a click or Tab) swaps in the editable field with the exact value.
  */
 @Composable
-private fun ParameterValueInput(param: Parameter, value: () -> Float, onValueChange: (Float) -> Unit) {
+private fun ParameterValueInput(
+	param: Parameter,
+	value: () -> Float,
+	onValueChange: (Float) -> Unit,
+	holeGpu: WindowGpu? = null,
+	holeViewId: String? = null,
+	holeEnabled: Boolean = false,
+) {
 	val enabled = param.id.raw !in LocalParameterPhysicsStatus.current.controlled
 	var editing by remember(param.id) { mutableStateOf(false) }
 	if (editing) {
@@ -1402,9 +1438,63 @@ private fun ParameterValueInput(param: Parameter, value: () -> Float, onValueCha
 	val colors = LocalToolColors.current
 	val typography = LocalToolTypography.current
 	val currentValue by rememberUpdatedState(value)
-	val shown by remember(param.id) { derivedStateOf { formatParamValue(currentValue()) } }
 	val interaction = remember { MutableInteractionSource() }
 	val hovered by interaction.collectIsHoveredAsState()
+	val useHole = holeGpu != null && holeViewId != null && holeGpu.composited.value
+	if (useHole) {
+		val resources = remember { ParameterValueSkiaResources() }
+		val inputBgArgb = colors.inputBackground.toSkiaArgb()
+		val textColorArgb = (if (enabled) colors.textPrimary else colors.textDisabled).toSkiaArgb()
+		Box(
+			modifier = Modifier.width(44.dp).height(18.dp)
+				.semantics { contentDescription = param.name + " (" + param.id.raw + ")" }
+				.background(colors.inputBackground, RoundedCornerShape(2.dp))
+				.border(BorderStroke(1.dp, if (hovered && enabled) colors.borderHover else colors.border), RoundedCornerShape(2.dp))
+				.hoverable(interaction, enabled)
+				.onFocusChanged { if (it.isFocused && enabled) editing = true }
+				.focusable(enabled, interaction)
+				.pointerHoverIcon(if (enabled) PointerIcon.Text else PointerIcon.Default)
+				.pointerInput(enabled) { if (enabled) detectTapGestures(onPress = { editing = true }) },
+		) {
+			LiveCompositedHole(
+				modifier = Modifier.fillMaxSize().padding(horizontal = 2.dp, vertical = 1.5.dp),
+				gpu = holeGpu,
+				viewId = holeViewId!!,
+				enabled = holeEnabled,
+				closeables = resources,
+				onFallbackDraw = {
+					drawIntoCanvas { canvas ->
+						resources.painter.draw(
+							canvas = canvas.nativeCanvas,
+							value = currentValue(),
+							colorArgb = textColorArgb,
+							xPadPx = 4f * density,
+							widthPx = size.width,
+							heightPx = size.height,
+							density = density,
+							fontScale = fontScale,
+						)
+					}
+				},
+				onSkiaDraw = { canvas, w, h, d, fs ->
+					resources.bgPaint.color = inputBgArgb
+					canvas.drawRect(SkiaRect.makeWH(w, h), resources.bgPaint)
+					resources.painter.draw(
+						canvas = canvas,
+						value = currentValue(),
+						colorArgb = textColorArgb,
+						xPadPx = 4f * d,
+						widthPx = w,
+						heightPx = h,
+						density = d,
+						fontScale = fs,
+					)
+				},
+			)
+		}
+		return
+	}
+	val shown by remember(param.id) { derivedStateOf { formatParamValue(currentValue()) } }
 	Box(
 		modifier = Modifier.width(44.dp).height(18.dp)
 			.semantics { contentDescription = param.name + " (" + param.id.raw + ")" }
@@ -1495,17 +1585,24 @@ internal fun ParameterTrack(
 	onHoverKey: ((key: Float?, trackCoords: LayoutCoordinates?, localY: Float) -> Unit)? = null,
 	onGestureStart: () -> Unit = {},
 	onGestureEnd: () -> Unit = {},
+	holeGpu: WindowGpu? = null,
+	holeViewId: String? = null,
+	holeEnabled: Boolean = false,
+	holeBgArgb: Int = 0,
+	drawAlpha: Float = 1f,
 ) {
 	val colors = LocalToolColors.current
 	val labelMeasurer = rememberTextMeasurer()
 	val changeValue by rememberUpdatedState(onValueChange)
 	val hoverKeyCb by rememberUpdatedState(onHoverKey)
+	val valueNow by rememberUpdatedState(value)
 	val span = (valueRange.endInclusive - valueRange.start).takeIf { it > 1e-6f } ?: 1f
 	val marks = remember(keyMarks, valueRange) {
 		keyMarks
 			.filter { it.value >= valueRange.start - 1e-4f && it.value <= valueRange.endInclusive + 1e-4f }
 			.distinctBy { it.value }
 	}
+	val markValues = remember(marks) { FloatArray(marks.size) { marks[it].value } }
 	val marksState by rememberUpdatedState(marks)
 	var hoverKey by remember { mutableStateOf<Float?>(null) }
 	var trackCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -1537,62 +1634,223 @@ internal fun ParameterTrack(
 		return best
 	}
 
-	Canvas(
-		modifier = modifier
-			.height(28.dp)
-			.onGloballyPositioned { trackCoords = it }
-			.pointerHoverIcon(
-				if (enabled) PointerIcon(Cursor.getPredefinedCursor(Cursor.CROSSHAIR_CURSOR))
-				else PointerIcon.Default,
-			)
-			.onPointerEvent(PointerEventType.Move) { event ->
-				if (!enabled) return@onPointerEvent
-				val x = event.changes.firstOrNull()?.position?.x ?: return@onPointerEvent
-				val inset = insetDp.toPx()
-				val key = hitKey(x, size.width.toFloat(), inset, 10.dp.toPx())
-				hoverKey = key
-				hoverKeyCb?.invoke(key, trackCoords, size.height * 0.62f)
-			}
-			.onPointerEvent(PointerEventType.Exit) {
-				hoverKey = null
-				hoverKeyCb?.invoke(null, null, 0f)
-			}
-			.onPointerEvent(PointerEventType.Press) { event ->
-				if (!enabled || event.button != PointerButton.Secondary) return@onPointerEvent
-				val x = event.changes.firstOrNull()?.position?.x ?: return@onPointerEvent
-				val inset = insetDp.toPx()
-				val key = hitKey(x, size.width.toFloat(), inset, 10.dp.toPx()) ?: return@onPointerEvent
-				changeValue(key)
-				event.changes.forEach { it.consume() }
-			}
-			.pointerInput(valueRange, enabled) {
-				if (!enabled) return@pointerInput
-				val inset = insetDp.toPx()
-				awaitEachGesture {
-					val down = awaitFirstDown()
-					if (currentEvent.button != null && currentEvent.button != PointerButton.Primary) {
-						down.consume()
-						do {
-							val event = awaitPointerEvent()
-							event.changes.forEach { it.consume() }
-						} while (event.changes.any { it.pressed })
-						return@awaitEachGesture
+	val pointerModifier = modifier
+		.height(28.dp)
+		.onGloballyPositioned { trackCoords = it }
+		.pointerHoverIcon(
+			if (enabled) PointerIcon(Cursor.getPredefinedCursor(Cursor.CROSSHAIR_CURSOR))
+			else PointerIcon.Default,
+		)
+		.onPointerEvent(PointerEventType.Move) { event ->
+			if (!enabled) return@onPointerEvent
+			val x = event.changes.firstOrNull()?.position?.x ?: return@onPointerEvent
+			val inset = insetDp.toPx()
+			val key = hitKey(x, size.width.toFloat(), inset, 10.dp.toPx())
+			hoverKey = key
+			hoverKeyCb?.invoke(key, trackCoords, size.height * 0.62f)
+		}
+		.onPointerEvent(PointerEventType.Exit) {
+			hoverKey = null
+			hoverKeyCb?.invoke(null, null, 0f)
+		}
+		.onPointerEvent(PointerEventType.Press) { event ->
+			if (!enabled || event.button != PointerButton.Secondary) return@onPointerEvent
+			val x = event.changes.firstOrNull()?.position?.x ?: return@onPointerEvent
+			val inset = insetDp.toPx()
+			val key = hitKey(x, size.width.toFloat(), inset, 10.dp.toPx()) ?: return@onPointerEvent
+			changeValue(key)
+			event.changes.forEach { it.consume() }
+		}
+		.pointerInput(valueRange, enabled) {
+			if (!enabled) return@pointerInput
+			val inset = insetDp.toPx()
+			awaitEachGesture {
+				val down = awaitFirstDown()
+				if (currentEvent.button != null && currentEvent.button != PointerButton.Primary) {
+					down.consume()
+					do {
+						val event = awaitPointerEvent()
+						event.changes.forEach { it.consume() }
+					} while (event.changes.any { it.pressed })
+					return@awaitEachGesture
+				}
+				try {
+					onGestureStart()
+					val clickedKey = hitKey(down.position.x, size.width.toFloat(), inset, 7.dp.toPx())
+					changeValue(clickedKey ?: valueOf(down.position.x, size.width.toFloat(), inset))
+					down.consume()
+					drag(down.id) { change ->
+						change.consume()
+						changeValue(valueOf(change.position.x, size.width.toFloat(), inset))
 					}
-					try {
-						onGestureStart()
-						val clickedKey = hitKey(down.position.x, size.width.toFloat(), inset, 7.dp.toPx())
-						changeValue(clickedKey ?: valueOf(down.position.x, size.width.toFloat(), inset))
-						down.consume()
-						drag(down.id) { change ->
-							change.consume()
-							changeValue(valueOf(change.position.x, size.width.toFloat(), inset))
+				} finally {
+					onGestureEnd()
+				}
+			}
+		}
+
+	if (holeGpu != null && holeViewId != null && holeGpu.composited.value) {
+		val resources = remember { TrackSkiaResources() }
+		val staticKey = TrackStaticKey(valueRange.start, valueRange.endInclusive, marks, highlightedKeys, hoverKey, colors)
+		val accentArgb = colors.accent.toSkiaArgb()
+		val disabledArgb = colors.textDisabled.toSkiaArgb()
+
+		fun DrawScope.drawTrackStaticLayer() {
+			val inset = insetDp.toPx()
+			val keyR = keyRadiusDp.toPx()
+			val thumbR = thumbRadiusDp.toPx()
+			val cy = size.height - thumbR - 1.dp.toPx()
+			val trackColor = colors.textMuted.copy(alpha = 0.55f)
+			val keyStroke = colors.textMuted.copy(alpha = 0.85f)
+
+			drawLine(
+				color = trackColor,
+				start = Offset(inset, cy),
+				end = Offset(size.width - inset, cy),
+				strokeWidth = 1.2.dp.toPx(),
+				cap = StrokeCap.Round,
+			)
+
+			for (mark in marks) {
+				val highlighted = highlightedKeys.any { abs(it - mark.value) < EPS_KEY }
+				val mx = xOf(size.width, mark.value, inset)
+				val hovered = hoverKey != null && abs(hoverKey!! - mark.value) < 1e-4f
+				val r = if (hovered) keyR * 1.35f else keyR
+
+				when (mark.shape) {
+					SliderKeyShape.Circle -> {
+						if (hovered) drawCircle(colors.accent.copy(alpha = 0.22f), r * 1.8f, Offset(mx, cy))
+						if (highlighted) {
+							drawCircle(colors.panelBackground, r + 1.dp.toPx(), Offset(mx, cy))
+							drawCircle(colors.accent, r, Offset(mx, cy))
+						} else {
+							drawCircle(colors.panelBackground, r, Offset(mx, cy))
+							drawCircle(keyStroke, r, Offset(mx, cy), style = Stroke(width = 1.15.dp.toPx()))
 						}
-					} finally {
-						onGestureEnd()
+					}
+					SliderKeyShape.Square -> {
+						if (hovered) drawCircle(colors.accent.copy(alpha = 0.22f), r * 1.8f, Offset(mx, cy))
+						val tl = Offset(mx - r, cy - r)
+						val sz = Size(r * 2f, r * 2f)
+						val cr = CornerRadius(r * 0.25f)
+						if (highlighted) {
+							val pad = 1.dp.toPx()
+							drawRoundRect(
+								colors.panelBackground,
+								Offset(tl.x - pad, tl.y - pad),
+								Size(sz.width + pad * 2f, sz.height + pad * 2f),
+								cr,
+							)
+							drawRoundRect(colors.accent, tl, sz, cr)
+						} else {
+							drawRoundRect(colors.panelBackground, tl, sz, cr)
+							drawRoundRect(keyStroke, tl, sz, cr, style = Stroke(width = 1.15.dp.toPx()))
+						}
 					}
 				}
+			}
+			val labelStyle = TextStyle(color = colors.textMuted, fontSize = 8.sp, fontFamily = FontFamily.Monospace)
+			val highlightedLabelStyle = labelStyle.copy(color = colors.accent, fontWeight = FontWeight.SemiBold)
+			val minLabelGap = 1.dp.toPx()
+			val placedLabelSpans = ArrayList<ClosedFloatingPointRange<Float>>(marks.size)
+			val sortedMarks = marks.sortedWith(
+				compareByDescending<SliderKeyMark> { mark ->
+					val hovered = hoverKey != null && abs(hoverKey!! - mark.value) < 1e-4f
+					val highlighted = highlightedKeys.any { abs(it - mark.value) < EPS_KEY }
+					when {
+						hovered -> 2
+						highlighted -> 1
+						else -> 0
+					}
+				}.thenBy { it.value },
+			)
+			for (mark in sortedMarks) {
+				val hovered = hoverKey != null && abs(hoverKey!! - mark.value) < 1e-4f
+				val highlighted = highlightedKeys.any { abs(it - mark.value) < EPS_KEY }
+				val style = if (highlighted || hovered) highlightedLabelStyle else labelStyle
+				val label = formatAxisValue(mark.value)
+				val layout = labelMeasurer.measure(label, style)
+				val x = xOf(size.width, mark.value, inset) - layout.size.width / 2f
+				val end = x + layout.size.width
+				if (!hovered && placedLabelSpans.any { x < it.endInclusive + minLabelGap && end + minLabelGap > it.start }) continue
+				drawText(labelMeasurer, label, topLeft = Offset(x, 0f), style = style)
+				placedLabelSpans += x..end
+			}
+		}
+
+		fun drawTrackContent(canvas: org.jetbrains.skia.Canvas, width: Float, height: Float, d: Float, fs: Float, fillBg: Boolean) {
+			if (fillBg) {
+				resources.paint.color = holeBgArgb
+				canvas.drawRect(SkiaRect.makeWH(width, height), resources.paint)
+			}
+			val needAlphaLayer = drawAlpha < 0.99f
+			if (needAlphaLayer) {
+				resources.layerPaint.alpha = (drawAlpha * 255f + 0.5f).toInt().coerceIn(0, 255)
+				canvas.saveLayer(0f, 0f, width, height, resources.layerPaint)
+			}
+			try {
+				resources.staticCache.draw(canvas, width, height, d, fs, staticKey) {
+					drawTrackStaticLayer()
+				}
+				val inset = insetDp.value * d
+				val thumbR = thumbRadiusDp.value * d
+				val cy = height - thumbR - 1f * d
+				val v = valueNow().coerceIn(valueRange.start, valueRange.endInclusive)
+				val thumbX = xOf(width, v, inset)
+				var onKey = false
+				for (i in markValues.indices) {
+					if (abs(markValues[i] - v) < EPS_KEY) {
+						onKey = true
+						break
+					}
+				}
+				if (!enabled) {
+					resources.paint.color = disabledArgb
+					canvas.drawCircle(thumbX, cy, thumbR, resources.paint)
+				} else {
+					resources.paint.color = accentArgb
+					when (thumbShape) {
+						SliderKeyShape.Circle -> {
+							canvas.drawCircle(thumbX, cy, thumbR, resources.paint)
+							if (onKey) {
+								canvas.drawCircle(thumbX, cy, thumbR * 0.42f, resources.whitePaint)
+							}
+						}
+						SliderKeyShape.Square -> {
+							val cr = thumbR * 0.25f
+							canvas.drawRRect(SkiaRRect.makeXYWH(thumbX - thumbR, cy - thumbR, thumbR * 2f, thumbR * 2f, cr), resources.paint)
+							if (onKey) {
+								val innerR = thumbR * 0.42f
+								val icr = innerR * 0.25f
+								canvas.drawRRect(SkiaRRect.makeXYWH(thumbX - innerR, cy - innerR, innerR * 2f, innerR * 2f, icr), resources.whitePaint)
+							}
+						}
+					}
+				}
+			} finally {
+				if (needAlphaLayer) canvas.restore()
+			}
+		}
+
+		LiveCompositedHole(
+			modifier = pointerModifier,
+			gpu = holeGpu,
+			viewId = holeViewId,
+			enabled = holeEnabled,
+			closeables = resources,
+			onFallbackDraw = {
+				drawIntoCanvas { canvas ->
+					drawTrackContent(canvas.nativeCanvas, size.width, size.height, density, fontScale, fillBg = false)
+				}
 			},
-	) {
+			onSkiaDraw = { canvas, w, h, d, fs ->
+				drawTrackContent(canvas, w, h, d, fs, fillBg = true)
+			},
+		)
+		return
+	}
+
+	Canvas(modifier = pointerModifier.alpha(drawAlpha)) {
 		val inset = insetDp.toPx()
 		val keyR = keyRadiusDp.toPx()
 		val thumbR = thumbRadiusDp.toPx()
@@ -1807,12 +2065,33 @@ private fun ParameterRowItem(
 	onLinkWith: (String) -> Unit,
 	onKeyHover: (key: Float?, trackCoords: LayoutCoordinates?, localY: Float) -> Unit,
 	onDragPress: (localPos: Offset, rowCoords: LayoutCoordinates) -> Unit,
+	holeGpu: WindowGpu?,
+	holePrefix: String,
+	holeEnabled: Boolean,
+	rowParentBgArgb: Int,
 ) {
 	val colors = LocalToolColors.current
 	val isLocked = param.id in rowState.locked
 	val controlled = param.id.raw in LocalParameterPhysicsStatus.current.controlled
-	val currentValue = { liveValue(param, rowState, viewModel) }
-	val changed by remember(param) { derivedStateOf { abs(liveValue(param, rowState, viewModel) - param.default) > 0.001f } }
+	val useHole = holeGpu != null && holeGpu.composited.value
+	val slot = remember(param.id, viewModel, rowState.current.previewModel) { viewModel.liveParameterSlotOf(param.id) }
+	val currentValue: () -> Float = if (useHole) {
+		remember(param, slot, viewModel) { { viewModel.liveParameterValueAtSlot(slot, param.id, param.default) } }
+	} else {
+		{ liveValue(param, rowState, viewModel) }
+	}
+	val changed by remember(param, useHole) {
+		derivedStateOf {
+			if (useHole) {
+				val authoredVal = rowState.authored[param.id] ?: param.default
+				abs(authoredVal - param.default) > 0.001f ||
+					(viewModel.livePoseActive.value && param.id in viewModel.livePoseDrivenIds.value)
+			} else {
+				abs(liveValue(param, rowState, viewModel) - param.default) > 0.001f
+			}
+		}
+	}
+	val rowBgArgb = if (isLocked) compositeOverArgb(colors.selection.copy(alpha = 0.22f).toSkiaArgb(), rowParentBgArgb) else rowParentBgArgb
 	val sliderMarks = remember(keyMarks) { keyMarks.toSliderMarks() }
 	var rowCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 	val canLink = nextSiblingParam != null
@@ -1844,13 +2123,25 @@ private fun ParameterRowItem(
 			valueRange = param.min..param.max,
 			keyMarks = sliderMarks,
             highlightedKeys = selectedKeys,
-			modifier = Modifier.weight(1f).alpha(if (controlled) 0.45f else 1f),
+			modifier = Modifier.weight(1f),
 			thumbShape = if (param.kind == ParameterKind.BLEND_SHAPE) SliderKeyShape.Square else SliderKeyShape.Circle,
 			onHoverKey = onKeyHover,
 			onGestureStart = viewModel::beginParameterScrub,
 			onGestureEnd = viewModel::endParameterScrub,
+			holeGpu = holeGpu,
+			holeViewId = "$holePrefix:track:${param.id.raw}",
+			holeEnabled = holeEnabled,
+			holeBgArgb = rowBgArgb,
+			drawAlpha = if (controlled) 0.45f else 1f,
 		)
-		ParameterValueInput(param, currentValue, { viewModel.setParameterValueFromPanel(param.id, it) })
+		ParameterValueInput(
+			param = param,
+			value = currentValue,
+			onValueChange = { viewModel.setParameterValueFromPanel(param.id, it) },
+			holeGpu = holeGpu,
+			holeViewId = "$holePrefix:val:${param.id.raw}",
+			holeEnabled = holeEnabled,
+		)
 		Spacer(Modifier.width(ParamRowInputSpacer))
 		CompactIconButton(
 			onClick = { viewModel.resetParameter(param.id) },
@@ -1882,16 +2173,51 @@ private fun LinkedParameterPad(
 	onUnlink: () -> Unit,
 	onKeyHover: (xKey: Float?, yKey: Float?, trackCoords: LayoutCoordinates?, localY: Float) -> Unit,
 	onDragPress: (localPos: Offset, rowCoords: LayoutCoordinates) -> Unit,
+	holeGpu: WindowGpu?,
+	holePrefix: String,
+	holeEnabled: Boolean,
+	rowParentBgArgb: Int,
 ) {
 	val colors = LocalToolColors.current
 	val xLocked = horizontal.id in rowState.locked
 	val yLocked = vertical.id in rowState.locked
 	val xControlled = horizontal.id.raw in LocalParameterPhysicsStatus.current.controlled
 	val yControlled = vertical.id.raw in LocalParameterPhysicsStatus.current.controlled
-	val xValue = { liveValue(horizontal, rowState, viewModel) }
-	val yValue = { liveValue(vertical, rowState, viewModel) }
-	val xChanged by remember(horizontal) { derivedStateOf { abs(liveValue(horizontal, rowState, viewModel) - horizontal.default) > 0.001f } }
-	val yChanged by remember(vertical) { derivedStateOf { abs(liveValue(vertical, rowState, viewModel) - vertical.default) > 0.001f } }
+	val useHole = holeGpu != null && holeGpu.composited.value
+	val xSlot = remember(horizontal.id, viewModel, rowState.current.previewModel) { viewModel.liveParameterSlotOf(horizontal.id) }
+	val ySlot = remember(vertical.id, viewModel, rowState.current.previewModel) { viewModel.liveParameterSlotOf(vertical.id) }
+	val xValue: () -> Float = if (useHole) {
+		remember(horizontal, xSlot, viewModel) { { viewModel.liveParameterValueAtSlot(xSlot, horizontal.id, horizontal.default) } }
+	} else {
+		{ liveValue(horizontal, rowState, viewModel) }
+	}
+	val yValue: () -> Float = if (useHole) {
+		remember(vertical, ySlot, viewModel) { { viewModel.liveParameterValueAtSlot(ySlot, vertical.id, vertical.default) } }
+	} else {
+		{ liveValue(vertical, rowState, viewModel) }
+	}
+	val xChanged by remember(horizontal, useHole) {
+		derivedStateOf {
+			if (useHole) {
+				val authoredVal = rowState.authored[horizontal.id] ?: horizontal.default
+				abs(authoredVal - horizontal.default) > 0.001f ||
+					(viewModel.livePoseActive.value && horizontal.id in viewModel.livePoseDrivenIds.value)
+			} else {
+				abs(liveValue(horizontal, rowState, viewModel) - horizontal.default) > 0.001f
+			}
+		}
+	}
+	val yChanged by remember(vertical, useHole) {
+		derivedStateOf {
+			if (useHole) {
+				val authoredVal = rowState.authored[vertical.id] ?: vertical.default
+				abs(authoredVal - vertical.default) > 0.001f ||
+					(viewModel.livePoseActive.value && vertical.id in viewModel.livePoseDrivenIds.value)
+			} else {
+				abs(liveValue(vertical, rowState, viewModel) - vertical.default) > 0.001f
+			}
+		}
+	}
 	var rowCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
 	Row(
@@ -1929,7 +2255,7 @@ private fun LinkedParameterPad(
 	            highlightedX = highlightedX,
 	            highlightedY = highlightedY,
 				verticalKeys = verticalKeys,
-				modifier = Modifier.weight(1f).fillMaxWidth().alpha(if (xControlled && yControlled) 0.45f else 1f),
+				modifier = Modifier.weight(1f).fillMaxWidth(),
 				onChange = { x, y ->
 					val values = buildMap {
 						if (!xLocked && !xControlled) put(horizontal.id, x)
@@ -1940,6 +2266,11 @@ private fun LinkedParameterPad(
 				onHoverKey = onKeyHover,
 				onGestureStart = viewModel::beginParameterScrub,
 				onGestureEnd = viewModel::endParameterScrub,
+				holeGpu = holeGpu,
+				holeViewId = "$holePrefix:pad:${horizontal.id.raw}:${vertical.id.raw}",
+				holeEnabled = holeEnabled,
+				holeBgArgb = rowParentBgArgb,
+				drawAlpha = if (xControlled && yControlled) 0.45f else 1f,
 			)
 			PadHeightHandle(padHeight, onPadHeightChange)
 		}
@@ -1948,8 +2279,22 @@ private fun LinkedParameterPad(
 			verticalArrangement = Arrangement.spacedBy(8.dp),
 			horizontalAlignment = Alignment.End,
 		) {
-			ParameterValueInput(horizontal, xValue) { viewModel.setParameterValueFromPanel(horizontal.id, it) }
-			ParameterValueInput(vertical, yValue) { viewModel.setParameterValueFromPanel(vertical.id, it) }
+			ParameterValueInput(
+				param = horizontal,
+				value = xValue,
+				onValueChange = { viewModel.setParameterValueFromPanel(horizontal.id, it) },
+				holeGpu = holeGpu,
+				holeViewId = "$holePrefix:val:${horizontal.id.raw}",
+				holeEnabled = holeEnabled,
+			)
+			ParameterValueInput(
+				param = vertical,
+				value = yValue,
+				onValueChange = { viewModel.setParameterValueFromPanel(vertical.id, it) },
+				holeGpu = holeGpu,
+				holeViewId = "$holePrefix:val:${vertical.id.raw}",
+				holeEnabled = holeEnabled,
+			)
 		}
 		Spacer(Modifier.width(ParamRowInputSpacer))
 		Column(
@@ -2094,8 +2439,8 @@ internal fun ParameterPairPad(
 			verticalArrangement = Arrangement.spacedBy(8.dp),
 			horizontalAlignment = Alignment.End,
 		) {
-			ParameterValueInput(horizontal, xValue) { if (enabled) onChange(it, yValue()) }
-			ParameterValueInput(vertical, yValue) { if (enabled) onChange(xValue(), it) }
+			ParameterValueInput(horizontal, xValue, onValueChange = { if (enabled) onChange(it, yValue()) })
+			ParameterValueInput(vertical, yValue, onValueChange = { if (enabled) onChange(xValue(), it) })
 		}
 		Spacer(Modifier.width(ParamRowInputSpacer))
 		Column(
@@ -2147,6 +2492,11 @@ internal fun ParameterPad2D(
 	onGestureStart: () -> Unit = {},
 	onGestureEnd: () -> Unit = {},
     reverseY: Boolean = false,
+	holeGpu: WindowGpu? = null,
+	holeViewId: String? = null,
+	holeEnabled: Boolean = false,
+	holeBgArgb: Int = 0,
+	drawAlpha: Float = 1f,
 ) {
 	val colors = LocalToolColors.current
     val reverseYNow by rememberUpdatedState(reverseY)
@@ -2164,6 +2514,8 @@ internal fun ParameterPad2D(
 		val hasX = horizontalKeys?.allKeys.orEmpty().any { it >= horizontal.min - 1e-4f && it <= horizontal.max + 1e-4f }
 		if (rawY.isEmpty() && hasX) listOf(vertical.default.coerceIn(vertical.min, vertical.max)) else rawY
 	}
+	val xKeyArray = remember(xKeyList) { xKeyList.toFloatArray() }
+	val yKeyArray = remember(yKeyList) { yKeyList.toFloatArray() }
 	val blendX = remember(horizontalKeys) { horizontalKeys?.blendKeys.orEmpty().toSet() }
 	val blendY = remember(verticalKeys) { verticalKeys?.blendKeys.orEmpty().toSet() }
 
@@ -2190,90 +2542,270 @@ internal fun ParameterPad2D(
 	val keyRadiusDp = ParamKeyRadius
 	val thumbRadiusDp = ParamThumbRadius
 
-	Canvas(
-		modifier = modifier
-			.onGloballyPositioned { padCoords = it }
-			.pointerHoverIcon(if (xLocked && yLocked) PointerIcon.Default
-				else PointerIcon(Cursor.getPredefinedCursor(Cursor.CROSSHAIR_CURSOR)))
-			.onPointerEvent(PointerEventType.Move) { event ->
-				val pos = event.changes.firstOrNull()?.position ?: return@onPointerEvent
-				val insetX = insetHorizontalDp.toPx()
-				val insetY = insetVerticalDp.toPx()
-				val w = (size.width - 2f * insetX).coerceAtLeast(1f)
-				val h = (size.height - 2f * insetY).coerceAtLeast(1f)
-				val spanX = (hMax - hMin).takeIf { it > 1e-4f } ?: 1f
-				val spanY = (vMax - vMin).takeIf { it > 1e-4f } ?: 1f
-				val hitR = 10.dp.toPx()
-				var best: Pair<Float, Float>? = null
-				var bestDist = hitR
-				for (kx in xKeysState) for (ky in yKeysState) {
-					val px = insetX + ((kx - hMin) / spanX).coerceIn(0f, 1f) * w
-					val py = insetY + ((if(reverseYNow)ky-vMin else vMax-ky) / spanY).coerceIn(0f, 1f) * h
-					val dist = hypot(px - pos.x, py - pos.y)
-					if (dist <= bestDist) {
-						bestDist = dist
-						best = kx to ky
-					}
-				}
-				hoverKey = best
-				if (best != null) {
-					val py = insetY + ((if(reverseYNow)best.second-vMin else vMax-best.second) / spanY).coerceIn(0f, 1f) * h
-					hoverKeyCb?.invoke(best.first, best.second, padCoords, py)
-				} else {
-					hoverKeyCb?.invoke(null, null, null, 0f)
+	val padModifier = modifier
+		.onGloballyPositioned { padCoords = it }
+		.pointerHoverIcon(if (xLocked && yLocked) PointerIcon.Default
+			else PointerIcon(Cursor.getPredefinedCursor(Cursor.CROSSHAIR_CURSOR)))
+		.onPointerEvent(PointerEventType.Move) { event ->
+			val pos = event.changes.firstOrNull()?.position ?: return@onPointerEvent
+			val insetX = insetHorizontalDp.toPx()
+			val insetY = insetVerticalDp.toPx()
+			val w = (size.width - 2f * insetX).coerceAtLeast(1f)
+			val h = (size.height - 2f * insetY).coerceAtLeast(1f)
+			val spanX = (hMax - hMin).takeIf { it > 1e-4f } ?: 1f
+			val spanY = (vMax - vMin).takeIf { it > 1e-4f } ?: 1f
+			val hitR = 10.dp.toPx()
+			var best: Pair<Float, Float>? = null
+			var bestDist = hitR
+			for (kx in xKeysState) for (ky in yKeysState) {
+				val px = insetX + ((kx - hMin) / spanX).coerceIn(0f, 1f) * w
+				val py = insetY + ((if(reverseYNow)ky-vMin else vMax-ky) / spanY).coerceIn(0f, 1f) * h
+				val dist = hypot(px - pos.x, py - pos.y)
+				if (dist <= bestDist) {
+					bestDist = dist
+					best = kx to ky
 				}
 			}
-			.onPointerEvent(PointerEventType.Exit) {
-				hoverKey = null
+			hoverKey = best
+			if (best != null) {
+				val py = insetY + ((if(reverseYNow)best.second-vMin else vMax-best.second) / spanY).coerceIn(0f, 1f) * h
+				hoverKeyCb?.invoke(best.first, best.second, padCoords, py)
+			} else {
 				hoverKeyCb?.invoke(null, null, null, 0f)
 			}
-			.onPointerEvent(PointerEventType.Press) { event ->
-				if ((xLockedState && yLockedState) || event.button != PointerButton.Secondary) return@onPointerEvent
-				val hit = hoverKey ?: return@onPointerEvent
-				onChangeState(
-					if (!xLockedState) hit.first else xValueNow(),
-					if (!yLockedState) hit.second else yValueNow(),
-				)
-				event.changes.forEach { it.consume() }
+		}
+		.onPointerEvent(PointerEventType.Exit) {
+			hoverKey = null
+			hoverKeyCb?.invoke(null, null, null, 0f)
+		}
+		.onPointerEvent(PointerEventType.Press) { event ->
+			if ((xLockedState && yLockedState) || event.button != PointerButton.Secondary) return@onPointerEvent
+			val hit = hoverKey ?: return@onPointerEvent
+			onChangeState(
+				if (!xLockedState) hit.first else xValueNow(),
+				if (!yLockedState) hit.second else yValueNow(),
+			)
+			event.changes.forEach { it.consume() }
+		}
+		.pointerInput(horizontal.id, vertical.id, xLocked && yLocked) {
+			if (xLocked && yLocked) return@pointerInput
+			val insetX = insetHorizontalDp.toPx()
+			val insetY = insetVerticalDp.toPx()
+			awaitEachGesture {
+				val down = awaitFirstDown()
+				if (currentEvent.button != null && currentEvent.button != PointerButton.Primary) {
+					down.consume()
+					do {
+						val event = awaitPointerEvent()
+						event.changes.forEach { it.consume() }
+					} while (event.changes.any { it.pressed })
+					return@awaitEachGesture
+				}
+				fun freeAt(pos: Offset) {
+					val w = (size.width - 2f * insetX).coerceAtLeast(1f)
+					val h = (size.height - 2f * insetY).coerceAtLeast(1f)
+					val nx = ((pos.x - insetX) / w).coerceIn(0f, 1f)
+					val ny = ((pos.y - insetY) / h).coerceIn(0f, 1f)
+					onChangeState(
+						if (!xLockedState) hMin + nx * (hMax - hMin) else xValueNow(),
+						if (!yLockedState) if(reverseYNow)vMin+ny*(vMax-vMin)else vMax-ny*(vMax-vMin) else yValueNow(),
+					)
+				}
+				try {
+					onGestureStart()
+					freeAt(down.position)
+					down.consume()
+					drag(down.id) { change ->
+						change.consume()
+						freeAt(change.position)
+					}
+				} finally {
+					onGestureEnd()
+				}
 			}
-			.pointerInput(horizontal.id, vertical.id, xLocked && yLocked) {
-				if (xLocked && yLocked) return@pointerInput
-				val insetX = insetHorizontalDp.toPx()
-				val insetY = insetVerticalDp.toPx()
-				awaitEachGesture {
-					val down = awaitFirstDown()
-					if (currentEvent.button != null && currentEvent.button != PointerButton.Primary) {
-						down.consume()
-						do {
-							val event = awaitPointerEvent()
-							event.changes.forEach { it.consume() }
-						} while (event.changes.any { it.pressed })
-						return@awaitEachGesture
+		}
+
+	if (holeGpu != null && holeViewId != null && holeGpu.composited.value) {
+		val resources = remember { PadSkiaResources() }
+		val staticKey = PadStaticKey(
+			horizontal.min, horizontal.max, vertical.min, vertical.max,
+			xKeyList, yKeyList, blendX, blendY, highlightedX, highlightedY,
+			hoverKey, reverseY, colors,
+		)
+		val accentArgb = colors.accent.toSkiaArgb()
+		val disabledArgb = colors.textDisabled.toSkiaArgb()
+
+		fun DrawScope.drawPadStaticLayer() {
+			val insetX = insetHorizontalDp.toPx()
+			val insetY = insetVerticalDp.toPx()
+			val padW = (size.width - 2f * insetX).coerceAtLeast(1f)
+			val padH = (size.height - 2f * insetY).coerceAtLeast(1f)
+			val spanX = (horizontal.max - horizontal.min).takeIf { it > 1e-4f } ?: 1f
+			val spanY = (vertical.max - vertical.min).takeIf { it > 1e-4f } ?: 1f
+			val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 2.dp.toPx()), 0f)
+			val borderColor = colors.textMuted.copy(alpha = 0.50f)
+
+			fun xPx(v: Float) = insetX + ((v - horizontal.min) / spanX).coerceIn(0f, 1f) * padW
+			fun yPx(v: Float) = insetY + ((if (reverseY) v - vertical.min else vertical.max - v) / spanY).coerceIn(0f, 1f) * padH
+
+			drawRect(
+				color = borderColor,
+				topLeft = Offset(insetX, insetY),
+				size = Size(padW, padH),
+				style = Stroke(width = 1.dp.toPx(), pathEffect = dash),
+			)
+
+			val gridColor = colors.textMuted.copy(alpha = 0.40f)
+			for (kx in xKeyList) {
+				val x = xPx(kx)
+				if (abs(x - insetX) > 2.5f && abs(x - (insetX + padW)) > 2.5f) {
+					drawLine(gridColor, Offset(x, insetY), Offset(x, insetY + padH), 1.dp.toPx(), pathEffect = dash)
+				}
+			}
+			for (ky in yKeyList) {
+				val y = yPx(ky)
+				if (abs(y - insetY) > 2.5f && abs(y - (insetY + padH)) > 2.5f) {
+					drawLine(gridColor, Offset(insetX, y), Offset(insetX + padW, y), 1.dp.toPx(), pathEffect = dash)
+				}
+			}
+
+			val labelStyle = TextStyle(color = colors.textMuted, fontSize = 8.sp, fontFamily = FontFamily.Monospace)
+			val highlightedLabelStyle = labelStyle.copy(color = colors.accent, fontWeight = FontWeight.SemiBold)
+			for (kx in xKeyList) {
+				val highlighted = highlightedX.any { abs(it - kx) < EPS_KEY } ||
+					(hoverKey != null && abs(hoverKey!!.first - kx) < 1e-4f)
+				val style = if (highlighted) highlightedLabelStyle else labelStyle
+				val label = formatAxisValue(kx)
+				val layout = labelMeasurer.measure(label, style)
+				drawText(labelMeasurer, label, topLeft = Offset(xPx(kx) - layout.size.width / 2f, 1.dp.toPx()), style = style)
+			}
+			for (ky in yKeyList) {
+				val highlighted = highlightedY.any { abs(it - ky) < EPS_KEY } ||
+					(hoverKey != null && abs(hoverKey!!.second - ky) < 1e-4f)
+				val style = if (highlighted) highlightedLabelStyle else labelStyle
+				val label = formatAxisValue(ky)
+				val layout = labelMeasurer.measure(label, style)
+				drawText(labelMeasurer, label, topLeft = Offset(insetX + ParamKeyRadius.toPx() + 2.dp.toPx(), yPx(ky) - layout.size.height / 2f), style = style)
+			}
+
+			val keyStroke = colors.textMuted.copy(alpha = 0.85f)
+			val keyR = keyRadiusDp.toPx()
+			val neutralX = xKeyList.minByOrNull { abs(it - horizontal.default) }
+			val neutralY = yKeyList.minByOrNull { abs(it - vertical.default) }
+
+			for (kx in xKeyList) {
+				val isBlendX = kx in blendX
+				val matchX = highlightedX.any { abs(it - kx) < EPS_KEY }
+				for (ky in yKeyList) {
+					val matchY = highlightedY.any { abs(it - ky) < EPS_KEY }
+					val highlighted = when {
+						highlightedX.isNotEmpty() && highlightedY.isNotEmpty() -> matchX && matchY
+						highlightedX.isNotEmpty() -> matchX && neutralY != null && abs(ky - neutralY) < EPS_KEY
+						highlightedY.isNotEmpty() -> neutralX != null && abs(kx - neutralX) < EPS_KEY && matchY
+						else -> false
 					}
-					fun freeAt(pos: Offset) {
-						val w = (size.width - 2f * insetX).coerceAtLeast(1f)
-						val h = (size.height - 2f * insetY).coerceAtLeast(1f)
-						val nx = ((pos.x - insetX) / w).coerceIn(0f, 1f)
-						val ny = ((pos.y - insetY) / h).coerceIn(0f, 1f)
-						onChangeState(
-							if (!xLockedState) hMin + nx * (hMax - hMin) else xValueNow(),
-							if (!yLockedState) if(reverseYNow)vMin+ny*(vMax-vMin)else vMax-ny*(vMax-vMin) else yValueNow(),
-						)
-					}
-					try {
-						onGestureStart()
-						freeAt(down.position)
-						down.consume()
-						drag(down.id) { change ->
-							change.consume()
-							freeAt(change.position)
+					val px = xPx(kx)
+					val py = yPx(ky)
+					val isBlend = isBlendX || ky in blendY
+					val hovered = hoverKey?.let { abs(it.first - kx) < 1e-4f && abs(it.second - ky) < 1e-4f } == true
+					val r = if (hovered) keyR * 1.35f else keyR
+
+					if (hovered) drawCircle(colors.accent.copy(alpha = 0.22f), r * 1.8f, Offset(px, py))
+					if (isBlend) {
+						val tl = Offset(px - r, py - r)
+						val sz = Size(r * 2f, r * 2f)
+						val cr = CornerRadius(r * 0.25f)
+						if (highlighted) {
+							val pad = 1.dp.toPx()
+							drawRoundRect(
+								colors.panelBackground,
+								Offset(tl.x - pad, tl.y - pad),
+								Size(sz.width + pad * 2f, sz.height + pad * 2f),
+								cr,
+							)
+							drawRoundRect(colors.accent, tl, sz, cr)
+						} else {
+							drawRoundRect(colors.panelBackground, tl, sz, cr)
+							drawRoundRect(keyStroke, tl, sz, cr, style = Stroke(width = 1.15.dp.toPx()))
 						}
-					} finally {
-						onGestureEnd()
+					} else {
+						if (highlighted) {
+							drawCircle(colors.panelBackground, r + 1.dp.toPx(), Offset(px, py))
+							drawCircle(colors.accent, r, Offset(px, py))
+						} else {
+							drawCircle(colors.panelBackground, r, Offset(px, py))
+							drawCircle(keyStroke, r, Offset(px, py), style = Stroke(width = 1.15.dp.toPx()))
+						}
 					}
 				}
+			}
+		}
+
+		fun drawPadContent(canvas: org.jetbrains.skia.Canvas, width: Float, height: Float, d: Float, fs: Float, fillBg: Boolean) {
+			if (fillBg) {
+				resources.paint.color = holeBgArgb
+				canvas.drawRect(SkiaRect.makeWH(width, height), resources.paint)
+			}
+			val needAlphaLayer = drawAlpha < 0.99f
+			if (needAlphaLayer) {
+				resources.layerPaint.alpha = (drawAlpha * 255f + 0.5f).toInt().coerceIn(0, 255)
+				canvas.saveLayer(0f, 0f, width, height, resources.layerPaint)
+			}
+			try {
+				resources.staticCache.draw(canvas, width, height, d, fs, staticKey) {
+					drawPadStaticLayer()
+				}
+				val insetX = insetHorizontalDp.value * d
+				val insetY = insetVerticalDp.value * d
+				val padW = (width - 2f * insetX).coerceAtLeast(1f)
+				val padH = (height - 2f * insetY).coerceAtLeast(1f)
+				val spanX = (horizontal.max - horizontal.min).takeIf { it > 1e-4f } ?: 1f
+				val spanY = (vertical.max - vertical.min).takeIf { it > 1e-4f } ?: 1f
+				val xVal = xValueNow()
+				val yVal = yValueNow()
+				val hx = insetX + ((xVal - horizontal.min) / spanX).coerceIn(0f, 1f) * padW
+				val hy = insetY + ((if (reverseY) yVal - vertical.min else vertical.max - yVal) / spanY).coerceIn(0f, 1f) * padH
+				var onKeyX = false
+				for (i in xKeyArray.indices) {
+					if (abs(xKeyArray[i] - xVal) < EPS_KEY) { onKeyX = true; break }
+				}
+				var onKeyY = false
+				if (onKeyX) {
+					for (i in yKeyArray.indices) {
+						if (abs(yKeyArray[i] - yVal) < EPS_KEY) { onKeyY = true; break }
+					}
+				}
+				val onKey = onKeyX && onKeyY
+				val thumbR = thumbRadiusDp.value * d
+				resources.paint.color = if (xLocked && yLocked) disabledArgb else accentArgb
+				canvas.drawCircle(hx, hy, thumbR, resources.paint)
+				if (onKey && (!xLocked || !yLocked)) {
+					canvas.drawCircle(hx, hy, thumbR * 0.42f, resources.whitePaint)
+				}
+			} finally {
+				if (needAlphaLayer) canvas.restore()
+			}
+		}
+
+		LiveCompositedHole(
+			modifier = padModifier,
+			gpu = holeGpu,
+			viewId = holeViewId,
+			enabled = holeEnabled,
+			closeables = resources,
+			onFallbackDraw = {
+				drawIntoCanvas { canvas ->
+					drawPadContent(canvas.nativeCanvas, size.width, size.height, density, fontScale, fillBg = false)
+				}
 			},
-	) {
+			onSkiaDraw = { canvas, w, h, d, fs ->
+				drawPadContent(canvas, w, h, d, fs, fillBg = true)
+			},
+		)
+		return
+	}
+
+	Canvas(modifier = padModifier.alpha(drawAlpha)) {
 		val insetX = insetHorizontalDp.toPx()
 		val insetY = insetVerticalDp.toPx()
 		val padW = (size.width - 2f * insetX).coerceAtLeast(1f)
@@ -2785,4 +3317,75 @@ internal fun BoxScope.ParameterDragPreview(drag: ParameterDragState, preview: an
     if (drag.isDragging) Canvas(Modifier.matchParentSize()) {
         translate(top = item.top + drag.currentMousePos.y - drag.pressPos.y) { drawLayer(preview) }
     }
+}
+
+private val parameterHolePanelSeq = AtomicLong(0L)
+
+private class ParameterValueSkiaResources : AutoCloseable {
+	val bgPaint = SkiaPaint().apply { isAntiAlias = false }
+	val painter = SkiaMonoValuePainter(fontSizeSp = 11.5f)
+
+	override fun close() {
+		painter.close()
+		bgPaint.close()
+	}
+}
+
+private data class TrackStaticKey(
+	val min: Float,
+	val max: Float,
+	val marks: List<SliderKeyMark>,
+	val highlightedKeys: List<Float>,
+	val hoverKey: Float?,
+	val colors: io.github.psd2live.ui.theme.ToolColors,
+)
+
+private class TrackSkiaResources : AutoCloseable {
+	val staticCache = SkiaStaticLayerCache()
+	val paint = SkiaPaint().apply { isAntiAlias = true }
+	val whitePaint = SkiaPaint().apply {
+		isAntiAlias = true
+		color = 0xFFFFFFFF.toInt()
+	}
+	val layerPaint = SkiaPaint()
+
+	override fun close() {
+		staticCache.close()
+		paint.close()
+		whitePaint.close()
+		layerPaint.close()
+	}
+}
+
+private data class PadStaticKey(
+	val hMin: Float,
+	val hMax: Float,
+	val vMin: Float,
+	val vMax: Float,
+	val xKeys: List<Float>,
+	val yKeys: List<Float>,
+	val blendX: Set<Float>,
+	val blendY: Set<Float>,
+	val highlightedX: List<Float>,
+	val highlightedY: List<Float>,
+	val hoverKey: Pair<Float, Float>?,
+	val reverseY: Boolean,
+	val colors: io.github.psd2live.ui.theme.ToolColors,
+)
+
+private class PadSkiaResources : AutoCloseable {
+	val staticCache = SkiaStaticLayerCache()
+	val paint = SkiaPaint().apply { isAntiAlias = true }
+	val whitePaint = SkiaPaint().apply {
+		isAntiAlias = true
+		color = 0xFFFFFFFF.toInt()
+	}
+	val layerPaint = SkiaPaint()
+
+	override fun close() {
+		staticCache.close()
+		paint.close()
+		whitePaint.close()
+		layerPaint.close()
+	}
 }

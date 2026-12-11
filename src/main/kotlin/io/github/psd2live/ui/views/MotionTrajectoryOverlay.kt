@@ -3,23 +3,29 @@ package io.github.psd2live.ui.views
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.unit.dp
-import io.github.psd2live.document.CanvasViewport
 import io.github.psd2live.core.MotionTrajectory
 import io.github.psd2live.core.RigPreviewModel
+import io.github.psd2live.document.CanvasViewport
+import io.github.psd2live.render.WindowGpu
+import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.theme.LocalToolColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import io.github.psd2live.rig.model.ParameterId
+import org.jetbrains.skia.Paint as SkiaPaint
+import org.jetbrains.skia.PaintMode as SkiaPaintMode
 
 /**
  * The selected object's path through the motion open in the editor, over the preview canvas: a line through every
@@ -33,6 +39,9 @@ internal fun MotionTrajectoryOverlay(
 	locked: Set<ParameterId>,
 	selectedLayerIds: Set<String>,
 	selectedDeformerId: String?,
+	gpu: WindowGpu? = null,
+	viewId: String? = null,
+	holeEnabled: () -> Boolean = { true },
 	viewport: () -> CanvasViewport,
 ) {
 	val editor = viewModel.motionEditor
@@ -58,18 +67,85 @@ internal fun MotionTrajectoryOverlay(
 	}
 	val path = track ?: return
 	val colors = LocalToolColors.current
-	val playhead = editor.playhead
-	Canvas(Modifier.fillMaxSize()) {
-		val vp = viewport()
+	val vp = viewport()
+
+	fun DrawScope.drawTrajectoryStatic() {
 		fun at(i: Int) = Offset(vp.x(path.points[i * 2]).toFloat(), vp.yFromWorld(path.points[i * 2 + 1]).toFloat())
 		val line = Path()
 		for (i in 0 until path.size) { val p = at(i); if (i == 0) line.moveTo(p.x, p.y) else line.lineTo(p.x, p.y) }
 		drawPath(line, colors.panelBackground.copy(alpha = 0.6f), style = Stroke(3.dp.toPx()))
 		drawPath(line, colors.accent, style = Stroke(1.4.dp.toPx()))
 		for (i in 0 until path.size) drawCircle(colors.accent, 1.8.dp.toPx(), at(i))
-		val current = at(path.indexAt(playhead))
-		drawCircle(colors.panelBackground, 5.dp.toPx(), current, style = Stroke(3.dp.toPx()))
-		drawCircle(colors.accent, 5.dp.toPx(), current, style = Stroke(1.6.dp.toPx()))
+	}
+
+	if (gpu != null && viewId != null && gpu.composited.value) {
+		val resources = remember { TrajectorySkiaResources() }
+		val panelBgArgb = colors.panelBackground.toSkiaArgb()
+		val accentArgb = colors.accent.toSkiaArgb()
+		val staticKey = TrajectoryStaticKey(path, vp.scale, vp.offsetX, vp.offsetY, colors)
+		fun drawTrajectory(canvas: org.jetbrains.skia.Canvas, width: Float, height: Float, d: Float, fs: Float) {
+			resources.staticCache.draw(canvas, width, height, d, fs, staticKey) {
+				drawTrajectoryStatic()
+			}
+			val idx = path.indexAt(editor.livePlayhead)
+			val cx = vp.x(path.points[idx * 2]).toFloat()
+			val cy = vp.yFromWorld(path.points[idx * 2 + 1]).toFloat()
+			val r = 5f * d
+			resources.ringPaint.color = panelBgArgb
+			resources.ringPaint.strokeWidth = 3f * d
+			canvas.drawCircle(cx, cy, r, resources.ringPaint)
+			resources.ringPaint.color = accentArgb
+			resources.ringPaint.strokeWidth = 1.6f * d
+			canvas.drawCircle(cx, cy, r, resources.ringPaint)
+		}
+		LiveCompositedHole(
+			modifier = Modifier.fillMaxSize(),
+			gpu = gpu,
+			viewId = viewId,
+			enabled = holeEnabled(),
+			order = 2,
+			clear = false,
+			closeables = resources,
+			onFallbackDraw = {
+				drawIntoCanvas { canvas ->
+					drawTrajectory(canvas.nativeCanvas, size.width, size.height, density, fontScale)
+				}
+			},
+			onSkiaDraw = { canvas, w, h, d, fs ->
+				drawTrajectory(canvas, w, h, d, fs)
+			},
+		)
+		return
+	}
+
+	val playhead = editor.playhead
+	Canvas(Modifier.fillMaxSize()) {
+		drawTrajectoryStatic()
+		val idx = path.indexAt(playhead)
+		val currentPt = Offset(vp.x(path.points[idx * 2]).toFloat(), vp.yFromWorld(path.points[idx * 2 + 1]).toFloat())
+		drawCircle(colors.panelBackground, 5.dp.toPx(), currentPt, style = Stroke(3.dp.toPx()))
+		drawCircle(colors.accent, 5.dp.toPx(), currentPt, style = Stroke(1.6.dp.toPx()))
+	}
+}
+
+private data class TrajectoryStaticKey(
+	val track: MotionTrajectory.Track,
+	val scale: Double,
+	val offsetX: Double,
+	val offsetY: Double,
+	val colors: io.github.psd2live.ui.theme.ToolColors,
+)
+
+private class TrajectorySkiaResources : AutoCloseable {
+	val staticCache = SkiaStaticLayerCache()
+	val ringPaint = SkiaPaint().apply {
+		isAntiAlias = true
+		mode = SkiaPaintMode.STROKE
+	}
+
+	override fun close() {
+		staticCache.close()
+		ringPaint.close()
 	}
 }
 
