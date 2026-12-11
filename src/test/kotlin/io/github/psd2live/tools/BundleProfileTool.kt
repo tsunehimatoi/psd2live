@@ -1,14 +1,13 @@
 package io.github.psd2live.tools
-import io.github.psd2live.rig.model.toUmamo
-import io.github.psd2live.rig.model.toRig
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.RigIrMapper
 
 import io.github.psd2live.core.*
 import io.github.psd2live.targets.cubism.Cubism3Json
 import io.github.psd2live.targets.cubism.Moc3Target
-import io.github.psd2live.rig.model.RigIrMapper
-import org.umamo.format.moc3.Moc3
-import org.umamo.interop.moc3.Moc3Sidecars
-import org.umamo.interop.moc3.export.Moc3Export
+import io.github.psd2live.targets.cubism.moc3.Moc3Sidecars
+import io.github.psd2live.targets.cubism.moc3.export.Moc3Export
+import io.github.psd2live.targets.cubism.moc3.format.Moc3
 import io.github.psd2live.rig.model.canvasToParentSpaceForRig
 import io.github.psd2live.rig.model.restMeshesToCanvasSpaceRig
 import io.github.psd2live.rig.model.ParameterId
@@ -75,11 +74,11 @@ class BundleProfileTool {
 		})
 		val moc3Options = Moc3Target.options(options)
 		val seam = canvasToParentSpaceForRig(export)
-		val uExport = export.toUmamo()
-		report("  Moc3Export.toMocDocument (seam reused)", time { Moc3Export.toMocDocument(uExport, canvasToParentSpace = { id, pts -> seam(id.toRig(), pts) }, options = moc3Options) })
-		val lowered = Moc3Export.toMocDocument(uExport, canvasToParentSpace = { id, pts -> seam(id.toRig(), pts) }, options = moc3Options)
+		val irExport = RigIrMapper.toIr(export)
+		report("  Moc3Export.toMocDocument (seam reused)", time { Moc3Export.toMocDocument(irExport, canvasToParentSpace = { id, pts -> seam(DrawableId(id), pts) }, options = moc3Options) })
+		val lowered = Moc3Export.toMocDocument(irExport, canvasToParentSpace = { id, pts -> seam(DrawableId(id), pts) }, options = moc3Options)
 		report("  Moc3.write", time { Moc3.write(lowered.document) })
-		report("  cdi3", time { Moc3.writeCdi3(Moc3Sidecars.displayInfo(uExport, lowered.writtenIds)) })
+		report("  cdi3", time { Moc3.writeCdi3(Moc3Sidecars.displayInfo(irExport, lowered.writtenIds)) })
 		println("bundle-profile: drawables=${puppet.drawables.size} deformers=${puppet.deformers.size} clips=${ir.clips.size} moc3 bytes=${Moc3.write(lowered.document).size}")
 		val sampled = setting("PSD2LIVE_SAMPLER", "") == "1"
 		if (sampled) sample("Moc3Target.bundle") { Moc3Target.bundle(ir, options) }

@@ -24,7 +24,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.math.abs
 import kotlin.test.*
-import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.RigIrMapper
 
 class PhysicsMotionBakeScenario {
     @TempDir lateinit var temp: Path
@@ -89,7 +89,7 @@ class PhysicsMotionBakeScenario {
                     assertEquals(0f, keys.first().time)
                     assertEquals(0.615f, keys.last().time, 1e-6f)
                     assertTrue(keys.any { abs(it.value) > 0.1f })
-                    val engine = PhysicsEngine(host.activePhysics(), PhysicsEngine.ranges(host.currentPuppet()!!.parameters.map { it.toUmamo() }), host.physicsFps().toFloat())
+                    val engine = PhysicsEngine(host.activePhysics(), PhysicsEngine.ranges(RigIrMapper.parametersToIr(host.currentPuppet()!!)), host.physicsFps().toFloat())
                     assertEquals(engine.settle(mapOf(input to 0f)).getValue(output), keys[0].value, 1e-5f)
                     for ((a, b) in keys.zipWithNext()) {
                         // At a 30 FPS key rate, the pendulum still sees the driver's intervening 60 Hz pose.

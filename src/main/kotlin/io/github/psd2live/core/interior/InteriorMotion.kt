@@ -40,7 +40,7 @@ internal constructor(
 		private val engine =
 			PhysicsEngine(
 				plan.groups,
-				PhysicsEngine.ranges(plan.model.parameters.map { it.toUmamo() }),
+				PhysicsEngine.ranges(RigIrMapper.parametersToIr(plan.model)),
 				plan.physicsFps.toFloat(),
 			)
 		private var initialized = false

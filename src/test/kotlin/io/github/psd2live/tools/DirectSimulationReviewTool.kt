@@ -1,7 +1,5 @@
 package io.github.psd2live.tools
-import io.github.psd2live.rig.model.toUmamoPose
-import io.github.psd2live.rig.model.toUmamo
-import io.github.psd2live.rig.model.toRig
+import io.github.psd2live.rig.model.RigIrMapper
 
 import io.github.psd2live.core.applyTo
 import io.github.psd2live.application.WorkspaceViewRenderer
@@ -31,8 +29,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-import org.umamo.format.moc3.Moc3
-import org.umamo.interop.moc3.`import`.Moc3Import
+import io.github.psd2live.targets.cubism.moc3.format.Moc3
+import io.github.psd2live.targets.cubism.moc3.import.Moc3Import
 import io.github.psd2live.rig.model.RigDeformationEvaluator
 import io.github.psd2live.rig.model.BlendShapeBinding
 import io.github.psd2live.rig.model.Deformer
@@ -89,8 +87,8 @@ class DirectSimulationReviewTool {
             val original = applied.overlay.simEdits.single { it.id == id }
             val originalPart = SimBenchPart(name, applied.overlay, base.puppet, base.primitiveSkins, original)
             val part = if (name == "skirt" && fixture == "controlled") {
-                val uOrig = originalPart.model.toUmamo()
-                val scene = SimScene.build(uOrig, original).also { it.reset(uOrig, emptyMap()) }
+                val irOrig = RigIrMapper.toIr(originalPart.model)
+                val scene = SimScene.build(irOrig, original).also { it.reset(irOrig, emptyMap()) }
                 val pins = (0 until scene.state.count).filter { scene.solver.pinWeight[it] >= 0.5f }
                 require(pins.isNotEmpty())
                 val x = pins.map { scene.state.anchorX[it] }.average().toFloat()
@@ -114,7 +112,7 @@ class DirectSimulationReviewTool {
         pipeline: PSD2LivePipeline, preview: RigPreviewModel, part: SimBenchPart, out: File,
         fixture: String, reference: File?,
     ) {
-        val bake = SimBaker.bake(part.model.toUmamo(), part.edit, SimBaker.Options(physicsFps = part.overlay.physicsFps))
+        val bake = SimBaker.bake(RigIrMapper.toIr(part.model), part.edit, SimBaker.Options(physicsFps = part.overlay.physicsFps))
         require(bake.modes.isNotEmpty()) { "No baked modes for ${part.name}" }
         val persisted = SimBakeResult.fromJson(bake.toJson())
         assertEquals(bake, persisted)
@@ -129,14 +127,14 @@ class DirectSimulationReviewTool {
             file.parentFile.mkdirs()
             file.writeBytes(asset.bytes)
         }
-        val model = Moc3Import.fromMocDocument(Moc3.read(bundle.assets.single { it.path.endsWith(".moc3") }.bytes), null).toRig()
+        val model = RigIrMapper.fromIr(Moc3Import.fromMocDocument(Moc3.read(bundle.assets.single { it.path.endsWith(".moc3") }.bytes), null))
         val physics = Physics3Json.read(bundle.assets.single { it.path.endsWith(".physics3.json") }.bytes.decodeToString())
         val owned = physics.settings.filter { group -> expected.any { it.id == group.id } }
         assertEquals(expected.flatMap { it.outputs }.map { it.parameter }, owned.flatMap { it.outputs }.map { it.parameter })
         val parametersRead = model.parameters.associateBy { it.id.raw }
         check(owned.all { group -> group.outputs.all { it.parameter in parametersRead } })
         val renderer = preview.copy(rig = rig.copy(puppet = model), config = config, runtimeBundle = bundle)
-        val ranges = PhysicsEngine.ranges(model.parameters.map { it.toUmamo() })
+        val ranges = PhysicsEngine.ranges(RigIrMapper.parametersToIr(model))
         val physicsPlayback = PhysicsEngine(owned, ranges, physics.fps ?: -1f)
         val drivenIds = owned.flatMap { rule -> rule.outputs.map { it.parameter } }.toSet()
         if (bake.method == "direct" && setting("PSD2LIVE_DIRECT_REVIEW_AXIS_POSES", "0") == "1") {
@@ -237,15 +235,15 @@ class DirectSimulationReviewTool {
     private fun simulateAndPlay(preview: RigPreviewModel, part: SimBenchPart, out: File, fixture: String) {
         val model = part.model
         val renderer = preview.copy(rig = preview.rig.copy(puppet = model))
-        val uModel = model.toUmamo()
-        val scene = SimScene.build(uModel, part.edit)
+        val irModel = RigIrMapper.toIr(model)
+        val scene = SimScene.build(irModel, part.edit)
         // This is the comparison's full solver run. The direct bake is never called in this lane.
-        scene.calibrate(uModel)
+        scene.calibrate(irModel)
         val available = model.parameters.associateBy { it.id.raw }
         out.resolve("bake-summary.json").writeText("""{"method":"xpbd","solver_fps":$solverFps}""")
         for (clip in clips(part)) {
-            scene.reset(uModel, emptyMap())
-            fun world() = scene.offsets.keys.associate { it.toRig() to requireNotNull(scene.positions(it)) }
+            scene.reset(irModel, emptyMap())
+            fun world() = scene.offsets.keys.associate { DrawableId(it) to requireNotNull(scene.positions(it)) }
             var left = world()
             var right = left
             var rightTick = 0
@@ -260,7 +258,7 @@ class DirectSimulationReviewTool {
                         rightTick++
                         val pose = drive(part, clip, rightTick.toFloat() / solverFps, available, fixture)
                             .mapKeys { ParameterId(it.key) }
-                        check(scene.drive(uModel, pose.toUmamoPose(), 1f / solverFps)) { "Unplayable XPBD pose: ${part.name}/$clip/$rightTick" }
+                        check(scene.drive(irModel, RigIrMapper.poseToIr(pose), 1f / solverFps)) { "Unplayable XPBD pose: ${part.name}/$clip/$rightTick" }
                         right = world()
                     }
                     val positions = if (remainder == 0 && whole == rightTick) right else {
@@ -389,9 +387,9 @@ class DirectSimulationReviewTool {
     }
 
     private fun regions(part: SimBenchPart, neutral: Map<DrawableId, FloatArray>): Map<DrawableId, Pair<Int, Region>> {
-        val scene = SimScene.build(part.model.toUmamo(), part.edit)
+        val scene = SimScene.build(RigIrMapper.toIr(part.model), part.edit)
         return scene.offsets.entries.associate { (id, start) ->
-            val rigId = id.toRig()
+            val rigId = DrawableId(id)
             val p = neutral.getValue(rigId)
             val vertices = 0 until p.size / 2
             val roots = vertices.filter { scene.solver.pinWeight[start + it] >= 0.5f }.ifEmpty {

@@ -15,7 +15,7 @@ import io.github.psd2live.algorithms.simulation.RigSimEdit
 import io.github.psd2live.algorithms.simulation.SimKind
 import io.github.psd2live.core.sim.SimMeshTextureDirections
 import io.github.psd2live.core.sim.SimTextureDirections
-import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.CanvasTool
 import io.github.psd2live.ui.components.CompactButton
@@ -147,7 +147,7 @@ internal fun SimulationTextureDirectionSection(
 				CompactIconButton(
 					onClick = {
 						val clearPatch = SimulationTextureDirectionGeometry.encodePatch(
-							listOf(SimMeshTextureDirections(meshId, SimTextureDirections.topology(mesh.toUmamo()), emptyList())),
+							listOf(SimMeshTextureDirections(meshId, SimTextureDirections.topology(RigIrMapper.drawableMeshToIr(mesh)), emptyList())),
 						)
 						viewModel.putSimulationTextureDirections(sim.id, clearPatch)
 					},

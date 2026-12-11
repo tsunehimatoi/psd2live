@@ -6,9 +6,10 @@ import io.github.psd2live.project.*
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.format.moc3.Moc3
-import org.umamo.interop.moc3.export.Moc3Export
-import org.umamo.interop.moc3.import.Moc3Import
+import io.github.psd2live.format.eval.canvasToParentSpaceFor
+import io.github.psd2live.targets.cubism.moc3.export.Moc3Export
+import io.github.psd2live.targets.cubism.moc3.format.Moc3
+import io.github.psd2live.targets.cubism.moc3.import.Moc3Import
 import io.github.psd2live.rig.model.canvasToParentSpaceForRig
 import io.github.psd2live.rig.model.RigDeformationEvaluator
 import io.github.psd2live.rig.model.restMeshesToCanvasSpaceRig
@@ -17,9 +18,6 @@ import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import org.umamo.render.canvasToParentSpaceFor
-import io.github.psd2live.rig.model.toRig
-import io.github.psd2live.rig.model.toUmamo
 
 class DeformerDeletionReplayTest {
 	@TempDir lateinit var temp: Path
@@ -100,7 +98,7 @@ internal fun deletionCommand(): JsonObject = buildJsonObject {
 }
 
 internal fun deletionExport(model: PuppetModel): PuppetModel {
-	val canvas = restMeshesToCanvasSpaceRig(model)
-	val lowered = Moc3Export.toMocDocument(canvas.toUmamo(), canvasToParentSpace = canvasToParentSpaceFor(canvas.toUmamo()))
-	return Moc3Import.fromMocDocument(Moc3.read(Moc3.write(lowered.document)), null).toRig()
+	val canvasIr = RigIrMapper.toIr(restMeshesToCanvasSpaceRig(model))
+	val lowered = Moc3Export.toMocDocument(canvasIr, canvasToParentSpace = canvasToParentSpaceFor(canvasIr))
+	return RigIrMapper.fromIr(Moc3Import.fromMocDocument(Moc3.read(Moc3.write(lowered.document)), null))
 }

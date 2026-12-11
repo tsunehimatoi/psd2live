@@ -18,7 +18,7 @@ import io.github.psd2live.rig.model.warpControlPointsAt
 import io.github.psd2live.rig.model.BlendShapeBinding
 import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.rig.model.FormChannel
-import io.github.psd2live.rig.model.toRig
+import io.github.psd2live.rig.model.DeformerId
 import io.github.psd2live.rig.model.Parameter
 import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.document.ParameterKind
@@ -158,7 +158,7 @@ private fun addLegPoses(
 		when {
 			deformer !is Deformer.Warp -> deformer
 			deformer.id == hipsId -> shaped(deformer) { pose, key, x, y -> solve(pose, key).pelvis.apply(x, y) }
-			deformer.id == BodyStance.legsWarpId.toRig() -> shaped(deformer) { pose, key, x, y -> solve(pose, key).legPoint(x, y) }
+			deformer.id == DeformerId(BodyStance.legsWarpId) -> shaped(deformer) { pose, key, x, y -> solve(pose, key).legPoint(x, y) }
 			else -> deformer
 		}
 	})

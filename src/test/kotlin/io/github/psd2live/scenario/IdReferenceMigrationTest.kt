@@ -12,10 +12,11 @@ import io.github.psd2live.ui.canvasGeometryCommand
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.format.cmo3.Cmo3
-import org.umamo.format.cmo3.model.custom.CModelSource
-import org.umamo.interop.cmo3.Cmo3Import
-import org.umamo.interop.cmo3.cmo3AtlasPages
+import io.github.psd2live.rig.model.RigIrMapper
+import io.github.psd2live.targets.cubism.cmo3.Cmo3Import
+import io.github.psd2live.targets.cubism.cmo3.cmo3AtlasPages
+import io.github.psd2live.targets.cubism.cmo3.format.Cmo3
+import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource
 import io.github.psd2live.rig.model.RigDeformationEvaluator
 import io.github.psd2live.rig.model.DrawableId
 import java.nio.file.Files
@@ -130,7 +131,7 @@ class IdReferenceMigrationTest {
         val path = export("cmo3").single { it.toString().endsWith(".cmo3") }
         val parsed = Cmo3.read(Files.readAllBytes(path))
         val source = parsed.root as CModelSource
-        val drawable = Cmo3Import.fromModelSource(source).drawables.single { it.id.raw == copy }
+        val drawable = RigIrMapper.fromIr(Cmo3Import.fromModelSource(source)).drawables.single { it.id.raw == copy }
         val atlas = cmo3AtlasPages(source, parsed::extractLayerPng)
         val page = ImageIO.read(atlas.pageBytes[atlas.atlasIndexByDrawableId.getValue(copy)].inputStream())
         val mesh = requireNotNull(drawable.mesh)

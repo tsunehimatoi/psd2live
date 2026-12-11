@@ -2,7 +2,7 @@ package io.github.psd2live.application
 
 import io.github.psd2live.core.*
 import io.github.psd2live.rig.model.ParameterId
-import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.RigIrMapper
 import kotlin.math.abs
 
 /** One process-owned preview clock, shared by desktop frames and explicit agent steps. */
@@ -28,7 +28,7 @@ internal class WorkspacePreviewPhysics {
         if (nextKey != key) {
             val before = engine?.strands.orEmpty().flatMap { it.setting.outputParameters }.toSet()
             key = nextKey
-            engine = PhysicsEngine(groups, PhysicsEngine.ranges(parameters.map { it.toUmamo() }), config.rigEdits.physicsFps.toFloat()).also { it.carryOver(engine) }
+            engine = PhysicsEngine(groups, PhysicsEngine.ranges(RigIrMapper.parametersToIr(parameters)), config.rigEdits.physicsFps.toFloat()).also { it.carryOver(engine) }
             val now = groups.flatMap { it.outputParameters }.toSet()
             released = parameters.filter { it.id.raw in before - now }.associate { it.id.raw to it.default }
         }

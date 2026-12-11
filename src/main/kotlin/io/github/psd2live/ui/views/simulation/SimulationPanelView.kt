@@ -28,7 +28,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.RigIrMapper
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -483,7 +483,7 @@ private fun SimulationEditor(
 	PhysicsSection(tr("sim.glue"), section("glue"), { toggle("glue") }, count = glues.size, icon = icon(SimSectionIcon.GLUE)) {
 		if (glues.isEmpty()) Text(tr("sim.noGlue"), style = caption, color = colors.textMuted)
 		for (glue in glues) {
-			val key = glueKey(glue.toUmamo())
+			val key = glueKey(RigIrMapper.glueToIr(glue))
 			Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
 				Text(key.replace("|", " ↔ "), style = caption, color = colors.textPrimary,
 					maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
@@ -663,7 +663,7 @@ private fun BakeEditor(
 				style = caption, color = if (bake.fit < 0.8f && bake.visual.isEmpty()) colors.warning else colors.textMuted)
 			if (bake.clipped > 0f || bake.jerk > 1.5f) Text(tr("sim.bakedMotion", (bake.peak * 100f).toInt(),
 				String.format(Locale.US, "%.1f", bake.clipped * 100f), String.format(Locale.US, "%.2f", bake.jerk)), style = caption, color = colors.warning)
-			remember(puppet, sim) { SimGenerator.issues(puppet.toUmamo(), sim) }.forEach { Hint(it) }
+			remember(puppet, sim) { SimGenerator.issues(RigIrMapper.toIr(puppet), sim) }.forEach { Hint(it) }
 		}
 	}
 	Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {

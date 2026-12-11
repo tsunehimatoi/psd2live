@@ -45,7 +45,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
-import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.RigIrMapper
 
 /**
  * End-to-end canvas painting for cloth texture directions (`texture_directions` / [SimTextureDirections]):
@@ -163,7 +163,7 @@ class SimulationTextureDirectionCanvasScenario {
 				assertEquals(1, afterPaint.textureDirections.size)
 				val paintedField = afterPaint.textureDirections.single()
 				assertEquals(clothDrawable.id.raw, paintedField.mesh)
-				assertEquals(SimTextureDirections.topology(clothDrawable.mesh!!.toUmamo()), paintedField.topology)
+				assertEquals(SimTextureDirections.topology(RigIrMapper.drawableMeshToIr(clothDrawable.mesh!!)), paintedField.topology)
 				assertTrue(paintedField.triangles.isNotEmpty(), "horizontal stroke paints cloth triangles")
 				assertEquals(nodesBeforePaint + 1, assertNotNull(vm.state.value.historySnapshot).nodes.size, "entire stroke is one history step")
 
@@ -203,12 +203,12 @@ class SimulationTextureDirectionCanvasScenario {
 				withContext(Dispatchers.Main) { canvas.simTextureDirectionTool.fillUniform(0f, 1f) }
 				settle()
 				val verticalSim = SimulationCatalog.entries(vm.state.value.rigEdits).single { it.id == clothSim.id }
-				val verticalScene = SimScene.build(vm.state.value.previewModel!!.rig.puppet.toUmamo(), verticalSim)
+				val verticalScene = SimScene.build(RigIrMapper.toIr(vm.state.value.previewModel!!.rig.puppet), verticalSim)
 
 				withContext(Dispatchers.Main) { canvas.simTextureDirectionTool.fillUniform(1f, 0f) }
 				settle()
 				val horizontalSim = SimulationCatalog.entries(vm.state.value.rigEdits).single { it.id == clothSim.id }
-				val horizontalScene = SimScene.build(vm.state.value.previewModel!!.rig.puppet.toUmamo(), horizontalSim)
+				val horizontalScene = SimScene.build(RigIrMapper.toIr(vm.state.value.previewModel!!.rig.puppet), horizontalSim)
 
 				val maxEdgeDiff = verticalScene.edgeAlong.indices.maxOf { i -> abs(verticalScene.edgeAlong[i] - horizontalScene.edgeAlong[i]) }
 				assertTrue(maxEdgeDiff > 0.4f, "painting horizontal vs vertical cloth grain changes solver edgeAlong (maxDiff=$maxEdgeDiff)")
@@ -229,7 +229,7 @@ class SimulationTextureDirectionCanvasScenario {
 				savedTopology = bakedHorizontal.textureDirections.single().topology
 				savedPaintedCount = bakedHorizontal.textureDirections.single().triangles.size
 				savedHorizontalFingerprint = assertNotNull(bakedHorizontal.bake).fingerprint
-				val verticalFingerprint = io.github.psd2live.algorithms.simulation.SimBake.fingerprint(vm.state.value.previewModel!!.rig.puppet.toUmamo(), verticalSim)
+				val verticalFingerprint = io.github.psd2live.algorithms.simulation.SimBake.fingerprint(RigIrMapper.toIr(vm.state.value.previewModel!!.rig.puppet), verticalSim)
 				assertNotEquals(verticalFingerprint, savedHorizontalFingerprint, "horizontal and vertical painted grain produce distinct bake fingerprints")
 
 				workspace.save(projectFile)
@@ -300,7 +300,7 @@ class SimulationTextureDirectionCanvasScenario {
 				settle()
 				val remeshed = assertNotNull(vm.state.value.previewModel).rig.puppet
 				val target = remeshed.drawables.single { it.id.raw == meshId }
-				assertNotEquals(savedTopology, SimTextureDirections.topology(assertNotNull(target.mesh).toUmamo()))
+				assertNotEquals(savedTopology, SimTextureDirections.topology(RigIrMapper.drawableMeshToIr(assertNotNull(target.mesh))))
 				fun simulation() = SimulationCatalog.entries(vm.state.value.rigEdits).single { it.id == savedSimId }
 				assertEquals(reopened.textureDirections, simulation().textureDirections)
 

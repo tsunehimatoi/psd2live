@@ -10,7 +10,6 @@ import kotlin.test.assertEquals
 import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.format.model.*
 import io.github.psd2live.algorithms.physics.PhysicsInput
-import io.github.psd2live.rig.model.toUmamo
 
 class SimExportTest {
     @Test fun stationaryInputsBakeAsZeroResponseAndRemainExportable() {
@@ -20,11 +19,11 @@ class SimExportTest {
         val source = RigIrMapper.fromIr(RigIR(Canvas(100f, 100f),
             listOf(Parameter("Input", "Input", -1f, 1f, 0f)), meshes = listOf(mesh)))
         val setting = RigSimEdit("static-cloth", "Cloth", SimKind.CLOTH, listOf(mesh.id), inputs = listOf(PhysicsInput("Input")))
-        val bake = SimBaker.bake(source.toUmamo(), setting, SimBaker.Options(duration = .02f, parallel = false))
+        val bake = SimBaker.bake(RigIrMapper.toIr(source), setting, SimBaker.Options(duration = .02f, parallel = false))
         assertTrue(bake.modes.isEmpty())
         assertTrue(bake.statics.isEmpty())
         val restored = RigSimEdit.fromJson(setting.copy(bake = bake).toJson())
-        assertFalse(SimBake.stale(source.toUmamo(), restored))
+        assertFalse(SimBake.stale(RigIrMapper.toIr(source), restored))
         assertEquals(bake.fingerprint, restored.bake?.fingerprint)
         SimExport.export(source, listOf(restored), emptySet(), emptySet())
     }

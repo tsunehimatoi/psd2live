@@ -3,16 +3,16 @@ package io.github.psd2live.core
 import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.physics.*
 import io.github.psd2live.document.art.*
-import org.umamo.format.cmo3.Cmo3
-import org.umamo.format.cmo3.model.custom.CModelSource
-import org.umamo.format.cmo3.model.gen.*
-import org.umamo.format.cmo3.model.type.GVector2
 import io.github.psd2live.codec.image.PngCodec
-import org.umamo.interop.cmo3.Cmo3Import
-import org.umamo.interop.cmo3.Cmo3Conversion
-import org.umamo.interop.cmo3.cmo3AtlasPages
-import org.umamo.interop.cmo3.Cmo3AtlasIngest
-import org.umamo.interop.cmo3.cmo3AtlasIngest
+import io.github.psd2live.targets.cubism.cmo3.Cmo3AtlasIngest
+import io.github.psd2live.targets.cubism.cmo3.Cmo3Conversion
+import io.github.psd2live.targets.cubism.cmo3.Cmo3Import
+import io.github.psd2live.targets.cubism.cmo3.cmo3AtlasIngest
+import io.github.psd2live.targets.cubism.cmo3.cmo3AtlasPages
+import io.github.psd2live.targets.cubism.cmo3.format.Cmo3
+import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource
+import io.github.psd2live.targets.cubism.cmo3.format.model.gen.*
+import io.github.psd2live.targets.cubism.cmo3.format.model.type.GVector2
 import io.github.psd2live.rig.model.*
 import java.util.Base64
 import kotlinx.serialization.json.jsonPrimitive
@@ -61,7 +61,7 @@ internal object Cmo3ModelImport {
     fun read(bytes: ByteArray): Document {
         val model = Cmo3.read(bytes)
         val root = model.root as? CModelSource ?: error("Invalid CMO3 model root")
-        val puppet = Cmo3Import.fromModelSource(root).toRig()
+        val puppet = RigIrMapper.fromIr(Cmo3Import.fromModelSource(root))
         val textures = cmo3AtlasPages(root, model::extractLayerPng)
         val pages = textures.pageBytes.map { png ->
             val raster = PngCodec.read(png)
@@ -115,11 +115,11 @@ internal object Cmo3ModelImport {
      * files import exactly as before; only denser art is listed.
      */
     private fun textureDensities(ingest: Cmo3AtlasIngest): Map<String, Pair<Float, Float>> {
-        val tiles = ingest.atlas.tiles.associateBy { it.id }
+        val tiles = ingest.textures.tiles.associateBy { it.id }
         return ingest.tileIdByDrawableId.mapNotNull { (drawableId, tileId) ->
             val units = ingest.canvasUnitsPerTilePixel(tileId) ?: return@mapNotNull null
             val placement = tiles[tileId]?.placement
-            if (placement != null && placement.rotationDegrees != 0f) return@mapNotNull null
+            if (placement != null && placement.rotation != 0f) return@mapNotNull null
             val x = (placement?.scaleX ?: 1f) / units.first; val y = (placement?.scaleY ?: 1f) / units.second
             if (!x.isFinite() || !y.isFinite() || (x <= 1f + DENSITY_EPSILON && y <= 1f + DENSITY_EPSILON)) return@mapNotNull null
             drawableId to (x.coerceAtLeast(1f) to y.coerceAtLeast(1f))
@@ -146,8 +146,8 @@ internal object Cmo3ModelImport {
             val pages = old.atlas.pages + incoming.atlas.pages
             val incomingIds = incoming.puppet.drawables.mapTo(HashSet()) { it.id.raw }
             val bindings = (old.rig.pageByDrawableId - incomingIds) + incoming.pages.mapValues { it.value + offset }
-            val converted = Cmo3Conversion.freshCmo3(model.copy(atlas = PuppetAtlas.Empty, sources = emptyList(),
-                drawables = model.drawables.map { it.copy(atlasTileId = null, texturePage = bindings[it.id.raw] ?: -1) }).toUmamo(),
+            val converted = Cmo3Conversion.freshCmo3(RigIrMapper.toIr(model.copy(atlas = PuppetAtlas.Empty, sources = emptyList(),
+                drawables = model.drawables.map { it.copy(atlasTileId = null, texturePage = bindings[it.id.raw] ?: -1) })),
                 pages.map { Cmo3Conversion.AtlasPage(it.png, it.image.width, it.image.height) }, bindings,
                 "Imported model", System.currentTimeMillis(), 0)
             Cmo3.write(converted.model)

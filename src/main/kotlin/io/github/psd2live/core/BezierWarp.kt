@@ -1,13 +1,14 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*
-import org.umamo.format.cmo3.model.custom.CModelSource
-import org.umamo.format.cmo3.model.gen.CDeformerSourceSet
-import org.umamo.format.cmo3.model.gen.CWarpDeformerBezierExtension
-import org.umamo.format.cmo3.model.gen.CWarpDeformerSource
-import org.umamo.format.cmo3.type.CArrayList
-import org.umamo.format.cmo3.Cmo3
-import org.umamo.interop.cmo3.Cmo3Import
+import io.github.psd2live.targets.cubism.cmo3.Cmo3Import
+import io.github.psd2live.targets.cubism.cmo3.format.Cmo3
+import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource
+import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CDeformerSourceSet
+import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CWarpDeformerBezierExtension
+import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CWarpDeformerSource
+import io.github.psd2live.targets.cubism.cmo3.format.model.identity.Guid
+import io.github.psd2live.targets.cubism.cmo3.format.type.CArrayList
 import java.util.Base64
 
 /** Direction of a Bezier tangent handle relative to its anchor point. */
@@ -286,7 +287,7 @@ internal object BezierWarp {
             val extensions = CArrayList<Any?>()
             (warp._extensions as? Iterable<*>)?.filterNot { it is CWarpDeformerBezierExtension }?.forEach { extensions.add(it) }
             extensions.add(CWarpDeformerBezierExtension().apply {
-                guid = org.umamo.format.cmo3.model.identity.Guid("CExtensionGuid").apply { uuid = java.util.UUID.randomUUID().toString() }
+                guid = Guid("CExtensionGuid").apply { uuid = java.util.UUID.randomUUID().toString() }
                 _owner = warp
                 editLevel = 2
                 bezierCol = columns

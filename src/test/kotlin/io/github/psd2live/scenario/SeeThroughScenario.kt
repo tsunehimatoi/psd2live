@@ -18,10 +18,12 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.io.TempDir
 import io.github.psd2live.document.art.LayerId
-import org.umamo.format.cmo3.Cmo3
-import org.umamo.format.cmo3.model.custom.CModelSource
-import org.umamo.interop.cmo3.Cmo3Import
+import io.github.psd2live.rig.model.RigIrMapper
+import io.github.psd2live.targets.cubism.cmo3.Cmo3Import
+import io.github.psd2live.targets.cubism.cmo3.format.Cmo3
+import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource
 import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.DeformerId
 import io.github.psd2live.rig.model.Drawable
 import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.OrgChild
@@ -33,7 +35,6 @@ import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import io.github.psd2live.rig.model.toRig
 
 /**
  * The eyebrows show through the bangs: the finished rig copies each one over the front hair, clipped to it at partial
@@ -56,7 +57,7 @@ class SeeThroughScenario {
 			val shading = puppet.drawables.single { it.id.raw == mesh("brow_detail") }
 			assertTrue(painted.drawOrder > puppet.drawables.single { it.id.raw == mesh("front_hair") }.drawOrder)
 			val parents = puppet.deformers.associate { it.id to it.parent }
-			val leftBrow = ScaffoldHead.featureId(ScaffoldHead.Feature.BROW, Side.LEFT).toRig()
+			val leftBrow = DeformerId(ScaffoldHead.featureId(ScaffoldHead.Feature.BROW, Side.LEFT))
 			for (layer in listOf(brow, painted, shading)) {
 				assertTrue(leftBrow in generateSequence(layer.parentDeformerId) { parents[it] }.toList(), layer.name)
 			}
@@ -161,7 +162,7 @@ class SeeThroughScenario {
 		exportMatchesEditor(this, moc3)
 		expect("moc3", moc3.drawables.single { it.id.raw == copy }.maskedBy == listOf(DrawableId(hair))) { "the moc3 copy is not clipped by the bangs" }
 		val cmo3 = export("cmo3").single { it.toString().endsWith(".cmo3") }
-		val readBack = step("read the cmo3 back") { Cmo3Import.fromModelSource(Cmo3.read(Files.readAllBytes(cmo3)).root as CModelSource).toRig() }
+		val readBack = step("read the cmo3 back") { RigIrMapper.fromIr(Cmo3Import.fromModelSource(Cmo3.read(Files.readAllBytes(cmo3)).root as CModelSource)) }
 		val written = readBack.drawables.single { it.id.raw == copy }
 		// The copy shows at its opacity times the brow's, wherever the brow's own keyforms land in the cmo3.
 		fun pairs(model: PuppetModel) = listOf(emptyMap(), mapOf(ParameterId("ParamFrown") to 1f))

@@ -108,7 +108,7 @@ class ModifierPerfTool {
                         emptySet(), frame, WorkspaceViewBackground.CHECKERBOARD, WorkspaceViewOutputSpec(512)).png
                     check(render(original).contentEquals(render(replay))) { "Reopened pose differs: $pose" }
                 }
-                org.umamo.format.moc3.Moc3.read(replay.runtimeBundle.assets.single { it.path.endsWith(".moc3") }.bytes)
+                io.github.psd2live.targets.cubism.moc3.format.Moc3.read(replay.runtimeBundle.assets.single { it.path.endsWith(".moc3") }.bytes)
             } finally { replay.modifierBuildOwner?.close() }
         }
     }

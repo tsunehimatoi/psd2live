@@ -2,9 +2,10 @@ package io.github.psd2live.core
 
 import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.physics.*
-import org.umamo.format.cmo3.Cmo3
-import org.umamo.format.cmo3.model.custom.CModelSource
-import org.umamo.interop.cmo3.Cmo3Conversion
+import io.github.psd2live.rig.model.RigIrMapper
+import io.github.psd2live.targets.cubism.cmo3.Cmo3Conversion
+import io.github.psd2live.targets.cubism.cmo3.format.Cmo3
+import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource
 import io.github.psd2live.rig.model.BlendMode
 import io.github.psd2live.rig.model.Drawable
 import io.github.psd2live.rig.model.DrawableId
@@ -18,7 +19,6 @@ import java.io.ByteArrayOutputStream
 import javax.imageio.ImageIO
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import io.github.psd2live.rig.model.toUmamo
 
 /** Cubism Editor saves physics settings that share an ID; an import keeps each of them under an ID of its own. */
 class Cmo3SharedPhysicsIdTest {
@@ -51,7 +51,7 @@ class Cmo3SharedPhysicsIdTest {
 		val png = ByteArrayOutputStream().also { ImageIO.write(BufferedImage(64, 64, BufferedImage.TYPE_INT_ARGB).apply {
 			for (y in 0 until 64) for (x in 0 until 64) setRGB(x, y, 0xFF80A0C0.toInt())
 		}, "png", it) }.toByteArray()
-		val model = Cmo3Conversion.freshCmo3(puppet.toUmamo(), listOf(Cmo3Conversion.AtlasPage(png, 64, 64)), mapOf("ArtMesh0" to 0), "Shared IDs", 0L, 0).model
+		val model = Cmo3Conversion.freshCmo3(RigIrMapper.toIr(puppet), listOf(Cmo3Conversion.AtlasPage(png, 64, 64)), mapOf("ArtMesh0" to 0), "Shared IDs", 0L, 0).model
 		Cmo3PhysicsInjector.inject(model.root as CModelSource, settings.toList())
 		return Cmo3.write(model)
 	}

@@ -1,6 +1,5 @@
 package io.github.psd2live.tools
-import io.github.psd2live.rig.model.toUmamoPose
-import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.RigIrMapper
 
 import io.github.psd2live.core.applyTo
 import io.github.psd2live.algorithms.simulation.*
@@ -142,7 +141,7 @@ class RuntimeConformanceTool {
 
 		// The editor's scene, as its preview plays it: on the rig without the bake, calibrated, at rest at the first pose.
 		val unbaked = SimAuthoring.unbakedModel(baked, initial.baseRig.puppet, "back")
-		val uUnbaked = unbaked.toUmamo()
+		val uUnbaked = RigIrMapper.toIr(unbaked)
 			val scene = SimScene.build(uUnbaked, baked.simEdits.single()).also { it.calibrate(uUnbaked) }
 		val frames = 180
 		val poses = (0 until frames).map { frame ->
@@ -160,7 +159,7 @@ class RuntimeConformanceTool {
 		positions.putInt(frames); positions.putInt(n)
 		for ((frame, pose) in poses.withIndex()) {
 			val values = pose.mapKeys { io.github.psd2live.rig.model.ParameterId(it.key) }
-			val uValues = values.toUmamoPose()
+			val uValues = RigIrMapper.poseToIr(values)
 				if (frame == 0) scene.reset(uUnbaked, uValues) else scene.drive(uUnbaked, uValues, 1f / 60f)
 			for (i in 0 until n) { positions.putFloat(scene.state.x[i]); positions.putFloat(scene.state.y[i]) }
 		}

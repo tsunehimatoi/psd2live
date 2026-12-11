@@ -10,8 +10,7 @@ import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.rig.model.PuppetModel
-import io.github.psd2live.rig.model.toRig
-import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.RigIrMapper
 import java.util.UUID
 import kotlin.math.PI
 import kotlin.math.sin
@@ -181,11 +180,11 @@ internal class WorkspaceSwingSessions(private val runtime: WorkspaceRuntime<RigP
             }.distinct()
             return@withContext model to resolved.copy(targets = targets)
         }
-        val puppet = before.swingEdits.firstOrNull { it.id == edit.id }?.let { SwingGenerator.strip(capture.model.rig.puppet.toUmamo(), it).toRig() } ?: capture.model.rig.puppet
+        val puppet = before.swingEdits.firstOrNull { it.id == edit.id }?.let { RigIrMapper.fromIr(SwingGenerator.strip(RigIrMapper.toIr(capture.model.rig.puppet), it)) } ?: capture.model.rig.puppet
         val overlay = SwingAuthoring.put(before, puppet, edit)
         val prepared = overlay.swingEdits.single { it.id == edit.id }
         val wrapped = overlay.authoringJournal.drop(before.authoringJournal.size).fold(puppet, RigAuthoringJournal::apply)
-        capture.model.copy(rig = capture.model.rig.copy(puppet = SwingGenerator.apply(wrapped.toUmamo(), listOf(prepared)).toRig())) to prepared
+        capture.model.copy(rig = capture.model.rig.copy(puppet = RigIrMapper.fromIr(SwingGenerator.apply(RigIrMapper.toIr(wrapped), listOf(prepared))))) to prepared
     }
 
     private fun defaults(capture: WorkspaceCapture<RigPreviewModel>, targets: List<String>, preset: SwingPreset, name: String?): RigSwingEdit {
@@ -193,9 +192,9 @@ internal class WorkspaceSwingSessions(private val runtime: WorkspaceRuntime<RigP
         val targetName = puppet.deformers.firstOrNull { it.id.raw == first }?.name ?: puppet.drawables.firstOrNull { it.id.raw == first }?.name
             ?: throw IllegalArgumentException("Swing target not found: $first")
         val (id, parameters) = SwingAuthoring.freshIds(puppet, capture.document.rigEdits, first, 1)
-        val length = SwingGenerator.measure(puppet.toUmamo(), first)?.second ?: puppet.drawables.firstOrNull { it.id.raw == first }?.let { drawable ->
+        val length = SwingGenerator.measure(RigIrMapper.toIr(puppet), first)?.second ?: puppet.drawables.firstOrNull { it.id.raw == first }?.let { drawable ->
             val bounds = RigGeometryTools.bounds(requireNotNull(drawable.mesh).positions)
-            val scale = (puppet.deformers.firstOrNull { it.id == drawable.parentDeformerId } as? Deformer.Warp)?.let { SwingGenerator.measure(puppet.toUmamo(), it.id.raw)?.second } ?: 1f
+            val scale = (puppet.deformers.firstOrNull { it.id == drawable.parentDeformerId } as? Deformer.Warp)?.let { SwingGenerator.measure(RigIrMapper.toIr(puppet), it.id.raw)?.second } ?: 1f
             maxOf(bounds[2], bounds[3]) * scale
         }
         return RigSwingEdit.single(id, name ?: "Swing $targetName", SwingKind.LATERAL, targets, parameters,

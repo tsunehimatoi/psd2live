@@ -6,7 +6,9 @@ import kotlin.math.*
 /** Triangle binding and smooth rigid moving-least-squares deformation, in parent-local units. */
 object DeformPathTools {
     fun bind(vertices: FloatArray, indices: IntArray, x: Float, y: Float, corner: Boolean = false): DeformPathPoint =
-        io.github.psd2live.algorithms.binding.BindingPaths.bind(vertices, indices, x, y, corner).toRig()
+        io.github.psd2live.algorithms.binding.BindingPaths.bind(vertices, indices, x, y, corner).let {
+            DeformPathPoint(it.a, it.b, it.c, it.wa, it.wb, it.wc, it.corner)
+        }
 
     fun positions(path: DeformPath, vertices: FloatArray): List<Pair<Float, Float>> = path.points.map { it.position(vertices) }
 

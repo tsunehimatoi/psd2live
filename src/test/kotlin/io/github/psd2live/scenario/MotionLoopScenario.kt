@@ -89,7 +89,7 @@ class MotionLoopScenario {
 		expect("export", moc3().parameters.single { it.id.raw == "ParamWheel" }.repeat) { "the moc3 lost the repeat flag" }
 		expect("export", wheel.repeat) { "the axis does not repeat" }
 		val cmo3 = export("cmo3").single { it.toString().endsWith(".cmo3") }
-		val source = org.umamo.interop.cmo3.Cmo3Import.fromModelSource(org.umamo.format.cmo3.Cmo3.read(Files.readAllBytes(cmo3)).root as org.umamo.format.cmo3.model.custom.CModelSource)
+		val source = io.github.psd2live.rig.model.RigIrMapper.fromIr(io.github.psd2live.targets.cubism.cmo3.Cmo3Import.fromModelSource(io.github.psd2live.targets.cubism.cmo3.format.Cmo3.read(Files.readAllBytes(cmo3)).root as io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource))
 		expect("export", source.parameters.single { it.id.raw == "ParamWheel" }.repeat) { "the cmo3 lost the repeat flag" }
 	}
 }

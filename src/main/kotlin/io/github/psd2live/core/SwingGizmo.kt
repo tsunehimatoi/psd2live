@@ -4,8 +4,8 @@ import io.github.psd2live.algorithms.swing.*
 import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.rig.model.PuppetModel
-import io.github.psd2live.rig.model.toRig
-import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.format.model.Deformer as IrDeformer
+import io.github.psd2live.rig.model.RigIrMapper
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.sign
@@ -283,7 +283,7 @@ internal class SwingGizmo private constructor(
                 val parameter = model.parameters.firstOrNull { it.id == id }
                 if (id.raw in own) parameter?.default ?: 0f else values[id] ?: parameter?.default ?: 0f
             }
-            val space = SwingSpace(model.toUmamo(), warp.toUmamo()) { pose(it.toRig()) }
+            val space = SwingSpace(RigIrMapper.toIr(model), RigIrMapper.deformerToIr(warp) as IrDeformer.Warp) { pose(ParameterId(it)) }
             val rest = space.rest ?: return null
             val fulcrum = if (edit.fulcrum == SwingFulcrum.AUTO) space.autoFulcrum(rest) else edit.fulcrum
             return SwingGizmo(space, rest, edit, fulcrum, motion.coerceIn(0, edit.motions.size - 1))

@@ -7,6 +7,7 @@ import io.github.psd2live.rig.model.Drawable
 import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.OrgChild
 import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.rig.model.toRig
 import io.github.psd2live.rig.model.toUmamo
 import io.github.psd2live.document.RuntimeFeature
@@ -144,16 +145,16 @@ object SeeThroughLayers {
 
     fun apply(model: PuppetModel, candidates: List<Candidate>, settings: Settings,
               idFor: (DrawableId) -> DrawableId = ::copyId, earlierCopies: Set<String> = emptySet()): Result {
-        val result = kernel().apply(model.toUmamo(), candidates.map { it.captured() }, settings.captured(), { idFor(it.toRig()).toUmamo() }, earlierCopies)
-        return Result(result.model.toRig(), result.copies, result.notes.map { Note(it.original, DropReason.valueOf(it.reason.name)) }, result.windows)
+        val result = kernel().apply(RigIrMapper.toIr(model), candidates.map { it.captured() }, settings.captured(), { idFor(DrawableId(it)).raw }, earlierCopies)
+        return Result(RigIrMapper.fromIr(result.model), result.copies, result.notes.map { Note(it.original, DropReason.valueOf(it.reason.name)) }, result.windows)
     }
 
     fun refresh(model: PuppetModel, shown: RigPreviewModel?): PuppetModel {
         if (shown == null || model === shown.rig.puppet) return model
-        val current = model.toUmamo()
-        val refreshed = kernel().refresh(current, shown.rig.puppet.toUmamo(), shown.rig.seeThroughCopies,
+        val current = RigIrMapper.toIr(model)
+        val refreshed = kernel().refresh(current, RigIrMapper.toIr(shown.rig.puppet), shown.rig.seeThroughCopies,
             shown.rig.seeThroughWindows, shown.rig.seeThrough.orEmpty().map { it.captured() }, Settings.of(shown.config).captured())
-        return if (refreshed === current) model else refreshed.toRig()
+        return if (refreshed === current) model else RigIrMapper.fromIr(refreshed)
     }
 
 	/**

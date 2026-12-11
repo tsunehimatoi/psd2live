@@ -1,5 +1,5 @@
 package io.github.psd2live.tools
-import io.github.psd2live.rig.model.toRig
+import io.github.psd2live.rig.model.RigIrMapper
 
 import io.github.psd2live.core.IrGeometryEvaluator
 import io.github.psd2live.core.RigIrCompiler
@@ -9,13 +9,13 @@ import io.github.psd2live.scenario.*
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.format.cmo3.Cmo3
-import org.umamo.format.cmo3.model.custom.CModelSource
-import org.umamo.format.moc3.Moc3
+import io.github.psd2live.targets.cubism.cmo3.format.Cmo3
+import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource
+import io.github.psd2live.targets.cubism.moc3.format.Moc3
 import io.github.psd2live.codec.image.PngCodec
 import io.github.psd2live.codec.psd.PsdReader
-import org.umamo.interop.cmo3.Cmo3Import
-import org.umamo.interop.moc3.import.Moc3Import
+import io.github.psd2live.targets.cubism.cmo3.Cmo3Import
+import io.github.psd2live.targets.cubism.moc3.import.Moc3Import
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.math.abs
@@ -47,7 +47,7 @@ class ExportTargetsScenario {
 
 		val moc3 = export("moc3")
 		val moc3File = moc3.single { it.toString().endsWith(".moc3") }
-		exportMatchesEditor(this, step("read the moc3 back") { Moc3Import.fromMocDocument(Moc3.read(Files.readAllBytes(moc3File)), null).toRig() })
+		exportMatchesEditor(this, step("read the moc3 back") { RigIrMapper.fromIr(Moc3Import.toIr(Moc3.read(Files.readAllBytes(moc3File)))) })
 		unkeyedBlendShapeMatchesEditor(this, mesh("skirt"))
 		cubismCoreAccepts(this, moc3File)
 		val first = moc3.associate { it.fileName.toString() to Files.readAllBytes(it) }
@@ -57,7 +57,7 @@ class ExportTargetsScenario {
 		}
 
 		val cmo3 = export("cmo3").single { it.toString().endsWith(".cmo3") }
-		val readBack = step("read the cmo3 back") { Cmo3Import.fromModelSource(Cmo3.read(Files.readAllBytes(cmo3)).root as CModelSource).toRig() }
+		val readBack = step("read the cmo3 back") { RigIrMapper.fromIr(Cmo3Import.toIr(Cmo3.read(Files.readAllBytes(cmo3)).root as CModelSource)) }
 		exportMatchesEditor(this, readBack, "cmo3")
 
 		val vts = export("vtube-studio")

@@ -11,7 +11,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import io.github.psd2live.rig.model.DrawableMesh
-import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.RigIrMapper
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.sqrt
@@ -166,7 +166,7 @@ internal object SimulationTextureDirectionGeometry {
 	}
 
 	fun topologyMatches(field: SimMeshTextureDirections, mesh: DrawableMesh): Boolean =
-		field.topology == SimTextureDirections.topology(mesh.toUmamo()) &&
+		field.topology == SimTextureDirections.topology(RigIrMapper.drawableMeshToIr(mesh)) &&
 			field.triangles.all { it.triangle < mesh.indices.size / 3 }
 
 	/** Encodes per-mesh texture direction patches for `simulation_put`'s `texture_directions` field. */

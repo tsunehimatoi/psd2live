@@ -80,8 +80,8 @@ internal object RigFittedEyeHeadSource {
                 it.jsonObject.getValue("source_id").jsonPrimitive.content
             }
             val layers = canonicalByLayer.filterKeys { it in available }.entries.associate { (layer, id) -> id to byLayer.getValue(layer) }
-            val parents = layers.mapValues { (_, layer) -> branches.parents.getValue(layer.source.id.raw).id.toRig() }
-            val turn = RigDepthTurnSource.capture(measured, config, layers, parents, frameById.mapKeys { it.key.toRig() },
+            val parents = layers.mapValues { (_, layer) -> io.github.psd2live.rig.model.DeformerId(branches.parents.getValue(layer.source.id.raw).id) }
+            val turn = RigDepthTurnSource.capture(measured, config, layers, parents, frameById.mapKeys { io.github.psd2live.rig.model.DeformerId(it.key) },
                 meshes.resources.getValue("source_meshes"), layers.keys.associateWith { it }).encode()
             val phase = ModifierAlgorithmContext(buildJsonObject {
                 put("base", legacy.values)

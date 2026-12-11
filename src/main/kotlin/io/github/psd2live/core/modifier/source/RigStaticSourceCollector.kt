@@ -230,7 +230,7 @@ internal object RigStaticSourceCollector {
                 (override?.parameter ?: semantic.parameter).isNotBlank()
             ) return@mapNotNull null
             val eye = eyes[semantic.side] ?: return@mapNotNull null
-            val parameter = EyeModules.open(semantic.side).raw
+            val parameter = EyeModules.open(semantic.side)
             id to LidFadeInputs(parameter, eye.crease, layer.source.opacity.coerceIn(0f, 1f))
         }.toMap()
         return LidFadeInputs.encode(targets)
@@ -492,9 +492,8 @@ internal object RigStaticSourceCollector {
             )
             val nativeBranch = generateSequence(parent) { sourceParents.getValue(it).parent }.map(sourceParents::getValue).toList()
             val native = PuppetModel(parameters, emptyList(), nativeBranch, emptyList(), emptyList(), null)
-            val projected = BindingProjection.retain(native.toUmamo(), kept.mapTo(HashSet()) { it.toUmamo() }, mapOf(StandardParameters.MOUTH_OPEN.toUmamo() to 1f))
-            val branch = projected.deformers.map { deformer ->
-                val ref = RigIrMapper.deformerToIr(deformer.toRig())
+            val projected = BindingProjection.retain(RigIrMapper.toIr(native), kept.mapTo(HashSet()) { it.raw }, mapOf(StandardParameters.MOUTH_OPEN.raw to 1f))
+            val branch = projected.deformers.map { ref ->
                 val mappedParent = ref.parent?.let { parentId(id, it) }
                 val mappedId = parentId(id, ref.id)
                 val mappedPart = ref.part?.let(partId)
@@ -603,7 +602,7 @@ internal object RigStaticSourceCollector {
             val (_, frame) = RigBuilder.defaultChainAttachment(layer, context, skeletonEnabled)
             ScaffoldPairs.Layer(
                 layer.source.id.raw, layer.source.name, layer.semantic.tag.name, layer.semantic.side,
-                context.rigLayer(layer).bounds, DeformerId(deformer).toUmamo(), frame, PartId(part).toUmamo(),
+                context.rigLayer(layer).bounds, deformer, frame, part,
             )
         }
         return ScaffoldPairs.build(candidates, emptySet(), { tr("model.deformer.pair", it) }).flatMapTo(HashSet()) { it.layerIds }
@@ -1061,11 +1060,11 @@ internal object RigStaticSourceCollector {
             val layer = byLayer[layerId] ?: continue
             val canonical = primaryByLayer[layerId] ?: continue
             layers[targetId] = layer
-            parents[targetId] = branches.parents[layerId]?.id?.toRig()
+            parents[targetId] = branches.parents[layerId]?.id?.let(::DeformerId)
             scaffoldMeshIds[targetId] = canonical
         }
         return io.github.psd2live.core.RigDepthTurnSource.capture(
-            context, config, layers, parents, frameById.mapKeys { it.key.toRig() },
+            context, config, layers, parents, frameById.mapKeys { DeformerId(it.key) },
             scaffoldContext.resources["source_meshes"], scaffoldMeshIds, headFrame,
         ).encode()
     }
@@ -1251,13 +1250,13 @@ internal object RigStaticSourceCollector {
             val swayEnabled = if (plane == HairLegacyMotion.Plane.FRONT) frontHairSway else backHairSway
             targets[targetId] = HairLegacyInputs.Target(
                 plane = plane,
-                follow = parentId(targetId, plane.follow.raw),
-                sway = if (swayEnabled) parentId(targetId, plane.sway.raw) else null,
-                head = parentId(targetId, ScaffoldHead.headId.raw),
+                follow = parentId(targetId, plane.follow),
+                sway = if (swayEnabled) parentId(targetId, plane.sway) else null,
+                head = parentId(targetId, ScaffoldHead.headId),
                 earlierBinding = earlierBinding,
                 activeTurnAxes = HairLegacyMotion.turnAxes,
                 fittedFace = parentId(targetId, "DeformFaceFit"),
-                neutralMesh = primaryByLayer[layerId]?.let { neutralByDrawable[it] }?.let { HairLegacyInputs.meshIdentity(it.toUmamo()) },
+                neutralMesh = primaryByLayer[layerId]?.let { neutralByDrawable[it] }?.let { HairLegacyInputs.meshIdentity(RigIrMapper.drawableMeshToIr(it)) },
             )
         }
         return HairLegacyInputs.capture(HairLegacyInputs.Input(
@@ -1309,7 +1308,7 @@ internal object RigStaticSourceCollector {
             val parent = DeformerId(plane.sway ?: plane.follow)
             ScaffoldPairs.Layer(
                 layer.source.id.raw, layer.source.name, layer.semantic.tag.name, layer.semantic.side,
-                context.rigLayer(layer).bounds, parent.toUmamo(), plane.frame, PartId(plane.part).toUmamo(),
+                context.rigLayer(layer).bounds, parent.raw, plane.frame, plane.part,
             )
         }
         val paired = ScaffoldPairs.build(pairCandidates, emptySet(), { tr("model.deformer.pair", it) })

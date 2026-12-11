@@ -1,10 +1,10 @@
 package io.github.psd2live.tools
 
-import org.umamo.format.cmo3.Cmo3
-import org.umamo.format.cmo3.caff.CaffCodec
-import org.umamo.format.cmo3.model.custom.CModelSource
-import org.umamo.interop.cmo3.Cmo3GraphIndex
-import org.umamo.interop.cmo3.Cmo3Import
+import io.github.psd2live.targets.cubism.cmo3.Cmo3GraphIndex
+import io.github.psd2live.targets.cubism.cmo3.Cmo3Import
+import io.github.psd2live.targets.cubism.cmo3.format.Cmo3
+import io.github.psd2live.targets.cubism.cmo3.format.caff.CaffCodec
+import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals

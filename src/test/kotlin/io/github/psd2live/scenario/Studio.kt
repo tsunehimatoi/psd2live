@@ -9,8 +9,8 @@ import io.github.psd2live.project.*
 import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
-import org.umamo.format.moc3.Moc3
-import org.umamo.interop.moc3.import.Moc3Import
+import io.github.psd2live.targets.cubism.moc3.format.Moc3
+import io.github.psd2live.targets.cubism.moc3.import.Moc3Import
 import io.github.psd2live.rig.model.RigDeformationEvaluator
 import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.ParameterId
@@ -19,7 +19,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.math.abs
 import kotlin.math.hypot
-import io.github.psd2live.rig.model.toRig
 
 /**
  * Drives one workspace the way the editor and agents do: every edit is a named document operation committed through
@@ -252,7 +251,7 @@ internal class Studio(private val temp: Path, private val checks: Set<Check> = C
 	/** The exported moc3 read back as a runtime would load it. */
 	fun moc3(name: String = "export moc3"): PuppetModel {
 		val file = export("moc3", name = name).single { it.toString().endsWith(".moc3") }
-		return step("$name (read back)") { Moc3Import.fromMocDocument(Moc3.read(Files.readAllBytes(file)), null).toRig() }
+		return step("$name (read back)") { RigIrMapper.fromIr(Moc3Import.fromMocDocument(Moc3.read(Files.readAllBytes(file)), null)) }
 	}
 
 	// ---- Observation ------------------------------------------------------------------------------------------

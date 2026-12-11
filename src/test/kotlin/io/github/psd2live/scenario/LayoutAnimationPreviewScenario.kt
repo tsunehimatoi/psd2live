@@ -11,15 +11,15 @@ import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.project.WorkspaceGeneration
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.format.moc3.Moc3
-import org.umamo.interop.moc3.import.Moc3Import
+import io.github.psd2live.rig.model.RigIrMapper
+import io.github.psd2live.targets.cubism.moc3.format.Moc3
+import io.github.psd2live.targets.cubism.moc3.import.Moc3Import
 import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.ParameterId
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.math.abs
 import kotlin.test.Test
-import io.github.psd2live.rig.model.toRig
 
 class LayoutAnimationPreviewScenario {
     @TempDir lateinit var temp: Path
@@ -70,7 +70,7 @@ class LayoutAnimationPreviewScenario {
             expect("existing rig", displacement(animated.getValue(face), points(face, pose(later))) == 0f &&
                 display.rig.puppet.parameters == puppet.parameters) { "Preview changed the generated rig or its axes" }
             val moc = display.runtimeBundle.assets.single { it.path.endsWith(".moc3") }
-            val sdkModel = Moc3Import.fromMocDocument(Moc3.read(moc.bytes), null).toRig()
+            val sdkModel = RigIrMapper.fromIr(Moc3Import.fromMocDocument(Moc3.read(moc.bytes), null))
             expect("preview runtime bundle", sdkModel.drawables.single { it.id == hat }.parentDeformerId == shown.parentDeformerId) {
                 "The preview bundle does not contain the temporary parent"
             }

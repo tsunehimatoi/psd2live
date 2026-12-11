@@ -18,9 +18,68 @@ import io.github.psd2live.format.model.VertexGroup as IrVertexGroup
 import io.github.psd2live.format.model.ChannelValue as IrChannelValue
 
 /**
- * Lossless two-way mapper between [PuppetModel] and [RigIR].
+ * Lossless two-way mapper between [PuppetModel] and [RigIR], preserving object identity for
+ * untouched entities across `rig -> ir -> rig` round-trips.
  */
 object RigIrMapper {
+	private class IdentityWeakCache<K : Any, V : Any>(private val strongValues: Boolean) {
+		private class WeakKey<T : Any>(value: T, queue: java.lang.ref.ReferenceQueue<T>?) :
+			java.lang.ref.WeakReference<T>(value, queue) {
+			val hash: Int = System.identityHashCode(value)
+			override fun hashCode(): Int = hash
+			override fun equals(other: Any?): Boolean {
+				if (this === other) return true
+				if (other !is WeakKey<*>) return false
+				val a = get() ?: return false
+				val b = other.get() ?: return false
+				return a === b
+			}
+		}
+
+		private val queue = java.lang.ref.ReferenceQueue<K>()
+		private val map = HashMap<WeakKey<K>, Any>()
+
+		private fun drain() {
+			while (true) {
+				@Suppress("UNCHECKED_CAST")
+				val ref = queue.poll() as WeakKey<K>? ?: break
+				map.remove(ref)
+			}
+		}
+
+		@Suppress("UNCHECKED_CAST")
+		@Synchronized
+		fun get(key: K): V? {
+			drain()
+			val entry = map[WeakKey(key, null)] ?: return null
+			return if (strongValues) entry as V else (entry as java.lang.ref.WeakReference<V>).get()
+		}
+
+		@Synchronized
+		fun put(key: K, value: V) {
+			drain()
+			map[WeakKey(key, queue)] = if (strongValues) value else java.lang.ref.WeakReference(value)
+		}
+	}
+
+	private val rigToIrCache = IdentityWeakCache<Any, Any>(strongValues = false)
+	private val irToRigCache = IdentityWeakCache<Any, Any>(strongValues = true)
+
+	@Suppress("UNCHECKED_CAST")
+	private inline fun <R : Any, I : Any> cachedToIr(rig: R, build: (R) -> I): I {
+		(rigToIrCache.get(rig) as I?)?.let { return it }
+		val created = build(rig)
+		rigToIrCache.put(rig, created)
+		irToRigCache.put(created, rig)
+		return created
+	}
+
+	@Suppress("UNCHECKED_CAST")
+	private inline fun <I : Any, R : Any> cachedFromIr(ir: I, build: (I) -> R): R {
+		(irToRigCache.get(ir) as R?)?.let { return it }
+		return build(ir)
+	}
+
 	fun parameterToIr(parameter: Parameter): IrParameter =
 		IrParameter(
 			parameter.id.raw, parameter.name, parameter.min, parameter.max, parameter.default,
@@ -35,11 +94,148 @@ object RigIrMapper {
 			parameter.repeat, parameter.keys?.shared()?.toList(),
 		)
 
+	fun parametersToIr(parameters: List<Parameter>): List<IrParameter> = parameters.map(::parameterToIr)
+	fun parametersFromIr(parameters: List<IrParameter>): List<Parameter> = parameters.map(::parameterFromIr)
+
 	fun meshBindingToIr(binding: BlendShapeBinding<MeshForm>): BlendBinding<MeshShape> =
-		binding(binding) { f -> MeshShape(floats(f.positionDeltas), f.drawOrder, f.opacity, rgb(f.multiplyColor), rgb(f.screenColor)) }
+		cachedToIr(binding) { b ->
+			binding(b) { f -> MeshShape(floats(f.positionDeltas), f.drawOrder, f.opacity, rgb(f.multiplyColor), rgb(f.screenColor)) }
+		}
 
 	fun meshBindingFromIr(binding: BlendBinding<MeshShape>): BlendShapeBinding<MeshForm> =
-		binding(binding) { s -> MeshForm(s.deltas.shared(), s.drawOrder, s.opacity, color(s.multiply), color(s.screen)) }
+		cachedFromIr(binding) { b ->
+			binding(b) { s -> MeshForm(s.deltas.shared(), s.drawOrder, s.opacity, color(s.multiply), color(s.screen)) }
+		}
+
+	fun warpBindingToIr(binding: BlendShapeBinding<WarpForm>): BlendBinding<LatticeShape> =
+		cachedToIr(binding) { b ->
+			binding(b) { f -> LatticeShape(floats(f.controlPoints), f.opacity, rgb(f.multiplyColor), rgb(f.screenColor)) }
+		}
+
+	fun warpBindingFromIr(binding: BlendBinding<LatticeShape>): BlendShapeBinding<WarpForm> =
+		cachedFromIr(binding) { b ->
+			binding(b) { s -> WarpForm(s.points.shared(), s.opacity, color(s.multiply), color(s.screen)) }
+		}
+
+	fun rotationBindingToIr(binding: BlendShapeBinding<RotationForm>): BlendBinding<PivotShape> =
+		cachedToIr(binding) { b ->
+			binding(b) { f ->
+				PivotShape(
+					f.originX, f.originY, f.angle, f.scale, f.flipX, f.flipY,
+					f.opacity, rgb(f.multiplyColor), rgb(f.screenColor),
+				)
+			}
+		}
+
+	fun rotationBindingFromIr(binding: BlendBinding<PivotShape>): BlendShapeBinding<RotationForm> =
+		cachedFromIr(binding) { b ->
+			binding(b) { s ->
+				RotationForm(
+					s.x, s.y, s.angle, s.scale, s.flipX, s.flipY,
+					s.opacity, color(s.multiply), color(s.screen),
+				)
+			}
+		}
+
+	fun meshGridToIr(grid: KeyformGrid<MeshDeltaForm>): KeyGrid<MeshOffsets> =
+		cachedToIr(grid) { g -> grid(g) { form -> MeshOffsets(floats(form.positionDeltas)) } }
+
+	fun meshGridFromIr(grid: KeyGrid<MeshOffsets>): KeyformGrid<MeshDeltaForm> =
+		cachedFromIr(grid) { g -> engineGrid(g) { f -> MeshDeltaForm(f.deltas.shared()) } }
+
+	fun warpGridToIr(grid: KeyformGrid<WarpLatticeForm>): KeyGrid<LatticePoints> =
+		cachedToIr(grid) { g -> grid(g) { form -> LatticePoints(floats(form.controlPoints)) } }
+
+	fun warpGridFromIr(grid: KeyGrid<LatticePoints>): KeyformGrid<WarpLatticeForm> =
+		cachedFromIr(grid) { g -> engineGrid(g) { f -> WarpLatticeForm(f.points.shared()) } }
+
+	fun rotationGridToIr(grid: KeyformGrid<RotationPivotForm>): KeyGrid<Pivot> =
+		cachedToIr(grid) { g -> grid(g) { f -> Pivot(f.originX, f.originY, f.angle, f.scale) } }
+
+	fun rotationGridFromIr(grid: KeyGrid<Pivot>): KeyformGrid<RotationPivotForm> =
+		cachedFromIr(grid) { g -> engineGrid(g) { p -> RotationPivotForm(p.x, p.y, p.angle, p.scale) } }
+
+	fun channelGridToIr(grid: KeyformGrid<ChannelValue>): KeyGrid<IrChannelValue> =
+		cachedToIr(grid) { g ->
+			grid(g) { value ->
+				when (value) {
+					is ChannelValue.Scalar -> IrChannelValue.Scalar(value.value)
+					is ChannelValue.Color -> IrChannelValue.Color(rgb(value.color))
+					is ChannelValue.Flag -> IrChannelValue.Flag(value.flag)
+				}
+			}
+		}
+
+	fun channelGridFromIr(grid: KeyGrid<IrChannelValue>): KeyformGrid<ChannelValue> =
+		cachedFromIr(grid) { g ->
+			engineGrid(g) { value ->
+				when (value) {
+					is IrChannelValue.Scalar -> ChannelValue.Scalar(value.value)
+					is IrChannelValue.Color -> ChannelValue.Color(color(value.color))
+					is IrChannelValue.Flag -> ChannelValue.Flag(value.value)
+				}
+			}
+		}
+
+	fun channelGridsToIr(grids: ChannelGrids): Channels = channels(grids)
+	fun channelGridsFromIr(channels: Channels): ChannelGrids = channelGrids(channels)
+
+	fun drawableMeshToIr(mesh: DrawableMesh): MeshGeometry =
+		cachedToIr(mesh) { m -> MeshGeometry(floats(m.positions), floats(m.uvs), Ints.wrap(m.indices)) }
+
+	fun drawableMeshFromIr(geometry: MeshGeometry): DrawableMesh =
+		cachedFromIr(geometry) { g -> DrawableMesh(g.positions.shared(), g.uvs.shared(), g.indices.shared()) }
+
+	fun partToIr(part: Part): IrPart = cachedToIr(part) { p ->
+		IrPart(
+			p.id.raw, p.name, p.children.map(::child), p.isVisible, p.isSketch,
+			p.isSelectable, groupMode(p.groupMode), p.drawOrder, channels(p.channelGrids), composite(p.composite),
+			p.blendShapes.map { b ->
+				cachedToIr(b) { binding(it) { f -> PartShape(f.drawOrder, f.opacity, rgb(f.multiplyColor), rgb(f.screenColor)) } }
+			},
+		)
+	}
+
+	fun partFromIr(part: IrPart): Part = cachedFromIr(part) { p ->
+		Part(
+			PartId(p.id), p.name, p.children.map(::orgChild), p.visible, p.sketch,
+			p.selectable, partGroupMode(p.groupMode), p.drawOrder, channelGrids(p.channels), partComposite(p.composite),
+			p.shapes.map { b ->
+				cachedFromIr(b) { binding(it) { s -> PartForm(s.drawOrder, s.opacity, color(s.multiply), color(s.screen)) } }
+			},
+		)
+	}
+
+	fun glueToIr(glue: Glue): IrGlue = cachedToIr(glue) { g ->
+		IrGlue(
+			g.id, g.meshA.raw, g.meshB.raw,
+			g.pairs.map { IrGluePair(it.indexA, it.indexB, it.weightA, it.weightB) },
+			channels(g.channelGrids), g.intensity,
+		)
+	}
+
+	fun glueFromIr(glue: IrGlue): Glue = cachedFromIr(glue) { g ->
+		Glue(
+			DrawableId(g.meshA), DrawableId(g.meshB),
+			g.pairs.map { GluePair(it.a, it.b, it.weightA, it.weightB) },
+			channelGrids(g.channels), g.intensity, g.id,
+		)
+	}
+
+	fun poseToIr(pose: Map<ParameterId, Float>): Map<String, Float> = pose.mapKeys { it.key.raw }
+	fun poseFromIr(pose: Map<String, Float>): Map<ParameterId, Float> = pose.mapKeys { ParameterId(it.key) }
+
+	fun orgChildToIr(child: OrgChild): ChildRef = child(child)
+	fun orgChildFromIr(child: ChildRef): OrgChild = orgChild(child)
+
+	fun colorToIr(color: ColorRgb): Rgb = rgb(color)
+	fun colorFromIr(rgb: Rgb): ColorRgb = color(rgb)
+
+	fun blendModeToIr(mode: BlendMode): ColorBlend = colorBlend(mode)
+	fun blendModeFromIr(mode: ColorBlend): BlendMode = blendMode(mode)
+
+	fun alphaBlendModeToIr(mode: AlphaBlendMode): AlphaBlend = alphaBlend(mode)
+	fun alphaBlendModeFromIr(mode: AlphaBlend): AlphaBlendMode = alphaBlendMode(mode)
 
 	fun parametersToIr(model: PuppetModel): List<IrParameter> = model.parameters.map(::parameterToIr)
 
@@ -50,139 +246,127 @@ object RigIrMapper {
 		physics: Physics = Physics(),
 		clips: List<Clip> = emptyList(),
 		parameterRoles: List<ParameterRole> = emptyList(),
-	): RigIR = RigIR(
-		canvas = Canvas(model.canvasWidth, model.canvasHeight, model.worldOriginX, model.worldOriginY, model.pixelsPerUnit),
-		parameters = parametersToIr(model),
-		parameterLinks = model.parameterLinks.map { IrParameterLink(it.horizontal.raw, it.vertical.raw) },
-		parameterTree = model.parameterTree.map(::node),
-		parameterRoles = parameterRoles,
-		parts = model.parts.map { part ->
-			IrPart(
-				part.id.raw, part.name, part.children.map(::child), part.isVisible, part.isSketch,
-				part.isSelectable, groupMode(part.groupMode), part.drawOrder, channels(part.channelGrids), composite(part.composite),
-				part.blendShapes.map { binding(it) { f -> PartShape(f.drawOrder, f.opacity, rgb(f.multiplyColor), rgb(f.screenColor)) } },
-			)
-		},
-		rootChildren = model.rootChildren.map(::child),
-		rootPart = model.rootPartId?.raw,
-		deformers = model.deformers.map(::deformer),
-		meshes = model.drawables.map(::meshToIr),
-		glues = model.glues.map { glue ->
-			IrGlue(
-				glue.id, glue.meshA.raw, glue.meshB.raw,
-				glue.pairs.map { IrGluePair(it.indexA, it.indexB, it.weightA, it.weightB) },
-				channels(glue.channelGrids), glue.intensity,
-			)
-		},
-		renderRoot = renderGroup(model.renderRoot),
-		textures = Textures(
-			pages = pages,
-			bindings = bindings,
-			tilePages = model.atlas.pages.map { PageSize(it.width, it.height) },
-			tiles = model.atlas.tiles.map { tile ->
-				TextureTile(
-					tile.id.raw, tile.name, tile.width, tile.height,
-					tile.placement?.let { TilePlacement(it.pageIndex, it.positionX, it.positionY, it.scaleX, it.scaleY, it.rotationDegrees) },
-					tile.source?.let { SourceRef(it.sourceId.raw, it.layerKey, it.stableKey) },
-					tile.pinned, tile.replaces?.raw,
-				)
-			},
-			uvsAddressPages = model.atlas.storedUvsAddressPages,
-			alphaThreshold = model.atlas.composition.alphaThreshold,
-			extrude = model.atlas.composition.extrude,
-		),
-		physics = physics,
-		clips = clips,
-		authoring = Authoring(
-			runtime = model.runtimeTarget.name,
-			rendersFromSourceLayers = model.rendersFromSourceLayers,
-			sources = model.sources.map { source ->
-				SourceFile(
-					source.id.raw, source.name, source.path, source.format,
-					source.layers.map {
-						SourceLayer(
-							it.key, it.name, it.groupPath, it.left, it.top, it.width, it.height, it.visible,
-							it.present, it.contentHash, it.empty, it.replaced, it.ignored,
+	): RigIR {
+		val plain = pages.isEmpty() && bindings.isEmpty() && physics == Physics() && clips.isEmpty() && parameterRoles.isEmpty()
+		val build: (PuppetModel) -> RigIR = { m ->
+			RigIR(
+				canvas = Canvas(m.canvasWidth, m.canvasHeight, m.worldOriginX, m.worldOriginY, m.pixelsPerUnit),
+				parameters = parametersToIr(m),
+				parameterLinks = m.parameterLinks.map { IrParameterLink(it.horizontal.raw, it.vertical.raw) },
+				parameterTree = m.parameterTree.map(::node),
+				parameterRoles = parameterRoles,
+				parts = m.parts.map(::partToIr),
+				rootChildren = m.rootChildren.map(::child),
+				rootPart = m.rootPartId?.raw,
+				deformers = m.deformers.map(::deformerToIr),
+				meshes = m.drawables.map(::meshToIr),
+				glues = m.glues.map(::glueToIr),
+				renderRoot = renderGroup(m.renderRoot),
+				textures = Textures(
+					pages = pages,
+					bindings = bindings,
+					tilePages = m.atlas.pages.map { PageSize(it.width, it.height) },
+					tiles = m.atlas.tiles.map { tile ->
+						TextureTile(
+							tile.id.raw, tile.name, tile.width, tile.height,
+							tile.placement?.let { TilePlacement(it.pageIndex, it.positionX, it.positionY, it.scaleX, it.scaleY, it.rotationDegrees) },
+							tile.source?.let { SourceRef(it.sourceId.raw, it.layerKey, it.stableKey) },
+							tile.pinned, tile.replaces?.raw,
 						)
 					},
-					source.contentHash, source.lastModified,
+					uvsAddressPages = m.atlas.storedUvsAddressPages,
+					alphaThreshold = m.atlas.composition.alphaThreshold,
+					extrude = m.atlas.composition.extrude,
+				),
+				physics = physics,
+				clips = clips,
+				authoring = Authoring(
+					runtime = m.runtimeTarget.name,
+					rendersFromSourceLayers = m.rendersFromSourceLayers,
+					sources = m.sources.map { source ->
+						SourceFile(
+							source.id.raw, source.name, source.path, source.format,
+							source.layers.map {
+								SourceLayer(
+									it.key, it.name, it.groupPath, it.left, it.top, it.width, it.height, it.visible,
+									it.present, it.contentHash, it.empty, it.replaced, it.ignored,
+								)
+							},
+							source.contentHash, source.lastModified,
+						)
+					},
+					paths = m.deformPaths.map { path ->
+						IrDeformPath(
+							path.id, path.drawableId.raw,
+							path.points.map { PathPoint(it.a, it.b, it.c, it.wa, it.wb, it.wc, it.corner) },
+							path.width, path.hardness, path.closed, path.editLevel,
+						)
+					},
+					vertexGroups = m.vertexGroups.map { g ->
+						cachedToIr(g) { IrVertexGroup(it.name, it.drawableId.raw, it.kind.jsonName, Floats.wrap(it.weights)) }
+					},
+				),
+			)
+		}
+		return if (plain) cachedToIr(model, build) else build(model)
+	}
+
+	fun fromIr(ir: RigIR): PuppetModel = cachedFromIr(ir) { r ->
+		PuppetModel(
+			parameters = r.parameters.map(::parameterFromIr),
+			parts = r.parts.map(::partFromIr),
+			deformers = r.deformers.map(::deformerFromIr),
+			drawables = r.meshes.map(::meshFromIr),
+			rootChildren = r.rootChildren.map(::orgChild),
+			rootPartId = r.rootPart?.let(::PartId),
+			glues = r.glues.map(::glueFromIr),
+			renderRoot = engineRenderGroup(r.renderRoot),
+			parameterLinks = r.parameterLinks.map { ParameterLink(ParameterId(it.horizontal), ParameterId(it.vertical)) },
+			parameterTree = r.parameterTree.map(::engineNode),
+			canvasWidth = r.canvas.width,
+			canvasHeight = r.canvas.height,
+			worldOriginX = r.canvas.originX,
+			worldOriginY = r.canvas.originY,
+			pixelsPerUnit = r.canvas.pixelsPerUnit,
+			runtimeTarget = RuntimeTarget.valueOf(r.authoring.runtime),
+			rendersFromSourceLayers = r.authoring.rendersFromSourceLayers,
+			atlas = PuppetAtlas(
+				pages = r.textures.tilePages.map { AtlasPage(it.width, it.height) },
+				tiles = r.textures.tiles.map { tile ->
+					AtlasTile(
+						AtlasTileId(tile.id), tile.name, tile.width, tile.height,
+						tile.placement?.let { AtlasPlacement(it.page, it.x, it.y, it.scaleX, it.scaleY, it.rotation) },
+						tile.source?.let { SourceLayerRef(ArtSourceId(it.source), it.layer, it.stableKey) },
+						tile.pinned, tile.replaces?.let(::AtlasTileId),
+					)
+				},
+				storedUvsAddressPages = r.textures.uvsAddressPages,
+				composition = AtlasComposition(r.textures.alphaThreshold, r.textures.extrude),
+			),
+			sources = r.authoring.sources.map { source ->
+				ArtSource(
+					ArtSourceId(source.id), source.name, source.path, source.format,
+					source.layers.map {
+						ArtSourceLayer(
+							it.key, it.name, it.groupPath, it.left, it.top, it.width, it.height, it.visible,
+							it.present, it.hash, it.empty, it.replaced, it.ignored,
+						)
+					},
+					source.hash, source.lastModified,
 				)
 			},
-			paths = model.deformPaths.map { path ->
-				IrDeformPath(
-					path.id, path.drawableId.raw,
-					path.points.map { PathPoint(it.a, it.b, it.c, it.wa, it.wb, it.wc, it.corner) },
+			deformPaths = r.authoring.paths.map { path ->
+				DeformPath(
+					path.id, DrawableId(path.mesh),
+					path.points.map { DeformPathPoint(it.a, it.b, it.c, it.wa, it.wb, it.wc, it.corner) },
 					path.width, path.hardness, path.closed, path.editLevel,
 				)
 			},
-			vertexGroups = model.vertexGroups.map { IrVertexGroup(it.name, it.drawableId.raw, it.kind.jsonName, Floats.wrap(it.weights)) },
-		),
-	)
-
-	fun fromIr(ir: RigIR): PuppetModel = PuppetModel(
-		parameters = ir.parameters.map(::parameterFromIr),
-		parts = ir.parts.map { part ->
-			Part(
-				PartId(part.id), part.name, part.children.map(::orgChild), part.visible, part.sketch,
-				part.selectable, partGroupMode(part.groupMode), part.drawOrder, channelGrids(part.channels), partComposite(part.composite),
-				part.shapes.map { binding(it) { s -> PartForm(s.drawOrder, s.opacity, color(s.multiply), color(s.screen)) } },
-			)
-		},
-		deformers = ir.deformers.map(::engineDeformer),
-		drawables = ir.meshes.map(::drawable),
-		rootChildren = ir.rootChildren.map(::orgChild),
-		rootPartId = ir.rootPart?.let(::PartId),
-		glues = ir.glues.map { glue ->
-			Glue(
-				DrawableId(glue.meshA), DrawableId(glue.meshB),
-				glue.pairs.map { GluePair(it.a, it.b, it.weightA, it.weightB) },
-				channelGrids(glue.channels), glue.intensity, glue.id,
-			)
-		},
-		renderRoot = engineRenderGroup(ir.renderRoot),
-		parameterLinks = ir.parameterLinks.map { ParameterLink(ParameterId(it.horizontal), ParameterId(it.vertical)) },
-		parameterTree = ir.parameterTree.map(::engineNode),
-		canvasWidth = ir.canvas.width,
-		canvasHeight = ir.canvas.height,
-		worldOriginX = ir.canvas.originX,
-		worldOriginY = ir.canvas.originY,
-		pixelsPerUnit = ir.canvas.pixelsPerUnit,
-		runtimeTarget = RuntimeTarget.valueOf(ir.authoring.runtime),
-		rendersFromSourceLayers = ir.authoring.rendersFromSourceLayers,
-		atlas = PuppetAtlas(
-			pages = ir.textures.tilePages.map { AtlasPage(it.width, it.height) },
-			tiles = ir.textures.tiles.map { tile ->
-				AtlasTile(
-					AtlasTileId(tile.id), tile.name, tile.width, tile.height,
-					tile.placement?.let { AtlasPlacement(it.page, it.x, it.y, it.scaleX, it.scaleY, it.rotation) },
-					tile.source?.let { SourceLayerRef(ArtSourceId(it.source), it.layer, it.stableKey) },
-					tile.pinned, tile.replaces?.let(::AtlasTileId),
-				)
+			vertexGroups = r.authoring.vertexGroups.map { g ->
+				cachedFromIr(g) { VertexGroup(it.name, DrawableId(it.mesh), VertexGroupKind.parse(it.kind), it.weights.shared()) }
 			},
-			storedUvsAddressPages = ir.textures.uvsAddressPages,
-			composition = AtlasComposition(ir.textures.alphaThreshold, ir.textures.extrude),
-		),
-		sources = ir.authoring.sources.map { source ->
-			ArtSource(
-				ArtSourceId(source.id), source.name, source.path, source.format,
-				source.layers.map {
-					ArtSourceLayer(
-						it.key, it.name, it.groupPath, it.left, it.top, it.width, it.height, it.visible,
-						it.present, it.hash, it.empty, it.replaced, it.ignored,
-					)
-				},
-				source.hash, source.lastModified,
-			)
-		},
-		deformPaths = ir.authoring.paths.map { path ->
-			DeformPath(
-				path.id, DrawableId(path.mesh),
-				path.points.map { DeformPathPoint(it.a, it.b, it.c, it.wa, it.wb, it.wc, it.corner) },
-				path.width, path.hardness, path.closed, path.editLevel,
-			)
-		},
-		vertexGroups = ir.authoring.vertexGroups.map { VertexGroup(it.name, DrawableId(it.mesh), VertexGroupKind.parse(it.kind), it.weights.shared()) },
-	)
+		)
+	}
 
 	private fun rgb(color: ColorRgb) = Rgb(color.red, color.green, color.blue)
 	private fun floats(values: FloatArray) = Floats.wrap(values)
@@ -245,12 +429,11 @@ object RigIrMapper {
 		grid.cells.map { KeyCell(Ints.wrap(it.coordinate), form(it.form)) },
 	)
 
-	private fun channels(grids: ChannelGrids): Channels = grids.gridsByChannel.entries.associate { (channel, grid) ->
-		Channel.valueOf(channel.name) to grid(grid) { value ->
-			when (value) {
-				is ChannelValue.Scalar -> IrChannelValue.Scalar(value.value)
-				is ChannelValue.Color -> IrChannelValue.Color(rgb(value.color))
-				is ChannelValue.Flag -> IrChannelValue.Flag(value.flag)
+	private fun channels(grids: ChannelGrids): Channels {
+		if (grids.gridsByChannel.isEmpty()) return emptyMap()
+		return cachedToIr(grids) { g ->
+			g.gridsByChannel.entries.associate { (channel, grid) ->
+				Channel.valueOf(channel.name) to channelGridToIr(grid)
 			}
 		}
 	}
@@ -260,47 +443,42 @@ object RigIrMapper {
 		binding.limits.map { limit -> BlendLimit(limit.parameterId.raw, limit.points.map { BlendLimitPoint(it.value, it.weight) }) },
 	)
 
-	fun deformerToIr(deformer: Deformer): IrDeformer = deformer(deformer)
-
-	private fun deformer(deformer: Deformer): IrDeformer = when (deformer) {
-		is Deformer.Warp -> IrDeformer.Warp(
-			deformer.id.raw, deformer.name, deformer.parent?.raw, deformer.partId?.raw,
-			deformer.rows, deformer.columns, deformer.isQuadTransform,
-			deformer.geometryGrid?.let { grid(it) { form -> LatticePoints(floats(form.controlPoints)) } },
-			channels(deformer.channelGrids), deformer.opacity, rgb(deformer.multiplyColor), rgb(deformer.screenColor),
-			deformer.isSelectable, deformer.isVisible, deformer.isEnabled,
-			deformer.blendShapes.map { binding(it) { f -> LatticeShape(floats(f.controlPoints), f.opacity, rgb(f.multiplyColor), rgb(f.screenColor)) } },
-		)
-		is Deformer.Rotation -> IrDeformer.Rotation(
-			deformer.id.raw, deformer.name, deformer.parent?.raw, deformer.partId?.raw,
-			deformer.baseAngle, deformer.geometryGrid?.let { grid(it) { f -> Pivot(f.originX, f.originY, f.angle, f.scale) } },
-			channels(deformer.channelGrids), deformer.opacity, rgb(deformer.multiplyColor), rgb(deformer.screenColor),
-			deformer.flipX, deformer.flipY, deformer.isSelectable, deformer.isVisible, deformer.isEnabled,
-			deformer.blendShapes.map {
-				binding(it) { f ->
-					PivotShape(
-						f.originX, f.originY, f.angle, f.scale, f.flipX, f.flipY,
-						f.opacity, rgb(f.multiplyColor), rgb(f.screenColor),
-					)
-				}
-			},
-			deformer.handleLength,
-		)
+	fun deformerToIr(deformer: Deformer): IrDeformer = cachedToIr(deformer) { d ->
+		when (d) {
+			is Deformer.Warp -> IrDeformer.Warp(
+				d.id.raw, d.name, d.parent?.raw, d.partId?.raw,
+				d.rows, d.columns, d.isQuadTransform,
+				d.geometryGrid?.let(::warpGridToIr),
+				channels(d.channelGrids), d.opacity, rgb(d.multiplyColor), rgb(d.screenColor),
+				d.isSelectable, d.isVisible, d.isEnabled,
+				d.blendShapes.map(::warpBindingToIr),
+			)
+			is Deformer.Rotation -> IrDeformer.Rotation(
+				d.id.raw, d.name, d.parent?.raw, d.partId?.raw,
+				d.baseAngle, d.geometryGrid?.let(::rotationGridToIr),
+				channels(d.channelGrids), d.opacity, rgb(d.multiplyColor), rgb(d.screenColor),
+				d.flipX, d.flipY, d.isSelectable, d.isVisible, d.isEnabled,
+				d.blendShapes.map(::rotationBindingToIr),
+				d.handleLength,
+			)
+		}
 	}
 
-	fun meshToIr(drawable: Drawable): Mesh = Mesh(
-		id = drawable.id.raw, name = drawable.name, parent = drawable.parentDeformerId?.raw,
-		blend = colorBlend(drawable.blendMode), alphaBlend = alphaBlend(drawable.alphaBlendMode),
-		maskedBy = drawable.maskedBy.map { it.raw }, invertMask = drawable.invertMask,
-		geometry = drawable.mesh?.let { MeshGeometry(floats(it.positions), floats(it.uvs), Ints.wrap(it.indices)) },
-		offsets = drawable.geometryGrid?.let { grid(it) { form -> MeshOffsets(floats(form.positionDeltas)) } },
-		channels = channels(drawable.channelGrids), drawOrder = drawable.drawOrder, opacity = drawable.opacity,
-		multiply = rgb(drawable.multiplyColor), screen = rgb(drawable.screenColor),
-		culling = drawable.culling, visible = drawable.isVisible, selectable = drawable.isSelectable,
-		textureSource = drawable.textureSourceId?.raw, page = drawable.texturePage, tile = drawable.atlasTileId?.raw,
-		shapes = drawable.blendShapes.map(::meshBindingToIr),
-		userData = drawable.userData,
-	)
+	fun meshToIr(drawable: Drawable): Mesh = cachedToIr(drawable) { d ->
+		Mesh(
+			id = d.id.raw, name = d.name, parent = d.parentDeformerId?.raw,
+			blend = colorBlend(d.blendMode), alphaBlend = alphaBlend(d.alphaBlendMode),
+			maskedBy = d.maskedBy.map { it.raw }, invertMask = d.invertMask,
+			geometry = d.mesh?.let(::drawableMeshToIr),
+			offsets = d.geometryGrid?.let(::meshGridToIr),
+			channels = channels(d.channelGrids), drawOrder = d.drawOrder, opacity = d.opacity,
+			multiply = rgb(d.multiplyColor), screen = rgb(d.screenColor),
+			culling = d.culling, visible = d.isVisible, selectable = d.isSelectable,
+			textureSource = d.textureSourceId?.raw, page = d.texturePage, tile = d.atlasTileId?.raw,
+			shapes = d.blendShapes.map(::meshBindingToIr),
+			userData = d.userData,
+		)
+	}
 
 	private fun renderGroup(group: RenderGroup): IrRenderGroup = IrRenderGroup(
 		group.partId?.raw, group.drawOrder,
@@ -354,15 +532,11 @@ object RigIrMapper {
 
 	private fun channelGrids(channels: Channels): ChannelGrids {
 		if (channels.isEmpty()) return ChannelGrids.Empty
-		return ChannelGrids(channels.entries.associate { (channel, grid) ->
-			FormChannel.valueOf(channel.name) to engineGrid(grid) { value ->
-				when (value) {
-					is IrChannelValue.Scalar -> ChannelValue.Scalar(value.value)
-					is IrChannelValue.Color -> ChannelValue.Color(color(value.color))
-					is IrChannelValue.Flag -> ChannelValue.Flag(value.value)
-				}
-			}
-		})
+		return cachedFromIr(channels) { c ->
+			ChannelGrids(c.entries.associate { (channel, grid) ->
+				FormChannel.valueOf(channel.name) to channelGridFromIr(grid)
+			})
+		}
 	}
 
 	private fun <S, F : Any> binding(binding: BlendBinding<S>, form: (S & Any) -> F) = BlendShapeBinding(
@@ -370,48 +544,45 @@ object RigIrMapper {
 		binding.limits.map { limit -> BlendWeightLimit(ParameterId(limit.parameter), limit.points.map { BlendWeightLimitPoint(it.value, it.weight) }) },
 	)
 
-	fun rotationFromIr(rotation: IrDeformer.Rotation): Deformer.Rotation = engineDeformer(rotation) as Deformer.Rotation
+	fun rotationFromIr(rotation: IrDeformer.Rotation): Deformer.Rotation = deformerFromIr(rotation) as Deformer.Rotation
 
-	private fun engineDeformer(deformer: IrDeformer): Deformer = when (deformer) {
-		is IrDeformer.Warp -> Deformer.Warp(
-			DeformerId(deformer.id), deformer.name, deformer.parent?.let(::DeformerId),
-			deformer.part?.let(::PartId), deformer.rows, deformer.columns, deformer.bilinear,
-			deformer.lattice?.let { engineGrid(it) { f -> WarpLatticeForm(f.points.shared()) } },
-			channelGrids(deformer.channels), deformer.opacity, color(deformer.multiply), color(deformer.screen),
-			deformer.selectable, deformer.visible, deformer.enabled,
-			deformer.shapes.map { binding(it) { s -> WarpForm(s.points.shared(), s.opacity, color(s.multiply), color(s.screen)) } },
-		)
-		is IrDeformer.Rotation -> Deformer.Rotation(
-			DeformerId(deformer.id), deformer.name, deformer.parent?.let(::DeformerId),
-			deformer.part?.let(::PartId), deformer.baseAngle,
-			deformer.pivot?.let { engineGrid(it) { p -> RotationPivotForm(p.x, p.y, p.angle, p.scale) } },
-			channelGrids(deformer.channels), deformer.opacity, color(deformer.multiply), color(deformer.screen),
-			deformer.flipX, deformer.flipY, deformer.selectable, deformer.visible, deformer.enabled,
-			deformer.shapes.map {
-				binding(it) { s ->
-					RotationForm(
-						s.x, s.y, s.angle, s.scale, s.flipX, s.flipY,
-						s.opacity, color(s.multiply), color(s.screen),
-					)
-				}
-			},
-			deformer.handleLength,
-		)
+	fun deformerFromIr(deformer: IrDeformer): Deformer = cachedFromIr(deformer) { d ->
+		when (d) {
+			is IrDeformer.Warp -> Deformer.Warp(
+				DeformerId(d.id), d.name, d.parent?.let(::DeformerId),
+				d.part?.let(::PartId), d.rows, d.columns, d.bilinear,
+				d.lattice?.let(::warpGridFromIr),
+				channelGrids(d.channels), d.opacity, color(d.multiply), color(d.screen),
+				d.selectable, d.visible, d.enabled,
+				d.shapes.map(::warpBindingFromIr),
+			)
+			is IrDeformer.Rotation -> Deformer.Rotation(
+				DeformerId(d.id), d.name, d.parent?.let(::DeformerId),
+				d.part?.let(::PartId), d.baseAngle,
+				d.pivot?.let(::rotationGridFromIr),
+				channelGrids(d.channels), d.opacity, color(d.multiply), color(d.screen),
+				d.flipX, d.flipY, d.selectable, d.visible, d.enabled,
+				d.shapes.map(::rotationBindingFromIr),
+				d.handleLength,
+			)
+		}
 	}
 
-	private fun drawable(mesh: Mesh) = Drawable(
-		id = DrawableId(mesh.id), name = mesh.name, parentDeformerId = mesh.parent?.let(::DeformerId),
-		blendMode = blendMode(mesh.blend), maskedBy = mesh.maskedBy.map(::DrawableId),
-		mesh = mesh.geometry?.let { DrawableMesh(it.positions.shared(), it.uvs.shared(), it.indices.shared()) },
-		geometryGrid = mesh.offsets?.let { engineGrid(it) { f -> MeshDeltaForm(f.deltas.shared()) } },
-		channelGrids = channelGrids(mesh.channels), drawOrder = mesh.drawOrder, opacity = mesh.opacity,
-		multiplyColor = color(mesh.multiply), screenColor = color(mesh.screen), invertMask = mesh.invertMask,
-		alphaBlendMode = alphaBlendMode(mesh.alphaBlend), culling = mesh.culling, isVisible = mesh.visible,
-		isSelectable = mesh.selectable, textureSourceId = mesh.textureSource?.let(::DrawableId), texturePage = mesh.page,
-		atlasTileId = mesh.tile?.let(::AtlasTileId),
-		blendShapes = mesh.shapes.map(::meshBindingFromIr),
-		userData = mesh.userData,
-	)
+	fun meshFromIr(mesh: Mesh): Drawable = cachedFromIr(mesh) { m ->
+		Drawable(
+			id = DrawableId(m.id), name = m.name, parentDeformerId = m.parent?.let(::DeformerId),
+			blendMode = blendMode(m.blend), maskedBy = m.maskedBy.map(::DrawableId),
+			mesh = m.geometry?.let(::drawableMeshFromIr),
+			geometryGrid = m.offsets?.let(::meshGridFromIr),
+			channelGrids = channelGrids(m.channels), drawOrder = m.drawOrder, opacity = m.opacity,
+			multiplyColor = color(m.multiply), screenColor = color(m.screen), invertMask = m.invertMask,
+			alphaBlendMode = alphaBlendMode(m.alphaBlend), culling = m.culling, isVisible = m.visible,
+			isSelectable = m.selectable, textureSourceId = m.textureSource?.let(::DrawableId), texturePage = m.page,
+			atlasTileId = m.tile?.let(::AtlasTileId),
+			blendShapes = m.shapes.map(::meshBindingFromIr),
+			userData = m.userData,
+		)
+	}
 
 	private fun engineRenderGroup(group: IrRenderGroup): RenderGroup = RenderGroup(
 		group.part?.let(::PartId), group.drawOrder,

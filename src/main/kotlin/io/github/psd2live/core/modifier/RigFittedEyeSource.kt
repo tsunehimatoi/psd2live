@@ -77,9 +77,9 @@ internal object RigFittedEyeSource {
             val layer = byLayer.getValue(layerId)
             val (aligned, whites) = measurements.aligned.getValue(layerId)
             val (parent, frame) = branches.parents.getValue(layerId)
-            if (parent in gazeIds) gaze += ScaffoldBinding.deformerId(provider, id, parent.raw)
+            if (parent in gazeIds) gaze += ScaffoldBinding.deformerId(provider, id, parent)
             EyeFittedInputs.Material(
-                primaryByLayer.getValue(layerId), ScaffoldBinding.deformerId(provider, id, parent.raw),
+                primaryByLayer.getValue(layerId), ScaffoldBinding.deformerId(provider, id, parent),
                 frame.sourceBounds(), aligned.bounds.sourceBounds(), aligned.centroidX, aligned.centroidY,
                 whites.map { it.sourceBounds() },
                 opening = EyeOpeningAssociation.observation(layer),

@@ -1,6 +1,5 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.project.WorkspaceDocument
@@ -9,8 +8,7 @@ import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.drawableSpaceMappingRig
 import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.ParameterId
-import io.github.psd2live.rig.model.toRig
-import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.RigIrMapper
 
 /** Edit the evaluated topology, including the keyforms, paths, glue and painted groups attached to it. */
 internal object WorkspaceMeshPointEdits {
@@ -138,7 +136,7 @@ internal object WorkspaceMeshPointEdits {
         val updated = simulations.map { sim ->
             val weights = sim.config["automatic_weights"]?.jsonArray ?: return@map sim
             if (weights.none { it.jsonObject.getValue("target").jsonPrimitive.content.removePrefix("mesh:") in meshes }) return@map sim
-            val groups = project(RigSimulationWeights.apply(input.copy(vertexGroups = emptyList()).toUmamo(), sim.config).toRig()).vertexGroups
+            val groups = project(RigIrMapper.fromIr(RigSimulationWeights.apply(RigIrMapper.toIr(input.copy(vertexGroups = emptyList())), sim.config))).vertexGroups
                 .associateBy { it.drawableId.raw to it.name }
             val migrated = weights.map { raw ->
                 val command = raw.jsonObject

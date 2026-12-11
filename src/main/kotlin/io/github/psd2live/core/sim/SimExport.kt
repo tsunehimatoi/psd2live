@@ -14,8 +14,7 @@ import io.github.psd2live.format.model.SimTriangles
 import io.github.psd2live.format.model.SimWelds
 import io.github.psd2live.format.model.SimulationIR
 import io.github.psd2live.rig.model.PuppetModel
-import io.github.psd2live.rig.model.toUmamo
-import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.RigIrMapper
 
 /**
  * The baked simulations as the runtime's advanced mode plays them live: each one's scene exactly as the bake
@@ -39,8 +38,8 @@ internal object SimExport {
 		for (edit in sims) {
 			val bake = edit.bake?.takeIf { edit.enabled } ?: continue
 			val scene = try {
-				val umamoModel = model.toUmamo()
-				SimScene.build(umamoModel, edit).also { it.calibrate(umamoModel) }
+				val irModel = RigIrMapper.toIr(model)
+				SimScene.build(irModel, edit).also { it.calibrate(irModel) }
 			} catch (cancelled: java.util.concurrent.CancellationException) {
 				throw cancelled
 			} catch (error: Exception) {
@@ -74,10 +73,10 @@ internal object SimExport {
 			id = edit.id, fps = FPS, substeps = solver.settings.substeps,
 			gravityX = solver.settings.gravityX, gravityY = solver.settings.gravityY,
 			windX = solver.settings.windX, windY = solver.settings.windY, pinCompliance = solver.settings.pinCompliance,
-			targets = scene.offsets.keys.map { SimTarget(it.raw, scene.vertexCounts.getValue(it)) },
+			targets = scene.offsets.keys.map { SimTarget(it, scene.vertexCounts.getValue(it)) },
 			particles = SimParticles(floats(state.invMass), floats(state.damping), floats(state.windFactor), floats(solver.pinWeight),
 				floats(solver.goalCompliance), floats(state.goalOffsetX), floats(state.goalOffsetY),
-				anchors.map { it?.first?.raw ?: "" }, Ints.wrap(IntArray(n) { anchors[it]?.second ?: 0 })),
+				anchors.map { it?.first ?: "" }, Ints.wrap(IntArray(n) { anchors[it]?.second ?: 0 })),
 			stretch = solver.stretch.let { SimStretch(Ints.wrap(it.a.copyOf()), Ints.wrap(it.b.copyOf()), floats(it.rest), floats(it.compliance), floats(it.compressionCompliance)) },
 			triangles = solver.triangles.let { SimTriangles(Ints.wrap(it.a.copyOf()), Ints.wrap(it.b.copyOf()), Ints.wrap(it.c.copyOf()), floats(it.areaCompliance)) },
 			bends = solver.bends.let { SimBends(Ints.wrap(it.t1.copyOf()), Ints.wrap(it.t2.copyOf()), floats(it.compliance)) },

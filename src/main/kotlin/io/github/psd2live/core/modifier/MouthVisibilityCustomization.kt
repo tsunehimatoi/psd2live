@@ -93,14 +93,15 @@ internal object MouthVisibilityCustomization {
         val values = keys.map(curve::sample)
         val axes = listOf(KeyformAxis(open, keys.toFloatArray())) +
             drawable.channelGrids[channel]?.axes.orEmpty().filter { it.parameterId != open }
-        val grid = KeyformGrid(axes, BindingAxes.coordinates(axes.map { it.toUmamo() }).map { coordinate ->
-            val pose = BindingAxes.key(axes.map { it.toUmamo() }, coordinate).mapKeys { it.key.toRig() }
+        val irAxes = axes.map { io.github.psd2live.format.model.KeyAxis(it.parameterId.raw, io.github.psd2live.format.model.Floats.wrap(it.keys)) }
+        val grid = KeyformGrid(axes, BindingAxes.coordinates(irAxes).map { coordinate ->
+            val pose = BindingAxes.key(irAxes, coordinate).mapKeys { ParameterId(it.key) }
             val on = sample { if (it == open) visibleAt else pose[it] ?: rest(it) }
             val off = sample { if (it == open) hiddenAt else pose[it] ?: rest(it) }
             val opacity = values[coordinate[0]].let { if (closed) it else 1f - it }
             // Capture effects already use source alpha. Scale only the remaining swap contribution,
             // not a forced-visible term shared by both endpoints (e.g. closed art during lip press).
-            KeyformCell<ChannelValue>(coordinate, ChannelValue.Scalar(
+            KeyformCell<ChannelValue>(coordinate.shared(), ChannelValue.Scalar(
                 (off + sourceOpacity * ratio(on - off, visibleAlpha) * opacity).coerceIn(0f, sourceOpacity)))
         })
         val channels = ChannelGrids(drawable.channelGrids.gridsByChannel + (channel to grid))

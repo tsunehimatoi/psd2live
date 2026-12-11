@@ -12,7 +12,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.math.*
 import kotlin.test.*
-import io.github.psd2live.rig.model.toRig
+import io.github.psd2live.rig.model.RigIrMapper
 
 class LayeredMouthSkinIntegrationTest {
     @TempDir lateinit var temp: Path
@@ -53,9 +53,9 @@ class LayeredMouthSkinIntegrationTest {
         Oracles.sameRig("reopen", "layered capture", captured, puppet)
         exportMatchesEditor(this)
         val cmo3 = export("cmo3").single { it.toString().endsWith(".cmo3") }
-        val source = org.umamo.format.cmo3.Cmo3.read(java.nio.file.Files.readAllBytes(cmo3)).root
-            as org.umamo.format.cmo3.model.custom.CModelSource
-        exportMatchesEditor(this, org.umamo.interop.cmo3.Cmo3Import.fromModelSource(source).toRig(), "cmo3")
+        val source = io.github.psd2live.targets.cubism.cmo3.format.Cmo3.read(java.nio.file.Files.readAllBytes(cmo3)).root
+            as io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource
+        exportMatchesEditor(this, RigIrMapper.fromIr(io.github.psd2live.targets.cubism.cmo3.Cmo3Import.fromModelSource(source)), "cmo3")
     }
 
     @Test fun theDrawnPoseSurvivesRebuildingAndAllMouthPartsFollowCapture() {

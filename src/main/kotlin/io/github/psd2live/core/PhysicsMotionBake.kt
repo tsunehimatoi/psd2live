@@ -4,7 +4,7 @@ import io.github.psd2live.algorithms.motion.*
 import io.github.psd2live.algorithms.physics.*
 import io.github.psd2live.rig.model.Parameter
 import io.github.psd2live.rig.model.ParameterId
-import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.RigIrMapper
 import kotlin.math.ceil
 
 /** Follow a single pass of a motion with the model's exported physics, then key its driven parameters. */
@@ -25,7 +25,7 @@ internal object PhysicsMotionBake {
         val touched = groups.flatMap { it.parameters }.toSet()
         val relevant = parameters.filter { it.id.raw in touched }
         val driving = source.curves.filter { it.parameterId in touched }
-        val ranges = PhysicsEngine.ranges(relevant.map { it.toUmamo() })
+        val ranges = PhysicsEngine.ranges(RigIrMapper.parametersToIr(relevant))
         val engine = PhysicsEngine(groups, ranges, physicsFps.toFloat())
         val keys = outputs.associateWith { ArrayList<MotionKey>(times.size) }
 

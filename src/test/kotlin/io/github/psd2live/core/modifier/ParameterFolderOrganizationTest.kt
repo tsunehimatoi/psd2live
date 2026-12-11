@@ -35,7 +35,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
-import io.github.psd2live.rig.model.toUmamo
 
 class ParameterFolderOrganizationTest {
     companion object {
@@ -149,7 +148,7 @@ class ParameterFolderOrganizationTest {
             segments = listOf(PhysicsSegment(15f, 0.9f, 0.8f, 1f)),
         )
         val bake = SimBakeResult(
-            fingerprint = SimBake.fingerprint(puppet.toUmamo(), draft),
+            fingerprint = SimBake.fingerprint(RigIrMapper.toIr(puppet), draft),
             vertexCounts = mapOf(meshId to vertices),
             statics = emptyList(),
             modes = listOf(SimBakedMode(axis, 1.5f, 1f)),

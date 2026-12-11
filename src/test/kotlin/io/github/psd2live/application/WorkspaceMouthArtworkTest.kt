@@ -8,8 +8,9 @@ import io.github.psd2live.scenario.Studio
 import io.github.psd2live.scenario.req
 import io.github.psd2live.codec.psd.PsdWriter
 import io.github.psd2live.document.art.*
-import org.umamo.format.moc3.Moc3
-import org.umamo.interop.moc3.import.Moc3Import
+import io.github.psd2live.rig.model.RigIrMapper
+import io.github.psd2live.targets.cubism.moc3.format.Moc3
+import io.github.psd2live.targets.cubism.moc3.import.Moc3Import
 import io.github.psd2live.rig.model.scalarAt
 import io.github.psd2live.rig.model.FormChannel
 import io.github.psd2live.rig.model.visibleDrawableIds
@@ -121,8 +122,8 @@ class WorkspaceMouthArtworkTest {
         assertTrue(WorkspaceMouthArtwork.hiddenOpening(authorChoseHidden, instance).isEmpty())
         assertTrue(WorkspaceMouthArtwork.hiddenOpening(before.model, instance.copy(enabled = false)).isEmpty())
 
-        fun exported(model: RigPreviewModel) = Moc3Import.fromMocDocument(Moc3.read(
-            model.runtimeBundle.assets.single { it.path.endsWith(".moc3") }.bytes), null).toRig()
+        fun exported(model: RigPreviewModel) = RigIrMapper.fromIr(Moc3Import.fromMocDocument(Moc3.read(
+            model.runtimeBundle.assets.single { it.path.endsWith(".moc3") }.bytes), null))
         val openingLayerIds = opening.mapTo(HashSet()) { it.source.id.raw }
         val ids = before.model.rig.ownLayerIdByDrawableId.filterValues { it in openingLayerIds }.keys
         assertEquals(3, ids.size)

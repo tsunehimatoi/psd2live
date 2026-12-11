@@ -1,8 +1,11 @@
 package io.github.psd2live.scenario
 
 import io.github.psd2live.rig.model.PuppetModel
-import io.github.psd2live.rig.model.toRig
-import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.format.eval.canvasToParentSpaceFor
+import io.github.psd2live.rig.model.RigIrMapper
+import io.github.psd2live.targets.cubism.moc3.export.Moc3Export
+import io.github.psd2live.targets.cubism.moc3.format.Moc3
+import io.github.psd2live.targets.cubism.moc3.import.Moc3Import
 
 /**
  * The exported moc3, read back, shows what the editor shows: the same meshes, deformed alike and with the same
@@ -44,9 +47,9 @@ internal fun unkeyedBlendShapeMatchesEditor(studio: Studio, mesh: String) = with
 		})
 	expect("unkeyed blend shape", Oracles.motion(editor, mesh, mapOf(billow.raw to 1f)) > 1.0) { "the blend shape does not move $mesh" }
 	val exported = step("export the unkeyed blend shape") {
-		val canvas = io.github.psd2live.rig.model.restMeshesToCanvasSpaceRig(editor)
-		val lowered = org.umamo.interop.moc3.export.Moc3Export.toMocDocument(canvas.toUmamo(), canvasToParentSpace = org.umamo.render.canvasToParentSpaceFor(canvas.toUmamo()))
-		org.umamo.interop.moc3.import.Moc3Import.fromMocDocument(org.umamo.format.moc3.Moc3.read(org.umamo.format.moc3.Moc3.write(lowered.document)), null).toRig()
+		val canvasIr = RigIrMapper.toIr(io.github.psd2live.rig.model.restMeshesToCanvasSpaceRig(editor))
+		val lowered = Moc3Export.toMocDocument(canvasIr, canvasToParentSpace = canvasToParentSpaceFor(canvasIr))
+		RigIrMapper.fromIr(Moc3Import.fromMocDocument(Moc3.read(Moc3.write(lowered.document)), null))
 	}
 	for (pose in listOf(emptyMap(), mapOf(billow.raw to 1f))) {
 		difference(editor, exported, pose)?.let { problem -> expect("unkeyed blend shape", false) { "at $pose $problem" } }

@@ -32,7 +32,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
-import io.github.psd2live.rig.model.toUmamo
 
 class NativeCoreBatchAndPresetE2ETest {
     private val json = Json { encodeDefaults = true }
@@ -344,7 +343,7 @@ class NativeCoreBatchAndPresetE2ETest {
             val negForm = FloatArray(simVerts * 2) { if (it % 2 == 0) -1.5f else 0.5f }
             val simModeParam = "ParamSimcloth_1"
             val simDraft = RigSimEdit(id = "cloth", name = "Cloth Sim", kind = SimKind.CLOTH, targets = listOf(swingMesh.id), blendShapes = false)
-            val simFp = SimBake.fingerprint(RigIrMapper.fromIr(natIr).toUmamo(), simDraft)
+            val simFp = SimBake.fingerprint(natIr, simDraft)
             val simModeAxis = SimBakedAxis(simModeParam, floatArrayOf(-30f, 0f, 30f), mapOf(swingMesh.id to listOf(negForm, zeroForm, posForm)))
             val simPhys = RigPhysicsEdit(
                 id = "PhysicsSim_cloth",

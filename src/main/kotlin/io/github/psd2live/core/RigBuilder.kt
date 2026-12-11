@@ -76,13 +76,8 @@ import io.github.psd2live.document.RuntimeTarget
 import io.github.psd2live.rig.model.DeformPath
 import io.github.psd2live.rig.model.DeformPathPoint
 import io.github.psd2live.rig.model.WarpLatticeForm
+import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.rig.model.withDerivedRenderRoot
-import io.github.psd2live.rig.model.toRig
-import io.github.psd2live.rig.model.toRigChannelGrid
-import io.github.psd2live.rig.model.toRigMeshBinding
-import io.github.psd2live.rig.model.toRigMeshGrid
-import io.github.psd2live.rig.model.toRigWarpBinding
-import io.github.psd2live.rig.model.toUmamo
 import io.github.psd2live.rig.model.buildRigDeformerWorlds
 import java.util.UUID
 import kotlin.math.PI
@@ -170,8 +165,8 @@ object StandardParameters {
 		ParameterLink(ANGLE_X, ANGLE_Y),
 		ParameterLink(BODY_X, BODY_Y),
 		ParameterLink(EYE_BALL_X, EYE_BALL_Y),
-		ParameterLink(io.github.psd2live.core.fit.EyeModules.EYE_BALL_L_X.toRig(), io.github.psd2live.core.fit.EyeModules.EYE_BALL_L_Y.toRig()),
-		ParameterLink(io.github.psd2live.core.fit.EyeModules.EYE_BALL_R_X.toRig(), io.github.psd2live.core.fit.EyeModules.EYE_BALL_R_Y.toRig()),
+		ParameterLink(ParameterId(io.github.psd2live.core.fit.EyeModules.EYE_BALL_L_X), ParameterId(io.github.psd2live.core.fit.EyeModules.EYE_BALL_L_Y)),
+		ParameterLink(ParameterId(io.github.psd2live.core.fit.EyeModules.EYE_BALL_R_X), ParameterId(io.github.psd2live.core.fit.EyeModules.EYE_BALL_R_Y)),
 	).filter { it.horizontal in ids && it.vertical in ids }
 }
 
@@ -883,9 +878,9 @@ object RigBuilder {
 		val frames = linkedMapOf<String, Bounds>()
 		// These are exactly the IDs allocated before ScaffoldPairs in native buildDeformers.
 		// Hair chains and hanging arms are allocated afterwards and cannot rename an earlier pair.
-		val reserved = linkedSetOf(bodyWarpId.raw, BodyStance.leanWarpId.raw, breathWarpId.raw, headRotationId.raw,
+		val reserved = linkedSetOf(bodyWarpId.raw, BodyStance.leanWarpId, breathWarpId.raw, headRotationId.raw,
 			headWarpId.raw, faceWarpId.raw, faceContourId.raw)
-		if (context.stance.standing) reserved += BodyStance.legsWarpId.raw
+		if (context.stance.standing) reserved += BodyStance.legsWarpId
 		if (config.featureDisplacementEnabled) reserved += featureDisplacementId.raw
 		for ((feature, id) in listOf(FaceFeature.EYE to eyesWarpId, FaceFeature.BROW to browsWarpId,
 			FaceFeature.EAR to earsWarpId)) {
@@ -919,15 +914,15 @@ object RigBuilder {
 				else -> PartId("PartBody")
 			}
 			ScaffoldPairs.Layer(layer.source.id.raw, layer.source.name, layer.semantic.tag.name, layer.semantic.side,
-				context.rigLayer(layer).bounds, parent.toUmamo(), frame, part.toUmamo())
+				context.rigLayer(layer).bounds, parent.raw, frame, part.raw)
 		}
 		val parents = linkedMapOf<String, Pair<DeformerId, Bounds>>()
 		val pairs = RigBuildProfile.stage("source skin: static pair frames") {
 			ScaffoldPairs.build(candidates, reserved, { tr("model.deformer.pair", it) })
 		}
 		for (pair in pairs) {
-			frames[pair.warp.id.raw] = pair.bounds
-			for (id in pair.layerIds) parents[id] = pair.warp.id.toRig() to pair.bounds
+			frames[pair.warp.id] = pair.bounds
+			for (id in pair.layerIds) parents[id] = DeformerId(pair.warp.id) to pair.bounds
 		}
 		// With clothing/creature modules excluded, later hair/arm branches cannot own skin targets. Do not
 		// expose this partial parent inventory as a general-purpose rig or lower other layer types.
@@ -992,8 +987,8 @@ object RigBuilder {
 
 		val frameByDeformer = mutableMapOf<String, Bounds>()
 		frameByDeformer[bodyWarpId.raw] = bodyFrame
-		frameByDeformer[BodyStance.leanWarpId.raw] = bodyFrame
-		stance.legsFrame?.let { frameByDeformer[BodyStance.legsWarpId.raw] = it }
+		frameByDeformer[BodyStance.leanWarpId] = bodyFrame
+		stance.legsFrame?.let { frameByDeformer[BodyStance.legsWarpId] = it }
 		frameByDeformer[breathWarpId.raw] = bodyFrame
 		frameByDeformer[headRotationId.raw] = character
 		frameByDeformer[headWarpId.raw] = head
@@ -1191,7 +1186,7 @@ object RigBuilder {
 		SemanticTag.FRONT_HAIR -> frontHair?.let { frontHairPhysicsWarpId to it } ?: (headWarpId to head)
 		SemanticTag.BACK_HAIR -> backHair?.let { backHairPhysicsWarpId to it } ?: (headWarpId to head)
 		// The legs stand on the floor apart from the body: nothing that moves the body reaches the feet.
-		SemanticTag.LEGWEAR, SemanticTag.FOOTWEAR -> legsFrame?.let { BodyStance.legsWarpId.toRig() to it } ?: (breathWarpId to bodyFrame)
+		SemanticTag.LEGWEAR, SemanticTag.FOOTWEAR -> legsFrame?.let { DeformerId(BodyStance.legsWarpId) to it } ?: (breathWarpId to bodyFrame)
 		else -> when {
 			layer.semantic.tag in faceTags -> faceWarpId to faceFrame
 			inferredGroup(layer, anchors) == LayerGroup.HEAD && !(skeletonEnabled && layer.semantic.tag in SkeletonAutoBuilder.limbTags) ->
@@ -1284,13 +1279,13 @@ object RigBuilder {
         val drawables = placeTongues(masked, tongues.map { it.second }, classified, context, config)
         val organization = ScaffoldParts.build(drawables.map { drawable ->
             val layer = classified.getValue(drawable.id)
-            ScaffoldParts.Material(drawable.id.toUmamo(), scaffoldSlot(layer, context.analysis.anchors), layer.source.order)
+            ScaffoldParts.Material(drawable.id.raw, scaffoldSlot(layer, context.analysis.anchors), layer.source.order)
         }) { tr(it) }
         val modules = moduleParameters(context, config, emptyList())
         val standard = standardParameters(context, config)
         val standardIds = (standard + modules).mapTo(HashSet()) { it.id }
-        val custom = expressions.parameters.map { it.toRig() }.filter { it.id !in standardIds }
-        val puppet = base.puppet.copy(drawables = drawables, parts = organization.parts.map { it.toRig() }, rootChildren = organization.rootChildren.map { it.toRig() },
+        val custom = expressions.parameters.map(RigIrMapper::parameterFromIr).filter { it.id !in standardIds }
+        val puppet = base.puppet.copy(drawables = drawables, parts = organization.parts.map(RigIrMapper::partFromIr), rootChildren = organization.rootChildren.map(RigIrMapper::orgChildFromIr),
             parameters = standard + modules + custom, parameterLinks = StandardParameters.links(standardIds),
             parameterTree = StandardParameters.tree(custom.map { it.id }, modules.map { it.id })).withDerivedRenderRoot()
         fun <T> withTongues(values: Map<String, T>) = values + tongues.associate { (owner, copy) -> copy.id.raw to values.getValue(owner.raw) }
@@ -1452,12 +1447,12 @@ object RigBuilder {
                 if (i % 2 == 0) frame.left + positions[i] * frame.width else frame.top + positions[i] * frame.height
             }
             val copy = tongue.copy(id = id, maskedBy = emptyList(), channelGrids = ChannelGrids.Empty, opacity = 0f,
-                drawOrder = lowerOrder + 1f, geometryGrid = rig.grid(rigPositions, frame, StandardParameters.MOUTH_FORM.toUmamo(),
-                    StandardParameters.MOUTH_OPEN.toUmamo(), io.github.psd2live.algorithms.binding.MouthRig.Follow.PROTRUDING_TONGUE, fittedMouth.chin).toRigMeshGrid())
-            val shapes = rig.protrudingTongueShapes(rigPositions, frame, layer.source.opacity, chin = fittedMouth.chin).map { it.toRigMeshBinding() }
+                drawOrder = lowerOrder + 1f, geometryGrid = RigIrMapper.meshGridFromIr(rig.grid(rigPositions, frame, StandardParameters.MOUTH_FORM.raw,
+                    StandardParameters.MOUTH_OPEN.raw, io.github.psd2live.algorithms.binding.MouthRig.Follow.PROTRUDING_TONGUE, fittedMouth.chin)))
+            val shapes = rig.protrudingTongueShapes(rigPositions, frame, layer.source.opacity, chin = fittedMouth.chin).map(RigIrMapper::meshBindingFromIr)
             // Tongue-out reveals a transparent copy. Preserve the authored opacity on that binding.
             val normalized = neutralized(shapes, copy).map { binding ->
-                if (binding.parameterId != io.github.psd2live.algorithms.binding.MouthRig.TONGUE_OUT.toRig()) binding else {
+                if (binding.parameterId != ParameterId(io.github.psd2live.algorithms.binding.MouthRig.TONGUE_OUT)) binding else {
                     val source = shapes.first { it.parameterId == binding.parameterId }
                     binding.copy(forms = binding.forms.mapIndexed { index, form -> form?.let {
                         MeshForm(it.positionDeltas, it.drawOrder, source.forms[index]!!.opacity, it.multiplyColor, it.screenColor)
@@ -1581,8 +1576,8 @@ object RigBuilder {
 			val fallback = when {
 				layer.semantic.tag in faceTags -> listOf(faceWarpId, headWarpId, headRotationId)
 				inferredGroup(layer, anchors) == LayerGroup.HEAD -> listOf(headWarpId, headRotationId)
-				layer.semantic.tag in setOf(SemanticTag.LEGWEAR, SemanticTag.FOOTWEAR) -> listOf(BodyStance.legsWarpId.toRig())
-				else -> listOf(breathWarpId, BodyStance.leanWarpId.toRig(), bodyWarpId)
+				layer.semantic.tag in setOf(SemanticTag.LEGWEAR, SemanticTag.FOOTWEAR) -> listOf(DeformerId(BodyStance.legsWarpId))
+				else -> listOf(breathWarpId, DeformerId(BodyStance.leanWarpId), bodyWarpId)
 			}
 			layer.source.id.raw to (listOf(preferred) + fallback).distinct()
 		}
@@ -1804,7 +1799,7 @@ object RigBuilder {
 			hairChains(context.analysis, context.faceRig, config).filter { chain -> context.deformers.any { it.id.raw == chain.warpId } }
 		}
 		val moduleParams by lazy(LazyThreadSafetyMode.NONE) { moduleParameters(context, config, generatedChains) }
-		val knownParameters = if (!v2) emptySet() else (standardParameters(context, config) + moduleParams + expressions.parameters.map { it.toRig() }).mapTo(HashSet()) { it.id }
+		val knownParameters = if (!v2) emptySet() else (standardParameters(context, config) + moduleParams + expressions.parameters.map(RigIrMapper::parameterFromIr)).mapTo(HashSet()) { it.id }
 		val ghostIds = LinkedHashSet<DrawableId>()
 		for ((drawIndex, layer) in orderedLayers.withIndex()) {
 			val placement = atlas.placementByLayerId[layer.source.id.raw]
@@ -1986,13 +1981,13 @@ object RigBuilder {
 
 		val organization = ScaffoldParts.build(maskedDrawables.map { drawable ->
 			val layer = classifiedByDrawable.getValue(drawable.id)
-			ScaffoldParts.Material(drawable.id.toUmamo(), scaffoldSlot(layer, analysis.anchors), layer.source.order)
+			ScaffoldParts.Material(drawable.id.raw, scaffoldSlot(layer, analysis.anchors), layer.source.order)
 		}) { tr(it) }
-		val parts = organization.parts.map { it.toRig() }
+		val parts = organization.parts.map(RigIrMapper::partFromIr)
 		val partSlots = LinkedHashMap<DrawableId, PartId>()
-		for (part in maskedParts) partSlots[part.id] = scaffoldSlot(classifiedByDrawable.getValue(part.id), analysis.anchors).id.toRig()
+		for (part in maskedParts) partSlots[part.id] = PartId(scaffoldSlot(classifiedByDrawable.getValue(part.id), analysis.anchors).id)
 		val standardIds = (StandardParameters.all + moduleParams).map { it.id }.toSet()
-		val uniqueCustomParams = expressions.parameters.map { it.toRig() }.filter { it.id !in standardIds }
+		val uniqueCustomParams = expressions.parameters.map(RigIrMapper::parameterFromIr).filter { it.id !in standardIds }
 		val parameterTree = StandardParameters.tree(uniqueCustomParams.map { it.id }, moduleParams.map { it.id })
 		// Geometry is generated against the art alone: tiles without placements, offsets for uvs.
 		val (unboundAtlas, artSources) = UvBinding.unboundAtlas(inputAnalysis,
@@ -2002,7 +1997,7 @@ object RigBuilder {
 			parts = parts,
 			deformers = deformers,
 			drawables = maskedDrawables,
-			rootChildren = organization.rootChildren.map { it.toRig() },
+			rootChildren = organization.rootChildren.map(RigIrMapper::orgChildFromIr),
 			rootPartId = null,
 			parameterLinks = StandardParameters.links(standardIds),
 			parameterTree = parameterTree,
@@ -2731,7 +2726,9 @@ object RigBuilder {
 		}
 		val mouthAperture = mouthApertureFor(rigLayer)
 		val mouthPaths = if (outlineMouth) {
-			MouthOutlineOwner.paths(DrawableId(layer.source.id.raw).toUmamo(), meshData.mesh.toUmamo()).map { it.toRig() }
+			MouthOutlineOwner.paths(layer.source.id.raw, RigIrMapper.drawableMeshToIr(meshData.mesh)).map {
+				DeformPath(it.id, DrawableId(it.mesh), it.points.map { p -> DeformPathPoint(p.a, p.b, p.c, p.wa, p.wb, p.wc, p.corner) }, it.width, it.hardness, it.closed, it.editLevel)
+			}
 		} else emptyList()
 		val geometryGrid = if (config.meshOnly) {
 			zeroMeshGrid(mesh.positions.size)
@@ -2780,7 +2777,7 @@ object RigBuilder {
 					stance.legsAt(solved.legPoint((legsFrame.left + u * legsFrame.width).toDouble(), (legsFrame.top + v * legsFrame.height).toDouble()), values[2])
 				}
 			}
-			listOf(Deformer.Warp(BodyStance.legsWarpId.toRig(), tr("model.deformer.legs"), null, bodyPartId, legRows, LEG_COLUMNS, true, legsGrid))
+			listOf(Deformer.Warp(DeformerId(BodyStance.legsWarpId), tr("model.deformer.legs"), null, bodyPartId, legRows, LEG_COLUMNS, true, legsGrid))
 		}
 		// At the root the lattice is canvas pixels.
 		val bodyGrid = grid(bodyAxes) { values ->
@@ -2798,7 +2795,7 @@ object RigBuilder {
 				doubleArrayOf((p[0] - frame.left) / frame.width, (p[1] - frame.top) / frame.height)
 			}
 		}
-		val lean = Deformer.Warp(BodyStance.leanWarpId.toRig(), tr("model.deformer.bodyLean"), bodyWarpId, bodyPartId, LEAN_ROWS, LEAN_COLUMNS, true, leanGrid)
+		val lean = Deformer.Warp(DeformerId(BodyStance.leanWarpId), tr("model.deformer.bodyLean"), bodyWarpId, bodyPartId, LEAN_ROWS, LEAN_COLUMNS, true, leanGrid)
 		return legs + body + lean
 	}
 
@@ -2897,7 +2894,7 @@ object RigBuilder {
 		neutralScaffold: Boolean,
 	): DeformerBuildResult {
 		val bodyWarps = if (!neutralScaffold) bodyWarps(stance, bodyFrame, bodyPartId)
-            else ScaffoldBody.build(bodyFrame, scaffoldStanding(stance), { tr(it) }).map { it.toRig() }
+            else ScaffoldBody.build(bodyFrame, scaffoldStanding(stance), { tr(it) }).map(RigIrMapper::deformerFromIr)
 
 		val deformers = bodyWarps.toMutableList<Deformer>()
 		val pairFrames = mutableMapOf<String, Bounds>()
@@ -2906,7 +2903,7 @@ object RigBuilder {
 			val input = scaffoldHeadInput(bodyFrame, head, faceFrame, faceRig, frontHair, backHair,
                 config.featureDisplacementEnabled, frontSway = true, backSway = true)
 			val generated = ScaffoldHead.build(input, { tr(it) })
-			deformers += generated.deformers.map { it.toRig() }.map { deformer ->
+			deformers += generated.deformers.map(RigIrMapper::deformerFromIr).map { deformer ->
 				val removedParameter = when {
 					deformer.id == frontHairPhysicsWarpId && config.hairSimulationFront -> StandardParameters.HAIR_FRONT
 					deformer.id == backHairPhysicsWarpId && config.hairSimulationBack -> StandardParameters.HAIR_BACK
@@ -2920,7 +2917,7 @@ object RigBuilder {
 						listOf(KeyformCell(intArrayOf(0), form))))
 				}
 			}
-			for (id in listOf(eyesWarpId, browsWarpId, earsWarpId)) generated.frames[id.toUmamo()]?.let { pairFrames[id.raw] = it }
+			for (id in listOf(eyesWarpId, browsWarpId, earsWarpId)) generated.frames[id.raw]?.let { pairFrames[id.raw] = it }
 			RigBuildProfile.count("modifier direct neutral heads")
 		} else {
 			val torso = torsoFrame(analysis, character, config.rigEdits.skeleton)
@@ -2931,7 +2928,7 @@ object RigBuilder {
 			) { u, v, values ->
 				LegacyBodyMotion.secondaryPoint(bodyFrame, torso, u, v, values[0], values[1], config.bodyStrength, stance.tuning)
 			}
-			val breath = Deformer.Warp(breathWarpId, tr("model.deformer.breath"), BodyStance.leanWarpId.toRig(), bodyPartId, 6, 4, true, breathGrid)
+			val breath = Deformer.Warp(breathWarpId, tr("model.deformer.breath"), DeformerId(BodyStance.leanWarpId), bodyPartId, 6, 4, true, breathGrid)
 
 			val headPivotX = faceRig.centerX
 			val headPivotY = faceRig.mouthLineY
@@ -3114,12 +3111,12 @@ object RigBuilder {
 				else -> bodyPartId
 			}
 			ScaffoldPairs.Layer(layer.source.id.raw, layer.source.name, layer.semantic.tag.name, layer.semantic.side,
-				rigLayerById.getValue(layer.source.id.raw).bounds, parent.toUmamo(), frame, part.toUmamo())
+				rigLayerById.getValue(layer.source.id.raw).bounds, parent.raw, frame, part.raw)
 		}
 		for (pair in ScaffoldPairs.build(candidateLayers, deformers.mapTo(HashSet()) { it.id.raw }, { tr("model.deformer.pair", it) })) {
-			deformers += pair.warp.toRig() as Deformer.Warp
-			pairFrames[pair.warp.id.raw] = pair.bounds
-			for (layerId in pair.layerIds) pairedParentByLayerId[layerId] = pair.warp.id.toRig() to pair.bounds
+			deformers += RigIrMapper.deformerFromIr(pair.warp) as Deformer.Warp
+			pairFrames[pair.warp.id] = pair.bounds
+			for (layerId in pair.layerIds) pairedParentByLayerId[layerId] = DeformerId(pair.warp.id) to pair.bounds
 		}
 
 		// Each hair layer hangs in a chain of its own under the hair's follow and sway.
@@ -3174,13 +3171,13 @@ object RigBuilder {
 					.map { layer ->
 						val (id, frame) = pairedParentByLayerId[layer.source.id.raw] ?: parent(layer)
 						ScaffoldArms.Layer(layer.source.id.raw, layer.source.name, layer.semantic.side,
-							rigLayerById.getValue(layer.source.id.raw).bounds, ScaffoldArms.Parent(id.toUmamo(), frame))
+							rigLayerById.getValue(layer.source.id.raw).bounds, ScaffoldArms.Parent(id.raw, frame))
 					}
-				val available = buildRigDeformerWorlds(deformers, { 0f }, { 0f }).keys.mapTo(HashSet()) { it.toUmamo() }
-				for (arm in ScaffoldArms.build(layers, available, bodyPartId.toUmamo(), { tr("model.deformer.armHang", it) })) {
-					deformers += arm.warp.toRig()
-					pairFrames[arm.warp.id.raw] = arm.bounds
-					for (id in arm.layerIds) pairedParentByLayerId[id] = arm.warp.id.toRig() to arm.bounds
+				val available = buildRigDeformerWorlds(deformers, { 0f }, { 0f }).keys.mapTo(HashSet()) { it.raw }
+				for (arm in ScaffoldArms.build(layers, available, bodyPartId.raw, { tr("model.deformer.armHang", it) })) {
+					deformers += RigIrMapper.deformerFromIr(arm.warp)
+					pairFrames[arm.warp.id] = arm.bounds
+					for (id in arm.layerIds) pairedParentByLayerId[id] = DeformerId(arm.warp.id) to arm.bounds
 				}
 			} else {
 				val armSwing = io.github.psd2live.document.RigModules.let { it.builds(it.BODY_ARMS, config, RecipeSubject.of(analysis)) }
@@ -3252,9 +3249,9 @@ object RigBuilder {
 			}
 			val id = DeformerId("DeformArmHang_" + (if (side == Side.LEFT) "L" else "R"))
 			// The arm's swing (`body.arms`): turned about the shoulder, more toward the hand, as a hanging arm lags.
-			val shapes = if (!swing) emptyList() else listOf(io.github.psd2live.algorithms.binding.ArmSwingMotion.shape(
+			val shapes = if (!swing) emptyList() else listOf(RigIrMapper.warpBindingFromIr(io.github.psd2live.algorithms.binding.ArmSwingMotion.shape(
 				if (side == Side.LEFT) "L" else "R", ARM_HANG_ROWS, ARM_HANG_COLUMNS, frame, parentFrame, shoulderX,
-			).toRigWarpBinding())
+			)))
 			warps += Deformer.Warp(id, tr("model.deformer.armHang", arms.first().source.name),
 				parentId, partId, ARM_HANG_ROWS, ARM_HANG_COLUMNS, true, KeyformGrid(axes, cells), blendShapes = shapes)
 			frames[id.raw] = frame
@@ -3276,7 +3273,7 @@ object RigBuilder {
 		partId: PartId,
 		rows: Int = 3,
 		columns: Int = 3,
-	): Deformer.Warp = ScaffoldPairs.identityWarp(id.toUmamo(), name, parent.toUmamo(), frame, parentFrame, partId.toUmamo(), rows, columns).toRig() as Deformer.Warp
+	): Deformer.Warp = RigIrMapper.deformerFromIr(ScaffoldPairs.identityWarp(id.raw, name, parent.raw, frame, parentFrame, partId.raw, rows, columns)) as Deformer.Warp
 
 	internal fun isHandledByFaceRegion(layer: ClassifiedLayer, faceRig: NinePoseFaceRig): Boolean = when (layer.semantic.tag) {
 		SemanticTag.IRIDES -> faceRig.regionFor(FaceFeature.IRIS, layer.semantic.side) != null
@@ -3681,8 +3678,8 @@ object RigBuilder {
 		if (!lowerShapes) return source
 		val projected = CubismBlendShapes.lawful(source)
 		val generatedIds = tongueCopies.mapTo(hashSetOf()) { it.id }
-		return BindingProjection.retain(projected.copy(drawables = projected.drawables.filterNot { it.id in generatedIds }).toUmamo(),
-			kept.mapTo(HashSet()) { it.toUmamo() }, mapOf(StandardParameters.MOUTH_OPEN.toUmamo() to 1f)).toRig()
+		return RigIrMapper.fromIr(BindingProjection.retain(RigIrMapper.toIr(projected.copy(drawables = projected.drawables.filterNot { it.id in generatedIds })),
+			kept.mapTo(HashSet()) { it.raw }, mapOf(StandardParameters.MOUTH_OPEN.raw to 1f)))
 	}
 
 	/** Raw mouth topology for the outline binding, before replacing the opening with shared columns. */
@@ -3802,33 +3799,33 @@ object RigBuilder {
 	): KeyformGrid<MeshDeltaForm> {
 		val tag = layer.semantic.tag
 		mouth?.rig?.takeIf { mouth.covers(layer) }?.let { rig ->
-			return (if (tag == SemanticTag.MOUTH_CLOSE) rig.closedGrid(data.rigPositions, parentFrame, StandardParameters.MOUTH_FORM.toUmamo())
-				else rig.grid(data.rigPositions, parentFrame, StandardParameters.MOUTH_FORM.toUmamo(), StandardParameters.MOUTH_OPEN.toUmamo(), mouth.follow(layer), mouth.chin)).toRigMeshGrid()
+			return RigIrMapper.meshGridFromIr(if (tag == SemanticTag.MOUTH_CLOSE) rig.closedGrid(data.rigPositions, parentFrame, StandardParameters.MOUTH_FORM.raw)
+				else rig.grid(data.rigPositions, parentFrame, StandardParameters.MOUTH_FORM.raw, StandardParameters.MOUTH_OPEN.raw, mouth.follow(layer), mouth.chin))
 		}
 		if (tag == SemanticTag.FACE && layer.semantic.role == null && mouth?.lipped == true && mouth.rig != null && !mouth.rig.fit.hasLines)
-			return mouth.rig.faceGrid(data.rigPositions, parentFrame, StandardParameters.MOUTH_FORM.toUmamo(), StandardParameters.MOUTH_OPEN.toUmamo(), mouth.chin).toRigMeshGrid()
+			return RigIrMapper.meshGridFromIr(mouth.rig.faceGrid(data.rigPositions, parentFrame, StandardParameters.MOUTH_FORM.raw, StandardParameters.MOUTH_OPEN.raw, mouth.chin))
 		return when (tag) {
 			SemanticTag.EYEWHITE, SemanticTag.EYELASH ->
 				(if (layer.semantic.side == Side.NONE && eyes != null) io.github.psd2live.core.fit.EyeModules.pairedLidGrid(
-					io.github.psd2live.core.fit.EyeModules.meshOf(tag.name, layer.semantic.role?.name)!!, layer.source.id.raw, data.rigPositions, parentFrame, eyes.motion)?.toRigMeshGrid() else null)
+					io.github.psd2live.core.fit.EyeModules.meshOf(tag.name, layer.semantic.role?.name)!!, layer.source.id.raw, data.rigPositions, parentFrame, eyes.motion)?.let(RigIrMapper::meshGridFromIr) else null)
 				?: eyes?.rigs?.get(layer.semantic.side)?.let { eye ->
-					io.github.psd2live.core.fit.EyeModules.lidGrid(io.github.psd2live.core.fit.EyeModules.meshOf(tag.name, layer.semantic.role?.name)!!,
-						layer.semantic.side, data.rigPositions, parentFrame, eye, eyes.options, layer.source.id.raw).toRigMeshGrid()
+					RigIrMapper.meshGridFromIr(io.github.psd2live.core.fit.EyeModules.lidGrid(io.github.psd2live.core.fit.EyeModules.meshOf(tag.name, layer.semantic.role?.name)!!,
+						layer.semantic.side, data.rigPositions, parentFrame, eye, eyes.options, layer.source.id.raw))
 				} ?: eyeClosureGrid(layer, data, parentFrame, faceRig, eyeWhiteBounds, config.rigTuning)
 			SemanticTag.EYE_CLOSE -> eyes?.rigs?.get(layer.semantic.side)?.let { eye ->
-				io.github.psd2live.core.fit.EyeModules.closedLineGrid(layer.semantic.side, data.rigPositions, parentFrame, eye, eyes.options)?.toRigMeshGrid()
+				io.github.psd2live.core.fit.EyeModules.closedLineGrid(layer.semantic.side, data.rigPositions, parentFrame, eye, eyes.options)?.let(RigIrMapper::meshGridFromIr)
 			} ?: zeroMeshGrid(data.mesh.positions.size)
 			// Blink does not key the iris directly. The independent physics output supplies a small,
 			// delayed squash/stretch while eye-white clipping removes it as the lid closes.
 			SemanticTag.IRIDES -> eyes?.rigs?.get(layer.semantic.side)?.let { eye ->
 				io.github.psd2live.core.fit.EyeModules.irisGrid(layer.semantic.side, data.rigPositions, parentFrame, rigBounds(data.rigPositions), eye, eyes.options) { x, y, v ->
 					irisJellyPoint(x, y, layer.centroidX, layer.centroidY, v, config.rigTuning)
-				}?.toRigMeshGrid()
+				}?.let(RigIrMapper::meshGridFromIr)
 			} ?: irisJellyGrid(layer, data, parentFrame, config.rigTuning)
 			SemanticTag.EYEBROW -> brows[layer.semantic.side]?.takeIf { layer.semantic.role == null }?.let { brow ->
 				val left = layer.semantic.side == Side.LEFT
-				brow.grid(data.rigPositions, parentFrame, (if (left) StandardParameters.BROW_L_Y else StandardParameters.BROW_R_Y).toUmamo(),
-					ParameterId(if (left) "ParamBrowLAngle" else "ParamBrowRAngle").toUmamo()).toRigMeshGrid()
+				RigIrMapper.meshGridFromIr(brow.grid(data.rigPositions, parentFrame, (if (left) StandardParameters.BROW_L_Y else StandardParameters.BROW_R_Y).raw,
+					if (left) "ParamBrowLAngle" else "ParamBrowRAngle"))
 			} ?: eyebrowGrid(layer, data, parentFrame, config.rigTuning)
 			SemanticTag.MOUTH, SemanticTag.MOUTH_OPEN -> mouthWholeGrid(data, parentFrame, mouthAperture ?: layer.bounds, config, mouthPaths)
 			SemanticTag.MOUTH_CLOSE, SemanticTag.TOOTH_T, SemanticTag.TOOTH_B, SemanticTag.TONGUE ->
@@ -3861,7 +3858,7 @@ object RigBuilder {
 			}
 		}
 		return shapes.map { binding ->
-			val opening = binding.parameterId.toUmamo() in io.github.psd2live.algorithms.binding.MouthRig.OPENING
+			val opening = binding.parameterId.raw in io.github.psd2live.algorithms.binding.MouthRig.OPENING
 			val relative = binding.parameterId == StandardParameters.ANGLE_X || binding.parameterId == StandardParameters.ANGLE_Y ||
 				binding.parameterId == StandardParameters.ANGLE_Z
 			binding.copy(forms = binding.forms.map { form ->
@@ -3930,8 +3927,8 @@ object RigBuilder {
 		return drawables.map { drawable ->
 			val layer = classified[drawable.id] ?: return@map drawable
 			if (layer.semantic.role != PartRole.SIDE || layer.semantic.tag != SemanticTag.FRONT_HAIR) return@map drawable
-            io.github.psd2live.algorithms.binding.DepthTurnMotion.sideLock(drawable.toUmamo(), face,
-                layer.centroidX >= context.faceRig.coordinateSpace.toCanvas(context.faceRig.centerX, context.faceRig.centerY).first).toRig()
+            RigIrMapper.meshFromIr(io.github.psd2live.algorithms.binding.DepthTurnMotion.sideLock(RigIrMapper.meshToIr(drawable), face,
+                layer.centroidX >= context.faceRig.coordinateSpace.toCanvas(context.faceRig.centerX, context.faceRig.centerY).first))
 		}
 	}
 
@@ -3945,7 +3942,7 @@ object RigBuilder {
 		if (!m.builds(m.BODY_BUST, config, RecipeSubject.of(context.analysis))) return emptyList()
 		val torso = context.stance.torso
 		return io.github.psd2live.core.fit.BustRig(torso.centerX, torso.shoulderY, torso.waistY, torso.halfWidth, config.recipe.value(m.BODY_BUST.id, "bounce") / 100f)
-			.shapes(positions, frame, ParameterId("ParamBustY").toUmamo(), ParameterId("ParamBustX").toUmamo(), rigid = layer.semantic.role == PartRole.RIGID).map { it.toRigMeshBinding() }
+			.shapes(positions, frame, "ParamBustY", "ParamBustX", rigid = layer.semantic.role == PartRole.RIGID).map(RigIrMapper::meshBindingFromIr)
 	}
 
 	/**
@@ -3986,14 +3983,14 @@ object RigBuilder {
         } else null
         val styleTag = io.github.psd2live.algorithms.binding.DepthTurnMotion.styleTag(layer.semantic.tag.name, layer.semantic.role?.name)
         return io.github.psd2live.algorithms.binding.DepthTurnMotion.styledShapes(styleTag, positions, frame, context.head,
-            turnContainer(context.faceRig.centerX, context.faceRig.mouthLineY, config.headTurnStrength, config.rigTuning), turn, hairDepth = hairDepth).map { it.toRigMeshBinding() }
+            turnContainer(context.faceRig.centerX, context.faceRig.mouthLineY, config.headTurnStrength, config.rigTuning), turn, hairDepth = hairDepth).map(RigIrMapper::meshBindingFromIr)
     }
 
 	/** [layer]'s shapes turning the head in depth, on the shell of the head it lies on ([headShell]). */
 	private fun headTurnShapes(layer: ClassifiedLayer, positions: FloatArray, frame: Bounds, turn: io.github.psd2live.core.fit.HeadTurn?):
 		List<io.github.psd2live.rig.model.BlendShapeBinding<io.github.psd2live.rig.model.MeshForm>> {
 		val shell = headShell(layer) ?: return emptyList()
-		return turn?.shapes(positions, frame, shell, StandardParameters.ANGLE_X.toUmamo(), StandardParameters.ANGLE_Y.toUmamo()).orEmpty().map { it.toRigMeshBinding() }
+		return turn?.shapes(positions, frame, shell, StandardParameters.ANGLE_X.raw, StandardParameters.ANGLE_Y.raw).orEmpty().map(RigIrMapper::meshBindingFromIr)
 	}
 
 	/** The shell of the head [layer] lies on as the head turns, or null for a layer the head does not carry. */
@@ -4022,15 +4019,15 @@ object RigBuilder {
 				else -> if (tag == SemanticTag.MOUTH_OPEN && mouth.result.layers.any { it.semantic.tag == SemanticTag.MOUTH }) 0.12f else 0f
 			}
 			return rig.shapes(data.rigPositions, frame, closedLayer, { opens -> if (!opens) Float.NaN else if (closedLayer) 0f else 1f }, tag == SemanticTag.TONGUE,
-				mouth.follow(layer), chin = mouth.chin).map { it.toRigMeshBinding() } +
-				(if (depth > 0f) rig.depthShapes(data.rigPositions, frame, depth, StandardParameters.ANGLE_X.toUmamo(), StandardParameters.ANGLE_Y.toUmamo()).map { it.toRigMeshBinding() } else emptyList())
+				mouth.follow(layer), chin = mouth.chin).map(RigIrMapper::meshBindingFromIr) +
+				(if (depth > 0f) rig.depthShapes(data.rigPositions, frame, depth, StandardParameters.ANGLE_X.raw, StandardParameters.ANGLE_Y.raw).map(RigIrMapper::meshBindingFromIr) else emptyList())
 		}
 		if (layer.semantic.role != null && layer.semantic.role != PartRole.SHADOW) return emptyList()
 		val below = tag == SemanticTag.FACE_DETAIL && rig.fit.toMouth(layer.centroidX, layer.centroidY).second > 0f
 		if (tag != SemanticTag.FACE && tag != SemanticTag.NOSE && !below) return emptyList()
-		return rig.faceShapes(data.rigPositions, frame, mouth.chin, tag == SemanticTag.NOSE, StandardParameters.MOUTH_OPEN.toUmamo(),
+		return rig.faceShapes(data.rigPositions, frame, mouth.chin, tag == SemanticTag.NOSE, StandardParameters.MOUTH_OPEN.raw,
 			if (rig.options.spring) io.github.psd2live.algorithms.binding.MouthRig.SPRING else null,
-			lippedSkin = tag == SemanticTag.FACE && layer.semantic.role == null && mouth.lipped && !rig.fit.hasLines).map { it.toRigMeshBinding() }
+			lippedSkin = tag == SemanticTag.FACE && layer.semantic.role == null && mouth.lipped && !rig.fit.hasLines).map(RigIrMapper::meshBindingFromIr)
 	}
 
 	/** The bounds of a mesh's canvas points (x, y pairs). */
@@ -4051,28 +4048,28 @@ object RigBuilder {
 		if (tag == SemanticTag.EYEBROW && layer.semantic.role == null) {
 			val brow = brows[layer.semantic.side] ?: return emptyList()
 			val left = layer.semantic.side == Side.LEFT
-			return brow.shapes(data.rigPositions, frame, ParameterId(if (left) "ParamBrowLX" else "ParamBrowRX").toUmamo(),
-				ParameterId(if (left) "ParamBrowLForm" else "ParamBrowRForm").toUmamo(), (if (left) StandardParameters.EYE_L_OPEN else StandardParameters.EYE_R_OPEN).toUmamo(),
+			return brow.shapes(data.rigPositions, frame, if (left) "ParamBrowLX" else "ParamBrowRX",
+				if (left) "ParamBrowLForm" else "ParamBrowRForm", (if (left) StandardParameters.EYE_L_OPEN else StandardParameters.EYE_R_OPEN).raw,
 				eyes?.options?.wide == true && eyes.rigs.isNotEmpty(),
 				if (eyes?.options?.smile == true && eyes.rigs[layer.semantic.side] != null) io.github.psd2live.core.fit.EyeModules.smile(layer.semantic.side) else null,
-				ParameterId(if (left) "ParamBrowLSpring" else "ParamBrowRSpring").toUmamo()).map { it.toRigMeshBinding() }
+				if (left) "ParamBrowLSpring" else "ParamBrowRSpring").map(RigIrMapper::meshBindingFromIr)
 		}
 		if (layer.semantic.side == Side.NONE && eyes != null && (tag == SemanticTag.EYEWHITE || tag == SemanticTag.EYELASH)) {
 			val owner = List(data.rigPositions.size / 2) { i -> eyes.sideAt(layer.source.id.raw, data.rigPositions[i * 2], data.rigPositions[i * 2 + 1]) }
 			return eyes.rigs.flatMap { (side, eye) -> io.github.psd2live.core.fit.EyeModules.lidShapes(
 				io.github.psd2live.core.fit.EyeModules.meshOf(tag.name, layer.semantic.role?.name)!!, side, data.rigPositions, frame, eye, options(eyes, side), layer.source.id.raw)
-				.map { it.toRigMeshBinding() }.map { shape -> shape.copy(forms = shape.forms.map { form -> form?.let { io.github.psd2live.rig.model.MeshForm(it.positionDeltas.mapIndexed { i, delta ->
+				.map(RigIrMapper::meshBindingFromIr).map { shape -> shape.copy(forms = shape.forms.map { form -> form?.let { io.github.psd2live.rig.model.MeshForm(it.positionDeltas.mapIndexed { i, delta ->
 					if (owner[i / 2] == side) delta else 0f }.toFloatArray()) } }) }
 			}
 		}
 		val eye = eyes?.rigs?.get(layer.semantic.side) ?: return emptyList()
 		return when {
 			tag == SemanticTag.EYEWHITE || tag == SemanticTag.EYELASH -> io.github.psd2live.core.fit.EyeModules.lidShapes(
-				io.github.psd2live.core.fit.EyeModules.meshOf(tag.name, layer.semantic.role?.name)!!, layer.semantic.side, data.rigPositions, frame, eye, options(eyes, layer.semantic.side), layer.source.id.raw).map { it.toRigMeshBinding() }
+				io.github.psd2live.core.fit.EyeModules.meshOf(tag.name, layer.semantic.role?.name)!!, layer.semantic.side, data.rigPositions, frame, eye, options(eyes, layer.semantic.side), layer.source.id.raw).map(RigIrMapper::meshBindingFromIr)
 			tag == SemanticTag.IRIDES && layer.semantic.role == PartRole.HIGHLIGHT ->
-				io.github.psd2live.core.fit.EyeModules.highlightShapes(data.rigPositions, frame, eye.fit.iris ?: layer.bounds, eyes.options).map { it.toRigMeshBinding() }
+				io.github.psd2live.core.fit.EyeModules.highlightShapes(data.rigPositions, frame, eye.fit.iris ?: layer.bounds, eyes.options).map(RigIrMapper::meshBindingFromIr)
 			tag == SemanticTag.IRIDES -> io.github.psd2live.core.fit.EyeModules.pupilShapes(layer.semantic.side, data.rigPositions, frame,
-				eye.fit.iris ?: layer.bounds, options(eyes, layer.semantic.side)).map { it.toRigMeshBinding() }
+				eye.fit.iris ?: layer.bounds, options(eyes, layer.semantic.side)).map(RigIrMapper::meshBindingFromIr)
 			else -> emptyList()
 		}
 	}
@@ -4117,8 +4114,8 @@ object RigBuilder {
 			else -> 0f
 		} * config.recipe.value(m.EXPRESSION_CHEEK.id, "strength") / 100f
 		val dark = (if (skin) 1f else 0f) * config.recipe.value(m.EXPRESSION_GLOOM.id, "strength") / 100f
-        return io.github.psd2live.algorithms.binding.MoodChannels.apply(grids.toUmamo(), warmth, dark,
-            role == PartRole.HIGHLIGHT, cheek, gloom, layer.source.opacity.coerceIn(0f, 1f)).toRig()
+        return RigIrMapper.channelGridsFromIr(io.github.psd2live.algorithms.binding.MoodChannels.apply(RigIrMapper.channelGridsToIr(grids), warmth, dark,
+            role == PartRole.HIGHLIGHT, cheek, gloom, layer.source.opacity.coerceIn(0f, 1f)))
 	}
 
 	/** [grids] with the opacity the eye modules give [layer] ([io.github.psd2live.core.fit.EyeModules.opacity]) where it has none of its own. */
@@ -4126,7 +4123,7 @@ object RigBuilder {
 		if (grids.gridsByChannel.containsKey(FormChannel.OPACITY)) return grids
 		val eyes = context.fittedEyes(config) ?: return grids
 		val eye = eyes.rigs[layer.semantic.side] ?: return grids
-		val opacity = io.github.psd2live.core.fit.EyeModules.opacity(layer.semantic.tag.name, layer.semantic.role?.name, layer.semantic.side, eye, eyes.options)?.toRigChannelGrid() ?: return grids
+		val opacity = io.github.psd2live.core.fit.EyeModules.opacity(layer.semantic.tag.name, layer.semantic.role?.name, layer.semantic.side, eye, eyes.options)?.let(RigIrMapper::channelGridFromIr) ?: return grids
 		return ChannelGrids(grids.gridsByChannel + (FormChannel.OPACITY to opacity))
 	}
 
@@ -4351,7 +4348,7 @@ object RigBuilder {
             max(1, source.raster.width).toFloat(), max(1, source.raster.height).toFloat()) { x, y ->
             space?.toCanvas(x, y) ?: (x to y)
         }
-        return MeshData(mesh.toRig(), contour.positions)
+        return MeshData(RigIrMapper.drawableMeshFromIr(mesh), contour.positions)
     }
 
     private fun mouthAxes(): List<KeyformAxis> = listOf(
@@ -4419,19 +4416,19 @@ object RigBuilder {
         val bounds = io.github.psd2live.core.modifier.ModifierSourceBounds(frame.left, frame.top, frame.right, frame.bottom)
         val stroke = io.github.psd2live.algorithms.binding.MouthOutlineStroke(columns, side, config.mouthThickness)
         val geometry = if (rig != null) {
-            val grid = rig.keyed(StandardParameters.MOUTH_FORM.toUmamo(), StandardParameters.MOUTH_OPEN.toUmamo()) { pose ->
+            val grid = rig.keyed(StandardParameters.MOUTH_FORM.raw, StandardParameters.MOUTH_OPEN.raw) { pose ->
                 stroke.ribbonDelta(bounds, positions) { upper, x, y -> rig.strokeCenterPoint(upper, x, y, pose) }
             }
-            KeyformGrid(grid.axes.map { it.toRig() }, grid.cells.map { cell -> KeyformCell(cell.coordinate, MeshDeltaForm(cell.form)) })
+            KeyformGrid(grid.axes.map { KeyformAxis(ParameterId(it.parameter), it.keys.shared()) }, grid.cells.map { cell -> KeyformCell(cell.coordinate.shared(), MeshDeltaForm(cell.form)) })
         } else {
             val curve = if (config.mouthShape == "custom") config.mouthCurve else MouthCurve.preset(config.mouthShape)
             val tuning = config.rigTuning
-            io.github.psd2live.algorithms.binding.MouthOutlineMotion(
+            RigIrMapper.meshGridFromIr(io.github.psd2live.algorithms.binding.MouthOutlineMotion(
                 io.github.psd2live.core.modifier.ModifierSourceBounds(aperture.left, aperture.top, aperture.right, aperture.bottom),
                 curve.points.map { it.x to it.y },
                 io.github.psd2live.algorithms.binding.MouthOutlineMotion.Tuning(tuning.mouthClosedNarrow,
                     tuning.mouthFormWiden, tuning.mouthSeam, tuning.mouthSmileBase, tuning.mouthSmile),
-            ).ribbonGrid(stroke, bounds, StandardParameters.MOUTH_FORM.toUmamo(), StandardParameters.MOUTH_OPEN.toUmamo()).toRigMeshGrid()
+            ).ribbonGrid(stroke, bounds, StandardParameters.MOUTH_FORM.raw, StandardParameters.MOUTH_OPEN.raw))
         }
         val indices = MouthStrokeMesh.indices(path.size, joins)
         val ribbon = owner.copy(
@@ -4449,7 +4446,7 @@ object RigBuilder {
         // The mouth's shapes, laid along the ribbon's own path; the owner's are for its own mesh.
         val mouthShapes = rig?.shapes({ pose ->
             stroke.ribbonDelta(bounds, positions) { upper, x, y -> rig.strokeCenterPoint(upper, x, y, pose) }
-        }, visible = { opens -> if (opens) 1f else Float.NaN }).orEmpty().map { it.toRigMeshBinding() }
+        }, visible = { opens -> if (opens) 1f else Float.NaN }).orEmpty().map(RigIrMapper::meshBindingFromIr)
         val lipDrawable = ribbon.copy(blendShapes = neutralized(mouthShapes + headTurnShapes(layer, rawPositions, frame,
             turn.takeIf { MouthOutlineOwner.headOnMesh(owner.parentDeformerId?.raw) }), ribbon))
         val deformPath = if (columns.size >= 5) {
@@ -4470,7 +4467,7 @@ object RigBuilder {
             }
             if (points.size >= 2) {
                 DeformPath(
-                    id = MouthOutlineOwner.pathId(lipDrawable.id.toUmamo(), "lip"),
+                    id = MouthOutlineOwner.pathId(lipDrawable.id.raw, "lip"),
                     drawableId = lipDrawable.id,
                     points = points,
                     width = DeformPath.DEFAULT_WIDTH,
@@ -4539,12 +4536,12 @@ object RigBuilder {
             LayerType.TOGGLE, LayerType.SWITCH -> io.github.psd2live.algorithms.binding.ExpressionChannels.opacity(
                 io.github.psd2live.algorithms.binding.ExpressionChannels.Layer(
                     (override?.parameter ?: layer.semantic.parameter).trim(),
-                    if (type == LayerType.SWITCH) override?.switchId ?: layer.semantic.switchId else null), switchParamKeys)?.toRigChannelGrid()
+                    if (type == LayerType.SWITCH) override?.switchId ?: layer.semantic.switchId else null), switchParamKeys)?.let(RigIrMapper::channelGridFromIr)
 			LayerType.PRESET -> {
 				when (layer.semantic.tag) {
-					SemanticTag.EYE_CLOSE -> io.github.psd2live.core.fit.EyeModules.drawingOpacity(layer.semantic.side, true, eyeSwap, eyeOpenMax).toRigChannelGrid()
+					SemanticTag.EYE_CLOSE -> io.github.psd2live.core.fit.EyeModules.drawingOpacity(layer.semantic.side, true, eyeSwap, eyeOpenMax).let(RigIrMapper::channelGridFromIr)
 					SemanticTag.EYELASH -> if (!eyeSwap) null else
-						io.github.psd2live.core.fit.EyeModules.drawingOpacity(layer.semantic.side, false, true, eyeOpenMax).toRigChannelGrid()
+						io.github.psd2live.core.fit.EyeModules.drawingOpacity(layer.semantic.side, false, true, eyeOpenMax).let(RigIrMapper::channelGridFromIr)
 					SemanticTag.MOUTH_CLOSE -> if (baseOpacity <= 0f) null
 						else if (mouthSwap) scalarGrid(StandardParameters.MOUTH_OPEN, floatArrayOf(0f, io.github.psd2live.algorithms.binding.MouthRig.SWAP, 1f)) { open -> if (open == 0f) baseOpacity else 0f }
 						else scalarGrid(StandardParameters.MOUTH_OPEN, floatArrayOf(0f, 1f)) { (1f - it) * baseOpacity }
@@ -4898,12 +4895,12 @@ object RigBuilder {
         val turn = context.faceTurn(config) ?: return deformers
         fun sides(values: Set<Side>) = values.filter { it == Side.LEFT || it == Side.RIGHT }
             .mapTo(hashSetOf()) { if (it == Side.LEFT) "L" else "R" }
-        return io.github.psd2live.algorithms.binding.DepthTurnMotion.deformers(deformers.map { it.toUmamo() }, turn, context.head, context.face,
+        return io.github.psd2live.algorithms.binding.DepthTurnMotion.deformers(deformers.map(RigIrMapper::deformerToIr), turn, context.head, context.face,
             turnContainer(context.faceRig.centerX, context.faceRig.mouthLineY, config.headTurnStrength, config.rigTuning),
             deformers.mapNotNull { it.parent }.distinct().mapNotNull { parent ->
-                context.resolveFrame(parent, config)?.let { parent.toUmamo() to it }
-            }.toMap(), context.underFace.mapTo(HashSet()) { it.toUmamo() }, sides(context.fittedEyes(config)?.fitting?.fits.orEmpty().keys),
-            sides(context.fittedBrows(config).keys), context.faceLandmarks(config)).map { it.toRig() }
+                context.resolveFrame(parent, config)?.let { parent.raw to it }
+            }.toMap(), context.underFace.mapTo(HashSet()) { it.raw }, sides(context.fittedEyes(config)?.fitting?.fits.orEmpty().keys),
+            sides(context.fittedBrows(config).keys), context.faceLandmarks(config)).map(RigIrMapper::deformerFromIr)
     }
 
 	/**
@@ -4913,7 +4910,7 @@ object RigBuilder {
 	 * the runtime would and held at its ends; every such warp moves alike, so the face turns as one.
 	 */
 	internal fun withFaceLean(deformers: List<Deformer>, tuning: RigTuning = RigTuning()): List<Deformer> =
-		LegacyBodyMotion.withFaceLean(deformers.map { it.toUmamo() }, tuning.bodyMotion()).map { it.toRig() }
+		LegacyBodyMotion.withFaceLean(deformers.map(RigIrMapper::deformerToIr), tuning.bodyMotion()).map(RigIrMapper::deformerFromIr)
 
 	/** The lean warp's axes: the lean and the proportions, three keys each. */
 	internal fun leanAxes(): List<KeyformAxis> =

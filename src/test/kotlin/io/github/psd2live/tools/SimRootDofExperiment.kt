@@ -1,6 +1,5 @@
 package io.github.psd2live.tools
-import io.github.psd2live.rig.model.toUmamoPose
-import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.RigIrMapper
 
 import io.github.psd2live.core.sim.PlacedCollider
 import io.github.psd2live.core.sim.SimBaker
@@ -64,7 +63,7 @@ class SimRootDofExperiment {
 	}
 
 	private fun experiment(p: SimBenchPart, text: StringBuilder) {
-		val model = p.model; val uModel = model.toUmamo(); val edit = p.edit
+		val model = p.model; val uModel = RigIrMapper.toIr(model); val edit = p.edit
 		val calibrated = SimScene.build(uModel, edit).also { it.calibrate(uModel) }
 		fun scene() = SimScene.build(uModel, edit).also { it.adopt(calibrated); it.reset(uModel, emptyMap()) }
 		val rest = scene()
@@ -86,10 +85,10 @@ class SimRootDofExperiment {
 		// How each input moves the root, and bends the body besides.
 		val kinematics = edit.inputs.mapNotNull { input ->
 			val parameter = parameters[input.parameter] ?: return@mapNotNull null
-			val (low, default, high) = SimBaker.trainingSpan(parameter.toUmamo(), edit.inputRanges[input.parameter])
+			val (low, default, high) = SimBaker.trainingSpan(RigIrMapper.parameterToIr(parameter), edit.inputRanges[input.parameter])
 			val values = (List(4) { low + (default - low) * it / 4f } + default + List(4) { default + (high - default) * (it + 1) / 4f }).distinct().toFloatArray()
 			val roots = values.map { u ->
-				val s = scene().also { it.reset(uModel, mapOf(ParameterId(input.parameter) to u).toUmamoPose()) }.state
+				val s = scene().also { it.reset(uModel, mapOf(input.parameter to u)) }.state
 				var sx = 0f; var sy = 0f
 				for (i in frame) { sx += s.anchorX[i]; sy += s.anchorY[i] }
 				val cx = sx / frame.size; val cy = sy / frame.size
@@ -127,7 +126,7 @@ class SimRootDofExperiment {
 		}
 		fun real(input: String, track: FloatArray): List<FloatArray> {
 			val scene = scene()
-			return track.map { u -> scene.drive(uModel, mapOf(ParameterId(input) to u).toUmamoPose(), dt); offsets(scene.state) }
+			return track.map { u -> scene.drive(uModel, mapOf(input to u), dt); offsets(scene.state) }
 		}
 		fun synthetic(k: Kinematics, track: FloatArray): List<FloatArray> {
 			val scene = scene(); val s = scene.state

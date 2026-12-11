@@ -32,7 +32,7 @@ import io.github.psd2live.rig.model.*
 import kotlin.math.abs
 import kotlin.test.*
 import io.github.psd2live.core.RigModelIdRemap
-import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.RigIrMapper
 
 class WorkspaceLegacyBindingTest {
     private class Fixture(val document: WorkspaceDocument, val scaffoldVersion: Int = 2) {
@@ -367,7 +367,7 @@ class WorkspaceLegacyBindingTest {
         val sim = RigSimEdit("cloth", "Cloth", SimKind.CLOTH, listOf(target.id.raw), autoBake = false)
         val axis = SimBakedAxis("Mode", floatArrayOf(-1f, 0f, 1f), mapOf(target.id.raw to listOf(
             FloatArray(count * 2) { -.2f }, FloatArray(count * 2), FloatArray(count * 2) { .2f })))
-        val baked = sim.copy(bake = SimBakeResult(SimBake.fingerprint(model.toUmamo(), sim), mapOf(target.id.raw to count),
+        val baked = sim.copy(bake = SimBakeResult(SimBake.fingerprint(RigIrMapper.toIr(model), sim), mapOf(target.id.raw to count),
             emptyList(), listOf(SimBakedMode(axis, 1f, 1f))))
         val stack = RigModifierStack.fromJson(bound.document.rigEdits.modifierStack!!)
             .add("motion", 1, mesh, MotionClips.toJson(motion), id = "clip")

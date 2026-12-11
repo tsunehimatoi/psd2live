@@ -8,8 +8,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.ParameterId
-import io.github.psd2live.rig.model.toRig
-import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.RigIrMapper
 import java.util.UUID
 
 data class WorkspaceSimulationPreview(val report: JsonObject, val model: RigPreviewModel,
@@ -119,7 +118,7 @@ internal class WorkspaceSimulationPreviewSessions(private val runtime: Workspace
         val values = request["values"]?.jsonObject.orEmpty().mapValues { it.value.jsonPrimitive.float }
         val evaluated = (if (values.isEmpty()) authored.values else PreviewSessions.edit(parameters, authored, values, emptyMap()).values) +
             authored.values.filterKeys { it in authored.locked }
-        return SimGenerator.withoutModes(evaluated.mapKeys { it.key.toUmamo() }, edit).mapKeys { it.key.toRig() }
+        return RigIrMapper.poseFromIr(SimGenerator.withoutModes(RigIrMapper.poseToIr(evaluated), edit))
     }
     private fun Session.model() = capture.model.rig.puppet
     private fun publish(session: Session, expectedState: String, replaceActive: Boolean = false) = runtime.withCapture { current -> synchronized(lock) {

@@ -8,12 +8,11 @@ import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.rig.model.DeformerId
 import io.github.psd2live.rig.model.PuppetModel
-import io.github.psd2live.rig.model.toRig
 
 /** Bake against the finished binding hierarchy, where the meshes are in their actual parent frames. */
 internal object SkeletonSkinModifier {
-    private val frameIds = listOf(SkeletonRig.bodyId, SkeletonRig.breathId, BodyStance.leanWarpId.toRig(),
-        BodyStance.legsWarpId.toRig(), DeformerId("DeformHeadRotation"), DeformerId("DeformArmHang_L"), DeformerId("DeformArmHang_R"))
+    private val frameIds = listOf(SkeletonRig.bodyId, SkeletonRig.breathId, DeformerId(BodyStance.leanWarpId),
+        DeformerId(BodyStance.legsWarpId), DeformerId("DeformHeadRotation"), DeformerId("DeformArmHang_L"), DeformerId("DeformArmHang_R"))
 
     const val TYPE = "skeleton.skin"
 

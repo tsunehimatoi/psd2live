@@ -1,5 +1,5 @@
 package io.github.psd2live.tools
-import io.github.psd2live.rig.model.toRig
+import io.github.psd2live.rig.model.RigIrMapper
 
 import io.github.psd2live.core.IrGeometryEvaluator
 import io.github.psd2live.format.compile.FrameSpec
@@ -10,7 +10,6 @@ import io.github.psd2live.format.compile.render.SoftwareRasterizer
 import io.github.psd2live.format.model.Bytes
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.format.model.TexturePage
-import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -21,8 +20,8 @@ import kotlinx.serialization.json.floatOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import org.umamo.format.moc3.Moc3
-import org.umamo.interop.moc3.import.Moc3Import
+import io.github.psd2live.targets.cubism.moc3.format.Moc3
+import io.github.psd2live.targets.cubism.moc3.import.Moc3Import
 import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.rig.model.Drawable
 import io.github.psd2live.rig.model.FormChannel
@@ -144,7 +143,7 @@ private class Study(private val manifestFile: File, private val out: File) {
 	private val dir = manifestFile.parentFile
 	private val refs = Manifest(manifestFile)
 	private val cdi = refs.displayInfo?.let { File(dir, it) }?.takeIf { it.isFile }?.let { runCatching { Moc3.readCdi3(text(it)) }.getOrNull() }
-	private val model: PuppetModel = Moc3Import.fromMocDocument(Moc3.read(File(dir, refs.moc).readBytes()), cdi).toRig()
+	private val model: PuppetModel = RigIrMapper.fromIr(Moc3Import.fromMocDocument(Moc3.read(File(dir, refs.moc).readBytes()), cdi))
 	private val ir: RigIR = RigIrMapper.toIr(model,
 		pages = refs.textures.map { File(dir, it).readBytes() }.map { png -> pngSize(png).let { (w, h) -> TexturePage(w, h, Bytes.wrap(png)) } },
 		bindings = model.drawables.associate { it.id.raw to it.texturePage.coerceAtLeast(0) })

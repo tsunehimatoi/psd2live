@@ -4,7 +4,7 @@ import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.physics.*
 import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.Parameter
-import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.RigIrMapper
 import kotlin.math.abs
 
 /**
@@ -22,7 +22,7 @@ object PhysicsSimulation {
         val chosen = groups.filter { if (ids == null) it.active else it.id in ids }
         ids?.firstOrNull { id -> groups.none { it.id == id } }?.let { throw IllegalArgumentException("Physics group not found: $it") }
         require(chosen.isNotEmpty()) { "No active physics group to simulate" }
-        val ranges = PhysicsEngine.ranges(parameters.map { it.toUmamo() })
+        val ranges = PhysicsEngine.ranges(RigIrMapper.parametersToIr(parameters))
         val inputs = arguments["inputs"]?.jsonObject.orEmpty().mapValues { (id, v) ->
             val range = ranges[id] ?: throw IllegalArgumentException("Parameter $id does not exist")
             v.jsonPrimitive.float.coerceIn(range.min, range.max)

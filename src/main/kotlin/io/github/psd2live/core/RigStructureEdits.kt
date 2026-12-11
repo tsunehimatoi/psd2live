@@ -17,8 +17,7 @@ import io.github.psd2live.rig.edit.withDeformerQuadTransform
 import io.github.psd2live.rig.edit.withDeformerScreenColor
 import io.github.psd2live.rig.edit.withDeformerSelectable
 import io.github.psd2live.rig.edit.withDrawableBlendMode
-import io.github.psd2live.rig.model.toRig
-import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.rig.edit.withDrawableCulling
 import io.github.psd2live.rig.edit.withDrawableDrawOrder
 import io.github.psd2live.rig.edit.withDrawableInvertMask
@@ -228,7 +227,7 @@ internal object RigStructureEdits {
     }
 
     internal fun carriedToParent(before: PuppetModel, after: PuppetModel, id: DrawableId): PuppetModel =
-        io.github.psd2live.algorithms.binding.BindingFrames.carriedToParent(before.toUmamo(), after.toUmamo(), id.toUmamo()).toRig()
+        RigIrMapper.fromIr(io.github.psd2live.algorithms.binding.BindingFrames.carriedToParent(RigIrMapper.toIr(before), RigIrMapper.toIr(after), id.raw))
 
     /**
      * Parameter-panel layout: folders, reorder / recategorize, and LINKED (combined) pairs.

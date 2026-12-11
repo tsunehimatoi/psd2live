@@ -8,8 +8,7 @@ import io.github.psd2live.format.compile.document.GeneratorGraph
 import io.github.psd2live.format.compile.document.GeneratorNode
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.rig.model.PuppetModel
-import io.github.psd2live.rig.model.toRig
-import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.serialization.json.*
 
 /**
@@ -236,7 +235,7 @@ internal object DocumentGenerators {
 			}
 			swings[node.id]?.let { swing ->
 				current = GeneratorReuse.run(node.id, swing, current, swingReads(current, swing)) {
-					SwingGenerator.apply(it.toUmamo(), listOf(swing), physicsFolderName = tr("model.group.physics")).toRig()
+					RigIrMapper.fromIr(SwingGenerator.apply(RigIrMapper.toIr(it), listOf(swing), physicsFolderName = tr("model.group.physics")))
 				}
 			}
 			overlay.interiorEffects
@@ -257,7 +256,7 @@ internal object DocumentGenerators {
 				}
 			sims[node.id]?.let { sim ->
 				current = GeneratorReuse.run(node.id, sim, current, simulationReads(current, sim)) {
-					SimGenerator.apply(it.toUmamo(), listOf(sim), physicsFolderName = tr("model.group.physics")).toRig()
+					RigIrMapper.fromIr(SimGenerator.apply(RigIrMapper.toIr(it), listOf(sim), physicsFolderName = tr("model.group.physics")))
 				}
 			}
 		}

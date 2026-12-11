@@ -17,7 +17,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.format.cmo3.Cmo3
+import io.github.psd2live.targets.cubism.cmo3.format.Cmo3
 import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.OrgChild
 import io.github.psd2live.rig.model.PartGroupMode

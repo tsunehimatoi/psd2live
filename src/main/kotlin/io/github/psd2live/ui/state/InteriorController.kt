@@ -330,7 +330,7 @@ internal class InteriorController(
 		trialPhysics =
 			PhysicsEngine(
 				groups,
-				PhysicsEngine.ranges(projected.parameters.map { it.toUmamo() }),
+				PhysicsEngine.ranges(io.github.psd2live.rig.model.RigIrMapper.parametersToIr(projected.parameters)),
 				current.rigEdits.physicsFps.toFloat(),
 			)
 		val world =

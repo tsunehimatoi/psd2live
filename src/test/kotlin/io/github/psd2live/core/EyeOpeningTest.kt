@@ -18,7 +18,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertNull
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
-import io.github.psd2live.rig.model.toRigChannelGrid
+import io.github.psd2live.rig.model.RigIrMapper
 
 class EyeOpeningTest {
 	private fun eye(flat: Boolean = false, mirrored: Boolean = false, lift: Float = 0.35f): EyeRig {
@@ -53,8 +53,8 @@ class EyeOpeningTest {
 		val frame = Bounds(0f, -50f, 100f, 50f)
 		val jelly = { x: Float, y: Float, v: Float -> (x + 2f * v) to (y - v) }
 		assertNull(EyeModules.irisGrid(Side.LEFT, positions, frame, iris, eye, EyeOptions(wide = true), jelly))
-		val grid = assertNotNull(EyeModules.irisGrid(Side.LEFT, positions, frame, iris, eye,
-			EyeOptions(wide = true, squash = true), jelly))
+		val grid = RigIrMapper.meshGridFromIr(assertNotNull(EyeModules.irisGrid(Side.LEFT, positions, frame, iris, eye,
+			EyeOptions(wide = true, squash = true), jelly)))
 		val openAxis = grid.axes[1].keys
 		for (j in 0..2) {
 			fun deltas(open: Float) = grid.cells.single { it.coordinate.contentEquals(intArrayOf(j, openAxis.indexOfFirst { key -> key == open })) }.form.positionDeltas
@@ -147,7 +147,7 @@ class EyeOpeningTest {
 
 	@Test fun theClosedDrawingCannotReappearAboveTheDrawnOpening() {
 		for (swap in listOf(false, true)) {
-			val track = EyeModules.drawingOpacity(Side.LEFT, true, swap, 2f).toRigChannelGrid()
+			val track = RigIrMapper.channelGridFromIr(EyeModules.drawingOpacity(Side.LEFT, true, swap, 2f))
 			val grids = ChannelGrids(mapOf(FormChannel.OPACITY to track))
 			for (v in listOf(1f, 1.002f, 1.25f, 1.5f, 2f)) {
 				assertEquals(0f, grids.scalarAt(FormChannel.OPACITY, 1f, { v }), 1e-6f)
@@ -156,7 +156,7 @@ class EyeOpeningTest {
 		}
 		val eye = eye()
 		val options = EyeOptions(wide = true, lidFade = true)
-		val track = EyeModules.opacity(SemanticTag.EYELASH.name, PartRole.LID.name, Side.LEFT, eye, options)!!.toRigChannelGrid()
+		val track = RigIrMapper.channelGridFromIr(EyeModules.opacity(SemanticTag.EYELASH.name, PartRole.LID.name, Side.LEFT, eye, options)!!)
 		val grids = ChannelGrids(mapOf(FormChannel.OPACITY to track))
 		assertEquals(1f, grids.scalarAt(FormChannel.OPACITY, 0.2f, { 2f }), 1e-6f, "wide eye must not fall back to static opacity")
 	}

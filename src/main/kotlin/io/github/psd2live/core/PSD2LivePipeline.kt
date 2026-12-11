@@ -7,30 +7,26 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.jsonArray
-import org.umamo.format.cmo3.Cmo3
-import org.umamo.format.cmo3.model.custom.CModelSource
-import io.github.psd2live.document.art.SourceArt
-import org.umamo.format.moc3.Moc3
-import org.umamo.format.moc3.json.FileReferences
-import org.umamo.format.moc3.json.Model3Group
-import org.umamo.format.moc3.json.Model3Json
-import org.umamo.format.moc3.json.Model3Motion
 import io.github.psd2live.codec.psd.PsdReader
-import org.umamo.interop.ExportNotice
-import org.umamo.interop.cmo3.Cmo3Conversion
-import org.umamo.interop.cmo3.Cmo3Import
-import org.umamo.interop.moc3.Moc3Sidecars
-import org.umamo.interop.moc3.import.Moc3Import
+import io.github.psd2live.document.art.SourceArt
 import io.github.psd2live.rig.edit.withDrawablesDeleted
 import io.github.psd2live.rig.model.DeformerId
 import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.rig.model.cmo3FileFormatVersionRig
 import io.github.psd2live.rig.model.cmo3TargetVersionNoRig
 import io.github.psd2live.rig.model.mocVersionRig
 import io.github.psd2live.rig.model.restMeshesToCanvasSpaceRig
-import io.github.psd2live.rig.model.toRig
+import io.github.psd2live.targets.cubism.ExportNotice
+import io.github.psd2live.targets.cubism.ExportReport
+import io.github.psd2live.targets.cubism.cmo3.Cmo3Import
+import io.github.psd2live.targets.cubism.cmo3.format.Cmo3
+import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource
+import io.github.psd2live.targets.cubism.moc3.Moc3Sidecars
+import io.github.psd2live.targets.cubism.moc3.format.Moc3
+import io.github.psd2live.targets.cubism.moc3.import.Moc3Import
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
@@ -750,7 +746,7 @@ class PSD2LivePipeline {
 			for (file in runtimeBundle.assets) files += writeContained(outputRoot, file.path, file.bytes)
 			warnings += runtimeReport.notices.map { noticeText("MOC3", it) }
 			val mocBytes = runtimeBundle.assets.first { it.path.endsWith(".moc3") }.bytes
-			val reimported = Moc3Import.fromMocDocument(Moc3.read(mocBytes), null).toRig()
+			val reimported = RigIrMapper.fromIr(Moc3Import.fromMocDocument(Moc3.read(mocBytes), null))
 			warnings += validateRigShape("MOC3", exportPuppet, reimported)
 			val moc3Label = tr("validation.moc3Readback")
 			val mocNeutral = RigIntegrityValidator.validateNeutralPose(moc3Label, reimported, rig.sourceBoundsByDrawableId)
@@ -773,8 +769,8 @@ class PSD2LivePipeline {
 			cmo3.can3(ir, cmo3Options, converted)?.let { files += writeContained(outputRoot, "$baseName.can3", it) }
 			warnings += cmo3.can3Losses(ir, cmo3Options).map { "CAN3: ${it.objectId}: ${it.note}" }
 			val source = Cmo3.read(bytes).root as? CModelSource ?: error(tr("error.cmo3Root"))
-			val reimported = Cmo3Import.fromModelSource(source).toRig()
-			warnings += validateRigShape("CMO3", converted.puppet.toRig(), reimported)
+			val reimported = RigIrMapper.fromIr(Cmo3Import.fromModelSource(source))
+			warnings += validateRigShape("CMO3", RigIrMapper.fromIr(converted.ir), reimported)
 			val cmo3Label = tr("validation.cmo3Readback")
 			val cmoNeutral = RigIntegrityValidator.validateNeutralPose(cmo3Label, reimported, rig.sourceBoundsByDrawableId)
 			warnings += cmoNeutral.warnings
@@ -813,7 +809,7 @@ class PSD2LivePipeline {
 		config: PipelineConfig,
 		validate: Boolean = validatesPreviewBundles(),
 		preview: Boolean = true,
-	): Pair<CubismRuntimeBundle, org.umamo.interop.ExportReport> {
+	): Pair<CubismRuntimeBundle, ExportReport> {
 		val textures = if (preview && rig.modifierOutput == null) atlas.forPreview() else atlas
 		val compiled = RigIrCompiler.compile(analysis, textures, rig, config)
 		// The Cubism SDK applies a pose3 as it loads, hiding every part of a group but the first; the editor shows and

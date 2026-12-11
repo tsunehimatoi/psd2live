@@ -14,8 +14,6 @@ import io.github.psd2live.format.model.Parameter as IrParameter
 import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.serialization.json.*
 import kotlin.test.*
-import io.github.psd2live.rig.model.toRig
-import io.github.psd2live.rig.model.toUmamo
 
 class RigModifierAlgorithmsTest {
     private val warpTarget = ModifierTarget("deformer", "warp")
@@ -44,9 +42,9 @@ class RigModifierAlgorithmsTest {
             put("automatic_weights", JsonArray(listOf(command)))
         }
         fun applyWeights(targetModel: io.github.psd2live.rig.model.PuppetModel): io.github.psd2live.rig.model.PuppetModel {
-            val umamo = targetModel.toUmamo()
-            val out = RigSimulationWeights.apply(umamo, config)
-            return if (out === umamo) targetModel else out.toRig()
+            val irModel = RigIrMapper.toIr(targetModel)
+            val out = RigSimulationWeights.apply(irModel, config)
+            return if (out === irModel) targetModel else RigIrMapper.fromIr(out)
         }
         val generated = applyWeights(model)
         assertTrue(model.vertexGroups.isEmpty())
@@ -59,7 +57,7 @@ class RigModifierAlgorithmsTest {
     @Test fun simulationInputIdentityIncludesFormsAndSidecarsBeyondTheLegacyMeshFingerprint() {
         val edit = RigSimEdit("template", "Simulation", SimKind.CLOTH, listOf("mesh"))
         val changed = rig.copy(meshes = rig.meshes.map { it.copy(offsets = KeyGrid.single(MeshOffsets(Floats.of(floatArrayOf(0f, 0f, .25f, 0f, 0f, 0f))))) })
-        assertEquals(SimBake.fingerprint(RigIrMapper.fromIr(rig).toUmamo(), edit), SimBake.fingerprint(RigIrMapper.fromIr(changed).toUmamo(), edit))
+        assertEquals(SimBake.fingerprint(rig, edit), SimBake.fingerprint(changed, edit))
         assertNotEquals(RigModifierInput.fingerprint(rig), RigModifierInput.fingerprint(changed))
         val sidecar = rig.copy(physics = Physics(listOf(Physics3Json.group(physics()))))
         assertNotEquals(RigModifierInput.fingerprint(rig), RigModifierInput.fingerprint(sidecar))
@@ -185,7 +183,7 @@ class RigModifierAlgorithmsTest {
         if (!baked) return source
         val axis = SimBakedAxis("BakedMode", floatArrayOf(-1f, 0f, 1f), mapOf("mesh" to listOf(
             floatArrayOf(0f, 0f, 0f, 0f, -10f, 0f), FloatArray(6), floatArrayOf(0f, 0f, 0f, 0f, 10f, 0f))))
-        return source.copy(bake = SimBakeResult(SimBake.fingerprint(RigIrMapper.fromIr(rig).toUmamo(), source), mapOf("mesh" to 3), emptyList(),
+        return source.copy(bake = SimBakeResult(SimBake.fingerprint(rig, source), mapOf("mesh" to 3), emptyList(),
             listOf(SimBakedMode(axis, 10f, 1f))))
     }
 

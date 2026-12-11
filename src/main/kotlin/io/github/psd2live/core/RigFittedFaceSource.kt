@@ -9,7 +9,6 @@ import io.github.psd2live.algorithms.binding.FittedHeadTurnSource
 import io.github.psd2live.document.RecipeSubject
 import io.github.psd2live.document.RigModules
 import io.github.psd2live.rig.model.DeformerId
-import io.github.psd2live.rig.model.toUmamo
 
 /** Captures the source side of the styled face transition, without sampling any generated pose. */
 internal object RigFittedFaceSource {
@@ -30,6 +29,6 @@ internal object RigFittedFaceSource {
         return FittedFaceLattices.Inputs(source, context.head, DepthTurnMotion.Container(
             face.centerX, face.mouthLineY, config.headTurnStrength,
             tuning.headShellTurn, tuning.headShellCrown, tuning.headShellTilt,
-        ), context.face, frames.mapKeys { it.key.toUmamo() }, context.fittedEyes(config)?.fitting?.fits.orEmpty().keys, context.fittedBrows(config).keys)
+        ), context.face, frames.mapKeys { it.key.raw }, context.fittedEyes(config)?.fitting?.fits.orEmpty().keys, context.fittedBrows(config).keys)
     }
 }

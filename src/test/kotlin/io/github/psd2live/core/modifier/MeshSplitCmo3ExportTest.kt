@@ -12,10 +12,10 @@ import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.targets.cubism.Cmo3Target
 import io.github.psd2live.rig.model.RigIrMapper
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.format.cmo3.Cmo3
-import org.umamo.format.cmo3.model.custom.CModelSource
-import org.umamo.interop.cmo3.Cmo3Import
-import org.umamo.interop.cmo3.cmo3AtlasPages
+import io.github.psd2live.targets.cubism.cmo3.Cmo3Import
+import io.github.psd2live.targets.cubism.cmo3.cmo3AtlasPages
+import io.github.psd2live.targets.cubism.cmo3.format.Cmo3
+import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource
 import io.github.psd2live.rig.model.RigDeformationEvaluator
 import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.rig.model.PuppetModel
@@ -24,7 +24,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import javax.imageio.ImageIO
 import kotlin.test.*
-import io.github.psd2live.rig.model.toRig
 
 class MeshSplitCmo3ExportTest {
     @TempDir lateinit var directory: Path
@@ -53,7 +52,7 @@ class MeshSplitCmo3ExportTest {
         val root = parsed.root as CModelSource
         val pages = cmo3AtlasPages(root, parsed::extractLayerPng)
         println(report.toJson())
-        return Readback(split, Cmo3Import.fromModelSource(root).toRig(), report,
+        return Readback(split, RigIrMapper.fromIr(Cmo3Import.fromModelSource(root)), report,
             pages.pageBytes.map { ImageIO.read(it.inputStream()) }, pages.atlasIndexByDrawableId)
     }
 

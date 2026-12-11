@@ -12,7 +12,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.coroutines.Deferred
 import io.github.psd2live.rig.model.PuppetModel
-import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.core.legacy.SupersededEntryNote
 
 private val noSamplingProgress: (Float) -> Unit = {}
@@ -101,7 +101,7 @@ interface WorkspaceQueries : WorkspaceStatePort {
     /** The physics rate the model declares. */
     fun physicsFps(): Int
     fun listSimulations(): List<RigSimEdit>
-    fun simulationBakeStale(sim: RigSimEdit): Boolean = currentPuppet()?.let { io.github.psd2live.algorithms.simulation.SimBake.stale(it.toUmamo(), sim) } ?: false
+    fun simulationBakeStale(sim: RigSimEdit): Boolean = currentPuppet()?.let { io.github.psd2live.algorithms.simulation.SimBake.stale(RigIrMapper.toIr(it), sim) } ?: false
     /** Runs simulation [id] on the current rig and reports how it moves; read-only. */
     fun reportSimulation(id: String, hold: Float, release: Float, wind: Pair<Float, Float>?,
                          progress: (Float) -> Unit = noSamplingProgress, cancelled: () -> Boolean = noSamplingCancellation): JsonObject

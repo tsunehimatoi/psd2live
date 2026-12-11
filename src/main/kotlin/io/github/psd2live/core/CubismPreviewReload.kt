@@ -127,11 +127,11 @@ internal fun encodeCubismPreviewBundle(bundle: CubismRuntimeBundle): ByteArray {
 internal fun cubismWrittenParameterIds(bundle: CubismRuntimeBundle,
                                       parameters: List<io.github.psd2live.rig.model.ParameterId>): Map<io.github.psd2live.rig.model.ParameterId, String> {
     if (parameters.isEmpty()) return emptyMap()
-    val manifest = org.umamo.format.moc3.Moc3.readModel3(bundle.assets.single { it.path == bundle.manifestPath }.bytes.decodeToString())
+    val manifest = io.github.psd2live.targets.cubism.moc3.format.Moc3.readModel3(bundle.assets.single { it.path == bundle.manifestPath }.bytes.decodeToString())
     val directory = bundle.manifestPath.substringBeforeLast('/', "")
     val path = listOf(directory, manifest.fileReferences.moc).filter { it.isNotEmpty() }.joinToString("/")
     val bytes = bundle.assets.single { it.path == path }.bytes
-    val written = org.umamo.format.moc3.moc.MocCodec.read(bytes).parameters()
+    val written = io.github.psd2live.targets.cubism.moc3.format.moc.MocCodec.read(bytes).parameters()
     require(written.size == parameters.size) { "Cubism parameter layout differs from the preview model" }
     return parameters.zip(written).associate { (id, parameter) -> id to parameter.id }
 }

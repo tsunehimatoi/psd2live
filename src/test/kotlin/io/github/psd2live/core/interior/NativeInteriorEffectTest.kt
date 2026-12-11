@@ -15,7 +15,7 @@ import org.junit.jupiter.api.io.TempDir
 import io.github.psd2live.document.art.*
 import io.github.psd2live.rig.model.RigDeformationEvaluator
 import io.github.psd2live.rig.model.*
-import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.RigIrMapper
 
 class NativeInteriorEffectTest {
 	@TempDir lateinit var directory: Path
@@ -129,7 +129,7 @@ class NativeInteriorEffectTest {
 			DocumentGenerators.generate(authored, overlay.copy(interiorEffects = listOf(copy)))
 		val exported = deletionExport(reopened)
 		val evaluator = RigDeformationEvaluator()
-		val engine = PhysicsEngine(effect.groups, PhysicsEngine.ranges(model.parameters.map { it.toUmamo() }), 60f)
+		val engine = PhysicsEngine(effect.groups, PhysicsEngine.ranges(RigIrMapper.parametersToIr(model)), 60f)
 		engine.settle(effect.sources.associate { it.id to it.default })
 		for (i in 0..240) {
 			val values =
@@ -183,7 +183,7 @@ class NativeInteriorEffectTest {
 			assertTrue(effect.bindings.all { it.keys[it.neutralIndex] == 0f })
 			val values = mapOf(x.id.raw to x.default, y.id.raw to y.default)
 			val output =
-				PhysicsEngine(effect.groups, PhysicsEngine.ranges(model.parameters.map { it.toUmamo() }), 60f)
+				PhysicsEngine(effect.groups, PhysicsEngine.ranges(RigIrMapper.parametersToIr(model)), 60f)
 					.settle(values, 3f)
 			val pose = (values + output).mapKeys { ParameterId(it.key) }
 			val before = evaluator.evaluate(base.puppet, pose).worldPositions.getValue(d.id)

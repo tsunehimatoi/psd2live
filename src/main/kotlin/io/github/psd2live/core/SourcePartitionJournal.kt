@@ -223,7 +223,7 @@ internal object SourcePartitionJournal {
     fun migrateSimulations(overlay: RigEditOverlay, model: PuppetModel, source: String, ids: List<String>,
                           plan: SourcePartitionGeometry.Plan): RigEditOverlay {
         val roleTargets = model.glues.filter { it.meshA.raw == source || it.meshB.raw == source }.associate { glue ->
-            glueKey(glue.toUmamo()) to glueGroups(glue, DrawableId(source), plan.ownerByVertex.toList()).map { (group, _) ->
+            glueKey(RigIrMapper.glueToIr(glue)) to glueGroups(glue, DrawableId(source), plan.ownerByVertex.toList()).map { (group, _) ->
                 val a = if (group.first < 0) glue.meshA.raw else ids[group.first]
                 val b = if (group.second < 0) glue.meshB.raw else ids[group.second]
                 "$a|$b"

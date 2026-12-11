@@ -32,7 +32,7 @@ object Physics3Json {
 
 	/** Reads vertex radii as segment lengths, as Cubism does; positions are ignored. */
 	fun read(text: String): Physics3 {
-		val file = org.umamo.format.moc3.Moc3.readPhysics3(text)
+		val file = io.github.psd2live.targets.cubism.moc3.format.Moc3.readPhysics3(text)
 		val names = file.meta.physicsDictionary.associate { it.id to it.name }
 		fun type(t: String) = if (t == "Angle") PhysicsSourceType.ANGLE else PhysicsSourceType.X
 		return Physics3(file.physicsSettings.map { s ->

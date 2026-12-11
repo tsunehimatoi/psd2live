@@ -7,8 +7,7 @@ import io.github.psd2live.document.SemanticTag
 import io.github.psd2live.algorithms.binding.ChainKind
 import io.github.psd2live.algorithms.binding.ChainMotion
 import io.github.psd2live.rig.model.ParameterId
-import io.github.psd2live.rig.model.toRig
-import io.github.psd2live.rig.model.toRigWarpBinding
+import io.github.psd2live.rig.model.RigIrMapper
 
 enum class HairKind {
     FRONT, SIDE, BACK, AHOGE, TAIL, SKIRT, RIBBON, PENDANT, EAR, ANIMAL_TAIL, WING;
@@ -54,11 +53,11 @@ data class HairChain(
 ) {
     private val motion = ChainMotion(layerId, kind.motion, index, frame, freeFrom, regions, strength, softness)
     val warpId get() = motion.warpId
-    val parameters get() = motion.parameters.map { it.toRig() }
-    val bounce get() = motion.bounce.toRig()
-    fun segment(j: Int, k: Int): ParameterId = motion.segment(j, k).toRig()
+    val parameters get() = motion.parameters.map(::ParameterId)
+    val bounce get() = ParameterId(motion.bounce)
+    fun segment(j: Int, k: Int): ParameterId = ParameterId(motion.segment(j, k))
     fun shapes(rest: FloatArray, rows: Int, columns: Int, toParent: (FloatArray) -> FloatArray) =
-        motion.shapes(rest, rows, columns, toParent).map { it.toRigWarpBinding() }
+        motion.shapes(rest, rows, columns, toParent).map(RigIrMapper::warpBindingFromIr)
 
     companion object {
         const val ROWS = ChainMotion.ROWS

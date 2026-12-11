@@ -16,9 +16,10 @@ import io.github.psd2live.algorithms.simulation.SimKind
 import java.nio.file.StandardCopyOption
 import kotlin.math.abs
 import kotlinx.serialization.json.JsonArray
-import org.umamo.format.cmo3.Cmo3
-import org.umamo.format.cmo3.model.custom.CModelSource
-import org.umamo.interop.cmo3.Cmo3Import
+import io.github.psd2live.rig.model.RigIrMapper
+import io.github.psd2live.targets.cubism.cmo3.Cmo3Import
+import io.github.psd2live.targets.cubism.cmo3.format.Cmo3
+import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource
 import io.github.psd2live.rig.model.VertexGroup
 import io.github.psd2live.rig.model.VertexGroupKind
 import io.github.psd2live.application.LayoutManifest
@@ -31,16 +32,15 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.format.moc3.Moc3
+import io.github.psd2live.targets.cubism.moc3.format.Moc3
 import io.github.psd2live.codec.image.PngCodec
 import io.github.psd2live.document.art.RasterImage
-import org.umamo.interop.moc3.import.Moc3Import
+import io.github.psd2live.targets.cubism.moc3.import.Moc3Import
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import io.github.psd2live.rig.model.toRig
 
 class ModifierSkeletonScenario {
     @TempDir lateinit var temp: Path
@@ -69,7 +69,7 @@ class ModifierSkeletonScenario {
         val files = export("moc3")
         val moc = files.single { it.toString().endsWith(".moc3") }
         val cdi = Moc3.readCdi3(Files.readString(files.single { it.toString().endsWith(".cdi3.json") }))
-        val imported = Moc3Import.fromMocDocument(Moc3.read(Files.readAllBytes(moc)), cdi)
+        val imported = RigIrMapper.fromIr(Moc3Import.fromMocDocument(Moc3.read(Files.readAllBytes(moc)), cdi))
         assertTrue(imported.parameters.any { it.id.raw == bone.parameterId })
         val runtimeFile = export("p2lrt").single { it.toString().endsWith(".p2lrt") }
         System.getenv("PSD2LIVE_SKELETON_EVIDENCE")?.let {
@@ -137,7 +137,7 @@ class ModifierSkeletonScenario {
         val moc = mocFiles.single { it.toString().endsWith(".moc3") }
         val displayInfo = Moc3.readCdi3(Files.readString(mocFiles.single { it.toString().endsWith(".cdi3.json") }))
         val runtimeFile = export("p2lrt").single { it.toString().endsWith(".p2lrt") }
-        val imported = Moc3Import.fromMocDocument(Moc3.read(Files.readAllBytes(moc)), displayInfo)
+        val imported = RigIrMapper.fromIr(Moc3Import.fromMocDocument(Moc3.read(Files.readAllBytes(moc)), displayInfo))
         assertTrue(imported.parameters.any { it.id.raw == elbow.id.raw })
         System.getenv("PSD2LIVE_SKELETON_EVIDENCE")?.let {
             Files.copy(runtimeFile, Path.of(it, "cloth-shadow-wave.p2lrt"), StandardCopyOption.REPLACE_EXISTING)
@@ -173,14 +173,16 @@ class ModifierSkeletonScenario {
         edit("generate preset", "rig_generate", req("preset_group" to preset))
         if (!bindFirst) edit("bind skeleton after generation", "skeleton_auto", req())
         if (preset == "modern-full" && !bindFirst) {
-            val upper = requireNotNull(now.model.config.rigEdits.skeleton).bone("arm_upper_r")!!
+            val skeleton = requireNotNull(now.model.config.rigEdits.skeleton)
+            val upper = skeleton.bone("arm_upper_r")!!
+            val fore = skeleton.bone("arm_fore_r")!!
             val cache = requireNotNull(now.model.modifierBuildOwner).meshCache().skeletonSkins
             val hits = cache.hits
             val misses = cache.misses
             val prior = puppet
             val start = System.nanoTime()
-            edit("widen upper right arm band", "skeleton_patch", req("edits" to listOf(
-                req("kind" to "blend_width", "bone_id" to upper.id, "width" to ((upper.blendWidth ?: 1f) + 2f)))))
+            edit("widen right elbow band", "skeleton_patch", req("edits" to listOf(
+                req("kind" to "blend_width", "bone_id" to fore.id, "width" to ((fore.blendWidth ?: 1f) + 2f)))))
             val millis = (System.nanoTime() - start) / 1_000_000
             assertTrue(prior != puppet)
             System.getenv("PSD2LIVE_SKELETON_EVIDENCE")?.let {
@@ -240,14 +242,14 @@ class ModifierSkeletonScenario {
         val cdi = Moc3.readCdi3(Files.readString(files.single { it.toString().endsWith(".cdi3.json") }))
         assertTrue(cdi.parameters.any { it.id == "ParamArmRA" })
         val moc = Moc3.read(Files.readAllBytes(files.single { it.toString().endsWith(".moc3") }))
-        val exported = Moc3Import.fromMocDocument(moc, cdi).toRig()
+        val exported = RigIrMapper.fromIr(Moc3Import.fromMocDocument(moc, cdi))
         assertTrue(exported.parameters.any { it.id.raw == "ParamArmRA" })
         val exportedArm = exported.drawables.single { it.name == puppet.drawables.single { mesh -> mesh.id.raw == arm }.name }
         assertTrue(motion(exportedArm.id.raw, "ParamArmRA", 45f, exported) > 10)
         if (preset == "modern-full" && !bindFirst) {
             val cmo = export("cmo3").single { it.toString().endsWith(".cmo3") }
             val source = Cmo3.read(Files.readAllBytes(cmo)).root as CModelSource
-            val imported = Cmo3Import.fromModelSource(source).toRig()
+            val imported = RigIrMapper.fromIr(Cmo3Import.fromModelSource(source))
             assertTrue(imported.parameters.any { it.id.raw == "ParamArmRA" })
             val runtimeFile = export("p2lrt").single { it.toString().endsWith(".p2lrt") }
             System.getenv("PSD2LIVE_SKELETON_EVIDENCE")?.let {

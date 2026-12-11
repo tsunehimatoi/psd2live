@@ -4,10 +4,7 @@ import io.github.psd2live.algorithms.simulation.*
 import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.rig.model.PuppetModel
-import io.github.psd2live.rig.model.toUmamo
-import io.github.psd2live.rig.model.toUmamoPose
-import io.github.psd2live.rig.model.toUmamo
-import io.github.psd2live.rig.model.toUmamoPose
+import io.github.psd2live.rig.model.RigIrMapper
 
 /** One simulated frame for the canvas: the simulated meshes' world vertices, replacing the rig's. */
 class SimulatedFrame(val simulationId: String, val positions: Map<DrawableId, FloatArray>, val serial: Long)
@@ -48,11 +45,11 @@ class SimPreview {
         pending = model to edit
         try {
             val checkpoint = { if (cancelled()) throw java.util.concurrent.CancellationException("Simulation preparation cancelled") }
-            val umamoModel = model.toUmamo()
-            val scene = SimScene.build(umamoModel, edit, checkpoint = checkpoint)
-            scene.calibrate(umamoModel, progress = progress, cancelled = cancelled)
+            val irModel = RigIrMapper.toIr(model)
+            val scene = SimScene.build(irModel, edit, checkpoint = checkpoint)
+            scene.calibrate(irModel, progress = progress, cancelled = cancelled)
             checkpoint()
-            scene.reset(umamoModel, pose.toUmamoPose())
+            scene.reset(irModel, RigIrMapper.poseToIr(pose))
             checkpoint()
             if (pending?.let { it.first === model && it.second == edit } == true) prepared = Prepared(model, edit, scene)
             return scene.notes
@@ -68,14 +65,14 @@ class SimPreview {
     fun step(model: PuppetModel, edit: RigSimEdit, pose: Map<ParameterId, Float>, dt: Float, checkpoint: () -> Unit = {}): SimulatedFrame? {
         val ready = prepared ?: return null
         if (ready.model !== model || ready.edit != edit) return null
-        if (!ready.scene.drive(model.toUmamo(), pose.toUmamoPose(), dt, checkpoint)) return null
+        if (!ready.scene.drive(RigIrMapper.toIr(model), RigIrMapper.poseToIr(pose), dt, checkpoint)) return null
         return SimulatedFrame(edit.id, SimAuthoring.positions(ready.scene), ++serial)
     }
 
     /** Puts the running scene back at rest at [pose]. */
     fun restart(model: PuppetModel, pose: Map<ParameterId, Float>) {
         val ready = prepared?.takeIf { it.model === model } ?: return
-        ready.scene.reset(model.toUmamo(), pose.toUmamoPose())
+        ready.scene.reset(RigIrMapper.toIr(model), RigIrMapper.poseToIr(pose))
         serial++
     }
 

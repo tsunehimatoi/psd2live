@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import io.github.psd2live.ui.views.PanelSectionRow
-import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.RigIrMapper
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -83,7 +83,7 @@ internal fun PhysicsGroupEditor(
 	var outputsOpen by remember { mutableStateOf(true) }
 	var advancedOpen by remember { mutableStateOf(false) }
 	val byId = remember(parameters) { parameters.associateBy { it.id.raw } }
-	val ranges = remember(parameters) { PhysicsEngine.ranges(parameters.map { it.toUmamo() }) }
+	val ranges = remember(parameters) { PhysicsEngine.ranges(RigIrMapper.parametersToIr(parameters)) }
 	// Lambdas remembered on what they read, not local function references: those are cached without their
 	// captures, which left gestures editing a stale copy of the group.
 	val label: (String) -> String = remember(byId) { { id -> byId[id]?.name?.takeIf { it.isNotBlank() && it != id } ?: id } }
@@ -284,7 +284,7 @@ internal fun GroupTitle(
 	group.issue?.let { Text(issueText(it), style = typography.caption.copy(fontSize = 9.5.sp), color = colors.warning) }
 	// What keeps the swing from moving its Warps (one gone, one with no lattice), as the simulation panel shows its own.
 	val puppet = state.previewModel?.rig?.puppet
-	if (swing != null && puppet != null) remember(puppet, swing) { io.github.psd2live.algorithms.swing.SwingGenerator.issues(puppet.toUmamo(), swing) }.forEach {
+	if (swing != null && puppet != null) remember(puppet, swing) { io.github.psd2live.algorithms.swing.SwingGenerator.issues(RigIrMapper.toIr(puppet), swing) }.forEach {
 		Text(it, style = typography.caption.copy(fontSize = 9.5.sp), color = colors.warning)
 	}
 	group.shadowedBy?.let { Text(tr("physics.replacedBy", it), style = typography.caption.copy(fontSize = 9.5.sp), color = colors.textMuted) }

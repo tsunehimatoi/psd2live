@@ -7,6 +7,8 @@ import io.github.psd2live.algorithms.binding.LegacyBodyMotion
 import io.github.psd2live.rig.model.RigDeformationEvaluator
 import io.github.psd2live.rig.model.toRig
 import io.github.psd2live.rig.model.toRig
+import io.github.psd2live.format.eval.buildDeformerWorlds as buildIrDeformerWorlds
+import io.github.psd2live.rig.model.RigIrMapper
 import org.umamo.render.eval.DeformerWorld
 import org.umamo.render.eval.RotationWorld
 import io.github.psd2live.rig.model.buildRigDeformerWorlds
@@ -247,7 +249,7 @@ internal object SkeletonRig {
 	private fun bakeInputs(base: PuppetModel, spec: SkeletonSpec): BakeInputs {
 		val bones = limbBones(spec)
 		val drawables = bones.flatMapTo(HashSet()) { bone -> bone.drawableIds.map(::DrawableId) }
-		val roots = hashSetOf(bodyId, breathId, headRotationId, torsoWarpId, BodyStance.legsWarpId.toRig(), BodyStance.leanWarpId.toRig())
+		val roots = hashSetOf(bodyId, breathId, headRotationId, torsoWarpId, DeformerId(BodyStance.legsWarpId), DeformerId(BodyStance.leanWarpId))
 		(spec.attachment as? BoneAttachment.DeformerAnchor)?.let { roots += DeformerId(it.id) }
 		for (bone in bones) { roots += DeformerId(bone.deformerId); roots += DeformerId(bone.deformerId + "Stance") }
 		for (drawable in base.drawables) if (drawable.id in drawables) drawable.parentDeformerId?.let(roots::add)
@@ -668,9 +670,9 @@ internal object SkeletonRig {
 	 * The lean warp's axes join its own, keyed as the lean warp keys them.
 	 */
 	private fun withLean(model: PuppetModel, bones: List<SkeletonBone>, stance: BodyStance): PuppetModel {
-		val axes = (model.deformers.firstOrNull { it.id == BodyStance.leanWarpId.toRig() } as? Deformer.Warp)?.geometryGrid?.axes
+		val axes = (model.deformers.firstOrNull { it.id == DeformerId(BodyStance.leanWarpId) } as? Deformer.Warp)?.geometryGrid?.axes
 			?.takeIf { it.size == 2 && it[0].parameterId == StandardParameters.BODY_LEAN } ?: return model
-		val hosts = setOf(torsoWarpId, breathId, BodyStance.leanWarpId.toRig(), bodyId)
+		val hosts = setOf(torsoWarpId, breathId, DeformerId(BodyStance.leanWarpId), bodyId)
 		val combos = axes[0].keys.indices.flatMap { a -> axes[1].keys.indices.map { b -> intArrayOf(a, b) } }
 		val byDeformer = bones.associateBy { it.deformerId }
 		return model.copy(deformers = model.deformers.map { deformer ->
@@ -695,7 +697,7 @@ internal object SkeletonRig {
 	private fun withArmSwing(model: PuppetModel, bones: List<SkeletonBone>, stance: BodyStance): PuppetModel {
 		if (model.parameters.none { it.id == StandardParameters.BODY_X }) return model
 		val keys = floatArrayOf(-10f, 0f, 10f)
-		val hosts = setOf(torsoWarpId, breathId, BodyStance.leanWarpId.toRig(), bodyId)
+		val hosts = setOf(torsoWarpId, breathId, DeformerId(BodyStance.leanWarpId), bodyId)
 		val byDeformer = bones.filter { it.role == BoneRole.UPPER_ARM }.associateBy { it.deformerId }
 		var result = model
 		for (deformer in model.deformers) {
@@ -941,7 +943,7 @@ internal object SkeletonRig {
 	 */
 	fun deformerOf(model: PuppetModel, bone: SkeletonBone): DeformerId = when {
 		bone.role in legRoles && model.deformers.none { it.id.raw == bone.deformerId } &&
-			model.deformers.any { it.id == BodyStance.legsWarpId.toRig() } -> BodyStance.legsWarpId.toRig()
+			model.deformers.any { it.id == DeformerId(BodyStance.legsWarpId) } -> DeformerId(BodyStance.legsWarpId)
 		!bone.role.body -> DeformerId(bone.deformerId)
 		else -> torsoWarpId
 	}
@@ -961,7 +963,8 @@ internal object SkeletonRig {
 		bends: Map<String, DeformerId>,
 		blend: Set<ParameterId>,
 	): PuppetModel {
-		val restWorlds = worlds(base, emptyMap())
+		val defaults = base.parameters.associate { it.id.raw to it.default }
+		val restWorlds = buildIrDeformerWorlds(base.deformers.map(RigIrMapper::deformerToIr), { defaults[it] ?: 0f }, { defaults[it] ?: 0f })
 		val partId = base.parts.firstOrNull { it.id.raw == "PartBody" }?.id
 		val rotations = bones.map { bone ->
 			val parentBone = parentOf[bone.id]
@@ -976,7 +979,7 @@ internal object SkeletonRig {
 				floatArrayOf(bone.headX, bone.headY)
 			} else {
 				LegacyBodyMotion.invertWorld(
-					restWorlds.getValue(parentId), bone.headX, bone.headY,
+					restWorlds.getValue(parentId.raw), bone.headX, bone.headY,
 					floatArrayOf((bone.headX - frame.left) / frame.width.coerceAtLeast(1f), (bone.headY - frame.top) / frame.height.coerceAtLeast(1f)),
 				)
 			}
@@ -1184,8 +1187,8 @@ internal object SkeletonRig {
 					val (thighTurn, shinTurn) = if (pose == SkeletonPoses.weight) {
 						// Weight transfer bends toward the viewer, not sideways. Read the projected
 						// joints from the stance warp and foreshorten each segment to reach them.
-						val restWarp = rest[BodyStance.legsWarpId.toRig()]
-						val posedWarp = posed[BodyStance.legsWarpId.toRig()]
+						val restWarp = rest[DeformerId(BodyStance.legsWarpId)]
+						val posedWarp = posed[DeformerId(BodyStance.legsWarpId)]
 						val fallback = stance?.Solved(stance.weightPose(key))
 						fun project(x: Float, y: Float): DoubleArray {
 							if (restWarp == null || posedWarp == null) return fallback?.legPoint(x.toDouble(), y.toDouble()) ?: doubleArrayOf(x.toDouble(), y.toDouble())
@@ -1674,6 +1677,38 @@ internal object SkeletonRig {
 	private fun scaleOf(world: RotationWorld): Float = hypot(world.xform.c12, world.xform.c14)
 
 	/** Where ([x], [y]) in world space sits in [world]'s local space. */
-	internal fun inverse(world: DeformerWorld, x: Float, y: Float, guess: FloatArray? = null): FloatArray =
-		LegacyBodyMotion.inverse(world, x, y, guess)
+	internal fun inverse(world: DeformerWorld, x: Float, y: Float, guess: FloatArray? = null): FloatArray = when (world) {
+		is RotationWorld -> {
+			val m = world.xform
+			val det = m.c12 * m.c13 - m.c15 * m.c14
+			val dx = x - m.ox
+			val dy = y - m.oy
+			floatArrayOf((m.c13 * dx - m.c15 * dy) / det, (-m.c14 * dx + m.c12 * dy) / det)
+		}
+		else -> {
+			var u = (guess?.get(0) ?: 0.5f).toDouble()
+			var v = (guess?.get(1) ?: 0.5f).toDouble()
+			val p = FloatArray(2)
+			val pu = FloatArray(2)
+			val pv = FloatArray(2)
+			repeat(40) {
+				world.apply(u.toFloat(), v.toFloat(), p, 0)
+				val ex = x - p[0].toDouble()
+				val ey = y - p[1].toDouble()
+				if (ex * ex + ey * ey < 1e-8) return floatArrayOf(u.toFloat(), v.toFloat())
+				val h = 1e-3
+				world.apply((u + h).toFloat(), v.toFloat(), pu, 0)
+				world.apply(u.toFloat(), (v + h).toFloat(), pv, 0)
+				val a = (pu[0] - p[0]) / h
+				val c = (pu[1] - p[1]) / h
+				val b = (pv[0] - p[0]) / h
+				val d = (pv[1] - p[1]) / h
+				val det = a * d - b * c
+				if (abs(det) < 1e-12) return floatArrayOf(u.toFloat(), v.toFloat())
+				u += (d * ex - b * ey) / det
+				v += (-c * ex + a * ey) / det
+			}
+			floatArrayOf(u.toFloat(), v.toFloat())
+		}
+	}
 }

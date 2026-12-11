@@ -179,10 +179,10 @@ internal fun sha256(bytes: ByteArray): String = java.util.HexFormat.of().formatH
  * lowered to moc3, and its physics group count. `error:<type>` when it does not read back.
  */
 internal fun cmo3Readback(bytes: ByteArray): String = runCatching {
-	val source = org.umamo.format.cmo3.Cmo3.read(bytes).root as org.umamo.format.cmo3.model.custom.CModelSource
-	val puppet = org.umamo.interop.cmo3.Cmo3Import.fromModelSource(source)
-	val bundle = org.umamo.interop.moc3.Moc3Sidecars.bundle(puppet, "readback", pages = emptyList())
-	val physics = (source.physicsSettingsSourceSet as? org.umamo.format.cmo3.model.gen.CPhysicsSettingsSourceSet)
+	val source = io.github.psd2live.targets.cubism.cmo3.format.Cmo3.read(bytes).root as io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource
+	val puppet = io.github.psd2live.targets.cubism.cmo3.Cmo3Import.fromModelSource(source)
+	val bundle = io.github.psd2live.targets.cubism.moc3.Moc3Sidecars.bundle(puppet, "readback", pages = emptyList())
+	val physics = (source.physicsSettingsSourceSet as? io.github.psd2live.targets.cubism.cmo3.format.model.gen.CPhysicsSettingsSourceSet)
 		?._sourceCubismPhysics.let { (it as? Iterable<*>)?.count() ?: 0 }
 	sha256(bundle.files.single { it.name.endsWith(".moc3") }.bytes) + " physics=$physics"
 }.getOrElse { "error:${it.javaClass.simpleName}" }

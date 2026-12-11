@@ -14,8 +14,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import io.github.psd2live.rig.model.DeformerId
-import io.github.psd2live.rig.model.toRig
-import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.rig.model.withDerivedRenderRoot
 
 /** Layout's pending layers stay in the editable model. Playback can lend them an existing deformer. */
@@ -75,7 +74,7 @@ internal object WorkspaceLayoutPreview {
             parents.firstNotNullOfOrNull { parent ->
                 val after = before.copy(drawables = listOf(mesh.copy(parentDeformerId = parent)))
                 try {
-                    BindingFrames.carriedToParent(before.toUmamo(), after.toUmamo(), mesh.id.toUmamo()).drawables.single().toRig()
+                    RigIrMapper.meshFromIr(BindingFrames.carriedToParent(RigIrMapper.toIr(before), RigIrMapper.toIr(after), mesh.id.raw).meshes.single())
                 } catch (_: IllegalArgumentException) {
                     // A hidden or non-invertible parent cannot preserve the layer's neutral canvas position.
                     null

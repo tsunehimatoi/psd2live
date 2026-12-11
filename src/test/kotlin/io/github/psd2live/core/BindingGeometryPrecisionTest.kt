@@ -7,9 +7,7 @@ import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.rig.edit.VertexSource
 import io.github.psd2live.rig.model.DrawableId
 import kotlin.test.*
-import io.github.psd2live.rig.edit.toUmamo
-import io.github.psd2live.rig.model.toRig
-import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.edit.toIr
 
 class BindingGeometryPrecisionTest {
     private fun source(): RigIR {
@@ -27,14 +25,14 @@ class BindingGeometryPrecisionTest {
         val input = source()
         val puppet = RigIrMapper.fromIr(input)
         val id = DrawableId("mesh")
-        assertEquals(input.meshes, RigIrMapper.toIr(BindingFrames.carriedToParent(puppet.toUmamo(), puppet.toUmamo(), id.toUmamo()).toRig()).meshes)
+        assertEquals(input.meshes, BindingFrames.carriedToParent(RigIrMapper.toIr(puppet), RigIrMapper.toIr(puppet), id.raw).meshes)
         val sources = (0 until 3).map(VertexSource::FromOld)
         val neutral = puppet.copy(drawables = puppet.drawables.map { it.copy(geometryGrid = null) })
-        val umamoPuppet = puppet.toUmamo()
-        val umamoNeutral = neutral.toUmamo()
-        val umamoSources = sources.map { it.toUmamo() }
-        assertSame(umamoPuppet.drawables.single().geometryGrid,
-            GeometryResidual.geometry(umamoPuppet, umamoNeutral, umamoNeutral, id.toUmamo(), umamoSources, umamoSources) {})
+        val irPuppet = RigIrMapper.toIr(puppet)
+        val irNeutral = RigIrMapper.toIr(neutral)
+        val irSources = sources.map { it.toIr() }
+        assertSame(irPuppet.meshes.single().offsets,
+            GeometryResidual.geometry(irPuppet, irNeutral, irNeutral, id.raw, irSources, irSources) {})
     }
 
     @Test fun nonzeroGeneratedCorrectionStillChangesTheAuthoredGrid() {

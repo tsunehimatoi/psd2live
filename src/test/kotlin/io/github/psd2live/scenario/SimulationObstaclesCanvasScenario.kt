@@ -45,7 +45,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
-import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.RigIrMapper
 
 /**
  * End-to-end canvas editing for simulation capsule obstacles (`obstacles` / [SimCollider]):
@@ -322,11 +322,11 @@ class SimulationObstaclesCanvasScenario {
 
 				// Verify live SimScene places the persisted collider, pushes particles out, and deflects motion vs baseline.
 				val targetId = DrawableId(reopened.targets.first())
-				val umamoPuppet = puppet.toUmamo()
-				val sceneWithCollider = SimScene.build(umamoPuppet, reopened)
-				val sceneWithoutCollider = SimScene.build(umamoPuppet, reopened.copy(colliders = emptyList()))
-				sceneWithCollider.reset(umamoPuppet, emptyMap())
-				sceneWithoutCollider.reset(umamoPuppet, emptyMap())
+				val irPuppet = RigIrMapper.toIr(puppet)
+				val sceneWithCollider = SimScene.build(irPuppet, reopened)
+				val sceneWithoutCollider = SimScene.build(irPuppet, reopened.copy(colliders = emptyList()))
+				sceneWithCollider.reset(irPuppet, emptyMap())
+				sceneWithoutCollider.reset(irPuppet, emptyMap())
 				assertEquals(1, sceneWithCollider.state.colliders.size, "live simulation preview loads persisted capsule collider")
 				val colliderRest = sceneWithCollider.state.colliders.single()
 				assertEquals(savedCollider.radius, colliderRest.radiusA, 1e-3f)
@@ -342,12 +342,12 @@ class SimulationObstaclesCanvasScenario {
 				repeat(60) { frame ->
 					val v = (sin(frame * Math.PI / 15.0) * 30.0).toFloat()
 					val pose = mapOf(param to v)
-					val umamoPose = mapOf(param.toUmamo() to v)
-					sceneWithCollider.drive(umamoPuppet, umamoPose, 1f / 60f)
-					sceneWithoutCollider.drive(umamoPuppet, umamoPose, 1f / 60f)
+					val irPose = mapOf(param.raw to v)
+					sceneWithCollider.drive(irPuppet, irPose, 1f / 60f)
+					sceneWithoutCollider.drive(irPuppet, irPose, 1f / 60f)
 					val placed = sceneWithCollider.state.colliders.single()
-					val posWith = assertNotNull(sceneWithCollider.positions(targetId.toUmamo()))
-					val posWithout = assertNotNull(sceneWithoutCollider.positions(targetId.toUmamo()))
+					val posWith = assertNotNull(sceneWithCollider.positions(targetId.raw))
+					val posWithout = assertNotNull(sceneWithoutCollider.positions(targetId.raw))
 					var frameDeflection = 0f
 					val count = posWith.size / 2
 					for (i in 0 until count) {

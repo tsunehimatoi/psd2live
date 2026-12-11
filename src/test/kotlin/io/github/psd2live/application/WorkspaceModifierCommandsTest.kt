@@ -23,12 +23,12 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.format.cmo3.Cmo3
+import io.github.psd2live.targets.cubism.cmo3.Cmo3Import
+import io.github.psd2live.targets.cubism.cmo3.format.Cmo3
+import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
-import io.github.psd2live.rig.model.toRig
-import io.github.psd2live.rig.model.toUmamo
 
 class WorkspaceModifierCommandsTest {
     @TempDir lateinit var temp: Path
@@ -114,7 +114,7 @@ class WorkspaceModifierCommandsTest {
         val count = mesh.mesh!!.vertexCount
         val source = RigSimEdit("new-body", "Body", SimKind.CLOTH, listOf(mesh.id.raw))
         val axis = SimBakedAxis("Mode", floatArrayOf(-1f, 0f, 1f), mapOf(mesh.id.raw to listOf(FloatArray(count * 2) { -1f }, FloatArray(count * 2), FloatArray(count * 2) { 1f })))
-        val edit = source.copy(bake = SimBakeResult(SimBake.fingerprint(f.now.model.rig.puppet.toUmamo(), source), mapOf(mesh.id.raw to count), emptyList(), listOf(SimBakedMode(axis, 1f, 1f))))
+        val edit = source.copy(bake = SimBakeResult(SimBake.fingerprint(RigIrMapper.toIr(f.now.model.rig.puppet), source), mapOf(mesh.id.raw to count), emptyList(), listOf(SimBakedMode(axis, 1f, 1f))))
         f.edit("simulation_put", edit.toJson())
         assertTrue(f.now.document.rigEdits.simEdits.isEmpty())
         assertNotNull(SimulationCatalog.entries(f.now.document.rigEdits).single().bake)
@@ -380,7 +380,7 @@ class WorkspaceModifierCommandsTest {
         val count = f.now.model.rig.puppet.drawables.single().mesh!!.vertexCount
         val axis = SimBakedAxis("Mode", floatArrayOf(-1f, 0f, 1f), mapOf(f.target.id to listOf(
             FloatArray(count * 2) { -1f }, FloatArray(count * 2), FloatArray(count * 2) { 1f })))
-        val bake = SimBakeResult(SimBake.fingerprint(f.now.model.rig.puppet.toUmamo(), source), mapOf(f.target.id to count),
+        val bake = SimBakeResult(SimBake.fingerprint(RigIrMapper.toIr(f.now.model.rig.puppet), source), mapOf(f.target.id to count),
             emptyList(), listOf(SimBakedMode(axis, 1f, 1f)))
         val weights = JsonArray(emptyList())
         f.edit("modifier_add", add(f, "simulation", JsonObject(source.copy(bake = bake).toJson() + ("automatic_weights" to weights)), "cloth"))
@@ -1009,7 +1009,7 @@ class WorkspaceModifierCommandsTest {
         val trace = read.simulatePhysics(buildJsonObject { putJsonObject("inputs") { put("ParamInput", .8f) }; put("duration", .5f); put("hold", .2f) }, {}, { false })
         assertFalse("note" in trace, "MCP must not report evaluated stack physics as switched off")
         val clock = WorkspacePreviewPhysics()
-        val expected = PhysicsEngine(rows.map { it.setting }, PhysicsEngine.ranges(generated.model.rig.puppet.parameters.map { it.toUmamo() }))
+        val expected = PhysicsEngine(rows.map { it.setting }, PhysicsEngine.ranges(RigIrMapper.parametersToIr(generated.model.rig.puppet)))
         var moved = false
         repeat(90) { frame ->
             val input = mapOf("ParamInput" to if (frame < 30) .8f else -.6f)
@@ -1521,7 +1521,7 @@ class WorkspaceModifierCommandsTest {
             val converted = Cmo3Target().convert(RigIrCompiler.compile(model, tileArt = true), ExportOptions("applied"))
             val bytes = Cmo3.write(converted.model)
             assertTrue(bytes.isNotEmpty())
-            return org.umamo.interop.cmo3.Cmo3Import.fromModelSource(Cmo3.read(bytes).root as org.umamo.format.cmo3.model.custom.CModelSource).toRig()
+            return RigIrMapper.fromIr(Cmo3Import.fromModelSource(Cmo3.read(bytes).root as CModelSource))
         }
         val exportedBefore = export(before.model)
         val exportedAfter = export(rebuilt)
@@ -1853,7 +1853,7 @@ class WorkspaceModifierCommandsTest {
         val axis = SimBakedAxis("Mode", floatArrayOf(-1f, 0f, 1f), mapOf(f.target.id to listOf(
             FloatArray(count * 2) { if (it % 2 == 0) -.25f else 0f }, FloatArray(count * 2),
             FloatArray(count * 2) { if (it % 2 == 0) .25f else 0f })))
-        val baked = source.copy(bake = SimBakeResult(SimBake.fingerprint(RigIrMapper.fromIr(input).toUmamo(), source), mapOf(f.target.id to count),
+        val baked = source.copy(bake = SimBakeResult(SimBake.fingerprint(input, source), mapOf(f.target.id to count),
             emptyList(), listOf(SimBakedMode(axis, .25f, 1f)), physics = physics().copy(outputs = listOf(PhysicsOutput("Mode")))))
         f.edit("modifier_add", add(f, "simulation", baked.toJson(), "cloth"))
         val observation = WorkspaceModifierQueries.describe(f.now)
@@ -1980,7 +1980,7 @@ class WorkspaceModifierCommandsTest {
         f.edit("modifier_add", add(f, RigBodyModifier.TYPE, body("structure"), "body"))
         val source = RigModifierSource.of(f.now.model)
         val generated = RigBuilder.build(source.analysis, source.atlas, source.sourceConfig()).puppet
-        val native = BindingProjection.retain(generated.toUmamo(), RigBodyModifier.parameters.mapTo(HashSet()) { it.toUmamo() }, mapOf(StandardParameters.MOUTH_OPEN.toUmamo() to 1f)).toRig()
+        val native = RigIrMapper.fromIr(BindingProjection.retain(RigIrMapper.toIr(generated), RigBodyModifier.parameters.mapTo(HashSet()) { it.raw }, mapOf(StandardParameters.MOUTH_OPEN.raw to 1f)))
         val poses = listOf(emptyMap(), mapOf(StandardParameters.BODY_X to 8f), mapOf(StandardParameters.BODY_LEAN to -5f),
             mapOf(StandardParameters.BODY_X to 7f, StandardParameters.BODY_Z to -6f, StandardParameters.BODY_LEAN to 4f,
                 StandardParameters.PROPORTION to -3f, StandardParameters.BREATH to .7f))

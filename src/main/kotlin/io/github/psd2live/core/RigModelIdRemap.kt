@@ -2,7 +2,7 @@ package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.binding.GeometryResidual
 import io.github.psd2live.rig.edit.VertexSource as RigVertexSource
-import io.github.psd2live.rig.edit.toUmamo
+import io.github.psd2live.rig.edit.toIr
 import io.github.psd2live.rig.model.BlendShapeBinding
 import io.github.psd2live.rig.model.ChannelGrids
 import io.github.psd2live.rig.model.Deformer
@@ -23,6 +23,7 @@ import io.github.psd2live.rig.model.PartId
 import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.rig.model.RenderDrawable
 import io.github.psd2live.rig.model.RenderGroup
+import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.rig.model.RenderNode
 import io.github.psd2live.rig.model.toRig
 import io.github.psd2live.rig.model.toRigMeshGrid
@@ -126,14 +127,14 @@ internal fun geometryResidualGeometryRig(
 	desiredSources: List<RigVertexSource>,
 	checkpoint: () -> Unit,
 ): KeyformGrid<MeshDeltaForm>? = GeometryResidual.geometry(
-	current.toUmamo(),
-	previous.toUmamo(),
-	desired.toUmamo(),
-	id.toUmamo(),
-	previousSources.map { it.toUmamo() },
-	desiredSources.map { it.toUmamo() },
+	RigIrMapper.toIr(current),
+	RigIrMapper.toIr(previous),
+	RigIrMapper.toIr(desired),
+	id.raw,
+	previousSources.map { it.toIr() },
+	desiredSources.map { it.toIr() },
 	checkpoint,
-)?.toRigMeshGrid()
+)?.let(RigIrMapper::meshGridFromIr)
 
 internal fun geometryResidualChannelsRig(
 	current: PuppetModel,
@@ -141,10 +142,12 @@ internal fun geometryResidualChannelsRig(
 	old: Drawable,
 	next: Drawable,
 	checkpoint: () -> Unit,
-): ChannelGrids = GeometryResidual.channels(
-	current.toUmamo(),
-	drawable.toUmamo(),
-	old.toUmamo(),
-	next.toUmamo(),
-	checkpoint,
-).toRig()
+): ChannelGrids = RigIrMapper.channelGridsFromIr(
+	GeometryResidual.channels(
+		RigIrMapper.toIr(current),
+		RigIrMapper.meshToIr(drawable),
+		RigIrMapper.meshToIr(old),
+		RigIrMapper.meshToIr(next),
+		checkpoint,
+	),
+)

@@ -15,9 +15,10 @@ import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.test.Test
-import org.umamo.format.cmo3.Cmo3
-import org.umamo.interop.cmo3.Cmo3Import
-import org.umamo.format.cmo3.model.custom.CModelSource
+import io.github.psd2live.rig.model.RigIrMapper
+import io.github.psd2live.targets.cubism.cmo3.Cmo3Import
+import io.github.psd2live.targets.cubism.cmo3.format.Cmo3
+import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource
 import java.nio.file.Files
 
 /**
@@ -158,7 +159,7 @@ class LayoutGenerationScenario {
 				if (count > 0) {
 					val files = export("cmo3")
 					val exported = files.single { it.toString().endsWith(".cmo3") }
-					val read = Cmo3Import.fromModelSource(Cmo3.read(Files.readAllBytes(exported)).root as CModelSource)
+					val read = RigIrMapper.fromIr(Cmo3Import.fromModelSource(Cmo3.read(Files.readAllBytes(exported)).root as CModelSource))
 					expect("export", read.drawables.size == count) { "the sparse rig did not export its meshes" }
 					for (layer in now.document.source.layers.map { it.id.raw })
 						edit("delete $layer", "layer_delete", req("layer_id" to layer))

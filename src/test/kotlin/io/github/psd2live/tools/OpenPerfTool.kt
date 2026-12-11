@@ -1,5 +1,4 @@
 package io.github.psd2live.tools
-import io.github.psd2live.rig.model.toUmamo
 
 import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.swing.*
@@ -76,7 +75,7 @@ class OpenPerfTool {
 			overlay = overlay.copy(authoringJournal = overlay.authoringJournal + VertexGroupJournal.encode(pin))
 			overlay = SimAuthoring.put(overlay, overlay.applyTo(puppet), RigSimEdit("back", "Back hair", SimKind.HAIR, listOf(back.id.raw),
 				modes = 1, keys = 3, inputs = RigSimEdit.defaultInputs(puppet.parameters.mapTo(HashSet()) { it.id.raw }, SimKind.HAIR)))
-			overlay = SimAuthoring.withBake(overlay, "back", SimBaker.bake(SimAuthoring.unbakedModel(overlay, puppet, "back").toUmamo(), overlay.simEdits.single()))
+			overlay = SimAuthoring.withBake(overlay, "back", SimBaker.bake(RigIrMapper.toIr(SimAuthoring.unbakedModel(overlay, puppet, "back")), overlay.simEdits.single()))
 			val document = skeletal.copy(rigEdits = overlay)
 			val model = builder.build(document)
 			runtime.install(runtime.state.value.state, plain.projectId, document, model, discardUnsaved = true)

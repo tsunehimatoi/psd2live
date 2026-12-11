@@ -10,7 +10,6 @@ import io.github.psd2live.core.SkeletonRig.legRoles
 import io.github.psd2live.core.SkeletonRig.legs
 import io.github.psd2live.rig.model.DeformerId
 import io.github.psd2live.rig.model.PuppetModel
-import io.github.psd2live.rig.model.toRig
 
 /**
  * The deformer a limb bone with no limb parent hangs from. Bones on the head turn with the head Z
@@ -24,13 +23,13 @@ internal fun attachDeformer(model: PuppetModel, spec: SkeletonSpec, bone: Skelet
         is BoneAttachment.DeformerAnchor -> return DeformerId(anchor.id)
         is BoneAttachment.SemanticSlot -> when (anchor.slot) {
             "head.pivot" -> return headRotationId
-            "body.legs" -> return BodyStance.legsWarpId.toRig()
+            "body.legs" -> return DeformerId(BodyStance.legsWarpId)
         }
     }
 	val lineage = generateSequence(bone) { it.parentId?.let(spec::bone) }
 	val present = model.deformers.mapTo(HashSet()) { it.id }
 	if (lineage.any { it.role == BoneRole.HEAD } && headRotationId in present) return headRotationId
-	if (lineage.any { it.role in legRoles } && BodyStance.legsWarpId.toRig() in present) return BodyStance.legsWarpId.toRig()
+	if (lineage.any { it.role in legRoles } && DeformerId(BodyStance.legsWarpId) in present) return DeformerId(BodyStance.legsWarpId)
 	val body = lineage.firstOrNull { it.role.body }
 	body?.let { bends[it.id] }?.let { return it }
 	return if (body?.role == BoneRole.UPPER_BODY && breathId in present) breathId else bodyId
@@ -43,7 +42,7 @@ internal fun BoneAttachment.available(model: PuppetModel): Boolean {
         is BoneAttachment.DeformerAnchor -> DeformerId(id)
         is BoneAttachment.SemanticSlot -> when (slot) {
             "head.pivot" -> headRotationId
-            "body.legs" -> BodyStance.legsWarpId.toRig()
+            "body.legs" -> DeformerId(BodyStance.legsWarpId)
             else -> bodyId
         }
     }

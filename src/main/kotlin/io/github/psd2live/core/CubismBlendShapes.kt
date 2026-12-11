@@ -3,8 +3,7 @@ package io.github.psd2live.core
 import io.github.psd2live.algorithms.binding.BlendShapeLowering
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.rig.model.PuppetModel
-import io.github.psd2live.rig.model.toRig
-import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.RigIrMapper
 
 /** Localized application adapter for the independent binding kernel. */
 internal object CubismBlendShapes {
@@ -12,5 +11,5 @@ internal object CubismBlendShapes {
         carrierName = { head, meshName ->
             tr(if (head) "model.deformer.meshTurn" else "model.deformer.meshShape", meshName)
         },
-    ).lawful(generated.toUmamo()).toRig()
+    ).lawful(RigIrMapper.toIr(generated)).let(RigIrMapper::fromIr)
 }

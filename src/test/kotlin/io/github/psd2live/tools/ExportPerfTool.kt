@@ -74,6 +74,6 @@ class ExportPerfTool {
 
 	/** The cmo3's image entries and its [cmo3Readback]; its XML holds random editor GUIDs. */
 	private fun cmo3Digest(bytes: ByteArray): List<String> = runCatching {
-		org.umamo.format.cmo3.caff.CaffCodec.read(bytes).entries.filter { it.path.endsWith(".png") }.map { "${it.path} ${sha256(it.content)}" }
+		io.github.psd2live.targets.cubism.cmo3.format.caff.CaffCodec.read(bytes).entries.filter { it.path.endsWith(".png") }.map { "${it.path} ${sha256(it.content)}" }
 	}.getOrElse { listOf("error:${it.javaClass.simpleName}") } + "readback ${cmo3Readback(bytes)}"
 }

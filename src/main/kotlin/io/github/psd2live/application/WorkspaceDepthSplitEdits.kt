@@ -5,9 +5,7 @@ import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.algorithms.simulation.glueKey
 import io.github.psd2live.project.*
-import io.github.psd2live.rig.model.toUmamo
-import io.github.psd2live.rig.model.toUmamo
-import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.serialization.json.*
 
 /**
@@ -53,7 +51,7 @@ internal object WorkspaceDepthSplitEdits {
                 val glueKeys = model.rig.puppet.glues.filter { it.meshA.raw == sourceId || it.meshB.raw == sourceId }.associate { glue ->
                     val a = if (glue.meshA.raw == sourceId) backMeshId else glue.meshA.raw
                     val b = if (glue.meshB.raw == sourceId) backMeshId else glue.meshB.raw
-                    glueKey(glue.toUmamo()) to "$a|$b"
+                    glueKey(RigIrMapper.glueToIr(glue)) to "$a|$b"
                 }
                 RigModifierStack.fromJson(raw).retargetDepthSplit(sourceId, backMeshId, slices.sourceLayerId, backId, glueKeys,
                     frontMesh = frontMeshId).toJson()

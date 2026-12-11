@@ -315,7 +315,7 @@ private object FrozenLidFadeMeasurements {
             if ((override?.type ?: semantic.type) != LayerType.PRESET &&
                 (override?.parameter ?: semantic.parameter).isNotBlank()) return@mapNotNull null
             val eye = eyes[semantic.side] ?: return@mapNotNull null
-            val parameter = EyeModules.open(semantic.side).raw
+            val parameter = EyeModules.open(semantic.side)
             id to LidFadeInputs(parameter, eye.crease, layer.source.opacity.coerceIn(0f, 1f))
         }.toMap()
         return LidFadeInputs.encode(targets)

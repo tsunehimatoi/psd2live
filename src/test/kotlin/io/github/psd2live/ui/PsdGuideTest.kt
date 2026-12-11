@@ -55,7 +55,7 @@ import io.github.psd2live.document.art.LayerBounds
 import io.github.psd2live.document.art.LayerId
 import io.github.psd2live.document.art.LayerRaster
 import io.github.psd2live.document.art.SourceLayerKind
-import org.umamo.format.moc3.Moc3
+import io.github.psd2live.targets.cubism.moc3.format.Moc3
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.extension
@@ -198,8 +198,8 @@ class PsdGuideTest {
         workspace.host.exportModel(assertNotNull(workspace.host.stateToken()), output.toString())
         Files.walk(output).use { files ->
             val binary = files.filter { it.extension == "moc3" }.findFirst().orElseThrow()
-            val exported = org.umamo.interop.moc3.import.Moc3Import.fromMocDocument(Moc3.read(Files.readAllBytes(binary)), null)
-            assertTrue(exported.parameters.any { it.id.raw == StandardParameters.ANGLE_X.raw })
+            val exported = io.github.psd2live.targets.cubism.moc3.import.Moc3Import.toIr(Moc3.read(Files.readAllBytes(binary)))
+            assertTrue(exported.parameters.any { it.id == StandardParameters.ANGLE_X.raw })
         }
     }
 

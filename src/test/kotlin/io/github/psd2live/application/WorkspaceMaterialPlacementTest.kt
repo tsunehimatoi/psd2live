@@ -5,9 +5,10 @@ import io.github.psd2live.scenario.Characters
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.format.cmo3.Cmo3
-import org.umamo.format.cmo3.model.custom.CModelSource
-import org.umamo.interop.cmo3.Cmo3Import
+import io.github.psd2live.rig.model.RigIrMapper
+import io.github.psd2live.targets.cubism.cmo3.Cmo3Import
+import io.github.psd2live.targets.cubism.cmo3.format.Cmo3
+import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource
 import io.github.psd2live.rig.model.RigDeformationEvaluator
 import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.OrgChild
@@ -185,7 +186,7 @@ class WorkspaceMaterialPlacementTest {
             val exportDir = temp.resolve("cmo3")
             val reportedFiles = host.exportTarget(requireNotNull(host.stateToken()), "cmo3", exportDir.toString(), emptyMap())
             val cmo3 = reportedFiles.getValue("files").jsonArray.single { it.jsonPrimitive.content.endsWith(".cmo3") }.jsonPrimitive.content
-            val exported = Cmo3Import.fromModelSource(Cmo3.read(Files.readAllBytes(exportDir.resolve(cmo3))).root as CModelSource)
+            val exported = RigIrMapper.fromIr(Cmo3Import.fromModelSource(Cmo3.read(Files.readAllBytes(exportDir.resolve(cmo3))).root as CModelSource))
             val parentName = host.puppet().deformers.single { it.id.raw == parent }.name
             for (layer in layers) {
                 val name = host.puppet().meshOf(layer).name

@@ -1,6 +1,6 @@
 package io.github.psd2live.tools
-import io.github.psd2live.rig.model.toUmamo
-import io.github.psd2live.rig.model.toRig
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.RigIrMapper
 
 import io.github.psd2live.core.AdaptiveMeshGenerator
 import io.github.psd2live.core.CanvasDensity
@@ -546,12 +546,12 @@ class ReadmeShowcaseTool {
 		dir.listFiles()?.forEach { it.delete() }
 		val notes = StringBuilder()
 		for ((index, sim) in sims.withIndex()) {
-			val scene = io.github.psd2live.core.sim.SimScene.build(puppet.toUmamo(), sim)
-			notes.append("$index\t${sim.kind}\t${sim.name}\t${scene.offsets.keys.joinToString(", ") { id -> val rigId = id.toRig(); puppet.drawables.first { it.id == rigId }.name }}\n")
+			val scene = io.github.psd2live.core.sim.SimScene.build(RigIrMapper.toIr(puppet), sim)
+			notes.append("$index\t${sim.kind}\t${sim.name}\t${scene.offsets.keys.joinToString(", ") { id -> val rigId = DrawableId(id); puppet.drawables.first { it.id == rigId }.name }}\n")
 			val image = BufferedImage(first.width * zoom, first.height * zoom, BufferedImage.TYPE_INT_ARGB)
 			val wires = ArrayList<FloatArray>()
 			for ((id, offset) in scene.offsets) {
-				val rigId = id.toRig()
+				val rigId = DrawableId(id)
 				val mesh = puppet.drawables.first { it.id == rigId }.mesh ?: continue
 				val p = world[rigId] ?: continue
 				val px = FloatArray(p.size) { if (it % 2 == 0) p[it] * scale else -p[it] * scale } // world y is negated canvas y

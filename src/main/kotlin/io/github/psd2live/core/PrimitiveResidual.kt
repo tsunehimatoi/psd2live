@@ -1,10 +1,12 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.binding.GeometryResidual
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.Ints
+import io.github.psd2live.format.model.KeyAxis
 import kotlinx.serialization.json.*
 import io.github.psd2live.rig.edit.VertexSource
-import io.github.psd2live.rig.edit.toUmamo
-import io.github.psd2live.rig.edit.toUmamo
+import io.github.psd2live.rig.edit.toIr
 import io.github.psd2live.rig.model.drawableSpaceMappingRig
 import io.github.psd2live.rig.model.EPS_KEY
 import io.github.psd2live.rig.model.colorAt
@@ -49,13 +51,19 @@ internal object PrimitiveResidual {
 		return result
 	}
 
-	fun unionAxes(input: List<KeyformAxis>): List<KeyformAxis> = io.github.psd2live.algorithms.binding.BindingAxes.unionAxes(input.map { it.toUmamo() }).map { it.toRig() }
-	fun coordinates(axes: List<KeyformAxis>): List<IntArray> = io.github.psd2live.algorithms.binding.BindingAxes.coordinates(axes.map { it.toUmamo() })
-	fun key(axes: List<KeyformAxis>, coordinate: IntArray): Map<ParameterId, Float> = io.github.psd2live.algorithms.binding.BindingAxes.key(axes.map { it.toUmamo() }, coordinate).mapKeys { it.key.toRig() }
+	fun unionAxes(input: List<KeyformAxis>): List<KeyformAxis> =
+		io.github.psd2live.algorithms.binding.BindingAxes.unionAxes(input.map { KeyAxis(it.parameterId.raw, Floats.wrap(it.keys)) })
+			.map { KeyformAxis(ParameterId(it.parameter), it.keys.shared()) }
+	fun coordinates(axes: List<KeyformAxis>): List<IntArray> =
+		io.github.psd2live.algorithms.binding.BindingAxes.coordinates(axes.map { KeyAxis(it.parameterId.raw, Floats.wrap(it.keys)) })
+			.map { it.shared() }
+	fun key(axes: List<KeyformAxis>, coordinate: IntArray): Map<ParameterId, Float> =
+		io.github.psd2live.algorithms.binding.BindingAxes.key(axes.map { KeyAxis(it.parameterId.raw, Floats.wrap(it.keys)) }, Ints.wrap(coordinate))
+			.mapKeys { ParameterId(it.key) }
 
 	/** [values] (x/y per vertex) on the vertices [sources] derive from them. */
 	fun transfer(values: FloatArray, sources: List<VertexSource>): FloatArray =
-		io.github.psd2live.algorithms.binding.BindingVertices.transfer(values, sources.map { it.toUmamo() })
+		io.github.psd2live.algorithms.binding.BindingVertices.transfer(values, sources.map { it.toIr() })
 
 	/** Vertex group weights on [sources], clamped after interpolation near tolerated triangle boundaries. */
 	fun transferScalars(values: FloatArray, sources: List<VertexSource>): FloatArray = FloatArray(sources.size) { index ->
@@ -251,7 +259,7 @@ internal object PrimitiveResidual {
 	 * channels with a change: a channel without one stays exactly as generated.
 	 */
 	fun channels(model: PuppetModel, authored: Drawable, generated: Drawable, checkpoint: () -> Unit = {}): ChannelGrids =
-		ChannelGrids(GeometryResidual.channelsDelta(model.toUmamo(), authored.toUmamo(), generated.toUmamo(), checkpoint).toRig().gridsByChannel.filterValues { grid ->
+		ChannelGrids(RigIrMapper.channelGridsFromIr(GeometryResidual.channelsDelta(RigIrMapper.toIr(model), RigIrMapper.meshToIr(authored), RigIrMapper.meshToIr(generated), checkpoint)).gridsByChannel.filterValues { grid ->
 			grid.cells.any { cell -> when (val form = cell.form) {
 				is ChannelValue.Scalar -> abs(form.value) > EPS
 				is ChannelValue.Color -> listOf(form.color.red, form.color.green, form.color.blue).any { abs(it) > EPS }

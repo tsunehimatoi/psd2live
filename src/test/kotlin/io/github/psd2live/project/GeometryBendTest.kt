@@ -27,11 +27,11 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.format.cmo3.Cmo3
-import org.umamo.format.cmo3.model.custom.CModelSource
-import org.umamo.format.moc3.Moc3
-import org.umamo.interop.cmo3.Cmo3Import
-import org.umamo.interop.moc3.import.Moc3Import
+import io.github.psd2live.targets.cubism.cmo3.Cmo3Import
+import io.github.psd2live.targets.cubism.cmo3.format.Cmo3
+import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource
+import io.github.psd2live.targets.cubism.moc3.format.Moc3
+import io.github.psd2live.targets.cubism.moc3.import.Moc3Import
 import io.github.psd2live.rig.model.RigDeformationEvaluator
 import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.rig.model.PuppetModel
@@ -43,7 +43,6 @@ import java.util.concurrent.TimeUnit
 import java.util.UUID
 import java.util.prefs.Preferences
 import kotlin.test.*
-import io.github.psd2live.rig.model.toRig
 
 class GeometryBendTest {
     @TempDir lateinit var temp: Path
@@ -183,8 +182,8 @@ class GeometryBendTest {
         val cmo3 = Cmo3.read(output.getValue("bend.cmo3"))
         val moc3 = Moc3.read(output.getValue("bend.moc3"))
         val expected = RigIrMapper.fromIr(ir)
-        val editable = Cmo3Import.fromModelSource(cmo3.root as CModelSource).toRig()
-        val runtime = Moc3Import.fromMocDocument(moc3, null).toRig()
+        val editable = RigIrMapper.fromIr(Cmo3Import.fromModelSource(cmo3.root as CModelSource))
+        val runtime = RigIrMapper.fromIr(Moc3Import.fromMocDocument(moc3, null))
         for (pose in poses) {
             assertPositions(world(expected, pose), world(editable, pose))
             assertPositions(world(expected, pose), world(runtime, pose))

@@ -2,7 +2,6 @@ package io.github.psd2live.application
 
 import io.github.psd2live.algorithms.simulation.*
 import io.github.psd2live.rig.model.RigIrMapper
-import io.github.psd2live.rig.model.toUmamo
 import io.github.psd2live.core.*
 import io.github.psd2live.core.sim.*
 import io.github.psd2live.core.modifier.*
@@ -100,7 +99,7 @@ internal object WorkspaceSimulationEdits {
                     .copy(id = source.id).withTextureDirectionPatch(directionPatch)
                 if (directionPatch != null) {
                     val input = if (moved == null) simulationInput(preview, owner.id) else preview.rig.puppet
-                    SimTextureDirections.validatePaint(input.toUmamo(), requested, directionPatch)
+                    SimTextureDirections.validatePaint(RigIrMapper.toIr(input), requested, directionPatch)
                 }
                 val updated = stack.update(owner.id) {
                     // Serialization omits empty texture directions and obstacle lists.

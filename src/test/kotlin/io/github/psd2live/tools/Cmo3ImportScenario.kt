@@ -1,14 +1,14 @@
 package io.github.psd2live.tools
-import io.github.psd2live.rig.model.toRig
+import io.github.psd2live.rig.model.RigIrMapper
 
 import io.github.psd2live.core.RigCheckpoint
 import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.scenario.*
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.format.cmo3.Cmo3
-import org.umamo.format.cmo3.model.custom.CModelSource
-import org.umamo.interop.cmo3.Cmo3Import
+import io.github.psd2live.targets.cubism.cmo3.Cmo3Import
+import io.github.psd2live.targets.cubism.cmo3.format.Cmo3
+import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test
@@ -48,7 +48,7 @@ class Cmo3ImportScenario {
 				"the imported layer did not take its material's new pixels" }
 			reopen()
 			val written = export("cmo3").single { it.toString().endsWith(".cmo3") }
-			val readBack = step("read the cmo3 back") { Cmo3Import.fromModelSource(Cmo3.read(Files.readAllBytes(written)).root as CModelSource).toRig() }
+			val readBack = step("read the cmo3 back") { RigIrMapper.fromIr(Cmo3Import.fromModelSource(Cmo3.read(Files.readAllBytes(written)).root as CModelSource)) }
 			exportMatchesEditor(this, readBack, "cmo3")
 		}
 	}

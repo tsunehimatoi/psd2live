@@ -1,11 +1,7 @@
 package io.github.psd2live.ui.state
 
-import io.github.psd2live.rig.model.toUmamo
-
 import io.github.psd2live.core.finished
-import io.github.psd2live.rig.model.toUmamo
-import io.github.psd2live.rig.model.toUmamo
-import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.core.idRenames
 import io.github.psd2live.core.withRigEdits
 import io.github.psd2live.core.authoredMasksOf
@@ -625,7 +621,7 @@ class PSD2LiveViewModel : AutoCloseable {
         val ids = withContext(Dispatchers.Default) {
             round.keys.filter { id ->
                 val edit = start.rigEdits.simEdits.firstOrNull { it.id == id && it.enabled } ?: return@filter false
-                round.getValue(id) || edit.bake == null || io.github.psd2live.algorithms.simulation.SimBake.stale(model.rig.puppet.toUmamo(), edit)
+                round.getValue(id) || edit.bake == null || io.github.psd2live.algorithms.simulation.SimBake.stale(RigIrMapper.toIr(model.rig.puppet), edit)
             }
         }
         if (ids.isEmpty()) return
@@ -680,7 +676,7 @@ class PSD2LiveViewModel : AutoCloseable {
             // The rig the round started on needs no check; on a newer one each bake must still match its setup.
             val changed = if (puppet === baked) emptySet() else withContext(Dispatchers.Default) {
                 present.filter { (id, bake) ->
-                    bake.fingerprint != io.github.psd2live.algorithms.simulation.SimBake.fingerprint(puppet.toUmamo(), head.rigEdits.simEdits.first { it.id == id })
+                    bake.fingerprint != io.github.psd2live.algorithms.simulation.SimBake.fingerprint(RigIrMapper.toIr(puppet), head.rigEdits.simEdits.first { it.id == id })
                 }.keys
             }
             changed.forEach { id -> simBakeQueue[id] = round.getValue(id) || simBakeQueue[id] == true }

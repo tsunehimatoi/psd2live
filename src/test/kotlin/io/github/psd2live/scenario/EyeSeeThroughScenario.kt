@@ -10,9 +10,10 @@ import io.github.psd2live.document.WorkspaceSettingsCodec
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.format.cmo3.Cmo3
-import org.umamo.format.cmo3.model.custom.CModelSource
-import org.umamo.interop.cmo3.Cmo3Import
+import io.github.psd2live.rig.model.RigIrMapper
+import io.github.psd2live.targets.cubism.cmo3.Cmo3Import
+import io.github.psd2live.targets.cubism.cmo3.format.Cmo3
+import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource
 import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.FormChannel
 import io.github.psd2live.rig.model.OrgChild
@@ -92,7 +93,7 @@ class EyeSeeThroughScenario {
 		expect("moc3", bang.invertMask && bang.maskedBy.map { it.raw }.toSet() == (whites + lashes).toSet() &&
 			moc3.drawables.single { it.id.raw == window }.maskedBy == bang.maskedBy) { "the moc3 bangs: ${bang.maskedBy} inverted ${bang.invertMask}" }
 		val cmo3 = export("cmo3").single { it.toString().endsWith(".cmo3") }
-		val readBack = step("read the cmo3 back") { Cmo3Import.fromModelSource(Cmo3.read(Files.readAllBytes(cmo3)).root as CModelSource) }
+		val readBack = step("read the cmo3 back") { RigIrMapper.fromIr(Cmo3Import.fromModelSource(Cmo3.read(Files.readAllBytes(cmo3)).root as CModelSource)) }
 		val written = readBack.drawables.single { it.id.raw == hair }
 		expect("cmo3", written.invertMask && written.maskedBy.map { it.raw }.toSet() == (whites + lashes).toSet() &&
 			readBack.drawables.any { it.id.raw == window }) { "the cmo3 bangs: ${written.maskedBy} inverted ${written.invertMask}" }

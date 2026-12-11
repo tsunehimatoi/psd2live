@@ -2,8 +2,6 @@ package io.github.psd2live.application
 
 import io.github.psd2live.algorithms.simulation.*
 import io.github.psd2live.rig.model.RigIrMapper
-import io.github.psd2live.rig.model.toRig
-import io.github.psd2live.rig.model.toUmamo
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.*
@@ -100,10 +98,10 @@ internal object WorkspaceModifierSimulation {
                 next = next.copy(pendingWeightEdits = next.pendingWeightEdits - instance.id)
             }
             val fingerprint = RigModifierInput.simulationFingerprint(upstream, source)
-            val weighted = RigSimulationWeights.apply(model.rig.puppet.toUmamo(), instance.config).toRig()
+            val weighted = RigIrMapper.fromIr(RigSimulationWeights.apply(RigIrMapper.toIr(model.rig.puppet), instance.config))
             val availableMotions = upstream.clips.mapTo(HashSet()) { it.id }
             if (source.trainingClips.keys.any { it !in availableMotions }) continue
-            if (source.bake != null && !SimBake.stale(weighted.toUmamo(), source) &&
+            if (source.bake != null && !SimBake.stale(RigIrMapper.toIr(weighted), source) &&
                 RigModifierInput.simulationMatches(upstream, source, instance.inputFingerprint)) {
                 if (instance.inputFingerprint != fingerprint) next = next.update(instance.id) { it.copy(inputFingerprint = fingerprint) }
                 continue
@@ -112,7 +110,7 @@ internal object WorkspaceModifierSimulation {
             require(source.autoBake) { "${instance.id}: simulation needs a valid bake; enable automatic baking before updating it" }
             SimAuthoring.validate(weighted, source)
             require(source.inputs.isNotEmpty()) { "${instance.id}: simulation needs existing input parameters before baking" }
-            val bake = RigBuildProfile.stage("modifier simulation: bake") { SimBaker.bake(weighted.toUmamo(), source.copy(bake = null), SimBaker.Options(
+            val bake = RigBuildProfile.stage("modifier simulation: bake") { SimBaker.bake(RigIrMapper.toIr(weighted), source.copy(bake = null), SimBaker.Options(
                 physicsFps = overlay.physicsFps,
                 progress = { work.progress(it, "Baking simulation: ${instance.id}") },
                 cancelled = { work.checkpoint(); false },

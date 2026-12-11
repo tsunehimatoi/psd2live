@@ -12,9 +12,10 @@ import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.tools.Renderer
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.format.cmo3.Cmo3
-import org.umamo.format.cmo3.model.custom.CModelSource
-import org.umamo.interop.cmo3.Cmo3Import
+import io.github.psd2live.rig.model.RigIrMapper
+import io.github.psd2live.targets.cubism.cmo3.Cmo3Import
+import io.github.psd2live.targets.cubism.cmo3.format.Cmo3
+import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource
 import io.github.psd2live.rig.model.RigDeformationEvaluator
 import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.ParameterId
@@ -22,7 +23,6 @@ import io.github.psd2live.rig.model.PuppetModel
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
-import io.github.psd2live.rig.model.toRig
 
 class DepthSplitTest {
     @TempDir lateinit var temp: Path
@@ -90,7 +90,7 @@ class DepthSplitTest {
         reopen()
         checkSlices()
         val cmo3 = export("cmo3").single { it.toString().endsWith(".cmo3") }
-        val readback = Cmo3Import.fromModelSource(Cmo3.read(Files.readAllBytes(cmo3)).root as CModelSource).toRig()
+        val readback = RigIrMapper.fromIr(Cmo3Import.fromModelSource(Cmo3.read(Files.readAllBytes(cmo3)).root as CModelSource))
         checkGeometry(readback)
     }
 

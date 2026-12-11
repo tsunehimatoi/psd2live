@@ -16,7 +16,6 @@ import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.document.art.SourceArt
 import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.ParameterId
-import io.github.psd2live.rig.model.toUmamo
 
 /** Raw PSD export keeps its public IDs when a preset is evaluated as explicit modifiers. */
 internal class CliPresetBindings(private val source: RigGenerationSource.Analyses, val config: PipelineConfig) {
@@ -32,7 +31,7 @@ internal class CliPresetBindings(private val source: RigGenerationSource.Analyse
     fun bindings(model: RigPreviewModel, stack: RigModifierStack): RigModifierStack {
         val hierarchy = RigBuilder.rigContext(source.geometry, config, neutralScaffold = true).deformers
             .associate { "shared/deformer:${it.id.raw}" to it.id.raw }
-        val parts = ScaffoldParts.build(emptyList()) { it }.parts.associate { "shared/part:${it.id.raw}" to it.id.raw }
+        val parts = ScaffoldParts.build(emptyList()) { it }.parts.associate { "shared/part:${it.id}" to it.id }
         val lips = source.geometry.layers.mapNotNull { it.source as? MouthLipLayer }.groupBy { it.ownerId }
         val layerByMesh = model.baseRig.ownLayerIdByDrawableId
         val available = StandardParameters.all.mapTo(HashSet()) { it.id.raw } + chains.flatMap { it.parameters.keys }
@@ -48,7 +47,7 @@ internal class CliPresetBindings(private val source: RigGenerationSource.Analyse
                     for (lip in lips[layerByMesh[target.id]].orEmpty()) {
                         val mesh = "${target.id}_lip_${lip.side}"
                         val slot = "${target.id}:${lip.side}"
-                        val path = MouthOutlineOwner.pathId(DrawableId(mesh).toUmamo(), "lip")
+                        val path = MouthOutlineOwner.pathId(mesh, "lip")
                         put("mouth-lip:$slot", mesh)
                         put("mouth-art:$slot", lip.id.raw)
                         put("mouth-path:$slot:$path", path)

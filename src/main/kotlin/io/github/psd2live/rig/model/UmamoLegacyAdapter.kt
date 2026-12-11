@@ -3,12 +3,14 @@ package io.github.psd2live.rig.model
 import io.github.psd2live.document.ParameterKind
 import io.github.psd2live.document.RuntimeFeature
 import io.github.psd2live.document.RuntimeTarget
-import org.umamo.interop.ExportNotice
-import org.umamo.interop.cmo3FileFormatVersion
-import org.umamo.interop.cmo3TargetVersionNo
-import org.umamo.interop.moc3.export.Moc3VersionDowngrade
-import org.umamo.interop.mocVersion
-import org.umamo.render.canvasToParentSpaceFor
+import io.github.psd2live.format.eval.canvasToParentSpaceFor as irCanvasToParentSpaceFor
+import io.github.psd2live.format.eval.restMeshesToCanvasSpace as irRestMeshesToCanvasSpace
+import io.github.psd2live.targets.cubism.ExportNotice as CubismExportNotice
+import io.github.psd2live.targets.cubism.RuntimeTarget as CubismRuntimeTarget
+import io.github.psd2live.targets.cubism.cmo3FileFormatVersion
+import io.github.psd2live.targets.cubism.cmo3TargetVersionNo
+import io.github.psd2live.targets.cubism.moc3.export.Moc3VersionDowngrade
+import io.github.psd2live.targets.cubism.mocVersion
 import org.umamo.render.eval.CpuDeformationEvaluator
 import org.umamo.render.eval.DeformPathMetrics
 import org.umamo.render.eval.DeformedGeometry as UmamoDeformedGeometry
@@ -24,7 +26,6 @@ import org.umamo.render.eval.warpBlendDeltas
 import org.umamo.render.puppet.compositeReference
 import org.umamo.render.puppet.packedAlphaModeOf
 import org.umamo.render.puppet.packedColorModeOf
-import org.umamo.render.restMeshesToCanvasSpace
 import org.umamo.runtime.model.AlphaBlendMode as UmamoAlphaBlendMode
 import org.umamo.runtime.model.ArtSource as UmamoArtSource
 import org.umamo.runtime.model.ArtSourceId as UmamoArtSourceId
@@ -738,14 +739,16 @@ fun deformPathCanvasScaleRig(model: PuppetModel, drawable: Drawable): Float =
 fun restMeshesToCanvasSpaceRig(
 	model: PuppetModel,
 	initialPoseOverrides: Map<ParameterId, Float> = emptyMap(),
-): PuppetModel = restMeshesToCanvasSpace(model.toUmamo(), initialPoseOverrides.toUmamoPose()).toRig()
+): PuppetModel = RigIrMapper.fromIr(
+	irRestMeshesToCanvasSpace(RigIrMapper.toIr(model), RigIrMapper.poseToIr(initialPoseOverrides)),
+)
 
 fun canvasToParentSpaceForRig(
 	puppet: PuppetModel,
 	initialPoseOverrides: Map<ParameterId, Float> = emptyMap(),
 ): (DrawableId, FloatArray) -> FloatArray? {
-	val delegate = canvasToParentSpaceFor(puppet.toUmamo(), initialPoseOverrides.toUmamoPose())
-	return { id, points -> delegate(id.toUmamo(), points) }
+	val delegate = irCanvasToParentSpaceFor(RigIrMapper.toIr(puppet), RigIrMapper.poseToIr(initialPoseOverrides))
+	return { id, points -> delegate(id.raw, points) }
 }
 
 class RigMeshBlendContribution(
@@ -816,21 +819,23 @@ fun packedAlphaModeRig(mode: AlphaBlendMode): Int = packedAlphaModeOf(mode.toUma
 fun compositeReferenceRig(src: FloatArray, dst: FloatArray, blend: BlendMode, alphaBlend: AlphaBlendMode): FloatArray =
 	compositeReference(src, dst, blend.toUmamo(), alphaBlend.toUmamo())
 
-fun RuntimeTarget.mocVersionRig() = toUmamo().mocVersion()
-fun RuntimeTarget.cmo3TargetVersionNoRig(): Int = toUmamo().cmo3TargetVersionNo()
-fun RuntimeTarget.cmo3FileFormatVersionRig(): String = toUmamo().cmo3FileFormatVersion()
+private fun RuntimeTarget.toCubismTarget(): CubismRuntimeTarget = CubismRuntimeTarget.valueOf(name)
+
+fun RuntimeTarget.mocVersionRig() = toCubismTarget().mocVersion()
+fun RuntimeTarget.cmo3TargetVersionNoRig(): Int = toCubismTarget().cmo3TargetVersionNo()
+fun RuntimeTarget.cmo3FileFormatVersionRig(): String = toCubismTarget().cmo3FileFormatVersion()
 
 class RigFeatureNotice(val feature: RuntimeFeature, val subjects: List<String>)
 
 fun stripForMoc3NoticesRig(puppet: PuppetModel, target: RuntimeTarget): List<RigFeatureNotice> =
-	Moc3VersionDowngrade.strip(puppet.toUmamo(), target.mocVersionRig()).notices
-		.filterIsInstance<ExportNotice.FeatureStripped>()
-		.map { RigFeatureNotice(it.feature.toRig(), it.subjects) }
+	Moc3VersionDowngrade.strip(RigIrMapper.toIr(puppet), target.mocVersionRig()).notices
+		.filterIsInstance<CubismExportNotice.FeatureStripped>()
+		.map { RigFeatureNotice(RuntimeFeature.valueOf(it.feature.name), it.subjects) }
 
 fun stripForCmo3NoticesRig(puppet: PuppetModel, target: RuntimeTarget): List<RigFeatureNotice> =
-	Moc3VersionDowngrade.stripForCmo3(puppet.toUmamo(), target.toUmamo()).notices
-		.filterIsInstance<ExportNotice.FeatureStripped>()
-		.map { RigFeatureNotice(it.feature.toRig(), it.subjects) }
+	Moc3VersionDowngrade.stripForCmo3(RigIrMapper.toIr(puppet), target.toCubismTarget()).notices
+		.filterIsInstance<CubismExportNotice.FeatureStripped>()
+		.map { RigFeatureNotice(RuntimeFeature.valueOf(it.feature.name), it.subjects) }
 
 fun BlendWeightLimit.toUmamo(): UmamoBlendWeightLimit =
 	UmamoBlendWeightLimit(parameterId.toUmamo(), points.map { UmamoBlendWeightLimitPoint(it.value, it.weight) })

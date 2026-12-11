@@ -18,7 +18,7 @@ import io.github.psd2live.rig.model.RigDeformedGeometry
 import io.github.psd2live.rig.model.Drawable
 import io.github.psd2live.rig.model.DrawableMesh
 import io.github.psd2live.rig.model.PuppetModel
-import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.RigIrMapper
 import kotlin.math.hypot
 
 /**
@@ -100,7 +100,7 @@ internal class SimulationTextureDirectionTool(private val editor: CanvasEditor) 
 			val drawable = puppet.drawables.firstOrNull { it.id.raw == meshId } ?: return@mapNotNull null
 			val mesh = drawable.mesh?.takeIf { it.indices.size >= 3 } ?: return@mapNotNull null
 			val positions = geometry.worldPositions[drawable.id] ?: return@mapNotNull null
-			val topology = SimTextureDirections.topology(mesh.toUmamo())
+			val topology = SimTextureDirections.topology(RigIrMapper.drawableMeshToIr(mesh))
 			val saved = savedByMesh[meshId]
 			val valid = saved == null || SimulationTextureDirectionGeometry.topologyMatches(saved, mesh)
 			TargetMesh(drawable, mesh, positions, topology, saved, valid)

@@ -20,7 +20,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
-import io.github.psd2live.rig.model.toRig
+import io.github.psd2live.rig.model.ParameterId
 
 /** A mouth drawn in layers: each layer follows the lips its own way, and the names that say which layer is which. */
 class MouthLayersTest {
@@ -259,7 +259,7 @@ class MouthLayersTest {
 		assertEquals(0f, companion.opacity)
 		assertTrue(companion.maskedBy.isEmpty())
 		assertTrue(tongue.maskedBy.isNotEmpty())
-		val binding = companion.blendShapes.single { it.parameterId == MouthRig.TONGUE_OUT.toRig() }
+		val binding = companion.blendShapes.single { it.parameterId == ParameterId(MouthRig.TONGUE_OUT) }
 		assertTrue(binding.forms.filterNotNull().all { it.opacity > 0f })
 		assertTrue(tongue.channelGrids.gridsByChannel[io.github.psd2live.rig.model.FormChannel.OPACITY]?.axes?.none { it.parameterId == StandardParameters.MOUTH_OPEN } != false)
 		val rebuilt = PSD2LivePipeline().buildPreview(source, preview.config)
@@ -312,7 +312,7 @@ class MouthLayersTest {
 		assertTrue(companion.id.raw in preview.rig.copiedDrawableIds)
 		val evaluator = io.github.psd2live.rig.model.RigDeformationEvaluator()
 		val rest = evaluator.evaluate(preview.rig.puppet, emptyMap())
-		val extended = evaluator.evaluate(preview.rig.puppet, mapOf(MouthRig.TONGUE_OUT.toRig() to 1f))
+		val extended = evaluator.evaluate(preview.rig.puppet, mapOf(ParameterId(MouthRig.TONGUE_OUT) to 1f))
 		assertEquals(0f, rest.opacity.getValue(companion.id))
 		assertTrue(extended.opacity.getValue(companion.id) > 0f)
 		assertTrue(!rest.worldPositions.getValue(companion.id).contentEquals(extended.worldPositions.getValue(companion.id)))

@@ -1,15 +1,15 @@
 package io.github.psd2live.tools
-import io.github.psd2live.rig.model.toRig
+import io.github.psd2live.rig.model.RigIrMapper
 
-import org.umamo.format.cmo3.Cmo3
-import org.umamo.format.cmo3.model.custom.CModelSource
-import org.umamo.format.cmo3.model.gen.CParameterSource
-import org.umamo.format.cmo3.model.gen.CParameterSourceSet
-import org.umamo.format.cmo3.model.gen.CPhysicsInput
-import org.umamo.format.cmo3.model.gen.CPhysicsOutput
-import org.umamo.format.cmo3.model.gen.CPhysicsSettingsSource
-import org.umamo.format.cmo3.model.gen.CPhysicsSettingsSourceSet
-import org.umamo.interop.cmo3.Cmo3Import
+import io.github.psd2live.targets.cubism.cmo3.Cmo3Import
+import io.github.psd2live.targets.cubism.cmo3.format.Cmo3
+import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource
+import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CParameterSource
+import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CParameterSourceSet
+import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CPhysicsInput
+import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CPhysicsOutput
+import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CPhysicsSettingsSource
+import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CPhysicsSettingsSourceSet
 import io.github.psd2live.rig.model.RigDeformationEvaluator
 import io.github.psd2live.rig.model.RigDeformedGeometry
 import io.github.psd2live.rig.model.Deformer
@@ -57,7 +57,7 @@ class ModelProfileTool {
 		val out = output("model-profile")
 		for (file in files) {
 			val source = Cmo3.read(file).root as CModelSource
-			val model = Cmo3Import.fromModelSource(source).toRig()
+			val model = RigIrMapper.fromIr(Cmo3Import.fromModelSource(source))
 			File(out, file.nameWithoutExtension + ".txt").writeText(describe(model))
 			silhouettes(model, File(out, file.nameWithoutExtension + ".png"))
 			File(out, file.nameWithoutExtension + "-physics.txt").writeText(physics(source))

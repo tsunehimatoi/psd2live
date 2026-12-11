@@ -1,6 +1,5 @@
 package io.github.psd2live.tools
-import io.github.psd2live.rig.model.toUmamoPose
-import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.RigIrMapper
 
 import io.github.psd2live.core.applyTo
 import io.github.psd2live.core.PSD2LivePipeline
@@ -47,12 +46,12 @@ class SimBakeProfileTool {
 		println("sim-profile: vertices ${world.size / 2}, drawables ${model.drawables.size}, inputs ${edit.inputs.map { it.parameter }}")
 
 		// The raw step: drive alone, and drive plus the residual the bake records each frame.
-		val uModel = model.toUmamo()
+		val uModel = RigIrMapper.toIr(model)
 		val scene = SimScene.build(uModel, edit).also { it.calibrate(uModel); it.reset(uModel, emptyMap()) }
 		val pose = HashMap<ParameterId, Float>()
 		fun frames(n: Int, block: (Int) -> Unit): Double { val t = System.nanoTime(); repeat(n) { block(it) }; return (System.nanoTime() - t) / 1e6 / n }
-		repeat(200) { pose[ParameterId("ParamAngleX")] = 20f * kotlin.math.sin(it * 0.1f); scene.drive(uModel, pose.toUmamoPose(), 1f / 60f) }
-		val drive = frames(600) { pose[ParameterId("ParamAngleX")] = 20f * kotlin.math.sin(it * 0.1f); scene.drive(uModel, pose.toUmamoPose(), 1f / 60f) }
+		repeat(200) { pose[ParameterId("ParamAngleX")] = 20f * kotlin.math.sin(it * 0.1f); scene.drive(uModel, RigIrMapper.poseToIr(pose), 1f / 60f) }
+		val drive = frames(600) { pose[ParameterId("ParamAngleX")] = 20f * kotlin.math.sin(it * 0.1f); scene.drive(uModel, RigIrMapper.poseToIr(pose), 1f / 60f) }
 		println("sim-profile: drive %.3f ms/frame (%.0f fps)".format(drive, 1000 / drive))
 
 		val method = SimBaker.Method.valueOf(setting("PSD2LIVE_BAKE_METHOD", "dof").uppercase())

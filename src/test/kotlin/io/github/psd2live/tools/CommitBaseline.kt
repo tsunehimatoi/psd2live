@@ -1,5 +1,5 @@
 package io.github.psd2live.tools
-import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.RigIrMapper
 
 import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.swing.*
@@ -27,7 +27,7 @@ import io.github.psd2live.project.config
 import io.github.psd2live.targets.cubism.Moc3Target
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
-import org.umamo.interop.moc3.Moc3Sidecars
+import io.github.psd2live.targets.cubism.moc3.Moc3Sidecars
 import io.github.psd2live.rig.model.RigDeformationEvaluator
 import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.rig.model.VertexGroup
@@ -119,7 +119,7 @@ internal class CommitBaseline(private val sample: Sample, private val out: File,
 			overlay = overlay.copy(authoringJournal = overlay.authoringJournal + VertexGroupJournal.encode(pin))
 			overlay = SimAuthoring.put(overlay, overlay.applyTo(base), RigSimEdit("back", "Back hair", SimKind.HAIR, listOf(back.id.raw),
 				modes = 1, keys = 3, inputs = RigSimEdit.defaultInputs(base.parameters.mapTo(HashSet()) { it.id.raw }, SimKind.HAIR)))
-			val (bake, bakeMs) = timed { SimBaker.bake(SimAuthoring.unbakedModel(overlay, base, "back").toUmamo(), overlay.simEdits.single()) }
+			val (bake, bakeMs) = timed { SimBaker.bake(RigIrMapper.toIr(SimAuthoring.unbakedModel(overlay, base, "back")), overlay.simEdits.single()) }
 			overlay = SimAuthoring.withBake(overlay, "back", bake)
 			val documentA = skeletalDocument.copy(rigEdits = overlay)
 			val (modelA, buildAMs) = timed { builder.build(documentA) }
