@@ -36,8 +36,9 @@ class ModuleDependencyTest {
     }
 
     @Test fun neutralMitContractsCannotReferenceGplImplementations() {
-        for (module in listOf(":format-model", ":format-compile", ":algorithm-api")) {
-            assertTrue(closure(module).all { it in setOf(":format-model", ":format-compile", ":algorithm-api") }, module)
+        val allowed = setOf(":format-model", ":format-compile", ":algorithm-api", ":format-eval")
+        for (module in allowed) {
+            assertTrue(closure(module).all { it in allowed }, "$module: ${closure(module)}")
             val sources = root.resolve(module.removePrefix(":")).resolve("src/main/kotlin")
             val forbidden = Regex("""org\.umamo|io\.github\.psd2live\.(bridge|targets|core|project|application|algorithms)\b""")
             Files.walk(sources).use { paths ->

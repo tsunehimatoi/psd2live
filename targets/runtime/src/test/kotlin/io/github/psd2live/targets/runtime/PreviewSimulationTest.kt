@@ -1,7 +1,7 @@
-package io.github.psd2live.format.eval
+package io.github.psd2live.targets.runtime
 
+import io.github.psd2live.format.eval.P2lRuntime
 import io.github.psd2live.format.model.*
-import io.github.psd2live.targets.runtime.P2lrt
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
