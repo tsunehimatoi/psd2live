@@ -23,7 +23,7 @@ internal class RigModifierSource(
     copiedMeshes: Set<String> = emptySet(),
     private val materialBase: PuppetModel,
     internal val meshCache: PreviewMeshCache = PreviewMeshCache(),
-    internal val rawArtwork: org.umamo.format.art.SourceArt = analysis.source,
+    internal val rawArtwork: io.github.psd2live.document.art.SourceArt = analysis.source,
 ) {
     fun resolveRasters(input: RigIR, outputs: List<ModifierRasterOutput>, checkpoint: () -> Unit): RigIR =
         RigModifierRasterAssets.attach(input, outputs, config, checkpoint)

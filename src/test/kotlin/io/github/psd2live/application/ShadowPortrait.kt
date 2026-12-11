@@ -13,7 +13,7 @@ import java.awt.RenderingHints
 import java.awt.Shape
 import java.awt.geom.Ellipse2D
 import java.awt.image.BufferedImage
-import org.umamo.format.art.*
+import io.github.psd2live.document.art.*
 import org.umamo.runtime.model.RuntimeTarget
 
 internal fun shadowPortrait(scale: Int = 1): WorkspaceDocument {

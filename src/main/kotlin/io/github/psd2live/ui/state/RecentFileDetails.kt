@@ -9,7 +9,7 @@ import io.github.psd2live.ui.utils.rgbaImageBitmap
 import io.github.psd2live.ui.utils.toImageBitmapFast
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.umamo.format.psd.PsdThumbnail
+import io.github.psd2live.codec.psd.PsdThumbnail
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path

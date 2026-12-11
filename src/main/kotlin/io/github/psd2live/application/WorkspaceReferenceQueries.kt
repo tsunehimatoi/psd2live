@@ -2,7 +2,7 @@ package io.github.psd2live.application
 
 import io.github.psd2live.document.LayerCanvasRect
 import kotlinx.serialization.json.*
-import org.umamo.format.art.LayerRaster
+import io.github.psd2live.document.art.LayerRaster
 import kotlin.math.abs
 import kotlin.math.cbrt
 import kotlin.math.floor

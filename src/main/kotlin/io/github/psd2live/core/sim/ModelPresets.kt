@@ -9,7 +9,7 @@ import io.github.psd2live.document.SemanticTag
 import io.github.psd2live.core.VertexGroupJournal
 import io.github.psd2live.i18n.tr
 import kotlinx.serialization.json.*
-import org.umamo.format.art.LayerRaster
+import io.github.psd2live.document.art.LayerRaster
 import org.umamo.render.eval.CpuDeformationEvaluator
 import org.umamo.runtime.model.Drawable
 import org.umamo.runtime.model.DrawableMesh
@@ -187,7 +187,8 @@ object ModelPresets {
         val largest = layers.filter { it.semantic.tag in CLOTHING_TAGS }.maxOfOrNull { it.opaquePixels } ?: return null
         val worn = layers.filter { it.opaquePixels > 0 && it.opaquePixels >= largest * 0.05f }
         fun bounds(layer: ClassifiedLayer) =
-            ClothFit.clothBounds(layer.source.raster, layer.source.bounds.left.toFloat(), layer.source.bounds.top.toFloat(), alphaThreshold)
+            ClothFit.clothBounds(layer.source.raster.width, layer.source.raster.height, layer.source.raster.rgba,
+                layer.source.bounds.left.toFloat(), layer.source.bounds.top.toFloat(), alphaThreshold)
         val topBottom = worn.filter { it.semantic.tag == SemanticTag.TOPWEAR }.mapNotNull { bounds(it)?.get(3) }.maxOrNull()
         return worn.filter { it.semantic.tag == SemanticTag.BOTTOMWEAR }.mapNotNull { layer ->
             runCatching {
@@ -304,7 +305,8 @@ object ModelPresets {
                     SemanticTag.LEGWEAR -> ClothFit.Wear.LEGWEAR
                     else -> if (profile?.garment == Garment.TROUSERS) ClothFit.Wear.TROUSERS else ClothFit.Wear.SKIRT
                 }
-                Fit(ClothFit.analyze(source.raster, source.bounds.left.toFloat(), top, wear, profile?.waist ?: waist, alphaThreshold), profile)
+                Fit(ClothFit.analyze(source.raster.width, source.raster.height, source.raster.rgba,
+                    source.bounds.left.toFloat(), top, wear, profile?.waist ?: waist, alphaThreshold), profile)
             }.getOrNull()
         }
         val garments = LinkedHashMap<String, JsonObject>()

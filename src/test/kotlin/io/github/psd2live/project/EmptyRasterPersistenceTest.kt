@@ -6,9 +6,9 @@ import io.github.psd2live.history.WorkspaceHistoryTree
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.format.art.*
-import org.umamo.format.psd.PsdReader
-import org.umamo.format.psd.PsdWriter
+import io.github.psd2live.document.art.*
+import io.github.psd2live.codec.psd.PsdReader
+import io.github.psd2live.codec.psd.PsdWriter
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.zip.GZIPOutputStream

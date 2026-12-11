@@ -1,6 +1,6 @@
 package io.github.psd2live.application
 
-import org.umamo.format.art.LayerRaster
+import io.github.psd2live.document.art.LayerRaster
 import kotlin.math.*
 
 /** Measurements only. Island labels and boundaries are never used to create or split artwork. */

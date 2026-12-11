@@ -25,8 +25,8 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import org.umamo.format.art.LayerId
-import org.umamo.format.art.LayerRaster
+import io.github.psd2live.document.art.LayerId
+import io.github.psd2live.document.art.LayerRaster
 import org.umamo.runtime.model.ParameterGroupId
 import org.umamo.runtime.model.ParameterId
 import org.umamo.runtime.model.ParameterNode

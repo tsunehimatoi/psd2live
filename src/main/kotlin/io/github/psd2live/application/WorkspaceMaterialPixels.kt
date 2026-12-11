@@ -5,7 +5,7 @@ import io.github.psd2live.project.MaterialItem
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.core.RigPreviewModel
 import kotlinx.serialization.json.*
-import org.umamo.format.art.LayerRaster
+import io.github.psd2live.document.art.LayerRaster
 import java.awt.image.BufferedImage
 
 /**

@@ -12,7 +12,7 @@ import io.github.psd2live.format.model.MeshGeometry
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.document.WorkspaceSourceLayer
 import kotlinx.coroutines.*
-import org.umamo.format.art.*
+import io.github.psd2live.document.art.*
 import org.umamo.runtime.model.DrawableMesh
 import kotlin.test.*
 

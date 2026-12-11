@@ -2,7 +2,7 @@ package io.github.psd2live.core
 
 import io.github.psd2live.document.*
 import io.github.psd2live.i18n.tr
-import org.umamo.format.art.SourceGroup
+import io.github.psd2live.document.art.SourceGroup
 import org.umamo.runtime.model.Drawable
 import org.umamo.runtime.model.DrawableId
 import org.umamo.runtime.model.OrgChild

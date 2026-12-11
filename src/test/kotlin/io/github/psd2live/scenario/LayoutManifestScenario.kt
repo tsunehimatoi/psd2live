@@ -10,10 +10,10 @@ import io.github.psd2live.core.*
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.format.art.*
-import org.umamo.format.png.PngCodec
-import org.umamo.format.psd.PsdReader
-import org.umamo.format.raster.RasterImage
+import io.github.psd2live.document.art.*
+import io.github.psd2live.codec.image.PngCodec
+import io.github.psd2live.codec.psd.PsdReader
+import io.github.psd2live.document.art.RasterImage
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.zip.ZipEntry

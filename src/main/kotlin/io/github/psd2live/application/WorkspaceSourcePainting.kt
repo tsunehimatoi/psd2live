@@ -10,8 +10,8 @@ import io.github.psd2live.core.PaintSpace
 import io.github.psd2live.core.RasterPaintEngine
 import io.github.psd2live.core.RasterPaintShape
 import kotlinx.serialization.json.*
-import org.umamo.format.art.LayerBounds
-import org.umamo.format.art.LayerRaster
+import io.github.psd2live.document.art.LayerBounds
+import io.github.psd2live.document.art.LayerRaster
 import java.awt.image.BufferedImage
 import kotlin.math.floor
 

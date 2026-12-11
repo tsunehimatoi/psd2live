@@ -116,17 +116,17 @@ class MeshAlphaCoverageTest {
         } }
         val faintOnly = raster { x, y -> if (x in 8..23 && y in 8..23) 1 else 0 }
         val mainLayer = io.github.psd2live.document.WorkspaceSourceLayer(
-            id = org.umamo.format.art.LayerId("face"), name = "face", groupPath = "",
-            kind = org.umamo.format.art.SourceLayerKind.Raster, visible = true,
-            order = 1, bounds = org.umamo.format.art.LayerBounds(0, 0, 32, 32), opacity = 1f,
-            clipped = false, blend = org.umamo.format.art.LayerBlend.Normal,
-            channelMask = org.umamo.format.art.ChannelMask.ALL,
-            raster = org.umamo.format.art.LayerRaster(32, 32, pixels),
+            id = io.github.psd2live.document.art.LayerId("face"), name = "face", groupPath = "",
+            kind = io.github.psd2live.document.art.SourceLayerKind.Raster, visible = true,
+            order = 1, bounds = io.github.psd2live.document.art.LayerBounds(0, 0, 32, 32), opacity = 1f,
+            clipped = false, blend = io.github.psd2live.document.art.LayerBlend.Normal,
+            channelMask = io.github.psd2live.document.art.ChannelMask.ALL,
+            raster = io.github.psd2live.document.art.LayerRaster(32, 32, pixels),
             sourceAssetId = null, sourceSpatialReferenceId = null, derived = false,
         )
         val softLayer = mainLayer.copy(
-            id = org.umamo.format.art.LayerId("glow"), name = "glow", order = 0,
-            raster = org.umamo.format.art.LayerRaster(32, 32, faintOnly),
+            id = io.github.psd2live.document.art.LayerId("glow"), name = "glow", order = 0,
+            raster = io.github.psd2live.document.art.LayerRaster(32, 32, faintOnly),
         )
         val art = io.github.psd2live.document.WorkspaceSourceArt(32, 32, listOf(mainLayer, softLayer), emptyList())
         val off = PipelineConfig(meshOuterMargin = 0f, meshOnly = true, alphaThreshold = 8, atlasSize = 128, generatePhysics = false, exportMoc3 = false)

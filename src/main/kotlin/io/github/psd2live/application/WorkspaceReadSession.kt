@@ -8,7 +8,7 @@ import io.github.psd2live.core.PhysicsCatalog
 import io.github.psd2live.core.*
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
-import org.umamo.format.art.isEffectivelyVisible
+import io.github.psd2live.document.art.isEffectivelyVisible
 import org.umamo.runtime.model.Deformer
 import org.umamo.runtime.model.FormChannel
 import org.umamo.runtime.model.PuppetModel

@@ -9,7 +9,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.umamo.edit.MeshManualOps
 import org.umamo.edit.MeshTopology
-import org.umamo.format.art.*
+import io.github.psd2live.document.art.*
 import org.umamo.runtime.model.DrawableMesh
 import kotlin.math.*
 import kotlin.test.*

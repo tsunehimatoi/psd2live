@@ -4,7 +4,7 @@ import io.github.psd2live.document.*
 import io.github.psd2live.core.PreviewRenderer
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
-import org.umamo.format.art.*
+import io.github.psd2live.document.art.*
 import java.awt.RenderingHints
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
@@ -190,6 +190,6 @@ internal object WorkspaceMaterialQueries {
         val art = layers(library, id, state.canvasWidth, state.canvasHeight)
         // Painter's order: bottom first.
         val ordered = art.layers.sortedByDescending { it.order }
-        return org.umamo.format.psd.PsdWriter.write(art.widthPx, art.heightPx, ordered, art.groups, fitToBounds = true) to ordered.size
+        return io.github.psd2live.codec.psd.PsdWriter.write(art.widthPx, art.heightPx, ordered, art.groups, fitToBounds = true) to ordered.size
     }
 }

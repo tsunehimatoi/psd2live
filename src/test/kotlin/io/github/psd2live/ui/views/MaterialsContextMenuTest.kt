@@ -5,7 +5,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.input.pointer.*
 import io.github.psd2live.project.*
 import kotlinx.coroutines.*
-import org.umamo.format.art.LayerRaster
+import io.github.psd2live.document.art.LayerRaster
 import kotlin.test.*
 
 @OptIn(ExperimentalComposeUiApi::class)

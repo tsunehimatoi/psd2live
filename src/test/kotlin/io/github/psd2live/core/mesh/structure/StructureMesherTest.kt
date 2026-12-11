@@ -5,8 +5,8 @@ import io.github.psd2live.core.AdaptiveMeshGenerator
 import io.github.psd2live.document.MeshEdgeMode
 import io.github.psd2live.document.MeshSettings
 import io.github.psd2live.core.mesh.*
-import org.umamo.format.art.analyzeAlpha
-import org.umamo.format.art.simplified
+import io.github.psd2live.codec.art.analyzeAlpha
+import io.github.psd2live.codec.art.simplified
 import kotlin.math.*
 import kotlin.test.*
 

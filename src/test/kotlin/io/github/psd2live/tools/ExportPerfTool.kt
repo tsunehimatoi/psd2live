@@ -4,7 +4,7 @@ import io.github.psd2live.core.ExportService
 import io.github.psd2live.core.PSD2LivePipeline
 import io.github.psd2live.core.RigIrCompiler
 import io.github.psd2live.format.compile.Compiler
-import org.umamo.format.psd.PsdReader
+import io.github.psd2live.codec.psd.PsdReader
 import java.io.File
 import kotlin.test.Test
 

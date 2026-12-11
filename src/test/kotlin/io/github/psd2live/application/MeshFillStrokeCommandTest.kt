@@ -7,8 +7,8 @@ import io.github.psd2live.scenario.Studio
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.format.art.*
-import org.umamo.format.psd.PsdReader
+import io.github.psd2live.document.art.*
+import io.github.psd2live.codec.psd.PsdReader
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.math.hypot

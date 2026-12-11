@@ -6,10 +6,10 @@ import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.document.BaseChoice
 import io.github.psd2live.document.RigRecipe
 import io.github.psd2live.project.*
-import org.umamo.format.art.*
-import org.umamo.format.png.PngCodec
-import org.umamo.format.psd.PsdWriter
-import org.umamo.format.raster.RasterImage
+import io.github.psd2live.document.art.*
+import io.github.psd2live.codec.image.PngCodec
+import io.github.psd2live.codec.psd.PsdWriter
+import io.github.psd2live.document.art.RasterImage
 import java.nio.file.Files
 import java.nio.file.Path
 

@@ -4,13 +4,13 @@ import io.github.psd2live.document.*
 import io.github.psd2live.i18n.tr
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
-import org.umamo.format.art.SourceArt
-import org.umamo.format.art.isEffectivelyVisible
+import io.github.psd2live.document.art.SourceArt
+import io.github.psd2live.document.art.isEffectivelyVisible
 import kotlin.math.max
 
 object CharacterAnalyzer {
 	/** [layer] classified at canvas resolution ([CanvasDensity]): a dense layer is analysed through its canvas view. */
-	internal fun classify(layer: org.umamo.format.art.SourceLayer, config: PipelineConfig): ClassifiedLayer {
+	internal fun classify(layer: io.github.psd2live.document.art.SourceLayer, config: PipelineConfig): ClassifiedLayer {
 		val canvas = CanvasDensity.canvasLayer(layer)
 		val classified = LayerClassifier.classify(canvas, config.alphaThreshold)
 		val covered = if (config.meshAlphaCoverage && classified.opaquePixels == 0) LayerClassifier.classify(canvas, 1) else classified

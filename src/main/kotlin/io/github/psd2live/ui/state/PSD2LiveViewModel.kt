@@ -127,7 +127,7 @@ import io.github.psd2live.ui.PaintSession
 import io.github.psd2live.ui.views.sidebars
 import io.github.psd2live.ui.keyformAxesFor
 import io.github.psd2live.ui.EditHierarchyMode
-import org.umamo.format.art.SourceArt
+import io.github.psd2live.document.art.SourceArt
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path

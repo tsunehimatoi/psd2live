@@ -12,7 +12,7 @@ import kotlin.test.*
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.format.art.*
+import io.github.psd2live.document.art.*
 import org.umamo.render.eval.CpuDeformationEvaluator
 import org.umamo.runtime.model.*
 

@@ -5,7 +5,7 @@ import io.github.psd2live.algorithms.simulation.*
 import io.github.psd2live.document.transform
 import io.github.psd2live.core.sim.*
 import org.umamo.edit.VertexSource
-import org.umamo.format.art.SourceArt
+import io.github.psd2live.document.art.SourceArt
 import org.umamo.runtime.model.DrawableId
 import org.umamo.runtime.model.DrawableMesh
 import org.umamo.render.canvasToParentSpaceFor

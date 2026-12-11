@@ -6,7 +6,7 @@ import io.github.psd2live.project.MaterialItem
 import io.github.psd2live.project.MaterialKind
 import io.github.psd2live.project.WorkspaceDocument
 import kotlinx.serialization.json.*
-import org.umamo.format.art.LayerRaster
+import io.github.psd2live.document.art.LayerRaster
 import kotlin.math.abs
 import kotlin.math.cbrt
 import kotlin.math.ceil

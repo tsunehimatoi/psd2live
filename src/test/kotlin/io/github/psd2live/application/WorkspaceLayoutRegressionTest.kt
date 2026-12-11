@@ -7,7 +7,7 @@ import io.github.psd2live.project.*
 import io.github.psd2live.scenario.Characters
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
-import org.umamo.format.art.LayerRaster
+import io.github.psd2live.document.art.LayerRaster
 import kotlin.test.*
 
 class WorkspaceLayoutRegressionTest {
@@ -56,7 +56,7 @@ class WorkspaceLayoutRegressionTest {
         assertEquals(document.layout.layerMaterials["hair"], linked.layout.layerMaterials["face"])
     }
 
-    private fun WorkspaceDocument.withLayers(layers: List<org.umamo.format.art.SourceLayer>) =
+    private fun WorkspaceDocument.withLayers(layers: List<io.github.psd2live.document.art.SourceLayer>) =
         copy(source = WorkspaceSourceArt(source.widthPx, source.heightPx, layers, source.groups))
 
     private fun WorkspaceDocument.withRaster(layerId: String, raster: LayerRaster) = withLayers(source.layers.map {
@@ -78,7 +78,7 @@ class WorkspaceLayoutRegressionTest {
         assertSame(hairRaster, reconciled.layout.materials.item(hair)!!.raster)
         // A layer an edit adds is given a material of its own.
         val face = document.source.layers.single { it.id.raw == "face" }
-        val extra = (WorkspaceSourceLayer.copyOf(face, 0) as WorkspaceSourceLayer).copy(id = org.umamo.format.art.LayerId("extra"))
+        val extra = (WorkspaceSourceLayer.copyOf(face, 0) as WorkspaceSourceLayer).copy(id = io.github.psd2live.document.art.LayerId("extra"))
         val adopted = WorkspaceMaterialLinks.reconcile(document, document.withLayers(document.source.layers + extra))
         val item = adopted.layout.materials.item(adopted.layout.layerMaterials.getValue("extra"))!!
         assertEquals(WorkspaceMaterialLinks.LAYERS_FOLDER, adopted.layout.materials.folder(item.folderId!!)!!.name)
@@ -88,7 +88,7 @@ class WorkspaceLayoutRegressionTest {
         val art = Characters.head(false)
         val original = WorkspaceSourceLayer.copyOf(art.source.layers.single { it.id.raw == "face" }, 0) as WorkspaceSourceLayer
         fun layer(id: String, name: String = "Old prop", assetId: String = "asset-old") = original.copy(
-            id = org.umamo.format.art.LayerId(id), name = name, groupPath = "Props", sourceAssetId = assetId)
+            id = io.github.psd2live.document.art.LayerId(id), name = name, groupPath = "Props", sourceAssetId = assetId)
         val before = art.withLayers(listOf(layer("a"), layer("b"), layer("c", "A separate name"), layer("d", assetId = "asset-other")))
         // The earlier release made the first item's ID from the layer origin, even for a staged asset.
         val legacy = WorkspaceMaterialEdits.addLinked(before, "Layers", only = setOf("a"))

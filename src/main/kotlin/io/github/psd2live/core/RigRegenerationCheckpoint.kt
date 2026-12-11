@@ -6,7 +6,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import org.umamo.edit.withDrawablesDeleted
-import org.umamo.format.art.SourceArt
+import io.github.psd2live.document.art.SourceArt
 import org.umamo.runtime.model.DrawableId
 import org.umamo.runtime.model.PuppetModel
 import io.github.psd2live.core.legacy.RigGenerationFrames

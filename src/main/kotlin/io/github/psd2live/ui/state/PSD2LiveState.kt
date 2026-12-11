@@ -658,8 +658,8 @@ data class PSD2LiveState(
 	val drawOrderOverrides: Map<String, Float> = emptyMap(),
 	/** Durable parameter/keyform edits replayed after each generated-rig rebuild. */
 	val rigEdits: RigEditOverlay = RigEditOverlay.Empty,
-	val generationSource: org.umamo.format.art.SourceArt? = null,
-	val meshSource: org.umamo.format.art.SourceArt? = null,
+	val generationSource: io.github.psd2live.document.art.SourceArt? = null,
+	val meshSource: io.github.psd2live.document.art.SourceArt? = null,
 	/** Projection of the document's per-layer texture overrides; kept so GUI commits do not drop them. */
 	val textureOverrides: Map<String, io.github.psd2live.document.TextureOverride> = emptyMap(),
 	/** Projection of the document's Layout state (materials, user tags, generation); changed only through commands. */

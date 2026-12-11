@@ -7,7 +7,7 @@ import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.format.model.TileArt
 import io.github.psd2live.bridge.PuppetIr
 import java.util.concurrent.CancellationException
-import org.umamo.format.art.SourceArt
+import io.github.psd2live.document.art.SourceArt
 import org.umamo.runtime.model.PuppetModel
 
 internal data class ModifierBaseSnapshot(val key: List<Any>, val model: RigPreviewModel, val input: RigIR)

@@ -2,7 +2,7 @@ package io.github.psd2live.core
 
 import io.github.psd2live.document.*
 import io.github.psd2live.document.WorkspaceSourceLayer
-import org.umamo.format.art.*
+import io.github.psd2live.document.art.*
 import kotlin.test.Test
 import kotlin.test.assertEquals
 

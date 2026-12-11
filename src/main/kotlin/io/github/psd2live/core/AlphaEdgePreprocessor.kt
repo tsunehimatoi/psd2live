@@ -1,6 +1,6 @@
 package io.github.psd2live.core
 
-import org.umamo.format.art.BinaryAlphaMask
+import io.github.psd2live.codec.art.BinaryAlphaMask
 import kotlin.math.ceil
 
 /** Converts soft/feathered source alpha into the binary mask used to trace a mesh. */

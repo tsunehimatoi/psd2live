@@ -18,7 +18,7 @@ import io.github.psd2live.core.PreviewRenderer
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.document.CanvasViewport
 import io.github.psd2live.core.RigCanvasSupport
-import org.umamo.format.art.SourceLayer
+import io.github.psd2live.document.art.SourceLayer
 import org.umamo.runtime.model.ParameterId
 import java.awt.AlphaComposite
 import java.awt.BasicStroke

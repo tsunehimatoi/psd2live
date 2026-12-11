@@ -16,7 +16,7 @@ import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequestParams
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.format.art.LayerBounds
+import io.github.psd2live.document.art.LayerBounds
 import org.umamo.runtime.model.Deformer
 import org.umamo.runtime.model.PuppetModel
 import java.awt.image.BufferedImage

@@ -7,8 +7,8 @@ import io.github.psd2live.core.*
 import kotlinx.serialization.json.*
 import io.github.psd2live.core.sim.*
 import org.umamo.edit.withParameterDeleted
-import org.umamo.format.art.SourceArt
-import org.umamo.format.art.SourceLayer
+import io.github.psd2live.document.art.SourceArt
+import io.github.psd2live.document.art.SourceLayer
 import org.umamo.runtime.model.*
 
 /** One ordered candidate for source, classification and generation-mode changes. */

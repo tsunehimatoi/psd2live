@@ -2,8 +2,8 @@ package io.github.psd2live.core.modifier
 
 import io.github.psd2live.document.*
 import io.github.psd2live.core.*
-import org.umamo.format.art.SourceArt
-import org.umamo.format.art.LayerBlend
+import io.github.psd2live.document.art.SourceArt
+import io.github.psd2live.document.art.LayerBlend
 import org.umamo.runtime.model.*
 import java.text.Normalizer
 import java.util.Locale

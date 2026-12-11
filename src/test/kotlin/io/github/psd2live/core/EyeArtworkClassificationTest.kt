@@ -13,7 +13,7 @@ import io.github.psd2live.core.fit.EyeFitting
 import io.github.psd2live.core.fit.FittedEyes
 import io.github.psd2live.document.EyePartOverride
 import io.github.psd2live.document.WorkspaceSourceLayer
-import org.umamo.format.art.*
+import io.github.psd2live.document.art.*
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin

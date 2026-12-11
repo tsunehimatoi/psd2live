@@ -22,7 +22,7 @@ import org.umamo.runtime.model.DrawableId
 import org.umamo.runtime.model.OrgChild
 import org.umamo.runtime.model.PartGroupMode
 import org.umamo.runtime.model.RuntimeTarget
-import org.umamo.format.art.LayerId
+import io.github.psd2live.document.art.LayerId
 import java.nio.file.Path
 import java.util.prefs.Preferences
 import kotlin.test.*

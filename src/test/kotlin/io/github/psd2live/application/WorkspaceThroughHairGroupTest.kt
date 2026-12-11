@@ -9,10 +9,10 @@ import io.github.psd2live.format.compile.FrameSpec
 import io.github.psd2live.document.WorkspaceSourceArt
 import io.github.psd2live.project.WorkspaceSourceGroup
 import io.github.psd2live.scenario.Characters
-import org.umamo.format.art.LayerBlend
-import org.umamo.format.art.LayerBounds
-import org.umamo.format.art.LayerId
-import org.umamo.format.art.LayerRaster
+import io.github.psd2live.document.art.LayerBlend
+import io.github.psd2live.document.art.LayerBounds
+import io.github.psd2live.document.art.LayerId
+import io.github.psd2live.document.art.LayerRaster
 import org.umamo.runtime.model.BlendMode
 import org.umamo.runtime.model.Drawable
 import org.umamo.runtime.model.OrgChild

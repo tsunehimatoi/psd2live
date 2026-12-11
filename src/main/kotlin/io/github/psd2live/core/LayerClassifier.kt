@@ -1,7 +1,7 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*
-import org.umamo.format.art.SourceLayer
+import io.github.psd2live.document.art.SourceLayer
 import java.text.Normalizer
 import java.util.Locale
 
@@ -202,7 +202,7 @@ object LayerClassifier {
 	 */
 	private val alphaStats = java.util.Collections.synchronizedMap(java.util.WeakHashMap<ByteArray, AlphaStats>())
 
-	private fun alphaStats(raster: org.umamo.format.art.LayerRaster, alphaThreshold: Int): AlphaStats {
+	private fun alphaStats(raster: io.github.psd2live.document.art.LayerRaster, alphaThreshold: Int): AlphaStats {
 		alphaStats[raster.rgba]?.takeIf { it.width == raster.width && it.threshold == alphaThreshold }?.let { return it }
 		val rgba = raster.rgba
 		var minX = raster.width

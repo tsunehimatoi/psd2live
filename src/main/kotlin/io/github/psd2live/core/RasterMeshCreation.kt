@@ -2,7 +2,7 @@ package io.github.psd2live.core
 
 import kotlinx.serialization.json.*
 import org.umamo.runtime.model.*
-import org.umamo.format.art.LayerBounds
+import io.github.psd2live.document.art.LayerBounds
 
 /** Captures generated meshes once; replay resolves their pixels against the current atlas. */
 internal object RasterMeshCreation {

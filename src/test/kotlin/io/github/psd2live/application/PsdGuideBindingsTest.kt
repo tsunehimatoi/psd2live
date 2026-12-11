@@ -4,7 +4,7 @@ import io.github.psd2live.document.*
 import io.github.psd2live.core.*
 import io.github.psd2live.project.config
 import io.github.psd2live.scenario.Characters
-import org.umamo.format.art.SourceLayer
+import io.github.psd2live.document.art.SourceLayer
 import kotlin.test.*
 
 class PsdGuideBindingsTest {

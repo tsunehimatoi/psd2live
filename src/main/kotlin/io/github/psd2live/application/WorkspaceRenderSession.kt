@@ -6,8 +6,8 @@ import io.github.psd2live.project.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import org.umamo.format.art.SourceLayer
-import org.umamo.format.art.isEffectivelyVisible
+import io.github.psd2live.document.art.SourceLayer
+import io.github.psd2live.document.art.isEffectivelyVisible
 import java.awt.AlphaComposite
 import java.awt.RenderingHints
 import java.awt.image.BufferedImage

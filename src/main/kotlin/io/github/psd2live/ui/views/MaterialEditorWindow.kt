@@ -133,7 +133,7 @@ internal fun MaterialEditor(item: MaterialItem, state: PSD2LiveState, vm: PSD2Li
 		}
 	}
 	// The session follows the material: opened on it, and opened again when its pixels change while nothing waits.
-	var sessionBase by remember { mutableStateOf<org.umamo.format.art.LayerRaster?>(null) }
+	var sessionBase by remember { mutableStateOf<io.github.psd2live.document.art.LayerRaster?>(null) }
 	LaunchedEffect(base) {
 		val session = editor.paintSession
 		if (session == null || sessionBase !== base && !session.isDirty) {

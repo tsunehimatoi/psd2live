@@ -14,7 +14,7 @@ import org.umamo.runtime.model.DrawableId
 import org.umamo.runtime.model.PuppetModel
 import org.umamo.runtime.model.withDerivedRenderRoot
 import kotlinx.serialization.json.jsonObject
-import org.umamo.format.art.*
+import io.github.psd2live.document.art.*
 
 /** Restore independent raster assets before rebinding the authored checkpoint onto the live atlas. */
 internal object RigModifierRasterAssets {

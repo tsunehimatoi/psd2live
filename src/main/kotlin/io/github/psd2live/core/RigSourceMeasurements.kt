@@ -140,7 +140,7 @@ internal object RigSourceMeasurements {
 	/** A kept footprint, null for a layer whose mesh has no triangles. */
 	private class Footprint(val value: MeshFootprint?)
 
-	private fun adaptiveFootprint(adaptive: AdaptiveMeshGenerator.Result?, source: org.umamo.format.art.SourceLayer,
+	private fun adaptiveFootprint(adaptive: AdaptiveMeshGenerator.Result?, source: io.github.psd2live.document.art.SourceLayer,
 	                              rectangle: () -> MeshFootprint): MeshFootprint? {
 		// The renderer falls back to a rectangular mesh when adaptive triangulation fails.
 		if (adaptive == null) return rectangle()

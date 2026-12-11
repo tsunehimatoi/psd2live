@@ -1,10 +1,10 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.document.LayerCanvasRect
-import org.umamo.format.art.LayerBounds
-import org.umamo.format.art.LayerRaster
-import org.umamo.format.art.SourceLayer
-import org.umamo.format.art.isFullyTransparent
+import io.github.psd2live.document.art.LayerBounds
+import io.github.psd2live.document.art.LayerRaster
+import io.github.psd2live.document.art.SourceLayer
+import io.github.psd2live.document.art.isFullyTransparent
 import java.awt.Rectangle
 import java.awt.image.BufferedImage
 import kotlin.math.ceil

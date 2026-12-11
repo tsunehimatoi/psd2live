@@ -4,8 +4,8 @@ import io.github.psd2live.document.WorkspaceSourceArt
 import io.github.psd2live.document.WorkspaceSourceLayer
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.format.art.LayerBlend
-import org.umamo.format.psd.PsdReader
+import io.github.psd2live.document.art.LayerBlend
+import io.github.psd2live.codec.psd.PsdReader
 import org.umamo.runtime.model.BlendMode
 import org.umamo.runtime.model.DrawableId
 import java.nio.file.Files

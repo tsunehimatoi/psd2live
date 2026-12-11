@@ -148,7 +148,7 @@ class TextureSnapshot(private val view: WorkspaceTextureView) {
 	}
 
 	/** The raster [layerId]'s tile shows (at its tile size). */
-	fun tileRaster(layerId: String): org.umamo.format.art.LayerRaster? = view.tileRaster(layerId)
+	fun tileRaster(layerId: String): io.github.psd2live.document.art.LayerRaster? = view.tileRaster(layerId)
 
 	/** The page's canonical PNG; encoding a large page takes a while, so read it off the UI thread. */
 	fun pagePng(page: Int): ByteArray = view.pagePng(page)

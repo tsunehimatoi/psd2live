@@ -3,7 +3,7 @@ package io.github.psd2live.application
 import io.github.psd2live.document.*
 import io.github.psd2live.core.*
 import io.github.psd2live.i18n.tr
-import org.umamo.format.art.SourceArt
+import io.github.psd2live.document.art.SourceArt
 import java.nio.file.Path
 
 /** Source export is an application use case: it selects the CLI preset before target export. */

@@ -6,8 +6,8 @@ import io.github.psd2live.core.modifier.MouthVisibilityCustomization
 import io.github.psd2live.project.*
 import io.github.psd2live.scenario.Studio
 import io.github.psd2live.scenario.req
-import org.umamo.format.psd.PsdWriter
-import org.umamo.format.art.*
+import io.github.psd2live.codec.psd.PsdWriter
+import io.github.psd2live.document.art.*
 import org.umamo.format.moc3.Moc3
 import org.umamo.interop.moc3.import.Moc3Import
 import org.umamo.runtime.eval.scalarAt

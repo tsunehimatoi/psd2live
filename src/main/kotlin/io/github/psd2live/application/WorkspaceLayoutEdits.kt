@@ -4,8 +4,8 @@ import io.github.psd2live.document.*
 import io.github.psd2live.core.*
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
-import org.umamo.format.art.SourceArt
-import org.umamo.format.art.SourceLayer
+import io.github.psd2live.document.art.SourceArt
+import io.github.psd2live.document.art.SourceLayer
 
 /**
  * A layer's semantic tags and variant as pure candidate edits ([LayerTags]). The tags the generators read become the

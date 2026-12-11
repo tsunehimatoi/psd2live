@@ -1,6 +1,6 @@
 package io.github.psd2live.core
 
-import org.umamo.format.raster.RasterImage
+import io.github.psd2live.document.art.RasterImage
 import org.umamo.runtime.model.ArtSource
 import org.umamo.runtime.model.ArtSourceId
 import org.umamo.runtime.model.ArtSourceLayer

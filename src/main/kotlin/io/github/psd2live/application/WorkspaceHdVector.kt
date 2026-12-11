@@ -8,7 +8,7 @@ import io.github.psd2live.core.StableIds
 import io.github.psd2live.document.canvasRect
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
-import org.umamo.format.art.LayerRaster
+import io.github.psd2live.document.art.LayerRaster
 import java.io.IOException
 import java.util.Locale
 

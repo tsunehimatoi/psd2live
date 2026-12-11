@@ -10,7 +10,7 @@ import kotlin.math.hypot
 import kotlin.test.*
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.format.art.*
+import io.github.psd2live.document.art.*
 
 class InteriorHandlesTest {
 	@TempDir lateinit var directory: Path

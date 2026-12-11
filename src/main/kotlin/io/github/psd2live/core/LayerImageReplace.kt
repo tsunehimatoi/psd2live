@@ -4,8 +4,8 @@ import io.github.psd2live.document.*
 import io.github.psd2live.document.WorkspaceSourceArt
 import io.github.psd2live.document.WorkspaceSourceLayer
 import io.github.psd2live.document.canvasRect
-import org.umamo.format.art.LayerRaster
-import org.umamo.format.art.SourceArt
+import io.github.psd2live.document.art.LayerRaster
+import io.github.psd2live.document.art.SourceArt
 import kotlin.math.roundToInt
 
 /**

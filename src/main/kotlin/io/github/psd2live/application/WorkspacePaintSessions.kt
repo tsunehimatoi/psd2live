@@ -392,7 +392,7 @@ internal class WorkspacePaintSessions(private val runtime: WorkspaceRuntime<RigP
      * Commits material session [id] through [apply], which writes the frozen pixels to the document (as
      * `material_set_pixels`) and returns the result; the session then closes, or opens again for writing on failure.
      */
-    suspend fun commitMaterial(id: String, sessionState: String, apply: suspend (String, org.umamo.format.art.LayerRaster) -> WorkspaceMutationResult): WorkspaceMutationResult {
+    suspend fun commitMaterial(id: String, sessionState: String, apply: suspend (String, io.github.psd2live.document.art.LayerRaster) -> WorkspaceMutationResult): WorkspaceMutationResult {
         val session = get(id)
         val materialId = session.materialId?.takeIf { session.paintsMaterial } ?: throw IllegalArgumentException("Not a material paint session: $id")
         session.completed()?.let { return it }
@@ -406,7 +406,7 @@ internal class WorkspacePaintSessions(private val runtime: WorkspaceRuntime<RigP
                 if (a == 0) continue
                 rgba[i * 4] = (p shr 16).toByte(); rgba[i * 4 + 1] = (p shr 8).toByte(); rgba[i * 4 + 2] = p.toByte(); rgba[i * 4 + 3] = a.toByte()
             }
-            val result = apply(materialId, org.umamo.format.art.LayerRaster(image.width, image.height, rgba))
+            val result = apply(materialId, io.github.psd2live.document.art.LayerRaster(image.width, image.height, rgba))
             session.finish(result)
             currentCoroutineContext()[WorkspacePaintJobExecution]?.committed(result.compact())
             return result

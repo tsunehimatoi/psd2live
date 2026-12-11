@@ -6,8 +6,8 @@ import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.project.MutationAuthor
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
-import org.umamo.format.png.PngCodec
-import org.umamo.format.raster.RasterImage
+import io.github.psd2live.codec.image.PngCodec
+import io.github.psd2live.document.art.RasterImage
 import java.nio.file.Files
 import kotlin.test.Test
 

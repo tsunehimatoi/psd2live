@@ -49,7 +49,7 @@ internal object WorkspaceLayerEdits {
         val remaining = document.source.layers.filterNot { it.id.raw == id }
         // Its meshes, and the ones generated from it under derived IDs (mouth lip ribbons, legacy halves).
         val meshes = model.rig.layerIdByDrawableId.filter { (_, layer) -> layer == id || layer.startsWith("$id:") }.keys
-        fun without(source: org.umamo.format.art.SourceArt?) = source?.let { art ->
+        fun without(source: io.github.psd2live.document.art.SourceArt?) = source?.let { art ->
             if (art.layers.none { it.id.raw == id }) art else WorkspaceSourceArt(art.widthPx, art.heightPx, art.layers.filterNot { it.id.raw == id }, art.groups)
         }
         val candidate = document.copy(

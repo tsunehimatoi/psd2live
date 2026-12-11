@@ -1,8 +1,8 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*
-import org.umamo.format.art.SourceArt
-import org.umamo.format.art.SourceLayer
+import io.github.psd2live.document.art.SourceArt
+import io.github.psd2live.document.art.SourceLayer
 import java.awt.image.BufferedImage
 import java.nio.file.Path
 

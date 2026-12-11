@@ -7,7 +7,7 @@ import io.github.psd2live.core.modifier.RigModifierInstance
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
-import org.umamo.format.art.isEffectivelyVisible
+import io.github.psd2live.document.art.isEffectivelyVisible
 import org.umamo.runtime.eval.scalarAt
 import org.umamo.runtime.model.FormChannel
 import org.umamo.runtime.model.ParameterId

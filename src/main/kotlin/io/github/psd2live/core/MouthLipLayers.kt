@@ -2,7 +2,7 @@ package io.github.psd2live.core
 
 import io.github.psd2live.document.*
 import io.github.psd2live.i18n.tr
-import org.umamo.format.art.*
+import io.github.psd2live.document.art.*
 import kotlin.math.*
 
 /** Regenerated assets have stable independent IDs, so selection, visibility and mesh edits persist. */

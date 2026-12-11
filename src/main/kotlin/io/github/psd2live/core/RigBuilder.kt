@@ -44,8 +44,8 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import org.umamo.edit.withDeformerDeleted
 import org.umamo.edit.withParameterDeleted
-import org.umamo.format.art.LayerBlend
-import org.umamo.format.art.isEffectivelyVisible
+import io.github.psd2live.document.art.LayerBlend
+import io.github.psd2live.document.art.isEffectivelyVisible
 import org.umamo.runtime.model.BlendShapeBinding
 import org.umamo.runtime.model.MeshForm
 import org.umamo.runtime.model.BlendMode
@@ -806,7 +806,7 @@ object RigBuilder {
 			val neededIds = splitBaselineIds + config.rigEdits.calibrationLayerIds + resolution.partByLayer.keys
 			val originalLayers = inputAnalysis.source.layers.filter { it.id.raw in neededIds }
 			if (originalLayers.isNotEmpty()) {
-				val baselineSource = object : org.umamo.format.art.SourceArt {
+				val baselineSource = object : io.github.psd2live.document.art.SourceArt {
 					override val widthPx = inputAnalysis.source.widthPx
 					override val heightPx = inputAnalysis.source.heightPx
 					override val groups = inputAnalysis.source.groups
@@ -1014,7 +1014,7 @@ object RigBuilder {
 
 	/** A layer's metadata: everything about it the scaffold and the mesh stages read except its pixels. */
 	private data class LayerMeta(
-		val id: String, val name: String, val groupPath: String, val order: Int, val sourceBounds: org.umamo.format.art.LayerBounds,
+		val id: String, val name: String, val groupPath: String, val order: Int, val sourceBounds: io.github.psd2live.document.art.LayerBounds,
 		val semantic: LayerSemantic, val bounds: Bounds, val centroidX: Float, val centroidY: Float, val opaquePixels: Int,
 	)
 
@@ -1660,7 +1660,7 @@ object RigBuilder {
 		val neededIds = splitBaselineIds + config.rigEdits.calibrationLayerIds
 		val originalLayers = inputAnalysis.source.layers.filter { it.id.raw in neededIds }
 		if (originalLayers.isEmpty()) return emptyMap()
-		val baselineSource = object : org.umamo.format.art.SourceArt {
+		val baselineSource = object : io.github.psd2live.document.art.SourceArt {
 			override val widthPx = inputAnalysis.source.widthPx
 			override val heightPx = inputAnalysis.source.heightPx
 			override val groups = inputAnalysis.source.groups

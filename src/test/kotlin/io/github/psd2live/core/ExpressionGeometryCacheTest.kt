@@ -42,8 +42,8 @@ class ExpressionGeometryCacheTest {
                 val raster = layer.source.raster
                 val pixels = raster.rgba.copyOf()
                 for (y in 0 until raster.height step 2) for (x in 0 until raster.width) pixels[(y * raster.width + x) * 4 + 3] = 0
-                layer.copy(source = object : org.umamo.format.art.SourceLayer by layer.source {
-                    override val raster = org.umamo.format.art.LayerRaster(raster.width, raster.height, pixels)
+                layer.copy(source = object : io.github.psd2live.document.art.SourceLayer by layer.source {
+                    override val raster = io.github.psd2live.document.art.LayerRaster(raster.width, raster.height, pixels)
                 })
             }
         })

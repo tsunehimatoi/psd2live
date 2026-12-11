@@ -1,6 +1,6 @@
 package io.github.psd2live.core
 
-import org.umamo.format.art.LayerBounds
+import io.github.psd2live.document.art.LayerBounds
 import org.umamo.runtime.model.ArtSource
 import org.umamo.runtime.model.Drawable
 import org.umamo.runtime.model.DrawableId

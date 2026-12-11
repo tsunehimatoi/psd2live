@@ -4,7 +4,7 @@ import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.project.HistoryAnnotation
 import io.github.psd2live.project.ParameterSnapshot
 import io.github.psd2live.project.WorkspaceTaskSnapshot
-import org.umamo.format.art.SourceArt
+import io.github.psd2live.document.art.SourceArt
 import org.umamo.runtime.model.ParameterId
 
 /** Authored content as an application value; UI presentation and evaluated frames have no fields here. */

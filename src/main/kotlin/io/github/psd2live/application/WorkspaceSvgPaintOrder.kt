@@ -2,7 +2,7 @@ package io.github.psd2live.application
 
 import io.github.psd2live.application.WorkspaceVectorDrawing.descendants
 import io.github.psd2live.project.DrawingKit
-import org.umamo.format.art.LayerRaster
+import io.github.psd2live.document.art.LayerRaster
 import org.w3c.dom.Element
 
 /** A read-only prefix of the painter's order, in the full drawing's coordinate system. */

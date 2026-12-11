@@ -52,7 +52,7 @@ internal object WorkspaceDocumentEdits {
                 bakeSourceClipId)), model)
 
     /** [layerId] showing [raster] over its unchanged rectangle, as `layer_replace_image` does. */
-    fun replaceImage(document: WorkspaceDocument, model: RigPreviewModel, layerId: String, raster: org.umamo.format.art.LayerRaster,
+    fun replaceImage(document: WorkspaceDocument, model: RigPreviewModel, layerId: String, raster: io.github.psd2live.document.art.LayerRaster,
                      fit: WorkspaceImageFit = WorkspaceImageFit.STRETCH): WorkspaceDocument =
         WorkspaceTextureEdits.apply(document, model, WorkspaceTextureEdit.ReplaceImage(layerId, WorkspaceTextureImage.Raster(raster), fit, false))
 

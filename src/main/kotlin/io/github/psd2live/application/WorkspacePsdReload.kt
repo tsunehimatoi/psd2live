@@ -4,7 +4,7 @@ import io.github.psd2live.document.*
 import io.github.psd2live.core.*
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.project.*
-import org.umamo.format.art.SourceArt
+import io.github.psd2live.document.art.SourceArt
 
 /** Refresh external art without replacing the project or regenerating unaffected authored geometry. */
 internal object WorkspacePsdReload {
@@ -53,7 +53,7 @@ internal object WorkspacePsdReload {
                 if (hasPaintedPixels(current.raster)) {
                     val width = current.raster.width.coerceAtLeast(1)
                     val height = current.raster.height.coerceAtLeast(1)
-                    val empty = org.umamo.format.art.LayerRaster(width, height, ByteArray(width * height * 4))
+                    val empty = io.github.psd2live.document.art.LayerRaster(width, height, ByteArray(width * height * 4))
                     candidate = WorkspaceTextureEdits.apply(candidate, workingModel(candidate, model),
                         WorkspaceTextureEdit.ReplaceImage(layer.id.raw, WorkspaceTextureImage.Raster(empty)), checkpoint)
                 }
@@ -152,10 +152,10 @@ internal object WorkspacePsdReload {
         return WorkspaceMaterialLinks.reconcile(document, candidate)
     }
 
-    private fun samePixels(a: org.umamo.format.art.SourceLayer, b: org.umamo.format.art.SourceLayer) =
+    private fun samePixels(a: io.github.psd2live.document.art.SourceLayer, b: io.github.psd2live.document.art.SourceLayer) =
         a.raster.width == b.raster.width && a.raster.height == b.raster.height && a.raster.rgba.contentEquals(b.raster.rgba)
 
-    private fun hasPaintedPixels(raster: org.umamo.format.art.LayerRaster) =
+    private fun hasPaintedPixels(raster: io.github.psd2live.document.art.LayerRaster) =
         (3 until raster.rgba.size step 4).any { raster.rgba[it].toInt() != 0 }
 
     private fun workingModel(document: WorkspaceDocument, base: RigPreviewModel): RigPreviewModel {
@@ -176,22 +176,22 @@ internal object WorkspacePsdReload {
     }
 
     private fun syncLayerOrder(
-        layers: List<org.umamo.format.art.SourceLayer>,
+        layers: List<io.github.psd2live.document.art.SourceLayer>,
         incoming: SourceArt,
         overlay: RigEditOverlay,
-    ): List<org.umamo.format.art.SourceLayer> {
+    ): List<io.github.psd2live.document.art.SourceLayer> {
         val byId = layers.associateBy { it.id.raw }
         val incomingIds = incoming.layers.mapTo(HashSet()) { it.id.raw }
         if (layers.all { it.id.raw in incomingIds }) {
             return incoming.layers.mapNotNull { byId[it.id.raw] }
         }
         val replacements = ArtPrimitiveJournal.replacementLayers(overlay)
-        fun expand(id: String): List<org.umamo.format.art.SourceLayer> {
+        fun expand(id: String): List<io.github.psd2live.document.art.SourceLayer> {
             byId[id]?.let { return listOf(it) }
             return replacements[id]?.flatMap(::expand).orEmpty()
         }
         val placed = LinkedHashSet<String>()
-        val ordered = mutableListOf<org.umamo.format.art.SourceLayer>()
+        val ordered = mutableListOf<io.github.psd2live.document.art.SourceLayer>()
         for (layer in incoming.layers) {
             for (item in expand(layer.id.raw)) {
                 if (placed.add(item.id.raw)) ordered += item
@@ -206,6 +206,6 @@ internal object WorkspacePsdReload {
         }
     }
 
-    private fun shown(layer: org.umamo.format.art.SourceLayer, groups: List<org.umamo.format.art.SourceGroup>) = layer.visible &&
+    private fun shown(layer: io.github.psd2live.document.art.SourceLayer, groups: List<io.github.psd2live.document.art.SourceGroup>) = layer.visible &&
         groups.none { !it.visible && (layer.groupPath == it.path || layer.groupPath.startsWith(it.path + "/")) }
 }

@@ -319,8 +319,8 @@ data class PipelineConfig(
 	/** Durable Agent/editor changes replayed over every generated base rig and retained on export. */
 	val rigEdits: RigEditOverlay = RigEditOverlay.Empty,
 	/** Optional immutable generation input; textures still come from the current source artwork. */
-	val generationSource: org.umamo.format.art.SourceArt? = null,
-	val meshSource: org.umamo.format.art.SourceArt? = null,
+	val generationSource: io.github.psd2live.document.art.SourceArt? = null,
+	val meshSource: io.github.psd2live.document.art.SourceArt? = null,
 	/** The stored atlas budget (`atlas` setting); null keeps [atlasSize] and [texturePadding] with the default page count. */
 	val atlasBudget: AtlasBudget? = null,
 	/** Per-layer texture density, lock and pin by source layer ID ([AtlasLayout]). */

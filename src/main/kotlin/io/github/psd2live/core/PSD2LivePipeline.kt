@@ -9,13 +9,13 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import org.umamo.format.cmo3.Cmo3
 import org.umamo.format.cmo3.model.custom.CModelSource
-import org.umamo.format.art.SourceArt
+import io.github.psd2live.document.art.SourceArt
 import org.umamo.format.moc3.Moc3
 import org.umamo.format.moc3.json.FileReferences
 import org.umamo.format.moc3.json.Model3Group
 import org.umamo.format.moc3.json.Model3Json
 import org.umamo.format.moc3.json.Model3Motion
-import org.umamo.format.psd.PsdReader
+import io.github.psd2live.codec.psd.PsdReader
 import org.umamo.interop.ExportNotice
 import org.umamo.interop.cmo3.Cmo3Conversion
 import org.umamo.interop.cmo3.Cmo3Import

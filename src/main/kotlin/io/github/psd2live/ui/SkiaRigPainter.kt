@@ -24,7 +24,7 @@ import org.umamo.runtime.model.AlphaBlendMode
 import org.umamo.runtime.model.BlendMode as RigBlendMode
 import org.umamo.runtime.model.ColorRgb
 import org.umamo.runtime.model.DrawableId
-import org.umamo.format.art.LayerRaster
+import io.github.psd2live.document.art.LayerRaster
 
 
 /**

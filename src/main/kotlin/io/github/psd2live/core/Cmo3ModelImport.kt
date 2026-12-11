@@ -2,12 +2,12 @@ package io.github.psd2live.core
 
 import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.physics.*
-import org.umamo.format.art.*
+import io.github.psd2live.document.art.*
 import org.umamo.format.cmo3.Cmo3
 import org.umamo.format.cmo3.model.custom.CModelSource
 import org.umamo.format.cmo3.model.gen.*
 import org.umamo.format.cmo3.model.type.GVector2
-import org.umamo.format.png.PngCodec
+import io.github.psd2live.codec.image.PngCodec
 import org.umamo.interop.cmo3.Cmo3Import
 import org.umamo.interop.cmo3.Cmo3Conversion
 import org.umamo.interop.cmo3.cmo3AtlasPages

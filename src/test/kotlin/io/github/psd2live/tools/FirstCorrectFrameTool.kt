@@ -14,7 +14,7 @@ import kotlinx.serialization.json.*
 import org.lwjgl.glfw.GLFW.*
 import org.lwjgl.opengl.GL
 import org.lwjgl.opengl.GL11
-import org.umamo.format.art.*
+import io.github.psd2live.document.art.*
 import kotlin.test.Test
 
 /**

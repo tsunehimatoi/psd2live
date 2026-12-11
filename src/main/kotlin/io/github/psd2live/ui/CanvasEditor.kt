@@ -27,7 +27,7 @@ import org.umamo.edit.MeshManualOps
 import org.umamo.edit.MeshShapes
 import org.umamo.edit.MeshTopology
 import org.umamo.edit.MeshRefinementOps
-import org.umamo.format.art.SourceLayer
+import io.github.psd2live.document.art.SourceLayer
 import org.umamo.render.eval.*
 import org.umamo.runtime.model.*
 import java.awt.image.BufferedImage

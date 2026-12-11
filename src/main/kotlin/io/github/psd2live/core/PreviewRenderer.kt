@@ -1,8 +1,8 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.document.storedCanvasRect
-import org.umamo.format.art.SourceArt
-import org.umamo.format.art.isEffectivelyVisible
+import io.github.psd2live.document.art.SourceArt
+import io.github.psd2live.document.art.isEffectivelyVisible
 import java.awt.AlphaComposite
 import java.awt.RenderingHints
 import java.awt.image.BufferedImage
@@ -58,7 +58,7 @@ object PreviewRenderer {
 	 * as always, else stretched over its canvas rectangle ([LayerSpace]). A canvas-resolution view
 	 * ([CanvasDensityLayer]) draws the texture raster behind it.
 	 */
-	fun drawLayer(graphics: java.awt.Graphics2D, layer: org.umamo.format.art.SourceLayer) {
+	fun drawLayer(graphics: java.awt.Graphics2D, layer: io.github.psd2live.document.art.SourceLayer) {
 		val texture = layer.textureLayer
 		val raster = texture.raster
 		if (raster.width <= 0 || raster.height <= 0) return

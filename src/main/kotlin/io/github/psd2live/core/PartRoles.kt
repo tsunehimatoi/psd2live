@@ -1,7 +1,7 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*
-import org.umamo.format.art.LayerBlend
+import io.github.psd2live.document.art.LayerBlend
 import java.text.Normalizer
 import java.util.Locale
 

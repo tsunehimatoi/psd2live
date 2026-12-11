@@ -6,8 +6,8 @@ import io.github.psd2live.project.MaterialItem
 import io.github.psd2live.project.MaterialKind
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.document.storedCanvasRect
-import org.umamo.format.art.SourceLayer
-import org.umamo.format.art.LayerRaster
+import io.github.psd2live.document.art.SourceLayer
+import io.github.psd2live.document.art.LayerRaster
 
 /**
  * A layer linked to a material ([io.github.psd2live.project.WorkspaceLayout.layerMaterials]) shows the material's own

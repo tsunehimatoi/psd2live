@@ -5,8 +5,8 @@ import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
-import org.umamo.format.art.LayerRaster
-import org.umamo.format.art.SourceLayer
+import io.github.psd2live.document.art.LayerRaster
+import io.github.psd2live.document.art.SourceLayer
 import org.umamo.runtime.model.OrgChild
 import org.umamo.runtime.model.Part
 import java.awt.image.BufferedImage
@@ -164,8 +164,8 @@ internal object WorkspacePaintOverflow {
                          work: WorkspaceRasterWork): WorkspaceDocument {
         val taken = HashSet<String>().apply { document.source.layers.mapTo(this) { it.id.raw }; addAll(document.deletedLayerIds) }
         val id = StableIds.fresh(StableIds.stem("painted_", original.id.raw, painted.bounds.toString(), painted.rect?.toString())) { it in taken }
-        val added = WorkspaceSourceLayer(id = org.umamo.format.art.LayerId(id), name = original.name + "+", groupPath = original.groupPath,
-            kind = org.umamo.format.art.SourceLayerKind.Raster, visible = true, order = 0, bounds = painted.bounds, opacity = original.opacity,
+        val added = WorkspaceSourceLayer(id = io.github.psd2live.document.art.LayerId(id), name = original.name + "+", groupPath = original.groupPath,
+            kind = io.github.psd2live.document.art.SourceLayerKind.Raster, visible = true, order = 0, bounds = painted.bounds, opacity = original.opacity,
             clipped = false, blend = original.blend, channelMask = original.channelMask, raster = painted.raster,
             sourceAssetId = null, sourceSpatialReferenceId = null, derived = false, rect = painted.rect,
             // Painted in the frame of the layer, wherever it was moved: the new layer moves with it.

@@ -10,7 +10,7 @@ import java.util.UUID
 /** Document side of materialized splits: the parts replace the original layer, and old references name the parts. */
 internal object WorkspaceArtPrimitives {
     /** One part of a split as its record declares it: its mesh, layer, the canvas rectangle its texture covers and class. */
-    class Part(val id: DrawableId, val layer: String, val sourceBounds: org.umamo.format.art.LayerBounds,
+    class Part(val id: DrawableId, val layer: String, val sourceBounds: io.github.psd2live.document.art.LayerBounds,
                val classification: LayerClassificationOverride)
 
     /**
@@ -54,7 +54,7 @@ internal object WorkspaceArtPrimitives {
             val occupied = (frozen.layers + placed.source.layers).mapTo(HashSet()) { it.id.raw }
             val id = StableIds.fresh(StableIds.stem("split-texture:", originalLayer, parts.map { it.layer })) { it in occupied }
             val saved = (WorkspaceSourceLayer.copyOf(source, source.order) as WorkspaceSourceLayer).copy(
-                id = org.umamo.format.art.LayerId(id), sourceAssetId = null, sourceSpatialReferenceId = null)
+                id = io.github.psd2live.document.art.LayerId(id), sourceAssetId = null, sourceSpatialReferenceId = null)
             placed.copy(generationSource = WorkspaceSourceArt(frozen.widthPx, frozen.heightPx, frozen.layers + saved, frozen.groups)) to
                 JsonObject(record + (ArtPrimitiveJournal.RETAINED_TEXTURE to JsonPrimitive(id)))
         }

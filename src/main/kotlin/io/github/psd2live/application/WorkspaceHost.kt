@@ -69,7 +69,7 @@ import io.github.psd2live.core.findDrawable
 import io.github.psd2live.core.SkeletonAutoBuilder
 import io.github.psd2live.history.StaleWorkspaceHeadException
 import io.github.psd2live.history.WorkspaceHistoryTree
-import org.umamo.format.art.SourceArt
+import io.github.psd2live.document.art.SourceArt
 import org.umamo.runtime.model.Deformer
 import org.umamo.runtime.model.FormChannel
 import org.umamo.runtime.model.Parameter
@@ -358,8 +358,8 @@ internal class WorkspaceHost<V>(
                 input.fileName.toString().endsWith(".psd", true) && Files.isRegularFile(input)) {
                 io.github.psd2live.i18n.tr("psdReload.sourceRequired")
             }
-            val original = org.umamo.format.psd.PsdReader.read(Files.readAllBytes(originalPath))
-            val incoming = org.umamo.format.psd.PsdReader.read(Files.readAllBytes(input))
+            val original = io.github.psd2live.codec.psd.PsdReader.read(Files.readAllBytes(originalPath))
+            val incoming = io.github.psd2live.codec.psd.PsdReader.read(Files.readAllBytes(input))
             original to incoming
         }
         return editMutex.withLock {

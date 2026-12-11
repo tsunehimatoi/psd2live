@@ -4,13 +4,13 @@ import io.github.psd2live.document.*
 import io.github.psd2live.core.*
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
-import org.umamo.format.FileKind
-import org.umamo.format.FormatRegistry
-import org.umamo.format.art.LayerBounds
-import org.umamo.format.art.LayerRaster
-import org.umamo.format.art.SourceArt
-import org.umamo.format.art.SourceLayer
-import org.umamo.format.raster.RasterCodec
+import io.github.psd2live.codec.FileKind
+import io.github.psd2live.codec.FormatRegistry
+import io.github.psd2live.document.art.LayerBounds
+import io.github.psd2live.document.art.LayerRaster
+import io.github.psd2live.document.art.SourceArt
+import io.github.psd2live.document.art.SourceLayer
+import io.github.psd2live.codec.image.RasterCodec
 import java.nio.ByteBuffer
 import java.nio.file.Path
 import kotlin.math.ceil
@@ -541,7 +541,7 @@ internal object WorkspaceTextureEdits {
     }
 
     /** The pixels of a replacement image already read into the request. */
-    fun raster(image: WorkspaceTextureImage, checkCancelled: () -> Unit = {}): org.umamo.format.art.LayerRaster = when (image) {
+    fun raster(image: WorkspaceTextureImage, checkCancelled: () -> Unit = {}): io.github.psd2live.document.art.LayerRaster = when (image) {
         is WorkspaceTextureImage.Raster -> image.raster
         is WorkspaceTextureImage.Png -> decodePng(image.bytes, checkCancelled)
         is WorkspaceTextureImage.File -> throw IllegalArgumentException(

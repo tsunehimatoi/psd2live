@@ -10,7 +10,7 @@ import io.github.psd2live.ui.components.DepthSplitDialog
 import io.github.psd2live.ui.components.DrawOrderInputDialog
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.theme.ToolColors
-import org.umamo.format.art.*
+import io.github.psd2live.document.art.*
 import java.io.File
 import kotlin.test.Test
 

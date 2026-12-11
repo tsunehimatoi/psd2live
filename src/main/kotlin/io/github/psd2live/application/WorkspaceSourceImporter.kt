@@ -5,8 +5,8 @@ import io.github.psd2live.core.*
 import io.github.psd2live.project.*
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
-import org.umamo.format.art.SourceArt
-import org.umamo.format.psd.PsdReader
+import io.github.psd2live.document.art.SourceArt
+import io.github.psd2live.codec.psd.PsdReader
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID

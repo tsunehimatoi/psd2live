@@ -5,11 +5,11 @@ import io.github.psd2live.core.*
 import io.github.psd2live.project.*
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
-import org.umamo.format.art.ChannelMask
-import org.umamo.format.art.LayerBlend
-import org.umamo.format.art.LayerId
-import org.umamo.format.art.SourceLayer
-import org.umamo.format.art.SourceLayerKind
+import io.github.psd2live.document.art.ChannelMask
+import io.github.psd2live.document.art.LayerBlend
+import io.github.psd2live.document.art.LayerId
+import io.github.psd2live.document.art.SourceLayer
+import io.github.psd2live.document.art.SourceLayerKind
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.math.ceil

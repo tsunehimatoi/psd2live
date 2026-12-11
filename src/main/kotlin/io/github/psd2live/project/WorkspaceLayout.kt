@@ -7,7 +7,7 @@ import io.github.psd2live.document.PartRole
 import io.github.psd2live.document.SemanticTag
 import io.github.psd2live.document.Side
 import kotlinx.serialization.json.*
-import org.umamo.format.art.LayerRaster
+import io.github.psd2live.document.art.LayerRaster
 import org.umamo.runtime.model.Parameter
 
 /** A measured candidate remains separate from the editable material library until preview or adoption. */

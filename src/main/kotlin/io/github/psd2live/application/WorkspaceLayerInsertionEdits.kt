@@ -5,7 +5,7 @@ import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
-import org.umamo.format.art.SourceLayer
+import io.github.psd2live.document.art.SourceLayer
 import org.umamo.runtime.model.*
 
 /** Source additions keep the preceding geometry input, rig frames and object identities. */

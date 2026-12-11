@@ -18,7 +18,7 @@ import io.github.psd2live.ui.utils.toImageBitmapFast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.umamo.format.art.LayerRaster
+import io.github.psd2live.document.art.LayerRaster
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.math.roundToInt

@@ -4,7 +4,7 @@ import io.github.psd2live.document.*
 import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.history.WorkspaceHistoryTree
 import kotlinx.serialization.json.JsonObject
-import org.umamo.format.art.*
+import io.github.psd2live.document.art.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.random.Random
@@ -47,7 +47,7 @@ internal class SyntheticProject(val directory: Path, layers: Int, size: Int, rev
 			tree.commit(tree.head().node.id, document, revision, revision, "Edit $step", "user")
 		}
 		store.persistHistory(PROJECT, tree.state())
-		Files.write(source, org.umamo.format.psd.PsdWriter.write(art))
+		Files.write(source, io.github.psd2live.codec.psd.PsdWriter.write(art))
 	}
 
 	fun capture() = ProjectSaveCapture(PROJECT, tree.state(), JsonObject(emptyMap()), source, store)

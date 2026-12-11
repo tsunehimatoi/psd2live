@@ -1,6 +1,6 @@
 package io.github.psd2live.application
 
-import org.umamo.format.art.LayerRaster
+import io.github.psd2live.document.art.LayerRaster
 import kotlin.math.*
 
 internal object HdCraftGate {

@@ -8,9 +8,9 @@ import io.github.psd2live.document.storedCanvasRect
 import io.github.psd2live.document.transform
 import kotlinx.serialization.json.*
 import org.umamo.edit.withDrawablesDeleted
-import org.umamo.format.art.LayerBounds
-import org.umamo.format.art.LayerRaster
-import org.umamo.format.art.SourceLayer
+import io.github.psd2live.document.art.LayerBounds
+import io.github.psd2live.document.art.LayerRaster
+import io.github.psd2live.document.art.SourceLayer
 import org.umamo.runtime.model.*
 import java.awt.image.BufferedImage
 import kotlin.math.abs

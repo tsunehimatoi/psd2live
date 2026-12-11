@@ -14,7 +14,7 @@ import io.github.psd2live.project.rawConfig
 import io.github.psd2live.scenario.Characters
 import io.github.psd2live.bridge.PuppetIr
 import kotlinx.serialization.json.*
-import org.umamo.format.art.SourceArt
+import io.github.psd2live.document.art.SourceArt
 import kotlin.test.*
 
 class RigSourceIndexTest {

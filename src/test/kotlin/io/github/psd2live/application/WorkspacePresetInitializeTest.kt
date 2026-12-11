@@ -9,7 +9,7 @@ import io.github.psd2live.project.*
 import io.github.psd2live.scenario.Characters
 import kotlinx.serialization.json.*
 import kotlinx.coroutines.runBlocking
-import org.umamo.format.art.*
+import io.github.psd2live.document.art.*
 import org.umamo.runtime.model.BlendMode
 import org.umamo.runtime.model.OrgChild
 import kotlin.test.*

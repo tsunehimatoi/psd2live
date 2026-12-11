@@ -5,8 +5,8 @@ import kotlinx.coroutines.*
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.format.art.SourceArt
-import org.umamo.format.art.SourceLayer
+import io.github.psd2live.document.art.SourceArt
+import io.github.psd2live.document.art.SourceLayer
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors

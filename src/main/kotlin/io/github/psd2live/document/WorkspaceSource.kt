@@ -1,6 +1,6 @@
 package io.github.psd2live.document
 
-import org.umamo.format.art.*
+import io.github.psd2live.document.art.*
 
 /**
  * A layer's rectangle on the canvas in canvas units, possibly fractional. The layer's integer bounds stay the

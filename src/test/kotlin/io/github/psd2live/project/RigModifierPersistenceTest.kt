@@ -5,7 +5,7 @@ import io.github.psd2live.core.*
 import io.github.psd2live.application.WorkspacePreviewBuilder
 import io.github.psd2live.format.model.Bytes
 import io.github.psd2live.format.model.TileArt
-import org.umamo.format.art.*
+import io.github.psd2live.document.art.*
 import org.umamo.runtime.model.DrawableId
 import org.umamo.runtime.model.OrgChild
 import io.github.psd2live.core.modifier.*

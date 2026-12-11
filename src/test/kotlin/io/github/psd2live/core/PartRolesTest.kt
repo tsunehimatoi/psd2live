@@ -2,12 +2,12 @@ package io.github.psd2live.core
 
 import io.github.psd2live.document.*
 import io.github.psd2live.document.WorkspaceSourceLayer
-import org.umamo.format.art.ChannelMask
-import org.umamo.format.art.LayerBlend
-import org.umamo.format.art.LayerBounds
-import org.umamo.format.art.LayerId
-import org.umamo.format.art.LayerRaster
-import org.umamo.format.art.SourceLayerKind
+import io.github.psd2live.document.art.ChannelMask
+import io.github.psd2live.document.art.LayerBlend
+import io.github.psd2live.document.art.LayerBounds
+import io.github.psd2live.document.art.LayerId
+import io.github.psd2live.document.art.LayerRaster
+import io.github.psd2live.document.art.SourceLayerKind
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull

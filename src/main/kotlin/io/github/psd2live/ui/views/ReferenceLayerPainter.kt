@@ -15,7 +15,7 @@ import org.jetbrains.skia.Paint
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.SamplingMode
 import org.jetbrains.skia.Surface
-import org.umamo.format.art.LayerRaster
+import io.github.psd2live.document.art.LayerRaster
 import org.umamo.render.eval.DeformedGeometry
 import java.util.WeakHashMap
 

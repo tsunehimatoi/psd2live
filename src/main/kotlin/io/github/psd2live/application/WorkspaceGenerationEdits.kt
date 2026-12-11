@@ -5,7 +5,7 @@ import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
-import org.umamo.format.art.SourceArt
+import io.github.psd2live.document.art.SourceArt
 
 /** Explicit semantic generation over the complete editable workspace, preserving existing mesh topology. */
 internal object WorkspaceGenerationEdits {

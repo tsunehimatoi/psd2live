@@ -4,8 +4,8 @@ import io.github.psd2live.document.*
 import io.github.psd2live.project.*
 import io.github.psd2live.scenario.*
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.format.art.*
-import org.umamo.format.psd.PsdWriter
+import io.github.psd2live.document.art.*
+import io.github.psd2live.codec.psd.PsdWriter
 import org.umamo.render.eval.CpuDeformationEvaluator
 import org.umamo.runtime.model.ParameterId
 import java.nio.file.Files

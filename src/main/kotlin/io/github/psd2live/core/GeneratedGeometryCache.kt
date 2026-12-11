@@ -4,7 +4,7 @@ import io.github.psd2live.document.*
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
-import org.umamo.format.art.SourceArt
+import io.github.psd2live.document.art.SourceArt
 import java.security.MessageDigest
 import java.util.Collections
 import java.util.WeakHashMap

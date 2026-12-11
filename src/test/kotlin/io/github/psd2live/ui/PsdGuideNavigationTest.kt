@@ -17,11 +17,11 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.format.art.LayerId
-import org.umamo.format.art.SourceArt
-import org.umamo.format.art.SourceLayer
-import org.umamo.format.psd.PsdReader
-import org.umamo.format.psd.PsdWriter
+import io.github.psd2live.document.art.LayerId
+import io.github.psd2live.document.art.SourceArt
+import io.github.psd2live.document.art.SourceLayer
+import io.github.psd2live.codec.psd.PsdReader
+import io.github.psd2live.codec.psd.PsdWriter
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*

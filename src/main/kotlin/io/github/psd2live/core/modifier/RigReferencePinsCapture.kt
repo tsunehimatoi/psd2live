@@ -3,7 +3,7 @@ package io.github.psd2live.core.modifier
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import org.umamo.format.art.SourceArt
+import io.github.psd2live.document.art.SourceArt
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import javax.imageio.ImageIO

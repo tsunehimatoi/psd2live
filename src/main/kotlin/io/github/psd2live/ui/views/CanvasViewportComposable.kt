@@ -542,8 +542,8 @@ fun CanvasViewportComposable(
 			.distinctUntilChanged()
 	}.collectAsState(emptyList())
 	// Each material's pixels converted once while they stay the same pixels.
-	val referenceImages = remember { java.util.WeakHashMap<org.umamo.format.art.LayerRaster, androidx.compose.ui.graphics.ImageBitmap>() }
-	fun referenceImage(raster: org.umamo.format.art.LayerRaster) = referenceImages.getOrPut(raster) {
+	val referenceImages = remember { java.util.WeakHashMap<io.github.psd2live.document.art.LayerRaster, androidx.compose.ui.graphics.ImageBitmap>() }
+	fun referenceImage(raster: io.github.psd2live.document.art.LayerRaster) = referenceImages.getOrPut(raster) {
 		io.github.psd2live.core.PreviewRenderer.rasterImage(raster.width, raster.height, raster.rgba).toComposeImageBitmap()
 	}
 	val selectedReferenceId = canvasState.selectedReferenceId

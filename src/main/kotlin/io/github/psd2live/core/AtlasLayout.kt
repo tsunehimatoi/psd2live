@@ -8,7 +8,7 @@ import io.github.psd2live.document.AtlasArrangement
 import io.github.psd2live.document.TextureFootprint
 import io.github.psd2live.document.TextureOverride
 import io.github.psd2live.document.TexturePin
-import org.umamo.format.art.SourceLayer
+import io.github.psd2live.document.art.SourceLayer
 import java.awt.image.BufferedImage
 import java.lang.ref.SoftReference
 import java.util.Locale

@@ -6,9 +6,9 @@ import io.github.psd2live.document.WorkspaceSourceLayer
 import io.github.psd2live.i18n.tr
 import kotlinx.serialization.json.*
 import org.umamo.edit.withDrawablesDeleted
-import org.umamo.format.art.LayerId
-import org.umamo.format.art.LayerRaster
-import org.umamo.format.art.SourceArt
+import io.github.psd2live.document.art.LayerId
+import io.github.psd2live.document.art.LayerRaster
+import io.github.psd2live.document.art.SourceArt
 import org.umamo.runtime.model.*
 import kotlin.math.roundToInt
 
@@ -40,7 +40,7 @@ internal object DepthSplit {
                       /** For a version 2 record: the authored rig, the slices staged in it (back, front), and their Glues. */
                       val authored: PuppetModel? = null, val staged: PuppetModel? = null, val sliceIds: List<DrawableId> = emptyList(),
                       val replacedGlues: List<List<Glue>> = emptyList(), val weld: Glue? = null,
-                      val coverage: org.umamo.format.art.LayerBounds? = null, val neutral: Bounds? = null, val source: DrawableId? = null)
+                      val coverage: io.github.psd2live.document.art.LayerBounds? = null, val neutral: Bounds? = null, val source: DrawableId? = null)
 
     /**
      * A depth split whose slices are both document-owned primitives: the source mesh and its layer are superseded,

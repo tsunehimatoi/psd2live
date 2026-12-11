@@ -13,7 +13,7 @@ import io.github.psd2live.document.RecipeSubject
 import io.github.psd2live.document.RigModules
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.project.WorkspaceDocument
-import org.umamo.format.art.SourceArt
+import io.github.psd2live.document.art.SourceArt
 import org.umamo.runtime.model.DrawableId
 import org.umamo.runtime.model.ParameterId
 

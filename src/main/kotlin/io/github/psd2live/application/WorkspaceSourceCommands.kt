@@ -7,7 +7,7 @@ import io.github.psd2live.project.WorkspaceDocument
 
 import io.github.psd2live.core.*
 import kotlinx.serialization.json.*
-import org.umamo.format.art.*
+import io.github.psd2live.document.art.*
 import java.awt.geom.Path2D
 import java.nio.file.Files
 import java.nio.file.Path

@@ -3,10 +3,10 @@ package io.github.psd2live.core
 import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.binding.MeshSplitTopology
 import io.github.psd2live.document.WorkspaceSourceLayer
-import org.umamo.format.art.LayerBounds
-import org.umamo.format.art.LayerId
-import org.umamo.format.art.LayerRaster
-import org.umamo.format.art.SourceLayer
+import io.github.psd2live.document.art.LayerBounds
+import io.github.psd2live.document.art.LayerId
+import io.github.psd2live.document.art.LayerRaster
+import io.github.psd2live.document.art.SourceLayer
 import org.umamo.runtime.model.DrawableMesh
 import java.awt.image.BufferedImage
 import kotlin.math.roundToInt

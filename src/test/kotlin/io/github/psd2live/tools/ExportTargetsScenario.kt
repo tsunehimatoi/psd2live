@@ -11,8 +11,8 @@ import org.junit.jupiter.api.io.TempDir
 import org.umamo.format.cmo3.Cmo3
 import org.umamo.format.cmo3.model.custom.CModelSource
 import org.umamo.format.moc3.Moc3
-import org.umamo.format.png.PngCodec
-import org.umamo.format.psd.PsdReader
+import io.github.psd2live.codec.image.PngCodec
+import io.github.psd2live.codec.psd.PsdReader
 import org.umamo.interop.cmo3.Cmo3Import
 import org.umamo.interop.moc3.import.Moc3Import
 import java.nio.file.Files

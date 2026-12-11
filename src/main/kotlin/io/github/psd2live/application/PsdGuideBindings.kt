@@ -2,7 +2,7 @@ package io.github.psd2live.application
 
 import io.github.psd2live.document.*
 import io.github.psd2live.core.*
-import org.umamo.format.art.isEffectivelyVisible
+import io.github.psd2live.document.art.isEffectivelyVisible
 
 internal object PsdGuideBindings {
     enum class Kind { SIDE, CONFLICT, DUPLICATE, UNKNOWN, MISSING }

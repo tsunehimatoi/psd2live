@@ -6,7 +6,7 @@ import io.github.psd2live.document.LayerCanvasRect
 import io.github.psd2live.project.ProjectRepository
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.Assumptions.assumeTrue
-import org.umamo.format.art.LayerRaster
+import io.github.psd2live.document.art.LayerRaster
 import java.nio.file.Files
 import java.nio.file.Path
 import javax.imageio.ImageIO

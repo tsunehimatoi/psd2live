@@ -8,7 +8,7 @@ import io.github.psd2live.document.interior.StructureKind
 import io.github.psd2live.project.*
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
-import org.umamo.format.art.*
+import io.github.psd2live.document.art.*
 import org.junit.jupiter.api.io.TempDir
 import org.umamo.render.eval.CpuDeformationEvaluator
 import java.nio.file.Path

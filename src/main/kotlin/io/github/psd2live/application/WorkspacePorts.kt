@@ -141,7 +141,7 @@ interface WorkspaceQueries : WorkspaceStatePort {
 /** A captured document's Layout state ([io.github.psd2live.project.WorkspaceLayout]) and the layers it applies to. */
 data class WorkspaceLayoutState(
     val layout: io.github.psd2live.project.WorkspaceLayout,
-    val layers: List<org.umamo.format.art.SourceLayer>,
+    val layers: List<io.github.psd2live.document.art.SourceLayer>,
     val pendingLayerIds: Set<String>,
     val deletedLayerIds: Set<String>,
     val canvasWidth: Int,

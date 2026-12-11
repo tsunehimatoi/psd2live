@@ -32,8 +32,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.io.TempDir
 import org.umamo.format.moc3.Moc3
-import org.umamo.format.png.PngCodec
-import org.umamo.format.raster.RasterImage
+import io.github.psd2live.codec.image.PngCodec
+import io.github.psd2live.document.art.RasterImage
 import org.umamo.interop.moc3.import.Moc3Import
 import java.nio.file.Files
 import java.nio.file.Path

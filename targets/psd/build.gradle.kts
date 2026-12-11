@@ -1,4 +1,4 @@
-// Layered PSD target (GPL-3, uses the engine's PSD writer): one posed layer per mesh, for returning
+// Layered PSD target (GPL-3, self-contained PSD writer): one posed layer per mesh, for returning
 // a pose to the art workflow.
 plugins {
 	kotlin("jvm")
@@ -13,7 +13,6 @@ kotlin {
 
 dependencies {
 	api(project(":format-compile"))
-	api(project(":umamo"))
 	testImplementation(kotlin("test"))
 }
 

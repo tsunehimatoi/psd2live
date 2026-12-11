@@ -28,8 +28,8 @@ import io.github.psd2live.core.mesh.signedAreaTwice
 import io.github.psd2live.core.mesh.snap
 import io.github.psd2live.core.mesh.triangleEdges
 import io.github.psd2live.core.mesh.validDomain
-import org.umamo.format.art.BinaryAlphaMask
-import org.umamo.format.art.simplified
+import io.github.psd2live.codec.art.BinaryAlphaMask
+import io.github.psd2live.codec.art.simplified
 import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.atan2

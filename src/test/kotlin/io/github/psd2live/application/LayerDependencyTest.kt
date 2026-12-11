@@ -34,10 +34,11 @@ class LayerDependencyTest {
 		.lineSequence().filter { it.isNotBlank() && !it.startsWith("#") }.toSortedSet()
 
 	@Test fun lowerLayersNeverCallApplicationOrEntryAdapters() {
-		val offenders = listOf("core", "project", "history", "document", "util").flatMap { owner ->
+		val offenders = listOf("core", "project", "history", "document", "codec", "util").flatMap { owner ->
 			files(owner).flatMap { file -> references(file).filter { reference ->
 				layer(reference) in setOf("application", "agent", "ui") ||
-					(owner in setOf("document", "util", "history") && layer(reference) in setOf("core", "project"))
+					(owner in setOf("document", "util", "history", "codec") && layer(reference) in setOf("core", "project", "render")) ||
+					(owner == "document" && layer(reference) == "codec")
 			}.map { "${sources.relativize(file)}: $it" } }
 		}
 		assertEquals(emptyList(), offenders)
@@ -66,7 +67,7 @@ class LayerDependencyTest {
 	}
 
 	@Test fun headlessLayersNameNoUi() {
-		val offenders = listOf("application", "agent", "project", "core", "history", "document", "util").flatMap { layer ->
+		val offenders = listOf("application", "agent", "project", "core", "history", "document", "codec", "util").flatMap { layer ->
 			Files.walk(sources.resolve(layer)).use { paths ->
 				paths.filter { it.extension == "kt" }.toList().mapNotNull { file ->
 					forbidden.find(file.readText())?.let { "${sources.relativize(file)}: ${it.value}" }

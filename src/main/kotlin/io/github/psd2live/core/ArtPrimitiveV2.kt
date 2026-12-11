@@ -3,7 +3,7 @@ package io.github.psd2live.core
 import io.github.psd2live.document.*
 import io.github.psd2live.format.compile.document.ContentHash
 import kotlinx.serialization.json.*
-import org.umamo.format.art.LayerBounds
+import io.github.psd2live.document.art.LayerBounds
 import org.umamo.runtime.model.DeformerId
 import org.umamo.runtime.model.DrawableId
 import org.umamo.runtime.model.DrawableMesh

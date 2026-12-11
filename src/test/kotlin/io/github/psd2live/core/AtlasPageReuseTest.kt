@@ -5,7 +5,7 @@ import io.github.psd2live.document.TextureOverride
 import io.github.psd2live.document.TexturePin
 import io.github.psd2live.document.WorkspaceSourceLayer
 import io.github.psd2live.format.compile.RasterResample
-import org.umamo.format.art.*
+import io.github.psd2live.document.art.*
 import java.io.ByteArrayInputStream
 import javax.imageio.ImageIO
 import kotlin.test.*

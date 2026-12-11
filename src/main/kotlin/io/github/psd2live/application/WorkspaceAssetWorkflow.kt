@@ -177,7 +177,7 @@ internal class WorkspaceAssetWorkflow(
         val background=a["background_color"]?.jsonPrimitive?.content
         val remaining=document.source.layers.filter { it.id.raw !in excluded && it.id.raw !in document.deletedLayerIds && document.layerVisibility[it.id.raw] != false }
         // Each placement can be interleaved above/below a source layer, in caller painter order.
-        val ordered=remaining.map { it.id.raw to (it as org.umamo.format.art.SourceLayer?) }.toMutableList()
+        val ordered=remaining.map { it.id.raw to (it as io.github.psd2live.document.art.SourceLayer?) }.toMutableList()
         val placed=linkedMapOf<String,WorkspacePngAsset>()
         entries.forEachIndexed { i,e ->
             val reg=record(e.text("registration_id"),"registration"); val image=placedAsset(asset(reg.text("asset_id")),reg)

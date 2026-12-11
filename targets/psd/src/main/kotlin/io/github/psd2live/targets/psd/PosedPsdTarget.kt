@@ -4,13 +4,9 @@ import io.github.psd2live.format.compile.*
 import io.github.psd2live.format.model.AlphaBlend
 import io.github.psd2live.format.model.ColorBlend
 import io.github.psd2live.format.model.RigIR
-import org.umamo.format.art.ChannelMask
-import org.umamo.format.art.LayerBlend
-import org.umamo.format.art.LayerBounds
-import org.umamo.format.art.LayerId
-import org.umamo.format.art.LayerRaster
-import org.umamo.format.art.SourceLayer
-import org.umamo.format.psd.PsdWriter
+import io.github.psd2live.targets.psd.PosedPsdWriter.BlendKey
+import io.github.psd2live.targets.psd.PosedPsdWriter.Bounds
+import io.github.psd2live.targets.psd.PosedPsdWriter.Layer
 
 /**
  * A layered PSD of the rig at one pose: every visible mesh rendered deformed onto its own layer, bottom to
@@ -49,8 +45,17 @@ public class PosedPsdTarget(private val renderer: FrameRenderer) : ExportTarget 
 		val plain = ir.copy(meshes = ir.meshes.map { if (it.blend == ColorBlend.NORMAL && it.alphaBlend == AlphaBlend.OVER) it else it.copy(blend = ColorBlend.NORMAL, alphaBlend = AlphaBlend.OVER) })
 		val layers = renderer.open(plain, physics = false).use { session ->
 			session.renderEach(pose, frame, meshes.map { it.id }).mapIndexedNotNull { index, placed ->
-				placed?.let { PosedLayer(meshes[index].id, meshes[index].name, meshes.size - index, LayerBounds(it.left, it.top, it.image.width, it.image.height), rgba(it.image),
-					layerBlend(meshes[index].blend)) }
+				placed?.let {
+					Layer(
+						id = meshes[index].id,
+						name = meshes[index].name,
+						bounds = Bounds(it.left, it.top, it.image.width, it.image.height),
+						width = it.image.width,
+						height = it.image.height,
+						rgba = rgba(it.image),
+						blend = layerBlend(meshes[index].blend),
+					)
+				}
 			}
 		}
 		val losses = buildList {
@@ -75,37 +80,28 @@ public class PosedPsdTarget(private val renderer: FrameRenderer) : ExportTarget 
 		}
 		return object : LoweredExport {
 			override val losses: List<LossEntry> = losses
-			override fun write(sink: OutputSink) = sink.write("${options.baseName}.psd", PsdWriter.write(width, height, layers))
+			override fun write(sink: OutputSink) = sink.write("${options.baseName}.psd", PosedPsdWriter.write(width, height, layers))
 		}
 	}
 
 	/** The PSD layer blend that composites a layer by the color formula of [blend]. */
-	private fun layerBlend(blend: ColorBlend): LayerBlend = when (blend) {
-		ColorBlend.NORMAL -> LayerBlend.Normal
-		ColorBlend.ADD, ColorBlend.ADD_PREMULTIPLIED -> LayerBlend.Add
-		ColorBlend.ADD_GLOW -> LayerBlend.AddGlow
-		ColorBlend.DARKEN -> LayerBlend.Darken
-		ColorBlend.MULTIPLY, ColorBlend.MULTIPLY_PREMULTIPLIED -> LayerBlend.Multiply
-		ColorBlend.COLOR_BURN -> LayerBlend.ColorBurn
-		ColorBlend.LINEAR_BURN -> LayerBlend.LinearBurn
-		ColorBlend.LIGHTEN -> LayerBlend.Lighten
-		ColorBlend.SCREEN -> LayerBlend.Screen
-		ColorBlend.COLOR_DODGE -> LayerBlend.ColorDodge
-		ColorBlend.OVERLAY -> LayerBlend.Overlay
-		ColorBlend.SOFT_LIGHT -> LayerBlend.SoftLight
-		ColorBlend.HARD_LIGHT -> LayerBlend.HardLight
-		ColorBlend.LINEAR_LIGHT -> LayerBlend.LinearLight
-		ColorBlend.HUE -> LayerBlend.Hue
-		ColorBlend.COLOR -> LayerBlend.Color
-	}
-
-	private class PosedLayer(id: String, override val name: String, override val order: Int,
-	                         override val bounds: LayerBounds, override val raster: LayerRaster, override val blend: LayerBlend) : SourceLayer {
-		override val id: LayerId = LayerId(id)
-		override val groupPath: String = ""
-		override val opacity: Float = 1f
-		override val clipped: Boolean = false
-		override val channelMask: ChannelMask = ChannelMask.ALL
+	private fun layerBlend(blend: ColorBlend): BlendKey = when (blend) {
+		ColorBlend.NORMAL -> BlendKey.NORMAL
+		ColorBlend.ADD, ColorBlend.ADD_PREMULTIPLIED -> BlendKey.ADD
+		ColorBlend.ADD_GLOW -> BlendKey.ADD_GLOW
+		ColorBlend.DARKEN -> BlendKey.DARKEN
+		ColorBlend.MULTIPLY, ColorBlend.MULTIPLY_PREMULTIPLIED -> BlendKey.MULTIPLY
+		ColorBlend.COLOR_BURN -> BlendKey.COLOR_BURN
+		ColorBlend.LINEAR_BURN -> BlendKey.LINEAR_BURN
+		ColorBlend.LIGHTEN -> BlendKey.LIGHTEN
+		ColorBlend.SCREEN -> BlendKey.SCREEN
+		ColorBlend.COLOR_DODGE -> BlendKey.COLOR_DODGE
+		ColorBlend.OVERLAY -> BlendKey.OVERLAY
+		ColorBlend.SOFT_LIGHT -> BlendKey.SOFT_LIGHT
+		ColorBlend.HARD_LIGHT -> BlendKey.HARD_LIGHT
+		ColorBlend.LINEAR_LIGHT -> BlendKey.LINEAR_LIGHT
+		ColorBlend.HUE -> BlendKey.HUE
+		ColorBlend.COLOR -> BlendKey.COLOR
 	}
 
 	private fun parsePose(text: String?): Map<String, Float> = text?.split(',')?.filter { it.isNotBlank() }?.associate { pair ->
@@ -114,12 +110,12 @@ public class PosedPsdTarget(private val renderer: FrameRenderer) : ExportTarget 
 	}.orEmpty()
 
 	/** [image]'s pixels as straight RGBA. */
-	private fun rgba(image: RasterImage): LayerRaster {
+	private fun rgba(image: RasterImage): ByteArray {
 		val rgba = ByteArray(image.argb.size * 4)
 		for (i in image.argb.indices) {
 			val argb = image.argb[i]
 			rgba[i * 4] = (argb shr 16).toByte(); rgba[i * 4 + 1] = (argb shr 8).toByte(); rgba[i * 4 + 2] = argb.toByte(); rgba[i * 4 + 3] = (argb ushr 24).toByte()
 		}
-		return LayerRaster(image.width, image.height, rgba)
+		return rgba
 	}
 }

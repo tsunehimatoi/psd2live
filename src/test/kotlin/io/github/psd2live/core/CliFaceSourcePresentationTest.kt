@@ -140,7 +140,7 @@ class CliFaceSourcePresentationTest {
             val eyes = Characters.eyed()
             val brows = Characters.browed()
             val browLayers = brows.source.layers.filter { brows.layerOverrides[it.id.raw]?.tag == SemanticTag.EYEBROW }
-            val artwork = object : org.umamo.format.art.SourceArt by eyes.source {
+            val artwork = object : io.github.psd2live.document.art.SourceArt by eyes.source {
                 override val layers = eyes.source.layers + browLayers
             }
             val doc = eyes.copy(source = artwork,

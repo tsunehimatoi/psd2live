@@ -9,7 +9,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.format.art.*
+import io.github.psd2live.document.art.*
 import java.awt.Color
 import java.awt.image.BufferedImage
 import java.io.File

@@ -78,11 +78,26 @@ object ClothFit {
         wear: Wear,
         waist: Float? = null,
         alphaThreshold: Int = 8,
+    ): Field = analyze(raster.width, raster.height, raster.rgba, rasterLeft, rasterTop, wear, waist, alphaThreshold)
+
+    /**
+     * The looseness of a straight-alpha RGBA [rgba] raster ([width] x [height]), placed at
+     * ([rasterLeft], [rasterTop]) on the canvas and worn as [wear].
+     */
+    fun analyze(
+        width: Int,
+        height: Int,
+        rgba: ByteArray,
+        rasterLeft: Float,
+        rasterTop: Float,
+        wear: Wear,
+        waist: Float? = null,
+        alphaThreshold: Int = 8,
     ): Field {
         // Read coarsely over the whole raster to find the garment, then finely over just the garment.
-        var grid = Grid.read(raster, 0, 0, raster.width, raster.height, alphaThreshold)
+        var grid = Grid.read(width, height, rgba, 0, 0, width, height, alphaThreshold)
         val box = requireNotNull(grid.opaqueBox()) { "Garment has no opaque pixels" }
-        if (box[2] - box[0] < raster.width || box[3] - box[1] < raster.height) grid = Grid.read(raster, box[0], box[1], box[2], box[3], alphaThreshold)
+        if (box[2] - box[0] < width || box[3] - box[1] < height) grid = Grid.read(width, height, rgba, box[0], box[1], box[2], box[3], alphaThreshold)
         require(grid.mask.any { it }) { "Garment has no opaque pixels" }
         val left = rasterLeft + grid.x0
         val top = rasterTop + grid.y0
@@ -139,7 +154,11 @@ object ClothFit {
 
     /** Canvas bounds (left, top, right, bottom) of the cloth in [raster] placed at ([left], [top]), specks left out. */
     fun clothBounds(raster: LayerRaster, left: Float, top: Float, alphaThreshold: Int = 8): FloatArray? =
-        Grid.read(raster, 0, 0, raster.width, raster.height, alphaThreshold).opaqueBox()
+        clothBounds(raster.width, raster.height, raster.rgba, left, top, alphaThreshold)
+
+    /** Canvas bounds (left, top, right, bottom) of the cloth in [width] x [height] [rgba] placed at ([left], [top]), specks left out. */
+    fun clothBounds(width: Int, height: Int, rgba: ByteArray, left: Float, top: Float, alphaThreshold: Int = 8): FloatArray? =
+        Grid.read(width, height, rgba, 0, 0, width, height, alphaThreshold).opaqueBox()
             ?.let { box -> floatArrayOf(left + box[0], top + box[1], left + box[2], top + box[3]) }
 
     private data class Support(val cells: BooleanArray, val fade: Float, val hangRow: Int?)
@@ -261,20 +280,20 @@ object ClothFit {
         }
 
         companion object {
-            fun read(raster: LayerRaster, x0: Int, y0: Int, x1: Int, y1: Int, alphaThreshold: Int): Grid {
-                val right = minOf(x1, raster.width)
-                val bottom = minOf(y1, raster.height)
+            fun read(width: Int, height: Int, rgba: ByteArray, x0: Int, y0: Int, x1: Int, y1: Int, alphaThreshold: Int): Grid {
+                val right = minOf(x1, width)
+                val bottom = minOf(y1, height)
                 val cell = maxOf(1, ceil(maxOf(right - x0, bottom - y0) / GRID.toFloat()).toInt())
                 val columns = (right - x0 + cell - 1) / cell
                 val rows = (bottom - y0 + cell - 1) / cell
                 val opaque = IntArray(columns * rows)
                 val skinCount = IntArray(columns * rows)
                 for (y in y0 until bottom) for (x in x0 until right) {
-                    val i = (y * raster.width + x) * 4
-                    if ((raster.rgba[i + 3].toInt() and 255) <= alphaThreshold) continue
+                    val i = (y * width + x) * 4
+                    if ((rgba[i + 3].toInt() and 255) <= alphaThreshold) continue
                     val c = ((y - y0) / cell) * columns + (x - x0) / cell
                     opaque[c]++
-                    if (isSkin(raster.rgba[i].toInt() and 255, raster.rgba[i + 1].toInt() and 255, raster.rgba[i + 2].toInt() and 255)) skinCount[c]++
+                    if (isSkin(rgba[i].toInt() and 255, rgba[i + 1].toInt() and 255, rgba[i + 2].toInt() and 255)) skinCount[c]++
                 }
                 val mask = BooleanArray(columns * rows)
                 val skin = BooleanArray(columns * rows)

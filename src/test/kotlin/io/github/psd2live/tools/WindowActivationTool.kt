@@ -42,7 +42,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.*
-import org.umamo.format.art.*
+import io.github.psd2live.document.art.*
 import java.io.File
 import java.security.MessageDigest
 import java.util.HexFormat

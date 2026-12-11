@@ -7,7 +7,7 @@ import io.github.psd2live.core.*
 import io.github.psd2live.project.*
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
-import org.umamo.format.art.*
+import io.github.psd2live.document.art.*
 import kotlin.test.*
 
 /** The object edits through the document commands the GUI and MCP share: paste, mesh duplication, find and replace, ID conversion. */

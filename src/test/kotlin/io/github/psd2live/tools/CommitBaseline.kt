@@ -523,7 +523,7 @@ internal class CommitBaseline(private val sample: Sample, private val out: File,
 		stages["revision hash (cold raster digests)"] = mean(2) {
 			WorkspaceRevisions.of(document.copy(source = io.github.psd2live.document.WorkspaceSourceArt(document.source.widthPx, document.source.heightPx,
 				document.source.layers.map { l -> io.github.psd2live.document.WorkspaceSourceLayer(l.id, l.name, l.groupPath, l.kind, l.visible, l.order, l.bounds,
-					l.opacity, l.clipped, l.blend, l.channelMask, org.umamo.format.art.LayerRaster(l.raster.width, l.raster.height, l.raster.rgba.copyOf()),
+					l.opacity, l.clipped, l.blend, l.channelMask, io.github.psd2live.document.art.LayerRaster(l.raster.width, l.raster.height, l.raster.rgba.copyOf()),
 					null, null, false) }, document.source.groups)))
 		}
 		stages["materialize runtime files"] = materialize(model)

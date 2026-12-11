@@ -356,7 +356,7 @@ object FaceLandmarking {
 	}
 
 	/** Column edges are raster-local and stay fixed across face, eye, brow and mouth fits. */
-	private fun columns(raster: org.umamo.format.art.LayerRaster): HairColumns {
+	private fun columns(raster: io.github.psd2live.document.art.LayerRaster): HairColumns {
 		val width = raster.width; val height = raster.height; val rgba = raster.rgba
 		hairColumns[rgba]?.takeIf { it.width == width && it.height == height }?.let { return it }
 		val upper = IntArray(width) { -1 }

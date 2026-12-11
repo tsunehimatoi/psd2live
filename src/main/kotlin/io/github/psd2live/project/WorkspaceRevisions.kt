@@ -5,7 +5,7 @@ import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.algorithms.motion.MotionClip
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
-import org.umamo.format.art.SourceArt
+import io.github.psd2live.document.art.SourceArt
 import io.github.psd2live.util.IdentityWeakCache
 import java.lang.ref.SoftReference
 import java.lang.reflect.Field

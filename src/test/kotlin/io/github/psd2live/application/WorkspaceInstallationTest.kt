@@ -6,8 +6,8 @@ import io.github.psd2live.scenario.Characters
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import org.umamo.format.art.SourceArt
-import org.umamo.format.art.SourceLayer
+import io.github.psd2live.document.art.SourceArt
+import io.github.psd2live.document.art.SourceLayer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.test.*

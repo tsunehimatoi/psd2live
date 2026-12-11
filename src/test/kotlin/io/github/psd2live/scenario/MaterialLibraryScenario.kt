@@ -9,7 +9,7 @@ import io.github.psd2live.application.WorkspaceMaterialStaging
 import io.github.psd2live.document.SemanticTag
 import io.github.psd2live.project.*
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.format.psd.PsdReader
+import io.github.psd2live.codec.psd.PsdReader
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test
@@ -97,7 +97,7 @@ class MaterialLibraryScenario {
 		painting.gesture(req("mode" to "bucket", "point" to listOf(0, 0), "tolerance" to 0, "color" to listOf(255, 255, 0, 255)))
 		val image = painting.image()
 		val argb = image.getRGB(0, 0, image.width, image.height, null, 0, image.width)
-		val pixels = org.umamo.format.art.LayerRaster(image.width, image.height, ByteArray(argb.size * 4).also { out ->
+		val pixels = io.github.psd2live.document.art.LayerRaster(image.width, image.height, ByteArray(argb.size * 4).also { out ->
 			argb.forEachIndexed { i, p -> if (p ushr 24 != 0) { out[i * 4] = (p shr 16).toByte(); out[i * 4 + 1] = (p shr 8).toByte(); out[i * 4 + 2] = p.toByte(); out[i * 4 + 3] = (p ushr 24).toByte() } }
 		})
 		expect("session", painting.strokes.size == 3 && pixels.rgba[(3 * pixels.width + 5) * 4 + 2].toInt() and 255 == 255) { "the session lost a stroke or kept the undone one" }

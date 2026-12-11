@@ -1,7 +1,7 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*
-import org.umamo.format.art.BinaryAlphaMask
+import io.github.psd2live.codec.art.BinaryAlphaMask
 import kotlin.math.ceil
 import kotlin.math.max
 

@@ -75,7 +75,7 @@ import io.github.psd2live.ui.views.tooloptions.MenuCascade
 import io.github.psd2live.ui.views.tooloptions.MenuSecondLevel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.umamo.format.art.LayerRaster
+import io.github.psd2live.document.art.LayerRaster
 
 /**
  * Thumbnails of materials, made on demand off the UI thread and kept by pixel identity: a library of thousands

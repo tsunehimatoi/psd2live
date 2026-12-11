@@ -5,7 +5,7 @@ import io.github.psd2live.document.LayerClassificationOverride
 import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.document.RigEditOverlay
 import kotlinx.serialization.json.JsonObject
-import org.umamo.format.art.*
+import io.github.psd2live.document.art.*
 
 /** Immutable aggregate captured by each append-only history node. Raster buffers are never mutated. */
 data class WorkspaceDocument(

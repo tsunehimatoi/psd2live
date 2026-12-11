@@ -9,7 +9,7 @@ import io.github.psd2live.core.modifier.ModifierAlgorithmResource
 import io.github.psd2live.document.RigModules
 import io.github.psd2live.i18n.tr
 import org.umamo.runtime.model.DeformerId
-import org.umamo.format.art.SourceLayer
+import io.github.psd2live.document.art.SourceLayer
 import java.text.Normalizer
 import java.util.Locale
 
