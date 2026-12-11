@@ -10,7 +10,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import org.umamo.runtime.model.ParameterKind
 
 /**
  * A durable, replayable edit to one parameter. The complete desired value is stored instead of a
@@ -89,7 +88,7 @@ data class RigKeyformGeometryEdit(
 	}
 }
 
-typealias RigKeyformChannelsEdit = org.umamo.edit.KeyformChannelsEdit
+typealias RigKeyformChannelsEdit = KeyformChannelsEdit
 
 data class RigKeyformSetEdit(
 	val target: RigTargetRef,

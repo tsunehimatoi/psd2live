@@ -6,7 +6,7 @@ import io.github.psd2live.core.RigGeometryTools
 import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.core.RigBezierJournal
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 
 internal object WorkspaceRigGeometry {
     fun pose(a: JsonObject): Map<String, Float> = a["coordinate"]?.jsonObject?.mapValues { it.value.jsonPrimitive.float }.orEmpty()
@@ -69,7 +69,7 @@ internal object WorkspaceRigGeometry {
                 val points=if(space=="local")g.points else {
                     val typed=pose.mapKeys { ParameterId(it.key) }
                     val world=if(kind=="warp") io.github.psd2live.core.RigInformationOverlay.warpPoints(model,typed,setOf(id)).getValue(id)
-                        else org.umamo.render.eval.CpuDeformationEvaluator().evaluate(model,typed).worldPositions[DrawableId(id)] ?: error("Mesh hidden at pose")
+                        else io.github.psd2live.rig.model.RigDeformationEvaluator().evaluate(model,typed).worldPositions[DrawableId(id)] ?: error("Mesh hidden at pose")
                     world.copyOf().also { p -> for(i in 1 until p.size step 2)p[i] = -p[i] }
                 }
                 val end=minOf(offset+limit,points.size/2)

@@ -1,4 +1,5 @@
 package io.github.psd2live.tools
+import io.github.psd2live.rig.model.toRig
 
 import io.github.psd2live.core.IrGeometryEvaluator
 import io.github.psd2live.format.compile.FrameSpec
@@ -9,7 +10,7 @@ import io.github.psd2live.format.compile.render.SoftwareRasterizer
 import io.github.psd2live.format.model.Bytes
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.format.model.TexturePage
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -22,14 +23,14 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.umamo.format.moc3.Moc3
 import org.umamo.interop.moc3.import.Moc3Import
-import org.umamo.runtime.model.Deformer
-import org.umamo.runtime.model.Drawable
-import org.umamo.runtime.model.FormChannel
-import org.umamo.runtime.model.KeyformGrid
-import org.umamo.runtime.model.OrgChild
-import org.umamo.runtime.model.Parameter
-import org.umamo.runtime.model.ParameterNode
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.Deformer
+import io.github.psd2live.rig.model.Drawable
+import io.github.psd2live.rig.model.FormChannel
+import io.github.psd2live.rig.model.KeyformGrid
+import io.github.psd2live.rig.model.OrgChild
+import io.github.psd2live.rig.model.Parameter
+import io.github.psd2live.rig.model.ParameterNode
+import io.github.psd2live.rig.model.PuppetModel
 import java.awt.BasicStroke
 import java.awt.Color
 import java.awt.Font
@@ -143,8 +144,8 @@ private class Study(private val manifestFile: File, private val out: File) {
 	private val dir = manifestFile.parentFile
 	private val refs = Manifest(manifestFile)
 	private val cdi = refs.displayInfo?.let { File(dir, it) }?.takeIf { it.isFile }?.let { runCatching { Moc3.readCdi3(text(it)) }.getOrNull() }
-	private val model: PuppetModel = Moc3Import.fromMocDocument(Moc3.read(File(dir, refs.moc).readBytes()), cdi)
-	private val ir: RigIR = PuppetIr.toIr(model,
+	private val model: PuppetModel = Moc3Import.fromMocDocument(Moc3.read(File(dir, refs.moc).readBytes()), cdi).toRig()
+	private val ir: RigIR = RigIrMapper.toIr(model,
 		pages = refs.textures.map { File(dir, it).readBytes() }.map { png -> pngSize(png).let { (w, h) -> TexturePage(w, h, Bytes.wrap(png)) } },
 		bindings = model.drawables.associate { it.id.raw to it.texturePage.coerceAtLeast(0) })
 	private val rasterizer by lazy { SoftwareRasterizer(ir) }
@@ -218,7 +219,7 @@ private class Study(private val manifestFile: File, private val out: File) {
 
 	private fun axes(grid: KeyformGrid<*>?): String = grid?.axes?.joinToString(" x ") { axis -> "${axis.parameterId.raw}[${axis.keys.joinToString(",") { f(it) }}]" } ?: "-"
 
-	private fun channels(grids: org.umamo.runtime.model.ChannelGrids): String = grids.gridsByChannel.entries
+	private fun channels(grids: io.github.psd2live.rig.model.ChannelGrids): String = grids.gridsByChannel.entries
 		.filter { (_, grid) -> grid.cells.map { it.form }.distinct().size > 1 }
 		.joinToString(" ") { (channel, grid) -> "${channel.name.lowercase()}{${axes(grid)}}" }
 

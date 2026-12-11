@@ -4,7 +4,7 @@ import io.github.psd2live.core.RigCheckpoint
 import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.project.WorkspaceRevisions
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.runtime.model.DrawableId
+import io.github.psd2live.rig.model.DrawableId
 import java.nio.file.Path
 import java.util.zip.ZipFile
 import kotlin.test.Test

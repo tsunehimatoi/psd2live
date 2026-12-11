@@ -1,4 +1,5 @@
 package io.github.psd2live.tools
+import io.github.psd2live.rig.model.toUmamo
 
 import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.swing.*
@@ -9,7 +10,7 @@ import io.github.psd2live.core.sim.SimBaker
 import io.github.psd2live.core.sim.SimGenerator
 import io.github.psd2live.algorithms.simulation.SimKind
 import io.github.psd2live.format.compile.document.ContentHash
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import kotlin.test.Test
 
 /**
@@ -38,7 +39,7 @@ class GeneratorCostTool {
 		report("rig builder, with skeleton, uncached", time(3) { SkeletonRig.clearCache(); RigBuilder.build(skeletal.analysis, skeletal.atlas, skeletal.config, pipeline.meshCache) })
 		report("rig builder, with skeleton, cached", time(5) { RigBuilder.build(skeletal.analysis, skeletal.atlas, skeletal.config, pipeline.meshCache) })
 		val beforeSkeleton = RigBuilder.build(plain.analysis, plain.atlas, plain.config, pipeline.meshCache).puppet
-		report("skeleton input hash (puppet IR + spec)", time { ContentHash.of(PuppetIr.toIr(beforeSkeleton), built.spec.toJson()) })
+		report("skeleton input hash (puppet IR + spec)", time { ContentHash.of(RigIrMapper.toIr(beforeSkeleton), built.spec.toJson()) })
 		report("full preview build, with skeleton, cached", time(3) { pipeline.buildPreview(plain.analysis, skeletal.config) })
 
 		// Generators that rerun on every replay: physics catalog and generated motions.
@@ -66,28 +67,28 @@ class GeneratorCostTool {
 			SwingMotion(SwingKind.VERTICAL, listOf("ParamSwingFront_1", "ParamSwingFront_2"), SwingShape(magnitude = 0.1f)),
 			SwingMotion(SwingKind.LATERAL, listOf("ParamSwingFrontX"), SwingShape(magnitude = 0.2f, parallel = 0.8f)))))
 		val beforeSwing = swung.copy(swingEdits = emptyList()).applyTo(puppet)
-		report("swing generator (${swung.swingEdits.size} swings)", time { SwingGenerator.apply(beforeSwing, swung.swingEdits) })
+		report("swing generator (${swung.swingEdits.size} swings)", time { SwingGenerator.apply(beforeSwing.toUmamo(), swung.swingEdits) })
 		report("swing input hash (puppet IR + edits)", time {
-			val ir = PuppetIr.toIr(beforeSwing)
+			val ir = RigIrMapper.toIr(beforeSwing)
 			ContentHash.of(swung.swingEdits, ir.deformers, ir.parameters, ir.parameterTree)
 		})
 		report("whole overlay replay with the swings", time { swung.applyTo(puppet) })
 
 		// A baked simulation writes its keyforms on every replay.
 		val back = meshOf(SemanticTag.BACK_HAIR)
-		val world = org.umamo.render.eval.CpuDeformationEvaluator().evaluate(puppet, emptyMap()).worldPositions.getValue(back.id)
+		val world = io.github.psd2live.rig.model.RigDeformationEvaluator().evaluate(puppet, emptyMap()).worldPositions.getValue(back.id)
 		val ys = (1 until world.size step 2).map { world[it] }
 		val top = ys.max(); val bottom = ys.min()
-		val pin = org.umamo.runtime.model.VertexGroup("pin", back.id, org.umamo.runtime.model.VertexGroupKind.PIN,
+		val pin = io.github.psd2live.rig.model.VertexGroup("pin", back.id, io.github.psd2live.rig.model.VertexGroupKind.PIN,
 			FloatArray(world.size / 2) { if (world[it * 2 + 1] > top - (top - bottom) * 0.1f) 1f else 0f })
 		val grouped = plain.config.rigEdits.copy(authoringJournal = plain.config.rigEdits.authoringJournal + VertexGroupJournal.encode(pin))
 		val overlay = SimAuthoring.put(grouped, grouped.applyTo(plain.baseRig.puppet), RigSimEdit("back", "Back hair", SimKind.HAIR, listOf(back.id.raw), modes = 1, keys = 3,
 			inputs = RigSimEdit.defaultInputs(puppet.parameters.mapTo(HashSet()) { it.id.raw }, SimKind.HAIR)))
-		val (bake, bakeMs) = timed { SimBaker.bake(SimAuthoring.unbakedModel(overlay, plain.baseRig.puppet, "back"), overlay.simEdits.single()) }
+		val (bake, bakeMs) = timed { SimBaker.bake(SimAuthoring.unbakedModel(overlay, plain.baseRig.puppet, "back").toUmamo(), overlay.simEdits.single()) }
 		report("simulation bake (explicit, not replayed)", bakeMs)
 		val baked = SimAuthoring.withBake(overlay, "back", bake)
 		val beforeSim = baked.copy(simEdits = emptyList()).applyTo(plain.baseRig.puppet)
-		report("simulation generator", time { SimGenerator.apply(beforeSim, baked.simEdits) })
+		report("simulation generator", time { SimGenerator.apply(beforeSim.toUmamo(), baked.simEdits) })
 		report("simulation input hash (bake JSON only)", time { ContentHash.of(baked.simEdits.map { it.toJson() }) })
 		report("whole overlay replay with the simulation", time { baked.applyTo(plain.baseRig.puppet) })
 

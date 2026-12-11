@@ -198,7 +198,7 @@ class LayoutManifestScenario {
 		fun mesh() = now.model.rig.puppet.drawables.single { now.model.rig.layerIdByDrawableId[it.id.raw] == hair }
 		val part = now.model.rig.puppet.parts.singleOrNull { it.id.raw == io.github.psd2live.application.WorkspaceReferenceMeshes.PART_ID }
 		expect("in the model", hair in generated() && hair !in now.model.referenceLayerIds && part != null && part.isSketch &&
-			org.umamo.runtime.model.OrgChild.Drawable(mesh().id) in part.children && "face" in generated()) {
+			io.github.psd2live.rig.model.OrgChild.Drawable(mesh().id) in part.children && "face" in generated()) {
 			"generated ${generated()}, references ${now.model.referenceLayerIds}, parts ${now.model.rig.puppet.parts.map { it.id.raw }}" }
 		expect("never waits", inspect("generation").let { it.getValue("pending_layers").jsonArray.isEmpty() && listed("reference_layers") == listOf(hair) }) {
 			"${inspect("generation")}" }

@@ -3,7 +3,7 @@ package io.github.psd2live.core
 import io.github.psd2live.document.*
 import io.github.psd2live.i18n.tr
 import kotlinx.serialization.json.JsonObject
-import org.umamo.runtime.model.Parameter
+import io.github.psd2live.rig.model.Parameter
 import kotlin.math.abs
 
 object ModelExpressions {

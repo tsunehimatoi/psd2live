@@ -1,7 +1,7 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.ParameterId
 import kotlin.math.abs
 import kotlin.math.sign
 

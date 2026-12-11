@@ -20,9 +20,10 @@ import io.github.psd2live.core.sim.SimTextureDirections
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 import java.nio.file.Path
 import kotlin.test.*
+import io.github.psd2live.rig.model.toUmamo
 
 class SimulationTextureDirectionsWorkspaceTest {
     @TempDir lateinit var temp: Path
@@ -38,7 +39,7 @@ class SimulationTextureDirectionsWorkspaceTest {
             var preview = builder.build(document)
             val target = preview.rig.puppet.drawables.single()
             val mesh = requireNotNull(target.mesh)
-            val signature = SimTextureDirections.topology(mesh)
+            val signature = SimTextureDirections.topology(mesh.toUmamo())
             val meshId = target.id.raw
             fun modifiers(doc: WorkspaceDocument) = RigModifierStack.fromJson(requireNotNull(doc.rigEdits.modifierStack))
             fun stored(doc: WorkspaceDocument): RigSimEdit =

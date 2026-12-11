@@ -13,9 +13,9 @@ import io.github.psd2live.document.art.LayerBlend
 import io.github.psd2live.document.art.LayerBounds
 import io.github.psd2live.document.art.LayerId
 import io.github.psd2live.document.art.LayerRaster
-import org.umamo.runtime.model.BlendMode
-import org.umamo.runtime.model.Drawable
-import org.umamo.runtime.model.OrgChild
+import io.github.psd2live.rig.model.BlendMode
+import io.github.psd2live.rig.model.Drawable
+import io.github.psd2live.rig.model.OrgChild
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull

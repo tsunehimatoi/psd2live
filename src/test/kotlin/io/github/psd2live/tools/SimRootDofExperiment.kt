@@ -1,11 +1,13 @@
 package io.github.psd2live.tools
+import io.github.psd2live.rig.model.toUmamoPose
+import io.github.psd2live.rig.model.toUmamo
 
 import io.github.psd2live.core.sim.PlacedCollider
 import io.github.psd2live.core.sim.SimBaker
 import io.github.psd2live.core.sim.SimScene
 import io.github.psd2live.core.sim.SimVisualCheck
 import io.github.psd2live.core.sim.SimVisualRun
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.ParameterId
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -62,9 +64,9 @@ class SimRootDofExperiment {
 	}
 
 	private fun experiment(p: SimBenchPart, text: StringBuilder) {
-		val model = p.model; val edit = p.edit
-		val calibrated = SimScene.build(model, edit).also { it.calibrate(model) }
-		fun scene() = SimScene.build(model, edit).also { it.adopt(calibrated); it.reset(model, emptyMap()) }
+		val model = p.model; val uModel = model.toUmamo(); val edit = p.edit
+		val calibrated = SimScene.build(uModel, edit).also { it.calibrate(uModel) }
+		fun scene() = SimScene.build(uModel, edit).also { it.adopt(calibrated); it.reset(uModel, emptyMap()) }
 		val rest = scene()
 		val n = rest.state.count
 		val restGoal = FloatArray(n * 2) { if (it % 2 == 0) rest.state.goalX[it / 2] else rest.state.goalY[it / 2] }
@@ -84,10 +86,10 @@ class SimRootDofExperiment {
 		// How each input moves the root, and bends the body besides.
 		val kinematics = edit.inputs.mapNotNull { input ->
 			val parameter = parameters[input.parameter] ?: return@mapNotNull null
-			val (low, default, high) = SimBaker.trainingSpan(parameter, edit.inputRanges[input.parameter])
+			val (low, default, high) = SimBaker.trainingSpan(parameter.toUmamo(), edit.inputRanges[input.parameter])
 			val values = (List(4) { low + (default - low) * it / 4f } + default + List(4) { default + (high - default) * (it + 1) / 4f }).distinct().toFloatArray()
 			val roots = values.map { u ->
-				val s = scene().also { it.reset(model, mapOf(ParameterId(input.parameter) to u)) }.state
+				val s = scene().also { it.reset(uModel, mapOf(ParameterId(input.parameter) to u).toUmamoPose()) }.state
 				var sx = 0f; var sy = 0f
 				for (i in frame) { sx += s.anchorX[i]; sy += s.anchorY[i] }
 				val cx = sx / frame.size; val cy = sy / frame.size
@@ -125,7 +127,7 @@ class SimRootDofExperiment {
 		}
 		fun real(input: String, track: FloatArray): List<FloatArray> {
 			val scene = scene()
-			return track.map { u -> scene.drive(model, mapOf(ParameterId(input) to u), dt); offsets(scene.state) }
+			return track.map { u -> scene.drive(uModel, mapOf(ParameterId(input) to u).toUmamoPose(), dt); offsets(scene.state) }
 		}
 		fun synthetic(k: Kinematics, track: FloatArray): List<FloatArray> {
 			val scene = scene(); val s = scene.state

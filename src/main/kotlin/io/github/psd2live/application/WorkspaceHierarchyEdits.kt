@@ -1,8 +1,8 @@
 package io.github.psd2live.application
 
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.Deformer
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.Deformer
+import io.github.psd2live.rig.model.PuppetModel
 
 /**
  * The hierarchy drag as one ordered structure journal edit: a mesh binds with space=canvas and keeps its place, a

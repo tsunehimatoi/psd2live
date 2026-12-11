@@ -3,7 +3,7 @@ package io.github.psd2live.application
 import io.github.psd2live.core.RigIdConversion
 import io.github.psd2live.project.WorkspaceAuxiliaryCodec
 import kotlinx.serialization.json.JsonObject
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.ParameterId
 
 /**
  * Editor data beside the rig that names parameters - saved poses, the workspaces' authored poses and the timeline aids -

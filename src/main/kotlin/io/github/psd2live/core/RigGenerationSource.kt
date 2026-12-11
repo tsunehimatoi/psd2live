@@ -6,7 +6,7 @@ import io.github.psd2live.document.art.LayerId
 import io.github.psd2live.document.art.LayerRaster
 import io.github.psd2live.document.art.SourceArt
 import io.github.psd2live.document.art.SourceLayer
-import org.umamo.runtime.model.DrawableMesh
+import io.github.psd2live.rig.model.DrawableMesh
 import kotlinx.serialization.json.*
 import java.awt.image.BufferedImage
 import io.github.psd2live.core.legacy.RigGenerationTextures

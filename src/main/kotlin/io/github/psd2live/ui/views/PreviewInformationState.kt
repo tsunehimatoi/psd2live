@@ -2,7 +2,7 @@ package io.github.psd2live.ui.views
 
 import io.github.psd2live.core.PreviewFrame
 import io.github.psd2live.core.RigPreviewModel
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 
 /**
  * Pose the canvas annotates with. A live pose outranks the edit values: the SDK frame is the

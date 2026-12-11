@@ -4,8 +4,8 @@ import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.project.WorkspaceDocument
 import kotlinx.serialization.json.*
-import org.umamo.edit.MeshTopology
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.edit.MeshTopology
+import io.github.psd2live.rig.model.*
 
 /** Resolve canvas requests against each candidate, then persist materialized replay records. */
 internal object WorkspaceCanvasWeightEdits {

@@ -14,8 +14,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import org.umamo.runtime.model.Parameter
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.Parameter
+import io.github.psd2live.rig.model.ParameterId
 import java.awt.RenderingHints
 import java.awt.image.BufferedImage
 

@@ -3,11 +3,11 @@ package io.github.psd2live.core
 import io.github.psd2live.document.*
 import io.github.psd2live.core.DeformPathTools
 import io.github.psd2live.core.RigGeometryTools
-import org.umamo.runtime.model.*
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.render.eval.DeformedGeometry
+import io.github.psd2live.rig.model.*
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.RigDeformedGeometry
 import org.umamo.render.eval.DrawableSpaceMapping
-import org.umamo.render.eval.buildDeformerWorlds
+import io.github.psd2live.rig.model.buildRigDeformerWorlds
 import java.awt.BasicStroke
 import java.awt.Color
 import java.awt.Graphics2D
@@ -32,7 +32,7 @@ internal object RigInformationOverlay {
             Drawable(DrawableId("__overlay_${w.id.raw}"), w.name, w.id, BlendMode.Normal, emptyList(),
                 DrawableMesh(points, FloatArray(points.size), intArrayOf()), null)
         }
-        val geometry = CpuDeformationEvaluator().evaluate(model.copy(drawables=probes, glues=emptyList()).withDerivedRenderRoot(), parameters)
+        val geometry = RigDeformationEvaluator().evaluate(model.copy(drawables=probes, glues=emptyList()).withDerivedRenderRoot(), parameters)
         return warps.zip(probes).mapNotNull { (warp,probe) -> geometry.worldPositions[probe.id]?.let { warp.id.raw to it } }.toMap()
     }
 
@@ -161,7 +161,7 @@ internal object RigInformationOverlay {
      * a different dimming than the lattice it belongs to - the two would then be able to disagree about
      * which deformer is selected.
      */
-    typealias WarpLayer = io.github.psd2live.document.WarpLayer
+    typealias WarpLayer = io.github.psd2live.rig.model.WarpLayer
 
     /**
      * Global rotation-deformer channel: pivot→tip needles in the same parent-composed space the
@@ -195,7 +195,7 @@ internal object RigInformationOverlay {
     }
 
     /** One rotation guide: its pivot and tip on screen and the colour it is drawn in. */
-    typealias RotationNeedle = io.github.psd2live.document.RotationNeedle
+    typealias RotationNeedle = io.github.psd2live.rig.model.RotationNeedle
 
     /** The rotation needles [paintRotations] draws, for the GPU guides to draw alike. */
     fun rotationNeedles(
@@ -211,7 +211,7 @@ internal object RigInformationOverlay {
         val pose = parameters.mapKeys { it.key.raw }
         val defaults = model.parameters.associate { it.id to it.default }
         val paramValue: (ParameterId) -> Float = { id -> parameters[id] ?: defaults[id] ?: 0f }
-        val worlds = buildDeformerWorlds(model.deformers, paramValue, { defaults[it] ?: 0f })
+        val worlds = buildRigDeformerWorlds(model.deformers, paramValue, { defaults[it] ?: 0f })
         val out = ArrayList<RotationNeedle>()
         for (rotation in model.deformers.filterIsInstance<Deformer.Rotation>()) {
             if (rotation.id.raw !in ids) continue
@@ -299,11 +299,11 @@ internal object RigInformationOverlay {
      * One deform path as the guides draw it: its points and curve on screen, which points are corners, and the
      * look its selection, hover and dimming give it. Shared by the Java2D and GPU guides.
      */
-    typealias DeformPathLook = io.github.psd2live.document.DeformPathLook
+    typealias DeformPathLook = io.github.psd2live.rig.model.DeformPathLook
 
     fun deformPathLooks(
         model: PuppetModel,
-        geometry: DeformedGeometry?,
+        geometry: RigDeformedGeometry?,
         viewport: CanvasViewport,
         pathIds: Set<String>,
         showWidth: Boolean = false,
@@ -373,7 +373,7 @@ internal object RigInformationOverlay {
     fun paintDeformPaths(
         g: Graphics2D,
         model: PuppetModel,
-        geometry: DeformedGeometry?,
+        geometry: RigDeformedGeometry?,
         viewport: CanvasViewport,
         pathIds: Set<String>,
         labels: Boolean = false,

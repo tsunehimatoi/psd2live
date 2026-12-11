@@ -10,7 +10,7 @@ import io.github.psd2live.core.textureLayer
 import io.github.psd2live.core.interior.*
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.state.InteriorDraft
-import org.umamo.runtime.model.DeformPathPoint
+import io.github.psd2live.rig.model.DeformPathPoint
 
 /**
  * The interior tool: an interior effect's virtual surface, propagation direction and guides as canvas handles on the

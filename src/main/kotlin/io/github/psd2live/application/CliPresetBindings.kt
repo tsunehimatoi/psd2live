@@ -14,8 +14,9 @@ import io.github.psd2live.document.RigModules
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.document.art.SourceArt
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.toUmamo
 
 /** Raw PSD export keeps its public IDs when a preset is evaluated as explicit modifiers. */
 internal class CliPresetBindings(private val source: RigGenerationSource.Analyses, val config: PipelineConfig) {
@@ -47,7 +48,7 @@ internal class CliPresetBindings(private val source: RigGenerationSource.Analyse
                     for (lip in lips[layerByMesh[target.id]].orEmpty()) {
                         val mesh = "${target.id}_lip_${lip.side}"
                         val slot = "${target.id}:${lip.side}"
-                        val path = MouthOutlineOwner.pathId(DrawableId(mesh), "lip")
+                        val path = MouthOutlineOwner.pathId(DrawableId(mesh).toUmamo(), "lip")
                         put("mouth-lip:$slot", mesh)
                         put("mouth-art:$slot", lip.id.raw)
                         put("mouth-path:$slot:$path", path)

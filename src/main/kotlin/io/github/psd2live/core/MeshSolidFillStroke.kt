@@ -1,7 +1,7 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.document.art.SourceLayer
-import org.umamo.runtime.model.Drawable
+import io.github.psd2live.rig.model.Drawable
 import java.awt.AlphaComposite
 import java.awt.BasicStroke
 import java.awt.Color

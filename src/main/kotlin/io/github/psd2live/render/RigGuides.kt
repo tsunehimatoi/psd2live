@@ -2,9 +2,9 @@ package io.github.psd2live.render
 
 import io.github.psd2live.document.Bounds
 import io.github.psd2live.document.CanvasViewport
-import io.github.psd2live.document.DeformPathLook
-import io.github.psd2live.document.RotationNeedle
-import io.github.psd2live.document.WarpLayer
+import io.github.psd2live.rig.model.DeformPathLook
+import io.github.psd2live.rig.model.RotationNeedle
+import io.github.psd2live.rig.model.WarpLayer
 import java.awt.Color
 import java.awt.geom.Area
 import java.awt.geom.PathIterator

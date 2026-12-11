@@ -31,7 +31,7 @@ import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.ui.theme.Motion
 import io.github.psd2live.ui.views.texture.BarTooltipPanel
-import org.umamo.runtime.model.Drawable
+import io.github.psd2live.rig.model.Drawable
 
 internal data class MaterialUsageEntry(val layerId: String, val name: String, val drawable: Drawable?)
 

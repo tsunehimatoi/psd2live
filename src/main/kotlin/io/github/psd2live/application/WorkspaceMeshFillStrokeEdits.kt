@@ -4,7 +4,7 @@ import io.github.psd2live.document.*
 import io.github.psd2live.core.*
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.Drawable
+import io.github.psd2live.rig.model.Drawable
 
 /**
  * Fills a single mesh with a solid color and/or strokes its boundary edges directly onto its source layer raster,

@@ -10,12 +10,14 @@ import io.github.psd2live.core.VertexGroupJournal
 import io.github.psd2live.i18n.tr
 import kotlinx.serialization.json.*
 import io.github.psd2live.document.art.LayerRaster
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.Drawable
-import org.umamo.runtime.model.DrawableMesh
-import org.umamo.runtime.model.PuppetModel
-import org.umamo.runtime.model.VertexGroup
-import org.umamo.runtime.model.VertexGroupKind
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.Drawable
+import io.github.psd2live.rig.model.DrawableMesh
+import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.VertexGroup
+import io.github.psd2live.rig.model.VertexGroupKind
+import io.github.psd2live.rig.model.toRig
+import io.github.psd2live.rig.model.toUmamo
 
 /**
  * Model presets that materialize as ordinary edits, shared by the GUI and MCP: weights are journaled vertex
@@ -389,7 +391,7 @@ object ModelPresets {
 
     /** Rest vertices of every visible mesh in canvas px; glue is left out so it cannot pull the rest shape. */
     internal fun restCanvas(model: PuppetModel): Map<String, FloatArray> =
-        CpuDeformationEvaluator().evaluate(model.copy(glues = emptyList()), emptyMap()).worldPositions
+        RigDeformationEvaluator().evaluate(model.copy(glues = emptyList()), emptyMap()).worldPositions
             .entries.associate { (id, world) -> id.raw to FloatArray(world.size) { if (it % 2 == 1) -world[it] else world[it] } }
 
     /** Journals groups and puts simulations, keeping the model the next command lands on in step. */
@@ -401,7 +403,7 @@ object ModelPresets {
         fun weights(drawable: Drawable, simulation: String?, weights: PresetWeights) {
             val named = simulation?.let { id -> overlay.simEdits.firstOrNull { it.id == id }?.groups }.orEmpty()
             for ((kind, values) in weights.groups()) {
-                val name = named[kind] ?: GROUP_NAMES.getValue(kind)
+                val name = named[kind.toUmamo()] ?: GROUP_NAMES.getValue(kind)
                 val command = VertexGroupJournal.encode(VertexGroup(name, drawable.id, kind, FloatArray(values.size) { values[it].coerceIn(0f, 1f) }))
                 if (!VertexGroupJournal.isNoOp(model, command)) {
                     overlay = overlay.copy(authoringJournal = overlay.authoringJournal + command)
@@ -427,7 +429,7 @@ object ModelPresets {
             }
             val previous = overlay.simEdits.firstOrNull { it.id == id }
             val allTargets = if (keepOthers && previous != null) (previous.targets + targets).distinct() else targets
-            val groups = previous?.groups.orEmpty() + written[id].orEmpty()
+            val groups = previous?.groups.orEmpty() + written[id].orEmpty().mapKeys { it.key.toUmamo() }
             val available = model.parameters.mapTo(HashSet()) { it.id.raw }
             val defaults = RigSimEdit.defaultInputs(available, kind)
             // Inputs left at the defaults every kind once shared move to this kind's own, and a material left at
@@ -459,7 +461,7 @@ object ModelPresets {
         fun nameWrittenGroups() {
             for ((id, kinds) in written) {
                 val edit = overlay.simEdits.firstOrNull { it.id == id } ?: continue
-                overlay = SimAuthoring.put(overlay, model, edit.copy(groups = edit.groups + kinds))
+                overlay = SimAuthoring.put(overlay, model, edit.copy(groups = edit.groups + kinds.mapKeys { it.key.toUmamo() }))
                 simulationIds += id
             }
         }

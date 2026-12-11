@@ -8,10 +8,10 @@ import io.github.psd2live.format.compile.RigIrObjects
 import io.github.psd2live.format.model.Deformer
 import io.github.psd2live.format.model.Mesh
 import io.github.psd2live.format.model.RigIR
-import io.github.psd2live.bridge.PuppetIr
-import org.umamo.runtime.model.ChannelValue
-import org.umamo.runtime.model.FormChannel
-import org.umamo.runtime.model.visibleDrawableIds
+import io.github.psd2live.rig.model.RigIrMapper
+import io.github.psd2live.rig.model.ChannelValue
+import io.github.psd2live.rig.model.FormChannel
+import io.github.psd2live.rig.model.visibleDrawableIds
 import kotlinx.coroutines.asContextElement
 import kotlinx.serialization.json.*
 import java.nio.ByteBuffer
@@ -472,7 +472,7 @@ internal object ModifierPluginWorkers {
                 // Portable geometry views avoid requiring a language-specific full model decoder.
                 val targetMeshIds = instance.targets.filter { it.kind == "mesh" }.mapTo(HashSet()) { it.id }
                 val readsMeshes = "mesh" in algorithm.reads || "*" in algorithm.reads
-                val puppet by lazy { RigBuildProfile.stage("plugin portable view conversion") { PuppetIr.toPuppet(input) } }
+                val puppet by lazy { RigBuildProfile.stage("plugin portable view conversion") { RigIrMapper.fromIr(input) } }
                 val visibleIds by lazy { puppet.visibleDrawableIds().mapTo(HashSet()) { it.raw } }
                 val drawablesById by lazy { puppet.drawables.associateBy { it.id.raw } }
                 putJsonArray("meshes") {

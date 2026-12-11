@@ -6,7 +6,7 @@ import io.github.psd2live.application.WorkspaceDocumentOperation
 import io.github.psd2live.application.WorkspaceModifierPlan
 import io.github.psd2live.application.WorkspacePreviewBuilder
 import io.github.psd2live.application.WorkspaceRuntime
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.core.AtlasPagePng
 import io.github.psd2live.core.IrGeometryEvaluator
 import io.github.psd2live.document.PipelineConfig
@@ -32,9 +32,9 @@ import org.umamo.format.cmo3.model.custom.CModelSource
 import org.umamo.format.moc3.Moc3
 import org.umamo.interop.cmo3.Cmo3Import
 import org.umamo.interop.moc3.import.Moc3Import
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.PuppetModel
 import java.awt.image.BufferedImage
 import java.io.IOException
 import java.nio.file.Files
@@ -43,6 +43,7 @@ import java.util.concurrent.TimeUnit
 import java.util.UUID
 import java.util.prefs.Preferences
 import kotlin.test.*
+import io.github.psd2live.rig.model.toRig
 
 class GeometryBendTest {
     @TempDir lateinit var temp: Path
@@ -181,9 +182,9 @@ class GeometryBendTest {
         Compiler.export(Moc3Target, ir, ExportOptions("bend")) { name, bytes -> output[name] = bytes }
         val cmo3 = Cmo3.read(output.getValue("bend.cmo3"))
         val moc3 = Moc3.read(output.getValue("bend.moc3"))
-        val expected = PuppetIr.toPuppet(ir)
-        val editable = Cmo3Import.fromModelSource(cmo3.root as CModelSource)
-        val runtime = Moc3Import.fromMocDocument(moc3, null)
+        val expected = RigIrMapper.fromIr(ir)
+        val editable = Cmo3Import.fromModelSource(cmo3.root as CModelSource).toRig()
+        val runtime = Moc3Import.fromMocDocument(moc3, null).toRig()
         for (pose in poses) {
             assertPositions(world(expected, pose), world(editable, pose))
             assertPositions(world(expected, pose), world(runtime, pose))
@@ -274,7 +275,7 @@ class GeometryBendTest {
     }
 
     private fun world(model: PuppetModel, pose: Float): FloatArray =
-        CpuDeformationEvaluator().evaluate(model, mapOf(ParameterId(parameter) to pose)).worldPositions.values.single()
+        RigDeformationEvaluator().evaluate(model, mapOf(ParameterId(parameter) to pose)).worldPositions.values.single()
 
     private fun assertPositions(expected: FloatArray, actual: FloatArray) {
         assertEquals(expected.size, actual.size)

@@ -1,8 +1,8 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.document.LayerTransform
-import org.umamo.render.eval.drawableSpaceMapping
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.drawableSpaceMappingRig
+import io.github.psd2live.rig.model.*
 
 /**
  * Converts unbound canvas meshes through their actual parent's neutral transform.
@@ -49,7 +49,7 @@ internal object RasterMeshPlacement {
 
     private fun placed(model: PuppetModel, id: DrawableId, canvas: FloatArray): FloatArray? {
         val world = canvas.copyOf().also { values -> for (i in 1 until values.size step 2) values[i] = -values[i] }
-        val mapping = drawableSpaceMapping(model, emptyMap(), id) ?: return null
+        val mapping = drawableSpaceMappingRig(model, emptyMap(), id) ?: return null
         val local = mapping.worldToLocalLinearized(world, FloatArray(world.size) { 0.5f }, world, (0 until world.size / 2).toSet())
         val actual = mapping.localToWorld(local)
         return local.takeIf { local.all(Float::isFinite) && actual.indices.all { kotlin.math.abs(actual[it] - world[it]) < 0.05f } }

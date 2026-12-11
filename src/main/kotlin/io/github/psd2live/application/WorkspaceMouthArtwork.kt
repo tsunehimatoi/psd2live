@@ -8,10 +8,10 @@ import io.github.psd2live.i18n.tr
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
 import io.github.psd2live.document.art.isEffectivelyVisible
-import org.umamo.runtime.eval.scalarAt
-import org.umamo.runtime.model.FormChannel
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.visibleDrawableIds
+import io.github.psd2live.rig.model.scalarAt
+import io.github.psd2live.rig.model.FormChannel
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.visibleDrawableIds
 import java.util.Locale
 
 /** Select a complete hidden mouth construction when the visible drawing is only a closed seam. */

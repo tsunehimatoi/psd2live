@@ -70,11 +70,11 @@ import io.github.psd2live.core.SkeletonAutoBuilder
 import io.github.psd2live.history.StaleWorkspaceHeadException
 import io.github.psd2live.history.WorkspaceHistoryTree
 import io.github.psd2live.document.art.SourceArt
-import org.umamo.runtime.model.Deformer
-import org.umamo.runtime.model.FormChannel
-import org.umamo.runtime.model.Parameter
-import org.umamo.runtime.model.ParameterKind
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.Deformer
+import io.github.psd2live.rig.model.FormChannel
+import io.github.psd2live.rig.model.Parameter
+import io.github.psd2live.document.ParameterKind
+import io.github.psd2live.rig.model.PuppetModel
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.float
 import kotlinx.serialization.json.doubleOrNull
@@ -620,7 +620,7 @@ internal class WorkspaceHost<V>(
     /** The committed HEAD, read without the runtime lock. */
     internal fun currentHistoryHead(): String? = runtime.state.value.capture?.historyHead
 
-    internal fun turnStylePreview(expectedState: String, pose: Map<org.umamo.runtime.model.ParameterId, Float>,
+    internal fun turnStylePreview(expectedState: String, pose: Map<io.github.psd2live.rig.model.ParameterId, Float>,
                                   visibleLayers: Set<String>): WorkspaceTurnStylePreview? =
         runtime.read().runtime.capture?.takeIf { it.state == expectedState }?.let { capture ->
             WorkspaceTurnStylePreview(capture, documentCommands, pose, visibleLayers)
@@ -1399,7 +1399,7 @@ internal class WorkspaceHost<V>(
     }
 
 
-    override fun currentPuppet(): org.umamo.runtime.model.PuppetModel? =
+    override fun currentPuppet(): io.github.psd2live.rig.model.PuppetModel? =
         captureQueries().currentPuppet()
 
     override fun inspectRigGeometry(arguments: kotlinx.serialization.json.JsonObject): kotlinx.serialization.json.JsonObject = captureQueries().inspectRigGeometry(arguments)

@@ -5,7 +5,7 @@ import io.github.psd2live.application.WorkspaceBackend
 import io.github.psd2live.core.interior.*
 import kotlin.test.*
 import kotlinx.coroutines.*
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 
 class InteriorControllerTest {
 	private fun controller(
@@ -23,8 +23,8 @@ class InteriorControllerTest {
 		)
 
 	private fun effect(): NativeInteriorEffect {
-		val sources = listOf("X", "Y").map { Parameter(ParameterId(it), it, -1f, 1f, 0f) }
-		val form = MeshForm(FloatArray(6), 0f, 1f)
+		val sources = listOf("X", "Y").map { io.github.psd2live.format.model.Parameter(it, it, -1f, 1f, 0f) }
+		val form = io.github.psd2live.format.model.MeshShape(io.github.psd2live.format.model.Floats.wrap(FloatArray(6)), 0f, 1f, io.github.psd2live.format.model.Rgb.White, io.github.psd2live.format.model.Rgb.Black)
 		return NativeInteriorEffect(
 			"effect",
 			"mesh",
@@ -36,9 +36,9 @@ class InteriorControllerTest {
 			emptySet(),
 			emptyList(),
 			listOf(
-				BlendShapeBinding(
+				io.github.psd2live.format.model.BlendBinding(
 					sources[0].id,
-					floatArrayOf(-1f, 0f, 1f),
+					io.github.psd2live.format.model.Floats.values(-1f, 0f, 1f),
 					1,
 					listOf(form, null, form),
 				)

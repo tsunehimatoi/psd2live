@@ -1,7 +1,7 @@
 package io.github.psd2live.core
 
-import org.umamo.edit.VertexSource
-import org.umamo.runtime.model.DrawableMesh
+import io.github.psd2live.rig.edit.VertexSource
+import io.github.psd2live.rig.model.DrawableMesh
 import java.awt.geom.Path2D
 import kotlin.math.abs
 import kotlin.math.hypot

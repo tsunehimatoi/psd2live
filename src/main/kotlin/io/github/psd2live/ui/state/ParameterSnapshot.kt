@@ -1,8 +1,8 @@
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.project.ParameterSnapshot
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.Parameter
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.Parameter
 
 /** A hover belongs to one input session, never to the saved project or authored pose. */
 internal class ParameterSnapshotPreview(

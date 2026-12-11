@@ -1,6 +1,6 @@
 package io.github.psd2live.core
 
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 import kotlin.test.*
 
 class ParameterKeyPoseTest {

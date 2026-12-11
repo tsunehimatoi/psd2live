@@ -1,8 +1,8 @@
 package io.github.psd2live.core
 
 import org.umamo.render.eval.DeformerWorld
-import org.umamo.render.eval.buildDeformerWorlds
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.buildRigDeformerWorlds
+import io.github.psd2live.rig.model.*
 import kotlin.math.*
 
 /**
@@ -181,7 +181,7 @@ internal class RotationCreationSpace(private val x: Float, private val y: Float,
         val defaults: (ParameterId) -> Float = { id ->
             model.parameters.firstOrNull { it.id == id }?.default ?: 0f
         }
-        val worlds = buildDeformerWorlds(model.deformers, paramValue, defaults)
+        val worlds = buildRigDeformerWorlds(model.deformers, paramValue, defaults)
         val parent: DeformerWorld = worlds[parentId] ?: return points(input)
         val scratch = FloatArray(2)
         parent.apply(x, y, scratch, 0)

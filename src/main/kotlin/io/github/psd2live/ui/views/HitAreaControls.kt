@@ -13,7 +13,7 @@ import io.github.psd2live.ui.components.IconMouse
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.views.texture.FloatingMenuRow
-import org.umamo.runtime.model.Drawable
+import io.github.psd2live.rig.model.Drawable
 
 /** What the inspector's hit area list offers: no area, one of the document's, a new one, or the Head and Body presets. */
 private sealed interface HitAreaChoice {

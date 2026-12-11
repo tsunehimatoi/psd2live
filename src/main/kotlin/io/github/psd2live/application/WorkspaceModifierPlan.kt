@@ -69,7 +69,7 @@ internal object WorkspaceModifierPlan {
         val puppet = model.rig.puppet
         require(targets.all { target -> when (target.kind) {
             "mesh" -> puppet.drawables.any { it.id.raw == target.id && it.mesh != null }
-            "deformer" -> puppet.deformers.any { it.id.raw == target.id && (it is org.umamo.runtime.model.Deformer.Warp || ModifierPluginCatalog.algorithm(type.orEmpty()) != null) }
+            "deformer" -> puppet.deformers.any { it.id.raw == target.id && (it is io.github.psd2live.rig.model.Deformer.Warp || ModifierPluginCatalog.algorithm(type.orEmpty()) != null) }
             "part" -> ModifierPluginCatalog.algorithm(type.orEmpty()) != null && puppet.parts.any { it.id.raw == target.id }
             "layer" -> ModifierPluginCatalog.algorithm(type.orEmpty()) != null && model.analysis.layers.any { it.source.id.raw == target.id }
             else -> false
@@ -155,7 +155,7 @@ internal object WorkspaceModifierPlan {
                     ensure(vowel.type)
                     for (definition in vowel.module.defines) {
                         if (parameters.any { it.id.raw == definition.id }) continue
-                        parameters += org.umamo.runtime.model.Parameter(org.umamo.runtime.model.ParameterId(definition.id),
+                        parameters += io.github.psd2live.rig.model.Parameter(io.github.psd2live.rig.model.ParameterId(definition.id),
                             definition.id, definition.min, definition.max, definition.default)
                     }
                 }
@@ -259,7 +259,7 @@ internal object WorkspaceModifierPlan {
     fun selectableMotionPresets(model: RigPreviewModel): List<String> =
         (availableMotionPresets(model) + motionPresetIds.filter { it.startsWith(NATURAL_MOTION_PREFIX) }).distinct()
 
-    private fun motionConfiguration(model: RigPreviewModel, preset: String, parameters: List<org.umamo.runtime.model.Parameter>): JsonObject {
+    private fun motionConfiguration(model: RigPreviewModel, preset: String, parameters: List<io.github.psd2live.rig.model.Parameter>): JsonObject {
         val name = preset.removePrefix(NATURAL_MOTION_PREFIX)
         val natural = isNaturalMotion(preset)
         val available = parameters.mapTo(HashSet()) { it.id.raw }

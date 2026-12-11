@@ -1,8 +1,8 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.motion.*
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.*
 
 /**
  * Where an object goes through a motion, frame by frame (Cubism's locus of tracks): the centre of the chosen meshes,
@@ -21,7 +21,7 @@ internal object MotionTrajectory {
 
 	/** What a trajectory evaluates: the chosen meshes and a deformer probe, alone. Built once per model and selection. */
 	class Probes internal constructor(val parameters: List<Parameter>, val ids: List<DrawableId>, val model: PuppetModel) {
-		internal val evaluator = CpuDeformationEvaluator()
+		internal val evaluator = RigDeformationEvaluator()
 	}
 
 	fun probes(puppet: PuppetModel, drawableIds: Set<String>, deformerId: String?): Probes? {

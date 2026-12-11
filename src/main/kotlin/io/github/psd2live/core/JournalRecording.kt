@@ -2,7 +2,7 @@ package io.github.psd2live.core
 
 import io.github.psd2live.document.*
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.PuppetModel
 
 /**
  * Edits made on the rig the user sees, written as journal entries for the stage they replay at.

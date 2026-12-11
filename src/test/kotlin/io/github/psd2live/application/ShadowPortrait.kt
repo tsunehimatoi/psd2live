@@ -14,7 +14,7 @@ import java.awt.Shape
 import java.awt.geom.Ellipse2D
 import java.awt.image.BufferedImage
 import io.github.psd2live.document.art.*
-import org.umamo.runtime.model.RuntimeTarget
+import io.github.psd2live.document.RuntimeTarget
 
 internal fun shadowPortrait(scale: Int = 1): WorkspaceDocument {
     val skin = 0xffcfb1

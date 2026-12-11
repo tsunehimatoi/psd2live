@@ -117,7 +117,7 @@ class InteriorHandlesTest {
 		draft.settle(saved)
 		assertTrue(draft.dirty, "values not saved yet stay unsaved")
 		val landed = NativeInteriorAuthoring.put(p, overlay, NativeInteriorAuthoring.request(target, true, saved.settings, saved.motion,
-			saved.sources.map { it.id.raw }, listOf(guide))).interiorEffects.single()
+			saved.sources.map { it.id }, listOf(guide))).interiorEffects.single()
 		draft.sync(landed)
 		assertFalse(draft.dirty, "the commit landed with these values")
 		// Clean again, it follows an undo.

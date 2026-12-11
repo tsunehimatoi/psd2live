@@ -27,10 +27,12 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.*
 import io.github.psd2live.document.art.*
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.*
 import kotlin.math.abs
 import kotlin.test.*
+import io.github.psd2live.core.RigModelIdRemap
+import io.github.psd2live.rig.model.toUmamo
 
 class WorkspaceLegacyBindingTest {
     private class Fixture(val document: WorkspaceDocument, val scaffoldVersion: Int = 2) {
@@ -365,7 +367,7 @@ class WorkspaceLegacyBindingTest {
         val sim = RigSimEdit("cloth", "Cloth", SimKind.CLOTH, listOf(target.id.raw), autoBake = false)
         val axis = SimBakedAxis("Mode", floatArrayOf(-1f, 0f, 1f), mapOf(target.id.raw to listOf(
             FloatArray(count * 2) { -.2f }, FloatArray(count * 2), FloatArray(count * 2) { .2f })))
-        val baked = sim.copy(bake = SimBakeResult(SimBake.fingerprint(model, sim), mapOf(target.id.raw to count),
+        val baked = sim.copy(bake = SimBakeResult(SimBake.fingerprint(model.toUmamo(), sim), mapOf(target.id.raw to count),
             emptyList(), listOf(SimBakedMode(axis, 1f, 1f))))
         val stack = RigModifierStack.fromJson(bound.document.rigEdits.modifierStack!!)
             .add("motion", 1, mesh, MotionClips.toJson(motion), id = "clip")
@@ -393,13 +395,13 @@ class WorkspaceLegacyBindingTest {
 
     private fun compare(native: RigPreviewModel, actual: RigPreviewModel, poses: List<Map<ParameterId, Float>>,
                         aliases: Map<String, String> = emptyMap(), targets: Set<DrawableId>? = null) {
-        val evaluator = CpuDeformationEvaluator()
+        val evaluator = RigDeformationEvaluator()
         fun canvas(model: PuppetModel, mesh: Drawable): DrawableMesh {
             val geometry = requireNotNull(mesh.mesh)
             val uv = RasterMeshJournal.TextureCoordinates(model, mesh).toCanvas(geometry.uvs)
             return DrawableMesh(uv, uv, geometry.indices)
         }
-        var referenceRig = ModelIdRemap(parameters = aliases.mapKeys { ParameterId(it.key) }.mapValues { ParameterId(it.value) }).model(native.rig.puppet)
+        var referenceRig = RigModelIdRemap(parameters = aliases.mapKeys { ParameterId(it.key) }.mapValues { ParameterId(it.value) }).model(native.rig.puppet)
         for (mesh in actual.rig.puppet.drawables) {
             if (targets != null && mesh.id !in targets) continue
             val original = native.rig.puppet.drawables.single { it.id == mesh.id }

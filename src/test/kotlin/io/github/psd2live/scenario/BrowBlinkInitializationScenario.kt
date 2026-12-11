@@ -3,9 +3,9 @@ package io.github.psd2live.scenario
 import io.github.psd2live.core.modifier.ModifierPartConfig
 import io.github.psd2live.core.modifier.ModifierStatus
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.ParameterId
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -27,7 +27,7 @@ class BrowBlinkInitializationScenario {
             val open = ParameterId("ParamEyeLOpen")
             assertEquals(1f, puppet.parameters.single { it.id == open }.max)
             val brow = DrawableId(now.model.rig.ownLayerIdByDrawableId.entries.single { it.value == "brow_l" }.key)
-            val evaluator = CpuDeformationEvaluator()
+            val evaluator = RigDeformationEvaluator()
             val rest = evaluator.evaluate(puppet, mapOf(open to 1f)).worldPositions.getValue(brow)
             val closed = evaluator.evaluate(puppet, mapOf(open to 0f)).worldPositions.getValue(brow)
             assertTrue(!rest.contentEquals(closed), "Blink must move the brow even without widening")

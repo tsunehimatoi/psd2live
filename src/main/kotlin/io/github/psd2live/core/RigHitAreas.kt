@@ -6,8 +6,8 @@ import io.github.psd2live.document.RigHitArea
 import io.github.psd2live.document.RigHitAreaSpec
 import io.github.psd2live.format.model.HitAreaIR
 import kotlinx.serialization.json.JsonObject
-import org.umamo.render.eval.DeformedGeometry
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.RigDeformedGeometry
+import io.github.psd2live.rig.model.PuppetModel
 
 object RigHitAreas {
 	val ID get() = RigHitAreaSpec.ID
@@ -90,7 +90,7 @@ object RigHitAreas {
 	 * The meshes of [areas] that count for a hit in [model] evaluated to [geometry], by ID with their evaluated points and
 	 * triangles: shown, evaluated and with an opacity above zero, as the runtime tests them.
 	 */
-	fun drawn(areas: List<RigHitArea>, model: PuppetModel, geometry: DeformedGeometry): Map<String, Pair<FloatArray, IntArray>> {
+	fun drawn(areas: List<RigHitArea>, model: PuppetModel, geometry: RigDeformedGeometry): Map<String, Pair<FloatArray, IntArray>> {
 		val wanted = areas.flatMapTo(HashSet()) { it.meshes }
 		return model.drawables.filter { it.id.raw in wanted && it.isVisible && it.mesh != null }.mapNotNull { d ->
 			val points = geometry.worldPositions[d.id] ?: return@mapNotNull null
@@ -100,7 +100,7 @@ object RigHitAreas {
 	}
 
 	/** [areaAt] on [model] evaluated to [geometry]; ([worldX], [worldY]) is a point in world space (canvas x, negated canvas y). */
-	fun areaAt(areas: List<RigHitArea>, model: PuppetModel, geometry: DeformedGeometry, worldX: Float, worldY: Float): RigHitArea? {
+	fun areaAt(areas: List<RigHitArea>, model: PuppetModel, geometry: RigDeformedGeometry, worldX: Float, worldY: Float): RigHitArea? {
 		if (areas.isEmpty()) return null
 		val drawn = drawn(areas, model, geometry)
 		return areaAt(areas, drawn.mapValues { it.value.first }, drawn.mapValues { it.value.second }, drawn.mapValues { 1f }, worldX, worldY)

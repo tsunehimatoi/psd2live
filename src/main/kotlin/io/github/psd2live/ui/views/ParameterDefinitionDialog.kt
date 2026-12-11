@@ -29,13 +29,13 @@ import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import org.umamo.edit.freshParameterId
-import org.umamo.edit.withParameterCreated
-import org.umamo.edit.withParameterRange
-import org.umamo.edit.withParameterRenamed
-import org.umamo.runtime.model.Parameter
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.ParameterKind
+import io.github.psd2live.rig.edit.freshParameterId
+import io.github.psd2live.rig.edit.withParameterCreated
+import io.github.psd2live.rig.edit.withParameterRange
+import io.github.psd2live.rig.edit.withParameterRenamed
+import io.github.psd2live.rig.model.Parameter
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.document.ParameterKind
 
 /** The state a definition dialog opens in: editing the parameter, duplicating it, or confirming its deletion. */
 internal enum class ParameterDefinitionInitialAction { PROPERTIES, COPY, DELETE }
@@ -226,7 +226,7 @@ internal fun ParameterDefinitionDialog(
                             enabled = !busy,
                         )
                         // A target before Cubism 5.3 drops the setting on export: the hint warns then.
-                        val carried = baseModel?.runtimeTarget?.supports(org.umamo.runtime.model.RuntimeFeature.ParameterRepeat) != false
+                        val carried = baseModel?.runtimeTarget?.supports(io.github.psd2live.document.RuntimeFeature.ParameterRepeat) != false
                         if (repeat) Text(tr("parameters.repeatHint"), style = typography.caption, color = if (carried) colors.textMuted else colors.warning)
                     }
                     if (copying) {

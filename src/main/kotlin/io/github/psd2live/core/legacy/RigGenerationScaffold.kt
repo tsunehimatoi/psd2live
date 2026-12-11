@@ -3,7 +3,7 @@ package io.github.psd2live.core.legacy
 import io.github.psd2live.core.*
 
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 
 /** New automatically generated objects receive their own frames; existing authored parents never move. */
 internal object RigGenerationScaffold {

@@ -35,7 +35,7 @@ import io.github.psd2live.document.art.SourceGroup
 import io.github.psd2live.document.art.SourceArt
 import io.github.psd2live.document.art.SourceLayer
 import io.github.psd2live.document.art.SourceLayerKind
-import org.umamo.runtime.model.ParameterKind
+import io.github.psd2live.document.ParameterKind
 import java.io.ByteArrayOutputStream
 import java.nio.file.AccessDeniedException
 import java.nio.file.AtomicMoveNotSupportedException

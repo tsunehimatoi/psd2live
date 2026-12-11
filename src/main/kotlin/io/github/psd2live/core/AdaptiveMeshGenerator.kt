@@ -156,7 +156,7 @@ internal object AdaptiveMeshGenerator {
 			fun smooth(margin: Float) = generate(width, height, rgba, alphaThreshold, spacing, interiorSpacing, margin, edgeMode,
 					edgeWidth, fillAlgorithm, suppressBoundaryDiagonals, fillParameters, unitScale, detail, wrap, coverAllAlpha = false)
 			fun covered(mesh: Result?) = mesh != null && RasterMeshCoverage.uncovered(width, height, rgba,
-				listOf(org.umamo.runtime.model.DrawableMesh(mesh.positions, mesh.positions, mesh.indices))) == 0f
+				listOf(io.github.psd2live.rig.model.DrawableMesh(mesh.positions, mesh.positions, mesh.indices))) == 0f
 			if (paintedMask(width, height, rgba).contours().none { it.isHole }) {
 				val original = smooth(outerMargin)
 				if (covered(original)) return original
@@ -419,7 +419,7 @@ internal object AdaptiveMeshGenerator {
 		val result = Result(positions, indices, globalBoundaryLoops, globalMiddleLoops, globalInnerLoops, globalSpines)
 		if (!coverAllAlpha) return result
 		val coverage = RasterMeshCoverage.uncovered(width, height, rgba,
-			listOf(org.umamo.runtime.model.DrawableMesh(positions, positions, indices)))
+			listOf(io.github.psd2live.rig.model.DrawableMesh(positions, positions, indices)))
 		if (coverage == 0f) return result
 		// Smooth guides are an optimization, never permission to clip a pixel's antialiased edge.
 		return recover()

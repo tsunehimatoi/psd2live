@@ -1,4 +1,6 @@
 package io.github.psd2live.tools
+import io.github.psd2live.rig.model.toUmamoPose
+import io.github.psd2live.rig.model.toUmamo
 
 import io.github.psd2live.core.applyTo
 import io.github.psd2live.algorithms.simulation.*
@@ -124,10 +126,10 @@ class RuntimeConformanceTool {
 		val back = puppet.drawables.first { d ->
 			d.mesh != null && layers[initial.rig.layerIdByDrawableId[d.id.raw] ?: d.id.raw]?.semantic?.tag == io.github.psd2live.document.SemanticTag.BACK_HAIR
 		}
-		val world = org.umamo.render.eval.CpuDeformationEvaluator().evaluate(puppet, emptyMap()).worldPositions.getValue(back.id)
+		val world = io.github.psd2live.rig.model.RigDeformationEvaluator().evaluate(puppet, emptyMap()).worldPositions.getValue(back.id)
 		val ys = (1 until world.size step 2).map { world[it] }
 		val top = ys.max(); val bottom = ys.min()
-		val pin = org.umamo.runtime.model.VertexGroup("pin", back.id, org.umamo.runtime.model.VertexGroupKind.PIN,
+		val pin = io.github.psd2live.rig.model.VertexGroup("pin", back.id, io.github.psd2live.rig.model.VertexGroupKind.PIN,
 			FloatArray(world.size / 2) { if (world[it * 2 + 1] > top - (top - bottom) * 0.1f) 1f else 0f })
 		val grouped = initial.config.rigEdits.copy(authoringJournal = initial.config.rigEdits.authoringJournal + io.github.psd2live.core.VertexGroupJournal.encode(pin))
 		val withSim = SimAuthoring.put(grouped, grouped.applyTo(initial.baseRig.puppet), RigSimEdit("back", "Back hair", SimKind.HAIR, listOf(back.id.raw),
@@ -140,7 +142,8 @@ class RuntimeConformanceTool {
 
 		// The editor's scene, as its preview plays it: on the rig without the bake, calibrated, at rest at the first pose.
 		val unbaked = SimAuthoring.unbakedModel(baked, initial.baseRig.puppet, "back")
-		val scene = SimScene.build(unbaked, baked.simEdits.single()).also { it.calibrate(unbaked) }
+		val uUnbaked = unbaked.toUmamo()
+			val scene = SimScene.build(uUnbaked, baked.simEdits.single()).also { it.calibrate(uUnbaked) }
 		val frames = 180
 		val poses = (0 until frames).map { frame ->
 			val t = frame / 60f
@@ -156,8 +159,9 @@ class RuntimeConformanceTool {
 		val positions = ByteBuffer.allocate(8 + frames * n * 8).order(ByteOrder.LITTLE_ENDIAN)
 		positions.putInt(frames); positions.putInt(n)
 		for ((frame, pose) in poses.withIndex()) {
-			val values = pose.mapKeys { org.umamo.runtime.model.ParameterId(it.key) }
-			if (frame == 0) scene.reset(unbaked, values) else scene.drive(unbaked, values, 1f / 60f)
+			val values = pose.mapKeys { io.github.psd2live.rig.model.ParameterId(it.key) }
+			val uValues = values.toUmamoPose()
+				if (frame == 0) scene.reset(uUnbaked, uValues) else scene.drive(uUnbaked, uValues, 1f / 60f)
 			for (i in 0 until n) { positions.putFloat(scene.state.x[i]); positions.putFloat(scene.state.y[i]) }
 		}
 		File(dir, "positions.bin").writeBytes(positions.array())

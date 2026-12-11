@@ -4,12 +4,12 @@ import io.github.psd2live.document.*
 import io.github.psd2live.application.WorkspaceReadSession
 import io.github.psd2live.core.*
 import io.github.psd2live.core.quality.SkeletonBindingQuality
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.runtime.model.DeformerId
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.DrawableMesh
+import io.github.psd2live.rig.model.DeformerId
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.DrawableMesh
 import java.nio.file.Path
 import kotlin.test.Test
 
@@ -107,7 +107,7 @@ class UserMeshVersusSkeletonScenario {
 		val sleeve = DrawableId(mesh("sleeve_l"))
 		val journal = now.document.rigEdits.authoringJournal
 		val generated = journal.indices.filter { RigCheckpoint.isRecord(journal[it]) && RigCheckpoint.generated(journal[it]) != null }
-		fun generation(at: Int) = PuppetIr.toIr(RigCheckpoint.generated(journal[at])!!.authored.rig.puppet)
+		fun generation(at: Int) = RigIrMapper.toIr(RigCheckpoint.generated(journal[at])!!.authored.rig.puppet)
 		val index = generated.zipWithNext().last { (a, b) -> generation(a) != generation(b) }.second
 		val stored = RigCheckpoint.decode(journal[index])
 		val bad = stored.authored.copy(rig = stored.authored.rig.copy(puppet = stored.authored.rig.puppet.let { p ->

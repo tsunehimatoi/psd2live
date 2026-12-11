@@ -7,10 +7,10 @@ import io.github.psd2live.core.interior.*
 import io.github.psd2live.project.*
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
-import org.umamo.edit.MeshManualOps
-import org.umamo.edit.MeshTopology
+import io.github.psd2live.rig.edit.MeshManualOps
+import io.github.psd2live.rig.edit.MeshTopology
 import io.github.psd2live.document.art.*
-import org.umamo.runtime.model.DrawableMesh
+import io.github.psd2live.rig.model.DrawableMesh
 import kotlin.math.*
 import kotlin.test.*
 

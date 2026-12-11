@@ -1,7 +1,7 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.PuppetModel
 import java.util.PriorityQueue
 import kotlin.math.abs
 import kotlin.math.atan2

@@ -38,7 +38,7 @@ internal object CanvasGeometryJournal {
     }
 
     /** What the target shows before [command] applies: the geometry its deltas are relative to. */
-    fun reference(model: org.umamo.runtime.model.PuppetModel, command: JsonObject): FloatArray =
+    fun reference(model: io.github.psd2live.rig.model.PuppetModel, command: JsonObject): FloatArray =
         RigGeometryTools.geometry(model, command.getValue("kind").jsonPrimitive.content,
             command.getValue("id").jsonPrimitive.content, referencePose(command)).points
 
@@ -67,7 +67,7 @@ internal object CanvasGeometryJournal {
         return result
     }
 
-    fun points(model: org.umamo.runtime.model.PuppetModel, command: JsonObject): FloatArray =
+    fun points(model: io.github.psd2live.rig.model.PuppetModel, command: JsonObject): FloatArray =
         points(command, if (isEncoded(command)) reference(model, command) else FloatArray(0))
 
     /**
@@ -75,7 +75,7 @@ internal object CanvasGeometryJournal {
      * which shows the same geometry. An empty pose reads the key instead; a key it empties holds only defaults, the
      * same geometry again.
      */
-    private fun withReferencePose(model: org.umamo.runtime.model.PuppetModel, command: JsonObject): JsonObject {
+    private fun withReferencePose(model: io.github.psd2live.rig.model.PuppetModel, command: JsonObject): JsonObject {
         val pose = command["pose"] as? JsonObject ?: return command
         val kind = command["kind"]?.jsonPrimitive?.contentOrNull ?: return command
         val id = command["id"]?.jsonPrimitive?.contentOrNull ?: return command
@@ -90,7 +90,7 @@ internal object CanvasGeometryJournal {
      * [command] as version 2 against [model], or [command] itself when it is already encoded or cannot be
      * resolved (apply then reports the same error it always did).
      */
-    fun encode(model: org.umamo.runtime.model.PuppetModel, shown: JsonObject): JsonObject {
+    fun encode(model: io.github.psd2live.rig.model.PuppetModel, shown: JsonObject): JsonObject {
         if (isEncoded(shown)) return shown
         val command = withReferencePose(model, shown)
         val raw = command["points"] as? JsonArray ?: return command

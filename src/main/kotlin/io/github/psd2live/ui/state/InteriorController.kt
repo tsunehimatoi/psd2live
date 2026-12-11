@@ -7,10 +7,9 @@ import io.github.psd2live.core.*
 import io.github.psd2live.core.interior.*
 import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.ui.CanvasEditor
+import io.github.psd2live.rig.model.*
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.*
 
 /** Project/canvas-scoped authoring drafts and temporary audition. No document solver lives here. */
 internal class InteriorController(
@@ -282,8 +281,8 @@ internal class InteriorController(
 		val previousAddress = trialAddress
 		stopTrial(clearTarget = false)
 		val aliases =
-			effect.sources.mapIndexed { i, p -> p.copy(id = ParameterId("${effect.id}Trial$i")) }
-		val names = effect.sources.mapIndexed { i, p -> p.id to aliases[i].id }.toMap()
+			effect.rigSources.mapIndexed { i, p -> p.copy(id = ParameterId("${effect.id}Trial$i")) }
+		val names = effect.rigSources.mapIndexed { i, p -> p.id to aliases[i].id }.toMap()
 		val projected =
 			puppet.copy(
 				parameters = puppet.parameters + aliases,
@@ -331,12 +330,11 @@ internal class InteriorController(
 		trialPhysics =
 			PhysicsEngine(
 				groups,
-				PhysicsEngine.ranges(projected.parameters),
+				PhysicsEngine.ranges(projected.parameters.map { it.toUmamo() }),
 				current.rigEdits.physicsFps.toFloat(),
 			)
 		val world =
-			org.umamo.render.eval
-				.CpuDeformationEvaluator()
+			RigDeformationEvaluator()
 				.evaluate(puppet, emptyMap())
 				.worldPositions[DrawableId(effect.target)]
 		neutralBounds = world?.let { q ->

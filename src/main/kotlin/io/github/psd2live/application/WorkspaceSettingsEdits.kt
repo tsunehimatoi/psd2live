@@ -74,7 +74,7 @@ internal fun validateProjectSettings(merged: JsonObject, changes: JsonObject) {
             key == "meshEdgeMode" -> require(io.github.psd2live.document.MeshEdgeMode.entries.any { it.name == value.jsonPrimitive.content }) { "Unknown mesh edge mode" }
             key == "meshUnits" -> require(io.github.psd2live.document.MeshUnits.entries.any { it.name == value.jsonPrimitive.content }) { "Unknown mesh units" }
             key == "meshTrace" -> require(io.github.psd2live.document.MeshTrace.entries.any { it.name == value.jsonPrimitive.content }) { "Unknown mesh trace" }
-            key == "runtimeTarget" -> require(org.umamo.runtime.model.RuntimeTarget.entries.any { it.name == value.jsonPrimitive.content }) { "Unknown runtime target" }
+            key == "runtimeTarget" -> require(io.github.psd2live.document.RuntimeTarget.entries.any { it.name == value.jsonPrimitive.content }) { "Unknown runtime target" }
         }
     }
 }

@@ -1,7 +1,6 @@
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.document.*
-import io.github.psd2live.algorithms.binding.ModelIdRemap
 import io.github.psd2live.algorithms.binding.ExpressionChannels
 import io.github.psd2live.algorithms.binding.ScaffoldAlgorithm
 import io.github.psd2live.algorithms.binding.ScaffoldParts
@@ -10,9 +9,9 @@ import io.github.psd2live.core.*
 import io.github.psd2live.core.recipe.*
 import io.github.psd2live.format.compile.RigIrBinary
 import io.github.psd2live.format.model.RigIR
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 
 /** Immutable source inputs captured with the candidate, never the editor's current selection or a previous output. */
 internal class RigModifierSource(
@@ -226,8 +225,8 @@ internal class RigModifierSource(
         val hair = if (collisions.any { it !in fittedAxes } && ids.any { it !in standardIds && it.raw.startsWith("ParamHair") })
             expressionHairParameters.filter { it.id in ids } else emptyList()
         val reserved = standardIds + hair.map { it.id }
-        val parameters = standard + hair + expressionCatalog.parameters.filter { it.id in ids && it.id !in reserved }
-        return PuppetIr.parametersToIr(materialBase.copy(parameters = parameters))
+        val parameters = standard + hair + expressionCatalog.parameters.map { it.toRig() }.filter { it.id in ids && it.id !in reserved }
+        return RigIrMapper.parametersToIr(materialBase.copy(parameters = parameters))
     }
 
     private fun expressionStandardIds(instance: RigModifierInstance): Set<ParameterId> =
@@ -235,7 +234,7 @@ internal class RigModifierSource(
 
     fun expressionSourceParameters(instance: RigModifierInstance): List<io.github.psd2live.format.model.Parameter> {
         val ids = expressionIds(instance) - expressionStandardIds(instance)
-        return PuppetIr.parametersToIr(materialBase.copy(parameters = expressionCatalog.parameters.filter { it.id in ids }))
+        return RigIrMapper.parametersToIr(materialBase.copy(parameters = expressionCatalog.parameters.map { it.toRig() }.filter { it.id in ids }))
     }
 
     fun expressionContext(instance: RigModifierInstance, requireUpstreamStandards: Boolean = false): ModifierAlgorithmContext =
@@ -290,7 +289,7 @@ internal class RigModifierSource(
                 else -> io.github.psd2live.algorithms.binding.CheekSource.LayerKind.OTHER
             }
             val baseDrawable = primaryByLayer[layerId]?.let(materialById::get)
-            val generatedMultiply = baseDrawable?.channelGrids?.gridsByChannel?.containsKey(org.umamo.runtime.model.FormChannel.MULTIPLY_COLOR) == true
+            val generatedMultiply = baseDrawable?.channelGrids?.gridsByChannel?.containsKey(io.github.psd2live.rig.model.FormChannel.MULTIPLY_COLOR) == true
             target.id to io.github.psd2live.algorithms.binding.CheekSource.Layer(kind, priorCheek, priorGloom, generatedMultiply)
         }.toMap()
         return io.github.psd2live.algorithms.binding.CheekSource(
@@ -315,7 +314,7 @@ internal class RigModifierSource(
         val fitted = activeBefore(instance).singleOrNull { it.id == base }
         val scaffold = provider(instance)
         return RigBuilder.eyeSquashSourceInputs(analysis, atlas, sourceConfig(), meshCache, targetLayers) { target, deformer ->
-            val owner = if (io.github.psd2live.algorithms.binding.ScaffoldFramesContext.owns(DeformerId(deformer))) scaffold
+            val owner = if (io.github.psd2live.algorithms.binding.ScaffoldFramesContext.owns(DeformerId(deformer).toUmamo())) scaffold
             else (fitted ?: instance)
             RigSourceModifiers.deformerId(owner, target, deformer)
         }
@@ -582,7 +581,7 @@ internal class RigModifierSource(
             )
             val baseDrawable = primaryByLayer[layerId]?.let(materialById::get)
             neutral[target.id] = if (baseDrawable != null) {
-                io.github.psd2live.bridge.PuppetIr.meshToIr(baseDrawable).copy(
+                io.github.psd2live.rig.model.RigIrMapper.meshToIr(baseDrawable).copy(
                     id = target.id, name = target.id, parent = null, geometry = null, offsets = null, shapes = emptyList(),
                 )
             } else {
@@ -609,8 +608,8 @@ internal class RigModifierSource(
         val byId = native.deformers.associateBy { it.id }
         val poses = native.deformers.filterIsInstance<Deformer.Warp>().filter { warp ->
             warp.geometryGrid?.axes?.any { it.parameterId == StandardParameters.ANGLE_Y } == true &&
-                generateSequence(warp.parent) { byId[it]?.parent }.any { it == io.github.psd2live.algorithms.binding.ScaffoldHead.rotationId }
-        }.map(io.github.psd2live.bridge.PuppetIr::deformerToIr)
+                generateSequence(warp.parent) { byId[it]?.parent }.any { it == io.github.psd2live.algorithms.binding.ScaffoldHead.rotationId.toRig() }
+        }.map(io.github.psd2live.rig.model.RigIrMapper::deformerToIr)
         val pitch = if (poses.any { it.id == io.github.psd2live.algorithms.binding.ScaffoldHead.headId.raw }) {
             ModifierAlgorithmResource(RigIrBinary.encode(
                 io.github.psd2live.format.model.RigIR(io.github.psd2live.format.model.Canvas(0f, 0f), emptyList(), deformers = poses),
@@ -896,10 +895,10 @@ internal class RigModifierSource(
                            parameterAliases: Map<ParameterId, ParameterId> = emptyMap(),
                            includeMouthShading: Boolean = false,
                            includeLayeredTongueKeys: Boolean = false, lowerShapes: Boolean = true): ModifierAlgorithmResource =
-        ModifierAlgorithmResource(io.github.psd2live.format.compile.RigIrBinary.encode(PuppetIr.toIr(
+        ModifierAlgorithmResource(io.github.psd2live.format.compile.RigIrBinary.encode(RigIrMapper.toIr(
             RigBuilder.closedMouthShellProjection(context, config, atlas, meshCache, materialBase, layers, parameters,
                 includeFaceLean, chains, includeMouthShading, includeLayeredTongueKeys, lowerShapes)
-                .let { projection -> if (parameterAliases.isEmpty()) projection else ModelIdRemap(parameters = parameterAliases).model(projection) }
+                .let { projection -> if (parameterAliases.isEmpty()) projection else RigModelIdRemap(parameters = parameterAliases).model(projection) }
                 .let { projection -> projection.copy(drawables = projection.drawables.filter { it.id.raw in projectedMeshes }) })))
     fun tongueTipSource(context: RigBuilder.RigContext, config: PipelineConfig, layers: Map<String, ClassifiedLayer>): ModifierAlgorithmContext {
         val fitted = requireNotNull(context.fittedMouth(config))
@@ -911,7 +910,7 @@ internal class RigModifierSource(
         val meshes = layers.filterValues { it.semantic.tag == SemanticTag.TONGUE && fitted.covers(it) }.map { (id, layer) ->
             val (drawable, frame) = RigBuilder.tongueTipTopology(layer, context, config, atlas, meshCache, materials.getValue(id))
             frames[id] = JsonArray(listOf(frame.left, frame.top, frame.right, frame.bottom, layer.source.opacity).map(::JsonPrimitive))
-            PuppetIr.meshToIr(drawable)
+            RigIrMapper.meshToIr(drawable)
         }
         require(meshes.isNotEmpty()) { "Layered tongue requires source artwork for an unmasked tip" }
         val topology = io.github.psd2live.format.model.RigIR(
@@ -1236,7 +1235,7 @@ internal class RigModifierSource(
             else {
                 val parent = outlineRigContext.parentAndFrame(layer, outlineConfig).first
                 val carriedByFace = outlineRigContext.faceTurn(outlineConfig) != null &&
-                    (parent == io.github.psd2live.algorithms.binding.ScaffoldHead.faceId || parent in outlineRigContext.underFace)
+                    (parent == io.github.psd2live.algorithms.binding.ScaffoldHead.faceId.toRig() || parent in outlineRigContext.underFace)
                 id to RigMouthOutlineSource.Owner(layer.source.id.raw, id, fittedProvider = fittedProvider,
                     headOnMesh = headProvider != null && io.github.psd2live.algorithms.binding.MouthOutlineOwner.headOnMesh(parent?.raw, carriedByFace))
             }
@@ -1479,7 +1478,7 @@ internal class RigModifierSource(
             // Old packages received the material drawables in their native order.
             val order = materialBase.drawables.mapIndexed { index, drawable -> drawable.id to index }.toMap()
             val nativeOrder = template.drawables.sortedBy { order[it.id] ?: Int.MAX_VALUE }
-            ScaffoldAlgorithm.capture(template.copy(drawables = nativeOrder), materialBase, canonical,
+            ScaffoldAlgorithm.capture(template.copy(drawables = nativeOrder).toUmamo(), materialBase.toUmamo(), canonical,
                 source.values.getValue("organization").jsonObject.takeIf { pinned >= ModifierPluginVersion.parse("1.0.37") },
                 source.values.getValue("frames").jsonObject.takeIf { pinned >= ModifierPluginVersion.parse("1.0.38") },
                 source.values.getValue("branches").jsonObject.takeIf { pinned >= ModifierPluginVersion.parse("1.0.40") })
@@ -1490,7 +1489,7 @@ internal class RigModifierSource(
         sourceScaffoldContexts.getOrPut(instance) {
             val organization = ScaffoldPartsContext.capture(analysis.layers.mapNotNull { layer ->
                 primaryByLayer[layer.source.id.raw]?.let { id ->
-                    ScaffoldParts.Material(DrawableId(id), RigBuilder.scaffoldSlot(layer, analysis.anchors), layer.source.order)
+                    ScaffoldParts.Material(DrawableId(id).toUmamo(), RigBuilder.scaffoldSlot(layer, analysis.anchors), layer.source.order)
                 }
             }, label = { io.github.psd2live.i18n.tr(it) })
             val options = instance.config
@@ -1509,7 +1508,7 @@ internal class RigModifierSource(
                 layer to primaryByLayer.getValue(layer)
             }
             val canonical = instance.targets.associate { it.id to sources.getValue(layersByMesh.getValue(it.id)) }
-            ScaffoldAlgorithm.captureSource(materialBase, canonical, organization, structure.frames, structure.branches,
+            ScaffoldAlgorithm.captureSource(materialBase.toUmamo(), canonical, organization, structure.frames, structure.branches,
                 RigBuilder.scaffoldMeshInputs(analysis, atlas, native, meshCache, sources))
         }
 
@@ -1580,8 +1579,8 @@ internal class RigModifierSource(
         for ((suffix, active) in listOf("before" to false, "after" to true)) {
             for ((native, static) in attachmentProjection(instance, grouped, active)) {
                 val id = native.drawables.single().id.raw
-                resources["$namespace/$id/$suffix"] = ModifierAlgorithmResource(RigIrBinary.encode(PuppetIr.toIr(native)))
-                resources["$namespace/$id/$suffix-static"] = ModifierAlgorithmResource(RigIrBinary.encode(PuppetIr.toIr(static)))
+                resources["$namespace/$id/$suffix"] = ModifierAlgorithmResource(RigIrBinary.encode(RigIrMapper.toIr(native)))
+                resources["$namespace/$id/$suffix-static"] = ModifierAlgorithmResource(RigIrBinary.encode(RigIrMapper.toIr(static)))
             }
         }
         return ModifierAlgorithmContext(base.values, resources)
@@ -1626,12 +1625,12 @@ internal class RigModifierSource(
         val standard = StandardParameters.all
         val standardIds = standard.mapTo(HashSet()) { it.id }
         val model = materialBase.copy(
-            parameters = standard + expression.parameters.filterNot { it.id in standardIds },
+            parameters = standard + expression.parameters.map { it.toRig() }.filterNot { it.id in standardIds },
             deformers = structure.deformers, parts = structure.parts, rootChildren = structure.rootChildren,
             rootPartId = structure.rootPartId,
             drawables = materialBase.drawables.mapNotNull { material ->
                 val bound = geometry[material.id] ?: return@mapNotNull null
-                val opacity = expressionLayers[layersByMesh[material.id.raw]]?.let { ExpressionChannels.opacity(it, expression.switchKeys) }
+                val opacity = expressionLayers[layersByMesh[material.id.raw]]?.let { ExpressionChannels.opacity(it, expression.switchKeys)?.toRigChannelGrid() }
                 material.copy(mesh = bound.mesh, parentDeformerId = bound.parentDeformerId, geometryGrid = bound.geometryGrid,
                     channelGrids = opacity?.let { ChannelGrids(mapOf(FormChannel.OPACITY to it)) } ?: ChannelGrids.Empty)
             },
@@ -1722,7 +1721,7 @@ internal class RigModifierSource(
 
     /** Preserve authored geometry byte-for-byte when a native transition only changes clipping (or nothing). */
     fun onlyMasksChange(before: PuppetModel, after: PuppetModel, target: ModifierTarget, branch: Set<DeformerId>): Boolean =
-        bindingComparison.onlyMasksChange(before, after, DrawableId(target.id), branch)
+        bindingComparison.onlyMasksChange(before.toUmamo(), after.toUmamo(), DrawableId(target.id).toUmamo(), branch.mapTo(HashSet()) { it.toUmamo() })
 
     private val deformerOrigins = HashMap<Pair<String, String>, Map<DeformerId, DeformerId>>()
 
@@ -1817,13 +1816,13 @@ internal class RigModifierSource(
 
     private fun restricted(input: PuppetModel, kept: Set<ParameterId>): PuppetModel =
         // The source mouth is open; removing its binding retains the artwork pose at 1.
-        io.github.psd2live.algorithms.binding.BindingProjection.retain(input, kept, mapOf(StandardParameters.MOUTH_OPEN to 1f))
+        io.github.psd2live.algorithms.binding.BindingProjection.retain(input.toUmamo(), kept.mapTo(HashSet()) { it.toUmamo() }, mapOf(StandardParameters.MOUTH_OPEN.toUmamo() to 1f)).toRig()
 
     private val sourceScaffolds = HashMap<RigModifierInstance, PuppetModel>()
     private fun scaffold(instance: RigModifierInstance, checkpoint: () -> Unit): PuppetModel {
         checkpoint()
         val result = sourceScaffolds.getOrPut(instance) {
-            ScaffoldAlgorithm().buildSource(sourceScaffoldContext(instance), checkpoint)
+            ScaffoldAlgorithm().buildSource(sourceScaffoldContext(instance), checkpoint).toRig()
         }
         checkpoint()
         return result
@@ -1835,7 +1834,7 @@ internal class RigModifierSource(
         val canonical = primaryByLayer.getValue(layersByMesh.getValue(target.id))
         if (canonical == target.id) return model
         return projections.getOrPut(model) { HashMap() }.getOrPut(target.id) {
-            ModelIdRemap(drawables = mapOf(DrawableId(canonical) to DrawableId(target.id))).model(model)
+            RigModelIdRemap(drawables = mapOf(DrawableId(canonical) to DrawableId(target.id))).model(model)
         }
     }
 
@@ -2069,6 +2068,6 @@ internal object RigSourceModifiers {
         io.github.psd2live.algorithms.binding.ScaffoldBinding.partId(instance, mesh, canonical, shared)
 
     internal fun pointsInParent(model: PuppetModel, sample: Drawable, points: FloatArray, parent: DeformerId, scratch: String): FloatArray =
-        io.github.psd2live.algorithms.binding.BindingFrames.pointsInParent(model, sample, points, parent, scratch)
+        io.github.psd2live.algorithms.binding.BindingFrames.pointsInParent(model.toUmamo(), sample.toUmamo(), points, parent.toUmamo(), scratch)
 
 }

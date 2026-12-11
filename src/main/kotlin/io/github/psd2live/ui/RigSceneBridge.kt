@@ -6,14 +6,14 @@ import io.github.psd2live.render.ArtworkDraw
 import io.github.psd2live.render.ArtworkDrawList
 import io.github.psd2live.render.ArtworkOptions
 import io.github.psd2live.render.RenderRigSnapshot
-import org.umamo.render.eval.DeformedGeometry
+import io.github.psd2live.rig.model.RigDeformedGeometry
 
 internal fun RigPreviewModel.toRenderSnapshot(): RenderRigSnapshot =
     RenderRigSnapshot(atlas.pages.map { it.image }, rig.puppet.drawables)
 
 internal fun ArtworkDrawList.build(
     model: RigPreviewModel,
-    geometry: DeformedGeometry,
+    geometry: RigDeformedGeometry,
     options: ArtworkOptions,
 ): List<ArtworkDraw> = build(
     allDrawables = model.rig.puppet.drawables,

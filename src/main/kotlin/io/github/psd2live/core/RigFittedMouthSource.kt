@@ -3,8 +3,8 @@ package io.github.psd2live.core
 import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.binding.MouthFittedInputs
 import io.github.psd2live.i18n.tr
-import org.umamo.runtime.model.DeformerId
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.DeformerId
+import io.github.psd2live.rig.model.PuppetModel
 
 /** Captures source semantics and provider configuration, never evaluated mouth poses. */
 internal object RigFittedMouthSource {

@@ -4,7 +4,7 @@ import io.github.psd2live.document.*
 import io.github.psd2live.core.*
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
-import org.umamo.render.eval.drawableSpaceMapping
+import io.github.psd2live.rig.model.drawableSpaceMappingRig
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -40,9 +40,9 @@ internal object WorkspaceLayerTransform {
     }
 
     /** The Select-mode edit that takes [id]'s rest geometry through [delta] on the canvas. */
-    private fun moved(puppet: org.umamo.runtime.model.PuppetModel, id: String, delta: LayerTransform): JsonObject {
+    private fun moved(puppet: io.github.psd2live.rig.model.PuppetModel, id: String, delta: LayerTransform): JsonObject {
         val geometry = RigGeometryTools.geometry(puppet, "mesh", id, emptyMap())
-        val mapping = requireNotNull(drawableSpaceMapping(puppet, emptyMap(), org.umamo.runtime.model.DrawableId(id))) { "Mesh $id has no parent space" }
+        val mapping = requireNotNull(drawableSpaceMappingRig(puppet, emptyMap(), io.github.psd2live.rig.model.DrawableId(id))) { "Mesh $id has no parent space" }
         // World space is canvas with y up.
         val world = mapping.localToWorld(geometry.points)
         val target = FloatArray(world.size)

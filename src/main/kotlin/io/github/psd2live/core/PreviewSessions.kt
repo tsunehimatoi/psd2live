@@ -1,6 +1,6 @@
 package io.github.psd2live.core
 
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.ParameterId
 
 /**
  * The preview's two runtimes behind one door: the official Cubism runtime on the exported moc3 and PSD2Live's

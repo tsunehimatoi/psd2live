@@ -12,7 +12,7 @@ import io.github.psd2live.project.config
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.Parameter
+import io.github.psd2live.rig.model.Parameter
 import java.nio.file.Path
 
 /** A candidate belongs to the import page until the ordinary source-install boundary publishes it. */

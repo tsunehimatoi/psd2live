@@ -4,8 +4,8 @@ import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.swing.*
 import io.github.psd2live.core.*
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.RuntimeTarget
-import org.umamo.runtime.model.VertexGroupKind
+import io.github.psd2live.document.RuntimeTarget
+import io.github.psd2live.rig.model.VertexGroupKind
 
 /** Every inspect scope has a discriminator, including empty pages and an unloaded project. */
 internal object WorkspaceInspectionResultSchemas {
@@ -21,7 +21,7 @@ internal object WorkspaceInspectionResultSchemas {
         "channels" to s.array(s.obj(mapOf("channel" to s.handle(), "value" to s.string(), "axes" to axes), setOf("channel", "value"))),
         "part" to s.handle(), "static" to s.obj(mapOf("opacity" to s.number(), "draw_order" to s.number(),
             "multiply_color" to s.vector(3), "screen_color" to s.vector(3),
-            "blend_mode" to s.choices(*org.umamo.runtime.model.BlendMode.entries.map { it.name }.toTypedArray()),
+            "blend_mode" to s.choices(*io.github.psd2live.rig.model.BlendMode.entries.map { it.name }.toTypedArray()),
             "masked_by" to s.array(s.handle()), "invert_mask" to s.boolean(), "culling" to s.boolean(),
             "selectable" to s.boolean(), "user_data" to s.string(), "quad" to s.boolean()), setOf("selectable")),
         "paths" to s.array(s.obj(pathFields), 1, Int.MAX_VALUE),

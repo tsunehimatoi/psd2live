@@ -3,7 +3,7 @@ package io.github.psd2live.core
 import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.swing.*
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 import kotlin.math.abs
 
 /** The overlay changes behind the swing dialog and the swing tools; one call is one history commit. */
@@ -19,7 +19,7 @@ internal object SwingAuthoring {
         val (wrapped, commands, targets) = wrap(model, edit)
         var next = edit.copy(targets = targets)
         if (estimatePhysics) next = sized(wrapped, next)
-        val issues = SwingGenerator.issues(wrapped, next)
+        val issues = SwingGenerator.issues(wrapped.toUmamo(), next)
         require(issues.isEmpty()) { issues.joinToString("; ") }
         val index = overlay.swingEdits.indexOfFirst { it.id == edit.id }
         val swings = if (index < 0) overlay.swingEdits + next else overlay.swingEdits.toMutableList().also { it[index] = next }
@@ -82,13 +82,13 @@ internal object SwingAuthoring {
 
     /** [edit] with every pendulum sized from the first target of [model], a rig where the targets are Warps. */
     fun sized(model: PuppetModel, edit: RigSwingEdit): RigSwingEdit {
-        val length = SwingGenerator.measure(model, edit.targets.first(), edit.fulcrum)?.second
+        val length = SwingGenerator.measure(model.toUmamo(), edit.targets.first(), edit.fulcrum)?.second
         return edit.withPhysics { kind, physics -> physics?.let { SwingPresets.physics(edit.preset, kind, length) } }
     }
 
     /** [edit] with every pendulum sized from its first target, measured on [model] with the mesh targets wrapped. */
     fun resized(model: PuppetModel, edit: RigSwingEdit): RigSwingEdit {
-        val (wrapped, _, targets) = wrap(SwingGenerator.strip(model, edit), edit)
+        val (wrapped, _, targets) = wrap(SwingGenerator.strip(model.toUmamo(), edit).toRig(), edit)
         return sized(wrapped, edit.copy(targets = targets)).copy(targets = edit.targets)
     }
 
@@ -228,8 +228,8 @@ internal object SwingAuthoring {
 
     data class Wrapped(val model: PuppetModel, val commands: List<JsonObject>, val targets: List<String>)
 
-    fun wrap(model: PuppetModel, edit: RigSwingEdit): Wrapped = SwingWrapping.wrap(model, edit).let {
-        Wrapped(it.model, it.commands, it.targets)
+    fun wrap(model: PuppetModel, edit: RigSwingEdit): Wrapped = SwingWrapping.wrap(model.toUmamo(), edit).let {
+        Wrapped(it.model.toRig(), it.commands, it.targets)
     }
 
     private fun collapse(grid: KeyformGrid<WarpLatticeForm>, p: Parameter): KeyformGrid<WarpLatticeForm> {

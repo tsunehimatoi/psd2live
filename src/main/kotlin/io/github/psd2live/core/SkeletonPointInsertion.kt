@@ -1,8 +1,8 @@
 package io.github.psd2live.core
 
-import org.umamo.edit.MeshTopologyEdit
-import org.umamo.edit.VertexSource
-import org.umamo.runtime.model.DrawableMesh
+import io.github.psd2live.rig.edit.MeshTopologyEdit
+import io.github.psd2live.rig.edit.VertexSource
+import io.github.psd2live.rig.model.DrawableMesh
 import kotlin.math.abs
 
 /** Sequential joint-band cuts. Original-vertex coefficients are composed only for the new point. */

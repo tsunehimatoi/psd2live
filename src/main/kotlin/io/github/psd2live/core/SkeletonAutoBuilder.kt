@@ -3,8 +3,8 @@ package io.github.psd2live.core
 import io.github.psd2live.document.*
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.PuppetModel
 import java.util.PriorityQueue
 import kotlin.math.abs
 import kotlin.math.acos
@@ -92,7 +92,7 @@ object SkeletonAutoBuilder {
 				.mapNotNull { it["id"]?.jsonPrimitive?.contentOrNull }
 
 	internal fun canvasVertices(puppet: PuppetModel): Map<String, FloatArray> =
-		CpuDeformationEvaluator().evaluate(puppet.copy(glues = emptyList()), emptyMap()).worldPositions
+		RigDeformationEvaluator().evaluate(puppet.copy(glues = emptyList()), emptyMap()).worldPositions
 			.mapKeys { it.key.raw }
 			.mapValues { (_, world) -> FloatArray(world.size) { if (it % 2 == 1) -world[it] else world[it] } }
 

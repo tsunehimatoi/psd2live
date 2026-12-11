@@ -6,8 +6,8 @@ import io.github.psd2live.project.CanvasGuide
 import io.github.psd2live.project.WorkspaceAuxiliaryCodec
 import io.github.psd2live.project.WorkspaceAuxiliaryData
 import kotlinx.serialization.json.JsonObject
-import org.umamo.runtime.model.Parameter
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.Parameter
+import io.github.psd2live.rig.model.ParameterId
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals

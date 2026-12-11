@@ -1,9 +1,10 @@
 package io.github.psd2live.core
+import io.github.psd2live.document.ParameterKind
 
-import org.umamo.runtime.eval.EPS_KEY
-import org.umamo.runtime.eval.EPS_SPAN
+import io.github.psd2live.rig.model.EPS_KEY
+import io.github.psd2live.rig.model.EPS_SPAN
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 import kotlin.math.abs
 
 /** Geometry editing addresses sampled cells, independently of opacity and the parameter panel's stops. */

@@ -3,7 +3,7 @@ package io.github.psd2live.core
 import io.github.psd2live.document.*
 import io.github.psd2live.format.compile.Compiler
 import io.github.psd2live.format.compile.RigIrObjects
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.serialization.json.*
 import io.github.psd2live.core.legacy.SupersededEntryNote
 
@@ -46,7 +46,7 @@ internal object MaterializedRigCodec {
 				put("original", candidate.original); put("eyes", candidate.eyes); put("bangs", JsonArray(candidate.bangs.map(::JsonPrimitive)))
 			} })); put("see_through_rules", SeeThroughLayers.CANDIDATE_RULES) }
 		}
-		val ir = PuppetIr.toIr(rig.puppet)
+		val ir = RigIrMapper.toIr(rig.puppet)
         return Encoded(header, RigIrObjects.split(ir.copy(textures = ir.textures.copy(tileArt = rig.modifierRasterAssets),
             advanced = ir.advanced.copy(virtualBones = rig.authoredVirtualBones),
             restPose = rig.authoredRestPose, parameterRoles = rig.authoredParameterRoles)))
@@ -57,7 +57,7 @@ internal object MaterializedRigCodec {
 		require(header["format"]?.jsonPrimitive?.contentOrNull == FORMAT) { "Not a stored authored rig" }
 		require(header["version"]?.jsonPrimitive?.intOrNull == VERSION) { "Unsupported stored authored rig version" }
 		val ir = RigIrObjects.join(objects)
-		val puppet = PuppetIr.toPuppet(ir)
+		val puppet = RigIrMapper.fromIr(ir)
 		fun strings(name: String) = header.getValue(name).jsonObject.mapValues { it.value.jsonPrimitive.content }
 		val face = numbers(header.getValue("face"), 5)
 		val rig = BuiltRig(

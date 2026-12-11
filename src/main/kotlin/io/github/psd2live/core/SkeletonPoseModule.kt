@@ -11,20 +11,21 @@ import io.github.psd2live.core.SkeletonRig.solveLegPoses
 import io.github.psd2live.core.SkeletonRig.stancePose
 import io.github.psd2live.i18n.tr
 import kotlin.math.max
-import org.umamo.runtime.eval.colorAt
-import org.umamo.runtime.eval.rotationFormAt
-import org.umamo.runtime.eval.scalarAt
-import org.umamo.runtime.eval.warpControlPointsAt
-import org.umamo.runtime.model.BlendShapeBinding
-import org.umamo.runtime.model.Deformer
-import org.umamo.runtime.model.FormChannel
-import org.umamo.runtime.model.Parameter
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.ParameterKind
-import org.umamo.runtime.model.PuppetModel
-import org.umamo.runtime.model.RotationForm
-import org.umamo.runtime.model.RotationPivotForm
-import org.umamo.runtime.model.WarpForm
+import io.github.psd2live.rig.model.colorAt
+import io.github.psd2live.rig.model.rotationFormAt
+import io.github.psd2live.rig.model.scalarAt
+import io.github.psd2live.rig.model.warpControlPointsAt
+import io.github.psd2live.rig.model.BlendShapeBinding
+import io.github.psd2live.rig.model.Deformer
+import io.github.psd2live.rig.model.FormChannel
+import io.github.psd2live.rig.model.toRig
+import io.github.psd2live.rig.model.Parameter
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.document.ParameterKind
+import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.RotationForm
+import io.github.psd2live.rig.model.RotationPivotForm
+import io.github.psd2live.rig.model.WarpForm
 
 /**
  * Adds every rig pose of [SkeletonPoses.available] as a blend-shape parameter; the gestures play on
@@ -157,7 +158,7 @@ private fun addLegPoses(
 		when {
 			deformer !is Deformer.Warp -> deformer
 			deformer.id == hipsId -> shaped(deformer) { pose, key, x, y -> solve(pose, key).pelvis.apply(x, y) }
-			deformer.id == BodyStance.legsWarpId -> shaped(deformer) { pose, key, x, y -> solve(pose, key).legPoint(x, y) }
+			deformer.id == BodyStance.legsWarpId.toRig() -> shaped(deformer) { pose, key, x, y -> solve(pose, key).legPoint(x, y) }
 			else -> deformer
 		}
 	})

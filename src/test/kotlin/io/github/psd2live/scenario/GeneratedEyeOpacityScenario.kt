@@ -6,9 +6,9 @@ import io.github.psd2live.core.modifier.RigModifierStack
 import java.nio.file.Path
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.runtime.eval.scalarAt
-import org.umamo.runtime.model.FormChannel
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.scalarAt
+import io.github.psd2live.rig.model.FormChannel
+import io.github.psd2live.rig.model.ParameterId
 import kotlin.test.*
 
 class GeneratedEyeOpacityScenario {

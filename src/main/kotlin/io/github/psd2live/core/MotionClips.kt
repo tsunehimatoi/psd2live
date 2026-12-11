@@ -3,7 +3,7 @@ package io.github.psd2live.core
 import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.motion.*
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.ParameterId
 import kotlin.math.abs
 
 object MotionClips {
@@ -11,7 +11,7 @@ object MotionClips {
 	 * Parameter deletion removes tracks; range changes constrain keys and Bezier control values. A repeating parameter's
 	 * keys may run turns past its range ([MotionLoops.keyLimits]): the runtime wraps them.
 	 */
-	fun reconcileParameters(clips: List<MotionClip>, parameters: List<org.umamo.runtime.model.Parameter>): List<MotionClip> {
+	fun reconcileParameters(clips: List<MotionClip>, parameters: List<io.github.psd2live.rig.model.Parameter>): List<MotionClip> {
 		val definitions = parameters.associateBy { it.id.raw }
 		return clips.map { clip -> clip.copy(curves = clip.curves.mapNotNull { curve ->
 			val parameter = definitions[curve.parameterId] ?: return@mapNotNull null

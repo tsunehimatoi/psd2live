@@ -10,11 +10,12 @@ import io.github.psd2live.codec.psd.PsdWriter
 import io.github.psd2live.document.art.*
 import org.umamo.format.moc3.Moc3
 import org.umamo.interop.moc3.import.Moc3Import
-import org.umamo.runtime.eval.scalarAt
-import org.umamo.runtime.model.FormChannel
-import org.umamo.runtime.model.visibleDrawableIds
+import io.github.psd2live.rig.model.scalarAt
+import io.github.psd2live.rig.model.FormChannel
+import io.github.psd2live.rig.model.visibleDrawableIds
 import java.nio.file.Files
 import kotlin.test.*
+import io.github.psd2live.rig.model.toRig
 
 class WorkspaceMouthArtworkTest {
     @org.junit.jupiter.api.io.TempDir lateinit var temp: java.nio.file.Path
@@ -121,7 +122,7 @@ class WorkspaceMouthArtworkTest {
         assertTrue(WorkspaceMouthArtwork.hiddenOpening(before.model, instance.copy(enabled = false)).isEmpty())
 
         fun exported(model: RigPreviewModel) = Moc3Import.fromMocDocument(Moc3.read(
-            model.runtimeBundle.assets.single { it.path.endsWith(".moc3") }.bytes), null)
+            model.runtimeBundle.assets.single { it.path.endsWith(".moc3") }.bytes), null).toRig()
         val openingLayerIds = opening.mapTo(HashSet()) { it.source.id.raw }
         val ids = before.model.rig.ownLayerIdByDrawableId.filterValues { it in openingLayerIds }.keys
         assertEquals(3, ids.size)
@@ -163,13 +164,13 @@ class WorkspaceMouthArtworkTest {
             .filter { model.rig.layerIdByDrawableId[it.id.raw] in setOf("tooth", "tongue") && it.textureSourceId == null }
             .associate { it.id.raw to it.maskedBy.map { mask -> mask.raw } }
         fun visibleAncestors(model: RigPreviewModel, id: String) {
-            var child: org.umamo.runtime.model.OrgChild = org.umamo.runtime.model.OrgChild.Drawable(org.umamo.runtime.model.DrawableId(id))
-            val visited = hashSetOf<org.umamo.runtime.model.PartId>()
+            var child: io.github.psd2live.rig.model.OrgChild = io.github.psd2live.rig.model.OrgChild.Drawable(io.github.psd2live.rig.model.DrawableId(id))
+            val visited = hashSetOf<io.github.psd2live.rig.model.PartId>()
             while (true) {
                 val parent = model.rig.puppet.parts.singleOrNull { child in it.children } ?: break
                 assertTrue(parent.isVisible, "Selected mouth material has a hidden parent")
                 assertTrue(visited.add(parent.id))
-                child = org.umamo.runtime.model.OrgChild.Part(parent.id)
+                child = io.github.psd2live.rig.model.OrgChild.Part(parent.id)
             }
         }
         val expected = masks(preview)

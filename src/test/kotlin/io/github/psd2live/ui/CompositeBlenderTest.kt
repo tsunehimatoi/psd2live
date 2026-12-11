@@ -2,11 +2,11 @@ package io.github.psd2live.ui
 
 import org.jetbrains.skia.*
 import org.umamo.render.glsl.skslCompositeBlender
-import org.umamo.render.puppet.compositeReference
-import org.umamo.render.puppet.packedAlphaModeOf
-import org.umamo.render.puppet.packedColorModeOf
-import org.umamo.runtime.model.AlphaBlendMode
-import org.umamo.runtime.model.BlendMode
+import io.github.psd2live.rig.model.compositeReferenceRig
+import io.github.psd2live.rig.model.packedAlphaModeRig
+import io.github.psd2live.rig.model.packedColorModeRig
+import io.github.psd2live.rig.model.AlphaBlendMode
+import io.github.psd2live.rig.model.BlendMode
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
@@ -26,7 +26,7 @@ class CompositeBlenderTest {
 		val failures = ArrayList<String>()
 		for (blend in BlendMode.entries) for (alpha in AlphaBlendMode.entries) for ((source, destination) in pairs) {
 			val uniforms = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
-				.putInt(packedColorModeOf(blend)).putInt(packedAlphaModeOf(alpha)).array()
+				.putInt(packedColorModeRig(blend)).putInt(packedAlphaModeRig(alpha)).array()
 			val drawn = Surface.makeRaster(ImageInfo(1, 1, ColorType.RGBA_8888, ColorAlphaType.PREMUL)).use { surface ->
 				Paint().use { under ->
 					under.blendMode = org.jetbrains.skia.BlendMode.SRC
@@ -45,7 +45,7 @@ class CompositeBlenderTest {
 					FloatArray(4) { (bytes[it].toInt() and 0xff) / 255f }
 				}
 			}
-			val expected = compositeReference(source, destination, blend, alpha)
+			val expected = compositeReferenceRig(source, destination, blend, alpha)
 			if ((0 until 4).any { abs(drawn[it] - expected[it]) > 3f / 255f }) {
 				failures += "$blend/$alpha ${source.toList()} on ${destination.toList()}: ${drawn.toList()} vs ${expected.toList()}"
 			}

@@ -34,7 +34,7 @@ import io.github.psd2live.ui.views.physics.PhysicsRowDivider
 import io.github.psd2live.ui.views.physics.PhysicsSection
 import io.github.psd2live.ui.views.physics.RowBadge
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.visibleDrawableIds
+import io.github.psd2live.rig.model.visibleDrawableIds
 
 private val SHADOW_SECTIONS = setOf("world", "items", "editor")
 

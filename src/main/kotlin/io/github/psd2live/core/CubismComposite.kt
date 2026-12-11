@@ -1,8 +1,8 @@
 package io.github.psd2live.core
 
-import org.umamo.render.puppet.compositeReference
-import org.umamo.runtime.model.AlphaBlendMode
-import org.umamo.runtime.model.BlendMode
+import io.github.psd2live.rig.model.AlphaBlendMode
+import io.github.psd2live.rig.model.BlendMode
+import io.github.psd2live.rig.model.compositeReferenceRig
 import java.awt.Composite
 import java.awt.CompositeContext
 import java.awt.RenderingHints
@@ -32,7 +32,7 @@ internal class CubismComposite(private val blend: BlendMode, private val alphaBl
 					if (s ushr 24 != 0) {
 						premultiplied(s, source)
 						premultiplied(dstColorModel.getRGB(dstPixel), destination)
-						dstPixel = dstColorModel.getDataElements(straight(compositeReference(source, destination, blend, alphaBlend)), dstPixel)
+						dstPixel = dstColorModel.getDataElements(straight(compositeReferenceRig(source, destination, blend, alphaBlend)), dstPixel)
 					}
 					dstOut.setDataElements(dstOut.minX + x, dstOut.minY + y, dstPixel)
 				}

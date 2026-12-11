@@ -2,7 +2,7 @@ package io.github.psd2live.application
 
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.ParameterId
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 

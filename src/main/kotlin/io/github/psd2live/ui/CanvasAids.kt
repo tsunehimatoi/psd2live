@@ -1,8 +1,8 @@
 package io.github.psd2live.ui
 
 import io.github.psd2live.project.CanvasGuide
-import org.umamo.runtime.model.Parameter
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.Parameter
+import io.github.psd2live.rig.model.ParameterId
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor

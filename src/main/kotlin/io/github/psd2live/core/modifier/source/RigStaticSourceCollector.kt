@@ -54,10 +54,13 @@ import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.core.PreviewMeshCache
 import io.github.psd2live.core.RigBuilder
 import io.github.psd2live.core.fit.HairKind
-import org.umamo.runtime.model.DeformerId
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.PartId
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.DeformerId
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.PartId
+import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.toRig
+import io.github.psd2live.rig.model.toUmamo
 import io.github.psd2live.document.SemanticTag
 import io.github.psd2live.document.Side
 import io.github.psd2live.core.StandardParameters
@@ -71,7 +74,7 @@ import io.github.psd2live.document.RecipeSubject
 import io.github.psd2live.document.RigModules
 import io.github.psd2live.format.model.Deformer
 import io.github.psd2live.i18n.tr
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.serialization.json.*
 
 /**
@@ -489,9 +492,9 @@ internal object RigStaticSourceCollector {
             )
             val nativeBranch = generateSequence(parent) { sourceParents.getValue(it).parent }.map(sourceParents::getValue).toList()
             val native = PuppetModel(parameters, emptyList(), nativeBranch, emptyList(), emptyList(), null)
-            val projected = BindingProjection.retain(native, kept, mapOf(StandardParameters.MOUTH_OPEN to 1f))
+            val projected = BindingProjection.retain(native.toUmamo(), kept.mapTo(HashSet()) { it.toUmamo() }, mapOf(StandardParameters.MOUTH_OPEN.toUmamo() to 1f))
             val branch = projected.deformers.map { deformer ->
-                val ref = PuppetIr.deformerToIr(deformer)
+                val ref = RigIrMapper.deformerToIr(deformer.toRig())
                 val mappedParent = ref.parent?.let { parentId(id, it) }
                 val mappedId = parentId(id, ref.id)
                 val mappedPart = ref.part?.let(partId)
@@ -600,7 +603,7 @@ internal object RigStaticSourceCollector {
             val (_, frame) = RigBuilder.defaultChainAttachment(layer, context, skeletonEnabled)
             ScaffoldPairs.Layer(
                 layer.source.id.raw, layer.source.name, layer.semantic.tag.name, layer.semantic.side,
-                context.rigLayer(layer).bounds, DeformerId(deformer), frame, PartId(part),
+                context.rigLayer(layer).bounds, DeformerId(deformer).toUmamo(), frame, PartId(part).toUmamo(),
             )
         }
         return ScaffoldPairs.build(candidates, emptySet(), { tr("model.deformer.pair", it) }).flatMapTo(HashSet()) { it.layerIds }
@@ -1052,17 +1055,17 @@ internal object RigStaticSourceCollector {
         val frameById = ScaffoldHead.build(headFrame, { it }).frames + branches.parents.values.associate { it.id to it.frame }
         val byLayer = context.analysis.layers.associateBy { it.source.id.raw }
         val layers = LinkedHashMap<String, ClassifiedLayer>()
-        val parents = LinkedHashMap<String, org.umamo.runtime.model.DeformerId?>()
+        val parents = LinkedHashMap<String, io.github.psd2live.rig.model.DeformerId?>()
         val scaffoldMeshIds = LinkedHashMap<String, String>()
         for ((targetId, layerId) in targetLayers) {
             val layer = byLayer[layerId] ?: continue
             val canonical = primaryByLayer[layerId] ?: continue
             layers[targetId] = layer
-            parents[targetId] = branches.parents[layerId]?.id
+            parents[targetId] = branches.parents[layerId]?.id?.toRig()
             scaffoldMeshIds[targetId] = canonical
         }
         return io.github.psd2live.core.RigDepthTurnSource.capture(
-            context, config, layers, parents, frameById,
+            context, config, layers, parents, frameById.mapKeys { it.key.toRig() },
             scaffoldContext.resources["source_meshes"], scaffoldMeshIds, headFrame,
         ).encode()
     }
@@ -1097,7 +1100,7 @@ internal object RigStaticSourceCollector {
         cache: PreviewMeshCache,
         scaffoldContext: ModifierAlgorithmContext,
         torso: TorsoFrame,
-        materialBase: org.umamo.runtime.model.PuppetModel,
+        materialBase: io.github.psd2live.rig.model.PuppetModel,
         targetLayers: Map<String, String>,
         primaryByLayer: Map<String, String>,
     ): ModifierAlgorithmContext {
@@ -1110,7 +1113,7 @@ internal object RigStaticSourceCollector {
         )
         val layers = LinkedHashMap<String, BustBindingInputs.Layer>()
         val targets = LinkedHashMap<String, String>()
-        val baseIr = io.github.psd2live.bridge.PuppetIr.toIr(materialBase)
+        val baseIr = io.github.psd2live.rig.model.RigIrMapper.toIr(materialBase)
         val meshTiles = baseIr.meshes.associate { it.id to it.tile }
         for ((targetId, layerId) in targetLayers) {
             val layer = byLayer[layerId] ?: continue
@@ -1254,7 +1257,7 @@ internal object RigStaticSourceCollector {
                 earlierBinding = earlierBinding,
                 activeTurnAxes = HairLegacyMotion.turnAxes,
                 fittedFace = parentId(targetId, "DeformFaceFit"),
-                neutralMesh = primaryByLayer[layerId]?.let { neutralByDrawable[it] }?.let(HairLegacyInputs::meshIdentity),
+                neutralMesh = primaryByLayer[layerId]?.let { neutralByDrawable[it] }?.let { HairLegacyInputs.meshIdentity(it.toUmamo()) },
             )
         }
         return HairLegacyInputs.capture(HairLegacyInputs.Input(
@@ -1306,7 +1309,7 @@ internal object RigStaticSourceCollector {
             val parent = DeformerId(plane.sway ?: plane.follow)
             ScaffoldPairs.Layer(
                 layer.source.id.raw, layer.source.name, layer.semantic.tag.name, layer.semantic.side,
-                context.rigLayer(layer).bounds, parent, plane.frame, PartId(plane.part),
+                context.rigLayer(layer).bounds, parent.toUmamo(), plane.frame, PartId(plane.part).toUmamo(),
             )
         }
         val paired = ScaffoldPairs.build(pairCandidates, emptySet(), { tr("model.deformer.pair", it) })

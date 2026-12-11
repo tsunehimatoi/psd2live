@@ -11,10 +11,10 @@ import io.github.psd2live.core.sim.SimulationCatalog
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.CanvasEditor
 import io.github.psd2live.ui.simulation.SimulationObstacleGeometry.PlacedScreenCapsule
-import org.umamo.render.eval.DeformedGeometry
-import org.umamo.runtime.model.Drawable
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.RigDeformedGeometry
+import io.github.psd2live.rig.model.Drawable
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.PuppetModel
 import java.util.Locale
 import kotlin.math.hypot
 
@@ -43,7 +43,7 @@ internal class SimulationObstacleTool(private val editor: CanvasEditor) {
 	class Scene(
 		val sim: RigSimEdit,
 		val puppet: PuppetModel,
-		val geometry: DeformedGeometry,
+		val geometry: RigDeformedGeometry,
 		val candidates: List<Drawable>,
 	)
 

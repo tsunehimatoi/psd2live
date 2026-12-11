@@ -8,10 +8,10 @@ import io.github.psd2live.ui.EditHierarchyMode
 import io.github.psd2live.ui.canvasGeometryCommand
 import kotlinx.serialization.json.JsonArray
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.edit.MeshTopology
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.VertexGroup
-import org.umamo.runtime.model.VertexGroupKind
+import io.github.psd2live.rig.edit.MeshTopology
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.VertexGroup
+import io.github.psd2live.rig.model.VertexGroupKind
 import java.nio.file.Path
 import kotlin.test.*
 

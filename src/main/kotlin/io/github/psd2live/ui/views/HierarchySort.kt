@@ -1,7 +1,7 @@
 package io.github.psd2live.ui.views
 
-import org.umamo.runtime.model.Deformer
-import org.umamo.runtime.model.Drawable
+import io.github.psd2live.rig.model.Deformer
+import io.github.psd2live.rig.model.Drawable
 
 /** What the hierarchy tree orders siblings by; deformers stay above meshes under each parent. */
 internal enum class HierarchySortMode(val labelKey: String) {

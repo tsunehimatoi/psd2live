@@ -1,7 +1,8 @@
 package io.github.psd2live.core
+import io.github.psd2live.document.ParameterKind
 
-import org.umamo.runtime.eval.EPS_KEY
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.EPS_KEY
+import io.github.psd2live.rig.model.*
 import kotlin.math.abs
 
 /** Existing axes and the panel's selected inputs address the same pose for every deformation tool. */

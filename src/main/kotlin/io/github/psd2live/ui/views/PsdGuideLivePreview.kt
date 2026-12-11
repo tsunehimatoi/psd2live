@@ -50,12 +50,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.jetbrains.skia.Canvas as SkiaCanvas
-import org.umamo.render.eval.DeformedGeometry
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.RigDeformedGeometry
+import io.github.psd2live.rig.model.ParameterId
 import java.awt.image.BufferedImage
 import java.util.IdentityHashMap
 
-internal data class GuideRigFrame(val preview: WorkspacePsdGuide.Preview, val geometry: DeformedGeometry)
+internal data class GuideRigFrame(val preview: WorkspacePsdGuide.Preview, val geometry: RigDeformedGeometry)
 
 internal fun guideRigFrame(
     preview: WorkspacePsdGuide.Preview,

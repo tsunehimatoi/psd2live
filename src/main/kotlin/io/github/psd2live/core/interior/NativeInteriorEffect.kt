@@ -4,14 +4,21 @@ import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.physics.*
 import io.github.psd2live.core.*
 import io.github.psd2live.document.interior.*
+import io.github.psd2live.rig.model.*
 import java.lang.ref.WeakReference
 import java.util.Collections
 import java.util.WeakHashMap
 import kotlin.math.*
 import kotlinx.serialization.json.*
-import org.umamo.runtime.eval.colorAt
-import org.umamo.runtime.eval.scalarAt
-import org.umamo.runtime.model.*
+
+internal val NativeInteriorEffect.rigSources: List<Parameter>
+	get() = sources.map(RigIrMapper::parameterFromIr)
+
+internal val NativeInteriorEffect.rigDefinitions: List<Parameter>
+	get() = definitions.map(RigIrMapper::parameterFromIr)
+
+internal val NativeInteriorEffect.rigBindings: List<BlendShapeBinding<MeshForm>>
+	get() = bindings.map(RigIrMapper::meshBindingFromIr)
 
 private val checkedModels = Collections.synchronizedMap(WeakHashMap<NativeInteriorEffect, Pair<WeakReference<PuppetModel>, String?>>())
 
@@ -32,7 +39,7 @@ private fun NativeInteriorEffect.checkIssue(model: PuppetModel): String? {
 		)
 			return "interior.issue.source"
 		if (
-			sources.any { p ->
+			rigSources.any { p ->
 				val actual = model.parameters.singleOrNull { it.id == p.id }
 				if (actual == null) p.id.raw !in created
 				else
@@ -50,16 +57,16 @@ internal fun NativeInteriorEffect.apply(model: PuppetModel): PuppetModel {
 		val problem = issue(model)
 		if (problem != null) return model
 		val d = model.drawables.single { it.id.raw == target }
-		val definitions = this.definitions.filter { p -> model.parameters.none { it.id == p.id } }
+		val definitions = this.rigDefinitions.filter { p -> model.parameters.none { it.id == p.id } }
 		val defaults = model.parameters.associate { it.id to it.default }
 		val defaultValue: (ParameterId) -> Float = { defaults[it] ?: 0f }
-		val reference = org.umamo.runtime.eval.meshGridDefaultDeltas(d, defaultValue)
+		val reference = meshGridDefaultDeltas(d, defaultValue)
 		val order = d.channelGrids.scalarAt(FormChannel.DRAW_ORDER, d.drawOrder, defaultValue)
 		val opacity = d.channelGrids.scalarAt(FormChannel.OPACITY, d.opacity, defaultValue)
 		val multiply =
 			d.channelGrids.colorAt(FormChannel.MULTIPLY_COLOR, d.multiplyColor, defaultValue)
 		val screen = d.channelGrids.colorAt(FormChannel.SCREEN_COLOR, d.screenColor, defaultValue)
-		val native = bindings.map { b ->
+		val native = rigBindings.map { b ->
 			b.copy(
 				forms =
 					b.forms.map { f ->
@@ -188,10 +195,10 @@ internal object NativeInteriorAuthoring {
 					)
 				else
 					authored.parameters.singleOrNull { it.id.raw == p }
-						?: old?.sources?.singleOrNull { it.id.raw == p }
+						?: old?.rigSources?.singleOrNull { it.id.raw == p }
 						?: error("Unknown source parameter: $p")
 			}
-				?: old?.sources?.map { p ->
+				?: old?.rigSources?.map { p ->
 					authored.parameters.singleOrNull { it.id == p.id } ?: p
 				}
 				?: listOf("X", "Y").mapIndexed { axis, label ->
@@ -273,7 +280,7 @@ internal object NativeInteriorAuthoring {
 		if (motion.enabled) {
 			val controller = plan.controller()
 			controller.sample(0f, 0f, 0f)
-			val evaluator = org.umamo.render.eval.CpuDeformationEvaluator()
+			val evaluator = RigDeformationEvaluator()
 			for (frame in 1..600) {
 				if (Thread.currentThread().isInterrupted)
 					throw java.util.concurrent.CancellationException(
@@ -507,10 +514,10 @@ internal object NativeInteriorAuthoring {
 				o["enabled"]?.jsonPrimitive?.boolean ?: old?.enabled ?: true,
 				s,
 				motion,
-				bindings,
+				bindings.map(RigIrMapper::parameterToIr),
 				created,
-				generated + if (needsOffset) listOf(offset) else emptyList(),
-				forms,
+				(generated + if (needsOffset) listOf(offset) else emptyList()).map(RigIrMapper::parameterToIr),
+				forms.map(RigIrMapper::meshBindingToIr),
 				groups,
 				InteriorMeshStamp.of(mesh),
 				guides,

@@ -1,8 +1,8 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.motion.*
-import org.umamo.runtime.model.Parameter
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.Parameter
+import io.github.psd2live.rig.model.ParameterId
 import kotlin.math.roundToInt
 
 /** Captures parameter changes against elapsed time, committing one editable clip when the take ends. */

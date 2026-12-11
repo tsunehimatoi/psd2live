@@ -6,12 +6,13 @@ import io.github.psd2live.scenario.*
 import org.junit.jupiter.api.io.TempDir
 import io.github.psd2live.document.art.*
 import io.github.psd2live.codec.psd.PsdWriter
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.ParameterId
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.math.*
 import kotlin.test.*
+import io.github.psd2live.rig.model.toRig
 
 class LayeredMouthSkinIntegrationTest {
     @TempDir lateinit var temp: Path
@@ -54,7 +55,7 @@ class LayeredMouthSkinIntegrationTest {
         val cmo3 = export("cmo3").single { it.toString().endsWith(".cmo3") }
         val source = org.umamo.format.cmo3.Cmo3.read(java.nio.file.Files.readAllBytes(cmo3)).root
             as org.umamo.format.cmo3.model.custom.CModelSource
-        exportMatchesEditor(this, org.umamo.interop.cmo3.Cmo3Import.fromModelSource(source), "cmo3")
+        exportMatchesEditor(this, org.umamo.interop.cmo3.Cmo3Import.fromModelSource(source).toRig(), "cmo3")
     }
 
     @Test fun theDrawnPoseSurvivesRebuildingAndAllMouthPartsFollowCapture() {
@@ -65,7 +66,7 @@ class LayeredMouthSkinIntegrationTest {
         val outline = RigMouthOutlineSource.capture(model.analysis, model.config,
             mapOf(openingId to RigMouthOutlineSource.Owner("opening", openingId)))
         assertTrue(outline.targets.isEmpty(), "the outline plugin must also preserve authored lips")
-        val evaluator = CpuDeformationEvaluator()
+        val evaluator = RigDeformationEvaluator()
         fun pose(open: Float, x: Float) = evaluator.evaluate(model.rig.puppet,
             mapOf(ParameterId("ParamMouthOpenY") to open, ParameterId("ParamMouthX") to x)).worldPositions
         val original = pose(1f, 0f)

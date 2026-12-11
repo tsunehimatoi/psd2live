@@ -8,7 +8,7 @@ import io.github.psd2live.document.SemanticTag
 import io.github.psd2live.document.Side
 import kotlinx.serialization.json.*
 import io.github.psd2live.document.art.LayerRaster
-import org.umamo.runtime.model.Parameter
+import io.github.psd2live.rig.model.Parameter
 
 /** A measured candidate remains separate from the editable material library until preview or adoption. */
 data class HdLayerCandidate(val svg: String, val source: String, val density: Float, val track: String = "pure_vector")

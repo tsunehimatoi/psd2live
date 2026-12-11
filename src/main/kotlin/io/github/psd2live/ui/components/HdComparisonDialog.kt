@@ -16,7 +16,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.ParameterId
 import javax.imageio.ImageIO
 
 @Composable

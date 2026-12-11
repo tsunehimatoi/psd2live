@@ -4,7 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import io.github.psd2live.core.sim.SimMeshTextureDirections
 import io.github.psd2live.core.sim.SimTextureDirections
 import io.github.psd2live.core.sim.SimTriangleDirection
-import org.umamo.runtime.model.DrawableMesh
+import io.github.psd2live.rig.model.DrawableMesh
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -12,6 +12,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import io.github.psd2live.rig.model.toUmamo
 
 class SimulationTextureDirectionGeometryTest {
 	@Test
@@ -53,7 +54,7 @@ class SimulationTextureDirectionGeometryTest {
 		)
 		val filled = assertNotNull(SimulationTextureDirectionGeometry.fillUniform(mesh, mesh.positions, 1f, 0f))
 		assertEquals(2, filled.size)
-		val topo = SimTextureDirections.topology(mesh)
+		val topo = SimTextureDirections.topology(mesh.toUmamo())
 		val field = SimMeshTextureDirections("cloth", topo, filled.values.toList())
 		assertTrue(SimulationTextureDirectionGeometry.topologyMatches(field, mesh))
 

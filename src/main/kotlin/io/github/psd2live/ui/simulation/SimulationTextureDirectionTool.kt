@@ -14,10 +14,11 @@ import io.github.psd2live.core.sim.SimulationCatalog
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.CanvasEditor
 import kotlinx.serialization.json.JsonArray
-import org.umamo.render.eval.DeformedGeometry
-import org.umamo.runtime.model.Drawable
-import org.umamo.runtime.model.DrawableMesh
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.RigDeformedGeometry
+import io.github.psd2live.rig.model.Drawable
+import io.github.psd2live.rig.model.DrawableMesh
+import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.toUmamo
 import kotlin.math.hypot
 
 /**
@@ -41,7 +42,7 @@ internal class SimulationTextureDirectionTool(private val editor: CanvasEditor) 
 	class Scene(
 		val sim: RigSimEdit,
 		val puppet: PuppetModel,
-		val geometry: DeformedGeometry,
+		val geometry: RigDeformedGeometry,
 		val targets: List<TargetMesh>,
 	)
 
@@ -99,7 +100,7 @@ internal class SimulationTextureDirectionTool(private val editor: CanvasEditor) 
 			val drawable = puppet.drawables.firstOrNull { it.id.raw == meshId } ?: return@mapNotNull null
 			val mesh = drawable.mesh?.takeIf { it.indices.size >= 3 } ?: return@mapNotNull null
 			val positions = geometry.worldPositions[drawable.id] ?: return@mapNotNull null
-			val topology = SimTextureDirections.topology(mesh)
+			val topology = SimTextureDirections.topology(mesh.toUmamo())
 			val saved = savedByMesh[meshId]
 			val valid = saved == null || SimulationTextureDirectionGeometry.topologyMatches(saved, mesh)
 			TargetMesh(drawable, mesh, positions, topology, saved, valid)

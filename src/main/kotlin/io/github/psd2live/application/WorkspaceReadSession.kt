@@ -9,9 +9,9 @@ import io.github.psd2live.core.*
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
 import io.github.psd2live.document.art.isEffectivelyVisible
-import org.umamo.runtime.model.Deformer
-import org.umamo.runtime.model.FormChannel
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.Deformer
+import io.github.psd2live.rig.model.FormChannel
+import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.core.legacy.SupersededEntryNote
 
 /** Ephemeral host indicators only; model, source, settings, history and authored pose come from the read. */
@@ -486,7 +486,7 @@ internal class WorkspaceReadSession(
             }
         return model.drawables.map { record("mesh",it.id.raw,it.name,it.parentDeformerId?.raw,rig.layerIdByDrawableId[it.id.raw]) } +
             model.deformers.map { record(if(it is Deformer.Warp) "warp" else "rotation",it.id.raw,it.name,it.parent?.raw) } +
-            model.parts.map { p -> record("part",p.id.raw,p.name,model.parts.firstOrNull { org.umamo.runtime.model.OrgChild.Part(p.id) in it.children }?.id?.raw) }
+            model.parts.map { p -> record("part",p.id.raw,p.name,model.parts.firstOrNull { io.github.psd2live.rig.model.OrgChild.Part(p.id) in it.children }?.id?.raw) }
     }
 
     fun listRigObjects(): List<WorkspaceKeyformTargetRef> {

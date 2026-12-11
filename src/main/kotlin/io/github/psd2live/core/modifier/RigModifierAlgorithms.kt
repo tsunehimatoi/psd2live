@@ -3,9 +3,9 @@ package io.github.psd2live.core.modifier
 import io.github.psd2live.core.*
 import io.github.psd2live.algorithms.simulation.RigSimEdit
 import io.github.psd2live.format.model.RigIR
-import io.github.psd2live.bridge.PuppetIr
-import org.umamo.runtime.model.PuppetModel
-import org.umamo.edit.withParametersSyncedFromTree
+import io.github.psd2live.rig.model.RigIrMapper
+import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.edit.withParametersSyncedFromTree
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -63,7 +63,7 @@ internal object RigModifierAlgorithms {
             algorithmInstance = MouthVisibilityCustomization::algorithmInstance,
             customizeGenerated = { before, generated, instance -> MouthVisibilityCustomization.apply(source, before, generated, instance) },
             resolveRasters = source?.let { it::resolveRasters } ?: RigModifierRasterAssets::resolve) { rig, instance, commands ->
-            var model = PuppetIr.toPuppet(rig)
+            var model = RigIrMapper.fromIr(rig)
             val issues = ArrayList<GeneratedOverrideIssue>()
             val parameterOverrides = HashSet<String>()
             for (command in commands) {
@@ -114,7 +114,7 @@ internal object RigModifierAlgorithms {
 }
 
 /** Keep sidecars and export-only fields while replacing all fields owned by the editable puppet. */
-internal fun RigIR.withPuppet(model: PuppetModel): RigIR = PuppetIr.toIr(model.withParametersSyncedFromTree()).copy(
+internal fun RigIR.withPuppet(model: PuppetModel): RigIR = RigIrMapper.toIr(model.withParametersSyncedFromTree()).copy(
     textures = textures, physics = physics, clips = clips, parameterRoles = parameterRoles,
     restPose = restPose, advanced = advanced, hitAreas = hitAreas,
 )

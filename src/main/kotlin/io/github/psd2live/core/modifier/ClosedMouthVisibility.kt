@@ -4,10 +4,10 @@ import io.github.psd2live.algorithms.binding.MouthRig
 import io.github.psd2live.algorithms.binding.MouthFittedInputs
 
 import kotlinx.serialization.json.*
-import org.umamo.runtime.eval.EPS_SPAN
-import org.umamo.runtime.eval.scalarAt
-import org.umamo.runtime.keyform.*
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.EPS_SPAN
+import io.github.psd2live.rig.model.scalarAt
+import io.github.psd2live.rig.model.*
+import io.github.psd2live.rig.model.*
 
 /** Authored opacity stops, independent of the fitted mouth's geometry keys. */
 internal data class ClosedMouthVisibility(val points: List<Point>) {

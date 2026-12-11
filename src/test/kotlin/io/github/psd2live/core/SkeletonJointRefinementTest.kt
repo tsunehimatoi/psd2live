@@ -1,9 +1,9 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*
-import org.umamo.edit.MeshRefinementOps
-import org.umamo.edit.VertexSource
-import org.umamo.runtime.model.DrawableMesh
+import io.github.psd2live.rig.edit.MeshRefinementOps
+import io.github.psd2live.rig.edit.VertexSource
+import io.github.psd2live.rig.model.DrawableMesh
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals

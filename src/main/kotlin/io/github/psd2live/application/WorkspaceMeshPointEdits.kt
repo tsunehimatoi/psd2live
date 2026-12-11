@@ -1,14 +1,16 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.project.config
 import kotlinx.serialization.json.*
-import org.umamo.render.eval.drawableSpaceMapping
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.drawableSpaceMappingRig
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.toRig
+import io.github.psd2live.rig.model.toUmamo
 
 /** Edit the evaluated topology, including the keyforms, paths, glue and painted groups attached to it. */
 internal object WorkspaceMeshPointEdits {
@@ -28,7 +30,7 @@ internal object WorkspaceMeshPointEdits {
             for (owner in owners) {
                 work.checkpoint()
                 val index = next.index(owner.id)
-                var previous = PuppetIr.toPuppet(if (index == 0) old.authored else old.outputs[index - 1])
+                var previous = RigIrMapper.fromIr(if (index == 0) old.authored else old.outputs[index - 1])
                 val prefix = document.config().let { it.copy(rigEdits = it.rigEdits.copy(modifierStack = next.prefix(index).toJson())) }
                 var current = pipeline.buildPreview(document.source, prefix, ProgressListener { _, _ -> work.checkpoint() }).rig.puppet
                 val commands = old.stack.overrides.getValue(owner.id).zip(next.overrides.getValue(owner.id)).map { (from, to) ->
@@ -46,8 +48,8 @@ internal object WorkspaceMeshPointEdits {
                         val pose = (from["pose"] ?: from.getValue("key")).jsonObject.entries.associate { (id, value) ->
                             ParameterId(id) to value.jsonPrimitive.float
                         }
-                        val oldSpace = requireNotNull(drawableSpaceMapping(previous, pose, source))
-                        val newSpace = requireNotNull(drawableSpaceMapping(current, pose, back))
+                        val oldSpace = requireNotNull(drawableSpaceMappingRig(previous, pose, source))
+                        val newSpace = requireNotNull(drawableSpaceMappingRig(current, pose, back))
                         val oldReference = oldSpace.localToWorld(CanvasGeometryJournal.reference(previous, from))
                         val newReference = CanvasGeometryJournal.reference(current, to)
                         val newWorld = newSpace.localToWorld(newReference)
@@ -124,8 +126,8 @@ internal object WorkspaceMeshPointEdits {
         require(simulations.all { it.type == "simulation" && it.id !in stack.appliedNodes }) {
             "The edited mesh crosses another modifier after the simulation. Place its mesh edits at the simulation input before baking or painting."
         }
-        val input = PuppetIr.toPuppet(if (start == 0) evaluation.authored else evaluation.outputs[start - 1])
-        fun project(puppet: org.umamo.runtime.model.PuppetModel) = edits.fold(puppet) { current, edit -> RigAuthoringJournal.apply(current, edit) }
+        val input = RigIrMapper.fromIr(if (start == 0) evaluation.authored else evaluation.outputs[start - 1])
+        fun project(puppet: io.github.psd2live.rig.model.PuppetModel) = edits.fold(puppet) { current, edit -> RigAuthoringJournal.apply(current, edit) }
         val surface = project(input)
         for (id in meshes + targets) {
             val projected = surface.drawables.single { it.id.raw == id }
@@ -136,7 +138,7 @@ internal object WorkspaceMeshPointEdits {
         val updated = simulations.map { sim ->
             val weights = sim.config["automatic_weights"]?.jsonArray ?: return@map sim
             if (weights.none { it.jsonObject.getValue("target").jsonPrimitive.content.removePrefix("mesh:") in meshes }) return@map sim
-            val groups = project(RigSimulationWeights.apply(input.copy(vertexGroups = emptyList()), sim.config)).vertexGroups
+            val groups = project(RigSimulationWeights.apply(input.copy(vertexGroups = emptyList()).toUmamo(), sim.config).toRig()).vertexGroups
                 .associateBy { it.drawableId.raw to it.name }
             val migrated = weights.map { raw ->
                 val command = raw.jsonObject

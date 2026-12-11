@@ -33,8 +33,8 @@ import io.github.psd2live.ui.state.ModifierConflictSeverity
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.theme.*
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.ParameterGroupId
-import org.umamo.runtime.model.ParameterNode
+import io.github.psd2live.rig.model.ParameterGroupId
+import io.github.psd2live.rig.model.ParameterNode
 
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable

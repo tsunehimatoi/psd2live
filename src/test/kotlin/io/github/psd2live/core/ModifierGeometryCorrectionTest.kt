@@ -1,7 +1,8 @@
 package io.github.psd2live.core
+import io.github.psd2live.document.ParameterKind
 
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 import kotlin.test.*
 
 class ModifierGeometryCorrectionTest {
@@ -91,7 +92,7 @@ class ModifierGeometryCorrectionTest {
             put("key", buildJsonObject { put("P", .35f) })
             put("points", JsonArray(lattice.mapIndexed { i, value -> JsonPrimitive(value + if (i % 2 == 0) .1f else 0f) }))
         })
-        val evaluator = org.umamo.render.eval.CpuDeformationEvaluator()
+        val evaluator = io.github.psd2live.rig.model.RigDeformationEvaluator()
         for (value in listOf(0f, .1f, .35f, .6f, 1f)) {
             val pose = mapOf(parameter to value)
             val expected = evaluator.evaluate(source, pose).worldPositions

@@ -7,9 +7,9 @@ import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.project.PinPoint
 import io.github.psd2live.project.WorkspaceDocument
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.Deformer
-import org.umamo.runtime.model.ParameterNode
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.Deformer
+import io.github.psd2live.rig.model.ParameterNode
+import io.github.psd2live.rig.model.PuppetModel
 
 /**
  * Object-level edits Cubism keeps in its Edit menu: paste copies of objects ([RigObjectPaste]), duplicate one mesh's
@@ -244,7 +244,7 @@ internal object WorkspaceObjectEdits {
 				overlay.simEdits.firstOrNull { sim -> sim.inputs.any { it.parameter == id } || id in sim.inputRanges || id in sim.staticInputs.orEmpty() ||
 					id in sim.forcedInputs || id in sim.outputs || id in sim.outputNames }
 					?.let { return owned("Parameter $id drives the simulation ${it.id}; remove it from the simulation before converting its ID") }
-				overlay.interiorEffects.firstOrNull { effect -> effect.sources.any { it.id.raw == id } || id in effect.parameterIds }
+				overlay.interiorEffects.firstOrNull { effect -> effect.sources.any { it.id == id } || id in effect.parameterIds }
 					?.let { return owned("Parameter $id drives the interior effect ${it.id}; remove it before converting its ID") }
 				overlay.swingEdits.firstOrNull { id in it.parameterIds }?.let { return owned("Parameter $id belongs to the swing ${it.id}") }
 			}

@@ -9,8 +9,8 @@ import io.github.psd2live.core.modifier.ModifierTarget
 import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.Parameter
-import org.umamo.runtime.model.ParameterKind
+import io.github.psd2live.rig.model.Parameter
+import io.github.psd2live.document.ParameterKind
 
 /** A request is a pure candidate edit; it has no paths, jobs, UI projection or history effects. */
 data class WorkspaceDocumentOperation(val operation: String, val request: JsonObject)
@@ -363,7 +363,7 @@ internal object WorkspaceDocumentEdits {
         val candidates = effects.filter { effect -> named.any { "\"${effect.target}\"" in it || "\"mesh:${effect.target}\"" in it } }
         if (candidates.isEmpty()) return document
         val before = model.authored.rig.puppet
-        fun stamp(puppet: org.umamo.runtime.model.PuppetModel, target: String) =
+        fun stamp(puppet: io.github.psd2live.rig.model.PuppetModel, target: String) =
             puppet.drawables.firstOrNull { it.id.raw == target }?.mesh?.let(io.github.psd2live.core.interior.InteriorMeshStamp::of)
         val current = candidates.filter { stamp(before, it.target) == it.meshStamp }
         if (current.isEmpty()) return document
@@ -498,7 +498,7 @@ internal object WorkspaceDocumentEdits {
             stack.appliedNodes[instance.id]?.materializedMotions()?.firstOrNull { it.id == record.id }
         } ?: overlay.motionSources[record.id]?.let { AppliedMotionRecords.compile(record, it) }
 
-    fun swing(document: WorkspaceDocument, puppet: org.umamo.runtime.model.PuppetModel, edit: RigSwingEdit, estimatePhysics: Boolean): WorkspaceDocument {
+    fun swing(document: WorkspaceDocument, puppet: io.github.psd2live.rig.model.PuppetModel, edit: RigSwingEdit, estimatePhysics: Boolean): WorkspaceDocument {
         document.rigEdits.modifierStack?.let { raw ->
             val stack = io.github.psd2live.core.modifier.RigModifierStack.fromJson(raw)
             val owner = SwingCatalog.owner(document.rigEdits, edit.id)

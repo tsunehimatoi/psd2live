@@ -14,8 +14,8 @@ import kotlinx.serialization.json.float
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.ParameterId
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption

@@ -1,9 +1,8 @@
 package io.github.psd2live.document
 
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.VertexGroup
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.VertexGroup
-import org.umamo.runtime.model.VertexGroupKind
 
 data class SkeletonIkSettings(
     val chainLength: Int = 3,
@@ -77,7 +76,7 @@ sealed interface BoneAttachment {
 data class SkeletonWeightMap private constructor(
     val positions: List<Float>,
     val triangles: List<Int>,
-    val drawableId: DrawableId,
+    val drawableId: String,
     val groups: List<VertexGroup>,
     private val legacyRows: List<Map<String, Float>>?,
 ) {
@@ -156,8 +155,7 @@ data class SkeletonWeightMap private constructor(
     )
 
     fun forDrawable(id: String): SkeletonWeightMap {
-        val target = DrawableId(id)
-        return if (target == drawableId) this else copy(drawableId = target, groups = groups.map { it.copy(drawableId = target) })
+        return if (id == drawableId) this else copy(drawableId = id, groups = groups.map { it.copy(mesh = id) })
     }
 
     fun toJson() = buildJsonObject {
@@ -167,23 +165,23 @@ data class SkeletonWeightMap private constructor(
     }
 
     companion object {
-        fun fromGroups(positions: List<Float>, triangles: List<Int>, id: DrawableId, groups: List<VertexGroup>): SkeletonWeightMap {
-            require(groups.all { it.drawableId == id && it.kind == VertexGroupKind.BONE && it.weights.size * 2 == positions.size })
+        fun fromBoneGroups(positions: List<Float>, triangles: List<Int>, id: String, groups: List<VertexGroup>): SkeletonWeightMap {
+            require(groups.all { it.mesh == id && it.kind == "bone" && it.weights.size * 2 == positions.size })
             require(groups.distinctBy { it.name }.size == groups.size)
-            return SkeletonWeightMap(positions, triangles, id, groups.filter { group -> group.weights.any { it > 0f } }.sortedBy { it.name }, null)
+            return SkeletonWeightMap(positions, triangles, id, groups.filter { group -> (0 until group.weights.size).any { group.weights[it] > 0f } }.sortedBy { it.name }, null)
         }
 
-        private fun fromRows(id: DrawableId, positions: List<Float>, triangles: List<Int>, rows: List<Map<String, Float>>): SkeletonWeightMap {
+        private fun fromRows(id: String, positions: List<Float>, triangles: List<Int>, rows: List<Map<String, Float>>): SkeletonWeightMap {
             require(rows.size * 2 == positions.size)
             val names = rows.flatMapTo(linkedSetOf()) { it.keys }
             if (rows.any { row -> row.keys.toList() != row.keys.sorted() || row.any { (name, weight) -> weight !in 0f..1f || weight == 0f || name.any(Char::isISOControl) } })
                 return SkeletonWeightMap(positions, triangles, id, emptyList(), rows)
-            val groups = names.map { name -> VertexGroup(name, id, VertexGroupKind.BONE, FloatArray(rows.size) { rows[it][name] ?: 0f }) }
-            return fromGroups(positions, triangles, id, groups)
+            val groups = names.map { name -> VertexGroup(name, id, "bone", Floats.wrap(FloatArray(rows.size) { rows[it][name] ?: 0f })) }
+            return fromBoneGroups(positions, triangles, id, groups)
         }
 
         fun fromJson(id: String, o: JsonObject) = fromRows(
-            DrawableId(id),
+            id,
             o.getValue("positions").jsonArray.map { it.jsonPrimitive.float },
             o.getValue("triangles").jsonArray.map { it.jsonPrimitive.int },
             o.getValue("weights").jsonArray.map { row -> row.jsonObject.mapValues { it.value.jsonPrimitive.float } },

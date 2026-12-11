@@ -4,8 +4,8 @@ import io.github.psd2live.core.mesh.ConstrainedTriangulator
 import io.github.psd2live.core.mesh.Point
 import io.github.psd2live.core.mesh.cross
 import io.github.psd2live.core.mesh.pointOnSegment
-import org.umamo.edit.*
-import org.umamo.runtime.model.DrawableMesh
+import io.github.psd2live.rig.edit.*
+import io.github.psd2live.rig.model.DrawableMesh
 import kotlin.math.abs
 import kotlin.math.sign
 

@@ -6,7 +6,7 @@ import io.github.psd2live.core.RigHitAreas
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.project.WorkspaceDocument
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.ParameterId
 
 /**
  * The document's hit areas ([io.github.psd2live.document.RigEditOverlay.hitAreas]): the inspector, the hierarchy menu and the

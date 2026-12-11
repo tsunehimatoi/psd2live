@@ -1,11 +1,11 @@
 package io.github.psd2live.ui
 
-import org.umamo.runtime.eval.EPS_KEY
-import org.umamo.runtime.eval.allAxes
-import org.umamo.runtime.model.Deformer
-import org.umamo.runtime.model.KeyformAxis
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.EPS_KEY
+import io.github.psd2live.rig.model.allAxes
+import io.github.psd2live.rig.model.Deformer
+import io.github.psd2live.rig.model.KeyformAxis
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.PuppetModel
 import kotlin.math.abs
 
 /**
@@ -167,7 +167,7 @@ fun PuppetModel.parameterKeyMarks(owner: ParameterKeyOwner? = null): Map<Paramet
 	return parameters.fold(objectMarks) { marks, parameter ->
 		val explicit = parameter.keys ?: return@fold marks
 		val sorted = explicit.sorted()
-		val replacement = if (parameter.kind == org.umamo.runtime.model.ParameterKind.BLEND_SHAPE) {
+		val replacement = if (parameter.kind == io.github.psd2live.document.ParameterKind.BLEND_SHAPE) {
 			ParameterKeyMarks(emptyList(), sorted)
 		} else {
 			ParameterKeyMarks(sorted, emptyList())

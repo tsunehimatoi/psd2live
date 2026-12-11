@@ -1,9 +1,9 @@
 package io.github.psd2live.core
 
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.core.modifier.*
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.PuppetModel
 
 /** A geometry edit resolves its source and execution position from one captured evaluation. */
 internal object GeometryEditStages {
@@ -12,15 +12,15 @@ internal object GeometryEditStages {
     fun resolve(model: RigPreviewModel, stage: String): Resolved {
         if (stage == "auto") return Resolved(model.rig.puppet, null, model.rig.modifierReport)
         val snapshot = requireNotNull(model.modifierEvaluation) { "Editing stages require an evaluated modifier stack" }
-        if (stage == "base") return Resolved(PuppetIr.toPuppet(snapshot.authored), null, null)
+        if (stage == "base") return Resolved(RigIrMapper.fromIr(snapshot.authored), null, null)
         val id = if (stage == "final") snapshot.entries.lastOrNull { it.status == ModifierStatus.ACTIVE }?.instance?.id
-            ?: return Resolved(PuppetIr.toPuppet(snapshot.authored), null, null)
+            ?: return Resolved(RigIrMapper.fromIr(snapshot.authored), null, null)
         else { require(stage.startsWith("modifier:")) { "Unknown edit stage: $stage" }; stage.removePrefix("modifier:") }
         val index = snapshot.stack.index(id)
         require(snapshot.entries[index].status == ModifierStatus.ACTIVE) { "The edit stage is not active: $id" }
         val entries = model.rig.modifierReport?.get("entries")?.jsonArray.orEmpty().take(index + 1)
         val report = model.rig.modifierReport?.let { JsonObject(it + ("entries" to JsonArray(entries))) }
-        return Resolved(PuppetIr.toPuppet(snapshot.outputs[index]), "modifier:$id", report)
+        return Resolved(RigIrMapper.fromIr(snapshot.outputs[index]), "modifier:$id", report)
     }
     fun stage(edits: JsonArray): String {
         val stages = edits.map { it.jsonObject[FIELD]?.jsonPrimitive?.content ?: "auto" }.distinct()

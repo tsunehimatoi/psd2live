@@ -5,10 +5,10 @@ import io.github.psd2live.core.*
 
 import kotlinx.serialization.json.*
 import org.umamo.render.eval.DrawableSpaceMapping
-import org.umamo.render.eval.drawableSpaceMapping
+import io.github.psd2live.rig.model.drawableSpaceMappingRig
 import org.umamo.render.eval.warpApply
-import org.umamo.runtime.eval.*
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
+import io.github.psd2live.rig.model.*
 import kotlin.math.atan2
 import kotlin.math.sqrt
 
@@ -201,8 +201,8 @@ internal object RigGenerationFrames {
 
     private fun convertMeshParent(before: PuppetModel, model: PuppetModel, original: Drawable, newParent: DeformerId?, checkpoint: () -> Unit): Pair<Drawable, (FloatArray) -> FloatArray> {
         val mesh = requireNotNull(original.mesh)
-        val old = requireNotNull(drawableSpaceMapping(before, emptyMap(), original.id))
-        val next = requireNotNull(drawableSpaceMapping(model.copy(drawables = model.drawables.map {
+        val old = requireNotNull(drawableSpaceMappingRig(before, emptyMap(), original.id))
+        val next = requireNotNull(drawableSpaceMappingRig(model.copy(drawables = model.drawables.map {
             if (it.id == original.id) it.copy(parentDeformerId = newParent) else it
         }), emptyMap(), original.id))
         val vertices = (0 until mesh.vertexCount).toSet()
@@ -357,8 +357,8 @@ internal object RigGenerationFrames {
         if (original.parent == newParent) return original
         val dummyId = DrawableId("__generation_parent_probe__")
         val dummy = Drawable(dummyId, "", original.parent, BlendMode.Normal, emptyList(), null, null)
-        val oldMap = requireNotNull(drawableSpaceMapping(before.copy(drawables = before.drawables + dummy), emptyMap(), dummyId))
-        val nextMap = requireNotNull(drawableSpaceMapping(after.copy(drawables = after.drawables + dummy.copy(parentDeformerId = newParent)), emptyMap(), dummyId))
+        val oldMap = requireNotNull(drawableSpaceMappingRig(before.copy(drawables = before.drawables + dummy), emptyMap(), dummyId))
+        val nextMap = requireNotNull(drawableSpaceMappingRig(after.copy(drawables = after.drawables + dummy.copy(parentDeformerId = newParent)), emptyMap(), dummyId))
         fun points(values: FloatArray): FloatArray {
             checkpoint()
             val world = oldMap.localToWorld(values)
@@ -376,11 +376,11 @@ internal object RigGenerationFrames {
                     checkpoint()
                     val neutral = original.copy(geometryGrid = KeyformGrid(emptyList(), listOf(KeyformCell(intArrayOf(), f))), blendShapes = emptyList())
                     val posed = before.copy(deformers = before.deformers.map { if (it.id == original.id) neutral else it }, drawables = before.drawables + dummy.copy(parentDeformerId = original.id))
-                    val old = requireNotNull(drawableSpaceMapping(posed, emptyMap(), dummyId)).localToWorld(floatArrayOf(0f, 0f, 0f, -1f))
+                    val old = requireNotNull(drawableSpaceMappingRig(posed, emptyMap(), dummyId)).localToWorld(floatArrayOf(0f, 0f, 0f, -1f))
                     val origin = points(floatArrayOf(f.originX, f.originY))
                     val unit = neutral.copy(parent = newParent, baseAngle = 0f, geometryGrid = KeyformGrid(emptyList(), listOf(KeyformCell(intArrayOf(), RotationPivotForm(origin[0], origin[1], 0f, 1f)))))
                     val basis = after.copy(deformers = after.deformers.map { if (it.id == original.id) unit else it }, drawables = after.drawables + dummy.copy(parentDeformerId = original.id))
-                    val next = requireNotNull(drawableSpaceMapping(basis, emptyMap(), dummyId)).localToWorld(floatArrayOf(0f, 0f, 0f, -1f))
+                    val next = requireNotNull(drawableSpaceMappingRig(basis, emptyMap(), dummyId)).localToWorld(floatArrayOf(0f, 0f, 0f, -1f))
                     val ax = old[2] - old[0]; val ay = old[3] - old[1]; val bx = next[2] - next[0]; val by = next[3] - next[1]
                     val length = sqrt(bx * bx + by * by); require(length > 1e-8f) { "Generation parent rigid frame is degenerate" }
                     return RotationPivotForm(origin[0], origin[1], (Math.toDegrees((atan2(by, bx) - atan2(ay, ax)).toDouble()).toFloat() - original.baseAngle), sqrt(ax * ax + ay * ay) / length)

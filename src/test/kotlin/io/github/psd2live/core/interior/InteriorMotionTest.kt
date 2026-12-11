@@ -1,12 +1,13 @@
 package io.github.psd2live.core.interior
+import io.github.psd2live.document.ParameterKind
 
 import io.github.psd2live.document.interior.*
 import io.github.psd2live.core.Physics3Json
 import io.github.psd2live.core.deletionExport
 import kotlin.math.*
 import kotlin.test.*
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.*
 
 class InteriorMotionTest {
 	private val inputs =
@@ -57,7 +58,7 @@ class InteriorMotionTest {
 		)
 
 	private fun geometry(model: PuppetModel, values: Map<ParameterId, Float>): FloatArray =
-		CpuDeformationEvaluator().evaluate(model, values).worldPositions.getValue(d.id)
+		RigDeformationEvaluator().evaluate(model, values).worldPositions.getValue(d.id)
 
 	@Test
 	fun staticOffIsExactAndPointerUsesUniformIndependentGain() {

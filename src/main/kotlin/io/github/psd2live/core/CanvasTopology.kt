@@ -1,20 +1,20 @@
 package io.github.psd2live.core
 
-import org.umamo.edit.MergeTarget
-import org.umamo.edit.MeshElement
-import org.umamo.edit.MeshManualOps
-import org.umamo.edit.MeshShapes
-import org.umamo.runtime.model.Drawable
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.OrgChild
-import org.umamo.runtime.model.PuppetModel
-import org.umamo.runtime.model.withDerivedRenderRoot
+import io.github.psd2live.rig.edit.MergeTarget
+import io.github.psd2live.rig.edit.MeshElement
+import io.github.psd2live.rig.edit.MeshManualOps
+import io.github.psd2live.rig.edit.MeshShapes
+import io.github.psd2live.rig.model.Drawable
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.OrgChild
+import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.withDerivedRenderRoot
 import kotlinx.serialization.json.*
-import org.umamo.edit.MeshRefinementOps
-import org.umamo.edit.MeshTopology
-import org.umamo.edit.MeshTopologyOps
-import org.umamo.edit.TopologyOpResult
-import org.umamo.runtime.model.DrawableMesh
+import io.github.psd2live.rig.edit.MeshRefinementOps
+import io.github.psd2live.rig.edit.MeshTopology
+import io.github.psd2live.rig.edit.MeshTopologyOps
+import io.github.psd2live.rig.edit.TopologyOpResult
+import io.github.psd2live.rig.model.DrawableMesh
 
 /**
  * The mesh topology ops the canvas runs, as a pure function of (mesh, action, selection).
@@ -96,7 +96,7 @@ internal object CanvasTopology {
         val cut = model.copy(deformers = model.deformers.filter { it.id in chains }, drawables = kept, glues = glues, parts = emptyList(),
             rootChildren = kept.map { OrgChild.Drawable(it.id) }, rootPartId = null, vertexGroups = emptyList()).withDerivedRenderRoot()
         val defaults = model.parameters.associate { it.id to it.default }
-        return org.umamo.render.eval.CpuDeformationEvaluator().evaluate(cut, defaults).worldPositions[drawable.id]
+        return io.github.psd2live.rig.model.RigDeformationEvaluator().evaluate(cut, defaults).worldPositions[drawable.id]
     }
 
     /** Every action [build] knows, in the order the public schema lists them. */

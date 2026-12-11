@@ -7,8 +7,8 @@ import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
 import io.github.psd2live.document.art.LayerRaster
 import io.github.psd2live.document.art.SourceLayer
-import org.umamo.runtime.model.OrgChild
-import org.umamo.runtime.model.Part
+import io.github.psd2live.rig.model.OrgChild
+import io.github.psd2live.rig.model.Part
 import java.awt.image.BufferedImage
 import kotlin.math.ceil
 import kotlin.math.floor

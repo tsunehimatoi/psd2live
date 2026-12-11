@@ -5,23 +5,23 @@ import io.github.psd2live.document.Bounds
 import io.github.psd2live.document.CanvasViewport
 import io.github.psd2live.document.CubismViewport
 import io.github.psd2live.core.RigPreviewModel
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.render.eval.DeformedGeometry
-import org.umamo.render.eval.RenderPlanComposite
-import org.umamo.render.eval.RenderPlanDrawable
-import org.umamo.render.eval.RenderPlanNode
-import org.umamo.render.eval.renderPlan
-import org.umamo.runtime.model.AlphaBlendMode
-import org.umamo.runtime.model.BlendMode
-import org.umamo.runtime.model.ColorRgb
-import org.umamo.runtime.model.Deformer
-import org.umamo.runtime.model.Drawable
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.DrawableMesh
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.PuppetModel
-import org.umamo.runtime.model.RenderGroup
-import org.umamo.runtime.model.visibleDrawableIds
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.RigDeformedGeometry
+import io.github.psd2live.rig.model.RigRenderPlanComposite
+import io.github.psd2live.rig.model.RigRenderPlanDrawable
+import io.github.psd2live.rig.model.RigRenderPlanNode
+import io.github.psd2live.rig.model.renderPlanRig
+import io.github.psd2live.rig.model.AlphaBlendMode
+import io.github.psd2live.rig.model.BlendMode
+import io.github.psd2live.rig.model.ColorRgb
+import io.github.psd2live.rig.model.Deformer
+import io.github.psd2live.rig.model.Drawable
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.DrawableMesh
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.RenderGroup
+import io.github.psd2live.rig.model.visibleDrawableIds
 import java.awt.AlphaComposite
 import java.awt.BasicStroke
 import java.awt.Color
@@ -39,10 +39,10 @@ import kotlin.math.hypot
 import kotlin.math.min
 
 internal object RigCanvasSupport {
-	private val evaluator = CpuDeformationEvaluator()
+	private val evaluator = RigDeformationEvaluator()
 
 	/** The preview at [parameters]: through the Rust runtime once it has compiled the model, else the engine. */
-	fun evaluate(model: RigPreviewModel, parameters: Map<ParameterId, Float> = emptyMap()): DeformedGeometry {
+	fun evaluate(model: RigPreviewModel, parameters: Map<ParameterId, Float> = emptyMap()): RigDeformedGeometry {
 		val puppet = model.rig.puppet
 		// The native geometry response has only per-mesh channels. A grouped painter also needs the part's pose.
 		return if (hasRenderGroups(puppet)) evaluator.evaluate(puppet, parameters)
@@ -51,21 +51,21 @@ internal object RigCanvasSupport {
 
 	fun hasRenderGroups(puppet: PuppetModel): Boolean = puppet.renderRoot.children.any { it is RenderGroup }
 
-	fun groupedRenderPlan(puppet: PuppetModel, geometry: DeformedGeometry,
-	                      drawOrder: Map<DrawableId, Float> = geometry.drawOrder): List<RenderPlanNode>? =
-		if (hasRenderGroups(puppet)) renderPlan(puppet.renderRoot, drawOrder, geometry.partDrawOrders) else null
+	fun groupedRenderPlan(puppet: PuppetModel, geometry: RigDeformedGeometry,
+	                      drawOrder: Map<DrawableId, Float> = geometry.drawOrder): List<RigRenderPlanNode>? =
+		if (hasRenderGroups(puppet)) renderPlanRig(puppet.renderRoot, drawOrder, geometry.partDrawOrders) else null
 
 	/**
 	 * The engine's evaluation alone. Rendered observations use it so the same model and pose give the same
 	 * image whether or not the runtime has finished compiling that model instance in the background.
 	 */
-	fun evaluateExact(model: RigPreviewModel, parameters: Map<ParameterId, Float> = emptyMap()): DeformedGeometry =
+	fun evaluateExact(model: RigPreviewModel, parameters: Map<ParameterId, Float> = emptyMap()): RigDeformedGeometry =
 		evaluator.evaluate(model.rig.puppet, parameters)
 
 	fun paintTexturedRig(
 		g: Graphics2D,
 		model: RigPreviewModel,
-		geometry: DeformedGeometry,
+		geometry: RigDeformedGeometry,
 		viewport: CanvasViewport,
 		alpha: Float = 1f,
 		visibleLayerIds: Set<String>? = null,
@@ -94,7 +94,7 @@ internal object RigCanvasSupport {
 	 * Paints [puppet] as a runtime shows it, with no editor state: visible drawables only, in their evaluated
 	 * draw order, each sampling its own texture page from [pages].
 	 */
-	fun paintPuppet(g: Graphics2D, puppet: PuppetModel, pages: List<BufferedImage>, geometry: DeformedGeometry, viewport: CanvasViewport,
+	fun paintPuppet(g: Graphics2D, puppet: PuppetModel, pages: List<BufferedImage>, geometry: RigDeformedGeometry, viewport: CanvasViewport,
 	                only: Set<String>? = null, pageOf: (Drawable) -> Int = { it.texturePage }) {
 		val visible = puppet.visibleDrawableIds()
 		paintScene(g, puppet, geometry, viewport, drawOrder = { geometry.drawOrder[it.id] ?: it.drawOrder },
@@ -104,7 +104,7 @@ internal object RigCanvasSupport {
 	}
 
 	private fun paintScene(
-		g: Graphics2D, puppet: PuppetModel, geometry: DeformedGeometry, viewport: CanvasViewport,
+		g: Graphics2D, puppet: PuppetModel, geometry: RigDeformedGeometry, viewport: CanvasViewport,
 		drawOrder: (Drawable) -> Float, pageImage: (Drawable) -> BufferedImage?, opacityScale: (Drawable) -> Float,
 	) {
 		g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
@@ -125,22 +125,22 @@ internal object RigCanvasSupport {
 			paintDrawable(target, drawable, requireNotNull(drawable.mesh), geometry.worldPositions.getValue(id),
 				atlas, opacity, geometry, viewport, clip, drawableById, pageImage)
 		}
-		fun sceneBounds(nodes: List<RenderPlanNode>): Rectangle? {
+		fun sceneBounds(nodes: List<RigRenderPlanNode>): Rectangle? {
 			var bounds: Rectangle? = null
 			for (node in nodes) {
 				val next = when (node) {
-					is RenderPlanDrawable -> if (node.id in opacityById) screenBounds(geometry.worldPositions.getValue(node.id), viewport) else null
-					is RenderPlanComposite -> sceneBounds(node.children)
+					is RigRenderPlanDrawable -> if (node.id in opacityById) screenBounds(geometry.worldPositions.getValue(node.id), viewport) else null
+					is RigRenderPlanComposite -> sceneBounds(node.children)
 				} ?: continue
 				if (!next.isEmpty) bounds = bounds?.union(next) ?: next
 			}
 			return bounds
 		}
-		fun paintPlan(target: Graphics2D, nodes: List<RenderPlanNode>) {
+		fun paintPlan(target: Graphics2D, nodes: List<RigRenderPlanNode>) {
 			val clip = target.clip
 			for (node in nodes) when (node) {
-				is RenderPlanDrawable -> paintMesh(target, node.id, clip)
-				is RenderPlanComposite -> {
+				is RigRenderPlanDrawable -> paintMesh(target, node.id, clip)
+				is RigRenderPlanComposite -> {
 					val composite = node.composite
 					val state = geometry.partCompositeStates[node.partId]
 					val opacity = (state?.opacity ?: composite.opacity).coerceIn(0f, 1f)
@@ -159,7 +159,7 @@ internal object RigCanvasSupport {
 		val originalComposite = g.composite
 		try {
 			if (hasRenderGroups(puppet)) {
-				paintPlan(g, renderPlan(puppet.renderRoot, puppet.drawables.associate { it.id to drawOrder(it) }, geometry.partDrawOrders))
+				paintPlan(g, renderPlanRig(puppet.renderRoot, puppet.drawables.associate { it.id to drawOrder(it) }, geometry.partDrawOrders))
 			} else {
 				for (drawable in puppet.drawables.filter { it.id in opacityById }.sortedBy(drawOrder)) {
 					paintMesh(g, drawable.id, originalClip)
@@ -212,7 +212,7 @@ internal object RigCanvasSupport {
 		positions: FloatArray,
 		atlas: BufferedImage,
 		opacity: Float,
-		geometry: DeformedGeometry,
+		geometry: RigDeformedGeometry,
 		viewport: CanvasViewport,
 		originalClip: Shape?,
 		drawableById: Map<DrawableId, Drawable>,
@@ -258,7 +258,7 @@ internal object RigCanvasSupport {
 
 	private fun paintMask(
 		region: Rectangle, masks: List<DrawableId>, drawableById: Map<DrawableId, Drawable>,
-		geometry: DeformedGeometry, viewport: CanvasViewport, pageImage: (Drawable) -> BufferedImage?,
+		geometry: RigDeformedGeometry, viewport: CanvasViewport, pageImage: (Drawable) -> BufferedImage?,
 	): BufferedImage? = if (masks.isEmpty()) null else paintLayer(region) { layer ->
 			val clip = layer.clip
 			for (id in masks) {
@@ -315,7 +315,7 @@ internal object RigCanvasSupport {
 		return Rectangle(x0, y0, kotlin.math.ceil(right).toInt() + 1 - x0, kotlin.math.ceil(bottom).toInt() + 1 - y0)
 	}
 
-	fun boundsByDrawable(geometry: DeformedGeometry): Map<String, Bounds> = buildMap {
+	fun boundsByDrawable(geometry: RigDeformedGeometry): Map<String, Bounds> = buildMap {
 		for ((id, positions) in geometry.worldPositions) positionsBounds(positions)?.let { put(id.raw, it) }
 	}
 
@@ -536,8 +536,8 @@ internal object RigCanvasSupport {
 	 */
 	fun displayOrder(
 		model: RigPreviewModel,
-		drawable: org.umamo.runtime.model.Drawable,
-		geometry: DeformedGeometry? = null,
+		drawable: io.github.psd2live.rig.model.Drawable,
+		geometry: RigDeformedGeometry? = null,
 		drawOrderOverrides: Map<String, Float> = emptyMap(),
 	): Float = drawOrderOverrides[model.rig.ownLayerIdByDrawableId[drawable.id.raw]]
 		?: drawOrderOverrides[drawable.id.raw]
@@ -557,7 +557,7 @@ internal object RigCanvasSupport {
 		canvasX: Float,
 		canvasY: Float,
 		visibleLayerIds: Set<String>? = null,
-		geometry: DeformedGeometry? = null,
+		geometry: RigDeformedGeometry? = null,
 		drawOrderOverrides: Map<String, Float> = emptyMap(),
 	): List<String> {
 		val candidates = model.rig.puppet.drawables.asSequence()
@@ -594,7 +594,7 @@ internal object RigCanvasSupport {
 		canvasY: Float,
 		visibleLayerIds: Set<String>? = null,
 		currentSelectedLayerId: String? = null,
-		geometry: DeformedGeometry? = null,
+		geometry: RigDeformedGeometry? = null,
 		drawOrderOverrides: Map<String, Float> = emptyMap(),
 	): String? = nextLayer(
 		hitLayers(model, drawableBounds, canvasX, canvasY, visibleLayerIds, geometry, drawOrderOverrides),

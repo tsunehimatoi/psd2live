@@ -2,9 +2,9 @@ package io.github.psd2live.ui.state
 
 import io.github.psd2live.project.PinPoint
 import io.github.psd2live.project.WorkspaceLayout
-import org.umamo.runtime.model.Parameter
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.Parameter
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.RigStructureEdits
 import kotlinx.serialization.json.buildJsonObject

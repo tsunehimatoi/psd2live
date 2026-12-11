@@ -7,11 +7,11 @@ import io.github.psd2live.core.modifier.*
 import io.github.psd2live.format.compile.RigIrBinary
 import io.github.psd2live.project.rawConfig
 import io.github.psd2live.scenario.Characters
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.Drawable
-import org.umamo.runtime.model.DrawableMesh
-import org.umamo.runtime.model.DeformerId
+import io.github.psd2live.rig.model.Drawable
+import io.github.psd2live.rig.model.DrawableMesh
+import io.github.psd2live.rig.model.DeformerId
 import kotlin.test.*
 
 class CliFaceSourcePresentationTest {
@@ -27,7 +27,7 @@ class CliFaceSourcePresentationTest {
             assertFalse("before" in captured.resources, type)
             assertFalse("after" in captured.resources, type)
         }
-        val ir = PuppetIr.toIr(f.preview.rig.puppet)
+        val ir = RigIrMapper.toIr(f.preview.rig.puppet)
         assertEquals(ir, MouthOutlineAlgorithm().changes(ir, f.outline, context) {}.apply(ir))
         val brows = f.preview.rig.puppet.drawables.filter { it.id.raw in f.brows }
         assertEquals(2, brows.size)
@@ -48,7 +48,7 @@ class CliFaceSourcePresentationTest {
 
     @Test fun historicalContextRestoresFormsAndCopiesWithoutReplacingPackedUvsOrOrder() {
         val f = fixture
-        val desired = PuppetIr.toIr(f.preview.rig.puppet)
+        val desired = RigIrMapper.toIr(f.preview.rig.puppet)
         val context = ModifierAlgorithmContext(resources = mapOf(
             "before" to ModifierAlgorithmResource(RigIrBinary.encode(desired)),
             "after" to ModifierAlgorithmResource(RigIrBinary.encode(desired))))
@@ -63,8 +63,8 @@ class CliFaceSourcePresentationTest {
             assertContentEquals(native.mesh!!.positions, actual.mesh!!.positions)
             assertContentEquals(packed.mesh!!.uvs, actual.mesh!!.uvs)
             assertContentEquals(packed.mesh!!.indices, actual.mesh!!.indices)
-            assertEquals(PuppetIr.meshToIr(native).offsets, PuppetIr.meshToIr(actual).offsets)
-            assertEquals(PuppetIr.meshToIr(native).shapes, PuppetIr.meshToIr(actual).shapes)
+            assertEquals(RigIrMapper.meshToIr(native).offsets, RigIrMapper.meshToIr(actual).offsets)
+            assertEquals(RigIrMapper.meshToIr(native).shapes, RigIrMapper.meshToIr(actual).shapes)
             val copy = result.rig.puppet.drawables.single { it.id == SeeThroughLayers.copyId(native.id) }
             val oldCopy = shown.rig.puppet.drawables.single { it.id == copy.id }
             assertContentEquals(actual.mesh!!.positions, copy.mesh!!.positions)
@@ -90,14 +90,14 @@ class CliFaceSourcePresentationTest {
 
     @Test fun historicalChangedBrowsAndMismatchedTopologyAreNotRestored() {
         val f = fixture
-        val before = PuppetIr.toIr(f.preview.rig.puppet)
+        val before = RigIrMapper.toIr(f.preview.rig.puppet)
         val edited = f.preview.rig.puppet.copy(drawables = f.preview.rig.puppet.drawables.map {
             if (it.id.raw in f.brows) changed(it) else it
         })
         fun context(after: ByteArray) = ModifierAlgorithmContext(resources = mapOf(
             "before" to ModifierAlgorithmResource(RigIrBinary.encode(before)), "after" to ModifierAlgorithmResource(after)))
         assertSame(f.preview, CliFaceSourcePresentation.restoreBrowForms(f.preview, f.preview, f.preview.config,
-            context(RigIrBinary.encode(PuppetIr.toIr(edited)))))
+            context(RigIrBinary.encode(RigIrMapper.toIr(edited)))))
         val mismatched = f.preview.copy(rig = f.preview.rig.copy(puppet = edited.copy(drawables = edited.drawables.map {
             if (it.id.raw !in f.brows) it else {
                 val mesh = requireNotNull(it.mesh)
@@ -115,7 +115,7 @@ class CliFaceSourcePresentationTest {
 
     @Test fun unknownAndIncompleteHistoricalContextsStillFail() {
         val f = fixture
-        val bytes = ModifierAlgorithmResource(RigIrBinary.encode(PuppetIr.toIr(f.preview.rig.puppet)))
+        val bytes = ModifierAlgorithmResource(RigIrBinary.encode(RigIrMapper.toIr(f.preview.rig.puppet)))
         for (context in listOf(ModifierAlgorithmContext.Empty,
             ModifierAlgorithmContext(buildJsonObject { put("schema", "mouth-outline/unknown") }),
             ModifierAlgorithmContext(resources = mapOf("before" to bytes)),
@@ -159,16 +159,16 @@ class CliFaceSourcePresentationTest {
                 .add("brow.see-through", 1, targets, scaffold, id = "copies")
             stack = stack.copy(instances = stack.instances.map { instance ->
                 if (instance.id != "copies") instance else instance.copy(outputAliases = browIds.associate {
-                    "see-through:$it" to SeeThroughLayers.copyId(org.umamo.runtime.model.DrawableId(it)).raw
+                    "see-through:$it" to SeeThroughLayers.copyId(io.github.psd2live.rig.model.DrawableId(it)).raw
                 })
             })
             val complete = stack.add("mouth.outline", 1, targets, scaffold, id = "outline")
             val cfg = config.copy(rigEdits = config.rigEdits.copy(modifierStack = complete.toJson()))
             val owner = RigModifierSource(analysis, atlas, cfg, ordinary.layerIdByDrawableId, materialBase = ordinary.puppet)
             val cache = RigModifierEvaluationCache()
-            val evaluated = RigModifierAlgorithms.evaluator(owner, stack).evaluate(PuppetIr.toIr(ordinary.puppet), stack, cache)
+            val evaluated = RigModifierAlgorithms.evaluator(owner, stack).evaluate(RigIrMapper.toIr(ordinary.puppet), stack, cache)
             assertTrue(evaluated.entries.all { it.status == ModifierStatus.ACTIVE })
-            val model = PuppetIr.toPuppet(evaluated.rig)
+            val model = RigIrMapper.fromIr(evaluated.rig)
             val preview = RigPreviewModel(analysis, atlas, ordinary.copy(puppet = model), cfg,
                 CubismRuntimeBundle("test.model3.json", listOf(CubismRuntimeAsset("test.model3.json", "{}".encodeToByteArray()))))
             val outline = complete.instances.last()

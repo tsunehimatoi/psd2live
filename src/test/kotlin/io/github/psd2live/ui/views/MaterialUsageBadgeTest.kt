@@ -4,7 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.input.pointer.*
 import kotlinx.coroutines.*
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 import kotlin.test.*
 
 @OptIn(ExperimentalComposeUiApi::class)

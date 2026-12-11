@@ -2,10 +2,10 @@ package io.github.psd2live.core
 
 import io.github.psd2live.document.*
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.VertexGroup
-import org.umamo.runtime.model.VertexGroupKind
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.VertexGroup
+import io.github.psd2live.rig.model.VertexGroupKind
 import kotlin.math.hypot
 
 enum class SkeletonWeightBrushMode { ADD, SUBTRACT, REPLACE, SMOOTH }
@@ -81,14 +81,20 @@ object SkeletonManualWeights {
         val positions = SkeletonRig.restCanvas(model)[id] ?: return null
         val ids = tree.mapTo(hashSetOf()) { it.id }
         val groups = model.vertexGroups.filter { it.drawableId == id && it.kind == VertexGroupKind.BONE && it.name in ids }
-        if (groups.isNotEmpty()) return SkeletonWeightMap.fromGroups(positions.toList(), mesh.indices.toList(), id, groups)
+        if (groups.isNotEmpty()) return SkeletonWeightMap.fromBoneGroups(
+            positions.toList(), mesh.indices.toList(), id.raw,
+            groups.map { io.github.psd2live.format.model.VertexGroup(it.name, id.raw, it.kind.jsonName, io.github.psd2live.format.model.Floats.wrap(it.weights)) },
+        )
         val skins = weights(positions, mesh.indices, tree, parentOf, spec.manualWeights[drawableId])
         val rows = skins.map { s -> if (s.rigid) mapOf(tree[s.from].id to 1f)
             else mapOf(tree[s.from].id to 1f - s.weight, tree[s.to].id to s.weight) }
         val channels = rows.flatMapTo(linkedSetOf()) { it.keys }.map { name ->
             VertexGroup(name, id, VertexGroupKind.BONE, FloatArray(rows.size) { index -> rows[index][name] ?: 0f })
         }
-        return SkeletonWeightMap.fromGroups(positions.toList(), mesh.indices.toList(), id, channels)
+        return SkeletonWeightMap.fromBoneGroups(
+            positions.toList(), mesh.indices.toList(), id.raw,
+            channels.map { io.github.psd2live.format.model.VertexGroup(it.name, id.raw, it.kind.jsonName, io.github.psd2live.format.model.Floats.wrap(it.weights)) },
+        )
     }
 
     fun paint(spec: SkeletonSpec, map: SkeletonWeightMap, boneId: String, x: Float, y: Float, radius: Float,

@@ -6,10 +6,10 @@ import io.github.psd2live.core.*
 
 import kotlinx.serialization.json.*
 import io.github.psd2live.core.sim.*
-import org.umamo.edit.withParameterDeleted
+import io.github.psd2live.rig.edit.withParameterDeleted
 import io.github.psd2live.document.art.SourceArt
 import io.github.psd2live.document.art.SourceLayer
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 
 /** One ordered candidate for source, classification and generation-mode changes. */
 internal object RigGenerationMigration {

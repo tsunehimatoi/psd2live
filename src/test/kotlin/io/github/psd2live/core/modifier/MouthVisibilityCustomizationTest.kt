@@ -1,9 +1,11 @@
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.algorithms.binding.BindingAxes
-import org.umamo.runtime.eval.scalarAt
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.scalarAt
+import io.github.psd2live.rig.model.*
 import kotlin.test.*
+import io.github.psd2live.rig.model.toRig
+import io.github.psd2live.rig.model.toUmamo
 
 class MouthVisibilityCustomizationTest {
     private val open = ClosedMouthVisibility.PARAMETER
@@ -15,10 +17,11 @@ class MouthVisibilityCustomizationTest {
         val alpha = if (closed) .4f else .65f
         val axes = ClosedMouthVisibility.Default.grid().axes +
             if (pressed) listOf(KeyformAxis(press, floatArrayOf(0f, 1f))) else emptyList()
-        val grid = KeyformGrid(axes, BindingAxes.coordinates(axes).map { at ->
-            val pose = BindingAxes.key(axes, at)
-            val c = ClosedMouthVisibility.Default.sample(pose.getValue(open))
-            val value = if (pose[press] == 1f) { if (closed) alpha else 0f } else if (closed) c else 1f - c
+        val umamoAxes = axes.map { it.toUmamo() }
+        val grid = KeyformGrid(axes, BindingAxes.coordinates(umamoAxes).map { at ->
+            val pose = BindingAxes.key(umamoAxes, at)
+            val c = ClosedMouthVisibility.Default.sample(pose.getValue(open.toUmamo()))
+            val value = if (pose[press.toUmamo()] == 1f) { if (closed) alpha else 0f } else if (closed) c else 1f - c
             KeyformCell<ChannelValue>(at, ChannelValue.Scalar(value))
         })
         val neutral = if (closed) 1f else 0f

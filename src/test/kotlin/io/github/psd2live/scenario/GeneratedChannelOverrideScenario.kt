@@ -7,7 +7,7 @@ import io.github.psd2live.core.RigCommandDelta
 import io.github.psd2live.core.SkeletonCanvasSkin
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 import java.nio.file.Path
 import kotlin.math.abs
 import kotlin.test.Test

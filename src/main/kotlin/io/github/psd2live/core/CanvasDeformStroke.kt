@@ -1,10 +1,11 @@
 package io.github.psd2live.core
+import io.github.psd2live.document.ParameterKind
 
 import kotlinx.serialization.json.*
-import org.umamo.edit.MeshTopology
+import io.github.psd2live.rig.edit.MeshTopology
 import org.umamo.render.eval.DrawableSpaceMapping
-import org.umamo.render.eval.buildDeformerWorlds
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.buildRigDeformerWorlds
+import io.github.psd2live.rig.model.*
 
 /** A captured canvas gesture. No viewport, Compose state, transport or committed model is mutated. */
 internal object CanvasDeformStroke {
@@ -83,7 +84,7 @@ internal object CanvasDeformStroke {
             }
             val defaults = source.parameters.associate { it.id to it.default }
             require(targets.size <= 128) { "Stroke and its Glue partners must fit in 128 geometry edits" }
-            val worlds = buildDeformerWorlds(source.deformers, { request.pose[it.raw] ?: defaults[it] ?: 0f }, { defaults[it] ?: 0f })
+            val worlds = buildRigDeformerWorlds(source.deformers, { request.pose[it.raw] ?: defaults[it] ?: 0f }, { defaults[it] ?: 0f })
             surfaces = targets.map { target ->
                 canvasWeightCheckpoint()
                 val geometry = RigGeometryTools.geometry(source, target.kind, target.id, request.pose)

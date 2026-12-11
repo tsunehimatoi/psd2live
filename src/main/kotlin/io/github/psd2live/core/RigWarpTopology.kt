@@ -2,7 +2,7 @@ package io.github.psd2live.core
 
 import kotlinx.serialization.json.*
 import org.umamo.render.eval.warpApply
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 import java.security.MessageDigest
 import java.util.concurrent.CancellationException
 import kotlin.math.abs

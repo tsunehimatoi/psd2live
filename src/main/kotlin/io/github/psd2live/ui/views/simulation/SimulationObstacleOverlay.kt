@@ -27,9 +27,9 @@ import io.github.psd2live.ui.simulation.SimulationObstacleGeometry.PlacedScreenC
 import io.github.psd2live.ui.simulation.SimulationObstacleTool
 import io.github.psd2live.ui.simulation.SimulationObstacleTool.Part
 import io.github.psd2live.ui.theme.ToolColors
-import org.umamo.render.eval.DeformedGeometry
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.RigDeformedGeometry
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.ParameterId
 
 private val ObstacleBaseColor = Color(0xFFF09D38)
 private val ObstacleHaloColor = Color(0xAA000000)
@@ -232,8 +232,8 @@ private fun DrawScope.drawPlacedCapsule(
 }
 
 private fun DrawScope.drawBoundMeshHint(
-	puppet: org.umamo.runtime.model.PuppetModel,
-	geometry: DeformedGeometry,
+	puppet: io.github.psd2live.rig.model.PuppetModel,
+	geometry: RigDeformedGeometry,
 	meshId: String,
 	viewport: CanvasViewport,
 	tone: Color,

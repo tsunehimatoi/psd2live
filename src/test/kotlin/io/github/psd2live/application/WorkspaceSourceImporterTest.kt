@@ -11,7 +11,7 @@ import io.github.psd2live.document.RigRecipe
 import io.github.psd2live.project.WorkspaceRevisions
 import io.github.psd2live.project.rawConfig
 import io.github.psd2live.scenario.Characters
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
@@ -48,7 +48,7 @@ class WorkspaceSourceImporterTest {
                 val model = installed.model
                 val config = RigModifierPipeline.ordinaryConfig(model.config).copy(meshOnly = true)
                 val previous = RigOrdinaryMaterials.of(RigBuilder.build(model.analysis, model.atlas, config), model.analysis)
-                assertEquals(PuppetIr.toIr(previous.puppet), PuppetIr.toIr(model.baseRig.puppet))
+                assertEquals(RigIrMapper.toIr(previous.puppet), RigIrMapper.toIr(model.baseRig.puppet))
                 assertEquals(previous.seeThrough, model.baseRig.seeThrough)
             } else {
                 assertTrue(stack.instances.all { it.presetGroup == "modern" })

@@ -10,10 +10,11 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import io.github.psd2live.document.art.*
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.render.eval.CpuDeformationEvaluator
+import io.github.psd2live.rig.model.RigDeformationEvaluator
 import java.nio.file.Path
 import kotlin.math.*
 import kotlin.test.*
+import io.github.psd2live.rig.model.ParameterId
 
 /** A cloth panel with one drawn crease, remeshed through the document command as the GUI and MCP do. */
 class StructureMeshCommandTest {
@@ -147,11 +148,11 @@ class StructureMeshCommandTest {
 			assertNull(restoredEffect.issue(restored.authored.rig.puppet))
 			assertContentEquals(target(after.model).mesh!!.indices, target(restored).mesh!!.indices)
 			val exported = deletionExport(restored.rig.puppet)
-			val evaluator = CpuDeformationEvaluator()
+			val evaluator = RigDeformationEvaluator()
 			val xs = effect.sources[0].let { listOf(it.min, it.default, it.max) }
 			val ys = effect.sources[1].let { listOf(it.min, it.default, it.max) }
 			for (x in xs) for (y in ys) {
-				val pose = mapOf(effect.sources[0].id to x, effect.sources[1].id to y)
+				val pose = mapOf(ParameterId(effect.sources[0].id) to x, ParameterId(effect.sources[1].id) to y)
 				val expected = evaluator.evaluate(after.model.rig.puppet, pose).worldPositions.getValue(id)
 				for (puppet in listOf(redone.model.rig.puppet, restored.rig.puppet, exported)) {
 					val actual = evaluator.evaluate(puppet, pose).worldPositions.getValue(id)

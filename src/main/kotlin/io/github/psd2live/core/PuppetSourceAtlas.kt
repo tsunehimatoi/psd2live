@@ -1,14 +1,14 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.document.art.RasterImage
-import org.umamo.runtime.model.ArtSource
-import org.umamo.runtime.model.ArtSourceId
-import org.umamo.runtime.model.ArtSourceLayer
-import org.umamo.runtime.model.AtlasPage
-import org.umamo.runtime.model.AtlasTile
-import org.umamo.runtime.model.AtlasTileId
-import org.umamo.runtime.model.PuppetAtlas
-import org.umamo.runtime.model.SourceLayerRef
+import io.github.psd2live.rig.model.ArtSource
+import io.github.psd2live.rig.model.ArtSourceId
+import io.github.psd2live.rig.model.ArtSourceLayer
+import io.github.psd2live.rig.model.AtlasPage
+import io.github.psd2live.rig.model.AtlasTile
+import io.github.psd2live.rig.model.AtlasTileId
+import io.github.psd2live.rig.model.PuppetAtlas
+import io.github.psd2live.rig.model.SourceLayerRef
 
 /**
  * Bridges PSD2Live's packed atlas into Umamo's document-side [PuppetAtlas] / [ArtSource] model so

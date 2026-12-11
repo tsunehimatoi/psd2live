@@ -3,9 +3,9 @@ package io.github.psd2live.core
 import io.github.psd2live.document.*
 import io.github.psd2live.format.compile.document.ThreeWayMerge
 import kotlinx.serialization.json.*
-import org.umamo.edit.blendParametersIn
-import org.umamo.edit.withBlendShapeCaptured
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.edit.blendParametersIn
+import io.github.psd2live.rig.edit.withBlendShapeCaptured
+import io.github.psd2live.rig.model.*
 import kotlin.math.abs
 import io.github.psd2live.core.legacy.SupersededEntryNote
 
@@ -91,7 +91,7 @@ internal object GeneratedOverrides {
             val parameter = model.parameters.firstOrNull { it.id.raw == parameterId } ?: return@mapNotNull null
             val candidate = (if (kind == "mesh") skins.owner(DrawableId(id), parameter.id) else null)
                 ?: DocumentGenerators.owner(graph, DocumentGenerators.keyform(kind, id, parameterId))?.id
-            candidate?.takeIf { it.startsWith("modifier:") || abs(value - parameter.default) > org.umamo.runtime.eval.EPS_KEY }
+            candidate?.takeIf { it.startsWith("modifier:") || abs(value - parameter.default) > io.github.psd2live.rig.model.EPS_KEY }
         }
         return latest(graph, owners) ?: DocumentGenerators.owner(graph, "object:$kind:$id")?.id
     }
@@ -186,7 +186,7 @@ internal object GeneratedOverrides {
 			else -> model.drawables.firstOrNull { it.id.raw == id }?.geometryGrid
 		}?.axes?.mapTo(HashSet()) { it.parameterId.raw }.orEmpty()
 		fun atDefault(parameterId: String, value: JsonElement) =
-			defaults[parameterId]?.let { abs(value.jsonPrimitive.float - it) <= org.umamo.runtime.eval.EPS_KEY } == true
+			defaults[parameterId]?.let { abs(value.jsonPrimitive.float - it) <= io.github.psd2live.rig.model.EPS_KEY } == true
 		return journal.map { command ->
 			val bezier = command["op"]?.jsonPrimitive?.contentOrNull == RigBezierJournal.OP
 			if (!bezier && command["op"]?.jsonPrimitive?.contentOrNull != "canvas_geometry") return@map command
@@ -235,7 +235,7 @@ internal object GeneratedOverrides {
             val defaults = shown.parameters.associate { it.id.raw to it.default }
             val owners = key.mapNotNull { (parameter, value) ->
                 val candidate = channelAxisOwner(kind, id, channel, parameter)
-                candidate?.takeIf { it.startsWith("modifier:") || abs(value - (defaults[parameter] ?: return@mapNotNull null)) > org.umamo.runtime.eval.EPS_KEY }
+                candidate?.takeIf { it.startsWith("modifier:") || abs(value - (defaults[parameter] ?: return@mapNotNull null)) > io.github.psd2live.rig.model.EPS_KEY }
             }
             return latest(graph, owners)
         }
@@ -389,7 +389,7 @@ internal object GeneratedOverrides {
 		if (grid.axes.map { it.parameterId.raw }.toSet() != key.keys) return null
 		return IntArray(grid.axes.size) { axis ->
 			val value = key.getValue(grid.axes[axis].parameterId.raw)
-			grid.axes[axis].keys.indexOfFirst { abs(it - value) < org.umamo.runtime.eval.EPS_KEY }.takeIf { it >= 0 } ?: return null
+			grid.axes[axis].keys.indexOfFirst { abs(it - value) < io.github.psd2live.rig.model.EPS_KEY }.takeIf { it >= 0 } ?: return null
 		}
 	}
 
@@ -505,7 +505,7 @@ internal object GeneratedOverrides {
             else GeometryKeyforms.axes(result, kind, id)
         for (axis in axes.orEmpty()) {
             val value = key[axis.parameterId.raw] ?: continue
-            if (axis.keys.any { abs(it - value) < org.umamo.runtime.eval.EPS_KEY }) continue
+            if (axis.keys.any { abs(it - value) < io.github.psd2live.rig.model.EPS_KEY }) continue
             result = ParameterKeyEdits.apply(result, buildJsonObject {
                 put("target", "$kind:$id"); put("track", "geometry"); put("parameter", axis.parameterId.raw)
                 put("action", "add"); put("values", JsonArray(listOf(JsonPrimitive(value))))
@@ -658,12 +658,12 @@ internal object GeneratedOverrides {
 	private fun blendPoints(model: PuppetModel, kind: String, id: String, parameterId: ParameterId, value: Float): FloatArray? = when (kind) {
 		"warp" -> {
 			val binding = warp(model, id)?.blendShapes?.firstOrNull { it.parameterId == parameterId } ?: return null
-			val index = binding.keys.indexOfFirst { abs(it - value) < org.umamo.runtime.eval.EPS_KEY }.takeIf { it >= 0 } ?: return null
+			val index = binding.keys.indexOfFirst { abs(it - value) < io.github.psd2live.rig.model.EPS_KEY }.takeIf { it >= 0 } ?: return null
 			binding.forms[index]?.controlPoints
 		}
 		"mesh" -> {
 			val binding = model.drawables.firstOrNull { it.id.raw == id }?.blendShapes?.firstOrNull { it.parameterId == parameterId } ?: return null
-			val index = binding.keys.indexOfFirst { abs(it - value) < org.umamo.runtime.eval.EPS_KEY }.takeIf { it >= 0 } ?: return null
+			val index = binding.keys.indexOfFirst { abs(it - value) < io.github.psd2live.rig.model.EPS_KEY }.takeIf { it >= 0 } ?: return null
 			binding.forms[index]?.positionDeltas
 		}
 		else -> null
@@ -747,7 +747,7 @@ internal object GeneratedOverrides {
 				if (deformer.id.raw != id || deformer !is Deformer.Warp) deformer
 				else deformer.copy(blendShapes = deformer.blendShapes.map { binding ->
 					if (binding.parameterId != parameterId) binding else {
-						val idx = binding.keys.indexOfFirst { abs(it - value) < org.umamo.runtime.eval.EPS_KEY }
+						val idx = binding.keys.indexOfFirst { abs(it - value) < io.github.psd2live.rig.model.EPS_KEY }
 						binding.copy(forms = binding.forms.mapIndexed { i, form ->
 							if (i == idx && form != null) WarpForm(result, form.opacity, form.multiplyColor, form.screenColor) else form
 						})
@@ -758,7 +758,7 @@ internal object GeneratedOverrides {
 				if (drawable.id.raw != id) drawable
 				else drawable.copy(blendShapes = drawable.blendShapes.map { binding ->
 					if (binding.parameterId != parameterId) binding else {
-						val idx = binding.keys.indexOfFirst { abs(it - value) < org.umamo.runtime.eval.EPS_KEY }
+						val idx = binding.keys.indexOfFirst { abs(it - value) < io.github.psd2live.rig.model.EPS_KEY }
 						binding.copy(forms = binding.forms.mapIndexed { i, form ->
 							if (i == idx && form != null) MeshForm(result, form.drawOrder, form.opacity, form.multiplyColor, form.screenColor) else form
 						})

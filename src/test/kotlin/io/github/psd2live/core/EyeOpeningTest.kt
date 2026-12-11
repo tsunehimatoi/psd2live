@@ -6,9 +6,9 @@ import io.github.psd2live.core.fit.EyeModules
 import io.github.psd2live.core.fit.EyeOptions
 import io.github.psd2live.algorithms.binding.EyeRig
 import io.github.psd2live.document.RigModules
-import org.umamo.runtime.eval.scalarAt
-import org.umamo.runtime.model.ChannelGrids
-import org.umamo.runtime.model.FormChannel
+import io.github.psd2live.rig.model.scalarAt
+import io.github.psd2live.rig.model.ChannelGrids
+import io.github.psd2live.rig.model.FormChannel
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
@@ -18,6 +18,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertNull
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import io.github.psd2live.rig.model.toRigChannelGrid
 
 class EyeOpeningTest {
 	private fun eye(flat: Boolean = false, mirrored: Boolean = false, lift: Float = 0.35f): EyeRig {
@@ -146,7 +147,7 @@ class EyeOpeningTest {
 
 	@Test fun theClosedDrawingCannotReappearAboveTheDrawnOpening() {
 		for (swap in listOf(false, true)) {
-			val track = EyeModules.drawingOpacity(Side.LEFT, true, swap, 2f)
+			val track = EyeModules.drawingOpacity(Side.LEFT, true, swap, 2f).toRigChannelGrid()
 			val grids = ChannelGrids(mapOf(FormChannel.OPACITY to track))
 			for (v in listOf(1f, 1.002f, 1.25f, 1.5f, 2f)) {
 				assertEquals(0f, grids.scalarAt(FormChannel.OPACITY, 1f, { v }), 1e-6f)
@@ -155,7 +156,7 @@ class EyeOpeningTest {
 		}
 		val eye = eye()
 		val options = EyeOptions(wide = true, lidFade = true)
-		val track = EyeModules.opacity(SemanticTag.EYELASH.name, PartRole.LID.name, Side.LEFT, eye, options)!!
+		val track = EyeModules.opacity(SemanticTag.EYELASH.name, PartRole.LID.name, Side.LEFT, eye, options)!!.toRigChannelGrid()
 		val grids = ChannelGrids(mapOf(FormChannel.OPACITY to track))
 		assertEquals(1f, grids.scalarAt(FormChannel.OPACITY, 0.2f, { 2f }), 1e-6f, "wide eye must not fall back to static opacity")
 	}

@@ -2,7 +2,7 @@ package io.github.psd2live.core
 
 import io.github.psd2live.document.*
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 import kotlin.math.hypot
 
 /**

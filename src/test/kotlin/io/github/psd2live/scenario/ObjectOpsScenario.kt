@@ -7,7 +7,7 @@ import io.github.psd2live.core.ModelExpressions
 import io.github.psd2live.core.RigObjectPaste
 import io.github.psd2live.core.SeeThroughLayers
 import kotlinx.serialization.json.jsonPrimitive
-import org.umamo.runtime.model.DrawableId
+import io.github.psd2live.rig.model.DrawableId
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.test.Test

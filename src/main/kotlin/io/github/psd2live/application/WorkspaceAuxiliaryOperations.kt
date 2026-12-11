@@ -2,7 +2,7 @@ package io.github.psd2live.application
 
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.ParameterId
 import java.util.UUID
 
 internal fun registerAuxiliaryOperations(registry: WorkspaceOperationRegistry, workspace: WorkspaceStatePort, port: WorkspaceAuxiliaryPort) {

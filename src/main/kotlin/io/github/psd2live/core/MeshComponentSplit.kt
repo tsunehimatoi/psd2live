@@ -7,7 +7,7 @@ import io.github.psd2live.document.art.LayerBounds
 import io.github.psd2live.document.art.LayerId
 import io.github.psd2live.document.art.LayerRaster
 import io.github.psd2live.document.art.SourceLayer
-import org.umamo.runtime.model.DrawableMesh
+import io.github.psd2live.rig.model.DrawableMesh
 import java.awt.image.BufferedImage
 import kotlin.math.roundToInt
 

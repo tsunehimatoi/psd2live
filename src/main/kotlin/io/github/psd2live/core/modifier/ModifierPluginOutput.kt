@@ -2,9 +2,9 @@ package io.github.psd2live.core.modifier
 
 import io.github.psd2live.core.RigAuthoringJournal
 import io.github.psd2live.format.model.RigIR
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 
 /** Candidate-only model commands. Transport and process lifetime are owned by ModifierPluginWorkers. */
 internal object ModifierPluginOutput {
@@ -171,7 +171,7 @@ internal object ModifierPluginOutput {
                     val invertMask = command["invertMask"]?.jsonPrimitive?.booleanOrNull ?: false
                     val selectable = command["selectable"]?.jsonPrimitive?.booleanOrNull ?: true
                     val insertBefore = command["insertBeforeOriginal"]?.jsonPrimitive?.booleanOrNull ?: true
-                    val model = PuppetIr.toPuppet(output)
+                    val model = RigIrMapper.fromIr(output)
                     val original = requireNotNull(model.drawables.firstOrNull { it.id.raw == sourceId }) { "Missing source mesh $sourceId" }
                     require(model.drawables.none { it.id.raw == newId }) { "Duplicate cloned mesh id $newId" }
                     val tracks = LinkedHashMap(original.channelGrids.gridsByChannel)
@@ -245,7 +245,7 @@ internal object ModifierPluginOutput {
                         KeyformCell(coord, value)
                     }
                     val grid = KeyformGrid<ChannelValue>(axes, cells)
-                    val model = PuppetIr.toPuppet(output)
+                    val model = RigIrMapper.fromIr(output)
                     val updated = model.copy(drawables = model.drawables.map { drawable ->
                         if (drawable.id.raw != id) drawable
                         else drawable.copy(channelGrids = ChannelGrids(drawable.channelGrids.gridsByChannel + (channel to grid)))
@@ -254,7 +254,7 @@ internal object ModifierPluginOutput {
                 }
                 else -> {
                     require(command["op"]?.jsonPrimitive?.content in operations) { "Unsupported plugin command" }
-                    output = output.withPuppet(RigAuthoringJournal.apply(PuppetIr.toPuppet(output), command))
+                    output = output.withPuppet(RigAuthoringJournal.apply(RigIrMapper.fromIr(output), command))
                 }
             }
         }

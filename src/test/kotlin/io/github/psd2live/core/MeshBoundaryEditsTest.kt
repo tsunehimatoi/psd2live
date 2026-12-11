@@ -1,10 +1,10 @@
 package io.github.psd2live.core
 
-import org.umamo.edit.MeshElement
-import org.umamo.edit.MeshManualOps
-import org.umamo.edit.MeshTopology
-import org.umamo.edit.VertexSource
-import org.umamo.runtime.model.DrawableMesh
+import io.github.psd2live.rig.edit.MeshElement
+import io.github.psd2live.rig.edit.MeshManualOps
+import io.github.psd2live.rig.edit.MeshTopology
+import io.github.psd2live.rig.edit.VertexSource
+import io.github.psd2live.rig.model.DrawableMesh
 import kotlin.test.*
 
 class MeshBoundaryEditsTest {

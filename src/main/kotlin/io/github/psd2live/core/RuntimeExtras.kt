@@ -8,7 +8,7 @@ import io.github.psd2live.format.model.PoseIR
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.format.model.ExpressionBlend as IrBlend
 import io.github.psd2live.format.model.PoseEntry as IrPoseEntry
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.PuppetModel
 
 /**
  * What a runtime host uses to make a rig interactive: the document's expressions and pose ([ModelExpressions],

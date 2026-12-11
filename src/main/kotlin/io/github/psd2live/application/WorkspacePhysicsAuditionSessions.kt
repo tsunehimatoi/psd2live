@@ -1,6 +1,9 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.rig.model.toUmamo
+
 import io.github.psd2live.core.*
+import io.github.psd2live.rig.model.toUmamo
 import kotlinx.serialization.json.*
 import java.util.UUID
 
@@ -94,7 +97,7 @@ internal class WorkspacePhysicsAuditionSessions(private val runtime: WorkspaceRu
         val group = WorkspaceDocumentEdits.physicsCatalog(capture.document, capture.model).firstOrNull { it.id == groupId }
             ?: throw IllegalArgumentException("Physics group not found: $groupId")
         require(group.setting.inputs.isNotEmpty() && group.setting.outputs.isNotEmpty()) { "Physics group $groupId has no inputs or outputs to audition" }
-        audition.configure(group.setting, PhysicsEngine.ranges(capture.model.rig.puppet.parameters), capture.document.rigEdits.physicsFps)
+        audition.configure(group.setting, PhysicsEngine.ranges(capture.model.rig.puppet.parameters.map { it.toUmamo() }), capture.document.rigEdits.physicsFps)
         return values(capture, workspace, request)
     }
 

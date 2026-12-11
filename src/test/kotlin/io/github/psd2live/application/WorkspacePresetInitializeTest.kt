@@ -10,8 +10,8 @@ import io.github.psd2live.scenario.Characters
 import kotlinx.serialization.json.*
 import kotlinx.coroutines.runBlocking
 import io.github.psd2live.document.art.*
-import org.umamo.runtime.model.BlendMode
-import org.umamo.runtime.model.OrgChild
+import io.github.psd2live.rig.model.BlendMode
+import io.github.psd2live.rig.model.OrgChild
 import kotlin.test.*
 
 class WorkspacePresetInitializeTest {
@@ -67,7 +67,7 @@ class WorkspacePresetInitializeTest {
         for ((sourceId, part) in listOf(active.id.raw to overlay, hidden.id.raw to refs)) {
             val original = model.drawables.single { preview.rig.ownLayerIdByDrawableId[it.id.raw] == sourceId }
             assertNotNull(original.parentDeformerId)
-            assertTrue(org.umamo.runtime.model.OrgChild.Drawable(original.id) in part.children)
+            assertTrue(io.github.psd2live.rig.model.OrgChild.Drawable(original.id) in part.children)
         }
     }
 

@@ -10,7 +10,7 @@ import io.github.psd2live.application.WorkspaceModifierEdits
 import io.github.psd2live.application.WorkspaceModifierPlan
 import io.github.psd2live.application.WorkspacePresetInitialization
 import io.github.psd2live.application.WorkspaceRasterWork
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.core.*
 import io.github.psd2live.document.RigRecipe
 import io.github.psd2live.core.sim.*
@@ -27,14 +27,15 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import io.github.psd2live.document.art.LayerId
 import io.github.psd2live.document.art.LayerRaster
-import org.umamo.runtime.model.ParameterGroupId
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.ParameterNode
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.ParameterGroupId
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.ParameterNode
+import io.github.psd2live.rig.model.PuppetModel
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import io.github.psd2live.rig.model.toUmamo
 
 class ParameterFolderOrganizationTest {
     companion object {
@@ -148,7 +149,7 @@ class ParameterFolderOrganizationTest {
             segments = listOf(PhysicsSegment(15f, 0.9f, 0.8f, 1f)),
         )
         val bake = SimBakeResult(
-            fingerprint = SimBake.fingerprint(puppet, draft),
+            fingerprint = SimBake.fingerprint(puppet.toUmamo(), draft),
             vertexCounts = mapOf(meshId to vertices),
             statics = emptyList(),
             modes = listOf(SimBakedMode(axis, 1.5f, 1f)),
@@ -288,7 +289,7 @@ class ParameterFolderOrganizationTest {
         val browTarget = stack.instances.first { it.type == "brow" || it.type == "brow/fitted" }
         val directPrefix = RigModifierAlgorithms.evaluator(RigModifierSource.of(preparedPreview), stack)
             .applyThrough(RigModifierPipeline.input(preparedPreview), stack, browTarget.id)
-        assertCanonicalUniqueFolders(PuppetIr.toPuppet(directPrefix.result.rig))
+        assertCanonicalUniqueFolders(RigIrMapper.fromIr(directPrefix.result.rig))
         assertEquals(RigIrCompiler.compile(preparedPreview).parameterTree, directPrefix.result.rig.parameterTree)
 
         val prefixApplied = WorkspaceModifierEdits.apply(

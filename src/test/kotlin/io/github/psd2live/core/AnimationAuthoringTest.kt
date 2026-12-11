@@ -12,8 +12,8 @@ import io.github.psd2live.targets.cubism.Cubism3Json
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import org.umamo.runtime.model.Parameter
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.Parameter
+import io.github.psd2live.rig.model.ParameterId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith

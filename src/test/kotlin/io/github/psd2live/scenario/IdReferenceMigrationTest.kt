@@ -16,8 +16,8 @@ import org.umamo.format.cmo3.Cmo3
 import org.umamo.format.cmo3.model.custom.CModelSource
 import org.umamo.interop.cmo3.Cmo3Import
 import org.umamo.interop.cmo3.cmo3AtlasPages
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.DrawableId
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.DrawableId
 import java.nio.file.Files
 import java.nio.file.Path
 import javax.imageio.ImageIO
@@ -148,10 +148,10 @@ class IdReferenceMigrationTest {
         val point = RigGeometryTools.geometry(puppet, "mesh", hair, emptyMap()).points.copyOf()
         point[0] += .003f
         journal("move a generated vertex", JsonArray(listOf(canvasGeometryCommand(EditHierarchyMode.EDIT, "mesh", hair, emptyMap(), point))))
-        val before = CpuDeformationEvaluator().evaluate(puppet, emptyMap()).worldPositions.getValue(DrawableId(hair))
+        val before = RigDeformationEvaluator().evaluate(puppet, emptyMap()).worldPositions.getValue(DrawableId(hair))
         edit("split the adjusted hair", "source_split_depth", req("source_id" to hair, "middle_ids" to listOf(face),
             "back_layer_id" to "depth:back", "front_layer_id" to "depth:front"))
-        val after = CpuDeformationEvaluator().evaluate(puppet, emptyMap()).worldPositions
+        val after = RigDeformationEvaluator().evaluate(puppet, emptyMap()).worldPositions
         for (layer in listOf("depth:back", "depth:front")) {
             val positions = after.getValue(DrawableId(mesh(layer)))
             assertEquals(before.size, positions.size)

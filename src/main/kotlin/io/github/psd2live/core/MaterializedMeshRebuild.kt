@@ -4,11 +4,11 @@ import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.simulation.*
 import io.github.psd2live.document.transform
 import io.github.psd2live.core.sim.*
-import org.umamo.edit.VertexSource
+import io.github.psd2live.rig.edit.VertexSource
 import io.github.psd2live.document.art.SourceArt
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.DrawableMesh
-import org.umamo.render.canvasToParentSpaceFor
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.DrawableMesh
+import io.github.psd2live.rig.model.canvasToParentSpaceForRig
 
 /** Regenerate meshes without rewriting the geometry expected by earlier journal entries. */
 internal object MaterializedMeshRebuild {
@@ -62,7 +62,7 @@ internal object MaterializedMeshRebuild {
             } else pipeline.buildPreview(neutralAnalysis, neutralConfig, generatedProgress).rig
             // Clearing artwork retains its authored mesh; an empty silhouette has no replacement topology.
             if (generated.puppet.drawables.none { it.id == id }) continue
-            val canvasGenerated = if (layer is MouthLipLayer) generated.copy(puppet = org.umamo.render.restMeshesToCanvasSpace(generated.puppet)) else generated
+            val canvasGenerated = if (layer is MouthLipLayer) generated.copy(puppet = io.github.psd2live.rig.model.restMeshesToCanvasSpaceRig(generated.puppet)) else generated
             val shownAs = (current.analysis.source.layers.firstOrNull { it.id.raw == layerId }
                 ?: (layer as? MouthLipLayer)?.let { lip -> current.analysis.source.layers.firstOrNull { it.id.raw == lip.ownerId } })?.transform
                 ?: io.github.psd2live.document.LayerTransform.IDENTITY
@@ -74,7 +74,7 @@ internal object MaterializedMeshRebuild {
             val imported = config.rigEdits.importedCmo3?.let { Cmo3ModelImport.decode(it).puppet.drawables.singleOrNull { it.id == id } }
             val previousPositions = imported?.takeIf { it.parentDeformerId == previous.parentDeformerId &&
                 it.mesh?.positions?.contentEquals(requireNotNull(previous.mesh).positions) == true }
-                ?.let { canvasToParentSpaceFor(model)(id, requireNotNull(previous.mesh).positions) }
+                ?.let { canvasToParentSpaceForRig(model)(id, requireNotNull(previous.mesh).positions) }
             val command = RasterMeshJournal.encode(model, id, replacement, converted.puppet,
                 generated.sourceBoundsByDrawableId[raw], checkpoint, referenceModel = model, previousPositions = previousPositions)
             if (RasterMeshJournal.isNoOp(model, command)) continue

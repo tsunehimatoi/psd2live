@@ -47,7 +47,7 @@ import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.ui.tutorial.TutorialTargetId
 import io.github.psd2live.ui.tutorial.tutorialTarget
 import io.github.psd2live.ui.views.rememberMeshThumbnail
-import org.umamo.runtime.model.Drawable
+import io.github.psd2live.rig.model.Drawable
 import java.awt.Cursor
 import kotlin.math.abs
 import kotlin.math.pow

@@ -15,11 +15,11 @@ import org.lwjgl.opengl.GL30
 import org.lwjgl.opengl.GL31
 import org.lwjgl.opengl.GL33
 import org.lwjgl.system.MemoryUtil
+import io.github.psd2live.rig.model.BlendMode
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.packedAlphaModeRig
+import io.github.psd2live.rig.model.packedColorModeRig
 import org.umamo.render.glsl.desktopCompositeShaderSources
-import org.umamo.render.puppet.packedAlphaModeOf
-import org.umamo.render.puppet.packedColorModeOf
-import org.umamo.runtime.model.BlendMode
-import org.umamo.runtime.model.DrawableId
 import java.awt.image.BufferedImage
 import java.util.IdentityHashMap
 
@@ -462,8 +462,8 @@ internal class GlCanvasRenderer(
 				GL11.glDisable(GL11.GL_BLEND)
 				GL20.glUseProgram(composite.id)
 				GL20.glUniform2f(composite.uniform("screenTexSize"), layers.width.toFloat(), layers.height.toFloat())
-				GL20.glUniform1i(composite.uniform("colorMode"), packedColorModeOf(draw.blendMode))
-				GL20.glUniform1i(composite.uniform("alphaMode"), packedAlphaModeOf(draw.alphaBlend))
+				GL20.glUniform1i(composite.uniform("colorMode"), packedColorModeRig(draw.blendMode))
+				GL20.glUniform1i(composite.uniform("alphaMode"), packedAlphaModeRig(draw.alphaBlend))
 				GL20.glUniform1f(composite.uniform("opacity"), 1f)
 				GL20.glUniform3f(composite.uniform("multiplyColor"), 1f, 1f, 1f)
 				GL20.glUniform3f(composite.uniform("screenColor"), 0f, 0f, 0f)

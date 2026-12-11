@@ -1,8 +1,8 @@
 package io.github.psd2live.core
 
 import org.umamo.render.eval.DrawableSpaceMapping
-import org.umamo.render.eval.buildDeformerWorlds
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.buildRigDeformerWorlds
+import io.github.psd2live.rig.model.*
 
 /** Canvas weight tools share neutral point geometry and material arithmetic with every host. */
 internal object CanvasWeightAuthoring {
@@ -69,7 +69,7 @@ internal object CanvasWeightAuthoring {
     /** Matches the edit canvas: local key geometry through parents, in canvas pixels with Y down. */
     fun surfaces(model: PuppetModel, targets: List<DrawableId>, pose: Map<String, Float>, connected: Boolean): List<CanvasBrushSurface> {
         val defaults = model.parameters.associate { it.id to it.default }
-        val worlds = buildDeformerWorlds(model.deformers,
+        val worlds = buildRigDeformerWorlds(model.deformers,
             { id -> pose[id.raw] ?: defaults[id] ?: 0f }, { id -> defaults[id] ?: 0f })
         return targets.map { id ->
             canvasWeightCheckpoint()
@@ -81,7 +81,7 @@ internal object CanvasWeightAuthoring {
                 if (it % 1024 == 0) canvasWeightCheckpoint()
                 CanvasBrushPoint(world[it], -world[it + 1])
             },
-                if (connected) org.umamo.edit.MeshTopology.buildVertexAdjacency(mesh.vertexCount, mesh.indices) else null,
+                if (connected) io.github.psd2live.rig.edit.MeshTopology.buildVertexAdjacency(mesh.vertexCount, mesh.indices) else null,
                 mesh.indices, id.raw.hashCode())
         }
     }

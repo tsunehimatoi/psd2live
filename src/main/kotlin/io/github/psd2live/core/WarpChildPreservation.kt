@@ -1,7 +1,7 @@
 package io.github.psd2live.core
 
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.*
 
 /** A parent's control points are insufficient evidence that nested rotations and blend shapes keep their artwork. */
 internal object WarpChildPreservation {
@@ -44,7 +44,7 @@ internal object WarpChildPreservation {
             require(poses.size.toLong() * samples.size <= 16384) { "Keeping nested child appearance requires too many poses; simplify the child parameter grid first" }
             poses.flatMap { pose -> samples.map { pose + (id to it) } }
         }
-        val evaluator = CpuDeformationEvaluator()
+        val evaluator = RigDeformationEvaluator()
         for (pose in poses) {
             val parameters = pose.mapKeys { ParameterId(it.key) }
             val original = evaluator.evaluate(before, parameters).worldPositions

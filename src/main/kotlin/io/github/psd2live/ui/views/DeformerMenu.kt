@@ -17,7 +17,7 @@ import io.github.psd2live.ui.utils.NativeFilePicker
 import io.github.psd2live.ui.views.texture.FloatingMenuRow
 import io.github.psd2live.ui.views.texture.FloatingMenuSection
 import io.github.psd2live.ui.views.tooloptions.GlidingColumn
-import org.umamo.runtime.model.Deformer
+import io.github.psd2live.rig.model.Deformer
 
 /** Deformer actions use the same menu rows and gliding highlight as meshes and references. */
 @Composable

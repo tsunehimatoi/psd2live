@@ -1,5 +1,6 @@
 package io.github.psd2live.ui.views
 
+import io.github.psd2live.document.ParameterKind
 import io.github.psd2live.document.interior.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -24,8 +25,8 @@ import io.github.psd2live.ui.views.physics.FieldLabel
 import io.github.psd2live.ui.views.physics.PhysicsRowDivider
 import io.github.psd2live.ui.views.physics.PhysicsSection
 import java.util.Locale
+import io.github.psd2live.rig.model.*
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.*
 
 private val INTERIOR_SECTIONS = setOf("audition", "shape", "mesh", "motion", "more", "binding", "folds")
 private val INTERIOR_OPEN = INTERIOR_SECTIONS - "more" - "mesh"
@@ -287,7 +288,7 @@ private fun InteriorBody(
 				)
 			} else {
 				// The audition pose is the pair the effect reads, posed here as the parameter panel poses it.
-				val axes = effect.sources
+				val axes = effect.rigSources
 				fun pose() = vm.interior.poseTarget ?: (0f to 0f)
 				fun parameterValue(p: Parameter, v: Float) =
 					p.default + v * (if (v < 0) p.default - p.min else p.max - p.default)

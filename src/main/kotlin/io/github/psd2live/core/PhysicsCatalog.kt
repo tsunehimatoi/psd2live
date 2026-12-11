@@ -44,7 +44,7 @@ object PhysicsCatalog {
 		enabledPresets: PhysicsGenerator.Presets,
 		overlay: RigEditOverlay,
 		available: Set<String>,
-		model: org.umamo.runtime.model.PuppetModel? = null,
+		model: io.github.psd2live.rig.model.PuppetModel? = null,
 	): List<PhysicsGroup> {
 		val inactiveInteriorGroups = overlay.interiorEffects.filter { effect ->
 			!effect.enabled || (model != null && effect.issue(model) != null) || effect.parameterIds.any { it !in available }
@@ -89,12 +89,12 @@ object PhysicsCatalog {
 		return rows.map { resolved.getValue(it.id) }
 	}
 
-	fun groups(analysis: PipelineAnalysis?, config: PipelineConfig, available: Set<String>, model: org.umamo.runtime.model.PuppetModel? = null): List<PhysicsGroup> =
+	fun groups(analysis: PipelineAnalysis?, config: PipelineConfig, available: Set<String>, model: io.github.psd2live.rig.model.PuppetModel? = null): List<PhysicsGroup> =
 		groups(if (config.rigEdits.importedCmo3 != null) PhysicsGenerator.Presets(false, false, false)
 			else PhysicsGenerator.Presets.present(analysis, config), PhysicsGenerator.Presets.enabled(config), config.rigEdits, available, model)
 
 	/** What exports, in evaluation order: nothing when physics is off or the model is mesh-only. */
-	fun active(analysis: PipelineAnalysis?, config: PipelineConfig, available: Set<String>, model: org.umamo.runtime.model.PuppetModel? = null): List<RigPhysicsEdit> =
+	fun active(analysis: PipelineAnalysis?, config: PipelineConfig, available: Set<String>, model: io.github.psd2live.rig.model.PuppetModel? = null): List<RigPhysicsEdit> =
 		if (!config.generatePhysics || config.meshOnly) emptyList()
 		else groups(analysis, config, available, model).filter { it.active }.map { it.setting }
 

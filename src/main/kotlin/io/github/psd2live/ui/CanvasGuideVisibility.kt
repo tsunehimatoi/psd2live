@@ -2,7 +2,7 @@ package io.github.psd2live.ui
 
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.ui.state.PSD2LiveState
-import org.umamo.runtime.model.Deformer
+import io.github.psd2live.rig.model.Deformer
 
 /** Guide visibility is derived from the receiving mode's session, never from an editor instance. */
 internal fun visibleCanvasGuideIds(preview: RigPreviewModel, state: PSD2LiveState, warp: Boolean): Set<String> {

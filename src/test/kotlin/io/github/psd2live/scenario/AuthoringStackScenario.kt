@@ -1,10 +1,10 @@
 package io.github.psd2live.scenario
 
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.Deformer
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.Deformer
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.ParameterId
 import java.nio.file.Path
 import kotlin.math.abs
 import kotlin.test.Test
@@ -49,7 +49,7 @@ class AuthoringStackScenario {
 			mapOf("target" to "mesh:$top", "key" to mapOf("ParamWing" to 1), "op" to "set",
 				"channels" to mapOf("opacity" to 0.3, "multiplyColor" to listOf(1, 0.5, 0.5))))))
 		fun faded(label: String) {
-			val shown = CpuDeformationEvaluator().evaluate(puppet, mapOf(ParameterId("ParamWing") to 1f)).opacity[DrawableId(top)]
+			val shown = RigDeformationEvaluator().evaluate(puppet, mapOf(ParameterId("ParamWing") to 1f)).opacity[DrawableId(top)]
 			expect(label, shown != null && abs(shown - 0.3f) < 0.02f) { "the top shows opacity $shown at Wing 1" }
 		}
 		faded("channels")

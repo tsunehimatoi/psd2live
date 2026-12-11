@@ -1,7 +1,7 @@
 package io.github.psd2live.core.legacy
 
 import kotlinx.serialization.json.JsonObject
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.PuppetModel
 import java.lang.ref.SoftReference
 import java.lang.ref.WeakReference
 import io.github.psd2live.core.RigBuildProfile

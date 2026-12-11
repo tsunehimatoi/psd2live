@@ -2,8 +2,8 @@ package io.github.psd2live.core
 
 import io.github.psd2live.document.*
 import io.github.psd2live.document.RigWarpEdit
-import org.umamo.runtime.model.*
-import org.umamo.runtime.eval.meshGridDefaultDeltas
+import io.github.psd2live.rig.model.*
+import io.github.psd2live.rig.model.meshGridDefaultDeltas
 
 fun RigWarpEdit.applyTo(model: PuppetModel): PuppetModel {
         require(model.deformers.none { it.id.raw == id } && model.drawables.none { it.id.raw == id }) { "Object ID already exists: $id" }

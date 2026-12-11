@@ -1,7 +1,7 @@
 package io.github.psd2live.core
 
-import org.umamo.runtime.model.Parameter
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.Parameter
+import io.github.psd2live.rig.model.ParameterId
 
 /** A target can use any three points in its range, including an inverted or asymmetric response. */
 data class ParameterControlTarget(val parameterId: String, val negative: Float, val center: Float, val positive: Float)

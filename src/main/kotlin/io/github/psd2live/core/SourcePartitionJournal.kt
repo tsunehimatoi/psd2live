@@ -4,11 +4,11 @@ import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.simulation.*
 import io.github.psd2live.core.sim.*
 import kotlinx.serialization.json.*
-import org.umamo.edit.MeshTopologyEdit
-import org.umamo.edit.VertexSource
-import org.umamo.edit.withDrawablesDeleted
-import org.umamo.edit.withMeshTopologyEdit
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.edit.MeshTopologyEdit
+import io.github.psd2live.rig.edit.VertexSource
+import io.github.psd2live.rig.edit.withDrawablesDeleted
+import io.github.psd2live.rig.edit.withMeshTopologyEdit
+import io.github.psd2live.rig.model.*
 
 /** A partition copies bindings at its ordered journal position, never from a mutable preview. */
 internal object SourcePartitionJournal {
@@ -223,7 +223,7 @@ internal object SourcePartitionJournal {
     fun migrateSimulations(overlay: RigEditOverlay, model: PuppetModel, source: String, ids: List<String>,
                           plan: SourcePartitionGeometry.Plan): RigEditOverlay {
         val roleTargets = model.glues.filter { it.meshA.raw == source || it.meshB.raw == source }.associate { glue ->
-            glueKey(glue) to glueGroups(glue, DrawableId(source), plan.ownerByVertex.toList()).map { (group, _) ->
+            glueKey(glue.toUmamo()) to glueGroups(glue, DrawableId(source), plan.ownerByVertex.toList()).map { (group, _) ->
                 val a = if (group.first < 0) glue.meshA.raw else ids[group.first]
                 val b = if (group.second < 0) glue.meshB.raw else ids[group.second]
                 "$a|$b"

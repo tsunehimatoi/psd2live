@@ -3,7 +3,7 @@ package io.github.psd2live.application
 import io.github.psd2live.core.*
 import io.github.psd2live.project.WorkspaceDocument
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.PuppetModel
 
 /** Both public strokes and completed GUI sessions materialize against the isolated document candidate. */
 internal object WorkspaceCanvasDeformEdits {

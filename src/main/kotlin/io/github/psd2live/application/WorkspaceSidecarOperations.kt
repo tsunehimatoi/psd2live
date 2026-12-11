@@ -116,7 +116,7 @@ internal fun registerSidecarOperations(registry: WorkspaceOperationRegistry, wor
                     "from_current" in sources -> {
                         val captured = workspace.captureQueries().snapshot()
                         if (captured.state != request.getValue("state").jsonPrimitive.content) throw WorkspaceConflict(request.getValue("state").jsonPrimitive.content, captured.state)
-                        captured.parameters.associate { org.umamo.runtime.model.ParameterId(it.id) to it.current }
+                        captured.parameters.associate { io.github.psd2live.rig.model.ParameterId(it.id) to it.current }
                     }
                     else -> null
                 }

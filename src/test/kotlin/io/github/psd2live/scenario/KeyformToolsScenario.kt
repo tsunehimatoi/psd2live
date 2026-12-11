@@ -4,7 +4,7 @@ import io.github.psd2live.core.GeneratedOverrides
 import io.github.psd2live.core.RigGeometryTools
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.runtime.model.Deformer
+import io.github.psd2live.rig.model.Deformer
 import java.nio.file.Path
 import kotlin.math.abs
 import kotlin.test.Test

@@ -4,7 +4,7 @@ import io.github.psd2live.document.*
 import io.github.psd2live.core.*
 import io.github.psd2live.document.art.SourceArt
 import io.github.psd2live.document.art.LayerBlend
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 import java.text.Normalizer
 import java.util.Locale
 

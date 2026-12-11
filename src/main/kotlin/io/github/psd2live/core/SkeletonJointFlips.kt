@@ -1,8 +1,8 @@
 package io.github.psd2live.core
 
-import org.umamo.edit.MeshElement.Edge
-import org.umamo.edit.MeshRefinementOps
-import org.umamo.runtime.model.DrawableMesh
+import io.github.psd2live.rig.edit.MeshElement.Edge
+import io.github.psd2live.rig.edit.MeshRefinementOps
+import io.github.psd2live.rig.model.DrawableMesh
 
 /** Only the quads touching the two replaced faces can change their flip decision. */
 internal object SkeletonJointFlips {

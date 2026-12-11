@@ -4,41 +4,43 @@ import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.binding.BodyStance
 import io.github.psd2live.algorithms.binding.LegacyBodyMotion
 
-import org.umamo.render.eval.CpuDeformationEvaluator
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.toRig
+import io.github.psd2live.rig.model.toRig
 import org.umamo.render.eval.DeformerWorld
 import org.umamo.render.eval.RotationWorld
-import org.umamo.render.eval.buildDeformerWorlds
-import org.umamo.runtime.eval.colorAt
-import org.umamo.runtime.eval.meshGridDefaultDeltas
-import org.umamo.runtime.eval.rotationFormAt
-import org.umamo.runtime.eval.scalarAt
-import org.umamo.runtime.eval.warpControlPointsAt
-import org.umamo.runtime.model.BlendShapeBinding
-import org.umamo.runtime.model.Deformer
-import org.umamo.runtime.model.DeformerId
-import org.umamo.runtime.model.Drawable
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.DrawableMesh
-import org.umamo.runtime.model.FormChannel
-import org.umamo.runtime.model.Glue
-import org.umamo.runtime.model.GluePair
-import org.umamo.runtime.model.KeyformAxis
-import org.umamo.runtime.model.KeyformCell
-import org.umamo.runtime.model.KeyformGrid
-import org.umamo.runtime.model.MeshDeltaForm
-import org.umamo.runtime.model.MeshForm
-import org.umamo.runtime.model.Parameter
-import org.umamo.runtime.model.ParameterGroupId
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.ParameterKind
-import org.umamo.runtime.model.ParameterNode
-import org.umamo.runtime.model.PuppetModel
-import org.umamo.runtime.model.RotationForm
-import org.umamo.runtime.model.RotationPivotForm
-import org.umamo.runtime.model.RuntimeFeature
-import org.umamo.runtime.model.WarpForm
-import org.umamo.runtime.model.WarpLatticeForm
-import org.umamo.runtime.model.withDerivedRenderRoot
+import io.github.psd2live.rig.model.buildRigDeformerWorlds
+import io.github.psd2live.rig.model.colorAt
+import io.github.psd2live.rig.model.meshGridDefaultDeltas
+import io.github.psd2live.rig.model.rotationFormAt
+import io.github.psd2live.rig.model.scalarAt
+import io.github.psd2live.rig.model.warpControlPointsAt
+import io.github.psd2live.rig.model.BlendShapeBinding
+import io.github.psd2live.rig.model.Deformer
+import io.github.psd2live.rig.model.DeformerId
+import io.github.psd2live.rig.model.Drawable
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.DrawableMesh
+import io.github.psd2live.rig.model.FormChannel
+import io.github.psd2live.rig.model.Glue
+import io.github.psd2live.rig.model.GluePair
+import io.github.psd2live.rig.model.KeyformAxis
+import io.github.psd2live.rig.model.KeyformCell
+import io.github.psd2live.rig.model.KeyformGrid
+import io.github.psd2live.rig.model.MeshDeltaForm
+import io.github.psd2live.rig.model.MeshForm
+import io.github.psd2live.rig.model.Parameter
+import io.github.psd2live.rig.model.ParameterGroupId
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.document.ParameterKind
+import io.github.psd2live.rig.model.ParameterNode
+import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.RotationForm
+import io.github.psd2live.rig.model.RotationPivotForm
+import io.github.psd2live.document.RuntimeFeature
+import io.github.psd2live.rig.model.WarpForm
+import io.github.psd2live.rig.model.WarpLatticeForm
+import io.github.psd2live.rig.model.withDerivedRenderRoot
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.core.mesh.Point
 import io.github.psd2live.core.mesh.pointInTriangleInclusive
@@ -245,7 +247,7 @@ internal object SkeletonRig {
 	private fun bakeInputs(base: PuppetModel, spec: SkeletonSpec): BakeInputs {
 		val bones = limbBones(spec)
 		val drawables = bones.flatMapTo(HashSet()) { bone -> bone.drawableIds.map(::DrawableId) }
-		val roots = hashSetOf(bodyId, breathId, headRotationId, torsoWarpId, BodyStance.legsWarpId, BodyStance.leanWarpId)
+		val roots = hashSetOf(bodyId, breathId, headRotationId, torsoWarpId, BodyStance.legsWarpId.toRig(), BodyStance.leanWarpId.toRig())
 		(spec.attachment as? BoneAttachment.DeformerAnchor)?.let { roots += DeformerId(it.id) }
 		for (bone in bones) { roots += DeformerId(bone.deformerId); roots += DeformerId(bone.deformerId + "Stance") }
 		for (drawable in base.drawables) if (drawable.id in drawables) drawable.parentDeformerId?.let(roots::add)
@@ -288,10 +290,10 @@ internal object SkeletonRig {
 		val read = base.copy(
 			drawables = base.drawables.filter { it.id in inputs.drawables },
 			deformers = base.deformers.filter { it.id in inputs.deformers },
-			atlas = org.umamo.runtime.model.PuppetAtlas.Empty, sources = emptyList(), deformPaths = emptyList(),
-			renderRoot = org.umamo.runtime.model.RenderGroup(null, org.umamo.runtime.model.DEFAULT_DRAW_ORDER, emptyList()),
+			atlas = io.github.psd2live.rig.model.PuppetAtlas.Empty, sources = emptyList(), deformPaths = emptyList(),
+			renderRoot = io.github.psd2live.rig.model.RenderGroup(null, io.github.psd2live.rig.model.DEFAULT_DRAW_ORDER, emptyList()),
 		)
-		return io.github.psd2live.format.compile.document.ContentHash.of(BAKE_VERSION, io.github.psd2live.bridge.PuppetIr.toIr(read),
+		return io.github.psd2live.format.compile.document.ContentHash.of(BAKE_VERSION, io.github.psd2live.rig.model.RigIrMapper.toIr(read),
 			base.deformers.map { Triple(it.id.raw, it.parent?.raw, it.javaClass.simpleName) },
 			base.drawables.map { it.id.raw to it.parentDeformerId?.raw }, spec.toJson(), frame,
 			lockedTopology.filter { DrawableId(it) in inputs.drawables }.sorted(), stance?.contentKey, io.github.psd2live.i18n.I18n.currentLanguage.tag,
@@ -300,7 +302,7 @@ internal object SkeletonRig {
 	}
 
 	private fun fullHash(model: PuppetModel) =
-		io.github.psd2live.format.compile.document.ContentHash.of(io.github.psd2live.bridge.PuppetIr.toIr(model))
+		io.github.psd2live.format.compile.document.ContentHash.of(io.github.psd2live.rig.model.RigIrMapper.toIr(model))
 
 	/** [deformer] hung from [parent]; null for a kind that has no parent to change. */
 	private fun withParent(deformer: Deformer, parent: DeformerId?): Deformer? = when (deformer) {
@@ -382,9 +384,9 @@ internal object SkeletonRig {
 
 	private fun storedBakeForJson(text: String): StoredBake? {
 		val (key, bake) = synchronized(bakes) { bakes.entries.lastOrNull { it.value.spec == text }?.toPair() } ?: return null
-		val output = bake.output.copy(atlas = org.umamo.runtime.model.PuppetAtlas.Empty, sources = emptyList(), deformPaths = emptyList())
+		val output = bake.output.copy(atlas = io.github.psd2live.rig.model.PuppetAtlas.Empty, sources = emptyList(), deformPaths = emptyList())
 		// A hit takes every unread drawable and deformer from its new base ([rebased]): only their ids and order matter.
-		val ir = io.github.psd2live.bridge.PuppetIr.toIr(output).let { ir ->
+		val ir = io.github.psd2live.rig.model.RigIrMapper.toIr(output).let { ir ->
 			val drawables = bake.inputs.drawables.mapTo(HashSet()) { it.raw }
 			val unread = bake.unread.mapTo(HashSet()) { it.raw }
 			ir.copy(
@@ -400,7 +402,7 @@ internal object SkeletonRig {
 
 	/** Adds [stored] to the bake cache under its key; a bake this process already holds for that key is kept. */
 	fun seed(stored: StoredBake) {
-		val bake = Bake(null, io.github.psd2live.bridge.PuppetIr.toPuppet(stored.output),
+		val bake = Bake(null, io.github.psd2live.rig.model.RigIrMapper.fromIr(stored.output),
 			BakeInputs(stored.drawables.mapTo(HashSet(), ::DrawableId), stored.deformers.mapTo(HashSet(), ::DeformerId)),
 			stored.unread.mapTo(HashSet(), ::DeformerId),
 			stored.reparentedDrawables.entries.associate { DrawableId(it.key) to it.value?.let(::DeformerId) },
@@ -666,9 +668,9 @@ internal object SkeletonRig {
 	 * The lean warp's axes join its own, keyed as the lean warp keys them.
 	 */
 	private fun withLean(model: PuppetModel, bones: List<SkeletonBone>, stance: BodyStance): PuppetModel {
-		val axes = (model.deformers.firstOrNull { it.id == BodyStance.leanWarpId } as? Deformer.Warp)?.geometryGrid?.axes
+		val axes = (model.deformers.firstOrNull { it.id == BodyStance.leanWarpId.toRig() } as? Deformer.Warp)?.geometryGrid?.axes
 			?.takeIf { it.size == 2 && it[0].parameterId == StandardParameters.BODY_LEAN } ?: return model
-		val hosts = setOf(torsoWarpId, breathId, BodyStance.leanWarpId, bodyId)
+		val hosts = setOf(torsoWarpId, breathId, BodyStance.leanWarpId.toRig(), bodyId)
 		val combos = axes[0].keys.indices.flatMap { a -> axes[1].keys.indices.map { b -> intArrayOf(a, b) } }
 		val byDeformer = bones.associateBy { it.deformerId }
 		return model.copy(deformers = model.deformers.map { deformer ->
@@ -693,7 +695,7 @@ internal object SkeletonRig {
 	private fun withArmSwing(model: PuppetModel, bones: List<SkeletonBone>, stance: BodyStance): PuppetModel {
 		if (model.parameters.none { it.id == StandardParameters.BODY_X }) return model
 		val keys = floatArrayOf(-10f, 0f, 10f)
-		val hosts = setOf(torsoWarpId, breathId, BodyStance.leanWarpId, bodyId)
+		val hosts = setOf(torsoWarpId, breathId, BodyStance.leanWarpId.toRig(), bodyId)
 		val byDeformer = bones.filter { it.role == BoneRole.UPPER_ARM }.associateBy { it.deformerId }
 		var result = model
 		for (deformer in model.deformers) {
@@ -750,7 +752,7 @@ internal object SkeletonRig {
 
 	/** Every drawable's rest vertices in canvas pixels (y down), before glue. */
 	internal fun restCanvas(model: PuppetModel): Map<DrawableId, FloatArray> =
-		CpuDeformationEvaluator().evaluate(model.copy(glues = emptyList()), emptyMap()).worldPositions
+		RigDeformationEvaluator().evaluate(model.copy(glues = emptyList()), emptyMap()).worldPositions
 			.mapValues { (_, world) -> FloatArray(world.size) { if (it % 2 == 1) -world[it] else world[it] } }
 
 	/**
@@ -939,7 +941,7 @@ internal object SkeletonRig {
 	 */
 	fun deformerOf(model: PuppetModel, bone: SkeletonBone): DeformerId = when {
 		bone.role in legRoles && model.deformers.none { it.id.raw == bone.deformerId } &&
-			model.deformers.any { it.id == BodyStance.legsWarpId } -> BodyStance.legsWarpId
+			model.deformers.any { it.id == BodyStance.legsWarpId.toRig() } -> BodyStance.legsWarpId.toRig()
 		!bone.role.body -> DeformerId(bone.deformerId)
 		else -> torsoWarpId
 	}
@@ -1182,8 +1184,8 @@ internal object SkeletonRig {
 					val (thighTurn, shinTurn) = if (pose == SkeletonPoses.weight) {
 						// Weight transfer bends toward the viewer, not sideways. Read the projected
 						// joints from the stance warp and foreshorten each segment to reach them.
-						val restWarp = rest[BodyStance.legsWarpId]
-						val posedWarp = posed[BodyStance.legsWarpId]
+						val restWarp = rest[BodyStance.legsWarpId.toRig()]
+						val posedWarp = posed[BodyStance.legsWarpId.toRig()]
 						val fallback = stance?.Solved(stance.weightPose(key))
 						fun project(x: Float, y: Float): DoubleArray {
 							if (restWarp == null || posedWarp == null) return fallback?.legPoint(x.toDouble(), y.toDouble()) ?: doubleArrayOf(x.toDouble(), y.toDouble())
@@ -1347,7 +1349,7 @@ internal object SkeletonRig {
 
 	/** What [skinDrawable] changes on a mesh: the skin, kept by [skinCached]. */
 	internal class Skin(val parent: DeformerId?, val mesh: DrawableMesh?, val grid: KeyformGrid<MeshDeltaForm>?,
-					   val blendShapes: List<BlendShapeBinding<MeshForm>>, val groups: List<org.umamo.runtime.model.VertexGroup>)
+					   val blendShapes: List<BlendShapeBinding<MeshForm>>, val groups: List<io.github.psd2live.rig.model.VertexGroup>)
 
 	/** Version of [skinKey]; raise it whenever [skinDrawable] or what the key covers changes. */
 	private const val SKIN_VERSION = "skin-4"
@@ -1381,7 +1383,7 @@ internal object SkeletonRig {
             Skin(skinned.parentDeformerId, skinned.mesh, skinned.geometryGrid, skinned.blendShapes, baked.vertexGroups.drop(base.vertexGroups.size))
         }
         val names = cached.groups.mapTo(hashSetOf()) { it.name }
-        require(base.vertexGroups.none { it.drawableId == drawableId && it.name in names && it.kind != org.umamo.runtime.model.VertexGroupKind.BONE }) {
+        require(base.vertexGroups.none { it.drawableId == drawableId && it.name in names && it.kind != io.github.psd2live.rig.model.VertexGroupKind.BONE }) {
             "A bone group conflicts with an authored vertex group on ${drawableId.raw}"
         }
         return base.copy(vertexGroups = base.vertexGroups.filterNot { it.drawableId == drawableId && it.name in names } + cached.groups,
@@ -1416,10 +1418,10 @@ internal object SkeletonRig {
 			parameters = emptyList(), parts = emptyList(), rootChildren = emptyList(), rootPartId = null, glues = emptyList(),
 			drawables = listOf(drawable), deformers = base.deformers.filter { it.id in chain },
 			parameterLinks = emptyList(), parameterTree = emptyList(),
-			atlas = org.umamo.runtime.model.PuppetAtlas.Empty, sources = emptyList(), deformPaths = emptyList(), vertexGroups = emptyList(),
-			renderRoot = org.umamo.runtime.model.RenderGroup(null, org.umamo.runtime.model.DEFAULT_DRAW_ORDER, emptyList()),
+			atlas = io.github.psd2live.rig.model.PuppetAtlas.Empty, sources = emptyList(), deformPaths = emptyList(), vertexGroups = emptyList(),
+			renderRoot = io.github.psd2live.rig.model.RenderGroup(null, io.github.psd2live.rig.model.DEFAULT_DRAW_ORDER, emptyList()),
 		)
-		val ir = io.github.psd2live.bridge.PuppetIr.toIr(read).toString()
+		val ir = io.github.psd2live.rig.model.RigIrMapper.toIr(read).toString()
 		val treeParameters = tree.mapTo(HashSet()) { ParameterId(it.parameterId) }
 		val poseIds = poses.mapTo(HashSet()) { it.id }
 		// A parameter the IR names anywhere, or one the skin turns: a name that merely contains another's only adds to the key.
@@ -1656,7 +1658,7 @@ internal object SkeletonRig {
 			}
 			model.deformers.filter { it.id in keep }
 		}
-		return buildDeformerWorlds(deformers, { values[it] ?: defaults[it] ?: 0f }, { defaults[it] ?: 0f })
+		return buildRigDeformerWorlds(deformers, { values[it] ?: defaults[it] ?: 0f }, { defaults[it] ?: 0f })
 	}
 
 	/** World angle of a deformer's local x axis, degrees. A warp reads as the turn at its center. */

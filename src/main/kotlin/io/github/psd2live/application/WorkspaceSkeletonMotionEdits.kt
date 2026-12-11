@@ -67,7 +67,7 @@ internal object WorkspaceSkeletonMotionEdits {
         presets: Map<String, MotionPresetSettings> = emptyMap(),
         /** The values keys may hold: [ranges], widened for repeating parameters. */
         limits: Map<String, ClosedFloatingPointRange<Float>> = ranges,
-        parameters: List<org.umamo.runtime.model.Parameter> = emptyList(),
+        parameters: List<io.github.psd2live.rig.model.Parameter> = emptyList(),
         renames: Map<String, String> = emptyMap(),
         reserveBuiltinNames: Boolean = true,
     ): List<MotionClip> {

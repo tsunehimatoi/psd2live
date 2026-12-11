@@ -1,7 +1,7 @@
 package io.github.psd2live.core
 
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 import kotlin.math.abs
 
 /** Rotation geometry shares edit routing; angles are offsets and positive scales compose as ratios. */
@@ -11,7 +11,7 @@ internal object RotationCorrections {
         val grid = rotation(model, id)?.geometryGrid ?: return null
         if (grid.axes.map { it.parameterId.raw }.toSet() != key.keys) return null
         return grid.cells.firstOrNull { cell -> grid.axes.indices.all { axis ->
-            abs(grid.axes[axis].keys[cell.coordinate[axis]] - key.getValue(grid.axes[axis].parameterId.raw)) < org.umamo.runtime.eval.EPS_KEY
+            abs(grid.axes[axis].keys[cell.coordinate[axis]] - key.getValue(grid.axes[axis].parameterId.raw)) < io.github.psd2live.rig.model.EPS_KEY
         } }
     }
     private fun values(form: RotationPivotForm) = listOf(form.originX, form.originY, form.angle, form.scale)

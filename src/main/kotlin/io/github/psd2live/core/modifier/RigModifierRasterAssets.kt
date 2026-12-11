@@ -7,12 +7,12 @@ import io.github.psd2live.format.model.Bytes
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.format.model.TexturePage
 import io.github.psd2live.format.model.TileArt
-import io.github.psd2live.bridge.PuppetIr
-import org.umamo.runtime.model.DeformPath
-import org.umamo.runtime.model.Drawable
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.PuppetModel
-import org.umamo.runtime.model.withDerivedRenderRoot
+import io.github.psd2live.rig.model.RigIrMapper
+import io.github.psd2live.rig.model.DeformPath
+import io.github.psd2live.rig.model.Drawable
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.withDerivedRenderRoot
 import kotlinx.serialization.json.jsonObject
 import io.github.psd2live.document.art.*
 
@@ -45,7 +45,7 @@ internal object RigModifierRasterAssets {
     fun layers(rig: BuiltRig, config: PipelineConfig): List<ClassifiedLayer> {
         val sources = rig.puppet.sources.associateBy { it.id }
         return rig.modifierRasterAssets.mapNotNull { art ->
-            val tile = requireNotNull(rig.puppet.atlas.tileById[org.umamo.runtime.model.AtlasTileId(art.tile)]) {
+            val tile = requireNotNull(rig.puppet.atlas.tileById[io.github.psd2live.rig.model.AtlasTileId(art.tile)]) {
                 "Stored modifier raster has no tile: ${art.tile}"
             }
             val reference = requireNotNull(tile.source) { "Stored modifier tile has no source: ${art.tile}" }
@@ -64,7 +64,7 @@ internal object RigModifierRasterAssets {
 
     fun attachRibbons(rig: RigIR, ribbons: List<Ribbon>, config: PipelineConfig): RigIR {
         if (ribbons.isEmpty()) return rig
-        val generated = PuppetIr.toIr(PuppetModel(emptyList(), emptyList(), emptyList(), ribbons.map { it.drawable },
+        val generated = RigIrMapper.toIr(PuppetModel(emptyList(), emptyList(), emptyList(), ribbons.map { it.drawable },
             emptyList(), null, deformPaths = ribbons.flatMap { it.paths }))
         val meshes = generated.meshes.associateBy { it.id }
         val paths = generated.authoring.paths.groupBy { it.mesh }
@@ -175,7 +175,7 @@ internal object RigModifierRasterAssets {
             }
             candidate.copy(meshes = sourceOrder + meshes.filterNot { it.id in nativeLipIds })
         }
-        return ordered.withPuppet(PuppetIr.toPuppet(ordered).withDerivedRenderRoot()).copy(textures = textures).also { checkpoint() }
+        return ordered.withPuppet(RigIrMapper.fromIr(ordered).withDerivedRenderRoot()).copy(textures = textures).also { checkpoint() }
     }
 
     /** Appending dedicated pages keeps upstream UVs and page bindings unchanged. */

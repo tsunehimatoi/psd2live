@@ -122,7 +122,7 @@ import io.github.psd2live.document.CubismViewport
 import io.github.psd2live.core.RigCanvasSupport
 import io.github.psd2live.ui.parameterKeyMarks
 import io.github.psd2live.ui.selectedParameterOwner
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.ui.CachedSkiaPicture
 import io.github.psd2live.ui.SkiaRigPainter
 import io.github.psd2live.ui.SourcePixelImages
@@ -163,7 +163,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.ensureActive
-import org.umamo.render.eval.DeformedGeometry
+import io.github.psd2live.rig.model.RigDeformedGeometry
 import java.awt.BasicStroke
 import java.awt.Cursor
 import java.awt.Graphics2D
@@ -371,7 +371,7 @@ fun CanvasViewportComposable(
 	// The edit canvas follows the same pose the sliders show, at their rate while a motion plays. A preview canvas
 	// renders its own frames and does not recompose for this.
 	val livePose = if (mode == CanvasMode.EDIT) viewModel.livePoseShown.collectAsState().value else emptyMap()
-	val geometryPose = if (paintSession != null) emptyMap<org.umamo.runtime.model.ParameterId, Float>()
+	val geometryPose = if (paintSession != null) emptyMap<io.github.psd2live.rig.model.ParameterId, Float>()
 		else viewModel.canvasPose(canvasState, livePose)
 	val editGeometry = remember(previewModel, geometryPose, mode) {
 		if (mode == CanvasMode.EDIT && previewModel != null) RigCanvasSupport.evaluate(previewModel, geometryPose)
@@ -404,7 +404,7 @@ fun CanvasViewportComposable(
 				?: puppet.parameterKeyMarks()[onionParameter]?.allKeys).orEmpty()
 		}
 	}
-	val onionPoses: List<Pair<io.github.psd2live.ui.OnionGhost, Map<org.umamo.runtime.model.ParameterId, Float>>> = when {
+	val onionPoses: List<Pair<io.github.psd2live.ui.OnionGhost, Map<io.github.psd2live.rig.model.ParameterId, Float>>> = when {
 		previewModel == null -> emptyList()
 		onionClip != null -> io.github.psd2live.ui.OnionSkin.frameGhosts(viewModel.motionEditor.playhead, onionClip.fps,
 			aids.onionFrameStep, aids.onionBefore, aids.onionAfter, onionClip.duration, onionClip.loop).map { ghost ->
@@ -424,7 +424,7 @@ fun CanvasViewportComposable(
 	// ready. A drag or a slider scrub freezes them where they were, so a gesture never evaluates a ghost per frame.
 	val onionFrozen = editor.inGesture || viewModel.parameterScrubActive
 	val onionHeld = remember { arrayOfNulls<Pair<RigPreviewModel, List<Pair<io.github.psd2live.ui.OnionGhost,
-		Map<org.umamo.runtime.model.ParameterId, Float>>>>>(1) }
+		Map<io.github.psd2live.rig.model.ParameterId, Float>>>>>(1) }
 	val requested = sourcePreviewModel?.takeIf { onionOn && onionPoses.isNotEmpty() }?.let { it to onionPoses }
 	val onionRequest = if (onionFrozen && requested != null) onionHeld[0] ?: requested else requested
 	androidx.compose.runtime.SideEffect { onionHeld[0] = onionRequest }
@@ -1810,7 +1810,7 @@ fun CanvasViewportComposable(
 							}
 							if (mode == CanvasMode.EDIT) selectedDeformerId?.let { defId ->
 								val def = model.rig.puppet.deformers.firstOrNull { it.id.raw == defId }
-								if (def !is org.umamo.runtime.model.Deformer.Warp) {
+								if (def !is io.github.psd2live.rig.model.Deformer.Warp) {
 									deformerBounds[defId]?.let { guides.selectionBox(it, ComponentPalette.strong(defId).brighter()) }
 								}
 							}
@@ -1833,7 +1833,7 @@ fun CanvasViewportComposable(
 					// stays texture-only so the canvas stays readable while editing. In SELECT (object) mode every mesh
 					// is drawn faded; only the selection is crisp.
 					val wireItems: List<WireItem> = if (!showMesh) emptyList() else buildList {
-						fun wire(drawable: org.umamo.runtime.model.Drawable, selected: Boolean, dimmed: Boolean) {
+						fun wire(drawable: io.github.psd2live.rig.model.Drawable, selected: Boolean, dimmed: Boolean) {
 							if (drawable.mesh == null || drawable.id !in geometry.worldPositions) return
 							val layerId = model.rig.layerIdByDrawableId[drawable.id.raw] ?: return
 							if (layerId !in targetVisibleLayerIds) return
@@ -2029,7 +2029,7 @@ fun CanvasViewportComposable(
 						if (mode == CanvasMode.EDIT) {
 							selectedDeformerId?.let { defId ->
 								val def = model.rig.puppet.deformers.firstOrNull { it.id.raw == defId }
-								if (def !is org.umamo.runtime.model.Deformer.Warp) {
+								if (def !is io.github.psd2live.rig.model.Deformer.Warp) {
 									val bounds = deformerBounds[defId]
 									if (bounds != null) {
 										painted = true
@@ -2540,7 +2540,7 @@ private class GuideLabel(val text: String, val x: Float, val baseline: Float, va
 
 /** The onion skin's ghosts and the rig they were evaluated from, which is the one they are drawn with. */
 private class OnionFrame(val model: RigPreviewModel,
-	val ghosts: List<Pair<io.github.psd2live.ui.OnionGhost, DeformedGeometry>>)
+	val ghosts: List<Pair<io.github.psd2live.ui.OnionGhost, RigDeformedGeometry>>)
 
 
 /** The guide labels laid out for one set of guide inputs, kept across redraws that change nothing they show. */
@@ -2559,18 +2559,18 @@ private class GuideLabelMemo {
  * here, with a live simulation's vertices laid over it.
  */
 private class DrawnGeometryMemo {
-    private var puppet: org.umamo.runtime.model.PuppetModel? = null
-    private var edit: org.umamo.render.eval.DeformedGeometry? = null
-    private var pose: Map<org.umamo.runtime.model.ParameterId, Float>? = null
+    private var puppet: io.github.psd2live.rig.model.PuppetModel? = null
+    private var edit: io.github.psd2live.rig.model.RigDeformedGeometry? = null
+    private var pose: Map<io.github.psd2live.rig.model.ParameterId, Float>? = null
     private var simulation: Any? = null
-    private var geometry: org.umamo.render.eval.DeformedGeometry? = null
+    private var geometry: io.github.psd2live.rig.model.RigDeformedGeometry? = null
 
     fun geometry(
         model: RigPreviewModel,
-        editGeometry: org.umamo.render.eval.DeformedGeometry?,
-        pose: Map<org.umamo.runtime.model.ParameterId, Float>,
+        editGeometry: io.github.psd2live.rig.model.RigDeformedGeometry?,
+        pose: Map<io.github.psd2live.rig.model.ParameterId, Float>,
         simulated: io.github.psd2live.core.sim.SimulatedFrame?,
-    ): org.umamo.render.eval.DeformedGeometry {
+    ): io.github.psd2live.rig.model.RigDeformedGeometry {
         val cached = geometry
         if (cached != null && puppet === model.rig.puppet && edit === editGeometry && simulation === simulated &&
             (editGeometry != null || this.pose == pose)) return cached
@@ -2594,7 +2594,7 @@ private class DrawnGeometryMemo {
 @Composable
 private fun HitAreaHighlight(area: io.github.psd2live.document.RigHitArea, model: RigPreviewModel,
                              frames: kotlinx.coroutines.flow.StateFlow<io.github.psd2live.core.PreviewFrame?>,
-                             pose: (io.github.psd2live.core.PreviewFrame?) -> Map<org.umamo.runtime.model.ParameterId, Float>,
+                             pose: (io.github.psd2live.core.PreviewFrame?) -> Map<io.github.psd2live.rig.model.ParameterId, Float>,
                              viewport: () -> CanvasViewport, alpha: () -> Float) {
 	val fill = LocalToolColors.current.accent
 	val currentPose by rememberUpdatedState(pose)
@@ -2638,11 +2638,11 @@ private const val SIMULATION_GHOST_ALPHA = 0.55f
 
 /** The export's geometry with a simulation frame's vertices in place of its meshes', kept while both stay the same. */
 private class SimulationGhostMemo {
-    private var exported: org.umamo.render.eval.DeformedGeometry? = null
+    private var exported: io.github.psd2live.rig.model.RigDeformedGeometry? = null
     private var frame: io.github.psd2live.core.sim.SimulatedFrame? = null
-    private var geometry: org.umamo.render.eval.DeformedGeometry? = null
+    private var geometry: io.github.psd2live.rig.model.RigDeformedGeometry? = null
 
-    fun geometry(exported: org.umamo.render.eval.DeformedGeometry, frame: io.github.psd2live.core.sim.SimulatedFrame): org.umamo.render.eval.DeformedGeometry {
+    fun geometry(exported: io.github.psd2live.rig.model.RigDeformedGeometry, frame: io.github.psd2live.core.sim.SimulatedFrame): io.github.psd2live.rig.model.RigDeformedGeometry {
         val cached = geometry
         if (cached != null && this.exported === exported && this.frame === frame) return cached
         val next = exported.withWorldPositions(exported.worldPositions + frame.positions.filterKeys { it in exported.worldPositions })

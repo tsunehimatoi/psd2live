@@ -9,21 +9,21 @@ import io.github.psd2live.core.PackedAtlas
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.textureLayer
 import org.jetbrains.skia.*
-import org.umamo.render.eval.DeformedGeometry
-import org.umamo.render.eval.RenderPlanComposite
-import org.umamo.render.eval.RenderPlanDrawable
-import org.umamo.render.eval.RenderPlanNode
+import io.github.psd2live.rig.model.RigDeformedGeometry
+import io.github.psd2live.rig.model.RigRenderPlanComposite
+import io.github.psd2live.rig.model.RigRenderPlanDrawable
+import io.github.psd2live.rig.model.RigRenderPlanNode
 import io.github.psd2live.render.ArtworkDraw
 import io.github.psd2live.render.ArtworkDrawList
 import io.github.psd2live.render.ArtworkOptions
 import io.github.psd2live.render.HOVER_TINT_STRENGTH
 import org.umamo.render.glsl.skslCompositeBlender
-import org.umamo.render.puppet.packedAlphaModeOf
-import org.umamo.render.puppet.packedColorModeOf
-import org.umamo.runtime.model.AlphaBlendMode
-import org.umamo.runtime.model.BlendMode as RigBlendMode
-import org.umamo.runtime.model.ColorRgb
-import org.umamo.runtime.model.DrawableId
+import io.github.psd2live.rig.model.packedAlphaModeRig
+import io.github.psd2live.rig.model.packedColorModeRig
+import io.github.psd2live.rig.model.AlphaBlendMode
+import io.github.psd2live.rig.model.BlendMode as RigBlendMode
+import io.github.psd2live.rig.model.ColorRgb
+import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.document.art.LayerRaster
 
 
@@ -42,7 +42,7 @@ internal class SkiaRigPainter(private val atlas: PackedAtlas) : AutoCloseable {
     fun paint(
         canvas: Canvas,
         model: RigPreviewModel,
-        geometry: DeformedGeometry,
+        geometry: RigDeformedGeometry,
         viewport: CanvasViewport,
         alpha: Float = 1f,
         visibleLayerIds: Set<String>? = null,
@@ -63,7 +63,7 @@ internal class SkiaRigPainter(private val atlas: PackedAtlas) : AutoCloseable {
      * Draws [draws], the list the GPU renderer draws too, so the two paths cannot disagree about what shows.
      * With [sources], each mesh samples its layer's own raster instead of the atlas tile (source pixels).
      */
-    fun paint(canvas: Canvas, model: RigPreviewModel, geometry: DeformedGeometry, viewport: CanvasViewport, draws: List<ArtworkDraw>,
+    fun paint(canvas: Canvas, model: RigPreviewModel, geometry: RigDeformedGeometry, viewport: CanvasViewport, draws: List<ArtworkDraw>,
               sources: SourcePixelImages? = null, drawOrderOverrides: Map<String, Float> = emptyMap()) {
         val pages = pages()
         val images = pages.images
@@ -122,7 +122,7 @@ internal class SkiaRigPainter(private val atlas: PackedAtlas) : AutoCloseable {
                         // Any blend but normal over: the part (masked and washed) draws into a layer that the
                         // preview's composite then blends onto what is under it.
                         if (!(draw.blendMode == RigBlendMode.Normal && draw.fixedFunction)) {
-                            blendPaint.blender = blender(packedColorModeOf(draw.blendMode), packedAlphaModeOf(draw.alphaBlend))
+                            blendPaint.blender = blender(packedColorModeRig(draw.blendMode), packedAlphaModeRig(draw.alphaBlend))
                             canvas.saveLayer(bounds(positions), blendPaint)
                         }
                         if (masked) {
@@ -159,14 +159,14 @@ internal class SkiaRigPainter(private val atlas: PackedAtlas) : AutoCloseable {
                     draws.forEach(::drawMesh)
                 } else {
                     val drawsById = draws.associateBy { it.drawableId }
-                    fun groupBounds(nodes: List<RenderPlanNode>): Rect? {
+                    fun groupBounds(nodes: List<RigRenderPlanNode>): Rect? {
                         var region: Rect? = null
                         for (node in nodes) {
                             val next = when (node) {
-                                is RenderPlanDrawable -> if (node.id in drawsById) {
+                                is RigRenderPlanDrawable -> if (node.id in drawsById) {
                                     bounds(geometry.worldPositions.getValue(node.id), viewport)
                                 } else null
-                                is RenderPlanComposite -> groupBounds(node.children)
+                                is RigRenderPlanComposite -> groupBounds(node.children)
                             } ?: continue
                             val current = region
                             region = if (current == null) next else Rect.makeLTRB(
@@ -176,10 +176,10 @@ internal class SkiaRigPainter(private val atlas: PackedAtlas) : AutoCloseable {
                         }
                         return region
                     }
-                    fun drawPlan(nodes: List<RenderPlanNode>) {
+                    fun drawPlan(nodes: List<RigRenderPlanNode>) {
                         for (node in nodes) when (node) {
-                            is RenderPlanDrawable -> drawsById[node.id]?.let(::drawMesh)
-                            is RenderPlanComposite -> {
+                            is RigRenderPlanDrawable -> drawsById[node.id]?.let(::drawMesh)
+                            is RigRenderPlanComposite -> {
                                 val composite = node.composite
                                 val state = geometry.partCompositeStates[node.partId]
                                 val opacity = (state?.opacity ?: composite.opacity).coerceIn(0f, 1f)
@@ -195,7 +195,7 @@ internal class SkiaRigPainter(private val atlas: PackedAtlas) : AutoCloseable {
                                         groupPaint.colorFilter = tint
                                         groupPaint.setAlphaf(opacity)
                                         if (composite.blendMode != RigBlendMode.Normal || composite.alphaBlendMode != AlphaBlendMode.Over) {
-                                            groupPaint.blender = blender(packedColorModeOf(composite.blendMode), packedAlphaModeOf(composite.alphaBlendMode))
+                                            groupPaint.blender = blender(packedColorModeRig(composite.blendMode), packedAlphaModeRig(composite.alphaBlendMode))
                                         }
                                         canvas.saveLayer(region, groupPaint)
                                         try {

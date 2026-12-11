@@ -4,9 +4,9 @@ import io.github.psd2live.document.interior.*
 import io.github.psd2live.core.DeformPathTools
 import io.github.psd2live.core.LayerTexture
 import kotlin.math.*
-import org.umamo.runtime.model.DeformPathPoint
-import org.umamo.runtime.model.Drawable
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.DeformPathPoint
+import io.github.psd2live.rig.model.Drawable
+import io.github.psd2live.rig.model.PuppetModel
 
 /*
  * The canvas handles of an interior effect, as pure geometry in source-raster pixels: where each handle sits for the

@@ -6,7 +6,7 @@ import io.github.psd2live.project.*
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.PuppetModel
 
 /** Frozen immutable resources are inputs to document candidates, never auxiliary writes. */
 internal object WorkspaceAssetLayerEdits {

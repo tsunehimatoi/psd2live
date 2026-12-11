@@ -3,9 +3,9 @@ package io.github.psd2live.core.legacy
 import io.github.psd2live.core.*
 
 import org.umamo.render.eval.DrawableSpaceMapping
-import org.umamo.render.eval.drawableSpaceMapping
-import org.umamo.runtime.model.Drawable
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.drawableSpaceMappingRig
+import io.github.psd2live.rig.model.Drawable
+import io.github.psd2live.rig.model.PuppetModel
 
 /**
  * Geometry a journal record holds in the space of a parent deformer the rig no longer has.
@@ -60,7 +60,7 @@ internal object VanishedParent {
 	 * need not be in [model] yet; [failure] names the error.
 	 */
 	class Space(model: PuppetModel, drawable: Drawable, private val failure: String) {
-		private val mapping: DrawableSpaceMapping = requireNotNull(drawableSpaceMapping(
+		private val mapping: DrawableSpaceMapping = requireNotNull(drawableSpaceMappingRig(
 			model.copy(drawables = model.drawables.filterNot { it.id == drawable.id } + drawable), emptyMap(), drawable.id)) { failure }
 
 		/** [canvas] points in the parent's space, each solved from [seed] where the parent is a warp. */

@@ -4,10 +4,13 @@ import io.github.psd2live.core.finish
 import io.github.psd2live.core.PhysicsEngine
 import io.github.psd2live.core.PrimitiveSkins
 import io.github.psd2live.document.RigEditOverlay
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.toRig
+import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.toUmamoPose
 import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.cos
@@ -51,18 +54,19 @@ object SimCompare {
         val baked = overlay.copy(simEdits = overlay.simEdits.map { if (it.id == id) bakedEdit else it }).let { it.finish(authored.of(it)).model }
         val rules = SimGenerator.physicsRules(listOf(bakedEdit), baked.parameters.mapTo(HashSet()) { it.id.raw })
         val modes = bake.parameters.map { bakedEdit.outputId(it) to bakedEdit.outputRange(it) }
-        val ranges = PhysicsEngine.ranges(baked.parameters)
+        val ranges = PhysicsEngine.ranges(baked.parameters.map { it.toUmamo() })
         val bounds = model.parameters.associate { it.id.raw to (it.min to it.max) }
 
         fun check() { if (cancelled()) throw CancellationException("Simulation comparison cancelled") }
-        val calibrated = SimScene.build(model, edit).also { it.calibrate(model, cancelled = cancelled) }
-        val space = SimSpace(model, calibrated)
+        val umamoModel = model.toUmamo()
+        val calibrated = SimScene.build(umamoModel, edit).also { it.calibrate(umamoModel, cancelled = cancelled) }
+        val space = SimSpace(umamoModel, calibrated)
         val total = tracks.sumOf { it.second.values.firstOrNull()?.size ?: 0 }.coerceAtLeast(1)
         val done = AtomicInteger()
         return tracks.parallelStream().map { (name, values) ->
-            val scene = SimScene.build(model, edit).also { it.adopt(calibrated); it.reset(model, emptyMap()) }
+            val scene = SimScene.build(umamoModel, edit).also { it.adopt(calibrated); it.reset(umamoModel, emptyMap()) }
             val engine = PhysicsEngine(rules, ranges, overlay.physicsFps.toFloat())
-            val evaluator = CpuDeformationEvaluator()
+            val evaluator = RigDeformationEvaluator()
             val n = scene.state.count
             val frames = values.values.firstOrNull()?.size ?: 0
             val moved = values.filterKeys { it in bounds }.mapValues { (raw, track) ->
@@ -76,7 +80,7 @@ object SimCompare {
             for (f in 0 until frames) {
                 if (f % 30 == 0) check()
                 val pose = moved.entries.associate { ParameterId(it.key) to it.value[f] }
-                scene.drive(model, pose, 1f / FPS)
+                scene.drive(umamoModel, pose.toUmamoPose(), 1f / FPS)
                 val driven = engine.step(pose.mapKeys { it.key.raw }, 1f / FPS)
                 val full = pose + driven.mapKeys { ParameterId(it.key) }
                 val world = evaluator.evaluate(baked, full).worldPositions
@@ -84,7 +88,7 @@ object SimCompare {
                 val c = cos(-s.frameAngle); val sn = sin(-s.frameAngle)
                 val sw = s.positions()
                 val bw = FloatArray(n * 2)
-                for ((mesh, offset) in scene.offsets) world[mesh]?.let { it.copyInto(bw, offset * 2, 0, minOf(it.size, scene.vertexCounts.getValue(mesh) * 2)) }
+                for ((mesh, offset) in scene.offsets) world[mesh.toRig()]?.let { it.copyInto(bw, offset * 2, 0, minOf(it.size, scene.vertexCounts.getValue(mesh) * 2)) }
                 // Offsets from the rig in the body's frame, so a tilted head is not counted as a swing.
                 fun body(w: FloatArray) = FloatArray(n * 2) { k ->
                     val i = k / 2; val dx = w[i * 2] - s.goalX[i]; val dy = w[i * 2 + 1] - s.goalY[i]

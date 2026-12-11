@@ -2,7 +2,7 @@ package io.github.psd2live.core
 
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.format.model.*
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.serialization.json.*
 import kotlin.test.*
 
@@ -51,10 +51,10 @@ class ModifierPluginOutputTest {
         val algorithm = ModifierPluginAlgorithm(instance.type, name = "Weights", writes = setOf("*"), configSchema = JsonObject(emptyMap()), defaults = JsonObject(emptyMap()))
         val commands = Json.parseToJsonElement("""[{"op":"vertex_group_put","target":"mesh:cloth","name":"Pins","kind":"pin","weights":[0,0.5,1]}]""").jsonArray
         val result = ModifierPluginOutput.apply(rig, instance, algorithm, commands) {}
-        assertContentEquals(floatArrayOf(0f, .5f, 1f), PuppetIr.toPuppet(result).vertexGroups.single().weights)
+        assertContentEquals(floatArrayOf(0f, .5f, 1f), RigIrMapper.fromIr(result).vertexGroups.single().weights)
         assertTrue(ModifierPluginOutput.sidecars(rig, result).any { it.kind == "authoring" })
         assertFails { ModifierPluginOutput.apply(rig, instance, algorithm.copy(writes = setOf("mesh")), commands) {} }
-        assertTrue(PuppetIr.toPuppet(rig).vertexGroups.isEmpty())
+        assertTrue(RigIrMapper.fromIr(rig).vertexGroups.isEmpty())
         val malformed = Json.parseToJsonElement("""[{"op":"vertex_group_put","target":"mesh:cloth","name":"Pins","kind":"pin","weights":[0]}]""").jsonArray
         assertFails { ModifierPluginOutput.apply(rig, instance, algorithm, malformed) {} }
     }

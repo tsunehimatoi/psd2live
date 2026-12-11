@@ -4,8 +4,8 @@ import io.github.psd2live.document.*
 import io.github.psd2live.document.WorkspaceSourceLayer
 import kotlinx.serialization.json.*
 import io.github.psd2live.document.art.*
-import org.umamo.edit.VertexSource
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.edit.VertexSource
+import io.github.psd2live.rig.model.*
 
 /**
  * The `art_primitive` journal record: drawables the document owns outright, with their whole authored state.

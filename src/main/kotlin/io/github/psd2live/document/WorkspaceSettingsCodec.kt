@@ -398,7 +398,7 @@ internal object WorkspaceSettingsCodec {
         exportMoc3 = value["exportMoc3"]?.jsonPrimitive?.booleanOrNull ?: base.exportMoc3,
         exportJson = value["exportJson"]?.jsonPrimitive?.booleanOrNull ?: base.exportJson,
         exportCan3 = value["exportCan3"]?.jsonPrimitive?.booleanOrNull ?: base.exportCan3,
-        runtimeTarget = value["runtimeTarget"]?.jsonPrimitive?.contentOrNull?.let { runCatching { org.umamo.runtime.model.RuntimeTarget.valueOf(it) }.getOrNull() } ?: base.runtimeTarget,
+        runtimeTarget = value["runtimeTarget"]?.jsonPrimitive?.contentOrNull?.let { runCatching { RuntimeTarget.valueOf(it) }.getOrNull() } ?: base.runtimeTarget,
         exportHiddenParts = value["exportHiddenParts"]?.jsonPrimitive?.booleanOrNull ?: base.exportHiddenParts,
         exportHiddenDrawables = value["exportHiddenDrawables"]?.jsonPrimitive?.booleanOrNull ?: base.exportHiddenDrawables,
         exportGuideImageParts = value["exportGuideImageParts"]?.jsonPrimitive?.booleanOrNull ?: base.exportGuideImageParts,

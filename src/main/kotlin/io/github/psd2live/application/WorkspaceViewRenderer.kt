@@ -19,7 +19,7 @@ import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.document.CanvasViewport
 import io.github.psd2live.core.RigCanvasSupport
 import io.github.psd2live.document.art.SourceLayer
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.ParameterId
 import java.awt.AlphaComposite
 import java.awt.BasicStroke
 import java.awt.Color
@@ -77,7 +77,7 @@ object WorkspaceViewRenderer {
 		annotatePathHardness: Boolean = false,
 		annotatePathRadius: Boolean = false,
 		pointIndices: Boolean = false,
-		worldPositions: Map<org.umamo.runtime.model.DrawableId, FloatArray> = emptyMap(),
+		worldPositions: Map<io.github.psd2live.rig.model.DrawableId, FloatArray> = emptyMap(),
 		reference: ViewReferenceImage? = null,
 		density: Boolean = false,
 		grid: Float? = null,
@@ -279,7 +279,7 @@ object WorkspaceViewRenderer {
 	}
 
 	/** [model]'s reference layers in [included], back to front, each image over where [geometry] puts its quad, at its opacity. */
-	private fun paintReferenceLayers(image: BufferedImage, model: RigPreviewModel, geometry: org.umamo.render.eval.DeformedGeometry,
+	private fun paintReferenceLayers(image: BufferedImage, model: RigPreviewModel, geometry: io.github.psd2live.rig.model.RigDeformedGeometry,
 	                                 viewport: CanvasViewport, included: Set<String>) {
 		val ids = model.referenceLayerIds.filter { it in included }.toSet()
 		if (ids.isEmpty()) return
@@ -342,7 +342,7 @@ object WorkspaceViewRenderer {
 	}
 
 	/** Each drawn layer's mesh filled with the heat colour of its density, over the art. */
-	private fun paintDensity(g: java.awt.Graphics2D, model: RigPreviewModel, geometry: org.umamo.render.eval.DeformedGeometry,
+	private fun paintDensity(g: java.awt.Graphics2D, model: RigPreviewModel, geometry: io.github.psd2live.rig.model.RigDeformedGeometry,
 	                         viewport: CanvasViewport, densities: Map<String, Float>) {
 		val saved = g.composite
 		g.composite = AlphaComposite.getInstance(AlphaComposite.SRC_ATOP, 0.6f)

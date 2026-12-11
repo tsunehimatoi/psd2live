@@ -364,7 +364,7 @@ class HdVectorFixtureTest {
                     assertEquals(mesh.parentDeformerId, fresh.getValue(key).parentDeformerId)
                 }
                 for ((axis,value) in listOf("ParamEyeROpen" to 0f, "ParamEyeROpen" to .5f, "ParamEyeROpen" to 2f, "ParamAngleX" to 30f)) {
-                    val pose = mapOf(org.umamo.runtime.model.ParameterId(axis) to value)
+                    val pose = mapOf(io.github.psd2live.rig.model.ParameterId(axis) to value)
                     val a = io.github.psd2live.core.RigCanvasSupport.evaluateExact(before, pose).worldPositions
                     val b = io.github.psd2live.core.RigCanvasSupport.evaluateExact(after, pose).worldPositions
                     for ((mesh, points) in a) {

@@ -7,9 +7,15 @@ import io.github.psd2live.algorithms.physics.PhysicsSourceType
 import io.github.psd2live.core.PrimitiveSkins
 import io.github.psd2live.document.RigEditOverlay
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.toRig
+import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.toUmamoPose
+import io.github.psd2live.rig.model.toRig
+import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.toUmamoPose
 import kotlin.math.hypot
 import kotlin.math.max
 
@@ -25,7 +31,7 @@ object SimAuthoring {
         val edit = existing?.patched(arguments) ?: RigSimEdit.fromJson(arguments).let { created ->
             if ("inputs" in arguments) created else created.copy(inputs = RigSimEdit.defaultInputs(model.parameters.mapTo(HashSet()) { it.id.raw }, created.kind))
         }
-        SimTextureDirections.validatePaint(model, edit, arguments[SimTextureDirections.FIELD])
+        SimTextureDirections.validatePaint(model.toUmamo(), edit, arguments[SimTextureDirections.FIELD])
         return put(overlay, model, edit)
     }
 
@@ -129,13 +135,13 @@ object SimAuthoring {
     fun validate(model: PuppetModel, edit: RigSimEdit) {
         val parameters = model.parameters.mapTo(HashSet()) { it.id.raw }
         edit.inputs.forEach { require(it.parameter in parameters) { "Parameter ${it.parameter} does not exist" } }
-        val glues = model.glues.mapTo(HashSet(), ::glueKey)
+        val glues = model.glues.mapTo(HashSet()) { glueKey(it.toUmamo()) }
         edit.glueRoles.keys.forEach { require(it in glues) { "No glue $it; glue keys are meshA|meshB as inspect lists them" } }
         for (obstacle in edit.colliders) {
             val mesh = requireNotNull(model.drawables.firstOrNull { it.id.raw == obstacle.mesh }?.mesh) { "Obstacle mesh not found: ${obstacle.mesh}" }
             require(maxOf(obstacle.a, obstacle.b) < mesh.positions.size / 2) { "Obstacle vertices of ${obstacle.mesh} are within 0..${mesh.positions.size / 2 - 1}" }
         }
-        SimScene.build(model, edit)
+        SimScene.build(model.toUmamo(), edit)
     }
 
     /**
@@ -148,10 +154,11 @@ object SimAuthoring {
         require(hold.isFinite() && hold in 0f..20f && release.isFinite() && release in 0f..20f) { "Hold and release must be within 0..20 seconds" }
         fun check() { if (cancelled()) throw java.util.concurrent.CancellationException("Simulation sampling cancelled") }
         check(); progress(0f)
-        val scene = SimScene.build(model, edit)
+        val umamoModel = model.toUmamo()
+        val scene = SimScene.build(umamoModel, edit)
         val fps = 60
         val dt = 1f / fps
-        val residual = scene.calibrate(model, progress = { progress(0.2f * it) }, cancelled = cancelled)
+        val residual = scene.calibrate(umamoModel, progress = { progress(0.2f * it) }, cancelled = cancelled)
         val phaseFrames = (hold * fps).toInt().coerceAtLeast(1) + (release * fps).toInt().coerceAtLeast(1)
         val total = ((edit.inputs.size + if (wind == null) 0 else 1) * phaseFrames + fps).coerceAtLeast(1)
         var completed = 0
@@ -162,7 +169,7 @@ object SimAuthoring {
             var peak = 0f
             repeat((seconds * fps).toInt().coerceAtLeast(1)) {
                 check()
-                scene.drive(model, pose, dt)
+                scene.drive(umamoModel, pose.toUmamoPose(), dt)
                 worstStretch = max(worstStretch, scene.solver.maxStretch())
                 // Motion relative to the rig: the goal is where the rig alone would put each vertex.
                 for (i in 0 until scene.state.count) peak = max(peak, hypot(scene.state.x[i] - scene.state.goalX[i], scene.state.y[i] - scene.state.goalY[i]))
@@ -176,7 +183,7 @@ object SimAuthoring {
             for (input in edit.inputs) {
                 val parameter = model.parameters.first { it.id.raw == input.parameter }
                 val high = mapOf(parameter.id to if (input.reflect) parameter.min else parameter.max)
-                scene.reset(model, emptyMap())
+                scene.reset(umamoModel, emptyMap())
                 val (heldPeak, _) = runPhase(high, hold)
                 val (releasePeak, final) = runPhase(emptyMap(), release)
                 add(buildJsonObject {
@@ -185,7 +192,7 @@ object SimAuthoring {
                 })
             }
             if (wind != null) {
-                scene.reset(model, emptyMap())
+                scene.reset(umamoModel, emptyMap())
                 scene.solver.settings = scene.solver.settings.copy(windX = wind.first, windY = wind.second)
                 val (peak, _) = runPhase(emptyMap(), hold)
                 scene.solver.settings = scene.solver.settings.copy(windX = 0f, windY = 0f)
@@ -194,8 +201,8 @@ object SimAuthoring {
             }
         }
         var restDrift = 0f
-        scene.reset(model, emptyMap())
-        repeat(fps) { check(); scene.drive(model, emptyMap(), dt); frame() }
+        scene.reset(umamoModel, emptyMap())
+        repeat(fps) { check(); scene.drive(umamoModel, emptyMap(), dt); frame() }
         check()
         val settled = scene.state.positions()
         for (i in 0 until scene.state.count) restDrift = max(restDrift, hypot(settled[i * 2] - rest[i * 2], settled[i * 2 + 1] - rest[i * 2 + 1]))
@@ -259,7 +266,7 @@ object SimAuthoring {
     ): SimBakeResult {
         val edit = requireNotNull(overlay.simEdits.firstOrNull { it.id == id }) { "Simulation not found: $id" }
         val model = unbakedModel(overlay, authored, id)
-        return SimBaker.bake(model, edit,
+        return SimBaker.bake(model.toUmamo(), edit,
             SimBaker.Options(physicsFps = overlay.physicsFps, progress = progress, cancelled = cancelled))
     }
 
@@ -290,9 +297,10 @@ object SimAuthoring {
         val edit = overlay.simEdits.firstOrNull { it.id == id } ?: return overlay to null
         if (!(autoBake ?: edit.autoBake) || !edit.enabled) return overlay to null
         val model = unbakedModel(overlay, authored, id)
-        if (edit.bake?.fingerprint == SimBake.fingerprint(model, edit)) return overlay to null
+        val umamoModel = model.toUmamo()
+        if (edit.bake?.fingerprint == SimBake.fingerprint(umamoModel, edit)) return overlay to null
         return try {
-            withBake(overlay, id, SimBaker.bake(model, edit, SimBaker.Options(physicsFps = overlay.physicsFps, previous = edit.bake?.physics, previousExtra = edit.bake?.extraPhysics.orEmpty(),
+            withBake(overlay, id, SimBaker.bake(umamoModel, edit, SimBaker.Options(physicsFps = overlay.physicsFps, previous = edit.bake?.physics, previousExtra = edit.bake?.extraPhysics.orEmpty(),
                 progress = progress, cancelled = cancelled))) to null
         } catch (failure: java.util.concurrent.CancellationException) {
             overlay to "Bake cancelled"
@@ -311,7 +319,7 @@ object SimAuthoring {
     }
 
     /** The simulated vertices of every target of [scene], world space, keyed by mesh. */
-    fun positions(scene: SimScene): Map<DrawableId, FloatArray> = scene.offsets.keys.associateWith { requireNotNull(scene.positions(it)) }
+    fun positions(scene: SimScene): Map<DrawableId, FloatArray> = scene.offsets.keys.associate { it.toRig() to requireNotNull(scene.positions(it)) }
 
     private fun round(value: Float) = kotlin.math.round(value * 100f) / 100f
 }

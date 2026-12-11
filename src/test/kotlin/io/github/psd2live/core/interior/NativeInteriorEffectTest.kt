@@ -13,8 +13,9 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
 import io.github.psd2live.document.art.*
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.*
+import io.github.psd2live.rig.model.toUmamo
 
 class NativeInteriorEffectTest {
 	@TempDir lateinit var directory: Path
@@ -127,15 +128,15 @@ class NativeInteriorEffectTest {
 		val reopened =
 			DocumentGenerators.generate(authored, overlay.copy(interiorEffects = listOf(copy)))
 		val exported = deletionExport(reopened)
-		val evaluator = CpuDeformationEvaluator()
-		val engine = PhysicsEngine(effect.groups, PhysicsEngine.ranges(model.parameters), 60f)
-		engine.settle(effect.sources.associate { it.id.raw to it.default })
+		val evaluator = RigDeformationEvaluator()
+		val engine = PhysicsEngine(effect.groups, PhysicsEngine.ranges(model.parameters.map { it.toUmamo() }), 60f)
+		engine.settle(effect.sources.associate { it.id to it.default })
 		for (i in 0..240) {
 			val values =
 				effect.sources
 					.mapIndexed { a, v ->
 						val q = (if (a == 0) sin(i * .073f) else cos(i * .051f)) * .9f
-						v.id.raw to
+						v.id to
 							(v.default + q * (if (q < 0) v.default - v.min else v.max - v.default))
 					}
 					.toMap()
@@ -168,7 +169,7 @@ class NativeInteriorEffectTest {
 			)
 		val p = original.copy(rig = base, sources = PreviewRigSources.of(base))
 		val d = base.puppet.drawables.first { it.mesh != null }
-		val evaluator = CpuDeformationEvaluator()
+		val evaluator = RigDeformationEvaluator()
 		for (dynamic in listOf(false, true)) {
 			val effect =
 				NativeInteriorAuthoring.put(
@@ -182,7 +183,7 @@ class NativeInteriorEffectTest {
 			assertTrue(effect.bindings.all { it.keys[it.neutralIndex] == 0f })
 			val values = mapOf(x.id.raw to x.default, y.id.raw to y.default)
 			val output =
-				PhysicsEngine(effect.groups, PhysicsEngine.ranges(model.parameters), 60f)
+				PhysicsEngine(effect.groups, PhysicsEngine.ranges(model.parameters.map { it.toUmamo() }), 60f)
 					.settle(values, 3f)
 			val pose = (values + output).mapKeys { ParameterId(it.key) }
 			val before = evaluator.evaluate(base.puppet, pose).worldPositions.getValue(d.id)
@@ -328,7 +329,7 @@ class NativeInteriorEffectTest {
 		assertTrue(plain.interiorEffects.isEmpty())
 		val cleared = plain.applyTo(p.baseRig.puppet)
 		assertTrue(effect.parameterIds.none { id -> cleared.parameters.any { it.id.raw == id } })
-		val kept = effect.generated.first().id.raw
+		val kept = effect.generated.first().id
 		val custom =
 			effect.groups
 				.first()
@@ -379,7 +380,7 @@ class NativeInteriorEffectTest {
 			)
 		val model =
 			base.copy(
-				parameters = base.parameters + effect.definitions,
+				parameters = base.parameters + effect.rigDefinitions,
 				drawables = base.drawables.map { if (it.id == d.id) changed else it },
 			)
 		val ownedOverride = overlay.copy(physicsEdits = listOf(effect.groups.first()))
@@ -506,7 +507,7 @@ class NativeInteriorEffectTest {
 				request(d.id.raw, false, listOf("", "")),
 			)
 		val effect = overlay.interiorEffects.single()
-		val privateInput = effect.sources.first().id
+		val privateInput = ParameterId(effect.sources.first().id)
 		val linked = base.parameterLinks.flatMapTo(HashSet()) { listOf(it.horizontal, it.vertical) }
 		val shared = base.parameters.first { it.id !in linked }.id
 		val link = buildJsonObject {
@@ -595,7 +596,7 @@ class NativeInteriorEffectTest {
 					),
 				)
 			}
-			val originalDefinition = effect.sources.first()
+			val originalDefinition = effect.rigSources.first()
 			val recreate = buildJsonObject {
 				put("op", "structure")
 				put(

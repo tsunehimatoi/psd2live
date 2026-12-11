@@ -2,12 +2,12 @@ package io.github.psd2live.core.modifier
 
 import io.github.psd2live.algorithms.binding.BindingAxes
 import io.github.psd2live.algorithms.binding.MouthFittedInputs
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.format.model.RigIR
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import org.umamo.runtime.eval.scalarAt
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.scalarAt
+import io.github.psd2live.rig.model.*
 
 /**
  * Authored visibility belongs to the host, like generated-content overrides, not to a particular
@@ -66,7 +66,7 @@ internal object MouthVisibilityCustomization {
         val originalOpacity = before.meshes.associate { it.id to it.opacity }
         val owners = targets.associateWith { it } + outlineOwners(instance,
             targets.filterTo(HashSet()) { inputs.layers.getValue(it).tag != "MOUTH_CLOSE" })
-        val model = PuppetIr.toPuppet(generated)
+        val model = RigIrMapper.fromIr(generated)
         val defaults = model.parameters.associate { it.id to it.default }
         return generated.withPuppet(model.copy(drawables = model.drawables.map { drawable ->
             val owner = owners[drawable.id.raw]
@@ -93,8 +93,8 @@ internal object MouthVisibilityCustomization {
         val values = keys.map(curve::sample)
         val axes = listOf(KeyformAxis(open, keys.toFloatArray())) +
             drawable.channelGrids[channel]?.axes.orEmpty().filter { it.parameterId != open }
-        val grid = KeyformGrid(axes, BindingAxes.coordinates(axes).map { coordinate ->
-            val pose = BindingAxes.key(axes, coordinate)
+        val grid = KeyformGrid(axes, BindingAxes.coordinates(axes.map { it.toUmamo() }).map { coordinate ->
+            val pose = BindingAxes.key(axes.map { it.toUmamo() }, coordinate).mapKeys { it.key.toRig() }
             val on = sample { if (it == open) visibleAt else pose[it] ?: rest(it) }
             val off = sample { if (it == open) hiddenAt else pose[it] ?: rest(it) }
             val opacity = values[coordinate[0]].let { if (closed) it else 1f - it }

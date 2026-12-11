@@ -3,7 +3,7 @@ package io.github.psd2live.application
 import io.github.psd2live.core.interior.issue
 import io.github.psd2live.project.WorkspaceKeyformTargetRef
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 
 /** Compose discovery and detail from an already detached query capture. */
 internal fun WorkspaceQueries.inspect(a: JsonObject): JsonObject {
@@ -91,7 +91,7 @@ internal fun WorkspaceQueries.inspect(a: JsonObject): JsonObject {
                     if (puppet != null && sim.kind == io.github.psd2live.algorithms.simulation.SimKind.CLOTH) {
                         putJsonObject("texture_direction_topology") {
                             for (id in sim.targets) drawables[id]?.mesh?.let { mesh ->
-                                put(id, io.github.psd2live.core.sim.SimTextureDirections.topology(mesh))
+                                put(id, io.github.psd2live.core.sim.SimTextureDirections.topology(mesh.toUmamo()))
                             }
                         }
                     }
@@ -102,7 +102,7 @@ internal fun WorkspaceQueries.inspect(a: JsonObject): JsonObject {
                 }) }))
                 // Glue keys are what glue_roles take.
                 put("glues", JsonArray(queries.currentPuppet()?.glues.orEmpty().map { glue -> buildJsonObject {
-                    put("key", io.github.psd2live.algorithms.simulation.glueKey(glue)); put("pairs", glue.pairs.size)
+                    put("key", io.github.psd2live.algorithms.simulation.glueKey(glue.toUmamo())); put("pairs", glue.pairs.size)
                 } }))
             }
             "settings" -> put("settings", queries.projectSettings())

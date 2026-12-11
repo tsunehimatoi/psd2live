@@ -1,8 +1,8 @@
 package io.github.psd2live.render
 
 import io.github.psd2live.document.ComponentPalette
-import org.umamo.render.eval.DeformedGeometry
-import org.umamo.runtime.model.Drawable
+import io.github.psd2live.rig.model.Drawable
+import io.github.psd2live.rig.model.RigDeformedGeometry
 import java.util.WeakHashMap
 
 /** One mesh of the wireframe guide: selected meshes draw bright, dimmed ones faint. */
@@ -31,7 +31,7 @@ internal object MeshWireframe {
 	 * The channel is passive: it draws wires alone, in each part's own colour. Points are drawn only where they can be
 	 * picked, by the editor overlay in the shared look (MeshLook), so the two never stack different dots on one mesh.
 	 */
-	fun overlay(geometry: DeformedGeometry, items: List<WireItem>, showTexture: Boolean): OverlayScene {
+	fun overlay(geometry: RigDeformedGeometry, items: List<WireItem>, showTexture: Boolean): OverlayScene {
 		if (items.isEmpty()) return OverlayScene.EMPTY
 		val lines = ArrayList<OverlayItem>(items.size * 2)
 		for (item in items) {

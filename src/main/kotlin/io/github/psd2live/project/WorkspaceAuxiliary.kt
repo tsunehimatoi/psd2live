@@ -1,7 +1,7 @@
 package io.github.psd2live.project
 
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.ParameterId
 
 /** Saved poses belong to the portable project, not to the exported rig or rig history. */
 data class ParameterSnapshot(val id: String, val number: Int, val name: String, val values: Map<ParameterId, Float>)

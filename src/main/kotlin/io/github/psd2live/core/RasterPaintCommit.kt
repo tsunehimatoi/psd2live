@@ -7,11 +7,11 @@ import io.github.psd2live.document.WorkspaceSourceLayer
 import io.github.psd2live.document.storedCanvasRect
 import io.github.psd2live.document.transform
 import kotlinx.serialization.json.*
-import org.umamo.edit.withDrawablesDeleted
+import io.github.psd2live.rig.edit.withDrawablesDeleted
 import io.github.psd2live.document.art.LayerBounds
 import io.github.psd2live.document.art.LayerRaster
 import io.github.psd2live.document.art.SourceLayer
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 import java.awt.image.BufferedImage
 import kotlin.math.abs
 

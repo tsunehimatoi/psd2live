@@ -19,8 +19,8 @@ import kotlinx.serialization.json.JsonArray
 import org.umamo.format.cmo3.Cmo3
 import org.umamo.format.cmo3.model.custom.CModelSource
 import org.umamo.interop.cmo3.Cmo3Import
-import org.umamo.runtime.model.VertexGroup
-import org.umamo.runtime.model.VertexGroupKind
+import io.github.psd2live.rig.model.VertexGroup
+import io.github.psd2live.rig.model.VertexGroupKind
 import io.github.psd2live.application.LayoutManifest
 import io.github.psd2live.application.WorkspaceSourceImporter
 import io.github.psd2live.document.PipelineConfig
@@ -40,6 +40,7 @@ import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import io.github.psd2live.rig.model.toRig
 
 class ModifierSkeletonScenario {
     @TempDir lateinit var temp: Path
@@ -239,14 +240,14 @@ class ModifierSkeletonScenario {
         val cdi = Moc3.readCdi3(Files.readString(files.single { it.toString().endsWith(".cdi3.json") }))
         assertTrue(cdi.parameters.any { it.id == "ParamArmRA" })
         val moc = Moc3.read(Files.readAllBytes(files.single { it.toString().endsWith(".moc3") }))
-        val exported = Moc3Import.fromMocDocument(moc, cdi)
+        val exported = Moc3Import.fromMocDocument(moc, cdi).toRig()
         assertTrue(exported.parameters.any { it.id.raw == "ParamArmRA" })
         val exportedArm = exported.drawables.single { it.name == puppet.drawables.single { mesh -> mesh.id.raw == arm }.name }
         assertTrue(motion(exportedArm.id.raw, "ParamArmRA", 45f, exported) > 10)
         if (preset == "modern-full" && !bindFirst) {
             val cmo = export("cmo3").single { it.toString().endsWith(".cmo3") }
             val source = Cmo3.read(Files.readAllBytes(cmo)).root as CModelSource
-            val imported = Cmo3Import.fromModelSource(source)
+            val imported = Cmo3Import.fromModelSource(source).toRig()
             assertTrue(imported.parameters.any { it.id.raw == "ParamArmRA" })
             val runtimeFile = export("p2lrt").single { it.toString().endsWith(".p2lrt") }
             System.getenv("PSD2LIVE_SKELETON_EVIDENCE")?.let {

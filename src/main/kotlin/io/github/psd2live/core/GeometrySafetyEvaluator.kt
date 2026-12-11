@@ -1,10 +1,10 @@
 package io.github.psd2live.core
 
 import kotlinx.serialization.json.*
-import org.umamo.render.eval.meshBlendState
-import org.umamo.runtime.eval.cellsByLinearIndex
-import org.umamo.runtime.eval.gridCorners
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.meshBlendStateRig
+import io.github.psd2live.rig.model.cellsByLinearIndex
+import io.github.psd2live.rig.model.gridCorners
+import io.github.psd2live.rig.model.*
 import kotlin.math.abs
 
 /** Stable machine-readable reasons returned by the Agent geometry commit gate. */
@@ -401,7 +401,7 @@ internal object GeometrySafetyEvaluator {
                     for (i in points.indices) points[i] += corner.weight * form[i]
                 }
             }
-            val blend = meshBlendState(drawable, { pose[it.raw] ?: defaults[it] ?: 0f }, { defaults[it] ?: 0f })
+            val blend = meshBlendStateRig(drawable, { pose[it.raw] ?: defaults[it] ?: 0f }, { defaults[it] ?: 0f })
             if (blend != null) {
                 for (contribution in blend.contributions) {
                     val deltas = contribution.form.positionDeltas

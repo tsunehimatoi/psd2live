@@ -8,7 +8,8 @@ import io.github.psd2live.algorithms.binding.DepthTurnMouthWarp
 import io.github.psd2live.core.modifier.ModifierAlgorithmResource
 import io.github.psd2live.document.RigModules
 import io.github.psd2live.i18n.tr
-import org.umamo.runtime.model.DeformerId
+import io.github.psd2live.rig.model.DeformerId
+import io.github.psd2live.rig.model.toUmamo
 import io.github.psd2live.document.art.SourceLayer
 import java.text.Normalizer
 import java.util.Locale
@@ -66,7 +67,7 @@ internal object RigDepthTurnSource {
             config.recipe.value(module, "turn") / 100f * config.headTurnStrength,
             config.recipe.value(module, "depth") / 100f, RigModules.turnStyle(config),
             context.faceLandmarks(config), sides(context.fittedEyes(config)?.fitting?.fits.orEmpty().keys),
-            sides(context.fittedBrows(config).keys), parentFrames, measurements, tuning.faceLeanDown, tuning.faceLeanUp,
+            sides(context.fittedBrows(config).keys), parentFrames.mapKeys { it.key.toUmamo() }, measurements, tuning.faceLeanDown, tuning.faceLeanUp,
             mouthWarp, fitted?.source, fitted?.chin ?: .6f, scaffoldMeshes,
             tr("model.deformer.meshShape", "{meshName}"), tr("model.deformer.meshTurn", "{meshName}"))
     }

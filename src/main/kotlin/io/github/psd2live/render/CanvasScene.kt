@@ -2,8 +2,8 @@ package io.github.psd2live.render
 
 import io.github.psd2live.document.CanvasViewport
 import org.jetbrains.skia.Bitmap
-import org.umamo.render.eval.DeformedGeometry
-import org.umamo.runtime.model.Drawable
+import io.github.psd2live.rig.model.Drawable
+import io.github.psd2live.rig.model.RigDeformedGeometry
 import java.awt.image.BufferedImage
 
 /** One frame for the GPU renderer to draw: its size in device pixels and the camera it is drawn with. */
@@ -37,7 +37,7 @@ internal class CanvasScene(
 	override val height: Int,
 	override val viewport: CanvasViewport,
 	val rig: RenderRigSnapshot,
-	val geometry: DeformedGeometry,
+	val geometry: RigDeformedGeometry,
 	val draws: List<ArtworkDraw>,
 	val overlay: OverlayScene = OverlayScene.EMPTY,
 	val paint: PaintScene? = null,

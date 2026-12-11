@@ -4,15 +4,15 @@ import io.github.psd2live.format.compile.GeometryEvaluator
 import io.github.psd2live.format.compile.GeometrySession
 import io.github.psd2live.format.compile.PoseGeometry
 import io.github.psd2live.format.model.RigIR
-import io.github.psd2live.bridge.PuppetIr
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.RigIrMapper
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.ParameterId
 
 /** The engine's CPU evaluator over an IR rig, for targets that bake deformation. */
 internal object IrGeometryEvaluator : GeometryEvaluator {
 	override fun open(ir: RigIR): GeometrySession {
-		val puppet = PuppetIr.toPuppet(ir)
-		val evaluator = CpuDeformationEvaluator()
+		val puppet = RigIrMapper.fromIr(ir)
+		val evaluator = RigDeformationEvaluator()
 		return object : GeometrySession {
 			override fun evaluate(parameters: Map<String, Float>): PoseGeometry {
 				val geometry = evaluator.evaluate(puppet, parameters.mapKeys { ParameterId(it.key) })

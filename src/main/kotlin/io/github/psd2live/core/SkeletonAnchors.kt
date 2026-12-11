@@ -8,8 +8,9 @@ import io.github.psd2live.core.SkeletonRig.breathId
 import io.github.psd2live.core.SkeletonRig.headRotationId
 import io.github.psd2live.core.SkeletonRig.legRoles
 import io.github.psd2live.core.SkeletonRig.legs
-import org.umamo.runtime.model.DeformerId
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.DeformerId
+import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.toRig
 
 /**
  * The deformer a limb bone with no limb parent hangs from. Bones on the head turn with the head Z
@@ -23,13 +24,13 @@ internal fun attachDeformer(model: PuppetModel, spec: SkeletonSpec, bone: Skelet
         is BoneAttachment.DeformerAnchor -> return DeformerId(anchor.id)
         is BoneAttachment.SemanticSlot -> when (anchor.slot) {
             "head.pivot" -> return headRotationId
-            "body.legs" -> return BodyStance.legsWarpId
+            "body.legs" -> return BodyStance.legsWarpId.toRig()
         }
     }
 	val lineage = generateSequence(bone) { it.parentId?.let(spec::bone) }
 	val present = model.deformers.mapTo(HashSet()) { it.id }
 	if (lineage.any { it.role == BoneRole.HEAD } && headRotationId in present) return headRotationId
-	if (lineage.any { it.role in legRoles } && BodyStance.legsWarpId in present) return BodyStance.legsWarpId
+	if (lineage.any { it.role in legRoles } && BodyStance.legsWarpId.toRig() in present) return BodyStance.legsWarpId.toRig()
 	val body = lineage.firstOrNull { it.role.body }
 	body?.let { bends[it.id] }?.let { return it }
 	return if (body?.role == BoneRole.UPPER_BODY && breathId in present) breathId else bodyId
@@ -42,7 +43,7 @@ internal fun BoneAttachment.available(model: PuppetModel): Boolean {
         is BoneAttachment.DeformerAnchor -> DeformerId(id)
         is BoneAttachment.SemanticSlot -> when (slot) {
             "head.pivot" -> headRotationId
-            "body.legs" -> BodyStance.legsWarpId
+            "body.legs" -> BodyStance.legsWarpId.toRig()
             else -> bodyId
         }
     }

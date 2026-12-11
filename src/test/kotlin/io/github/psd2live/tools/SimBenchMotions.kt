@@ -6,8 +6,8 @@ import io.github.psd2live.core.PreviewAnimationClock
 import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.core.SkeletonMotions
 import io.github.psd2live.core.sim.SimMotions
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.PuppetModel
 import kotlin.math.PI
 import kotlin.math.sin
 

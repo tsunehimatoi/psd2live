@@ -1,6 +1,6 @@
 package io.github.psd2live.core
 
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.ParameterId
 
 /** What draws the preview canvas: the official Cubism runtime on the exported moc3, or PSD2Live's own runtime on the exported `.p2lrt`. */
 enum class PreviewBackend { CUBISM, P2LRT }
@@ -41,7 +41,7 @@ data class PreviewRenderRequest(
 	/** Cubism advances its own motion, drag and physics; false renders [parameterOverrides] as the whole pose. */
 	val nativeClock: Boolean = animationEnabled,
 	val parameterOverrides: Map<ParameterId, Float>,
-	val parameterDefinitions: List<org.umamo.runtime.model.Parameter> = emptyList(),
+	val parameterDefinitions: List<io.github.psd2live.rig.model.Parameter> = emptyList(),
 	val pointerTrackingEnabled: Boolean = pointerX != 0f || pointerY != 0f,
 	val lockedParameters: Set<ParameterId> = emptySet(),
 	val frameTimeNanos: Long = System.nanoTime(),

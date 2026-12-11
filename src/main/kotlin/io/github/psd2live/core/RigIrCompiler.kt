@@ -12,7 +12,7 @@ import io.github.psd2live.format.model.Physics
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.format.model.TexturePage
 import io.github.psd2live.format.model.TileArt
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.core.modifier.RigModifierAlgorithms
 import io.github.psd2live.core.modifier.ModifierPluginCatalog
 import io.github.psd2live.core.modifier.RigModifierStack
@@ -46,7 +46,7 @@ internal object RigIrCompiler {
 				simulations: Boolean = false): RigIR {
         rig.modifierOutput?.let { output ->
             val roles = orderedParameterRoles(authoredRoles(rig, config, parameterIds(rig)) + output.parameterRoles)
-            val evaluated = PuppetIr.toIr(rig.puppet, physics = output.physics, clips = output.clips, parameterRoles = roles)
+            val evaluated = RigIrMapper.toIr(rig.puppet, physics = output.physics, clips = output.clips, parameterRoles = roles)
                 .copy(restPose = output.restPose)
             val assembled = assemble(analysis, atlas, rig, config, evaluated, authoredMeshOnly(config), tileArt, simulations = false)
             return if (simulations) assembled.copy(advanced = modifierSimulations(rig, config, output, assembled.advanced)) else assembled
@@ -57,7 +57,7 @@ internal object RigIrCompiler {
         val ids = parameterIds(exported)
         val physics = Physics(physicsGroups.map(Physics3Json::group), config.rigEdits.physicsFps.toFloat())
         val roles = generatedParameterRoles(ids, config)
-        val generated = PuppetIr.toIr(puppet, physics = physics, clips = clips(exported, config, physicsGroups, ids), parameterRoles = roles)
+        val generated = RigIrMapper.toIr(puppet, physics = physics, clips = clips(exported, config, physicsGroups, ids), parameterRoles = roles)
             .copy(restPose = legacyMouthRest(config))
         return assemble(analysis, atlas, exported, config, generated, config.meshOnly, tileArt, simulations)
     }
@@ -75,7 +75,7 @@ internal object RigIrCompiler {
                 Physics3Json.group(group)
             }
         val motions = clips(rig, config, emptyList(), available, generatePresets = false, meshOnly = meshOnly)
-        val authored = PuppetIr.toIr(rig.puppet, physics = Physics(groups, config.rigEdits.physicsFps.toFloat()),
+        val authored = RigIrMapper.toIr(rig.puppet, physics = Physics(groups, config.rigEdits.physicsFps.toFloat()),
             clips = motions, parameterRoles = authoredRoles(rig, config, available)).copy(
             restPose = (if (meshOnly) legacyMouthRest(config) else emptyMap()) + rig.authoredRestPose.filterKeys { it in available },
         )
@@ -165,7 +165,7 @@ internal object RigIrCompiler {
 			base.parameters.mapTo(HashSet()) { it.id }, base.physics.groups.mapTo(HashSet()) { it.id })
 		return AdvancedIR(
 			virtualBones = rig.modifierOutput?.advanced?.virtualBones ?: rig.authoredVirtualBones.ifEmpty {
-                bones.map { PuppetIr.deformerToIr(it) as io.github.psd2live.format.model.Deformer.Rotation }
+                bones.map { RigIrMapper.deformerToIr(it) as io.github.psd2live.format.model.Deformer.Rotation }
             },
 			simulations = sims?.simulations.orEmpty(),
 			colliders = sims?.colliders.orEmpty(),
@@ -191,7 +191,7 @@ internal object RigIrCompiler {
 
 	/** Everything [compileClips] reads besides the export switches checked before it. */
 	private data class ClipsKey(
-		val clips: List<MotionClip>, val parameters: List<org.umamo.runtime.model.Parameter>, val skeleton: SkeletonSpec?,
+		val clips: List<MotionClip>, val parameters: List<io.github.psd2live.rig.model.Parameter>, val skeleton: SkeletonSpec?,
 		val presets: Map<String, MotionPresetSettings>, val switches: List<Boolean>, val physicsDriven: Set<String>,
 		val renames: Map<String, String>, val natural: Boolean,
         val motionSources: Map<String, kotlinx.serialization.json.JsonObject>,
@@ -216,7 +216,7 @@ internal object RigIrCompiler {
 
     /** Ordinary clips can key parameters produced by the stack, which the authored input cannot resolve yet. */
     internal fun completeDeferredMotionTracks(
-        input: RigIR, output: RigIR, parameters: List<org.umamo.runtime.model.Parameter>, config: PipelineConfig,
+        input: RigIR, output: RigIR, parameters: List<io.github.psd2live.rig.model.Parameter>, config: PipelineConfig,
     ): RigIR {
         if (!config.exportMotions || config.rigEdits.motionClips.isEmpty() || authoredMeshOnly(config)) return output
         val stack = RigModifierStack.fromJson(requireNotNull(config.rigEdits.modifierStack))

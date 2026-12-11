@@ -24,7 +24,7 @@ internal object WorkspaceSidecarEdits {
     val poseOps = listOf("put", "add_group", "set_group", "delete_group", "update", "clear")
     val supported: Set<String> = (expressionOps.map { "expression_$it" } + poseOps.map { "pose_$it" }).toSet()
 
-    fun sidecars(document: WorkspaceDocument, puppet: org.umamo.runtime.model.PuppetModel?): WorkspaceSidecars {
+    fun sidecars(document: WorkspaceDocument, puppet: io.github.psd2live.rig.model.PuppetModel?): WorkspaceSidecars {
         val parameterIds = puppet?.parameters?.mapTo(LinkedHashSet()) { it.id.raw }.orEmpty()
         return WorkspaceSidecars(ModelExpressions.effective(document.rigEdits, parameterIds), document.rigEdits.expressions == null,
             document.rigEdits.pose, parameterIds, puppet?.parts?.mapTo(LinkedHashSet()) { it.id.raw }.orEmpty())
@@ -34,8 +34,8 @@ internal object WorkspaceSidecarEdits {
      * The handles [after] changed from [before]: each expression added, removed or changed, and `pose`. Expressions
      * only the rig generates are not document data, so they count once either side holds the document's list.
      */
-    fun changed(before: WorkspaceDocument, beforePuppet: org.umamo.runtime.model.PuppetModel?,
-                after: WorkspaceDocument, afterPuppet: org.umamo.runtime.model.PuppetModel?): List<String> {
+    fun changed(before: WorkspaceDocument, beforePuppet: io.github.psd2live.rig.model.PuppetModel?,
+                after: WorkspaceDocument, afterPuppet: io.github.psd2live.rig.model.PuppetModel?): List<String> {
         val expressions = if (before.rigEdits.expressions == null && after.rigEdits.expressions == null) emptyList() else {
             val old = sidecars(before, beforePuppet).expressions
             val new = sidecars(after, afterPuppet).expressions
@@ -89,7 +89,7 @@ internal object WorkspaceSidecarEdits {
     }
 
     private fun expression(mode: String, current: List<ModelExpression>, request: JsonObject,
-                           parameters: List<org.umamo.runtime.model.Parameter>): List<ModelExpression> {
+                           parameters: List<io.github.psd2live.rig.model.Parameter>): List<ModelExpression> {
         fun find(id: String) = current.firstOrNull { it.id == id } ?: throw io.github.psd2live.core.RigRefusal(io.github.psd2live.core.RigRefusal.Code.NOT_FOUND, "Expression not found: $id", "expression:$id")
         fun replaced(expression: ModelExpression) = current.map { if (it.id == expression.id) expression else it }
         fun pose(key: String) = request.getValue(key).jsonObject.mapValues { it.value.jsonPrimitive.float }
@@ -165,7 +165,7 @@ internal object WorkspaceSidecarEdits {
         return list.subList(0, at) + expression + list.subList(at, list.size)
     }
 
-    private fun entries(array: JsonArray, parameters: List<org.umamo.runtime.model.Parameter>): List<ExpressionEntry> {
+    private fun entries(array: JsonArray, parameters: List<io.github.psd2live.rig.model.Parameter>): List<ExpressionEntry> {
         val known = parameters.associateBy { it.id.raw }
         return array.map { element ->
             val entry = element.jsonObject

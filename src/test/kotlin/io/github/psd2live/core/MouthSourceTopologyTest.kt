@@ -6,7 +6,7 @@ import io.github.psd2live.core.modifier.*
 import io.github.psd2live.format.model.*
 import io.github.psd2live.project.rawConfig
 import io.github.psd2live.scenario.Characters
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.serialization.json.*
 import kotlin.test.*
 
@@ -43,7 +43,7 @@ class MouthSourceTopologyTest {
             config.copy(rigEdits = RigEditOverlay(modifierStack = stack.toJson())), ordinary.layerIdByDrawableId, materialBase = ordinary.puppet)
         val source = source(expanded)
         val scaffold = expanded.instances.first()
-        val input = ScaffoldAlgorithm().evaluate(PuppetIr.toIr(ordinary.puppet), scaffold, source.scaffoldContext(scaffold)) {}
+        val input = ScaffoldAlgorithm().evaluate(RigIrMapper.toIr(ordinary.puppet), scaffold, source.scaffoldContext(scaffold)) {}
         val upstream = listOf(ModifierUpstreamCapability("rig.scaffold", scaffold.type, scaffold.version, targets, scaffold.id,
             scaffold.config, outputAliases = scaffold.outputAliases))
         val base = expanded.instances.last()
@@ -118,7 +118,7 @@ class MouthSourceTopologyTest {
         assertTrue(RigPartFolding.foldMouth(interleaved.instances, interleaved.instances.mapTo(hashSetOf()) { it.id }).isEmpty())
         val evaluator = RigModifierAlgorithms.evaluator(source(interleaved), interleaved)
         val cache = RigModifierEvaluationCache()
-        val material = PuppetIr.toIr(ordinary.puppet)
+        val material = RigIrMapper.toIr(ordinary.puppet)
         evaluator.evaluate(material, interleaved.copy(instances = interleaved.instances.dropLast(1)), cache)
         val result = evaluator.evaluate(material, interleaved, cache)
         assertEquals(evaluator.evaluate(material, interleaved).rig, result.rig)

@@ -1,9 +1,9 @@
 package io.github.psd2live.core.modifier
 
-import io.github.psd2live.algorithms.binding.ModelIdRemap
+import io.github.psd2live.core.RigModelIdRemap
 import io.github.psd2live.core.fit.HairChain
 import io.github.psd2live.core.fit.HairKind
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 
 /** Temporary native ordinals affect the original pendulum formulas, never the public object identities. */
 internal object RigModifierChains {
@@ -25,7 +25,7 @@ internal object RigModifierChains {
     data class Owned(val binding: Binding, val owner: String, val aliases: Map<String, String>)
     data class Projection(val model: PuppetModel, val chains: List<Owned>)
 
-    fun normalize(model: PuppetModel, chains: List<Binding>) = ModelIdRemap(
+    fun normalize(model: PuppetModel, chains: List<Binding>) = RigModelIdRemap(
         deformers = chains.associate { DeformerId(it.native.warpId) to it.warp },
         parameters = chains.flatMap { it.parameters.entries }.associate { ParameterId(it.key) to it.value },
     ).model(model)
@@ -52,7 +52,7 @@ internal object RigModifierChains {
         return cache.getOrPut(owners) {
             val all = chains.flatMapTo(HashSet()) { it.parameters.values }
             val kept = model.parameters.filter { it.id !in all || it.id in mappings }.mapTo(HashSet()) { it.id }
-            Projection(ModelIdRemap(parameters = mappings).model(restrict(model, kept)), owners)
+            Projection(RigModelIdRemap(parameters = mappings).model(restrict(model, kept)), owners)
         }
     }
 }

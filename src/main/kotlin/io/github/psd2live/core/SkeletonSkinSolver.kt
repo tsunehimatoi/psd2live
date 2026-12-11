@@ -17,22 +17,22 @@ import io.github.psd2live.core.SkeletonRig.keysOf
 import io.github.psd2live.core.SkeletonRig.skinBones
 import io.github.psd2live.core.SkeletonRig.worlds
 import kotlin.math.abs
-import org.umamo.runtime.eval.colorAt
-import org.umamo.runtime.eval.meshGridDefaultDeltas
-import org.umamo.runtime.eval.scalarAt
-import org.umamo.runtime.model.BlendShapeBinding
-import org.umamo.runtime.model.DeformerId
-import org.umamo.runtime.model.Drawable
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.DrawableMesh
-import org.umamo.runtime.model.FormChannel
-import org.umamo.runtime.model.KeyformAxis
-import org.umamo.runtime.model.KeyformCell
-import org.umamo.runtime.model.KeyformGrid
-import org.umamo.runtime.model.MeshDeltaForm
-import org.umamo.runtime.model.MeshForm
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.colorAt
+import io.github.psd2live.rig.model.meshGridDefaultDeltas
+import io.github.psd2live.rig.model.scalarAt
+import io.github.psd2live.rig.model.BlendShapeBinding
+import io.github.psd2live.rig.model.DeformerId
+import io.github.psd2live.rig.model.Drawable
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.DrawableMesh
+import io.github.psd2live.rig.model.FormChannel
+import io.github.psd2live.rig.model.KeyformAxis
+import io.github.psd2live.rig.model.KeyformCell
+import io.github.psd2live.rig.model.KeyformGrid
+import io.github.psd2live.rig.model.MeshDeltaForm
+import io.github.psd2live.rig.model.MeshForm
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.PuppetModel
 
 /**
  * Re-homes one mesh under its proximal covered joint (or the best geometric fallback) and bakes the rest of its limb into
@@ -293,7 +293,7 @@ internal fun skinDrawable(
                 else -> 0f
             }
         }
-        org.umamo.runtime.model.VertexGroup(bone.id, drawableId, org.umamo.runtime.model.VertexGroupKind.BONE, weights)
+        io.github.psd2live.rig.model.VertexGroup(bone.id, drawableId, io.github.psd2live.rig.model.VertexGroupKind.BONE, weights)
     }
     return base.copy(drawables = base.drawables.map { if (it.id == drawableId) posed else it }, vertexGroups = groups)
 }

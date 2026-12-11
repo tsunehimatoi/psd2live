@@ -5,8 +5,8 @@ import io.github.psd2live.algorithms.motion.*
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.*
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -47,7 +47,7 @@ class ObjectOpsTest {
 		put("op", RigObjectPaste.OP); putJsonArray("sources") { sources.forEach { add(it) } }
 	}.extra()
 
-	private fun world(model: PuppetModel, value: Float) = CpuDeformationEvaluator().evaluate(model, mapOf(p to value)).worldPositions
+	private fun world(model: PuppetModel, value: Float) = RigDeformationEvaluator().evaluate(model, mapOf(p to value)).worldPositions
 
 	@Test fun pasteCopiesADeformerWithItsSubtreeAndPointsReferencesAtTheCopies() {
 		val model = fixture()
@@ -118,7 +118,7 @@ class ObjectOpsTest {
 		val group = converted.parameterTree.single() as ParameterNode.Group
 		assertEquals("GroupArm", group.id.raw); assertEquals(ParameterNode.Param(ParameterId("ParamArm")), group.children.single())
 		for (value in listOf(0f, 1f)) {
-			val before = world(model, value); val after = CpuDeformationEvaluator().evaluate(converted, mapOf(ParameterId("ParamArm") to value)).worldPositions
+			val before = world(model, value); val after = RigDeformationEvaluator().evaluate(converted, mapOf(ParameterId("ParamArm") to value)).worldPositions
 			assertTrue(before.getValue(DrawableId("a")).contentEquals(after.getValue(DrawableId("ArtMeshArm"))))
 		}
 		val taken = assertFailsWith<IllegalArgumentException> {

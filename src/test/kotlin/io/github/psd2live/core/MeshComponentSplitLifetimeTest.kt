@@ -13,7 +13,7 @@ import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.document.WorkspaceSourceLayer
 import kotlinx.coroutines.*
 import io.github.psd2live.document.art.*
-import org.umamo.runtime.model.DrawableMesh
+import io.github.psd2live.rig.model.DrawableMesh
 import kotlin.test.*
 
 class MeshComponentSplitLifetimeTest {

@@ -3,10 +3,13 @@ package io.github.psd2live.core
 import io.github.psd2live.algorithms.binding.BindingFrames
 import io.github.psd2live.algorithms.binding.GeometryResidual
 import io.github.psd2live.format.model.*
-import io.github.psd2live.bridge.PuppetIr
-import org.umamo.edit.VertexSource
-import org.umamo.runtime.model.DrawableId
+import io.github.psd2live.rig.model.RigIrMapper
+import io.github.psd2live.rig.edit.VertexSource
+import io.github.psd2live.rig.model.DrawableId
 import kotlin.test.*
+import io.github.psd2live.rig.edit.toUmamo
+import io.github.psd2live.rig.model.toRig
+import io.github.psd2live.rig.model.toUmamo
 
 class BindingGeometryPrecisionTest {
     private fun source(): RigIR {
@@ -22,25 +25,28 @@ class BindingGeometryPrecisionTest {
 
     @Test fun identicalMappingsAndZeroCorrectionsPreserveAuthoredFloatBits() {
         val input = source()
-        val puppet = PuppetIr.toPuppet(input)
+        val puppet = RigIrMapper.fromIr(input)
         val id = DrawableId("mesh")
-        assertEquals(input.meshes, PuppetIr.toIr(BindingFrames.carriedToParent(puppet, puppet, id)).meshes)
+        assertEquals(input.meshes, RigIrMapper.toIr(BindingFrames.carriedToParent(puppet.toUmamo(), puppet.toUmamo(), id.toUmamo()).toRig()).meshes)
         val sources = (0 until 3).map(VertexSource::FromOld)
         val neutral = puppet.copy(drawables = puppet.drawables.map { it.copy(geometryGrid = null) })
-        assertSame(puppet.drawables.single().geometryGrid,
-            GeometryResidual.geometry(puppet, neutral, neutral, id, sources, sources) {})
+        val umamoPuppet = puppet.toUmamo()
+        val umamoNeutral = neutral.toUmamo()
+        val umamoSources = sources.map { it.toUmamo() }
+        assertSame(umamoPuppet.drawables.single().geometryGrid,
+            GeometryResidual.geometry(umamoPuppet, umamoNeutral, umamoNeutral, id.toUmamo(), umamoSources, umamoSources) {})
     }
 
     @Test fun nonzeroGeneratedCorrectionStillChangesTheAuthoredGrid() {
-        val puppet = PuppetIr.toPuppet(source())
+        val puppet = RigIrMapper.fromIr(source())
         val neutral = puppet.copy(drawables = puppet.drawables.map { it.copy(geometryGrid = null) })
         val shifted = neutral.copy(drawables = neutral.drawables.map { drawable ->
             val mesh = requireNotNull(drawable.mesh)
-            drawable.copy(mesh = org.umamo.runtime.model.DrawableMesh(
+            drawable.copy(mesh = io.github.psd2live.rig.model.DrawableMesh(
                 mesh.positions.copyOf().apply { this[0] += .25f }, mesh.uvs, mesh.indices))
         })
         val sources = (0 until 3).map(VertexSource::FromOld)
-        val result = assertNotNull(GeometryResidual.geometry(puppet, neutral, shifted, DrawableId("mesh"), sources, sources) {})
+        val result = assertNotNull(geometryResidualGeometryRig(puppet, neutral, shifted, DrawableId("mesh"), sources, sources) {})
         assertEquals(.25f, result.cells.first().form.positionDeltas[0], .000001f)
         assertEquals(.250001f, result.cells.last().form.positionDeltas[0], .000001f)
     }

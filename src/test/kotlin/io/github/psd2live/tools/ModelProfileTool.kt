@@ -1,4 +1,5 @@
 package io.github.psd2live.tools
+import io.github.psd2live.rig.model.toRig
 
 import org.umamo.format.cmo3.Cmo3
 import org.umamo.format.cmo3.model.custom.CModelSource
@@ -9,16 +10,16 @@ import org.umamo.format.cmo3.model.gen.CPhysicsOutput
 import org.umamo.format.cmo3.model.gen.CPhysicsSettingsSource
 import org.umamo.format.cmo3.model.gen.CPhysicsSettingsSourceSet
 import org.umamo.interop.cmo3.Cmo3Import
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.render.eval.DeformedGeometry
-import org.umamo.runtime.model.Deformer
-import org.umamo.runtime.model.DeformerId
-import org.umamo.runtime.model.Drawable
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.OrgChild
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.Part
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.RigDeformedGeometry
+import io.github.psd2live.rig.model.Deformer
+import io.github.psd2live.rig.model.DeformerId
+import io.github.psd2live.rig.model.Drawable
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.OrgChild
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.Part
+import io.github.psd2live.rig.model.PuppetModel
 import java.awt.Color
 import java.awt.RenderingHints
 import java.awt.image.BufferedImage
@@ -56,7 +57,7 @@ class ModelProfileTool {
 		val out = output("model-profile")
 		for (file in files) {
 			val source = Cmo3.read(file).root as CModelSource
-			val model = Cmo3Import.fromModelSource(source)
+			val model = Cmo3Import.fromModelSource(source).toRig()
 			File(out, file.nameWithoutExtension + ".txt").writeText(describe(model))
 			silhouettes(model, File(out, file.nameWithoutExtension + ".png"))
 			File(out, file.nameWithoutExtension + "-physics.txt").writeText(physics(source))
@@ -88,7 +89,7 @@ class ModelProfileTool {
 
 	/** The band profile of [model] (see the class). World y points up. */
 	private fun profile(model: PuppetModel): String = buildString {
-		val evaluator = CpuDeformationEvaluator()
+		val evaluator = RigDeformationEvaluator()
 		val rest = evaluator.evaluate(model, emptyMap()).worldPositions
 		var top = -Float.MAX_VALUE
 		var bottom = Float.MAX_VALUE
@@ -131,7 +132,7 @@ class ModelProfileTool {
 		val deformers = model.deformers.associateBy { it.id }
 		val children = model.deformers.groupBy { it.parent }
 		val drawablesUnder = model.drawables.groupBy { it.parentDeformerId }
-		val evaluator = CpuDeformationEvaluator()
+		val evaluator = RigDeformationEvaluator()
 		val rest = evaluator.evaluate(model, emptyMap()).worldPositions
 		fun descendants(id: DeformerId): List<Drawable> = drawablesUnder[id].orEmpty() + children[id].orEmpty().flatMap { descendants(it.id) }
 		fun bounds(drawables: List<Drawable>): String {
@@ -209,7 +210,7 @@ class ModelProfileTool {
 
 	/** Flat silhouettes over Body X x Body Y at -10, 0, 10 on the grey rest pose, each top-level part its own colour. */
 	private fun silhouettes(model: PuppetModel, file: File) {
-		val evaluator = CpuDeformationEvaluator()
+		val evaluator = RigDeformationEvaluator()
 		val partOf = HashMap<DrawableId, String>()
 		fun visit(part: Part, top: String) {
 			for (child in part.children) when (child) {
@@ -247,7 +248,7 @@ class ModelProfileTool {
 			fun px(v: Float) = ox + 10 + (v - l) * scale
 			// World y points up.
 			fun py(v: Float) = oy + cellH * 0.02f + (b - v) * scale
-			fun draw(geometry: DeformedGeometry, color: (Drawable) -> Color) {
+			fun draw(geometry: RigDeformedGeometry, color: (Drawable) -> Color) {
 				for (d in shown.sortedBy { geometry.drawOrder[it.id] ?: 500f }) {
 					val p = geometry.worldPositions[d.id] ?: continue
 					if ((geometry.opacity[d.id] ?: 1f) < 0.05f) continue

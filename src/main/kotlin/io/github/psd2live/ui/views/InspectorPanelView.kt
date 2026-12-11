@@ -69,24 +69,24 @@ import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
-import org.umamo.edit.withDeformerPart
-import org.umamo.edit.withDeformerQuadTransform
-import org.umamo.edit.withDrawableDrawOrder
-import org.umamo.edit.withOrgChildMoved
+import io.github.psd2live.rig.edit.withDeformerPart
+import io.github.psd2live.rig.edit.withDeformerQuadTransform
+import io.github.psd2live.rig.edit.withDrawableDrawOrder
+import io.github.psd2live.rig.edit.withOrgChildMoved
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.buildJsonObject
-import org.umamo.runtime.model.BlendMode
-import org.umamo.runtime.model.ColorRgb
-import org.umamo.runtime.model.DeformPath
-import org.umamo.runtime.model.Deformer
-import org.umamo.runtime.model.DeformerId
-import org.umamo.runtime.model.Drawable
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.OrgChild
-import org.umamo.runtime.model.PartId
+import io.github.psd2live.rig.model.BlendMode
+import io.github.psd2live.rig.model.ColorRgb
+import io.github.psd2live.rig.model.DeformPath
+import io.github.psd2live.rig.model.Deformer
+import io.github.psd2live.rig.model.DeformerId
+import io.github.psd2live.rig.model.Drawable
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.OrgChild
+import io.github.psd2live.rig.model.PartId
 import kotlin.math.roundToInt
 import io.github.psd2live.ui.theme.handCursor
 import androidx.compose.animation.core.tween
@@ -383,7 +383,7 @@ internal fun InspectorSectionBox(
 
 /** Generated overrides that did not apply as recorded, localized from their kind and reason codes. */
 @Composable
-private fun GeneratedOverrideIssueList(issues: List<GeneratedOverrideIssue>, puppet: org.umamo.runtime.model.PuppetModel) {
+private fun GeneratedOverrideIssueList(issues: List<GeneratedOverrideIssue>, puppet: io.github.psd2live.rig.model.PuppetModel) {
     val colors = LocalToolColors.current
     val typography = LocalToolTypography.current
     InspectorSectionBox(tr("inspector.overrides.title")) {

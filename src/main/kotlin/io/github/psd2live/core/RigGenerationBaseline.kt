@@ -3,7 +3,7 @@ package io.github.psd2live.core
 import io.github.psd2live.document.*
 import io.github.psd2live.document.WorkspaceSettingsCodec
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.PuppetModel
 
 /** Earlier journal entries always replay against the generation rules under which they were authored. */
 internal object RigGenerationBaseline {

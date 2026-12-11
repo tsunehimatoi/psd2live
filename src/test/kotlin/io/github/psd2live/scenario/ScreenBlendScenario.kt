@@ -6,8 +6,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.io.TempDir
 import io.github.psd2live.document.art.LayerBlend
 import io.github.psd2live.codec.psd.PsdReader
-import org.umamo.runtime.model.BlendMode
-import org.umamo.runtime.model.DrawableId
+import io.github.psd2live.rig.model.BlendMode
+import io.github.psd2live.rig.model.DrawableId
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test

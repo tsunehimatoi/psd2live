@@ -1,14 +1,14 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
-import org.umamo.edit.withDrawablesDeleted
+import io.github.psd2live.rig.edit.withDrawablesDeleted
 import io.github.psd2live.document.art.SourceArt
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.core.legacy.RigGenerationFrames
 import io.github.psd2live.core.legacy.RigGenerationMigration
 import io.github.psd2live.core.legacy.ArtPrimitiveReplay
@@ -51,7 +51,7 @@ internal object RigRegenerationCheckpoint {
 		val (old, seen) = ArtPrimitiveReplay.withVersion1Parts(current.baseRig.resolvedPuppet().reboundTo(base.puppet.atlas, base.puppet.sources),
 			current.baseRig.primitiveSkins, base.resolvedPuppet(records.filter(ArtPrimitiveV2::isV2)), base.primitiveSkins, records)
 		val previous = RigMeshSeed.previous(old, after)
-		if (PuppetIr.toIr(previous) == PuppetIr.toIr(seen)) return null
+		if (RigIrMapper.toIr(previous) == RigIrMapper.toIr(seen)) return null
 		checkpoint()
 		val record = merged(named(previous, records), named(seen, records), current.authored, base,
 			bindingKey, seen, records, checkpoint).record
@@ -146,7 +146,7 @@ internal object RigRegenerationCheckpoint {
 			base.resolvedPuppet(journal.subList(0, index).filter(ArtPrimitiveV2::isV2)), base.primitiveSkins, journal.subList(0, index),
 			replayOnPrevious = false)
 		val repair = RigMergeRepair.repaired(overlay, current.authored.rig.puppet, atlas, sources, ::named, checkpoint)
-		if (repair == null && PuppetIr.toIr(previous) == PuppetIr.toIr(now)) return null
+		if (repair == null && RigIrMapper.toIr(previous) == RigIrMapper.toIr(now)) return null
 		checkpoint()
 		val authored = repair?.let { current.authored.copy(rig = current.authored.rig.copy(puppet = it.authored)) } ?: current.authored
 		val merged = merged(named(previous, journal), named(now, journal), authored, base, bindingKey,

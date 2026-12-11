@@ -20,6 +20,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import io.github.psd2live.rig.model.toRig
 
 /** A mouth drawn in layers: each layer follows the lips its own way, and the names that say which layer is which. */
 class MouthLayersTest {
@@ -258,9 +259,9 @@ class MouthLayersTest {
 		assertEquals(0f, companion.opacity)
 		assertTrue(companion.maskedBy.isEmpty())
 		assertTrue(tongue.maskedBy.isNotEmpty())
-		val binding = companion.blendShapes.single { it.parameterId == MouthRig.TONGUE_OUT }
+		val binding = companion.blendShapes.single { it.parameterId == MouthRig.TONGUE_OUT.toRig() }
 		assertTrue(binding.forms.filterNotNull().all { it.opacity > 0f })
-		assertTrue(tongue.channelGrids.gridsByChannel[org.umamo.runtime.model.FormChannel.OPACITY]?.axes?.none { it.parameterId == StandardParameters.MOUTH_OPEN } != false)
+		assertTrue(tongue.channelGrids.gridsByChannel[io.github.psd2live.rig.model.FormChannel.OPACITY]?.axes?.none { it.parameterId == StandardParameters.MOUTH_OPEN } != false)
 		val rebuilt = PSD2LivePipeline().buildPreview(source, preview.config)
 		assertEquals(rig.copiedDrawableIds, rebuilt.rig.copiedDrawableIds)
 		val files = linkedMapOf<String, ByteArray>()
@@ -309,9 +310,9 @@ class MouthLayersTest {
 		assertEquals(listOf(opening.id), interiorTongue.maskedBy, "The fitted plugin must retain the interior aperture")
 
 		assertTrue(companion.id.raw in preview.rig.copiedDrawableIds)
-		val evaluator = org.umamo.render.eval.CpuDeformationEvaluator()
+		val evaluator = io.github.psd2live.rig.model.RigDeformationEvaluator()
 		val rest = evaluator.evaluate(preview.rig.puppet, emptyMap())
-		val extended = evaluator.evaluate(preview.rig.puppet, mapOf(MouthRig.TONGUE_OUT to 1f))
+		val extended = evaluator.evaluate(preview.rig.puppet, mapOf(MouthRig.TONGUE_OUT.toRig() to 1f))
 		assertEquals(0f, rest.opacity.getValue(companion.id))
 		assertTrue(extended.opacity.getValue(companion.id) > 0f)
 		assertTrue(!rest.worldPositions.getValue(companion.id).contentEquals(extended.worldPositions.getValue(companion.id)))
@@ -323,7 +324,7 @@ class MouthLayersTest {
 		val swapTeeth = (drawn("swap-teeth", 16, 20, 48, 30).source as WorkspaceSourceLayer).copy(name = "上牙", order = 2, opacity = 0f)
 		val source = io.github.psd2live.document.WorkspaceSourceArt(64, 64, listOf(visibleBase, swapOpen, swapTeeth), emptyList())
 		val preview = PSD2LivePipeline().buildPreview(source, PipelineConfig(atlasSize = 256, generatePhysics = false, exportMoc3 = false))
-		val evaluator = org.umamo.render.eval.CpuDeformationEvaluator()
+		val evaluator = io.github.psd2live.rig.model.RigDeformationEvaluator()
 		val open = evaluator.evaluate(preview.rig.puppet, mapOf(StandardParameters.MOUTH_OPEN to 1f))
 		for (id in listOf("swap-open", "swap-teeth")) {
 			val drawable = preview.rig.puppet.drawables.single { preview.rig.layerIdByDrawableId[it.id.raw] == id }
@@ -405,7 +406,7 @@ class MouthLayersTest {
 		val source = io.github.psd2live.document.WorkspaceSourceArt(64, 64, listOf(cavity, seam), emptyList())
 		val preview = PSD2LivePipeline().buildPreview(source, PipelineConfig(atlasSize = 256, generatePhysics = false, exportMoc3 = false))
 		val seamDrawable = preview.rig.puppet.drawables.single { preview.rig.layerIdByDrawableId[it.id.raw] == "seam" }
-		val evaluator = org.umamo.render.eval.CpuDeformationEvaluator()
+		val evaluator = io.github.psd2live.rig.model.RigDeformationEvaluator()
 		assertEquals(1f, evaluator.evaluate(preview.rig.puppet, emptyMap()).opacity.getValue(seamDrawable.id))
 		assertEquals(0f, evaluator.evaluate(preview.rig.puppet, mapOf(StandardParameters.MOUTH_OPEN to 0.5f)).opacity.getValue(seamDrawable.id))
 	}

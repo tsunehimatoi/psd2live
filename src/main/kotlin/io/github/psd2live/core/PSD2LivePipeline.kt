@@ -19,16 +19,18 @@ import io.github.psd2live.codec.psd.PsdReader
 import org.umamo.interop.ExportNotice
 import org.umamo.interop.cmo3.Cmo3Conversion
 import org.umamo.interop.cmo3.Cmo3Import
-import org.umamo.interop.cmo3FileFormatVersion
-import org.umamo.interop.cmo3TargetVersionNo
-import org.umamo.interop.mocVersion
 import org.umamo.interop.moc3.Moc3Sidecars
 import org.umamo.interop.moc3.import.Moc3Import
-import org.umamo.render.canvasToParentSpaceFor
-import org.umamo.render.restMeshesToCanvasSpace
-import org.umamo.runtime.model.PuppetModel
-import org.umamo.runtime.model.DrawableId
-import org.umamo.edit.withDrawablesDeleted
+import io.github.psd2live.rig.edit.withDrawablesDeleted
+import io.github.psd2live.rig.model.DeformerId
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.cmo3FileFormatVersionRig
+import io.github.psd2live.rig.model.cmo3TargetVersionNoRig
+import io.github.psd2live.rig.model.mocVersionRig
+import io.github.psd2live.rig.model.restMeshesToCanvasSpaceRig
+import io.github.psd2live.rig.model.toRig
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
@@ -528,7 +530,7 @@ class PSD2LivePipeline {
 					parentOverrides = emptyMap(), generationSource = null, meshSource = null, deletedLayerIds = emptySet(),
 					rigEdits = RigEditOverlay.Empty.copy(splitDrawableIds = stableIds.filterKeys { it in customLayers }.mapValues { it.value.raw }))
 				val neutral = buildPreview(source, neutralConfig, progress).rig
-				val parents = custom.associate { it.getValue("id").jsonPrimitive.content to org.umamo.runtime.model.DeformerId(it.getValue("parent").jsonPrimitive.content) }
+				val parents = custom.associate { it.getValue("id").jsonPrimitive.content to DeformerId(it.getValue("parent").jsonPrimitive.content) }
 				RasterMeshPlacement.underParents(neutral, current.rig.puppet, { parents[it.raw] }) { progress.update("Preparing parent-space mesh", 0.5) }
 			}
 			creations.associate { command ->
@@ -734,9 +736,9 @@ class PSD2LivePipeline {
 		val physics = PhysicsCatalog.active(model)
 		val cleaned = io.github.psd2live.core.interior.InteriorLifecycle.exportModel(rig.puppet, config.rigEdits, physics)
 		val idWarnings = RigIdCheck.checked(generatedLabel, cleaned)
-		val restPose = rig.modifierOutput?.restPose?.mapKeys { org.umamo.runtime.model.ParameterId(it.key) }
+		val restPose = rig.modifierOutput?.restPose?.mapKeys { ParameterId(it.key) }
             ?: if (imported) emptyMap() else mapOf(StandardParameters.MOUTH_OPEN to 1.0f)
-		val exportPuppet = restMeshesToCanvasSpace(cleaned, restPose)
+		val exportPuppet = restMeshesToCanvasSpaceRig(cleaned, restPose)
 		val outputRoot = outputDirectory.toAbsolutePath().normalize()
 		Files.createDirectories(outputRoot)
 		val files = mutableListOf<ExportedFile>()
@@ -748,7 +750,7 @@ class PSD2LivePipeline {
 			for (file in runtimeBundle.assets) files += writeContained(outputRoot, file.path, file.bytes)
 			warnings += runtimeReport.notices.map { noticeText("MOC3", it) }
 			val mocBytes = runtimeBundle.assets.first { it.path.endsWith(".moc3") }.bytes
-			val reimported = Moc3Import.fromMocDocument(Moc3.read(mocBytes), null)
+			val reimported = Moc3Import.fromMocDocument(Moc3.read(mocBytes), null).toRig()
 			warnings += validateRigShape("MOC3", exportPuppet, reimported)
 			val moc3Label = tr("validation.moc3Readback")
 			val mocNeutral = RigIntegrityValidator.validateNeutralPose(moc3Label, reimported, rig.sourceBoundsByDrawableId)
@@ -771,8 +773,8 @@ class PSD2LivePipeline {
 			cmo3.can3(ir, cmo3Options, converted)?.let { files += writeContained(outputRoot, "$baseName.can3", it) }
 			warnings += cmo3.can3Losses(ir, cmo3Options).map { "CAN3: ${it.objectId}: ${it.note}" }
 			val source = Cmo3.read(bytes).root as? CModelSource ?: error(tr("error.cmo3Root"))
-			val reimported = Cmo3Import.fromModelSource(source)
-			warnings += validateRigShape("CMO3", converted.puppet, reimported)
+			val reimported = Cmo3Import.fromModelSource(source).toRig()
+			warnings += validateRigShape("CMO3", converted.puppet.toRig(), reimported)
 			val cmo3Label = tr("validation.cmo3Readback")
 			val cmoNeutral = RigIntegrityValidator.validateNeutralPose(cmo3Label, reimported, rig.sourceBoundsByDrawableId)
 			warnings += cmoNeutral.warnings
@@ -825,12 +827,12 @@ class PSD2LivePipeline {
 
 	/** The export settings of [config] as the moc3 target's options. */
 	internal fun moc3ExportOptions(baseName: String, config: PipelineConfig): io.github.psd2live.format.compile.ExportOptions {
-		val options = config.moc3ExportOptions()
+		val pixelsPerUnit = config.exportPixelsPerUnit?.takeIf { it > 0f }
 		return io.github.psd2live.format.compile.ExportOptions(baseName, settings = buildMap {
-			put("hidden_parts", options.exportHiddenParts.toString()); put("hidden_meshes", options.exportHiddenDrawables.toString())
-			put("guide_parts", options.exportGuideImageParts.toString()); put("physics", options.includePhysics.toString())
-			put("user_data", options.includeUserData.toString()); put("display_info", options.includeDisplayInfo.toString())
-			options.pixelsPerUnitOverride?.let { put("pixels_per_unit", it.toString()) }
+			put("hidden_parts", config.exportHiddenParts.toString()); put("hidden_meshes", config.exportHiddenDrawables.toString())
+			put("guide_parts", config.exportGuideImageParts.toString()); put("physics", config.exportIncludePhysics.toString())
+			put("user_data", config.exportIncludeUserData.toString()); put("display_info", config.exportIncludeDisplayInfo.toString())
+			pixelsPerUnit?.let { put("pixels_per_unit", it.toString()) }
 		})
 	}
 
@@ -931,9 +933,9 @@ class PSD2LivePipeline {
 		  "model": ${quote(baseName)},
 		  "generator": "PSD2Live ${AppVersion.value}",
 		  "runtimeTarget": ${quote(rig.puppet.runtimeTarget.name)},
-		  "mocVersion": ${rig.puppet.runtimeTarget.mocVersion().byteValue},
-		  "cmo3TargetVersionNo": ${rig.puppet.runtimeTarget.cmo3TargetVersionNo()},
-		  "cmo3FileFormatVersion": ${quote(rig.puppet.runtimeTarget.cmo3FileFormatVersion())},
+		  "mocVersion": ${rig.puppet.runtimeTarget.mocVersionRig().byteValue},
+		  "cmo3TargetVersionNo": ${rig.puppet.runtimeTarget.cmo3TargetVersionNoRig()},
+		  "cmo3FileFormatVersion": ${quote(rig.puppet.runtimeTarget.cmo3FileFormatVersionRig())},
 		  "canvas": {"width":${analysis.source.widthPx},"height":${analysis.source.heightPx}},
 		  "config": {"atlasSize":${config.atlasSize},"meshSpacing":${config.meshSpacing},"headTurnStrength":${config.headTurnStrength},"bodyStrength":${config.bodyStrength},"meshOnly":${config.meshOnly},"generateDeformers":${config.generateDeformers},"exportMotions":${config.exportMotions}},
 		  "faceRig": {"algorithm":"perspective-parallelogram-nine-pose-v2","angleX":[-45,0,45],"angleY":[-30,0,30],"initialAngleZ":${rig.initialHeadAngleZ},"centerX":${rig.faceCenterX},"centerY":${rig.faceCenterY},"radiusX":${rig.faceRadiusX},"radiusY":${rig.faceRadiusY}},

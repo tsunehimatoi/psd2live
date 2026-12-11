@@ -1,4 +1,5 @@
 package io.github.psd2live.tools
+import io.github.psd2live.rig.model.toRig
 
 import io.github.psd2live.core.RigCheckpoint
 import io.github.psd2live.document.RigEditOverlay
@@ -47,7 +48,7 @@ class Cmo3ImportScenario {
 				"the imported layer did not take its material's new pixels" }
 			reopen()
 			val written = export("cmo3").single { it.toString().endsWith(".cmo3") }
-			val readBack = step("read the cmo3 back") { Cmo3Import.fromModelSource(Cmo3.read(Files.readAllBytes(written)).root as CModelSource) }
+			val readBack = step("read the cmo3 back") { Cmo3Import.fromModelSource(Cmo3.read(Files.readAllBytes(written)).root as CModelSource).toRig() }
 			exportMatchesEditor(this, readBack, "cmo3")
 		}
 	}

@@ -110,8 +110,8 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.hypot
-import org.umamo.runtime.model.DrawableId
-import org.umamo.edit.MeshTopology
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.edit.MeshTopology
 import io.github.psd2live.ui.theme.Motion
 import io.github.psd2live.ui.theme.handCursor
 import io.github.psd2live.ui.views.simulation.drawSimulationObstacles
@@ -2563,14 +2563,14 @@ private fun SimulateModeExtras(editor: CanvasEditor, focus: () -> Unit) {
 }
 
 /** One colour per vertex group kind, shared by the mode strip and the canvas. */
-internal fun vertexGroupKindColor(kind: org.umamo.runtime.model.VertexGroupKind): Color = when (kind) {
-    org.umamo.runtime.model.VertexGroupKind.PIN -> Color(0xFFE0564B)
-    org.umamo.runtime.model.VertexGroupKind.STIFFNESS -> Color(0xFF5B8DEF)
-    org.umamo.runtime.model.VertexGroupKind.MASS -> Color(0xFFB07BE0)
-    org.umamo.runtime.model.VertexGroupKind.DAMPING -> Color(0xFF3FBCD6)
-    org.umamo.runtime.model.VertexGroupKind.WIND -> Color(0xFF7FD4F0)
-    org.umamo.runtime.model.VertexGroupKind.BONE -> Color(0xFFEAC569)
-    org.umamo.runtime.model.VertexGroupKind.GOAL -> Color(0xFF3FC46B)
+internal fun vertexGroupKindColor(kind: io.github.psd2live.rig.model.VertexGroupKind): Color = when (kind) {
+    io.github.psd2live.rig.model.VertexGroupKind.PIN -> Color(0xFFE0564B)
+    io.github.psd2live.rig.model.VertexGroupKind.STIFFNESS -> Color(0xFF5B8DEF)
+    io.github.psd2live.rig.model.VertexGroupKind.MASS -> Color(0xFFB07BE0)
+    io.github.psd2live.rig.model.VertexGroupKind.DAMPING -> Color(0xFF3FBCD6)
+    io.github.psd2live.rig.model.VertexGroupKind.WIND -> Color(0xFF7FD4F0)
+    io.github.psd2live.rig.model.VertexGroupKind.BONE -> Color(0xFFEAC569)
+    io.github.psd2live.rig.model.VertexGroupKind.GOAL -> Color(0xFF3FC46B)
 }
 
 /**
@@ -2909,7 +2909,7 @@ internal fun SkeletonPoseLayer(editor: CanvasEditor, viewport: CanvasViewport, p
         if (showWeights) SkeletonPoseTool.weights(model, spec) else emptyMap()
     }
     val deformed = remember(model, pose, showWeights) {
-        if (showWeights) org.umamo.render.eval.CpuDeformationEvaluator().evaluate(model, pose).worldPositions else emptyMap()
+        if (showWeights) io.github.psd2live.rig.model.RigDeformationEvaluator().evaluate(model, pose).worldPositions else emptyMap()
     }
     Canvas(Modifier.fillMaxSize()) {
         fun screen(x: Float, y: Float) = Offset(viewport.x(x).toFloat(), (viewport.offsetY + y * viewport.scale).toFloat())
@@ -3101,9 +3101,9 @@ private fun DrawScope.drawPaintSelectionOverlays(editor: CanvasEditor, viewport:
 }
 
 /** [MeshTopology.uniqueEdges] of each index array the overlay draws, kept while that array is alive. */
-private val uniqueEdgeCache = java.util.WeakHashMap<IntArray, List<org.umamo.edit.MeshElement.Edge>>()
+private val uniqueEdgeCache = java.util.WeakHashMap<IntArray, List<io.github.psd2live.rig.edit.MeshElement.Edge>>()
 
-private fun cachedUniqueEdges(indices: IntArray): List<org.umamo.edit.MeshElement.Edge> =
+private fun cachedUniqueEdges(indices: IntArray): List<io.github.psd2live.rig.edit.MeshElement.Edge> =
     uniqueEdgeCache.getOrPut(indices) { MeshTopology.uniqueEdges(indices) }
 
 

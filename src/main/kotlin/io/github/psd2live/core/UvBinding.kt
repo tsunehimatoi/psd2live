@@ -1,15 +1,15 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.document.art.LayerBounds
-import org.umamo.runtime.model.ArtSource
-import org.umamo.runtime.model.Drawable
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.DrawableMesh
-import org.umamo.runtime.model.PuppetAtlas
-import org.umamo.runtime.model.PuppetModel
-import org.umamo.runtime.model.atlasPixelOf
-import org.umamo.runtime.model.layerPixelOf
-import org.umamo.runtime.model.AtlasPlacement as TilePlacement
+import io.github.psd2live.rig.model.ArtSource
+import io.github.psd2live.rig.model.Drawable
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.DrawableMesh
+import io.github.psd2live.rig.model.PuppetAtlas
+import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.atlasPixelOf
+import io.github.psd2live.rig.model.layerPixelOf
+import io.github.psd2live.rig.model.AtlasPlacement as TilePlacement
 
 /**
  * One layer's texture: where its pixels sit on the canvas ([space]) and where they sit on an atlas
@@ -182,7 +182,7 @@ internal class LayerTexture(
 	}
 
 	/** A model drawable's texture together with the source layer that names it. */
-	internal class Resolved(val texture: LayerTexture, val sourceId: org.umamo.runtime.model.ArtSourceId, val layer: org.umamo.runtime.model.ArtSourceLayer)
+	internal class Resolved(val texture: LayerTexture, val sourceId: io.github.psd2live.rig.model.ArtSourceId, val layer: io.github.psd2live.rig.model.ArtSourceLayer)
 }
 
 /**

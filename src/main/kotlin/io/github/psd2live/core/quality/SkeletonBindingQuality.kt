@@ -4,7 +4,7 @@ import io.github.psd2live.core.SkeletonCanvasSkin
 import io.github.psd2live.core.SkeletonRig
 import io.github.psd2live.document.SkeletonSpec
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.PuppetModel
 
 /**
  * Stable codes for whether the skeleton moves what it should. The rule alone decides severity and category; callers
@@ -49,7 +49,7 @@ object SkeletonBindingQuality {
 		if (model.deformers.none { it.id == SkeletonRig.torsoWarpId }) return out
 		val deformers = model.deformers.associateBy { it.id }
 		// A mesh skinned on the canvas carries the body halves' turns in its own keyforms.
-		val halves = spec.bones.filter { it.role.body }.mapTo(HashSet()) { org.umamo.runtime.model.ParameterId(it.parameterId) }
+		val halves = spec.bones.filter { it.role.body }.mapTo(HashSet()) { io.github.psd2live.rig.model.ParameterId(it.parameterId) }
 		for (drawable in model.drawables) {
 			val chain = generateSequence(drawable.parentDeformerId) { deformers[it]?.parent }.toList()
 			if (SkeletonRig.breathId !in chain || SkeletonRig.torsoWarpId in chain) continue

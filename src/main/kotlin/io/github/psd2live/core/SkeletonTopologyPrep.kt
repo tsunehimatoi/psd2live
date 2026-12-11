@@ -3,10 +3,10 @@ package io.github.psd2live.core
 import io.github.psd2live.document.*
 import io.github.psd2live.core.SkeletonRig.homeBone
 import io.github.psd2live.core.SkeletonRig.skinBones
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.Glue
-import org.umamo.runtime.model.GluePair
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.Glue
+import io.github.psd2live.rig.model.GluePair
+import io.github.psd2live.rig.model.PuppetModel
 
 /**
  * How far, in canvas pixels, a vertex of one part may sit from a vertex or the outline of another and

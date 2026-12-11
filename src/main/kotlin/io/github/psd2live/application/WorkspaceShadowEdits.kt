@@ -7,11 +7,11 @@ import io.github.psd2live.core.modifier.*
 import io.github.psd2live.project.*
 import io.github.psd2live.i18n.tr
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.Drawable
-import org.umamo.runtime.model.OrgChild
-import org.umamo.runtime.model.PartGroupMode
-import org.umamo.runtime.model.partByDrawable
-import org.umamo.runtime.model.visibleDrawableIds
+import io.github.psd2live.rig.model.Drawable
+import io.github.psd2live.rig.model.OrgChild
+import io.github.psd2live.rig.model.PartGroupMode
+import io.github.psd2live.rig.model.partByDrawable
+import io.github.psd2live.rig.model.visibleDrawableIds
 
 /** Pure candidate edits for world lighting and cast/form shadows backed by the modifier stack. */
 internal object WorkspaceShadowEdits {

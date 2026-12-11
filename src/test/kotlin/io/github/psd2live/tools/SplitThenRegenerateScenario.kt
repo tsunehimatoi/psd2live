@@ -5,7 +5,7 @@ import io.github.psd2live.core.*
 import io.github.psd2live.scenario.*
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.render.eval.CpuDeformationEvaluator
+import io.github.psd2live.rig.model.RigDeformationEvaluator
 import java.nio.file.Path
 import kotlin.math.abs
 import kotlin.test.Test
@@ -28,11 +28,11 @@ class SplitThenRegenerateScenario {
 			"piece_ids" to listOf("left", "right"), "polygon" to listOf(listOf(0, 0), listOf(210, 0), listOf(210, 420), listOf(0, 420))))
 		val pieces = (meshes("left") + meshes("right"))
 		expect("split", pieces.size == 2) { "the split made ${pieces.size} meshes: ${now.model.rig.layerIdByDrawableId}" }
-		val drawn = CpuDeformationEvaluator().evaluate(puppet, emptyMap()).worldPositions.filterKeys { it.raw in pieces }
+		val drawn = RigDeformationEvaluator().evaluate(puppet, emptyMap()).worldPositions.filterKeys { it.raw in pieces }
 
 		fun piecesHold(label: String) {
 			expect(label, meshes("left") + meshes("right") == pieces) { "the pieces were renamed: ${meshes("left") + meshes("right")} instead of $pieces" }
-			val rest = CpuDeformationEvaluator().evaluate(puppet, emptyMap()).worldPositions
+			val rest = RigDeformationEvaluator().evaluate(puppet, emptyMap()).worldPositions
 			for ((id, was) in drawn) {
 				val at = rest.getValue(id)
 				val moved = was.indices.maxOf { abs(was[it] - at[it]) }

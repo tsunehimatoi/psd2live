@@ -6,7 +6,7 @@ import io.github.psd2live.algorithms.motion.MotionClip
 import io.github.psd2live.core.MotionClips
 import io.github.psd2live.document.MotionPresetSettings
 import io.github.psd2live.document.SkeletonSpec
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.ParameterId
 
 /**
  * One-shot selection and sampling shared by process playback and callers using an explicit clock.

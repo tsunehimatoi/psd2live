@@ -1,9 +1,9 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*
-import org.umamo.render.eval.buildDeformerWorlds
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.buildRigDeformerWorlds
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.PuppetModel
 
 /** A bone where the current pose puts it, in canvas pixels. */
 internal class PosedBone(val bone: SkeletonBone, val headX: Float, val headY: Float, val tailX: Float, val tailY: Float)
@@ -59,11 +59,11 @@ internal object SkeletonPoseSolver {
 		model: PuppetModel,
 		spec: SkeletonSpec,
 		values: Map<ParameterId, Float>,
-		rest: Map<org.umamo.runtime.model.DeformerId, org.umamo.render.eval.DeformerWorld>? = null,
+		rest: Map<io.github.psd2live.rig.model.DeformerId, org.umamo.render.eval.DeformerWorld>? = null,
 	): Map<String, (Double, Double) -> DoubleArray> {
 		val defaults = model.parameters.associate { it.id to it.default }
-		val worlds = buildDeformerWorlds(model.deformers, { values[it] ?: defaults[it] ?: 0f }, { defaults[it] ?: 0f })
-		val rest = rest ?: buildDeformerWorlds(model.deformers, { defaults[it] ?: 0f }, { defaults[it] ?: 0f })
+		val worlds = buildRigDeformerWorlds(model.deformers, { values[it] ?: defaults[it] ?: 0f }, { defaults[it] ?: 0f })
+		val rest = rest ?: buildRigDeformerWorlds(model.deformers, { defaults[it] ?: 0f }, { defaults[it] ?: 0f })
 		val bones = SkeletonRig.limbBones(spec)
 		val ids = bones.mapTo(HashSet()) { it.id }
 		val legs = SkeletonRig.legs(spec)

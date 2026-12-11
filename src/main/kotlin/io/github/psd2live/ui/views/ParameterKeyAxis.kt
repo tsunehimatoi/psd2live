@@ -32,7 +32,7 @@ import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.CompactTextField
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
-import org.umamo.runtime.eval.EPS_SPAN
+import io.github.psd2live.rig.model.EPS_SPAN
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import io.github.psd2live.ui.theme.handCursor

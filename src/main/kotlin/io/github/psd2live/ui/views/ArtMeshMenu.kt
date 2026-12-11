@@ -18,7 +18,7 @@ import io.github.psd2live.ui.utils.NativeFilePicker
 import io.github.psd2live.ui.views.texture.FloatingMenuRow
 import io.github.psd2live.ui.views.texture.FloatingMenuSection
 import io.github.psd2live.ui.views.tooloptions.GlidingColumn
-import org.umamo.runtime.model.Drawable
+import io.github.psd2live.rig.model.Drawable
 import kotlin.math.roundToInt
 
 /** The hierarchy's ArtMesh menu uses the same shell, rows and conversion position as [ReferenceMenu]. */

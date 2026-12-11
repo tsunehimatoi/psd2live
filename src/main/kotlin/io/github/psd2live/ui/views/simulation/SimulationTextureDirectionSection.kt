@@ -15,6 +15,7 @@ import io.github.psd2live.algorithms.simulation.RigSimEdit
 import io.github.psd2live.algorithms.simulation.SimKind
 import io.github.psd2live.core.sim.SimMeshTextureDirections
 import io.github.psd2live.core.sim.SimTextureDirections
+import io.github.psd2live.rig.model.toUmamo
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.CanvasTool
 import io.github.psd2live.ui.components.CompactButton
@@ -27,7 +28,7 @@ import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
 import kotlinx.serialization.json.JsonArray
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.PuppetModel
 
 /**
  * Simulation panel section for painted cloth texture directions ([RigSimEdit.textureDirections]):
@@ -146,7 +147,7 @@ internal fun SimulationTextureDirectionSection(
 				CompactIconButton(
 					onClick = {
 						val clearPatch = SimulationTextureDirectionGeometry.encodePatch(
-							listOf(SimMeshTextureDirections(meshId, SimTextureDirections.topology(mesh), emptyList())),
+							listOf(SimMeshTextureDirections(meshId, SimTextureDirections.topology(mesh.toUmamo()), emptyList())),
 						)
 						viewModel.putSimulationTextureDirections(sim.id, clearPatch)
 					},

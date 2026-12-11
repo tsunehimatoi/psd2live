@@ -5,7 +5,7 @@ import io.github.psd2live.project.HistoryAnnotation
 import io.github.psd2live.project.ParameterSnapshot
 import io.github.psd2live.project.WorkspaceTaskSnapshot
 import io.github.psd2live.document.art.SourceArt
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.ParameterId
 
 /** Authored content as an application value; UI presentation and evaluated frames have no fields here. */
 internal data class WorkspaceDurableIdentity(

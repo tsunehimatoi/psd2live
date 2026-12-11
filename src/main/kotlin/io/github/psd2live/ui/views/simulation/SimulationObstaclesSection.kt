@@ -41,8 +41,8 @@ import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.ui.views.physics.FieldLabel
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.PuppetModel
 import java.util.Locale
 
 /**

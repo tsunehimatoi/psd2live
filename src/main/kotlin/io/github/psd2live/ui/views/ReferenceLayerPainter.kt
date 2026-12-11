@@ -16,7 +16,7 @@ import org.jetbrains.skia.Rect
 import org.jetbrains.skia.SamplingMode
 import org.jetbrains.skia.Surface
 import io.github.psd2live.document.art.LayerRaster
-import org.umamo.render.eval.DeformedGeometry
+import io.github.psd2live.rig.model.RigDeformedGeometry
 import java.util.WeakHashMap
 
 /**
@@ -50,7 +50,7 @@ internal object ReferenceLayerPainter {
 	 * Paints [model]'s reference layers in [visibleLayerIds] (all when null) onto [canvas], back to front as the stack
 	 * runs, each over where [geometry] puts its quad, at its opacity.
 	 */
-	fun paint(canvas: Canvas, model: RigPreviewModel, geometry: DeformedGeometry, viewport: CanvasViewport, visibleLayerIds: Set<String>?) {
+	fun paint(canvas: Canvas, model: RigPreviewModel, geometry: RigDeformedGeometry, viewport: CanvasViewport, visibleLayerIds: Set<String>?) {
 		val ids = model.referenceLayerIds
 		if (ids.isEmpty()) return
 		val layers = model.analysis.source.layers.filter { it.id.raw in ids && (visibleLayerIds == null || it.id.raw in visibleLayerIds) }

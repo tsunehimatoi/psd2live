@@ -5,8 +5,8 @@ import io.github.psd2live.document.WorkspaceSourceArt
 import io.github.psd2live.ui.SkiaRigPainter
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Surface
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.*
 import java.awt.image.BufferedImage
 import javax.imageio.ImageIO
 import kotlin.test.Test
@@ -35,7 +35,7 @@ class CanvasMaskPaintTest {
 		val image = BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB)
 		val g = image.createGraphics()
 		try {
-			RigCanvasSupport.paintPuppet(g, model, pages, CpuDeformationEvaluator().evaluate(model, parameters),
+			RigCanvasSupport.paintPuppet(g, model, pages, RigDeformationEvaluator().evaluate(model, parameters),
 				CanvasViewport(1.0, 0.0, 0.0, 16f, 16f), only = only)
 		} finally { g.dispose() }
 		return image

@@ -1,7 +1,6 @@
-package io.github.psd2live.document
+package io.github.psd2live.rig.model
 
-import org.umamo.runtime.model.DeformPath
-import org.umamo.runtime.model.Deformer
+import io.github.psd2live.document.RenderPoint
 import java.awt.Color
 
 internal class WarpLayer(

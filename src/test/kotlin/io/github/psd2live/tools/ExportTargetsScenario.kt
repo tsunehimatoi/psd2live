@@ -1,4 +1,5 @@
 package io.github.psd2live.tools
+import io.github.psd2live.rig.model.toRig
 
 import io.github.psd2live.core.IrGeometryEvaluator
 import io.github.psd2live.core.RigIrCompiler
@@ -46,7 +47,7 @@ class ExportTargetsScenario {
 
 		val moc3 = export("moc3")
 		val moc3File = moc3.single { it.toString().endsWith(".moc3") }
-		exportMatchesEditor(this, step("read the moc3 back") { Moc3Import.fromMocDocument(Moc3.read(Files.readAllBytes(moc3File)), null) })
+		exportMatchesEditor(this, step("read the moc3 back") { Moc3Import.fromMocDocument(Moc3.read(Files.readAllBytes(moc3File)), null).toRig() })
 		unkeyedBlendShapeMatchesEditor(this, mesh("skirt"))
 		cubismCoreAccepts(this, moc3File)
 		val first = moc3.associate { it.fileName.toString() to Files.readAllBytes(it) }
@@ -56,7 +57,7 @@ class ExportTargetsScenario {
 		}
 
 		val cmo3 = export("cmo3").single { it.toString().endsWith(".cmo3") }
-		val readBack = step("read the cmo3 back") { Cmo3Import.fromModelSource(Cmo3.read(Files.readAllBytes(cmo3)).root as CModelSource) }
+		val readBack = step("read the cmo3 back") { Cmo3Import.fromModelSource(Cmo3.read(Files.readAllBytes(cmo3)).root as CModelSource).toRig() }
 		exportMatchesEditor(this, readBack, "cmo3")
 
 		val vts = export("vtube-studio")

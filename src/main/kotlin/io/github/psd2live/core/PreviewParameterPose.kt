@@ -1,7 +1,7 @@
 package io.github.psd2live.core
 
-import org.umamo.runtime.model.Parameter
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.Parameter
+import io.github.psd2live.rig.model.ParameterId
 
 /**
  * Bound the composed pose, after motion, tracking and physics have contributed. A repeating parameter wraps, as the

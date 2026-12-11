@@ -8,10 +8,10 @@ import org.junit.jupiter.api.io.TempDir
 import org.umamo.format.cmo3.Cmo3
 import org.umamo.format.cmo3.model.custom.CModelSource
 import org.umamo.interop.cmo3.Cmo3Import
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.OrgChild
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.OrgChild
+import io.github.psd2live.rig.model.PuppetModel
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
@@ -234,7 +234,7 @@ class WorkspaceMaterialPlacementTest {
                 host.edit(WorkspaceDocumentOperation("rig_generate", buildJsonObject {}))
                 val parent = assertNotNull(host.puppet().meshOf("anchor").parentDeformerId).raw
                 assertTrue(parent.startsWith("modifier:"), "The fixture must select a live generated deformer")
-                assertIs<org.umamo.runtime.model.Deformer.Warp>(host.puppet().deformers.single { it.id.raw == parent })
+                assertIs<io.github.psd2live.rig.model.Deformer.Warp>(host.puppet().deformers.single { it.id.raw == parent })
                 block(host, material, parent)
             }
         }
@@ -370,7 +370,7 @@ class WorkspaceMaterialPlacementTest {
     private fun assertNeutralPlacement(puppet: PuppetModel, layerId: String) {
         val mesh = puppet.meshOf(layerId)
         val local = requireNotNull(mesh.mesh).positions
-        val world = CpuDeformationEvaluator().evaluate(puppet, emptyMap()).worldPositions.getValue(mesh.id)
+        val world = RigDeformationEvaluator().evaluate(puppet, emptyMap()).worldPositions.getValue(mesh.id)
         assertTrue(local.indices.any { kotlin.math.abs(local[it] - world[it]) > 1f }, "Deformer has a nonidentity canvas frame")
         val xs = world.indices.step(2).map { world[it] }
         val ys = world.indices.step(2).map { -world[it + 1] }

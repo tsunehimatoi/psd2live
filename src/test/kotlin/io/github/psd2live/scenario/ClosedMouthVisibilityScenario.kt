@@ -8,9 +8,9 @@ import io.github.psd2live.document.WorkspaceSourceArt
 import io.github.psd2live.document.WorkspaceSourceLayer
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.eval.scalarAt
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.scalarAt
+import io.github.psd2live.rig.model.*
 import java.nio.file.Path
 import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
@@ -115,7 +115,7 @@ class ClosedMouthVisibilityScenario {
                 }
                 configure(curve)
                 if (fullLifecycle) {
-                    val evaluator = CpuDeformationEvaluator()
+                    val evaluator = RigDeformationEvaluator()
                     val poses = listOf(0f, .05f, .075f, .2f, .225f, .25f, .5f, 1f).map { mapOf(parameter to it) } +
                         beforePuppet.parameters.filter { it.id != parameter }.flatMap { p ->
                             listOf(p.min, p.max).map { mapOf(parameter to .225f, p.id to it) }

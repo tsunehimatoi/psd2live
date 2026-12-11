@@ -2,10 +2,10 @@ package io.github.psd2live.core
 
 import io.github.psd2live.document.*
 import kotlinx.serialization.json.*
-import org.umamo.runtime.eval.EPS_KEY
-import org.umamo.runtime.eval.cellsByLinearIndex
-import org.umamo.runtime.eval.gridCorners
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.EPS_KEY
+import io.github.psd2live.rig.model.cellsByLinearIndex
+import io.github.psd2live.rig.model.gridCorners
+import io.github.psd2live.rig.model.*
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max

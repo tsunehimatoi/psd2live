@@ -19,7 +19,7 @@ import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.theme.LocalToolColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.ParameterId
 
 /**
  * The selected object's path through the motion open in the editor, over the preview canvas: a line through every

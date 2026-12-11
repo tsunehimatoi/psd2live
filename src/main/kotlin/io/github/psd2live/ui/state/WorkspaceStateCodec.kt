@@ -23,7 +23,7 @@ import io.github.psd2live.ui.CanvasAidColor
 import io.github.psd2live.ui.CanvasAidOptions
 import io.github.psd2live.ui.EditHierarchyMode
 import io.github.psd2live.ui.state.*
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.ParameterId
 import kotlinx.serialization.json.*
 
 /** Explicit durable UI/config schema; excludes live SDK handles, jobs and network state. */
@@ -636,7 +636,7 @@ internal object WorkspaceStateCodec {
         exportJson = value["exportJson"]?.jsonPrimitive?.boolean ?: base.exportJson,
         exportCan3 = value["exportCan3"]?.jsonPrimitive?.boolean ?: base.exportCan3,
         runtimeTarget = value["runtimeTarget"]?.jsonPrimitive?.content?.let {
-            runCatching { org.umamo.runtime.model.RuntimeTarget.valueOf(it) }.getOrNull()
+            runCatching { io.github.psd2live.document.RuntimeTarget.valueOf(it) }.getOrNull()
         } ?: base.runtimeTarget,
         exportHiddenParts = value["exportHiddenParts"]?.jsonPrimitive?.boolean ?: base.exportHiddenParts,
         exportHiddenDrawables = value["exportHiddenDrawables"]?.jsonPrimitive?.boolean ?: base.exportHiddenDrawables,

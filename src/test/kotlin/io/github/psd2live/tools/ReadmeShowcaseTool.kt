@@ -1,4 +1,6 @@
 package io.github.psd2live.tools
+import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.toRig
 
 import io.github.psd2live.core.AdaptiveMeshGenerator
 import io.github.psd2live.core.CanvasDensity
@@ -530,11 +532,11 @@ class ReadmeShowcaseTool {
 	 * Each simulation's meshes at rest, washed in their pin weight (Blender's ramp, as the editor shows it) at twice the
 	 * exported frames' pixels: build/tools/readme-orbit/<name>-pins/pins-<i>.png, the simulations listed in pins.txt.
 	 */
-	private fun pinMap(puppet: org.umamo.runtime.model.PuppetModel, sims: List<io.github.psd2live.algorithms.simulation.RigSimEdit>, frames: File, dir: File) {
+	private fun pinMap(puppet: io.github.psd2live.rig.model.PuppetModel, sims: List<io.github.psd2live.algorithms.simulation.RigSimEdit>, frames: File, dir: File) {
 		val first = ImageIO.read(frames.listFiles { f -> f.extension == "png" }!!.minBy { it.name })
 		val zoom = 2
 		val scale = zoom * first.width / puppet.canvasWidth
-		val world = org.umamo.render.eval.CpuDeformationEvaluator().evaluate(puppet, emptyMap()).worldPositions
+		val world = io.github.psd2live.rig.model.RigDeformationEvaluator().evaluate(puppet, emptyMap()).worldPositions
 		val ramp = listOf(0x2A48E0, 0x22B8D8, 0x3CC84A, 0xE8D030, 0xE83A2A).map { floatArrayOf((it shr 16 and 255).toFloat(), (it shr 8 and 255).toFloat(), (it and 255).toFloat()) }
 		fun heat(w: Float): Int {
 			val x = w.coerceIn(0f, 1f) * (ramp.size - 1); val i = x.toInt().coerceAtMost(ramp.size - 2); val t = x - i
@@ -544,13 +546,14 @@ class ReadmeShowcaseTool {
 		dir.listFiles()?.forEach { it.delete() }
 		val notes = StringBuilder()
 		for ((index, sim) in sims.withIndex()) {
-			val scene = io.github.psd2live.core.sim.SimScene.build(puppet, sim)
-			notes.append("$index\t${sim.kind}\t${sim.name}\t${scene.offsets.keys.joinToString(", ") { id -> puppet.drawables.first { it.id == id }.name }}\n")
+			val scene = io.github.psd2live.core.sim.SimScene.build(puppet.toUmamo(), sim)
+			notes.append("$index\t${sim.kind}\t${sim.name}\t${scene.offsets.keys.joinToString(", ") { id -> val rigId = id.toRig(); puppet.drawables.first { it.id == rigId }.name }}\n")
 			val image = BufferedImage(first.width * zoom, first.height * zoom, BufferedImage.TYPE_INT_ARGB)
 			val wires = ArrayList<FloatArray>()
 			for ((id, offset) in scene.offsets) {
-				val mesh = puppet.drawables.first { it.id == id }.mesh ?: continue
-				val p = world[id] ?: continue
+				val rigId = id.toRig()
+				val mesh = puppet.drawables.first { it.id == rigId }.mesh ?: continue
+				val p = world[rigId] ?: continue
 				val px = FloatArray(p.size) { if (it % 2 == 0) p[it] * scale else -p[it] * scale } // world y is negated canvas y
 				val w = FloatArray(mesh.vertexCount) { scene.solver.pinWeight[offset + it] }
 				for (t in 0 until mesh.triangleCount) {

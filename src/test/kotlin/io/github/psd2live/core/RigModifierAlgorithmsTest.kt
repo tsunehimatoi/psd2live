@@ -11,9 +11,11 @@ import io.github.psd2live.core.modifier.*
 import io.github.psd2live.core.sim.*
 import io.github.psd2live.format.model.*
 import io.github.psd2live.format.model.Parameter as IrParameter
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.serialization.json.*
 import kotlin.test.*
+import io.github.psd2live.rig.model.toRig
+import io.github.psd2live.rig.model.toUmamo
 
 class RigModifierAlgorithmsTest {
     private val warpTarget = ModifierTarget("deformer", "warp")
@@ -32,7 +34,7 @@ class RigModifierAlgorithmsTest {
         inputs = listOf(PhysicsInput("ParamAngleX")), outputs = listOf(PhysicsOutput(output)))
 
     @Test fun automaticSimulationWeightsPreserveAuthoredWeightsAndReplayWithoutMutatingInput() {
-        val model = PuppetIr.toPuppet(rig)
+        val model = RigIrMapper.fromIr(rig)
         val command = buildJsonObject {
             put("op", "vertex_group_put"); put("target", "mesh:mesh"); put("name", "preset_pin"); put("kind", "pin")
             putJsonArray("weights") { add(1f); add(0.5f); add(0f) }
@@ -41,18 +43,23 @@ class RigModifierAlgorithmsTest {
             putJsonArray("targets") { add("mesh") }
             put("automatic_weights", JsonArray(listOf(command)))
         }
-        val generated = RigSimulationWeights.apply(model, config)
+        fun applyWeights(targetModel: io.github.psd2live.rig.model.PuppetModel): io.github.psd2live.rig.model.PuppetModel {
+            val umamo = targetModel.toUmamo()
+            val out = RigSimulationWeights.apply(umamo, config)
+            return if (out === umamo) targetModel else out.toRig()
+        }
+        val generated = applyWeights(model)
         assertTrue(model.vertexGroups.isEmpty())
         assertContentEquals(floatArrayOf(1f, 0.5f, 0f), generated.vertexGroups.single().weights)
         val edited = RigAuthoringJournal.apply(generated, JsonObject(command + ("weights" to JsonArray(List(3) { JsonPrimitive(0.7f) }))))
-        assertContentEquals(FloatArray(3) { 0.7f }, RigSimulationWeights.apply(edited, config).vertexGroups.single().weights)
-        assertEquals(generated, RigSimulationWeights.apply(generated, config))
+        assertContentEquals(FloatArray(3) { 0.7f }, applyWeights(edited).vertexGroups.single().weights)
+        assertEquals(generated, applyWeights(generated))
     }
 
     @Test fun simulationInputIdentityIncludesFormsAndSidecarsBeyondTheLegacyMeshFingerprint() {
         val edit = RigSimEdit("template", "Simulation", SimKind.CLOTH, listOf("mesh"))
         val changed = rig.copy(meshes = rig.meshes.map { it.copy(offsets = KeyGrid.single(MeshOffsets(Floats.of(floatArrayOf(0f, 0f, .25f, 0f, 0f, 0f))))) })
-        assertEquals(SimBake.fingerprint(PuppetIr.toPuppet(rig), edit), SimBake.fingerprint(PuppetIr.toPuppet(changed), edit))
+        assertEquals(SimBake.fingerprint(RigIrMapper.fromIr(rig).toUmamo(), edit), SimBake.fingerprint(RigIrMapper.fromIr(changed).toUmamo(), edit))
         assertNotEquals(RigModifierInput.fingerprint(rig), RigModifierInput.fingerprint(changed))
         val sidecar = rig.copy(physics = Physics(listOf(Physics3Json.group(physics()))))
         assertNotEquals(RigModifierInput.fingerprint(rig), RigModifierInput.fingerprint(sidecar))
@@ -178,7 +185,7 @@ class RigModifierAlgorithmsTest {
         if (!baked) return source
         val axis = SimBakedAxis("BakedMode", floatArrayOf(-1f, 0f, 1f), mapOf("mesh" to listOf(
             floatArrayOf(0f, 0f, 0f, 0f, -10f, 0f), FloatArray(6), floatArrayOf(0f, 0f, 0f, 0f, 10f, 0f))))
-        return source.copy(bake = SimBakeResult(SimBake.fingerprint(PuppetIr.toPuppet(rig), source), mapOf("mesh" to 3), emptyList(),
+        return source.copy(bake = SimBakeResult(SimBake.fingerprint(RigIrMapper.fromIr(rig).toUmamo(), source), mapOf("mesh" to 3), emptyList(),
             listOf(SimBakedMode(axis, 10f, 1f))))
     }
 
@@ -192,7 +199,7 @@ class RigModifierAlgorithmsTest {
         assertTrue(catalog.first().enabled)
         assertFalse(catalog.last().enabled)
         assertEquals(first.outputId("simulation:BakedMode"), catalog.first().outputId("BakedMode"))
-        assertFalse(io.github.psd2live.core.sim.SimulationCatalog.stale(overlay, PuppetIr.toPuppet(rig), catalog.first()))
+        assertFalse(io.github.psd2live.core.sim.SimulationCatalog.stale(overlay, RigIrMapper.fromIr(rig), catalog.first()))
         assertTrue(overlay.simEdits.isEmpty())
         val evaluated = evaluator.evaluate(rig, RigModifierStack(listOf(first)))
         assertTrue(evaluated.rig.parameters.any { it.id == catalog.first().outputId("BakedMode") })

@@ -13,7 +13,7 @@ import io.github.psd2live.core.RigGenerationChange
 import io.github.psd2live.core.VertexGroupJournal
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
-import org.umamo.render.restMeshesToCanvasSpace
+import io.github.psd2live.rig.model.restMeshesToCanvasSpaceRig
 import io.github.psd2live.project.MaterializedRigStore
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.project.WorkspaceRevisions
@@ -110,8 +110,8 @@ internal class WorkspacePreviewBuilder(
                     pipeline.buildPreview(document.source, config.copy(rigEdits = overlay), progress) }
                 // Bone binding can change a mesh's parent space. Resample in a common neutral canvas
                 // space so the weights stay on the artwork instead of moving with that local frame.
-                val previous = restMeshesToCanvasSpace(current.rig.puppet)
-                val replacement = restMeshesToCanvasSpace(rebuilt.rig.puppet)
+                val previous = restMeshesToCanvasSpaceRig(current.rig.puppet)
+                val replacement = restMeshesToCanvasSpaceRig(rebuilt.rig.puppet)
                 val groups = previous.vertexGroups.map { group ->
                     val oldMesh = requireNotNull(previous.drawables.single { it.id == group.drawableId }.mesh)
                     val newMesh = requireNotNull(replacement.drawables.single { it.id == group.drawableId }.mesh)

@@ -1,10 +1,10 @@
 package io.github.psd2live.core
 
-import org.umamo.edit.MeshTopologyEdit
-import org.umamo.edit.withMeshTopologyEdit
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.DrawableMesh
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.edit.MeshTopologyEdit
+import io.github.psd2live.rig.edit.withMeshTopologyEdit
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.DrawableMesh
+import io.github.psd2live.rig.model.PuppetModel
 import kotlin.math.hypot
 
 /**

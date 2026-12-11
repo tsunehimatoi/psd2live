@@ -10,7 +10,7 @@ import io.github.psd2live.format.model.Canvas
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.project.rawConfig
 import io.github.psd2live.scenario.Characters
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.*
@@ -51,8 +51,8 @@ class ExpressionGeometryCacheTest {
         assertTrue(cache.stages.misses("source fitting: brows") > misses)
         assertNotEquals(before.getValue(Side.LEFT).fit, edited.getValue(Side.LEFT).fit)
         val atlas = AtlasLayout.pack(analysis.layers, moved)
-        assertEquals(PuppetIr.toIr(RigBuilder.build(analysis, atlas, moved).puppet),
-            PuppetIr.toIr(RigBuilder.build(analysis, atlas, moved, cache).puppet))
+        assertEquals(RigIrMapper.toIr(RigBuilder.build(analysis, atlas, moved).puppet),
+            RigIrMapper.toIr(RigBuilder.build(analysis, atlas, moved, cache).puppet))
     }
 
     @Test fun mixedExpressionTargetsResolveWithoutGeneratingUnrelatedStandardAxes() {
@@ -70,7 +70,7 @@ class ExpressionGeometryCacheTest {
             rigEdits = document.rigEdits.copy(modifierStack = RigModifierStack(instances = listOf(instance)).toJson()))
         val analysis = CharacterAnalyzer.analyze(document.source, config)
         val atlas = AtlasLayout.pack(analysis.layers, config)
-        val base = PuppetIr.toPuppet(RigIR(Canvas(1f, 1f), emptyList()))
+        val base = RigIrMapper.fromIr(RigIR(Canvas(1f, 1f), emptyList()))
         val cache = PreviewMeshCache()
         val source = RigModifierSource(analysis, atlas, config, mapOf("eye" to eye, "variant" to variant, "angle" to unrelated),
             materialBase = base, meshCache = cache)
@@ -86,7 +86,7 @@ class ExpressionGeometryCacheTest {
         assertEquals(listOf("Variant"), source.expressionSourceParameters(v2).map { it.id })
         assertEquals(0L, cache.stages.misses(RigStageCache.MESH))
         val reference = RigBuilder.build(analysis, atlas, config, cache).puppet
-        assertEquals(PuppetIr.parametersToIr(reference).filter { it.id in expectedIds }, actual)
+        assertEquals(RigIrMapper.parametersToIr(reference).filter { it.id in expectedIds }, actual)
     }
 
     @Test fun facialModulesKeepBodyMeshesWhileChestMotionInvalidatesThem() {
@@ -103,12 +103,12 @@ class ExpressionGeometryCacheTest {
         val after = RigBuilder.build(analysis, atlas, smile, cache)
         val facialMisses = cache.stages.misses(RigStageCache.MESH)
         assertTrue(facialMisses - initial < analysis.layers.size, "facial options must not rebuild every body mesh")
-        assertEquals(PuppetIr.toIr(before.puppet), PuppetIr.toIr(after.puppet))
+        assertEquals(RigIrMapper.toIr(before.puppet), RigIrMapper.toIr(after.puppet))
         val bust = smile.copy(recipe = smile.recipe.copy(modules = smile.recipe.modules + (RigModules.BODY_BUST.id to ModuleChoice(true))))
         val changed = RigBuilder.build(analysis, atlas, bust, cache)
         assertTrue(cache.stages.misses(RigStageCache.MESH) > facialMisses)
-        assertNotEquals(PuppetIr.toIr(after.puppet), PuppetIr.toIr(changed.puppet))
-        assertEquals(PuppetIr.toIr(RigBuilder.build(analysis, atlas, bust).puppet), PuppetIr.toIr(changed.puppet))
+        assertNotEquals(RigIrMapper.toIr(after.puppet), RigIrMapper.toIr(changed.puppet))
+        assertEquals(RigIrMapper.toIr(RigBuilder.build(analysis, atlas, bust).puppet), RigIrMapper.toIr(changed.puppet))
     }
 
     @Test fun meshLocalModulesReuseScaffoldButGazeRebuildsIt() {
@@ -129,8 +129,8 @@ class ExpressionGeometryCacheTest {
         val changed = RigBuilder.rigContext(analysis, gaze, cache)
         assertNotSame(after.deformers, changed.deformers)
         val atlas = AtlasLayout.pack(analysis.layers, config)
-        assertEquals(PuppetIr.toIr(RigBuilder.build(analysis, atlas, gaze).puppet),
-            PuppetIr.toIr(RigBuilder.build(analysis, atlas, gaze, cache).puppet))
+        assertEquals(RigIrMapper.toIr(RigBuilder.build(analysis, atlas, gaze).puppet),
+            RigIrMapper.toIr(RigBuilder.build(analysis, atlas, gaze, cache).puppet))
     }
 
     @Test fun sourceEyeMeasurementIsSharedAcrossOptionsAndInvalidatedBySourceChanges() {
@@ -173,7 +173,7 @@ class ExpressionGeometryCacheTest {
             RigModules.EXPRESSION_GLOOM.id to ModuleChoice(true))))
         val after = RigBuilder.build(analysis, atlas, changed, cache)
         assertEquals(misses, cache.stages.misses(RigStageCache.MESH))
-        assertNotEquals(PuppetIr.toIr(before.puppet), PuppetIr.toIr(after.puppet))
-        assertEquals(PuppetIr.toIr(RigBuilder.build(analysis, atlas, changed).puppet), PuppetIr.toIr(after.puppet))
+        assertNotEquals(RigIrMapper.toIr(before.puppet), RigIrMapper.toIr(after.puppet))
+        assertEquals(RigIrMapper.toIr(RigBuilder.build(analysis, atlas, changed).puppet), RigIrMapper.toIr(after.puppet))
     }
 }

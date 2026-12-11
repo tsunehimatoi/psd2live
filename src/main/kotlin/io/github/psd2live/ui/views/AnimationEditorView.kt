@@ -504,7 +504,7 @@ private fun TrackList(
 	aids: MotionTimelineAids,
 	bookmarks: Set<String>,
 	seams: Set<String>,
-	parameters: List<org.umamo.runtime.model.Parameter>,
+	parameters: List<io.github.psd2live.rig.model.Parameter>,
 	scroll: androidx.compose.foundation.ScrollState,
 	modifier: Modifier,
 ) {
@@ -563,7 +563,7 @@ private fun TrackRow(
 	curve: MotionCurve,
 	row: Int,
 	index: Int,
-	parameter: org.umamo.runtime.model.Parameter?,
+	parameter: io.github.psd2live.rig.model.Parameter?,
 	trackAids: TrackAids,
 ) {
 	val colors = LocalToolColors.current
@@ -596,7 +596,7 @@ private fun TrackRow(
         val currentState by viewModel.uiState
         val puppet = currentState.previewModel?.rig?.puppet
         val marks = remember(puppet, curve.parameterId) {
-            puppet?.parameterKeyMarks()?.get(org.umamo.runtime.model.ParameterId(curve.parameterId))?.allKeys.orEmpty()
+            puppet?.parameterKeyMarks()?.get(io.github.psd2live.rig.model.ParameterId(curve.parameterId))?.allKeys.orEmpty()
         }
         if (parameter != null && marks.isNotEmpty()) Canvas(Modifier.width(36.dp).height(12.dp)) {
             drawLine(colors.textMuted, Offset(0f, size.height / 2), Offset(size.width, size.height / 2))
@@ -704,7 +704,7 @@ private fun Timeline(
 	rows: List<MotionCurve>,
 	aids: MotionTimelineAids,
 	seams: Set<String>,
-	parameters: List<org.umamo.runtime.model.Parameter>,
+	parameters: List<io.github.psd2live.rig.model.Parameter>,
 	trackScroll: androidx.compose.foundation.ScrollState,
 	modifier: Modifier,
 ) {
@@ -1076,7 +1076,7 @@ private fun Timeline(
 						pathEffect = PathEffect.dashPathEffect(floatArrayOf(2f, 3f)))
 				}
                 if (curvesMode) for (curve in visibleCurves) {
-                    val marks = keyMarks[org.umamo.runtime.model.ParameterId(curve.parameterId)]?.allKeys.orEmpty()
+                    val marks = keyMarks[io.github.psd2live.rig.model.ParameterId(curve.parameterId)]?.allKeys.orEmpty()
                     val color = motionCurveColor(curveIndex[curve.parameterId] ?: 0)
                     for (value in marks) {
                         val y = valueViewport.y(MotionTimelineGeometry.normalize(value, ranges[curve.parameterId]), plotTop, plotHeight)
@@ -1449,7 +1449,7 @@ private object MotionKeyEditsView {
 private fun KeyInspector(
 	viewModel: PSD2LiveViewModel,
 	clip: MotionClip,
-	parameters: List<org.umamo.runtime.model.Parameter>,
+	parameters: List<io.github.psd2live.rig.model.Parameter>,
 	keymap: Keymap,
 ) {
 	val colors = LocalToolColors.current

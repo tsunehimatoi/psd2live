@@ -10,9 +10,9 @@ import java.nio.file.Path
 import io.github.psd2live.document.Bounds
 import io.github.psd2live.core.SkeletonRig
 import io.github.psd2live.format.compile.document.ContentHash
-import io.github.psd2live.bridge.PuppetIr
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.RigIrMapper
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.ParameterId
 import java.awt.image.BufferedImage
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -139,10 +139,10 @@ class SkeletonBakeDiffTool {
             println("single limb ${arm.id}: ${(System.nanoTime() - start) / 1_000_000} ms; mesh hits=${SkeletonRig.skinCacheHits-hits} misses=${SkeletonRig.skinCacheMisses-misses}")
         }
 		val puppet = built.skeletal.rig.puppet
-		println("rig IR: ${ContentHash.of(PuppetIr.toIr(puppet))}")
+		println("rig IR: ${ContentHash.of(RigIrMapper.toIr(puppet))}")
 		val bound = built.spec.bones.flatMap { it.drawableIds }.toSet()
 		val skinned = puppet.drawables.filter { it.id.raw in bound && it.mesh != null }.sortedBy { it.id.raw }
-		val evaluator = CpuDeformationEvaluator()
+		val evaluator = RigDeformationEvaluator()
 		t = System.nanoTime()
 		val positions = LinkedHashMap<String, FloatArray>()
 		for (drawable in skinned) {

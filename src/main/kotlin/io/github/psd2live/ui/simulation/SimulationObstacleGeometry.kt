@@ -4,10 +4,10 @@ import androidx.compose.ui.geometry.Offset
 import io.github.psd2live.document.CanvasViewport
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.algorithms.simulation.SimCollider
-import org.umamo.render.eval.DeformedGeometry
-import org.umamo.runtime.model.Drawable
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.RigDeformedGeometry
+import io.github.psd2live.rig.model.Drawable
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.PuppetModel
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
@@ -78,7 +78,7 @@ internal object SimulationObstacleGeometry {
 		(round(radius.coerceIn(MIN_RADIUS, MAX_RADIUS) * 2f) / 2f).coerceIn(MIN_RADIUS, MAX_RADIUS)
 
 	/** Projects [collider] using [geometry]'s evaluated world positions; null if its mesh or vertices are absent. */
-	fun place(index: Int, collider: SimCollider, geometry: DeformedGeometry, viewport: CanvasViewport): PlacedScreenCapsule? {
+	fun place(index: Int, collider: SimCollider, geometry: RigDeformedGeometry, viewport: CanvasViewport): PlacedScreenCapsule? {
 		val positions = geometry.worldPositions[DrawableId(collider.mesh)] ?: return null
 		if (max(collider.a, collider.b) * 2 + 1 >= positions.size) return null
 		val ax = positions[collider.a * 2]
@@ -253,7 +253,7 @@ internal object SimulationObstacleGeometry {
 	 */
 	fun pickCandidateVertex(
 		candidates: List<Drawable>,
-		geometry: DeformedGeometry,
+		geometry: RigDeformedGeometry,
 		wx: Float,
 		wy: Float,
 		maxWorldReach: Float,
@@ -291,7 +291,7 @@ internal object SimulationObstacleGeometry {
 	}
 
 	/** True when `(wx, wy)` lands inside one of the simulated target meshes. */
-	fun hitsTargetMesh(puppet: PuppetModel, geometry: DeformedGeometry, targets: Set<String>, wx: Float, wy: Float): Boolean {
+	fun hitsTargetMesh(puppet: PuppetModel, geometry: RigDeformedGeometry, targets: Set<String>, wx: Float, wy: Float): Boolean {
 		for (drawable in puppet.drawables) {
 			if (drawable.id.raw !in targets) continue
 			val mesh = drawable.mesh ?: continue
@@ -339,7 +339,7 @@ internal object SimulationObstacleGeometry {
 	fun rebindColliderToMesh(
 		collider: SimCollider,
 		targetMeshId: String,
-		geometry: DeformedGeometry,
+		geometry: RigDeformedGeometry,
 	): SimCollider {
 		val targetPositions = geometry.worldPositions[DrawableId(targetMeshId)]
 			?: return collider.copy(mesh = targetMeshId, a = 0, b = 0)

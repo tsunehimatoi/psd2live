@@ -11,10 +11,10 @@ import io.github.psd2live.core.sim.ModelPresets
 import io.github.psd2live.algorithms.simulation.RigSimEdit
 import io.github.psd2live.core.sim.SimAuthoring
 import io.github.psd2live.algorithms.simulation.SimKind
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.PuppetModel
-import org.umamo.runtime.model.VertexGroup
-import org.umamo.runtime.model.VertexGroupKind
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.VertexGroup
+import io.github.psd2live.rig.model.VertexGroupKind
 
 /** One simulation of a sample, set up as the app's presets set it up, ready to bake and play. */
 internal class SimBenchPart(val name: String, val overlay: RigEditOverlay, val base: PuppetModel, val skins: PrimitiveSkins, val edit: RigSimEdit) {
@@ -56,7 +56,7 @@ internal object SimBenchParts {
 			d.mesh != null && layers[preview.rig.layerIdByDrawableId[d.id.raw] ?: d.id.raw]?.semantic?.tag == SemanticTag.BACK_HAIR
 		}
 		if (back != null) {
-			val world = CpuDeformationEvaluator().evaluate(puppet, emptyMap()).worldPositions.getValue(back.id)
+			val world = RigDeformationEvaluator().evaluate(puppet, emptyMap()).worldPositions.getValue(back.id)
 			val ys = (1 until world.size step 2).map { world[it] }
 			val top = ys.max(); val bottom = ys.min()
 			val pin = VertexGroup("pin", back.id, VertexGroupKind.PIN, FloatArray(world.size / 2) { if (world[it * 2 + 1] > top - (top - bottom) * 0.1f) 1f else 0f })

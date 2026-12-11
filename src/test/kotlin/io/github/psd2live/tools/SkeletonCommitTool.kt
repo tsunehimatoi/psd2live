@@ -10,12 +10,12 @@ import io.github.psd2live.core.*
 import io.github.psd2live.format.compile.document.ContentHash
 import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.project.WorkspaceDocument
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.VertexGroup
-import org.umamo.runtime.model.VertexGroupKind
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.VertexGroup
+import io.github.psd2live.rig.model.VertexGroupKind
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -77,7 +77,7 @@ class SkeletonCommitTool {
 		// A painted group: a skeleton commit on a document with one also migrates the painted weights.
 		val skinned = runtime.capture().model
 		val back = skinned.rig.puppet.drawables.filter { it.mesh != null && it.id.raw != target }.maxBy { it.mesh!!.positions.size }
-		val world = CpuDeformationEvaluator().evaluate(skinned.rig.puppet, emptyMap()).worldPositions.getValue(back.id)
+		val world = RigDeformationEvaluator().evaluate(skinned.rig.puppet, emptyMap()).worldPositions.getValue(back.id)
 		val ys = (1 until world.size step 2).map { world[it] }
 		val top = ys.max(); val bottom = ys.min()
 		val pin = VertexGroup("pin", back.id, VertexGroupKind.PIN,
@@ -153,7 +153,7 @@ class SkeletonCommitTool {
 			}
 			// What matching replay checkpoints by the base's content would cost against what it could save.
 			val model = s.runtime.capture().model
-			report.appendLine("base content hash (IR): %.1f ms".format(mean(3) { ContentHash.of(PuppetIr.toIr(model.baseRig.puppet)) }))
+			report.appendLine("base content hash (IR): %.1f ms".format(mean(3) { ContentHash.of(RigIrMapper.toIr(model.baseRig.puppet)) }))
 			val was = ReplayCheckpoints.enabled; val reuse = GeneratorReuse.enabled
 			ReplayCheckpoints.enabled = false; GeneratorReuse.enabled = false
 			try {
@@ -167,8 +167,8 @@ class SkeletonCommitTool {
 
 	/** The committed model's content: the replayed rig, the base rig and the runtime files. */
 	private fun digest(model: RigPreviewModel): List<String> = listOf(
-		ContentHash.of(PuppetIr.toIr(model.rig.puppet)),
-		ContentHash.of(PuppetIr.toIr(model.baseRig.puppet)),
+		ContentHash.of(RigIrMapper.toIr(model.rig.puppet)),
+		ContentHash.of(RigIrMapper.toIr(model.baseRig.puppet)),
 		ContentHash.of(model.runtimeBundle.assets.map { it.path to ContentHash.of(it.bytes.toList()) }),
 		model.config.toString().hashCode().toString(),
 	)

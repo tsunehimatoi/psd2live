@@ -1,12 +1,12 @@
 package io.github.psd2live.core
 
 import kotlinx.serialization.json.*
-import org.umamo.render.eval.meshBlendState
-import org.umamo.render.eval.rotationBlendDeltas
-import org.umamo.render.eval.warpBlendDeltas
-import org.umamo.runtime.eval.cellsByLinearIndex
-import org.umamo.runtime.eval.gridCorners
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.meshBlendStateRig
+import io.github.psd2live.rig.model.rotationBlendDeltasRig
+import io.github.psd2live.rig.model.warpBlendDeltasRig
+import io.github.psd2live.rig.model.cellsByLinearIndex
+import io.github.psd2live.rig.model.gridCorners
+import io.github.psd2live.rig.model.*
 import kotlin.math.*
 
 /** Geometry stays in parent-local units; selectors use a stable normalized rest domain. */
@@ -39,7 +39,7 @@ internal object RigGeometryTools {
         val kept = reads.toHashSet() + key.keys
         val defaults = model.parameters.associate { it.id.raw to it.default }
         return pose.filter { (parameterId, value) ->
-            parameterId in kept && defaults[parameterId]?.let { abs(value - it) <= org.umamo.runtime.eval.EPS_KEY } != true
+            parameterId in kept && defaults[parameterId]?.let { abs(value - it) <= io.github.psd2live.rig.model.EPS_KEY } != true
         }
     }
 
@@ -76,7 +76,7 @@ internal object RigGeometryTools {
                     angle+=corner.weight*form.angle; scale+=corner.weight*form.scale
                 } }
                 val length = rotationHandleLength(model, rotation)
-                rotationBlendDeltas(rotation, paramValue, defaultValue)?.let { delta ->
+                rotationBlendDeltasRig(rotation, paramValue, defaultValue)?.let { delta ->
                     x += delta.originX; y += delta.originY; angle += delta.angle; scale += delta.scale
                 }
                 val shownRadians=(angle+rotation.baseAngle)*PI.toFloat()/180f
@@ -91,7 +91,7 @@ internal object RigGeometryTools {
                     domain[i] = c.toFloat() / w.columns; domain[i + 1] = r.toFloat() / w.rows
                 }
                 val points = if (w.geometryGrid == null) domain.copyOf() else sample(w.geometryGrid, FloatArray(domain.size)) { it.controlPoints }
-                warpBlendDeltas(w, paramValue, defaultValue)?.let { delta ->
+                warpBlendDeltasRig(w, paramValue, defaultValue)?.let { delta ->
                     for (i in points.indices) if (i < delta.size) points[i] += delta[i]
                 }
                 Geometry(points, domain, domain, w.rows, w.columns, w.geometryGrid?.axes.orEmpty(), w.geometryGrid?.cells?.size ?: 0, w.name, w.parent?.raw)
@@ -103,7 +103,7 @@ internal object RigGeometryTools {
                 val domain = base.copyOf()
                 for (i in domain.indices step 2) { domain[i] = (base[i] - bounds[0]) / bounds[2]; domain[i+1] = (base[i+1] - bounds[1]) / bounds[3] }
                 val points = sample(d.geometryGrid, base) { it.positionDeltas }
-                val blend = meshBlendState(d, paramValue, defaultValue)
+                val blend = meshBlendStateRig(d, paramValue, defaultValue)
                 if (blend != null) {
                     for (contribution in blend.contributions) {
                         val deltas = contribution.form.positionDeltas
@@ -173,13 +173,13 @@ internal object RigGeometryTools {
         return when (kind) {
             "warp" -> {
                 val warp = model.deformers.single { it.id.raw == id } as Deformer.Warp
-                warpBlendDeltas(warp, paramValue, defaultValue) ?: FloatArray(0)
+                warpBlendDeltasRig(warp, paramValue, defaultValue) ?: FloatArray(0)
             }
             "mesh" -> {
                 val drawable = model.drawables.single { it.id.raw == id }
                 val count = drawable.mesh?.positions?.size ?: 0
                 val offset = FloatArray(count)
-                val blend = meshBlendState(drawable, paramValue, defaultValue) ?: return offset
+                val blend = meshBlendStateRig(drawable, paramValue, defaultValue) ?: return offset
                 for (contribution in blend.contributions) {
                     val deltas = contribution.form.positionDeltas
                     for (index in offset.indices) {
@@ -199,7 +199,7 @@ internal object RigGeometryTools {
         val defaults = model.parameters.associate { it.id to it.default }
         val paramValue: (ParameterId) -> Float = { parameterId -> pose[parameterId.raw] ?: defaults[parameterId] ?: 0f }
         val defaultValue: (ParameterId) -> Float = { parameterId -> defaults[parameterId] ?: 0f }
-        val delta = rotationBlendDeltas(rotation, paramValue, defaultValue) ?: return null
+        val delta = rotationBlendDeltasRig(rotation, paramValue, defaultValue) ?: return null
         return RotationPivotForm(delta.originX, delta.originY, delta.angle, delta.scale)
     }
 

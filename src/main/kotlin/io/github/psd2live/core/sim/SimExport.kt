@@ -13,7 +13,9 @@ import io.github.psd2live.format.model.SimTarget
 import io.github.psd2live.format.model.SimTriangles
 import io.github.psd2live.format.model.SimWelds
 import io.github.psd2live.format.model.SimulationIR
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.toUmamo
 
 /**
  * The baked simulations as the runtime's advanced mode plays them live: each one's scene exactly as the bake
@@ -37,7 +39,8 @@ internal object SimExport {
 		for (edit in sims) {
 			val bake = edit.bake?.takeIf { edit.enabled } ?: continue
 			val scene = try {
-				SimScene.build(model, edit).also { it.calibrate(model) }
+				val umamoModel = model.toUmamo()
+				SimScene.build(umamoModel, edit).also { it.calibrate(umamoModel) }
 			} catch (cancelled: java.util.concurrent.CancellationException) {
 				throw cancelled
 			} catch (error: Exception) {

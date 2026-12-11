@@ -1,15 +1,17 @@
 package io.github.psd2live.tools
+import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.toRig
 
 import io.github.psd2live.core.*
 import io.github.psd2live.targets.cubism.Cubism3Json
 import io.github.psd2live.targets.cubism.Moc3Target
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import org.umamo.format.moc3.Moc3
 import org.umamo.interop.moc3.Moc3Sidecars
 import org.umamo.interop.moc3.export.Moc3Export
-import org.umamo.render.canvasToParentSpaceFor
-import org.umamo.render.restMeshesToCanvasSpace
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.canvasToParentSpaceForRig
+import io.github.psd2live.rig.model.restMeshesToCanvasSpaceRig
+import io.github.psd2live.rig.model.ParameterId
 import kotlin.test.Test
 
 /**
@@ -58,25 +60,26 @@ class BundleProfileTool {
 		report("buildRuntimeBundle", time { pipeline.buildRuntimeBundle("psd2live-preview", model.analysis, model.atlas, model.rig, model.config, validate = false) })
 		val ir = RigIrCompiler.compile(model.analysis, model.atlas, model.rig, model.config)
 		report("RigIrCompiler.compile", time { RigIrCompiler.compile(model.analysis, model.atlas, model.rig, model.config) })
-		report("  PuppetIr.toIr", time { PuppetIr.toIr(model.rig.puppet) })
+		report("  RigIrMapper.toIr", time { RigIrMapper.toIr(model.rig.puppet) })
 		report("Moc3Target.bundle", time { Moc3Target.bundle(ir, options) })
-		val puppet = PuppetIr.toPuppet(ir)
-		report("  PuppetIr.toPuppet", time { PuppetIr.toPuppet(ir) })
+		val puppet = RigIrMapper.fromIr(ir)
+		report("  RigIrMapper::fromIr", time { RigIrMapper.fromIr(ir) })
 		val pose = ir.restPose.mapKeys { ParameterId(it.key) }
-		val export = restMeshesToCanvasSpace(puppet, pose)
-		report("  restMeshesToCanvasSpace", time { restMeshesToCanvasSpace(puppet, pose) })
-		report("  canvasToParentSpaceFor (setup)", time { canvasToParentSpaceFor(export) })
+		val export = restMeshesToCanvasSpaceRig(puppet, pose)
+		report("  restMeshesToCanvasSpace", time { restMeshesToCanvasSpaceRig(puppet, pose) })
+		report("  canvasToParentSpaceFor (setup)", time { canvasToParentSpaceForRig(export) })
 		val ids = ir.parameters.mapTo(HashSet()) { it.id }
 		report("  physics3 + motion3 json", time {
 			Cubism3Json.physics3(ir.physics.groups, ir.physics.fps?.toInt() ?: 0)?.let(Cubism3Json::normalize)?.let(Moc3::readPhysics3)
 			ir.clips.forEach { clip -> Cubism3Json.motion3(clip, ids)?.let(Cubism3Json::normalize) }
 		})
 		val moc3Options = Moc3Target.options(options)
-		val seam = canvasToParentSpaceFor(export)
-		report("  Moc3Export.toMocDocument (seam reused)", time { Moc3Export.toMocDocument(export, canvasToParentSpace = seam, options = moc3Options) })
-		val lowered = Moc3Export.toMocDocument(export, canvasToParentSpace = seam, options = moc3Options)
+		val seam = canvasToParentSpaceForRig(export)
+		val uExport = export.toUmamo()
+		report("  Moc3Export.toMocDocument (seam reused)", time { Moc3Export.toMocDocument(uExport, canvasToParentSpace = { id, pts -> seam(id.toRig(), pts) }, options = moc3Options) })
+		val lowered = Moc3Export.toMocDocument(uExport, canvasToParentSpace = { id, pts -> seam(id.toRig(), pts) }, options = moc3Options)
 		report("  Moc3.write", time { Moc3.write(lowered.document) })
-		report("  cdi3", time { Moc3.writeCdi3(Moc3Sidecars.displayInfo(export, lowered.writtenIds)) })
+		report("  cdi3", time { Moc3.writeCdi3(Moc3Sidecars.displayInfo(uExport, lowered.writtenIds)) })
 		println("bundle-profile: drawables=${puppet.drawables.size} deformers=${puppet.deformers.size} clips=${ir.clips.size} moc3 bytes=${Moc3.write(lowered.document).size}")
 		val sampled = setting("PSD2LIVE_SAMPLER", "") == "1"
 		if (sampled) sample("Moc3Target.bundle") { Moc3Target.bundle(ir, options) }
@@ -87,7 +90,7 @@ class BundleProfileTool {
 		val moved = before.copy(drawables = before.drawables.map { d ->
 			val mesh = d.mesh
 			if (d.id != target.id || mesh == null) d
-			else d.copy(mesh = org.umamo.runtime.model.DrawableMesh(FloatArray(mesh.positions.size) { mesh.positions[it] + 0.3f }, mesh.uvs, mesh.indices))
+			else d.copy(mesh = io.github.psd2live.rig.model.DrawableMesh(FloatArray(mesh.positions.size) { mesh.positions[it] + 0.3f }, mesh.uvs, mesh.indices))
 		})
 		report("safety: evaluate (translated mesh)", time { GeometrySafetyEvaluator.evaluate(before, moved, blockFoldovers = false) })
 		report("safety: evaluate (no change)", time { GeometrySafetyEvaluator.evaluate(before, before, blockFoldovers = false) })

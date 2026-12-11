@@ -16,7 +16,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.ParameterId
 import java.nio.file.Path
 import kotlin.test.*
 
@@ -184,7 +184,7 @@ class EditorAndAgentScenario {
 		val puppet = vm.state.value.previewModel!!.rig.puppet
 		val (mask, masked) = puppet.drawables[0].id.raw to puppet.drawables[1].id.raw
 		val deformer = puppet.deformers.first()
-		val kind = if (deformer is org.umamo.runtime.model.Deformer.Warp) "warp" else "rotation"
+		val kind = if (deformer is io.github.psd2live.rig.model.Deformer.Warp) "warp" else "rotation"
 		call("rig_edit_structure", req("state" to state(), "edits" to listOf(
 			mapOf("action" to "static", "kind" to "mesh", "id" to masked, "blend_mode" to "Multiply", "masked_by" to listOf(mask),
 				"invert_mask" to true, "opacity" to 0.5, "screen_color" to listOf(0.25, 0, 0), "user_data" to "note", "selectable" to false),
@@ -244,7 +244,7 @@ class EditorAndAgentScenario {
 		val angle = ParameterId("ParamAngleX")
 		val parameters = vm.state.value.previewModel!!.rig.puppet.parameters
 		val range = parameters.single { it.id == angle }
-		val warp = vm.state.value.previewModel!!.rig.puppet.deformers.filterIsInstance<org.umamo.runtime.model.Deformer.Warp>().first { warp ->
+		val warp = vm.state.value.previewModel!!.rig.puppet.deformers.filterIsInstance<io.github.psd2live.rig.model.Deformer.Warp>().first { warp ->
 			warp.geometryGrid?.axes.orEmpty().any { axis -> axis.parameterId == angle && listOf(range.min, 0f, range.max).all { value -> axis.keys.any { it == value } } }
 		}
 		val axes = warp.geometryGrid!!.axes.map { it.parameterId.raw }
@@ -337,9 +337,9 @@ class EditorAndAgentScenario {
 			}))
 		}
 		consistent("multi-key opacity")
-		val owner = org.umamo.runtime.model.KeyformOwner.Deformer(warp.id)
+		val owner = io.github.psd2live.rig.model.KeyformOwner.Deformer(warp.id)
 		for (value in listOf(range.min, 0f, range.max)) assertEquals(0.5f, (io.github.psd2live.core.KeyformTools.channelAt(vm.state.value.previewModel!!.rig.puppet, owner,
-			org.umamo.runtime.model.FormChannel.OPACITY, key(value)) as org.umamo.runtime.model.ChannelValue.Scalar).value, 1e-4f)
+			io.github.psd2live.rig.model.FormChannel.OPACITY, key(value)) as io.github.psd2live.rig.model.ChannelValue.Scalar).value, 1e-4f)
 
 		// Restore: every key back to the default-key shape.
 		withContext(Dispatchers.Main) { canvas.runKeyformTool(io.github.psd2live.ui.CanvasEditor.KeyformToolAction.RESTORE) }
@@ -393,7 +393,7 @@ class EditorAndAgentScenario {
 			"the drag must start from the undone shape, not the first drag's")
 
 		// Between keys a lattice press first snaps the pose onto the keys, so no key is added.
-		val keysBefore = (vm.state.value.previewModel!!.rig.puppet.deformers.single { it.id == warp.id } as org.umamo.runtime.model.Deformer.Warp)
+		val keysBefore = (vm.state.value.previewModel!!.rig.puppet.deformers.single { it.id == warp.id } as io.github.psd2live.rig.model.Deformer.Warp)
 			.geometryGrid!!.axes.single { it.parameterId == angle }.keys.toList()
 		withContext(Dispatchers.Main) { vm.setParameterValue(angle, range.max / 2f) }
 		settle()
@@ -406,7 +406,7 @@ class EditorAndAgentScenario {
 			canvas.release()
 		}
 		consistent("lattice press between keys")
-		val keysAfter = (vm.state.value.previewModel!!.rig.puppet.deformers.single { it.id == warp.id } as org.umamo.runtime.model.Deformer.Warp)
+		val keysAfter = (vm.state.value.previewModel!!.rig.puppet.deformers.single { it.id == warp.id } as io.github.psd2live.rig.model.Deformer.Warp)
 			.geometryGrid!!.axes.single { it.parameterId == angle }.keys.toList()
 		assertEquals(keysBefore, keysAfter, "a lattice drag between keys added a key")
 
@@ -421,7 +421,7 @@ class EditorAndAgentScenario {
 	@Test fun theVertexAndBezierLevelsCanBeOnTogether() = editor {
 		workspace.importPsd(Characters.headPsd(temp).toString(), true)
 		consistent("imported")
-		val warp = vm.state.value.previewModel!!.rig.puppet.deformers.filterIsInstance<org.umamo.runtime.model.Deformer.Warp>().first { it.rows >= 3 && it.columns >= 3 }
+		val warp = vm.state.value.previewModel!!.rig.puppet.deformers.filterIsInstance<io.github.psd2live.rig.model.Deformer.Warp>().first { it.rows >= 3 && it.columns >= 3 }
 		val canvas = withContext(Dispatchers.Main) {
 			vm.selectDeformer(warp.id.raw)
 			io.github.psd2live.ui.CanvasEditor(vm, vm.state.value.activeWorkspace.id, "bezier-test").also {
@@ -514,7 +514,7 @@ class EditorAndAgentScenario {
 	@Test fun shiftKeepsALatticePointAndABezierAnchorDragStraight() = editor {
 		workspace.importPsd(Characters.headPsd(temp).toString(), true)
 		consistent("imported")
-		val warp = vm.state.value.previewModel!!.rig.puppet.deformers.filterIsInstance<org.umamo.runtime.model.Deformer.Warp>().first { it.rows >= 3 && it.columns >= 3 }
+		val warp = vm.state.value.previewModel!!.rig.puppet.deformers.filterIsInstance<io.github.psd2live.rig.model.Deformer.Warp>().first { it.rows >= 3 && it.columns >= 3 }
 		val canvas = withContext(Dispatchers.Main) {
 			vm.selectDeformer(warp.id.raw)
 			io.github.psd2live.ui.CanvasEditor(vm, vm.state.value.activeWorkspace.id, "shift-test").also {

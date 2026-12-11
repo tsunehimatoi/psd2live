@@ -12,7 +12,7 @@ import io.github.psd2live.format.model.Canvas
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.project.rawConfig
 import io.github.psd2live.scenario.Characters
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.serialization.json.*
 import io.github.psd2live.document.art.SourceArt
 import kotlin.test.*
@@ -23,7 +23,7 @@ class RigSourceIndexTest {
         val config = document.rawConfig()
         val analysis = CharacterAnalyzer.analyze(document.source, config)
         val atlas = AtlasLayout.pack(analysis.layers, config)
-        val base = PuppetIr.toPuppet(RigIR(Canvas(1f, 1f), emptyList()))
+        val base = RigIrMapper.fromIr(RigIR(Canvas(1f, 1f), emptyList()))
         var reads = 0
         val counted = object : AbstractList<ClassifiedLayer>() {
             override val size get() = analysis.layers.size
@@ -53,7 +53,7 @@ class RigSourceIndexTest {
         val config = document.rawConfig()
         val analysis = CharacterAnalyzer.analyze(document.source, config)
         val atlas = AtlasLayout.pack(analysis.layers, config)
-        val base = PuppetIr.toPuppet(RigIR(Canvas(1f, 1f), emptyList()))
+        val base = RigIrMapper.fromIr(RigIR(Canvas(1f, 1f), emptyList()))
         val face = analysis.layers.first { it.semantic.tag == SemanticTag.FACE }
         val replacement = face.copy(semantic = face.semantic.copy(tag = SemanticTag.FACE_DETAIL))
         val id = face.source.id.raw
@@ -83,7 +83,7 @@ class RigSourceIndexTest {
         val config = document.rawConfig()
         val analysis = CharacterAnalyzer.analyze(document.source, config)
         val atlas = AtlasLayout.pack(analysis.layers, config)
-        val base = PuppetIr.toPuppet(RigIR(Canvas(1f, 1f), emptyList()))
+        val base = RigIrMapper.fromIr(RigIR(Canvas(1f, 1f), emptyList()))
         val layersByMesh = analysis.layers.associate { it.source.id.raw to it.source.id.raw }
         val targets = layersByMesh.keys.map { ModifierTarget("mesh", it) }
         assertEquals(2, targets.size, "Exercise independent predecessor selection for both captured targets")

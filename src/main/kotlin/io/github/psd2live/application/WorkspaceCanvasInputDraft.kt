@@ -3,8 +3,8 @@ package io.github.psd2live.application
 import io.github.psd2live.core.RigAuthoringJournal
 import io.github.psd2live.core.RigPreviewModel
 import kotlinx.serialization.json.JsonArray
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.PuppetModel
 
 /** The loaded project, its open generation, and the workspace canvas a draft was started on. */
 data class CanvasDraftScope(val projectId: String?, val openGeneration: Long, val workspaceId: String, val canvasId: String)

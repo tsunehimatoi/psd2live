@@ -3,42 +3,44 @@ package io.github.psd2live.core
 import io.github.psd2live.document.*
 import kotlinx.serialization.json.*
 import kotlin.math.abs
-import org.umamo.edit.withParameterCreated
-import org.umamo.edit.withParameterDeleted
-import org.umamo.edit.withParameterRange
-import org.umamo.edit.ParameterPanelRef
-import org.umamo.edit.withDeformerDeleted
-import org.umamo.edit.withDeformerMoved
-import org.umamo.edit.withDeformerMultiplyColor
-import org.umamo.edit.withDeformerName
-import org.umamo.edit.withDeformerOpacity
-import org.umamo.edit.withDeformerPart
-import org.umamo.edit.withDeformerQuadTransform
-import org.umamo.edit.withDeformerScreenColor
-import org.umamo.edit.withDeformerSelectable
-import org.umamo.edit.withDrawableBlendMode
-import org.umamo.edit.withDrawableCulling
-import org.umamo.edit.withDrawableDrawOrder
-import org.umamo.edit.withDrawableInvertMask
-import org.umamo.edit.withDrawableMaskedBy
-import org.umamo.edit.withDrawableMultiplyColor
-import org.umamo.edit.withDrawableName
-import org.umamo.edit.withDrawableOpacity
-import org.umamo.edit.withDrawableScreenColor
-import org.umamo.edit.withDrawableSelectable
-import org.umamo.edit.withDrawableUserData
-import org.umamo.edit.withOrgChildMoved
-import org.umamo.edit.withParameterGroupCreated
-import org.umamo.edit.withParameterGroupDeleted
-import org.umamo.edit.withParameterGroupLabelColor
-import org.umamo.edit.withParameterGroupOpen
-import org.umamo.edit.withParameterGroupRenamed
-import org.umamo.edit.withParameterLink
-import org.umamo.edit.withParameterPanelNodeMoved
-import org.umamo.edit.withParameterRenamed
-import org.umamo.edit.withPartName
-import org.umamo.edit.withPartSelectable
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.edit.withParameterCreated
+import io.github.psd2live.rig.edit.withParameterDeleted
+import io.github.psd2live.rig.edit.withParameterRange
+import io.github.psd2live.rig.edit.ParameterPanelRef
+import io.github.psd2live.rig.edit.withDeformerDeleted
+import io.github.psd2live.rig.edit.withDeformerMoved
+import io.github.psd2live.rig.edit.withDeformerMultiplyColor
+import io.github.psd2live.rig.edit.withDeformerName
+import io.github.psd2live.rig.edit.withDeformerOpacity
+import io.github.psd2live.rig.edit.withDeformerPart
+import io.github.psd2live.rig.edit.withDeformerQuadTransform
+import io.github.psd2live.rig.edit.withDeformerScreenColor
+import io.github.psd2live.rig.edit.withDeformerSelectable
+import io.github.psd2live.rig.edit.withDrawableBlendMode
+import io.github.psd2live.rig.model.toRig
+import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.edit.withDrawableCulling
+import io.github.psd2live.rig.edit.withDrawableDrawOrder
+import io.github.psd2live.rig.edit.withDrawableInvertMask
+import io.github.psd2live.rig.edit.withDrawableMaskedBy
+import io.github.psd2live.rig.edit.withDrawableMultiplyColor
+import io.github.psd2live.rig.edit.withDrawableName
+import io.github.psd2live.rig.edit.withDrawableOpacity
+import io.github.psd2live.rig.edit.withDrawableScreenColor
+import io.github.psd2live.rig.edit.withDrawableSelectable
+import io.github.psd2live.rig.edit.withDrawableUserData
+import io.github.psd2live.rig.edit.withOrgChildMoved
+import io.github.psd2live.rig.edit.withParameterGroupCreated
+import io.github.psd2live.rig.edit.withParameterGroupDeleted
+import io.github.psd2live.rig.edit.withParameterGroupLabelColor
+import io.github.psd2live.rig.edit.withParameterGroupOpen
+import io.github.psd2live.rig.edit.withParameterGroupRenamed
+import io.github.psd2live.rig.edit.withParameterLink
+import io.github.psd2live.rig.edit.withParameterPanelNodeMoved
+import io.github.psd2live.rig.edit.withParameterRenamed
+import io.github.psd2live.rig.edit.withPartName
+import io.github.psd2live.rig.edit.withPartSelectable
+import io.github.psd2live.rig.model.*
 
 /** Ordered document edits. Stored verbatim in history and replayed after rig construction. */
 internal object RigStructureEdits {
@@ -226,7 +228,7 @@ internal object RigStructureEdits {
     }
 
     internal fun carriedToParent(before: PuppetModel, after: PuppetModel, id: DrawableId): PuppetModel =
-        io.github.psd2live.algorithms.binding.BindingFrames.carriedToParent(before, after, id)
+        io.github.psd2live.algorithms.binding.BindingFrames.carriedToParent(before.toUmamo(), after.toUmamo(), id.toUmamo()).toRig()
 
     /**
      * Parameter-panel layout: folders, reorder / recategorize, and LINKED (combined) pairs.

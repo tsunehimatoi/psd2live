@@ -4,7 +4,7 @@ import io.github.psd2live.core.StableIds
 import io.github.psd2live.core.DeformPathTools
 import io.github.psd2live.core.RigGeometryTools
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 import java.awt.*
 import java.awt.geom.Path2D
 import java.awt.image.BufferedImage
@@ -139,7 +139,7 @@ internal object WorkspacePathEdits {
         val paths = model.deformPaths.map { if (it.id == pathId) active else it }
 
         val base = mesh.positions
-        val deformed = DeformPathTools.deform(base, paths, pathId, moved, org.umamo.render.eval.DeformPathMetrics.canvasScale(model, drawable))
+        val deformed = DeformPathTools.deform(base, paths, pathId, moved, io.github.psd2live.rig.model.deformPathCanvasScaleRig(model, drawable))
         val origPoints = DeformPathTools.positions(active, base)
         val origCurve = DeformPathTools.curve(origPoints, active.points.map { it.corner }, active.closed)
         val movedCurve = DeformPathTools.curve(moved, active.points.map { it.corner }, active.closed)
@@ -244,7 +244,7 @@ internal object WorkspacePathEdits {
             val drawWidth = showWidth && active.width > 0f
             val drawHardness = showHardness && active.width > 0f && active.hardness > 0f
             if (drawWidth || drawHardness) {
-                val outerRadiusPx = active.width / org.umamo.render.eval.DeformPathMetrics.canvasScale(model, drawable) * scale
+                val outerRadiusPx = active.width / io.github.psd2live.rig.model.deformPathCanvasScaleRig(model, drawable) * scale
                 val innerRadiusPx = outerRadiusPx * (active.safeHardness / 100f)
                 for ((px, py) in moved) {
                     val cx = sx(px); val cy = sy(py)
@@ -416,7 +416,7 @@ internal object WorkspacePathEdits {
         val paths = model.deformPaths.map { if (it.id == pathId) active else it }
 
         val base = mesh.positions
-        val deformed = DeformPathTools.deform(base, paths, pathId, moved, org.umamo.render.eval.DeformPathMetrics.canvasScale(model, drawable))
+        val deformed = DeformPathTools.deform(base, paths, pathId, moved, io.github.psd2live.rig.model.deformPathCanvasScaleRig(model, drawable))
 
         val count = base.size / 2
         var maxDisp = 0.0

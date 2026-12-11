@@ -21,9 +21,9 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.VertexGroupKind
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.VertexGroupKind
 import java.awt.BasicStroke
 import java.awt.Color
 import java.awt.Font
@@ -45,6 +45,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import io.github.psd2live.rig.model.toUmamo
 
 /**
  * End-to-end canvas editing for simulation capsule obstacles (`obstacles` / [SimCollider]):
@@ -321,10 +322,11 @@ class SimulationObstaclesCanvasScenario {
 
 				// Verify live SimScene places the persisted collider, pushes particles out, and deflects motion vs baseline.
 				val targetId = DrawableId(reopened.targets.first())
-				val sceneWithCollider = SimScene.build(puppet, reopened)
-				val sceneWithoutCollider = SimScene.build(puppet, reopened.copy(colliders = emptyList()))
-				sceneWithCollider.reset(puppet, emptyMap())
-				sceneWithoutCollider.reset(puppet, emptyMap())
+				val umamoPuppet = puppet.toUmamo()
+				val sceneWithCollider = SimScene.build(umamoPuppet, reopened)
+				val sceneWithoutCollider = SimScene.build(umamoPuppet, reopened.copy(colliders = emptyList()))
+				sceneWithCollider.reset(umamoPuppet, emptyMap())
+				sceneWithoutCollider.reset(umamoPuppet, emptyMap())
 				assertEquals(1, sceneWithCollider.state.colliders.size, "live simulation preview loads persisted capsule collider")
 				val colliderRest = sceneWithCollider.state.colliders.single()
 				assertEquals(savedCollider.radius, colliderRest.radiusA, 1e-3f)
@@ -340,11 +342,12 @@ class SimulationObstaclesCanvasScenario {
 				repeat(60) { frame ->
 					val v = (sin(frame * Math.PI / 15.0) * 30.0).toFloat()
 					val pose = mapOf(param to v)
-					sceneWithCollider.drive(puppet, pose, 1f / 60f)
-					sceneWithoutCollider.drive(puppet, pose, 1f / 60f)
+					val umamoPose = mapOf(param.toUmamo() to v)
+					sceneWithCollider.drive(umamoPuppet, umamoPose, 1f / 60f)
+					sceneWithoutCollider.drive(umamoPuppet, umamoPose, 1f / 60f)
 					val placed = sceneWithCollider.state.colliders.single()
-					val posWith = assertNotNull(sceneWithCollider.positions(targetId))
-					val posWithout = assertNotNull(sceneWithoutCollider.positions(targetId))
+					val posWith = assertNotNull(sceneWithCollider.positions(targetId.toUmamo()))
+					val posWithout = assertNotNull(sceneWithoutCollider.positions(targetId.toUmamo()))
 					var frameDeflection = 0f
 					val count = posWith.size / 2
 					for (i in 0 until count) {
@@ -422,7 +425,7 @@ class SimulationObstaclesCanvasScenario {
 		fun paintSide(offsetX: Int, positions: FloatArray, title: String, drawCollider: Boolean) {
 			val sub = g.create(offsetX, 0, panelW, panelH) as Graphics2D
 			sub.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-			val geom = org.umamo.render.eval.DeformedGeometry(
+			val geom = io.github.psd2live.rig.model.RigDeformedGeometry(
 				worldPositions = baseGeom.worldPositions + (targetId to positions),
 				opacity = baseGeom.opacity,
 				drawOrder = baseGeom.drawOrder,

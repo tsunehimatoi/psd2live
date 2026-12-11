@@ -12,9 +12,10 @@ import io.github.psd2live.core.modifier.*
 import io.github.psd2live.core.sim.*
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.runtime.model.BlendWeightLimit
-import org.umamo.runtime.model.BlendWeightLimitPoint
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.BlendWeightLimit
+import io.github.psd2live.rig.model.BlendWeightLimitPoint
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.toUmamo
 import java.nio.file.Path
 import kotlin.test.*
 
@@ -142,7 +143,7 @@ class WorkspaceModifierSchemasTest {
 
     @Test fun simulationSchemasAcceptTheDirectModeAndItsBlendLimits() {
         val axis = SimBakedAxis("P", floatArrayOf(-30f, 0f, 30f), mapOf("mesh" to List(3) { FloatArray(6) }),
-            listOf(BlendWeightLimit(ParameterId("Q"), listOf(BlendWeightLimitPoint(0f, 1f), BlendWeightLimitPoint(30f, 0.6f)))),
+            listOf(io.github.psd2live.rig.model.BlendWeightLimit(io.github.psd2live.rig.model.ParameterId("Q"), listOf(io.github.psd2live.rig.model.BlendWeightLimitPoint(0f, 1f), io.github.psd2live.rig.model.BlendWeightLimitPoint(30f, 0.6f))).toUmamo()),
             normalWeight = 0.7f)
         val bake = SimBakeResult("fingerprint", mapOf("mesh" to 3), emptyList(),
             listOf(SimBakedMode(axis, 15f, 1f, "compression")), method = "direct")

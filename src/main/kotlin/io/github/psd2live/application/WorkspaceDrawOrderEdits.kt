@@ -3,7 +3,7 @@ package io.github.psd2live.application
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.project.WorkspaceDocument
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.Drawable
+import io.github.psd2live.rig.model.Drawable
 import kotlin.math.round
 
 /** The ruler, inspector and public requests resolve the same explicit layer-order override. */

@@ -3,7 +3,11 @@ package io.github.psd2live.core.sim
 import io.github.psd2live.algorithms.simulation.*
 import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.core.modifier.*
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.toRig
+import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.toRig
+import io.github.psd2live.rig.model.toUmamo
 
 /** Read projection only: generated bodies remain owned by their modifier, never copied into simEdits. */
 internal object SimulationCatalog {
@@ -45,7 +49,7 @@ internal object SimulationCatalog {
         val pipeline = io.github.psd2live.core.PSD2LivePipeline().apply { deferRuntimeBundles = true }
         pipeline.reuseModifierInputs(model)
         val before = pipeline.buildPreview(model.analysis.source, model.config.copy(rigEdits = overlay.copy(modifierStack = prefix.toJson())))
-        val weighted = RigSimulationWeights.apply(before.rig.puppet, entry.config)
+        val weighted = RigSimulationWeights.apply(before.rig.puppet.toUmamo(), entry.config).toRig()
         val source = RigModifierAlgorithms.simulationOutputs(entry, RigSimEdit.fromJson(entry.config))
         val clips = stack.instances.filter { it.enabled && it.type == "motion" }.map {
             io.github.psd2live.core.MotionClips.fromJson(it.config).copy(id = it.outputId("motion"), builtin = null)
@@ -59,6 +63,6 @@ internal object SimulationCatalog {
         val stack = overlay.modifierStack?.let(RigModifierStack::fromJson)
         if (stack?.pendingWeightEdits?.containsKey(edit.id) == true) return true
         val original = stack?.instances?.firstOrNull { it.type == "simulation" && it.id == edit.id }?.let { RigSimEdit.fromJson(it.config) }
-        return SimBake.stale(model, if (original == null) edit else edit.copy(id = original.id))
+        return SimBake.stale(model.toUmamo(), if (original == null) edit else edit.copy(id = original.id))
     }
 }

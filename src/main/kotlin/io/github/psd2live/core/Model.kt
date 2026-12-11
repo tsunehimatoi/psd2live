@@ -295,7 +295,7 @@ data class RigPreviewModel(
 	}
 
 	/** [authoredWithoutBase]'s puppet, else [overlay] replayed on [baseRig]. */
-	internal fun authoredPuppet(overlay: RigEditOverlay): org.umamo.runtime.model.PuppetModel =
+	internal fun authoredPuppet(overlay: RigEditOverlay): io.github.psd2live.rig.model.PuppetModel =
 		authoredWithoutBase(overlay)?.rig?.puppet ?: overlay.replayAuthored(baseRig.puppet, primitiveSkinsOf(overlay)).model
 
 	private fun primitiveSkinsOf(overlay: RigEditOverlay): PrimitiveSkins =

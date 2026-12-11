@@ -1,11 +1,11 @@
 package io.github.psd2live.render
 
-import org.umamo.render.eval.DeformedGeometry
-import org.umamo.runtime.model.AlphaBlendMode
-import org.umamo.runtime.model.BlendMode
-import org.umamo.runtime.model.ColorRgb
-import org.umamo.runtime.model.Drawable
-import org.umamo.runtime.model.DrawableId
+import io.github.psd2live.rig.model.AlphaBlendMode
+import io.github.psd2live.rig.model.BlendMode
+import io.github.psd2live.rig.model.ColorRgb
+import io.github.psd2live.rig.model.Drawable
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.RigDeformedGeometry
 
 /**
  * One textured mesh of the artwork pass, as both painters draw it.
@@ -69,7 +69,7 @@ internal object ArtworkDrawList {
 		pageByDrawableId: Map<String, Int>,
 		referenceLayerIds: Set<String>,
 		displayOrder: (Drawable) -> Float,
-		geometry: DeformedGeometry,
+		geometry: RigDeformedGeometry,
 		options: ArtworkOptions,
 	): List<ArtworkDraw> {
 		val drawables = allDrawables.filter { it.mesh != null && it.id in geometry.worldPositions }

@@ -2,13 +2,13 @@ package io.github.psd2live.application
 
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.RasterMeshJournal
-import org.umamo.render.eval.CpuDeformationEvaluator
+import io.github.psd2live.rig.model.RigDeformationEvaluator
 import kotlin.math.abs
 
 /** Compare neutral geometry with its texture coordinates, so a same-bounds reflection cannot pass. */
 internal fun validateRegisteredNeutral(preview: RigPreviewModel, layerIds: Set<String>) {
     if (layerIds.isEmpty()) return
-    val evaluated = CpuDeformationEvaluator().evaluate(preview.rig.puppet, emptyMap())
+    val evaluated = RigDeformationEvaluator().evaluate(preview.rig.puppet, emptyMap())
     for (drawable in preview.rig.puppet.drawables) {
         val layerId = preview.rig.layerIdByDrawableId[drawable.id.raw] ?: continue
         if (layerId !in layerIds) continue

@@ -16,9 +16,10 @@ import io.github.psd2live.ui.state.DesktopWorkspace
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 import java.nio.file.Path
 import kotlin.test.*
+import io.github.psd2live.rig.model.toUmamo
 
 class WorkspacePaintCommitTest {
     @TempDir lateinit var temp: Path
@@ -50,7 +51,7 @@ class WorkspacePaintCommitTest {
             val weighted = weights.fold(model.rig.puppet, VertexGroupJournal::apply)
             val axis = SimBakedAxis("Mode", floatArrayOf(-1f, 0f, 1f), counts.mapValues { (_, n) ->
                 listOf(FloatArray(n * 2) { -.1f }, FloatArray(n * 2), FloatArray(n * 2) { .1f }) })
-            val baked = sim.copy(bake = SimBakeResult(SimBake.fingerprint(weighted, sim), counts, emptyList(), listOf(SimBakedMode(axis, 1f, 1f))))
+            val baked = sim.copy(bake = SimBakeResult(SimBake.fingerprint(weighted.toUmamo(), sim), counts, emptyList(), listOf(SimBakedMode(axis, 1f, 1f))))
             val config = if (automatic) JsonObject(baked.toJson() + ("automatic_weights" to JsonArray(weights))) else baked.toJson()
             val stack = RigModifierStack.fromJson(doc.rigEdits.modifierStack!!).add("simulation", 1, targets, config, id = "sim")
                 .update("sim") { it.copy(inputFingerprint = RigModifierInput.simulationFingerprint(model.rig.modifierOutput!!, baked)) }

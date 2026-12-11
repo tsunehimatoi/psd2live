@@ -32,7 +32,7 @@ import io.github.psd2live.project.WorkspaceTaskSnapshot
 import io.github.psd2live.project.rawConfig
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.ParameterId
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path

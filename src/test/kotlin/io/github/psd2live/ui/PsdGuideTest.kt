@@ -199,7 +199,7 @@ class PsdGuideTest {
         Files.walk(output).use { files ->
             val binary = files.filter { it.extension == "moc3" }.findFirst().orElseThrow()
             val exported = org.umamo.interop.moc3.import.Moc3Import.fromMocDocument(Moc3.read(Files.readAllBytes(binary)), null)
-            assertTrue(exported.parameters.any { it.id == StandardParameters.ANGLE_X })
+            assertTrue(exported.parameters.any { it.id.raw == StandardParameters.ANGLE_X.raw })
         }
     }
 
@@ -333,7 +333,7 @@ class PsdGuideTest {
 
     @OptIn(ExperimentalComposeUiApi::class)
     private suspend fun verifyTrackingOnCanvas(preview: io.github.psd2live.application.WorkspacePsdGuide.Preview,
-                                                axis: org.umamo.runtime.model.ParameterId, padValue: Float) {
+                                                axis: io.github.psd2live.rig.model.ParameterId, padValue: Float) {
         val pose = mapOf(axis to padValue)
         var cursor by mutableStateOf<Offset?>(null)
         GuideRigRenderers().use { renderers ->

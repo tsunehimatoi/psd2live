@@ -1,7 +1,7 @@
 package io.github.psd2live.core
 
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -87,7 +87,7 @@ class ManualMeshTopologyJournalTest {
         val (edited, journal) = RigAuthoringJournal.compile(model, JsonArray(listOf(command)))
         assertEquals("knife", journal.single().getValue("action").jsonPrimitive.content)
         val after = mesh(edited)
-        val edges = org.umamo.edit.MeshTopology.uniqueEdges(after.indices)
+        val edges = io.github.psd2live.rig.edit.MeshTopology.uniqueEdges(after.indices)
         fun vertexAt(x: Float, y: Float) = (0 until after.vertexCount).single {
             kotlin.math.abs(after.positions[it * 2] - x) < 1e-3f && kotlin.math.abs(after.positions[it * 2 + 1] - y) < 1e-3f
         }
@@ -103,7 +103,7 @@ class ManualMeshTopologyJournalTest {
                 if (t < -1e-4f || t > 1f + 1e-4f || kotlin.math.abs(px * dy - py * dx) > 1e-2f * kotlin.math.sqrt(length)) null else v to t
             }.sortedBy { it.second }.map { it.first }
             assertEquals(a, along.first()); assertEquals(b, along.last())
-            for ((u, v) in along.zipWithNext()) assertTrue(org.umamo.edit.MeshElement.Edge.of(u, v) in edges, "edge $u-$v on $a-$b")
+            for ((u, v) in along.zipWithNext()) assertTrue(io.github.psd2live.rig.edit.MeshElement.Edge.of(u, v) in edges, "edge $u-$v on $a-$b")
         }
         // The point outside the grid grew the outline, and the keys of the new points follow the linear field.
         val pulled = edited.drawables.single { it.id == sheet }.geometryGrid!!.cells.single { it.coordinate[0] == 1 }.form.positionDeltas
@@ -128,7 +128,7 @@ class ManualMeshTopologyJournalTest {
         val flipped = RigAuthoringJournal.apply(model, topology("delete_edges") {
             put("edges", buildJsonArray { add(buildJsonArray { add(0); add(4) }) })
         })
-        assertTrue(org.umamo.edit.MeshElement.Edge.of(1, 3) in org.umamo.edit.MeshTopology.uniqueEdges(mesh(flipped).indices))
+        assertTrue(io.github.psd2live.rig.edit.MeshElement.Edge.of(1, 3) in io.github.psd2live.rig.edit.MeshTopology.uniqueEdges(mesh(flipped).indices))
         assertContentEquals(mesh(model).positions, mesh(flipped).positions)
         // A deletion that would pinch the centre between two fans changes nothing and says so.
         assertFailsWith<IllegalArgumentException> {
@@ -166,7 +166,7 @@ class ManualMeshTopologyJournalTest {
                 KeyformCell(intArrayOf(0), RotationPivotForm(0.5f, 0.5f, 15f, 1f)), KeyformCell(intArrayOf(1), RotationPivotForm(0.5f, 0.5f, 40f, 1f)))))
         val model = base.copy(deformers = listOf(warp, turn), drawables = base.drawables.map { if (it.id == sheet) it.copy(parentDeformerId = turn.id) else it })
             .withDerivedRenderRoot()
-        val whole = org.umamo.render.eval.CpuDeformationEvaluator().evaluate(model, mapOf(pull to 0f)).worldPositions[sheet]!!
+        val whole = io.github.psd2live.rig.model.RigDeformationEvaluator().evaluate(model, mapOf(pull to 0f)).worldPositions[sheet]!!
         val judge = CanvasTopology.shapes(model, sheet).judge!!
         assertEquals(whole.size, judge.size)
         for (k in whole.indices) assertEquals(whole[k], judge[k], 1e-3f, "coordinate $k")

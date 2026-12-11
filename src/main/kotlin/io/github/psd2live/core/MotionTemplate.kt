@@ -2,7 +2,7 @@ package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.motion.*
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.Parameter
+import io.github.psd2live.rig.model.Parameter
 
 /** Portable parameter curves and their source ranges. The model's IDs, ranges, and neutral values can differ. */
 class MotionTemplate private constructor(private val clip: MotionClip, private val axes: Map<String, Axis>) {

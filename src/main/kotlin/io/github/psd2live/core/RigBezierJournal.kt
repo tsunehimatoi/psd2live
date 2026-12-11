@@ -2,7 +2,7 @@ package io.github.psd2live.core
 
 import io.github.psd2live.document.*
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 import java.security.MessageDigest
 
 /** Editable controls live in the journal; the runtime and CMO3 retain the sampled Warp lattice. */

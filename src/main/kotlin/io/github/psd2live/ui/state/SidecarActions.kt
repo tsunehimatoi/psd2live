@@ -6,7 +6,7 @@ import io.github.psd2live.core.ModelExpressions
 import io.github.psd2live.core.MotionClips
 import io.github.psd2live.i18n.tr
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.ParameterId
 
 /*
  * The animation panel's expression, pose and event actions. Each is one candidate document operation

@@ -1,7 +1,8 @@
 package io.github.psd2live.core
+import io.github.psd2live.document.ParameterKind
 
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 
 /** The generated scaffold is materialized once, without storing editor state or raster bytes. */
 internal object GeneratedRigJournalCodec {

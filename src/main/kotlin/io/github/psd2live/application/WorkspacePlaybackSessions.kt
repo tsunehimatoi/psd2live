@@ -4,7 +4,7 @@ import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.motion.*
 import io.github.psd2live.core.*
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.ParameterId
 
 /** Process-owned playback clocks and tracking inputs; evaluated frames are never durable poses. */
 internal class WorkspacePlaybackSessions(private val runtime: WorkspaceRuntime<RigPreviewModel>) {

@@ -35,7 +35,7 @@ import io.github.psd2live.ui.components.rotationDeformer
 import io.github.psd2live.ui.components.subdivide
 import io.github.psd2live.ui.components.warpLattice
 import io.github.psd2live.ui.components.drawBoneIcon
-import org.umamo.runtime.model.VertexGroupKind
+import io.github.psd2live.rig.model.VertexGroupKind
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin

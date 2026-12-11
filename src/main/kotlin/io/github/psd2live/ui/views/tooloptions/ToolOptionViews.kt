@@ -113,7 +113,7 @@ import io.github.psd2live.ui.views.texture.LocalMenuGlideHost
 import io.github.psd2live.ui.views.texture.MenuGlide
 import io.github.psd2live.ui.views.texture.glideRow
 import io.github.psd2live.ui.views.vertexGroupKindColor
-import org.umamo.runtime.model.VertexGroupKind
+import io.github.psd2live.rig.model.VertexGroupKind
 import io.github.psd2live.ui.theme.Motion
 
 /** Whether [editor] has a tool options bar to show: options of its own, or paint mode's colours. */

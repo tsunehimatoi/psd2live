@@ -2,9 +2,9 @@ package io.github.psd2live.core.recipe
 
 import io.github.psd2live.core.PipelineAnalysis
 import io.github.psd2live.document.*
-import org.umamo.runtime.model.ChannelGrids
-import org.umamo.runtime.model.KeyformGrid
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.ChannelGrids
+import io.github.psd2live.rig.model.KeyformGrid
+import io.github.psd2live.rig.model.PuppetModel
 
 fun RecipeSubject.Companion.of(analysis: PipelineAnalysis?): RecipeSubject = analysis?.let { result ->
 	RecipeSubject(result.layers.filter { it.opaquePixels > 0 }.map { RecipeSubject.Piece(it.semantic.tag, it.semantic.side, it.semantic.role) }.distinct())
@@ -24,15 +24,15 @@ fun ModuleCost.Companion.measure(module: RigModule, subject: RecipeSubject, mode
 				keyforms += cells - cells / axes.fold(1) { product, axis -> product * axis.keys.size.coerceAtLeast(1) }
 			}
 			fun channels(grids: ChannelGrids) = grids.gridsByChannel.values.forEach(::grid)
-			fun blends(bindings: List<org.umamo.runtime.model.BlendShapeBinding<*>>) {
+			fun blends(bindings: List<io.github.psd2live.rig.model.BlendShapeBinding<*>>) {
 				blendForms += bindings.filter { it.parameterId.raw in ids }.sumOf { binding -> binding.forms.count { it != null } }
 			}
 			for (drawable in model.drawables) { grid(drawable.geometryGrid); channels(drawable.channelGrids); blends(drawable.blendShapes) }
 			for (deformer in model.deformers) {
 				channels(deformer.channelGrids)
 				when (deformer) {
-					is org.umamo.runtime.model.Deformer.Warp -> { grid(deformer.geometryGrid); blends(deformer.blendShapes) }
-					is org.umamo.runtime.model.Deformer.Rotation -> { grid(deformer.geometryGrid); blends(deformer.blendShapes) }
+					is io.github.psd2live.rig.model.Deformer.Warp -> { grid(deformer.geometryGrid); blends(deformer.blendShapes) }
+					is io.github.psd2live.rig.model.Deformer.Rotation -> { grid(deformer.geometryGrid); blends(deformer.blendShapes) }
 				}
 			}
 			for (part in model.parts) { channels(part.channelGrids); blends(part.blendShapes) }

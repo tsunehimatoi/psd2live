@@ -3,7 +3,7 @@ package io.github.psd2live.core
 import io.github.psd2live.document.*
 import io.github.psd2live.document.WorkspaceSettingsCodec
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.PuppetModel
 
 /** Ordered topology records require the mesh generator that preceded the first record. */
 internal object MeshGenerationBaseline {

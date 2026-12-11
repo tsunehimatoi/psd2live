@@ -2,10 +2,10 @@ package io.github.psd2live.core
 
 import io.github.psd2live.document.*
 import kotlinx.serialization.json.*
-import org.umamo.edit.MeshTopologyEdit
-import org.umamo.edit.VertexSource
-import org.umamo.edit.withMeshTopologyEdit
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.edit.MeshTopologyEdit
+import io.github.psd2live.rig.edit.VertexSource
+import io.github.psd2live.rig.edit.withMeshTopologyEdit
+import io.github.psd2live.rig.model.*
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import kotlin.math.abs

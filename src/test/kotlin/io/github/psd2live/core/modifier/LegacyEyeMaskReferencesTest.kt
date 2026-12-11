@@ -6,10 +6,11 @@ import io.github.psd2live.algorithms.binding.ModelIdRemap
 import io.github.psd2live.core.*
 import io.github.psd2live.project.rawConfig
 import io.github.psd2live.scenario.Characters
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.DrawableId
+import io.github.psd2live.rig.model.DrawableId
 import kotlin.test.*
+import io.github.psd2live.core.RigModelIdRemap
 
 class LegacyEyeMaskReferencesTest {
     @Test fun sourceOpeningsClipIrisesToDrawableIds() = verify(renamed = false)
@@ -24,7 +25,7 @@ class LegacyEyeMaskReferencesTest {
         val original = RigOrdinaryMaterials.of(RigBuilder.build(analysis, atlas, config), analysis)
         val names = original.puppet.drawables.associate { it.id to
             if (renamed) DrawableId("authored:${it.id.raw}") else it.id }
-        val materials = ModelIdRemap(drawables = names).model(original.puppet)
+        val materials = RigModelIdRemap(drawables = names).model(original.puppet)
         val layerByMesh = original.layerIdByDrawableId.mapKeys { (id, _) -> names.getValue(DrawableId(id)).raw }
         val meshByLayer = layerByMesh.entries.associate { it.value to it.key }
         val targets = materials.drawables.map { ModifierTarget("mesh", it.id.raw) }
@@ -42,7 +43,7 @@ class LegacyEyeMaskReferencesTest {
             assertNull(measured.layers.getValue(opening.id).irisSource, "An eye opening must not clip itself")
         }
         // Evaluation runs the same strict result validation as RAW CLI preset initialization.
-        val result = RigModifierAlgorithms.evaluator(owner, stack).evaluate(PuppetIr.toIr(materials), stack)
+        val result = RigModifierAlgorithms.evaluator(owner, stack).evaluate(RigIrMapper.toIr(materials), stack)
         assertTrue(result.entries.all { it.status == ModifierStatus.ACTIVE })
         val whites = analysis.layers.filter { it.semantic.tag == SemanticTag.EYEWHITE }.associateBy { it.semantic.side }
         for (white in whites.values) {

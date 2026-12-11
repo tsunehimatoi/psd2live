@@ -1,10 +1,11 @@
 package io.github.psd2live.core.interior
+import io.github.psd2live.document.ParameterKind
 
 import io.github.psd2live.document.interior.*
 import io.github.psd2live.core.deletionExport
 import kotlin.test.*
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.*
 
 class InteriorBasisKeyformTest {
 	@Test
@@ -62,7 +63,7 @@ class InteriorBasisKeyformTest {
 			)
 		val candidate = InteriorBasisKeyforms.apply(base, drawable.id, parameters, bake)
 		val reopened = deletionExport(candidate)
-		val evaluator = CpuDeformationEvaluator()
+		val evaluator = RigDeformationEvaluator()
 		for ((a, b) in listOf(0f to 0f, -1f to 1f, .37f to -.71f, .99f to .001f, -.08f to .43f)) {
 			val displacement = InteriorBasisKeyforms.displacements(bake, a, b)
 			val expected = FloatArray(displacement.size) { mesh.positions[it] + displacement[it] }

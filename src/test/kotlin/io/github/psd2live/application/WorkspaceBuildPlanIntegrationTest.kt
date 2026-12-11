@@ -6,7 +6,7 @@ import io.github.psd2live.core.modifier.*
 import io.github.psd2live.format.model.Floats
 import io.github.psd2live.format.model.Ints
 import io.github.psd2live.project.*
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.putJsonArray
@@ -37,7 +37,7 @@ class WorkspaceBuildPlanIntegrationTest {
             positions = Floats.values(0f, 0f, 3f, 0f, 0f, 3f, 5f, 5f, 8f, 5f, 5f, 8f),
             uvs = Floats.values(0f, 0f, .3f, 0f, 0f, .3f, .5f, .5f, .8f, .5f, .5f, .8f),
             indices = Ints.values(0, 1, 2, 3, 4, 5))
-        val puppet = PuppetIr.toPuppet(ir.copy(meshes = listOf(first.copy(geometry = geometry, offsets = null, shapes = emptyList())) + ir.meshes.drop(1)))
+        val puppet = RigIrMapper.fromIr(ir.copy(meshes = listOf(first.copy(geometry = geometry, offsets = null, shapes = emptyList())) + ir.meshes.drop(1)))
         val authored = initial.authored.copy(rig = initial.authored.rig.copy(puppet = puppet))
         val prefix = RigModifierInstance("prefix", "mesh.split", 1, listOf(ModifierTarget("mesh", ir.meshes.last().id)))
         document = document.copy(rigEdits = document.rigEdits.copy(

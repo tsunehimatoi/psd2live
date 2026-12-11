@@ -12,7 +12,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.ParameterId
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
@@ -785,12 +785,12 @@ class SaveAndCloseTest {
         }
         assertFalse(vm.state.value.projectDirty)
         vm.saveProjectNow(archive)
-        val posed = org.umamo.render.eval.CpuDeformationEvaluator().evaluate(vm.state.value.previewModel!!.rig.puppet,
+        val posed = io.github.psd2live.rig.model.RigDeformationEvaluator().evaluate(vm.state.value.previewModel!!.rig.puppet,
             vm.state.value.parameterValues).worldPositions.mapValues { it.value.toList() }
         workspace.open(archive)
         assertEquals(20f, vm.state.value.parameterValues[ParameterId("ParamAngleX")])
         assertEquals(TabCamera(2f, 30f, 40f), vm.state.value.activeCanvas.camera)
-        assertEquals(posed, org.umamo.render.eval.CpuDeformationEvaluator().evaluate(vm.state.value.previewModel!!.rig.puppet,
+        assertEquals(posed, io.github.psd2live.rig.model.RigDeformationEvaluator().evaluate(vm.state.value.previewModel!!.rig.puppet,
             vm.state.value.parameterValues).worldPositions.mapValues { it.value.toList() })
         assertFalse(vm.state.value.projectDirty)
     }

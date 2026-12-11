@@ -7,7 +7,9 @@ import io.github.psd2live.core.sim.SimGenerator
 import io.github.psd2live.format.compile.document.GeneratorGraph
 import io.github.psd2live.format.compile.document.GeneratorNode
 import io.github.psd2live.i18n.tr
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.toRig
+import io.github.psd2live.rig.model.toUmamo
 import kotlinx.serialization.json.*
 
 /**
@@ -160,8 +162,8 @@ internal object DocumentGenerators {
 					"interiorEffect:" + effect.id,
 					setOf("rig:authored", "document:interiorEffect:" + effect.id) +
 						effect.sources
-							.filterNot { it.id.raw in effect.created }
-							.map { "parameter:${it.id.raw}" },
+							.filterNot { it.id in effect.created }
+							.map { "parameter:${it.id}" },
 					writes,
 				)
 			keyforms += writes.filter { it.startsWith("keyform:") }
@@ -234,7 +236,7 @@ internal object DocumentGenerators {
 			}
 			swings[node.id]?.let { swing ->
 				current = GeneratorReuse.run(node.id, swing, current, swingReads(current, swing)) {
-					SwingGenerator.apply(it, listOf(swing), physicsFolderName = tr("model.group.physics"))
+					SwingGenerator.apply(it.toUmamo(), listOf(swing), physicsFolderName = tr("model.group.physics")).toRig()
 				}
 			}
 			overlay.interiorEffects
@@ -255,7 +257,7 @@ internal object DocumentGenerators {
 				}
 			sims[node.id]?.let { sim ->
 				current = GeneratorReuse.run(node.id, sim, current, simulationReads(current, sim)) {
-					SimGenerator.apply(it, listOf(sim), physicsFolderName = tr("model.group.physics"))
+					SimGenerator.apply(it.toUmamo(), listOf(sim), physicsFolderName = tr("model.group.physics")).toRig()
 				}
 			}
 		}
@@ -269,7 +271,7 @@ internal object DocumentGenerators {
 	 */
 	fun swingReads(model: PuppetModel, swing: RigSwingEdit): GeneratorReuse.Reads {
 		if (swing.baked) return GeneratorReuse.Reads.NONE
-		val byId = HashMap<String, org.umamo.runtime.model.Deformer>().apply { model.deformers.forEach { putIfAbsent(it.id.raw, it) } }
+		val byId = HashMap<String, io.github.psd2live.rig.model.Deformer>().apply { model.deformers.forEach { putIfAbsent(it.id.raw, it) } }
 		val chain = LinkedHashMap<String, Any?>()
 		for (target in swing.targets) {
 			var id: String? = target
@@ -286,7 +288,7 @@ internal object DocumentGenerators {
 	fun simulationReads(model: PuppetModel, sim: io.github.psd2live.algorithms.simulation.RigSimEdit): GeneratorReuse.Reads {
 		val bake = sim.bake?.takeIf { sim.enabled } ?: return GeneratorReuse.Reads.NONE
 		val ids = (sim.targets + bake.vertexCounts.keys).toSortedSet()
-		val byId = HashMap<String, org.umamo.runtime.model.Drawable>().apply { model.drawables.forEach { putIfAbsent(it.id.raw, it) } }
+		val byId = HashMap<String, io.github.psd2live.rig.model.Drawable>().apply { model.drawables.forEach { putIfAbsent(it.id.raw, it) } }
 		return GeneratorReuse.Reads(model.parameters, model.parameterTree, listOf(model.runtimeTarget), emptySet(), emptyList(), ids, ids.map { byId[it] })
 	}
 
@@ -350,8 +352,8 @@ internal object GeneratorReuse {
 	val misses: Long get() = missCount.get()
 
 	class Reads(
-		val parameters: List<org.umamo.runtime.model.Parameter>,
-		val tree: List<org.umamo.runtime.model.ParameterNode>,
+		val parameters: List<io.github.psd2live.rig.model.Parameter>,
+		val tree: List<io.github.psd2live.rig.model.ParameterNode>,
 		val scalars: List<Any?>,
 		val deformerIds: Set<String>,
 		val deformers: List<Any?>,
@@ -378,10 +380,10 @@ internal object GeneratorReuse {
 		val node: String,
 		val settings: Any,
 		val reads: Reads,
-		val parameters: List<org.umamo.runtime.model.Parameter>,
-		val tree: List<org.umamo.runtime.model.ParameterNode>,
-		val deformers: Map<String, org.umamo.runtime.model.Deformer>,
-		val drawables: Map<String, org.umamo.runtime.model.Drawable>,
+		val parameters: List<io.github.psd2live.rig.model.Parameter>,
+		val tree: List<io.github.psd2live.rig.model.ParameterNode>,
+		val deformers: Map<String, io.github.psd2live.rig.model.Deformer>,
+		val drawables: Map<String, io.github.psd2live.rig.model.Drawable>,
 	) {
 		fun matches(node: String, settings: Any, reads: Reads) =
 			this.node == node && (this.settings === settings || this.settings == settings) && this.reads.sameAs(reads)

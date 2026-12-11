@@ -1,11 +1,12 @@
 package io.github.psd2live.core.interior
+import io.github.psd2live.document.ParameterKind
 
 import io.github.psd2live.document.interior.*
 import java.util.TreeMap
 import kotlin.math.*
-import org.umamo.runtime.eval.colorAt
-import org.umamo.runtime.eval.scalarAt
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.colorAt
+import io.github.psd2live.rig.model.scalarAt
+import io.github.psd2live.rig.model.*
 
 /**
  * Compact author-time representation used by NativeInteriorAuthoring; dense recipes remain

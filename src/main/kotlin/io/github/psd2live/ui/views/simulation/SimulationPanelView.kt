@@ -28,6 +28,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import io.github.psd2live.rig.model.toUmamo
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -86,10 +87,10 @@ import io.github.psd2live.ui.views.physics.PhysicsSection
 import io.github.psd2live.ui.views.physics.RowBadge
 import io.github.psd2live.ui.views.physics.StatusDot
 import io.github.psd2live.ui.views.vertexGroupKindColor
-import org.umamo.runtime.model.Parameter
-import org.umamo.runtime.model.PuppetModel
-import org.umamo.runtime.model.RuntimeFeature
-import org.umamo.runtime.model.VertexGroupKind
+import io.github.psd2live.rig.model.Parameter
+import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.document.RuntimeFeature
+import io.github.psd2live.rig.model.VertexGroupKind
 import java.util.Locale
 import io.github.psd2live.ui.views.PanelToolbar
 import io.github.psd2live.ui.views.PanelToolbarSeparator
@@ -482,7 +483,7 @@ private fun SimulationEditor(
 	PhysicsSection(tr("sim.glue"), section("glue"), { toggle("glue") }, count = glues.size, icon = icon(SimSectionIcon.GLUE)) {
 		if (glues.isEmpty()) Text(tr("sim.noGlue"), style = caption, color = colors.textMuted)
 		for (glue in glues) {
-			val key = glueKey(glue)
+			val key = glueKey(glue.toUmamo())
 			Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
 				Text(key.replace("|", " ↔ "), style = caption, color = colors.textPrimary,
 					maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
@@ -662,7 +663,7 @@ private fun BakeEditor(
 				style = caption, color = if (bake.fit < 0.8f && bake.visual.isEmpty()) colors.warning else colors.textMuted)
 			if (bake.clipped > 0f || bake.jerk > 1.5f) Text(tr("sim.bakedMotion", (bake.peak * 100f).toInt(),
 				String.format(Locale.US, "%.1f", bake.clipped * 100f), String.format(Locale.US, "%.2f", bake.jerk)), style = caption, color = colors.warning)
-			remember(puppet, sim) { SimGenerator.issues(puppet, sim) }.forEach { Hint(it) }
+			remember(puppet, sim) { SimGenerator.issues(puppet.toUmamo(), sim) }.forEach { Hint(it) }
 		}
 	}
 	Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {

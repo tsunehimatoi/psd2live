@@ -10,17 +10,17 @@ import io.github.psd2live.core.SkeletonRig.legs
 import io.github.psd2live.core.SkeletonRig.worlds
 import kotlin.math.hypot
 import org.umamo.render.eval.RotationWorld
-import org.umamo.runtime.eval.rotationFormAt
-import org.umamo.runtime.model.BlendShapeBinding
-import org.umamo.runtime.model.Deformer
-import org.umamo.runtime.model.DeformerId
-import org.umamo.runtime.model.KeyformAxis
-import org.umamo.runtime.model.KeyformCell
-import org.umamo.runtime.model.KeyformGrid
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.PuppetModel
-import org.umamo.runtime.model.RotationForm
-import org.umamo.runtime.model.RotationPivotForm
+import io.github.psd2live.rig.model.rotationFormAt
+import io.github.psd2live.rig.model.BlendShapeBinding
+import io.github.psd2live.rig.model.Deformer
+import io.github.psd2live.rig.model.DeformerId
+import io.github.psd2live.rig.model.KeyformAxis
+import io.github.psd2live.rig.model.KeyformCell
+import io.github.psd2live.rig.model.KeyformGrid
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.RotationForm
+import io.github.psd2live.rig.model.RotationPivotForm
 
 /**
  * Bone deformers with nothing under them - no mesh and no other deformer - removed, deepest first, and

@@ -3,15 +3,15 @@ package io.github.psd2live.core
 import io.github.psd2live.format.model.Floats
 import io.github.psd2live.format.model.Ints
 
-import org.umamo.edit.MeshElement
-import org.umamo.edit.MeshRefinementOps
-import org.umamo.edit.MeshTopology
-import org.umamo.edit.withMeshTopologyEdit
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.DrawableMesh
-import org.umamo.runtime.model.GluePair
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.edit.MeshElement
+import io.github.psd2live.rig.edit.MeshRefinementOps
+import io.github.psd2live.rig.edit.MeshTopology
+import io.github.psd2live.rig.edit.withMeshTopologyEdit
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.DrawableMesh
+import io.github.psd2live.rig.model.GluePair
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.PuppetModel
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -114,7 +114,7 @@ internal fun weldGlueSeam(
     occupiedA: Set<Int> = emptySet(),
     occupiedB: Set<Int> = emptySet(),
 ): GlueWeldResult {
-    val world = org.umamo.render.eval.CpuDeformationEvaluator().evaluate(model, pose).worldPositions
+    val world = io.github.psd2live.rig.model.RigDeformationEvaluator().evaluate(model, pose).worldPositions
     val frameA = requireNotNull(world[meshA]) { "First mesh is not visible at this pose" }
     val frameB = requireNotNull(world[meshB]) { "Second mesh is not visible at this pose" }
     val welded = weldGlueFrames(model, meshA, meshB, frameA, frameB, hitsA, hitsB, tolerance, occupiedA, occupiedB)
@@ -198,7 +198,7 @@ internal fun weldGlueFrames(
  */
 private class GlueTargetEdit(private val original: DrawableMesh, private val originalFrame: FloatArray) {
     class Placed(
-        val edit: org.umamo.edit.MeshTopologyEdit?,
+        val edit: io.github.psd2live.rig.edit.MeshTopologyEdit?,
         val mesh: DrawableMesh,
         val frame: FloatArray,
         val partners: List<Int?>,
@@ -237,7 +237,7 @@ private class GlueTargetEdit(private val original: DrawableMesh, private val ori
         if (touched.isNotEmpty()) {
             mesh = DrawableMesh(mesh.positions, mesh.uvs, MeshRefinementOps.flipTowardDelaunay(mesh, frame, touched))
         }
-        val edit = insertion?.result?.edit?.let { org.umamo.edit.MeshTopologyEdit(mesh, it.vertexSources) }
+        val edit = insertion?.result?.edit?.let { io.github.psd2live.rig.edit.MeshTopologyEdit(mesh, it.vertexSources) }
         return Placed(edit, mesh, frame, partners)
     }
 }

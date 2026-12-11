@@ -1,13 +1,12 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*
-import io.github.psd2live.algorithms.binding.ModelIdRemap
 import io.github.psd2live.core.modifier.BuiltinModifierPlugins
 import io.github.psd2live.core.modifier.ModifierStatus
 import io.github.psd2live.core.modifier.RigModifierStack
-import org.umamo.runtime.model.DeformerId
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.DeformerId
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.PuppetModel
 
 /** Adapts a transient raw PSD result to its public export layout. */
 internal object CliPresetPresentation {
@@ -73,7 +72,7 @@ internal object CliPresetPresentation {
         require(model.deformers.map { unique[it.id] ?: it.id }.distinct().size == model.deformers.size) {
             "Raw PSD export frame IDs conflict"
         }
-        return ModelIdRemap(deformers = unique).model(model)
+        return RigModelIdRemap(deformers = unique).model(model)
     }
 
     private fun orderExportMetadata(preview: RigPreviewModel, moduleIds: List<ParameterId>, config: PipelineConfig): RigPreviewModel {

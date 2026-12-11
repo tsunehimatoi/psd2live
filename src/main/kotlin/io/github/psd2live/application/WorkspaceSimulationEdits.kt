@@ -1,7 +1,8 @@
 package io.github.psd2live.application
 
 import io.github.psd2live.algorithms.simulation.*
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
+import io.github.psd2live.rig.model.toUmamo
 import io.github.psd2live.core.*
 import io.github.psd2live.core.sim.*
 import io.github.psd2live.core.modifier.*
@@ -99,7 +100,7 @@ internal object WorkspaceSimulationEdits {
                     .copy(id = source.id).withTextureDirectionPatch(directionPatch)
                 if (directionPatch != null) {
                     val input = if (moved == null) simulationInput(preview, owner.id) else preview.rig.puppet
-                    SimTextureDirections.validatePaint(input, requested, directionPatch)
+                    SimTextureDirections.validatePaint(input.toUmamo(), requested, directionPatch)
                 }
                 val updated = stack.update(owner.id) {
                     // Serialization omits empty texture directions and obstacle lists.
@@ -139,11 +140,11 @@ internal object WorkspaceSimulationEdits {
         return if (oldVersion < firstPaintVersion) stack.rebind(owner.id, bundled) else stack
     }
 
-    private fun simulationInput(preview: RigPreviewModel, id: String): org.umamo.runtime.model.PuppetModel {
+    private fun simulationInput(preview: RigPreviewModel, id: String): io.github.psd2live.rig.model.PuppetModel {
         val snapshot = preview.modifierEvaluation ?: return preview.rig.puppet
         val index = snapshot.stack.instances.indexOfFirst { it.id == id }
         if (index < 0) return preview.rig.puppet
-        return PuppetIr.toPuppet(if (index == 0) snapshot.authored else snapshot.outputs[index - 1])
+        return RigIrMapper.fromIr(if (index == 0) snapshot.authored else snapshot.outputs[index - 1])
     }
 
     fun put(document: WorkspaceDocument, preview: RigPreviewModel, arguments: JsonObject, autoBake: Boolean? = null,

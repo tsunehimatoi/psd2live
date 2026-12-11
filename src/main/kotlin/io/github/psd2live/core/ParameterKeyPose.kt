@@ -1,8 +1,8 @@
 package io.github.psd2live.core
 
-import org.umamo.runtime.eval.EPS_KEY
-import org.umamo.runtime.model.KeyformAxis
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.EPS_KEY
+import io.github.psd2live.rig.model.KeyformAxis
+import io.github.psd2live.rig.model.ParameterId
 import kotlin.math.abs
 
 /** Evaluator tolerance and first-key tie breaking are shared by gesture and agent preparation. */

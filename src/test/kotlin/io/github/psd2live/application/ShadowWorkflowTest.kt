@@ -18,10 +18,10 @@ import kotlinx.serialization.json.*
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.umamo.format.cmo3.Cmo3
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.OrgChild
-import org.umamo.runtime.model.PartGroupMode
-import org.umamo.runtime.model.RuntimeTarget
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.OrgChild
+import io.github.psd2live.rig.model.PartGroupMode
+import io.github.psd2live.document.RuntimeTarget
 import io.github.psd2live.document.art.LayerId
 import java.nio.file.Path
 import java.util.prefs.Preferences

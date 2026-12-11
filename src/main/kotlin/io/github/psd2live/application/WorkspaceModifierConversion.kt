@@ -103,7 +103,7 @@ internal object WorkspaceModifierConversion {
         val swings = overlay.swingEdits.filterNot { it.baked }.associateBy(DocumentGenerators::swingId)
         val simulations = overlay.simEdits.associateBy(DocumentGenerators::simulationId)
         val authored = model.authored.rig.puppet
-        val warpIds = authored.deformers.filterIsInstance<org.umamo.runtime.model.Deformer.Warp>().mapTo(HashSet()) { it.id.raw }
+        val warpIds = authored.deformers.filterIsInstance<io.github.psd2live.rig.model.Deformer.Warp>().mapTo(HashSet()) { it.id.raw }
         var next = stack
         for (node in DocumentGenerators.graph(overlay, primitives = model.primitiveSkins).order) {
             val swing = swings[node.id]
@@ -141,8 +141,8 @@ internal object WorkspaceModifierConversion {
             .map { ModifierTarget("mesh", it.id.raw) }
         if (targets.isEmpty()) return RigModifierStack()
         val providers = LinkedHashMap<String, String>()
-        fun parameterFolders(nodes: List<org.umamo.runtime.model.ParameterNode>): Map<String, String> = nodes
-            .filterIsInstance<org.umamo.runtime.model.ParameterNode.Group>().flatMap { group ->
+        fun parameterFolders(nodes: List<io.github.psd2live.rig.model.ParameterNode>): Map<String, String> = nodes
+            .filterIsInstance<io.github.psd2live.rig.model.ParameterNode.Group>().flatMap { group ->
                 listOf("parameter-folder:${group.id.raw}" to group.id.raw) + parameterFolders(group.children).toList()
             }.toMap()
         val chains = model.baseRig.generatedChains.map(RigModifierChains::Binding)

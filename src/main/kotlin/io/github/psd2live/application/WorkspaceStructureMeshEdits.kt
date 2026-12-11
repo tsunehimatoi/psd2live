@@ -12,8 +12,8 @@ import io.github.psd2live.core.mesh.distanceSquaredToSegment
 import io.github.psd2live.core.mesh.structure.*
 import io.github.psd2live.project.WorkspaceDocument
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.DrawableMesh
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.DrawableMesh
 
 /**
  * Rebuilds the inside of one mesh along the structure drawn into its texture ([TextureStructure], [StructureMesher]):

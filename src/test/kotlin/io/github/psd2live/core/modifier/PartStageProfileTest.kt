@@ -5,7 +5,7 @@ import io.github.psd2live.core.*
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.project.rawConfig
 import io.github.psd2live.scenario.Characters
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.serialization.json.*
 import kotlin.test.*
 
@@ -19,7 +19,7 @@ class PartStageProfileTest {
         val analysis = CharacterAnalyzer.analyze(document.source, config)
         val atlas = AtlasLayout.pack(analysis.layers, config)
         val ordinary = RigOrdinaryMaterials.of(RigBuilder.build(analysis, atlas, config), analysis)
-        val input = PuppetIr.toIr(ordinary.puppet)
+        val input = RigIrMapper.toIr(ordinary.puppet)
         val targets = ordinary.puppet.drawables.map { ModifierTarget("mesh", it.id.raw) }
         val expanded = RigModifierStack().add("rig.scaffold", 2, targets, id = "structure")
             .add(base, 1, targets, buildJsonObject { put("scaffold", "structure") }, id = "base")

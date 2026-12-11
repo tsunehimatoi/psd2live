@@ -10,7 +10,7 @@ import io.github.psd2live.core.modifier.RigModifierAlgorithms
 import io.github.psd2live.ui.parameterKeyMarks
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.ParameterId
 import java.nio.file.Path
 import kotlin.test.*
 

@@ -9,52 +9,52 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.float
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import org.umamo.edit.Pose
-import org.umamo.edit.channelValueAt
-import org.umamo.edit.geometryGridOf
-import org.umamo.edit.withChannelKeyCaptured
-import org.umamo.edit.withChannelKeyRemovedAt
-import org.umamo.edit.withGeometryKeyRemoved
-import org.umamo.edit.withParameterCreated
-import org.umamo.edit.withParameterDeleted
-import org.umamo.edit.withParameterRange
-import org.umamo.edit.withParametersSyncedFromTree
-import org.umamo.runtime.keyform.MeshDeltaInterpolator
-import org.umamo.runtime.keyform.RotationPivotInterpolator
-import org.umamo.runtime.keyform.WarpLatticeInterpolator
-import org.umamo.runtime.keyform.axisIndexOf
-import org.umamo.runtime.keyform.keyIndexAt
-import org.umamo.runtime.keyform.withAxisCollapsed
-import org.umamo.runtime.keyform.withAxisSeeded
-import org.umamo.runtime.keyform.withFormCaptured
-import org.umamo.runtime.model.ChannelGrids
-import org.umamo.runtime.model.ChannelValue
-import org.umamo.runtime.model.ColorRgb
-import org.umamo.runtime.model.Deformer
-import org.umamo.runtime.model.DeformerId
-import org.umamo.runtime.model.Drawable
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.FormChannel
-import org.umamo.runtime.model.KeyableTarget
-import org.umamo.runtime.model.KeyformGrid
-import org.umamo.runtime.model.KeyformCell
-import org.umamo.runtime.model.KeyformOwner
-import org.umamo.runtime.model.MeshDeltaForm
-import org.umamo.runtime.model.Parameter
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.ParameterKind
-import org.umamo.runtime.model.Part
-import org.umamo.runtime.model.PartId
-import org.umamo.edit.blendParametersIn
-import org.umamo.edit.gridCoordinateOf
-import org.umamo.edit.removeBlendBinding
-import org.umamo.edit.removeBlendKey
-import org.umamo.edit.withBlendShapeCaptured
-import org.umamo.runtime.model.PuppetModel
-import org.umamo.runtime.model.RotationPivotForm
-import org.umamo.runtime.model.WarpLatticeForm
-import org.umamo.runtime.model.channelGridsOf
-import org.umamo.runtime.model.withDerivedRenderRoot
+import io.github.psd2live.rig.edit.Pose
+import io.github.psd2live.rig.edit.channelValueAt
+import io.github.psd2live.rig.edit.geometryGridOf
+import io.github.psd2live.rig.edit.withChannelKeyCaptured
+import io.github.psd2live.rig.edit.withChannelKeyRemovedAt
+import io.github.psd2live.rig.edit.withGeometryKeyRemoved
+import io.github.psd2live.rig.edit.withParameterCreated
+import io.github.psd2live.rig.edit.withParameterDeleted
+import io.github.psd2live.rig.edit.withParameterRange
+import io.github.psd2live.rig.edit.withParametersSyncedFromTree
+import io.github.psd2live.rig.model.MeshDeltaInterpolator
+import io.github.psd2live.rig.model.RotationPivotInterpolator
+import io.github.psd2live.rig.model.WarpLatticeInterpolator
+import io.github.psd2live.rig.model.axisIndexOf
+import io.github.psd2live.rig.model.keyIndexAt
+import io.github.psd2live.rig.model.withAxisCollapsed
+import io.github.psd2live.rig.model.withAxisSeeded
+import io.github.psd2live.rig.model.withFormCaptured
+import io.github.psd2live.rig.model.ChannelGrids
+import io.github.psd2live.rig.model.ChannelValue
+import io.github.psd2live.rig.model.ColorRgb
+import io.github.psd2live.rig.model.Deformer
+import io.github.psd2live.rig.model.DeformerId
+import io.github.psd2live.rig.model.Drawable
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.FormChannel
+import io.github.psd2live.rig.model.KeyableTarget
+import io.github.psd2live.rig.model.KeyformGrid
+import io.github.psd2live.rig.model.KeyformCell
+import io.github.psd2live.rig.model.KeyformOwner
+import io.github.psd2live.rig.model.MeshDeltaForm
+import io.github.psd2live.rig.model.Parameter
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.document.ParameterKind
+import io.github.psd2live.rig.model.Part
+import io.github.psd2live.rig.model.PartId
+import io.github.psd2live.rig.edit.blendParametersIn
+import io.github.psd2live.rig.edit.gridCoordinateOf
+import io.github.psd2live.rig.edit.removeBlendBinding
+import io.github.psd2live.rig.edit.removeBlendKey
+import io.github.psd2live.rig.edit.withBlendShapeCaptured
+import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.RotationPivotForm
+import io.github.psd2live.rig.model.WarpLatticeForm
+import io.github.psd2live.rig.model.channelGridsOf
+import io.github.psd2live.rig.model.withDerivedRenderRoot
 import io.github.psd2live.core.legacy.RigGenerationJournal
 import io.github.psd2live.core.legacy.RigGenerationFrames
 import io.github.psd2live.core.legacy.RigGenerationScaffold
@@ -383,7 +383,7 @@ internal fun AuthoredRig.finished(overlay: RigEditOverlay, layerVisibility: Map<
     var virtual = rig.authoredVirtualBones
     val input = if (binding == null) rig.puppet else SkeletonRig.apply(rig.puppet, binding.spec, binding.frame,
         lockedTopology = SkeletonCanvasSkin.lockedTopology(rig.puppet, overlay, emptySet())) { folded ->
-            virtual = folded.map { io.github.psd2live.bridge.PuppetIr.deformerToIr(it) as io.github.psd2live.format.model.Deformer.Rotation }
+            virtual = folded.map { io.github.psd2live.rig.model.RigIrMapper.deformerToIr(it) as io.github.psd2live.format.model.Deformer.Rotation }
         }
     val outcome = overlay.finish(input, rig.supersededEntryNotes)
 	var model = outcome.model
@@ -757,7 +757,7 @@ internal fun applyKeyformCopy(model: PuppetModel, copy: RigKeyformCopyEdit): Pup
 internal fun <TForm> findCellAtCoordinate(
 	grid: KeyformGrid<TForm>,
 	coordinate: Map<String, Float>,
-): org.umamo.runtime.model.KeyformCell<TForm>? {
+): io.github.psd2live.rig.model.KeyformCell<TForm>? {
 	val indices = IntArray(grid.axes.size)
 	for (axisIndex in grid.axes.indices) {
 		val axis = grid.axes[axisIndex]

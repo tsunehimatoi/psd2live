@@ -8,7 +8,7 @@ import io.github.psd2live.format.compile.Handling
 import io.github.psd2live.format.compile.LossEntry
 import io.github.psd2live.i18n.tr
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 
 /** Effect removal and export hygiene. Shared source parameters are never owned by this cleanup. */
 internal object InteriorLifecycle {
@@ -59,7 +59,7 @@ internal object InteriorLifecycle {
 		overlay.motionClips.forEach { clip -> clip.curves.forEach { add(it.parameterId) } }
 		overlay.interiorEffects
 			.filter { it.enabled && it.issue(model) == null }
-			.forEach { effect -> addAll(effect.sources.map { it.id.raw }) }
+			.forEach { effect -> addAll(effect.rigSources.map { it.id.raw }) }
 	}
 
 	/**
@@ -134,7 +134,7 @@ internal object InteriorLifecycle {
 			)
 		val authored = preview.authored.rig.puppet
 		val definitions =
-			effect.definitions.filter { p -> authored.parameters.none { it.id == p.id } }
+			effect.rigDefinitions.filter { p -> authored.parameters.none { it.id == p.id } }
 		val probe =
 			next
 				.copy(interiorEffects = next.interiorEffects + effect.enabled(false))

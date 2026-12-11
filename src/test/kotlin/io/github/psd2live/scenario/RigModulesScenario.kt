@@ -12,7 +12,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
-import org.umamo.runtime.eval.scalarAt
+import io.github.psd2live.rig.model.scalarAt
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.test.Test
@@ -68,7 +68,7 @@ class RigModulesScenario {
 		allow("REGENERATION_CONFLICT")
 		fun drawable(layer: String) = puppet.drawables.single { it.id.raw == mesh(layer) }
 		fun keys(layer: String) = drawable(layer).geometryGrid!!.axes.single { it.parameterId == StandardParameters.EYE_L_OPEN }.keys.toList()
-		fun swap(layer: String) = drawable(layer).channelGrids[org.umamo.runtime.model.FormChannel.OPACITY]?.axes?.single()?.keys?.toList()
+		fun swap(layer: String) = drawable(layer).channelGrids[io.github.psd2live.rig.model.FormChannel.OPACITY]?.axes?.single()?.keys?.toList()
 		val fitted = listOf(0f, io.github.psd2live.algorithms.binding.EyeRig.SWAP)
 		fun isFitted(label: String) = expect(label, keys("lash_l").take(2) == fitted && keys("lash_l").takeLast(3) == listOf(1f, 1.5f, 2f) && keys("white_l") == keys("lash_l") &&
 			puppet.parameters.single { it.id == StandardParameters.EYE_L_OPEN }.max == 2f &&
@@ -79,7 +79,7 @@ class RigModulesScenario {
 		isFitted("new project")
 		fun closedStaysHidden(label: String) = expect(label,
 			listOf(1f, 1.01f, 1.5f, 2f).all { open -> drawable("close_l").channelGrids.scalarAt(
-				org.umamo.runtime.model.FormChannel.OPACITY, 1f, { open }) == 0f }) { "the closed drawing reappeared while widening" }
+				io.github.psd2live.rig.model.FormChannel.OPACITY, 1f, { open }) == 0f }) { "the closed drawing reappeared while widening" }
 		closedStaysHidden("wide visibility")
 		settings("ordinary opening range", buildJsonObject {
 			putJsonObject(WorkspaceSettingsCodec.RIG) { putJsonObject("modules") { putJsonObject("eye.wide") { put("on", false) } } }
@@ -145,7 +145,7 @@ class RigModulesScenario {
 		// The mouth turns as one in its warp, keyed at the turn's own angles, its layers taking no turn of their own.
 		fun mouthTurns(): Boolean {
 			val parent = puppet.drawables.single { it.id.raw == mesh("mouth") }.parentDeformerId
-			val warp = puppet.deformers.single { it.id == parent } as org.umamo.runtime.model.Deformer.Warp
+			val warp = puppet.deformers.single { it.id == parent } as io.github.psd2live.rig.model.Deformer.Warp
 			return warp.geometryGrid!!.axes.any { it.parameterId.raw == "ParamAngleX" && it.keys.toList() == io.github.psd2live.core.fit.HeadTurn.YAW_KEYS.toList() }
 		}
 		expect("new project", turns("face") && mouthTurns() && !turns("mouth") && turns("back_hair")) { "every layer of the head turns on its shell, the mouth in its warp" }
@@ -157,7 +157,7 @@ class RigModulesScenario {
 
 	@Test fun hairHangsInChainsOnPendulumsOfItsOwn() = Studio.run(temp, Characters.head(hairChains = true)) {
 		allow("REGENERATION_CONFLICT")
-		fun chain() = puppet.deformers.singleOrNull { it.id.raw == "DeformHairChain1" } as? org.umamo.runtime.model.Deformer.Warp
+		fun chain() = puppet.deformers.singleOrNull { it.id.raw == "DeformHairChain1" } as? io.github.psd2live.rig.model.Deformer.Warp
 		val groups = io.github.psd2live.core.PhysicsCatalog.active(now.model.analysis, now.model.config, puppet.parameters.mapTo(HashSet()) { it.id.raw }, puppet)
 		expect("chains", chain()?.blendShapes?.any { it.parameterId.raw == "ParamHairBack1Y" } == true &&
 			puppet.parameters.none { it.id.raw == "ParamHairBack" } && groups.any { it.id.startsWith("PhysicsHairBack1") } &&
@@ -192,32 +192,32 @@ class RigModulesScenario {
 
 	@Test fun generatedShapesAreOnesCubismTakes() = Studio.run(temp, Characters.mouthed()) {
 		val kinds = puppet.parameters.associate { it.id to it.kind }
-		val shapes = puppet.drawables.flatMap { it.blendShapes } + puppet.deformers.flatMap { (it as? org.umamo.runtime.model.Deformer.Warp)?.blendShapes.orEmpty() }
-		expect("blend shape parameters", shapes.isNotEmpty() && shapes.all { kinds[it.parameterId] == org.umamo.runtime.model.ParameterKind.BLEND_SHAPE }) {
-			"a blend shape on an ordinary parameter: ${shapes.filter { kinds[it.parameterId] != org.umamo.runtime.model.ParameterKind.BLEND_SHAPE }.map { it.parameterId.raw }.distinct()}" }
+		val shapes = puppet.drawables.flatMap { it.blendShapes } + puppet.deformers.flatMap { (it as? io.github.psd2live.rig.model.Deformer.Warp)?.blendShapes.orEmpty() }
+		expect("blend shape parameters", shapes.isNotEmpty() && shapes.all { kinds[it.parameterId] == io.github.psd2live.document.ParameterKind.BLEND_SHAPE }) {
+			"a blend shape on an ordinary parameter: ${shapes.filter { kinds[it.parameterId] != io.github.psd2live.document.ParameterKind.BLEND_SHAPE }.map { it.parameterId.raw }.distinct()}" }
 		// Shapes on an axis fold into the mesh's keyforms exactly; past the mesh's budget a warp of its own carries them closely:
 		// a warp interpolates between its points as its parent carries them, so a bent parent costs a little.
 		val face = puppet.drawables.single { it.id.raw == mesh("face") }
 		val size = face.mesh!!.positions.size
 		val random = java.util.Random(7)
-		fun shape(parameter: String, keys: FloatArray, neutral: Int, limit: String? = null) = org.umamo.runtime.model.BlendShapeBinding(
-			org.umamo.runtime.model.ParameterId(parameter), keys, neutral,
-			keys.indices.map { k -> if (k == neutral) null else org.umamo.runtime.model.MeshForm(random.nextFloat().let { phase -> FloatArray(size) { i ->
+		fun shape(parameter: String, keys: FloatArray, neutral: Int, limit: String? = null) = io.github.psd2live.rig.model.BlendShapeBinding(
+			io.github.psd2live.rig.model.ParameterId(parameter), keys, neutral,
+			keys.indices.map { k -> if (k == neutral) null else io.github.psd2live.rig.model.MeshForm(random.nextFloat().let { phase -> FloatArray(size) { i ->
 				// A smooth move over the mesh, as a shape is, a fiftieth of its size.
 				val p = face.mesh!!.positions
 				val xs = p.filterIndexed { k, _ -> k % 2 == 0 }; val ys = p.filterIndexed { k, _ -> k % 2 == 1 }
 				val x = (p[i - i % 2] - xs.min()) / (xs.max() - xs.min()); val y = (p[i - i % 2 + 1] - ys.min()) / (ys.max() - ys.min())
 				(if (i % 2 == 0) xs.max() - xs.min() else ys.max() - ys.min()) / 50f * kotlin.math.sin(3f * x + 2f * y + 6f * phase + i % 2) } }, face.drawOrder, face.opacity) },
-			limit?.let { listOf(org.umamo.runtime.model.BlendWeightLimit(org.umamo.runtime.model.ParameterId(it), listOf(
-				org.umamo.runtime.model.BlendWeightLimitPoint(0f, 0f), org.umamo.runtime.model.BlendWeightLimitPoint(1f, 1f)))) }.orEmpty())
-		fun check(label: String, shapes: List<org.umamo.runtime.model.BlendShapeBinding<org.umamo.runtime.model.MeshForm>>, tolerance: Float) {
+			limit?.let { listOf(io.github.psd2live.rig.model.BlendWeightLimit(io.github.psd2live.rig.model.ParameterId(it), listOf(
+				io.github.psd2live.rig.model.BlendWeightLimitPoint(0f, 0f), io.github.psd2live.rig.model.BlendWeightLimitPoint(1f, 1f)))) }.orEmpty())
+		fun check(label: String, shapes: List<io.github.psd2live.rig.model.BlendShapeBinding<io.github.psd2live.rig.model.MeshForm>>, tolerance: Float) {
 			val raw = puppet.copy(drawables = puppet.drawables.map { if (it.id == face.id) it.copy(blendShapes = shapes) else it })
 			val lawful = CubismBlendShapes.lawful(raw)
-			val evaluator = org.umamo.render.eval.CpuDeformationEvaluator()
+			val evaluator = io.github.psd2live.rig.model.RigDeformationEvaluator()
 			val poses = listOf(emptyMap(), mapOf("ParamAngleY" to 20f, "ParamMouthOpenY" to 0.6f), mapOf("ParamAngleY" to -30f, "ParamEyeBallX" to 0.4f,
 				"ParamBrowLY" to -0.7f, "ParamMouthForm" to 0.3f, "ParamMouthOpenY" to 1f))
 			val error = poses.maxOf { pose ->
-				val p = pose.mapKeys { org.umamo.runtime.model.ParameterId(it.key) }
+				val p = pose.mapKeys { io.github.psd2live.rig.model.ParameterId(it.key) }
 				val a = evaluator.evaluate(raw, p).worldPositions.getValue(face.id); val b = evaluator.evaluate(lawful, p).worldPositions.getValue(face.id)
 				a.indices.maxOf { kotlin.math.abs(a[it] - b[it]) }
 			}
@@ -228,7 +228,7 @@ class RigModulesScenario {
 		check("folded", listOf(shape("ParamAngleY", floatArrayOf(-30f, 0f, 30f), 1, "ParamMouthOpenY")), 1e-3f)
 		check("carried", listOf(shape("ParamAngleY", floatArrayOf(-30f, -15f, 0f, 15f, 30f), 2), shape("ParamAngleX", floatArrayOf(-30f, -15f, 0f, 15f, 30f), 2),
 			shape("ParamMouthForm", floatArrayOf(-1f, -0.5f, 0f, 0.5f, 1f), 2, "ParamMouthOpenY")), 0.75f)
-		fun carriers(model: org.umamo.runtime.model.PuppetModel) = model.deformers.count { it.id.raw.startsWith(face.id.raw + "_") }
+		fun carriers(model: io.github.psd2live.rig.model.PuppetModel) = model.deformers.count { it.id.raw.startsWith(face.id.raw + "_") }
 		expect("a warp of its own", carriers(puppet) < carriers(CubismBlendShapes.lawful(puppet.copy(drawables = puppet.drawables.map { if (it.id == face.id) it.copy(blendShapes = listOf(
 				shape("ParamAngleY", floatArrayOf(-30f, -15f, 0f, 15f, 30f), 2), shape("ParamAngleX", floatArrayOf(-30f, -15f, 0f, 15f, 30f), 2),
 				shape("ParamMouthForm", floatArrayOf(-1f, -0.5f, 0f, 0.5f, 1f), 2, "ParamMouthOpenY"))) else it })))) {
@@ -236,9 +236,9 @@ class RigModulesScenario {
 	}
 
 	/** Whether [drawable] moves with [parameter] of its own: a shape, its keyforms or a warp made for it. */
-	private fun rides(puppet: org.umamo.runtime.model.PuppetModel, drawable: String, parameter: String): Boolean {
+	private fun rides(puppet: io.github.psd2live.rig.model.PuppetModel, drawable: String, parameter: String): Boolean {
 		val d = puppet.drawables.single { it.id.raw == drawable }
-		val carriers = puppet.deformers.filterIsInstance<org.umamo.runtime.model.Deformer.Warp>().filter { it.id.raw.startsWith(drawable + "_") }
+		val carriers = puppet.deformers.filterIsInstance<io.github.psd2live.rig.model.Deformer.Warp>().filter { it.id.raw.startsWith(drawable + "_") }
 		return d.blendShapes.any { it.parameterId.raw == parameter } || d.geometryGrid?.axes.orEmpty().any { it.parameterId.raw == parameter } ||
 			carriers.any { w -> w.geometryGrid?.axes.orEmpty().any { it.parameterId.raw == parameter } }
 	}
@@ -247,9 +247,9 @@ class RigModulesScenario {
 		allow("REGENERATION_CONFLICT")
 		edits("two variants", "layer_classify" to req("layer_id" to "back_hair", "type" to "switch", "parameter" to "ParamOutfit", "switch_id" to 0),
 			"layer_classify" to req("layer_id" to "mouth", "type" to "switch", "parameter" to "ParamOutfit", "switch_id" to 1), "rig_generate" to req())
-		fun opacity(layer: String) = puppet.drawables.single { it.id.raw == mesh(layer) }.channelGrids.gridsByChannel.getValue(org.umamo.runtime.model.FormChannel.OPACITY)
+		fun opacity(layer: String) = puppet.drawables.single { it.id.raw == mesh(layer) }.channelGrids.gridsByChannel.getValue(io.github.psd2live.rig.model.FormChannel.OPACITY)
 		fun at(layer: String, key: Float) = opacity(layer).let { grid ->
-			(grid.cells.single { cell -> grid.axes.single().keys[cell.coordinate[0]] == key }.form as org.umamo.runtime.model.ChannelValue.Scalar).value }
+			(grid.cells.single { cell -> grid.axes.single().keys[cell.coordinate[0]] == key }.form as io.github.psd2live.rig.model.ChannelValue.Scalar).value }
 		expect("staggered", opacity("back_hair").axes.single().keys.toList() == listOf(0f, 0.5f, 1f) && at("back_hair", 0.5f) == 1f && at("mouth", 0.5f) == 1f &&
 			at("back_hair", 1f) == 0f && at("mouth", 0f) == 0f) { "halfway between two variants both show, so the change has no hole" }
 	}

@@ -4,11 +4,11 @@ import io.github.psd2live.format.compile.Compiler
 import io.github.psd2live.format.compile.ExportOptions
 import io.github.psd2live.format.model.*
 import io.github.psd2live.targets.web.WebTarget
-import org.umamo.render.puppet.compositeReference
-import org.umamo.render.puppet.packedAlphaModeOf
-import org.umamo.render.puppet.packedColorModeOf
-import org.umamo.runtime.model.AlphaBlendMode
-import org.umamo.runtime.model.BlendMode
+import io.github.psd2live.rig.model.compositeReferenceRig
+import io.github.psd2live.rig.model.packedAlphaModeRig
+import io.github.psd2live.rig.model.packedColorModeRig
+import io.github.psd2live.rig.model.AlphaBlendMode
+import io.github.psd2live.rig.model.BlendMode
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -250,7 +250,7 @@ class WebPlayerCheckTool {
 							s[k] = m + l.screen.at(k) * a - m * l.screen.at(k)
 						}
 						for (i in 0..3) s[i] *= k
-						put(target, x, y, compositeReference(s, get(target, x, y), color(l.blend), alpha(l.alpha)))
+						put(target, x, y, compositeReferenceRig(s, get(target, x, y), color(l.blend), alpha(l.alpha)))
 					}
 				}
 				is Group -> {
@@ -269,7 +269,7 @@ class WebPlayerCheckTool {
 							val straight = (p[k] / p[3]).coerceIn(0f, 1f) * l.multiply.at(k)
 							s[k] = (straight + l.screen.at(k) - straight * l.screen.at(k)) * a
 						}
-						put(target, x, y, compositeReference(s, get(target, x, y), color(l.blend), alpha(l.alpha)))
+						put(target, x, y, compositeReferenceRig(s, get(target, x, y), color(l.blend), alpha(l.alpha)))
 					}
 				}
 			}
@@ -282,8 +282,8 @@ class WebPlayerCheckTool {
 	private fun Rgb.at(k: Int) = when (k) { 0 -> red; 1 -> green; else -> blue }
 	private fun get(buffer: FloatArray, x: Int, y: Int) = buffer.copyOfRange((y * width + x) * 4, (y * width + x) * 4 + 4)
 	private fun put(buffer: FloatArray, x: Int, y: Int, value: FloatArray) = value.copyInto(buffer, (y * width + x) * 4)
-	private fun color(blend: ColorBlend) = BlendMode.entries.first { packedColorModeOf(it) == blend.ordinal }
-	private fun alpha(blend: AlphaBlend) = AlphaBlendMode.entries.first { packedAlphaModeOf(it) == blend.ordinal }
+	private fun color(blend: ColorBlend) = BlendMode.entries.first { packedColorModeRig(it) == blend.ordinal }
+	private fun alpha(blend: AlphaBlend) = AlphaBlendMode.entries.first { packedAlphaModeRig(it) == blend.ordinal }
 
 	private companion object {
 		/** Draws one frame with the player and compares it with reference.rgba, writing the result into #result. */

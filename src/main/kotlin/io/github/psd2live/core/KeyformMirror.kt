@@ -3,7 +3,7 @@ package io.github.psd2live.core
 import io.github.psd2live.document.*
 import kotlinx.serialization.json.*
 import org.umamo.render.eval.DeformerWorld
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 import kotlin.math.*
 
 /**
@@ -168,7 +168,7 @@ internal object KeyformMirror {
         for ((id, value) in key) {
             if (id !in reflect) continue
             val default = parameters[id]?.default ?: continue
-            if (abs(value - default) > org.umamo.runtime.eval.EPS_KEY) return if (value > default) "positive" else "negative"
+            if (abs(value - default) > io.github.psd2live.rig.model.EPS_KEY) return if (value > default) "positive" else "negative"
         }
         return null
     }

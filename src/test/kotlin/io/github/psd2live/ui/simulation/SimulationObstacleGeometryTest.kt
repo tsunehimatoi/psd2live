@@ -3,11 +3,11 @@ package io.github.psd2live.ui.simulation
 import androidx.compose.ui.geometry.Offset
 import io.github.psd2live.document.CanvasViewport
 import io.github.psd2live.algorithms.simulation.SimCollider
-import org.umamo.render.eval.DeformedGeometry
-import org.umamo.runtime.model.BlendMode
-import org.umamo.runtime.model.Drawable
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.DrawableMesh
+import io.github.psd2live.rig.model.RigDeformedGeometry
+import io.github.psd2live.rig.model.BlendMode
+import io.github.psd2live.rig.model.Drawable
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.DrawableMesh
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.test.Test
@@ -68,7 +68,7 @@ class SimulationObstacleGeometryTest {
 		)
 		val back = Drawable(id = DrawableId("back"), name = "Back", parentDeformerId = null, blendMode = BlendMode.Normal, maskedBy = emptyList(), mesh = backMesh, geometryGrid = null, drawOrder = 100f)
 		val front = Drawable(id = DrawableId("front"), name = "Front", parentDeformerId = null, blendMode = BlendMode.Normal, maskedBy = emptyList(), mesh = frontMesh, geometryGrid = null, drawOrder = 500f)
-		val geometry = DeformedGeometry(
+		val geometry = RigDeformedGeometry(
 			worldPositions = mapOf(back.id to backMesh.positions, front.id to frontMesh.positions),
 			opacity = mapOf(back.id to 1f, front.id to 1f),
 			drawOrder = mapOf(back.id to 100f, front.id to 500f),
@@ -92,7 +92,7 @@ class SimulationObstacleGeometryTest {
 		assertTrue(created.radius >= 10f)
 
 		val meshB = floatArrayOf(0f, 0f, 95f, 2f, 95f, 42f, 0f, 42f)
-		val geom = DeformedGeometry(
+		val geom = RigDeformedGeometry(
 			worldPositions = mapOf(DrawableId("arm") to meshA, DrawableId("torso") to meshB),
 			opacity = emptyMap(),
 			drawOrder = emptyMap(),

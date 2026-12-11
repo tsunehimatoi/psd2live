@@ -6,7 +6,7 @@ import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
 import io.github.psd2live.document.art.SourceLayer
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 
 /** Source additions keep the preceding geometry input, rig frames and object identities. */
 internal object WorkspaceLayerInsertionEdits {

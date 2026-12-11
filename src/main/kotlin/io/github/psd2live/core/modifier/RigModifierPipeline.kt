@@ -5,10 +5,10 @@ import io.github.psd2live.core.*
 import io.github.psd2live.document.RigRecipe
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.format.model.TileArt
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import java.util.concurrent.CancellationException
 import io.github.psd2live.document.art.SourceArt
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.PuppetModel
 
 internal data class ModifierBaseSnapshot(val key: List<Any>, val model: RigPreviewModel, val input: RigIR)
 
@@ -73,7 +73,7 @@ internal object RigModifierPipeline {
                 progress.update("Evaluating modifier stack", .85)
             }
         }
-        val puppet = PuppetIr.toPuppet(result.rig)
+        val puppet = RigIrMapper.fromIr(result.rig)
         val skin = stack.instances.singleOrNull { it.enabled && it.type == SkeletonSkinModifier.TYPE }
         val binding = config.rigEdits.skeleton?.takeIf { it.enabled && skin != null &&
             result.entries.any { entry -> entry.instance.id == skin.id && entry.status == ModifierStatus.ACTIVE }

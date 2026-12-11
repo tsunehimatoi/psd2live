@@ -10,7 +10,7 @@ import io.github.psd2live.format.model.Mesh
 import io.github.psd2live.format.model.RigIR
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.ParameterId
 
 /** Descriptions of the existing binding algorithms; all adjustable values belong to the captured instance. */
 internal object RigLegacyBindings {

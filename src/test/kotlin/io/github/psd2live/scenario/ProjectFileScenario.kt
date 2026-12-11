@@ -6,7 +6,7 @@ import io.github.psd2live.format.compile.document.ContentHash
 import io.github.psd2live.i18n.AppLanguage
 import io.github.psd2live.i18n.I18n
 import io.github.psd2live.project.*
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -78,7 +78,7 @@ class ProjectFileScenario {
 		)
 		// The IR's advanced block and hit areas came after these hashes were taken; they are empty here and left out.
 		fun legacyHash(model: RigPreviewModel): String {
-			val ir = PuppetIr.toIr(model.rig.puppet)
+			val ir = RigIrMapper.toIr(model.rig.puppet)
 			return ContentHash.of(ir.toString().removeSuffix(", advanced=${ir.advanced}, hitAreas=${ir.hitAreas})") + ")")
 		}
 		openArchive(fixture("legacy-split.psd2live")).use { project ->

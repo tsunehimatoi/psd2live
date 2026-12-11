@@ -14,7 +14,7 @@ import io.github.psd2live.format.compile.ExportOptions
 import io.github.psd2live.project.*
 import io.github.psd2live.history.WorkspaceHistoryTree
 import io.github.psd2live.targets.cubism.Cmo3Target
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.format.model.Deformer as IrDeformer
 import io.github.psd2live.format.model.Floats
 import io.github.psd2live.format.model.KeyGrid
@@ -27,6 +27,8 @@ import org.umamo.format.cmo3.Cmo3
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import io.github.psd2live.rig.model.toRig
+import io.github.psd2live.rig.model.toUmamo
 
 class WorkspaceModifierCommandsTest {
     @TempDir lateinit var temp: Path
@@ -112,7 +114,7 @@ class WorkspaceModifierCommandsTest {
         val count = mesh.mesh!!.vertexCount
         val source = RigSimEdit("new-body", "Body", SimKind.CLOTH, listOf(mesh.id.raw))
         val axis = SimBakedAxis("Mode", floatArrayOf(-1f, 0f, 1f), mapOf(mesh.id.raw to listOf(FloatArray(count * 2) { -1f }, FloatArray(count * 2), FloatArray(count * 2) { 1f })))
-        val edit = source.copy(bake = SimBakeResult(SimBake.fingerprint(f.now.model.rig.puppet, source), mapOf(mesh.id.raw to count), emptyList(), listOf(SimBakedMode(axis, 1f, 1f))))
+        val edit = source.copy(bake = SimBakeResult(SimBake.fingerprint(f.now.model.rig.puppet.toUmamo(), source), mapOf(mesh.id.raw to count), emptyList(), listOf(SimBakedMode(axis, 1f, 1f))))
         f.edit("simulation_put", edit.toJson())
         assertTrue(f.now.document.rigEdits.simEdits.isEmpty())
         assertNotNull(SimulationCatalog.entries(f.now.document.rigEdits).single().bake)
@@ -327,14 +329,14 @@ class WorkspaceModifierCommandsTest {
         val initial = f.now.model.rig.puppet
         val target = initial.drawables.single()
         val mesh = requireNotNull(target.mesh)
-        val group = org.umamo.runtime.model.VertexGroup("Pin", target.id, org.umamo.runtime.model.VertexGroupKind.PIN,
+        val group = io.github.psd2live.rig.model.VertexGroup("Pin", target.id, io.github.psd2live.rig.model.VertexGroupKind.PIN,
             FloatArray(mesh.vertexCount) { (it % 4) * 0.2f })
         val source = RigSimEdit("template", "Cloth", SimKind.CLOTH, listOf(target.id.raw), inputs = listOf(PhysicsInput("ParamInput")))
         val config = JsonObject(source.toJson() + ("automatic_weights" to JsonArray(listOf(VertexGroupJournal.encode(group)))))
         f.edit("modifier_add", add(f, "simulation", config, "cloth"))
         val before = f.now
         val oldBake = assertNotNull(RigSimEdit.fromJson(stack(f).instances.single().config).bake)
-        val edge = org.umamo.edit.MeshTopology.uniqueEdges(mesh.indices).first()
+        val edge = io.github.psd2live.rig.edit.MeshTopology.uniqueEdges(mesh.indices).first()
         val merge = buildJsonObject {
             put("op", "canvas_topology"); put("action", "merge"); put("id", target.id.raw)
             putJsonArray("vertices") { add(edge.endpointLow); add(edge.endpointHigh) }
@@ -378,7 +380,7 @@ class WorkspaceModifierCommandsTest {
         val count = f.now.model.rig.puppet.drawables.single().mesh!!.vertexCount
         val axis = SimBakedAxis("Mode", floatArrayOf(-1f, 0f, 1f), mapOf(f.target.id to listOf(
             FloatArray(count * 2) { -1f }, FloatArray(count * 2), FloatArray(count * 2) { 1f })))
-        val bake = SimBakeResult(SimBake.fingerprint(f.now.model.rig.puppet, source), mapOf(f.target.id to count),
+        val bake = SimBakeResult(SimBake.fingerprint(f.now.model.rig.puppet.toUmamo(), source), mapOf(f.target.id to count),
             emptyList(), listOf(SimBakedMode(axis, 1f, 1f)))
         val weights = JsonArray(emptyList())
         f.edit("modifier_add", add(f, "simulation", JsonObject(source.copy(bake = bake).toJson() + ("automatic_weights" to weights)), "cloth"))
@@ -544,7 +546,7 @@ class WorkspaceModifierCommandsTest {
             val geometry = mesh.geometry!!.copy(positions = Floats.of(FloatArray(original.size) { i ->
                 if (i % 2 == 0) (original[i] - left) / width else (original[i] - top) / height
             }))
-            val puppet = PuppetIr.toPuppet(ir.copy(deformers = listOf(warp), meshes = listOf(mesh.copy(parent = "warp", geometry = geometry))))
+            val puppet = RigIrMapper.fromIr(ir.copy(deformers = listOf(warp), meshes = listOf(mesh.copy(parent = "warp", geometry = geometry))))
             val authored = model.authored.copy(rig = model.authored.rig.copy(puppet = puppet))
             val checkpoint = RigCheckpoint.encode(authored, model.sources.bindingKey!!)
             document = document.copy(rigEdits = document.rigEdits.copy(authoringJournal = listOf(checkpoint)))
@@ -1007,11 +1009,11 @@ class WorkspaceModifierCommandsTest {
         val trace = read.simulatePhysics(buildJsonObject { putJsonObject("inputs") { put("ParamInput", .8f) }; put("duration", .5f); put("hold", .2f) }, {}, { false })
         assertFalse("note" in trace, "MCP must not report evaluated stack physics as switched off")
         val clock = WorkspacePreviewPhysics()
-        val expected = PhysicsEngine(rows.map { it.setting }, PhysicsEngine.ranges(generated.model.rig.puppet.parameters))
+        val expected = PhysicsEngine(rows.map { it.setting }, PhysicsEngine.ranges(generated.model.rig.puppet.parameters.map { it.toUmamo() }))
         var moved = false
         repeat(90) { frame ->
             val input = mapOf("ParamInput" to if (frame < 30) .8f else -.6f)
-            val actual = clock.step(generated.model, input.mapKeys { org.umamo.runtime.model.ParameterId(it.key) }, emptySet(), 1f / 60, false)
+            val actual = clock.step(generated.model, input.mapKeys { io.github.psd2live.rig.model.ParameterId(it.key) }, emptySet(), 1f / 60, false)
             assertEquals(expected.step(input, 1f / 60), actual.mapKeys { it.key.raw })
             if (actual.values.any { kotlin.math.abs(it) > .01f }) moved = true
         }
@@ -1034,7 +1036,7 @@ class WorkspaceModifierCommandsTest {
         assertEquals(PhysicsOrigin.CUSTOM, inactive.origin)
         assertFalse(inactive.active)
         val release = clock.step(f.now.model, emptyMap(), emptySet(), 1f / 60, false)
-        assertEquals(0f, release.getValue(org.umamo.runtime.model.ParameterId("ParamOutput")))
+        assertEquals(0f, release.getValue(io.github.psd2live.rig.model.ParameterId("ParamOutput")))
     }
 
     @Test fun invalidSourcePlanDoesNotAllocateDocumentIdentityOrPublishPartialProviders(): Unit = runBlocking<Unit> {
@@ -1194,7 +1196,7 @@ class WorkspaceModifierCommandsTest {
         val f = fixture(withWarp = true)
         val swing = RigSwingEdit.single("template", "Swing", SwingKind.LATERAL, listOf("warp"), listOf("P"))
         f.edit("modifier_add", add(f, "swing", swing.toJson(), "sway", ModifierTarget("deformer", "warp")))
-        val parameter = org.umamo.runtime.model.ParameterId(stack(f).instances.single().outputId("swing:lateral:0"))
+        val parameter = io.github.psd2live.rig.model.ParameterId(stack(f).instances.single().outputId("swing:lateral:0"))
         io.github.psd2live.ui.state.PSD2LiveViewModel().use { vm ->
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                 vm.setStateForTest(vm.state.value.copy(previewModel = f.now.model,
@@ -1241,7 +1243,7 @@ class WorkspaceModifierCommandsTest {
         val f = fixture(withWarp = true)
         val swing = RigSwingEdit.single("template", "Swing", SwingKind.LATERAL, listOf("warp"), listOf("P"))
         f.edit("modifier_add", add(f, "swing", swing.toJson(), "sway", ModifierTarget("deformer", "warp")))
-        val parameter = org.umamo.runtime.model.ParameterId(stack(f).instances.single().outputId("swing:lateral:0"))
+        val parameter = io.github.psd2live.rig.model.ParameterId(stack(f).instances.single().outputId("swing:lateral:0"))
         for (temporary in listOf(false, true)) io.github.psd2live.ui.state.PSD2LiveViewModel().use { vm ->
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                 vm.setStateForTest(vm.state.value.copy(previewModel = f.now.model,
@@ -1288,13 +1290,13 @@ class WorkspaceModifierCommandsTest {
         val f = fixture(withWarp = true, warpDivisions = 4)
         val drawable = f.now.model.rig.puppet.drawables.single()
         val mesh = requireNotNull(drawable.mesh)
-        val path = org.umamo.runtime.model.DeformPath("test-path", drawable.id,
+        val path = io.github.psd2live.rig.model.DeformPath("test-path", drawable.id,
             mesh.indices.take(2).map { i -> DeformPathTools.bind(mesh.positions, mesh.indices, mesh.positions[i * 2], mesh.positions[i * 2 + 1]) },
             .2f, hardness = 50f, editLevel = 2)
         f.commands.executeJournal(f.now.projectId, f.now.state, "Path", JsonArray(listOf(DeformPathJournal.encode(path))), MutationAuthor.USER)
         val swing = RigSwingEdit.single("template", "Swing", SwingKind.LATERAL, listOf("warp"), listOf("P"))
         f.edit("modifier_add", add(f, "swing", swing.toJson(), "sway", ModifierTarget("deformer", "warp")))
-        val parameter = org.umamo.runtime.model.ParameterId(stack(f).instances.single().outputId("swing:lateral:0"))
+        val parameter = io.github.psd2live.rig.model.ParameterId(stack(f).instances.single().outputId("swing:lateral:0"))
         val layer = f.now.model.rig.ownLayerIdByDrawableId.getValue(drawable.id.raw)
         for (bezier in listOf(false, true)) io.github.psd2live.ui.state.PSD2LiveViewModel().use { vm ->
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
@@ -1381,8 +1383,8 @@ class WorkspaceModifierCommandsTest {
         f.edit("modifier_add", add(f, "swing", swing.toJson(), "sway", ModifierTarget("deformer", "warp")))
         val parameter = stack(f).instances.single().outputId("swing:lateral:0")
         val key = mapOf(parameter to .35f)
-        val pose = key.mapKeys { org.umamo.runtime.model.ParameterId(it.key) }
-        val evaluator = org.umamo.render.eval.CpuDeformationEvaluator()
+        val pose = key.mapKeys { io.github.psd2live.rig.model.ParameterId(it.key) }
+        val evaluator = io.github.psd2live.rig.model.RigDeformationEvaluator()
         fun assertSameAppearance(a: RigPreviewModel, b: RigPreviewModel) {
             val expected = evaluator.evaluate(a.rig.puppet, pose).worldPositions
             val actual = evaluator.evaluate(b.rig.puppet, pose).worldPositions
@@ -1452,11 +1454,11 @@ class WorkspaceModifierCommandsTest {
         f.edit("modifier_add", add(f, "swing", swing.toJson(), "sway", ModifierTarget("deformer", "warp")))
         val parameter = stack(f).instances.single().outputId("swing:lateral:0")
         val key = mapOf(parameter to .35f)
-        val pose = key.mapKeys { org.umamo.runtime.model.ParameterId(it.key) }
-        val evaluator = org.umamo.render.eval.CpuDeformationEvaluator()
+        val pose = key.mapKeys { io.github.psd2live.rig.model.ParameterId(it.key) }
+        val evaluator = io.github.psd2live.rig.model.RigDeformationEvaluator()
         fun assertSameAppearance(a: RigPreviewModel, b: RigPreviewModel) {
             for (value in (0..30).map { it / 30f }) {
-            val childPose = pose + (org.umamo.runtime.model.ParameterId("ParamInput") to value)
+            val childPose = pose + (io.github.psd2live.rig.model.ParameterId("ParamInput") to value)
             val expected = evaluator.evaluate(a.rig.puppet, childPose).worldPositions
             val actual = evaluator.evaluate(b.rig.puppet, childPose).worldPositions
             // Child compensation uses the runtime warp inverse, whose world tolerance scales with lattice extent.
@@ -1515,17 +1517,17 @@ class WorkspaceModifierCommandsTest {
         val reopened = WorkspaceStore(store.root).loadHistory("project")!!.head().snapshot
         val rebuilt = f.builder.build(reopened)
         assertEquals(expected, RigIrCompiler.compile(rebuilt))
-        fun export(model: RigPreviewModel): org.umamo.runtime.model.PuppetModel {
+        fun export(model: RigPreviewModel): io.github.psd2live.rig.model.PuppetModel {
             val converted = Cmo3Target().convert(RigIrCompiler.compile(model, tileArt = true), ExportOptions("applied"))
             val bytes = Cmo3.write(converted.model)
             assertTrue(bytes.isNotEmpty())
-            return org.umamo.interop.cmo3.Cmo3Import.fromModelSource(Cmo3.read(bytes).root as org.umamo.format.cmo3.model.custom.CModelSource)
+            return org.umamo.interop.cmo3.Cmo3Import.fromModelSource(Cmo3.read(bytes).root as org.umamo.format.cmo3.model.custom.CModelSource).toRig()
         }
         val exportedBefore = export(before.model)
         val exportedAfter = export(rebuilt)
-        val evaluator = org.umamo.render.eval.CpuDeformationEvaluator()
+        val evaluator = io.github.psd2live.rig.model.RigDeformationEvaluator()
         for (value in listOf(-1f, -.3f, 0f, .35f, 1f)) {
-            val pose = mapOf(org.umamo.runtime.model.ParameterId(parameter) to value)
+            val pose = mapOf(io.github.psd2live.rig.model.ParameterId(parameter) to value)
             for ((a, b) in listOf(before.model.rig.puppet to rebuilt.rig.puppet, exportedBefore to exportedAfter)) {
                 val first = evaluator.evaluate(a, pose).worldPositions
                 val second = evaluator.evaluate(b, pose).worldPositions
@@ -1612,7 +1614,7 @@ class WorkspaceModifierCommandsTest {
     }
 
     private fun farPoints(f: Fixture): FloatArray {
-        val grid = (f.now.model.rig.puppet.deformers.single() as org.umamo.runtime.model.Deformer.Warp).geometryGrid!!
+        val grid = (f.now.model.rig.puppet.deformers.single() as io.github.psd2live.rig.model.Deformer.Warp).geometryGrid!!
         return grid.cells.single { it.coordinate.single() == grid.axes.single().keys.lastIndex }.form.controlPoints
     }
 
@@ -1719,7 +1721,7 @@ class WorkspaceModifierCommandsTest {
         assertEquals(RigIrCompiler.compile(edited.model), RigIrCompiler.compile(f.builder.build(edited.document)))
         f.edit("modifier_enable", buildJsonObject { put("id", "sway"); put("enabled", false) })
         assertEquals(overrides, stack(f).overrides.getValue("sway"))
-        assertTrue((f.now.model.rig.puppet.deformers.single() as org.umamo.runtime.model.Deformer.Warp).geometryGrid!!.axes.isEmpty())
+        assertTrue((f.now.model.rig.puppet.deformers.single() as io.github.psd2live.rig.model.Deformer.Warp).geometryGrid!!.axes.isEmpty())
         f.edit("modifier_enable", buildJsonObject { put("id", "sway"); put("enabled", true) })
         assertEquals(RigIrCompiler.compile(edited.model), RigIrCompiler.compile(f.now.model))
         val active = f.now
@@ -1783,7 +1785,7 @@ class WorkspaceModifierCommandsTest {
         val swing = RigSwingEdit.single("template", "Swing", SwingKind.LATERAL, listOf(f.target.id), listOf("P"))
         f.edit("modifier_add", add(f, "swing", swing.toJson(), "sway"))
         val instance = stack(f).instances.single()
-        val warp = f.now.model.rig.puppet.deformers.single() as org.umamo.runtime.model.Deformer.Warp
+        val warp = f.now.model.rig.puppet.deformers.single() as io.github.psd2live.rig.model.Deformer.Warp
         val grid = warp.geometryGrid!!
         val neutral = (0..grid.axes.single().keys.lastIndex).single { grid.axes.single().keys[it] == 0f }
         val points = grid.cells.single { it.coordinate.single() == neutral }.form.controlPoints
@@ -1851,7 +1853,7 @@ class WorkspaceModifierCommandsTest {
         val axis = SimBakedAxis("Mode", floatArrayOf(-1f, 0f, 1f), mapOf(f.target.id to listOf(
             FloatArray(count * 2) { if (it % 2 == 0) -.25f else 0f }, FloatArray(count * 2),
             FloatArray(count * 2) { if (it % 2 == 0) .25f else 0f })))
-        val baked = source.copy(bake = SimBakeResult(SimBake.fingerprint(PuppetIr.toPuppet(input), source), mapOf(f.target.id to count),
+        val baked = source.copy(bake = SimBakeResult(SimBake.fingerprint(RigIrMapper.fromIr(input).toUmamo(), source), mapOf(f.target.id to count),
             emptyList(), listOf(SimBakedMode(axis, .25f, 1f)), physics = physics().copy(outputs = listOf(PhysicsOutput("Mode")))))
         f.edit("modifier_add", add(f, "simulation", baked.toJson(), "cloth"))
         val observation = WorkspaceModifierQueries.describe(f.now)
@@ -1886,8 +1888,8 @@ class WorkspaceModifierCommandsTest {
 
     @Test fun aMeshSwingOwnsItsWrapperPreservesTheRestPoseAndAppliesAsOrdinaryGeometry(): Unit = runBlocking<Unit> {
         val f = fixture()
-        val drawable = org.umamo.runtime.model.DrawableId(f.target.id)
-        val evaluator = org.umamo.render.eval.CpuDeformationEvaluator()
+        val drawable = io.github.psd2live.rig.model.DrawableId(f.target.id)
+        val evaluator = io.github.psd2live.rig.model.RigDeformationEvaluator()
         val rest = evaluator.evaluate(f.now.model.rig.puppet, emptyMap()).worldPositions.getValue(drawable)
         val swing = RigSwingEdit.single("template", "Mesh swing", SwingKind.LATERAL, listOf(f.target.id), listOf("P"))
         f.edit("modifier_add", add(f, "swing", swing.toJson(), "mesh_sway"))
@@ -1897,7 +1899,7 @@ class WorkspaceModifierCommandsTest {
         assertEquals(expected.deformers.single().id, expected.meshes.single().parent)
         val atRest = evaluator.evaluate(f.now.model.rig.puppet, emptyMap()).worldPositions.getValue(drawable)
         assertTrue(rest.indices.all { kotlin.math.abs(rest[it] - atRest[it]) < .001f })
-        val parameter = org.umamo.runtime.model.ParameterId(instance.outputId("swing:lateral:0"))
+        val parameter = io.github.psd2live.rig.model.ParameterId(instance.outputId("swing:lateral:0"))
         val moving = evaluator.evaluate(f.now.model.rig.puppet, mapOf(parameter to 1f)).worldPositions.getValue(drawable)
         assertTrue(rest.indices.any { kotlin.math.abs(rest[it] - moving[it]) > .001f })
         f.edit("modifier_apply", id("mesh_sway"))
@@ -1918,8 +1920,8 @@ class WorkspaceModifierCommandsTest {
             } }
         })
         val before = f.now.model.rig.puppet
-        val evaluator = org.umamo.render.eval.CpuDeformationEvaluator()
-        val poses = listOf(emptyMap(), mapOf(org.umamo.runtime.model.ParameterId("ParamInput") to 1f))
+        val evaluator = io.github.psd2live.rig.model.RigDeformationEvaluator()
+        val poses = listOf(emptyMap(), mapOf(io.github.psd2live.rig.model.ParameterId("ParamInput") to 1f))
         val positions = poses.map { evaluator.evaluate(before, it).worldPositions.getValue(drawable.id) }
         f.edit("modifier_add", add(f, RigSourceModifiers.SCAFFOLD, JsonObject(emptyMap()), "structure"))
         val after = f.now.model.rig.puppet
@@ -1970,25 +1972,25 @@ class WorkspaceModifierCommandsTest {
 
     @Test fun bodyBindingMatchesTheExistingAlgorithmAndSurvivesApplyingItsScaffold(): Unit = runBlocking<Unit> {
         val f = fixture(layerCount = 2)
-        val evaluator = org.umamo.render.eval.CpuDeformationEvaluator()
-        val target = org.umamo.runtime.model.DrawableId(f.target.id)
+        val evaluator = io.github.psd2live.rig.model.RigDeformationEvaluator()
+        val target = io.github.psd2live.rig.model.DrawableId(f.target.id)
         val untouched = f.now.model.rig.puppet.drawables.last().id
         val rest = evaluator.evaluate(f.now.model.rig.puppet, emptyMap()).worldPositions.getValue(untouched)
         f.edit("modifier_add", add(f, RigSourceModifiers.SCAFFOLD, JsonObject(emptyMap()), "structure"))
         f.edit("modifier_add", add(f, RigBodyModifier.TYPE, body("structure"), "body"))
         val source = RigModifierSource.of(f.now.model)
         val generated = RigBuilder.build(source.analysis, source.atlas, source.sourceConfig()).puppet
-        val native = BindingProjection.retain(generated, RigBodyModifier.parameters, mapOf(StandardParameters.MOUTH_OPEN to 1f))
+        val native = BindingProjection.retain(generated.toUmamo(), RigBodyModifier.parameters.mapTo(HashSet()) { it.toUmamo() }, mapOf(StandardParameters.MOUTH_OPEN.toUmamo() to 1f)).toRig()
         val poses = listOf(emptyMap(), mapOf(StandardParameters.BODY_X to 8f), mapOf(StandardParameters.BODY_LEAN to -5f),
             mapOf(StandardParameters.BODY_X to 7f, StandardParameters.BODY_Z to -6f, StandardParameters.BODY_LEAN to 4f,
                 StandardParameters.PROPORTION to -3f, StandardParameters.BREATH to .7f))
         val actualPuppet = f.now.model.rig.puppet
         val nativeMesh = native.drawables.single { it.id == target }
         val actualMesh = actualPuppet.drawables.single { it.id == target }
-        fun canvas(model: org.umamo.runtime.model.PuppetModel, mesh: org.umamo.runtime.model.Drawable): org.umamo.runtime.model.DrawableMesh {
+        fun canvas(model: io.github.psd2live.rig.model.PuppetModel, mesh: io.github.psd2live.rig.model.Drawable): io.github.psd2live.rig.model.DrawableMesh {
             val geometry = mesh.mesh!!
             val uv = RasterMeshJournal.TextureCoordinates(model, mesh).toCanvas(geometry.uvs)
-            return org.umamo.runtime.model.DrawableMesh(uv, uv, geometry.indices)
+            return io.github.psd2live.rig.model.DrawableMesh(uv, uv, geometry.indices)
         }
         val sources = RasterMeshJournal.prepare(canvas(native, nativeMesh), canvas(actualPuppet, actualMesh)).sources
         for (pose in poses) {
@@ -2103,10 +2105,10 @@ class WorkspaceModifierCommandsTest {
         val swing = RigSwingEdit.single("template", "Swing", SwingKind.LATERAL, listOf(root), listOf("P"))
             .let { it.copy(motions = it.motions.map { motion -> motion.copy(physics = null) }) }
         f.edit("modifier_add", add(f, "swing", swing.toJson(), "sway", ModifierTarget("deformer", root)))
-        val evaluator = org.umamo.render.eval.CpuDeformationEvaluator()
+        val evaluator = io.github.psd2live.rig.model.RigDeformationEvaluator()
         val pose = mapOf(StandardParameters.BODY_X to 8f, StandardParameters.BODY_LEAN to 4f, StandardParameters.PROPORTION to 5f,
-            org.umamo.runtime.model.ParameterId(stack(f).instances.last().outputId("swing:lateral:0")) to 1f)
-        val id = org.umamo.runtime.model.DrawableId(f.target.id)
+            io.github.psd2live.rig.model.ParameterId(stack(f).instances.last().outputId("swing:lateral:0")) to 1f)
+        val id = io.github.psd2live.rig.model.DrawableId(f.target.id)
         val before = evaluator.evaluate(f.now.model.rig.puppet, pose).worldPositions.getValue(id)
         f.edit("modifier_move", buildJsonObject { put("id", "sway"); put("index", 1) })
         val after = evaluator.evaluate(f.now.model.rig.puppet, pose).worldPositions.getValue(id)
@@ -2127,9 +2129,9 @@ class WorkspaceModifierCommandsTest {
         val legacySettings = WorkspaceSettingsCodec.encode(f.now.model.config.copy(bodyStrength = 2f, headTurnStrength = 2f,
             rigTuning = RigTuning(breathLift = 9f, bodyZDegrees = 8f)))
         assertEquals(expected, RigIrCompiler.compile(f.builder.build(f.now.document.copy(settings = legacySettings))))
-        val evaluator = org.umamo.render.eval.CpuDeformationEvaluator()
+        val evaluator = io.github.psd2live.rig.model.RigDeformationEvaluator()
         val pose = mapOf(StandardParameters.BREATH to 1f)
-        val target = org.umamo.runtime.model.DrawableId(f.target.id)
+        val target = io.github.psd2live.rig.model.DrawableId(f.target.id)
         val original = evaluator.evaluate(f.now.model.rig.puppet, pose).worldPositions.getValue(target)
         val config = JsonObject(body("structure") + ("tuning" to buildJsonObject { put("breathLift", 0f); put("breathWiden", 0f) }))
         f.edit("modifier_update", buildJsonObject { put("id", "body"); put("type", RigBodyModifier.TYPE); put("config", config) })

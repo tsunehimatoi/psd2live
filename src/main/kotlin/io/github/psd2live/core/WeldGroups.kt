@@ -1,6 +1,6 @@
 package io.github.psd2live.core
 
-import org.umamo.runtime.model.Glue
+import io.github.psd2live.rig.model.Glue
 
 /** One vertex of one mesh: [mesh] is the drawable id, [index] the vertex in its rest mesh. */
 internal data class MeshVertex(val mesh: String, val index: Int)

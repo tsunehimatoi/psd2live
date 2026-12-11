@@ -34,7 +34,7 @@ internal object StubTolerance {
 	}
 
 	/** The drawables and deformers of [model] and the [stubs] that [entry] names, alone or as `kind:id` (a Glue as `glue:a:b`). */
-	fun targets(model: org.umamo.runtime.model.PuppetModel, entry: JsonObject, stubs: Set<String>): Set<String> {
+	fun targets(model: io.github.psd2live.rig.model.PuppetModel, entry: JsonObject, stubs: Set<String>): Set<String> {
 		val known = HashSet<String>(stubs)
 		model.drawables.forEach { known += it.id.raw }; model.deformers.forEach { known += it.id.raw }
 		val found = LinkedHashSet<String>()
@@ -54,7 +54,7 @@ internal object StubTolerance {
 	}
 
 	/** Whether every drawable or deformer [entry] names is one of [stubs] (and it names at least one). */
-	fun onlyStubs(model: org.umamo.runtime.model.PuppetModel, entry: JsonObject, stubs: Set<String>): Boolean {
+	fun onlyStubs(model: io.github.psd2live.rig.model.PuppetModel, entry: JsonObject, stubs: Set<String>): Boolean {
 		val targets = targets(model, entry, stubs)
 		return targets.isNotEmpty() && targets.all { it in stubs }
 	}

@@ -3,12 +3,12 @@ package io.github.psd2live.core
 import io.github.psd2live.format.compile.GeometrySession
 import io.github.psd2live.format.eval.NativeGeometryEvaluator
 import io.github.psd2live.format.eval.P2lRuntime
-import org.umamo.render.eval.DeformedGeometry
-import org.umamo.runtime.model.ColorRgb
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.PuppetModel
-import org.umamo.runtime.model.visibleDrawableIds
+import io.github.psd2live.rig.model.RigDeformedGeometry
+import io.github.psd2live.rig.model.ColorRgb
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.visibleDrawableIds
 import java.lang.ref.WeakReference
 import java.util.Collections
 import java.util.WeakHashMap
@@ -42,7 +42,7 @@ internal object NativePreview {
 	private val compiler = Executors.newSingleThreadExecutor { Thread(it, "native-preview-compile").apply { isDaemon = true } }
 
 	/** The model at [parameters] through the runtime, or null when the engine should answer. */
-	fun evaluate(model: RigPreviewModel, parameters: Map<ParameterId, Float>): DeformedGeometry? {
+	fun evaluate(model: RigPreviewModel, parameters: Map<ParameterId, Float>): RigDeformedGeometry? {
 		val runtime = runtime ?: return null
 		val puppet = model.rig.puppet
 		val session = last?.takeIf { it.first.get() === puppet }?.second ?: synchronized(sessions) {
@@ -66,7 +66,7 @@ internal object NativePreview {
 			pose.multiplyColor[id]?.let { multiply[drawable] = ColorRgb(it[0], it[1], it[2]) }
 			pose.screenColor[id]?.let { screen[drawable] = ColorRgb(it[0], it[1], it[2]) }
 		}
-		return DeformedGeometry(positions, drawOrder, opacity, multiply, screen)
+		return RigDeformedGeometry(positions, drawOrder, opacity, multiply, screen)
 	}
 
 	/** Compiles [model] in the background unless a compile is already running. */

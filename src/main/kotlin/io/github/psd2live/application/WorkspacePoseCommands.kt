@@ -6,7 +6,7 @@ import io.github.psd2live.project.*
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.ParameterId
 import kotlin.math.abs
 
 /** An authored gesture commits its pose and optional timeline recording in the same CAS. */

@@ -1,4 +1,5 @@
 package io.github.psd2live.tools
+import io.github.psd2live.rig.model.toUmamo
 
 import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.swing.*
@@ -15,12 +16,12 @@ import io.github.psd2live.project.MaterializedRigStore
 import io.github.psd2live.project.ProjectRepository
 import io.github.psd2live.project.ProjectSaveCapture
 import io.github.psd2live.project.WorkspaceStore
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.VertexGroup
-import org.umamo.runtime.model.VertexGroupKind
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.VertexGroup
+import io.github.psd2live.rig.model.VertexGroupKind
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -67,7 +68,7 @@ class OpenPerfTool {
 				listOf(front.first().id.raw), listOf("ParamSwingFront"), shape = SwingShape(magnitude = 0.1f)))
 			overlay = SwingAuthoring.put(overlay, overlay.applyTo(puppet), RigSwingEdit.single("accent", "Accent", SwingKind.LATERAL,
 				listOf(accent.id.raw), listOf("ParamSwingAccent"), shape = SwingShape(magnitude = 0.2f, parallel = 0.7f)))
-			val world = CpuDeformationEvaluator().evaluate(base.rig.puppet, emptyMap()).worldPositions.getValue(back.id)
+			val world = RigDeformationEvaluator().evaluate(base.rig.puppet, emptyMap()).worldPositions.getValue(back.id)
 			val ys = (1 until world.size step 2).map { world[it] }
 			val top = ys.max(); val bottom = ys.min()
 			val pin = VertexGroup("pin", back.id, VertexGroupKind.PIN,
@@ -75,11 +76,11 @@ class OpenPerfTool {
 			overlay = overlay.copy(authoringJournal = overlay.authoringJournal + VertexGroupJournal.encode(pin))
 			overlay = SimAuthoring.put(overlay, overlay.applyTo(puppet), RigSimEdit("back", "Back hair", SimKind.HAIR, listOf(back.id.raw),
 				modes = 1, keys = 3, inputs = RigSimEdit.defaultInputs(puppet.parameters.mapTo(HashSet()) { it.id.raw }, SimKind.HAIR)))
-			overlay = SimAuthoring.withBake(overlay, "back", SimBaker.bake(SimAuthoring.unbakedModel(overlay, puppet, "back"), overlay.simEdits.single()))
+			overlay = SimAuthoring.withBake(overlay, "back", SimBaker.bake(SimAuthoring.unbakedModel(overlay, puppet, "back").toUmamo(), overlay.simEdits.single()))
 			val document = skeletal.copy(rigEdits = overlay)
 			val model = builder.build(document)
 			runtime.install(runtime.state.value.state, plain.projectId, document, model, discardUnsaved = true)
-			val expected = ContentHash.of(PuppetIr.toIr(model.rig.puppet))
+			val expected = ContentHash.of(RigIrMapper.toIr(model.rig.puppet))
 
 			val storeRoot = Files.createTempDirectory("psd2live-open-perf-")
 			val store = WorkspaceStore(storeRoot)
@@ -108,7 +109,7 @@ class OpenPerfTool {
 					val misses = SkeletonRig.cacheMisses
 					// Inside the open, as the app builds it: the stored rigs read their objects from the extracted archive.
 					val (rebuilt, rebuildMs) = opened.use { timed { WorkspacePreviewBuilder().build(it.history.head().snapshot) } }
-					assertEquals(expected, ContentHash.of(PuppetIr.toIr(rebuilt.rig.puppet)), "${archive.variant} builds the saved model")
+					assertEquals(expected, ContentHash.of(RigIrMapper.toIr(rebuilt.rig.puppet)), "${archive.variant} builds the saved model")
 					runs += Run(archive.variant, openMs, rebuildMs, SkeletonRig.cacheMisses - misses)
 				}
 			}

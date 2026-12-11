@@ -13,6 +13,9 @@ import io.github.psd2live.document.RigModules
 import io.github.psd2live.document.RigRecipe
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.document.WorkspaceSettingsCodec
+import io.github.psd2live.rig.model.toRig
+import io.github.psd2live.rig.model.toRig
+import io.github.psd2live.rig.model.toRig
 import kotlinx.serialization.json.*
 
 /** Source observations for the head before and after its fitted-eye landmarks are available. */
@@ -77,8 +80,8 @@ internal object RigFittedEyeHeadSource {
                 it.jsonObject.getValue("source_id").jsonPrimitive.content
             }
             val layers = canonicalByLayer.filterKeys { it in available }.entries.associate { (layer, id) -> id to byLayer.getValue(layer) }
-            val parents = layers.mapValues { (_, layer) -> branches.parents.getValue(layer.source.id.raw).id }
-            val turn = RigDepthTurnSource.capture(measured, config, layers, parents, frameById,
+            val parents = layers.mapValues { (_, layer) -> branches.parents.getValue(layer.source.id.raw).id.toRig() }
+            val turn = RigDepthTurnSource.capture(measured, config, layers, parents, frameById.mapKeys { it.key.toRig() },
                 meshes.resources.getValue("source_meshes"), layers.keys.associateWith { it }).encode()
             val phase = ModifierAlgorithmContext(buildJsonObject {
                 put("base", legacy.values)

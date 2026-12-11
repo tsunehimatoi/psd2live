@@ -4,7 +4,7 @@ import io.github.psd2live.document.*
 import io.github.psd2live.core.*
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.DrawableId
+import io.github.psd2live.rig.model.DrawableId
 import java.util.UUID
 
 /** Document side of materialized splits: the parts replace the original layer, and old references name the parts. */
@@ -76,12 +76,12 @@ internal object WorkspaceArtPrimitives {
      * original's and the user's changes stay the merge's to carry. Per-vertex data of the user's ([authored]: Glues of
      * its own, vertex groups, paths) pins the topology: the skeleton keeps its vertices.
      */
-    private fun declaration(generated: org.umamo.runtime.model.PuppetModel, authored: org.umamo.runtime.model.PuppetModel, part: Part): JsonObject {
+    private fun declaration(generated: io.github.psd2live.rig.model.PuppetModel, authored: io.github.psd2live.rig.model.PuppetModel, part: Part): JsonObject {
         val drawable = generated.drawables.single { it.id == part.id }
         val mesh = requireNotNull(drawable.mesh) { "A split part needs a mesh" }
         RasterMeshJournal.validateMesh(mesh)
         val resting = generated.copy(drawables = generated.drawables.map { if (it.id == part.id) it.copy(geometryGrid = null, blendShapes = emptyList()) else it })
-        val world = requireNotNull(org.umamo.render.eval.drawableSpaceMapping(resting, emptyMap(), part.id)) {
+        val world = requireNotNull(io.github.psd2live.rig.model.drawableSpaceMappingRig(resting, emptyMap(), part.id)) {
             "Split part parent cannot be evaluated: ${part.id.raw}"
         }.localToWorld(mesh.positions)
         val canvas = FloatArray(world.size) { if (it % 2 == 0) world[it] else -world[it] }

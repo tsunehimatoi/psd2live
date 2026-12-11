@@ -13,10 +13,10 @@ import org.junit.jupiter.api.io.TempDir
 import org.umamo.format.cmo3.Cmo3
 import org.umamo.format.cmo3.model.custom.CModelSource
 import org.umamo.interop.cmo3.Cmo3Import
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.FormChannel
-import org.umamo.runtime.model.OrgChild
-import org.umamo.runtime.model.RuntimeTarget
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.FormChannel
+import io.github.psd2live.rig.model.OrgChild
+import io.github.psd2live.document.RuntimeTarget
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test

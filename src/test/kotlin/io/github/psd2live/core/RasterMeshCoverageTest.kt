@@ -1,6 +1,6 @@
 package io.github.psd2live.core
 
-import org.umamo.runtime.model.DrawableMesh
+import io.github.psd2live.rig.model.DrawableMesh
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull

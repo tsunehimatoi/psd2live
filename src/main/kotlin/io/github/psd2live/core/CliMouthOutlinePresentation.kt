@@ -2,9 +2,9 @@ package io.github.psd2live.core
 
 import io.github.psd2live.document.*
 import io.github.psd2live.core.modifier.RigModifierStack
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.OrgChild
-import org.umamo.runtime.model.withDerivedRenderRoot
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.OrgChild
+import io.github.psd2live.rig.model.withDerivedRenderRoot
 
 /** Final source pose forms for generated ribbons in a fresh raw-PSD CLI export. */
 internal object CliMouthOutlinePresentation {
@@ -67,9 +67,9 @@ internal object CliMouthOutlinePresentation {
         require(lowered.parameters == model.parameters) { "CLI lip forms cannot retype source parameters" }
         val existing = model.deformers.mapTo(hashSetOf()) { it.id }
         val created = lowered.deformers.filterNot { it.id in existing }.associateBy { it.id }
-        val retained = linkedSetOf<org.umamo.runtime.model.DeformerId>()
+        val retained = linkedSetOf<io.github.psd2live.rig.model.DeformerId>()
         for (mesh in output.values) {
-            val branch = hashSetOf<org.umamo.runtime.model.DeformerId>()
+            val branch = hashSetOf<io.github.psd2live.rig.model.DeformerId>()
             var parent = mesh.parentDeformerId
             while (parent != null && parent !in existing) {
                 require(branch.add(parent)) { "Cyclic CLI lip carrier hierarchy" }

@@ -5,27 +5,27 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
-import org.umamo.render.eval.CpuDeformationEvaluator
+import io.github.psd2live.rig.model.RigDeformationEvaluator
 import org.umamo.render.eval.DeformerWorld
-import org.umamo.render.eval.buildDeformerWorlds
-import org.umamo.runtime.eval.colorAt
-import org.umamo.runtime.eval.gridCorners
-import org.umamo.runtime.eval.meshGridDefaultDeltas
-import org.umamo.runtime.eval.scalarAt
-import org.umamo.runtime.model.BlendShapeBinding
-import org.umamo.runtime.model.DeformerId
-import org.umamo.runtime.model.Drawable
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.DrawableMesh
-import org.umamo.runtime.model.FormChannel
-import org.umamo.runtime.model.KeyformAxis
-import org.umamo.runtime.model.KeyformCell
-import org.umamo.runtime.model.KeyformGrid
-import org.umamo.runtime.model.MeshDeltaForm
-import org.umamo.runtime.model.MeshForm
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.ParameterKind
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.buildRigDeformerWorlds
+import io.github.psd2live.rig.model.colorAt
+import io.github.psd2live.rig.model.gridCorners
+import io.github.psd2live.rig.model.meshGridDefaultDeltas
+import io.github.psd2live.rig.model.scalarAt
+import io.github.psd2live.rig.model.BlendShapeBinding
+import io.github.psd2live.rig.model.DeformerId
+import io.github.psd2live.rig.model.Drawable
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.DrawableMesh
+import io.github.psd2live.rig.model.FormChannel
+import io.github.psd2live.rig.model.KeyformAxis
+import io.github.psd2live.rig.model.KeyformCell
+import io.github.psd2live.rig.model.KeyformGrid
+import io.github.psd2live.rig.model.MeshDeltaForm
+import io.github.psd2live.rig.model.MeshForm
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.document.ParameterKind
+import io.github.psd2live.rig.model.PuppetModel
 import kotlin.math.abs
 
 /**
@@ -251,8 +251,8 @@ internal object SkeletonCanvasSkin {
             // Keep the exact source meshes, joint frames and parameter definitions used by the pose solver.
             val input = model.copy(drawables = model.drawables.filter { it.id.raw in meshes },
                 glues = glues, deformPaths = emptyList(), vertexGroups = emptyList(),
-                sources = emptyList(), atlas = org.umamo.runtime.model.PuppetAtlas.Empty)
-            val key = listOf(component, settings, io.github.psd2live.bridge.PuppetIr.toIr(input))
+                sources = emptyList(), atlas = io.github.psd2live.rig.model.PuppetAtlas.Empty)
+            val key = listOf(component, settings, io.github.psd2live.rig.model.RigIrMapper.toIr(input))
             val rendered = cache.stages.get("skeleton canvas component", 16, key) {
                 apply(model, spec, component).drawables.filter { it.id.raw in component }
             }
@@ -314,7 +314,7 @@ internal object SkeletonCanvasSkin {
 		val drawnParentOf = parentOf.mapValues { (_, p) -> p?.let { drawnById.getValue(it.id) } }
 		val parameters = model.parameters.associateBy { it.id }
 		val defaults: (ParameterId) -> Float = { parameters[it]?.default ?: 0f }
-		val restWorlds = buildDeformerWorlds(model.deformers, defaults, defaults)
+		val restWorlds = buildRigDeformerWorlds(model.deformers, defaults, defaults)
 		val byId = model.drawables.associateBy { it.id }
 
 		// The subjects in the order the bake visits bound meshes.
@@ -391,7 +391,7 @@ internal object SkeletonCanvasSkin {
 		val partnerModel = model.copy(drawables = model.drawables.filter { it.id in partners }, glues = emptyList())
 		val partnerPositions = HashMap<Map<ParameterId, Float>, Map<DrawableId, FloatArray>>()
 		fun partnersAt(values: Map<ParameterId, Float>) = partnerPositions.getOrPut(values) {
-			if (partners.isEmpty()) emptyMap() else CpuDeformationEvaluator().evaluate(partnerModel, values).worldPositions
+			if (partners.isEmpty()) emptyMap() else RigDeformationEvaluator().evaluate(partnerModel, values).worldPositions
 				.mapValues { (_, world) -> FloatArray(world.size) { if (it % 2 == 1) -world[it] else world[it] } }
 		}
 		val parentWorlds = HashMap<Pair<DeformerId, Map<ParameterId, Float>>, DeformerWorld?>()

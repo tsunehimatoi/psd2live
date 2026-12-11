@@ -1,6 +1,6 @@
 package io.github.psd2live.core.modifier
 
-import org.umamo.runtime.model.DeformerId
+import io.github.psd2live.rig.model.DeformerId
 
 /** Resolve a canonical frame against the live graph, including applied providers and older per-mesh IDs. */
 internal class ModifierScaffoldFrames(stack: RigModifierStack, private val liveId: (String) -> DeformerId?) {

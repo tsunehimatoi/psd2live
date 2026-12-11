@@ -9,14 +9,17 @@ import org.junit.jupiter.api.io.TempDir
 import org.umamo.format.moc3.Moc3
 import org.umamo.interop.moc3.export.Moc3Export
 import org.umamo.interop.moc3.import.Moc3Import
-import org.umamo.render.canvasToParentSpaceFor
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.render.restMeshesToCanvasSpace
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.canvasToParentSpaceForRig
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.restMeshesToCanvasSpaceRig
+import io.github.psd2live.rig.model.*
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import org.umamo.render.canvasToParentSpaceFor
+import io.github.psd2live.rig.model.toRig
+import io.github.psd2live.rig.model.toUmamo
 
 class DeformerDeletionReplayTest {
 	@TempDir lateinit var temp: Path
@@ -60,7 +63,7 @@ class DeformerDeletionReplayTest {
 		requireNotNull(document.rigEdits.authoredFromCheckpoint()).first.rig.puppet
 
 	private fun assertSameGeometry(expected: PuppetModel, actual: PuppetModel) {
-		val evaluator = CpuDeformationEvaluator()
+		val evaluator = RigDeformationEvaluator()
 		val before = evaluator.evaluate(expected, emptyMap()).worldPositions
 		val after = evaluator.evaluate(actual, emptyMap()).worldPositions
 		assertEquals(before.keys, after.keys)
@@ -97,7 +100,7 @@ internal fun deletionCommand(): JsonObject = buildJsonObject {
 }
 
 internal fun deletionExport(model: PuppetModel): PuppetModel {
-	val canvas = restMeshesToCanvasSpace(model)
-	val lowered = Moc3Export.toMocDocument(canvas, canvasToParentSpace = canvasToParentSpaceFor(canvas))
-	return Moc3Import.fromMocDocument(Moc3.read(Moc3.write(lowered.document)), null)
+	val canvas = restMeshesToCanvasSpaceRig(model)
+	val lowered = Moc3Export.toMocDocument(canvas.toUmamo(), canvasToParentSpace = canvasToParentSpaceFor(canvas.toUmamo()))
+	return Moc3Import.fromMocDocument(Moc3.read(Moc3.write(lowered.document)), null).toRig()
 }

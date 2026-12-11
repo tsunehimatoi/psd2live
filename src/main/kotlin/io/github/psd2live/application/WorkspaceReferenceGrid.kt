@@ -5,10 +5,10 @@ import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.StableIds
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
-import org.umamo.runtime.eval.allAxes
-import org.umamo.runtime.model.Deformer
-import org.umamo.runtime.model.Parameter
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.allAxes
+import io.github.psd2live.rig.model.Deformer
+import io.github.psd2live.rig.model.Parameter
+import io.github.psd2live.rig.model.PuppetModel
 
 /**
  * A sheet of references laid out as a grid of keyforms - the character drawn at each head angle of a 2D pad, say -
@@ -29,7 +29,7 @@ internal object WorkspaceReferenceGrid {
         parameter.keys?.takeIf { it.isNotEmpty() }?.let { return it.distinct().sorted() }
         val id = parameter.id
         val keys = sortedSetOf<Float>()
-        fun axes(axes: List<org.umamo.runtime.model.KeyformAxis>?) = axes.orEmpty().forEach { axis -> if (axis.parameterId == id) axis.keys.forEach { keys += it } }
+        fun axes(axes: List<io.github.psd2live.rig.model.KeyformAxis>?) = axes.orEmpty().forEach { axis -> if (axis.parameterId == id) axis.keys.forEach { keys += it } }
         for (drawable in puppet.drawables) {
             axes(drawable.geometryGrid?.axes); axes(drawable.channelGrids.allAxes())
             drawable.blendShapes.forEach { if (it.parameterId == id) it.keys.forEach { key -> keys += key } }

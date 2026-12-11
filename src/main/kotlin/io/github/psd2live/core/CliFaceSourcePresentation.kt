@@ -7,11 +7,11 @@ import io.github.psd2live.core.modifier.ModifierAlgorithmContext
 import io.github.psd2live.core.modifier.ModifierStatus
 import io.github.psd2live.core.modifier.RigModifierSource
 import io.github.psd2live.format.compile.RigIrBinary
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.serialization.json.JsonPrimitive
-import org.umamo.runtime.model.Deformer
-import org.umamo.runtime.model.DrawableMesh
-import org.umamo.runtime.model.MeshForm
+import io.github.psd2live.rig.model.Deformer
+import io.github.psd2live.rig.model.DrawableMesh
+import io.github.psd2live.rig.model.MeshForm
 
 /** Binds unchanged source face topology directly to the RAW export atlas. */
 internal object CliFaceSourcePresentation {
@@ -121,7 +121,7 @@ internal object CliFaceSourcePresentation {
                 mesh.offsets == original.offsets && mesh.shapes == original.shapes
         }.mapTo(hashSetOf()) { it.id }
         if (unchanged.isEmpty()) return preview
-        val forms = PuppetIr.toPuppet(desired).drawables.filter { it.id.raw in unchanged }.associateBy { it.id }
+        val forms = RigIrMapper.fromIr(desired).drawables.filter { it.id.raw in unchanged }.associateBy { it.id }
         val model = preview.rig.puppet
         val repaired = linkedSetOf<String>()
         val drawables = model.drawables.map { drawable ->

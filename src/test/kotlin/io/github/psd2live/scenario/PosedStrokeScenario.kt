@@ -1,8 +1,8 @@
 package io.github.psd2live.scenario
 
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.DrawableId
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.DrawableId
 import java.nio.file.Path
 import kotlin.math.abs
 import kotlin.test.Test
@@ -19,13 +19,13 @@ class PosedStrokeScenario {
 		edit("add hair swing", "swing_put", req("id" to "sway", "kind" to "lateral", "targets" to listOf("DeformHairChain1")))
 		val swing = puppet.parameters.single { it.id.raw.startsWith("ParamSwing") }.id.raw
 		val face = mesh("face")
-		val before = CpuDeformationEvaluator().evaluate(puppet, emptyMap()).worldPositions.getValue(DrawableId(face))
+		val before = RigDeformationEvaluator().evaluate(puppet, emptyMap()).worldPositions.getValue(DrawableId(face))
 		val shown = mapOf("ParamAngleX" to 20f, swing to 0.6f)
 		edit("push the cheek out, posed", "canvas_deform_stroke", req("stroke" to mapOf("mode" to "edit", "action" to "brush",
 			"targets" to listOf(mapOf("target" to "mesh:$face")), "pose" to shown, "radius" to 30, "strength" to 1,
 			"samples" to listOf(mapOf("point" to listOf(190, 80)), mapOf("point" to listOf(205, 82)), mapOf("point" to listOf(220, 84))))))
 		fun stroked(label: String) {
-			val after = CpuDeformationEvaluator().evaluate(puppet, emptyMap()).worldPositions.getValue(DrawableId(face))
+			val after = RigDeformationEvaluator().evaluate(puppet, emptyMap()).worldPositions.getValue(DrawableId(face))
 			expect(label, before.indices.maxOf { abs(before[it] - after[it]) } > 1f) { "the stroke left no mark on the face" }
 		}
 		stroked("stroked")

@@ -4,10 +4,10 @@ import io.github.psd2live.document.*
 import io.github.psd2live.format.compile.document.ContentHash
 import kotlinx.serialization.json.*
 import io.github.psd2live.document.art.LayerBounds
-import org.umamo.runtime.model.DeformerId
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.DrawableMesh
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.DeformerId
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.DrawableMesh
+import io.github.psd2live.rig.model.ParameterId
 
 /**
  * Version 2 of the `art_primitive` journal record ([ArtPrimitiveJournal]): a materialized split whose parts the base

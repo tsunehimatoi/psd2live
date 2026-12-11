@@ -1,6 +1,11 @@
 package io.github.psd2live.ui.state
 
+import io.github.psd2live.rig.model.toUmamo
+
 import io.github.psd2live.core.finished
+import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.toUmamo
 import io.github.psd2live.core.idRenames
 import io.github.psd2live.core.withRigEdits
 import io.github.psd2live.core.authoredMasksOf
@@ -69,7 +74,7 @@ import io.github.psd2live.algorithms.swing.SwingGenerator
 import io.github.psd2live.algorithms.swing.SwingKind
 import io.github.psd2live.algorithms.swing.SwingPreset
 import io.github.psd2live.algorithms.swing.SwingPresets
-import org.umamo.runtime.model.Deformer
+import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.ui.selectedParameterOwner
 import io.github.psd2live.document.SemanticTag
 import io.github.psd2live.document.Side
@@ -119,9 +124,9 @@ import kotlinx.serialization.json.putJsonObject
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlin.math.abs
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.PuppetModel
-import org.umamo.edit.freshParameterGroupId
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.edit.freshParameterGroupId
 import io.github.psd2live.ui.CanvasEditor
 import io.github.psd2live.ui.PaintSession
 import io.github.psd2live.ui.views.sidebars
@@ -620,7 +625,7 @@ class PSD2LiveViewModel : AutoCloseable {
         val ids = withContext(Dispatchers.Default) {
             round.keys.filter { id ->
                 val edit = start.rigEdits.simEdits.firstOrNull { it.id == id && it.enabled } ?: return@filter false
-                round.getValue(id) || edit.bake == null || io.github.psd2live.algorithms.simulation.SimBake.stale(model.rig.puppet, edit)
+                round.getValue(id) || edit.bake == null || io.github.psd2live.algorithms.simulation.SimBake.stale(model.rig.puppet.toUmamo(), edit)
             }
         }
         if (ids.isEmpty()) return
@@ -663,7 +668,7 @@ class PSD2LiveViewModel : AutoCloseable {
      * simulation deleted meanwhile is dropped; one whose setup changed is queued again instead.
      */
     private suspend fun commitBakes(bakes: Map<String, io.github.psd2live.algorithms.simulation.SimBakeResult>, round: Map<String, Boolean>,
-                                    projectId: String?, baked: org.umamo.runtime.model.PuppetModel) {
+                                    projectId: String?, baked: io.github.psd2live.rig.model.PuppetModel) {
         while (true) {
             _state.first { !it.workspaceEditBusy }
             val workspace = workspaceBackend ?: return
@@ -675,7 +680,7 @@ class PSD2LiveViewModel : AutoCloseable {
             // The rig the round started on needs no check; on a newer one each bake must still match its setup.
             val changed = if (puppet === baked) emptySet() else withContext(Dispatchers.Default) {
                 present.filter { (id, bake) ->
-                    bake.fingerprint != io.github.psd2live.algorithms.simulation.SimBake.fingerprint(puppet, head.rigEdits.simEdits.first { it.id == id })
+                    bake.fingerprint != io.github.psd2live.algorithms.simulation.SimBake.fingerprint(puppet.toUmamo(), head.rigEdits.simEdits.first { it.id == id })
                 }.keys
             }
             changed.forEach { id -> simBakeQueue[id] = round.getValue(id) || simBakeQueue[id] == true }
@@ -1077,7 +1082,7 @@ class PSD2LiveViewModel : AutoCloseable {
     }
 
     /** Opens the weight brush on [drawableId]'s group of [kind]: selects the mesh's layer and puts the canvas in Edit. */
-    internal fun beginVertexGroupPaint(drawableId: String, kind: org.umamo.runtime.model.VertexGroupKind) {
+    internal fun beginVertexGroupPaint(drawableId: String, kind: io.github.psd2live.rig.model.VertexGroupKind) {
         val current = _state.value
         val model = current.previewModel ?: return
         val layer = model.rig.layerIdByDrawableId[drawableId] ?: return
@@ -1864,8 +1869,8 @@ class PSD2LiveViewModel : AutoCloseable {
                 fun collect(part: String) {
                     if (!seen.add(part)) return
                     parts[part]?.children.orEmpty().forEach { child -> when (child) {
-                        is org.umamo.runtime.model.OrgChild.Part -> collect(child.id.raw)
-                        is org.umamo.runtime.model.OrgChild.Drawable -> meshes += model.rig.ownLayerIdByDrawableId[child.id.raw] ?: child.id.raw
+                        is io.github.psd2live.rig.model.OrgChild.Part -> collect(child.id.raw)
+                        is io.github.psd2live.rig.model.OrgChild.Drawable -> meshes += model.rig.ownLayerIdByDrawableId[child.id.raw] ?: child.id.raw
                     } }
                 }
                 collect(id); if (meshes.isNotEmpty()) selectLayers(meshes)
@@ -2456,7 +2461,7 @@ class PSD2LiveViewModel : AutoCloseable {
 		min: Float,
 		default: Float,
 		max: Float,
-		parameterKind: org.umamo.runtime.model.ParameterKind = org.umamo.runtime.model.ParameterKind.NORMAL,
+		parameterKind: io.github.psd2live.document.ParameterKind = io.github.psd2live.document.ParameterKind.NORMAL,
 		/** Whether the value wraps from its maximum back to its minimum (Cubism's parameter repeat). */
 		repeat: Boolean = false,
 		keyEdits: List<kotlinx.serialization.json.JsonObject> = emptyList(),
@@ -2474,7 +2479,7 @@ class PSD2LiveViewModel : AutoCloseable {
                 if (action != "delete") {
                     put("name", name); put("min", min); put("default", default); put("max", max)
                     put("kind", parameterKind.name)
-                    put("repeat", repeat && parameterKind == org.umamo.runtime.model.ParameterKind.NORMAL)
+                    put("repeat", repeat && parameterKind == io.github.psd2live.document.ParameterKind.NORMAL)
                 }
             })
         val trailing = if (action == "delete") emptyList() else buildList {
@@ -2521,18 +2526,18 @@ class PSD2LiveViewModel : AutoCloseable {
         applyRigStructure("delete", "param_group", groupId)
     }
 
-    fun setParameterGroupLabelColor(groupId: String, color: org.umamo.runtime.model.ParameterLabelColor) {
+    fun setParameterGroupLabelColor(groupId: String, color: io.github.psd2live.rig.model.ParameterLabelColor) {
         applyRigStructure(
             "color",
             "param_group",
             groupId,
             kotlinx.serialization.json.buildJsonObject {
                 when (color) {
-                    org.umamo.runtime.model.ParameterLabelColor.None ->
+                    io.github.psd2live.rig.model.ParameterLabelColor.None ->
                         put("label_type", kotlinx.serialization.json.JsonPrimitive("UNDEFINED"))
-                    is org.umamo.runtime.model.ParameterLabelColor.Preset ->
+                    is io.github.psd2live.rig.model.ParameterLabelColor.Preset ->
                         put("label_type", kotlinx.serialization.json.JsonPrimitive(color.kind.cmo3Name))
-                    is org.umamo.runtime.model.ParameterLabelColor.Custom -> {
+                    is io.github.psd2live.rig.model.ParameterLabelColor.Custom -> {
                         put("label_type", kotlinx.serialization.json.JsonPrimitive("CUSTOM"))
                         put("color", kotlinx.serialization.json.JsonPrimitive(color.argb))
                     }
@@ -4767,7 +4772,7 @@ class PSD2LiveViewModel : AutoCloseable {
 	 * The key [keyCurrentPose] writes on [curve]: its own value where the preview still shows it, so an untouched
 	 * track keeps a repeating axis's turns, else the shown value at the turn nearest the curve.
 	 */
-	private fun posedKeyValue(curve: io.github.psd2live.algorithms.motion.MotionCurve, time: Float, parameter: org.umamo.runtime.model.Parameter?): Float {
+	private fun posedKeyValue(curve: io.github.psd2live.algorithms.motion.MotionCurve, time: Float, parameter: io.github.psd2live.rig.model.Parameter?): Float {
 		val raw = MotionClips.sample(curve, time)
 		val shown = currentMotionParameterValue(curve.parameterId)
 		val played = parameter?.let { io.github.psd2live.core.boundedPreviewPose(mapOf(it.id to raw), listOf(it)).getValue(it.id) } ?: raw
@@ -5199,7 +5204,7 @@ class PSD2LiveViewModel : AutoCloseable {
 	    editorChanged()
 	}
 
-	fun setRuntimeTarget(target: org.umamo.runtime.model.RuntimeTarget) {
+	fun setRuntimeTarget(target: io.github.psd2live.document.RuntimeTarget) {
 		updateState { it.copy(runtimeTarget = target) }
 		schedulePreviewRebuild()
 		editorChanged()
@@ -7345,7 +7350,7 @@ class PSD2LiveViewModel : AutoCloseable {
      * A click on the preview at world point ([worldX], [worldY]) of [geometry]: the hit area there, as the runtime tests
      * it, also written to the log so a setup can be checked.
      */
-    internal fun previewHitTest(model: RigPreviewModel, geometry: org.umamo.render.eval.DeformedGeometry, worldX: Float, worldY: Float): io.github.psd2live.document.RigHitArea? {
+    internal fun previewHitTest(model: RigPreviewModel, geometry: io.github.psd2live.rig.model.RigDeformedGeometry, worldX: Float, worldY: Float): io.github.psd2live.document.RigHitArea? {
         val areas = _state.value.rigEdits.hitAreas
         if (areas.isEmpty()) return null
         val hit = io.github.psd2live.core.RigHitAreas.areaAt(areas, model.rig.puppet, geometry, worldX, worldY)
@@ -7497,7 +7502,7 @@ class PSD2LiveViewModel : AutoCloseable {
 	/** Brief non-intrusive notice shown on the edit canvas when deformation snaps parameters to nearest keys. */
 	val parameterSnapNotice: StateFlow<String?> = _parameterSnapNotice.asStateFlow()
 
-	private fun showParameterSnapNotice(targets: Map<ParameterId, Float>, puppet: org.umamo.runtime.model.PuppetModel) {
+	private fun showParameterSnapNotice(targets: Map<ParameterId, Float>, puppet: io.github.psd2live.rig.model.PuppetModel) {
 		val items = targets.entries.map { (id, value) ->
 			val name = puppet.parameters.firstOrNull { it.id == id }?.name?.takeIf { it.isNotBlank() } ?: id.raw
 			val formatted = if (kotlin.math.abs(value - kotlin.math.round(value)) < 1e-4f) kotlin.math.round(value).toInt().toString()
@@ -7550,7 +7555,7 @@ class PSD2LiveViewModel : AutoCloseable {
 		val puppet = _state.value.previewModel?.rig?.puppet ?: return false
 		val pose = _state.value.parameterValues
 		val targets = puppet.parameters.filter { parameter ->
-			pose[parameter.id]?.let { kotlin.math.abs(it - parameter.default) >= org.umamo.runtime.eval.EPS_KEY } == true
+			pose[parameter.id]?.let { kotlin.math.abs(it - parameter.default) >= io.github.psd2live.rig.model.EPS_KEY } == true
 		}.associate { it.id to it.default }
 		if (targets.isEmpty()) return false
 		val expectedState = currentWorkspaceState() ?: return false
@@ -7567,12 +7572,12 @@ class PSD2LiveViewModel : AutoCloseable {
 		return true
 	}
 
-	fun snapAxesToNearestKeys(axes: List<org.umamo.runtime.model.KeyformAxis>, onReady: () -> Unit): Boolean {
+	fun snapAxesToNearestKeys(axes: List<io.github.psd2live.rig.model.KeyformAxis>, onReady: () -> Unit): Boolean {
 		val puppet = _state.value.previewModel?.rig?.puppet ?: return false
         return snapAxesToNearestKeysOnModel(axes, puppet, onReady)
     }
 
-    internal fun snapAxesToNearestKeysOnModel(axes: List<org.umamo.runtime.model.KeyformAxis>, puppet: org.umamo.runtime.model.PuppetModel,
+    internal fun snapAxesToNearestKeysOnModel(axes: List<io.github.psd2live.rig.model.KeyformAxis>, puppet: io.github.psd2live.rig.model.PuppetModel,
                                             onReady: () -> Unit): Boolean {
 		if (axes.isEmpty()) return false
 		val pose = _state.value.parameterValues

@@ -2,8 +2,8 @@ package io.github.psd2live.core
 
 import io.github.psd2live.document.*
 import kotlinx.serialization.json.*
-import org.umamo.render.eval.drawableSpaceMapping
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.drawableSpaceMappingRig
+import io.github.psd2live.rig.model.*
 
 /** A generated layer's existing rest mesh. Semantic generation fits bindings to it instead of tracing pixels again. */
 internal object RigMeshSeed {
@@ -53,7 +53,7 @@ internal object RigMeshSeed {
             if (!captured.add(layer)) return@mapNotNull null
             val mesh = drawable.mesh ?: return@mapNotNull null
             val texture = RasterMeshJournal.TextureCoordinates(rig.puppet, drawable)
-            val world = requireNotNull(drawableSpaceMapping(rig.puppet, emptyMap(), drawable.id)).localToWorld(mesh.positions)
+            val world = requireNotNull(drawableSpaceMappingRig(rig.puppet, emptyMap(), drawable.id)).localToWorld(mesh.positions)
             val canvas = FloatArray(world.size) { if (it % 2 == 0) world[it] else -world[it] }
             val semantic = model.analysis.layers.single { it.source.id.raw == layer }.semantic
             fun floats(values: FloatArray) = JsonArray(values.map(::JsonPrimitive))

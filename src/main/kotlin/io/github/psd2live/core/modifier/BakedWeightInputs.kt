@@ -3,7 +3,8 @@ package io.github.psd2live.core.modifier
 import io.github.psd2live.format.model.Floats
 import io.github.psd2live.format.model.VertexGroup
 import io.github.psd2live.format.model.RigIR
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
+import io.github.psd2live.rig.model.toUmamo
 import io.github.psd2live.algorithms.simulation.RigSimEdit
 import io.github.psd2live.algorithms.simulation.SimBake
 import kotlinx.serialization.Serializable
@@ -28,7 +29,7 @@ internal data class BakedWeightInput(val mesh: String, val name: String, val ind
             val restored = restore(rig.authoring.vertexGroups, inputs) ?: return null
             val previous = rig.copy(authoring = rig.authoring.copy(vertexGroups = restored))
             if (!RigModifierInput.simulationMatches(previous, sim, instance.inputFingerprint)) return null
-            val weighted = RigSimulationWeights.apply(PuppetIr.toPuppet(previous), instance.config)
+            val weighted = RigSimulationWeights.apply(RigIrMapper.fromIr(previous).toUmamo(), instance.config)
             return previous.takeUnless { SimBake.stale(weighted, sim) }
         }
 

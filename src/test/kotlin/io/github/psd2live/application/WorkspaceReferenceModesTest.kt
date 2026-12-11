@@ -6,7 +6,7 @@ import io.github.psd2live.scenario.Characters
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.render.eval.CpuDeformationEvaluator
+import io.github.psd2live.rig.model.RigDeformationEvaluator
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.math.cos
@@ -105,7 +105,7 @@ class WorkspaceReferenceModesTest {
             puppet.atlas.tiles.any { it.id == drawable.atlasTileId && it.source?.layerKey == layer }
         }
         assertEquals(0.65f, mesh.opacity, 1e-3f)
-        val world = CpuDeformationEvaluator().evaluate(puppet, emptyMap()).worldPositions.getValue(mesh.id)
+        val world = RigDeformationEvaluator().evaluate(puppet, emptyMap()).worldPositions.getValue(mesh.id)
         val canvas = floatArrayOf(rect.left, rect.top, rect.right, rect.top, rect.right, rect.bottom, rect.left, rect.bottom)
         val centerX = rect.left + rect.width / 2f
         val centerY = rect.top + rect.height / 2f

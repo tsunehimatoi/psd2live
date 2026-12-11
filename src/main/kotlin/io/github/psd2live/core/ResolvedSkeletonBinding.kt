@@ -4,7 +4,7 @@ import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.binding.ModelIdRemap
 import io.github.psd2live.core.quality.SkeletonBindingIssue
 import io.github.psd2live.core.quality.SkeletonBindingQuality
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 
 enum class SkeletonMount { BoneHierarchy, ParentPreserved, Unbound }
 
@@ -35,8 +35,8 @@ data class SkeletonBindingInput(
 
     internal fun resolve(model: PuppetModel, captured: List<Deformer.Rotation>? = null): ResolvedSkeletonBinding {
         val spec = canonicalSpec()
-        val canonical = ModelIdRemap(deformers = frames.entries.associate { it.value to it.key }).model(model)
-        val actual = ModelIdRemap(deformers = frames)
+        val canonical = RigModelIdRemap(deformers = frames.entries.associate { it.value to it.key }).model(model)
+        val actual = RigModelIdRemap(deformers = frames)
         val virtual = captured ?: SkeletonRig.virtualBones(canonical, spec, frame)
         val deformers = canonical.deformers.associateBy { it.id }
         val parameters = canonical.parameters.mapTo(hashSetOf()) { it.id }

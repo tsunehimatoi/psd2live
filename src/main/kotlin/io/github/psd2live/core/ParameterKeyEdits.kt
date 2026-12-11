@@ -1,13 +1,14 @@
 package io.github.psd2live.core
+import io.github.psd2live.document.ParameterKind
 
 import kotlinx.serialization.json.*
-import org.umamo.edit.removeBlendKey
-import org.umamo.edit.retargetBlendKeys
-import org.umamo.edit.withParameterKeys
-import org.umamo.runtime.eval.EPS_KEY
-import org.umamo.runtime.eval.EPS_SPAN
-import org.umamo.runtime.keyform.*
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.edit.removeBlendKey
+import io.github.psd2live.rig.edit.retargetBlendKeys
+import io.github.psd2live.rig.edit.withParameterKeys
+import io.github.psd2live.rig.model.EPS_KEY
+import io.github.psd2live.rig.model.EPS_SPAN
+import io.github.psd2live.rig.model.*
+import io.github.psd2live.rig.model.*
 import kotlin.math.abs
 
 /** A point edit addresses exactly one owner/track/axis and preserves every other axis and track. */
@@ -197,7 +198,7 @@ internal object ParameterKeyEdits {
         }
     }
 
-    private fun applyBlendObjectKeys(model: PuppetModel, owner: org.umamo.runtime.model.KeyformOwner, edit: JsonObject, parameter: Parameter): PuppetModel {
+    private fun applyBlendObjectKeys(model: PuppetModel, owner: io.github.psd2live.rig.model.KeyformOwner, edit: JsonObject, parameter: Parameter): PuppetModel {
         val action = edit.getValue("action").jsonPrimitive.content
         val values = edit.getValue("values").jsonArray.map { it.jsonPrimitive.float }
         require(values.size == 1 && values.single().isFinite() && values.single() in parameter.min..parameter.max) {

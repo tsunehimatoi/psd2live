@@ -1,7 +1,7 @@
 package io.github.psd2live.project
 
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.Parameter
+import io.github.psd2live.rig.model.Parameter
 
 /** A named moment on a motion's timeline: a cue to time keys against. [color] indexes the editor's track colours. */
 data class TimelineMarker(val id: String, val time: Float, val label: String = "", val color: Int = 0) {

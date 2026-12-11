@@ -10,20 +10,21 @@ import io.github.psd2live.format.compile.Handling
 import io.github.psd2live.format.model.Bytes
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.targets.cubism.Cmo3Target
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import org.junit.jupiter.api.io.TempDir
 import org.umamo.format.cmo3.Cmo3
 import org.umamo.format.cmo3.model.custom.CModelSource
 import org.umamo.interop.cmo3.Cmo3Import
 import org.umamo.interop.cmo3.cmo3AtlasPages
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.PuppetModel
 import java.awt.image.BufferedImage
 import java.nio.file.Files
 import java.nio.file.Path
 import javax.imageio.ImageIO
 import kotlin.test.*
+import io.github.psd2live.rig.model.toRig
 
 class MeshSplitCmo3ExportTest {
     @TempDir lateinit var directory: Path
@@ -52,13 +53,13 @@ class MeshSplitCmo3ExportTest {
         val root = parsed.root as CModelSource
         val pages = cmo3AtlasPages(root, parsed::extractLayerPng)
         println(report.toJson())
-        return Readback(split, Cmo3Import.fromModelSource(root), report,
+        return Readback(split, Cmo3Import.fromModelSource(root).toRig(), report,
             pages.pageBytes.map { ImageIO.read(it.inputStream()) }, pages.atlasIndexByDrawableId)
     }
 
     @Test fun actualCmo3FileRetainsSplitMeshesGlueMasksPathsAndPosedGeometry() {
         val read = export()
-        val expected = PuppetIr.toPuppet(read.input)
+        val expected = RigIrMapper.fromIr(read.input)
         val actual = read.puppet
         assertEquals(expected.drawables.map { it.id }.toSet(), actual.drawables.map { it.id }.toSet())
         for (mesh in expected.drawables) {
@@ -85,8 +86,8 @@ class MeshSplitCmo3ExportTest {
         assertEquals(expected.parts.single().composite, group.composite)
         for (value in listOf(0f, .5f, 1f)) {
             val pose = mapOf(ParameterId("blend") to value)
-            val a = CpuDeformationEvaluator().evaluate(expected, pose).worldPositions
-            val b = CpuDeformationEvaluator().evaluate(actual, pose).worldPositions
+            val a = RigDeformationEvaluator().evaluate(expected, pose).worldPositions
+            val b = RigDeformationEvaluator().evaluate(actual, pose).worldPositions
             assertEquals(a.keys, b.keys)
             for ((id, points) in a) points.forEachIndexed { index, point ->
                 assertEquals(point, b.getValue(id)[index], .00001f, "$id at blend=$value vertex component $index")

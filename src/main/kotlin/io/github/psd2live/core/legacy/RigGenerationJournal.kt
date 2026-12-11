@@ -1,12 +1,10 @@
 package io.github.psd2live.core.legacy
 
 import io.github.psd2live.document.*
-import io.github.psd2live.algorithms.binding.GeometryResidual
 import io.github.psd2live.core.*
 
 import kotlinx.serialization.json.*
-import org.umamo.runtime.eval.*
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 
 /** A materialized semantic transition is appended after every edit whose generation frame it keeps. */
 internal object RigGenerationJournal {
@@ -66,14 +64,14 @@ internal object RigGenerationJournal {
             val old = original ?: next
             val mesh = requireNotNull(drawable.mesh)
             val actualUv = RasterMeshJournal.TextureCoordinates(current, drawable).toCanvas(mesh.uvs)
-            fun sources(other: Drawable): List<org.umamo.edit.VertexSource> {
+            fun sources(other: Drawable): List<io.github.psd2live.rig.edit.VertexSource> {
                 val input = requireNotNull(other.mesh)
                 return RasterMeshJournal.prepare(DrawableMesh(input.uvs, input.uvs, input.indices),
                     DrawableMesh(actualUv, actualUv, mesh.indices), checkpoint).sources
             }
-            val geometry = if (original == null) drawable.geometryGrid else GeometryResidual.geometry(context, previousProjection,
+            val geometry = if (original == null) drawable.geometryGrid else geometryResidualGeometryRig(context, previousProjection,
                 desiredProjection, drawable.id, sources(old), sources(next), checkpoint)
-            val channels = if (original == null) drawable.channelGrids else GeometryResidual.channels(context, drawable, old, next, checkpoint)
+            val channels = if (original == null) drawable.channelGrids else geometryResidualChannelsRig(context, drawable, old, next, checkpoint)
             buildJsonObject {
                 put("id", drawable.id.raw); put("expected", RasterMeshJournal.fingerprint(mesh))
                 put("parent", drawable.parentDeformerId?.raw?.let(::JsonPrimitive) ?: JsonNull)

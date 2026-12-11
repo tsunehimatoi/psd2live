@@ -5,7 +5,7 @@ import io.github.psd2live.algorithms.simulation.*
 import io.github.psd2live.core.*
 import io.github.psd2live.core.sim.*
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.VertexGroupKind
+import io.github.psd2live.rig.model.VertexGroupKind
 
 /** Small simulation diagnostics, without serialized vertex arrays or materialized bake keyforms. */
 internal object WorkspaceSimulationResultSchemas {

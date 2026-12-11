@@ -6,19 +6,20 @@ import io.github.psd2live.core.*
 import io.github.psd2live.core.legacy.ReplayCheckpoints
 import io.github.psd2live.format.compile.document.ContentHash
 import io.github.psd2live.project.*
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.umamo.format.moc3.Moc3
 import org.umamo.interop.moc3.import.Moc3Import
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.PuppetModel
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.math.abs
 import kotlin.math.hypot
+import io.github.psd2live.rig.model.toRig
 
 /**
  * Drives one workspace the way the editor and agents do: every edit is a named document operation committed through
@@ -108,9 +109,9 @@ internal class Studio(private val temp: Path, private val checks: Set<Check> = C
 	 * rest exactly where it showed before it.
 	 */
 	fun structural(name: String, vararg operations: Pair<String, JsonObject>): WorkspaceCapture<RigPreviewModel> {
-		val rest = CpuDeformationEvaluator().evaluate(puppet, emptyMap()).worldPositions
+		val rest = RigDeformationEvaluator().evaluate(puppet, emptyMap()).worldPositions
 		val capture = edits(name, *operations)
-		val now = CpuDeformationEvaluator().evaluate(puppet, emptyMap()).worldPositions
+		val now = RigDeformationEvaluator().evaluate(puppet, emptyMap()).worldPositions
 		val moved = rest.mapNotNull { (id, p) -> now[id]?.takeIf { it.size == p.size }?.let { q -> id.raw to p.indices.maxOf { abs(p[it] - q[it]) } } }
 			.filter { it.second > 0.05f }
 		expect(name, moved.isEmpty()) { "a structural edit moved meshes at rest: ${moved.joinToString { "${it.first} by ${"%.2f".format(it.second)} px" }}" }
@@ -251,7 +252,7 @@ internal class Studio(private val temp: Path, private val checks: Set<Check> = C
 	/** The exported moc3 read back as a runtime would load it. */
 	fun moc3(name: String = "export moc3"): PuppetModel {
 		val file = export("moc3", name = name).single { it.toString().endsWith(".moc3") }
-		return step("$name (read back)") { Moc3Import.fromMocDocument(Moc3.read(Files.readAllBytes(file)), null) }
+		return step("$name (read back)") { Moc3Import.fromMocDocument(Moc3.read(Files.readAllBytes(file)), null).toRig() }
 	}
 
 	// ---- Observation ------------------------------------------------------------------------------------------
@@ -269,7 +270,7 @@ internal class Studio(private val temp: Path, private val checks: Set<Check> = C
 
 	/** [mesh]'s canvas bounds `minX, minY, maxX, maxY` (y down) as shown at [pose]. */
 	fun bounds(mesh: String, pose: Map<String, Float> = emptyMap()): FloatArray {
-		val p = CpuDeformationEvaluator().evaluate(puppet, pose.mapKeys { ParameterId(it.key) }).worldPositions.getValue(DrawableId(mesh))
+		val p = RigDeformationEvaluator().evaluate(puppet, pose.mapKeys { ParameterId(it.key) }).worldPositions.getValue(DrawableId(mesh))
 		// The evaluator's world space has y up.
 		val xs = p.filterIndexed { i, _ -> i % 2 == 0 }; val ys = p.filterIndexed { i, _ -> i % 2 == 1 }.map { -it }
 		return floatArrayOf(xs.min(), ys.min(), xs.max(), ys.max())
@@ -311,7 +312,7 @@ internal class ScenarioFailure(message: String, cause: Throwable?) : AssertionEr
 
 /** The checks every edit is held to, independent of what the edit did. */
 internal object Oracles {
-	fun hash(puppet: PuppetModel): String = ContentHash.of(PuppetIr.toIr(puppet))
+	fun hash(puppet: PuppetModel): String = ContentHash.of(RigIrMapper.toIr(puppet))
 
 	/** A cold build of the committed document is the model the edit committed: nothing lives only in the model. */
 	fun replays(studio: Studio, step: String) {
@@ -371,8 +372,8 @@ internal object Oracles {
 		val ma = expected.drawables.associateBy { it.id }; val mb = actual.drawables.associateBy { it.id }
 		(ma.keys - mb.keys).forEach { out += "mesh ${it.raw} missing" }
 		(mb.keys - ma.keys).forEach { out += "mesh ${it.raw} extra" }
-		val restA = runCatching { CpuDeformationEvaluator().evaluate(expected, emptyMap()).worldPositions }.getOrNull()
-		val restB = runCatching { CpuDeformationEvaluator().evaluate(actual, emptyMap()).worldPositions }.getOrNull()
+		val restA = runCatching { RigDeformationEvaluator().evaluate(expected, emptyMap()).worldPositions }.getOrNull()
+		val restB = runCatching { RigDeformationEvaluator().evaluate(actual, emptyMap()).worldPositions }.getOrNull()
 		ma.keys.intersect(mb.keys).forEach { id ->
 			val x = ma.getValue(id); val y = mb.getValue(id)
 			when {
@@ -416,7 +417,7 @@ internal object Oracles {
 
 	/** Mean vertex displacement of [mesh] between the default pose and [pose]. */
 	fun motion(puppet: PuppetModel, mesh: String, pose: Map<String, Float>): Double {
-		val evaluator = CpuDeformationEvaluator()
+		val evaluator = RigDeformationEvaluator()
 		val rest = evaluator.evaluate(puppet, emptyMap()).worldPositions.getValue(DrawableId(mesh))
 		val moved = evaluator.evaluate(puppet, pose.mapKeys { ParameterId(it.key) }).worldPositions.getValue(DrawableId(mesh))
 		return (rest.indices step 2).sumOf { hypot((moved[it] - rest[it]).toDouble(), (moved[it + 1] - rest[it + 1]).toDouble()) } / (rest.size / 2)

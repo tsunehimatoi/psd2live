@@ -1,4 +1,7 @@
 package io.github.psd2live.tools
+import io.github.psd2live.rig.model.toUmamoPose
+import io.github.psd2live.rig.model.toUmamo
+import io.github.psd2live.rig.model.toRig
 
 import io.github.psd2live.core.applyTo
 import io.github.psd2live.core.PhysicsEngine
@@ -14,8 +17,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.ParameterId
 import java.awt.BasicStroke
 import java.awt.Color
 import java.awt.Font
@@ -74,7 +77,8 @@ class SimBakeSuite {
 	private fun bench(p: SimBenchPart, label: String, method: SimBaker.Method, out: File, report: StringBuilder) {
 		val marks = ArrayList<Pair<Float, Long>>()
 		val start = System.nanoTime()
-		val bake = (if (method == SimBaker.Method.DIRECT) SimBaker::bake else SimBaker::bakeReference)(p.model, p.edit, SimBaker.Options(physicsFps = p.overlay.physicsFps, method = method,
+		val uModel = p.model.toUmamo()
+		val bake = (if (method == SimBaker.Method.DIRECT) SimBaker::bake else SimBaker::bakeReference)(uModel, p.edit, SimBaker.Options(physicsFps = p.overlay.physicsFps, method = method,
 			progress = { synchronized(marks) { marks += it to System.nanoTime() } }))
 		val seconds = since(start) / 1000
 		println("sim-bench: $label baked in %.2f s: fit %.3f, p95 %.1f px, peak %.2f, clipped %.3f, jerk %.2f".format(
@@ -88,7 +92,7 @@ class SimBakeSuite {
 		val rules = SimGenerator.physicsRules(listOf(bakedEdit), baked.parameters.mapTo(HashSet()) { it.id.raw })
 		val modes = bake.parameters.map { bakedEdit.outputId(it) to bakedEdit.outputRange(it) }
 
-		val calibrated = SimScene.build(p.model, p.edit).also { it.calibrate(p.model) }
+		val calibrated = SimScene.build(uModel, p.edit).also { it.calibrate(uModel) }
 		val stretch = calibrated.solver.stretch
 		val along = (0 until stretch.size).filter { calibrated.edgeAlong[it] > 0.5f }
 		val edges = along.map { stretch.a[it] to stretch.b[it] }
@@ -96,23 +100,23 @@ class SimBakeSuite {
 		val motions = SimBenchMotions.all(p.model, p.overlay, p.edit.inputs.map { it.parameter })
 		val played = motions.parallelStream().map { motion ->
 			val t = System.nanoTime()
-			val scene = SimScene.build(p.model, p.edit).also { it.adopt(calibrated); it.reset(p.model, emptyMap()) }
-			val engine = PhysicsEngine(rules, PhysicsEngine.ranges(baked.parameters), p.overlay.physicsFps.toFloat())
-			val evaluator = CpuDeformationEvaluator()
+			val scene = SimScene.build(uModel, p.edit).also { it.adopt(calibrated); it.reset(uModel, emptyMap()) }
+			val engine = PhysicsEngine(rules, PhysicsEngine.ranges(baked.parameters.map { it.toUmamo() }), p.overlay.physicsFps.toFloat())
+			val evaluator = RigDeformationEvaluator()
 			val count = scene.state.count
 			val simulated = ArrayList<FloatArray>(); val bakedRows = ArrayList<FloatArray>()
 			val simulatedWorld = ArrayList<FloatArray>(); val bakedWorld = ArrayList<FloatArray>()
 			val modeRows = ArrayList<FloatArray>()
 			for (f in 0 until motion.frames) {
 				val pose = motion.pose(f)
-				scene.drive(p.model, pose, 1f / SimBenchMotions.FPS)
+				scene.drive(uModel, pose.toUmamoPose(), 1f / SimBenchMotions.FPS)
 				val driven = engine.step(pose.mapKeys { it.key.raw }, 1f / SimBenchMotions.FPS)
 				val world = evaluator.evaluate(baked, pose + driven.mapKeys { ParameterId(it.key) }).worldPositions
 				val s = scene.state
 				val c = cos(-s.frameAngle); val sn = sin(-s.frameAngle)
 				val sw = FloatArray(count * 2) { if (it % 2 == 0) s.x[it / 2] else s.y[it / 2] }
 				val bw = FloatArray(count * 2)
-				for ((id, offset) in scene.offsets) world[id]?.copyInto(bw, offset * 2, 0, minOf(world.getValue(id).size, scene.vertexCounts.getValue(id) * 2))
+				for ((id, offset) in scene.offsets) { val rigId = id.toRig(); world[rigId]?.copyInto(bw, offset * 2, 0, minOf(world.getValue(rigId).size, scene.vertexCounts.getValue(id) * 2)) }
 				fun body(w: FloatArray) = FloatArray(count * 2) { k ->
 					val i = k / 2; val dx = w[i * 2] - s.goalX[i]; val dy = w[i * 2 + 1] - s.goalY[i]
 					if (k % 2 == 0) c * dx - sn * dy else sn * dx + c * dy

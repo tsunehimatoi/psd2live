@@ -1,8 +1,8 @@
 package io.github.psd2live.application
 
 import io.github.psd2live.project.*
-import org.umamo.runtime.model.Parameter
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.Parameter
+import io.github.psd2live.rig.model.ParameterId
 
 /** Fast auxiliary commands use the same CAS boundary for desktop gestures and external agents. */
 interface WorkspaceAuxiliaryPort {

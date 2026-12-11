@@ -1,9 +1,12 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.rig.model.toUmamo
+
 import io.github.psd2live.core.*
 import io.github.psd2live.project.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
+import io.github.psd2live.rig.model.toUmamo
 import kotlinx.serialization.json.*
 import kotlin.coroutines.CoroutineContext
 
@@ -65,7 +68,7 @@ internal object WorkspacePhysicsEdits {
         val group = WorkspaceDocumentEdits.physicsCatalog(document, model).firstOrNull { it.id == id }
             ?: throw IllegalArgumentException("Physics group not found: $id")
         require(group.origin != PhysicsOrigin.MODIFIER) { "$id belongs to a modifier; update its physics configuration on the owner" }
-        val ranges = PhysicsEngine.ranges(model.rig.puppet.parameters)
+        val ranges = PhysicsEngine.ranges(model.rig.puppet.parameters.map { it.toUmamo() })
         val trace = work.run(id) { progress, cancelled ->
             PhysicsResponse.trace(group.setting, ranges, document.rigEdits.physicsFps, progress = progress, cancelled = cancelled)
         }

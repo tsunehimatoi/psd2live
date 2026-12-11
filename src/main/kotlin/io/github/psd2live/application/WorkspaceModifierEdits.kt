@@ -5,7 +5,7 @@ import io.github.psd2live.algorithms.physics.*
 import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.project.*
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.serialization.json.*
 
 /** Pure candidates shared by GUI commands, MCP jobs and atomic document batches. */
@@ -278,7 +278,7 @@ internal object WorkspaceModifierEdits {
         val motionSources = document.rigEdits.motionSources.filterKeys { id -> nextClips.any { it.id == id } }.toMutableMap()
         for (clip in nextClips) rawMotions[clip.id]?.let { motionSources[clip.id] = AppliedMotionRecords.source(clip, it) }
         val authored = model.authored.copy(rig = model.authored.rig.withModifierMeshes(
-            PuppetIr.toPuppet(applied.authored), applied.authored.textures.tileArt).copy(
+            RigIrMapper.fromIr(applied.authored), applied.authored.textures.tileArt).copy(
             modifierOutput = null, modifierReport = null, authoredRestPose = applied.authored.restPose,
             authoredVirtualBones = applied.authored.advanced.virtualBones, authoredParameterRoles = applied.authored.parameterRoles))
         val binding = model.sources.bindingKey ?: if (model.config.rigEdits.importedCmo3 != null) "cmo3-import"

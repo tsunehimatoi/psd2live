@@ -2,11 +2,11 @@ package io.github.psd2live.tools
 
 import io.github.psd2live.format.model.*
 import io.github.psd2live.targets.runtime.P2lrt
-import org.umamo.render.puppet.compositeReference
-import org.umamo.render.puppet.packedAlphaModeOf
-import org.umamo.render.puppet.packedColorModeOf
-import org.umamo.runtime.model.AlphaBlendMode
-import org.umamo.runtime.model.BlendMode
+import io.github.psd2live.rig.model.compositeReferenceRig
+import io.github.psd2live.rig.model.packedAlphaModeRig
+import io.github.psd2live.rig.model.packedColorModeRig
+import io.github.psd2live.rig.model.AlphaBlendMode
+import io.github.psd2live.rig.model.BlendMode
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -56,8 +56,8 @@ class GodotLayerSamplesTool {
 	}
 
 	private fun composite(s: FloatArray, d: FloatArray, blend: ColorBlend = ColorBlend.NORMAL, alpha: AlphaBlend = AlphaBlend.OVER): FloatArray =
-		compositeReference(s, d, BlendMode.entries.first { packedColorModeOf(it) == blend.ordinal },
-			AlphaBlendMode.entries.first { packedAlphaModeOf(it) == alpha.ordinal })
+		compositeReferenceRig(s, d, BlendMode.entries.first { packedColorModeRig(it) == blend.ordinal },
+			AlphaBlendMode.entries.first { packedAlphaModeRig(it) == alpha.ordinal })
 
 	/** A layer pixel as its group draws it: unpremultiplied, colored as a texel, scaled by opacity and coverage. */
 	private fun layer(l: FloatArray, opacity: Float = 1f, multiply: Rgb = Rgb.White, screen: Rgb = Rgb.Black, coverage: Float = 1f): FloatArray {

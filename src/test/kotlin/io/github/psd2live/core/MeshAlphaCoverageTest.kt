@@ -22,7 +22,7 @@ class MeshAlphaCoverageTest {
         // Off, the mesh follows the alpha cutoff as before and leaves the faint border out.
         val cutoff = assertNotNull(AdaptiveMeshGenerator.generate(32, 32, pixels, 8, MeshSettings(outerMargin = 0f, maxEdgeDistance = 6f)))
         assertTrue(RasterMeshCoverage.uncovered(32, 32, pixels,
-            listOf(org.umamo.runtime.model.DrawableMesh(cutoff.positions, cutoff.positions, cutoff.indices)))!! > 0f)
+            listOf(io.github.psd2live.rig.model.DrawableMesh(cutoff.positions, cutoff.positions, cutoff.indices)))!! > 0f)
     }
 
     @Test

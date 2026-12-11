@@ -3,9 +3,9 @@ package io.github.psd2live.scenario
 import io.github.psd2live.core.GeneratedOverrides
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.ParameterId
 import java.nio.file.Path
 import kotlin.math.abs
 import kotlin.test.Test
@@ -24,8 +24,8 @@ class GeneratedOverrideScenario {
 		val generated = now
 		val parameter = puppet.parameters.single { it.id.raw.startsWith("ParamSwing") }
 		val hair = DrawableId(mesh("hair"))
-		fun far(): FloatArray = CpuDeformationEvaluator().evaluate(puppet, mapOf(parameter.id to parameter.max)).worldPositions.getValue(hair)
-		val warp = puppet.deformers.single { it.id.raw == "DeformHairBackPhysics" } as org.umamo.runtime.model.Deformer.Warp
+		fun far(): FloatArray = RigDeformationEvaluator().evaluate(puppet, mapOf(parameter.id to parameter.max)).worldPositions.getValue(hair)
+		val warp = puppet.deformers.single { it.id.raw == "DeformHairBackPhysics" } as io.github.psd2live.rig.model.Deformer.Warp
 		val key = warp.geometryGrid!!.axes.associate { it.parameterId.raw to (if (it.parameterId == parameter.id) parameter.max
 			else puppet.parameters.single { p -> p.id == it.parameterId }.default) }
 		val before = far()

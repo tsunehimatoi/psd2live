@@ -4,8 +4,8 @@ import io.github.psd2live.algorithms.motion.*
 import io.github.psd2live.algorithms.physics.*
 import io.github.psd2live.application.WorkspaceMotionBakeOperations
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.runtime.model.Parameter
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.Parameter
+import io.github.psd2live.rig.model.ParameterId
 import java.io.ByteArrayInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -15,6 +15,7 @@ import javax.sound.sampled.AudioFormat
 import javax.sound.sampled.AudioInputStream
 import javax.sound.sampled.AudioSystem
 import kotlin.test.*
+import io.github.psd2live.rig.model.toUmamo
 
 class AnimationBakeTest {
     @TempDir lateinit var temp: Path
@@ -38,7 +39,7 @@ class AnimationBakeTest {
         assertTrue(keys.all { it.value in hair.min..hair.max })
         assertTrue(keys.maxOf { it.value } - keys.minOf { it.value } > .1f)
 
-        val engine = PhysicsEngine(listOf(group), PhysicsEngine.ranges(parameters), 60f)
+        val engine = PhysicsEngine(listOf(group), PhysicsEngine.ranges(parameters.map { it.toUmamo() }), 60f)
         val initial = engine.settle(mapOf("head" to 90f)).getValue("hair")
         assertTrue(kotlin.math.abs(initial) > .05f)
         assertEquals(initial, keys.first().value)
@@ -70,7 +71,7 @@ class AnimationBakeTest {
         val times = WorkspaceMotionBakeOperations.sampleTimes(1.5f, 60)
         val keys = PhysicsMotionBake.curves(source, listOf(group), parameters, 60, 60, times) {}
             .single { it.parameterId == "hair" }.keys
-        val engine = PhysicsEngine(listOf(group), PhysicsEngine.ranges(parameters), 60f)
+        val engine = PhysicsEngine(listOf(group), PhysicsEngine.ranges(parameters.map { it.toUmamo() }), 60f)
         assertEquals(engine.settle(mapOf("head" to 0f)).getValue("hair"), keys.first().value)
         for (frame in 1..90) {
             val time = frame / 60f

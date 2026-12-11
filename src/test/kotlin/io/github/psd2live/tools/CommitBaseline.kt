@@ -1,4 +1,5 @@
 package io.github.psd2live.tools
+import io.github.psd2live.rig.model.toUmamo
 
 import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.swing.*
@@ -27,10 +28,10 @@ import io.github.psd2live.targets.cubism.Moc3Target
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.umamo.interop.moc3.Moc3Sidecars
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.PuppetModel
-import org.umamo.runtime.model.VertexGroup
-import org.umamo.runtime.model.VertexGroupKind
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.VertexGroup
+import io.github.psd2live.rig.model.VertexGroupKind
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -110,7 +111,7 @@ internal class CommitBaseline(private val sample: Sample, private val out: File,
 				SwingMotion(SwingKind.LATERAL, listOf("ParamSwingFrontX"), SwingShape(magnitude = 0.2f, parallel = 0.8f)))))
 			overlay = SwingAuthoring.put(overlay, overlay.applyTo(base), RigSwingEdit.single("accent", "Accent", SwingKind.LATERAL,
 				listOf(accent.id.raw), listOf("ParamSwingAccent"), shape = SwingShape(magnitude = 0.2f, parallel = 0.7f)))
-			val world = CpuDeformationEvaluator().evaluate(skeletal.rig.puppet, emptyMap()).worldPositions.getValue(back.id)
+			val world = RigDeformationEvaluator().evaluate(skeletal.rig.puppet, emptyMap()).worldPositions.getValue(back.id)
 			val ys = (1 until world.size step 2).map { world[it] }
 			val top = ys.max(); val bottom = ys.min()
 			val pin = VertexGroup("pin", back.id, VertexGroupKind.PIN,
@@ -118,7 +119,7 @@ internal class CommitBaseline(private val sample: Sample, private val out: File,
 			overlay = overlay.copy(authoringJournal = overlay.authoringJournal + VertexGroupJournal.encode(pin))
 			overlay = SimAuthoring.put(overlay, overlay.applyTo(base), RigSimEdit("back", "Back hair", SimKind.HAIR, listOf(back.id.raw),
 				modes = 1, keys = 3, inputs = RigSimEdit.defaultInputs(base.parameters.mapTo(HashSet()) { it.id.raw }, SimKind.HAIR)))
-			val (bake, bakeMs) = timed { SimBaker.bake(SimAuthoring.unbakedModel(overlay, base, "back"), overlay.simEdits.single()) }
+			val (bake, bakeMs) = timed { SimBaker.bake(SimAuthoring.unbakedModel(overlay, base, "back").toUmamo(), overlay.simEdits.single()) }
 			overlay = SimAuthoring.withBake(overlay, "back", bake)
 			val documentA = skeletalDocument.copy(rigEdits = overlay)
 			val (modelA, buildAMs) = timed { builder.build(documentA) }

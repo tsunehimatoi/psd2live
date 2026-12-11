@@ -3,7 +3,7 @@ package io.github.psd2live.core
 import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.swing.*
 import io.github.psd2live.core.modifier.*
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.PuppetModel
 
 internal object SwingCatalog {
     fun owner(overlay: RigEditOverlay, id: String) = overlay.modifierStack?.let {

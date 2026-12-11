@@ -6,7 +6,7 @@ import io.github.psd2live.format.model.Canvas
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.format.model.Parameter
 import io.github.psd2live.targets.cubism.Moc3Target
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.ParameterId
 import java.lang.reflect.Proxy
 import javax.swing.SwingUtilities
 import kotlin.test.*

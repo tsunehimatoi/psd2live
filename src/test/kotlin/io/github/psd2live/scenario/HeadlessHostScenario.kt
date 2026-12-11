@@ -17,8 +17,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
 import io.github.psd2live.document.art.LayerBounds
-import org.umamo.runtime.model.Deformer
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.Deformer
+import io.github.psd2live.rig.model.PuppetModel
 import java.awt.image.BufferedImage
 import java.nio.file.Files
 import java.nio.file.Path

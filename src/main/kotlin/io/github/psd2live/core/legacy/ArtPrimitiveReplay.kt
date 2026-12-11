@@ -5,9 +5,9 @@ import io.github.psd2live.core.*
 import io.github.psd2live.document.WorkspaceSourceLayer
 import kotlinx.serialization.json.*
 import io.github.psd2live.document.art.*
-import org.umamo.edit.VertexSource
-import org.umamo.edit.withDrawablesDeleted
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.edit.VertexSource
+import io.github.psd2live.rig.edit.withDrawablesDeleted
+import io.github.psd2live.rig.model.*
 import io.github.psd2live.core.legacy.VanishedParent
 
 /**
@@ -390,7 +390,7 @@ internal object ArtPrimitiveReplay {
 			// it moves into that parent's space now that the parent exists.
 			if (part.id in skins.deferredParents && part.parentDeformerId != null) {
 				val m = requireNotNull(part.mesh)
-				val mapping = requireNotNull(org.umamo.render.eval.drawableSpaceMapping(model.copy(drawables = model.drawables + part), emptyMap(), part.id)) {
+				val mapping = requireNotNull(io.github.psd2live.rig.model.drawableSpaceMappingRig(model.copy(drawables = model.drawables + part), emptyMap(), part.id)) {
 					"Art primitive parent cannot be evaluated: ${part.id.raw}"
 				}
 				val world = FloatArray(m.positions.size) { if (it % 2 == 0) m.positions[it] else -m.positions[it] }

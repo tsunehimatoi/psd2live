@@ -1,15 +1,15 @@
 package io.github.psd2live.core
 
-import io.github.psd2live.bridge.PuppetIr
-import org.umamo.edit.VertexSource
-import org.umamo.edit.withDeformerDeleted
-import org.umamo.edit.withDeformerMoved
-import org.umamo.runtime.keyform.FormInterpolator
-import org.umamo.runtime.keyform.RotationPivotInterpolator
-import org.umamo.runtime.keyform.WarpLatticeInterpolator
-import org.umamo.runtime.keyform.withAxisCollapsed
-import org.umamo.runtime.keyform.withKeyInserted
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.RigIrMapper
+import io.github.psd2live.rig.edit.VertexSource
+import io.github.psd2live.rig.edit.withDeformerDeleted
+import io.github.psd2live.rig.edit.withDeformerMoved
+import io.github.psd2live.rig.model.FormInterpolator
+import io.github.psd2live.rig.model.RotationPivotInterpolator
+import io.github.psd2live.rig.model.WarpLatticeInterpolator
+import io.github.psd2live.rig.model.withAxisCollapsed
+import io.github.psd2live.rig.model.withKeyInserted
+import io.github.psd2live.rig.model.*
 import io.github.psd2live.format.model.RigIR as Ir
 
 /**
@@ -64,9 +64,9 @@ object RigRegeneration {
 
 	private class Merge(val g: PuppetModel, val g2: PuppetModel, val m: PuppetModel, val checkpoint: () -> Unit) {
 		val issues = ArrayList<Issue>()
-		val irG: Ir = PuppetIr.toIr(g)
-		val irG2: Ir = PuppetIr.toIr(g2)
-		val irM: Ir = PuppetIr.toIr(m)
+		val irG: Ir = RigIrMapper.toIr(g)
+		val irG2: Ir = RigIrMapper.toIr(g2)
+		val irM: Ir = RigIrMapper.toIr(m)
 
 		fun issue(kind: IssueKind, target: String, detail: String = "") { issues += Issue(kind, target, detail) }
 
@@ -199,7 +199,7 @@ object RigRegeneration {
 		fun sameRest(a: PuppetModel, b: PuppetModel, deformers: Set<DeformerId>): Boolean {
 			val ids = a.drawables.filter { it.parentDeformerId in deformers }.mapTo(HashSet()) { it.id }
 			if (ids.isEmpty()) return true
-			val evaluator = org.umamo.render.eval.CpuDeformationEvaluator()
+			val evaluator = io.github.psd2live.rig.model.RigDeformationEvaluator()
 			val before = evaluator.evaluate(a, emptyMap()).worldPositions
 			val after = evaluator.evaluate(b, emptyMap()).worldPositions
 			return ids.all { id ->
@@ -614,7 +614,7 @@ object RigRegeneration {
 			}
 			val fromG = sources(g, gd)
 			val fromG2 = fromG?.let { sources(g2, g2d) }
-			fun world(model: PuppetModel, drawable: Drawable) = requireNotNull(org.umamo.render.eval.drawableSpaceMapping(model, emptyMap(), drawable.id))
+			fun world(model: PuppetModel, drawable: Drawable) = requireNotNull(io.github.psd2live.rig.model.drawableSpaceMappingRig(model, emptyMap(), drawable.id))
 				.localToWorld(requireNotNull(drawable.mesh).positions)
 			val shown = world(m, md)
 			val shifted = if (fromG == null || fromG2 == null) shown else PrimitiveResidual.transfer(world(g2, g2d), fromG2).let { next ->
@@ -622,8 +622,8 @@ object RigRegeneration {
 				FloatArray(size) { shown[it] + next[it] - previous[it] }
 			}
 			val placed = md.copy(parentDeformerId = g2d.parentDeformerId)
-			val from = requireNotNull(org.umamo.render.eval.drawableSpaceMapping(m, emptyMap(), md.id))
-			val to = requireNotNull(org.umamo.render.eval.drawableSpaceMapping(frame.copy(drawables = listOf(placed)), emptyMap(), md.id))
+			val from = requireNotNull(io.github.psd2live.rig.model.drawableSpaceMappingRig(m, emptyMap(), md.id))
+			val to = requireNotNull(io.github.psd2live.rig.model.drawableSpaceMappingRig(frame.copy(drawables = listOf(placed)), emptyMap(), md.id))
 			val all = (0 until size / 2).toSet()
 			val rest = to.worldToLocalLinearized(shifted, FloatArray(size) { 0.5f }, shifted, all)
 			val reached = to.localToWorld(rest)

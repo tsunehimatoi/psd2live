@@ -13,8 +13,7 @@ import org.umamo.interop.cmo3.Cmo3Conversion
 import org.umamo.interop.cmo3.cmo3AtlasPages
 import org.umamo.interop.cmo3.Cmo3AtlasIngest
 import org.umamo.interop.cmo3.cmo3AtlasIngest
-import org.umamo.runtime.model.*
-import org.umamo.render.restMeshesToCanvasSpace
+import io.github.psd2live.rig.model.*
 import java.util.Base64
 import kotlinx.serialization.json.jsonPrimitive
 import java.awt.image.BufferedImage
@@ -62,7 +61,7 @@ internal object Cmo3ModelImport {
     fun read(bytes: ByteArray): Document {
         val model = Cmo3.read(bytes)
         val root = model.root as? CModelSource ?: error("Invalid CMO3 model root")
-        val puppet = Cmo3Import.fromModelSource(root)
+        val puppet = Cmo3Import.fromModelSource(root).toRig()
         val textures = cmo3AtlasPages(root, model::extractLayerPng)
         val pages = textures.pageBytes.map { png ->
             val raster = PngCodec.read(png)
@@ -143,12 +142,12 @@ internal object Cmo3ModelImport {
         val document = if (replace) {
             val old = current!!
             val offset = old.atlas.pages.size
-            val model = merge(restMeshesToCanvasSpace(old.rig.puppet), incoming.puppet)
+            val model = merge(restMeshesToCanvasSpaceRig(old.rig.puppet), incoming.puppet)
             val pages = old.atlas.pages + incoming.atlas.pages
             val incomingIds = incoming.puppet.drawables.mapTo(HashSet()) { it.id.raw }
             val bindings = (old.rig.pageByDrawableId - incomingIds) + incoming.pages.mapValues { it.value + offset }
             val converted = Cmo3Conversion.freshCmo3(model.copy(atlas = PuppetAtlas.Empty, sources = emptyList(),
-                drawables = model.drawables.map { it.copy(atlasTileId = null, texturePage = bindings[it.id.raw] ?: -1) }),
+                drawables = model.drawables.map { it.copy(atlasTileId = null, texturePage = bindings[it.id.raw] ?: -1) }).toUmamo(),
                 pages.map { Cmo3Conversion.AtlasPage(it.png, it.image.width, it.image.height) }, bindings,
                 "Imported model", System.currentTimeMillis(), 0)
             Cmo3.write(converted.model)
@@ -351,7 +350,7 @@ internal object Cmo3ModelImport {
                 val page = atlas.pages[placement.page].image
                 val uvs = LayerTexture.packed(layer, placement, page.width, page.height).toUvs(mesh.positions)
                 pages[drawable.id.raw] = placement.page + offset
-                drawable.copy(mesh = org.umamo.runtime.model.DrawableMesh(mesh.positions, uvs, mesh.indices),
+                drawable.copy(mesh = DrawableMesh(mesh.positions, uvs, mesh.indices),
                     texturePage = placement.page + offset, atlasTileId = PuppetSourceAtlas.tileIdFor(id, PAINT_SOURCE_ID))
             }
             val (paintAtlas, paintSources) = PuppetSourceAtlas.build(analysis, atlas, sourceIdRaw = PAINT_SOURCE_ID)

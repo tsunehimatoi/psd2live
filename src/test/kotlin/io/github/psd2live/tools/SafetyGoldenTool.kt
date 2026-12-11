@@ -20,7 +20,7 @@ class SafetyGoldenTool {
 		val overlay = preview.config.rigEdits
 		val before = preview.rig.puppet
 		val targets = before.drawables.filter { it.mesh != null }.map { "mesh" to it.id.raw } +
-			before.deformers.filterIsInstance<org.umamo.runtime.model.Deformer.Warp>().map { "warp" to it.id.raw }
+			before.deformers.filterIsInstance<io.github.psd2live.rig.model.Deformer.Warp>().map { "warp" to it.id.raw }
 		val random = Random(7)
 		val out = StringBuilder()
 		repeat(24) { round ->

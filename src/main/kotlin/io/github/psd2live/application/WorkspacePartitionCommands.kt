@@ -9,7 +9,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.*
 import io.github.psd2live.document.art.*
-import org.umamo.runtime.model.DrawableId
+import io.github.psd2live.rig.model.DrawableId
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 
@@ -123,7 +123,7 @@ internal object WorkspacePartitionEdits {
         return next
     }
 
-    fun geometry(model: RigPreviewModel, drawable: org.umamo.runtime.model.Drawable, componentPlan: MeshComponentSplit.Plan?,
+    fun geometry(model: RigPreviewModel, drawable: io.github.psd2live.rig.model.Drawable, componentPlan: MeshComponentSplit.Plan?,
                  request: JsonObject, count: Int, work: WorkspaceRasterWork = WorkspaceRasterWork.Direct): SourcePartitionGeometry.Plan {
         val mesh = requireNotNull(drawable.mesh)
         val canvas = Cmo3ModelImport.textureCanvas(model, drawable)

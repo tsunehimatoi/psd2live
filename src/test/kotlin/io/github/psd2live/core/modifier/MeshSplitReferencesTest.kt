@@ -8,12 +8,12 @@ import io.github.psd2live.core.*
 import io.github.psd2live.format.compile.RigIrBinary
 import io.github.psd2live.format.model.*
 import io.github.psd2live.project.*
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.DrawableId
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.DrawableId
 import java.nio.file.Path
 import java.util.UUID
 import java.util.prefs.Preferences
@@ -42,7 +42,7 @@ class MeshSplitReferencesTest {
         return failure
     }
 
-    private fun built(rig: RigIR) = BuiltRig(PuppetIr.toPuppet(rig), mapOf("islands" to 1, "consumer" to 0),
+    private fun built(rig: RigIR) = BuiltRig(RigIrMapper.fromIr(rig), mapOf("islands" to 1, "consumer" to 0),
         mapOf("islands" to Bounds(0f, 0f, 2f, 7f)), mapOf("islands" to "layer-0", "consumer" to "layer-0"),
         0f, 0f, 1f, 1f, emptyList())
 
@@ -97,9 +97,9 @@ class MeshSplitReferencesTest {
             assertEquals(input.glues.single().intensity, it.intensity)
         }
         for (blend in listOf(0f, .5f, 1f)) {
-            val values = mapOf(org.umamo.runtime.model.ParameterId("blend") to blend)
-            val before = CpuDeformationEvaluator().evaluate(PuppetIr.toPuppet(input), values).worldPositions
-            val after = CpuDeformationEvaluator().evaluate(PuppetIr.toPuppet(result), values).worldPositions
+            val values = mapOf(io.github.psd2live.rig.model.ParameterId("blend") to blend)
+            val before = RigDeformationEvaluator().evaluate(RigIrMapper.fromIr(input), values).worldPositions
+            val after = RigDeformationEvaluator().evaluate(RigIrMapper.fromIr(result), values).worldPositions
             assertContentEquals(before.getValue(DrawableId("consumer")), after.getValue(DrawableId("consumer")))
             val old = before.getValue(DrawableId("islands"))
             listOf(3..5, 0..2).forEachIndexed { piece, vertices ->
@@ -190,12 +190,12 @@ class MeshSplitReferencesTest {
             put("base", JsonArray(base.map(::JsonPrimitive))); put("points", JsonArray(edited.map(::JsonPrimitive)))
         }
         repeat(2) {
-            val replayed = GeneratedOverrides.apply(PuppetIr.toPuppet(split(RigIrBinary.decode(RigIrBinary.encode(input)))),
+            val replayed = GeneratedOverrides.apply(RigIrMapper.fromIr(split(RigIrBinary.decode(RigIrBinary.encode(input)))),
                 Json.parseToJsonElement(override.toString()).jsonObject)
             assertTrue(replayed.issues.isEmpty())
             val mesh = replayed.model.drawables.single { it.id.raw == piece.id }
             assertContentEquals(edited, mesh.geometryGrid!!.cells.single().form.positionDeltas)
-            assertEquals(output.glues, PuppetIr.toIr(replayed.model).glues)
+            assertEquals(output.glues, RigIrMapper.toIr(replayed.model).glues)
         }
     }
 
@@ -241,7 +241,7 @@ class MeshSplitReferencesTest {
         val input = fixture()
         val original = built(input)
         val result = split(input, instance("islands", "consumer"))
-        val error = assertFailsWith<IllegalArgumentException> { original.withModifierMeshes(PuppetIr.toPuppet(result)) }
+        val error = assertFailsWith<IllegalArgumentException> { original.withModifierMeshes(RigIrMapper.fromIr(result)) }
         assertTrue(error.message!!.startsWith("mesh.split.source_binding_ambiguous:"))
         assertEquals(setOf("islands", "consumer"), original.layerIdByDrawableId.keys)
         assertEquals(2, original.puppet.drawables.size)
@@ -263,7 +263,7 @@ class MeshSplitReferencesTest {
         val edited = before.copy(rigEdits = before.rigEdits.copy(modifierStack = stack.toJson()))
         commit(edited)
         val applied = evaluator().applyThrough(input, stack, "split")
-        val mapped = original.withModifierMeshes(PuppetIr.toPuppet(applied.authored))
+        val mapped = original.withModifierMeshes(RigIrMapper.fromIr(applied.authored))
         val pieces = applied.authored.meshes.filter { it.id != "consumer" }
         pieces.forEach {
             assertEquals("layer-0", mapped.layerIdByDrawableId[it.id])
@@ -278,12 +278,12 @@ class MeshSplitReferencesTest {
         ProjectRepository().open(archive).use { opened ->
             val snapshots = opened.history.selections().map { it.snapshot }.filter { it.rigEdits.authoringJournal.isNotEmpty() }
             assertEquals(3, snapshots.size)
-            val expectedBase = PuppetIr.toIr(original.puppet)
+            val expectedBase = RigIrMapper.toIr(original.puppet)
             val expectedSplit = split(expectedBase)
             for (snapshot in snapshots) {
                 val stored = RigCheckpoint.decode(snapshot.rigEdits.authoringJournal.single()).authored.rig
                 val loadedStack = RigModifierStack.fromJson(snapshot.rigEdits.modifierStack!!)
-                val replayed = evaluator().evaluate(PuppetIr.toIr(stored.puppet), loadedStack).rig
+                val replayed = evaluator().evaluate(RigIrMapper.toIr(stored.puppet), loadedStack).rig
                 AlgorithmResultValidation.validate(replayed)
                 assertEquals(if (stored.puppet.drawables.any { it.id.raw == "islands" } && loadedStack.instances.isEmpty())
                     expectedBase else expectedSplit, replayed)

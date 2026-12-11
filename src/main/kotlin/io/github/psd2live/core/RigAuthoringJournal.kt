@@ -2,7 +2,7 @@ package io.github.psd2live.core
 
 import io.github.psd2live.document.*
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 import io.github.psd2live.core.legacy.RigGenerationJournal
 import io.github.psd2live.core.legacy.RigGenerationFrames
 import io.github.psd2live.core.legacy.RigGenerationScaffold
@@ -101,8 +101,8 @@ internal object RigAuthoringJournal {
         val grid = requireNotNull(rotation.geometryGrid) { "Rotation ${rotation.id.raw} has no keyform to complete a partial geometry from" }
         val key = command.coordinate("key")
         val defaults = model.parameters.associate { it.id to it.default }
-        val cells = org.umamo.runtime.eval.cellsByLinearIndex(grid)
-        val corners = requireNotNull(org.umamo.runtime.eval.gridCorners(grid) { key[it.raw] ?: defaults[it] ?: 0f }) { "No rotation keyform at the key" }
+        val cells = io.github.psd2live.rig.model.cellsByLinearIndex(grid)
+        val corners = requireNotNull(io.github.psd2live.rig.model.gridCorners(grid) { key[it.raw] ?: defaults[it] ?: 0f }) { "No rotation keyform at the key" }
         val shown = FloatArray(4)
         for (corner in corners) requireNotNull(cells[corner.linearIndex]).form.let { form ->
             shown[0] += corner.weight * form.originX; shown[1] += corner.weight * form.originY
@@ -197,7 +197,7 @@ internal object RigAuthoringJournal {
                             else -> error("Moved point must be [x, y] or {x, y}")
                         }
                     }
-                    val deformed = DeformPathTools.deform(geometry.base, current.deformPaths, pathId, movedPoints, org.umamo.render.eval.DeformPathMetrics.canvasScale(current, current.drawables.single { it.id.raw == ref.id }))
+                    val deformed = DeformPathTools.deform(geometry.base, current.deformPaths, pathId, movedPoints, io.github.psd2live.rig.model.deformPathCanvasScaleRig(current, current.drawables.single { it.id.raw == ref.id }))
                     buildJsonObject {
                         put("op", "set"); put("target", command.getValue("target")); put("key", command.getValue("key"))
                         putJsonObject("geometry") {
@@ -212,8 +212,8 @@ internal object RigAuthoringJournal {
                     require(targetRef.kind == RigTargetKind.ART_MESH) { "Deform paths require an ArtMesh" }
                     val drawable = current.drawables.singleOrNull { it.id.raw == targetRef.id } ?: error("Mesh not found: ${targetRef.id}")
                     val mesh = requireNotNull(drawable.mesh) { "Drawable has no mesh" }
-                    val width = command["width"]?.jsonPrimitive?.float ?: org.umamo.runtime.model.DeformPath.DEFAULT_WIDTH
-                    val hardness = command["hardness"]?.jsonPrimitive?.float ?: org.umamo.runtime.model.DeformPath.DEFAULT_HARDNESS
+                    val width = command["width"]?.jsonPrimitive?.float ?: io.github.psd2live.rig.model.DeformPath.DEFAULT_WIDTH
+                    val hardness = command["hardness"]?.jsonPrimitive?.float ?: io.github.psd2live.rig.model.DeformPath.DEFAULT_HARDNESS
                     val closed = command["closed"]?.jsonPrimitive?.boolean ?: false
                     val level = command["level"]?.jsonPrimitive?.int ?: 2
                     val points = if (needsBinding) {

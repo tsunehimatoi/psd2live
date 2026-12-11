@@ -132,7 +132,7 @@ class FirstCorrectFrameTool {
                 val completed = System.nanoTime()
                 check(GL11.glGetError() == GL11.GL_NO_ERROR) { "OpenGL reported an error" }
                 check(bitmap.width == SIZE && bitmap.height == SIZE)
-                Readback(model, fixture.centres.map { (x, y) -> bitmap.getColor(x, y) }, scene.draws.size, completed)
+                Readback(captured.model, fixture.centres.map { (x, y) -> bitmap.getColor(x, y) }, scene.draws.size, completed)
             }
         }
     }

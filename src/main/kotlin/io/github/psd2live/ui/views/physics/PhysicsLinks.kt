@@ -46,7 +46,7 @@ import io.github.psd2live.ui.components.TreeContextMenu
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
-import org.umamo.runtime.model.Parameter
+import io.github.psd2live.rig.model.Parameter
 import io.github.psd2live.ui.theme.handCursor
 
 /** "+ Add" with the parameters a group can take; [driven] ones are shown but belong to another group. */

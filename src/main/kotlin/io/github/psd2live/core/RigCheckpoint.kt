@@ -2,10 +2,10 @@ package io.github.psd2live.core
 
 import io.github.psd2live.document.*
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.ArtSource
-import org.umamo.runtime.model.DrawableMesh
-import org.umamo.runtime.model.PuppetAtlas
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.ArtSource
+import io.github.psd2live.rig.model.DrawableMesh
+import io.github.psd2live.rig.model.PuppetAtlas
+import io.github.psd2live.rig.model.PuppetModel
 import java.util.Collections
 import java.util.WeakHashMap
 

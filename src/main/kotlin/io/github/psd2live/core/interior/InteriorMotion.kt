@@ -9,7 +9,7 @@ import io.github.psd2live.algorithms.physics.*
 import io.github.psd2live.core.*
 import kotlin.math.*
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 
 
 /**
@@ -40,7 +40,7 @@ internal constructor(
 		private val engine =
 			PhysicsEngine(
 				plan.groups,
-				PhysicsEngine.ranges(plan.model.parameters),
+				PhysicsEngine.ranges(plan.model.parameters.map { it.toUmamo() }),
 				plan.physicsFps.toFloat(),
 			)
 		private var initialized = false

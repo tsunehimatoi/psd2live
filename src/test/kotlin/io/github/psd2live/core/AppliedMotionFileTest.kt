@@ -100,7 +100,7 @@ class AppliedMotionFileTest {
     }
 
     @Test fun capturedRangesPreserveControlsUntilTheParameterActuallyChanges() {
-        val parameter = org.umamo.runtime.model.Parameter(org.umamo.runtime.model.ParameterId("ParamBreath"), "Breath", 0f, 1f, 0f)
+        val parameter = io.github.psd2live.rig.model.Parameter(io.github.psd2live.rig.model.ParameterId("ParamBreath"), "Breath", 0f, 1f, 0f)
         val curve = MotionCurve("ParamBreath", listOf(MotionKey(0f, 0f, outHandle = MotionHandle(y = -0.000000167f)), MotionKey(1f, 1f)))
         val original = MotionClip("motion", "Motion", curves = listOf(curve),
             capturedRanges = mapOf("ParamBreath" to MotionParameterRange(0f, 1f)))

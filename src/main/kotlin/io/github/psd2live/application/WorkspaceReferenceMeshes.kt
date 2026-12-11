@@ -8,10 +8,10 @@ import io.github.psd2live.document.SemanticTag
 import io.github.psd2live.document.Side
 import io.github.psd2live.project.WorkspaceDocument
 import kotlinx.serialization.json.jsonPrimitive
-import org.umamo.runtime.model.OrgChild
-import org.umamo.runtime.model.Part
-import org.umamo.runtime.model.PartId
-import org.umamo.runtime.model.withDerivedRenderRoot
+import io.github.psd2live.rig.model.OrgChild
+import io.github.psd2live.rig.model.Part
+import io.github.psd2live.rig.model.PartId
+import io.github.psd2live.rig.model.withDerivedRenderRoot
 
 /**
  * A reference in the layer stack is in the model: once the project is generated, each reference layer

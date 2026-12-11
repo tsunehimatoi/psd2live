@@ -667,7 +667,7 @@ internal fun registerAuthoringOperations(registry: WorkspaceOperationRegistry, w
         put("part_id", buildJsonObject {}); put("space", choices("local"))
         put("opacity", number()); put("draw_order", integer(0, 1000))
         put("multiply_color", vector(3)); put("screen_color", vector(3))
-        put("blend_mode", choices(*org.umamo.runtime.model.BlendMode.entries.map { it.name }.toTypedArray())); put("masked_by", arraySchema(string(), 0, 64))
+        put("blend_mode", choices(*io.github.psd2live.rig.model.BlendMode.entries.map { it.name }.toTypedArray())); put("masked_by", arraySchema(string(), 0, 64))
         put("invert_mask", boolean()); put("culling", boolean())
         put("selectable", boolean()); put("quad", boolean()); put("user_data", string())
         put("partner_id", string()); put("linked", boolean()); put("open", boolean())

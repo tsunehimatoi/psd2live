@@ -26,7 +26,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.ui.theme.LocalToolColors
-import org.umamo.runtime.model.Drawable
+import io.github.psd2live.rig.model.Drawable
 
 // Only tree rows publish here; hovering the main canvas must not open this preview.
 internal data class MeshPreviewHover(val drawableId: String, val centerYInRoot: Float)

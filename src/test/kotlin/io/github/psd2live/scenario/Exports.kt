@@ -1,6 +1,8 @@
 package io.github.psd2live.scenario
 
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.toRig
+import io.github.psd2live.rig.model.toUmamo
 
 /**
  * The exported moc3, read back, shows what the editor shows: the same meshes, deformed alike and with the same
@@ -23,28 +25,28 @@ internal fun exportMatchesEditor(studio: Studio, exported: PuppetModel = studio.
  * blend shape, then goes through the moc3 target's own canvas-space pass and back.
  */
 internal fun unkeyedBlendShapeMatchesEditor(studio: Studio, mesh: String) = with(studio) {
-	val id = org.umamo.runtime.model.DrawableId(mesh)
+	val id = io.github.psd2live.rig.model.DrawableId(mesh)
 	val source = puppet.drawables.single { it.id == id }
-	expect("unkeyed blend shape", puppet.deformers.singleOrNull { it.id == source.parentDeformerId } is org.umamo.runtime.model.Deformer.Warp) {
+	expect("unkeyed blend shape", puppet.deformers.singleOrNull { it.id == source.parentDeformerId } is io.github.psd2live.rig.model.Deformer.Warp) {
 		"mesh $mesh is not under a warp"
 	}
 	val defaults = puppet.parameters.associate { it.id to it.default }
-	val reference = org.umamo.runtime.eval.meshGridDefaultDeltas(source) { defaults[it] ?: 0f }
+	val reference = io.github.psd2live.rig.model.meshGridDefaultDeltas(source) { defaults[it] ?: 0f }
 	val base = source.mesh!!.positions.let { p -> FloatArray(p.size) { p[it] + (reference?.get(it) ?: 0f) } }
-	val billow = org.umamo.runtime.model.ParameterId("ParamBillow")
-	val form = org.umamo.runtime.model.MeshForm(FloatArray(base.size) { if (it % 2 == 0) 0.05f else 0.02f },
+	val billow = io.github.psd2live.rig.model.ParameterId("ParamBillow")
+	val form = io.github.psd2live.rig.model.MeshForm(FloatArray(base.size) { if (it % 2 == 0) 0.05f else 0.02f },
 		source.drawOrder, source.opacity, source.multiplyColor, source.screenColor)
 	val editor = puppet.copy(
-		parameters = puppet.parameters + org.umamo.runtime.model.Parameter(billow, "Billow", 0f, 1f, 0f, org.umamo.runtime.model.ParameterKind.BLEND_SHAPE),
+		parameters = puppet.parameters + io.github.psd2live.rig.model.Parameter(billow, "Billow", 0f, 1f, 0f, io.github.psd2live.document.ParameterKind.BLEND_SHAPE),
 		drawables = puppet.drawables.map {
-			if (it.id != id) it else it.copy(mesh = it.mesh!!.let { m -> org.umamo.runtime.model.DrawableMesh(base, m.uvs, m.indices) }, geometryGrid = null,
-				blendShapes = listOf(org.umamo.runtime.model.BlendShapeBinding(billow, floatArrayOf(0f, 1f), 0, listOf(null, form))))
+			if (it.id != id) it else it.copy(mesh = it.mesh!!.let { m -> io.github.psd2live.rig.model.DrawableMesh(base, m.uvs, m.indices) }, geometryGrid = null,
+				blendShapes = listOf(io.github.psd2live.rig.model.BlendShapeBinding(billow, floatArrayOf(0f, 1f), 0, listOf(null, form))))
 		})
 	expect("unkeyed blend shape", Oracles.motion(editor, mesh, mapOf(billow.raw to 1f)) > 1.0) { "the blend shape does not move $mesh" }
 	val exported = step("export the unkeyed blend shape") {
-		val canvas = org.umamo.render.restMeshesToCanvasSpace(editor)
-		val lowered = org.umamo.interop.moc3.export.Moc3Export.toMocDocument(canvas, canvasToParentSpace = org.umamo.render.canvasToParentSpaceFor(canvas))
-		org.umamo.interop.moc3.import.Moc3Import.fromMocDocument(org.umamo.format.moc3.Moc3.read(org.umamo.format.moc3.Moc3.write(lowered.document)), null)
+		val canvas = io.github.psd2live.rig.model.restMeshesToCanvasSpaceRig(editor)
+		val lowered = org.umamo.interop.moc3.export.Moc3Export.toMocDocument(canvas.toUmamo(), canvasToParentSpace = org.umamo.render.canvasToParentSpaceFor(canvas.toUmamo()))
+		org.umamo.interop.moc3.import.Moc3Import.fromMocDocument(org.umamo.format.moc3.Moc3.read(org.umamo.format.moc3.Moc3.write(lowered.document)), null).toRig()
 	}
 	for (pose in listOf(emptyMap(), mapOf(billow.raw to 1f))) {
 		difference(editor, exported, pose)?.let { problem -> expect("unkeyed blend shape", false) { "at $pose $problem" } }
@@ -52,8 +54,8 @@ internal fun unkeyedBlendShapeMatchesEditor(studio: Studio, mesh: String) = with
 }
 
 private fun difference(a: PuppetModel, b: PuppetModel, pose: Map<String, Float>, tolerance: Float = 0.5f): String? {
-	val evaluator = org.umamo.render.eval.CpuDeformationEvaluator()
-	val values = pose.mapKeys { org.umamo.runtime.model.ParameterId(it.key) }
+	val evaluator = io.github.psd2live.rig.model.RigDeformationEvaluator()
+	val values = pose.mapKeys { io.github.psd2live.rig.model.ParameterId(it.key) }
 	val x = evaluator.evaluate(a, values); val y = evaluator.evaluate(b, values)
 	for ((id, p) in x.worldPositions) {
 		val q = y.worldPositions[id] ?: return "mesh ${id.raw} is not shown by the export"

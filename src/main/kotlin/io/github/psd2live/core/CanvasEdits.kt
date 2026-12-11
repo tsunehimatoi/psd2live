@@ -2,20 +2,20 @@ package io.github.psd2live.core
 
 import io.github.psd2live.document.*
 import kotlinx.serialization.json.*
-import org.umamo.edit.MergeTarget
-import org.umamo.edit.MeshRefinementOps
-import org.umamo.edit.MeshElement
-import org.umamo.edit.MeshTopology
-import org.umamo.edit.MeshTopologyEdit
-import org.umamo.edit.MeshTopologyOps
-import org.umamo.edit.VertexSource
-import org.umamo.edit.withDeformerPart
-import org.umamo.edit.withMeshTopologyEdit
+import io.github.psd2live.rig.edit.MergeTarget
+import io.github.psd2live.rig.edit.MeshRefinementOps
+import io.github.psd2live.rig.edit.MeshElement
+import io.github.psd2live.rig.edit.MeshTopology
+import io.github.psd2live.rig.edit.MeshTopologyEdit
+import io.github.psd2live.rig.edit.MeshTopologyOps
+import io.github.psd2live.rig.edit.VertexSource
+import io.github.psd2live.rig.edit.withDeformerPart
+import io.github.psd2live.rig.edit.withMeshTopologyEdit
 import org.umamo.render.eval.warpApply
 import org.umamo.render.eval.warpInverseToleranceSquared
 import org.umamo.render.eval.warpRemapPoint
 import org.umamo.render.eval.warpRemapPoints
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.PI
@@ -348,8 +348,8 @@ internal object CanvasEdits {
                 val points = CanvasGeometryJournal.points(edit, geometry.points)
                 require(points.isNotEmpty() && points.size % 2 == 0 && points.all(Float::isFinite))
                 val blendEdit = model.parameters.any { parameter ->
-                    parameter.kind == org.umamo.runtime.model.ParameterKind.BLEND_SHAPE &&
-                        abs((key[parameter.id.raw] ?: 0f)) >= org.umamo.runtime.eval.EPS_KEY
+                    parameter.kind == io.github.psd2live.document.ParameterKind.BLEND_SHAPE &&
+                        abs((key[parameter.id.raw] ?: 0f)) >= io.github.psd2live.rig.model.EPS_KEY
                 }
                 require(points.size == geometry.points.size)
                 if (key.isNotEmpty()) require(geometry.axes.all { it.parameterId.raw in key }) { "Include every bound parameter axis" }
@@ -474,7 +474,7 @@ internal object CanvasEdits {
                 require(model.drawables.any { it.id == meshA && it.mesh != null }) { "First mesh was not found" }
                 require(model.drawables.any { it.id == meshB && it.mesh != null }) { "Second mesh was not found" }
                 val parameters = edit["pose"]?.jsonObject?.map { ParameterId(it.key) to it.value.jsonPrimitive.float }?.toMap().orEmpty()
-                val positions = org.umamo.render.eval.CpuDeformationEvaluator().evaluate(model, parameters).worldPositions
+                val positions = io.github.psd2live.rig.model.RigDeformationEvaluator().evaluate(model, parameters).worldPositions
                 val a = requireNotNull(positions[meshA]) { "First mesh is not visible at this pose" }
                 val b = requireNotNull(positions[meshB]) { "Second mesh is not visible at this pose" }
                 val distance = edit["distance"]?.jsonPrimitive?.float ?: 40f

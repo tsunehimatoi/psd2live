@@ -2,7 +2,7 @@ package io.github.psd2live.core
 
 import io.github.psd2live.document.*
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 
 /**
  * Cubism's mesh duplication: other ArtMeshes take one mesh's vertices and triangles, where that mesh has them on the

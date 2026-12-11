@@ -1,12 +1,12 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*
-import org.umamo.runtime.model.DeformPath
-import org.umamo.runtime.model.Drawable
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.Glue
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.PartId
+import io.github.psd2live.rig.model.DeformPath
+import io.github.psd2live.rig.model.Drawable
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.Glue
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.PartId
 
 /**
  * Split parts the skeleton skinned with the base rig. An `art_primitive` record creates its parts only where it

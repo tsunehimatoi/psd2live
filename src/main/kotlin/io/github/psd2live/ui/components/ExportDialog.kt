@@ -39,10 +39,9 @@ import io.github.psd2live.ui.state.ShortcutAction
 import io.github.psd2live.ui.state.ShortcutScope
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
-import org.umamo.runtime.model.RuntimeTarget
-import org.umamo.interop.ExportNotice
-import org.umamo.interop.mocVersion
-import org.umamo.interop.moc3.export.Moc3VersionDowngrade
+import io.github.psd2live.document.RuntimeTarget
+import io.github.psd2live.rig.model.stripForCmo3NoticesRig
+import io.github.psd2live.rig.model.stripForMoc3NoticesRig
 
 private val exportRuntimeTargets = listOf(
 	RuntimeTarget.Cubism30,
@@ -181,12 +180,10 @@ internal fun ExportActionSection(
 		val downgradeItems = remember(previewPuppet, state.runtimeTarget, state.exportMoc3, state.exportCmo3) {
 			if (previewPuppet == null) emptyList() else buildList {
 				if (state.exportMoc3) {
-					addAll(Moc3VersionDowngrade.strip(previewPuppet, state.runtimeTarget.mocVersion()).notices
-						.filterIsInstance<ExportNotice.FeatureStripped>().map { "MOC3" to it })
+					addAll(stripForMoc3NoticesRig(previewPuppet, state.runtimeTarget).map { "MOC3" to it })
 				}
 				if (state.exportCmo3) {
-					addAll(Moc3VersionDowngrade.stripForCmo3(previewPuppet, state.runtimeTarget).notices
-						.filterIsInstance<ExportNotice.FeatureStripped>().map { "CMO3" to it })
+					addAll(stripForCmo3NoticesRig(previewPuppet, state.runtimeTarget).map { "CMO3" to it })
 				}
 			}
 		}

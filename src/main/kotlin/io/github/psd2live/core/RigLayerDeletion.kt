@@ -2,9 +2,9 @@ package io.github.psd2live.core
 
 import io.github.psd2live.document.*
 import kotlinx.serialization.json.*
-import org.umamo.edit.withDrawablesDeleted
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.edit.withDrawablesDeleted
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.PuppetModel
 
 /** Replay authored objects and bindings before filtering a layer from the active model. */
 internal object RigLayerDeletion {

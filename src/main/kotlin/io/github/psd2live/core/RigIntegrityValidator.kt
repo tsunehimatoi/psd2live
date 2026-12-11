@@ -2,13 +2,13 @@ package io.github.psd2live.core
 
 import io.github.psd2live.document.*
 import io.github.psd2live.i18n.tr
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.Deformer
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.PuppetModel
-import org.umamo.runtime.model.RotationPivotForm
-import org.umamo.runtime.model.WarpLatticeForm
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.Deformer
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.RotationPivotForm
+import io.github.psd2live.rig.model.WarpLatticeForm
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -33,7 +33,7 @@ object RigIntegrityValidator {
 		puppet: PuppetModel,
 		expectedBoundsByDrawableId: Map<String, Bounds>,
 	): Result {
-		val geometry = CpuDeformationEvaluator().evaluate(puppet, emptyMap())
+		val geometry = RigDeformationEvaluator().evaluate(puppet, emptyMap())
 		val warnings = mutableListOf<String>()
 		val actualBounds = linkedMapOf<String, Bounds>()
 		val missing = mutableListOf<String>()
@@ -121,7 +121,7 @@ object RigIntegrityValidator {
 			"AngleY=-30" to mapOf(StandardParameters.ANGLE_Y to -30f),
 			"AngleY=30" to mapOf(StandardParameters.ANGLE_Y to 30f),
 		)
-		val evaluator = CpuDeformationEvaluator()
+		val evaluator = RigDeformationEvaluator()
 		val expectedIds = puppet.drawables.filter { it.mesh != null }.mapTo(linkedSetOf()) { it.id }
 		val neutralGeometry = evaluator.evaluate(puppet, emptyMap())
 		for ((poseName, parameters) in poses) {

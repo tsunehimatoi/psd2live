@@ -2,7 +2,7 @@ package io.github.psd2live.core.interior
 
 import java.nio.ByteBuffer
 import java.security.MessageDigest
-import org.umamo.runtime.model.DrawableMesh
+import io.github.psd2live.rig.model.DrawableMesh
 
 /** Stable rest-topology identity; independent of the removed dense-grid experiment. */
 internal object InteriorMeshStamp {

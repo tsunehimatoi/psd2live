@@ -1,4 +1,5 @@
 package io.github.psd2live.ui.views
+import io.github.psd2live.document.ParameterKind
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.Text
@@ -17,8 +18,8 @@ import io.github.psd2live.ui.parameterKeyMarks
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
 import kotlinx.serialization.json.*
-import org.umamo.runtime.eval.EPS_SPAN
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.EPS_SPAN
+import io.github.psd2live.rig.model.*
 import kotlin.math.abs
 
 private val PresetSteps = listOf(1f, 5f, 15f, 30f)

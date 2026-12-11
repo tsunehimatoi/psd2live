@@ -12,7 +12,7 @@ import io.github.psd2live.project.WorkspaceSettingsPolicy
 import io.github.psd2live.project.config
 import io.github.psd2live.project.rawConfig
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.ParameterId
 
 /**
  * One project settings patch, read once against the captured document. Linked fields follow the switch that

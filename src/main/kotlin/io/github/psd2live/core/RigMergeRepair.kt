@@ -1,12 +1,12 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
-import org.umamo.runtime.model.ArtSource
-import org.umamo.runtime.model.PuppetAtlas
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.ArtSource
+import io.github.psd2live.rig.model.PuppetAtlas
+import io.github.psd2live.rig.model.PuppetModel
 
 /**
  * Regeneration merges an earlier build made differently, redone with this one's (see the materialized rig design,
@@ -80,7 +80,7 @@ internal object RigMergeRepair {
 			checkpoint()
 			val before = requireNotNull(RigCheckpoint.generated(journal[previousIndex])).authored.rig.puppet
 			val after = requireNotNull(RigCheckpoint.generated(journal[index])).authored.rig.puppet
-			if (PuppetIr.toIr(before) == PuppetIr.toIr(after)) continue
+			if (RigIrMapper.toIr(before) == RigIrMapper.toIr(after)) continue
 			// A checkpoint a repair wrote holds every correction before it: the rig is right from there on.
 			if (RigCheckpoint.issues(journal[index]).any { it.kind == RigRegeneration.IssueKind.REMERGED }) { correction = null; issues.clear(); continue }
 			val stored = bound(RigCheckpoint.decode(journal[index]).authored.rig.puppet)

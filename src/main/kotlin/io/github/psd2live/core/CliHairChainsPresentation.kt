@@ -3,9 +3,9 @@ package io.github.psd2live.core
 import io.github.psd2live.document.*
 import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.document.RigModules
-import org.umamo.runtime.model.Deformer
-import org.umamo.runtime.model.DeformerId
-import org.umamo.runtime.model.DrawableMesh
+import io.github.psd2live.rig.model.Deformer
+import io.github.psd2live.rig.model.DeformerId
+import io.github.psd2live.rig.model.DrawableMesh
 
 /** Restores direct source-coordinate sampling for hair in a fresh raw-PSD CLI export. */
 internal object CliHairChainsPresentation {

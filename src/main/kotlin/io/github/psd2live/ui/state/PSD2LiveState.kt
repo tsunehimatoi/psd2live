@@ -15,7 +15,7 @@ import io.github.psd2live.i18n.AppLanguage
 import io.github.psd2live.i18n.I18n
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.EditHierarchyMode
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.ui.theme.CustomTheme
 import io.github.psd2live.ui.theme.ThemeCatalog
 import io.github.psd2live.ui.theme.ToolColors
@@ -556,7 +556,7 @@ data class PSD2LiveState(
 	val exportMoc3: Boolean = true,
 	val exportJson: Boolean = true,
 	val exportCan3: Boolean = true,
-	val runtimeTarget: org.umamo.runtime.model.RuntimeTarget = org.umamo.runtime.model.RuntimeTarget.Cubism50,
+	val runtimeTarget: io.github.psd2live.document.RuntimeTarget = io.github.psd2live.document.RuntimeTarget.Cubism50,
 	val exportHiddenParts: Boolean = false,
 	val exportHiddenDrawables: Boolean = false,
 	val exportGuideImageParts: Boolean = false,
@@ -912,7 +912,7 @@ data class PSD2LiveState(
 		get() {
 			val parameters = previewModel?.rig?.puppet?.parameters ?: return emptySet()
 			return io.github.psd2live.project.ReferencePins.hidden(layout.referencePins, parameters) { id ->
-				parameterValues[org.umamo.runtime.model.ParameterId(id)] }
+				parameterValues[io.github.psd2live.rig.model.ParameterId(id)] }
 		}
 
 	/** The layers whose mesh the user made rather than a generator: imported images, references in the model. */
@@ -925,7 +925,7 @@ data class PSD2LiveState(
 		get() {
 			val parameters = previewModel?.rig?.puppet?.parameters ?: return emptySet()
 			return io.github.psd2live.project.ReferencePins.hidden(layout.references.filter { it.pins.isNotEmpty() }.associate { it.id to it.pins }, parameters) { id ->
-				parameterValues[org.umamo.runtime.model.ParameterId(id)] }
+				parameterValues[io.github.psd2live.rig.model.ParameterId(id)] }
 		}
 
 	val isBusy: Boolean

@@ -1,4 +1,6 @@
 package io.github.psd2live.tools
+import io.github.psd2live.rig.model.toUmamoPose
+import io.github.psd2live.rig.model.toUmamo
 
 import io.github.psd2live.core.applyTo
 import io.github.psd2live.core.PSD2LivePipeline
@@ -9,10 +11,10 @@ import io.github.psd2live.core.sim.SimAuthoring
 import io.github.psd2live.core.sim.SimBaker
 import io.github.psd2live.algorithms.simulation.SimKind
 import io.github.psd2live.core.sim.SimScene
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.VertexGroup
-import org.umamo.runtime.model.VertexGroupKind
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.VertexGroup
+import io.github.psd2live.rig.model.VertexGroupKind
 import java.nio.file.Path
 import kotlin.test.Test
 
@@ -32,7 +34,7 @@ class SimBakeProfileTool {
 		val back = puppet.drawables.first { d ->
 			d.mesh != null && layers[initial.rig.layerIdByDrawableId[d.id.raw] ?: d.id.raw]?.semantic?.tag == SemanticTag.BACK_HAIR
 		}
-		val world = CpuDeformationEvaluator().evaluate(puppet, emptyMap()).worldPositions.getValue(back.id)
+		val world = RigDeformationEvaluator().evaluate(puppet, emptyMap()).worldPositions.getValue(back.id)
 		val ys = (1 until world.size step 2).map { world[it] }
 		val top = ys.max(); val bottom = ys.min()
 		val pin = VertexGroup("pin", back.id, VertexGroupKind.PIN, FloatArray(world.size / 2) { if (world[it * 2 + 1] > top - (top - bottom) * 0.1f) 1f else 0f })
@@ -45,11 +47,12 @@ class SimBakeProfileTool {
 		println("sim-profile: vertices ${world.size / 2}, drawables ${model.drawables.size}, inputs ${edit.inputs.map { it.parameter }}")
 
 		// The raw step: drive alone, and drive plus the residual the bake records each frame.
-		val scene = SimScene.build(model, edit).also { it.calibrate(model); it.reset(model, emptyMap()) }
+		val uModel = model.toUmamo()
+		val scene = SimScene.build(uModel, edit).also { it.calibrate(uModel); it.reset(uModel, emptyMap()) }
 		val pose = HashMap<ParameterId, Float>()
 		fun frames(n: Int, block: (Int) -> Unit): Double { val t = System.nanoTime(); repeat(n) { block(it) }; return (System.nanoTime() - t) / 1e6 / n }
-		repeat(200) { pose[ParameterId("ParamAngleX")] = 20f * kotlin.math.sin(it * 0.1f); scene.drive(model, pose, 1f / 60f) }
-		val drive = frames(600) { pose[ParameterId("ParamAngleX")] = 20f * kotlin.math.sin(it * 0.1f); scene.drive(model, pose, 1f / 60f) }
+		repeat(200) { pose[ParameterId("ParamAngleX")] = 20f * kotlin.math.sin(it * 0.1f); scene.drive(uModel, pose.toUmamoPose(), 1f / 60f) }
+		val drive = frames(600) { pose[ParameterId("ParamAngleX")] = 20f * kotlin.math.sin(it * 0.1f); scene.drive(uModel, pose.toUmamoPose(), 1f / 60f) }
 		println("sim-profile: drive %.3f ms/frame (%.0f fps)".format(drive, 1000 / drive))
 
 		val method = SimBaker.Method.valueOf(setting("PSD2LIVE_BAKE_METHOD", "dof").uppercase())
@@ -57,7 +60,7 @@ class SimBakeProfileTool {
 			val marks = ArrayList<Pair<Float, Long>>()
 			val start = System.nanoTime()
 			val sampler = Sampler()
-			val bake = (if (method == SimBaker.Method.DIRECT) SimBaker::bake else SimBaker::bakeReference)(model, edit, SimBaker.Options(parallel = parallel, method = method, progress = { synchronized(marks) { marks += it to System.nanoTime() } }))
+			val bake = (if (method == SimBaker.Method.DIRECT) SimBaker::bake else SimBaker::bakeReference)(uModel, edit, SimBaker.Options(parallel = parallel, method = method, progress = { synchronized(marks) { marks += it to System.nanoTime() } }))
 			sampler.stop()
 			val total = (System.nanoTime() - start) / 1e9
 			println("sim-profile: parallel=$parallel total %.2f s; held-out R² %.4f, p95 %.2f px, peak %.3f, jerk ×%.3f".format(total, bake.fit, bake.maxErrorPx, bake.peak, bake.jerk))

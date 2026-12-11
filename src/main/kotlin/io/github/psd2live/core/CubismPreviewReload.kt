@@ -125,7 +125,7 @@ internal fun encodeCubismPreviewBundle(bundle: CubismRuntimeBundle): ByteArray {
 
 /** MOC3 preserves parameter order but may shorten and disambiguate their IDs to fit its 64-byte records. */
 internal fun cubismWrittenParameterIds(bundle: CubismRuntimeBundle,
-                                      parameters: List<org.umamo.runtime.model.ParameterId>): Map<org.umamo.runtime.model.ParameterId, String> {
+                                      parameters: List<io.github.psd2live.rig.model.ParameterId>): Map<io.github.psd2live.rig.model.ParameterId, String> {
     if (parameters.isEmpty()) return emptyMap()
     val manifest = org.umamo.format.moc3.Moc3.readModel3(bundle.assets.single { it.path == bundle.manifestPath }.bytes.decodeToString())
     val directory = bundle.manifestPath.substringBeforeLast('/', "")

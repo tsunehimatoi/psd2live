@@ -16,8 +16,8 @@ import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.theme.*
 import kotlinx.serialization.json.*
-import org.umamo.runtime.eval.scalarAt
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.scalarAt
+import io.github.psd2live.rig.model.*
 
 /** The modifier owns the opacity curve; the parameter rail only edits this draft's channel keys. */
 @Composable

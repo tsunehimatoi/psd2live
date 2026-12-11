@@ -57,7 +57,7 @@ import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.ui.utils.NativeFilePicker
 import kotlinx.coroutines.delay
-import org.umamo.runtime.model.Parameter
+import io.github.psd2live.rig.model.Parameter
 import java.nio.file.Path
 import java.util.Locale
 import kotlin.math.max

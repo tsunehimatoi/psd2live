@@ -2,7 +2,7 @@ package io.github.psd2live.core
 
 import io.github.psd2live.document.*
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 
 internal object DeformPathJournal {
     fun encode(path: DeformPath): JsonObject = buildJsonObject {
@@ -32,7 +32,7 @@ internal object DeformPathJournal {
             DeformPathPoint(p.getValue("a").jsonPrimitive.int,p.getValue("b").jsonPrimitive.int,p.getValue("c").jsonPrimitive.int,
                 p.getValue("wa").jsonPrimitive.float,p.getValue("wb").jsonPrimitive.float,p.getValue("wc").jsonPrimitive.float,
                 p["corner"]?.jsonPrimitive?.boolean ?: false)
-        },if(nativeUnits) width else width * org.umamo.render.eval.DeformPathMetrics.canvasScale(model,drawable),
+        },if(nativeUnits) width else width * io.github.psd2live.rig.model.deformPathCanvasScaleRig(model,drawable),
             if(nativeUnits) hardness else hardness * 100f,
             command["closed"]?.jsonPrimitive?.boolean ?: false,command["level"]?.jsonPrimitive?.int ?: 2)
         for(p in path.points) {

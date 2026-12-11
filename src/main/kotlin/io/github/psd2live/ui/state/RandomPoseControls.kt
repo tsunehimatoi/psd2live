@@ -4,7 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.psd2live.ui.RandomPoseScope
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.ParameterId
 
 /** The values a random pose replaced, for the project and workspace they were shown in. */
 internal class RandomPoseRestore(val generation: Long, val workspaceId: String, val values: Map<ParameterId, Float>)

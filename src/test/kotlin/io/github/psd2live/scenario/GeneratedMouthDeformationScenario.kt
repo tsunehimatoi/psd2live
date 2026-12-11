@@ -1,4 +1,5 @@
 package io.github.psd2live.scenario
+import io.github.psd2live.document.ParameterKind
 
 import io.github.psd2live.application.*
 import io.github.psd2live.core.*
@@ -8,8 +9,8 @@ import io.github.psd2live.core.modifier.RigModifierStack
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.*
 import java.nio.file.Path
 import kotlin.math.abs
 import kotlin.test.*
@@ -49,7 +50,7 @@ class GeneratedMouthDeformationScenario {
     }
 
     @Test fun sculptedOpenAndClosedVerticesPersistAtEveryDefaultAndNewKey() = Studio.run(temp, document()) {
-        val evaluator = CpuDeformationEvaluator()
+        val evaluator = RigDeformationEvaluator()
         val ids = listOf("mouth", "closed-mouth").map { layer ->
             now.model.rig.ownLayerIdByDrawableId.entries.first { it.value == layer }.key
         }
@@ -115,7 +116,7 @@ class GeneratedMouthDeformationScenario {
     }
 
     @Test fun sculptedMouthBlendShapePersistsOnUpgradedMesh() = Studio.run(temp, document()) {
-        val evaluator = CpuDeformationEvaluator()
+        val evaluator = RigDeformationEvaluator()
         val id = now.model.rig.ownLayerIdByDrawableId.entries.first { it.value == "mouth" }.key
         val blend = puppet.parameters.firstOrNull { it.kind == ParameterKind.BLEND_SHAPE &&
             puppet.drawables.single { d -> d.id.raw == id }.blendShapes.any { b -> b.parameterId == it.id } }

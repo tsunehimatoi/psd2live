@@ -66,9 +66,9 @@ import io.github.psd2live.ui.views.tooloptions.MenuCascade
 import io.github.psd2live.ui.views.tooloptions.MenuSecondLevel
 import kotlin.math.roundToInt
 import kotlinx.serialization.json.put
-import org.umamo.runtime.model.Parameter
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.Parameter
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.PuppetModel
 
 /** [reference]'s pixels where it sits on the canvas, turned about its centre, as [viewport] shows the canvas. */
 internal fun DrawScope.drawReference(reference: LayoutReference, image: ImageBitmap, viewport: CanvasViewport) {

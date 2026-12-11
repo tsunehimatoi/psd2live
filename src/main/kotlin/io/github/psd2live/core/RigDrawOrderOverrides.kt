@@ -1,6 +1,6 @@
 package io.github.psd2live.core
 
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 
 /** The ruler's explicit layer order wins over evaluated keys until the override is reset. */
 internal fun BuiltRig.withDrawOrderOverrides(overrides: Map<String, Float>): BuiltRig {

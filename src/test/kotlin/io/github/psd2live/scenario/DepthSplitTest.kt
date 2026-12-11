@@ -15,13 +15,14 @@ import org.junit.jupiter.api.io.TempDir
 import org.umamo.format.cmo3.Cmo3
 import org.umamo.format.cmo3.model.custom.CModelSource
 import org.umamo.interop.cmo3.Cmo3Import
-import org.umamo.render.eval.CpuDeformationEvaluator
-import org.umamo.runtime.model.DrawableId
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.PuppetModel
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.PuppetModel
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import io.github.psd2live.rig.model.toRig
 
 class DepthSplitTest {
     @TempDir lateinit var temp: Path
@@ -36,7 +37,7 @@ class DepthSplitTest {
         val source = mesh(hair)
         val middle = mesh(face)
         val headTurn = ParameterId("ParamAngleX")
-        val beforeTurn = CpuDeformationEvaluator().evaluate(puppet, mapOf(headTurn to 20f)).worldPositions.getValue(DrawableId(source))
+        val beforeTurn = RigDeformationEvaluator().evaluate(puppet, mapOf(headTurn to 20f)).worldPositions.getValue(DrawableId(source))
         val active = now.model.modifierEvaluation!!.entries.filter { it.status == ModifierStatus.ACTIVE }.map { it.instance.id }
         assertTrue(active.isNotEmpty())
         val request = buildJsonObject {
@@ -54,7 +55,7 @@ class DepthSplitTest {
         val back = mesh("depth:hair-back")
         val front = mesh("depth:hair-front")
         fun checkGeometry(model: PuppetModel) {
-            val vertices = CpuDeformationEvaluator().evaluate(model, mapOf(headTurn to 20f)).worldPositions
+            val vertices = RigDeformationEvaluator().evaluate(model, mapOf(headTurn to 20f)).worldPositions
             val backVertices = vertices.getValue(DrawableId(back))
             val frontVertices = vertices.getValue(DrawableId(front))
             assertEquals(backVertices.size, frontVertices.size)
@@ -71,7 +72,7 @@ class DepthSplitTest {
             checkGeometry(puppet)
         }
         checkSlices()
-        val afterTurn = CpuDeformationEvaluator().evaluate(puppet, mapOf(headTurn to 20f)).worldPositions.getValue(DrawableId(back))
+        val afterTurn = RigDeformationEvaluator().evaluate(puppet, mapOf(headTurn to 20f)).worldPositions.getValue(DrawableId(back))
         assertEquals(beforeTurn.size, afterTurn.size)
         beforeTurn.indices.forEach { assertEquals(beforeTurn[it], afterTurn[it], .001f) }
         undo()
@@ -89,7 +90,7 @@ class DepthSplitTest {
         reopen()
         checkSlices()
         val cmo3 = export("cmo3").single { it.toString().endsWith(".cmo3") }
-        val readback = Cmo3Import.fromModelSource(Cmo3.read(Files.readAllBytes(cmo3)).root as CModelSource)
+        val readback = Cmo3Import.fromModelSource(Cmo3.read(Files.readAllBytes(cmo3)).root as CModelSource).toRig()
         checkGeometry(readback)
     }
 

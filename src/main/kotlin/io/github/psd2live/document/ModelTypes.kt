@@ -281,10 +281,10 @@ data class PipelineConfig(
 	 * Cubism SDK / model-target version written into MOC3 and CMO3.
 	 * Defaults to Cubism 5.0 to match the generated-rig baseline.
 	 */
-	val runtimeTarget: org.umamo.runtime.model.RuntimeTarget = org.umamo.runtime.model.RuntimeTarget.Cubism50,
+	val runtimeTarget: RuntimeTarget = RuntimeTarget.Cubism50,
 	/**
 	 * MOC3 bake options. Defaults follow the official editor's export dialog (hidden / guide
-	 * objects dropped) rather than [org.umamo.interop.moc3.Moc3ExportOptions.Default].
+	 * objects dropped).
 	 */
 	val exportHiddenParts: Boolean = false,
 	val exportHiddenDrawables: Boolean = false,
@@ -332,17 +332,6 @@ data class PipelineConfig(
 ) {
 	/** The budget the atlas is packed within: [atlasBudget], else the legacy page size and padding with the default page count. */
 	fun effectiveAtlasBudget(): AtlasBudget = atlasBudget ?: AtlasBudget(atlasSize.coerceAtLeast(1), AtlasBudget.DEFAULT_MAX_PAGES, texturePadding.coerceAtLeast(0))
-
-	fun moc3ExportOptions(): org.umamo.interop.moc3.Moc3ExportOptions =
-		org.umamo.interop.moc3.Moc3ExportOptions(
-			exportHiddenParts = exportHiddenParts,
-			exportHiddenDrawables = exportHiddenDrawables,
-			exportGuideImageParts = exportGuideImageParts,
-			includePhysics = exportIncludePhysics,
-			includeUserData = exportIncludeUserData,
-			includeDisplayInfo = exportIncludeDisplayInfo,
-			pixelsPerUnitOverride = exportPixelsPerUnit?.takeIf { it > 0f },
-		)
 }
 
 data class LayerClassificationOverride(

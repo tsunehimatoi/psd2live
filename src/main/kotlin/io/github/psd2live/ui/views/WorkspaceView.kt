@@ -120,7 +120,7 @@ import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.ui.tutorial.TutorialTargetId
 import io.github.psd2live.ui.tutorial.tutorialTarget
-import org.umamo.runtime.model.Deformer
+import io.github.psd2live.rig.model.Deformer
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -339,9 +339,9 @@ private fun highlightSearchMatches(
 
 private fun buildHierarchyChildrenMaps(
 	deformers: List<Deformer>,
-	drawables: List<org.umamo.runtime.model.Drawable>,
+	drawables: List<io.github.psd2live.rig.model.Drawable>,
 	overrides: Map<String, String?>,
-): Pair<Map<String?, List<Deformer>>, Map<String?, List<org.umamo.runtime.model.Drawable>>> {
+): Pair<Map<String?, List<Deformer>>, Map<String?, List<io.github.psd2live.rig.model.Drawable>>> {
 	val deformerChildren = deformers.groupBy { d ->
 		effectiveParent(d.id.raw, d.parent?.raw, overrides)
 	}
@@ -354,9 +354,9 @@ private fun buildHierarchyChildrenMaps(
 private fun buildHierarchySearchFilter(
 	queryRaw: String,
 	deformers: List<Deformer>,
-	drawables: List<org.umamo.runtime.model.Drawable>,
+	drawables: List<io.github.psd2live.rig.model.Drawable>,
 	deformerChildren: Map<String?, List<Deformer>>,
-	drawableChildren: Map<String?, List<org.umamo.runtime.model.Drawable>>,
+	drawableChildren: Map<String?, List<io.github.psd2live.rig.model.Drawable>>,
 	overrides: Map<String, String?>,
 ): HierarchySearchFilter {
 	val query = queryRaw.trim()
@@ -431,7 +431,7 @@ private fun buildHierarchySearchFilter(
 private fun resolveCompactedChain(
 	start: Deformer,
 	deformerChildrenMap: Map<String?, List<Deformer>>,
-	drawableChildrenMap: Map<String?, List<org.umamo.runtime.model.Drawable>>,
+	drawableChildrenMap: Map<String?, List<io.github.psd2live.rig.model.Drawable>>,
 ): CompactedDeformerChain {
 	val list = mutableListOf(start)
 	var current = start
@@ -1053,7 +1053,7 @@ private fun DeformerTreeItem(
 	viewModel: PSD2LiveViewModel,
 	expandedMap: MutableMap<String, Boolean>,
 	deformerChildrenMap: Map<String?, List<Deformer>>,
-	drawableChildrenMap: Map<String?, List<org.umamo.runtime.model.Drawable>>,
+	drawableChildrenMap: Map<String?, List<io.github.psd2live.rig.model.Drawable>>,
 	treeDragState: TreeDragState,
 	containerCoordinates: LayoutCoordinates?,
 	itemBoundsMap: MutableMap<Any, ItemLayoutInfo>,
@@ -1553,7 +1553,7 @@ private fun DeformerTreeItem(
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun DrawableTreeItem(
-	drawable: org.umamo.runtime.model.Drawable,
+	drawable: io.github.psd2live.rig.model.Drawable,
 	depth: Int,
 	isLastChild: Boolean,
 	ancestorHasNextSibling: List<Boolean>,

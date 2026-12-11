@@ -2,7 +2,7 @@ package io.github.psd2live.core
 
 import io.github.psd2live.format.eval.P2lRuntime
 import io.github.psd2live.targets.runtime.P2lrt
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.ParameterId
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException

@@ -11,7 +11,8 @@ import io.github.psd2live.core.fit.FeatureTurn
 import io.github.psd2live.core.fit.HairTurn
 import io.github.psd2live.core.fit.Landmark
 import io.github.psd2live.core.fit.TurnStyle
-import org.umamo.runtime.model.Deformer
+import io.github.psd2live.rig.model.Deformer
+import io.github.psd2live.rig.model.toRig
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -287,8 +288,8 @@ class FaceTurnTest {
 			scaffold.frames, regions.mapTo(hashSetOf()) { ScaffoldHead.featureId(it.feature, it.side) }, sides, sides, marks)
 		for (feature in listOf(ScaffoldHead.Feature.EYE, ScaffoldHead.Feature.BROW)) {
 			val id = ScaffoldHead.featureId(feature, Side.NONE)
-			val original = scaffold.deformers.single { it.id == id } as Deformer.Warp
-			val actual = updated.single { it.id == id } as Deformer.Warp
+			val original = scaffold.deformers.single { it.id == id }.toRig() as Deformer.Warp
+			val actual = updated.single { it.id == id }.toRig() as Deformer.Warp
 			val grid = assertNotNull(actual.geometryGrid)
 			assertEquals(listOf("ParamAngleX", "ParamAngleY"), grid.axes.map { it.parameterId.raw })
 			val rest = grid.cells.single { cell -> cell.coordinate.indices.all { i -> grid.axes[i].keys[cell.coordinate[i]] == 0f } }

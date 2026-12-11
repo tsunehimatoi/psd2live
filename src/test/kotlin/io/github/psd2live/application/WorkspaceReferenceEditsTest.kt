@@ -85,8 +85,8 @@ class WorkspaceReferenceEditsTest {
 
 	@Test
 	fun aReferenceShowsAtAnyOfItsPointsAndOnePointIsWrittenAsBefore() {
-		val parameters = mapOf("A" to org.umamo.runtime.model.Parameter(org.umamo.runtime.model.ParameterId("A"), "A", -30f, 30f, 0f),
-			"B" to org.umamo.runtime.model.Parameter(org.umamo.runtime.model.ParameterId("B"), "B", -1f, 1f, 0f))
+		val parameters = mapOf("A" to io.github.psd2live.rig.model.Parameter(io.github.psd2live.rig.model.ParameterId("A"), "A", -30f, 30f, 0f),
+			"B" to io.github.psd2live.rig.model.Parameter(io.github.psd2live.rig.model.ParameterId("B"), "B", -1f, 1f, 0f))
 		val points = listOf(mapOf("A" to 30f), mapOf("A" to -30f, "B" to 1f))
 		assertTrue(io.github.psd2live.project.ReferencePins.shows(points, parameters) { mapOf("A" to 30f)[it] })
 		assertTrue(io.github.psd2live.project.ReferencePins.shows(points, parameters) { mapOf("A" to -30f, "B" to 1f)[it] })
@@ -112,7 +112,7 @@ class WorkspaceReferenceEditsTest {
 		assertEquals(8, mesh.mesh!!.positions.size, "A new reference uses four rectangle corners")
 		assertEquals(6, mesh.mesh!!.indices.size)
 		val part = built.rig.puppet.parts.single { it.id.raw == WorkspaceReferenceMeshes.PART_ID }
-		assertTrue(part.isSketch && org.umamo.runtime.model.OrgChild.Drawable(mesh.id) in part.children)
+		assertTrue(part.isSketch && io.github.psd2live.rig.model.OrgChild.Drawable(mesh.id) in part.children)
 		assertTrue("guide" !in built.referenceLayerIds)
 		// Given back to the model, it keeps its mesh and leaves the guide part.
 		val given = WorkspaceDocumentEdits.apply(WorkspaceDocumentOperation(WorkspaceLayoutEdits.MARK_REFERENCE, buildJsonObject {
@@ -138,7 +138,7 @@ class WorkspaceReferenceEditsTest {
                 val replayed = builder.build(current)
                 assertEquals(opacity, replayed.rig.puppet.drawables.single { replayed.rig.layerIdByDrawableId[it.id.raw] == "guide" }.opacity)
                 assertEquals(opacity, current.source.layers.single { it.id.raw == "guide" }.opacity)
-                val exported = io.github.psd2live.bridge.PuppetIr.toPuppet(io.github.psd2live.bridge.PuppetIr.toIr(replayed.rig.puppet))
+                val exported = io.github.psd2live.rig.model.RigIrMapper.fromIr(io.github.psd2live.rig.model.RigIrMapper.toIr(replayed.rig.puppet))
                 assertEquals(opacity, exported.drawables.single { it.id == replayed.rig.puppet.drawables.single { d -> replayed.rig.layerIdByDrawableId[d.id.raw] == "guide" }.id }.opacity)
                 assertTrue(current.rigEdits.authoringJournal.none { WorkspaceLayoutPreview.MESH_PREFIX in it.toString() })
                 assertEquals(current, WorkspaceReferenceOpacity.apply(current, replayed, request), "The same value is a no-op")

@@ -1,4 +1,5 @@
 package io.github.psd2live.tools
+import io.github.psd2live.rig.model.toUmamo
 
 import io.github.psd2live.document.Bounds
 import io.github.psd2live.core.CharacterAnalyzer
@@ -54,7 +55,7 @@ class RigReviewTool {
 	private fun frames(model: RigPreviewModel, clip: ReviewClips.Clip, count: Int, fps: Float, size: Int): List<BufferedImage> {
 		val puppet = model.rig.puppet
 		val available = puppet.parameters.mapTo(HashSet()) { it.id.raw }
-		val engine = PhysicsEngine(PhysicsCatalog.active(model.analysis, model.config, available, puppet), PhysicsEngine.ranges(puppet.parameters))
+		val engine = PhysicsEngine(PhysicsCatalog.active(model.analysis, model.config, available, puppet), PhysicsEngine.ranges(puppet.parameters.map { it.toUmamo() }))
 		fun known(values: Map<String, Float>) = values.filterKeys { it in available }
 		engine.settle(known(clip.values(0f)), 1f)
 		val renderer = Renderer(model, size)

@@ -5,7 +5,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import org.umamo.runtime.model.DrawableId
+import io.github.psd2live.rig.model.DrawableId
 
 /**
  * How the base generation reads a document's version 2 `art_primitive` records ([ArtPrimitiveV2]): the resolved

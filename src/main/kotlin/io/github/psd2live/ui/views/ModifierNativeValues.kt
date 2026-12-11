@@ -26,7 +26,8 @@ import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.theme.*
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.VertexGroupKind
+import io.github.psd2live.rig.model.VertexGroupKind
+import io.github.psd2live.rig.model.toUmamo
 
 /** The same native configuration controls are used before insertion and inside a persisted instance. */
 @Composable
@@ -402,12 +403,13 @@ internal fun ModifierNativeValues(type: String, config: JsonObject, state: PSD2L
                     val vertexGroups = state.previewModel?.rig?.puppet?.vertexGroups.orEmpty()
                     for (kind in listOf(VertexGroupKind.PIN, VertexGroupKind.STIFFNESS, VertexGroupKind.GOAL,
                         VertexGroupKind.MASS, VertexGroupKind.DAMPING, VertexGroupKind.WIND)) {
-                        val selected = edit.groups[kind]
+                        val umamoKind = kind.toUmamo()
+                        val selected = edit.groups[umamoKind]
                         val names = vertexGroups.filter { it.drawableId.raw in edit.targets && it.kind == kind }
                             .map { it.name }.plus(listOfNotNull(selected)).distinct()
                         choice("sim.group.${kind.jsonName}", listOf<String?>(null) + names, selected,
                             { it ?: tr("modifier.simulation.firstGroup") }) { name ->
-                            edit.copy(groups = if (name == null) edit.groups - kind else edit.groups + (kind to name)).toJson()
+                            edit.copy(groups = if (name == null) edit.groups - umamoKind else edit.groups + (umamoKind to name)).toJson()
                         }
                     }
                 }

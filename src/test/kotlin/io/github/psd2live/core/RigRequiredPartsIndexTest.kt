@@ -4,7 +4,7 @@ import io.github.psd2live.core.modifier.ModifierTarget
 import io.github.psd2live.core.modifier.RigModifierSource
 import io.github.psd2live.project.rawConfig
 import io.github.psd2live.scenario.Characters
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 import kotlin.test.*
 
 class RigRequiredPartsIndexTest {

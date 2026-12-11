@@ -2,7 +2,7 @@ package io.github.psd2live.ui.state
 
 import io.github.psd2live.core.applyTo
 import androidx.compose.runtime.Immutable
-import org.umamo.runtime.model.ParameterId
+import io.github.psd2live.rig.model.ParameterId
 
 /** The authored pose is distinct from the last evaluated preview frame. */
 @Immutable

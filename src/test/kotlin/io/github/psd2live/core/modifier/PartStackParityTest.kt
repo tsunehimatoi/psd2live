@@ -5,7 +5,7 @@ import io.github.psd2live.core.*
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.project.rawConfig
 import io.github.psd2live.scenario.Characters
-import io.github.psd2live.bridge.PuppetIr
+import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -45,7 +45,7 @@ class PartStackParityTest {
         fun evaluate(stack: RigModifierStack): io.github.psd2live.format.model.RigIR {
             val source = RigModifierSource(analysis, atlas, config.copy(rigEdits = RigEditOverlay(modifierStack = stack.toJson())),
                 ordinary.layerIdByDrawableId, materialBase = ordinary.puppet)
-            return RigModifierAlgorithms.evaluator(source, stack).evaluate(PuppetIr.toIr(ordinary.puppet), stack).rig
+            return RigModifierAlgorithms.evaluator(source, stack).evaluate(RigIrMapper.toIr(ordinary.puppet), stack).rig
         }
         val expected = evaluate(expanded)
         val actual = evaluate(folded)
@@ -69,7 +69,7 @@ class PartStackParityTest {
                 .single { it.pluginReference == installed.reference && it.type != part.type }
             val registry = RigModifierRegistry(definitions.map { if (it.type == part.type) worker.copy(type = part.type, pluginReference = null) else it })
             val result = RigModifierEvaluator(registry, resolveRasters = source::resolveRasters)
-                .evaluate(PuppetIr.toIr(ordinary.puppet), folded.copy(instances = folded.instances.map { it.copy(plugin = null) })).rig
+                .evaluate(RigIrMapper.toIr(ordinary.puppet), folded.copy(instances = folded.instances.map { it.copy(plugin = null) })).rig
             assertEquals(actual, result, "Real part worker must retain child ownership and resources")
         } finally {
             store.snapshot().forEach { ModifierPluginWorkers.stop(it.reference) }

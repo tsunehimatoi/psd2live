@@ -4,7 +4,7 @@ import io.github.psd2live.core.RigAuthoringJournal
 import io.github.psd2live.core.deletionCommand
 import io.github.psd2live.core.deletionExport
 import io.github.psd2live.core.deletionFixture
-import org.umamo.render.eval.CpuDeformationEvaluator
+import io.github.psd2live.rig.model.RigDeformationEvaluator
 import java.awt.BasicStroke
 import java.awt.Color
 import java.awt.RenderingHints
@@ -29,7 +29,7 @@ class DeformerDeletionVisualTool {
 			graphics.color = Color(24, 28, 36); graphics.fillRect(0, 0, image.width, image.height)
 			for ((panel, entry) in models.withIndex()) {
 				graphics.color = Color.WHITE; graphics.drawString(entry.first, panel * 320 + 16, 24)
-				val positions = CpuDeformationEvaluator().evaluate(entry.second, emptyMap()).worldPositions
+				val positions = RigDeformationEvaluator().evaluate(entry.second, emptyMap()).worldPositions
 				for (drawable in entry.second.drawables) {
 					val points = positions.getValue(drawable.id)
 					val shape = Path2D.Float()

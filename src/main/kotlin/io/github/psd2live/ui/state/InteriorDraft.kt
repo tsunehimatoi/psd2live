@@ -12,7 +12,7 @@ internal class InteriorDraft(effect: NativeInteriorEffect?) {
 	private var shapeValue by mutableStateOf(effect?.settings ?: InteriorSurfaceSettings())
 	private var motionValue by mutableStateOf(effect?.motion ?: InteriorMotionSettings())
 	private var guideValue by mutableStateOf(effect?.guides.orEmpty())
-	private var sourceValue by mutableStateOf(effect?.sources?.map { it.id.raw } ?: listOf("", ""))
+	private var sourceValue by mutableStateOf(effect?.sources?.map { it.id } ?: listOf("", ""))
 	var shape: InteriorSurfaceSettings
 		get() = shapeValue
 		set(value) {
@@ -56,7 +56,7 @@ internal class InteriorDraft(effect: NativeInteriorEffect?) {
 		shapeValue = effect?.settings ?: InteriorSurfaceSettings()
 		motionValue = effect?.motion ?: InteriorMotionSettings()
 		guideValue = effect?.guides.orEmpty()
-		sourceValue = effect?.sources?.map { it.id.raw } ?: listOf("", "")
+		sourceValue = effect?.sources?.map { it.id } ?: listOf("", "")
 		dirty = false
 		version++
 	}
@@ -65,7 +65,7 @@ internal class InteriorDraft(effect: NativeInteriorEffect?) {
 	private fun matches(effect: NativeInteriorEffect) =
 		shape == effect.settings && motion == effect.motion && guides == effect.guides &&
 			sources.size == effect.sources.size &&
-			sources.zip(effect.sources).all { (draft, saved) -> draft.isBlank() || draft == saved.id.raw }
+			sources.zip(effect.sources).all { (draft, saved) -> draft.isBlank() || draft == saved.id }
 
 	/**
 	 * Clean again once the values are the saved recipe's: a commit that landed after the draft moved on, or a drag put
@@ -85,6 +85,6 @@ internal class InteriorDraft(effect: NativeInteriorEffect?) {
 		shapeValue = effect?.settings ?: InteriorSurfaceSettings()
 		motionValue = effect?.motion ?: InteriorMotionSettings()
 		guideValue = effect?.guides.orEmpty()
-		sourceValue = effect?.sources?.map { it.id.raw } ?: listOf("", "")
+		sourceValue = effect?.sources?.map { it.id } ?: listOf("", "")
 	}
 }

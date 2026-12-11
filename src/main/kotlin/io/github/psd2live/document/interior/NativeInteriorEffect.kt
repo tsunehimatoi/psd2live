@@ -9,8 +9,15 @@ import java.util.Base64
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 import kotlin.math.hypot
+import io.github.psd2live.document.ParameterKind
+import io.github.psd2live.format.model.BlendBinding
+import io.github.psd2live.format.model.BlendLimit
+import io.github.psd2live.format.model.BlendLimitPoint
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.MeshShape
+import io.github.psd2live.format.model.Parameter
+import io.github.psd2live.format.model.Rgb
 import kotlinx.serialization.json.*
-import org.umamo.runtime.model.*
 
 /** What a structure line most likely is; only the author decides that a line folds the material. */
 internal enum class StructureKind {
@@ -209,7 +216,7 @@ internal constructor(
 	val sources: List<Parameter>,
 	val created: Set<String>,
 	internal val generated: List<Parameter>,
-	internal val bindings: List<BlendShapeBinding<MeshForm>>,
+	internal val bindings: List<BlendBinding<MeshShape>>,
 	val groups: List<RigPhysicsEdit>,
 	val meshStamp: String,
 	internal val guides: List<InteriorGuide>,
@@ -227,9 +234,9 @@ internal constructor(
 		val known = (sources + generated).map { it.id }.toSet()
 		require(
 			bindings.all {
-				it.parameterId in known &&
+				it.parameter in known &&
 					it.limits.all { l ->
-						l.parameterId in known &&
+						l.parameter in known &&
 							l.points.all { p -> p.value.isFinite() && p.weight in 0f..1f }
 					}
 			}
@@ -239,34 +246,34 @@ internal constructor(
 				groups.sumOf { it.outputParameters.size }
 		)
 		require(
-			groups.all { g -> g.outputParameters.all { id -> generated.any { it.id.raw == id } } }
+			groups.all { g -> g.outputParameters.all { id -> generated.any { it.id == id } } }
 		)
 
 		require(
 			bindings.isNotEmpty() &&
 				bindings.sumOf { b ->
-					b.forms.sumOf { it?.positionDeltas?.size?.toLong() ?: 0L }
+					b.shapes.sumOf { it?.deltas?.size?.toLong() ?: 0L }
 				} <= 16_000_000L
 		)
 		require(
 			bindings.all { b ->
-				b.keys.size == b.forms.size &&
-					b.neutralIndex in b.keys.indices &&
+				b.keys.size == b.shapes.size &&
+					b.neutralIndex in 0 until b.keys.size &&
 					b.keys[b.neutralIndex] == 0f &&
-					b.keys.all(Float::isFinite) &&
-					b.keys.asList().zipWithNext().all { (a, b) -> a < b }
+					(0 until b.keys.size).all { b.keys[it].isFinite() } &&
+					(0 until b.keys.size - 1).all { b.keys[it] < b.keys[it + 1] }
 			}
 		)
 	}
 
 	val parameterIds
-		get() = (sources.filter { it.id.raw in created } + generated).map { it.id.raw }
+		get() = (sources.filter { it.id in created } + generated).map { it.id }
 
 	internal val definitions
-		get() = sources.filter { it.id.raw in created } + generated
+		get() = sources.filter { it.id in created } + generated
 
 	val axes
-		get() = bindings.map { it.parameterId.raw }.distinct()
+		get() = bindings.map { it.parameter }.distinct()
 
 	internal fun enabled(value: Boolean) =
 		NativeInteriorEffect(
@@ -340,15 +347,15 @@ internal constructor(
 				JsonArray(
 					bindings.map { b ->
 						buildJsonObject {
-							put("parameter", b.parameterId.raw)
-							put("keys", floats(b.keys))
+							put("parameter", b.parameter)
+							put("keys", floats(b.keys.shared()))
 							put("neutral", b.neutralIndex)
 							put(
 								"limits",
 								JsonArray(
 									b.limits.map { l ->
 										buildJsonObject {
-											put("parameter", l.parameterId.raw)
+											put("parameter", l.parameter)
 											put(
 												"points",
 												JsonArray(
@@ -369,20 +376,20 @@ internal constructor(
 							put(
 								"forms",
 								JsonArray(
-									b.forms.map { f ->
+									b.shapes.map { f ->
 										f?.let {
 											buildJsonObject {
-												put("positions", packed(f.positionDeltas))
-												put("count", f.positionDeltas.size)
+												put("positions", packed(f.deltas.shared()))
+												put("count", f.deltas.size)
 												put("order", f.drawOrder)
 												put("opacity", f.opacity)
 												put(
 													"multiply",
 													floats(
 														floatArrayOf(
-															f.multiplyColor.red,
-															f.multiplyColor.green,
-															f.multiplyColor.blue,
+															f.multiply.red,
+															f.multiply.green,
+															f.multiply.blue,
 														)
 													),
 												)
@@ -390,9 +397,9 @@ internal constructor(
 													"screen",
 													floats(
 														floatArrayOf(
-															f.screenColor.red,
-															f.screenColor.green,
-															f.screenColor.blue,
+															f.screen.red,
+															f.screen.green,
+															f.screen.blue,
 														)
 													),
 												)
@@ -415,9 +422,9 @@ internal constructor(
 		put("enabled", enabled)
 		put("settings", NativeInteriorSettingsCodec.settingsJson(settings))
 		put("motion", motion.toJson())
-		put("parameters", JsonArray(sources.map { JsonPrimitive(it.id.raw) }))
+		put("parameters", JsonArray(sources.map { JsonPrimitive(it.id) }))
 		put("created", JsonArray(created.map(::JsonPrimitive)))
-		put("outputs", JsonArray(generated.map { JsonPrimitive(it.id.raw) }))
+		put("outputs", JsonArray(generated.map { JsonPrimitive(it.id) }))
 		put("errorPixels", errorPixels)
 		put("tolerancePixels", tolerancePixels)
 		put(
@@ -464,22 +471,22 @@ internal constructor(
 		private fun floats(a: FloatArray) = JsonArray(a.map(::JsonPrimitive))
 
 		private fun parameterJson(p: Parameter) = buildJsonObject {
-			put("id", p.id.raw)
+			put("id", p.id)
 			put("name", p.name)
 			put("min", p.min)
 			put("max", p.max)
 			put("default", p.default)
-			put("kind", p.kind.name)
+			put("kind", if (p.blend) ParameterKind.BLEND_SHAPE.name else ParameterKind.NORMAL.name)
 		}
 
 		private fun parameter(o: JsonObject) =
 			Parameter(
-				ParameterId(o.text("id")),
-				o.text("name"),
-				o.number("min"),
-				o.number("max"),
-				o.number("default"),
-				ParameterKind.valueOf(o.text("kind")),
+				id = o.text("id"),
+				name = o.text("name"),
+				min = o.number("min"),
+				max = o.number("max"),
+				default = o.number("default"),
+				blend = ParameterKind.valueOf(o.text("kind")) == ParameterKind.BLEND_SHAPE,
 			)
 
 		private fun packed(a: FloatArray): String =
@@ -507,7 +514,7 @@ internal constructor(
 		fun fromJson(o: JsonObject): NativeInteriorEffect {
 			require(o.getValue("schema").jsonPrimitive.int == 1)
 			fun color(a: JsonElement) =
-				a.jsonArray.map { it.jsonPrimitive.float }.let { ColorRgb(it[0], it[1], it[2]) }
+				a.jsonArray.map { it.jsonPrimitive.float }.let { Rgb(it[0], it[1], it[2]) }
 			val raw = o.getValue("bindings").jsonArray
 			require(raw.size in 1..16384)
 			require(
@@ -519,16 +526,16 @@ internal constructor(
 			)
 			val bindings = raw.map { e ->
 				val b = e.jsonObject
-				BlendShapeBinding(
-					ParameterId(b.text("parameter")),
-					b.getValue("keys").jsonArray.map { it.jsonPrimitive.float }.toFloatArray(),
-					b.getValue("neutral").jsonPrimitive.int,
-					b.getValue("forms").jsonArray.map { f ->
+				BlendBinding(
+					parameter = b.text("parameter"),
+					keys = Floats.wrap(b.getValue("keys").jsonArray.map { it.jsonPrimitive.float }.toFloatArray()),
+					neutralIndex = b.getValue("neutral").jsonPrimitive.int,
+					shapes = b.getValue("forms").jsonArray.map { f ->
 						if (f == JsonNull) null
 						else
 							f.jsonObject.let {
-								MeshForm(
-									unpacked(it),
+								MeshShape(
+									Floats.wrap(unpacked(it)),
 									it.number("order"),
 									it.number("opacity"),
 									color(it.getValue("multiply")),
@@ -536,13 +543,13 @@ internal constructor(
 								)
 							}
 					},
-					b.getValue("limits").jsonArray.map { l ->
+					limits = b.getValue("limits").jsonArray.map { l ->
 						l.jsonObject.let { v ->
-							BlendWeightLimit(
-								ParameterId(v.text("parameter")),
-								v.getValue("points").jsonArray.map { p ->
+							BlendLimit(
+								parameter = v.text("parameter"),
+								points = v.getValue("points").jsonArray.map { p ->
 									p.jsonArray.let {
-										BlendWeightLimitPoint(
+										BlendLimitPoint(
 											it[0].jsonPrimitive.float,
 											it[1].jsonPrimitive.float,
 										)

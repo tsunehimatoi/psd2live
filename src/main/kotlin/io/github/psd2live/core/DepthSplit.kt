@@ -5,11 +5,11 @@ import io.github.psd2live.document.WorkspaceSourceArt
 import io.github.psd2live.document.WorkspaceSourceLayer
 import io.github.psd2live.i18n.tr
 import kotlinx.serialization.json.*
-import org.umamo.edit.withDrawablesDeleted
+import io.github.psd2live.rig.edit.withDrawablesDeleted
 import io.github.psd2live.document.art.LayerId
 import io.github.psd2live.document.art.LayerRaster
 import io.github.psd2live.document.art.SourceArt
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.*
 import kotlin.math.roundToInt
 
 /** Two independently paintable slices of the same rig, welded vertex for vertex. */
@@ -154,7 +154,7 @@ internal object DepthSplit {
         }
         // The back takes the source's simulation targets, baked offsets and Glue roles.
         val identity = SourcePartitionGeometry.Plan(listOf(SourcePartitionGeometry.Piece(mesh,
-            List(mesh.vertexCount) { org.umamo.edit.VertexSource.FromOld(it) }, IntArray(mesh.vertexCount) { it })), IntArray(mesh.vertexCount))
+            List(mesh.vertexCount) { io.github.psd2live.rig.edit.VertexSource.FromOld(it) }, IntArray(mesh.vertexCount) { it })), IntArray(mesh.vertexCount))
         val simulations = SourcePartitionJournal.migrateSimulations(config.rigEdits, authored, source.id.raw, listOf(backDrawableId), identity)
         return Slices(back, front, layerId, record, orders, inherited, source.parentDeformerId?.raw, source.isVisible, simulations,
             authored, staged, slices, replaced, weld, coverage, neutral, source.id)

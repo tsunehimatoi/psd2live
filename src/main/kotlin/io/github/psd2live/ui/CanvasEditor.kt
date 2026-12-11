@@ -22,14 +22,16 @@ import io.github.psd2live.ui.utils.toImageBitmapFast
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
-import org.umamo.edit.MeshElement
-import org.umamo.edit.MeshManualOps
-import org.umamo.edit.MeshShapes
-import org.umamo.edit.MeshTopology
-import org.umamo.edit.MeshRefinementOps
+import io.github.psd2live.rig.edit.MeshElement
+import io.github.psd2live.rig.edit.MeshManualOps
+import io.github.psd2live.rig.edit.MeshShapes
+import io.github.psd2live.rig.edit.MeshTopology
+import io.github.psd2live.rig.edit.MeshRefinementOps
 import io.github.psd2live.document.art.SourceLayer
 import org.umamo.render.eval.*
-import org.umamo.runtime.model.*
+import io.github.psd2live.rig.model.buildRigDeformerWorlds
+import io.github.psd2live.rig.model.RigDeformedGeometry
+import io.github.psd2live.rig.model.*
 import java.awt.image.BufferedImage
 import kotlin.math.*
 
@@ -1970,7 +1972,7 @@ internal class CanvasEditor(
         val pose = pose.mapKeys { ParameterId(it.key) }
         targetCaches.firstOrNull { it.source === source && it.pose == pose }?.let { return it }
         val defaults = source.parameters.associate { it.id to it.default }
-        val made = TargetCache(source, pose, buildDeformerWorlds(source.deformers, { p -> pose[p] ?: defaults[p] ?: 0f }, { defaults[it] ?: 0f }))
+        val made = TargetCache(source, pose, buildRigDeformerWorlds(source.deformers, { p -> pose[p] ?: defaults[p] ?: 0f }, { defaults[it] ?: 0f }))
         targetCaches.removeAll { it.source === source }
         if (targetCaches.size >= 2) targetCaches.removeFirst()
         targetCaches.addLast(made)
@@ -4064,10 +4066,10 @@ internal class CanvasEditor(
 
     private var cachedGeometrySource: PuppetModel? = null
     private var cachedGeometryPose = emptyMap<ParameterId, Float>()
-    private var cachedGeometry: DeformedGeometry? = null
+    private var cachedGeometry: RigDeformedGeometry? = null
 
     /** Bounds of [cachedGeometry]'s drawables; the hover asks for them on every pointer move. */
-    private var cachedBoundsGeometry: DeformedGeometry? = null
+    private var cachedBoundsGeometry: RigDeformedGeometry? = null
     private var cachedBounds = emptyMap<String, Bounds>()
 
     private var cachedCornersPoints: Map<String, FloatArray>? = null
@@ -4090,7 +4092,7 @@ internal class CanvasEditor(
      * evaluation is far too much to run per caller. Keyed on the puppet the canvas is actually drawing,
      * so a gesture's preview is what gets measured, exactly as the painter measures it.
      */
-    internal fun evaluatedGeometry(): DeformedGeometry? {
+    internal fun evaluatedGeometry(): RigDeformedGeometry? {
         val drawn = drawnPreview ?: return null
         val pose = viewModel.canvasPose(state)
         if (cachedGeometrySource !== drawn.rig.puppet || cachedGeometryPose != pose) {
@@ -4576,7 +4578,7 @@ internal class CanvasEditor(
         val reflect = source.parameters.filter { KeyformMirror.reflects(source, it) }.mapTo(HashSet()) { it.id.raw }
         val pose = pose
         fun Map<String, Float>.json() = JsonObject(mapValues { JsonPrimitive(it.value) })
-        fun same(a: Map<String, Float>, b: Map<String, Float>) = a.keys == b.keys && a.all { (id, v) -> abs(v - b.getValue(id)) <= org.umamo.runtime.eval.EPS_KEY }
+        fun same(a: Map<String, Float>, b: Map<String, Float>) = a.keys == b.keys && a.all { (id, v) -> abs(v - b.getValue(id)) <= io.github.psd2live.rig.model.EPS_KEY }
         val commands = mutableListOf<JsonObject>()
         val partners = mutableListOf<String>()
         var shows: Map<String, Float>? = null
@@ -4598,7 +4600,7 @@ internal class CanvasEditor(
                     val (from, to) = if (action == KeyformMirrorAction.TO_OPPOSITE_KEY) key to opposite else opposite to key
                     commands += mirror { put("from", from.json()); put("key", to.json()) }
                     if (action == KeyformMirrorAction.TO_OPPOSITE_KEY) shows = opposite
-                    keyLabel = describeKey(source, opposite.filter { (id, v) -> key[id]?.let { abs(it - v) > org.umamo.runtime.eval.EPS_KEY } != false })
+                    keyLabel = describeKey(source, opposite.filter { (id, v) -> key[id]?.let { abs(it - v) > io.github.psd2live.rig.model.EPS_KEY } != false })
                 }
                 KeyformMirrorAction.IN_PLACE -> commands += mirror { put("from", key.json()); put("key", key.json()) }
                 KeyformMirrorAction.TO_OPPOSITE_OBJECT -> {
@@ -4607,7 +4609,7 @@ internal class CanvasEditor(
                     val opposite = runCatching { KeyformMirror.mirroredKey(source, key, partnerAxes, reflect) }.getOrNull() ?: continue
                     commands += mirror { put("destination", "${target.kind}:$partner"); put("from", key.json()) }
                     partners += partner
-                    if (opposite.any { (id, v) -> abs((pose[id] ?: parameters.getValue(id).default) - v) > org.umamo.runtime.eval.EPS_KEY }) shows = opposite
+                    if (opposite.any { (id, v) -> abs((pose[id] ?: parameters.getValue(id).default) - v) > io.github.psd2live.rig.model.EPS_KEY }) shows = opposite
                 }
                 KeyformMirrorAction.ALL_KEYS -> {
                     if (axes.none { it in reflect }) continue
@@ -4700,7 +4702,7 @@ internal class CanvasEditor(
     private fun onKey(t: CanvasTarget, key: Map<String, Float>): Boolean {
         val axes = t.geometry.axes
         if (axes.isEmpty() || key.keys != axes.mapTo(HashSet()) { it.parameterId.raw }) return false
-        return axes.all { axis -> axis.keys.any { abs(it - key.getValue(axis.parameterId.raw)) <= org.umamo.runtime.eval.EPS_KEY } }
+        return axes.all { axis -> axis.keys.any { abs(it - key.getValue(axis.parameterId.raw)) <= io.github.psd2live.rig.model.EPS_KEY } }
     }
 
     /** [keyformTarget] when its key is one of the target's keyforms. */
@@ -4736,7 +4738,7 @@ internal class CanvasEditor(
         return t.geometry.axes.filter { axis ->
             val value = key.getValue(axis.parameterId.raw)
             source.parameters.firstOrNull { it.id == axis.parameterId }?.kind == ParameterKind.NORMAL &&
-                axis.keys.any { it < value - org.umamo.runtime.eval.EPS_KEY } && axis.keys.any { it > value + org.umamo.runtime.eval.EPS_KEY }
+                axis.keys.any { it < value - io.github.psd2live.rig.model.EPS_KEY } && axis.keys.any { it > value + io.github.psd2live.rig.model.EPS_KEY }
         }.map { it.parameterId.raw }
     }
 
@@ -4876,7 +4878,7 @@ internal class CanvasEditor(
         val source = editSource ?: return 0
         return targets.sumOf { ref ->
             KeyformTools.keyformKeys(source, RigAuthoringJournal.target(source, ref)).count { key ->
-                ranges.all { (id, values) -> key[id]?.let { k -> values.any { abs(it - k) <= org.umamo.runtime.eval.EPS_KEY } } ?: true }
+                ranges.all { (id, values) -> key[id]?.let { k -> values.any { abs(it - k) <= io.github.psd2live.rig.model.EPS_KEY } } ?: true }
             }
         }
     }
@@ -5054,7 +5056,7 @@ internal class CanvasEditor(
      * Runs a topology op on the mesh selection.
      *
      * The selection afterwards is "what the op made", which the op knows and the journal does not carry -
-     * a [org.umamo.edit.TopologyOpResult] has no way back through a persisted JSON command. So the op is
+     * a [io.github.psd2live.rig.edit.TopologyOpResult] has no way back through a persisted JSON command. So the op is
      * built here first, against the same mesh the reducer will read, and its result picks the selection
      * and marks the provisional fill. It is a pure function, so the answer the reducer computes is the
      * same one; see CanvasTopology.
@@ -5646,7 +5648,7 @@ internal class CanvasEditor(
         return target(source, layer, null)?.takeIf { it.kind == "mesh" && it.id == drawableId }
     }
 
-    private var weldSource: List<org.umamo.runtime.model.Glue>? = null
+    private var weldSource: List<io.github.psd2live.rig.model.Glue>? = null
     private var weldCached = WeldGroups.EMPTY
 
     /** The model's glued points, one group per point. */
@@ -5956,7 +5958,7 @@ internal class CanvasEditor(
 
     /** Per-vertex weld weight of one mesh, for the texture wash. Null when the mesh is not glued. */
     fun glueWeights(drawableId: String): FloatArray? {
-        val id = org.umamo.runtime.model.DrawableId(drawableId)
+        val id = io.github.psd2live.rig.model.DrawableId(drawableId)
         if (model.glues.none { it.meshA == id || it.meshB == id }) return null
         val mesh = model.drawables.firstOrNull { it.id == id }?.mesh ?: return null
         return io.github.psd2live.core.glueVertexWeights(model, id, mesh.vertexCount)
@@ -6212,8 +6214,8 @@ internal class CanvasEditor(
         val geometry = evaluatedGeometry() ?: return emptyList()
         val key = "${pair.first}|${pair.second}|$glueDistance|${cachedGeometrySource?.hashCode()}|${cachedGeometryPose.hashCode()}|${model.glues.hashCode()}"
         if (key == gluePreviewKey) return gluePreviewCached
-        val idA = org.umamo.runtime.model.DrawableId(pair.first)
-        val idB = org.umamo.runtime.model.DrawableId(pair.second)
+        val idA = io.github.psd2live.rig.model.DrawableId(pair.first)
+        val idB = io.github.psd2live.rig.model.DrawableId(pair.second)
         val a = geometry.worldPositions[idA] ?: return emptyList()
         val b = geometry.worldPositions[idB] ?: return emptyList()
         val meshA = model.drawables.firstOrNull { it.id == idA }?.mesh ?: return emptyList()
@@ -7097,7 +7099,7 @@ internal class CanvasEditor(
                     if (hierarchyMode == EditHierarchyMode.DEFORM) {
                         val points = DeformPathTools.positions(path, t.geometry.points).toMutableList()
                         points[pathPoint] = dest
-                        val cmd = geometryCommand(t, DeformPathTools.deform(t.geometry.points, source.deformPaths, path.id, points, org.umamo.render.eval.DeformPathMetrics.canvasScale(source, source.drawables.single { it.id == path.drawableId })))
+                        val cmd = geometryCommand(t, DeformPathTools.deform(t.geometry.points, source.deformPaths, path.id, points, io.github.psd2live.rig.model.deformPathCanvasScaleRig(source, source.drawables.single { it.id == path.drawableId })))
                         preview = RigAuthoringJournal.apply(source, cmd)
                         pending = cmd
                     } else {

@@ -1,4 +1,5 @@
 package io.github.psd2live.tools
+import io.github.psd2live.rig.model.toRig
 
 import io.github.psd2live.application.WorkspaceDocumentOperation
 import io.github.psd2live.application.WorkspacePreviewBuilder
@@ -11,8 +12,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.umamo.format.moc3.Moc3
 import org.umamo.interop.moc3.import.Moc3Import
-import org.umamo.runtime.model.PartGroupMode
-import org.umamo.runtime.model.RuntimeTarget
+import io.github.psd2live.rig.model.PartGroupMode
+import io.github.psd2live.document.RuntimeTarget
 import java.awt.image.BufferedImage
 import java.io.File
 import kotlin.test.Test
@@ -42,10 +43,10 @@ class ShadowVisualTool {
             if (phase != "before") {
                 checkShadows(images.map { it.second })
                 if (scale == 1) {
-                    val native = Moc3Import.fromMocDocument(Moc3.read(auto.runtimeBundle.assets.single { it.path.endsWith(".moc3") }.bytes), null)
+                    val native = Moc3Import.fromMocDocument(Moc3.read(auto.runtimeBundle.assets.single { it.path.endsWith(".moc3") }.bytes), null).toRig()
                     check(native.parts.any { it.groupMode is PartGroupMode.Isolated && it.composite.maskedBy.isNotEmpty() })
                     val legacy = builder.build(generated.copy(settings = WorkspaceSettingsCodec.encode(auto.config.copy(runtimeTarget = RuntimeTarget.Cubism50))))
-                    val legacyMoc = Moc3Import.fromMocDocument(Moc3.read(legacy.runtimeBundle.assets.single { it.path.endsWith(".moc3") }.bytes), null)
+                    val legacyMoc = Moc3Import.fromMocDocument(Moc3.read(legacy.runtimeBundle.assets.single { it.path.endsWith(".moc3") }.bytes), null).toRig()
                     check(legacyMoc.parts.none { it.groupMode is PartGroupMode.Isolated })
                     check(legacyMoc.drawables.any { it.maskedBy.size >= 2 && !it.invertMask })
                 }
