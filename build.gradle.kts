@@ -102,12 +102,6 @@ dependencies {
 	runtimeOnly("org.lwjgl:lwjgl-glfw::$lwjglNatives")
 	runtimeOnly("org.lwjgl:lwjgl-stb::$lwjglNatives")
 	runtimeOnly("org.lwjgl:lwjgl-nfd::$lwjglNatives")
-	// Dear ImGui (1.92.7.1) with bundled FreeType + Docking + Multi-Viewport support
-	implementation("io.github.spair:imgui-java-binding:1.92.7.1")
-	implementation("io.github.spair:imgui-java-lwjgl3:1.92.7.1") {
-		exclude(group = "org.lwjgl", module = "lwjgl-sdl")
-	}
-	runtimeOnly("io.github.spair:imgui-java-natives-$hostOs:1.92.7.1")
 	implementation("com.github.weisj:jsvg:2.2.0")
 	implementation("com.twelvemonkeys.imageio:imageio-webp:3.13.1")
 	implementation("com.squareup.okio:okio:3.17.0")
@@ -529,7 +523,7 @@ compose.desktop {
 		mainClass = "io.github.psd2live.MainKt"
 		// Half the machine's memory rather than a fixed 8 GB: a fixed cap left no room for the canvas's native
 		// (GPU, Skia) memory on 8 and 16 GB machines, where the system killed the app instead of it running out of heap.
-		jvmArgs += listOf("-XX:MaxRAMPercentage=50", "-Dfile.encoding=UTF-8", "-Dsun.java2d.uiScale.enabled=true")
+		jvmArgs += listOf("-XX:+UseZGC", "-XX:+ZGenerational", "-XX:MaxRAMPercentage=50", "-Dfile.encoding=UTF-8", "-Dsun.java2d.uiScale.enabled=true")
 		nativeDistributions {
 			// ModelDownloader uses HttpClient. Compose's automatic
 			// runtime module scan can miss this API because it is only loaded when
