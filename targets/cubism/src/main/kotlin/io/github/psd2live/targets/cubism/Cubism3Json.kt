@@ -9,7 +9,7 @@ import io.github.psd2live.format.model.PoseIR
 import io.github.psd2live.format.model.PhysicsGroup
 import io.github.psd2live.format.model.PhysicsSource
 import kotlinx.serialization.json.Json
-import org.umamo.interop.moc3.Moc3Sidecars
+import io.github.psd2live.targets.cubism.moc3.Moc3Sidecars
 
 /**
  * motion3.json, physics3.json, exp3.json and pose3.json from the IR. The single writer of them: the editor's preview

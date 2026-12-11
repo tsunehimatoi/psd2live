@@ -1,30 +1,25 @@
 package io.github.psd2live.targets.cubism
 
-import io.github.psd2live.bridge.PuppetIr
-
 import io.github.psd2live.format.compile.*
 import io.github.psd2live.format.model.AlphaBlend
 import io.github.psd2live.format.model.Clip
-import io.github.psd2live.format.model.CurveSegment
 import io.github.psd2live.format.model.ColorBlend
-import io.github.psd2live.format.model.GroupMode
+import io.github.psd2live.format.model.CurveSegment
 import io.github.psd2live.format.model.ExpressionIR
+import io.github.psd2live.format.model.GroupMode
 import io.github.psd2live.format.model.Physics
 import io.github.psd2live.format.model.RigIR
-import org.umamo.format.moc3.Moc3
-import org.umamo.format.moc3.json.FileReferences
-import org.umamo.format.moc3.json.Model3Expression
-import org.umamo.format.moc3.json.Model3Group
-import org.umamo.format.moc3.json.Model3HitArea
-import org.umamo.format.moc3.json.Model3Json
-import org.umamo.format.moc3.json.Model3Motion
-import org.umamo.interop.ExportNotice
-import org.umamo.interop.moc3.Moc3ExportOptions
-import org.umamo.interop.moc3.Moc3Sidecars
-import org.umamo.render.canvasToParentSpaceFor
-import org.umamo.render.restMeshesToCanvasSpace
-import org.umamo.runtime.model.ParameterId
-import org.umamo.runtime.model.RuntimeFeature
+import io.github.psd2live.targets.cubism.internal.canvasToParentSpaceFor
+import io.github.psd2live.targets.cubism.internal.restMeshesToCanvasSpace
+import io.github.psd2live.targets.cubism.moc3.Moc3ExportOptions
+import io.github.psd2live.targets.cubism.moc3.Moc3Sidecars
+import io.github.psd2live.targets.cubism.moc3.format.Moc3
+import io.github.psd2live.targets.cubism.moc3.format.json.FileReferences
+import io.github.psd2live.targets.cubism.moc3.format.json.Model3Expression
+import io.github.psd2live.targets.cubism.moc3.format.json.Model3Group
+import io.github.psd2live.targets.cubism.moc3.format.json.Model3HitArea
+import io.github.psd2live.targets.cubism.moc3.format.json.Model3Json
+import io.github.psd2live.targets.cubism.moc3.format.json.Model3Motion
 
 /**
  * The Cubism runtime family: `.moc3` with its model3, physics3, motion3, exp3, pose3, cdi3, userdata3 and texture files.
@@ -61,8 +56,7 @@ public object Moc3Target : ExportTarget {
 	public fun bundle(ir: RigIR, options: ExportOptions): Moc3Sidecars.Bundle {
 		val baseName = options.baseName
 		val moc3Options = options(options)
-		val puppet = PuppetIr.toPuppet(ir)
-		val exportPuppet = restMeshesToCanvasSpace(puppet, ir.restPose.mapKeys { ParameterId(it.key) })
+		val exportIr = restMeshesToCanvasSpace(ir, ir.restPose)
 		val parameterIds = ir.parameters.mapTo(HashSet()) { it.id }
 		val textureFolder = "$baseName.${ir.textures.pages.firstOrNull()?.width ?: 0}"
 		val pages = ir.textures.pages.mapIndexed { index, page ->
@@ -93,8 +87,8 @@ public object Moc3Target : ExportTarget {
 			},
 			hitAreas = hitAreas(ir),
 		)
-		return Moc3Sidecars.bundle(exportPuppet, baseName, pages = pages, sidecars = sidecars, source = manifest,
-			canvasToParentSpace = canvasToParentSpaceFor(exportPuppet), options = moc3Options)
+		return Moc3Sidecars.bundle(exportIr, baseName, pages = pages, sidecars = sidecars, source = manifest,
+			canvasToParentSpace = canvasToParentSpaceFor(exportIr), options = moc3Options)
 	}
 
 	/** What the physics3, motion3 and exp3 texts of a bundle depend on. */

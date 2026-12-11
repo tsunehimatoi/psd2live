@@ -1,6 +1,5 @@
 package io.github.psd2live.targets.cubism
 
-import io.github.psd2live.bridge.PuppetIr
 import io.github.psd2live.format.compile.FrameSpec
 import io.github.psd2live.format.compile.PlacedRaster
 import io.github.psd2live.format.compile.PngEncoder
@@ -8,9 +7,7 @@ import io.github.psd2live.format.compile.PoseGeometry
 import io.github.psd2live.format.compile.render.IrColors
 import io.github.psd2live.format.compile.render.SoftwareRasterizer
 import io.github.psd2live.format.model.RigIR
-import org.umamo.interop.ExportNotice
-import org.umamo.interop.ExportNoticeReason
-import org.umamo.render.eval.CpuDeformationEvaluator
+import io.github.psd2live.targets.cubism.internal.IrDeformationEvaluator
 import kotlin.math.roundToInt
 
 private const val ICON_SIZE = 512
@@ -32,11 +29,11 @@ internal fun vtubeStudioIcon(ir: RigIR, notices: List<ExportNotice>): ByteArray?
 	})
 	if (drawableRig.meshes.none { it.visible && it.geometry != null } || ir.textures.pages.isEmpty()) return null
 
-	val geometry = CpuDeformationEvaluator().evaluate(PuppetIr.toPuppet(ir), emptyMap())
+	val geometry = IrDeformationEvaluator.evaluate(ir, emptyMap())
 	val pose = PoseGeometry(
 		// Convert world positions to canvas pixels (y down).
-		geometry.worldPositions.entries.associate { (id, xy) -> id.raw to FloatArray(xy.size) { if (it % 2 == 0) xy[it] else -xy[it] } },
-		geometry.opacity.mapKeys { it.key.raw }, geometry.drawOrder.mapKeys { it.key.raw },
+		geometry.worldPositions.entries.associate { (id, xy) -> id to FloatArray(xy.size) { if (it % 2 == 0) xy[it] else -xy[it] } },
+		geometry.opacity, geometry.drawOrder,
 	)
 	val rasterizer = SoftwareRasterizer(drawableRig)
 	val colors = IrColors(drawableRig)

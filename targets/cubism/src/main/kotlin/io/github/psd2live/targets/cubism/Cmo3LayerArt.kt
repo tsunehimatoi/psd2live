@@ -8,23 +8,23 @@ import io.github.psd2live.format.model.Bytes
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.format.model.SourceLayer
 import io.github.psd2live.format.model.TextureTile
-import org.umamo.format.cmo3.model.custom.CModelImage
-import org.umamo.format.cmo3.model.custom.CModelSource
-import org.umamo.format.cmo3.model.gen.CArtMeshSource
-import org.umamo.format.cmo3.model.gen.CDrawableSourceSet
-import org.umamo.format.cmo3.model.gen.CModelImageGroup
-import org.umamo.format.cmo3.model.gen.CTextureAtlas
-import org.umamo.format.cmo3.model.gen.CTextureInputExtension
-import org.umamo.format.cmo3.model.gen.CTextureInput_ModelImage
-import org.umamo.format.cmo3.model.gen.CTextureInput_TextureAtlasRegion
-import org.umamo.format.cmo3.model.gen.CTextureManager
-import org.umamo.format.cmo3.model.gen.GTransform2
-import org.umamo.format.cmo3.model.type.GVector2
-import org.umamo.format.cmo3.model.gen.ModelImageEntry
-import org.umamo.format.cmo3.model.type.CAffine
-import org.umamo.interop.cmo3.Cmo3Import
-import org.umamo.runtime.model.AtlasPlacement
-import org.umamo.runtime.model.inversePlacementAffine
+import io.github.psd2live.format.model.TilePlacement
+import io.github.psd2live.targets.cubism.cmo3.Cmo3Import
+import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelImage
+import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource
+import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CArtMeshSource
+import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CDrawableSourceSet
+import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CModelImageGroup
+import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CTextureAtlas
+import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CTextureInputExtension
+import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CTextureInput_ModelImage
+import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CTextureInput_TextureAtlasRegion
+import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CTextureManager
+import io.github.psd2live.targets.cubism.cmo3.format.model.gen.GTransform2
+import io.github.psd2live.targets.cubism.cmo3.format.model.gen.ModelImageEntry
+import io.github.psd2live.targets.cubism.cmo3.format.model.type.CAffine
+import io.github.psd2live.targets.cubism.cmo3.format.model.type.GVector2
+import io.github.psd2live.targets.cubism.internal.inversePlacementAffine
 
 /**
  * How a cmo3 holds a tile whose source raster is not its layer's canvas rectangle at one pixel per canvas unit
@@ -166,7 +166,7 @@ internal object Cmo3LayerArtLowering {
 			val entry = entries[guid] ?: continue
 			val transform = entry.materialLocalToAtlasTransform as GTransform2
 			val position = transform.position as? GVector2; val scale = transform.scale as? GVector2
-			val packing = AtlasPlacement(0, position?.x ?: 0f, position?.y ?: 0f, scale?.x ?: 1f, scale?.y ?: 1f, transform.eulerAngle)
+			val packing = TilePlacement(0, position?.x ?: 0f, position?.y ?: 0f, scale?.x ?: 1f, scale?.y ?: 1f, transform.eulerAngle)
 			val half = compose(material, inversePlacementAffine(packing) ?: continue)
 			entry.atlasLocalToCanvasTransform = affine(half)
 			regions[guid].orEmpty().forEach { it.inputImageLocalToCanvasTransform = affine(half) }

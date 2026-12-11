@@ -7,11 +7,11 @@ import io.github.psd2live.format.model.Clip
 import io.github.psd2live.format.model.CurveSegment
 import io.github.psd2live.format.model.CurveTarget
 import io.github.psd2live.format.model.RigIR
-import org.umamo.format.cmo3.Cmo3Author
-import org.umamo.format.cmo3.caff.CaffArchive
-import org.umamo.format.cmo3.caff.CaffCodec
-import org.umamo.format.cmo3.caff.CaffEntry
-import org.umamo.format.cmo3.caff.CompressOption
+import io.github.psd2live.targets.cubism.cmo3.format.Cmo3Author
+import io.github.psd2live.targets.cubism.cmo3.format.caff.CaffArchive
+import io.github.psd2live.targets.cubism.cmo3.format.caff.CaffCodec
+import io.github.psd2live.targets.cubism.cmo3.format.caff.CaffEntry
+import io.github.psd2live.targets.cubism.cmo3.format.caff.CompressOption
 import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.max
