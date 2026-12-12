@@ -193,8 +193,7 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 			invalidated.set(true)
 		}
 		val target = surface ?: return false
-		val needReason = composeRenderNeed(sizeChanged || samplesChanged || geometryChanged)
-		if (needReason != ComposeRenderNeed.NONE) {
+		if (composeNeedsRender(sizeChanged || samplesChanged || geometryChanged)) {
 			val picture: Picture = try {
 				active = true
 				val recording = recorder.beginRecording(windowRect)
@@ -209,8 +208,9 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 			}
 			try {
 				// Requests made while Compose rendered (the snapshot changes it applied first) are this frame's.
-				// If Compose reported concrete scene invalidations (not just a no-op frameClock awaiter), always replay.
-				val shouldReplay = invalidated.getAndSet(false) || image == null || needReason == ComposeRenderNeed.INVALIDATED
+				// Only replay the cached MSAA picture when SnapshotInvalidationTracker (or a forced rebuild) invalidated it,
+				// not on non-drawing pointer-event scene invalidations.
+				val shouldReplay = invalidated.getAndSet(false) || image == null
 				if (shouldReplay) {
 					pictureFrames.incrementAndGet()
 					image?.close(); image = null
@@ -318,23 +318,21 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 		@Volatile var onInvalidate: (() -> Unit)? = null
 	}
 
-	private enum class ComposeRenderNeed { NONE, AWAITERS_ONLY, INVALIDATED }
-
-	private fun composeRenderNeed(forced: Boolean): ComposeRenderNeed {
+	private fun composeNeedsRender(forced: Boolean): Boolean {
 		androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
-		if (forced || invalidated.get() || image == null) return ComposeRenderNeed.INVALIDATED
-		val scene = hookedScene ?: return ComposeRenderNeed.INVALIDATED
-		val hasInvalidations = sceneHasInvalidationsMethod ?: return ComposeRenderNeed.INVALIDATED
-		val clock = frameClock ?: return ComposeRenderNeed.INVALIDATED
-		val hasAwaiters = frameClockHasAwaitersMethod ?: return ComposeRenderNeed.INVALIDATED
-		if (!directMediator && !gpu.hasReplacedWrapper) return ComposeRenderNeed.INVALIDATED
+		if (forced) {
+			invalidated.set(true)
+			return true
+		}
+		if (invalidated.get() || image == null) return true
+		val scene = hookedScene ?: return true
+		val hasInvalidations = sceneHasInvalidationsMethod ?: return true
+		val clock = frameClock ?: return true
+		val hasAwaiters = frameClockHasAwaitersMethod ?: return true
+		if (!directMediator && !gpu.hasReplacedWrapper) return true
 		return runCatching {
-			when {
-				(hasInvalidations.invoke(scene) as Boolean) || invalidated.get() -> ComposeRenderNeed.INVALIDATED
-				hasAwaiters.invoke(clock) as Boolean -> ComposeRenderNeed.AWAITERS_ONLY
-				else -> ComposeRenderNeed.NONE
-			}
-		}.getOrDefault(ComposeRenderNeed.INVALIDATED)
+			(hasInvalidations.invoke(scene) as Boolean) || (hasAwaiters.invoke(clock) as Boolean) || invalidated.get()
+		}.getOrDefault(true)
 	}
 
 	/**

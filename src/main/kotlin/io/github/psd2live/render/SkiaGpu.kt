@@ -274,6 +274,7 @@ class WindowGpu internal constructor(
 	private val retiredCompositors = ArrayList<WindowCompositor>()
 	internal var hasReplacedWrapper = false
 	internal var skipInnerComposeRender = false
+	private var inTurn = false
 	@Volatile private var disposed = false
 	private val frameWaiters = ArrayList<kotlinx.coroutines.CancellableContinuation<Long>>()
 	private val _composited = androidx.compose.runtime.mutableStateOf(false)
@@ -322,6 +323,7 @@ class WindowGpu internal constructor(
 		val hasContext = isCurrent() || (isDisplayable && makeCurrent())
 		if (hasContext) {
 			capabilities?.let(GL::setCapabilities)
+			directContext()?.let { runCatching { it.flush() } }
 			runTasks()
 			resources.close()
 			directContext()?.let { runCatching { it.resetGLAll() } }
@@ -384,6 +386,14 @@ class WindowGpu internal constructor(
 		} else {
 			GL.setCapabilities(capabilities)
 		}
+		if (inTurn) {
+			runTasks()
+			return block(resources)
+		}
+		// Flush queued Skia GrOpsTasks while Skia's GrGLGpu state cache still matches OpenGL, before
+		// restoreDefaults() unbinds Skia's GL objects and before drawers overwrite/reallocate adopted textures.
+		skia.flush()
+		inTurn = true
 		// No glGetError here: it waits for the driver's thread where the driver has one (NVIDIA's threaded optimization,
 		// Mesa's glthread) or for the host (WSL, virtual machines). Code that checks errors clears them just before.
 		try {
@@ -391,6 +401,7 @@ class WindowGpu internal constructor(
 			runTasks()
 			return block(resources)
 		} finally {
+			inTurn = false
 			// Skia sets again whatever it uses; the next turn starts from restoreDefaults.
 			skia.resetGLAll()
 		}

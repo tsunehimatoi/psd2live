@@ -74,8 +74,6 @@ internal class GpuTarget(private val coreProfile: Boolean) {
 	fun render(skia: DirectContext, width: Int, height: Int, bottomUp: Boolean, wanted: TargetQuality = TargetQuality.NONE, presentation: io.github.psd2live.util.PresentationFrame? = null, draw: (DrawTarget) -> Unit): GpuFrame? {
 		val w = width.coerceAtLeast(1)
 		val h = height.coerceAtLeast(1)
-		// Flush pending Skia GrOpsTasks before overwriting or reallocating a texture Skia already adopted.
-		if (image != null) skia.flush()
 		drawn = null
 		ensure(w, h)
 		if (bottomUp && sceneFramebuffer == 0) createScene()
