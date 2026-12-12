@@ -120,6 +120,41 @@ interface ImageBridgeProvider {
     ): BridgeItemOutput
 }
 
+/** Severity level for live operational logs surfaced to the Asset Bridge UI. */
+enum class BridgeLogLevel {
+    INFO,
+    SUCCESS,
+    WARN,
+    ERROR,
+}
+
+/**
+ * One sanitized timestamped log entry emitted by hardware detection, runtime installation,
+ * or batch asset execution.
+ */
+data class BridgeLogEntry(
+    val timestampMs: Long = System.currentTimeMillis(),
+    val level: BridgeLogLevel,
+    val message: String,
+) {
+    /** Returns a copy whose message is guaranteed to be redacted by [AssetBridgeSecrets.redact]. */
+    fun sanitized(): BridgeLogEntry = copy(message = AssetBridgeSecrets.redact(message))
+
+    companion object {
+        fun info(message: String, timestampMs: Long = System.currentTimeMillis()): BridgeLogEntry =
+            BridgeLogEntry(timestampMs, BridgeLogLevel.INFO, AssetBridgeSecrets.redact(message))
+
+        fun success(message: String, timestampMs: Long = System.currentTimeMillis()): BridgeLogEntry =
+            BridgeLogEntry(timestampMs, BridgeLogLevel.SUCCESS, AssetBridgeSecrets.redact(message))
+
+        fun warn(message: String, timestampMs: Long = System.currentTimeMillis()): BridgeLogEntry =
+            BridgeLogEntry(timestampMs, BridgeLogLevel.WARN, AssetBridgeSecrets.redact(message))
+
+        fun error(message: String, timestampMs: Long = System.currentTimeMillis()): BridgeLogEntry =
+            BridgeLogEntry(timestampMs, BridgeLogLevel.ERROR, AssetBridgeSecrets.redact(message))
+    }
+}
+
 /** Structured error thrown by asset bridge components, with retryability and HTTP status metadata. */
 class AssetBridgeException(
     message: String,

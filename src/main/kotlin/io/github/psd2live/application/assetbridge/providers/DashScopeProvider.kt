@@ -62,7 +62,7 @@ class DashScopeProvider : ImageBridgeProvider {
         }
         val baseUrl = resolveBaseUrl(config)
         ProviderHttpSupport.validateUrl(baseUrl)?.let(errors::add)
-        val mode = config.str("modelMode") ?: MODE_WANX_SR
+        val mode = resolveModelMode(config)
         if (mode !in setOf(MODE_WANX_SR, MODE_WANX_EDIT, MODE_QWEN_EDIT, MODE_QWEN_LAYERED)) {
             errors += "Unsupported DashScope modelMode: $mode"
         }
@@ -102,7 +102,7 @@ class DashScopeProvider : ImageBridgeProvider {
 
         val baseUrl = resolveBaseUrl(config)
         val apiKey = config.str("apiKey")!!
-        val modelMode = config.str("modelMode") ?: MODE_WANX_SR
+        val modelMode = resolveModelMode(config)
         val pollInitialMs = config.int("pollIntervalMs", 1000).coerceIn(10, 10_000).toLong()
         val maxPollAttempts = config.int("maxPollAttempts", 120).coerceIn(1, 600)
         val autoAlign = config.bool("autoCorrectSmallDrift", true)
@@ -112,7 +112,8 @@ class DashScopeProvider : ImageBridgeProvider {
         val isQwen = modelMode == MODE_QWEN_EDIT || modelMode == MODE_QWEN_LAYERED
         // Wanx2.1 does not preserve alpha channel: enforce SPLIT_RGB_ALPHA_BLEED unless user explicitly overrides to CHROMA_KEY/MASK_REAPPLY.
         val alphaMode = when {
-            isQwen -> input.alphaMode ?: AlphaHandlingMode.NATIVE_RGBA
+            modelMode == MODE_QWEN_LAYERED -> input.alphaMode ?: AlphaHandlingMode.NATIVE_RGBA
+            modelMode == MODE_QWEN_EDIT -> input.alphaMode ?: AlphaHandlingMode.CHROMA_KEY_DESPILL
             input.alphaMode == AlphaHandlingMode.NATIVE_RGBA || input.alphaMode == null -> AlphaHandlingMode.SPLIT_RGB_ALPHA_BLEED
             else -> input.alphaMode
         }
@@ -354,6 +355,16 @@ class DashScopeProvider : ImageBridgeProvider {
         }
         val results = (root["output"] as? JsonObject)?.get("results") as? JsonArray
         return (results?.firstOrNull() as? JsonObject)?.get("url")?.jsonPrimitive?.contentOrNull
+    }
+
+    internal fun resolveModelMode(config: JsonObject): String {
+        config.str("modelMode")?.let { return it }
+        val modelId = config.str("modelId")?.lowercase().orEmpty()
+        return when {
+            "qwen-image-layered" in modelId -> MODE_QWEN_LAYERED
+            modelId.startsWith("qwen-image") -> MODE_QWEN_EDIT
+            else -> MODE_WANX_SR
+        }
     }
 
     internal fun resolveBaseUrl(config: JsonObject): String {

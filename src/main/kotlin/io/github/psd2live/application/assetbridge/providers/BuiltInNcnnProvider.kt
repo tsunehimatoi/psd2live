@@ -12,6 +12,7 @@ import io.github.psd2live.application.assetbridge.BridgeItemInput
 import io.github.psd2live.application.assetbridge.BridgeItemOutput
 import io.github.psd2live.application.assetbridge.ExecutionMode
 import io.github.psd2live.application.assetbridge.ImageBridgeProvider
+import io.github.psd2live.application.assetbridge.ModelEntry
 import io.github.psd2live.application.assetbridge.providers.ProviderHttpSupport.bool
 import io.github.psd2live.application.assetbridge.providers.ProviderHttpSupport.int
 import io.github.psd2live.application.assetbridge.providers.ProviderHttpSupport.str
@@ -26,9 +27,11 @@ import java.util.concurrent.TimeUnit
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
+import kotlin.math.abs
 
 /**
- * Local zero-dependency NCNN-Vulkan super-resolution provider (`realesrgan-ncnn-vulkan` & `realcugan-ncnn-vulkan`).
+ * Local zero-dependency NCNN-Vulkan super-resolution provider supporting all 3 MIT/BSD-3 engines:
+ * `realesrgan-ncnn-vulkan`, `realcugan-ncnn-vulkan`, and `waifu2x-ncnn-vulkan`.
  *
  * Executes strictly via `ProcessBuilder(List<String>)` without shell expansion, automatically retries
  * smaller Vulkan tile sizes (`0 -> 256 -> 128 -> 64`) on VRAM allocation failure, and immediately
@@ -41,7 +44,7 @@ class BuiltInNcnnProvider(
     override val isLocal: Boolean = true
     override val capabilities: BridgeCapabilities = BridgeCapabilities(
         supportedTasks = setOf(AssetTaskKind.UPSCALE),
-        supportedScales = setOf(2, 3, 4),
+        supportedScales = setOf(1, 2, 3, 4),
         supportsCustomPrompt = false,
         nativeAlpha = false,
         executionMode = ExecutionMode.LOCAL_CLI,
@@ -52,7 +55,7 @@ class BuiltInNcnnProvider(
 
     override fun validateConfig(config: JsonObject): List<String> {
         val errors = mutableListOf<String>()
-        val runtimeId = config.str("runtimeId") ?: DEFAULT_RUNTIME_ID
+        val runtimeId = resolveRuntimeId(config)
         val executableOverride = config.str("executablePath")?.let(Path::of)
         if (executableOverride != null) {
             if (!executableOverride.isRegularFile()) {
@@ -70,7 +73,7 @@ class BuiltInNcnnProvider(
 
     override suspend fun testConnection(config: JsonObject): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            val runtimeId = config.str("runtimeId") ?: DEFAULT_RUNTIME_ID
+            val runtimeId = resolveRuntimeId(config)
             val exe = resolveExecutable(config, runtimeId)
                 ?: throw AssetBridgeException("NCNN runtime '$runtimeId' is not installed yet")
             val modelId = config.str("modelId") ?: defaultModelFor(runtimeId)
@@ -87,15 +90,16 @@ class BuiltInNcnnProvider(
         checkpoint: () -> Unit,
     ): BridgeItemOutput = withContext(Dispatchers.IO) {
         checkpoint()
-        val runtimeId = config.str("runtimeId") ?: DEFAULT_RUNTIME_ID
+        val runtimeId = resolveRuntimeId(config)
         val modelId = config.str("modelId") ?: defaultModelFor(runtimeId)
         val exe = resolveExecutable(config, runtimeId)
             ?: throw AssetBridgeException("NCNN runtime '$runtimeId' is not installed")
         val modelDir = resolveModelDir(config, modelId)
         val modelMeta = installer.manifest.models.firstOrNull { it.id == modelId }
         val modelName = config.str("modelName") ?: modelMeta?.modelName ?: modelId
-        val isRealCugan = runtimeId.contains("realcugan", ignoreCase = true)
-        val denoiseLevel = config.int("denoiseLevel", 0).coerceIn(-1, 3)
+        val engineKind = classifyEngine(runtimeId)
+        val requestedDenoise = config.int("denoiseLevel", 0)
+        val effectiveDenoise = snapDenoiseLevel(requestedDenoise, modelMeta)
         val gpuId = config.str("gpuId")
         val tta = config.bool("tta", false)
         val timeoutSeconds = config.int("timeoutSeconds", 300).coerceIn(10, 3600).toLong()
@@ -135,8 +139,8 @@ class BuiltInNcnnProvider(
                     tileSize = tileSize,
                     modelDir = modelDir,
                     modelName = modelName,
-                    isRealCugan = isRealCugan,
-                    denoiseLevel = denoiseLevel,
+                    engineKind = engineKind,
+                    denoiseLevel = effectiveDenoise,
                     gpuId = gpuId,
                     tta = tta,
                 )
@@ -180,6 +184,9 @@ class BuiltInNcnnProvider(
                     put("modelId", modelId)
                     put("ncnnScale", runScale)
                     put("usedTileSize", usedTile)
+                    if (engineKind != NcnnEngineKind.REALESRGAN) {
+                        put("denoiseLevel", effectiveDenoise)
+                    }
                 },
                 warnings = finalized.warnings,
                 alignmentDriftPx = finalized.alignment.maxDriftPx,
@@ -188,6 +195,26 @@ class BuiltInNcnnProvider(
         } finally {
             deleteRecursively(workDir)
         }
+    }
+
+    internal enum class NcnnEngineKind {
+        REALESRGAN,
+        REALCUGAN,
+        WAIFU2X,
+    }
+
+    internal fun classifyEngine(runtimeId: String): NcnnEngineKind = when {
+        runtimeId.contains("realcugan", ignoreCase = true) -> NcnnEngineKind.REALCUGAN
+        runtimeId.contains("waifu2x", ignoreCase = true) -> NcnnEngineKind.WAIFU2X
+        else -> NcnnEngineKind.REALESRGAN
+    }
+
+    /** Resolves runtimeId automatically from modelId when present in the manifest, preventing model/runtime mismatch. */
+    internal fun resolveRuntimeId(config: JsonObject): String {
+        val explicitRuntime = config.str("runtimeId")
+        val modelId = config.str("modelId")
+        val modelRuntime = modelId?.let(installer::runtimeIdForModel)
+        return modelRuntime ?: explicitRuntime ?: DEFAULT_RUNTIME_ID
     }
 
     private fun resolveExecutable(config: JsonObject, runtimeId: String): Path? {
@@ -206,19 +233,34 @@ class BuiltInNcnnProvider(
         return installer.modelDirectory(modelId)
     }
 
-    private fun defaultModelFor(runtimeId: String): String =
-        if (runtimeId.contains("realcugan", ignoreCase = true)) "realcugan-se" else "realesrgan-x4plus-anime"
+    private fun defaultModelFor(runtimeId: String): String = when (classifyEngine(runtimeId)) {
+        NcnnEngineKind.REALCUGAN -> "realcugan-se"
+        NcnnEngineKind.WAIFU2X -> "waifu2x-cunet"
+        NcnnEngineKind.REALESRGAN -> "realesrgan-x4plus-anime"
+    }
 
-    private fun chooseNcnnScale(requestedScale: Int, nativeScale: Int?, supportedScales: List<Int>?): Int {
+    internal fun snapDenoiseLevel(requested: Int, modelMeta: ModelEntry?): Int {
+        val clamped = requested.coerceIn(-1, 3)
+        val allowed = modelMeta?.supportedDenoiseLevels
+        if (allowed.isNullOrEmpty()) return clamped
+        if (clamped in allowed) return clamped
+        return allowed.minByOrNull { abs(it - clamped) } ?: clamped
+    }
+
+    internal fun chooseNcnnScale(requestedScale: Int, nativeScale: Int?, supportedScales: List<Int>?): Int {
         val req = requestedScale.coerceIn(1, 4)
-        if (nativeScale != null && (supportedScales == null || req !in supportedScales)) {
-            return nativeScale.coerceIn(2, 4)
+        if (supportedScales != null && supportedScales.isNotEmpty()) {
+            if (req !in supportedScales) {
+                return (nativeScale ?: supportedScales.max()).coerceIn(1, 4)
+            }
+            if (nativeScale == 4 && req == 2 && 3 !in supportedScales) {
+                // Models like realesrgan-x4plus-anime / realesrgan-x4plus only ship 4x weights;
+                // run natively at 4x and Lanczos-3 downsample to exact 2x in finalizeOutput.
+                return 4
+            }
+            return req
         }
-        if (nativeScale == 4 && req == 2 && supportedScales != null && 3 !in supportedScales) {
-            // Models like realesrgan-x4plus-anime only ship 4x weights; run at 4x then Lanczos downsample to 2x.
-            return 4
-        }
-        return req.coerceIn(2, 4)
+        return (nativeScale ?: req).coerceIn(1, 4)
     }
 
     internal fun buildTileFallbackChain(initialTile: Int): List<Int> {
@@ -231,7 +273,7 @@ class BuiltInNcnnProvider(
         return chain.distinct()
     }
 
-    private fun buildArgv(
+    internal fun buildArgv(
         exe: Path,
         inFile: Path,
         outFile: Path,
@@ -239,7 +281,7 @@ class BuiltInNcnnProvider(
         tileSize: Int,
         modelDir: Path?,
         modelName: String,
-        isRealCugan: Boolean,
+        engineKind: NcnnEngineKind,
         denoiseLevel: Int,
         gpuId: String?,
         tta: Boolean,
@@ -252,10 +294,13 @@ class BuiltInNcnnProvider(
         if (modelDir != null) {
             add("-m"); add(modelDir.toAbsolutePath().toString())
         }
-        if (isRealCugan) {
-            add("-n"); add(denoiseLevel.toString())
-        } else {
-            add("-n"); add(modelName)
+        when (engineKind) {
+            NcnnEngineKind.REALESRGAN -> {
+                add("-n"); add(modelName)
+            }
+            NcnnEngineKind.REALCUGAN, NcnnEngineKind.WAIFU2X -> {
+                add("-n"); add(denoiseLevel.toString())
+            }
         }
         if (!gpuId.isNullOrBlank()) {
             add("-g"); add(gpuId)

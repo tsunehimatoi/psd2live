@@ -1,5 +1,5 @@
 {
-  "manifestVersion": 1,
+  "manifestVersion": 2,
   "mirrors": [
     "https://github.com",
     "https://ghfast.top/https://github.com",
@@ -16,8 +16,8 @@
             "/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-windows.zip"
           ],
           "sha256": "",
-          "bytes": 0,
-          "estimatedBytes": 40174208,
+          "bytes": 45474481,
+          "estimatedBytes": 45474481,
           "executable": "realesrgan-ncnn-vulkan.exe",
           "includesModelsDir": "models"
         },
@@ -26,8 +26,8 @@
             "/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-macos.zip"
           ],
           "sha256": "",
-          "bytes": 0,
-          "estimatedBytes": 41289412,
+          "bytes": 51817124,
+          "estimatedBytes": 51817124,
           "executable": "realesrgan-ncnn-vulkan",
           "includesModelsDir": "models"
         },
@@ -36,8 +36,8 @@
             "/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-macos.zip"
           ],
           "sha256": "",
-          "bytes": 0,
-          "estimatedBytes": 41289412,
+          "bytes": 51817124,
+          "estimatedBytes": 51817124,
           "executable": "realesrgan-ncnn-vulkan",
           "includesModelsDir": "models"
         },
@@ -46,8 +46,8 @@
             "/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-ubuntu.zip"
           ],
           "sha256": "",
-          "bytes": 0,
-          "estimatedBytes": 38912544,
+          "bytes": 46931474,
+          "estimatedBytes": 46931474,
           "executable": "realesrgan-ncnn-vulkan",
           "includesModelsDir": "models"
         }
@@ -63,8 +63,8 @@
             "/nihui/realcugan-ncnn-vulkan/releases/download/20220728/realcugan-ncnn-vulkan-20220728-windows.zip"
           ],
           "sha256": "",
-          "bytes": 0,
-          "estimatedBytes": 24576000,
+          "bytes": 45977449,
+          "estimatedBytes": 45977449,
           "executable": "realcugan-ncnn-vulkan.exe",
           "includesModelsDir": "models-se"
         },
@@ -73,8 +73,8 @@
             "/nihui/realcugan-ncnn-vulkan/releases/download/20220728/realcugan-ncnn-vulkan-20220728-macos.zip"
           ],
           "sha256": "",
-          "bytes": 0,
-          "estimatedBytes": 25165824,
+          "bytes": 51934717,
+          "estimatedBytes": 51934717,
           "executable": "realcugan-ncnn-vulkan",
           "includesModelsDir": "models-se"
         },
@@ -83,8 +83,8 @@
             "/nihui/realcugan-ncnn-vulkan/releases/download/20220728/realcugan-ncnn-vulkan-20220728-macos.zip"
           ],
           "sha256": "",
-          "bytes": 0,
-          "estimatedBytes": 25165824,
+          "bytes": 51934717,
+          "estimatedBytes": 51934717,
           "executable": "realcugan-ncnn-vulkan",
           "includesModelsDir": "models-se"
         },
@@ -93,10 +93,57 @@
             "/nihui/realcugan-ncnn-vulkan/releases/download/20220728/realcugan-ncnn-vulkan-20220728-ubuntu.zip"
           ],
           "sha256": "",
-          "bytes": 0,
-          "estimatedBytes": 23855104,
+          "bytes": 46704187,
+          "estimatedBytes": 46704187,
           "executable": "realcugan-ncnn-vulkan",
           "includesModelsDir": "models-se"
+        }
+      }
+    },
+    "waifu2x-ncnn": {
+      "version": "20250915",
+      "license": "MIT",
+      "upstreamUrl": "https://github.com/nihui/waifu2x-ncnn-vulkan",
+      "platforms": {
+        "windows-x86_64": {
+          "urls": [
+            "/nihui/waifu2x-ncnn-vulkan/releases/download/20250915/waifu2x-ncnn-vulkan-20250915-windows.zip"
+          ],
+          "sha256": "7425be94b94e4c8f37a1e433ac0e0100c43790e2c37418f4b65d8235adfbdc87",
+          "bytes": 35497352,
+          "estimatedBytes": 35497352,
+          "executable": "waifu2x-ncnn-vulkan.exe",
+          "includesModelsDir": "models-cunet"
+        },
+        "macos-arm64": {
+          "urls": [
+            "/nihui/waifu2x-ncnn-vulkan/releases/download/20250915/waifu2x-ncnn-vulkan-20250915-macos.zip"
+          ],
+          "sha256": "a5b58b239eb3aa030db5464f6759637fe412d8c07891a4346ea57f708b514d42",
+          "bytes": 41706129,
+          "estimatedBytes": 41706129,
+          "executable": "waifu2x-ncnn-vulkan",
+          "includesModelsDir": "models-cunet"
+        },
+        "macos-x86_64": {
+          "urls": [
+            "/nihui/waifu2x-ncnn-vulkan/releases/download/20250915/waifu2x-ncnn-vulkan-20250915-macos.zip"
+          ],
+          "sha256": "a5b58b239eb3aa030db5464f6759637fe412d8c07891a4346ea57f708b514d42",
+          "bytes": 41706129,
+          "estimatedBytes": 41706129,
+          "executable": "waifu2x-ncnn-vulkan",
+          "includesModelsDir": "models-cunet"
+        },
+        "linux-x86_64": {
+          "urls": [
+            "/nihui/waifu2x-ncnn-vulkan/releases/download/20250915/waifu2x-ncnn-vulkan-20250915-linux.zip"
+          ],
+          "sha256": "848e0fba55657d34da90b775b8139e9806dc754798b029f95e106ba8850a731f",
+          "bytes": 36658685,
+          "estimatedBytes": 36658685,
+          "executable": "waifu2x-ncnn-vulkan",
+          "includesModelsDir": "models-cunet"
         }
       }
     }
@@ -107,12 +154,30 @@
       "displayNameKey": "enhance.model.realesrganAnime",
       "runtimeId": "realesrgan-ncnn",
       "modelName": "realesrgan-x4plus-anime",
+      "modelSubdir": "models",
       "scales": [2, 4],
       "nativeScale": 4,
       "supportsDenoise": false,
+      "supportedDenoiseLevels": [],
       "license": "BSD-3-Clause",
       "bundledInRuntime": true,
       "bytes": 18000000,
+      "sha256": "",
+      "urls": []
+    },
+    {
+      "id": "realesrgan-x4plus",
+      "displayNameKey": "enhance.model.realesrganGeneral",
+      "runtimeId": "realesrgan-ncnn",
+      "modelName": "realesrgan-x4plus",
+      "modelSubdir": "models",
+      "scales": [2, 4],
+      "nativeScale": 4,
+      "supportsDenoise": false,
+      "supportedDenoiseLevels": [],
+      "license": "BSD-3-Clause",
+      "bundledInRuntime": true,
+      "bytes": 67000000,
       "sha256": "",
       "urls": []
     },
@@ -121,9 +186,11 @@
       "displayNameKey": "enhance.model.realesrAnimeVideo",
       "runtimeId": "realesrgan-ncnn",
       "modelName": "realesr-animevideov3",
+      "modelSubdir": "models",
       "scales": [2, 3, 4],
       "nativeScale": 4,
       "supportsDenoise": false,
+      "supportedDenoiseLevels": [],
       "license": "BSD-3-Clause",
       "bundledInRuntime": true,
       "bytes": 6000000,
@@ -135,12 +202,78 @@
       "displayNameKey": "enhance.model.realcuganSe",
       "runtimeId": "realcugan-ncnn",
       "modelName": "models-se",
+      "modelSubdir": "models-se",
       "scales": [2, 3, 4],
       "nativeScale": 2,
       "supportsDenoise": true,
+      "supportedDenoiseLevels": [-1, 0, 1, 2, 3],
       "license": "MIT",
       "bundledInRuntime": true,
       "bytes": 22000000,
+      "sha256": "",
+      "urls": []
+    },
+    {
+      "id": "realcugan-pro",
+      "displayNameKey": "enhance.model.realcuganPro",
+      "runtimeId": "realcugan-ncnn",
+      "modelName": "models-pro",
+      "modelSubdir": "models-pro",
+      "scales": [2, 3],
+      "nativeScale": 2,
+      "supportsDenoise": true,
+      "supportedDenoiseLevels": [-1, 0, 3],
+      "license": "MIT",
+      "bundledInRuntime": true,
+      "bytes": 16000000,
+      "sha256": "",
+      "urls": []
+    },
+    {
+      "id": "realcugan-nose",
+      "displayNameKey": "enhance.model.realcuganNose",
+      "runtimeId": "realcugan-ncnn",
+      "modelName": "models-nose",
+      "modelSubdir": "models-nose",
+      "scales": [2],
+      "nativeScale": 2,
+      "supportsDenoise": false,
+      "supportedDenoiseLevels": [0],
+      "license": "MIT",
+      "bundledInRuntime": true,
+      "bytes": 9000000,
+      "sha256": "",
+      "urls": []
+    },
+    {
+      "id": "waifu2x-cunet",
+      "displayNameKey": "enhance.model.waifu2xCunet",
+      "runtimeId": "waifu2x-ncnn",
+      "modelName": "models-cunet",
+      "modelSubdir": "models-cunet",
+      "scales": [1, 2],
+      "nativeScale": 2,
+      "supportsDenoise": true,
+      "supportedDenoiseLevels": [-1, 0, 1, 2, 3],
+      "license": "MIT",
+      "bundledInRuntime": true,
+      "bytes": 18000000,
+      "sha256": "",
+      "urls": []
+    },
+    {
+      "id": "waifu2x-upconv7-anime",
+      "displayNameKey": "enhance.model.waifu2xUpconv7",
+      "runtimeId": "waifu2x-ncnn",
+      "modelName": "models-upconv_7_anime_style_art_rgb",
+      "modelSubdir": "models-upconv_7_anime_style_art_rgb",
+      "scales": [1, 2],
+      "nativeScale": 2,
+      "supportsDenoise": true,
+      "supportedDenoiseLevels": [-1, 0, 1, 2, 3],
+      "license": "MIT",
+      "bundledInRuntime": true,
+      "bytes": 8000000,
       "sha256": "",
       "urls": []
     }

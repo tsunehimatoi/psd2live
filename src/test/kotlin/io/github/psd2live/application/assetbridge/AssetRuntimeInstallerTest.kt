@@ -5,6 +5,7 @@ import kotlinx.coroutines.CancellationException
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -30,15 +31,64 @@ class AssetRuntimeInstallerTest {
     }
 
     @Test
-    fun bundledManifestContainsOnlyPermissiveNcnnPackages() {
+    fun bundledManifestContainsThreePermissiveRuntimesAndEightCuratedModels() {
         val manifest = AssetRuntimeInstaller.loadBundledManifest()
-        assertTrue("realesrgan-ncnn" in manifest.runtimes)
-        assertTrue("realcugan-ncnn" in manifest.runtimes)
+        assertEquals(setOf("realesrgan-ncnn", "realcugan-ncnn", "waifu2x-ncnn"), manifest.runtimes.keys)
+
         for ((id, entry) in manifest.runtimes) {
             assertFalse("upscayl" in id.lowercase(), "AGPL upscayl must never be bundled")
             assertFalse("AGPL" in entry.license.uppercase(), "AGPL runtime must never be bundled")
             assertFalse("GPL" in entry.license.uppercase(), "GPL runtime must never be bundled")
+            for ((plat, art) in entry.platforms) {
+                assertTrue(art.bytes > 0L, "Exact byte size must be pinned for $id/$plat")
+                assertTrue(art.executable.isNotBlank(), "Executable must be declared for $id/$plat")
+            }
         }
+
+        // Verify exact official GitHub asset sizes and waifu2x verified SHA-256 digests
+        val esrgan = manifest.runtimes.getValue("realesrgan-ncnn")
+        assertEquals(45474481L, esrgan.platforms.getValue("windows-x86_64").bytes)
+        assertEquals(51817124L, esrgan.platforms.getValue("macos-arm64").bytes)
+        assertEquals(46931474L, esrgan.platforms.getValue("linux-x86_64").bytes)
+
+        val cugan = manifest.runtimes.getValue("realcugan-ncnn")
+        assertEquals(45977449L, cugan.platforms.getValue("windows-x86_64").bytes)
+        assertEquals(51934717L, cugan.platforms.getValue("macos-arm64").bytes)
+        assertEquals(46704187L, cugan.platforms.getValue("linux-x86_64").bytes)
+
+        val waifu2x = manifest.runtimes.getValue("waifu2x-ncnn")
+        assertEquals(35497352L, waifu2x.platforms.getValue("windows-x86_64").bytes)
+        assertEquals(
+            "7425be94b94e4c8f37a1e433ac0e0100c43790e2c37418f4b65d8235adfbdc87",
+            waifu2x.platforms.getValue("windows-x86_64").sha256,
+        )
+        assertEquals(41706129L, waifu2x.platforms.getValue("macos-arm64").bytes)
+        assertEquals(
+            "a5b58b239eb3aa030db5464f6759637fe412d8c07891a4346ea57f708b514d42",
+            waifu2x.platforms.getValue("macos-arm64").sha256,
+        )
+        assertEquals(36658685L, waifu2x.platforms.getValue("linux-x86_64").bytes)
+        assertEquals(
+            "848e0fba55657d34da90b775b8139e9806dc754798b029f95e106ba8850a731f",
+            waifu2x.platforms.getValue("linux-x86_64").sha256,
+        )
+
+        // Verify all 8 curated local upscaling models
+        val modelIds = manifest.models.map { it.id }
+        assertEquals(
+            listOf(
+                "realesrgan-x4plus-anime",
+                "realesrgan-x4plus",
+                "realesr-animevideov3",
+                "realcugan-se",
+                "realcugan-pro",
+                "realcugan-nose",
+                "waifu2x-cunet",
+                "waifu2x-upconv7-anime",
+            ),
+            modelIds,
+        )
+
         assertFailsWith<AssetBridgeException> {
             AssetRuntimeInstaller.requirePermissiveLicense("upscayl-ncnn", "AGPL-3.0")
         }
@@ -115,7 +165,7 @@ class AssetRuntimeInstallerTest {
     }
 
     @Test
-    fun fallsBackAcrossMirrorsAndVerifiesSha256() {
+    fun fallsBackAcrossMirrorsAndEmitsStructuredProgressAndLogs() {
         val tmpDir = Files.createTempDirectory("p2l-mirror-test-")
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val mirror1Hits = AtomicInteger(0)
@@ -125,20 +175,19 @@ class AssetRuntimeInstallerTest {
             val sha = createZip(
                 zipPath,
                 mapOf(
-                    "realesrgan-ncnn-vulkan.exe" to "fake-binary-bytes".encodeToByteArray(),
-                    "models/realesrgan-x4plus-anime.bin" to "weights".encodeToByteArray(),
+                    "waifu2x-ncnn-vulkan.exe" to "fake-binary-bytes".encodeToByteArray(),
+                    "models-cunet/scale2.0x_model.param" to "weights".encodeToByteArray(),
+                    "models-upconv_7_anime_style_art_rgb/scale2.0x_model.param" to "weights2".encodeToByteArray(),
                 ),
             )
             val zipBytes = Files.readAllBytes(zipPath)
 
-            // Mirror 1 fails with 503
             server.createContext("/m1") { ex ->
                 mirror1Hits.incrementAndGet()
                 val msg = "mirror 1 down".encodeToByteArray()
                 ex.sendResponseHeaders(503, msg.size.toLong())
                 ex.responseBody.use { it.write(msg) }
             }
-            // Mirror 2 returns valid ZIP
             server.createContext("/m2") { ex ->
                 mirror2Hits.incrementAndGet()
                 ex.responseHeaders.add("Content-Type", "application/zip")
@@ -149,42 +198,68 @@ class AssetRuntimeInstallerTest {
             val port = server.address.port
 
             val manifest = RuntimeManifest(
-                manifestVersion = 1,
+                manifestVersion = 2,
                 mirrors = listOf("http://127.0.0.1:$port/m1", "http://127.0.0.1:$port/m2"),
                 runtimes = mapOf(
-                    "realesrgan-ncnn" to RuntimeEntry(
-                        version = "20220424",
+                    "waifu2x-ncnn" to RuntimeEntry(
+                        version = "20250915",
                         license = "MIT",
                         platforms = mapOf(
                             "windows-x86_64" to PlatformArtifact(
-                                urls = listOf("/release/realesrgan.zip"),
+                                urls = listOf("/release/waifu2x.zip"),
                                 sha256 = sha,
                                 bytes = zipBytes.size.toLong(),
-                                executable = "realesrgan-ncnn-vulkan.exe",
-                                includesModelsDir = "models",
+                                executable = "waifu2x-ncnn-vulkan.exe",
+                                includesModelsDir = "models-cunet",
                             ),
                         ),
                     ),
                 ),
                 models = listOf(
                     ModelEntry(
-                        id = "realesrgan-x4plus-anime",
-                        displayNameKey = "enhance.model.realesrganAnime",
-                        runtimeId = "realesrgan-ncnn",
-                        license = "BSD-3-Clause",
+                        id = "waifu2x-cunet",
+                        displayNameKey = "enhance.model.waifu2xCunet",
+                        runtimeId = "waifu2x-ncnn",
+                        modelName = "models-cunet",
+                        modelSubdir = "models-cunet",
+                        license = "MIT",
+                        bundledInRuntime = true,
+                    ),
+                    ModelEntry(
+                        id = "waifu2x-upconv7-anime",
+                        displayNameKey = "enhance.model.waifu2xUpconv7",
+                        runtimeId = "waifu2x-ncnn",
+                        modelName = "models-upconv_7_anime_style_art_rgb",
+                        modelSubdir = "models-upconv_7_anime_style_art_rgb",
+                        license = "MIT",
                         bundledInRuntime = true,
                     ),
                 ),
             )
 
             val installer = AssetRuntimeInstaller(installRoot = tmpDir.resolve("runtime"), manifest = manifest)
-            val installedDir = installer.installRuntime("realesrgan-ncnn", platform = "windows-x86_64")
+            val phases = CopyOnWriteArrayList<RuntimeInstallPhase>()
+            val logs = CopyOnWriteArrayList<BridgeLogEntry>()
+
+            val modelDir = installer.installForModel(
+                modelId = "waifu2x-upconv7-anime",
+                platform = "windows-x86_64",
+                onInstallProgress = { phases += it.phase },
+                onLog = { logs += it },
+            )
 
             assertEquals(1, mirror1Hits.get(), "Should attempt mirror 1 first")
             assertEquals(1, mirror2Hits.get(), "Should fall back to mirror 2")
-            assertTrue(installedDir.resolve("realesrgan-ncnn-vulkan.exe").isRegularFile())
-            assertTrue(installer.isRuntimeInstalled("realesrgan-ncnn", platform = "windows-x86_64"))
-            assertNotNull(installer.modelDirectory("realesrgan-x4plus-anime", platform = "windows-x86_64"))
+            assertEquals("models-upconv_7_anime_style_art_rgb", modelDir.fileName.toString())
+            assertTrue(installer.isRuntimeInstalled("waifu2x-ncnn", platform = "windows-x86_64"))
+            assertEquals("models-cunet", installer.modelDirectory("waifu2x-cunet", platform = "windows-x86_64")?.fileName?.toString())
+            assertTrue(RuntimeInstallPhase.PROBING_MIRROR in phases)
+            assertTrue(RuntimeInstallPhase.DOWNLOADING in phases)
+            assertTrue(RuntimeInstallPhase.VERIFYING in phases)
+            assertTrue(RuntimeInstallPhase.EXTRACTING in phases)
+            assertTrue(RuntimeInstallPhase.DONE in phases)
+            assertTrue(logs.any { it.level == BridgeLogLevel.WARN }, "Should log mirror 1 fallback warning")
+            assertTrue(logs.any { it.level == BridgeLogLevel.SUCCESS }, "Should log install success")
         } finally {
             server.stop(0)
             Files.walk(tmpDir).sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
@@ -192,33 +267,106 @@ class AssetRuntimeInstallerTest {
     }
 
     @Test
-    fun unpinnedBundledManifestRefusesInstallUntilDigestPinnedOrOverridden() {
-        val tmpDir = Files.createTempDirectory("p2l-unpinned-test-")
+    fun zeroFrictionInstallAndOfflineImportWorkWithoutSha256WhenByteSizeMatchesAndRejectWrongSize() {
+        val tmpDir = Files.createTempDirectory("p2l-zero-friction-")
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         try {
-            val zip = tmpDir.resolve("runtime.zip")
-            val sha = createZip(zip, mapOf("realesrgan-ncnn-vulkan.exe" to "exe".encodeToByteArray()))
-            val installer = AssetRuntimeInstaller(installRoot = tmpDir.resolve("runtime"))
-
-            // Bundled manifest does not ship fabricated SHA-256 placeholders
-            val winArtifact = installer.manifest.runtimes.getValue("realesrgan-ncnn").platforms.getValue("windows-x86_64")
-            assertEquals("", winArtifact.sha256)
-            assertEquals(0L, winArtifact.bytes)
-            assertTrue(winArtifact.estimatedBytes > 0L)
-
-            val ex = assertFailsWith<AssetBridgeException> {
-                installer.importOfflineRuntimeZip("realesrgan-ncnn", zip, platform = "windows-x86_64")
-            }
-            assertTrue("SHA-256" in (ex.message ?: ""), "Expected missing SHA-256 error, got: ${ex.message}")
-
-            // Supplying caller-verified SHA-256 succeeds
-            val installed = installer.importOfflineRuntimeZip(
-                runtimeId = "realesrgan-ncnn",
-                zipPath = zip,
-                platform = "windows-x86_64",
-                expectedSha256Override = sha,
+            val zip = tmpDir.resolve("realcugan.zip")
+            createZip(
+                zip,
+                mapOf(
+                    "realcugan-ncnn-vulkan.exe" to "fake-cugan".encodeToByteArray(),
+                    "models-se/up2x-conservative.param" to "se".encodeToByteArray(),
+                    "models-pro/up2x-conservative.param" to "pro".encodeToByteArray(),
+                    "models-nose/up2x-no-denoise.param" to "nose".encodeToByteArray(),
+                ),
             )
-            assertTrue(installed.resolve("realesrgan-ncnn-vulkan.exe").isRegularFile())
+            val zipBytes = Files.readAllBytes(zip)
+
+            val wrongZip = tmpDir.resolve("wrong-size.zip")
+            createZip(
+                wrongZip,
+                mapOf(
+                    "realcugan-ncnn-vulkan.exe" to "fake-cugan-tampered-extra-bytes".encodeToByteArray(),
+                    "models-se/up2x-conservative.param" to "se".encodeToByteArray(),
+                ),
+            )
+
+            server.createContext("/cugan.zip") { ex ->
+                ex.responseHeaders.add("Content-Type", "application/zip")
+                ex.sendResponseHeaders(200, zipBytes.size.toLong())
+                ex.responseBody.use { it.write(zipBytes) }
+            }
+            server.start()
+
+            val manifest = RuntimeManifest(
+                manifestVersion = 2,
+                mirrors = listOf("http://127.0.0.1:${server.address.port}"),
+                runtimes = mapOf(
+                    "realcugan-ncnn" to RuntimeEntry(
+                        version = "20220728",
+                        license = "MIT",
+                        platforms = mapOf(
+                            "windows-x86_64" to PlatformArtifact(
+                                urls = listOf("/cugan.zip"),
+                                sha256 = "", // Intentionally unpinned; exact bytes must still work & be enforced!
+                                bytes = zipBytes.size.toLong(),
+                                executable = "realcugan-ncnn-vulkan.exe",
+                                includesModelsDir = "models-se",
+                            ),
+                        ),
+                    ),
+                ),
+                models = listOf(
+                    ModelEntry(
+                        id = "realcugan-se",
+                        displayNameKey = "enhance.model.realcuganSe",
+                        runtimeId = "realcugan-ncnn",
+                        modelName = "models-se",
+                        modelSubdir = "models-se",
+                        license = "MIT",
+                        bundledInRuntime = true,
+                    ),
+                    ModelEntry(
+                        id = "realcugan-pro",
+                        displayNameKey = "enhance.model.realcuganPro",
+                        runtimeId = "realcugan-ncnn",
+                        modelName = "models-pro",
+                        modelSubdir = "models-pro",
+                        license = "MIT",
+                        bundledInRuntime = true,
+                    ),
+                    ModelEntry(
+                        id = "realcugan-nose",
+                        displayNameKey = "enhance.model.realcuganNose",
+                        runtimeId = "realcugan-ncnn",
+                        modelName = "models-nose",
+                        modelSubdir = "models-nose",
+                        license = "MIT",
+                        bundledInRuntime = true,
+                    ),
+                ),
+            )
+
+            val installer = AssetRuntimeInstaller(installRoot = tmpDir.resolve("runtime1"), manifest = manifest)
+            // 1. 1-click download succeeds with empty sha256 when exact byte size matches
+            val proDir = installer.installForModel("realcugan-pro", platform = "windows-x86_64")
+            assertEquals("models-pro", proDir.fileName.toString())
+            assertEquals("models-se", installer.modelDirectory("realcugan-se", platform = "windows-x86_64")?.fileName?.toString())
+            assertEquals("models-nose", installer.modelDirectory("realcugan-nose", platform = "windows-x86_64")?.fileName?.toString())
+
+            // 2. Offline ZIP import succeeds without manual SHA-256 when byte size matches
+            val installer2 = AssetRuntimeInstaller(installRoot = tmpDir.resolve("runtime2"), manifest = manifest)
+            val imported = installer2.importOfflineRuntimeZip("realcugan-ncnn", zip, platform = "windows-x86_64")
+            assertTrue(imported.resolve("realcugan-ncnn-vulkan.exe").isRegularFile())
+
+            // 3. Offline ZIP import strictly rejects wrong byte size even when sha256 is empty
+            val sizeEx = assertFailsWith<AssetBridgeException> {
+                installer2.importOfflineRuntimeZip("realcugan-ncnn", wrongZip, platform = "windows-x86_64")
+            }
+            assertTrue("size mismatch" in (sizeEx.message ?: ""), "Expected size mismatch error, got: ${sizeEx.message}")
         } finally {
+            server.stop(0)
             Files.walk(tmpDir).sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
         }
     }
@@ -243,7 +391,7 @@ class AssetRuntimeInstallerTest {
             val port = server.address.port
 
             val manifest = RuntimeManifest(
-                manifestVersion = 1,
+                manifestVersion = 2,
                 mirrors = listOf("http://127.0.0.1:$port/m1", "http://127.0.0.1:$port/m2"),
                 runtimes = mapOf(
                     "realesrgan-ncnn" to RuntimeEntry(

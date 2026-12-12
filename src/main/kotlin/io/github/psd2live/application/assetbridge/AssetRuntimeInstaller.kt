@@ -3,7 +3,6 @@ package io.github.psd2live.application.assetbridge
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.ProxySelector
 import java.net.URI
@@ -16,6 +15,7 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermission
 import java.security.MessageDigest
 import java.time.Duration
+import java.util.ArrayDeque
 import java.util.zip.ZipFile
 import kotlin.io.path.exists
 import kotlin.io.path.fileSize
@@ -41,9 +41,9 @@ data class RuntimeEntry(
 @Serializable
 data class PlatformArtifact(
     val urls: List<String>,
-    /** Pinned upstream SHA-256 hex digest; empty string means unpinned (must be pinned or supplied by caller). */
+    /** Optional pinned upstream SHA-256 hex digest; enforced strictly whenever non-empty. */
     val sha256: String = "",
-    /** Exact verified archive byte size (0 when unpinned). */
+    /** Exact verified archive byte size; enforced strictly whenever > 0. */
     val bytes: Long = 0L,
     /** Approximate download size in bytes for UI display only (never enforced as an exact equality check). */
     val estimatedBytes: Long = 0L,
@@ -57,9 +57,11 @@ data class ModelEntry(
     val displayNameKey: String,
     val runtimeId: String,
     val modelName: String = id,
+    val modelSubdir: String? = null,
     val scales: List<Int> = listOf(2, 4),
     val nativeScale: Int = 4,
     val supportsDenoise: Boolean = false,
+    val supportedDenoiseLevels: List<Int> = emptyList(),
     val license: String,
     val bundledInRuntime: Boolean = true,
     val bytes: Long = 0L,
@@ -67,12 +69,39 @@ data class ModelEntry(
     val urls: List<String> = emptyList(),
 )
 
+/** High-level installation lifecycle phase emitted to live UI progress indicators. */
+enum class RuntimeInstallPhase {
+    DETECTING_HARDWARE,
+    PROBING_MIRROR,
+    DOWNLOADING,
+    VERIFYING,
+    EXTRACTING,
+    DONE,
+    FAILED,
+}
+
+/** Structured progress snapshot for runtime/model download, verification, and extraction. */
+data class RuntimeInstallProgress(
+    val phase: RuntimeInstallPhase,
+    val progress: Float,
+    val bytesDownloaded: Long = 0L,
+    val totalBytes: Long = 0L,
+    val speedBytesPerSec: Long = 0L,
+    val etaSeconds: Long? = null,
+    val currentMirror: String? = null,
+    val message: String = "",
+)
+
 /**
- * Multi-mirror downloader, SHA-256 verifier, Zip-Slip guard, and offline ZIP importer for
- * MIT / BSD-3 NCNN-Vulkan runtimes (`realesrgan-ncnn-vulkan` & `realcugan-ncnn-vulkan`).
+ * Multi-mirror downloader, integrity verifier, Zip-Slip guard, and offline ZIP importer for
+ * MIT / BSD-3 NCNN-Vulkan runtimes (`realesrgan-ncnn-vulkan`, `realcugan-ncnn-vulkan`, `waifu2x-ncnn-vulkan`).
  *
- * Enforces permissive license boundaries (strictly rejects AGPL/GPL packages) and keeps
- * downloaded artifacts isolated under `~/.psd2live/runtime/upscale-ncnn/`.
+ * Security & beginner-friendly verification rules:
+ * - Always enforces permissive license boundaries (strictly rejects AGPL/GPL packages).
+ * - Always enforces Zip-Slip, symlink rejection, zip-bomb limits, and presence of the expected executable.
+ * - Strictly enforces exact SHA-256 whenever `sha256` is pinned in the manifest or supplied as an override.
+ * - Strictly enforces exact byte-size match whenever `bytes > 0`.
+ * - Never blocks 1-click install or offline ZIP import merely because an upstream release has no pinned SHA-256.
  */
 class AssetRuntimeInstaller(
     val installRoot: Path = AssetBridgeConstants.defaultRuntimeDir(),
@@ -91,6 +120,10 @@ class AssetRuntimeInstaller(
             else -> "linux-x86_64"
         }
     }
+
+    /** Resolves the runtime ID owning [modelId] from [manifest], or null if unknown. */
+    fun runtimeIdForModel(modelId: String): String? =
+        manifest.models.firstOrNull { it.id == modelId }?.runtimeId
 
     fun runtimeDirectory(runtimeId: String): Path {
         val entry = manifest.runtimes[runtimeId]
@@ -114,6 +147,10 @@ class AssetRuntimeInstaller(
     fun isRuntimeInstalled(runtimeId: String, platform: String = detectCurrentPlatform()): Boolean =
         executablePath(runtimeId, platform) != null
 
+    /**
+     * Resolves the directory containing weights for [modelId], honoring `model.modelSubdir`
+     * (e.g., `models`, `models-se`, `models-pro`, `models-nose`, `models-cunet`, `models-upconv_7_anime_style_art_rgb`).
+     */
     fun modelDirectory(modelId: String, platform: String = detectCurrentPlatform()): Path? {
         val model = manifest.models.firstOrNull { it.id == modelId } ?: return null
         val dedicated = installRoot.resolve("models").resolve(model.id)
@@ -121,7 +158,9 @@ class AssetRuntimeInstaller(
         if (model.bundledInRuntime) {
             val runtimeDir = runtimeDirectory(model.runtimeId)
             val artifact = manifest.runtimes[model.runtimeId]?.platforms?.get(platform)
-            val subName = artifact?.includesModelsDir ?: "models"
+            val subName = model.modelSubdir?.takeIf { it.isNotBlank() }
+                ?: artifact?.includesModelsDir?.takeIf { it.isNotBlank() }
+                ?: "models"
             val direct = runtimeDir.resolve(subName)
             if (direct.isDirectory() && hasFiles(direct)) return direct
             if (runtimeDir.isDirectory()) {
@@ -145,7 +184,39 @@ class AssetRuntimeInstaller(
         }
     }
 
-    /** Downloads, verifies (SHA-256 + Zip-Slip), and installs [runtimeId] with multi-mirror fallback. */
+    /**
+     * 1-click beginner helper: resolves the runtime owning [modelId] and downloads/verifies/installs
+     * it automatically if not already present.
+     */
+    fun installForModel(
+        modelId: String,
+        platform: String = detectCurrentPlatform(),
+        proxyUrl: String? = null,
+        customMirrorPrefix: String? = null,
+        expectedSha256Override: String? = null,
+        onProgress: (Float, String) -> Unit = { _, _ -> },
+        checkpoint: () -> Unit = {},
+        onInstallProgress: (RuntimeInstallProgress) -> Unit = {},
+        onLog: (BridgeLogEntry) -> Unit = {},
+    ): Path {
+        val model = manifest.models.firstOrNull { it.id == modelId }
+            ?: throw AssetBridgeException("Unknown model id: $modelId")
+        requirePermissiveLicense(modelId, model.license)
+        onLog(BridgeLogEntry.info("Preparing 1-click install for model '$modelId' (runtime '${model.runtimeId}', platform '$platform')"))
+        return installModel(
+            modelId = modelId,
+            platform = platform,
+            proxyUrl = proxyUrl,
+            customMirrorPrefix = customMirrorPrefix,
+            expectedSha256Override = expectedSha256Override,
+            onProgress = onProgress,
+            checkpoint = checkpoint,
+            onInstallProgress = onInstallProgress,
+            onLog = onLog,
+        )
+    }
+
+    /** Downloads, verifies (exact byte size + optional/pinned SHA-256 + Zip-Slip + executable), and installs [runtimeId] with multi-mirror fallback. */
     fun installRuntime(
         runtimeId: String,
         platform: String = detectCurrentPlatform(),
@@ -154,6 +225,8 @@ class AssetRuntimeInstaller(
         expectedSha256Override: String? = null,
         onProgress: (Float, String) -> Unit = { _, _ -> },
         checkpoint: () -> Unit = {},
+        onInstallProgress: (RuntimeInstallProgress) -> Unit = {},
+        onLog: (BridgeLogEntry) -> Unit = {},
     ): Path {
         val entry = manifest.runtimes[runtimeId]
             ?: throw AssetBridgeException("Unknown runtime id: $runtimeId")
@@ -162,29 +235,35 @@ class AssetRuntimeInstaller(
             ?: throw AssetBridgeException("Runtime '$runtimeId' does not support platform '$platform'")
 
         val effectiveSha256 = expectedSha256Override?.trim()?.takeIf { it.isNotEmpty() } ?: artifact.sha256.trim()
-        if (effectiveSha256.isEmpty()) {
-            throw AssetBridgeException(
-                "No verified SHA-256 digest is pinned for runtime '$runtimeId' ($platform); supply expectedSha256Override or pin a verified upstream digest in runtime-manifest.json",
-            )
-        }
+        val expectedBytes = artifact.bytes.takeIf { it > 0L }
+        val displayBytes = expectedBytes ?: artifact.estimatedBytes.takeIf { it > 0L } ?: 0L
 
         val candidateUrls = buildCandidateUrls(artifact.urls, customMirrorPrefix)
         require(candidateUrls.isNotEmpty()) { "No download URLs configured for runtime '$runtimeId' ($platform)" }
+
+        onLog(
+            BridgeLogEntry.info(
+                "Installing runtime '$runtimeId' v${entry.version} ($platform, ${formatBytes(displayBytes)}, ${candidateUrls.size} mirror(s))",
+            ),
+        )
 
         val targetDir = installRoot.resolve("$runtimeId-${entry.version}")
         return downloadAndInstallZip(
             candidateUrls = candidateUrls,
             expectedSha256 = effectiveSha256,
-            expectedBytes = artifact.bytes.takeIf { it > 0L },
+            expectedBytes = expectedBytes,
+            estimatedBytes = displayBytes,
             targetDir = targetDir,
             executableName = artifact.executable,
             proxyUrl = proxyUrl,
             onProgress = onProgress,
+            onInstallProgress = onInstallProgress,
+            onLog = onLog,
             checkpoint = checkpoint,
         )
     }
 
-    /** Installs a standalone model archive if not bundled in its runtime. */
+    /** Installs a model (resolving its bundled runtime automatically or downloading a standalone archive). */
     fun installModel(
         modelId: String,
         platform: String = detectCurrentPlatform(),
@@ -193,12 +272,14 @@ class AssetRuntimeInstaller(
         expectedSha256Override: String? = null,
         onProgress: (Float, String) -> Unit = { _, _ -> },
         checkpoint: () -> Unit = {},
+        onInstallProgress: (RuntimeInstallProgress) -> Unit = {},
+        onLog: (BridgeLogEntry) -> Unit = {},
     ): Path {
         val model = manifest.models.firstOrNull { it.id == modelId }
             ?: throw AssetBridgeException("Unknown model id: $modelId")
         requirePermissiveLicense(modelId, model.license)
         if (model.bundledInRuntime && model.urls.isEmpty()) {
-            if (!isRuntimeInstalled(model.runtimeId, platform)) {
+            if (!isRuntimeInstalled(model.runtimeId, platform) || !isModelInstalled(modelId, platform)) {
                 installRuntime(
                     runtimeId = model.runtimeId,
                     platform = platform,
@@ -207,69 +288,130 @@ class AssetRuntimeInstaller(
                     expectedSha256Override = expectedSha256Override,
                     onProgress = onProgress,
                     checkpoint = checkpoint,
+                    onInstallProgress = onInstallProgress,
+                    onLog = onLog,
                 )
+            } else {
+                onLog(BridgeLogEntry.success("Model '$modelId' is already installed via runtime '${model.runtimeId}'"))
+                onInstallProgress(
+                    RuntimeInstallProgress(
+                        phase = RuntimeInstallPhase.DONE,
+                        progress = 1f,
+                        message = "Model '$modelId' ready",
+                    ),
+                )
+                onProgress(1f, "Model '$modelId' ready")
             }
             return modelDirectory(modelId, platform)
                 ?: throw AssetBridgeException("Bundled model '$modelId' directory not found after installing '${model.runtimeId}'")
         }
         val effectiveSha256 = expectedSha256Override?.trim()?.takeIf { it.isNotEmpty() } ?: model.sha256.trim()
-        if (effectiveSha256.isEmpty()) {
-            throw AssetBridgeException(
-                "No verified SHA-256 digest is pinned for model '$modelId'; supply expectedSha256Override or pin a verified upstream digest",
-            )
-        }
         val candidateUrls = buildCandidateUrls(model.urls, customMirrorPrefix)
         val targetDir = installRoot.resolve("models").resolve(model.id)
         return downloadAndInstallZip(
             candidateUrls = candidateUrls,
             expectedSha256 = effectiveSha256,
             expectedBytes = model.bytes.takeIf { it > 0L },
+            estimatedBytes = model.bytes.coerceAtLeast(0L),
             targetDir = targetDir,
             executableName = null,
             proxyUrl = proxyUrl,
             onProgress = onProgress,
+            onInstallProgress = onInstallProgress,
+            onLog = onLog,
             checkpoint = checkpoint,
         )
     }
 
     /**
-     * Imports a user-supplied offline ZIP archive after strict byte-size, SHA-256,
-     * and Zip-Slip path containment verification.
+     * Imports a user-supplied offline ZIP archive after byte-size (when > 0), optional SHA-256 (when non-empty),
+     * Zip-Slip path containment, symlink, and executable verification.
      */
     fun importOfflineZip(
         zipPath: Path,
-        expectedSha256: String,
+        expectedSha256: String = "",
         targetSubdir: String,
         expectedBytes: Long? = null,
         executableName: String? = null,
         checkpoint: () -> Unit = {},
+        onInstallProgress: (RuntimeInstallProgress) -> Unit = {},
+        onLog: (BridgeLogEntry) -> Unit = {},
     ): Path {
-        checkpoint()
-        require(zipPath.isRegularFile()) { "Offline archive not found: $zipPath" }
-        require(targetSubdir.isNotBlank() && ".." !in targetSubdir && !Path.of(targetSubdir).isAbsolute) {
-            "Invalid target subdirectory: $targetSubdir"
-        }
-        val actualBytes = zipPath.fileSize()
-        if (expectedBytes != null && expectedBytes > 0L && actualBytes != expectedBytes) {
-            throw AssetBridgeException(
-                "Offline archive size mismatch: expected $expectedBytes bytes, got $actualBytes bytes",
+        try {
+            checkpoint()
+            require(zipPath.isRegularFile()) { "Offline archive not found: $zipPath" }
+            require(targetSubdir.isNotBlank() && ".." !in targetSubdir && !Path.of(targetSubdir).isAbsolute) {
+                "Invalid target subdirectory: $targetSubdir"
+            }
+            val actualBytes = zipPath.fileSize()
+            onLog(BridgeLogEntry.info("Verifying offline archive ${zipPath.fileName} (${formatBytes(actualBytes)})"))
+            onInstallProgress(
+                RuntimeInstallProgress(
+                    phase = RuntimeInstallPhase.VERIFYING,
+                    progress = 0.25f,
+                    bytesDownloaded = actualBytes,
+                    totalBytes = expectedBytes ?: actualBytes,
+                    message = "Verifying offline archive...",
+                ),
             )
-        }
-        verifySha256(zipPath, expectedSha256, checkpoint)
+            if (expectedBytes != null && expectedBytes > 0L && actualBytes != expectedBytes) {
+                throw AssetBridgeException(
+                    "Offline archive size mismatch: expected $expectedBytes bytes, got $actualBytes bytes",
+                )
+            }
+            val trimmedSha = expectedSha256.trim()
+            if (trimmedSha.isNotEmpty()) {
+                verifySha256(zipPath, trimmedSha, checkpoint)
+                onLog(BridgeLogEntry.success("Verified SHA-256 digest (${trimmedSha.take(12)}...)"))
+            } else if (expectedBytes != null && expectedBytes > 0L) {
+                onLog(BridgeLogEntry.info("Verified exact archive size ($actualBytes bytes)"))
+            }
 
-        val destDir = installRoot.resolve(targetSubdir).normalize()
-        require(destDir.startsWith(installRoot.normalize())) { "Target directory escapes installRoot" }
-        extractAndPromote(zipPath, destDir, executableName, checkpoint)
-        return destDir
+            val destDir = installRoot.resolve(targetSubdir).normalize()
+            require(destDir.startsWith(installRoot.normalize())) { "Target directory escapes installRoot" }
+            onInstallProgress(
+                RuntimeInstallProgress(
+                    phase = RuntimeInstallPhase.EXTRACTING,
+                    progress = 0.70f,
+                    bytesDownloaded = actualBytes,
+                    totalBytes = expectedBytes ?: actualBytes,
+                    message = "Extracting archive safely...",
+                ),
+            )
+            extractAndPromote(zipPath, destDir, executableName, checkpoint)
+            onInstallProgress(
+                RuntimeInstallProgress(
+                    phase = RuntimeInstallPhase.DONE,
+                    progress = 1.0f,
+                    bytesDownloaded = actualBytes,
+                    totalBytes = expectedBytes ?: actualBytes,
+                    message = "Offline archive imported",
+                ),
+            )
+            onLog(BridgeLogEntry.success("Imported offline runtime into ${destDir.fileName}"))
+            return destDir
+        } catch (t: Throwable) {
+            if (t !is CancellationException && t !is InterruptedException) {
+                val msg = AssetBridgeSecrets.redact(t.message ?: t::class.simpleName.orEmpty())
+                onInstallProgress(RuntimeInstallProgress(phase = RuntimeInstallPhase.FAILED, progress = 0f, message = msg))
+                onLog(BridgeLogEntry.error("Offline import failed: $msg"))
+            }
+            throw t
+        }
     }
 
-    /** Imports an offline runtime ZIP using the manifest's pinned SHA-256 (or caller-verified override) and executable contract. */
+    /**
+     * Imports an offline runtime ZIP using the manifest's exact byte size, optional pinned SHA-256
+     * (or caller-verified override), permissive license check, Zip-Slip guard, and executable contract.
+     */
     fun importOfflineRuntimeZip(
         runtimeId: String,
         zipPath: Path,
         platform: String = detectCurrentPlatform(),
         expectedSha256Override: String? = null,
         checkpoint: () -> Unit = {},
+        onInstallProgress: (RuntimeInstallProgress) -> Unit = {},
+        onLog: (BridgeLogEntry) -> Unit = {},
     ): Path {
         val entry = manifest.runtimes[runtimeId]
             ?: throw AssetBridgeException("Unknown runtime id: $runtimeId")
@@ -277,11 +419,6 @@ class AssetRuntimeInstaller(
         val artifact = entry.platforms[platform]
             ?: throw AssetBridgeException("Runtime '$runtimeId' does not support platform '$platform'")
         val effectiveSha256 = expectedSha256Override?.trim()?.takeIf { it.isNotEmpty() } ?: artifact.sha256.trim()
-        if (effectiveSha256.isEmpty()) {
-            throw AssetBridgeException(
-                "No verified SHA-256 digest is pinned for runtime '$runtimeId' ($platform); provide expectedSha256Override to verify offline ZIP",
-            )
-        }
         return importOfflineZip(
             zipPath = zipPath,
             expectedSha256 = effectiveSha256,
@@ -289,6 +426,8 @@ class AssetRuntimeInstaller(
             expectedBytes = artifact.bytes.takeIf { it > 0L },
             executableName = artifact.executable,
             checkpoint = checkpoint,
+            onInstallProgress = onInstallProgress,
+            onLog = onLog,
         )
     }
 
@@ -326,10 +465,13 @@ class AssetRuntimeInstaller(
         candidateUrls: List<String>,
         expectedSha256: String,
         expectedBytes: Long?,
+        estimatedBytes: Long,
         targetDir: Path,
         executableName: String?,
         proxyUrl: String?,
         onProgress: (Float, String) -> Unit,
+        onInstallProgress: (RuntimeInstallProgress) -> Unit,
+        onLog: (BridgeLogEntry) -> Unit,
         checkpoint: () -> Unit,
     ): Path {
         Files.createDirectories(installRoot)
@@ -339,33 +481,113 @@ class AssetRuntimeInstaller(
 
         try {
             var downloaded = false
+            var downloadedBytes = 0L
+            var successfulMirror: String? = null
             for ((index, url) in candidateUrls.withIndex()) {
                 checkpoint()
-                onProgress(0.02f, "Trying mirror ${index + 1}/${candidateUrls.size}: ${URI(url).host ?: url}")
+                val mirrorHost = runCatching { URI(url).host }.getOrNull() ?: url
+                val probeMsg = "Trying mirror ${index + 1}/${candidateUrls.size}: $mirrorHost"
+                onProgress(0.02f, probeMsg)
+                onInstallProgress(
+                    RuntimeInstallProgress(
+                        phase = RuntimeInstallPhase.PROBING_MIRROR,
+                        progress = 0.02f,
+                        totalBytes = expectedBytes ?: estimatedBytes,
+                        currentMirror = mirrorHost,
+                        message = probeMsg,
+                    ),
+                )
+                onLog(BridgeLogEntry.info(probeMsg))
+
                 try {
-                    downloadToFile(client, url, tmpZip, expectedBytes, onProgress, checkpoint)
-                    verifySha256(tmpZip, expectedSha256, checkpoint)
+                    downloadedBytes = downloadToFile(
+                        client = client,
+                        url = url,
+                        mirrorHost = mirrorHost,
+                        destFile = tmpZip,
+                        expectedBytes = expectedBytes,
+                        estimatedBytes = estimatedBytes,
+                        onProgress = onProgress,
+                        onInstallProgress = onInstallProgress,
+                        onLog = onLog,
+                        checkpoint = checkpoint,
+                    )
+                    val verifyMsg = if (expectedSha256.isNotBlank()) "Verifying SHA-256 digest..." else "Verifying archive integrity..."
+                    onProgress(0.84f, verifyMsg)
+                    onInstallProgress(
+                        RuntimeInstallProgress(
+                            phase = RuntimeInstallPhase.VERIFYING,
+                            progress = 0.84f,
+                            bytesDownloaded = downloadedBytes,
+                            totalBytes = expectedBytes ?: downloadedBytes,
+                            currentMirror = mirrorHost,
+                            message = verifyMsg,
+                        ),
+                    )
+                    if (expectedSha256.isNotBlank()) {
+                        verifySha256(tmpZip, expectedSha256, checkpoint)
+                        onLog(BridgeLogEntry.success("Verified SHA-256 digest from $mirrorHost"))
+                    } else if (expectedBytes != null && expectedBytes > 0L) {
+                        onLog(BridgeLogEntry.success("Verified exact byte size ($downloadedBytes bytes) from $mirrorHost"))
+                    }
                     downloaded = true
+                    successfulMirror = mirrorHost
                     break
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: InterruptedException) {
                     throw e
                 } catch (e: Exception) {
-                    failures += "$url -> ${e.message ?: e::class.simpleName}"
+                    val reason = AssetBridgeSecrets.redact(e.message ?: e::class.simpleName.orEmpty())
+                    failures += "$mirrorHost -> $reason"
+                    onLog(BridgeLogEntry.warn("Mirror $mirrorHost failed: $reason"))
                     runCatching { Files.deleteIfExists(tmpZip) }
                 }
             }
             if (!downloaded) {
-                throw AssetBridgeException(
-                    "All ${candidateUrls.size} download mirror(s) failed: ${failures.joinToString("; ")}",
-                    retryable = true,
-                )
+                val errMsg = "All ${candidateUrls.size} download mirror(s) failed: ${failures.joinToString("; ")}"
+                onInstallProgress(RuntimeInstallProgress(phase = RuntimeInstallPhase.FAILED, progress = 0f, message = errMsg))
+                onLog(BridgeLogEntry.error(errMsg))
+                throw AssetBridgeException(errMsg, retryable = true)
             }
             onProgress(0.88f, "Extracting runtime archive")
+            onInstallProgress(
+                RuntimeInstallProgress(
+                    phase = RuntimeInstallPhase.EXTRACTING,
+                    progress = 0.88f,
+                    bytesDownloaded = downloadedBytes,
+                    totalBytes = expectedBytes ?: downloadedBytes,
+                    currentMirror = successfulMirror,
+                    message = "Extracting runtime archive...",
+                ),
+            )
+            onLog(BridgeLogEntry.info("Extracting runtime archive safely..."))
             extractAndPromote(tmpZip, targetDir, executableName, checkpoint)
             onProgress(1.0f, "Runtime installed")
+            onInstallProgress(
+                RuntimeInstallProgress(
+                    phase = RuntimeInstallPhase.DONE,
+                    progress = 1.0f,
+                    bytesDownloaded = downloadedBytes,
+                    totalBytes = expectedBytes ?: downloadedBytes,
+                    currentMirror = successfulMirror,
+                    message = "Runtime installed",
+                ),
+            )
+            onLog(BridgeLogEntry.success("Runtime installed to ${targetDir.fileName}"))
             return targetDir
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: InterruptedException) {
+            throw e
+        } catch (e: AssetBridgeException) {
+            // Already logged if from mirror failure; ensure extraction failures emit FAILED too
+            if (!failures.isNotEmpty() || e.message?.startsWith("All ") == false) {
+                val msg = AssetBridgeSecrets.redact(e.message ?: "Install failed")
+                onInstallProgress(RuntimeInstallProgress(phase = RuntimeInstallPhase.FAILED, progress = 0f, message = msg))
+                onLog(BridgeLogEntry.error(msg))
+            }
+            throw e
         } finally {
             runCatching { Files.deleteIfExists(tmpZip) }
         }
@@ -374,11 +596,15 @@ class AssetRuntimeInstaller(
     private fun downloadToFile(
         client: HttpClient,
         url: String,
+        mirrorHost: String,
         destFile: Path,
         expectedBytes: Long?,
+        estimatedBytes: Long,
         onProgress: (Float, String) -> Unit,
+        onInstallProgress: (RuntimeInstallProgress) -> Unit,
+        onLog: (BridgeLogEntry) -> Unit,
         checkpoint: () -> Unit,
-    ) {
+    ): Long {
         val request = HttpRequest.newBuilder(URI.create(url))
             .timeout(Duration.ofMillis(readTimeoutMs))
             .header("User-Agent", "PSD2Live-AssetBridge/1.0")
@@ -390,27 +616,102 @@ class AssetRuntimeInstaller(
             response.body().use { /* drain */ }
             throw AssetBridgeException("HTTP $status from $url", retryable = status >= 500 || status == 429, httpStatus = status)
         }
-        val contentLength = response.headers().firstValueAsLong("content-length").orElse(expectedBytes ?: -1L)
+        val headerLength = response.headers().firstValueAsLong("content-length").orElse(-1L)
+        val effectiveTotal = when {
+            headerLength > 0L -> headerLength
+            expectedBytes != null && expectedBytes > 0L -> expectedBytes
+            estimatedBytes > 0L -> estimatedBytes
+            else -> 0L
+        }
+        onLog(BridgeLogEntry.info("Connected to $mirrorHost (${if (effectiveTotal > 0L) formatBytes(effectiveTotal) else "unknown size"})"))
+
+        val samples = ArrayDeque<Pair<Long, Long>>() // (nanoTime, totalBytes)
+        val startNs = System.nanoTime()
+        samples.addLast(startNs to 0L)
+        var lastEmitNs = 0L
+        var nextLogPercent = 25
+
+        var total = 0L
         response.body().use { input ->
             Files.newOutputStream(destFile).use { output ->
                 val buf = ByteArray(64 * 1024)
-                var total = 0L
                 while (true) {
                     checkpoint()
                     val n = input.read(buf)
                     if (n < 0) break
                     output.write(buf, 0, n)
                     total += n
-                    if (contentLength > 0L) {
-                        val frac = (0.05f + 0.78f * (total.toDouble() / contentLength.toDouble()).coerceIn(0.0, 1.0)).toFloat()
-                        onProgress(frac, "Downloading (${total / 1024} / ${contentLength / 1024} KiB)")
+
+                    val nowNs = System.nanoTime()
+                    if (lastEmitNs == 0L || nowNs - lastEmitNs >= SPEED_SAMPLE_INTERVAL_NS) {
+                        samples.addLast(nowNs to total)
+                        while (samples.size > 2 && nowNs - samples.peekFirst().first > SPEED_WINDOW_NS) {
+                            samples.removeFirst()
+                        }
+                        val oldest = samples.peekFirst()
+                        val dtNs = (nowNs - oldest.first).coerceAtLeast(1L)
+                        val deltaBytes = (total - oldest.second).coerceAtLeast(0L)
+                        val speedBps = (deltaBytes.toDouble() * 1_000_000_000.0 / dtNs.toDouble()).toLong().coerceAtLeast(0L)
+                        val etaSec = if (effectiveTotal > total && speedBps > 0L) {
+                            ((effectiveTotal - total) / speedBps).coerceAtLeast(0L)
+                        } else {
+                            null
+                        }
+                        val frac = if (effectiveTotal > 0L) {
+                            (0.05f + 0.77f * (total.toDouble() / effectiveTotal.toDouble()).coerceIn(0.0, 1.0)).toFloat()
+                        } else {
+                            0.40f
+                        }
+                        val msg = formatDownloadMessage(total, effectiveTotal, speedBps)
+                        onProgress(frac, msg)
+                        onInstallProgress(
+                            RuntimeInstallProgress(
+                                phase = RuntimeInstallPhase.DOWNLOADING,
+                                progress = frac,
+                                bytesDownloaded = total,
+                                totalBytes = effectiveTotal,
+                                speedBytesPerSec = speedBps,
+                                etaSeconds = etaSec,
+                                currentMirror = mirrorHost,
+                                message = msg,
+                            ),
+                        )
+                        lastEmitNs = nowNs
+
+                        if (effectiveTotal > 0L) {
+                            val pct = ((total * 100L) / effectiveTotal).toInt()
+                            if (pct >= nextLogPercent && nextLogPercent <= 75) {
+                                onLog(BridgeLogEntry.info("Downloading from $mirrorHost: $pct% (${formatSpeed(speedBps)})"))
+                                nextLogPercent += 25
+                            }
+                        }
                     }
-                }
-                if (expectedBytes != null && expectedBytes > 0L && total != expectedBytes) {
-                    throw AssetBridgeException("Downloaded size mismatch: expected $expectedBytes bytes, got $total bytes")
                 }
             }
         }
+
+        // Emit final download progress sample
+        val totalElapsedNs = (System.nanoTime() - startNs).coerceAtLeast(1L)
+        val avgSpeed = (total.toDouble() * 1_000_000_000.0 / totalElapsedNs.toDouble()).toLong().coerceAtLeast(0L)
+        val finalMsg = formatDownloadMessage(total, effectiveTotal.coerceAtLeast(total), avgSpeed)
+        onProgress(0.82f, finalMsg)
+        onInstallProgress(
+            RuntimeInstallProgress(
+                phase = RuntimeInstallPhase.DOWNLOADING,
+                progress = 0.82f,
+                bytesDownloaded = total,
+                totalBytes = effectiveTotal.coerceAtLeast(total),
+                speedBytesPerSec = avgSpeed,
+                etaSeconds = 0L,
+                currentMirror = mirrorHost,
+                message = finalMsg,
+            ),
+        )
+
+        if (expectedBytes != null && expectedBytes > 0L && total != expectedBytes) {
+            throw AssetBridgeException("Downloaded size mismatch: expected $expectedBytes bytes, got $total bytes")
+        }
+        return total
     }
 
     private fun extractAndPromote(
@@ -477,6 +778,26 @@ class AssetRuntimeInstaller(
     companion object {
         private val json = Json { ignoreUnknownKeys = true }
         private val SHA256_REGEX = Regex("^[a-fA-F0-9]{64}$")
+        private const val SPEED_SAMPLE_INTERVAL_NS = 200_000_000L // ~200 ms
+        private const val SPEED_WINDOW_NS = 2_000_000_000L // 2 s rolling average
+
+        fun formatBytes(bytes: Long): String = when {
+            bytes >= 1024L * 1024L -> String.format("%.1f MB", bytes.toDouble() / (1024.0 * 1024.0))
+            bytes >= 1024L -> String.format("%.0f KB", bytes.toDouble() / 1024.0)
+            else -> "$bytes B"
+        }
+
+        fun formatSpeed(bytesPerSec: Long): String = when {
+            bytesPerSec >= 1024L * 1024L -> String.format("%.1f MB/s", bytesPerSec.toDouble() / (1024.0 * 1024.0))
+            bytesPerSec >= 1024L -> String.format("%.0f KB/s", bytesPerSec.toDouble() / 1024.0)
+            else -> "$bytesPerSec B/s"
+        }
+
+        private fun formatDownloadMessage(downloaded: Long, total: Long, speedBps: Long): String {
+            val progressPart = if (total > 0L) "${formatBytes(downloaded)} / ${formatBytes(total)}" else formatBytes(downloaded)
+            val speedPart = if (speedBps > 0L) " (${formatSpeed(speedBps)})" else ""
+            return "Downloading $progressPart$speedPart"
+        }
 
         fun loadBundledManifest(): RuntimeManifest {
             val stream = AssetRuntimeInstaller::class.java.getResourceAsStream("/assetbridge/runtime-manifest.json")

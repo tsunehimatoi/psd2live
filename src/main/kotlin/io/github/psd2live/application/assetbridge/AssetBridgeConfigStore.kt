@@ -1,5 +1,14 @@
 package io.github.psd2live.application.assetbridge
 
+import io.github.psd2live.application.assetbridge.providers.BuiltInNcnnProvider
+import io.github.psd2live.application.assetbridge.providers.ComfyUiProvider
+import io.github.psd2live.application.assetbridge.providers.DashScopeProvider
+import io.github.psd2live.application.assetbridge.providers.ExternalHttpBridgeProvider
+import io.github.psd2live.application.assetbridge.providers.GeminiNanoBananaProvider
+import io.github.psd2live.application.assetbridge.providers.GenericCliProvider
+import io.github.psd2live.application.assetbridge.providers.OpenAiCompatProvider
+import io.github.psd2live.application.assetbridge.providers.ServerlessQueueProvider
+import io.github.psd2live.application.assetbridge.providers.VolcengineArkProvider
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -38,20 +47,147 @@ data class AssetBridgeProfilesState(
         const val DEFAULT_BUILTIN_PROFILE_ID = "builtin-ncnn-default"
 
         fun defaultProfiles(): List<AssetBridgeProfile> = listOf(
-            AssetBridgeProfile(
-                id = DEFAULT_BUILTIN_PROFILE_ID,
-                name = "Built-in NCNN (Local)",
-                providerId = "builtin_ncnn",
-                config = JsonObject(
-                    mapOf(
-                        "runtimeId" to JsonPrimitive("realesrgan-ncnn"),
-                        "modelId" to JsonPrimitive("realesrgan-x4plus-anime"),
-                        "tileSize" to JsonPrimitive(0),
-                    ),
-                ),
-                isDefault = true,
-            ),
+            defaultProfileForProvider(BuiltInNcnnProvider.ID),
         )
+
+        /** Builds a clean default [AssetBridgeProfile] for any supported [providerId]. */
+        fun defaultProfileForProvider(providerId: String): AssetBridgeProfile {
+            val defaultModel = ModelCatalog.defaultForProvider(providerId)
+            return when (providerId) {
+                BuiltInNcnnProvider.ID -> AssetBridgeProfile(
+                    id = DEFAULT_BUILTIN_PROFILE_ID,
+                    name = "Built-in NCNN (Local)",
+                    providerId = BuiltInNcnnProvider.ID,
+                    config = JsonObject(
+                        mapOf(
+                            "runtimeId" to JsonPrimitive(defaultModel?.runtimeId ?: BuiltInNcnnProvider.DEFAULT_RUNTIME_ID),
+                            "modelId" to JsonPrimitive(defaultModel?.modelId ?: "realesrgan-x4plus-anime"),
+                            "tileSize" to JsonPrimitive(0),
+                            "mattingMethod" to JsonPrimitive(defaultModel?.defaultMattingId ?: MattingMethod.ALPHA_SPLIT_BLEED.id),
+                        ),
+                    ),
+                    isDefault = true,
+                )
+
+                ComfyUiProvider.ID -> AssetBridgeProfile(
+                    id = "provider-comfyui",
+                    name = "ComfyUI (Local / LAN)",
+                    providerId = ComfyUiProvider.ID,
+                    config = JsonObject(
+                        mapOf(
+                            "baseUrl" to JsonPrimitive(ComfyUiProvider.DEFAULT_BASE_URL),
+                            "modelId" to JsonPrimitive(defaultModel?.modelId ?: "seedvr2"),
+                            "mattingMethod" to JsonPrimitive(defaultModel?.defaultMattingId ?: MattingMethod.ALPHA_SPLIT_BLEED.id),
+                        ),
+                    ),
+                )
+
+                GeminiNanoBananaProvider.ID -> AssetBridgeProfile(
+                    id = "provider-gemini",
+                    name = "Gemini / Nano Banana",
+                    providerId = GeminiNanoBananaProvider.ID,
+                    config = JsonObject(
+                        mapOf(
+                            "baseUrl" to JsonPrimitive(GeminiNanoBananaProvider.DEFAULT_BASE_URL),
+                            "modelId" to JsonPrimitive(defaultModel?.modelId ?: GeminiNanoBananaProvider.DEFAULT_MODEL_ID),
+                            "endpointMode" to JsonPrimitive(GeminiNanoBananaProvider.MODE_INTERACTIONS),
+                            "mattingMethod" to JsonPrimitive(defaultModel?.defaultMattingId ?: MattingMethod.NATIVE_RGBA.id),
+                        ),
+                    ),
+                )
+
+                OpenAiCompatProvider.ID -> AssetBridgeProfile(
+                    id = "provider-openai-compat",
+                    name = "OpenAI / Compatible Relay",
+                    providerId = OpenAiCompatProvider.ID,
+                    config = JsonObject(
+                        mapOf(
+                            "baseUrl" to JsonPrimitive(OpenAiCompatProvider.DEFAULT_BASE_URL),
+                            "modelId" to JsonPrimitive(defaultModel?.modelId ?: OpenAiCompatProvider.DEFAULT_MODEL_ID),
+                            "protocolFlavor" to JsonPrimitive(OpenAiCompatProvider.FLAVOR_IMAGES_EDITS),
+                            "mattingMethod" to JsonPrimitive(defaultModel?.defaultMattingId ?: MattingMethod.NATIVE_RGBA.id),
+                        ),
+                    ),
+                )
+
+                DashScopeProvider.ID -> AssetBridgeProfile(
+                    id = "provider-alibaba-dashscope",
+                    name = "Alibaba DashScope",
+                    providerId = DashScopeProvider.ID,
+                    config = JsonObject(
+                        mapOf(
+                            "region" to JsonPrimitive(DashScopeProvider.REGION_CN),
+                            "modelId" to JsonPrimitive(defaultModel?.modelId ?: "wanx2.1-imageedit"),
+                            "modelMode" to JsonPrimitive(DashScopeProvider.MODE_WANX_SR),
+                            "mattingMethod" to JsonPrimitive(defaultModel?.defaultMattingId ?: MattingMethod.ALPHA_SPLIT_BLEED.id),
+                        ),
+                    ),
+                )
+
+                VolcengineArkProvider.ID -> AssetBridgeProfile(
+                    id = "provider-volcengine-ark",
+                    name = "Volcengine Ark / BytePlus",
+                    providerId = VolcengineArkProvider.ID,
+                    config = JsonObject(
+                        mapOf(
+                            "modelId" to JsonPrimitive(defaultModel?.modelId ?: "seedream-5-5-261028"),
+                            "mattingMethod" to JsonPrimitive(defaultModel?.defaultMattingId ?: MattingMethod.NATIVE_RGBA.id),
+                        ),
+                    ),
+                )
+
+                ServerlessQueueProvider.ID -> AssetBridgeProfile(
+                    id = "provider-serverless-queue",
+                    name = "Serverless GPU Queue",
+                    providerId = ServerlessQueueProvider.ID,
+                    config = JsonObject(
+                        mapOf(
+                            "modelId" to JsonPrimitive(defaultModel?.modelId ?: "seedvr2-cloud"),
+                            "mattingMethod" to JsonPrimitive(defaultModel?.defaultMattingId ?: MattingMethod.ALPHA_SPLIT_BLEED.id),
+                        ),
+                    ),
+                )
+
+                GenericCliProvider.ID -> AssetBridgeProfile(
+                    id = "provider-generic-cli",
+                    name = "Generic Local CLI",
+                    providerId = GenericCliProvider.ID,
+                    config = JsonObject(
+                        mapOf(
+                            "modelId" to JsonPrimitive(defaultModel?.modelId ?: "custom_cli"),
+                            "mattingMethod" to JsonPrimitive(defaultModel?.defaultMattingId ?: MattingMethod.ALPHA_SPLIT_BLEED.id),
+                        ),
+                    ),
+                )
+
+                ExternalHttpBridgeProvider.ID -> AssetBridgeProfile(
+                    id = "provider-external-http",
+                    name = "External HTTP Bridge",
+                    providerId = ExternalHttpBridgeProvider.ID,
+                    config = JsonObject(
+                        mapOf(
+                            "baseUrl" to JsonPrimitive(ExternalHttpBridgeProvider.DEFAULT_BASE_URL),
+                            "modelId" to JsonPrimitive(defaultModel?.modelId ?: "default_bridge"),
+                            "mattingMethod" to JsonPrimitive(defaultModel?.defaultMattingId ?: MattingMethod.NATIVE_RGBA.id),
+                        ),
+                    ),
+                )
+
+                else -> AssetBridgeProfile(
+                    id = "provider-${providerId.lowercase().replace(Regex("[^a-z0-9_-]"), "-")}",
+                    name = providerId,
+                    providerId = providerId,
+                    config = JsonObject(
+                        buildMap {
+                            defaultModel?.let {
+                                put("modelId", JsonPrimitive(it.modelId))
+                                put("mattingMethod", JsonPrimitive(it.defaultMattingId))
+                            }
+                        },
+                    ),
+                )
+            }
+        }
     }
 }
 
@@ -111,6 +247,36 @@ class AssetBridgeConfigStore(
         return state.profiles.firstOrNull { it.id == state.activeProfileId }
             ?: state.profiles.firstOrNull { it.isDefault }
             ?: state.profiles.first()
+    }
+
+    /**
+     * Returns an existing profile for [providerId] or auto-creates and persists a ready-to-configure
+     * default profile so selecting ANY provider in the unified dropdown works immediately without
+     * forcing the user to manually "Create a profile" first.
+     */
+    @Synchronized
+    fun ensureProfileForProvider(
+        providerId: String,
+        setActive: Boolean = true,
+    ): AssetBridgeProfile {
+        val current = load()
+        val existing = current.profiles.firstOrNull { it.id == current.activeProfileId && it.providerId == providerId }
+            ?: current.profiles.firstOrNull { it.providerId == providerId }
+        if (existing != null) {
+            if (setActive && current.activeProfileId != existing.id) {
+                save(current.copy(activeProfileId = existing.id))
+            }
+            return existing
+        }
+        val base = AssetBridgeProfilesState.defaultProfileForProvider(providerId)
+        val uniqueId = if (current.profiles.none { it.id == base.id }) base.id else "${base.id}-${current.profiles.size + 1}"
+        val created = base.copy(id = uniqueId)
+        val next = current.copy(
+            activeProfileId = if (setActive) created.id else current.activeProfileId,
+            profiles = current.profiles + created,
+        )
+        save(next)
+        return created
     }
 
     @Synchronized

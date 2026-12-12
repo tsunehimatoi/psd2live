@@ -539,4 +539,76 @@ class AssetBridgeProvidersTest {
             server.stop(0)
         }
     }
+
+    @Test
+    fun builtInNcnnBuildsCorrectArgvAndResolvesRuntimeForAllThreeEngines() {
+        val installer = AssetRuntimeInstaller()
+        val provider = BuiltInNcnnProvider(installer)
+        val fakeExe = Path.of("engine.exe")
+        val fakeIn = Path.of("in.png")
+        val fakeOut = Path.of("out.png")
+
+        // Auto-resolves runtimeId from modelId
+        assertEquals("waifu2x-ncnn", provider.resolveRuntimeId(buildJsonObject { put("modelId", "waifu2x-cunet") }))
+        assertEquals("realcugan-ncnn", provider.resolveRuntimeId(buildJsonObject { put("modelId", "realcugan-pro") }))
+        assertEquals("realesrgan-ncnn", provider.resolveRuntimeId(buildJsonObject { put("modelId", "realesrgan-x4plus") }))
+
+        // Real-ESRGAN passes -n <modelName>
+        val esrganArgv = provider.buildArgv(
+            exe = fakeExe,
+            inFile = fakeIn,
+            outFile = fakeOut,
+            scale = 4,
+            tileSize = 0,
+            modelDir = Path.of("models"),
+            modelName = "realesrgan-x4plus",
+            engineKind = BuiltInNcnnProvider.NcnnEngineKind.REALESRGAN,
+            denoiseLevel = 0,
+            gpuId = null,
+            tta = false,
+        )
+        assertTrue(esrganArgv.contains("-n") && esrganArgv[esrganArgv.indexOf("-n") + 1] == "realesrgan-x4plus")
+
+        // Real-CUGAN passes -n <denoiseLevel> and snaps pro/nose levels cleanly
+        val proMeta = installer.manifest.models.first { it.id == "realcugan-pro" }
+        val noseMeta = installer.manifest.models.first { it.id == "realcugan-nose" }
+        assertEquals(3, provider.snapDenoiseLevel(2, proMeta))
+        assertEquals(0, provider.snapDenoiseLevel(3, noseMeta))
+        val cuganArgv = provider.buildArgv(
+            exe = fakeExe,
+            inFile = fakeIn,
+            outFile = fakeOut,
+            scale = 2,
+            tileSize = 256,
+            modelDir = Path.of("models-pro"),
+            modelName = "models-pro",
+            engineKind = BuiltInNcnnProvider.NcnnEngineKind.REALCUGAN,
+            denoiseLevel = 3,
+            gpuId = "0",
+            tta = true,
+        )
+        assertEquals("3", cuganArgv[cuganArgv.indexOf("-n") + 1])
+        assertEquals("0", cuganArgv[cuganArgv.indexOf("-g") + 1])
+        assertTrue("-x" in cuganArgv)
+
+        // Waifu2x supports 1x denoise and 2x upscale with -n <denoiseLevel>
+        val waifuMeta = installer.manifest.models.first { it.id == "waifu2x-upconv7-anime" }
+        assertEquals(1, provider.chooseNcnnScale(1, waifuMeta.nativeScale, waifuMeta.scales))
+        assertEquals(2, provider.chooseNcnnScale(2, waifuMeta.nativeScale, waifuMeta.scales))
+        val waifuArgv = provider.buildArgv(
+            exe = fakeExe,
+            inFile = fakeIn,
+            outFile = fakeOut,
+            scale = 1,
+            tileSize = 64,
+            modelDir = Path.of("models-upconv_7_anime_style_art_rgb"),
+            modelName = "models-upconv_7_anime_style_art_rgb",
+            engineKind = BuiltInNcnnProvider.NcnnEngineKind.WAIFU2X,
+            denoiseLevel = 2,
+            gpuId = null,
+            tta = false,
+        )
+        assertEquals("1", waifuArgv[waifuArgv.indexOf("-s") + 1])
+        assertEquals("2", waifuArgv[waifuArgv.indexOf("-n") + 1])
+    }
 }
