@@ -8,10 +8,12 @@ import io.github.psd2live.tools.renderPng
 import io.github.psd2live.ui.views.PsdGuidePage
 import io.github.psd2live.ui.components.SplitNamesMode
 import io.github.psd2live.ui.state.AppPrompt
+import io.github.psd2live.ui.state.AppSettings
 import io.github.psd2live.ui.state.DesktopWorkspace
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.state.PsdGuideState
 import io.github.psd2live.ui.state.PsdGuideStep
+import io.github.psd2live.ui.state.PsdImportMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -211,22 +213,66 @@ class PsdGuideNavigationTest {
         return Files.write(temp.resolve("eye-white.psd"), PsdWriter.write(source.widthPx, source.heightPx, layers, source.groups))
     }
 
-    private fun withGuide(path: Path, test: suspend (PsdGuideState, PSD2LiveViewModel) -> Unit) = runBlocking {
-        withContext(Dispatchers.Main) {
-            PSD2LiveViewModel().use { vm ->
-                vm.setStateForTest(
-                    vm.state.value.copy(
-                        atlasSize = 512,
-                        mutedPrompts = vm.state.value.mutedPrompts - AppPrompt.PSD_IMPORT_GUIDE - AppPrompt.MESH_SPLITS_ON_IMPORT,
-                    ),
-                )
-                DesktopWorkspace(vm, temp.resolve("store")).use { workspace ->
-                    vm.attachWorkspace(workspace)
-                    vm.openPsdGuide(path)
-                    settled(vm.psdGuide)
-                    test(vm.psdGuide, vm)
+    @Test fun mutingIndividualGuideStepsSkipsThemAndPreparesPresetAutomatically() {
+        val path = Characters.eyesPsd(temp)
+        val previousMode = AppSettings.psdImportMode
+        AppSettings.psdImportMode = PsdImportMode.AUTO
+        try {
+            runBlocking {
+                withContext(Dispatchers.Main) {
+                    PSD2LiveViewModel().use { vm ->
+                        vm.setStateForTest(
+                            vm.state.value.copy(
+                                atlasSize = 512,
+                                mutedPrompts = setOf(
+                                    AppPrompt.PSD_GUIDE_MODE_STEP,
+                                    AppPrompt.PSD_GUIDE_STEP_SPLIT,
+                                    AppPrompt.PSD_GUIDE_STEP_BINDING,
+                                ),
+                            ),
+                        )
+                        DesktopWorkspace(vm, temp.resolve("store-muted")).use { workspace ->
+                            vm.attachWorkspace(workspace)
+                            vm.openPsdGuide(path)
+                            settled(vm.psdGuide)
+                            assertEquals(PsdGuideStep.PRESET, vm.psdGuide.step)
+                            assertEquals(listOf(PsdGuideStep.PRESET, PsdGuideStep.FACE), vm.psdGuide.steps)
+                            assertNotNull(vm.psdGuide.preset)
+                            assertNotNull(vm.psdGuide.finalCandidate)
+                        }
+                    }
                 }
             }
+        } finally {
+            AppSettings.psdImportMode = previousMode
+        }
+    }
+
+    private fun withGuide(path: Path, test: suspend (PsdGuideState, PSD2LiveViewModel) -> Unit) = runBlocking {
+        val previousMode = AppSettings.psdImportMode
+        AppSettings.psdImportMode = PsdImportMode.AUTO
+        try {
+            withContext(Dispatchers.Main) {
+                PSD2LiveViewModel().use { vm ->
+                    vm.setStateForTest(
+                        vm.state.value.copy(
+                            atlasSize = 512,
+                            mutedPrompts = (vm.state.value.mutedPrompts - AppPrompt.PSD_IMPORT_GUIDE -
+                                AppPrompt.PSD_GUIDE_STEP_SPLIT - AppPrompt.PSD_GUIDE_STEP_BINDING -
+                                AppPrompt.PSD_GUIDE_STEP_PRESET - AppPrompt.PSD_GUIDE_STEP_FACE -
+                                AppPrompt.MESH_SPLITS_ON_IMPORT) + AppPrompt.PSD_GUIDE_MODE_STEP,
+                        ),
+                    )
+                    DesktopWorkspace(vm, temp.resolve("store")).use { workspace ->
+                        vm.attachWorkspace(workspace)
+                        vm.openPsdGuide(path)
+                        settled(vm.psdGuide)
+                        test(vm.psdGuide, vm)
+                    }
+                }
+            }
+        } finally {
+            AppSettings.psdImportMode = previousMode
         }
     }
 

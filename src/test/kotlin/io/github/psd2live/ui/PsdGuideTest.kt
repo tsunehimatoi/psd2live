@@ -85,8 +85,10 @@ class PsdGuideTest {
             taskProgress(vm.state.value, null, guide = guide.taskProgress))
         settled(guide)
         assertEquals(AppPage.PSD_GUIDE, vm.activePage)
+        assertEquals(PsdGuideStep.MODE, guide.step)
         assertOriginal()
         assertEquals(0, confirmations)
+        guide.go(PsdGuideStep.SPLIT)
         guide.go(PsdGuideStep.BINDING)
         vm.openSettings()
         assertEquals(AppPage.START, vm.activePage)
@@ -111,6 +113,7 @@ class PsdGuideTest {
         vm.openExternalFile(path.toString())
         val guide = vm.psdGuide
         settled(guide)
+        if (guide.step == PsdGuideStep.MODE) guide.go(PsdGuideStep.SPLIT)
         if (!guide.splitScanned) { guide.scan(); settled(guide) }
         captureGuide(vm, "split")
         val original = assertNotNull(guide.splitItems.singleOrNull())
@@ -424,22 +427,76 @@ class PsdGuideTest {
         }
     }
 
+    @Test fun manualModeSkipsAutoStepsAndInstallsCleanEmptyRig() = editor { vm, workspace ->
+        val previousMode = AppSettings.psdImportMode
+        try {
+            val path = Characters.eyesPsd(temp)
+            vm.openExternalFile(path.toString())
+            val guide = vm.psdGuide
+            settled(guide)
+            assertEquals(PsdGuideStep.MODE, guide.step)
+
+            guide.selectImportMode(PsdImportMode.MANUAL)
+            assertEquals(listOf(PsdGuideStep.MODE, PsdGuideStep.SPLIT), guide.steps)
+            assertFalse(PsdGuideStep.BINDING in guide.steps)
+            assertFalse(PsdGuideStep.PRESET in guide.steps)
+            assertFalse(PsdGuideStep.FACE in guide.steps)
+
+            guide.go(PsdGuideStep.SPLIT)
+            assertEquals(PsdGuideStep.SPLIT, guide.step)
+            assertNull(guide.nextStep)
+            assertNotNull(guide.finalCandidate)
+
+            // Uncheck split so manual import keeps raw layers cleanly.
+            guide.splitItems.forEach { it.isSelected = false }
+            vm.createPsdGuideProject()
+            settled(guide)
+
+            assertNull(vm.activePage)
+            assertEquals(1, workspace.host.history().nodes.size)
+            val stackRaw = vm.state.value.rigEdits.modifierStack
+            assertTrue(stackRaw == null || RigModifierStack.fromJson(stackRaw).instances.isEmpty())
+
+            // Skipping the guide while manual mode is selected must also keep an empty manual rig.
+            vm.confirmUnsavedChanges = { 1 }
+            vm.openExternalFile(path.toString())
+            settled(guide)
+            assertEquals(PsdImportMode.MANUAL, guide.importMode)
+            vm.skipPsdGuideOnce()
+            settled(guide)
+            assertNull(vm.activePage)
+            val skippedStack = vm.state.value.rigEdits.modifierStack
+            assertTrue(skippedStack == null || RigModifierStack.fromJson(skippedStack).instances.isEmpty())
+        } finally {
+            AppSettings.psdImportMode = previousMode
+        }
+    }
+
     private fun editor(body: suspend (PSD2LiveViewModel, DesktopWorkspace) -> Unit) = runBlocking<Unit> {
-        withContext(Dispatchers.Main) {
-            PSD2LiveViewModel().use { vm ->
-                vm.setStateForTest(
-                    vm.state.value.copy(
-                        atlasSize = 512,
-                        exportCmo3 = false,
-                        exportMoc3 = true,
-                        mutedPrompts = vm.state.value.mutedPrompts - AppPrompt.PSD_IMPORT_GUIDE - AppPrompt.MESH_SPLITS_ON_IMPORT,
-                    ),
-                )
-                DesktopWorkspace(vm, temp.resolve("store")).use { workspace ->
-                    vm.attachWorkspace(workspace)
-                    body(vm, workspace)
+        val previousMode = AppSettings.psdImportMode
+        AppSettings.psdImportMode = PsdImportMode.AUTO
+        try {
+            withContext(Dispatchers.Main) {
+                PSD2LiveViewModel().use { vm ->
+                    vm.setStateForTest(
+                        vm.state.value.copy(
+                            atlasSize = 512,
+                            exportCmo3 = false,
+                            exportMoc3 = true,
+                            mutedPrompts = vm.state.value.mutedPrompts - AppPrompt.PSD_IMPORT_GUIDE -
+                                AppPrompt.PSD_GUIDE_MODE_STEP - AppPrompt.PSD_GUIDE_STEP_SPLIT -
+                                AppPrompt.PSD_GUIDE_STEP_BINDING - AppPrompt.PSD_GUIDE_STEP_PRESET -
+                                AppPrompt.PSD_GUIDE_STEP_FACE - AppPrompt.MESH_SPLITS_ON_IMPORT,
+                        ),
+                    )
+                    DesktopWorkspace(vm, temp.resolve("store")).use { workspace ->
+                        vm.attachWorkspace(workspace)
+                        body(vm, workspace)
+                    }
                 }
             }
+        } finally {
+            AppSettings.psdImportMode = previousMode
         }
     }
 

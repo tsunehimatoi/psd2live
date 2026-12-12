@@ -250,6 +250,8 @@ class PSD2LiveViewModel : AutoCloseable {
     /** The start page's section; it opens on the recent files each launch, or on generating while there are none. */
     internal var startSection by mutableStateOf(StartSection.RECENT)
         private set
+    /** Active upstream preparation stage on the start page; null follows first-launch preference, DONE hides it. */
+    internal var startPrepStage by mutableStateOf<io.github.psd2live.ui.views.StartPrepStage?>(null)
     /** Whether the launch's section has been settled against the recent files, once they were checked. */
     private var startLandingSettled = false
 
@@ -258,6 +260,12 @@ class PSD2LiveViewModel : AutoCloseable {
         if (startLandingSettled) return
         startLandingSettled = true
         if (!hasRecentFiles && startSection == StartSection.RECENT) startSection = StartSection.GENERATE
+    }
+
+    /** Opens the start page directly on an upstream preparation stage (e.g. splitting guide). */
+    internal fun openStartPrepGuide(stage: io.github.psd2live.ui.views.StartPrepStage = io.github.psd2live.ui.views.StartPrepStage.QUESTION) {
+        startPrepStage = stage
+        showStartPage(StartSection.GENERATE)
     }
     /** The presets the next PSD import applies. */
     internal var startChoices by mutableStateOf(AppSettings.startChoices)
@@ -5564,13 +5572,16 @@ class PSD2LiveViewModel : AutoCloseable {
 	/** Turns [prompt] on or off ("Don't show again"); a global preference, so the project stays clean. */
 	fun setPromptEnabled(prompt: AppPrompt, enabled: Boolean) {
 		AppSettings.setPromptEnabled(prompt, enabled)
-		updateState { it.copy(mutedPrompts = if (enabled) it.mutedPrompts - prompt else it.mutedPrompts + prompt) }
+		val updated = if (enabled) _state.value.mutedPrompts - prompt else _state.value.mutedPrompts + prompt
+		updateState { it.copy(mutedPrompts = updated) }
+		if (psdGuideDelegate.isInitialized()) psdGuide.syncPrompts(updated)
 	}
 
 	/** Turns every prompt muted with "Don't show again" back on. */
 	fun restorePrompts() {
 		AppPrompt.entries.forEach { AppSettings.setPromptEnabled(it, true) }
 		updateState { it.copy(mutedPrompts = emptySet()) }
+		if (psdGuideDelegate.isInitialized()) psdGuide.syncPrompts(emptySet())
 	}
 
 	fun openSettings() = showStartPage(StartSection.SETTINGS)
@@ -8402,7 +8413,8 @@ class PSD2LiveViewModel : AutoCloseable {
             io.github.psd2live.application.WorkspaceInitialModifiers.EMPTY) }
     }
 
-    internal val psdGuide by lazy { PsdGuideState(scope) }
+    private val psdGuideDelegate = lazy { PsdGuideState(scope) }
+    internal val psdGuide by psdGuideDelegate
 
     internal fun openPsdGuide(path: Path, outputDirectory: Path? = null) {
         val target = path.toAbsolutePath().normalize()
@@ -8411,12 +8423,12 @@ class PSD2LiveViewModel : AutoCloseable {
             return
         }
         val host = (workspaceBackend as? DesktopWorkspace)?.host ?: return
-        psdGuide.request(target, outputDirectory, host)
+        psdGuide.request(target, outputDirectory, host, _state.value.mutedPrompts)
         showPage(AppPage.PSD_GUIDE, PSD_GUIDE_CONTENT)
     }
 
     internal fun discardPsdGuide() {
-        if (!psdGuide.discard((workspaceBackend as? DesktopWorkspace)?.host)) return
+        if (!psdGuide.discard((workspaceBackend as? DesktopWorkspace)?.host, _state.value.mutedPrompts)) return
         openPages = openPages - AppPage.PSD_GUIDE
         if (_state.value.analysis == null) showStartPage() else showWorkspace()
     }

@@ -635,7 +635,16 @@ PSD2Live can generate a moving model straight from a layered PSD, provided that 
 - Parts that come in left and right pairs (both eyes, both ears, both arms) go on separate left and right layers, with the side written in the name.
 The layer name tells the generator what part each layer is; for the naming conventions and recognized names, see [[precautions-for-psd-data]].
 ## Missed splits can be fixed in the editor
-Left and right parts drawn on the same layer are not separated automatically on import. After importing, [[split-by-mesh]] separates them into independent layers by connected region; when one layer must be both in front of and behind another part (for example a collar that wraps around the neck), use [[depth-split]]. When the materials come from several files and are hard to merge into one PSD, you can place the images directly in a [[layout-project]] and then generate.
+Left and right parts drawn on the same layer are not separated automatically on import. After importing, [[split-by-mesh]] separates them into independent layers by connected region; when one layer must be both in front of and behind another part (for example a collar that wraps around the neck), use [[depth-split]]. When the materials come from several files and are hard to merge into one PSD, you can place the images directly in a [[layout-project]] and then generate. With an LLM connected via MCP and Asset Bridge, you can also collaborate on splitting directly inside PSD2Live without merging everything into an external PSD first; rough splits can be refined further using Materials, [[paint-mode]], and texture upscaling.
+## Common character art & splitting approaches
+Character art can be hand-drawn/commissioned or generated with AI (front-facing, neutral pose, clear features). Beyond manual splitting (highest precision with proper bleed and hidden-area overpainting, aimed at advanced users), common AI splitting options include:
+| Method | Characteristics |
+|---|---|
+| See-Through | Free and easiest to use; supports local deployment or free online trial instances and remains practical |
+| Ming-Image-0.2-Design-Layer | Fundamentally similar to See-Through with comparable granularity; slightly more flexible, requires your own splitting pipeline |
+| Qwen Image Edit (Paid API) | Usable separation quality, though prone to noise; requires a custom multi-pass splitting and reassembly pipeline |
+| Nano Banana 3 (Paid API) | Strongest theoretical separation quality at present; also requires a custom multi-pass generation and reassembly pipeline |
+!> None of these AI splitting methods are perfect: they cannot produce reliable bleed margins, cannot accurately paint complex hidden regions behind hair or clothing (which relies on human experience), and every pass repaints pixels and loses original fine detail. Refine rough splits in-app with [[paint-mode]], [[split-by-mesh]], and Materials.
 
 @@ reimport-psd | How to create PSDs to import
 If you keep to a few rules when preparing the PSD, you get a moving model straight after import and skip binding layer by layer by hand.

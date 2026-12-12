@@ -14,23 +14,48 @@ import io.github.psd2live.ui.views.presetChoice
 import kotlinx.coroutines.*
 import java.nio.file.Path
 
-internal enum class PsdGuideStep { SPLIT, BINDING, PRESET, FACE }
-
-private val stepsWithoutBinding = PsdGuideStep.entries - PsdGuideStep.BINDING
+internal enum class PsdGuideStep(val prompt: AppPrompt) {
+    MODE(AppPrompt.PSD_GUIDE_MODE_STEP),
+    SPLIT(AppPrompt.PSD_GUIDE_STEP_SPLIT),
+    BINDING(AppPrompt.PSD_GUIDE_STEP_BINDING),
+    PRESET(AppPrompt.PSD_GUIDE_STEP_PRESET),
+    FACE(AppPrompt.PSD_GUIDE_STEP_FACE),
+}
 
 internal class PsdGuideState(private val scope: CoroutineScope) {
     var path by mutableStateOf<Path?>(null)
         private set
-    var step by mutableStateOf(PsdGuideStep.SPLIT)
+    var importMode by mutableStateOf(AppSettings.psdImportMode)
         private set
-    var reached by mutableStateOf(PsdGuideStep.SPLIT)
+    private var mutedPrompts by mutableStateOf(AppSettings.mutedPrompts())
+    private var visitedSteps by mutableStateOf(emptySet<PsdGuideStep>())
+    var step by mutableStateOf(PsdGuideStep.MODE)
+        private set
+    var reached by mutableStateOf(PsdGuideStep.MODE)
         private set
     private var bindingVisited by mutableStateOf(false)
     val steps: List<PsdGuideStep>
-        get() = if (!bindingVisited && bindings?.findings?.none { it.layers.isNotEmpty() } == true)
-            stepsWithoutBinding else PsdGuideStep.entries
+        get() {
+            fun shown(target: PsdGuideStep): Boolean = target in visitedSteps || target.prompt !in mutedPrompts
+            return if (importMode == PsdImportMode.MANUAL) {
+                buildList {
+                    if (shown(PsdGuideStep.MODE)) add(PsdGuideStep.MODE)
+                    if (shown(PsdGuideStep.SPLIT)) add(PsdGuideStep.SPLIT)
+                }.ifEmpty { listOf(PsdGuideStep.SPLIT) }
+            } else {
+                val needsBinding = bindingVisited || bindings?.findings?.any { it.layers.isNotEmpty() } == true
+                buildList {
+                    if (shown(PsdGuideStep.MODE)) add(PsdGuideStep.MODE)
+                    if (shown(PsdGuideStep.SPLIT)) add(PsdGuideStep.SPLIT)
+                    if (needsBinding && shown(PsdGuideStep.BINDING)) add(PsdGuideStep.BINDING)
+                    if (shown(PsdGuideStep.PRESET)) add(PsdGuideStep.PRESET)
+                    if (shown(PsdGuideStep.FACE)) add(PsdGuideStep.FACE)
+                }.ifEmpty { listOf(PsdGuideStep.PRESET) }
+            }
+        }
     val previousStep get() = steps.run { getOrNull(indexOf(step) - 1) }
     val nextStep get() = steps.run { getOrNull(indexOf(step) + 1) }
+    val fewLayersCount: Int? get() = source?.model?.analysis?.layers?.size?.takeIf { it in 1..3 }
     private var workLabel by mutableStateOf<String?>(null)
     val busy get() = workLabel != null
 
@@ -78,7 +103,9 @@ internal class PsdGuideState(private val scope: CoroutineScope) {
     var preset by mutableStateOf<WorkspacePsdGuide.Candidate?>(null)
         private set
     private var styled: WorkspacePsdGuide.Candidate? = null
-    val finalCandidate get() = if (preparedSelection == selection) styled ?: preset else null
+    val finalCandidate: WorkspacePsdGuide.Candidate?
+        get() = if (importMode == PsdImportMode.MANUAL) source
+            else if (preparedSelection == selection) styled ?: preset else null
     private var preparedSelection by mutableStateOf<ModifierPresetSelection?>(null)
     var appliedStyle by mutableStateOf<TurnStyleCandidates.Option?>(null)
         private set
@@ -93,14 +120,37 @@ internal class PsdGuideState(private val scope: CoroutineScope) {
     var faceReadyIndices by mutableStateOf<Set<Int>>(emptySet())
     var faceError by mutableStateOf<String?>(null)
 
-    fun request(path: Path, outputDirectory: Path?, host: WorkspaceHost<PSD2LiveState>) {
+    fun syncPrompts(muted: Set<AppPrompt>) {
+        mutedPrompts = muted
+    }
+
+    fun selectImportMode(mode: PsdImportMode, persist: Boolean = true) {
+        if (busy || importMode == mode) return
+        importMode = mode
+        if (persist) AppSettings.psdImportMode = mode
+        val route = steps
+        if (step !in route) {
+            step = route.first()
+            visitedSteps = visitedSteps + step
+        }
+        if (reached !in route || route.indexOf(reached) < route.indexOf(step)) {
+            reached = step
+        }
+    }
+
+    fun request(
+        path: Path,
+        outputDirectory: Path?,
+        host: WorkspaceHost<PSD2LiveState>,
+        muted: Set<AppPrompt> = AppSettings.mutedPrompts(),
+    ) {
         if (saving) return
         if (this.path != null) {
             if (this.path != path) {
                 replacement = Input(path, outputDirectory)
                 confirmDiscard = true
             }
-        } else begin(Input(path, outputDirectory), host)
+        } else begin(Input(path, outputDirectory), host, muted)
     }
 
     fun requestClose() {
@@ -110,11 +160,11 @@ internal class PsdGuideState(private val scope: CoroutineScope) {
         }
     }
 
-    fun discard(host: WorkspaceHost<PSD2LiveState>?): Boolean {
+    fun discard(host: WorkspaceHost<PSD2LiveState>?, muted: Set<AppPrompt> = AppSettings.mutedPrompts()): Boolean {
         val next = replacement
         clear()
         if (next != null && host != null) {
-            begin(next, host)
+            begin(next, host, muted)
             return false
         }
         return true
@@ -153,16 +203,26 @@ internal class PsdGuideState(private val scope: CoroutineScope) {
         bindingFocus = emptyList()
         manual = emptyMap()
         bindings = null
-        step = PsdGuideStep.SPLIT
-        reached = step
+        importMode = AppSettings.psdImportMode
+        mutedPrompts = AppSettings.mutedPrompts()
+        visitedSteps = emptySet()
+        val initial = steps.first()
+        step = initial
+        reached = initial
         bindingVisited = false
         selection = initialPreset()
     }
 
-    private fun begin(input: Input, host: WorkspaceHost<PSD2LiveState>) {
+    private fun begin(input: Input, host: WorkspaceHost<PSD2LiveState>, muted: Set<AppPrompt>) {
         val path = input.path
         this.path = path
         outputDirectory = input.outputDirectory
+        importMode = AppSettings.psdImportMode
+        mutedPrompts = muted
+        visitedSteps = emptySet()
+        val initial = steps.first()
+        step = initial
+        reached = initial
         work("psdGuide.reading") {
             val prepared = guide ?: host.preparePsdGuide(path).also {
                 guide = it
@@ -172,6 +232,15 @@ internal class PsdGuideState(private val scope: CoroutineScope) {
             if (AppSettings.autoDetectMeshSplitsOnImport && !splitScanned) {
                 workLabel = "start.splits.scanning"
                 scanNow(prepared, prepared.base)
+            }
+            val start = steps.first()
+            step = start
+            reached = start
+            visitedSteps = setOf(start)
+            if (start == PsdGuideStep.BINDING) bindingVisited = true
+            if (importMode == PsdImportMode.AUTO && (start == PsdGuideStep.PRESET || start == PsdGuideStep.FACE) && preset == null) {
+                buildPresetNow(prepared, prepared.base, bindings!!, selection)
+                if (start == PsdGuideStep.FACE) ensureFaceBatch()
             }
         }
     }
@@ -270,20 +339,54 @@ internal class PsdGuideState(private val scope: CoroutineScope) {
     fun go(next: PsdGuideStep) {
         val route = steps
         val nextIndex = route.indexOf(next)
-        if (busy || bindings == null || nextIndex < 0 || nextIndex > route.indexOf(reached) + 1 ||
-            next == PsdGuideStep.FACE && finalCandidate == null) return
+        if (busy || bindings == null || nextIndex < 0 || nextIndex > route.indexOf(reached) + 1) return
+        if (next == PsdGuideStep.FACE && finalCandidate == null && PsdGuideStep.PRESET in route) return
         if (next == PsdGuideStep.BINDING) bindingVisited = true
+        visitedSteps = visitedSteps + next
         if (next > reached) reached = next
         step = next
-        if (next == PsdGuideStep.PRESET && finalCandidate == null) selectPreset(selection)
+        if (importMode == PsdImportMode.AUTO && (next == PsdGuideStep.PRESET || next == PsdGuideStep.FACE) && finalCandidate == null) {
+            preparePresetAndMaybeFace(enterFace = next == PsdGuideStep.FACE)
+            return
+        }
         if (next == PsdGuideStep.FACE && batch.isEmpty()) {
-            val defaultValues = preset?.let { candidate ->
-                guide?.turn(candidate)?.let { turn -> guide?.turnValues(turn) }
-            } ?: TurnStyleCandidates.defaultValues()
-            batch = TurnStyleCandidates.initialBatch(defaultValues)
-            selectedStyle = batch.firstOrNull()
-            faceFlipGeneration = 0
-            faceFlipKeepIndex = null
+            ensureFaceBatch()
+        }
+    }
+
+    private fun ensureFaceBatch() {
+        val defaultValues = preset?.let { candidate ->
+            guide?.turn(candidate)?.let { turn -> guide?.turnValues(turn) }
+        } ?: TurnStyleCandidates.defaultValues()
+        batch = TurnStyleCandidates.initialBatch(defaultValues)
+        selectedStyle = batch.firstOrNull()
+        faceFlipGeneration = 0
+        faceFlipKeepIndex = null
+    }
+
+    private suspend fun buildPresetNow(
+        guide: WorkspacePsdGuide,
+        candidate: WorkspacePsdGuide.Candidate,
+        report: PsdGuideBindings.Result,
+        value: ModifierPresetSelection,
+    ) {
+        val choice = presetChoice(value, WorkspaceModelPresetLibrary.shared.state.value) ?: return
+        val built = guide.preset(candidate, report, choice.first.id, choice.second, value.skeleton)
+        val previous = preset
+        resetStyles()
+        preset = built
+        preparedSelection = value
+        previous?.releaseIfUnused()
+    }
+
+    private fun preparePresetAndMaybeFace(enterFace: Boolean) {
+        val guide = guide ?: return
+        val source = source ?: return
+        val report = bindings ?: return
+        val value = selection
+        work("psdGuide.working") {
+            buildPresetNow(guide, source, report, value)
+            if (enterFace && batch.isEmpty()) ensureFaceBatch()
         }
     }
 
@@ -308,18 +411,12 @@ internal class PsdGuideState(private val scope: CoroutineScope) {
             changeSource(candidate, report)
             val target = requested?.takeIf { it in steps } ?: nextStep ?: PsdGuideStep.PRESET
             if (target == PsdGuideStep.BINDING) bindingVisited = true
+            visitedSteps = visitedSteps + target
             if (target > reached) reached = target
             step = target
-            if (target == PsdGuideStep.PRESET && finalCandidate == null) {
-                val choice = presetChoice(selection, WorkspaceModelPresetLibrary.shared.state.value)
-                if (choice != null) {
-                    val built = guide.preset(candidate, report, choice.first.id, choice.second, selection.skeleton)
-                    val previous = preset
-                    resetStyles()
-                    preset = built
-                    preparedSelection = selection
-                    previous?.releaseIfUnused()
-                }
+            if (importMode == PsdImportMode.AUTO && (target == PsdGuideStep.PRESET || target == PsdGuideStep.FACE) && finalCandidate == null) {
+                buildPresetNow(guide, candidate, report, selection)
+                if (target == PsdGuideStep.FACE && batch.isEmpty()) ensureFaceBatch()
             }
         }
     }
@@ -428,11 +525,23 @@ internal class PsdGuideState(private val scope: CoroutineScope) {
 
     fun install(host: WorkspaceHost<PSD2LiveState>, before: suspend () -> WorkspaceExecution, onSuccess: () -> Unit) {
         val guide = guide ?: return
-        val candidate = finalCandidate ?: return
+        val baseCandidate = finalCandidate ?: return
         if (busy || saving) return
+        if (importMode == PsdImportMode.MANUAL && step == PsdGuideStep.SPLIT && !splitDraftValid) return
         saving = true
         work("psdGuide.creating", retryable = false) {
             try {
+                val candidate = if (importMode == PsdImportMode.MANUAL && splitScanned && step == PsdGuideStep.SPLIT) {
+                    val decisions = currentSplitDecisions()
+                    if (decisions != appliedSplits) {
+                        val next = if (decisions.isEmpty()) guide.base else guide.split(guide.base, decisions)
+                        appliedSplits = decisions
+                        val previous = source
+                        source = next
+                        previous?.releaseIfUnused()
+                        next
+                    } else baseCandidate
+                } else baseCandidate
                 withContext(before()) { host.installPsdGuide(guide, candidate, discardUnsaved = true) }
                 onSuccess()
             } finally {
@@ -444,6 +553,7 @@ internal class PsdGuideState(private val scope: CoroutineScope) {
     fun installDefaults(
         host: WorkspaceHost<PSD2LiveState>,
         autoSplit: Boolean,
+        manualMode: Boolean = importMode == PsdImportMode.MANUAL,
         before: suspend () -> WorkspaceExecution,
         onSuccess: () -> Unit,
     ) {
@@ -453,7 +563,7 @@ internal class PsdGuideState(private val scope: CoroutineScope) {
         saving = true
         work("psdGuide.working", retryable = false) {
             try {
-                val candidate = prepareDefaultCandidate(draft, current, autoSplit)
+                val candidate = prepareDefaultCandidate(draft, current, autoSplit, manualMode)
                 workLabel = "psdGuide.creating"
                 withContext(before()) { host.installPsdGuide(draft, candidate, discardUnsaved = true) }
                 onSuccess()
@@ -468,6 +578,7 @@ internal class PsdGuideState(private val scope: CoroutineScope) {
         outputDirectory: Path?,
         host: WorkspaceHost<PSD2LiveState>,
         autoSplit: Boolean,
+        manualMode: Boolean = AppSettings.psdImportMode == PsdImportMode.MANUAL,
         before: suspend () -> WorkspaceExecution,
         onSuccess: () -> Unit,
         onError: (String) -> Unit,
@@ -480,7 +591,7 @@ internal class PsdGuideState(private val scope: CoroutineScope) {
             var succeeded = false
             try {
                 val draft = host.preparePsdGuide(path).also { guide = it; source = it.base }
-                val candidate = prepareDefaultCandidate(draft, draft.base, autoSplit)
+                val candidate = prepareDefaultCandidate(draft, draft.base, autoSplit, manualMode)
                 workLabel = "psdGuide.creating"
                 withContext(before()) { host.installPsdGuide(draft, candidate, discardUnsaved = true) }
                 succeeded = true
@@ -505,7 +616,11 @@ internal class PsdGuideState(private val scope: CoroutineScope) {
         draft: WorkspacePsdGuide,
         base: WorkspacePsdGuide.Candidate,
         autoSplit: Boolean,
+        manualMode: Boolean,
     ): WorkspacePsdGuide.Candidate {
+        if (manualMode) {
+            return base
+        }
         var current = base
         if (current === draft.base && (autoSplit || splitScanned)) {
             val decisions = if (splitScanned) {

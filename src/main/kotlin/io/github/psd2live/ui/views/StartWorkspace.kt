@@ -91,12 +91,15 @@ import io.github.psd2live.ui.components.SettingsNav
 import io.github.psd2live.ui.components.SettingsPanel
 import io.github.psd2live.ui.components.resetAllSettings
 import io.github.psd2live.ui.state.AppPage
+import io.github.psd2live.ui.state.AppPrompt
 import io.github.psd2live.ui.state.AppSettings
+import io.github.psd2live.ui.state.HelpTab
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.state.RecentFile
 import io.github.psd2live.ui.state.RecentFileDetails
 import io.github.psd2live.ui.state.RecentFileKind
+import io.github.psd2live.ui.state.SettingsTopic
 import io.github.psd2live.ui.state.ShortcutAction
 import io.github.psd2live.ui.state.StartSection
 import io.github.psd2live.ui.state.WorkspacePreset
@@ -205,6 +208,21 @@ private fun rememberStartFiles(state: PSD2LiveState, viewModel: PSD2LiveViewMode
 		if (recent != null && recent.none { it.kind == RecentFileKind.PSD && it.path == selection.psdPath }) selection.psdPath = null
 	}
 	return StartFiles(recent, selection)
+}
+
+/** Resolves whether the upstream preparation flow should replace the empty PSD viewport. */
+private fun activePrepStage(
+	state: PSD2LiveState,
+	viewModel: PSD2LiveViewModel,
+	files: StartFiles,
+): StartPrepStage? {
+	val explicit = viewModel.startPrepStage
+	return when {
+		explicit == StartPrepStage.DONE -> null
+		explicit != null -> explicit
+		state.showStartPrepGuide && files.recent?.isEmpty() == true -> StartPrepStage.QUESTION
+		else -> null
+	}
 }
 
 /** What the main panel's action does for the section shown; Enter does the same. */
@@ -588,6 +606,7 @@ internal fun StartMainPanel(state: PSD2LiveState, viewModel: PSD2LiveViewModel, 
 	val section = viewModel.startSection
 	val enabled = !state.isBusy
 	val files = rememberStartFiles(state, viewModel, model.selection)
+	val prepStage = if (section == StartSection.GENERATE) activePrepStage(state, viewModel, files) else null
 	val primary = { startPrimary(section, files, model, viewModel, actions) }
 	val focus = remember { FocusRequester() }
 	LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
@@ -597,7 +616,7 @@ internal fun StartMainPanel(state: PSD2LiveState, viewModel: PSD2LiveViewModel, 
 			.focusable()
 			// Fields take Enter first: a typed canvas size reaches here only once its field lets it go.
 			.onKeyEvent { event ->
-				if (event.type == KeyEventType.KeyDown && (event.key == Key.Enter || event.key == Key.NumPadEnter) && enabled) {
+				if (event.type == KeyEventType.KeyDown && (event.key == Key.Enter || event.key == Key.NumPadEnter) && enabled && prepStage == null) {
 					primary()
 					true
 				} else false
@@ -605,7 +624,22 @@ internal fun StartMainPanel(state: PSD2LiveState, viewModel: PSD2LiveViewModel, 
 	) {
 		Box(Modifier.weight(1f).fillMaxWidth()) {
 			when (section) {
-				StartSection.GENERATE -> Column(Modifier.fillMaxSize()) {
+				StartSection.GENERATE -> if (prepStage != null) {
+					StartPrepGuideView(
+						stage = prepStage,
+						muted = !state.showStartPrepGuide,
+						enabled = enabled,
+						onSelectStage = { viewModel.startPrepStage = it },
+						onSetMuted = { mute -> viewModel.setPromptEnabled(AppPrompt.START_PREP_GUIDE, !mute) },
+						onSkipToImport = { viewModel.startPrepStage = StartPrepStage.DONE },
+						onOpenPsd = actions.onOpenPsd,
+						onOpenLayout = { viewModel.setStartSection(StartSection.LAYOUT) },
+						onOpenExamples = { viewModel.showHelp(HelpTab.EXAMPLES) },
+						onOpenAssetBridge = { viewModel.openSettings(SettingsTopic.ASSET_BRIDGE) },
+						onOpenMcpSettings = { viewModel.openSettings(SettingsTopic.MCP) },
+						modifier = Modifier.fillMaxSize(),
+					)
+				} else Column(Modifier.fillMaxSize()) {
 					GenerateViewport(
 						file = files.selectedPsd,
 						enabled = enabled && actions.onOpenPsd != null,
@@ -658,9 +692,9 @@ internal fun StartMainPanel(state: PSD2LiveState, viewModel: PSD2LiveViewModel, 
 				StartSection.HELP, StartSection.SETTINGS -> {}
 			}
 			// A file carried over the window lands wherever it is dropped; outside the viewport the page says so.
-			if (actions.filesDragging && section != StartSection.GENERATE) DropHighlight(tr("psdGuide.start.drop"))
+			if (actions.filesDragging && (section != StartSection.GENERATE || prepStage != null)) DropHighlight(tr("psdGuide.start.drop"))
 		}
-		if (section != StartSection.UPDATES && section != StartSection.HELP && section != StartSection.SETTINGS) {
+		if (section != StartSection.UPDATES && section != StartSection.HELP && section != StartSection.SETTINGS && prepStage == null) {
 			StartActionBar(section, model.layout, files, enabled, actions, primary)
 		}
 	}
@@ -671,14 +705,26 @@ internal fun StartDetailsPanel(state: PSD2LiveState, viewModel: PSD2LiveViewMode
 	val model = actions.start
 	val enabled = !state.isBusy
 	val files = rememberStartFiles(state, viewModel, model.selection)
+	val prepStage = if (viewModel.startSection == StartSection.GENERATE) activePrepStage(state, viewModel, files) else null
 	if (viewModel.startSection == StartSection.UPDATES) {
 		WhatsNewVersions(state.currentLanguage, model.updates)
 		return
 	}
 	Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
 		when (viewModel.startSection) {
-			StartSection.GENERATE -> if (files.selectedPsd == null) InspectorNote(tr("psdGuide.start.details"))
-                else RecentInspector(files.selectedPsd, enabled, viewModel, actions.onRevealFile)
+			StartSection.GENERATE -> when {
+				prepStage != null -> StartPrepDetails(state, viewModel, enabled)
+				files.selectedPsd == null -> Column(Modifier.fillMaxWidth()) {
+					InspectorNote(tr("psdGuide.start.details"))
+					CompactButton(
+						text = tr("start.prep.openGuide"),
+						onClick = { viewModel.startPrepStage = StartPrepStage.QUESTION },
+						enabled = enabled,
+						modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+					)
+				}
+				else -> RecentInspector(files.selectedPsd, enabled, viewModel, actions.onRevealFile)
+			}
 			StartSection.LAYOUT -> LayoutDetails()
 			StartSection.CMO3 -> Cmo3Details(enabled && state.previewModel != null, actions.onReplaceCmo3)
 			StartSection.RECENT -> RecentInspector(

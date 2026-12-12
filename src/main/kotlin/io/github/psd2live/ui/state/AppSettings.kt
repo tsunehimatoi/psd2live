@@ -433,10 +433,30 @@ object AppSettings {
 		get() = promptEnabled(AppPrompt.PSD_IMPORT_GUIDE)
 		set(value) = setPromptEnabled(AppPrompt.PSD_IMPORT_GUIDE, value)
 
+	/** Shows the upstream preparation prompt on the start page. */
+	var showStartPrepGuide: Boolean
+		get() = promptEnabled(AppPrompt.START_PREP_GUIDE)
+		set(value) = setPromptEnabled(AppPrompt.START_PREP_GUIDE, value)
+
 	/** Offers mesh splits after a new PSD or additional layer import. */
 	var autoDetectMeshSplitsOnImport: Boolean
 		get() = promptEnabled(AppPrompt.MESH_SPLITS_ON_IMPORT)
 		set(value) = setPromptEnabled(AppPrompt.MESH_SPLITS_ON_IMPORT, value)
+
+	private const val KEY_PSD_IMPORT_MODE = "psd_import_mode"
+
+	/** How a PSD import builds its initial rig: algorithmic presets or a clean manual model. */
+	var psdImportMode: PsdImportMode
+		get() = runCatching {
+			val stored = preferences.get(KEY_PSD_IMPORT_MODE, null)
+			PsdImportMode.entries.firstOrNull { it.name == stored } ?: PsdImportMode.AUTO
+		}.getOrDefault(PsdImportMode.AUTO)
+		set(value) {
+			runCatching {
+				preferences.put(KEY_PSD_IMPORT_MODE, value.name)
+				preferences.flush()
+			}
+		}
 
 	private const val KEY_START_CHOICES = "start_choices"
 
@@ -657,6 +677,7 @@ object AppSettings {
 			workspaceTabLayoutState.value = WorkspaceTabLayout.LEFT
 			preferences.remove("workspace_tab_rail_expanded")
 			workspaceTabRailExpandedState.value = true
+			preferences.remove(KEY_PSD_IMPORT_MODE)
 			// Enumerated by prefix so there is no action-name list to keep up to date.
 			preferences.keys().filter { it.startsWith(KEYMAP_PREFIX) }.forEach { preferences.remove(it) }
 			preferences.flush()
@@ -698,13 +719,33 @@ object AppSettings {
 	}
 }
 
+/** How a PSD import creates the initial rig structure. */
+enum class PsdImportMode {
+	/** Algorithmic auto-generation with presets and physics. */
+	AUTO,
+	/** Clean manual modeling (EMPTY preset, source layers and base meshes only). */
+	MANUAL,
+}
+
 /**
  * A prompt the user can turn off from the prompt itself ("Don't show again") and back on in Settings › Prompts.
  * [key] is its preference; [labelKey] names it in Settings, phrased as what is shown when it is on.
  */
 enum class AppPrompt(internal val key: String, val labelKey: String, val detailKey: String? = null) {
+	/** The upstream preparation Q&A and splitting guide on the start page. */
+	START_PREP_GUIDE("show_start_prep_guide", "start.prep.setting.enabled", "start.prep.setting.detail"),
 	/** The step-by-step guide shown when opening a PSD. */
 	PSD_IMPORT_GUIDE("show_psd_import_guide", "psdGuide.setting.enabled", "psdGuide.setting.detail"),
+	/** The modeling mode selection step at the start of PSD import. */
+	PSD_GUIDE_MODE_STEP("show_psd_guide_mode_step", "psdGuide.setting.step.mode", "psdGuide.setting.step.mode.detail"),
+	/** The mesh split step in PSD import guide. */
+	PSD_GUIDE_STEP_SPLIT("show_psd_guide_step_split", "psdGuide.setting.step.split", null),
+	/** The layer binding step in PSD import guide. */
+	PSD_GUIDE_STEP_BINDING("show_psd_guide_step_binding", "psdGuide.setting.step.binding", null),
+	/** The model preset step in PSD import guide. */
+	PSD_GUIDE_STEP_PRESET("show_psd_guide_step_preset", "psdGuide.setting.step.preset", null),
+	/** The face turn style step in PSD import guide. */
+	PSD_GUIDE_STEP_FACE("show_psd_guide_step_face", "psdGuide.setting.step.face", null),
 	/** The splits offered after a layer import. */
 	MESH_SPLITS_ON_IMPORT("auto_detect_mesh_splits_on_import", "editor.meshSplit.promptOnImport", "editor.meshSplit.promptOnImport.detail"),
 	/** The dialog that reports a finished export and offers its folder. */

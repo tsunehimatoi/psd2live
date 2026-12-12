@@ -54,6 +54,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,17 +68,26 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.psd2live.agent.AgentMcpStatus
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.CompactButton
+import io.github.psd2live.ui.components.CompactCheckbox
 import io.github.psd2live.ui.components.IconCheck
+import io.github.psd2live.ui.components.LocalAgentMcp
 import io.github.psd2live.ui.components.ModalDialogFrame
 import io.github.psd2live.ui.state.AppPage
 import io.github.psd2live.ui.state.HelpTab
+import io.github.psd2live.ui.state.KeymapPreset
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.state.PsdGuideStep
+import io.github.psd2live.ui.state.PsdImportMode
 import io.github.psd2live.ui.state.SettingsTopic
 import io.github.psd2live.ui.state.StartSection
 import io.github.psd2live.ui.tutorial.TutorialId
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import io.github.psd2live.ui.theme.Corners
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
@@ -246,6 +256,22 @@ internal fun PsdGuideContentPanel(viewModel: PSD2LiveViewModel) {
                         }
                     }
 
+                    if (source != null) {
+                        val fewCount = state.fewLayersCount
+                        if (fewCount != null) {
+                            Column(Modifier.fillMaxWidth()) {
+                                GuideInfoBanner(
+                                    text = tr("psdGuide.fewLayers.notice", fewCount),
+                                    tone = GuideBannerTone.WARNING,
+                                    actionLabel = tr("psdGuide.fewLayers.openSplitGuide"),
+                                    onAction = { viewModel.openStartPrepGuide(StartPrepStage.SPLIT) },
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                )
+                                Box(Modifier.fillMaxWidth().height(0.5.dp).background(colors.divider))
+                            }
+                        }
+                    }
+
                     if (source == null) {
                         Box(
                             Modifier.weight(1f).fillMaxWidth().background(colors.panelBackground).padding(Spacing.Margin),
@@ -272,6 +298,7 @@ internal fun PsdGuideContentPanel(viewModel: PSD2LiveViewModel) {
                                 label = "PSD guide preview",
                             ) { shownStep ->
                                 when (shownStep) {
+                                    PsdGuideStep.MODE -> ModeGuidePreview(source)
                                     PsdGuideStep.SPLIT -> SplitGuidePreview(state, source, appState.keymap)
                                     PsdGuideStep.BINDING -> BindingGuidePreview(state, source)
                                     PsdGuideStep.PRESET -> PresetGuidePreview(state, source)
@@ -323,6 +350,7 @@ internal fun PsdGuideControlsPanel(
     actions: PageActions? = null,
 ) {
     val state = viewModel.psdGuide
+    val appState by viewModel.state.collectAsState()
     val source = state.source
     val step = state.step
     val colors = LocalToolColors.current
@@ -350,7 +378,7 @@ internal fun PsdGuideControlsPanel(
                     ) {
                         BindingGuideControls(state)
                     }
-                    PsdGuideStep.PRESET, PsdGuideStep.FACE -> {
+                    PsdGuideStep.MODE, PsdGuideStep.PRESET, PsdGuideStep.FACE -> {
                         val scroll = rememberScrollState()
                         Box(Modifier.fillMaxSize()) {
                             Column(
@@ -360,10 +388,16 @@ internal fun PsdGuideControlsPanel(
                                     .padding(horizontal = 10.dp, vertical = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                if (step == PsdGuideStep.PRESET) {
-                                    PresetGuideControls(state, source)
-                                } else {
-                                    FaceGuideControls(state)
+                                when (step) {
+                                    PsdGuideStep.MODE -> ModeGuideControls(
+                                        state = state,
+                                        currentKeymap = appState.keymapPreset,
+                                        onApplyCubismKeymap = { checked ->
+                                            if (checked) viewModel.applyKeymapPreset(KeymapPreset.CUBISM)
+                                        },
+                                    )
+                                    PsdGuideStep.PRESET -> PresetGuideControls(state, source)
+                                    PsdGuideStep.FACE -> FaceGuideControls(state)
                                 }
                             }
                             if (scroll.canScrollForward || scroll.canScrollBackward) {
@@ -393,6 +427,7 @@ private fun PsdGuideActionsSection(
 ) {
     val state = viewModel.psdGuide
     if (state.path == null) return
+    val appState by viewModel.state.collectAsState()
     val colors = LocalToolColors.current
     val typography = LocalToolTypography.current
     val step = state.step
@@ -408,10 +443,12 @@ private fun PsdGuideActionsSection(
     val previous = state.previousStep
     val next = state.nextStep
     val isLastStep = next == null
-    val canFinish = ready && !state.saving && state.finalCandidate != null
+    val canFinish = ready && !state.saving && state.finalCandidate != null &&
+        (step != PsdGuideStep.SPLIT || state.splitDraftValid)
     val busyStatus = if (source != null && state.busy) state.taskProgress?.text else null
 
     val summaryText = busyStatus ?: when (step) {
+        PsdGuideStep.MODE -> tr(if (state.importMode == PsdImportMode.MANUAL) "psdGuide.mode.manual.title" else "psdGuide.mode.auto.title")
         PsdGuideStep.SPLIT -> when {
             !state.splitScanned -> tr("psdGuide.actions.ready")
             !state.splitDraftValid -> tr("psdGuide.split.invalidNames")
@@ -437,6 +474,26 @@ private fun PsdGuideActionsSection(
     val onCollaborateWithAgent: () -> Unit = {
         viewModel.createPsdGuideProject {
             viewModel.openSettings(SettingsTopic.MCP)
+        }
+    }
+    val onExportNow: () -> Unit = {
+        viewModel.createPsdGuideProject {
+            viewModel.openExportDialog()
+        }
+    }
+    val onOpenManualTools: () -> Unit = {
+        viewModel.createPsdGuideProject {
+            viewModel.showHelpPage("paint-mode")
+        }
+    }
+    val onOpenCubismBridge: () -> Unit = {
+        viewModel.createPsdGuideProject {
+            val startTutorial = actions?.onStartTutorial
+            if (startTutorial != null) {
+                startTutorial(TutorialId.LIVE2D_BRIDGE)
+            } else {
+                viewModel.showHelpPage("glossary")
+            }
         }
     }
     val onOpenDocs: () -> Unit = {
@@ -510,8 +567,76 @@ private fun PsdGuideActionsSection(
             }
         }
 
+        // Per-step "Don't show this step again" opt-out toggle (restorable in Settings -> Prompts).
+        CompactCheckbox(
+            checked = step.prompt in appState.mutedPrompts,
+            onCheckedChange = { mute -> viewModel.setPromptEnabled(step.prompt, !mute) },
+            enabled = ready && !state.saving,
+            label = tr("psdGuide.step.dontShowAgain"),
+        )
+
         if (isLastStep) {
             val cardShape = RoundedCornerShape(Corners.Control)
+            val mcp = LocalAgentMcp.current
+            if (mcp != null) {
+                val mcpSettings by mcp.settings.collectAsState()
+                val mcpStatus by mcp.status.collectAsState()
+                val mcpScope = rememberCoroutineScope()
+                var mcpBusy by remember { mutableStateOf(false) }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(cardShape)
+                        .background(colors.panelBackground, cardShape)
+                        .border(0.5.dp, colors.divider, cardShape)
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.Gap),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CompactCheckbox(
+                        checked = mcpSettings.enabled,
+                        onCheckedChange = { nextEnabled ->
+                            if (mcpBusy) return@CompactCheckbox
+                            mcpBusy = true
+                            val target = mcpSettings.copy(enabled = nextEnabled)
+                            mcpScope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) { mcp.apply(target) }
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    // Failure details are surfaced in Settings -> MCP.
+                                } finally {
+                                    mcpBusy = false
+                                }
+                            }
+                        },
+                        enabled = canFinish && !mcpBusy,
+                        label = tr("psdGuide.finish.mcpToggle"),
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (mcpSettings.enabled) {
+                        val statusLabel = when (mcpStatus) {
+                            is AgentMcpStatus.Running -> tr("psdGuide.finish.mcpRunning")
+                            is AgentMcpStatus.Failed -> tr("psdGuide.finish.mcpFailed")
+                            AgentMcpStatus.Stopped -> tr("psdGuide.finish.mcpStopped")
+                        }
+                        val statusColor = when (mcpStatus) {
+                            is AgentMcpStatus.Running -> colors.highlight
+                            is AgentMcpStatus.Failed -> colors.error
+                            AgentMcpStatus.Stopped -> colors.textMuted
+                        }
+                        GuideBadge(statusLabel, statusColor, statusColor.copy(alpha = 0.14f))
+                        CompactButton(
+                            text = tr("psdGuide.finish.mcpConfigure"),
+                            onClick = onCollaborateWithAgent,
+                            enabled = canFinish,
+                            height = 20.dp,
+                        )
+                    }
+                }
+            }
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -525,28 +650,49 @@ private fun PsdGuideActionsSection(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        GuideFinishOptionRow(
-                            title = tr("psdGuide.finish.agent"),
-                            subtitle = tr("psdGuide.finish.agent.desc"),
-                            enabled = canFinish,
-                            onClick = onCollaborateWithAgent,
-                        )
-                        GuideFinishOptionRow(
-                            title = tr("psdGuide.finish.docs"),
-                            subtitle = tr("psdGuide.finish.docs.desc"),
-                            enabled = canFinish,
-                            onClick = onOpenDocs,
-                        )
-                        GuideFinishOptionRow(
-                            title = tr("psdGuide.finish.walkthrough"),
-                            subtitle = tr("psdGuide.finish.walkthrough.desc"),
-                            enabled = canFinish,
-                            onClick = onOpenWalkthrough,
-                        )
+                        if (state.importMode == PsdImportMode.MANUAL) {
+                            GuideFinishOptionRow(
+                                title = tr("psdGuide.finish.manualTools"),
+                                subtitle = tr("psdGuide.finish.manualTools.desc"),
+                                enabled = canFinish,
+                                onClick = onOpenManualTools,
+                            )
+                            GuideFinishOptionRow(
+                                title = tr("psdGuide.finish.cubismBridge"),
+                                subtitle = tr("psdGuide.finish.cubismBridge.desc"),
+                                enabled = canFinish,
+                                onClick = onOpenCubismBridge,
+                            )
+                            GuideFinishOptionRow(
+                                title = tr("psdGuide.finish.docs"),
+                                subtitle = tr("psdGuide.finish.docs.desc"),
+                                enabled = canFinish,
+                                onClick = onOpenDocs,
+                            )
+                        } else {
+                            GuideFinishOptionRow(
+                                title = tr("psdGuide.finish.export"),
+                                subtitle = tr("psdGuide.finish.export.desc"),
+                                enabled = canFinish,
+                                onClick = onExportNow,
+                            )
+                            GuideFinishOptionRow(
+                                title = tr("psdGuide.finish.walkthrough"),
+                                subtitle = tr("psdGuide.finish.walkthrough.desc"),
+                                enabled = canFinish,
+                                onClick = onOpenWalkthrough,
+                            )
+                            GuideFinishOptionRow(
+                                title = tr("psdGuide.finish.docs"),
+                                subtitle = tr("psdGuide.finish.docs.desc"),
+                                enabled = canFinish,
+                                onClick = onOpenDocs,
+                            )
+                        }
                     }
                 }
             }
-        } else if (step == PsdGuideStep.SPLIT) {
+        } else if (step == steps.first()) {
             val stripShape = RoundedCornerShape(Corners.Control)
             Row(
                 modifier = Modifier
@@ -559,7 +705,7 @@ private fun PsdGuideActionsSection(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = tr("psdGuide.actions.skipHint"),
+                    text = tr(if (state.importMode == PsdImportMode.MANUAL) "psdGuide.actions.skipHint.manual" else "psdGuide.actions.skipHint"),
                     style = typography.captionSmall,
                     color = colors.textMuted,
                     maxLines = 1,
@@ -602,7 +748,7 @@ private fun PsdGuideActionsSection(
             }
             if (next != null) {
                 CompactButton(
-                    text = tr(if (step == PsdGuideStep.SPLIT) "psdGuide.continue" else "psdGuide.next"),
+                    text = tr(if (step == PsdGuideStep.SPLIT || step == PsdGuideStep.MODE) "psdGuide.continue" else "psdGuide.next"),
                     onClick = { navigateToStep(next) },
                     enabled = canAdvance && !state.saving,
                     isPrimary = true,

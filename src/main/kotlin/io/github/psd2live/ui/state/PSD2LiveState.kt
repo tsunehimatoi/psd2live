@@ -685,6 +685,7 @@ data class PSD2LiveState(
 
 	internal val canCheckMeshSplits: Boolean
 		get() = previewModel?.let { it.config.rigEdits.importedCmo3 == null } == true
+	val showStartPrepGuide: Boolean get() = AppPrompt.START_PREP_GUIDE !in mutedPrompts
 	val showPsdImportGuide: Boolean get() = AppPrompt.PSD_IMPORT_GUIDE !in mutedPrompts
 	val autoDetectMeshSplitsOnImport: Boolean get() = AppPrompt.MESH_SPLITS_ON_IMPORT !in mutedPrompts
 
