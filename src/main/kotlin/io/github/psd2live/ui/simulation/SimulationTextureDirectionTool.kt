@@ -92,12 +92,12 @@ internal class SimulationTextureDirectionTool(private val editor: CanvasEditor) 
 	val dragging: Boolean get() = stroke != null
 	val activeErasing: Boolean get() = stroke?.erasing ?: eraseMode
 
-	internal fun observeLiveOverlay(): Long = overlayTick.value
+	internal fun observeLiveOverlay(): Long = if (!editor.canvasComposited) overlayTick.value else liveVersion
 
 	private fun bumpLive() {
 		val next = liveVersion + 1L
 		liveVersion = next
-		overlayTick.value = next
+		if (!editor.canvasComposited) overlayTick.value = next
 		SkiaGpu.requestAllRedraws()
 	}
 

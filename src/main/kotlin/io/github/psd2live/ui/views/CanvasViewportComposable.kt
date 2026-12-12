@@ -493,10 +493,32 @@ fun CanvasViewportComposable(
 	val editComposited = mode == CanvasMode.EDIT && gpuReady && previewModel != null
 	SideEffect { editor.canvasComposited = editComposited }
 	fun isCameraComposited(): Boolean = if (mode == CanvasMode.EDIT) editComposited else previewHole.get()
-	val liveVersion: () -> Long = remember(viewModel, camera, editor, mode) {
+	val cameraLiveVersion: () -> Long = remember(camera) { { camera.version } }
+	val artLiveVersion: () -> Long = remember(viewModel, camera, editor, mode) {
 		{
-			viewModel.parameterScrubVersion + camera.version +
-				if (mode == CanvasMode.EDIT) editor.liveDrawVersion else 0L
+			combineLiveVersions(
+				camera.version,
+				viewModel.parameterScrubVersion,
+				viewModel.livePoseVersion,
+				viewModel.liveHoverVersion(),
+				if (mode == CanvasMode.EDIT) editor.liveDrawVersion else 0L,
+			)
+		}
+	}
+	val overlayLiveVersion: () -> Long = remember(viewModel, camera, editor, mode) {
+		{
+			combineLiveVersions(
+				camera.version,
+				viewModel.parameterScrubVersion,
+				viewModel.livePoseVersion,
+				if (mode == CanvasMode.EDIT) {
+					combineLiveVersions(
+						editor.liveDrawVersion,
+						editor.simObstacleTool.liveVersion,
+						editor.simTextureDirectionTool.liveVersion,
+					)
+				} else 0L,
+			)
 		}
 	}
 	val observeLiveFallback: () -> Unit = remember(camera, editor, mode) {
@@ -1659,7 +1681,7 @@ fun CanvasViewportComposable(
 		// a dragged point then records this canvas and its overlay again, not the whole window.
 		if (mode == CanvasMode.EDIT && previewModel != null) {
 			CompositedCanvas(Modifier.fillMaxSize(), previewGpu, "$gpuKey/reference-background", editComposited, canvasOriginState,
-				order = -1, layer = gpuKey, liveVersion = liveVersion) {
+				order = -1, layer = gpuKey, liveVersion = cameraLiveVersion) {
 				if (!editComposited) observeLiveFallback()
 				when (background.kind) {
 					// One cached texture fill replaces thousands of per-frame checkerboard draw calls.
@@ -1676,7 +1698,7 @@ fun CanvasViewportComposable(
 		}
 		CompositedCanvas(Modifier.fillMaxSize(), previewGpu, "$gpuKey/art", editComposited, canvasOriginState,
 			clear = mode != CanvasMode.EDIT, layer = gpuKey,
-			liveVersion = if (mode == CanvasMode.EDIT) liveVersion else null) {
+			liveVersion = if (mode == CanvasMode.EDIT) artLiveVersion else null) {
 			// Same placement read as the mesh overlay, so both pictures invalidate together.
 			canvasOrigin.x
 			val w = size.width.toInt().coerceAtLeast(1)
@@ -1706,8 +1728,8 @@ fun CanvasViewportComposable(
 			// Hover annotation: a wash over the artwork in the component's own colour, not a box around
 			// it. A deformer owns no texture of its own, so previewing one lights up everything it
 			// deforms — which is exactly what the deformer is.
-			val hoveredLayerId = if (allowSelectionChrome) (editor.hoveredLayerId ?: canvasState.hoveredLayerId) else null
-			val hoveredDeformerId = if (allowSelectionChrome) (editor.hoveredDeformerId ?: canvasState.hoveredDeformerId) else null
+			val hoveredLayerId = if (allowSelectionChrome) (editor.hoveredLayerId ?: viewModel.liveHoveredLayerId() ?: canvasState.hoveredLayerId) else null
+			val hoveredDeformerId = if (allowSelectionChrome) (editor.hoveredDeformerId ?: viewModel.liveHoveredDeformerId() ?: canvasState.hoveredDeformerId) else null
 
 			val nativeFrame = frameFlow.value
 			// The preview runtimes' GPU work for this frame runs here, in the window's Skia context, so the
@@ -2370,7 +2392,7 @@ fun CanvasViewportComposable(
                 gpuViewId = "$renderKey/skeleton",
                 composited = previewHoleActive.value,
                 placementOriginState = canvasOriginState,
-                liveVersion = liveVersion,
+                liveVersion = overlayLiveVersion,
                 observeFallback = observeLiveFallback,
             )
         }
@@ -2386,7 +2408,7 @@ fun CanvasViewportComposable(
                 gpuLayer = gpuKey,
                 composited = editComposited,
                 placementOriginState = canvasOriginState,
-                liveVersion = liveVersion,
+                liveVersion = overlayLiveVersion,
                 observeFallback = observeLiveFallback,
                 viewModel = viewModel,
                 keymap = canvasState.keymap,
@@ -2406,7 +2428,7 @@ fun CanvasViewportComposable(
         }
 		if (mode == CanvasMode.EDIT && referencesShown) {
 			CompositedCanvas(Modifier.fillMaxSize(), previewGpu, "$gpuKey/references", editComposited, canvasOriginState,
-				order = 2, clear = false, layer = gpuKey, liveVersion = liveVersion) {
+				order = 2, clear = false, layer = gpuKey, liveVersion = cameraLiveVersion) {
 				if (!editComposited) observeLiveFallback()
 				val viewport = currentViewportFor(viewSize)
 				for ((reference, raster) in shownReferences()) if (!reference.under) drawReference(reference, referenceImage(raster), viewport)
@@ -2434,7 +2456,7 @@ fun CanvasViewportComposable(
 				}
 			}
 			CompositedCanvas(Modifier.fillMaxSize(), previewGpu, "$gpuKey/aids", editComposited, canvasOriginState,
-				order = 3, clear = false, layer = gpuKey, liveVersion = liveVersion, onDraw = drawAids)
+				order = 3, clear = false, layer = gpuKey, liveVersion = cameraLiveVersion, onDraw = drawAids)
 		}
 		val hitArea = hitShown?.takeIf { mode == CanvasMode.PREVIEW && it in canvasState.rigEdits.hitAreas }
 		if (hitArea != null && previewModel != null) {
@@ -2461,6 +2483,9 @@ fun CanvasViewportComposable(
 				frameFlow = frameFlow,
 				poseFor = ::informationPose,
 				viewportFor = { currentViewportFor(viewSize) },
+				gpu = if (snapshotGeometry == null) previewGpu else null,
+				viewId = "$renderKey/sim-obstacles",
+				holeEnabled = { previewHoleActive.value },
 			)
 			MotionTrajectoryOverlay(
 				viewModel = viewModel,
@@ -2471,7 +2496,7 @@ fun CanvasViewportComposable(
 				selectedDeformerId = canvasState.selectedDeformerId,
 				gpu = if (snapshotGeometry == null) previewGpu else null,
 				viewId = "$renderKey/trajectory",
-				holeEnabled = { previewHole.get() },
+				holeEnabled = { previewHoleActive.value },
 			) {
 				currentViewportFor(viewSize)
 			}
@@ -2507,7 +2532,7 @@ fun CanvasViewportComposable(
 			val bounds = viewModel.interior.neutralBounds!!
 			val local = canvasState.isolatedLayerId == canvasState.selectedLayerId
 			CompositedCanvas(Modifier.fillMaxSize(), previewGpu, "$gpuKey/interior-crosshair", editComposited, canvasOriginState,
-				order = 3, clear = false, layer = gpuKey, liveVersion = liveVersion) {
+				order = 3, clear = false, layer = gpuKey, liveVersion = cameraLiveVersion) {
 				if (!editComposited) observeLiveFallback()
 				val vp = currentViewportFor(viewSize)
 				val center =
@@ -3500,3 +3525,12 @@ internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawGpuFrame(frame
 		}
 	}
 }
+
+private fun combineLiveVersions(a: Long, b: Long, c: Long): Long =
+	(a * 31L + b) * 31L + c
+
+private fun combineLiveVersions(a: Long, b: Long, c: Long, d: Long): Long =
+	((a * 31L + b) * 31L + c) * 31L + d
+
+private fun combineLiveVersions(a: Long, b: Long, c: Long, d: Long, e: Long): Long =
+	(((a * 31L + b) * 31L + c) * 31L + d) * 31L + e

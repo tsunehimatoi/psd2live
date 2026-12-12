@@ -134,7 +134,11 @@ internal fun BoxScope.CanvasEditorOverlay(
     gpuLayer: String? = null,
     composited: Boolean = false,
     placementOriginState: androidx.compose.runtime.State<Offset> = androidx.compose.runtime.rememberUpdatedState(placementOrigin),
-    liveVersion: () -> Long = { editor.viewModel.parameterScrubVersion + editor.liveDrawVersion },
+    liveVersion: () -> Long = {
+        ((editor.viewModel.parameterScrubVersion * 31L + editor.viewModel.livePoseVersion) * 31L +
+            editor.liveDrawVersion) * 31L +
+            editor.simObstacleTool.liveVersion * 31L + editor.simTextureDirectionTool.liveVersion
+    },
     observeFallback: () -> Unit = { editor.observeLiveDrawFallback() },
     viewModel: PSD2LiveViewModel,
     keymap: Keymap,
@@ -3058,7 +3062,11 @@ internal fun SkeletonPoseLayer(
     gpuLayer: String? = null,
     composited: Boolean = false,
     placementOriginState: androidx.compose.runtime.State<Offset> = androidx.compose.runtime.rememberUpdatedState(Offset.Zero),
-    liveVersion: () -> Long = { editor.viewModel.parameterScrubVersion + editor.liveDrawVersion },
+    liveVersion: () -> Long = {
+        ((editor.viewModel.parameterScrubVersion * 31L + editor.viewModel.livePoseVersion) * 31L +
+            editor.liveDrawVersion) * 31L +
+            editor.simObstacleTool.liveVersion * 31L + editor.simTextureDirectionTool.liveVersion
+    },
     observeFallback: () -> Unit = { editor.observeLiveDrawFallback() },
 ) {
     val colors = LocalToolColors.current

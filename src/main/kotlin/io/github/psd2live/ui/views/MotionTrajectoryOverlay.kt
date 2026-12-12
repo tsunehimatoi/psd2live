@@ -58,8 +58,9 @@ internal fun MotionTrajectoryOverlay(
 	val current = pose.filterKeys { it !in driven || it in locked }
 	// A plain holder, written after composition: holding the base must not itself recompose.
 	val held = remember { arrayOf(current) }
-	SideEffect { if (!editor.playing) held[0] = current }
-	val base = if (editor.playing) held[0] else current
+	val holdingBase = editor.playing || editor.scrubbing
+	SideEffect { if (!holdingBase) held[0] = current }
+	val base = if (holdingBase) held[0] else current
 	val track by produceState<MotionTrajectory.Track?>(null, probes, clip, base, frozen, locked) {
 		value = withContext(Dispatchers.Default) {
 			MotionTrajectory.sample(probes, clip, base, frozen, locked) { !coroutineContext.isActiveSafe() }
