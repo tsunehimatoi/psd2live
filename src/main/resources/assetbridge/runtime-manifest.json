@@ -1,0 +1,148 @@
+{
+  "manifestVersion": 1,
+  "mirrors": [
+    "https://github.com",
+    "https://ghfast.top/https://github.com",
+    "https://mirror.ghproxy.com/https://github.com"
+  ],
+  "runtimes": {
+    "realesrgan-ncnn": {
+      "version": "20220424",
+      "license": "MIT",
+      "upstreamUrl": "https://github.com/xinntao/Real-ESRGAN",
+      "platforms": {
+        "windows-x86_64": {
+          "urls": [
+            "/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-windows.zip"
+          ],
+          "sha256": "",
+          "bytes": 0,
+          "estimatedBytes": 40174208,
+          "executable": "realesrgan-ncnn-vulkan.exe",
+          "includesModelsDir": "models"
+        },
+        "macos-arm64": {
+          "urls": [
+            "/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-macos.zip"
+          ],
+          "sha256": "",
+          "bytes": 0,
+          "estimatedBytes": 41289412,
+          "executable": "realesrgan-ncnn-vulkan",
+          "includesModelsDir": "models"
+        },
+        "macos-x86_64": {
+          "urls": [
+            "/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-macos.zip"
+          ],
+          "sha256": "",
+          "bytes": 0,
+          "estimatedBytes": 41289412,
+          "executable": "realesrgan-ncnn-vulkan",
+          "includesModelsDir": "models"
+        },
+        "linux-x86_64": {
+          "urls": [
+            "/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-ubuntu.zip"
+          ],
+          "sha256": "",
+          "bytes": 0,
+          "estimatedBytes": 38912544,
+          "executable": "realesrgan-ncnn-vulkan",
+          "includesModelsDir": "models"
+        }
+      }
+    },
+    "realcugan-ncnn": {
+      "version": "20220728",
+      "license": "MIT",
+      "upstreamUrl": "https://github.com/nihui/realcugan-ncnn-vulkan",
+      "platforms": {
+        "windows-x86_64": {
+          "urls": [
+            "/nihui/realcugan-ncnn-vulkan/releases/download/20220728/realcugan-ncnn-vulkan-20220728-windows.zip"
+          ],
+          "sha256": "",
+          "bytes": 0,
+          "estimatedBytes": 24576000,
+          "executable": "realcugan-ncnn-vulkan.exe",
+          "includesModelsDir": "models-se"
+        },
+        "macos-arm64": {
+          "urls": [
+            "/nihui/realcugan-ncnn-vulkan/releases/download/20220728/realcugan-ncnn-vulkan-20220728-macos.zip"
+          ],
+          "sha256": "",
+          "bytes": 0,
+          "estimatedBytes": 25165824,
+          "executable": "realcugan-ncnn-vulkan",
+          "includesModelsDir": "models-se"
+        },
+        "macos-x86_64": {
+          "urls": [
+            "/nihui/realcugan-ncnn-vulkan/releases/download/20220728/realcugan-ncnn-vulkan-20220728-macos.zip"
+          ],
+          "sha256": "",
+          "bytes": 0,
+          "estimatedBytes": 25165824,
+          "executable": "realcugan-ncnn-vulkan",
+          "includesModelsDir": "models-se"
+        },
+        "linux-x86_64": {
+          "urls": [
+            "/nihui/realcugan-ncnn-vulkan/releases/download/20220728/realcugan-ncnn-vulkan-20220728-ubuntu.zip"
+          ],
+          "sha256": "",
+          "bytes": 0,
+          "estimatedBytes": 23855104,
+          "executable": "realcugan-ncnn-vulkan",
+          "includesModelsDir": "models-se"
+        }
+      }
+    }
+  },
+  "models": [
+    {
+      "id": "realesrgan-x4plus-anime",
+      "displayNameKey": "enhance.model.realesrganAnime",
+      "runtimeId": "realesrgan-ncnn",
+      "modelName": "realesrgan-x4plus-anime",
+      "scales": [2, 4],
+      "nativeScale": 4,
+      "supportsDenoise": false,
+      "license": "BSD-3-Clause",
+      "bundledInRuntime": true,
+      "bytes": 18000000,
+      "sha256": "",
+      "urls": []
+    },
+    {
+      "id": "realesr-animevideov3",
+      "displayNameKey": "enhance.model.realesrAnimeVideo",
+      "runtimeId": "realesrgan-ncnn",
+      "modelName": "realesr-animevideov3",
+      "scales": [2, 3, 4],
+      "nativeScale": 4,
+      "supportsDenoise": false,
+      "license": "BSD-3-Clause",
+      "bundledInRuntime": true,
+      "bytes": 6000000,
+      "sha256": "",
+      "urls": []
+    },
+    {
+      "id": "realcugan-se",
+      "displayNameKey": "enhance.model.realcuganSe",
+      "runtimeId": "realcugan-ncnn",
+      "modelName": "models-se",
+      "scales": [2, 3, 4],
+      "nativeScale": 2,
+      "supportsDenoise": true,
+      "license": "MIT",
+      "bundledInRuntime": true,
+      "bytes": 22000000,
+      "sha256": "",
+      "urls": []
+    }
+  ]
+}
