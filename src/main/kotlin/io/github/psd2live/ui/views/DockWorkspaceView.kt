@@ -225,6 +225,7 @@ private class DockSession(initial: DockNode) {
                 root = dockGroup(layout, moving, destination.node, destination.side, destination.before)
         } else if (destination != null) {
             root = dockModule(root, module, destination.node, destination.side, destination.before)
+            io.github.psd2live.render.SkiaGpu.disposeWindow(floatingWindows.remove(module))
             floating.remove(module)
         } else if (module !in floating) {
             val point = MouseInfo.getPointerInfo()?.location
@@ -238,6 +239,7 @@ private class DockSession(initial: DockNode) {
     fun returnToDock(module: String) {
         val previous = returnTargets.remove(module)?.takeIf { root?.find(it) != null }
         root = dockModule(root, module, previous, if (previous != null) DockSide.CENTER else DockSide.RIGHT)
+        io.github.psd2live.render.SkiaGpu.disposeWindow(floatingWindows.remove(module))
         floating.remove(module)
     }
 }

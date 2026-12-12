@@ -38,6 +38,7 @@ object SkiaGpu {
 	val status: StateFlow<Status> = _status.asStateFlow()
 
 	private val windows = WeakHashMap<Window, WindowGpu?>()
+	private val disposedWindows = WeakHashMap<Window, Boolean>()
 	private val windowBackdrops = WeakHashMap<Window, Int>()
 	@Volatile private var activeGpus: Array<WindowGpu> = emptyArray()
 	private val observedLayers = WeakHashMap<SkiaLayer, Boolean>()
@@ -108,6 +109,7 @@ object SkiaGpu {
 	fun of(window: Window?): WindowGpu? {
 		window ?: return null
 		synchronized(windows) {
+			if (disposedWindows.containsKey(window)) return null
 			windows[window]?.let {
 				if (it.valid() && window.isDisplayable) {
 					if (javax.swing.SwingUtilities.isEventDispatchThread()) it.install()
@@ -147,12 +149,35 @@ object SkiaGpu {
 		detachAndDispose(window)
 	}
 
+	/**
+	 * Disposes every tracked open window's [WindowGpu] (main + floating docks/editors) while their OpenGL contexts
+	 * are still alive, prior to `exitApplication()` or full-window replacement.
+	 */
+	fun disposeAllWindows() {
+		val toDispose = synchronized(windows) {
+			val list = ArrayList<WindowGpu>(windows.size)
+			for ((win, gpu) in windows) {
+				disposedWindows[win] = true
+				if (gpu != null) list.add(gpu)
+			}
+			windows.clear()
+			observedWindows.clear()
+			windowBackdrops.clear()
+			activeGpus = emptyArray()
+			list
+		}
+		primaryWindow = WeakReference(null)
+		_primary.value = null
+		toDispose.forEach { it.dispose() }
+	}
+
 	private fun onWindowClosed(window: Window) {
 		detachAndDispose(window)
 	}
 
 	private fun detachAndDispose(window: Window) {
 		val (removed, stale) = synchronized(windows) {
+			disposedWindows[window] = true
 			observedWindows.remove(window)
 			windowBackdrops.remove(window)
 			val prev = windows.remove(window)
@@ -304,6 +329,7 @@ class WindowGpu internal constructor(
 	internal var skipInnerComposeRender = false
 	private var inTurn = false
 	@Volatile private var disposed = false
+	private val gpuPictureHolders = LinkedHashSet<(Boolean) -> Unit>()
 	private val frameWaiters = ArrayList<kotlinx.coroutines.CancellableContinuation<Long>>()
 	private val _composited = androidx.compose.runtime.mutableStateOf(false)
 
@@ -343,19 +369,69 @@ class WindowGpu internal constructor(
 		dispose()
 	}
 
+	/**
+	 * Registers a callback invoked when this [WindowGpu] is disposed, receiving `true` when the owning GL context and
+	 * `DirectContext` are still alive and current on this thread (safe to close Skia `Picture`/`Image` objects) or
+	 * `false` when the context is already dead (must retain GPU-referencing Skia objects in [DeadContextRetainer]).
+	 * Returns an idempotent unregister handle.
+	 */
+	internal fun registerPictureHolder(onDispose: (releaseGpuResources: Boolean) -> Unit): () -> Unit {
+		val alreadyDisposed = synchronized(gpuPictureHolders) {
+			if (disposed) true else {
+				gpuPictureHolders.add(onDispose)
+				false
+			}
+		}
+		if (alreadyDisposed) {
+			runCatching { onDispose(false) }
+			return {}
+		}
+		return { synchronized(gpuPictureHolders) { gpuPictureHolders.remove(onDispose) } }
+	}
+
+	/**
+	 * Safely disposes a Skia [AutoCloseable] (such as a recorded `Picture` referencing adopted GPU textures) outside
+	 * [dispose]. Closes it only while this window's GL context and `DirectContext` are still alive and current;
+	 * otherwise retains it in [DeadContextRetainer] so neither EDT nor Skiko's `Reference Cleaner` GC thread can
+	 * finalize it against a deleted `HGLRC`.
+	 */
+	internal fun releaseGpuManaged(resource: AutoCloseable?) {
+		if (resource == null) return
+		val redrawerAlive = !disposed && !SkikoInternals.isRedrawerDisposed(redrawer)
+		val liveContext = if (redrawerAlive) directContext()?.takeIf { !it.isClosed } else null
+		val onEdt = javax.swing.SwingUtilities.isEventDispatchThread()
+		val canRelease = redrawerAlive && liveContext != null &&
+			(isCurrent() || (onEdt && isDisplayable && makeCurrent()))
+		if (canRelease) {
+			runCatching { resource.close() }
+		} else {
+			DeadContextRetainer.retain(resource)
+		}
+	}
+
 	/** Releases all Skia/GL resources owned by this window GPU; idempotent. */
 	internal fun dispose() {
-		if (disposed) return
-		disposed = true
+		val holders = synchronized(gpuPictureHolders) {
+			if (disposed) return
+			disposed = true
+			if (gpuPictureHolders.isEmpty()) emptyList()
+			else ArrayList(gpuPictureHolders).also { gpuPictureHolders.clear() }
+		}
 		updateCompositedState(false)
 		resumeFrameWaiters(System.nanoTime())
 		presentation.uninstall()
 		val redrawerAlive = !SkikoInternals.isRedrawerDisposed(redrawer)
 		val liveContext = if (redrawerAlive) directContext()?.takeIf { !it.isClosed } else null
-		val canReleaseGpu = redrawerAlive && liveContext != null && (isCurrent() || (isDisplayable && makeCurrent()))
+		val onEdt = javax.swing.SwingUtilities.isEventDispatchThread()
+		val canReleaseGpu = redrawerAlive && liveContext != null &&
+			(isCurrent() || (onEdt && isDisplayable && makeCurrent()))
 		if (canReleaseGpu) {
 			capabilities?.let(GL::setCapabilities)
 			runCatching { liveContext.flush() }
+			// Drop cached SkPictures (CompositedCanvas and SkiaLayer's last frame) before closing GpuTargets so
+			// adopted GPU SkImage refcounts reach zero while DirectContext and HGLRC are still alive and current.
+			holders.forEach { runCatching { it(true) } }
+			clearLayerPicture(releaseGpuResources = true)
 			compositor?.close(releaseGpuResources = true)
 			compositor = null
 			retiredCompositors.forEach { runCatching { it.close(releaseGpuResources = true) } }
@@ -363,8 +439,11 @@ class WindowGpu internal constructor(
 			multisampled.close(releaseGpuResources = true)
 			runTasks()
 			resources.close()
+			runCatching { liveContext.flush() }
 			runCatching { liveContext.resetGLAll() }
 		} else {
+			holders.forEach { runCatching { it(false) } }
+			clearLayerPicture(releaseGpuResources = false)
 			tasks.clear()
 			resources.closeWithoutContext()
 			compositor?.close(releaseGpuResources = false)
@@ -372,6 +451,27 @@ class WindowGpu internal constructor(
 			retiredCompositors.forEach { runCatching { it.close(releaseGpuResources = false) } }
 			retiredCompositors.clear()
 			multisampled.close(releaseGpuResources = false)
+		}
+	}
+
+	/**
+	 * Clears `SkiaLayer.picture` (Skiko's last recorded window `Picture`, which may hold `sk_sp<SkImage>` refs to
+	 * compositor snapshots or adopted `GpuTarget` textures) before `SkiaLayer.dispose()` deletes `HGLRC` and then
+	 * closes that picture.
+	 */
+	private fun clearLayerPicture(releaseGpuResources: Boolean) {
+		val pictureField = SkikoInternals.skiaLayerPictureField ?: return
+		val lock = runCatching { SkikoInternals.skiaLayerPictureLockField?.get(layer) }.getOrNull() ?: layer
+		val holder = synchronized(lock) {
+			val current = runCatching { pictureField.get(layer) }.getOrNull()
+			if (current != null) runCatching { pictureField.set(layer, null) }
+			current
+		} ?: return
+		val pic = SkikoInternals.pictureOf(holder) ?: return
+		if (releaseGpuResources) {
+			runCatching { pic.close() }
+		} else {
+			DeadContextRetainer.retain(pic)
 		}
 	}
 
@@ -635,6 +735,7 @@ class WindowGpu internal constructor(
 	}
 
 	internal fun requestRedraw() {
+		if (!valid()) return
 		runCatching { layer.needRedraw() }
 	}
 

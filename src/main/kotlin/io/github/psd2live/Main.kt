@@ -224,7 +224,7 @@ private fun runGui() {
 					closeScope.launch {
 						try {
 							viewModel.closeCubismBeforeWindowDisposal()
-							mainFrame.get()?.let(SkiaGpu::disposeWindow)
+							SkiaGpu.disposeAllWindows()
 						} finally {
 							exitApplication()
 						}
@@ -272,6 +272,7 @@ private fun runGui() {
 							val latest = transparent to language
 							if (latest != windowPresentation) {
 								mainFrame.get()?.let(SkiaGpu::releasePrimary)
+								SkiaGpu.disposeAllWindows()
 								windowPresentation = latest
 							}
 							true

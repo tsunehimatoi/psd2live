@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import io.github.psd2live.render.CompositedView
+import io.github.psd2live.render.DeadContextRetainer
 import io.github.psd2live.render.WindowGpu
 import org.jetbrains.skia.Picture
 import org.jetbrains.skia.PictureRecorder
@@ -89,20 +90,48 @@ internal class CompositedDraw(
 	private var disposed = false
 	private var picture: Picture? = null
 	private var cachedView: CompositedView? = null
+	private var unregisterGpuHolder: (() -> Unit)? = null
 
-	fun start() = observer.start()
+	fun start() {
+		observer.start()
+		if (unregisterGpuHolder == null) {
+			unregisterGpuHolder = gpu?.registerPictureHolder(::releasePicture)
+		}
+	}
+
+	/**
+	 * Drops [picture] when the owning [WindowGpu] tears down. Closes it immediately when the GL context is still
+	 * alive and current, or retains it in [DeadContextRetainer] when the context is already destroyed so neither
+	 * EDT nor Skiko's `Reference Cleaner` GC thread can finalize adopted GPU `SkImage` refs against a dead `HGLRC`.
+	 */
+	internal fun releasePicture(releaseGpuResources: Boolean) {
+		val current = picture ?: return
+		picture = null
+		stale.set(true)
+		if (releaseGpuResources) {
+			runCatching { current.close() }
+		} else {
+			DeadContextRetainer.retain(current)
+		}
+	}
 
 	fun dispose() {
 		if (disposed) return
 		disposed = true
 		val wasShown = shown
+		unregisterGpuHolder?.invoke()
+		unregisterGpuHolder = null
 		observer.stop()
 		observer.clear()
 		hide()
 		if (wasShown) gpu?.requestRedraw()
-		picture?.close()
+		val current = picture
 		picture = null
-		recorder.close()
+		if (current != null) {
+			val windowGpu = gpu
+			if (windowGpu != null) windowGpu.releaseGpuManaged(current) else runCatching { current.close() }
+		}
+		runCatching { recorder.close() }
 	}
 
 	private fun hide() {
@@ -138,7 +167,7 @@ internal class CompositedDraw(
 	}
 
 	internal fun paint(target: org.jetbrains.skia.Canvas, density: Density, direction: LayoutDirection, size: Size) {
-		if (disposed || size.width <= 0f || size.height <= 0f) return
+		if (disposed || gpu?.valid() == false || size.width <= 0f || size.height <= 0f) return
 		val versionProvider = liveVersion.value
 		val currentVersion = versionProvider?.invoke() ?: Long.MIN_VALUE
 		if (stale.getAndSet(false) || picture == null || (versionProvider != null && currentVersion != lastLiveVersion)) {

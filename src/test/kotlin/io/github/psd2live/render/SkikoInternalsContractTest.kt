@@ -54,6 +54,108 @@ class SkikoInternalsContractTest {
 		multisampled.close(releaseGpuResources = false)
 	}
 
+	@Test fun windowGpuDisposeReleasesRegisteredPicturesAndLayerPictureSafelyWithoutLiveContext() {
+		val contextField = assertNotNull(SkikoInternals.contextHandlerContextField)
+		val pictureField = assertNotNull(SkikoInternals.skiaLayerPictureField)
+		val layer = SkiaLayer()
+		val redrawer = Any()
+		val gpu = WindowGpu(layer, redrawer, GlBinding.Wgl(1L, redrawer, null, layer), Any(), contextField)
+
+		// Install a real Skia Picture into SkiaLayer.picture to simulate Skiko's last recorded frame.
+		val layerPicture = org.jetbrains.skia.PictureRecorder().use { rec ->
+			rec.beginRecording(org.jetbrains.skia.Rect.makeWH(16f, 16f))
+			rec.finishRecordingAsPicture()
+		}
+		val holderCtor = assertNotNull(SkikoInternals.pictureHolderClass)
+			.getDeclaredConstructor(org.jetbrains.skia.Picture::class.java, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+			.apply { isAccessible = true }
+		pictureField.set(layer, holderCtor.newInstance(layerPicture, 16, 16))
+
+		var holderNotified: Boolean? = null
+		gpu.registerPictureHolder { releaseGpu -> holderNotified = releaseGpu }
+
+		// Also verify CompositedDraw registers with WindowGpu and retains its recorded Picture when context is dead.
+		val composited = io.github.psd2live.ui.views.CompositedDraw(
+			gpu = gpu,
+			viewId = "test/art",
+			order = 0,
+			clear = true,
+			layer = "test",
+			draw = androidx.compose.runtime.mutableStateOf({}),
+			enabled = androidx.compose.runtime.mutableStateOf(true),
+			origin = androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Offset.Zero),
+			liveVersion = androidx.compose.runtime.mutableStateOf(null),
+		)
+		composited.start()
+		// Record a Picture via paint() directly (software recording canvas, no live GL context).
+		org.jetbrains.skia.PictureRecorder().use { targetRec ->
+			val targetCanvas = targetRec.beginRecording(org.jetbrains.skia.Rect.makeWH(32f, 32f))
+			// Temporarily bypass gpu.valid() check by testing releasePicture + dead-context CompositedDraw.dispose below.
+			composited.paint(targetCanvas, androidx.compose.ui.unit.Density(1f), androidx.compose.ui.unit.LayoutDirection.Ltr,
+				androidx.compose.ui.geometry.Size(32f, 32f))
+			targetRec.finishRecordingAsPicture().close()
+		}
+
+		val beforeRetained = DeadContextRetainer.sizeForTests()
+		gpu.dispose()
+
+		assertEquals(false, holderNotified, "Dead-context WindowGpu.dispose must notify picture holders with releaseGpuResources=false")
+		assertNull(pictureField.get(layer), "WindowGpu.dispose must clear SkiaLayer.picture before SkiaLayer.dispose runs")
+		assertFalse(layerPicture.isClosed, "Dead-context teardown must retain SkiaLayer.picture rather than closing it")
+		assertTrue(DeadContextRetainer.sizeForTests() >= beforeRetained + 1, "Dead-context teardown must retain SkiaLayer.picture")
+
+		// Late registration after WindowGpu.dispose must receive releaseGpuResources=false immediately.
+		var lateNotified: Boolean? = null
+		gpu.registerPictureHolder { lateNotified = it }
+		assertEquals(false, lateNotified)
+
+		// releaseGpuManaged on a dead/disposed WindowGpu must retain without calling close().
+		val tracking = object : AutoCloseable {
+			var closed = false
+			override fun close() { closed = true }
+		}
+		val beforeManual = DeadContextRetainer.sizeForTests()
+		gpu.releaseGpuManaged(tracking)
+		assertFalse(tracking.closed)
+		assertEquals(beforeManual + 1, DeadContextRetainer.sizeForTests())
+
+		// CompositedDraw.dispose() after dead-context WindowGpu.dispose() must complete cleanly without closing a dead-context Picture.
+		composited.dispose()
+	}
+
+	@Test fun compositedDrawDisposeBeforeWindowGpuDisposeRetainsPictureWhenContextIsDead() {
+		val contextField = assertNotNull(SkikoInternals.contextHandlerContextField)
+		val layer = SkiaLayer()
+		val redrawer = Any()
+		val gpu = WindowGpu(layer, redrawer, GlBinding.Wgl(1L, redrawer, null, layer), Any(), contextField)
+
+		val recorded = org.jetbrains.skia.PictureRecorder().use { rec ->
+			rec.beginRecording(org.jetbrains.skia.Rect.makeWH(24f, 24f))
+			rec.finishRecordingAsPicture()
+		}
+		val composited = io.github.psd2live.ui.views.CompositedDraw(
+			gpu = gpu,
+			viewId = "test/child-first",
+			order = 0,
+			clear = true,
+			layer = "test",
+			draw = androidx.compose.runtime.mutableStateOf({}),
+			enabled = androidx.compose.runtime.mutableStateOf(true),
+			origin = androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Offset.Zero),
+			liveVersion = androidx.compose.runtime.mutableStateOf(null),
+		)
+		// Inject a recorded Picture to simulate Compose disposing CompositedCanvas BEFORE DisposableEffect(window) calls disposeWindow.
+		val picField = SkikoInternals.findField(composited.javaClass, "picture")
+		assertNotNull(picField)
+		picField.set(composited, recorded)
+
+		val before = DeadContextRetainer.sizeForTests()
+		composited.dispose()
+		assertFalse(recorded.isClosed, "CompositedDraw.dispose must not close its Picture when the owning WindowGpu has no live GL context")
+		assertEquals(before + 1, DeadContextRetainer.sizeForTests())
+		assertNull(picField.get(composited))
+	}
+
 	private open class BaseHolder {
 		@Suppress("unused")
 		private val inheritedField: Int = 42

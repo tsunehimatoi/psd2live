@@ -89,6 +89,17 @@ internal object SkikoInternals {
 		findField(SkiaLayer::class.java, "pictureLock")
 	}
 
+	val pictureHolderClass: Class<*>? by lazy {
+		findClass("org.jetbrains.skiko.PictureHolder")
+	}
+
+	val pictureHolderInstanceGetter: Method? by lazy {
+		pictureHolderClass?.let { findDeclaredMethod(it, "getInstance") }
+	}
+
+	fun pictureOf(holder: Any?): org.jetbrains.skia.Picture? =
+		holder?.let { runCatching { pictureHolderInstanceGetter?.invoke(it) as? org.jetbrains.skia.Picture }.getOrNull() }
+
 	fun redrawerOf(layer: SkiaLayer): Any? =
 		runCatching { skiaLayerRedrawerGetter?.invoke(layer) }.getOrNull()
 
@@ -205,6 +216,7 @@ internal object SkikoInternals {
 		checkPresent("SkiaLayer.getBackedLayer\$skiko", skiaLayerBackedLayerGetter)
 		checkPresent("SkiaLayer.picture", skiaLayerPictureField)
 		checkPresent("SkiaLayer.pictureLock", skiaLayerPictureLockField)
+		checkPresent("PictureHolder.getInstance", pictureHolderInstanceGetter)
 		checkPresent("ContextHandler", contextHandlerClass)
 		checkPresent("ContextHandler.context", contextHandlerContextField)
 		checkPresent("ContextHandler.surface", contextHandlerSurfaceField)
