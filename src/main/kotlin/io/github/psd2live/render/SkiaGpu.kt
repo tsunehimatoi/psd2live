@@ -411,9 +411,8 @@ class WindowGpu internal constructor(
 			runTasks()
 			return block(resources)
 		}
-		// Flush queued Skia GrOpsTasks while Skia's GrGLGpu state cache still matches OpenGL, before
-		// restoreDefaults() unbinds Skia's GL objects and before drawers overwrite/reallocate adopted textures.
-		skia.flush()
+		// Skiko flushes at frame swap and GpuTarget renders before its image is sampled; flushing inside turn()
+		// would split WindowCompositor's MSAA layer pass on every frame. Only WindowGpu.dispose() flushes explicitly.
 		inTurn = true
 		// No glGetError here: it waits for the driver's thread where the driver has one (NVIDIA's threaded optimization,
 		// Mesa's glthread) or for the host (WSL, virtual machines). Code that checks errors clears them just before.

@@ -2827,6 +2827,18 @@ private class PreviewBadgePainter : AutoCloseable {
 	private var lastZoomPct: Int = Int.MIN_VALUE
 	private var lastSpec: PreviewBadgeSpec? = null
 
+	private var cachedImage: org.jetbrains.skia.Image? = null
+	private var cachedBlurPad = 0f
+	private var cachedText: String? = null
+	private var cachedHighlighted = false
+	private var cachedIsDark = false
+	private var cachedPanelBgArgb = 0
+	private var cachedTextColorArgb = 0
+	private var cachedMaxWidth = -1f
+	private var cachedMaxHeight = -1f
+	private var cachedDensity = -1f
+	private var cachedFontScale = -1f
+
 	@Volatile var hovered: Boolean = false
 	@Volatile var menuOpen: Boolean = false
 	@Volatile var lastPillWidth: Float = 0f
@@ -2873,6 +2885,101 @@ private class PreviewBadgePainter : AutoCloseable {
 		lastPillHeight = pillH
 
 		val isHighlighted = hovered || menuOpen
+		val panelBgArgb = panelBg.toArgb()
+		val textColorArgb = textColor.toArgb()
+		val textValue = lastText
+		val dirty = cachedImage == null ||
+			cachedText != textValue ||
+			cachedHighlighted != isHighlighted ||
+			cachedIsDark != isDark ||
+			cachedPanelBgArgb != panelBgArgb ||
+			cachedTextColorArgb != textColorArgb ||
+			cachedMaxWidth != maxWidth ||
+			cachedMaxHeight != maxHeight ||
+			cachedDensity != density ||
+			cachedFontScale != fontScale
+
+		if (dirty) {
+			val blurPx = 1.5f * density
+			val blurPad = kotlin.math.ceil(blurPx * 3f)
+			val shadowOffsetY = 1f * density
+			val cacheW = kotlin.math.ceil(pillW + blurPad * 2f).toInt().coerceAtLeast(1)
+			val cacheH = kotlin.math.ceil(pillH + shadowOffsetY + blurPad * 2f).toInt().coerceAtLeast(1)
+			val baked = runCatching {
+				org.jetbrains.skia.Surface.makeRasterN32Premul(cacheW, cacheH).use { offscreen ->
+					val offCanvas = offscreen.canvas
+					offCanvas.clear(0)
+					offCanvas.save()
+					offCanvas.translate(blurPad, blurPad)
+					drawPillPrimitives(
+						canvas = offCanvas,
+						line = line,
+						metrics = metrics,
+						pillW = pillW,
+						pillH = pillH,
+						hPad = hPad,
+						radius = radius,
+						density = density,
+						isHighlighted = isHighlighted,
+						isDark = isDark,
+						panelBg = panelBg,
+						textColorArgb = textColorArgb,
+					)
+					offCanvas.restore()
+					offscreen.makeImageSnapshot()
+				}
+			}.getOrNull()
+			if (baked != null) {
+				cachedImage?.close()
+				cachedImage = baked
+				cachedBlurPad = blurPad
+				cachedText = textValue
+				cachedHighlighted = isHighlighted
+				cachedIsDark = isDark
+				cachedPanelBgArgb = panelBgArgb
+				cachedTextColorArgb = textColorArgb
+				cachedMaxWidth = maxWidth
+				cachedMaxHeight = maxHeight
+				cachedDensity = density
+				cachedFontScale = fontScale
+			} else {
+				drawPillPrimitives(
+					canvas = canvas,
+					line = line,
+					metrics = metrics,
+					pillW = pillW,
+					pillH = pillH,
+					hPad = hPad,
+					radius = radius,
+					density = density,
+					isHighlighted = isHighlighted,
+					isDark = isDark,
+					panelBg = panelBg,
+					textColorArgb = textColorArgb,
+				)
+				return
+			}
+		}
+
+		cachedImage?.let { img ->
+			canvas.drawImage(img, -cachedBlurPad, -cachedBlurPad)
+		}
+	}
+
+	private fun drawPillPrimitives(
+		canvas: org.jetbrains.skia.Canvas,
+		line: org.jetbrains.skia.TextLine,
+		metrics: org.jetbrains.skia.FontMetrics,
+		pillW: Float,
+		pillH: Float,
+		hPad: Float,
+		radius: Float,
+		density: Float,
+		isHighlighted: Boolean,
+		isDark: Boolean,
+		panelBg: Color,
+		textColorArgb: Int,
+	) {
 		val baseAlpha = 0.78f
 		val glassAlpha = if (isHighlighted) (baseAlpha * 1.05f).coerceAtMost(0.95f) else baseAlpha
 		val glassColor = if (isDark) {
@@ -2902,7 +3009,7 @@ private class PreviewBadgePainter : AutoCloseable {
 			org.jetbrains.skia.RRect.makeXYWH(0f, 0f, pillW, pillH, radius),
 			fillPaint,
 		)
-		textPaint.color = textColor.toArgb()
+		textPaint.color = textColorArgb
 		val baselineY = pillH * 0.5f - (metrics.ascent + metrics.descent) * 0.5f
 		canvas.drawTextLine(line, hPad, baselineY, textPaint)
 	}
@@ -2923,6 +3030,8 @@ private class PreviewBadgePainter : AutoCloseable {
 	}
 
 	override fun close() {
+		cachedImage?.close()
+		cachedImage = null
 		textLine?.close()
 		textLine = null
 		font?.close()
