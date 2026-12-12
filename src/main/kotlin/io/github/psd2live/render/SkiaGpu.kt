@@ -11,7 +11,6 @@ import org.lwjgl.opengl.GL11
 import java.awt.Container
 import java.awt.Window
 import java.lang.reflect.Field
-import java.lang.reflect.Method
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -41,6 +40,7 @@ object SkiaGpu {
 	private val windows = WeakHashMap<Window, WindowGpu?>()
 	@Volatile private var activeGpus: Array<WindowGpu> = emptyArray()
 	private val observedLayers = WeakHashMap<SkiaLayer, Boolean>()
+	private val observedWindows = WeakHashMap<Window, Boolean>()
 	private var primaryWindow = WeakReference<Window>(null)
 	private val _contextChanges = MutableStateFlow(0L)
 	/** Invalidates per-window lookups when Skiko replaces a renderer, including floating windows. */
@@ -85,7 +85,8 @@ object SkiaGpu {
 				while (true) { val next = primaryWaiters.poll() ?: break; next(gpu) }
 				return
 			}
-			if (remaining == 0) {
+			// Fail fast when Skiko has already initialized a non-OpenGL redrawer (Metal, Direct3D, Software).
+			if (remaining == 0 || hasNonOpenGlRedrawer(window)) {
 				_status.value = Status.Unavailable(failure(window))
 				return
 			}
@@ -107,12 +108,17 @@ object SkiaGpu {
 		window ?: return null
 		synchronized(windows) {
 			windows[window]?.let {
-				if (it.valid()) {
+				if (it.valid() && window.isDisplayable) {
 					if (javax.swing.SwingUtilities.isEventDispatchThread()) it.install()
 					return it
 				} else {
 					it.rendererLost()
 				}
+			}
+			if (!window.isDisplayable) {
+				windows.remove(window)
+				rebuildActiveGpusLocked()
+				return null
 			}
 			val made = runCatching { resolve(window) }.getOrNull()
 			windows[window] = made
@@ -122,57 +128,94 @@ object SkiaGpu {
 		}
 	}
 
+	private fun onWindowClosed(window: Window) {
+		val removed = synchronized(windows) {
+			observedWindows.remove(window)
+			val prev = windows.remove(window)
+			rebuildActiveGpusLocked()
+			prev
+		}
+		if (primaryWindow.get() === window) {
+			primaryWindow = WeakReference(null)
+			_primary.value = null
+		}
+		removed?.dispose()
+	}
+
 	private fun rebuildActiveGpusLocked() {
 		val list = ArrayList<WindowGpu>(windows.size)
-		for ((win, gpu) in windows) {
-			if (gpu != null && win.isDisplayable && gpu.valid()) list.add(gpu)
+		val iterator = windows.entries.iterator()
+		while (iterator.hasNext()) {
+			val (win, gpu) = iterator.next()
+			if (gpu != null && win.isDisplayable && gpu.valid()) {
+				list.add(gpu)
+			} else if (!win.isDisplayable) {
+				iterator.remove()
+				gpu?.dispose()
+			}
 		}
 		activeGpus = list.toTypedArray()
+	}
+
+	private fun pruneActiveGpus() {
+		synchronized(windows) { rebuildActiveGpusLocked() }
 	}
 
 	/** Requests a redraw on every active OpenGL window (main + floating docks); zero allocation on the caller thread. */
 	fun requestAllRedraws() {
 		val gpus = activeGpus
+		var stale = false
 		for (i in gpus.indices) {
 			val gpu = gpus[i]
-			if (gpu.valid()) gpu.requestRedraw()
+			if (gpu.valid() && gpu.isDisplayable) gpu.requestRedraw() else stale = true
 		}
+		if (stale) pruneActiveGpus()
 	}
 
 	/** True when any open OpenGL window currently composites via [WindowCompositor]. */
 	fun hasActiveCompositor(): Boolean {
 		val gpus = activeGpus
 		for (i in gpus.indices) {
-			if (gpus[i].valid() && gpus[i].composited.value) return true
+			if (gpus[i].valid() && gpus[i].isDisplayable && gpus[i].composited.value) return true
 		}
 		return false
 	}
 
+	private fun hasNonOpenGlRedrawer(window: Window): Boolean {
+		val layer = findLayer(window) ?: return false
+		val redrawer = SkikoInternals.redrawerOf(layer) ?: return false
+		val name = redrawer.javaClass.simpleName
+		return name != "WindowsOpenGLRedrawer" && name != "LinuxOpenGLRedrawer"
+	}
+
 	private fun failure(window: Window): String = runCatching {
 		val layer = findLayer(window) ?: return "The window has no Skia layer"
-		val redrawer = redrawerGetter?.invoke(layer) ?: return "The window has no redrawer yet"
+		val redrawer = SkikoInternals.redrawerOf(layer) ?: return "The window has no redrawer yet"
 		"The window draws with ${redrawer.javaClass.simpleName}"
 	}.getOrElse { it.message ?: it.javaClass.simpleName }
 
-	// --- reflection on Skiko ---
-
-	private val redrawerGetter: Method? by lazy {
-		runCatching { SkiaLayer::class.java.getMethod("getRedrawer\$skiko") }.getOrNull()
-	}
-	private val contextField: Field? by lazy {
-		runCatching {
-			Class.forName("org.jetbrains.skiko.context.ContextHandler").getDeclaredField("context").apply { isAccessible = true }
-		}.getOrNull()
-	}
+	// --- reflection on Skiko (centralized in SkikoInternals) ---
 
 	private fun resolve(window: Window): WindowGpu? {
 		val layer = findLayer(window) ?: return null
+		observeWindow(window)
 		observeRenderer(window, layer)
-		val redrawer = redrawerGetter?.invoke(layer) ?: return null
+		val redrawer = SkikoInternals.redrawerOf(layer) ?: return null
 		val binding = GlBinding.of(layer, redrawer) ?: return null
-		val handler = redrawer.javaClass.getDeclaredField("contextHandler").apply { isAccessible = true }.get(redrawer) ?: return null
-		val field = contextField ?: return null
+		val handler = SkikoInternals.contextHandlerOf(redrawer) ?: return null
+		val field = SkikoInternals.contextHandlerContextField ?: return null
 		return WindowGpu(layer, redrawer, binding, handler, field)
+	}
+
+	private fun observeWindow(window: Window) {
+		if (observedWindows.put(window, true) != null) return
+		val owner = WeakReference(window)
+		window.addWindowListener(object : java.awt.event.WindowAdapter() {
+			override fun windowClosed(e: java.awt.event.WindowEvent) {
+				window.removeWindowListener(this)
+				owner.get()?.let(::onWindowClosed)
+			}
+		})
 	}
 
 	private fun observeRenderer(window: Window, layer: SkiaLayer) {
@@ -201,7 +244,8 @@ object SkiaGpu {
 	}
 
 	/** Whether the redrawer [layer] uses is still [redrawer]: Skiko replaces it when it falls back to another API. */
-	internal fun sameRedrawer(layer: SkiaLayer, redrawer: Any): Boolean = runCatching { redrawerGetter?.invoke(layer) === redrawer }.getOrDefault(false)
+	internal fun sameRedrawer(layer: SkiaLayer, redrawer: Any): Boolean =
+		runCatching { SkikoInternals.redrawerOf(layer) === redrawer }.getOrDefault(false)
 }
 
 /**
@@ -227,8 +271,10 @@ class WindowGpu internal constructor(
 	private val tasks = ConcurrentLinkedQueue<(GpuResources) -> Unit>()
 	private var installed: SkikoRenderDelegate? = null
 	private var compositor: WindowCompositor? = null
+	private val retiredCompositors = ArrayList<WindowCompositor>()
 	internal var hasReplacedWrapper = false
 	internal var skipInnerComposeRender = false
+	@Volatile private var disposed = false
 	private val frameWaiters = ArrayList<kotlinx.coroutines.CancellableContinuation<Long>>()
 	private val _composited = androidx.compose.runtime.mutableStateOf(false)
 
@@ -248,6 +294,7 @@ class WindowGpu internal constructor(
 	internal val pictureFrames = java.util.concurrent.atomic.AtomicLong()
 
 	internal val contentScale: Float get() = runCatching { layer.contentScale }.getOrDefault(1f)
+	internal val isDisplayable: Boolean get() = runCatching { layer.isDisplayable }.getOrDefault(false)
 	private var capabilities: org.lwjgl.opengl.GLCapabilities? = null
 	/** What this context holds for the renderer; touched only during a turn. */
 	internal val resources = GpuResources(this)
@@ -257,11 +304,55 @@ class WindowGpu internal constructor(
 	@Volatile var coreProfile: Boolean = false
 		private set
 
-	internal fun valid(): Boolean = SkiaGpu.sameRedrawer(layer, redrawer)
+	internal fun valid(): Boolean = !disposed && SkiaGpu.sameRedrawer(layer, redrawer)
 
 	internal fun rendererLost() {
-		_composited.value = false
+		updateCompositedState(false)
 		resumeFrameWaiters(System.nanoTime())
+		dispose()
+	}
+
+	/** Releases all Skia/GL resources owned by this window GPU; idempotent. */
+	internal fun dispose() {
+		if (disposed) return
+		disposed = true
+		updateCompositedState(false)
+		resumeFrameWaiters(System.nanoTime())
+		presentation.uninstall()
+		val hasContext = isCurrent() || (isDisplayable && makeCurrent())
+		if (hasContext) {
+			capabilities?.let(GL::setCapabilities)
+			runTasks()
+			resources.close()
+			directContext()?.let { runCatching { it.resetGLAll() } }
+		} else {
+			tasks.clear()
+			resources.closeWithoutContext()
+		}
+		compositor?.close()
+		compositor = null
+		retiredCompositors.forEach { runCatching { it.close() } }
+		retiredCompositors.clear()
+		multisampled.close()
+	}
+
+	private fun updateCompositedState(value: Boolean) {
+		if (_composited.value == value) return
+		javax.swing.SwingUtilities.invokeLater {
+			if (_composited.value != value) _composited.value = value
+		}
+	}
+
+	/**
+	 * Attempts to drain queued GPU cleanup tasks directly on the EDT even when the window is minimized
+	 * and Skiko is not scheduling frames (used by Cubism shutdown before window disposal/replacement).
+	 */
+	internal fun drainForShutdown(): Boolean {
+		if (!valid() || tasks.isEmpty()) return tasks.isEmpty()
+		if (!javax.swing.SwingUtilities.isEventDispatchThread()) return false
+		if (!isCurrent() && !makeCurrent()) return false
+		drain()
+		return tasks.isEmpty()
 	}
 
 	/** The `DirectContext` that draws the window; null before its first frame. */
@@ -319,8 +410,13 @@ class WindowGpu internal constructor(
 
 	/** Queues [task] for the next turn and asks the window to render one; any thread. */
 	fun post(task: (GpuResources) -> Unit) {
+		if (disposed) return
 		tasks += task
-		javax.swing.SwingUtilities.invokeLater { ensureInstalled(); requestRedraw() }
+		javax.swing.SwingUtilities.invokeLater {
+			if (!valid()) return@invokeLater
+			ensureInstalled()
+			requestRedraw()
+		}
 	}
 
 	private fun runTasks() {
@@ -352,22 +448,40 @@ class WindowGpu internal constructor(
 	 * asked for only once the limit allows it: previews are what keep a window drawing continuously.
 	 */
 	suspend fun awaitFrame(): Long {
+		if (!valid() || !isDisplayable) return System.nanoTime()
 		if (GraphicsSettings.pauseInBackground) {
 			while (GraphicsSettings.pauseInBackground && !windowActive()) {
+				if (!valid() || !isDisplayable) return System.nanoTime()
 				kotlinx.coroutines.delay(100L)
 			}
 		}
-		val cap = GraphicsSettings.frameRateCap(active = windowActive())
+		val active = windowActive()
+		if (pacing.shouldWaitForVsync(active)) {
+			WindowsDwm.flushAsync()
+		}
+		val cap = GraphicsSettings.frameRateCap(active = active)
 		if (cap > 0) {
 			// Asked for half a refresh early: the frame then starts at the refresh nearest the time due, rather than
 			// the one after it, which would bring 30 FPS down to 24 on a 60 Hz display.
 			val wait = lastWaitedFrame + 1_000_000_000L / cap - refreshNanos() / 2 - System.nanoTime()
 			if (wait > 1_000_000L) kotlinx.coroutines.delay(wait / 1_000_000L)
 		}
+		if (!valid() || !isDisplayable) return System.nanoTime()
 		return kotlinx.coroutines.suspendCancellableCoroutine { waiter ->
+			if (!valid() || !isDisplayable) {
+				waiter.resume(System.nanoTime())
+				return@suspendCancellableCoroutine
+			}
 			synchronized(frameWaiters) { frameWaiters += waiter }
 			waiter.invokeOnCancellation { synchronized(frameWaiters) { frameWaiters -= waiter } }
-			javax.swing.SwingUtilities.invokeLater { ensureInstalled(); requestRedraw() }
+			javax.swing.SwingUtilities.invokeLater {
+				if (!valid() || !isDisplayable) {
+					resumeFrameWaiters(System.nanoTime())
+				} else {
+					ensureInstalled()
+					requestRedraw()
+				}
+			}
 		}
 	}
 
@@ -408,12 +522,13 @@ class WindowGpu internal constructor(
 		val current = layer.renderDelegate ?: return
 		if (current === installed) return
 		val inner = current
-		// The replaced compositor is not closed: its wrapper may be rendering now (this runs inside a frame's turn).
+		// Defer closing the replaced compositor until after the frame unwinds (ensureInstalled can run mid-turn).
 		val previous = compositor
 		val composer = WindowCompositor(this, inner)
 		if (previous != null) {
 			hasReplacedWrapper = true
 			composer.copyViewsFrom(previous)
+			retiredCompositors += previous
 		}
 		compositor = composer
 		val wrapper = object : SkikoRenderDelegate {
@@ -429,7 +544,7 @@ class WindowGpu internal constructor(
 				var canvasFrame = false
 				try {
 					val started = System.nanoTime()
-					pacing.frame(started)
+					pacing.frame(started, active = windowActive())
 					resumeFrameWaiters(nanoTime)
 					// Compose records before Skiko makes the context current (on Linux another window's may be): the
 					// canvases drawing in this render need the window's own.
@@ -448,15 +563,20 @@ class WindowGpu internal constructor(
 					if (!composited && !multisampled.render(canvas, width, height) { inner.onRender(it, width, height, nanoTime) })
 						inner.onRender(canvas, width, height, nanoTime)
 					if (composited != _composited.value) {
-						_composited.value = composited
+						updateCompositedState(composited)
 						composer.invalidate()
+						requestRedraw()
 					}
 					frameStats.record(started, System.nanoTime())
 					if (GraphicsSettings.current.performanceOverlay) runCatching { PerformanceOverlay.draw(canvas, width, frameStats, contentScale, description) }
 					presented = true
 				} finally {
 					try {
-						if (canvasFrame) resources.endCanvasFrame(isCurrent())
+						if (canvasFrame) resources.endCanvasFrame { turn { it.finishPageHandoff() } }
+						if (retiredCompositors.isNotEmpty() && compositor === composer) {
+							retiredCompositors.forEach { runCatching { it.close() } }
+							retiredCompositors.clear()
+						}
 					} finally { presentation.end(presented) }
 				}
 			}
@@ -469,7 +589,7 @@ class WindowGpu internal constructor(
 		runCatching { layer.needRedraw() }
 	}
 
-	private val pacing = AdaptiveVsync(layer, redrawer)
+	private val pacing = AdaptiveVsync(layer)
 	private val multisampled = MultisampledWindow(this)
 	private val cacheBudget = CacheBudget()
 	private val frameStats = FrameStats()
@@ -507,39 +627,51 @@ internal class CacheBudget {
  * Samples from the antialiasing setting ([GraphicsSettings.samples]; 0 or 1 keeps Skiko's own path), followed
  * from the next frame when it changes.
  */
-internal class MultisampledWindow(private val gpu: WindowGpu) {
+internal class MultisampledWindow(private val gpu: WindowGpu) : AutoCloseable {
 	private var surface: org.jetbrains.skia.Surface? = null
 	private var surfaceSamples = 0
+	private var surfaceGeometry: org.jetbrains.skia.PixelGeometry = org.jetbrains.skia.PixelGeometry.UNKNOWN
 
 	/** Records [draw] and draws it into [canvas] through the multisampled target; false when it did not. */
 	fun render(canvas: org.jetbrains.skia.Canvas, width: Int, height: Int, draw: (org.jetbrains.skia.Canvas) -> Unit): Boolean {
 		val samples = effectiveSamples()
 		if (samples <= 1 || width <= 0 || height <= 0) {
-			surface?.close(); surface = null
+			close()
 			return false
 		}
 		if (!gpu.isCurrentContext()) return false
 		val context = gpu.directContext() ?: return false
+		val geometry = gpu.pixelGeometry ?: org.jetbrains.skia.PixelGeometry.UNKNOWN
 		var surface = surface
-		if (surface == null || surface.width != width || surface.height != height || surfaceSamples != samples) {
+		if (surface == null || surface.width != width || surface.height != height || surfaceSamples != samples || surfaceGeometry != geometry) {
 			surface?.close()
 			surface = target(context, org.jetbrains.skia.ImageInfo.makeN32Premul(width, height),
-				org.jetbrains.skia.SurfaceProps(pixelGeometry = gpu.pixelGeometry ?: org.jetbrains.skia.PixelGeometry.UNKNOWN))
+				org.jetbrains.skia.SurfaceProps(pixelGeometry = geometry))
 			this.surface = surface
 			surfaceSamples = samples
+			surfaceGeometry = geometry
 			if (surface == null) return false
 		}
 		val picture = org.jetbrains.skia.PictureRecorder().use { recorder ->
 			draw(recorder.beginRecording(org.jetbrains.skia.Rect.makeWH(width.toFloat(), height.toFloat())))
 			recorder.finishRecordingAsPicture()
 		}
-		// Last frame's image may still be held by Skiko's last picture: give the surface new pixels rather than copy them.
-		surface.notifyContentWillChange(org.jetbrains.skia.ContentChangeMode.DISCARD)
-		surface.canvas.clear(0)
-		surface.canvas.drawPicture(picture)
-		picture.close()
-		surface.makeImageSnapshot().use { canvas.drawImage(it, 0f, 0f) }
+		try {
+			// Last frame's image may still be held by Skiko's last picture: give the surface new pixels rather than copy them.
+			surface.notifyContentWillChange(org.jetbrains.skia.ContentChangeMode.DISCARD)
+			surface.canvas.clear(0)
+			surface.canvas.drawPicture(picture)
+			surface.makeImageSnapshot().use { canvas.drawImage(it, 0f, 0f) }
+		} finally {
+			picture.close()
+		}
 		return true
+	}
+
+	override fun close() {
+		runCatching { surface?.close() }
+		surface = null
+		surfaceSamples = 0
 	}
 
 	companion object {
@@ -550,11 +682,17 @@ internal class MultisampledWindow(private val gpu: WindowGpu) {
 		 */
 		@Volatile private var refusedFrom = Int.MAX_VALUE
 
+		/** Resets the refused sample threshold; for tests only. */
+		internal fun resetRefusedForTests() {
+			refusedFrom = Int.MAX_VALUE
+		}
+
 		/** The window's samples now, also those of the compositor's cached picture ([WindowCompositor]); 0 without MSAA. */
 		fun effectiveSamples(): Int = GraphicsSettings.samples.takeIf { it in 2 until refusedFrom } ?: 0
 
-		/** A target with [effectiveSamples], or null when MSAA is off or the GPU cannot make one. */
-		fun target(context: org.jetbrains.skia.DirectContext, info: org.jetbrains.skia.ImageInfo, props: org.jetbrains.skia.SurfaceProps): org.jetbrains.skia.Surface? {
+		/** A target with [effectiveSamples], or null when MSAA is off, the size is empty, or the GPU cannot make one. */
+		fun target(context: org.jetbrains.skia.DirectContext?, info: org.jetbrains.skia.ImageInfo, props: org.jetbrains.skia.SurfaceProps): org.jetbrains.skia.Surface? {
+			if (context == null || info.width <= 0 || info.height <= 0) return null
 			val samples = effectiveSamples()
 			if (samples <= 1) return null
 			return try {
@@ -569,47 +707,98 @@ internal class MultisampledWindow(private val gpu: WindowGpu) {
 }
 
 /**
- * Skiko presents with swap interval 0 and, with vsync on, waits after every frame until the desktop composes
- * (`DwmFlush`): a frame that takes a little longer than a refresh waits for the one after, so 240 Hz falls to
- * 120 FPS. While frames keep missing the refresh, this turns that wait off, so each frame is presented as soon as
- * it is drawn and the desktop shows the latest at every refresh (no tearing: the window is composed); once frames
- * fit a refresh again, the wait comes back and paces them to the display.
- *
- * Only on Windows ([VsyncMode.ADAPTIVE]): Skiko's Linux redrawer fixes its swap interval when it is made, so the
- * switch there would add a timer to the wait instead of removing it. Followed from the next frame.
+ * Windows DWM vsync wait via JNA (`dwmapi.DwmFlush`), executed off-EDT on a dedicated daemon thread so
+ * [AdaptiveVsync] paces frames without mutating Skiko's `final` `SkiaLayerProperties.isVsyncEnabled` field.
  */
-internal class AdaptiveVsync(private val layer: SkiaLayer, redrawer: Any) {
-	private val properties: Any? = runCatching {
-		redrawer.javaClass.getDeclaredField("properties").apply { isAccessible = true }.get(redrawer)
-	}.getOrNull()
-	private val vsync: Field? = properties?.let {
-		runCatching { it.javaClass.getDeclaredField("isVsyncEnabled").apply { isAccessible = true } }.getOrNull()
+internal object WindowsDwm {
+	private interface DwmApi : com.sun.jna.Library {
+		@Suppress("FunctionName")
+		fun DwmFlush(): Int
 	}
-	/** Whether the window started with vsync, which this can then lift and put back. */
-	private val available = vsync != null && vsync.getBoolean(properties)
+
+	private val dwmapi: DwmApi? by lazy {
+		if (!GraphicsSettings.isWindows) return@lazy null
+		runCatching { com.sun.jna.Native.load("dwmapi", DwmApi::class.java) }.getOrNull()
+	}
+
+	private val executor by lazy {
+		java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+			Thread(runnable, "psd2live-dwm-vsync").apply { isDaemon = true }
+		}
+	}
+
+	/** Suspends until the next DWM composition cycle; no-op off Windows or when DWM is unavailable. */
+	suspend fun flushAsync() {
+		val api = dwmapi ?: return
+		kotlinx.coroutines.suspendCancellableCoroutine<Unit> { cont ->
+			val future = executor.submit {
+				runCatching { api.DwmFlush() }
+				if (cont.isActive) cont.resume(Unit)
+			}
+			cont.invokeOnCancellation { future.cancel(false) }
+		}
+	}
+}
+
+/**
+ * Adaptive vsync pacer for Windows ([VsyncMode.ADAPTIVE] and [VsyncMode.ON] when [GraphicsSettings.windowsVsyncManagedByPacer]).
+ *
+ * Tracks frame intervals without reflecting on or mutating Skiko's `final` `SkiaLayerProperties.isVsyncEnabled`.
+ * While frames keep missing the display refresh (and the window is active), [free] becomes true so [WindowGpu.awaitFrame]
+ * skips `DwmFlush`; once frames fit a refresh again, [free] returns to false. Inactive/occluded windows never flip [free]
+ * to true (preventing background uncapped GPU spin under Windows DWM throttling).
+ */
+internal class AdaptiveVsync(
+	private val refreshRateProvider: () -> Int,
+) {
+	constructor(layer: SkiaLayer) : this({
+		runCatching { layer.graphicsConfiguration?.device?.displayMode?.refreshRate ?: 0 }.getOrDefault(0)
+	})
+
 	private var period = 0L
 	private var periodCheckedAt = 0L
 	private var last = 0L
 	private var late = 0
 	private var early = 0
-	/** Whether frames are presented without waiting for the desktop. */
+	/** Whether frames are presented without waiting for DWM. */
 	@Volatile var free = false
 		private set
 
-	fun frame(now: Long) {
-		if (!available) return
+	/** Whether [WindowGpu.awaitFrame] should wait for `DwmFlush` before requesting the next frame. */
+	fun shouldWaitForVsync(active: Boolean): Boolean {
+		if (!GraphicsSettings.isWindows || !GraphicsSettings.windowsVsyncManagedByPacer) return false
+		return when {
+			GraphicsSettings.adaptiveVsync -> !free && active
+			GraphicsSettings.current.vsync == VsyncMode.ON -> true
+			else -> false
+		}
+	}
+
+	fun frame(now: Long, active: Boolean = true) {
+		if (!GraphicsSettings.isWindows || !GraphicsSettings.windowsVsyncManagedByPacer) {
+			if (free) set(false)
+			return
+		}
 		if (!GraphicsSettings.adaptiveVsync) {
+			if (free) set(false)
+			return
+		}
+		// Never treat DWM throttling of an inactive/occluded window as missed frames.
+		if (!active) {
+			late = 0
+			early = 0
+			last = now
 			if (free) set(false)
 			return
 		}
 		if (now - periodCheckedAt > 1_000_000_000L) {
 			periodCheckedAt = now
-			val rate = runCatching { layer.graphicsConfiguration?.device?.displayMode?.refreshRate ?: 0 }.getOrDefault(0)
+			val rate = refreshRateProvider()
 			period = if (rate > 0) 1_000_000_000L / rate else 0L
 		}
 		val interval = now - last
 		last = now
-		if (period == 0L || interval > period * 4) { late = 0; early = 0; return }
+		if (period == 0L || interval <= 0L || interval > period * 4) { late = 0; early = 0; return }
 		if (!free) {
 			// Waiting made this frame take two refreshes or more.
 			if (interval > period * 3 / 2) late++ else late = 0
@@ -625,6 +814,5 @@ internal class AdaptiveVsync(private val layer: SkiaLayer, redrawer: Any) {
 		this.free = free
 		late = 0
 		early = 0
-		runCatching { vsync!!.setBoolean(properties, !free) }
 	}
 }

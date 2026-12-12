@@ -1,0 +1,221 @@
+package io.github.psd2live.render
+
+import org.jetbrains.skiko.SkiaLayer
+import org.jetbrains.skiko.SkikoRenderDelegate
+import java.lang.reflect.Field
+import java.lang.reflect.Method
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Centralized, version-validated access to Skiko and Compose Desktop internals.
+ *
+ * Every reflection lookup walks class hierarchies so superclass refactors do not silently break the
+ * GPU or compositor pipeline, caches resolved [Field]/[Method] handles, and logs each missing symbol
+ * at most once instead of swallowing errors silently.
+ */
+internal object SkikoInternals {
+	private val reportedMissing = ConcurrentHashMap.newKeySet<String>()
+	private val fieldCache = ConcurrentHashMap<Pair<Class<*>, String>, Field?>()
+
+	internal fun reportMissingOnce(key: String, detail: Throwable? = null) {
+		if (reportedMissing.add(key)) {
+			val suffix = detail?.let { ": $it" }.orEmpty()
+			System.err.println("Skiko/Compose internal unavailable ($key)$suffix")
+		}
+	}
+
+	/** Walks [type] and its superclasses for a declared field named [name], returning an accessible [Field] or null. */
+	internal fun findField(type: Class<*>, name: String): Field? {
+		val cacheKey = type to name
+		if (fieldCache.containsKey(cacheKey)) return fieldCache[cacheKey]
+		var current: Class<*>? = type
+		var found: Field? = null
+		while (current != null) {
+			try {
+				found = current.getDeclaredField(name).apply { isAccessible = true }
+				break
+			} catch (_: NoSuchFieldException) {
+				current = current.superclass
+			} catch (failure: Throwable) {
+				reportMissingOnce("${type.name}.$name", failure)
+				break
+			}
+		}
+		if (found == null) reportMissingOnce("${type.name}.$name")
+		// ConcurrentHashMap disallows null values; only cache non-null hits (misses already reported once).
+		if (found != null) fieldCache[cacheKey] = found
+		return found
+	}
+
+	/** Walks [type] and its superclasses for a declared method matching [name] and [parameterTypes]. */
+	internal fun findDeclaredMethod(type: Class<*>, name: String, vararg parameterTypes: Class<*>): Method? {
+		var current: Class<*>? = type
+		while (current != null) {
+			try {
+				return current.getDeclaredMethod(name, *parameterTypes).apply { isAccessible = true }
+			} catch (_: NoSuchMethodException) {
+				current = current.superclass
+			} catch (failure: Throwable) {
+				reportMissingOnce("${type.name}.$name", failure)
+				return null
+			}
+		}
+		reportMissingOnce("${type.name}.$name")
+		return null
+	}
+
+	internal fun findClass(name: String): Class<*>? = try {
+		Class.forName(name)
+	} catch (failure: Throwable) {
+		reportMissingOnce(name, failure)
+		null
+	}
+
+	// --- SkiaLayer ---
+
+	val skiaLayerRedrawerGetter: Method? by lazy {
+		findDeclaredMethod(SkiaLayer::class.java, "getRedrawer\$skiko")
+	}
+
+	val skiaLayerBackedLayerGetter: Method? by lazy {
+		findDeclaredMethod(SkiaLayer::class.java, "getBackedLayer\$skiko")
+	}
+
+	val skiaLayerPictureField: Field? by lazy {
+		findField(SkiaLayer::class.java, "picture")
+	}
+
+	val skiaLayerPictureLockField: Field? by lazy {
+		findField(SkiaLayer::class.java, "pictureLock")
+	}
+
+	fun redrawerOf(layer: SkiaLayer): Any? =
+		runCatching { skiaLayerRedrawerGetter?.invoke(layer) }.getOrNull()
+
+	// --- ContextHandler ---
+
+	val contextHandlerClass: Class<*>? by lazy {
+		findClass("org.jetbrains.skiko.context.ContextHandler")
+	}
+
+	val contextHandlerContextField: Field? by lazy {
+		contextHandlerClass?.let { findField(it, "context") }
+	}
+
+	val contextHandlerSurfaceField: Field? by lazy {
+		contextHandlerClass?.let { findField(it, "surface") }
+	}
+
+	val contextHandlerDrawContentField: Field? by lazy {
+		contextHandlerClass?.let { findField(it, "drawContent") }
+	}
+
+	fun contextHandlerOf(redrawer: Any): Any? {
+		val field = findField(redrawer.javaClass, "contextHandler") ?: return null
+		return runCatching { field.get(redrawer) }.getOrNull()
+	}
+
+	// --- Linux GLX redrawer helpers ---
+
+	val linuxDrawingSurfaceClass: Class<*>? by lazy {
+		findClass("org.jetbrains.skiko.LinuxDrawingSurface")
+	}
+
+	val hardwareLayerClass: Class<*>? by lazy {
+		findClass("org.jetbrains.skiko.HardwareLayer")
+	}
+
+	val linuxLockDrawingSurface: Method? by lazy {
+		val owner = findClass("org.jetbrains.skiko.AWTLinuxDrawingSurfaceKt") ?: return@lazy null
+		val hw = hardwareLayerClass ?: return@lazy null
+		findDeclaredMethod(owner, "lockLinuxDrawingSurface", hw)
+	}
+
+	val linuxUnlockDrawingSurface: Method? by lazy {
+		val owner = findClass("org.jetbrains.skiko.AWTLinuxDrawingSurfaceKt") ?: return@lazy null
+		val surf = linuxDrawingSurfaceClass ?: return@lazy null
+		findDeclaredMethod(owner, "unlockLinuxDrawingSurface", surf)
+	}
+
+	val glxMakeCurrent: Method? by lazy {
+		val owner = findClass("org.jetbrains.skiko.redrawer.LinuxOpenGLRedrawerKt") ?: return@lazy null
+		val surf = linuxDrawingSurfaceClass ?: return@lazy null
+		// Prefer the direct private top-level function over Kotlin's synthetic access$ bridge when both exist.
+		findDeclaredMethod(owner, "makeCurrent", surf, Long::class.javaPrimitiveType!!)
+			?: findDeclaredMethod(owner, "access\$makeCurrent", surf, Long::class.javaPrimitiveType!!)
+	}
+
+	// --- ComposeSceneMediator & ComposeScene ---
+
+	const val COMPOSE_SCENE_MEDIATOR_CLASS = "androidx.compose.ui.scene.ComposeSceneMediator"
+	const val BASE_COMPOSE_SCENE_CLASS = "androidx.compose.ui.scene.BaseComposeScene"
+	const val SNAPSHOT_INVALIDATION_TRACKER_CLASS = "androidx.compose.ui.node.SnapshotInvalidationTracker"
+
+	val composeSceneMediatorClass: Class<*>? by lazy { findClass(COMPOSE_SCENE_MEDIATOR_CLASS) }
+	val baseComposeSceneClass: Class<*>? by lazy { findClass(BASE_COMPOSE_SCENE_CLASS) }
+	val snapshotInvalidationTrackerClass: Class<*>? by lazy { findClass(SNAPSHOT_INVALIDATION_TRACKER_CLASS) }
+
+	/** Walks a wrapped [SkikoRenderDelegate] chain to find the underlying `ComposeSceneMediator`. */
+	fun mediatorOf(delegate: SkikoRenderDelegate, depth: Int = 0): Any? {
+		if (delegate.javaClass.name == COMPOSE_SCENE_MEDIATOR_CLASS) return delegate
+		if (depth > 4) return null
+		for (f in delegate.javaClass.declaredFields) {
+			if (!SkikoRenderDelegate::class.java.isAssignableFrom(f.type)) continue
+			val next = runCatching { f.isAccessible = true; f.get(delegate) as? SkikoRenderDelegate }.getOrNull() ?: continue
+			mediatorOf(next, depth + 1)?.let { return it }
+		}
+		return null
+	}
+
+	/**
+	 * Checks all static desktop Skiko/Compose internal contracts against the current classpath.
+	 * Returns a list of missing symbol descriptions (empty when every contract holds).
+	 */
+	internal fun verifyDesktopContracts(): List<String> {
+		val missing = ArrayList<String>()
+		fun checkPresent(name: String, value: Any?) {
+			if (value == null) missing += name
+		}
+		checkPresent("SkiaLayer.getRedrawer\$skiko", skiaLayerRedrawerGetter)
+		checkPresent("SkiaLayer.getBackedLayer\$skiko", skiaLayerBackedLayerGetter)
+		checkPresent("SkiaLayer.picture", skiaLayerPictureField)
+		checkPresent("SkiaLayer.pictureLock", skiaLayerPictureLockField)
+		checkPresent("ContextHandler", contextHandlerClass)
+		checkPresent("ContextHandler.context", contextHandlerContextField)
+		checkPresent("ContextHandler.surface", contextHandlerSurfaceField)
+		checkPresent("ContextHandler.drawContent", contextHandlerDrawContentField)
+		// Redrawer classes
+		findClass("org.jetbrains.skiko.redrawer.WindowsOpenGLRedrawer")?.let { cls ->
+			checkPresent("WindowsOpenGLRedrawer.context", findField(cls, "context"))
+			checkPresent("WindowsOpenGLRedrawer.device", findField(cls, "device"))
+			checkPresent("WindowsOpenGLRedrawer.contextHandler", findField(cls, "contextHandler"))
+		} ?: missing.add("WindowsOpenGLRedrawer")
+		findClass("org.jetbrains.skiko.redrawer.LinuxOpenGLRedrawer")?.let { cls ->
+			checkPresent("LinuxOpenGLRedrawer.context", findField(cls, "context"))
+			checkPresent("LinuxOpenGLRedrawer.contextHandler", findField(cls, "contextHandler"))
+		} ?: missing.add("LinuxOpenGLRedrawer")
+		checkPresent("LinuxDrawingSurface", linuxDrawingSurfaceClass)
+		checkPresent("HardwareLayer", hardwareLayerClass)
+		checkPresent("AWTLinuxDrawingSurfaceKt.lockLinuxDrawingSurface", linuxLockDrawingSurface)
+		checkPresent("AWTLinuxDrawingSurfaceKt.unlockLinuxDrawingSurface", linuxUnlockDrawingSurface)
+		checkPresent("LinuxOpenGLRedrawerKt.makeCurrent", glxMakeCurrent)
+		// ComposeSceneMediator / BaseComposeScene / SnapshotInvalidationTracker
+		composeSceneMediatorClass?.let { cls ->
+			checkPresent("ComposeSceneMediator.scene\$delegate", findField(cls, "scene\$delegate"))
+			checkPresent("ComposeSceneMediator.sceneBoundsInPx", findField(cls, "sceneBoundsInPx"))
+			checkPresent("ComposeSceneMediator.getContentComponent", findDeclaredMethod(cls, "getContentComponent"))
+		} ?: missing.add(COMPOSE_SCENE_MEDIATOR_CLASS)
+		baseComposeSceneClass?.let { cls ->
+			checkPresent("BaseComposeScene.hasInvalidations", findDeclaredMethod(cls, "hasInvalidations"))
+			checkPresent("BaseComposeScene.frameClock", findField(cls, "frameClock"))
+			checkPresent("BaseComposeScene.snapshotInvalidationTracker", findField(cls, "snapshotInvalidationTracker"))
+		} ?: missing.add(BASE_COMPOSE_SCENE_CLASS)
+		snapshotInvalidationTrackerClass?.let { cls ->
+			checkPresent("SnapshotInvalidationTracker.invalidate", findField(cls, "invalidate"))
+		} ?: missing.add(SNAPSHOT_INVALIDATION_TRACKER_CLASS)
+		findClass("androidx.compose.runtime.BroadcastFrameClock")?.let { cls ->
+			checkPresent("BroadcastFrameClock.getHasAwaiters", findDeclaredMethod(cls, "getHasAwaiters"))
+		} ?: missing.add("androidx.compose.runtime.BroadcastFrameClock")
+		return missing
+	}
+}

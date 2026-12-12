@@ -7,6 +7,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import javax.swing.SwingUtilities
@@ -25,13 +26,34 @@ class P2lrtPreviewSession(
 	private val onFrame: (PreviewFrame) -> Unit,
 	private val onStatus: (String?) -> Unit,
 ) : AutoCloseable {
-	private class Loaded(val generation: Long, val model: P2lRuntime.Model, val pages: List<java.awt.image.BufferedImage>, val presentation: io.github.psd2live.util.PresentationToken?)
+	private class Loaded(
+		val generation: Long,
+		val model: P2lRuntime.Model,
+		val pages: List<java.awt.image.BufferedImage>,
+		val presentation: io.github.psd2live.util.PresentationToken?,
+	) {
+		/** Reference count (1 for [loaded] itself + 1 per live [View]) so [model] closes only after all rigs close. */
+		private val refs = AtomicInteger(1)
+
+		fun retain(): Boolean {
+			while (true) {
+				val current = refs.get()
+				if (current <= 0) return false
+				if (refs.compareAndSet(current, current + 1)) return true
+			}
+		}
+
+		fun release() {
+			if (refs.decrementAndGet() == 0) runCatching { model.close() }
+		}
+	}
 	private class PendingModel(val generation: Long, val model: RigPreviewModel, val presentation: io.github.psd2live.util.PresentationToken?)
 	private class Delivery(val generation: Long, val frame: PreviewFrame)
 
-	private class View(val rig: P2lRuntime.Rig, val gpu: PreviewWindowGpu, val generation: Long) {
-		/** Serializes this rig's native use with a close on another window's thread, if the view moves between windows. */
+	private class View(val rig: P2lRuntime.Rig, val owner: Loaded, val gpu: PreviewWindowGpu, val generation: Long) {
+		/** Serializes this rig's native use with a close on another thread, preventing native UAF. */
 		val native = Any()
+		var nativeClosed = false
 		var advanced = -1
 		/** The frame time of the last step, for the simulation's own clock. */
 		var lastFrameNanos = 0L
@@ -39,6 +61,15 @@ class P2lrtPreviewSession(
 		var values = FloatArray(0)
 		/** `parameterIds` by raw id, built once per rig instead of on every frame. */
 		var parameterIndex: Map<String, Int>? = null
+
+		fun closeNative() {
+			synchronized(native) {
+				if (nativeClosed) return
+				nativeClosed = true
+				runCatching { rig.close() }
+			}
+			owner.release()
+		}
 	}
 
 	/** One context's renderer and the rig generation its meshes and pages are uploaded for. */
@@ -110,11 +141,13 @@ class P2lrtPreviewSession(
 					postStatus("compile p2lrt: ${it.message ?: it.javaClass.simpleName}", target)
 				}
 				val next = result.getOrNull() ?: continue
+				var replaced: Loaded? = null
 				val accepted = synchronized(lock) {
 					if (closed || target != generation.get()) false
-					else { loaded?.model?.close(); loaded = next; true }
+					else { replaced = loaded; loaded = next; true }
 				}
-				if (!accepted) { next.model.close(); continue }
+				if (!accepted) { next.release(); continue }
+				replaced?.release()
 				postStatus("ready", target)
 				// Every view renders its last request again with the new rig.
 				val gpus = synchronized(lock) { lastRequests.values.mapNotNull { it.gpu }.toSet() }
@@ -191,19 +224,30 @@ class P2lrtPreviewSession(
 	private fun renderFrame(current: Loaded, resources: PreviewGpuResources, gpu: PreviewWindowGpu, request: PreviewRenderRequest) {
 		// The global lock only guards the maps and the loaded model: evaluation and drawing below run without it, so a
 		// slow frame cannot hold up the UI's next request or a finished compile.
+		var displaced: View? = null
 		val view = synchronized(lock) {
 			if (closed || loaded !== current || lastRequests[request.viewId]?.gpu !== gpu) return
 			var view = views[request.viewId]
 			if (view == null || view.generation != current.generation || view.gpu !== gpu) {
-				// A frame on another window's thread may still be drawing the rig this view replaces.
-				view?.let { old -> synchronized(old.native) { old.rig.close() } }
-				view = View(current.model.createRig().also { it.behaviors(0) }, gpu, current.generation)
+				if (!current.retain()) return
+				displaced = view
+				val created = try {
+					current.model.createRig().also { it.behaviors(0) }
+				} catch (failure: Throwable) {
+					current.release()
+					throw failure
+				}
+				view = View(created, current, gpu, current.generation)
 				views[request.viewId] = view
 			}
 			view
 		}
+		displaced?.closeNative()
 		try {
-			synchronized(view.native) { draw(view, current, resources, request) }
+			synchronized(view.native) {
+				if (view.nativeClosed) return
+				draw(view, current, resources, request)
+			}
 		} catch (failure: Throwable) {
 			postStatus(failure.message ?: failure.javaClass.simpleName)
 		}
@@ -272,8 +316,18 @@ class P2lrtPreviewSession(
 	fun removeView(viewId: String) {
 		latestRender.remove(viewId)
 		latestDelivery.remove(viewId)
-		val view = synchronized(lock) { lastRequests.remove(viewId); views.remove(viewId) } ?: return
-		view.gpu.post { resources -> synchronized(lock) { view.rig.close() }; resources.release(viewId) }
+		var dropGpu: PreviewWindowGpu? = null
+		val view = synchronized(lock) {
+			lastRequests.remove(viewId)
+			val removed = views.remove(viewId)
+			if (removed != null && views.values.none { it.gpu === removed.gpu } && lastRequests.values.none { it.gpu === removed.gpu }) {
+				dropGpu = removed.gpu
+			}
+			removed
+		} ?: return
+		dropGpu?.let(renderScheduled::remove)
+		view.closeNative()
+		view.gpu.post { resources -> resources.release(viewId) }
 	}
 
 	private fun postFrame(frame: PreviewFrame, generation: Long) {
@@ -305,16 +359,22 @@ class P2lrtPreviewSession(
 		latestDelivery.clear()
 		pendingModel.set(null)
 		compiler.shutdownNow()
+		var oldLoaded: Loaded? = null
 		val byGpu = synchronized(lock) {
 			lastRequests.clear()
-			loaded?.model?.close()
+			oldLoaded = loaded
 			loaded = null
 			views.entries.groupBy({ it.value.gpu }, { it.key to it.value }).also { views.clear() }
 		}
-		for ((gpu, entries) in byGpu) gpu.post { resources ->
-			entries.forEach { (viewId, view) -> runCatching { view.rig.close() }; resources.release(viewId) }
-			resources.closeService(serviceKey)
+		renderScheduled.clear()
+		for ((gpu, entries) in byGpu) {
+			entries.forEach { (_, view) -> view.closeNative() }
+			gpu.post { resources ->
+				entries.forEach { (viewId, _) -> resources.release(viewId) }
+				resources.closeService(serviceKey)
+			}
 		}
+		oldLoaded?.release()
 	}
 
 	companion object {

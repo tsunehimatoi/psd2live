@@ -410,6 +410,7 @@ internal class P2lrtGlRenderer : AutoCloseable {
 	}
 
 	private fun offscreen(samples: Int = 0): Offscreen {
+		clearGlErrors()
 		val framebuffer = GL30.glGenFramebuffers()
 		GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, framebuffer)
 		val target = if (samples > 1) {
@@ -432,10 +433,11 @@ internal class P2lrtGlRenderer : AutoCloseable {
 			Offscreen(framebuffer, texture, 0)
 		}
 		val status = GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER)
-		if (status != GL30.GL_FRAMEBUFFER_COMPLETE) {
+		val error = GL11.glGetError()
+		if (status != GL30.GL_FRAMEBUFFER_COMPLETE || error != GL11.GL_NO_ERROR) {
 			GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0)
 			release(target)
-			error("Preview target incomplete: 0x${Integer.toHexString(status)}")
+			error("Preview target $capacityWidth x $capacityHeight failed: status=0x${Integer.toHexString(status)} gl=0x${Integer.toHexString(error)}")
 		}
 		return target
 	}
@@ -491,11 +493,20 @@ internal class P2lrtGlRenderer : AutoCloseable {
 			val shader = GL20.glCreateShader(type)
 			GL20.glShaderSource(shader, source)
 			GL20.glCompileShader(shader)
-			check(GL20.glGetShaderi(shader, GL20.GL_COMPILE_STATUS) == GL11.GL_TRUE) { "Shader compile failed: ${GL20.glGetShaderInfoLog(shader)}" }
+			if (GL20.glGetShaderi(shader, GL20.GL_COMPILE_STATUS) != GL11.GL_TRUE) {
+				val log = GL20.glGetShaderInfoLog(shader)
+				GL20.glDeleteShader(shader)
+				error("Shader compile failed: $log")
+			}
 			return shader
 		}
 		val vs = compile(GL20.GL_VERTEX_SHADER, vertex)
-		val fs = compile(GL20.GL_FRAGMENT_SHADER, fragment)
+		val fs = try {
+			compile(GL20.GL_FRAGMENT_SHADER, fragment)
+		} catch (failure: Throwable) {
+			GL20.glDeleteShader(vs)
+			throw failure
+		}
 		val id = GL20.glCreateProgram()
 		GL20.glAttachShader(id, vs)
 		GL20.glAttachShader(id, fs)
@@ -504,9 +515,15 @@ internal class P2lrtGlRenderer : AutoCloseable {
 			GL20.glBindAttribLocation(id, 1, "uv")
 		}
 		GL20.glLinkProgram(id)
+		GL20.glDetachShader(id, vs)
+		GL20.glDetachShader(id, fs)
 		GL20.glDeleteShader(vs)
 		GL20.glDeleteShader(fs)
-		check(GL20.glGetProgrami(id, GL20.GL_LINK_STATUS) == GL11.GL_TRUE) { "Program link failed: ${GL20.glGetProgramInfoLog(id)}" }
+		if (GL20.glGetProgrami(id, GL20.GL_LINK_STATUS) != GL11.GL_TRUE) {
+			val log = GL20.glGetProgramInfoLog(id)
+			GL20.glDeleteProgram(id)
+			error("Program link failed: $log")
+		}
 		return id
 	}
 

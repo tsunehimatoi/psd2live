@@ -735,7 +735,7 @@ class CubismSdkPreviewSession internal constructor(
 
 	/** Called by normal desktop quit while the primary window can still drain a render turn. */
 	internal suspend fun closeBeforeWindowDisposal() {
-		val hasOwner = binding != null
+		val hasOwner = binding != null || loadScheduled.get()
 		close()
 		if (hasOwner && withTimeoutOrNull(CLOSE_WINDOW_GRACE_MILLIS) { cleanupDone.await() } == null)
 			System.err.println("Cubism preview owner did not run a final OpenGL turn")

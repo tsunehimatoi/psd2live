@@ -70,8 +70,8 @@ internal object PageTextures {
 	}
 
 	/** The capabilities [anisotropyLimit] was read for: one context in the app, one per tool. */
-	private var anisotropyCapabilities: GLCapabilities? = null
-	private var anisotropyLimit = 1f
+	@Volatile private var anisotropyCapabilities: GLCapabilities? = null
+	@Volatile private var anisotropyLimit = 1f
 
 	/** The most anisotropy the current context filters with; 1 without the extension (core in GL 4.6). */
 	private fun maxAnisotropy(): Float {

@@ -53,7 +53,7 @@ internal fun CompositedCanvas(
 	val draw = rememberUpdatedState(onDraw)
 	val on = rememberUpdatedState(enabled)
 	val version = rememberUpdatedState(liveVersion)
-	val view = remember(gpu, viewId, layer) { CompositedDraw(gpu, viewId, order, clear, layer, draw, on, origin, version) }
+	val view = remember(gpu, viewId, order, clear, layer) { CompositedDraw(gpu, viewId, order, clear, layer, draw, on, origin, version) }
 	DisposableEffect(view) {
 		view.start()
 		onDispose { view.dispose() }
@@ -63,7 +63,7 @@ internal fun CompositedCanvas(
 	Spacer(modifier.drawBehind(view.composeDraw))
 }
 
-private class CompositedDraw(
+internal class CompositedDraw(
 	private val gpu: WindowGpu?,
 	private val viewId: String,
 	private val order: Int,
@@ -76,6 +76,8 @@ private class CompositedDraw(
 ) {
 	private val stale = AtomicBoolean(true)
 	private var lastLiveVersion = Long.MIN_VALUE
+	private val recorder = PictureRecorder()
+	private val drawScope = CanvasDrawScope()
 	private val observer = SnapshotStateObserver { change ->
 		if (javax.swing.SwingUtilities.isEventDispatchThread()) change() else javax.swing.SwingUtilities.invokeLater(change)
 	}
@@ -84,16 +86,20 @@ private class CompositedDraw(
 		gpu?.requestRedraw()
 	}
 	private var shown = false
+	private var disposed = false
 	private var picture: Picture? = null
 
 	fun start() = observer.start()
 
 	fun dispose() {
+		if (disposed) return
+		disposed = true
 		observer.stop()
 		observer.clear()
 		hide()
 		picture?.close()
 		picture = null
+		recorder.close()
 	}
 
 	private fun hide() {
@@ -122,21 +128,28 @@ private class CompositedDraw(
 		}
 	}
 
-	private fun paint(target: org.jetbrains.skia.Canvas, density: Density, direction: LayoutDirection, size: Size) {
+	internal fun paint(target: org.jetbrains.skia.Canvas, density: Density, direction: LayoutDirection, size: Size) {
+		if (disposed || size.width <= 0f || size.height <= 0f) return
 		val versionProvider = liveVersion.value
 		val currentVersion = versionProvider?.invoke() ?: Long.MIN_VALUE
 		if (stale.getAndSet(false) || picture == null || (versionProvider != null && currentVersion != lastLiveVersion)) {
-			lastLiveVersion = currentVersion
-			val recorder = PictureRecorder()
 			val recording = recorder.beginRecording(Rect.makeWH(size.width, size.height))
+			var succeeded = false
 			try {
 				observer.observeReads(this, onChanged) {
-					CanvasDrawScope().draw(density, direction, recording.asComposeCanvas(), size) { draw.value(this) }
+					drawScope.draw(density, direction, recording.asComposeCanvas(), size) { draw.value(this) }
 				}
+				succeeded = true
 			} finally {
-				picture?.close()
-				picture = recorder.finishRecordingAsPicture()
-				recorder.close()
+				val finished = recorder.finishRecordingAsPicture()
+				if (succeeded) {
+					lastLiveVersion = currentVersion
+					picture?.close()
+					picture = finished
+				} else {
+					finished.close()
+					stale.set(true)
+				}
 			}
 		}
 		picture?.let(target::drawPicture)

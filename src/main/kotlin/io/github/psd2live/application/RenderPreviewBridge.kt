@@ -16,13 +16,15 @@ import io.github.psd2live.render.TargetQuality
 import io.github.psd2live.render.WindowGpu
 import io.github.psd2live.util.PresentationFrame
 import java.awt.image.BufferedImage
-import java.util.Collections
+import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 
 /** Wires concrete `render` GPU facilities into `core.PreviewRenderHost`. */
 internal object RenderPreviewBridge {
-    private val wrappedResources = Collections.synchronizedMap(WeakHashMap<GpuResources, PreviewGpuResources>())
-    private val wrappedWindows = Collections.synchronizedMap(WeakHashMap<WindowGpu, PreviewWindowGpu>())
+    // Values hold WeakReferences to their keys so WeakHashMap entries are actually collectable once a
+    // WindowGpu / GpuResources is dropped (a strong value->key closure pins the key forever in WeakHashMap).
+    private val wrappedResources = WeakHashMap<GpuResources, PreviewGpuResources>()
+    private val wrappedWindows = WeakHashMap<WindowGpu, PreviewWindowGpu>()
 
     @Volatile private var installed = false
 
@@ -64,33 +66,46 @@ internal object RenderPreviewBridge {
     }
 
     fun wrapWindow(window: WindowGpu?): PreviewWindowGpu? = window?.let { gpu ->
-        wrappedWindows[gpu] ?: object : PreviewWindowGpu {
-            override fun post(task: (PreviewGpuResources) -> Unit): Boolean {
-                gpu.post { res -> task(wrapResources(res)) }
-                return true
+        synchronized(wrappedWindows) {
+            wrappedWindows.getOrPut(gpu) {
+                val ref = WeakReference(gpu)
+                object : PreviewWindowGpu {
+                    override fun post(task: (PreviewGpuResources) -> Unit): Boolean {
+                        val live = ref.get()?.takeIf { it.valid() } ?: return false
+                        live.post { res -> task(wrapResources(res)) }
+                        return true
+                    }
+                }
             }
-        }.also { wrappedWindows[gpu] = it }
+        }
     }
 
     fun wrapResources(resources: GpuResources): PreviewGpuResources =
-        wrappedResources[resources] ?: object : PreviewGpuResources {
-            override val coreProfile: Boolean get() = resources.coreProfile
-            override fun <T : AutoCloseable> service(key: Any, factory: () -> T): T = resources.service(key, factory)
-            override fun closeService(key: Any) = resources.closeService(key)
-            override fun release(viewId: String) = resources.release(viewId)
-            override fun render(
-                viewId: String,
-                width: Int,
-                height: Int,
-                bottomUp: Boolean,
-                useCanvasAntialiasing: Boolean,
-                presentation: PresentationFrame?,
-                draw: (Int, Int, Int) -> Unit,
-            ): Boolean {
-                val quality = if (useCanvasAntialiasing) TargetQuality.of(GraphicsSettings.current.canvasAntialiasing) else TargetQuality.NONE
-                return resources.render(viewId, width, height, bottomUp, quality, presentation) { target ->
-                    draw(target.framebuffer, target.scale, target.samples)
-                } != null
+        synchronized(wrappedResources) {
+            wrappedResources.getOrPut(resources) {
+                val ref = WeakReference(resources)
+                object : PreviewGpuResources {
+                    override val coreProfile: Boolean get() = ref.get()?.coreProfile == true
+                    override fun <T : AutoCloseable> service(key: Any, factory: () -> T): T =
+                        checkNotNull(ref.get()) { "GPU context disposed" }.service(key, factory)
+                    override fun closeService(key: Any) { ref.get()?.closeService(key) }
+                    override fun release(viewId: String) { ref.get()?.release(viewId) }
+                    override fun render(
+                        viewId: String,
+                        width: Int,
+                        height: Int,
+                        bottomUp: Boolean,
+                        useCanvasAntialiasing: Boolean,
+                        presentation: PresentationFrame?,
+                        draw: (Int, Int, Int) -> Unit,
+                    ): Boolean {
+                        val live = ref.get() ?: return false
+                        val quality = if (useCanvasAntialiasing) TargetQuality.of(GraphicsSettings.current.canvasAntialiasing) else TargetQuality.NONE
+                        return live.render(viewId, width, height, bottomUp, quality, presentation) { target ->
+                            draw(target.framebuffer, target.scale, target.samples)
+                        } != null
+                    }
+                }
             }
-        }.also { wrappedResources[resources] = it }
+        }
 }

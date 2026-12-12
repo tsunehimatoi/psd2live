@@ -123,11 +123,11 @@ internal fun LiveCompositedHole(
 	val holder = remember(gpu, viewId, order, clear) {
 		LiveHoleHolder(gpu, viewId, order, clear, enabledState, fallbackState, skiaDrawState)
 	}
-	DisposableEffect(holder, closeables) {
-		onDispose {
-			holder.dispose()
-			runCatching { closeables?.close() }
-		}
+	DisposableEffect(holder) {
+		onDispose { holder.dispose() }
+	}
+	DisposableEffect(closeables) {
+		onDispose { runCatching { closeables?.close() } }
 	}
 	Spacer(
 		modifier
@@ -158,6 +158,8 @@ private class LiveHoleHolder(
 	private var lastFontScale = 1f
 
 	private var shown = false
+	private var lastUnclippedX = Float.NaN
+	private var lastUnclippedY = Float.NaN
 	private var lastClipLeft = Float.NaN
 	private var lastClipTop = Float.NaN
 	private var lastClipWidth = Float.NaN
@@ -200,6 +202,8 @@ private class LiveHoleHolder(
 					clipWidth != lastClipWidth ||
 					clipHeight != lastClipHeight
 				) {
+					lastUnclippedX = unclippedX
+					lastUnclippedY = unclippedY
 					lastClipLeft = clipLeft
 					lastClipTop = clipTop
 					lastClipWidth = clipWidth
@@ -215,6 +219,11 @@ private class LiveHoleHolder(
 					)
 					cachedView = view
 					gpu?.showView(viewId, view)
+					gpu?.requestRedraw()
+				} else if (unclippedX != lastUnclippedX || unclippedY != lastUnclippedY) {
+					// Clipped scroll containers can keep clipTop/clipHeight fixed while unclipped origin moves.
+					lastUnclippedX = unclippedX
+					lastUnclippedY = unclippedY
 					gpu?.requestRedraw()
 				}
 			}
@@ -246,6 +255,8 @@ private class LiveHoleHolder(
 				clipWidth != lastClipWidth ||
 				clipHeight != lastClipHeight
 			if (geomChanged) {
+				lastUnclippedX = unclippedX
+				lastUnclippedY = unclippedY
 				lastClipLeft = clipLeft
 				lastClipTop = clipTop
 				lastClipWidth = clipWidth
@@ -336,6 +347,7 @@ internal class SkiaStaticLayerCache : AutoCloseable {
 		picture = null
 		val bounds = Rect.makeWH(width, height)
 		val recording = recorder.beginRecording(bounds)
+		var succeeded = false
 		try {
 			drawScope.draw(
 				Density(density, fontScale),
@@ -345,13 +357,22 @@ internal class SkiaStaticLayerCache : AutoCloseable {
 			) {
 				record()
 			}
+			succeeded = true
 		} finally {
-			picture = recorder.finishRecordingAsPicture()
-			cachedWidth = width
-			cachedHeight = height
-			cachedDensity = density
-			cachedFontScale = fontScale
-			cachedKey = structuralKey
+			val finished = recorder.finishRecordingAsPicture()
+			if (succeeded) {
+				picture = finished
+				cachedWidth = width
+				cachedHeight = height
+				cachedDensity = density
+				cachedFontScale = fontScale
+				cachedKey = structuralKey
+			} else {
+				finished.close()
+				cachedKey = null
+				cachedWidth = -1f
+				cachedHeight = -1f
+			}
 		}
 		return picture
 	}

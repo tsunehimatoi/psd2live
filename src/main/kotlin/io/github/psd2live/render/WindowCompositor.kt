@@ -7,6 +7,7 @@ import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.DirectContext
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
+import org.jetbrains.skia.Picture
 import org.jetbrains.skia.PictureRecorder
 import org.jetbrains.skia.PixelGeometry
 import org.jetbrains.skia.Rect
@@ -14,9 +15,9 @@ import org.jetbrains.skia.Surface
 import org.jetbrains.skia.SurfaceProps
 import org.jetbrains.skiko.SkikoRenderDelegate
 import java.lang.reflect.Field
+import java.lang.reflect.Method
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 
 /**
  * A view the window draws itself under its Compose picture, every frame: a playing preview. Its canvas leaves a
@@ -52,22 +53,24 @@ class CompositedView(
  * out again: every such request passes through the scene's `SnapshotInvalidationTracker`, whose callback this
  * counts. A frame where only previews moved is the cached picture over their textures.
  *
- * Compose's internals are reached by reflection; when that fails, or the window's context is not the current one,
- * the window draws as it always did ([active] is false and canvases draw their frames themselves).
+ * Compose's internals are reached via [SkikoInternals]; when that fails, or the window's context is not the current
+ * one, the window draws as it always did ([active] is false and canvases draw their frames themselves).
  */
-internal class WindowCompositor(private val gpu: WindowGpu, private val inner: SkikoRenderDelegate) {
+internal class WindowCompositor(private val gpu: WindowGpu, private val inner: SkikoRenderDelegate) : AutoCloseable {
 	private val views = ConcurrentHashMap<String, CompositedView>()
 	@Volatile private var painted: List<Map.Entry<String, CompositedView>> = emptyList()
 	private var viewsDirty = false
 	private var layersDirty = false
 	private val invalidated = AtomicBoolean(true)
+	private var closed = false
 	private var hooked: Boolean? = null
 	private var sceneLazy: Lazy<*>? = null
 	private var hookedScene: Any? = null
+	private var installedHook: InvalidationHook? = null
 	private var directMediator = false
-	private var sceneHasInvalidationsMethod: java.lang.reflect.Method? = null
+	private var sceneHasInvalidationsMethod: Method? = null
 	private var frameClock: Any? = null
-	private var frameClockHasAwaitersMethod: java.lang.reflect.Method? = null
+	private var frameClockHasAwaitersMethod: Method? = null
 	private var sceneOffset: () -> Pair<Float, Float> = { 0f to 0f }
 	private var updateSceneOffset: (() -> Unit)? = null
 	private var offsetX = 0f
@@ -78,14 +81,32 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 	private var width = 0
 	private var height = 0
 	private var windowRect: Rect = Rect.makeWH(0f, 0f)
-	/** The antialiasing samples [surface] and the layers were made with; a change of setting makes them again. */
+	/** The antialiasing samples and subpixel geometry [surface] and the layers were made with; changes rebuild them. */
 	private var samples = 0
+	private var pixelGeometry: PixelGeometry = PixelGeometry.UNKNOWN
 	private val layers = HashMap<String, Layer>()
 	private val viewComparator = compareBy<Map.Entry<String, CompositedView>>({ it.value.layer ?: it.key }, { it.value.order })
 
 	private class Layer(val surface: Surface, val width: Int, val height: Int) {
 		var image: Image? = null
 		fun close() { image?.close(); surface.close() }
+	}
+
+	/**
+	 * Single-slot indirection installed on `SnapshotInvalidationTracker.invalidate`. Replacing a [WindowCompositor]
+	 * on the same scene simply retargets [target] instead of chaining closures and leaking prior compositors.
+	 */
+	private class InvalidationHook(
+		val original: () -> Unit,
+		@Volatile var target: WindowCompositor?,
+	) : () -> Unit {
+		override fun invoke() {
+			target?.let {
+				it.invalidated.set(true)
+				onInvalidate?.invoke()
+			}
+			original()
+		}
 	}
 
 	/** Frames whose Compose picture was replayed, and all frames: how often the cache held, for the tools. Kept by
@@ -142,57 +163,73 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 
 	/** Renders a frame onto [canvas]; false when the window must draw as before (Compose straight onto it). */
 	fun render(canvas: Canvas, width: Int, height: Int, nanoTime: Long, skia: DirectContext): Boolean {
+		if (closed || width <= 0 || height <= 0) return false
 		if (!hook()) return false
 		frames.incrementAndGet()
 		val sizeChanged = width != this.width || height != this.height
 		val samplesNow = MultisampledWindow.effectiveSamples()
-		if (samplesNow != samples) {
+		val geometryNow = gpu.pixelGeometry ?: PixelGeometry.UNKNOWN
+		val samplesChanged = samplesNow != samples
+		val geometryChanged = geometryNow != pixelGeometry
+		if (samplesChanged || geometryChanged) {
 			layers.values.forEach { it.close() }
 			layers.clear()
 		}
-		if (sizeChanged || surface == null || samplesNow != samples) {
+		if (sizeChanged || surface == null || samplesChanged || geometryChanged) {
 			image?.close(); image = null
 			// Cleared before the new one is made: a failed allocation must not leave a closed surface to draw into.
 			surface?.close(); surface = null
 			// Multisampled like the window's own target ([MultisampledWindow]): the GPU rasterizes antialiased shapes.
 			val info = ImageInfo(width, height, ColorType.RGBA_8888, ColorAlphaType.PREMUL, ColorSpace.sRGB)
-			val props = SurfaceProps(gpu.pixelGeometry ?: PixelGeometry.UNKNOWN)
+			val props = SurfaceProps(geometryNow)
 			// Skiko throws, rather than returning null, when the GPU cannot make the target.
 			surface = MultisampledWindow.target(skia, info, props)
 				?: runCatching { Surface.makeRenderTarget(skia, false, info, 0, props) }.getOrNull() ?: return false
 			this.width = width
 			this.height = height
 			this.windowRect = Rect.makeWH(width.toFloat(), height.toFloat())
-			samples = samplesNow
+			this.samples = samplesNow
+			this.pixelGeometry = geometryNow
 			invalidated.set(true)
 		}
 		val target = surface ?: return false
-		val recordCompose = sizeChanged || samplesNow != samples || composeNeedsRender()
-		if (recordCompose) {
-			active = true
-			val picture = try {
+		val needReason = composeRenderNeed(sizeChanged || samplesChanged || geometryChanged)
+		if (needReason != ComposeRenderNeed.NONE) {
+			val picture: Picture = try {
+				active = true
 				val recording = recorder.beginRecording(windowRect)
 				inner.onRender(recording, width, height, nanoTime)
 				recorder.finishRecordingAsPicture()
+			} catch (failure: Throwable) {
+				// Always close an open recording so the reused PictureRecorder is not left in an invalid native state.
+				runCatching { recorder.finishRecordingAsPicture().close() }
+				throw failure
 			} finally {
 				active = false
 			}
-			// Requests made while Compose rendered (the snapshot changes it applied first) are this frame's.
-			if (invalidated.getAndSet(false) || image == null) {
-				pictureFrames.incrementAndGet()
-				image?.close(); image = null
-				// Skiko's last frame may still hold the old image: new pixels rather than a copy of them.
-				target.notifyContentWillChange(org.jetbrains.skia.ContentChangeMode.DISCARD)
-				target.canvas.clear(0)
-				target.canvas.drawPicture(picture)
-				image = target.makeImageSnapshot()
+			try {
+				// Requests made while Compose rendered (the snapshot changes it applied first) are this frame's.
+				// If Compose reported concrete scene invalidations (not just a no-op frameClock awaiter), always replay.
+				val shouldReplay = invalidated.getAndSet(false) || image == null || needReason == ComposeRenderNeed.INVALIDATED
+				if (shouldReplay) {
+					pictureFrames.incrementAndGet()
+					image?.close(); image = null
+					// Skiko's last frame may still hold the old image: new pixels rather than a copy of them.
+					target.notifyContentWillChange(org.jetbrains.skia.ContentChangeMode.DISCARD)
+					target.canvas.clear(0)
+					target.canvas.drawPicture(picture)
+					image = target.makeImageSnapshot()
+				}
+			} finally {
+				picture.close()
 			}
-			picture.close()
 		} else if (!directMediator && gpu.hasReplacedWrapper) {
 			gpu.skipInnerComposeRender = true
+			val saved = canvas.save()
 			try {
 				inner.onRender(canvas, width, height, nanoTime)
 			} finally {
+				canvas.restoreToCount(saved)
 				gpu.skipInnerComposeRender = false
 			}
 		}
@@ -229,6 +266,26 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 		return true
 	}
 
+	override fun close() {
+		if (closed) return
+		closed = true
+		installedHook?.let { hook -> if (hook.target === this) hook.target = null }
+		installedHook = null
+		hookedScene = null
+		sceneLazy = null
+		frameClock = null
+		updateSceneOffset = null
+		views.clear()
+		painted = emptyList()
+		layers.values.forEach { runCatching { it.close() } }
+		layers.clear()
+		runCatching { image?.close() }
+		image = null
+		runCatching { surface?.close() }
+		surface = null
+		runCatching { recorder.close() }
+	}
+
 	/** The [members] of a layer painted into its texture, again when one is stale; null without such a texture. */
 	private fun layerImage(name: String, members: List<Map.Entry<String, CompositedView>>, skia: DirectContext): Image? {
 		val first = members.first().value
@@ -239,7 +296,7 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 		if (layer == null || layer.width != w || layer.height != h) {
 			layers.remove(name)?.close()
 			val info = ImageInfo(w, h, ColorType.RGBA_8888, ColorAlphaType.PREMUL, ColorSpace.sRGB)
-			val props = SurfaceProps(gpu.pixelGeometry ?: PixelGeometry.UNKNOWN)
+			val props = SurfaceProps(pixelGeometry)
 			val surface = MultisampledWindow.target(skia, info, props)
 				?: runCatching { Surface.makeRenderTarget(skia, false, info, 0, props) }.getOrNull() ?: return null
 			layer = Layer(surface, w, h).also { layers[name] = it }
@@ -261,17 +318,23 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 		@Volatile var onInvalidate: (() -> Unit)? = null
 	}
 
-	private fun composeNeedsRender(): Boolean {
+	private enum class ComposeRenderNeed { NONE, AWAITERS_ONLY, INVALIDATED }
+
+	private fun composeRenderNeed(forced: Boolean): ComposeRenderNeed {
 		androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
-		if (invalidated.get() || image == null) return true
-		val scene = hookedScene ?: return true
-		val hasInvalidations = sceneHasInvalidationsMethod ?: return true
-		val clock = frameClock ?: return true
-		val hasAwaiters = frameClockHasAwaitersMethod ?: return true
-		if (!directMediator && !gpu.hasReplacedWrapper) return true
+		if (forced || invalidated.get() || image == null) return ComposeRenderNeed.INVALIDATED
+		val scene = hookedScene ?: return ComposeRenderNeed.INVALIDATED
+		val hasInvalidations = sceneHasInvalidationsMethod ?: return ComposeRenderNeed.INVALIDATED
+		val clock = frameClock ?: return ComposeRenderNeed.INVALIDATED
+		val hasAwaiters = frameClockHasAwaitersMethod ?: return ComposeRenderNeed.INVALIDATED
+		if (!directMediator && !gpu.hasReplacedWrapper) return ComposeRenderNeed.INVALIDATED
 		return runCatching {
-			(hasInvalidations.invoke(scene) as Boolean) || (hasAwaiters.invoke(clock) as Boolean) || invalidated.get()
-		}.getOrDefault(true)
+			when {
+				(hasInvalidations.invoke(scene) as Boolean) || invalidated.get() -> ComposeRenderNeed.INVALIDATED
+				hasAwaiters.invoke(clock) as Boolean -> ComposeRenderNeed.AWAITERS_ONLY
+				else -> ComposeRenderNeed.NONE
+			}
+		}.getOrDefault(ComposeRenderNeed.INVALIDATED)
 	}
 
 	/**
@@ -283,21 +346,30 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 		if (hooked == true && sceneLazy?.value !== hookedScene) hooked = null
 		hooked?.let { return it }
 		val ok = runCatching {
-			val mediator = mediatorOf(inner) ?: error("no Compose scene mediator")
-			val lazy = field(mediator.javaClass, "scene\$delegate").get(mediator) as Lazy<*>
+			val mediator = SkikoInternals.mediatorOf(inner) ?: error("no Compose scene mediator")
+			val lazyField = SkikoInternals.findField(mediator.javaClass, "scene\$delegate") ?: error("no scene\$delegate")
+			val lazy = lazyField.get(mediator) as Lazy<*>
 			val scene = lazy.value ?: error("no scene")
+			val offsetGetter = offsetOf(mediator) ?: error("ComposeSceneMediator placement fields unavailable")
 			sceneLazy = lazy
 			hookedScene = scene
 			directMediator = (inner === mediator)
-			sceneHasInvalidationsMethod = runCatching { scene.javaClass.getMethod("hasInvalidations") }.getOrNull()
-			frameClock = runCatching { field(scene.javaClass, "frameClock").get(scene) }.getOrNull()
-			frameClockHasAwaitersMethod = frameClock?.let { fc -> runCatching { fc.javaClass.getMethod("getHasAwaiters") }.getOrNull() }
-			val tracker = field(scene.javaClass, "snapshotInvalidationTracker").get(scene) ?: error("no tracker")
-			val invalidateField = field(tracker.javaClass, "invalidate")
+			sceneHasInvalidationsMethod = SkikoInternals.findDeclaredMethod(scene.javaClass, "hasInvalidations")
+			frameClock = SkikoInternals.findField(scene.javaClass, "frameClock")?.get(scene)
+			frameClockHasAwaitersMethod = frameClock?.let { fc -> SkikoInternals.findDeclaredMethod(fc.javaClass, "getHasAwaiters") }
+			val trackerField = SkikoInternals.findField(scene.javaClass, "snapshotInvalidationTracker") ?: error("no snapshotInvalidationTracker")
+			val tracker = trackerField.get(scene) ?: error("no tracker")
+			val invalidateField = SkikoInternals.findField(tracker.javaClass, "invalidate") ?: error("no tracker.invalidate")
 			@Suppress("UNCHECKED_CAST")
-			val original = invalidateField.get(tracker) as () -> Unit
-			invalidateField.set(tracker, { invalidated.set(true); onInvalidate?.invoke(); original() })
-			sceneOffset = offsetOf(mediator)
+			val existing = invalidateField.get(tracker) as () -> Unit
+			val hook = if (existing is InvalidationHook) {
+				existing.target = this
+				existing
+			} else {
+				InvalidationHook(existing, this).also { invalidateField.set(tracker, it) }
+			}
+			installedHook = hook
+			sceneOffset = offsetGetter
 			invalidated.set(true)
 			true
 		}.onFailure { System.err.println("Window compositor unavailable: $it") }.getOrDefault(false)
@@ -306,13 +378,14 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 	}
 
 	/** Where the mediator translates the scene to (`ComposeSceneMediator.onRender`): its bounds less its component's place. */
-	private fun offsetOf(mediator: Any): () -> Pair<Float, Float> {
-		val bounds = runCatching { field(mediator.javaClass, "sceneBoundsInPx") }.getOrNull()
-		val component = runCatching { mediator.javaClass.getMethod("getContentComponent") }.getOrNull()
+	private fun offsetOf(mediator: Any): (() -> Pair<Float, Float>)? {
+		val bounds: Field = SkikoInternals.findField(mediator.javaClass, "sceneBoundsInPx") ?: return null
+		val componentMethod: Method = SkikoInternals.findDeclaredMethod(mediator.javaClass, "getContentComponent") ?: return null
+		var cachedComponent: java.awt.Component? = runCatching { componentMethod.invoke(mediator) as? java.awt.Component }.getOrNull()
 		updateSceneOffset = {
 			runCatching {
-				val rect = bounds?.get(mediator) as? androidx.compose.ui.geometry.Rect
-				val content = component?.invoke(mediator) as? java.awt.Component
+				val rect = bounds.get(mediator) as? androidx.compose.ui.geometry.Rect
+				val content = cachedComponent ?: (componentMethod.invoke(mediator) as? java.awt.Component)?.also { cachedComponent = it }
 				val scale = gpu.contentScale
 				offsetX = -((rect?.left ?: 0f) - (content?.x ?: 0) * scale)
 				offsetY = -((rect?.top ?: 0f) - (content?.y ?: 0) * scale)
@@ -325,26 +398,5 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 			updateSceneOffset?.invoke()
 			offsetX to offsetY
 		}
-	}
-
-	/** The Compose mediator [delegate] is, or wraps (a delegate's captured inner delegate, as this window's own). */
-	private fun mediatorOf(delegate: SkikoRenderDelegate, depth: Int = 0): Any? {
-		if (delegate.javaClass.name == "androidx.compose.ui.scene.ComposeSceneMediator") return delegate
-		if (depth > 4) return null
-		for (f in delegate.javaClass.declaredFields) {
-			if (!SkikoRenderDelegate::class.java.isAssignableFrom(f.type)) continue
-			val next = runCatching { f.isAccessible = true; f.get(delegate) as? SkikoRenderDelegate }.getOrNull() ?: continue
-			mediatorOf(next, depth + 1)?.let { return it }
-		}
-		return null
-	}
-
-	private fun field(type: Class<*>, name: String): Field {
-		var current: Class<*>? = type
-		while (current != null) {
-			runCatching { return current.getDeclaredField(name).apply { isAccessible = true } }
-			current = current.superclass
-		}
-		error("No field $name on ${type.name}")
 	}
 }

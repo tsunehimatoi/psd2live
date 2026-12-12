@@ -85,7 +85,7 @@ object GraphicsDevices {
 			else listOf("reg", "delete", key, "/v", launcher, "/f")
 		return runCatching {
 			val process = ProcessBuilder(command).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
-			if (!process.waitFor(5, TimeUnit.SECONDS)) { process.destroy(); false }
+			if (!process.waitFor(5, TimeUnit.SECONDS)) { process.destroyForcibly(); false }
 			// Deleting a value that is not there fails, and leaves the system's choice as wanted.
 			else process.exitValue() == 0 || value == null
 		}.getOrDefault(false)

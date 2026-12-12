@@ -75,6 +75,11 @@ internal class GlCanvasRenderer(
 		/** Layer rasters the atlas page draws, by array; those a frame no longer draws are freed after it. */
 		val rasters = IdentityHashMap<ByteArray, Int>()
 		val rastersDrawn: MutableSet<ByteArray> = java.util.Collections.newSetFromMap(IdentityHashMap())
+		/** Cached overlay line/point instance VBOs keyed by FloatArray identity so pan/zoom uploads nothing. */
+		val lineBuffers = IdentityHashMap<FloatArray, Int>()
+		val lineBuffersDrawn: MutableSet<FloatArray> = java.util.Collections.newSetFromMap(IdentityHashMap())
+		val pointBuffers = IdentityHashMap<FloatArray, Int>()
+		val pointBuffersDrawn: MutableSet<FloatArray> = java.util.Collections.newSetFromMap(IdentityHashMap())
 		/** The page images of the last scene drawn: their textures stay while this view may draw them again. */
 		var pages: List<BufferedImage> = emptyList()
 	}
@@ -84,14 +89,44 @@ internal class GlCanvasRenderer(
 	 * cannot draw; grow-only, shared by every view.
 	 */
 	private class Layers(val width: Int, val height: Int) {
-		val layerTexture = colorTexture(width, height)
-		val layerDepthStencil: Int = GL30.glGenRenderbuffers().also {
-			GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, it)
-			GL30.glRenderbufferStorage(GL30.GL_RENDERBUFFER, GL30.GL_DEPTH24_STENCIL8, width, height)
+		val layerTexture: Int
+		val layerDepthStencil: Int
+		val layerFramebuffer: Int
+		val snapshotTexture: Int
+		val snapshotFramebuffer: Int
+
+		init {
+			clearGlErrors()
+			var lTex = 0
+			var lDs = 0
+			var lFb = 0
+			var sTex = 0
+			var sFb = 0
+			try {
+				lTex = colorTexture(width, height)
+				lDs = GL30.glGenRenderbuffers()
+				GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, lDs)
+				GL30.glRenderbufferStorage(GL30.GL_RENDERBUFFER, GL30.GL_DEPTH24_STENCIL8, width, height)
+				GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, 0)
+				lFb = framebuffer(lTex, lDs)
+				sTex = colorTexture(width, height)
+				sFb = framebuffer(sTex, 0)
+				val error = GL11.glGetError()
+				check(error == GL11.GL_NO_ERROR) { "Blend layer $width x $height failed: GL error 0x${Integer.toHexString(error)}" }
+			} catch (failure: Throwable) {
+				if (sFb != 0) GL30.glDeleteFramebuffers(sFb)
+				if (sTex != 0) GL11.glDeleteTextures(sTex)
+				if (lFb != 0) GL30.glDeleteFramebuffers(lFb)
+				if (lDs != 0) GL30.glDeleteRenderbuffers(lDs)
+				if (lTex != 0) GL11.glDeleteTextures(lTex)
+				throw failure
+			}
+			layerTexture = lTex
+			layerDepthStencil = lDs
+			layerFramebuffer = lFb
+			snapshotTexture = sTex
+			snapshotFramebuffer = sFb
 		}
-		val layerFramebuffer: Int = framebuffer(layerTexture, layerDepthStencil)
-		val snapshotTexture = colorTexture(width, height)
-		val snapshotFramebuffer: Int = framebuffer(snapshotTexture, 0)
 
 		fun delete() {
 			GL30.glDeleteFramebuffers(layerFramebuffer); GL30.glDeleteFramebuffers(snapshotFramebuffer)
@@ -139,9 +174,13 @@ internal class GlCanvasRenderer(
 	private var pageCollectionPending = false
 	private val views = HashMap<String, View>()
 	private val lineVao: Int
+	private val lineCorners: Int
 	private val lineInstances: Int
 	private val pointVao: Int
+	private val pointCorners: Int
 	private val pointInstances: Int
+	/** Small recycle pool of overlay instance VBOs so transient drag arrays avoid glGenBuffers/glDeleteBuffers churn. */
+	private val freeOverlayVbos = ArrayDeque<Int>()
 	private val fillVao: Int = GL30.glGenVertexArrays()
 	private val fillVertices: Int = GL15.glGenBuffers()
 	/** One textured quad: positions per draw, the texture's corners fixed. */
@@ -159,7 +198,7 @@ internal class GlCanvasRenderer(
 	private val filtering = FilteringFollower(mipmaps)
 
 	init {
-		fun quad(corners: FloatArray, instanceComponents: Int): Pair<Int, Int> {
+		fun quad(corners: FloatArray, instanceComponents: Int): Triple<Int, Int, Int> {
 			val vao = GL30.glGenVertexArrays()
 			GL30.glBindVertexArray(vao)
 			val cornerBuffer = GL15.glGenBuffers()
@@ -173,10 +212,14 @@ internal class GlCanvasRenderer(
 			GL20.glVertexAttribPointer(1, instanceComponents, GL11.GL_FLOAT, false, 0, 0L)
 			GL33.glVertexAttribDivisor(1, 1)
 			GL30.glBindVertexArray(0)
-			return vao to instances
+			return Triple(vao, cornerBuffer, instances)
 		}
-		quad(floatArrayOf(0f, -1f, 1f, -1f, 0f, 1f, 1f, 1f), 4).let { (vao, buffer) -> lineVao = vao; lineInstances = buffer }
-		quad(floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f, 1f, 1f), 2).let { (vao, buffer) -> pointVao = vao; pointInstances = buffer }
+		quad(floatArrayOf(0f, -1f, 1f, -1f, 0f, 1f, 1f, 1f), 4).let { (vao, corners, buffer) ->
+			lineVao = vao; lineCorners = corners; lineInstances = buffer
+		}
+		quad(floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f, 1f, 1f), 2).let { (vao, corners, buffer) ->
+			pointVao = vao; pointCorners = corners; pointInstances = buffer
+		}
 		GL30.glBindVertexArray(fillVao)
 		GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, fillVertices)
 		GL20.glEnableVertexAttribArray(0)
@@ -287,10 +330,14 @@ internal class GlCanvasRenderer(
 		if (view.depthStencil != 0) GL30.glDeleteRenderbuffers(view.depthStencil)
 		if (view.paintTexture != 0) GL11.glDeleteTextures(view.paintTexture)
 		view.rasters.values.forEach(GL11::glDeleteTextures)
+		view.lineBuffers.values.forEach(GL15::glDeleteBuffers)
+		view.pointBuffers.values.forEach(GL15::glDeleteBuffers)
 		if (view.pages.isNotEmpty()) {
 			if (handoffInFrame) pageCollectionPending = true else dropUnusedTextures()
 		}
 	}
+
+	internal val hasPendingPageHandoff: Boolean get() = pageCollectionPending
 
 	/** How many atlas page textures are on the GPU. */
 	internal val pageTextureCount: Int get() = textures.size
@@ -344,9 +391,12 @@ internal class GlCanvasRenderer(
 		layers?.delete(); layers = null
 		GL30.glDeleteVertexArrays(lineVao); GL30.glDeleteVertexArrays(pointVao); GL30.glDeleteVertexArrays(fillVao)
 		GL30.glDeleteVertexArrays(quadVao); GL30.glDeleteVertexArrays(tileVao)
+		GL15.glDeleteBuffers(lineCorners); GL15.glDeleteBuffers(pointCorners)
 		GL15.glDeleteBuffers(lineInstances); GL15.glDeleteBuffers(pointInstances); GL15.glDeleteBuffers(fillVertices)
 		GL15.glDeleteBuffers(quadPositions); GL15.glDeleteBuffers(quadUvs)
 		GL15.glDeleteBuffers(tilePositions); GL15.glDeleteBuffers(tileUvs)
+		freeOverlayVbos.forEach(GL15::glDeleteBuffers)
+		freeOverlayVbos.clear()
 	}
 
 	private fun worldTransform(viewport: CanvasViewport, width: Int, height: Int) {
@@ -527,7 +577,13 @@ internal class GlCanvasRenderer(
 	}
 
 	private fun drawOverlay(view: View, overlay: OverlayScene, width: Int, height: Int) {
-		if (overlay.items.isEmpty()) return
+		view.lineBuffersDrawn.clear()
+		view.pointBuffersDrawn.clear()
+		if (overlay.items.isEmpty()) {
+			pruneOverlayBuffers(view.lineBuffers, view.lineBuffersDrawn)
+			pruneOverlayBuffers(view.pointBuffers, view.pointBuffersDrawn)
+			return
+		}
 		// The artwork's masks leave their references behind; the fills count from a clean stencil.
 		GL11.glClear(GL11.GL_STENCIL_BUFFER_BIT)
 		for (item in overlay.items) when (item) {
@@ -539,8 +595,9 @@ internal class GlCanvasRenderer(
 				GL20.glUniform4fv(lines.uniform("u_world"), worldUniform)
 				GL20.glUniform2f(lines.uniform("u_viewport"), width.toFloat(), height.toFloat())
 				GL30.glBindVertexArray(lineVao)
-				GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, lineInstances)
-				GL15.glBufferData(GL15.GL_ARRAY_BUFFER, item.segments, GL15.GL_STREAM_DRAW)
+				val vbo = cachedOverlayVbo(view.lineBuffers, view.lineBuffersDrawn, item.segments)
+				GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo)
+				GL20.glVertexAttribPointer(1, 4, GL11.GL_FLOAT, false, 0, 0L)
 				GL20.glUniform1f(lines.uniform("u_width"), item.width)
 				setColor(lines.uniform("u_color"), item.argb)
 				GL31.glDrawArraysInstanced(GL11.GL_TRIANGLE_STRIP, 0, 4, item.segments.size / 4)
@@ -552,8 +609,9 @@ internal class GlCanvasRenderer(
 				GL20.glUniform4fv(points.uniform("u_world"), worldUniform)
 				GL20.glUniform2f(points.uniform("u_viewport"), width.toFloat(), height.toFloat())
 				GL30.glBindVertexArray(pointVao)
-				GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, pointInstances)
-				GL15.glBufferData(GL15.GL_ARRAY_BUFFER, item.centers, GL15.GL_STREAM_DRAW)
+				val vbo = cachedOverlayVbo(view.pointBuffers, view.pointBuffersDrawn, item.centers)
+				GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo)
+				GL20.glVertexAttribPointer(1, 2, GL11.GL_FLOAT, false, 0, 0L)
 				GL20.glUniform1f(points.uniform("u_radius"), item.radius)
 				GL20.glUniform1f(points.uniform("u_ring"), item.ring)
 				setColor(points.uniform("u_fill"), item.fillArgb)
@@ -563,7 +621,37 @@ internal class GlCanvasRenderer(
 			is FillBatch -> drawFill(item)
 			is TextureQuad -> drawQuad(view, item)
 		}
+		pruneOverlayBuffers(view.lineBuffers, view.lineBuffersDrawn)
+		pruneOverlayBuffers(view.pointBuffers, view.pointBuffersDrawn)
 		GL30.glBindVertexArray(0)
+	}
+
+	/** Returns the VBO holding [data], uploading once per array identity so pan/zoom skips glBufferData. */
+	private fun cachedOverlayVbo(
+		cache: IdentityHashMap<FloatArray, Int>,
+		drawn: MutableSet<FloatArray>,
+		data: FloatArray,
+	): Int {
+		drawn += data
+		return cache.getOrPut(data) {
+			val vbo = freeOverlayVbos.removeFirstOrNull() ?: GL15.glGenBuffers()
+			GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo)
+			GL15.glBufferData(GL15.GL_ARRAY_BUFFER, data, GL15.GL_STREAM_DRAW)
+			vbo
+		}
+	}
+
+	private fun pruneOverlayBuffers(cache: IdentityHashMap<FloatArray, Int>, drawn: Set<FloatArray>) {
+		if (cache.size <= drawn.size) return
+		val iterator = cache.entries.iterator()
+		while (iterator.hasNext()) {
+			val (array, vbo) = iterator.next()
+			if (array !in drawn) {
+				iterator.remove()
+				if (freeOverlayVbos.size < MAX_POOLED_OVERLAY_VBOS) freeOverlayVbos.addLast(vbo)
+				else GL15.glDeleteBuffers(vbo)
+			}
+		}
 	}
 
 	/**
@@ -743,6 +831,7 @@ internal class GlCanvasRenderer(
 		setColor(lines.uniform("u_color"), batch.argb)
 		GL30.glBindVertexArray(lineVao)
 		GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, lineInstances)
+		GL20.glVertexAttribPointer(1, 4, GL11.GL_FLOAT, false, 0, 0L)
 		GL15.glBufferData(GL15.GL_ARRAY_BUFFER, segments, GL15.GL_STREAM_DRAW)
 		GL31.glDrawArraysInstanced(GL11.GL_TRIANGLE_STRIP, 0, 4, count)
 		GL20.glUseProgram(points.id)
@@ -755,6 +844,7 @@ internal class GlCanvasRenderer(
 		setColor(points.uniform("u_stroke"), batch.argb)
 		GL30.glBindVertexArray(pointVao)
 		GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, pointInstances)
+		GL20.glVertexAttribPointer(1, 2, GL11.GL_FLOAT, false, 0, 0L)
 		GL15.glBufferData(GL15.GL_ARRAY_BUFFER, batch.points, GL15.GL_STREAM_DRAW)
 		GL31.glDrawArraysInstanced(GL11.GL_TRIANGLE_STRIP, 0, 4, n)
 		GL11.glDisable(GL11.GL_STENCIL_TEST)
@@ -890,20 +980,33 @@ internal class GlCanvasRenderer(
 			val shader = GL20.glCreateShader(type)
 			GL20.glShaderSource(shader, source)
 			GL20.glCompileShader(shader)
-			check(GL20.glGetShaderi(shader, GL20.GL_COMPILE_STATUS) == GL11.GL_TRUE) {
-				"Shader compile failed: ${GL20.glGetShaderInfoLog(shader)}"
+			if (GL20.glGetShaderi(shader, GL20.GL_COMPILE_STATUS) != GL11.GL_TRUE) {
+				val log = GL20.glGetShaderInfoLog(shader)
+				GL20.glDeleteShader(shader)
+				error("Shader compile failed: $log")
 			}
 			return shader
 		}
 		val vs = compile(GL20.GL_VERTEX_SHADER, vertex)
-		val fs = compile(GL20.GL_FRAGMENT_SHADER, fragment)
+		val fs = try {
+			compile(GL20.GL_FRAGMENT_SHADER, fragment)
+		} catch (failure: Throwable) {
+			GL20.glDeleteShader(vs)
+			throw failure
+		}
 		val id = GL20.glCreateProgram()
 		GL20.glAttachShader(id, vs)
 		GL20.glAttachShader(id, fs)
 		GL20.glLinkProgram(id)
+		GL20.glDetachShader(id, vs)
+		GL20.glDetachShader(id, fs)
 		GL20.glDeleteShader(vs)
 		GL20.glDeleteShader(fs)
-		check(GL20.glGetProgrami(id, GL20.GL_LINK_STATUS) == GL11.GL_TRUE) { "Program link failed: ${GL20.glGetProgramInfoLog(id)}" }
+		if (GL20.glGetProgrami(id, GL20.GL_LINK_STATUS) != GL11.GL_TRUE) {
+			val log = GL20.glGetProgramInfoLog(id)
+			GL20.glDeleteProgram(id)
+			error("Program link failed: $log")
+		}
 		return Program(id)
 	}
 
@@ -912,5 +1015,6 @@ internal class GlCanvasRenderer(
 		const val MASK_WRITE = -2f
 		/** As [MASK_WRITE], with alpha to coverage: every texel not transparent, its alpha choosing the samples. */
 		const val MASK_COVERAGE = -3f
+		const val MAX_POOLED_OVERLAY_VBOS = 32
 	}
 }

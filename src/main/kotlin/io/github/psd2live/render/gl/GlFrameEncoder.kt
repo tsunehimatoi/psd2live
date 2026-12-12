@@ -274,22 +274,32 @@ internal class GlDeformCapturePassEncoder(
 		destinationVertexOffset: Int,
 		vertexCount: Int,
 	) {
-		marshalDeformUniforms(pipeline.locations, deform, textures, cornerCellScratch, cornerWeightScratch)
-		GL30.glBindVertexArray((mesh as GlMesh).vao)
-		GL30.glBindBufferRange(
-			GL30.GL_TRANSFORM_FEEDBACK_BUFFER,
-			0,
-			store.buffer,
-			destinationVertexOffset.toLong() * 2 * Float.SIZE_BYTES,
-			vertexCount.toLong() * 2 * Float.SIZE_BYTES,
-		)
-		GL30.glBeginTransformFeedback(GL11.GL_POINTS)
-		GL11.glDrawArrays(GL11.GL_POINTS, 0, vertexCount)
-		GL30.glEndTransformFeedback()
+		try {
+			marshalDeformUniforms(pipeline.locations, deform, textures, cornerCellScratch, cornerWeightScratch)
+			GL30.glBindVertexArray((mesh as GlMesh).vao)
+			GL30.glBindBufferRange(
+				GL30.GL_TRANSFORM_FEEDBACK_BUFFER,
+				0,
+				store.buffer,
+				destinationVertexOffset.toLong() * 2 * Float.SIZE_BYTES,
+				vertexCount.toLong() * 2 * Float.SIZE_BYTES,
+			)
+			GL30.glBeginTransformFeedback(GL11.GL_POINTS)
+			try {
+				GL11.glDrawArrays(GL11.GL_POINTS, 0, vertexCount)
+			} finally {
+				GL30.glEndTransformFeedback()
+			}
+		} catch (failure: Throwable) {
+			GL11.glDisable(GL30.GL_RASTERIZER_DISCARD)
+			throw failure
+		}
 	}
 
 	override fun end() {
 		GL11.glDisable(GL30.GL_RASTERIZER_DISCARD)
+		GL30.glBindVertexArray(0)
+		GL20.glUseProgram(0)
 	}
 }
 

@@ -1,17 +1,37 @@
 package io.github.psd2live.ui
 
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import io.github.psd2live.rig.live.INVALID_SLOT
 import io.github.psd2live.rig.model.Parameter
 import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.ui.state.LivePoseChannel
 import io.github.psd2live.ui.state.MotionEditorState
+import io.github.psd2live.ui.views.CompositedDraw
+import io.github.psd2live.ui.views.LiveCompositedHole
+import io.github.psd2live.ui.views.SkiaStaticLayerCache
 import io.github.psd2live.ui.views.compositeOverArgb
 import io.github.psd2live.ui.views.formatCompactParamValue
 import io.github.psd2live.ui.views.formatFixedDecimalValue
+import org.jetbrains.skia.Surface
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class LiveCompositedHoleTest {
@@ -102,5 +122,121 @@ class LiveCompositedHoleTest {
 		assertFalse(channel.liveActive)
 		assertEquals(5f, channel.readValueAtSlot(slotX, px, 0f))
 		assertEquals(1f, channel.readValueAtSlot(slotY, py, 1f))
+	}
+
+	@Test
+	fun rekeyingViewIdOrOrderDoesNotCloseRememberedCloseablesUntilRemoval() {
+		var viewId by mutableStateOf("hole-a")
+		var order by mutableStateOf(0)
+		var mounted by mutableStateOf(true)
+		val closeCount = AtomicInteger(0)
+
+		val scene = ImageComposeScene(width = 120, height = 80, density = Density(1f))
+		try {
+			scene.setContent {
+				if (mounted) {
+					val resource = remember { AutoCloseable { closeCount.incrementAndGet() } }
+					LiveCompositedHole(
+						modifier = Modifier.size(64.dp, 32.dp),
+						gpu = null,
+						viewId = viewId,
+						order = order,
+						closeables = resource,
+						onFallbackDraw = { drawRect(Color.Red) },
+						onSkiaDraw = { _, _, _, _, _ -> },
+					)
+				}
+			}
+			scene.render(0L)
+			assertEquals(0, closeCount.get())
+
+			// Changing viewId and order recreates LiveHoleHolder; closeables must remain open.
+			viewId = "hole-b"
+			order = 2
+			scene.render(16_000_000L)
+			assertEquals(0, closeCount.get())
+
+			// Leaving composition disposes closeables exactly once.
+			mounted = false
+			scene.render(32_000_000L)
+			assertEquals(1, closeCount.get())
+		} finally {
+			scene.close()
+		}
+	}
+
+	@Test
+	fun skiaStaticLayerCacheRecoversAfterExceptionDuringRecord() {
+		val cache = SkiaStaticLayerCache()
+		try {
+			var shouldThrow = true
+			var drawCalls = 0
+			assertFailsWith<IllegalStateException> {
+				cache.ensurePicture(64f, 64f, 1f, 1f, "key-1") {
+					drawCalls++
+					if (shouldThrow) throw IllegalStateException("transient draw error")
+				}
+			}
+			assertEquals(1, drawCalls)
+
+			// Same structuralKey must NOT return a cached broken picture; it must re-record and succeed.
+			shouldThrow = false
+			val pic = cache.ensurePicture(64f, 64f, 1f, 1f, "key-1") {
+				drawCalls++
+				drawRect(Color.Blue)
+			}
+			assertNotNull(pic)
+			assertEquals(2, drawCalls)
+
+			// Subsequent call with the same key hits the cache.
+			val cached = cache.ensurePicture(64f, 64f, 1f, 1f, "key-1") {
+				drawCalls++
+			}
+			assertNotNull(cached)
+			assertEquals(2, drawCalls)
+		} finally {
+			cache.close()
+		}
+	}
+
+	@Test
+	fun compositedDrawRecoversPictureRecorderAfterDrawException() {
+		var shouldThrow = true
+		var invocations = 0
+		val draw = CompositedDraw(
+			gpu = null,
+			viewId = "test-canvas",
+			order = 0,
+			clear = true,
+			layer = null,
+			draw = mutableStateOf({
+				invocations++
+				if (shouldThrow) throw IllegalStateException("transient overlay error")
+				drawRect(Color.Green)
+			}),
+			enabled = mutableStateOf(true),
+			origin = mutableStateOf(Offset.Zero),
+			liveVersion = mutableStateOf(null),
+		)
+		draw.start()
+		try {
+			Surface.makeRasterN32Premul(64, 64).use { surface ->
+				assertFailsWith<IllegalStateException> {
+					draw.paint(surface.canvas, Density(1f), LayoutDirection.Ltr, Size(64f, 64f))
+				}
+				assertEquals(1, invocations)
+
+				// Reused PictureRecorder must recover cleanly and draw on the next frame.
+				shouldThrow = false
+				draw.paint(surface.canvas, Density(1f), LayoutDirection.Ltr, Size(64f, 64f))
+				assertEquals(2, invocations)
+
+				// Cached picture replays without re-recording when not stale.
+				draw.paint(surface.canvas, Density(1f), LayoutDirection.Ltr, Size(64f, 64f))
+				assertEquals(2, invocations)
+			}
+		} finally {
+			draw.dispose()
+		}
 	}
 }

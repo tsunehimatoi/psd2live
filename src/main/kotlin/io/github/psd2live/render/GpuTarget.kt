@@ -14,6 +14,7 @@ import org.lwjgl.opengl.GL20
 import org.lwjgl.opengl.GL21
 import org.lwjgl.opengl.GL30
 import org.lwjgl.opengl.GL31
+import org.lwjgl.opengl.GL32
 import org.lwjgl.opengl.GL33
 
 /** What a view drew last: [image] holds it in its top-left [width] × [height] texels. */
@@ -73,6 +74,8 @@ internal class GpuTarget(private val coreProfile: Boolean) {
 	fun render(skia: DirectContext, width: Int, height: Int, bottomUp: Boolean, wanted: TargetQuality = TargetQuality.NONE, presentation: io.github.psd2live.util.PresentationFrame? = null, draw: (DrawTarget) -> Unit): GpuFrame? {
 		val w = width.coerceAtLeast(1)
 		val h = height.coerceAtLeast(1)
+		// Flush pending Skia GrOpsTasks before overwriting or reallocating a texture Skia already adopted.
+		if (image != null) skia.flush()
 		drawn = null
 		ensure(w, h)
 		if (bottomUp && sceneFramebuffer == 0) createScene()
@@ -92,6 +95,11 @@ internal class GpuTarget(private val coreProfile: Boolean) {
 		cleanDefaultVertexArray(coreProfile)
 		GL20.glUseProgram(0)
 		draw(DrawTarget(target, scale, buffer?.quality?.samples ?: 0))
+		if (buffer != null || bottomUp) {
+			// glBlitFramebuffer obeys GL_SCISSOR_TEST and GL_COLOR_MASK: clear anything the drawer left enabled.
+			GL11.glDisable(GL11.GL_SCISSOR_TEST)
+			GL11.glColorMask(true, true, true, true)
+		}
 		if (buffer != null) {
 			// A multisampled buffer resolves at the same size; a larger one averages down (linear at exactly half is a box filter).
 			GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, buffer.framebuffer)
@@ -104,9 +112,9 @@ internal class GpuTarget(private val coreProfile: Boolean) {
 			GL30.glBlitFramebuffer(0, 0, w, h, 0, h, w, 0, GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST)
 		}
 		GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0)
-		val adopted = image ?: Image.adoptTextureFrom(skia,
-			BackendTexture.makeGL(capacityWidth, capacityHeight, false, texture, GL11.GL_TEXTURE_2D, GL11.GL_RGBA8),
-			SurfaceOrigin.TOP_LEFT, ColorType.RGBA_8888).also { image = it }
+		val adopted = image ?: BackendTexture.makeGL(capacityWidth, capacityHeight, false, texture, GL11.GL_TEXTURE_2D, GL11.GL_RGBA8).use { backend ->
+			Image.adoptTextureFrom(skia, backend, SurfaceOrigin.TOP_LEFT, ColorType.RGBA_8888)
+		}.also { image = it }
 		return GpuFrame(adopted, w, h, presentation).also { drawn = it }
 	}
 
@@ -141,17 +149,21 @@ internal class GpuTarget(private val coreProfile: Boolean) {
 		clearGlErrors()
 		capacityWidth = newWidth
 		capacityHeight = newHeight
-		texture = colorTexture()
-		depthStencil = GL30.glGenRenderbuffers()
-		GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, depthStencil)
-		GL30.glRenderbufferStorage(GL30.GL_RENDERBUFFER, GL30.GL_DEPTH24_STENCIL8, capacityWidth, capacityHeight)
-		GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, 0)
-		framebuffer = framebuffer(texture)
-		// Out of memory only sets an error, and the framebuffer can still read as complete.
-		val error = GL11.glGetError()
-		if (error != GL11.GL_NO_ERROR) {
+		try {
+			texture = colorTexture()
+			depthStencil = GL30.glGenRenderbuffers()
+			GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, depthStencil)
+			GL30.glRenderbufferStorage(GL30.GL_RENDERBUFFER, GL30.GL_DEPTH24_STENCIL8, capacityWidth, capacityHeight)
+			GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, 0)
+			framebuffer = framebuffer(texture)
+			// Out of memory only sets an error, and the framebuffer can still read as complete.
+			val error = GL11.glGetError()
+			if (error != GL11.GL_NO_ERROR) {
+				error("Render target $capacityWidth x $capacityHeight failed: GL error 0x${Integer.toHexString(error)}")
+			}
+		} catch (failure: Throwable) {
 			dispose()
-			error("Render target $capacityWidth x $capacityHeight failed: GL error 0x${Integer.toHexString(error)}")
+			throw failure
 		}
 	}
 
@@ -176,6 +188,9 @@ internal class GpuTarget(private val coreProfile: Boolean) {
 		quality?.dispose(); quality = null
 		val width = capacityWidth * effective.scale
 		val height = capacityHeight * effective.scale
+		// Avoid poisoning RefusedQuality globally when a transient huge viewport exceeds GL_MAX_RENDERBUFFER_SIZE.
+		val maxSize = GL11.glGetInteger(GL30.GL_MAX_RENDERBUFFER_SIZE)
+		if (maxSize > 0 && (width > maxSize || height > maxSize)) return null
 		clearGlErrors()
 		fun storage(format: Int): Int = GL30.glGenRenderbuffers().also {
 			GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, it)
@@ -192,10 +207,11 @@ internal class GpuTarget(private val coreProfile: Boolean) {
 		val status = GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER)
 		GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0)
 		val made = QualityBuffer(effective, width, height, id, color, depthStencil)
+		val err = GL11.glGetError()
 		// A sample count or size past the GPU's limit leaves an error or an incomplete framebuffer, not an exception.
-		if (GL11.glGetError() != GL11.GL_NO_ERROR || status != GL30.GL_FRAMEBUFFER_COMPLETE) {
+		if (err != GL11.GL_NO_ERROR || status != GL30.GL_FRAMEBUFFER_COMPLETE) {
 			made.dispose()
-			refused.refuse(effective)
+			if (err != GL11.GL_OUT_OF_MEMORY) refused.refuse(effective)
 			System.err.println("Canvas antialiasing (${effective.samples} samples, scale ${effective.scale}) unavailable, drawing without it")
 			return null
 		}
@@ -203,8 +219,14 @@ internal class GpuTarget(private val coreProfile: Boolean) {
 	}
 
 	private fun createScene() {
-		scene = colorTexture()
-		sceneFramebuffer = framebuffer(scene)
+		val created = colorTexture()
+		try {
+			sceneFramebuffer = framebuffer(created)
+			scene = created
+		} catch (failure: Throwable) {
+			GL11.glDeleteTextures(created)
+			throw failure
+		}
 	}
 
 	private fun framebuffer(color: Int): Int {
@@ -246,6 +268,17 @@ internal class GpuTarget(private val coreProfile: Boolean) {
 		if (sceneFramebuffer != 0) GL30.glDeleteFramebuffers(sceneFramebuffer)
 		if (depthStencil != 0) GL30.glDeleteRenderbuffers(depthStencil)
 		texture = 0; scene = 0; framebuffer = 0; sceneFramebuffer = 0; depthStencil = 0
+		capacityWidth = 0; capacityHeight = 0
+	}
+
+	/** Drops managed references when the owning GL context is already gone (cannot call glDelete*). */
+	fun disposeWithoutContext() {
+		drawn = null
+		quality = null
+		runCatching { image?.close() }
+		image = null
+		texture = 0; scene = 0; framebuffer = 0; sceneFramebuffer = 0; depthStencil = 0
+		capacityWidth = 0; capacityHeight = 0
 	}
 
 	private fun roundUp(value: Int) = ((value.coerceAtLeast(1) + 63) / 64) * 64
@@ -318,9 +351,31 @@ class GpuResources internal constructor(private val gpu: WindowGpu) {
 		recordingWindowFrame = true
 	}
 
-	internal fun endCanvasFrame(contextCurrent: Boolean) {
+	internal fun endCanvasFrame(runCleanup: () -> Unit) {
 		recordingWindowFrame = false
-		if (contextCurrent) canvas?.finishPageHandoff()
+		if (canvas?.hasPendingPageHandoff == true) runCleanup()
+	}
+
+	internal fun finishPageHandoff() {
+		canvas?.finishPageHandoff()
+	}
+
+	/** Frees all GL and Skia resources while this context is current. */
+	internal fun close() {
+		targets.values.forEach { runCatching { it.dispose() } }
+		targets.clear()
+		runCatching { canvas?.close() }
+		canvas = null
+		services.values.forEach { runCatching { it.close() } }
+		services.clear()
+	}
+
+	/** Drops references when the owning GL context is already destroyed and GL calls are unsafe. */
+	internal fun closeWithoutContext() {
+		targets.values.forEach { it.disposeWithoutContext() }
+		targets.clear()
+		canvas = null
+		services.clear()
 	}
 
 	internal val skia: DirectContext get() = checkNotNull(gpu.directContext()) { "No Skia context" }
@@ -365,7 +420,8 @@ class GpuResources internal constructor(private val gpu: WindowGpu) {
 	internal fun restoreDefaults() {
 		cleanDefaultVertexArray(coreProfile)
 		GL20.glUseProgram(0)
-		for (unit in 0 until 4) {
+		// Clear texture units 0..7 (covering GlFrameEncoder units 0..6 and Skia's sampler objects).
+		for (unit in 0 until 8) {
 			GL13.glActiveTexture(GL13.GL_TEXTURE0 + unit)
 			GL33.glBindSampler(unit, 0)
 			GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0)
@@ -380,16 +436,24 @@ class GpuResources internal constructor(private val gpu: WindowGpu) {
 		GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_PIXELS, 0)
 		GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 4)
 		GL11.glPixelStorei(GL12.GL_PACK_ROW_LENGTH, 0)
+		GL11.glPixelStorei(GL11.GL_PACK_SKIP_ROWS, 0)
+		GL11.glPixelStorei(GL11.GL_PACK_SKIP_PIXELS, 0)
+		GL11.glDisable(GL11.GL_BLEND)
+		GL14.glBlendColor(0f, 0f, 0f, 0f)
 		GL11.glDisable(GL11.GL_STENCIL_TEST)
 		GL11.glDisable(GL11.GL_CULL_FACE)
 		GL11.glDisable(GL11.GL_DEPTH_TEST)
 		GL11.glDisable(GL11.GL_SCISSOR_TEST)
 		GL11.glDisable(GL11.GL_DITHER)
+		GL11.glDisable(GL11.GL_COLOR_LOGIC_OP)
 		GL11.glDisable(GL30.GL_FRAMEBUFFER_SRGB)
+		GL11.glDisable(GL30.GL_RASTERIZER_DISCARD)
 		GL11.glDisable(GL31.GL_PRIMITIVE_RESTART)
 		// On by default, and what makes a multisampled target antialias; Skia turns it off for its own single-sampled draws.
 		GL11.glEnable(GL13.GL_MULTISAMPLE)
 		GL11.glDisable(GL13.GL_SAMPLE_ALPHA_TO_COVERAGE)
+		GL11.glDisable(GL13.GL_SAMPLE_COVERAGE)
+		GL11.glDisable(GL32.GL_SAMPLE_MASK)
 		GL11.glPolygonMode(GL11.GL_FRONT_AND_BACK, GL11.GL_FILL)
 		GL11.glFrontFace(GL11.GL_CCW)
 		GL14.glBlendEquation(GL14.GL_FUNC_ADD)

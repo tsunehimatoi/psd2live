@@ -1,7 +1,7 @@
 package io.github.psd2live.render
 
 import org.jetbrains.skiko.SkiaLayer
-import java.lang.reflect.Method
+import java.lang.reflect.Field
 
 /**
  * How one window's Skia OpenGL context is found current and made current on the calling thread.
@@ -11,44 +11,69 @@ import java.lang.reflect.Method
  * is the one of the window Skiko drew last, which with several windows (floating panels) need not be this one, so
  * the GPU renderer makes the window's own context current itself before Compose renders ([makeCurrent]).
  */
-internal sealed class GlBinding(
+internal sealed class GlBinding {
 	/** The `HGLRC` or `GLXContext` Skia draws with. */
-	val context: Long,
-) {
+	abstract val context: Long
+
 	abstract fun isCurrent(): Boolean
 
 	/** Makes [context] current on the calling thread; true when it is afterwards. */
 	abstract fun makeCurrent(): Boolean
 
-	/** WGL: the window's `HDC` and its context; Skiko's own `makeCurrent` switches them. */
-	class Wgl(context: Long, private val device: Long) : GlBinding(context) {
-		override fun isCurrent() = org.lwjgl.opengl.WGL.wglGetCurrentContext(null) == context
+	/** WGL: the window's live `HDC` (read from the redrawer on demand) and its `HGLRC`, switched directly via LWJGL WGL. */
+	class Wgl(
+		override val context: Long,
+		private val redrawer: Any?,
+		private val deviceField: Field?,
+		private val layer: SkiaLayer?,
+		private val staticDevice: Long = 0L,
+	) : GlBinding() {
+		/** Convenience constructor with a fixed HDC (used by unit tests). */
+		constructor(context: Long, device: Long) : this(context, null, null, null, device)
+
+		override fun isCurrent(): Boolean = org.lwjgl.opengl.WGL.wglGetCurrentContext(null) == context
 
 		override fun makeCurrent(): Boolean {
 			if (isCurrent()) return true
+			if (layer != null && !layer.isDisplayable) return false
+			val field = deviceField
+			val target = redrawer
+			val device = if (target != null && field != null) {
+				runCatching { field.getLong(target) }.getOrDefault(0L)
+			} else staticDevice
 			if (device == 0L) return false
-			runCatching { wglMakeCurrent?.invoke(null, device, context) }
+			runCatching { org.lwjgl.opengl.WGL.wglMakeCurrent(null, device, context) }
 			return isCurrent()
 		}
 	}
 
 	/**
-	 * GLX. Skiko's redrawer does not hold the `GLXContext` itself but the address of a native variable holding it
-	 * ([handle]); [context] is the context read from there, as `glXGetCurrentContext` reports it. The window's drawable
-	 * is reached through Skiko's lock on the AWT drawing surface, which also serializes the X calls with AWT; the lock
-	 * is reentrant, so this works inside Skiko's `renderImmediately`, which holds it.
+	 * GLX. Skiko's redrawer holds the native handle passed to Skiko's `makeCurrent`. Rather than dereferencing
+	 * that opaque pointer directly (which risks SIGSEGV if Skiko changes its representation or disposes it),
+	 * we record the actual `GLXContext` reported by `glXGetCurrentContext()` once Skiko makes it current.
 	 */
-	class Glx(private val handle: Long, private val layer: SkiaLayer) : GlBinding(org.lwjgl.system.MemoryUtil.memGetAddress(handle)) {
-		// The address itself counts too, should a later Skiko hold the context directly; reading through it stays safe
-		// then, as it points at the context's own allocation.
-		override fun isCurrent() = org.lwjgl.opengl.GLX.glXGetCurrentContext().let { it == context || it == handle }
+	class Glx(private val handle: Long, private val layer: SkiaLayer) : GlBinding() {
+		@Volatile private var observedContext: Long = 0L
+
+		override val context: Long
+			get() = observedContext.takeIf { it != 0L } ?: handle
+
+		override fun isCurrent(): Boolean {
+			val current = org.lwjgl.opengl.GLX.glXGetCurrentContext()
+			if (current == 0L) return false
+			val known = observedContext
+			if (known != 0L) return current == known
+			return current == handle
+		}
 
 		override fun makeCurrent(): Boolean {
 			if (isCurrent()) return true
-			val lock = linuxLock ?: return failed("Skiko's drawing surface lock is unavailable")
-			val unlock = linuxUnlock ?: return failed("Skiko's drawing surface unlock is unavailable")
-			val switch = glxMakeCurrent ?: return failed("Skiko's makeCurrent is unavailable")
-			val hardware = runCatching { backedLayer?.invoke(layer) }.getOrNull() ?: return failed("the window has no hardware layer")
+			if (!layer.isDisplayable) return false
+			val lock = SkikoInternals.linuxLockDrawingSurface ?: return failed("Skiko's drawing surface lock is unavailable")
+			val unlock = SkikoInternals.linuxUnlockDrawingSurface ?: return failed("Skiko's drawing surface unlock is unavailable")
+			val switch = SkikoInternals.glxMakeCurrent ?: return failed("Skiko's makeCurrent is unavailable")
+			val hardware = runCatching { SkikoInternals.skiaLayerBackedLayerGetter?.invoke(layer) }.getOrNull()
+				?: return failed("the window has no hardware layer")
 			val surface = try {
 				lock.invoke(null, hardware)
 			} catch (failure: Exception) {
@@ -56,6 +81,8 @@ internal sealed class GlBinding(
 			} ?: return failed("the drawing surface is unavailable")
 			try {
 				switch.invoke(null, surface, handle)
+				val current = org.lwjgl.opengl.GLX.glXGetCurrentContext()
+				if (current != 0L) observedContext = current
 			} catch (failure: Exception) {
 				return failed("glXMakeCurrent failed: ${failure.cause ?: failure}")
 			} finally {
@@ -75,38 +102,17 @@ internal sealed class GlBinding(
 	}
 
 	companion object {
-		/** Skiko's `makeCurrent(HDC, HGLRC)`. */
-		private val wglMakeCurrent: Method? by lazy {
-			skikoMethod("org.jetbrains.skiko.redrawer.WindowsOpenGLRedrawerKt", "access\$makeCurrent", Long::class.javaPrimitiveType!!, Long::class.javaPrimitiveType!!)
-		}
-		private val linuxSurface: Class<*>? by lazy { runCatching { Class.forName("org.jetbrains.skiko.LinuxDrawingSurface") }.getOrNull() }
-		private val hardwareLayer: Class<*>? by lazy { runCatching { Class.forName("org.jetbrains.skiko.HardwareLayer") }.getOrNull() }
-		private val backedLayer: Method? by lazy { runCatching { SkiaLayer::class.java.getMethod("getBackedLayer\$skiko") }.getOrNull() }
-		private val linuxLock: Method? by lazy {
-			hardwareLayer?.let { skikoMethod("org.jetbrains.skiko.AWTLinuxDrawingSurfaceKt", "lockLinuxDrawingSurface", it) }
-		}
-		private val linuxUnlock: Method? by lazy {
-			linuxSurface?.let { skikoMethod("org.jetbrains.skiko.AWTLinuxDrawingSurfaceKt", "unlockLinuxDrawingSurface", it) }
-		}
-		/** Skiko's `makeCurrent(LinuxDrawingSurface, GLXContext)`. */
-		private val glxMakeCurrent: Method? by lazy {
-			linuxSurface?.let { skikoMethod("org.jetbrains.skiko.redrawer.LinuxOpenGLRedrawerKt", "access\$makeCurrent", it, Long::class.javaPrimitiveType!!) }
-		}
-
-		private fun skikoMethod(owner: String, name: String, vararg parameters: Class<*>): Method? = runCatching {
-			Class.forName(owner).getDeclaredMethod(name, *parameters).apply { isAccessible = true }
-		}.onFailure { System.err.println("Skiko method $owner.$name unavailable: $it") }.getOrNull()
-
 		/** The binding of [redrawer], an OpenGL redrawer of [layer]; null for any other redrawer or before its context exists. */
 		fun of(layer: SkiaLayer, redrawer: Any): GlBinding? {
 			val type = redrawer.javaClass
 			val windows = type.simpleName == "WindowsOpenGLRedrawer"
 			if (!windows && type.simpleName != "LinuxOpenGLRedrawer") return null
-			val context = type.getDeclaredField("context").apply { isAccessible = true }.getLong(redrawer)
+			val contextField = SkikoInternals.findField(type, "context") ?: return null
+			val context = runCatching { contextField.getLong(redrawer) }.getOrDefault(0L)
 			if (context == 0L) return null
 			if (!windows) return Glx(context, layer)
-			val device = runCatching { type.getDeclaredField("device").apply { isAccessible = true }.getLong(redrawer) }.getOrDefault(0L)
-			return Wgl(context, device)
+			val deviceField = SkikoInternals.findField(type, "device")
+			return Wgl(context, redrawer, deviceField, layer)
 		}
 	}
 }

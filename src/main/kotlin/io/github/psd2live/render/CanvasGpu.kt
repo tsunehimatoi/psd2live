@@ -57,13 +57,29 @@ internal object CanvasGpu {
 		} catch (failure: Exception) {
 			System.err.println("GPU canvas failed, painting in software: $failure")
 			failure.printStackTrace()
-			_failed.value = true
-			// Canvases paint in software from now on: free what the failed view and every drawn one hold on the GPU,
-			// which a closed canvas would otherwise only free for views that once drew.
-			gpu.post { it.release(viewId) }
-			for (id in drawn.keys.toList()) release(id)
+			// Never mutate Compose Snapshot state synchronously inside DrawScope.
+			val fatal = isFatalGpuFailure(failure)
+			if (fatal) {
+				javax.swing.SwingUtilities.invokeLater { _failed.value = true }
+				// Canvases paint in software from now on: free what the failed view and every drawn one hold on the GPU,
+				// which a closed canvas would otherwise only free for views that once drew.
+				gpu.post { it.release(viewId) }
+				for (id in drawn.keys.toList()) release(id)
+			} else {
+				// Transient OOM/target failure: release only the failing view so other views and smaller sizes can recover.
+				drawn.remove(viewId)
+				gpu.post { it.release(viewId) }
+			}
 			null
 		}
+	}
+
+	private fun isFatalGpuFailure(failure: Exception): Boolean {
+		val msg = failure.message.orEmpty()
+		// Shader compile/link or missing core GL support is permanent for the session; transient OOM/target errors can recover.
+		if (msg.contains("0x505", ignoreCase = true) || msg.contains("out of memory", ignoreCase = true)) return false
+		if (msg.contains("Render target", ignoreCase = true) && !msg.contains("incomplete", ignoreCase = true)) return false
+		return true
 	}
 
 	/** Forgets [viewId] and frees its GPU objects when its window next renders. */

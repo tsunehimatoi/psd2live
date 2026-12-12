@@ -340,7 +340,7 @@ internal class CachedSkiaPicture : AutoCloseable {
             } finally { canvas.restoreToCount(saved) }
             return
         }
-        if (picture == null || this.key != key) {
+        if ((picture == null && raster == null) || this.key != key) {
             val next = PictureRecorder().use { recorder ->
                 record(recorder.beginRecording(Rect.makeWH(width.toFloat(), height.toFloat())))
                 recorder.finishRecordingAsPicture()
@@ -352,9 +352,17 @@ internal class CachedSkiaPicture : AutoCloseable {
             this.key = key
             shift = pan
         } else if (raster == null && width > 0 && height > 0) {
-            raster = Surface.makeRasterN32Premul(width, height).use { surface ->
-                picture?.let { surface.canvas.drawPicture(it) }
-                surface.makeImageSnapshot()
+            val baked = runCatching {
+                Surface.makeRasterN32Premul(width, height).use { surface ->
+                    picture?.let { surface.canvas.drawPicture(it) }
+                    surface.makeImageSnapshot()
+                }
+            }.getOrNull()
+            if (baked != null) {
+                raster = baked
+                // Drop the display list once the CPU raster image is baked so we do not hold both copies.
+                picture?.close()
+                picture = null
             }
         }
         drawCached(canvas)

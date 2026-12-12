@@ -56,7 +56,7 @@ import java.nio.ByteBuffer
  * texture buffer (the glue store, [createDeformedPositionStore], where the GLES port repacks as a 2D
  * texture behind [DeformedPositionStore]).
  */
-class GlRenderDevice : RenderDevice {
+class GlRenderDevice : RenderDevice, AutoCloseable {
 	// An empty VAO for the attribute-less draws (grid, axis lines, atlas page): a core profile still
 	// requires a bound VAO even when the vertex shader synthesises its positions from gl_VertexID.
 	private var emptyVao = 0
@@ -187,30 +187,45 @@ class GlRenderDevice : RenderDevice {
 		GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, framebuffer)
 		var colorTexture = 0
 		var colorRenderbuffer = 0
-		if (spec.sampled) {
-			colorTexture = GL11.glGenTextures()
-			GL11.glBindTexture(GL11.GL_TEXTURE_2D, colorTexture)
-			setTextureParameters(TextureFilter.Linear, TextureWrap.ClampToEdge)
-			GL11.glTexImage2D(
-				GL11.GL_TEXTURE_2D,
-				0,
-				internalFormatOf(spec.format),
-				spec.width,
-				spec.height,
-				0,
-				pixelFormatOf(spec.format),
-				pixelTypeOf(spec.format),
-				null as ByteBuffer?,
-			)
-			GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, colorTexture, 0)
-		} else {
-			// A write-only surface: cheaper, but cannot be sampled or read back directly.
-			colorRenderbuffer = GL30.glGenRenderbuffers()
-			GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, colorRenderbuffer)
-			GL30.glRenderbufferStorage(GL30.GL_RENDERBUFFER, internalFormatOf(spec.format), spec.width, spec.height)
-			GL30.glFramebufferRenderbuffer(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL30.GL_RENDERBUFFER, colorRenderbuffer)
+		try {
+			if (spec.sampled) {
+				colorTexture = GL11.glGenTextures()
+				GL11.glBindTexture(GL11.GL_TEXTURE_2D, colorTexture)
+				setTextureParameters(TextureFilter.Linear, TextureWrap.ClampToEdge)
+				GL11.glTexImage2D(
+					GL11.GL_TEXTURE_2D,
+					0,
+					internalFormatOf(spec.format),
+					spec.width,
+					spec.height,
+					0,
+					pixelFormatOf(spec.format),
+					pixelTypeOf(spec.format),
+					null as ByteBuffer?,
+				)
+				GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0)
+				GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, colorTexture, 0)
+			} else {
+				// A write-only surface: cheaper, but cannot be sampled or read back directly.
+				colorRenderbuffer = GL30.glGenRenderbuffers()
+				GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, colorRenderbuffer)
+				GL30.glRenderbufferStorage(GL30.GL_RENDERBUFFER, internalFormatOf(spec.format), spec.width, spec.height)
+				GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, 0)
+				GL30.glFramebufferRenderbuffer(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL30.GL_RENDERBUFFER, colorRenderbuffer)
+			}
+			val status = GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER)
+			GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0)
+			check(status == GL30.GL_FRAMEBUFFER_COMPLETE) {
+				"Render target ${spec.width}x${spec.height} incomplete: 0x${Integer.toHexString(status)}"
+			}
+			return GlRenderTarget(framebuffer, colorTexture, colorRenderbuffer, spec.width, spec.height)
+		} catch (failure: Throwable) {
+			GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0)
+			GL30.glDeleteFramebuffers(framebuffer)
+			if (colorTexture != 0) GL11.glDeleteTextures(colorTexture)
+			if (colorRenderbuffer != 0) GL30.glDeleteRenderbuffers(colorRenderbuffer)
+			throw failure
 		}
-		return GlRenderTarget(framebuffer, colorTexture, colorRenderbuffer, spec.width, spec.height)
 	}
 
 	override fun createDeformedPositionStore(vertexCapacity: Int): DeformedPositionStore {
@@ -237,11 +252,31 @@ class GlRenderDevice : RenderDevice {
 			GL20.glLinkProgram(program)
 			val linked = GL20.glGetProgrami(program, GL20.GL_LINK_STATUS) != GL11.GL_FALSE
 			detachAndDeleteShaders(program)
-			check(linked) {
-				"deform-capture program link failed: ${GL20.glGetProgramInfoLog(program)}"
+			if (!linked) {
+				val log = GL20.glGetProgramInfoLog(program)
+				GL20.glDeleteProgram(program)
+				error("deform-capture program link failed: $log")
 			}
 			GlDeformCapturePipeline(program, GlUniformLocations(program)).also { deformCapturePipeline = it }
 		}
+
+	/** Frees cached programs, the empty VAO, and recycled PBOs while this context is current. */
+	override fun close() {
+		for (pipeline in renderPipelines.values) {
+			GL20.glDeleteProgram(pipeline.program)
+		}
+		renderPipelines.clear()
+		deformCapturePipeline?.let { GL20.glDeleteProgram(it.program) }
+		deformCapturePipeline = null
+		if (emptyVao != 0) {
+			GL30.glDeleteVertexArrays(emptyVao)
+			emptyVao = 0
+		}
+		for (pbo in freePbos) {
+			GL15.glDeleteBuffers(pbo.id)
+		}
+		freePbos.clear()
+	}
 
 	override fun destroyTexture(texture: GpuTexture) {
 		GL11.glDeleteTextures((texture as GlTexture).handle)
@@ -570,8 +605,10 @@ internal fun linkGlProgram(vertexSource: String, fragmentSource: String, label: 
 	GL20.glLinkProgram(program)
 	val linked = GL20.glGetProgrami(program, GL20.GL_LINK_STATUS) != GL11.GL_FALSE
 	detachAndDeleteShaders(program)
-	check(linked) {
-		"$label program link failed: ${GL20.glGetProgramInfoLog(program)}"
+	if (!linked) {
+		val log = GL20.glGetProgramInfoLog(program)
+		GL20.glDeleteProgram(program)
+		error("$label program link failed: $log")
 	}
 	return program
 }
@@ -579,7 +616,12 @@ internal fun linkGlProgram(vertexSource: String, fragmentSource: String, label: 
 /** Compiles and attaches both stages onto a fresh program (not yet linked, so the TF varyings can be set). */
 internal fun attachGlShaders(vertexSource: String, fragmentSource: String): Int {
 	val vertexShader = compileGlShader(GL20.GL_VERTEX_SHADER, vertexSource)
-	val fragmentShader = compileGlShader(GL20.GL_FRAGMENT_SHADER, fragmentSource)
+	val fragmentShader = try {
+		compileGlShader(GL20.GL_FRAGMENT_SHADER, fragmentSource)
+	} catch (failure: Throwable) {
+		GL20.glDeleteShader(vertexShader)
+		throw failure
+	}
 	val program = GL20.glCreateProgram()
 	GL20.glAttachShader(program, vertexShader)
 	GL20.glAttachShader(program, fragmentShader)

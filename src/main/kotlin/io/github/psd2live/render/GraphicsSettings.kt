@@ -340,6 +340,10 @@ object GraphicsSettings {
 		current = options
 	}
 
+	/** Whether windows on Windows pace DwmFlush via [AdaptiveVsync] instead of Skiko's fixed vsync property. */
+	@Volatile internal var windowsVsyncManagedByPacer: Boolean = false
+		private set
+
 	/** Applies [options] before any window exists. */
 	fun applyAtStartup(options: GraphicsOptions) {
 		startup = options
@@ -350,7 +354,17 @@ object GraphicsSettings {
 			// Skiko would pick Direct3D on Windows; the canvases draw in an OpenGL context.
 			isWindows -> System.setProperty("skiko.renderApi", "OPENGL")
 		}
-		if (options.vsync == VsyncMode.OFF && System.getProperty("skiko.vsync.enabled") == null) System.setProperty("skiko.vsync.enabled", "false")
+		val explicitVsync = System.getProperty("skiko.vsync.enabled") != null
+		if (isWindows && options.renderPath != RenderPath.SOFTWARE && !explicitVsync) {
+			// On Windows OpenGL, Skiko's vsync only toggles a post-swap DwmFlush(). Disabling Skiko's fixed
+			// vsync flag lets AdaptiveVsync pace DwmFlush() cleanly off-EDT without reflectively mutating
+			// Skiko's final SkiaLayerProperties.isVsyncEnabled field.
+			System.setProperty("skiko.vsync.enabled", "false")
+			windowsVsyncManagedByPacer = options.vsync != VsyncMode.OFF || adaptiveOverride
+		} else {
+			windowsVsyncManagedByPacer = false
+			if (options.vsync == VsyncMode.OFF && !explicitVsync) System.setProperty("skiko.vsync.enabled", "false")
+		}
 		if (isLinux && options.renderPath != RenderPath.SOFTWARE) {
 			// Before Skiko or LWJGL loads the OpenGL library, which reads them.
 			val wanted = LinkedHashMap<String, String>()

@@ -24,14 +24,12 @@ internal class WindowFramePresentation(
     @Volatile private var recorded: Recording? = null
     private var recording: Recording? = null
     private var installed: Boolean? = null
-    private val pictureField by lazy { SkiaLayer::class.java.getDeclaredField("picture").apply { isAccessible = true } }
-    private val surfaceField by lazy {
-        Class.forName("org.jetbrains.skiko.context.ContextHandler").getDeclaredField("surface").apply { isAccessible = true }
-    }
+    private var originalDrawContent: ((Canvas) -> Unit)? = null
 
     fun begin() {
         recorded = null
         if (PresentationMeasurements.onCompleted == null || !install()) return
+        val pictureField = SkikoInternals.skiaLayerPictureField ?: return
         recording = Recording(pictureField.get(layer))
         active.set(this)
     }
@@ -42,39 +40,54 @@ internal class WindowFramePresentation(
         recording = null
     }
 
+    /** Restores Skiko's original `ContextHandler.drawContent` callback when the window closes. */
+    fun uninstall() {
+        recorded = null
+        recording = null
+        val original = originalDrawContent ?: return
+        originalDrawContent = null
+        installed = null
+        runCatching { SkikoInternals.contextHandlerDrawContentField?.set(handler, original) }
+    }
+
     private fun install(): Boolean {
         installed?.let { return it }
         installed = runCatching {
-            val type = Class.forName("org.jetbrains.skiko.context.ContextHandler")
-            val field = type.getDeclaredField("drawContent").apply { isAccessible = true }
-            val pictureLock = SkiaLayer::class.java.getDeclaredField("pictureLock").apply { isAccessible = true }.get(layer)
-            pictureField // Verify all reflection before changing the callback.
+            val field = SkikoInternals.contextHandlerDrawContentField ?: error("ContextHandler.drawContent unavailable")
+            val pictureField = SkikoInternals.skiaLayerPictureField ?: error("SkiaLayer.picture unavailable")
+            val pictureLock = SkikoInternals.skiaLayerPictureLockField?.get(layer) ?: error("SkiaLayer.pictureLock unavailable")
             @Suppress("UNCHECKED_CAST")
             val original = field.get(handler) as (Canvas) -> Unit
+            originalDrawContent = original
             field.set(handler, { canvas: Canvas ->
-                var completion: WindowPresentationCompletion? = null
-                var pixels: (() -> Unit)? = null
-                // SkiaLayer.draw uses the same reentrant lock. The receipt must describe the picture it replayed.
-                synchronized(pictureLock) {
-                    val batch = recorded
-                    val picture = pictureField.get(layer)
+                // Zero-lock fast path when no measured presentation is pending (normal production frames).
+                if (recorded == null) {
                     original(canvas)
-                    if (batch != null && picture != null && picture !== batch.previousPicture &&
-                        batch === recorded && picture === pictureField.get(layer) && valid()) {
-                        runCatching {
-                            val skia = context() ?: return@runCatching
-                            completion = prepareWindowPresentation(batch.frames.mapNotNull { it.presentation },
-                                stillCurrent = { stamp -> valid() && batch === recorded &&
-                                    batch.frames.any { it.presentation === stamp && current(it) } },
-                                submit = { skia.flush(); skia.submit(true) })
-                            completion?.let { pixels = readWindowPixels(batch, it.completedAtNanos) }
-                        }.onFailure { System.err.println("Window presentation receipt failed: $it") }
-                        if (batch === recorded) recorded = null
+                } else {
+                    var completion: WindowPresentationCompletion? = null
+                    var pixels: (() -> Unit)? = null
+                    // SkiaLayer.draw uses the same reentrant lock. The receipt must describe the picture it replayed.
+                    synchronized(pictureLock) {
+                        val batch = recorded
+                        val picture = pictureField.get(layer)
+                        original(canvas)
+                        if (batch != null && picture != null && picture !== batch.previousPicture &&
+                            batch === recorded && picture === pictureField.get(layer) && valid()) {
+                            runCatching {
+                                val skia = context() ?: return@runCatching
+                                completion = prepareWindowPresentation(batch.frames.mapNotNull { it.presentation },
+                                    stillCurrent = { stamp -> valid() && batch === recorded &&
+                                        batch.frames.any { it.presentation === stamp && current(it) } },
+                                    submit = { skia.flush(); skia.submit(true) })
+                                completion?.let { pixels = readWindowPixels(batch, it.completedAtNanos) }
+                            }.onFailure { System.err.println("Window presentation receipt failed: $it") }
+                            if (batch === recorded) recorded = null
+                        }
                     }
+                    // Only GPU submission/readback need the replay lock. Receipt observers, pixel validation and
+                    // PNG/report encoding run after releasing it. Delivery retains the original GPU timestamp.
+                    try { completion?.dispatch() } finally { pixels?.invoke() }
                 }
-                // Only GPU submission/readback need the replay lock. Receipt observers, pixel validation and
-                // PNG/report encoding run after releasing it. Delivery retains the original GPU timestamp.
-                try { completion?.dispatch() } finally { pixels?.invoke() }
             })
             true
         }.onFailure { System.err.println("Window presentation measurement unavailable: $it") }.getOrDefault(false)
@@ -90,6 +103,7 @@ internal class WindowFramePresentation(
             it in origins && it.presentation?.camera != null && it.presentation.current && current(it) && request(it.presentation)
         }
         if (wanted.isEmpty()) return null
+        val surfaceField = SkikoInternals.contextHandlerSurfaceField ?: error("ContextHandler.surface unavailable")
         val surface = surfaceField.get(handler) as? org.jetbrains.skia.Surface ?: error("Skiko window surface unavailable")
         val bitmap = org.jetbrains.skia.Bitmap()
         try {

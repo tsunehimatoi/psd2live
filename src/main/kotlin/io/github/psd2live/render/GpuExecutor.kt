@@ -56,7 +56,14 @@ class PrimaryGpuExecutor : GpuExecutor {
 		return true
 	}
 
-	override fun close() { closed = true; waiting.clear() }
+	override fun close() {
+		closed = true
+		waiting.clear()
+		// If the primary window is minimized, Skiko may not schedule a frame for queued shutdown tasks
+		// (e.g. Live2D_Shutdown); drain them directly on the EDT while the context is still alive.
+		val gpu = SkiaGpu.primary ?: return
+		javax.swing.SwingUtilities.invokeLater { gpu.drainForShutdown() }
+	}
 }
 
 /** Tasks on a thread of their own, without a GPU context; for tests and tools. */

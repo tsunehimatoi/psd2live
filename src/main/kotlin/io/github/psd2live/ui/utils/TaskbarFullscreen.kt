@@ -56,12 +56,17 @@ internal object TaskbarFullscreen {
 
 	private fun call(target: Pointer, index: Int, vararg arguments: Any): Int {
 		val method = target.getPointer(0).getPointer(index.toLong() * Native.POINTER_SIZE)
-		return Function.getFunction(method).invokeInt(arrayOf(target, *arguments))
+		return Function.getFunction(method, Function.ALT_CONVENTION).invokeInt(arrayOf(target, *arguments))
 	}
 
 	/** Marks [window] full screen or not; does nothing off Windows or where the shell refuses. Event thread only. */
 	fun mark(window: Window, fullscreen: Boolean) {
+		if (!window.isDisplayable) return
 		val list = taskbar ?: return
-		runCatching { call(list, MARK_FULLSCREEN_WINDOW, Native.getWindowPointer(window), if (fullscreen) 1 else 0) }
+		runCatching {
+			val hwnd = Native.getWindowPointer(window) ?: return
+			if (Pointer.nativeValue(hwnd) == 0L) return
+			call(list, MARK_FULLSCREEN_WINDOW, hwnd, if (fullscreen) 1 else 0)
+		}
 	}
 }
