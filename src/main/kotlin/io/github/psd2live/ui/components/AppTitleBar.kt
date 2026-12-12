@@ -199,6 +199,7 @@ fun AppTitleBar(
 	onShowSettings: () -> Unit = {},
 	onStartScreen: () -> Unit = {},
 	onMeshSplitScan: () -> Unit = {},
+	onTextureEnhance: () -> Unit = {},
 	onFindReplace: () -> Unit = {},
 	onConvertIds: () -> Unit = {},
 	/** Tools > Upgrade split records: enabled while the document holds version 1 split records. */
@@ -701,6 +702,13 @@ fun AppTitleBar(
 						enabled = canScanMeshSplits && !isBusy,
 						onHover = { activeSubmenu = null },
 						onClick = { activeMenu = null; activeSubmenu = null; onMeshSplitScan() },
+					)
+					AppMenuItem(
+						text = tr("menu.tools.textureEnhance"),
+						shortcut = keymap.labelFor(ShortcutAction.TEXTURE_ENHANCE),
+						enabled = hasInput && !isBusy,
+						onHover = { activeSubmenu = null },
+						onClick = { activeMenu = null; activeSubmenu = null; onTextureEnhance() },
 					)
 
 					AppMenuSeparator()

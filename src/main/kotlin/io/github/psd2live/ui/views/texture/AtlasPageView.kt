@@ -1486,6 +1486,11 @@ private fun AtlasContextMenu(
 					NativeFilePicker.chooseTransparentImages().firstOrNull()?.let { vm.replaceLayerImage(snapshot, single.layerId, it) }
 				} }, enabled = !busy && !sessionOpen)
 			}
+			CompactMenuItem(
+				text = tr("enhance.menu.selectedLayers", selection.size),
+				onClick = { run { vm.openTextureEnhance(io.github.psd2live.application.assetbridge.EnhanceScope.Layers(selection.toSet())) } },
+				enabled = !busy && !sessionOpen,
+			)
 			CompactMenuItem(tr("texture.menu.frame"), onClick = { run(onFrame) }, trailingText = frameKey)
 		} else {
 			val page = texture.selectedPage.coerceIn(0, snapshot.atlas.pages.lastIndex)

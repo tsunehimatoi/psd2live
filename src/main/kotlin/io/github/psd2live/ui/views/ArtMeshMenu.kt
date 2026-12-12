@@ -132,6 +132,14 @@ internal fun ArtMeshMenu(
                 trailing = "${linkedMaterial.raster.width}×${linkedMaterial.raster.height}",
                 icon = { IconSelectionBounds(it, Modifier.size(12.dp)) }) }
         }
+        val enhanceIds = if (layerId in state.selectedLayerIds && state.selectedLayerIds.size > 1) {
+            state.selectedLayerIds
+        } else {
+            setOf(layerId)
+        }
+        add(highlight = editable) { FloatingMenuRow(tr("enhance.menu.selectedLayers", enhanceIds.size),
+            { close(); viewModel.openTextureEnhance(io.github.psd2live.application.assetbridge.EnhanceScope.Layers(enhanceIds)) },
+            enabled = editable, icon = { IconSelectionBounds(it, Modifier.size(12.dp)) }) }
         if (vectorMaterial != null) {
             add(highlight = editable) { FloatingMenuRow(tr("layers.menu.splitSvg"),
                 { close(); viewModel.requestSvgSplit(vectorMaterial.id, layerId) }, enabled = editable,

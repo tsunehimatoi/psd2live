@@ -130,6 +130,7 @@ internal fun SettingsPanel(topic: SettingsTopic, state: PSD2LiveState, viewModel
 			)
 			SettingsTopic.FILES -> SettingsFilesSection(state, viewModel)
 			SettingsTopic.MCP -> SettingsMcpSection()
+			SettingsTopic.ASSET_BRIDGE -> SettingsAssetBridgeSection(viewModel)
             SettingsTopic.PLUGINS -> SettingsPluginsSection()
 		}
 	} }
@@ -206,6 +207,12 @@ private fun SettingsTopicIcon(topic: SettingsTopic, tint: Color) {
 				ring(5.0f, 9.0f, 2.2f); ring(13.0f, 5.0f, 2.2f); ring(13.0f, 13.0f, 2.2f)
 				line(7.0f, 8.0f, 11.0f, 6.0f, ICON_FINE)
 				line(7.0f, 10.0f, 11.0f, 12.0f, ICON_FINE)
+			}
+			SettingsTopic.ASSET_BRIDGE -> {
+				panel(2.2f, 3.2f, 13.6f, 11.6f, 1.4f)
+				line(5.2f, 11.8f, 12.8f, 6.2f, ICON_FINE)
+				chevron(12.8f, 6.2f, 1f, -0.7f, 2.2f, ICON_FINE)
+				dot(5.2f, 6.2f, 1.1f)
 			}
 			SettingsTopic.PLUGINS -> {
 				panel(3.0f, 5.2f, 12.0f, 9.6f, 1.4f)

@@ -184,6 +184,7 @@ class PSD2LiveViewModel : AutoCloseable {
 			},
 		)
 	}
+	internal val textureEnhance by lazy { TextureEnhanceController(scope = scope) }
     /** Transient hover input; changing it invalidates the canvas without writing document state. */
     private var parameterSnapshotHover by mutableStateOf<ParameterSnapshotPreview?>(null)
 
@@ -7268,6 +7269,79 @@ class PSD2LiveViewModel : AutoCloseable {
 
 	fun dismissSvgSplit() {
 		updateState { it.copy(svgSplitRequest = null) }
+	}
+
+	/** Opens the unified Texture Upscaling / Asset Bridge modal prefilled with [enhanceScope]. */
+	fun openTextureEnhance(
+		enhanceScope: io.github.psd2live.application.assetbridge.EnhanceScope =
+			io.github.psd2live.application.assetbridge.EnhanceScope.AllBitmapLayers,
+	) {
+		val current = _state.value
+		val (layoutState, extraTags) = TextureEnhanceController.layoutStateFromUi(current) ?: return
+		textureEnhance.openSession(layoutState, extraTags, enhanceScope)
+		updateState { it.copy(textureEnhanceScope = enhanceScope) }
+	}
+
+	fun dismissTextureEnhance() {
+		textureEnhance.cancelRun()
+		textureEnhance.cancelInstall()
+		updateState { it.copy(textureEnhanceScope = null, focusCanvasRequest = it.focusCanvasRequest + 1) }
+	}
+
+	/** Commits approved enhanced textures in one atomic undoable workspace batch. */
+	fun applyTextureEnhance(onDone: (Result<Unit>) -> Unit = {}) {
+		scope.launch {
+			val backend = workspaceBackend
+			if (backend == null) {
+				onDone(Result.failure(IllegalStateException("Project workspace unavailable")))
+				return@launch
+			}
+			_state.first { !it.workspaceEditBusy && !it.editorDraftBusy && !it.canvasEditBusy }
+			updateState { it.copy(canvasEditBusy = true) }
+			try {
+				val view = backend.captureTextures()
+				val port: io.github.psd2live.application.WorkspaceDocumentPort = backend
+				val count = textureEnhance.uiState.value.approvedResults.size
+				val summary = tr("enhance.commit.summary", count)
+				val result = withContext(
+					Dispatchers.Default + io.github.psd2live.application.WorkspaceExecution(
+						view.projectId,
+						view.state,
+						MutationAuthor.USER,
+					),
+				) {
+					textureEnhance.commitApproved(
+						documentPort = port,
+						documentState = view.state,
+						summary = summary,
+						fit = _state.value.textureWorkspace.replaceFit,
+						author = MutationAuthor.USER,
+					)
+				}
+				result.fold(
+					onSuccess = {
+						updateTextureWorkspace { it.copy(revision = it.revision + 1) }
+						updateState {
+							it.copy(
+								textureEnhanceScope = null,
+								statusText = summary,
+								focusCanvasRequest = it.focusCanvasRequest + 1,
+							)
+						}
+						onDone(Result.success(Unit))
+					},
+					onFailure = { err ->
+						onDone(Result.failure(err))
+					},
+				)
+			} catch (cancel: kotlinx.coroutines.CancellationException) {
+				throw cancel
+			} catch (e: Exception) {
+				onDone(Result.failure(e))
+			} finally {
+				updateState { it.copy(canvasEditBusy = false) }
+			}
+		}
 	}
 
 	fun placeMaterial(id: String, x: Float? = null, y: Float? = null, reference: Boolean? = null) = materials.placeMaterial(id, x, y, reference)

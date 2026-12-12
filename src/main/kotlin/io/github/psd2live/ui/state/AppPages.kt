@@ -41,6 +41,7 @@ internal enum class SettingsTopic(val labelKey: String) {
 	SHORTCUTS("dialog.settings.category.shortcuts"),
 	FILES("settings.files.title"),
 	MCP("dialog.agent.title"),
+	ASSET_BRIDGE("settings.bridge.title"),
     PLUGINS("plugins.title"),
 }
 

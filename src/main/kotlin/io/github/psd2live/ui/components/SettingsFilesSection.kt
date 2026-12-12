@@ -13,6 +13,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.psd2live.application.assetbridge.AssetBridgeConstants
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.project.WorkspaceStore
 import io.github.psd2live.ui.state.PSD2LiveState
@@ -32,6 +33,8 @@ internal object AppDataFolders {
 	val workspaces: Path get() = WorkspaceStore.defaultRoot()
 	val home: Path get() = Path.of(System.getProperty("user.home"), ".psd2live")
 	val logs: Path get() = home.resolve("logs")
+	val upscaleRuntime: Path get() = AssetBridgeConstants.defaultRuntimeDir()
+	val assetBridgeCache: Path get() = AssetBridgeConstants.defaultCacheDir()
 	/** The `mcp` command's default store; a run with `--store` keeps its own elsewhere. */
 	val headlessStore: Path get() = Path.of(System.getProperty("user.home"), "psd2live-mcp")
 	val temp: Path get() = Path.of(System.getProperty("java.io.tmpdir")).toAbsolutePath().normalize()
@@ -68,6 +71,7 @@ internal object AppDataFolders {
 
 	private val TempPrefixes = listOf(
 		"psd2live-preview-model-", "psd2live-cubism-", "psd2live-motion-sample-",
+		AssetBridgeConstants.TEMP_DIR_PREFIX,
 	)
 
 	/**
@@ -112,6 +116,8 @@ internal fun SettingsFilesSection(state: PSD2LiveState, viewModel: PSD2LiveViewM
 		FolderRow(tr("settings.files.data.install"), AppDataFolders.install)
 		FolderRow(tr("settings.files.data.workspaces"), AppDataFolders.workspaces)
 		FolderRow(tr("settings.files.data.logs"), AppDataFolders.logs, clearable = true)
+		FolderRow(tr("settings.files.data.upscaleRuntime"), AppDataFolders.upscaleRuntime, clearable = true)
+		FolderRow(tr("settings.files.data.assetBridgeCache"), AppDataFolders.assetBridgeCache, clearable = true)
 		FolderRow(tr("settings.files.data.headlessStore"), AppDataFolders.headlessStore)
 		TempLeftoversRow()
 		EntryRow(

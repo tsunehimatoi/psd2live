@@ -70,6 +70,7 @@ enum class ShortcutAction(
     // Edit & history
     UNDO(ShortcutCategory.EDIT, "help.shortcuts.undo"),
     REDO(ShortcutCategory.EDIT, "help.shortcuts.redo"),
+    TEXTURE_ENHANCE(ShortcutCategory.EDIT, "menu.tools.textureEnhance"),
 
     // Tabs
     NEW_EDIT_TAB(ShortcutCategory.TABS, "tab.new.edit"),
@@ -294,6 +295,7 @@ private val PS_DEFAULTS: Map<ShortcutAction, List<KeyBinding>> = mapOf(
 
     ShortcutAction.UNDO to keys("Ctrl+Z"),
     ShortcutAction.REDO to keys("Ctrl+Shift+Z", "Ctrl+Y"),
+    ShortcutAction.TEXTURE_ENHANCE to keys("Ctrl+U"),
 
     ShortcutAction.NEW_EDIT_TAB to keys("Ctrl+T"),
     ShortcutAction.NEW_PREVIEW_TAB to keys("Ctrl+Shift+T"),

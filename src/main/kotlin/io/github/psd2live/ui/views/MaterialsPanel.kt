@@ -540,6 +540,30 @@ internal fun MaterialsPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
 					add(MenuLine.Action(tr("materials.menu.resolution"), { close(); vm.requestSvgResolution(item.id) },
 						trailing = "${item.raster.width}×${item.raster.height}"))
 				}
+				if (item != null) {
+					if (item.kind == MaterialKind.VECTOR) {
+						if (state.layout.canSetResolution(item)) {
+							add(MenuLine.Action(tr("materials.menu.enhance"), { close(); vm.requestSvgResolution(item.id) },
+								trailing = tr("enhance.badge.svgRoute")))
+						}
+					} else {
+						add(MenuLine.Action(tr("materials.menu.enhance"), {
+							close()
+							vm.openTextureEnhance(io.github.psd2live.application.assetbridge.EnhanceScope.Materials(setOf(item.id)))
+						}))
+					}
+				} else if (folder != null && items.isNotEmpty()) {
+					val bitmapItems = items.filter { it.kind != MaterialKind.VECTOR }
+					if (bitmapItems.isNotEmpty()) {
+						add(MenuLine.Action(tr("materials.menu.enhance"), {
+							close()
+							vm.openTextureEnhance(io.github.psd2live.application.assetbridge.EnhanceScope.Materials(items.mapTo(LinkedHashSet()) { it.id }))
+						}))
+					} else if (items.size == 1 && state.layout.canSetResolution(items.single())) {
+						add(MenuLine.Action(tr("materials.menu.enhance"), { close(); vm.requestSvgResolution(items.single().id) },
+							trailing = tr("enhance.badge.svgRoute")))
+					}
+				}
 				if (item?.kind == MaterialKind.VECTOR) {
 					add(MenuLine.Action(tr("svg.order.title"), { close(); vm.showSvgOrder(materialId = item.id) }))
 					add(MenuLine.Action(tr("materials.menu.splitSvg"), { close(); vm.requestSvgSplit(item.id) }))

@@ -112,6 +112,8 @@ fun TextureInspectorPanel(state: PSD2LiveState, vm: PSD2LiveViewModel, modifier:
 		if (layers.size == 1) {
 			PixelsSection(state, vm, snapshot, primary, busy || sessionOpen)
 			PreciseSection(vm, snapshot, primary, busy || sessionOpen)
+		} else if (layers.size > 1) {
+			BatchPixelsSection(vm, layers, busy || sessionOpen)
 		}
 	}
 }
@@ -247,8 +249,28 @@ private fun PixelsSection(state: PSD2LiveState, vm: PSD2LiveViewModel, snapshot:
 		CompactButton(tr("texture.inspector.replace"), onClick = {
 			NativeFilePicker.chooseTransparentImages().firstOrNull()?.let { vm.replaceLayerImage(snapshot, layer.layerId, it) }
 		}, enabled = !busy, height = 22.dp)
+		CompactButton(tr("texture.inspector.enhance"), onClick = {
+			vm.openTextureEnhance(io.github.psd2live.application.assetbridge.EnhanceScope.Layers(setOf(layer.layerId)))
+		}, enabled = !busy, height = 22.dp)
 	}
 	Text(tr("texture.inspector.replaceHint"), style = LocalToolTypography.current.caption.copy(fontSize = 10.sp), color = LocalToolColors.current.textMuted)
+}
+
+/** Batch pixel enhancement for multi-layer selection in the texture workspace. */
+@Composable
+private fun BatchPixelsSection(vm: PSD2LiveViewModel, layers: List<WorkspaceLayerTexture>, busy: Boolean) {
+	CompactSectionHeader(tr("texture.inspector.pixelsSection"))
+	Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+		CompactButton(
+			text = tr("texture.inspector.enhanceSelected", layers.size),
+			onClick = {
+				val selectedIds = layers.mapTo(LinkedHashSet()) { it.layerId }
+				vm.openTextureEnhance(io.github.psd2live.application.assetbridge.EnhanceScope.Layers(selectedIds))
+			},
+			enabled = !busy,
+			height = 22.dp,
+		)
+	}
 }
 
 /** The exact canvas rectangle, folded away: the page and the canvas are where layers are edited. */

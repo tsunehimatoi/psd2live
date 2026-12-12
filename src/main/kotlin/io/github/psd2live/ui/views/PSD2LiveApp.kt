@@ -369,6 +369,7 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 			state.showExportPsdDialog ||
 			state.svgResolutionMaterialId != null ||
 			state.svgSplitRequest != null || state.svgOrderRequest != null || state.hdComparisonLayerId != null ||
+			state.textureEnhanceScope != null ||
 			state.otherExportTarget != null ||
 			state.projectSaveError != null ||
 			state.errorMessage != null ||
@@ -492,6 +493,11 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 					}
 					true
 				}
+				ShortcutAction.TEXTURE_ENHANCE ->
+					if (hasInput && !isBusy) {
+						viewModel.openTextureEnhance(io.github.psd2live.application.assetbridge.EnhanceScope.AllBitmapLayers)
+						true
+					} else false
 				ShortcutAction.NEW_EDIT_TAB -> { viewModel.addWorkspace(); true }
 				ShortcutAction.NEW_PREVIEW_TAB -> { viewModel.addCanvas(CanvasMode.PREVIEW); true }
 				ShortcutAction.OPEN_HISTORY_TAB -> { viewModel.showHistoryModule(); true }
@@ -684,6 +690,11 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 						onShowSettings = { viewModel.toggleStartSection(StartSection.SETTINGS) },
 						onStartScreen = { viewModel.showStartPage(StartSection.GENERATE) },
 						onMeshSplitScan = { viewModel.requestMeshSplitScan() },
+						onTextureEnhance = {
+							if (hasInput && !isBusy) {
+								viewModel.openTextureEnhance(io.github.psd2live.application.assetbridge.EnhanceScope.AllBitmapLayers)
+							}
+						},
 						onFindReplace = { viewModel.openObjectDialog(PSD2LiveViewModel.ObjectDialog.FIND_REPLACE) },
 						onConvertIds = { viewModel.openObjectDialog(PSD2LiveViewModel.ObjectDialog.CONVERT_IDS) },
 						canUpdateGeneration = viewModel.canUpdateGeneration(state),
@@ -895,6 +906,10 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 					)
 				},
 			)
+		}
+
+		if (state.textureEnhanceScope != null) {
+			io.github.psd2live.ui.components.TextureEnhanceDialog(state = state, viewModel = viewModel)
 		}
 
 		if (!state.showProjectLocationDialog && state.projectSaveError != null) {

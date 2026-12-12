@@ -1,0 +1,362 @@
+package io.github.psd2live.ui
+
+import io.github.psd2live.application.WorkspaceDocumentOperation
+import io.github.psd2live.application.WorkspaceDocumentPort
+import io.github.psd2live.application.WorkspaceLayoutState
+import io.github.psd2live.application.assetbridge.AlphaHandlingMode
+import io.github.psd2live.application.assetbridge.AssetBridgeCache
+import io.github.psd2live.application.assetbridge.AssetBridgeConfigStore
+import io.github.psd2live.application.assetbridge.AssetBridgeConstants
+import io.github.psd2live.application.assetbridge.AssetBridgeProfile
+import io.github.psd2live.application.assetbridge.AssetBridgeRegistry
+import io.github.psd2live.application.assetbridge.AssetRuntimeInstaller
+import io.github.psd2live.application.assetbridge.AssetTaskKind
+import io.github.psd2live.application.assetbridge.BridgeCapabilities
+import io.github.psd2live.application.assetbridge.BridgeItemInput
+import io.github.psd2live.application.assetbridge.BridgeItemOutput
+import io.github.psd2live.application.assetbridge.EnhancePlanAction
+import io.github.psd2live.application.assetbridge.EnhancePlanFlag
+import io.github.psd2live.application.assetbridge.EnhanceRulePreset
+import io.github.psd2live.application.assetbridge.EnhanceScope
+import io.github.psd2live.application.assetbridge.ExecutionMode
+import io.github.psd2live.application.assetbridge.ImageBridgeProvider
+import io.github.psd2live.application.assetbridge.providers.OpenAiCompatProvider
+import io.github.psd2live.document.art.LayerBlend
+import io.github.psd2live.document.art.LayerBounds
+import io.github.psd2live.document.art.LayerId
+import io.github.psd2live.document.art.LayerRaster
+import io.github.psd2live.document.art.SourceLayer
+import io.github.psd2live.project.MaterialItem
+import io.github.psd2live.project.MaterialKind
+import io.github.psd2live.project.MaterialLibrary
+import io.github.psd2live.project.MutationAuthor
+import io.github.psd2live.project.WorkspaceLayout
+import io.github.psd2live.project.WorkspaceMutationResult
+import io.github.psd2live.ui.state.Keymap
+import io.github.psd2live.ui.state.KeymapPreset
+import io.github.psd2live.ui.state.SettingsTopic
+import io.github.psd2live.ui.state.ShortcutAction
+import io.github.psd2live.ui.state.TextureEnhanceController
+import io.github.psd2live.ui.state.TextureEnhanceStage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
+
+class TextureEnhanceUiTest {
+
+	private class StubSourceLayer(
+		override val id: LayerId,
+		override val name: String,
+		override val raster: LayerRaster,
+		override val order: Int = 0,
+	) : SourceLayer {
+		override val groupPath: String = ""
+		override val bounds: LayerBounds = LayerBounds(0, 0, raster.width, raster.height)
+		override val opacity: Float = 1f
+		override val clipped: Boolean = false
+		override val blend: LayerBlend = LayerBlend.Normal
+	}
+
+	private inner class FakeProvider(
+		override val id: String = "fake_upscaler",
+		override val isLocal: Boolean = true,
+		val flagDriftForKey: String? = null,
+	) : ImageBridgeProvider {
+		var executeCount = 0
+
+		override val capabilities: BridgeCapabilities = BridgeCapabilities(
+			supportedTasks = setOf(AssetTaskKind.UPSCALE),
+			supportedScales = setOf(1, 2, 4),
+			supportsCustomPrompt = false,
+			nativeAlpha = true,
+			executionMode = ExecutionMode.LOCAL_CLI,
+		)
+
+		override fun validateConfig(config: JsonObject): List<String> = emptyList()
+
+		override suspend fun testConnection(config: JsonObject): Result<String> = Result.success("Fake OK")
+
+		override suspend fun execute(
+			input: BridgeItemInput,
+			config: JsonObject,
+			onProgress: (Float, String) -> Unit,
+			checkpoint: () -> Unit,
+		): BridgeItemOutput {
+			checkpoint()
+			executeCount++
+			val outW = input.resolvedTargetWidth
+			val outH = input.resolvedTargetHeight
+			val rgba = solidRgba(outW, outH, r = 90, g = 180, b = 240, a = 255)
+			val hasDrift = flagDriftForKey != null && input.itemKey == flagDriftForKey
+			return BridgeItemOutput(
+				raster = LayerRaster(outW, outH, rgba),
+				warnings = if (hasDrift) listOf(AssetBridgeConstants.WARNING_ALIGNMENT_DRIFT) else emptyList(),
+				alignmentDriftPx = if (hasDrift) 4.2f else 0.1f,
+				alignmentIoU = if (hasDrift) 0.81f else 0.99f,
+			)
+		}
+	}
+
+	private class RecordingDocumentPort : WorkspaceDocumentPort {
+		data class Call(
+			val state: String,
+			val summary: String,
+			val edits: List<WorkspaceDocumentOperation>,
+			val author: MutationAuthor,
+		)
+
+		val calls = mutableListOf<Call>()
+
+		override suspend fun applyDocumentEdits(
+			state: String,
+			summary: String,
+			edits: List<WorkspaceDocumentOperation>,
+			author: MutationAuthor,
+		): WorkspaceMutationResult {
+			calls += Call(state, summary, edits, author)
+			return WorkspaceMutationResult(
+				historyNodeId = "node-${calls.size}",
+				revisionId = "rev-${calls.size}",
+				summary = summary,
+			)
+		}
+
+		override suspend fun previewDocumentEdits(state: String, edits: List<WorkspaceDocumentOperation>): JsonObject =
+			JsonObject(emptyMap())
+
+		override suspend fun previewRegeneration(state: String, edits: List<WorkspaceDocumentOperation>): JsonObject =
+			JsonObject(emptyMap())
+	}
+
+	private fun solidRgba(w: Int, h: Int, r: Int = 200, g: Int = 100, b: Int = 150, a: Int = 255): ByteArray {
+		val out = ByteArray(w * h * 4)
+		for (i in 0 until w * h) {
+			val o = i * 4
+			out[o] = r.toByte()
+			out[o + 1] = g.toByte()
+			out[o + 2] = b.toByte()
+			out[o + 3] = a.toByte()
+		}
+		return out
+	}
+
+	private fun solidRaster(w: Int, h: Int): LayerRaster = LayerRaster(w, h, solidRgba(w, h))
+
+	private fun sampleLayoutState(): WorkspaceLayoutState {
+		val eyeRaster = solidRaster(120, 80)
+		val faceRaster = solidRaster(400, 400)
+		val svgRaster = solidRaster(200, 200)
+		val largeRaster = solidRaster(1200, 900)
+
+		val matEye = MaterialItem(id = "mat_eye", name = "Eye Shared", folderId = null, kind = MaterialKind.BITMAP, raster = eyeRaster)
+		val matSvg = MaterialItem(id = "mat_svg", name = "Ribbon SVG", folderId = null, kind = MaterialKind.VECTOR, raster = svgRaster, svg = "<svg/>")
+		val library = MaterialLibrary(items = listOf(matEye, matSvg))
+		val layout = WorkspaceLayout(
+			materials = library,
+			layerMaterials = mapOf(
+				"layer_eye_l" to "mat_eye",
+				"layer_eye_r" to "mat_eye",
+				"layer_ribbon" to "mat_svg",
+			),
+		)
+		val layers = listOf(
+			StubSourceLayer(LayerId("layer_eye_l"), "Eye L", eyeRaster, 0),
+			StubSourceLayer(LayerId("layer_eye_r"), "Eye R", eyeRaster, 1),
+			StubSourceLayer(LayerId("layer_face"), "Face", faceRaster, 2),
+			StubSourceLayer(LayerId("layer_ribbon"), "Ribbon", svgRaster, 3),
+			StubSourceLayer(LayerId("layer_bg"), "Large BG", largeRaster, 4),
+		)
+		return WorkspaceLayoutState(
+			layout = layout,
+			layers = layers,
+			pendingLayerIds = emptySet(),
+			deletedLayerIds = emptySet(),
+			canvasWidth = 2048,
+			canvasHeight = 2048,
+		)
+	}
+
+	@Test
+	fun controllerPlansScopesPresetsSharedDeduplicationAndItemToggles() {
+		val tmp = Files.createTempDirectory("psd2live-ui-enhance-test-")
+		val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+		try {
+			val store = AssetBridgeConfigStore(tmp.resolve("profiles.json"))
+			val installer = AssetRuntimeInstaller(tmp.resolve("runtime"))
+			val cache = AssetBridgeCache(tmp.resolve("cache"))
+			val fakeProvider = FakeProvider()
+			val registry = AssetBridgeRegistry(installer).apply { register(fakeProvider) }
+			val controller = TextureEnhanceController(scope, store, installer, registry, cache)
+
+			val profile = AssetBridgeProfile("fake-1", "Fake Local", fakeProvider.id, JsonObject(emptyMap()))
+			controller.upsertProfile(profile, makeActive = true)
+			controller.openSession(sampleLayoutState(), enhanceScope = EnhanceScope.AllBitmapLayers)
+
+			val plan = controller.uiState.value.effectivePlan
+			// 5 layers -> mat_eye deduped across layer_eye_l & layer_eye_r -> 4 plan items
+			assertEquals(4, plan.items.size)
+			assertEquals(1, plan.dedupedCount)
+
+			val byKey = plan.items.associateBy { it.itemKey }
+			assertEquals(4, byKey.getValue("mat_eye").effectiveScale)
+			assertTrue(EnhancePlanFlag.SHARED_MATERIAL_DEDUPED in byKey.getValue("mat_eye").flags)
+			assertEquals(2, byKey.getValue("layer_face").effectiveScale)
+			assertEquals(EnhancePlanAction.SKIP_VECTOR, byKey.getValue("mat_svg").action)
+			assertEquals(EnhancePlanAction.SKIP_LARGE, byKey.getValue("layer_bg").action)
+			assertEquals(2, plan.actionableItems.size)
+
+			// Toggling one checkbox disables only that item
+			controller.togglePlanItemEnabled("layer_face", false)
+			assertEquals(1, controller.uiState.value.effectivePlan.actionableItems.size)
+			assertEquals("mat_eye", controller.uiState.value.effectivePlan.actionableItems.single().itemKey)
+
+			// Switching preset to UNIFORM_2X includes large bitmap layer
+			controller.setAllPlanItemsEnabled(true)
+			controller.setRulePreset(EnhanceRulePreset.UNIFORM_2X)
+			assertEquals(3, controller.uiState.value.effectivePlan.actionableItems.size)
+
+			// Switching scope to Materials targets only requested material IDs
+			controller.setScope(EnhanceScope.Materials(setOf("mat_eye", "mat_svg")))
+			assertEquals(2, controller.uiState.value.effectivePlan.items.size)
+			assertEquals(1, controller.uiState.value.effectivePlan.actionableItems.size)
+		} finally {
+			scope.cancel()
+			tmp.toFile().deleteRecursively()
+		}
+	}
+
+	@Test
+	fun profileSwitchingPersistsAndRedactsCredentialsLocally() {
+		val tmp = Files.createTempDirectory("psd2live-ui-profiles-test-")
+		val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+		try {
+			val store = AssetBridgeConfigStore(tmp.resolve("profiles.json"))
+			val installer = AssetRuntimeInstaller(tmp.resolve("runtime"))
+			val cache = AssetBridgeCache(tmp.resolve("cache"))
+			val registry = AssetBridgeRegistry(installer)
+			val controller = TextureEnhanceController(scope, store, installer, registry, cache)
+
+			// Default active profile is Built-in NCNN
+			assertEquals("builtin_ncnn", controller.uiState.value.activeProfile.providerId)
+
+			// Create and switch to a cloud profile with secret API key
+			val cloudProfile = AssetBridgeProfile(
+				id = "openai-work",
+				name = "OpenAI Work",
+				providerId = OpenAiCompatProvider.ID,
+				config = buildJsonObject {
+					put("baseUrl", "https://api.openai.com")
+					put("apiKey", "sk-secret-test-token-123456")
+					put("modelId", "gpt-image-1.5")
+				},
+			)
+			controller.upsertProfile(cloudProfile, makeActive = true)
+			controller.updateGlobalNetwork("http://127.0.0.1:7890", "https://ghfast.top/https://github.com")
+
+			assertEquals("openai-work", controller.uiState.value.activeProfile.id)
+			assertEquals("http://127.0.0.1:7890", controller.uiState.value.profilesState.httpProxy)
+
+			// Effective profile inherits global proxy when not overridden per-profile
+			val effective = controller.effectiveProfileForExecution(controller.uiState.value.activeProfile)
+			assertEquals("http://127.0.0.1:7890", effective.config["httpProxy"]?.jsonPrimitive?.contentOrNull)
+
+			// Redaction masks apiKey
+			val redacted = AssetBridgeConfigStore.redactConfig(effective.config)
+			assertEquals("<redacted>", redacted["apiKey"]?.jsonPrimitive?.contentOrNull)
+			assertNotEquals("sk-secret-test-token-123456", redacted.toString())
+
+			// Deleting active profile falls back cleanly to default profile
+			controller.deleteProfile("openai-work")
+			assertEquals("builtin_ncnn", controller.uiState.value.activeProfile.providerId)
+		} finally {
+			scope.cancel()
+			tmp.toFile().deleteRecursively()
+		}
+	}
+
+	@Test
+	fun executeReviewAndAtomicCommitProducesSingleHistoryBatch() = runBlocking {
+		val tmp = Files.createTempDirectory("psd2live-ui-commit-test-")
+		val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+		try {
+			val store = AssetBridgeConfigStore(tmp.resolve("profiles.json"))
+			val installer = AssetRuntimeInstaller(tmp.resolve("runtime"))
+			val cache = AssetBridgeCache(tmp.resolve("cache"))
+			val fakeProvider = FakeProvider(flagDriftForKey = "layer_face")
+			val registry = AssetBridgeRegistry(installer).apply { register(fakeProvider) }
+			val controller = TextureEnhanceController(scope, store, installer, registry, cache)
+
+			val profile = AssetBridgeProfile("fake-1", "Fake Local", fakeProvider.id, JsonObject(emptyMap()))
+			controller.upsertProfile(profile, makeActive = true)
+			controller.openSession(sampleLayoutState(), enhanceScope = EnhanceScope.AllBitmapLayers)
+
+			// Run enhancement and await transition to REVIEW stage
+			controller.startEnhance()
+			val reviewState = withTimeout(10_000) {
+				controller.uiState.first { it.stage == TextureEnhanceStage.REVIEW }
+			}
+			assertEquals(2, reviewState.results.size)
+			assertEquals(2, fakeProvider.executeCount)
+			assertTrue(reviewState.results.all { it.succeeded })
+
+			// Drift warning propagated to review state
+			val faceResult = reviewState.results.first { it.planItem.itemKey == "layer_face" }
+			assertTrue(AssetBridgeConstants.WARNING_ALIGNMENT_DRIFT in faceResult.output!!.warnings)
+
+			// User enables rebuildMesh on layer_face, keeps both applied, and commits atomically
+			controller.setReviewItemRebuildMesh("layer_face", true)
+			controller.setAutoPackAtlas(true)
+			controller.setPreferMaterialReplace(true)
+
+			val port = RecordingDocumentPort()
+			val commitResult = controller.commitApproved(port, documentState = "state-1", summary = "Enhanced 2 textures")
+			assertTrue(commitResult.isSuccess)
+			assertEquals(1, port.calls.size, "Must commit as a single atomic workspace edit batch (1 history node)")
+
+			val batch = port.calls.single()
+			assertEquals("state-1", batch.state)
+			// Expect: material_replace_image(mat_eye), layer_replace_image(layer_face, rebuild_mesh=true), atlas_pack
+			assertEquals(listOf("material_replace_image", "layer_replace_image", "atlas_pack"), batch.edits.map { it.operation })
+			assertEquals("mat_eye", batch.edits[0].request["id"]?.jsonPrimitive?.contentOrNull)
+			assertEquals(false, batch.edits[0].request["rebuild_mesh"]?.jsonPrimitive?.booleanOrNull)
+			assertEquals("layer_face", batch.edits[1].request["layer_id"]?.jsonPrimitive?.contentOrNull)
+			assertEquals(true, batch.edits[1].request["rebuild_mesh"]?.jsonPrimitive?.booleanOrNull)
+		} finally {
+			scope.cancel()
+			tmp.toFile().deleteRecursively()
+		}
+	}
+
+	@Test
+	fun shortcutCtrlUAndAssetBridgeSettingsTopicAreRegisteredWithoutCollisions() {
+		assertTrue(SettingsTopic.ASSET_BRIDGE in SettingsTopic.entries)
+		assertEquals("settings.bridge.title", SettingsTopic.ASSET_BRIDGE.labelKey)
+
+		for (preset in KeymapPreset.entries) {
+			val keymap = Keymap.of(preset)
+			assertEquals("Ctrl+U", keymap.labelFor(ShortcutAction.TEXTURE_ENHANCE))
+			val bindings = keymap.bindingsFor(ShortcutAction.TEXTURE_ENHANCE)
+			assertFalse(bindings.isEmpty())
+			for (binding in bindings) {
+				assertEquals(emptyList(), keymap.conflictsFor(ShortcutAction.TEXTURE_ENHANCE, binding))
+			}
+		}
+	}
+}
