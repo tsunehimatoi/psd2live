@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.Text
@@ -381,12 +380,6 @@ private fun StartNavEntry(
 				.handCursor(enabled),
 			contentAlignment = Alignment.Center,
 		) {
-			if (selected) {
-				Box(
-					Modifier.align(Alignment.CenterStart).padding(start = 1.dp)
-						.width(2.dp).height(14.dp).clip(RoundedCornerShape(1.dp)).background(colors.accent),
-				)
-			}
 			icon(iconTint)
 		}
 	}
@@ -477,7 +470,7 @@ private fun ActiveSessionStrip(state: PSD2LiveState, viewModel: PSD2LiveViewMode
 					.handCursor(),
 				contentAlignment = Alignment.Center,
 			) {
-				Box(Modifier.size(8.dp).clip(CircleShape).background(colors.highlight))
+				StartIcon(Modifier.size(12.dp), colors.highlight)
 			}
 		}
 		return
@@ -490,7 +483,6 @@ private fun ActiveSessionStrip(state: PSD2LiveState, viewModel: PSD2LiveViewMode
 		verticalAlignment = Alignment.CenterVertically,
 		horizontalArrangement = Arrangement.spacedBy(6.dp),
 	) {
-		Box(Modifier.size(6.dp).clip(CircleShape).background(colors.highlight))
 		Text(name, style = typography.body.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Medium), color = colors.textPrimary,
 			maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
 		CompactButton(tr("start.session.return"), { viewModel.leaveStartPage() }, height = 20.dp)

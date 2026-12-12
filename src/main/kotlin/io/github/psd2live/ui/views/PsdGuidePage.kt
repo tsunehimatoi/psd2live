@@ -411,13 +411,6 @@ private fun PsdGuideActionsSection(
     val canFinish = ready && !state.saving && state.finalCandidate != null
     val busyStatus = if (source != null && state.busy) state.taskProgress?.text else null
 
-    val statusDotColor = when {
-        busyStatus != null -> colors.accent
-        step == PsdGuideStep.SPLIT && !state.splitDraftValid -> colors.error
-        step == PsdGuideStep.BINDING && state.bindings?.findings.orEmpty().isNotEmpty() -> colors.warning
-        step == PsdGuideStep.FACE && state.appliedStyle != null -> colors.highlight
-        else -> colors.highlight
-    }
     val summaryText = busyStatus ?: when (step) {
         PsdGuideStep.SPLIT -> when {
             !state.splitScanned -> tr("psdGuide.actions.ready")
@@ -484,8 +477,6 @@ private fun PsdGuideActionsSection(
         ) {
             if (busyStatus != null) {
                 GuideSpinner(Modifier.size(11.dp), strokeWidth = 1.5.dp, color = colors.accent)
-            } else {
-                Box(Modifier.size(6.dp).clip(CircleShape).background(statusDotColor))
             }
             Text(
                 text = summaryText,
@@ -537,21 +528,18 @@ private fun PsdGuideActionsSection(
                         GuideFinishOptionRow(
                             title = tr("psdGuide.finish.agent"),
                             subtitle = tr("psdGuide.finish.agent.desc"),
-                            dotColor = colors.accent,
                             enabled = canFinish,
                             onClick = onCollaborateWithAgent,
                         )
                         GuideFinishOptionRow(
                             title = tr("psdGuide.finish.docs"),
                             subtitle = tr("psdGuide.finish.docs.desc"),
-                            dotColor = colors.highlight,
                             enabled = canFinish,
                             onClick = onOpenDocs,
                         )
                         GuideFinishOptionRow(
                             title = tr("psdGuide.finish.walkthrough"),
                             subtitle = tr("psdGuide.finish.walkthrough.desc"),
-                            dotColor = colors.warning,
                             enabled = canFinish,
                             onClick = onOpenWalkthrough,
                         )
@@ -636,7 +624,6 @@ private fun PsdGuideActionsSection(
 private fun GuideFinishOptionRow(
     title: String,
     subtitle: String,
-    dotColor: Color,
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
@@ -679,12 +666,6 @@ private fun GuideFinishOptionRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Box(
-                Modifier
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(if (enabled) dotColor else colors.textDisabled),
-            )
             Text(
                 text = title,
                 style = typography.caption.copy(fontWeight = FontWeight.Medium),

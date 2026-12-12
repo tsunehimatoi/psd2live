@@ -213,7 +213,7 @@ internal fun RememberedModifierSection(
     )
 }
 
-/** Compact status pill with colored dot for modifier runtime state. */
+/** Compact status pill for modifier runtime state. */
 @Composable
 internal fun ModifierStatusBadge(
     status: String,
@@ -223,11 +223,6 @@ internal fun ModifierStatusBadge(
     val typography = LocalToolTypography.current
     val isError = status == "failed" || status == "missing_dependency" || status == "missing_plugin"
     val isActive = status == "active"
-    val dotColor = when {
-        isError -> colors.error
-        isActive -> colors.accent
-        else -> colors.textMuted
-    }
     val textColor = when {
         isError -> colors.error
         isActive -> colors.textPrimary
@@ -238,15 +233,13 @@ internal fun ModifierStatusBadge(
         isActive -> colors.accent.copy(alpha = 0.14f)
         else -> colors.controlHover.copy(alpha = 0.45f)
     }
-    Row(
+    Box(
         modifier = modifier
             .clip(RoundedCornerShape(Corners.Control))
             .background(bgColor)
             .padding(horizontal = 6.dp, vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.size(5.dp).clip(CircleShape).background(dotColor))
         Text(
             text = tr("modifier.status.$status"),
             style = typography.caption.copy(fontSize = 10.sp),

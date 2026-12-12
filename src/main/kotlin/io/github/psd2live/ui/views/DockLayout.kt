@@ -290,6 +290,7 @@ internal val dockJson = Json { ignoreUnknownKeys = true }
 internal fun pageDockLayout(page: AppPage): DockNode = when (page) {
     AppPage.START -> row(.68f, leaf(START_MAIN), leaf(START_DETAILS))
     AppPage.PSD_GUIDE -> row(.66f, leaf(PSD_GUIDE_CONTENT), leaf(PSD_GUIDE_CONTROLS))
+    AppPage.TEXTURE_ENHANCE -> leaf(TEXTURE_ENHANCE_CONTENT)
 }
 
 /**

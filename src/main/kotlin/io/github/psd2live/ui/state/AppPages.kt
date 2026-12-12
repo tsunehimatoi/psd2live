@@ -9,6 +9,7 @@ package io.github.psd2live.ui.state
 internal enum class AppPage(val modules: List<String>) {
 	START(listOf(START_MAIN, START_DETAILS)),
 	PSD_GUIDE(listOf(PSD_GUIDE_CONTENT, PSD_GUIDE_CONTROLS)),
+	TEXTURE_ENHANCE(listOf(TEXTURE_ENHANCE_CONTENT)),
 }
 
 internal const val START_MAIN = "start.main"
@@ -16,6 +17,8 @@ internal const val START_DETAILS = "start.details"
 
 internal const val PSD_GUIDE_CONTENT = "psdGuide.content"
 internal const val PSD_GUIDE_CONTROLS = "psdGuide.controls"
+
+internal const val TEXTURE_ENHANCE_CONTENT = "textureEnhance.content"
 
 /**
  * The help page's topics, in its contents' order. The manual and the tutorials are trees of pages ([Manual]); the

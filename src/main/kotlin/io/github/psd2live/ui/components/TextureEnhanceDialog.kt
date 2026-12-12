@@ -22,9 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.Divider
@@ -52,8 +50,6 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -62,8 +58,6 @@ import io.github.psd2live.application.assetbridge.AssetBridgeConstants
 import io.github.psd2live.application.assetbridge.AssetBridgeProfile
 import io.github.psd2live.application.assetbridge.AssetBridgeProfilesState
 import io.github.psd2live.application.assetbridge.AssetRuntimeInstaller
-import io.github.psd2live.application.assetbridge.BridgeLogEntry
-import io.github.psd2live.application.assetbridge.BridgeLogLevel
 import io.github.psd2live.application.assetbridge.BridgeModelDescriptor
 import io.github.psd2live.application.assetbridge.CustomRuleThreshold
 import io.github.psd2live.application.assetbridge.EnhanceExecutionItemResult
@@ -114,24 +108,19 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
-import java.awt.Toolkit
-import java.awt.datatransfer.StringSelection
 import java.nio.file.Path
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Unified Texture Upscaling & Asset Bridge dialog supporting:
+ * Docked workspace page for Texture Upscaling & Asset Bridge supporting:
  * 1) Clean Provider -> Model -> Alpha / Matting setup, hardware-guided 1-click install, and dry-run queue
- * 2) Cancelable background execution with live progress and real-time process log console
+ * 2) Cancelable background execution with live progress (all process logs emit to the app's log dock)
  * 3) Before/After comparator review (split slider / side-by-side, checkerboard/black/white backdrop,
  *    alignment drift warning badges, per-item apply & rebuild_mesh toggles) -> 1-step atomic history commit.
  */
 @Composable
-internal fun TextureEnhanceDialog(
+internal fun TextureEnhancePage(
 	state: PSD2LiveState,
 	viewModel: PSD2LiveViewModel,
 ) {
@@ -154,54 +143,114 @@ internal fun TextureEnhanceDialog(
 	val approvedCount = ui.approvedResults.size
 	val canApply = ui.stage == TextureEnhanceStage.REVIEW && approvedCount > 0 && !ui.committing
 
-	ModalDialogFrame(
-		fit = { maxW, maxH -> DpSize(minOf(1020.dp, maxW), minOf(780.dp, maxH)) },
-		title = tr("enhance.dialog.title"),
-		subtitle = tr("enhance.dialog.subtitle"),
-		onDismiss = { viewModel.dismissTextureEnhance() },
-		dismissible = ui.stage != TextureEnhanceStage.RUNNING && !ui.committing,
-		scrollable = false,
-		headerDivider = true,
-		bodyPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-		bodySpacing = 8.dp,
-		footerStart = {
+	Column(
+		modifier = Modifier
+			.fillMaxSize()
+			.background(colors.panelBackground),
+	) {
+		// Top page header bar
+		Row(
+			modifier = Modifier
+				.fillMaxWidth()
+				.background(colors.panelElevated)
+				.padding(horizontal = 16.dp, vertical = 10.dp),
+			verticalAlignment = Alignment.CenterVertically,
+			horizontalArrangement = Arrangement.spacedBy(10.dp),
+		) {
+			Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+				Text(
+					text = tr("enhance.dialog.title"),
+					style = typography.title.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
+					color = colors.textPrimary,
+					maxLines = 1,
+					overflow = TextOverflow.Ellipsis,
+				)
+				Text(
+					text = tr("enhance.dialog.subtitle"),
+					style = typography.caption.copy(fontSize = 11.sp),
+					color = colors.textMuted,
+					maxLines = 1,
+					overflow = TextOverflow.Ellipsis,
+				)
+			}
+			CompactButton(
+				text = tr("enhance.page.backToEditor"),
+				onClick = { viewModel.showWorkspace() },
+				height = 24.dp,
+			)
+		}
+		Divider(color = colors.divider, thickness = 1.dp)
+
+		// Main page body
+		Column(
+			modifier = Modifier
+				.weight(1f)
+				.fillMaxWidth()
+				.padding(horizontal = 16.dp, vertical = 12.dp),
+			verticalArrangement = Arrangement.spacedBy(10.dp),
+		) {
 			when (ui.stage) {
-				TextureEnhanceStage.CONFIGURE -> {
-					val summary = tr(
-						"enhance.plan.summary",
-						effectivePlan.actionableItems.size,
-						effectivePlan.items.count { EnhancePlanFlag.CACHE_HIT in it.flags && it.enabled },
-						effectivePlan.skippedItems.size,
-					)
-					Text(summary, style = typography.caption.copy(fontSize = 11.sp), color = colors.textMuted)
-				}
-				TextureEnhanceStage.RUNNING -> {
-					Text(tr("enhance.running.cacheNote"), style = typography.caption.copy(fontSize = 10.5.sp), color = colors.textMuted)
-				}
-				TextureEnhanceStage.REVIEW -> {
-					val driftCount = ui.results.count { r ->
-						r.output?.warnings?.contains(AssetBridgeConstants.WARNING_ALIGNMENT_DRIFT) == true
+				TextureEnhanceStage.CONFIGURE -> ConfigureStageView(
+					state = state,
+					ui = ui,
+					controller = controller,
+					provider = activeProvider,
+					validationErrors = validationErrors,
+					onOpenSettings = { viewModel.openSettings(SettingsTopic.ASSET_BRIDGE) },
+				)
+				TextureEnhanceStage.RUNNING -> RunningStageView(ui = ui, controller = controller)
+				TextureEnhanceStage.REVIEW -> ReviewStageView(ui = ui, controller = controller)
+			}
+		}
+
+		// Bottom action bar
+		Divider(color = colors.divider, thickness = 1.dp)
+		Row(
+			modifier = Modifier
+				.fillMaxWidth()
+				.background(colors.panelElevated)
+				.padding(horizontal = 16.dp, vertical = 10.dp),
+			verticalAlignment = Alignment.CenterVertically,
+			horizontalArrangement = Arrangement.spacedBy(8.dp),
+		) {
+			Box(modifier = Modifier.weight(1f)) {
+				when (ui.stage) {
+					TextureEnhanceStage.CONFIGURE -> {
+						val summary = tr(
+							"enhance.plan.summary",
+							effectivePlan.actionableItems.size,
+							effectivePlan.items.count { EnhancePlanFlag.CACHE_HIT in it.flags && it.enabled },
+							effectivePlan.skippedItems.size,
+						)
+						Text(summary, style = typography.caption.copy(fontSize = 11.sp), color = colors.textMuted)
 					}
-					if (driftCount > 0) {
-						Text(
-							tr("enhance.review.driftSummary", driftCount),
-							style = typography.caption.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
-							color = colors.warning,
-						)
-					} else {
-						Text(
-							tr("enhance.review.selectedCount", approvedCount, ui.results.count { it.succeeded }),
-							style = typography.caption.copy(fontSize = 11.sp),
-							color = colors.textMuted,
-						)
+					TextureEnhanceStage.RUNNING -> {
+						Text(tr("enhance.running.cacheNote"), style = typography.caption.copy(fontSize = 10.5.sp), color = colors.textMuted)
+					}
+					TextureEnhanceStage.REVIEW -> {
+						val driftCount = ui.results.count { r ->
+							r.output?.warnings?.contains(AssetBridgeConstants.WARNING_ALIGNMENT_DRIFT) == true
+						}
+						if (driftCount > 0) {
+							Text(
+								tr("enhance.review.driftSummary", driftCount),
+								style = typography.caption.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+								color = colors.warning,
+							)
+						} else {
+							Text(
+								tr("enhance.review.selectedCount", approvedCount, ui.results.count { it.succeeded }),
+								style = typography.caption.copy(fontSize = 11.sp),
+								color = colors.textMuted,
+							)
+						}
 					}
 				}
 			}
-		},
-		footer = {
+
 			when (ui.stage) {
 				TextureEnhanceStage.CONFIGURE -> {
-					CompactButton(tr("action.cancel"), onClick = { viewModel.dismissTextureEnhance() })
+					CompactButton(tr("action.close"), onClick = { viewModel.dismissTextureEnhance() })
 					CompactButton(
 						text = tr("enhance.action.start", effectivePlan.actionableItems.size),
 						onClick = { controller.startEnhance() },
@@ -223,22 +272,6 @@ internal fun TextureEnhanceDialog(
 					)
 				}
 			}
-		},
-	) {
-		when (ui.stage) {
-			TextureEnhanceStage.CONFIGURE -> ConfigureStageView(
-				state = state,
-				ui = ui,
-				controller = controller,
-				provider = activeProvider,
-				validationErrors = validationErrors,
-				onOpenSettings = {
-					viewModel.dismissTextureEnhance()
-					viewModel.openSettings(SettingsTopic.ASSET_BRIDGE)
-				},
-			)
-			TextureEnhanceStage.RUNNING -> RunningStageView(ui = ui, controller = controller)
-			TextureEnhanceStage.REVIEW -> ReviewStageView(ui = ui, controller = controller)
 		}
 	}
 }
@@ -377,23 +410,6 @@ private fun ColumnScope.ConfigureStageView(
 			modifier = Modifier.weight(1f).fillMaxHeight(),
 		)
 	}
-
-	// Live process log console (auto-expanded while downloading/installing or on install error)
-	var logExpanded by remember { mutableStateOf(false) }
-	LaunchedEffect(ui.runtimeInstalling, ui.runtimeInstallError) {
-		if (ui.runtimeInstalling || ui.runtimeInstallError != null) {
-			logExpanded = true
-		}
-	}
-	ProcessLogConsole(
-		logs = ui.logs,
-		expanded = logExpanded,
-		collapsible = true,
-		onToggleExpanded = { logExpanded = !logExpanded },
-		onCopy = { copyToClipboard(controller.formatLogsForClipboard()) },
-		onClear = { controller.clearLogs() },
-		consoleHeight = 112.dp,
-	)
 }
 
 @Composable
@@ -525,19 +541,14 @@ private fun LocalUpscalerSetupCard(
 				verticalAlignment = Alignment.CenterVertically,
 				horizontalArrangement = Arrangement.SpaceBetween,
 			) {
-				Row(
-					verticalAlignment = Alignment.CenterVertically,
-					horizontalArrangement = Arrangement.spacedBy(6.dp),
-				) {
-					Box(Modifier.size(7.dp).clip(CircleShape).background(colors.success))
-					Text(
-						text = tr("enhance.ncnn.statusReady", selectedModel?.let { tr(it.displayNameKey) }.orEmpty()),
-						style = typography.caption.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Medium),
-						color = colors.textPrimary,
-						maxLines = 1,
-						overflow = TextOverflow.Ellipsis,
-					)
-				}
+				Text(
+					text = tr("enhance.ncnn.statusReady", selectedModel?.let { tr(it.displayNameKey) }.orEmpty()),
+					style = typography.caption.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Medium),
+					color = colors.success,
+					maxLines = 1,
+					overflow = TextOverflow.Ellipsis,
+					modifier = Modifier.weight(1f),
+				)
 				Text(
 					text = "MIT / BSD-3",
 					style = typography.monoSmall.copy(fontSize = 9.5.sp),
@@ -892,23 +903,11 @@ private fun AlphaAndMattingSection(
 
 	InspectorSectionBox(tr("enhance.matting.sectionTitle")) {
 		// Clear native RGBA capability status line
-		Row(
-			modifier = Modifier.fillMaxWidth(),
-			verticalAlignment = Alignment.CenterVertically,
-			horizontalArrangement = Arrangement.spacedBy(6.dp),
-		) {
-			Box(
-				Modifier
-					.size(7.dp)
-					.clip(CircleShape)
-					.background(if (supportsRgba) colors.highlight else colors.warning),
-			)
-			Text(
-				text = tr(if (supportsRgba) "enhance.matting.nativeRgbaYes" else "enhance.matting.nativeRgbaNo"),
-				style = typography.caption.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Medium),
-				color = if (supportsRgba) colors.highlight else colors.textPrimary,
-			)
-		}
+		Text(
+			text = tr(if (supportsRgba) "enhance.matting.nativeRgbaYes" else "enhance.matting.nativeRgbaNo"),
+			style = typography.caption.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Medium),
+			color = if (supportsRgba) colors.highlight else colors.warning,
+		)
 
 		// Matting method picker
 		Row(
@@ -1232,118 +1231,6 @@ private fun RichInstallProgressPanel(
 				maxLines = 2,
 				overflow = TextOverflow.Ellipsis,
 			)
-		}
-	}
-}
-
-@Composable
-private fun ProcessLogConsole(
-	logs: List<BridgeLogEntry>,
-	expanded: Boolean,
-	collapsible: Boolean,
-	onToggleExpanded: () -> Unit,
-	onCopy: () -> Unit,
-	onClear: () -> Unit,
-	consoleHeight: Dp = 120.dp,
-	modifier: Modifier = Modifier,
-) {
-	val colors = LocalToolColors.current
-	val typography = LocalToolTypography.current
-	val listState = rememberLazyListState()
-	val timeFmt = remember { SimpleDateFormat("HH:mm:ss", Locale.ROOT) }
-	var copiedFeedback by remember { mutableStateOf(false) }
-
-	LaunchedEffect(logs.size, expanded) {
-		if (expanded && logs.isNotEmpty()) {
-			listState.scrollToItem(logs.lastIndex)
-		}
-	}
-	LaunchedEffect(copiedFeedback) {
-		if (copiedFeedback) {
-			delay(1500)
-			copiedFeedback = false
-		}
-	}
-
-	Column(
-		modifier = modifier
-			.fillMaxWidth()
-			.clip(RoundedCornerShape(Corners.Control))
-			.background(colors.panelElevated)
-			.border(1.dp, colors.border, RoundedCornerShape(Corners.Control)),
-	) {
-		Row(
-			modifier = Modifier
-				.fillMaxWidth()
-				.background(colors.windowBackground.copy(alpha = 0.55f))
-				.let { m -> if (collapsible) m.handCursor().clickable(onClick = onToggleExpanded) else m }
-				.padding(horizontal = 8.dp, vertical = 4.dp),
-			verticalAlignment = Alignment.CenterVertically,
-			horizontalArrangement = Arrangement.spacedBy(6.dp),
-		) {
-			val arrow = if (!collapsible) "" else if (expanded) "▾ " else "▸ "
-			Text(
-				text = "$arrow${tr("enhance.log.title", logs.size)}",
-				style = typography.caption.copy(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold),
-				color = colors.textPrimary,
-				modifier = Modifier.weight(1f),
-			)
-			CompactButton(
-				text = tr(if (copiedFeedback) "enhance.log.copied" else "enhance.log.copy"),
-				onClick = {
-					onCopy()
-					copiedFeedback = true
-				},
-				enabled = logs.isNotEmpty(),
-				height = 20.dp,
-			)
-			CompactButton(
-				text = tr("enhance.log.clear"),
-				onClick = onClear,
-				enabled = logs.isNotEmpty(),
-				height = 20.dp,
-			)
-		}
-
-		if (expanded) {
-			Divider(color = colors.divider, thickness = 0.5.dp)
-			Box(
-				modifier = Modifier
-					.fillMaxWidth()
-					.height(consoleHeight)
-					.background(colors.codeBackground)
-					.padding(horizontal = 8.dp, vertical = 4.dp),
-			) {
-				if (logs.isEmpty()) {
-					Text(
-						text = tr("enhance.log.empty"),
-						style = typography.monoSmall.copy(fontSize = 10.sp),
-						color = colors.textMuted,
-						modifier = Modifier.align(Alignment.CenterStart),
-					)
-				} else {
-					LazyColumn(
-						state = listState,
-						modifier = Modifier.fillMaxSize(),
-						verticalArrangement = Arrangement.spacedBy(2.dp),
-					) {
-						items(logs) { entry ->
-							val lineColor = when (entry.level) {
-								BridgeLogLevel.INFO -> colors.textMuted
-								BridgeLogLevel.SUCCESS -> colors.success
-								BridgeLogLevel.WARN -> colors.warning
-								BridgeLogLevel.ERROR -> colors.error
-							}
-							val ts = timeFmt.format(Date(entry.timestampMs))
-							Text(
-								text = "[$ts] ${entry.message}",
-								style = typography.monoSmall.copy(fontSize = 10.sp, lineHeight = 13.sp),
-								color = lineColor,
-							)
-						}
-					}
-				}
-			}
 		}
 	}
 }
@@ -1755,18 +1642,6 @@ private fun ColumnScope.RunningStageView(
 				)
 			}
 		}
-
-		// Live Process Log Console always visible during RUNNING stage
-		ProcessLogConsole(
-			logs = ui.logs,
-			expanded = true,
-			collapsible = false,
-			onToggleExpanded = {},
-			onCopy = { copyToClipboard(controller.formatLogsForClipboard()) },
-			onClear = { controller.clearLogs() },
-			consoleHeight = 280.dp,
-			modifier = Modifier.weight(1f),
-		)
 	}
 }
 
@@ -1781,7 +1656,6 @@ private fun ColumnScope.ReviewStageView(
 	var backdropMode by remember { mutableStateOf(EnhanceBackdropMode.CHECKERBOARD) }
 	var splitFraction by remember { mutableStateOf(0.5f) }
 	var zoom by remember { mutableStateOf(1f) }
-	var logExpanded by remember { mutableStateOf(false) }
 
 	val selectedResult = ui.results.firstOrNull { it.planItem.itemKey == ui.selectedReviewKey }
 		?: ui.results.firstOrNull()
@@ -1950,16 +1824,6 @@ private fun ColumnScope.ReviewStageView(
 			}
 		}
 	}
-
-	ProcessLogConsole(
-		logs = ui.logs,
-		expanded = logExpanded,
-		collapsible = true,
-		onToggleExpanded = { logExpanded = !logExpanded },
-		onCopy = { copyToClipboard(controller.formatLogsForClipboard()) },
-		onClear = { controller.clearLogs() },
-		consoleHeight = 112.dp,
-	)
 }
 
 @Composable
@@ -2243,10 +2107,4 @@ private fun installPhaseKey(phase: RuntimeInstallPhase): String = when (phase) {
 	RuntimeInstallPhase.EXTRACTING -> "enhance.local.phase.extracting"
 	RuntimeInstallPhase.DONE -> "enhance.local.phase.done"
 	RuntimeInstallPhase.FAILED -> "enhance.local.phase.failed"
-}
-
-private fun copyToClipboard(text: String) {
-	runCatching {
-		Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
-	}
 }

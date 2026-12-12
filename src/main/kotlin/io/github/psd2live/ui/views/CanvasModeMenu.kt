@@ -405,16 +405,6 @@ private fun ModeMenuRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         MenuItemSideTip(choice.description, hovered)
-        // The current mode is marked by a bar at the row's edge; the moving highlight is the focus.
-        val bar by animateFloatAsState(if (selected) 1f else 0f, tween(Motion.Instant, easing = FastOutSlowInEasing))
-        Box(
-            Modifier
-                .width(2.dp)
-                .height(14.dp * bar)
-                .clip(CircleShape)
-                .background(colors.accent.copy(alpha = bar))
-        )
-        Spacer(Modifier.width(5.dp))
         CanvasModeIcon(choice, tint, 15.dp)
         Spacer(Modifier.width(7.dp))
         Column(Modifier.weight(1f)) {
@@ -427,10 +417,6 @@ private fun ModeMenuRow(
             )
         }
         Spacer(Modifier.width(12.dp))
-        if (waiting) {
-            Box(Modifier.size(5.dp).clip(CircleShape).background(colors.warning))
-            Spacer(Modifier.width(6.dp))
-        }
         Text(
             text = shortcutLabel?.let { "${index + 1} / $it" } ?: "${index + 1}",
             color = colors.textMuted.copy(alpha = 0.7f),

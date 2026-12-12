@@ -548,17 +548,13 @@ private fun SettingsShortcutsSection(
 				tr("dialog.settings.shortcuts.conflict", tr(feedback.action.labelKey))
 			is CaptureCheck.Unsupported -> tr(feedback.messageKey)
 		}
-		// A status line marked by an edge in its colour, not a box: it is the one thing on the page that is live.
 		val tint = if (rejected) colors.error else colors.accent
-		Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
-			Box(Modifier.width(2.dp).fillMaxHeight().background(tint))
-			Text(
-				text = message,
-				style = typography.caption.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
-				color = tint,
-				modifier = Modifier.padding(start = 8.dp, top = 2.dp, bottom = 2.dp),
-			)
-		}
+		Text(
+			text = message,
+			style = typography.caption.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+			color = tint,
+			modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 2.dp),
+		)
 	}
 
 	for (category in ShortcutCategory.entries) {

@@ -285,8 +285,6 @@ internal fun GuideInfoBanner(
     ) {
         if (tone == GuideBannerTone.SUCCESS) {
             IconCheck(modifier = Modifier.size(11.dp), tint = toneAccent)
-        } else {
-            Box(Modifier.size(6.dp).clip(CircleShape).background(toneAccent))
         }
         Text(
             text = text,

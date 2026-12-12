@@ -369,7 +369,6 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 			state.showExportPsdDialog ||
 			state.svgResolutionMaterialId != null ||
 			state.svgSplitRequest != null || state.svgOrderRequest != null || state.hdComparisonLayerId != null ||
-			state.textureEnhanceScope != null ||
 			state.otherExportTarget != null ||
 			state.projectSaveError != null ||
 			state.errorMessage != null ||
@@ -906,10 +905,6 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 					)
 				},
 			)
-		}
-
-		if (state.textureEnhanceScope != null) {
-			io.github.psd2live.ui.components.TextureEnhanceDialog(state = state, viewModel = viewModel)
 		}
 
 		if (!state.showProjectLocationDialog && state.projectSaveError != null) {

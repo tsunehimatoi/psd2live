@@ -4,7 +4,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Divider
 import androidx.compose.material.Surface
@@ -280,10 +279,17 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .size(6.dp)
-                                                .clip(CircleShape)
-                                                .background(badgeColor),
-                                        )
+                                                .clip(RoundedCornerShape(Corners.Control))
+                                                .background(badgeColor.copy(alpha = 0.16f))
+                                                .padding(horizontal = 4.dp, vertical = 1.dp),
+                                        ) {
+                                            Text(
+                                                text = "!",
+                                                style = typography.caption.copy(fontSize = 9.5.sp),
+                                                color = badgeColor,
+                                                maxLines = 1,
+                                            )
+                                        }
                                     }
                                 }
                                 if (instance.id !in stack.appliedNodes) ParameterDragHandle({ position, row -> startDrag(layout, position, row) }, rowCoords)

@@ -48,12 +48,16 @@ import io.github.psd2live.project.WorkspaceLayout
 import io.github.psd2live.project.WorkspaceMutationResult
 import io.github.psd2live.testing.MESSAGE_BUNDLES
 import io.github.psd2live.testing.messageBundle
+import io.github.psd2live.ui.state.AppPage
 import io.github.psd2live.ui.state.Keymap
 import io.github.psd2live.ui.state.KeymapPreset
+import io.github.psd2live.ui.state.LogLevel
 import io.github.psd2live.ui.state.SettingsTopic
 import io.github.psd2live.ui.state.ShortcutAction
+import io.github.psd2live.ui.state.TEXTURE_ENHANCE_CONTENT
 import io.github.psd2live.ui.state.TextureEnhanceController
 import io.github.psd2live.ui.state.TextureEnhanceStage
+import io.github.psd2live.ui.views.pageDockLayout
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -350,15 +354,28 @@ class TextureEnhanceUiTest {
 	}
 
 	@Test
-	fun hardwareDetectionAndBoundedSecretRedactedLogsWorkOnOpenSession() = runBlocking {
+	fun hardwareDetectionAndSecretRedactedAppLogForwardingWorkOnOpenSession() = runBlocking {
 		val tmp = Files.createTempDirectory("psd2live-ui-hw-logs-")
 		val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+		val emittedLogs = mutableListOf<Triple<String, LogLevel, String>>()
 		try {
 			val store = AssetBridgeConfigStore(tmp.resolve("profiles.json"))
 			val installer = AssetRuntimeInstaller(tmp.resolve("runtime"))
 			val cache = AssetBridgeCache(tmp.resolve("cache"))
 			val registry = AssetBridgeRegistry(installer)
-			val controller = TextureEnhanceController(scope, store, installer, registry, cache, fakeHardwareDetector())
+			val controller = TextureEnhanceController(
+				scope,
+				store,
+				installer,
+				registry,
+				cache,
+				fakeHardwareDetector(),
+				emitAppLog = { message, level, tag ->
+					synchronized(emittedLogs) {
+						emittedLogs += Triple(message, level, tag)
+					}
+				},
+			)
 
 			controller.openSession(sampleLayoutState(), enhanceScope = EnhanceScope.AllBitmapLayers)
 
@@ -367,20 +384,16 @@ class TextureEnhanceUiTest {
 			}
 			assertEquals("NVIDIA GeForce RTX 4070", stateWithHw.hardwareProfile?.gpuName)
 			assertEquals("realesrgan-x4plus-anime", stateWithHw.hardwareProfile?.recommendedModelId)
-			assertTrue(stateWithHw.logs.any { "NVIDIA GeForce RTX 4070" in it.message })
+			val hwSnapshot = synchronized(emittedLogs) { emittedLogs.toList() }
+			assertTrue(hwSnapshot.any { "NVIDIA GeForce RTX 4070" in it.first && it.third == TextureEnhanceController.APP_LOG_TAG })
 
-			// Secret redaction & bounded capacity (500 lines)
+			// Secret redaction & severity mapping when forwarding to PSD2Live built-in logs
 			controller.appendLog(BridgeLogEntry.info("Authorization: Bearer sk-super-secret-value-9999"))
-			assertFalse(controller.uiState.value.logs.last().message.contains("sk-super-secret-value-9999"))
-			assertTrue(controller.uiState.value.logs.last().message.contains("<redacted>"))
-
-			repeat(550) { i -> controller.appendLog(BridgeLogEntry.info("log-line-$i")) }
-			assertEquals(TextureEnhanceController.MAX_LOG_ENTRIES, controller.uiState.value.logs.size)
-			assertTrue(controller.uiState.value.logs.last().message.contains("log-line-549"))
-			assertTrue(controller.formatLogsForClipboard().contains("log-line-549"))
-
-			controller.clearLogs()
-			assertTrue(controller.uiState.value.logs.isEmpty())
+			controller.appendLog(BridgeLogEntry.warn("Low disk space warning"))
+			val afterSecret = synchronized(emittedLogs) { emittedLogs.toList() }
+			assertFalse(afterSecret.any { "sk-super-secret-value-9999" in it.first })
+			assertTrue(afterSecret.any { "<redacted>" in it.first && it.second == LogLevel.INFO })
+			assertTrue(afterSecret.any { it.first == "Low disk space warning" && it.second == LogLevel.WARNING })
 		} finally {
 			scope.cancel()
 			tmp.toFile().deleteRecursively()
@@ -440,7 +453,20 @@ class TextureEnhanceUiTest {
 			val installer = AssetRuntimeInstaller(tmp.resolve("runtime"), manifest = manifest)
 			val cache = AssetBridgeCache(tmp.resolve("cache"))
 			val registry = AssetBridgeRegistry(installer)
-			val controller = TextureEnhanceController(scope, store, installer, registry, cache, fakeHardwareDetector())
+			val emittedLogs = mutableListOf<Triple<String, LogLevel, String>>()
+			val controller = TextureEnhanceController(
+				scope,
+				store,
+				installer,
+				registry,
+				cache,
+				fakeHardwareDetector(),
+				emitAppLog = { message, level, tag ->
+					synchronized(emittedLogs) {
+						emittedLogs += Triple(message, level, tag)
+					}
+				},
+			)
 
 			assertFalse(controller.uiState.value.runtimeInstalled)
 
@@ -451,7 +477,8 @@ class TextureEnhanceUiTest {
 			assertTrue(finished.runtimeInstalled)
 			assertEquals(null, finished.runtimeInstallError)
 			assertEquals(RuntimeInstallPhase.DONE, finished.runtimeInstallDetail?.phase)
-			assertTrue(finished.logs.any { "1-click install" in it.message || "Runtime installed" in it.message })
+			val installLogs = synchronized(emittedLogs) { emittedLogs.toList() }
+			assertTrue(installLogs.any { ("1-click install" in it.first || "Runtime installed" in it.first) && it.third == TextureEnhanceController.APP_LOG_TAG })
 		} finally {
 			server.stop(0)
 			scope.cancel()
@@ -518,7 +545,20 @@ class TextureEnhanceUiTest {
 			val cache = AssetBridgeCache(tmp.resolve("cache"))
 			val fakeProvider = FakeProvider(flagDriftForKey = "layer_face")
 			val registry = AssetBridgeRegistry(installer).apply { register(fakeProvider) }
-			val controller = TextureEnhanceController(scope, store, installer, registry, cache, fakeHardwareDetector())
+			val emittedLogs = mutableListOf<Triple<String, LogLevel, String>>()
+			val controller = TextureEnhanceController(
+				scope,
+				store,
+				installer,
+				registry,
+				cache,
+				fakeHardwareDetector(),
+				emitAppLog = { message, level, tag ->
+					synchronized(emittedLogs) {
+						emittedLogs += Triple(message, level, tag)
+					}
+				},
+			)
 
 			val profile = AssetBridgeProfile("fake-1", "Fake Local", fakeProvider.id, JsonObject(emptyMap()))
 			controller.upsertProfile(profile, makeActive = true)
@@ -532,7 +572,8 @@ class TextureEnhanceUiTest {
 			assertEquals(2, reviewState.results.size)
 			assertEquals(2, fakeProvider.executeCount)
 			assertTrue(reviewState.results.all { it.succeeded })
-			assertTrue(reviewState.logs.any { "Batch complete" in it.message })
+			val batchLogs = synchronized(emittedLogs) { emittedLogs.toList() }
+			assertTrue(batchLogs.any { "Batch complete" in it.first && it.third == TextureEnhanceController.APP_LOG_TAG })
 
 			// Drift warning propagated to review state
 			val faceResult = reviewState.results.first { it.planItem.itemKey == "layer_face" }
@@ -565,10 +606,10 @@ class TextureEnhanceUiTest {
 	@Test
 	fun modelCatalogAndMattingI18nKeysAreCompleteAndFreeOfNcnnAndShaJargon() {
 		val expectedLocalNames = mapOf(
-			"Messages" to "Local Upscaler (Free)",
-			"Messages_zh_CN" to "本地免费超分",
-			"Messages_ja" to "ローカル高画質化（無料）",
-			"Messages_ko" to "로컬 업스케일 (무료)",
+			"Messages" to "Local Upscale Models",
+			"Messages_zh_CN" to "本地超分模型",
+			"Messages_ja" to "ローカル超解像モデル",
+			"Messages_ko" to "로컬 초해상도 모델",
 		)
 		val obsoleteKeys = listOf(
 			"enhance.privacy.local",
@@ -578,11 +619,17 @@ class TextureEnhanceUiTest {
 			"enhance.ncnn.shaPlaceholder",
 			"settings.bridge.setActive",
 			"settings.bridge.addProfile",
+			"enhance.log.title",
+			"enhance.log.empty",
+			"enhance.log.copy",
+			"enhance.log.clear",
 		)
 
 		for (bundleName in MESSAGE_BUNDLES) {
 			val props = messageBundle(bundleName)
 			assertEquals(expectedLocalNames[bundleName], props.getProperty("enhance.provider.builtinNcnn"), bundleName)
+			assertNotNull(props.getProperty("enhance.page.tab")?.takeIf { it.isNotBlank() }, "$bundleName missing enhance.page.tab")
+			assertNotNull(props.getProperty("enhance.page.backToEditor")?.takeIf { it.isNotBlank() }, "$bundleName missing enhance.page.backToEditor")
 
 			for (obsolete in obsoleteKeys) {
 				assertEquals(null, props.getProperty(obsolete), "$bundleName must not contain obsolete key $obsolete")
@@ -603,6 +650,12 @@ class TextureEnhanceUiTest {
 				}
 			}
 		}
+	}
+
+	@Test
+	fun textureEnhancePageIsRegisteredInWorkspaceDockLayout() {
+		assertTrue(AppPage.TEXTURE_ENHANCE in AppPage.entries)
+		assertEquals(setOf(TEXTURE_ENHANCE_CONTENT), pageDockLayout(AppPage.TEXTURE_ENHANCE).allModules().toSet())
 	}
 
 	@Test

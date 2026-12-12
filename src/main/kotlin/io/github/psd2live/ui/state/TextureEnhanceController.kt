@@ -15,6 +15,7 @@ import io.github.psd2live.application.assetbridge.AssetBridgeSecrets
 import io.github.psd2live.application.assetbridge.AssetRuntimeInstaller
 import io.github.psd2live.application.assetbridge.AssetTaskKind
 import io.github.psd2live.application.assetbridge.BridgeLogEntry
+import io.github.psd2live.application.assetbridge.BridgeLogLevel
 import io.github.psd2live.application.assetbridge.BridgeModelDescriptor
 import io.github.psd2live.application.assetbridge.EnhanceBatchProgress
 import io.github.psd2live.application.assetbridge.EnhanceCommitItem
@@ -66,12 +67,9 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.nio.file.Path
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlin.coroutines.coroutineContext
 
-/** Visual step inside [io.github.psd2live.ui.components.TextureEnhanceDialog]. */
+/** Visual step inside [io.github.psd2live.ui.components.TextureEnhancePage]. */
 internal enum class TextureEnhanceStage {
 	CONFIGURE,
 	RUNNING,
@@ -127,7 +125,6 @@ internal data class TextureEnhanceUiState(
 	val connectionOk: Boolean? = null,
 	val committing: Boolean = false,
 	val commitError: String? = null,
-	val logs: List<BridgeLogEntry> = emptyList(),
 ) {
 	val activeProfile: AssetBridgeProfile
 		get() = profilesState.profiles.firstOrNull { it.id == selectedProfileId }
@@ -160,6 +157,7 @@ internal class TextureEnhanceController(
 	private val hardwareDetector: suspend ((BridgeLogEntry) -> Unit) -> HardwareProfile = { onLog ->
 		HardwareDetector.detect(onLog = onLog)
 	},
+	private val emitAppLog: (message: String, level: LogLevel, tag: String) -> Unit = { _, _, _ -> },
 ) {
 	val runner: AssetBridgeRunner = AssetBridgeRunner(registry, cache)
 
@@ -187,29 +185,16 @@ internal class TextureEnhanceController(
 		)
 	}
 
-	/** Appends a secret-redacted log entry to the bounded in-UI process console. */
+	/** Forwards a secret-redacted log entry directly to the application's built-in log module. */
 	fun appendLog(entry: BridgeLogEntry) {
 		val clean = entry.sanitized()
-		_uiState.update { cur ->
-			val next = if (cur.logs.size >= MAX_LOG_ENTRIES) {
-				cur.logs.drop(cur.logs.size - MAX_LOG_ENTRIES + 1) + clean
-			} else {
-				cur.logs + clean
-			}
-			cur.copy(logs = next)
+		val appLevel = when (clean.level) {
+			BridgeLogLevel.INFO -> LogLevel.INFO
+			BridgeLogLevel.SUCCESS -> LogLevel.SUCCESS
+			BridgeLogLevel.WARN -> LogLevel.WARNING
+			BridgeLogLevel.ERROR -> LogLevel.ERROR
 		}
-	}
-
-	fun clearLogs() {
-		_uiState.update { it.copy(logs = emptyList()) }
-	}
-
-	fun formatLogsForClipboard(): String {
-		val fmt = SimpleDateFormat("HH:mm:ss", Locale.ROOT)
-		return _uiState.value.logs.joinToString("\n") { entry ->
-			val ts = fmt.format(Date(entry.timestampMs))
-			"[$ts] [${entry.level.name}] ${entry.message}"
-		}
+		emitAppLog(clean.message, appLevel, APP_LOG_TAG)
 	}
 
 	/** Probes local GPU / VRAM / CPU hardware asynchronously and emits progress logs. */
@@ -1099,7 +1084,7 @@ internal class TextureEnhanceController(
 	}
 
 	companion object {
-		const val MAX_LOG_ENTRIES = 500
+		const val APP_LOG_TAG = "Upscale"
 
 		fun defaultModelIdForRuntime(runtimeId: String): String = when {
 			runtimeId.contains("realcugan", ignoreCase = true) -> "realcugan-se"

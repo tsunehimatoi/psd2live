@@ -9,6 +9,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,6 +36,7 @@ import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -50,8 +53,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -81,6 +88,7 @@ import io.github.psd2live.ui.state.AppPage
 import io.github.psd2live.ui.state.EditorWorkspace
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
+import io.github.psd2live.ui.state.TextureEnhanceStage
 import io.github.psd2live.ui.state.WorkspacePreset
 import io.github.psd2live.ui.state.displayName
 import io.github.psd2live.ui.theme.Corners
@@ -91,6 +99,7 @@ import io.github.psd2live.ui.theme.handCursor
 import io.github.psd2live.ui.theme.selectOrOpen
 import io.github.psd2live.ui.views.texture.BarTooltip
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /** Width of the collapsible left workspace rail when expanded and collapsed. */
 internal val WorkspaceRailExpandedWidth = 144.dp
@@ -115,6 +124,12 @@ internal fun WorkspaceTabRail(
 ) {
 	val compact = !expanded
 	val activePage = viewModel.activePage
+	val enhanceUi by viewModel.textureEnhance.uiState.collectAsState()
+	val enhanceProgress: Float? = when {
+		enhanceUi.runtimeInstalling -> enhanceUi.runtimeInstallProgress.coerceIn(0f, 1f)
+		enhanceUi.stage == TextureEnhanceStage.RUNNING -> (enhanceUi.progress?.overallProgress ?: 0f).coerceIn(0f, 1f)
+		else -> null
+	}
 	val itemSpacing = 2.dp
 	val itemSpacingPx = with(LocalDensity.current) { itemSpacing.toPx() }
 	// Laid-out top edge and height of each workspace item, for vertical drag reordering.
@@ -202,6 +217,7 @@ internal fun WorkspaceTabRail(
 						page = page,
 						isActive = activePage == page,
 						compact = compact,
+						progress = if (page == AppPage.TEXTURE_ENHANCE) enhanceProgress else null,
 						onSelect = { viewModel.showPage(page) },
 						onClose = if (page == AppPage.START) null else ({ viewModel.closePage(page) }),
 					)
@@ -334,6 +350,7 @@ private fun RailPageItem(
 	page: AppPage,
 	isActive: Boolean,
 	compact: Boolean,
+	progress: Float? = null,
 	onSelect: () -> Unit,
 	onClose: (() -> Unit)?,
 ) {
@@ -348,7 +365,8 @@ private fun RailPageItem(
 	}
 	val iconTint = if (isActive) colors.accent else colors.textMuted
 	if (compact) {
-		BarTooltip(pageTitle(page)) {
+		val tooltipText = if (progress != null) "${pageTitle(page)} (${(progress * 100f).roundToInt()}%)" else pageTitle(page)
+		BarTooltip(tooltipText) {
 			Box(
 				Modifier.fillMaxWidth().height(26.dp)
 					.clip(RoundedCornerShape(Corners.Control))
@@ -358,56 +376,105 @@ private fun RailPageItem(
 					.handCursor(),
 				contentAlignment = Alignment.Center,
 			) {
-				if (isActive) {
-					Box(
-						Modifier.align(Alignment.CenterStart).padding(start = 2.dp)
-							.width(2.dp).height(12.dp).clip(RoundedCornerShape(1.dp)).background(colors.accent),
-					)
+				if (progress != null) {
+					Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+						Canvas(Modifier.fillMaxSize()) {
+							val stroke = 1.8.dp.toPx()
+							val inset = stroke / 2f
+							val arcSize = Size(size.width - stroke, size.height - stroke)
+							drawArc(
+								color = colors.border.copy(alpha = 0.6f),
+								startAngle = 0f,
+								sweepAngle = 360f,
+								useCenter = false,
+								topLeft = Offset(inset, inset),
+								size = arcSize,
+								style = Stroke(width = stroke, cap = StrokeCap.Round),
+							)
+							drawArc(
+								color = colors.accent,
+								startAngle = -90f,
+								sweepAngle = 360f * progress.coerceIn(0f, 1f),
+								useCenter = false,
+								topLeft = Offset(inset, inset),
+								size = arcSize,
+								style = Stroke(width = stroke, cap = StrokeCap.Round),
+							)
+						}
+						PageIcon(page, iconTint, Modifier.size(11.dp))
+					}
+				} else {
+					PageIcon(page, iconTint, Modifier.size(13.dp))
 				}
-				PageIcon(page, iconTint, Modifier.size(13.dp))
 			}
 		}
 		return
 	}
 
 	val showClose = onClose != null && (hovered || isActive)
-	Row(
-		Modifier.fillMaxWidth().height(26.dp)
+	Box(
+		Modifier.fillMaxWidth().height(if (progress != null) 28.dp else 26.dp)
 			.clip(RoundedCornerShape(Corners.Control))
 			.background(bg)
 			.hoverable(interaction)
 			.clickable(interactionSource = interaction, indication = null, onClick = onSelect)
-			.handCursor()
-			.padding(start = 2.dp, end = 5.dp),
-		verticalAlignment = Alignment.CenterVertically,
+			.handCursor(),
 	) {
-		Box(Modifier.width(2.dp).height(12.dp).clip(RoundedCornerShape(1.dp)).background(if (isActive) colors.accent else Color.Transparent))
-		Spacer(Modifier.width(5.dp))
-		Box(Modifier.size(14.dp), contentAlignment = Alignment.Center) {
-			PageIcon(page, iconTint, Modifier.size(13.dp))
+		Row(
+			Modifier.fillMaxSize().padding(start = 8.dp, end = 5.dp),
+			verticalAlignment = Alignment.CenterVertically,
+		) {
+			Box(Modifier.size(14.dp), contentAlignment = Alignment.Center) {
+				PageIcon(page, iconTint, Modifier.size(13.dp))
+			}
+			Spacer(Modifier.width(7.dp))
+			Text(
+				text = pageTitle(page),
+				style = typography.body.copy(fontSize = 11.5.sp, fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal),
+				color = if (isActive) colors.textPrimary else colors.textMuted,
+				maxLines = 1,
+				overflow = TextOverflow.Ellipsis,
+				modifier = Modifier.weight(1f),
+			)
+			if (progress != null) {
+				Spacer(Modifier.width(4.dp))
+				Text(
+					text = "${(progress * 100f).roundToInt()}%",
+					style = typography.monoSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold),
+					color = colors.accent,
+					maxLines = 1,
+				)
+			}
+			if (showClose) {
+				Spacer(Modifier.width(4.dp))
+				val closeInteraction = remember { MutableInteractionSource() }
+				val closeHovered by closeInteraction.collectIsHoveredAsState()
+				Box(
+					Modifier.size(16.dp).clip(RoundedCornerShape(3.dp))
+						.background(if (closeHovered) colors.controlHover else Color.Transparent)
+						.hoverable(closeInteraction)
+						.clickable(interactionSource = closeInteraction, indication = null, onClick = onClose)
+						.handCursor(),
+					contentAlignment = Alignment.Center,
+				) {
+					IconClose(Modifier.size(7.dp), if (closeHovered) colors.textPrimary else colors.textMuted)
+				}
+			}
 		}
-		Spacer(Modifier.width(7.dp))
-		Text(
-			text = pageTitle(page),
-			style = typography.body.copy(fontSize = 11.5.sp, fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal),
-			color = if (isActive) colors.textPrimary else colors.textMuted,
-			maxLines = 1,
-			overflow = TextOverflow.Ellipsis,
-			modifier = Modifier.weight(1f),
-		)
-		if (showClose) {
-			Spacer(Modifier.width(4.dp))
-			val closeInteraction = remember { MutableInteractionSource() }
-			val closeHovered by closeInteraction.collectIsHoveredAsState()
+		if (progress != null) {
 			Box(
-				Modifier.size(16.dp).clip(RoundedCornerShape(3.dp))
-					.background(if (closeHovered) colors.controlHover else Color.Transparent)
-					.hoverable(closeInteraction)
-					.clickable(interactionSource = closeInteraction, indication = null, onClick = onClose)
-					.handCursor(),
-				contentAlignment = Alignment.Center,
+				Modifier
+					.align(Alignment.BottomCenter)
+					.fillMaxWidth()
+					.height(2.dp)
+					.background(colors.border.copy(alpha = 0.45f)),
 			) {
-				IconClose(Modifier.size(7.dp), if (closeHovered) colors.textPrimary else colors.textMuted)
+				Box(
+					Modifier
+						.fillMaxHeight()
+						.fillMaxWidth(progress.coerceIn(0f, 1f))
+						.background(colors.accent),
+				)
 			}
 		}
 	}
@@ -491,12 +558,6 @@ private fun RailWorkspaceItem(
 						.handCursor(),
 					contentAlignment = Alignment.Center,
 				) {
-					if (isActive) {
-						Box(
-							Modifier.align(Alignment.CenterStart).padding(start = 2.dp)
-								.width(2.dp).height(12.dp).clip(RoundedCornerShape(1.dp)).background(colors.accent),
-						)
-					}
 					WorkspacePresetIcon(workspace.preset, tint = iconTint, modifier = Modifier.size(13.dp))
 				}
 			}
@@ -512,11 +573,9 @@ private fun RailWorkspaceItem(
 						renaming = true
 					}
 					.handCursor()
-					.padding(start = 2.dp, end = 5.dp),
+					.padding(start = 8.dp, end = 5.dp),
 				verticalAlignment = Alignment.CenterVertically,
 			) {
-				Box(Modifier.width(2.dp).height(12.dp).clip(RoundedCornerShape(1.dp)).background(if (isActive) colors.accent else Color.Transparent))
-				Spacer(Modifier.width(5.dp))
 				Box(Modifier.size(14.dp), contentAlignment = Alignment.Center) {
 					WorkspacePresetIcon(workspace.preset, tint = iconTint, modifier = Modifier.size(13.dp))
 				}

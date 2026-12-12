@@ -154,12 +154,7 @@ internal fun PageNavItem(
 			.handCursor(enabled),
 		verticalAlignment = Alignment.CenterVertically,
 	) {
-		if (edgeToEdge) {
-			Spacer(Modifier.width(14.dp + indent))
-		} else {
-			Box(Modifier.width(2.dp).height(14.dp).clip(RoundedCornerShape(1.dp)).background(if (selected) colors.accent else Color.Transparent))
-			Spacer(Modifier.width(8.dp + indent))
-		}
+		Spacer(Modifier.width(if (edgeToEdge) 14.dp + indent else 10.dp + indent))
 		if (icon != null) {
 			Box(Modifier.size(14.dp), contentAlignment = Alignment.Center) {
 				icon(if (selected) colors.selectionText else if (enabled) colors.textMuted else colors.textDisabled)

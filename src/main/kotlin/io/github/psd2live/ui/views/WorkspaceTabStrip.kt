@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -33,6 +34,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -83,6 +85,7 @@ import io.github.psd2live.ui.state.pageOfModule
 import io.github.psd2live.ui.state.EditorWorkspace
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
+import io.github.psd2live.ui.state.TextureEnhanceStage
 import io.github.psd2live.ui.state.WorkspacePreset
 import io.github.psd2live.ui.state.displayName
 import io.github.psd2live.ui.state.isCanvasModule
@@ -92,6 +95,7 @@ import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.ui.theme.handCursor
 import io.github.psd2live.ui.theme.selectOrOpen
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /** Dock modules the window menu can show or hide, in menu order. */
 internal val WINDOW_MODULES = listOf(
@@ -131,6 +135,12 @@ fun WorkspaceStrip(
 	var showWindowMenu by remember { mutableStateOf(false) }
 	val workspace = state.activeWorkspace
 	val activePage = viewModel.activePage
+	val enhanceState by viewModel.textureEnhance.uiState.collectAsState()
+	val enhanceProgress: Float? = when {
+		enhanceState.runtimeInstalling -> enhanceState.runtimeInstallProgress.coerceIn(0f, 1f)
+		enhanceState.stage == TextureEnhanceStage.RUNNING -> (enhanceState.progress?.overallProgress ?: 0f).coerceIn(0f, 1f)
+		else -> null
+	}
 	val chipSpacing = 2.dp
 	val chipSpacingPx = with(LocalDensity.current) { chipSpacing.toPx() }
 	// Laid-out left edge and width of each chip in the strip, for dragging past its neighbours.
@@ -232,6 +242,7 @@ fun WorkspaceStrip(
 					PageChip(
 						page = page,
 						isActive = activePage == page,
+						progress = if (page == AppPage.TEXTURE_ENHANCE) enhanceProgress else null,
 						onSelect = { viewModel.showPage(page) },
 						onClose = if (page == AppPage.START) null else ({ viewModel.closePage(page) }),
 					)
@@ -314,36 +325,51 @@ fun WorkspaceStrip(
  * a close button while hovered or shown; the start page's folds away by itself once a project opens.
  */
 @Composable
-private fun PageChip(page: AppPage, isActive: Boolean, onSelect: () -> Unit, onClose: (() -> Unit)?) {
+private fun PageChip(
+	page: AppPage,
+	isActive: Boolean,
+	progress: Float? = null,
+	onSelect: () -> Unit,
+	onClose: (() -> Unit)?,
+) {
 	val colors = LocalToolColors.current
 	val typography = LocalToolTypography.current
 	val interactionSource = remember { MutableInteractionSource() }
 	val isHovered by interactionSource.collectIsHoveredAsState()
 	val showClose = onClose != null && (isHovered || isActive)
-	run {
+	Box(
+		modifier = Modifier
+			.padding(end = 2.dp)
+			.height(22.dp)
+			.clip(RoundedCornerShape(Corners.Control))
+			.background(when {
+				isActive -> colors.controlBackground
+				isHovered -> colors.controlHover.copy(alpha = 0.6f)
+				else -> Color.Transparent
+			})
+			.hoverable(interactionSource)
+			.handCursor()
+			.clickable(interactionSource = interactionSource, indication = null, onClick = onSelect),
+		contentAlignment = Alignment.Center,
+	) {
 		Row(
-			modifier = Modifier
-				.padding(end = 2.dp)
-				.height(22.dp)
-				.clip(RoundedCornerShape(Corners.Control))
-				.background(when {
-					isActive -> colors.controlBackground
-					isHovered -> colors.controlHover.copy(alpha = 0.6f)
-					else -> Color.Transparent
-				})
-				.hoverable(interactionSource)
-				.handCursor()
-				.clickable(interactionSource = interactionSource, indication = null, onClick = onSelect)
-				.padding(start = 8.dp, end = if (showClose) 3.dp else 8.dp),
+			modifier = Modifier.padding(start = 8.dp, end = if (showClose) 3.dp else 8.dp),
 			verticalAlignment = Alignment.CenterVertically,
 		) {
-			PageIcon(page, if (isActive) colors.accent else colors.textMuted, Modifier.size(12.dp))
-			run {
-				Spacer(Modifier.width(5.dp))
+			PageIcon(page, if (isActive || progress != null) colors.accent else colors.textMuted, Modifier.size(12.dp))
+			Spacer(Modifier.width(5.dp))
+			Text(
+				text = pageTitle(page),
+				style = typography.body.copy(fontSize = 11.5.sp, fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal),
+				color = if (isActive) colors.textPrimary else colors.textMuted,
+				maxLines = 1,
+			)
+			if (progress != null) {
+				Spacer(Modifier.width(4.dp))
 				Text(
-					text = pageTitle(page),
-					style = typography.body.copy(fontSize = 11.5.sp, fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal),
-					color = if (isActive) colors.textPrimary else colors.textMuted,
+					text = "${(progress * 100f).roundToInt().coerceIn(0, 100)}%",
+					style = typography.monoSmall.copy(fontSize = 9.5.sp),
+					color = colors.accent,
 					maxLines = 1,
 				)
 			}
@@ -360,6 +386,22 @@ private fun PageChip(page: AppPage, isActive: Boolean, onSelect: () -> Unit, onC
 				) {
 					IconClose(Modifier.size(7.dp), if (closeHovered) colors.textPrimary else colors.textMuted)
 				}
+			}
+		}
+		if (progress != null) {
+			Box(
+				Modifier
+					.align(Alignment.BottomStart)
+					.fillMaxWidth()
+					.height(2.dp)
+					.background(colors.controlHover.copy(alpha = 0.55f)),
+			) {
+				Box(
+					Modifier
+						.fillMaxHeight()
+						.fillMaxWidth(progress.coerceIn(0.03f, 1f))
+						.background(colors.accent),
+				)
 			}
 		}
 	}

@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.DropdownMenu
 import androidx.compose.material.DropdownMenuItem
@@ -414,22 +413,11 @@ internal fun SettingsAssetBridgeSection(viewModel: PSD2LiveViewModel) {
 			description = tr(effectiveMattingDraft.descriptionKey),
 		) {
 			Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-				Row(
-					verticalAlignment = Alignment.CenterVertically,
-					horizontalArrangement = Arrangement.spacedBy(6.dp),
-				) {
-					Box(
-						Modifier
-							.size(6.dp)
-							.clip(CircleShape)
-							.background(if (supportsRgba) colors.highlight else colors.warning),
-					)
-					Text(
-						text = tr(if (supportsRgba) "enhance.matting.nativeRgbaYes" else "enhance.matting.nativeRgbaNo"),
-						style = typography.caption.copy(fontSize = 10.sp, fontWeight = FontWeight.Medium),
-						color = if (supportsRgba) colors.highlight else colors.textMuted,
-					)
-				}
+				Text(
+					text = tr(if (supportsRgba) "enhance.matting.nativeRgbaYes" else "enhance.matting.nativeRgbaNo"),
+					style = typography.caption.copy(fontSize = 10.sp, fontWeight = FontWeight.Medium),
+					color = if (supportsRgba) colors.highlight else colors.warning,
+				)
 				CompactDropdown(
 					items = availableMattingMethods,
 					selectedItem = effectiveMattingDraft,

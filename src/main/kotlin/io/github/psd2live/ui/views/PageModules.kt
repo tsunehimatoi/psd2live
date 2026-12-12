@@ -43,6 +43,7 @@ internal fun PageModuleContent(id: String, state: PSD2LiveState, viewModel: PSD2
 		START_DETAILS -> StartDetailsPanel(state, viewModel, actions)
 		PSD_GUIDE_CONTENT -> PsdGuideContentPanel(viewModel)
 		PSD_GUIDE_CONTROLS -> PsdGuideControlsPanel(viewModel, actions)
+		TEXTURE_ENHANCE_CONTENT -> io.github.psd2live.ui.components.TextureEnhancePage(state, viewModel)
 	}
 }
 
@@ -52,6 +53,7 @@ internal fun pageModuleTitle(id: String, viewModel: PSD2LiveViewModel): String =
 	START_DETAILS -> startDetailsTitle(viewModel.startSection)
 	PSD_GUIDE_CONTENT -> pageTitle(AppPage.PSD_GUIDE)
 	PSD_GUIDE_CONTROLS -> psdGuideControlsTitle(viewModel)
+	TEXTURE_ENHANCE_CONTENT -> pageTitle(AppPage.TEXTURE_ENHANCE)
 	else -> moduleTitle(id)
 }
 
@@ -65,6 +67,7 @@ internal fun helpContentTitle(viewModel: PSD2LiveViewModel): String =
 internal fun pageTitle(page: AppPage): String = tr(when (page) {
 	AppPage.START -> "start.page.tab"
 	AppPage.PSD_GUIDE -> "psdGuide.title"
+	AppPage.TEXTURE_ENHANCE -> "enhance.page.tab"
 })
 
 /** A page's icon, for its tab and the links to it. */
@@ -72,6 +75,26 @@ internal fun pageTitle(page: AppPage): String = tr(when (page) {
 internal fun PageIcon(page: AppPage, tint: Color, modifier: Modifier = Modifier.size(12.dp)) {
 	when (page) {
 		AppPage.START, AppPage.PSD_GUIDE -> StartIcon(modifier, tint)
+		AppPage.TEXTURE_ENHANCE -> EnhancePageIcon(modifier, tint)
+	}
+}
+
+/** Upscaling / enhance sparkle-frame icon on the 18-unit pen grid. */
+@Composable
+private fun EnhancePageIcon(modifier: Modifier, tint: Color) {
+	GridIcon(modifier, tint) {
+		val spark = path {
+			m(9f, 2.5f)
+			q(9f, 9f, 15.5f, 9f)
+			q(9f, 9f, 9f, 15.5f)
+			q(9f, 9f, 2.5f, 9f)
+			q(9f, 9f, 9f, 2.5f)
+			z()
+		}
+		shape(spark)
+		outline(spark)
+		line(14.5f, 2.5f, 14.5f, 5.5f)
+		line(13f, 4f, 16f, 4f)
 	}
 }
 

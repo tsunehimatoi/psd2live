@@ -277,10 +277,7 @@ internal fun ManualPageContent(
 					Box(Modifier.fillMaxWidth().height(2.dp).background(colors.accent.copy(alpha = 0.5f)))
 				}
 			} else {
-				Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-					Box(Modifier.width(3.dp).height(13.dp).background(colors.accent))
-					Text(inline(block.text), style = typography.body.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Bold), color = colors.textPrimary)
-				}
+				Text(inline(block.text), style = typography.body.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Bold), color = colors.textPrimary)
 			}
 			is ManualBlock.Paragraph -> Text(inline(block.text), style = bodyStyle)
 			is ManualBlock.Bullets -> Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -321,12 +318,13 @@ internal fun ManualPageContent(
 					NoteKind.POINT -> colors.success to "help.manual.point"
 					NoteKind.NOTE -> colors.accent to "help.manual.note"
 				}
-				Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).clip(RoundedCornerShape(4.dp)).background(accent.copy(alpha = 0.08f))) {
-					Box(Modifier.width(3.dp).fillMaxHeight().background(accent))
-					Column(Modifier.weight(1f).padding(horizontal = 10.dp, vertical = 7.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-						Text(tr(labelKey), style = typography.caption.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold), color = accent)
-						block.text.lines().forEach { Text(inline(it), style = bodyStyle) }
-					}
+				Column(
+					Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(accent.copy(alpha = 0.08f))
+						.padding(horizontal = 10.dp, vertical = 7.dp),
+					verticalArrangement = Arrangement.spacedBy(3.dp),
+				) {
+					Text(tr(labelKey), style = typography.caption.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold), color = accent)
+					block.text.lines().forEach { Text(inline(it), style = bodyStyle) }
 				}
 			}
 			is ManualBlock.Tutorial, is ManualBlock.Path -> {}

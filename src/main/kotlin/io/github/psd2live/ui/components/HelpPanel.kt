@@ -239,10 +239,17 @@ private fun ManualLegend() {
 			BarTooltip(tr(status.labelKey + ".desc")) {
 				// Each entry is a small piece of a row: the gutter bar, the row's pale wash, the word.
 				val color = manualStatusColor(status)
-				Row(Modifier.height(18.dp).background(color.copy(alpha = 0.08f)), verticalAlignment = Alignment.CenterVertically) {
-					Box(Modifier.width(3.dp).fillMaxHeight().background(color))
-					Text(tr(status.labelKey), style = typography.caption.copy(fontSize = 10.sp), color = colors.textMuted, maxLines = 1,
-						modifier = Modifier.padding(start = 6.dp, end = 7.dp))
+				Row(
+					Modifier.height(18.dp).clip(RoundedCornerShape(3.dp)).background(color.copy(alpha = 0.14f)),
+					verticalAlignment = Alignment.CenterVertically,
+				) {
+					Text(
+						tr(status.labelKey),
+						style = typography.caption.copy(fontSize = 10.sp),
+						color = color,
+						maxLines = 1,
+						modifier = Modifier.padding(horizontal = 7.dp),
+					)
 				}
 			}
 		}

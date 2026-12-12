@@ -184,7 +184,14 @@ class PSD2LiveViewModel : AutoCloseable {
 			},
 		)
 	}
-	internal val textureEnhance by lazy { TextureEnhanceController(scope = scope) }
+	internal val textureEnhance by lazy {
+		TextureEnhanceController(
+			scope = scope,
+			emitAppLog = { message, level, tag ->
+				addLog(message, level = level, source = LogSource.SYSTEM, tag = tag)
+			},
+		)
+	}
     /** Transient hover input; changing it invalidates the canvas without writing document state. */
     private var parameterSnapshotHover by mutableStateOf<ParameterSnapshotPreview?>(null)
 
@@ -7271,21 +7278,26 @@ class PSD2LiveViewModel : AutoCloseable {
 		updateState { it.copy(svgSplitRequest = null) }
 	}
 
-	/** Opens the unified Texture Upscaling / Asset Bridge modal prefilled with [enhanceScope]. */
+	/** Opens the unified Texture Upscaling / Asset Bridge workspace tab prefilled with [enhanceScope]. */
 	fun openTextureEnhance(
 		enhanceScope: io.github.psd2live.application.assetbridge.EnhanceScope =
 			io.github.psd2live.application.assetbridge.EnhanceScope.AllBitmapLayers,
 	) {
 		val current = _state.value
 		val (layoutState, extraTags) = TextureEnhanceController.layoutStateFromUi(current) ?: return
-		textureEnhance.openSession(layoutState, extraTags, enhanceScope)
-		updateState { it.copy(textureEnhanceScope = enhanceScope) }
+		val curUi = textureEnhance.uiState.value
+		if (!curUi.runtimeInstalling && curUi.stage != TextureEnhanceStage.RUNNING) {
+			textureEnhance.openSession(layoutState, extraTags, enhanceScope)
+		}
+		showPage(AppPage.TEXTURE_ENHANCE, TEXTURE_ENHANCE_CONTENT)
 	}
 
+	/** Cancels any running enhancement/install and closes the Texture Upscaling tab. */
 	fun dismissTextureEnhance() {
 		textureEnhance.cancelRun()
 		textureEnhance.cancelInstall()
-		updateState { it.copy(textureEnhanceScope = null, focusCanvasRequest = it.focusCanvasRequest + 1) }
+		closePage(AppPage.TEXTURE_ENHANCE)
+		updateState { it.copy(focusCanvasRequest = it.focusCanvasRequest + 1) }
 	}
 
 	/** Commits approved enhanced textures in one atomic undoable workspace batch. */
@@ -7321,9 +7333,9 @@ class PSD2LiveViewModel : AutoCloseable {
 				result.fold(
 					onSuccess = {
 						updateTextureWorkspace { it.copy(revision = it.revision + 1) }
+						closePage(AppPage.TEXTURE_ENHANCE)
 						updateState {
 							it.copy(
-								textureEnhanceScope = null,
 								statusText = summary,
 								focusCanvasRequest = it.focusCanvasRequest + 1,
 							)

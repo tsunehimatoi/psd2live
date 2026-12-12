@@ -2621,9 +2621,7 @@ fun CanvasViewportComposable(
 							.frostedGlass(shape = RoundedCornerShape(io.github.psd2live.ui.theme.Corners.Panel), elevation = 2.dp, alpha = 0.82f)
 							.padding(horizontal = 10.dp, vertical = 5.dp),
 						verticalAlignment = Alignment.CenterVertically,
-						horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
 					) {
-						Box(Modifier.size(6.dp).background(colors.accent, androidx.compose.foundation.shape.CircleShape))
 						Text(
 							text = message,
 							style = typography.captionSmall,

@@ -431,6 +431,7 @@ private fun SplitInlineRow(
                                 fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Medium,
                             ),
                             color = when {
+                                invalid -> colors.error
                                 focused -> colors.selectionText
                                 item.isSelected -> colors.textPrimary
                                 else -> colors.textMuted
@@ -439,9 +440,6 @@ private fun SplitInlineRow(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
-                        if (invalid) {
-                            Box(Modifier.size(6.dp).clip(CircleShape).background(colors.error))
-                        }
                     }
                     if (groupPath.isNotBlank()) {
                         Text(

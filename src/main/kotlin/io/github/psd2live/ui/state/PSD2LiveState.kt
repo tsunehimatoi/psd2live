@@ -473,8 +473,6 @@ data class PSD2LiveState(
     val hdComparisonLayerId: String? = null,
     val svgOrderRequest: SvgOrderRequest? = null,
     val svgSplitRequest: SvgSplitRequest? = null,
-    /** Active Asset Bridge / Texture Upscaling modal scope, or null when closed. */
-    val textureEnhanceScope: io.github.psd2live.application.assetbridge.EnhanceScope? = null,
     /** The neutral export target whose dialog is open, or null. */
     val otherExportTarget: String? = null,
     val isExportingPsd: Boolean = false,
