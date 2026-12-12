@@ -460,10 +460,55 @@ internal class CanvasEditor(
 	var skeletonSelected by mutableStateOf(false)
 		private set
 
-    private var skeletonEditing by mutableStateOf(false)
-    internal var gestureSpec by mutableStateOf<io.github.psd2live.document.SkeletonSpec?>(null)
+    /**
+     * Monotonic version counter bumped on every live visual edit (drag preview, cursor, marquee, hover,
+     * skeleton edit) so [CompositedCanvas] redraws without invalidating Compose composition.
+     */
+    @Volatile var liveDrawVersion: Long = 0L
         private set
-    internal var gesturePuppet by mutableStateOf<PuppetModel?>(null)
+
+    /** True while the owning canvas viewport is actively rendering through [CompositedCanvas] on the GPU. */
+    @Volatile internal var canvasComposited: Boolean = false
+
+    private val liveDrawFallbackTick = mutableIntStateOf(0)
+
+    /** Observed inside non-composited fallback draws so software/headless rendering tracks live edits. */
+    internal fun observeLiveDrawFallback(): Int = liveDrawFallbackTick.intValue
+
+    internal fun notifyLiveDraw() {
+        liveDrawVersion++
+        if (canvasComposited && io.github.psd2live.render.SkiaGpu.hasActiveCompositor()) {
+            io.github.psd2live.render.SkiaGpu.requestAllRedraws()
+        } else {
+            liveDrawFallbackTick.intValue++
+        }
+    }
+
+    private var skeletonEditing by mutableStateOf(false)
+    internal var skeletonGestureActive by mutableStateOf(false)
+        private set
+    internal val skeletonGestureSpecChannel = kotlinx.coroutines.channels.Channel<io.github.psd2live.document.SkeletonSpec?>(
+        kotlinx.coroutines.channels.Channel.CONFLATED,
+    )
+    @Volatile private var gestureSpecBacking: io.github.psd2live.document.SkeletonSpec? = null
+    internal var gestureSpec: io.github.psd2live.document.SkeletonSpec?
+        get() = gestureSpecBacking
+        private set(value) {
+            if (gestureSpecBacking !== value) {
+                gestureSpecBacking = value
+                skeletonGestureSpecChannel.trySend(value)
+                notifyLiveDraw()
+            }
+        }
+    @Volatile private var gesturePuppetBacking: PuppetModel? = null
+    internal var gesturePuppet: PuppetModel?
+        get() = gesturePuppetBacking
+        set(value) {
+            if (gesturePuppetBacking !== value) {
+                gesturePuppetBacking = value
+                notifyLiveDraw()
+            }
+        }
     private var skeletonGestureState: String? = null
     val skeletonDraft get() = if (skeletonEditing) gestureSpec ?: committedSkeleton else null
 
@@ -641,6 +686,7 @@ internal class CanvasEditor(
         if (state.workspaceEditBusy || skeletonGestureState != null) return
         skeletonGestureState = viewModel.currentWorkspaceState()
         gestureSpec = committedSkeleton
+        skeletonGestureActive = true
     }
 
     fun endSkeletonGesture(commit: Boolean) {
@@ -649,6 +695,7 @@ internal class CanvasEditor(
         gestureSpec = null
         gesturePuppet = null
         skeletonGestureState = null
+        skeletonGestureActive = false
         if (commit && candidate != null && candidate != committedSkeleton)
             viewModel.setSkeleton(candidate, expected) { failure -> if (failure != null) error = failure }
     }
@@ -1071,16 +1118,18 @@ internal class CanvasEditor(
                 selectedLayerIds = if (id != null) emptySet() else it.selectedLayerIds)
         }
     }
-    // Hover is an input-frame detail. Keeping it on this editor prevents a mouse move in one
-    // canvas from emitting a document-wide state update and recomposing all dock panels.
-    var hoveredLayerId by mutableStateOf<String?>(null)
+    // Hover is an input-frame detail. Keeping it non-snapshot on this editor prevents a mouse move in one
+    // canvas from emitting a document-wide state update or recomposing the viewport.
+    @Volatile var hoveredLayerId: String? = null
         private set
-    var hoveredDeformerId by mutableStateOf<String?>(null)
+    @Volatile var hoveredDeformerId: String? = null
         private set
 
     private fun setHoveredItem(layerId: String?, deformerId: String?) {
-        if (hoveredLayerId != layerId) hoveredLayerId = layerId
-        if (hoveredDeformerId != deformerId) hoveredDeformerId = deformerId
+        var changed = false
+        if (hoveredLayerId != layerId) { hoveredLayerId = layerId; changed = true }
+        if (hoveredDeformerId != deformerId) { hoveredDeformerId = deformerId; changed = true }
+        if (changed) notifyLiveDraw()
     }
     var viewport: CanvasViewport? = null
     var tool by mutableStateOf(CanvasTool.SELECT)
@@ -1604,9 +1653,29 @@ internal class CanvasEditor(
     var drawingPath by mutableStateOf(false)
     var draftPathId by mutableStateOf<String?>(null)
     var draft by mutableStateOf(emptyList<Pair<Float, Float>>())
-    var cursor by mutableStateOf<Offset?>(null)
-    var marquee by mutableStateOf(emptyList<Offset>())
-    private var previewModelState by mutableStateOf<PuppetModel?>(null)
+    @Volatile private var cursorBacking: Offset? = null
+    var cursor: Offset?
+        get() = cursorBacking
+        set(value) {
+            if (cursorBacking != value) {
+                cursorBacking = value
+                notifyLiveDraw()
+            }
+        }
+    @Volatile private var marqueeBacking: List<Offset> = emptyList()
+    internal var hasMarquee by mutableStateOf(false)
+        private set
+    var marquee: List<Offset>
+        get() = marqueeBacking
+        set(value) {
+            if (marqueeBacking != value) {
+                marqueeBacking = value
+                val nonEmpty = value.isNotEmpty()
+                if (hasMarquee != nonEmpty) hasMarquee = nonEmpty
+                notifyLiveDraw()
+            }
+        }
+    @Volatile private var previewModelState: PuppetModel? = null
 
     /**
      * What the canvas shows while an edit is pending. Every tool's preview passes through here: the copies over the
@@ -1614,7 +1683,13 @@ internal class CanvasEditor(
      */
     var preview: PuppetModel?
         get() = previewModelState
-        set(value) { previewModelState = value?.let { io.github.psd2live.core.SeeThroughLayers.refresh(it, state.previewModel) } }
+        set(value) {
+            val next = value?.let { io.github.psd2live.core.SeeThroughLayers.refresh(it, state.previewModel) }
+            if (previewModelState !== next) {
+                previewModelState = next
+                notifyLiveDraw()
+            }
+        }
     var busy by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
     var space by mutableStateOf(false)
@@ -1639,8 +1714,10 @@ internal class CanvasEditor(
             }
             return stageSourcePuppet
         }
+    /** Static edit-stage puppet (non-live); safe for composition without per-drag recompositions. */
+    internal val stagePuppet: PuppetModel? get() = if (effectiveEditStage != "auto") editSource else null
     /** The renderer and tools use the same selected stage, including while no gesture is active. */
-    val displayPuppet: PuppetModel? get() = gesturePuppet ?: preview ?: if (effectiveEditStage != "auto") editSource else null
+    val displayPuppet: PuppetModel? get() = gesturePuppet ?: preview ?: stagePuppet
     fun geometryEditStages(): List<String> = if (state.previewModel?.modifierEvaluation == null) listOf("auto") else
         listOf("auto", "base", "final") + state.previewModel!!.modifierEvaluation!!.entries
             .filter { it.status == io.github.psd2live.core.modifier.ModifierStatus.ACTIVE }.map { "modifier:${it.instance.id}" }
@@ -1860,7 +1937,15 @@ internal class CanvasEditor(
      */
     private var dragIndices = emptyList<Set<Int>>()
     /** The box a drag is currently showing, in frame coordinates. Null except while a gesture is live. */
-    var currentDragBounds by mutableStateOf<BoundingBox?>(null)
+    @Volatile private var currentDragBoundsBacking: BoundingBox? = null
+    var currentDragBounds: BoundingBox?
+        get() = currentDragBoundsBacking
+        set(value) {
+            if (currentDragBoundsBacking != value) {
+                currentDragBoundsBacking = value
+                notifyLiveDraw()
+            }
+        }
 
     /**
      * The transform frame's orientation in degrees. The box is a rectangle *inside* this frame rather
@@ -1870,8 +1955,15 @@ internal class CanvasEditor(
      * Its lifetime is the tool session: switching tools (which cancels) or Escape resets it to
      * axis-aligned. Picking another object, and a gesture committing, do not.
      */
-    var frameAngle by mutableStateOf(0f)
-        private set
+    @Volatile private var frameAngleBacking: Float = 0f
+    var frameAngle: Float
+        get() = frameAngleBacking
+        private set(value) {
+            if (frameAngleBacking != value) {
+                frameAngleBacking = value
+                notifyLiveDraw()
+            }
+        }
 
     /** The frame orientation and pivot frozen at press, so a drag is measured against one frame. */
     private var frameAngleAtPress = 0f
@@ -2030,7 +2122,10 @@ internal class CanvasEditor(
      * The selection's target on the document's puppet, without the gesture in progress: for what shows what is selected
      * (status bar, tool options), which then does not read the preview a drag replaces every frame and recompose with it.
      */
-    fun selectionTarget(): CanvasTarget? = target(editSource)
+    fun selectionTarget(
+        layerId: String? = state.selectedLayerId,
+        deformerId: String? = state.selectedDeformerId,
+    ): CanvasTarget? = target(editSource, layerId, deformerId)
 
     fun target(source: PuppetModel? = preview ?: editSource, layerId: String? = state.selectedLayerId, deformerId: String? = state.selectedDeformerId): CanvasTarget? {
         // Panels can be composed before a project is loaded or while it is closing.
@@ -4165,10 +4260,10 @@ internal class CanvasEditor(
      * channel as a whole stays off unless the tab wants it or a warp is involved, so an untouched rig
      * in a tab without the option stays as clean as it was.
      */
-    fun activeWarpIds(): Set<String> {
+    fun activeWarpIds(canvasState: PSD2LiveState = state): Set<String> {
         if (skeletonSelected) return emptySet()
         val preview = drawnPreview ?: return emptySet()
-        val ids = visibleCanvasGuideIds(preview, state, warp = true)
+        val ids = visibleCanvasGuideIds(preview, canvasState, warp = true)
         // Deform and Edit draw the warp in hand on the overlay, as editable points; the guide's copy of it would
         // lie under those in other colours and sizes.
         val held = target()?.takeIf { it.kind == "warp" && (hierarchyMode == EditHierarchyMode.DEFORM || hierarchyMode == EditHierarchyMode.EDIT) }
@@ -4179,10 +4274,10 @@ internal class CanvasEditor(
      * The rotations the canvas is drawing global guides for right now.
      * [TabViewOptions.showRotation] owns the channel — hierarchy mode only seeds presets, never forces.
      */
-    fun activeRotationIds(): Set<String> {
+    fun activeRotationIds(canvasState: PSD2LiveState = state): Set<String> {
         if (skeletonSelected) return emptySet()
         val preview = drawnPreview ?: return emptySet()
-        return visibleCanvasGuideIds(preview, state, warp = false)
+        return visibleCanvasGuideIds(preview, canvasState, warp = false)
     }
 
     /**

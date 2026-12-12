@@ -42,6 +42,8 @@ import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -154,6 +156,7 @@ import io.github.psd2live.ui.state.buttonBindingOf
 import io.github.psd2live.ui.state.wheelBindingOf
 import io.github.psd2live.ui.state.TabViewOptions
 import io.github.psd2live.ui.state.TabCamera
+import io.github.psd2live.ui.state.LiveCanvasCamera
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.ui.tutorial.TutorialTargetId
@@ -161,8 +164,10 @@ import io.github.psd2live.ui.tutorial.tutorialTarget
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.selects.select
 import io.github.psd2live.rig.model.RigDeformedGeometry
 import java.awt.BasicStroke
 import java.awt.Cursor
@@ -204,13 +209,9 @@ fun CanvasViewportComposable(
     // Not keyed on [mode]: a switch between editing and preview keeps this viewport, its measured size, camera,
     // painter and caches, and the state below follows the mode instead of being built again.
     key(ownerState.projectOpenGeneration, ownerState.activeWorkspace.id, canvasId) {
-	// Hover belongs to the input session, so moving over this viewport invalidates only
-	// this viewport instead of the shared document and every docked panel.
-	val canvasState = if (mode == CanvasMode.EDIT &&
-		(editor.hoveredLayerId != null || editor.hoveredDeformerId != null)) ownerState.copy(
-		hoveredLayerId = editor.hoveredLayerId,
-		hoveredDeformerId = editor.hoveredDeformerId,
-	) else ownerState
+	// Hover belongs to the input session and is read directly during canvas draw,
+	// so pointer hover never recomposes this viewport or any docked panel.
+	val canvasState = ownerState
 	val colors = LocalToolColors.current
 	val typography = LocalToolTypography.current
 	val focusRequester = remember { FocusRequester() }
@@ -233,27 +234,8 @@ fun CanvasViewportComposable(
         !(editor.objectMode && editor.tool in SELECTION_TOOLS)
 	val dimUnselected = allowSelectionChrome && viewOptions.dimUnselected
 	val filterSelectedOnly = allowSelectionChrome && viewOptions.filterSelectedOnly
-	var zoom by remember { mutableStateOf(cameraZoom.toDouble()) }
-	var panX by remember { mutableStateOf(cameraPanX.toDouble()) }
-	var panY by remember { mutableStateOf(cameraPanY.toDouble()) }
-    var isDragging by remember { mutableStateOf(false) }
-    var cameraDirty by remember { mutableStateOf(false) }
-    LaunchedEffect(cameraZoom, cameraPanX, cameraPanY) {
-        // A camera update can arrive after a newer pointer move. The local camera owns
-        // the position during a drag; applying that older state makes the canvas jump back.
-        if (!isDragging && !cameraDirty) {
-            zoom = cameraZoom.toDouble()
-            panX = cameraPanX.toDouble()
-            panY = cameraPanY.toDouble()
-        }
-    }
-	var lastDragPos by remember { mutableStateOf(Offset.Zero) }
-	var dragStartPos by remember { mutableStateOf(Offset.Zero) }
-	// Set while a camera drag zooms (ShortcutAction.ZOOM_DRAG) rather than pans: the point it zooms about.
-	var zoomDragAnchor by remember { mutableStateOf<Offset?>(null) }
-	// The buttons that started a brush adjustment and a held temporary selection, so their own release ends them.
-	var brushAdjustButton by remember { mutableStateOf<PointerButton?>(null) }
-	var temporarySelectButton by remember { mutableStateOf<PointerButton?>(null) }
+	val camera = remember { LiveCanvasCamera(cameraZoom.toDouble(), cameraPanX.toDouble(), cameraPanY.toDouble()) }
+	val hoverCursorState = remember { mutableStateOf(Cursor.getDefaultCursor()) }
 	var showContextMenu by remember { mutableStateOf(false) }
 	var contextMenuOffset by remember { mutableStateOf(Offset.Zero) }
 	// The hit area the last preview click hit, highlighted until the next click; it fades in as other highlights do.
@@ -264,7 +246,6 @@ fun CanvasViewportComposable(
 		else { hitAlpha.snapTo(0f); hitAlpha.animateTo(1f, androidx.compose.animation.core.tween(io.github.psd2live.ui.theme.Motion.Fade,
 			easing = androidx.compose.animation.core.LinearOutSlowInEasing)) }
 	}
-	var fps by remember { mutableStateOf(0f) }
 	val fpsCounter = remember { ActualFpsCounter() }
 	// A paused preview still follows the pointer, so the frame pump must stay awake for a moment
 	// after every pointer change instead of rendering the single frame a pause asks for. A plain
@@ -274,15 +255,26 @@ fun CanvasViewportComposable(
 
     val renderKey = viewModel.canvasRenderKey(canvasId, mode)
     val frameFlow = remember(viewModel, renderKey) { viewModel.retainCanvasFrame(renderKey) }
+    val awtWindow = LocalAwtWindow.current
+    val softwareCanvas by AppSettings.softwareCanvasFlow.collectAsState()
+    val gpuPrimary by SkiaGpu.primaryFlow.collectAsState()
+    val gpuContextChanges by SkiaGpu.contextChanges.collectAsState()
+    val previewGpu = remember(gpuPrimary, gpuContextChanges, awtWindow) { SkiaGpu.of(awtWindow) }
+    val previewHole = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    val previewHoleActive = remember { mutableStateOf(false) }
+    fun setPreviewHoleActive(active: Boolean) {
+        if (previewHole.getAndSet(active) != active) {
+            javax.swing.SwingUtilities.invokeLater { previewHoleActive.value = previewHole.get() }
+        }
+    }
     DisposableEffect(viewModel, renderKey) {
         onDispose {
             viewModel.releaseRetainedCanvasFrame(renderKey)
             // Interaction state of the mode being left; the viewport itself stays.
             showContextMenu = false
-            brushAdjustButton = null
-            temporarySelectButton = null
-            zoomDragAnchor = null
-            isDragging = false
+            camera.brushAdjustButton = null
+            camera.temporarySelectButton = null
+            camera.endDrag(previewGpu, mode == CanvasMode.PREVIEW && previewHole.get())
             if (mode == CanvasMode.EDIT) {
                 editor.endTemporarySelection()
                 temporarySelectKey = null
@@ -358,7 +350,8 @@ fun CanvasViewportComposable(
         onDispose { if (timelineSkeleton && editor.poseDrag != null) editor.endPose() }
     }
     val layoutMotionPose = layoutAnimation != null && viewModel.motionEditor.clipId != null
-    val editPuppet = if (mode == CanvasMode.EDIT) editor.displayPuppet else null
+    // Live drag puppets bypass composition and are resolved directly inside the composited art draw pass.
+    val editPuppet = if (mode == CanvasMode.EDIT) editor.stagePuppet else null
     val referenceOpacityDraft by viewModel.referenceOpacityDraft.collectAsState()
     val previewModel = remember(sourcePreviewModel, editPuppet, referenceOpacityDraft) {
         sourcePreviewModel?.let { source ->
@@ -444,15 +437,16 @@ fun CanvasViewportComposable(
 		hoveredLayerId = null,
 		hoveredDeformerId = null,
 	)
-	val warpIds = if (previewModel == null) emptySet() else if (mode == CanvasMode.EDIT) editor.activeWarpIds()
+	val previewWarpIds = if (previewModel == null || mode != CanvasMode.PREVIEW) emptySet()
 		else visibleCanvasGuideIds(previewModel, guideState, warp = true)
-	val rotationIds = if (previewModel == null) emptySet() else if (mode == CanvasMode.EDIT) editor.activeRotationIds()
+	val previewRotationIds = if (previewModel == null || mode != CanvasMode.PREVIEW) emptySet()
 		else visibleCanvasGuideIds(previewModel, guideState, warp = false)
-	val viewportFor = remember(previewModel, zoom, panX, panY) {
-		val model = previewModel
+	val latestPreviewModel by rememberUpdatedState(previewModel)
+	val viewportFor: (IntSize) -> CanvasViewport = remember(camera) {
 		{ drawSize: IntSize ->
+			val model = latestPreviewModel
 			if (model == null) CanvasViewport(1.0, 0.0, 0.0, 1f, 1f)
-			else computeEditorViewport(model, drawSize, zoom, panX, panY)
+			else camera.viewport(model, drawSize)
 		}
 	}
 	val currentViewportFor by rememberUpdatedState(viewportFor)
@@ -491,15 +485,31 @@ fun CanvasViewportComposable(
 	val guideCache = remember { CanvasGuideImageCache() }
 	// The GPU renderer draws this canvas's artwork in Skia's own context when the window renders with OpenGL;
 	// the Skia painter above stays the fallback.
-	val awtWindow = LocalAwtWindow.current
-	val softwareCanvas by AppSettings.softwareCanvasFlow.collectAsState()
-	val gpuPrimary by SkiaGpu.primaryFlow.collectAsState()
-	val gpuContextChanges by SkiaGpu.contextChanges.collectAsState()
-	val previewGpu = remember(gpuPrimary, gpuContextChanges, awtWindow) { SkiaGpu.of(awtWindow) }
 	val gpuAvailable = previewGpu != null
 	// The flat GPU edit pass cannot apply a part's composite once to its whole subtree.
 	val groupedArtwork = previewModel?.rig?.puppet?.let(RigCanvasSupport::hasRenderGroups) == true
 	val gpuReady = !softwareCanvas && !sourcePixels && !groupedArtwork && gpuAvailable && !CanvasGpu.failed
+	// The GPU edit canvas and its overlay are composited together: the overlay paints over the artwork's hole.
+	val editComposited = mode == CanvasMode.EDIT && gpuReady && previewModel != null
+	SideEffect { editor.canvasComposited = editComposited }
+	fun isCameraComposited(): Boolean = if (mode == CanvasMode.EDIT) editComposited else previewHole.get()
+	val liveVersion: () -> Long = remember(viewModel, camera, editor, mode) {
+		{
+			viewModel.parameterScrubVersion + camera.version +
+				if (mode == CanvasMode.EDIT) editor.liveDrawVersion else 0L
+		}
+	}
+	val observeLiveFallback: () -> Unit = remember(camera, editor, mode) {
+		{
+			camera.observeFallback()
+			if (mode == CanvasMode.EDIT) editor.observeLiveDrawFallback()
+		}
+	}
+	LaunchedEffect(cameraZoom, cameraPanX, cameraPanY) {
+		// A camera update can arrive after a newer pointer move. The local camera owns
+		// the position during a drag; applying that older state makes the canvas jump back.
+		camera.syncFromDocument(cameraZoom, cameraPanX, cameraPanY, previewGpu, isCameraComposited())
+	}
 	// One GPU view per canvas whatever its mode: a switch keeps its meshes and page textures on the GPU.
 	val gpuKey = viewModel.canvasRenderKey(canvasId, CanvasMode.EDIT)
 	val ghostKey = "$gpuKey#snapshot"
@@ -591,27 +601,17 @@ fun CanvasViewportComposable(
 			frame,
 			informationLive,
 		)
-	val warpPose = if (mode == CanvasMode.PREVIEW)
-		informationPose(if (warpIds.isNotEmpty()) frameFlow.collectAsState().value else null) else canvasState.parameterValues
-	val warpPoints = remember(previewModel?.rig?.puppet, warpPose, warpIds) {
-		runCatching {
-			if (previewModel != null && warpIds.isNotEmpty())
-				io.github.psd2live.core.RigInformationOverlay.warpPoints(previewModel.rig.puppet, warpPose, warpIds)
-			else emptyMap()
-		}.getOrDefault(emptyMap())
-	}
-	val currentZoom by rememberUpdatedState(zoom)
-	val currentPanX by rememberUpdatedState(panX)
-	val currentPanY by rememberUpdatedState(panY)
+	val previewWarpFrame = if (mode == CanvasMode.PREVIEW && previewWarpIds.isNotEmpty()) frameFlow.collectAsState().value else null
+	val previewWarpPose = if (mode == CanvasMode.PREVIEW) informationPose(previewWarpFrame) else canvasState.parameterValues
 
 	LaunchedEffect(frameFlow) {
 		frameFlow.collect { frame ->
 			if (frame == null) {
 				fpsCounter.reset()
-				fps = 0f
+				camera.setFps(0f, previewGpu, previewHole.get())
 			} else {
 				val measured = fpsCounter.record(System.nanoTime())
-				if (measured != null) fps = measured
+				if (measured != null) camera.setFps(measured, previewGpu, previewHole.get())
 			}
 		}
 	}
@@ -630,99 +630,109 @@ fun CanvasViewportComposable(
 		pointerActivity.trySend(Unit)
 	}
 
-    fun persistCamera() {
-        if (!cameraDirty) return
-        cameraDirty = false
-        viewModel.setCanvasView(zoom.toFloat(), panX.toFloat(), panY.toFloat(), canvasId, mode)
-    }
-
-    // The document learns the camera once the wheel settles; a pan still hands it over on release.
-    // Until then the view model knows the camera too, so a mode or workspace switch carries it.
-    LaunchedEffect(zoom, panX, panY, cameraDirty, isDragging) {
-        if (cameraDirty) viewModel.notePendingCanvasCamera(canvasState.projectOpenGeneration, canvasState.activeWorkspace.id,
-            canvasId, TabCamera(zoom.toFloat(), panX.toFloat(), panY.toFloat()))
-        if (cameraDirty && !isDragging) {
-            delay(CAMERA_PERSIST_DELAY_MILLIS)
-            persistCamera()
-        }
-    }
-
-    // A workspace switch can remove this viewport before it receives Release.
-    DisposableEffect(viewModel, canvasId, canvasState.projectOpenGeneration, canvasState.activeWorkspace.id) {
-        val projectGeneration = canvasState.projectOpenGeneration
-        val workspaceId = canvasState.activeWorkspace.id
-        onDispose {
-            val current = viewModel.state.value
-            if (cameraDirty && current.projectOpenGeneration == projectGeneration && current.activeWorkspace.id == workspaceId) {
-                persistCamera()
-            }
-        }
-    }
-
-	fun resetCamera() {
-		zoom = 1.0
-		panX = 0.0
-		panY = 0.0
-        cameraDirty = false
-        viewModel.setCanvasView(zoom.toFloat(), panX.toFloat(), panY.toFloat(), canvasId, mode)
+	fun syncEditorViewport() {
+		if (mode == CanvasMode.EDIT && sized) {
+			latestPreviewModel?.let { editor.viewport = camera.viewport(it, viewSize) }
+		}
 	}
 
-    fun frameSelection() {
-        val model=previewModel ?: return
-        val viewport=computeEditorViewport(model,viewSize,zoom,panX,panY)
-        val targets=if(editor.objectMode)editor.objects.mapNotNull { editor.target(editor.model,it,null) } else listOfNotNull(editor.target())
-        val points=targets.flatMap { t -> editor.screen(t.geometry.points,t,viewport).filterIndexed { i,_ -> editor.objectMode || editor.vertices.isEmpty() || i in editor.vertices } }
-        if(points.isEmpty()) { resetCamera();return }
-        val minX=points.minOf { it.x };val maxX=points.maxOf { it.x };val minY=points.minOf { it.y };val maxY=points.maxOf { it.y }
-        val factor=minOf((viewSize.width-120*density).coerceAtLeast(50f)/(maxX-minX).coerceAtLeast(30f),(viewSize.height-140*density).coerceAtLeast(50f)/(maxY-minY).coerceAtLeast(30f))
-        val next=(zoom*factor).coerceIn(0.05,64.0)
-        val actual=next/zoom
-        panX=-((minX+maxX)/2.0-viewSize.width/2.0-panX)*actual
-        panY=-((minY+maxY)/2.0-viewSize.height/2.0-panY)*actual
-		zoom=next;cameraDirty=false;viewModel.setCanvasView(zoom.toFloat(),panX.toFloat(),panY.toFloat(), canvasId, mode)
-    }
-    LaunchedEffect(viewModel.interior.frameRequest) {
-        if(viewModel.interior.frameRequest>0 && canvasId==viewModel.state.value.activeCanvas.id) {
-            val previous=editor.objects
-            try { editor.objects=setOfNotNull(viewModel.state.value.selectedLayerId);frameSelection() } finally { editor.objects=previous }
-            viewModel.interior.frameRequest=0
-        }
-    }
+	fun notePendingCamera() {
+		viewModel.notePendingCanvasCamera(
+			canvasState.projectOpenGeneration,
+			canvasState.activeWorkspace.id,
+			canvasId,
+			camera.tabCamera(),
+		)
+	}
 
+	fun persistCamera() {
+		if (!camera.cameraDirty) return
+		camera.markClean()
+		viewModel.setCanvasView(camera.zoom.toFloat(), camera.panX.toFloat(), camera.panY.toFloat(), canvasId, mode)
+	}
 
+	// The document learns the camera once the wheel settles; a pan still hands it over on release.
+	// Until then the view model knows the camera too, so a mode or workspace switch carries it.
+	LaunchedEffect(camera) {
+		camera.persistSignal.receiveAsFlow().collectLatest {
+			delay(CAMERA_PERSIST_DELAY_MILLIS)
+			if (camera.cameraDirty && !camera.isDragging) persistCamera()
+		}
+	}
 
-    fun computeViewport(model: RigPreviewModel, width: Int, height: Int, margin: Int = 34): CanvasViewport =
-        computeEditorViewport(model,IntSize(width,height),zoom,panX,panY,margin)
+	// A workspace switch can remove this viewport before it receives Release.
+	DisposableEffect(viewModel, canvasId, canvasState.projectOpenGeneration, canvasState.activeWorkspace.id) {
+		val projectGeneration = canvasState.projectOpenGeneration
+		val workspaceId = canvasState.activeWorkspace.id
+		onDispose {
+			val current = viewModel.state.value
+			if (camera.cameraDirty && current.projectOpenGeneration == projectGeneration && current.activeWorkspace.id == workspaceId) {
+				persistCamera()
+			}
+		}
+	}
 
+	fun resetCamera() {
+		camera.setCamera(1.0, 0.0, 0.0, dirty = false, gpu = previewGpu, compositedActive = isCameraComposited())
+		syncEditorViewport()
+		viewModel.setCanvasView(1f, 0f, 0f, canvasId, mode)
+	}
+
+	fun frameSelection() {
+		val model = previewModel ?: return
+		val viewport = camera.viewport(model, viewSize)
+		val targets = if (editor.objectMode) editor.objects.mapNotNull { editor.target(editor.model, it, null) } else listOfNotNull(editor.target())
+		val points = targets.flatMap { t -> editor.screen(t.geometry.points, t, viewport).filterIndexed { i, _ -> editor.objectMode || editor.vertices.isEmpty() || i in editor.vertices } }
+		if (points.isEmpty()) { resetCamera(); return }
+		val minX = points.minOf { it.x }; val maxX = points.maxOf { it.x }; val minY = points.minOf { it.y }; val maxY = points.maxOf { it.y }
+		val factor = minOf((viewSize.width - 120 * density).coerceAtLeast(50f) / (maxX - minX).coerceAtLeast(30f), (viewSize.height - 140 * density).coerceAtLeast(50f) / (maxY - minY).coerceAtLeast(30f))
+		val next = (camera.zoom * factor).coerceIn(0.05, 64.0)
+		val actual = next / camera.zoom
+		val nextPanX = -((minX + maxX) / 2.0 - viewSize.width / 2.0 - camera.panX) * actual
+		val nextPanY = -((minY + maxY) / 2.0 - viewSize.height / 2.0 - camera.panY) * actual
+		camera.setCamera(next, nextPanX, nextPanY, dirty = false, gpu = previewGpu, compositedActive = isCameraComposited())
+		syncEditorViewport()
+		viewModel.setCanvasView(next.toFloat(), nextPanX.toFloat(), nextPanY.toFloat(), canvasId, mode)
+	}
+	LaunchedEffect(viewModel.interior.frameRequest) {
+		if (viewModel.interior.frameRequest > 0 && canvasId == viewModel.state.value.activeCanvas.id) {
+			val previous = editor.objects
+			try { editor.objects = setOfNotNull(viewModel.state.value.selectedLayerId); frameSelection() } finally { editor.objects = previous }
+			viewModel.interior.frameRequest = 0
+		}
+	}
+
+	fun computeViewport(model: RigPreviewModel, width: Int, height: Int, margin: Int = 34): CanvasViewport =
+		camera.viewport(model, IntSize(width, height), margin)
 
 	fun zoomAt(mouseX: Float, mouseY: Float, wheelDelta: Float) {
 		val model = previewModel ?: return
 		val oldViewport = computeViewport(model, viewSize.width, viewSize.height)
 		val canvasX = (mouseX - oldViewport.offsetX) / oldViewport.scale
 		val canvasY = (mouseY - oldViewport.offsetY) / oldViewport.scale
-		val nextZoom = CanvasNavigation.wheelZoom(zoom, wheelDelta)
-		if (nextZoom == zoom) return
-		zoom = nextZoom
-		val centered = computeViewport(model, viewSize.width, viewSize.height)
-		panX += mouseX - (centered.offsetX + canvasX * centered.scale)
-		panY += mouseY - (centered.offsetY + canvasY * centered.scale)
+		val nextZoom = CanvasNavigation.wheelZoom(camera.zoom, wheelDelta)
+		if (nextZoom == camera.zoom) return
+		val centered = computeEditorViewport(model, viewSize, nextZoom, camera.panX, camera.panY)
+		val nextPanX = camera.panX + mouseX - (centered.offsetX + canvasX * centered.scale)
+		val nextPanY = camera.panY + mouseY - (centered.offsetY + canvasY * centered.scale)
 		// Kept local while the wheel turns, as a pan is while it drags: writing the camera into the document on
 		// every notch recomposes every dock panel (the hierarchy tree most of all) once per notch.
-		cameraDirty = true
+		camera.setCamera(nextZoom, nextPanX, nextPanY, dirty = true, gpu = previewGpu, compositedActive = isCameraComposited())
+		syncEditorViewport()
+		notePendingCamera()
 	}
 
 	// Vsync-driven frame pump. Cubism conflates requests while busy, so the newest
 	// parameters are rendered next without building latency in a callback queue.
-    // Animated previews read the latest camera each frame. Restarting their pump for
-    // every pointer move stalls rendering and makes panning visibly trail the cursor.
-    // A live simulation needs frames like physics does, paused or not.
-    val physicsLive = (canvasState.generatePhysics && !canvasState.meshOnly) || canvasState.simulationPreviewId != null
-    // A continuous pump (playing, or paused physics) reads the latest camera and pose each frame. Restarting
-    // it for every pan step or slider sample re-requests a frame out of pace and makes a drag stutter.
-    val parameterScrubActive = viewModel.parameterScrubActive
-    val continuousPump = canvasState.animationEnabled || physicsLive || parameterScrubActive
-    val pausedCameraKey = if (continuousPump) Unit else Triple(zoom, panX, panY)
-    val pausedPoseKey = if (continuousPump) Unit else if (layoutMotionPose) canvasState.previewParameterValues else canvasState.parameterValues
+	// Animated previews read the latest camera each frame. Restarting their pump for
+	// every pointer move stalls rendering and makes panning visibly trail the cursor.
+	// A live simulation needs frames like physics does, paused or not.
+	val physicsLive = (canvasState.generatePhysics && !canvasState.meshOnly) || canvasState.simulationPreviewId != null
+	// A continuous pump (playing, or paused physics) reads the latest camera and pose each frame. Restarting
+	// it for every pan step or slider sample re-requests a frame out of pace and makes a drag stutter.
+	val parameterScrubActive = viewModel.parameterScrubActive
+	val continuousPump = canvasState.animationEnabled || physicsLive || parameterScrubActive
+	val pausedPoseKey = if (continuousPump) Unit else if (layoutMotionPose) canvasState.previewParameterValues else canvasState.parameterValues
 	// The preview's own cap paces the pump, by default none: every display refresh asks for a frame. Physics
 	// steps at the project's rate whatever this is, interpolating between its steps.
 	val pumpInterval = frameIntervalNanos(previewFrameRate)
@@ -736,27 +746,22 @@ fun CanvasViewportComposable(
 				?.takeIf { editor.layerCandidates(at, viewport).isEmpty() }
 	}
 
-	// The GPU edit canvas and its overlay are composited together: the overlay paints over the artwork's hole.
-	val editComposited = mode == CanvasMode.EDIT && gpuReady && previewModel != null
 	// Read where the canvas draws: each requested frame redraws it, and the draw runs the GPU work first. Not while
 	// the window composites the canvas's frame under its picture ([previewHole]): a frame then draws nothing here.
 	val previewTick = remember { androidx.compose.runtime.mutableIntStateOf(0) }
-	val previewHole = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
-	DisposableEffect(renderKey, previewGpu) { onDispose { previewHole.set(false); previewGpu?.hideView(renderKey) } }
+	DisposableEffect(renderKey, previewGpu) {
+		onDispose {
+			setPreviewHoleActive(false)
+			previewGpu?.hideView(renderKey)
+		}
+	}
 	val runtimeSimulates = previewBackend == io.github.psd2live.core.PreviewBackend.P2LRT && previewAdvanced &&
 		canvasState.generatePhysics && !canvasState.meshOnly
-	LaunchedEffect(renderKey, mode, previewModel, canvasState.animationEnabled, canvasState.mouseTrackingEnabled, viewSize, pausedCameraKey, pausedPoseKey, pumpInterval, physicsLive, parameterScrubActive, previewBackend, previewAdvanced, previewGpu, runtimeSimulates) {
+	LaunchedEffect(renderKey, mode, previewModel, canvasState.animationEnabled, canvasState.mouseTrackingEnabled, viewSize, pausedPoseKey, pumpInterval, physicsLive, parameterScrubActive, previewBackend, previewAdvanced, previewGpu, runtimeSimulates) {
 		if (previewModel != null && viewSize.width > 0 && viewSize.height > 0) {
 			if (mode == CanvasMode.PREVIEW) {
 				fun requestFrame(deltaTime: Float, frameNanos: Long) {
-					val sdkVp = computeCubismViewport(
-						previewModel,
-						viewSize.width,
-						viewSize.height,
-						currentZoom,
-						currentPanX,
-						currentPanY,
-					)
+					val sdkVp = camera.cubismViewport(previewModel, viewSize.width, viewSize.height)
 					viewModel.requestSdkFrame(
 						viewSize.width,
 						viewSize.height,
@@ -765,7 +770,7 @@ fun CanvasViewportComposable(
 						sdkVp.offsetY,
 						deltaTime,
 						frameNanos,
-                        viewId = renderKey,
+						viewId = renderKey,
 						gpu = previewGpu,
 					)
 					if (!previewHole.get()) previewTick.intValue++
@@ -790,38 +795,50 @@ fun CanvasViewportComposable(
 					}
 				} else if (physicsLive) {
 					// Paused with physics on: the pose the user sets swings it, so render until it comes to rest.
-					// At rest the motion clock keeps stepping physics without frames; a slider edit or the pointer
-					// moves it again, and this wakes on that without rendering in between.
+					// At rest the motion clock keeps stepping physics without frames; a slider edit, camera move,
+					// or pointer moves it again, and this wakes on that without rendering in between.
 					val started = System.nanoTime()
 					val pacer = FramePacer(pumpInterval)
 					var lastPose = viewModel.state.value.previewPanelState().parameterValues
+					var lastCameraVersion = camera.version
 					while (isActive) {
 						// p2lrt's advanced mode simulates on its own clock: it never reports rest, so it keeps rendering.
 						while (isActive && !runtimeSimulates && !viewModel.parameterScrubActive && System.nanoTime() - started > PAUSED_PHYSICS_WARMUP_NANOS && viewModel.previewSettled &&
 							System.nanoTime() - lastPointerActivityNanos.get() > PAUSED_TRACKING_SETTLE_NANOS) {
 							val pose = viewModel.state.value.previewPanelState().parameterValues
 							if (pose != lastPose) { lastPose = pose; break }
+							if (camera.version != lastCameraVersion) { lastCameraVersion = camera.version; break }
 							delay(PAUSED_PHYSICS_POLL_MILLIS)
 						}
+						lastCameraVersion = camera.version
 						val frameNanos = frame()
 						if (!pacer.due(frameNanos)) continue
 						requestFrame(0f, frameNanos)
 					}
 				} else {
+					var lastCameraVersion = camera.version
 					requestFrame(0f, System.nanoTime())
-					// Pausing stops the motion, not the follow: Cubism applies the pointer's look
-					// offsets without advancing the clock, and the UI eases them in over ~0.5s. So
-					// render until that settle window closes instead of the single frame a pause
-					// used to ask for, which froze the pose mid-turn. Sleeping on the channel keeps
-					// an untouched preview from waking up every vsync.
-					while (isActive && canvasState.mouseTrackingEnabled) {
-						pointerActivity.receive()
+					// Pausing stops the motion, not the follow or camera navigation: Cubism applies the pointer's
+					// look offsets without advancing the clock, and panning/zooming while paused needs immediate
+					// frames without restarting this coroutine. Sleeping on channels keeps an untouched preview idle.
+					while (isActive) {
+						if (camera.version == lastCameraVersion) {
+							select<Unit> {
+								camera.cameraActivity.onReceive { }
+								if (canvasState.mouseTrackingEnabled) {
+									pointerActivity.onReceive { }
+								}
+							}
+						}
 						val pacer = FramePacer(pumpInterval)
-						while (isActive &&
-							System.nanoTime() - lastPointerActivityNanos.get() <= PAUSED_TRACKING_SETTLE_NANOS
-						) {
+						while (isActive) {
+							val cameraChanged = camera.version != lastCameraVersion
+							val trackingActive = canvasState.mouseTrackingEnabled &&
+								System.nanoTime() - lastPointerActivityNanos.get() <= PAUSED_TRACKING_SETTLE_NANOS
+							if (!cameraChanged && !trackingActive) break
 							val frameNanos = frame()
-							if (!pacer.due(frameNanos)) continue
+							if (!cameraChanged && !pacer.due(frameNanos)) continue
+							lastCameraVersion = camera.version
 							requestFrame(0f, frameNanos)
 						}
 					}
@@ -1163,8 +1180,42 @@ fun CanvasViewportComposable(
 		}
 	}
 
+	fun resolveCanvasCursor(): Cursor = when {
+		(guideDrag.draft ?: guideDrag.hovered) != null -> Cursor.getPredefinedCursor(
+			if ((guideDrag.draft ?: guideDrag.hovered)!!.vertical) Cursor.E_RESIZE_CURSOR else Cursor.N_RESIZE_CURSOR,
+		)
+		camera.isDragging && camera.zoomDragAnchor != null -> Cursor.getPredefinedCursor(Cursor.N_RESIZE_CURSOR)
+		camera.isDragging -> Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR)
+		mode == CanvasMode.EDIT && canvasState.selectedReferenceId != null -> io.github.psd2live.ui.CanvasCursors.transform(
+			if (referenceInteraction.active) referenceInteraction.activeHandle else referenceInteraction.hovered,
+			layoutReferences.firstOrNull { it.first.id == canvasState.selectedReferenceId }?.first?.rotation ?: 0f,
+		)
+		mode == CanvasMode.EDIT -> editor.activeCursor()
+		else -> Cursor.getDefaultCursor()
+	}
+	fun syncCursor() {
+		val next = resolveCanvasCursor()
+		if (hoverCursorState.value !== next) hoverCursorState.value = next
+	}
+	LaunchedEffect(
+		mode,
+		editor.tool,
+		editor.hierarchyMode,
+		editor.space,
+		editor.altHeld,
+		editor.inGesture,
+		canvasState.selectedReferenceId,
+		layoutReferences,
+	) {
+		syncCursor()
+	}
+
+	CanvasCursorHost(
+		cursorState = hoverCursorState,
+		modifier = modifier.fillMaxSize(),
+	) {
 	Box(
-		modifier = modifier
+		modifier = Modifier
 			.fillMaxSize()
 			.tutorialTarget(TutorialTargetId.CANVAS_VIEWPORT)
 			// clipToBounds() is a graphics layer. On a dock resize that layer's picture keeps the
@@ -1178,10 +1229,9 @@ fun CanvasViewportComposable(
                 else {
                     editor.endTemporarySelection()
                     temporarySelectKey = null
-                    temporarySelectButton = null
-                    brushAdjustButton = null
-                    isDragging = false
-                    zoomDragAnchor = null
+                    camera.temporarySelectButton = null
+                    camera.brushAdjustButton = null
+                    camera.endDrag(previewGpu, isCameraComposited())
                     persistCamera()
                     if (mode == CanvasMode.EDIT) {
                         editor.altHeld = false
@@ -1189,6 +1239,7 @@ fun CanvasViewportComposable(
                         if (editor.inGesture) editor.cancel()
                         if (editor.adjustingBrush) editor.endBrushAdjust(cancel = false)
                     }
+                    syncCursor()
                 }
             }
 			.focusable()
@@ -1198,6 +1249,7 @@ fun CanvasViewportComposable(
 				if (origin != canvasOrigin) canvasOrigin = origin
 			}
 			.onKeyEvent { event ->
+                try {
                 // Match release by the physical key even if modifiers changed while it was held.
                 if (event.type == KeyEventType.KeyUp && event.key == temporarySelectKey) {
                     temporarySelectKey = null
@@ -1241,19 +1293,12 @@ fun CanvasViewportComposable(
 				if (event.type != KeyEventType.KeyDown)
 					return@onKeyEvent action == ShortcutAction.FRAME_VIEW || action == ShortcutAction.RESET_CAMERA
 				runCanvasCommand(action, event.isShiftPressed, wheel = false)
+                } finally {
+                    syncCursor()
+                }
 			}
-			.pointerHoverIcon(PointerIcon(when {
-                (guideDrag.draft ?: guideDrag.hovered) != null -> Cursor.getPredefinedCursor(
-                    if ((guideDrag.draft ?: guideDrag.hovered)!!.vertical) Cursor.E_RESIZE_CURSOR else Cursor.N_RESIZE_CURSOR)
-                isDragging && zoomDragAnchor != null -> Cursor.getPredefinedCursor(Cursor.N_RESIZE_CURSOR)
-                isDragging -> Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR)
-                mode == CanvasMode.EDIT && canvasState.selectedReferenceId != null -> io.github.psd2live.ui.CanvasCursors.transform(
-                    if (referenceInteraction.active) referenceInteraction.activeHandle else referenceInteraction.hovered,
-                    layoutReferences.firstOrNull { it.first.id == canvasState.selectedReferenceId }?.first?.rotation ?: 0f)
-                mode == CanvasMode.EDIT -> editor.activeCursor()
-                else -> Cursor.getDefaultCursor()
-            }))
 			.onPointerEvent(PointerEventType.Press) { event ->
+                try {
 				if (
 					mode == CanvasMode.EDIT &&
 						viewModel.interior.poseTarget != null &&
@@ -1303,26 +1348,28 @@ fun CanvasViewportComposable(
                 // what it is doing.
                 // A press of the button already latched means its release never reached us; the stale gesture
                 // would otherwise refuse the new one and keep steering the old axis from the old anchor.
-                if (mode == CanvasMode.EDIT && editor.adjustingBrush && (event.button == brushAdjustButton || brushAdjustButton == null)) {
-                    brushAdjustButton = null
+                if (mode == CanvasMode.EDIT && editor.adjustingBrush && (event.button == camera.brushAdjustButton || camera.brushAdjustButton == null)) {
+                    camera.brushAdjustButton = null
                     editor.endBrushAdjust(cancel = false)
                 }
                 if (mode == CanvasMode.EDIT && previewModel != null &&
                     (gesture == ShortcutAction.BRUSH_ADJUST_DRAG || gesture == ShortcutAction.BRUSH_ADJUST_ALT_DRAG) &&
-                    !isDragging && !editor.inGesture &&
+                    !camera.isDragging && !editor.inGesture &&
                     editor.beginBrushAdjust(change.position, shift = gesture == ShortcutAction.BRUSH_ADJUST_ALT_DRAG)
                 ) {
-                    brushAdjustButton = event.button
+                    camera.brushAdjustButton = event.button
                     showContextMenu = false
                     change.consume(); return@onPointerEvent
                 }
                 // The pan gesture (the middle button by default) or Space + left drag pans; the zoom gesture
                 // zooms about the press point as the pointer moves up and down.
                 if (gesture == ShortcutAction.ZOOM_DRAG || CanvasNavigation.pans(gesture, event.button, mode == CanvasMode.EDIT && editor.space)) {
-                    isDragging = true
-                    zoomDragAnchor = if (gesture == ShortcutAction.ZOOM_DRAG) change.position else null
-                    lastDragPos = change.position
-                    dragStartPos = change.position
+                    camera.beginDrag(
+                        pos = change.position,
+                        zoomAnchor = if (gesture == ShortcutAction.ZOOM_DRAG) change.position else null,
+                        gpu = previewGpu,
+                        compositedActive = isCameraComposited(),
+                    )
                     change.consume()
                     return@onPointerEvent
                 }
@@ -1332,7 +1379,7 @@ fun CanvasViewportComposable(
                 val command = if (canvasState.keyCapture == null) canvasState.keymap.mouseCommand(pressed, ShortcutScope.CANVAS) else null
                 if (command == ShortcutAction.TEMPORARY_SELECT) {
                     if (mode == CanvasMode.EDIT && !canvasState.workspaceEditBusy && editor.beginTemporarySelection())
-                        temporarySelectButton = event.button
+                        camera.temporarySelectButton = event.button
                     change.consume(); return@onPointerEvent
                 }
                 if (command != null && runCanvasCommand(command, event.keyboardModifiers.isShiftPressed, wheel = false)) {
@@ -1341,7 +1388,7 @@ fun CanvasViewportComposable(
                 // A right press that starts no gesture and fires no bound command opens the mode/tool context menu
                 // (parameters + topology/paint actions).
                 if (mode == CanvasMode.EDIT && previewModel != null && event.button == PointerButton.Secondary &&
-                    gesture == null && !isDragging && !editor.inGesture && !editor.adjustingBrush &&
+                    gesture == null && !camera.isDragging && !editor.inGesture && !editor.adjustingBrush &&
                     viewModel.swingSession == null && (selectedReference() != null || referenceAt(change.position) != null || canvasContextMenuHasContent(editor))
                 ) {
                     referenceAt(change.position)?.let { viewModel.selectReference(it.id, canvasId, canvasState.activeWorkspace.id) }
@@ -1379,17 +1426,23 @@ fun CanvasViewportComposable(
                     }
                 }
 				if (event.button == PointerButton.Primary) {
-					isDragging = true
-					zoomDragAnchor = null
-					lastDragPos = change.position
-					dragStartPos = change.position
+					camera.beginDrag(
+						pos = change.position,
+						zoomAnchor = null,
+						gpu = previewGpu,
+						compositedActive = isCameraComposited(),
+					)
 					// Pressing deliberately leaves the look alone. It used to hand the pointer back
 					// to the idle pose, which snapped the character's head to neutral on every click
 					// and on the first frame of every pan; the follow already freezes on its own
 					// while a drag is in flight, and Exit is what returns the pose to rest.
 				}
+                } finally {
+                    syncCursor()
+                }
 			}
 			.onPointerEvent(PointerEventType.Release) { event ->
+                try {
 				val change = event.changes.firstOrNull()
                 if (timelineSkeleton && editor.poseDrag != null && !event.buttons.isPrimaryPressed) {
                     editor.endPose()
@@ -1407,23 +1460,23 @@ fun CanvasViewportComposable(
                 }
                 // Must be tested before the consumed check below, and the button test is load-bearing: a release of
                 // another button during an adjustment has to fall through to the pan-end block, otherwise
-                // isDragging stays true and the canvas pans forever.
+                // camera.isDragging stays true and the canvas pans forever.
                 // Alt-modified releases can arrive without the button that was pressed, so a release that leaves no
                 // button held ends the adjustment as well.
                 if (mode == CanvasMode.EDIT && editor.adjustingBrush &&
-                    (event.button == brushAdjustButton || !event.buttons.areAnyPressed)
+                    (event.button == camera.brushAdjustButton || !event.buttons.areAnyPressed)
                 ) {
-                    brushAdjustButton = null
+                    camera.brushAdjustButton = null
                     editor.endBrushAdjust(cancel = false)
                     return@onPointerEvent
                 }
-                if (temporarySelectButton != null && event.button == temporarySelectButton) {
-                    temporarySelectButton = null
+                if (camera.temporarySelectButton != null && event.button == camera.temporarySelectButton) {
+                    camera.temporarySelectButton = null
                     editor.endTemporarySelection()
                     return@onPointerEvent
                 }
-                if(change?.isConsumed==true && (mode != CanvasMode.EDIT || !editor.inGesture) && !isDragging) return@onPointerEvent
-                if(mode == CanvasMode.EDIT && previewModel != null && event.button == PointerButton.Primary && !isDragging) {
+                if(change?.isConsumed==true && (mode != CanvasMode.EDIT || !editor.inGesture) && !camera.isDragging) return@onPointerEvent
+                if(mode == CanvasMode.EDIT && previewModel != null && event.button == PointerButton.Primary && !camera.isDragging) {
                     editorGuard {
                         editor.release()
                         editor.finishSelection(computeViewport(previewModel,viewSize.width,viewSize.height))
@@ -1431,24 +1484,26 @@ fun CanvasViewportComposable(
                     return@onPointerEvent
                 }
                 // A click on the preview, not a drag: hit-test it as the runtime would, to check the hit areas.
-                if (mode == CanvasMode.PREVIEW && isDragging && zoomDragAnchor == null && event.button == PointerButton.Primary &&
-                    change != null && (change.position - dragStartPos).getDistance() <= HIT_CLICK_SLOP * density && previewModel != null &&
+                if (mode == CanvasMode.PREVIEW && camera.isDragging && camera.zoomDragAnchor == null && event.button == PointerButton.Primary &&
+                    change != null && (change.position - camera.dragStartPos).getDistance() <= HIT_CLICK_SLOP * density && previewModel != null &&
                     canvasState.rigEdits.hitAreas.isNotEmpty()) {
                     val viewport = currentViewportFor(viewSize)
                     val geometry = RigCanvasSupport.evaluate(previewModel, informationPose(frameFlow.value))
                     hitShown = viewModel.previewHitTest(previewModel, geometry, viewport.canvasX(change.position.x).toFloat(),
                         -viewport.canvasY(change.position.y).toFloat())
                 }
-                if (isDragging) {
-					isDragging = false
-					zoomDragAnchor = null
+                if (camera.endDrag(previewGpu, isCameraComposited())) {
 					persistCamera()
 				}
+                } finally {
+                    syncCursor()
+                }
 			}
 			.onPointerEvent(PointerEventType.Exit) {
+                try {
                 // Releasing the right button outside the window may never route a Release back here.
 				if (mode == CanvasMode.EDIT && editor.adjustingBrush) {
-					brushAdjustButton = null
+					camera.brushAdjustButton = null
 					editor.endBrushAdjust(cancel = false)
 				}
 				if (mode == CanvasMode.EDIT) editor.clearHover()
@@ -1457,8 +1512,12 @@ fun CanvasViewportComposable(
 					// One last frame puts the pose back to neutral now that the look is gone.
 					notePointerActivity()
 				}
+                } finally {
+                    syncCursor()
+                }
 			}
 			.onPointerEvent(PointerEventType.Move) { event ->
+                try {
 				if (
 					mode == CanvasMode.EDIT &&
 						viewModel.interior.acceptsMouse(canvasState) &&
@@ -1502,7 +1561,7 @@ fun CanvasViewportComposable(
                 // The key latch misses a release that lands elsewhere (Alt+Tab, a swallowed key-up) and
                 // would leave every paint tool picking; the pointer's own modifiers are the truth.
                 if (mode == CanvasMode.EDIT) editor.altHeld = event.keyboardModifiers.isAltPressed
-                if (mode == CanvasMode.EDIT && previewModel != null && !isDragging) {
+                if (mode == CanvasMode.EDIT && previewModel != null && !camera.isDragging) {
                     if (guideDrag.active && !event.buttons.isPrimaryPressed) guideRelease()
                     if (guideMove(change.position, event.keyboardModifiers.isShiftPressed, event.keyboardModifiers.isAltPressed)) {
                         change.consume(); return@onPointerEvent
@@ -1522,7 +1581,7 @@ fun CanvasViewportComposable(
                     // A move with no button held after a missed release closes the gesture instead of
                     // retuning the brush from a stale anchor.
                     if (editor.adjustingBrush && !event.buttons.areAnyPressed) {
-                        brushAdjustButton = null
+                        camera.brushAdjustButton = null
                         editor.endBrushAdjust(cancel = false)
                     }
                     editorGuard {
@@ -1536,25 +1595,29 @@ fun CanvasViewportComposable(
                         )
                     }
                 }
-                if (isDragging) {
-					val delta = change.position - lastDragPos
-					val anchor = zoomDragAnchor
+                if (camera.isDragging) {
+					val delta = change.position - camera.lastDragPos
+					val anchor = camera.zoomDragAnchor
 					if (anchor != null) {
 						// Up zooms in, as the wheel turned away does; one notch per ZOOM_DRAG_NOTCH_PX.
 						if (delta.y != 0f) zoomAt(anchor.x, anchor.y, delta.y / (ZOOM_DRAG_NOTCH_PX * density))
 					} else if (delta != Offset.Zero) {
-						panX += delta.x
-						panY += delta.y
-                        cameraDirty = true
-                    }
-					lastDragPos = change.position
+						if (camera.panBy(delta.x.toDouble(), delta.y.toDouble(), previewGpu, isCameraComposited())) {
+							syncEditorViewport()
+							notePendingCamera()
+						}
+					}
+					camera.lastDragPos = change.position
 				}
-				if (!isDragging && mode == CanvasMode.PREVIEW && canvasState.mouseTrackingEnabled) {
+				if (!camera.isDragging && mode == CanvasMode.PREVIEW && canvasState.mouseTrackingEnabled) {
 					val normX = ((change.position.x - viewSize.width * 0.5f) / (viewSize.width * 0.5f).coerceAtLeast(1f)).coerceIn(-1f, 1f)
 					val normY = ((change.position.y - viewSize.height * 0.5f) / (viewSize.height * 0.5f).coerceAtLeast(1f)).coerceIn(-1f, 1f)
 					viewModel.updatePointer(normX, normY, renderKey)
 					notePointerActivity()
 				}
+                } finally {
+                    syncCursor()
+                }
 			}
 			.onPointerEvent(PointerEventType.Scroll) { event ->
 				val change = event.changes.firstOrNull() ?: return@onPointerEvent
@@ -1582,11 +1645,22 @@ fun CanvasViewportComposable(
                 zoomAt(change.position.x, change.position.y, delta)
 			},
 	) {
+		val liveModelMemo = remember { LiveModelMemo() }
+		val descendantLayersMemo = remember { DescendantLayersMemo() }
+		val selectionBoundsMemo = remember { SelectionBoundsMemo() }
+		val warpPointsMemo = remember { WarpPointsMemo() }
+		val renderSnapshotMemo = remember { RenderSnapshotMemo() }
+		val artworkDrawListMemo = remember { ArtworkDrawListMemo() }
+		val meshWireframeMemo = remember { MeshWireframeMemo() }
+		val rigGuidesMemo = remember { RigGuidesMemo() }
+		val rulerLabelCache = remember { RulerLabelCache() }
+		val previewHoleHolder = remember { PreviewHoleHolder() }
 		// The edit canvas is drawn by the window compositor under its picture when it composites: a pose, a hover or
 		// a dragged point then records this canvas and its overlay again, not the whole window.
 		if (mode == CanvasMode.EDIT && previewModel != null) {
 			CompositedCanvas(Modifier.fillMaxSize(), previewGpu, "$gpuKey/reference-background", editComposited, canvasOriginState,
-				order = -1, layer = gpuKey) {
+				order = -1, layer = gpuKey, liveVersion = liveVersion) {
+				if (!editComposited) observeLiveFallback()
 				when (background.kind) {
 					// One cached texture fill replaces thousands of per-frame checkerboard draw calls.
 					CanvasBackgroundKind.CHECKER -> drawRect(brush = checkerboardBrush)
@@ -1602,18 +1676,84 @@ fun CanvasViewportComposable(
 		}
 		CompositedCanvas(Modifier.fillMaxSize(), previewGpu, "$gpuKey/art", editComposited, canvasOriginState,
 			clear = mode != CanvasMode.EDIT, layer = gpuKey,
-			liveVersion = if (mode == CanvasMode.EDIT) viewModel::parameterScrubVersion else null) {
+			liveVersion = if (mode == CanvasMode.EDIT) liveVersion else null) {
 			// Same placement read as the mesh overlay, so both pictures invalidate together.
 			canvasOrigin.x
 			val w = size.width.toInt().coerceAtLeast(1)
 			val h = size.height.toInt().coerceAtLeast(1)
 
-			val model = previewModel
-			if (model == null) {
+			val baseModel = previewModel
+			if (baseModel == null) {
 				// The welcome surface is an application page, not a transparent artwork canvas.
 				drawRect(color = colors.windowBackground)
 				return@CompositedCanvas
 			}
+			val livePuppet = if (mode == CanvasMode.EDIT) editor.displayPuppet else null
+			val model = if (livePuppet != null && livePuppet !== baseModel.rig.puppet) {
+				liveModelMemo.model(baseModel, livePuppet)
+			} else {
+				baseModel
+			}
+
+			val informationNames = viewOptions.warpShowNames
+			val informationIndices = viewOptions.warpShowIndices
+			val informationSelectedOnly = filterSelectedOnly
+			val selectedLayerId = if (allowSelectionChrome) canvasState.selectedLayerId else null
+			val selectedDeformerId = if (allowSelectionChrome) canvasState.selectedDeformerId else null
+			val hasActiveSelection = selectedLayerId != null || selectedDeformerId != null
+			val isDimmingActive = dimUnselected && hasActiveSelection
+
+			// Hover annotation: a wash over the artwork in the component's own colour, not a box around
+			// it. A deformer owns no texture of its own, so previewing one lights up everything it
+			// deforms — which is exactly what the deformer is.
+			val hoveredLayerId = if (allowSelectionChrome) (editor.hoveredLayerId ?: canvasState.hoveredLayerId) else null
+			val hoveredDeformerId = if (allowSelectionChrome) (editor.hoveredDeformerId ?: canvasState.hoveredDeformerId) else null
+
+			val nativeFrame = frameFlow.value
+			// The preview runtimes' GPU work for this frame runs here, in the window's Skia context, so the
+			// texture drawn below is the frame just requested.
+			previewTick.intValue
+			val previewDrawn = if (mode == CanvasMode.PREVIEW) previewGpu?.takeIf { it.valid() }?.let { gpu -> gpu.drain(); gpu.resources.frame(renderKey) } else null
+			// Path guides never paint outside the Edit tab (see 3e), so they cannot force the
+			// preview off its native SDK frame.
+			val canUseNativeSdk = mode == CanvasMode.PREVIEW &&
+				canvasState.layerVisibility.isEmpty() && canvasState.deformerVisibility.isEmpty() &&
+				previewWarpIds.isEmpty() && previewRotationIds.isEmpty() && !showMesh && !informationSelectedOnly && showTexture &&
+				!isDimmingActive &&
+				hoveredLayerId == null && hoveredDeformerId == null &&
+				(!showSelectionBounds || !hasActiveSelection) &&
+				canvasState.drawOrderOverrides.isEmpty() && simulated == null && simulationOverlay == null &&
+				nativeFrame != null && previewDrawn != null &&
+				previewDrawn.width == w && previewDrawn.height == h
+
+			// A snapshot hover temporarily replaces the current model, including its guides and paint tiles.
+			val composited = previewGpu?.takeIf { it.composited.value && it.compositing }
+			if (canUseNativeSdk && snapshotGeometry == null && composited != null) {
+				// The window draws this view's frames under its picture, each frame, through a hole cut here;
+				// background, boundary, and live camera transform are computed dynamically inside paint so
+				// pan/zoom never invalidates Compose's cached window picture.
+				val wasHole = previewHole.get()
+				setPreviewHoleActive(true)
+				previewHoleHolder.updateAndShow(
+					gpu = composited,
+					viewId = renderKey,
+					forceShow = !wasHole,
+					camera = camera,
+					model = model,
+					background = background,
+					checkerboardBrush = checkerboardBrush,
+					solidBackground = solidBackground,
+					drawDensity = androidx.compose.ui.unit.Density(density, fontScale),
+					drawDirection = layoutDirection,
+					holeSize = size,
+					presentationOrigin = canvasOrigin,
+				)
+				drawRect(Color.Transparent, blendMode = BlendMode.Clear)
+				return@CompositedCanvas
+			}
+
+			// Non-composited fallback (software Edit, non-hole Preview, snapshot): subscribe to live camera/editor ticks.
+			if (!editComposited) observeLiveFallback()
 
 			if (mode != CanvasMode.EDIT) when (background.kind) {
 				// One cached texture fill replaces thousands of per-frame checkerboard draw calls.
@@ -1628,7 +1768,7 @@ fun CanvasViewportComposable(
 			val viewport = computeViewport(model, w, h)
 			// While the camera pans, cached passes are drawn shifted rather than drawn again every step;
 			// the pan's release draws them once more at the final camera.
-			val panning = isDragging
+			val panning = camera.isDragging
 			fun panShift(key: List<Any?>): PanShift = PanShift(
 				key.map { if (it === viewport) viewport.copy(offsetX = 0.0, offsetY = 0.0) else it },
 				viewport.offsetX, viewport.offsetY, panning,
@@ -1643,20 +1783,12 @@ fun CanvasViewportComposable(
 			)
 
 			// 3. Multi-channel Rendering: Texture, Mesh, Warp
-			// The per-tab "Deformer Warp" option is authoritative here: an Edit tab shows the rig
-			// guides because its default enables them, not because the mode forces them on. Which warps
-			// that works out to is the editor's answer, asked for once and used for both the native-frame
-			// choice below and the channel itself, so the two cannot disagree about whether anything is
-			// being drawn.
-			val informationNames = viewOptions.warpShowNames
-			val informationIndices = viewOptions.warpShowIndices
-			val informationSelectedOnly = filterSelectedOnly
-			val selectedLayerId = if (allowSelectionChrome) canvasState.selectedLayerId else null
-			val selectedDeformerId = if (allowSelectionChrome) canvasState.selectedDeformerId else null
-
 			// Reference layers pinned to another keyform stay off the canvas at this pose.
 			val pinnedAway = if (mode == CanvasMode.EDIT) canvasState.pinnedAwayReferenceIds else emptySet()
 			val shownLayerIds = canvasState.effectiveVisibleLayerIds.let { if (pinnedAway.isEmpty()) it else it - pinnedAway }
+			val selectedDeformerDescendants = if (selectedDeformerId != null) {
+				descendantLayersMemo.get(model, selectedDeformerId, canvasState.hierarchyParentOverrides)
+			} else emptySet()
 			val targetVisibleLayerIds: Set<String> = when {
 				!informationSelectedOnly -> shownLayerIds
 				selectedLayerId != null -> {
@@ -1667,91 +1799,45 @@ fun CanvasViewportComposable(
 					}
 					shownLayerIds.filter { it in keep }.toSet()
 				}
-				selectedDeformerId != null -> {
-					val desc = descendantLayerIds(model, selectedDeformerId, canvasState.hierarchyParentOverrides)
-					shownLayerIds.filter { it in desc }.toSet()
-				}
+				selectedDeformerId != null -> shownLayerIds.filter { it in selectedDeformerDescendants }.toSet()
 				else -> shownLayerIds
 			}
 
-			val hasActiveSelection = selectedLayerId != null || selectedDeformerId != null
 			val highlightedLayerIds: Set<String>? = when {
-                mode==CanvasMode.EDIT && editor.objectMode && editor.objects.isNotEmpty() -> editor.objects
+				mode == CanvasMode.EDIT && editor.objectMode && editor.objects.isNotEmpty() -> editor.objects
 				mode == CanvasMode.EDIT && editor.hierarchyMode == EditHierarchyMode.EDIT && editor.objects.size > 1 -> editor.objects
 				selectedLayerId != null -> setOf(selectedLayerId)
-				selectedDeformerId != null -> descendantLayerIds(model, selectedDeformerId, canvasState.hierarchyParentOverrides)
+				selectedDeformerId != null -> selectedDeformerDescendants
 				else -> null
 			}
-			val isDimmingActive = dimUnselected && hasActiveSelection
 
-			// Hover annotation: a wash over the artwork in the component's own colour, not a box around
-			// it. A deformer owns no texture of its own, so previewing one lights up everything it
-			// deforms — which is exactly what the deformer is.
-			val hoveredLayerId = if (allowSelectionChrome) canvasState.hoveredLayerId else null
-			val hoveredDeformerId = if (allowSelectionChrome) canvasState.hoveredDeformerId else null
 			val hoverTintLayerIds = when {
 				hoveredLayerId != null -> setOf(hoveredLayerId)
-				hoveredDeformerId != null -> descendantLayerIds(model, hoveredDeformerId, canvasState.hierarchyParentOverrides)
+				hoveredDeformerId != null -> descendantLayersMemo.get(model, hoveredDeformerId, canvasState.hierarchyParentOverrides)
 				else -> null
 			}
 			val hoverTintColor = (hoveredLayerId ?: hoveredDeformerId)?.let { ComponentPalette.strong(it).rgb } ?: 0
 
-			val nativeFrame = frameFlow.value
+			val warpIds = if (mode == CanvasMode.EDIT) editor.activeWarpIds(canvasState) else previewWarpIds
+			val rotationIds = if (mode == CanvasMode.EDIT) editor.activeRotationIds(canvasState) else previewRotationIds
 			val informationPose = informationPose(nativeFrame)
 			val activeEditPose = if (mode == CanvasMode.EDIT && paintSession == null && viewModel.hasActiveParameterScrub())
 				viewModel.canvasPose(canvasState, livePose) else geometryPose
-			val activeEditGeometry = if (activeEditPose === geometryPose) editGeometry else null
-			val activeWarpPoints = if (mode == CanvasMode.EDIT && activeEditPose !== geometryPose && warpIds.isNotEmpty())
-				runCatching { io.github.psd2live.core.RigInformationOverlay.warpPoints(model.rig.puppet, activeEditPose, warpIds) }.getOrDefault(emptyMap())
-			else warpPoints
+			val activeEditGeometry = if (activeEditPose === geometryPose && model === baseModel) editGeometry else null
 			val activeGuidePose = if (mode == CanvasMode.PREVIEW) informationPose else activeEditPose
-			// The preview runtimes' GPU work for this frame runs here, in the window's Skia context, so the
-			// texture drawn below is the frame just requested.
-			previewTick.intValue
-			val previewDrawn = if (mode == CanvasMode.PREVIEW) previewGpu?.takeIf { it.valid() }?.let { gpu -> gpu.drain(); gpu.resources.frame(renderKey) } else null
-			// Path guides never paint outside the Edit tab (see 3e), so they cannot force the
-			// preview off its native SDK frame.
-			val canUseNativeSdk = mode == CanvasMode.PREVIEW &&
-                canvasState.layerVisibility.isEmpty() && canvasState.deformerVisibility.isEmpty() &&
-				warpIds.isEmpty() && rotationIds.isEmpty() && !showMesh && !informationSelectedOnly && showTexture &&
-				!isDimmingActive &&
-				hoveredLayerId == null && hoveredDeformerId == null &&
-				(!showSelectionBounds || !hasActiveSelection) &&
-				canvasState.drawOrderOverrides.isEmpty() && simulated == null && simulationOverlay == null &&
-				nativeFrame != null && previewDrawn != null &&
-				previewDrawn.width == w && previewDrawn.height == h
+			val warpEvalPose = if (mode == CanvasMode.PREVIEW) previewWarpPose else activeEditPose
+			val activeWarpPoints = warpPointsMemo.points(model.rig.puppet, warpEvalPose, warpIds)
 
-			// A snapshot hover temporarily replaces the current model, including its guides and paint tiles.
-			val composited = previewGpu?.takeIf { it.composited.value && it.compositing }
-			if (canUseNativeSdk && snapshotGeometry == null && composited != null) {
-				// The window draws this view's frames under its picture, each frame, through a hole cut here; what
-				// was drawn above is the hole's too. Background and boundary go with the frame.
-				previewHole.set(true)
-				val drawDensity = androidx.compose.ui.unit.Density(density, fontScale)
-				val drawDirection = layoutDirection
-				val holeSize = size
-				val boundaryOffset = Offset(viewport.offsetX.toFloat(), viewport.offsetY.toFloat())
-				val boundarySize = Size((viewport.canvasWidth * viewport.scale).toFloat(), (viewport.canvasHeight * viewport.scale).toFloat())
-				val presentationOrigin = canvasOrigin
-				composited.showView(renderKey, io.github.psd2live.render.CompositedView(presentationOrigin.x, presentationOrigin.y, holeSize.width, holeSize.height) { target, frame ->
-					androidx.compose.ui.graphics.drawscope.CanvasDrawScope().draw(drawDensity, drawDirection, target.asComposeCanvas(), holeSize) {
-						when (background.kind) {
-							CanvasBackgroundKind.CHECKER -> drawRect(brush = checkerboardBrush)
-							CanvasBackgroundKind.SOLID -> drawRect(color = solidBackground)
-							CanvasBackgroundKind.TRANSPARENT -> drawRect(color = TransparentCanvasFill, blendMode = BlendMode.Src)
-						}
-						drawRect(color = Color(198, 205, 216, 105), topLeft = boundaryOffset, size = boundarySize, style = Stroke(width = 1f))
-						frame?.let { drawGpuFrame(it, presentationOrigin = presentationOrigin) }
-					}
-				})
-				drawRect(Color.Transparent, blendMode = BlendMode.Clear)
-			} else if (canUseNativeSdk && snapshotGeometry == null && previewDrawn != null) {
-				previewHole.set(false)
+			if (canUseNativeSdk && snapshotGeometry == null && previewDrawn != null) {
+				setPreviewHoleActive(false)
 				previewGpu?.hideView(renderKey)
 				// Drawn in this draw, for this frame's request: the texture already matches the camera.
 				drawGpuFrame(previewDrawn, presentationOrigin = canvasOrigin)
 			} else if (snapshotGeometry == null) {
-				if (previewHole.getAndSet(false)) previewGpu?.hideView(renderKey)
+				if (previewHole.get()) {
+					setPreviewHoleActive(false)
+					previewGpu?.hideView(renderKey)
+				}
 				// Paint is an isolated document-canvas session: its live tiles belong only on the Edit
 				// tab, and only until Apply writes them into RigPreviewModel. The Preview tab always
 				// keeps showing the last committed atlas, never an in-progress stroke.
@@ -1762,21 +1848,22 @@ fun CanvasViewportComposable(
 				val geometry = drawnGeometry.geometry(model, activeEditGeometry,
 					if (mode == CanvasMode.EDIT) activeEditPose else informationPose, simulated)
 
-					val guideKey = listOf(
-						model, activeEditPose, activeEditGeometry, informationPose, viewport, w, h,
+					val guideContentKey = listOf(
+						model, activeEditPose, activeEditGeometry, informationPose,
 						viewOptions, warpIds, rotationIds, activeWarpPoints, targetVisibleLayerIds,
-						canvasState.selectedLayerId, canvasState.selectedDeformerId,
-						canvasState.hoveredLayerId, canvasState.hoveredDeformerId,
+						selectedLayerId, selectedDeformerId,
+						hoveredLayerId, hoveredDeformerId,
 						canvasState.hierarchyParentOverrides, editor.hierarchyMode, editor.objects,
 						editor.glueSwapped, editor.drawsTransformBox,
+						canvasState.pathShowWidth, canvasState.pathShowHardness,
 					)
+					val guideKey = guideContentKey + listOf(viewport, w, h)
 					val transformBoxOwnsSelection = mode == CanvasMode.EDIT && editor.drawsTransformBox
 					// Selection boxes are the only readers of these bounds; preview frames and unselected edits skip the
-					// full vertex scan.
+					// full vertex scan. Memoized across pan/zoom.
 					val selectionBounds = showSelectionBounds && !transformBoxOwnsSelection &&
 						(selectedLayerId != null || (mode == CanvasMode.EDIT && selectedDeformerId != null))
-					val drawableBounds = if (selectionBounds) RigCanvasSupport.boundsByDrawable(geometry) else emptyMap()
-					val deformerBounds = if (selectionBounds) RigCanvasSupport.boundsByDeformer(model, drawableBounds) else emptyMap()
+					val (drawableBounds, deformerBounds) = if (selectionBounds) selectionBoundsMemo.bounds(model, geometry) else emptyMap<String, Bounds>() to emptyMap()
 					val deformEditTarget = selectedDeformerId?.takeIf {
 						mode == CanvasMode.EDIT && showRotation && (
 							editor.hierarchyMode == EditHierarchyMode.DEFORM ||
@@ -1794,13 +1881,10 @@ fun CanvasViewportComposable(
 					// part in the tree previews its path, the instant feedback the warp channel gives.
 					val pathsShown = mode == CanvasMode.EDIT && showDeformPaths && model.rig.puppet.deformPaths.isNotEmpty()
 					val selectedPathIds: Set<String> = if (!pathsShown) emptySet() else {
-						val selectedLayerDescendants = if (selectedDeformerId != null) {
-							descendantLayerIds(model, selectedDeformerId, canvasState.hierarchyParentOverrides)
-						} else emptySet()
 						model.rig.puppet.deformPaths.filter { path ->
 							val layerId = model.rig.ownLayerIdByDrawableId[path.drawableId.raw] ?: path.drawableId.raw
 							(selectedLayerId != null && layerId == selectedLayerId) ||
-								(selectedDeformerId != null && layerId != null && layerId in selectedLayerDescendants)
+								(selectedDeformerId != null && layerId in selectedDeformerDescendants)
 						}.mapTo(HashSet()) { it.id }
 					}
 					val hoveredPathIds: Set<String> = if (!pathsShown) emptySet() else model.rig.puppet.deformPaths.filter { path ->
@@ -1812,35 +1896,41 @@ fun CanvasViewportComposable(
 					val gpuBoxGuides = gpuReady
 					fun gpuRigGuides(): List<OverlayItem> {
 						if (!gpuReady) return emptyList()
-						val guides = RigGuides(viewport)
-						val guidePose = activeGuidePose
-						if (gpuRotationGuides && globalRotationIds.isNotEmpty()) {
-							guides.rotations(io.github.psd2live.core.RigInformationOverlay.rotationNeedles(model.rig.puppet, guidePose,
-								viewport, globalRotationIds, selectedDeformerId, hoveredDeformerId, dimUnselected))
-						}
-						if (gpuBoxGuides && showSelectionBounds && !transformBoxOwnsSelection) {
-							selectedLayerId?.let { layerId ->
-								val drawableId = model.rig.ownLayerIdByDrawableId.entries.firstOrNull { it.value == layerId }?.key
-								drawableId?.let(drawableBounds::get)?.let { guides.selectionBox(it, ComponentPalette.strong(layerId).brighter()) }
+						// RigGuides outputs world-space coordinates; using a zero-offset viewport makes the
+						// result 100% invariant under pan (only depends on viewport.scale and guide content).
+						val rigGuidesKey = listOf(guideContentKey, geometry, pathIds, viewport.scale)
+						return rigGuidesMemo.items(rigGuidesKey) {
+							val scaleViewport = viewport.copy(offsetX = 0.0, offsetY = 0.0)
+							val guides = RigGuides(scaleViewport)
+							val guidePose = activeGuidePose
+							if (gpuRotationGuides && globalRotationIds.isNotEmpty()) {
+								guides.rotations(io.github.psd2live.core.RigInformationOverlay.rotationNeedles(model.rig.puppet, guidePose,
+									scaleViewport, globalRotationIds, selectedDeformerId, hoveredDeformerId, dimUnselected))
 							}
-							if (mode == CanvasMode.EDIT) selectedDeformerId?.let { defId ->
-								val def = model.rig.puppet.deformers.firstOrNull { it.id.raw == defId }
-								if (def !is io.github.psd2live.rig.model.Deformer.Warp) {
-									deformerBounds[defId]?.let { guides.selectionBox(it, ComponentPalette.strong(defId).brighter()) }
+							if (gpuBoxGuides && showSelectionBounds && !transformBoxOwnsSelection) {
+								selectedLayerId?.let { layerId ->
+									val drawableId = model.rig.ownLayerIdByDrawableId.entries.firstOrNull { it.value == layerId }?.key
+									drawableId?.let(drawableBounds::get)?.let { guides.selectionBox(it, ComponentPalette.strong(layerId).brighter()) }
+								}
+								if (mode == CanvasMode.EDIT) selectedDeformerId?.let { defId ->
+									val def = model.rig.puppet.deformers.firstOrNull { it.id.raw == defId }
+									if (def !is io.github.psd2live.rig.model.Deformer.Warp) {
+										deformerBounds[defId]?.let { guides.selectionBox(it, ComponentPalette.strong(defId).brighter()) }
+									}
 								}
 							}
+							if (gpuWarpGuides && warpIds.isNotEmpty()) {
+								val corners = RigCanvasSupport.deformerCorners(RigCanvasSupport.deformerOutlines(model.rig.puppet, activeWarpPoints), scaleViewport)
+								guides.warps(io.github.psd2live.core.RigInformationOverlay.warpLayers(model.rig.puppet, activeWarpPoints, warpIds,
+									selectedDeformerId, hoveredDeformerId, dimUnselected), corners)
+							}
+							if (pathIds.isNotEmpty()) {
+								guides.paths(io.github.psd2live.core.RigInformationOverlay.deformPathLooks(model.rig.puppet, geometry, scaleViewport,
+									pathIds, showWidth = canvasState.pathShowWidth, showHardness = canvasState.pathShowHardness,
+									selectedPathIds = selectedPathIds, hoveredPathIds = hoveredPathIds))
+							}
+							guides.items
 						}
-						if (gpuWarpGuides && warpIds.isNotEmpty()) {
-							val corners = RigCanvasSupport.deformerCorners(RigCanvasSupport.deformerOutlines(model.rig.puppet, activeWarpPoints), viewport)
-							guides.warps(io.github.psd2live.core.RigInformationOverlay.warpLayers(model.rig.puppet, activeWarpPoints, warpIds,
-								selectedDeformerId, hoveredDeformerId, dimUnselected), corners)
-						}
-						if (pathIds.isNotEmpty()) {
-							guides.paths(io.github.psd2live.core.RigInformationOverlay.deformPathLooks(model.rig.puppet, geometry, viewport,
-								pathIds, showWidth = canvasState.pathShowWidth, showHardness = canvasState.pathShowHardness,
-								selectedPathIds = selectedPathIds, hoveredPathIds = hoveredPathIds))
-						}
-						return guides.items
 					}
 
 					// 3b's choice of meshes. The GPU draws them in its frame; the Java2D guide pass draws them in software.
@@ -1923,10 +2013,14 @@ fun CanvasViewportComposable(
 								io.github.psd2live.render.PaintScene(session, session.docWidth, session.docHeight,
 									listOfNotNull(session.takeGpuUpload(full)), session.shownCorners)
 							}
-							CanvasScene(w, h, viewport, model.toRenderSnapshot(), geometry,
-								if (showTexture) ArtworkDrawList.build(model, geometry, options) else emptyList(),
-								OverlayScene(MeshWireframe.overlay(geometry, wireItems, showTexture).items + gpuRigGuides()),
-								paint)
+							CanvasScene(
+								w, h, viewport,
+								renderSnapshotMemo.snapshot(model),
+								geometry,
+								if (showTexture) artworkDrawListMemo.build(model, geometry, options) else emptyList(),
+								OverlayScene(meshWireframeMemo.items(geometry, wireItems, wireKey, showTexture) + gpuRigGuides()),
+								paint,
+							)
 						}?.let { drawGpuFrame(it) }
 					} else if (showTexture && editingPainter != null) drawIntoCanvas { target ->
 						val key = listOf(
@@ -2268,15 +2362,23 @@ fun CanvasViewportComposable(
 		}
 
         if (timelineSkeleton && sized && previewModel != null) {
-            SkeletonPoseLayer(editor, viewportFor(viewSize), passive = true)
+            SkeletonPoseLayer(
+                editor = editor,
+                viewportFor = viewportFor,
+                passive = true,
+                gpu = previewGpu,
+                gpuViewId = "$renderKey/skeleton",
+                composited = previewHoleActive.value,
+                placementOriginState = canvasOriginState,
+                liveVersion = liveVersion,
+                observeFallback = observeLiveFallback,
+            )
         }
 
 		if(mode == CanvasMode.EDIT && previewModel != null && snapshotGeometry == null && sized) {
-            val vp = viewportFor(viewSize)
-            editor.viewport = vp
+            SideEffect { syncEditorViewport() }
             CanvasEditorOverlay(
                 editor = editor,
-                viewport = vp,
                 viewportFor = viewportFor,
                 placementOrigin = canvasOrigin,
                 gpu = previewGpu,
@@ -2284,6 +2386,8 @@ fun CanvasViewportComposable(
                 gpuLayer = gpuKey,
                 composited = editComposited,
                 placementOriginState = canvasOriginState,
+                liveVersion = liveVersion,
+                observeFallback = observeLiveFallback,
                 viewModel = viewModel,
                 keymap = canvasState.keymap,
                 selectedLayerId = canvasState.selectedLayerId,
@@ -2302,7 +2406,8 @@ fun CanvasViewportComposable(
         }
 		if (mode == CanvasMode.EDIT && referencesShown) {
 			CompositedCanvas(Modifier.fillMaxSize(), previewGpu, "$gpuKey/references", editComposited, canvasOriginState,
-				order = 2, clear = false, layer = gpuKey) {
+				order = 2, clear = false, layer = gpuKey, liveVersion = liveVersion) {
+				if (!editComposited) observeLiveFallback()
 				val viewport = currentViewportFor(viewSize)
 				for ((reference, raster) in shownReferences()) if (!reference.under) drawReference(reference, referenceImage(raster), viewport)
 				val selected = shownReferences().firstOrNull { it.first.id == selectedReferenceId }?.first
@@ -2320,18 +2425,34 @@ fun CanvasViewportComposable(
 			val guidesDrawn by rememberUpdatedState(shownGuides)
 			val aidColors by rememberUpdatedState(colors)
 			val rulerLabels by rememberUpdatedState(io.github.psd2live.ui.theme.LocalToolTypography.current.monoSmall)
+			val editCompositedState by rememberUpdatedState(editComposited)
 			val drawAids: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit = remember {
 				{
 					canvasOrigin.x
-					drawCanvasAids(currentViewportFor(viewSize), aidsDrawn, guidesDrawn, guideDrag, aidColors, guideLabelMeasurer, rulerLabels)
+					if (!editCompositedState) observeLiveFallback()
+					drawCanvasAids(currentViewportFor(viewSize), aidsDrawn, guidesDrawn, guideDrag, aidColors, guideLabelMeasurer, rulerLabels, rulerLabelCache)
 				}
 			}
 			CompositedCanvas(Modifier.fillMaxSize(), previewGpu, "$gpuKey/aids", editComposited, canvasOriginState,
-				order = 3, clear = false, layer = gpuKey, onDraw = drawAids)
+				order = 3, clear = false, layer = gpuKey, liveVersion = liveVersion, onDraw = drawAids)
 		}
 		val hitArea = hitShown?.takeIf { mode == CanvasMode.PREVIEW && it in canvasState.rigEdits.hitAreas }
-		if (hitArea != null && previewModel != null)
-			HitAreaHighlight(hitArea, previewModel, frameFlow, ::informationPose, { currentViewportFor(viewSize) }, { hitAlpha.value })
+		if (hitArea != null && previewModel != null) {
+			HitAreaHighlight(
+				area = hitArea,
+				model = previewModel,
+				frames = frameFlow,
+				pose = ::informationPose,
+				viewport = { currentViewportFor(viewSize) },
+				alpha = { hitAlpha.value },
+				gpu = previewGpu,
+				gpuViewId = "$renderKey/hitarea",
+				composited = previewHoleActive.value,
+				placementOriginState = canvasOriginState,
+				cameraVersion = { camera.version },
+				observeFallback = { camera.observeFallback() },
+			)
+		}
 		if (mode == CanvasMode.PREVIEW && previewModel != null) {
 			io.github.psd2live.ui.views.simulation.SimulationPreviewObstaclesOverlay(
 				previewModel = previewModel,
@@ -2384,16 +2505,18 @@ fun CanvasViewportComposable(
 				viewModel.interior.neutralBounds != null
 		) {
 			val bounds = viewModel.interior.neutralBounds!!
-			val vp = currentViewportFor(viewSize)
 			val local = canvasState.isolatedLayerId == canvasState.selectedLayerId
-			val center =
-				if (local)
-					Offset(
-						vp.x((bounds[0] + bounds[2]) / 2).toFloat(),
-						vp.yFromWorld((bounds[1] + bounds[3]) / 2).toFloat(),
-					)
-				else Offset(viewSize.width * .5f, viewSize.height * .5f)
-			androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+			CompositedCanvas(Modifier.fillMaxSize(), previewGpu, "$gpuKey/interior-crosshair", editComposited, canvasOriginState,
+				order = 3, clear = false, layer = gpuKey, liveVersion = liveVersion) {
+				if (!editComposited) observeLiveFallback()
+				val vp = currentViewportFor(viewSize)
+				val center =
+					if (local)
+						Offset(
+							vp.x((bounds[0] + bounds[2]) / 2).toFloat(),
+							vp.yFromWorld((bounds[1] + bounds[3]) / 2).toFloat(),
+						)
+					else Offset(size.width * .5f, size.height * .5f)
 				drawLine(
 					colors.accent,
 					center - Offset(7.dp.toPx(), 0f),
@@ -2425,64 +2548,30 @@ fun CanvasViewportComposable(
 				modifier = Modifier.align(Alignment.Center),
 			)
 		} else {
-			// Floating Stats Pill Badge
-			val zoomPct = (zoom * 100).toInt()
-			val fpsStr = if (fps > 0f) "%.1f FPS · ".format(fps) else ""
-			// The reference simulation is not what exports: say so wherever it is on screen.
-			val referenceSimulation = simulated != null
-			val badgeText = when (mode) {
-				CanvasMode.PREVIEW -> when {
-					referenceSimulation -> "${fpsStr}${tr("canvas.preview.simReference", zoomPct)}"
-					sdkFrameBackend == io.github.psd2live.core.PreviewBackend.P2LRT -> "${fpsStr}${tr(
-						if (previewModel.hasRuntimePhysics) "canvas.preview.p2lrtPhysicsOn" else "canvas.preview.p2lrtPhysicsOff",
-						zoomPct,
-					)}" + when {
-						sdkFrameAdvanced -> tr("canvas.preview.advancedOn")
-						previewAdvanced -> tr(if (sdkFrameAdvancedAvailable == 0) "canvas.preview.advancedUnavailable" else "canvas.preview.advancedNeedsPhysics")
-						else -> ""
-					}
-					sdkFrameBackend != null -> "${fpsStr}${tr(
-						if (previewModel.hasRuntimePhysics) "canvas.preview.cubismPhysicsOn" else "canvas.preview.cubismPhysicsOff",
-						zoomPct,
-					)}"
-					canvasState.sdkStatus != null && canvasState.sdkStatus != "ready" -> "${fpsStr}${tr("canvas.preview.softwareFallback", zoomPct)}"
-					previewModel.hasRuntimePhysics -> "${fpsStr}${tr("canvas.preview.physicsOn", zoomPct)}"
-					else -> "${fpsStr}${tr("canvas.preview.physicsOff", zoomPct)}"
-				} + if (!referenceSimulation && canvasState.rigEdits.simEdits.any { it.enabled && it.bake == null }) tr("canvas.preview.simUnbaked") else ""
-				// The edit canvas keeps its bottom left for the tool options bar.
-				CanvasMode.EDIT -> ""
-			}
-
-			// Bottom-left: zoom/FPS/physics stats pill.
-			if (badgeText.isNotEmpty() && (mode != CanvasMode.EDIT || (editor.skeletonDraft == null && editor.placement == null && viewModel.swingSession == null))) {
-				// In the preview the pill opens the preview's settings: runtime, advanced mode and frame rate.
-				var previewMenu by remember { mutableStateOf(false) }
-				val pillHover = remember { MutableInteractionSource() }
-				val pillHovered by pillHover.collectIsHoveredAsState()
-				Box(Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 8.dp)) {
-					Box(
-						modifier = Modifier
-							.frostedGlass(
-								shape = RoundedCornerShape(6.dp),
-								isHovered = mode == CanvasMode.PREVIEW && (pillHovered || previewMenu),
-								elevation = 2.dp,
-								alpha = 0.78f,
-							)
-							.then(if (mode == CanvasMode.PREVIEW) Modifier.hoverable(pillHover)
-								.clickable(interactionSource = pillHover, indication = null) { previewMenu = !previewMenu } else Modifier)
-							.padding(horizontal = 8.dp, vertical = 4.dp),
-					) {
-						Text(
-							text = badgeText,
-							style = typography.caption.copy(fontSize = 11.sp),
-							color = if (referenceSimulation && mode == CanvasMode.PREVIEW) colors.warning else colors.textPrimary,
-						)
-					}
-					if (mode == CanvasMode.PREVIEW) {
-						PreviewSettingsMenu(previewMenu, { previewMenu = false }, previewBackend, viewModel::selectPreviewBackend,
-							previewAdvanced, previewFrameRate)
-					}
-				}
+			// Bottom-left: zoom/FPS/physics stats pill (Preview mode only; Edit keeps bottom-left for tool options).
+			if (mode == CanvasMode.PREVIEW) {
+				val badgeSpec = PreviewBadgeSpec(
+					referenceSimulation = simulated != null,
+					sdkFrameBackend = sdkFrameBackend,
+					hasRuntimePhysics = previewModel.hasRuntimePhysics,
+					sdkFrameAdvanced = sdkFrameAdvanced,
+					previewAdvanced = previewAdvanced,
+					sdkFrameAdvancedAvailable = sdkFrameAdvancedAvailable,
+					sdkStatus = canvasState.sdkStatus,
+					hasUnbakedSim = canvasState.rigEdits.simEdits.any { it.enabled && it.bake == null },
+				)
+				PreviewStatsPill(
+					camera = camera,
+					spec = badgeSpec,
+					gpu = previewGpu,
+					viewId = "$renderKey/stats-pill",
+					composited = previewHoleActive.value,
+					previewBackend = previewBackend,
+					onSelectBackend = viewModel::selectPreviewBackend,
+					previewAdvanced = previewAdvanced,
+					previewFrameRate = previewFrameRate,
+					modifier = Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 8.dp),
+				)
 			}
 			if (mode == CanvasMode.EDIT && editor.hierarchyMode == EditHierarchyMode.SKELETON && editor.committedSkeleton == null) {
 				SkeletonCreatePrompt(editor, Modifier.align(Alignment.Center))
@@ -2557,7 +2646,541 @@ fun CanvasViewportComposable(
 			)
 		}
 	}
+	}
     }
+}
+
+/** Isolates hover cursor changes into a thin composition scope so cursor transitions never recompose the canvas. */
+@Composable
+private fun CanvasCursorHost(
+	cursorState: State<Cursor>,
+	modifier: Modifier = Modifier,
+	content: @Composable BoxScope.() -> Unit,
+) {
+	Box(
+		modifier = modifier.pointerHoverIcon(PointerIcon(cursorState.value)),
+		content = content,
+	)
+}
+
+/**
+ * Owns the single registered [io.github.psd2live.render.CompositedView] for a native Preview hole.
+ * Camera pan/zoom updates read [LiveCanvasCamera] dynamically inside [paint] without re-registering the view
+ * or invalidating Compose's cached window picture.
+ */
+private class PreviewHoleHolder {
+	private val drawScope = androidx.compose.ui.graphics.drawscope.CanvasDrawScope()
+	private var camera: LiveCanvasCamera? = null
+	private var model: RigPreviewModel? = null
+	private var backgroundKind: CanvasBackgroundKind = CanvasBackgroundKind.CHECKER
+	private var checkerboardBrush: Brush? = null
+	private var solidBackground: Color = Color.Black
+	private var drawDensity: androidx.compose.ui.unit.Density = androidx.compose.ui.unit.Density(1f, 1f)
+	private var drawDirection: androidx.compose.ui.unit.LayoutDirection = androidx.compose.ui.unit.LayoutDirection.Ltr
+	private var holeSize: Size = Size.Zero
+	private var presentationOrigin: Offset = Offset.Zero
+
+	private var registeredOrigin: Offset = Offset(Float.NaN, Float.NaN)
+	private var registeredSize: Size = Size(Float.NaN, Float.NaN)
+	private var cachedView: io.github.psd2live.render.CompositedView? = null
+
+	private val paintCallback: (org.jetbrains.skia.Canvas, GpuFrame?) -> Unit = { target, frame ->
+		val cam = camera
+		val m = model
+		val sz = holeSize
+		val origin = presentationOrigin
+		if (cam != null && m != null && sz.width > 0f && sz.height > 0f) {
+			val vp = cam.viewport(m, IntSize(sz.width.toInt().coerceAtLeast(1), sz.height.toInt().coerceAtLeast(1)))
+			val boundaryOffset = Offset(vp.offsetX.toFloat(), vp.offsetY.toFloat())
+			val boundarySize = Size((vp.canvasWidth * vp.scale).toFloat(), (vp.canvasHeight * vp.scale).toFloat())
+			drawScope.draw(drawDensity, drawDirection, target.asComposeCanvas(), sz) {
+				when (backgroundKind) {
+					CanvasBackgroundKind.CHECKER -> checkerboardBrush?.let { drawRect(brush = it) }
+					CanvasBackgroundKind.SOLID -> drawRect(color = solidBackground)
+					CanvasBackgroundKind.TRANSPARENT -> drawRect(color = TransparentCanvasFill, blendMode = BlendMode.Src)
+				}
+				drawRect(
+					color = Color(198, 205, 216, 105),
+					topLeft = boundaryOffset,
+					size = boundarySize,
+					style = Stroke(width = 1f),
+				)
+				frame?.let { drawGpuFrame(it, presentationOrigin = origin) }
+			}
+		}
+	}
+
+	fun updateAndShow(
+		gpu: io.github.psd2live.render.WindowGpu,
+		viewId: String,
+		forceShow: Boolean,
+		camera: LiveCanvasCamera,
+		model: RigPreviewModel,
+		background: io.github.psd2live.ui.state.CanvasBackground,
+		checkerboardBrush: Brush,
+		solidBackground: Color,
+		drawDensity: androidx.compose.ui.unit.Density,
+		drawDirection: androidx.compose.ui.unit.LayoutDirection,
+		holeSize: Size,
+		presentationOrigin: Offset,
+	) {
+		this.camera = camera
+		this.model = model
+		this.backgroundKind = background.kind
+		this.checkerboardBrush = checkerboardBrush
+		this.solidBackground = solidBackground
+		this.drawDensity = drawDensity
+		this.drawDirection = drawDirection
+		this.holeSize = holeSize
+		this.presentationOrigin = presentationOrigin
+		val geomChanged = forceShow || cachedView == null ||
+			registeredOrigin != presentationOrigin || registeredSize != holeSize
+		if (geomChanged) {
+			registeredOrigin = presentationOrigin
+			registeredSize = holeSize
+			val view = io.github.psd2live.render.CompositedView(
+				left = presentationOrigin.x,
+				top = presentationOrigin.y,
+				width = holeSize.width,
+				height = holeSize.height,
+				paint = paintCallback,
+			)
+			cachedView = view
+			gpu.showView(viewId, view)
+		} else {
+			cachedView?.let { gpu.showView(viewId, it) }
+		}
+	}
+}
+
+private data class PreviewBadgeSpec(
+	val referenceSimulation: Boolean,
+	val sdkFrameBackend: io.github.psd2live.core.PreviewBackend?,
+	val hasRuntimePhysics: Boolean,
+	val sdkFrameAdvanced: Boolean,
+	val previewAdvanced: Boolean,
+	val sdkFrameAdvancedAvailable: Int,
+	val sdkStatus: String?,
+	val hasUnbakedSim: Boolean,
+) {
+	fun formatText(fps: Float, zoomPct: Int): String {
+		val fpsStr = if (fps > 0f) "%.1f FPS · ".format(fps) else ""
+		val core = when {
+			referenceSimulation -> "${fpsStr}${tr("canvas.preview.simReference", zoomPct)}"
+			sdkFrameBackend == io.github.psd2live.core.PreviewBackend.P2LRT -> "${fpsStr}${tr(
+				if (hasRuntimePhysics) "canvas.preview.p2lrtPhysicsOn" else "canvas.preview.p2lrtPhysicsOff",
+				zoomPct,
+			)}" + when {
+				sdkFrameAdvanced -> tr("canvas.preview.advancedOn")
+				previewAdvanced -> tr(if (sdkFrameAdvancedAvailable == 0) "canvas.preview.advancedUnavailable" else "canvas.preview.advancedNeedsPhysics")
+				else -> ""
+			}
+			sdkFrameBackend != null -> "${fpsStr}${tr(
+				if (hasRuntimePhysics) "canvas.preview.cubismPhysicsOn" else "canvas.preview.cubismPhysicsOff",
+				zoomPct,
+			)}"
+			sdkStatus != null && sdkStatus != "ready" -> "${fpsStr}${tr("canvas.preview.softwareFallback", zoomPct)}"
+			hasRuntimePhysics -> "${fpsStr}${tr("canvas.preview.physicsOn", zoomPct)}"
+			else -> "${fpsStr}${tr("canvas.preview.physicsOff", zoomPct)}"
+		}
+		return core + if (!referenceSimulation && hasUnbakedSim) tr("canvas.preview.simUnbaked") else ""
+	}
+}
+
+/** Direct Skia frostedGlass + cached TextLine painter for the live Preview stats pill. */
+private class PreviewBadgePainter : AutoCloseable {
+	private val fillPaint = org.jetbrains.skia.Paint().apply { isAntiAlias = true }
+	private val shadowPaint = org.jetbrains.skia.Paint().apply { isAntiAlias = true }
+	private val textPaint = org.jetbrains.skia.Paint().apply { isAntiAlias = true }
+	private var shadowFilter: org.jetbrains.skia.MaskFilter? = null
+	private var shadowBlurPx = -1f
+	private var font: org.jetbrains.skia.Font? = null
+	private var fontSizePx = -1f
+	private var textLine: org.jetbrains.skia.TextLine? = null
+	private var lastText: String? = null
+	private var lastFpsTenths: Int = Int.MIN_VALUE
+	private var lastZoomPct: Int = Int.MIN_VALUE
+	private var lastSpec: PreviewBadgeSpec? = null
+
+	@Volatile var hovered: Boolean = false
+	@Volatile var menuOpen: Boolean = false
+	@Volatile var lastPillWidth: Float = 0f
+	@Volatile var lastPillHeight: Float = 0f
+
+	fun draw(
+		canvas: org.jetbrains.skia.Canvas,
+		maxWidth: Float,
+		maxHeight: Float,
+		density: Float,
+		fontScale: Float,
+		fps: Float,
+		zoom: Double,
+		spec: PreviewBadgeSpec,
+		isDark: Boolean,
+		panelBg: Color,
+		textColor: Color,
+	) {
+		val targetFontPx = 11f * density * fontScale
+		val f = ensureFont(targetFontPx)
+		val fpsTenths = if (fps > 0f) (fps * 10f).roundToInt() else 0
+		val zoomPct = (zoom * 100.0).toInt()
+		if (textLine == null || fpsTenths != lastFpsTenths || zoomPct != lastZoomPct || spec != lastSpec) {
+			val text = spec.formatText(if (fpsTenths > 0) fpsTenths / 10f else 0f, zoomPct)
+			if (text != lastText || textLine == null) {
+				textLine?.close()
+				textLine = org.jetbrains.skia.TextLine.make(text, f)
+				lastText = text
+			}
+			lastFpsTenths = fpsTenths
+			lastZoomPct = zoomPct
+			lastSpec = spec
+		}
+		val line = textLine ?: return
+		val hPad = 8f * density
+		val vPad = 4f * density
+		val shadowPad = 3f * density
+		val radius = 6f * density
+		val pillW = (line.width + hPad * 2f).coerceAtMost((maxWidth - shadowPad).coerceAtLeast(1f))
+		val metrics = f.metrics
+		val lineHeight = (metrics.descent - metrics.ascent).coerceAtLeast(targetFontPx)
+		val pillH = (lineHeight + vPad * 2f).coerceAtMost((maxHeight - shadowPad).coerceAtLeast(1f))
+		lastPillWidth = pillW
+		lastPillHeight = pillH
+
+		val isHighlighted = hovered || menuOpen
+		val baseAlpha = 0.78f
+		val glassAlpha = if (isHighlighted) (baseAlpha * 1.05f).coerceAtMost(0.95f) else baseAlpha
+		val glassColor = if (isDark) {
+			panelBg.copy(alpha = glassAlpha)
+		} else {
+			panelBg.copy(alpha = (glassAlpha + 0.08f).coerceAtMost(0.96f))
+		}
+		val shadowInk = if (isDark) {
+			Color.Black.copy(alpha = 0.28f)
+		} else {
+			Color(0xFF1F2328).copy(alpha = 0.12f)
+		}
+		val blurPx = 1.5f * density
+		if (shadowFilter == null || kotlin.math.abs(blurPx - shadowBlurPx) > 0.05f) {
+			shadowFilter?.close()
+			shadowFilter = org.jetbrains.skia.MaskFilter.makeBlur(org.jetbrains.skia.FilterBlurMode.NORMAL, blurPx)
+			shadowBlurPx = blurPx
+		}
+		shadowPaint.color = shadowInk.toArgb()
+		shadowPaint.maskFilter = shadowFilter
+		canvas.drawRRect(
+			org.jetbrains.skia.RRect.makeXYWH(0f, 1f * density, pillW, pillH, radius),
+			shadowPaint,
+		)
+		fillPaint.color = glassColor.toArgb()
+		canvas.drawRRect(
+			org.jetbrains.skia.RRect.makeXYWH(0f, 0f, pillW, pillH, radius),
+			fillPaint,
+		)
+		textPaint.color = textColor.toArgb()
+		val baselineY = pillH * 0.5f - (metrics.ascent + metrics.descent) * 0.5f
+		canvas.drawTextLine(line, hPad, baselineY, textPaint)
+	}
+
+	private fun ensureFont(sizePx: Float): org.jetbrains.skia.Font {
+		val existing = font
+		if (existing != null && kotlin.math.abs(sizePx - fontSizePx) < 0.05f) return existing
+		existing?.close()
+		val created = org.jetbrains.skia.Font(LiveSkiaFonts.uiTypeface, sizePx).apply {
+			edging = org.jetbrains.skia.FontEdging.SUBPIXEL_ANTI_ALIAS
+			isSubpixel = true
+		}
+		font = created
+		fontSizePx = sizePx
+		textLine?.close()
+		textLine = null
+		return created
+	}
+
+	override fun close() {
+		textLine?.close()
+		textLine = null
+		font?.close()
+		font = null
+		shadowFilter?.close()
+		shadowFilter = null
+		fillPaint.close()
+		shadowPaint.close()
+		textPaint.close()
+	}
+}
+
+/**
+ * Bottom-left Preview stats pill (live FPS + zoom + runtime).
+ * Renders via [LiveCompositedHole] over the live Preview hole with zero Compose invalidation on FPS/zoom updates,
+ * and falls back to the standard frostedGlass Compose pill when compositing is inactive.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun PreviewStatsPill(
+	camera: LiveCanvasCamera,
+	spec: PreviewBadgeSpec,
+	gpu: io.github.psd2live.render.WindowGpu?,
+	viewId: String,
+	composited: Boolean,
+	previewBackend: io.github.psd2live.core.PreviewBackend,
+	onSelectBackend: (io.github.psd2live.core.PreviewBackend) -> Unit,
+	previewAdvanced: Boolean,
+	previewFrameRate: Int,
+	modifier: Modifier = Modifier,
+) {
+	val colors = LocalToolColors.current
+	val typography = LocalToolTypography.current
+	val density = LocalDensity.current
+	var previewMenu by remember { mutableStateOf(false) }
+	val useHole = composited && gpu != null && gpu.composited.value
+
+	Box(modifier) {
+		if (useHole) {
+			val painter = remember { PreviewBadgePainter() }
+			SideEffect {
+				if (painter.menuOpen != previewMenu) {
+					painter.menuOpen = previewMenu
+					gpu.requestRedraw()
+				}
+			}
+			val textMeasurer = rememberTextMeasurer(cacheSize = 8)
+			val captionStyle = typography.caption.copy(fontSize = 11.sp)
+			val maxTemplate = remember(spec) { spec.formatText(999.9f, 9999) }
+			val measuredMax = remember(maxTemplate, captionStyle) {
+				textMeasurer.measure(maxTemplate, captionStyle)
+			}
+			val holeWidthDp = with(density) { (measuredMax.size.width.toDp() + 28.dp).coerceAtLeast(120.dp) }
+			val holeHeightDp = with(density) { (measuredMax.size.height.toDp() + 12.dp).coerceAtLeast(24.dp) }
+			val textColor = if (spec.referenceSimulation) colors.warning else colors.textPrimary
+			val specState by rememberUpdatedState(spec)
+			val colorsState by rememberUpdatedState(colors)
+			val textColorState by rememberUpdatedState(textColor)
+			LiveCompositedHole(
+				modifier = Modifier
+					.size(holeWidthDp, holeHeightDp)
+					.onPointerEvent(PointerEventType.Move) { event ->
+						val pos = event.changes.firstOrNull()?.position ?: return@onPointerEvent
+						val inside = pos.x in 0f..painter.lastPillWidth && pos.y in 0f..painter.lastPillHeight
+						if (painter.hovered != inside) {
+							painter.hovered = inside
+							gpu.requestRedraw()
+						}
+					}
+					.onPointerEvent(PointerEventType.Exit) {
+						if (painter.hovered) {
+							painter.hovered = false
+							gpu.requestRedraw()
+						}
+					}
+					.onPointerEvent(PointerEventType.Press) { event ->
+						val change = event.changes.firstOrNull() ?: return@onPointerEvent
+						if (event.button == PointerButton.Primary &&
+							change.position.x in 0f..painter.lastPillWidth &&
+							change.position.y in 0f..painter.lastPillHeight
+						) {
+							previewMenu = !previewMenu
+							change.consume()
+						}
+					},
+				gpu = gpu,
+				viewId = viewId,
+				enabled = true,
+				order = 5,
+				clear = false,
+				closeables = painter,
+				onFallbackDraw = {},
+				onSkiaDraw = { canvas, width, height, d, fontScale ->
+					val c = colorsState
+					painter.draw(
+						canvas = canvas,
+						maxWidth = width,
+						maxHeight = height,
+						density = d,
+						fontScale = fontScale,
+						fps = camera.liveFps,
+						zoom = camera.zoom,
+						spec = specState,
+						isDark = c.isDark,
+						panelBg = c.panelBackground,
+						textColor = textColorState,
+					)
+				},
+			)
+		} else {
+			camera.observeFallback()
+			camera.observeFpsFallback()
+			val badgeText = spec.formatText(camera.liveFps, (camera.zoom * 100.0).toInt())
+			val pillHover = remember { MutableInteractionSource() }
+			val pillHovered by pillHover.collectIsHoveredAsState()
+			Box(
+				modifier = Modifier
+					.frostedGlass(
+						shape = RoundedCornerShape(6.dp),
+						isHovered = pillHovered || previewMenu,
+						elevation = 2.dp,
+						alpha = 0.78f,
+					)
+					.hoverable(pillHover)
+					.clickable(interactionSource = pillHover, indication = null) { previewMenu = !previewMenu }
+					.padding(horizontal = 8.dp, vertical = 4.dp),
+			) {
+				Text(
+					text = badgeText,
+					style = typography.caption.copy(fontSize = 11.sp),
+					color = if (spec.referenceSimulation) colors.warning else colors.textPrimary,
+				)
+			}
+		}
+		PreviewSettingsMenu(previewMenu, { previewMenu = false }, previewBackend, onSelectBackend,
+			previewAdvanced, previewFrameRate)
+	}
+}
+
+/** Caches a [RigPreviewModel] copy wrapping a live dragged [io.github.psd2live.rig.model.PuppetModel]. */
+private class LiveModelMemo {
+	private var base: RigPreviewModel? = null
+	private var puppet: io.github.psd2live.rig.model.PuppetModel? = null
+	private var cached: RigPreviewModel? = null
+
+	fun model(base: RigPreviewModel, livePuppet: io.github.psd2live.rig.model.PuppetModel): RigPreviewModel {
+		val existing = cached
+		if (existing != null && this.base === base && this.puppet === livePuppet) return existing
+		val next = base.copy(rig = base.rig.copy(puppet = livePuppet))
+		this.base = base
+		this.puppet = livePuppet
+		this.cached = next
+		return next
+	}
+}
+
+/** Caches [descendantLayerIds] across redraws when model, deformer id, and parent overrides stay identical. */
+private class DescendantLayersMemo {
+	private var model: RigPreviewModel? = null
+	private var parentOverrides: Map<String, String?>? = null
+	private val byDeformer = HashMap<String, Set<String>>(8)
+
+	fun get(model: RigPreviewModel, deformerId: String, parentOverrides: Map<String, String?>): Set<String> {
+		if (this.model !== model || this.parentOverrides != parentOverrides) {
+			this.model = model
+			this.parentOverrides = parentOverrides
+			byDeformer.clear()
+		}
+		return byDeformer.getOrPut(deformerId) { descendantLayerIds(model, deformerId, parentOverrides) }
+	}
+}
+
+/** Caches drawable and deformer selection bounds across camera pan/zoom. */
+private class SelectionBoundsMemo {
+	private var model: RigPreviewModel? = null
+	private var geometry: RigDeformedGeometry? = null
+	private var cached: Pair<Map<String, Bounds>, Map<String, Bounds>> = emptyMap<String, Bounds>() to emptyMap()
+
+	fun bounds(model: RigPreviewModel, geometry: RigDeformedGeometry): Pair<Map<String, Bounds>, Map<String, Bounds>> {
+		if (this.model === model && this.geometry === geometry) return cached
+		val drawable = RigCanvasSupport.boundsByDrawable(geometry)
+		val deformer = RigCanvasSupport.boundsByDeformer(model, drawable)
+		this.model = model
+		this.geometry = geometry
+		this.cached = drawable to deformer
+		return cached
+	}
+}
+
+/** Caches evaluated warp control points across camera pan/zoom. */
+private class WarpPointsMemo {
+	private var puppet: io.github.psd2live.rig.model.PuppetModel? = null
+	private var pose: Map<ParameterId, Float>? = null
+	private var warpIds: Set<String>? = null
+	private var points: Map<String, FloatArray> = emptyMap()
+
+	fun points(
+		puppet: io.github.psd2live.rig.model.PuppetModel,
+		pose: Map<ParameterId, Float>,
+		warpIds: Set<String>,
+	): Map<String, FloatArray> {
+		if (warpIds.isEmpty()) return emptyMap()
+		if (this.puppet === puppet && this.warpIds == warpIds && this.pose == pose) return points
+		val next = runCatching {
+			io.github.psd2live.core.RigInformationOverlay.warpPoints(puppet, pose, warpIds)
+		}.getOrDefault(emptyMap())
+		this.puppet = puppet
+		this.pose = pose
+		this.warpIds = warpIds
+		this.points = next
+		return next
+	}
+}
+
+/** Caches [RigPreviewModel.toRenderSnapshot] across pan/zoom/pose frames. */
+private class RenderSnapshotMemo {
+	private var model: RigPreviewModel? = null
+	private var snapshot: io.github.psd2live.render.RenderRigSnapshot? = null
+
+	fun snapshot(model: RigPreviewModel): io.github.psd2live.render.RenderRigSnapshot {
+		val existing = snapshot
+		if (existing != null && this.model === model) return existing
+		val next = model.toRenderSnapshot()
+		this.model = model
+		this.snapshot = next
+		return next
+	}
+}
+
+/** Caches [ArtworkDrawList.build] across pan/zoom frames. */
+private class ArtworkDrawListMemo {
+	private var model: RigPreviewModel? = null
+	private var geometry: RigDeformedGeometry? = null
+	private var options: ArtworkOptions? = null
+	private var list: List<io.github.psd2live.render.ArtworkDraw> = emptyList()
+
+	fun build(model: RigPreviewModel, geometry: RigDeformedGeometry, options: ArtworkOptions): List<io.github.psd2live.render.ArtworkDraw> {
+		if (this.model === model && this.geometry === geometry && this.options == options) return list
+		val next = ArtworkDrawList.build(model, geometry, options)
+		this.model = model
+		this.geometry = geometry
+		this.options = options
+		this.list = next
+		return next
+	}
+}
+
+/** Caches [MeshWireframe.overlay] items across pan/zoom frames. */
+private class MeshWireframeMemo {
+	private var geometry: RigDeformedGeometry? = null
+	private var wireKey: Any? = null
+	private var showTexture: Boolean = false
+	private var items: List<OverlayItem> = emptyList()
+
+	fun items(
+		geometry: RigDeformedGeometry,
+		wireItems: List<WireItem>,
+		wireKey: Any,
+		showTexture: Boolean,
+	): List<OverlayItem> {
+		if (wireItems.isEmpty()) return emptyList()
+		if (this.geometry === geometry && this.wireKey == wireKey && this.showTexture == showTexture) return items
+		val next = MeshWireframe.overlay(geometry, wireItems, showTexture).items
+		this.geometry = geometry
+		this.wireKey = wireKey
+		this.showTexture = showTexture
+		this.items = next
+		return next
+	}
+}
+
+/** Caches pan-invariant GPU rig guide [OverlayItem]s keyed by `(guideContentKey, geometry, pathIds, viewport.scale)`. */
+private class RigGuidesMemo {
+	private var key: List<Any?>? = null
+	private var cached: List<OverlayItem> = emptyList()
+
+	fun items(key: List<Any?>, build: () -> List<OverlayItem>): List<OverlayItem> {
+		if (this.key == key) return cached
+		val next = build()
+		this.key = key
+		this.cached = next
+		return next
+	}
 }
 
 /** One guide's name or point index, drawn as text over the GPU frame; [baseline] as Java2D's drawString takes it. */
@@ -2614,28 +3237,61 @@ private class DrawnGeometryMemo {
 
 /**
  * The hit area the last preview click hit, drawn over the preview as it plays: the meshes of it that count for a hit,
- * evaluated off the UI thread for each frame. A composable of its own, so the frames recompose only it.
+ * evaluated off the UI thread for each frame. Composited over the live Preview hole so pan/zoom and frame updates
+ * never invalidate Compose's cached window picture.
  */
 @Composable
-private fun HitAreaHighlight(area: io.github.psd2live.document.RigHitArea, model: RigPreviewModel,
-                             frames: kotlinx.coroutines.flow.StateFlow<io.github.psd2live.core.PreviewFrame?>,
-                             pose: (io.github.psd2live.core.PreviewFrame?) -> Map<io.github.psd2live.rig.model.ParameterId, Float>,
-                             viewport: () -> CanvasViewport, alpha: () -> Float) {
+private fun HitAreaHighlight(
+	area: io.github.psd2live.document.RigHitArea,
+	model: RigPreviewModel,
+	frames: kotlinx.coroutines.flow.StateFlow<io.github.psd2live.core.PreviewFrame?>,
+	pose: (io.github.psd2live.core.PreviewFrame?) -> Map<io.github.psd2live.rig.model.ParameterId, Float>,
+	viewport: () -> CanvasViewport,
+	alpha: () -> Float,
+	gpu: io.github.psd2live.render.WindowGpu? = null,
+	gpuViewId: String = "",
+	composited: Boolean = false,
+	placementOriginState: State<Offset> = rememberUpdatedState(Offset.Zero),
+	cameraVersion: () -> Long = { 0L },
+	observeFallback: () -> Unit = {},
+) {
 	val fill = LocalToolColors.current.accent
 	val currentPose by rememberUpdatedState(pose)
-	var drawn by remember(area, model) { mutableStateOf<Map<String, Pair<FloatArray, IntArray>>>(emptyMap()) }
+	val holder = remember(area, model) { HitAreaDrawnHolder() }
+	val fallbackTick = remember(area, model) { androidx.compose.runtime.mutableIntStateOf(0) }
+	val compositedState by rememberUpdatedState(composited)
 	LaunchedEffect(area, model, frames) {
 		frames.collectLatest { frame ->
 			val values = currentPose(frame)
-			drawn = withContext(Dispatchers.Default) {
+			val next = withContext(Dispatchers.Default) {
 				io.github.psd2live.core.RigHitAreas.drawn(listOf(area), model.rig.puppet, RigCanvasSupport.evaluateExact(model, values))
+			}
+			holder.drawn = next
+			holder.version++
+			if (compositedState && gpu != null && gpu.composited.value) {
+				gpu.requestRedraw()
+			} else {
+				fallbackTick.intValue++
 			}
 		}
 	}
-	androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+	CompositedCanvas(
+		modifier = Modifier.fillMaxSize(),
+		gpu = gpu,
+		viewId = gpuViewId,
+		enabled = composited,
+		origin = placementOriginState,
+		order = 3,
+		clear = false,
+		liveVersion = { cameraVersion() + holder.version },
+	) {
+		if (!composited) {
+			observeFallback()
+			fallbackTick.intValue
+		}
 		val view = viewport()
 		val path = androidx.compose.ui.graphics.Path()
-		for ((positions, indices) in drawn.values) {
+		for ((positions, indices) in holder.drawn.values) {
 			for (offset in 0 until indices.size - 2 step 3) {
 				val a = indices[offset]
 				// Every triangle wound the same way, so overlapping ones never cancel under the non-zero fill.
@@ -2650,6 +3306,11 @@ private fun HitAreaHighlight(area: io.github.psd2live.document.RigHitArea, model
 		}
 		drawPath(path, fill.copy(alpha = HIT_HIGHLIGHT_ALPHA * alpha()))
 	}
+}
+
+private class HitAreaDrawnHolder {
+	@Volatile var drawn: Map<String, Pair<FloatArray, IntArray>> = emptyMap()
+	@Volatile var version: Long = 0L
 }
 
 /** How far a preview press may move, in dp, and still count as a hit-test click rather than a pan. */
@@ -2768,29 +3429,6 @@ private class RepeatedImageBrush(private val image: ImageBitmap) : ShaderBrush()
 		image = image,
 		tileModeX = TileMode.Repeated,
 		tileModeY = TileMode.Repeated,
-	)
-}
-
-/**
- * The native frame's camera for the same view the edit canvas shows: one zoom and pan frame the model alike in
- * both modes, so switching between them does not resize or move it. Cubism spans the model's height over two
- * units and the shorter side of the view over two units, centred; the edit canvas fits the model inside its margin.
- */
-private fun computeCubismViewport(
-	model: RigPreviewModel,
-	width: Int,
-	height: Int,
-	zoom: Double,
-	panX: Double,
-	panY: Double,
-): CubismViewport {
-	val safeWidth = width.coerceAtLeast(1).toDouble()
-	val safeHeight = height.coerceAtLeast(1).toDouble()
-	val edit = computeEditorViewport(model, IntSize(width.coerceAtLeast(1), height.coerceAtLeast(1)), zoom, panX, panY)
-	return CubismViewport(
-		(edit.canvasHeight * edit.scale / minOf(safeWidth, safeHeight)).toFloat(),
-		(panX / (safeWidth * 0.5)).toFloat(),
-		(-panY / (safeHeight * 0.5)).toFloat(),
 	)
 }
 

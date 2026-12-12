@@ -67,9 +67,9 @@ internal fun MotionTrajectoryOverlay(
 	}
 	val path = track ?: return
 	val colors = LocalToolColors.current
-	val vp = viewport()
+	val latestViewport = androidx.compose.runtime.rememberUpdatedState(viewport)
 
-	fun DrawScope.drawTrajectoryStatic() {
+	fun DrawScope.drawTrajectoryStatic(vp: CanvasViewport) {
 		fun at(i: Int) = Offset(vp.x(path.points[i * 2]).toFloat(), vp.yFromWorld(path.points[i * 2 + 1]).toFloat())
 		val line = Path()
 		for (i in 0 until path.size) { val p = at(i); if (i == 0) line.moveTo(p.x, p.y) else line.lineTo(p.x, p.y) }
@@ -82,10 +82,11 @@ internal fun MotionTrajectoryOverlay(
 		val resources = remember { TrajectorySkiaResources() }
 		val panelBgArgb = colors.panelBackground.toSkiaArgb()
 		val accentArgb = colors.accent.toSkiaArgb()
-		val staticKey = TrajectoryStaticKey(path, vp.scale, vp.offsetX, vp.offsetY, colors)
 		fun drawTrajectory(canvas: org.jetbrains.skia.Canvas, width: Float, height: Float, d: Float, fs: Float) {
+			val vp = latestViewport.value()
+			val staticKey = TrajectoryStaticKey(path, vp.scale, vp.offsetX, vp.offsetY, colors)
 			resources.staticCache.draw(canvas, width, height, d, fs, staticKey) {
-				drawTrajectoryStatic()
+				drawTrajectoryStatic(vp)
 			}
 			val idx = path.indexAt(editor.livePlayhead)
 			val cx = vp.x(path.points[idx * 2]).toFloat()
@@ -120,7 +121,8 @@ internal fun MotionTrajectoryOverlay(
 
 	val playhead = editor.playhead
 	Canvas(Modifier.fillMaxSize()) {
-		drawTrajectoryStatic()
+		val vp = latestViewport.value()
+		drawTrajectoryStatic(vp)
 		val idx = path.indexAt(playhead)
 		val currentPt = Offset(vp.x(path.points[idx * 2]).toFloat(), vp.yFromWorld(path.points[idx * 2 + 1]).toFloat())
 		drawCircle(colors.panelBackground, 5.dp.toPx(), currentPt, style = Stroke(3.dp.toPx()))

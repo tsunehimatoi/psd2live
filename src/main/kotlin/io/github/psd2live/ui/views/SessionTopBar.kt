@@ -167,11 +167,78 @@ private fun tooltip(action: SessionAction, compact: Boolean): String? = when {
 /** A dot that breathes while the session holds changes not yet applied. */
 @Composable
 private fun PendingDot(color: Color) {
+	val windowGpu = rememberWindowGpu()
+	val composited = windowGpu != null && windowGpu.composited.value
+	if (composited) {
+		val colors = LocalToolColors.current
+		val viewId = remember { "session-pending-dot@${pendingDotSeq.incrementAndGet()}" }
+		val resources = remember { PendingDotSkiaResources() }
+		val bgColor = if (colors.isDark) colors.panelBackground.copy(alpha = 0.78f)
+			else colors.panelBackground.copy(alpha = (0.78f + 0.08f).coerceAtMost(0.96f))
+		val bgArgb = bgColor.toSkiaArgb()
+		val dotRgb = color.toSkiaArgb() and 0x00FFFFFF
+		LiveCompositedHole(
+			modifier = Modifier.size(7.dp),
+			gpu = windowGpu,
+			viewId = viewId,
+			enabled = true,
+			order = 6,
+			clear = true,
+			closeables = resources,
+			onFallbackDraw = {
+				val breath = pendingDotBreath(System.nanoTime())
+				drawCircle(color.copy(alpha = 0.25f * breath), size.minDimension / 2f)
+				drawCircle(color.copy(alpha = 0.6f + 0.4f * breath), size.minDimension / 2f - 1.5f)
+			},
+			onSkiaDraw = { canvas, w, h, _, _ ->
+				resources.bgPaint.color = bgArgb
+				canvas.drawRect(org.jetbrains.skia.Rect.makeWH(w, h), resources.bgPaint)
+				val breath = pendingDotBreath(System.nanoTime())
+				val cx = w * 0.5f
+				val cy = h * 0.5f
+				val rOuter = minOf(w, h) * 0.5f
+				val rInner = (rOuter - 1.5f).coerceAtLeast(0.5f)
+				val outerAlpha = (0.25f * breath * 255f + 0.5f).toInt().coerceIn(0, 255)
+				val innerAlpha = ((0.6f + 0.4f * breath) * 255f + 0.5f).toInt().coerceIn(0, 255)
+				resources.dotPaint.color = (outerAlpha shl 24) or dotRgb
+				canvas.drawCircle(cx, cy, rOuter, resources.dotPaint)
+				resources.dotPaint.color = (innerAlpha shl 24) or dotRgb
+				canvas.drawCircle(cx, cy, rInner, resources.dotPaint)
+			},
+		)
+		return
+	}
 	val breath by rememberInfiniteTransition("pending").animateFloat(0.45f, 1f,
 		infiniteRepeatable(tween(Motion.Pulse, easing = LinearEasing), RepeatMode.Reverse), "breath")
 	Canvas(Modifier.size(7.dp)) {
 		drawCircle(color.copy(alpha = 0.25f * breath), size.minDimension / 2f)
 		drawCircle(color.copy(alpha = 0.6f + 0.4f * breath), size.minDimension / 2f - 1.5f)
+	}
+}
+
+private val pendingDotSeq = java.util.concurrent.atomic.AtomicLong(0L)
+
+/** Triangle-wave breath in [0.45f, 1f] matching `infiniteRepeatable(tween(Motion.Pulse, LinearEasing), Reverse)`. */
+internal fun pendingDotBreath(nowNanos: Long): Float {
+	val periodNanos = Motion.Pulse.toLong() * 1_000_000L
+	if (periodNanos <= 0L) return 1f
+	val cycleNanos = periodNanos * 2L
+	val phase = ((nowNanos % cycleNanos) + cycleNanos) % cycleNanos
+	val t = if (phase < periodNanos) {
+		phase.toFloat() / periodNanos.toFloat()
+	} else {
+		(cycleNanos - phase).toFloat() / periodNanos.toFloat()
+	}
+	return 0.45f + 0.55f * t
+}
+
+private class PendingDotSkiaResources : AutoCloseable {
+	val bgPaint = org.jetbrains.skia.Paint().apply { isAntiAlias = false }
+	val dotPaint = org.jetbrains.skia.Paint().apply { isAntiAlias = true }
+
+	override fun close() {
+		bgPaint.close()
+		dotPaint.close()
 	}
 }
 

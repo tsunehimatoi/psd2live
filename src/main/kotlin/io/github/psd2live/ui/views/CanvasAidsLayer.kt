@@ -91,6 +91,27 @@ internal class CanvasGuideDrag {
 	val active: Boolean get() = draft != null
 }
 
+/** Caches ruler tick [androidx.compose.ui.text.TextLayoutResult]s across pan/zoom frames. */
+internal class RulerLabelCache {
+	private var style: TextStyle? = null
+	private val layouts = HashMap<String, androidx.compose.ui.text.TextLayoutResult>(64)
+
+	fun measure(
+		textMeasurer: TextMeasurer,
+		text: String,
+		baseStyle: TextStyle,
+		color: Color,
+	): androidx.compose.ui.text.TextLayoutResult {
+		val target = style?.takeIf { it.color == color && it.fontSize == baseStyle.fontSize * 0.8f && it.fontFamily == baseStyle.fontFamily }
+			?: baseStyle.copy(color = color, fontSize = baseStyle.fontSize * 0.8f).also {
+				style = it
+				layouts.clear()
+			}
+		if (layouts.size > 256) layouts.clear()
+		return layouts.getOrPut(text) { textMeasurer.measure(text, target) }
+	}
+}
+
 /**
  * The grid over the document, the guides across the canvas and, with the guides, the rulers they come from, all
  * at [viewport]'s camera. [density] keeps line widths and spacing in dp, so every UI scale reads the same.
@@ -104,6 +125,7 @@ internal fun DrawScope.drawCanvasAids(
 	textMeasurer: TextMeasurer,
 	/** The rulers' numbers; drawn smaller than [labelStyle]'s size so they fit the ruler's width. */
 	labelStyle: TextStyle,
+	labelCache: RulerLabelCache? = null,
 ) {
 	val w = size.width
 	val h = size.height
@@ -158,7 +180,12 @@ internal fun DrawScope.drawCanvasAids(
 	// The rulers, in canvas pixels: numbered every 1, 2 or 5 times a power of ten, five small ticks between.
 	val plate = colors.panelBackground.copy(alpha = 0.9f)
 	val tick = colors.textMuted
-	val label = labelStyle.copy(color = colors.textMuted, fontSize = labelStyle.fontSize * 0.8f)
+	val fallbackLabel = if (labelCache == null) labelStyle.copy(color = colors.textMuted, fontSize = labelStyle.fontSize * 0.8f) else null
+	fun measureTick(position: Float): androidx.compose.ui.text.TextLayoutResult {
+		val text = rulerNumber(position)
+		return labelCache?.measure(textMeasurer, text, labelStyle, colors.textMuted)
+			?: textMeasurer.measure(text, fallbackLabel!!)
+	}
 	drawRect(plate, Offset(ruler, 0f), Size((w - ruler).coerceAtLeast(0f), ruler))
 	drawRect(plate, Offset(0f, ruler), Size(ruler, (h - ruler).coerceAtLeast(0f)))
 	drawRect(plate, Offset.Zero, Size(ruler, ruler))
@@ -169,7 +196,7 @@ internal fun DrawScope.drawCanvasAids(
 			val x = crisp(viewport.x(t.position))
 			val length = if (t.label) ruler * 0.6f else ruler * 0.25f
 			drawLine(tick, Offset(x, ruler - length), Offset(x, ruler), hairline)
-			if (t.label) drawText(textMeasurer.measure(rulerNumber(t.position), label), topLeft = Offset(x + 2.dp.toPx(), 0f))
+			if (t.label) drawText(measureTick(t.position), topLeft = Offset(x + 2.dp.toPx(), 0f))
 		}
 	}
 	clipRect(left = 0f, top = ruler, right = ruler, bottom = h) {
@@ -178,7 +205,7 @@ internal fun DrawScope.drawCanvasAids(
 			val length = if (t.label) ruler * 0.6f else ruler * 0.25f
 			drawLine(tick, Offset(ruler - length, y), Offset(ruler, y), hairline)
 			if (t.label) {
-				val text = textMeasurer.measure(rulerNumber(t.position), label)
+				val text = measureTick(t.position)
 				// Read bottom to top, as a vertical ruler's numbers are.
 				rotate(-90f, Offset(0f, y)) { drawText(text, topLeft = Offset(2.dp.toPx(), 0f)) }
 			}
