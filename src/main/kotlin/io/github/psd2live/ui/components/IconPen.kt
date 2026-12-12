@@ -54,7 +54,7 @@ private const val MIN_LINE_DP = 1f
 private const val ICON_BLEED_PX = 2
 
 /** Grid-unit drawing helpers bound to one icon's scope and tint. */
-internal class IconPen(val scope: DrawScope, val color: Color) {
+internal class IconPen(val scope: DrawScope, val color: Color, private val strokeScale: Float = 1f) {
     val s = scope.size.minDimension / ICON_GRID
 
     /** Grid offset that centres the square grid in a non-square box. */
@@ -70,7 +70,7 @@ internal class IconPen(val scope: DrawScope, val color: Color) {
     fun p(x: Float, y: Float) = Offset(ox + x * s, oy + y * s)
 
     /** A line [width] grid units wide, kept at least its share of 1dp on small icons. */
-    fun px(width: Float) = maxOf(width * s, width / ICON_LINE * MIN_LINE_DP * scope.density)
+    fun px(width: Float) = maxOf(width * strokeScale * s, width / ICON_LINE * MIN_LINE_DP * scope.density)
 
     fun stroke(width: Float = ICON_LINE, dash: FloatArray? = null) = Stroke(
         px(width), cap = StrokeCap.Round, join = StrokeJoin.Round,
@@ -173,25 +173,26 @@ internal class GridPath(private val s: Float, private val ox: Float = 0f, privat
  * when [AppSettings.iconBitmapCache] is enabled in Settings › Graphics, it caches a rasterized bitmap of its size.
  */
 @Composable
-internal fun GridIcon(modifier: Modifier, tint: Color, draw: IconPen.() -> Unit) {
+internal fun GridIcon(modifier: Modifier, tint: Color, strokeScale: Float = 1f, draw: IconPen.() -> Unit) {
     val cacheBitmap by io.github.psd2live.ui.state.AppSettings.iconBitmapCacheFlow.collectAsState()
     Spacer(modifier.drawWithCache {
         if (size.width <= 0f || size.height <= 0f) return@drawWithCache onDrawBehind {}
         if (!cacheBitmap) {
-            onDrawBehind { IconPen(this, tint).draw() }
+            onDrawBehind { IconPen(this, tint, strokeScale).draw() }
         } else {
             // A round cap may reach past the box, which the canvas this replaces did not clip.
             val bleed = ICON_BLEED_PX
             val bitmap = ImageBitmap(ceil(size.width).toInt() + 2 * bleed, ceil(size.height).toInt() + 2 * bleed)
             CanvasDrawScope().draw(this, layoutDirection, androidx.compose.ui.graphics.Canvas(bitmap), size) {
-                translate(bleed.toFloat(), bleed.toFloat()) { IconPen(this, tint).draw() }
+                translate(bleed.toFloat(), bleed.toFloat()) { IconPen(this, tint, strokeScale).draw() }
             }
             onDrawBehind { drawImage(bitmap, topLeft = Offset(-bleed.toFloat(), -bleed.toFloat())) }
         }
     })
 }
 
-internal fun DrawScope.drawGridIcon(tint: Color, draw: IconPen.() -> Unit) = IconPen(this, tint).draw()
+internal fun DrawScope.drawGridIcon(tint: Color, strokeScale: Float = 1f, draw: IconPen.() -> Unit) =
+    IconPen(this, tint, strokeScale).draw()
 
 // --- glyphs shared across panels -------------------------------------------------------------------------
 // One drawing per concept: a warp deformer is the same lattice in the toolbar, the hierarchy, the view

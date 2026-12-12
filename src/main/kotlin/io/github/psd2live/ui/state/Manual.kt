@@ -10,8 +10,11 @@ import io.github.psd2live.i18n.AppLanguage
  * A language without a page reads the English, then the Chinese.
  */
 internal object Manual {
-	/** The manual's first page; it also holds both step-by-step tutorial paths, so the tutorial catalog opens on it. */
-	const val FIRST_MANUAL = "workflow"
+	/** The manual's default opening page under "Before you begin". */
+	const val FIRST_MANUAL = "get-started"
+
+	/** The production flow page, which holds both step-by-step tutorial paths for the tutorial catalog. */
+	const val WORKFLOW = "workflow"
 
 	/** How a page's feature compares with Cubism Editor. */
 	enum class Status(val labelKey: String) {

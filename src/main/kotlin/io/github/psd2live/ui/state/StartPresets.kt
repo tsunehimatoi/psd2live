@@ -113,11 +113,10 @@ internal enum class StartQuickPreset(val key: String, val choices: StartPresetCh
 }
 
 /**
- * The start page's sections, as its navigation lists them. It opens on the recent files; the next three start a
- * project: a model generated from a PSD, an empty canvas to lay materials out on, or a Cubism model. The rest are
- * what changed, help, and settings.
+ * The start page's sections, as its navigation lists them: recent projects (with direct Open, Blank Canvas, and
+ * empty-state Get Started tiles), release updates, help, and settings.
  */
-internal enum class StartSection { RECENT, GENERATE, LAYOUT, CMO3, UPDATES, HELP, SETTINGS }
+internal enum class StartSection { RECENT, UPDATES, HELP, SETTINGS }
 
 /** Canvas sizes a Layout project accepts: each side up to 8192, at most 16M pixels. */
 internal fun validLayoutCanvasSize(width: Int?, height: Int?): Boolean =

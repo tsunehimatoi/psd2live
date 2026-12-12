@@ -125,7 +125,7 @@ class ReadmeShotsTool {
 			if (!reuse) {
 				SwingUtilities.invokeAndWait {
 					vm.setStartChoices(StartQuickPreset.FULL.choices)
-					vm.showStartPage(StartSection.GENERATE)
+					vm.showStartPage(StartSection.RECENT)
 				}
 				capture("01-start")
 			}

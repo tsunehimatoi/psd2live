@@ -247,26 +247,9 @@ class PSD2LiveViewModel : AutoCloseable {
     /** A page panel to bring forward: its tab selected, shown again if closed. Cleared once the page's dock has. */
     internal var requestedPageModule by mutableStateOf<String?>(null)
         private set
-    /** The start page's section; it opens on the recent files each launch, or on generating while there are none. */
+    /** The start page's section; always lands on the projects browser. */
     internal var startSection by mutableStateOf(StartSection.RECENT)
         private set
-    /** Active upstream preparation stage on the start page; null follows first-launch preference, DONE hides it. */
-    internal var startPrepStage by mutableStateOf<io.github.psd2live.ui.views.StartPrepStage?>(null)
-    /** Whether the launch's section has been settled against the recent files, once they were checked. */
-    private var startLandingSettled = false
-
-    /** Moves a launch with no recent file to generating from a PSD, once; later the page stays where it is put. */
-    internal fun settleStartLanding(hasRecentFiles: Boolean) {
-        if (startLandingSettled) return
-        startLandingSettled = true
-        if (!hasRecentFiles && startSection == StartSection.RECENT) startSection = StartSection.GENERATE
-    }
-
-    /** Opens the start page directly on an upstream preparation stage (e.g. splitting guide). */
-    internal fun openStartPrepGuide(stage: io.github.psd2live.ui.views.StartPrepStage = io.github.psd2live.ui.views.StartPrepStage.QUESTION) {
-        startPrepStage = stage
-        showStartPage(StartSection.GENERATE)
-    }
     /** The presets the next PSD import applies. */
     internal var startChoices by mutableStateOf(AppSettings.startChoices)
         private set

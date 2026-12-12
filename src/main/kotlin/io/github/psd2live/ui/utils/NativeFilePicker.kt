@@ -145,6 +145,18 @@ object NativeFilePicker {
 	}
 
 	/**
+	 * Opens the native OS file picker for any supported project or model file (.psd2live, .psd, .cmo3).
+	 */
+	fun chooseOpenableFile(window: Window? = null, initialPath: String? = null): String? =
+		chooseSourceFile(
+			window,
+			initialPath,
+			listOf("psd2live", "psd", "cmo3", "json", "zip"),
+			tr("dialog.chooseAnyFile"),
+			tr("dialog.anyFileFilter"),
+		)
+
+	/**
 	 * Opens the modern native OS file picker for selecting a PSD file or a layout manifest (JSON, or a zip holding one).
 	 */
 	fun choosePsdFile(window: Window? = null, initialPath: String? = null): String? =

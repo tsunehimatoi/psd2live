@@ -10,6 +10,7 @@
 + new-features
   - new-feature-introduction-title different cubism=new-feature-introduction-title
 + before
+  - get-started exclusive
   - workflow different cubism=workflow
   - file-type-and-extension different cubism=file-type-and-extension
   - fault-map different cubism=fault-map

@@ -9,6 +9,39 @@ To see what an upgrade added, open **What's new** on the Start page: it lists ne
 For the complete notes entry by entry, click **Full changelog** to open the releases page. For the rest of the Start page, see [[home]].
 
 @@ before | Before you begin
+@@ get-started | How to Start
+Not sure where to begin? Pick the entry below that matches what you have right now and follow the linked guides.
+## Choose Your Starting Point
+| Where you are now | Where to go |
+|---|---|
+| I know nothing yet (just an idea / no art yet) | Read **Full Live2D Pipeline** and **Preparing Character Art** below, then [[t-figure]], [[workflow]], and [[divide-the-material]] |
+| I have character art, but it is not split into layers yet | Go straight to [[divide-the-material]] (manual vs. AI splitting comparison, limitations, and in-app collaboration), plus [[reimport-psd]], [[precautions-for-psd-data]], and [[t-psd]] |
+| I already have layered files, a PSD, or an existing model | Click **Open** on the Start page (`.psd2live`, `.psd`, `.cmo3`) or drop a file into the window; see [[home]], [[psd-import]], [[t-import]], and [[cmo3-import]] |
+| I want to assemble images from scratch or rig purely by hand | Click **Start from Blank Canvas** on the Start page ([[layout-project]]), or choose **Manual Modeling (No Presets)** when importing a PSD alongside [[paint-mode]] and [[shortcut|Cubism shortcuts]] |
+> Do not have your own artwork yet? Check **Examples** in the left sidebar of Help for sample PSDs.
+## Full Live2D Pipeline
+Making a moving Live2D model typically takes six stages: the first three prepare materials, and PSD2Live handles the last three (while also supporting in-app splitting and refinement).
+| Stage | What happens | Handled by |
+|---|---|---|
+| 01 Idea | Define character design, outfit layers, and moving parts | External prep |
+| 02 Character Art | Draw or generate a clean, front-facing character in a neutral pose | External prep |
+| 03 Layer Split | Separate independently moving or overlapping parts onto layers; see [[divide-the-material]] | External prep / In-app collab |
+| 04 Mesh | Build triangle meshes per layer; generated automatically on import and editable anytime | PSD2Live |
+| 05 Rigging | Set up deformers, parameters, expressions, motions, and physics—automated or zero-preset manual; see [[workflow]] | PSD2Live |
+| 06 Export | Export `.moc3` runtime files, `.cmo3` projects, or images/video; see [[export-moc3-motion3-files]] | PSD2Live |
+## Preparing Character Art
+| Approach | Notes |
+|---|---|
+| Hand-drawn or commissioned | Most controllable; you can organize parts onto layers while drawing and paint occluded regions and bleed cleanly |
+| AI-generated artwork | Fast way to prototype ideas; aim for a solid or transparent background, front-facing neutral pose, and minimal occlusion, then follow [[divide-the-material]] |
+*> Whichever approach you use, a front-facing symmetrical pose with clear open eyes and overlap between adjacent parts produces much cleaner automatic rigging.
+## Splitting & In-App Collaboration
+Alongside manual splitting, [[divide-the-material]] compares common AI splitting options (See-Through, Ming-Image-0.2-Design-Layer, Qwen Image Edit, Nano Banana 3) and explains their limits around bleed, hidden-area repainting, and detail loss.
+You do not have to finish every split externally and merge into a PSD before starting:
+- With an LLM connected, you can split collaboratively inside the app via [[external-application-integration|MCP]] and Asset Bridge.
+- If an initial split is rough or misses parts, you can refine it after import using [[split-by-mesh]], [[depth-split]], [[layout-project]], and [[paint-mode]] to split, touch up, add new layers anytime, and upscale textures.
+- On PSD import, you can freely pick **Algorithmic Auto-Generation** (presets in [[model-presets]]) or **Manual Modeling (No Presets)**.
+
 @@ workflow | Production Flow
 PSD2Live turns a layered PSD directly into a model that moves: after import, the meshes, deformers, parameters, idle and blink motions and physics are all generated in one go, and you refine shapes and add motions on top of that, then export for Cubism or another runtime. You can finish a model with or without opening Cubism.
 ## Choose a learning path
@@ -18,13 +51,13 @@ If you have used Cubism, this path first maps ArtMesh, deformers and parameters 
 {path=EXPERIENCED}
 ## From PSD to export
 1. **Prepare the PSD**: put each moving part on its own layer and name layers after the part where you can (see [[precautions-for-psd-data]]).
-2. **Generate**: on the Start page, pick a preset under **Generate from PSD** (Minimal / Default / Complete), then drop the PSD into the window or press {key:OPEN_PSD}. When generation finishes you land in the editing workspace (see [[psd-import]], [[model-presets]]).
+2. **Import & generate**: click **Open** on the Start page (`.psd2live`, `.psd`, `.cmo3`), drop the PSD into the window, or press {key:OPEN_PSD}. In the import guide choose Algorithmic Auto-Generation (Minimal / Default / Complete preset) or Manual Modeling (No Presets), then enter the editing workspace (see [[psd-import]], [[model-presets]]).
 3. **Check the recognition**: in the **Layers** panel look at each layer's tags (part, side) and variants, and fix anything misrecognized right there (see [[layers-palette]]).
 4. **Preview**: choose **Preview** in the canvas mode menu and check that idle, blinking, mouse tracking and physics look natural (see [[preview-canvas]]).
 5. **Edit as needed**: on the editing canvas use the Deform, Edit, Skeleton, Paint and other modes to fix keyforms, meshes and pixels; adjust sway in the Physics and Simulation panels (see [[canvas-modes]]).
 6. **Save**: {key:SAVE_PROJECT} saves a `.psd2live` file, which holds the source images, all edits and the branching history.
 7. **Export**: {key:GENERATE} opens **Export Live2D model…**, which exports `.moc3` runtime files or a `.cmo3` project; other formats are under **File → Export as**.
-You do not have to start from a PSD: a **Layout project** lets you place images, PSDs or SVGs on an empty canvas first and then generate (see [[layout-project]]), and **Import CMO3** lets you carry on editing an existing Cubism model (see [[cmo3-import]]).
+You do not have to start from a PSD: click **Start from Blank Canvas** to place images, PSDs or SVGs on an empty canvas first and then generate (see [[layout-project]]), or open a `.cmo3` directly to carry on editing an existing Cubism model (see [[cmo3-import]]).
 ## Edits survive regeneration
 Every change on the canvas is recorded as a replayable edit. After you change layer tags or the model preset, the model is regenerated from the source images and your edits are applied again in their original order. Upgrading PSD2Live never quietly changes an existing project; to use a newer generator, run **Model → Update Generated Rig** (see [[update-generated-rig]]).
 *> To keep refining in Cubism Editor, export a `.cmo3`. A model you changed in Cubism can be brought back into the project by ID with **Model → Replace the model with a CMO3…** (see [[modeling-menu]]).

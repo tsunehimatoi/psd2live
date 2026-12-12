@@ -433,11 +433,6 @@ object AppSettings {
 		get() = promptEnabled(AppPrompt.PSD_IMPORT_GUIDE)
 		set(value) = setPromptEnabled(AppPrompt.PSD_IMPORT_GUIDE, value)
 
-	/** Shows the upstream preparation prompt on the start page. */
-	var showStartPrepGuide: Boolean
-		get() = promptEnabled(AppPrompt.START_PREP_GUIDE)
-		set(value) = setPromptEnabled(AppPrompt.START_PREP_GUIDE, value)
-
 	/** Offers mesh splits after a new PSD or additional layer import. */
 	var autoDetectMeshSplitsOnImport: Boolean
 		get() = promptEnabled(AppPrompt.MESH_SPLITS_ON_IMPORT)
@@ -732,8 +727,6 @@ enum class PsdImportMode {
  * [key] is its preference; [labelKey] names it in Settings, phrased as what is shown when it is on.
  */
 enum class AppPrompt(internal val key: String, val labelKey: String, val detailKey: String? = null) {
-	/** The upstream preparation Q&A and splitting guide on the start page. */
-	START_PREP_GUIDE("show_start_prep_guide", "start.prep.setting.enabled", "start.prep.setting.detail"),
 	/** The step-by-step guide shown when opening a PSD. */
 	PSD_IMPORT_GUIDE("show_psd_import_guide", "psdGuide.setting.enabled", "psdGuide.setting.detail"),
 	/** The modeling mode selection step at the start of PSD import. */

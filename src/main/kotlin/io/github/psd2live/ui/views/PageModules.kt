@@ -25,6 +25,7 @@ internal class PageActions(
 	val onOpenTutorialCatalog: (() -> Unit)?,
 	val onStartTutorial: ((TutorialId) -> Unit)?,
 	val onStartTutorialPath: ((TutorialId, TutorialPath) -> Unit)?,
+	val onOpenAny: (() -> Unit)?,
 	val onOpenProject: (() -> Unit)?,
 	val onOpenPsd: (() -> Unit)?,
 	val onOpenCmo3: (() -> Unit)?,

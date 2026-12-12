@@ -252,6 +252,7 @@ internal fun DockWorkspaceView(
     mainWindow: java.awt.Window? = null,
 	onOpenTutorialCatalog: (() -> Unit)? = null,
 	onStartTutorial: ((TutorialId) -> Unit)? = null,
+	onOpenAny: (() -> Unit)? = null,
 	onOpenProject: (() -> Unit)? = null,
 	onOpenPsd: (() -> Unit)? = null,
 	onOpenCmo3: (() -> Unit)? = null,
@@ -351,7 +352,7 @@ internal fun DockWorkspaceView(
     val page = viewModel.activePage
     val pageSessions = remember { mutableMapOf<AppPage, DockSession>() }
     val startModel = remember { StartPageModel() }
-    val pageActions = PageActions(onOpenTutorialCatalog, onStartTutorial, onStartTutorialPath, onOpenProject, onOpenPsd, onOpenCmo3,
+    val pageActions = PageActions(onOpenTutorialCatalog, onStartTutorial, onStartTutorialPath, onOpenAny ?: onOpenProject, onOpenProject, onOpenPsd, onOpenCmo3,
         onReplaceCmo3, onRevealFile, filesDragging, startModel)
     val tabLayout by AppSettings.workspaceTabLayoutFlow.collectAsState()
     val railExpanded by AppSettings.workspaceTabRailExpandedFlow.collectAsState()

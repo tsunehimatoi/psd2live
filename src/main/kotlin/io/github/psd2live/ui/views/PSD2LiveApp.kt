@@ -209,7 +209,7 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 
 	fun openTutorialCatalog() {
 		stopInteractiveTutorial()
-		viewModel.showHelpPage(Manual.FIRST_MANUAL)
+		viewModel.showHelpPage(Manual.WORKFLOW)
 	}
 
 	viewModel.confirmUnsavedChanges = {
@@ -327,6 +327,26 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 				val selected = NativeFilePicker.chooseProjectFile(window, state.projectFile)
 				if (!selected.isNullOrBlank()) {
 					viewModel.openProject(java.nio.file.Path.of(selected))
+				}
+			}
+		}
+		val onOpenAnyAction: () -> Unit = {
+			if (!isBusy) {
+				val selected = NativeFilePicker.chooseOpenableFile(window, state.projectFile ?: state.inputPath)
+				if (!selected.isNullOrBlank()) {
+					val path = Path.of(selected)
+					val name = path.fileName.toString()
+					when {
+						name.endsWith(".psd2live", ignoreCase = true) -> viewModel.openProject(path)
+						name.endsWith(".psd", ignoreCase = true) -> viewModel.openPsdGuide(path)
+						name.endsWith(".cmo3", ignoreCase = true) -> viewModel.withSavedChanges {
+							viewModel.importCmo3(path, io.github.psd2live.core.Cmo3ImportMode.NEW)
+						}
+						else -> viewModel.withSavedChanges {
+							viewModel.setInputPath(selected)
+							viewModel.analyze(discardUnsaved = true)
+						}
+					}
 				}
 			}
 		}
@@ -627,7 +647,7 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 							hasInput = hasInput,
 							recentFiles = state.recentFiles,
 							darkTheme = state.darkTheme,
-							onStartScreen = { viewModel.showStartPage(StartSection.GENERATE) },
+							onStartScreen = { viewModel.showStartPage(StartSection.RECENT) },
 							onOpenProject = onOpenProjectAction,
 							onOpenPsd = onOpenPsdAction,
 							onOpenRecent = viewModel::openRecentFile,
@@ -636,7 +656,7 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 							onSaveAs = { viewModel.requestProjectSave(true) },
 							onExport = { if (hasInput && !isBusy) viewModel.openExportDialog() },
 							onExportUnity = { if (hasInput && !isBusy) viewModel.openOtherExport("unity") },
-							onNewLayout = { viewModel.showStartPage(StartSection.LAYOUT) },
+							onNewLayout = { viewModel.createLayoutProject(2048, 2048) },
 							onAddReferenceImage = { if (hasInput && !isBusy) viewModel.addReferenceImage() },
 								onUndo = { runAppAction(ShortcutAction.UNDO) },
 								onRedo = { runAppAction(ShortcutAction.REDO) },
@@ -663,7 +683,7 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 						onToggleSidebar = viewModel::toggleSidebar,
 						onOpenPsd = onOpenPsdAction,
 						onReplaceCmo3 = onReplaceCmo3Action,
-                        onNewLayout = { viewModel.showStartPage(StartSection.LAYOUT) },
+                        onNewLayout = { viewModel.createLayoutProject(2048, 2048) },
                         onNewCmo3 = onNewCmo3Action,
                         onAddReferenceImage = { if (hasInput && !isBusy) viewModel.addReferenceImage() },
                         onOpenProject = onOpenProjectAction,
@@ -687,7 +707,7 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 						onToggleTheme = { viewModel.toggleDarkTheme() },
 						settingsShown = viewModel.activePage == AppPage.START && viewModel.startSection == StartSection.SETTINGS,
 						onShowSettings = { viewModel.toggleStartSection(StartSection.SETTINGS) },
-						onStartScreen = { viewModel.showStartPage(StartSection.GENERATE) },
+						onStartScreen = { viewModel.showStartPage(StartSection.RECENT) },
 						onMeshSplitScan = { viewModel.requestMeshSplitScan() },
 						onTextureEnhance = {
 							if (hasInput && !isBusy) {
@@ -741,6 +761,7 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 						window,
 						onOpenTutorialCatalog = { openTutorialCatalog() },
 						onStartTutorial = { startInteractiveTutorial(it) },
+						onOpenAny = onOpenAnyAction,
 						onOpenProject = onOpenProjectAction,
 						onOpenPsd = onOpenPsdAction,
 						onOpenCmo3 = onNewCmo3Action,

@@ -264,7 +264,7 @@ internal fun PsdGuideContentPanel(viewModel: PSD2LiveViewModel) {
                                     text = tr("psdGuide.fewLayers.notice", fewCount),
                                     tone = GuideBannerTone.WARNING,
                                     actionLabel = tr("psdGuide.fewLayers.openSplitGuide"),
-                                    onAction = { viewModel.openStartPrepGuide(StartPrepStage.SPLIT) },
+                                    onAction = { viewModel.showHelpPage("divide-the-material") },
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                 )
                                 Box(Modifier.fillMaxWidth().height(0.5.dp).background(colors.divider))

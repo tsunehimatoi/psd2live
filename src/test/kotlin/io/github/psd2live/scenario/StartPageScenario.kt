@@ -153,9 +153,11 @@ class StartPageScenario {
 
 	@Test fun theStartPageComesBackOnRequestAndGoesWithAnyWorkspace() = editor { vm ->
 		vm.leaveStartPage()
-		vm.showStartPage(StartSection.LAYOUT)
+		vm.showStartPage(StartSection.HELP)
 		assertTrue(vm.startPageShown)
-		assertEquals(StartSection.LAYOUT, vm.startSection)
+		assertEquals(StartSection.HELP, vm.startSection)
+		assertEquals(HelpTab.MANUAL, vm.helpTab)
+		assertEquals(Manual.FIRST_MANUAL, vm.helpPage)
 		// The workspace already active counts too: its tab is how the user goes back to it.
 		vm.setActiveWorkspace(vm.state.value.activeWorkspace.id)
 		assertFalse(vm.startPageShown)
