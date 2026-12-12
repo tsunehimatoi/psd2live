@@ -7,7 +7,6 @@ import io.github.psd2live.application.assetbridge.AlphaHandlingMode
 import io.github.psd2live.application.assetbridge.AssetBridgeCache
 import io.github.psd2live.application.assetbridge.AssetBridgeCommitter
 import io.github.psd2live.application.assetbridge.AssetBridgeConfigStore
-import io.github.psd2live.application.assetbridge.AssetBridgeConstants
 import io.github.psd2live.application.assetbridge.AssetBridgeProfile
 import io.github.psd2live.application.assetbridge.AssetBridgeProfilesState
 import io.github.psd2live.application.assetbridge.AssetBridgeRegistry
@@ -15,7 +14,8 @@ import io.github.psd2live.application.assetbridge.AssetBridgeRunner
 import io.github.psd2live.application.assetbridge.AssetBridgeSecrets
 import io.github.psd2live.application.assetbridge.AssetRuntimeInstaller
 import io.github.psd2live.application.assetbridge.AssetTaskKind
-import io.github.psd2live.application.assetbridge.CustomRuleThreshold
+import io.github.psd2live.application.assetbridge.BridgeLogEntry
+import io.github.psd2live.application.assetbridge.BridgeModelDescriptor
 import io.github.psd2live.application.assetbridge.EnhanceBatchProgress
 import io.github.psd2live.application.assetbridge.EnhanceCommitItem
 import io.github.psd2live.application.assetbridge.EnhanceExecutionItemResult
@@ -24,12 +24,17 @@ import io.github.psd2live.application.assetbridge.EnhancePlanAction
 import io.github.psd2live.application.assetbridge.EnhancePlanner
 import io.github.psd2live.application.assetbridge.EnhanceRuleConfig
 import io.github.psd2live.application.assetbridge.EnhanceRulePreset
+import io.github.psd2live.application.assetbridge.EnhanceScope
+import io.github.psd2live.application.assetbridge.HardwareDetector
+import io.github.psd2live.application.assetbridge.HardwareProfile
 import io.github.psd2live.application.assetbridge.ImageBridgeProvider
-import io.github.psd2live.application.assetbridge.LargeImageAction
+import io.github.psd2live.application.assetbridge.MattingMethod
+import io.github.psd2live.application.assetbridge.MattingPostProcessor
+import io.github.psd2live.application.assetbridge.ModelCatalog
 import io.github.psd2live.application.assetbridge.ModelEntry
 import io.github.psd2live.application.assetbridge.PlatformArtifact
+import io.github.psd2live.application.assetbridge.RuntimeInstallProgress
 import io.github.psd2live.application.assetbridge.VectorRerasterCommitItem
-import io.github.psd2live.application.assetbridge.EnhanceScope
 import io.github.psd2live.application.assetbridge.providers.BuiltInNcnnProvider
 import io.github.psd2live.application.assetbridge.providers.ComfyUiProvider
 import io.github.psd2live.application.assetbridge.providers.DashScopeProvider
@@ -58,10 +63,12 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.nio.file.Path
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.coroutines.coroutineContext
 
 /** Visual step inside [io.github.psd2live.ui.components.TextureEnhanceDialog]. */
@@ -106,18 +113,21 @@ internal data class TextureEnhanceUiState(
 	val selectedReviewKey: String? = null,
 	val applyItemKeys: Set<String> = emptySet(),
 	val rebuildMeshItemKeys: Set<String> = emptySet(),
+	val hardwareProfile: HardwareProfile? = null,
+	val detectingHardware: Boolean = false,
 	val runtimeInstalled: Boolean = false,
 	val runtimeInstalling: Boolean = false,
 	val runtimeInstallProgress: Float = 0f,
 	val runtimeInstallStatus: String = "",
+	val runtimeInstallDetail: RuntimeInstallProgress? = null,
 	val runtimeInstallError: String? = null,
 	val selectedMirror: String = "",
-	val offlineSha256: String = "",
 	val testingConnection: Boolean = false,
 	val connectionStatus: String? = null,
 	val connectionOk: Boolean? = null,
 	val committing: Boolean = false,
 	val commitError: String? = null,
+	val logs: List<BridgeLogEntry> = emptyList(),
 ) {
 	val activeProfile: AssetBridgeProfile
 		get() = profilesState.profiles.firstOrNull { it.id == selectedProfileId }
@@ -136,10 +146,10 @@ internal data class TextureEnhanceUiState(
 }
 
 /**
- * UI-layer controller for the Asset Bridge & Zero-Dependency Upscaling dialog and Settings topic.
+ * UI-layer controller for the Asset Bridge & Local Upscaling dialog and Settings topic.
  *
- * All planning, network calls, runtime installation, inference, and atomic document commits
- * execute on background dispatchers and never block the GUI thread.
+ * All hardware probing, planning, network calls, 1-click runtime installation, inference,
+ * external matting, and atomic document commits execute on background dispatchers and never block the GUI thread.
  */
 internal class TextureEnhanceController(
 	private val scope: CoroutineScope,
@@ -147,6 +157,9 @@ internal class TextureEnhanceController(
 	val installer: AssetRuntimeInstaller = AssetRuntimeInstaller(),
 	val registry: AssetBridgeRegistry = AssetBridgeRegistry(installer),
 	val cache: AssetBridgeCache = AssetBridgeCache(),
+	private val hardwareDetector: suspend ((BridgeLogEntry) -> Unit) -> HardwareProfile = { onLog ->
+		HardwareDetector.detect(onLog = onLog)
+	},
 ) {
 	val runner: AssetBridgeRunner = AssetBridgeRunner(registry, cache)
 
@@ -158,6 +171,7 @@ internal class TextureEnhanceController(
 	private var runJob: Job? = null
 	private var installJob: Job? = null
 	private var testJob: Job? = null
+	private var hardwareJob: Job? = null
 
 	private fun initialState(): TextureEnhanceUiState {
 		val loaded = configStore.load()
@@ -171,6 +185,53 @@ internal class TextureEnhanceController(
 			selectedMirror = defaultMirror,
 			runtimeInstalled = isProfileRuntimeInstalled(active),
 		)
+	}
+
+	/** Appends a secret-redacted log entry to the bounded in-UI process console. */
+	fun appendLog(entry: BridgeLogEntry) {
+		val clean = entry.sanitized()
+		_uiState.update { cur ->
+			val next = if (cur.logs.size >= MAX_LOG_ENTRIES) {
+				cur.logs.drop(cur.logs.size - MAX_LOG_ENTRIES + 1) + clean
+			} else {
+				cur.logs + clean
+			}
+			cur.copy(logs = next)
+		}
+	}
+
+	fun clearLogs() {
+		_uiState.update { it.copy(logs = emptyList()) }
+	}
+
+	fun formatLogsForClipboard(): String {
+		val fmt = SimpleDateFormat("HH:mm:ss", Locale.ROOT)
+		return _uiState.value.logs.joinToString("\n") { entry ->
+			val ts = fmt.format(Date(entry.timestampMs))
+			"[$ts] [${entry.level.name}] ${entry.message}"
+		}
+	}
+
+	/** Probes local GPU / VRAM / CPU hardware asynchronously and emits progress logs. */
+	fun detectHardware(force: Boolean = false) {
+		val cur = _uiState.value
+		if (!force && (cur.hardwareProfile != null || cur.detectingHardware)) return
+		hardwareJob?.cancel()
+		_uiState.update { it.copy(detectingHardware = true) }
+		hardwareJob = scope.launch {
+			try {
+				val profile = hardwareDetector(::appendLog)
+				_uiState.update { state ->
+					state.copy(hardwareProfile = profile, detectingHardware = false)
+				}
+			} catch (cancel: CancellationException) {
+				_uiState.update { it.copy(detectingHardware = false) }
+				throw cancel
+			} catch (e: Exception) {
+				appendLog(BridgeLogEntry.warn("Hardware detection failed: ${AssetBridgeSecrets.redact(e.message ?: e::class.simpleName.orEmpty())}"))
+				_uiState.update { it.copy(detectingHardware = false) }
+			}
+		}
 	}
 
 	/** Reloads profiles from disk (e.g., after returning from Settings). */
@@ -223,6 +284,7 @@ internal class TextureEnhanceController(
 				rebuildMeshItemKeys = emptySet(),
 				runtimeInstalled = isProfileRuntimeInstalled(active),
 				runtimeInstallError = null,
+				runtimeInstallDetail = null,
 				selectedMirror = defaultMirror,
 				connectionStatus = null,
 				connectionOk = null,
@@ -231,6 +293,7 @@ internal class TextureEnhanceController(
 			)
 		}
 		refreshPlan()
+		detectHardware(force = false)
 	}
 
 	/** Updates the workspace snapshot used for planning without resetting user rule selections. */
@@ -243,6 +306,48 @@ internal class TextureEnhanceController(
 		refreshPlan()
 	}
 
+	/**
+	 * Immediately switches to [providerId] using [AssetBridgeConfigStore.ensureProfileForProvider],
+	 * auto-creating a default profile when the user hasn't configured one yet.
+	 */
+	fun selectProvider(providerId: String): AssetBridgeProfile {
+		val ensured = configStore.ensureProfileForProvider(providerId, setActive = true)
+		val next = configStore.load()
+		_uiState.update { cur ->
+			cur.copy(
+				profilesState = next,
+				selectedProfileId = ensured.id,
+				alphaModeOverride = null,
+				runtimeInstalled = isProfileRuntimeInstalled(ensured),
+				runtimeInstallError = null,
+				runtimeInstallDetail = null,
+				connectionStatus = null,
+				connectionOk = null,
+				runError = null,
+			)
+		}
+		refreshPlan()
+		return ensured
+	}
+
+	/** Creates a fresh custom preset for [providerId] and optionally activates it immediately. */
+	fun createProfileForProvider(
+		providerId: String,
+		name: String,
+		makeActive: Boolean = true,
+	): AssetBridgeProfile {
+		val existingIds = configStore.load().profiles.mapTo(HashSet()) { it.id }
+		val id = newProfileId(providerId, existingIds)
+		val base = AssetBridgeProfilesState.defaultProfileForProvider(providerId)
+		val created = base.copy(
+			id = id,
+			name = name.trim().ifBlank { base.name },
+			isDefault = false,
+		)
+		upsertProfile(created, makeActive = makeActive)
+		return created
+	}
+
 	fun selectProfile(profileId: String) {
 		val loaded = configStore.load()
 		if (loaded.profiles.none { it.id == profileId }) return
@@ -252,8 +357,10 @@ internal class TextureEnhanceController(
 			cur.copy(
 				profilesState = next,
 				selectedProfileId = profileId,
+				alphaModeOverride = null,
 				runtimeInstalled = isProfileRuntimeInstalled(profile),
 				runtimeInstallError = null,
+				runtimeInstallDetail = null,
 				connectionStatus = null,
 				connectionOk = null,
 				runError = null,
@@ -317,32 +424,174 @@ internal class TextureEnhanceController(
 		_uiState.update { it.copy(selectedMirror = mirror) }
 	}
 
-	fun setOfflineSha256(sha256: String) {
-		_uiState.update { it.copy(offlineSha256 = sha256) }
+	/** Resolves the active [BridgeModelDescriptor] for [profile] from [ModelCatalog]. */
+	fun activeModelDescriptor(profile: AssetBridgeProfile = _uiState.value.activeProfile): BridgeModelDescriptor? {
+		val providerModels = ModelCatalog.forProvider(profile.providerId)
+		if (providerModels.isEmpty()) return null
+		val rawId = profile.config["modelId"]?.jsonPrimitive?.contentOrNull?.trim()
+			?: when (profile.providerId) {
+				DashScopeProvider.ID -> dashScopeModelIdForMode(profile.config["modelMode"]?.jsonPrimitive?.contentOrNull)
+				GenericCliProvider.ID -> profile.config["model"]?.jsonPrimitive?.contentOrNull?.trim()
+				else -> null
+			}
+		if (!rawId.isNullOrEmpty()) {
+			ModelCatalog.find(profile.providerId, rawId)?.let { return it }
+			providerModels.firstOrNull { it.isCustomEntry }?.let { return it }
+		}
+		return ModelCatalog.defaultForProvider(profile.providerId)
 	}
 
-	/** Updates the selected built-in NCNN model and persists it to the active NCNN profile. */
-	fun selectBuiltinModel(modelId: String) {
-		val model = installer.manifest.models.firstOrNull { it.id == modelId } ?: return
+	/** Returns the custom model string when the active model is a custom entry. */
+	fun customModelText(profile: AssetBridgeProfile = _uiState.value.activeProfile): String {
+		val desc = activeModelDescriptor(profile) ?: return ""
+		if (!desc.isCustomEntry) return ""
+		val raw = when (profile.providerId) {
+			ComfyUiProvider.ID -> profile.config["upscaleModel"]?.jsonPrimitive?.contentOrNull
+				?: profile.config["modelId"]?.jsonPrimitive?.contentOrNull
+			GenericCliProvider.ID -> profile.config["model"]?.jsonPrimitive?.contentOrNull
+				?: profile.config["modelId"]?.jsonPrimitive?.contentOrNull
+			else -> profile.config["modelId"]?.jsonPrimitive?.contentOrNull
+		}.orEmpty().trim()
+		return if (raw.equals(desc.modelId, ignoreCase = true)) "" else raw
+	}
+
+	/** Selects any curated model from [ModelCatalog] for the active profile and syncs RGBA/matting defaults. */
+	fun selectModel(modelId: String) {
 		val active = _uiState.value.activeProfile
-		if (active.providerId != BuiltInNcnnProvider.ID) return
-		val merged = mergeConfig(
-			active.config,
-			mapOf(
-				"runtimeId" to JsonPrimitive(model.runtimeId),
-				"modelId" to JsonPrimitive(model.id),
-				"modelName" to JsonPrimitive(model.modelName),
-			),
-		)
+		val descriptor = ModelCatalog.find(active.providerId, modelId) ?: return
+		val updates = LinkedHashMap<String, JsonElement?>()
+		updates["modelId"] = JsonPrimitive(descriptor.modelId)
+
+		when (active.providerId) {
+			BuiltInNcnnProvider.ID -> {
+				val manifestModel = installer.manifest.models.firstOrNull { it.id == descriptor.modelId }
+				val runtimeId = descriptor.runtimeId ?: manifestModel?.runtimeId ?: BuiltInNcnnProvider.DEFAULT_RUNTIME_ID
+				updates["runtimeId"] = JsonPrimitive(runtimeId)
+				updates["modelName"] = JsonPrimitive(manifestModel?.modelName ?: descriptor.modelId)
+			}
+			DashScopeProvider.ID -> {
+				updates["modelMode"] = JsonPrimitive(dashScopeModeForModelId(descriptor.modelId))
+			}
+			ComfyUiProvider.ID -> {
+				if (descriptor.modelId == "spandrel_anime" && active.config["upscaleModel"] == null) {
+					updates["upscaleModel"] = JsonPrimitive("RealESRGAN_x4plus_anime_6B.pth")
+				}
+			}
+			GenericCliProvider.ID -> {
+				if (descriptor.isCustomEntry && active.config["model"] == null) {
+					updates["model"] = null
+				}
+			}
+		}
+
+		// Sync default matting method so Native RGBA vs non-RGBA models always use a valid method
+		val currentMatting = MattingMethod.resolveFromConfig(active.config)
+		val nextMatting = when {
+			currentMatting != null && currentMatting.isExternal -> currentMatting
+			else -> descriptor.defaultMattingMethod
+		}
+		updates["mattingMethod"] = JsonPrimitive(nextMatting.id)
+		updates["alphaMode"] = JsonPrimitive(nextMatting.toPrimaryAlphaHandlingMode().name)
+
+		val merged = mergeConfig(active.config, updates)
 		upsertProfile(active.copy(config = merged), makeActive = true)
 	}
 
-	/** Updates denoise level (-1..3) for models supporting denoise (e.g. Real-CUGAN). */
+	/** Updates custom model name / identifier when an `isCustomEntry` descriptor is selected. */
+	fun setCustomModelName(customName: String) {
+		val active = _uiState.value.activeProfile
+		val desc = activeModelDescriptor(active) ?: return
+		val trimmed = customName.trim()
+		val updates = LinkedHashMap<String, JsonElement?>()
+		when (active.providerId) {
+			ComfyUiProvider.ID -> {
+				updates["modelId"] = JsonPrimitive(desc.modelId)
+				updates["upscaleModel"] = trimmed.takeIf { it.isNotEmpty() }?.let(::JsonPrimitive)
+			}
+			GenericCliProvider.ID -> {
+				updates["modelId"] = JsonPrimitive(desc.modelId)
+				updates["model"] = trimmed.takeIf { it.isNotEmpty() }?.let(::JsonPrimitive)
+			}
+			else -> {
+				updates["modelId"] = JsonPrimitive(trimmed.ifEmpty { desc.modelId })
+			}
+		}
+		val merged = mergeConfig(active.config, updates)
+		upsertProfile(active.copy(config = merged), makeActive = true)
+	}
+
+	/** Backwards-compatible wrapper for selecting a local built-in model. */
+	fun selectBuiltinModel(modelId: String) {
+		if (_uiState.value.activeProfile.providerId != BuiltInNcnnProvider.ID) return
+		selectModel(modelId)
+	}
+
+	/** Updates denoise level (-1..3) for models supporting denoise (e.g. Real-CUGAN / Waifu2x). */
 	fun setBuiltinDenoiseLevel(level: Int) {
 		val active = _uiState.value.activeProfile
 		if (active.providerId != BuiltInNcnnProvider.ID) return
 		val merged = mergeConfig(active.config, mapOf("denoiseLevel" to JsonPrimitive(level.coerceIn(-1, 3))))
 		upsertProfile(active.copy(config = merged), makeActive = true)
+	}
+
+	/** Resolves the effective [MattingMethod] for [profile] respecting the active model's native RGBA capability. */
+	fun activeMattingMethod(profile: AssetBridgeProfile = _uiState.value.activeProfile): MattingMethod {
+		val model = activeModelDescriptor(profile)
+		val configured = MattingMethod.resolveFromConfig(profile.config)
+		val available = ModelCatalog.availableMattingMethods(model)
+		if (configured != null && configured in available) return configured
+		val alphaOverride = _uiState.value.alphaModeOverride
+		if (alphaOverride != null) {
+			val mapped = MattingMethod.fromAlphaHandlingMode(alphaOverride)
+			if (mapped in available) return mapped
+		}
+		return model?.defaultMattingMethod ?: MattingMethod.ALPHA_SPLIT_BLEED
+	}
+
+	/** Updates the active profile's [MattingMethod] and persists it cleanly. */
+	fun setMattingMethod(method: MattingMethod) {
+		val active = _uiState.value.activeProfile
+		val merged = mergeConfig(
+			active.config,
+			mapOf(
+				"mattingMethod" to JsonPrimitive(method.id),
+				"alphaMode" to JsonPrimitive(method.toPrimaryAlphaHandlingMode().name),
+			),
+		)
+		_uiState.update { it.copy(alphaModeOverride = null, runError = null) }
+		upsertProfile(active.copy(config = merged), makeActive = true)
+	}
+
+	/**
+	 * Extracts a clean standalone matting config object for [profile] (including global proxy fallback),
+	 * without leaking the primary provider's unrelated `baseUrl`, `executable`, or `model` into external matting.
+	 */
+	fun activeMattingConfig(
+		profile: AssetBridgeProfile = _uiState.value.activeProfile,
+		state: AssetBridgeProfilesState = _uiState.value.profilesState,
+	): JsonObject {
+		val isolated = LinkedHashMap<String, JsonElement>()
+		profile.config["matting"]?.let { isolated["matting"] = it }
+		for ((k, v) in profile.config) {
+			if (k.startsWith("matting") && k != "mattingMethod") {
+				isolated[k] = v
+			}
+		}
+		if (profile.providerId == ComfyUiProvider.ID && "mattingComfyUrl" !in isolated) {
+			profile.config["baseUrl"]?.let { isolated["mattingComfyUrl"] = it }
+		}
+		val proxy = profile.config["mattingHttpProxy"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+			?: profile.config["httpProxy"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+			?: state.httpProxy?.trim()?.takeIf { it.isNotEmpty() }
+		if (proxy != null) {
+			isolated["httpProxy"] = JsonPrimitive(proxy)
+		}
+		return MattingPostProcessor.extractMattingConfig(JsonObject(isolated))
+	}
+
+	/** Updates flat matting config keys (`mattingComfyUrl`, `mattingHttpUrl`, etc.) on the active profile. */
+	fun updateMattingConfig(updates: Map<String, JsonElement?>) {
+		updateActiveProfileConfig(updates)
 	}
 
 	/** Quick-saves inline edits to the currently selected profile's config. */
@@ -404,12 +653,14 @@ internal class TextureEnhanceController(
 		}
 	}
 
-	/** Recomputes the dry-run [EnhancePlan] synchronously (fast) or with cache-hit checks. */
+	/** Recomputes the dry-run [EnhancePlan] synchronously with cache-hit checks including matting config. */
 	fun refreshPlan() {
 		val layoutState = currentLayoutState ?: return
 		val snapshot = _uiState.value
 		val profile = effectiveProfileForExecution(snapshot.activeProfile, snapshot.profilesState)
 		val provider = registry.get(profile.providerId)
+		val mattingMethod = activeMattingMethod(profile)
+		val mattingConfig = if (mattingMethod.isExternal) activeMattingConfig(profile, snapshot.profilesState) else null
 		val plan = EnhancePlanner.planFromLayoutState(
 			state = layoutState,
 			scope = snapshot.scope,
@@ -417,13 +668,23 @@ internal class TextureEnhanceController(
 			capabilities = provider?.capabilities,
 			extraLayerTags = currentExtraTags,
 			cacheHitCheck = { item ->
-				if (snapshot.useCache) runner.isCached(item, profile, snapshot.alphaModeOverride) else false
+				if (snapshot.useCache) {
+					runner.isCached(
+						item = item,
+						profile = profile,
+						alphaModeOverride = snapshot.alphaModeOverride,
+						mattingMethod = mattingMethod,
+						mattingConfig = mattingConfig,
+					)
+				} else {
+					false
+				}
 			},
 		)
 		_uiState.update { it.copy(plan = plan) }
 	}
 
-	/** Returns current platform artifact metadata for the active built-in NCNN runtime. */
+	/** Returns current platform artifact metadata for the active local upscaler runtime. */
 	fun activeBuiltinArtifact(): Pair<String, PlatformArtifact?> {
 		val runtimeId = activeRuntimeId(_uiState.value.activeProfile)
 		val platform = installer.detectCurrentPlatform()
@@ -438,8 +699,13 @@ internal class TextureEnhanceController(
 			?: installer.manifest.models.firstOrNull()
 	}
 
-	fun activeRuntimeId(profile: AssetBridgeProfile = _uiState.value.activeProfile): String =
-		profile.config["runtimeId"]?.jsonPrimitive?.contentOrNull ?: BuiltInNcnnProvider.DEFAULT_RUNTIME_ID
+	fun activeRuntimeId(profile: AssetBridgeProfile = _uiState.value.activeProfile): String {
+		val modelId = profile.config["modelId"]?.jsonPrimitive?.contentOrNull
+		if (!modelId.isNullOrBlank()) {
+			installer.runtimeIdForModel(modelId)?.let { return it }
+		}
+		return profile.config["runtimeId"]?.jsonPrimitive?.contentOrNull ?: BuiltInNcnnProvider.DEFAULT_RUNTIME_ID
+	}
 
 	fun isProfileRuntimeInstalled(profile: AssetBridgeProfile): Boolean {
 		if (profile.providerId != BuiltInNcnnProvider.ID) return true
@@ -447,7 +713,10 @@ internal class TextureEnhanceController(
 		if (!exeOverride.isNullOrBlank()) {
 			return runCatching { java.nio.file.Files.isRegularFile(Path.of(exeOverride)) }.getOrDefault(false)
 		}
-		return installer.isRuntimeInstalled(activeRuntimeId(profile))
+		val runtimeId = activeRuntimeId(profile)
+		val modelId = profile.config["modelId"]?.jsonPrimitive?.contentOrNull
+		return installer.isRuntimeInstalled(runtimeId) &&
+			(modelId.isNullOrBlank() || installer.isModelInstalled(modelId))
 	}
 
 	fun providerFor(profile: AssetBridgeProfile = _uiState.value.activeProfile): ImageBridgeProvider? =
@@ -459,7 +728,12 @@ internal class TextureEnhanceController(
 		val provider = registry.get(profile.providerId) ?: return listOf("Unknown provider: ${profile.providerId}")
 		val errors = provider.validateConfig(profile.config).toMutableList()
 		if (profile.providerId == BuiltInNcnnProvider.ID && !isProfileRuntimeInstalled(profile)) {
-			errors += "NCNN runtime is not installed yet"
+			errors += "Local upscaler model is not installed yet"
+		}
+		val mattingMethod = activeMattingMethod(profile)
+		if (mattingMethod.isExternal) {
+			val mattingConfig = activeMattingConfig(profile, snapshot.profilesState)
+			errors += runner.mattingPostProcessor.validateConfig(mattingMethod, mattingConfig)
 		}
 		return errors
 	}
@@ -473,6 +747,7 @@ internal class TextureEnhanceController(
 		testJob?.cancel()
 		val mergedConfig = withGlobalProxy(config, _uiState.value.profilesState.httpProxy)
 		_uiState.update { it.copy(testingConnection = true, connectionStatus = null, connectionOk = null) }
+		appendLog(BridgeLogEntry.info("Testing connection for provider '$providerId'..."))
 		testJob = scope.launch {
 			val result = withContext(Dispatchers.IO) {
 				val provider = registry.get(providerId)
@@ -483,6 +758,7 @@ internal class TextureEnhanceController(
 				onSuccess = { it },
 				onFailure = { AssetBridgeSecrets.redact(it.message ?: it::class.simpleName.orEmpty()) },
 			)
+			appendLog(if (result.isSuccess) BridgeLogEntry.success("Connection OK: $msg") else BridgeLogEntry.error("Connection failed: $msg"))
 			_uiState.update {
 				it.copy(
 					testingConnection = false,
@@ -494,19 +770,19 @@ internal class TextureEnhanceController(
 		}
 	}
 
-	/** Starts 1-click download & installation of the active built-in NCNN runtime on Dispatchers.IO. */
-	fun installActiveRuntime() {
+	/** Starts 1-click download & installation for the active local model on Dispatchers.IO (zero manual SHA-256). */
+	fun installActiveRuntime(customMirrorOverride: String? = null) {
 		installJob?.cancel()
 		val snapshot = _uiState.value
-		val runtimeId = activeRuntimeId(snapshot.activeProfile)
-		val mirror = snapshot.selectedMirror.trim().takeIf { it.isNotEmpty() }
-		val shaOverride = snapshot.offlineSha256.trim().takeIf { it.isNotEmpty() }
+		val modelId = activeBuiltinModel()?.id ?: defaultModelIdForRuntime(activeRuntimeId(snapshot.activeProfile))
+		val mirror = (customMirrorOverride ?: snapshot.selectedMirror).trim().takeIf { it.isNotEmpty() }
 		val proxy = snapshot.profilesState.httpProxy
 		_uiState.update {
 			it.copy(
 				runtimeInstalling = true,
 				runtimeInstallProgress = 0f,
 				runtimeInstallStatus = "",
+				runtimeInstallDetail = null,
 				runtimeInstallError = null,
 			)
 		}
@@ -514,16 +790,25 @@ internal class TextureEnhanceController(
 			try {
 				withContext(Dispatchers.IO) {
 					val job = coroutineContext[Job]
-					installer.installRuntime(
-						runtimeId = runtimeId,
+					installer.installForModel(
+						modelId = modelId,
 						proxyUrl = proxy,
 						customMirrorPrefix = mirror,
-						expectedSha256Override = shaOverride,
 						onProgress = { frac, msg ->
 							_uiState.update { cur ->
 								cur.copy(runtimeInstallProgress = frac.coerceIn(0f, 1f), runtimeInstallStatus = msg)
 							}
 						},
+						onInstallProgress = { detail ->
+							_uiState.update { cur ->
+								cur.copy(
+									runtimeInstallProgress = detail.progress.coerceIn(0f, 1f),
+									runtimeInstallStatus = detail.message,
+									runtimeInstallDetail = detail,
+								)
+							}
+						},
+						onLog = ::appendLog,
 						checkpoint = {
 							if (job?.isActive == false) throw CancellationException("Runtime installation cancelled")
 						},
@@ -539,32 +824,39 @@ internal class TextureEnhanceController(
 				}
 				refreshPlan()
 			} catch (cancel: CancellationException) {
-				_uiState.update { cur ->
-					cur.copy(runtimeInstalling = false, runtimeInstallProgress = 0f, runtimeInstallStatus = "")
-				}
-				throw cancel
-			} catch (e: Exception) {
+				appendLog(BridgeLogEntry.warn("Download/installation cancelled by user"))
 				_uiState.update { cur ->
 					cur.copy(
 						runtimeInstalling = false,
-						runtimeInstallError = AssetBridgeSecrets.redact(e.message ?: e::class.simpleName.orEmpty()),
+						runtimeInstallProgress = 0f,
+						runtimeInstallStatus = "",
+						runtimeInstallDetail = null,
+					)
+				}
+				throw cancel
+			} catch (e: Exception) {
+				val redacted = AssetBridgeSecrets.redact(e.message ?: e::class.simpleName.orEmpty())
+				_uiState.update { cur ->
+					cur.copy(
+						runtimeInstalling = false,
+						runtimeInstallError = redacted,
 					)
 				}
 			}
 		}
 	}
 
-	/** Imports an offline runtime ZIP after SHA-256 + Zip-Slip verification on Dispatchers.IO. */
+	/** Imports an offline runtime ZIP with automatic manifest verification & Zip-Slip guard on Dispatchers.IO. */
 	fun importOfflineRuntimeZip(zipPath: Path) {
 		installJob?.cancel()
 		val snapshot = _uiState.value
 		val runtimeId = activeRuntimeId(snapshot.activeProfile)
-		val shaOverride = snapshot.offlineSha256.trim().takeIf { it.isNotEmpty() }
 		_uiState.update {
 			it.copy(
 				runtimeInstalling = true,
 				runtimeInstallProgress = 0.2f,
 				runtimeInstallStatus = zipPath.fileName.toString(),
+				runtimeInstallDetail = null,
 				runtimeInstallError = null,
 			)
 		}
@@ -575,7 +867,16 @@ internal class TextureEnhanceController(
 					installer.importOfflineRuntimeZip(
 						runtimeId = runtimeId,
 						zipPath = zipPath,
-						expectedSha256Override = shaOverride,
+						onInstallProgress = { detail ->
+							_uiState.update { cur ->
+								cur.copy(
+									runtimeInstallProgress = detail.progress.coerceIn(0f, 1f),
+									runtimeInstallStatus = detail.message,
+									runtimeInstallDetail = detail,
+								)
+							}
+						},
+						onLog = ::appendLog,
 						checkpoint = {
 							if (job?.isActive == false) throw CancellationException("Offline import cancelled")
 						},
@@ -591,7 +892,10 @@ internal class TextureEnhanceController(
 				}
 				refreshPlan()
 			} catch (cancel: CancellationException) {
-				_uiState.update { cur -> cur.copy(runtimeInstalling = false, runtimeInstallProgress = 0f) }
+				appendLog(BridgeLogEntry.warn("Offline import cancelled by user"))
+				_uiState.update { cur ->
+					cur.copy(runtimeInstalling = false, runtimeInstallProgress = 0f, runtimeInstallDetail = null)
+				}
 				throw cancel
 			} catch (e: Exception) {
 				_uiState.update { cur ->
@@ -607,7 +911,7 @@ internal class TextureEnhanceController(
 	fun cancelInstall() {
 		installJob?.cancel()
 		installJob = null
-		_uiState.update { it.copy(runtimeInstalling = false) }
+		_uiState.update { it.copy(runtimeInstalling = false, runtimeInstallDetail = null) }
 	}
 
 	/** Starts cancelable batch enhancement on [Dispatchers.Default] and transitions to REVIEW on completion. */
@@ -618,6 +922,8 @@ internal class TextureEnhanceController(
 		if (effectivePlan.actionableItems.isEmpty()) return
 		val profile = effectiveProfileForExecution(snapshot.activeProfile, snapshot.profilesState)
 		val prompt = snapshot.customPrompt.trim().takeIf { it.isNotEmpty() }
+		val mattingMethod = activeMattingMethod(profile)
+		val mattingConfig = if (mattingMethod.isExternal) activeMattingConfig(profile, snapshot.profilesState) else null
 
 		_uiState.update {
 			it.copy(
@@ -641,9 +947,12 @@ internal class TextureEnhanceController(
 						alphaModeOverride = snapshot.alphaModeOverride,
 						prompt = prompt,
 						useCache = snapshot.useCache,
+						mattingMethod = mattingMethod,
+						mattingConfig = mattingConfig,
 						onProgress = { p ->
 							_uiState.update { cur -> cur.copy(progress = p) }
 						},
+						onLog = ::appendLog,
 						checkpoint = {
 							if (job?.isActive == false) throw CancellationException("Enhancement cancelled")
 						},
@@ -762,6 +1071,7 @@ internal class TextureEnhanceController(
 					author = author,
 				)
 			}
+			appendLog(BridgeLogEntry.success("Committed ${commitItems.size + vectorItems.size} item(s) atomically"))
 			_uiState.update { it.copy(committing = false, commitError = null) }
 			Result.success(result)
 		} catch (cancel: CancellationException) {
@@ -769,6 +1079,7 @@ internal class TextureEnhanceController(
 			throw cancel
 		} catch (e: Exception) {
 			val redacted = AssetBridgeSecrets.redact(e.message ?: e::class.simpleName.orEmpty())
+			appendLog(BridgeLogEntry.error("Commit failed: $redacted"))
 			_uiState.update { it.copy(committing = false, commitError = redacted) }
 			Result.failure(e)
 		}
@@ -788,58 +1099,49 @@ internal class TextureEnhanceController(
 	}
 
 	companion object {
-		fun defaultModelIdForRuntime(runtimeId: String): String =
-			if (runtimeId.contains("realcugan", ignoreCase = true)) "realcugan-se" else "realesrgan-x4plus-anime"
+		const val MAX_LOG_ENTRIES = 500
+
+		fun defaultModelIdForRuntime(runtimeId: String): String = when {
+			runtimeId.contains("realcugan", ignoreCase = true) -> "realcugan-se"
+			runtimeId.contains("waifu2x", ignoreCase = true) -> "waifu2x-cunet"
+			else -> "realesrgan-x4plus-anime"
+		}
+
+		fun dashScopeModeForModelId(modelId: String): String = when (modelId.lowercase()) {
+			"qwen-image-layered" -> DashScopeProvider.MODE_QWEN_LAYERED
+			"qwen-image-edit", "qwen-image-2.0-pro" -> DashScopeProvider.MODE_QWEN_EDIT
+			else -> DashScopeProvider.MODE_WANX_SR
+		}
+
+		fun dashScopeModelIdForMode(mode: String?): String = when (mode?.lowercase()) {
+			DashScopeProvider.MODE_QWEN_LAYERED -> "qwen-image-layered"
+			DashScopeProvider.MODE_QWEN_EDIT -> "qwen-image-edit"
+			else -> "wanx2.1-imageedit"
+		}
+
+		fun formatEta(etaSeconds: Long?): String {
+			if (etaSeconds == null || etaSeconds < 0L) return ""
+			return when {
+				etaSeconds < 60L -> "${etaSeconds}s"
+				etaSeconds < 3600L -> "${etaSeconds / 60L}m ${etaSeconds % 60L}s"
+				else -> "${etaSeconds / 3600L}h ${(etaSeconds % 3600L) / 60L}m"
+			}
+		}
+
+		/** Friendly profile display name that hides legacy "Built-in NCNN (Local)" jargon. */
+		fun friendlyProfileName(profile: AssetBridgeProfile, localizedProviderName: String): String {
+			val raw = profile.name.trim()
+			if (profile.id == AssetBridgeProfilesState.DEFAULT_BUILTIN_PROFILE_ID &&
+				(raw.isEmpty() || raw.contains("ncnn", ignoreCase = true))
+			) {
+				return localizedProviderName
+			}
+			return raw.ifEmpty { localizedProviderName }
+		}
 
 		/** Builds a sensible default config template when creating a new profile for [providerId]. */
-		fun defaultConfigForProvider(providerId: String): JsonObject = when (providerId) {
-			BuiltInNcnnProvider.ID -> buildJsonObject {
-				put("runtimeId", BuiltInNcnnProvider.DEFAULT_RUNTIME_ID)
-				put("modelId", "realesrgan-x4plus-anime")
-				put("tileSize", 0)
-			}
-			ComfyUiProvider.ID -> buildJsonObject {
-				put("baseUrl", ComfyUiProvider.DEFAULT_BASE_URL)
-				put("upscaleModel", "RealESRGAN_x4plus_anime_6B.pth")
-			}
-			GeminiNanoBananaProvider.ID -> buildJsonObject {
-				put("baseUrl", GeminiNanoBananaProvider.DEFAULT_BASE_URL)
-				put("modelId", GeminiNanoBananaProvider.DEFAULT_MODEL_ID)
-				put("endpointMode", GeminiNanoBananaProvider.MODE_INTERACTIONS)
-				put("authMode", GeminiNanoBananaProvider.AUTH_X_GOOG)
-			}
-			OpenAiCompatProvider.ID -> buildJsonObject {
-				put("baseUrl", OpenAiCompatProvider.DEFAULT_BASE_URL)
-				put("modelId", OpenAiCompatProvider.DEFAULT_MODEL_ID)
-				put("protocolFlavor", OpenAiCompatProvider.FLAVOR_IMAGES_EDITS)
-				put("transparentBackground", true)
-			}
-			DashScopeProvider.ID -> buildJsonObject {
-				put("baseUrl", DashScopeProvider.CN_BASE_URL)
-				put("modelMode", DashScopeProvider.MODE_WANX_SR)
-			}
-			VolcengineArkProvider.ID -> buildJsonObject {
-				put("baseUrl", VolcengineArkProvider.CN_BASE_URL)
-				put("modelId", VolcengineArkProvider.DEFAULT_MODEL_ID)
-				put("guidanceScale", 5.5)
-			}
-			ServerlessQueueProvider.ID -> buildJsonObject {
-				put("submitUrl", "")
-				put("statusUrlTemplate", "")
-			}
-			GenericCliProvider.ID -> buildJsonObject {
-				put("executable", "")
-				put(
-					"argsTemplate",
-					JsonArray(listOf("-i", "{input}", "-o", "{output}", "-s", "{scale}").map(::JsonPrimitive)),
-				)
-			}
-			ExternalHttpBridgeProvider.ID -> buildJsonObject {
-				put("baseUrl", ExternalHttpBridgeProvider.DEFAULT_BASE_URL)
-				put("allowRemote", false)
-			}
-			else -> JsonObject(emptyMap())
-		}
+		fun defaultConfigForProvider(providerId: String): JsonObject =
+			AssetBridgeProfilesState.defaultProfileForProvider(providerId).config
 
 		fun mergeConfig(base: JsonObject, updates: Map<String, JsonElement?>): JsonObject {
 			val map = LinkedHashMap<String, JsonElement>(base)

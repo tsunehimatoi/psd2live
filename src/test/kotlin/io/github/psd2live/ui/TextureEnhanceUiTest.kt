@@ -1,9 +1,9 @@
 package io.github.psd2live.ui
 
+import com.sun.net.httpserver.HttpServer
 import io.github.psd2live.application.WorkspaceDocumentOperation
 import io.github.psd2live.application.WorkspaceDocumentPort
 import io.github.psd2live.application.WorkspaceLayoutState
-import io.github.psd2live.application.assetbridge.AlphaHandlingMode
 import io.github.psd2live.application.assetbridge.AssetBridgeCache
 import io.github.psd2live.application.assetbridge.AssetBridgeConfigStore
 import io.github.psd2live.application.assetbridge.AssetBridgeConstants
@@ -14,13 +14,27 @@ import io.github.psd2live.application.assetbridge.AssetTaskKind
 import io.github.psd2live.application.assetbridge.BridgeCapabilities
 import io.github.psd2live.application.assetbridge.BridgeItemInput
 import io.github.psd2live.application.assetbridge.BridgeItemOutput
+import io.github.psd2live.application.assetbridge.BridgeLogEntry
 import io.github.psd2live.application.assetbridge.EnhancePlanAction
 import io.github.psd2live.application.assetbridge.EnhancePlanFlag
 import io.github.psd2live.application.assetbridge.EnhanceRulePreset
 import io.github.psd2live.application.assetbridge.EnhanceScope
 import io.github.psd2live.application.assetbridge.ExecutionMode
+import io.github.psd2live.application.assetbridge.HardwareProfile
 import io.github.psd2live.application.assetbridge.ImageBridgeProvider
+import io.github.psd2live.application.assetbridge.MattingMethod
+import io.github.psd2live.application.assetbridge.ModelCatalog
+import io.github.psd2live.application.assetbridge.ModelEntry
+import io.github.psd2live.application.assetbridge.PlatformArtifact
+import io.github.psd2live.application.assetbridge.RuntimeEntry
+import io.github.psd2live.application.assetbridge.RuntimeInstallPhase
+import io.github.psd2live.application.assetbridge.RuntimeManifest
+import io.github.psd2live.application.assetbridge.providers.BuiltInNcnnProvider
+import io.github.psd2live.application.assetbridge.providers.ComfyUiProvider
+import io.github.psd2live.application.assetbridge.providers.DashScopeProvider
+import io.github.psd2live.application.assetbridge.providers.GeminiNanoBananaProvider
 import io.github.psd2live.application.assetbridge.providers.OpenAiCompatProvider
+import io.github.psd2live.application.assetbridge.providers.VolcengineArkProvider
 import io.github.psd2live.document.art.LayerBlend
 import io.github.psd2live.document.art.LayerBounds
 import io.github.psd2live.document.art.LayerId
@@ -32,6 +46,8 @@ import io.github.psd2live.project.MaterialLibrary
 import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.project.WorkspaceLayout
 import io.github.psd2live.project.WorkspaceMutationResult
+import io.github.psd2live.testing.MESSAGE_BUNDLES
+import io.github.psd2live.testing.messageBundle
 import io.github.psd2live.ui.state.Keymap
 import io.github.psd2live.ui.state.KeymapPreset
 import io.github.psd2live.ui.state.SettingsTopic
@@ -52,11 +68,16 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import java.io.ByteArrayOutputStream
+import java.net.InetSocketAddress
 import java.nio.file.Files
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class TextureEnhanceUiTest {
@@ -145,6 +166,25 @@ class TextureEnhanceUiTest {
 			JsonObject(emptyMap())
 	}
 
+	private fun fakeHardwareDetector(): suspend ((BridgeLogEntry) -> Unit) -> HardwareProfile = { onLog ->
+		onLog(BridgeLogEntry.info("Probing fake GPU hardware..."))
+		val profile = HardwareProfile(
+			os = "windows",
+			arch = "x86_64",
+			gpuName = "NVIDIA GeForce RTX 4070",
+			gpuVendor = "NVIDIA",
+			vramMb = 12288,
+			hasDiscreteGpu = true,
+			cpuCores = 16,
+			recommendedModelId = "realesrgan-x4plus-anime",
+			recommendedTileSize = 0,
+			summaryText = "NVIDIA GeForce RTX 4070 (12.0 GB VRAM) | 16 cores | windows/x86_64 | Vulkan -> realesrgan-x4plus-anime",
+			vulkanLikelyAvailable = true,
+		)
+		onLog(BridgeLogEntry.success("Detected GPU: ${profile.gpuName}"))
+		profile
+	}
+
 	private fun solidRgba(w: Int, h: Int, r: Int = 200, g: Int = 100, b: Int = 150, a: Int = 255): ByteArray {
 		val out = ByteArray(w * h * 4)
 		for (i in 0 until w * h) {
@@ -203,7 +243,7 @@ class TextureEnhanceUiTest {
 			val cache = AssetBridgeCache(tmp.resolve("cache"))
 			val fakeProvider = FakeProvider()
 			val registry = AssetBridgeRegistry(installer).apply { register(fakeProvider) }
-			val controller = TextureEnhanceController(scope, store, installer, registry, cache)
+			val controller = TextureEnhanceController(scope, store, installer, registry, cache, fakeHardwareDetector())
 
 			val profile = AssetBridgeProfile("fake-1", "Fake Local", fakeProvider.id, JsonObject(emptyMap()))
 			controller.upsertProfile(profile, makeActive = true)
@@ -243,6 +283,183 @@ class TextureEnhanceUiTest {
 	}
 
 	@Test
+	fun providerModelMattingFlowWorksDirectlyWithoutManualProfileCreation() {
+		val tmp = Files.createTempDirectory("psd2live-ui-provider-model-matting-")
+		val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+		try {
+			val store = AssetBridgeConfigStore(tmp.resolve("profiles.json"))
+			val installer = AssetRuntimeInstaller(tmp.resolve("runtime"))
+			val cache = AssetBridgeCache(tmp.resolve("cache"))
+			val registry = AssetBridgeRegistry(installer)
+			val controller = TextureEnhanceController(scope, store, installer, registry, cache, fakeHardwareDetector())
+
+			// 1. Default is Local Upscaler with 8 models; switching to Real-CUGAN Pro updates runtimeId
+			assertEquals(BuiltInNcnnProvider.ID, controller.uiState.value.activeProfile.providerId)
+			assertEquals(8, ModelCatalog.forProvider(BuiltInNcnnProvider.ID).size)
+			controller.selectModel("realcugan-pro")
+			assertEquals("realcugan-pro", controller.activeModelDescriptor()?.modelId)
+			assertEquals("realcugan-ncnn", controller.activeRuntimeId())
+			assertEquals(MattingMethod.ALPHA_SPLIT_BLEED, controller.activeMattingMethod())
+
+			// 2. Switching directly to OpenAI / Gemini / DashScope / Volcengine / ComfyUI auto-ensures profiles
+			for (pid in listOf(OpenAiCompatProvider.ID, GeminiNanoBananaProvider.ID, DashScopeProvider.ID, VolcengineArkProvider.ID, ComfyUiProvider.ID)) {
+				val ensured = controller.selectProvider(pid)
+				assertEquals(pid, ensured.providerId)
+				assertEquals(pid, controller.uiState.value.activeProfile.providerId)
+			}
+
+			// 3. DashScope model switching syncs native RGBA capability and default matting method
+			controller.selectProvider(DashScopeProvider.ID)
+			controller.selectModel("wanx2.1-imageedit")
+			assertFalse(controller.activeModelDescriptor()!!.supportsNativeRgba)
+			assertEquals(MattingMethod.ALPHA_SPLIT_BLEED, controller.activeMattingMethod())
+			assertEquals(DashScopeProvider.MODE_WANX_SR, controller.uiState.value.activeProfile.config["modelMode"]?.jsonPrimitive?.contentOrNull)
+
+			controller.selectModel("qwen-image-layered")
+			assertTrue(controller.activeModelDescriptor()!!.supportsNativeRgba)
+			assertEquals(MattingMethod.NATIVE_RGBA, controller.activeMattingMethod())
+			assertEquals(DashScopeProvider.MODE_QWEN_LAYERED, controller.uiState.value.activeProfile.config["modelMode"]?.jsonPrimitive?.contentOrNull)
+
+			// 4. Custom model entry preserves custom model text
+			controller.selectProvider(OpenAiCompatProvider.ID)
+			controller.selectModel("custom")
+			assertTrue(controller.activeModelDescriptor()!!.isCustomEntry)
+			controller.setCustomModelName("gpt-image-relay-v2")
+			assertEquals("gpt-image-relay-v2", controller.customModelText())
+			assertTrue(controller.activeModelDescriptor()!!.isCustomEntry)
+
+			// 5. External matting selection validates config and updates mattingConfig
+			controller.updateActiveProfileConfig(mapOf("apiKey" to JsonPrimitive("sk-valid-key")))
+			controller.setMattingMethod(MattingMethod.EXTERNAL_HTTP_MATTING)
+			assertEquals(MattingMethod.EXTERNAL_HTTP_MATTING, controller.activeMattingMethod())
+			assertTrue(controller.validateActiveProfile().any { "URL" in it }, "Missing HTTP matting URL must fail validation")
+
+			controller.updateMattingConfig(mapOf("mattingHttpUrl" to JsonPrimitive("http://127.0.0.1:8090/matting")))
+			assertEquals(emptyList(), controller.validateActiveProfile())
+			assertEquals("http://127.0.0.1:8090/matting", controller.activeMattingConfig()["url"]?.jsonPrimitive?.contentOrNull)
+
+			// 6. Merged profile creation & deletion works cleanly
+			val created = controller.createProfileForProvider(OpenAiCompatProvider.ID, "OpenAI Backup", makeActive = true)
+			assertEquals(created.id, controller.uiState.value.activeProfile.id)
+			controller.deleteProfile(created.id)
+			assertNotEquals(created.id, controller.uiState.value.activeProfile.id)
+		} finally {
+			scope.cancel()
+			tmp.toFile().deleteRecursively()
+		}
+	}
+
+	@Test
+	fun hardwareDetectionAndBoundedSecretRedactedLogsWorkOnOpenSession() = runBlocking {
+		val tmp = Files.createTempDirectory("psd2live-ui-hw-logs-")
+		val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+		try {
+			val store = AssetBridgeConfigStore(tmp.resolve("profiles.json"))
+			val installer = AssetRuntimeInstaller(tmp.resolve("runtime"))
+			val cache = AssetBridgeCache(tmp.resolve("cache"))
+			val registry = AssetBridgeRegistry(installer)
+			val controller = TextureEnhanceController(scope, store, installer, registry, cache, fakeHardwareDetector())
+
+			controller.openSession(sampleLayoutState(), enhanceScope = EnhanceScope.AllBitmapLayers)
+
+			val stateWithHw = withTimeout(5_000) {
+				controller.uiState.first { it.hardwareProfile != null && !it.detectingHardware }
+			}
+			assertEquals("NVIDIA GeForce RTX 4070", stateWithHw.hardwareProfile?.gpuName)
+			assertEquals("realesrgan-x4plus-anime", stateWithHw.hardwareProfile?.recommendedModelId)
+			assertTrue(stateWithHw.logs.any { "NVIDIA GeForce RTX 4070" in it.message })
+
+			// Secret redaction & bounded capacity (500 lines)
+			controller.appendLog(BridgeLogEntry.info("Authorization: Bearer sk-super-secret-value-9999"))
+			assertFalse(controller.uiState.value.logs.last().message.contains("sk-super-secret-value-9999"))
+			assertTrue(controller.uiState.value.logs.last().message.contains("<redacted>"))
+
+			repeat(550) { i -> controller.appendLog(BridgeLogEntry.info("log-line-$i")) }
+			assertEquals(TextureEnhanceController.MAX_LOG_ENTRIES, controller.uiState.value.logs.size)
+			assertTrue(controller.uiState.value.logs.last().message.contains("log-line-549"))
+			assertTrue(controller.formatLogsForClipboard().contains("log-line-549"))
+
+			controller.clearLogs()
+			assertTrue(controller.uiState.value.logs.isEmpty())
+		} finally {
+			scope.cancel()
+			tmp.toFile().deleteRecursively()
+		}
+	}
+
+	@Test
+	fun oneClickAutoInstallWorksWithZeroSha256AndStreamsLiveProgressAndLogs() = runBlocking {
+		val tmp = Files.createTempDirectory("psd2live-ui-install-test-")
+		val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+		val platform = AssetRuntimeInstaller(tmp.resolve("probe")).detectCurrentPlatform()
+		val exeName = if (platform.startsWith("windows")) "realesrgan-ncnn-vulkan.exe" else "realesrgan-ncnn-vulkan"
+		val zipBytes = createTestRuntimeZip(exeName)
+
+		val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+		server.createContext("/runtime.zip") { exchange ->
+			exchange.responseHeaders.add("Content-Type", "application/zip")
+			exchange.sendResponseHeaders(200, zipBytes.size.toLong())
+			exchange.responseBody.use { it.write(zipBytes) }
+		}
+		server.start()
+
+		try {
+			val port = server.address.port
+			val manifest = RuntimeManifest(
+				manifestVersion = 2,
+				mirrors = listOf("http://127.0.0.1:$port"),
+				runtimes = mapOf(
+					"realesrgan-ncnn" to RuntimeEntry(
+						version = "test",
+						license = "MIT",
+						platforms = mapOf(
+							platform to PlatformArtifact(
+								urls = listOf("/runtime.zip"),
+								sha256 = "", // Intentionally unpinned: beginner 1-click install must NOT ask for SHA-256
+								bytes = zipBytes.size.toLong(),
+								estimatedBytes = zipBytes.size.toLong(),
+								executable = exeName,
+								includesModelsDir = "models",
+							),
+						),
+					),
+				),
+				models = listOf(
+					ModelEntry(
+						id = "realesrgan-x4plus-anime",
+						displayNameKey = "enhance.model.realesrganAnime",
+						runtimeId = "realesrgan-ncnn",
+						modelName = "realesrgan-x4plus-anime",
+						modelSubdir = "models",
+						license = "BSD-3-Clause",
+						bundledInRuntime = true,
+					),
+				),
+			)
+			val store = AssetBridgeConfigStore(tmp.resolve("profiles.json"))
+			val installer = AssetRuntimeInstaller(tmp.resolve("runtime"), manifest = manifest)
+			val cache = AssetBridgeCache(tmp.resolve("cache"))
+			val registry = AssetBridgeRegistry(installer)
+			val controller = TextureEnhanceController(scope, store, installer, registry, cache, fakeHardwareDetector())
+
+			assertFalse(controller.uiState.value.runtimeInstalled)
+
+			controller.installActiveRuntime(customMirrorOverride = "")
+			val finished = withTimeout(10_000) {
+				controller.uiState.first { !it.runtimeInstalling && it.runtimeInstalled }
+			}
+			assertTrue(finished.runtimeInstalled)
+			assertEquals(null, finished.runtimeInstallError)
+			assertEquals(RuntimeInstallPhase.DONE, finished.runtimeInstallDetail?.phase)
+			assertTrue(finished.logs.any { "1-click install" in it.message || "Runtime installed" in it.message })
+		} finally {
+			server.stop(0)
+			scope.cancel()
+			tmp.toFile().deleteRecursively()
+		}
+	}
+
+	@Test
 	fun profileSwitchingPersistsAndRedactsCredentialsLocally() {
 		val tmp = Files.createTempDirectory("psd2live-ui-profiles-test-")
 		val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -251,10 +468,10 @@ class TextureEnhanceUiTest {
 			val installer = AssetRuntimeInstaller(tmp.resolve("runtime"))
 			val cache = AssetBridgeCache(tmp.resolve("cache"))
 			val registry = AssetBridgeRegistry(installer)
-			val controller = TextureEnhanceController(scope, store, installer, registry, cache)
+			val controller = TextureEnhanceController(scope, store, installer, registry, cache, fakeHardwareDetector())
 
-			// Default active profile is Built-in NCNN
-			assertEquals("builtin_ncnn", controller.uiState.value.activeProfile.providerId)
+			// Default active profile is Built-in Local Upscaler
+			assertEquals(BuiltInNcnnProvider.ID, controller.uiState.value.activeProfile.providerId)
 
 			// Create and switch to a cloud profile with secret API key
 			val cloudProfile = AssetBridgeProfile(
@@ -284,7 +501,7 @@ class TextureEnhanceUiTest {
 
 			// Deleting active profile falls back cleanly to default profile
 			controller.deleteProfile("openai-work")
-			assertEquals("builtin_ncnn", controller.uiState.value.activeProfile.providerId)
+			assertEquals(BuiltInNcnnProvider.ID, controller.uiState.value.activeProfile.providerId)
 		} finally {
 			scope.cancel()
 			tmp.toFile().deleteRecursively()
@@ -301,7 +518,7 @@ class TextureEnhanceUiTest {
 			val cache = AssetBridgeCache(tmp.resolve("cache"))
 			val fakeProvider = FakeProvider(flagDriftForKey = "layer_face")
 			val registry = AssetBridgeRegistry(installer).apply { register(fakeProvider) }
-			val controller = TextureEnhanceController(scope, store, installer, registry, cache)
+			val controller = TextureEnhanceController(scope, store, installer, registry, cache, fakeHardwareDetector())
 
 			val profile = AssetBridgeProfile("fake-1", "Fake Local", fakeProvider.id, JsonObject(emptyMap()))
 			controller.upsertProfile(profile, makeActive = true)
@@ -315,6 +532,7 @@ class TextureEnhanceUiTest {
 			assertEquals(2, reviewState.results.size)
 			assertEquals(2, fakeProvider.executeCount)
 			assertTrue(reviewState.results.all { it.succeeded })
+			assertTrue(reviewState.logs.any { "Batch complete" in it.message })
 
 			// Drift warning propagated to review state
 			val faceResult = reviewState.results.first { it.planItem.itemKey == "layer_face" }
@@ -345,6 +563,49 @@ class TextureEnhanceUiTest {
 	}
 
 	@Test
+	fun modelCatalogAndMattingI18nKeysAreCompleteAndFreeOfNcnnAndShaJargon() {
+		val expectedLocalNames = mapOf(
+			"Messages" to "Local Upscaler (Free)",
+			"Messages_zh_CN" to "本地免费超分",
+			"Messages_ja" to "ローカル高画質化（無料）",
+			"Messages_ko" to "로컬 업스케일 (무료)",
+		)
+		val obsoleteKeys = listOf(
+			"enhance.privacy.local",
+			"enhance.privacy.cloud",
+			"enhance.ncnn.shaUnpinnedHint",
+			"enhance.ncnn.shaOptionalHint",
+			"enhance.ncnn.shaPlaceholder",
+			"settings.bridge.setActive",
+			"settings.bridge.addProfile",
+		)
+
+		for (bundleName in MESSAGE_BUNDLES) {
+			val props = messageBundle(bundleName)
+			assertEquals(expectedLocalNames[bundleName], props.getProperty("enhance.provider.builtinNcnn"), bundleName)
+
+			for (obsolete in obsoleteKeys) {
+				assertEquals(null, props.getProperty(obsolete), "$bundleName must not contain obsolete key $obsolete")
+			}
+			for (model in ModelCatalog.all()) {
+				assertNotNull(props.getProperty(model.displayNameKey)?.takeIf { it.isNotBlank() }, "$bundleName missing ${model.displayNameKey}")
+				assertNotNull(props.getProperty(model.descriptionKey)?.takeIf { it.isNotBlank() }, "$bundleName missing ${model.descriptionKey}")
+			}
+			for (method in MattingMethod.entries) {
+				assertNotNull(props.getProperty(method.displayNameKey)?.takeIf { it.isNotBlank() }, "$bundleName missing ${method.displayNameKey}")
+				assertNotNull(props.getProperty(method.descriptionKey)?.takeIf { it.isNotBlank() }, "$bundleName missing ${method.descriptionKey}")
+			}
+			// Ensure no user-facing NCNN jargon leaks into enhance.* or settings.bridge.* values
+			for (key in props.stringPropertyNames()) {
+				if (key.startsWith("enhance.") || key.startsWith("settings.bridge.") || key == "settings.files.data.upscaleRuntime") {
+					val value = props.getProperty(key)
+					assertFalse("NCNN" in value.uppercase(), "$bundleName key $key must not contain NCNN jargon: $value")
+				}
+			}
+		}
+	}
+
+	@Test
 	fun shortcutCtrlUAndAssetBridgeSettingsTopicAreRegisteredWithoutCollisions() {
 		assertTrue(SettingsTopic.ASSET_BRIDGE in SettingsTopic.entries)
 		assertEquals("settings.bridge.title", SettingsTopic.ASSET_BRIDGE.labelKey)
@@ -358,5 +619,18 @@ class TextureEnhanceUiTest {
 				assertEquals(emptyList(), keymap.conflictsFor(ShortcutAction.TEXTURE_ENHANCE, binding))
 			}
 		}
+	}
+
+	private fun createTestRuntimeZip(executableName: String): ByteArray {
+		val baos = ByteArrayOutputStream()
+		ZipOutputStream(baos).use { zos ->
+			zos.putNextEntry(ZipEntry(executableName))
+			zos.write("fake-exe".toByteArray())
+			zos.closeEntry()
+			zos.putNextEntry(ZipEntry("models/realesrgan-x4plus-anime.bin"))
+			zos.write("fake-weights".toByteArray())
+			zos.closeEntry()
+		}
+		return baos.toByteArray()
 	}
 }

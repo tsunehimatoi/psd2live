@@ -1,6 +1,5 @@
 package io.github.psd2live.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,7 +41,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -53,6 +52,7 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -60,6 +60,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.psd2live.application.assetbridge.AssetBridgeConstants
 import io.github.psd2live.application.assetbridge.AssetBridgeProfile
+import io.github.psd2live.application.assetbridge.AssetBridgeProfilesState
+import io.github.psd2live.application.assetbridge.AssetRuntimeInstaller
+import io.github.psd2live.application.assetbridge.BridgeLogEntry
+import io.github.psd2live.application.assetbridge.BridgeLogLevel
+import io.github.psd2live.application.assetbridge.BridgeModelDescriptor
 import io.github.psd2live.application.assetbridge.CustomRuleThreshold
 import io.github.psd2live.application.assetbridge.EnhanceExecutionItemResult
 import io.github.psd2live.application.assetbridge.EnhancePlanAction
@@ -69,6 +74,10 @@ import io.github.psd2live.application.assetbridge.EnhanceRulePreset
 import io.github.psd2live.application.assetbridge.EnhanceScope
 import io.github.psd2live.application.assetbridge.ImageBridgeProvider
 import io.github.psd2live.application.assetbridge.LargeImageAction
+import io.github.psd2live.application.assetbridge.MattingMethod
+import io.github.psd2live.application.assetbridge.ModelCatalog
+import io.github.psd2live.application.assetbridge.RuntimeInstallPhase
+import io.github.psd2live.application.assetbridge.RuntimeInstallProgress
 import io.github.psd2live.application.assetbridge.providers.BuiltInNcnnProvider
 import io.github.psd2live.application.assetbridge.providers.ComfyUiProvider
 import io.github.psd2live.application.assetbridge.providers.ExternalHttpBridgeProvider
@@ -96,18 +105,28 @@ import io.github.psd2live.ui.views.LocalAwtWindow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
+import java.awt.Toolkit
+import java.awt.datatransfer.StringSelection
 import java.nio.file.Path
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
  * Unified Texture Upscaling & Asset Bridge dialog supporting:
- * 1) Configuration, provider/runtime setup, and dry-run preview queue
- * 2) Cancelable background execution with live progress
+ * 1) Clean Provider -> Model -> Alpha / Matting setup, hardware-guided 1-click install, and dry-run queue
+ * 2) Cancelable background execution with live progress and real-time process log console
  * 3) Before/After comparator review (split slider / side-by-side, checkerboard/black/white backdrop,
  *    alignment drift warning badges, per-item apply & rebuild_mesh toggles) -> 1-step atomic history commit.
  */
@@ -136,7 +155,7 @@ internal fun TextureEnhanceDialog(
 	val canApply = ui.stage == TextureEnhanceStage.REVIEW && approvedCount > 0 && !ui.committing
 
 	ModalDialogFrame(
-		fit = { maxW, maxH -> DpSize(minOf(980.dp, maxW), minOf(740.dp, maxH)) },
+		fit = { maxW, maxH -> DpSize(minOf(1020.dp, maxW), minOf(780.dp, maxH)) },
 		title = tr("enhance.dialog.title"),
 		subtitle = tr("enhance.dialog.subtitle"),
 		onDismiss = { viewModel.dismissTextureEnhance() },
@@ -145,9 +164,6 @@ internal fun TextureEnhanceDialog(
 		headerDivider = true,
 		bodyPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
 		bodySpacing = 8.dp,
-		titleTrailing = {
-			PrivacyBadge(isLocal = activeProvider?.isLocal ?: true)
-		},
 		footerStart = {
 			when (ui.stage) {
 				TextureEnhanceStage.CONFIGURE -> {
@@ -221,33 +237,9 @@ internal fun TextureEnhanceDialog(
 					viewModel.openSettings(SettingsTopic.ASSET_BRIDGE)
 				},
 			)
-			TextureEnhanceStage.RUNNING -> RunningStageView(ui = ui)
+			TextureEnhanceStage.RUNNING -> RunningStageView(ui = ui, controller = controller)
 			TextureEnhanceStage.REVIEW -> ReviewStageView(ui = ui, controller = controller)
 		}
-	}
-}
-
-@Composable
-private fun PrivacyBadge(isLocal: Boolean) {
-	val colors = LocalToolColors.current
-	val typography = LocalToolTypography.current
-	val tint = if (isLocal) colors.highlight else colors.warning
-	val bg = if (isLocal) colors.highlightContainer else colors.warning.copy(alpha = 0.16f)
-	Row(
-		modifier = Modifier
-			.clip(RoundedCornerShape(10.dp))
-			.background(bg)
-			.padding(horizontal = 8.dp, vertical = 3.dp),
-		verticalAlignment = Alignment.CenterVertically,
-		horizontalArrangement = Arrangement.spacedBy(5.dp),
-	) {
-		Box(Modifier.size(6.dp).clip(CircleShape).background(tint))
-		Text(
-			text = tr(if (isLocal) "enhance.privacy.local" else "enhance.privacy.cloud"),
-			style = typography.caption.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
-			color = tint,
-			maxLines = 1,
-		)
 	}
 }
 
@@ -264,8 +256,15 @@ private fun ColumnScope.ConfigureStageView(
 	val typography = LocalToolTypography.current
 	val activeProfile = ui.activeProfile
 	val effectivePlan = ui.effectivePlan
+	val allProviders = remember(controller) { controller.registry.all() }
+	val selectedProvider = allProviders.firstOrNull { it.id == activeProfile.providerId } ?: allProviders.first()
+	val providerProfiles = remember(ui.profilesState.profiles, activeProfile.providerId) {
+		ui.profilesState.profiles.filter { it.providerId == activeProfile.providerId }
+	}
+	val activeModel = remember(activeProfile) { controller.activeModelDescriptor(activeProfile) }
+	val activeMatting = remember(activeProfile, ui.alphaModeOverride) { controller.activeMattingMethod(activeProfile) }
 
-	// Top Provider selector bar
+	// Unified top Provider + compact Preset bar
 	Row(
 		modifier = Modifier.fillMaxWidth(),
 		verticalAlignment = Alignment.CenterVertically,
@@ -277,16 +276,41 @@ private fun ColumnScope.ConfigureStageView(
 			color = colors.textPrimary,
 		)
 		CompactDropdown(
-			items = ui.profilesState.profiles,
-			selectedItem = activeProfile,
-			onItemSelected = { controller.selectProfile(it.id) },
-			itemLabel = { p ->
-				val typeLabel = tr(TextureEnhanceController.providerDisplayNameKey(p.providerId))
-				if (p.name.equals(typeLabel, ignoreCase = true)) p.name else "${p.name} · $typeLabel"
-			},
+			items = allProviders,
+			selectedItem = selectedProvider,
+			onItemSelected = { controller.selectProvider(it.id) },
+			itemLabel = { p -> tr(TextureEnhanceController.providerDisplayNameKey(p.id)) },
 			modifier = Modifier.weight(1f),
-			menuMaxHeight = 240.dp,
+			menuMaxHeight = 280.dp,
 		)
+		if (providerProfiles.size > 1) {
+			CompactDropdown(
+				items = providerProfiles,
+				selectedItem = activeProfile,
+				onItemSelected = { controller.selectProfile(it.id) },
+				itemLabel = { p ->
+					TextureEnhanceController.friendlyProfileName(p, tr(TextureEnhanceController.providerDisplayNameKey(p.providerId)))
+				},
+				modifier = Modifier.width(156.dp),
+				menuMaxHeight = 220.dp,
+			)
+		}
+		CompactButton(
+			text = "+",
+			onClick = {
+				val baseLabel = tr(TextureEnhanceController.providerDisplayNameKey(activeProfile.providerId))
+				val nextIdx = providerProfiles.size + 1
+				controller.createProfileForProvider(activeProfile.providerId, "$baseLabel #$nextIdx", makeActive = true)
+			},
+			height = 24.dp,
+		)
+		if (providerProfiles.size > 1 && activeProfile.id != AssetBridgeProfilesState.DEFAULT_BUILTIN_PROFILE_ID) {
+			CompactButton(
+				text = tr("enhance.profile.deletePreset"),
+				onClick = { controller.deleteProfile(activeProfile.id) },
+				height = 24.dp,
+			)
+		}
 		CompactButton(
 			text = tr("enhance.provider.configureSettings"),
 			onClick = onOpenSettings,
@@ -305,24 +329,37 @@ private fun ColumnScope.ConfigureStageView(
 	) {
 		Column(
 			modifier = Modifier
-				.width(350.dp)
+				.width(385.dp)
 				.fillMaxHeight()
 				.verticalScroll(rememberScrollState()),
 			verticalArrangement = Arrangement.spacedBy(8.dp),
 		) {
-			// Provider status / quick setup card
+			// Step 2: Model & Provider setup card
 			if (activeProfile.providerId == BuiltInNcnnProvider.ID) {
-				BuiltInNcnnStatusCard(ui = ui, controller = controller)
+				LocalUpscalerSetupCard(
+					ui = ui,
+					activeModel = activeModel,
+					controller = controller,
+				)
 			} else {
-				ExternalProviderQuickCard(
+				ExternalProviderModelCard(
 					ui = ui,
 					profile = activeProfile,
 					provider = provider,
+					activeModel = activeModel,
 					validationErrors = validationErrors,
 					controller = controller,
 					onOpenSettings = onOpenSettings,
 				)
 			}
+
+			// Step 3: Explicit RGBA & Matting section
+			AlphaAndMattingSection(
+				profile = activeProfile,
+				activeModel = activeModel,
+				activeMatting = activeMatting,
+				controller = controller,
+			)
 
 			// Scope & Rule section
 			ScopeAndRuleSection(
@@ -340,78 +377,118 @@ private fun ColumnScope.ConfigureStageView(
 			modifier = Modifier.weight(1f).fillMaxHeight(),
 		)
 	}
+
+	// Live process log console (auto-expanded while downloading/installing or on install error)
+	var logExpanded by remember { mutableStateOf(false) }
+	LaunchedEffect(ui.runtimeInstalling, ui.runtimeInstallError) {
+		if (ui.runtimeInstalling || ui.runtimeInstallError != null) {
+			logExpanded = true
+		}
+	}
+	ProcessLogConsole(
+		logs = ui.logs,
+		expanded = logExpanded,
+		collapsible = true,
+		onToggleExpanded = { logExpanded = !logExpanded },
+		onCopy = { copyToClipboard(controller.formatLogsForClipboard()) },
+		onClear = { controller.clearLogs() },
+		consoleHeight = 112.dp,
+	)
 }
 
 @Composable
-private fun BuiltInNcnnStatusCard(
+private fun LocalUpscalerSetupCard(
 	ui: TextureEnhanceUiState,
+	activeModel: BridgeModelDescriptor?,
 	controller: TextureEnhanceController,
 ) {
 	val colors = LocalToolColors.current
 	val typography = LocalToolTypography.current
 	val window = LocalAwtWindow.current
-	val (runtimeId, artifact) = controller.activeBuiltinArtifact()
-	val models = controller.installer.manifest.models
-	val activeModel = controller.activeBuiltinModel() ?: models.firstOrNull()
+	val (_, artifact) = controller.activeBuiltinArtifact()
+	val catalogModels = remember { ModelCatalog.forProvider(BuiltInNcnnProvider.ID) }
+	val selectedModel = activeModel ?: catalogModels.firstOrNull()
+	val manifestModel = selectedModel?.let { sel -> controller.installer.manifest.models.firstOrNull { it.id == sel.modelId } }
 	val denoiseLevel = ui.activeProfile.config["denoiseLevel"]?.jsonPrimitive?.intOrNull ?: 0
-	val unpinnedSha = artifact?.sha256.isNullOrBlank()
-	val approxMb = ((artifact?.estimatedBytes ?: 40_000_000L) / (1024.0 * 1024.0)).roundToInt().coerceAtLeast(1)
+	val approxMb = ((artifact?.estimatedBytes ?: artifact?.bytes?.takeIf { it > 0L } ?: 45_000_000L) / (1024.0 * 1024.0))
+		.roundToInt()
+		.coerceAtLeast(1)
 
-	InspectorSectionBox(tr("enhance.ncnn.cardTitle")) {
-		// Runtime readiness status row
+	var showAdvancedDownload by remember { mutableStateOf(false) }
+
+	InspectorSectionBox(tr("enhance.local.cardTitle")) {
+		// 1-line friendly hardware summary
+		val hw = ui.hardwareProfile
 		Row(
-			modifier = Modifier.fillMaxWidth(),
+			modifier = Modifier
+				.fillMaxWidth()
+				.clip(RoundedCornerShape(Corners.Control))
+				.background(colors.inputBackground.copy(alpha = 0.65f))
+				.border(1.dp, colors.divider, RoundedCornerShape(Corners.Control))
+				.padding(horizontal = 7.dp, vertical = 5.dp),
 			verticalAlignment = Alignment.CenterVertically,
-			horizontalArrangement = Arrangement.SpaceBetween,
+			horizontalArrangement = Arrangement.spacedBy(6.dp),
 		) {
-			Row(
-				verticalAlignment = Alignment.CenterVertically,
-				horizontalArrangement = Arrangement.spacedBy(6.dp),
-			) {
-				Box(
-					Modifier.size(7.dp).clip(CircleShape)
-						.background(if (ui.runtimeInstalled) colors.success else colors.warning),
-				)
+			if (ui.detectingHardware && hw == null) {
 				Text(
-					text = if (ui.runtimeInstalled) {
-						tr("enhance.ncnn.statusReady", runtimeId)
-					} else {
-						tr("enhance.ncnn.statusMissing", runtimeId, approxMb)
-					},
-					style = typography.caption.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
-					color = if (ui.runtimeInstalled) colors.textPrimary else colors.warning,
+					text = tr("enhance.local.hwDetecting"),
+					style = typography.caption.copy(fontSize = 10.sp),
+					color = colors.textMuted,
+					modifier = Modifier.weight(1f),
 				)
+			} else if (hw != null) {
+				val vramSuffix = if (hw.vramMb >= 1024) " (${String.format("%.1f GB", hw.vramMb / 1024.0)})"
+				else if (hw.vramMb > 0) " (${hw.vramMb} MB)" else ""
+				val recDesc = ModelCatalog.find(BuiltInNcnnProvider.ID, hw.recommendedModelId)
+				val recName = recDesc?.let { tr(it.displayNameKey) } ?: hw.recommendedModelId
+				Text(
+					text = tr("enhance.local.hwSummary", "${hw.gpuName}$vramSuffix", hw.cpuCores, recName),
+					style = typography.caption.copy(fontSize = 10.sp, lineHeight = 13.sp),
+					color = colors.textPrimary,
+					maxLines = 2,
+					overflow = TextOverflow.Ellipsis,
+					modifier = Modifier.weight(1f),
+				)
+				if (selectedModel != null && !selectedModel.modelId.equals(hw.recommendedModelId, ignoreCase = true)) {
+					CompactButton(
+						text = tr("enhance.local.useRecommended"),
+						onClick = { controller.selectModel(hw.recommendedModelId) },
+						height = 20.dp,
+					)
+				}
 			}
-			Text(
-				text = "MIT / BSD-3",
-				style = typography.monoSmall.copy(fontSize = 9.5.sp),
-				color = colors.textMuted,
-			)
 		}
 
-		// Model picker
-		if (activeModel != null && models.isNotEmpty()) {
+		// Model picker (8 curated local models) + 1-line description
+		if (selectedModel != null && catalogModels.isNotEmpty()) {
 			Row(
 				modifier = Modifier.fillMaxWidth(),
 				verticalAlignment = Alignment.CenterVertically,
 				horizontalArrangement = Arrangement.spacedBy(6.dp),
 			) {
 				Text(
-					tr("enhance.ncnn.model"),
+					tr("enhance.model.label"),
 					style = typography.caption.copy(fontSize = 10.5.sp),
 					color = colors.textMuted,
 					modifier = Modifier.width(68.dp),
 				)
 				CompactDropdown(
-					items = models,
-					selectedItem = activeModel,
-					onItemSelected = { controller.selectBuiltinModel(it.id) },
+					items = catalogModels,
+					selectedItem = selectedModel,
+					onItemSelected = { controller.selectModel(it.modelId) },
 					itemLabel = { tr(it.displayNameKey) },
 					modifier = Modifier.weight(1f),
+					menuMaxHeight = 260.dp,
 				)
 			}
+			Text(
+				text = tr(selectedModel.descriptionKey),
+				style = typography.caption.copy(fontSize = 10.sp, lineHeight = 13.sp),
+				color = colors.textMuted,
+			)
 
-			if (activeModel.supportsDenoise) {
+			if (selectedModel.supportsDenoise) {
+				val levels = manifestModel?.supportedDenoiseLevels?.takeIf { it.isNotEmpty() } ?: listOf(-1, 0, 1, 2, 3)
 				Row(
 					modifier = Modifier.fillMaxWidth(),
 					verticalAlignment = Alignment.CenterVertically,
@@ -423,7 +500,6 @@ private fun BuiltInNcnnStatusCard(
 						color = colors.textMuted,
 						modifier = Modifier.width(68.dp),
 					)
-					val levels = listOf(-1, 0, 1, 2, 3)
 					Row(
 						modifier = Modifier.weight(1f),
 						horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -442,83 +518,121 @@ private fun BuiltInNcnnStatusCard(
 			}
 		}
 
-		// Install / Offline import controls when runtime is not installed
-		if (!ui.runtimeInstalled) {
-			Divider(color = colors.divider, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 2.dp))
-			val mirrors = remember(controller.installer.manifest.mirrors, ui.profilesState.customMirrorPrefix) {
-				buildList {
-					ui.profilesState.customMirrorPrefix?.takeIf { it.isNotBlank() }?.let(::add)
-					controller.installer.manifest.mirrors.forEach { if (it !in this) add(it) }
-				}
-			}
-			if (mirrors.isNotEmpty()) {
+		// Readiness status or beginner 1-click auto-setup
+		if (ui.runtimeInstalled) {
+			Row(
+				modifier = Modifier.fillMaxWidth(),
+				verticalAlignment = Alignment.CenterVertically,
+				horizontalArrangement = Arrangement.SpaceBetween,
+			) {
 				Row(
-					modifier = Modifier.fillMaxWidth(),
 					verticalAlignment = Alignment.CenterVertically,
 					horizontalArrangement = Arrangement.spacedBy(6.dp),
 				) {
+					Box(Modifier.size(7.dp).clip(CircleShape).background(colors.success))
 					Text(
-						tr("enhance.ncnn.mirror"),
-						style = typography.caption.copy(fontSize = 10.5.sp),
-						color = colors.textMuted,
-						modifier = Modifier.width(68.dp),
-					)
-					CompactDropdown(
-						items = mirrors,
-						selectedItem = ui.selectedMirror.takeIf { it in mirrors } ?: mirrors.first(),
-						onItemSelected = { controller.setSelectedMirror(it) },
-						itemLabel = { it.removePrefix("https://").removePrefix("http://") },
-						modifier = Modifier.weight(1f),
-						enabled = !ui.runtimeInstalling,
+						text = tr("enhance.ncnn.statusReady", selectedModel?.let { tr(it.displayNameKey) }.orEmpty()),
+						style = typography.caption.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Medium),
+						color = colors.textPrimary,
+						maxLines = 1,
+						overflow = TextOverflow.Ellipsis,
 					)
 				}
-			}
-
-			// Optional / required SHA-256 input when manifest digest is unpinned
-			Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
 				Text(
-					text = tr(if (unpinnedSha) "enhance.ncnn.shaUnpinnedHint" else "enhance.ncnn.shaOptionalHint"),
-					style = typography.caption.copy(fontSize = 10.sp, lineHeight = 13.sp),
-					color = if (unpinnedSha) colors.warning else colors.textMuted,
-				)
-				CompactTextField(
-					value = ui.offlineSha256,
-					onValueChange = { controller.setOfflineSha256(it.trim()) },
-					placeholder = tr("enhance.ncnn.shaPlaceholder"),
-					isMono = true,
-					enabled = !ui.runtimeInstalling,
-					modifier = Modifier.fillMaxWidth(),
+					text = "MIT / BSD-3",
+					style = typography.monoSmall.copy(fontSize = 9.5.sp),
+					color = colors.textMuted,
 				)
 			}
-
+		} else {
+			Divider(color = colors.divider, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 2.dp))
 			if (ui.runtimeInstalling) {
-				ProgressBarRow(
+				RichInstallProgressPanel(
 					progress = ui.runtimeInstallProgress,
-					status = ui.runtimeInstallStatus.ifBlank { tr("enhance.ncnn.installing") },
+					status = ui.runtimeInstallStatus,
+					detail = ui.runtimeInstallDetail,
 					onCancel = { controller.cancelInstall() },
 				)
 			} else {
-				Row(
+				// Single prominent 1-click beginner install CTA
+				CompactButton(
+					text = tr("enhance.local.installAutoBtn", approxMb),
+					onClick = { controller.installActiveRuntime(customMirrorOverride = "") },
+					isPrimary = true,
+					height = 28.dp,
 					modifier = Modifier.fillMaxWidth(),
-					horizontalArrangement = Arrangement.spacedBy(6.dp),
+				)
+
+				// Collapsed advanced download options (manual mirror + offline ZIP; zero SHA-256)
+				Row(
+					modifier = Modifier
+						.fillMaxWidth()
+						.handCursor()
+						.clickable { showAdvancedDownload = !showAdvancedDownload }
+						.padding(vertical = 2.dp),
+					verticalAlignment = Alignment.CenterVertically,
+					horizontalArrangement = Arrangement.spacedBy(4.dp),
 				) {
-					CompactButton(
-						text = tr("enhance.ncnn.installOneClick"),
-						onClick = { controller.installActiveRuntime() },
-						isPrimary = true,
-						height = 24.dp,
-						modifier = Modifier.weight(1f),
+					Text(
+						text = "${tr("enhance.local.advancedDownload")} ${if (showAdvancedDownload) "▾" else "▸"}",
+						style = typography.caption.copy(fontSize = 10.sp, fontWeight = FontWeight.Medium),
+						color = colors.textMuted,
 					)
-					CompactButton(
-						text = tr("enhance.ncnn.importOfflineZip"),
-						onClick = {
-							NativeFilePicker.chooseZipFile(window, tr("enhance.ncnn.importOfflineZip"))?.let { path ->
-								controller.importOfflineRuntimeZip(Path.of(path))
+				}
+
+				if (showAdvancedDownload) {
+					Column(
+						modifier = Modifier
+							.fillMaxWidth()
+							.clip(RoundedCornerShape(Corners.Control))
+							.background(colors.inputBackground.copy(alpha = 0.45f))
+							.border(1.dp, colors.divider, RoundedCornerShape(Corners.Control))
+							.padding(7.dp),
+						verticalArrangement = Arrangement.spacedBy(6.dp),
+					) {
+						val mirrors = remember(controller.installer.manifest.mirrors, ui.profilesState.customMirrorPrefix) {
+							buildList {
+								ui.profilesState.customMirrorPrefix?.takeIf { it.isNotBlank() }?.let(::add)
+								controller.installer.manifest.mirrors.forEach { if (it !in this) add(it) }
 							}
-						},
-						height = 24.dp,
-						modifier = Modifier.weight(1f),
-					)
+						}
+						if (mirrors.isNotEmpty()) {
+							Row(
+								modifier = Modifier.fillMaxWidth(),
+								verticalAlignment = Alignment.CenterVertically,
+								horizontalArrangement = Arrangement.spacedBy(6.dp),
+							) {
+								Text(
+									tr("enhance.ncnn.mirror"),
+									style = typography.caption.copy(fontSize = 10.sp),
+									color = colors.textMuted,
+									modifier = Modifier.width(56.dp),
+								)
+								CompactDropdown(
+									items = mirrors,
+									selectedItem = ui.selectedMirror.takeIf { it in mirrors } ?: mirrors.first(),
+									onItemSelected = { controller.setSelectedMirror(it) },
+									itemLabel = { it.removePrefix("https://").removePrefix("http://") },
+									modifier = Modifier.weight(1f),
+								)
+							}
+						}
+						Row(
+							modifier = Modifier.fillMaxWidth(),
+							horizontalArrangement = Arrangement.spacedBy(6.dp),
+						) {
+							CompactButton(
+								text = tr("enhance.ncnn.importOfflineZip"),
+								onClick = {
+									NativeFilePicker.chooseZipFile(window, tr("enhance.ncnn.importOfflineZip"))?.let { path ->
+										controller.importOfflineRuntimeZip(Path.of(path))
+									}
+								},
+								height = 22.dp,
+								modifier = Modifier.weight(1f),
+							)
+						}
+					}
 				}
 			}
 
@@ -534,10 +648,11 @@ private fun BuiltInNcnnStatusCard(
 }
 
 @Composable
-private fun ExternalProviderQuickCard(
+private fun ExternalProviderModelCard(
 	ui: TextureEnhanceUiState,
 	profile: AssetBridgeProfile,
 	provider: ImageBridgeProvider?,
+	activeModel: BridgeModelDescriptor?,
 	validationErrors: List<String>,
 	controller: TextureEnhanceController,
 	onOpenSettings: () -> Unit,
@@ -545,7 +660,12 @@ private fun ExternalProviderQuickCard(
 	val colors = LocalToolColors.current
 	val typography = LocalToolTypography.current
 	val pid = profile.providerId
+	val providerModels = remember(pid) { ModelCatalog.forProvider(pid) }
+	val selectedModel = activeModel ?: providerModels.firstOrNull()
 
+	var customModelDraft by remember(profile.id, profile.config) {
+		mutableStateOf(controller.customModelText(profile))
+	}
 	var baseUrl by remember(profile.id, profile.config) {
 		mutableStateOf(
 			profile.config["baseUrl"]?.jsonPrimitive?.contentOrNull
@@ -568,8 +688,62 @@ private fun ExternalProviderQuickCard(
 	val isExternalHttp = pid == ExternalHttpBridgeProvider.ID
 	val isServerless = pid == ServerlessQueueProvider.ID
 	val needsSecret = !isCli && !isComfy
+	val friendlyName = TextureEnhanceController.friendlyProfileName(profile, tr(TextureEnhanceController.providerDisplayNameKey(pid)))
 
-	InspectorSectionBox(tr("enhance.quickConfig.title", profile.name)) {
+	InspectorSectionBox(tr("enhance.quickConfig.title", friendlyName)) {
+		// Curated model picker + 1-line description
+		if (selectedModel != null && providerModels.isNotEmpty()) {
+			Row(
+				modifier = Modifier.fillMaxWidth(),
+				verticalAlignment = Alignment.CenterVertically,
+				horizontalArrangement = Arrangement.spacedBy(6.dp),
+			) {
+				Text(
+					tr("enhance.model.label"),
+					style = typography.caption.copy(fontSize = 10.5.sp),
+					color = colors.textMuted,
+					modifier = Modifier.width(76.dp),
+				)
+				CompactDropdown(
+					items = providerModels,
+					selectedItem = selectedModel,
+					onItemSelected = { controller.selectModel(it.modelId) },
+					itemLabel = { tr(it.displayNameKey) },
+					modifier = Modifier.weight(1f),
+					menuMaxHeight = 240.dp,
+				)
+			}
+			Text(
+				text = tr(selectedModel.descriptionKey),
+				style = typography.caption.copy(fontSize = 10.sp, lineHeight = 13.sp),
+				color = colors.textMuted,
+			)
+			if (selectedModel.isCustomEntry) {
+				Row(
+					modifier = Modifier.fillMaxWidth(),
+					verticalAlignment = Alignment.CenterVertically,
+					horizontalArrangement = Arrangement.spacedBy(6.dp),
+				) {
+					Text(
+						tr("enhance.model.customInput"),
+						style = typography.caption.copy(fontSize = 10.5.sp),
+						color = colors.textMuted,
+						modifier = Modifier.width(76.dp),
+					)
+					CompactTextField(
+						value = customModelDraft,
+						onValueChange = {
+							customModelDraft = it
+							controller.setCustomModelName(it)
+						},
+						placeholder = tr("enhance.model.customPlaceholder"),
+						isMono = true,
+						modifier = Modifier.weight(1f),
+					)
+				}
+			}
+		}
+
 		Row(
 			modifier = Modifier.fillMaxWidth(),
 			verticalAlignment = Alignment.CenterVertically,
@@ -636,7 +810,7 @@ private fun ExternalProviderQuickCard(
 		}
 
 		val buildQuickConfig = {
-			val updates = LinkedHashMap<String, kotlinx.serialization.json.JsonElement?>()
+			val updates = LinkedHashMap<String, JsonElement?>()
 			val urlKey = when {
 				isCli -> "executable"
 				isServerless -> "submitUrl"
@@ -699,6 +873,477 @@ private fun ExternalProviderQuickCard(
 				style = typography.caption.copy(fontSize = 10.sp, lineHeight = 13.sp),
 				color = colors.textMuted,
 			)
+		}
+	}
+}
+
+@Composable
+private fun AlphaAndMattingSection(
+	profile: AssetBridgeProfile,
+	activeModel: BridgeModelDescriptor?,
+	activeMatting: MattingMethod,
+	controller: TextureEnhanceController,
+) {
+	val colors = LocalToolColors.current
+	val typography = LocalToolTypography.current
+	val supportsRgba = activeModel?.supportsNativeRgba ?: false
+	val methods = remember(activeModel) { ModelCatalog.availableMattingMethods(activeModel) }
+	val recommendedMethod = activeModel?.defaultMattingMethod ?: MattingMethod.ALPHA_SPLIT_BLEED
+
+	InspectorSectionBox(tr("enhance.matting.sectionTitle")) {
+		// Clear native RGBA capability status line
+		Row(
+			modifier = Modifier.fillMaxWidth(),
+			verticalAlignment = Alignment.CenterVertically,
+			horizontalArrangement = Arrangement.spacedBy(6.dp),
+		) {
+			Box(
+				Modifier
+					.size(7.dp)
+					.clip(CircleShape)
+					.background(if (supportsRgba) colors.highlight else colors.warning),
+			)
+			Text(
+				text = tr(if (supportsRgba) "enhance.matting.nativeRgbaYes" else "enhance.matting.nativeRgbaNo"),
+				style = typography.caption.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Medium),
+				color = if (supportsRgba) colors.highlight else colors.textPrimary,
+			)
+		}
+
+		// Matting method picker
+		Row(
+			modifier = Modifier.fillMaxWidth(),
+			verticalAlignment = Alignment.CenterVertically,
+			horizontalArrangement = Arrangement.spacedBy(6.dp),
+		) {
+			Text(
+				text = tr("enhance.matting.label"),
+				style = typography.caption.copy(fontSize = 10.5.sp),
+				color = colors.textMuted,
+				modifier = Modifier.width(84.dp),
+			)
+			CompactDropdown(
+				items = methods,
+				selectedItem = activeMatting.takeIf { it in methods } ?: methods.first(),
+				onItemSelected = { controller.setMattingMethod(it) },
+				itemLabel = { m ->
+					val base = tr(m.displayNameKey)
+					if (m == recommendedMethod) "$base [${tr("enhance.matting.recommended")}]" else base
+				},
+				modifier = Modifier.weight(1f),
+				menuMaxHeight = 240.dp,
+			)
+		}
+
+		Text(
+			text = tr(activeMatting.descriptionKey),
+			style = typography.caption.copy(fontSize = 10.sp, lineHeight = 13.sp),
+			color = colors.textMuted,
+		)
+
+		// Dynamic external matting fields (only shown when an external matting model is chosen)
+		if (activeMatting.isExternal) {
+			ExternalMattingFields(
+				profile = profile,
+				method = activeMatting,
+				onUpdate = { controller.updateMattingConfig(it) },
+			)
+		}
+	}
+}
+
+@Composable
+internal fun ExternalMattingFields(
+	profile: AssetBridgeProfile,
+	method: MattingMethod,
+	onUpdate: (Map<String, JsonElement?>) -> Unit,
+) {
+	val colors = LocalToolColors.current
+	val typography = LocalToolTypography.current
+
+	var comfyUrl by remember(profile.id, profile.config) {
+		mutableStateOf(profile.config["mattingComfyUrl"]?.jsonPrimitive?.contentOrNull ?: ComfyUiProvider.DEFAULT_BASE_URL)
+	}
+	var comfyWorkflow by remember(profile.id, profile.config) {
+		mutableStateOf(profile.config["mattingComfyWorkflowJson"]?.jsonPrimitive?.contentOrNull.orEmpty())
+	}
+	var httpUrl by remember(profile.id, profile.config) {
+		mutableStateOf(profile.config["mattingHttpUrl"]?.jsonPrimitive?.contentOrNull.orEmpty())
+	}
+	var httpToken by remember(profile.id, profile.config) {
+		mutableStateOf(profile.config["mattingHttpToken"]?.jsonPrimitive?.contentOrNull.orEmpty())
+	}
+	var httpAllowRemote by remember(profile.id, profile.config) {
+		mutableStateOf(profile.config["mattingHttpAllowRemote"]?.jsonPrimitive?.booleanOrNull ?: false)
+	}
+	var showToken by remember(profile.id) { mutableStateOf(false) }
+	var cliExe by remember(profile.id, profile.config) {
+		mutableStateOf(profile.config["mattingCliExecutable"]?.jsonPrimitive?.contentOrNull.orEmpty())
+	}
+	var cliArgs by remember(profile.id, profile.config) {
+		mutableStateOf(
+			(profile.config["mattingCliArgsTemplate"] as? JsonArray)?.toString()
+				?: "[\"-i\", \"{input}\", \"-o\", \"{output}\"]",
+		)
+	}
+
+	Column(
+		modifier = Modifier
+			.fillMaxWidth()
+			.clip(RoundedCornerShape(Corners.Control))
+			.background(colors.inputBackground.copy(alpha = 0.45f))
+			.border(1.dp, colors.divider, RoundedCornerShape(Corners.Control))
+			.padding(7.dp),
+		verticalArrangement = Arrangement.spacedBy(5.dp),
+	) {
+		when (method) {
+			MattingMethod.EXTERNAL_COMFY_BIREFNET,
+			MattingMethod.EXTERNAL_COMFY_RMBG2 -> {
+				Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+					Text(
+						tr("enhance.matting.field.comfyUrl"),
+						style = typography.caption.copy(fontSize = 10.sp),
+						color = colors.textMuted,
+						modifier = Modifier.width(80.dp),
+					)
+					CompactTextField(
+						value = comfyUrl,
+						onValueChange = {
+							comfyUrl = it
+							onUpdate(mapOf("mattingComfyUrl" to it.trim().takeIf { s -> s.isNotEmpty() }?.let(::JsonPrimitive)))
+						},
+						placeholder = ComfyUiProvider.DEFAULT_BASE_URL,
+						isMono = true,
+						modifier = Modifier.weight(1f),
+					)
+				}
+				Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+					Text(
+						tr("enhance.matting.field.comfyWorkflow"),
+						style = typography.caption.copy(fontSize = 10.sp),
+						color = colors.textMuted,
+						modifier = Modifier.width(80.dp),
+					)
+					CompactTextField(
+						value = comfyWorkflow,
+						onValueChange = {
+							comfyWorkflow = it
+							onUpdate(mapOf("mattingComfyWorkflowJson" to it.trim().takeIf { s -> s.isNotEmpty() }?.let(::JsonPrimitive)))
+						},
+						placeholder = tr("enhance.matting.field.comfyWorkflowHint"),
+						isMono = true,
+						modifier = Modifier.weight(1f),
+					)
+				}
+			}
+
+			MattingMethod.EXTERNAL_HTTP_MATTING -> {
+				Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+					Text(
+						tr("enhance.matting.field.httpUrl"),
+						style = typography.caption.copy(fontSize = 10.sp),
+						color = colors.textMuted,
+						modifier = Modifier.width(80.dp),
+					)
+					CompactTextField(
+						value = httpUrl,
+						onValueChange = {
+							httpUrl = it
+							onUpdate(mapOf("mattingHttpUrl" to it.trim().takeIf { s -> s.isNotEmpty() }?.let(::JsonPrimitive)))
+						},
+						placeholder = "http://127.0.0.1:8090/matting",
+						isMono = true,
+						modifier = Modifier.weight(1f),
+					)
+				}
+				Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+					Text(
+						tr("enhance.matting.field.httpToken"),
+						style = typography.caption.copy(fontSize = 10.sp),
+						color = colors.textMuted,
+						modifier = Modifier.width(80.dp),
+					)
+					if (showToken || httpToken.isEmpty()) {
+						CompactTextField(
+							value = httpToken,
+							onValueChange = {
+								val clean = it.trim()
+								httpToken = clean
+								onUpdate(mapOf("mattingHttpToken" to clean.takeIf { s -> s.isNotEmpty() }?.let(::JsonPrimitive)))
+							},
+							placeholder = tr("settings.bridge.field.apiKeyPlaceholder"),
+							isMono = true,
+							modifier = Modifier.weight(1f),
+						)
+					} else {
+						Text(
+							text = "•".repeat(min(httpToken.length, 18).coerceAtLeast(8)),
+							style = typography.monoSmall.copy(fontSize = 10.5.sp),
+							color = colors.textPrimary,
+							modifier = Modifier.weight(1f)
+								.background(colors.inputBackground, RoundedCornerShape(Corners.Control))
+								.border(1.dp, colors.border, RoundedCornerShape(Corners.Control))
+								.padding(horizontal = 6.dp, vertical = 3.dp),
+							maxLines = 1,
+						)
+					}
+					CompactButton(
+						text = tr(if (showToken) "dialog.agent.token.hide" else "dialog.agent.token.show"),
+						onClick = { showToken = !showToken },
+						height = 20.dp,
+					)
+				}
+				CompactCheckbox(
+					checked = httpAllowRemote,
+					onCheckedChange = {
+						httpAllowRemote = it
+						onUpdate(mapOf("mattingHttpAllowRemote" to JsonPrimitive(it)))
+					},
+					label = tr("enhance.matting.field.httpAllowRemote"),
+				)
+			}
+
+			MattingMethod.EXTERNAL_CLI_MATTING -> {
+				Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+					Text(
+						tr("enhance.matting.field.cliExe"),
+						style = typography.caption.copy(fontSize = 10.sp),
+						color = colors.textMuted,
+						modifier = Modifier.width(80.dp),
+					)
+					CompactTextField(
+						value = cliExe,
+						onValueChange = {
+							cliExe = it
+							onUpdate(mapOf("mattingCliExecutable" to it.trim().takeIf { s -> s.isNotEmpty() }?.let(::JsonPrimitive)))
+						},
+						isMono = true,
+						modifier = Modifier.weight(1f),
+					)
+				}
+				Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+					Text(
+						tr("enhance.matting.field.cliArgs"),
+						style = typography.caption.copy(fontSize = 10.sp),
+						color = colors.textMuted,
+						modifier = Modifier.width(80.dp),
+					)
+					CompactTextField(
+						value = cliArgs,
+						onValueChange = { raw ->
+							cliArgs = raw
+							val parsed = runCatching { Json.parseToJsonElement(raw.trim()).jsonArray }
+								.getOrElse {
+									JsonArray(raw.trim().split(Regex("\\s+")).filter { s -> s.isNotEmpty() }.map(::JsonPrimitive))
+								}
+							onUpdate(mapOf("mattingCliArgsTemplate" to parsed))
+						},
+						isMono = true,
+						modifier = Modifier.weight(1f),
+					)
+				}
+			}
+
+			else -> Unit
+		}
+	}
+}
+
+@Composable
+private fun RichInstallProgressPanel(
+	progress: Float,
+	status: String,
+	detail: RuntimeInstallProgress?,
+	onCancel: () -> Unit,
+) {
+	val colors = LocalToolColors.current
+	val typography = LocalToolTypography.current
+	val pct = (progress.coerceIn(0f, 1f) * 100f).roundToInt()
+	val phaseText = detail?.let { tr(installPhaseKey(it.phase)) }
+		?: status.ifBlank { tr("enhance.ncnn.installing") }
+
+	Column(
+		modifier = Modifier
+			.fillMaxWidth()
+			.clip(RoundedCornerShape(Corners.Control))
+			.background(colors.inputBackground.copy(alpha = 0.55f))
+			.border(1.dp, colors.border, RoundedCornerShape(Corners.Control))
+			.padding(8.dp),
+		verticalArrangement = Arrangement.spacedBy(5.dp),
+	) {
+		Row(
+			modifier = Modifier.fillMaxWidth(),
+			verticalAlignment = Alignment.CenterVertically,
+			horizontalArrangement = Arrangement.spacedBy(6.dp),
+		) {
+			Text(
+				text = phaseText,
+				style = typography.caption.copy(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold),
+				color = colors.textPrimary,
+				maxLines = 1,
+				overflow = TextOverflow.Ellipsis,
+				modifier = Modifier.weight(1f),
+			)
+			Text(
+				text = "$pct%",
+				style = typography.monoSmall.copy(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold),
+				color = colors.accent,
+			)
+			CompactButton(tr("action.cancel"), onClick = onCancel, height = 20.dp)
+		}
+
+		Box(
+			modifier = Modifier
+				.fillMaxWidth()
+				.height(7.dp)
+				.clip(RoundedCornerShape(4.dp))
+				.background(colors.controlBackground),
+		) {
+			Box(
+				modifier = Modifier
+					.fillMaxHeight()
+					.fillMaxWidth(progress.coerceIn(0f, 1f))
+					.background(colors.accent),
+			)
+		}
+
+		// Detailed live telemetry: bytes / total · speed · ETA · mirror
+		val telemetry = buildList {
+			if (detail != null && (detail.bytesDownloaded > 0L || detail.totalBytes > 0L)) {
+				val downloadedStr = AssetRuntimeInstaller.formatBytes(detail.bytesDownloaded)
+				val sizeStr = if (detail.totalBytes > 0L) "$downloadedStr / ${AssetRuntimeInstaller.formatBytes(detail.totalBytes)}" else downloadedStr
+				add(sizeStr)
+			}
+			if (detail != null && detail.speedBytesPerSec > 0L) {
+				add(AssetRuntimeInstaller.formatSpeed(detail.speedBytesPerSec))
+			}
+			val etaStr = TextureEnhanceController.formatEta(detail?.etaSeconds)
+			if (etaStr.isNotEmpty()) {
+				add(tr("enhance.local.eta", etaStr))
+			}
+			detail?.currentMirror?.takeIf { it.isNotBlank() }?.let(::add)
+		}
+		val subtitle = if (telemetry.isNotEmpty()) telemetry.joinToString(" · ") else status
+		if (subtitle.isNotBlank()) {
+			Text(
+				text = subtitle,
+				style = typography.monoSmall.copy(fontSize = 9.5.sp),
+				color = colors.textMuted,
+				maxLines = 2,
+				overflow = TextOverflow.Ellipsis,
+			)
+		}
+	}
+}
+
+@Composable
+private fun ProcessLogConsole(
+	logs: List<BridgeLogEntry>,
+	expanded: Boolean,
+	collapsible: Boolean,
+	onToggleExpanded: () -> Unit,
+	onCopy: () -> Unit,
+	onClear: () -> Unit,
+	consoleHeight: Dp = 120.dp,
+	modifier: Modifier = Modifier,
+) {
+	val colors = LocalToolColors.current
+	val typography = LocalToolTypography.current
+	val listState = rememberLazyListState()
+	val timeFmt = remember { SimpleDateFormat("HH:mm:ss", Locale.ROOT) }
+	var copiedFeedback by remember { mutableStateOf(false) }
+
+	LaunchedEffect(logs.size, expanded) {
+		if (expanded && logs.isNotEmpty()) {
+			listState.scrollToItem(logs.lastIndex)
+		}
+	}
+	LaunchedEffect(copiedFeedback) {
+		if (copiedFeedback) {
+			delay(1500)
+			copiedFeedback = false
+		}
+	}
+
+	Column(
+		modifier = modifier
+			.fillMaxWidth()
+			.clip(RoundedCornerShape(Corners.Control))
+			.background(colors.panelElevated)
+			.border(1.dp, colors.border, RoundedCornerShape(Corners.Control)),
+	) {
+		Row(
+			modifier = Modifier
+				.fillMaxWidth()
+				.background(colors.windowBackground.copy(alpha = 0.55f))
+				.let { m -> if (collapsible) m.handCursor().clickable(onClick = onToggleExpanded) else m }
+				.padding(horizontal = 8.dp, vertical = 4.dp),
+			verticalAlignment = Alignment.CenterVertically,
+			horizontalArrangement = Arrangement.spacedBy(6.dp),
+		) {
+			val arrow = if (!collapsible) "" else if (expanded) "▾ " else "▸ "
+			Text(
+				text = "$arrow${tr("enhance.log.title", logs.size)}",
+				style = typography.caption.copy(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold),
+				color = colors.textPrimary,
+				modifier = Modifier.weight(1f),
+			)
+			CompactButton(
+				text = tr(if (copiedFeedback) "enhance.log.copied" else "enhance.log.copy"),
+				onClick = {
+					onCopy()
+					copiedFeedback = true
+				},
+				enabled = logs.isNotEmpty(),
+				height = 20.dp,
+			)
+			CompactButton(
+				text = tr("enhance.log.clear"),
+				onClick = onClear,
+				enabled = logs.isNotEmpty(),
+				height = 20.dp,
+			)
+		}
+
+		if (expanded) {
+			Divider(color = colors.divider, thickness = 0.5.dp)
+			Box(
+				modifier = Modifier
+					.fillMaxWidth()
+					.height(consoleHeight)
+					.background(colors.codeBackground)
+					.padding(horizontal = 8.dp, vertical = 4.dp),
+			) {
+				if (logs.isEmpty()) {
+					Text(
+						text = tr("enhance.log.empty"),
+						style = typography.monoSmall.copy(fontSize = 10.sp),
+						color = colors.textMuted,
+						modifier = Modifier.align(Alignment.CenterStart),
+					)
+				} else {
+					LazyColumn(
+						state = listState,
+						modifier = Modifier.fillMaxSize(),
+						verticalArrangement = Arrangement.spacedBy(2.dp),
+					) {
+						items(logs) { entry ->
+							val lineColor = when (entry.level) {
+								BridgeLogLevel.INFO -> colors.textMuted
+								BridgeLogLevel.SUCCESS -> colors.success
+								BridgeLogLevel.WARN -> colors.warning
+								BridgeLogLevel.ERROR -> colors.error
+							}
+							val ts = timeFmt.format(Date(entry.timestampMs))
+							Text(
+								text = "[$ts] ${entry.message}",
+								style = typography.monoSmall.copy(fontSize = 10.sp, lineHeight = 13.sp),
+								color = lineColor,
+							)
+						}
+					}
+				}
+			}
 		}
 	}
 }
@@ -908,7 +1553,6 @@ private fun DryRunPreviewQueue(
 			.background(colors.panelElevated, RoundedCornerShape(Corners.Control))
 			.border(1.dp, colors.border, RoundedCornerShape(Corners.Control)),
 	) {
-		// Header bar
 		Row(
 			modifier = Modifier
 				.fillMaxWidth()
@@ -997,7 +1641,6 @@ private fun DryRunPlanRow(
 			)
 		}
 
-		// Status badges
 		Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
 			if (EnhancePlanFlag.SHARED_MATERIAL_DEDUPED in item.flags && item.layerIds.size > 1) {
 				StatusPill(tr("enhance.badge.sharedLayers", item.layerIds.size), colors.accent, colors.accent.copy(alpha = 0.14f))
@@ -1024,7 +1667,10 @@ private fun DryRunPlanRow(
 }
 
 @Composable
-private fun RunningStageView(ui: TextureEnhanceUiState) {
+private fun ColumnScope.RunningStageView(
+	ui: TextureEnhanceUiState,
+	controller: TextureEnhanceController,
+) {
 	val colors = LocalToolColors.current
 	val typography = LocalToolTypography.current
 	val progress = ui.progress
@@ -1036,14 +1682,18 @@ private fun RunningStageView(ui: TextureEnhanceUiState) {
 		}
 	}
 
-	Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+	Column(
+		modifier = Modifier.weight(1f).fillMaxWidth(),
+		verticalArrangement = Arrangement.spacedBy(10.dp),
+		horizontalAlignment = Alignment.CenterHorizontally,
+	) {
 		Column(
 			modifier = Modifier
-				.widthIn(max = 460.dp)
+				.widthIn(max = 640.dp)
 				.fillMaxWidth()
 				.background(colors.panelElevated, RoundedCornerShape(Corners.Panel))
 				.border(1.dp, colors.border, RoundedCornerShape(Corners.Panel))
-				.padding(18.dp),
+				.padding(16.dp),
 			verticalArrangement = Arrangement.spacedBy(10.dp),
 		) {
 			Row(
@@ -1060,8 +1710,9 @@ private fun RunningStageView(ui: TextureEnhanceUiState) {
 					style = typography.title.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
 					color = colors.textPrimary,
 				)
+				val overall = (progress?.overallProgress ?: 0f).coerceIn(0f, 1f)
 				Text(
-					text = "${elapsedSec}s",
+					text = "${(overall * 100f).roundToInt()}% · ${elapsedSec}s",
 					style = typography.monoSmall.copy(fontSize = 11.sp),
 					color = colors.textMuted,
 				)
@@ -1104,6 +1755,18 @@ private fun RunningStageView(ui: TextureEnhanceUiState) {
 				)
 			}
 		}
+
+		// Live Process Log Console always visible during RUNNING stage
+		ProcessLogConsole(
+			logs = ui.logs,
+			expanded = true,
+			collapsible = false,
+			onToggleExpanded = {},
+			onCopy = { copyToClipboard(controller.formatLogsForClipboard()) },
+			onClear = { controller.clearLogs() },
+			consoleHeight = 280.dp,
+			modifier = Modifier.weight(1f),
+		)
 	}
 }
 
@@ -1118,6 +1781,7 @@ private fun ColumnScope.ReviewStageView(
 	var backdropMode by remember { mutableStateOf(EnhanceBackdropMode.CHECKERBOARD) }
 	var splitFraction by remember { mutableStateOf(0.5f) }
 	var zoom by remember { mutableStateOf(1f) }
+	var logExpanded by remember { mutableStateOf(false) }
 
 	val selectedResult = ui.results.firstOrNull { it.planItem.itemKey == ui.selectedReviewKey }
 		?: ui.results.firstOrNull()
@@ -1177,7 +1841,6 @@ private fun ColumnScope.ReviewStageView(
 			modifier = Modifier.weight(1f).fillMaxHeight(),
 			verticalArrangement = Arrangement.spacedBy(6.dp),
 		) {
-			// Comparator toolbar
 			Row(
 				modifier = Modifier.fillMaxWidth(),
 				verticalAlignment = Alignment.CenterVertically,
@@ -1225,7 +1888,6 @@ private fun ColumnScope.ReviewStageView(
 				}
 			}
 
-			// Comparator viewport
 			Box(
 				modifier = Modifier
 					.weight(1f)
@@ -1260,7 +1922,6 @@ private fun ColumnScope.ReviewStageView(
 				}
 			}
 
-			// Selected item metrics strip
 			selectedResult?.output?.let { out ->
 				val hasDrift = AssetBridgeConstants.WARNING_ALIGNMENT_DRIFT in out.warnings
 				Row(
@@ -1289,6 +1950,16 @@ private fun ColumnScope.ReviewStageView(
 			}
 		}
 	}
+
+	ProcessLogConsole(
+		logs = ui.logs,
+		expanded = logExpanded,
+		collapsible = true,
+		onToggleExpanded = { logExpanded = !logExpanded },
+		onCopy = { copyToClipboard(controller.formatLogsForClipboard()) },
+		onClear = { controller.clearLogs() },
+		consoleHeight = 112.dp,
+	)
 }
 
 @Composable
@@ -1375,7 +2046,6 @@ private fun BeforeAfterComparatorCanvas(
 	modifier: Modifier = Modifier,
 ) {
 	val colors = LocalToolColors.current
-	val typography = LocalToolTypography.current
 	val beforeBmp by produceState<ImageBitmap?>(null, before) {
 		value = withContext(Dispatchers.Default) { rgbaImageBitmap(before.width, before.height, before.rgba) }
 	}
@@ -1425,7 +2095,6 @@ private fun BeforeAfterComparatorCanvas(
 				val dstY = ((size.height - drawH) / 2f + pan.y).roundToInt()
 				val splitX = (size.width * splitState.value).coerceIn(0f, size.width)
 
-				// Left side: Before (source pixels)
 				clipRect(left = 0f, top = 0f, right = splitX, bottom = size.height) {
 					drawImage(
 						image = b,
@@ -1434,7 +2103,6 @@ private fun BeforeAfterComparatorCanvas(
 						filterQuality = FilterQuality.None,
 					)
 				}
-				// Right side: After (enhanced pixels)
 				clipRect(left = splitX, top = 0f, right = size.width, bottom = size.height) {
 					drawImage(
 						image = a,
@@ -1443,7 +2111,6 @@ private fun BeforeAfterComparatorCanvas(
 						filterQuality = if (zoom >= 2f) FilterQuality.None else FilterQuality.Low,
 					)
 				}
-				// Divider line and grab handle
 				drawLine(
 					color = colors.accent,
 					start = Offset(splitX, 0f),
@@ -1462,7 +2129,6 @@ private fun BeforeAfterComparatorCanvas(
 					center = Offset(splitX, size.height / 2f),
 				)
 			} else {
-				// Side-by-side mode
 				val halfW = size.width / 2f
 				val availW = (halfW - pad * 1.5f).coerceAtLeast(1f)
 				val availH = (size.height - pad * 2f).coerceAtLeast(1f)
@@ -1483,7 +2149,6 @@ private fun BeforeAfterComparatorCanvas(
 			}
 		}
 
-		// Corner Before / After labels
 		ComparatorTag(tr("enhance.compare.before"), Modifier.align(Alignment.TopStart).padding(8.dp))
 		ComparatorTag(tr("enhance.compare.after"), Modifier.align(Alignment.TopEnd).padding(8.dp))
 	}
@@ -1531,47 +2196,6 @@ private fun ComparatorTag(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun ProgressBarRow(
-	progress: Float,
-	status: String,
-	onCancel: () -> Unit,
-) {
-	val colors = LocalToolColors.current
-	val typography = LocalToolTypography.current
-	Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-		Row(
-			modifier = Modifier.fillMaxWidth(),
-			verticalAlignment = Alignment.CenterVertically,
-			horizontalArrangement = Arrangement.spacedBy(6.dp),
-		) {
-			Box(
-				modifier = Modifier
-					.weight(1f)
-					.height(6.dp)
-					.clip(RoundedCornerShape(3.dp))
-					.background(colors.controlBackground),
-			) {
-				Box(
-					modifier = Modifier
-						.fillMaxHeight()
-						.fillMaxWidth(progress.coerceIn(0f, 1f))
-						.background(colors.accent),
-				)
-			}
-			Text(
-				"${(progress * 100f).roundToInt()}%",
-				style = typography.monoSmall.copy(fontSize = 10.sp),
-				color = colors.accent,
-			)
-			CompactButton(tr("action.cancel"), onClick = onCancel, height = 20.dp)
-		}
-		if (status.isNotBlank()) {
-			Text(status, style = typography.caption.copy(fontSize = 10.sp), color = colors.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-		}
-	}
-}
-
-@Composable
 private fun StatusPill(text: String, tint: Color, container: Color) {
 	val typography = LocalToolTypography.current
 	Box(
@@ -1598,9 +2222,9 @@ private fun InlineBanner(text: String, color: Color, container: Color) {
 			.clip(RoundedCornerShape(Corners.Control))
 			.background(container)
 			.border(1.dp, color.copy(alpha = 0.5f), RoundedCornerShape(Corners.Control))
-			.padding(horizontal = 8.dp, vertical = 5.dp),
+			.padding(horizontal = 8.dp, vertical = 6.dp),
 	) {
-		Text(text, style = typography.caption.copy(fontSize = 10.5.sp), color = color)
+		Text(text = text, style = typography.caption.copy(fontSize = 10.5.sp), color = color)
 	}
 }
 
@@ -1609,4 +2233,20 @@ private fun presetLabelKey(preset: EnhanceRulePreset): String = when (preset) {
 	EnhanceRulePreset.UNIFORM_2X -> "enhance.preset.uniform2x"
 	EnhanceRulePreset.UNIFORM_4X -> "enhance.preset.uniform4x"
 	EnhanceRulePreset.CUSTOM_RULES -> "enhance.preset.customRules"
+}
+
+private fun installPhaseKey(phase: RuntimeInstallPhase): String = when (phase) {
+	RuntimeInstallPhase.DETECTING_HARDWARE -> "enhance.local.phase.detecting"
+	RuntimeInstallPhase.PROBING_MIRROR -> "enhance.local.phase.probing"
+	RuntimeInstallPhase.DOWNLOADING -> "enhance.local.phase.downloading"
+	RuntimeInstallPhase.VERIFYING -> "enhance.local.phase.verifying"
+	RuntimeInstallPhase.EXTRACTING -> "enhance.local.phase.extracting"
+	RuntimeInstallPhase.DONE -> "enhance.local.phase.done"
+	RuntimeInstallPhase.FAILED -> "enhance.local.phase.failed"
+}
+
+private fun copyToClipboard(text: String) {
+	runCatching {
+		Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
+	}
 }
