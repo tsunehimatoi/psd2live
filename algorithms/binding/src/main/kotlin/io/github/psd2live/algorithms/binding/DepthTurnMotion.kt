@@ -302,9 +302,11 @@ object DepthTurnMotion {
         if (drawable.drawOrder <= faceOrder || Channel.DRAW_ORDER in drawable.channels) return drawable
         val far = if (farRight) 1f else -1f
         val behind = (faceOrder - 1f).coerceAtLeast(0f)
-        val keys = if (farRight) floatArrayOf(-45f, 0f, 40f, 45f) else floatArrayOf(-45f, -40f, 0f, 45f)
+        // The guard only needs the two extremes; keep the axis the turn's own keys so a side lock adds no column of its own.
+        val keys = FaceTurn.YAW_KEYS
+        val farEnd = keys.last()
         val grid = KeyGrid<ChannelValue>(listOf(KeyAxis(ANGLE_X, Floats.wrap(keys))), keys.mapIndexed { i, angle ->
-            KeyCell(Ints.values(i), ChannelValue.Scalar(if (angle * far >= 45f) behind else drawable.drawOrder))
+            KeyCell(Ints.values(i), ChannelValue.Scalar(if (angle * far >= farEnd) behind else drawable.drawOrder))
         })
         return drawable.copy(channels = drawable.channels + (Channel.DRAW_ORDER to grid))
     }

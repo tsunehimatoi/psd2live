@@ -96,7 +96,7 @@ Facial features and head turns are driven by geometric feature extraction and pa
 
 ### 3D Head Turn (`HeadTurn` / `face.depth-turn`)
 
-- **Parametric surface model**: Face contour (24 arc-length-spaced points), feature relative offsets and linear scales, ear accessories, and front/back hair fields are represented as degree-4 Chebyshev surfaces over yaw and pitch shares (identically zero at rest). Precomputed coefficients live in `rig/head-turn-style.bin` in `:algorithms:binding`.
+- **Parametric surface model**: Face contour (24 arc-length-spaced points), feature relative offsets and linear scales, ear accessories, and front/back hair fields are represented as degree-4 Chebyshev surfaces over yaw and pitch shares (identically zero at rest). Each face surface holds either the two sides separately (signed, -1..1) or one shared mirrored course (unsigned, 0..1), so both symmetric and asymmetric faces are expressible. Precomputed coefficients live in `rig/head-turn-style.bin` in `:algorithms:binding`.
 - **Styles and artistic sliders**: The `style` knob selects preset head-turn profiles (standard, strong depth, expressive, wide, nod, soft); artistic sliders fine-tune depth, perspective, gaze lock, cheek swing, diagonal roll, pitch depth, accessory follow, and hair follow / tip lead / back-hair parallax.
 - **Local coupling and constraints**:
   - Face skin preserves its own contour via thin-plate spline while feature deformers follow meta-deformations; when far-side cheek margin is tight, the far eye contracts horizontally anchored at its inner corner without crossing the silhouette.

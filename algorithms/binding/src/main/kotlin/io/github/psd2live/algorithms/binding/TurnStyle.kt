@@ -59,13 +59,20 @@ class TurnStyle private constructor(
 		return Ends(f, h)
 	}
 
-	/** The face's moves at [px] of the turn (its sign apart) and [py] of the look (-1..1, + up). */
+	/**
+	 * The face's turn coordinate at [px] (-1..1, + toward +x): folded to 0..1 for a style that keeps one course over the
+	 * turn, kept signed for one that holds each side's own.
+	 */
+	private fun turnOf(px: Float): Float =
+		if (face.signed) px.coerceIn(-1f, 1f) else kotlin.math.abs(px).coerceAtMost(1f)
+
+	/** The face's moves at [px] of the turn (its sign apart unless the face is signed) and [py] of the look (-1..1, + up). */
 	fun at(ends: Ends, px: Float, py: Float): Moves =
-		Moves(index, face.at(ends.face, kotlin.math.abs(px).coerceAtMost(1f), py.coerceIn(-1f, 1f)))
+		Moves(index, face.at(ends.face, turnOf(px), py.coerceIn(-1f, 1f)))
 
 	/** The untuned pure yaw component, for replacing the default shape while keeping slider adjustments. */
 	internal fun defaultYaw(px: Float, strength: Float): Moves {
-		val values = face.at(faceVectors.getValue("default"), kotlin.math.abs(px).coerceAtMost(1f), 0f)
+		val values = face.at(faceVectors.getValue("default"), turnOf(px), 0f)
 		for (i in values.indices) values[i] *= strength
 		return Moves(index, values)
 	}
