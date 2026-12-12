@@ -11,6 +11,7 @@ import io.github.psd2live.application.assetbridge.providers.OpenAiCompatProvider
 import io.github.psd2live.application.assetbridge.providers.ServerlessQueueProvider
 import io.github.psd2live.application.assetbridge.providers.VolcengineArkProvider
 import io.github.psd2live.document.art.LayerRaster
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -501,6 +502,41 @@ class AssetBridgeProvidersTest {
             assertTrue(run2[0].output!!.cacheHit)
         } finally {
             Files.walk(tmpDir).sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
+        }
+    }
+
+    @Test
+    fun httpRetryLoopPropagatesCoroutineCancellationImmediately() = runBlocking {
+        val src = makeSampleRaster()
+        val hits = AtomicInteger(0)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        try {
+            server.createContext("/v1/images/edits") { ex ->
+                ex.requestBody.readAllBytes()
+                hits.incrementAndGet()
+                val body = """{"error":{"message":"rate limited"}}""".encodeToByteArray()
+                ex.sendResponseHeaders(429, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+            server.start()
+
+            val provider = OpenAiCompatProvider()
+            val cfg = buildJsonObject {
+                put("apiKey", "sk-cancel-test")
+                put("baseUrl", "http://127.0.0.1:${server.address.port}")
+            }
+            assertFailsWith<CancellationException> {
+                provider.execute(
+                    input = BridgeItemInput("c", "Cancel", src, targetScale = 2),
+                    config = cfg,
+                    checkpoint = {
+                        if (hits.get() >= 1) throw CancellationException("cancelled during backoff")
+                    },
+                )
+            }
+            assertEquals(1, hits.get(), "sendWithRetry must rethrow CancellationException without extra retry attempts")
+        } finally {
+            server.stop(0)
         }
     }
 }

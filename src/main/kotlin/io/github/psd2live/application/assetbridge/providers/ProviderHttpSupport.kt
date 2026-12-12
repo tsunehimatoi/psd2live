@@ -2,6 +2,7 @@ package io.github.psd2live.application.assetbridge.providers
 
 import io.github.psd2live.application.assetbridge.AssetBridgeException
 import io.github.psd2live.application.assetbridge.AssetBridgeSecrets
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -74,6 +75,8 @@ internal object ProviderHttpSupport {
                     minOf(8_000L, initialBackoffMs * (1L shl attempt))
                 }
                 sleepInterruptible(sleepMs, checkpoint)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: InterruptedException) {
                 throw e
             } catch (e: Exception) {

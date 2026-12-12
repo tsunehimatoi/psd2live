@@ -1,5 +1,6 @@
 package io.github.psd2live.application.assetbridge
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.IOException
@@ -40,8 +41,12 @@ data class RuntimeEntry(
 @Serializable
 data class PlatformArtifact(
     val urls: List<String>,
-    val sha256: String,
+    /** Pinned upstream SHA-256 hex digest; empty string means unpinned (must be pinned or supplied by caller). */
+    val sha256: String = "",
+    /** Exact verified archive byte size (0 when unpinned). */
     val bytes: Long = 0L,
+    /** Approximate download size in bytes for UI display only (never enforced as an exact equality check). */
+    val estimatedBytes: Long = 0L,
     val executable: String,
     val includesModelsDir: String? = null,
 )
@@ -146,6 +151,7 @@ class AssetRuntimeInstaller(
         platform: String = detectCurrentPlatform(),
         proxyUrl: String? = null,
         customMirrorPrefix: String? = null,
+        expectedSha256Override: String? = null,
         onProgress: (Float, String) -> Unit = { _, _ -> },
         checkpoint: () -> Unit = {},
     ): Path {
@@ -155,13 +161,20 @@ class AssetRuntimeInstaller(
         val artifact = entry.platforms[platform]
             ?: throw AssetBridgeException("Runtime '$runtimeId' does not support platform '$platform'")
 
+        val effectiveSha256 = expectedSha256Override?.trim()?.takeIf { it.isNotEmpty() } ?: artifact.sha256.trim()
+        if (effectiveSha256.isEmpty()) {
+            throw AssetBridgeException(
+                "No verified SHA-256 digest is pinned for runtime '$runtimeId' ($platform); supply expectedSha256Override or pin a verified upstream digest in runtime-manifest.json",
+            )
+        }
+
         val candidateUrls = buildCandidateUrls(artifact.urls, customMirrorPrefix)
         require(candidateUrls.isNotEmpty()) { "No download URLs configured for runtime '$runtimeId' ($platform)" }
 
         val targetDir = installRoot.resolve("$runtimeId-${entry.version}")
         return downloadAndInstallZip(
             candidateUrls = candidateUrls,
-            expectedSha256 = artifact.sha256,
+            expectedSha256 = effectiveSha256,
             expectedBytes = artifact.bytes.takeIf { it > 0L },
             targetDir = targetDir,
             executableName = artifact.executable,
@@ -177,6 +190,7 @@ class AssetRuntimeInstaller(
         platform: String = detectCurrentPlatform(),
         proxyUrl: String? = null,
         customMirrorPrefix: String? = null,
+        expectedSha256Override: String? = null,
         onProgress: (Float, String) -> Unit = { _, _ -> },
         checkpoint: () -> Unit = {},
     ): Path {
@@ -185,16 +199,30 @@ class AssetRuntimeInstaller(
         requirePermissiveLicense(modelId, model.license)
         if (model.bundledInRuntime && model.urls.isEmpty()) {
             if (!isRuntimeInstalled(model.runtimeId, platform)) {
-                installRuntime(model.runtimeId, platform, proxyUrl, customMirrorPrefix, onProgress, checkpoint)
+                installRuntime(
+                    runtimeId = model.runtimeId,
+                    platform = platform,
+                    proxyUrl = proxyUrl,
+                    customMirrorPrefix = customMirrorPrefix,
+                    expectedSha256Override = expectedSha256Override,
+                    onProgress = onProgress,
+                    checkpoint = checkpoint,
+                )
             }
             return modelDirectory(modelId, platform)
                 ?: throw AssetBridgeException("Bundled model '$modelId' directory not found after installing '${model.runtimeId}'")
+        }
+        val effectiveSha256 = expectedSha256Override?.trim()?.takeIf { it.isNotEmpty() } ?: model.sha256.trim()
+        if (effectiveSha256.isEmpty()) {
+            throw AssetBridgeException(
+                "No verified SHA-256 digest is pinned for model '$modelId'; supply expectedSha256Override or pin a verified upstream digest",
+            )
         }
         val candidateUrls = buildCandidateUrls(model.urls, customMirrorPrefix)
         val targetDir = installRoot.resolve("models").resolve(model.id)
         return downloadAndInstallZip(
             candidateUrls = candidateUrls,
-            expectedSha256 = model.sha256,
+            expectedSha256 = effectiveSha256,
             expectedBytes = model.bytes.takeIf { it > 0L },
             targetDir = targetDir,
             executableName = null,
@@ -235,11 +263,12 @@ class AssetRuntimeInstaller(
         return destDir
     }
 
-    /** Imports an offline runtime ZIP using the manifest's pinned SHA-256 and executable contract. */
+    /** Imports an offline runtime ZIP using the manifest's pinned SHA-256 (or caller-verified override) and executable contract. */
     fun importOfflineRuntimeZip(
         runtimeId: String,
         zipPath: Path,
         platform: String = detectCurrentPlatform(),
+        expectedSha256Override: String? = null,
         checkpoint: () -> Unit = {},
     ): Path {
         val entry = manifest.runtimes[runtimeId]
@@ -247,9 +276,15 @@ class AssetRuntimeInstaller(
         requirePermissiveLicense(runtimeId, entry.license)
         val artifact = entry.platforms[platform]
             ?: throw AssetBridgeException("Runtime '$runtimeId' does not support platform '$platform'")
+        val effectiveSha256 = expectedSha256Override?.trim()?.takeIf { it.isNotEmpty() } ?: artifact.sha256.trim()
+        if (effectiveSha256.isEmpty()) {
+            throw AssetBridgeException(
+                "No verified SHA-256 digest is pinned for runtime '$runtimeId' ($platform); provide expectedSha256Override to verify offline ZIP",
+            )
+        }
         return importOfflineZip(
             zipPath = zipPath,
-            expectedSha256 = artifact.sha256,
+            expectedSha256 = effectiveSha256,
             targetSubdir = "$runtimeId-${entry.version}",
             expectedBytes = artifact.bytes.takeIf { it > 0L },
             executableName = artifact.executable,
@@ -312,6 +347,8 @@ class AssetRuntimeInstaller(
                     verifySha256(tmpZip, expectedSha256, checkpoint)
                     downloaded = true
                     break
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: InterruptedException) {
                     throw e
                 } catch (e: Exception) {
