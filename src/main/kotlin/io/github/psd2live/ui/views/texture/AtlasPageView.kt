@@ -1,20 +1,23 @@
 package io.github.psd2live.ui.views.texture
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -30,91 +33,103 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asComposeImageBitmap
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerButton
-import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.areAnyPressed
 import androidx.compose.ui.input.pointer.isAltPressed
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.psd2live.application.WorkspaceAtlasTile
-import io.github.psd2live.i18n.tr
-import io.github.psd2live.ui.components.CompactMenuDivider
-import io.github.psd2live.ui.components.CompactMenuItem
-import io.github.psd2live.ui.components.CompactMenuSection
-import io.github.psd2live.ui.components.IconMeshWireframe
-import io.github.psd2live.ui.components.IconTextureView
-import io.github.psd2live.ui.components.IconLock
-import io.github.psd2live.ui.components.TreeContextMenu
-import io.github.psd2live.document.CanvasViewport
 import io.github.psd2live.core.TileTurn
+import io.github.psd2live.document.CanvasViewport
+import io.github.psd2live.i18n.tr
 import io.github.psd2live.render.CanvasGpu
-import io.github.psd2live.ui.views.drawGpuFrame
+import io.github.psd2live.render.SkiaGpu
+import io.github.psd2live.render.WindowGpu
 import io.github.psd2live.ui.BoundingBox
 import io.github.psd2live.ui.BoundingHandle
 import io.github.psd2live.ui.CanvasCursors
 import io.github.psd2live.ui.TransformFrame
 import io.github.psd2live.ui.TransformHandles
+import io.github.psd2live.ui.components.CompactMenuDivider
+import io.github.psd2live.ui.components.CompactMenuItem
+import io.github.psd2live.ui.components.CompactMenuSection
+import io.github.psd2live.ui.components.IconLock
+import io.github.psd2live.ui.components.IconMeshWireframe
+import io.github.psd2live.ui.components.IconTextureView
+import io.github.psd2live.ui.components.TreeContextMenu
 import io.github.psd2live.ui.drawTransformBox
 import io.github.psd2live.ui.rotateAbout
-import io.github.psd2live.ui.turnDegrees
 import io.github.psd2live.ui.state.AppSettings
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.state.ShortcutAction
 import io.github.psd2live.ui.state.ShortcutScope
-import io.github.psd2live.ui.state.buttonBindingOf
-import io.github.psd2live.ui.state.wheelBindingOf
 import io.github.psd2live.ui.state.TextureDensity
 import io.github.psd2live.ui.state.TextureSnapshot
 import io.github.psd2live.ui.state.TileDragDraft
+import io.github.psd2live.ui.state.buttonBindingOf
 import io.github.psd2live.ui.state.shownAs
 import io.github.psd2live.ui.state.shownTiles
+import io.github.psd2live.ui.state.wheelBindingOf
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
+import io.github.psd2live.ui.theme.ToolColors
 import io.github.psd2live.ui.theme.frostedGlass
+import io.github.psd2live.ui.turnDegrees
 import io.github.psd2live.ui.utils.NativeFilePicker
 import io.github.psd2live.ui.utils.rgbaImageBitmap
-import io.github.psd2live.ui.utils.toImageBitmapFast
 import io.github.psd2live.ui.views.CanvasNavigation
 import io.github.psd2live.ui.views.CanvasOptionsRail
+import io.github.psd2live.ui.views.CompositedCanvas
+import io.github.psd2live.ui.views.LiveCompositedHole
+import io.github.psd2live.ui.views.LiveSkiaFonts
+import io.github.psd2live.ui.views.LocalAwtWindow
 import io.github.psd2live.ui.views.RailDivider
 import io.github.psd2live.ui.views.RailToggle
 import io.github.psd2live.ui.views.SessionAction
 import io.github.psd2live.ui.views.SessionTopBar
+import io.github.psd2live.ui.views.drawGpuFrame
+import io.github.psd2live.ui.views.rememberWindowGpu
+import io.github.psd2live.ui.views.toSkiaArgb
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayInputStream
-import javax.imageio.ImageIO
-import kotlin.math.floor
+import org.jetbrains.skia.FilterBlurMode
+import org.jetbrains.skia.Font
+import org.jetbrains.skia.FontEdging
+import org.jetbrains.skia.MaskFilter
+import org.jetbrains.skia.RRect
+import org.jetbrains.skia.TextLine
+import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 
@@ -173,8 +188,164 @@ internal object AtlasPageProbe {
 	val liftedGpuFrames = java.util.concurrent.atomic.AtomicInteger()
 }
 
+/**
+ * Live density-slider preview factors (layer id -> ratio) keyed by [PSD2LiveViewModel] identity so dragging
+ * the inspector slider updates [AtlasPageView] directly through `liveVersion` without mutating global `_uiState`.
+ */
+internal object AtlasLiveDensityPreview {
+	private class Entry {
+		@Volatile var factors: Map<String, Float> = emptyMap()
+		@Volatile var version: Long = 0L
+		val fallbackTick = mutableStateOf(0L)
+	}
+
+	private val byVm = java.util.WeakHashMap<PSD2LiveViewModel, Entry>()
+
+	private fun entry(vm: PSD2LiveViewModel): Entry = synchronized(byVm) {
+		byVm.getOrPut(vm) { Entry() }
+	}
+
+	fun set(vm: PSD2LiveViewModel, factors: Map<String, Float>) {
+		val e = entry(vm)
+		if (e.factors == factors) return
+		e.factors = factors
+		val next = e.version + 1L
+		e.version = next
+		if (SkiaGpu.hasActiveCompositor()) {
+			SkiaGpu.requestAllRedraws()
+		} else {
+			e.fallbackTick.value = next
+		}
+	}
+
+	fun clear(vm: PSD2LiveViewModel) = set(vm, emptyMap())
+
+	fun factors(vm: PSD2LiveViewModel): Map<String, Float> = entry(vm).factors
+
+	fun version(vm: PSD2LiveViewModel): Long = entry(vm).version
+
+	fun readFallbackTick(vm: PSD2LiveViewModel): Long = entry(vm).fallbackTick.value
+}
+
+private const val ATLAS_PAGE_MARGIN = 24f
+private val DASH_GHOST = PathEffect.dashPathEffect(floatArrayOf(4f, 3f))
+private val DASH_SHAPED = PathEffect.dashPathEffect(floatArrayOf(2f, 3f))
+private val DASH_MARQUEE = PathEffect.dashPathEffect(floatArrayOf(5f, 3f))
+
+/**
+ * High-frequency interactive camera, hover and drag state for [AtlasPageCanvas], kept off Compose snapshot state
+ * behind [version] so panning, zooming, hovering and dragging never trigger Compose recomposition or full-window
+ * Skia Picture replay when the window composites.
+ */
+internal class AtlasLiveState {
+	@Volatile var zoom: Float = 1f
+	@Volatile var pan: Offset = Offset.Zero
+	@Volatile var hovered: String? = null
+	@Volatile var viewSize: IntSize = IntSize.Zero
+	@Volatile var marquee: Rect? = null
+	@Volatile var densityDrag: DensityDrag? = null
+	@Volatile var turnDrag: TurnDrag? = null
+	/** The tile whose anchor is being dragged. */
+	@Volatile var anchorDrag: String? = null
+	/** Each tile's anchor, as a point of its box (see [TransformFrame.anchorUv]); a tile not here turns about its centre. */
+	@Volatile var anchors: Map<String, Offset> = emptyMap()
+	@Volatile var tileDrag: TileDragDraft? = null
+	@Volatile var space: Boolean = false
+	/** Where the pointer was at the last step of a pan, while one is in progress. */
+	@Volatile var panFrom: Offset? = null
+	/** The button that started the pan, whose release ends it. */
+	@Volatile var panButton: PointerButton? = null
+	/** While a zoom drag is in progress: the point it zooms about and the pointer's last height. */
+	@Volatile var zoomDrag: Pair<Offset, Float>? = null
+	/** The pointer over the view, for handles and cursor; null once it leaves. */
+	@Volatile var pointer: Offset? = null
+	/** Monotonic counter polled by [CompositedCanvas] `liveVersion` to redraw composited atlas frames. */
+	@Volatile var version: Long = 0L
+		private set
+
+	var lastClick: Pair<String, Long>? = null
+	var boundPage: Int = -1
+	var boundSnapshot: TextureSnapshot? = null
+	val overlayCache = AtlasOverlaySceneCache()
+	val scratchOutline = Path()
+
+	/** Fallback invalidation tick written only when not compositing; read only inside draw lambdas. */
+	val fallbackTick = mutableStateOf(0L)
+	/** Isolated cursor state read only by [AtlasCursorHost] so cursor transitions never recompose the atlas view. */
+	val cursorState = mutableStateOf(java.awt.Cursor.getDefaultCursor())
+
+	fun fitScale(pageWidth: Int, pageHeight: Int): Float {
+		val vs = viewSize
+		return if (vs.width <= 0) 1f else
+			min((vs.width - ATLAS_PAGE_MARGIN * 2) / pageWidth, (vs.height - ATLAS_PAGE_MARGIN * 2) / pageHeight).coerceAtLeast(1e-4f)
+	}
+
+	fun transform(pageWidth: Int, pageHeight: Int): PageTransform {
+		val vs = viewSize
+		val scale = fitScale(pageWidth, pageHeight) * zoom
+		return PageTransform(
+			(vs.width - pageWidth * scale) / 2f + pan.x,
+			(vs.height - pageHeight * scale) / 2f + pan.y,
+			scale,
+		)
+	}
+
+	fun notifyChange(gpu: WindowGpu?) {
+		val next = version + 1L
+		version = next
+		if (gpu != null && gpu.composited.value) {
+			gpu.requestRedraw()
+		} else {
+			fallbackTick.value = next
+		}
+	}
+
+	/** Synchronizes page/snapshot resets during composition without writing snapshot state. */
+	fun syncPageAndSnapshot(page: Int, snapshot: TextureSnapshot, gpu: WindowGpu?) {
+		if (boundPage != page) {
+			boundPage = page
+			boundSnapshot = snapshot
+			zoom = 1f
+			pan = Offset.Zero
+			hovered = null
+			version++
+			gpu?.requestRedraw()
+		} else if (boundSnapshot !== snapshot) {
+			boundSnapshot = snapshot
+			if (hovered != null) {
+				hovered = null
+				version++
+				gpu?.requestRedraw()
+			}
+		}
+	}
+
+	fun setViewSize(size: IntSize, gpu: WindowGpu?) {
+		if (size == viewSize) return
+		viewSize = size
+		notifyChange(gpu)
+	}
+
+	fun setCursor(cursor: java.awt.Cursor) {
+		if (cursorState.value !== cursor) cursorState.value = cursor
+	}
+
+	fun hasActiveGesture(): Boolean =
+		tileDrag != null || densityDrag != null || turnDrag != null || anchorDrag != null || marquee != null
+
+	fun clearActiveGestures(gpu: WindowGpu?) {
+		if (!hasActiveGesture()) return
+		tileDrag = null
+		densityDrag = null
+		turnDrag = null
+		anchorDrag = null
+		marquee = null
+		notifyChange(gpu)
+	}
+}
+
 /** Page-to-view mapping: a texture pixel (x, y) shows at (left + x * scale, top + y * scale). */
-private data class PageTransform(val left: Float, val top: Float, val scale: Float) {
+internal data class PageTransform(val left: Float, val top: Float, val scale: Float) {
 	fun toView(x: Float, y: Float) = Offset(left + x * scale, top + y * scale)
 	fun toPage(point: Offset) = Offset((point.x - left) / scale, (point.y - top) / scale)
 	fun rect(x: Float, y: Float, width: Float, height: Float) = Rect(toView(x, y), Size(width * scale, height * scale))
@@ -185,11 +356,11 @@ private data class PageTransform(val left: Float, val top: Float, val scale: Flo
  * the grabbed [handle]'s opposite corner, or with Alt the tile's anchor; [collides] when a tile would then meet another
  * by their meshes (or leave the page), so the release changes nothing.
  */
-private data class DensityDrag(val layerIds: List<String>, val primary: String, val anchor: Offset, val handle: BoundingHandle, val factor: Float,
-                               val collides: Boolean = false)
+internal data class DensityDrag(val layerIds: List<String>, val primary: String, val anchor: Offset, val handle: BoundingHandle, val factor: Float,
+                                val collides: Boolean = false)
 
 /** A turn in flight: [layerId]'s tile at [rotation] degrees with its top left at [x], [y]; [collides] as for a [DensityDrag]. */
-private data class TurnDrag(val layerId: String, val rotation: Float, val x: Int, val y: Int, val collides: Boolean = false)
+internal data class TurnDrag(val layerId: String, val rotation: Float, val x: Int, val y: Int, val collides: Boolean = false)
 
 /**
  * Where a corner drag puts [tile] (as the atlas shows it), in whole texture pixels: the grabbed tile keeps its tile point
@@ -240,7 +411,6 @@ private fun turnedTile(tile: WorkspaceAtlasTile, anchor: Offset, rotation: Float
 @Composable
 private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapshot: TextureSnapshot, page: Int) {
 	val colors = LocalToolColors.current
-	val typography = LocalToolTypography.current
 	val texture = state.textureWorkspace
 	val atlas = snapshot.atlas
 	val pageInfo = atlas.pages[page]
@@ -252,11 +422,10 @@ private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapsho
 	// The GPU renderer draws the page's texels and wireframes when it can, as it does the edit canvas's artwork; the
 	// Compose drawing below stays the fallback.
 	val softwareCanvas by AppSettings.softwareCanvasFlow.collectAsState()
-	val awtWindow = io.github.psd2live.ui.views.LocalAwtWindow.current
-	val gpuPrimary by io.github.psd2live.render.SkiaGpu.primaryFlow.collectAsState()
-	val gpuContextChanges by io.github.psd2live.render.SkiaGpu.contextChanges.collectAsState()
-	val gpuAvailable = remember(gpuPrimary, gpuContextChanges, awtWindow) { CanvasGpu.available(awtWindow) }
-	val gpuReady = !softwareCanvas && gpuAvailable && !CanvasGpu.failed
+	val awtWindow = LocalAwtWindow.current
+	val gpu = rememberWindowGpu()
+	val gpuReady = !softwareCanvas && gpu != null && !CanvasGpu.failed
+	val atlasComposited = gpuReady
 	val renderKey = remember { "atlas-page-" + java.util.UUID.randomUUID() }
 	DisposableEffect(renderKey) { onDispose { CanvasGpu.release(renderKey) } }
 	val tileImages = rememberTileImages(snapshot, enabled = !gpuReady)
@@ -264,141 +433,168 @@ private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapsho
 	val maskCells = remember(snapshot, tiles) { tiles.filter { it.shaped }.associate { it.layerId to maskRects(snapshot.shape(it, it.x, it.y), it) } }
 	val selection = remember(state.selectedLayerIds, state.selectedLayerId, snapshot) { textureSelection(state, snapshot) }
 	val selected = remember(selection) { selection.toSet() }
-	val shownIds = remember(tiles) { tiles.mapTo(HashSet()) { it.layerId } }
 	val meshes = rememberMeshes(state, snapshot, page)
 	// Gestures edit the session, so nothing holds them back but a whole rebuild.
 	val busy = state.isAnalyzing || state.isGenerating
 	// While the session holds changes, commands that would lay the atlas out anew wait for it to be applied or discarded.
 	val sessionOpen = texture.session.isNotEmpty()
 
-	var zoom by remember(page) { mutableStateOf(1f) }
-	var pan by remember(page) { mutableStateOf(Offset.Zero) }
-	var hovered by remember(snapshot, page) { mutableStateOf<String?>(null) }
-	var viewSize by remember { mutableStateOf(IntSize.Zero) }
-	var marquee by remember { mutableStateOf<Rect?>(null) }
-	// A gesture's state lives here, not in the application state, so moving the pointer recomposes only this view. It
-	// must outlive every version: the gesture handler below keeps the state objects it first saw, so state remembered
-	// per snapshot would leave every gesture after the first commit drawing nothing. Released, it goes to the session.
-	var densityDrag by remember { mutableStateOf<DensityDrag?>(null) }
-	var turnDrag by remember { mutableStateOf<TurnDrag?>(null) }
-	/** The tile whose anchor is being dragged. */
-	var anchorDrag by remember { mutableStateOf<String?>(null) }
-	/** Each tile's anchor, as a point of its box (see [TransformFrame.anchorUv]); a tile not here turns about its centre. */
-	var anchors by remember { mutableStateOf(emptyMap<String, Offset>()) }
-	var tileDrag by remember { mutableStateOf<TileDragDraft?>(null) }
-	var space by remember { mutableStateOf(false) }
+	// All high-frequency camera, hover and gesture state lives in AtlasLiveState off Compose snapshot state so
+	// pan, zoom, hover and drags never recompose AtlasPageCanvas or replay the window's Compose Picture.
+	val live = remember { AtlasLiveState() }
+	remember(page, snapshot) { live.syncPageAndSnapshot(page, snapshot, gpu) }
 	var menu by remember { mutableStateOf<AtlasMenu?>(null) }
-	/** Where the pointer was at the last step of a pan, while one is in progress. */
-	var panFrom by remember { mutableStateOf<Offset?>(null) }
-	/** The button that started the pan, whose release ends it. */
-	var panButton by remember { mutableStateOf<PointerButton?>(null) }
-	/** While a zoom drag is in progress: the point it zooms about and the pointer's last height. */
-	var zoomDrag by remember { mutableStateOf<Pair<Offset, Float>?>(null) }
-	/** The pointer over the view, for the cursor; null once it leaves. */
-	var pointer by remember { mutableStateOf<Offset?>(null) }
+	val canvasOriginState = remember { mutableStateOf(Offset.Zero) }
 	val focusRequester = remember { FocusRequester() }
 
-	val margin = 24f
-	val fitScale = if (viewSize.width <= 0) 1f else
-		min((viewSize.width - margin * 2) / pageInfo.width, (viewSize.height - margin * 2) / pageInfo.height).coerceAtLeast(1e-4f)
-	val scale = fitScale * zoom
-	val transform = PageTransform((viewSize.width - pageInfo.width * scale) / 2f + pan.x, (viewSize.height - pageInfo.height * scale) / 2f + pan.y, scale)
-	val currentTransform by rememberUpdatedState(transform)
+	val currentGpu by rememberUpdatedState(gpu)
 	val currentSnapshot by rememberUpdatedState(snapshot)
 	val currentTiles by rememberUpdatedState(tiles)
 	val currentSelected by rememberUpdatedState(selected)
 	val currentSelection by rememberUpdatedState(selection)
 	val currentBusy by rememberUpdatedState(busy)
-	val currentSpace by rememberUpdatedState(space)
+	val currentSessionOpen by rememberUpdatedState(sessionOpen)
 	val currentKeymap by rememberUpdatedState(state.keymap)
+	val currentKeyCapture by rememberUpdatedState(state.keyCapture)
+	val currentPageWidth by rememberUpdatedState(pageInfo.width)
+	val currentPageHeight by rememberUpdatedState(pageInfo.height)
 	// The edit canvas's transform box, in dp: corners scale the density, the grip and the corners' outsides turn the tile.
-	val handles = TransformHandles(edges = false, unit = androidx.compose.ui.platform.LocalDensity.current.density)
+	val handles = TransformHandles(edges = false, unit = LocalDensity.current.density)
+	val currentHandles by rememberUpdatedState(handles)
+
+	fun currentTransform(): PageTransform = live.transform(currentPageWidth, currentPageHeight)
 
 	fun hit(point: Offset): WorkspaceAtlasTile? {
-		val at = currentTransform.toPage(point)
+		val at = currentTransform().toPage(point)
 		// Smaller tiles first: a tile nested in a larger one's padding stays reachable. A turned tile is hit inside its turn.
 		return currentTiles.filter { TileFrame.of(it).contains(at.x, at.y) }.minByOrNull { it.width.toLong() * it.height }
 	}
 
 	/** The selected tile whose handle is under [point], with that handle. */
 	fun hitGrip(point: Offset): Pair<WorkspaceAtlasTile, BoundingHandle>? {
-		for (tile in currentTiles.filter { it.layerId in currentSelected }) {
-			val handle = io.github.psd2live.ui.transformRingAt(point, boxOf(TileFrame.of(tile), currentTransform, anchors[tile.layerId]), handles)
+		val transform = currentTransform()
+		val anchors = live.anchors
+		val h = currentHandles
+		for (tile in currentTiles) {
+			if (tile.layerId !in currentSelected) continue
+			val handle = io.github.psd2live.ui.transformRingAt(point, boxOf(TileFrame.of(tile), transform, anchors[tile.layerId]), h)
 			if (handle != BoundingHandle.NONE) return tile to handle
 		}
 		return null
 	}
 
+	fun refreshCursor() {
+		val ptr = live.pointer
+		val densityDrag = live.densityDrag
+		val cursor = atlasCursor(
+			panning = live.panFrom != null || live.zoomDrag != null,
+			space = live.space,
+			moving = live.tileDrag != null,
+			boxing = live.marquee != null,
+			grip = (densityDrag?.let { d -> d.handle to (currentTiles.firstOrNull { it.layerId == d.primary }?.rotation ?: 0f) })
+				?: live.turnDrag?.let { BoundingHandle.ROTATE to 0f }
+				?: live.anchorDrag?.let { BoundingHandle.ANCHOR to 0f }
+				?: ptr?.takeIf { !currentBusy }?.let { at -> hitGrip(at)?.let { (tile, handle) -> handle to tile.rotation } },
+			overTile = ptr?.let { hit(it) } != null,
+		)
+		live.setCursor(cursor)
+	}
+
+	SideEffect { refreshCursor() }
+
 	/** Zooms so [rect] (page pixels) fills the view, centred. Reads the view and page as they are now. */
 	fun frame(rect: Rect) {
-		if (viewSize.width <= 0 || rect.width <= 0f || rect.height <= 0f) return
-		val fit = min((viewSize.width - margin * 2) / pageInfo.width, (viewSize.height - margin * 2) / pageInfo.height).coerceAtLeast(1e-4f)
-		val target = min((viewSize.width - margin * 4) / rect.width, (viewSize.height - margin * 4) / rect.height)
+		val vs = live.viewSize
+		if (vs.width <= 0 || rect.width <= 0f || rect.height <= 0f) return
+		val pw = currentPageWidth; val ph = currentPageHeight
+		val fit = min((vs.width - ATLAS_PAGE_MARGIN * 2) / pw, (vs.height - ATLAS_PAGE_MARGIN * 2) / ph).coerceAtLeast(1e-4f)
+		val target = min((vs.width - ATLAS_PAGE_MARGIN * 4) / rect.width, (vs.height - ATLAS_PAGE_MARGIN * 4) / rect.height)
 		val nextZoom = (target / fit).coerceIn(CanvasNavigation.MIN_ZOOM.toFloat(), CanvasNavigation.MAX_ZOOM.toFloat())
 		val nextScale = fit * nextZoom
-		zoom = nextZoom
-		pan = Offset(
-			viewSize.width / 2f - rect.center.x * nextScale - (viewSize.width - pageInfo.width * nextScale) / 2f,
-			viewSize.height / 2f - rect.center.y * nextScale - (viewSize.height - pageInfo.height * nextScale) / 2f,
+		live.zoom = nextZoom
+		live.pan = Offset(
+			vs.width / 2f - rect.center.x * nextScale - (vs.width - pw * nextScale) / 2f,
+			vs.height / 2f - rect.center.y * nextScale - (vs.height - ph * nextScale) / 2f,
 		)
+		live.notifyChange(currentGpu)
+		refreshCursor()
 	}
 	fun bounds(tile: WorkspaceAtlasTile): Rect =
 		TileTurn.bounds(tile.x.toFloat(), tile.y.toFloat(), tile.width.toFloat(), tile.height.toFloat(), tile.rotation).let { Rect(it[0], it[1], it[2], it[3]) }
-	fun resetView() { zoom = 1f; pan = Offset.Zero }
+	fun resetView() {
+		live.zoom = 1f
+		live.pan = Offset.Zero
+		live.notifyChange(currentGpu)
+		refreshCursor()
+	}
 	fun frameSelection() {
 		val chosen = currentTiles.filter { it.layerId in currentSelected }.map(::bounds)
 		if (chosen.isEmpty()) { resetView(); return }
 		frame(Rect(chosen.minOf { it.left }, chosen.minOf { it.top }, chosen.maxOf { it.right }, chosen.maxOf { it.bottom }))
 	}
 
-	var lastClick by remember { mutableStateOf<Pair<String, Long>?>(null) }
-
 	// Zooms by [wheelDelta] notches (negative zooms in), keeping the texel under [at] where it was.
 	fun zoomAbout(at: Offset, wheelDelta: Float) {
-		val before = currentTransform.toPage(at)
-		val next = CanvasNavigation.wheelZoom(zoom.toDouble(), wheelDelta).toFloat()
-		zoom = next
-		val nextScale = fitScale * next
-		val left = (viewSize.width - pageInfo.width * nextScale) / 2f
-		val top = (viewSize.height - pageInfo.height * nextScale) / 2f
-		pan = Offset(at.x - left - before.x * nextScale, at.y - top - before.y * nextScale)
+		val pw = currentPageWidth; val ph = currentPageHeight
+		val before = live.transform(pw, ph).toPage(at)
+		val next = CanvasNavigation.wheelZoom(live.zoom.toDouble(), wheelDelta).toFloat()
+		live.zoom = next
+		val nextScale = live.fitScale(pw, ph) * next
+		val vs = live.viewSize
+		val left = (vs.width - pw * nextScale) / 2f
+		val top = (vs.height - ph * nextScale) / 2f
+		live.pan = Offset(at.x - left - before.x * nextScale, at.y - top - before.y * nextScale)
+		live.notifyChange(currentGpu)
+		refreshCursor()
 	}
 
 	// The canvas commands the page answers, from a key, a wheel notch or a button click. False lets the input through.
 	fun runAtlasCommand(action: ShortcutAction?): Boolean = when (action) {
 		ShortcutAction.CANCEL -> {
-			when {
-				tileDrag != null || densityDrag != null || turnDrag != null || anchorDrag != null || marquee != null -> {
-					tileDrag = null; densityDrag = null; turnDrag = null; anchorDrag = null; marquee = null
-				}
-				else -> vm.selectLayer(null)
+			if (live.hasActiveGesture()) {
+				live.clearActiveGestures(currentGpu)
+				refreshCursor()
+			} else {
+				vm.selectLayer(null)
 			}
 			true
 		}
 		// Confirming applies the session, as a paint session commits.
-		ShortcutAction.FINISH_PATH -> if (sessionOpen) { vm.applyTextureSession(); true } else false
+		ShortcutAction.FINISH_PATH -> if (currentSessionOpen) { vm.applyTextureSession(); true } else false
 		ShortcutAction.FRAME_VIEW -> { frameSelection(); true }
 		ShortcutAction.RESET_CAMERA -> { resetView(); true }
-		ShortcutAction.SELECT_ALL -> { vm.selectLayers(tiles.map { it.layerId }); true }
+		ShortcutAction.SELECT_ALL -> { vm.selectLayers(currentTiles.map { it.layerId }); true }
 		else -> false
 	}
 
 	Box(
 		Modifier
 			.fillMaxSize()
-			.onGloballyPositioned { AtlasPageProbe.origin = it.positionInWindow() }
+			.onSizeChanged { live.setViewSize(it, currentGpu) }
+			.onGloballyPositioned { coords ->
+				val pos = coords.positionInWindow()
+				if (pos != canvasOriginState.value) canvasOriginState.value = pos
+				AtlasPageProbe.origin = pos
+			}
 			.focusRequester(focusRequester)
 			.onKeyEvent { event ->
-				if (state.keyCapture != null) return@onKeyEvent false
-				if (event.key == Key.Spacebar) { space = event.type == KeyEventType.KeyDown; return@onKeyEvent true }
+				if (currentKeyCapture != null) return@onKeyEvent false
+				if (event.key == Key.Spacebar) {
+					val down = event.type == KeyEventType.KeyDown
+					if (live.space != down) {
+						live.space = down
+						refreshCursor()
+					}
+					return@onKeyEvent true
+				}
 				if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
-				runAtlasCommand(state.keymap.match(event, ShortcutScope.CANVAS))
+				runAtlasCommand(currentKeymap.match(event, ShortcutScope.CANVAS))
 			}
 			.focusable()
 			.onPointerEvent(PointerEventType.Scroll) { event ->
 				val change = event.changes.firstOrNull() ?: return@onPointerEvent
 				val notch = wheelBindingOf(change.scrollDelta, event.keyboardModifiers)
-				if (state.keyCapture == null && runAtlasCommand(state.keymap.mouseCommand(notch, ShortcutScope.CANVAS))) {
+				if (currentKeyCapture == null && runAtlasCommand(currentKeymap.mouseCommand(notch, ShortcutScope.CANVAS))) {
 					change.consume()
 					return@onPointerEvent
 				}
@@ -415,16 +611,18 @@ private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapsho
 				val change = event.changes.firstOrNull() ?: return@onPointerEvent
 				focusRequester.requestFocus()
 				val pressed = buttonBindingOf(event.button, event.keyboardModifiers)
-				val gesture = if (state.keyCapture == null) state.keymap.gesture(pressed) else null
-				if (CanvasNavigation.pans(gesture, event.button, currentSpace)) {
-					panFrom = change.position
-					panButton = event.button
+				val gesture = if (currentKeyCapture == null) currentKeymap.gesture(pressed) else null
+				if (CanvasNavigation.pans(gesture, event.button, live.space)) {
+					live.panFrom = change.position
+					live.panButton = event.button
+					refreshCursor()
 					change.consume()
 				} else if (gesture == ShortcutAction.ZOOM_DRAG) {
-					zoomDrag = change.position to change.position.y
-					panButton = event.button
+					live.zoomDrag = change.position to change.position.y
+					live.panButton = event.button
+					refreshCursor()
 					change.consume()
-				} else if (state.keyCapture == null && runAtlasCommand(state.keymap.mouseCommand(pressed, ShortcutScope.CANVAS))) {
+				} else if (currentKeyCapture == null && runAtlasCommand(currentKeymap.mouseCommand(pressed, ShortcutScope.CANVAS))) {
 					change.consume()
 				} else if (event.button == PointerButton.Secondary) {
 					val tile = hit(change.position)
@@ -435,39 +633,45 @@ private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapsho
 			}
 			.onPointerEvent(PointerEventType.Move) { event ->
 				val change = event.changes.firstOrNull() ?: return@onPointerEvent
-				pointer = change.position
-				zoomDrag?.let { (anchor, lastY) ->
+				live.pointer = change.position
+				live.zoomDrag?.let { (anchor, lastY) ->
 					// Up zooms in, as the wheel turned away does.
 					zoomAbout(anchor, (change.position.y - lastY) / (24f * density))
-					zoomDrag = anchor to change.position.y
+					live.zoomDrag = anchor to change.position.y
 					change.consume()
 					return@onPointerEvent
 				}
-				val from = panFrom
+				val from = live.panFrom
 				if (from != null) {
-					pan += change.position - from
-					panFrom = change.position
+					live.pan += change.position - from
+					live.panFrom = change.position
+					live.notifyChange(currentGpu)
 					change.consume()
 					return@onPointerEvent
 				}
-				hovered = hit(change.position)?.layerId
+				val nextHover = hit(change.position)?.layerId
+				val hoverChanged = nextHover != live.hovered
+				live.hovered = nextHover
+				if (hoverChanged || currentSelected.isNotEmpty()) {
+					live.notifyChange(currentGpu)
+				}
+				refreshCursor()
 			}
 			.onPointerEvent(PointerEventType.Release) { event ->
-				if ((panFrom != null || zoomDrag != null) && (event.button == panButton || !event.buttons.areAnyPressed)) {
-					panFrom = null
-					zoomDrag = null
-					panButton = null
+				if ((live.panFrom != null || live.zoomDrag != null) && (event.button == live.panButton || !event.buttons.areAnyPressed)) {
+					live.panFrom = null
+					live.zoomDrag = null
+					live.panButton = null
+					refreshCursor()
 				}
 			}
-			.onPointerEvent(PointerEventType.Exit) { hovered = null; pointer = null }
-			.pointerHoverIcon(PointerIcon(atlasCursor(
-				panning = panFrom != null || zoomDrag != null, space = space, moving = tileDrag != null, boxing = marquee != null,
-				grip = (densityDrag?.let { d -> d.handle to (currentTiles.firstOrNull { it.layerId == d.primary }?.rotation ?: 0f) })
-					?: turnDrag?.let { BoundingHandle.ROTATE to 0f }
-					?: anchorDrag?.let { BoundingHandle.ANCHOR to 0f }
-					?: pointer?.takeIf { !busy }?.let { at -> hitGrip(at)?.let { (tile, handle) -> handle to tile.rotation } },
-				overTile = pointer?.let { hit(it) } != null,
-			)))
+			.onPointerEvent(PointerEventType.Exit) {
+				val changed = live.hovered != null || (live.pointer != null && currentSelected.isNotEmpty())
+				live.hovered = null
+				live.pointer = null
+				if (changed) live.notifyChange(currentGpu)
+				refreshCursor()
+			}
 			.pointerInput(page, pageInfo.width, pageInfo.height) {
 				awaitEachGesture {
 					val down = awaitFirstDown(requireUnconsumed = false)
@@ -475,7 +679,7 @@ private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapsho
 					focusRequester.requestFocus()
 					// Panning and the menu belong to the press handler above.
 					val gesture = currentKeymap.gesture(buttonBindingOf(event.button, event.keyboardModifiers))
-					if (panFrom != null || zoomDrag != null || gesture != null || CanvasNavigation.pans(gesture, event.button, currentSpace) ||
+					if (live.panFrom != null || live.zoomDrag != null || gesture != null || CanvasNavigation.pans(gesture, event.button, live.space) ||
 						event.button == PointerButton.Secondary) return@awaitEachGesture
 					if (event.button != null && event.button != PointerButton.Primary) return@awaitEachGesture
 					val select = CanvasNavigation.selectMode(event.keyboardModifiers)
@@ -485,17 +689,25 @@ private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapsho
 					// The anchor: dragged, it moves, snapping to the centre, the corners and the edges' middles.
 					if (handle != null && handle.second == BoundingHandle.ANCHOR) {
 						val tile = handle.first
-						val box = boxOf(TileFrame.of(tile), currentTransform, anchors[tile.layerId])
-						anchorDrag = tile.layerId
+						val box = boxOf(TileFrame.of(tile), currentTransform(), live.anchors[tile.layerId])
+						live.anchorDrag = tile.layerId
+						live.notifyChange(currentGpu)
+						refreshCursor()
 						while (true) {
 							val move = awaitPointerEvent()
 							val change = move.changes.firstOrNull { it.id == down.id } ?: break
 							if (!change.pressed || !move.buttons.isPrimaryPressed) break
-							val uv = box.anchorDraggedTo(change.position, handles.unit)
-							anchors = if (uv == null) anchors - tile.layerId else anchors + (tile.layerId to uv)
+							val uv = box.anchorDraggedTo(change.position, currentHandles.unit)
+							val nextAnchors = if (uv == null) live.anchors - tile.layerId else live.anchors + (tile.layerId to uv)
+							if (nextAnchors != live.anchors) {
+								live.anchors = nextAnchors
+								live.notifyChange(currentGpu)
+							}
 							change.consume()
 						}
-						anchorDrag = null
+						live.anchorDrag = null
+						live.notifyChange(currentGpu)
+						refreshCursor()
 						return@awaitEachGesture
 					}
 					// The turn grip, or just outside a corner: the tile turns about its anchor with the pointer, freely;
@@ -503,24 +715,29 @@ private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapsho
 					if (handle != null && handle.second == BoundingHandle.ROTATE) {
 						val tile = handle.first
 						val frame = TileFrame.of(tile)
-						val uv = anchors[tile.layerId] ?: Offset(0.5f, 0.5f)
+						val uv = live.anchors[tile.layerId] ?: Offset(0.5f, 0.5f)
 						val anchor = frame.toPage(uv.x * frame.width, uv.y * frame.height).let { Offset(it[0], it[1]) }
-						val pressed = currentTransform.toPage(down.position)
+						val pressed = currentTransform().toPage(down.position)
 						var drag = TurnDrag(tile.layerId, tile.rotation, tile.x, tile.y)
-						turnDrag = drag
+						live.turnDrag = drag
+						live.notifyChange(currentGpu)
+						refreshCursor()
 						while (true) {
 							val move = awaitPointerEvent()
 							val change = move.changes.firstOrNull { it.id == down.id } ?: break
 							if (!change.pressed || !move.buttons.isPrimaryPressed) break
-							var rotation = io.github.psd2live.document.normalizedRotation(tile.rotation + turnDegrees(anchor, pressed, currentTransform.toPage(change.position), false))
+							var rotation = io.github.psd2live.document.normalizedRotation(tile.rotation + turnDegrees(anchor, pressed, currentTransform().toPage(change.position), false))
 							if (move.keyboardModifiers.isShiftPressed) rotation = io.github.psd2live.document.normalizedRotation(Math.round(rotation / 15f) * 15f)
 							val turned = turnedTile(tile, anchor, rotation)
 							drag = drag.copy(rotation = rotation, x = turned.x, y = turned.y,
 								collides = vm.texturePlacementCollides(snapshotAtStart, mapOf(tile.layerId to turned)))
-							turnDrag = drag
+							live.turnDrag = drag
+							live.notifyChange(currentGpu)
 							change.consume()
 						}
-						turnDrag = null
+						live.turnDrag = null
+						live.notifyChange(currentGpu)
+						refreshCursor()
 						if (drag.rotation != tile.rotation || drag.x != tile.x || drag.y != tile.y) {
 							vm.placeTextureTiles(snapshotAtStart, mapOf(tile.layerId to tile.copy(x = drag.x, y = drag.y, rotation = drag.rotation)), "texture.rotate.collides")
 						}
@@ -532,12 +749,14 @@ private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapsho
 						val (tile, corner) = handle
 						val frameAtStart = TileFrame.of(tile)
 						val (grip, opposite) = cornerPoints(corner, frameAtStart.width, frameAtStart.height)
-						val uv = anchors[tile.layerId] ?: Offset(0.5f, 0.5f)
+						val uv = live.anchors[tile.layerId] ?: Offset(0.5f, 0.5f)
 						val anchorPoint = Offset(uv.x * frameAtStart.width, uv.y * frameAtStart.height)
 						fun page(point: Offset) = frameAtStart.toPage(point.x, point.y).let { Offset(it[0], it[1]) }
 						val primaryDensity = vm.shownTextureDensity(snapshotAtStart, tile.layerId)
 						var drag = DensityDrag(currentSelection, tile.layerId, opposite, corner, 1f)
-						densityDrag = drag
+						live.densityDrag = drag
+						live.notifyChange(currentGpu)
+						refreshCursor()
 						while (true) {
 							val move = awaitPointerEvent()
 							val change = move.changes.firstOrNull { it.id == down.id } ?: break
@@ -545,15 +764,18 @@ private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapsho
 							// The point that stays; an anchor on the grabbed corner itself leaves nothing to scale from.
 							val fixed = if (move.keyboardModifiers.isAltPressed && (page(anchorPoint) - page(grip)).getDistance() > 1e-3f) anchorPoint else opposite
 							val start = (page(grip) - page(fixed)).getDistance()
-							val distance = (currentTransform.toPage(change.position) - page(fixed)).getDistance()
+							val distance = (currentTransform().toPage(change.position) - page(fixed)).getDistance()
 							val density = TextureDensity.dragged(primaryDensity, start, distance)
 							drag = drag.copy(anchor = fixed, factor = density / primaryDensity)
 							val placed = currentTiles.filter { it.layerId in drag.layerIds }.associate { it.layerId to scaledTile(it, drag) }
 							drag = drag.copy(collides = vm.texturePlacementCollides(snapshotAtStart, placed))
-							densityDrag = drag
+							live.densityDrag = drag
+							live.notifyChange(currentGpu)
 							change.consume()
 						}
-						densityDrag = null
+						live.densityDrag = null
+						live.notifyChange(currentGpu)
+						refreshCursor()
 						if (drag.factor != 1f) {
 							// Each tile at the size and spot its preview showed, its density scaled alike.
 							val placed = currentTiles.filter { it.layerId in drag.layerIds }.associate { t ->
@@ -573,16 +795,24 @@ private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapsho
 							val change = move.changes.firstOrNull { it.id == down.id } ?: break
 							if (!change.pressed || !move.buttons.isPrimaryPressed) break
 							if (box == null && (change.position - down.position).getDistance() < viewConfiguration.touchSlop) continue
+							val firstBox = box == null
 							box = Rect(Offset(min(down.position.x, change.position.x), min(down.position.y, change.position.y)),
 								Offset(max(down.position.x, change.position.x), max(down.position.y, change.position.y)))
-							marquee = box
+							live.marquee = box
+							live.notifyChange(currentGpu)
+							if (firstBox) refreshCursor()
 							change.consume()
 						}
-						marquee = null
+						if (live.marquee != null) {
+							live.marquee = null
+							live.notifyChange(currentGpu)
+							refreshCursor()
+						}
 						if (box == null) {
 							if (select == CanvasNavigation.SelectMode.REPLACE) vm.selectLayer(null)
 						} else {
-							val from = currentTransform.toPage(box.topLeft); val to = currentTransform.toPage(box.bottomRight)
+							val transform = currentTransform()
+							val from = transform.toPage(box.topLeft); val to = transform.toPage(box.bottomRight)
 							val inside = currentTiles.filter { t -> bounds(t).let { it.left < to.x && it.right > from.x && it.top < to.y && it.bottom > from.y } }
 							val ids = inside.map { it.layerId }
 							when (select) {
@@ -600,7 +830,7 @@ private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapsho
 						select == CanvasNavigation.SelectMode.ADD -> vm.selectLayer(tile.layerId, additive = true)
 						!wasSelected -> vm.selectLayer(tile.layerId)
 					}
-					val start = currentTransform.toPage(down.position)
+					val start = currentTransform().toPage(down.position)
 					var dragging = false
 					while (true) {
 						val move = awaitPointerEvent()
@@ -608,37 +838,67 @@ private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapsho
 						if (!change.pressed || !move.buttons.isPrimaryPressed) break
 						val distance = (change.position - down.position).getDistance()
 						if (!dragging && (distance < viewConfiguration.touchSlop || currentBusy || select == CanvasNavigation.SelectMode.SUBTRACT)) continue
+						val startedDrag = !dragging
 						dragging = true
-						val at = currentTransform.toPage(change.position)
-						tileDrag = vm.draggedTextureTile(snapshotAtStart, tile.layerId, tile.x + at.x - start.x, tile.y + at.y - start.y)
+						val at = currentTransform().toPage(change.position)
+						live.tileDrag = vm.draggedTextureTile(snapshotAtStart, tile.layerId, tile.x + at.x - start.x, tile.y + at.y - start.y)
+						live.notifyChange(currentGpu)
+						if (startedDrag) refreshCursor()
 						change.consume()
 					}
-					val dropped = tileDrag
-					tileDrag = null
+					val dropped = live.tileDrag
+					if (dropped != null) {
+						live.tileDrag = null
+						live.notifyChange(currentGpu)
+						refreshCursor()
+					}
 					if (dragging && dropped != null) {
 						vm.moveTextureTile(snapshotAtStart, dropped)
-						lastClick = null
+						live.lastClick = null
 					} else {
 						// A plain click on a tile of a larger selection keeps only that tile, once the press is a click.
 						if (wasSelected && select == CanvasNavigation.SelectMode.REPLACE && currentSelected.size > 1) vm.selectLayer(tile.layerId)
 						val now = System.currentTimeMillis()
-						val previous = lastClick
+						val previous = live.lastClick
 						if (previous != null && previous.first == tile.layerId && now - previous.second < 350L) {
 							frame(bounds(tile))
-							lastClick = null
-						} else lastClick = tile.layerId to now
+							live.lastClick = null
+						} else live.lastClick = tile.layerId to now
 					}
 				}
 			},
 	) {
-		Canvas(Modifier.fillMaxSize()) {
-			if (viewSize != IntSize(size.width.toInt(), size.height.toInt())) viewSize = IntSize(size.width.toInt(), size.height.toInt())
+		CompositedCanvas(
+			modifier = Modifier.fillMaxSize(),
+			gpu = gpu,
+			viewId = "$renderKey/page",
+			enabled = atlasComposited,
+			origin = canvasOriginState,
+			order = 0,
+			clear = true,
+			layer = renderKey,
+			liveVersion = { live.version + AtlasLiveDensityPreview.version(vm) },
+		) {
+			// Read placement origin so a dock move invalidates the recorded picture; read fallback ticks (only
+			// written when not compositing) so software/headless draws still update on live camera/drag changes.
+			canvasOriginState.value.x
+			live.fallbackTick.value
+			AtlasLiveDensityPreview.readFallbackTick(vm)
+
+			val drawnSize = IntSize(size.width.toInt(), size.height.toInt())
+			if (live.viewSize != drawnSize) live.viewSize = drawnSize
+			val transform = live.transform(pageInfo.width, pageInfo.height)
 			AtlasPageProbe.camera = floatArrayOf(transform.left, transform.top, transform.scale)
 			val pageRect = transform.rect(0f, 0f, pageInfo.width.toFloat(), pageInfo.height.toFloat())
-			val draft = tileDrag?.takeIf { it.page == page }
-			val scaling = densityDrag
-			val turning = turnDrag
-			val previewed = texture.densityPreview
+			val draft = live.tileDrag?.takeIf { it.page == page }
+			val scaling = live.densityDrag
+			val turning = live.turnDrag
+			val hovered = live.hovered
+			val pointer = live.pointer
+			val anchorDrag = live.anchorDrag
+			val anchors = live.anchors
+			val marquee = live.marquee
+			val previewed = AtlasLiveDensityPreview.factors(vm).ifEmpty { texture.densityPreview }
 			/** Where [tile] shows while a gesture moves, scales or turns it; null where it stands. */
 			fun moved(tile: WorkspaceAtlasTile): TileFrame? {
 				if (draft?.layerId == tile.layerId) return TileFrame.of(tile.copy(x = draft.x, y = draft.y))
@@ -653,8 +913,9 @@ private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapsho
 			/** Whether [tile]'s gesture would meet another tile's meshes, so its release changes nothing. */
 			fun refused(tile: WorkspaceAtlasTile) = (draft?.layerId == tile.layerId && draft.collides) ||
 				(scaling?.collides == true && tile.layerId in scaling.layerIds) || (turning?.layerId == tile.layerId && turning.collides)
-			/** [frame]'s outline in the view, through its turn. */
-			fun outline(frame: TileFrame): Path = Path().apply {
+			/** [frame]'s outline in the view, through its turn, reusing [AtlasLiveState.scratchOutline]. */
+			fun outline(frame: TileFrame): Path = live.scratchOutline.apply {
+				reset()
 				val c = frame.corners()
 				for (k in 0..3) transform.toView(c[k * 2], c[k * 2 + 1]).let { if (k == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) }
 				close()
@@ -675,6 +936,8 @@ private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapsho
 				}
 				if (mask != null) clipPath(mask) { draw() } else draw()
 			}
+			// Clear the composited hole background to match AtlasPageView's windowBackground outside pageRect.
+			drawRect(colors.windowBackground)
 			clipRect {
 				drawChecker(pageRect, colors.checkerLight, colors.checkerDark)
 				val art = if (texture.heatmap) 0.45f else 1f
@@ -687,7 +950,7 @@ private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapsho
 					// Drawn here, in the window's Skia context, for this very frame: no queue, no read-back, no reprojection.
 					CanvasGpu.draw(awtWindow, renderKey, listOf(snapshot, page, w, h, viewport, texture.showPage, texture.heatmap, texture.showMeshes, meshes,
 						selected, liftedKey, tiles, colors.accent, colors.textPrimary)) {
-						atlasScene(AtlasSceneInput(snapshot, tiles, w, h, viewport, texture.showPage, texture.heatmap,
+						live.overlayCache.scene(AtlasSceneInput(snapshot, tiles, w, h, viewport, texture.showPage, texture.heatmap,
 							meshes?.takeIf { texture.showMeshes }, maskCells, selected,
 							colors.textPrimary.copy(alpha = 0.35f).toArgb(), colors.accent.copy(alpha = 0.9f).toArgb()), ::moved)
 							.also { if (liftedKey.isNotEmpty()) AtlasPageProbe.liftedGpuFrames.incrementAndGet() }
@@ -706,7 +969,7 @@ private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapsho
 					val isHovered = tile.layerId == hovered
 					if (lifted != null) {
 						// Where the tile was: a ghost frame.
-						drawPath(path, colors.textMuted.copy(alpha = 0.6f), style = Stroke(1f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 3f))))
+						drawPath(path, colors.textMuted.copy(alpha = 0.6f), style = Stroke(1f, pathEffect = DASH_GHOST))
 						continue
 					}
 					// A tile the session changed, not yet applied, wears the session colour.
@@ -720,7 +983,7 @@ private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapsho
 						}
 						// A tile arranged by its meshes may share its rectangle; the dotted frame says so.
 						drawPath(path, color, style = Stroke(if (isSelected) 2f else 1f,
-							pathEffect = if (tile.shaped && !isSelected && !inSession) PathEffect.dashPathEffect(floatArrayOf(2f, 3f)) else null))
+							pathEffect = if (tile.shaped && !isSelected && !inSession) DASH_SHAPED else null))
 					}
 					val rect = bounds(tile).let { transform.rect(it.left, it.top, it.width, it.height) }
 					val badge = (6.dp.toPx()).coerceAtMost(min(rect.width, rect.height) / 2.5f)
@@ -773,10 +1036,13 @@ private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapsho
 				}
 				marquee?.let { box ->
 					drawRect(colors.accent.copy(alpha = 0.12f), box.topLeft, box.size)
-					drawRect(colors.accent, box.topLeft, box.size, style = Stroke(1f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 3f))))
+					drawRect(colors.accent, box.topLeft, box.size, style = Stroke(1f, pathEffect = DASH_MARQUEE))
 				}
 			}
 		}
+
+		// Isolated cursor surface under the floating chrome so cursor changes never recompose AtlasPageCanvas.
+		AtlasCursorHost(live.cursorState)
 
 		// Top left: arranging, as the edit canvas's mode bar - the one-shot Arrange with its options, the automatic
 		// mode, and the pages.
@@ -883,18 +1149,225 @@ private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapsho
 		}
 
 		// Bottom left: what the pointer is over or the gesture is doing; otherwise the page at a glance.
-		val status = statusText(snapshot, tiles, tileDrag, densityDrag, turnDrag, hovered, page, zoom * fitScale)
-		Text(
-			status.first,
-			style = typography.caption.copy(fontSize = 11.sp),
-			color = if (status.second) colors.warning else colors.textPrimary,
-			maxLines = 1,
-			overflow = TextOverflow.Ellipsis,
-			modifier = Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 8.dp, end = if (texture.heatmap) 230.dp else 50.dp)
-				.frostedGlass(RoundedCornerShape(6.dp), elevation = 2.dp, alpha = 0.78f).padding(horizontal = 8.dp, vertical = 4.dp),
+		// Drawn through LiveCompositedHole so hover/zoom/drag updates never trigger Compose recomposition.
+		AtlasStatusPill(
+			live = live,
+			snapshot = snapshot,
+			tiles = tiles,
+			page = page,
+			pageWidth = pageInfo.width,
+			pageHeight = pageInfo.height,
+			colors = colors,
+			gpu = gpu,
+			viewId = "$renderKey/status",
+			composited = atlasComposited,
+			modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth()
+				.padding(start = 4.dp, bottom = 4.dp, end = if (texture.heatmap) 226.dp else 46.dp)
+				.height(32.dp),
 		)
 
 		AtlasContextMenu(menu, { menu = null }, state, vm, snapshot, selection, busy, onFrame = ::frameSelection, onReset = ::resetView)
+	}
+}
+
+/** Isolated hover-icon host so cursor changes recompose only this empty node instead of [AtlasPageCanvas]. */
+@Composable
+private fun AtlasCursorHost(cursorState: State<java.awt.Cursor>) {
+	Spacer(Modifier.fillMaxSize().pointerHoverIcon(PointerIcon(cursorState.value)))
+}
+
+/**
+ * Bottom-left frosted status pill rendered via [LiveCompositedHole] (order = 1 over the atlas canvas hole) so
+ * live hover, zoom and drag text updates never invalidate Compose's cached window picture.
+ */
+@Composable
+private fun AtlasStatusPill(
+	live: AtlasLiveState,
+	snapshot: TextureSnapshot,
+	tiles: List<WorkspaceAtlasTile>,
+	page: Int,
+	pageWidth: Int,
+	pageHeight: Int,
+	colors: ToolColors,
+	gpu: WindowGpu?,
+	viewId: String,
+	composited: Boolean,
+	modifier: Modifier = Modifier,
+) {
+	val painter = remember { AtlasStatusPillPainter() }
+	val currentSnapshot by rememberUpdatedState(snapshot)
+	val currentTiles by rememberUpdatedState(tiles)
+	val currentPage by rememberUpdatedState(page)
+	val currentPageWidth by rememberUpdatedState(pageWidth)
+	val currentPageHeight by rememberUpdatedState(pageHeight)
+	val currentColors by rememberUpdatedState(colors)
+
+	fun paintPill(canvas: org.jetbrains.skia.Canvas, width: Float, height: Float, density: Float, fontScale: Float) {
+		val snap = currentSnapshot
+		val p = currentPage.coerceIn(0, snap.atlas.pages.lastIndex)
+		val scale = live.zoom * live.fitScale(currentPageWidth, currentPageHeight)
+		val (text, warning) = statusText(snap, currentTiles, live.tileDrag, live.densityDrag, live.turnDrag, live.hovered, p, scale)
+		painter.draw(canvas, width, height, density, fontScale, text, warning, currentColors)
+	}
+
+	LiveCompositedHole(
+		modifier = modifier,
+		gpu = gpu,
+		viewId = viewId,
+		enabled = composited,
+		order = 1,
+		clear = false,
+		closeables = painter,
+		onFallbackDraw = {
+			live.fallbackTick.value
+			drawIntoCanvas { canvas ->
+				paintPill(canvas.nativeCanvas, size.width, size.height, density, fontScale)
+			}
+		},
+		onSkiaDraw = { canvas, width, height, density, fontScale ->
+			paintPill(canvas, width, height, density, fontScale)
+		},
+	)
+}
+
+/**
+ * Skia painter for [AtlasStatusPill], matching Compose's `frostedGlass(RoundedCornerShape(6.dp), elevation = 2.dp,
+ * alpha = 0.78f).padding(horizontal = 8.dp, vertical = 4.dp)` and `11.sp` caption text with cached [TextLine].
+ */
+private class AtlasStatusPillPainter : AutoCloseable {
+	private val bgPaint = org.jetbrains.skia.Paint().apply { isAntiAlias = true }
+	private val shadowPaint = org.jetbrains.skia.Paint().apply { isAntiAlias = true }
+	private val textPaint = org.jetbrains.skia.Paint().apply { isAntiAlias = true }
+	private var shadowMask: MaskFilter? = null
+	private var shadowSigma = -1f
+	private var font: Font? = null
+	private var fontSizePx = -1f
+	private var baselineOffset = 0f
+	private var lineHeightPx = 0f
+
+	private var cachedLine: TextLine? = null
+	private var cachedRawText: String? = null
+	private var cachedMaxTextW = -1f
+	private var cachedLineWidth = 0f
+
+	fun draw(
+		canvas: org.jetbrains.skia.Canvas,
+		width: Float,
+		height: Float,
+		density: Float,
+		fontScale: Float,
+		text: String,
+		warning: Boolean,
+		colors: ToolColors,
+	) {
+		val bleedPx = 4f * density
+		val padH = 8f * density
+		val padV = 4f * density
+		val cornerR = 6f * density
+		val maxPillW = (width - bleedPx * 2f).coerceAtLeast(0f)
+		val maxTextW = (maxPillW - padH * 2f).coerceAtLeast(0f)
+		if (maxPillW <= 1f || maxTextW <= 1f) return
+
+		val f = ensureFont(11f * density * fontScale)
+		val line = ensureTextLine(f, text, maxTextW)
+		val pillW = min(maxPillW, cachedLineWidth + padH * 2f)
+		val pillH = ceil(lineHeightPx + padV * 2f).coerceAtMost((height - bleedPx * 2f).coerceAtLeast(0f))
+		val left = bleedPx
+		val top = height - bleedPx - pillH
+
+		// Drop shadow matching frostedGlass(elevation = 2.dp).
+		val targetSigma = 1.6f * density
+		if (shadowMask == null || abs(targetSigma - shadowSigma) > 0.05f) {
+			shadowMask?.close()
+			shadowMask = MaskFilter.makeBlur(FilterBlurMode.NORMAL, targetSigma)
+			shadowSigma = targetSigma
+			shadowPaint.maskFilter = shadowMask
+		}
+		shadowPaint.color = if (colors.isDark) 0x4A000000 else 0x1F1F2328
+		canvas.drawRRect(RRect.makeXYWH(left, top + 0.9f * density, pillW, pillH, cornerR), shadowPaint)
+
+		// Frosted glass pill surface matching FrostedGlass.kt (alpha = 0.78f dark, 0.86f light).
+		val glassAlpha = if (colors.isDark) 0.78f else 0.86f
+		bgPaint.color = colors.panelBackground.copy(alpha = glassAlpha).toSkiaArgb()
+		canvas.drawRRect(RRect.makeXYWH(left, top, pillW, pillH, cornerR), bgPaint)
+
+		// Status text.
+		textPaint.color = (if (warning) colors.warning else colors.textPrimary).toSkiaArgb()
+		val baselineY = top + pillH * 0.5f + baselineOffset
+		canvas.save()
+		canvas.clipRect(org.jetbrains.skia.Rect.makeXYWH(left + padH, top, (pillW - padH * 2f).coerceAtLeast(0f), pillH))
+		canvas.drawTextLine(line, left + padH, baselineY, textPaint)
+		canvas.restore()
+	}
+
+	private fun ensureFont(sizePx: Float): Font {
+		val existing = font
+		if (existing != null && abs(sizePx - fontSizePx) < 0.05f) return existing
+		existing?.close()
+		val created = Font(LiveSkiaFonts.uiTypeface, sizePx).apply {
+			edging = FontEdging.SUBPIXEL_ANTI_ALIAS
+			isSubpixel = true
+		}
+		val metrics = created.metrics
+		baselineOffset = -(metrics.ascent + metrics.descent) * 0.5f
+		lineHeightPx = (metrics.descent - metrics.ascent).coerceAtLeast(sizePx)
+		font = created
+		fontSizePx = sizePx
+		cachedLine?.close()
+		cachedLine = null
+		cachedRawText = null
+		return created
+	}
+
+	private fun ensureTextLine(f: Font, rawText: String, maxTextW: Float): TextLine {
+		val existing = cachedLine
+		if (existing != null && rawText == cachedRawText && abs(maxTextW - cachedMaxTextW) < 0.5f) {
+			return existing
+		}
+		existing?.close()
+		val full = TextLine.make(rawText, f)
+		val chosen = if (full.width <= maxTextW + 0.5f || rawText.length <= 1) {
+			full
+		} else {
+			full.close()
+			ellipsize(f, rawText, maxTextW)
+		}
+		cachedLine = chosen
+		cachedRawText = rawText
+		cachedMaxTextW = maxTextW
+		cachedLineWidth = chosen.width
+		return chosen
+	}
+
+	private fun ellipsize(f: Font, rawText: String, maxTextW: Float): TextLine {
+		var lo = 0
+		var hi = rawText.length
+		var best: TextLine? = null
+		while (lo < hi) {
+			val mid = (lo + hi + 1) ushr 1
+			val candidate = TextLine.make(rawText.substring(0, mid) + "…", f)
+			if (candidate.width <= maxTextW) {
+				best?.close()
+				best = candidate
+				lo = mid
+			} else {
+				candidate.close()
+				hi = mid - 1
+			}
+		}
+		return best ?: TextLine.make("…", f)
+	}
+
+	override fun close() {
+		cachedLine?.close()
+		cachedLine = null
+		shadowMask?.close()
+		shadowMask = null
+		font?.close()
+		font = null
+		bgPaint.close()
+		shadowPaint.close()
+		textPaint.close()
 	}
 }
 

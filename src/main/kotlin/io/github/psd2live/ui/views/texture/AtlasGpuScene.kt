@@ -95,13 +95,86 @@ internal data class TileFrame(val x: Float, val y: Float, val width: Float, val 
 }
 
 /**
+ * Memoizes the world-space [OverlayScene] of an atlas page across camera pan and zoom.
+ * Only rebuilds quads, clips, fills and wireframes when tiles, selection, lifted frames,
+ * display options, colours, or the nearest-neighbour zoom threshold (`scale >= 2.0`) change.
+ */
+internal class AtlasOverlaySceneCache {
+	private data class Key(
+		val snapshot: TextureSnapshot,
+		val tiles: List<WorkspaceAtlasTile>,
+		val showPage: Boolean,
+		val heatmap: Boolean,
+		val meshes: AtlasMeshes?,
+		val masks: Map<String, FloatArray>,
+		val selected: Set<String>,
+		val wireColor: Int,
+		val accentColor: Int,
+		val nearest: Boolean,
+		val lifted: List<Pair<String, TileFrame>>,
+	)
+
+	private var cachedKey: Key? = null
+	private var cachedOverlay: OverlayScene? = null
+
+	/** Builds or reuses the world-space [OverlayScene] for [input] and wraps it with the current viewport. */
+	fun scene(input: AtlasSceneInput, moved: (WorkspaceAtlasTile) -> TileFrame?): AtlasScene {
+		val nearest = input.viewport.scale >= 2.0
+		val lifted = ArrayList<Pair<WorkspaceAtlasTile, TileFrame>>()
+		val liftedKey = ArrayList<Pair<String, TileFrame>>()
+		for (tile in input.tiles) {
+			val frame = moved(tile) ?: continue
+			lifted += tile to frame
+			liftedKey += tile.layerId to frame
+		}
+		val key = Key(
+			snapshot = input.snapshot,
+			tiles = input.tiles,
+			showPage = input.showPage,
+			heatmap = input.heatmap,
+			meshes = input.meshes,
+			masks = input.masks,
+			selected = input.selected,
+			wireColor = input.wireColor,
+			accentColor = input.accentColor,
+			nearest = nearest,
+			lifted = liftedKey,
+		)
+		val overlay = if (key == cachedKey && cachedOverlay != null) {
+			cachedOverlay!!
+		} else {
+			buildAtlasOverlayScene(input, nearest, lifted).also {
+				cachedKey = key
+				cachedOverlay = it
+			}
+		}
+		return AtlasScene(input.width, input.height, input.viewport, overlay)
+	}
+
+	/** Clears the cached overlay scene (for tests or disposal). */
+	fun clear() {
+		cachedKey = null
+		cachedOverlay = null
+	}
+}
+
+/**
  * The scene of [input] with [moved] giving where a gesture puts a tile (null where it stands): the tiles in place,
  * the heatmap over them, their wireframes, then the lifted tiles and theirs over everything.
  */
 internal fun atlasScene(input: AtlasSceneInput, moved: (WorkspaceAtlasTile) -> TileFrame?): AtlasScene {
+	val nearest = input.viewport.scale >= 2.0
+	val lifted = input.tiles.mapNotNull { tile -> moved(tile)?.let { tile to it } }
+	return AtlasScene(input.width, input.height, input.viewport, buildAtlasOverlayScene(input, nearest, lifted))
+}
+
+private fun buildAtlasOverlayScene(
+	input: AtlasSceneInput,
+	nearest: Boolean,
+	lifted: List<Pair<WorkspaceAtlasTile, TileFrame>>,
+): OverlayScene {
 	val items = ArrayList<OverlayItem>()
 	val snapshot = input.snapshot
-	val nearest = input.viewport.scale >= 2.0
 	val art = if (input.heatmap) 0.45f else 1f
 	/** World corners (page y flipped) of [frame], top left, top right, bottom right, bottom left. */
 	fun world(frame: TileFrame) = frame.corners().also { c -> for (i in 1 until 8 step 2) c[i] = -c[i] }
@@ -126,9 +199,8 @@ internal fun atlasScene(input: AtlasSceneInput, moved: (WorkspaceAtlasTile) -> T
 		}
 		items += LineBatch(argb, 1f, drawn)
 	}
-	val lifted = input.tiles.mapNotNull { tile -> moved(tile)?.let { tile to it } }
-	val liftedIds = lifted.mapTo(HashSet()) { it.first.layerId }
-	val standing = input.tiles.filter { it.layerId !in liftedIds }
+	val liftedIds = if (lifted.isEmpty()) emptySet() else lifted.mapTo(HashSet()) { it.first.layerId }
+	val standing = if (liftedIds.isEmpty()) input.tiles else input.tiles.filter { it.layerId !in liftedIds }
 	if (input.showPage) for (tile in standing) pixels(tile, TileFrame.of(tile), art, own = true)
 	if (input.heatmap) for (tile in standing) {
 		val argb = heatColor(TextureDensity.heat(snapshot.texelsPerCanvasUnit(tile))).copy(alpha = 0.55f).toArgb()
@@ -142,5 +214,5 @@ internal fun atlasScene(input: AtlasSceneInput, moved: (WorkspaceAtlasTile) -> T
 		if (input.showPage) pixels(tile, frame, 1f, own = false)
 		if (input.meshes != null) wires(tile, frame, input.accentColor)
 	}
-	return AtlasScene(input.width, input.height, input.viewport, OverlayScene(items))
+	return OverlayScene(items)
 }

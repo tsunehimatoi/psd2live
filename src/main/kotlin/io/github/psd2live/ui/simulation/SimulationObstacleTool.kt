@@ -4,17 +4,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
-import io.github.psd2live.document.CanvasViewport
+import androidx.compose.ui.graphics.Path
 import io.github.psd2live.algorithms.simulation.RigSimEdit
 import io.github.psd2live.algorithms.simulation.SimCollider
+import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.sim.SimulationCatalog
+import io.github.psd2live.document.CanvasViewport
 import io.github.psd2live.i18n.tr
-import io.github.psd2live.ui.CanvasEditor
-import io.github.psd2live.ui.simulation.SimulationObstacleGeometry.PlacedScreenCapsule
-import io.github.psd2live.rig.model.RigDeformedGeometry
+import io.github.psd2live.render.SkiaGpu
 import io.github.psd2live.rig.model.Drawable
 import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.RigDeformedGeometry
+import io.github.psd2live.ui.CanvasEditor
+import io.github.psd2live.ui.simulation.SimulationObstacleGeometry.PlacedScreenCapsule
 import java.util.Locale
 import kotlin.math.hypot
 
@@ -47,11 +50,11 @@ internal class SimulationObstacleTool(private val editor: CanvasEditor) {
 		val candidates: List<Drawable>,
 	)
 
-	var hover by mutableStateOf<Part?>(null)
+	@Volatile var hover: Part? = null
 		private set
 
 	/** Candidate `(meshId, vertexIndex)` under the pointer when hovering empty space, showing where a new obstacle attaches. */
-	var hoverCandidate by mutableStateOf<Pair<String, Int>?>(null)
+	@Volatile var hoverCandidate: Pair<String, Int>? = null
 		private set
 
 	/** Selected obstacle index within the active simulation's collider list. */
@@ -64,8 +67,32 @@ internal class SimulationObstacleTool(private val editor: CanvasEditor) {
 	var defaultFriction by mutableStateOf(0f)
 
 	/** Local draft during an active drag; null when idle so the overlay reads committed [RigSimEdit.colliders]. */
-	var draftColliders by mutableStateOf<List<SimCollider>?>(null)
+	@Volatile var draftColliders: List<SimCollider>? = null
 		private set
+
+	/** Monotonic live-draw counter bumped on hover/drag changes without invalidating Compose composition. */
+	@Volatile var liveVersion: Long = 0L
+		private set
+
+	/** Observed exclusively inside the overlay's draw pass (never composition) so CompositedCanvas & fallback redraw. */
+	private val overlayTick = mutableStateOf(0L)
+
+	/** Reusable scratch path owned by this tool so tapered capsules allocate zero [Path] instances per frame. */
+	internal val scratchPath = Path()
+
+	private var cachedScene: Scene? = null
+	private var cachedSceneModel: RigPreviewModel? = null
+	private var cachedVisibleLayers: Set<String>? = null
+	private var cachedPinnedAway: Set<String>? = null
+
+	internal fun observeLiveOverlay(): Long = overlayTick.value
+
+	private fun bumpLive() {
+		val next = liveVersion + 1L
+		liveVersion = next
+		overlayTick.value = next
+		SkiaGpu.requestAllRedraws()
+	}
 
 	private class Drag(
 		val part: Part,
@@ -113,13 +140,30 @@ internal class SimulationObstacleTool(private val editor: CanvasEditor) {
 		val model = state.previewModel ?: return null
 		val sim = activeSimulation() ?: return null
 		val geometry = editor.evaluatedGeometry() ?: return null
+		val visible = state.effectiveVisibleLayerIds
+		val pinned = state.pinnedAwayReferenceIds
+		val cached = cachedScene
+		if (cached != null &&
+			cached.sim == sim &&
+			cachedSceneModel === model &&
+			cached.geometry === geometry &&
+			cachedVisibleLayers == visible &&
+			cachedPinnedAway == pinned
+		) {
+			return cached
+		}
 		val candidates = SimulationObstacleGeometry.candidateMeshes(
 			model = model,
 			excludedTargets = sim.targets.toSet(),
-			visibleLayerIds = state.effectiveVisibleLayerIds,
-			pinnedAwayReferenceIds = state.pinnedAwayReferenceIds,
+			visibleLayerIds = visible,
+			pinnedAwayReferenceIds = pinned,
 		)
-		return Scene(sim, model.rig.puppet, geometry, candidates)
+		return Scene(sim, model.rig.puppet, geometry, candidates).also {
+			cachedScene = it
+			cachedSceneModel = model
+			cachedVisibleLayers = visible
+			cachedPinnedAway = pinned
+		}
 	}
 
 	fun displayedColliders(scene: Scene): List<SimCollider> =
@@ -135,7 +179,7 @@ internal class SimulationObstacleTool(private val editor: CanvasEditor) {
 		val state = editor.state
 		val model = state.previewModel ?: return tr("sim.noModel")
 		val sim = activeSimulation() ?: return tr("sim.obstacle.noSimulation")
-		val candidates = SimulationObstacleGeometry.candidateMeshes(
+		val candidates = scene()?.candidates ?: SimulationObstacleGeometry.candidateMeshes(
 			model = model,
 			excludedTargets = sim.targets.toSet(),
 			visibleLayerIds = state.effectiveVisibleLayerIds,
@@ -191,24 +235,32 @@ internal class SimulationObstacleTool(private val editor: CanvasEditor) {
 		if (drag != null) return
 		val scene = scene()
 		if (scene == null) {
-			hover = null
-			hoverCandidate = null
+			if (hover != null || hoverCandidate != null) {
+				hover = null
+				hoverCandidate = null
+				bumpLive()
+			}
 			return
 		}
 		val hitPart = hit(scene, pos, viewport)
-		hover = hitPart
-		if (hitPart != null) {
-			hoverCandidate = null
-			return
+		val nextCandidate = if (hitPart != null) null else {
+			val world = SimulationObstacleGeometry.screenToWorld(pos, viewport)
+			val reachWorld = (CREATE_REACH_SCREEN / viewport.scale.toFloat()).coerceAtLeast(16f)
+			SimulationObstacleGeometry.pickCandidateVertex(scene.candidates, scene.geometry, world.x, world.y, reachWorld)
 		}
-		val world = SimulationObstacleGeometry.screenToWorld(pos, viewport)
-		val reachWorld = (CREATE_REACH_SCREEN / viewport.scale.toFloat()).coerceAtLeast(16f)
-		hoverCandidate = SimulationObstacleGeometry.pickCandidateVertex(scene.candidates, scene.geometry, world.x, world.y, reachWorld)
+		if (hitPart != hover || nextCandidate != hoverCandidate) {
+			hover = hitPart
+			hoverCandidate = nextCandidate
+			bumpLive()
+		}
 	}
 
 	fun clearHover() {
-		hover = null
-		hoverCandidate = null
+		if (hover != null || hoverCandidate != null) {
+			hover = null
+			hoverCandidate = null
+			bumpLive()
+		}
 	}
 
 	// ── Gestures ───────────────────────────────────────────────────────────────
@@ -229,6 +281,7 @@ internal class SimulationObstacleTool(private val editor: CanvasEditor) {
 				val next = colliders.filterIndexed { i, _ -> i != part.index }
 				selectedIndex = next.indices.lastOrNull()?.let { part.index.coerceAtMost(it) }
 				hover = null
+				bumpLive()
 				editor.viewModel.putSimulationObstacles(scene.sim.id, next)
 				return true
 			}
@@ -256,6 +309,7 @@ internal class SimulationObstacleTool(private val editor: CanvasEditor) {
 			)
 			hover = drag?.part
 			hoverCandidate = null
+			bumpLive()
 			return true
 		}
 
@@ -301,6 +355,7 @@ internal class SimulationObstacleTool(private val editor: CanvasEditor) {
 		)
 		hover = Part.EndpointB(newIndex)
 		hoverCandidate = null
+		bumpLive()
 		return true
 	}
 
@@ -347,6 +402,7 @@ internal class SimulationObstacleTool(private val editor: CanvasEditor) {
 		if (updated != current) {
 			draftColliders = currentList.toMutableList().also { it[index] = updated }
 			d.changed = true
+			bumpLive()
 		}
 	}
 
@@ -355,6 +411,7 @@ internal class SimulationObstacleTool(private val editor: CanvasEditor) {
 		val finalList = draftColliders
 		drag = null
 		draftColliders = null
+		bumpLive()
 		if (finalList != null && (d.creating || finalList != d.initialColliders)) {
 			editor.viewModel.putSimulationObstacles(d.simId, finalList)
 		}
@@ -368,6 +425,7 @@ internal class SimulationObstacleTool(private val editor: CanvasEditor) {
 			draftColliders = null
 			if (d.creating) selectedIndex = d.previousSelected
 			hover = null
+			bumpLive()
 			return true
 		}
 		if (selectedIndex == null) return false
@@ -386,6 +444,7 @@ internal class SimulationObstacleTool(private val editor: CanvasEditor) {
 		val next = scene.sim.colliders.filterIndexed { i, _ -> i != idx }
 		selectedIndex = next.indices.lastOrNull()?.let { idx.coerceAtMost(it) }
 		hover = null
+		bumpLive()
 		editor.viewModel.putSimulationObstacles(scene.sim.id, next)
 		return true
 	}

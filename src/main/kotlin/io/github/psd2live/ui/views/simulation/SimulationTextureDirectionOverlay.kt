@@ -17,6 +17,7 @@ private val GrainHaloColor = Color(0xAA000000)
 private val GrainMeshWireColor = Color(0x5588D8E6)
 private val GrainEraseBrushColor = Color(0xFFE06C6C)
 private val GrainDormantWireColor = Color(0x99F0A840)
+private val GrainBrushDashEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 4f), 0f)
 
 /**
  * Canvas overlay for [SimulationTextureDirectionTool]: renders target mesh wireframes, painted grain
@@ -27,6 +28,9 @@ internal fun DrawScope.drawSimulationTextureDirections(
 	viewport: CanvasViewport,
 	colors: ToolColors,
 ) {
+	// Observe live hover/stroke tick inside the draw scope only (never in composition) so CompositedCanvas
+	// and software fallback redraw cleanly without triggering full-window Compose recomposition.
+	tool.observeLiveOverlay()
 	val scene = tool.scene() ?: return
 	for (target in scene.targets) {
 		val mesh = target.mesh
@@ -61,9 +65,8 @@ internal fun DrawScope.drawSimulationTextureDirections(
 	tool.hoverScreen?.let { center ->
 		val r = SimulationObstacleGeometry.screenRadius(tool.brushRadius, viewport)
 		val tone = if (tool.activeErasing) GrainEraseBrushColor else colors.accent
-		val dash = PathEffect.dashPathEffect(floatArrayOf(5f, 4f), 0f)
 		drawCircle(tone.copy(alpha = 0.08f), r, center)
-		drawCircle(GrainHaloColor, r, center, style = Stroke(2.4f, pathEffect = dash))
-		drawCircle(tone, r, center, style = Stroke(1.3f, pathEffect = dash))
+		drawCircle(GrainHaloColor, r, center, style = Stroke(2.4f, pathEffect = GrainBrushDashEffect))
+		drawCircle(tone, r, center, style = Stroke(1.3f, pathEffect = GrainBrushDashEffect))
 	}
 }

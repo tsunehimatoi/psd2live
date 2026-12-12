@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,15 +80,32 @@ fun TextureInspectorPanel(state: PSD2LiveState, vm: PSD2LiveViewModel, modifier:
 			return@Column
 		}
 		val primary = layers.first()
+		// Live density slider preview kept local to the inspector + AtlasLiveDensityPreview channel,
+		// avoiding global _uiState churn on every slider pixel while preserving live SizeChain & atlas preview.
+		var liveDensityFactors by remember(snapshot, ids) { mutableStateOf<Map<String, Float>>(emptyMap()) }
+		DisposableEffect(vm, snapshot, ids) {
+			onDispose { AtlasLiveDensityPreview.clear(vm) }
+		}
 		Text(
 			if (layers.size == 1) primary.name else tr("texture.inspector.multiple", layers.size),
 			style = typography.body.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
 			color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis,
 		)
-		if (layers.size == 1) SizeChain(snapshot, primary, texture.densityPreview[primary.layerId], texture.shown)
+		val primaryPreview = liveDensityFactors[primary.layerId] ?: texture.densityPreview[primary.layerId]
+		if (layers.size == 1) SizeChain(snapshot, primary, primaryPreview, texture.shown)
 		// Density goes to the edit session; commands that commit at once wait for the session to be applied or discarded.
 		val sessionOpen = texture.session.isNotEmpty()
-		DensitySection(vm, snapshot, layers, busy, locking = !busy && !sessionOpen)
+		DensitySection(
+			vm = vm,
+			snapshot = snapshot,
+			layers = layers,
+			busy = busy,
+			locking = !busy && !sessionOpen,
+			onLivePreview = { factors ->
+				liveDensityFactors = factors
+				AtlasLiveDensityPreview.set(vm, factors)
+			},
+		)
 		if (layers.size == 1) primary.tile?.let { RotationRow(vm, snapshot, it.shownAs(texture.shown), busy) }
 		// Why the lock and the pixel commands are greyed out.
 		if (sessionOpen) Text(tr("texture.session.pending"), style = typography.caption.copy(fontSize = 10.sp), color = colors.warning)
@@ -147,7 +165,14 @@ private fun SizeCard(label: String, value: String, unit: String, modifier: Modif
 
 /** The density multiplier as the page's corner handles set it, the lock and the pin. */
 @Composable
-private fun DensitySection(vm: PSD2LiveViewModel, snapshot: TextureSnapshot, layers: List<WorkspaceLayerTexture>, busy: Boolean, locking: Boolean) {
+private fun DensitySection(
+	vm: PSD2LiveViewModel,
+	snapshot: TextureSnapshot,
+	layers: List<WorkspaceLayerTexture>,
+	busy: Boolean,
+	locking: Boolean,
+	onLivePreview: (Map<String, Float>) -> Unit,
+) {
 	val colors = LocalToolColors.current
 	val typography = LocalToolTypography.current
 	CompactSectionHeader(tr("texture.inspector.density"))
@@ -160,14 +185,15 @@ private fun DensitySection(vm: PSD2LiveViewModel, snapshot: TextureSnapshot, lay
 		CompactSlider(
 			value = draft,
 			onValueChange = {
-				// Continuous: the tiles follow the thumb, no steps.
+				// Continuous: the tiles follow the thumb, no steps, without mutating global _uiState.
 				draft = it
 				// The atlas shows every selected tile at the size the slider's value gives it, before it is committed.
 				val next = TextureDensity.clamp(TextureDensity.pow2(draft))
-				vm.previewTextureDensity(layers.associate { it.layerId to next / vm.shownTextureDensity(snapshot, it.layerId) })
+				onLivePreview(layers.associate { layer -> layer.layerId to next / vm.shownTextureDensity(snapshot, layer.layerId) })
 			},
 			onValueChangeFinished = {
 				val next = TextureDensity.clamp(TextureDensity.pow2(draft))
+				onLivePreview(emptyMap())
 				if (mixed || next != density) vm.setTextureDensity(snapshot, ids, next.takeUnless { it == 1f })
 				else vm.previewTextureDensity(emptyMap())
 			},
