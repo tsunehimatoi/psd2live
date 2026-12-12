@@ -1,0 +1,159 @@
+{
+  "last_node_id": 5,
+  "last_link_id": 3,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "LoadImage",
+      "pos": [40, 120],
+      "size": [300, 314],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [1],
+          "slot_index": 0
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [],
+          "slot_index": 1
+        }
+      ],
+      "title": "Flat Character Illustration",
+      "properties": {
+        "Node name for S&R": "LoadImage"
+      },
+      "widgets_values": ["character_illustration.png", "image"]
+    },
+    {
+      "id": 2,
+      "type": "QwenImageLayered",
+      "pos": [400, 120],
+      "size": [340, 160],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 1
+        }
+      ],
+      "outputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "links": [2],
+          "slot_index": 0
+        }
+      ],
+      "title": "Qwen-Image-Layered Decompose",
+      "properties": {
+        "Node name for S&R": "QwenImageLayered"
+      },
+      "widgets_values": [6, 42, "separate Live2D character into back hair, body, face, eyes, mouth, and front hair RGBA layers"]
+    },
+    {
+      "id": 3,
+      "type": "PSD2LiveConnect",
+      "pos": [400, 340],
+      "size": [280, 120],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "outputs": [
+        {
+          "name": "client",
+          "type": "PSD2LIVE_CLIENT",
+          "links": [3],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PSD2LiveConnect"
+      },
+      "widgets_values": ["", "", ""]
+    },
+    {
+      "id": 4,
+      "type": "PSD2LivePushLayout",
+      "pos": [800, 140],
+      "size": [360, 260],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "client",
+          "type": "PSD2LIVE_CLIENT",
+          "link": 3
+        },
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 2
+        }
+      ],
+      "outputs": [
+        {
+          "name": "project_id",
+          "type": "STRING",
+          "links": [],
+          "slot_index": 0
+        },
+        {
+          "name": "status_text",
+          "type": "STRING",
+          "links": [],
+          "slot_index": 1
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PSD2LivePushLayout"
+      },
+      "widgets_values": [
+        "Hair_Back\nBody\nFace\nEyes\nMouth\nHair_Front",
+        "new_layout",
+        "qwen_decomposed_character",
+        false,
+        ""
+      ]
+    },
+    {
+      "id": 5,
+      "type": "Note",
+      "pos": [800, 440],
+      "size": [520, 130],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "title": "Qwen-Image-Layered to PSD2Live Layout",
+      "properties": {
+        "text": ""
+      },
+      "widgets_values": [
+        "1. Load a flat illustration and run Qwen-Image-Layered (or LayerDiffuse) to produce a back-to-front RGBA batch.\n2. Provide one layer name per line in PSD2Live Push Layout.\n3. Mode new_layout creates a psd2live-layout manifest and imports a new Layout project ready for rig_generate; mode add_to_current imports and places the layers into the open project."
+      ]
+    }
+  ],
+  "links": [
+    [1, 1, 0, 2, 0, "IMAGE"],
+    [2, 2, 0, 4, 1, "IMAGE"],
+    [3, 3, 0, 4, 0, "PSD2LIVE_CLIENT"]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "workflow_meta": {
+      "name": "Qwen-Image-Layered to PSD2Live Layout",
+      "bridge": "comfyui-psd2live-bridge"
+    }
+  },
+  "version": 0.4
+}

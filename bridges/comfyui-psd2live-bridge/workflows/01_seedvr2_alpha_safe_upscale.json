@@ -1,0 +1,335 @@
+{
+  "last_node_id": 10,
+  "last_link_id": 12,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "PSD2LiveConnect",
+      "pos": [40, 120],
+      "size": [280, 120],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "outputs": [
+        {
+          "name": "client",
+          "type": "PSD2LIVE_CLIENT",
+          "links": [1, 9],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PSD2LiveConnect"
+      },
+      "widgets_values": ["", "", ""]
+    },
+    {
+      "id": 2,
+      "type": "PSD2LiveLoadLayer",
+      "pos": [360, 120],
+      "size": [300, 170],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "client",
+          "type": "PSD2LIVE_CLIENT",
+          "link": 1
+        }
+      ],
+      "outputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "links": [2],
+          "slot_index": 0
+        },
+        {
+          "name": "mask",
+          "type": "MASK",
+          "links": [3],
+          "slot_index": 1
+        },
+        {
+          "name": "meta",
+          "type": "PSD2LIVE_META",
+          "links": [10],
+          "slot_index": 2
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PSD2LiveLoadLayer"
+      },
+      "widgets_values": [true, "", "Hair_Front", 8]
+    },
+    {
+      "id": 3,
+      "type": "PSD2LiveAlphaBleedSplit",
+      "pos": [700, 120],
+      "size": [280, 110],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 2
+        },
+        {
+          "name": "mask",
+          "type": "MASK",
+          "link": 3
+        }
+      ],
+      "outputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "links": [4],
+          "slot_index": 0
+        },
+        {
+          "name": "mask",
+          "type": "MASK",
+          "links": [5],
+          "slot_index": 1
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PSD2LiveAlphaBleedSplit"
+      },
+      "widgets_values": [12]
+    },
+    {
+      "id": 4,
+      "type": "SeedVR2VideoUpscaler",
+      "pos": [1020, 60],
+      "size": [320, 180],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 4
+        }
+      ],
+      "outputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "links": [8],
+          "slot_index": 0
+        }
+      ],
+      "title": "SeedVR2 RGB Upscale",
+      "properties": {
+        "Node name for S&R": "SeedVR2VideoUpscaler"
+      },
+      "widgets_values": ["seedvr2_ema_3b_fp8_e4m3fn.safetensors", 42, 1080, 1, 1]
+    },
+    {
+      "id": 5,
+      "type": "MaskToImage",
+      "pos": [1020, 300],
+      "size": [210, 46],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "mask",
+          "type": "MASK",
+          "link": 5
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [6],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "MaskToImage"
+      }
+    },
+    {
+      "id": 6,
+      "type": "ImageScaleBy",
+      "pos": [1260, 300],
+      "size": [240, 82],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 6
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [7],
+          "slot_index": 0
+        }
+      ],
+      "title": "Clean Bicubic Alpha Scale",
+      "properties": {
+        "Node name for S&R": "ImageScaleBy"
+      },
+      "widgets_values": ["bicubic", 2.0]
+    },
+    {
+      "id": 7,
+      "type": "ImageToMask",
+      "pos": [1530, 300],
+      "size": [220, 60],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 7
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [11],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageToMask"
+      },
+      "widgets_values": ["red"]
+    },
+    {
+      "id": 8,
+      "type": "PSD2LiveMergeStraightRGBA",
+      "pos": [1790, 120],
+      "size": [300, 100],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "rgb_image",
+          "type": "IMAGE",
+          "link": 8
+        },
+        {
+          "name": "mask",
+          "type": "MASK",
+          "link": 11
+        }
+      ],
+      "outputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "links": [12],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PSD2LiveMergeStraightRGBA"
+      },
+      "widgets_values": [true]
+    },
+    {
+      "id": 9,
+      "type": "PSD2LiveReplaceLayer",
+      "pos": [2140, 120],
+      "size": [340, 240],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "client",
+          "type": "PSD2LIVE_CLIENT",
+          "link": 9
+        },
+        {
+          "name": "meta",
+          "type": "PSD2LIVE_META",
+          "link": 10
+        },
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 12
+        }
+      ],
+      "outputs": [
+        {
+          "name": "status_text",
+          "type": "STRING",
+          "links": [],
+          "slot_index": 0
+        },
+        {
+          "name": "new_state",
+          "type": "STRING",
+          "links": [],
+          "slot_index": 1
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PSD2LiveReplaceLayer"
+      },
+      "widgets_values": ["stretch", false, false, false, true, false, 6.0]
+    },
+    {
+      "id": 10,
+      "type": "Note",
+      "pos": [40, 320],
+      "size": [620, 140],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "title": "SeedVR2 Alpha-Safe Upscale",
+      "properties": {
+        "text": ""
+      },
+      "widgets_values": [
+        "1. Leave endpoint/token blank to auto-discover the running PSD2Live instance.\n2. Set layer_id or layer_name in PSD2Live Load Layer.\n3. RGB is bled into transparent pixels and upscaled via SeedVR2; Alpha is cleanly resized and recombined as Straight RGBA (zeroing transparent RGB).\n4. PSD2Live Replace Layer clamps >16 MP automatically and warns on alignment drift."
+      ]
+    }
+  ],
+  "links": [
+    [1, 1, 0, 2, 0, "PSD2LIVE_CLIENT"],
+    [2, 2, 0, 3, 0, "IMAGE"],
+    [3, 2, 1, 3, 1, "MASK"],
+    [4, 3, 0, 4, 0, "IMAGE"],
+    [5, 3, 1, 5, 0, "MASK"],
+    [6, 5, 0, 6, 0, "IMAGE"],
+    [7, 6, 0, 7, 0, "IMAGE"],
+    [8, 4, 0, 8, 0, "IMAGE"],
+    [9, 1, 0, 9, 0, "PSD2LIVE_CLIENT"],
+    [10, 2, 2, 9, 1, "PSD2LIVE_META"],
+    [11, 7, 0, 8, 1, "MASK"],
+    [12, 8, 0, 9, 2, "IMAGE"]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "workflow_meta": {
+      "name": "SeedVR2 Alpha-Safe Upscale",
+      "bridge": "comfyui-psd2live-bridge"
+    }
+  },
+  "version": 0.4
+}

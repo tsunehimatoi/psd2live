@@ -1,0 +1,233 @@
+{
+  "last_node_id": 7,
+  "last_link_id": 8,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "PSD2LiveConnect",
+      "pos": [40, 120],
+      "size": [280, 120],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "outputs": [
+        {
+          "name": "client",
+          "type": "PSD2LIVE_CLIENT",
+          "links": [1, 6],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PSD2LiveConnect"
+      },
+      "widgets_values": ["", "", ""]
+    },
+    {
+      "id": 2,
+      "type": "PSD2LiveLoadBatch",
+      "pos": [360, 120],
+      "size": [320, 210],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "client",
+          "type": "PSD2LIVE_CLIENT",
+          "link": 1
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE_LIST",
+          "type": "IMAGE",
+          "links": [2],
+          "slot_index": 0
+        },
+        {
+          "name": "MASK_LIST",
+          "type": "MASK",
+          "links": [5],
+          "slot_index": 1
+        },
+        {
+          "name": "META_LIST",
+          "type": "PSD2LIVE_META",
+          "links": [7],
+          "slot_index": 2
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PSD2LiveLoadBatch"
+      },
+      "widgets_values": ["all", 1024, true, "", true, 8]
+    },
+    {
+      "id": 3,
+      "type": "UpscaleModelLoader",
+      "pos": [360, 380],
+      "size": [320, 60],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "outputs": [
+        {
+          "name": "UPSCALE_MODEL",
+          "type": "UPSCALE_MODEL",
+          "links": [3],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "UpscaleModelLoader"
+      },
+      "widgets_values": ["4x-AnimeSharp.pth"]
+    },
+    {
+      "id": 4,
+      "type": "ImageUpscaleWithModel",
+      "pos": [740, 120],
+      "size": [280, 60],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "upscale_model",
+          "type": "UPSCALE_MODEL",
+          "link": 3
+        },
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 2
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [4],
+          "slot_index": 0
+        }
+      ],
+      "title": "Spandrel Anime Upscale (Per-Item)",
+      "properties": {
+        "Node name for S&R": "ImageUpscaleWithModel"
+      }
+    },
+    {
+      "id": 5,
+      "type": "PSD2LiveMergeStraightRGBA",
+      "pos": [1080, 120],
+      "size": [300, 100],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "rgb_image",
+          "type": "IMAGE",
+          "link": 4
+        },
+        {
+          "name": "mask",
+          "type": "MASK",
+          "link": 5
+        }
+      ],
+      "outputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "links": [8],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PSD2LiveMergeStraightRGBA"
+      },
+      "widgets_values": [true]
+    },
+    {
+      "id": 6,
+      "type": "PSD2LiveReplaceLayer",
+      "pos": [1440, 120],
+      "size": [340, 240],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "client",
+          "type": "PSD2LIVE_CLIENT",
+          "link": 6
+        },
+        {
+          "name": "meta",
+          "type": "PSD2LIVE_META",
+          "link": 7
+        },
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 8
+        }
+      ],
+      "outputs": [
+        {
+          "name": "status_text",
+          "type": "STRING",
+          "links": [],
+          "slot_index": 0
+        },
+        {
+          "name": "new_state",
+          "type": "STRING",
+          "links": [],
+          "slot_index": 1
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PSD2LiveReplaceLayer"
+      },
+      "widgets_values": ["stretch", false, true, true, true, false, 6.0]
+    },
+    {
+      "id": 7,
+      "type": "Note",
+      "pos": [740, 320],
+      "size": [640, 140],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "title": "Spandrel Batch Upscale Notes",
+      "properties": {
+        "text": ""
+      },
+      "widgets_values": [
+        "1. PSD2Live Load Batch outputs ComfyUI lists (OUTPUT_IS_LIST), so downstream nodes run once per matched layer even when layers have different dimensions.\n2. Filter with max_long_edge (e.g. 1024), scope (all/selected/tag), and skip_vector=true.\n3. PSD2Live Merge Straight RGBA automatically upscales each layer's original alpha mask with Bicubic resampling to match the Spandrel model output.\n4. Enable auto_pack_atlas=true on PSD2Live Replace Layer to repack the atlas atomically."
+      ]
+    }
+  ],
+  "links": [
+    [1, 1, 0, 2, 0, "PSD2LIVE_CLIENT"],
+    [2, 2, 0, 4, 1, "IMAGE"],
+    [3, 3, 0, 4, 0, "UPSCALE_MODEL"],
+    [4, 4, 0, 5, 0, "IMAGE"],
+    [5, 2, 1, 5, 1, "MASK"],
+    [6, 1, 0, 6, 0, "PSD2LIVE_CLIENT"],
+    [7, 2, 2, 6, 1, "PSD2LIVE_META"],
+    [8, 5, 0, 6, 2, "IMAGE"]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "workflow_meta": {
+      "name": "Spandrel Anime Upscale Batch",
+      "bridge": "comfyui-psd2live-bridge"
+    }
+  },
+  "version": 0.4
+}
