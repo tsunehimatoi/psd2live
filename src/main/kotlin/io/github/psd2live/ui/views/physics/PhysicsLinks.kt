@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import java.util.Locale
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -43,7 +42,6 @@ import io.github.psd2live.ui.components.CompactMenuSection
 import io.github.psd2live.ui.components.CompactToggleChip
 import io.github.psd2live.ui.components.IconClose
 import io.github.psd2live.ui.components.TreeContextMenu
-import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.rig.model.Parameter
@@ -104,12 +102,14 @@ internal fun ParameterPicker(
 
 @Composable
 internal fun InputRow(
-	viewModel: PSD2LiveViewModel,
+	index: Int,
 	input: PhysicsInput,
 	parameters: List<Parameter>,
 	setting: RigPhysicsEdit,
+	runtime: PendulumRuntime,
 	label: (String) -> String,
 	onChange: (PhysicsInput) -> Unit,
+	onCommitSetting: (RigPhysicsEdit) -> Unit,
 	onRemove: () -> Unit,
 ) {
 	val colors = LocalToolColors.current
@@ -122,24 +122,38 @@ internal fun InputRow(
 				IconClose(tint = colors.textMuted, modifier = Modifier.size(9.dp))
 			}
 		}
-		SliderRow(viewModel, tr("physics.weight"), input.weight, 0f..100f, "%.0f%%") { onChange(input.copy(weight = it.coerceIn(0f, 100f))) }
+		SliderRow(
+			title = tr("physics.weight"),
+			value = input.weight,
+			range = 0f..100f,
+			format = "%.0f%%",
+			runtime = runtime,
+			liveValue = { runtime.currentSetting(setting).inputs.getOrNull(index)?.weight ?: input.weight },
+			onDragStart = { runtime.beginDraft(runtime.currentSetting(setting)) },
+			onDragChange = { v ->
+				val clamped = v.coerceIn(0f, 100f)
+				runtime.updateDraft { s ->
+					s.copy(inputs = s.inputs.mapIndexed { i, x -> if (i == index) x.copy(weight = clamped) else x })
+				}
+			},
+			onDragFinish = { runtime.finishDraft(onCommitSetting) },
+		)
 	}
 }
 
 @Composable
 internal fun OutputRow(
-	viewModel: PSD2LiveViewModel,
 	index: Int,
 	output: PhysicsOutput,
 	selected: Boolean,
 	onSelect: () -> Unit,
 	parameters: List<Parameter>,
 	setting: RigPhysicsEdit,
+	runtime: PendulumRuntime,
 	driven: Map<String, String>,
 	label: (String) -> String,
-	/** How far the output has swung toward its parameter's end (1 = exactly), or null before it moved. */
-	reach: Float?,
 	onChange: (PhysicsOutput) -> Unit,
+	onCommitSetting: (RigPhysicsEdit) -> Unit,
 	onRemove: () -> Unit,
 ) {
 	val colors = LocalToolColors.current
@@ -167,14 +181,22 @@ internal fun OutputRow(
 			}
 			Spacer(Modifier.weight(1f))
 			// Cubism Editor's maximum output: over 100% the parameter is clamped at its end.
-			Text(
-				tr("physics.reach", reach?.let { String.format(Locale.US, "%.0f%%", it * 100f) } ?: "–"),
-				style = LocalToolTypography.current.monoSmall,
-				color = if (reach != null && reach > 1.005f) colors.warning else colors.textMuted,
-				maxLines = 1,
-			)
+			OutputReachReadout(runtime, index)
 		}
-		SliderRow(viewModel, tr("physics.outputScale"), output.scale, 0f..5f) { onChange(output.copy(scale = it)) }
+		SliderRow(
+			title = tr("physics.outputScale"),
+			value = output.scale,
+			range = 0f..5f,
+			runtime = runtime,
+			liveValue = { runtime.currentSetting(setting).outputs.getOrNull(index)?.scale ?: output.scale },
+			onDragStart = { runtime.beginDraft(runtime.currentSetting(setting)) },
+			onDragChange = { v ->
+				runtime.updateDraft { s ->
+					s.copy(outputs = s.outputs.mapIndexed { i, x -> if (i == index) x.copy(scale = v) else x })
+				}
+			},
+			onDragFinish = { runtime.finishDraft(onCommitSetting) },
+		)
 		if (output.type == PhysicsSourceType.X) {
 			Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
 				Text(tr("physics.outputX"), style = LocalToolTypography.current.caption.copy(fontSize = 9.5.sp), color = colors.warning, modifier = Modifier.weight(1f))

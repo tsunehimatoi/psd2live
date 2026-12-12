@@ -18,6 +18,7 @@ import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,9 +46,11 @@ import androidx.compose.ui.unit.sp
 import io.github.psd2live.core.PhysicsEngine
 import io.github.psd2live.core.PhysicsAudition
 import io.github.psd2live.core.PhysicsAuditionFrame
+import io.github.psd2live.core.PhysicsResponse
 import io.github.psd2live.algorithms.physics.PhysicsSourceType
 import io.github.psd2live.algorithms.physics.RigPhysicsEdit
 import io.github.psd2live.i18n.tr
+import io.github.psd2live.render.SkiaGpu
 import io.github.psd2live.ui.components.CompactIconButton
 import io.github.psd2live.ui.components.IconReset
 import io.github.psd2live.ui.state.PSD2LiveState
@@ -64,6 +67,7 @@ import io.github.psd2live.ui.views.toSkiaArgb
 import java.awt.Cursor
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -91,40 +95,164 @@ internal sealed interface PendulumHandle {
 internal class PendulumRuntime {
 	/** The same selected-group audition the physics_audition tools run, so both swing and fit alike. */
 	val audition = PhysicsAudition()
-	var outputs: Map<String, Float> = emptyMap()
+	@Volatile var outputs: Map<String, Float> = emptyMap()
 	/** Where each handle was last drawn, for hit testing, in drawing order (last on top). */
-	var handles: List<Pair<PendulumHandle, Offset>> = emptyList()
+	@Volatile var handles: List<Pair<PendulumHandle, Offset>> = emptyList()
 	/** Rest vertices as last drawn, root first. */
-	var rest: List<Offset> = emptyList()
+	@Volatile var rest: List<Offset> = emptyList()
 	/** Each output's pivot and the direction its angle is measured from, as last drawn. */
-	var pivots: Map<Int, Pair<Offset, Offset>> = emptyMap()
-	var active by mutableStateOf<PendulumHandle?>(null)
-	var hovered by mutableStateOf<PendulumHandle?>(null)
+	@Volatile var pivots: Map<Int, Pair<Offset, Offset>> = emptyMap()
+	@Volatile var active: PendulumHandle? = null
+	@Volatile var hovered: PendulumHandle? = null
 	/** The scale kept while anything is dragged, so the pendulum does not rescale under the pointer. */
-	var frozenScale = 0f
-	var pointer = Offset.Zero
+	@Volatile var frozenScale = 0f
+	@Volatile var pointer = Offset.Zero
 	/** The vertex a dragged output label would read if dropped now. */
-	var dropVertex by mutableStateOf<Int?>(null)
+	@Volatile var dropVertex: Int? = null
 	/**
 	 * Per output index, how far its swing has reached toward the parameter's end since the last reset
-	 * (1 = exactly), refreshed a few times a second: Cubism Editor's maximum output.
+	 * (1 = exactly), refreshed without Compose snapshot churn: Cubism Editor's maximum output.
 	 */
-	var peaks by mutableStateOf<Map<Int, Float>>(emptyMap())
+	@Volatile var peaks: Map<Int, Float> = emptyMap()
+		private set
+	@Volatile var peaksVersion: Long = 0L
+		private set
 	private var peaksAt = 0L
 
-	fun resetPeaks() {
+	/** Non-composited / software fallback Compose invalidation ticks (never written when composited). */
+	internal var fallbackPeaksTick by mutableLongStateOf(0L)
+	internal var fallbackHoverTick by mutableLongStateOf(0L)
+	internal var fallbackDraftTick by mutableLongStateOf(0L)
+
+	/**
+	 * Live draft edited during pendulum Length/Range drags and physics slider drags so [audition],
+	 * sliders, and [ResponseGraph] update at full frame rate without committing on every pointer move.
+	 */
+	@Volatile private var groupId: String? = null
+	@Volatile private var committedSetting: RigPhysicsEdit? = null
+	@Volatile private var draftStartSetting: RigPhysicsEdit? = null
+	@Volatile var draftSetting: RigPhysicsEdit? = null
+		private set
+	@Volatile private var pendingCommit: RigPhysicsEdit? = null
+	@Volatile private var pendingCommitAtNanos: Long = 0L
+	@Volatile var isDrafting: Boolean = false
+		private set
+	@Volatile var draftVersion: Long = 0L
+		private set
+	@Volatile private var auditionRanges: Map<String, PhysicsEngine.Range> = emptyMap()
+	@Volatile private var auditionFps: Int = 60
+
+	/** Non-snapshot stream of the active setting (committed or live draft) for background [ResponseGraph] evaluation. */
+	internal val liveSettingFlow = MutableStateFlow<RigPhysicsEdit?>(null)
+
+	@Volatile internal var latestResponseKey: Triple<RigPhysicsEdit, Map<String, PhysicsEngine.Range>, Int>? = null
+	@Volatile internal var latestResponseTrace: PhysicsResponse.Trace? = null
+
+	fun currentSetting(fallback: RigPhysicsEdit): RigPhysicsEdit =
+		draftSetting?.takeIf { it.id == fallback.id }
+			?: pendingCommit?.takeIf { it.id == fallback.id }
+			?: fallback
+
+	fun syncCommitted(setting: RigPhysicsEdit, ranges: Map<String, PhysicsEngine.Range>, fps: Int) {
+		auditionRanges = ranges
+		auditionFps = fps
+		if (groupId != setting.id) {
+			groupId = setting.id
+			committedSetting = setting
+			draftStartSetting = null
+			draftSetting = null
+			pendingCommit = null
+			pendingCommitAtNanos = 0L
+			isDrafting = false
+			latestResponseKey = null
+			latestResponseTrace = null
+			peaks = emptyMap()
+			peaksVersion++
+			peaksAt = 0L
+			draftVersion++
+		} else if (!isDrafting) {
+			if (pendingCommit != null && (setting == pendingCommit || setting != committedSetting)) {
+				pendingCommit = null
+				draftSetting = null
+				draftVersion++
+			}
+			committedSetting = setting
+		}
+		val activeSetting = currentSetting(setting)
+		runCatching { audition.configure(activeSetting, ranges, fps) }.onFailure { audition.clear() }
+		if (liveSettingFlow.value != activeSetting) liveSettingFlow.value = activeSetting
+	}
+
+	fun beginDraft(base: RigPhysicsEdit) {
+		val start = pendingCommit?.takeIf {
+			it.id == base.id && System.nanoTime() - pendingCommitAtNanos < 500_000_000L
+		} ?: base
+		draftStartSetting = start
+		draftSetting = start
+		isDrafting = true
+		draftVersion++
+	}
+
+	fun updateDraft(composited: Boolean = SkiaGpu.hasActiveCompositor(), change: (RigPhysicsEdit) -> RigPhysicsEdit): Boolean {
+		val current = draftSetting ?: committedSetting ?: return false
+		val next = runCatching { change(current) }.getOrNull() ?: return false
+		if (next == current) return false
+		draftSetting = next
+		draftVersion++
+		val ranges = auditionRanges
+		if (ranges.isNotEmpty()) {
+			runCatching { audition.configure(next, ranges, auditionFps) }
+		}
+		liveSettingFlow.value = next
+		if (composited) SkiaGpu.requestAllRedraws() else fallbackDraftTick++
+		return true
+	}
+
+	fun finishDraft(commit: (RigPhysicsEdit) -> Unit, composited: Boolean = SkiaGpu.hasActiveCompositor()) {
+		val finalDraft = draftSetting
+		val start = draftStartSetting
+		isDrafting = false
+		draftStartSetting = null
+		if (finalDraft != null && start != null && finalDraft != start) {
+			pendingCommit = finalDraft
+			pendingCommitAtNanos = System.nanoTime()
+			draftSetting = null
+			draftVersion++
+			commit(finalDraft)
+		} else {
+			draftSetting = null
+			draftVersion++
+			val base = pendingCommit ?: committedSetting
+			if (base != null && liveSettingFlow.value != base) liveSettingFlow.value = base
+		}
+		if (composited) SkiaGpu.requestAllRedraws() else fallbackDraftTick++
+	}
+
+	fun cachedResponseReach(setting: RigPhysicsEdit, ranges: Map<String, PhysicsEngine.Range>, fps: Int): Map<Int, Float>? {
+		val key = latestResponseKey ?: return null
+		val trace = latestResponseTrace ?: return null
+		return if (key.first == setting && key.second == ranges && key.third == fps) trace.reach else null
+	}
+
+	fun resetPeaks(composited: Boolean = SkiaGpu.hasActiveCompositor()) {
 		audition.resetPeaks()
 		peaks = emptyMap()
+		peaksVersion++
+		if (composited) SkiaGpu.requestAllRedraws() else fallbackPeaksTick++
 	}
 
-	/** Reads the audition's peaks into [peaks], at most every 100 ms. */
-	fun publishPeaks(now: Long, frame: PhysicsAuditionFrame) {
+	/** Reads the audition's peaks into [peaks] without Compose snapshot churn, at most every 100 ms. */
+	fun publishPeaks(now: Long, frame: PhysicsAuditionFrame, composited: Boolean = true) {
 		if (now - peaksAt < 100_000_000L) return
 		peaksAt = now
-		if (frame.peaks != peaks) peaks = frame.peaks
+		if (frame.peaks != peaks) {
+			peaks = frame.peaks
+			peaksVersion++
+			if (!composited) fallbackPeaksTick++
+		}
 	}
 
-	val setting: RigPhysicsEdit? get() = audition.frameOrNull()?.setting
+	val setting: RigPhysicsEdit? get() = draftSetting ?: audition.frameOrNull()?.setting
 }
 
 /** Where the pendulum hangs in a canvas of [width] x [height]: pixels per unit and the plumb line. */
@@ -169,6 +297,7 @@ internal fun PendulumEditor(
 	onSelectSegment: (Int?) -> Unit,
 	onSelectOutput: (Int?) -> Unit,
 	edit: ((RigPhysicsEdit) -> RigPhysicsEdit) -> Unit,
+	commitSetting: (RigPhysicsEdit) -> Unit = { viewModel.putPhysicsGroup(it) },
 ) {
 	val colors = LocalToolColors.current
 	val typography = LocalToolTypography.current
@@ -179,7 +308,7 @@ internal fun PendulumEditor(
 	val holeViewId = remember { "pendulum@${pendulumHoleSeq.incrementAndGet()}" }
 	// A retuned pendulum keeps swinging from where it is; a group the audition cannot run shows nothing.
 	remember(setting, ranges, fps) {
-		runCatching { runtime.audition.configure(setting, ranges, fps) }.onFailure { runtime.audition.clear() }
+		runtime.syncCommitted(setting, ranges, fps)
 	}
 	// The inputs are the pose the preview shows, frame for frame; the edit pose while it holds still.
 	val previewState = state.previewPanelState()
@@ -207,11 +336,26 @@ internal fun PendulumEditor(
 		inputScratch
 	}
 	val editBy by rememberUpdatedState(edit)
+	val commitBy by rememberUpdatedState(commitSetting)
+	val latestRanges by rememberUpdatedState(ranges)
+	val latestWindowGpu by rememberUpdatedState(windowGpu)
+	val latestComposited by rememberUpdatedState(compositedPanel)
 	val selectSegment by rememberUpdatedState(onSelectSegment)
 	val selectOutput by rememberUpdatedState(onSelectOutput)
 	val segmentSelected by rememberUpdatedState(selectedSegment)
 	val outputSelected by rememberUpdatedState(selectedOutput)
 	var tick by remember { mutableLongStateOf(0L) }
+	var cursorId by remember { mutableIntStateOf(Cursor.HAND_CURSOR) }
+	fun cursorFor(handle: PendulumHandle?): Int = when (handle) {
+		is PendulumHandle.Length -> Cursor.N_RESIZE_CURSOR
+		is PendulumHandle.Label -> Cursor.MOVE_CURSOR
+		is PendulumHandle.Range -> Cursor.CROSSHAIR_CURSOR
+		null -> Cursor.HAND_CURSOR
+	}
+	fun syncCursor(handle: PendulumHandle?) {
+		val next = cursorFor(handle)
+		if (cursorId != next) cursorId = next
+	}
 
 	LaunchedEffect(fps, windowGpu, compositedPanel) {
 		var last = 0L
@@ -225,7 +369,7 @@ internal fun PendulumEditor(
 				if (dt > 0f && runtime.audition.frameOrNull() != null) {
 					val frame = runtime.audition.step(inputs(), dt)
 					runtime.outputs = frame.outputs
-					runtime.publishPeaks(now, frame)
+					runtime.publishPeaks(now, frame, composited = true)
 				}
 				windowGpu.requestRedraw()
 			}
@@ -237,7 +381,7 @@ internal fun PendulumEditor(
 				if (dt > 0f && runtime.audition.frameOrNull() != null) {
 					val frame = runtime.audition.step(inputs(), dt)
 					runtime.outputs = frame.outputs
-					runtime.publishPeaks(now, frame)
+					runtime.publishPeaks(now, frame, composited = false)
 				}
 				tick = now
 			}
@@ -252,14 +396,8 @@ internal fun PendulumEditor(
 		modifier = Modifier.fillMaxWidth().height(230.dp).clip(RoundedCornerShape(3.dp)).background(colors.inputBackground)
 			.border(BorderStroke(1.dp, colors.border), RoundedCornerShape(3.dp)),
 	) {
-		val cursor = when (runtime.active ?: runtime.hovered) {
-			is PendulumHandle.Length -> Cursor.N_RESIZE_CURSOR
-			is PendulumHandle.Label -> Cursor.MOVE_CURSOR
-			is PendulumHandle.Range -> Cursor.CROSSHAIR_CURSOR
-			null -> Cursor.HAND_CURSOR
-		}
 		val pointerModifier = Modifier.fillMaxSize().padding(1.dp)
-			.pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(cursor)))
+			.pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(cursorId)))
 			.pointerInput(Unit) {
 				awaitEachGesture {
 					val down = awaitFirstDown()
@@ -271,6 +409,7 @@ internal fun PendulumEditor(
 					runtime.frozenScale = pendulumScale(start, w, h)
 					runtime.pointer = down.position
 					var moved = false
+					var startedDraft = false
 					try {
 						do {
 							val event = awaitPointerEvent()
@@ -281,25 +420,47 @@ internal fun PendulumEditor(
 							if (!moved && (p - down.position).getDistance() > slop) {
 								moved = true
 								// A drag edits the handle it began on; a drag from empty space pulls the model.
-								if (handle != null) { runtime.active = handle; viewModel.beginEditorGesture() }
+								if (handle != null) {
+									runtime.active = handle
+									syncCursor(handle)
+									if (handle is PendulumHandle.Length || handle is PendulumHandle.Range) {
+										runtime.beginDraft(start)
+										startedDraft = true
+									}
+									latestWindowGpu?.requestRedraw()
+									if (!latestComposited) runtime.fallbackHoverTick++
+								}
 							}
 							if (moved) when (handle) {
 								// Only sideways: the pull turns the head and body, as a horizontal drag in Cubism's viewer.
 								null -> runtime.audition.target(((p.x - down.position.x) / (w * 0.35f)).coerceIn(-1f, 1f), 0f)
 								is PendulumHandle.Length -> {
 									val above = runtime.rest.getOrNull(handle.segment) ?: break
-									val length = ((p.y - above.y) / runtime.frozenScale).coerceIn(0.2f, 200f)
-									editBy { s -> s.copy(segments = s.segments.mapIndexed { i, g -> if (i == handle.segment) g.copy(length = round1(length)) else g }) }
+									val length = round1(((p.y - above.y) / runtime.frozenScale).coerceIn(0.2f, 200f))
+									runtime.updateDraft(composited = latestComposited) { s ->
+										if (s.segments.getOrNull(handle.segment)?.length == length) s
+										else s.copy(segments = s.segments.mapIndexed { i, g -> if (i == handle.segment) g.copy(length = length) else g })
+									}
 								}
 								is PendulumHandle.Range -> {
 									val o = start.outputs.getOrNull(handle.output) ?: break
 									val (pivot, along) = runtime.pivots[handle.output] ?: break
 									val v = p - pivot
 									val angle = abs(atan2(along.x * v.y - along.y * v.x, along.x * v.x + along.y * v.y)).coerceIn(MIN_ARC, MAX_ARC)
-									val scale = halfRange(ranges[o.parameter]) / angle
-									editBy { s -> s.copy(outputs = s.outputs.mapIndexed { i, x -> if (i == handle.output) x.copy(scale = round2(scale)) else x }) }
+									val scale = round2(halfRange(latestRanges[o.parameter]) / angle)
+									runtime.updateDraft(composited = latestComposited) { s ->
+										if (s.outputs.getOrNull(handle.output)?.scale == scale) s
+										else s.copy(outputs = s.outputs.mapIndexed { i, x -> if (i == handle.output) x.copy(scale = scale) else x })
+									}
 								}
-								is PendulumHandle.Label -> runtime.dropVertex = nearestVertex(runtime.rest, p.y)
+								is PendulumHandle.Label -> {
+									val nextDrop = nearestVertex(runtime.rest, p.y)
+									if (runtime.dropVertex != nextDrop) {
+										runtime.dropVertex = nextDrop
+										if (!latestComposited) runtime.fallbackHoverTick++
+									}
+									latestWindowGpu?.requestRedraw()
+								}
 							}
 							change.consume()
 						} while (true)
@@ -312,16 +473,19 @@ internal fun PendulumEditor(
 								is PendulumHandle.Range -> Unit
 								null -> selectOutput(null)
 							}
+							startedDraft -> runtime.finishDraft(commitBy, composited = latestComposited)
 							handle is PendulumHandle.Label -> {
 								// Dropped: the output reads the vertex it was level with from now on.
 								val vertex = runtime.dropVertex
 								if (vertex != null) editBy { s -> s.copy(outputs = s.outputs.mapIndexed { i, x -> if (i == handle.output) x.copy(vertex = vertex) else x }) }
 							}
 						}
-						if (moved && handle != null) viewModel.endEditorGesture()
 						runtime.active = null
 						runtime.dropVertex = null
+						syncCursor(runtime.hovered)
 						runtime.audition.release()
+						latestWindowGpu?.requestRedraw()
+						if (!latestComposited) runtime.fallbackHoverTick++
 					}
 				}
 			}
@@ -329,9 +493,23 @@ internal fun PendulumEditor(
 				awaitPointerEventScope {
 					while (true) {
 						val event = awaitPointerEvent()
-						if (event.type == PointerEventType.Exit) { runtime.hovered = null; continue }
+						if (event.type == PointerEventType.Exit) {
+							if (runtime.hovered != null) {
+								runtime.hovered = null
+								syncCursor(runtime.active)
+								latestWindowGpu?.requestRedraw()
+								if (!latestComposited) runtime.fallbackHoverTick++
+							}
+							continue
+						}
 						if (event.type != PointerEventType.Move || runtime.active != null) continue
-						runtime.hovered = hit(event.changes.first().position, 10.dp.toPx())
+						val next = hit(event.changes.first().position, 10.dp.toPx())
+						if (next != runtime.hovered) {
+							runtime.hovered = next
+							syncCursor(next)
+							latestWindowGpu?.requestRedraw()
+							if (!latestComposited) runtime.fallbackHoverTick++
+						}
 					}
 				}
 			}
@@ -340,7 +518,6 @@ internal fun PendulumEditor(
 			val resources = remember { PendulumSkiaResources() }
 			val labelBy = { paramId: String -> label(paramId) }
 			val latestLabel by rememberUpdatedState(labelBy)
-			val latestRanges by rememberUpdatedState(ranges)
 			val inputBgArgb = colors.inputBackground.toSkiaArgb()
 			val borderArgb = colors.border.toSkiaArgb()
 			val borderFadeArgb = colors.border.copy(alpha = 0.6f).toSkiaArgb()
@@ -551,7 +728,7 @@ internal fun PendulumEditor(
 			)
 		} else {
 			Canvas(modifier = pointerModifier) {
-			if (tick < 0L) return@Canvas // Reading the frame tick redraws only the canvas.
+			if (tick < 0L || runtime.fallbackHoverTick < 0L || runtime.fallbackDraftTick < 0L) return@Canvas // Reading the frame tick redraws only the canvas.
 			val strand = runtime.audition.frameOrNull() ?: return@Canvas
 			val s = strand.setting
 			val k = if (runtime.active != null && runtime.frozenScale > 0f) runtime.frozenScale else pendulumScale(s, size.width, size.height)

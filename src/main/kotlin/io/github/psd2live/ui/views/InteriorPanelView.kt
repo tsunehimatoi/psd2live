@@ -176,11 +176,13 @@ private fun InteriorBody(
 	val colors = LocalToolColors.current
 	val typography = LocalToolTypography.current
 	val caption = typography.caption.copy(fontSize = 10.sp)
+	val windowGpu = rememberWindowGpu()
+	val composited = windowGpu != null && windowGpu.composited.value
 	val draft = vm.interior.draft(drawable.id.raw, effect)
 	val issue = remember(effect, preview) { effect?.issue(preview.authored.rig.puppet) }
 	fun request() = draft.request(target, effect?.enabled ?: true)
 	fun save() = vm.interior.put(request())
-	LaunchedEffect(target, draft.version, draft.dirty, vm.interior.poseTarget != null) {
+	LaunchedEffect(target, draft.version, draft.dirty, vm.interior.trialActive) {
 		vm.interior.previewLater(target, effect?.enabled == true, draft)
 	}
 	DisposableEffect(
@@ -193,23 +195,63 @@ private fun InteriorBody(
 		onDispose { vm.interior.stopTrial() }
 	}
 	LaunchedEffect(effect, preview) {
-		if (effect?.enabled != true || issue != null || vm.interior.poseTarget == null) {
+		if (effect?.enabled != true || issue != null || !vm.interior.trialActive) {
 			vm.interior.stopTrial()
 			return@LaunchedEffect
 		}
 		vm.interior.startTrial(effect)
 	}
-	LaunchedEffect(target, effect, vm.interior.poseTarget != null) {
-		if (effect?.enabled != true || issue != null || vm.interior.poseTarget == null) {
+	LaunchedEffect(target, effect, vm.interior.trialActive, windowGpu, composited) {
+		if (effect?.enabled != true || issue != null || !vm.interior.trialActive) {
 			vm.interior.stopTrial()
 			return@LaunchedEffect
 		}
+		val useComposited = composited && windowGpu != null
+		vm.interior.setCompositedTrial(useComposited)
 		vm.interior.startTrial(effect)
-		var last = withFrameNanos { it }
-		while (true) {
-			val now = withFrameNanos { it }
-			vm.interior.stepTrial((now - last) / 1_000_000_000f)
-			last = now
+		if (useComposited) {
+			var ownsScrub = false
+			fun publishTrialValues() {
+				val values = vm.interior.trialValues
+				if (values.isEmpty()) return
+				if (ownsScrub && !vm.parameterScrubActive) ownsScrub = false
+				if (!ownsScrub && !vm.parameterScrubActive) {
+					vm.beginParameterScrub()
+					ownsScrub = vm.parameterScrubActive
+				}
+				if (ownsScrub) {
+					vm.setParameterValues(values)
+				}
+			}
+			try {
+				publishTrialValues()
+				var lastPublishedVersion = vm.interior.trialVersion
+				var last = 0L
+				while (true) {
+					val now = windowGpu.awaitFrame()
+					val dt = if (last == 0L) 0f else (now - last) / 1_000_000_000f
+					last = now
+					if (dt > 0f) {
+						vm.interior.stepTrial(dt)
+					}
+					val version = vm.interior.trialVersion
+					if (version != lastPublishedVersion) {
+						lastPublishedVersion = version
+						publishTrialValues()
+					}
+				}
+			} finally {
+				if (ownsScrub && vm.parameterScrubActive) {
+					vm.cancelParameterScrub()
+				}
+			}
+		} else {
+			var last = withFrameNanos { it }
+			while (true) {
+				val now = withFrameNanos { it }
+				vm.interior.stepTrial((now - last) / 1_000_000_000f)
+				last = now
+			}
 		}
 	}
 	fun toggle(key: String) = onOpen(if (key in open) open - key else open + key)
@@ -265,7 +307,7 @@ private fun InteriorBody(
 			}
 			CompactIconButton(
 				onClick = { vm.interior.stopTrial() },
-				enabled = editing && vm.interior.poseTarget != null,
+				enabled = editing && vm.interior.trialActive,
 				tooltip = tr("interior.stop"),
 				size = 18.dp,
 			) {

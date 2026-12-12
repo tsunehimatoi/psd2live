@@ -95,6 +95,12 @@ internal fun PhysicsGroupEditor(
 			if (next != null && next != current) viewModel.putPhysicsGroup(next)
 		}
 	}
+	val commitSetting: (RigPhysicsEdit) -> Unit = remember(viewModel, group.id) {
+		{ next ->
+			val current = viewModel.physicsGroups().firstOrNull { it.id == group.id }?.setting
+			if (current != null && next != current) viewModel.putPhysicsGroup(next)
+		}
+	}
 	val driven = remember(groups, group.id) { io.github.psd2live.core.PhysicsAuthoring.drivenParameters(groups, group.id) }
 	// The live pendulum, shared by the canvas and the outputs' measured reach.
 	val runtime = remember { PendulumRuntime() }
@@ -122,6 +128,7 @@ internal fun PhysicsGroupEditor(
 				onSelectSegment = { segment = it },
 				onSelectOutput = { fanOutput = it },
 				edit = edit,
+				commitSetting = commitSetting,
 			)
 		}
 
@@ -150,8 +157,8 @@ internal fun PhysicsGroupEditor(
 					}
 				},
 			)
-			DynamicsSliders(viewModel, setting, shownSegment, edit)
-			ResponseGraph(setting, ranges, state.rigEdits.physicsFps, label)
+			DynamicsSliders(runtime, setting, shownSegment, commitSetting)
+			ResponseGraph(runtime, setting, ranges, state.rigEdits.physicsFps, label)
 		}
 
 		PhysicsSection(tr("physics.inputs"), inputsOpen, { inputsOpen = !inputsOpen }, count = setting.inputs.size, trailing = {
@@ -162,8 +169,9 @@ internal fun PhysicsGroupEditor(
 			PhysicsPresetBar(PhysicsPresets.Kind.INPUT, group.id, setting) { viewModel.applyPhysicsPreset(group.id, it) }
 			if (setting.inputs.isEmpty()) Hint(tr("physics.inputs.empty"))
 			setting.inputs.forEachIndexed { index, input ->
-				InputRow(viewModel, input, parameters, setting, label,
+				InputRow(index, input, parameters, setting, runtime, label,
 					onChange = { next -> edit { it.copy(inputs = it.inputs.mapIndexed { i, x -> if (i == index) next else x }) } },
+					onCommitSetting = commitSetting,
 					onRemove = { edit { it.copy(inputs = it.inputs.filterIndexed { i, _ -> i != index }) } })
 			}
 		}
@@ -177,16 +185,21 @@ internal fun PhysicsGroupEditor(
 			else OutputReachBar(
 				onFit = {
 					// The swing seen on the pendulum so far, as Cubism Editor fits to the playback's maximum;
-					// before anything has moved, a standard head sway.
+					// before anything has moved, a standard head sway (reusing cached background trace when ready).
 					val seen = runtime.peaks.filterValues { it > 0.01f }
-					viewModel.fitPhysicsScales(group.id, seen.ifEmpty { PhysicsResponse.trace(setting, ranges, state.rigEdits.physicsFps).reach })
+					val reach = seen.ifEmpty {
+						runtime.cachedResponseReach(setting, ranges, state.rigEdits.physicsFps)
+							?: PhysicsResponse.trace(setting, ranges, state.rigEdits.physicsFps).reach
+					}
+					viewModel.fitPhysicsScales(group.id, reach)
 				},
-				onReset = runtime::resetPeaks,
+				onReset = { runtime.resetPeaks() },
 			)
 			setting.outputs.forEachIndexed { index, output ->
-				OutputRow(viewModel, index, output, index == shownOutput, { fanOutput = if (shownOutput == index) null else index },
-					parameters, setting, driven, label, runtime.peaks[index],
+				OutputRow(index, output, index == shownOutput, { fanOutput = if (shownOutput == index) null else index },
+					parameters, setting, runtime, driven, label,
 					onChange = { next -> edit { it.copy(outputs = it.outputs.mapIndexed { i, x -> if (i == index) next else x }) } },
+					onCommitSetting = commitSetting,
 					onRemove = { edit { it.copy(outputs = it.outputs.filterIndexed { i, _ -> i != index }) } })
 			}
 		}

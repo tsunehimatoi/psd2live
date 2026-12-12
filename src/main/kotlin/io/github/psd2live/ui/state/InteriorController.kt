@@ -32,9 +32,10 @@ internal class InteriorController(
 	}
 
 	fun poseFor(current: PSD2LiveState): Map<ParameterId, Float> =
-		if (current.activeCanvas.mode == CanvasMode.EDIT && trialAddress == addressOf(current))
-			trialValues
-		else emptyMap()
+		if (current.activeCanvas.mode == CanvasMode.EDIT && trialAddress == addressOf(current)) {
+			if (useFallbackSnapshot) fallbackTrialTick
+			liveTrialValues
+		} else emptyMap()
 
 	internal fun acceptsMouse(owner: PSD2LiveState): Boolean {
 		if (!mouse || owner.activeCanvas.mode != CanvasMode.EDIT) return false
@@ -181,8 +182,38 @@ internal class InteriorController(
 	internal var frameRequest by mutableStateOf(0)
 	internal var mouse by mutableStateOf(false)
 	internal var neutralBounds: FloatArray? = null
-	internal var poseTarget by mutableStateOf<Pair<Float, Float>?>(null)
-	internal var trialValues by mutableStateOf(emptyMap<ParameterId, Float>())
+	private var _poseTarget by mutableStateOf<Pair<Float, Float>?>(null)
+	@Volatile private var livePoseTarget: Pair<Float, Float>? = null
+	internal var trialActive by mutableStateOf(false)
+		private set
+	internal var poseTarget: Pair<Float, Float>?
+		get() = _poseTarget
+		set(value) {
+			livePoseTarget = value
+			if (_poseTarget != value) _poseTarget = value
+			val active = value != null
+			if (trialActive != active) trialActive = active
+		}
+	@Volatile private var liveTrialValues: Map<ParameterId, Float> = emptyMap()
+	internal val trialValues: Map<ParameterId, Float> get() = liveTrialValues
+	@Volatile internal var trialVersion: Long = 0L
+		private set
+	@Volatile private var useFallbackSnapshot: Boolean = false
+	private var fallbackTrialTick by mutableLongStateOf(0L)
+	private val trialInputScratch = HashMap<String, Float>(4)
+	private val trialParamIds = HashMap<String, ParameterId>(12)
+	private val trialLastOut = HashMap<String, Float>(8)
+	private val trialOutputBufferA = HashMap<ParameterId, Float>(12)
+	private val trialOutputBufferB = HashMap<ParameterId, Float>(12)
+	private var useBufferA = true
+
+	internal fun setCompositedTrial(composited: Boolean) {
+		useFallbackSnapshot = !composited
+	}
+
+	private fun internTrialParamId(raw: String): ParameterId =
+		trialParamIds[raw] ?: ParameterId(raw).also { trialParamIds[raw] = it }
+
 	private var editJob: Job? = null
 	private var editRevision = 0L
 	private var trialPuppet: PuppetModel? = null
@@ -276,13 +307,19 @@ internal class InteriorController(
 		if (effect.issue(puppet) != null) return
 		val previous = trialPhysics
 		val previousAliases = trialAliases
-		val previousValues = trialValues
+		val previousLastOut = if (trialLastOut.isEmpty()) emptyMap() else HashMap(trialLastOut)
 		val previousEffect = trialEffect
 		val previousAddress = trialAddress
 		stopTrial(clearTarget = false)
 		val aliases =
 			effect.rigSources.mapIndexed { i, p -> p.copy(id = ParameterId("${effect.id}Trial$i")) }
 		val names = effect.rigSources.mapIndexed { i, p -> p.id to aliases[i].id }.toMap()
+		for (alias in aliases) trialParamIds[alias.id.raw] = alias.id
+		for (group in effect.groups) {
+			for (output in group.outputs) {
+				internTrialParamId(output.parameter)
+			}
+		}
 		val projected =
 			puppet.copy(
 				parameters = puppet.parameters + aliases,
@@ -353,48 +390,83 @@ internal class InteriorController(
 				aliases == previousAliases
 		if (carry) {
 			trialPhysics!!.carryOver(previous!!)
-			trialValues = previousValues
+			trialLastOut.putAll(previousLastOut)
 		}
 		stepTrial(0f, reset = !carry)
 	}
 
-	internal fun stepTrial(dt: Float, reset: Boolean = false) {
-		val target = poseTarget ?: return
-		val effect = trialEffect ?: return
-		val engine = trialPhysics ?: return
-		val values =
-			trialAliases
-				.mapIndexed { i, p ->
-					val v = if (i == 0) target.first else target.second
-					p.id.raw to
-						(p.default + v * (if (v < 0) p.default - p.min else p.max - p.default))
-				}
-				.toMap()
+	internal fun stepTrial(dt: Float, reset: Boolean = false): Boolean {
+		val target = livePoseTarget ?: return false
+		val effect = trialEffect ?: return false
+		val engine = trialPhysics ?: return false
+		val inputs = trialInputScratch
+		inputs.clear()
+		val aliases = trialAliases
+		for (i in aliases.indices) {
+			val p = aliases[i]
+			val v = if (i == 0) target.first else target.second
+			inputs[p.id.raw] = p.default + v * (if (v < 0f) p.default - p.min else p.max - p.default)
+		}
 		val out =
 			if (reset)
 				engine.settle(
-					values,
+					inputs,
 					maxOf(
 						1f,
-						(effect.motion.responseSeconds + effect.motion.transmissionSeconds) * 12,
+						(effect.motion.responseSeconds + effect.motion.transmissionSeconds) * 12f,
 					),
 				)
-			else engine.step(values, dt.coerceIn(0f, .1f))
-		trialValues =
-			(values + if (out.isEmpty()) trialValues.mapKeys { it.key.raw } else out).mapKeys {
-				ParameterId(it.key)
+			else engine.step(inputs, dt.coerceIn(0f, .1f))
+		if (out.isNotEmpty()) {
+			trialLastOut.clear()
+			trialLastOut.putAll(out)
+		}
+		val nextBuf = if (useBufferA) trialOutputBufferA else trialOutputBufferB
+		nextBuf.clear()
+		for ((k, v) in inputs) {
+			nextBuf[internTrialParamId(k)] = v
+		}
+		for ((k, v) in trialLastOut) {
+			nextBuf[internTrialParamId(k)] = v
+		}
+		val current = liveTrialValues
+		var changed = reset || nextBuf.size != current.size
+		if (!changed) {
+			for ((id, v) in nextBuf) {
+				val prev = current[id]
+				if (prev == null || prev != v) {
+					changed = true
+					break
+				}
 			}
+		}
+		if (!changed) return false
+		useBufferA = !useBufferA
+		liveTrialValues = nextBuf
+		trialVersion++
+		if (useFallbackSnapshot) fallbackTrialTick++
+		return true
 	}
 
 	internal fun stopTrial(clearTarget: Boolean = true) {
 		trialEditor?.let { if (it.preview === trialPuppet) it.preview = null }
+		val hadValues = liveTrialValues.isNotEmpty()
 		trialAddress = null
 		trialEditor = null
 		trialPuppet = null
 		trialBase = null
 		trialEffect = null
 		trialPhysics = null
-		trialValues = emptyMap()
+		liveTrialValues = emptyMap()
+		trialInputScratch.clear()
+		trialLastOut.clear()
+		trialParamIds.clear()
+		trialOutputBufferA.clear()
+		trialOutputBufferB.clear()
+		if (hadValues) {
+			trialVersion++
+			if (useFallbackSnapshot) fallbackTrialTick++
+		}
 		if (clearTarget) {
 			poseTarget = null
 			mouse = false

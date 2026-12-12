@@ -19,7 +19,6 @@ import io.github.psd2live.ui.components.CompactToggleChip
 import io.github.psd2live.ui.components.IconAdd
 import io.github.psd2live.ui.components.IconClose
 import io.github.psd2live.ui.views.IconArrowVertical
-import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.theme.LocalToolColors
 
 /**
@@ -61,21 +60,74 @@ internal fun SegmentBar(
 /** Length, shakiness, reaction and settling of the chosen segment, or of every segment at once. */
 @Composable
 internal fun DynamicsSliders(
-	viewModel: PSD2LiveViewModel,
+	runtime: PendulumRuntime,
 	setting: RigPhysicsEdit,
 	segment: Int?,
-	edit: ((RigPhysicsEdit) -> RigPhysicsEdit) -> Unit,
+	commitSetting: (RigPhysicsEdit) -> Unit,
 ) {
-	val shown = segment?.let { setting.segments[it] } ?: setting.segments.first()
-	fun set(change: (PhysicsSegment) -> PhysicsSegment) = edit { s ->
-		s.copy(segments = s.segments.mapIndexed { i, g -> if (segment == null || segment == i) change(g) else g })
+	fun current(): RigPhysicsEdit = runtime.currentSetting(setting)
+	fun shown(s: RigPhysicsEdit): PhysicsSegment = segment?.let { s.segments.getOrNull(it) } ?: s.segments.first()
+	val baseShown = shown(setting)
+	fun startDraft() = runtime.beginDraft(current())
+	fun finishDraft() = runtime.finishDraft(commitSetting)
+	fun setSegment(change: (PhysicsSegment) -> PhysicsSegment) {
+		runtime.updateDraft { s ->
+			s.copy(segments = s.segments.mapIndexed { i, g -> if (segment == null || segment == i) change(g) else g })
+		}
 	}
 	if (segment == null) {
-		SliderRow(viewModel, tr("physics.totalLength"), setting.totalLength, 0.5f..60f, "%.1f") { v -> edit { it.withTotalLength(v) } }
+		SliderRow(
+			title = tr("physics.totalLength"),
+			value = setting.totalLength,
+			range = 0.5f..60f,
+			format = "%.1f",
+			runtime = runtime,
+			liveValue = { current().totalLength },
+			onDragStart = ::startDraft,
+			onDragChange = { v -> runtime.updateDraft { it.withTotalLength(v) } },
+			onDragFinish = ::finishDraft,
+		)
 	} else {
-		SliderRow(viewModel, tr("physics.length"), shown.length, 0.2f..30f, "%.1f") { v -> set { it.copy(length = v) } }
+		SliderRow(
+			title = tr("physics.length"),
+			value = baseShown.length,
+			range = 0.2f..30f,
+			format = "%.1f",
+			runtime = runtime,
+			liveValue = { shown(current()).length },
+			onDragStart = ::startDraft,
+			onDragChange = { v -> setSegment { it.copy(length = v) } },
+			onDragFinish = ::finishDraft,
+		)
 	}
-	SliderRow(viewModel, tr("physics.shakiness"), shown.mobility, 0f..1f) { v -> set { it.copy(mobility = v) } }
-	SliderRow(viewModel, tr("physics.reactionSpeed"), shown.delay, 0.05f..3f) { v -> set { it.copy(delay = v) } }
-	SliderRow(viewModel, tr("physics.convergenceSpeed"), shown.acceleration, 0f..5f) { v -> set { it.copy(acceleration = v) } }
+	SliderRow(
+		title = tr("physics.shakiness"),
+		value = baseShown.mobility,
+		range = 0f..1f,
+		runtime = runtime,
+		liveValue = { shown(current()).mobility },
+		onDragStart = ::startDraft,
+		onDragChange = { v -> setSegment { it.copy(mobility = v) } },
+		onDragFinish = ::finishDraft,
+	)
+	SliderRow(
+		title = tr("physics.reactionSpeed"),
+		value = baseShown.delay,
+		range = 0.05f..3f,
+		runtime = runtime,
+		liveValue = { shown(current()).delay },
+		onDragStart = ::startDraft,
+		onDragChange = { v -> setSegment { it.copy(delay = v) } },
+		onDragFinish = ::finishDraft,
+	)
+	SliderRow(
+		title = tr("physics.convergenceSpeed"),
+		value = baseShown.acceleration,
+		range = 0f..5f,
+		runtime = runtime,
+		liveValue = { shown(current()).acceleration },
+		onDragStart = ::startDraft,
+		onDragChange = { v -> setSegment { it.copy(acceleration = v) } },
+		onDragFinish = ::finishDraft,
+	)
 }
