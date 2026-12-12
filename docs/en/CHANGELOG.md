@@ -7,6 +7,19 @@
 
 Only changes a user can notice are recorded. Versions v1.4.2 and earlier are on [Releases](https://github.com/tsunehimatoi/psd2live/releases).
 
+## v3.10.0 · 2026-12-12
+
+### New
+
+- **Reversible HD vectorization, original/SVG review, and paint order viewer.** Measure quality-gated 2× HD SVG candidates for single, selected, or all raster layers while keeping the original artwork visible and preserving fitted rig geometry. Added an original/SVG comparison dialog (freeze pose, inspect 1×/2×/4× regions, try on the live model, and explicitly adopt or restore the original raster even after reopening), a step-by-step **Review SVG paint order** viewer, and artist-confirmed named-group extraction in **Split SVG parts…**.
+- **High-frame-rate live compositing & power-saving graphics options.** Rebuilt preview evaluation and GPU compositing so parameter scrubbing, canvas pan/zoom/tool drags, timeline playback and scrubbing, physics pendulums and response graphs, the texture atlas, simulation overlays, and inspector controls update smoothly without UI layout stalls. Graphics settings now default to VSync off with an unlimited frame rate, and add **Power saving mode** (30 FPS active / 10 FPS background) and **Pause live preview rendering while window is inactive**.
+- **Workspace reference pins context for modifier plugins.** Modifier plugins declaring the `reference_pins/1` contract now receive pinned workspace reference layers as canvas rectangles and PNG textures directly from the project.
+
+### Improvements and fixes
+
+- **Internalized engine & desktop stability.** Unified rig evaluation, rendering, and Cubism CMO3/MOC3 formats onto the internalized engine with generational ZGC enabled; hardened GPU context lifecycle and window disposal, and fixed ViewModel deadlocks, slider scrub jumps, compositor hole flashes, Windows rounded border chrome alignment, and concurrent project-open re-entry.
+- **Rigging, splitting, and mouth fitting fixes.** Fitted mouth inputs now accept detail roles with aligned outline unit scaling ([#102](https://github.com/tsunehimatoi/psd2live/issues/102)); signed head-turn face surfaces evaluate across `-1..1` with aligned yaw side-lock keys; single-side layer splits preserve their existing side without unintended L/R splitting and guard eyelid inference; arm swing now accepts plugin-provided face or body bindings.
+
 ## v3.9.1 · 2026-12-02
 
 ### New
