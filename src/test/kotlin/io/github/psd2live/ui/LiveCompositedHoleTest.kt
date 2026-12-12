@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -129,12 +130,14 @@ class LiveCompositedHoleTest {
 		var viewId by mutableStateOf("hole-a")
 		var order by mutableStateOf(0)
 		var mounted by mutableStateOf(true)
+		var lastRenderedViewId: String? = null
 		val closeCount = AtomicInteger(0)
 
 		val scene = ImageComposeScene(width = 120, height = 80, density = Density(1f))
 		try {
 			scene.setContent {
 				if (mounted) {
+					lastRenderedViewId = viewId
 					val resource = remember { AutoCloseable { closeCount.incrementAndGet() } }
 					LiveCompositedHole(
 						modifier = Modifier.size(64.dp, 32.dp),
@@ -147,18 +150,22 @@ class LiveCompositedHoleTest {
 					)
 				}
 			}
-			scene.render(0L)
+			scene.render(0L).close()
+			assertEquals("hole-a", lastRenderedViewId)
 			assertEquals(0, closeCount.get())
 
 			// Changing viewId and order recreates LiveHoleHolder; closeables must remain open.
 			viewId = "hole-b"
 			order = 2
-			scene.render(16_000_000L)
+			Snapshot.sendApplyNotifications()
+			scene.render(16_000_000L).close()
+			assertEquals("hole-b", lastRenderedViewId)
 			assertEquals(0, closeCount.get())
 
 			// Leaving composition disposes closeables exactly once.
 			mounted = false
-			scene.render(32_000_000L)
+			Snapshot.sendApplyNotifications()
+			scene.render(32_000_000L).close()
 			assertEquals(1, closeCount.get())
 		} finally {
 			scene.close()
