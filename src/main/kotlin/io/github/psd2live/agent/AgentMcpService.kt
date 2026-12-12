@@ -37,6 +37,21 @@ import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
 import io.modelcontextprotocol.kotlin.sdk.types.TextResourceContents
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.AclEntry
+import java.nio.file.attribute.AclEntryPermission
+import java.nio.file.attribute.AclEntryType
+import java.nio.file.attribute.AclFileAttributeView
+import java.nio.file.attribute.PosixFileAttributeView
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.atomic.AtomicBoolean
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -50,12 +65,15 @@ private const val SHUTDOWN_TIMEOUT_MILLIS = 500L
 
 const val DEFAULT_MCP_PORT = 23871
 
+fun defaultMcpRuntimeFile(): Path = Path.of(System.getProperty("user.home"), ".psd2live", "mcp-runtime.json")
+
 data class AgentMcpConfig(
 	val host: String = "127.0.0.1",
 	val port: Int = DEFAULT_MCP_PORT,
 	val token: String,
 	val profile: AgentToolProfile = AgentToolProfile.CORE,
     val maxRequestBodyBytes: Long = DEFAULT_MCP_MAX_REQUEST_BODY_BYTES,
+    val runtimeFile: Path? = defaultMcpRuntimeFile(),
 ) {
     init {
         require(maxRequestBodyBytes > 0) { "MCP request body limit must be positive" }
@@ -83,6 +101,9 @@ class AgentMcpService internal constructor(
 ) : AutoCloseable {
 	private var engine: EmbeddedServer<*, *>? = null
 	private val isClosed = AtomicBoolean(false)
+	private val currentPid = ProcessHandle.current().pid()
+	private var shutdownHook: Thread? = null
+	private var writtenRuntimeEndpoint: String? = null
 
 	lateinit var connectionInfo: AgentMcpConnectionInfo
 		private set
@@ -111,12 +132,22 @@ class AgentMcpService internal constructor(
 					connectors.firstOrNull()?.port ?: error("No connectors resolved for MCP server")
 				}
 			}
-			return AgentMcpConnectionInfo(
+			val info = AgentMcpConnectionInfo(
 				endpoint = "http://${config.host}:$actualPort/mcp",
 				token = config.token,
 				profile = config.profile,
 			).also { connectionInfo = it }
+			config.runtimeFile?.let { file ->
+				runCatching { writeRuntimeFile(file, currentPid, info) }.onSuccess {
+					writtenRuntimeEndpoint = info.endpoint
+					val hook = Thread({ removeRuntimeFile(file, currentPid, info.endpoint) }, "psd2live-mcp-runtime-cleanup")
+					shutdownHook = hook
+					runCatching { Runtime.getRuntime().addShutdownHook(hook) }
+				}
+			}
+			return info
 		} catch (t: Throwable) {
+			cleanupRuntimeFile()
 			runCatching { started.stop(gracePeriodMillis = 50, timeoutMillis = 200) }
 			engine = null
 			throw t
@@ -125,10 +156,80 @@ class AgentMcpService internal constructor(
 
 	override fun close() {
 		if (!isClosed.compareAndSet(false, true)) return
+		cleanupRuntimeFile()
 		runCatching {
 			engine?.stop(SHUTDOWN_GRACE_MILLIS, SHUTDOWN_TIMEOUT_MILLIS)
 		}
 		engine = null
+	}
+
+	private fun cleanupRuntimeFile() {
+		shutdownHook?.let { hook ->
+			runCatching { Runtime.getRuntime().removeShutdownHook(hook) }
+			shutdownHook = null
+		}
+		val endpoint = writtenRuntimeEndpoint
+		writtenRuntimeEndpoint = null
+		if (endpoint != null) {
+			config.runtimeFile?.let { removeRuntimeFile(it, currentPid, endpoint) }
+		}
+	}
+}
+
+internal fun writeRuntimeFile(path: Path, pid: Long, info: AgentMcpConnectionInfo) {
+	val absolute = path.toAbsolutePath()
+	val parent = absolute.parent
+	if (parent != null) Files.createDirectories(parent)
+	val payload = buildJsonObject {
+		put("pid", pid)
+		put("endpoint", info.endpoint)
+		put("profile", info.profile.key)
+	}.toString()
+	val temp = if (parent != null && Files.getFileAttributeView(parent, PosixFileAttributeView::class.java) != null) {
+		Files.createTempFile(parent, ".mcp-runtime-", ".tmp",
+			PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+	} else {
+		Files.createTempFile(parent ?: Path.of("."), ".mcp-runtime-", ".tmp")
+	}
+	try {
+		restrictRuntimeFilePermissions(temp)
+		Files.writeString(temp, payload, Charsets.UTF_8)
+		Files.move(temp, absolute, StandardCopyOption.REPLACE_EXISTING)
+		restrictRuntimeFilePermissions(absolute)
+	} catch (t: Throwable) {
+		runCatching { Files.deleteIfExists(temp) }
+		throw t
+	}
+}
+
+internal fun removeRuntimeFile(path: Path, pid: Long, endpoint: String) {
+	runCatching {
+		if (!Files.exists(path)) return
+		val parsed = Json.parseToJsonElement(Files.readString(path, Charsets.UTF_8)).jsonObject
+		val filePid = parsed["pid"]?.jsonPrimitive?.longOrNull
+		val fileEndpoint = parsed["endpoint"]?.jsonPrimitive?.content
+		if (filePid == pid && fileEndpoint == endpoint) {
+			Files.deleteIfExists(path)
+		}
+	}
+}
+
+private fun restrictRuntimeFilePermissions(path: Path) {
+	val posix = Files.getFileAttributeView(path, PosixFileAttributeView::class.java)
+	if (posix != null) {
+		runCatching { posix.setPermissions(PosixFilePermissions.fromString("rw-------")) }
+		return
+	}
+	val acl = Files.getFileAttributeView(path, AclFileAttributeView::class.java)
+	if (acl != null) {
+		runCatching {
+			val entry = AclEntry.newBuilder()
+				.setType(AclEntryType.ALLOW)
+				.setPrincipal(acl.owner)
+				.setPermissions(AclEntryPermission.values().toSet())
+				.build()
+			acl.acl = listOf(entry)
+		}
 	}
 }
 

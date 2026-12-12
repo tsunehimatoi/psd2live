@@ -8,8 +8,10 @@ hosts. It keeps stdout reserved for line-delimited JSON-RPC messages.
 from __future__ import annotations
 
 import base64
+import ctypes
 import json
 import os
+from pathlib import Path
 import sys
 import time
 import urllib.error
@@ -26,6 +28,9 @@ except ImportError:  # pragma: no cover - only available on Windows
 DEFAULT_PORT = 23871
 REQUEST_TIMEOUT_SECONDS = float(os.environ.get("PSD2LIVE_MCP_TIMEOUT", "60"))
 TOKEN_ENV = "PSD2LIVE_MCP_TOKEN"
+RUNTIME_FILE_ENV = "PSD2LIVE_MCP_RUNTIME_FILE"
+MAX_MATERIAL_IMPORT_PATHS = 64
+MAX_BATCH_EDITS = 128
 TRANSIENT_HTTP_STATUSES = {408, 425, 429, 502, 503, 504}
 SAFE_PROTOCOL_METHODS = {
     "initialize",
@@ -78,8 +83,70 @@ def _read_saved(name: str) -> str | None:
         return None
 
 
+def _runtime_file_path() -> Path:
+    override = os.environ.get(RUNTIME_FILE_ENV)
+    if override:
+        return Path(override)
+    return Path.home() / ".psd2live" / "mcp-runtime.json"
+
+
+def _is_pid_alive(pid: object) -> bool:
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return False
+    if sys.platform == "win32":
+        kernel32 = ctypes.windll.kernel32
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        STILL_ACTIVE = 259
+        ERROR_ACCESS_DENIED = 5
+        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            return kernel32.GetLastError() == ERROR_ACCESS_DENIED
+        try:
+            exit_code = ctypes.c_ulong()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                return False
+            return exit_code.value == STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def _read_runtime_info(path: Path | None = None) -> dict | None:
+    """Read live session discovery metadata from ~/.psd2live/mcp-runtime.json if its PID is alive."""
+    target = path or _runtime_file_path()
+    try:
+        raw = target.read_text(encoding="utf-8")
+        data = json.loads(raw)
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    if not _is_pid_alive(data.get("pid")):
+        return None
+    endpoint = data.get("endpoint")
+    if isinstance(endpoint, str) and endpoint:
+        require_local_endpoint(endpoint)
+    return data
+
+
 def get_token() -> str | None:
-    return os.environ.get(TOKEN_ENV) or _read_saved("agent_mcp_bearer_token")
+    token = os.environ.get(TOKEN_ENV) or _read_saved("agent_mcp_bearer_token")
+    if token:
+        return token
+    runtime = _read_runtime_info()
+    if runtime:
+        runtime_token = runtime.get("token")
+        if isinstance(runtime_token, str) and runtime_token:
+            return runtime_token
+    return None
 
 
 def require_local_endpoint(endpoint: str) -> str:
@@ -95,6 +162,11 @@ def get_endpoint() -> str:
     endpoint = os.environ.get("PSD2LIVE_MCP_ENDPOINT")
     if endpoint:
         return require_local_endpoint(endpoint)
+    runtime = _read_runtime_info()
+    if runtime:
+        runtime_endpoint = runtime.get("endpoint")
+        if isinstance(runtime_endpoint, str) and runtime_endpoint:
+            return require_local_endpoint(runtime_endpoint)
     port = _read_saved("agent_mcp_port")
     return f"http://127.0.0.1:{port if port and port.isdigit() else DEFAULT_PORT}/mcp"
 
@@ -214,11 +286,12 @@ def _close_session(
     session_id: str | None,
     token: str,
     protocol_version: str | None,
+    endpoint: str | None = None,
 ) -> None:
     if not session_id:
         return
     request = urllib.request.Request(
-        ENDPOINT,
+        endpoint or ENDPOINT,
         headers=_build_headers(token, session_id, protocol_version),
         method="DELETE",
     )
@@ -231,6 +304,7 @@ def _close_session(
 
 
 def main() -> int:
+    endpoint = get_endpoint()
     token = get_token()
     if not token:
         sys.stderr.write(
@@ -272,7 +346,7 @@ def main() -> int:
 
             while True:
                 request = urllib.request.Request(
-                    ENDPOINT,
+                    endpoint,
                     data=line.encode("utf-8"),
                     headers=_build_headers(token, session_id, protocol_version),
                     method="POST",
@@ -333,7 +407,7 @@ def main() -> int:
                         time.sleep(_retry_delay())
                         continue
 
-                    summary = f"Cannot reach PSD2Live MCP at {ENDPOINT}: {error}"
+                    summary = f"Cannot reach PSD2Live MCP at {endpoint}: {error}"
                     if not retry_safe:
                         summary += (
                             ". The write commit state is unknown; reconnect and check "
@@ -345,7 +419,7 @@ def main() -> int:
                         return 1
                     break
     finally:
-        _close_session(session_id, token, protocol_version)
+        _close_session(session_id, token, protocol_version, endpoint=endpoint)
 
     return 0
 
@@ -371,7 +445,7 @@ class Client:
     """
 
     def __init__(self, endpoint: str | None = None, token: str | None = None, timeout: float = REQUEST_TIMEOUT_SECONDS):
-        self.endpoint = require_local_endpoint(endpoint) if endpoint else ENDPOINT
+        self.endpoint = require_local_endpoint(endpoint) if endpoint else get_endpoint()
         self.token = token or get_token()
         if not self.token:
             raise McpError(f"PSD2Live MCP token was not found. Start PSD2Live once or set {TOKEN_ENV}.")
@@ -388,7 +462,7 @@ class Client:
         self.close()
 
     def close(self) -> None:
-        _close_session(self.session_id, self.token, self.protocol_version)
+        _close_session(self.session_id, self.token, self.protocol_version, endpoint=self.endpoint)
         self.session_id = None
 
     def _post(self, message: dict) -> dict | None:
@@ -505,6 +579,171 @@ class Client:
         """A document edit with the current state filled in; returns the result."""
         request.setdefault("state", self.state())
         return self.call(operation, request)[0]
+
+    def list_layer_textures(self, page: int | None = None) -> list[dict]:
+        """Fetch each layer's texture geometry/raster view enriched with its linked material_id."""
+        atlas_req = {"page": page} if page is not None else {}
+        atlas = self.call("atlas_get", atlas_req)[0]
+        tile_layer_ids = [
+            tile["layer_id"]
+            for tile in atlas.get("tiles", [])
+            if isinstance(tile, dict) and "layer_id" in tile
+        ]
+        layer_meta: dict[str, dict] = {}
+        offset = 0
+        while True:
+            inspected = self.call("workspace_inspect", {"scope": "layers", "offset": offset, "limit": 64})[0]
+            for item in inspected.get("items", []):
+                if isinstance(item, dict) and "id" in item:
+                    layer_meta[item["id"]] = item
+            nxt = inspected.get("next")
+            if nxt is None or nxt <= offset:
+                break
+            offset = int(nxt)
+        if page is not None:
+            layer_ids = tile_layer_ids
+        else:
+            seen: set[str] = set()
+            layer_ids = []
+            for lid in tile_layer_ids + list(layer_meta.keys()):
+                if lid not in seen:
+                    seen.add(lid)
+                    layer_ids.append(lid)
+        results: list[dict] = []
+        for layer_id in layer_ids:
+            texture = dict(self.call("layer_get_texture", {"layer_id": layer_id})[0])
+            meta = layer_meta.get(layer_id)
+            if meta is not None:
+                texture["material_id"] = meta.get("material_id")
+                if "tags" in meta and "tags" not in texture:
+                    texture["tags"] = meta["tags"]
+                if "role" in meta and "role" not in texture:
+                    texture["role"] = meta["role"]
+            results.append(texture)
+        return results
+
+    def export_material_png(
+        self,
+        material_id: str,
+        out_path: str | os.PathLike[str],
+        state: str | None = None,
+    ) -> dict:
+        """Write a material item's raw Straight RGBA PNG to out_path and wait for completion."""
+        abs_path = os.path.abspath(os.fspath(out_path))
+        return self.call(
+            "material_export_png",
+            {"state": state or self.state(), "id": material_id, "path": abs_path},
+        )[0]
+
+    def export_layer_png(
+        self,
+        layer_id: str,
+        out_path: str | os.PathLike[str],
+        state: str | None = None,
+    ) -> dict:
+        """Write a source layer's raw Straight RGBA PNG to out_path without modifying the project."""
+        abs_path = os.path.abspath(os.fspath(out_path))
+        return self.call(
+            "layer_export_png",
+            {"state": state or self.state(), "layer_id": layer_id, "path": abs_path},
+        )[0]
+
+    def replace_layers_batch(
+        self,
+        replacements: list[dict] | dict[str, str | os.PathLike[str]],
+        *,
+        fit: str = "stretch",
+        rebuild_mesh: bool = False,
+        auto_pack: bool = True,
+        pack_shape: str = "mesh",
+        summary: str | None = None,
+    ) -> dict:
+        """Replace layers or shared materials in an atomic batch, chunking local paths through material_import."""
+        if isinstance(replacements, dict):
+            entries = [{"layer_id": layer_id, "path": path} for layer_id, path in replacements.items()]
+        else:
+            entries = [dict(entry) for entry in replacements]
+        if not entries:
+            return {"applied": False, "edit_count": 0, "changed": []}
+
+        current_state: str | None = None
+        path_indices = [
+            idx for idx, entry in enumerate(entries)
+            if "layer_id" in entry and "path" in entry and "material_id" not in entry and "png_base64" not in entry
+        ]
+        for start in range(0, len(path_indices), MAX_MATERIAL_IMPORT_PATHS):
+            chunk_indices = path_indices[start:start + MAX_MATERIAL_IMPORT_PATHS]
+            chunk_paths = [os.path.abspath(os.fspath(entries[idx]["path"])) for idx in chunk_indices]
+            if current_state is None:
+                current_state = self.state()
+            imported = self.call("material_import", {"state": current_state, "paths": chunk_paths})[0]
+            current_state = imported.get("state", current_state)
+            material_ids = [
+                item[len("material:"):]
+                for item in imported.get("changed", [])
+                if isinstance(item, str) and item.startswith("material:")
+            ]
+            if len(material_ids) != len(chunk_indices):
+                raise McpError(
+                    f"material_import returned {len(material_ids)} material(s) for {len(chunk_indices)} path(s)",
+                    imported,
+                )
+            for idx, material_id in zip(chunk_indices, material_ids):
+                entries[idx]["material_id"] = material_id
+
+        edits: list[dict] = []
+        for entry in entries:
+            entry_fit = entry.get("fit", fit)
+            entry_rebuild = bool(entry.get("rebuild_mesh", rebuild_mesh))
+            if "layer_id" in entry:
+                req: dict[str, object] = {
+                    "layer_id": entry["layer_id"],
+                    "fit": entry_fit,
+                    "rebuild_mesh": entry_rebuild,
+                }
+                if "material_id" in entry:
+                    req["material_id"] = entry["material_id"]
+                elif "png_base64" in entry:
+                    req["png_base64"] = entry["png_base64"]
+                else:
+                    raise ValueError("Layer replacement entry must specify path, material_id, or png_base64")
+                edits.append({"operation": "layer_replace_image", "request": req})
+            elif "material_id" in entry or "id" in entry:
+                material_id = entry.get("material_id") or entry["id"]
+                req = {
+                    "id": material_id,
+                    "fit": entry_fit,
+                    "rebuild_mesh": entry_rebuild,
+                }
+                if "png_base64" in entry:
+                    req["png_base64"] = entry["png_base64"]
+                elif "staging" in entry:
+                    req["staging"] = entry["staging"]
+                elif "path" in entry:
+                    abs_path = os.path.abspath(os.fspath(entry["path"]))
+                    with open(abs_path, "rb") as fh:
+                        req["png_base64"] = base64.b64encode(fh.read()).decode("ascii")
+                else:
+                    raise ValueError("Material replacement entry must specify path, png_base64, or staging")
+                edits.append({"operation": "material_replace_image", "request": req})
+            else:
+                raise ValueError("Replacement entry must specify layer_id or material_id")
+
+        if auto_pack:
+            edits.append({"operation": "atlas_pack", "request": {"shape": pack_shape}})
+
+        if current_state is None:
+            current_state = self.state()
+
+        last_result: dict = {"applied": False, "edit_count": 0, "changed": []}
+        for start in range(0, len(edits), MAX_BATCH_EDITS):
+            chunk = edits[start:start + MAX_BATCH_EDITS]
+            batch_req: dict[str, object] = {"state": current_state, "edits": chunk}
+            if summary:
+                batch_req["summary"] = summary
+            last_result = self.call("workspace_apply_edits", batch_req)[0]
+            current_state = last_result.get("state", current_state)
+        return last_result
 
 
 def _cli(arguments: list[str]) -> int:

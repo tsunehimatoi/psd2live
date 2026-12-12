@@ -47,6 +47,7 @@ internal object WorkspaceJobResultSchemas {
         for (id in WorkspaceIntentOperations.batches + WorkspaceLayoutOperations.batches) put(id, batch)
         put(WorkspaceLayoutOperations.EXPORT_PSD, psdExport)
         put(WorkspaceLayoutOperations.EXPORT_PNG, WorkspaceLayoutOperations.pngSchema)
+        put(WorkspaceLayoutOperations.EXPORT_LAYER_PNG, WorkspaceLayoutOperations.pngSchema)
         put("project_create", lifecycle)
         put(PHYSICS_MOTION_BAKE, WorkspaceMotionBakeOperations.result)
         put("interior_put", requireNotNull(WorkspaceAuthoringResultSchemas.forOperation("interior_put")))

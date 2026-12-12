@@ -25,6 +25,7 @@ internal object WorkspaceLayoutOperations {
     const val PREVIEW = "material_preview"
     const val EXPORT_PSD = "material_export_psd"
     const val EXPORT_PNG = "material_export_png"
+    const val EXPORT_LAYER_PNG = "layer_export_png"
     val queries = setOf(LIST, GET, PREVIEW, WorkspaceHdVector.REPORT)
 
     private fun string() = buildJsonObject { put("type", "string"); put("minLength", 1) }
@@ -105,6 +106,8 @@ internal object WorkspaceLayoutOperations {
         WorkspaceMaterialEdits.CROP to schema(state + mapOf("id" to string(), "rect" to rect, "canvas_rect" to rect, "name" to string(),
             "new_id" to string(), "folder_id" to nullableString()), listOf("state", "id")),
         WorkspaceMaterialPixels.SET_PIXELS to schema(state + mapOf("id" to string(), "staging" to string()), listOf("state", "id", "staging")),
+        WorkspaceMaterialPixels.REPLACE_IMAGE to schema(state + mapOf("id" to string(), "path" to string(), "png_base64" to string(),
+            "staging" to string(), "fit" to choices("stretch", "contain"), "rebuild_mesh" to boolean()), listOf("state", "id")),
         WorkspaceDrawingEdits.DRAW to schema(state + mapOf("id" to string(),
             "svg" to buildJsonObject { put("type", "string"); put("minLength", 1); put("maxLength", WorkspaceVectorDrawing.MAX_LENGTH) },
             "density" to buildJsonObject { put("type", "number"); put("minimum", WorkspaceDrawingEdits.MIN_DENSITY); put("maximum", WorkspaceDrawingEdits.MAX_DENSITY) },
@@ -221,6 +224,7 @@ internal object WorkspaceLayoutOperations {
             "crop_to_bounds (default true) tightens each part's viewBox to its visible alpha bounds and maps its placement on the canvas; density sets texture pixels per canvas unit. " +
             "place_layers (default true when layer_id is given) places each part on the canvas, and replace_source_layer (default true for layer_id) replaces the source layer in place. One history edit.",
         WorkspaceMaterialPixels.SET_PIXELS to "Write the pixels a material paint session committed (staging names them; paint_session_commit stages and runs this). The item keeps its size; every layer showing it takes the new pixels over its unchanged canvas rectangle; a vector item becomes a bitmap. One history edit.",
+        WorkspaceMaterialPixels.REPLACE_IMAGE to "Replace a material item's pixels with an image of any resolution up to 16 megapixels: give an absolute path (PNG, WebP, TIFF or BMP; single operation only), png_base64, or staging token. fit=stretch (default) fills the rectangle; contain keeps the aspect ratio, centred on transparency. Converts a vector item to bitmap and updates every non-deleted layer referencing the material without forking, keeping each layer's canvas rectangle, meshes, keyforms and bindings unless rebuild_mesh=true (rejected for authored or materialized layers). One history edit.",
         WorkspaceMaterialPixels.ADJUST to "Adjust a material item's pixels: flip (horizontal or vertical), then hue (-180..180 degrees), saturation, lightness and contrast (-100..100 each, 0 unchanged). " +
             "The item keeps its size; every layer showing it takes the new pixels over its unchanged canvas rectangle; a vector item becomes a bitmap of its current raster. One history edit.",
         WorkspaceMaterialPeel.PEEL to "Peel a part off an image: id is the image (a close-up, or the image a previous peel left), revealed the same image generated elsewhere with the part removed and what was under it drawn in, " +
@@ -270,6 +274,7 @@ internal object WorkspaceLayoutOperations {
         WorkspaceMaterialEdits.UNLINK, WorkspaceMaterialEdits.FORK -> "Gave ${request.getValue("layer_ids").jsonArray.size} layer(s) materials of their own"
         WorkspaceMaterialEdits.ADOPT -> "Gave every layer a material"
         WorkspaceMaterialPixels.SET_PIXELS -> "Painted material ${request.getValue("id").jsonPrimitive.content}"
+        WorkspaceMaterialPixels.REPLACE_IMAGE -> "Replaced image of material ${request.getValue("id").jsonPrimitive.content}"
         WorkspaceDrawingEdits.DRAW -> "Drew ${request.getValue("id").jsonPrimitive.content}"
         WorkspaceDrawingEdits.KIT -> "Set the drawing kit"
         WorkspaceDrawingEdits.SPLIT -> "Split SVG ${request["id"]?.jsonPrimitive?.contentOrNull ?: request["layer_id"]?.jsonPrimitive?.contentOrNull ?: ""}".trim()
@@ -328,8 +333,30 @@ internal fun registerLayoutOperations(registry: WorkspaceOperationRegistry, port
             schemas.getValue(id), WorkspaceOperationKind.DOCUMENT, jobBacked = true,
             resultSchema = requireNotNull(WorkspaceJobResultSchemas.operationOutput(id)),
             jobResultSchema = WorkspaceJobResultSchemas.result(id))) { request, context ->
-            startDocumentBatch(port, reads, jobs, id, request.getValue("state").jsonPrimitive.content, WorkspaceLayoutOperations.summary(id, request),
-                listOf(WorkspaceDocumentOperation(id, JsonObject(request - setOf("state", "request_id", "project_id")))), context.author)
+            if (id == WorkspaceMaterialPixels.REPLACE_IMAGE && "path" in request) {
+                val state = request.getValue("state").jsonPrimitive.content
+                val path = Path.of(request.getValue("path").jsonPrimitive.content)
+                require(path.isAbsolute) { "Provide an absolute local path" }
+                require("png_base64" !in request && "staging" !in request) { "Give exactly one of path, png_base64 or staging" }
+                val captured = reads.captureQueries().snapshot().state
+                if (captured != state) throw WorkspaceConflict(state, captured)
+                startWorkspaceOperationJob(reads, jobs, id) {
+                    val coroutine = currentCoroutineContext()
+                    coroutine[WorkspaceJobContext]?.progress(0.05f, "Reading image")
+                    val raster = runInterruptible(Dispatchers.IO) { WorkspaceTextureEdits.decodeFile(path) { coroutine.ensureActive() } }
+                    val token = WorkspaceMaterialPixels.stage(raster)
+                    val edits = listOf(WorkspaceDocumentOperation(id, JsonObject(
+                        request - setOf("state", "request_id", "project_id", "path") + ("staging" to JsonPrimitive(token))
+                    )))
+                    val execution = WorkspaceBatchJobExecution(edits, requireNotNull(coroutine[WorkspaceJobCompletion]), coroutine[WorkspaceJobContext])
+                    withContext(execution) {
+                        WorkspaceOperationOutput(port.applyDocumentEdits(state, WorkspaceLayoutOperations.summary(id, request), edits, context.author).batchResult(1))
+                    }
+                }
+            } else {
+                startDocumentBatch(port, reads, jobs, id, request.getValue("state").jsonPrimitive.content, WorkspaceLayoutOperations.summary(id, request),
+                    listOf(WorkspaceDocumentOperation(id, JsonObject(request - setOf("state", "request_id", "project_id")))), context.author)
+            }
         }
     }
 
@@ -475,6 +502,44 @@ internal fun registerLayoutOperations(registry: WorkspaceOperationRegistry, port
             withContext(NonCancellable + Dispatchers.IO) {
                 path.parent?.let { Files.createDirectories(it) }
                 val temporary = Files.createTempFile(path.parent, ".material", ".png")
+                try { Files.write(temporary, bytes); Files.move(temporary, path, java.nio.file.StandardCopyOption.REPLACE_EXISTING) }
+                finally { Files.deleteIfExists(temporary) }
+                coroutine[WorkspaceJobCompletion]?.committed(WorkspaceOperationOutput(output))
+            }
+            WorkspaceOperationOutput(output)
+        }
+    }
+    registry.register(WorkspaceOperationDefinition(WorkspaceLayoutOperations.EXPORT_LAYER_PNG,
+        "Write a source layer's raw Straight RGBA pixels to an absolute PNG path, unscaled and read-only, even on legacy projects without adopted materials. Returns a job handle.",
+        WorkspaceLayoutOperations.schema(mapOf("state" to buildJsonObject { put("type", "string"); put("minLength", 1) },
+            "layer_id" to buildJsonObject { put("type", "string"); put("minLength", 1) },
+            "path" to buildJsonObject { put("type", "string"); put("minLength", 1) }), listOf("state", "layer_id", "path")),
+        WorkspaceOperationKind.OUTPUT, jobBacked = true,
+        resultSchema = requireNotNull(WorkspaceJobResultSchemas.operationOutput(WorkspaceLayoutOperations.EXPORT_LAYER_PNG)),
+        jobResultSchema = WorkspaceJobResultSchemas.result(WorkspaceLayoutOperations.EXPORT_LAYER_PNG))) { request, _ ->
+        val path = Path.of(request.getValue("path").jsonPrimitive.content)
+        require(path.isAbsolute && path.fileName.toString().endsWith(".png", true)) { "Provide an absolute PNG output path" }
+        val queries = reads.captureQueries()
+        val captured = queries.snapshot().state
+        if (captured != request.getValue("state").jsonPrimitive.content) throw WorkspaceConflict(request.getValue("state").jsonPrimitive.content, captured)
+        val state = queries.layoutState() ?: throw IllegalStateException("No workspace is loaded")
+        val layerId = request.getValue("layer_id").jsonPrimitive.content
+        val layer = state.layers.singleOrNull { it.id.raw == layerId }
+            ?: throw IllegalArgumentException("Source layer not found: $layerId")
+        require(layerId !in state.deletedLayerIds) { "Layer is deleted: $layerId" }
+        require(layer.raster.width > 0 && layer.raster.height > 0) { "Layer has no pixels: $layerId" }
+        startWorkspaceOperationJob(reads, jobs, WorkspaceLayoutOperations.EXPORT_LAYER_PNG) {
+            val coroutine = currentCoroutineContext()
+            val (bytes, width, height) = runInterruptible(Dispatchers.Default) {
+                val image = io.github.psd2live.core.PreviewRenderer.rasterImage(layer.raster.width, layer.raster.height, layer.raster.rgba)
+                val encoded = java.io.ByteArrayOutputStream().use { out -> javax.imageio.ImageIO.write(image, "png", out); out.toByteArray() }
+                Triple(encoded, layer.raster.width, layer.raster.height)
+            }
+            coroutine.ensureActive()
+            val output = buildJsonObject { put("state", captured); put("path", path.toString()); put("bytes", bytes.size); put("width", width); put("height", height) }
+            withContext(NonCancellable + Dispatchers.IO) {
+                path.parent?.let { Files.createDirectories(it) }
+                val temporary = Files.createTempFile(path.parent, ".layer", ".png")
                 try { Files.write(temporary, bytes); Files.move(temporary, path, java.nio.file.StandardCopyOption.REPLACE_EXISTING) }
                 finally { Files.deleteIfExists(temporary) }
                 coroutine[WorkspaceJobCompletion]?.committed(WorkspaceOperationOutput(output))

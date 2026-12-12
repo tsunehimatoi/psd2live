@@ -3,6 +3,7 @@ package io.github.psd2live.application
 import io.github.psd2live.project.MaterialKind
 import io.github.psd2live.project.MaterialItem
 import io.github.psd2live.project.WorkspaceDocument
+import io.github.psd2live.core.LayerImageReplace
 import io.github.psd2live.core.RigPreviewModel
 import kotlinx.serialization.json.*
 import io.github.psd2live.document.art.LayerRaster
@@ -17,11 +18,12 @@ internal object WorkspaceMaterialPixels {
     const val PAINT = "material_paint"
     const val ADJUST = "material_adjust"
     const val SET_PIXELS = "material_set_pixels"
-    val supported = setOf(PAINT, ADJUST, SET_PIXELS)
+    const val REPLACE_IMAGE = "material_replace_image"
+    val supported = setOf(PAINT, ADJUST, SET_PIXELS, REPLACE_IMAGE)
 
-    /** Pixels a material paint session commits, held in this process until the edit that writes them is prepared. */
-    private val staged = object : LinkedHashMap<String, LayerRaster>(8, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, LayerRaster>?) = size > 8
+    /** Pixels a material paint session or replacement commits, held in this process until the edit that writes them is prepared. */
+    private val staged = object : LinkedHashMap<String, LayerRaster>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, LayerRaster>?) = size > 64
     }
 
     /** Stages [raster] for `material_set_pixels`; the token names its pixels. */
@@ -40,6 +42,28 @@ internal object WorkspaceMaterialPixels {
         val request = operation.request
         val id = request.getValue("id").jsonPrimitive.content
         val item = document.layout.materials.item(id) ?: throw IllegalArgumentException("Material not found: $id")
+        if (operation.operation == REPLACE_IMAGE) {
+            val path = request["path"]?.jsonPrimitive?.content
+            val pngBase64 = request["png_base64"]?.jsonPrimitive?.content
+            val staging = request["staging"]?.jsonPrimitive?.content
+            require(listOfNotNull(path, pngBase64, staging).size == 1) { "Give exactly one of path, png_base64 or staging" }
+            require(path == null) { "A file path is read only by a single material_replace_image; in a batch give png_base64 or staging" }
+            val rawRaster = if (staging != null) staged(staging)
+                else WorkspaceTextureEdits.decodePng(decodePngBase64(requireNotNull(pngBase64)), work::checkpoint)
+            require(rawRaster.width > 0 && rawRaster.height > 0) { "Replacement raster is empty" }
+            require(rawRaster.rgba.size.toLong() == rawRaster.width.toLong() * rawRaster.height * 4) { "Replacement raster does not match its size" }
+            require(rawRaster.width.toLong() * rawRaster.height <= LayerImageReplace.MAX_PIXELS) { "Image exceeds 16 megapixels" }
+            val fit = request["fit"]?.jsonPrimitive?.content?.let { WorkspaceImageFit.valueOf(it.uppercase()) } ?: WorkspaceImageFit.STRETCH
+            val rebuildMesh = request["rebuild_mesh"]?.jsonPrimitive?.boolean ?: false
+            val laid = if (fit == WorkspaceImageFit.CONTAIN) {
+                val aspect = item.placement?.takeIf { it.width > 0f && it.height > 0f }?.let { it.width / it.height }
+                    ?: (item.raster.width.toFloat() / item.raster.height)
+                LayerImageReplace.contained(rawRaster, aspect)
+            } else rawRaster
+            if (laid.width == item.raster.width && laid.height == item.raster.height &&
+                laid.rgba.contentEquals(item.raster.rgba) && item.kind == MaterialKind.BITMAP && !rebuildMesh) return document
+            return replace(document, model, item, laid, rebuildMesh, work::checkpoint)
+        }
         val raster = when (operation.operation) {
             SET_PIXELS -> staged(request.getValue("staging").jsonPrimitive.content).also {
                 require(it.width == item.raster.width && it.height == item.raster.height) { "The pixels must keep the material's size" }
@@ -48,17 +72,23 @@ internal object WorkspaceMaterialPixels {
             ADJUST -> adjust(item.raster, Adjustment.of(request), work::checkpoint)
             else -> throw IllegalArgumentException("Not a material pixel edit: ${operation.operation}")
         }
-        if (raster.rgba.contentEquals(item.raster.rgba)) return document
-        return replace(document, model, item, raster)
+        if (raster.width == item.raster.width && raster.height == item.raster.height &&
+            raster.rgba.contentEquals(item.raster.rgba) && item.kind == MaterialKind.BITMAP) return document
+        return replace(document, model, item, raster, checkCancelled = work::checkpoint)
     }
 
-    /** [item] showing [raster] (its own size) in the library and in every layer that shows it. */
-    fun replace(document: WorkspaceDocument, model: RigPreviewModel, item: MaterialItem, raster: LayerRaster): WorkspaceDocument {
+    /** [item] showing [raster] in the library and in every layer that shows it. */
+    fun replace(document: WorkspaceDocument, model: RigPreviewModel, item: MaterialItem, raster: LayerRaster,
+                rebuildMesh: Boolean = false, checkCancelled: () -> Unit = {}): WorkspaceDocument {
         val library = document.layout.materials
         val edited = item.copy(raster = raster, kind = MaterialKind.BITMAP, svg = null)
         var next = document.copy(layout = document.layout.copy(materials = library.copy(items = library.items.map { if (it.id == item.id) edited else it })))
-        for (layer in WorkspaceMaterialEdits.references(document, setOf(item.id))[item.id].orEmpty())
-            next = WorkspaceDocumentEdits.replaceImage(next, model, layer, raster)
+        for (layer in WorkspaceMaterialEdits.references(document, setOf(item.id))[item.id].orEmpty()) {
+            checkCancelled()
+            next = WorkspaceTextureEdits.apply(next, model,
+                WorkspaceTextureEdit.ReplaceImage(layer, WorkspaceTextureImage.Raster(raster), WorkspaceImageFit.STRETCH, rebuildMesh),
+                checkCancelled)
+        }
         return next
     }
 
