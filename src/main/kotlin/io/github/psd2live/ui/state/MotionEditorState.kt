@@ -1,6 +1,7 @@
 package io.github.psd2live.ui.state
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.psd2live.algorithms.motion.MotionClip
@@ -38,6 +39,20 @@ internal class MotionEditorState {
 	/** The curve last clicked; the curve view shows it alone when no key is selected. */
 	var focusedCurve: String? by mutableStateOf(null)
 	var playing: Boolean by mutableStateOf(false)
+	/** True while the user is actively scrubbing the timeline ruler; toggles once on press/release. */
+	var scrubbing: Boolean by mutableStateOf(false)
+	/** Non-snapshot live key/handle drag preview read directly by composited timeline holes. */
+	@Volatile var liveDraftClipId: String? = null
+		internal set
+	@Volatile var liveDraftClip: MotionClip? = null
+		internal set
+	@Volatile var liveDraftSelection: Set<MotionKeyRef>? = null
+		internal set
+	@Volatile var liveDraftVersion: Long = 0L
+		internal set
+	/** Software-fallback tick bumped only when no GPU compositor is active. */
+	var liveDraftFallbackTick: Long by mutableLongStateOf(0L)
+		internal set
 	var view: MotionEditorView by mutableStateOf(MotionEditorView.DOPESHEET)
 	var snapToFrames: Boolean by mutableStateOf(true)
 	var autoKey: Boolean by mutableStateOf(false)
@@ -59,6 +74,32 @@ internal class MotionEditorState {
 		val t = livePlayhead
 		if (playheadSnapshot != t) playheadSnapshot = t
 	}
+
+	fun setLiveDraft(clipId: String, clip: MotionClip, selection: Set<MotionKeyRef>? = liveDraftSelection, notifyFallback: Boolean = false) {
+		liveDraftClipId = clipId
+		liveDraftClip = clip
+		liveDraftSelection = selection
+		liveDraftVersion++
+		if (notifyFallback) liveDraftFallbackTick++
+	}
+
+	fun clearLiveDraft(notifyFallback: Boolean = false) {
+		if (liveDraftClipId == null && liveDraftClip == null && liveDraftSelection == null) return
+		liveDraftClipId = null
+		liveDraftClip = null
+		liveDraftSelection = null
+		liveDraftVersion++
+		if (notifyFallback) liveDraftFallbackTick++
+	}
+
+	/** Returns the live drag draft if it belongs to [committed], otherwise [committed]. */
+	fun effectiveClip(committed: MotionClip): MotionClip {
+		val draft = liveDraftClip ?: return committed
+		val id = liveDraftClipId ?: return committed
+		return if (id == committed.id || (committed.builtin != null && presetOf(id) == committed.builtin)) draft else committed
+	}
+
+	fun effectiveSelection(): Set<MotionKeyRef> = liveDraftSelection ?: selection
 
 	companion object {
 		private const val PRESET_PREFIX = "preset:"

@@ -740,6 +740,7 @@ private fun HierarchyTreeList(
 					}
 				}
 				.onPointerEvent(PointerEventType.Move) { event ->
+					if (!treeDragState.isPressed) return@onPointerEvent
 					val pos = event.changes.firstOrNull()?.position ?: return@onPointerEvent
 					treeDragState.onMove(pos, itemBoundsMap.values, deformers, state.hierarchyParentOverrides)
 				}
@@ -1243,6 +1244,7 @@ private fun DeformerTreeItem(
 					}
 				}
 				.onPointerEvent(PointerEventType.Enter) {
+					if (treeDragState.isPressed) return@onPointerEvent
 					isHovered = true
 					val pos = it.changes.firstOrNull()?.position
 					val segmentId = if (pos != null) resolveSegmentId(pos) else fallbackSelectId
@@ -1250,7 +1252,7 @@ private fun DeformerTreeItem(
 					viewModel.setHoveredItem(layerId = null, deformerId = segmentId)
 				}
 				.onPointerEvent(PointerEventType.Move) {
-					if (!isHovered) return@onPointerEvent
+					if (!isHovered || treeDragState.isPressed) return@onPointerEvent
 					val pos = it.changes.firstOrNull()?.position ?: return@onPointerEvent
 					val segmentId = resolveSegmentId(pos)
 					if (hoveredSegmentId != segmentId) {
@@ -1259,6 +1261,7 @@ private fun DeformerTreeItem(
 					}
 				}
 				.onPointerEvent(PointerEventType.Exit) {
+					if (!isHovered && hoveredSegmentId == null) return@onPointerEvent
 					isHovered = false
 					hoveredSegmentId = null
 					viewModel.setHoveredItem(null, null)
@@ -1385,8 +1388,11 @@ private fun DeformerTreeItem(
 								}
 							}
 							.onPointerEvent(PointerEventType.Enter) {
-								hoveredSegmentId = segmentId
-								viewModel.setHoveredItem(layerId = null, deformerId = segmentId)
+								if (treeDragState.isPressed) return@onPointerEvent
+								if (hoveredSegmentId != segmentId) {
+									hoveredSegmentId = segmentId
+									viewModel.setHoveredItem(layerId = null, deformerId = segmentId)
+								}
 							}
 							.onPointerEvent(PointerEventType.Press) { event ->
 								if (event.button == PointerButton.Secondary) {
@@ -1677,6 +1683,7 @@ internal fun DrawableTreeItem(
 					}
 				}
 				.onPointerEvent(PointerEventType.Enter) {
+					if (treeDragState.isPressed) return@onPointerEvent
 					isHovered = true
 					meshPreviewHover?.value = rowCoords?.takeIf { it.isAttached && drawable.mesh != null }?.let {
 						MeshPreviewHover(drawable.id.raw, it.positionInRoot().y + it.size.height / 2f)
@@ -1684,6 +1691,7 @@ internal fun DrawableTreeItem(
 					viewModel.setHoveredItem(layerId = layerId, deformerId = null)
 				}
 				.onPointerEvent(PointerEventType.Exit) {
+					if (!isHovered) return@onPointerEvent
 					isHovered = false
 					if (meshPreviewHover?.value?.drawableId == drawable.id.raw) meshPreviewHover.value = null
 					viewModel.setHoveredItem(null, null)

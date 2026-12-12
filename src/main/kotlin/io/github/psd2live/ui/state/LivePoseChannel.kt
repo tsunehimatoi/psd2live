@@ -27,6 +27,8 @@ internal class LivePoseChannel {
 
 	@Volatile var liveActive: Boolean = false
 		private set
+	@Volatile var liveVersion: Long = 0L
+		private set
 	@Volatile var scrubVersion: Long = 0L
 		private set
 
@@ -115,8 +117,10 @@ internal class LivePoseChannel {
 			fallbackLive = live
 			val lp = livePresent
 			if (live.isEmpty()) {
+				val wasActive = liveActive
 				liveActive = false
 				lp.fill(0)
+				if (wasActive) liveVersion++
 				return
 			}
 			val table = slotTable
@@ -130,6 +134,7 @@ internal class LivePoseChannel {
 				}
 			}
 			liveActive = true
+			liveVersion++
 		}
 	}
 

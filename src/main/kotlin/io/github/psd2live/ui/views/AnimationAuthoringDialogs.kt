@@ -21,8 +21,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -33,6 +35,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,6 +47,7 @@ import io.github.psd2live.core.ParameterControlTarget
 import io.github.psd2live.core.ParameterController
 import io.github.psd2live.core.ParameterMotionRecording
 import io.github.psd2live.i18n.tr
+import io.github.psd2live.render.WindowGpu
 import io.github.psd2live.ui.components.CompactButton
 import io.github.psd2live.ui.components.CompactDropdown
 import io.github.psd2live.ui.components.CompactIconButton
@@ -58,8 +63,16 @@ import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.ui.utils.NativeFilePicker
 import kotlinx.coroutines.delay
 import io.github.psd2live.rig.model.Parameter
+import org.jetbrains.skia.Font as SkiaFont
+import org.jetbrains.skia.FontEdging as SkiaFontEdging
+import org.jetbrains.skia.Paint as SkiaPaint
+import org.jetbrains.skia.PaintMode as SkiaPaintMode
+import org.jetbrains.skia.Rect as SkiaRect
+import org.jetbrains.skia.TextLine as SkiaTextLine
 import java.nio.file.Path
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
 import kotlin.math.max
 
 internal object AnimationAuthoringDefaults {
@@ -139,16 +152,16 @@ private fun ControllerRecorderDialog(
 
 	var horizontalTargets by remember { mutableStateOf(initialAxes.first) }
 	var verticalTargets by remember { mutableStateOf(initialAxes.second) }
-	var padX by remember { mutableStateOf(0f) }
-	var padY by remember { mutableStateOf(0f) }
+	val live = remember { ControllerPadLiveState() }
 	var clipName by remember { mutableStateOf(tr("animation.controller.defaultTakeName")) }
 	var fps by remember { mutableStateOf(30) }
 	var recording by remember { mutableStateOf<ParameterMotionRecording?>(null) }
 	var recordingStartNanos by remember { mutableStateOf(0L) }
-	var elapsedSeconds by remember { mutableStateOf(0f) }
-	var sampleCount by remember { mutableStateOf(0) }
 	var errorText by remember { mutableStateOf<String?>(null) }
 	var busy by remember { mutableStateOf(false) }
+	val windowGpu = rememberWindowGpu()
+	val compositedPad = windowGpu != null && windowGpu.composited.value
+	val holePrefix = remember { "ctrlpad@${controllerPadHoleSeq.incrementAndGet()}" }
 
 	val activeController = remember(horizontalTargets, verticalTargets) {
 		runCatching {
@@ -157,33 +170,58 @@ private fun ControllerRecorderDialog(
 		}.getOrNull()
 	}
 	val latestController by rememberUpdatedState(activeController)
+	val latestRecording by rememberUpdatedState(recording)
+	val latestRecordingStartNanos by rememberUpdatedState(recordingStartNanos)
+	val latestComposited by rememberUpdatedState(compositedPad)
+
+	DisposableEffect(Unit) {
+		onDispose {
+			if (live.padScrubbing) {
+				live.padScrubbing = false
+				viewModel.endParameterScrub()
+			}
+		}
+	}
 
 	fun drivePad(nx: Float, ny: Float) {
 		val cx = nx.coerceIn(-1f, 1f)
 		val cy = ny.coerceIn(-1f, 1f)
-		padX = cx
-		padY = cy
-		val ctrl = latestController ?: return
-		viewModel.previewControllerPose(ctrl, cx, cy)
-		val rec = recording ?: return
-		val t = ((System.nanoTime() - recordingStartNanos) / 1_000_000_000.0).toFloat()
-			.coerceIn(0f, rec.maxDuration)
-		runCatching {
-			val posed = ctrl.pose(cx, cy, parameters)
-			rec.sample(t, posed)
-			elapsedSeconds = max(elapsedSeconds, t)
-			sampleCount++
-			errorText = null
-		}.onFailure { errorText = it.message }
+		live.padX = cx
+		live.padY = cy
+		val ctrl = latestController
+		if (ctrl != null) {
+			viewModel.previewControllerPose(ctrl, cx, cy)
+			val rec = latestRecording
+			if (rec != null) {
+				val t = ((System.nanoTime() - latestRecordingStartNanos) / 1_000_000_000.0).toFloat()
+					.coerceIn(0f, rec.maxDuration)
+				runCatching {
+					val posed = ctrl.pose(cx, cy, parameters)
+					rec.sample(t, posed)
+					live.elapsedSeconds = max(live.elapsedSeconds, t)
+					live.sampleCount++
+					if (errorText != null) errorText = null
+				}.onFailure { errorText = it.message }
+			}
+		}
+		live.notifyChanged(windowGpu, latestComposited)
 	}
 
-	LaunchedEffect(recording) {
+	LaunchedEffect(recording, windowGpu, compositedPad) {
 		val rec = recording ?: return@LaunchedEffect
-		while (recording === rec) {
-			val now = ((System.nanoTime() - recordingStartNanos) / 1_000_000_000.0).toFloat()
-			elapsedSeconds = now.coerceAtMost(rec.maxDuration)
-			if (now >= rec.maxDuration) break
-			delay(16L)
+		live.recordingActive = true
+		live.notifyChanged(windowGpu, compositedPad)
+		try {
+			while (recording === rec) {
+				val now = ((System.nanoTime() - recordingStartNanos) / 1_000_000_000.0).toFloat()
+				live.elapsedSeconds = now.coerceAtMost(rec.maxDuration)
+				live.notifyChanged(windowGpu, compositedPad)
+				if (now >= rec.maxDuration) break
+				if (compositedPad && windowGpu != null) windowGpu.awaitFrame() else delay(16L)
+			}
+		} finally {
+			live.recordingActive = false
+			live.notifyChanged(windowGpu, compositedPad)
 		}
 	}
 
@@ -201,24 +239,35 @@ private fun ControllerRecorderDialog(
 				return
 			}
 			recordingStartNanos = System.nanoTime()
-			elapsedSeconds = 0f
-			sampleCount = 0
+			live.elapsedSeconds = 0f
+			live.sampleCount = 0
+			live.recordingActive = true
 			recording = next
-			drivePad(padX, padY)
+			val posed = runCatching { ctrl.pose(live.padX, live.padY, parameters) }.getOrNull()
+			if (posed != null) {
+				runCatching {
+					next.sample(0f, posed)
+					live.sampleCount++
+				}.onFailure { errorText = it.message }
+			}
+			viewModel.previewControllerPose(ctrl, live.padX, live.padY)
+			live.notifyChanged(windowGpu, compositedPad)
 		} else {
 			val rec = recording ?: return
-			val duration = max(elapsedSeconds, 1f / fps).coerceIn(1f / fps, rec.maxDuration)
+			val duration = max(live.elapsedSeconds, 1f / fps).coerceIn(1f / fps, rec.maxDuration)
 			val id = viewModel.nextGeneratedMotionId()
 			val name = viewModel.uniqueGeneratedMotionName(clipName.ifBlank { tr("animation.controller.defaultTakeName") })
 			val built = try {
 				rec.finish(id, name, duration)
 			} catch (failure: Exception) {
 				recording = null
+				live.recordingActive = false
 				errorText = failure.message ?: tr("animation.controller.noChanges")
 				return
 			}
 			busy = true
 			recording = null
+			live.recordingActive = false
 			viewModel.commitGeneratedMotionClip(built) { failure ->
 				busy = false
 				if (failure == null) onDismiss() else errorText = failure
@@ -254,47 +303,131 @@ private fun ControllerRecorderDialog(
 			Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
 				val padColor = colors.panelElevated
 				val borderColor = if (recording != null) colors.error else colors.border
-				Box(
-					Modifier
-						.size(190.dp)
-						.clip(RoundedCornerShape(6.dp))
-						.background(padColor)
-						.border(1.5.dp, borderColor, RoundedCornerShape(6.dp))
-						.pointerInput(parameters, horizontalTargets, verticalTargets) {
-							detectTapGestures(onDoubleTap = { drivePad(0f, 0f) })
+				val padModifier = Modifier
+					.size(190.dp)
+					.clip(RoundedCornerShape(6.dp))
+					.background(padColor)
+					.border(1.5.dp, borderColor, RoundedCornerShape(6.dp))
+					.pointerInput(parameters, horizontalTargets, verticalTargets) {
+						detectTapGestures(onDoubleTap = { drivePad(0f, 0f) })
+					}
+					.pointerInput(parameters, horizontalTargets, verticalTargets) {
+						detectDragGestures(
+							onDragStart = { at ->
+								if (!live.padScrubbing) {
+									live.padScrubbing = true
+									viewModel.beginParameterScrub()
+								}
+								val nx = (at.x / size.width * 2f - 1f)
+								val ny = (1f - at.y / size.height * 2f)
+								drivePad(nx, ny)
+							},
+							onDrag = { change, _ ->
+								change.consume()
+								val nx = (change.position.x / size.width * 2f - 1f)
+								val ny = (1f - change.position.y / size.height * 2f)
+								drivePad(nx, ny)
+							},
+							onDragEnd = {
+								if (live.padScrubbing) {
+									live.padScrubbing = false
+									viewModel.endParameterScrub()
+								}
+							},
+							onDragCancel = {
+								if (live.padScrubbing) {
+									live.padScrubbing = false
+									viewModel.cancelParameterScrub()
+								}
+							},
+						)
+					}
+				Box(padModifier) {
+					val padBgArgb = padColor.toSkiaArgb()
+					val dividerArgb = colors.divider.toSkiaArgb()
+					val accentArgb = colors.accent.toSkiaArgb()
+					val recDotArgb = 0xFFE05252.toInt()
+					if (compositedPad && windowGpu != null) {
+						val padRes = remember { ControllerPadSkiaResources() }
+						fun paintPad(canvas: org.jetbrains.skia.Canvas, w: Float, h: Float, d: Float, fillBg: Boolean) {
+							if (fillBg) {
+								padRes.fillPaint.color = padBgArgb
+								canvas.drawRect(SkiaRect.makeWH(w, h), padRes.fillPaint)
+							}
+							val cx = w * 0.5f
+							val cy = h * 0.5f
+							padRes.strokePaint.color = dividerArgb
+							padRes.strokePaint.strokeWidth = 1f
+							canvas.drawLine(cx, 0f, cx, h, padRes.strokePaint)
+							canvas.drawLine(0f, cy, w, cy, padRes.strokePaint)
+							val px = ((live.padX + 1f) * 0.5f) * w
+							val py = ((1f - live.padY) * 0.5f) * h
+							val r = 7f * d
+							padRes.fillPaint.color = if (live.recordingActive) recDotArgb else accentArgb
+							canvas.drawCircle(px, py, r, padRes.fillPaint)
+							padRes.strokePaint.color = 0xFFFFFFFF.toInt()
+							padRes.strokePaint.strokeWidth = 1.5f * d
+							canvas.drawCircle(px, py, r, padRes.strokePaint)
 						}
-						.pointerInput(parameters, horizontalTargets, verticalTargets) {
-							detectDragGestures(
-								onDragStart = { at ->
-									val nx = (at.x / size.width * 2f - 1f)
-									val ny = (1f - at.y / size.height * 2f)
-									drivePad(nx, ny)
-								},
-								onDrag = { change, _ ->
-									change.consume()
-									val nx = (change.position.x / size.width * 2f - 1f)
-									val ny = (1f - change.position.y / size.height * 2f)
-									drivePad(nx, ny)
-								},
-							)
-						},
-				) {
-					Canvas(Modifier.matchParentSize()) {
-						val cx = size.width * 0.5f
-						val cy = size.height * 0.5f
-						drawLine(colors.divider, Offset(cx, 0f), Offset(cx, size.height), 1f)
-						drawLine(colors.divider, Offset(0f, cy), Offset(size.width, cy), 1f)
-						val px = ((padX + 1f) * 0.5f) * size.width
-						val py = ((1f - padY) * 0.5f) * size.height
-						drawCircle(if (recording != null) Color(0xFFE05252) else colors.accent, radius = 7.dp.toPx(), center = Offset(px, py))
-						drawCircle(Color.White, radius = 7.dp.toPx(), center = Offset(px, py), style = Stroke(1.5.dp.toPx()))
+						LiveCompositedHole(
+							modifier = Modifier.matchParentSize().padding(2.dp),
+							gpu = windowGpu,
+							viewId = "$holePrefix:pad",
+							enabled = true,
+							closeables = padRes,
+							onFallbackDraw = {
+								val tick = live.fallbackVersion
+								if (tick < 0L) return@LiveCompositedHole
+								drawIntoCanvas { c -> paintPad(c.nativeCanvas, size.width, size.height, density, fillBg = false) }
+							},
+							onSkiaDraw = { c, w, h, d, _ -> paintPad(c, w, h, d, fillBg = true) },
+						)
+					} else {
+						Canvas(Modifier.matchParentSize()) {
+							val tick = live.fallbackVersion
+							if (tick < 0L) return@Canvas
+							val cx = size.width * 0.5f
+							val cy = size.height * 0.5f
+							drawLine(colors.divider, Offset(cx, 0f), Offset(cx, size.height), 1f)
+							drawLine(colors.divider, Offset(0f, cy), Offset(size.width, cy), 1f)
+							val px = ((live.padX + 1f) * 0.5f) * size.width
+							val py = ((1f - live.padY) * 0.5f) * size.height
+							drawCircle(if (recording != null) Color(0xFFE05252) else colors.accent, radius = 7.dp.toPx(), center = Offset(px, py))
+							drawCircle(Color.White, radius = 7.dp.toPx(), center = Offset(px, py), style = Stroke(1.5.dp.toPx()))
+						}
 					}
 				}
-				Text(
-					String.format(Locale.US, "X %.2f  Y %.2f  ·  %.2fs (%d)", padX, padY, elapsedSeconds, sampleCount),
-					style = typography.monoSmall,
-					color = if (recording != null) colors.error else colors.textMuted,
-				)
+				if (compositedPad && windowGpu != null) {
+					val readoutRes = remember { ControllerReadoutSkiaResources() }
+					val bgArgb = colors.panelElevated.toSkiaArgb()
+					val textArgb = (if (recording != null) colors.error else colors.textMuted).toSkiaArgb()
+					LiveCompositedHole(
+						modifier = Modifier.width(190.dp).height(16.dp),
+						gpu = windowGpu,
+						viewId = "$holePrefix:readout",
+						enabled = true,
+						closeables = readoutRes,
+						onFallbackDraw = {
+							val tick = live.fallbackVersion
+							if (tick < 0L) return@LiveCompositedHole
+							drawIntoCanvas { c ->
+								readoutRes.draw(c.nativeCanvas, live.formatReadout(), textArgb, bgArgb, size.width, size.height, density, fontScale, fillBg = false)
+							}
+						},
+						onSkiaDraw = { c, w, h, d, fs ->
+							readoutRes.draw(c, live.formatReadout(), textArgb, bgArgb, w, h, d, fs, fillBg = true)
+						},
+					)
+				} else {
+					val tick = live.fallbackVersion
+					if (tick >= 0L) {
+						Text(
+							live.formatReadout(),
+							style = typography.monoSmall,
+							color = if (recording != null) colors.error else colors.textMuted,
+						)
+					}
+				}
 				CompactButton(tr("animation.controller.center"), onClick = { drivePad(0f, 0f) }, enabled = !busy, height = 22.dp)
 			}
 
@@ -599,5 +732,105 @@ private fun BakeLipSyncDialog(
 				step = 0.5, decimals = 1, enabled = !busy, modifier = Modifier.weight(1f), height = 24.dp)
 		}
 		if (errorText != null) Text(errorText.orEmpty(), style = typography.caption, color = colors.error)
+	}
+}
+
+private val controllerPadHoleSeq = AtomicLong(0L)
+
+private class ControllerPadLiveState {
+	@Volatile var padX: Float = 0f
+	@Volatile var padY: Float = 0f
+	@Volatile var elapsedSeconds: Float = 0f
+	@Volatile var sampleCount: Int = 0
+	@Volatile var recordingActive: Boolean = false
+	@Volatile var padScrubbing: Boolean = false
+	var fallbackVersion: Long by mutableLongStateOf(0L)
+		private set
+
+	fun notifyChanged(gpu: WindowGpu?, composited: Boolean) {
+		if (composited && gpu != null) gpu.requestRedraw()
+		else fallbackVersion++
+	}
+
+	fun formatReadout(): String =
+		String.format(Locale.US, "X %.2f  Y %.2f  ·  %.2fs (%d)", padX, padY, elapsedSeconds, sampleCount)
+}
+
+private class ControllerPadSkiaResources : AutoCloseable {
+	val fillPaint = SkiaPaint().apply { isAntiAlias = true }
+	val strokePaint = SkiaPaint().apply {
+		isAntiAlias = true
+		mode = SkiaPaintMode.STROKE
+	}
+
+	override fun close() {
+		fillPaint.close()
+		strokePaint.close()
+	}
+}
+
+private class ControllerReadoutSkiaResources : AutoCloseable {
+	private val bgPaint = SkiaPaint().apply { isAntiAlias = false }
+	private val textPaint = SkiaPaint().apply { isAntiAlias = true }
+	private var font: SkiaFont? = null
+	private var fontSizePx: Float = -1f
+	private var baselineOffset: Float = 0f
+	private var lastText: String? = null
+	private var textLine: SkiaTextLine? = null
+
+	fun draw(
+		canvas: org.jetbrains.skia.Canvas,
+		text: String,
+		colorArgb: Int,
+		bgArgb: Int,
+		width: Float,
+		height: Float,
+		density: Float,
+		fontScale: Float,
+		fillBg: Boolean,
+	) {
+		if (fillBg) {
+			bgPaint.color = bgArgb
+			canvas.drawRect(SkiaRect.makeWH(width, height), bgPaint)
+		}
+		val targetPx = 10f * density * fontScale
+		val f = ensureFont(targetPx)
+		if (text != lastText || textLine == null) {
+			textLine?.close()
+			textLine = SkiaTextLine.make(text, f)
+			lastText = text
+		}
+		val line = textLine ?: return
+		textPaint.color = colorArgb
+		val x = ((width - line.width) * 0.5f).coerceAtLeast(0f)
+		val y = height * 0.5f + baselineOffset
+		canvas.drawTextLine(line, x, y, textPaint)
+	}
+
+	private fun ensureFont(sizePx: Float): SkiaFont {
+		val existing = font
+		if (existing != null && abs(sizePx - fontSizePx) < 0.05f) return existing
+		existing?.close()
+		val created = SkiaFont(LiveSkiaFonts.monospaceTypeface, sizePx).apply {
+			edging = SkiaFontEdging.SUBPIXEL_ANTI_ALIAS
+			isSubpixel = true
+		}
+		val metrics = created.metrics
+		baselineOffset = -(metrics.ascent + metrics.descent) * 0.5f
+		font = created
+		fontSizePx = sizePx
+		textLine?.close()
+		textLine = null
+		lastText = null
+		return created
+	}
+
+	override fun close() {
+		textLine?.close()
+		textLine = null
+		font?.close()
+		font = null
+		textPaint.close()
+		bgPaint.close()
 	}
 }

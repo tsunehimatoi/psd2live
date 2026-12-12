@@ -40,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -160,7 +161,9 @@ internal fun AnimationEditorView(state: PSD2LiveState, viewModel: PSD2LiveViewMo
 	val colors = LocalToolColors.current
 	val editor = viewModel.motionEditor
 	val clip = viewModel.editingMotionClip(state)
-	val parameters = state.previewModel?.rig?.puppet?.parameters.orEmpty()
+	val puppet = state.previewModel?.rig?.puppet
+	val parameters = puppet?.parameters.orEmpty()
+	val keyMarks = remember(puppet) { puppet?.parameterKeyMarks().orEmpty() }
 	val windowGpu = rememberWindowGpu()
 	val compositedPanel = windowGpu != null && windowGpu.composited.value
 	val holePrefix = remember { "anim@${timelineHolePanelSeq.incrementAndGet()}" }
@@ -191,7 +194,7 @@ internal fun AnimationEditorView(state: PSD2LiveState, viewModel: PSD2LiveViewMo
 		var trackWidth by remember { mutableStateOf(200f) }
 		val density = LocalDensity.current
 		Row(Modifier.weight(1f).fillMaxWidth()) {
-			TrackList(viewModel, clip, rows, aids, bookmarks.toSet(), seams, parameters, trackScroll, windowGpu, holePrefix, Modifier.width(trackWidth.dp).fillMaxHeight())
+			TrackList(viewModel, clip, rows, aids, bookmarks.toSet(), seams, parameters, keyMarks, trackScroll, windowGpu, holePrefix, Modifier.width(trackWidth.dp).fillMaxHeight())
 			Box(
 				Modifier.width(4.dp).fillMaxHeight().background(colors.divider)
 					.pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(Cursor.E_RESIZE_CURSOR)))
@@ -202,7 +205,7 @@ internal fun AnimationEditorView(state: PSD2LiveState, viewModel: PSD2LiveViewMo
 						}
 					},
 			)
-			Timeline(viewModel, clip, rows, aids, seams, parameters, trackScroll, windowGpu, holePrefix, Modifier.weight(1f).fillMaxHeight())
+			Timeline(viewModel, clip, rows, aids, seams, parameters, keyMarks, trackScroll, windowGpu, holePrefix, Modifier.weight(1f).fillMaxHeight())
 		}
 		KeyInspector(viewModel, clip, parameters, state.keymap)
 		// An undo can leave the selection pointing at keys that are gone.
@@ -286,7 +289,7 @@ private fun EditorToolbar(
 				OnionSkinControl(state, viewModel, null)
 				return@Row
 			}
-			if (editor.playing && windowGpu != null && windowGpu.composited.value) {
+			if ((editor.playing || editor.scrubbing) && windowGpu != null && windowGpu.composited.value) {
 				LivePlayheadSpinnerBox(
 					readPlayhead = { editor.livePlayhead },
 					duration = clip.duration,
@@ -545,6 +548,7 @@ private fun TrackList(
 	bookmarks: Set<String>,
 	seams: Set<String>,
 	parameters: List<io.github.psd2live.rig.model.Parameter>,
+	keyMarks: Map<io.github.psd2live.rig.model.ParameterId, io.github.psd2live.ui.ParameterKeyMarks>,
 	scroll: androidx.compose.foundation.ScrollState,
 	windowGpu: WindowGpu?,
 	holePrefix: String,
@@ -581,6 +585,7 @@ private fun TrackList(
 			val colorIndex = clip.curves.withIndex().associate { it.value.parameterId to it.index }
 			rows.forEachIndexed { row, curve ->
 				TrackRow(viewModel, clip, curve, row, colorIndex[curve.parameterId] ?: row, byId[curve.parameterId],
+					keyMarks[io.github.psd2live.rig.model.ParameterId(curve.parameterId)]?.allKeys.orEmpty(),
 					TrackAids(curve.parameterId in bookmarks, curve.parameterId in aids.shy, aids.frozen[curve.parameterId], curve.parameterId in seams),
 					windowGpu, holePrefix)
 			}
@@ -607,6 +612,7 @@ private fun TrackRow(
 	row: Int,
 	index: Int,
 	parameter: io.github.psd2live.rig.model.Parameter?,
+	marks: List<Float>,
 	trackAids: TrackAids,
 	windowGpu: WindowGpu?,
 	holePrefix: String,
@@ -638,11 +644,6 @@ private fun TrackRow(
 		horizontalArrangement = Arrangement.spacedBy(5.dp),
 	) {
 		Box(Modifier.size(7.dp).clip(CircleShape).background(motionCurveColor(index)))
-        val currentState by viewModel.uiState
-        val puppet = currentState.previewModel?.rig?.puppet
-        val marks = remember(puppet, curve.parameterId) {
-            puppet?.parameterKeyMarks()?.get(io.github.psd2live.rig.model.ParameterId(curve.parameterId))?.allKeys.orEmpty()
-        }
         if (parameter != null && marks.isNotEmpty()) Canvas(Modifier.width(36.dp).height(12.dp)) {
             drawLine(colors.textMuted, Offset(0f, size.height / 2), Offset(size.width, size.height / 2))
             for (value in marks) {
@@ -677,14 +678,18 @@ private fun TrackRow(
 				closeables = resources,
 				onFallbackDraw = {
 					drawIntoCanvas { canvas ->
-						val v = latestFrozen ?: MotionClips.sample(latestCurve, editor.livePlayhead.coerceIn(0f, latestClip.duration))
+						val activeClip = editor.effectiveClip(latestClip)
+						val activeCurve = if (activeClip === latestClip) latestCurve else activeClip.curve(latestCurve.parameterId) ?: latestCurve
+						val v = latestFrozen ?: MotionClips.sample(activeCurve, editor.livePlayhead.coerceIn(0f, activeClip.duration))
 						resources.painter.draw(canvas.nativeCanvas, v, textColorArgb, 0f, size.width, size.height, density, fontScale)
 					}
 				},
 				onSkiaDraw = { canvas, w, h, d, fs ->
 					resources.bgPaint.color = rowBgArgb
 					canvas.drawRect(SkiaRect.makeWH(w, h), resources.bgPaint)
-					val v = latestFrozen ?: MotionClips.sample(latestCurve, editor.livePlayhead.coerceIn(0f, latestClip.duration))
+					val activeClip = editor.effectiveClip(latestClip)
+					val activeCurve = if (activeClip === latestClip) latestCurve else activeClip.curve(latestCurve.parameterId) ?: latestCurve
+					val v = latestFrozen ?: MotionClips.sample(activeCurve, editor.livePlayhead.coerceIn(0f, activeClip.duration))
 					resources.painter.draw(canvas, v, textColorArgb, 0f, w, h, d, fs)
 				},
 			)
@@ -777,6 +782,7 @@ private fun Timeline(
 	aids: MotionTimelineAids,
 	seams: Set<String>,
 	parameters: List<io.github.psd2live.rig.model.Parameter>,
+	keyMarks: Map<io.github.psd2live.rig.model.ParameterId, io.github.psd2live.ui.ParameterKeyMarks>,
 	trackScroll: androidx.compose.foundation.ScrollState,
 	windowGpu: WindowGpu?,
 	holePrefix: String,
@@ -789,64 +795,81 @@ private fun Timeline(
 	val textMeasurer = rememberTextMeasurer()
 	val focusRequester = remember { FocusRequester() }
 	val ranges = remember(parameters) { parameters.associate { it.id.raw to it.min..it.max } }
-    val currentState by viewModel.uiState
-        val puppet = currentState.previewModel?.rig?.puppet
-    val keyMarks = remember(puppet) { puppet?.parameterKeyMarks().orEmpty() }
+	val compositedTimeline = windowGpu != null && windowGpu.composited.value
 
 	BoxWithConstraints(modifier.background(colors.inputBackground).clip(RoundedCornerShape(0.dp))) {
 		val widthPx = constraints.maxWidth.toFloat()
 		val heightPx = constraints.maxHeight.toFloat()
 		val rulerPx = with(density) { RULER_HEIGHT.toPx() }
 		val rowPx = with(density) { ROW_HEIGHT.toPx() }
-		var viewport by remember(clip.id) { mutableStateOf(TimelineViewport.fit(clip.duration, widthPx)) }
-		var valueViewport by remember(clip.id) { mutableStateOf(ValueViewport()) }
-		var box by remember { mutableStateOf<Pair<Offset, Offset>?>(null) }
-		LaunchedEffect(clip.id, widthPx > 0f) { if (widthPx > 0f) viewport = TimelineViewport.fit(clip.duration, widthPx) }
+		val live = remember(clip.id) { TimelineLiveState(TimelineViewport.fit(clip.duration, widthPx)) }
+		LaunchedEffect(clip.id, widthPx > 0f) {
+			if (widthPx > 0f) {
+				live.viewport = TimelineViewport.fit(clip.duration, widthPx)
+				live.notifyChanged(windowGpu, compositedTimeline)
+			}
+		}
 
 		val curvesMode = editor.view == MotionEditorView.CURVES
-		val curveIndex = clip.curves.withIndex().associate { it.value.parameterId to it.index }
 		val visibleCurves = if (curvesMode) {
 			editor.focusedCurve?.let { id -> rows.filter { it.parameterId == id } }?.ifEmpty { null } ?: rows
 		} else rows
 		val plotTop = rulerPx
 		val plotHeight = (heightPx - rulerPx).coerceAtLeast(1f)
 		val frozen = aids.frozen
-		var markerDrag by remember(clip.id) { mutableStateOf<TimelineMarker?>(null) }
-		var loopEndDrag by remember(clip.id) { mutableStateOf<Float?>(null) }
 		var editingMarker by remember(clip.id) { mutableStateOf<TimelineMarker?>(null) }
-		val markers = aids.markers.map { marker -> markerDrag?.takeIf { it.id == marker.id } ?: marker }
+
+		fun projectRows(activeClip: MotionClip, baseClip: MotionClip, baseRows: List<MotionCurve>): List<MotionCurve> {
+			if (activeClip === baseClip) return baseRows
+			val byParam = activeClip.curves.associateBy { it.parameterId }
+			return baseRows.map { byParam[it.parameterId] ?: it }
+		}
 
 		// A frozen track's keys stay where they are: they cannot be picked.
-		fun keyPoints(): List<Pair<MotionKeyRef, Offset>> = if (curvesMode) {
-			visibleCurves.filter { it.parameterId !in frozen }.flatMap { curve ->
+		fun computeKeyPoints(
+			vp: TimelineViewport,
+			vvp: ValueViewport,
+			activeRows: List<MotionCurve>,
+			activeVisible: List<MotionCurve>,
+			frozenMap: Map<String, Float>,
+			inCurvesMode: Boolean,
+		): List<Pair<MotionKeyRef, Offset>> = if (inCurvesMode) {
+			activeVisible.filter { it.parameterId !in frozenMap }.flatMap { curve ->
 				val range = ranges[curve.parameterId]
 				curve.keys.map { key ->
 					MotionKeyRef(curve.parameterId, key.time) to Offset(
-						viewport.x(key.time),
-						valueViewport.y(MotionTimelineGeometry.normalize(key.value, range), plotTop, plotHeight),
+						vp.x(key.time),
+						vvp.y(MotionTimelineGeometry.normalize(key.value, range), plotTop, plotHeight),
 					)
 				}
 			}
 		} else {
-			rows.flatMapIndexed { index, curve ->
-				if (curve.parameterId in frozen) return@flatMapIndexed emptyList()
+			activeRows.flatMapIndexed { index, curve ->
+				if (curve.parameterId in frozenMap) return@flatMapIndexed emptyList()
 				val y = rulerPx + index * rowPx + rowPx / 2f - trackScroll.value
-				curve.keys.map { key -> MotionKeyRef(curve.parameterId, key.time) to Offset(viewport.x(key.time), y) }
+				curve.keys.map { key -> MotionKeyRef(curve.parameterId, key.time) to Offset(vp.x(key.time), y) }
 			}
 		}
 
 		/** Bezier handles of the selected keys, as (ref, outgoing) to position. */
-		fun handlePoints(): List<Pair<Pair<MotionKeyRef, Boolean>, Offset>> {
-			if (!curvesMode) return emptyList()
-			return visibleCurves.filter { it.parameterId !in frozen }.flatMap { curve ->
+		fun computeHandlePoints(
+			vp: TimelineViewport,
+			vvp: ValueViewport,
+			activeVisible: List<MotionCurve>,
+			frozenMap: Map<String, Float>,
+			selection: Set<MotionKeyRef>,
+			inCurvesMode: Boolean,
+		): List<Pair<Pair<MotionKeyRef, Boolean>, Offset>> {
+			if (!inCurvesMode) return emptyList()
+			return activeVisible.filter { it.parameterId !in frozenMap }.flatMap { curve ->
 				val range = ranges[curve.parameterId]
 				fun point(time: Float, value: Float) = Offset(
-					viewport.x(time),
-					valueViewport.y(MotionTimelineGeometry.normalize(value, range), plotTop, plotHeight),
+					vp.x(time),
+					vvp.y(MotionTimelineGeometry.normalize(value, range), plotTop, plotHeight),
 				)
 				curve.keys.withIndex().flatMap { (i, key) ->
 					val ref = MotionKeyRef(curve.parameterId, key.time)
-					if (editor.selection.none { it == ref || (it.parameterId == ref.parameterId && it.matches(key)) }) return@flatMap emptyList()
+					if (selection.none { it == ref || (it.parameterId == ref.parameterId && it.matches(key)) }) return@flatMap emptyList()
 					buildList {
 						val next = curve.keys.getOrNull(i + 1)
 						if (next != null && key.interpolation == MotionInterpolation.BEZIER) {
@@ -864,26 +887,31 @@ private fun Timeline(
 		}
 
 		val latestClip by rememberUpdatedState(clip)
-		val latestViewport by rememberUpdatedState(viewport)
-		val latestValueViewport by rememberUpdatedState(valueViewport)
-		val latestKeyPoints by rememberUpdatedState(keyPoints())
-		val latestHandles by rememberUpdatedState(handlePoints())
 		val latestCurvesMode by rememberUpdatedState(curvesMode)
 		val latestVisible by rememberUpdatedState(visibleCurves)
 		val latestRows by rememberUpdatedState(rows)
+		val latestAids by rememberUpdatedState(aids)
+		val latestSeams by rememberUpdatedState(seams)
+		val latestParameters by rememberUpdatedState(parameters)
+		val latestKeyMarks by rememberUpdatedState(keyMarks)
+		val latestColors by rememberUpdatedState(colors)
 		val latestFrozen by rememberUpdatedState(frozen)
 		val latestMarkers by rememberUpdatedState(aids.markers)
+		val latestComposited by rememberUpdatedState(compositedTimeline)
 		var lastClickNanos by remember { mutableStateOf(0L) }
 		var lastClickPosition by remember { mutableStateOf(Offset.Zero) }
 
 		fun snapTime(time: Float) = MotionTimelineGeometry.snap(time, latestClip.fps, editor.snapToFrames)
 
 		fun fitView() {
-			viewport = TimelineViewport.fit(latestClip.duration, widthPx)
+			live.viewport = TimelineViewport.fit(latestClip.duration, widthPx)
 			if (latestCurvesMode) {
-				val chosen = MotionKeyEditsView.selectedOrAll(latestClip, editor.selection, latestVisible)
-				valueViewport = ValueViewport.fit(chosen.map { (id, value) -> MotionTimelineGeometry.normalize(value, ranges[id]) })
+				val activeClip = editor.effectiveClip(latestClip)
+				val activeVisible = projectRows(activeClip, latestClip, latestVisible)
+				val chosen = MotionKeyEditsView.selectedOrAll(activeClip, editor.effectiveSelection(), activeVisible)
+				live.valueViewport = ValueViewport.fit(chosen.map { (id, value) -> MotionTimelineGeometry.normalize(value, ranges[id]) })
 			}
+			live.notifyChanged(windowGpu, latestComposited)
 		}
 
 		// The timeline's commands, from a key, a wheel notch or a button click; all of them rebindable in
@@ -949,17 +977,24 @@ private fun Timeline(
 					mods.isCtrlPressed || mods.isMetaPressed -> {
 						val factor = if (delta < 0) 1.15f else 1f / 1.15f
 						if (mods.isShiftPressed && latestCurvesMode) {
-							val anchor = latestValueViewport.normalized(change.position.y, plotTop, plotHeight)
-							valueViewport = latestValueViewport.zoomed(factor, anchor)
-						} else viewport = latestViewport.zoomed(factor, change.position.x)
+							val anchor = live.valueViewport.normalized(change.position.y, plotTop, plotHeight)
+							live.valueViewport = live.valueViewport.zoomed(factor, anchor)
+						} else live.viewport = live.viewport.zoomed(factor, change.position.x)
+						live.notifyChanged(windowGpu, latestComposited)
 					}
-					mods.isShiftPressed || change.scrollDelta.x != 0f ->
-						viewport = latestViewport.panned((if (change.scrollDelta.x != 0f) change.scrollDelta.x else delta) * 40f)
+					mods.isShiftPressed || change.scrollDelta.x != 0f -> {
+						live.viewport = live.viewport.panned((if (change.scrollDelta.x != 0f) change.scrollDelta.x else delta) * 40f)
+						live.notifyChanged(windowGpu, latestComposited)
+					}
 					latestCurvesMode -> {
-						val shift = delta * 24f * latestValueViewport.perPixel(plotHeight)
-						valueViewport = ValueViewport(latestValueViewport.low - shift, latestValueViewport.high - shift)
+						val shift = delta * 24f * live.valueViewport.perPixel(plotHeight)
+						live.valueViewport = ValueViewport(live.valueViewport.low - shift, live.valueViewport.high - shift)
+						live.notifyChanged(windowGpu, latestComposited)
 					}
-					else -> trackScroll.dispatchRawDelta(delta * 40f)
+					else -> {
+						trackScroll.dispatchRawDelta(delta * 40f)
+						live.notifyChanged(windowGpu, latestComposited)
+					}
 				}
 				change.consume()
 			}
@@ -972,31 +1007,38 @@ private fun Timeline(
 					val toggle = mods.isCtrlPressed || mods.isMetaPressed
 					val start = down.position
 					val slop = viewConfiguration.touchSlop
+					val clipAtPress = latestClip
+					val activeClipAtPress = editor.effectiveClip(clipAtPress)
+					val activeRowsAtPress = projectRows(activeClipAtPress, clipAtPress, latestRows)
+					val activeVisibleAtPress = projectRows(activeClipAtPress, clipAtPress, latestVisible)
+					val viewportAtPress = live.viewport
+					val valueAtPress = live.valueViewport
+					val keyPointsAtPress = computeKeyPoints(viewportAtPress, valueAtPress, activeRowsAtPress, activeVisibleAtPress, latestFrozen, latestCurvesMode)
+					val handlesAtPress = computeHandlePoints(viewportAtPress, valueAtPress, activeVisibleAtPress, latestFrozen, editor.effectiveSelection(), latestCurvesMode)
 					val press = when {
 						start.y < rulerPx -> {
-							val vp = latestViewport
 							val reach = 5.dp.toPx()
-							val marker = latestMarkers.filter { kotlin.math.abs(vp.x(it.time) - start.x) <= reach }
-								.minByOrNull { kotlin.math.abs(vp.x(it.time) - start.x) }
+							val marker = latestMarkers.filter { kotlin.math.abs(viewportAtPress.x(it.time) - start.x) <= reach }
+								.minByOrNull { kotlin.math.abs(viewportAtPress.x(it.time) - start.x) }
 							when {
 								marker != null -> TimelinePress.Marker(marker)
-								kotlin.math.abs(vp.x(latestClip.duration) - start.x) <= reach -> TimelinePress.LoopEnd
+								kotlin.math.abs(viewportAtPress.x(clipAtPress.duration) - start.x) <= reach -> TimelinePress.LoopEnd
 								else -> TimelinePress.Ruler
 							}
 						}
-						else -> MotionTimelineGeometry.hit(latestHandles, start, 7.dp.toPx())
+						else -> MotionTimelineGeometry.hit(handlesAtPress, start, 7.dp.toPx())
 							?.let { (ref, outgoing) -> TimelinePress.Handle(ref, outgoing) }
-							?: MotionTimelineGeometry.hit(latestKeyPoints, start, 7.dp.toPx())?.let { TimelinePress.Key(it) }
+							?: MotionTimelineGeometry.hit(keyPointsAtPress, start, 7.dp.toPx())?.let { TimelinePress.Key(it) }
 							?: TimelinePress.Empty
 					}
-					val clipAtPress = latestClip
-					val viewportAtPress = latestViewport
-					val valueAtPress = latestValueViewport
 					var dragging = false
 					var anchorTime = 0f
 
 					when (press) {
-						TimelinePress.Ruler -> viewModel.setMotionPlayhead(snapTime(viewportAtPress.time(start.x)))
+						TimelinePress.Ruler -> {
+							viewModel.beginMotionPlayheadScrub()
+							viewModel.scrubMotionPlayhead(snapTime(viewportAtPress.time(start.x)))
+						}
 						is TimelinePress.Key -> {
 							anchorTime = press.ref.time
 							val selected = editor.selection.any { it.parameterId == press.ref.parameterId && it.time == press.ref.time }
@@ -1029,7 +1071,7 @@ private fun Timeline(
 						if (!dragging && press != TimelinePress.Ruler) continue
 						change.consume()
 						when (press) {
-							TimelinePress.Ruler -> viewModel.setMotionPlayhead(snapTime(viewportAtPress.time(position.x)))
+							TimelinePress.Ruler -> viewModel.scrubMotionPlayhead(snapTime(viewportAtPress.time(position.x)))
 							is TimelinePress.Key -> if (!toggle) {
 								val dt = snapTime(anchorTime + (position.x - start.x) / viewportAtPress.pxPerSecond) - anchorTime
 								val dv = if (latestCurvesMode) -(position.y - start.y) * valueAtPress.perPixel(plotHeight) else 0f
@@ -1047,10 +1089,20 @@ private fun Timeline(
 								val x = if (press.outgoing) (time - key.time) / span else (key.time - time) / span
 								viewModel.dragMotionHandle(press.ref, press.outgoing, MotionHandle(x.coerceIn(0f, 1f), value - key.value))
 							}
-							TimelinePress.Empty -> box = start to position
-							is TimelinePress.Marker -> markerDrag = press.marker.copy(
-								time = snapTime(viewportAtPress.time(position.x)).coerceIn(0f, clipAtPress.duration))
-							TimelinePress.LoopEnd -> loopEndDrag = snapTime(viewportAtPress.time(position.x)).coerceIn(0.1f, 600f)
+							TimelinePress.Empty -> {
+								live.box = start to position
+								live.notifyChanged(windowGpu, latestComposited)
+							}
+							is TimelinePress.Marker -> {
+								live.markerDrag = press.marker.copy(
+									time = snapTime(viewportAtPress.time(position.x)).coerceIn(0f, clipAtPress.duration),
+								)
+								live.notifyChanged(windowGpu, latestComposited)
+							}
+							TimelinePress.LoopEnd -> {
+								live.loopEndDrag = snapTime(viewportAtPress.time(position.x)).coerceIn(0.1f, 600f)
+								live.notifyChanged(windowGpu, latestComposited)
+							}
 						}
 					}
 
@@ -1060,10 +1112,11 @@ private fun Timeline(
 						is TimelinePress.Key, is TimelinePress.Handle -> if (dragging) viewModel.endMotionKeyDrag()
 							else if (press is TimelinePress.Key && !toggle && !additive) editor.selection = setOf(press.ref)
 						TimelinePress.Empty -> {
-							val area = box
-							box = null
+							val area = live.box
 							if (area != null) {
-								val picked = MotionTimelineGeometry.boxSelect(latestKeyPoints, area.first, area.second)
+								live.box = null
+								live.notifyChanged(windowGpu, latestComposited)
+								val picked = MotionTimelineGeometry.boxSelect(keyPointsAtPress, area.first, area.second)
 								editor.selection = if (additive || toggle) editor.selection + picked else picked
 							} else {
 								val now = System.nanoTime()
@@ -1090,8 +1143,9 @@ private fun Timeline(
 						}
 						TimelinePress.Ruler -> Unit
 						is TimelinePress.Marker -> {
-							val moved = markerDrag
-							markerDrag = null
+							val moved = live.markerDrag
+							live.markerDrag = null
+							live.notifyChanged(windowGpu, latestComposited)
 							if (dragging && moved != null) viewModel.updateMotionMarker(moved)
 							else {
 								viewModel.setMotionPlayhead(press.marker.time)
@@ -1099,61 +1153,87 @@ private fun Timeline(
 							}
 						}
 						TimelinePress.LoopEnd -> {
-							val length = loopEndDrag
-							loopEndDrag = null
+							val length = live.loopEndDrag
+							live.loopEndDrag = null
+							live.notifyChanged(windowGpu, latestComposited)
 							if (dragging && length != null && length != clipAtPress.duration)
 								viewModel.updateMotionClipProperties(clipAtPress.id) { it.copy(duration = length) }
 						}
 					}
 					} finally {
+						if (press == TimelinePress.Ruler) viewModel.endMotionPlayheadScrub()
 						viewModel.cancelMotionKeyDrag()
-						box = null
-						markerDrag = null
-						loopEndDrag = null
+						val clearedOverlay = live.box != null || live.markerDrag != null || live.loopEndDrag != null
+						live.box = null
+						live.markerDrag = null
+						live.loopEndDrag = null
+						if (clearedOverlay) live.notifyChanged(windowGpu, latestComposited)
 					}
 				}
 			}
 
-		fun DrawScope.drawTimelineStaticLayer() {
-			val vp = viewport
-			val endX = vp.x(loopEndDrag ?: clip.duration)
+		fun DrawScope.drawTimelineStaticLayer(
+			activeClip: MotionClip,
+			activeRows: List<MotionCurve>,
+			activeAids: MotionTimelineAids,
+			activeSeams: Set<String>,
+			vp: TimelineViewport,
+			vvp: ValueViewport,
+			activeSelection: Set<MotionKeyRef>,
+			focusedCurve: String?,
+			inCurvesMode: Boolean,
+			scrollY: Float,
+			activeBox: Pair<Offset, Offset>?,
+			activeMarkerDrag: TimelineMarker?,
+			activeLoopEndDrag: Float?,
+			activeParameters: List<io.github.psd2live.rig.model.Parameter>,
+			activeKeyMarks: Map<io.github.psd2live.rig.model.ParameterId, io.github.psd2live.ui.ParameterKeyMarks>,
+			drawColors: io.github.psd2live.ui.theme.ToolColors,
+		) {
+			val activeVisible = if (inCurvesMode) {
+				focusedCurve?.let { id -> activeRows.filter { it.parameterId == id } }?.ifEmpty { null } ?: activeRows
+			} else activeRows
+			val curveIdx = activeClip.curves.withIndex().associate { it.value.parameterId to it.index }
+			val activeFrozen = activeAids.frozen
+			val activeMarkers = activeAids.markers.map { marker -> activeMarkerDrag?.takeIf { it.id == marker.id } ?: marker }
+			val endX = vp.x(activeLoopEndDrag ?: activeClip.duration)
 			val zeroX = vp.x(0f)
 			// Outside the clip's span.
-			if (zeroX > 0f) drawRect(colors.windowBackground.copy(alpha = 0.55f), Offset(0f, rulerPx), Size(zeroX, size.height))
-			if (endX < size.width) drawRect(colors.windowBackground.copy(alpha = 0.55f), Offset(endX, rulerPx), Size(size.width - endX, size.height))
+			if (zeroX > 0f) drawRect(drawColors.windowBackground.copy(alpha = 0.55f), Offset(0f, rulerPx), Size(zeroX, size.height))
+			if (endX < size.width) drawRect(drawColors.windowBackground.copy(alpha = 0.55f), Offset(endX, rulerPx), Size(size.width - endX, size.height))
 
 			val major = MotionTimelineGeometry.majorStep(vp.pxPerSecond)
 			val minor = MotionTimelineGeometry.minorStep(major)
 			val t0 = vp.time(0f)
 			val t1 = vp.time(size.width)
 			// Frame grid once frames are far enough apart to see.
-			val framePx = vp.pxPerSecond / clip.fps
-			if (framePx >= 8f) for (t in MotionTimelineGeometry.ticks(t0, t1, 1f / clip.fps)) {
+			val framePx = vp.pxPerSecond / activeClip.fps
+			if (framePx >= 8f) for (t in MotionTimelineGeometry.ticks(t0, t1, 1f / activeClip.fps)) {
 				val x = vp.x(t)
-				drawLine(colors.divider.copy(alpha = 0.35f), Offset(x, rulerPx), Offset(x, size.height), 1f)
+				drawLine(drawColors.divider.copy(alpha = 0.35f), Offset(x, rulerPx), Offset(x, size.height), 1f)
 			}
 			for (t in MotionTimelineGeometry.ticks(t0, t1, major)) {
 				val x = vp.x(t)
-				drawLine(colors.divider, Offset(x, rulerPx), Offset(x, size.height), 1f)
+				drawLine(drawColors.divider, Offset(x, rulerPx), Offset(x, size.height), 1f)
 			}
 
 			clipRect(top = rulerPx) {
-				val ghost = clip.duration.takeIf { clip.loop }
-				if (curvesMode) drawCurves(clip, visibleCurves, curveIndex, ranges, vp, valueViewport, plotTop, plotHeight, editor.selection, colors.textPrimary, colors.divider,
-					frozen, ghost, parameters.filter { it.repeat && ranges.containsKey(it.id.raw) }.mapTo(HashSet()) { it.id.raw })
-				else drawDopesheet(rows, curveIndex, vp, rulerPx, rowPx, trackScroll.value.toFloat(), editor.selection, editor.focusedCurve, colors.textPrimary, colors.textMuted, colors.selection,
-					frozen.keys, seams, ghost, colors.warning)
+				val ghost = activeClip.duration.takeIf { activeClip.loop }
+				if (inCurvesMode) drawCurves(activeClip, activeVisible, curveIdx, ranges, vp, vvp, plotTop, plotHeight, activeSelection, drawColors.textPrimary, drawColors.divider,
+					activeFrozen, ghost, activeParameters.filter { it.repeat && ranges.containsKey(it.id.raw) }.mapTo(HashSet()) { it.id.raw })
+				else drawDopesheet(activeRows, curveIdx, vp, rulerPx, rowPx, scrollY, activeSelection, focusedCurve, drawColors.textPrimary, drawColors.textMuted, drawColors.selection,
+					activeFrozen.keys, activeSeams, ghost, drawColors.warning)
 				// Markers run down the plot as faint rules.
-				for (marker in markers) {
+				for (marker in activeMarkers) {
 					val x = vp.x(marker.time)
 					if (x in 0f..size.width) drawLine(motionCurveColor(marker.color).copy(alpha = 0.45f), Offset(x, rulerPx), Offset(x, size.height), 1f,
 						pathEffect = PathEffect.dashPathEffect(floatArrayOf(2f, 3f)))
 				}
-				if (curvesMode) for (curve in visibleCurves) {
-					val marks = keyMarks[io.github.psd2live.rig.model.ParameterId(curve.parameterId)]?.allKeys.orEmpty()
-					val color = motionCurveColor(curveIndex[curve.parameterId] ?: 0)
+				if (inCurvesMode) for (curve in activeVisible) {
+					val marks = activeKeyMarks[io.github.psd2live.rig.model.ParameterId(curve.parameterId)]?.allKeys.orEmpty()
+					val color = motionCurveColor(curveIdx[curve.parameterId] ?: 0)
 					for (value in marks) {
-						val y = valueViewport.y(MotionTimelineGeometry.normalize(value, ranges[curve.parameterId]), plotTop, plotHeight)
+						val y = vvp.y(MotionTimelineGeometry.normalize(value, ranges[curve.parameterId]), plotTop, plotHeight)
 						drawLine(color.copy(alpha = 0.35f), Offset(0f, y), Offset(size.width, y), 1f,
 							pathEffect = PathEffect.dashPathEffect(floatArrayOf(3f, 5f)))
 						val label = textMeasurer.measure("${curve.parameterId}: ${"%.2f".format(value)}",
@@ -1161,47 +1241,47 @@ private fun Timeline(
 						drawText(label, topLeft = Offset(4.dp.toPx(), y - label.size.height))
 					}
 				}
-				if (curvesMode) for ((pair, point) in handlePoints()) {
+				if (inCurvesMode) for ((pair, point) in computeHandlePoints(vp, vvp, activeVisible, activeFrozen, activeSelection, true)) {
 					val (ref, _) = pair
-					val curve = clip.curve(ref.parameterId) ?: continue
+					val curve = activeClip.curve(ref.parameterId) ?: continue
 					val key = curve.keys.firstOrNull(ref::matches) ?: continue
-					val anchor = Offset(vp.x(key.time), valueViewport.y(MotionTimelineGeometry.normalize(key.value, ranges[ref.parameterId]), plotTop, plotHeight))
-					drawLine(colors.textMuted, anchor, point, 1f)
-					drawCircle(colors.panelBackground, 3.5.dp.toPx(), point)
-					drawCircle(colors.accent, 3.5.dp.toPx(), point, style = Stroke(1.2.dp.toPx()))
+					val anchor = Offset(vp.x(key.time), vvp.y(MotionTimelineGeometry.normalize(key.value, ranges[ref.parameterId]), plotTop, plotHeight))
+					drawLine(drawColors.textMuted, anchor, point, 1f)
+					drawCircle(drawColors.panelBackground, 3.5.dp.toPx(), point)
+					drawCircle(drawColors.accent, 3.5.dp.toPx(), point, style = Stroke(1.2.dp.toPx()))
 				}
-				box?.let { (a, b) ->
+				activeBox?.let { (a, b) ->
 					val topLeft = Offset(minOf(a.x, b.x), minOf(a.y, b.y))
 					val boxSize = Size(kotlin.math.abs(a.x - b.x), kotlin.math.abs(a.y - b.y))
-					drawRect(colors.accent.copy(alpha = 0.12f), topLeft, boxSize)
-					drawRect(colors.accent, topLeft, boxSize, style = Stroke(1f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 3f))))
+					drawRect(drawColors.accent.copy(alpha = 0.12f), topLeft, boxSize)
+					drawRect(drawColors.accent, topLeft, boxSize, style = Stroke(1f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 3f))))
 				}
 			}
 
 			// Ruler.
-			drawRect(colors.panelElevated, Offset.Zero, Size(size.width, rulerPx))
-			drawLine(colors.divider, Offset(0f, rulerPx), Offset(size.width, rulerPx), 1f)
+			drawRect(drawColors.panelElevated, Offset.Zero, Size(size.width, rulerPx))
+			drawLine(drawColors.divider, Offset(0f, rulerPx), Offset(size.width, rulerPx), 1f)
 			for (t in MotionTimelineGeometry.ticks(t0, t1, minor)) {
 				val x = vp.x(t)
-				drawLine(colors.textMuted.copy(alpha = 0.5f), Offset(x, rulerPx - 4.dp.toPx()), Offset(x, rulerPx), 1f)
+				drawLine(drawColors.textMuted.copy(alpha = 0.5f), Offset(x, rulerPx - 4.dp.toPx()), Offset(x, rulerPx), 1f)
 			}
-			val labelStyle = typography.monoSmall.copy(fontSize = 9.sp, color = colors.textMuted)
+			val labelStyle = typography.monoSmall.copy(fontSize = 9.sp, color = drawColors.textMuted)
 			for (t in MotionTimelineGeometry.ticks(t0, t1, major)) {
 				val x = vp.x(t)
-				drawLine(colors.textMuted, Offset(x, rulerPx - 8.dp.toPx()), Offset(x, rulerPx), 1f)
+				drawLine(drawColors.textMuted, Offset(x, rulerPx - 8.dp.toPx()), Offset(x, rulerPx), 1f)
 				val layout = textMeasurer.measure(MotionTimelineGeometry.formatTime(t, major), labelStyle)
 				drawText(layout, topLeft = Offset(x + 3.dp.toPx(), 1.dp.toPx()))
 			}
 			// A loop's span: a band along the ruler's foot from the start to the end it wraps at.
-			if (clip.loop) drawRect(colors.accent.copy(alpha = 0.26f), Offset(zeroX.coerceAtLeast(0f), rulerPx - 3.dp.toPx()),
+			if (activeClip.loop) drawRect(drawColors.accent.copy(alpha = 0.26f), Offset(zeroX.coerceAtLeast(0f), rulerPx - 3.dp.toPx()),
 				Size((endX.coerceAtMost(size.width) - zeroX.coerceAtLeast(0f)).coerceAtLeast(0f), 3.dp.toPx()))
 			if (endX in 0f..size.width) {
-				drawLine(colors.warning, Offset(endX, 0f), Offset(endX, size.height), if (loopEndDrag != null) 2.5f else 1.5f)
+				drawLine(drawColors.warning, Offset(endX, 0f), Offset(endX, size.height), if (activeLoopEndDrag != null) 2.5f else 1.5f)
 				// The grip that drags the end.
-				drawRect(colors.warning, Offset(endX - 2.dp.toPx(), 2.dp.toPx()), Size(4.dp.toPx(), rulerPx - 6.dp.toPx()))
+				drawRect(drawColors.warning, Offset(endX - 2.dp.toPx(), 2.dp.toPx()), Size(4.dp.toPx(), rulerPx - 6.dp.toPx()))
 			}
 			// Markers: a flag on the ruler, its label beside it.
-			for (marker in markers) {
+			for (marker in activeMarkers) {
 				val x = vp.x(marker.time)
 				if (x < -40f || x > size.width) continue
 				val tint = motionCurveColor(marker.color)
@@ -1211,31 +1291,54 @@ private fun Timeline(
 				drawLine(tint, Offset(x, 2.dp.toPx()), Offset(x, rulerPx), 1.5f)
 				drawPath(flag, tint)
 				if (marker.label.isNotEmpty()) {
-					val layout = textMeasurer.measure(marker.label, typography.monoSmall.copy(fontSize = 9.sp, color = colors.textPrimary), maxLines = 1)
-					drawRect(colors.panelElevated, Offset(x + 8.dp.toPx(), 1.dp.toPx()), Size(layout.size.width + 2f, layout.size.height.toFloat()))
+					val layout = textMeasurer.measure(marker.label, typography.monoSmall.copy(fontSize = 9.sp, color = drawColors.textPrimary), maxLines = 1)
+					drawRect(drawColors.panelElevated, Offset(x + 8.dp.toPx(), 1.dp.toPx()), Size(layout.size.width + 2f, layout.size.height.toFloat()))
 					drawText(layout, topLeft = Offset(x + 9.dp.toPx(), 1.dp.toPx()))
 				}
 			}
 		}
 
-		if (windowGpu != null && windowGpu.composited.value) {
+		if (compositedTimeline && windowGpu != null) {
 			val resources = remember { TimelineSkiaResources() }
-			val inputBgArgb = colors.inputBackground.toSkiaArgb()
-			val accentArgb = colors.accent.toSkiaArgb()
-			val staticKey = TimelineStaticKey(
-				clip, rows, aids, seams, viewport, valueViewport, editor.selection, editor.focusedCurve,
-				editor.view, trackScroll.value, box, markerDrag, loopEndDrag, curvesMode, keyMarks, colors,
-			)
+			val latestFocusedCurve by rememberUpdatedState(editor.focusedCurve)
+			val latestView by rememberUpdatedState(editor.view)
 			fun drawTimelineWithPlayhead(canvas: org.jetbrains.skia.Canvas, width: Float, height: Float, d: Float, fs: Float, fillBg: Boolean) {
+				val drawColors = latestColors
 				if (fillBg) {
-					resources.bgPaint.color = inputBgArgb
+					resources.bgPaint.color = drawColors.inputBackground.toSkiaArgb()
 					canvas.drawRect(SkiaRect.makeWH(width, height), resources.bgPaint)
 				}
+				val baseClip = latestClip
+				val activeClip = editor.effectiveClip(baseClip)
+				val activeRows = projectRows(activeClip, baseClip, latestRows)
+				val activeSelection = editor.effectiveSelection()
+				val vp = live.viewport
+				val vvp = live.valueViewport
+				val activeBox = live.box
+				val activeMarkerDrag = live.markerDrag
+				val activeLoopEndDrag = live.loopEndDrag
+				val scrollVal = trackScroll.value
+				val inCurves = latestCurvesMode
+				val activeAids = latestAids
+				val activeSeams = latestSeams
+				val focused = latestFocusedCurve
+				val viewMode = latestView
+				val activeKeyMarks = latestKeyMarks
+				val activeParameters = latestParameters
+				val staticKey = TimelineStaticKey(
+					activeClip, activeRows, activeAids, activeSeams, vp, vvp, activeSelection, focused,
+					viewMode, scrollVal, activeBox, activeMarkerDrag, activeLoopEndDrag, inCurves, activeKeyMarks, drawColors,
+				)
 				resources.staticCache.draw(canvas, width, height, d, fs, staticKey) {
-					drawTimelineStaticLayer()
+					drawTimelineStaticLayer(
+						activeClip, activeRows, activeAids, activeSeams, vp, vvp, activeSelection, focused,
+						inCurves, scrollVal.toFloat(), activeBox, activeMarkerDrag, activeLoopEndDrag,
+						activeParameters, activeKeyMarks, drawColors,
+					)
 				}
-				val px = latestViewport.x(editor.livePlayhead)
+				val px = vp.x(editor.livePlayhead)
 				if (px in -2f..width + 2f) {
+					val accentArgb = drawColors.accent.toSkiaArgb()
 					resources.playheadStrokePaint.color = accentArgb
 					resources.playheadStrokePaint.strokeWidth = 1.5f * d
 					canvas.drawLine(px, 0f, px, height, resources.playheadStrokePaint)
@@ -1263,8 +1366,17 @@ private fun Timeline(
 			)
 		} else {
 			Canvas(timelineModifier) {
-				drawTimelineStaticLayer()
-				val vp = viewport
+				// Subscribe software fallback draw to live viewport/drag/draft versions without recomposing Timeline.
+				val ignoredLive = live.fallbackVersion + editor.liveDraftFallbackTick
+				if (ignoredLive < 0L) return@Canvas
+				val activeClip = editor.effectiveClip(clip)
+				val activeRows = projectRows(activeClip, clip, rows)
+				val vp = live.viewport
+				drawTimelineStaticLayer(
+					activeClip, activeRows, aids, seams, vp, live.valueViewport, editor.effectiveSelection(),
+					editor.focusedCurve, curvesMode, trackScroll.value.toFloat(), live.box, live.markerDrag,
+					live.loopEndDrag, parameters, keyMarks, colors,
+				)
 				// Playhead.
 				val px = vp.x(editor.playhead)
 				if (px in -2f..size.width + 2f) {
@@ -1278,7 +1390,7 @@ private fun Timeline(
 			}
 		}
 		editingMarker?.let { marker ->
-			Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(viewport.x(marker.time).toInt(), rulerPx.toInt()) }) {
+			Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(live.viewport.x(marker.time).toInt(), rulerPx.toInt()) }) {
 				MarkerEditor(viewModel, marker, clip) {
 					editingMarker = null
 					focusRequester.requestFocus()
@@ -1679,6 +1791,36 @@ private fun AuthoringToolsButton(viewModel: PSD2LiveViewModel, clip: MotionClip)
 }
 
 private val timelineHolePanelSeq = AtomicLong(0L)
+
+/**
+ * Non-snapshot live timeline viewport and pointer-overlay state.
+ *
+ * Pan, zoom, marquee box selection, marker drag, and loop-end drag mutate volatile fields here and
+ * request a GPU redraw directly so the surrounding Compose window stays idle (zero recomposition).
+ */
+private class TimelineLiveState(
+	initialViewport: TimelineViewport,
+	initialValueViewport: ValueViewport = ValueViewport(),
+) {
+	@Volatile var viewport: TimelineViewport = initialViewport
+	@Volatile var valueViewport: ValueViewport = initialValueViewport
+	@Volatile var box: Pair<Offset, Offset>? = null
+	@Volatile var markerDrag: TimelineMarker? = null
+	@Volatile var loopEndDrag: Float? = null
+	@Volatile var version: Long = 0L
+		private set
+	var fallbackVersion: Long by mutableLongStateOf(0L)
+		private set
+
+	fun notifyChanged(gpu: WindowGpu?, composited: Boolean) {
+		version++
+		if (composited && gpu != null) {
+			gpu.requestRedraw()
+		} else {
+			fallbackVersion++
+		}
+	}
+}
 
 private class PlayheadSpinnerSkiaResources : AutoCloseable {
 	val bgPaint = SkiaPaint().apply { isAntiAlias = false }
