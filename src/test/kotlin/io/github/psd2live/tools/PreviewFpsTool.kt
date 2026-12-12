@@ -20,6 +20,9 @@ import io.github.psd2live.ui.views.PSD2LiveApp
 import io.github.psd2live.ui.views.sidebars
 import org.jetbrains.skiko.SkiaLayer
 import org.jetbrains.skiko.SkikoRenderDelegate
+import java.awt.event.InputEvent
+import java.awt.event.MouseEvent
+import java.awt.event.MouseWheelEvent
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -52,8 +55,14 @@ import kotlin.test.Test
  * - PSD2LIVE_SCRUB=EDIT|PREVIEW: instead of playback, drags a parameter slider the way the panel does (begin, samples,
  *   release) on a canvas in that mode; on EDIT the window's frames are the ones counted. PSD2LIVE_SCRUB_PARAMETER picks
  *   the parameter (default the first), PSD2LIVE_SCRUB_HZ the pointer samples per second (default 240; 0.001 sends one, for a still frame to capture)
- * - PSD2LIVE_GESTURE=hover|deform: on the edit canvas, circles over the face mesh with its vertices shown, or drags
- *   all its points in Deform mode, through the editor's entry points (the system pointer is never moved)
+ * - PSD2LIVE_GESTURE=hover|deform|pan|zoom (optionally prefixed `preview:pan`, `edit:pan`, `preview:zoom`, `edit:zoom`,
+ *   or combined with PSD2LIVE_MODE=PREVIEW|EDIT / PSD2LIVE_GESTURE_MODE=PREVIEW|EDIT):
+ *   - `hover` / `deform` (default EDIT): on the edit canvas, circles over the face mesh with its vertices shown, or
+ *     drags all its points in Deform mode, through the editor's entry points (the system pointer is never moved)
+ *   - `pan` (PREVIEW or EDIT, default PREVIEW): continuous 240Hz middle-button drag pan across the viewport via synthetic AWT MouseEvents
+ *   - `zoom` (PREVIEW or EDIT, default PREVIEW): continuous 240Hz mouse-wheel zoom about an off-center viewport anchor via synthetic AWT MouseWheelEvents
+ *   PSD2LIVE_GESTURE_HZ overrides the sample rate (falls back to PSD2LIVE_SCRUB_HZ, default 240).
+ * - PSD2LIVE_ANIMATE=0|1: overrides whether preview playback animation is enabled (default 1 for PREVIEW playback/pan/zoom, 0 for EDIT/scrub)
  *
  * Measured in the window's own frames and draws, never the screen.
  *
@@ -124,23 +133,35 @@ class PreviewFpsTool {
 			val timing = RenderTiming()
 			SwingUtilities.invokeAndWait { timing.install(window.get()!!) }
 			val events = EventTiming().also { java.awt.Toolkit.getDefaultToolkit().systemEventQueue.push(it) }
-			val gesture = System.getenv("PSD2LIVE_GESTURE")?.takeIf { it.isNotBlank() }?.trim()?.lowercase()
-			val scrub = if (gesture != null) CanvasMode.EDIT
+			val rawGesture = System.getenv("PSD2LIVE_GESTURE")?.takeIf { it.isNotBlank() }?.trim()?.lowercase()
+			val gesturePrefixMode = rawGesture?.takeIf { ':' in it }?.substringBefore(':')?.let { CanvasMode.valueOf(it.uppercase()) }
+			val gesture = rawGesture?.substringAfter(':')
+			val scrub = if (gesture != null) null
 				else System.getenv("PSD2LIVE_SCRUB")?.takeIf { it.isNotBlank() }?.let { CanvasMode.valueOf(it.trim().uppercase()) }
+			val explicitMode = (System.getenv("PSD2LIVE_GESTURE_MODE") ?: System.getenv("PSD2LIVE_MODE"))
+				?.takeIf { it.isNotBlank() }?.let { CanvasMode.valueOf(it.trim().uppercase()) }
+			val canvasMode = scrub ?: explicitMode ?: gesturePrefixMode ?: when (gesture) {
+				"pan", "zoom" -> CanvasMode.PREVIEW
+				null -> CanvasMode.PREVIEW
+				else -> CanvasMode.EDIT
+			}
+			val animate = System.getenv("PSD2LIVE_ANIMATE")?.takeIf { it.isNotBlank() }?.let { it.trim() != "0" }
+				?: (canvasMode == CanvasMode.PREVIEW && scrub == null)
+			val countWindowFrames = canvasMode == CanvasMode.EDIT || (!animate && scrub == null)
 			SwingUtilities.invokeAndWait {
-				vm.setCanvasMode(vm.state.value.activeCanvas.id, scrub ?: CanvasMode.PREVIEW)
-				vm.setAnimationEnabled(scrub == null)
+				vm.setCanvasMode(vm.state.value.activeCanvas.id, canvasMode)
+				vm.setAnimationEnabled(animate)
 			}
 			val backends = setting("PSD2LIVE_BACKENDS", PreviewBackend.entries.joinToString(",") { it.name })
 				.split(',').map { PreviewBackend.valueOf(it.trim()) }
-			for (backend in if (scrub == CanvasMode.EDIT) backends.take(1) else backends) {
+			for (backend in if (canvasMode == CanvasMode.EDIT) backends.take(1) else backends) {
 				SwingUtilities.invokeAndWait {
 					io.github.psd2live.ui.state.AppSettings.previewAdvanced = setting("PSD2LIVE_ADVANCED", "0") == "1"
 					vm.selectPreviewBackend(backend)
 				}
 				val key = vm.canvasRenderKey(vm.state.value.activeCanvas.id, CanvasMode.PREVIEW)
 				val flow = vm.sdkFrameFor(key)
-				if (scrub != CanvasMode.EDIT) runCatching { waitFor(60, "$backend frames") { flow.value?.backend == backend } }
+				if (canvasMode != CanvasMode.EDIT) runCatching { waitFor(60, "$backend frames") { flow.value?.backend == backend } }
 					.onFailure {
 						report.appendLine("$backend: ${it.message}; status ${vm.state.value.sdkStatus}")
 						report.appendLine(capture(window.get()!!, File(out, "${backend.name.lowercase()}-failed.png")))
@@ -151,10 +172,12 @@ class PreviewFpsTool {
 				report.appendLine("$backend advanced: requested ${io.github.psd2live.ui.state.AppSettings.previewAdvanced}, " +
 					"active ${flow.value?.advanced}, available ${flow.value?.advancedAvailable}")
 				val label = when {
-					gesture != null -> "edit $gesture"
+					gesture != null && canvasMode == CanvasMode.EDIT -> "edit $gesture"
+					gesture != null -> "$backend $gesture"
 					scrub == CanvasMode.EDIT -> "edit scrub"
-					scrub == null -> "$backend"
-					else -> "$backend scrub"
+					scrub != null -> "$backend scrub"
+					!animate -> "${if (canvasMode == CanvasMode.EDIT) "edit" else "$backend"} idle"
+					else -> "$backend"
 				}
 				val recording = if (setting("PSD2LIVE_JFR", "0") == "1") jdk.jfr.Recording(jdk.jfr.Configuration.getConfiguration("profile")).apply {
 					enable("jdk.ExecutionSample").withPeriod(java.time.Duration.ofMillis(1))
@@ -185,10 +208,16 @@ class PreviewFpsTool {
 				var lastFrame: Any? = null
 				var lastState: Any? = null
 				var states = 0
-				val driver = if (gesture != null) gestureDriver(vm, gesture) else scrub?.let { scrubDriver(vm) }
+				val driver = when {
+					gesture == "pan" -> panDriver(window.get()!!, vm, canvasMode)
+					gesture == "zoom" -> zoomDriver(window.get()!!, vm, canvasMode)
+					gesture != null -> gestureDriver(vm, gesture)
+					scrub != null -> scrubDriver(vm)
+					else -> null
+				}
 				val start = System.nanoTime()
 				while (System.nanoTime() - start < seconds * 1_000_000_000L) {
-					val frame = if (scrub == CanvasMode.EDIT) timing.frames else flow.value
+					val frame = if (countWindowFrames) timing.frames else flow.value
 					if (frame != null && frame != lastFrame) { lastFrame = frame; stamps += System.nanoTime() }
 					val state = vm.state.value
 					if (state !== lastState) { lastState = state; states++ }
@@ -204,6 +233,11 @@ class PreviewFpsTool {
 				report.appendLine("$label: %.1f fps over %d frames; interval ms p50 %.2f p90 %.2f p99 %.2f max %.2f"
 					.format(fps, stamps.size, pct(0.5), pct(0.9), pct(0.99), intervals.lastOrNull() ?: 0.0))
 				scrubbed?.let { report.appendLine("  $it") }
+				if (gesture == "pan" || gesture == "zoom") {
+					if (gesture == "zoom") Thread.sleep(350)
+					val cam = vm.state.value.activeCanvas.session(canvasMode).camera
+					report.appendLine("  camera after: zoom %.3f pan (%.1f, %.1f)".format(cam.zoom, cam.panX, cam.panY))
+				}
 				report.appendLine("  " + timing.summary())
 				if (setting("PSD2LIVE_REPLAY", "0") == "1") report.append(timing.replay())
 				report.appendLine("  document state changes %.1f/s".format(states / seconds.toDouble()))
@@ -257,15 +291,20 @@ class PreviewFpsTool {
 		}) { vm.endParameterScrub() }
 	}
 
+	private fun gestureHz(): Double = setting("PSD2LIVE_GESTURE_HZ", setting("PSD2LIVE_SCRUB_HZ", "240")).toDouble()
+
 	/**
 	 * Starts a pointer gesture on the edit canvas through the editor's own entry points, never the system's pointer:
 	 * `hover` circles over the face mesh with its vertices shown, `deform` drags every point of it in Deform mode.
 	 */
 	private fun gestureDriver(vm: PSD2LiveViewModel, gesture: String): SampleDriver {
+		require(gesture == "hover" || gesture == "deform") { "Unsupported gesture: $gesture (expected hover, deform, pan, or zoom)" }
 		val canvasId = vm.state.value.activeCanvas.id
 		val editor = vm.canvasEditorFor(canvasId)
 		val rig = vm.state.value.previewModel!!.rig
-		val face = rig.puppet.drawables.first { it.name.equals("face", ignoreCase = true) }.let { rig.layerIdByDrawableId.getValue(it.id.raw) }
+		val face = (rig.puppet.drawables.firstOrNull { it.name.equals("face", ignoreCase = true) }
+			?: rig.puppet.drawables.first { it.mesh != null })
+			.let { rig.layerIdByDrawableId.getValue(it.id.raw) }
 		SwingUtilities.invokeAndWait {
 			vm.setCanvasView(1f, 0f, 0f, canvasId, CanvasMode.EDIT)
 			vm.selectLayer(face)
@@ -285,7 +324,7 @@ class PreviewFpsTool {
 		val center = origin!!
 		var pressed = false
 		return SampleDriver("$gesture on the face mesh (${editor.target()?.geometry?.points?.size?.div(2)} points)",
-			setting("PSD2LIVE_SCRUB_HZ", "240").toDouble(), { t ->
+			gestureHz(), { t ->
 			val viewport = editor.viewport ?: return@SampleDriver
 			val at = center + androidx.compose.ui.geometry.Offset((kotlin.math.cos(t * 4) * 40).toFloat(), (kotlin.math.sin(t * 4) * 40).toFloat())
 			when {
@@ -294,6 +333,120 @@ class PreviewFpsTool {
 				else -> editor.move(at, viewport, shift = false)
 			}
 		}) { if (pressed) editor.release() }
+	}
+
+	/**
+	 * Active canvas bounds in AWT logical window coordinates, read from the window compositor's largest composited
+	 * view when active, or falling back to the window center.
+	 */
+	private fun canvasBoundsInWindow(win: java.awt.Window): java.awt.Rectangle {
+		val layer = layerOf(win)
+		val scale = win.graphicsConfiguration?.defaultTransform?.scaleX?.takeIf { it > 0.0 } ?: 1.0
+		val fromCompositor = runCatching {
+			val gpu = SkiaGpu.primary ?: return@runCatching null
+			val compositor = gpu.javaClass.getDeclaredField("compositor").apply { isAccessible = true }.get(gpu) ?: return@runCatching null
+			@Suppress("UNCHECKED_CAST")
+			val views = compositor.javaClass.getDeclaredField("views").apply { isAccessible = true }.get(compositor) as? Map<String, io.github.psd2live.render.CompositedView>
+			val view = views?.values?.maxByOrNull { it.width * it.height } ?: return@runCatching null
+			if (view.width <= 0f || view.height <= 0f) return@runCatching null
+			val origin = if (layer != null) SwingUtilities.convertPoint(layer, 0, 0, win) else java.awt.Point(0, 0)
+			java.awt.Rectangle(
+				origin.x + (view.left / scale).toInt(),
+				origin.y + (view.top / scale).toInt(),
+				(view.width / scale).toInt(),
+				(view.height / scale).toInt(),
+			)
+		}.getOrNull()
+		return fromCompositor ?: java.awt.Rectangle(win.width / 4, win.height / 4, win.width / 2, win.height / 2)
+	}
+
+	/** Dispatches a synthetic AWT [MouseEvent] directly to the deepest component at [at] in [win]; never moves the system cursor. */
+	private fun dispatchMouse(
+		win: java.awt.Window,
+		id: Int,
+		at: java.awt.Point,
+		modifiers: Int,
+		button: Int = MouseEvent.NOBUTTON,
+		clickCount: Int = 0,
+	) {
+		val target = SwingUtilities.getDeepestComponentAt(win, at.x, at.y) ?: return
+		val p = SwingUtilities.convertPoint(win, at, target)
+		target.dispatchEvent(MouseEvent(target, id, System.currentTimeMillis(), modifiers, p.x, p.y, clickCount, false, button))
+	}
+
+	/** Dispatches a synthetic AWT [MouseWheelEvent] directly to the deepest component at [at] in [win]; never moves the system cursor. */
+	private fun dispatchWheel(win: java.awt.Window, at: java.awt.Point, wheelRotation: Int, preciseWheelRotation: Double) {
+		val target = SwingUtilities.getDeepestComponentAt(win, at.x, at.y) ?: return
+		val p = SwingUtilities.convertPoint(win, at, target)
+		target.dispatchEvent(
+			MouseWheelEvent(
+				target,
+				MouseEvent.MOUSE_WHEEL,
+				System.currentTimeMillis(),
+				0,
+				p.x,
+				p.y,
+				at.x,
+				at.y,
+				0,
+				false,
+				MouseWheelEvent.WHEEL_UNIT_SCROLL,
+				1,
+				wheelRotation,
+				preciseWheelRotation,
+			),
+		)
+	}
+
+	/**
+	 * Continuous 240Hz middle-button drag pan across the active canvas viewport in PREVIEW or EDIT mode,
+	 * dispatched as synthetic AWT mouse events directly to the window (zero throttling).
+	 */
+	private fun panDriver(win: java.awt.Window, vm: PSD2LiveViewModel, mode: CanvasMode): SampleDriver {
+		val canvasId = vm.state.value.activeCanvas.id
+		SwingUtilities.invokeAndWait { vm.setCanvasView(1f, 0f, 0f, canvasId, mode) }
+		Thread.sleep(200)
+		var bounds = java.awt.Rectangle()
+		SwingUtilities.invokeAndWait { bounds = canvasBoundsInWindow(win) }
+		val cx = bounds.x + bounds.width / 2
+		val cy = bounds.y + bounds.height / 2
+		val rx = (bounds.width * 0.25).toInt().coerceIn(40, 160)
+		val ry = (bounds.height * 0.25).toInt().coerceIn(40, 120)
+		val startPt = java.awt.Point(cx + rx, cy)
+		var lastPt = startPt
+		SwingUtilities.invokeAndWait {
+			dispatchMouse(win, MouseEvent.MOUSE_MOVED, startPt, 0)
+			dispatchMouse(win, MouseEvent.MOUSE_PRESSED, startPt, InputEvent.BUTTON2_DOWN_MASK, MouseEvent.BUTTON2, clickCount = 1)
+		}
+		return SampleDriver("pan (${mode.name.lowercase()}) in ${bounds.width}x${bounds.height} @ ($cx,$cy)", gestureHz(), { t ->
+			val x = cx + (kotlin.math.cos(t * 4.5) * rx).toInt()
+			val y = cy + (kotlin.math.sin(t * 4.5) * ry).toInt()
+			val next = java.awt.Point(if (x == lastPt.x && y == lastPt.y) x + 1 else x, y)
+			lastPt = next
+			dispatchMouse(win, MouseEvent.MOUSE_DRAGGED, next, InputEvent.BUTTON2_DOWN_MASK)
+		}) {
+			dispatchMouse(win, MouseEvent.MOUSE_RELEASED, lastPt, 0, MouseEvent.BUTTON2, clickCount = 1)
+		}
+	}
+
+	/**
+	 * Continuous 240Hz mouse-wheel zoom oscillating smoothly about an off-center viewport anchor in PREVIEW or EDIT
+	 * mode, dispatched as synthetic AWT wheel events directly to the window (zero throttling).
+	 */
+	private fun zoomDriver(win: java.awt.Window, vm: PSD2LiveViewModel, mode: CanvasMode): SampleDriver {
+		val canvasId = vm.state.value.activeCanvas.id
+		SwingUtilities.invokeAndWait { vm.setCanvasView(1f, 0f, 0f, canvasId, mode) }
+		Thread.sleep(200)
+		var bounds = java.awt.Rectangle()
+		SwingUtilities.invokeAndWait { bounds = canvasBoundsInWindow(win) }
+		val anchor = java.awt.Point(bounds.x + bounds.width / 2 + (bounds.width / 10).coerceIn(20, 60), bounds.y + bounds.height / 2 - (bounds.height / 12).coerceIn(15, 45))
+		SwingUtilities.invokeAndWait { dispatchMouse(win, MouseEvent.MOUSE_MOVED, anchor, 0) }
+		return SampleDriver("zoom (${mode.name.lowercase()}) at (${anchor.x},${anchor.y}) in ${bounds.width}x${bounds.height}", gestureHz(), { t ->
+			// Triangle oscillation (0.6s zoom in, 0.6s zoom out): stays well inside [MIN_ZOOM, MAX_ZOOM] at 240Hz
+			// and finishes away from 1.0x after a 5s run so camera persistence is directly observable.
+			val dir = if ((t % 1.2) < 0.6) -1 else 1
+			dispatchWheel(win, anchor, dir, dir * 0.08)
+		}) { }
 	}
 
 	/**
