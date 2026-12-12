@@ -88,23 +88,30 @@ internal class CompositedDraw(
 	private var shown = false
 	private var disposed = false
 	private var picture: Picture? = null
+	private var cachedView: CompositedView? = null
 
 	fun start() = observer.start()
 
 	fun dispose() {
 		if (disposed) return
 		disposed = true
+		val wasShown = shown
 		observer.stop()
 		observer.clear()
 		hide()
+		if (wasShown) gpu?.requestRedraw()
 		picture?.close()
 		picture = null
 		recorder.close()
 	}
 
 	private fun hide() {
-		if (shown) gpu?.hideView(viewId)
+		if (shown) {
+			val current = cachedView
+			if (current != null) gpu?.hideView(viewId, current) else gpu?.hideView(viewId)
+		}
 		shown = false
+		cachedView = null
 	}
 
 	val composeDraw: DrawScope.() -> Unit = {
@@ -115,10 +122,12 @@ internal class CompositedDraw(
 			val direction = layoutDirection
 			val holeSize = size
 			shown = true
-			gpu.showView(viewId, CompositedView(at.x, at.y, holeSize.width, holeSize.height, order, layer,
+			val view = CompositedView(at.x, at.y, holeSize.width, holeSize.height, order, layer,
 				stale = { stale.get() || picture == null || liveVersion.value?.let { it() != lastLiveVersion } == true }) { target, _ ->
 				paint(target, drawDensity, direction, holeSize)
-			})
+			}
+			cachedView = view
+			gpu.showView(viewId, view)
 			// The view is new: its size or density may differ from the one recorded.
 			stale.set(true)
 			if (clear) drawRect(Color.Transparent, blendMode = BlendMode.Clear)

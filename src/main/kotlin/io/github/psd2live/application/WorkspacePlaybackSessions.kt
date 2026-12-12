@@ -4,12 +4,64 @@ import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.motion.*
 import io.github.psd2live.core.*
 import kotlinx.serialization.json.*
+import io.github.psd2live.rig.model.Parameter
 import io.github.psd2live.rig.model.ParameterId
+
+data class PlaybackFrameData(
+    val projectId: String,
+    val state: String,
+    val workspaceId: String,
+    val clipId: String?,
+    val time: Float,
+    val playing: Boolean,
+    val tracking: Boolean,
+    val animation: Boolean,
+    val elapsed: Double,
+    val smoothTracking: Boolean,
+    val sequence: Long,
+    val activeMotion: String?,
+    val pointerActive: Boolean,
+    val values: Map<ParameterId, Float>,
+)
+
+data class PreviewPhysicsData(
+    val projectId: String,
+    val state: String,
+    val workspaceId: String,
+    val settled: Boolean,
+    val outputs: Map<ParameterId, Float>,
+)
 
 /** Process-owned playback clocks and tracking inputs; evaluated frames are never durable poses. */
 internal class WorkspacePlaybackSessions(private val runtime: WorkspaceRuntime<RigPreviewModel>) {
     /** The [sequences] value of each workspace's session. */
     private val sequenceByWorkspace = HashMap<String, Long>()
+    private var cachedPoseAux: JsonObject? = null
+    private var cachedPoseParams: List<Parameter>? = null
+    private var cachedPoseWorkspaceId: String? = null
+    private var cachedPose: WorkspacePose? = null
+    private var cachedParamDefsSource: List<Parameter>? = null
+    private var cachedParamDefsMap: Map<ParameterId, Parameter> = emptyMap()
+
+    private fun readPoseCached(parameters: List<Parameter>, auxiliary: JsonObject, workspaceId: String): WorkspacePose {
+        if (cachedPoseAux === auxiliary && cachedPoseParams === parameters && cachedPoseWorkspaceId == workspaceId) {
+            cachedPose?.let { return it }
+        }
+        return PreviewSessions.read(parameters, auxiliary, workspaceId).also {
+            cachedPoseAux = auxiliary
+            cachedPoseParams = parameters
+            cachedPoseWorkspaceId = workspaceId
+            cachedPose = it
+        }
+    }
+
+    private fun paramDefsById(parameters: List<Parameter>): Map<ParameterId, Parameter> {
+        if (cachedParamDefsSource !== parameters) {
+            cachedParamDefsMap = parameters.associateBy { it.id }
+            cachedParamDefsSource = parameters
+        }
+        return cachedParamDefsMap
+    }
 
     private data class Session(val projectId: String, val generation: String, val clipId: String? = null, val time: Float = 0f,
                                val playing: Boolean = false, val tracking: Boolean = false,
@@ -27,7 +79,7 @@ internal class WorkspacePlaybackSessions(private val runtime: WorkspaceRuntime<R
         require(workspaceId.isNotBlank()) { "Workspace ID must be nonempty" }
         val generation = state.substringBeforeLast(':')
         val session = sessions[workspaceId]?.takeIf { it.projectId == projectId && it.generation == generation } ?: Session(projectId, generation)
-        val pose = PreviewSessions.read(capture.model.rig.puppet.parameters, capture.auxiliary, workspaceId)
+        val pose = readPoseCached(capture.model.rig.puppet.parameters, capture.auxiliary, workspaceId)
         val values = request["values"]?.jsonObject?.mapValues { it.value.jsonPrimitive.float }
         val inputs = if (values == null) pose.values else PreviewSessions.edit(capture.model.rig.puppet.parameters, pose, values, emptyMap()).values
         val dt = request["dt"]?.jsonPrimitive?.float ?: (1f / 60f)
@@ -41,6 +93,31 @@ internal class WorkspacePlaybackSessions(private val runtime: WorkspaceRuntime<R
             putJsonObject("outputs") { output.forEach { (id, value) -> put(id.raw, value) } }
             putJsonObject("values") { boundedPreviewPose(inputs + output, capture.model.rig.puppet.parameters).forEach { (id, value) -> put(id.raw, value) } }
         }
+    }
+
+    @Synchronized fun physicsData(projectId: String, state: String, workspaceId: String,
+                                  inputs: Map<ParameterId, Float>, dt: Float, playing: Boolean,
+                                  reset: Boolean = false): PreviewPhysicsData {
+        val capture = runtime.capture()
+        if (capture.state != state) throw WorkspaceConflict(state, capture.state)
+        require(capture.projectId == projectId) { "Operation targets another project" }
+        require(workspaceId.isNotBlank()) { "Workspace ID must be nonempty" }
+        require(dt.isFinite() && dt in 0f..1f) { "Physics delta must lie within 0..1 seconds" }
+        val generation = state.substringBeforeLast(':')
+        val session = sessions[workspaceId]?.takeIf { it.projectId == projectId && it.generation == generation } ?: Session(projectId, generation)
+        val params = capture.model.rig.puppet.parameters
+        val pose = readPoseCached(params, capture.auxiliary, workspaceId)
+        val defs = paramDefsById(params)
+        val mergedInputs = LinkedHashMap<ParameterId, Float>(pose.values.size + inputs.size)
+        mergedInputs.putAll(pose.values)
+        for ((id, value) in inputs) {
+            val param = defs[id] ?: continue
+            if (value.isFinite()) mergedInputs[id] = value.coerceIn(param.min, param.max)
+        }
+        if (reset) session.physics.reset()
+        val output = session.physics.step(capture.model, mergedInputs, pose.locked, dt, playing)
+        sessions[workspaceId] = session
+        return PreviewPhysicsData(capture.projectId, capture.state, workspaceId, session.physics.settled, output)
     }
 
     @Synchronized fun configure(projectId: String, state: String, workspaceId: String, request: JsonObject,
@@ -121,7 +198,7 @@ internal class WorkspacePlaybackSessions(private val runtime: WorkspaceRuntime<R
      * and pointer stay, and an open motion stays posed at its playhead, so the views keep showing its curves.
      */
     @Synchronized fun restart(projectId: String, state: String, workspaceId: String, initialTracking: Boolean = false,
-                              initialSmoothTracking: Boolean = false): JsonObject {
+                              initialSmoothTracking: Boolean = false, preserveDynamics: Boolean = false): JsonObject {
         val capture = runtime.capture()
         if (capture.state != state) throw WorkspaceConflict(state, capture.state)
         require(capture.projectId == projectId) { "Operation targets another project" }
@@ -129,15 +206,28 @@ internal class WorkspacePlaybackSessions(private val runtime: WorkspaceRuntime<R
         val current = sessions[workspaceId]?.takeIf { it.projectId == projectId && it.generation == generation }
             ?: Session(projectId, generation, tracking = initialTracking, smoothTracking = initialSmoothTracking)
         val clip = current.clipId?.let { clip(capture, it) }
-        val next = Session(projectId, generation, clipId = current.clipId.takeIf { clip != null }, time = clip?.let { current.time.coerceAtMost(it.duration) } ?: 0f,
-            tracking = current.tracking, pointer = current.pointer, smoothTracking = current.smoothTracking)
+        val next = Session(
+            projectId = projectId,
+            generation = generation,
+            clipId = current.clipId.takeIf { clip != null },
+            time = clip?.let { current.time.coerceAtMost(it.duration) } ?: 0f,
+            tracking = current.tracking,
+            pointer = current.pointer,
+            smoothTracking = current.smoothTracking,
+            trackingClock = if (preserveDynamics) current.trackingClock else PreviewAnimationClock(),
+            physics = if (preserveDynamics) current.physics else WorkspacePreviewPhysics(),
+        )
         sessions[workspaceId] = next
         sequenceByWorkspace[workspaceId] = sequences.incrementAndGet()
         return result(capture, workspaceId, next)
     }
 
     @Synchronized fun frame(workspaceId: String, dt: Float? = null,
-                            initialTracking: Boolean = false, initialSmoothTracking: Boolean = false): JsonObject {
+                            initialTracking: Boolean = false, initialSmoothTracking: Boolean = false): JsonObject =
+        frameData(workspaceId, dt, initialTracking, initialSmoothTracking).toJson()
+
+    @Synchronized fun frameData(workspaceId: String, dt: Float? = null,
+                                initialTracking: Boolean = false, initialSmoothTracking: Boolean = false): PlaybackFrameData {
         require(dt == null || (dt.isFinite() && dt in 0f..1f)) { "Frame delta must lie within 0..1 seconds" }
         val capture = runtime.capture()
         val generation = capture.state.substringBeforeLast(':')
@@ -165,11 +255,11 @@ internal class WorkspacePlaybackSessions(private val runtime: WorkspaceRuntime<R
             trackingClock = session.trackingClock.advanceTracking(delta,
                 session.pointer.takeIf { session.tracking && session.smoothTracking }))
         sessions[workspaceId] = session.copy(clockNanos = now)
-        return result(capture, workspaceId, session)
+        return resultData(capture, workspaceId, session)
     }
 
-    private fun result(capture: WorkspaceCapture<RigPreviewModel>, workspaceId: String, session: Session) = buildJsonObject {
-        val pose = PreviewSessions.read(capture.model.rig.puppet.parameters, capture.auxiliary, workspaceId)
+    private fun resultData(capture: WorkspaceCapture<RigPreviewModel>, workspaceId: String, session: Session): PlaybackFrameData {
+        val pose = readPoseCached(capture.model.rig.puppet.parameters, capture.auxiliary, workspaceId)
         val clip = session.clipId?.let { clip(capture, it) }
         val base = if (session.animation && !capture.model.config.meshOnly) {
             val oneShot = session.motionId?.let { clip(capture, it) }?.let { MotionClips.sampleAll(it, session.motionTime.toDouble(), false) }.orEmpty()
@@ -179,16 +269,38 @@ internal class WorkspacePlaybackSessions(private val runtime: WorkspaceRuntime<R
         val values = pointerPreviewPose(base, session.pointer?.first ?: 0f, session.pointer?.second ?: 0f,
             capture.model.rig.puppet.parameters, session.tracking && session.pointer != null, pose.locked,
             session.trackingClock.takeIf { session.smoothTracking })
-        put("project_id", capture.projectId); put("state", capture.state); put("workspace_id", workspaceId)
-        session.clipId?.let { put("clip_id", it) }
-        put("time", session.time); put("playing", session.playing); put("tracking", session.tracking)
-        put("animation", session.animation); put("elapsed", session.animationClock.elapsed)
-        put("smooth_tracking", session.smoothTracking)
-        put("sequence", sequenceByWorkspace[workspaceId] ?: 0L)
-        session.activeMotion?.let { put("active_motion", it) }
-        put("pointer_active", session.pointer != null)
+        return PlaybackFrameData(
+            projectId = capture.projectId,
+            state = capture.state,
+            workspaceId = workspaceId,
+            clipId = session.clipId,
+            time = session.time,
+            playing = session.playing,
+            tracking = session.tracking,
+            animation = session.animation,
+            elapsed = session.animationClock.elapsed,
+            smoothTracking = session.smoothTracking,
+            sequence = sequenceByWorkspace[workspaceId] ?: 0L,
+            activeMotion = session.activeMotion,
+            pointerActive = session.pointer != null,
+            values = values,
+        )
+    }
+
+    private fun PlaybackFrameData.toJson() = buildJsonObject {
+        put("project_id", projectId); put("state", state); put("workspace_id", workspaceId)
+        clipId?.let { put("clip_id", it) }
+        put("time", time); put("playing", playing); put("tracking", tracking)
+        put("animation", animation); put("elapsed", elapsed)
+        put("smooth_tracking", smoothTracking)
+        put("sequence", sequence)
+        activeMotion?.let { put("active_motion", it) }
+        put("pointer_active", pointerActive)
         putJsonObject("values") { values.forEach { (id, value) -> put(id.raw, value) } }
     }
+
+    private fun result(capture: WorkspaceCapture<RigPreviewModel>, workspaceId: String, session: Session) =
+        resultData(capture, workspaceId, session).toJson()
 
     /** The last record decoded: playback asks every frame, and the record changes only with an auxiliary edit. */
     @Volatile private var decodedAids: Pair<JsonElement?, io.github.psd2live.project.TimelineAids>? = null

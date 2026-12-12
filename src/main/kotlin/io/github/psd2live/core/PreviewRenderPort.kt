@@ -56,6 +56,7 @@ internal interface PreviewP2lrtRenderer : AutoCloseable {
         offsetX: Float,
         offsetY: Float,
         samples: Int,
+        evalStamp: Long = -1L,
     )
 }
 

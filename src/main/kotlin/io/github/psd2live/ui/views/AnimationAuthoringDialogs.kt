@@ -161,7 +161,7 @@ private fun ControllerRecorderDialog(
 	var busy by remember { mutableStateOf(false) }
 	val windowGpu = rememberWindowGpu()
 	val compositedPad = windowGpu != null && windowGpu.composited.value
-	val holePrefix = remember { "ctrlpad@${controllerPadHoleSeq.incrementAndGet()}" }
+	val holePrefix = remember { "~ctrlpad@${controllerPadHoleSeq.incrementAndGet()}" }
 
 	val activeController = remember(horizontalTargets, verticalTargets) {
 		runCatching {
@@ -374,6 +374,7 @@ private fun ControllerRecorderDialog(
 							gpu = windowGpu,
 							viewId = "$holePrefix:pad",
 							enabled = true,
+							order = 10,
 							closeables = padRes,
 							onFallbackDraw = {
 								val tick = live.fallbackVersion
@@ -406,6 +407,7 @@ private fun ControllerRecorderDialog(
 						gpu = windowGpu,
 						viewId = "$holePrefix:readout",
 						enabled = true,
+						order = 10,
 						closeables = readoutRes,
 						onFallbackDraw = {
 							val tick = live.fallbackVersion

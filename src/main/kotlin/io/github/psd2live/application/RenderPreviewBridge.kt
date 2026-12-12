@@ -51,7 +51,8 @@ internal object RenderPreviewBridge {
                     offsetX: Float,
                     offsetY: Float,
                     samples: Int,
-                ) = gl.draw(rig, framebuffer, width, height, pixelsPerCanvas, offsetX, offsetY, samples)
+                    evalStamp: Long,
+                ) = gl.draw(rig, framebuffer, width, height, pixelsPerCanvas, offsetX, offsetY, samples, evalStamp)
 
                 override fun close() = gl.close()
             }

@@ -771,15 +771,17 @@ fun CanvasViewportComposable(
 	// Read where the canvas draws: each requested frame redraws it, and the draw runs the GPU work first. Not while
 	// the window composites the canvas's frame under its picture ([previewHole]): a frame then draws nothing here.
 	val previewTick = remember { androidx.compose.runtime.mutableIntStateOf(0) }
+	val previewHoleHolder = remember { PreviewHoleHolder() }
 	DisposableEffect(renderKey, previewGpu) {
 		onDispose {
 			setPreviewHoleActive(false)
-			previewGpu?.hideView(renderKey)
+			previewHoleHolder.hide(previewGpu, renderKey)
 		}
 	}
 	val runtimeSimulates = previewBackend == io.github.psd2live.core.PreviewBackend.P2LRT && previewAdvanced &&
 		canvasState.generatePhysics && !canvasState.meshOnly
-	LaunchedEffect(renderKey, mode, previewModel, canvasState.animationEnabled, canvasState.mouseTrackingEnabled, viewSize, pausedPoseKey, pumpInterval, physicsLive, parameterScrubActive, previewBackend, previewAdvanced, previewGpu, runtimeSimulates) {
+	val scrubNeedsPump = parameterScrubActive && !physicsLive && !canvasState.animationEnabled
+	LaunchedEffect(renderKey, mode, previewModel, canvasState.animationEnabled, canvasState.mouseTrackingEnabled, viewSize, pausedPoseKey, pumpInterval, physicsLive, scrubNeedsPump, previewBackend, previewAdvanced, previewGpu, runtimeSimulates) {
 		if (previewModel != null && viewSize.width > 0 && viewSize.height > 0) {
 			if (mode == CanvasMode.PREVIEW) {
 				fun requestFrame(deltaTime: Float, frameNanos: Long) {
@@ -801,7 +803,7 @@ fun CanvasViewportComposable(
 				// every frame. On the immediate EDT dispatcher, the frame request runs at the start of that frame.
 				suspend fun frame(): Long = previewGpu?.awaitFrame() ?: withFrameNanos { it }
 				withContext(Dispatchers.Main.immediate) {
-				if (canvasState.animationEnabled || (parameterScrubActive && !physicsLive)) {
+				if (canvasState.animationEnabled || scrubNeedsPump) {
 					var previousFrameNanos = 0L
 					val pacer = FramePacer(pumpInterval)
 					while (isActive) {
@@ -823,6 +825,7 @@ fun CanvasViewportComposable(
 					val pacer = FramePacer(pumpInterval)
 					var lastPose = viewModel.state.value.previewPanelState().parameterValues
 					var lastCameraVersion = camera.version
+					var lastScrubVersion = viewModel.parameterScrubVersion
 					while (isActive) {
 						// p2lrt's advanced mode simulates on its own clock: it never reports rest, so it keeps rendering.
 						while (isActive && !runtimeSimulates && !viewModel.parameterScrubActive && System.nanoTime() - started > PAUSED_PHYSICS_WARMUP_NANOS && viewModel.previewSettled &&
@@ -830,9 +833,11 @@ fun CanvasViewportComposable(
 							val pose = viewModel.state.value.previewPanelState().parameterValues
 							if (pose != lastPose) { lastPose = pose; break }
 							if (camera.version != lastCameraVersion) { lastCameraVersion = camera.version; break }
+							if (viewModel.parameterScrubVersion != lastScrubVersion) { lastScrubVersion = viewModel.parameterScrubVersion; break }
 							delay(PAUSED_PHYSICS_POLL_MILLIS)
 						}
 						lastCameraVersion = camera.version
+						lastScrubVersion = viewModel.parameterScrubVersion
 						val frameNanos = frame()
 						if (!pacer.due(frameNanos)) continue
 						requestFrame(0f, frameNanos)
@@ -1676,7 +1681,6 @@ fun CanvasViewportComposable(
 		val meshWireframeMemo = remember { MeshWireframeMemo() }
 		val rigGuidesMemo = remember { RigGuidesMemo() }
 		val rulerLabelCache = remember { RulerLabelCache() }
-		val previewHoleHolder = remember { PreviewHoleHolder() }
 		// The edit canvas is drawn by the window compositor under its picture when it composites: a pose, a hover or
 		// a dragged point then records this canvas and its overlay again, not the whole window.
 		if (mode == CanvasMode.EDIT && previewModel != null) {
@@ -1852,13 +1856,13 @@ fun CanvasViewportComposable(
 
 			if (canUseNativeSdk && snapshotGeometry == null && previewDrawn != null) {
 				setPreviewHoleActive(false)
-				previewGpu?.hideView(renderKey)
+				previewHoleHolder.hide(previewGpu, renderKey)
 				// Drawn in this draw, for this frame's request: the texture already matches the camera.
 				drawGpuFrame(previewDrawn, presentationOrigin = canvasOrigin)
 			} else if (snapshotGeometry == null) {
 				if (previewHole.get()) {
 					setPreviewHoleActive(false)
-					previewGpu?.hideView(renderKey)
+					previewHoleHolder.hide(previewGpu, renderKey)
 				}
 				// Paint is an isolated document-canvas session: its live tiles belong only on the Edit
 				// tab, and only until Apply writes them into RigPreviewModel. The Preview tab always
@@ -2774,6 +2778,19 @@ private class PreviewHoleHolder {
 			gpu.showView(viewId, view)
 		} else {
 			cachedView?.let { gpu.showView(viewId, it) }
+		}
+	}
+
+	fun hide(gpu: io.github.psd2live.render.WindowGpu?, viewId: String) {
+		val current = cachedView
+		cachedView = null
+		registeredOrigin = Offset(Float.NaN, Float.NaN)
+		registeredSize = Size(Float.NaN, Float.NaN)
+		if (current != null) {
+			gpu?.hideView(viewId, current)
+			gpu?.requestRedraw()
+		} else {
+			gpu?.hideView(viewId)
 		}
 	}
 }

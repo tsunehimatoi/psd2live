@@ -15,15 +15,34 @@ import io.github.psd2live.document.ParameterKind
  * draws without touching Compose `SnapshotState` or allocating `Map` / boxed `Float` / `ParameterId` wrappers.
  */
 internal class LivePoseChannel {
+	private class SlotState(
+		val table: ParameterSlotTable,
+		val bus: LiveParameterBus,
+		val livePresent: ByteArray,
+		val authoredPresent: ByteArray,
+	) {
+		companion object {
+			val Empty = SlotState(
+				table = ParameterSlotTable.Empty,
+				bus = LiveParameterBus.fromTable(ParameterSlotTable.Empty),
+				livePresent = ByteArray(0),
+				authoredPresent = ByteArray(0),
+			)
+		}
+	}
+
 	private val writeLock = Any()
 
 	@Volatile private var lastParamsRef: List<Parameter>? = null
 	@Volatile private var lastAuthoredRef: Map<ParameterId, Float>? = null
 
-	@Volatile private var slotTable: ParameterSlotTable = ParameterSlotTable.Empty
-	@Volatile private var bus: LiveParameterBus = LiveParameterBus.fromTable(ParameterSlotTable.Empty)
-	@Volatile private var livePresent: ByteArray = ByteArray(0)
-	@Volatile private var authoredPresent: ByteArray = ByteArray(0)
+	@Volatile private var state: SlotState = SlotState.Empty
+
+	// Writer-only stamp arrays (guarded by writeLock) so updates never bulk-zero live/authored presence bitmaps.
+	private var authoredSlotStamp: IntArray = IntArray(0)
+	private var authoredWriteStamp: Int = 0
+	private var liveSlotStamp: IntArray = IntArray(0)
+	private var liveWriteStamp: Int = 0
 
 	@Volatile var liveActive: Boolean = false
 		private set
@@ -84,12 +103,20 @@ internal class LivePoseChannel {
 				}
 			}
 
-			slotTable = table
-			bus = nextBus
-			livePresent = nextLivePresent
-			authoredPresent = nextAuthoredPresent
+			authoredSlotStamp = IntArray(table.count)
+			authoredWriteStamp = 0
+			liveSlotStamp = IntArray(table.count)
+			liveWriteStamp = 0
+			state = SlotState(table, nextBus, nextLivePresent, nextAuthoredPresent)
 			lastParamsRef = parameters
 		}
+	}
+
+	private fun nextStamp(stamps: IntArray, current: Int): Int {
+		val next = current + 1
+		if (next != 0) return next
+		stamps.fill(0)
+		return 1
 	}
 
 	fun syncAuthored(authored: Map<ParameterId, Float>) {
@@ -97,15 +124,23 @@ internal class LivePoseChannel {
 		synchronized(writeLock) {
 			if (authored === lastAuthoredRef) return
 			fallbackAuthored = authored
-			val table = slotTable
-			val b = bus
-			val ap = authoredPresent
-			ap.fill(0)
+			val current = state
+			val table = current.table
+			val b = current.bus
+			val ap = current.authoredPresent
+			val stamp = nextStamp(authoredSlotStamp, authoredWriteStamp)
+			authoredWriteStamp = stamp
 			for ((id, v) in authored) {
 				val slot = table.slotOf(id.raw)
 				if (slot >= 0) {
 					b.authoredValues[slot] = v
 					ap[slot] = 1
+					authoredSlotStamp[slot] = stamp
+				}
+			}
+			for (i in ap.indices) {
+				if (ap[i] != 0.toByte() && authoredSlotStamp[i] != stamp) {
+					ap[i] = 0
 				}
 			}
 			lastAuthoredRef = authored
@@ -115,7 +150,8 @@ internal class LivePoseChannel {
 	fun publishLivePose(live: Map<ParameterId, Float>) {
 		synchronized(writeLock) {
 			fallbackLive = live
-			val lp = livePresent
+			val current = state
+			val lp = current.livePresent
 			if (live.isEmpty()) {
 				val wasActive = liveActive
 				liveActive = false
@@ -123,14 +159,21 @@ internal class LivePoseChannel {
 				if (wasActive) liveVersion++
 				return
 			}
-			val table = slotTable
-			val b = bus
-			lp.fill(0)
+			val table = current.table
+			val b = current.bus
+			val stamp = nextStamp(liveSlotStamp, liveWriteStamp)
+			liveWriteStamp = stamp
 			for ((id, v) in live) {
 				val slot = table.slotOf(id.raw)
 				if (slot >= 0) {
 					b.drivenValues[slot] = v
 					lp[slot] = 1
+					liveSlotStamp[slot] = stamp
+				}
+			}
+			for (i in lp.indices) {
+				if (lp[i] != 0.toByte() && liveSlotStamp[i] != stamp) {
+					lp[i] = 0
 				}
 			}
 			liveActive = true
@@ -141,8 +184,9 @@ internal class LivePoseChannel {
 	fun setScrubValues(changed: Map<ParameterId, Float>, fullOverrides: Map<ParameterId, Float>) {
 		synchronized(writeLock) {
 			fallbackScrub = fullOverrides
-			val table = slotTable
-			val b = bus
+			val current = state
+			val table = current.table
+			val b = current.bus
 			for ((id, v) in changed) {
 				val slot = table.slotOf(id.raw)
 				if (slot >= 0) b.setOverride(slot, v)
@@ -154,7 +198,44 @@ internal class LivePoseChannel {
 	fun clearScrubValues() {
 		synchronized(writeLock) {
 			fallbackScrub = emptyMap()
-			bus.clearAllOverrides()
+			state.bus.clearAllOverrides()
+			scrubVersion++
+		}
+	}
+
+	/**
+	 * Atomically promotes [committed] scrub overrides into authored and live-driven slots before clearing scrub
+	 * overrides so releasing a slider never flashes a 1-frame snap-back to an older authored/physics frame.
+	 */
+	fun commitScrubValues(committed: Map<ParameterId, Float>, syncedAuthored: Map<ParameterId, Float>? = null) {
+		if (committed.isEmpty()) {
+			clearScrubValues()
+			return
+		}
+		synchronized(writeLock) {
+			val resolvedAuthored = syncedAuthored ?: (fallbackAuthored + committed)
+			fallbackAuthored = resolvedAuthored
+			lastAuthoredRef = resolvedAuthored
+			val current = state
+			val table = current.table
+			val b = current.bus
+			val ap = current.authoredPresent
+			val lp = current.livePresent
+			for ((id, v) in committed) {
+				val slot = table.slotOf(id.raw)
+				if (slot >= 0) {
+					if (slot < b.authoredValues.size) b.authoredValues[slot] = v
+					if (slot < ap.size) ap[slot] = 1
+					if (liveActive && slot < lp.size && lp[slot] != 0.toByte() && slot < b.drivenValues.size) {
+						b.drivenValues[slot] = v
+					}
+				}
+			}
+			if (liveActive && fallbackLive.isNotEmpty()) {
+				fallbackLive = fallbackLive + committed
+			}
+			fallbackScrub = emptyMap()
+			b.clearAllOverrides()
 			scrubVersion++
 		}
 	}
@@ -167,13 +248,14 @@ internal class LivePoseChannel {
 		for ((id, value) in scrub) action(id, value)
 	}
 
-	fun slotOf(id: ParameterId): Int = slotTable.slotOf(id.raw)
+	fun slotOf(id: ParameterId): Int = state.table.slotOf(id.raw)
 
 	/** Hot-path O(1) array read with zero allocations: scrub > live > authored > [defaultValue]. */
 	fun readValueAtSlot(slot: Int, id: ParameterId, defaultValue: Float): Float {
-		val b = bus
-		val lp = livePresent
-		val ap = authoredPresent
+		val current = state
+		val b = current.bus
+		val lp = current.livePresent
+		val ap = current.authoredPresent
 		if (slot != INVALID_SLOT && slot in 0 until b.count) {
 			if ((b.flags[slot] and LiveParameterBus.FLAG_OVERRIDDEN) != 0) {
 				return b.overrideValues[slot]

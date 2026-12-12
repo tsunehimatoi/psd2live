@@ -515,13 +515,47 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 		}
 
 		val windowMode by AppSettings.windowModeFlow.collectAsState()
+		val gpuPrimary by io.github.psd2live.render.SkiaGpu.primaryFlow.collectAsState()
+		val gpuContextChanges by io.github.psd2live.render.SkiaGpu.contextChanges.collectAsState()
+		val transparentWindow = state.canvasBackground.windowTransparent
+		val windowBgArgb = colors.windowBackground.toSkiaArgb()
+		val windowBorderArgb = colors.border.toSkiaArgb()
+		var nativeRoundedFrame by remember(window) { mutableStateOf(false) }
+		val syncWindowChrome: () -> Unit = {
+			if (window != null) {
+				io.github.psd2live.render.SkiaGpu.setBackdrop(window, if (transparentWindow) 0 else windowBgArgb)
+				if (window.isDisplayable) {
+					nativeRoundedFrame = io.github.psd2live.ui.utils.WindowsWindowChrome.apply(
+						window = window,
+						rounded = windowMode == WindowMode.WINDOWED,
+						darkTheme = state.darkTheme,
+						windowBackgroundArgb = windowBgArgb,
+						borderArgb = windowBorderArgb,
+						transparent = transparentWindow,
+					)
+				}
+			}
+		}
+		androidx.compose.runtime.DisposableEffect(window) {
+			val listener = if (window == null) null else object : java.awt.event.WindowAdapter() {
+				override fun windowOpened(e: java.awt.event.WindowEvent) {
+					syncWindowChrome()
+				}
+			}
+			if (window != null && listener != null) window.addWindowListener(listener)
+			onDispose { if (window != null && listener != null) window.removeWindowListener(listener) }
+		}
+		LaunchedEffect(window, gpuPrimary, gpuContextChanges, windowMode, state.darkTheme, windowBgArgb, windowBorderArgb, transparentWindow) {
+			syncWindowChrome()
+			java.awt.EventQueue.invokeLater { syncWindowChrome() }
+		}
 		Box(Modifier.fillMaxSize()) {
 		CompositionLocalProvider(LocalTutorialTargets provides tutorialTargets, LocalAgentMcp provides agentMcp) {
 		Box(
 			modifier = Modifier
 				.fillMaxSize()
-				// The outline marks a window's edge on the desktop; filling the screen, it would draw a line along it.
-				.then(if (windowMode == WindowMode.WINDOWED) Modifier.border(BorderStroke(1.dp, colors.border)) else Modifier)
+				// The outline marks a window's edge on the desktop when the OS isn't already drawing native rounded borders.
+				.then(if (windowMode == WindowMode.WINDOWED && !nativeRoundedFrame) Modifier.border(BorderStroke(1.dp, colors.border)) else Modifier)
 				.onPreviewKeyEvent { event ->
 					if (tutorialShown && event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
 						stopInteractiveTutorial()

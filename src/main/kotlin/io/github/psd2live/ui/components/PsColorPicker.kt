@@ -322,6 +322,7 @@ fun PsColorField(
 				gpu = windowGpu,
 				viewId = "$holePrefix:sv",
 				enabled = composited,
+				order = 10,
 				closeables = svResources,
 				onFallbackDraw = {
 					@Suppress("UNUSED_EXPRESSION")
@@ -354,6 +355,7 @@ fun PsColorField(
 				gpu = windowGpu,
 				viewId = "$holePrefix:hue",
 				enabled = composited,
+				order = 10,
 				closeables = hueResources,
 				onFallbackDraw = {
 					@Suppress("UNUSED_EXPRESSION")

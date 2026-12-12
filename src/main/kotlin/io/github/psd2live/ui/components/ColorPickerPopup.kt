@@ -578,6 +578,7 @@ fun ColorPickerPopupContent(
                     gpu = windowGpu,
                     viewId = "$holePrefix:sv",
                     enabled = composited,
+                    order = 10,
                     closeables = svResources,
                     onFallbackDraw = {
                         @Suppress("UNUSED_EXPRESSION")
@@ -626,6 +627,7 @@ fun ColorPickerPopupContent(
                     gpu = windowGpu,
                     viewId = "$holePrefix:hue",
                     enabled = composited,
+                    order = 10,
                     closeables = hueResources,
                     onFallbackDraw = {
                         @Suppress("UNUSED_EXPRESSION")
@@ -658,6 +660,7 @@ fun ColorPickerPopupContent(
                         gpu = windowGpu,
                         viewId = "$holePrefix:swatch",
                         enabled = composited,
+                        order = 10,
                         closeables = swatchResources,
                         onFallbackDraw = {
                             @Suppress("UNUSED_EXPRESSION")

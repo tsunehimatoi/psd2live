@@ -180,6 +180,7 @@ class CubismSdkPreviewSession internal constructor(
         var lastRenderedFrameTimeNanos = 0L
         var previousFrameWasAnimated = false
         var lastPoseRequest: PreviewRenderRequest? = null
+        var lastOutputParameters: Map<ParameterId, Float>? = null
         /** The last request this view rendered, rendered again after a live update so the view shows it at once. */
         var lastRequest: PreviewRenderRequest? = null
     }
@@ -345,6 +346,7 @@ class CubismSdkPreviewSession internal constructor(
 			for ((viewId, canvas) in nativeCanvases) {
 				canvas.handle = replacements.getValue(viewId)
 				canvas.lastPoseRequest = null
+				canvas.lastOutputParameters = null
 			}
 			modelSource = source
 			// All replacements are owned before the next native call. A failed destroy or pose update
@@ -409,6 +411,7 @@ class CubismSdkPreviewSession internal constructor(
 			val native = binding?.api ?: return@onNativeThread
 			val canvas = canvasHandle(native, viewId)
 			canvas.lastPoseRequest = null
+			canvas.lastOutputParameters = null
 			val handle = canvas.handle
 			val (group, index) = motionSlots[name.lowercase()] ?: (name to 0)
 			native.Live2D_StartMotion(handle, group, index, priority)
@@ -588,6 +591,7 @@ class CubismSdkPreviewSession internal constructor(
 			}
 			// Native motion/physics and look updates can add after the SDK's setters clamp.
 			// Bound the final pose before geometry evaluation, using this model's edited ranges.
+			var outputParameters: Map<ParameterId, Float>? = if (reusePose) canvas.lastOutputParameters else null
 			if (!reusePose && request.parameterDefinitions.isNotEmpty()) {
 				val pose = copyParameterValues(native, handle)
 				val bounded = boundedPreviewPose(pose, request.parameterDefinitions)
@@ -595,9 +599,17 @@ class CubismSdkPreviewSession internal constructor(
 					for ((id, value) in bounded) if (value != pose[id]) native.Live2D_SetParameterValue(handle, writtenParameterIds[id] ?: id.raw, value)
 					needsRefresh = true
 				}
+				outputParameters = bounded
 			}
 			if (needsRefresh) native.Live2D_RefreshModel(handle)
-            if (!reusePose) canvas.lastPoseRequest = request
+			if (!reusePose) {
+				if (outputParameters == null) outputParameters = copyParameterValues(native, handle)
+				canvas.lastPoseRequest = request
+				canvas.lastOutputParameters = outputParameters
+			}
+			val finalOutputParameters = outputParameters ?: copyParameterValues(native, handle).also {
+				canvas.lastOutputParameters = it
+			}
 
 			val target = resources
 			val presentation = loadedPresentation?.frame(request.viewId, if (io.github.psd2live.util.PresentationMeasurements.onCompleted != null)
@@ -616,7 +628,7 @@ class CubismSdkPreviewSession internal constructor(
 			val frame = PreviewFrame(
 				width = request.width,
 				height = request.height,
-				parameters = copyParameterValues(native, handle),
+				parameters = finalOutputParameters,
 				animationEnabled = request.animationEnabled,
                 viewId = request.viewId,
                 cameraScale = request.scale,

@@ -5,8 +5,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.BlendMode
@@ -123,11 +125,11 @@ internal fun LiveCompositedHole(
 	val holder = remember(gpu, viewId, order, clear) {
 		LiveHoleHolder(gpu, viewId, order, clear, enabledState, fallbackState, skiaDrawState)
 	}
-	DisposableEffect(holder) {
-		onDispose { holder.dispose() }
-	}
 	DisposableEffect(closeables) {
 		onDispose { runCatching { closeables?.close() } }
+	}
+	DisposableEffect(holder) {
+		onDispose { holder.dispose() }
 	}
 	Spacer(
 		modifier
@@ -145,6 +147,9 @@ private class LiveHoleHolder(
 	private val onFallbackDraw: androidx.compose.runtime.State<DrawScope.() -> Unit>,
 	private val onSkiaDraw: androidx.compose.runtime.State<(Canvas, Float, Float, Float, Float) -> Unit>,
 ) {
+	private var disposed = false
+	private var drawTrigger by mutableIntStateOf(0)
+	private var needsDrawSync = true
 	private var attached = false
 	private var unclippedX = 0f
 	private var unclippedY = 0f
@@ -167,41 +172,116 @@ private class LiveHoleHolder(
 	private var cachedView: CompositedView? = null
 
 	private val paintCallback: (Canvas, io.github.psd2live.render.GpuFrame?) -> Unit = { target, _ ->
-		val dx = unclippedX - clipLeft
-		val dy = unclippedY - clipTop
-		val shifted = abs(dx) > 0.01f || abs(dy) > 0.01f
-		if (shifted) {
-			target.save()
-			target.translate(dx, dy)
-		}
-		try {
-			onSkiaDraw.value(target, fullWidth, fullHeight, lastDensity, lastFontScale)
-		} finally {
-			if (shifted) target.restore()
+		if (!disposed) {
+			val dx = unclippedX - clipLeft
+			val dy = unclippedY - clipTop
+			val shifted = abs(dx) > 0.01f || abs(dy) > 0.01f
+			if (shifted) {
+				target.save()
+				target.translate(dx, dy)
+			}
+			try {
+				onSkiaDraw.value(target, fullWidth, fullHeight, lastDensity, lastFontScale)
+			} finally {
+				if (shifted) target.restore()
+			}
 		}
 	}
 
 	val onPositioned: (androidx.compose.ui.layout.LayoutCoordinates) -> Unit = { coords ->
-		if (coords.isAttached) {
-			val pos = coords.positionInWindow()
-			val bounds = coords.boundsInWindow()
-			attached = true
-			unclippedX = pos.x
-			unclippedY = pos.y
-			clipLeft = bounds.left
-			clipTop = bounds.top
-			clipWidth = bounds.width
-			clipHeight = bounds.height
-			fullWidth = coords.size.width.toFloat()
-			fullHeight = coords.size.height.toFloat()
-			if (shown) {
-				if (clipWidth <= 0.5f || clipHeight <= 0.5f || fullWidth <= 0.5f || fullHeight <= 0.5f) {
+		if (!disposed) {
+			if (coords.isAttached) {
+				val pos = coords.positionInWindow()
+				val bounds = coords.boundsInWindow()
+				attached = true
+				unclippedX = pos.x
+				unclippedY = pos.y
+				clipLeft = bounds.left
+				clipTop = bounds.top
+				clipWidth = bounds.width
+				clipHeight = bounds.height
+				fullWidth = coords.size.width.toFloat()
+				fullHeight = coords.size.height.toFloat()
+				val validBounds = clipWidth > 0.5f && clipHeight > 0.5f && fullWidth > 0.5f && fullHeight > 0.5f
+				if (shown) {
+					if (!validBounds) {
+						hide()
+						needsDrawSync = true
+						drawTrigger++
+						gpu?.requestRedraw()
+					} else if (clipLeft != lastClipLeft ||
+						clipTop != lastClipTop ||
+						clipWidth != lastClipWidth ||
+						clipHeight != lastClipHeight
+					) {
+						lastUnclippedX = unclippedX
+						lastUnclippedY = unclippedY
+						lastClipLeft = clipLeft
+						lastClipTop = clipTop
+						lastClipWidth = clipWidth
+						lastClipHeight = clipHeight
+						val view = CompositedView(
+							left = clipLeft,
+							top = clipTop,
+							width = clipWidth,
+							height = clipHeight,
+							order = order,
+							layer = null,
+							paint = paintCallback,
+						)
+						cachedView = view
+						gpu?.showView(viewId, view)
+						drawTrigger++
+						gpu?.requestRedraw()
+					} else if (unclippedX != lastUnclippedX || unclippedY != lastUnclippedY) {
+						// Clipped scroll containers can keep clipTop/clipHeight fixed while unclipped origin moves.
+						lastUnclippedX = unclippedX
+						lastUnclippedY = unclippedY
+						gpu?.requestRedraw()
+					}
+				} else if (validBounds && needsDrawSync && enabled.value && gpu?.composited?.value == true) {
+					needsDrawSync = false
+					drawTrigger++
+					gpu.requestRedraw()
+				}
+			} else {
+				attached = false
+				clipWidth = 0f
+				clipHeight = 0f
+				needsDrawSync = true
+				if (shown) {
 					hide()
-				} else if (clipLeft != lastClipLeft ||
+					drawTrigger++
+					gpu?.requestRedraw()
+				}
+			}
+		}
+	}
+
+	val composeDraw: DrawScope.() -> Unit = {
+		@Suppress("UNUSED_VARIABLE")
+		val trigger = drawTrigger
+		if (!disposed) {
+			val windowGpu = gpu
+			if (windowGpu != null &&
+				enabled.value &&
+				windowGpu.composited.value &&
+				windowGpu.compositing &&
+				attached &&
+				clipWidth > 0.5f &&
+				clipHeight > 0.5f &&
+				fullWidth > 0.5f &&
+				fullHeight > 0.5f
+			) {
+				lastDensity = density
+				lastFontScale = fontScale
+				needsDrawSync = false
+				val geomChanged = !shown ||
+					clipLeft != lastClipLeft ||
 					clipTop != lastClipTop ||
 					clipWidth != lastClipWidth ||
 					clipHeight != lastClipHeight
-				) {
+				if (geomChanged) {
 					lastUnclippedX = unclippedX
 					lastUnclippedY = unclippedY
 					lastClipLeft = clipLeft
@@ -218,83 +298,36 @@ private class LiveHoleHolder(
 						paint = paintCallback,
 					)
 					cachedView = view
-					gpu?.showView(viewId, view)
-					gpu?.requestRedraw()
-				} else if (unclippedX != lastUnclippedX || unclippedY != lastUnclippedY) {
-					// Clipped scroll containers can keep clipTop/clipHeight fixed while unclipped origin moves.
-					lastUnclippedX = unclippedX
-					lastUnclippedY = unclippedY
-					gpu?.requestRedraw()
+					shown = true
+					windowGpu.showView(viewId, view)
+				} else {
+					cachedView?.let { windowGpu.showView(viewId, it) }
 				}
-			}
-		} else {
-			attached = false
-			clipWidth = 0f
-			clipHeight = 0f
-			if (shown) hide()
-		}
-	}
-
-	val composeDraw: DrawScope.() -> Unit = {
-		val windowGpu = gpu
-		if (windowGpu != null &&
-			enabled.value &&
-			windowGpu.composited.value &&
-			windowGpu.compositing &&
-			attached &&
-			clipWidth > 0.5f &&
-			clipHeight > 0.5f &&
-			fullWidth > 0.5f &&
-			fullHeight > 0.5f
-		) {
-			lastDensity = density
-			lastFontScale = fontScale
-			val geomChanged = !shown ||
-				clipLeft != lastClipLeft ||
-				clipTop != lastClipTop ||
-				clipWidth != lastClipWidth ||
-				clipHeight != lastClipHeight
-			if (geomChanged) {
-				lastUnclippedX = unclippedX
-				lastUnclippedY = unclippedY
-				lastClipLeft = clipLeft
-				lastClipTop = clipTop
-				lastClipWidth = clipWidth
-				lastClipHeight = clipHeight
-				val view = CompositedView(
-					left = clipLeft,
-					top = clipTop,
-					width = clipWidth,
-					height = clipHeight,
-					order = order,
-					layer = null,
-					paint = paintCallback,
-				)
-				cachedView = view
-				shown = true
-				windowGpu.showView(viewId, view)
+				if (clear) drawRect(Color.Transparent, blendMode = BlendMode.Clear)
 			} else {
-				cachedView?.let { windowGpu.showView(viewId, it) }
-			}
-			if (clear) drawRect(Color.Transparent, blendMode = BlendMode.Clear)
-		} else {
-			hide()
-			if (size.width > 0.5f && size.height > 0.5f) {
-				onFallbackDraw.value(this)
+				hide()
+				if (size.width > 0.5f && size.height > 0.5f) {
+					onFallbackDraw.value(this)
+				}
+				needsDrawSync = !attached || clipWidth <= 0.5f || clipHeight <= 0.5f || fullWidth <= 0.5f || fullHeight <= 0.5f
 			}
 		}
 	}
 
 	private fun hide() {
 		if (shown) {
-			gpu?.hideView(viewId)
+			val current = cachedView
+			if (current != null) gpu?.hideView(viewId, current) else gpu?.hideView(viewId)
 			shown = false
 			cachedView = null
 		}
 	}
 
 	fun dispose() {
+		disposed = true
+		val wasShown = shown
 		hide()
+		if (wasShown) gpu?.requestRedraw()
 	}
 }
 

@@ -85,7 +85,11 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 	private var samples = 0
 	private var pixelGeometry: PixelGeometry = PixelGeometry.UNKNOWN
 	private val layers = HashMap<String, Layer>()
-	private val viewComparator = compareBy<Map.Entry<String, CompositedView>>({ it.value.layer ?: it.key }, { it.value.order })
+	private val viewComparator = compareBy<Map.Entry<String, CompositedView>>(
+		{ if (it.value.layer != null) 0 else it.value.order },
+		{ it.value.layer ?: it.key },
+		{ it.value.order },
+	)
 
 	private class Layer(val surface: Surface, val width: Int, val height: Int) {
 		var image: Image? = null
@@ -118,13 +122,26 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 	@Volatile var active = false
 		private set
 
+	/** Current invalidation flag; exposed for unit testing. */
+	internal fun isInvalidated(): Boolean = invalidated.get()
+
+	internal fun consumeInvalidationForTest(): Boolean = invalidated.getAndSet(false)
+
+	internal fun viewForTest(viewId: String): CompositedView? = views[viewId]
+
 	fun show(viewId: String, view: CompositedView) {
 		val prev = views.put(viewId, view)
 		if (prev === view) return
+		val geomChanged = prev == null ||
+			prev.left != view.left ||
+			prev.top != view.top ||
+			prev.width != view.width ||
+			prev.height != view.height
 		synchronized(views) {
 			viewsDirty = true
 			if (prev == null || prev.layer != view.layer) layersDirty = true
 		}
+		if (geomChanged) invalidated.set(true)
 	}
 
 	fun hide(viewId: String) {
@@ -133,6 +150,17 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 				viewsDirty = true
 				layersDirty = true
 			}
+			invalidated.set(true)
+		}
+	}
+
+	fun hide(viewId: String, expected: CompositedView) {
+		if (views.remove(viewId, expected)) {
+			synchronized(views) {
+				viewsDirty = true
+				layersDirty = true
+			}
+			invalidated.set(true)
 		}
 	}
 
@@ -147,6 +175,9 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 
 	/** Root coordinates to the window surface; only queried by opt-in pixel diagnostics when not compositing. */
 	internal fun presentationOffset(): Pair<Float, Float>? = if (hook()) sceneOffset() else null
+
+	/** Exposes view sort order for unit testing. */
+	internal fun sortedViewIdsForTest(): List<String> = sortViewsIfNeeded().map { it.key }
 
 	private fun sortViewsIfNeeded() = synchronized(views) {
 		if (!viewsDirty) return@synchronized painted
@@ -236,6 +267,8 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 		updateSceneOffset?.invoke()
 		val dx = offsetX
 		val dy = offsetY
+		val backdrop = gpu.backdropArgb
+		if (backdrop != 0) canvas.clear(backdrop)
 		val shown = sortViewsIfNeeded()
 		var i = 0
 		while (i < shown.size) {

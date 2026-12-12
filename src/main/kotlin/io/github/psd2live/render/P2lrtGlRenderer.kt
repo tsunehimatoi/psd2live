@@ -10,7 +10,9 @@ import org.lwjgl.opengl.GL20
 import org.lwjgl.opengl.GL30
 import io.github.psd2live.render.glsl.desktopCompositeShaderSources
 import java.awt.image.BufferedImage
+import java.nio.ByteBuffer
 import java.util.IdentityHashMap
+import org.lwjgl.system.MemoryUtil
 
 /**
  * Draws a `.p2lrt` rig the PSD2Live runtime evaluated, by the compositing rules of `p2l_runtime.h` ("Drawing"):
@@ -27,8 +29,16 @@ import java.util.IdentityHashMap
  * framebuffer with the viewport at its origin.
  */
 internal class P2lrtGlRenderer : AutoCloseable {
-	private class MeshBuffers(val array: Int, val positions: Int, val uvs: Int, val indices: Int, val indexCount: Int,
-		val vertexCount: Int, val mesh: P2lRuntime.Mesh)
+	private class MeshBuffers(
+		val array: Int,
+		val positionByteOffset: Long,
+		val positionByteSize: Long,
+		val uvs: Int,
+		val indices: Int,
+		val indexCount: Int,
+		val vertexCount: Int,
+		val mesh: P2lRuntime.Mesh,
+	)
 
 	private class Offscreen(val framebuffer: Int, val texture: Int, val renderbuffer: Int)
 
@@ -49,6 +59,10 @@ internal class P2lrtGlRenderer : AutoCloseable {
 	private val compositeInvertMask: Int
 	/** The composite pass draws a triangle from `gl_VertexID` alone, but a core profile wants a vertex array bound. */
 	private val emptyArray: Int
+	private var sharedPositionsVbo: Int = 0
+	private var totalPositionBytes: Long = 0L
+	private var stagingPositions: ByteBuffer? = null
+	private var lastUploadedEvalStamp: Long = Long.MIN_VALUE
 	private var meshes: List<MeshBuffers> = emptyList()
 	private var parts: List<P2lRuntime.Part> = emptyList()
 	/** Page textures by the atlas page image they were made from, so a reload with unchanged pages uploads nothing. */
@@ -104,19 +118,53 @@ internal class P2lrtGlRenderer : AutoCloseable {
 		emptyArray = GL30.glGenVertexArrays()
 	}
 
+	/** Per-frame GL state tracker to skip redundant driver calls across consecutive meshes. */
+	private var boundTexture: Int = -1
+	private var cullEnabled: Int = -1
+	private var activeBlendMode: Int = -1
+	private var activeMaskMode: Int = -1
+	private var lastMultiplyR: Float = Float.NaN
+	private var lastMultiplyG: Float = Float.NaN
+	private var lastMultiplyB: Float = Float.NaN
+	private var lastScreenR: Float = Float.NaN
+	private var lastScreenG: Float = Float.NaN
+	private var lastScreenB: Float = Float.NaN
+	private var lastOpacity: Float = Float.NaN
+
 	/** Takes [rig]'s meshes and parts and [pages], the atlas pages its meshes sample, by index. */
 	fun setRig(rig: P2lRuntime.Rig, pages: List<BufferedImage>) {
 		releaseMeshes()
-		meshes = rig.meshIds.indices.map { index ->
+		var offsetBytes = 0L
+		val planned = ArrayList<Triple<Int, Long, Long>>(rig.meshIds.size)
+		for (index in rig.meshIds.indices) {
 			val mesh = rig.mesh(index)
 			val vertexCount = mesh.uvs.size / 2
+			val byteSize = vertexCount * 8L
+			val alignedOffset = (offsetBytes + 7L) and -8L
+			planned += Triple(vertexCount, alignedOffset, byteSize)
+			offsetBytes = alignedOffset + byteSize
+		}
+		totalPositionBytes = offsetBytes
+		lastUploadedEvalStamp = Long.MIN_VALUE
+		stagingPositions = if (totalPositionBytes in 1L..Int.MAX_VALUE.toLong()) {
+			MemoryUtil.memAlloc(totalPositionBytes.toInt())
+		} else null
+		val sharedVbo = if (totalPositionBytes > 0L) GL15.glGenBuffers().also { vbo ->
+			GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo)
+			GL15.glBufferData(GL15.GL_ARRAY_BUFFER, totalPositionBytes, GL15.GL_STREAM_DRAW)
+			GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0)
+		} else 0
+		sharedPositionsVbo = sharedVbo
+		meshes = rig.meshIds.indices.map { index ->
+			val mesh = rig.mesh(index)
+			val (vertexCount, posOffset, posSize) = planned[index]
 			val array = GL30.glGenVertexArrays()
 			GL30.glBindVertexArray(array)
-			val positions = GL15.glGenBuffers()
-			GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, positions)
-			GL15.glBufferData(GL15.GL_ARRAY_BUFFER, vertexCount * 8L, GL15.GL_STREAM_DRAW)
-			GL20.glEnableVertexAttribArray(0)
-			GL20.glVertexAttribPointer(0, 2, GL11.GL_FLOAT, false, 0, 0L)
+			if (sharedVbo != 0) {
+				GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, sharedVbo)
+				GL20.glEnableVertexAttribArray(0)
+				GL20.glVertexAttribPointer(0, 2, GL11.GL_FLOAT, false, 0, posOffset)
+			}
 			val uvs = GL15.glGenBuffers()
 			GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, uvs)
 			GL15.glBufferData(GL15.GL_ARRAY_BUFFER, mesh.uvs, GL15.GL_STATIC_DRAW)
@@ -126,7 +174,7 @@ internal class P2lrtGlRenderer : AutoCloseable {
 			GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, indices)
 			GL15.glBufferData(GL15.GL_ELEMENT_ARRAY_BUFFER, mesh.indices, GL15.GL_STATIC_DRAW)
 			GL30.glBindVertexArray(0)
-			MeshBuffers(array, positions, uvs, indices, mesh.indices.size, vertexCount, mesh)
+			MeshBuffers(array, posOffset, posSize, uvs, indices, mesh.indices.size, vertexCount, mesh)
 		}
 		parts = rig.partIds.indices.map(rig::part)
 		val kept = java.util.Collections.newSetFromMap(IdentityHashMap<BufferedImage, Boolean>()).apply { addAll(pages) }
@@ -141,8 +189,19 @@ internal class P2lrtGlRenderer : AutoCloseable {
 	/**
 	 * Draws [rig] as its last evaluation left it into [framebuffer] (bound) of [width] × [height] pixels.
 	 * Canvas pixel (x, y) lands at view pixel `x * scale + offsetX`, `y * scale + offsetY`, y down.
+	 * When [evalStamp] is non-negative and matches [lastUploadedEvalStamp], skips re-uploading dynamic vertices.
 	 */
-	fun draw(rig: P2lRuntime.Rig, framebuffer: Int, width: Int, height: Int, scale: Float, offsetX: Float, offsetY: Float, samples: Int = 0) {
+	fun draw(
+		rig: P2lRuntime.Rig,
+		framebuffer: Int,
+		width: Int,
+		height: Int,
+		scale: Float,
+		offsetX: Float,
+		offsetY: Float,
+		samples: Int = 0,
+		evalStamp: Long = -1L,
+	) {
 		if (meshes.isEmpty()) return
 		filtering.follow { textures.values.asSequence() }
 		frameWidth = width
@@ -150,6 +209,7 @@ internal class P2lrtGlRenderer : AutoCloseable {
 		if (frameSamples != samples) releaseMultisampleCoverage()
 		frameSamples = samples
 		coveredMasks = null
+		resetDrawStateCache()
 		GL20.glUseProgram(program)
 		// The frame's top row goes to clip y = -1, the texture's first row, which Skia samples as the top.
 		val sx = 2f * scale / width
@@ -161,13 +221,7 @@ internal class P2lrtGlRenderer : AutoCloseable {
 		// Drawn upside down in clip space, so what Cubism keeps as counter-clockwise faces is clockwise here.
 		GL11.glFrontFace(GL11.GL_CW)
 		GL13.glActiveTexture(GL13.GL_TEXTURE0)
-		// Every mesh's vertices once: masks draw meshes again before their own turn.
-		for ((index, buffers) in meshes.withIndex()) {
-			if (buffers.vertexCount == 0) continue
-			val vertices = rig.verticesBuffer(index) ?: continue
-			GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, buffers.positions)
-			GL15.glBufferSubData(GL15.GL_ARRAY_BUFFER, 0L, vertices)
-		}
+		uploadVerticesIfNeeded(rig, evalStamp)
 		var count = rig.renderCommandsInto(renderCommandsScratch)
 		if (count > renderCommandsScratch.size) {
 			renderCommandsScratch = IntArray(count)
@@ -178,6 +232,53 @@ internal class P2lrtGlRenderer : AutoCloseable {
 		GL11.glDisable(GL11.GL_CULL_FACE)
 		GL30.glBindVertexArray(0)
 		GL20.glUseProgram(0)
+	}
+
+	private fun resetDrawStateCache() {
+		boundTexture = -1
+		cullEnabled = -1
+		activeBlendMode = -1
+		activeMaskMode = -1
+		lastMultiplyR = Float.NaN
+		lastMultiplyG = Float.NaN
+		lastMultiplyB = Float.NaN
+		lastScreenR = Float.NaN
+		lastScreenG = Float.NaN
+		lastScreenB = Float.NaN
+		lastOpacity = Float.NaN
+	}
+
+	private fun uploadVerticesIfNeeded(rig: P2lRuntime.Rig, evalStamp: Long) {
+		val vbo = sharedPositionsVbo
+		if (vbo == 0 || totalPositionBytes <= 0L) return
+		if (evalStamp >= 0L && evalStamp == lastUploadedEvalStamp) return
+		val staging = stagingPositions
+		GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo)
+		if (staging != null) {
+			val baseAddr = MemoryUtil.memAddress(staging)
+			for (index in meshes.indices) {
+				val buffers = meshes[index]
+				if (buffers.vertexCount == 0) continue
+				val vertices = rig.verticesBuffer(index) ?: continue
+				val bytes = minOf(buffers.positionByteSize, vertices.remaining().toLong())
+				if (bytes > 0L) {
+					MemoryUtil.memCopy(MemoryUtil.memAddress(vertices), baseAddr + buffers.positionByteOffset, bytes)
+				}
+			}
+			staging.position(0)
+			staging.limit(totalPositionBytes.toInt())
+			GL15.glBufferData(GL15.GL_ARRAY_BUFFER, staging, GL15.GL_STREAM_DRAW)
+		} else {
+			GL15.glBufferData(GL15.GL_ARRAY_BUFFER, totalPositionBytes, GL15.GL_STREAM_DRAW)
+			for (index in meshes.indices) {
+				val buffers = meshes[index]
+				if (buffers.vertexCount == 0) continue
+				val vertices = rig.verticesBuffer(index) ?: continue
+				GL15.glBufferSubData(GL15.GL_ARRAY_BUFFER, buffers.positionByteOffset, vertices)
+			}
+		}
+		GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0)
+		lastUploadedEvalStamp = evalStamp
 	}
 
 	/**
@@ -293,29 +394,59 @@ internal class P2lrtGlRenderer : AutoCloseable {
 			bindUnit(COVERAGE_UNIT, checkNotNull(coverage).texture)
 		}
 		fixedFunctionBlend(blend)
-		if (mesh.culling) GL11.glEnable(GL11.GL_CULL_FACE) else GL11.glDisable(GL11.GL_CULL_FACE)
+		setCulling(mesh.culling)
 		rig.colors(index, multiplyColor, screenColor)
-		GL20.glUniform3f(multiply, multiplyColor[0], multiplyColor[1], multiplyColor[2])
-		GL20.glUniform3f(screen, screenColor[0], screenColor[1], screenColor[2])
-		GL20.glUniform1i(maskMode, when {
+		val mr = multiplyColor[0]; val mg = multiplyColor[1]; val mb = multiplyColor[2]
+		if (mr != lastMultiplyR || mg != lastMultiplyG || mb != lastMultiplyB) {
+			lastMultiplyR = mr; lastMultiplyG = mg; lastMultiplyB = mb
+			GL20.glUniform3f(multiply, mr, mg, mb)
+		}
+		val sr = screenColor[0]; val sg = screenColor[1]; val sb = screenColor[2]
+		if (sr != lastScreenR || sg != lastScreenG || sb != lastScreenB) {
+			lastScreenR = sr; lastScreenG = sg; lastScreenB = sb
+			GL20.glUniform3f(screen, sr, sg, sb)
+		}
+		setMaskMode(when {
 			!masked -> MASK_NONE
 			mesh.invertMask -> MASK_INVERTED
 			else -> MASK_NORMAL
 		})
-		GL20.glUniform1f(opacity, meshOpacity.coerceIn(0f, 1f))
+		val clampedOpacity = meshOpacity.coerceIn(0f, 1f)
+		if (clampedOpacity != lastOpacity) {
+			lastOpacity = clampedOpacity
+			GL20.glUniform1f(opacity, clampedOpacity)
+		}
 		drawMesh(buffers)
 		if (masked) bindUnit(COVERAGE_UNIT, 0)
 	}
 
+	private fun setCulling(enabled: Boolean) {
+		val flag = if (enabled) 1 else 0
+		if (cullEnabled == flag) return
+		cullEnabled = flag
+		if (enabled) GL11.glEnable(GL11.GL_CULL_FACE) else GL11.glDisable(GL11.GL_CULL_FACE)
+	}
+
+	private fun setMaskMode(mode: Int) {
+		if (activeMaskMode == mode) return
+		activeMaskMode = mode
+		GL20.glUniform1i(maskMode, mode)
+	}
+
 	private fun drawMesh(buffers: MeshBuffers) {
 		val texture = pageTextures.getOrNull(buffers.mesh.texture) ?: return
-		GL11.glBindTexture(GL11.GL_TEXTURE_2D, texture)
+		if (boundTexture != texture) {
+			boundTexture = texture
+			GL11.glBindTexture(GL11.GL_TEXTURE_2D, texture)
+		}
 		GL30.glBindVertexArray(buffers.array)
 		GL11.glDrawElements(GL11.GL_TRIANGLES, buffers.indexCount, GL11.GL_UNSIGNED_INT, 0L)
 	}
 
 	/** Normal source-over, or Cubism's add and multiply, on premultiplied colour. */
 	private fun fixedFunctionBlend(mode: Int) {
+		if (activeBlendMode == mode) return
+		activeBlendMode = mode
 		when (mode) {
 			P2L_BLEND_CUBISM_ADD -> GL14.glBlendFuncSeparate(GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ZERO, GL11.GL_ONE)
 			P2L_BLEND_CUBISM_MULTIPLY -> GL14.glBlendFuncSeparate(GL11.GL_DST_COLOR, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ZERO, GL11.GL_ONE)
@@ -346,10 +477,10 @@ internal class P2lrtGlRenderer : AutoCloseable {
 		GL11.glClearColor(0f, 0f, 0f, 0f)
 		GL11.glClear(GL11.GL_COLOR_BUFFER_BIT)
 		fixedFunctionBlend(P2L_BLEND_NORMAL)
-		GL20.glUniform1i(maskMode, MASK_COVERAGE)
+		setMaskMode(MASK_COVERAGE)
 		for (mask in masks) {
 			val buffers = meshes.getOrNull(mask) ?: continue
-			if (buffers.mesh.culling) GL11.glEnable(GL11.GL_CULL_FACE) else GL11.glDisable(GL11.GL_CULL_FACE)
+			setCulling(buffers.mesh.culling)
 			drawMesh(buffers)
 		}
 		if (multisample != null) {
@@ -373,6 +504,7 @@ internal class P2lrtGlRenderer : AutoCloseable {
 		GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, surface)
 		GL11.glDisable(GL11.GL_BLEND)
 		GL11.glDisable(GL11.GL_CULL_FACE)
+		cullEnabled = 0
 		GL20.glUseProgram(composite)
 		GL20.glUniform2f(compositeScreenSize, capacityWidth.toFloat(), capacityHeight.toFloat())
 		GL20.glUniform1i(compositeColorMode, blend)
@@ -385,6 +517,7 @@ internal class P2lrtGlRenderer : AutoCloseable {
 		bindUnit(LAYER_UNIT, layer.texture)
 		bindUnit(SNAPSHOT_UNIT, destination.texture)
 		bindUnit(COVERAGE_UNIT, if (masked) coverage?.texture ?: 0 else 0)
+		boundTexture = -1
 		GL30.glBindVertexArray(emptyArray)
 		GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3)
 		// Nothing a later pass renders into stays bound for sampling.
@@ -393,6 +526,7 @@ internal class P2lrtGlRenderer : AutoCloseable {
 		bindUnit(LAYER_UNIT, 0)
 		GL20.glUseProgram(program)
 		GL11.glEnable(GL11.GL_BLEND)
+		activeBlendMode = -1
 	}
 
 	private fun bindUnit(unit: Int, texture: Int) {
@@ -469,10 +603,17 @@ internal class P2lrtGlRenderer : AutoCloseable {
 	private fun releaseMeshes() {
 		for (buffers in meshes) {
 			GL30.glDeleteVertexArrays(buffers.array)
-			GL15.glDeleteBuffers(buffers.positions)
 			GL15.glDeleteBuffers(buffers.uvs)
 			GL15.glDeleteBuffers(buffers.indices)
 		}
+		if (sharedPositionsVbo != 0) {
+			GL15.glDeleteBuffers(sharedPositionsVbo)
+			sharedPositionsVbo = 0
+		}
+		stagingPositions?.let { MemoryUtil.memFree(it) }
+		stagingPositions = null
+		totalPositionBytes = 0L
+		lastUploadedEvalStamp = Long.MIN_VALUE
 		meshes = emptyList()
 		parts = emptyList()
 	}

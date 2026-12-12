@@ -279,6 +279,21 @@ internal class WorkspaceStore(
         }
     }
 
+	private data class HistoryPersistKey(
+		val projectId: String,
+		val headNodeId: String,
+		val nodeKeys: List<Pair<String, String>>,
+	)
+
+	private var lastPersistedHistoryKey: HistoryPersistKey? = null
+
+	private fun historyPersistKey(projectId: String, state: WorkspaceHistoryState<WorkspaceDocument>): HistoryPersistKey =
+		HistoryPersistKey(
+			projectId = projectId,
+			headNodeId = state.headNodeId,
+			nodeKeys = state.selections.map { it.node.id to it.node.snapshotHash },
+		)
+
 	/** Writes [state]'s history nodes, HEAD and the snapshot of each revision this store does not have. */
 	@Synchronized
 	fun persistHistory(projectId: String, state: WorkspaceHistoryState<WorkspaceDocument>) {
@@ -310,6 +325,7 @@ internal class WorkspaceStore(
                 putJsonArray("nodeOrder") { state.selections.forEach { add(JsonPrimitive(it.node.id)) } }
 			}.toString().encodeToByteArray(),
 		)
+		lastPersistedHistoryKey = historyPersistKey(projectId, state)
 	}
 
 	/**
@@ -519,7 +535,10 @@ internal class WorkspaceStore(
     internal fun persistRecoveryCheckpoint(projectId: String, history: WorkspaceHistoryState<WorkspaceDocument>,
                                            checkpoint: WorkspaceRecoveryCheckpoint) {
         require(history.headNodeId == checkpoint.historyHead) { "Recovery checkpoint belongs to another history HEAD" }
-        persistHistory(projectId, history)
+        val headFile = projectRoot(projectId).resolve("HEAD.json")
+        if (lastPersistedHistoryKey != historyPersistKey(projectId, history) || !Files.isRegularFile(headFile)) {
+            persistHistory(projectId, history)
+        }
         writeAtomic(projectRoot(projectId).resolve("recovery.json"), buildJsonObject {
             put("version", 1)
             put("loadingIdentity", checkpoint.loadingIdentity)

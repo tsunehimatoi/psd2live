@@ -38,6 +38,7 @@ object SkiaGpu {
 	val status: StateFlow<Status> = _status.asStateFlow()
 
 	private val windows = WeakHashMap<Window, WindowGpu?>()
+	private val windowBackdrops = WeakHashMap<Window, Int>()
 	@Volatile private var activeGpus: Array<WindowGpu> = emptyArray()
 	private val observedLayers = WeakHashMap<SkiaLayer, Boolean>()
 	private val observedWindows = WeakHashMap<Window, Boolean>()
@@ -122,9 +123,21 @@ object SkiaGpu {
 			}
 			val made = runCatching { resolve(window) }.getOrNull()
 			windows[window] = made
-			if (made != null && javax.swing.SwingUtilities.isEventDispatchThread()) made.install()
+			if (made != null) {
+				made.backdropArgb = windowBackdrops[window] ?: 0
+				if (javax.swing.SwingUtilities.isEventDispatchThread()) made.install()
+			}
 			rebuildActiveGpusLocked()
 			return made
+		}
+	}
+
+	/** Sets the opaque clear color applied before compositing [window] (0 leaves it transparent). */
+	fun setBackdrop(window: Window?, argb: Int) {
+		window ?: return
+		synchronized(windows) {
+			if (argb == 0) windowBackdrops.remove(window) else windowBackdrops[window] = argb
+			windows[window]?.backdropArgb = argb
 		}
 	}
 
@@ -141,6 +154,7 @@ object SkiaGpu {
 	private fun detachAndDispose(window: Window) {
 		val (removed, stale) = synchronized(windows) {
 			observedWindows.remove(window)
+			windowBackdrops.remove(window)
 			val prev = windows.remove(window)
 			val pruned = rebuildActiveGpusLocked()
 			prev to pruned
@@ -313,6 +327,8 @@ class WindowGpu internal constructor(
 	private var capabilities: org.lwjgl.opengl.GLCapabilities? = null
 	/** What this context holds for the renderer; touched only during a turn. */
 	internal val resources = GpuResources(this)
+	/** Non-zero opaque ARGB color used to clear the window surface before compositing (0 leaves it transparent). */
+	@Volatile var backdropArgb: Int = 0
 	@Volatile var description: String = "OpenGL"
 		private set
 	/** Whether Skia's context is a core profile, where renderers written for compatibility GL (Cubism's) cannot draw. */
@@ -468,6 +484,8 @@ class WindowGpu internal constructor(
 	fun showView(viewId: String, view: CompositedView) { compositor?.show(viewId, view) }
 
 	fun hideView(viewId: String) { compositor?.hide(viewId) }
+
+	fun hideView(viewId: String, expected: CompositedView) { compositor?.hide(viewId, expected) }
 
 	/**
 	 * Suspends until the window next renders and returns its frame time, asking for that frame. A preview's frame

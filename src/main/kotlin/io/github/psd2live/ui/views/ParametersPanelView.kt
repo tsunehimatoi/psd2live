@@ -2304,7 +2304,7 @@ private fun LinkedParameterPad(
 				value = xValue,
 				onValueChange = { viewModel.setParameterValueFromPanel(horizontal.id, it) },
 				holeGpu = holeGpu,
-				holeViewId = "$holePrefix:val:${horizontal.id.raw}",
+				holeViewId = "$holePrefix:lval:${horizontal.id.raw}",
 				holeEnabled = holeEnabled,
 			)
 			ParameterValueInput(
@@ -2312,7 +2312,7 @@ private fun LinkedParameterPad(
 				value = yValue,
 				onValueChange = { viewModel.setParameterValueFromPanel(vertical.id, it) },
 				holeGpu = holeGpu,
-				holeViewId = "$holePrefix:val:${vertical.id.raw}",
+				holeViewId = "$holePrefix:lval:${vertical.id.raw}",
 				holeEnabled = holeEnabled,
 			)
 		}

@@ -59,8 +59,13 @@ class P2lrtPreviewSession(
 		var lastFrameNanos = 0L
 		/** The rig's default values, reset per frame without allocating. */
 		var values = FloatArray(0)
-		/** `parameterIds` by raw id, built once per rig instead of on every frame. */
+		/** `parameterIds` by raw id and preallocated `ParameterId` keys, built once per rig instead of on every frame. */
 		var parameterIndex: Map<String, Int>? = null
+		var parameterIdObjects: Array<ParameterId>? = null
+		var lastFeatures: Int = -1
+		var lastPoseOverrides: Map<ParameterId, Float>? = null
+		var lastOutputParameters: Map<ParameterId, Float>? = null
+		var evalStamp: Long = 0L
 
 		fun closeNative() {
 			synchronized(native) {
@@ -274,20 +279,40 @@ class P2lrtPreviewSession(
 			view.advanced = features
 			view.lastFrameNanos = 0L
 		}
-		// The pose is the whole pose: parameters it leaves out sit at their defaults.
-		val defaults = rig.defaults
-		val values = if (view.values.size != defaults.size) defaults.copyOf().also { view.values = it }
-			else view.values.also { System.arraycopy(defaults, 0, it, 0, defaults.size) }
-		val index = view.parameterIndex ?: rig.parameterIds.withIndex().associate { it.value to it.index }.also { view.parameterIndex = it }
-		for ((id, value) in request.parameterOverrides) index[id.raw]?.let { values[it] = value }
-		rig.values = values
-		if (features and SIM != 0) {
-			// Stepped by the frame clock, not playback: a paused preview with physics on keeps swinging.
-			val elapsed = if (view.lastFrameNanos == 0L) 0f else ((request.frameTimeNanos - view.lastFrameNanos) / 1e9f).coerceIn(0f, 0.1f)
-			view.lastFrameNanos = request.frameTimeNanos
-			rig.updateSimulation(elapsed)
+		val idObjects = view.parameterIdObjects
+			?: Array(rig.parameterIds.size) { i -> ParameterId(rig.parameterIds[i]) }.also { view.parameterIdObjects = it }
+		val reuseEvaluatedPose = (features and SIM) == 0 &&
+			view.evalStamp > 0L &&
+			view.lastFeatures == features &&
+			view.lastPoseOverrides == request.parameterOverrides &&
+			view.lastOutputParameters != null
+		val parameters: Map<ParameterId, Float>
+		if (reuseEvaluatedPose) {
+			parameters = checkNotNull(view.lastOutputParameters)
 		} else {
-			rig.evaluate()
+			// The pose is the whole pose: parameters it leaves out sit at their defaults.
+			val defaults = rig.defaults
+			val values = if (view.values.size != defaults.size) defaults.copyOf().also { view.values = it }
+				else view.values.also { System.arraycopy(defaults, 0, it, 0, defaults.size) }
+			val index = view.parameterIndex ?: rig.parameterIds.withIndex().associate { it.value to it.index }.also { view.parameterIndex = it }
+			for ((id, value) in request.parameterOverrides) index[id.raw]?.let { values[it] = value }
+			rig.values = values
+			if (features and SIM != 0) {
+				// Stepped by the frame clock, not playback: a paused preview with physics on keeps swinging.
+				val elapsed = if (view.lastFrameNanos == 0L) 0f else ((request.frameTimeNanos - view.lastFrameNanos) / 1e9f).coerceIn(0f, 0.1f)
+				view.lastFrameNanos = request.frameTimeNanos
+				rig.updateSimulation(elapsed)
+			} else {
+				rig.evaluate()
+			}
+			view.evalStamp++
+			val currentValues = rig.current
+			val built = HashMap<ParameterId, Float>(idObjects.size * 2)
+			for (i in idObjects.indices) built[idObjects[i]] = currentValues[i]
+			view.lastFeatures = features
+			view.lastPoseOverrides = if (request.parameterOverrides.isEmpty()) emptyMap() else LinkedHashMap(request.parameterOverrides)
+			view.lastOutputParameters = built
+			parameters = built
 		}
 
 		// Cubism's camera (the canvas height fits the shorter side times scale, offsets in clip units) in view pixels.
@@ -300,11 +325,8 @@ class P2lrtPreviewSession(
 		if (!resources.render(request.viewId, request.width, request.height, bottomUp = false, useCanvasAntialiasing = true, presentation = presentation) { framebuffer, s, samples ->
 			// Supersampled, the whole frame is in the larger target's pixels.
 			context.renderer.draw(rig, framebuffer, request.width * s, request.height * s, pixelsPerCanvas * s,
-				(centerX - canvasWidth * 0.5f * pixelsPerCanvas) * s, (centerY - canvasHeight * 0.5f * pixelsPerCanvas) * s, samples)
+				(centerX - canvasWidth * 0.5f * pixelsPerCanvas) * s, (centerY - canvasHeight * 0.5f * pixelsPerCanvas) * s, samples, view.evalStamp)
 		}) return
-		val currentValues = rig.current
-		val parameters = HashMap<ParameterId, Float>(currentValues.size)
-		for ((i, id) in rig.parameterIds.withIndex()) parameters[ParameterId(id)] = currentValues[i]
 		postFrame(PreviewFrame(
 			width = request.width, height = request.height, parameters = parameters, animationEnabled = request.animationEnabled,
 			viewId = request.viewId, cameraScale = request.scale, cameraOffsetX = request.offsetX, cameraOffsetY = request.offsetY,

@@ -237,6 +237,12 @@ internal class WorkspaceHost<V>(
         playbackSessions.frame(current.activeWorkspaceId, dt, current.mouseTracking, current.smoothTracking)
     }
 
+    override fun playbackFrameDirect(dt: Float?): PlaybackFrameData = synchronized(historyLock) {
+        runtime.capture()
+        val current = presentation.current().facts()
+        playbackSessions.frameData(current.activeWorkspaceId, dt, current.mouseTracking, current.smoothTracking)
+    }
+
     override fun playbackPointer(pointer: Pair<Float, Float>?) =
         playbackSessions.pointer(presentation.current().facts().activeWorkspaceId, pointer)
 
@@ -246,6 +252,13 @@ internal class WorkspaceHost<V>(
         playbackSessions.physics(capture.projectId, capture.state, presentation.current().facts().activeWorkspaceId, arguments)
     }
 
+    override fun previewPhysicsDirect(state: String, inputs: Map<io.github.psd2live.rig.model.ParameterId, Float>,
+                                      dt: Float, playing: Boolean): PreviewPhysicsData = synchronized(historyLock) {
+        val capture = runtime.capture()
+        requireExpected(state, capture)
+        playbackSessions.physicsData(capture.projectId, capture.state, presentation.current().facts().activeWorkspaceId, inputs, dt, playing)
+    }
+
     override suspend fun authorPose(arguments: kotlinx.serialization.json.JsonObject, author: MutationAuthor): kotlinx.serialization.json.JsonObject = editMutex.withLock {
         val captured = captureForMutation()
         requireExpected(arguments.getValue("state").jsonPrimitive.content, captured)
@@ -253,16 +266,26 @@ internal class WorkspaceHost<V>(
         // A queued GUI change lands in the workspace it was made in, even if focus has moved on since.
         val commit = kotlinx.coroutines.currentCoroutineContext()[PendingPoseCommit]
         val workspaceId = commit?.workspaceId ?: current.facts().activeWorkspaceId
+        val beforeDoc = captured.document
+        var documentChanged = false
         val result = poseCommands.execute(captured.projectId, captured.state, workspaceId, arguments, mutationAuthor(author)) { _, document, model, pose ->
             presentation.authoredPose(current, pose, pose != PreviewSessions.read(captured.model.rig.puppet.parameters, captured.auxiliary, workspaceId), commit) {
-                if (document != captured.document) showCommit(model, document, "Author pose", current)
+                if (document != beforeDoc) {
+                    documentChanged = true
+                    showCommit(model, document, "Author pose", current)
+                }
             }
         }
-        val frame = resetAuthoredPlayback(captured.projectId, result.getValue("state").jsonPrimitive.content, current)
+        val frame = resetAuthoredPlayback(captured.projectId, result.getValue("state").jsonPrimitive.content, current, preserveDynamics = commit != null)
         presentation.playbackFrame(frame)
-        scheduleHistoryPersistence(captured.projectId)
-        presentation.historyChanged(history())
-        presentation.modelPublished(runtime.capture().model)
+        if (documentChanged) {
+            scheduleHistoryPersistence(captured.projectId)
+            presentation.historyChanged(history())
+            presentation.modelPublished(runtime.capture().model)
+        } else {
+            val read = runtime.read()
+            if (read.runtime.capture?.projectId == captured.projectId) scheduleRecoveryCheckpoint(read)
+        }
         result
     }
 
@@ -274,7 +297,7 @@ internal class WorkspaceHost<V>(
         val result = previewCommands.edit(captured.projectId, captured.state, commit?.workspaceId ?: current.facts().activeWorkspaceId, arguments) { _, pose, changed ->
             presentation.previewSession(current, pose, changed, commit)
         }
-        val frame = resetAuthoredPlayback(captured.projectId, result.getValue("state").jsonPrimitive.content, current)
+        val frame = resetAuthoredPlayback(captured.projectId, result.getValue("state").jsonPrimitive.content, current, preserveDynamics = commit != null)
         presentation.playbackFrame(frame)
         result
     }
@@ -291,8 +314,8 @@ internal class WorkspaceHost<V>(
     }
 
     /** An authored change stops playback and restarts the clocks from the new pose; tracking and the open motion stay. */
-    private fun resetAuthoredPlayback(projectId: String, state: String, current: V): kotlinx.serialization.json.JsonObject =
-        playbackSessions.restart(projectId, state, current.facts().activeWorkspaceId, initialTracking = current.facts().mouseTracking, initialSmoothTracking = current.facts().smoothTracking)
+    private fun resetAuthoredPlayback(projectId: String, state: String, current: V, preserveDynamics: Boolean = false): kotlinx.serialization.json.JsonObject =
+        playbackSessions.restart(projectId, state, current.facts().activeWorkspaceId, initialTracking = current.facts().mouseTracking, initialSmoothTracking = current.facts().smoothTracking, preserveDynamics = preserveDynamics)
 
     override fun layerMeshSettings(layerId: String): kotlinx.serialization.json.JsonObject = captureQueries().layerMeshSettings(layerId)
     override suspend fun importPsd(path: String, discardUnsaved: Boolean, modifiers: WorkspaceInitialModifiers?, preset: WorkspaceInitialPreset?): WorkspaceMutationResult = editMutex.withLock {

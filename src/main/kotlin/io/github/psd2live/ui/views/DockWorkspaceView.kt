@@ -523,7 +523,38 @@ private fun FloatingDockWindow(id: String, windowState: WindowState, session: Do
             uiScale = AppSettings.uiScale,
             fontScale = AppSettings.fontScale,
         ) {
-            Column(Modifier.fillMaxSize().background(LocalToolColors.current.panelBackground)) {
+            val dockColors = LocalToolColors.current
+            val dockBgArgb = dockColors.panelBackground.toSkiaArgb()
+            val dockBorderArgb = dockColors.border.toSkiaArgb()
+            val gpuPrimary by io.github.psd2live.render.SkiaGpu.primaryFlow.collectAsState()
+            val gpuChanges by io.github.psd2live.render.SkiaGpu.contextChanges.collectAsState()
+            val syncDockChrome: () -> Unit = {
+                io.github.psd2live.render.SkiaGpu.setBackdrop(window, if (transparent) 0 else dockBgArgb)
+                if (window.isDisplayable) {
+                    io.github.psd2live.ui.utils.WindowsWindowChrome.apply(
+                        window = window,
+                        rounded = !transparent,
+                        darkTheme = state.darkTheme,
+                        windowBackgroundArgb = dockBgArgb,
+                        borderArgb = dockBorderArgb,
+                        transparent = transparent,
+                    )
+                }
+            }
+            DisposableEffect(window) {
+                val listener = object : java.awt.event.WindowAdapter() {
+                    override fun windowOpened(e: java.awt.event.WindowEvent) {
+                        syncDockChrome()
+                    }
+                }
+                window.addWindowListener(listener)
+                onDispose { window.removeWindowListener(listener) }
+            }
+            LaunchedEffect(window, gpuPrimary, gpuChanges, state.darkTheme, dockBgArgb, dockBorderArgb, transparent) {
+                syncDockChrome()
+                java.awt.EventQueue.invokeLater { syncDockChrome() }
+            }
+            Column(Modifier.fillMaxSize().background(dockColors.panelBackground)) {
                 DockHeader(id, session, Modifier.fillMaxWidth(), state, viewModel, floating = true, floatingWindow = window)
                 Box(Modifier.weight(1f).fillMaxWidth()) { content() }
             }

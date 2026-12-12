@@ -373,6 +373,7 @@ private fun BezierMouthCanvas(
             gpu = windowGpu,
             viewId = holeViewId,
             enabled = composited,
+            order = 10,
             closeables = resources,
             onFallbackDraw = {
                 @Suppress("UNUSED_EXPRESSION")

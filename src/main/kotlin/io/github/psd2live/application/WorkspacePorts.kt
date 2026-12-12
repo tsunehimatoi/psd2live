@@ -11,6 +11,7 @@ import io.github.psd2live.project.*
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.coroutines.Deferred
+import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.core.legacy.SupersededEntryNote
@@ -278,9 +279,13 @@ interface WorkspacePreviewPort {
     /** Process playback controls and evaluated frames never advance durable document/pose state. */
     fun controlPlayback(arguments: JsonObject): JsonObject
     fun playbackFrame(dt: Float? = null): JsonObject
+    /** Typed zero-JSON frame step for desktop render loops; null falls back to [playbackFrame]. */
+    fun playbackFrameDirect(dt: Float? = null): PlaybackFrameData? = null
     /** The tracked pointer, normalized with Y up; the next [playbackFrame] evaluates it. */
     fun playbackPointer(pointer: Pair<Float, Float>?)
     fun previewPhysics(arguments: JsonObject): JsonObject
+    /** Typed zero-JSON physics step for desktop render loops; null falls back to [previewPhysics]. */
+    fun previewPhysicsDirect(state: String, inputs: Map<ParameterId, Float>, dt: Float, playing: Boolean): PreviewPhysicsData? = null
     /** Frozen GUI pose boundaries exclude animation/physics evaluation frames. */
     fun commitAuthoredPoses(state: String, poses: Map<String, WorkspacePose>)
     /** [workspaceId]'s committed authored pose, normalized against the committed model. */
