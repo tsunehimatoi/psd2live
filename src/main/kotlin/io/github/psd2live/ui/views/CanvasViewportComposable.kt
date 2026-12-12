@@ -585,7 +585,12 @@ fun CanvasViewportComposable(
 	val informationLive = canvasState.animationEnabled || layoutMotionPose ||
 		(mode == CanvasMode.PREVIEW && canvasState.mouseTrackingEnabled)
 	fun informationPose(frame: io.github.psd2live.core.PreviewFrame?) =
-		informationPreviewPose(canvasState.parameterValues, canvasState.previewParameterValues, frame, informationLive)
+		informationPreviewPose(
+			viewModel.parameterScrubPose(canvasState, canvasState.parameterValues),
+			canvasState.previewParameterValues,
+			frame,
+			informationLive,
+		)
 	val warpPose = if (mode == CanvasMode.PREVIEW)
 		informationPose(if (warpIds.isNotEmpty()) frameFlow.collectAsState().value else null) else canvasState.parameterValues
 	val warpPoints = remember(previewModel?.rig?.puppet, warpPose, warpIds) {
@@ -1595,7 +1600,9 @@ fun CanvasViewportComposable(
 				for ((reference, raster) in shownReferences()) if (reference.under) drawReference(reference, referenceImage(raster), viewport)
 			}
 		}
-		CompositedCanvas(Modifier.fillMaxSize(), previewGpu, "$gpuKey/art", editComposited, canvasOriginState, clear = mode != CanvasMode.EDIT, layer = gpuKey) {
+		CompositedCanvas(Modifier.fillMaxSize(), previewGpu, "$gpuKey/art", editComposited, canvasOriginState,
+			clear = mode != CanvasMode.EDIT, layer = gpuKey,
+			liveVersion = if (mode == CanvasMode.EDIT) viewModel::parameterScrubVersion else null) {
 			// Same placement read as the mesh overlay, so both pictures invalidate together.
 			canvasOrigin.x
 			val w = size.width.toInt().coerceAtLeast(1)
@@ -1691,6 +1698,13 @@ fun CanvasViewportComposable(
 
 			val nativeFrame = frameFlow.value
 			val informationPose = informationPose(nativeFrame)
+			val activeEditPose = if (mode == CanvasMode.EDIT && paintSession == null && viewModel.hasActiveParameterScrub())
+				viewModel.canvasPose(canvasState, livePose) else geometryPose
+			val activeEditGeometry = if (activeEditPose === geometryPose) editGeometry else null
+			val activeWarpPoints = if (mode == CanvasMode.EDIT && activeEditPose !== geometryPose && warpIds.isNotEmpty())
+				runCatching { io.github.psd2live.core.RigInformationOverlay.warpPoints(model.rig.puppet, activeEditPose, warpIds) }.getOrDefault(emptyMap())
+			else warpPoints
+			val activeGuidePose = if (mode == CanvasMode.PREVIEW) informationPose else activeEditPose
 			// The preview runtimes' GPU work for this frame runs here, in the window's Skia context, so the
 			// texture drawn below is the frame just requested.
 			previewTick.intValue
@@ -1745,11 +1759,12 @@ fun CanvasViewportComposable(
 				// layers with the live pose would leave the stroke floating off the art.
 				// One geometry per (model, pose, simulation frame): every redraw (a GPU frame arriving, a hover) must
 				// see the same instance, or the passes keyed on it would draw again and again.
-				val geometry = drawnGeometry.geometry(model, editGeometry, informationPose, simulated)
+				val geometry = drawnGeometry.geometry(model, activeEditGeometry,
+					if (mode == CanvasMode.EDIT) activeEditPose else informationPose, simulated)
 
 					val guideKey = listOf(
-						model, geometryPose, editGeometry, informationPose, viewport, w, h,
-						viewOptions, warpIds, rotationIds, warpPoints, targetVisibleLayerIds,
+						model, activeEditPose, activeEditGeometry, informationPose, viewport, w, h,
+						viewOptions, warpIds, rotationIds, activeWarpPoints, targetVisibleLayerIds,
 						canvasState.selectedLayerId, canvasState.selectedDeformerId,
 						canvasState.hoveredLayerId, canvasState.hoveredDeformerId,
 						canvasState.hierarchyParentOverrides, editor.hierarchyMode, editor.objects,
@@ -1798,7 +1813,7 @@ fun CanvasViewportComposable(
 					fun gpuRigGuides(): List<OverlayItem> {
 						if (!gpuReady) return emptyList()
 						val guides = RigGuides(viewport)
-						val guidePose = if (mode == CanvasMode.PREVIEW) informationPose else canvasState.parameterValues
+						val guidePose = activeGuidePose
 						if (gpuRotationGuides && globalRotationIds.isNotEmpty()) {
 							guides.rotations(io.github.psd2live.core.RigInformationOverlay.rotationNeedles(model.rig.puppet, guidePose,
 								viewport, globalRotationIds, selectedDeformerId, hoveredDeformerId, dimUnselected))
@@ -1816,8 +1831,8 @@ fun CanvasViewportComposable(
 							}
 						}
 						if (gpuWarpGuides && warpIds.isNotEmpty()) {
-							val corners = RigCanvasSupport.deformerCorners(RigCanvasSupport.deformerOutlines(model.rig.puppet, warpPoints), viewport)
-							guides.warps(io.github.psd2live.core.RigInformationOverlay.warpLayers(model.rig.puppet, warpPoints, warpIds,
+							val corners = RigCanvasSupport.deformerCorners(RigCanvasSupport.deformerOutlines(model.rig.puppet, activeWarpPoints), viewport)
+							guides.warps(io.github.psd2live.core.RigInformationOverlay.warpLayers(model.rig.puppet, activeWarpPoints, warpIds,
 								selectedDeformerId, hoveredDeformerId, dimUnselected), corners)
 						}
 						if (pathIds.isNotEmpty()) {
@@ -2001,7 +2016,7 @@ fun CanvasViewportComposable(
 						painted = true
 						io.github.psd2live.core.RigInformationOverlay.paintRotations(
 							g, model.rig.puppet,
-							if (mode == CanvasMode.PREVIEW) informationPose else canvasState.parameterValues,
+							activeGuidePose,
 							viewport, globalRotationIds,
 							labels = informationNames,
 							selectedDeformerId = selectedDeformerId,
@@ -2054,14 +2069,14 @@ fun CanvasViewportComposable(
 						painted = true
 						io.github.psd2live.core.RigInformationOverlay.paint(
 							g, model.rig.puppet,
-							if (mode == CanvasMode.PREVIEW) informationPose else canvasState.parameterValues,
+							activeGuidePose,
 							viewport, warpIds,
 							labels = informationNames,
 							pointIndices = informationIndices,
 							selectedDeformerId = selectedDeformerId,
 							hoveredDeformerId = hoveredDeformerId,
 							dimUnselected = dimUnselected,
-							pointsById = warpPoints,
+							pointsById = activeWarpPoints,
 						)
 					}
 
@@ -2089,10 +2104,10 @@ fun CanvasViewportComposable(
 				if (guideImage != null) drawImage(guideImage, topLeft = guideCache.offset)
 				if (gpuReady && (informationNames || informationIndices)) {
 					// guideKey misses the simulated geometry the paths follow, so the label key adds it.
-					val guidePose = if (mode == CanvasMode.PREVIEW) informationPose else canvasState.parameterValues
+					val guidePose = activeGuidePose
 					val labels = guideLabels.labels(guideKey + listOf(geometry, pathIds)) {
 						buildList {
-							for (layer in io.github.psd2live.core.RigInformationOverlay.warpLayers(model.rig.puppet, warpPoints,
+							for (layer in io.github.psd2live.core.RigInformationOverlay.warpLayers(model.rig.puppet, activeWarpPoints,
 								warpIds, selectedDeformerId, hoveredDeformerId, dimUnselected)) {
 								if (layer.isDimmed) continue
 								val p = layer.points
@@ -2206,7 +2221,8 @@ fun CanvasViewportComposable(
 			// The reference simulation over the export: its meshes alone, faded, in one layer so they do not darken
 			// where they overlap.
 			if (simulationOverlay != null && snapshotGeometry == null) {
-				val exported = drawnGeometry.geometry(model, editGeometry, informationPose, null)
+				val exported = drawnGeometry.geometry(model, activeEditGeometry,
+					if (mode == CanvasMode.EDIT) activeEditPose else informationPose, null)
 				val ghost = simulationGhost.geometry(exported, simulationOverlay)
 				val simulatedLayers = simulationOverlay.positions.keys.mapTo(HashSet()) { model.rig.layerIdByDrawableId[it.raw] ?: it.raw }
 				val options = ArtworkOptions(visibleLayerIds = targetVisibleLayerIds.filterTo(HashSet()) { it in simulatedLayers },

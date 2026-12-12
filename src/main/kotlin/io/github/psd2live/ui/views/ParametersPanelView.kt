@@ -704,6 +704,8 @@ internal fun ParametersListView(
 								nameWidth = next.coerceIn(nameWidthRange.start, nameWidthRange.endInclusive)
 								AppSettings.parameterNameWidth = nameWidth.value
 								change.consume()
+							} else if (change.pressed) {
+								if (dividerHovered) dividerHovered = false
 							} else {
 								val rowsBottom = itemBoundsMap.values.maxOfOrNull { it.bottom } ?: 0f
 								dividerHovered = !dragState.isPressed && change.position.y <= rowsBottom &&
@@ -727,6 +729,7 @@ internal fun ParametersListView(
 							if (dividerDrag == null) dividerHovered = false
 						}
 						.onPointerEvent(PointerEventType.Move) { event ->
+							if (!dragState.isPressed) return@onPointerEvent
 							val pos = event.changes.firstOrNull()?.position ?: return@onPointerEvent
 							dragState.onMove(pos, itemBoundsMap.values)
 						}
@@ -1643,11 +1646,20 @@ internal fun ParameterTrack(
 		)
 		.onPointerEvent(PointerEventType.Move) { event ->
 			if (!enabled) return@onPointerEvent
+			if (event.changes.any { it.pressed }) {
+				if (hoverKey != null) {
+					hoverKey = null
+					hoverKeyCb?.invoke(null, null, 0f)
+				}
+				return@onPointerEvent
+			}
 			val x = event.changes.firstOrNull()?.position?.x ?: return@onPointerEvent
 			val inset = insetDp.toPx()
 			val key = hitKey(x, size.width.toFloat(), inset, 10.dp.toPx())
-			hoverKey = key
-			hoverKeyCb?.invoke(key, trackCoords, size.height * 0.62f)
+			if (key != hoverKey) {
+				hoverKey = key
+				hoverKeyCb?.invoke(key, trackCoords, size.height * 0.62f)
+			}
 		}
 		.onPointerEvent(PointerEventType.Exit) {
 			hoverKey = null
@@ -2547,6 +2559,13 @@ internal fun ParameterPad2D(
 		.pointerHoverIcon(if (xLocked && yLocked) PointerIcon.Default
 			else PointerIcon(Cursor.getPredefinedCursor(Cursor.CROSSHAIR_CURSOR)))
 		.onPointerEvent(PointerEventType.Move) { event ->
+			if (event.changes.any { it.pressed }) {
+				if (hoverKey != null) {
+					hoverKey = null
+					hoverKeyCb?.invoke(null, null, null, 0f)
+				}
+				return@onPointerEvent
+			}
 			val pos = event.changes.firstOrNull()?.position ?: return@onPointerEvent
 			val insetX = insetHorizontalDp.toPx()
 			val insetY = insetVerticalDp.toPx()
@@ -2566,12 +2585,14 @@ internal fun ParameterPad2D(
 					best = kx to ky
 				}
 			}
-			hoverKey = best
-			if (best != null) {
-				val py = insetY + ((if(reverseYNow)best.second-vMin else vMax-best.second) / spanY).coerceIn(0f, 1f) * h
-				hoverKeyCb?.invoke(best.first, best.second, padCoords, py)
-			} else {
-				hoverKeyCb?.invoke(null, null, null, 0f)
+			if (best != hoverKey) {
+				hoverKey = best
+				if (best != null) {
+					val py = insetY + ((if(reverseYNow)best.second-vMin else vMax-best.second) / spanY).coerceIn(0f, 1f) * h
+					hoverKeyCb?.invoke(best.first, best.second, padCoords, py)
+				} else {
+					hoverKeyCb?.invoke(null, null, null, 0f)
+				}
 			}
 		}
 		.onPointerEvent(PointerEventType.Exit) {

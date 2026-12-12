@@ -176,7 +176,8 @@ internal fun BoxScope.CanvasEditorOverlay(
     }
 
     // Over the artwork's hole, which that canvas cleared already.
-    CompositedCanvas(Modifier.fillMaxSize(), gpu, gpuViewId, composited, placementOriginState, order = 1, clear = false, layer = gpuLayer) {
+    CompositedCanvas(Modifier.fillMaxSize(), gpu, gpuViewId, composited, placementOriginState,
+        order = 1, clear = false, layer = gpuLayer, liveVersion = viewModel::parameterScrubVersion) {
         // placementOrigin changes when the dock moves this canvas. The read keeps the draw from
         // being reused at the previous window position.
         placementOrigin.x
@@ -1492,11 +1493,25 @@ internal fun BoxScope.CanvasEditorOverlay(
     }
 
     if (skeleton == null && editor.posing()) {
-        SkeletonPoseLayer(editor, viewport)
+        SkeletonPoseLayer(
+            editor, viewport,
+            gpu = gpu,
+            gpuViewId = if (gpuViewId.isNotEmpty()) "$gpuViewId/skeleton" else "",
+            gpuLayer = gpuLayer,
+            composited = composited,
+            placementOriginState = placementOriginState,
+        )
     } else if (skeleton == null && (editor.hierarchyMode == EditHierarchyMode.SELECT || editor.inlinePoseAvailable()) && editor.bakedSkeleton != null &&
         editor.state.showSkeleton) {
         // Object mode shows the bones faintly so they can be clicked, which is how the skeleton is picked.
-        SkeletonPoseLayer(editor, viewport, passive = true)
+        SkeletonPoseLayer(
+            editor, viewport, passive = true,
+            gpu = gpu,
+            gpuViewId = if (gpuViewId.isNotEmpty()) "$gpuViewId/skeleton" else "",
+            gpuLayer = gpuLayer,
+            composited = composited,
+            placementOriginState = placementOriginState,
+        )
     }
 
     // The session is opened here rather than in composition: the bars only ever read it, and one opened while
@@ -2893,13 +2908,51 @@ private fun DrawScope.drawDeformPathInfluencePreview(
  * with the tip handle that an IK drag pulls. With weights on, each skinned vertex
  * is dotted in the color of the bone it follows, mixed toward the next bone across a joint band.
  */
+private class SkeletonPoseEvalMemo {
+    private var model: io.github.psd2live.rig.model.PuppetModel? = null
+    private var spec: io.github.psd2live.document.SkeletonSpec? = null
+    private var pose: Map<io.github.psd2live.rig.model.ParameterId, Float>? = null
+    private var showWeights: Boolean = false
+    private var bones: List<io.github.psd2live.core.PosedBone> = emptyList()
+    private var deformed: Map<io.github.psd2live.rig.model.DrawableId, FloatArray> = emptyMap()
+
+    fun evaluate(
+        editor: CanvasEditor,
+        model: io.github.psd2live.rig.model.PuppetModel,
+        spec: io.github.psd2live.document.SkeletonSpec,
+        pose: Map<io.github.psd2live.rig.model.ParameterId, Float>,
+        showWeights: Boolean,
+    ): Pair<List<io.github.psd2live.core.PosedBone>, Map<io.github.psd2live.rig.model.DrawableId, FloatArray>> {
+        if (this.model !== model || this.spec !== spec || this.pose != pose || this.showWeights != showWeights) {
+            this.model = model
+            this.spec = spec
+            this.pose = pose
+            this.showWeights = showWeights
+            this.bones = editor.posedBones()
+            this.deformed = if (showWeights) {
+                io.github.psd2live.rig.model.RigDeformationEvaluator().evaluate(model, pose).worldPositions
+            } else {
+                emptyMap()
+            }
+        }
+        return bones to deformed
+    }
+}
+
 @Composable
-internal fun SkeletonPoseLayer(editor: CanvasEditor, viewport: CanvasViewport, passive: Boolean = false) {
+internal fun SkeletonPoseLayer(
+    editor: CanvasEditor,
+    viewport: CanvasViewport,
+    passive: Boolean = false,
+    gpu: io.github.psd2live.render.WindowGpu? = null,
+    gpuViewId: String = "",
+    gpuLayer: String? = null,
+    composited: Boolean = false,
+    placementOriginState: androidx.compose.runtime.State<Offset> = androidx.compose.runtime.rememberUpdatedState(Offset.Zero),
+) {
     val colors = LocalToolColors.current
     val spec = editor.bakedSkeleton ?: return
     val model = editor.model
-    val pose = editor.state.parameterValues
-    val bones = remember(model, spec, pose) { editor.posedBones() }
     fun colorOf(id: String) = SkeletonPalette.color(spec, id)
     // The passive (Object mode) armature is a pick target, not a posing aid: no weights, and only the
     // picked skeleton is drawn at full strength.
@@ -2908,10 +2961,11 @@ internal fun SkeletonPoseLayer(editor: CanvasEditor, viewport: CanvasViewport, p
     val weights = remember(model, spec, showWeights) {
         if (showWeights) SkeletonPoseTool.weights(model, spec) else emptyMap()
     }
-    val deformed = remember(model, pose, showWeights) {
-        if (showWeights) io.github.psd2live.rig.model.RigDeformationEvaluator().evaluate(model, pose).worldPositions else emptyMap()
-    }
-    Canvas(Modifier.fillMaxSize()) {
+    val memo = remember { SkeletonPoseEvalMemo() }
+    val drawLayer: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit = {
+        placementOriginState.value.x
+        val pose = editor.viewModel.parameterScrubPose(editor.state, editor.state.parameterValues)
+        val (bones, deformed) = memo.evaluate(editor, model, spec, pose, showWeights)
         fun screen(x: Float, y: Float) = Offset(viewport.x(x).toFloat(), (viewport.offsetY + y * viewport.scale).toFloat())
         for ((drawableId, entry) in weights) {
             val (tree, skins) = entry
@@ -2951,6 +3005,22 @@ internal fun SkeletonPoseLayer(editor: CanvasEditor, viewport: CanvasViewport, p
                 colors.windowBackground, lit = lit, tipLit = lit && active?.tip == true, strength = strength,
                 kind = posed.bone.visualKind(), pinned = posed.bone.id in spec.ikTargets)
         }
+    }
+    if (composited && gpu != null && gpuViewId.isNotEmpty()) {
+        CompositedCanvas(
+            modifier = Modifier.fillMaxSize(),
+            gpu = gpu,
+            viewId = gpuViewId,
+            enabled = true,
+            origin = placementOriginState,
+            order = 4,
+            clear = false,
+            layer = gpuLayer,
+            liveVersion = editor.viewModel::parameterScrubVersion,
+            onDraw = drawLayer,
+        )
+    } else {
+        Canvas(Modifier.fillMaxSize(), onDraw = drawLayer)
     }
 }
 

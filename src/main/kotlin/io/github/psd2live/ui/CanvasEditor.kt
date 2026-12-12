@@ -1683,7 +1683,12 @@ internal class CanvasEditor(
         set(value) { deformationParameters = listOfNotNull(value) }
 
     internal fun selectDeformationParameters(ids: Collection<ParameterId>) {
-        deformationParameters = ids.map { it.raw }.distinct()
+        if (ids.size == 1) {
+            val single = ids.first().raw
+            if (deformationParameters.size == 1 && deformationParameters[0] == single) return
+        }
+        val next = ids.map { it.raw }.distinct()
+        if (deformationParameters != next) deformationParameters = next
     }
 
     /** The parameters the panel last set, the first of them [parameter]. */

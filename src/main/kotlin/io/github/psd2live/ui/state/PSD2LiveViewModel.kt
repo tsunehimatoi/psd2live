@@ -3093,6 +3093,18 @@ class PSD2LiveViewModel : AutoCloseable {
 		parameterScrub = null
 		val current = _state.value
 		if (current.projectOpenGeneration == scrub.generation && current.activeWorkspace.id == scrub.workspaceId && (scrub.overrides.isNotEmpty() || scrub.poseTarget.isNotEmpty() || extras.isNotEmpty())) {
+			if (scrub.overrides.isNotEmpty()) {
+				synchronized(stateLock) {
+					scrub.pending.values = scrub.overrides
+					updateState { latest ->
+						if (latest.projectOpenGeneration != scrub.generation || latest.activeWorkspace.id != scrub.workspaceId) latest
+						else {
+							val nextValues = latest.parameterValues + scrub.overrides
+							if (nextValues == latest.parameterValues) latest else latest.copy(parameterValues = nextValues)
+						}
+					}
+				}
+			}
 			scrub.pending.values = scrub.overrides
 			submitParameterValues(scrub.pending, scrub.expectedState, kotlinx.serialization.json.JsonObject(scrub.poseTarget + extras), scrub.autoKey)
 		} else {
@@ -7440,13 +7452,25 @@ class PSD2LiveViewModel : AutoCloseable {
     fun setParameterValuesFromPanel(values: Map<ParameterId, Float>) {
         val selected = values.filterValues(Float::isFinite).keys
         if (selected.isEmpty()) return
-        uiState.value.activeWorkspace.canvases.filter { it.mode == CanvasMode.EDIT }.forEach {
-            canvasEditorFor(it.id).selectDeformationParameters(selected)
+        for (canvas in uiState.value.activeWorkspace.canvases) {
+            if (canvas.mode == CanvasMode.EDIT) canvasEditorFor(canvas.id).selectDeformationParameters(selected)
         }
         setParameterValues(values)
     }
 
     fun setParameterValueFromPanel(id: ParameterId, value: Float) = setParameterValuesFromPanel(mapOf(id to value))
+
+	@Volatile private var cachedParametersSource: List<io.github.psd2live.rig.model.Parameter>? = null
+	private var cachedParametersById: Map<ParameterId, io.github.psd2live.rig.model.Parameter> = emptyMap()
+
+	private fun parametersById(model: RigPreviewModel?): Map<ParameterId, io.github.psd2live.rig.model.Parameter> {
+		val params = model?.rig?.puppet?.parameters ?: return emptyMap()
+		if (params !== cachedParametersSource) {
+			cachedParametersById = params.associateBy { it.id }
+			cachedParametersSource = params
+		}
+		return cachedParametersById
+	}
 
 	/**
 	 * Every panel, canvas and the physics preview show the change at once, with the skeleton's constrained
@@ -7460,12 +7484,20 @@ class PSD2LiveViewModel : AutoCloseable {
 		if (values.isEmpty()) return
 		val current = _state.value
 		val model = current.previewModel
-		val parameters = model?.rig?.puppet?.parameters?.associateBy { it.id }.orEmpty()
+		val parameters = parametersById(model)
 		val clamped = values.filterValues(Float::isFinite).mapValues { (id, value) -> parameters[id]?.let { value.coerceIn(it.min, it.max) } ?: value }
 		if (clamped.isEmpty()) return
-		val constrained = model?.let { preview -> io.github.psd2live.core.SkeletonPoseSolver.solveTargets(preview.rig.puppet,
-			preview.config.rigEdits.skeleton, parameterScrubPose(current, current.parameterValues) + clamped) }.orEmpty()
-		val changed = clamped + constrained.filterKeys { it !in clamped }
+		val skeleton = model?.config?.rigEdits?.skeleton
+		val constrained = if (skeleton?.enabled == true && skeleton.ikTargets.isNotEmpty()) {
+			io.github.psd2live.core.SkeletonPoseSolver.solveTargets(
+				model.rig.puppet,
+				skeleton,
+				parameterScrubPose(current, current.parameterValues) + clamped,
+			)
+		} else {
+			emptyMap()
+		}
+		val changed = if (constrained.isEmpty()) clamped else clamped + constrained.filterKeys { it !in clamped }
 		if (updateParameterScrub(changed)) return
 		submitParameterValues(changed, currentWorkspaceState() ?: return, autoKey = autoKey)
 	}
@@ -7502,26 +7534,28 @@ class PSD2LiveViewModel : AutoCloseable {
 		val current = _state.value
 		if (current.projectOpenGeneration != scrub.generation || current.activeWorkspace.id != scrub.workspaceId) return false
 		var overrides = scrub.overrides
-		val changed = HashMap<ParameterId, Float>()
-		val scrubComposited = compositedParameterPanels.get() > 0 && io.github.psd2live.render.SkiaGpu.hasActiveCompositor()
+		val changed = HashMap<ParameterId, Float>(values.size * 2)
+		val composited = io.github.psd2live.render.SkiaGpu.hasActiveCompositor()
 		for ((id, value) in values) {
 			if (overrides[id] == value) continue
 			overrides = overrides + (id to value)
-			if (!scrubComposited) parameterScrubValues[id] = value
+			if (!composited) parameterScrubValues[id] = value
 			changed[id] = value
 		}
 		if (changed.isEmpty()) return true
 		livePoseChannel.setScrubValues(changed, overrides)
-		io.github.psd2live.render.SkiaGpu.requestAllRedraws()
 		parameterScrub = scrub.copy(overrides = overrides)
-		// The edit canvas, the software preview, guides and the physics panel all read the authored pose.
 		synchronized(stateLock) {
 			scrub.pending.values = overrides
-			updateState { latest ->
-				if (latest.projectOpenGeneration != scrub.generation || latest.activeWorkspace.id != scrub.workspaceId) latest
-				else latest.copy(parameterValues = latest.parameterValues + changed)
+			if (!composited) {
+				// Software/headless fallback keeps reading state.parameterValues until the scrub finishes.
+				updateState { latest ->
+					if (latest.projectOpenGeneration != scrub.generation || latest.activeWorkspace.id != scrub.workspaceId) latest
+					else latest.copy(parameterValues = latest.parameterValues + changed)
+				}
 			}
 		}
+		io.github.psd2live.render.SkiaGpu.requestAllRedraws()
 		return true
 	}
 
@@ -8788,6 +8822,12 @@ class PSD2LiveViewModel : AutoCloseable {
 	private val _livePoseDrivenIdsState = mutableStateOf<Set<ParameterId>>(emptySet())
 	/** Coarse state updating only when the set of parameters driven by live playback changes keys. */
 	val livePoseDrivenIds: androidx.compose.runtime.State<Set<ParameterId>> get() = _livePoseDrivenIdsState
+
+	val parameterScrubVersion: Long get() = livePoseChannel.scrubVersion
+
+	internal fun hasActiveParameterScrub(): Boolean = parameterScrub != null && livePoseChannel.hasScrub()
+
+	internal fun forEachScrubValue(action: (ParameterId, Float) -> Unit) = livePoseChannel.forEachScrubValue(action)
 
 	fun liveParameterSlotOf(id: ParameterId): Int = livePoseChannel.slotOf(id)
 

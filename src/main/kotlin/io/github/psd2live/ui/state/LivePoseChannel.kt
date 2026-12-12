@@ -27,6 +27,8 @@ internal class LivePoseChannel {
 
 	@Volatile var liveActive: Boolean = false
 		private set
+	@Volatile var scrubVersion: Long = 0L
+		private set
 
 	@Volatile private var fallbackLive: Map<ParameterId, Float> = emptyMap()
 	@Volatile private var fallbackScrub: Map<ParameterId, Float> = emptyMap()
@@ -140,6 +142,7 @@ internal class LivePoseChannel {
 				val slot = table.slotOf(id.raw)
 				if (slot >= 0) b.setOverride(slot, v)
 			}
+			scrubVersion++
 		}
 	}
 
@@ -147,7 +150,16 @@ internal class LivePoseChannel {
 		synchronized(writeLock) {
 			fallbackScrub = emptyMap()
 			bus.clearAllOverrides()
+			scrubVersion++
 		}
+	}
+
+	fun hasScrub(): Boolean = fallbackScrub.isNotEmpty()
+
+	inline fun forEachScrubValue(action: (ParameterId, Float) -> Unit) {
+		val scrub = fallbackScrub
+		if (scrub.isEmpty()) return
+		for ((id, value) in scrub) action(id, value)
 	}
 
 	fun slotOf(id: ParameterId): Int = slotTable.slotOf(id.raw)

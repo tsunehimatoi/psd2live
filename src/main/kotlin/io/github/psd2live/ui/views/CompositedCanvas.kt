@@ -47,11 +47,13 @@ internal fun CompositedCanvas(
 	order: Int = 0,
 	clear: Boolean = true,
 	layer: String? = null,
+	liveVersion: (() -> Long)? = null,
 	onDraw: DrawScope.() -> Unit,
 ) {
 	val draw = rememberUpdatedState(onDraw)
 	val on = rememberUpdatedState(enabled)
-	val view = remember(gpu, viewId, layer) { CompositedDraw(gpu, viewId, order, clear, layer, draw, on, origin) }
+	val version = rememberUpdatedState(liveVersion)
+	val view = remember(gpu, viewId, layer) { CompositedDraw(gpu, viewId, order, clear, layer, draw, on, origin, version) }
 	DisposableEffect(view) {
 		view.start()
 		onDispose { view.dispose() }
@@ -70,8 +72,10 @@ private class CompositedDraw(
 	private val draw: State<DrawScope.() -> Unit>,
 	private val enabled: State<Boolean>,
 	private val origin: State<Offset>,
+	private val liveVersion: State<(() -> Long)?>,
 ) {
 	private val stale = AtomicBoolean(true)
+	private var lastLiveVersion = Long.MIN_VALUE
 	private val observer = SnapshotStateObserver { change ->
 		if (javax.swing.SwingUtilities.isEventDispatchThread()) change() else javax.swing.SwingUtilities.invokeLater(change)
 	}
@@ -106,7 +110,9 @@ private class CompositedDraw(
 			val holeSize = size
 			shown = true
 			gpu.showView(viewId, CompositedView(at.x, at.y, holeSize.width, holeSize.height, order, layer,
-				stale = { stale.get() || picture == null }) { target, _ -> paint(target, drawDensity, direction, holeSize) })
+				stale = { stale.get() || picture == null || liveVersion.value?.let { it() != lastLiveVersion } == true }) { target, _ ->
+				paint(target, drawDensity, direction, holeSize)
+			})
 			// The view is new: its size or density may differ from the one recorded.
 			stale.set(true)
 			if (clear) drawRect(Color.Transparent, blendMode = BlendMode.Clear)
@@ -117,7 +123,10 @@ private class CompositedDraw(
 	}
 
 	private fun paint(target: org.jetbrains.skia.Canvas, density: Density, direction: LayoutDirection, size: Size) {
-		if (stale.getAndSet(false) || picture == null) {
+		val versionProvider = liveVersion.value
+		val currentVersion = versionProvider?.invoke() ?: Long.MIN_VALUE
+		if (stale.getAndSet(false) || picture == null || (versionProvider != null && currentVersion != lastLiveVersion)) {
+			lastLiveVersion = currentVersion
 			val recorder = PictureRecorder()
 			val recording = recorder.beginRecording(Rect.makeWH(size.width, size.height))
 			try {

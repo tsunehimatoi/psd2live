@@ -198,6 +198,12 @@ internal fun PendulumEditor(
 			val r = ranges[id.raw] ?: continue
 			if (v.isFinite()) inputScratch[id.raw] = v.coerceIn(minOf(r.min, r.max), maxOf(r.min, r.max))
 		}
+		if (viewModel.hasActiveParameterScrub()) {
+			viewModel.forEachScrubValue { id, v ->
+				val r = ranges[id.raw] ?: return@forEachScrubValue
+				if (v.isFinite()) inputScratch[id.raw] = v.coerceIn(minOf(r.min, r.max), maxOf(r.min, r.max))
+			}
+		}
 		inputScratch
 	}
 	val editBy by rememberUpdatedState(edit)
