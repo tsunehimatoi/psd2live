@@ -49,9 +49,10 @@ class GraphicsSettingsTest {
 		assertEquals(WindowAntialiasing.COVERAGE, stored("antialiasing_samples" to "0").windowAntialiasing)
 		assertEquals(defaults.windowAntialiasing, stored("antialiasing_samples" to "3").windowAntialiasing)
 		assertEquals(defaults.canvasAntialiasing, stored("canvas_antialiasing" to "FXAA").canvasAntialiasing)
-		// Everything written reads back.
+		// Everything written reads back; retired background rates fall back to the default.
+		assertEquals(defaults.backgroundFrameRate, stored("background_frame_rate" to "FPS_10").backgroundFrameRate)
 		val everything = GraphicsOptions(RenderPath.SOFTWARE_CANVAS, GpuChoice.Device("0000:01:00.0"), VsyncMode.ON, FrameRateLimit.FPS_60,
-			BackgroundFrameRate.FPS_10, powerSavingMode = true, pauseInBackground = true, WindowAntialiasing.MSAA_16, CanvasAntialiasing.SSAA_2X,
+			BackgroundFrameRate.FPS_90, powerSavingMode = true, pauseInBackground = true, WindowAntialiasing.MSAA_16, CanvasAntialiasing.SSAA_2X,
 			TextureFiltering.ANISOTROPIC_8X, windowCache = false, GpuCacheSize.GB_2, ThreadedGl.ON, performanceOverlay = true)
 		assertEquals(everything, GraphicsOptions.stored(everything.toStored()::get))
 	}
@@ -82,19 +83,23 @@ class GraphicsSettingsTest {
 	}
 
 	@Test fun previewsSlowDownInTheBackgroundAndPowerSavingModeButNeverAboveTheLimit() {
+		assertEquals(listOf(0, 30, 60, 90, 120, 240), BackgroundFrameRate.entries.map { it.fps })
 		try {
-			GraphicsSettings.update(GraphicsOptions(frameRateLimit = FrameRateLimit.DISPLAY, backgroundFrameRate = BackgroundFrameRate.FPS_30))
+			GraphicsSettings.update(GraphicsOptions(frameRateLimit = FrameRateLimit.DISPLAY, backgroundFrameRate = BackgroundFrameRate.FPS_120))
 			assertEquals(0, GraphicsSettings.frameRateCap(active = true))
-			assertEquals(30, GraphicsSettings.frameRateCap(active = false))
+			assertEquals(120, GraphicsSettings.frameRateCap(active = false))
 			GraphicsSettings.update(GraphicsOptions(frameRateLimit = FrameRateLimit.FPS_30, backgroundFrameRate = BackgroundFrameRate.SAME))
 			assertEquals(30, GraphicsSettings.frameRateCap(active = false))
-			GraphicsSettings.update(GraphicsOptions(frameRateLimit = FrameRateLimit.FPS_60, backgroundFrameRate = BackgroundFrameRate.FPS_10))
+			GraphicsSettings.update(GraphicsOptions(frameRateLimit = FrameRateLimit.FPS_60, backgroundFrameRate = BackgroundFrameRate.FPS_90))
+			assertEquals(60, GraphicsSettings.frameRateCap(active = true))
+			assertEquals(60, GraphicsSettings.frameRateCap(active = false))
+			GraphicsSettings.update(GraphicsOptions(frameRateLimit = FrameRateLimit.FPS_240, backgroundFrameRate = BackgroundFrameRate.FPS_90))
+			assertEquals(240, GraphicsSettings.frameRateCap(active = true))
+			assertEquals(90, GraphicsSettings.frameRateCap(active = false))
+			GraphicsSettings.update(GraphicsOptions(powerSavingMode = true))
 			assertEquals(60, GraphicsSettings.frameRateCap(active = true))
 			assertEquals(10, GraphicsSettings.frameRateCap(active = false))
-			GraphicsSettings.update(GraphicsOptions(powerSavingMode = true))
-			assertEquals(30, GraphicsSettings.frameRateCap(active = true))
-			assertEquals(10, GraphicsSettings.frameRateCap(active = false))
-			GraphicsSettings.update(GraphicsOptions(frameRateLimit = FrameRateLimit.FPS_30, backgroundFrameRate = BackgroundFrameRate.FPS_10, powerSavingMode = true))
+			GraphicsSettings.update(GraphicsOptions(frameRateLimit = FrameRateLimit.FPS_30, backgroundFrameRate = BackgroundFrameRate.FPS_60, powerSavingMode = true))
 			assertEquals(30, GraphicsSettings.frameRateCap(active = true))
 			assertEquals(10, GraphicsSettings.frameRateCap(active = false))
 		} finally {

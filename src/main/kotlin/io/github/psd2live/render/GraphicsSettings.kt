@@ -87,7 +87,7 @@ enum class FrameRateLimit(val fps: Int) : GraphicsChoice {
 
 /** The most frames per second a playing preview asks for while its window is not the active one; [SAME] keeps [FrameRateLimit]. */
 enum class BackgroundFrameRate(val fps: Int) : GraphicsChoice {
-	SAME(0), FPS_30(30), FPS_10(10);
+	SAME(0), FPS_30(30), FPS_60(60), FPS_90(90), FPS_120(120), FPS_240(240);
 
 	override val labelKey get() = if (fps == 0) "settings.graphics.backgroundFrameRate.same" else "settings.graphics.fps"
 	override val labelArg get() = fps.takeIf { it > 0 }
@@ -317,7 +317,7 @@ object GraphicsSettings {
 	/** Whether vsync stops waiting while frames miss the refresh ([AdaptiveVsync]); Windows only. */
 	val adaptiveVsync: Boolean get() = adaptiveOverride || (isWindows && current.vsync == VsyncMode.ADAPTIVE)
 
-	internal const val POWER_SAVING_FOREGROUND_FPS = 30
+	internal const val POWER_SAVING_FOREGROUND_FPS = 60
 	internal const val POWER_SAVING_BACKGROUND_FPS = 10
 
 	/** Whether live preview rendering pauses while its window is not the active one. */
