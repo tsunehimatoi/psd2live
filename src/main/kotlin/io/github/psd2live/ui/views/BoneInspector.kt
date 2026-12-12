@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -36,6 +37,8 @@ import io.github.psd2live.ui.components.CompactSlider
 import io.github.psd2live.ui.components.CompactTextField
 import io.github.psd2live.ui.components.CompactToggleChip
 import io.github.psd2live.ui.components.IconBone
+import io.github.psd2live.ui.components.LiveFloatDraft
+import io.github.psd2live.ui.components.LiveMonoValueLabel
 import io.github.psd2live.ui.parameterKeyMarks
 import io.github.psd2live.ui.state.CanvasMode
 import io.github.psd2live.ui.state.PSD2LiveState
@@ -312,34 +315,100 @@ private fun StructureSection(editor: CanvasEditor, spec: SkeletonSpec, bone: Ske
 private fun SamplingSection(spec: SkeletonSpec, pointCounts: Map<String, Int>?, selectedBoneId: String?, viewModel: PSD2LiveViewModel) {
 	val colors = LocalToolColors.current
 	val typography = LocalToolTypography.current
+	val windowGpu = rememberWindowGpu()
+	val composited = windowGpu != null && windowGpu.composited.value
 	val sampling = spec.sampling
 	fun change(next: SkeletonSampling) {
 		val current = viewModel.state.value.rigEdits.skeleton ?: spec
 		if (current.sampling != next) viewModel.setSkeleton(current.copy(sampling = next))
 	}
 	@Composable
-	fun SliderRow(key: String, value: Float, shown: String, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
+	fun SliderRow(
+		key: String,
+		value: Float,
+		decimals: Int,
+		suffix: String,
+		range: ClosedFloatingPointRange<Float>,
+		snap: (Float) -> Float,
+		onCommit: (Float) -> Unit,
+	) {
+		val draft = remember(key) { LiveFloatDraft(value) }
 		InspectorFormRow(tr(key)) {
 			Row(verticalAlignment = Alignment.CenterVertically) {
-				CompactSlider(value = value, onValueChange = onChange, onValueChangeStarted = { viewModel.beginEditorField(key) },
-					onValueChangeFinished = { viewModel.endEditorField(key) }, valueRange = range, modifier = Modifier.weight(1f))
-				Text(shown, color = colors.textPrimary, style = typography.monoSmall.copy(fontSize = 10.sp), textAlign = TextAlign.End,
-					maxLines = 1, modifier = Modifier.width(44.dp))
+				CompactSlider(
+					value = value,
+					onValueChange = {},
+					onValueChangeStarted = {
+						draft.begin(value, composited)
+						viewModel.beginEditorField(key)
+					},
+					onValueChangeFinished = { viewModel.endEditorField(key) },
+					valueRange = range,
+					modifier = Modifier.weight(1f),
+					liveValue = { draft.currentOr(value) },
+					liveBackground = colors.panelBackground,
+					onLiveValueChange = { raw ->
+						draft.update(snap(raw), composited)
+						windowGpu?.requestRedraw()
+					},
+					onLiveValueCommit = { raw ->
+						draft.end(composited)
+						onCommit(snap(raw))
+					},
+				)
+				LiveMonoValueLabel(
+					value = { draft.currentOr(value) },
+					backgroundColor = colors.panelBackground,
+					decimals = decimals,
+					suffix = suffix,
+					fontSizeSp = 10f,
+					color = colors.textPrimary,
+					alignEnd = true,
+					fallbackVersion = draft.fallbackVersion,
+					modifier = Modifier.width(44.dp).height(16.dp),
+				)
 			}
 		}
 	}
-	SliderRow("skeleton.sampling.jointMesh", sampling.jointMeshSegments.toFloat(), sampling.jointMeshSegments.toString(), 4f..32f) {
-		change(sampling.copy(jointMeshSegments = ((it / 2f).roundToInt() * 2).coerceIn(4, 32)))
+	SliderRow(
+		key = "skeleton.sampling.jointMesh",
+		value = sampling.jointMeshSegments.toFloat(),
+		decimals = 0,
+		suffix = "",
+		range = 4f..32f,
+		snap = { ((it / 2f).roundToInt() * 2).coerceIn(4, 32).toFloat() },
+	) {
+		change(sampling.copy(jointMeshSegments = it.roundToInt().coerceIn(4, 32)))
 	}
-	SliderRow("skeleton.sampling.tolerance", sampling.tolerancePx, "%.2fpx".format(sampling.tolerancePx), SkeletonSampling.TOLERANCE_RANGE) {
-		change(sampling.copy(tolerancePx = ((it * 20f).roundToInt() / 20f).coerceIn(SkeletonSampling.TOLERANCE_RANGE)))
+	SliderRow(
+		key = "skeleton.sampling.tolerance",
+		value = sampling.tolerancePx,
+		decimals = 2,
+		suffix = "px",
+		range = SkeletonSampling.TOLERANCE_RANGE,
+		snap = { ((it * 20f).roundToInt() / 20f).coerceIn(SkeletonSampling.TOLERANCE_RANGE) },
+	) {
+		change(sampling.copy(tolerancePx = it))
 	}
-	SliderRow("skeleton.sampling.step", sampling.minimumStepDegrees, "%.1f°".format(sampling.minimumStepDegrees), SkeletonSampling.STEP_RANGE) {
-		change(sampling.copy(minimumStepDegrees = ((it * 2f).roundToInt() / 2f).coerceIn(SkeletonSampling.STEP_RANGE)))
+	SliderRow(
+		key = "skeleton.sampling.step",
+		value = sampling.minimumStepDegrees,
+		decimals = 1,
+		suffix = "°",
+		range = SkeletonSampling.STEP_RANGE,
+		snap = { ((it * 2f).roundToInt() / 2f).coerceIn(SkeletonSampling.STEP_RANGE) },
+	) {
+		change(sampling.copy(minimumStepDegrees = it))
 	}
-	SliderRow("skeleton.sampling.max", sampling.maxMeshKeyforms.toFloat(), sampling.maxMeshKeyforms.toString(),
-		SkeletonSampling.MESH_LIMIT_RANGE.first.toFloat()..SkeletonSampling.MESH_LIMIT_RANGE.last.toFloat()) {
-		change(sampling.copy(maxMeshKeyforms = ((it / 10f).roundToInt() * 10).coerceIn(SkeletonSampling.MESH_LIMIT_RANGE)))
+	SliderRow(
+		key = "skeleton.sampling.max",
+		value = sampling.maxMeshKeyforms.toFloat(),
+		decimals = 0,
+		suffix = "",
+		range = SkeletonSampling.MESH_LIMIT_RANGE.first.toFloat()..SkeletonSampling.MESH_LIMIT_RANGE.last.toFloat(),
+		snap = { ((it / 10f).roundToInt() * 10).coerceIn(SkeletonSampling.MESH_LIMIT_RANGE).toFloat() },
+	) {
+		change(sampling.copy(maxMeshKeyforms = it.roundToInt().coerceIn(SkeletonSampling.MESH_LIMIT_RANGE)))
 	}
 	val countText = when {
 		!spec.enabled -> tr("skeleton.sampling.disabled")

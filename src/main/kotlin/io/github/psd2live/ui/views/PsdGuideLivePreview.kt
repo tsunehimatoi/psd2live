@@ -54,6 +54,8 @@ import io.github.psd2live.rig.model.RigDeformedGeometry
 import io.github.psd2live.rig.model.ParameterId
 import java.awt.image.BufferedImage
 import java.util.IdentityHashMap
+import java.util.concurrent.atomic.AtomicLong
+import org.jetbrains.skia.Rect as SkiaRect
 
 internal data class GuideRigFrame(val preview: WorkspacePsdGuide.Preview, val geometry: RigDeformedGeometry)
 
@@ -122,39 +124,55 @@ internal fun Modifier.guidePointer(enabled: Boolean, onChange: (Offset?) -> Unit
             .onPointerEvent(PointerEventType.Exit) { onChange(null) }
     }
 
+private val guideLivePreviewHoleSeq = AtomicLong(0L)
+
+private class GuideLivePreviewState(initialFrame: GuideRigFrame?) {
+    @Volatile var frame: GuideRigFrame? = initialFrame
+    @Volatile var pointer: Offset? = null
+    var clock: PreviewAnimationClock = PreviewAnimationClock()
+}
+
+private class GuideLivePreviewSkiaResources : AutoCloseable {
+    val checkerCache = SkiaStaticLayerCache()
+    override fun close() { checkerCache.close() }
+}
+
 @Composable
 internal fun LiveGuidePreview(preview: WorkspacePsdGuide.Preview?, modifier: Modifier = Modifier) {
     val colors = LocalToolColors.current
     val model = preview?.model
+    val windowGpu = rememberWindowGpu()
+    val composited = windowGpu != null && windowGpu.composited.value
+    val holeViewId = remember { "~guidepreview@${guideLivePreviewHoleSeq.incrementAndGet()}" }
     val renderers = remember(model) { GuideRigRenderers() }
     DisposableEffect(renderers) { onDispose(renderers::close) }
     var tracking by remember { mutableStateOf(true) }
     var idle by remember { mutableStateOf(false) }
     var physics by remember { mutableStateOf(true) }
-    var pointer by remember { mutableStateOf<Offset?>(null) }
+    var pointerInside by remember { mutableStateOf(false) }
+    var fallbackVersion by remember { mutableIntStateOf(0) }
     val physicsAvailable = remember(model) { model?.let(PhysicsCatalog::active).orEmpty().isNotEmpty() }
     val motionAvailable = model?.rig?.modifierOutput?.clips.orEmpty().any { it.group in setOf("Idle", "Blink") || it.name in setOf("Idle", "Blink") }
     val physicsOn = physics && physicsAvailable
     val idleOn = idle && motionAvailable
-    val trackingActive by remember { derivedStateOf { tracking && pointer != null } }
+    val trackingActive = tracking && pointerInside
     val physicsClock = remember(model, physicsOn) { WorkspacePreviewPhysics() }
     val physicsLock = remember(physicsClock) { Mutex() }
-    var clock by remember(model) { mutableStateOf(PreviewAnimationClock()) }
-    var frame by remember(preview) { mutableStateOf(preview?.let(::guideRigFrame)) }
+    val live = remember(preview) { GuideLivePreviewState(preview?.let(::guideRigFrame)) }
 
-    LaunchedEffect(preview, trackingActive, idleOn, physicsOn) {
+    LaunchedEffect(preview, trackingActive, idleOn, physicsOn, composited, windowGpu) {
         if (preview == null || model == null) return@LaunchedEffect
         var lastFrame = 0L
         // Use the editor's playback clocks while active and stop requesting frames when the model settles.
         val pacer = FramePacer(frameIntervalNanos(60))
         do {
-            val now = withFrameNanos { it }
+            val now = if (composited && windowGpu != null) windowGpu.awaitFrame() else withFrameNanos { it }
             if (!pacer.due(now)) continue
             val dt = if (lastFrame == 0L) 1f / 60f else ((now - lastFrame) / 1e9f).coerceIn(.001f, .1f)
             lastFrame = now
-            val follow = pointer.takeIf { tracking }
-            val requested = clock.advance(dt, idleOn, model.config, null)
-            frame = withContext(Dispatchers.Default) {
+            val follow = live.pointer.takeIf { tracking }
+            val requested = live.clock.advance(dt, idleOn, model.config, null)
+            live.frame = withContext(Dispatchers.Default) {
                 val base = if (idleOn) requested.sample(model, true, false, emptyMap()) else emptyMap()
                 val input = pointerPreviewPose(base, follow?.x ?: 0f, follow?.y ?: 0f, model.rig.puppet.parameters,
                     tracking = follow != null)
@@ -164,18 +182,65 @@ internal fun LiveGuidePreview(preview: WorkspacePsdGuide.Preview?, modifier: Mod
                 } else input
                 GuideRigFrame(preview, RigCanvasSupport.evaluateExact(model, pose))
             }
-            clock = requested
+            live.clock = requested
+            if (composited && windowGpu != null) windowGpu.requestRedraw() else fallbackVersion++
         } while (isActive && (idleOn || trackingActive || physicsOn && !physicsClock.settled))
     }
 
-    GuideCanvasFrame(modifier.fillMaxSize().guidePointer(tracking && model != null) { pointer = it }) {
-        Canvas(Modifier.fillMaxSize()) {
+    val checkerKey = colors.checkerLight to colors.checkerDark
+    val resources = remember { GuideLivePreviewSkiaResources() }
+    fun drawLivePreview(canvas: SkiaCanvas, w: Float, h: Float, d: Float, fs: Float) {
+        if (w <= 0f || h <= 0f) return
+        resources.checkerCache.draw(canvas, w, h, d, fs, checkerKey) {
             drawGuideChecker(light = colors.checkerLight, dark = colors.checkerDark)
         }
-        GuideRigCanvas(frame, renderers, Modifier.fillMaxSize())
+        val currentFrame = live.frame ?: return
+        val bounds = currentFrame.preview.bounds
+        val scale = minOf(w / bounds.width.coerceAtLeast(1f), h / bounds.height.coerceAtLeast(1f)) * .84
+        val source = currentFrame.preview.model.analysis.source
+        val viewport = CanvasViewport(
+            scale,
+            w * .5 - bounds.centerX * scale,
+            h * .5 - bounds.centerY * scale,
+            source.widthPx.toFloat(),
+            source.heightPx.toFloat(),
+        )
+        canvas.save()
+        canvas.clipRect(SkiaRect.makeWH(w, h))
+        try {
+            renderers.paint(canvas, currentFrame, viewport)
+        } finally {
+            canvas.restore()
+        }
+    }
+
+    GuideCanvasFrame(modifier.fillMaxSize().guidePointer(tracking && model != null) { pos ->
+        live.pointer = pos
+        val inside = pos != null
+        if (pointerInside != inside) pointerInside = inside
+    }) {
+        LiveCompositedHole(
+            modifier = Modifier.fillMaxSize(),
+            gpu = windowGpu,
+            viewId = holeViewId,
+            enabled = composited,
+            closeables = resources,
+            onFallbackDraw = {
+                @Suppress("UNUSED_EXPRESSION")
+                fallbackVersion
+                drawIntoCanvas { drawLivePreview(it.skiaCanvas, size.width, size.height, density, fontScale) }
+            },
+            onSkiaDraw = { canvas, w, h, d, fs ->
+                drawLivePreview(canvas, w, h, d, fs)
+            },
+        )
         if (model != null) {
             FloatingBar(Modifier.align(Alignment.TopStart).padding(Spacing.Margin).canvasChrome()) {
-                GuideTrackingChip(tracking) { tracking = !tracking; pointer = null }
+                GuideTrackingChip(tracking) {
+                    tracking = !tracking
+                    live.pointer = null
+                    pointerInside = false
+                }
                 if (motionAvailable) BarChip(null, idleOn, { idle = !idle },
                     tooltip = tr(if (idleOn) "preview.idle.on" else "preview.idle.off")) { color ->
                     if (idleOn) IconPause(Modifier.size(14.dp), color) else IconPlay(Modifier.size(14.dp), color)
@@ -186,7 +251,7 @@ internal fun LiveGuidePreview(preview: WorkspacePsdGuide.Preview?, modifier: Mod
                 }
             }
             AnimatedVisibility(
-                visible = tracking && pointer == null,
+                visible = tracking && !pointerInside,
                 modifier = Modifier.align(Alignment.BottomStart).padding(Spacing.Margin),
                 enter = fadeIn(tween(Motion.Fade, easing = LinearOutSlowInEasing)),
                 exit = fadeOut(tween(Motion.Instant, easing = FastOutLinearInEasing)),

@@ -702,14 +702,18 @@ internal fun ParametersListView(
 							if (drag != null) {
 								val next = drag.second + with(density) { (change.position.x - drag.first).toDp() }
 								nameWidth = next.coerceIn(nameWidthRange.start, nameWidthRange.endInclusive)
-								AppSettings.parameterNameWidth = nameWidth.value
 								change.consume()
-							} else if (change.pressed) {
+							} else if (change.pressed || dragState.isPressed) {
+								if (dividerHovered) dividerHovered = false
+							} else if (abs(change.position.x - dividerCenter) > dividerHalfWidth) {
 								if (dividerHovered) dividerHovered = false
 							} else {
-								val rowsBottom = itemBoundsMap.values.maxOfOrNull { it.bottom } ?: 0f
-								dividerHovered = !dragState.isPressed && change.position.y <= rowsBottom &&
-									abs(change.position.x - dividerCenter) <= dividerHalfWidth
+								var rowsBottom = 0f
+								for (bounds in itemBoundsMap.values) {
+									if (bounds.bottom > rowsBottom) rowsBottom = bounds.bottom
+								}
+								val nextHovered = change.position.y <= rowsBottom
+								if (dividerHovered != nextHovered) dividerHovered = nextHovered
 							}
 						}
 						.onPointerEvent(PointerEventType.Press, pass = PointerEventPass.Initial) { event ->
@@ -722,6 +726,7 @@ internal fun ParametersListView(
 						.onPointerEvent(PointerEventType.Release, pass = PointerEventPass.Initial) { event ->
 							if (dividerDrag != null) {
 								dividerDrag = null
+								AppSettings.parameterNameWidth = nameWidth.value
 								event.changes.forEach { it.consume() }
 							}
 						}
@@ -891,6 +896,8 @@ internal fun ParametersListView(
 												?: AppSettings.parameterPadHeight(row.horizontal.id.raw, row.vertical.id.raw).dp,
 											onPadHeightChange = {
 												padHeights[row.horizontal.id to row.vertical.id] = it
+											},
+											onPadHeightChangeFinished = {
 												AppSettings.setParameterPadHeight(row.horizontal.id.raw, row.vertical.id.raw, it.value)
 											},
 											depth = row.depth,
@@ -2174,6 +2181,7 @@ private fun LinkedParameterPad(
 	vertical: Parameter,
 	padHeight: Dp,
 	onPadHeightChange: (Dp) -> Unit,
+	onPadHeightChangeFinished: (Dp) -> Unit,
 	depth: Int,
 	rowState: ParameterRowState,
 	viewModel: PSD2LiveViewModel,
@@ -2284,7 +2292,7 @@ private fun LinkedParameterPad(
 				holeBgArgb = rowParentBgArgb,
 				drawAlpha = if (xControlled && yControlled) 0.45f else 1f,
 			)
-			PadHeightHandle(padHeight, onPadHeightChange)
+			PadHeightHandle(padHeight, onPadHeightChange, onPadHeightChangeFinished)
 		}
 		Column(
 			modifier = Modifier.width(ParamRowInputWidth),
@@ -2337,11 +2345,16 @@ private fun LinkedParameterPad(
 /** The bar under a pad that drags its height, shared by the parameter panel and panels that pose their own pair. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PadHeightHandle(padHeight: Dp, onPadHeightChange: (Dp) -> Unit) {
+private fun PadHeightHandle(
+	padHeight: Dp,
+	onPadHeightChange: (Dp) -> Unit,
+	onPadHeightChangeFinished: ((Dp) -> Unit)? = null,
+) {
 	val colors = LocalToolColors.current
 	val density = LocalDensity.current
 	val currentPadHeight by rememberUpdatedState(padHeight)
 	val changePadHeight by rememberUpdatedState(onPadHeightChange)
+	val finishPadHeight by rememberUpdatedState(onPadHeightChangeFinished)
 	var resizeCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 	val resizeInteraction = remember { MutableInteractionSource() }
 	val resizeHovered by resizeInteraction.collectIsHoveredAsState()
@@ -2360,6 +2373,8 @@ private fun PadHeightHandle(padHeight: Dp, onPadHeightChange: (Dp) -> Unit) {
 						if (!splitter.isAttached) return@awaitEachGesture
 						val startMouseY = splitter.positionInWindow().y + down.position.y
 						val startHeight = currentPadHeight
+						var latestHeight = startHeight
+						var changed = false
 						down.consume()
 						resizing = true
 						try {
@@ -2371,11 +2386,17 @@ private fun PadHeightHandle(padHeight: Dp, onPadHeightChange: (Dp) -> Unit) {
 								if (splitter.isAttached) {
 									val mouseY = splitter.positionInWindow().y + change.position.y
 									val delta = with(density) { (mouseY - startMouseY).toDp() }
-									changePadHeight((startHeight + delta).coerceIn(64.dp, 320.dp))
+									val nextHeight = (startHeight + delta).coerceIn(64.dp, 320.dp)
+									if (nextHeight != latestHeight) {
+										latestHeight = nextHeight
+										changed = true
+										changePadHeight(nextHeight)
+									}
 								}
 							}
 						} finally {
 							resizing = false
+							if (changed) finishPadHeight?.invoke(latestHeight)
 						}
 					}
 				},
@@ -2406,6 +2427,10 @@ internal fun ParameterPairPad(
 	reverseY: Boolean = false,
 ) {
 	val colors = LocalToolColors.current
+	val windowGpu = rememberWindowGpu()
+	val compositedPanel = windowGpu != null && windowGpu.composited.value
+	val holePrefix = remember { "pairPad@${parameterHolePanelSeq.incrementAndGet()}" }
+	val panelBgArgb = colors.panelBackground.toSkiaArgb()
 	var padHeight by remember(horizontal.id, vertical.id) {
 		mutableStateOf(AppSettings.parameterPadHeight(horizontal.id.raw, vertical.id.raw).dp)
 	}
@@ -2437,22 +2462,47 @@ internal fun ParameterPairPad(
 				highlightedX = emptyList(),
 				highlightedY = emptyList(),
 				verticalKeys = verticalKeys,
-				modifier = Modifier.weight(1f).fillMaxWidth().alpha(if (enabled) 1f else 0.45f),
-				onChange = onChange,
+				modifier = Modifier.weight(1f).fillMaxWidth(),
+				onChange = { nextX, nextY ->
+					onChange(nextX, nextY)
+					windowGpu?.requestRedraw()
+				},
 				reverseY = reverseY,
+				holeGpu = windowGpu,
+				holeViewId = "$holePrefix:pad:${horizontal.id.raw}:${vertical.id.raw}",
+				holeEnabled = compositedPanel,
+				holeBgArgb = panelBgArgb,
+				drawAlpha = if (enabled) 1f else 0.45f,
 			)
-			PadHeightHandle(padHeight) {
-				padHeight = it
-				AppSettings.setParameterPadHeight(horizontal.id.raw, vertical.id.raw, it.value)
-			}
+			PadHeightHandle(
+				padHeight = padHeight,
+				onPadHeightChange = { padHeight = it },
+				onPadHeightChangeFinished = {
+					AppSettings.setParameterPadHeight(horizontal.id.raw, vertical.id.raw, it.value)
+				},
+			)
 		}
 		Column(
 			modifier = Modifier.width(ParamRowInputWidth),
 			verticalArrangement = Arrangement.spacedBy(8.dp),
 			horizontalAlignment = Alignment.End,
 		) {
-			ParameterValueInput(horizontal, xValue, onValueChange = { if (enabled) onChange(it, yValue()) })
-			ParameterValueInput(vertical, yValue, onValueChange = { if (enabled) onChange(xValue(), it) })
+			ParameterValueInput(
+				param = horizontal,
+				value = xValue,
+				onValueChange = { if (enabled) { onChange(it, yValue()); windowGpu?.requestRedraw() } },
+				holeGpu = windowGpu,
+				holeViewId = "$holePrefix:val:${horizontal.id.raw}",
+				holeEnabled = compositedPanel,
+			)
+			ParameterValueInput(
+				param = vertical,
+				value = yValue,
+				onValueChange = { if (enabled) { onChange(xValue(), it); windowGpu?.requestRedraw() } },
+				holeGpu = windowGpu,
+				holeViewId = "$holePrefix:val:${vertical.id.raw}",
+				holeEnabled = compositedPanel,
+			)
 		}
 		Spacer(Modifier.width(ParamRowInputSpacer))
 		Column(
@@ -2460,7 +2510,7 @@ internal fun ParameterPairPad(
 			verticalArrangement = Arrangement.spacedBy(6.dp),
 		) {
 			CompactIconButton(
-				onClick = { onChange(horizontal.default, yValue()) },
+				onClick = { onChange(horizontal.default, yValue()); windowGpu?.requestRedraw() },
 				enabled = enabled && xChanged,
 				size = ParamRowResetWidth,
 				tooltip = tr("parameters.resetTooltip"),
@@ -2468,7 +2518,7 @@ internal fun ParameterPairPad(
 				IconReset(modifier = Modifier.size(8.dp), tint = colors.textMuted)
 			}
 			CompactIconButton(
-				onClick = { onChange(xValue(), vertical.default) },
+				onClick = { onChange(xValue(), vertical.default); windowGpu?.requestRedraw() },
 				enabled = enabled && yChanged,
 				size = ParamRowResetWidth,
 				tooltip = tr("parameters.resetTooltip"),

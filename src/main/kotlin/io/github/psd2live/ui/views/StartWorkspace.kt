@@ -629,7 +629,8 @@ internal fun StartMainPanel(state: PSD2LiveState, viewModel: PSD2LiveViewModel, 
 						selectedPath = model.selection.psdPath,
 						tile = model.tile,
 						enabled = enabled,
-						onTile = { model.tile = it; model.saveSizes() },
+						onTile = { model.tile = it },
+						onTileFinished = { model.saveSizes() },
 						onSelect = { model.selection.psdPath = it },
 						actions = recentFileActions(viewModel, actions),
 						onBrowse = { actions.onOpenPsd?.invoke() },
@@ -822,6 +823,7 @@ private fun RecentPsdStrip(
 	tile: Float,
 	enabled: Boolean,
 	onTile: (Float) -> Unit,
+	onTileFinished: () -> Unit,
 	onSelect: (String) -> Unit,
 	actions: RecentFileActions,
 	onBrowse: () -> Unit,
@@ -831,7 +833,14 @@ private fun RecentPsdStrip(
 		.drawBehind { drawLine(colors.divider, Offset(0f, 0f), Offset(size.width, 0f), 0.5.dp.toPx()) }) {
 		Row(Modifier.fillMaxWidth().height(24.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
 			SubHeader(tr("start.generate.recent"), if (files.isNotEmpty()) "${files.size}" else null, Modifier.weight(1f))
-			CompactSlider(value = tile, onValueChange = onTile, valueRange = StartPageModel.TILE, height = 12.dp, modifier = Modifier.width(72.dp))
+			CompactSlider(
+				value = tile,
+				onValueChange = onTile,
+				onValueChangeFinished = onTileFinished,
+				valueRange = StartPageModel.TILE,
+				height = 12.dp,
+				modifier = Modifier.width(72.dp),
+			)
 		}
 		Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 4.dp, end = 4.dp, bottom = 4.dp)) {
 			MenuGlide {
@@ -1152,8 +1161,14 @@ private fun RecentBrowser(
 				IconPsd(Modifier.size(12.dp), if (selection.showPsds) colors.accent else colors.textMuted)
 			}
 			Spacer(Modifier.weight(1f))
-			if (selection.recentGrid) CompactSlider(value = model.card, onValueChange = { model.card = it; model.saveSizes() },
-				valueRange = StartPageModel.CARD, height = 12.dp, modifier = Modifier.width(72.dp))
+			if (selection.recentGrid) CompactSlider(
+				value = model.card,
+				onValueChange = { model.card = it },
+				onValueChangeFinished = { model.saveSizes() },
+				valueRange = StartPageModel.CARD,
+				height = 12.dp,
+				modifier = Modifier.width(72.dp),
+			)
 			PanelToolButton(tr("start.recent.grid"), showLabel = false, onClick = { selection.recentGrid = true }, enabled = true,
 				tooltip = tr("start.recent.grid"), active = selection.recentGrid) { GridGlyph(colors.textPrimary) }
 			PanelToolButton(tr("start.recent.list"), showLabel = false, onClick = { selection.recentGrid = false }, enabled = true,

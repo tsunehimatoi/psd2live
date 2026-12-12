@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,11 +36,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -52,8 +51,18 @@ import androidx.compose.ui.unit.sp
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
+import io.github.psd2live.ui.views.LiveCompositedHole
+import io.github.psd2live.ui.views.rememberWindowGpu
+import io.github.psd2live.ui.views.toSkiaArgb
 import java.awt.Cursor
+import java.util.concurrent.atomic.AtomicLong
 import io.github.psd2live.ui.theme.handCursor
+import org.jetbrains.skia.Canvas as SkiaCanvas
+import org.jetbrains.skia.Paint as SkiaPaint
+import org.jetbrains.skia.PaintMode as SkiaPaintMode
+import org.jetbrains.skia.PathBuilder as SkiaPathBuilder
+import org.jetbrains.skia.Rect as SkiaRect
+import org.jetbrains.skia.Shader as SkiaShader
 
 /*
  * Photoshop's colour picker, for painting: a saturation/brightness field beside a vertical hue strip, the new colour
@@ -104,6 +113,150 @@ private fun rememberHsb(color: Color): androidx.compose.runtime.MutableState<Hsb
 	return hsb
 }
 
+private val psColorHoleSeq = AtomicLong(0L)
+
+private val PS_HUE_COLORS = intArrayOf(
+	0xFFFF0000.toInt(),
+	0xFFFF00FF.toInt(),
+	0xFF0000FF.toInt(),
+	0xFF00FFFF.toInt(),
+	0xFF00FF00.toInt(),
+	0xFFFFFF00.toInt(),
+	0xFFFF0000.toInt(),
+)
+
+private class PsColorLiveState(initial: Hsb) {
+	@Volatile var h: Float = initial.h
+	@Volatile var s: Float = initial.s
+	@Volatile var b: Float = initial.b
+
+	fun snapshot(): Hsb = Hsb(h, s, b)
+	fun set(hsb: Hsb) {
+		h = hsb.h
+		s = hsb.s
+		b = hsb.b
+	}
+}
+
+private class PsSvSkiaResources : AutoCloseable {
+	val fillPaint = SkiaPaint().apply { isAntiAlias = true; mode = SkiaPaintMode.FILL }
+	val strokePaint = SkiaPaint().apply { isAntiAlias = true; mode = SkiaPaintMode.STROKE }
+	private var hueShader: SkiaShader? = null
+	private var valShader: SkiaShader? = null
+	private var cachedHueArgb: Int = 0
+	private var cachedW: Float = -1f
+	private var cachedH: Float = -1f
+	private val huePair = IntArray(2)
+	private val valPair = intArrayOf(0x00000000, 0xFF000000.toInt())
+
+	fun draw(canvas: SkiaCanvas, width: Float, height: Float, density: Float, h: Float, s: Float, b: Float) {
+		if (width <= 0f || height <= 0f) return
+		val pureArgb = java.awt.Color.HSBtoRGB(h, 1f, 1f) or 0xFF000000.toInt()
+		if (hueShader == null || width != cachedW || pureArgb != cachedHueArgb) {
+			hueShader?.close()
+			huePair[0] = 0xFFFFFFFF.toInt()
+			huePair[1] = pureArgb
+			hueShader = SkiaShader.makeLinearGradient(0f, 0f, width, 0f, huePair)
+			cachedHueArgb = pureArgb
+			cachedW = width
+		}
+		if (valShader == null || height != cachedH) {
+			valShader?.close()
+			valShader = SkiaShader.makeLinearGradient(0f, 0f, 0f, height, valPair)
+			cachedH = height
+		}
+		val rect = SkiaRect.makeWH(width, height)
+		fillPaint.shader = hueShader
+		canvas.drawRect(rect, fillPaint)
+		fillPaint.shader = valShader
+		canvas.drawRect(rect, fillPaint)
+		fillPaint.shader = null
+
+		val cx = s * width
+		val cy = (1f - b) * height
+		val darkRing = b > 0.6f && s < 0.45f
+		strokePaint.color = if (darkRing) 0x59000000 else 0x59FFFFFF
+		strokePaint.strokeWidth = 2.5f * density
+		canvas.drawCircle(cx, cy, 6.5f * density, strokePaint)
+		strokePaint.color = if (darkRing) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
+		strokePaint.strokeWidth = 1.3f * density
+		canvas.drawCircle(cx, cy, 5f * density, strokePaint)
+	}
+
+	override fun close() {
+		hueShader?.close(); hueShader = null
+		valShader?.close(); valShader = null
+		fillPaint.close()
+		strokePaint.close()
+	}
+}
+
+private class PsHueSkiaResources : AutoCloseable {
+	val bgPaint = SkiaPaint().apply { isAntiAlias = false; mode = SkiaPaintMode.FILL }
+	val fillPaint = SkiaPaint().apply { isAntiAlias = true; mode = SkiaPaintMode.FILL }
+	val strokePaint = SkiaPaint().apply { isAntiAlias = false; mode = SkiaPaintMode.STROKE; strokeWidth = 1f }
+	val arrowBuilder = SkiaPathBuilder()
+	private var hueShader: SkiaShader? = null
+	private var cachedH: Float = -1f
+
+	fun draw(
+		canvas: SkiaCanvas,
+		width: Float,
+		height: Float,
+		density: Float,
+		h: Float,
+		bgArgb: Int,
+		borderArgb: Int,
+		arrowArgb: Int,
+		fillBg: Boolean,
+	) {
+		if (width <= 0f || height <= 0f) return
+		if (fillBg) {
+			bgPaint.color = bgArgb
+			canvas.drawRect(SkiaRect.makeWH(width, height), bgPaint)
+		}
+		if (hueShader == null || height != cachedH) {
+			hueShader?.close()
+			hueShader = SkiaShader.makeLinearGradient(0f, 0f, 0f, height, PS_HUE_COLORS)
+			cachedH = height
+		}
+		val inset = 5f * density
+		val stripRect = SkiaRect.makeXYWH(inset, 0f, (width - inset * 2f).coerceAtLeast(1f), height)
+		fillPaint.shader = hueShader
+		canvas.drawRect(stripRect, fillPaint)
+		fillPaint.shader = null
+		strokePaint.color = borderArgb
+		canvas.drawRect(stripRect, strokePaint)
+
+		val y = (1f - h) * height
+		val arrow = 4.5f * density
+		fillPaint.color = arrowArgb
+		arrowBuilder.reset()
+		arrowBuilder.moveTo(0f, y - arrow)
+		arrowBuilder.lineTo(inset, y)
+		arrowBuilder.lineTo(0f, y + arrow)
+		arrowBuilder.closePath()
+		arrowBuilder.moveTo(width, y - arrow)
+		arrowBuilder.lineTo(width - inset, y)
+		arrowBuilder.lineTo(width, y + arrow)
+		arrowBuilder.closePath()
+		val arrows = arrowBuilder.detach()
+		try {
+			canvas.drawPath(arrows, fillPaint)
+		} finally {
+			arrows.close()
+		}
+	}
+
+	override fun close() {
+		hueShader?.close(); hueShader = null
+		arrowBuilder.close()
+		bgPaint.close()
+		fillPaint.close()
+		strokePaint.close()
+	}
+}
+
 /**
  * The saturation/brightness field and the vertical hue strip beside it, editing [color]. [onRelease] runs when a drag
  * on either ends, so the colour can be remembered once rather than at every step.
@@ -115,66 +268,107 @@ fun PsColorField(
 	modifier: Modifier = Modifier,
 	height: Dp = 150.dp,
 	onRelease: (Color) -> Unit = {},
+	backgroundColor: Color = LocalToolColors.current.panelBackground,
 ) {
 	val colors = LocalToolColors.current
-	val state = rememberHsb(color)
-	val hsb = state.value
+	val windowGpu = rememberWindowGpu()
+	val composited = windowGpu != null && windowGpu.composited.value
+	val holePrefix = remember { "~pscolor@${psColorHoleSeq.incrementAndGet()}" }
+	val live = remember { PsColorLiveState(Hsb.of(color.rgb())) }
+	var fallbackVersion by remember { mutableIntStateOf(0) }
+	val colorRgb = color.rgb()
+	LaunchedEffect(colorRgb) {
+		val current = live.snapshot()
+		if (current.rgb != colorRgb) {
+			live.set(Hsb.of(colorRgb, current.h, current.s))
+			if (composited) windowGpu?.requestRedraw() else fallbackVersion++
+		}
+	}
 	val change by rememberUpdatedState(onColorChange)
 	val release by rememberUpdatedState(onRelease)
-	fun set(next: Hsb) { state.value = next; change(next.color) }
+	fun setLive(next: Hsb) {
+		live.set(next)
+		if (composited) windowGpu?.requestRedraw() else fallbackVersion++
+		change(next.color)
+	}
+	val bgArgb = backgroundColor.toSkiaArgb()
+	val borderArgb = colors.border.toSkiaArgb()
+	val arrowArgb = colors.textPrimary.toSkiaArgb()
 
 	Row(modifier.height(height), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
 		Box(
 			Modifier.weight(1f).fillMaxSize().clip(RoundedCornerShape(3.dp)).border(1.dp, colors.border, RoundedCornerShape(3.dp))
 				.pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(Cursor.CROSSHAIR_CURSOR)))
 		) {
-			Canvas(Modifier.fillMaxSize().pointerInput(Unit) {
-				awaitEachGesture {
-					val down = awaitFirstDown(requireUnconsumed = false)
-					fun at(p: Offset) = set(state.value.copy(s = (p.x / size.width).coerceIn(0f, 1f), b = (1f - p.y / size.height).coerceIn(0f, 1f)))
-					down.consume(); at(down.position)
-					drag(down.id) { it.consume(); at(it.position) }
-					release(state.value.color)
-				}
-			}) {
-				val pure = Color(java.awt.Color.HSBtoRGB(hsb.h, 1f, 1f))
-				drawRect(Brush.horizontalGradient(listOf(Color.White, pure)))
-				drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black)))
-				val at = Offset(hsb.s * size.width, (1f - hsb.b) * size.height)
-				// The ring turns dark over light colours, as Photoshop's does.
-				val ring = if (hsb.b > 0.6f && hsb.s < 0.45f) Color.Black else Color.White
-				drawCircle(ring.copy(alpha = 0.35f), 6.5.dp.toPx(), at, style = Stroke(2.5.dp.toPx()))
-				drawCircle(ring, 5.dp.toPx(), at, style = Stroke(1.3.dp.toPx()))
-			}
+			val svResources = remember { PsSvSkiaResources() }
+			LiveCompositedHole(
+				modifier = Modifier.fillMaxSize().pointerInput(Unit) {
+					awaitEachGesture {
+						val down = awaitFirstDown(requireUnconsumed = false)
+						fun at(p: Offset) = setLive(
+							live.snapshot().copy(
+								s = (p.x / size.width).coerceIn(0f, 1f),
+								b = (1f - p.y / size.height).coerceIn(0f, 1f),
+							),
+						)
+						down.consume(); at(down.position)
+						try {
+							drag(down.id) { it.consume(); at(it.position) }
+						} finally {
+							release(live.snapshot().color)
+						}
+					}
+				},
+				gpu = windowGpu,
+				viewId = "$holePrefix:sv",
+				enabled = composited,
+				closeables = svResources,
+				onFallbackDraw = {
+					@Suppress("UNUSED_EXPRESSION")
+					fallbackVersion
+					drawIntoCanvas { canvas ->
+						svResources.draw(canvas.nativeCanvas, size.width, size.height, density, live.h, live.s, live.b)
+					}
+				},
+				onSkiaDraw = { canvas, w, h, d, _ ->
+					svResources.draw(canvas, w, h, d, live.h, live.s, live.b)
+				},
+			)
 		}
 		// The hue strip, red at both ends, with Photoshop's pair of arrows marking the hue.
 		Box(Modifier.width(22.dp).fillMaxSize()) {
-			Canvas(Modifier.fillMaxSize().pointerInput(Unit) {
-				awaitEachGesture {
-					val down = awaitFirstDown(requireUnconsumed = false)
-					fun at(p: Offset) = set(state.value.copy(h = (1f - p.y / size.height).coerceIn(0f, 1f)))
-					down.consume(); at(down.position)
-					drag(down.id) { it.consume(); at(it.position) }
-					release(state.value.color)
-				}
-			}.handCursor()) {
-				val inset = 5.dp.toPx()
-				val strip = Size(size.width - inset * 2, size.height)
-				drawRect(Brush.verticalGradient(HUES), Offset(inset, 0f), strip)
-				drawRect(colors.border, Offset(inset, 0f), strip, style = Stroke(1f))
-				val y = (1f - hsb.h) * size.height
-				val arrow = 4.5.dp.toPx()
-				drawPath(Path().apply { moveTo(0f, y - arrow); lineTo(inset, y); lineTo(0f, y + arrow); close() }, colors.textPrimary)
-				drawPath(Path().apply { moveTo(size.width, y - arrow); lineTo(size.width - inset, y); lineTo(size.width, y + arrow); close() },
-					colors.textPrimary)
-			}
+			val hueResources = remember { PsHueSkiaResources() }
+			LiveCompositedHole(
+				modifier = Modifier.fillMaxSize().pointerInput(Unit) {
+					awaitEachGesture {
+						val down = awaitFirstDown(requireUnconsumed = false)
+						fun at(p: Offset) = setLive(live.snapshot().copy(h = (1f - p.y / size.height).coerceIn(0f, 1f)))
+						down.consume(); at(down.position)
+						try {
+							drag(down.id) { it.consume(); at(it.position) }
+						} finally {
+							release(live.snapshot().color)
+						}
+					}
+				}.handCursor(),
+				gpu = windowGpu,
+				viewId = "$holePrefix:hue",
+				enabled = composited,
+				closeables = hueResources,
+				onFallbackDraw = {
+					@Suppress("UNUSED_EXPRESSION")
+					fallbackVersion
+					drawIntoCanvas { canvas ->
+						hueResources.draw(canvas.nativeCanvas, size.width, size.height, density, live.h, bgArgb, borderArgb, arrowArgb, fillBg = false)
+					}
+				},
+				onSkiaDraw = { canvas, w, h, d, _ ->
+					hueResources.draw(canvas, w, h, d, live.h, bgArgb, borderArgb, arrowArgb, fillBg = true)
+				},
+			)
 		}
 	}
 }
-
-/** Red at the top through the hues back to red at the bottom: the strip reads 360° at the top, 0° at the bottom. */
-private val HUES = listOf(Color(0xFFFF0000), Color(0xFFFF00FF), Color(0xFF0000FF), Color(0xFF00FFFF), Color(0xFF00FF00),
-	Color(0xFFFFFF00), Color(0xFFFF0000))
 
 /** The new colour over the [current] one, as Photoshop shows them; clicking the current one goes back to it. */
 @Composable
@@ -305,7 +499,7 @@ fun PsColorPickerPopupContent(
 				CompactIconButton(onClick = onDismiss, size = 18.dp) { IconClose(Modifier.size(9.dp), tint = colors.textMuted) }
 			}
 			Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-				PsColorField(current, ::pick, Modifier.weight(1f), height = 168.dp)
+				PsColorField(current, ::pick, Modifier.weight(1f), height = 168.dp, backgroundColor = colors.panelElevated)
 				Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
 					PsColorCompare(current, original, onRevert = { pick(original) })
 				}

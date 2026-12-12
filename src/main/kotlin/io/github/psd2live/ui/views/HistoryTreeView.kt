@@ -348,6 +348,7 @@ fun HistoryTreeView(
 						},
 				) {
 					// Background grid and the edges between parent and child nodes
+					val reusableEdgePath = remember { Path() }
 					Canvas(modifier = Modifier.fillMaxSize()) {
 						val gridSpacing = 24f * scale * densityFactor
 						if (gridSpacing >= 12f) {
@@ -367,6 +368,9 @@ fun HistoryTreeView(
 						}
 
 						val lineScale = scale.coerceIn(0.6f, 1.6f) * densityFactor
+						val headStroke = Stroke(width = 2f * lineScale, cap = StrokeCap.Round)
+						val normalStroke = Stroke(width = 1.2f * lineScale, cap = StrokeCap.Round)
+						val mutedEdgeColor = colors.textMuted.copy(alpha = 0.35f)
 						for (parent in allLayoutNodes) {
 							val px = worldToScreenX(parent.x + NODE_WIDTH_DP / 2f)
 							val py = worldToScreenY(parent.y + NODE_HEIGHT_DP)
@@ -375,16 +379,15 @@ fun HistoryTreeView(
 								val cy = worldToScreenY(child.y)
 								// The curve stays inside the box of its ends.
 								if (maxOf(px, cx) < 0f || minOf(px, cx) > size.width || maxOf(py, cy) < 0f || minOf(py, cy) > size.height) continue
-								val path = Path().apply {
-									moveTo(px, py)
-									cubicTo(px, py + (cy - py) * 0.5f, cx, cy - (cy - py) * 0.5f, cx, cy)
-								}
+								reusableEdgePath.reset()
+								reusableEdgePath.moveTo(px, py)
+								reusableEdgePath.cubicTo(px, py + (cy - py) * 0.5f, cx, cy - (cy - py) * 0.5f, cx, cy)
 								// The whole path to HEAD reads as one line, like the operation list.
 								val onHeadLine = child.node.id in headLine
 								drawPath(
-									path = path,
-									color = if (onHeadLine) colors.highlight else colors.textMuted.copy(alpha = 0.35f),
-									style = Stroke(width = (if (onHeadLine) 2f else 1.2f) * lineScale, cap = StrokeCap.Round),
+									path = reusableEdgePath,
+									color = if (onHeadLine) colors.highlight else mutedEdgeColor,
+									style = if (onHeadLine) headStroke else normalStroke,
 								)
 							}
 						}

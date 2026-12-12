@@ -297,11 +297,17 @@ internal fun SplitGuidePreview(
 
     // Pointer / keyboard navigation state matching AtlasPageView & main canvas.
     var spaceHeld by remember { mutableStateOf(false) }
-    var panFrom by remember { mutableStateOf<Offset?>(null) }
-    var panButton by remember { mutableStateOf<PointerButton?>(null) }
-    var zoomDrag by remember { mutableStateOf<Pair<Offset, Float>?>(null) }
-    var primaryDownAt by remember { mutableStateOf<Offset?>(null) }
-    var primaryDragged by remember { mutableStateOf(false) }
+    var isPanning by remember { mutableStateOf(false) }
+    val pointerNav = remember {
+        object {
+            var panFrom: Offset? = null
+            var panButton: PointerButton? = null
+            var zoomDragAnchor: Offset? = null
+            var zoomDragLastY: Float = 0f
+            var primaryDownAt: Offset? = null
+            var primaryDragged: Boolean = false
+        }
+    }
 
     val baseScale = remember(canvasSize, characterBounds, image.width, image.height, insetPx) {
         computeBaseScale(canvasSize, characterBounds, image.width, image.height, insetPx)
@@ -494,7 +500,7 @@ internal fun SplitGuidePreview(
                 .focusable()
                 .onSizeChanged { canvasSize = it }
                 .then(
-                    if (panFrom != null || spaceHeld) Modifier.pointerHoverIcon(grabbingCursor)
+                    if (isPanning || spaceHeld) Modifier.pointerHoverIcon(grabbingCursor)
                     else Modifier.handCursor(hoveredLayerId != null && !state.busy),
                 )
                 .onPointerEvent(PointerEventType.Scroll) { event ->
@@ -515,58 +521,69 @@ internal fun SplitGuidePreview(
                     val pressed = buttonBindingOf(event.button, event.keyboardModifiers)
                     val gesture = currentKeymap.gesture(pressed)
                     if (CanvasNavigation.pans(gesture, event.button, currentSpace)) {
-                        panFrom = change.position
-                        panButton = event.button
+                        pointerNav.panFrom = change.position
+                        pointerNav.panButton = event.button
+                        isPanning = true
+                        if (hoveredLayerId != null) hoveredLayerId = null
                         change.consume()
                     } else if (gesture == ShortcutAction.ZOOM_DRAG) {
-                        zoomDrag = change.position to change.position.y
-                        panButton = event.button
+                        pointerNav.zoomDragAnchor = change.position
+                        pointerNav.zoomDragLastY = change.position.y
+                        pointerNav.panButton = event.button
+                        if (hoveredLayerId != null) hoveredLayerId = null
                         change.consume()
                     } else if (runSplitNavCommand(currentKeymap.mouseCommand(pressed, ShortcutScope.CANVAS))) {
                         change.consume()
                     } else if (event.button == PointerButton.Primary && !currentBusy) {
-                        primaryDownAt = change.position
-                        primaryDragged = false
+                        pointerNav.primaryDownAt = change.position
+                        pointerNav.primaryDragged = false
                         change.consume()
                     }
                 }
                 .onPointerEvent(PointerEventType.Move) { event ->
                     val change = event.changes.firstOrNull() ?: return@onPointerEvent
-                    zoomDrag?.let { (anchor, lastY) ->
-                        zoomAbout(anchor, (change.position.y - lastY) / (24f * density))
-                        zoomDrag = anchor to change.position.y
+                    val zoomAnchor = pointerNav.zoomDragAnchor
+                    if (zoomAnchor != null) {
+                        zoomAbout(zoomAnchor, (change.position.y - pointerNav.zoomDragLastY) / (24f * density))
+                        pointerNav.zoomDragLastY = change.position.y
                         change.consume()
                         return@onPointerEvent
                     }
-                    val from = panFrom
+                    val from = pointerNav.panFrom
                     if (from != null) {
                         panBy(change.position - from)
-                        panFrom = change.position
+                        pointerNav.panFrom = change.position
                         change.consume()
                         return@onPointerEvent
                     }
-                    val down = primaryDownAt
+                    val down = pointerNav.primaryDownAt
                     if (down != null && (change.position - down).getDistance() > 4f * density) {
-                        primaryDragged = true
+                        pointerNav.primaryDragged = true
                     }
-                    hoveredLayerId = if (!currentBusy) {
+                    if (change.pressed) {
+                        if (hoveredLayerId != null) hoveredLayerId = null
+                        return@onPointerEvent
+                    }
+                    val nextHover = if (!currentBusy) {
                         hitTestSplitLayer(change.position, currentViewport(), currentCandidates)?.offer?.layerId
                     } else null
+                    if (nextHover != hoveredLayerId) hoveredLayerId = nextHover
                 }
                 .onPointerEvent(PointerEventType.Release) { event ->
                     val change = event.changes.firstOrNull()
-                    if (panButton != null && (event.button == null || event.button == panButton)) {
-                        panFrom = null
-                        zoomDrag = null
-                        panButton = null
+                    if (pointerNav.panButton != null && (event.button == null || event.button == pointerNav.panButton)) {
+                        pointerNav.panFrom = null
+                        pointerNav.zoomDragAnchor = null
+                        pointerNav.panButton = null
+                        if (isPanning) isPanning = false
                         change?.consume()
                         return@onPointerEvent
                     }
-                    val down = primaryDownAt
+                    val down = pointerNav.primaryDownAt
                     if (down != null && event.button == PointerButton.Primary) {
-                        val dragged = primaryDragged
-                        primaryDownAt = null
-                        primaryDragged = false
+                        val dragged = pointerNav.primaryDragged
+                        pointerNav.primaryDownAt = null
+                        pointerNav.primaryDragged = false
                         if (!dragged && !currentBusy && change != null) {
                             val hit = hitTestSplitLayer(change.position, currentViewport(), currentCandidates)
                             if (hit != null) {
@@ -579,10 +596,10 @@ internal fun SplitGuidePreview(
                     }
                 }
                 .onPointerEvent(PointerEventType.Exit) {
-                    hoveredLayerId = null
-                    if (panFrom == null && zoomDrag == null) {
-                        primaryDownAt = null
-                        primaryDragged = false
+                    if (hoveredLayerId != null) hoveredLayerId = null
+                    if (pointerNav.panFrom == null && pointerNav.zoomDragAnchor == null) {
+                        pointerNav.primaryDownAt = null
+                        pointerNav.primaryDragged = false
                     }
                 },
         ) {

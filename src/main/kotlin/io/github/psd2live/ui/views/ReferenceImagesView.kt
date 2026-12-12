@@ -146,15 +146,32 @@ private fun PinKeyTrack(parameter: Parameter, keys: List<Float>, pinned: (Float)
 	val colors = LocalToolColors.current
 	var hovered by remember(keys) { mutableStateOf<Float?>(null) }
 	val span = (parameter.max - parameter.min).takeIf { it > 0f } ?: 1f
-	fun nearest(x: Float, width: Float, inset: Float, reach: Float): Float? = keys.minByOrNull { kotlin.math.abs(inset + (it - parameter.min) / span * (width - inset * 2) - x) }
-		?.takeIf { kotlin.math.abs(inset + (it - parameter.min) / span * (width - inset * 2) - x) <= reach }
+	fun nearest(x: Float, width: Float, inset: Float, reach: Float): Float? {
+		val usable = width - inset * 2f
+		var bestDist = reach
+		var bestKey: Float? = null
+		for (i in keys.indices) {
+			val k = keys[i]
+			val dist = kotlin.math.abs(inset + (k - parameter.min) / span * usable - x)
+			if (dist <= bestDist) {
+				bestDist = dist
+				bestKey = k
+			}
+		}
+		return bestKey
+	}
 	val density = LocalDensity.current
 	Canvas(Modifier.fillMaxWidth().height(20.dp).handCursor(enabled && hovered != null)
 		.onPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Move) { event ->
-			val p = event.changes.first().position
-			hovered = with(density) { nearest(p.x, size.width.toFloat(), PinInset.toPx(), PinReach.toPx()) }
+			val change = event.changes.firstOrNull() ?: return@onPointerEvent
+			if (change.pressed) {
+				if (hovered != null) hovered = null
+				return@onPointerEvent
+			}
+			val next = with(density) { nearest(change.position.x, size.width.toFloat(), PinInset.toPx(), PinReach.toPx()) }
+			if (next != hovered) hovered = next
 		}
-		.onPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Exit) { hovered = null }
+		.onPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Exit) { if (hovered != null) hovered = null }
 		.onPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Press) { event ->
 			val change = event.changes.first()
 			if (!enabled || event.button != androidx.compose.ui.input.pointer.PointerButton.Primary) return@onPointerEvent
@@ -186,17 +203,51 @@ private fun PinKeyPad(horizontal: Parameter, vertical: Parameter, xKeys: List<Fl
 	val spanX = (horizontal.max - horizontal.min).takeIf { it > 0f } ?: 1f
 	val spanY = (vertical.max - vertical.min).takeIf { it > 0f } ?: 1f
 	val density = LocalDensity.current
+	val dashEffect = remember(density) {
+		with(density) { androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx())) }
+	}
 	fun place(width: Float, height: Float, inset: Float, x: Float, y: Float) =
 		Offset(inset + ((x - horizontal.min) / spanX).coerceIn(0f, 1f) * (width - inset * 2),
 			height - inset - ((y - vertical.min) / spanY).coerceIn(0f, 1f) * (height - inset * 2))
-	fun nearest(p: Offset, width: Float, height: Float, inset: Float, reach: Float): Pair<Float, Float>? =
-		xKeys.flatMap { x -> yKeys.map { y -> x to y } }.minByOrNull { (x, y) -> (place(width, height, inset, x, y) - p).getDistance() }
-			?.takeIf { (x, y) -> (place(width, height, inset, x, y) - p).getDistance() <= reach }
+	fun nearest(p: Offset, width: Float, height: Float, inset: Float, reach: Float): Pair<Float, Float>? {
+		val usableW = width - inset * 2f
+		val usableH = height - inset * 2f
+		var bestDistSq = reach * reach
+		var bestX = 0f
+		var bestY = 0f
+		var found = false
+		for (i in xKeys.indices) {
+			val kx = xKeys[i]
+			val px = inset + ((kx - horizontal.min) / spanX).coerceIn(0f, 1f) * usableW
+			val dx = px - p.x
+			val dxSq = dx * dx
+			if (dxSq > bestDistSq) continue
+			for (j in yKeys.indices) {
+				val ky = yKeys[j]
+				val py = height - inset - ((ky - vertical.min) / spanY).coerceIn(0f, 1f) * usableH
+				val dy = py - p.y
+				val dSq = dxSq + dy * dy
+				if (dSq <= bestDistSq) {
+					bestDistSq = dSq
+					bestX = kx
+					bestY = ky
+					found = true
+				}
+			}
+		}
+		return if (found) bestX to bestY else null
+	}
 	Canvas(Modifier.fillMaxWidth().height(76.dp).handCursor(enabled && hovered != null)
 		.onPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Move) { event ->
-			hovered = with(density) { nearest(event.changes.first().position, size.width.toFloat(), size.height.toFloat(), PinInset.toPx(), PinReach.toPx()) }
+			val change = event.changes.firstOrNull() ?: return@onPointerEvent
+			if (change.pressed) {
+				if (hovered != null) hovered = null
+				return@onPointerEvent
+			}
+			val next = with(density) { nearest(change.position, size.width.toFloat(), size.height.toFloat(), PinInset.toPx(), PinReach.toPx()) }
+			if (next != hovered) hovered = next
 		}
-		.onPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Exit) { hovered = null }
+		.onPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Exit) { if (hovered != null) hovered = null }
 		.onPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Press) { event ->
 			val change = event.changes.first()
 			if (!enabled || event.button != androidx.compose.ui.input.pointer.PointerButton.Primary) return@onPointerEvent
@@ -205,7 +256,7 @@ private fun PinKeyPad(horizontal: Parameter, vertical: Parameter, xKeys: List<Fl
 		}) {
 		val inset = PinInset.toPx()
 		drawRect(colors.textMuted.copy(alpha = 0.45f), Offset(inset, inset), androidx.compose.ui.geometry.Size(size.width - inset * 2, size.height - inset * 2),
-			style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx(), pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))))
+			style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx(), pathEffect = dashEffect))
 		for (x in xKeys) { val at = place(size.width, size.height, inset, x, vertical.min).x
 			drawLine(colors.textMuted.copy(alpha = 0.18f), Offset(at, inset), Offset(at, size.height - inset), 1.dp.toPx()) }
 		for (y in yKeys) { val at = place(size.width, size.height, inset, horizontal.min, y).y

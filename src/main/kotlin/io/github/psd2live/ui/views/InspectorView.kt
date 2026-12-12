@@ -72,6 +72,7 @@ import io.github.psd2live.ui.components.CompactNumberSpinner
 import io.github.psd2live.ui.components.CompactSectionHeader
 import io.github.psd2live.ui.components.CompactSlider
 import io.github.psd2live.ui.components.CompactTextField
+import io.github.psd2live.ui.components.LiveFloatDraft
 import io.github.psd2live.ui.components.IconChevron
 import io.github.psd2live.ui.components.IconTrash
 import io.github.psd2live.ui.localizedName
@@ -136,6 +137,12 @@ internal fun ModelPresetsSection(
 		) { viewModel.setStrengthSubExpanded(!state.strengthSubExpanded) }
 
 		if (state.strengthSubExpanded && !state.meshOnly) {
+			val windowGpu = rememberWindowGpu()
+			val composited = windowGpu != null && windowGpu.composited.value
+			val headDraft = remember { LiveFloatDraft(state.headStrength) }
+			val bodyDraft = remember { LiveFloatDraft(state.bodyStrength) }
+			val mouthThicknessDraft = remember { LiveFloatDraft(state.mouthThickness) }
+			val seeThroughDraft = remember { LiveFloatDraft(state.seeThroughOpacity) }
 			Column(
 				modifier = Modifier
 					.fillMaxWidth()
@@ -163,19 +170,34 @@ internal fun ModelPresetsSection(
 					Spacer(Modifier.width(5.dp))
 					CompactSlider(
 						value = state.headStrength,
-						onValueChange = { viewModel.setHeadStrength(it) },
-						onValueChangeStarted = viewModel::beginEditorGesture,
+						onValueChange = {},
+						onValueChangeStarted = {
+							headDraft.begin(state.headStrength, composited)
+							viewModel.beginEditorGesture()
+						},
 						onValueChangeFinished = viewModel::endEditorGesture,
 						valueRange = 0.0f..4.0f,
 						enabled = !isBusy,
 						height = 14.dp,
 						modifier = Modifier.weight(1f),
+						liveValue = { headDraft.currentOr(state.headStrength) },
+						liveBackground = colors.panelBackground,
+						onLiveValueChange = {
+							headDraft.update(it, composited)
+							windowGpu?.requestRedraw()
+						},
+						onLiveValueCommit = {
+							val finalValue = headDraft.end(composited)
+							viewModel.setHeadStrength(finalValue)
+						},
 					)
 					Spacer(Modifier.width(4.dp))
+					@Suppress("UNUSED_EXPRESSION")
+					headDraft.fallbackVersion
 					CompactNumberSpinner(
 						onEditStart = { viewModel.beginEditorField("setHeadStrength") },
 						onEditEnd = { viewModel.endEditorField("setHeadStrength") },
-						value = state.headStrength.toDouble(),
+						value = headDraft.currentOr(state.headStrength).toDouble(),
 						onValueChange = { viewModel.setHeadStrength(it.toFloat()) },
 						min = 0.0,
 						max = 4.0,
@@ -185,6 +207,7 @@ internal fun ModelPresetsSection(
 						enabled = !isBusy,
 						modifier = Modifier.width(60.dp),
 						height = 20.dp,
+						liveValue = { headDraft.currentOr(state.headStrength).toDouble() },
 					)
 				}
 
@@ -202,19 +225,34 @@ internal fun ModelPresetsSection(
 					Spacer(Modifier.width(5.dp))
 					CompactSlider(
 						value = state.bodyStrength,
-						onValueChange = { viewModel.setBodyStrength(it) },
-						onValueChangeStarted = viewModel::beginEditorGesture,
+						onValueChange = {},
+						onValueChangeStarted = {
+							bodyDraft.begin(state.bodyStrength, composited)
+							viewModel.beginEditorGesture()
+						},
 						onValueChangeFinished = viewModel::endEditorGesture,
 						valueRange = 0.0f..4.0f,
 						enabled = !isBusy,
 						height = 14.dp,
 						modifier = Modifier.weight(1f),
+						liveValue = { bodyDraft.currentOr(state.bodyStrength) },
+						liveBackground = colors.panelBackground,
+						onLiveValueChange = {
+							bodyDraft.update(it, composited)
+							windowGpu?.requestRedraw()
+						},
+						onLiveValueCommit = {
+							val finalValue = bodyDraft.end(composited)
+							viewModel.setBodyStrength(finalValue)
+						},
 					)
 					Spacer(Modifier.width(4.dp))
+					@Suppress("UNUSED_EXPRESSION")
+					bodyDraft.fallbackVersion
 					CompactNumberSpinner(
 						onEditStart = { viewModel.beginEditorField("setBodyStrength") },
 						onEditEnd = { viewModel.endEditorField("setBodyStrength") },
-						value = state.bodyStrength.toDouble(),
+						value = bodyDraft.currentOr(state.bodyStrength).toDouble(),
 						onValueChange = { viewModel.setBodyStrength(it.toFloat()) },
 						min = 0.0,
 						max = 4.0,
@@ -224,6 +262,7 @@ internal fun ModelPresetsSection(
 						enabled = !isBusy,
 						modifier = Modifier.width(60.dp),
 						height = 20.dp,
+						liveValue = { bodyDraft.currentOr(state.bodyStrength).toDouble() },
 					)
 				}
 
@@ -265,19 +304,34 @@ internal fun ModelPresetsSection(
 						Spacer(Modifier.width(5.dp))
 						CompactSlider(
 							value = state.mouthThickness,
-							onValueChange = { viewModel.setMouthThickness(it) },
-							onValueChangeStarted = viewModel::beginEditorGesture,
+							onValueChange = {},
+							onValueChangeStarted = {
+								mouthThicknessDraft.begin(state.mouthThickness, composited)
+								viewModel.beginEditorGesture()
+							},
 							onValueChangeFinished = viewModel::endEditorGesture,
 							valueRange = 0.5f..8.0f,
 							enabled = !isBusy && !state.meshOnly,
 							height = 14.dp,
 							modifier = Modifier.weight(1f),
+							liveValue = { mouthThicknessDraft.currentOr(state.mouthThickness) },
+							liveBackground = colors.panelBackground,
+							onLiveValueChange = {
+								mouthThicknessDraft.update(it, composited)
+								windowGpu?.requestRedraw()
+							},
+							onLiveValueCommit = {
+								val finalValue = mouthThicknessDraft.end(composited)
+								viewModel.setMouthThickness(finalValue)
+							},
 						)
 						Spacer(Modifier.width(4.dp))
+						@Suppress("UNUSED_EXPRESSION")
+						mouthThicknessDraft.fallbackVersion
 						CompactNumberSpinner(
 							onEditStart = { viewModel.beginEditorField("setMouthThickness") },
 							onEditEnd = { viewModel.endEditorField("setMouthThickness") },
-							value = state.mouthThickness.toDouble(),
+							value = mouthThicknessDraft.currentOr(state.mouthThickness).toDouble(),
 							onValueChange = { viewModel.setMouthThickness(it.toFloat()) },
 							min = 0.5,
 							max = 8.0,
@@ -287,6 +341,7 @@ internal fun ModelPresetsSection(
 							enabled = !isBusy && !state.meshOnly,
 							modifier = Modifier.width(60.dp),
 							height = 20.dp,
+							liveValue = { mouthThicknessDraft.currentOr(state.mouthThickness).toDouble() },
 						)
 					}
 
@@ -323,6 +378,7 @@ internal fun ModelPresetsSection(
 								viewModel.setMouthColor(chosenRgb)
 							},
 							sampledColor = sampledColor,
+							commitOnRelease = true,
 						)
 						var hexInput by remember(state.mouthColor, autoColor) {
 							mutableStateOf("%06X".format(state.mouthColor ?: sampledColor))
@@ -386,19 +442,34 @@ internal fun ModelPresetsSection(
 						Spacer(Modifier.width(5.dp))
 						CompactSlider(
 							value = state.seeThroughOpacity,
-							onValueChange = { viewModel.setSeeThroughOpacity(it) },
-							onValueChangeStarted = viewModel::beginEditorGesture,
+							onValueChange = {},
+							onValueChangeStarted = {
+								seeThroughDraft.begin(state.seeThroughOpacity, composited)
+								viewModel.beginEditorGesture()
+							},
 							onValueChangeFinished = viewModel::endEditorGesture,
 							valueRange = 0f..1f,
 							enabled = !isBusy && !state.meshOnly,
 							height = 14.dp,
 							modifier = Modifier.weight(1f),
+							liveValue = { seeThroughDraft.currentOr(state.seeThroughOpacity) },
+							liveBackground = colors.panelBackground,
+							onLiveValueChange = {
+								seeThroughDraft.update(it, composited)
+								windowGpu?.requestRedraw()
+							},
+							onLiveValueCommit = {
+								val finalValue = seeThroughDraft.end(composited)
+								viewModel.setSeeThroughOpacity(finalValue)
+							},
 						)
 						Spacer(Modifier.width(4.dp))
+						@Suppress("UNUSED_EXPRESSION")
+						seeThroughDraft.fallbackVersion
 						CompactNumberSpinner(
 							onEditStart = { viewModel.beginEditorField("setSeeThroughOpacity") },
 							onEditEnd = { viewModel.endEditorField("setSeeThroughOpacity") },
-							value = (state.seeThroughOpacity * 100f).toDouble(),
+							value = (seeThroughDraft.currentOr(state.seeThroughOpacity) * 100f).toDouble(),
 							onValueChange = { viewModel.setSeeThroughOpacity(it.toFloat() / 100f) },
 							min = 0.0,
 							max = 100.0,
@@ -408,6 +479,7 @@ internal fun ModelPresetsSection(
 							enabled = !isBusy && !state.meshOnly,
 							modifier = Modifier.width(60.dp),
 							height = 20.dp,
+							liveValue = { (seeThroughDraft.currentOr(state.seeThroughOpacity) * 100f).toDouble() },
 						)
 					}
 				}

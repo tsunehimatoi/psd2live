@@ -21,6 +21,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import org.jetbrains.skia.FilterTileMode
+import org.jetbrains.skia.Image as SkiaImage
+import org.jetbrains.skia.Paint as SkiaPaint
+import org.jetbrains.skia.Rect as SkiaRect
+import org.jetbrains.skia.SamplingMode
+import org.jetbrains.skia.Shader as SkiaShader
+import org.jetbrains.skia.Surface as SkiaSurface
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.onSizeChanged
@@ -237,8 +246,52 @@ internal fun MaterialEditor(item: MaterialItem, state: PSD2LiveState, vm: PSD2Li
 	}
 
 	val textMeasurer = rememberTextMeasurer()
+	val checkerCache = remember {
+		object : AutoCloseable {
+			var cellPx = -1
+			var tileImage: SkiaImage? = null
+			var shader: SkiaShader? = null
+			val paint = SkiaPaint().apply { isAntiAlias = false }
+			fun ensurePaint(cell: Int): SkiaPaint {
+				val safeCell = cell.coerceAtLeast(1)
+				if (shader == null || safeCell != cellPx) {
+					shader?.close(); shader = null
+					tileImage?.close(); tileImage = null
+					val size = safeCell * 2
+					val surface = SkiaSurface.makeRasterN32Premul(size, size)
+					try {
+						val p = SkiaPaint().apply { isAntiAlias = false }
+						try {
+							p.color = 0xFFF2F2F2.toInt()
+							surface.canvas.drawRect(SkiaRect.makeWH(size.toFloat(), size.toFloat()), p)
+							p.color = 0xFFD9D9D9.toInt()
+							surface.canvas.drawRect(SkiaRect.makeXYWH(safeCell.toFloat(), 0f, safeCell.toFloat(), safeCell.toFloat()), p)
+							surface.canvas.drawRect(SkiaRect.makeXYWH(0f, safeCell.toFloat(), safeCell.toFloat(), safeCell.toFloat()), p)
+						} finally {
+							p.close()
+						}
+						val img = surface.makeImageSnapshot()
+						tileImage = img
+						shader = img.makeShader(FilterTileMode.REPEAT, FilterTileMode.REPEAT, SamplingMode.DEFAULT, null)
+						paint.shader = shader
+						cellPx = safeCell
+					} finally {
+						surface.close()
+					}
+				}
+				return paint
+			}
+			override fun close() {
+				paint.shader = null
+				shader?.close(); shader = null
+				tileImage?.close(); tileImage = null
+				paint.close()
+			}
+		}
+	}
+	DisposableEffect(checkerCache) { onDispose { checkerCache.close() } }
 	var panning by remember { mutableStateOf(false) }
-	var lastPan by remember { mutableStateOf(Offset.Zero) }
+	val panRef = remember { object { var lastPan = Offset.Zero } }
 	var adjustButton by remember { mutableStateOf<PointerButton?>(null) }
 	Box(Modifier.fillMaxSize().background(colors.windowBackground).focusRequester(focus).focusable().onPreviewKeyEvent(::onKey)) {
 		Canvas(Modifier.fillMaxSize().clipToBounds().onSizeChanged { viewSize = it }
@@ -264,7 +317,7 @@ internal fun MaterialEditor(item: MaterialItem, state: PSD2LiveState, vm: PSD2Li
 					menuAt = change.position; change.consume(); return@onPointerEvent
 				}
 				if (CanvasNavigation.pans(gesture, event.button, editor.space)) {
-					panning = true; lastPan = change.position; change.consume(); return@onPointerEvent
+					panning = true; panRef.lastPan = change.position; change.consume(); return@onPointerEvent
 				}
 				if (event.button == PointerButton.Primary) {
 					if (menuAt != null) { menuAt = null; change.consume(); return@onPointerEvent }
@@ -275,7 +328,7 @@ internal fun MaterialEditor(item: MaterialItem, state: PSD2LiveState, vm: PSD2Li
 				val change = event.changes.firstOrNull() ?: return@onPointerEvent
 				editor.altHeld = event.keyboardModifiers.isAltPressed
 				when {
-					panning -> { origin += change.position - lastPan; lastPan = change.position }
+					panning -> { origin += change.position - panRef.lastPan; panRef.lastPan = change.position }
 					editor.adjustingBrush -> if (!event.buttons.areAnyPressed) { adjustButton = null; editor.endBrushAdjust(cancel = false) }
 						else editor.updateBrushAdjust(change.position)
 					else -> editor.move(change.position, viewport, event.keyboardModifiers.isShiftPressed, event.keyboardModifiers.isAltPressed,
@@ -299,13 +352,15 @@ internal fun MaterialEditor(item: MaterialItem, state: PSD2LiveState, vm: PSD2Li
 					MaterialBackdrop.WHITE -> drawRect(Color.White, origin, Size(w, h))
 					MaterialBackdrop.BLACK -> drawRect(Color.Black, origin, Size(w, h))
 					MaterialBackdrop.CHECKER -> {
-						drawRect(Color(0xFFF2F2F2), origin, Size(w, h))
-						// Only the cells in sight: a deep zoom does not walk the whole material.
-						val cell = 8.dp.toPx()
-						val firstColumn = ((-origin.x) / cell).toInt().coerceAtLeast(0); val lastColumn = ((size.width - origin.x) / cell).toInt().coerceAtMost((w / cell).toInt())
-						val firstRow = ((-origin.y) / cell).toInt().coerceAtLeast(0); val lastRow = ((size.height - origin.y) / cell).toInt().coerceAtMost((h / cell).toInt())
-						for (row in firstRow..lastRow) for (column in firstColumn..lastColumn) if ((row + column) % 2 == 1)
-							drawRect(Color(0xFFD9D9D9), Offset(origin.x + column * cell, origin.y + row * cell), Size(cell, cell))
+						val cell = 8.dp.toPx().roundToInt().coerceAtLeast(1)
+						val checkerPaint = checkerCache.ensurePaint(cell)
+						drawIntoCanvas { canvas ->
+							val native = canvas.nativeCanvas
+							native.save()
+							native.translate(origin.x, origin.y)
+							native.drawRect(SkiaRect.makeWH(w, h), checkerPaint)
+							native.restore()
+						}
 					}
 				}
 				val quality = if (scale >= 2f) FilterQuality.None else FilterQuality.Low

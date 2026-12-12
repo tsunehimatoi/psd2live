@@ -17,6 +17,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import kotlin.math.abs
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -73,9 +74,23 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import io.github.psd2live.ui.views.LiveCompositedHole
+import io.github.psd2live.ui.views.SkiaMonoValuePainter
+import io.github.psd2live.ui.views.rememberWindowGpu
+import io.github.psd2live.ui.views.toSkiaArgb
+import java.util.concurrent.atomic.AtomicLong
+import org.jetbrains.skia.Paint as SkiaPaint
+import org.jetbrains.skia.PaintMode as SkiaPaintMode
+import org.jetbrains.skia.RRect as SkiaRRect
+import org.jetbrains.skia.Rect as SkiaRect
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -1209,6 +1224,134 @@ fun CompactTextField(
 	)
 }
 
+/**
+ * Non-snapshot live float holder for zero-Compose-churn slider/readout dragging.
+ * In composited GPU mode, [update] writes plain volatile fields and requests a compositor redraw without
+ * touching Compose snapshot state; in software/non-composited fallback mode, [fallbackVersion] increments
+ * so Compose redraws the local draft smoothly until release.
+ */
+internal class LiveFloatDraft(initial: Float = 0f) {
+	@Volatile var active: Boolean = false
+	@Volatile var value: Float = initial
+	var fallbackVersion by mutableIntStateOf(0)
+		private set
+
+	fun begin(initialValue: Float, composited: Boolean) {
+		active = true
+		value = initialValue
+		if (!composited) fallbackVersion++
+	}
+
+	fun update(nextValue: Float, composited: Boolean) {
+		value = nextValue
+		if (!composited) fallbackVersion++
+	}
+
+	fun end(composited: Boolean): Float {
+		val finalValue = value
+		active = false
+		if (!composited) fallbackVersion++
+		return finalValue
+	}
+
+	fun currentOr(committed: Float): Float = if (active) value else committed
+}
+
+private val compactLiveHoleSeq = AtomicLong(0L)
+
+private class MonoLabelSkiaResources(
+	fontSizeSp: Float,
+	decimals: Int,
+	suffix: String,
+	alignEnd: Boolean,
+) : AutoCloseable {
+	val bgPaint = SkiaPaint().apply { isAntiAlias = false }
+	val painter = SkiaMonoValuePainter(fontSizeSp, decimals, suffix, alignEnd)
+
+	override fun close() {
+		painter.close()
+		bgPaint.close()
+	}
+}
+
+/** Monospace numeric readout that updates inside a [LiveCompositedHole] with zero Compose recomposition. */
+@Composable
+internal fun LiveMonoValueLabel(
+	value: () -> Float,
+	backgroundColor: Color,
+	modifier: Modifier = Modifier,
+	decimals: Int = 2,
+	suffix: String = "",
+	fontSizeSp: Float = 10f,
+	color: Color = LocalToolColors.current.textPrimary,
+	alignEnd: Boolean = true,
+	xPadDp: Dp = 0.dp,
+	fallbackVersion: Int = 0,
+) {
+	val windowGpu = rememberWindowGpu()
+	val composited = windowGpu != null && windowGpu.composited.value
+	val currentValue by rememberUpdatedState(value)
+	val bgArgb = backgroundColor.toSkiaArgb()
+	val fgArgb = color.toSkiaArgb()
+	if (composited) {
+		val holeViewId = remember { "~monolbl@${compactLiveHoleSeq.incrementAndGet()}" }
+		val resources = remember(fontSizeSp, decimals, suffix, alignEnd) {
+			MonoLabelSkiaResources(fontSizeSp, decimals, suffix, alignEnd)
+		}
+		LiveCompositedHole(
+			modifier = modifier,
+			gpu = windowGpu,
+			viewId = holeViewId,
+			enabled = true,
+			closeables = resources,
+			onFallbackDraw = {
+				@Suppress("UNUSED_EXPRESSION")
+				fallbackVersion
+				drawIntoCanvas { canvas ->
+					resources.painter.draw(
+						canvas = canvas.nativeCanvas,
+						value = currentValue(),
+						colorArgb = fgArgb,
+						xPadPx = xPadDp.value * density,
+						widthPx = size.width,
+						heightPx = size.height,
+						density = density,
+						fontScale = fontScale,
+					)
+				}
+			},
+			onSkiaDraw = { canvas, w, h, d, fs ->
+				resources.bgPaint.color = bgArgb
+				canvas.drawRect(SkiaRect.makeWH(w, h), resources.bgPaint)
+				resources.painter.draw(
+					canvas = canvas,
+					value = currentValue(),
+					colorArgb = fgArgb,
+					xPadPx = xPadDp.value * d,
+					widthPx = w,
+					heightPx = h,
+					density = d,
+					fontScale = fs,
+				)
+			},
+		)
+	} else {
+		@Suppress("UNUSED_EXPRESSION")
+		fallbackVersion
+		val v = currentValue()
+		val core = if (!v.isFinite()) "—" else if (decimals == 0) v.roundToInt().toString() else "%.${decimals}f".format(v)
+		val text = if (suffix.isEmpty()) core else core + suffix
+		Text(
+			text = text,
+			color = color,
+			style = LocalToolTypography.current.monoSmall.copy(fontSize = fontSizeSp.sp),
+			textAlign = if (alignEnd) TextAlign.End else TextAlign.Start,
+			maxLines = 1,
+			modifier = modifier,
+		)
+	}
+}
+
 /** Practical Compact Number Stepper */
 @Composable
 fun CompactNumberSpinner(
@@ -1228,13 +1371,18 @@ fun CompactNumberSpinner(
 	 */
 	onEditStart: () -> Unit = {},
 	onEditEnd: () -> Unit = {},
+	/** Optional live value provider painted via [LiveCompositedHole] while unfocused (zero Compose churn during paired slider drag). */
+	liveValue: (() -> Double)? = null,
 ) {
 	val colors = LocalToolColors.current
 	val typography = LocalToolTypography.current
+	val windowGpu = if (liveValue != null) rememberWindowGpu() else null
+	val useLiveHole = liveValue != null && windowGpu != null && windowGpu.composited.value
 	val formatted = if (decimals == 0) value.toLong().toString() else "%.${decimals}f".format(value)
 
 	var textState by remember(value) { mutableStateOf(formatted) }
 	var editing by remember { mutableStateOf(false) }
+	var textFieldActive by remember { mutableStateOf(false) }
 	// The session has to end even when the user never leaves the field, because ending it is what writes
 	// the history node. A pause this long is the end of the edit as far as history is concerned; typing
 	// restarts it, so a pause mid-number can split one edit into two nodes. That is the deliberate trade:
@@ -1255,28 +1403,97 @@ fun CompactNumberSpinner(
 			.border(BorderStroke(1.dp, colors.border), RoundedCornerShape(Corners.Control)),
 		verticalAlignment = Alignment.CenterVertically,
 	) {
-		BasicTextField(
-			value = textState,
-			onValueChange = { input ->
-				if (input == textState) return@BasicTextField
-				if (!editing) { editing = true; onEditStart() }
-				textState = input
-				input.toDoubleOrNull()?.let { num ->
-					onValueChange(num.coerceIn(min, max))
+		if (useLiveHole && !textFieldActive) {
+			val liveProvider by rememberUpdatedState(liveValue)
+			val holeViewId = remember { "~spin@${compactLiveHoleSeq.incrementAndGet()}" }
+			val resources = remember(decimals) { MonoLabelSkiaResources(11f, decimals, "", alignEnd = true) }
+			val inputBgArgb = colors.inputBackground.toSkiaArgb()
+			val textColorArgb = (if (enabled) colors.textPrimary else colors.textDisabled).toSkiaArgb()
+			Box(
+				modifier = Modifier
+					.weight(1f)
+					.fillMaxHeight()
+					.padding(horizontal = 2.dp, vertical = 1.dp)
+					.onFocusChanged { if (it.isFocused && enabled) textFieldActive = true }
+					.focusable(enabled)
+					.pointerHoverIcon(if (enabled) PointerIcon.Text else PointerIcon.Default)
+					.pointerInput(enabled) {
+						if (enabled) detectTapGestures(onPress = { textFieldActive = true })
+					},
+			) {
+				LiveCompositedHole(
+					modifier = Modifier.fillMaxSize(),
+					gpu = windowGpu,
+					viewId = holeViewId,
+					enabled = true,
+					closeables = resources,
+					onFallbackDraw = {
+						drawIntoCanvas { canvas ->
+							resources.painter.draw(
+								canvas = canvas.nativeCanvas,
+								value = (liveProvider?.invoke() ?: value).toFloat(),
+								colorArgb = textColorArgb,
+								xPadPx = 2f * density,
+								widthPx = size.width,
+								heightPx = size.height,
+								density = density,
+								fontScale = fontScale,
+							)
+						}
+					},
+					onSkiaDraw = { canvas, w, h, d, fs ->
+						resources.bgPaint.color = inputBgArgb
+						canvas.drawRect(SkiaRect.makeWH(w, h), resources.bgPaint)
+						resources.painter.draw(
+							canvas = canvas,
+							value = (liveProvider?.invoke() ?: value).toFloat(),
+							colorArgb = textColorArgb,
+							xPadPx = 2f * d,
+							widthPx = w,
+							heightPx = h,
+							density = d,
+							fontScale = fs,
+						)
+					},
+				)
+			}
+		} else {
+			val focusRequester = remember { FocusRequester() }
+			if (useLiveHole) {
+				LaunchedEffect(Unit) {
+					focusRequester.requestFocus()
 				}
-			},
-			modifier = Modifier.weight(1f).padding(horizontal = 4.dp).onFocusChanged { focus ->
-				if (!focus.isFocused && editing) { editing = false; onEditEnd() }
-			},
-			textStyle = typography.mono.copy(
-				color = if (enabled) colors.textPrimary else colors.textDisabled,
-				fontSize = 11.sp,
-				textAlign = TextAlign.Right,
-			),
-			cursorBrush = SolidColor(colors.accent),
-			singleLine = true,
-			enabled = enabled,
-		)
+			}
+			BasicTextField(
+				value = textState,
+				onValueChange = { input ->
+					if (input == textState) return@BasicTextField
+					if (!editing) { editing = true; onEditStart() }
+					textState = input
+					input.toDoubleOrNull()?.let { num ->
+						onValueChange(num.coerceIn(min, max))
+					}
+				},
+				modifier = Modifier
+					.weight(1f)
+					.padding(horizontal = 4.dp)
+					.then(if (useLiveHole) Modifier.focusRequester(focusRequester) else Modifier)
+					.onFocusChanged { focus ->
+						if (!focus.isFocused) {
+							if (editing) { editing = false; onEditEnd() }
+							if (useLiveHole) textFieldActive = false
+						}
+					},
+				textStyle = typography.mono.copy(
+					color = if (enabled) colors.textPrimary else colors.textDisabled,
+					fontSize = 11.sp,
+					textAlign = TextAlign.Right,
+				),
+				cursorBrush = SolidColor(colors.accent),
+				singleLine = true,
+				enabled = enabled,
+			)
+		}
 		if (unit.isNotEmpty()) {
 			Text(
 				text = unit,
@@ -1333,7 +1550,26 @@ enum class SliderKeyShape { Circle, Square }
 data class SliderKeyMark(val value: Float, val shape: SliderKeyShape = SliderKeyShape.Circle)
 
 
+private class CompactSliderSkiaResources : AutoCloseable {
+	val bgPaint = SkiaPaint().apply { isAntiAlias = false }
+	val fillPaint = SkiaPaint().apply { isAntiAlias = true; mode = SkiaPaintMode.FILL }
+	val strokePaint = SkiaPaint().apply { isAntiAlias = true; mode = SkiaPaintMode.STROKE }
+
+	override fun close() {
+		bgPaint.close()
+		fillPaint.close()
+		strokePaint.close()
+	}
+}
+
+private class CompactSliderLiveState {
+	@Volatile var dragging: Boolean = false
+	@Volatile var dragValue: Float = 0f
+	@Volatile var hovered: Boolean = false
+}
+
 /** Simple compact slider for settings dialogs (parameter panel uses its own Cubism track). */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun CompactSlider(
 	value: Float,
@@ -1347,13 +1583,181 @@ fun CompactSlider(
 	height: Dp = 16.dp,
 	keyMarks: List<SliderKeyMark> = emptyList(),
 	thumbShape: SliderKeyShape = SliderKeyShape.Circle,
+	/** Optional live value getter read directly by the compositor hole without Compose recomposition. */
+	liveValue: (() -> Float)? = null,
+	/** When non-null on a composited GPU window, renders through [LiveCompositedHole] over this background color. */
+	liveBackground: Color? = null,
+	/** Optional per-sample live callback invoked during drag without committing to Compose state. */
+	onLiveValueChange: ((Float) -> Unit)? = null,
+	/** Optional release commit callback; when set, [onValueChange] is skipped during drag and [onLiveValueCommit] fires once on release. */
+	onLiveValueCommit: ((Float) -> Unit)? = null,
 ) {
 	val changeValue by rememberUpdatedState(onValueChange)
 	val startChange by rememberUpdatedState(onValueChangeStarted)
 	val finishChange by rememberUpdatedState(onValueChangeFinished)
+	val liveChange by rememberUpdatedState(onLiveValueChange)
+	val liveCommit by rememberUpdatedState(onLiveValueCommit)
+	val liveValueNow by rememberUpdatedState(liveValue)
+	val valueNow by rememberUpdatedState(value)
+	val enabledNow by rememberUpdatedState(enabled)
 	val colors = LocalToolColors.current
 	val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.0001f)
-	val fraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
+	val windowGpu = if (liveBackground != null) rememberWindowGpu() else null
+	val useHole = liveBackground != null && windowGpu != null && windowGpu.composited.value
+
+	if (useHole) {
+		val liveState = remember { CompactSliderLiveState() }
+		val resources = remember { CompactSliderSkiaResources() }
+		val holeViewId = remember { "~slider@${compactLiveHoleSeq.incrementAndGet()}" }
+		val keyMarkValues = remember(keyMarks) {
+			if (keyMarks.isEmpty()) FloatArray(0) else FloatArray(keyMarks.size) { keyMarks[it].value }
+		}
+		val bgArgb = liveBackground!!.toSkiaArgb()
+		val trackBgArgb = colors.inputBackground.toSkiaArgb()
+		val accentArgb = colors.accent.toSkiaArgb()
+		val accentHoverArgb = colors.accentHover.toSkiaArgb()
+		val disabledArgb = colors.textDisabled.toSkiaArgb()
+		val mutedArgb = colors.textMuted.toSkiaArgb()
+		val thumbEnabledArgb = 0xFFE0E6ED.toInt()
+
+		fun drawSliderSkia(
+			canvas: org.jetbrains.skia.Canvas,
+			width: Float,
+			heightPx: Float,
+			density: Float,
+			fillBg: Boolean,
+		) {
+			if (fillBg) {
+				resources.bgPaint.color = bgArgb
+				canvas.drawRect(SkiaRect.makeWH(width, heightPx), resources.bgPaint)
+			}
+			val trackH = 3f * density
+			val thumbR = 5f * density
+			val cy = heightPx * 0.5f
+			val usable = (width - 2f * thumbR).coerceAtLeast(0f)
+			val shownValue = liveValueNow?.invoke() ?: if (liveState.dragging) liveState.dragValue else valueNow
+			val frac = ((shownValue - valueRange.start) / span).coerceIn(0f, 1f)
+			val thumbX = thumbR + frac * usable
+			val r = trackH * 0.5f
+
+			resources.fillPaint.color = trackBgArgb
+			canvas.drawRRect(SkiaRRect.makeXYWH(0f, cy - r, width, trackH, r), resources.fillPaint)
+
+			resources.fillPaint.color = if (enabledNow) {
+				if (liveState.hovered || liveState.dragging) accentHoverArgb else accentArgb
+			} else {
+				disabledArgb
+			}
+			canvas.drawRRect(SkiaRRect.makeXYWH(0f, cy - r, thumbX.coerceAtLeast(trackH), trackH, r), resources.fillPaint)
+
+			if (keyMarkValues.isNotEmpty()) {
+				resources.fillPaint.color = mutedArgb
+				val markR = 2.5f * density
+				for (i in keyMarkValues.indices) {
+					val mx = thumbR + ((keyMarkValues[i] - valueRange.start) / span).coerceIn(0f, 1f) * usable
+					canvas.drawCircle(mx, cy, markR, resources.fillPaint)
+				}
+			}
+
+			val thumbColorArgb = if (enabledNow) thumbEnabledArgb else disabledArgb
+			when (thumbShape) {
+				SliderKeyShape.Circle -> {
+					resources.fillPaint.color = thumbColorArgb
+					canvas.drawCircle(thumbX, cy, thumbR, resources.fillPaint)
+					resources.strokePaint.color = accentArgb
+					resources.strokePaint.strokeWidth = 1.2f * density
+					canvas.drawCircle(thumbX, cy, thumbR, resources.strokePaint)
+				}
+				SliderKeyShape.Square -> {
+					resources.fillPaint.color = thumbColorArgb
+					val cr = thumbR * 0.35f
+					canvas.drawRRect(
+						SkiaRRect.makeXYWH(thumbX - thumbR, cy - thumbR, thumbR * 2f, thumbR * 2f, cr),
+						resources.fillPaint,
+					)
+				}
+			}
+		}
+
+		val holeModifier = modifier
+			.height(height)
+			.onPointerEvent(PointerEventType.Enter) {
+				if (!liveState.hovered) {
+					liveState.hovered = true
+					windowGpu?.requestRedraw()
+				}
+			}
+			.onPointerEvent(PointerEventType.Exit) {
+				if (liveState.hovered) {
+					liveState.hovered = false
+					windowGpu?.requestRedraw()
+				}
+			}
+			.pointerHoverIcon(if (enabled) HandPointer else PointerIcon.Default)
+			.pointerInput(valueRange, enabled) {
+				if (!enabled) return@pointerInput
+				val inset = 5.dp.toPx()
+				awaitEachGesture {
+					val down = awaitFirstDown()
+					startChange()
+					var lastVal = valueNow
+					liveState.dragging = true
+					try {
+						fun at(x: Float): Float {
+							val usable = (size.width - 2f * inset).coerceAtLeast(1f)
+							return valueRange.start + ((x - inset) / usable).coerceIn(0f, 1f) * span
+						}
+						fun emit(v: Float) {
+							lastVal = v
+							liveState.dragValue = v
+							val lc = liveChange
+							if (lc != null) lc(v)
+							else if (liveCommit == null) changeValue(v)
+							windowGpu?.requestRedraw()
+						}
+						emit(at(down.position.x))
+						down.consume()
+						do {
+							val event = awaitPointerEvent()
+							val change = event.changes.firstOrNull { it.id == down.id } ?: break
+							if (change.pressed) emit(at(change.position.x))
+							change.consume()
+						} while (event.changes.any { it.pressed })
+					} finally {
+						liveState.dragging = false
+						liveCommit?.invoke(lastVal)
+						finishChange()
+						windowGpu?.requestRedraw()
+					}
+				}
+			}
+
+		LiveCompositedHole(
+			modifier = holeModifier,
+			gpu = windowGpu,
+			viewId = holeViewId,
+			enabled = true,
+			closeables = resources,
+			onFallbackDraw = {
+				drawIntoCanvas { canvas ->
+					drawSliderSkia(canvas.nativeCanvas, size.width, size.height, density, fillBg = false)
+				}
+			},
+			onSkiaDraw = { canvas, w, h, d, _ ->
+				drawSliderSkia(canvas, w, h, d, fillBg = true)
+			},
+		)
+		return
+	}
+
+	var fallbackDragging by remember { mutableStateOf(false) }
+	var fallbackDragValue by remember { mutableStateOf(value) }
+	val shownValue = when {
+		fallbackDragging -> fallbackDragValue
+		liveValue != null -> liveValue()
+		else -> value
+	}
+	val fraction = ((shownValue - valueRange.start) / span).coerceIn(0f, 1f)
 	val interactionSource = remember { MutableInteractionSource() }
 	val isHovered by interactionSource.collectIsHoveredAsState()
 	val isPressed by interactionSource.collectIsPressedAsState()
@@ -1372,20 +1776,32 @@ fun CompactSlider(
 				awaitEachGesture {
 					val down = awaitFirstDown()
 					startChange()
+					var lastVal = valueNow
+					val deferred = liveCommit != null
+					if (deferred) fallbackDragging = true
 					try {
 						fun at(x: Float): Float {
 							val usable = (size.width - 2f * inset).coerceAtLeast(1f)
 							return valueRange.start + ((x - inset) / usable).coerceIn(0f, 1f) * span
 						}
-						changeValue(at(down.position.x))
+						fun emit(v: Float) {
+							lastVal = v
+							if (deferred) fallbackDragValue = v
+							val lc = liveChange
+							if (lc != null) lc(v)
+							else if (!deferred) changeValue(v)
+						}
+						emit(at(down.position.x))
 						down.consume()
 						do {
 							val event = awaitPointerEvent()
 							val change = event.changes.firstOrNull { it.id == down.id } ?: break
-							if (change.pressed) changeValue(at(change.position.x))
+							if (change.pressed) emit(at(change.position.x))
 							change.consume()
 						} while (event.changes.any { it.pressed })
 					} finally {
+						if (deferred) fallbackDragging = false
+						liveCommit?.invoke(lastVal)
 						finishChange()
 					}
 				}

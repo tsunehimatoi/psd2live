@@ -14,7 +14,9 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -46,12 +48,23 @@ import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.ui.tutorial.TutorialTargetId
 import io.github.psd2live.ui.tutorial.tutorialTarget
+import io.github.psd2live.ui.views.LiveCompositedHole
+import io.github.psd2live.ui.views.SkiaStaticLayerCache
+import io.github.psd2live.ui.views.compositeOverArgb
 import io.github.psd2live.ui.views.rememberMeshThumbnail
+import io.github.psd2live.ui.views.rememberWindowGpu
+import io.github.psd2live.ui.views.toSkiaArgb
 import io.github.psd2live.rig.model.Drawable
 import java.awt.Cursor
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import org.jetbrains.skia.Canvas as SkiaCanvas
+import org.jetbrains.skia.Paint as SkiaPaint
+import org.jetbrains.skia.PaintMode as SkiaPaintMode
+import org.jetbrains.skia.PathBuilder as SkiaPathBuilder
+import org.jetbrains.skia.Rect as SkiaRect
 
 data class DrawableOrderEntry(
 	val drawable: Drawable,
@@ -62,6 +75,66 @@ data class DrawableOrderEntry(
 	val isSelected: Boolean,
 	val y: Float,
 )
+
+private val drawOrderRulerHoleSeq = AtomicLong(0L)
+
+private data class DrawOrderBaseEntry(
+	val drawable: Drawable,
+	val layerId: String,
+	val effectiveOrder: Float,
+	val defaultOrder: Float,
+	val isOverridden: Boolean,
+	val isSelected: Boolean,
+	val markColor: Color,
+)
+
+private data class DrawOrderHoverCardState(
+	val anchorY: Float,
+	val hitLayerId: String,
+	val group: List<DrawableOrderEntry>,
+)
+
+private data class DrawOrderStaticKey(
+	val viewCenterBits: Int,
+	val viewSpanBits: Int,
+	val entries: List<DrawOrderBaseEntry>,
+	val divider: Color,
+	val borderHover: Color,
+	val border: Color,
+	val textMuted: Color,
+)
+
+private class DrawOrderRulerLiveState(initialCenter: Float, initialSpan: Float) {
+	@Volatile var viewCenter: Float = initialCenter
+	@Volatile var viewSpan: Float = initialSpan
+	@Volatile var isLeftDragging: Boolean = false
+	@Volatile var isRightDragging: Boolean = false
+	@Volatile var activeDragTargetId: String? = null
+	@Volatile var activeDragOrder: Float = Float.NaN
+	@Volatile var activeDragStartOrder: Float = Float.NaN
+	@Volatile var activeDragMoved: Boolean = false
+	@Volatile var rulerWidthPx: Float = 1f
+	@Volatile var rulerHeightPx: Float = 1f
+	var lastMousePos: Offset? = null
+	var rightPressPos: Offset? = null
+	var lastClickTime: Long = 0L
+}
+
+private class DrawOrderRulerSkiaResources : AutoCloseable {
+	val staticCache = SkiaStaticLayerCache()
+	val bgPaint = SkiaPaint().apply { isAntiAlias = false; mode = SkiaPaintMode.FILL }
+	val fillPaint = SkiaPaint().apply { isAntiAlias = true; mode = SkiaPaintMode.FILL }
+	val strokePaint = SkiaPaint().apply { isAntiAlias = true; mode = SkiaPaintMode.STROKE }
+	val arrowBuilder = SkiaPathBuilder()
+
+	override fun close() {
+		staticCache.close()
+		arrowBuilder.close()
+		bgPaint.close()
+		fillPaint.close()
+		strokePaint.close()
+	}
+}
 
 /**
  * Vertical Draw Order Ruler replicating Live2D Cubism Editor's vertical draw order slider.
@@ -83,19 +156,10 @@ fun DrawOrderRuler(
 	onRequestSetOrder: ((targetId: String, name: String, currentOrder: Float, defaultOrder: Float, isOverridden: Boolean) -> Unit)? = null,
 ) {
 	val colors = LocalToolColors.current
-	val typography = LocalToolTypography.current
 	val textMeasurer = rememberTextMeasurer()
-
-	var rulerHeightPx by remember { mutableStateOf(1f) }
-	var rulerWidthPx by remember { mutableStateOf(1f) }
-	var mousePos by remember { mutableStateOf<Offset?>(null) }
-	var lastMousePos by remember { mutableStateOf<Offset?>(null) }
-
-	var isLeftDragging by remember { mutableStateOf(false) }
-	var isRightDragging by remember { mutableStateOf(false) }
-	var rightPressPos by remember { mutableStateOf<Offset?>(null) }
-	var activeDragTargetId by remember { mutableStateOf<String?>(null) }
-	var lastClickTime by remember { mutableStateOf(0L) }
+	val windowGpu = rememberWindowGpu()
+	val composited = windowGpu != null && windowGpu.composited.value
+	val holeViewId = remember { "~draworder@${drawOrderRulerHoleSeq.incrementAndGet()}" }
 
 	val padTop = 18f
 	val padBottom = 18f
@@ -105,77 +169,339 @@ fun DrawOrderRuler(
 	// Compute initial framing based on layer orders
 	fun computeFittedRange(): Pair<Float, Float> {
 		if (model == null || drawables.isEmpty()) return 500f to 1000f
-		val orders = drawables.map { drawable ->
+		var minO = Float.POSITIVE_INFINITY
+		var maxO = Float.NEGATIVE_INFINITY
+		for (drawable in drawables) {
 			val layerId = model.rig.ownLayerIdByDrawableId[drawable.id.raw] ?: drawable.id.raw
-			state.getEffectiveDrawOrder(drawable.id.raw, layerId, drawable.drawOrder)
+			val o = state.getEffectiveDrawOrder(drawable.id.raw, layerId, drawable.drawOrder)
+			if (o < minO) minO = o
+			if (o > maxO) maxO = o
 		}
-		val minO = orders.minOrNull() ?: 0f
-		val maxO = orders.maxOrNull() ?: 1000f
+		if (!minO.isFinite() || !maxO.isFinite()) return 500f to 1000f
 		val span = (maxO - minO).coerceAtLeast(10f)
 		val center = (minO + maxO) / 2f
 		val paddedSpan = (span * 1.35f).coerceIn(15f, 1500f)
 		return center to paddedSpan
 	}
 
-	val initialFit = remember(model) { computeFittedRange() }
-	var viewCenter by remember(model) { mutableStateOf(initialFit.first) }
-	var viewSpan by remember(model) { mutableStateOf(initialFit.second) }
+	val live = remember(model) {
+		val (c, s) = computeFittedRange()
+		DrawOrderRulerLiveState(c, s)
+	}
+	var hoveredCard by remember(model) { mutableStateOf<DrawOrderHoverCardState?>(null) }
+	// 0 = default, 1 = hand, 2 = left-drag resize, 3 = right-drag move
+	var cursorMode by remember { mutableIntStateOf(0) }
+	var fallbackVersion by remember { mutableIntStateOf(0) }
 
-	val visibleMin = viewCenter - viewSpan / 2f
-	val visibleMax = viewCenter + viewSpan / 2f
+	fun requestRulerRedraw() {
+		if (composited) windowGpu?.requestRedraw() else fallbackVersion++
+	}
 
 	fun orderToY(order: Float, h: Float): Float {
 		val usable = (h - padTop - padBottom).coerceAtLeast(1f)
-		val frac = (order - visibleMin) / viewSpan.coerceAtLeast(0.01f)
+		val span = live.viewSpan.coerceAtLeast(0.01f)
+		val visibleMin = live.viewCenter - span * 0.5f
+		val frac = (order - visibleMin) / span
 		return h - padBottom - frac * usable
 	}
 
 	fun yToOrder(y: Float, h: Float): Float {
 		val usable = (h - padTop - padBottom).coerceAtLeast(1f)
+		val span = live.viewSpan
+		val visibleMin = live.viewCenter - span * 0.5f
 		val frac = (h - padBottom - y) / usable
-		return visibleMin + frac * viewSpan
+		return visibleMin + frac * span
 	}
 
-	// Compute order entries with dynamically mapped y coordinates
-	val entries = remember(drawables, state.drawOrderOverrides, state.selectedLayerId, rulerHeightPx, visibleMin, visibleMax) {
-		drawables.mapNotNull { drawable ->
+	val baseEntries = remember(drawables, state.drawOrderOverrides, state.selectedLayerId) {
+		drawables.map { drawable ->
 			val layerId = model?.rig?.ownLayerIdByDrawableId?.get(drawable.id.raw) ?: drawable.id.raw
 			val effective = state.getEffectiveDrawOrder(drawable.id.raw, layerId, drawable.drawOrder)
 			val isOverridden = state.drawOrderOverrides.containsKey(layerId) || state.drawOrderOverrides.containsKey(drawable.id.raw)
 			val isSelected = state.selectedLayerId != null && (state.selectedLayerId == layerId || state.selectedLayerId == drawable.id.raw)
-			val y = orderToY(effective, rulerHeightPx)
-			DrawableOrderEntry(
+			val awtColor = ComponentPalette.strong(layerId)
+			DrawOrderBaseEntry(
 				drawable = drawable,
 				layerId = layerId,
 				effectiveOrder = effective,
 				defaultOrder = drawable.drawOrder,
 				isOverridden = isOverridden,
 				isSelected = isSelected,
-				y = y,
+				markColor = Color(awtColor.red, awtColor.green, awtColor.blue).copy(alpha = 0.85f),
+			)
+		}
+	}
+	val baseEntriesNow by rememberUpdatedState(baseEntries)
+	val selectedBaseEntry = remember(baseEntries) { baseEntries.firstOrNull { it.isSelected } }
+	val selectedBaseNow by rememberUpdatedState(selectedBaseEntry)
+	val selectedLayerIdNow by rememberUpdatedState(state.selectedLayerId)
+	val onRequestSetOrderNow by rememberUpdatedState(onRequestSetOrder)
+
+	fun toOrderEntry(base: DrawOrderBaseEntry, h: Float): DrawableOrderEntry {
+		val eff = if (live.isLeftDragging && live.activeDragTargetId == base.layerId && live.activeDragOrder.isFinite()) {
+			live.activeDragOrder
+		} else {
+			base.effectiveOrder
+		}
+		return DrawableOrderEntry(
+			drawable = base.drawable,
+			layerId = base.layerId,
+			effectiveOrder = eff,
+			defaultOrder = base.defaultOrder,
+			isOverridden = base.isOverridden,
+			isSelected = base.isSelected,
+			y = orderToY(eff, h),
+		)
+	}
+
+	// The selected mark spans the whole ruler; elsewhere only the short marks by the track can be hit.
+	// A selected mark that overlaps another wins, so a drag on it moves the selection, not its neighbour.
+	fun pickBaseEntry(pos: Offset, threshold: Float): Pair<DrawOrderBaseEntry, Float>? {
+		val list = baseEntriesNow
+		val h = live.rulerHeightPx
+		var closest: DrawOrderBaseEntry? = null
+		var closestY = 0f
+		var closestDist = Float.POSITIVE_INFINITY
+		var selectedHit: DrawOrderBaseEntry? = null
+		var selectedY = 0f
+		var selectedDist = Float.POSITIVE_INFINITY
+		for (i in list.indices) {
+			val item = list[i]
+			val y = orderToY(item.effectiveOrder, h)
+			val d = abs(y - pos.y)
+			if (d <= threshold) {
+				if (d < closestDist) {
+					closestDist = d
+					closest = item
+					closestY = y
+				}
+				if (item.isSelected && d < selectedDist) {
+					selectedDist = d
+					selectedHit = item
+					selectedY = y
+				}
+			}
+		}
+		val best = closest ?: return null
+		val sel = selectedHit ?: return best to closestY
+		val marksLeft = rulerTrackX(live.rulerWidthPx) - rulerMarkLength(live.rulerWidthPx)
+		val onSelected = pos.x < marksLeft || selectedDist <= closestDist + OVERLAP_PX
+		return if (onSelected) sel to selectedY else best to closestY
+	}
+
+	fun buildHoverGroup(hit: DrawOrderBaseEntry, hitY: Float): List<DrawableOrderEntry> {
+		val h = live.rulerHeightPx
+		val list = baseEntriesNow
+		val hitEntry = toOrderEntry(hit, h)
+		val others = ArrayList<DrawableOrderEntry>()
+		for (i in list.indices) {
+			val item = list[i]
+			if (item === hit) continue
+			val y = orderToY(item.effectiveOrder, h)
+			if (abs(y - hitY) <= OVERLAP_PX) {
+				others.add(toOrderEntry(item, h))
+			}
+		}
+		if (others.size > 1) others.sortByDescending { it.effectiveOrder }
+		val result = ArrayList<DrawableOrderEntry>(others.size + 1)
+		result.add(hitEntry)
+		result.addAll(others)
+		return result
+	}
+
+	val resources = remember { DrawOrderRulerSkiaResources() }
+	val rulerBgArgb = compositeOverArgb(colors.panelElevated.copy(alpha = 0.5f).toSkiaArgb(), colors.panelBackground.toSkiaArgb())
+	val accentArgb = colors.accent.toSkiaArgb()
+	val accentOffscreenArgb = colors.accent.copy(alpha = 0.85f).toSkiaArgb()
+
+	fun computeNiceStep(raw: Float): Float {
+		val exponent = kotlin.math.floor(kotlin.math.log10(raw.toDouble())).toInt()
+		val base = 10.0.pow(exponent.toDouble()).toFloat()
+		val fraction = raw / base
+		val niceFraction = when {
+			fraction <= 1.2f -> 1f
+			fraction <= 2.5f -> 2f
+			fraction <= 6.0f -> 5f
+			else -> 10f
+		}
+		return niceFraction * base
+	}
+
+	fun DrawScope.drawRulerStaticLayer(
+		viewCenter: Float,
+		viewSpan: Float,
+		list: List<DrawOrderBaseEntry>,
+	) {
+		val w = size.width
+		val h = size.height
+		val trackX = rulerTrackX(w)
+		val usable = (h - padTop - padBottom).coerceAtLeast(1f)
+		val safeSpan = viewSpan.coerceAtLeast(0.01f)
+		val visibleMin = viewCenter - safeSpan * 0.5f
+		val visibleMax = viewCenter + safeSpan * 0.5f
+		fun localOrderToY(order: Float): Float = h - padBottom - ((order - visibleMin) / safeSpan) * usable
+
+		drawLine(
+			color = colors.divider,
+			start = Offset(trackX, padTop),
+			end = Offset(trackX, h - padBottom),
+			strokeWidth = 1f,
+		)
+
+		val pixelsPerUnit = usable / safeSpan
+		val idealUnitStep = (46f / pixelsPerUnit).coerceAtLeast(0.01f)
+		val majorStep = computeNiceStep(idealUnitStep).coerceAtLeast(1f)
+		val minorStep = (majorStep / 2f).coerceAtLeast(0.5f)
+		val firstMinor = kotlin.math.floor(visibleMin / minorStep).toInt()
+		val lastMinor = kotlin.math.ceil(visibleMax / minorStep).toInt()
+
+		val majorColor = colors.borderHover.copy(alpha = 0.6f)
+		val minorColor = colors.border.copy(alpha = 0.35f)
+		val labelStyle = TextStyle(
+			fontSize = 7.5.sp,
+			fontFamily = FontFamily.Monospace,
+			fontWeight = FontWeight.Normal,
+			color = colors.textMuted.copy(alpha = 0.55f),
+		)
+
+		for (i in firstMinor..lastMinor) {
+			val order = i * minorStep
+			val y = localOrderToY(order)
+			if (y < padTop - 2f || y > h - padBottom + 2f) continue
+
+			val mod = order % majorStep
+			val isMajor = abs(mod) < (minorStep * 0.1f) || abs(mod - majorStep) < (minorStep * 0.1f) || abs(mod + majorStep) < (minorStep * 0.1f)
+
+			if (isMajor) {
+				val tickLen = minOf(5f, w * 0.25f)
+				drawLine(
+					color = majorColor,
+					start = Offset((trackX - tickLen).coerceAtLeast(0f), y),
+					end = Offset(trackX, y),
+					strokeWidth = 1f,
+				)
+				if (w >= 30f) {
+					val label = if (majorStep >= 1f) order.roundToInt().toString() else "%.1f".format(order)
+					val textResult = textMeasurer.measure(text = label, style = labelStyle)
+					val textX = trackX - 6f - textResult.size.width
+					if (textX >= 1f) {
+						drawText(
+							textLayoutResult = textResult,
+							topLeft = Offset(textX, y - textResult.size.height * 0.5f),
+						)
+					}
+				}
+			} else {
+				val tickLen = minOf(2.5f, w * 0.15f)
+				drawLine(
+					color = minorColor,
+					start = Offset((trackX - tickLen).coerceAtLeast(0f), y),
+					end = Offset(trackX, y),
+					strokeWidth = 1f,
+				)
+			}
+		}
+
+		val markLen = rulerMarkLength(w)
+		val markStartX = (trackX - markLen).coerceAtLeast(0f)
+		val markEndX = minOf(w, trackX + 2f)
+		for (i in list.indices) {
+			val entry = list[i]
+			if (entry.isSelected) continue
+			val y = localOrderToY(entry.effectiveOrder)
+			if (y < padTop - 2f || y > h - padBottom + 2f) continue
+			drawLine(
+				color = entry.markColor,
+				start = Offset(markStartX, y),
+				end = Offset(markEndX, y),
+				strokeWidth = 1.6f,
 			)
 		}
 	}
 
-	val selectedEntry = entries.firstOrNull { it.isSelected }
+	fun drawRulerSkia(
+		canvas: SkiaCanvas,
+		w: Float,
+		h: Float,
+		d: Float,
+		fs: Float,
+		fillBg: Boolean,
+	) {
+		if (w <= 0f || h <= 0f) return
+		if (fillBg) {
+			resources.bgPaint.color = rulerBgArgb
+			canvas.drawRect(SkiaRect.makeWH(w, h), resources.bgPaint)
+		}
+		val center = live.viewCenter
+		val span = live.viewSpan
+		val list = baseEntriesNow
+		val staticKey = DrawOrderStaticKey(
+			viewCenterBits = center.toRawBits(),
+			viewSpanBits = span.toRawBits(),
+			entries = list,
+			divider = colors.divider,
+			borderHover = colors.borderHover,
+			border = colors.border,
+			textMuted = colors.textMuted,
+		)
+		resources.staticCache.draw(canvas, w, h, d, fs, staticKey) {
+			drawRulerStaticLayer(center, span, list)
+		}
 
-	// The selected mark spans the whole ruler; elsewhere only the short marks by the track can be hit.
-	// A selected mark that overlaps another wins, so a drag on it moves the selection, not its neighbour.
-	fun pickEntry(pos: Offset, threshold: Float): DrawableOrderEntry? {
-		val near = entries.filter { abs(it.y - pos.y) <= threshold }
-		val closest = near.minByOrNull { abs(it.y - pos.y) } ?: return null
-		val selected = near.firstOrNull { it.isSelected } ?: return closest
-		val marksLeft = rulerTrackX(rulerWidthPx) - rulerMarkLength(rulerWidthPx)
-		val onSelected = pos.x < marksLeft || abs(selected.y - pos.y) <= abs(closest.y - pos.y) + OVERLAP_PX
-		return if (onSelected) selected else closest
-	}
+		val sel = selectedBaseNow ?: return
+		val selOrder = if (live.isLeftDragging && live.activeDragTargetId == sel.layerId && live.activeDragOrder.isFinite()) {
+			live.activeDragOrder
+		} else {
+			sel.effectiveOrder
+		}
+		val safeSpan = span.coerceAtLeast(0.01f)
+		val visibleMin = center - safeSpan * 0.5f
+		val visibleMax = center + safeSpan * 0.5f
+		val usable = (h - padTop - padBottom).coerceAtLeast(1f)
+		val selY = h - padBottom - ((selOrder - visibleMin) / safeSpan) * usable
+		val trackX = rulerTrackX(w)
+		val isWithinViewport = selY in (padTop - 2f)..(h - padBottom + 2f)
 
-	val hoveredEntry = remember(mousePos, entries, rulerWidthPx) {
-		mousePos?.let { pickEntry(it, 8f) }
-	}
-	// Every mark drawn over the hovered one, the hovered one first.
-	val hoveredGroup = remember(hoveredEntry, entries) {
-		val hit = hoveredEntry ?: return@remember emptyList()
-		listOf(hit) + entries.filter { it !== hit && abs(it.y - hit.y) <= OVERLAP_PX }.sortedByDescending { it.effectiveOrder }
+		if (isWithinViewport) {
+			resources.strokePaint.color = accentArgb
+			resources.strokePaint.strokeWidth = 2.2f
+			canvas.drawLine(1f, selY, w - 1f, selY, resources.strokePaint)
+
+			val thumbW = minOf(4f, w * 0.22f)
+			resources.arrowBuilder.reset()
+			resources.arrowBuilder.moveTo(w, selY)
+			resources.arrowBuilder.lineTo(w - thumbW, selY - 3.5f)
+			resources.arrowBuilder.lineTo(w - thumbW, selY + 3.5f)
+			resources.arrowBuilder.closePath()
+			resources.fillPaint.color = accentArgb
+			val arrowPath = resources.arrowBuilder.detach()
+			try {
+				canvas.drawPath(arrowPath, resources.fillPaint)
+			} finally {
+				arrowPath.close()
+			}
+
+			if (w >= 20f) {
+				canvas.drawCircle(3f, selY, 2f, resources.fillPaint)
+			}
+		} else {
+			val isAbove = selOrder > visibleMax
+			val arrowY = if (isAbove) padTop + 2f else h - padBottom - 2f
+			val arrowDir = if (isAbove) -1f else 1f
+			val arrowW = minOf(4f, trackX)
+			resources.arrowBuilder.reset()
+			resources.arrowBuilder.moveTo(trackX, arrowY)
+			resources.arrowBuilder.lineTo((trackX - arrowW).coerceAtLeast(0f), arrowY - 3.5f * arrowDir)
+			resources.arrowBuilder.lineTo(minOf(w, trackX + 1f), arrowY - 3.5f * arrowDir)
+			resources.arrowBuilder.closePath()
+			resources.fillPaint.color = accentOffscreenArgb
+			val offscreenPath = resources.arrowBuilder.detach()
+			try {
+				canvas.drawPath(offscreenPath, resources.fillPaint)
+			} finally {
+				offscreenPath.close()
+			}
+		}
 	}
 
 	Box(
@@ -186,15 +512,15 @@ fun DrawOrderRuler(
 			.background(colors.panelElevated.copy(alpha = 0.5f))
 			.border(BorderStroke(1.dp, colors.divider))
 			.onGloballyPositioned {
-				rulerHeightPx = it.size.height.toFloat().coerceAtLeast(1f)
-				rulerWidthPx = it.size.width.toFloat().coerceAtLeast(1f)
+				live.rulerHeightPx = it.size.height.toFloat().coerceAtLeast(1f)
+				live.rulerWidthPx = it.size.width.toFloat().coerceAtLeast(1f)
 			}
 			.pointerHoverIcon(
 				PointerIcon(
-					when {
-						isRightDragging -> Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR)
-						isLeftDragging -> Cursor.getPredefinedCursor(Cursor.N_RESIZE_CURSOR)
-						hoveredEntry != null -> Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+					when (cursorMode) {
+						3 -> Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR)
+						2 -> Cursor.getPredefinedCursor(Cursor.N_RESIZE_CURSOR)
+						1 -> Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
 						else -> Cursor.getPredefinedCursor(Cursor.DEFAULT_CURSOR)
 					}
 				)
@@ -205,97 +531,141 @@ fun DrawOrderRuler(
 				val scrollDelta = change.scrollDelta.y
 				if (scrollDelta == 0f) return@onPointerEvent
 
-				val mouseOrder = yToOrder(change.position.y, rulerHeightPx)
+				val mouseOrder = yToOrder(change.position.y, live.rulerHeightPx)
 				val zoomFactor = if (scrollDelta < 0f) 0.85f else 1.18f
-				val newSpan = (viewSpan * zoomFactor).coerceIn(4f, 5000f)
-				val actualFactor = newSpan / viewSpan
-				viewSpan = newSpan
-				viewCenter = mouseOrder + (viewCenter - mouseOrder) * actualFactor
+				val newSpan = (live.viewSpan * zoomFactor).coerceIn(4f, 5000f)
+				val actualFactor = newSpan / live.viewSpan
+				live.viewSpan = newSpan
+				live.viewCenter = mouseOrder + (live.viewCenter - mouseOrder) * actualFactor
+				if (hoveredCard != null) hoveredCard = null
+				requestRulerRedraw()
 			}
 			// Pointer Press: Left (select/drag value or double-click dialog) or Right (pan start)
 			.onPointerEvent(PointerEventType.Press) { event ->
 				val change = event.changes.firstOrNull() ?: return@onPointerEvent
 				val pos = change.position
-				lastMousePos = pos
+				live.lastMousePos = pos
 
 				if (event.button == PointerButton.Primary) {
 					val now = System.currentTimeMillis()
-					val isDoubleClick = (now - lastClickTime) < 350L
-					lastClickTime = now
+					val isDoubleClick = (now - live.lastClickTime) < 350L
+					live.lastClickTime = now
 
-					val hit = pickEntry(pos, 8f)
-					val targetEntry = hit ?: selectedEntry
+					val picked = pickBaseEntry(pos, 8f)
+					val hit = picked?.first
+					val targetBase = hit ?: selectedBaseNow
 
 					if (isDoubleClick) {
-						if (targetEntry != null) {
-							onRequestSetOrder?.invoke(
-								targetEntry.layerId,
-								targetEntry.drawable.name,
-								targetEntry.effectiveOrder,
-								targetEntry.defaultOrder,
-								targetEntry.isOverridden,
+						if (targetBase != null) {
+							onRequestSetOrderNow?.invoke(
+								targetBase.layerId,
+								targetBase.drawable.name,
+								targetBase.effectiveOrder,
+								targetBase.defaultOrder,
+								targetBase.isOverridden,
 							)
 						} else {
-							// Double click on empty track area: Reset/fit to all drawables
 							val (c, s) = computeFittedRange()
-							viewCenter = c
-							viewSpan = s
+							live.viewCenter = c
+							live.viewSpan = s
+							requestRulerRedraw()
 						}
 						return@onPointerEvent
 					}
 
-					if (hit != null && hit.layerId != state.selectedLayerId) {
+					if (hit != null && hit.layerId != selectedLayerIdNow) {
 						viewModel.selectLayer(hit.layerId)
 					}
 
-					val targetId = hit?.layerId ?: state.selectedLayerId
+					val targetId = hit?.layerId ?: selectedLayerIdNow
 					if (targetId != null) {
-						isLeftDragging = true
-						activeDragTargetId = targetId
-						viewModel.beginEditorField("layer.draw_order.ruler")
-						val newOrder = yToOrder(pos.y, rulerHeightPx).roundToInt().toFloat().coerceIn(0f, 1000f)
-						viewModel.setLayerDrawOrder(targetId, newOrder)
+						val newOrder = yToOrder(pos.y, live.rulerHeightPx).roundToInt().toFloat().coerceIn(0f, 1000f)
+						val startOrder = targetBase?.effectiveOrder ?: newOrder
+						live.isLeftDragging = true
+						live.activeDragTargetId = targetId
+						live.activeDragStartOrder = startOrder
+						live.activeDragOrder = if (hit == null) newOrder else startOrder
+						live.activeDragMoved = hit == null
+						if (hoveredCard != null) hoveredCard = null
+						if (cursorMode != 2) cursorMode = 2
+						requestRulerRedraw()
 					}
 				} else if (event.button == PointerButton.Secondary) {
-					isRightDragging = true
-					rightPressPos = pos
+					live.isRightDragging = true
+					live.rightPressPos = pos
+					if (hoveredCard != null) hoveredCard = null
+					if (cursorMode != 3) cursorMode = 3
 				}
 			}
-			// Pointer Move: Left Drag (adjust order) or Right Drag (pan ruler)
+			// Pointer Move: Left Drag (adjust order), Right Drag (pan ruler), or Hover (only updates when hit group changes)
 			.onPointerEvent(PointerEventType.Move) { event ->
 				val change = event.changes.firstOrNull() ?: return@onPointerEvent
 				val pos = change.position
-				val prev = lastMousePos ?: pos
-				lastMousePos = pos
-				mousePos = pos
+				val prev = live.lastMousePos ?: pos
+				live.lastMousePos = pos
 
-				if (isLeftDragging && activeDragTargetId != null) {
-					val newOrder = yToOrder(pos.y, rulerHeightPx).roundToInt().toFloat().coerceIn(0f, 1000f)
-					viewModel.setLayerDrawOrder(activeDragTargetId!!, newOrder)
-				} else if (isRightDragging) {
+				if (live.isLeftDragging && live.activeDragTargetId != null) {
+					val newOrder = yToOrder(pos.y, live.rulerHeightPx).roundToInt().toFloat().coerceIn(0f, 1000f)
+					if (newOrder != live.activeDragOrder) {
+						live.activeDragOrder = newOrder
+						live.activeDragMoved = true
+						requestRulerRedraw()
+					}
+				} else if (live.isRightDragging) {
 					val deltaY = pos.y - prev.y
-					val usable = (rulerHeightPx - padTop - padBottom).coerceAtLeast(1f)
-					val deltaOrder = (deltaY / usable) * viewSpan
-					viewCenter += deltaOrder
+					if (deltaY != 0f) {
+						val usable = (live.rulerHeightPx - padTop - padBottom).coerceAtLeast(1f)
+						val deltaOrder = (deltaY / usable) * live.viewSpan
+						live.viewCenter += deltaOrder
+						requestRulerRedraw()
+					}
+				} else if (!change.pressed) {
+					val picked = pickBaseEntry(pos, 8f)
+					val nextCursor = if (picked != null) 1 else 0
+					if (cursorMode != nextCursor) cursorMode = nextCursor
+					val currentCard = hoveredCard
+					if (picked == null) {
+						if (currentCard != null) hoveredCard = null
+					} else if (currentCard == null || currentCard.hitLayerId != picked.first.layerId) {
+						hoveredCard = DrawOrderHoverCardState(
+							anchorY = picked.second,
+							hitLayerId = picked.first.layerId,
+							group = buildHoverGroup(picked.first, picked.second),
+						)
+					}
 				}
 			}
-			// Pointer Release: End Left Drag, or End Right Drag (if moved < 4px, trigger dialog)
+			// Pointer Release: End Left Drag (commit once), or End Right Drag (if moved < 5px, trigger dialog)
 			.onPointerEvent(PointerEventType.Release) { event ->
 				val change = event.changes.firstOrNull()
-				val pos = change?.position ?: lastMousePos ?: Offset.Zero
+				val pos = change?.position ?: live.lastMousePos ?: Offset.Zero
 
 				if (event.button == PointerButton.Primary) {
-					isLeftDragging = false
-					activeDragTargetId = null
-					viewModel.endEditorField("layer.draw_order.ruler")
+					val targetId = live.activeDragTargetId
+					val finalOrder = live.activeDragOrder
+					val shouldCommit = live.isLeftDragging && targetId != null && live.activeDragMoved && finalOrder.isFinite()
+					live.isLeftDragging = false
+					live.activeDragTargetId = null
+					live.activeDragOrder = Float.NaN
+					live.activeDragMoved = false
+					val nextCursor = if (pickBaseEntry(pos, 8f) != null) 1 else 0
+					if (cursorMode != nextCursor) cursorMode = nextCursor
+					if (shouldCommit && targetId != null) {
+						viewModel.beginEditorField("layer.draw_order.ruler")
+						viewModel.setLayerDrawOrder(targetId, finalOrder)
+						viewModel.endEditorField("layer.draw_order.ruler")
+					}
+					requestRulerRedraw()
 				} else if (event.button == PointerButton.Secondary) {
-					val press = rightPressPos
-					isRightDragging = false
-					rightPressPos = null
+					val press = live.rightPressPos
+					live.isRightDragging = false
+					live.rightPressPos = null
+					val nextCursor = if (pickBaseEntry(pos, 8f) != null) 1 else 0
+					if (cursorMode != nextCursor) cursorMode = nextCursor
 					if (press != null && (pos - press).getDistance() < 5f) {
-						val target = pickEntry(pos, 12f) ?: selectedEntry
+						val target = pickBaseEntry(pos, 12f)?.first ?: selectedBaseNow
 						if (target != null) {
-							onRequestSetOrder?.invoke(
+							onRequestSetOrderNow?.invoke(
 								target.layerId,
 								target.drawable.name,
 								target.effectiveOrder,
@@ -307,167 +677,33 @@ fun DrawOrderRuler(
 				}
 			}
 			.onPointerEvent(PointerEventType.Exit) {
-				if (!isLeftDragging && !isRightDragging) {
-					mousePos = null
+				if (!live.isLeftDragging && !live.isRightDragging) {
+					if (hoveredCard != null) hoveredCard = null
+					if (cursorMode != 0) cursorMode = 0
 				}
 			}
 	) {
-		Canvas(modifier = Modifier.fillMaxSize()) {
-			val w = size.width
-			val h = size.height
-
-			val trackX = rulerTrackX(w)
-			val usable = (h - padTop - padBottom).coerceAtLeast(1f)
-
-			// Vertical track guide line
-			drawLine(
-				color = colors.divider,
-				start = Offset(trackX, padTop),
-				end = Offset(trackX, h - padBottom),
-				strokeWidth = 1f,
-			)
-
-			// Compute dynamic adaptive tick interval based on pixel height
-			val pixelsPerUnit = usable / viewSpan.coerceAtLeast(0.01f)
-			val idealUnitStep = (46f / pixelsPerUnit).coerceAtLeast(0.01f)
-
-			fun computeNiceStep(raw: Float): Float {
-				val exponent = kotlin.math.floor(kotlin.math.log10(raw.toDouble())).toInt()
-				val base = 10.0.pow(exponent.toDouble()).toFloat()
-				val fraction = raw / base
-				val niceFraction = when {
-					fraction <= 1.2f -> 1f
-					fraction <= 2.5f -> 2f
-					fraction <= 6.0f -> 5f
-					else -> 10f
+		LiveCompositedHole(
+			modifier = Modifier.fillMaxSize().padding(1.dp),
+			gpu = windowGpu,
+			viewId = holeViewId,
+			enabled = composited,
+			closeables = resources,
+			onFallbackDraw = {
+				@Suppress("UNUSED_EXPRESSION")
+				fallbackVersion
+				drawIntoCanvas { canvas ->
+					drawRulerSkia(canvas.nativeCanvas, size.width, size.height, density, fontScale, fillBg = false)
 				}
-				return niceFraction * base
-			}
+			},
+			onSkiaDraw = { canvas, w, h, d, fs ->
+				drawRulerSkia(canvas, w, h, d, fs, fillBg = true)
+			},
+		)
 
-			val majorStep = computeNiceStep(idealUnitStep).coerceAtLeast(1f)
-			val minorStep = (majorStep / 2f).coerceAtLeast(0.5f)
-
-			val firstMinor = kotlin.math.floor(visibleMin / minorStep).toInt()
-			val lastMinor = kotlin.math.ceil(visibleMax / minorStep).toInt()
-
-			// Draw adaptive ticks and labels
-			for (i in firstMinor..lastMinor) {
-				val order = i * minorStep
-				val y = orderToY(order, h)
-				if (y < padTop - 2f || y > h - padBottom + 2f) continue
-
-				val isMajor = abs(order % majorStep) < (minorStep * 0.1f) || abs(order % majorStep - majorStep) < (minorStep * 0.1f)
-
-				if (isMajor) {
-					val tickLen = minOf(5f, w * 0.25f)
-					drawLine(
-						color = colors.borderHover.copy(alpha = 0.6f),
-						start = Offset((trackX - tickLen).coerceAtLeast(0f), y),
-						end = Offset(trackX, y),
-						strokeWidth = 1f,
-					)
-
-					if (w >= 30f) {
-						val label = if (majorStep >= 1f) order.roundToInt().toString() else "%.1f".format(order)
-						val textResult = textMeasurer.measure(
-							text = label,
-							style = TextStyle(
-								fontSize = 7.5.sp,
-								fontFamily = FontFamily.Monospace,
-								fontWeight = FontWeight.Normal,
-								color = colors.textMuted.copy(alpha = 0.55f),
-							)
-						)
-						val textX = trackX - 6f - textResult.size.width
-						if (textX >= 1f) {
-							drawText(
-								textLayoutResult = textResult,
-								topLeft = Offset(textX, y - textResult.size.height * 0.5f),
-							)
-						}
-					}
-				} else {
-					val tickLen = minOf(2.5f, w * 0.15f)
-					drawLine(
-						color = colors.border.copy(alpha = 0.35f),
-						start = Offset((trackX - tickLen).coerceAtLeast(0f), y),
-						end = Offset(trackX, y),
-						strokeWidth = 1f,
-					)
-				}
-			}
-
-			// Draw all layers as colored horizontal tick marks
-			for (entry in entries) {
-				if (entry.isSelected) continue // Selected layer drawn on top
-				val y = entry.y
-				if (y < padTop - 2f || y > h - padBottom + 2f) continue
-
-				val awtColor = ComponentPalette.strong(entry.layerId)
-				val markColor = Color(awtColor.red, awtColor.green, awtColor.blue)
-
-				val markLen = rulerMarkLength(w)
-				drawLine(
-					color = markColor.copy(alpha = 0.85f),
-					start = Offset((trackX - markLen).coerceAtLeast(0f), y),
-					end = Offset(minOf(w, trackX + 2f), y),
-					strokeWidth = 1.6f,
-				)
-			}
-
-			// Draw selected layer indicator
-			if (selectedEntry != null) {
-				val selY = selectedEntry.y
-				val isWithinViewport = selY in (padTop - 2f)..(h - padBottom + 2f)
-
-				if (isWithinViewport) {
-					// Highlight line across full ruler width
-					drawLine(
-						color = colors.accent,
-						start = Offset(1f, selY),
-						end = Offset(w - 1f, selY),
-						strokeWidth = 2.2f,
-					)
-
-					// Pointer thumb at right edge
-					val thumbW = minOf(4f, w * 0.22f)
-					val pointerPath = Path().apply {
-						moveTo(w, selY)
-						lineTo(w - thumbW, selY - 3.5f)
-						lineTo(w - thumbW, selY + 3.5f)
-						close()
-					}
-					drawPath(pointerPath, color = colors.accent)
-
-					// Indicator dot at left edge if wide enough
-					if (w >= 20f) {
-						drawCircle(
-							color = colors.accent,
-							radius = 2f,
-							center = Offset(3f, selY),
-						)
-					}
-				} else {
-					// Off-screen indicator arrows
-					val isAbove = selectedEntry.effectiveOrder > visibleMax
-					val arrowY = if (isAbove) padTop + 2f else h - padBottom - 2f
-					val arrowDir = if (isAbove) -1f else 1f
-
-					val arrowW = minOf(4f, trackX)
-					val offscreenArrow = Path().apply {
-						moveTo(trackX, arrowY)
-						lineTo((trackX - arrowW).coerceAtLeast(0f), arrowY - 3.5f * arrowDir)
-						lineTo(minOf(w, trackX + 1f), arrowY - 3.5f * arrowDir)
-						close()
-					}
-					drawPath(offscreenArrow, color = colors.accent.copy(alpha = 0.85f))
-				}
-			}
-		}
-
-		// Hover card: the mesh of every mark under the pointer
-		val currentMouse = mousePos
-		if (model != null && hoveredGroup.isNotEmpty() && currentMouse != null && !isLeftDragging && !isRightDragging) {
+		// Hover card: the mesh of every mark under the pointer (only recomposes when hit group changes)
+		val card = hoveredCard
+		if (model != null && card != null && card.group.isNotEmpty()) {
 			Popup(
 				popupPositionProvider = object : PopupPositionProvider {
 					override fun calculatePosition(
@@ -479,14 +715,14 @@ fun DrawOrderRuler(
 						val right = anchorBounds.right + 6
 						val x = if (right + popupContentSize.width <= windowSize.width) right
 							else (anchorBounds.left - 6 - popupContentSize.width).coerceAtLeast(0)
-						val y = (anchorBounds.top + currentMouse.y - popupContentSize.height / 2f).roundToInt()
+						val y = (anchorBounds.top + card.anchorY - popupContentSize.height / 2f).roundToInt()
 							.coerceIn(8, (windowSize.height - popupContentSize.height - 8).coerceAtLeast(8))
 						return IntOffset(x, y)
 					}
 				},
 				properties = PopupProperties(focusable = false),
 			) {
-				DrawOrderHoverCard(model, hoveredGroup)
+				DrawOrderHoverCard(model, card.group)
 			}
 		}
 	}

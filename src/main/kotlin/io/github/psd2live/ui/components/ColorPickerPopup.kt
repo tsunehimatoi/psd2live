@@ -27,6 +27,7 @@ import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -35,10 +36,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -50,9 +50,19 @@ import androidx.compose.ui.window.PopupProperties
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
+import io.github.psd2live.ui.views.LiveCompositedHole
+import io.github.psd2live.ui.views.rememberWindowGpu
+import io.github.psd2live.ui.views.toSkiaArgb
+import java.util.concurrent.atomic.AtomicLong
 import javax.swing.JColorChooser
 import javax.swing.SwingUtilities
 import io.github.psd2live.ui.theme.handCursor
+import org.jetbrains.skia.Canvas as SkiaCanvas
+import org.jetbrains.skia.Paint as SkiaPaint
+import org.jetbrains.skia.PaintMode as SkiaPaintMode
+import org.jetbrains.skia.PaintStrokeCap as SkiaPaintStrokeCap
+import org.jetbrains.skia.Rect as SkiaRect
+import org.jetbrains.skia.Shader as SkiaShader
 
 /** A painter's palette, its wells holding the theme's colours: pick a colour. */
 @Composable
@@ -90,6 +100,7 @@ fun ColorPickerSwatch(
     modifier: Modifier = Modifier,
     onEditStart: () -> Unit = {},
     onEditEnd: () -> Unit = {},
+    commitOnRelease: Boolean = false,
 ) {
     var expanded by remember { mutableStateOf(false) }
     val density = LocalDensity.current
@@ -139,6 +150,7 @@ fun ColorPickerSwatch(
                         changed(value)
                     },
                     onDismiss = { expanded = false },
+                    commitOnRelease = commitOnRelease,
                 )
             }
         }
@@ -308,6 +320,119 @@ fun IconPaintColorSwap(
     chevron(14f, 13f, 5f, -4.6f, 3.4f, 1.6f)
 }
 
+private val colorPickerHoleSeq = AtomicLong(0L)
+
+private val COLOR_PICKER_HUE_COLORS = intArrayOf(
+    0xFFFF0000.toInt(),
+    0xFFFFFF00.toInt(),
+    0xFF00FF00.toInt(),
+    0xFF00FFFF.toInt(),
+    0xFF0000FF.toInt(),
+    0xFFFF00FF.toInt(),
+    0xFFFF0000.toInt(),
+)
+
+private class ColorPickerLiveState(initialHue: Float, initialSat: Float, initialBri: Float, initialRgb: Int) {
+    @Volatile var hue: Float = initialHue
+    @Volatile var sat: Float = initialSat
+    @Volatile var bri: Float = initialBri
+    @Volatile var rgb: Int = initialRgb and 0xFFFFFF
+}
+
+private class ColorPickerSvSkiaResources : AutoCloseable {
+    val fillPaint = SkiaPaint().apply { isAntiAlias = true; mode = SkiaPaintMode.FILL }
+    val strokePaint = SkiaPaint().apply { isAntiAlias = true; mode = SkiaPaintMode.STROKE }
+    private var hueShader: SkiaShader? = null
+    private var valShader: SkiaShader? = null
+    private var cachedHueArgb: Int = 0
+    private var cachedW: Float = -1f
+    private var cachedH: Float = -1f
+    private val huePair = IntArray(2)
+    private val valPair = intArrayOf(0x00000000, 0xFF000000.toInt())
+
+    fun draw(canvas: SkiaCanvas, width: Float, height: Float, density: Float, hue: Float, sat: Float, bri: Float) {
+        if (width <= 0f || height <= 0f) return
+        val pureHueArgb = java.awt.Color.HSBtoRGB(hue, 1f, 1f) or 0xFF000000.toInt()
+        if (hueShader == null || width != cachedW || pureHueArgb != cachedHueArgb) {
+            hueShader?.close()
+            huePair[0] = 0xFFFFFFFF.toInt()
+            huePair[1] = pureHueArgb
+            hueShader = SkiaShader.makeLinearGradient(0f, 0f, width, 0f, huePair)
+            cachedHueArgb = pureHueArgb
+            cachedW = width
+        }
+        if (valShader == null || height != cachedH) {
+            valShader?.close()
+            valShader = SkiaShader.makeLinearGradient(0f, 0f, 0f, height, valPair)
+            cachedH = height
+        }
+        val rect = SkiaRect.makeWH(width, height)
+        fillPaint.shader = hueShader
+        canvas.drawRect(rect, fillPaint)
+        fillPaint.shader = valShader
+        canvas.drawRect(rect, fillPaint)
+        fillPaint.shader = null
+
+        val cx = sat * width
+        val cy = (1f - bri) * height
+        strokePaint.color = 0xFF000000.toInt()
+        strokePaint.strokeWidth = 2f * density
+        canvas.drawCircle(cx, cy, 6f * density, strokePaint)
+        strokePaint.color = 0xFFFFFFFF.toInt()
+        strokePaint.strokeWidth = 1.5f * density
+        canvas.drawCircle(cx, cy, 4.5f * density, strokePaint)
+    }
+
+    override fun close() {
+        hueShader?.close(); hueShader = null
+        valShader?.close(); valShader = null
+        fillPaint.close()
+        strokePaint.close()
+    }
+}
+
+private class ColorPickerHueSkiaResources : AutoCloseable {
+    val fillPaint = SkiaPaint().apply { isAntiAlias = false; mode = SkiaPaintMode.FILL }
+    val strokePaint = SkiaPaint().apply {
+        isAntiAlias = true
+        mode = SkiaPaintMode.STROKE
+        strokeCap = SkiaPaintStrokeCap.ROUND
+    }
+    private var hueShader: SkiaShader? = null
+    private var cachedW: Float = -1f
+
+    fun draw(canvas: SkiaCanvas, width: Float, height: Float, density: Float, hue: Float) {
+        if (width <= 0f || height <= 0f) return
+        if (hueShader == null || width != cachedW) {
+            hueShader?.close()
+            hueShader = SkiaShader.makeLinearGradient(0f, 0f, width, 0f, COLOR_PICKER_HUE_COLORS)
+            cachedW = width
+        }
+        fillPaint.shader = hueShader
+        canvas.drawRect(SkiaRect.makeWH(width, height), fillPaint)
+        fillPaint.shader = null
+
+        val hx = hue * width
+        strokePaint.color = 0xFFFFFFFF.toInt()
+        strokePaint.strokeWidth = 3f * density
+        canvas.drawLine(hx, 0f, hx, height, strokePaint)
+        strokePaint.color = 0xFF000000.toInt()
+        strokePaint.strokeWidth = 1f * density
+        canvas.drawLine(hx, 0f, hx, height, strokePaint)
+    }
+
+    override fun close() {
+        hueShader?.close(); hueShader = null
+        fillPaint.close()
+        strokePaint.close()
+    }
+}
+
+private class ColorPickerSwatchSkiaResources : AutoCloseable {
+    val fillPaint = SkiaPaint().apply { isAntiAlias = false; mode = SkiaPaintMode.FILL }
+    override fun close() { fillPaint.close() }
+}
+
 /**
  * Interactive popup content with 2D Saturation-Value box, 1D Hue bar, Hex text field,
  * quick presets, and system color chooser dialog.
@@ -318,53 +443,65 @@ fun ColorPickerPopupContent(
     sampledColor: Int?,
     onColorChanged: (Int) -> Unit,
     onDismiss: () -> Unit,
+    commitOnRelease: Boolean = false,
 ) {
     val colors = LocalToolColors.current
     val typography = LocalToolTypography.current
+    val windowGpu = rememberWindowGpu()
+    val composited = windowGpu != null && windowGpu.composited.value
+    val holePrefix = remember { "~colorpicker@${colorPickerHoleSeq.incrementAndGet()}" }
+    val onColorChangedNow by rememberUpdatedState(onColorChanged)
 
     val initialHsb = remember(initialColor) {
         val arr = FloatArray(3)
         java.awt.Color.RGBtoHSB((initialColor shr 16) and 0xFF, (initialColor shr 8) and 0xFF, initialColor and 0xFF, arr)
         arr
     }
-    var hue by remember { mutableStateOf(initialHsb[0]) }
-    var sat by remember { mutableStateOf(initialHsb[1]) }
-    var bri by remember { mutableStateOf(initialHsb[2]) }
-    var currentColor by remember { mutableStateOf(initialColor) }
-    var hexText by remember { mutableStateOf("%06X".format(initialColor)) }
+    val live = remember { ColorPickerLiveState(initialHsb[0], initialHsb[1], initialHsb[2], initialColor) }
+    var currentColor by remember { mutableStateOf(initialColor and 0xFFFFFF) }
+    var hexText by remember { mutableStateOf("%06X".format(initialColor and 0xFFFFFF)) }
+    var fallbackVersion by remember { mutableIntStateOf(0) }
 
-    fun updateHsb(h: Float, s: Float, b: Float) {
-        hue = h.coerceIn(0f, 1f)
-        sat = s.coerceIn(0f, 1f)
-        bri = b.coerceIn(0f, 1f)
-        val rgb = java.awt.Color.HSBtoRGB(hue, sat, bri) and 0xFFFFFF
+    fun updateHsbLive(h: Float, s: Float, b: Float) {
+        live.hue = h.coerceIn(0f, 1f)
+        live.sat = s.coerceIn(0f, 1f)
+        live.bri = b.coerceIn(0f, 1f)
+        val rgb = java.awt.Color.HSBtoRGB(live.hue, live.sat, live.bri) and 0xFFFFFF
+        live.rgb = rgb
+        if (composited) {
+            windowGpu?.requestRedraw()
+        } else {
+            fallbackVersion++
+        }
+        if (!commitOnRelease) {
+            currentColor = rgb
+            hexText = "%06X".format(rgb)
+            onColorChangedNow(rgb)
+        }
+    }
+
+    fun finishDrag() {
+        val rgb = live.rgb
         currentColor = rgb
         hexText = "%06X".format(rgb)
-        onColorChanged(rgb)
+        if (commitOnRelease) {
+            onColorChangedNow(rgb)
+        }
+        windowGpu?.requestRedraw()
     }
 
     fun updateRgb(rgb: Int) {
         val cleanRgb = rgb and 0xFFFFFF
-        currentColor = cleanRgb
-        hexText = "%06X".format(cleanRgb)
         val arr = FloatArray(3)
         java.awt.Color.RGBtoHSB((cleanRgb shr 16) and 0xFF, (cleanRgb shr 8) and 0xFF, cleanRgb and 0xFF, arr)
-        hue = arr[0]
-        sat = arr[1]
-        bri = arr[2]
-        onColorChanged(cleanRgb)
-    }
-
-    val hueColors = remember {
-        listOf(
-            Color(0xFFFF0000),
-            Color(0xFFFFFF00),
-            Color(0xFF00FF00),
-            Color(0xFF00FFFF),
-            Color(0xFF0000FF),
-            Color(0xFFFF00FF),
-            Color(0xFFFF0000),
-        )
+        live.hue = arr[0]
+        live.sat = arr[1]
+        live.bri = arr[2]
+        live.rgb = cleanRgb
+        currentColor = cleanRgb
+        hexText = "%06X".format(cleanRgb)
+        if (composited) windowGpu?.requestRedraw() else fallbackVersion++
+        onColorChangedNow(cleanRgb)
     }
 
     val presets = remember {
@@ -414,34 +551,45 @@ fun ColorPickerPopupContent(
                     .clip(RoundedCornerShape(4.dp))
                     .border(1.dp, colors.border, RoundedCornerShape(4.dp))
             ) {
-                Canvas(
+                val svResources = remember { ColorPickerSvSkiaResources() }
+                LiveCompositedHole(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(hue) {
+                        .pointerInput(Unit) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
                                 val update = { pos: Offset ->
                                     val s = (pos.x / size.width.toFloat()).coerceIn(0f, 1f)
                                     val v = (1f - pos.y / size.height.toFloat()).coerceIn(0f, 1f)
-                                    updateHsb(hue, s, v)
+                                    updateHsbLive(live.hue, s, v)
                                 }
                                 down.consume()
                                 update(down.position)
-                                drag(down.id) { change ->
-                                    change.consume()
-                                    update(change.position)
+                                try {
+                                    drag(down.id) { change ->
+                                        change.consume()
+                                        update(change.position)
+                                    }
+                                } finally {
+                                    finishDrag()
                                 }
                             }
+                        },
+                    gpu = windowGpu,
+                    viewId = "$holePrefix:sv",
+                    enabled = composited,
+                    closeables = svResources,
+                    onFallbackDraw = {
+                        @Suppress("UNUSED_EXPRESSION")
+                        fallbackVersion
+                        drawIntoCanvas { canvas ->
+                            svResources.draw(canvas.nativeCanvas, size.width, size.height, density, live.hue, live.sat, live.bri)
                         }
-                ) {
-                    val pureHue = Color(java.awt.Color.HSBtoRGB(hue, 1f, 1f))
-                    drawRect(brush = Brush.horizontalGradient(listOf(Color.White, pureHue)))
-                    drawRect(brush = Brush.verticalGradient(listOf(Color.Transparent, Color.Black)))
-                    val cx = sat * size.width
-                    val cy = (1f - bri) * size.height
-                    drawCircle(Color.Black, radius = 6.dp.toPx(), center = Offset(cx, cy), style = Stroke(width = 2.dp.toPx()))
-                    drawCircle(Color.White, radius = 4.5.dp.toPx(), center = Offset(cx, cy), style = Stroke(width = 1.5.dp.toPx()))
-                }
+                    },
+                    onSkiaDraw = { canvas, w, h, d, _ ->
+                        svResources.draw(canvas, w, h, d, live.hue, live.sat, live.bri)
+                    },
+                )
             }
 
             // 1D Hue bar
@@ -452,7 +600,8 @@ fun ColorPickerPopupContent(
                     .clip(RoundedCornerShape(3.dp))
                     .border(1.dp, colors.border, RoundedCornerShape(3.dp))
             ) {
-                Canvas(
+                val hueResources = remember { ColorPickerHueSkiaResources() }
+                LiveCompositedHole(
                     modifier = Modifier
                         .fillMaxSize()
                         .pointerInput(Unit) {
@@ -460,22 +609,35 @@ fun ColorPickerPopupContent(
                                 val down = awaitFirstDown(requireUnconsumed = false)
                                 val update = { pos: Offset ->
                                     val h = (pos.x / size.width.toFloat()).coerceIn(0f, 1f)
-                                    updateHsb(h, sat, bri)
+                                    updateHsbLive(h, live.sat, live.bri)
                                 }
                                 down.consume()
                                 update(down.position)
-                                drag(down.id) { change ->
-                                    change.consume()
-                                    update(change.position)
+                                try {
+                                    drag(down.id) { change ->
+                                        change.consume()
+                                        update(change.position)
+                                    }
+                                } finally {
+                                    finishDrag()
                                 }
                             }
+                        },
+                    gpu = windowGpu,
+                    viewId = "$holePrefix:hue",
+                    enabled = composited,
+                    closeables = hueResources,
+                    onFallbackDraw = {
+                        @Suppress("UNUSED_EXPRESSION")
+                        fallbackVersion
+                        drawIntoCanvas { canvas ->
+                            hueResources.draw(canvas.nativeCanvas, size.width, size.height, density, live.hue)
                         }
-                ) {
-                    drawRect(brush = Brush.horizontalGradient(hueColors))
-                    val hx = hue * size.width
-                    drawLine(Color.White, Offset(hx, 0f), Offset(hx, size.height), strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
-                    drawLine(Color.Black, Offset(hx, 0f), Offset(hx, size.height), strokeWidth = 1.dp.toPx(), cap = StrokeCap.Round)
-                }
+                    },
+                    onSkiaDraw = { canvas, w, h, d, _ ->
+                        hueResources.draw(canvas, w, h, d, live.hue)
+                    },
+                )
             }
 
             // Swatch, Hex input, and System chooser
@@ -484,12 +646,33 @@ fun ColorPickerPopupContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                val swatchResources = remember { ColorPickerSwatchSkiaResources() }
                 Box(
                     modifier = Modifier
                         .size(24.dp)
-                        .background(Color(0xFF000000L or currentColor.toLong()), RoundedCornerShape(3.dp))
+                        .clip(RoundedCornerShape(3.dp))
                         .border(1.dp, colors.border, RoundedCornerShape(3.dp))
-                )
+                ) {
+                    LiveCompositedHole(
+                        modifier = Modifier.fillMaxSize(),
+                        gpu = windowGpu,
+                        viewId = "$holePrefix:swatch",
+                        enabled = composited,
+                        closeables = swatchResources,
+                        onFallbackDraw = {
+                            @Suppress("UNUSED_EXPRESSION")
+                            fallbackVersion
+                            drawIntoCanvas { canvas ->
+                                swatchResources.fillPaint.color = 0xFF000000.toInt() or live.rgb
+                                canvas.nativeCanvas.drawRect(SkiaRect.makeWH(size.width, size.height), swatchResources.fillPaint)
+                            }
+                        },
+                        onSkiaDraw = { canvas, w, h, _, _ ->
+                            swatchResources.fillPaint.color = 0xFF000000.toInt() or live.rgb
+                            canvas.drawRect(SkiaRect.makeWH(w, h), swatchResources.fillPaint)
+                        },
+                    )
+                }
                 CompactTextField(
                     value = hexText,
                     onValueChange = { newHex ->

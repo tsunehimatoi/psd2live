@@ -1,7 +1,6 @@
 package io.github.psd2live.ui.components
 
 import io.github.psd2live.document.*
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,12 +14,10 @@ import androidx.compose.material.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -33,6 +30,45 @@ import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
+import io.github.psd2live.ui.views.LiveCompositedHole
+import io.github.psd2live.ui.views.rememberWindowGpu
+import io.github.psd2live.ui.views.toSkiaArgb
+import java.util.concurrent.atomic.AtomicLong
+import org.jetbrains.skia.Canvas as SkiaCanvas
+import org.jetbrains.skia.Paint as SkiaPaint
+import org.jetbrains.skia.PaintMode as SkiaPaintMode
+import org.jetbrains.skia.PaintStrokeCap as SkiaPaintStrokeCap
+import org.jetbrains.skia.PathBuilder as SkiaPathBuilder
+import org.jetbrains.skia.Rect as SkiaRect
+
+private val mouthCurveHoleSeq = AtomicLong(0L)
+
+private class MouthCurveLiveState(initialCurve: MouthCurve) {
+    @Volatile var dragging: Boolean = false
+    @Volatile var curve: MouthCurve = initialCurve
+}
+
+private class MouthCurveSkiaResources : AutoCloseable {
+    val bgPaint = SkiaPaint().apply { isAntiAlias = false; mode = SkiaPaintMode.FILL }
+    val fillPaint = SkiaPaint().apply { isAntiAlias = true; mode = SkiaPaintMode.FILL }
+    val linePaint = SkiaPaint().apply { isAntiAlias = true; mode = SkiaPaintMode.STROKE }
+    val curvePaint = SkiaPaint().apply {
+        isAntiAlias = true
+        mode = SkiaPaintMode.STROKE
+        strokeCap = SkiaPaintStrokeCap.ROUND
+    }
+    val pathBuilder = SkiaPathBuilder()
+    val px = FloatArray(7)
+    val py = FloatArray(7)
+
+    override fun close() {
+        pathBuilder.close()
+        bgPaint.close()
+        fillPaint.close()
+        linePaint.close()
+        curvePaint.close()
+    }
+}
 
 @Composable
 fun MouthSettingsPopupButton(
@@ -86,10 +122,20 @@ internal fun MouthSettingsEditor(
 ) {
     val colors = LocalToolColors.current
     val typography = LocalToolTypography.current
+    val windowGpu = rememberWindowGpu()
+    val composited = windowGpu != null && windowGpu.composited.value
     var shape by remember { mutableStateOf(initialShape) }
     var curve by remember { mutableStateOf(if (initialShape == "custom") initialCurve else MouthCurve.preset(initialShape)) }
+    val live = remember { MouthCurveLiveState(curve) }
+    var fallbackVersion by remember { mutableIntStateOf(0) }
     var selected by remember { mutableStateOf(3) }
-    fun changeCurve(next: MouthCurve) { curve = next; shape = "custom" }
+    fun changeCurve(next: MouthCurve) {
+        curve = next
+        live.curve = next
+        shape = "custom"
+        if (composited) windowGpu?.requestRedraw() else fallbackVersion++
+    }
+    fun activeCurve(): MouthCurve = if (live.dragging) live.curve else curve
 
     Surface(
         color = colors.panelElevated,
@@ -113,8 +159,11 @@ internal fun MouthSettingsEditor(
                     onItemSelected = {
                         shape = it
                         if (it != "custom") {
-                            curve = MouthCurve.preset(it)
-                            onApply(shape, curve)
+                            val preset = MouthCurve.preset(it)
+                            curve = preset
+                            live.curve = preset
+                            if (composited) windowGpu?.requestRedraw() else fallbackVersion++
+                            onApply(shape, preset)
                         }
                     },
                     itemLabel = { tr("mouth.shape.$it") },
@@ -122,7 +171,18 @@ internal fun MouthSettingsEditor(
                     height = 22.dp
                 )
             }
-            BezierMouthCanvas(curve, selected, previewColor, previewThickness, onSelect = { selected = it }, onChange = ::changeCurve)
+            BezierMouthCanvas(
+                curve = curve,
+                live = live,
+                selected = selected,
+                rgb = previewColor,
+                thickness = previewThickness,
+                composited = composited,
+                fallbackVersion = fallbackVersion,
+                onSelect = { selected = it },
+                onLiveRedraw = { if (composited) windowGpu?.requestRedraw() else fallbackVersion++ },
+                onCommit = ::changeCurve,
+            )
             Text(tr("mouth.curve.hint"), fontSize = 10.sp, color = colors.textMuted)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 CompactDropdown(
@@ -134,18 +194,22 @@ internal fun MouthSettingsEditor(
                     height = 22.dp
                 )
                 Text("X", color = colors.textMuted, fontSize = 10.sp)
+                @Suppress("UNUSED_EXPRESSION")
+                fallbackVersion
                 CompactNumberSpinner(
-                    value = (curve.points[selected].x * 100).toDouble(),
+                    value = (activeCurve().points[selected].x * 100).toDouble(),
                     onValueChange = { changeCurve(curve.move(selected, it.toFloat() / 100, curve.points[selected].y)) },
                     min = 0.0, max = 100.0, step = 1.0, decimals = 1, unit = "%",
-                    enabled = selected != 0 && selected != 6, modifier = Modifier.width(65.dp), height = 22.dp
+                    enabled = selected != 0 && selected != 6, modifier = Modifier.width(65.dp), height = 22.dp,
+                    liveValue = { (activeCurve().points[selected].x * 100).toDouble() },
                 )
                 Text("Y", color = colors.textMuted, fontSize = 10.sp)
                 CompactNumberSpinner(
-                    value = (curve.points[selected].y * 100).toDouble(),
+                    value = (activeCurve().points[selected].y * 100).toDouble(),
                     onValueChange = { changeCurve(curve.move(selected, curve.points[selected].x, it.toFloat() / 100)) },
                     min = -50.0, max = 50.0, step = 1.0, decimals = 1, unit = "%",
-                    modifier = Modifier.width(65.dp), height = 22.dp
+                    modifier = Modifier.width(65.dp), height = 22.dp,
+                    liveValue = { (activeCurve().points[selected].y * 100).toDouble() },
                 )
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -164,55 +228,162 @@ internal fun MouthSettingsEditor(
 
 @Composable
 private fun BezierMouthCanvas(
-    curve: MouthCurve, selected: Int, rgb: Int, thickness: Float,
-    onSelect: (Int) -> Unit, onChange: (MouthCurve) -> Unit,
+    curve: MouthCurve,
+    live: MouthCurveLiveState,
+    selected: Int,
+    rgb: Int,
+    thickness: Float,
+    composited: Boolean,
+    fallbackVersion: Int,
+    onSelect: (Int) -> Unit,
+    onLiveRedraw: () -> Unit,
+    onCommit: (MouthCurve) -> Unit,
 ) {
     val colors = LocalToolColors.current
+    val windowGpu = rememberWindowGpu()
+    val holeViewId = remember { "~mouthcurve@${mouthCurveHoleSeq.incrementAndGet()}" }
+    val resources = remember { MouthCurveSkiaResources() }
     val currentCurve by rememberUpdatedState(curve)
+    val currentSelected by rememberUpdatedState(selected)
     val currentSelect by rememberUpdatedState(onSelect)
-    val currentChange by rememberUpdatedState(onChange)
+    val currentRedraw by rememberUpdatedState(onLiveRedraw)
+    val currentCommit by rememberUpdatedState(onCommit)
     val description = tr("mouth.curve.hint")
+    val inputBgArgb = colors.inputBackground.toSkiaArgb()
+    val dividerArgb = colors.divider.toSkiaArgb()
+    val disabledArgb = colors.textDisabled.toSkiaArgb()
+    val accentArgb = colors.accent.toSkiaArgb()
+    val accentHaloArgb = colors.accent.copy(alpha = 0.25f).toSkiaArgb()
+    val lipArgb = 0xFF000000.toInt() or (rgb and 0xFFFFFF)
+    val backingArgb = 0xFFFFE8DA.toInt()
+
     fun point(p: MouthCurvePoint, w: Float, h: Float) = Offset(20f + p.x * (w - 40f), h * 0.5f + p.y * h * 0.8f)
-    Canvas(Modifier.fillMaxWidth().height(170.dp).background(colors.inputBackground, RoundedCornerShape(3.dp))
-        .border(1.dp, colors.border, RoundedCornerShape(3.dp))
-        .semantics { contentDescription = description }
-        .pointerInput(Unit) {
-            awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
-                val active = currentCurve.points.indices.minByOrNull {
-                    (point(currentCurve.points[it], size.width.toFloat(), size.height.toFloat()) - down.position).getDistance()
-                }?.takeIf {
-                    (point(currentCurve.points[it], size.width.toFloat(), size.height.toFloat()) - down.position).getDistance() < 22.dp.toPx()
-                }
-                if (active != null) {
-                    down.consume()
-                    currentSelect(active)
-                    drag(down.id) { change ->
-                        change.consume()
-                        currentChange(currentCurve.move(active, (change.position.x - 20f) / (size.width - 40f),
-                            (change.position.y - size.height * 0.5f) / (size.height * 0.8f)))
-                    }
-                }
+
+    fun drawMouthSkia(canvas: SkiaCanvas, w: Float, h: Float, d: Float, fillBg: Boolean) {
+        if (w <= 0f || h <= 0f) return
+        if (fillBg) {
+            resources.bgPaint.color = inputBgArgb
+            canvas.drawRect(SkiaRect.makeWH(w, h), resources.bgPaint)
+        }
+        resources.linePaint.color = dividerArgb
+        resources.linePaint.strokeWidth = 1f
+        for (i in 1..3) {
+            val gx = w * i / 4f
+            canvas.drawLine(gx, 8f, gx, h - 8f, resources.linePaint)
+        }
+        canvas.drawLine(10f, h * 0.5f, w - 10f, h * 0.5f, resources.linePaint)
+
+        val shownCurve = if (live.dragging) live.curve else currentCurve
+        val pts = shownCurve.points
+        val count = minOf(pts.size, 7)
+        for (i in 0 until count) {
+            resources.px[i] = 20f + pts[i].x * (w - 40f)
+            resources.py[i] = h * 0.5f + pts[i].y * h * 0.8f
+        }
+        resources.linePaint.color = disabledArgb
+        resources.linePaint.strokeWidth = 1f
+        for (i in 0 until count - 1) {
+            canvas.drawLine(resources.px[i], resources.py[i], resources.px[i + 1], resources.py[i + 1], resources.linePaint)
+        }
+        if (count >= 7) {
+            val pb = resources.pathBuilder
+            pb.reset()
+            pb.moveTo(resources.px[0], resources.py[0])
+            pb.cubicTo(resources.px[1], resources.py[1], resources.px[2], resources.py[2], resources.px[3], resources.py[3])
+            pb.cubicTo(resources.px[4], resources.py[4], resources.px[5], resources.py[5], resources.px[6], resources.py[6])
+            val p = pb.detach()
+            try {
+                // Pale backing keeps dark sampled colors visible in the application's dark theme.
+                resources.curvePaint.color = backingArgb
+                resources.curvePaint.strokeWidth = thickness * 2f + 3f
+                canvas.drawPath(p, resources.curvePaint)
+                resources.curvePaint.color = lipArgb
+                resources.curvePaint.strokeWidth = thickness * 2f
+                canvas.drawPath(p, resources.curvePaint)
+            } finally {
+                p.close()
             }
-        }) {
-        for (i in 1..3) drawLine(colors.divider, Offset(size.width * i / 4f, 8f), Offset(size.width * i / 4f, size.height - 8f))
-        drawLine(colors.divider, Offset(10f, size.height * 0.5f), Offset(size.width - 10f, size.height * 0.5f))
-        val pts = curve.points.map { point(it, size.width, size.height) }
-        for ((a,b) in listOf(0 to 1, 1 to 2, 2 to 3, 3 to 4, 4 to 5, 5 to 6)) {
-            drawLine(colors.textDisabled, pts[a], pts[b], 1f)
         }
-        val path = Path().apply {
-            moveTo(pts[0].x, pts[0].y)
-            cubicTo(pts[1].x, pts[1].y, pts[2].x, pts[2].y, pts[3].x, pts[3].y)
-            cubicTo(pts[4].x, pts[4].y, pts[5].x, pts[5].y, pts[6].x, pts[6].y)
+        val sel = currentSelected
+        val haloR = 10f * d
+        val handleR = 4f * d
+        for (i in 0 until count) {
+            val x = resources.px[i]
+            val y = resources.py[i]
+            if (i == sel) {
+                resources.fillPaint.color = accentHaloArgb
+                canvas.drawCircle(x, y, haloR, resources.fillPaint)
+            }
+            resources.fillPaint.color = accentArgb
+            if (i % 3 == 0) {
+                canvas.drawRect(SkiaRect.makeXYWH(x - handleR, y - handleR, handleR * 2f, handleR * 2f), resources.fillPaint)
+            } else {
+                canvas.drawCircle(x, y, handleR, resources.fillPaint)
+            }
         }
-        // Pale backing keeps dark sampled colors visible in the application's dark theme.
-        drawPath(path, Color(0xFFFFE8DA), style = Stroke(thickness * 2f + 3f, cap = StrokeCap.Round))
-        drawPath(path, Color(0xFF000000L or rgb.toLong()), style = Stroke(thickness * 2f, cap = StrokeCap.Round))
-        for ((i,p) in pts.withIndex()) {
-            if (i == selected) drawCircle(colors.accent.copy(alpha = 0.25f), 10.dp.toPx(), p)
-            if (i % 3 == 0) drawRect(colors.accent, p - Offset(4.dp.toPx(), 4.dp.toPx()), Size(8.dp.toPx(), 8.dp.toPx()))
-            else drawCircle(colors.accent, 4.dp.toPx(), p)
-        }
+    }
+
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(170.dp)
+            .clip(RoundedCornerShape(3.dp))
+            .background(colors.inputBackground, RoundedCornerShape(3.dp))
+            .border(1.dp, colors.border, RoundedCornerShape(3.dp))
+    ) {
+        LiveCompositedHole(
+            modifier = Modifier
+                .fillMaxSize()
+                .semantics { contentDescription = description }
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val startCurve = currentCurve
+                        val active = startCurve.points.indices.minByOrNull {
+                            (point(startCurve.points[it], size.width.toFloat(), size.height.toFloat()) - down.position).getDistance()
+                        }?.takeIf {
+                            (point(startCurve.points[it], size.width.toFloat(), size.height.toFloat()) - down.position).getDistance() < 22.dp.toPx()
+                        }
+                        if (active != null) {
+                            down.consume()
+                            currentSelect(active)
+                            live.curve = startCurve
+                            live.dragging = true
+                            var moved = false
+                            try {
+                                drag(down.id) { change ->
+                                    change.consume()
+                                    val next = live.curve.move(
+                                        active,
+                                        (change.position.x - 20f) / (size.width - 40f),
+                                        (change.position.y - size.height * 0.5f) / (size.height * 0.8f),
+                                    )
+                                    live.curve = next
+                                    moved = true
+                                    currentRedraw()
+                                }
+                            } finally {
+                                val finalCurve = live.curve
+                                live.dragging = false
+                                if (moved) currentCommit(finalCurve) else currentRedraw()
+                            }
+                        }
+                    }
+                },
+            gpu = windowGpu,
+            viewId = holeViewId,
+            enabled = composited,
+            closeables = resources,
+            onFallbackDraw = {
+                @Suppress("UNUSED_EXPRESSION")
+                fallbackVersion
+                drawIntoCanvas { canvas ->
+                    drawMouthSkia(canvas.nativeCanvas, size.width, size.height, density, fillBg = false)
+                }
+            },
+            onSkiaDraw = { canvas, w, h, d, _ ->
+                drawMouthSkia(canvas, w, h, d, fillBg = true)
+            },
+        )
     }
 }

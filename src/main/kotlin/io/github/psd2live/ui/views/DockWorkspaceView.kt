@@ -303,7 +303,8 @@ internal fun DockWorkspaceView(
     // Debounce splitter updates. Floating panels are written back into the tree so none are lost.
     // The first pass is the layout just loaded; writing it back would dirty an unchanged project.
     var layoutReady by remember(state.projectOpenGeneration, workspace.id) { mutableStateOf(false) }
-    LaunchedEffect(workspace.id, session.root, session.floating.keys.toList()) {
+    val floatingKeys by remember(session) { derivedStateOf { session.floating.keys.toList() } }
+    LaunchedEffect(workspace.id, session.root, floatingKeys) {
         if (!layoutReady) {
             layoutReady = true
             return@LaunchedEffect
@@ -574,7 +575,8 @@ private fun PageDock(page: AppPage, session: DockSession, modifier: Modifier, ma
     }
     // The first pass is the layout just read; writing it back would change nothing.
     var layoutReady by remember { mutableStateOf(false) }
-    LaunchedEffect(session.root, session.floating.keys.toList()) {
+    val floatingKeys by remember(session) { derivedStateOf { session.floating.keys.toList() } }
+    LaunchedEffect(session.root, floatingKeys) {
         if (!layoutReady) {
             layoutReady = true
             return@LaunchedEffect

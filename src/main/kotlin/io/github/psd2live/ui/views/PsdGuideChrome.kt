@@ -32,10 +32,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import java.util.concurrent.atomic.AtomicLong
+import org.jetbrains.skia.Paint as SkiaPaint
+import org.jetbrains.skia.PaintMode as SkiaPaintMode
+import org.jetbrains.skia.PaintStrokeCap as SkiaPaintStrokeCap
+import org.jetbrains.skia.Rect as SkiaRect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -368,14 +374,99 @@ internal fun GuideStatusCapsule(
     }
 }
 
-/** Shared indeterminate progress arc using [Motion.Pulse]. */
+private val guideSpinnerHoleSeq = AtomicLong(0L)
+
+private class GuideSpinnerSkiaResources : AutoCloseable {
+    val bgPaint = SkiaPaint().apply { isAntiAlias = false; mode = SkiaPaintMode.FILL }
+    val trackPaint = SkiaPaint().apply { isAntiAlias = true; mode = SkiaPaintMode.STROKE }
+    val arcPaint = SkiaPaint().apply {
+        isAntiAlias = true
+        mode = SkiaPaintMode.STROKE
+        strokeCap = SkiaPaintStrokeCap.ROUND
+    }
+
+    override fun close() {
+        bgPaint.close()
+        trackPaint.close()
+        arcPaint.close()
+    }
+}
+
+/** Shared indeterminate progress arc using [Motion.Pulse], composited without Compose animation invalidation when GPU compositing is active. */
 @Composable
 internal fun GuideSpinner(
     modifier: Modifier = Modifier,
     color: Color = LocalToolColors.current.accent,
     trackColor: Color = LocalToolColors.current.border.copy(alpha = 0.45f),
     strokeWidth: Dp = 2.dp,
+    backgroundColor: Color = LocalToolColors.current.panelElevated,
 ) {
+    val windowGpu = rememberWindowGpu()
+    val composited = windowGpu != null && windowGpu.composited.value
+    if (composited && windowGpu != null) {
+        val holeViewId = remember { "~guidespinner@${guideSpinnerHoleSeq.incrementAndGet()}" }
+        val resources = remember { GuideSpinnerSkiaResources() }
+        val periodNanos = Motion.Pulse.toLong().coerceAtLeast(1L) * 1_000_000L
+        val bgArgb = backgroundColor.toSkiaArgb()
+        val trackArgb = trackColor.toSkiaArgb()
+        val arcArgb = color.toSkiaArgb()
+        LaunchedEffect(windowGpu) {
+            while (true) {
+                windowGpu.awaitFrame()
+                windowGpu.requestRedraw()
+            }
+        }
+        LiveCompositedHole(
+            modifier = modifier,
+            gpu = windowGpu,
+            viewId = holeViewId,
+            enabled = true,
+            closeables = resources,
+            onFallbackDraw = {
+                val angle = ((System.nanoTime() % periodNanos).toFloat() / periodNanos.toFloat()) * 360f
+                val stroke = strokeWidth.toPx()
+                val diameter = (minOf(size.width, size.height) - stroke).coerceAtLeast(1f)
+                val topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
+                val arcSize = Size(diameter, diameter)
+                drawArc(
+                    color = trackColor,
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = stroke),
+                )
+                drawArc(
+                    color = color,
+                    startAngle = angle - 90f,
+                    sweepAngle = 240f,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = stroke, cap = StrokeCap.Round),
+                )
+            },
+            onSkiaDraw = { canvas, w, h, d, _ ->
+                if (w <= 0f || h <= 0f) return@LiveCompositedHole
+                resources.bgPaint.color = bgArgb
+                canvas.drawRect(SkiaRect.makeWH(w, h), resources.bgPaint)
+                val stroke = strokeWidth.value * d
+                val diameter = (minOf(w, h) - stroke).coerceAtLeast(1f)
+                val left = (w - diameter) * 0.5f
+                val top = (h - diameter) * 0.5f
+                val oval = SkiaRect.makeXYWH(left, top, diameter, diameter)
+                resources.trackPaint.color = trackArgb
+                resources.trackPaint.strokeWidth = stroke
+                canvas.drawArc(oval.left, oval.top, oval.right, oval.bottom, 0f, 360f, false, resources.trackPaint)
+                val angle = ((System.nanoTime() % periodNanos).toFloat() / periodNanos.toFloat()) * 360f
+                resources.arcPaint.color = arcArgb
+                resources.arcPaint.strokeWidth = stroke
+                canvas.drawArc(oval.left, oval.top, oval.right, oval.bottom, angle - 90f, 240f, false, resources.arcPaint)
+            },
+        )
+        return
+    }
     val angle by rememberInfiniteTransition("guide-spinner").animateFloat(
         initialValue = 0f,
         targetValue = 360f,

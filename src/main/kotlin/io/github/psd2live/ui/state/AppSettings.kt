@@ -7,6 +7,7 @@ import io.github.psd2live.ui.theme.ThemeCodec
 import java.awt.GraphicsEnvironment
 import java.nio.file.Path
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.prefs.Preferences
 
 /**
@@ -119,12 +120,25 @@ object AppSettings {
 	/** Wide enough for names like "Angle X" or "Eye L Open"; 40 dp cut nearly every name to its first word. */
 	const val DEFAULT_PARAMETER_NAME_WIDTH = 96f
 
+	@Volatile
+	private var cachedParameterNameWidth: Float? = null
+
 	/** Panel dimensions are in dp; like colour dragging, writes sync asynchronously. */
 	var parameterNameWidth: Float
-		get() = runCatching { preferences.getFloat("parameter_name_width", DEFAULT_PARAMETER_NAME_WIDTH) }
-			.getOrDefault(DEFAULT_PARAMETER_NAME_WIDTH).let { if (it.isFinite()) it.coerceIn(24f, 240f) else DEFAULT_PARAMETER_NAME_WIDTH }
+		get() {
+			cachedParameterNameWidth?.let { return it }
+			val loaded = runCatching { preferences.getFloat("parameter_name_width", DEFAULT_PARAMETER_NAME_WIDTH) }
+				.getOrDefault(DEFAULT_PARAMETER_NAME_WIDTH)
+				.let { if (it.isFinite()) it.coerceIn(24f, 240f) else DEFAULT_PARAMETER_NAME_WIDTH }
+			cachedParameterNameWidth = loaded
+			return loaded
+		}
 		set(value) {
-			if (value.isFinite()) runCatching { preferences.putFloat("parameter_name_width", value.coerceIn(24f, 240f)) }
+			if (!value.isFinite()) return
+			val clamped = value.coerceIn(24f, 240f)
+			if (cachedParameterNameWidth == clamped) return
+			cachedParameterNameWidth = clamped
+			runCatching { preferences.putFloat("parameter_name_width", clamped) }
 		}
 
 	private val graphicsState = kotlinx.coroutines.flow.MutableStateFlow(runCatching {
@@ -232,20 +246,39 @@ object AppSettings {
 			runCatching { preferences.putBoolean("icon_bitmap_cache", value) }
 		}
 
+	private val parameterPadHeightKeyCache = ConcurrentHashMap<String, String>()
+	private val parameterPadHeightCache = ConcurrentHashMap<String, Float>()
+
 	private fun parameterPadHeightKey(horizontalId: String, verticalId: String): String {
 		val pair = "${horizontalId.length}:$horizontalId$verticalId"
-		val digest = MessageDigest.getInstance("SHA-256").digest(pair.toByteArray(Charsets.UTF_8))
-		return "param_pad_h_" + digest.joinToString("") { "%02x".format(it) }
+		return parameterPadHeightKeyCache.computeIfAbsent(pair) {
+			val digest = MessageDigest.getInstance("SHA-256").digest(it.toByteArray(Charsets.UTF_8))
+			val hex = CharArray(digest.size * 2)
+			val digits = "0123456789abcdef"
+			for (i in digest.indices) {
+				val v = digest[i].toInt() and 0xFF
+				hex[i * 2] = digits[v ushr 4]
+				hex[i * 2 + 1] = digits[v and 0x0F]
+			}
+			"param_pad_h_" + String(hex)
+		}
 	}
 
-	fun parameterPadHeight(horizontalId: String, verticalId: String): Float = runCatching {
-		preferences.getFloat(parameterPadHeightKey(horizontalId, verticalId), 84f)
-	}.getOrDefault(84f).let { if (it.isFinite()) it.coerceIn(64f, 320f) else 84f }
+	fun parameterPadHeight(horizontalId: String, verticalId: String): Float {
+		val key = parameterPadHeightKey(horizontalId, verticalId)
+		return parameterPadHeightCache.computeIfAbsent(key) { prefKey ->
+			runCatching { preferences.getFloat(prefKey, 84f) }
+				.getOrDefault(84f)
+				.let { if (it.isFinite()) it.coerceIn(64f, 320f) else 84f }
+		}
+	}
 
 	fun setParameterPadHeight(horizontalId: String, verticalId: String, height: Float) {
-		if (height.isFinite()) runCatching {
-			preferences.putFloat(parameterPadHeightKey(horizontalId, verticalId), height.coerceIn(64f, 320f))
-		}
+		if (!height.isFinite()) return
+		val clamped = height.coerceIn(64f, 320f)
+		val key = parameterPadHeightKey(horizontalId, verticalId)
+		if (parameterPadHeightCache.put(key, clamped) == clamped) return
+		runCatching { preferences.putFloat(key, clamped) }
 	}
 
 	data class DisplayMetrics(
@@ -427,12 +460,23 @@ object AppSettings {
 		}
 	}
 
+	private val startPanelSizeCache = ConcurrentHashMap<String, Float>()
+
 	/** The start page's sizes in dp, as last set: the recent PSD strip's tiles and the recent files' cards. */
-	internal fun startPanelSize(key: String, default: Float, range: ClosedFloatingPointRange<Float>): Float =
-		runCatching { preferences.getFloat("start_$key", default) }.getOrDefault(default).let { if (it.isFinite()) it.coerceIn(range) else default }
+	internal fun startPanelSize(key: String, default: Float, range: ClosedFloatingPointRange<Float>): Float {
+		val cached = startPanelSizeCache[key]
+		if (cached != null) return cached.coerceIn(range)
+		val loaded = runCatching { preferences.getFloat("start_$key", default) }
+			.getOrDefault(default)
+			.let { if (it.isFinite()) it.coerceIn(range) else default }
+		startPanelSizeCache[key] = loaded
+		return loaded
+	}
 
 	internal fun setStartPanelSize(key: String, value: Float) {
-		if (value.isFinite()) runCatching { preferences.putFloat("start_$key", value) }
+		if (!value.isFinite()) return
+		if (startPanelSizeCache.put(key, value) == value) return
+		runCatching { preferences.putFloat("start_$key", value) }
 	}
 
 	/** The presets a PSD import applies, as last set on the start page; the default set the first time. */
