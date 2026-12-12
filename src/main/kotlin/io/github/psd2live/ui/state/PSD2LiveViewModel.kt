@@ -2647,13 +2647,25 @@ class PSD2LiveViewModel : AutoCloseable {
         executeUserProject({ it.openProjectAt(path.toAbsolutePath().normalize(), discardUnsaved) },
             discardRejectedDraft = discardUnsaved)
 
-    fun openProject(path: Path) = withSavedChanges {
-        scope.launch {
-            try {
-                val generation = _state.value.projectOpenGeneration
-                openProjectNow(path, discardUnsaved = true)
-                if (_state.value.projectOpenGeneration != generation) leaveStartPage()
-            } catch (failure: Exception) { updateState { it.copy(errorMessage = failure.message) } }
+    private var openingProjectJob: Job? = null
+
+    fun openProject(path: Path) {
+        if (openingProjectJob?.isActive == true) return
+        withSavedChanges {
+            if (openingProjectJob?.isActive == true) return@withSavedChanges
+            openingProjectJob = scope.launch {
+                try {
+                    val generation = _state.value.projectOpenGeneration
+                    openProjectNow(path, discardUnsaved = true)
+                    if (_state.value.projectOpenGeneration != generation) leaveStartPage()
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    updateState { it.copy(errorMessage = failure.message) }
+                } finally {
+                    if (openingProjectJob === coroutineContext[Job]) openingProjectJob = null
+                }
+            }
         }
     }
     internal fun installProjectState(state: PSD2LiveState, expected: PSD2LiveState? = null, dirty: Boolean = false,
