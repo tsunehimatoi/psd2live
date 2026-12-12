@@ -98,6 +98,9 @@ internal fun MaterialEditorWindow(state: PSD2LiveState, vm: PSD2LiveViewModel) {
 	if (item == null) { LaunchedEffect(current) { vm.closeMaterialEditor() }; return }
 	val windowState = rememberWindowState(size = DpSize(1040.dp, 760.dp), position = WindowPosition(Alignment.Center))
 	Window(onCloseRequest = vm::closeMaterialEditor, state = windowState, title = "${tr("materials.editor.title")} - ${item.name}") {
+		androidx.compose.runtime.DisposableEffect(window) {
+			onDispose { io.github.psd2live.render.SkiaGpu.disposeWindow(window) }
+		}
 		androidx.compose.runtime.CompositionLocalProvider(LocalAwtWindow provides window) {
 			CompactToolTheme(colors = state.toolColors, uiScale = AppSettings.uiScale, fontScale = AppSettings.fontScale) {
 				key(item.id) { MaterialEditor(item, state, vm) }

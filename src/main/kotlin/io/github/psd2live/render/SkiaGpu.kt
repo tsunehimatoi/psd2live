@@ -128,22 +128,34 @@ object SkiaGpu {
 		}
 	}
 
+	/** Disposes [window]'s [WindowGpu] early (e.g. from Compose `DisposableEffect` before `SkiaLayer.dispose`). */
+	fun disposeWindow(window: Window?) {
+		window ?: return
+		detachAndDispose(window)
+	}
+
 	private fun onWindowClosed(window: Window) {
-		val removed = synchronized(windows) {
+		detachAndDispose(window)
+	}
+
+	private fun detachAndDispose(window: Window) {
+		val (removed, stale) = synchronized(windows) {
 			observedWindows.remove(window)
 			val prev = windows.remove(window)
-			rebuildActiveGpusLocked()
-			prev
+			val pruned = rebuildActiveGpusLocked()
+			prev to pruned
 		}
 		if (primaryWindow.get() === window) {
 			primaryWindow = WeakReference(null)
 			_primary.value = null
 		}
+		stale.forEach { it.dispose() }
 		removed?.dispose()
 	}
 
-	private fun rebuildActiveGpusLocked() {
+	private fun rebuildActiveGpusLocked(): List<WindowGpu> {
 		val list = ArrayList<WindowGpu>(windows.size)
+		var pruned: ArrayList<WindowGpu>? = null
 		val iterator = windows.entries.iterator()
 		while (iterator.hasNext()) {
 			val (win, gpu) = iterator.next()
@@ -151,14 +163,16 @@ object SkiaGpu {
 				list.add(gpu)
 			} else if (!win.isDisplayable) {
 				iterator.remove()
-				gpu?.dispose()
+				if (gpu != null) (pruned ?: ArrayList<WindowGpu>().also { pruned = it }).add(gpu)
 			}
 		}
 		activeGpus = list.toTypedArray()
+		return pruned ?: emptyList()
 	}
 
 	private fun pruneActiveGpus() {
-		synchronized(windows) { rebuildActiveGpusLocked() }
+		val stale = synchronized(windows) { rebuildActiveGpusLocked() }
+		stale.forEach { it.dispose() }
 	}
 
 	/** Requests a redraw on every active OpenGL window (main + floating docks); zero allocation on the caller thread. */
@@ -320,22 +334,29 @@ class WindowGpu internal constructor(
 		updateCompositedState(false)
 		resumeFrameWaiters(System.nanoTime())
 		presentation.uninstall()
-		val hasContext = isCurrent() || (isDisplayable && makeCurrent())
-		if (hasContext) {
+		val redrawerAlive = !SkikoInternals.isRedrawerDisposed(redrawer)
+		val liveContext = if (redrawerAlive) directContext()?.takeIf { !it.isClosed } else null
+		val canReleaseGpu = redrawerAlive && liveContext != null && (isCurrent() || (isDisplayable && makeCurrent()))
+		if (canReleaseGpu) {
 			capabilities?.let(GL::setCapabilities)
-			directContext()?.let { runCatching { it.flush() } }
+			runCatching { liveContext.flush() }
+			compositor?.close(releaseGpuResources = true)
+			compositor = null
+			retiredCompositors.forEach { runCatching { it.close(releaseGpuResources = true) } }
+			retiredCompositors.clear()
+			multisampled.close(releaseGpuResources = true)
 			runTasks()
 			resources.close()
-			directContext()?.let { runCatching { it.resetGLAll() } }
+			runCatching { liveContext.resetGLAll() }
 		} else {
 			tasks.clear()
 			resources.closeWithoutContext()
+			compositor?.close(releaseGpuResources = false)
+			compositor = null
+			retiredCompositors.forEach { runCatching { it.close(releaseGpuResources = false) } }
+			retiredCompositors.clear()
+			multisampled.close(releaseGpuResources = false)
 		}
-		compositor?.close()
-		compositor = null
-		retiredCompositors.forEach { runCatching { it.close() } }
-		retiredCompositors.clear()
-		multisampled.close()
 	}
 
 	private fun updateCompositedState(value: Boolean) {
@@ -607,6 +628,22 @@ class WindowGpu internal constructor(
 }
 
 /**
+ * Retains GPU-backed Skia [AutoCloseable] wrappers (surfaces/images) whose owning `HGLRC` and `DirectContext`
+ * were already destroyed by Skiko before [WindowGpu.dispose] ran. Calling `.close()` or letting Skiko's
+ * `Reference Cleaner` GC thread finalize them against a deleted NVIDIA `HGLRC` can hang/deadlock inside `nvoglv64.dll`.
+ * Only populated in the dead-context fallback path; zero retention during normal pre-disposal teardown.
+ */
+internal object DeadContextRetainer {
+	private val retained = ConcurrentLinkedQueue<AutoCloseable>()
+
+	fun retain(resource: AutoCloseable?) {
+		if (resource != null) retained.add(resource)
+	}
+
+	internal fun sizeForTests(): Int = retained.size
+}
+
+/**
  * Keeps Skia's GPU resource cache at the size the settings ask for ([GpuCacheSize]); [GpuCacheSize.AUTO] puts back
  * the budget the context started with.
  */
@@ -679,10 +716,17 @@ internal class MultisampledWindow(private val gpu: WindowGpu) : AutoCloseable {
 		return true
 	}
 
-	override fun close() {
-		runCatching { surface?.close() }
+	override fun close() = close(releaseGpuResources = true)
+
+	fun close(releaseGpuResources: Boolean) {
+		if (releaseGpuResources) {
+			runCatching { surface?.close() }
+		} else {
+			DeadContextRetainer.retain(surface)
+		}
 		surface = null
 		surfaceSamples = 0
+		surfaceGeometry = org.jetbrains.skia.PixelGeometry.UNKNOWN
 	}
 
 	companion object {

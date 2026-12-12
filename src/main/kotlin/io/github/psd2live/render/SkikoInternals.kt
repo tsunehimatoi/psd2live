@@ -125,6 +125,31 @@ internal object SkikoInternals {
 		findClass("org.jetbrains.skiko.HardwareLayer")
 	}
 
+	val redrawerIsDisposedMethod: Method? by lazy {
+		findClass("org.jetbrains.skiko.redrawer.AWTRedrawer")?.let { findDeclaredMethod(it, "isDisposed") }
+	}
+
+	val redrawerIsDisposedField: Field? by lazy {
+		if (redrawerIsDisposedMethod != null) return@lazy null
+		findClass("org.jetbrains.skiko.redrawer.AWTRedrawer")?.let { findField(it, "isDisposed") }
+	}
+
+	/**
+	 * True when Skiko's [redrawer] has already been disposed (`wglDeleteContext` / `DirectContext.close` already ran).
+	 * Returns false if [redrawer] is alive or is not an `AWTRedrawer` (e.g., synthetic test double).
+	 */
+	fun isRedrawerDisposed(redrawer: Any): Boolean {
+		val method = redrawerIsDisposedMethod
+		if (method != null && method.declaringClass.isInstance(redrawer)) {
+			return runCatching { method.invoke(redrawer) as? Boolean ?: false }.getOrDefault(false)
+		}
+		val field = redrawerIsDisposedField
+		if (field != null && field.declaringClass.isInstance(redrawer)) {
+			return runCatching { field.getBoolean(redrawer) }.getOrDefault(false)
+		}
+		return false
+	}
+
 	val linuxLockDrawingSurface: Method? by lazy {
 		val owner = findClass("org.jetbrains.skiko.AWTLinuxDrawingSurfaceKt") ?: return@lazy null
 		val hw = hardwareLayerClass ?: return@lazy null
@@ -196,6 +221,7 @@ internal object SkikoInternals {
 		} ?: missing.add("LinuxOpenGLRedrawer")
 		checkPresent("LinuxDrawingSurface", linuxDrawingSurfaceClass)
 		checkPresent("HardwareLayer", hardwareLayerClass)
+		checkPresent("AWTRedrawer.isDisposed", redrawerIsDisposedMethod ?: redrawerIsDisposedField)
 		checkPresent("AWTLinuxDrawingSurfaceKt.lockLinuxDrawingSurface", linuxLockDrawingSurface)
 		checkPresent("AWTLinuxDrawingSurfaceKt.unlockLinuxDrawingSurface", linuxUnlockDrawingSurface)
 		checkPresent("LinuxOpenGLRedrawerKt.makeCurrent", glxMakeCurrent)

@@ -511,7 +511,10 @@ private fun FloatingDockWindow(id: String, windowState: WindowState, session: Do
         title = title, undecorated = true, transparent = transparent, visible = visible) {
         DisposableEffect(window) {
             session.floatingWindows[id] = window
-            onDispose { session.floatingWindows.remove(id) }
+            onDispose {
+                io.github.psd2live.render.SkiaGpu.disposeWindow(window)
+                session.floatingWindows.remove(id)
+            }
         }
         // Match the main window's custom density and theme.
         androidx.compose.runtime.CompositionLocalProvider(LocalAwtWindow provides window) {

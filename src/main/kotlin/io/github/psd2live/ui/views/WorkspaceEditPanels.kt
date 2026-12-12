@@ -127,6 +127,9 @@ private fun DetachableEditPanel(
             onCloseRequest = { detached = false }, state = windowState,
             title = title, undecorated = true, transparent = true, resizable = false,
         ) {
+            androidx.compose.runtime.DisposableEffect(window) {
+                onDispose { io.github.psd2live.render.SkiaGpu.disposeWindow(window) }
+            }
             CompactToolTheme(colors = state.toolColors, uiScale = AppSettings.uiScale, fontScale = AppSettings.fontScale) {
                 body(window)
             }

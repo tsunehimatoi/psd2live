@@ -19,6 +19,41 @@ class SkikoInternalsContractTest {
 		assertTrue(missing.isEmpty(), "Skiko/Compose internal contracts broken: $missing")
 	}
 
+	private open class FakeAwtRedrawer(private val disposedFlag: Boolean) {
+		@Suppress("unused")
+		fun isDisposed(): Boolean = disposedFlag
+	}
+
+	@Test fun deadContextTearDownSkipsGpuCloseAndRetainsWrappersSafely() {
+		assertTrue(SkikoInternals.redrawerIsDisposedMethod != null || SkikoInternals.redrawerIsDisposedField != null)
+		assertFalse(SkikoInternals.isRedrawerDisposed(FakeAwtRedrawer(true))) // not an AWTRedrawer subclass
+
+		val contextField = assertNotNull(SkikoInternals.contextHandlerContextField)
+		val layer = SkiaLayer()
+		val redrawer = Any()
+		val gpu = WindowGpu(layer, redrawer, GlBinding.Wgl(1L, redrawer, null, layer), Any(), contextField)
+
+		val deadCompositor = WindowCompositor(gpu, org.jetbrains.skiko.SkikoRenderDelegate { _, _, _, _ -> })
+		// Force a GPU-like software stand-in is not needed to verify compositor close(false) idempotency and dead-context safety.
+		deadCompositor.close(releaseGpuResources = false)
+		deadCompositor.close(releaseGpuResources = true)
+
+		val beforeRetained = DeadContextRetainer.sizeForTests()
+		val trackingResource = object : AutoCloseable {
+			var closed = false
+			override fun close() { closed = true }
+		}
+		DeadContextRetainer.retain(trackingResource)
+		assertFalse(trackingResource.closed)
+		assertEquals(beforeRetained + 1, DeadContextRetainer.sizeForTests())
+
+		val target = GpuTarget(coreProfile = false)
+		target.disposeWithoutContext()
+
+		val multisampled = MultisampledWindow(gpu)
+		multisampled.close(releaseGpuResources = false)
+	}
+
 	private open class BaseHolder {
 		@Suppress("unused")
 		private val inheritedField: Int = 42

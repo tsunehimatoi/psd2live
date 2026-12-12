@@ -222,8 +222,12 @@ private fun runGui() {
                         else io.github.psd2live.application.WorkspaceCloseReason.SAVED)
 					watchdog.arm()
 					closeScope.launch {
-						try { viewModel.closeCubismBeforeWindowDisposal() }
-						finally { exitApplication() }
+						try {
+							viewModel.closeCubismBeforeWindowDisposal()
+							mainFrame.get()?.let(SkiaGpu::disposeWindow)
+						} finally {
+							exitApplication()
+						}
 					}
 				}
 			}
@@ -303,7 +307,11 @@ private fun runGui() {
 						DisposableEffect(window) {
 							mainFrame.set(window)
 							val uninstall = MainWindowModes.install(window)
-							onDispose { uninstall(); mainFrame.compareAndSet(window, null) }
+							onDispose {
+								SkiaGpu.disposeWindow(window)
+								uninstall()
+								mainFrame.compareAndSet(window, null)
+							}
 						}
 						val windowMode by AppSettings.windowModeFlow.collectAsState()
 						LaunchedEffect(window, windowMode) { MainWindowModes.apply(window, windowMode) }

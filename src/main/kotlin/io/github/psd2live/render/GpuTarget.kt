@@ -269,11 +269,11 @@ internal class GpuTarget(private val coreProfile: Boolean) {
 		capacityWidth = 0; capacityHeight = 0
 	}
 
-	/** Drops managed references when the owning GL context is already gone (cannot call glDelete*). */
+	/** Drops managed references when the owning GL context is already gone (cannot call glDelete* or close adopted GPU images). */
 	fun disposeWithoutContext() {
 		drawn = null
 		quality = null
-		runCatching { image?.close() }
+		DeadContextRetainer.retain(image)
 		image = null
 		texture = 0; scene = 0; framebuffer = 0; sceneFramebuffer = 0; depthStencil = 0
 		capacityWidth = 0; capacityHeight = 0

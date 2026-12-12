@@ -266,7 +266,14 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 		return true
 	}
 
-	override fun close() {
+	override fun close() = close(releaseGpuResources = true)
+
+	/**
+	 * Releases compositor state. When [releaseGpuResources] is false (the window's GL context and `DirectContext`
+	 * have already been destroyed by Skiko), GPU-backed `Surface`/`Image` objects are retained via
+	 * [DeadContextRetainer] instead of calling `.close()`, preventing NVIDIA/Skia hangs on a dead `HGLRC`.
+	 */
+	fun close(releaseGpuResources: Boolean) {
 		if (closed) return
 		closed = true
 		installedHook?.let { hook -> if (hook.target === this) hook.target = null }
@@ -277,11 +284,20 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 		updateSceneOffset = null
 		views.clear()
 		painted = emptyList()
-		layers.values.forEach { runCatching { it.close() } }
+		if (releaseGpuResources) {
+			layers.values.forEach { runCatching { it.close() } }
+			runCatching { image?.close() }
+			runCatching { surface?.close() }
+		} else {
+			layers.values.forEach { layer ->
+				DeadContextRetainer.retain(layer.image)
+				DeadContextRetainer.retain(layer.surface)
+			}
+			DeadContextRetainer.retain(image)
+			DeadContextRetainer.retain(surface)
+		}
 		layers.clear()
-		runCatching { image?.close() }
 		image = null
-		runCatching { surface?.close() }
 		surface = null
 		runCatching { recorder.close() }
 	}
