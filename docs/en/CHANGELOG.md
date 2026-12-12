@@ -7,6 +7,19 @@
 
 Only changes a user can notice are recorded. Versions v1.4.2 and earlier are on [Releases](https://github.com/tsunehimatoi/psd2live/releases).
 
+## v3.11.0 · 2026-12-12
+
+### New
+
+- **Texture enhancement & Asset Bridge workspace.** Added a docked Texture Enhancement workspace (`Ctrl+U`, or from the hierarchy tree and materials panel) with side-by-side comparison, alpha-safe upscaling, automatic hardware detection, a 3-engine 8-model local catalog with one-click installation, matting post-processing, and live progress/log output. Ships with 9 asset bridge providers, with profile and cache management under **Settings → Asset Bridge** and **Files & Data**.
+- **ComfyUI bridge plugin & MCP material extensions.** Added the `ComfyUI-PSD2Live-Bridge` plugin with starter workflows, and expanded MCP with `material_replace_image`, `layer_export_png`, and runtime discovery/proxy helpers so external tools and AI agents can export, process, and replace project layer images directly.
+- **Unified Start page & onboarding overhaul.** Simplified Start navigation into unified **Open** (`.psd2live`, `.psd`, `.cmo3`), **Start from Blank Canvas**, and empty-state **How to Start?** tiles; merged a **How to Start** pipeline, art, and layer-splitting guide with direct cross-links into the manual under **Before you begin**; added Algorithmic Auto-Generation vs. Manual Modeling (No Presets) mode selection, per-step "Don't show again" opt-outs, and a final-step MCP collaboration toggle in the PSD import guide.
+
+### Improvements and fixes
+
+- **Rendering & graphics settings.** Expanded background frame rate caps (60 / 90 / 120 / 240 FPS) and raised the power-saving foreground cap to 60 FPS; released cached Skia pictures before GL context teardown for safer window disposal and exit.
+- **UI consistency & job reliability.** Moved texture enhancement into a non-blocking workspace page, aligned import mode and help pages to a flat DCC layout without decorative chrome, and fixed coroutine cancellation propagation and cross-platform packaging checks.
+
 ## v3.10.0 · 2026-12-12
 
 ### New
