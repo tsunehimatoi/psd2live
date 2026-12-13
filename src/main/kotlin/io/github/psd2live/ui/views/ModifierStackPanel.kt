@@ -204,6 +204,24 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                             val failure = report?.get("error")?.jsonPrimitive?.contentOrNull ?: stack.initializationFailures[selected.id]
                             if (failure != null) InspectorHint(tr("modifier.failure", failure), warning = true)
                             if (missing.isNotEmpty()) InspectorHint(tr("modifier.dependencies", missing.joinToString { it.jsonPrimitive.content }), warning = true)
+                            val missingExternalHint = selected.plugin?.let { pluginRef ->
+                                state.externalOnlyPlugins.firstOrNull { hint ->
+                                    !hint.installedLocally && (
+                                        hint.sha256.equals(pluginRef.digest, ignoreCase = true) ||
+                                            (hint.pluginId == pluginRef.id && hint.version == pluginRef.version)
+                                        )
+                                }
+                            }
+                            if (missingExternalHint != null) {
+                                val hintText = buildString {
+                                    append(tr("modifier.externalOnly.hint", missingExternalHint.pluginId, missingExternalHint.version))
+                                    if (missingExternalHint.externalArtifactIds.isNotEmpty()) {
+                                        append('\n')
+                                        append(tr("modifier.externalOnly.artifacts", missingExternalHint.externalArtifactIds.joinToString(", ")))
+                                    }
+                                }
+                                InspectorHint(hintText, warning = false)
+                            }
                             when (page) {
                                 0 -> {
                                     if (selected.id in stack.appliedNodes) InspectorHint(tr(if (selected.type == ModifierAuthorEdits.TYPE)

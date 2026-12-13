@@ -862,6 +862,13 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 				onCancel = viewModel::dismissLegacyMigrationPrompt,
 			)
 		}
+		state.untrustedPluginPrompt?.let { prompt ->
+			io.github.psd2live.ui.components.UntrustedPluginDialog(
+				prompt = prompt,
+				onKeepMaterialized = viewModel::keepUntrustedPluginsMaterialized,
+				onTrustAndEnable = viewModel::trustPendingEmbeddedPlugins,
+			)
+		}
 		ExportDialog(
 			state = state,
 			viewModel = viewModel,

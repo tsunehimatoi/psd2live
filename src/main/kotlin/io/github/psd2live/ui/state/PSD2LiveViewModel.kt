@@ -2704,6 +2704,50 @@ class PSD2LiveViewModel : AutoCloseable {
         updateState { it.copy(legacyMigrationPrompt = null) }
     }
 
+    fun keepUntrustedPluginsMaterialized() {
+        if (trustingEmbeddedPluginsJob?.isActive == true) return
+        (workspaceBackend as? DesktopWorkspace)?.keepUntrustedPluginsMaterialized()
+        updateState { it.copy(untrustedPluginPrompt = null) }
+    }
+
+    fun trustPendingEmbeddedPlugins() {
+        val prompt = _state.value.untrustedPluginPrompt ?: return
+        if (prompt.inProgress || trustingEmbeddedPluginsJob?.isActive == true) return
+        val workspace = workspaceBackend as? DesktopWorkspace ?: return
+        val digests = prompt.plugins.map { it.sha256 }
+        updateState { current ->
+            current.copy(untrustedPluginPrompt = current.untrustedPluginPrompt?.copy(inProgress = true, errorMessage = null))
+        }
+        trustingEmbeddedPluginsJob = scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    workspace.trustEmbeddedPlugins(digests)
+                }
+                updateState { current ->
+                    if (current.untrustedPluginPrompt?.projectId == prompt.projectId) {
+                        current.copy(untrustedPluginPrompt = null)
+                    } else {
+                        current
+                    }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                updateState { current ->
+                    val active = current.untrustedPluginPrompt ?: return@updateState current
+                    current.copy(
+                        untrustedPluginPrompt = active.copy(
+                            inProgress = false,
+                            errorMessage = failure.message ?: failure.javaClass.simpleName,
+                        )
+                    )
+                }
+            } finally {
+                if (trustingEmbeddedPluginsJob === coroutineContext[Job]) trustingEmbeddedPluginsJob = null
+            }
+        }
+    }
+
     fun openLegacyProjectInCompatibilityMode() {
         val prompt = _state.value.legacyMigrationPrompt ?: return
         if (prompt.inProgress || openingProjectJob?.isActive == true) return
@@ -3644,6 +3688,9 @@ class PSD2LiveViewModel : AutoCloseable {
         workspaceBackend?.stateToken(), workspaceBackend?.hasUnsavedChanges() == true, editorSessions.anyOpen)
 
     private var persistenceObservation: Job? = null
+    private var embeddedPluginTrustObservation: Job? = null
+    private var externalOnlyPluginObservation: Job? = null
+    private var trustingEmbeddedPluginsJob: Job? = null
     fun retryRecoveryPersistence() { workspaceBackend?.retryPersistence() }
 
 	fun attachWorkspace(workspace: WorkspaceBackend) {
@@ -3658,6 +3705,26 @@ class PSD2LiveViewModel : AutoCloseable {
                     current.copy(recoveryPersistence = saved.takeIf { it.projectId == current.projectId })
                 }
             }
+        }
+        embeddedPluginTrustObservation?.cancel()
+        externalOnlyPluginObservation?.cancel()
+        if (workspace is DesktopWorkspace) {
+            embeddedPluginTrustObservation = scope.launch {
+                workspace.pendingUntrustedPlugins.collect { pending ->
+                    if (workspaceBackend === workspace) updateState { current ->
+                        current.copy(untrustedPluginPrompt = pending?.let(UntrustedPluginPromptState::from))
+                    }
+                }
+            }
+            externalOnlyPluginObservation = scope.launch {
+                workspace.externalOnlyPlugins.collect { list ->
+                    if (workspaceBackend === workspace) updateState { current ->
+                        current.copy(externalOnlyPlugins = list.map(ExternalOnlyPluginHint::from))
+                    }
+                }
+            }
+        } else {
+            updateState { it.copy(untrustedPluginPrompt = null, externalOnlyPlugins = emptyList()) }
         }
         (workspace as? DesktopWorkspace)?.attachCurrentWorkspace()
 		recoveryOffer.value = (workspace as? DesktopWorkspace)?.sessionRecovery?.pending()

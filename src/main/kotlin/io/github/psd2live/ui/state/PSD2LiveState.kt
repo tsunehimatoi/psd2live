@@ -469,6 +469,10 @@ data class PSD2LiveState(
     val showProjectLocationDialog: Boolean = false,
     /** Open-time prompt shown when opening a legacy v1 or v2 `.psd2live` project. */
     val legacyMigrationPrompt: LegacyMigrationPromptState? = null,
+    /** Open-time confirmation prompt shown when an opened v3 project contains untrusted embedded plugins. */
+    val untrustedPluginPrompt: UntrustedPluginPromptState? = null,
+    /** Non-blocking metadata for heavy `external-only` plugins referenced by the currently opened v3 project. */
+    val externalOnlyPlugins: List<ExternalOnlyPluginHint> = emptyList(),
     /** Estimated history/project archive size in bytes used to evaluate compaction thresholds. */
     val projectHistorySizeBytes: Long = 0L,
     /** The open generation for which the user dismissed the non-blocking compaction banner. */

@@ -100,6 +100,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.async
@@ -134,10 +137,25 @@ internal class WorkspaceHost<V>(
     private val defaultCompactionSettings: () -> io.github.psd2live.document.HistoryCompactionSettings = {
         io.github.psd2live.document.HistoryCompactionSettings.Default
     },
+    private val pluginStore: io.github.psd2live.core.modifier.ModifierPluginStore =
+        io.github.psd2live.core.modifier.ModifierPluginStore.shared,
 ) : WorkspaceBackend, AutoCloseable {
-    private val repository = io.github.psd2live.project.ProjectRepository()
+    internal val repository = io.github.psd2live.project.ProjectRepository(
+        pluginPackageResolver = StorePluginPackageResolver(pluginStore),
+    )
     private val historyStorageHook: WorkspaceHistoryStorageHook =
         historyStorageHook ?: ProjectRepositoryHistoryStorageHook(repository) { workspaceStore }
+
+    private val embeddedPluginLock = Any()
+    private var activeEmbeddedProjectId: String? = null
+    private var activeEmbeddedProvider: ProjectScopedEmbeddedPluginProvider? = null
+    private var openedEmbeddedDescriptors: List<io.github.psd2live.project.EmbeddedPluginDescriptor> = emptyList()
+    private val _pendingUntrustedPlugins = MutableStateFlow<PendingUntrustedPlugins?>(null)
+    /** Untrusted embedded plugins discovered in the currently opened v3 project. */
+    internal val pendingUntrustedPlugins: StateFlow<PendingUntrustedPlugins?> = _pendingUntrustedPlugins.asStateFlow()
+    private val _externalOnlyPlugins = MutableStateFlow<List<ExternalOnlyPluginStatus>>(emptyList())
+    /** Heavy `external-only` plugins referenced by the currently opened v3 project. */
+    internal val externalOnlyPlugins: StateFlow<List<ExternalOnlyPluginStatus>> = _externalOnlyPlugins.asStateFlow()
     override suspend fun previewDocumentEdits(state: String, edits: List<WorkspaceDocumentOperation>): JsonObject {
         val before = captureForMutation()
         if (state != before.state) throw WorkspaceConflict(state, before.state)
@@ -2387,15 +2405,48 @@ internal class WorkspaceHost<V>(
             }.use { opened ->
                 val state = presentation.decode(opened.presentation)
                 progress(WorkspaceProjectStep.BUILDING, path, 0.6f, 1f)
-                runInterruptible(Dispatchers.IO) {
-                    io.github.psd2live.core.modifier.ModifierPluginStore.shared.retainBundledReferences(
+                val embeddedDescriptors = runInterruptible(Dispatchers.IO) {
+                    pluginStore.retainBundledReferences(
                         opened.pluginReferences.mapTo(HashSet(), io.github.psd2live.core.modifier.RigModifierStack::decodePluginReference)
                     )
+                    opened.listEmbeddedPlugins()
                 }
-                val installed = withContext(WorkspacePreviewProgress { progress(WorkspaceProjectStep.BUILDING, path, 0.6f, 1f, it.toDouble()) }) {
-                    installProject(opened.projectId, opened.file, opened.source, state,
-                        opened.history, opened.store, expected, discardUnsaved, opened.presentation,
-                        refs = opened.refs.toHistoryRefsState())
+                val embeddedInspection = WorkspaceEmbeddedPlugins.inspect(embeddedDescriptors, pluginStore)
+                val embeddedProvider = ProjectScopedEmbeddedPluginProvider(
+                    sessionProvider = { workspaceStore.v3Session ?: opened.store.v3Session },
+                    initialAllowedSha256s = embeddedInspection.allowedEmbeddedSha256s,
+                )
+                val registeredBeforeInstall = embeddedInspection.allowedEmbeddedSha256s.isNotEmpty()
+                if (registeredBeforeInstall) {
+                    pluginStore.registerProjectEmbeddedProvider(opened.projectId, embeddedProvider)
+                }
+                val installed = try {
+                    withContext(WorkspacePreviewProgress { progress(WorkspaceProjectStep.BUILDING, path, 0.6f, 1f, it.toDouble()) }) {
+                        installProject(opened.projectId, opened.file, opened.source, state,
+                            opened.history, opened.store, expected, discardUnsaved, opened.presentation,
+                            refs = opened.refs.toHistoryRefsState())
+                    }
+                } catch (failure: Throwable) {
+                    if (registeredBeforeInstall) {
+                        val previousActive = synchronized(embeddedPluginLock) { activeEmbeddedProjectId }
+                        if (previousActive != opened.projectId) {
+                            pluginStore.unregisterProjectEmbeddedProvider(opened.projectId)
+                        }
+                    }
+                    throw failure
+                }
+                synchronized(embeddedPluginLock) {
+                    val previousProjectId = activeEmbeddedProjectId
+                    if (previousProjectId != null && previousProjectId != opened.projectId) {
+                        pluginStore.unregisterProjectEmbeddedProvider(previousProjectId)
+                    }
+                    activeEmbeddedProjectId = opened.projectId
+                    activeEmbeddedProvider = embeddedProvider
+                    openedEmbeddedDescriptors = embeddedDescriptors
+                    _pendingUntrustedPlugins.value = embeddedInspection.pendingUntrusted
+                        .takeIf { it.isNotEmpty() }
+                        ?.let { PendingUntrustedPlugins(opened.projectId, opened.file, it) }
+                    _externalOnlyPlugins.value = embeddedInspection.externalOnly
                 }
                 rememberProjectDirectory(opened.transferDirectory())
                 completion?.committed(WorkspaceOperationOutput(openedResult(installed).lifecycleResult()))
@@ -2403,6 +2454,72 @@ internal class WorkspaceHost<V>(
                 installed
             }
         } finally { presentation.projectProgressCleared() }
+    }
+
+    /**
+     * Records user trust for [sha256s], attaches the project-scoped lazy embedded provider on
+     * [pluginStore], bumps [ModifierPluginStore.revision], and triggers an off-EDT workspace refresh.
+     */
+    internal suspend fun trustEmbeddedPlugins(sha256s: List<String>) {
+        val normalizedTargets = sha256s.map { it.lowercase() }.filter { it.isNotBlank() }.toSet()
+        if (normalizedTargets.isEmpty()) return
+        withContext(Dispatchers.IO) {
+            val pending = _pendingUntrustedPlugins.value
+            val pendingBySha = pending?.plugins?.associateBy { it.sha256.lowercase() }.orEmpty()
+            val descriptorsBySha = synchronized(embeddedPluginLock) {
+                openedEmbeddedDescriptors.associateBy { it.sha256.lowercase() }
+            }
+            for (sha in normalizedTargets) {
+                val pendingItem = pendingBySha[sha]
+                val descriptor = descriptorsBySha[sha]
+                pluginStore.trustEmbeddedPlugin(
+                    sha256 = sha,
+                    pluginId = pendingItem?.pluginId ?: descriptor?.pluginId,
+                    version = pendingItem?.version ?: descriptor?.version,
+                )
+            }
+            synchronized(embeddedPluginLock) {
+                val projectId = activeEmbeddedProjectId
+                val provider = activeEmbeddedProvider
+                if (projectId != null && provider != null) {
+                    provider.allowAll(normalizedTargets)
+                    pluginStore.registerProjectEmbeddedProvider(projectId, provider)
+                }
+                val remaining = _pendingUntrustedPlugins.value?.plugins
+                    ?.filterNot { it.sha256.lowercase() in normalizedTargets }
+                    .orEmpty()
+                _pendingUntrustedPlugins.value = if (remaining.isEmpty()) {
+                    null
+                } else {
+                    _pendingUntrustedPlugins.value?.copy(plugins = remaining)
+                }
+            }
+        }
+    }
+
+    /** Keeps untrusted embedded plugins disabled in materialized-only mode and clears the pending prompt. */
+    internal fun keepUntrustedPluginsMaterialized() {
+        synchronized(embeddedPluginLock) {
+            _pendingUntrustedPlugins.value = null
+        }
+    }
+
+    private fun refreshExternalOnlyStatus() {
+        val descriptors = synchronized(embeddedPluginLock) { openedEmbeddedDescriptors }
+        if (descriptors.isEmpty()) return
+        val inspection = WorkspaceEmbeddedPlugins.inspect(descriptors, pluginStore)
+        _externalOnlyPlugins.value = inspection.externalOnly
+    }
+
+    private fun clearEmbeddedPluginState() {
+        synchronized(embeddedPluginLock) {
+            activeEmbeddedProjectId?.let { pluginStore.unregisterProjectEmbeddedProvider(it) }
+            activeEmbeddedProjectId = null
+            activeEmbeddedProvider = null
+            openedEmbeddedDescriptors = emptyList()
+            _pendingUntrustedPlugins.value = null
+            _externalOnlyPlugins.value = emptyList()
+        }
     }
 
 	private val isClosed = AtomicBoolean(false)
@@ -2414,10 +2531,11 @@ internal class WorkspaceHost<V>(
     }
 
     init {
-        val pluginRevisionAtStart = io.github.psd2live.core.modifier.ModifierPluginStore.shared.revision.value
+        val pluginRevisionAtStart = pluginStore.revision.value
         draftScope.launch {
-            io.github.psd2live.core.modifier.ModifierPluginStore.shared.revision.collectLatest { revision ->
+            pluginStore.revision.collectLatest { revision ->
                 if (revision == pluginRevisionAtStart) return@collectLatest
+                refreshExternalOnlyStatus()
                 try {
                     editMutex.withLock {
                         val before = runtime.state.value.capture ?: return@withLock
@@ -2434,6 +2552,7 @@ internal class WorkspaceHost<V>(
     }
 	override fun close() {
 		if (!isClosed.compareAndSet(false, true)) return
+        clearEmbeddedPluginState()
         runtime.releaseBuildCaches()
         discardEditorQueues()
         draftScope.cancel()

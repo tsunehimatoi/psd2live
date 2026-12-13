@@ -86,14 +86,23 @@ class DesktopWorkspace private constructor(
         auxiliary: JsonObject = JsonObject(emptyMap()), dirty: Boolean = false, restoredTasks: List<WorkspaceTaskSnapshot>? = null,
     ) = host.installProject(id, file, source, state, tree, store, expectation, discardUnsaved, auxiliary, dirty, restoredTasks)
 
+    /** Untrusted embedded plugins discovered in the currently opened v3 project. */
+    internal val pendingUntrustedPlugins get() = host.pendingUntrustedPlugins
+
+    /** Heavy `external-only` plugins referenced by the currently opened v3 project. */
+    internal val externalOnlyPlugins get() = host.externalOnlyPlugins
+
+    internal suspend fun trustEmbeddedPlugins(sha256s: List<String>) = host.trustEmbeddedPlugins(sha256s)
+    internal fun keepUntrustedPluginsMaterialized() = host.keepUntrustedPluginsMaterialized()
+
     /** Opens the archive [path] as the workspace's project. */
     internal suspend fun open(path: Path, discardUnsaved: Boolean = true,
-                              repository: io.github.psd2live.project.ProjectRepository = io.github.psd2live.project.ProjectRepository()) =
+                              repository: io.github.psd2live.project.ProjectRepository = host.repository) =
         host.openProject(path, discardUnsaved, repository)
 
     /** Saves the workspace to the archive [path]; returns the saved history head. */
     internal suspend fun save(path: Path, actor: String = "user",
-                              repository: io.github.psd2live.project.ProjectRepository = io.github.psd2live.project.ProjectRepository()): String =
+                              repository: io.github.psd2live.project.ProjectRepository = host.repository): String =
         host.saveCapture(path, actor, repository).history.headNodeId
 
     override fun close() = host.close()
