@@ -724,6 +724,45 @@ if (hostOs == "linux") afterEvaluate {
 		}
 }
 
+// Compose Desktop's macOS JAR processor rewrites every copied JAR through ZipOutputStream (for native-lib
+// ad-hoc signing), altering ZIP metadata and changing SHA-256 digests even for pure-JVM JARs. Restore the
+// exact original bytes for our pure-JVM bundled algorithm JARs (keeping Compose's mangled filenames so .cfg
+// stays valid) before AOT cache training so BundledAlgorithmArtifacts SHA-256 lookup matches on macOS.
+if (hostOs == "macos") afterEvaluate {
+	val packageName = compose.desktop.application.nativeDistributions.packageName!!
+	val algorithmJarProviders = listOf(
+		":algorithms:binding",
+		":algorithms:physics",
+		":algorithms:motion",
+		":algorithms:swing",
+		":algorithms:simulation",
+		":algorithms:geometry",
+		":algorithms:shadow",
+	).map { modulePath -> project(modulePath).tasks.named<Jar>("jar").flatMap { it.archiveFile } }
+	tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>()
+		.matching { it.name in setOf("createDistributable", "createReleaseDistributable") }.configureEach {
+			val imageDir = destinationDir.dir("$packageName.app")
+			val origJars = algorithmJarProviders
+			inputs.files(origJars).withPropertyName("bundledAlgorithmJars")
+			doLast {
+				val appDir = imageDir.get().asFile.resolve("Contents/app")
+				if (!appDir.isDirectory) return@doLast
+				val packaged = appDir.listFiles { f -> f.isFile && f.extension == "jar" }.orEmpty()
+				for (provider in origJars) {
+					val orig = provider.get().asFile
+					if (!orig.isFile) continue
+					val stem = orig.nameWithoutExtension
+					val target = packaged.firstOrNull { f ->
+						f.name == orig.name || f.name.startsWith("$stem-")
+					} ?: continue
+					if (target.length() != orig.length() || !target.readBytes().contentEquals(orig.readBytes())) {
+						Files.copy(orig.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+					}
+				}
+			}
+		}
+}
+
 // JDK 25 AOT Cache (JEP 483 / 514 / 515): train a startup AOT cache on the packaged app image's own
 // runtime and classpath so cold launches reuse pre-linked classes and method profiles. Runs with
 // -XX:AOTMode=auto so any runtime mismatch falls back cleanly. Opt out with -Ppsd2live.aotCache=false.
