@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.psd2live.application.WorkspaceDocumentOperation
 import io.github.psd2live.application.WorkspaceModifierPlan
+import io.github.psd2live.application.WorkspaceModifierUpgrade
 import io.github.psd2live.document.RigTuning
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.i18n.tr
@@ -98,6 +99,9 @@ internal fun contentName(state: PSD2LiveState, kind: String, id: String): String
 @Composable
 internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
     val stack = remember(state.rigEdits.modifierStack) { RigModifierStack.fromJson(requireNotNull(state.rigEdits.modifierStack)) }
+    val pluginRevision by ModifierPluginStore.shared.revision.collectAsState()
+    val upgrades = remember(stack, pluginRevision) { WorkspaceModifierUpgrade.detect(stack) }
+    val upgradesById = remember(upgrades) { upgrades.associateBy { it.instanceId } }
     val reports = state.previewModel?.rig?.modifierReport?.get("entries")?.jsonArray.orEmpty()
         .associate { it.jsonObject.getValue("id").jsonPrimitive.content to it.jsonObject }
     val colors = LocalToolColors.current
@@ -121,6 +125,15 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                 PanelToolButton(labels[1], labelsShown > 1, { vm.openModifierAddition(group = true) }, enabled, labels[1]) { IconFolder() }
                 if (vm.modifierAddition?.group != null) ModifierAdditionMenu(state, vm)
             }
+            if (upgrades.isNotEmpty()) {
+                Spacer(Modifier.weight(1f))
+                CompactButton(
+                    text = tr("modifier.upgrade.all", upgrades.size),
+                    onClick = { vm.upgradeAllModifiers() },
+                    enabled = enabled,
+                    height = 20.dp,
+                )
+            }
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val extent = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
@@ -129,7 +142,7 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
             Row(Modifier.fillMaxSize()) {
             Column(Modifier.weight(listRatio.coerceIn(minimum, maximum)).fillMaxHeight()) {
                 CompactTabBar(listOf(tr("modifier.mode.settings"), tr("modifier.mode.ordering")), if (editOrder) 1 else 0, { editOrder = it == 1 })
-                ModifierStackList(stack, reports, vm, editOrder, enabled, selected?.id) { selectedId = it; page = 0 }
+                ModifierStackList(stack, reports, vm, editOrder, enabled, selected?.id, upgradesById) { selectedId = it; page = 0 }
             }
             Box(Modifier.panelDivider(horizontal = true) { delta ->
                 listRatio = (listRatio.coerceIn(minimum, maximum) + delta / extent).coerceIn(minimum, maximum)

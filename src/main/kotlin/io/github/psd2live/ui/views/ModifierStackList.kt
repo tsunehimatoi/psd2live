@@ -23,6 +23,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.psd2live.application.ModifierUpgradeCandidate
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.*
@@ -38,7 +39,9 @@ import io.github.psd2live.rig.model.ParameterNode
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, JsonObject>, vm: PSD2LiveViewModel,
-    ordering: Boolean, enabled: Boolean, selectedId: String?, onSelect: (String) -> Unit) {
+    ordering: Boolean, enabled: Boolean, selectedId: String?,
+    upgradesById: Map<String, ModifierUpgradeCandidate> = emptyMap(),
+    onSelect: (String) -> Unit) {
     val colors = LocalToolColors.current
     val typography = LocalToolTypography.current
     val nodes = remember(stack) { RigModifierOrganization.nodes(stack) }
@@ -287,6 +290,67 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                                                 text = "!",
                                                 style = typography.caption.copy(fontSize = 9.5.sp),
                                                 color = badgeColor,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                }
+                                val upgrade = upgradesById[instance.id]
+                                if (upgrade != null) {
+                                    val chipInteraction = remember(instance.id) { MutableInteractionSource() }
+                                    val chipHovered by chipInteraction.collectIsHoveredAsState()
+                                    val chipLabel = if (upgrade.currentRef.version != upgrade.latestRef.version) {
+                                        "${upgrade.currentRef.version} → ${upgrade.latestRef.version}"
+                                    } else {
+                                        tr("modifier.upgrade.action")
+                                    }
+                                    TooltipArea(
+                                        tooltip = {
+                                            Surface(
+                                                color = colors.panelElevated,
+                                                shape = RoundedCornerShape(Corners.Control),
+                                                border = BorderStroke(1.dp, colors.border),
+                                                elevation = 4.dp,
+                                            ) {
+                                                Text(
+                                                    text = tr("modifier.upgrade.tooltip", upgrade.currentRef.version, upgrade.latestRef.version),
+                                                    style = typography.caption.copy(fontSize = 10.sp),
+                                                    color = colors.textPrimary,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                                                )
+                                            }
+                                        },
+                                        delayMillis = Motion.TooltipDelay,
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(Corners.Control))
+                                                .background(
+                                                    when {
+                                                        !enabled -> colors.controlBackground.copy(alpha = 0.5f)
+                                                        chipHovered -> colors.accent.copy(alpha = 0.28f)
+                                                        else -> colors.accent.copy(alpha = 0.16f)
+                                                    },
+                                                )
+                                                .border(
+                                                    width = 1.dp,
+                                                    color = if (enabled) colors.accent.copy(alpha = 0.45f) else colors.border,
+                                                    shape = RoundedCornerShape(Corners.Control),
+                                                )
+                                                .hoverable(chipInteraction)
+                                                .then(if (enabled) Modifier.handCursor() else Modifier)
+                                                .clickable(
+                                                    enabled = enabled,
+                                                    interactionSource = chipInteraction,
+                                                    indication = null,
+                                                ) { vm.upgradeModifier(instance.id) }
+                                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = chipLabel,
+                                                style = typography.caption.copy(fontSize = 9.5.sp),
+                                                color = if (enabled) colors.accent else colors.textMuted,
                                                 maxLines = 1,
                                             )
                                         }

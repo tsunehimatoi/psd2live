@@ -163,5 +163,34 @@ internal class ModifierController(
         }
     }
 
+    fun upgradeModifier(instanceId: String, targetVersion: String? = null, onComplete: (String?) -> Unit = {}) {
+        val expected = modifierEditState() ?: run { onComplete(tr("modifier.stale")); return }
+        val request = buildJsonObject {
+            put("instance_id", instanceId)
+            targetVersion?.let { put("target_version", it) }
+        }
+        submit(
+            expected,
+            tr("modifier.upgrade.history.single"),
+            listOf(io.github.psd2live.application.WorkspaceDocumentOperation(io.github.psd2live.application.WorkspaceModifierUpgrade.OPERATION, request)),
+        ) { failure ->
+            if (failure != null) reportError(failure)
+            onComplete(failure)
+        }
+    }
+
+    fun upgradeAllModifiers(onComplete: (String?) -> Unit = {}) {
+        val expected = modifierEditState() ?: run { onComplete(tr("modifier.stale")); return }
+        val request = buildJsonObject { put("upgrade_all", true) }
+        submit(
+            expected,
+            tr("modifier.upgrade.history.all"),
+            listOf(io.github.psd2live.application.WorkspaceDocumentOperation(io.github.psd2live.application.WorkspaceModifierUpgrade.OPERATION, request)),
+        ) { failure ->
+            if (failure != null) reportError(failure)
+            onComplete(failure)
+        }
+    }
+
     override fun close() = dismissModifierAddition()
 }

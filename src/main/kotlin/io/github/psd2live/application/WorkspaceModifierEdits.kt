@@ -25,7 +25,7 @@ internal object WorkspaceModifierEdits {
 
     val supported = setOf("modifier_add", "modifier_add_group", "modifier_update", "modifier_enable",
         "modifier_remove", "modifier_move", "modifier_organize", "modifier_apply", "modifier_convert", "modifier_switch", "modifier_initialize",
-        WorkspaceMouthArtwork.USE_OPENING)
+        WorkspaceModifierUpgrade.OPERATION, WorkspaceMouthArtwork.USE_OPENING)
 
     fun apply(operation: WorkspaceDocumentOperation, document: WorkspaceDocument, model: RigPreviewModel,
               work: WorkspaceRasterWork = WorkspaceRasterWork.Direct, draftInputs: WorkspaceModifierDraftInputs? = null): WorkspaceDocument {
@@ -70,6 +70,7 @@ internal object WorkspaceModifierEdits {
                 val current = stack.instances[stack.index(requireNotNull(id))]
                 stack.rebind(current.id, plugin, version ?: current.version)
             }
+            WorkspaceModifierUpgrade.OPERATION -> WorkspaceModifierUpgrade.apply(stack, request)
             "modifier_enable" -> {
                 val target = requireNotNull(id)
                 val enable = request.getValue("enabled").jsonPrimitive.boolean

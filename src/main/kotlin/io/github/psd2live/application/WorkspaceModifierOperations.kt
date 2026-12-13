@@ -7,23 +7,33 @@ import kotlinx.serialization.json.*
 
 internal fun registerModifierOperations(registry: WorkspaceOperationRegistry, workspace: WorkspaceBackend, jobs: WorkspaceJobs) {
     for (id in WorkspaceModifierEdits.supported) registry.register(WorkspaceOperationDefinition(id,
-        if (id == WorkspaceMouthArtwork.USE_OPENING)
-            "Use the unambiguous hidden open-mouth artwork of an active fitted Mouth modifier. Enables only the opening and its matching teeth or tongue in the project. The PSD and fitted keyforms are retained. Creates one undoable history edit. Returns a process job."
-        else
-        "Edit explicit modifier content in one atomic history transaction. Add captures stable targets; optional IDs may be fixed before a batch. " +
-            "Groups add independent instances with a common origin. Optional index inserts an item explicitly; omission appends. Omitted version selects the highest registered version. Moving changes evaluation order and invalid dependencies fail. " +
-            "modifier_organize changes presentation folders and sibling order only; evaluation order is unchanged. " +
-            "Apply materializes either the selected modifier at its original evaluation position (scope=selected) or the complete prefix (scope=prefix, default), and verifies the final result before committing. " +
-            "Convert explicitly migrates a legacy project and commits only if the complete result matches. Other operations require an explicit stack. " +
-            "modifier_initialize finishes source import after splitting/naming artwork. Requires a pristine empty modifier stack; modifiers selects the original import mode and preset supplies custom choices only. Existing/applied stacks are rejected. " +
-            "modifier_switch replaces the entire preset using an ID from the preference preset library while preserving ordinary authored content; incompatible authored overrides block replacement. " +
-            "Returns a process job; use job_wait/job_get for its committed state.",
+        when (id) {
+            WorkspaceMouthArtwork.USE_OPENING ->
+                "Use the unambiguous hidden open-mouth artwork of an active fitted Mouth modifier. Enables only the opening and its matching teeth or tongue in the project. The PSD and fitted keyforms are retained. Creates one undoable history edit. Returns a process job."
+            WorkspaceModifierUpgrade.OPERATION ->
+                "Explicitly upgrade one pinned modifier instance (instance_id, optional target_version defaulting to latest) or all outdated instances (upgrade_all=true) in one atomic, reversible history commit. " +
+                    "Runs in an isolated candidate rebuild before CAS commit; if an upgraded plugin fails, the document is untouched. Returns a process job; use job_wait/job_get for its committed state."
+            else ->
+                "Edit explicit modifier content in one atomic history transaction. Add captures stable targets; optional IDs may be fixed before a batch. " +
+                    "Groups add independent instances with a common origin. Optional index inserts an item explicitly; omission appends. Omitted version selects the highest registered version. Moving changes evaluation order and invalid dependencies fail. " +
+                    "modifier_organize changes presentation folders and sibling order only; evaluation order is unchanged. " +
+                    "Apply materializes either the selected modifier at its original evaluation position (scope=selected) or the complete prefix (scope=prefix, default), and verifies the final result before committing. " +
+                    "Convert explicitly migrates a legacy project and commits only if the complete result matches. Other operations require an explicit stack. " +
+                    "modifier_initialize finishes source import after splitting/naming artwork. Requires a pristine empty modifier stack; modifiers selects the original import mode and preset supplies custom choices only. Existing/applied stacks are rejected. " +
+                    "modifier_switch replaces the entire preset using an ID from the preference preset library while preserving ordinary authored content; incompatible authored overrides block replacement. " +
+                    "Returns a process job; use job_wait/job_get for its committed state."
+        },
         WorkspaceModifierSchemas.request(id), WorkspaceOperationKind.DOCUMENT, jobBacked = true, batchable = true,
         resultSchema = requireNotNull(WorkspaceJobResultSchemas.operationOutput(id)), jobResultSchema = WorkspaceJobResultSchemas.result(id))) { request, context ->
         startDocumentBatch(workspace, workspace, jobs, id, request.getValue("state").jsonPrimitive.content,
             when (id) {
                 "modifier_convert" -> "Converted model presets"
                 WorkspaceMouthArtwork.USE_OPENING -> "Used hidden opening artwork"
+                WorkspaceModifierUpgrade.OPERATION -> if (request["upgrade_all"]?.jsonPrimitive?.booleanOrNull == true) {
+                    "Upgraded all modifiers"
+                } else {
+                    "Upgraded modifier ${request["instance_id"]?.jsonPrimitive?.contentOrNull.orEmpty()}".trim()
+                }
                 else -> "Edited modifier stack"
             }, listOf(WorkspaceDocumentOperation(id, JsonObject(request - "state"))), context.author)
     }

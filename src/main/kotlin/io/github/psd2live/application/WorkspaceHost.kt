@@ -1449,6 +1449,54 @@ internal class WorkspaceHost<V>(
     override fun modifierPlan(request: JsonObject) = captureQueries().modifierPlan(request)
     override fun modifierApplyPlan(id: String, scope: String) = captureQueries().modifierApplyPlan(id, scope)
 
+    fun availableModifierUpgrades(
+        store: io.github.psd2live.core.modifier.ModifierPluginStore = io.github.psd2live.core.modifier.ModifierPluginStore.shared,
+    ): List<ModifierUpgradeCandidate> {
+        val raw = runtime.read().runtime.capture?.document?.rigEdits?.modifierStack ?: return emptyList()
+        return WorkspaceModifierUpgrade.detect(io.github.psd2live.core.modifier.RigModifierStack.fromJson(raw), store)
+    }
+
+    suspend fun upgradeModifier(
+        instanceId: String,
+        targetVersion: String? = null,
+        expectedState: String? = null,
+        author: MutationAuthor = MutationAuthor.USER,
+    ): WorkspaceMutationResult {
+        val state = expectedState ?: runtime.capture().state
+        return applyDocumentEdits(
+            state = state,
+            summary = "Upgraded modifier $instanceId",
+            edits = listOf(
+                WorkspaceDocumentOperation(
+                    WorkspaceModifierUpgrade.OPERATION,
+                    buildJsonObject {
+                        put("instance_id", instanceId)
+                        targetVersion?.let { put("target_version", it) }
+                    },
+                ),
+            ),
+            author = author,
+        )
+    }
+
+    suspend fun upgradeAllModifiers(
+        expectedState: String? = null,
+        author: MutationAuthor = MutationAuthor.USER,
+    ): WorkspaceMutationResult {
+        val state = expectedState ?: runtime.capture().state
+        return applyDocumentEdits(
+            state = state,
+            summary = "Upgraded all modifiers",
+            edits = listOf(
+                WorkspaceDocumentOperation(
+                    WorkspaceModifierUpgrade.OPERATION,
+                    buildJsonObject { put("upgrade_all", true) },
+                ),
+            ),
+            author = author,
+        )
+    }
+
     override fun generatedOverrideIssues() = captureQueries().generatedOverrideIssues()
     override fun supersededEntryNotes() = captureQueries().supersededEntryNotes()
     override fun seeThroughNotes() = captureQueries().seeThroughNotes()

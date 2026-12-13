@@ -207,6 +207,7 @@ internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<R
                 validateEdit = { index, before, previousModel, candidate, model ->
                     val edit = edits[index]
                     try {
+                        if (edit.operation == WorkspaceModifierUpgrade.OPERATION) WorkspaceModifierUpgrade.validateUpgrade(before, candidate, model)
                         if (WorkspaceMaterialEdits.targetedPlacement(edit)) WorkspaceMaterialEdits.validatePlacement(edit, before, candidate, model)
                         else WorkspaceAssetLayerEdits.validatePlacement(edit, before, previousModel, candidate, model)
                     } catch (failure: Exception) {
@@ -340,7 +341,7 @@ internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<R
                            summary: String, edits: List<WorkspaceDocumentOperation>): WorkspaceMutationResult {
             val changed = if (!result.applied) emptyList() else edits.flatMap { edit ->
                 // Only strings name objects: physics_fit's target is a percent.
-                listOf("layer_id", "parameter_id", "target", "id", "path_id").mapNotNull { field ->
+                listOf("layer_id", "parameter_id", "target", "id", "path_id", "instance_id").mapNotNull { field ->
                     (edit.request[field] as? JsonPrimitive)?.takeIf { it.isString }?.content
                 }
             }.plus((before.document.deletedLayerIds - result.capture.document.deletedLayerIds) +

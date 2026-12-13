@@ -197,6 +197,10 @@ internal object WorkspaceModifierSchemas {
             ), setOf("group"))
             "modifier_remove", WorkspaceMouthArtwork.USE_OPENING -> s.obj(mapOf("id" to s.handle()))
             "modifier_apply" -> s.obj(mapOf("id" to s.handle(), "scope" to s.choices("prefix", "selected")), setOf("id"))
+            WorkspaceModifierUpgrade.OPERATION -> s.union(listOf(
+                s.obj(mapOf("instance_id" to s.handle(), "target_version" to s.handle()), setOf("instance_id")),
+                s.obj(mapOf("upgrade_all" to s.constant(true)), setOf("upgrade_all")),
+            ))
             else -> error("Unknown modifier operation $id")
         }
         fun contextual(schema: JsonObject): JsonObject {

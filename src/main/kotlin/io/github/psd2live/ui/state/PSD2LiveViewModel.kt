@@ -1860,6 +1860,10 @@ class PSD2LiveViewModel : AutoCloseable {
                               onComplete: (String?) -> Unit = {}) = modifiers.editModifier(operation, request, expectedState, onComplete)
     internal fun editModifiers(operations: List<io.github.psd2live.application.WorkspaceDocumentOperation>, expectedState: String? = modifierEditState(),
                                onComplete: (String?) -> Unit = {}) = modifiers.editModifiers(operations, expectedState, onComplete)
+    internal fun upgradeModifier(instanceId: String, targetVersion: String? = null, onComplete: (String?) -> Unit = {}) =
+        modifiers.upgradeModifier(instanceId, targetVersion, onComplete)
+    internal fun upgradeAllModifiers(onComplete: (String?) -> Unit = {}) =
+        modifiers.upgradeAllModifiers(onComplete)
 
     internal fun locateModifierContent(kind: String, id: String) {
         val model = _state.value.previewModel ?: return
