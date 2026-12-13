@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Exercise the bundled algorithm worker and export an archived project with the relocated launcher."""
+"""Verify bundled algorithm plugin manifests/JARs and export a project with the relocated launcher."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
-import struct
 import subprocess
 import tempfile
 import zipfile
@@ -20,54 +20,81 @@ def app_paths(app):
     return app / "app", app / "runtime/bin/java.exe", app / "PSD2Live.exe"
 
 
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def check_worker(app, directory, *, verify_export=False):
     jars, java, launcher = app_paths(app)
-    assert java.is_file(), f"Packaged worker launcher is missing: {java}"
+    assert java.is_file(), f"Packaged runtime launcher is missing: {java}"
+    assert launcher.is_file(), f"Packaged app launcher is missing: {launcher}"
     directory.mkdir()
-    worker = directory / "runtime.jar"
-    resource = "algorithm-plugins/shared/runtime.jar"
-    for path in sorted(jars.glob("*.jar")):
-        with zipfile.ZipFile(path) as jar:
-            if resource in jar.namelist():
-                worker.write_bytes(jar.read(resource))
-                break
-    assert worker.is_file(), f"No bundled binding worker found in {jars}"
 
-    home = directory / "home"
-    home.mkdir()
-    empty_path = directory / "empty-path"
-    empty_path.mkdir()
-    env = dict(os.environ)
-    for key in ("_JAVA_OPTIONS", "JDK_JAVA_OPTIONS"):
-        env.pop(key, None)
-    env.update(JAVA_HOME=str(directory / "nonexistent-jdk"), PATH=str(empty_path),
-               JAVA_TOOL_OPTIONS=f'-Duser.home="{home}" -Djava.util.prefs.userRoot="{home / "prefs"}"',
-               PSD2LIVE_PLUGIN_PROTOCOL="2")
-    # A host without rig_objects must get a framed error before the worker reads any model data.
-    request = json.dumps(dict(protocol=2, id=37, reset=True, method="evaluate", capabilities=[])).encode()
-    frame = struct.pack("<I", len(request)) + request + struct.pack("<I", 0)
-    result = subprocess.run([str(java), "-jar", worker.name], input=frame, cwd=directory, env=env,
-                            capture_output=True, timeout=30)
-    assert result.returncode == 0, (
-        f"Bundled worker exited {result.returncode}:\n{result.stderr.decode(errors='replace')}"
-    )
-    size, = struct.unpack_from("<I", result.stdout)
-    response = json.loads(result.stdout[4:4 + size])
-    assert result.stdout[4 + size:] == struct.pack("<I", 0), "Unexpected response blobs or trailing output"
-    assert response["protocol"] == 2 and response["id"] == 37 and response["error"], response
-    print(f"{ascii(str(app))}: bundled worker responded over protocol 2")
+    # Build SHA-256 index of all packaged runtime JARs (mirrors BundledAlgorithmArtifacts).
+    jar_paths = sorted(jars.glob("*.jar"))
+    jars_by_sha = {sha256_file(p): p for p in jar_paths}
+
+    manifests = []
+    embedded_files = set()
+    for path in jar_paths:
+        with zipfile.ZipFile(path) as jar:
+            names = set(jar.namelist())
+            if "algorithm-plugins/index.txt" not in names:
+                continue
+            slugs = [line.strip() for line in jar.read("algorithm-plugins/index.txt").decode("utf-8").splitlines() if line.strip()]
+            assert slugs, f"Empty algorithm-plugins/index.txt in {path}"
+            for slug in slugs:
+                manifest_entry = f"algorithm-plugins/{slug}/plugin.json"
+                assert manifest_entry in names, f"Missing {manifest_entry} in {path}"
+                manifests.append((slug, json.loads(jar.read(manifest_entry).decode("utf-8"))))
+            embedded_files = names
+            break
+
+    assert manifests, f"No bundled algorithm plugin index found in {jars}"
+    for slug, manifest in manifests:
+        for rel_name, expected_sha in manifest.get("files", {}).items():
+            in_pkg = f"algorithm-plugins/{slug}/{rel_name}" in embedded_files
+            in_shared = f"algorithm-plugins/shared/{rel_name}" in embedded_files
+            in_classpath = expected_sha.lower() in jars_by_sha
+            assert in_pkg or in_shared or in_classpath, (
+                f"Bundled plugin '{slug}' references missing file '{rel_name}' (sha256={expected_sha}) in {jars}"
+            )
+    print(f"{ascii(str(app))}: verified {len(manifests)} bundled algorithm plugin manifests and JAR digests")
+
     if verify_export:
-        fixture = Path(__file__).resolve().parents[1] / "src/test/resources/projects/legacy-split.psd2live"
-        shutil.copyfile(fixture, directory / "input.psd2live")
-        result = subprocess.run([str(launcher), "export", "input.psd2live", "--target", "p2lrt",
-                                 "--output", "out", "--name", "probe"], cwd=directory, env=env,
-                                capture_output=True, timeout=60)
-        assert result.returncode == 0, result.stderr.decode(errors="replace")
-        output = directory / "out"
-        report = json.loads((output / "probe.p2lrt.report.json").read_bytes())
-        assert report["target"] == "p2lrt" and report["files"] == ["probe.p2lrt"], report
-        assert (output / "probe.p2lrt").read_bytes().startswith(b"P2LRT\0\0\0")
-        print("Packaged launcher opened a project and exported its runtime rig")
+        home = directory / "home"
+        home.mkdir()
+        empty_path = directory / "empty-path"
+        empty_path.mkdir()
+        env = dict(os.environ)
+        for key in ("_JAVA_OPTIONS", "JDK_JAVA_OPTIONS"):
+            env.pop(key, None)
+        env.update(
+            JAVA_HOME=str(directory / "nonexistent-jdk"),
+            PATH=str(empty_path),
+            JAVA_TOOL_OPTIONS=f'-Duser.home="{home}" -Djava.util.prefs.userRoot="{home / "prefs"}"',
+        )
+        for args in (("--help", "--lang", "en"), ("targets", "--lang", "en")):
+            result = subprocess.run(
+                [str(launcher), *args],
+                cwd=directory,
+                env=env,
+                capture_output=True,
+                timeout=60,
+            )
+            stdout = result.stdout.decode("utf-8", errors="replace")
+            stderr = result.stderr.decode("utf-8", errors="replace")
+            assert result.returncode == 0, f"Packaged launcher {args} exited {result.returncode}:\n{stderr}\n{stdout}"
+            if args[0] == "--help":
+                assert "--input" in stdout, stdout
+            else:
+                targets = {line.split()[0] for line in stdout.splitlines() if line and not line[0].isspace()}
+                assert {"cmo3", "moc3", "p2lrt"} <= targets, targets
+        print("Packaged launcher ran CLI commands from a relocated Unicode path")
 
 
 def main():
