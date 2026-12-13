@@ -33,10 +33,15 @@ internal object ReleasedBindingCompatibility {
 
     fun supportsFittedMouthSource(reference: ModifierPluginReference) = reference == fittedMouth
 
+    private fun isHistoricalHair(reference: ModifierPluginReference): Boolean =
+        reference in historicalHair ||
+            // 1.0.68 shipped across multiple source builds before hair-part declared body/face requirements in 1.0.69.
+            reference.id == HAIR_PACKAGE_ID && reference.version == "1.0.68" && reference.dependencyDigests.isEmpty()
+
     fun matchesRequirements(reference: ModifierPluginReference, adapter: RigModifierDefinition,
                             algorithm: ModifierPluginAlgorithm): Boolean =
         adapter.requires == algorithm.requires ||
-            reference in historicalHair && adapter.type == "hair" &&
+            isHistoricalHair(reference) && adapter.type == "hair" &&
             algorithm.type == "$HAIR_PACKAGE_ID/part" && algorithm.requires == setOf("rig.scaffold") &&
             adapter.requires == setOf("rig.scaffold", "body/legacy", "face/legacy")
 

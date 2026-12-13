@@ -10,6 +10,7 @@ internal object ModifierApplyPlan {
         val prefix = if (scope == "selected") listOf(stack.instances[stack.index(id)]) else stack.instances.take(stack.index(id) + 1)
         val consumed = prefix.mapTo(HashSet()) { it.id }
         val remaining = stack.instances.filterNot { it.id in consumed }
+        val invalidConsumers = HashSet<String>()
         val dependencies = buildList<JsonObject> {
             for ((index, consumer) in stack.instances.withIndex()) {
                 if (!consumer.enabled) continue
@@ -18,9 +19,13 @@ internal object ModifierApplyPlan {
                     if ((provider in consumed) == (consumer.id in consumed)) return
                     add(buildJsonObject { put("provider", provider); put("consumer", consumer.id); put("reason", reason) })
                 }
-                definition.providers(consumer).forEach { (type, provider) -> edge(provider, "capability:$type") }
+                val explicitProviders = runCatching { definition.providers(consumer) }.getOrElse {
+                    invalidConsumers += consumer.id
+                    emptyMap()
+                }
+                explicitProviders.forEach { (type, provider) -> edge(provider, "capability:$type") }
                 for (required in definition.requires) for (target in consumer.targets) {
-                    val explicit = definition.providers(consumer)[required]
+                    val explicit = explicitProviders[required]
                     stack.instances.take(index).lastOrNull {
                         it.enabled && target in it.targets &&
                             (stack.appliedNodes[it.id]?.capability?.let { capability -> registry.provides(capability, required) }
@@ -47,9 +52,18 @@ internal object ModifierApplyPlan {
                     }
                 }
                 stack.appliedNodes[consumer.id]?.patchInputs.orEmpty().forEach { authoringInput(it.kind, it.id) }
-                val motions = definition.motionInputs(consumer)
+                val motions = runCatching { definition.motionInputs(consumer) }.getOrElse {
+                    invalidConsumers += consumer.id
+                    emptySet()
+                }
                 if (motions.isNotEmpty()) for (producer in stack.instances.take(index).filter { it.enabled }) {
-                    (stack.appliedNodes[producer.id]?.definition(producer) ?: registry.definitionOrNull(producer))?.motionOutputs?.invoke(producer)?.intersect(motions)?.forEach {
+                    val outputs = runCatching {
+                        (stack.appliedNodes[producer.id]?.definition(producer) ?: registry.definitionOrNull(producer))?.motionOutputs?.invoke(producer)
+                    }.getOrElse {
+                        invalidConsumers += producer.id
+                        null
+                    }
+                    outputs?.intersect(motions)?.forEach {
                         edge(producer.id, "motion:$it")
                     }
                 }
@@ -65,6 +79,7 @@ internal object ModifierApplyPlan {
                 val status = report?.get("status")?.jsonPrimitive?.contentOrNull
                 fun block(reason: String) { add(buildJsonObject { put("id", instance.id); put("reason", reason) }) }
                 if (status != "active") block(status ?: "missing_report")
+                else if (instance.id in invalidConsumers) block("error")
                 if (report?.get("override_issues")?.jsonArray.orEmpty().any {
                     it.jsonObject.getValue("kind").jsonPrimitive.content == "orphaned"
                 }) block("override_orphaned")

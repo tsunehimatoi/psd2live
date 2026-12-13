@@ -24,12 +24,51 @@ class ReleasedBindingCompatibilityTest {
             assertTrue(ReleasedBindingCompatibility.matchesRequirements(pin, adapter, manifest))
             assertFalse(ReleasedBindingCompatibility.matchesRequirements(pin.copy(digest = "0".repeat(64)), adapter, manifest))
             assertFalse(ReleasedBindingCompatibility.matchesRequirements(pin.copy(id = "example.hair"), adapter, manifest))
-            assertFalse(ReleasedBindingCompatibility.matchesRequirements(pin.copy(version = "1.0.68"), adapter, manifest))
+            assertTrue(ReleasedBindingCompatibility.matchesRequirements(pin.copy(version = "1.0.68"), adapter, manifest))
+            assertFalse(ReleasedBindingCompatibility.matchesRequirements(pin.copy(version = "1.0.68",
+                dependencyDigests = mapOf("example@1.0.0" to "0".repeat(64))), adapter, manifest))
+            assertFalse(ReleasedBindingCompatibility.matchesRequirements(pin.copy(version = "1.0.69"), adapter, manifest))
             val otherLock = pin.copy(dependencyDigests = mapOf("example@1.0.0" to "0".repeat(64)))
             assertFalse(ReleasedBindingCompatibility.matchesRequirements(otherLock, adapter, manifest))
             assertFalse(ReleasedBindingCompatibility.matchesRequirements(pin, adapter, manifest.copy(type = "${pin.id}/other")))
             assertFalse(ReleasedBindingCompatibility.matchesRequirements(pin, adapter, manifest.copy(requires = emptySet())))
             assertFalse(ReleasedBindingCompatibility.matchesRequirements(pin, adapter.copy(requires = setOf("rig.scaffold", "other")), manifest))
+        }
+    }
+
+    @Test fun everyBuiltinPluginMatchesItsNativeSourceAdapterContract() {
+        val captured = BuiltinModifierPlugins.definitions(null)
+        val bundledPackages = BuiltinModifierPlugins.entries.map { entry ->
+            val artifact = requireNotNull(entry.artifact) { "Missing bundled artifact for ${entry.reference}" }
+            InstalledModifierPlugin(artifact.manifest, entry.reference, java.nio.file.Path.of("."), enabled = true)
+        }
+        val catalogDefinitions = ModifierPluginCatalog.definitions(
+            captured = captured,
+            references = bundledPackages.mapTo(HashSet()) { it.reference },
+            overlayPackages = bundledPackages,
+        )
+        assertTrue(catalogDefinitions.isNotEmpty())
+        for (definition in catalogDefinitions) {
+            val probe = RigModifierInstance("probe", definition.type, definition.version,
+                listOf(ModifierTarget("mesh", "probe")), plugin = definition.pluginReference)
+            try {
+                definition.providers(probe)
+            } catch (e: IllegalArgumentException) {
+                if (e.message?.startsWith("Source adapter contract mismatch:") == true) {
+                    throw AssertionError(e.message, e)
+                }
+            } catch (_: NoSuchElementException) {
+                // Missing config keys (e.g. scaffold) occur only after native(...) contract validation succeeds.
+            }
+        }
+        for (entry in BuiltinModifierPlugins.entries) {
+            val artifact = requireNotNull(entry.artifact)
+            val adapter = entry.definition
+            val algorithm = artifact.manifest.algorithms.single { it.version == adapter.version && adapter.type in it.aliases }
+            assertEquals(adapter.requires, algorithm.requires, "requires mismatch for ${adapter.type} (${entry.reference})")
+            assertEquals(adapter.provides, algorithm.provides, "provides mismatch for ${adapter.type} (${entry.reference})")
+            assertEquals(adapter.exclusiveFamily, algorithm.exclusiveFamily, "exclusiveFamily mismatch for ${adapter.type} (${entry.reference})")
+            assertEquals(adapter.composableKinds, algorithm.composableKinds, "composableKinds mismatch for ${adapter.type} (${entry.reference})")
         }
     }
 

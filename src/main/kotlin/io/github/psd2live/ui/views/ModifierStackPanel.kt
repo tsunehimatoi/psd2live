@@ -252,7 +252,9 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                                             ?: ModifierPluginCatalog.algorithm(selected.type))?.second
                                         alg != null && (alg.creates.isNotEmpty() || alg.modifies.isNotEmpty())
                                     }
-                                    val hasDeps = RigLegacyBindings.find(selected.type)?.let { RigLegacyBindings.providers(selected).isNotEmpty() } == true
+                                    val hasDeps = RigLegacyBindings.find(selected.type)?.let {
+                                        runCatching { RigLegacyBindings.providers(selected) }.getOrDefault(emptyMap()).isNotEmpty()
+                                    } == true
                                     if (hasBehavior || hasDeps) {
                                         RememberedModifierSection(
                                             stateKey = "${selected.id}:behavior",
@@ -268,8 +270,11 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                                         if (applySelectedOnly) 0 else 1, { applySelectedOnly = it == 0 })
                                     if (applySelectedOnly) InspectorHint(tr("modifier.apply.selectedHint"))
                                     val applyPlan = remember(stack, selected.id, reports, applySelectedOnly) {
-                                        ModifierApplyPlan.prepare(stack, selected.id, reports, scope = if (applySelectedOnly) "selected" else "prefix")
+                                        runCatching {
+                                            ModifierApplyPlan.prepare(stack, selected.id, reports, scope = if (applySelectedOnly) "selected" else "prefix")
+                                        }.getOrNull()
                                     }
+                                    if (applyPlan != null) {
                                     fun planNames(field: String) = applyPlan.getValue(field).jsonArray.joinToString { value ->
                                         val id = value.jsonPrimitive.content
                                         stack.instances.firstOrNull { it.id == id }?.let { "${modifierName(it.type)} ($id)" } ?: id
@@ -314,6 +319,10 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                                         height = 24.dp,
                                         modifier = Modifier.fillMaxWidth(),
                                     )
+                                    } else {
+                                        Text(tr("modifier.apply.blocked"),
+                                            style = LocalToolTypography.current.caption, color = colors.textPrimary)
+                                    }
                                 }
                                 3 -> ModifierInfoTab(selected, stack, reports, report, status)
                             }
@@ -532,7 +541,7 @@ private fun ModifierInfoTab(
 private fun ModifierDependencies(instance: RigModifierInstance, stack: RigModifierStack, enabled: Boolean, vm: PSD2LiveViewModel) {
     val spec = RigLegacyBindings.find(instance.type) ?: return
     val capabilities = stack.appliedCapabilities + stack.instances.take(stack.index(instance.id)).map { it.capability() }
-    val providers = RigLegacyBindings.providers(instance)
+    val providers = runCatching { RigLegacyBindings.providers(instance) }.getOrElse { return }
     for ((type, selected) in providers) {
         val candidates = capabilities.filter { cap -> RigModifierAlgorithms.registry.provides(cap, type) && cap.id != null && instance.targets.all { it in cap.targets } &&
             (type == RigSourceModifiers.SCAFFOLD || cap.config["scaffold"] == instance.config["scaffold"]) }

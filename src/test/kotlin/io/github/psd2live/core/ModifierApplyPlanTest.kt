@@ -93,4 +93,20 @@ class ModifierApplyPlanTest {
         val withCorrection = stack.copy(overrides = mapOf("b" to listOf(buildJsonObject { put("op", "generated_override") })))
         assertFailsWith<IllegalArgumentException> { engine.applyThrough(input, withCorrection, "a") }
     }
+
+    @Test fun providerContractFailureBlocksApplyWithoutCrashingPlan() {
+        val broken = definition("broken").copy(providers = {
+            throw IllegalArgumentException("Source adapter contract mismatch: hair (builtin.68616972.v1@1.0.68)")
+        })
+        val brokenRegistry = RigModifierRegistry(listOf(definition("base"), broken))
+        val brokenStack = RigModifierStack(listOf(entry("a", "base"), entry("bad", "broken")))
+        val activeReports = brokenStack.instances.associate { it.id to buildJsonObject {
+            put("status", "active"); putJsonArray("override_issues") {}
+        } }
+        val plan = ModifierApplyPlan.prepare(brokenStack, "a", activeReports, brokenRegistry)
+        assertFalse(plan.getValue("can_apply").jsonPrimitive.boolean)
+        val blocker = plan.getValue("blockers").jsonArray.single().jsonObject
+        assertEquals("bad", blocker.getValue("id").jsonPrimitive.content)
+        assertEquals("error", blocker.getValue("reason").jsonPrimitive.content)
+    }
 }
