@@ -30,6 +30,9 @@ import io.github.psd2live.ui.state.ModifierConflictSeverity
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.theme.*
 import kotlinx.serialization.json.*
+import io.github.psd2live.ui.views.texture.FloatingMenuDivider
+import io.github.psd2live.ui.views.texture.FloatingMenuRow
+import io.github.psd2live.ui.views.tooloptions.GlidingColumn
 import io.github.psd2live.rig.model.ParameterGroupId
 import io.github.psd2live.rig.model.ParameterNode
 
@@ -38,6 +41,7 @@ import io.github.psd2live.rig.model.ParameterNode
 internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, JsonObject>, vm: PSD2LiveViewModel,
     ordering: Boolean, enabled: Boolean, selectedId: String?,
     upgradesById: Map<String, ModifierUpgradeCandidate> = emptyMap(),
+    onRequestApply: (String) -> Unit = {},
     onSelect: (String) -> Unit) {
     val colors = LocalToolColors.current
     val typography = LocalToolTypography.current
@@ -213,6 +217,14 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                                         }
                                     }
                                     .hoverable(interaction)
+                                    .onPointerEvent(PointerEventType.Press) { event ->
+                                        if (event.button == PointerButton.Secondary && enabled) {
+                                            onSelect(instance.id)
+                                            menuOffset = event.changes.firstOrNull()?.position ?: Offset.Zero
+                                            menu = instance.id
+                                            event.changes.firstOrNull()?.consume()
+                                        }
+                                    }
                                     .handCursor()
                                     .clickable(interactionSource = interaction, indication = null) {
                                         if (drag.suppressClick) drag.suppressClick = false else onSelect(instance.id)
@@ -356,6 +368,42 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                                 if (instance.id !in stack.appliedNodes) ParameterDragHandle({ position, row -> startDrag(layout, position, row) }, rowCoords)
                                 CompactIconButton({ vm.editModifier("modifier_remove", buildJsonObject { put("id", instance.id) }) },
                                     enabled = enabled && instance.id !in stack.appliedNodes, tooltip = tr("modifier.remove"), size = 20.dp) { IconClose() }
+                            }
+                            if (menu == instance.id) {
+                                val isApplied = instance.id in stack.appliedNodes
+                                PressMenu(expanded = true, press = menuOffset, onDismissRequest = { menu = null }) {
+                                    GlidingColumn(Modifier.width(IntrinsicSize.Max), if (isApplied) 1 else 3, highlights = { true }) { rowIndex ->
+                                        when (rowIndex) {
+                                            0 -> FloatingMenuRow(
+                                                label = tr(if (isApplied) "modifier.apply.mergeToBase" else "modifier.apply.menu"),
+                                                onClick = { menu = null; onRequestApply(instance.id) },
+                                                enabled = enabled && (isApplied || instance.enabled),
+                                            )
+                                            1 -> FloatingMenuRow(
+                                                label = tr(if (instance.enabled) "modifier.disable" else "modifier.enable"),
+                                                onClick = {
+                                                    menu = null
+                                                    vm.editModifier("modifier_enable", buildJsonObject {
+                                                        put("id", instance.id); put("enabled", !instance.enabled)
+                                                    })
+                                                },
+                                                enabled = enabled,
+                                            )
+                                            else -> {
+                                                FloatingMenuDivider()
+                                                FloatingMenuRow(
+                                                    label = tr("modifier.remove"),
+                                                    onClick = {
+                                                        menu = null
+                                                        vm.editModifier("modifier_remove", buildJsonObject { put("id", instance.id) })
+                                                    },
+                                                    enabled = enabled,
+                                                    danger = true,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

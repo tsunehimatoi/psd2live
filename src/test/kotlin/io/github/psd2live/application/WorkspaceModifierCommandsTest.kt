@@ -2148,4 +2148,26 @@ class WorkspaceModifierCommandsTest {
         f.edit("modifier_apply", id("body"))
         assertEquals(RigIrCompiler.compile(before.model), RigIrCompiler.compile(f.now.model))
     }
+
+    @Test fun applyingPrefixWithStandardParametersKeepsDownstreamSimulationFingerprintValid(): Unit = runBlocking<Unit> {
+        val f = fixture()
+        f.edit("modifier_add", add(f, RigSourceModifiers.SCAFFOLD, JsonObject(emptyMap()), "structure"))
+        f.edit("modifier_add", add(f, RigBodyModifier.TYPE, body("structure"), "body"))
+        val source = RigSimEdit("template", "Simulation", SimKind.CLOTH, listOf(f.target.id), blendShapes = false)
+        val upstream = requireNotNull(f.now.model.rig.modifierOutput)
+        val count = f.now.model.rig.puppet.drawables.single().mesh!!.vertexCount
+        val axis = SimBakedAxis("Mode", floatArrayOf(-1f, 0f, 1f), mapOf(f.target.id to listOf(
+            FloatArray(count * 2) { if (it % 2 == 0) -.25f else 0f }, FloatArray(count * 2),
+            FloatArray(count * 2) { if (it % 2 == 0) .25f else 0f })))
+        val baked = source.copy(bake = SimBakeResult(SimBake.fingerprint(upstream, source), mapOf(f.target.id to count),
+            emptyList(), listOf(SimBakedMode(axis, .25f, 1f)), physics = physics().copy(outputs = listOf(PhysicsOutput("Mode")))))
+        f.edit("modifier_add", add(f, "simulation", baked.toJson(), "cloth"))
+        val expected = RigIrCompiler.compile(f.now.model)
+        assertTrue(expected.parameterRoles.any { it.role == "Breath" })
+        f.edit("modifier_apply", id("body"))
+        assertEquals(listOf("cloth"), stack(f).instances.map { it.id })
+        assertEquals(ModifierStatus.ACTIVE, f.now.model.modifierEvaluation!!.entries.single().status)
+        assertEquals(expected, RigIrCompiler.compile(f.now.model))
+        assertEquals(expected, RigIrCompiler.compile(f.builder.build(f.now.document)))
+    }
 }

@@ -76,10 +76,10 @@ internal object RigIrCompiler {
             }
         val motions = clips(rig, config, emptyList(), available, generatePresets = false, meshOnly = meshOnly)
         val authored = RigIrMapper.toIr(rig.puppet, physics = Physics(groups, config.rigEdits.physicsFps.toFloat()),
-            clips = motions, parameterRoles = authoredRoles(rig, config, available)).copy(
+            clips = motions, parameterRoles = rig.authoredParameterRoles.filter { role -> role.parameters.all { it in available } }).copy(
             restPose = (if (meshOnly) legacyMouthRest(config) else emptyMap()) + rig.authoredRestPose.filterKeys { it in available },
         )
-        return assemble(analysis, atlas, rig, config, authored, meshOnly, tileArt, simulations = false)
+        return assemble(analysis, atlas, rig, config, authored, meshOnly, tileArt, simulations = false, includeExpressions = false)
     }
 
     private fun authoredMeshOnly(config: PipelineConfig): Boolean {
@@ -115,7 +115,8 @@ internal object RigIrCompiler {
     }
 
     private fun assemble(analysis: PipelineAnalysis, atlas: PackedAtlas, rig: BuiltRig, config: PipelineConfig,
-                         base: RigIR, meshOnly: Boolean, tileArt: Boolean, simulations: Boolean): RigIR {
+                         base: RigIR, meshOnly: Boolean, tileArt: Boolean, simulations: Boolean,
+                         includeExpressions: Boolean = true): RigIR {
         val puppet = rig.puppet
         return base.copy(
             textures = base.textures.copy(
@@ -126,7 +127,7 @@ internal object RigIrCompiler {
                 } else if (config.rigEdits.modifierStack != null) rig.modifierRasterAssets else emptyList(),
             ),
             advanced = advanced(rig, config, base, simulations).copy(
-                expressions = if (meshOnly) emptyList() else RuntimeExtras.expressions(config.rigEdits, parameterIds(rig)),
+                expressions = if (meshOnly || !includeExpressions) emptyList() else RuntimeExtras.expressions(config.rigEdits, parameterIds(rig)),
                 hitAreas = RuntimeExtras.hitAreas(puppet, analysis, rig.layerIdByDrawableId),
                 pose = if (meshOnly) null else RuntimeExtras.pose(config.rigEdits, puppet.parts.mapTo(HashSet()) { it.id.raw }),
             ),

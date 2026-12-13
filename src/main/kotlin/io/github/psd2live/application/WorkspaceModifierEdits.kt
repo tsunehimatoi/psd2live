@@ -219,9 +219,11 @@ internal object WorkspaceModifierEdits {
     private fun applySelected(document: WorkspaceDocument, model: RigPreviewModel, stack: RigModifierStack,
                               id: String, work: WorkspaceRasterWork): WorkspaceDocument {
         work.progress(.1f, "Materializing selected modifier")
-        val next = ModifierPluginWorkers.openSession().use { session ->
-            RigModifierAlgorithms.evaluator(RigModifierSource.of(model), stack, workerSession = session)
-                .applySelected(RigModifierPipeline.input(model), stack, id, work::checkpoint)
+        val next = ModifierPluginStore.shared.withArchivedBundles(stack.runtimePluginReferences()) {
+            ModifierPluginWorkers.openSession().use { session ->
+                RigModifierAlgorithms.evaluator(RigModifierSource.of(model), stack, workerSession = session)
+                    .applySelected(RigModifierPipeline.input(model), stack, id, work::checkpoint)
+            }
         }
         val candidate = document.copy(rigEdits = document.rigEdits.copy(modifierStack = next.toJson()))
         work.progress(.7f, "Verifying applied content and downstream dependencies")
@@ -236,9 +238,11 @@ internal object WorkspaceModifierEdits {
                             id: String, work: WorkspaceRasterWork): WorkspaceDocument {
         work.progress(.1f, "Evaluating modifier prefix")
         val input = RigModifierPipeline.input(model)
-        val applied = ModifierPluginWorkers.openSession().use { session ->
-            RigModifierAlgorithms.evaluator(RigModifierSource.of(model), stack, workerSession = session)
-                .applyThrough(input, stack, id, work::checkpoint)
+        val applied = ModifierPluginStore.shared.withArchivedBundles(stack.runtimePluginReferences()) {
+            ModifierPluginWorkers.openSession().use { session ->
+                RigModifierAlgorithms.evaluator(RigModifierSource.of(model), stack, workerSession = session)
+                    .applyThrough(input, stack, id, work::checkpoint)
+            }
         }
         val consumed = stack.instances.take(stack.index(id) + 1)
         val materializedNodes = consumed.mapNotNull { stack.appliedNodes[it.id] }
@@ -303,7 +307,11 @@ internal object WorkspaceModifierEdits {
                     field.isAccessible = true
                     field.get(actual) != field.get(expected)
                 }.joinToString { it.name }
-            "Applying modifiers would change the current result ($fields)"
+            val failures = rebuilt.modifierEvaluation?.entries.orEmpty()
+                .filter { it.instance.enabled && it.status != ModifierStatus.ACTIVE }
+                .joinToString("; ") { "${it.instance.id}: ${it.error ?: it.status}" }
+            if (failures.isNotEmpty()) "Applying modifiers would change the current result ($fields; $failures)"
+            else "Applying modifiers would change the current result ($fields)"
         }
         return candidate
     }

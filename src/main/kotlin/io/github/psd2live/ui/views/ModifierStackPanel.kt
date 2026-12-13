@@ -1,9 +1,14 @@
 package io.github.psd2live.ui.views
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.window.Dialog
 import io.github.psd2live.ui.views.texture.FloatingMenuRow
 import io.github.psd2live.ui.views.texture.FloatingMenuSection
 import io.github.psd2live.ui.views.texture.FloatingMenuDivider
@@ -90,7 +95,7 @@ internal fun contentName(state: PSD2LiveState, kind: String, id: String): String
     }
 }
 
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
     val stack = remember(state.rigEdits.modifierStack) { RigModifierStack.fromJson(requireNotNull(state.rigEdits.modifierStack)) }
@@ -102,13 +107,30 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
     val colors = LocalToolColors.current
     var selectedId by remember { mutableStateOf<String?>(null) }
     var page by remember { mutableIntStateOf(0) }
-    var applySelectedOnly by rememberSaveable { mutableStateOf(true) }
     var editOrder by rememberSaveable { mutableStateOf(false) }
     var updatingCodeFor by remember { mutableStateOf<RigModifierInstance?>(null) }
+    var applyingTargetId by remember { mutableStateOf<String?>(null) }
     val selected = stack.instances.firstOrNull { it.id == selectedId } ?: stack.instances.firstOrNull()
     val enabled = !state.isBusy && !state.workspaceEditBusy && !state.editorDraftBusy
     var listRatio by rememberSaveable { mutableFloatStateOf(0.38f) }
     val density = LocalDensity.current
+    fun executeApply(targetId: String, scope: String) {
+        vm.editModifier("modifier_apply", buildJsonObject {
+            put("id", targetId)
+            put("scope", scope)
+        })
+    }
+    fun requestApply(targetId: String) {
+        val index = stack.instances.indexOfFirst { it.id == targetId }
+        if (index < 0) return
+        val plan = runCatching { ModifierApplyPlan.prepare(stack, targetId, reports, scope = "prefix") }.getOrNull()
+        val canDirectApply = index == 0 &&
+            plan != null &&
+            plan.getValue("can_apply").jsonPrimitive.boolean &&
+            plan.getValue("fixed_conflicts").jsonPrimitive.int == 0 &&
+            plan.getValue("disabled").jsonArray.isEmpty()
+        if (canDirectApply) executeApply(targetId, "prefix") else applyingTargetId = targetId
+    }
     Column(Modifier.fillMaxSize()) {
         val labels = listOf(tr("modifier.add"), tr("modifier.switch"))
         PanelToolbar(labels = labels, iconCount = 2) { labelsShown ->
@@ -137,7 +159,8 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
             Row(Modifier.fillMaxSize()) {
             Column(Modifier.weight(listRatio.coerceIn(minimum, maximum)).fillMaxHeight()) {
                 CompactTabBar(listOf(tr("modifier.mode.settings"), tr("modifier.mode.ordering")), if (editOrder) 1 else 0, { editOrder = it == 1 })
-                ModifierStackList(stack, reports, vm, editOrder, enabled, selected?.id, upgradesById) { selectedId = it; page = 0 }
+                ModifierStackList(stack, reports, vm, editOrder, enabled, selected?.id, upgradesById,
+                    onRequestApply = { requestApply(it) }) { selectedId = it; page = 0 }
             }
             Box(Modifier.panelDivider(horizontal = true) { delta ->
                 listRatio = (listRatio.coerceIn(minimum, maximum) + delta / extent).coerceIn(minimum, maximum)
@@ -164,6 +187,58 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                     val foldController = remember(selected.id) { ModifierFoldController() }
                     val report = reports[selected.id]
                     val status = report?.get("status")?.jsonPrimitive?.content ?: "loading"
+                    val isAppliedNode = selected.id in stack.appliedNodes
+                    val selectedName = selected.config["name"]?.jsonPrimitive?.contentOrNull ?: modifierName(selected.type)
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(28.dp)
+                            .background(colors.panelElevated)
+                            .padding(horizontal = Spacing.Margin),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.Gap),
+                    ) {
+                        Text(
+                            text = if (isAppliedNode) tr("modifier.applied.name", selectedName) else selectedName,
+                            style = LocalToolTypography.current.body.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (status != "active") {
+                            ModifierStatusBadge(status)
+                        }
+                        val applyLabel = tr(if (isAppliedNode) "modifier.apply.mergeToBase" else "modifier.apply.action")
+                        val applyTooltip = tr(if (isAppliedNode) "modifier.apply.mergeToBase.tooltip" else "modifier.apply.tooltip")
+                        TooltipArea(
+                            tooltip = {
+                                Surface(
+                                    color = colors.panelElevated,
+                                    shape = RoundedCornerShape(Corners.Control),
+                                    border = BorderStroke(1.dp, colors.border),
+                                    elevation = 4.dp,
+                                ) {
+                                    Text(
+                                        text = applyTooltip,
+                                        style = LocalToolTypography.current.caption,
+                                        color = colors.textPrimary,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                                    )
+                                }
+                            },
+                            delayMillis = Motion.TooltipDelay,
+                        ) {
+                            CompactButton(
+                                text = applyLabel,
+                                onClick = { requestApply(selected.id) },
+                                enabled = enabled && (isAppliedNode || selected.enabled),
+                                height = 20.dp,
+                            )
+                        }
+                    }
+                    Divider(color = colors.divider, thickness = 1.dp)
 
                     Row(
                         modifier = Modifier.fillMaxWidth().background(colors.panelElevated),
@@ -219,13 +294,22 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                             }
                             when (page) {
                                 0 -> {
-                                    if (selected.id in stack.appliedNodes) InspectorHint(tr(if (selected.type == ModifierAuthorEdits.TYPE)
-                                        "modifier.authorEdits.hint" else "modifier.applied.hint")) else {
-                                    ModifierSourceValues(selected, state, enabled, vm) { updatingCodeFor = it }
-                                    ModifierModulePhysicsValues(selected, report, state, enabled, vm)
-                                    ModifierNativeValues(selected.type, selected.config, state, enabled, vm, instanceId = selected.id) { config, captured, done ->
-                                        vm.editModifier("modifier_update", buildJsonObject { put("id", selected.id); put("type", selected.type); put("config", config) }, captured, done)
-                                    }
+                                    if (isAppliedNode) {
+                                        InspectorHint(tr(if (selected.type == ModifierAuthorEdits.TYPE)
+                                            "modifier.authorEdits.hint" else "modifier.applied.hint"))
+                                        CompactButton(
+                                            text = tr("modifier.apply.mergeToBase"),
+                                            onClick = { requestApply(selected.id) },
+                                            enabled = enabled,
+                                            height = 24.dp,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    } else {
+                                        ModifierSourceValues(selected, state, enabled, vm) { updatingCodeFor = it }
+                                        ModifierModulePhysicsValues(selected, report, state, enabled, vm)
+                                        ModifierNativeValues(selected.type, selected.config, state, enabled, vm, instanceId = selected.id) { config, captured, done ->
+                                            vm.editModifier("modifier_update", buildJsonObject { put("id", selected.id); put("type", selected.type); put("config", config) }, captured, done)
+                                        }
                                     }
                                 }
                                 1 -> {
@@ -292,63 +376,6 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                                         }
                                     }
                                     report?.let { ModifierContributions(it, state, vm) }
-                                    CompactTabBar(listOf(tr("modifier.apply.selected"), tr("modifier.apply")),
-                                        if (applySelectedOnly) 0 else 1, { applySelectedOnly = it == 0 })
-                                    if (applySelectedOnly) InspectorHint(tr("modifier.apply.selectedHint"))
-                                    val applyPlan = remember(stack, selected.id, reports, applySelectedOnly) {
-                                        runCatching {
-                                            ModifierApplyPlan.prepare(stack, selected.id, reports, scope = if (applySelectedOnly) "selected" else "prefix")
-                                        }.getOrNull()
-                                    }
-                                    if (applyPlan != null) {
-                                    fun planNames(field: String) = applyPlan.getValue(field).jsonArray.joinToString { value ->
-                                        val id = value.jsonPrimitive.content
-                                        stack.instances.firstOrNull { it.id == id }?.let { "${modifierName(it.type)} ($id)" } ?: id
-                                    }.ifEmpty { "—" }
-                                    Text(tr("modifier.apply.scope", planNames("materialized"), planNames("disabled"), planNames("retained")),
-                                        style = LocalToolTypography.current.caption, color = colors.textPrimary)
-                                    Text(tr("modifier.apply.corrections", applyPlan.getValue("baked_overrides").jsonPrimitive.int,
-                                        applyPlan.getValue("dormant_overrides").jsonPrimitive.int),
-                                        style = LocalToolTypography.current.caption, color = colors.textPrimary)
-                                    for (edge in applyPlan.getValue("dependencies").jsonArray) {
-                                        val dependency = edge.jsonObject
-                                        Text("${dependency.getValue("provider").jsonPrimitive.content} → ${dependency.getValue("consumer").jsonPrimitive.content}",
-                                            style = LocalToolTypography.current.caption, color = colors.textPrimary)
-                                    }
-                                    val canApply = applyPlan.getValue("can_apply").jsonPrimitive.boolean
-                                    if (applyPlan.getValue("fixed_conflicts").jsonPrimitive.int > 0) Text(tr("modifier.apply.fixedConflicts"),
-                                        style = LocalToolTypography.current.caption, color = colors.textPrimary)
-                                    if (!canApply) Text(tr("modifier.apply.blocked"),
-                                        style = LocalToolTypography.current.caption, color = colors.textPrimary)
-                                    for (value in applyPlan.getValue("blockers").jsonArray) {
-                                        val blocker = value.jsonObject
-                                        val blockedId = blocker.getValue("id").jsonPrimitive.content
-                                        val reason = blocker.getValue("reason").jsonPrimitive.content
-                                        val label = stack.instances.firstOrNull { it.id == blockedId }?.let {
-                                            "${modifierName(it.type)} ($blockedId)"
-                                        } ?: blockedId
-                                        val explanation = when (reason) {
-                                            "already_applied", "override_orphaned" -> tr("modifier.apply.$reason")
-                                            "missing_report" -> tr("modifier.status.loading")
-                                            else -> tr("modifier.status.$reason")
-                                        }
-                                        CompactButton(tr("modifier.apply.inspect", label, explanation),
-                                            { selectedId = blockedId; page = 0 }, height = 24.dp,
-                                            modifier = Modifier.fillMaxWidth())
-                                    }
-                                    CompactButton(
-                                        tr(if (applySelectedOnly) "modifier.apply.selected" else "modifier.apply"),
-                                        { vm.editModifier("modifier_apply", buildJsonObject {
-                                            put("id", selected.id); put("scope", if (applySelectedOnly) "selected" else "prefix")
-                                        }) },
-                                        enabled = enabled && canApply,
-                                        height = 24.dp,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                    } else {
-                                        Text(tr("modifier.apply.blocked"),
-                                            style = LocalToolTypography.current.caption, color = colors.textPrimary)
-                                    }
                                 }
                                 3 -> ModifierInfoTab(selected, stack, reports, report, status)
                             }
@@ -361,7 +388,187 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
     updatingCodeFor?.let { target ->
         ModifierCodeUpdateDialog(target, stack, state, vm) { updatingCodeFor = null }
     }
+    applyingTargetId?.let { targetId ->
+        val target = stack.instances.firstOrNull { it.id == targetId }
+        if (target == null) {
+            applyingTargetId = null
+        } else {
+            ModifierApplyDialog(
+                target = target,
+                stack = stack,
+                reports = reports,
+                enabled = enabled,
+                onInspectBlocker = { blockedId ->
+                    applyingTargetId = null
+                    selectedId = blockedId
+                    page = 0
+                },
+                onApply = { scope ->
+                    applyingTargetId = null
+                    executeApply(target.id, scope)
+                },
+                onDismiss = { applyingTargetId = null },
+            )
+        }
+    }
 }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ModifierApplyDialog(
+    target: RigModifierInstance,
+    stack: RigModifierStack,
+    reports: Map<String, JsonObject>,
+    enabled: Boolean,
+    onInspectBlocker: (String) -> Unit,
+    onApply: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = LocalToolColors.current
+    val typography = LocalToolTypography.current
+    val index = remember(stack, target.id) { stack.instances.indexOfFirst { it.id == target.id } }
+    if (index < 0) {
+        onDismiss()
+        return
+    }
+    val targetName = target.config["name"]?.jsonPrimitive?.contentOrNull ?: modifierName(target.type)
+    val prefixPlan = remember(stack, target.id, reports) {
+        runCatching { ModifierApplyPlan.prepare(stack, target.id, reports, scope = "prefix") }.getOrNull()
+    }
+    val canOfferFreezeOnly = index > 0 && target.id !in stack.appliedNodes && target.enabled
+    val selectedPlan = remember(stack, target.id, reports, canOfferFreezeOnly) {
+        if (!canOfferFreezeOnly) null
+        else runCatching { ModifierApplyPlan.prepare(stack, target.id, reports, scope = "selected") }.getOrNull()
+    }
+    val canApplyPrefix = prefixPlan?.get("can_apply")?.jsonPrimitive?.boolean == true
+    val canApplySelected = selectedPlan?.get("can_apply")?.jsonPrimitive?.boolean == true
+    fun instanceLabel(id: String): String {
+        val inst = stack.instances.firstOrNull { it.id == id } ?: return id
+        return inst.config["name"]?.jsonPrimitive?.contentOrNull ?: modifierName(inst.type)
+    }
+    val materialized = prefixPlan?.get("materialized")?.jsonArray.orEmpty().map { instanceLabel(it.jsonPrimitive.content) }
+    val disabled = prefixPlan?.get("disabled")?.jsonArray.orEmpty().map { instanceLabel(it.jsonPrimitive.content) }
+    val retainedCount = prefixPlan?.get("retained")?.jsonArray?.size ?: 0
+    val bakedOverrides = prefixPlan?.get("baked_overrides")?.jsonPrimitive?.int ?: 0
+    val dormantOverrides = prefixPlan?.get("dormant_overrides")?.jsonPrimitive?.int ?: 0
+    val fixedConflicts = prefixPlan?.get("fixed_conflicts")?.jsonPrimitive?.int ?: 0
+    val blockers = prefixPlan?.get("blockers")?.jsonArray.orEmpty()
+
+    Dialog(onDismissRequest = onDismiss) {
+        ModalPanel(
+            modifier = Modifier.width(420.dp),
+            title = tr("modifier.apply.dialog.title"),
+            subtitle = targetName,
+            onDismiss = onDismiss,
+            tone = if (!canApplyPrefix) ModalTone.WARNING else ModalTone.NONE,
+            onConfirm = if (enabled && canApplyPrefix) {
+                { onApply("prefix") }
+            } else null,
+            footerStart = if (canOfferFreezeOnly) {
+                {
+                    TooltipArea(
+                        tooltip = {
+                            Surface(
+                                color = colors.panelElevated,
+                                shape = RoundedCornerShape(Corners.Control),
+                                border = BorderStroke(1.dp, colors.border),
+                                elevation = 4.dp,
+                            ) {
+                                Text(
+                                    text = tr("modifier.apply.selectedHint"),
+                                    style = typography.caption,
+                                    color = colors.textPrimary,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                                )
+                            }
+                        },
+                        delayMillis = Motion.TooltipDelay,
+                    ) {
+                        CompactButton(
+                            text = tr("modifier.apply.freezeOnly"),
+                            onClick = { onApply("selected") },
+                            enabled = enabled && canApplySelected,
+                        )
+                    }
+                }
+            } else null,
+            footer = {
+                CompactButton(
+                    text = tr("action.cancel"),
+                    onClick = onDismiss,
+                )
+                CompactButton(
+                    text = if (index > 0) tr("modifier.apply.confirmPrefix", index + 1) else tr("modifier.apply.confirm"),
+                    onClick = { onApply("prefix") },
+                    enabled = enabled && canApplyPrefix,
+                    isPrimary = true,
+                )
+            },
+        ) {
+            Text(
+                text = if (index > 0) tr("modifier.apply.dialog.descPrefix", targetName, index)
+                else tr("modifier.apply.dialog.descSingle", targetName),
+                style = typography.caption,
+                color = colors.textPrimary,
+            )
+            if (prefixPlan != null) {
+                ModifierCard {
+                    if (materialized.isNotEmpty()) {
+                        Text(
+                            text = tr("modifier.apply.dialog.bakeList", materialized.joinToString("、")),
+                            style = typography.caption,
+                            color = colors.textPrimary,
+                        )
+                    }
+                    if (disabled.isNotEmpty()) {
+                        Text(
+                            text = tr("modifier.apply.dialog.disabledList", disabled.joinToString("、")),
+                            style = typography.caption,
+                            color = colors.textMuted,
+                        )
+                    }
+                    if (retainedCount > 0) {
+                        Text(
+                            text = tr("modifier.apply.dialog.retainedCount", retainedCount),
+                            style = typography.caption,
+                            color = colors.textMuted,
+                        )
+                    }
+                    if (bakedOverrides > 0 || dormantOverrides > 0) {
+                        Text(
+                            text = tr("modifier.apply.corrections", bakedOverrides, dormantOverrides),
+                            style = typography.caption,
+                            color = colors.textMuted,
+                        )
+                    }
+                }
+            }
+            if (fixedConflicts > 0) {
+                InspectorHint(tr("modifier.apply.fixedConflicts"), warning = true)
+            }
+            if (!canApplyPrefix) {
+                InspectorHint(tr("modifier.apply.blocked"), warning = true)
+                for (value in blockers) {
+                    val blocker = value.jsonObject
+                    val blockedId = blocker.getValue("id").jsonPrimitive.content
+                    val reason = blocker.getValue("reason").jsonPrimitive.content
+                    val label = instanceLabel(blockedId)
+                    val explanation = when (reason) {
+                        "already_applied", "override_orphaned" -> tr("modifier.apply.$reason")
+                        "missing_report" -> tr("modifier.status.loading")
+                        else -> tr("modifier.status.$reason")
+                    }
+                    CompactButton(
+                        text = tr("modifier.apply.inspect", label, explanation),
+                        onClick = { onInspectBlocker(blockedId) },
+                        height = 24.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+    }
 }
 
 private fun formatVersionRange(range: ModifierPluginVersionRange): String = when {
