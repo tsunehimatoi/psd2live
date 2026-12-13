@@ -3,14 +3,12 @@
 <!-- lang: zh en ko ja -->
 > [中文](README.md) · **English** · [한국어](README.ko.md) · [日本語](README.ja.md)
 
-<img src="docs/branding/psd2live-icon-mesh.png" width="112" alt="PSD2Live icon">
-
 # PSD2Live
 
 **Open-source 2D character rigging and animation editor**
 
-Automatically build a playable first pass from a layered PSD, then refine shapes, rig skeletons, run physics and simulation, and animate in the same workspace,<br>
-before exporting to Cubism, VTube Studio, the bundled runtime, web, game engines, or video.
+Built for desktop manual editing, AI collaboration, and layered PSD auto-generation,<br>
+exporting to Cubism, VTube Studio, the bundled runtime, web, game engines, or video.
 
 [![Release](https://img.shields.io/github/v/release/tsunehimatoi/psd2live?label=Download)](https://github.com/tsunehimatoi/psd2live/releases/latest)
 [![License](https://img.shields.io/badge/license-GPL--3.0%20%2F%20MIT-blue)](#license)
@@ -22,51 +20,61 @@ before exporting to Cubism, VTube Studio, the bundled runtime, web, game engines
 
 </div>
 
-PSD2Live is a complete 2D character rigging toolchain. It generates meshes, deformers, parameters, motions, and physics from a layered PSD, lets you refine everything in a desktop editor, and compiles to Cubism, its own `p2lrt` runtime, and other common formats. It ships with an independent evaluation engine, project format, and branching history. One-click generation is only the starting point: every manual edit is stored as a replayable operation and stays intact when you regenerate.
+**PSD2Live is a free and open-source 2D character rigging and animation suite.** It supports the entirety of the 2D character pipeline—assets and painting, meshing and deformation, rigging, simulation, animation, AI collaboration (MCP and plugins), and multi-target export. Start from a blank canvas by hand, generate a first pass from a layered PSD, or co-author the same project with AI; every edit is stored as a replayable operation in a branching history.
 
 > [!NOTE]
-> Cubism is the primary export target, not the ceiling of what PSD2Live can do. Features Cubism lacks—skeletons, 2D simulation, non-destructive modifiers—are baked on export into native deformers, parameters, keyforms, and pendulums. Delivered models do not depend on PSD2Live.
+> PSD2Live does not depend on Cubism Editor. Editing and export run on the built-in open-source evaluation engine, while most packaged builds also include an optional Cubism Native Preview to compare against official rendering and physics and verify export consistency. Features Cubism lacks—non-destructive modifiers, 2D simulation, world lighting and shadows—are baked on export into native deformers, parameters, keyforms, and pendulums. Delivered models do not depend on PSD2Live.
 
 ## Who It Is For
 
 | If you are | What PSD2Live can do |
 | --- | --- |
-| **A beginner who just wants a moving model** | Name and split your layers by convention, import, pick a preset, and get a model with idle, blink, nod, and hair physics in minutes—ready to export to VTube Studio or the web |
-| **Unfamiliar with rigging and want AI to help** | The local MCP server lets agents like Claude Code and Codex inspect and edit the project directly; every step enters the same undo history so you can review and revert in the UI |
+| **Looking for a standalone 2D rigging & animation editor** | Edit, preview, and export `.moc3` / `.cmo3` without Cubism Editor; built-in painting, incremental asset import, SVG vector layers, non-destructive modifiers, physics simulation, and animation tools |
+| **Collaborating with AI or running automated pipelines** | The local MCP server shares the exact same underlying commands and branching history tree as the UI, with visual inspection, headless execution, and code-based modifier plugins—giving AI full capability while keeping a clear way to revert |
 | **Experienced and tired of repetitive setup** | Generate meshes, deformer chains, facial parameters, shadows, and physics in one click, then refine on the canvas; manual edits are saved as replayable operations and survive regeneration |
-| **Looking for an open-source alternative** | Editor, engine, and project format are all open source; edit, preview, and export `.moc3` / `.cmo3` without relying on the official SDK |
-| **Wanting capabilities beyond Cubism** | Skeletons and IK, 2D cloth and hair simulation, world lighting and shadows, modifiers, and custom algorithm plugins—all baked into native structures on export |
+| **A beginner who wants a moving model quickly** | Name and split layers by convention, import, and pick a preset to get a model with idle, blink, nod, and hair physics ready for VTube Studio or the web; learn progressively via the in-app Help and interactive tutorials |
 | **Embedding characters in your own app** | Open-source Rust runtime `p2lrt` for C / C++, .NET, Android, web, and Godot with a built-in software renderer; also exports video, image sequences, and Spine, glTF, and Unity (experimental) |
 
-## Core Capabilities
+## Desktop Editor
 
-| Area | Capabilities |
-| --- | --- |
-| **Auto-generation** | Recognizes Chinese, English, Japanese, and Korean layer names; generates adaptive meshes, head/body deformer chains, facial parameters, idle/blink/nod/head-shake motions, hair physics, and cloth simulation |
-| **World Lighting & Shadows** | World light sphere (azimuth, elevation, style, and automatic skin tint), auto-generated cast and form shadows with manual adjustment and baking, and consistent soft-edge shadow masks across preview, raster export, and runtime |
-| **Canvas Editing** | Seven modes: Select, Deform, Edit, Simulation, Skeleton, Paint, and Preview; deform brush, mesh topology editing, depth split, Warp / Rotation, and Glue; Paint supports selections, solid contour fill, edge stroke, and mesh rebuild on apply |
-| **Modifiers & Plugins** | Non-destructive modifier stack with deterministic DAG parallel evaluation, unified 3-mode plugins (hot-pluggable in-process JVM, WebAssembly sandbox, and isolated external AI/Python), lightweight v3 project embedding, SHA-256 trust verification, and explicit reversible upgrades |
-| **Skeleton & Simulation** | Auto-skeleton, FK / IK, and preset motions; XPBD cloth and hair simulation with canvas capsule obstacles and painted cloth texture directions; all baked to native Cubism structures |
-| **Animation & Physics** | Timeline, keyframes, and curves; parameter controller recording and motion template remapping; bake model physics and local WAV audio lip sync into editable tracks; visual pendulum editing aligned with Cubism Native Framework |
-| **Textures** | Texture atlas packing, per-layer texture density, SVG vector HD rendering and part splitting |
-| **Compilation & Export** | All targets compile from the same neutral rig IR and emit a loss report on every export |
-| **p2lrt Runtime** | Open-source Rust runtime: C ABI, software renderer, WebAssembly web player, Godot 4 node, and .NET / Android builds; matches editor evaluation pose-for-pose |
-| **Agent (MCP)** | Local MCP server sharing the same edit commands and history as the UI, with atomic batch commits and dry-run previews |
+Even without auto-generation, PSD2Live works as a standalone 2D rigging and animation editor covering workflows beyond Cubism:
 
-## Visual Showcase
+- **Add assets and references anytime, like a paint app**: No need to re-import an entire PSD just to add a part. Start from a blank canvas or drag in new images as ArtMeshes directly into the hierarchy tree, and pin reference images to specific poses while sculpting.
+- **Paint directly inside the editor**: Built-in Paint mode (brush, eraser, selections, solid contour fill, edge stroke) lets you patch occluded areas or clean up edges without switching to external drawing software; applying paint beyond the original mesh bounds prompts to rebuild the mesh in place.
+- **Native SVG vector assets and upscaling**: Use SVG directly as layer artwork—rasterized on demand at runtime so you can adjust resolution anytime or split by group; bitmap layers also support Texture Enhance (`Ctrl+U`) and 2× SVG vectorization.
+- **Mix-and-match presets**: Choose, combine, toggle, tune, and customize a starting point to your liking, or **Apply** down to native objects when ready; experienced users can also **start from scratch with no presets at all**.
+- **Canvas and rigging tools**: Depth split, automatic mesh island splitting, deform paths, deform brush, and full-pixel adaptive auto-meshing.
+- **Cloth, shadow, and animation tools**: Built-in tools to conveniently generate 2D cloth and hair simulation (with canvas capsule obstacles and painted cloth texture directions) as well as world-lighting auto-shadows; on the animation side, supports parameter controller recording, motion template remapping, and physics / local WAV lip-sync baking.
+- **Tuned performance and graphics controls**: High-framerate GPU live compositing; choose integrated or discrete GPUs directly on Windows, switch rendering paths (GPU / hybrid / software), and configure anti-aliasing, texture filtering, quality presets, FPS caps, and power-saving mode. The v3 project format provides fast open, incremental save, and non-blocking history compaction hints.
+- **Batch automation and customizable workspaces**: Batch image export/import and automation (CLI / Asset Bridge / ComfyUI bridge), customizable shortcuts, dockable multi-workspace layouts, and `F1` interactive tutorials.
 
-The images below use two PSDs from the [examples repository](https://github.com/tsunehimatoi/psd2live-examples) (the knee test and body-motion clips use a separate long-legged character project). Both examples were imported with the **Full** preset without manual edits; hair and skirt motion come from baked simulation. Test strips are rendered from CLI exports, and UI screenshots are captured from live editor frames.
+## AI Collaboration
+
+> [!NOTE]
+> At present, LLMs do not yet possess original character creation aesthetics aligned with human taste, so users still need a baseline understanding of rigging and art (which can be learned from videos or the built-in Help and tutorials). For AI collaboration, PSD2Live gives AI every possible capability, tool, and fallback without artificially restricting it; when the result falls short, the bottleneck is the current aesthetic limitation of LLMs, which still has to be filled in by the creator.
+
+- **Same underlying interface as humans**: The local MCP server drives the exact same project commands and state machine as the desktop UI—meshes, deformers, parameters, modifiers, assets (including batch layer PNG export and replacement), and export are all exposed.
+- **Visual and inspection tools**: Beyond structured queries (`workspace_overview`, `workspace_inspect`), PSD2Live provides tools to render arbitrary parameter poses, cropped canvas views, and reference comparisons so vision-capable agents can verify results visually.
+- **Cross-platform headless execution**: Runs on Windows, Linux, and macOS, including headless mode with software rendering on Linux machines without a desktop or GPU—allowing **cloud agents (such as Grok Bot, Dot, etc.)** to operate projects and export freely on Linux hosts. You can try sending it to your cloud assistant and asking it to make an avatar for itself with PSD2Live (for now it will most likely send back a cute, imperfect GIF, though who knows what future LLMs might do—emergent skills on niche domains might still surprise us).
+- **Git-style history tree as a safety net**: Every AI commit enters the same branching history tree as human edits, with dry-run previews (`workspace_preview_edits`), atomic batch commits (`workspace_apply_edits`), and Git-compatible branch, log, diff, and revert commands via MCP. Even if an AI drifts far off track, you can recover any prior state.
+- **Write plugins in code (like mods)**: The plugin system supports standalone JAR packages, WebAssembly modules, and heavy AI / Python plugins in isolated external processes, offering broad expressive power and versatility in code. AI can write custom rigging, geometry deformation, physics, or batch-edit plugins and hot-load them into the workflow, and you can modify and share your own plugins (lightweight external plugins ≤ 10 MB embed into v3 projects; unfamiliar plugins will prompt for trust—please only confirm when you trust the source of the project or plugin).
+
+## Auto-Generation & Visual Showcase
+
+Importing a layered PSD recognizes Chinese, English, Japanese, and Korean layer names and generates adaptive meshes, a 3×3 nine-point stylized head turn (VTS-standard `AngleX ±30°` / `AngleY ±20°`), head/body deformer chains, facial parameters, world lighting shadows, idle/blink/nod/head-shake motions, hair physics, and cloth simulation—or you can choose manual rigging to skip presets.
+
+The images below use two PSDs from the [examples repository](https://github.com/tsunehimatoi/psd2live-examples) (the body-motion clip uses a separate long-legged character project). Both examples were imported with the **Full** preset **without manual edits**; hair and skirt motion come from baked simulation. Test strips are rendered from CLI exports, and UI screenshots are captured from live editor frames.
 
 ### Editor
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="docs/imgs/readme/workspace-animation.webp" alt="Animation workspace: motion list, preview canvas, parameters panel, and parameter tracks in the animation editor"><br><sub><b>Animation</b>: motion list, timeline, and curve editing, with preview and parameters synced to the playhead</sub></td>
-<td width="50%" valign="top"><img src="docs/imgs/readme/skeleton-ds.webp" alt="Skeleton mode: automatically inferred torso, limb, and tail bones overlaid on the character"><br><sub><b>Skeleton</b>: adjust joints and pose with FK / IK directly on the canvas</sub></td>
+<td width="50%" valign="top"><img src="docs/imgs/readme/workspace-edit.webp" alt="Edit workspace: left workspace rail and hierarchy tree, edit canvas in the center, non-destructive modifier stack and layers panel on the right"><br><sub><b>Edit & Modifiers</b>: hierarchy, canvas, and non-destructive modifier stack with tuning, one-click upgrades, and Apply to native</sub></td>
+<td width="50%" valign="top"><img src="docs/imgs/readme/workspace-animation.webp" alt="Animation workspace: motions and expressions list, preview canvas, parameters panel, and animation editor"><br><sub><b>Animation</b>: motions and expressions, live preview, and parameters with timeline editing, controller recording, templates, and WAV lip-sync baking</sub></td>
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="docs/imgs/readme/workspace-texture.webp" alt="Texture workspace: atlas page layout, model preview, and texture inspector"><br><sub><b>Texture</b>: arrange tiles on atlas pages and configure per-layer texture density</sub></td>
-<td width="50%" valign="top"><img src="docs/imgs/readme/start-screen.webp" alt="Start screen: left navigation, presets and recent files in the center, properties on the right"><br><sub><b>Start</b>: pick a preset and drop a PSD for one-click generation, start a Layout project, or reopen recent work</sub></td>
+<td width="50%" valign="top"><img src="docs/imgs/readme/start-screen.webp" alt="Start screen: unified Open tile, blank canvas tile, project grid browser, and file details on the right"><br><sub><b>Start</b>: unified Open for <code>.psd2live</code> / <code>.psd</code> / <code>.cmo3</code> or start from a blank canvas, with filtering, sorting, and file details</sub></td>
 </tr>
 </table>
 
@@ -82,7 +90,9 @@ Body angles sweep up/down, left/right, and along an ellipse in sequence. Hair, s
 
 Importing produces a complete head and facial rig out of the box: face Warp, facial planes, hair, and body follow are all driven by the same generated deformer chain.
 
-![Head parameter space: two example characters across nine combinations of AngleX ±45 and AngleY ±30, auto-generated with no manual edits](docs/imgs/readme/rig-head.webp)
+I believe a format like Live2D should achieve its results through **deformation** wherever possible, so all built-in presets are driven by deforming the original artwork. In theory you can achieve expressions by swapping sprite variants (toggling different artwork layers), but I disagree with overusing sprite swaps—they should only be used when truly necessary.
+
+![Head parameter space: two example characters across nine combinations of AngleX ±30 and AngleY ±20, auto-generated with no manual edits](docs/imgs/readme/rig-head.webp)
 
 ![Facial parameters: neutral, blink, smile, surprised, angry, and sad states](docs/imgs/readme/rig-face.webp)
 
@@ -103,14 +113,6 @@ Meshes follow texture contours, forming rings around holes, thin bridges, and ti
 </tr>
 </table>
 
-### Auto-Skeleton
-
-Torso, limbs, and tail are inferred from layer tags, and bones bake into native deformers and keyforms. Knees and elbows deform anatomically—projecting the outer contour while folding the inner side without drifting the rigid upper segment. The same preset motions adapt across body proportions.
-
-![Knee bend test: one leg bent at 0°, 60°, and 120°, with knee close-ups at 0°, 30°, and 120° showing outer contour projection and inner folding](docs/imgs/readme/rig-knee.webp)
-
-![Skeleton preset poses: two example characters at rest and at peak amplitude for wave, cheer, crouch, weight shift, shy, and head tilt](docs/imgs/readme/rig-body.webp)
-
 ### p2lrt Runtime Conformance
 
 The Rust runtime replays the editor's reference poses and trajectories; geometry, physics, and simulation match across encodings.
@@ -121,12 +123,12 @@ The Rust runtime replays the editor's reference poses and trajectories; geometry
 
 ## Relationship with Cubism
 
-PSD2Live does not require Cubism Editor or the Cubism SDK to run, while staying compatible with Cubism formats. Every feature falls into one of three tiers:
+PSD2Live runs without Cubism Editor while staying compatible with Cubism formats (most packaged builds include an optional Cubism Native Preview to verify rendering and physics against the official runtime). Every feature falls into one of three tiers:
 
 | Tier | Meaning | Examples |
 | :---: | --- | --- |
-| **Lossless** | Natively supported by Cubism, or editing-only tools | Meshes, deformers, parameters, physics, motions; brushes, splitting, auto-generation |
-| **Baked** | Not native to Cubism, but baked into keyforms, parameters, or pendulums | Skeleton & IK, cloth/hair simulation, swing generation, geometric modifiers, auto-shadows |
+| **Lossless** | Natively supported by Cubism, or editing-only tools | Meshes, deformers, parameters, physics, motions; brushes, painting, splitting, auto-generation |
+| **Baked** | Not native to Cubism, but baked into keyforms, parameters, or pendulums | Cloth/hair simulation, swing generation, geometric modifiers, auto-shadows |
 | **Runtime-only** | Cannot be baked; active only in `p2lrt`, web, Godot, and raster exports | Planned dynamic lighting and stylized rendering—see the [Roadmap](docs/en/ROADMAP.md) |
 
 When exporting `.moc3` / `.cmo3`, features in the second and third tiers downgrade according to the target version (Cubism 3.0 – 5.3) and are recorded in the loss report.
@@ -137,9 +139,9 @@ Download the latest release from [Releases](https://github.com/tsunehimatoi/psd2
 
 | Platform | Packages | Notes |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | Portable ZIP, EXE | Bundles a Java runtime—extract or install and run; `-ffmpeg` builds also bundle ffmpeg |
+| Windows 10 / 11 x64 | Portable ZIP, EXE | Bundles a Java runtime with per-GPU selection—extract or install and run; `-ffmpeg` builds also bundle ffmpeg |
 | Windows 11 ARM64 | Portable ZIP, EXE | Bundles a Java runtime; does not include Cubism Native Preview (Live2D does not ship Cubism Core for ARM64), so preview uses the PSD2Live runtime |
-| Linux x86_64 / arm64 | Deb, tar.gz | Bundles runtime and Cubism Native Preview (arm64 experimental); requires X11 / GLX (XWayland works); for tar.gz, extract and run `PSD2Live/bin/PSD2Live` |
+| Linux x86_64 / arm64 | Deb, tar.gz | Bundles runtime and Cubism Native Preview (arm64 experimental); supports X11 / GLX and optional native Wayland; for tar.gz, extract and run `PSD2Live/bin/PSD2Live` |
 | macOS 13+ | DMG | Bundles a Java runtime; open and drag to Applications; for unnotarized downloads, right-click and choose Open in Finder |
 
 <details>
@@ -154,7 +156,7 @@ Download the latest release from [Releases](https://github.com/tsunehimatoi/psd2
 ## Quick Start
 
 1. **Prepare a layered PSD**. If you do not have your own artwork yet, [download the TML example ZIP](https://github.com/tsunehimatoi/psd2live-examples/releases/download/assets-v1/tml-1.0.0.zip), extract it, and use `tml/psd-input/tml.psd`.
-2. **Import and pick a preset**. In **Start → Generate from PSD**, click **Import PSD…** or drag the PSD into the window. The import wizard walks through splitting, part/side assignment, presets, and face style. On your first try, keep **Stylized (Recommended)** and **Standard**, then click **Finish** on the Face Style page to create the project.
+2. **Import and pick a preset**. On the Start screen, click **Open** (supports `.psd2live` / `.psd` / `.cmo3`) or drag the PSD straight into the window. The import wizard walks through mode selection (auto-generation vs. manual rigging), splitting, part/side assignment, presets, and face style. On your first try, keep **Stylized (Recommended)** and **Standard**, then click **Finish** on the Face Style page to create the project.
 3. **Test a motion and make one edit**. Switch to the **Preview** workspace and play **Nod** or **Blink**. Switch back to **Edit**, select a mesh, and drag its opacity slider in the **Inspector**.
 4. **Save, reopen, and export**. Press `Ctrl+S` to save a `.psd2live` project, then reopen it with **File → Open Project** (`Ctrl+O`) to verify your edit persisted. Press `Ctrl+G` to export Live2D. Open `.cmo3` in Cubism Editor, or load the exported folder from `.model3.json` in a Cubism player.
 

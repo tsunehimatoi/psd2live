@@ -336,7 +336,7 @@ class ReadmeShowcaseTool {
 		header(g, 40, 30, "Generated head rig: AngleX × AngleY", "Straight from import, no hand edits  ·  face warp, feature planes and hair follow from one generated deformer chain")
 		for ((m, model) in models.withIndex()) {
 			val rect = headRect(model)
-			for ((r, y) in listOf(30f, 0f, -30f).withIndex()) for ((c, x) in listOf(-45f, 0f, 45f).withIndex()) {
+			for ((r, y) in listOf(20f, 0f, -20f).withIndex()) for ((c, x) in listOf(-30f, 0f, 30f).withIndex()) {
 				val shot = pose(model, mapOf("ParamAngleX" to x, "ParamAngleY" to y), rect, 460)
 				picture(g, 40 + m * (block + 60) + c * (cell + gap), 110 + r * (cell + 54 + gap), cell, cell, shot,
 					"", "X ${"%+.0f".format(x)}  Y ${"%+.0f".format(y)}")

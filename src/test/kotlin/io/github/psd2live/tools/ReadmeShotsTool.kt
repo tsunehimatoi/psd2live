@@ -50,9 +50,10 @@ class ReadmeShotsTool {
 		val height = setting("PSD2LIVE_SHOT_H", "1000").toInt()
 		Thread {
 			application(exitProcessOnExit = false) {
-				Window(onCloseRequest = ::exitApplication, state = rememberWindowState(size = DpSize(width.dp, height.dp)), undecorated = true) {
+				val windowState = rememberWindowState(size = DpSize(width.dp, height.dp))
+				Window(onCloseRequest = ::exitApplication, state = windowState, undecorated = true) {
 					window.set(this.window)
-					CompositionLocalProvider(LocalAwtWindow provides this.window) { PSD2LiveApp(viewModel = vm, window = this.window) }
+					CompositionLocalProvider(LocalAwtWindow provides this.window) { PSD2LiveApp(viewModel = vm, window = this.window, windowState = windowState) }
 				}
 			}
 		}.apply { isDaemon = true; start() }
@@ -130,13 +131,20 @@ class ReadmeShotsTool {
 				capture("01-start")
 			}
 			val importSplitPrompt = AppSettings.autoDetectMeshSplitsOnImport
+			val importGuidePrompt = vm.state.value.showPsdImportGuide
 			try {
 				// Take the split dialog screenshot from the explicit model check below.
-				if (!reuse) SwingUtilities.invokeAndWait { vm.setAutoDetectMeshSplitsOnImport(false) }
+				if (!reuse) SwingUtilities.invokeAndWait {
+					vm.setAutoDetectMeshSplitsOnImport(false)
+					vm.setPromptEnabled(io.github.psd2live.ui.state.AppPrompt.PSD_IMPORT_GUIDE, false)
+				}
 				vm.openRecentFile((if (reuse) project.toPath() else sample.path).toAbsolutePath().toString())
 				waitFor(600, "model") { vm.state.value.previewModel != null && !vm.state.value.isBusy && !vm.startPageShown }
 			} finally {
-				if (!reuse) SwingUtilities.invokeAndWait { vm.setAutoDetectMeshSplitsOnImport(importSplitPrompt) }
+				if (!reuse) SwingUtilities.invokeAndWait {
+					vm.setAutoDetectMeshSplitsOnImport(importSplitPrompt)
+					vm.setPromptEnabled(io.github.psd2live.ui.state.AppPrompt.PSD_IMPORT_GUIDE, importGuidePrompt)
+				}
 			}
 			if (!reuse) {
 				idle()
@@ -184,7 +192,7 @@ class ReadmeShotsTool {
 			}
 			fun layerId(name: String) = vm.state.value.previewModel!!.analysis.layers.firstOrNull { it.source.name == name }?.source?.id?.raw
 			val win = window.get()!!
-			fun canvasClick() = click(win.width * 24 / 100, win.height * 55 / 100)
+			fun canvasClick() = click(win.width * 45 / 100, win.height * 40 / 100)
 			fun mode(code: Int) = key(code, InputEvent.ALT_DOWN_MASK)
 			fun focusOn(vararg names: String, modeKey: Int, shot: String) {
 				canvasClick()
@@ -236,14 +244,19 @@ class ReadmeShotsTool {
 			capture("30-skeleton-pose")
 			SwingUtilities.invokeAndWait { vm.openWorkspacePreset(WorkspacePreset.ANIMATION) }
 			idle()
-			for (clip in listOf("Wave", "Idle")) {
-				SwingUtilities.invokeAndWait { runCatching { vm.openMotionInEditor(io.github.psd2live.ui.state.MotionEditorState.presetClipId(clip)) }.onFailure { log.appendLine("clip $clip: $it") } }
+			val firstClipId = vm.state.value.rigEdits.motionClips.firstOrNull { it.name.equals("Idle", ignoreCase = true) }?.id
+				?: vm.state.value.rigEdits.motionClips.firstOrNull()?.id
+			if (firstClipId != null) {
+				SwingUtilities.invokeAndWait { runCatching { vm.openMotionInEditor(firstClipId) }.onFailure { log.appendLine("clip $firstClipId: $it") } }
 				Thread.sleep(800)
-				capture("40-anim-${clip.lowercase()}")
+				capture("40-anim-idle")
 			}
 			SwingUtilities.invokeAndWait { vm.openWorkspacePreset(WorkspacePreset.PHYSICS) }
 			idle()
 			capture("40-physics")
+			SwingUtilities.invokeAndWait { vm.showStartPage(StartSection.RECENT) }
+			Thread.sleep(800)
+			capture("01-start-recent")
 		} finally {
 			File(out, "log.txt").writeText(log.toString())
 			println(log)
