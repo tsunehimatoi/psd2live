@@ -149,4 +149,107 @@ class PackFileV3Test {
 			}
 		}
 	}
+
+	@Test
+	fun byteShuffleFloatCodecHandlesSpecialFloatsEmptyOddAndMalformedSizes() {
+		// Special IEEE-754 bit patterns: NaN, +Inf, -Inf, -0f, +0f, subnormal, max
+		val specials = floatArrayOf(
+			Float.NaN,
+			Float.POSITIVE_INFINITY,
+			Float.NEGATIVE_INFINITY,
+			-0.0f,
+			0.0f,
+			Float.MIN_VALUE,
+			Float.MAX_VALUE,
+			-Float.MAX_VALUE,
+			1.5f,
+		)
+		for (sample in listOf(FloatArray(0), floatArrayOf(42.5f), floatArrayOf(-0.0f, Float.NaN, 1f), specials)) {
+			val encoded = ByteShuffleFloatCodec.encodeFloatArray(sample)
+			val decoded = ByteShuffleFloatCodec.decodeFloatArray(encoded)
+			assertEquals(sample.size, decoded.size)
+			for (i in sample.indices) {
+				assertEquals(sample[i].toRawBits(), decoded[i].toRawBits(), "Bit mismatch for size=${sample.size} at $i")
+			}
+		}
+
+		// Malformed count causing 32-bit int overflow (4 + 0x40000000 * 4 == 4) must be rejected
+		val overflowBytes = ByteBuffer.allocate(4).putInt(0x40000000).array()
+		assertFailsWith<IllegalArgumentException> {
+			ByteShuffleFloatCodec.decodeFloatArray(overflowBytes)
+		}
+
+		// encodeJson with preferBinaryFloat=true falls back to CANONICAL_JSON cleanly when no long float array exists
+		val smallJson = buildJsonObject {
+			put("name", "no-floats")
+			put("count", 3)
+		}
+		val (enc, bytes) = ByteShuffleFloatCodec.encodeJson(smallJson, preferBinaryFloat = true)
+		assertEquals(PackObjectEncoding.CANONICAL_JSON, enc)
+		assertEquals(smallJson, ByteShuffleFloatCodec.decodeJson(enc, bytes))
+	}
+
+	@Test
+	fun frameCacheRespectsStrictByteBudgetWithoutDrift() {
+		val objects = (0 until 80).map { i ->
+			val data = """{"k":$i,"v":"${"abcde-$i-".repeat(250)}"}""".encodeToByteArray()
+			val hash = InMemoryV3ObjectStore.computeObjectHash(PackObjectType.BLOB, PackObjectEncoding.CANONICAL_JSON, data)
+			PackObjectInput(hash, PackObjectType.BLOB, PackObjectEncoding.CANONICAL_JSON, data, pathKey = "rig/k", commitOrder = i)
+		}
+		val written = PackFileV3Writer.write(objects, frameTargetBytes = 8 * 1024)
+		val budget = 16L * 1024L
+		PackFileV3Reader(
+			PackFileV3Index.parse(written.indexBytes),
+			ByteArrayRandomAccess(written.packBytes),
+			maxCachedFrameBytes = budget,
+		).use { reader ->
+			assertTrue(reader.frameCount >= 6)
+			repeat(3) {
+				for (obj in objects) {
+					val read = requireNotNull(reader.readObject(obj.hash))
+					assertContentEquals(obj.bytes, read.bytes)
+					assertTrue(reader.cachedFrameBytes <= budget, "Frame cache exceeded budget: ${reader.cachedFrameBytes} > $budget")
+				}
+			}
+		}
+	}
+
+	@Test
+	fun pathGroupedRepackCompressesConsecutiveVersionsBetterThanUnordered() {
+		val random = Random(99)
+		val baseA = FloatArray(1024) { it * 0.125f + random.nextFloat() * 0.01f }
+		val baseB = FloatArray(1024) { -500f + it * 0.5f + random.nextFloat() * 0.01f }
+		val grouped = ArrayList<PackObjectInput>()
+		val ungrouped = ArrayList<PackObjectInput>()
+		for (step in 0 until 20) {
+			val arrA = FloatArray(baseA.size) { i -> baseA[i] + if (i == step) 0.5f else 0f }
+			val arrB = FloatArray(baseB.size) { i -> baseB[i] + if (i == step) -0.5f else 0f }
+			val bytesA = ByteShuffleFloatCodec.encodeFloatArray(arrA)
+			val bytesB = ByteShuffleFloatCodec.encodeFloatArray(arrB)
+			val hashA = InMemoryV3ObjectStore.computeObjectHash(PackObjectType.BLOB, PackObjectEncoding.RAW_BINARY, bytesA)
+			val hashB = InMemoryV3ObjectStore.computeObjectHash(PackObjectType.BLOB, PackObjectEncoding.RAW_BINARY, bytesB)
+			grouped += PackObjectInput(hashA, PackObjectType.BLOB, PackObjectEncoding.RAW_BINARY, bytesA, pathKey = "rig/a", commitOrder = step)
+			grouped += PackObjectInput(hashB, PackObjectType.BLOB, PackObjectEncoding.RAW_BINARY, bytesB, pathKey = "rig/b", commitOrder = step)
+			ungrouped += PackObjectInput(hashA, PackObjectType.BLOB, PackObjectEncoding.RAW_BINARY, bytesA, pathKey = "", commitOrder = step * 2)
+			ungrouped += PackObjectInput(hashB, PackObjectType.BLOB, PackObjectEncoding.RAW_BINARY, bytesB, pathKey = "", commitOrder = step * 2 + 1)
+		}
+		val groupedPack = PackFileV3Writer.write(
+			grouped,
+			compressionLevel = ZstdFrameCodec.LEVEL_REPACK,
+			frameTargetBytes = 24 * 1024,
+		)
+		val ungroupedPack = PackFileV3Writer.write(
+			ungrouped,
+			compressionLevel = ZstdFrameCodec.LEVEL_REPACK,
+			frameTargetBytes = 24 * 1024,
+		)
+		assertTrue(
+			groupedPack.compressedBytes < ungroupedPack.compressedBytes,
+			"Path-grouped pack (${groupedPack.compressedBytes}B) should be smaller than ungrouped (${ungroupedPack.compressedBytes}B)",
+		)
+		assertTrue(
+			groupedPack.compressedBytes < groupedPack.uncompressedBytes / 4,
+			"Expected >4x compression ratio on consecutive float revisions: ${groupedPack.compressedBytes} / ${groupedPack.uncompressedBytes}",
+		)
+	}
 }

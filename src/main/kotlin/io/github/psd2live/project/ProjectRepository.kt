@@ -28,6 +28,7 @@ internal class ProjectRepository(
 	private val targetFormatVersion: Int = ProjectFormatV3.VERSION,
 ) {
 	private val saves = Mutex()
+	private val json = Json { ignoreUnknownKeys = true }
 
 	suspend fun save(
 		capture: ProjectSaveCapture,
@@ -53,14 +54,18 @@ internal class ProjectRepository(
 		progress: ProjectProgress = ProjectProgress.NONE,
 	): String {
 		val keptIds = keepNodeIds + capture.history.headNodeId
+		val byId = capture.history.selections.associateBy { it.node.id }
 		val filtered = capture.history.selections.filter { it.node.id in keptIds }
 		require(filtered.isNotEmpty()) { "Shallow save must keep at least HEAD" }
 		val presentIds = filtered.map { it.node.id }.toSet()
 		var rootAssigned = false
 		var rootId: String? = null
 		val remapped = filtered.map { sel ->
-			val parent = sel.node.parentId?.takeIf { it in presentIds }
-			val adjustedParent = if (parent == null) {
+			var cursor = sel.node.parentId
+			while (cursor != null && cursor !in presentIds) {
+				cursor = byId[cursor]?.node?.parentId
+			}
+			val adjustedParent = if (cursor == null) {
 				if (!rootAssigned) {
 					rootAssigned = true
 					rootId = sel.node.id
@@ -68,7 +73,7 @@ internal class ProjectRepository(
 				} else {
 					rootId
 				}
-			} else parent
+			} else cursor
 			if (adjustedParent == sel.node.parentId) sel else sel.copy(node = sel.node.copy(parentId = adjustedParent))
 		}
 		val shallowState = WorkspaceHistoryState(capture.history.headNodeId, remapped)
@@ -116,7 +121,7 @@ internal class ProjectRepository(
 					staged(0)
 
 					val destination = path.toAbsolutePath().normalize()
-					val existingSession = if (!forceFreshPack) capture.store.v3Session else null
+					val existingSession = if (!forceFreshPack) capture.store.v3Session?.takeIf { !it.isClosed } else null
 					val canReuseSession = existingSession != null && existingSession.manifest.projectId == capture.projectId
 					val replacingOpenArchive = existingSession != null && existingSession.archivePath == destination
 
@@ -224,17 +229,27 @@ internal class ProjectRepository(
 						val needsAutoRepack = projectedPackCount > ProjectFormatV3.AUTO_REPACK_MAX_PACKS
 
 						if (needsAutoRepack) {
-							val reachable = MerkleTreeV3.collectReachableObjects(
+							val reachableWithPaths = MerkleTreeV3.collectReachableWithPaths(
 								commitRecords.map { it.treeHash }.distinct(),
 								composite,
 							)
-							val allInputs = ArrayList<PackObjectInput>(reachable.size)
-							var order = 0
-							for (h in reachable) {
+							val allInputs = ArrayList<PackObjectInput>(reachableWithPaths.size)
+							for ((h, pathAndOrder) in reachableWithPaths) {
 								val obj = composite.get(h) ?: continue
-								allInputs += PackObjectInput(obj.hash, obj.type, obj.encoding, obj.bytes, "", order++)
+								allInputs += PackObjectInput(
+									hash = obj.hash,
+									type = obj.type,
+									encoding = obj.encoding,
+									bytes = obj.bytes,
+									pathKey = pathAndOrder.first,
+									commitOrder = pathAndOrder.second,
+								)
 							}
-							val repacked = PackFileV3Writer.write(allInputs, compressionLevel = ZstdFrameCodec.LEVEL_REPACK)
+							val repacked = PackFileV3Writer.write(
+								allInputs,
+								compressionLevel = ZstdFrameCodec.LEVEL_REPACK,
+								frameTargetBytes = PackFileV3.REPACK_FRAME_TARGET_BYTES,
+							)
 							requiredCaps.remove(ProjectCapabilities.PACK_ZSTD_V1)
 							requiredCaps.remove(ProjectCapabilities.PACK_DEFLATE_V1)
 							if (repacked.usesZstd) requiredCaps.add(ProjectCapabilities.PACK_ZSTD_V1)
@@ -367,12 +382,12 @@ internal class ProjectRepository(
 					staged(6)
 					caller.ensureActive()
 
-					// If replacing the currently open v3 archive on Windows, write to temp first, close session, replace, reopen!
+					// If replacing the currently open v3 archive on Windows, close session in beforeReplace right before atomic move, then reopen.
 					if (replacingOpenArchive) {
-						val tempTarget = Files.createTempFile(destination.parent, ".psd2live-v3-replace-", ".tmp")
+						var sessionClosedForReplace = false
 						try {
 							ProjectFormatV3.writeStoredArchive(
-								target = tempTarget,
+								target = destination,
 								projectId = capture.projectId,
 								entries = entries,
 								requiredCapabilities = requiredCaps,
@@ -380,13 +395,23 @@ internal class ProjectRepository(
 								schemaRegistry = schemaRegistry,
 								pluginReferences = pluginRefs,
 								progress = { progress.report(ProjectStage.PACKING, it) },
+								beforeReplace = {
+									caller.ensureActive()
+									existingSession!!.close()
+									sessionClosedForReplace = true
+								},
 							)
-							caller.ensureActive()
-							existingSession!!.close()
-							ProjectFormatV3.atomicMoveWithRetry(tempTarget, destination)
 							capture.store.attachV3Session(V3ArchiveSession.open(destination))
-						} finally {
-							Files.deleteIfExists(tempTarget)
+						} catch (failure: Throwable) {
+							if (sessionClosedForReplace) {
+								if (Files.isRegularFile(destination)) {
+									runCatching { capture.store.attachV3Session(V3ArchiveSession.open(destination)) }
+										.onFailure { capture.store.closeV3Session() }
+								} else {
+									capture.store.closeV3Session()
+								}
+							}
+							throw failure
 						}
 					} else {
 						ProjectFormatV3.writeStoredArchive(
@@ -564,22 +589,20 @@ internal class ProjectRepository(
 				}
 				progress.report(ProjectStage.EXTRACTING, 0.5)
 
-				// Extract lightweight auxiliary metadata
+				// Extract lightweight auxiliary metadata (streamed directly to disk)
 				for (auxEntry in v3.listEntriesWithPrefix("auxiliary/")) {
 					val rel = auxEntry.removePrefix("auxiliary/")
 					val dst = projectDir.resolve(rel).normalize()
 					require(dst.startsWith(projectDir)) { "Auxiliary entry escapes project" }
-					Files.createDirectories(dst.parent)
-					v3.readEntryBytes(auxEntry)?.let { Files.write(dst, it) }
+					v3.copyEntryToFile(auxEntry, dst)
 				}
 
-				// Extract optional head cache & rig objects if present
+				// Extract optional head cache & rig objects if present (streamed directly to disk)
 				for (prefix in listOf("${ProjectHeadCache.FOLDER}/", "${MaterializedRigStore.FOLDER}/")) {
 					for (entryName in v3.listEntriesWithPrefix(prefix)) {
 						val dst = root.resolve(entryName).normalize()
 						require(dst.startsWith(root)) { "Entry escapes project root: $entryName" }
-						Files.createDirectories(dst.parent)
-						v3.readEntryBytes(entryName)?.let { Files.write(dst, it) }
+						v3.copyEntryToFile(entryName, dst)
 					}
 				}
 				progress.report(ProjectStage.EXTRACTING, 1.0)
@@ -596,7 +619,7 @@ internal class ProjectRepository(
 				ProjectHeadCache.seed(root, ProjectHeadCache.Key(tree.head().node.revisionId))
 
 				val uiBytes = requireNotNull(v3.readEntryBytes("workspace.json")) { "Missing workspace.json" }
-				val ui = Json { ignoreUnknownKeys = true }.parseToJsonElement(uiBytes.decodeToString()).jsonObject.toMutableMap()
+				val ui = json.parseToJsonElement(uiBytes.decodeToString()).jsonObject.toMutableMap()
 				ui["logEntries"] = JsonArray(ui["logEntries"]?.jsonArray.orEmpty().map { entry ->
 					val log = entry.jsonObject.toMutableMap()
 					log.remove("imagePath")?.jsonPrimitive?.content?.let { name ->

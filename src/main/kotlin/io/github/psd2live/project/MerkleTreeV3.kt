@@ -51,6 +51,7 @@ internal class InMemoryV3ObjectStore : V3ObjectStore {
 	override fun has(hash: String): Boolean = hash in objects
 	fun allInputs(): List<PackObjectInput> = objects.values.toList()
 	fun size(): Int = objects.size
+	fun clear() = objects.clear()
 
 	companion object {
 		fun computeObjectHash(type: PackObjectType, encoding: PackObjectEncoding, bytes: ByteArray): String {
@@ -183,11 +184,11 @@ internal object MerkleTreeV3 {
 		fun subset(keys: List<String>) = JsonObject(snapshot.filterKeys { it in keys })
 
 		subset(sourceKeys).takeIf { it.isNotEmpty() }?.let {
-			rootEntries["source"] = putJsonBlob("source", it)
+			rootEntries["source"] = putJsonBlob("source", it, preferBinaryFloat = true)
 			schemas[ProjectSchemaRegistry.SOURCE] = 1
 		}
 		subset(layerKeys).takeIf { it.isNotEmpty() }?.let {
-			rootEntries["layers"] = putJsonBlob("layers", it)
+			rootEntries["layers"] = putJsonBlob("layers", it, preferBinaryFloat = true)
 			schemas[ProjectSchemaRegistry.LAYERS] = 1
 		}
 		snapshot["settings"]?.let {
@@ -228,21 +229,21 @@ internal object MerkleTreeV3 {
 			// 3. modifierStack (split by modifier instance ID)
 			(rig["modifierStack"] as? JsonObject)?.let { stack ->
 				pluginReferences.addAll(RigModifierJson.pluginReferenceObjects(stack))
-				rigEntries["modifierStack"] = writeModifierStackTree(stack, store, commitOrder)
+				rigEntries["modifierStack"] = writeModifierStackTree(stack, store, commitOrder, capabilities)
 				schemas[ProjectSchemaRegistry.RIG_MODIFIERS] = 1
 			}
 
-			// 4. physics, warps, swings, hitAreas
+			// 4. physics, warps, swings, hitAreas (float arrays auto-shuffled when present)
 			rig["physics"]?.let {
-				rigEntries["physics"] = putJsonBlob("rig/physics", it)
+				rigEntries["physics"] = putJsonBlob("rig/physics", it, preferBinaryFloat = true)
 				schemas[ProjectSchemaRegistry.RIG_PHYSICS] = 1
 			}
 			rig["warps"]?.let {
-				rigEntries["warps"] = putJsonBlob("rig/warps", it)
+				rigEntries["warps"] = putJsonBlob("rig/warps", it, preferBinaryFloat = true)
 				schemas[ProjectSchemaRegistry.RIG_WARPS] = 1
 			}
 			rig["swings"]?.let {
-				rigEntries["swings"] = putJsonBlob("rig/swings", it)
+				rigEntries["swings"] = putJsonBlob("rig/swings", it, preferBinaryFloat = true)
 				schemas[ProjectSchemaRegistry.RIG_SWINGS] = 1
 			}
 			rig["hitAreas"]?.let {
@@ -365,15 +366,23 @@ internal object MerkleTreeV3 {
 		)
 	}
 
-	private fun writeModifierStackTree(stack: JsonObject, store: V3ObjectStore, commitOrder: Int): String {
+	private fun writeModifierStackTree(
+		stack: JsonObject,
+		store: V3ObjectStore,
+		commitOrder: Int,
+		capabilities: MutableSet<String>,
+	): String {
 		val instancesKey = when {
 			stack["instances"] is JsonArray -> "instances"
 			stack["modifiers"] is JsonArray -> "modifiers"
 			else -> null
 		}
 		if (instancesKey == null) {
-			val bytes = stack.toString().encodeToByteArray()
-			return store.put(PackObjectType.BLOB, PackObjectEncoding.CANONICAL_JSON, bytes, "rig/modifierStack", commitOrder)
+			val (enc, bytes) = ByteShuffleFloatCodec.encodeJson(stack, preferBinaryFloat = true)
+			if (enc == PackObjectEncoding.BINARY_FLOAT_JSON) {
+				capabilities.add(ProjectCapabilities.BINARY_FLOAT_V1)
+			}
+			return store.put(PackObjectType.BLOB, enc, bytes, "rig/modifierStack", commitOrder)
 		}
 		val instances = stack.getValue(instancesKey).jsonArray
 		val entries = LinkedHashMap<String, String>()
@@ -391,6 +400,9 @@ internal object MerkleTreeV3 {
 			val key = if (rawId != null && "instance/$rawId" !in entries) "instance/$rawId" else "instance/#$idx"
 			instanceOrder.add(key)
 			val (enc, bytes) = ByteShuffleFloatCodec.encodeJson(elem, preferBinaryFloat = true)
+			if (enc == PackObjectEncoding.BINARY_FLOAT_JSON) {
+				capabilities.add(ProjectCapabilities.BINARY_FLOAT_V1)
+			}
 			entries[key] = store.put(PackObjectType.BLOB, enc, bytes, "rig/modifierStack/$key", commitOrder)
 		}
 		val keyOrder = stack.keys.toList()
@@ -574,32 +586,50 @@ internal object MerkleTreeV3 {
 		return MerkleTreeDiff(added, removed, modified, unchanged)
 	}
 
-	/** Collects every object hash reachable from [rootTreeHashes] (for GC / repack). */
-	fun collectReachableObjects(rootTreeHashes: Collection<String>, store: V3ObjectStore): Set<String> {
-		val visited = LinkedHashSet<String>()
-		val queue = ArrayDeque<String>()
-		for (h in rootTreeHashes) if (visited.add(h)) queue.add(h)
+	/**
+	 * Collects every object hash reachable from [rootTreeHashes] along with its Merkle `(pathKey, commitOrder)`
+	 * so repack/GC preserves cross-object compression grouping by `(type, pathKey, commitOrder)`.
+	 * Only inspects `rig/simulations` blobs for `$bake` references instead of decoding every JSON blob.
+	 */
+	fun collectReachableWithPaths(rootTreeHashes: Collection<String>, store: V3ObjectStore): Map<String, Pair<String, Int>> {
+		val visited = LinkedHashMap<String, Pair<String, Int>>()
+		data class Visit(val hash: String, val pathKey: String, val commitOrder: Int)
+		val queue = ArrayDeque<Visit>()
+		rootTreeHashes.forEachIndexed { commitIdx, rootHash ->
+			if (rootHash !in visited) {
+				visited[rootHash] = "" to commitIdx
+				queue.add(Visit(rootHash, "", commitIdx))
+			}
+		}
 
 		while (queue.isNotEmpty()) {
-			val hash = queue.removeFirst()
+			val (hash, pathKey, commitOrder) = queue.removeFirst()
 			val obj = store.get(hash) ?: continue
 			if (obj.type == PackObjectType.TREE) {
 				val treeJson = ByteShuffleFloatCodec.decodeJson(obj.encoding, obj.bytes).jsonObject
-				(treeJson["entries"] as? JsonObject)?.values?.forEach { v ->
+				(treeJson["entries"] as? JsonObject)?.forEach { (key, v) ->
 					val child = v.jsonPrimitive.content
-					if (visited.add(child)) queue.add(child)
+					val childPath = if (pathKey.isEmpty()) key else "$pathKey/$key"
+					if (child !in visited) {
+						visited[child] = childPath to commitOrder
+						queue.add(Visit(child, childPath, commitOrder))
+					}
 				}
-				(treeJson["chunks"] as? JsonArray)?.forEach { v ->
+				(treeJson["chunks"] as? JsonArray)?.forEachIndexed { chunkIdx, v ->
 					val child = v.jsonPrimitive.content
-					if (visited.add(child)) queue.add(child)
+					val childPath = "$pathKey/chunk-$chunkIdx"
+					if (child !in visited) {
+						visited[child] = childPath to commitOrder
+						queue.add(Visit(child, childPath, commitOrder))
+					}
 				}
-			} else if (obj.type == PackObjectType.BLOB && obj.encoding == PackObjectEncoding.CANONICAL_JSON) {
+			} else if (obj.type == PackObjectType.BLOB && pathKey == "rig/simulations") {
 				// Simulations blob may reference BAKE objects via {"$bake": "<sha256>"}
-				val text = obj.bytes.decodeToString()
-				if (BAKE_REF in text) {
-					runCatching { json.parseToJsonElement(text) }.getOrNull()?.let { elem ->
-						collectBakeRefs(elem) { bakeHash ->
-							if (visited.add(bakeHash)) queue.add(bakeHash)
+				runCatching { ByteShuffleFloatCodec.decodeJson(obj.encoding, obj.bytes) }.getOrNull()?.let { elem ->
+					collectBakeRefs(elem) { bakeHash ->
+						if (bakeHash !in visited) {
+							visited[bakeHash] = "rig/bakes" to commitOrder
+							queue.add(Visit(bakeHash, "rig/bakes", commitOrder))
 						}
 					}
 				}
@@ -607,6 +637,10 @@ internal object MerkleTreeV3 {
 		}
 		return visited
 	}
+
+	/** Collects every object hash reachable from [rootTreeHashes] (for GC / repack). */
+	fun collectReachableObjects(rootTreeHashes: Collection<String>, store: V3ObjectStore): Set<String> =
+		collectReachableWithPaths(rootTreeHashes, store).keys
 
 	private fun collectBakeRefs(elem: JsonElement, onHash: (String) -> Unit) {
 		when (elem) {

@@ -1,6 +1,7 @@
 package io.github.psd2live.project
 
 import com.github.luben.zstd.Zstd
+import com.github.luben.zstd.ZstdCompressCtx
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import java.io.ByteArrayOutputStream
@@ -75,7 +76,17 @@ internal object ZstdFrameCodec {
 	fun compress(bytes: ByteArray, level: Int = LEVEL_INCREMENTAL, forceDeflate: Boolean = false): Pair<PackFrameCodec, ByteArray> {
 		if (bytes.isEmpty()) return PackFrameCodec.RAW to bytes
 		if (!forceDeflate && isZstdAvailable) {
-			val compressed = runCatching { Zstd.compress(bytes, level) }.getOrNull()
+			val compressed = runCatching {
+				if (level >= LEVEL_REPACK && bytes.size >= 256 * 1024) {
+					ZstdCompressCtx().use { ctx ->
+						ctx.setLevel(level)
+						ctx.setLong(22)
+						ctx.compress(bytes)
+					}
+				} else {
+					Zstd.compress(bytes, level)
+				}
+			}.getOrNull()
 			if (compressed != null) {
 				return if (compressed.size < bytes.size) PackFrameCodec.ZSTD to compressed else PackFrameCodec.RAW to bytes
 			}
@@ -84,19 +95,31 @@ internal object ZstdFrameCodec {
 		return if (deflated.size < bytes.size) PackFrameCodec.DEFLATE to deflated else PackFrameCodec.RAW to bytes
 	}
 
-	fun decompress(codec: PackFrameCodec, compressed: ByteArray, uncompressedLength: Int): ByteArray = when (codec) {
+	fun decompress(codec: PackFrameCodec, compressed: ByteArray, uncompressedLength: Int): ByteArray =
+		decompress(codec, compressed, 0, compressed.size, uncompressedLength)
+
+	fun decompress(
+		codec: PackFrameCodec,
+		src: ByteArray,
+		offset: Int,
+		length: Int,
+		uncompressedLength: Int,
+	): ByteArray = when (codec) {
 		PackFrameCodec.RAW -> {
-			require(compressed.size == uncompressedLength) { "RAW frame length mismatch" }
-			compressed
+			require(length == uncompressedLength) { "RAW frame length mismatch" }
+			if (offset == 0 && length == src.size) src else src.copyOfRange(offset, offset + length)
 		}
 		PackFrameCodec.ZSTD -> {
 			require(isZstdAvailable) { "Zstd native library is unavailable to decode ZSTD frame" }
-			val out = Zstd.decompress(compressed, uncompressedLength)
-			require(out.size == uncompressedLength) { "ZSTD frame length mismatch" }
+			val out = ByteArray(uncompressedLength)
+			val actual = Zstd.decompressByteArray(out, 0, uncompressedLength, src, offset, length)
+			require(!Zstd.isError(actual) && actual == uncompressedLength.toLong()) {
+				"ZSTD frame decompression failed: expected $uncompressedLength, got $actual"
+			}
 			out
 		}
 		PackFrameCodec.DEFLATE -> {
-			val out = inflate(compressed, uncompressedLength)
+			val out = inflate(src, offset, length, uncompressedLength)
 			require(out.size == uncompressedLength) { "DEFLATE frame length mismatch" }
 			out
 		}
@@ -119,10 +142,10 @@ internal object ZstdFrameCodec {
 		}
 	}
 
-	private fun inflate(bytes: ByteArray, expectedLength: Int): ByteArray {
+	private fun inflate(src: ByteArray, srcOffset: Int, srcLength: Int, expectedLength: Int): ByteArray {
 		val inflater = Inflater(true)
 		try {
-			inflater.setInput(bytes)
+			inflater.setInput(src, srcOffset, srcLength)
 			val out = ByteArray(expectedLength)
 			var offset = 0
 			while (!inflater.finished() && offset < expectedLength) {
@@ -162,7 +185,7 @@ internal object ByteShuffleFloatCodec {
 	fun decodeFloatArray(bytes: ByteArray): FloatArray {
 		require(bytes.size >= 4) { "Truncated byte-shuffled float array" }
 		val count = ByteBuffer.wrap(bytes, 0, 4).order(ByteOrder.BIG_ENDIAN).int
-		require(count >= 0 && bytes.size == 4 + count * 4) { "Invalid byte-shuffled float array length" }
+		require(count >= 0 && 4L + count.toLong() * 4L == bytes.size.toLong()) { "Invalid byte-shuffled float array length" }
 		val bits = IntArray(count)
 		var pos = 4
 		for (shift in intArrayOf(24, 16, 8, 0)) {
@@ -182,6 +205,8 @@ internal object ByteShuffleFloatCodec {
 			if (arrayCount > 0) {
 				return PackObjectEncoding.BINARY_FLOAT_JSON to packed
 			}
+			// Reuse the UTF-8 JSON bytes already encoded inside PackedJson instead of re-serializing.
+			return PackObjectEncoding.CANONICAL_JSON to packed.copyOfRange(10, 10 + textLen)
 		}
 		return PackObjectEncoding.CANONICAL_JSON to value.toString().encodeToByteArray()
 	}
@@ -230,12 +255,16 @@ internal object PackFileV3 {
 	val INDEX_MAGIC = "P2LI".encodeToByteArray()
 	const val FORMAT_VERSION: Short = 1
 	const val DEFAULT_FRAME_TARGET_BYTES = 512 * 1024
+	const val REPACK_FRAME_TARGET_BYTES = 2 * 1024 * 1024
 
 	fun sha256Hex(bytes: ByteArray): String =
 		HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
 
 	fun sha256Bytes(bytes: ByteArray): ByteArray =
 		MessageDigest.getInstance("SHA-256").digest(bytes)
+
+	fun sha256Bytes(bytes: ByteArray, offset: Int, length: Int): ByteArray =
+		MessageDigest.getInstance("SHA-256").apply { update(bytes, offset, length) }.digest()
 
 	fun hexToBytes(hex: String): ByteArray {
 		require(hex.length == 64) { "Expected 64-char SHA-256 hex, got length ${hex.length}" }
@@ -291,6 +320,10 @@ internal object PackFileV3Writer {
 		val frames = ArrayList<FrameMeta>()
 		val indexRecords = ArrayList<IndexRecord>(sorted.size)
 		val frameBuf = ByteArrayOutputStream()
+		val frameHeaderBytes = ByteArray(13)
+		val frameHeaderBuf = ByteBuffer.wrap(frameHeaderBytes).order(ByteOrder.BIG_ENDIAN)
+		val recHeaderBytes = ByteArray(6)
+		val recHeaderBuf = ByteBuffer.wrap(recHeaderBytes).order(ByteOrder.BIG_ENDIAN)
 		var totalUncompressed = 0L
 		var usesZstd = false
 		var usesDeflate = false
@@ -307,13 +340,12 @@ internal object PackFileV3Writer {
 				PackFrameCodec.RAW -> Unit
 			}
 			val frameOffset = packOut.size().toLong()
-			val frameHeader = ByteBuffer.allocate(13).order(ByteOrder.BIG_ENDIAN)
-				.put(codec.code)
-				.putInt(raw.size)
-				.putInt(compressed.size)
-				.putInt(PackFileV3.crc32(raw))
-				.array()
-			packOut.write(frameHeader)
+			frameHeaderBuf.clear()
+			frameHeaderBuf.put(codec.code)
+			frameHeaderBuf.putInt(raw.size)
+			frameHeaderBuf.putInt(compressed.size)
+			frameHeaderBuf.putInt(PackFileV3.crc32(raw))
+			packOut.write(frameHeaderBytes)
 			packOut.write(compressed)
 			frames += FrameMeta(frameOffset, 13 + compressed.size, raw.size)
 		}
@@ -325,12 +357,11 @@ internal object PackFileV3Writer {
 			}
 			val frameIndex = frames.size
 			val offsetInFrame = frameBuf.size()
-			val recHeader = ByteBuffer.allocate(6).order(ByteOrder.BIG_ENDIAN)
-				.put(obj.type.code)
-				.put(obj.encoding.code)
-				.putInt(obj.bytes.size)
-				.array()
-			frameBuf.write(recHeader)
+			recHeaderBuf.clear()
+			recHeaderBuf.put(obj.type.code)
+			recHeaderBuf.put(obj.encoding.code)
+			recHeaderBuf.putInt(obj.bytes.size)
+			frameBuf.write(recHeaderBytes)
 			frameBuf.write(obj.bytes)
 			indexRecords += IndexRecord(
 				hashHex = obj.hash,
@@ -396,7 +427,7 @@ internal object PackFileV3Writer {
 		}
 		indexBuf.put(packShaBytes)
 		val indexArray = indexBuf.array()
-		val indexChecksum = PackFileV3.sha256Bytes(indexArray.copyOfRange(0, indexBodySize))
+		val indexChecksum = PackFileV3.sha256Bytes(indexArray, 0, indexBodySize)
 		System.arraycopy(indexChecksum, 0, indexArray, indexBodySize, 32)
 
 		return PackWriteResult(
@@ -477,9 +508,15 @@ internal class PackFileV3Index private constructor(
 			val minSize = 12 + 256 * 4 + 64
 			require(bytes.size >= minSize) { "Truncated pack index" }
 			val bodySize = bytes.size - 32
-			val expectedSha = bytes.copyOfRange(bodySize, bytes.size)
-			val actualSha = PackFileV3.sha256Bytes(bytes.copyOfRange(0, bodySize))
-			require(actualSha.contentEquals(expectedSha)) { "Pack index checksum mismatch" }
+			val actualSha = PackFileV3.sha256Bytes(bytes, 0, bodySize)
+			var shaMatches = true
+			for (i in 0 until 32) {
+				if (actualSha[i] != bytes[bodySize + i]) {
+					shaMatches = false
+					break
+				}
+			}
+			require(shaMatches) { "Pack index checksum mismatch" }
 
 			val buf = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
 			val magic = ByteArray(4).also(buf::get)
@@ -489,8 +526,8 @@ internal class PackFileV3Index private constructor(
 			buf.short // flags
 			val count = buf.int
 			require(count >= 0) { "Negative pack index entry count" }
-			val expectedSize = 12 + 256 * 4 + count * 32 + count * 16 + 64
-			require(bytes.size == expectedSize) { "Pack index size mismatch" }
+			val expectedSize = 12L + 256L * 4L + count.toLong() * 48L + 64L
+			require(bytes.size.toLong() == expectedSize) { "Pack index size mismatch" }
 
 			val fanout = IntArray(256) { buf.int }
 			val hashes = ByteArray(count * 32).also(buf::get)
@@ -672,9 +709,10 @@ internal class PackFileV3Reader(
 	private val maxCachedFrameBytes: Long = 64L * 1024 * 1024,
 ) : AutoCloseable {
 	private data class FrameSpan(val offset: Long, val compressedSize: Int, val uncompressedSize: Int)
+	private class CachedFrame(val ref: SoftReference<ByteArray>, val size: Int)
 
 	private val frames: List<FrameSpan>
-	private val frameCache = LinkedHashMap<Int, SoftReference<ByteArray>>(32, 0.75f, true)
+	private val frameCache = LinkedHashMap<Int, CachedFrame>(32, 0.75f, true)
 	private var cachedBytes = 0L
 
 	init {
@@ -695,20 +733,21 @@ internal class PackFileV3Reader(
 	}
 
 	val frameCount: Int get() = frames.size
+	internal val cachedFrameBytes: Long get() = synchronized(frameCache) { cachedBytes }
 
 	fun has(hash: String): Boolean = index.find(hash) != null
 
 	fun readObject(hash: String): V3Object? {
 		val entry = index.find(hash) ?: return null
 		val frame = loadFrame(entry.frameIndex)
-		require(entry.offsetInFrame >= 0 && entry.offsetInFrame + entry.recordLen <= frame.size) {
+		require(entry.offsetInFrame >= 0 && entry.recordLen >= 6 && entry.offsetInFrame.toLong() + entry.recordLen.toLong() <= frame.size.toLong()) {
 			"Corrupt pack index offset for $hash"
 		}
 		val hdr = ByteBuffer.wrap(frame, entry.offsetInFrame, 6).order(ByteOrder.BIG_ENDIAN)
 		val type = PackObjectType.fromCode(hdr.get())
 		val encoding = PackObjectEncoding.fromCode(hdr.get())
 		val payloadLen = hdr.int
-		require(type == entry.type && encoding == entry.encoding && payloadLen + 6 == entry.recordLen) {
+		require(type == entry.type && encoding == entry.encoding && payloadLen >= 0 && payloadLen.toLong() + 6L == entry.recordLen.toLong()) {
 			"Pack record header mismatch for $hash"
 		}
 		val payload = frame.copyOfRange(entry.offsetInFrame + 6, entry.offsetInFrame + 6 + payloadLen)
@@ -717,32 +756,47 @@ internal class PackFileV3Reader(
 
 	private fun loadFrame(frameIndex: Int): ByteArray {
 		synchronized(frameCache) {
-			frameCache[frameIndex]?.get()?.let { return it }
+			val cached = frameCache[frameIndex]
+			if (cached != null) {
+				val bytes = cached.ref.get()
+				if (bytes != null) return bytes
+				frameCache.remove(frameIndex)
+				cachedBytes = (cachedBytes - cached.size).coerceAtLeast(0L)
+			}
 		}
 		val span = frames[frameIndex]
 		val rawFrame = data.readRange(span.offset, span.compressedSize)
+		require(rawFrame.size >= 13) { "Truncated pack frame header at frame $frameIndex" }
 		val hdr = ByteBuffer.wrap(rawFrame, 0, 13).order(ByteOrder.BIG_ENDIAN)
 		val codec = PackFrameCodec.fromCode(hdr.get())
 		val uncompressedLen = hdr.int
 		val compressedLen = hdr.int
 		val expectedCrc = hdr.int
-		require(uncompressedLen == span.uncompressedSize && compressedLen + 13 == span.compressedSize) {
+		require(uncompressedLen >= 0 && compressedLen >= 0 && uncompressedLen == span.uncompressedSize && compressedLen.toLong() + 13L == span.compressedSize.toLong()) {
 			"Corrupt pack frame header at frame $frameIndex"
 		}
-		val compressed = rawFrame.copyOfRange(13, 13 + compressedLen)
-		val uncompressed = ZstdFrameCodec.decompress(codec, compressed, uncompressedLen)
+		val uncompressed = ZstdFrameCodec.decompress(codec, rawFrame, 13, compressedLen, uncompressedLen)
 		require(PackFileV3.crc32(uncompressed) == expectedCrc) {
 			"Pack frame CRC32 mismatch at frame $frameIndex"
 		}
-		synchronized(frameCache) {
-			frameCache[frameIndex] = SoftReference(uncompressed)
-			cachedBytes += uncompressed.size
-			val iter = frameCache.entries.iterator()
-			while (cachedBytes > maxCachedFrameBytes && iter.hasNext()) {
-				val eldest = iter.next()
-				val bytes = eldest.value.get()
-				if (bytes != null) cachedBytes -= bytes.size
-				iter.remove()
+		if (uncompressed.size.toLong() <= maxCachedFrameBytes) {
+			synchronized(frameCache) {
+				frameCache.remove(frameIndex)?.let { prev ->
+					cachedBytes = (cachedBytes - prev.size).coerceAtLeast(0L)
+				}
+				frameCache[frameIndex] = CachedFrame(SoftReference(uncompressed), uncompressed.size)
+				cachedBytes += uncompressed.size
+				val iter = frameCache.entries.iterator()
+				while (iter.hasNext()) {
+					val eldest = iter.next()
+					val cleared = eldest.value.ref.get() == null
+					if (cleared || (cachedBytes > maxCachedFrameBytes && eldest.key != frameIndex)) {
+						cachedBytes = (cachedBytes - eldest.value.size).coerceAtLeast(0L)
+						iter.remove()
+					} else if (cachedBytes <= maxCachedFrameBytes) {
+						break
+					}
+				}
 			}
 		}
 		return uncompressed

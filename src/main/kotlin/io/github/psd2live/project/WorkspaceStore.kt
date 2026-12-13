@@ -73,7 +73,11 @@ internal class WorkspaceStore(
 	internal var v3Session: V3ArchiveSession? = null
 
 	internal fun attachV3Session(session: V3ArchiveSession) {
+		val previous = v3Session
 		v3Session = session
+		if (previous != null && previous !== session) {
+			runCatching { previous.close() }
+		}
 	}
 
 	internal fun closeV3Session() {
@@ -201,7 +205,7 @@ internal class WorkspaceStore(
 		val commits = session.commits
 		require(commits.isNotEmpty()) { "v3 project has no history" }
 		val shared = SharedContent()
-		val rasters = HashMap<String, ByteArray>()
+		val rasterCache = HashMap<String, SoftReference<ByteArray>>()
 		val documents = HashMap<String, Lazy<WorkspaceDocument>>()
 		val selections = commits.map { commit ->
 			val node = commit.toHistoryNode()
@@ -209,8 +213,19 @@ internal class WorkspaceStore(
 				lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
 					synchronized(shared) {
 						val snapshot = session.readSnapshotByTreeHash(commit.treeHash)
-						rasters.putAll(loadRasters(project, listOf(snapshot), rasters.keys))
-						decodeDocument(snapshot, project, rasters, shared.bakeResults)
+						val liveRasters = HashMap<String, ByteArray>()
+						val iter = rasterCache.entries.iterator()
+						while (iter.hasNext()) {
+							val entry = iter.next()
+							val bytes = entry.value.get()
+							if (bytes != null) liveRasters[entry.key] = bytes else iter.remove()
+						}
+						val newlyLoaded = loadRasters(project, listOf(snapshot), liveRasters.keys)
+						for ((k, v) in newlyLoaded) {
+							liveRasters[k] = v
+							rasterCache[k] = SoftReference(v)
+						}
+						decodeDocument(snapshot, project, liveRasters, shared.bakeResults)
 					}
 				}
 			}
@@ -266,6 +281,8 @@ internal class WorkspaceStore(
 				val diskNodes = Files.list(nodesDir).use { s ->
 					s.filter(Files::isRegularFile).map { readJson(it) }.toList()
 				}.sortedWith(compareBy<JsonObject> { Instant.parse(it.requiredString("createdAt")) }.thenBy { it.requiredString("id") })
+				val diskIds = diskNodes.map { it.requiredString("id") }.toSet()
+				existingIds.retainAll(diskIds)
 				for (n in diskNodes) existingIds.add(n.requiredString("id"))
 			}
 			val currentHead = if (Files.isRegularFile(headFile)) {

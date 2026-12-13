@@ -140,6 +140,7 @@ internal object ProjectFormatV3 {
 		optionalCapabilities: Set<String>,
 		schemaRegistry: Map<String, Int>,
 		pluginReferences: Collection<JsonObject> = emptyList(),
+		verify: Boolean = true,
 		progress: (Double) -> Unit = {},
 		beforeReplace: () -> Unit = {},
 	) {
@@ -215,8 +216,10 @@ internal object ProjectFormatV3 {
 				channel.force(true)
 			}
 
-			ProjectArchive.verify(temporary, digests, manifestBytes) { _ ->
-				progress(0.95)
+			if (verify) {
+				ProjectArchive.verify(temporary, digests, manifestBytes) { _ ->
+					progress(0.95)
+				}
 			}
 			progress(1.0)
 			beforeReplace()
@@ -316,9 +319,16 @@ internal object ProjectFormatV3 {
 	fun inspectStats(path: Path): ProjectStorageStats? = runCatching {
 		if (!Files.isRegularFile(path)) return null
 		val archiveSize = Files.size(path)
-		val detected = ProjectFormatDetector.detect(path) ?: return null
 		ZipFile(path.toFile()).use { zip ->
-			if (detected.containerVersion < VERSION) {
+			val manifestEntry = zip.getEntry(ProjectArchive.MANIFEST) ?: return null
+			val manifest = zip.getInputStream(manifestEntry).use {
+				json.parseToJsonElement(it.readBytes().decodeToString()).jsonObject
+			}
+			if (manifest["format"]?.jsonPrimitive?.contentOrNull != ProjectManifestV3.FORMAT_NAME) return null
+			val containerVersion = manifest["containerVersion"]?.jsonPrimitive?.intOrNull
+				?: manifest["version"]?.jsonPrimitive?.intOrNull
+				?: return null
+			if (containerVersion < VERSION) {
 				var nodeCount = 0
 				var historyBytes = 0L
 				for (e in zip.entries()) {
@@ -327,7 +337,7 @@ internal object ProjectFormatV3 {
 					if (e.name.startsWith("history/") || e.name.startsWith("document/")) historyBytes += e.size.coerceAtLeast(0L)
 				}
 				return ProjectStorageStats(
-					formatVersion = detected.containerVersion,
+					formatVersion = containerVersion,
 					archiveSizeBytes = archiveSize,
 					historyNodeCount = nodeCount,
 					packCount = 0,
@@ -370,7 +380,7 @@ internal object ProjectFormatV3 {
 			val totalObjBytes = packBytes + looseBytes
 			val looseRatio = if (totalObjBytes > 0L) looseBytes.toDouble() / totalObjBytes.toDouble() else 0.0
 			ProjectStorageStats(
-				formatVersion = detected.containerVersion,
+				formatVersion = containerVersion,
 				archiveSizeBytes = archiveSize,
 				historyNodeCount = commits.size,
 				packCount = packCount,
@@ -423,19 +433,29 @@ internal object ProjectFormatV3 {
 			}
 			require(keptCommits.isNotEmpty()) { "GC cannot prune all commits" }
 			val keptTreeHashes = keptCommits.map { it.treeHash }.distinct()
-			val reachable = MerkleTreeV3.collectReachableObjects(keptTreeHashes, session.objectStore)
+			val reachableWithPaths = MerkleTreeV3.collectReachableWithPaths(keptTreeHashes, session.objectStore)
 			progress(0.3)
 
 			val allExistingHashes = session.allObjectHashes()
-			removedObjects = (allExistingHashes - reachable).size
+			removedObjects = (allExistingHashes - reachableWithPaths.keys).size
 
-			val inputs = ArrayList<PackObjectInput>(reachable.size)
-			var order = 0
-			for (h in reachable) {
+			val inputs = ArrayList<PackObjectInput>(reachableWithPaths.size)
+			for ((h, pathAndOrder) in reachableWithPaths) {
 				val obj = session.objectStore.get(h) ?: continue
-				inputs += PackObjectInput(obj.hash, obj.type, obj.encoding, obj.bytes, "", order++)
+				inputs += PackObjectInput(
+					hash = obj.hash,
+					type = obj.type,
+					encoding = obj.encoding,
+					bytes = obj.bytes,
+					pathKey = pathAndOrder.first,
+					commitOrder = pathAndOrder.second,
+				)
 			}
-			val packed = PackFileV3Writer.write(inputs, compressionLevel = ZstdFrameCodec.LEVEL_REPACK)
+			val packed = PackFileV3Writer.write(
+				inputs,
+				compressionLevel = ZstdFrameCodec.LEVEL_REPACK,
+				frameTargetBytes = PackFileV3.REPACK_FRAME_TARGET_BYTES,
+			)
 			progress(0.6)
 
 			val entries = ArrayList<ArchiveSourceEntry>()
@@ -472,24 +492,18 @@ internal object ProjectFormatV3 {
 			if (packed.usesZstd) reqCaps.add(ProjectCapabilities.PACK_ZSTD_V1)
 			if (packed.usesDeflate) reqCaps.add(ProjectCapabilities.PACK_DEFLATE_V1)
 
-			// Write to a sibling temp file, then close session before replacing target (Windows file lock safety!)
-			val tempOut = Files.createTempFile(path.toAbsolutePath().normalize().parent, ".psd2live-repack-", ".tmp")
-			try {
-				writeStoredArchive(
-					target = tempOut,
-					projectId = session.manifest.projectId,
-					entries = entries,
-					requiredCapabilities = reqCaps,
-					optionalCapabilities = session.manifest.optionalCapabilities,
-					schemaRegistry = session.manifest.schemaRegistry,
-					pluginReferences = session.manifest.pluginReferences,
-					progress = { p -> progress(0.6 + 0.4 * p) },
-				)
-				session.close()
-				atomicMoveWithRetry(tempOut, path.toAbsolutePath().normalize())
-			} finally {
-				Files.deleteIfExists(tempOut)
-			}
+			// Write to a sibling temp file, verify, close session in beforeReplace, then atomically replace target (Windows lock safety).
+			writeStoredArchive(
+				target = path,
+				projectId = session.manifest.projectId,
+				entries = entries,
+				requiredCapabilities = reqCaps,
+				optionalCapabilities = session.manifest.optionalCapabilities,
+				schemaRegistry = session.manifest.schemaRegistry,
+				pluginReferences = session.manifest.pluginReferences,
+				progress = { p -> progress(0.6 + 0.4 * p) },
+				beforeReplace = { session.close() },
+			)
 		} finally {
 			runCatching { session.close() }
 		}
@@ -575,6 +589,8 @@ internal class V3ArchiveSession private constructor(
 	@Volatile
 	private var closed = false
 
+	val isClosed: Boolean get() = closed
+
 	fun treeHashForSnapshotHash(snapshotHash: String): String? = treeBySnapshotHash[snapshotHash]
 	fun treeHashForSnapshotKey(snapshotKey: String): String? = treeBySnapshotKey[snapshotKey]
 	fun treeHashForNodeId(nodeId: String): String? = commitById[nodeId]?.treeHash
@@ -597,6 +613,17 @@ internal class V3ArchiveSession private constructor(
 		check(!closed) { "V3ArchiveSession is closed" }
 		val entry = zipFile.getEntry(entryName) ?: return null
 		return zipFile.getInputStream(entry).use { it.readBytes() }
+	}
+
+	@Synchronized
+	fun copyEntryToFile(entryName: String, dst: Path): Boolean {
+		check(!closed) { "V3ArchiveSession is closed" }
+		val entry = zipFile.getEntry(entryName) ?: return false
+		Files.createDirectories(dst.parent)
+		zipFile.getInputStream(entry).use { input ->
+			Files.copy(input, dst, StandardCopyOption.REPLACE_EXISTING)
+		}
+		return true
 	}
 
 	@Synchronized
@@ -643,7 +670,7 @@ internal class V3ArchiveSession private constructor(
 		val name = "${ProjectFormatV3.OBJECTS_LOOSE_PREFIX}${hash.substring(0, 2)}/$hash.p2lo"
 		val bytes = readEntryBytes(name) ?: return null
 		if (bytes.size < 6) return null
-		val hdr = ByteBuffer.wrap(bytes, 0, 6)
+		val hdr = ByteBuffer.wrap(bytes, 0, 6).order(java.nio.ByteOrder.BIG_ENDIAN)
 		val type = PackObjectType.fromCode(hdr.get())
 		val enc = PackObjectEncoding.fromCode(hdr.get())
 		val len = hdr.int
@@ -661,6 +688,8 @@ internal class V3ArchiveSession private constructor(
 	}
 
 	companion object {
+		private val json = Json { ignoreUnknownKeys = true }
+
 		fun open(path: Path): V3ArchiveSession {
 			val normalized = path.toAbsolutePath().normalize()
 			val zip = ZipFile(normalized.toFile())
@@ -668,7 +697,7 @@ internal class V3ArchiveSession private constructor(
 			val readers = ArrayList<PackFileV3Reader>()
 			try {
 				val manifestEntry = requireNotNull(zip.getEntry(ProjectArchive.MANIFEST)) { "Missing manifest.json" }
-				val manifestJson = Json { ignoreUnknownKeys = true }
+				val manifestJson = json
 					.parseToJsonElement(zip.getInputStream(manifestEntry).use { it.readBytes().decodeToString() }).jsonObject
 				val manifest = ProjectManifestV3.fromJson(manifestJson)
 				ProjectVersionGovernance.validate(manifest)
@@ -755,15 +784,45 @@ internal object ProjectWal {
 	fun readValidRecords(projectDir: Path): List<WalRecord> {
 		val walPath = projectDir.resolve(RELATIVE_PATH)
 		if (!Files.isRegularFile(walPath)) return emptyList()
+		val allBytes = Files.readAllBytes(walPath)
 		val records = ArrayList<WalRecord>()
-		for (rawLine in Files.readAllLines(walPath)) {
-			if (rawLine.isBlank()) continue
-			val sep = rawLine.indexOf('|')
-			if (sep <= 0) break // Truncated crash line
-			val expectedCrc = rawLine.substring(0, sep).toLongOrNull() ?: break
-			val payload = rawLine.substring(sep + 1)
-			val actualCrc = CRC32().apply { update(payload.encodeToByteArray()) }.value
-			if (actualCrc != expectedCrc) break // Corrupt/partial trailing line
+		var lineStart = 0
+		val decoder = Charsets.UTF_8.newDecoder()
+			.onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+			.onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+		while (lineStart < allBytes.size) {
+			var lineEnd = lineStart
+			while (lineEnd < allBytes.size && allBytes[lineEnd] != '\n'.code.toByte()) {
+				lineEnd++
+			}
+			val nextStart = if (lineEnd < allBytes.size) lineEnd + 1 else allBytes.size
+			if (lineEnd > lineStart && allBytes[lineEnd - 1] == '\r'.code.toByte()) {
+				lineEnd--
+			}
+			val lineLen = lineEnd - lineStart
+			if (lineLen == 0) {
+				lineStart = nextStart
+				continue
+			}
+			var sep = -1
+			for (i in lineStart until lineEnd) {
+				if (allBytes[i] == '|'.code.toByte()) {
+					sep = i
+					break
+				}
+			}
+			if (sep <= lineStart) break // Truncated crash line
+			val expectedCrc = runCatching {
+				String(allBytes, lineStart, sep - lineStart, Charsets.US_ASCII).toLong()
+			}.getOrNull() ?: break
+			val payloadOffset = sep + 1
+			val payloadLen = lineEnd - payloadOffset
+			val actualCrc = CRC32().apply { update(allBytes, payloadOffset, payloadLen) }.value
+			if (actualCrc != expectedCrc) break // Corrupt/partial trailing line (including truncated multi-byte UTF-8)
+			val payload = runCatching {
+				decoder.reset()
+				decoder.decode(ByteBuffer.wrap(allBytes, payloadOffset, payloadLen)).toString()
+			}.getOrNull() ?: break
 			val obj = runCatching { json.parseToJsonElement(payload).jsonObject }.getOrNull() ?: break
 			records += WalRecord(
 				headNodeId = obj["headNodeId"]?.jsonPrimitive?.contentOrNull ?: break,
@@ -776,6 +835,7 @@ internal object ProjectWal {
 				taskId = obj["taskId"]?.jsonPrimitive?.contentOrNull,
 				createdAt = obj["createdAt"]?.jsonPrimitive?.contentOrNull ?: break,
 			)
+			lineStart = nextStart
 		}
 		return records
 	}

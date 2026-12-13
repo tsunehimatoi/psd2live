@@ -51,9 +51,7 @@ internal object LegacyProjectMigrator {
 		val detected = ProjectFormatDetector.detect(target)
 			?: throw IllegalArgumentException("Not a readable PSD2Live project archive: $target")
 		if (detected.containerVersion == ProjectFormatV3.VERSION) {
-			val session = V3ArchiveSession.open(target)
-			val headId = session.use { it.refs.headNodeId }
-			val count = session.commits.size
+			val (headId, count) = V3ArchiveSession.open(target).use { it.refs.headNodeId to it.commits.size }
 			return LegacyMigrationResult(
 				sourceVersion = ProjectFormatV3.VERSION,
 				targetFile = target,
@@ -178,34 +176,46 @@ internal object LegacyProjectMigrator {
 					ProjectFormatV3.CommitRecord.fromNode(n, treeBySnapshotHash.getValue(n.snapshotHash))
 				}
 
-				// Pack all v3 objects into a single high-compression Seekable Zstd packfile
-				val packed = PackFileV3Writer.write(v3Store.allInputs(), compressionLevel = ZstdFrameCodec.LEVEL_REPACK)
+				// Pack all v3 objects into a single high-compression Seekable Zstd packfile, then release uncompressed store from RAM.
+				val packed = PackFileV3Writer.write(
+					v3Store.allInputs(),
+					compressionLevel = ZstdFrameCodec.LEVEL_REPACK,
+					frameTargetBytes = PackFileV3.REPACK_FRAME_TARGET_BYTES,
+				)
+				v3Store.clear()
 				if (packed.usesZstd) allCapabilities.add(ProjectCapabilities.PACK_ZSTD_V1)
 				if (packed.usesDeflate) allCapabilities.add(ProjectCapabilities.PACK_DEFLATE_V1)
 
-				entries += ProjectFormatV3.ArchiveSourceEntry.Bytes("${ProjectFormatV3.OBJECTS_PACK_PREFIX}pack-${packed.packId}.p2lp", packed.packBytes)
-				entries += ProjectFormatV3.ArchiveSourceEntry.Bytes("${ProjectFormatV3.OBJECTS_PACK_PREFIX}pack-${packed.packId}.p2li", packed.indexBytes)
-				entries += ProjectFormatV3.ArchiveSourceEntry.Bytes(ProjectFormatV3.HISTORY_INDEX, ProjectFormatV3.encodeHistoryIndex(expectedCommits))
-				entries += ProjectFormatV3.encodeRefsEntries(ProjectRefsState(headNodeId = headNodeId), orderedIds)
-				entries += ProjectFormatV3.ArchiveSourceEntry.Bytes(
+				val seenEntryNames = HashSet<String>(entries.size + 16)
+				val dedupedEntries = ArrayList<ProjectFormatV3.ArchiveSourceEntry>(entries.size + 16)
+				fun addEntry(entry: ProjectFormatV3.ArchiveSourceEntry) {
+					if (seenEntryNames.add(entry.name)) dedupedEntries += entry
+				}
+				entries.forEach(::addEntry)
+				addEntry(ProjectFormatV3.ArchiveSourceEntry.Bytes("${ProjectFormatV3.OBJECTS_PACK_PREFIX}pack-${packed.packId}.p2lp", packed.packBytes))
+				addEntry(ProjectFormatV3.ArchiveSourceEntry.Bytes("${ProjectFormatV3.OBJECTS_PACK_PREFIX}pack-${packed.packId}.p2li", packed.indexBytes))
+				addEntry(ProjectFormatV3.ArchiveSourceEntry.Bytes(ProjectFormatV3.HISTORY_INDEX, ProjectFormatV3.encodeHistoryIndex(expectedCommits)))
+				ProjectFormatV3.encodeRefsEntries(ProjectRefsState(headNodeId = headNodeId), orderedIds).forEach(::addEntry)
+				addEntry(ProjectFormatV3.ArchiveSourceEntry.Bytes(
 					"README.txt",
 					"PSD2Live project v3. Unencrypted STORED ZIP container with Seekable Zstd packfiles (objects/pack/), fine-grained Merkle Tree snapshots, and 3-layer version governance in manifest.json.\n".encodeToByteArray(),
-				)
+				))
 
 				val optionalCaps = LinkedHashSet<String>().apply {
 					add(ProjectCapabilities.INDEX_HISTORY_V1)
-					if (entries.any { it.name.startsWith("${ProjectHeadCache.FOLDER}/") }) add(ProjectCapabilities.CACHE_HEAD_V1)
+					if (dedupedEntries.any { it.name.startsWith("${ProjectHeadCache.FOLDER}/") }) add(ProjectCapabilities.CACHE_HEAD_V1)
 				}
 
 				checkCancelled()
 				ProjectFormatV3.writeStoredArchive(
 					target = tempV3,
 					projectId = projectId,
-					entries = entries,
+					entries = dedupedEntries,
 					requiredCapabilities = allCapabilities,
 					optionalCapabilities = optionalCaps,
 					schemaRegistry = allSchemas,
 					pluginReferences = allPluginRefs,
+					verify = false, // verifyMigratedArchive performs full SHA-256 + logical equivalence check right below
 					progress = { p -> progress(0.55 + 0.30 * p) },
 				)
 			}
@@ -247,7 +257,13 @@ internal object LegacyProjectMigrator {
 		val stem = if (name.endsWith(".psd2live", ignoreCase = true)) name.dropLast(".psd2live".length) else name
 		val backup = target.resolveSibling("$stem.v$legacyVersion.psd2live")
 		if (!Files.exists(backup)) {
-			Files.copy(target, backup, StandardCopyOption.COPY_ATTRIBUTES)
+			val tempBackup = Files.createTempFile(target.parent, ".psd2live-backup-", ".tmp")
+			try {
+				ProjectArchive.copyKeepingTime(target, tempBackup, StandardCopyOption.REPLACE_EXISTING)
+				ProjectFormatV3.atomicMoveWithRetry(tempBackup, backup)
+			} finally {
+				Files.deleteIfExists(tempBackup)
+			}
 		}
 		return backup
 	}

@@ -298,4 +298,75 @@ class ProjectFormatV3Test {
 		assertEquals(expectedHead, recoveredTree.head().node.id)
 		assertNotEquals(rootId, recoveredTree.head().node.id)
 	}
+
+	@Test
+	fun walRecoveryHandlesTruncatedMultiByteUtf8TrailingLine() {
+		val project = SyntheticProject(temp.resolve("wal-utf8"), layers = 1, size = 8, revisions = 2)
+		val projectDir = project.store.projectRoot(SyntheticProject.PROJECT)
+		val headNode = project.tree.head().node
+		// Append a valid CJK summary record followed by a half-written 3-byte UTF-8 character (0xE4, 0xB8)
+		ProjectWal.append(
+			projectDir,
+			ProjectWal.WalRecord(
+				headNodeId = headNode.id,
+				nodeId = headNode.id,
+				parentId = headNode.parentId,
+				revisionId = headNode.revisionId,
+				snapshotHash = headNode.snapshotHash,
+				summary = "中文コミットテスト",
+				actor = "user",
+				taskId = null,
+				createdAt = headNode.createdAt.toString(),
+			),
+		)
+		val walPath = projectDir.resolve(ProjectWal.RELATIVE_PATH)
+		val truncatedBytes = "12345|{\"summary\":\"".encodeToByteArray() + byteArrayOf(0xE4.toByte(), 0xB8.toByte())
+		Files.write(walPath, truncatedBytes, StandardOpenOption.APPEND)
+
+		val validRecords = ProjectWal.readValidRecords(projectDir)
+		assertTrue(validRecords.isNotEmpty(), "Valid WAL records before truncated UTF-8 line must be recovered")
+		assertEquals("中文コミットテスト", validRecords.last().summary)
+	}
+
+	@Test
+	fun modifierStackBinaryFloatRecordsBinaryFloatCapability() {
+		val store = InMemoryV3ObjectStore()
+		val snap = buildJsonObject {
+			put("version", 1)
+			putJsonObject("rigEdits") {
+				putJsonObject("modifierStack") {
+					put("schema", 1)
+					putJsonArray("instances") {
+						add(buildJsonObject {
+							put("id", "mesh-mod-1")
+							putJsonArray("weights") { repeat(16) { add(JsonPrimitive(it * 0.125f)) } }
+						})
+					}
+				}
+			}
+		}
+		val written = MerkleTreeV3.writeSnapshot(snap, store, commitOrder = 0)
+		assertTrue(
+			ProjectCapabilities.BINARY_FLOAT_V1 in written.usedCapabilities,
+			"BINARY_FLOAT_V1 must be recorded when a modifierStack instance uses binary float encoding",
+		)
+		assertEquals(snap, MerkleTreeV3.readSnapshot(written.rootTreeHash, store))
+	}
+
+	@Test
+	fun v3LazyOpenDoesNotExtractPackfilesOrRastersToDisk() = runBlocking<Unit> {
+		val project = SyntheticProject(temp.resolve("no-extract"), layers = 3, size = 16, revisions = 5)
+		val archive = temp.resolve("no-extract.psd2live")
+		ProjectRepository(writeHeadCache = false).save(project.capture(), archive)
+
+		ProjectRepository().open(archive).use { opened ->
+			val extractedRoot = opened.store.root.parent
+			val extractedFiles = Files.walk(extractedRoot).use { paths ->
+				paths.filter(Files::isRegularFile).map { extractedRoot.relativize(it).toString().replace('\\', '/') }.toList()
+			}
+			assertTrue(extractedFiles.none { it.endsWith(".p2lp") || it.endsWith(".p2li") }, "Packfiles must never be extracted on lazy open: $extractedFiles")
+			assertTrue(extractedFiles.none { it.contains("/blobs/") && it.endsWith(".png") }, "Raster PNGs must never be extracted on lazy open: $extractedFiles")
+			assertEquals(1, opened.history.selections().count { it.isLoaded }, "Only HEAD must be decoded on lazy open")
+		}
+	}
 }
