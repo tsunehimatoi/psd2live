@@ -119,5 +119,40 @@ class WorkspaceHistoryCompactionSettingsTest {
 		)
 		assertEquals(800, WorkspaceSettingsCodec.decodeHistoryCompaction(updatedNested).historyStepThreshold)
 		assertEquals(JsonPrimitive(4096), updatedNested["atlasSize"])
+
+		// Updating nested historyCompaction after top-level keys must not be shadowed by stale top-level values.
+		val nestedAfterTop = mergeProjectSettings(
+			updatedTop,
+			buildJsonObject {
+				putJsonObject(WorkspaceSettingsCodec.HISTORY_COMPACTION) {
+					put("historyStepThreshold", 950)
+					put("historyCompactionEnabled", true)
+				}
+			},
+		)
+		val decodedAfterTop = WorkspaceSettingsCodec.decodeHistoryCompaction(nestedAfterTop)
+		assertEquals(950, decodedAfterTop.historyStepThreshold)
+		assertTrue(decodedAfterTop.historyCompactionEnabled)
+		assertEquals(250, decodedAfterTop.historySizeThresholdMb)
+
+		// Strict JSON typing: reject stringified numbers/booleans and overflow values.
+		assertFailsWith<IllegalArgumentException> {
+			WorkspaceSettingsCodec.mergeHistoryCompaction(
+				HistoryCompactionSettings.Default,
+				buildJsonObject { put("historyStepThreshold", "500") },
+			)
+		}
+		assertFailsWith<IllegalArgumentException> {
+			WorkspaceSettingsCodec.mergeHistoryCompaction(
+				HistoryCompactionSettings.Default,
+				buildJsonObject { put("historyCompactionEnabled", "true") },
+			)
+		}
+		assertFailsWith<IllegalArgumentException> {
+			WorkspaceSettingsCodec.mergeHistoryCompaction(
+				HistoryCompactionSettings.Default,
+				buildJsonObject { put("historyStepThreshold", 1e20) },
+			)
+		}
 	}
 }

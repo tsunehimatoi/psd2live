@@ -50,13 +50,16 @@ data class HistoryCompactionPreferences(
 		)
 	}
 
-	fun toDocumentSettings(): HistoryCompactionSettings = HistoryCompactionSettings(
-		historyCompactionEnabled = historyCompactionEnabled,
-		historyStepThreshold = historyStepThreshold,
-		historySizeThresholdMb = historySizeThresholdMb,
-		historyHotKeepSteps = historyHotKeepSteps,
-		historyReflogRetentionDays = historyReflogRetentionDays,
-	)
+	fun toDocumentSettings(): HistoryCompactionSettings {
+		val safe = normalized()
+		return HistoryCompactionSettings(
+			historyCompactionEnabled = safe.historyCompactionEnabled,
+			historyStepThreshold = safe.historyStepThreshold,
+			historySizeThresholdMb = safe.historySizeThresholdMb,
+			historyHotKeepSteps = safe.historyHotKeepSteps,
+			historyReflogRetentionDays = safe.historyReflogRetentionDays,
+		)
+	}
 
 	companion object {
 		const val DEFAULT_STEP_THRESHOLD = 500
@@ -67,7 +70,7 @@ data class HistoryCompactionPreferences(
 		const val MAX_STEP_THRESHOLD = 100_000
 		const val MAX_SIZE_THRESHOLD_MB = 100_000
 		const val MIN_HOT_KEEP_STEPS = 1
-		const val MAX_HOT_KEEP_STEPS = 50_000
+		const val MAX_HOT_KEEP_STEPS = 100_000
 		const val MAX_REFLOG_RETENTION_DAYS = 3650
 		const val BYTES_PER_MB = 1024L * 1024L
 

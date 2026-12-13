@@ -278,13 +278,14 @@ internal object WorkspaceSettingsCodec {
             "historyReflogRetentionDays",
         )
         require(changes.keys.all { it in allowed }) { "Unknown historyCompaction setting: ${changes.keys - allowed}" }
-        val enabled = changes["historyCompactionEnabled"]?.let {
-            (it as? JsonPrimitive)?.booleanOrNull ?: throw IllegalArgumentException("historyCompactionEnabled must be a boolean")
+        val enabled = changes["historyCompactionEnabled"]?.let { raw ->
+            (raw as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
+                ?: throw IllegalArgumentException("historyCompactionEnabled must be a boolean")
         } ?: base.historyCompactionEnabled
         fun intField(key: String, range: IntRange, current: Int): Int {
             val raw = changes[key] ?: return current
-            val num = (raw as? JsonPrimitive)?.doubleOrNull
-                ?.takeIf { it.isFinite() && it % 1.0 == 0.0 }
+            val num = (raw as? JsonPrimitive)?.takeIf { !it.isString }?.doubleOrNull
+                ?.takeIf { it.isFinite() && it % 1.0 == 0.0 && it >= Int.MIN_VALUE.toDouble() && it <= Int.MAX_VALUE.toDouble() }
                 ?.toInt()
                 ?: throw IllegalArgumentException("$key must be an integer")
             require(num in range) { "$key is outside its valid range $range" }

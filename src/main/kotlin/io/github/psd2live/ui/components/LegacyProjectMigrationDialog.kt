@@ -59,7 +59,7 @@ internal fun LegacyProjectMigrationDialog(
 			CompactButton(
 				text = tr("action.cancel"),
 				onClick = onCancel,
-				enabled = !prompt.inProgress,
+				enabled = true,
 			)
 		},
 		footer = {

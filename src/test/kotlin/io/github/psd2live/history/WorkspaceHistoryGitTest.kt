@@ -229,4 +229,107 @@ class WorkspaceHistoryGitTest {
 		)
 		assertEquals(tree.refsState(), restored.refsState())
 	}
+
+	@Test
+	fun lazySnapshotsAreNeverForcedByLogBranchTagGcSquashOrIdenticalDiff() {
+		val baseTime = Instant.parse("2026-01-01T00:00:00Z")
+		var forcedLoads = 0
+		fun lazySelection(id: String, parentId: String?, idx: Int): WorkspaceHistorySelection<String> {
+			val node = WorkspaceHistoryNode(
+				id = id,
+				parentId = parentId,
+				revisionId = "rev-$idx",
+				snapshotHash = "hash-$idx",
+				summary = "Step $idx",
+				actor = "user",
+				taskId = null,
+				createdAt = baseTime.plusSeconds(idx * 60L),
+			)
+			return WorkspaceHistorySelection.lazy(node) {
+				forcedLoads++
+				"snap-$idx"
+			}
+		}
+
+		val selections = listOf(
+			lazySelection("n0", null, 0),
+			lazySelection("n1", "n0", 1),
+			lazySelection("n2", "n1", 2),
+			lazySelection("n3", "n2", 3),
+			lazySelection("n4", "n3", 4),
+			lazySelection("n5", "n4", 5),
+		)
+		val tree = WorkspaceHistoryTree.restore(
+			selections = selections,
+			headNodeId = "n5",
+			clock = { baseTime.plusSeconds(1000L) },
+		)
+
+		// Log (linear & graph), branch, tag, planGc, identical diff, squashColdHistory, and prune must not load any snapshot.
+		assertEquals(2, tree.log(ref = "HEAD", limit = 2).size)
+		assertEquals(3, tree.log(includeAllBranches = true, limit = 3).size)
+		tree.createBranch("side", "HEAD~2")
+		tree.renameBranch("side", "side-renamed")
+		tree.createTag("milestone-tag", "n1", "keep me")
+		val identical = tree.diff("HEAD~0", "HEAD", emptyDelta = "EMPTY") { a, b -> "$a->$b" }
+		assertTrue(identical.identical)
+		assertEquals("EMPTY", identical.delta)
+
+		val coldSquash = tree.squashColdHistory(hotKeepSteps = 2, summary = "Squash cold", actor = "user")
+		assertNotNull(coldSquash)
+		assertEquals(listOf("n1", "n2", "n3"), coldSquash.collapsedNodeIds)
+		assertEquals(listOf("n1", "n3"), coldSquash.preservedMilestoneIds)
+		// HEAD (rebased n5) -> rebased n4 -> squashedCold -> n0 (4 nodes in linear lineage from HEAD)
+		assertEquals(4, tree.log(ref = "HEAD", limit = 20).size)
+
+		// Prune with 0-day reflog retention removes unreachable cold commits (n2, n3, old n4, old n5) while keeping tagged n1 and side-renamed.
+		tree.deleteBranch("side-renamed", force = true)
+		val plan = tree.planGc(hotKeepSteps = 2, reflogRetentionDays = 0)
+		assertTrue("n2" in plan.unreachableNodeIds)
+		assertTrue("n3" in plan.unreachableNodeIds)
+		assertFalse("n1" in plan.unreachableNodeIds, "Tagged node must stay protected")
+		tree.prune(hotKeepSteps = 2, reflogRetentionDays = 0, dryRun = false)
+
+		assertEquals(0, forcedLoads, "Metadata, log, branch, tag, identical diff, cold squash, and GC must never decode lazy snapshots")
+	}
+
+	@Test
+	fun nonHeadBranchSquashUpdatesBranchNotHeadAndReflogSeqDoesNotCollideAfterRestore() {
+		val (tree, tick) = newTree()
+		val n0 = tree.head().node.id
+		tick()
+		val n1 = tree.commit(n0, "s1", "r1", "h1", "main-1").node.id
+		tree.createBranch("feature", n0)
+		tree.checkoutRef("feature")
+		tick()
+		val f1 = tree.commit(n0, "f1", "rf1", "hf1", "feat-1").node.id
+		tick()
+		val f2 = tree.commit(f1, "f2", "rf2", "hf2", "feat-2").node.id
+
+		// Switch back to main, then squash feature while main is checked out.
+		tree.checkoutRef("main")
+		assertEquals(n1, tree.head().node.id)
+		val squashed = tree.squash(baseRef = n0, tipRef = "feature", summary = "Squash feature")
+		assertEquals(n1, tree.head().node.id, "Squashing another branch must not move HEAD")
+		assertEquals("main", tree.activeBranch())
+		assertEquals(squashed.squashedSelection.node.id, tree.branches().single { it.name == "feature" }.headNodeId)
+		assertEquals("${HistoryRefsState.HEADS_PREFIX}feature", tree.reflog().last().ref)
+		assertEquals(f2, tree.reflog().last().oldNodeId)
+
+		// Restore with pruned reflog whose IDs are higher than list size -> next reflog entry must not collide.
+		val sparseRefs = tree.refsState().copy(
+			reflog = listOf(
+				HistoryReflogEntry("reflog-10", "HEAD", n0, n1, "kept", "user", Instant.parse("2026-01-01T00:05:00Z")),
+			),
+		)
+		val restored = WorkspaceHistoryTree.restore(
+			selections = tree.selections(),
+			headNodeId = tree.head().node.id,
+			refs = sparseRefs,
+		)
+		restored.createTag("t-check", "HEAD")
+		val ids = restored.reflog().map { it.id }
+		assertEquals(ids.size, ids.toSet().size, "Restored reflog sequence must not collide with existing IDs: $ids")
+		assertEquals("reflog-11", ids.last())
+	}
 }

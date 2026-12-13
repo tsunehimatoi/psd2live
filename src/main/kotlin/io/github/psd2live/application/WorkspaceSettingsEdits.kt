@@ -22,14 +22,25 @@ internal fun mergeProjectSettings(current: JsonObject, changes: JsonObject): Jso
         switched = settings
         if (recipe.modern) nested[WorkspaceSettingsCodec.RIG] = WorkspaceSettingsCodec.encodeRecipe(recipe)
     }
+    val historyCompactionTopKeys = setOf(
+        "historyCompactionEnabled",
+        "historyStepThreshold",
+        "historySizeThresholdMb",
+        "historyHotKeepSteps",
+        "historyReflogRetentionDays",
+    )
+    val shadowedHistoryKeys = mutableSetOf<String>()
     changes[WorkspaceSettingsCodec.HISTORY_COMPACTION]?.let { update ->
         val obj = runCatching { update.jsonObject }.getOrNull() ?: error("historyCompaction must be an object")
         nested[WorkspaceSettingsCodec.HISTORY_COMPACTION] = WorkspaceSettingsCodec.encodeHistoryCompaction(
             WorkspaceSettingsCodec.mergeHistoryCompaction(WorkspaceSettingsCodec.decodeHistoryCompaction(current), obj),
         )
+        // Drop stale top-level keys that were updated via the nested object so they cannot shadow it on decode.
+        shadowedHistoryKeys.addAll(obj.keys.filter { it in historyCompactionTopKeys && it !in changes })
     }
     val merged = JsonObject(current + changes + nested + switched.mapValues { JsonPrimitive(it.value) } -
-        (if (changes[WorkspaceSettingsCodec.RIG] == JsonNull) setOf(WorkspaceSettingsCodec.RIG) else emptySet()))
+        (if (changes[WorkspaceSettingsCodec.RIG] == JsonNull) setOf(WorkspaceSettingsCodec.RIG) else emptySet()) -
+        shadowedHistoryKeys)
     validateProjectSettings(merged, changes)
     // A settings value has a domain type. Integer spelling of a float (2 vs 2.0) must not
     // create another edit when a desktop projection or save serializes that same value.

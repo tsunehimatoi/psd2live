@@ -214,6 +214,24 @@ class WorkspaceHistoryGitMcpContractTest {
 				assertTrue(gcResult.getValue("repacked").jsonPrimitive.boolean)
 				assertEquals(4096, gcResult.getValue("reclaimed_bytes").jsonPrimitive.int)
 				assertTrue(gcResult.getValue("pruned_nodes").jsonArray.isNotEmpty())
+
+				// Edge cases: HEAD~0 identical diff, out-of-range HEAD~999, empty range squash.
+				val selfDiff = registry.invoke(
+					"history_diff",
+					buildJsonObject {
+						put("from_ref", "HEAD~0")
+						put("to_ref", "HEAD")
+					},
+					ctx,
+				).data
+				assertTrue(selfDiff.getValue("identical").jsonPrimitive.boolean)
+				assertEquals(0, selfDiff.getValue("steps_from_ancestor").jsonPrimitive.int)
+				assertFailsWith<IllegalArgumentException> {
+					registry.invoke("history_diff", buildJsonObject { put("from_ref", "HEAD~999"); put("to_ref", "HEAD") }, ctx)
+				}
+				assertFailsWith<IllegalArgumentException> {
+					callMutating("history_squash", buildJsonObject { put("base_ref", "HEAD"); put("tip_ref", "HEAD"); put("summary", "Empty") })
+				}
 			}
 		}
 	}

@@ -115,7 +115,7 @@ internal class DesktopHistoryCompactionBridge(
     }
 
     override suspend fun repack(projectFile: Path?): HistoryCompactionActionResult {
-        val loaded = runCatching { workspace.host.snapshot().loaded }.getOrDefault(false)
+        val loaded = workspace.host.stateToken() != null
         if (loaded) {
             val gc = workspace.host.runHistoryGc(dryRun = false, repack = true)
             return HistoryCompactionActionResult(
@@ -144,20 +144,10 @@ internal class DesktopHistoryCompactionBridge(
 
     override suspend fun squashColdHistory(hotKeepSteps: Int): HistoryCompactionActionResult {
         val safeKeep = hotKeepSteps.coerceAtLeast(1)
-        val log = workspace.host.historyLog(ref = "HEAD", limit = Int.MAX_VALUE)
-        val items = log.items
-        if (items.size > safeKeep + 1) {
-            val coldTipId = items[safeKeep].node.id
-            val rootId = items.last().node.id
-            if (coldTipId != rootId) {
-                workspace.host.squashHistory(
-                    expectedState = log.state,
-                    baseRef = rootId,
-                    tipRef = coldTipId,
-                    summary = "Squash cold history",
-                )
-            }
-        }
+        workspace.host.squashColdHistory(
+            hotKeepSteps = safeKeep,
+            summary = "Squash cold history",
+        )
         val gc = workspace.host.runHistoryGc(dryRun = false, repack = true, hotKeepSteps = safeKeep)
         return HistoryCompactionActionResult(
             action = HistoryCompactionAction.SQUASH_COLD,

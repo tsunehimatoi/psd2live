@@ -369,9 +369,23 @@ internal class WorkspaceRuntime<M>(
         captured to (activeTree.refsState() to activeTree.log(ref, limit, since, includeAllBranches))
     }
 
-    fun historyDiff(fromRef: String, toRef: String): HistoryDiffResult<WorkspaceDocumentDiff> = synchronized(lock) {
-        val activeTree = requireNotNull(tree) { "No workspace is loaded" }
-        activeTree.diff(fromRef, toRef, emptyDelta = WorkspaceDocumentDiff.Empty, differ = WorkspaceDocumentDiff::compare)
+    fun historyDiff(fromRef: String, toRef: String): HistoryDiffResult<WorkspaceDocumentDiff> {
+        // Resolve metadata under lock; decode lazy v3 snapshots and diff outside the runtime lock.
+        val plan = synchronized(lock) {
+            val activeTree = requireNotNull(tree) { "No workspace is loaded" }
+            activeTree.planDiff(fromRef, toRef)
+        }
+        val delta = if (plan.identical) WorkspaceDocumentDiff.Empty
+        else WorkspaceDocumentDiff.compare(plan.fromSelection.snapshot, plan.toSelection.snapshot)
+        return HistoryDiffResult(
+            fromNode = plan.fromSelection.node,
+            toNode = plan.toSelection.node,
+            commonAncestorId = plan.commonAncestorId,
+            stepsFromAncestor = plan.stepsFromAncestor,
+            stepsToAncestor = plan.stepsToAncestor,
+            identical = plan.identical,
+            delta = delta,
+        )
     }
 
     fun historyBranch(
@@ -487,47 +501,69 @@ internal class WorkspaceRuntime<M>(
         summary: String,
         author: MutationAuthor,
         beforeCommit: (WorkspaceCapture<M>, WorkspaceDocument, M) -> Unit = { _, _, _ -> },
-    ): Pair<WorkspaceCapture<M>, HistorySquashResult<WorkspaceDocument>> {
-        val (before, tipSelection) = synchronized(lock) {
-            checkState(expectedState)
-            val capture = capture()
-            require(capture.projectId == projectId) { "Operation targets another project" }
-            val activeTree = requireNotNull(tree)
-            // Validate ancestry before any rebuild work.
-            val base = activeTree.resolveRef(baseRef)
-            val tip = activeTree.resolveRef(tipRef)
-            require(base.node.id != tip.node.id) { "Base and tip refs resolve to the same node: ${base.node.id}" }
-            capture to tip
+    ): Pair<WorkspaceCapture<M>, HistorySquashResult<WorkspaceDocument>> = synchronized(lock) {
+        checkState(expectedState)
+        val before = capture()
+        require(before.projectId == projectId) { "Operation targets another project" }
+        val activeTree = requireNotNull(tree)
+        // Validate refs and ancestry before calling beforeCommit or mutating the tree.
+        val base = activeTree.resolveRef(baseRef)
+        val tip = activeTree.resolveRef(tipRef)
+        require(base.node.id != tip.node.id) { "Base and tip refs resolve to the same node: ${base.node.id}" }
+        require(activeTree.mergeBase(base.node.id, tip.node.id) == base.node.id) {
+            "Base ref '$baseRef' (${base.node.id}) is not an ancestor of '$tipRef' (${tip.node.id})"
         }
-        val model = if (tipSelection.node.id == before.historyHead) before.model else rebuild(tipSelection.snapshot)
-        currentCoroutineContext().ensureActive()
-        return commitModel(model) {
-            checkState(expectedState)
-            val activeTree = requireNotNull(tree)
-            val squashResult = activeTree.squash(
-                baseRef = baseRef,
-                tipRef = tipRef,
-                summary = summary,
-                actor = author.historyActor,
-                revisionOf = WorkspaceRevisions::of,
-                hashOf = WorkspaceRevisions::of,
-            )
-            val headSel = activeTree.head()
-            beforeCommit(before, headSel.snapshot, model)
-            version++
-            val next = publish(
-                before.copy(
-                    state = token(),
-                    historyHead = headSel.node.id,
-                    revision = headSel.node.revisionId,
-                    document = headSel.snapshot,
-                    model = model,
-                    auxiliary = adoptedAuxiliary(before.model, model, before.auxiliary),
-                    dirty = true,
-                ),
-            ).also { notifyCommitted() }
-            next to squashResult
+        val movesHead = tip.node.id == before.historyHead
+        // Whether HEAD moves to a squashed copy of HEAD or stays untouched, HEAD's document and model are unchanged.
+        if (movesHead) {
+            beforeCommit(before, before.document, before.model)
         }
+        val squashResult = activeTree.squash(
+            baseRef = baseRef,
+            tipRef = tipRef,
+            summary = summary,
+            actor = author.historyActor,
+        )
+        val headSel = activeTree.head()
+        version++
+        val next = publish(
+            before.copy(
+                state = token(),
+                historyHead = headSel.node.id,
+                revision = headSel.node.revisionId,
+                dirty = true,
+            ),
+        ).also { notifyCommitted() }
+        next to squashResult
+    }
+
+    fun squashColdHistory(
+        projectId: String,
+        hotKeepSteps: Int,
+        summary: String,
+        author: MutationAuthor,
+        beforeCommit: (WorkspaceCapture<M>, WorkspaceDocument, M) -> Unit = { _, _, _ -> },
+    ): Pair<WorkspaceCapture<M>, HistorySquashResult<WorkspaceDocument>?> = synchronized(lock) {
+        val before = capture()
+        require(before.projectId == projectId) { "Operation targets another project" }
+        val activeTree = requireNotNull(tree)
+        val squashResult = activeTree.squashColdHistory(
+            hotKeepSteps = hotKeepSteps,
+            summary = summary,
+            actor = author.historyActor,
+        ) ?: return@synchronized before to null
+        val headSel = activeTree.head()
+        beforeCommit(before, before.document, before.model)
+        version++
+        val next = publish(
+            before.copy(
+                state = token(),
+                historyHead = headSel.node.id,
+                revision = headSel.node.revisionId,
+                dirty = true,
+            ),
+        ).also { notifyCommitted() }
+        next to squashResult
     }
 
     suspend fun cherryPickHistory(
@@ -571,7 +607,12 @@ internal class WorkspaceRuntime<M>(
         require(captured.projectId == projectId) { "Operation targets another project" }
         val activeTree = requireNotNull(tree)
         val result = activeTree.prune(hotKeepSteps = hotKeepSteps, reflogRetentionDays = reflogRetentionDays, dryRun = dryRun)
-        val reachable = activeTree.nodes().mapTo(linkedSetOf()) { it.id }
+        val reachable = if (dryRun && result.prunedNodeIds.isNotEmpty()) {
+            val pruned = result.prunedNodeIds.toHashSet()
+            activeTree.nodes().mapNotNullTo(linkedSetOf()) { node -> node.id.takeIf { it !in pruned } }
+        } else {
+            activeTree.nodes().mapTo(linkedSetOf()) { it.id }
+        }
         val published = if (!dryRun && (result.prunedNodeIds.isNotEmpty() || result.prunedReflogCount > 0)) {
             publish(captured).also { notifyCommitted() }
         } else captured

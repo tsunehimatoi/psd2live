@@ -22,6 +22,7 @@ import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.ui.utils.NativeFilePicker
 import java.awt.Window
 import java.nio.file.Path
+import kotlin.math.roundToInt
 
 /**
  * Settings -> Project & History:
@@ -64,7 +65,9 @@ internal fun SettingsProjectHistorySection(
 			CompactNumberSpinner(
 				value = prefs.historyStepThreshold.toDouble(),
 				onValueChange = { value ->
-					AppSettings.historyCompaction = prefs.copy(historyStepThreshold = value.toInt())
+					sanitizeCompactionSpinnerInt(value, 0..HistoryCompactionPreferences.MAX_STEP_THRESHOLD)?.let { safe ->
+						AppSettings.historyCompaction = prefs.copy(historyStepThreshold = safe)
+					}
 				},
 				min = 0.0,
 				max = HistoryCompactionPreferences.MAX_STEP_THRESHOLD.toDouble(),
@@ -83,7 +86,9 @@ internal fun SettingsProjectHistorySection(
 			CompactNumberSpinner(
 				value = prefs.historySizeThresholdMb.toDouble(),
 				onValueChange = { value ->
-					AppSettings.historyCompaction = prefs.copy(historySizeThresholdMb = value.toInt())
+					sanitizeCompactionSpinnerInt(value, 0..HistoryCompactionPreferences.MAX_SIZE_THRESHOLD_MB)?.let { safe ->
+						AppSettings.historyCompaction = prefs.copy(historySizeThresholdMb = safe)
+					}
 				},
 				min = 0.0,
 				max = HistoryCompactionPreferences.MAX_SIZE_THRESHOLD_MB.toDouble(),
@@ -104,7 +109,12 @@ internal fun SettingsProjectHistorySection(
 			CompactNumberSpinner(
 				value = prefs.historyHotKeepSteps.toDouble(),
 				onValueChange = { value ->
-					AppSettings.historyCompaction = prefs.copy(historyHotKeepSteps = value.toInt())
+					sanitizeCompactionSpinnerInt(
+						value,
+						HistoryCompactionPreferences.MIN_HOT_KEEP_STEPS..HistoryCompactionPreferences.MAX_HOT_KEEP_STEPS,
+					)?.let { safe ->
+						AppSettings.historyCompaction = prefs.copy(historyHotKeepSteps = safe)
+					}
 				},
 				min = HistoryCompactionPreferences.MIN_HOT_KEEP_STEPS.toDouble(),
 				max = HistoryCompactionPreferences.MAX_HOT_KEEP_STEPS.toDouble(),
@@ -122,7 +132,9 @@ internal fun SettingsProjectHistorySection(
 			CompactNumberSpinner(
 				value = prefs.historyReflogRetentionDays.toDouble(),
 				onValueChange = { value ->
-					AppSettings.historyCompaction = prefs.copy(historyReflogRetentionDays = value.toInt())
+					sanitizeCompactionSpinnerInt(value, 0..HistoryCompactionPreferences.MAX_REFLOG_RETENTION_DAYS)?.let { safe ->
+						AppSettings.historyCompaction = prefs.copy(historyReflogRetentionDays = safe)
+					}
 				},
 				min = 0.0,
 				max = HistoryCompactionPreferences.MAX_REFLOG_RETENTION_DAYS.toDouble(),
@@ -201,9 +213,18 @@ internal fun chooseShallowCopyPath(state: PSD2LiveState, window: Window?): Path?
 	return Path.of(picked).toAbsolutePath().normalize()
 }
 
-internal fun formatCompactionSize(bytes: Long): String = when {
-	bytes >= 1024L * 1024L * 1024L -> "%.2f GB".format(bytes / (1024.0 * 1024.0 * 1024.0))
-	bytes >= 1024L * 1024L -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
-	bytes >= 1024L -> "%.1f KB".format(bytes / 1024.0)
-	else -> "$bytes B"
+internal fun sanitizeCompactionSpinnerInt(value: Double, range: IntRange): Int? {
+	if (!value.isFinite()) return null
+	val rounded = value.coerceIn(range.first.toDouble(), range.last.toDouble()).roundToInt()
+	return rounded.coerceIn(range)
+}
+
+internal fun formatCompactionSize(bytes: Long): String {
+	val safe = bytes.coerceAtLeast(0L)
+	return when {
+		safe >= 1024L * 1024L * 1024L -> "%.2f GB".format(safe / (1024.0 * 1024.0 * 1024.0))
+		safe >= 1024L * 1024L -> "%.1f MB".format(safe / (1024.0 * 1024.0))
+		safe >= 1024L -> "%.1f KB".format(safe / 1024.0)
+		else -> "$safe B"
+	}
 }

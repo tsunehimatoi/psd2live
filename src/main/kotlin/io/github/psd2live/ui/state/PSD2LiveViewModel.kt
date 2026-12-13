@@ -2650,6 +2650,8 @@ class PSD2LiveViewModel : AutoCloseable {
             discardRejectedDraft = discardUnsaved)
 
     private var openingProjectJob: Job? = null
+    private var historyCompactionJob: Job? = null
+    private var historySizeRefreshJob: Job? = null
 
     /** Pluggable bridge for detecting and converting legacy v1/v2 `.psd2live` projects to v3. */
     var legacyMigrationBridge: LegacyProjectMigrationBridge = DefaultLegacyProjectMigrationBridge
@@ -2691,7 +2693,10 @@ class PSD2LiveViewModel : AutoCloseable {
 
     fun dismissLegacyMigrationPrompt() {
         val prompt = _state.value.legacyMigrationPrompt ?: return
-        if (prompt.inProgress) return
+        if (prompt.inProgress) {
+            openingProjectJob?.cancel()
+            openingProjectJob = null
+        }
         updateState { it.copy(legacyMigrationPrompt = null) }
     }
 
@@ -2749,6 +2754,10 @@ class PSD2LiveViewModel : AutoCloseable {
                     updateState { it.copy(statusText = statusMsg).withLog(statusMsg, tag = "Project") }
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                updateState { current ->
+                    if (current.legacyMigrationPrompt?.file == prompt.file) current.copy(legacyMigrationPrompt = null)
+                    else current
+                }
                 throw cancelled
             } catch (failure: Exception) {
                 updateState { current ->
@@ -2771,9 +2780,10 @@ class PSD2LiveViewModel : AutoCloseable {
     }
 
     fun triggerHistoryCompaction(action: HistoryCompactionAction, shallowTargetPath: Path? = null) {
-        if (_state.value.historyCompactionBusy) return
+        if (_state.value.historyCompactionBusy || historyCompactionJob?.isActive == true) return
         val projectFile = _state.value.projectFile?.let(Path::of)
-        scope.launch {
+        val generation = _state.value.projectOpenGeneration
+        historyCompactionJob = scope.launch {
             updateState { it.copy(historyCompactionBusy = true) }
             try {
                 val result = withContext(Dispatchers.IO) {
@@ -2799,23 +2809,51 @@ class PSD2LiveViewModel : AutoCloseable {
                         HistoryCompactionAction.SHALLOW_SAVE -> tr("history.compaction.done.shallowSave")
                     }
                 }
-                updateState {
-                    it.copy(
+                updateState { current ->
+                    if (current.projectOpenGeneration != generation) return@updateState current
+                    current.copy(
                         historyCompactionBusy = false,
                         projectHistorySizeBytes = refreshedSize,
                         statusText = feedback,
                     ).withLog(feedback, tag = "History")
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                updateState { current ->
+                    if (current.projectOpenGeneration == generation) current.copy(historyCompactionBusy = false)
+                    else current
+                }
                 throw cancelled
             } catch (failure: Exception) {
                 val message = tr("history.compaction.failed", failure.message ?: failure::class.simpleName.orEmpty())
-                updateState {
-                    it.copy(
+                updateState { current ->
+                    if (current.projectOpenGeneration != generation) return@updateState current
+                    current.copy(
                         historyCompactionBusy = false,
                         statusText = message,
                     ).withLog(message, level = LogLevel.WARNING, tag = "History")
                 }
+            } finally {
+                if (historyCompactionJob === coroutineContext[Job]) historyCompactionJob = null
+                updateState { current ->
+                    if (current.projectOpenGeneration == generation && current.historyCompactionBusy) {
+                        current.copy(historyCompactionBusy = false)
+                    } else current
+                }
+            }
+        }
+    }
+
+    private fun refreshProjectHistorySizeAsync(projectFile: Path?, generation: Long) {
+        historySizeRefreshJob?.cancel()
+        historySizeRefreshJob = scope.launch {
+            val sizeBytes = runCatching {
+                withContext(Dispatchers.IO) {
+                    historyCompactionBridge.inspectHistorySizeBytes(projectFile)
+                }
+            }.getOrDefault(0L)
+            updateState { current ->
+                if (current.projectOpenGeneration != generation) current
+                else current.copy(projectHistorySizeBytes = sizeBytes.coerceAtLeast(0L))
             }
         }
     }
@@ -2836,19 +2874,25 @@ class PSD2LiveViewModel : AutoCloseable {
         pendingMotionKeyField = null
         canvasGestures.clear()
         previewRebuildJob?.cancel()
+        historyCompactionJob?.cancel()
+        historyCompactionJob = null
+        historySizeRefreshJob?.cancel()
+        historySizeRefreshJob = null
         if (cancelActiveWork) activeWorkJob?.cancel()
         resetCanvasPaintSessions()
         state.projectFile?.let(AppSettings::rememberRecentFile)
+        val nextGeneration = _state.value.projectOpenGeneration + 1
         replaceState(state.copy(
             projectDirty = dirty, recoveryPersistence = null,
             legacyMigrationPrompt = null,
             historyCompactionBusy = false,
-            projectHistorySizeBytes = historyCompactionBridge.inspectHistorySizeBytes(state.projectFile?.let(Path::of)),
-            projectOpenGeneration = _state.value.projectOpenGeneration + 1,
+            projectHistorySizeBytes = 0L,
+            projectOpenGeneration = nextGeneration,
             recentFiles = AppSettings.recentFiles(),
         ))
         mirrorInstalled(document)
         _state.value.let { lifecycle.install(it.projectId, it.projectOpenGeneration, it.saveIdentity, clean = !dirty, projectFile = it.projectFile) }
+        refreshProjectHistorySizeAsync(state.projectFile?.let(Path::of), nextGeneration)
     }
     internal fun applySourceImport(expected: PSD2LiveState, document: io.github.psd2live.project.WorkspaceDocument,
                                    preview: RigPreviewModel, path: Path?, projectId: String) {
@@ -2976,6 +3020,9 @@ class PSD2LiveViewModel : AutoCloseable {
                     logEntries = current.logEntries.appendingLog(listOf(AppLogEntry(source = LogSource.EDITOR, level = LogLevel.SUCCESS,
                         tag = "Project", message = tr("log.project.saved", path.fileName), detail = saved))))
             }
+        }
+        if (_state.value.projectId == captured.projectId && _state.value.projectOpenGeneration == captured.projectOpenGeneration) {
+            refreshProjectHistorySizeAsync(path.toAbsolutePath().normalize(), captured.projectOpenGeneration)
         }
     }
     internal fun markProjectAuxiliaryChanged() { updateState { it.copy(projectDirty = true, projectEditVersion = it.projectEditVersion + 1, projectAuxiliaryVersion = it.projectAuxiliaryVersion + 1) } }

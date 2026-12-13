@@ -2010,6 +2010,40 @@ internal class WorkspaceHost<V>(
         )
     }
 
+    /** Collapses cold history older than [hotKeepSteps] on HEAD while preserving the hot tail and lazy snapshots. */
+    internal suspend fun squashColdHistory(
+        hotKeepSteps: Int,
+        summary: String = "Squash cold history",
+        author: MutationAuthor = MutationAuthor.USER,
+    ): WorkspaceHistorySquashResult? = editMutex.withLock {
+        val before = captureForMutation()
+        val current = presentation.current()
+        if (current.facts().analyzing || current.facts().generating) throw WorkspaceBusy()
+        val (captured, squashResult) = runtime.squashColdHistory(
+            projectId = before.projectId,
+            hotKeepSteps = hotKeepSteps,
+            summary = summary,
+            author = mutationAuthor(author),
+        ) { _, document, model ->
+            showCommit(model, document, summary, current, base = null)
+        }
+        if (squashResult == null) return@withLock null
+        discardEditorQueues()
+        scheduleHistoryPersistence(before.projectId)
+        presentation.modelPublished(captured.model)
+        WorkspaceHistorySquashResult(
+            projectId = captured.projectId,
+            state = captured.state,
+            historyNodeId = captured.historyHead,
+            revisionId = captured.revision,
+            applied = true,
+            baseNodeId = squashResult.baseNodeId,
+            oldTipNodeId = squashResult.oldTipNodeId,
+            collapsedNodeIds = squashResult.collapsedNodeIds,
+            preservedMilestoneIds = squashResult.preservedMilestoneIds,
+        )
+    }
+
     override suspend fun runHistoryGc(
         dryRun: Boolean,
         repack: Boolean,
@@ -2260,21 +2294,23 @@ internal class WorkspaceHost<V>(
         flushProjectPersistence()
         val thumbnail = withContext(Dispatchers.Default) { thumbnailOf(capture) }
         val effectiveKeep = (keepNodeIds ?: setOf(capture.history.headNodeId)) + capture.history.headNodeId
-        repository.saveShallow(
-            io.github.psd2live.project.ProjectSaveCapture(
-                capture.projectId,
-                capture.history,
-                capture.presentation,
-                io.github.psd2live.project.OwnedProjectSource.resolve(capture.store.root, capture.auxiliary),
-                capture.store,
-                capture.spatial,
-                capture.tasks,
-                capture.auxiliary,
-                thumbnail,
-            ),
-            path,
-            keepNodeIds = effectiveKeep,
-        )
+        withContext(Dispatchers.IO) {
+            repository.saveShallow(
+                io.github.psd2live.project.ProjectSaveCapture(
+                    capture.projectId,
+                    capture.history,
+                    capture.presentation,
+                    io.github.psd2live.project.OwnedProjectSource.resolve(capture.store.root, capture.auxiliary),
+                    capture.store,
+                    capture.spatial,
+                    capture.tasks,
+                    capture.auxiliary,
+                    thumbnail,
+                ),
+                path,
+                keepNodeIds = effectiveKeep,
+            )
+        }
     }
 
     /** Repacks the v3 archive at [path] into a single optimized packfile, safely detaching an open v3 session if needed. */

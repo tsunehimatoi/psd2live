@@ -443,6 +443,12 @@ internal object WorkspaceCherryPicker {
 		if (sourceParent.rigEdits.physicsEdits != source.rigEdits.physicsEdits) {
 			nextRig = nextRig.copy(physicsEdits = source.rigEdits.physicsEdits)
 		}
+		if (sourceParent.rigEdits.physicsFps != source.rigEdits.physicsFps) {
+			nextRig = nextRig.copy(physicsFps = source.rigEdits.physicsFps)
+		}
+		if (sourceParent.rigEdits.physicsOrder != source.rigEdits.physicsOrder) {
+			nextRig = nextRig.copy(physicsOrder = source.rigEdits.physicsOrder)
+		}
 		if (sourceParent.rigEdits.warpEdits != source.rigEdits.warpEdits) {
 			nextRig = nextRig.copy(warpEdits = source.rigEdits.warpEdits)
 		}
@@ -452,14 +458,38 @@ internal object WorkspaceCherryPicker {
 		if (sourceParent.rigEdits.interiorEffects != source.rigEdits.interiorEffects) {
 			nextRig = nextRig.copy(interiorEffects = source.rigEdits.interiorEffects)
 		}
+		if (sourceParent.rigEdits.keyformSetEdits != source.rigEdits.keyformSetEdits) {
+			nextRig = nextRig.copy(keyformSetEdits = source.rigEdits.keyformSetEdits)
+		}
+		if (sourceParent.rigEdits.keyformCopyEdits != source.rigEdits.keyformCopyEdits) {
+			nextRig = nextRig.copy(keyformCopyEdits = source.rigEdits.keyformCopyEdits)
+		}
+		if (sourceParent.rigEdits.keyformDeleteEdits != source.rigEdits.keyformDeleteEdits) {
+			nextRig = nextRig.copy(keyformDeleteEdits = source.rigEdits.keyformDeleteEdits)
+		}
 		if (sourceParent.rigEdits.hitAreas != source.rigEdits.hitAreas) {
 			nextRig = nextRig.copy(hitAreas = source.rigEdits.hitAreas)
 		}
 		if (sourceParent.rigEdits.motionClips != source.rigEdits.motionClips) {
 			nextRig = nextRig.copy(motionClips = source.rigEdits.motionClips)
 		}
+		if (sourceParent.rigEdits.parameterEdits != source.rigEdits.parameterEdits) {
+			nextRig = nextRig.copy(parameterEdits = source.rigEdits.parameterEdits)
+		}
+		if (sourceParent.rigEdits.deletedParameterIds != source.rigEdits.deletedParameterIds) {
+			nextRig = nextRig.copy(deletedParameterIds = source.rigEdits.deletedParameterIds)
+		}
+		if (sourceParent.rigEdits.simEdits != source.rigEdits.simEdits) {
+			nextRig = nextRig.copy(simEdits = source.rigEdits.simEdits)
+		}
 		if (sourceParent.rigEdits.skeleton != source.rigEdits.skeleton) {
 			nextRig = nextRig.copy(skeleton = source.rigEdits.skeleton)
+		}
+		if (sourceParent.rigEdits.structureEdits != source.rigEdits.structureEdits) {
+			nextRig = nextRig.copy(structureEdits = source.rigEdits.structureEdits)
+		}
+		if (sourceParent.rigEdits.expressions != source.rigEdits.expressions) {
+			nextRig = nextRig.copy(expressions = source.rigEdits.expressions)
 		}
 
 		val nextDocument = target.copy(
@@ -892,13 +922,13 @@ internal fun registerHistoryGitOperations(
 	) { request, _ ->
 		val fromRef = request["from_ref"]?.jsonPrimitive?.contentOrNull ?: "HEAD~1"
 		val toRef = request["to_ref"]?.jsonPrimitive?.contentOrNull ?: "HEAD"
-		val snap = workspace.snapshot()
+		val headMeta = workspace.historyLog(ref = "HEAD", limit = 1)
 		val diff = workspace.historyDiff(fromRef, toRef)
 		WorkspaceOperationOutput(
 			buildJsonObject {
-				put("project_id", requireNotNull(snap.projectId))
-				put("state", requireNotNull(snap.state))
-				put("history_node_id", requireNotNull(snap.historyHeadNodeId))
+				put("project_id", headMeta.projectId)
+				put("state", headMeta.state)
+				put("history_node_id", headMeta.historyNodeId)
 				put("from_node_id", diff.fromNode.id)
 				put("to_node_id", diff.toNode.id)
 				put("common_ancestor_id", diff.commonAncestorId)

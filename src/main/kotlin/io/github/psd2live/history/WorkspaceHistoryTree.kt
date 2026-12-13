@@ -376,34 +376,41 @@ class WorkspaceHistoryTree<T> private constructor(
 		val tagsByNode = tagEntries.values.groupBy({ it.nodeId }, { it.name })
 			.mapValues { (_, names) -> names.sorted() }
 
-		val orderedNodes = if (includeAllBranches) {
-			storedById.values.map { it.node }.reversed()
+		val result = ArrayList<HistoryLogEntry>(limit.coerceAtMost(storedById.size))
+		if (includeAllBranches) {
+			for (index in capturedSelections.lastIndex downTo 0) {
+				val node = capturedSelections[index].node
+				if (since != null && node.createdAt.isBefore(since)) continue
+				result.add(
+					HistoryLogEntry(
+						node = node,
+						isHead = node.id == headId,
+						branches = branchesByNode[node.id].orEmpty(),
+						tags = tagsByNode[node.id].orEmpty(),
+						isMilestone = node.id in milestoneIds,
+					),
+				)
+				if (result.size >= limit) break
+			}
 		} else {
-			val startId = resolveRefId(ref)
-			val result = mutableListOf<WorkspaceHistoryNode>()
-			var cursor: String? = startId
-			while (cursor != null) {
+			var cursor: String? = resolveRefId(ref)
+			while (cursor != null && result.size < limit) {
 				val node = storedById.getValue(cursor).node
-				result.add(node)
+				if (since == null || !node.createdAt.isBefore(since)) {
+					result.add(
+						HistoryLogEntry(
+							node = node,
+							isHead = node.id == headId,
+							branches = branchesByNode[node.id].orEmpty(),
+							tags = tagsByNode[node.id].orEmpty(),
+							isMilestone = node.id in milestoneIds,
+						),
+					)
+				}
 				cursor = node.parentId
 			}
-			result
 		}
-
-		return orderedNodes
-			.asSequence()
-			.filter { node -> since == null || !node.createdAt.isBefore(since) }
-			.take(limit)
-			.map { node ->
-				HistoryLogEntry(
-					node = node,
-					isHead = node.id == headId,
-					branches = branchesByNode[node.id].orEmpty(),
-					tags = tagsByNode[node.id].orEmpty(),
-					isMilestone = node.id in milestoneIds,
-				)
-			}
-			.toList()
+		return result
 	}
 
 	/** Lowest common ancestor of two resolved refs in this single-root history tree. */
@@ -425,28 +432,51 @@ class WorkspaceHistoryTree<T> private constructor(
 		error("History tree is disconnected: no common ancestor for $leftRef and $rightRef")
 	}
 
-	/** Pure-model diff between two refs; short-circuits snapshot decoding when [emptyDelta] is provided and hashes match. */
+	/** Metadata-only diff plan resolved under lock so snapshot decoding & diffing can run without blocking the tree. */
+	data class DiffPlan<T>(
+		val fromSelection: WorkspaceHistorySelection<T>,
+		val toSelection: WorkspaceHistorySelection<T>,
+		val commonAncestorId: String,
+		val stepsFromAncestor: Int,
+		val stepsToAncestor: Int,
+		val identical: Boolean,
+	)
+
 	@Synchronized
-	fun <D> diff(
-		fromRef: String,
-		toRef: String,
-		emptyDelta: D? = null,
-		differ: (T, T) -> D,
-	): HistoryDiffResult<D> {
+	fun planDiff(fromRef: String, toRef: String): DiffPlan<T> {
 		val fromSelection = resolveRef(fromRef)
 		val toSelection = resolveRef(toRef)
 		val ancestorId = mergeBase(fromSelection.node.id, toSelection.node.id)
 		val stepsFrom = stepsToAncestor(fromSelection.node.id, ancestorId)
 		val stepsTo = stepsToAncestor(toSelection.node.id, ancestorId)
 		val identical = fromSelection.node.snapshotHash == toSelection.node.snapshotHash
-		val delta = if (identical && emptyDelta != null) emptyDelta else differ(fromSelection.snapshot, toSelection.snapshot)
-		return HistoryDiffResult(
-			fromNode = fromSelection.node,
-			toNode = toSelection.node,
+		return DiffPlan(
+			fromSelection = fromSelection,
+			toSelection = toSelection,
 			commonAncestorId = ancestorId,
 			stepsFromAncestor = stepsFrom,
 			stepsToAncestor = stepsTo,
 			identical = identical,
+		)
+	}
+
+	/** Pure-model diff between two refs; short-circuits snapshot decoding when [emptyDelta] is provided and hashes match. */
+	fun <D> diff(
+		fromRef: String,
+		toRef: String,
+		emptyDelta: D? = null,
+		differ: (T, T) -> D,
+	): HistoryDiffResult<D> {
+		val plan = planDiff(fromRef, toRef)
+		val delta = if (plan.identical && emptyDelta != null) emptyDelta
+		else differ(plan.fromSelection.snapshot, plan.toSelection.snapshot)
+		return HistoryDiffResult(
+			fromNode = plan.fromSelection.node,
+			toNode = plan.toSelection.node,
+			commonAncestorId = plan.commonAncestorId,
+			stepsFromAncestor = plan.stepsFromAncestor,
+			stepsToAncestor = plan.stepsToAncestor,
+			identical = plan.identical,
 			delta = delta,
 		)
 	}
@@ -455,6 +485,9 @@ class WorkspaceHistoryTree<T> private constructor(
 	 * Collapse `[baseRef..tipRef]` into one equivalent commit parented directly on `baseRef`.
 	 * Milestones, tagged commits, and other branches inside the range are preserved untouched;
 	 * the old tip is recorded in reflog for recovery until GC expires it.
+	 *
+	 * When [squashedSnapshot] is null (default), the tip's lazy [WorkspaceHistorySelection] is reused directly
+	 * without forcing disk decoding of unloaded revisions.
 	 */
 	@Synchronized
 	fun squash(
@@ -462,7 +495,7 @@ class WorkspaceHistoryTree<T> private constructor(
 		tipRef: String = "HEAD",
 		summary: String,
 		actor: String = "agent",
-		squashedSnapshot: (WorkspaceHistorySelection<T>, WorkspaceHistorySelection<T>) -> T = { _, tip -> tip.snapshot },
+		squashedSnapshot: ((WorkspaceHistorySelection<T>, WorkspaceHistorySelection<T>) -> T)? = null,
 		revisionOf: (T) -> String = { _ -> "" },
 		hashOf: (T) -> String = { _ -> "" },
 	): HistorySquashResult<T> {
@@ -481,26 +514,45 @@ class WorkspaceHistoryTree<T> private constructor(
 		require(cursor == base.node.id) { "Base ref '$baseRef' (${base.node.id}) is not an ancestor of '$tipRef' (${tip.node.id})" }
 		val chronologicalChain = chain.asReversed()
 
+		val tipBranch = resolveDirectBranchName(tipRef.trim())
 		val taggedIds = tagEntries.values.mapTo(mutableSetOf()) { it.nodeId }
-		val otherBranchTips = branchHeads.filterKeys { it != activeBranchName }.values.toSet()
+		val excludedBranch = if (tip.node.id == headId) activeBranchName else tipBranch
+		val otherBranchTips = branchHeads.filterKeys { it != excludedBranch }.values.toSet()
 		val preservedMilestones = chronologicalChain.filter { id ->
 			id in milestoneIds || id in taggedIds || id in otherBranchTips
 		}
 
-		val snapshot = squashedSnapshot(base, tip)
-		val revId = revisionOf(snapshot).ifBlank { tip.node.revisionId }
-		val snapHash = hashOf(snapshot).ifBlank { tip.node.snapshotHash }
-		val squashedNode = WorkspaceHistoryNode(
-			id = uniqueId(),
-			parentId = base.node.id,
-			revisionId = revId,
-			snapshotHash = snapHash,
-			summary = summary,
-			actor = actor,
-			taskId = null,
-			createdAt = clock(),
-		)
-		val squashedSelection = WorkspaceHistorySelection(squashedNode, snapshot)
+		val squashedSelection: WorkspaceHistorySelection<T>
+		if (squashedSnapshot == null) {
+			val squashedNode = WorkspaceHistoryNode(
+				id = uniqueId(),
+				parentId = base.node.id,
+				revisionId = tip.node.revisionId,
+				snapshotHash = tip.node.snapshotHash,
+				summary = summary,
+				actor = actor,
+				taskId = null,
+				createdAt = clock(),
+			)
+			// Reuse tip's Lazy<T> handle so squashing cold commits never forces snapshot decoding.
+			squashedSelection = tip.copy(node = squashedNode)
+		} else {
+			val snapshot = squashedSnapshot(base, tip)
+			val revId = revisionOf(snapshot).ifBlank { tip.node.revisionId }
+			val snapHash = hashOf(snapshot).ifBlank { tip.node.snapshotHash }
+			val squashedNode = WorkspaceHistoryNode(
+				id = uniqueId(),
+				parentId = base.node.id,
+				revisionId = revId,
+				snapshotHash = snapHash,
+				summary = summary,
+				actor = actor,
+				taskId = null,
+				createdAt = clock(),
+			)
+			squashedSelection = WorkspaceHistorySelection(squashedNode, snapshot)
+		}
+		val squashedNode = squashedSelection.node
 		storedById[squashedNode.id] = squashedSelection
 		capturedSelections = capturedSelections.append(squashedSelection)
 
@@ -511,8 +563,10 @@ class WorkspaceHistoryTree<T> private constructor(
 				branchHeads[branch] = squashedNode.id
 				recordReflog("${HistoryRefsState.HEADS_PREFIX}$branch", previousHead, squashedNode.id, "squash: $summary", actor)
 			} ?: recordReflog("HEAD", previousHead, squashedNode.id, "squash (detached): $summary", actor)
-		} else {
-			recordReflog("HEAD", headId, squashedNode.id, "squash: $summary", actor)
+		} else if (tipBranch != null) {
+			val previousTip = branchHeads.getValue(tipBranch)
+			branchHeads[tipBranch] = squashedNode.id
+			recordReflog("${HistoryRefsState.HEADS_PREFIX}$tipBranch", previousTip, squashedNode.id, "squash: $summary", actor)
 		}
 
 		return HistorySquashResult(
@@ -520,6 +574,84 @@ class WorkspaceHistoryTree<T> private constructor(
 			baseNodeId = base.node.id,
 			oldTipNodeId = tip.node.id,
 			collapsedNodeIds = chronologicalChain,
+			preservedMilestoneIds = preservedMilestones,
+		)
+	}
+
+	/**
+	 * Collapse cold commits older than the most recent [hotKeepSteps] commits on `HEAD` into a single equivalent
+	 * commit parented on the root, then re-parent the hot tail onto it without decoding any lazy snapshots.
+	 * Returns null when the linear history from `HEAD` is already within `hotKeepSteps + 1` commits.
+	 */
+	@Synchronized
+	fun squashColdHistory(
+		hotKeepSteps: Int,
+		summary: String = "Squash cold history",
+		actor: String = "user",
+	): HistorySquashResult<T>? {
+		require(hotKeepSteps >= 1) { "hotKeepSteps must be at least 1" }
+		require(summary.isNotBlank()) { "Squash summary must not be blank" }
+		require(actor.isNotBlank()) { "Squash actor must not be blank" }
+
+		val lineage = mutableListOf<WorkspaceHistorySelection<T>>()
+		var cursor: String? = headId
+		while (cursor != null) {
+			val sel = storedById.getValue(cursor)
+			lineage.add(sel)
+			cursor = sel.node.parentId
+		}
+		// lineage[0] = HEAD, lineage.last() = root; need at least 2 cold commits between root and hot tail.
+		if (lineage.size <= hotKeepSteps + 2) return null
+
+		val root = lineage.last()
+		val coldTip = lineage[hotKeepSteps]
+		val coldChain = lineage.subList(hotKeepSteps, lineage.size - 1).asReversed() // chronological [oldestCold..coldTip]
+		val hotTail = lineage.subList(0, hotKeepSteps).asReversed() // chronological [oldestHot..HEAD]
+
+		val taggedIds = tagEntries.values.mapTo(mutableSetOf()) { it.nodeId }
+		val otherBranchTips = branchHeads.filterKeys { it != activeBranchName }.values.toSet()
+		val preservedMilestones = coldChain.map { it.node.id }.filter { id ->
+			id in milestoneIds || id in taggedIds || id in otherBranchTips
+		}
+
+		val squashedColdNode = WorkspaceHistoryNode(
+			id = uniqueId(),
+			parentId = root.node.id,
+			revisionId = coldTip.node.revisionId,
+			snapshotHash = coldTip.node.snapshotHash,
+			summary = summary,
+			actor = actor,
+			taskId = null,
+			createdAt = clock(),
+		)
+		val squashedColdSel = coldTip.copy(node = squashedColdNode)
+		storedById[squashedColdNode.id] = squashedColdSel
+		capturedSelections = capturedSelections.append(squashedColdSel)
+
+		var parentId = squashedColdNode.id
+		var newHeadSel = squashedColdSel
+		for (hotSel in hotTail) {
+			val rebasedNode = hotSel.node.copy(id = uniqueId(), parentId = parentId)
+			val rebasedSel = hotSel.copy(node = rebasedNode)
+			storedById[rebasedNode.id] = rebasedSel
+			capturedSelections = capturedSelections.append(rebasedSel)
+			if (hotSel.node.id in milestoneIds) milestoneIds.add(rebasedNode.id)
+			parentId = rebasedNode.id
+			newHeadSel = rebasedSel
+		}
+
+		val previousHead = headId
+		headId = newHeadSel.node.id
+		activeBranchName?.let { branch ->
+			branchHeads[branch] = newHeadSel.node.id
+			recordReflog("${HistoryRefsState.HEADS_PREFIX}$branch", previousHead, newHeadSel.node.id, "squash-cold: $summary", actor)
+		} ?: recordReflog("HEAD", previousHead, newHeadSel.node.id, "squash-cold (detached): $summary", actor)
+
+		return HistorySquashResult(
+			squashedSelection = newHeadSel,
+			baseNodeId = root.node.id,
+			oldTipNodeId = previousHead,
+			collapsedNodeIds = coldChain.map { it.node.id },
 			preservedMilestoneIds = preservedMilestones,
 		)
 	}
@@ -772,7 +904,10 @@ class WorkspaceHistoryTree<T> private constructor(
 					if (tag.nodeId in byId) tree.tagEntries[name] = tag
 				}
 				tree.reflogEntries.addAll(refs.reflog)
-				tree.reflogSeq = refs.reflog.size.toLong()
+				val maxExistingSeq = refs.reflog.maxOfOrNull { entry ->
+					entry.id.removePrefix("reflog-").toLongOrNull() ?: 0L
+				} ?: 0L
+				tree.reflogSeq = maxOf(refs.reflog.size.toLong(), maxExistingSeq)
 				refs.milestones.filterTo(tree.milestoneIds) { it in byId }
 				tree.activeBranchName = refs.activeBranch?.takeIf { it in tree.branchHeads }
 				if (tree.branchHeads.isEmpty()) {

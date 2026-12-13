@@ -1,9 +1,16 @@
 package io.github.psd2live.ui.state
 
+import io.github.psd2live.document.HistoryCompactionSettings
 import io.github.psd2live.testing.MESSAGE_BUNDLES
 import io.github.psd2live.testing.messageBundle
 import io.github.psd2live.testing.missingMessages
 import io.github.psd2live.ui.components.compactionBannerMessage
+import io.github.psd2live.ui.components.formatCompactionSize
+import io.github.psd2live.ui.components.sanitizeCompactionSpinnerInt
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.zip.ZipEntry
@@ -196,5 +203,95 @@ class ProjectHistoryGovernanceUiTest {
 		val openCompatIdx = dialogText.indexOf("project.migration.openCompat")
 		val convertNowIdx = dialogText.indexOf("project.migration.convertNow")
 		assertTrue(openCompatIdx in 1 until convertNowIdx, "Primary action (Convert to v3 Now) must be last in footer")
+	}
+
+	@Test
+	fun spinnerSanitizationAndDocumentSettingsConversionHandleEdgeValues() {
+		assertNull(sanitizeCompactionSpinnerInt(Double.NaN, 0..1000))
+		assertNull(sanitizeCompactionSpinnerInt(Double.POSITIVE_INFINITY, 0..1000))
+		assertNull(sanitizeCompactionSpinnerInt(Double.NEGATIVE_INFINITY, 0..1000))
+		assertEquals(0, sanitizeCompactionSpinnerInt(-50.0, 0..1000))
+		assertEquals(1000, sanitizeCompactionSpinnerInt(1e12, 0..1000))
+		assertEquals(42, sanitizeCompactionSpinnerInt(41.6, 0..1000))
+		assertEquals("0 B", formatCompactionSize(-128L))
+
+		// Out-of-range UI prefs must normalize cleanly instead of throwing in HistoryCompactionSettings.init.
+		val raw = HistoryCompactionPreferences(
+			historyCompactionEnabled = true,
+			historyStepThreshold = -10,
+			historySizeThresholdMb = 999_999,
+			historyHotKeepSteps = 0,
+			historyReflogRetentionDays = -1,
+		)
+		val doc = raw.toDocumentSettings()
+		assertEquals(0, doc.historyStepThreshold)
+		assertEquals(HistoryCompactionSettings.SIZE_THRESHOLD_MB_RANGE.last, doc.historySizeThresholdMb)
+		assertEquals(HistoryCompactionSettings.HOT_KEEP_STEPS_RANGE.first, doc.historyHotKeepSteps)
+		assertEquals(0, doc.historyReflogRetentionDays)
+		assertEquals(HistoryCompactionSettings.HOT_KEEP_STEPS_RANGE.last, HistoryCompactionPreferences.MAX_HOT_KEEP_STEPS)
+	}
+
+	@Test
+	fun viewModelCancelsInProgressLegacyMigrationAndReportsCompactionFailureCleanly() = runBlocking {
+		val started = CompletableDeferred<Unit>()
+		val cancelled = CompletableDeferred<Unit>()
+		val vm = PSD2LiveViewModel()
+		try {
+			vm.legacyMigrationBridge = object : LegacyProjectMigrationBridge {
+				override fun detectLegacyVersion(file: Path): Int = 2
+				override suspend fun migrateToV3(
+					file: Path,
+					keepBackup: Boolean,
+					onProgress: (Float) -> Unit,
+				): LegacyMigrationActionResult {
+					started.complete(Unit)
+					try {
+						delay(30_000L)
+						return LegacyMigrationActionResult(file)
+					} catch (e: kotlinx.coroutines.CancellationException) {
+						cancelled.complete(Unit)
+						throw e
+					}
+				}
+			}
+
+			val fakeLegacy = Path.of("demo-legacy.psd2live")
+			vm.openProject(fakeLegacy)
+			withTimeout(5_000L) {
+				while (vm.state.value.legacyMigrationPrompt == null) delay(10L)
+			}
+			assertEquals(2, vm.state.value.legacyMigrationPrompt?.detectedVersion)
+
+			vm.convertAndOpenLegacyProject(keepBackup = true)
+			withTimeout(5_000L) { started.await() }
+			assertTrue(vm.state.value.legacyMigrationPrompt?.inProgress == true)
+
+			// Explicit cancel mid-migration must abort the background job and clear the dialog.
+			vm.dismissLegacyMigrationPrompt()
+			withTimeout(5_000L) { cancelled.await() }
+			assertNull(vm.state.value.legacyMigrationPrompt)
+
+			// Compaction action errors must reset historyCompactionBusy and report to statusText.
+			vm.historyCompactionBridge = object : HistoryCompactionActionBridge {
+				override suspend fun repack(projectFile: Path?): HistoryCompactionActionResult =
+					throw IllegalStateException("disk full")
+				override suspend fun pruneUnusedBranches(): HistoryCompactionActionResult =
+					HistoryCompactionActionResult(HistoryCompactionAction.PRUNE_BRANCHES, "")
+				override suspend fun squashColdHistory(hotKeepSteps: Int): HistoryCompactionActionResult =
+					HistoryCompactionActionResult(HistoryCompactionAction.SQUASH_COLD, "")
+				override suspend fun saveShallowCopy(targetPath: Path): HistoryCompactionActionResult =
+					HistoryCompactionActionResult(HistoryCompactionAction.SHALLOW_SAVE, "")
+			}
+			vm.triggerHistoryCompaction(HistoryCompactionAction.REPACK)
+			withTimeout(5_000L) {
+				while (vm.state.value.historyCompactionBusy || !vm.state.value.statusText.contains("disk full")) {
+					delay(10L)
+				}
+			}
+			assertFalse(vm.state.value.historyCompactionBusy)
+			assertTrue(vm.state.value.statusText.contains("disk full"))
+		} finally {
+			vm.close()
+		}
 	}
 }
