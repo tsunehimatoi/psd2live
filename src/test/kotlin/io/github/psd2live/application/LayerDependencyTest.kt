@@ -13,15 +13,36 @@ import kotlin.test.assertTrue
  * project, core and history packages and the headless entry do not name the UI package or Compose.
  */
 class LayerDependencyTest {
-	private val sources = Path.of("src/main/kotlin/io/github/psd2live")
-	private val forbidden = Regex("""\bio\.github\.psd2live\.ui\b|\bandroidx\.compose\b""")
-	private val productReference = Regex("""\bio\.github\.psd2live\.([a-z][\w]*)(?:\.[\w*]+)+""")
-	private fun code(text: String) = text.replace(Regex("/\\*.*?\\*/", RegexOption.DOT_MATCHES_ALL), "")
-		.replace(Regex("//[^\\r\\n]*"), "")
-	private fun files(layer: String) = Files.walk(sources.resolve(layer)).use { paths ->
-		paths.filter { it.extension == "kt" }.toList()
+	companion object {
+		private val sources = Path.of("src/main/kotlin/io/github/psd2live")
+		private val forbidden = Regex("""\bio\.github\.psd2live\.ui\b|\bandroidx\.compose\b""")
+		private val productReference = Regex("""\bio\.github\.psd2live\.([a-z][\w]*)(?:\.[\w*]+)+""")
+		private val blockComment = Regex("/\\*.*?\\*/", RegexOption.DOT_MATCHES_ALL)
+		private val lineComment = Regex("//[^\\r\\n]*")
+		private val filesByLayer: Map<String, List<Path>> by lazy {
+			Files.list(sources).use { paths ->
+				paths.filter { Files.isDirectory(it) }.toList()
+			}.associate { dir ->
+				dir.fileName.toString() to Files.walk(dir).use { walk ->
+					walk.filter { it.extension == "kt" }.toList()
+				}
+			}
+		}
+		private val textByFile: Map<Path, String> by lazy {
+			(filesByLayer.values.flatten() + listOf(sources.resolve("HeadlessMcp.kt")))
+				.distinct()
+				.associateWith { it.readText() }
+		}
+		private val refsByFile: Map<Path, Set<String>> by lazy {
+			textByFile.mapValues { (_, text) ->
+				val stripped = text.replace(blockComment, "").replace(lineComment, "")
+				productReference.findAll(stripped).map { it.value }.toSet()
+			}
+		}
 	}
-	private fun references(file: Path) = productReference.findAll(code(file.readText())).map { it.value }.toSet()
+
+	private fun files(layer: String) = filesByLayer[layer].orEmpty()
+	private fun references(file: Path) = refsByFile[file].orEmpty()
 	private fun layer(reference: String) = reference.removePrefix("io.github.psd2live.").substringBefore('.')
 	private fun symbol(reference: String): String {
 		val parts = reference.split('.')
@@ -55,7 +76,7 @@ class LayerDependencyTest {
 	}
 
 	@Test fun productLayersIntroduceNoNewCycles() {
-		val layers = Files.list(sources).use { paths -> paths.filter { Files.isDirectory(it) }.map { it.fileName.toString() }.toList().toSet() }
+		val layers = filesByLayer.keys
 		val edges = layers.associateWith { owner -> files(owner).flatMap(::references).map(::layer).toSet() - owner }
 		fun reachable(from: String, to: String, seen: MutableSet<String> = mutableSetOf()): Boolean =
 			from == to || (seen.add(from) && edges[from].orEmpty().any { reachable(it, to, seen) })
@@ -68,13 +89,11 @@ class LayerDependencyTest {
 
 	@Test fun headlessLayersNameNoUi() {
 		val offenders = listOf("application", "agent", "project", "core", "rig", "history", "document", "codec", "util").flatMap { layer ->
-			Files.walk(sources.resolve(layer)).use { paths ->
-				paths.filter { it.extension == "kt" }.toList().mapNotNull { file ->
-					forbidden.find(file.readText())?.let { "${sources.relativize(file)}: ${it.value}" }
-				}
+			files(layer).mapNotNull { file ->
+				forbidden.find(textByFile.getValue(file))?.let { "${sources.relativize(file)}: ${it.value}" }
 			}
 		} + listOf(sources.resolve("HeadlessMcp.kt")).mapNotNull { file ->
-			forbidden.find(file.readText())?.let { "${sources.relativize(file)}: ${it.value}" }
+			forbidden.find(textByFile.getValue(file))?.let { "${sources.relativize(file)}: ${it.value}" }
 		}
 		assertEquals(emptyList(), offenders, "these files reach into the UI")
 	}

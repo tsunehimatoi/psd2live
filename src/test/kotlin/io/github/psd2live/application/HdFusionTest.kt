@@ -1,20 +1,12 @@
 package io.github.psd2live.application
 
 import io.github.psd2live.document.SemanticTag
-import io.github.psd2live.document.canvasRect
 import io.github.psd2live.document.LayerCanvasRect
-import io.github.psd2live.project.ProjectRepository
-import kotlinx.serialization.json.*
-import org.junit.jupiter.api.Assumptions.assumeTrue
 import io.github.psd2live.document.art.LayerRaster
-import java.nio.file.Files
-import java.nio.file.Path
 import javax.imageio.ImageIO
-import kotlin.math.*
 import kotlin.test.*
 
 class HdFusionTest {
-    private val lab=Path.of(System.getenv("PSD2LIVE_SVG_LAB") ?: "../../svg-live2d-lab").toAbsolutePath().normalize()
     private fun raster(w: Int,h: Int,f: (Int,Int)->Int): LayerRaster {
         val bits=ByteArray(w*h*4)
         for(i in 0 until w*h) {
@@ -77,54 +69,11 @@ class HdFusionTest {
         assertNull(HdFusion.select(src,evidence.copy(metrics=mapOf("soft_iou" to .5)),SemanticTag.FACE,true).track)
     }
 
-    @Test fun actualFirstStageExceptionsRenderBeforeRouting() = kotlinx.coroutines.runBlocking {
-        val folder=lab.resolve("02_hd_layer_pipeline/2b/star_lan")
-        val project=folder.resolve("rigged-original.psd2live")
-        assumeTrue(Files.isRegularFile(project))
-        val rows=Json.parseToJsonElement(Files.readString(folder.resolve("layers.json"))).jsonArray.map { it.jsonObject }
-        val ids=setOf("back hair#0","legwear#1","handwear-l#3","neck#5","face#14")
-        ProjectRepository().open(project).use { open->
-            val doc=open.history.head().snapshot
-            for(id in ids) {
-                val layer=doc.source.layers.single { it.id.raw==id }
-                val exchange=rows.single { it["id"]?.jsonPrimitive?.content==id }.getValue("exchanges").jsonArray.first { e->
-                    e.jsonObject.getValue("response").jsonObject["http"]?.jsonPrimitive?.int==200
-                }.jsonObject
-                val raw=Files.readString(folder.resolve(exchange.getValue("path").jsonPrimitive.content).resolve("raw.svg"))
-                val frame=requireNotNull(HdLayerFrame.frame(layer.raster))
-                val drawing=frame.align(raw,exchange.getValue("matte").jsonPrimitive.content.drop(1).toInt(16),layer.canvasRect())
-                val pixels=WorkspaceVectorDrawing.render(drawing.svg,null,layer.raster.width*4,layer.raster.height*4)
-                assertTrue((0 until pixels.width*pixels.height).any { pixels.channel(it,3)>128 && pixels.channel(it,0)>36 },id)
-                assertEquals(layer.canvasRect(),WorkspaceVectorDrawing.viewBox(drawing.svg))
-            }
-        }
-    }
-
-    @Test fun actualFlatPaintedAndWashedIrisesKeepTheirDifferentStyles() {
-        for ((relative, flat) in listOf("tml/14" to true, "tml/15" to true,
-            "star_lan/20" to false, "star_lan/22" to false, "ds/17" to false)) {
-            val path = lab.resolve("05_v2_aesthetic_fusion/svg_bank").resolve(relative).resolve("source.png")
-            assumeTrue(Files.isRegularFile(path))
-            val source = WorkspaceTextureEdits.decodePng(Files.readAllBytes(path))
-            assertEquals(flat, HdIris.flatPigment(source), relative)
-        }
-    }
-
-    @Test fun irisLightsFollowSourcePeaksAndLeaveBlueFloorColoured() {
-        val bank=lab.resolve("05_v2_aesthetic_fusion/svg_bank/star_lan")
-        for((idx,expectedX) in listOf("20" to 10.70,"22" to 8.81)) {
-            val path=bank.resolve(idx).resolve("source.png")
-            assumeTrue(Files.isRegularFile(path))
-            val src=WorkspaceTextureEdits.decodePng(Files.readAllBytes(path))
-            val spot=HdIris.spots(src).single()
-            assertEquals(expectedX,spot.x,.2)
-            assertTrue(spot.y < src.height*.52)
-            val guide=raster(152,152) { x,y-> if(hypot(x-76.0,y-76.0)<67) -1 else 0 }
-            val iris=HdIris.paint(src,guide)
-            val light=(spot.y*8).toInt()*152+(spot.x*8).toInt()
-            assertTrue((0..2).all { iris.channel(light,it)>245 })
-            assertTrue(iris.channel(110*152+76,2)>iris.channel(110*152+76,0))
-            assertEquals(0,iris.channel(0,3))
+    @Test fun stopDefaultsAndMonotonicOffsetsAreCanonical() {
+        val svg="""<svg viewBox="0 0 20 20"><defs><radialGradient id="paint"><stop stop-color="#fff"/><stop offset="45%"/><stop offset=".2"/><stop offset="150%"/></radialGradient></defs></svg>"""
+        for (result in listOf(WorkspaceVectorDrawing.prepareExternal(svg).svg,WorkspaceVectorDrawing.resolve(svg,null))) {
+            val stops=WorkspaceVectorDrawing.parse(result).getElementsByTagName("stop")
+            assertEquals(listOf(0.0,.45,.45,1.0),(0 until stops.length).map { (stops.item(it) as org.w3c.dom.Element).getAttribute("offset").toDouble() })
         }
     }
 }

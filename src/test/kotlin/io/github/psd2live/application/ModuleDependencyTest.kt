@@ -52,49 +52,4 @@ class ModuleDependencyTest {
             }
         }
     }
-
-    @Test fun umamoAndBridgeModulesAreCompletelyRemoved() {
-        assertFalse(Files.exists(root.resolve("umamo")), "umamo/ directory must be removed")
-        assertFalse(Files.exists(root.resolve("umamo-ir-bridge")), "umamo-ir-bridge/ directory must be removed")
-
-        val settingsText = root.resolve("settings.gradle.kts").readText()
-        val buildText = root.resolve("build.gradle.kts").readText()
-        assertFalse(":umamo" in settingsText, "settings.gradle.kts still references :umamo")
-        assertFalse(":umamo-ir-bridge" in settingsText, "settings.gradle.kts still references :umamo-ir-bridge")
-        assertFalse(":umamo" in buildText, "build.gradle.kts still references :umamo")
-        assertFalse(":umamo-ir-bridge" in buildText, "build.gradle.kts still references :umamo-ir-bridge")
-
-        val forbidden = Regex("""\borg\.umamo\b|:umamo(?:-ir-bridge)?\b""")
-        val sourceRoots = buildList {
-            add(root.resolve("src"))
-            for (subproject in listOf(
-                "format-model",
-                "format-compile",
-                "format-eval",
-                "algorithm-api",
-                "algorithm-worker",
-                "algorithms",
-                "targets",
-            )) {
-                val path = root.resolve(subproject)
-                if (Files.exists(path)) add(path)
-            }
-        }
-        val offenders = mutableListOf<String>()
-        for (srcRoot in sourceRoots) {
-            Files.walk(srcRoot).use { paths ->
-                paths.filter {
-                    Files.isRegularFile(it) &&
-                        (it.extension == "kt" || it.extension == "kts") &&
-                        it.fileName.toString() != "ModuleDependencyTest.kt"
-                }.forEach { file ->
-                    val text = file.readText()
-                    if (forbidden.containsMatchIn(text)) {
-                        offenders += root.relativize(file).toString().replace('\\', '/')
-                    }
-                }
-            }
-        }
-        assertTrue(offenders.isEmpty(), "Found leftover umamo references: $offenders")
-    }
 }

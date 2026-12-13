@@ -59,31 +59,34 @@ private val shadowSpecs = listOf(
 )
 
 tasks.register("pluginPackages") {
-    dependsOn(mainJar)
+    val jarFile = mainJar.flatMap { it.archiveFile }
     val output = layout.buildDirectory.dir("plugin-packages")
-    inputs.file(mainJar.flatMap { it.archiveFile })
+    val templates = LinkedHashMap<String, String>().apply {
+        for (spec in shadowSpecs) {
+            val pkgId = "builtin." + HexFormat.of().formatHex(spec.alias.toByteArray(Charsets.UTF_8)) + ".v1"
+            put(spec.slug, """
+                {"protocol":1,"id":"$pkgId","version":"1.0.0","name":"${spec.name}",
+                 "runtimeMode":"jvm-inprocess-v1","entrypointClass":"io.github.psd2live.algorithms.shadow.ShadowPluginModule",
+                 "commands":{},"files":{"shadow-runtime.jar":"__DIGEST__"},
+                 "algorithms":[{"type":"$pkgId/${spec.alias.substringAfterLast('.')}","aliases":["${spec.alias}"],"version":1,"name":"${spec.name}","category":"shadow",
+                   "targets":["mesh"],"reads":[${spec.reads}],"writes":[${spec.writes}],"composableKinds":[${spec.composableKinds}],
+                   "configSchema":{"type":"object"},"defaults":{}}]}
+            """.trimIndent())
+        }
+    }
+    inputs.file(jarFile)
     outputs.dir(output)
     doLast {
         val root = output.get().asFile.apply {
             deleteRecursively()
             mkdirs()
         }
-        val jar = mainJar.get().archiveFile.get().asFile
+        val jar = jarFile.get().asFile
         val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(jar.readBytes()))
-        for (spec in shadowSpecs) {
-            val dir = root.resolve(spec.slug).apply { mkdirs() }
-            val pkgId = "builtin." + HexFormat.of().formatHex(spec.alias.toByteArray(Charsets.UTF_8)) + ".v1"
-            dir.resolve("plugin.json").writeText(
-                """
-                {"protocol":1,"id":"$pkgId","version":"1.0.0","name":"${spec.name}",
-                 "runtimeMode":"jvm-inprocess-v1","entrypointClass":"io.github.psd2live.algorithms.shadow.ShadowPluginModule",
-                 "commands":{},"files":{"shadow-runtime.jar":"$digest"},
-                 "algorithms":[{"type":"$pkgId/${spec.alias.substringAfterLast('.')}","aliases":["${spec.alias}"],"version":1,"name":"${spec.name}","category":"shadow",
-                   "targets":["mesh"],"reads":[${spec.reads}],"writes":[${spec.writes}],"composableKinds":[${spec.composableKinds}],
-                   "configSchema":{"type":"object"},"defaults":{}}]}
-                """.trimIndent()
-            )
+        for ((slug, template) in templates) {
+            val dir = root.resolve(slug).apply { mkdirs() }
+            dir.resolve("plugin.json").writeText(template.replace("__DIGEST__", digest))
         }
-        root.resolve("index.txt").writeText(shadowSpecs.joinToString("\n", postfix = "\n") { it.slug }, Charsets.UTF_8)
+        root.resolve("index.txt").writeText(templates.keys.joinToString("\n", postfix = "\n"), Charsets.UTF_8)
     }
 }

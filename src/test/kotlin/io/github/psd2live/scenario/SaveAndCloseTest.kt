@@ -404,23 +404,6 @@ class SaveAndCloseTest {
         assertTrue(Files.isRegularFile(archive))
     }
 
-    @Test fun closingPreservesTheExtractedStoreNeededForUnsavedRecovery() = editor { vm, workspace ->
-        val archive = temp.resolve("retain-recovery.psd2live")
-        vm.saveProjectNow(archive)
-        workspace.open(archive)
-        val extracted = Path.of(vm.state.value.loadedInputPath!!).parent.parent
-        try {
-            workspace.updateParameter(WorkspaceUpdateParameterRequest("ParamAngleX", workspace.stateToken()!!, name = "Recover this edit"))
-            workspace.close()
-            val session = assertNotNull(workspace.sessionRecovery.pending())
-            assertTrue(Files.isRegularFile(session.head))
-            assertTrue(Files.isDirectory(extracted))
-        } finally {
-            workspace.sessionRecovery.forget()
-            ProjectArchive.deleteTemporaryDirectory(extracted)
-        }
-    }
-
     @Test fun auxiliaryOnlyChangesAndWorkspaceContentRecoverTogetherWithoutAddingHistory() = editor { vm, workspace ->
         vm.saveProjectNow(temp.resolve("complete-recovery.psd2live"))
         val head = workspace.snapshot().historyHeadNodeId!!

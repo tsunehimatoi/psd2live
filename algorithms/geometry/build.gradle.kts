@@ -20,13 +20,13 @@ dependencies {
 val mainJar = tasks.named<Jar>("jar")
 
 tasks.register("pluginPackage") {
-    dependsOn(mainJar)
+    val jarFile = mainJar.flatMap { it.archiveFile }
     val output = layout.buildDirectory.dir("plugin")
-    inputs.file(mainJar.flatMap { it.archiveFile })
+    inputs.file(jarFile)
     outputs.dir(output)
     doLast {
         val directory = output.get().asFile.apply { deleteRecursively(); mkdirs() }
-        val jar = mainJar.get().archiveFile.get().asFile
+        val jar = jarFile.get().asFile
         val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(jar.readBytes()))
         directory.resolve("plugin.json").writeText("""
             {"protocol":1,"id":"builtin.67656f6d657472792e62656e64.v1","version":"1.0.0","name":"Bend",

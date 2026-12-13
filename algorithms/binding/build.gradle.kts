@@ -208,58 +208,61 @@ private val bindingManifestSpecs = listOf(
 )
 
 val pluginPackages by tasks.registering {
-    dependsOn(mainJar)
+    val jarFile = mainJar.flatMap { it.archiveFile }
     val output = layout.buildDirectory.dir("plugin-packages")
     val packageVersion = project.version.toString()
-    inputs.file(mainJar.flatMap { it.archiveFile })
-    inputs.property("packageVersion", packageVersion)
-    outputs.dir(output)
-    doLast {
-        fun jsonArray(items: List<String>): String = items.joinToString(",", "[", "]") { "\"$it\"" }
-        fun pluginId(type: String, ver: Int): String =
-            "builtin." + HexFormat.of().formatHex(type.toByteArray(Charsets.UTF_8)) + ".v$ver"
-
-        val root = output.get().asFile.apply {
-            deleteRecursively()
-            mkdirs()
-        }
-        val jar = mainJar.get().archiveFile.get().asFile
-        val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(jar.readBytes()))
-        val entrypointClass = "io.github.psd2live.algorithms.binding.BindingPluginModule"
-
-        val slugs = mutableListOf<String>()
+    fun jsonArray(items: List<String>): String = items.joinToString(",", "[", "]") { "\"$it\"" }
+    fun pluginId(type: String, ver: Int): String =
+        "builtin." + HexFormat.of().formatHex(type.toByteArray(Charsets.UTF_8)) + ".v$ver"
+    val entrypointClass = "io.github.psd2live.algorithms.binding.BindingPluginModule"
+    val templates = LinkedHashMap<String, String>().apply {
         for (revision in 1..2) {
             val slug = "scaffold-$revision"
-            slugs += slug
             val id = pluginId("rig.scaffold", revision)
-            root.resolve("$slug/plugin.json").apply { parentFile.mkdirs() }.writeText("""
+            put(slug, """
                 {"protocol":1,"id":"$id","version":"$packageVersion","name":"Binding structure",
                  "runtimeMode":"jvm-inprocess-v1","entrypointClass":"$entrypointClass",
-                 "commands":{},"files":{"runtime.jar":"$digest"},
+                 "commands":{},"files":{"runtime.jar":"__DIGEST__"},
                  "algorithms":[{"type":"$id/structure","aliases":["rig.scaffold"],"version":$revision,"name":"Binding structure","category":"body",
                    "targets":["mesh"],"exclusiveFamily":"rig.scaffold","reads":["*"],"writes":["mesh","part","deformer","hierarchy"],
                    "creates":["meshes","parts","warpDeformers","rotationDeformers"],"modifies":["hierarchy"],
                    "composableKinds":["mesh","part","deformer","hierarchy"],"configSchema":{"type":"object"},"defaults":{}}]}
-            """.trimIndent(), Charsets.UTF_8)
+            """.trimIndent())
         }
         for (spec in bindingManifestSpecs) {
-            slugs += spec.slug
             val id = pluginId(spec.type, 1)
             val provides = if (spec.provides.isEmpty()) "" else """"provides":${jsonArray(spec.provides)},"""
             val exclusive = spec.exclusiveFamily?.let { """"exclusiveFamily":"$it",""" } ?: ""
             val creates = if (spec.creates.isEmpty()) "" else """"creates":${jsonArray(spec.creates)},"""
             val modifies = if (spec.modifies.isEmpty()) "" else """"modifies":${jsonArray(spec.modifies)},"""
             val parameters = spec.parametersJson?.let { """"parameters":$it,""" } ?: ""
-            root.resolve("${spec.slug}/plugin.json").apply { parentFile.mkdirs() }.writeText("""
+            put(spec.slug, """
                 {"protocol":1,"id":"$id","version":"$packageVersion","name":"${spec.name}",
                  "runtimeMode":"jvm-inprocess-v1","entrypointClass":"$entrypointClass",
-                 "commands":{},"files":{"runtime.jar":"$digest"},
+                 "commands":{},"files":{"runtime.jar":"__DIGEST__"},
                  "algorithms":[{"type":"$id/${spec.entrypoint}","aliases":["${spec.type}"],"version":1,"name":"${spec.name}","category":"${spec.category}",
                    "targets":["mesh"],"requires":${jsonArray(spec.requires)},$provides$exclusive"contextVersion":2,
                    "reads":["*"],"writes":${jsonArray(spec.writes)},$creates$modifies"composableKinds":${jsonArray(spec.composableKinds)},$parameters
                    "configSchema":{"type":"object"},"defaults":{}}]}
-            """.trimIndent(), Charsets.UTF_8)
+            """.trimIndent())
         }
-        root.resolve("index.txt").writeText(slugs.sorted().joinToString("\n", postfix = "\n"), Charsets.UTF_8)
+    }
+    inputs.file(jarFile)
+    inputs.property("packageVersion", packageVersion)
+    outputs.dir(output)
+    doLast {
+        val root = output.get().asFile.apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        val jar = jarFile.get().asFile
+        val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(jar.readBytes()))
+        for ((slug, template) in templates) {
+            root.resolve("$slug/plugin.json").apply { parentFile.mkdirs() }.writeText(
+                template.replace("__DIGEST__", digest),
+                Charsets.UTF_8,
+            )
+        }
+        root.resolve("index.txt").writeText(templates.keys.sorted().joinToString("\n", postfix = "\n"), Charsets.UTF_8)
     }
 }

@@ -27,15 +27,16 @@ dependencies {
 val mainJar = tasks.named<Jar>("jar")
 
 tasks.register("pluginPackage") {
-    dependsOn(mainJar, swingThin)
+    val jarFile = mainJar.flatMap { it.archiveFile }
+    val swingFiles = swingThin.incoming.files
     val output = layout.buildDirectory.dir("plugin")
-    inputs.file(mainJar.flatMap { it.archiveFile })
-    inputs.files(swingThin)
+    inputs.file(jarFile)
+    inputs.files(swingFiles)
     outputs.dir(output)
     doLast {
         val directory = output.get().asFile.apply { deleteRecursively(); mkdirs() }
-        val simJar = mainJar.get().archiveFile.get().asFile
-        val swingJar = swingThin.singleFile
+        val simJar = jarFile.get().asFile
+        val swingJar = swingFiles.singleFile
         val simDigest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(simJar.readBytes()))
         val swingDigest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(swingJar.readBytes()))
         directory.resolve("plugin.json").writeText("""

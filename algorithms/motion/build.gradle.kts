@@ -20,16 +20,18 @@ dependencies {
 val mainJar = tasks.named<Jar>("jar")
 
 tasks.register("pluginPackage") {
-    dependsOn(mainJar)
+    val jarFile = mainJar.flatMap { it.archiveFile }
+    val pkgVersion = project.version.toString()
     val output = layout.buildDirectory.dir("plugin")
-    inputs.file(mainJar.flatMap { it.archiveFile })
+    inputs.file(jarFile)
+    inputs.property("pkgVersion", pkgVersion)
     outputs.dir(output)
     doLast {
         val directory = output.get().asFile.apply { deleteRecursively(); mkdirs() }
-        val jar = mainJar.get().archiveFile.get().asFile
+        val jar = jarFile.get().asFile
         val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(jar.readBytes()))
         directory.resolve("plugin.json").writeText("""
-            {"protocol":1,"id":"builtin.6d6f74696f6e.v1","version":"${project.version}","name":"Motion clip",
+            {"protocol":1,"id":"builtin.6d6f74696f6e.v1","version":"$pkgVersion","name":"Motion clip",
              "runtimeMode":"jvm-inprocess-v1","entrypointClass":"io.github.psd2live.algorithms.motion.MotionPluginModule",
              "commands":{},"files":{"algorithm.jar":"$digest"},
              "algorithms":[{"type":"builtin.6d6f74696f6e.v1/clip","aliases":["motion"],"version":1,"name":"Motion clip","category":"motion",

@@ -225,11 +225,11 @@ subprojects {
 	}
 }
 
-// Give each fork roughly four CPUs, up to eight JVMs (at least two on 4+ CPU hosts such as CI runners).
+// Give each fork roughly two CPUs, up to twelve JVMs (at least two on 4+ CPU hosts such as CI runners).
 val testForks = providers.gradleProperty("psd2live.testForks").map(String::toInt)
 	.orElse(providers.provider {
 		val cpus = Runtime.getRuntime().availableProcessors()
-		(cpus / 4).coerceIn(if (cpus >= 4) 2 else 1, 8)
+		(cpus / 2).coerceIn(if (cpus >= 4) 2 else 1, 12)
 	})
 
 tasks.withType<Test>().configureEach {
@@ -285,12 +285,35 @@ tasks.test {
 
 val integrationTestPatterns = listOf(
 	"io/github/psd2live/scenario/**",
+	"io/github/psd2live/application/Workspace*Test.class",
+	"io/github/psd2live/application/Workspace*Test\$*.class",
+	"io/github/psd2live/application/*CommandTest.class",
+	"io/github/psd2live/application/*CommandTest\$*.class",
+	"io/github/psd2live/application/ShadowWorkflowTest.class",
+	"io/github/psd2live/application/ShadowWorkflowTest\$*.class",
+	"io/github/psd2live/application/assetbridge/**",
+	"io/github/psd2live/core/modifier/ParameterFolderOrganizationTest.class",
+	"io/github/psd2live/core/modifier/ParameterFolderOrganizationTest\$*.class",
+	"io/github/psd2live/ui/PsdGuide*Test.class",
+	"io/github/psd2live/ui/PsdGuide*Test\$*.class",
+	"io/github/psd2live/ui/state/ProjectHistoryGovernanceUiTest.class",
+	"io/github/psd2live/ui/state/ProjectHistoryGovernanceUiTest\$*.class",
+	"io/github/psd2live/ui/views/AnimationAuthoringUiTest.class",
+	"io/github/psd2live/ui/views/AnimationAuthoringUiTest\$*.class",
+	"io/github/psd2live/ui/views/SvgCraftDialogsTest.class",
+	"io/github/psd2live/ui/views/SvgCraftDialogsTest\$*.class",
 	"io/github/psd2live/**/*Worker*Test.class",
 	"io/github/psd2live/**/*Worker*Test\$*.class",
 	"io/github/psd2live/**/*Plugin*Test.class",
 	"io/github/psd2live/**/*Plugin*Test\$*.class",
 	"io/github/psd2live/**/*E2E*Test.class",
 	"io/github/psd2live/**/*E2E*Test\$*.class",
+	"io/github/psd2live/**/*EndToEnd*Test.class",
+	"io/github/psd2live/**/*EndToEnd*Test\$*.class",
+	"io/github/psd2live/**/*IntegrationTest.class",
+	"io/github/psd2live/**/*IntegrationTest\$*.class",
+	"io/github/psd2live/**/*ExternalRuntime*Test.class",
+	"io/github/psd2live/**/*ExternalRuntime*Test\$*.class",
 )
 
 // Fast local unit/contract suite: excludes scenario/ and external worker/plugin E2E tests.
@@ -388,13 +411,14 @@ tasks.named<Jar>("jar") {
 // The Rust runtime (runtime/), built when cargo is available: exports bake through it and packages ship
 // it; without it the app falls back to the editor's evaluator.
 val runtimeLibrary = file("runtime/target/release/" + System.mapLibraryName("p2l_runtime"))
-val cargoAvailable: Boolean = runCatching { ProcessBuilder("cargo", "--version").start().waitFor() == 0 }.getOrDefault(false)
+val runtimeDirFile = file("runtime")
 // A rustc older than runtime/Cargo.toml's rust-version cannot build the dependencies, so it counts as no cargo at
 // all: the build skips the runtime with a warning instead of failing `run`.
 val runtimeRustVersion: String? = Regex("^rust-version\\s*=\\s*\"([0-9.]+)\"", RegexOption.MULTILINE)
 	.find(file("runtime/Cargo.toml").readText())?.groupValues?.get(1)
-val rustcVersion: String? = if (!cargoAvailable) null else runCatching {
-	val process = ProcessBuilder("rustc", "--version").directory(file("runtime")).redirectErrorStream(true).start()
+fun probeCargoAvailable(): Boolean = runCatching { ProcessBuilder("cargo", "--version").start().waitFor() == 0 }.getOrDefault(false)
+fun probeRustcVersion(cargoOk: Boolean): String? = if (!cargoOk) null else runCatching {
+	val process = ProcessBuilder("rustc", "--version").directory(runtimeDirFile).redirectErrorStream(true).start()
 	val output = process.inputStream.bufferedReader().readText()
 	if (process.waitFor() == 0) Regex("rustc (\\d+(\\.\\d+)*)").find(output)?.groupValues?.get(1) else null
 }.getOrNull()
@@ -412,11 +436,12 @@ val buildRuntime = tasks.register<Exec>("buildRuntime") {
 	group = "build"
 	description = "Builds the Rust runtime library with cargo (skipped without cargo or with a rustc older than the runtime needs)."
 	onlyIf {
-		if (!cargoAvailable) {
+		val cargoOk = probeCargoAvailable()
+		if (!cargoOk) {
 			logger.lifecycle("Skipping the Rust runtime: cargo was not found. The app falls back to the editor's evaluator.")
 			return@onlyIf false
 		}
-		val have = rustcVersion
+		val have = probeRustcVersion(true)
 		val need = runtimeRustVersion
 		if (have != null && need != null && !versionAtLeast(have, need)) {
 			logger.warn("Skipping the Rust runtime: rustc $have is older than $need, which runtime/Cargo.toml needs. " +
@@ -425,7 +450,7 @@ val buildRuntime = tasks.register<Exec>("buildRuntime") {
 		}
 		true
 	}
-	workingDir = file("runtime")
+	workingDir = runtimeDirFile
 	commandLine("cargo", "build", "--release", "--lib")
 	// -Ppsd2live.fastRuntime=true trades the release profile's LTO and single codegen unit for a much quicker
 	// build, for iterating on runtime/; the library is slower, so packages should not use it.
@@ -446,10 +471,12 @@ val buildRuntime = tasks.register<Exec>("buildRuntime") {
 // still get the Rust runtime without a Rust toolchain. The asset is named after a hash of those sources; a build
 // whose sources have no published library, or no network, falls back to the editor's evaluator as before.
 // Opt out with -Ppsd2live.prebuiltRuntime=false. `printRuntimeHash` is what CI names the asset with.
-val runtimeBuildable: Boolean = cargoAvailable && run {
-	val have = rustcVersion
+fun probeRuntimeBuildable(): Boolean {
+	val cargoOk = probeCargoAvailable()
+	if (!cargoOk) return false
+	val have = probeRustcVersion(true)
 	val need = runtimeRustVersion
-	have == null || need == null || versionAtLeast(have, need)
+	return have == null || need == null || versionAtLeast(have, need)
 }
 val runtimeStamp = file("runtime/target/release/p2l_runtime.source-hash")
 fun runtimeSourceHash(): String {
@@ -474,7 +501,8 @@ tasks.register("printRuntimeHash") {
 val fetchPrebuiltRuntime = tasks.register("fetchPrebuiltRuntime") {
 	group = "build"
 	description = "Downloads the prebuilt Rust runtime library when cargo cannot build it (Linux only)."
-	onlyIf { !runtimeBuildable && hostOs == "linux" && findProperty("psd2live.prebuiltRuntime")?.toString() != "false" }
+	val prebuiltOptOut = findProperty("psd2live.prebuiltRuntime")?.toString() == "false"
+	onlyIf { !prebuiltOptOut && hostOs == "linux" && !probeRuntimeBuildable() }
 	doLast {
 		val hash = runtimeSourceHash()
 		// A library with no stamp was built here with cargo; one stamped with other sources is out of date.

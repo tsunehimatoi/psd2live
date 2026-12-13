@@ -20,13 +20,13 @@ dependencies {
 val mainJar = tasks.named<Jar>("jar")
 
 tasks.register("pluginPackage") {
-    dependsOn(mainJar)
+    val jarFile = mainJar.flatMap { it.archiveFile }
     val output = layout.buildDirectory.dir("plugin")
-    inputs.file(mainJar.flatMap { it.archiveFile })
+    inputs.file(jarFile)
     outputs.dir(output)
     doLast {
         val directory = output.get().asFile.apply { deleteRecursively(); mkdirs() }
-        val jar = mainJar.get().archiveFile.get().asFile
+        val jar = jarFile.get().asFile
         val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(jar.readBytes()))
         directory.resolve("plugin.json").writeText("""
             {"protocol":1,"id":"builtin.70687973696373.v1","version":"1.0.12","name":"Pendulum physics",
