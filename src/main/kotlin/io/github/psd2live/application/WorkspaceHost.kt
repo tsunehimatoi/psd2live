@@ -130,6 +130,7 @@ internal class WorkspaceHost<V>(
     private val storeRoot: Path = WorkspaceStore.defaultRoot(),
     /** Task records and the save baseline; a host shares it with its presentation. */
     val lifecycle: WorkspaceLifecycleCoordinator = WorkspaceLifecycleCoordinator(),
+    private val historyStorageHook: WorkspaceHistoryStorageHook = WorkspaceHistoryStorageHook.Default,
 ) : WorkspaceBackend, AutoCloseable {
     override suspend fun previewDocumentEdits(state: String, edits: List<WorkspaceDocumentOperation>): JsonObject {
         val before = captureForMutation()
@@ -1769,6 +1770,282 @@ internal class WorkspaceHost<V>(
         presentation.modelPublished(selected.model)
         WorkspaceMutationResult(selected.historyHead, selected.revision, emptyList(), "Checked out history node $nodeId",
             applied = before.historyHead != selected.historyHead, state = selected.state, projectId = selected.projectId)
+    }
+
+    override fun historyLog(
+        ref: String,
+        limit: Int,
+        since: java.time.Instant?,
+        includeAllBranches: Boolean,
+    ): WorkspaceHistoryLogResult {
+        val (captured, result) = runtime.historyLog(ref, limit, since, includeAllBranches)
+        val (refs, entries) = result
+        return WorkspaceHistoryLogResult(
+            projectId = captured.projectId,
+            state = captured.state,
+            historyNodeId = captured.historyHead,
+            activeBranch = refs.activeBranch,
+            detachedHead = refs.activeBranch == null,
+            items = entries,
+        )
+    }
+
+    override fun historyCompactionSettings(): io.github.psd2live.document.HistoryCompactionSettings {
+        val captured = runtime.read().runtime.capture ?: return io.github.psd2live.document.HistoryCompactionSettings.Default
+        return io.github.psd2live.document.WorkspaceSettingsCodec.decodeHistoryCompaction(captured.document.settings)
+    }
+
+    override fun historyCompactionStatus(): io.github.psd2live.document.HistoryCompactionStatus =
+        historyStatus().compactionStatus
+
+    override fun historyStatus(): WorkspaceHistoryStatusSnapshot {
+        val read = runtime.read()
+        val captured = requireNotNull(read.runtime.capture) { "No workspace is loaded" }
+        val historyState = requireNotNull(read.history) { "No workspace is loaded" }
+        val refs = read.refs ?: runtime.refs()
+        val projectFile = (lifecycle.capture()?.projectFile ?: presentation.current().facts().projectFile)?.let(Path::of)
+        val nodeCount = historyState.selections.size
+        val packStats = historyStorageHook.inspectStats(projectFile, nodeCount)
+        val settings = io.github.psd2live.document.WorkspaceSettingsCodec.decodeHistoryCompaction(captured.document.settings)
+        val compactionStatus = settings.evaluate(nodeCount, packStats.estimatedHistoryBytes)
+        return WorkspaceHistoryStatusSnapshot(
+            projectId = captured.projectId,
+            state = captured.state,
+            headNodeId = captured.historyHead,
+            activeBranch = refs.activeBranch,
+            detachedHead = refs.activeBranch == null,
+            unsavedChanges = captured.dirty,
+            nodeCount = nodeCount,
+            branchCount = refs.branches.size,
+            tagCount = refs.tags.size,
+            reflogCount = refs.reflog.size,
+            estimatedSizeBytes = packStats.estimatedHistoryBytes,
+            compactionStatus = compactionStatus,
+            packStats = packStats,
+        )
+    }
+
+    override fun historyDiff(fromRef: String, toRef: String): io.github.psd2live.history.HistoryDiffResult<WorkspaceDocumentDiff> =
+        runtime.historyDiff(fromRef, toRef)
+
+    override suspend fun historyBranch(
+        action: String,
+        name: String?,
+        newName: String?,
+        targetRef: String,
+        force: Boolean,
+        author: MutationAuthor,
+    ): WorkspaceHistoryBranchResult = editMutex.withLock {
+        val before = captureForMutation()
+        val (captured, result) = runtime.historyBranch(
+            projectId = before.projectId,
+            action = action,
+            name = name,
+            newName = newName,
+            targetRef = targetRef,
+            force = force,
+            author = mutationAuthor(author),
+        )
+        val (changed, branches) = result
+        if (changed != null) {
+            scheduleHistoryPersistence(before.projectId)
+        }
+        val refs = runtime.refs()
+        WorkspaceHistoryBranchResult(
+            projectId = captured.projectId,
+            state = captured.state,
+            historyNodeId = captured.historyHead,
+            action = action,
+            activeBranch = refs.activeBranch,
+            branches = branches,
+            changedBranch = changed,
+        )
+    }
+
+    override suspend fun historyTag(
+        action: String,
+        name: String?,
+        targetRef: String,
+        message: String,
+        author: MutationAuthor,
+    ): WorkspaceHistoryTagResult = editMutex.withLock {
+        val before = captureForMutation()
+        val (captured, result) = runtime.historyTag(
+            projectId = before.projectId,
+            action = action,
+            name = name,
+            targetRef = targetRef,
+            message = message,
+            author = mutationAuthor(author),
+        )
+        val (changed, tags) = result
+        if (changed != null) {
+            scheduleHistoryPersistence(before.projectId)
+        }
+        WorkspaceHistoryTagResult(
+            projectId = captured.projectId,
+            state = captured.state,
+            historyNodeId = captured.historyHead,
+            action = action,
+            tags = tags,
+            changedTag = changed,
+        )
+    }
+
+    override suspend fun cherryPickHistory(
+        expectedState: String,
+        sourceRef: String,
+        summary: String?,
+        author: MutationAuthor,
+    ): WorkspaceHistoryCherryPickResult = editMutex.withLock {
+        val before = captureForMutation()
+        requireExpected(expectedState, before)
+        val current = presentation.current()
+        if (current.facts().analyzing || current.facts().generating) throw WorkspaceBusy()
+        val (commit, sourceNodeId, replayedEntries) = runtime.cherryPickHistory(
+            projectId = before.projectId,
+            expectedState = before.state,
+            sourceRef = sourceRef,
+            summary = summary,
+            author = mutationAuthor(author),
+        ) { _, document, model ->
+            showCommit(model, document, summary ?: "Cherry-picked $sourceRef", current, base = null)
+        }
+        if (commit.applied) {
+            discardEditorQueues()
+            scheduleHistoryPersistence(before.projectId)
+            presentation.modelPublished(commit.capture.model)
+        }
+        WorkspaceHistoryCherryPickResult(
+            projectId = commit.capture.projectId,
+            state = commit.capture.state,
+            historyNodeId = commit.capture.historyHead,
+            revisionId = commit.capture.revision,
+            applied = commit.applied,
+            sourceNodeId = sourceNodeId,
+            replayedJournalEntries = replayedEntries,
+        )
+    }
+
+    override suspend fun resetHistory(
+        expectedState: String,
+        targetRef: String,
+        author: MutationAuthor,
+    ): WorkspaceHistoryResetResult = editMutex.withLock {
+        val before = captureForMutation()
+        requireExpected(expectedState, before)
+        val current = presentation.current()
+        if (current.facts().analyzing || current.facts().generating) throw WorkspaceBusy()
+        val (captured, resetResult) = runtime.resetHistory(
+            projectId = before.projectId,
+            expectedState = before.state,
+            targetRef = targetRef,
+            author = mutationAuthor(author),
+        ) { _, document, model ->
+            showCommit(model, document, "Reset history to $targetRef", current, base = null)
+        }
+        if (resetResult.moved) {
+            discardEditorQueues()
+            scheduleHistoryPersistence(before.projectId)
+            presentation.modelPublished(captured.model)
+        }
+        WorkspaceHistoryResetResult(
+            projectId = captured.projectId,
+            state = captured.state,
+            historyNodeId = captured.historyHead,
+            revisionId = captured.revision,
+            applied = resetResult.moved,
+            previousNodeId = resetResult.previousHeadNodeId,
+            activeBranch = resetResult.activeBranch,
+        )
+    }
+
+    override suspend fun squashHistory(
+        expectedState: String,
+        baseRef: String,
+        tipRef: String,
+        summary: String,
+        author: MutationAuthor,
+    ): WorkspaceHistorySquashResult = editMutex.withLock {
+        val before = captureForMutation()
+        requireExpected(expectedState, before)
+        val current = presentation.current()
+        if (current.facts().analyzing || current.facts().generating) throw WorkspaceBusy()
+        val (captured, squashResult) = runtime.squashHistory(
+            projectId = before.projectId,
+            expectedState = before.state,
+            baseRef = baseRef,
+            tipRef = tipRef,
+            summary = summary,
+            author = mutationAuthor(author),
+        ) { _, document, model ->
+            showCommit(model, document, summary, current, base = null)
+        }
+        discardEditorQueues()
+        scheduleHistoryPersistence(before.projectId)
+        presentation.modelPublished(captured.model)
+        WorkspaceHistorySquashResult(
+            projectId = captured.projectId,
+            state = captured.state,
+            historyNodeId = captured.historyHead,
+            revisionId = captured.revision,
+            applied = true,
+            baseNodeId = squashResult.baseNodeId,
+            oldTipNodeId = squashResult.oldTipNodeId,
+            collapsedNodeIds = squashResult.collapsedNodeIds,
+            preservedMilestoneIds = squashResult.preservedMilestoneIds,
+        )
+    }
+
+    override suspend fun runHistoryGc(
+        dryRun: Boolean,
+        repack: Boolean,
+        hotKeepSteps: Int?,
+        reflogRetentionDays: Int?,
+    ): WorkspaceHistoryGcResult = editMutex.withLock {
+        val before = captureForMutation()
+        val settings = historyCompactionSettings()
+        val effectiveHotKeep = hotKeepSteps ?: settings.historyHotKeepSteps
+        val effectiveRetention = reflogRetentionDays ?: settings.historyReflogRetentionDays
+        val (captured, prunePair) = runtime.pruneHistory(
+            projectId = before.projectId,
+            hotKeepSteps = effectiveHotKeep,
+            reflogRetentionDays = effectiveRetention,
+            dryRun = dryRun,
+        )
+        val (gcResult, reachableIds) = prunePair
+        val projectFile = (lifecycle.capture()?.projectFile ?: presentation.current().facts().projectFile)?.let(Path::of)
+        val storageOutcome = historyStorageHook.runGcAndRepack(
+            projectFile = projectFile,
+            reachableNodeIds = reachableIds,
+            repack = repack,
+            dryRun = dryRun,
+        )
+        if (!dryRun && (gcResult.prunedNodeIds.isNotEmpty() || gcResult.prunedReflogCount > 0)) {
+            scheduleHistoryPersistence(before.projectId)
+        }
+        WorkspaceHistoryGcResult(
+            projectId = captured.projectId,
+            state = captured.state,
+            historyNodeId = captured.historyHead,
+            dryRun = dryRun,
+            prunedNodeIds = gcResult.prunedNodeIds,
+            remainingNodeCount = gcResult.remainingNodeCount,
+            prunedReflogEntries = gcResult.prunedReflogCount,
+            protectedBranchCount = gcResult.protectedBranchCount,
+            protectedTagCount = gcResult.protectedTagCount,
+            reclaimedBytes = storageOutcome.reclaimedBytes,
+            repacked = storageOutcome.repacked,
+        )
+    }
+
+    override suspend fun pruneUnusedBranches(dryRun: Boolean, author: MutationAuthor): List<String> = editMutex.withLock {
+        val before = captureForMutation()
+        val pruned = runtime.pruneUnusedBranches(before.projectId, dryRun, mutationAuthor(author))
+        if (!dryRun && pruned.isNotEmpty()) {
+            scheduleHistoryPersistence(before.projectId)
+        }
+        pruned
     }
 
 

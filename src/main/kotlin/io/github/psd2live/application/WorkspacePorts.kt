@@ -424,8 +424,56 @@ interface WorkspaceOutputPort {
 
 interface WorkspaceHistoryPort {
     suspend fun checkpoint(summary: String): WorkspaceMutationResult
-    /** Move workspace HEAD to an immutable prior snapshot and rebuild the editable preview. */
+    /** Move workspace HEAD to an immutable prior snapshot (node ID, branch, tag, or relative ref) and rebuild the editable preview. */
     suspend fun checkoutHistory(nodeId: String, author: MutationAuthor): WorkspaceMutationResult
+    fun historyLog(ref: String = "HEAD", limit: Int = 50, since: java.time.Instant? = null, includeAllBranches: Boolean = false): WorkspaceHistoryLogResult
+    fun historyStatus(): WorkspaceHistoryStatusSnapshot
+    fun historyCompactionSettings(): HistoryCompactionSettings
+    fun historyCompactionStatus(): HistoryCompactionStatus
+    fun historyDiff(fromRef: String, toRef: String): io.github.psd2live.history.HistoryDiffResult<WorkspaceDocumentDiff>
+    suspend fun historyBranch(
+        action: String,
+        name: String? = null,
+        newName: String? = null,
+        targetRef: String = "HEAD",
+        force: Boolean = false,
+        author: MutationAuthor = MutationAuthor.AGENT,
+    ): WorkspaceHistoryBranchResult
+    suspend fun historyTag(
+        action: String,
+        name: String? = null,
+        targetRef: String = "HEAD",
+        message: String = "",
+        author: MutationAuthor = MutationAuthor.AGENT,
+    ): WorkspaceHistoryTagResult
+    suspend fun cherryPickHistory(
+        expectedState: String,
+        sourceRef: String,
+        summary: String? = null,
+        author: MutationAuthor = MutationAuthor.AGENT,
+    ): WorkspaceHistoryCherryPickResult
+    suspend fun resetHistory(
+        expectedState: String,
+        targetRef: String,
+        author: MutationAuthor = MutationAuthor.AGENT,
+    ): WorkspaceHistoryResetResult
+    suspend fun squashHistory(
+        expectedState: String,
+        baseRef: String,
+        tipRef: String = "HEAD",
+        summary: String,
+        author: MutationAuthor = MutationAuthor.AGENT,
+    ): WorkspaceHistorySquashResult
+    suspend fun runHistoryGc(
+        dryRun: Boolean = false,
+        repack: Boolean = true,
+        hotKeepSteps: Int? = null,
+        reflogRetentionDays: Int? = null,
+    ): WorkspaceHistoryGcResult
+    suspend fun pruneUnusedBranches(
+        dryRun: Boolean = false,
+        author: MutationAuthor = MutationAuthor.AGENT,
+    ): List<String>
 }
 
 

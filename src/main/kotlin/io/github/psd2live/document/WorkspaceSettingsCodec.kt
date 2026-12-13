@@ -225,6 +225,80 @@ internal object WorkspaceSettingsCodec {
     /** Settings key of the optional atlas budget; absent keeps the legacy atlasSize/texturePadding behaviour. */
     const val ATLAS = "atlas"
 
+    /** Settings key of the optional history compaction settings; absent keeps defaults for backward compatibility. */
+    const val HISTORY_COMPACTION = "historyCompaction"
+
+    fun encodeHistoryCompaction(value: HistoryCompactionSettings): JsonObject = buildJsonObject {
+        put("historyCompactionEnabled", value.historyCompactionEnabled)
+        put("historyStepThreshold", value.historyStepThreshold)
+        put("historySizeThresholdMb", value.historySizeThresholdMb)
+        put("historyHotKeepSteps", value.historyHotKeepSteps)
+        put("historyReflogRetentionDays", value.historyReflogRetentionDays)
+    }
+
+    /**
+     * Decode [HistoryCompactionSettings] from either top-level keys or a nested [HISTORY_COMPACTION] object.
+     * Missing or malformed fields keep [fallback]'s values so older settings JSON always decodes cleanly.
+     */
+    fun decodeHistoryCompaction(
+        settings: JsonObject?,
+        fallback: HistoryCompactionSettings = HistoryCompactionSettings.Default,
+    ): HistoryCompactionSettings {
+        if (settings == null) return fallback
+        val nested = settings[HISTORY_COMPACTION] as? JsonObject
+        fun bool(key: String, default: Boolean): Boolean =
+            (settings[key] as? JsonPrimitive)?.booleanOrNull
+                ?: (nested?.get(key) as? JsonPrimitive)?.booleanOrNull
+                ?: default
+        fun intIn(key: String, range: IntRange, default: Int): Int {
+            val raw = (settings[key] as? JsonPrimitive)?.intOrNull
+                ?: (nested?.get(key) as? JsonPrimitive)?.intOrNull
+                ?: return default
+            return raw.coerceIn(range)
+        }
+        return HistoryCompactionSettings(
+            historyCompactionEnabled = bool("historyCompactionEnabled", fallback.historyCompactionEnabled),
+            historyStepThreshold = intIn("historyStepThreshold", HistoryCompactionSettings.STEP_THRESHOLD_RANGE, fallback.historyStepThreshold),
+            historySizeThresholdMb = intIn("historySizeThresholdMb", HistoryCompactionSettings.SIZE_THRESHOLD_MB_RANGE, fallback.historySizeThresholdMb),
+            historyHotKeepSteps = intIn("historyHotKeepSteps", HistoryCompactionSettings.HOT_KEEP_STEPS_RANGE, fallback.historyHotKeepSteps),
+            historyReflogRetentionDays = intIn("historyReflogRetentionDays", HistoryCompactionSettings.REFLOG_RETENTION_DAYS_RANGE, fallback.historyReflogRetentionDays),
+        )
+    }
+
+    /** Applies [changes] onto [base]; omitted fields keep their values. Rejects unknown, wrong-type, or out-of-range fields. */
+    fun mergeHistoryCompaction(
+        base: HistoryCompactionSettings,
+        changes: JsonObject,
+    ): HistoryCompactionSettings {
+        val allowed = setOf(
+            "historyCompactionEnabled",
+            "historyStepThreshold",
+            "historySizeThresholdMb",
+            "historyHotKeepSteps",
+            "historyReflogRetentionDays",
+        )
+        require(changes.keys.all { it in allowed }) { "Unknown historyCompaction setting: ${changes.keys - allowed}" }
+        val enabled = changes["historyCompactionEnabled"]?.let {
+            (it as? JsonPrimitive)?.booleanOrNull ?: throw IllegalArgumentException("historyCompactionEnabled must be a boolean")
+        } ?: base.historyCompactionEnabled
+        fun intField(key: String, range: IntRange, current: Int): Int {
+            val raw = changes[key] ?: return current
+            val num = (raw as? JsonPrimitive)?.doubleOrNull
+                ?.takeIf { it.isFinite() && it % 1.0 == 0.0 }
+                ?.toInt()
+                ?: throw IllegalArgumentException("$key must be an integer")
+            require(num in range) { "$key is outside its valid range $range" }
+            return num
+        }
+        return HistoryCompactionSettings(
+            historyCompactionEnabled = enabled,
+            historyStepThreshold = intField("historyStepThreshold", HistoryCompactionSettings.STEP_THRESHOLD_RANGE, base.historyStepThreshold),
+            historySizeThresholdMb = intField("historySizeThresholdMb", HistoryCompactionSettings.SIZE_THRESHOLD_MB_RANGE, base.historySizeThresholdMb),
+            historyHotKeepSteps = intField("historyHotKeepSteps", HistoryCompactionSettings.HOT_KEEP_STEPS_RANGE, base.historyHotKeepSteps),
+            historyReflogRetentionDays = intField("historyReflogRetentionDays", HistoryCompactionSettings.REFLOG_RETENTION_DAYS_RANGE, base.historyReflogRetentionDays),
+        )
+    }
+
     fun encodeAtlasBudget(value: AtlasBudget): JsonObject = buildJsonObject {
         put("pageSize", value.pageSize); put("maxPages", value.maxPages); put("padding", value.padding)
     }

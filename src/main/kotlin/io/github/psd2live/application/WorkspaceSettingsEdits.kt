@@ -22,6 +22,12 @@ internal fun mergeProjectSettings(current: JsonObject, changes: JsonObject): Jso
         switched = settings
         if (recipe.modern) nested[WorkspaceSettingsCodec.RIG] = WorkspaceSettingsCodec.encodeRecipe(recipe)
     }
+    changes[WorkspaceSettingsCodec.HISTORY_COMPACTION]?.let { update ->
+        val obj = runCatching { update.jsonObject }.getOrNull() ?: error("historyCompaction must be an object")
+        nested[WorkspaceSettingsCodec.HISTORY_COMPACTION] = WorkspaceSettingsCodec.encodeHistoryCompaction(
+            WorkspaceSettingsCodec.mergeHistoryCompaction(WorkspaceSettingsCodec.decodeHistoryCompaction(current), obj),
+        )
+    }
     val merged = JsonObject(current + changes + nested + switched.mapValues { JsonPrimitive(it.value) } -
         (if (changes[WorkspaceSettingsCodec.RIG] == JsonNull) setOf(WorkspaceSettingsCodec.RIG) else emptySet()))
     validateProjectSettings(merged, changes)
@@ -41,18 +47,26 @@ private val ranges = mapOf(
     "headStrength" to (0.0..4.0), "bodyStrength" to (0.0..4.0),
     "mouthThickness" to (0.5..8.0), "exportPixelsPerUnit" to (1.0..1000000.0), "seeThroughOpacity" to (0.0..1.0),
     "meshWrap" to (0.0..io.github.psd2live.core.MeshWrap.range.endInclusive.toDouble()),
+    "historyStepThreshold" to (0.0..100000.0),
+    "historySizeThresholdMb" to (0.0..100000.0),
+    "historyHotKeepSteps" to (1.0..100000.0),
+    "historyReflogRetentionDays" to (0.0..3650.0),
 )
-private val integers = setOf("atlasSize", "meshSpacing", "texturePadding", "alphaThreshold")
+private val integers = setOf(
+    "atlasSize", "meshSpacing", "texturePadding", "alphaThreshold",
+    "historyStepThreshold", "historySizeThresholdMb", "historyHotKeepSteps", "historyReflogRetentionDays",
+)
 private val booleans = setOf(
     "meshSuppressBoundaryDiagonals", "meshAlphaCoverage", "meshOnly", "generateDeformers", "featureDisplacementEnabled", "mouthOutlineEnabled",
     "seeThroughBrows", "seeThroughEyes", "generatePhysics", "physicsFrontHair", "physicsBackHair", "physicsEyeJelly",
     "exportMotions", "motionBasic", "motionIdle", "motionBlink", "motionNod", "motionShake", "motionSkeleton",
     "exportCmo3", "exportMoc3", "exportJson", "exportCan3", "exportHiddenParts", "exportHiddenDrawables",
     "exportGuideImageParts", "exportIncludePhysics", "exportIncludeUserData", "exportIncludeDisplayInfo",
+    "historyCompactionEnabled",
 )
 internal val workspaceProjectSettingKeys = ranges.keys + booleans +
     setOf("mouthShape", "runtimeTarget", "meshEdgeMode", "meshUnits", "meshTrace", "meshFillParameters", "rigTuning", "meshFillAlgorithm", "mouthCurve", "mouthColor",
-        WorkspaceSettingsCodec.RIG)
+        WorkspaceSettingsCodec.RIG, WorkspaceSettingsCodec.HISTORY_COMPACTION)
 
 internal fun validateProjectSettings(merged: JsonObject, changes: JsonObject) {
     require(changes.keys.all { it in workspaceProjectSettingKeys }) {

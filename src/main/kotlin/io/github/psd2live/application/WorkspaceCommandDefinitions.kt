@@ -156,10 +156,10 @@ private fun registerCatalogHistoryCommands(catalog: WorkspaceCommands, history: 
 
 	catalog.register(
 		name = "history_checkout",
-		description = "Move workspace HEAD to any immutable history node and rebuild that exact editable source/rig state. Old branches remain available.",
+		description = "Move workspace HEAD to any immutable history node, branch name, tag name, or relative ref (e.g. HEAD~1, main~2) and rebuild that exact editable source/rig state. Old branches remain available.",
 		inputSchema = WorkspaceCommandSchema(
 			properties = buildJsonObject {
-				putJsonObject("node_id") { put("type", "string"); put("description", "History node to restore") }
+				putJsonObject("node_id") { put("type", "string"); put("description", "History node ID, branch name, tag name, or relative ref (e.g. HEAD~1, main~2) to restore") }
 			},
 			required = listOf("node_id"),
 		),

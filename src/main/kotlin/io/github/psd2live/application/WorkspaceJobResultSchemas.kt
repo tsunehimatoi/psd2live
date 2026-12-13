@@ -49,6 +49,7 @@ internal object WorkspaceJobResultSchemas {
         put(WorkspaceLayoutOperations.EXPORT_PNG, WorkspaceLayoutOperations.pngSchema)
         put(WorkspaceLayoutOperations.EXPORT_LAYER_PNG, WorkspaceLayoutOperations.pngSchema)
         put("project_create", lifecycle)
+        put("history_gc", WorkspaceHistoryGitSchemas.historyGcJobResult)
         put(PHYSICS_MOTION_BAKE, WorkspaceMotionBakeOperations.result)
         put("interior_put", requireNotNull(WorkspaceAuthoringResultSchemas.forOperation("interior_put")))
         put("interior_delete", requireNotNull(WorkspaceAuthoringResultSchemas.forOperation("interior_delete")))
