@@ -1,3 +1,10 @@
+## v3.13.2 · 2026-12-14
+
+### Fixes & Improvements
+
+- **Fixed part splitting on models with active modifiers.** Component split planning, mesh splitting geometry, and the PSD import split preview now consistently operate on the pre-modifier base mesh and atlas UVs, preventing misaligned parts or distorted textures when a modifier stack is present.
+- **Hardened headless CLI exit & MCP runtime isolation.** All CLI commands now run in headless mode without initializing GUI graphics settings, fixing hangs after CLI export or generation; the headless MCP server no longer overwrites the desktop app's runtime status file by default and adds `--help` output and a shutdown watchdog.
+
 ## v3.13.1 · 2026-12-14
 
 ### New & Fixes
