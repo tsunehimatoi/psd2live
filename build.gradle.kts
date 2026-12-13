@@ -411,46 +411,44 @@ tasks.named<Jar>("jar") {
 // The Rust runtime (runtime/), built when cargo is available: exports bake through it and packages ship
 // it; without it the app falls back to the editor's evaluator.
 val runtimeLibrary = file("runtime/target/release/" + System.mapLibraryName("p2l_runtime"))
-val runtimeDirFile = file("runtime")
 // A rustc older than runtime/Cargo.toml's rust-version cannot build the dependencies, so it counts as no cargo at
 // all: the build skips the runtime with a warning instead of failing `run`.
 val runtimeRustVersion: String? = Regex("^rust-version\\s*=\\s*\"([0-9.]+)\"", RegexOption.MULTILINE)
 	.find(file("runtime/Cargo.toml").readText())?.groupValues?.get(1)
-fun probeCargoAvailable(): Boolean = runCatching { ProcessBuilder("cargo", "--version").start().waitFor() == 0 }.getOrDefault(false)
-fun probeRustcVersion(cargoOk: Boolean): String? = if (!cargoOk) null else runCatching {
-	val process = ProcessBuilder("rustc", "--version").directory(runtimeDirFile).redirectErrorStream(true).start()
-	val output = process.inputStream.bufferedReader().readText()
-	if (process.waitFor() == 0) Regex("rustc (\\d+(\\.\\d+)*)").find(output)?.groupValues?.get(1) else null
-}.getOrNull()
-fun versionAtLeast(version: String, minimum: String): Boolean {
-	val have = version.split('.').map { it.toIntOrNull() ?: 0 }
-	val need = minimum.split('.').map { it.toIntOrNull() ?: 0 }
-	for (i in 0 until maxOf(have.size, need.size)) {
-		val a = have.getOrElse(i) { 0 }
-		val b = need.getOrElse(i) { 0 }
-		if (a != b) return a > b
-	}
-	return true
-}
 val buildRuntime = tasks.register<Exec>("buildRuntime") {
 	group = "build"
 	description = "Builds the Rust runtime library with cargo (skipped without cargo or with a rustc older than the runtime needs)."
+	val runtimeDir = file("runtime")
+	val needRustVersion = runtimeRustVersion
 	onlyIf {
-		val cargoOk = probeCargoAvailable()
+		val cargoOk = runCatching { ProcessBuilder("cargo", "--version").start().waitFor() == 0 }.getOrDefault(false)
 		if (!cargoOk) {
 			logger.lifecycle("Skipping the Rust runtime: cargo was not found. The app falls back to the editor's evaluator.")
 			return@onlyIf false
 		}
-		val have = probeRustcVersion(true)
-		val need = runtimeRustVersion
-		if (have != null && need != null && !versionAtLeast(have, need)) {
-			logger.warn("Skipping the Rust runtime: rustc $have is older than $need, which runtime/Cargo.toml needs. " +
+		val have = runCatching {
+			val process = ProcessBuilder("rustc", "--version").directory(runtimeDir).redirectErrorStream(true).start()
+			val output = process.inputStream.bufferedReader().readText()
+			if (process.waitFor() == 0) Regex("rustc (\\d+(\\.\\d+)*)").find(output)?.groupValues?.get(1) else null
+		}.getOrNull()
+		fun versionAtLeast(version: String, minimum: String): Boolean {
+			val aParts = version.split('.').map { it.toIntOrNull() ?: 0 }
+			val bParts = minimum.split('.').map { it.toIntOrNull() ?: 0 }
+			for (i in 0 until maxOf(aParts.size, bParts.size)) {
+				val a = aParts.getOrElse(i) { 0 }
+				val b = bParts.getOrElse(i) { 0 }
+				if (a != b) return a > b
+			}
+			return true
+		}
+		if (have != null && needRustVersion != null && !versionAtLeast(have, needRustVersion)) {
+			logger.warn("Skipping the Rust runtime: rustc $have is older than $needRustVersion, which runtime/Cargo.toml needs. " +
 				"Run `rustup update` to build it; until then the app falls back to the editor's evaluator.")
 			return@onlyIf false
 		}
 		true
 	}
-	workingDir = runtimeDirFile
+	workingDir = runtimeDir
 	commandLine("cargo", "build", "--release", "--lib")
 	// -Ppsd2live.fastRuntime=true trades the release profile's LTO and single codegen unit for a much quicker
 	// build, for iterating on runtime/; the library is slower, so packages should not use it.
@@ -471,13 +469,6 @@ val buildRuntime = tasks.register<Exec>("buildRuntime") {
 // still get the Rust runtime without a Rust toolchain. The asset is named after a hash of those sources; a build
 // whose sources have no published library, or no network, falls back to the editor's evaluator as before.
 // Opt out with -Ppsd2live.prebuiltRuntime=false. `printRuntimeHash` is what CI names the asset with.
-fun probeRuntimeBuildable(): Boolean {
-	val cargoOk = probeCargoAvailable()
-	if (!cargoOk) return false
-	val have = probeRustcVersion(true)
-	val need = runtimeRustVersion
-	return have == null || need == null || versionAtLeast(have, need)
-}
 val runtimeStamp = file("runtime/target/release/p2l_runtime.source-hash")
 fun runtimeSourceHash(): String {
 	val root = file("runtime")
@@ -502,12 +493,46 @@ val fetchPrebuiltRuntime = tasks.register("fetchPrebuiltRuntime") {
 	group = "build"
 	description = "Downloads the prebuilt Rust runtime library when cargo cannot build it (Linux only)."
 	val prebuiltOptOut = findProperty("psd2live.prebuiltRuntime")?.toString() == "false"
-	onlyIf { !prebuiltOptOut && hostOs == "linux" && !probeRuntimeBuildable() }
+	val os = hostOs
+	val arm = hostArm
+	val runtimeDir = file("runtime")
+	val needRustVersion = runtimeRustVersion
+	val libFile = runtimeLibrary
+	val stampFile = runtimeStamp
+	onlyIf {
+		if (prebuiltOptOut || os != "linux") return@onlyIf false
+		val cargoOk = runCatching { ProcessBuilder("cargo", "--version").start().waitFor() == 0 }.getOrDefault(false)
+		if (!cargoOk) return@onlyIf true
+		val have = runCatching {
+			val process = ProcessBuilder("rustc", "--version").directory(runtimeDir).redirectErrorStream(true).start()
+			val output = process.inputStream.bufferedReader().readText()
+			if (process.waitFor() == 0) Regex("rustc (\\d+(\\.\\d+)*)").find(output)?.groupValues?.get(1) else null
+		}.getOrNull()
+		if (have == null || needRustVersion == null) return@onlyIf false
+		val aParts = have.split('.').map { it.toIntOrNull() ?: 0 }
+		val bParts = needRustVersion.split('.').map { it.toIntOrNull() ?: 0 }
+		for (i in 0 until maxOf(aParts.size, bParts.size)) {
+			val a = aParts.getOrElse(i) { 0 }
+			val b = bParts.getOrElse(i) { 0 }
+			if (a != b) return@onlyIf a < b
+		}
+		false
+	}
 	doLast {
-		val hash = runtimeSourceHash()
+		val srcDir = runtimeDir.resolve("src")
+		val files = (srcDir.walkTopDown().filter { it.isFile }.toList() + runtimeDir.resolve("Cargo.toml") + runtimeDir.resolve("Cargo.lock"))
+			.sortedBy { it.relativeTo(runtimeDir).invariantSeparatorsPath }
+		val digest = MessageDigest.getInstance("SHA-256")
+		for (file in files) {
+			digest.update(file.relativeTo(runtimeDir).invariantSeparatorsPath.toByteArray())
+			digest.update(0.toByte())
+			digest.update(file.readBytes().filter { it != '\r'.code.toByte() }.toByteArray())
+			digest.update(0.toByte())
+		}
+		val hash = digest.digest().joinToString("") { "%02x".format(it) }.take(16)
 		// A library with no stamp was built here with cargo; one stamped with other sources is out of date.
-		if (runtimeLibrary.isFile && (!runtimeStamp.isFile || runtimeStamp.readText().trim() == hash)) return@doLast
-		val name = "p2l_runtime-$hash-linux-${if (hostArm) "aarch64" else "x86_64"}.${runtimeLibrary.extension}"
+		if (libFile.isFile && (!stampFile.isFile || stampFile.readText().trim() == hash)) return@doLast
+		val name = "p2l_runtime-$hash-linux-${if (arm) "aarch64" else "x86_64"}.${libFile.extension}"
 		val base = "https://github.com/tsunehimatoi/psd2live/releases/download/runtime-prebuilt/"
 		val client = HttpClient.newBuilder()
 			.followRedirects(HttpClient.Redirect.NORMAL)
@@ -528,11 +553,11 @@ val fetchPrebuiltRuntime = tasks.register("fetchPrebuiltRuntime") {
 			}
 			val actual = MessageDigest.getInstance("SHA-256").digest(library).joinToString("") { "%02x".format(it) }
 			check(actual.equals(expected, ignoreCase = true)) { "checksum mismatch for $name" }
-			runtimeLibrary.parentFile.mkdirs()
-			val part = File(runtimeLibrary.path + ".part")
+			libFile.parentFile.mkdirs()
+			val part = File(libFile.path + ".part")
 			part.writeBytes(library)
-			Files.move(part.toPath(), runtimeLibrary.toPath(), StandardCopyOption.REPLACE_EXISTING)
-			runtimeStamp.writeText(hash)
+			Files.move(part.toPath(), libFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+			stampFile.writeText(hash)
 			logger.lifecycle("Downloaded the prebuilt Rust runtime ($name); cargo was not available.")
 		} catch (e: Exception) {
 			logger.warn("Could not download the prebuilt Rust runtime ($name): ${e.message}. The app falls back to the editor's evaluator.")
@@ -862,15 +887,20 @@ afterEvaluate {
 		group = "compose desktop"
 		description = "Builds the app and writes the java launcher and argument file used by run-gui scripts."
 		dependsOn(run.taskDependencies)
+		val runDir = layout.buildDirectory.dir("run")
+		val jarFile = tasks.named<Jar>("jar").flatMap { it.archiveFile }
+		val runClasspath = run.classpath
+		val runMainClass = run.mainClass
+		val runLauncher = run.javaLauncher
+		// Gradle adds its daemon's locale; a direct launch should see the user's own.
+		val runJvmArgs = run.allJvmArgs.filterNot { arg -> listOf("-Duser.country", "-Duser.language", "-Duser.variant").any(arg::startsWith) }
 		doLast {
-			val dir = layout.buildDirectory.dir("run").get().asFile.apply { mkdirs() }
+			val dir = runDir.get().asFile.apply { mkdirs() }
 			fun quote(arg: String) = "\"" + arg.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
-			// Gradle adds its daemon's locale; a direct launch should see the user's own.
-			val jvmArgs = run.allJvmArgs.filterNot { arg -> listOf("-Duser.country", "-Duser.language", "-Duser.variant").any(arg::startsWith) }
 			// Launch from a content-named copy of the app jar: a build while the app runs rewrites
 			// build/libs, and classes loaded lazily from the rewritten jar fail (Windows refuses the
 			// rewrite instead). Old copies go once nothing holds them; Windows keeps the open one.
-			val jar = tasks.getByName<Jar>("jar").archiveFile.get().asFile
+			val jar = jarFile.get().asFile
 			val hash = MessageDigest.getInstance("SHA-256").digest(jar.readBytes())
 				.joinToString("") { "%02x".format(it) }.take(16)
 			val snapshot = dir.resolve("app-$hash.jar")
@@ -880,10 +910,10 @@ afterEvaluate {
 				Files.move(partial.toPath(), snapshot.toPath(), StandardCopyOption.REPLACE_EXISTING)
 			}
 			dir.listFiles { file -> file.name.startsWith("app-") && file != snapshot }?.forEach { it.delete() }
-			val classpath = run.classpath.files.map { if (it == jar) snapshot else it }
-			val args = jvmArgs + listOf("-cp", classpath.joinToString(File.pathSeparator), run.mainClass.get())
+			val classpath = runClasspath.files.map { if (it == jar) snapshot else it }
+			val args = runJvmArgs + listOf("-cp", classpath.joinToString(File.pathSeparator), runMainClass.get())
 			dir.resolve("jvm.args").writeText(args.joinToString("\n", postfix = "\n") { quote(it) })
-			dir.resolve("java").writeText(run.javaLauncher.get().executablePath.asFile.absolutePath)
+			dir.resolve("java").writeText(runLauncher.get().executablePath.asFile.absolutePath)
 		}
 	}
 
