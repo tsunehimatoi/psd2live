@@ -363,4 +363,64 @@ class InProcessPluginRuntimeTest {
             assertNotEquals("", artifact.manifest.entrypointClass)
         }
     }
+
+    @Test
+    fun simulationPluginLoadsOwnedModifierHelpersChildFirstWithoutLinkageError() {
+        assertFalse(InProcessPluginRuntime.isHostAbiClass("io.github.psd2live.core.modifier.SimulationInput"))
+        assertFalse(InProcessPluginRuntime.isHostAbiClass("io.github.psd2live.core.modifier.SimulationInput\$Companion"))
+        assertFalse(InProcessPluginRuntime.isHostAbiClass("io.github.psd2live.core.modifier.RigSimulationWeights"))
+        assertTrue(InProcessPluginRuntime.isHostAbiClass(RigModifierInstance::class.java.name))
+        assertTrue(InProcessPluginRuntime.isHostAbiClass(InProcessModifierModule::class.java.name))
+
+        val simulation = assertNotNull(BundledAlgorithmArtifacts.find("simulation", 1))
+        val dir = Files.createTempDirectory("sim-inprocess-loader-")
+        val prefs = Preferences.userRoot().node("sim-inprocess-loader/" + UUID.randomUUID())
+        val store = ModifierPluginStore(dir.resolve("installed"), prefs)
+        val runtime = InProcessPluginRuntime(shadowBaseDir = dir.resolve("shadow"))
+        try {
+            BundledAlgorithmArtifacts.retain(store, listOf(simulation))
+            val installed = assertNotNull(store.snapshot().singleOrNull { it.reference == simulation.reference })
+            assertTrue(runtime.hotReload(installed, store))
+            val loader = assertNotNull(runtime.classLoaderFor(installed.reference))
+
+            val simInputClass = loader.loadClass("io.github.psd2live.core.modifier.SimulationInput")
+            val simWeightsClass = loader.loadClass("io.github.psd2live.core.modifier.RigSimulationWeights")
+            val simEditClass = loader.loadClass("io.github.psd2live.algorithms.simulation.RigSimEdit")
+            assertSame(loader, simInputClass.classLoader)
+            assertSame(loader, simWeightsClass.classLoader)
+            assertSame(loader, simEditClass.classLoader)
+
+            val rig = syntheticWorkerRig()
+            val config = buildJsonObject {
+                put("id", "sim-loader-check")
+                put("targets", kotlinx.serialization.json.JsonArray(listOf(kotlinx.serialization.json.JsonPrimitive("m1"))))
+            }
+            val simEditCompanion = simEditClass.getField("Companion").get(null)
+            val simEdit = simEditCompanion.javaClass
+                .getMethod("fromJson", kotlinx.serialization.json.JsonObject::class.java)
+                .invoke(simEditCompanion, config)
+
+            val simInputInstance = simInputClass.getField("INSTANCE").get(null)
+            val simFingerprint = simInputClass
+                .getMethod("simulationFingerprint", RigIR::class.java, simEditClass)
+                .invoke(simInputInstance, rig, simEdit) as String
+            val simMatches = simInputClass.getMethod(
+                "simulationMatches",
+                RigIR::class.java,
+                simEditClass,
+                String::class.java,
+            )
+            assertEquals(true, simMatches.invoke(simInputInstance, rig, simEdit, simFingerprint))
+
+            val simWeightsInstance = simWeightsClass.getField("INSTANCE").get(null)
+            val weighted = simWeightsClass
+                .getMethod("apply", RigIR::class.java, kotlinx.serialization.json.JsonObject::class.java)
+                .invoke(simWeightsInstance, rig, config)
+            assertEquals(rig, weighted)
+        } finally {
+            runtime.close()
+            prefs.removeNode()
+            ModifierPluginStore.deleteTree(dir)
+        }
+    }
 }

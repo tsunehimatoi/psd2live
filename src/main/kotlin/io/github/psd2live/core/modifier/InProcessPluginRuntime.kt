@@ -55,6 +55,16 @@ internal class InProcessPluginRuntime(
             "io.github.psd2live.algorithms.physics.",
         )
 
+        /**
+         * Plugin-owned classes historically placed under `io.github.psd2live.core.modifier.`.
+         * They reference plugin-side types (`RigSimEdit`, `VertexGroupKind`), so delegating them
+         * parent-first splits type identity across [PluginClassLoader] and the application loader.
+         */
+        private val PLUGIN_OWNED_CLASS_PREFIXES = listOf(
+            "io.github.psd2live.core.modifier.SimulationInput",
+            "io.github.psd2live.core.modifier.RigSimulationWeights",
+        )
+
         val shared: InProcessPluginRuntime by lazy {
             InProcessPluginRuntime().also { runtime ->
                 Runtime.getRuntime().addShutdownHook(Thread {
@@ -65,7 +75,9 @@ internal class InProcessPluginRuntime(
 
         fun isInProcess(manifest: ModifierPluginManifest): Boolean = manifest.runtimeMode == RUNTIME_MODE
 
-        internal fun isHostAbiClass(name: String): Boolean = HOST_ABI_PREFIXES.any { name.startsWith(it) }
+        internal fun isHostAbiClass(name: String): Boolean =
+            HOST_ABI_PREFIXES.any { name.startsWith(it) } &&
+                PLUGIN_OWNED_CLASS_PREFIXES.none { name == it || name.startsWith("$it\$") }
 
         private fun typedWrites(writes: Set<String>): Set<String> =
             writes + listOfNotNull("restPose".takeIf { "rest_pose" in writes }, "hitArea".takeIf { "hit_areas" in writes })
