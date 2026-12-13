@@ -1,0 +1,301 @@
+package io.github.psd2live.project
+
+import io.github.psd2live.algorithms.physics.RigPhysicsEdit
+import io.github.psd2live.core.modifier.ModifierTarget
+import io.github.psd2live.core.modifier.RigModifierStack
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+class ProjectFormatV3Test {
+	@TempDir
+	lateinit var temp: Path
+
+	@Test
+	fun outerZipUsesStoredModeAndLazyOpenLoadsOnlyHead() = runBlocking<Unit> {
+		val project = SyntheticProject(temp.resolve("lazy"), layers = 4, size = 16, revisions = 10)
+		val archive = temp.resolve("lazy.psd2live")
+		ProjectRepository(writeHeadCache = false).save(project.capture(), archive)
+
+		// Verify outer ZIP uses STORED mode for every entry (zero double compression)
+		ZipFile(archive.toFile()).use { zip ->
+			val entries = zip.entries().toList()
+			assertTrue(entries.isNotEmpty())
+			for (e in entries) {
+				assertEquals(ZipEntry.STORED, e.method, "Expected STORED entry for ${e.name}")
+			}
+		}
+
+		// Detect format as v3
+		val detected = assertNotNull(ProjectFormatDetector.detect(archive))
+		assertEquals(3, detected.containerVersion)
+		assertFalse(detected.isLegacy)
+
+		// Lazy open loads ONLY HEAD, not historical revisions
+		ProjectRepository().open(archive).use { opened ->
+			assertEquals(3, opened.formatVersion)
+			assertEquals(10, opened.history.selections().size)
+			val loadedBefore = opened.history.selections().count { it.isLoaded }
+			assertEquals(1, loadedBefore, "Lazy v3 open must decode only HEAD, not all 10 revisions")
+
+			// On-demand read of historical revisions matches original revisions bit-for-bit
+			for ((expected, actual) in project.tree.selections().zip(opened.history.selections())) {
+				assertEquals(expected.node.id, actual.node.id)
+				assertEquals(expected.node.revisionId, WorkspaceRevisions.of(actual.snapshot))
+			}
+		}
+	}
+
+	@Test
+	fun merkleTreeSplitsRigSubNodesAndDiffSkipsUnchangedSubtrees() {
+		val store = InMemoryV3ObjectStore()
+		val targets = listOf(ModifierTarget("mesh", "body"))
+		val stack1 = RigModifierStack().add("physics", 1, targets, id = "phys-1").add("swing", 1, targets, id = "swing-1")
+		val stack2 = stack1.update("swing-1") { it.copy(enabled = false) }
+
+		fun snap(stack: RigModifierStack, physicsCount: Int) = buildJsonObject {
+			put("version", 1)
+			put("canvasWidth", 512)
+			put("canvasHeight", 512)
+			putJsonArray("groups") {}
+			putJsonArray("layers") {}
+			putJsonObject("settings") { put("preset", "modern") }
+			putJsonObject("rigEdits") {
+				put("importedCmo3", "base64-cmo3-payload-".repeat(200))
+				put("modifierStack", stack.toJson())
+				putJsonArray("physics") {
+					repeat(physicsCount) { i -> add(buildJsonObject { put("id", "p$i") }) }
+				}
+				putJsonArray("warps") { add(buildJsonObject { put("id", "w1") }) }
+				putJsonArray("swings") { add(buildJsonObject { put("id", "s1") }) }
+				putJsonArray("hitAreas") { add(buildJsonObject { put("id", "h1") }) }
+				putJsonArray("keyformSets") {
+					add(buildJsonObject {
+						putJsonArray("positionDeltas") { repeat(32) { add(JsonPrimitive(it * 0.25f)) } }
+					})
+				}
+				putJsonArray("authoringJournal") {
+					repeat(5) { i -> add(buildJsonObject { put("op", "edit"); put("i", i) }) }
+				}
+			}
+		}
+
+		val s1 = snap(stack1, 1)
+		val s2 = snap(stack2, 1)
+		val s3 = snap(stack2, 2)
+
+		val w1 = MerkleTreeV3.writeSnapshot(s1, store, commitOrder = 0)
+		val countAfter1 = store.size()
+		val w2 = MerkleTreeV3.writeSnapshot(s2, store, commitOrder = 1)
+		val addedForModifierToggle = store.size() - countAfter1
+		val w3 = MerkleTreeV3.writeSnapshot(s3, store, commitOrder = 2)
+
+		// Round-trip lossless
+		assertEquals(s1, MerkleTreeV3.readSnapshot(w1.rootTreeHash, store))
+		assertEquals(s2, MerkleTreeV3.readSnapshot(w2.rootTreeHash, store))
+		assertEquals(s3, MerkleTreeV3.readSnapshot(w3.rootTreeHash, store))
+
+		// Toggling 1 modifier only creates ~4 tiny objects (instance blob, modifierStack tree, rig tree, root tree)
+		assertTrue(addedForModifierToggle <= 4, "Expected <= 4 new objects when toggling 1 modifier, got $addedForModifierToggle")
+
+		// Merkle diff between s1 and s2 reports ONLY the modified modifier instance
+		val diff12 = MerkleTreeV3.diffTrees(w1.rootTreeHash, w2.rootTreeHash, store)
+		assertEquals(listOf("rig/modifierStack/instance/swing-1"), diff12.modifiedPaths)
+		assertTrue(diff12.unchangedSubtreeCount >= 10, "Expected unchanged subtrees skipped: ${diff12.unchangedSubtreeCount}")
+
+		// Merkle diff between s2 and s3 reports ONLY rig/physics
+		val diff23 = MerkleTreeV3.diffTrees(w2.rootTreeHash, w3.rootTreeHash, store)
+		assertEquals(listOf("rig/physics"), diff23.modifiedPaths)
+	}
+
+	@Test
+	fun chunkedJournalEliminatesQuadraticGrowthAndPreservesOverrideOrder() {
+		val store = InMemoryV3ObjectStore()
+		fun makeJournal(count: Int): JsonArray = buildJsonArray {
+			for (i in 0 until count) {
+				if (i == 10 || i == 70) {
+					add(buildJsonObject {
+						put("op", "generated_override")
+						put("indexTag", i)
+						putJsonArray("values") { repeat(16) { add(JsonPrimitive(it * 0.5f)) } }
+					})
+				} else {
+					add(buildJsonObject { put("op", "mesh_edit"); put("seq", i) })
+				}
+			}
+		}
+
+		val snap130 = buildJsonObject {
+			put("version", 1)
+			putJsonObject("rigEdits") { put("authoringJournal", makeJournal(130)) }
+		}
+		val snap131 = buildJsonObject {
+			put("version", 1)
+			putJsonObject("rigEdits") { put("authoringJournal", makeJournal(131)) }
+		}
+
+		val w130 = MerkleTreeV3.writeSnapshot(snap130, store, commitOrder = 0)
+		val objectsAfter130 = store.size()
+		val w131 = MerkleTreeV3.writeSnapshot(snap131, store, commitOrder = 1)
+		val newObjectsForAppend = store.size() - objectsAfter130
+
+		// 130 entries = 2 generated_override + 128 authored = 2 full 64-entry chunks.
+		// Appending 1 entry (129 authored) creates ONLY 1 new tail chunk + journal tree + rig tree + root tree = 4 objects!
+		assertEquals(4, newObjectsForAppend, "Appending 1 journal entry should reuse all prior 64-entry chunks")
+		assertTrue(ProjectCapabilities.JOURNAL_CHUNKED_V1 in w131.usedCapabilities)
+
+		// Lossless round-trip with exact generated_override positions preserved
+		assertEquals(snap130, MerkleTreeV3.readSnapshot(w130.rootTreeHash, store))
+		assertEquals(snap131, MerkleTreeV3.readSnapshot(w131.rootTreeHash, store))
+	}
+
+	@Test
+	fun versionGovernanceStrictlyRejectsUnknownRequiredCapabilitiesAndIgnoresUnknownOptional() {
+		val baseManifest = ProjectManifestV3(
+			projectId = "gov-test",
+			requiredCapabilities = setOf(ProjectCapabilities.PACK_ZSTD_V1, ProjectCapabilities.TREE_RIG_SPLIT_V1),
+			optionalCapabilities = setOf(ProjectCapabilities.INDEX_HISTORY_V1, "future.preview-accel.v99"),
+			schemaRegistry = mapOf(ProjectSchemaRegistry.DOCUMENT to 1, ProjectSchemaRegistry.RIG_MODIFIERS to 1),
+		)
+		// Unknown optional capability is safely ignored
+		ProjectVersionGovernance.validate(baseManifest)
+
+		// Unknown required capability is strictly rejected
+		val unknownReq = baseManifest.copy(requiredCapabilities = baseManifest.requiredCapabilities + "rig.quantum-cloth.v2")
+		val exCap = assertFailsWith<UnsupportedProjectFormatException> {
+			ProjectVersionGovernance.validate(unknownReq)
+		}
+		assertEquals(setOf("rig.quantum-cloth.v2"), exCap.missingCapabilities)
+
+		// Newer minReaderVersion is strictly rejected
+		val newerReader = baseManifest.copy(containerVersion = 4, minReaderVersion = 4)
+		assertFailsWith<UnsupportedProjectFormatException> {
+			ProjectVersionGovernance.validate(newerReader)
+		}
+
+		// Newer subtree schema in schemaRegistry is strictly rejected
+		val newerSchema = baseManifest.copy(schemaRegistry = mapOf(ProjectSchemaRegistry.RIG_MODIFIERS to 99))
+		val exSchema = assertFailsWith<UnsupportedProjectFormatException> {
+			ProjectVersionGovernance.validate(newerSchema)
+		}
+		assertEquals(mapOf(ProjectSchemaRegistry.RIG_MODIFIERS to 99), exSchema.unsupportedSchemas)
+	}
+
+	@Test
+	fun incrementalSaveReusesPacksAndAutoRepacksAboveThreshold() = runBlocking<Unit> {
+		val project = SyntheticProject(temp.resolve("inc"), layers = 2, size = 8, revisions = 2)
+		val archive = temp.resolve("inc.psd2live")
+		val repo = ProjectRepository(writeHeadCache = false)
+		repo.save(project.capture(), archive)
+		assertEquals(1, repo.inspectStats(archive)!!.packCount)
+
+		// Open v3, commit & save incrementally — packs should grow 1 -> 2 -> ... -> 8 -> auto-repack to 1 on step 8!
+		repo.open(archive).use { opened ->
+			var sawMultiplePacks = false
+			for (step in 1..8) {
+				val head = opened.history.head()
+				val nextDoc = head.snapshot.copy(
+					settings = buildJsonObject { put("step", step) }
+				)
+				val rev = WorkspaceRevisions.of(nextDoc)
+				opened.history.commit(head.node.id, nextDoc, rev, rev, "Step $step", "user")
+				repo.save(
+					ProjectSaveCapture(opened.projectId, opened.history.state(), opened.presentation, opened.source, opened.store),
+					archive,
+					refs = ProjectRefsState(
+						headNodeId = opened.history.head().node.id,
+						currentBranch = "main",
+						branches = mapOf("main" to opened.history.head().node.id),
+						tags = mapOf("v1" to opened.history.nodes().first().id),
+					),
+				)
+				val stats = repo.inspectStats(archive)!!
+				if (stats.packCount >= 2) sawMultiplePacks = true
+				assertTrue(stats.packCount <= ProjectFormatV3.AUTO_REPACK_MAX_PACKS, "Pack count exceeded threshold: ${stats.packCount}")
+			}
+			assertTrue(sawMultiplePacks, "Expected incremental saves to append delta packs before auto-repack")
+			// On step 8 (projected 9 > 8), auto-repack consolidated back to 1 pack!
+			val finalStats = repo.inspectStats(archive)!!
+			assertEquals(1, finalStats.packCount)
+			assertEquals(1, finalStats.branchCount)
+			assertEquals(1, finalStats.tagCount)
+		}
+
+		// Reopen and verify refs, diffNodes, gc, and saveShallow
+		repo.open(archive).use { reopened ->
+			assertEquals(10, reopened.history.nodes().size)
+			assertEquals("main", reopened.refs.currentBranch)
+			assertEquals(reopened.history.head().node.id, reopened.refs.branches["main"])
+			assertEquals(reopened.history.nodes().first().id, reopened.refs.tags["v1"])
+
+			val diff = reopened.diffNodes(reopened.history.nodes().first().id, reopened.history.head().node.id)
+			assertNotNull(diff)
+			assertTrue("settings" in diff.modifiedPaths || "settings" in diff.addedPaths)
+
+			// Shallow save keeping only HEAD
+			val shallowFile = temp.resolve("shallow.psd2live")
+			repo.saveShallow(
+				ProjectSaveCapture(reopened.projectId, reopened.history.state(), reopened.presentation, reopened.source, reopened.store),
+				shallowFile,
+			)
+			repo.open(shallowFile).use { shallow ->
+				assertEquals(1, shallow.history.nodes().size)
+				assertEquals(reopened.history.head().node.revisionId, WorkspaceRevisions.of(shallow.history.head().snapshot))
+			}
+		}
+
+		// GC pruning all intermediate nodes except root & head
+		val allIds = repo.open(archive).use { it.history.nodes().map { n -> n.id } }
+		val gcResult = repo.gc(archive, setOf(allIds.first(), allIds.last()))
+		assertTrue(gcResult.removedObjects > 0, "Expected GC to remove unreachable objects")
+		repo.open(archive).use { afterGc ->
+			assertEquals(2, afterGc.history.nodes().size)
+		}
+	}
+
+	@Test
+	fun crashSafeWalRecoversHeadAndIgnoresCorruptTrailingLine() {
+		val project = SyntheticProject(temp.resolve("wal"), layers = 1, size = 8, revisions = 3)
+		val projectDir = project.store.projectRoot(SyntheticProject.PROJECT)
+		val expectedHead = project.tree.head().node.id
+
+		// Simulate crash: corrupt HEAD.json to point to root, and append a truncated line to refs/WAL
+		val rootId = project.tree.nodes().first().id
+		Files.writeString(
+			projectDir.resolve("HEAD.json"),
+			"""{"version":1,"headNodeId":"$rootId","nodeOrder":["$rootId"]}""",
+		)
+		Files.writeString(
+			projectDir.resolve(ProjectWal.RELATIVE_PATH),
+			"999999|{\"truncated\":true\n",
+			StandardOpenOption.APPEND,
+		)
+
+		val freshStore = WorkspaceStore(project.store.root)
+		assertTrue(freshStore.recoverFromWal(SyntheticProject.PROJECT))
+		val recoveredTree = assertNotNull(freshStore.loadHistory(SyntheticProject.PROJECT))
+		assertEquals(expectedHead, recoveredTree.head().node.id)
+		assertNotEquals(rootId, recoveredTree.head().node.id)
+	}
+}

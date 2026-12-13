@@ -69,6 +69,17 @@ internal class WorkspaceStore(
 	 * never change or go away, so a commit stats only the files new to it instead of every node of the history.
 	 */
 	private val stored = HashSet<Path>()
+	@Volatile
+	internal var v3Session: V3ArchiveSession? = null
+
+	internal fun attachV3Session(session: V3ArchiveSession) {
+		v3Session = session
+	}
+
+	internal fun closeV3Session() {
+		v3Session?.let { runCatching { it.close() } }
+		v3Session = null
+	}
 
 	private fun isStored(path: Path): Boolean = path in stored || Files.isRegularFile(path).also { if (it) stored.add(path) }
 
@@ -161,14 +172,116 @@ internal class WorkspaceStore(
         return WorkspaceHistoryTree.restore(ordered, headId).also { it.head().snapshot }
 	}
 
-	/** Whether revision [key]'s snapshot is stored: as a snapshot file, or split in the archive mirror ([ArchiveMirror]). */
-	private fun hasSnapshot(project: Path, key: String): Boolean =
-		isStored(project.resolve("history/snapshots/$key.json")) || isStored(project.resolve("${ArchiveMirror.FOLDER}/revisions/$key.json"))
+	/**
+	 * Loads a Project Format v3 history lazily from [session] without extracting the archive.
+	 * Only the HEAD revision is decoded on open; historical revisions load on demand from packfiles.
+	 */
+	@Synchronized
+	internal fun loadHistoryFromV3(projectId: String, session: V3ArchiveSession): WorkspaceHistoryTree<WorkspaceDocument> {
+		attachV3Session(session)
+		val project = projectRoot(projectId)
+		val commits = session.commits
+		require(commits.isNotEmpty()) { "v3 project has no history" }
+		val shared = SharedContent()
+		val rasters = HashMap<String, ByteArray>()
+		val documents = HashMap<String, Lazy<WorkspaceDocument>>()
+		val selections = commits.map { commit ->
+			val node = commit.toHistoryNode()
+			val document = documents.getOrPut(commit.snapshotHash) {
+				lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+					synchronized(shared) {
+						val snapshot = session.readSnapshotByTreeHash(commit.treeHash)
+						rasters.putAll(loadRasters(project, listOf(snapshot), rasters.keys))
+						decodeDocument(snapshot, project, rasters, shared.bakeResults)
+					}
+				}
+			}
+			WorkspaceHistorySelection.lazy(node) { document.value }
+		}
+		val order = session.nodeOrder
+		val ordered = if (order.size == selections.size && order.toSet() == selections.map { it.node.id }.toSet()) {
+			val byId = selections.associateBy { it.node.id }
+			order.map { byId.getValue(it) }
+		} else selections
+		return WorkspaceHistoryTree.restore(ordered, session.refs.headNodeId).also { it.head().snapshot }
+	}
 
-	/** Revision [key]'s self-contained snapshot, from its snapshot file or else joined from the archive mirror. */
+	/** Replays valid crash-safe WAL records to recover HEAD and node metadata after an abnormal exit. */
+	@Synchronized
+	internal fun recoverFromWal(projectId: String): Boolean {
+		val project = projectRoot(projectId)
+		val records = ProjectWal.readValidRecords(project)
+		if (records.isEmpty()) return false
+		val existingIds = LinkedHashSet<String>()
+		val headFile = project.resolve("HEAD.json")
+		if (Files.isRegularFile(headFile)) {
+			runCatching { readJson(headFile) }.getOrNull()?.get("nodeOrder")?.jsonArray
+				?.mapNotNull { it.jsonPrimitive.contentOrNull }?.let { existingIds.addAll(it) }
+		}
+		var recovered = false
+		var lastHead: String? = null
+		for (rec in records) {
+			val snapKey = fileKey(rec.snapshotHash)
+			if (!hasSnapshot(project, snapKey)) continue
+			val nodePath = project.resolve("history/nodes/${fileKey(rec.nodeId)}.json")
+			if (!Files.isRegularFile(nodePath)) {
+				val node = WorkspaceHistoryNode(
+					id = rec.nodeId,
+					parentId = rec.parentId,
+					revisionId = rec.revisionId,
+					snapshotHash = rec.snapshotHash,
+					summary = rec.summary,
+					actor = rec.actor,
+					taskId = rec.taskId,
+					createdAt = Instant.parse(rec.createdAt),
+				)
+				writeImmutable(nodePath, encodeNode(node).toString().encodeToByteArray())
+				stored.add(nodePath)
+				recovered = true
+			}
+			existingIds.add(rec.nodeId)
+			lastHead = rec.headNodeId
+		}
+		if (lastHead != null) {
+			val nodesDir = project.resolve("history/nodes")
+			if (Files.isDirectory(nodesDir)) {
+				val diskNodes = Files.list(nodesDir).use { s ->
+					s.filter(Files::isRegularFile).map { readJson(it) }.toList()
+				}.sortedWith(compareBy<JsonObject> { Instant.parse(it.requiredString("createdAt")) }.thenBy { it.requiredString("id") })
+				for (n in diskNodes) existingIds.add(n.requiredString("id"))
+			}
+			val currentHead = if (Files.isRegularFile(headFile)) {
+				runCatching { readJson(headFile).optionalString("headNodeId") }.getOrNull()
+			} else null
+			if (currentHead != lastHead || recovered) {
+				writeAtomic(
+					headFile,
+					buildJsonObject {
+						put("version", STORE_VERSION)
+						put("headNodeId", lastHead)
+						putJsonArray("nodeOrder") { existingIds.forEach { add(JsonPrimitive(it)) } }
+					}.toString().encodeToByteArray(),
+				)
+				return true
+			}
+		}
+		return recovered
+	}
+
+	internal fun encodeDocumentForV3(document: WorkspaceDocument, project: Path): JsonObject =
+		encodeDocument(document, project)
+
+	/** Whether revision [key]'s snapshot is stored: as a snapshot file, split in the archive mirror, or in a v3 session. */
+	private fun hasSnapshot(project: Path, key: String): Boolean =
+		isStored(project.resolve("history/snapshots/$key.json")) ||
+			isStored(project.resolve("${ArchiveMirror.FOLDER}/revisions/$key.json")) ||
+			v3Session?.treeHashForSnapshotKey(key) != null
+
+	/** Revision [key]'s self-contained snapshot, from its snapshot file, v3 session, or joined from the archive mirror. */
 	private fun readSnapshot(project: Path, key: String, shared: SharedContent): JsonObject {
 		val file = project.resolve("history/snapshots/$key.json")
 		if (Files.isRegularFile(file)) return expandSnapshot(project, readJson(file), shared)
+		v3Session?.readSnapshotByKey(key)?.let { return it }
 		return ArchiveMirror(project.resolve(ArchiveMirror.FOLDER)).snapshot(key, shared)
 	}
 
@@ -325,6 +438,22 @@ internal class WorkspaceStore(
                 putJsonArray("nodeOrder") { state.selections.forEach { add(JsonPrimitive(it.node.id)) } }
 			}.toString().encodeToByteArray(),
 		)
+		state.selections.firstOrNull { it.node.id == state.headNodeId }?.node?.let { headNode ->
+			ProjectWal.append(
+				project,
+				ProjectWal.WalRecord(
+					headNodeId = state.headNodeId,
+					nodeId = headNode.id,
+					parentId = headNode.parentId,
+					revisionId = headNode.revisionId,
+					snapshotHash = headNode.snapshotHash,
+					summary = headNode.summary,
+					actor = headNode.actor,
+					taskId = headNode.taskId,
+					createdAt = headNode.createdAt.toString(),
+				),
+			)
+		}
 		lastPersistedHistoryKey = historyPersistKey(projectId, state)
 	}
 
@@ -1141,20 +1270,29 @@ internal class WorkspaceStore(
 	private fun loadRaster(project: Path, hash: String, width: Int, height: Int): ByteArray {
 		require(width >= 0 && height >= 0) { "Stored raster dimensions must not be negative" }
 		val expected = Math.multiplyExact(Math.multiplyExact(width, height), 4)
-		val png = project.resolve("blobs/${fileKey(hash)}-${width}x${height}.png")
-        if (Files.isRegularFile(png)) {
-            val encoded = Files.readAllBytes(png)
+		val pngName = "${fileKey(hash)}-${width}x${height}.png"
+		val png = project.resolve("blobs/$pngName")
+        val pngBytes: ByteArray? = when {
+            Files.isRegularFile(png) -> Files.readAllBytes(png)
+            else -> v3Session?.readEntryBytes("assets/$pngName")
+        }
+        if (pngBytes != null) {
             // The store's own RGBA PNGs decode directly; anything else, or a result that does not match, through ImageIO.
-            PngRgbaDecoder.decode(encoded, width, height)?.let { bytes -> if (sha256(bytes) == hash) return verifiedRaster(bytes, hash) }
-            val image = javax.imageio.ImageIO.read(javax.imageio.stream.MemoryCacheImageInputStream(java.io.ByteArrayInputStream(encoded))) ?: error("Invalid PNG: $hash")
+            PngRgbaDecoder.decode(pngBytes, width, height)?.let { bytes -> if (sha256(bytes) == hash) return verifiedRaster(bytes, hash) }
+            val image = javax.imageio.ImageIO.read(javax.imageio.stream.MemoryCacheImageInputStream(java.io.ByteArrayInputStream(pngBytes))) ?: error("Invalid PNG: $hash")
             require(image.width == width && image.height == height) { "Raster dimensions mismatch" }
             val bytes = rgbaOf(image)
             require(sha256(bytes) == hash) { "Stored raster hash mismatch: $hash" }
             return verifiedRaster(bytes, hash)
         }
-        val file = project.resolve("blobs/${fileKey(hash)}.rgba.gz")
-		require(Files.isRegularFile(file)) { "Stored raster blob is missing: $hash" }
-		val rgba = GZIPInputStream(Files.newInputStream(file)).use { input -> input.readNBytes(expected + 1) }
+        val gzName = "${fileKey(hash)}.rgba.gz"
+        val file = project.resolve("blobs/$gzName")
+        val gzBytes: ByteArray? = when {
+            Files.isRegularFile(file) -> Files.readAllBytes(file)
+            else -> v3Session?.readEntryBytes("assets/$gzName")
+        }
+		require(gzBytes != null) { "Stored raster blob is missing: $hash" }
+		val rgba = GZIPInputStream(java.io.ByteArrayInputStream(gzBytes)).use { input -> input.readNBytes(expected + 1) }
 		require(rgba.size == expected) { "Stored raster length mismatch for $hash" }
 		require(sha256(rgba) == hash) { "Stored raster hash mismatch for $hash" }
 		return verifiedRaster(rgba, hash)
@@ -1208,8 +1346,12 @@ internal class WorkspaceStore(
 		val hash = metadata.requiredString("rgbaBlob")
 		require(public.pixelWidth > 0 && public.pixelHeight > 0) { "Stored raster dimensions must be positive" }
 		val blobs = project.resolve("blobs")
-		require(Files.isRegularFile(blobs.resolve(rasterFileName(hash, public.pixelWidth, public.pixelHeight))) ||
-			Files.isRegularFile(blobs.resolve("${fileKey(hash)}.rgba.gz"))) { "Stored raster blob is missing: $hash" }
+		val pngName = rasterFileName(hash, public.pixelWidth, public.pixelHeight)
+		val gzName = "${fileKey(hash)}.rgba.gz"
+		require(Files.isRegularFile(blobs.resolve(pngName)) ||
+			Files.isRegularFile(blobs.resolve(gzName)) ||
+			v3Session?.hasEntry("assets/$pngName") == true ||
+			v3Session?.hasEntry("assets/$gzName") == true) { "Stored raster blob is missing: $hash" }
 		return public
 	}
 

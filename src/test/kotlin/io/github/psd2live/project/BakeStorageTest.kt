@@ -54,7 +54,7 @@ class BakeStorageTest {
 	@Test fun aSavedProjectKeepsItsBakesAsFilesAndOpensToTheSameRevisions() = runBlocking<Unit> {
 		val project = project(temp.resolve("b"))
 		val saved = temp.resolve("baked.psd2live")
-		ProjectRepository(writeHeadCache = false).save(project.capture(), saved)
+		ProjectRepository(writeHeadCache = false, targetFormatVersion = ProjectFormatV2.VERSION).save(project.capture(), saved)
 		ZipFile(saved.toFile()).use { zip ->
 			val names = zip.entries().toList().map { it.name }
 			assertEquals(2, names.count { it.startsWith("${ProjectFormatV2.BAKES}/") && it.endsWith(".bin") })

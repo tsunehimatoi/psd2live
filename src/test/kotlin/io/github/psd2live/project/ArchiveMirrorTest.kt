@@ -23,7 +23,7 @@ class ArchiveMirrorTest {
 
 	@Test fun aSecondSaveLinksEveryRevisionAndWritesTheSameArchive() = runBlocking<Unit> {
 		val project = SyntheticProject(temp.resolve("p"), layers = 6, size = 16, revisions = 12)
-		val repository = ProjectRepository(writeHeadCache = false)
+		val repository = ProjectRepository(writeHeadCache = false, targetFormatVersion = ProjectFormatV2.VERSION)
 		val first = temp.resolve("first.psd2live")
 		repository.save(project.capture(), first)
 		val live = project.store.projectRoot(SyntheticProject.PROJECT)
@@ -38,11 +38,11 @@ class ArchiveMirrorTest {
 	@Test fun theFirstSaveAfterOpeningLinksTheOpenedRevisions() = runBlocking<Unit> {
 		val project = SyntheticProject(temp.resolve("p"), layers = 4, size = 16, revisions = 6)
 		val saved = temp.resolve("saved.psd2live")
-		ProjectRepository(writeHeadCache = false).save(project.capture(), saved)
+		ProjectRepository(writeHeadCache = false, targetFormatVersion = ProjectFormatV2.VERSION).save(project.capture(), saved)
 		ProjectRepository().open(saved).use { opened ->
 			assertEquals(project.tree.selections().map { it.node.snapshotHash }.distinct().size.toLong(), records(opened.store.projectRoot(opened.projectId)))
 			val again = temp.resolve("again.psd2live")
-			ProjectRepository(writeHeadCache = false).save(ProjectSaveCapture(opened.projectId, opened.history.state(), JsonObject(emptyMap()),
+			ProjectRepository(writeHeadCache = false, targetFormatVersion = ProjectFormatV2.VERSION).save(ProjectSaveCapture(opened.projectId, opened.history.state(), JsonObject(emptyMap()),
 				opened.source, opened.store), again)
 			val before = manifest(saved).filterKeys { it.startsWith("document/") || it.startsWith("history/") || it.startsWith("assets/") }
 			assertEquals(before, manifest(again).filterKeys { it.startsWith("document/") || it.startsWith("history/") || it.startsWith("assets/") })

@@ -105,6 +105,7 @@ dependencies {
 	implementation("com.github.weisj:jsvg:2.2.0")
 	implementation("com.twelvemonkeys.imageio:imageio-webp:3.13.1")
 	implementation("com.squareup.okio:okio:3.17.0")
+	implementation("com.github.luben:zstd-jni:1.5.7-2")
 	implementation("io.modelcontextprotocol:kotlin-sdk-server:0.15.0")
 	implementation("io.ktor:ktor-server-cio")
 	implementation("io.ktor:ktor-server-auth")
