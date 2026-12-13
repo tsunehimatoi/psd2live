@@ -1,8 +1,5 @@
 package io.github.psd2live.targets.runtime
 
-import com.sun.jna.Library
-import com.sun.jna.Native
-import com.sun.jna.Pointer
 import io.github.psd2live.format.compile.FrameSpec
 import io.github.psd2live.format.compile.PoseGeometry
 import io.github.psd2live.format.compile.render.IrColors
@@ -10,6 +7,12 @@ import io.github.psd2live.format.compile.render.SoftwareRasterizer
 import io.github.psd2live.format.model.*
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
+import java.lang.foreign.Arena
+import java.lang.foreign.FunctionDescriptor
+import java.lang.foreign.Linker
+import java.lang.foreign.MemorySegment
+import java.lang.foreign.SymbolLookup
+import java.lang.foreign.ValueLayout
 import javax.imageio.ImageIO
 import kotlin.math.abs
 import kotlin.test.*
@@ -20,22 +23,48 @@ import kotlin.test.*
  * part, inversion, nesting), masks and culling. Needs the runtime built.
  */
 class SoftwareRenderParityTest {
-	@Suppress("FunctionName")
-	private interface Native13 : Library {
-		fun p2l_rig_load(bytes: ByteArray, len: Long, error: ByteArray, errorCapacity: Long): Pointer?
-		fun p2l_rig_free(rig: Pointer)
-		fun p2l_abi_version(): Int
-		fun p2l_set_parameter(rig: Pointer, index: Int, value: Float)
-		fun p2l_evaluate(rig: Pointer)
-		fun p2l_mesh_vertices(rig: Pointer, index: Int): Pointer?
-		fun p2l_mesh_vertex_count(rig: Pointer, index: Int): Int
-		fun p2l_mesh_opacity(rig: Pointer, index: Int): Float
-		fun p2l_mesh_draw_order(rig: Pointer, index: Int): Float
-		fun p2l_render(rig: Pointer, rgba: ByteArray, width: Int, height: Int, transform: FloatArray?, flags: Int): Byte
+	private class Native13(private val lookup: SymbolLookup) {
+		private val linker = Linker.nativeLinker()
+		private fun downcall(name: String, descriptor: FunctionDescriptor) =
+			linker.downcallHandle(lookup.find(name).orElseThrow { UnsatisfiedLinkError(name) }, descriptor)
+
+		private val rigLoad = downcall("p2l_rig_load", FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG))
+		private val rigFree = downcall("p2l_rig_free", FunctionDescriptor.ofVoid(ValueLayout.ADDRESS))
+		private val abiVersion = downcall("p2l_abi_version", FunctionDescriptor.of(ValueLayout.JAVA_INT))
+		private val setParameter = downcall("p2l_set_parameter", FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_FLOAT))
+		private val evaluate = downcall("p2l_evaluate", FunctionDescriptor.ofVoid(ValueLayout.ADDRESS))
+		private val meshVertices = downcall("p2l_mesh_vertices", FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT))
+		private val meshVertexCount = downcall("p2l_mesh_vertex_count", FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT))
+		private val meshOpacity = downcall("p2l_mesh_opacity", FunctionDescriptor.of(ValueLayout.JAVA_FLOAT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT))
+		private val meshDrawOrder = downcall("p2l_mesh_draw_order", FunctionDescriptor.of(ValueLayout.JAVA_FLOAT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT))
+		private val render = downcall("p2l_render", FunctionDescriptor.of(ValueLayout.JAVA_BYTE, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT))
+
+		fun p2l_rig_load(bytes: ByteArray, error: ByteArray): MemorySegment = Arena.ofConfined().use { arena ->
+			val data = arena.allocateFrom(ValueLayout.JAVA_BYTE, *bytes)
+			val err = arena.allocate(error.size.toLong())
+			val handle = rigLoad.invokeExact(data, bytes.size.toLong(), err, error.size.toLong()) as MemorySegment
+			if (handle == MemorySegment.NULL) MemorySegment.copy(err, ValueLayout.JAVA_BYTE, 0, error, 0, error.size)
+			handle
+		}
+		fun p2l_rig_free(rig: MemorySegment) { rigFree.invokeExact(rig) }
+		fun p2l_abi_version(): Int = abiVersion.invokeExact() as Int
+		fun p2l_set_parameter(rig: MemorySegment, index: Int, value: Float) { setParameter.invokeExact(rig, index, value) }
+		fun p2l_evaluate(rig: MemorySegment) { evaluate.invokeExact(rig) }
+		fun p2l_mesh_vertices(rig: MemorySegment, index: Int, count: Int): FloatArray =
+			(meshVertices.invokeExact(rig, index) as MemorySegment).reinterpret(count.toLong() * 8L).toArray(ValueLayout.JAVA_FLOAT)
+		fun p2l_mesh_vertex_count(rig: MemorySegment, index: Int): Int = meshVertexCount.invokeExact(rig, index) as Int
+		fun p2l_mesh_opacity(rig: MemorySegment, index: Int): Float = meshOpacity.invokeExact(rig, index) as Float
+		fun p2l_mesh_draw_order(rig: MemorySegment, index: Int): Float = meshDrawOrder.invokeExact(rig, index) as Float
+		fun p2l_render(rig: MemorySegment, rgba: ByteArray, width: Int, height: Int, flags: Int): Byte = Arena.ofConfined().use { arena ->
+			val out = arena.allocate(rgba.size.toLong())
+			val ok = render.invokeExact(rig, out, width, height, MemorySegment.NULL, flags) as Byte
+			MemorySegment.copy(out, ValueLayout.JAVA_BYTE, 0, rgba, 0, rgba.size)
+			ok
+		}
 	}
 
 	private fun native(): Native13 {
-		val native = Native.load(nativeRuntimeLibrary().absolutePath, Native13::class.java)
+		val native = Native13(SymbolLookup.libraryLookup(nativeRuntimeLibrary().toPath(), Arena.global()))
 		val abi = native.p2l_abi_version()
 		assertEquals(1, abi ushr 16)
 		assertTrue((abi and 0xffff) >= 3, "Rendering needs runtime ABI 1.3 or newer")
@@ -130,18 +159,18 @@ class SoftwareRenderParityTest {
 		val ir = rig()
 		val bytes = P2lrt.write(ir)
 		val error = ByteArray(256)
-		val handle = native.p2l_rig_load(bytes, bytes.size.toLong(), error, error.size.toLong())
-			?: fail(String(error, 0, error.indexOf(0), Charsets.UTF_8))
+		val handle = native.p2l_rig_load(bytes, error)
+		if (handle == MemorySegment.NULL) fail(String(error, 0, error.indexOf(0).coerceAtLeast(0), Charsets.UTF_8))
 		try {
 			for ((value, scale) in listOf(0.5f to 2, 0f to 3, 1f to 1)) {
 				native.p2l_set_parameter(handle, 0, value)
 				native.p2l_evaluate(handle)
 				val (w, h) = (130 * scale) to (52 * scale)
 				val rgba = ByteArray(w * h * 4)
-				assertEquals(1, native.p2l_render(handle, rgba, w, h, null, 1).toInt())
+				assertEquals(1, native.p2l_render(handle, rgba, w, h, 1).toInt())
 				// The same pose through the reference: the runtime's geometry, the IR's colors and groups.
 				val positions = ir.meshes.withIndex().associate { (i, m) ->
-					m.id to native.p2l_mesh_vertices(handle, i)!!.getFloatArray(0, native.p2l_mesh_vertex_count(handle, i) * 2)
+					m.id to native.p2l_mesh_vertices(handle, i, native.p2l_mesh_vertex_count(handle, i))
 				}
 				val pose = PoseGeometry(positions,
 					ir.meshes.withIndex().associate { (i, m) -> m.id to native.p2l_mesh_opacity(handle, i) },

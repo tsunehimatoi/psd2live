@@ -90,7 +90,7 @@ internal object PluginDevContracts {
     ): EnvironmentCheckResult {
         val version = Runtime.version()
         val jdkFeature = version.feature()
-        val jdkOk = jdkFeature >= 21
+        val jdkOk = jdkFeature >= 25
         val jdkHome = System.getProperty("java.home") ?: ""
 
         val (gradleCmd, gradleSource) = resolveGradleCommand(projectDir)
@@ -110,7 +110,7 @@ internal object PluginDevContracts {
         val sdkReady = isSdkDirPopulated(sdkDir)
 
         val missing = buildList {
-            if (!jdkOk) add("jdk21+")
+            if (!jdkOk) add("jdk25+")
             if (!gradleOk) add("gradle")
             if (!sdkReady) add("psd2live_sdk")
         }
@@ -119,7 +119,7 @@ internal object PluginDevContracts {
                 add(PluginDevDiagnostic(
                     code = "env_jdk_missing",
                     severity = "error",
-                    message = "JDK 21 or newer is required; found $version at $jdkHome",
+                    message = "JDK 25 or newer is required; found $version at $jdkHome",
                 ))
             }
             if (!gradleOk) {

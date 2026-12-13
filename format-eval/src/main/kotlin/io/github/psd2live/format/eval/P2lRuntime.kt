@@ -1,134 +1,396 @@
 package io.github.psd2live.format.eval
 
-import com.sun.jna.Library
-import com.sun.jna.Native
-import com.sun.jna.NativeLibrary
-import com.sun.jna.Pointer
 import io.github.psd2live.format.compile.GeometryEvaluator
 import io.github.psd2live.format.compile.GeometrySession
 import io.github.psd2live.format.compile.PoseGeometry
 import io.github.psd2live.format.model.RigIR
 import java.io.File
+import java.lang.foreign.Arena
+import java.lang.foreign.FunctionDescriptor
+import java.lang.foreign.Linker
+import java.lang.foreign.MemorySegment
+import java.lang.foreign.SymbolLookup
+import java.lang.foreign.ValueLayout
+import java.lang.invoke.MethodHandle
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.ServiceLoader
+import java.util.concurrent.ConcurrentHashMap
 
 /**
- * The PSD2Live runtime (runtime/, a native library) loaded through JNA. [locate] finds it from the
- * `psd2live.runtime.library` system property, the `PSD2LIVE_RUNTIME` environment variable (a file or a
- * directory), the `psd2live.runtime.dir` system property, a packaged app's resources directory, or the library
- * path.
+ * The PSD2Live runtime (runtime/, a native library) loaded through the JDK Foreign Function & Memory API.
+ * [locate] finds it from the `psd2live.runtime.library` system property, the `PSD2LIVE_RUNTIME` environment
+ * variable (a file or a directory), the `psd2live.runtime.dir` system property, a packaged app's resources
+ * directory, or the library path.
  */
 public class P2lRuntime private constructor(private val native: Bindings) {
-	@Suppress("FunctionName", "LocalVariableName")
-	private interface Bindings : Library {
-		fun p2l_rig_load(bytes: ByteArray, len: Long, error: ByteArray, errorCapacity: Long): Pointer?
-		fun p2l_rig_free(rig: Pointer)
-		fun p2l_model_load(bytes: ByteArray, len: Long, flags: Int, error: ByteArray, errorCapacity: Long): Pointer?
-		fun p2l_model_free(model: Pointer)
-		fun p2l_rig_create(model: Pointer, error: ByteArray, errorCapacity: Long): Pointer?
-		fun p2l_rig_failure(rig: Pointer): String?
-		fun p2l_version(): String
-		fun p2l_abi_version(): Int
-		fun p2l_parameter_count(rig: Pointer): Int
-		fun p2l_parameter_id(rig: Pointer, index: Int): String?
-		fun p2l_parameter_values(rig: Pointer): Pointer
-		fun p2l_evaluate(rig: Pointer)
-		fun p2l_update(rig: Pointer, dt: Float)
-		fun p2l_update_stages(rig: Pointer, dt: Float, stages: Int)
-		fun p2l_physics_reset(rig: Pointer)
-		fun p2l_clip_count(rig: Pointer): Int
-		fun p2l_clip_id(rig: Pointer, index: Int): String?
-		fun p2l_play(rig: Pointer, index: Int)
-		fun p2l_mesh_count(rig: Pointer): Int
-		fun p2l_mesh_id(rig: Pointer, index: Int): String?
-		fun p2l_mesh_vertex_count(rig: Pointer, index: Int): Int
-		fun p2l_mesh_vertices(rig: Pointer, index: Int): Pointer?
-		fun p2l_mesh_opacity(rig: Pointer, index: Int): Float
-		fun p2l_mesh_draw_order(rig: Pointer, index: Int): Float
-		fun p2l_render_order(rig: Pointer, out: IntArray?, capacity: Int): Int
-		fun p2l_canvas(rig: Pointer, width: FloatArray, height: FloatArray)
-		fun p2l_parameter_range(rig: Pointer, index: Int, min: FloatArray?, max: FloatArray?, defaultValue: FloatArray?): Byte
-		fun p2l_parameter_current(rig: Pointer): Pointer?
-		fun p2l_behaviors(rig: Pointer, flags: Int)
-		fun p2l_mesh_uvs(rig: Pointer, index: Int): Pointer?
-		fun p2l_mesh_indices(rig: Pointer, index: Int, count: IntArray): Pointer?
-		fun p2l_mesh_texture(rig: Pointer, index: Int): Int
-		fun p2l_mesh_blend(rig: Pointer, index: Int, culling: ByteArray): Int
-		fun p2l_mesh_masks(rig: Pointer, index: Int, out: IntArray?, capacity: Int, inverted: ByteArray?): Int
-		fun p2l_mesh_colors(rig: Pointer, index: Int, multiply: FloatArray, screen: FloatArray)
-		fun p2l_mesh_alpha_blend(rig: Pointer, index: Int): Int
-		fun p2l_render_commands(rig: Pointer, out: IntArray?, capacity: Int): Int
-		fun p2l_part_count(rig: Pointer): Int
-		fun p2l_part_id(rig: Pointer, index: Int): String?
-		fun p2l_part_group(rig: Pointer, index: Int, blend: IntArray?, alphaBlend: IntArray?, invertMask: ByteArray?): Int
-		fun p2l_part_masks(rig: Pointer, index: Int, out: IntArray?, capacity: Int): Int
-		fun p2l_part_composite(rig: Pointer, index: Int, opacity: FloatArray?, multiply: FloatArray?, screen: FloatArray?): Byte
-		fun p2l_advanced_available(rig: Pointer): Int
-		fun p2l_set_advanced(rig: Pointer, features: Int): Int
-		fun p2l_sim_reset(rig: Pointer)
+	private interface Bindings {
+		fun rigLoad(bytes: MemorySegment, len: Long, error: MemorySegment, errorCapacity: Long): MemorySegment
+		fun rigFree(rig: MemorySegment)
+		fun modelLoad(bytes: MemorySegment, len: Long, flags: Int, error: MemorySegment, errorCapacity: Long): MemorySegment
+		fun modelFree(model: MemorySegment)
+		fun rigCreate(model: MemorySegment, error: MemorySegment, errorCapacity: Long): MemorySegment
+		fun rigFailure(rig: MemorySegment): String?
+		fun version(): String
+		fun abiVersion(): Int
+		fun parameterCount(rig: MemorySegment): Int
+		fun parameterId(rig: MemorySegment, index: Int): String?
+		fun parameterValues(rig: MemorySegment): MemorySegment
+		fun evaluate(rig: MemorySegment)
+		fun update(rig: MemorySegment, dt: Float)
+		fun updateStages(rig: MemorySegment, dt: Float, stages: Int)
+		fun physicsReset(rig: MemorySegment)
+		fun clipCount(rig: MemorySegment): Int
+		fun clipId(rig: MemorySegment, index: Int): String?
+		fun play(rig: MemorySegment, index: Int)
+		fun meshCount(rig: MemorySegment): Int
+		fun meshId(rig: MemorySegment, index: Int): String?
+		fun meshVertexCount(rig: MemorySegment, index: Int): Int
+		fun meshVertices(rig: MemorySegment, index: Int): MemorySegment
+		fun meshOpacity(rig: MemorySegment, index: Int): Float
+		fun meshDrawOrder(rig: MemorySegment, index: Int): Float
+		fun renderOrder(rig: MemorySegment, out: MemorySegment, capacity: Int): Int
+		fun canvas(rig: MemorySegment, width: MemorySegment, height: MemorySegment)
+		fun parameterRange(rig: MemorySegment, index: Int, min: MemorySegment, max: MemorySegment, defaultValue: MemorySegment): Byte
+		fun parameterCurrent(rig: MemorySegment): MemorySegment
+		fun behaviors(rig: MemorySegment, flags: Int)
+		fun meshUvs(rig: MemorySegment, index: Int): MemorySegment
+		fun meshIndices(rig: MemorySegment, index: Int, count: MemorySegment): MemorySegment
+		fun meshTexture(rig: MemorySegment, index: Int): Int
+		fun meshBlend(rig: MemorySegment, index: Int, culling: MemorySegment): Int
+		fun meshMasks(rig: MemorySegment, index: Int, out: MemorySegment, capacity: Int, inverted: MemorySegment): Int
+		fun meshColors(rig: MemorySegment, index: Int, multiply: MemorySegment, screen: MemorySegment)
+		fun meshAlphaBlend(rig: MemorySegment, index: Int): Int
+		fun renderCommands(rig: MemorySegment, out: MemorySegment, capacity: Int): Int
+		fun partCount(rig: MemorySegment): Int
+		fun partId(rig: MemorySegment, index: Int): String?
+		fun partGroup(rig: MemorySegment, index: Int, blend: MemorySegment, alphaBlend: MemorySegment, invertMask: MemorySegment): Int
+		fun partMasks(rig: MemorySegment, index: Int, out: MemorySegment, capacity: Int): Int
+		fun partComposite(rig: MemorySegment, index: Int, opacity: MemorySegment, multiply: MemorySegment, screen: MemorySegment): Byte
+		fun advancedAvailable(rig: MemorySegment): Int
+		fun setAdvanced(rig: MemorySegment, features: Int): Int
+		fun simReset(rig: MemorySegment)
+	}
+
+	/**
+	 * Static-final MethodHandle holder for the primary loaded `p2l_runtime` library.
+	 * HotSpot C2 constant-folds `static final` MethodHandles into direct native calls, matching or beating JNI/JNA Direct.
+	 */
+	private object PrimaryBindings : Bindings {
+		private val lookup: SymbolLookup = checkNotNull(pendingPrimaryLookup) { "Primary P2lRuntime lookup not initialized" }
+		private val linker = Linker.nativeLinker()
+
+		private fun downcall(name: String, descriptor: FunctionDescriptor, critical: Boolean = false): MethodHandle {
+			val symbol = lookup.find(name).orElseThrow { UnsatisfiedLinkError("Missing native symbol: $name") }
+			return if (critical) linker.downcallHandle(symbol, descriptor, Linker.Option.critical(false))
+			else linker.downcallHandle(symbol, descriptor)
+		}
+
+		private val p2lRigLoad = downcall("p2l_rig_load", FunctionDescriptor.of(ADDRESS, ADDRESS, LONG, ADDRESS, LONG))
+		private val p2lRigFree = downcall("p2l_rig_free", FunctionDescriptor.ofVoid(ADDRESS))
+		private val p2lModelLoad = downcall("p2l_model_load", FunctionDescriptor.of(ADDRESS, ADDRESS, LONG, INT, ADDRESS, LONG))
+		private val p2lModelFree = downcall("p2l_model_free", FunctionDescriptor.ofVoid(ADDRESS))
+		private val p2lRigCreate = downcall("p2l_rig_create", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, LONG))
+		private val p2lRigFailure = downcall("p2l_rig_failure", FunctionDescriptor.of(ADDRESS, ADDRESS), critical = true)
+		private val p2lVersion = downcall("p2l_version", FunctionDescriptor.of(ADDRESS), critical = true)
+		private val p2lAbiVersion = downcall("p2l_abi_version", FunctionDescriptor.of(INT), critical = true)
+		private val p2lParameterCount = downcall("p2l_parameter_count", FunctionDescriptor.of(INT, ADDRESS), critical = true)
+		private val p2lParameterId = downcall("p2l_parameter_id", FunctionDescriptor.of(ADDRESS, ADDRESS, INT), critical = true)
+		private val p2lParameterValues = downcall("p2l_parameter_values", FunctionDescriptor.of(ADDRESS, ADDRESS), critical = true)
+		private val p2lEvaluate = downcall("p2l_evaluate", FunctionDescriptor.ofVoid(ADDRESS))
+		private val p2lUpdate = downcall("p2l_update", FunctionDescriptor.ofVoid(ADDRESS, FLOAT))
+		private val p2lUpdateStages = downcall("p2l_update_stages", FunctionDescriptor.ofVoid(ADDRESS, FLOAT, INT))
+		private val p2lPhysicsReset = downcall("p2l_physics_reset", FunctionDescriptor.ofVoid(ADDRESS), critical = true)
+		private val p2lClipCount = downcall("p2l_clip_count", FunctionDescriptor.of(INT, ADDRESS), critical = true)
+		private val p2lClipId = downcall("p2l_clip_id", FunctionDescriptor.of(ADDRESS, ADDRESS, INT), critical = true)
+		private val p2lPlay = downcall("p2l_play", FunctionDescriptor.ofVoid(ADDRESS, INT), critical = true)
+		private val p2lMeshCount = downcall("p2l_mesh_count", FunctionDescriptor.of(INT, ADDRESS), critical = true)
+		private val p2lMeshId = downcall("p2l_mesh_id", FunctionDescriptor.of(ADDRESS, ADDRESS, INT), critical = true)
+		private val p2lMeshVertexCount = downcall("p2l_mesh_vertex_count", FunctionDescriptor.of(INT, ADDRESS, INT), critical = true)
+		private val p2lMeshVertices = downcall("p2l_mesh_vertices", FunctionDescriptor.of(ADDRESS, ADDRESS, INT), critical = true)
+		private val p2lMeshOpacity = downcall("p2l_mesh_opacity", FunctionDescriptor.of(FLOAT, ADDRESS, INT), critical = true)
+		private val p2lMeshDrawOrder = downcall("p2l_mesh_draw_order", FunctionDescriptor.of(FLOAT, ADDRESS, INT), critical = true)
+		private val p2lRenderOrder = downcall("p2l_render_order", FunctionDescriptor.of(INT, ADDRESS, ADDRESS, INT), critical = true)
+		private val p2lCanvas = downcall("p2l_canvas", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, ADDRESS), critical = true)
+		private val p2lParameterRange = downcall("p2l_parameter_range", FunctionDescriptor.of(BYTE, ADDRESS, INT, ADDRESS, ADDRESS, ADDRESS), critical = true)
+		private val p2lParameterCurrent = downcall("p2l_parameter_current", FunctionDescriptor.of(ADDRESS, ADDRESS), critical = true)
+		private val p2lBehaviors = downcall("p2l_behaviors", FunctionDescriptor.ofVoid(ADDRESS, INT), critical = true)
+		private val p2lMeshUvs = downcall("p2l_mesh_uvs", FunctionDescriptor.of(ADDRESS, ADDRESS, INT), critical = true)
+		private val p2lMeshIndices = downcall("p2l_mesh_indices", FunctionDescriptor.of(ADDRESS, ADDRESS, INT, ADDRESS), critical = true)
+		private val p2lMeshTexture = downcall("p2l_mesh_texture", FunctionDescriptor.of(INT, ADDRESS, INT), critical = true)
+		private val p2lMeshBlend = downcall("p2l_mesh_blend", FunctionDescriptor.of(INT, ADDRESS, INT, ADDRESS), critical = true)
+		private val p2lMeshMasks = downcall("p2l_mesh_masks", FunctionDescriptor.of(INT, ADDRESS, INT, ADDRESS, INT, ADDRESS), critical = true)
+		private val p2lMeshColors = downcall("p2l_mesh_colors", FunctionDescriptor.ofVoid(ADDRESS, INT, ADDRESS, ADDRESS), critical = true)
+		private val p2lMeshAlphaBlend = downcall("p2l_mesh_alpha_blend", FunctionDescriptor.of(INT, ADDRESS, INT), critical = true)
+		private val p2lRenderCommands = downcall("p2l_render_commands", FunctionDescriptor.of(INT, ADDRESS, ADDRESS, INT), critical = true)
+		private val p2lPartCount = downcall("p2l_part_count", FunctionDescriptor.of(INT, ADDRESS), critical = true)
+		private val p2lPartId = downcall("p2l_part_id", FunctionDescriptor.of(ADDRESS, ADDRESS, INT), critical = true)
+		private val p2lPartGroup = downcall("p2l_part_group", FunctionDescriptor.of(INT, ADDRESS, INT, ADDRESS, ADDRESS, ADDRESS), critical = true)
+		private val p2lPartMasks = downcall("p2l_part_masks", FunctionDescriptor.of(INT, ADDRESS, INT, ADDRESS, INT), critical = true)
+		private val p2lPartComposite = downcall("p2l_part_composite", FunctionDescriptor.of(BYTE, ADDRESS, INT, ADDRESS, ADDRESS, ADDRESS), critical = true)
+		private val p2lAdvancedAvailable = downcall("p2l_advanced_available", FunctionDescriptor.of(INT, ADDRESS), critical = true)
+		private val p2lSetAdvanced = downcall("p2l_set_advanced", FunctionDescriptor.of(INT, ADDRESS, INT))
+		private val p2lSimReset = downcall("p2l_sim_reset", FunctionDescriptor.ofVoid(ADDRESS), critical = true)
+
+		override fun rigLoad(bytes: MemorySegment, len: Long, error: MemorySegment, errorCapacity: Long): MemorySegment =
+			p2lRigLoad.invokeExact(bytes, len, error, errorCapacity) as MemorySegment
+		override fun rigFree(rig: MemorySegment) { p2lRigFree.invokeExact(rig) }
+		override fun modelLoad(bytes: MemorySegment, len: Long, flags: Int, error: MemorySegment, errorCapacity: Long): MemorySegment =
+			p2lModelLoad.invokeExact(bytes, len, flags, error, errorCapacity) as MemorySegment
+		override fun modelFree(model: MemorySegment) { p2lModelFree.invokeExact(model) }
+		override fun rigCreate(model: MemorySegment, error: MemorySegment, errorCapacity: Long): MemorySegment =
+			p2lRigCreate.invokeExact(model, error, errorCapacity) as MemorySegment
+		override fun rigFailure(rig: MemorySegment): String? = (p2lRigFailure.invokeExact(rig) as MemorySegment).readCStringOrNull()
+		override fun version(): String = (p2lVersion.invokeExact() as MemorySegment).readCStringOrNull().orEmpty()
+		override fun abiVersion(): Int = p2lAbiVersion.invokeExact() as Int
+		override fun parameterCount(rig: MemorySegment): Int = p2lParameterCount.invokeExact(rig) as Int
+		override fun parameterId(rig: MemorySegment, index: Int): String? = (p2lParameterId.invokeExact(rig, index) as MemorySegment).readCStringOrNull()
+		override fun parameterValues(rig: MemorySegment): MemorySegment = p2lParameterValues.invokeExact(rig) as MemorySegment
+		override fun evaluate(rig: MemorySegment) { p2lEvaluate.invokeExact(rig) }
+		override fun update(rig: MemorySegment, dt: Float) { p2lUpdate.invokeExact(rig, dt) }
+		override fun updateStages(rig: MemorySegment, dt: Float, stages: Int) { p2lUpdateStages.invokeExact(rig, dt, stages) }
+		override fun physicsReset(rig: MemorySegment) { p2lPhysicsReset.invokeExact(rig) }
+		override fun clipCount(rig: MemorySegment): Int = p2lClipCount.invokeExact(rig) as Int
+		override fun clipId(rig: MemorySegment, index: Int): String? = (p2lClipId.invokeExact(rig, index) as MemorySegment).readCStringOrNull()
+		override fun play(rig: MemorySegment, index: Int) { p2lPlay.invokeExact(rig, index) }
+		override fun meshCount(rig: MemorySegment): Int = p2lMeshCount.invokeExact(rig) as Int
+		override fun meshId(rig: MemorySegment, index: Int): String? = (p2lMeshId.invokeExact(rig, index) as MemorySegment).readCStringOrNull()
+		override fun meshVertexCount(rig: MemorySegment, index: Int): Int = p2lMeshVertexCount.invokeExact(rig, index) as Int
+		override fun meshVertices(rig: MemorySegment, index: Int): MemorySegment = p2lMeshVertices.invokeExact(rig, index) as MemorySegment
+		override fun meshOpacity(rig: MemorySegment, index: Int): Float = p2lMeshOpacity.invokeExact(rig, index) as Float
+		override fun meshDrawOrder(rig: MemorySegment, index: Int): Float = p2lMeshDrawOrder.invokeExact(rig, index) as Float
+		override fun renderOrder(rig: MemorySegment, out: MemorySegment, capacity: Int): Int = p2lRenderOrder.invokeExact(rig, out, capacity) as Int
+		override fun canvas(rig: MemorySegment, width: MemorySegment, height: MemorySegment) { p2lCanvas.invokeExact(rig, width, height) }
+		override fun parameterRange(rig: MemorySegment, index: Int, min: MemorySegment, max: MemorySegment, defaultValue: MemorySegment): Byte =
+			p2lParameterRange.invokeExact(rig, index, min, max, defaultValue) as Byte
+		override fun parameterCurrent(rig: MemorySegment): MemorySegment = p2lParameterCurrent.invokeExact(rig) as MemorySegment
+		override fun behaviors(rig: MemorySegment, flags: Int) { p2lBehaviors.invokeExact(rig, flags) }
+		override fun meshUvs(rig: MemorySegment, index: Int): MemorySegment = p2lMeshUvs.invokeExact(rig, index) as MemorySegment
+		override fun meshIndices(rig: MemorySegment, index: Int, count: MemorySegment): MemorySegment =
+			p2lMeshIndices.invokeExact(rig, index, count) as MemorySegment
+		override fun meshTexture(rig: MemorySegment, index: Int): Int = p2lMeshTexture.invokeExact(rig, index) as Int
+		override fun meshBlend(rig: MemorySegment, index: Int, culling: MemorySegment): Int = p2lMeshBlend.invokeExact(rig, index, culling) as Int
+		override fun meshMasks(rig: MemorySegment, index: Int, out: MemorySegment, capacity: Int, inverted: MemorySegment): Int =
+			p2lMeshMasks.invokeExact(rig, index, out, capacity, inverted) as Int
+		override fun meshColors(rig: MemorySegment, index: Int, multiply: MemorySegment, screen: MemorySegment) {
+			p2lMeshColors.invokeExact(rig, index, multiply, screen)
+		}
+		override fun meshAlphaBlend(rig: MemorySegment, index: Int): Int = p2lMeshAlphaBlend.invokeExact(rig, index) as Int
+		override fun renderCommands(rig: MemorySegment, out: MemorySegment, capacity: Int): Int = p2lRenderCommands.invokeExact(rig, out, capacity) as Int
+		override fun partCount(rig: MemorySegment): Int = p2lPartCount.invokeExact(rig) as Int
+		override fun partId(rig: MemorySegment, index: Int): String? = (p2lPartId.invokeExact(rig, index) as MemorySegment).readCStringOrNull()
+		override fun partGroup(rig: MemorySegment, index: Int, blend: MemorySegment, alphaBlend: MemorySegment, invertMask: MemorySegment): Int =
+			p2lPartGroup.invokeExact(rig, index, blend, alphaBlend, invertMask) as Int
+		override fun partMasks(rig: MemorySegment, index: Int, out: MemorySegment, capacity: Int): Int =
+			p2lPartMasks.invokeExact(rig, index, out, capacity) as Int
+		override fun partComposite(rig: MemorySegment, index: Int, opacity: MemorySegment, multiply: MemorySegment, screen: MemorySegment): Byte =
+			p2lPartComposite.invokeExact(rig, index, opacity, multiply, screen) as Byte
+		override fun advancedAvailable(rig: MemorySegment): Int = p2lAdvancedAvailable.invokeExact(rig) as Int
+		override fun setAdvanced(rig: MemorySegment, features: Int): Int = p2lSetAdvanced.invokeExact(rig, features) as Int
+		override fun simReset(rig: MemorySegment) { p2lSimReset.invokeExact(rig) }
+	}
+
+	private class InstanceBindings(private val lookup: SymbolLookup) : Bindings {
+		private val linker = Linker.nativeLinker()
+
+		private fun downcall(name: String, descriptor: FunctionDescriptor, critical: Boolean = false): MethodHandle {
+			val symbol = lookup.find(name).orElseThrow { UnsatisfiedLinkError("Missing native symbol: $name") }
+			return if (critical) linker.downcallHandle(symbol, descriptor, Linker.Option.critical(false))
+			else linker.downcallHandle(symbol, descriptor)
+		}
+
+		private val p2lRigLoad = downcall("p2l_rig_load", FunctionDescriptor.of(ADDRESS, ADDRESS, LONG, ADDRESS, LONG))
+		private val p2lRigFree = downcall("p2l_rig_free", FunctionDescriptor.ofVoid(ADDRESS))
+		private val p2lModelLoad = downcall("p2l_model_load", FunctionDescriptor.of(ADDRESS, ADDRESS, LONG, INT, ADDRESS, LONG))
+		private val p2lModelFree = downcall("p2l_model_free", FunctionDescriptor.ofVoid(ADDRESS))
+		private val p2lRigCreate = downcall("p2l_rig_create", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, LONG))
+		private val p2lRigFailure = downcall("p2l_rig_failure", FunctionDescriptor.of(ADDRESS, ADDRESS), critical = true)
+		private val p2lVersion = downcall("p2l_version", FunctionDescriptor.of(ADDRESS), critical = true)
+		private val p2lAbiVersion = downcall("p2l_abi_version", FunctionDescriptor.of(INT), critical = true)
+		private val p2lParameterCount = downcall("p2l_parameter_count", FunctionDescriptor.of(INT, ADDRESS), critical = true)
+		private val p2lParameterId = downcall("p2l_parameter_id", FunctionDescriptor.of(ADDRESS, ADDRESS, INT), critical = true)
+		private val p2lParameterValues = downcall("p2l_parameter_values", FunctionDescriptor.of(ADDRESS, ADDRESS), critical = true)
+		private val p2lEvaluate = downcall("p2l_evaluate", FunctionDescriptor.ofVoid(ADDRESS))
+		private val p2lUpdate = downcall("p2l_update", FunctionDescriptor.ofVoid(ADDRESS, FLOAT))
+		private val p2lUpdateStages = downcall("p2l_update_stages", FunctionDescriptor.ofVoid(ADDRESS, FLOAT, INT))
+		private val p2lPhysicsReset = downcall("p2l_physics_reset", FunctionDescriptor.ofVoid(ADDRESS), critical = true)
+		private val p2lClipCount = downcall("p2l_clip_count", FunctionDescriptor.of(INT, ADDRESS), critical = true)
+		private val p2lClipId = downcall("p2l_clip_id", FunctionDescriptor.of(ADDRESS, ADDRESS, INT), critical = true)
+		private val p2lPlay = downcall("p2l_play", FunctionDescriptor.ofVoid(ADDRESS, INT), critical = true)
+		private val p2lMeshCount = downcall("p2l_mesh_count", FunctionDescriptor.of(INT, ADDRESS), critical = true)
+		private val p2lMeshId = downcall("p2l_mesh_id", FunctionDescriptor.of(ADDRESS, ADDRESS, INT), critical = true)
+		private val p2lMeshVertexCount = downcall("p2l_mesh_vertex_count", FunctionDescriptor.of(INT, ADDRESS, INT), critical = true)
+		private val p2lMeshVertices = downcall("p2l_mesh_vertices", FunctionDescriptor.of(ADDRESS, ADDRESS, INT), critical = true)
+		private val p2lMeshOpacity = downcall("p2l_mesh_opacity", FunctionDescriptor.of(FLOAT, ADDRESS, INT), critical = true)
+		private val p2lMeshDrawOrder = downcall("p2l_mesh_draw_order", FunctionDescriptor.of(FLOAT, ADDRESS, INT), critical = true)
+		private val p2lRenderOrder = downcall("p2l_render_order", FunctionDescriptor.of(INT, ADDRESS, ADDRESS, INT), critical = true)
+		private val p2lCanvas = downcall("p2l_canvas", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, ADDRESS), critical = true)
+		private val p2lParameterRange = downcall("p2l_parameter_range", FunctionDescriptor.of(BYTE, ADDRESS, INT, ADDRESS, ADDRESS, ADDRESS), critical = true)
+		private val p2lParameterCurrent = downcall("p2l_parameter_current", FunctionDescriptor.of(ADDRESS, ADDRESS), critical = true)
+		private val p2lBehaviors = downcall("p2l_behaviors", FunctionDescriptor.ofVoid(ADDRESS, INT), critical = true)
+		private val p2lMeshUvs = downcall("p2l_mesh_uvs", FunctionDescriptor.of(ADDRESS, ADDRESS, INT), critical = true)
+		private val p2lMeshIndices = downcall("p2l_mesh_indices", FunctionDescriptor.of(ADDRESS, ADDRESS, INT, ADDRESS), critical = true)
+		private val p2lMeshTexture = downcall("p2l_mesh_texture", FunctionDescriptor.of(INT, ADDRESS, INT), critical = true)
+		private val p2lMeshBlend = downcall("p2l_mesh_blend", FunctionDescriptor.of(INT, ADDRESS, INT, ADDRESS), critical = true)
+		private val p2lMeshMasks = downcall("p2l_mesh_masks", FunctionDescriptor.of(INT, ADDRESS, INT, ADDRESS, INT, ADDRESS), critical = true)
+		private val p2lMeshColors = downcall("p2l_mesh_colors", FunctionDescriptor.ofVoid(ADDRESS, INT, ADDRESS, ADDRESS), critical = true)
+		private val p2lMeshAlphaBlend = downcall("p2l_mesh_alpha_blend", FunctionDescriptor.of(INT, ADDRESS, INT), critical = true)
+		private val p2lRenderCommands = downcall("p2l_render_commands", FunctionDescriptor.of(INT, ADDRESS, ADDRESS, INT), critical = true)
+		private val p2lPartCount = downcall("p2l_part_count", FunctionDescriptor.of(INT, ADDRESS), critical = true)
+		private val p2lPartId = downcall("p2l_part_id", FunctionDescriptor.of(ADDRESS, ADDRESS, INT), critical = true)
+		private val p2lPartGroup = downcall("p2l_part_group", FunctionDescriptor.of(INT, ADDRESS, INT, ADDRESS, ADDRESS, ADDRESS), critical = true)
+		private val p2lPartMasks = downcall("p2l_part_masks", FunctionDescriptor.of(INT, ADDRESS, INT, ADDRESS, INT), critical = true)
+		private val p2lPartComposite = downcall("p2l_part_composite", FunctionDescriptor.of(BYTE, ADDRESS, INT, ADDRESS, ADDRESS, ADDRESS), critical = true)
+		private val p2lAdvancedAvailable = downcall("p2l_advanced_available", FunctionDescriptor.of(INT, ADDRESS), critical = true)
+		private val p2lSetAdvanced = downcall("p2l_set_advanced", FunctionDescriptor.of(INT, ADDRESS, INT))
+		private val p2lSimReset = downcall("p2l_sim_reset", FunctionDescriptor.ofVoid(ADDRESS), critical = true)
+
+		override fun rigLoad(bytes: MemorySegment, len: Long, error: MemorySegment, errorCapacity: Long): MemorySegment =
+			p2lRigLoad.invokeExact(bytes, len, error, errorCapacity) as MemorySegment
+		override fun rigFree(rig: MemorySegment) { p2lRigFree.invokeExact(rig) }
+		override fun modelLoad(bytes: MemorySegment, len: Long, flags: Int, error: MemorySegment, errorCapacity: Long): MemorySegment =
+			p2lModelLoad.invokeExact(bytes, len, flags, error, errorCapacity) as MemorySegment
+		override fun modelFree(model: MemorySegment) { p2lModelFree.invokeExact(model) }
+		override fun rigCreate(model: MemorySegment, error: MemorySegment, errorCapacity: Long): MemorySegment =
+			p2lRigCreate.invokeExact(model, error, errorCapacity) as MemorySegment
+		override fun rigFailure(rig: MemorySegment): String? = (p2lRigFailure.invokeExact(rig) as MemorySegment).readCStringOrNull()
+		override fun version(): String = (p2lVersion.invokeExact() as MemorySegment).readCStringOrNull().orEmpty()
+		override fun abiVersion(): Int = p2lAbiVersion.invokeExact() as Int
+		override fun parameterCount(rig: MemorySegment): Int = p2lParameterCount.invokeExact(rig) as Int
+		override fun parameterId(rig: MemorySegment, index: Int): String? = (p2lParameterId.invokeExact(rig, index) as MemorySegment).readCStringOrNull()
+		override fun parameterValues(rig: MemorySegment): MemorySegment = p2lParameterValues.invokeExact(rig) as MemorySegment
+		override fun evaluate(rig: MemorySegment) { p2lEvaluate.invokeExact(rig) }
+		override fun update(rig: MemorySegment, dt: Float) { p2lUpdate.invokeExact(rig, dt) }
+		override fun updateStages(rig: MemorySegment, dt: Float, stages: Int) { p2lUpdateStages.invokeExact(rig, dt, stages) }
+		override fun physicsReset(rig: MemorySegment) { p2lPhysicsReset.invokeExact(rig) }
+		override fun clipCount(rig: MemorySegment): Int = p2lClipCount.invokeExact(rig) as Int
+		override fun clipId(rig: MemorySegment, index: Int): String? = (p2lClipId.invokeExact(rig, index) as MemorySegment).readCStringOrNull()
+		override fun play(rig: MemorySegment, index: Int) { p2lPlay.invokeExact(rig, index) }
+		override fun meshCount(rig: MemorySegment): Int = p2lMeshCount.invokeExact(rig) as Int
+		override fun meshId(rig: MemorySegment, index: Int): String? = (p2lMeshId.invokeExact(rig, index) as MemorySegment).readCStringOrNull()
+		override fun meshVertexCount(rig: MemorySegment, index: Int): Int = p2lMeshVertexCount.invokeExact(rig, index) as Int
+		override fun meshVertices(rig: MemorySegment, index: Int): MemorySegment = p2lMeshVertices.invokeExact(rig, index) as MemorySegment
+		override fun meshOpacity(rig: MemorySegment, index: Int): Float = p2lMeshOpacity.invokeExact(rig, index) as Float
+		override fun meshDrawOrder(rig: MemorySegment, index: Int): Float = p2lMeshDrawOrder.invokeExact(rig, index) as Float
+		override fun renderOrder(rig: MemorySegment, out: MemorySegment, capacity: Int): Int = p2lRenderOrder.invokeExact(rig, out, capacity) as Int
+		override fun canvas(rig: MemorySegment, width: MemorySegment, height: MemorySegment) { p2lCanvas.invokeExact(rig, width, height) }
+		override fun parameterRange(rig: MemorySegment, index: Int, min: MemorySegment, max: MemorySegment, defaultValue: MemorySegment): Byte =
+			p2lParameterRange.invokeExact(rig, index, min, max, defaultValue) as Byte
+		override fun parameterCurrent(rig: MemorySegment): MemorySegment = p2lParameterCurrent.invokeExact(rig) as MemorySegment
+		override fun behaviors(rig: MemorySegment, flags: Int) { p2lBehaviors.invokeExact(rig, flags) }
+		override fun meshUvs(rig: MemorySegment, index: Int): MemorySegment = p2lMeshUvs.invokeExact(rig, index) as MemorySegment
+		override fun meshIndices(rig: MemorySegment, index: Int, count: MemorySegment): MemorySegment =
+			p2lMeshIndices.invokeExact(rig, index, count) as MemorySegment
+		override fun meshTexture(rig: MemorySegment, index: Int): Int = p2lMeshTexture.invokeExact(rig, index) as Int
+		override fun meshBlend(rig: MemorySegment, index: Int, culling: MemorySegment): Int = p2lMeshBlend.invokeExact(rig, index, culling) as Int
+		override fun meshMasks(rig: MemorySegment, index: Int, out: MemorySegment, capacity: Int, inverted: MemorySegment): Int =
+			p2lMeshMasks.invokeExact(rig, index, out, capacity, inverted) as Int
+		override fun meshColors(rig: MemorySegment, index: Int, multiply: MemorySegment, screen: MemorySegment) {
+			p2lMeshColors.invokeExact(rig, index, multiply, screen)
+		}
+		override fun meshAlphaBlend(rig: MemorySegment, index: Int): Int = p2lMeshAlphaBlend.invokeExact(rig, index) as Int
+		override fun renderCommands(rig: MemorySegment, out: MemorySegment, capacity: Int): Int = p2lRenderCommands.invokeExact(rig, out, capacity) as Int
+		override fun partCount(rig: MemorySegment): Int = p2lPartCount.invokeExact(rig) as Int
+		override fun partId(rig: MemorySegment, index: Int): String? = (p2lPartId.invokeExact(rig, index) as MemorySegment).readCStringOrNull()
+		override fun partGroup(rig: MemorySegment, index: Int, blend: MemorySegment, alphaBlend: MemorySegment, invertMask: MemorySegment): Int =
+			p2lPartGroup.invokeExact(rig, index, blend, alphaBlend, invertMask) as Int
+		override fun partMasks(rig: MemorySegment, index: Int, out: MemorySegment, capacity: Int): Int =
+			p2lPartMasks.invokeExact(rig, index, out, capacity) as Int
+		override fun partComposite(rig: MemorySegment, index: Int, opacity: MemorySegment, multiply: MemorySegment, screen: MemorySegment): Byte =
+			p2lPartComposite.invokeExact(rig, index, opacity, multiply, screen) as Byte
+		override fun advancedAvailable(rig: MemorySegment): Int = p2lAdvancedAvailable.invokeExact(rig) as Int
+		override fun setAdvanced(rig: MemorySegment, features: Int): Int = p2lSetAdvanced.invokeExact(rig, features) as Int
+		override fun simReset(rig: MemorySegment) { p2lSimReset.invokeExact(rig) }
 	}
 
 	/** The library's build version, `major.minor.patch`. */
-	public val version: String get() = native.p2l_version()
+	public val version: String get() = native.version()
 
 	/** The ABI the library implements, `major shl 16 or minor`. */
-	public val abiVersion: Int get() = native.p2l_abi_version()
+	public val abiVersion: Int get() = native.abiVersion()
 
 	/** Loads a compiled rig; throws [IllegalArgumentException] with the runtime's message when it is invalid. */
-	public fun load(bytes: ByteArray): Rig {
-		val error = ByteArray(512)
-		val handle = native.p2l_rig_load(bytes, bytes.size.toLong(), error, error.size.toLong())
-			?: throw IllegalArgumentException(String(error, 0, error.indexOf(0).coerceAtLeast(0), Charsets.UTF_8))
-		return Rig(handle)
+	public fun load(bytes: ByteArray): Rig = Arena.ofConfined().use { arena ->
+		val data = arena.allocateFrom(BYTE, *bytes)
+		val error = arena.allocate(512L)
+		val handle = native.rigLoad(data, bytes.size.toLong(), error, 512L)
+		if (handle == MemorySegment.NULL) {
+			throw IllegalArgumentException(error.getString(0, Charsets.UTF_8))
+		}
+		Rig(handle)
 	}
 
 	public fun load(ir: RigIR): Rig = load(encodeIr(ir))
 
 	/** Reads a model once; instances share its immutable data and fitted skinning, with independent poses and simulation. */
-	public fun loadModel(bytes: ByteArray): Model {
-		val error = ByteArray(512)
-		val handle = native.p2l_model_load(bytes, bytes.size.toLong(), 0, error, error.size.toLong())
-			?: throw IllegalArgumentException(error.toString(Charsets.UTF_8).substringBefore('\u0000'))
-		return Model(handle)
+	public fun loadModel(bytes: ByteArray): Model = Arena.ofConfined().use { arena ->
+		val data = arena.allocateFrom(BYTE, *bytes)
+		val error = arena.allocate(512L)
+		val handle = native.modelLoad(data, bytes.size.toLong(), 0, error, 512L)
+		if (handle == MemorySegment.NULL) {
+			throw IllegalArgumentException(error.getString(0, Charsets.UTF_8))
+		}
+		Model(handle)
 	}
 
-	public inner class Model internal constructor(private var handle: Pointer?) : AutoCloseable {
-		@Synchronized public fun createRig(): Rig {
-			val error = ByteArray(512)
-			val rig = native.p2l_rig_create(checkNotNull(handle) { "The model is closed" }, error, error.size.toLong())
-				?: throw IllegalArgumentException(error.toString(Charsets.UTF_8).substringBefore('\u0000'))
-			return Rig(rig)
+	public inner class Model internal constructor(private var handle: MemorySegment?) : AutoCloseable {
+		@Synchronized public fun createRig(): Rig = Arena.ofConfined().use { arena ->
+			val error = arena.allocate(512L)
+			val rig = native.rigCreate(checkNotNull(handle) { "The model is closed" }, error, 512L)
+			if (rig == MemorySegment.NULL) {
+				throw IllegalArgumentException(error.getString(0, Charsets.UTF_8))
+			}
+			Rig(rig)
 		}
 
 		@Synchronized override fun close() {
-			handle?.let(native::p2l_model_free)
+			handle?.let(native::modelFree)
 			handle = null
 		}
 	}
 
-	/** One loaded rig. Not thread-safe; [close] frees it. */
-	public inner class Rig internal constructor(private var handle: Pointer?) : AutoCloseable {
-		private fun h() = checkNotNull(handle) { "The rig is closed" }
+	private class ThreadScratch {
+		val multiply: MemorySegment = Arena.global().allocate(FLOAT, 3L)
+		val screen: MemorySegment = Arena.global().allocate(FLOAT, 3L)
+		val opacity: MemorySegment = Arena.global().allocate(FLOAT)
+		var ints: MemorySegment = MemorySegment.NULL
+		var intsCapacity: Int = 0
 
-		public val parameterIds: List<String> = List(native.p2l_parameter_count(h())) { native.p2l_parameter_id(h(), it)!! }
-		public val meshIds: List<String> = List(native.p2l_mesh_count(h())) { native.p2l_mesh_id(h(), it)!! }
-		public val clipIds: List<String> = List(native.p2l_clip_count(h())) { native.p2l_clip_id(h(), it)!! }
-		public val partIds: List<String> = List(native.p2l_part_count(h())) { native.p2l_part_id(h(), it)!! }
+		fun ensureInts(minSize: Int): MemorySegment {
+			if (intsCapacity < minSize) {
+				val next = maxOf(minSize, 256)
+				ints = Arena.global().allocate(INT, next.toLong())
+				intsCapacity = next
+			}
+			return ints
+		}
+	}
+
+	/** One loaded rig. Not thread-safe; [close] frees it. */
+	public inner class Rig internal constructor(private var handle: MemorySegment?) : AutoCloseable {
+		private fun h(): MemorySegment = checkNotNull(handle) { "The rig is closed" }
+
+		public val parameterIds: List<String> = List(native.parameterCount(h())) { native.parameterId(h(), it)!! }
+		public val meshIds: List<String> = List(native.meshCount(h())) { native.meshId(h(), it)!! }
+		public val clipIds: List<String> = List(native.clipCount(h())) { native.clipId(h(), it)!! }
+		public val partIds: List<String> = List(native.partCount(h())) { native.partId(h(), it)!! }
 		private val parameterIndex = parameterIds.withIndex().associate { it.value to it.index }
-		private val parameterValuesPointer: Pointer = native.p2l_parameter_values(h())
-		private val meshVertexCounts: IntArray = IntArray(meshIds.size) { native.p2l_mesh_vertex_count(h(), it) }
-		private val cachedAdvancedAvailable: Int = native.p2l_advanced_available(h())
-		private val partOpacityScratch: FloatArray = FloatArray(1)
+		private val parameterValuesSegment: MemorySegment = native.parameterValues(h()).reinterpret(parameterIds.size.toLong() * 4L)
+		private val meshVertexCounts: IntArray = IntArray(meshIds.size) { native.meshVertexCount(h(), it) }
+		private val vertexBufferAddresses: LongArray = LongArray(meshIds.size)
+		private val vertexBuffers: Array<ByteBuffer?> = arrayOfNulls(meshIds.size)
+		private val cachedAdvancedAvailable: Int = native.advancedAvailable(h())
 
 		/** The values the next update reads and writes, one per parameter. */
 		public var values: FloatArray
 			get() {
 				h()
-				return parameterValuesPointer.getFloatArray(0, parameterIds.size)
+				return parameterValuesSegment.toArray(FLOAT)
 			}
 			set(value) {
 				h()
 				require(value.size == parameterIds.size) { "One value per parameter" }
-				parameterValuesPointer.write(0, value, 0, value.size)
+				if (value.isNotEmpty()) MemorySegment.copy(value, 0, parameterValuesSegment, FLOAT, 0, value.size)
 			}
 
 		/** Sets the named parameters, leaving the others as they are. */
@@ -139,23 +401,23 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		}
 
 		/** Why a call panicked inside the runtime, after which the rig answers nothing; null while it works. */
-		public val failure: String? get() = native.p2l_rig_failure(h())
+		public val failure: String? get() = native.rigFailure(h())
 
 		/** Deforms the rig at [values]; throws [IllegalStateException] when the runtime fails on it. */
 		public fun evaluate() {
-			native.p2l_evaluate(h())
+			native.evaluate(h())
 			checkWorking()
 		}
 
 		/** Advances clips and physics by [dt] seconds, then evaluates; throws as [evaluate] does. */
 		public fun update(dt: Float) {
-			native.p2l_update(h(), dt)
+			native.update(h(), dt)
 			checkWorking()
 		}
 
 		/** Advances only live simulation over the host's complete pose; motion and physics are already composed by the host. */
 		public fun updateSimulation(dt: Float) {
-			native.p2l_update_stages(h(), dt, 32) // P2L_STAGE_SIM
+			native.updateStages(h(), dt, 32) // P2L_STAGE_SIM
 			checkWorking()
 		}
 
@@ -163,37 +425,63 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 			failure?.let { throw IllegalStateException("The PSD2Live runtime failed: $it") }
 		}
 
-		public fun resetPhysics(): Unit = native.p2l_physics_reset(h())
+		public fun resetPhysics(): Unit = native.physicsReset(h())
 
 		/** Starts a clip by id, or stops with null. */
 		public fun play(clip: String?) {
-			native.p2l_play(h(), clip?.let { id -> clipIds.indexOf(id).also { require(it >= 0) { "Unknown clip: $id" } } } ?: -1)
+			native.play(h(), clip?.let { id -> clipIds.indexOf(id).also { require(it >= 0) { "Unknown clip: $id" } } } ?: -1)
 		}
 
 		/** Mesh [index]'s vertices from the last evaluation, canvas pixels with y down. */
 		public fun vertices(index: Int): FloatArray {
 			val count = meshVertexCounts[index]
 			if (count == 0) return FloatArray(0)
-			return native.p2l_mesh_vertices(h(), index)?.getFloatArray(0, count * 2) ?: FloatArray(0)
+			val ptr = native.meshVertices(h(), index)
+			if (ptr == MemorySegment.NULL) return FloatArray(0)
+			return ptr.reinterpret(count.toLong() * 8L).toArray(FLOAT)
+		}
+
+		/**
+		 * Native address of mesh [index]'s vertex buffer (`count * 8` bytes, native float pairs), or `0L` when empty.
+		 * Avoids `ByteBuffer` wrapping on hot GPU upload paths.
+		 */
+		public fun verticesAddress(index: Int): Long {
+			if (meshVertexCounts[index] == 0) return 0L
+			return native.meshVertices(h(), index).address()
 		}
 
 		/**
 		 * Mesh [index]'s vertices from the last evaluation as a view of the runtime's own memory (canvas pixels,
 		 * y down, native byte order), valid until the next evaluation; null for a mesh without vertices.
 		 */
-		public fun verticesBuffer(index: Int): java.nio.ByteBuffer? {
+		public fun verticesBuffer(index: Int): ByteBuffer? {
 			val count = meshVertexCounts[index]
 			if (count == 0) return null
-			return native.p2l_mesh_vertices(h(), index)?.getByteBuffer(0, count * 8L)?.order(java.nio.ByteOrder.nativeOrder())
+			val ptr = native.meshVertices(h(), index)
+			val address = ptr.address()
+			if (address == 0L) return null
+			val cached = vertexBuffers[index]
+			if (cached != null && vertexBufferAddresses[index] == address) {
+				cached.clear()
+				return cached
+			}
+			val buf = ptr.reinterpret(count.toLong() * 8L).asByteBuffer().order(ByteOrder.nativeOrder())
+			vertexBufferAddresses[index] = address
+			vertexBuffers[index] = buf
+			return buf
 		}
 
-		public fun opacity(index: Int): Float = native.p2l_mesh_opacity(h(), index)
-		public fun drawOrder(index: Int): Float = native.p2l_mesh_draw_order(h(), index)
+		public fun opacity(index: Int): Float = native.meshOpacity(h(), index)
+		public fun drawOrder(index: Int): Float = native.meshDrawOrder(h(), index)
 
 		/** Mesh indices back to front. */
 		public fun renderOrder(): IntArray {
-			val n = native.p2l_render_order(h(), null, 0)
-			return IntArray(n).also { native.p2l_render_order(h(), it, n) }
+			val rig = h()
+			val n = native.renderOrder(rig, MemorySegment.NULL, 0)
+			if (n <= 0) return IntArray(0)
+			val scratch = threadScratch.get().ensureInts(n)
+			native.renderOrder(rig, scratch, n)
+			return IntArray(n).also { MemorySegment.copy(scratch, INT, 0, it, 0, n) }
 		}
 
 		/**
@@ -201,70 +489,143 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		 * [END_GROUP] closing it (`p2l_render_commands`).
 		 */
 		public fun renderCommands(): IntArray {
-			val n = native.p2l_render_commands(h(), null, 0)
-			return IntArray(n).also { if (n > 0) native.p2l_render_commands(h(), it, n) }
+			val rig = h()
+			val n = native.renderCommands(rig, MemorySegment.NULL, 0)
+			if (n <= 0) return IntArray(0)
+			val scratch = threadScratch.get().ensureInts(n)
+			native.renderCommands(rig, scratch, n)
+			return IntArray(n).also { MemorySegment.copy(scratch, INT, 0, it, 0, n) }
 		}
 
 		/** Writes [renderCommands] into [out] when it fits and returns the total command count needed. */
-		public fun renderCommandsInto(out: IntArray): Int =
-			native.p2l_render_commands(h(), out.takeIf { it.isNotEmpty() }, out.size)
+		public fun renderCommandsInto(out: IntArray): Int {
+			val rig = h()
+			if (out.isEmpty()) return native.renderCommands(rig, MemorySegment.NULL, 0)
+			val scratch = threadScratch.get().ensureInts(out.size)
+			val count = native.renderCommands(rig, scratch, out.size)
+			val toCopy = minOf(count, out.size)
+			if (toCopy > 0) MemorySegment.copy(scratch, INT, 0, out, 0, toCopy)
+			return count
+		}
 
 		/** The canvas size in pixels. */
-		public val canvas: Pair<Float, Float> = FloatArray(1).let { w -> FloatArray(1).let { hh -> native.p2l_canvas(h(), w, hh); w[0] to hh[0] } }
+		public val canvas: Pair<Float, Float> = Arena.ofConfined().use { arena ->
+			val w = arena.allocate(FLOAT)
+			val hh = arena.allocate(FLOAT)
+			native.canvas(h(), w, hh)
+			w.get(FLOAT, 0) to hh.get(FLOAT, 0)
+		}
 
 		/** Each parameter's default, in [parameterIds] order. */
-		public val defaults: FloatArray = FloatArray(parameterIds.size) { i ->
-			FloatArray(1).also { native.p2l_parameter_range(h(), i, null, null, it) }[0]
+		public val defaults: FloatArray = Arena.ofConfined().use { arena ->
+			val d = arena.allocate(FLOAT)
+			FloatArray(parameterIds.size) { i ->
+				native.parameterRange(h(), i, MemorySegment.NULL, MemorySegment.NULL, d)
+				d.get(FLOAT, 0)
+			}
 		}
 
 		/** The values the last evaluation used, after clips, behaviors, physics and simulation. */
 		public val current: FloatArray
-			get() = native.p2l_parameter_current(h())?.getFloatArray(0, parameterIds.size) ?: values
+			get() {
+				val ptr = native.parameterCurrent(h())
+				if (ptr == MemorySegment.NULL) return values
+				return ptr.reinterpret(parameterIds.size.toLong() * 4L).toArray(FLOAT)
+			}
+
+		/** Copies [current] into [out] without allocating; returns the number of values copied. */
+		public fun copyCurrentInto(out: FloatArray): Int {
+			val count = minOf(out.size, parameterIds.size)
+			if (count == 0) return 0
+			val ptr = native.parameterCurrent(h())
+			val seg = if (ptr == MemorySegment.NULL) parameterValuesSegment else ptr.reinterpret(count.toLong() * 4L)
+			MemorySegment.copy(seg, FLOAT, 0L, out, 0, count)
+			return count
+		}
 
 		/** Switches the runtime's own behaviors (1 blink, 2 breathing, 4 gaze, 8 lip sync); blinking and breathing start on. */
-		public fun behaviors(flags: Int): Unit = native.p2l_behaviors(h(), flags)
+		public fun behaviors(flags: Int): Unit = native.behaviors(h(), flags)
 
 		/** The advanced features the file offers (1 skin, 2 exact links, 4 simulation, 8 collision). */
 		public val advancedAvailable: Int get() = cachedAdvancedAvailable
 
 		/** Turns advanced [features] on, the rest off; returns those now on. */
 		public fun setAdvanced(features: Int): Int {
-			val enabled = native.p2l_set_advanced(h(), features)
+			val enabled = native.setAdvanced(h(), features)
 			checkWorking()
 			return enabled
 		}
 
-		public fun resetSimulation(): Unit = native.p2l_sim_reset(h())
+		public fun resetSimulation(): Unit = native.simReset(h())
 
 		/** Mesh [index]'s static drawing data: texture coordinates (v down), triangles and how it draws. */
-		public fun mesh(index: Int): Mesh {
-			val vertices = native.p2l_mesh_vertex_count(h(), index)
-			val count = IntArray(1)
-			val indices = native.p2l_mesh_indices(h(), index, count)?.getIntArray(0, count[0]) ?: IntArray(0)
-			val culling = ByteArray(1)
-			val blend = native.p2l_mesh_blend(h(), index, culling)
-			val inverted = ByteArray(1)
-			val maskCount = native.p2l_mesh_masks(h(), index, null, 0, null)
-			val masks = IntArray(maskCount).also { if (maskCount > 0) native.p2l_mesh_masks(h(), index, it, maskCount, inverted) else native.p2l_mesh_masks(h(), index, null, 0, inverted) }
-			return Mesh(
-				uvs = if (vertices == 0) FloatArray(0) else native.p2l_mesh_uvs(h(), index)?.getFloatArray(0, vertices * 2) ?: FloatArray(0),
-				indices = indices, texture = native.p2l_mesh_texture(h(), index), blend = blend, culling = culling[0].toInt() != 0,
-				masks = masks, invertMask = inverted[0].toInt() != 0, alphaBlend = native.p2l_mesh_alpha_blend(h(), index),
+		public fun mesh(index: Int): Mesh = Arena.ofConfined().use { arena ->
+			val vertices = native.meshVertexCount(h(), index)
+			val countSeg = arena.allocate(INT)
+			val indicesPtr = native.meshIndices(h(), index, countSeg)
+			val indexCount = countSeg.get(INT, 0)
+			val indices = if (indicesPtr == MemorySegment.NULL || indexCount <= 0) IntArray(0)
+				else indicesPtr.reinterpret(indexCount.toLong() * 4L).toArray(INT)
+			val cullingSeg = arena.allocate(BYTE)
+			val blend = native.meshBlend(h(), index, cullingSeg)
+			val invertedSeg = arena.allocate(BYTE)
+			val maskCount = native.meshMasks(h(), index, MemorySegment.NULL, 0, MemorySegment.NULL)
+			val masks = if (maskCount > 0) {
+				val out = arena.allocate(INT, maskCount.toLong())
+				native.meshMasks(h(), index, out, maskCount, invertedSeg)
+				out.toArray(INT)
+			} else {
+				native.meshMasks(h(), index, MemorySegment.NULL, 0, invertedSeg)
+				IntArray(0)
+			}
+			val uvs = if (vertices == 0) FloatArray(0) else {
+				val uvsPtr = native.meshUvs(h(), index)
+				if (uvsPtr == MemorySegment.NULL) FloatArray(0)
+				else uvsPtr.reinterpret(vertices.toLong() * 8L).toArray(FLOAT)
+			}
+			Mesh(
+				uvs = uvs,
+				indices = indices,
+				texture = native.meshTexture(h(), index),
+				blend = blend,
+				culling = cullingSeg.get(BYTE, 0).toInt() != 0,
+				masks = masks,
+				invertMask = invertedSeg.get(BYTE, 0).toInt() != 0,
+				alphaBlend = native.meshAlphaBlend(h(), index),
 			)
 		}
 
 		/** Mesh [index]'s multiply and screen colors from the last evaluation, RGB each, into [multiply] and [screen]. */
-		public fun colors(index: Int, multiply: FloatArray, screen: FloatArray): Unit = native.p2l_mesh_colors(h(), index, multiply, screen)
+		public fun colors(index: Int, multiply: FloatArray, screen: FloatArray) {
+			val scratch = threadScratch.get()
+			native.meshColors(h(), index, scratch.multiply, scratch.screen)
+			multiply[0] = scratch.multiply.get(FLOAT, 0L)
+			multiply[1] = scratch.multiply.get(FLOAT, 4L)
+			multiply[2] = scratch.multiply.get(FLOAT, 8L)
+			screen[0] = scratch.screen.get(FLOAT, 0L)
+			screen[1] = scratch.screen.get(FLOAT, 4L)
+			screen[2] = scratch.screen.get(FLOAT, 8L)
+		}
 
 		/** Part [index]'s static grouping: how it groups its meshes and how its isolated group composites. */
-		public fun part(index: Int): Part {
-			val blend = IntArray(1)
-			val alphaBlend = IntArray(1)
-			val invert = ByteArray(1)
-			val group = native.p2l_part_group(h(), index, blend, alphaBlend, invert)
-			val maskCount = native.p2l_part_masks(h(), index, null, 0)
-			val masks = IntArray(maskCount).also { if (maskCount > 0) native.p2l_part_masks(h(), index, it, maskCount) }
-			return Part(group = group, blend = blend[0], alphaBlend = alphaBlend[0], invertMask = invert[0].toInt() != 0, masks = masks)
+		public fun part(index: Int): Part = Arena.ofConfined().use { arena ->
+			val blendSeg = arena.allocate(INT)
+			val alphaBlendSeg = arena.allocate(INT)
+			val invertSeg = arena.allocate(BYTE)
+			val group = native.partGroup(h(), index, blendSeg, alphaBlendSeg, invertSeg)
+			val maskCount = native.partMasks(h(), index, MemorySegment.NULL, 0)
+			val masks = if (maskCount > 0) {
+				val out = arena.allocate(INT, maskCount.toLong())
+				native.partMasks(h(), index, out, maskCount)
+				out.toArray(INT)
+			} else IntArray(0)
+			Part(
+				group = group,
+				blend = blendSeg.get(INT, 0),
+				alphaBlend = alphaBlendSeg.get(INT, 0),
+				invertMask = invertSeg.get(BYTE, 0).toInt() != 0,
+				masks = masks,
+			)
 		}
 
 		/**
@@ -272,12 +633,20 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		 * [multiply] and [screen]; returns its opacity, NaN when there is no such part.
 		 */
 		public fun partComposite(index: Int, multiply: FloatArray, screen: FloatArray): Float {
-			val opacity = partOpacityScratch
-			return if (native.p2l_part_composite(h(), index, opacity, multiply, screen).toInt() != 0) opacity[0] else Float.NaN
+			val scratch = threadScratch.get()
+			val ok = native.partComposite(h(), index, scratch.opacity, scratch.multiply, scratch.screen).toInt() != 0
+			if (!ok) return Float.NaN
+			multiply[0] = scratch.multiply.get(FLOAT, 0L)
+			multiply[1] = scratch.multiply.get(FLOAT, 4L)
+			multiply[2] = scratch.multiply.get(FLOAT, 8L)
+			screen[0] = scratch.screen.get(FLOAT, 0L)
+			screen[1] = scratch.screen.get(FLOAT, 4L)
+			screen[2] = scratch.screen.get(FLOAT, 8L)
+			return scratch.opacity.get(FLOAT, 0L)
 		}
 
 		override fun close() {
-			handle?.let(native::p2l_rig_free)
+			handle?.let(native::rigFree)
 			handle = null
 		}
 	}
@@ -304,6 +673,16 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 	)
 
 	public companion object {
+		private val threadScratch = ThreadLocal.withInitial(::ThreadScratch)
+		private val ADDRESS = ValueLayout.ADDRESS
+		private val BYTE = ValueLayout.JAVA_BYTE
+		private val INT = ValueLayout.JAVA_INT
+		private val LONG = ValueLayout.JAVA_LONG
+		private val FLOAT = ValueLayout.JAVA_FLOAT
+
+		private fun MemorySegment.readCStringOrNull(): String? =
+			if (this == MemorySegment.NULL) null else reinterpret(Long.MAX_VALUE).getString(0, Charsets.UTF_8)
+
 		public const val GROUP_PASS_THROUGH: Int = 0
 		public const val GROUP_SORTED: Int = 1
 		public const val GROUP_ISOLATED: Int = 2
@@ -336,8 +715,10 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		public const val ABI_MAJOR: Int = 1
 		public const val ABI_MINOR: Int = 1
 
-		private val directLock: Any = Any()
-		private var directRegisteredPath: String? = null
+		private val loadLock = Any()
+		@Volatile private var pendingPrimaryLookup: SymbolLookup? = null
+		private var primaryPath: String? = null
+		private val extraLibraries = ConcurrentHashMap<String, Bindings>()
 
 		/**
 		 * The runtime from [library] (or [locate]d), or null when there is none or its ABI does not match the
@@ -346,16 +727,23 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		public fun load(library: File? = locate()): P2lRuntime? {
 			library ?: return null
 			val canonical = library.canonicalPath
-			val bindings = synchronized(directLock) {
-				if (directRegisteredPath == null) {
-					Native.register(DirectNative::class.java, NativeLibrary.getInstance(library.absolutePath))
-					directRegisteredPath = canonical
-					DirectBindingsAdapter
-				} else if (directRegisteredPath == canonical) {
-					DirectBindingsAdapter
-				} else {
-					Native.load(library.absolutePath, Bindings::class.java)
+			val bindings: Bindings = try {
+				synchronized(loadLock) {
+					if (primaryPath == null) {
+						pendingPrimaryLookup = SymbolLookup.libraryLookup(library.toPath(), Arena.global())
+						val primary = PrimaryBindings
+						primaryPath = canonical
+						primary
+					} else if (primaryPath == canonical) {
+						PrimaryBindings
+					} else {
+						extraLibraries.computeIfAbsent(canonical) {
+							InstanceBindings(SymbolLookup.libraryLookup(library.toPath(), Arena.global()))
+						}
+					}
 				}
+			} catch (_: UnsatisfiedLinkError) {
+				return null
 			}
 			val runtime = P2lRuntime(bindings)
 			val abi = try {
@@ -364,111 +752,6 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 				return null
 			}
 			return runtime.takeIf { (abi ushr 16) == ABI_MAJOR && (abi and 0xffff) >= ABI_MINOR }
-		}
-
-		private object DirectBindingsAdapter : Bindings {
-			override fun p2l_rig_load(bytes: ByteArray, len: Long, error: ByteArray, errorCapacity: Long): Pointer? =
-				DirectNative.p2l_rig_load(bytes, len, error, errorCapacity)
-			override fun p2l_rig_free(rig: Pointer): Unit = DirectNative.p2l_rig_free(rig)
-			override fun p2l_model_load(bytes: ByteArray, len: Long, flags: Int, error: ByteArray, errorCapacity: Long): Pointer? =
-				DirectNative.p2l_model_load(bytes, len, flags, error, errorCapacity)
-			override fun p2l_model_free(model: Pointer): Unit = DirectNative.p2l_model_free(model)
-			override fun p2l_rig_create(model: Pointer, error: ByteArray, errorCapacity: Long): Pointer? =
-				DirectNative.p2l_rig_create(model, error, errorCapacity)
-			override fun p2l_rig_failure(rig: Pointer): String? = DirectNative.p2l_rig_failure(rig)
-			override fun p2l_version(): String = DirectNative.p2l_version()
-			override fun p2l_abi_version(): Int = DirectNative.p2l_abi_version()
-			override fun p2l_parameter_count(rig: Pointer): Int = DirectNative.p2l_parameter_count(rig)
-			override fun p2l_parameter_id(rig: Pointer, index: Int): String? = DirectNative.p2l_parameter_id(rig, index)
-			override fun p2l_parameter_values(rig: Pointer): Pointer = DirectNative.p2l_parameter_values(rig)
-			override fun p2l_evaluate(rig: Pointer): Unit = DirectNative.p2l_evaluate(rig)
-			override fun p2l_update(rig: Pointer, dt: Float): Unit = DirectNative.p2l_update(rig, dt)
-			override fun p2l_update_stages(rig: Pointer, dt: Float, stages: Int): Unit = DirectNative.p2l_update_stages(rig, dt, stages)
-			override fun p2l_physics_reset(rig: Pointer): Unit = DirectNative.p2l_physics_reset(rig)
-			override fun p2l_clip_count(rig: Pointer): Int = DirectNative.p2l_clip_count(rig)
-			override fun p2l_clip_id(rig: Pointer, index: Int): String? = DirectNative.p2l_clip_id(rig, index)
-			override fun p2l_play(rig: Pointer, index: Int): Unit = DirectNative.p2l_play(rig, index)
-			override fun p2l_mesh_count(rig: Pointer): Int = DirectNative.p2l_mesh_count(rig)
-			override fun p2l_mesh_id(rig: Pointer, index: Int): String? = DirectNative.p2l_mesh_id(rig, index)
-			override fun p2l_mesh_vertex_count(rig: Pointer, index: Int): Int = DirectNative.p2l_mesh_vertex_count(rig, index)
-			override fun p2l_mesh_vertices(rig: Pointer, index: Int): Pointer? = DirectNative.p2l_mesh_vertices(rig, index)
-			override fun p2l_mesh_opacity(rig: Pointer, index: Int): Float = DirectNative.p2l_mesh_opacity(rig, index)
-			override fun p2l_mesh_draw_order(rig: Pointer, index: Int): Float = DirectNative.p2l_mesh_draw_order(rig, index)
-			override fun p2l_render_order(rig: Pointer, out: IntArray?, capacity: Int): Int = DirectNative.p2l_render_order(rig, out, capacity)
-			override fun p2l_canvas(rig: Pointer, width: FloatArray, height: FloatArray): Unit = DirectNative.p2l_canvas(rig, width, height)
-			override fun p2l_parameter_range(rig: Pointer, index: Int, min: FloatArray?, max: FloatArray?, defaultValue: FloatArray?): Byte =
-				DirectNative.p2l_parameter_range(rig, index, min, max, defaultValue)
-			override fun p2l_parameter_current(rig: Pointer): Pointer? = DirectNative.p2l_parameter_current(rig)
-			override fun p2l_behaviors(rig: Pointer, flags: Int): Unit = DirectNative.p2l_behaviors(rig, flags)
-			override fun p2l_mesh_uvs(rig: Pointer, index: Int): Pointer? = DirectNative.p2l_mesh_uvs(rig, index)
-			override fun p2l_mesh_indices(rig: Pointer, index: Int, count: IntArray): Pointer? = DirectNative.p2l_mesh_indices(rig, index, count)
-			override fun p2l_mesh_texture(rig: Pointer, index: Int): Int = DirectNative.p2l_mesh_texture(rig, index)
-			override fun p2l_mesh_blend(rig: Pointer, index: Int, culling: ByteArray): Int = DirectNative.p2l_mesh_blend(rig, index, culling)
-			override fun p2l_mesh_masks(rig: Pointer, index: Int, out: IntArray?, capacity: Int, inverted: ByteArray?): Int =
-				DirectNative.p2l_mesh_masks(rig, index, out, capacity, inverted)
-			override fun p2l_mesh_colors(rig: Pointer, index: Int, multiply: FloatArray, screen: FloatArray): Unit =
-				DirectNative.p2l_mesh_colors(rig, index, multiply, screen)
-			override fun p2l_mesh_alpha_blend(rig: Pointer, index: Int): Int = DirectNative.p2l_mesh_alpha_blend(rig, index)
-			override fun p2l_render_commands(rig: Pointer, out: IntArray?, capacity: Int): Int = DirectNative.p2l_render_commands(rig, out, capacity)
-			override fun p2l_part_count(rig: Pointer): Int = DirectNative.p2l_part_count(rig)
-			override fun p2l_part_id(rig: Pointer, index: Int): String? = DirectNative.p2l_part_id(rig, index)
-			override fun p2l_part_group(rig: Pointer, index: Int, blend: IntArray?, alphaBlend: IntArray?, invertMask: ByteArray?): Int =
-				DirectNative.p2l_part_group(rig, index, blend, alphaBlend, invertMask)
-			override fun p2l_part_masks(rig: Pointer, index: Int, out: IntArray?, capacity: Int): Int = DirectNative.p2l_part_masks(rig, index, out, capacity)
-			override fun p2l_part_composite(rig: Pointer, index: Int, opacity: FloatArray?, multiply: FloatArray?, screen: FloatArray?): Byte =
-				DirectNative.p2l_part_composite(rig, index, opacity, multiply, screen)
-			override fun p2l_advanced_available(rig: Pointer): Int = DirectNative.p2l_advanced_available(rig)
-			override fun p2l_set_advanced(rig: Pointer, features: Int): Int = DirectNative.p2l_set_advanced(rig, features)
-			override fun p2l_sim_reset(rig: Pointer): Unit = DirectNative.p2l_sim_reset(rig)
-		}
-
-		@Suppress("FunctionName", "LocalVariableName")
-		private object DirectNative {
-			@JvmStatic external fun p2l_rig_load(bytes: ByteArray, len: Long, error: ByteArray, errorCapacity: Long): Pointer?
-			@JvmStatic external fun p2l_rig_free(rig: Pointer)
-			@JvmStatic external fun p2l_model_load(bytes: ByteArray, len: Long, flags: Int, error: ByteArray, errorCapacity: Long): Pointer?
-			@JvmStatic external fun p2l_model_free(model: Pointer)
-			@JvmStatic external fun p2l_rig_create(model: Pointer, error: ByteArray, errorCapacity: Long): Pointer?
-			@JvmStatic external fun p2l_rig_failure(rig: Pointer): String?
-			@JvmStatic external fun p2l_version(): String
-			@JvmStatic external fun p2l_abi_version(): Int
-			@JvmStatic external fun p2l_parameter_count(rig: Pointer): Int
-			@JvmStatic external fun p2l_parameter_id(rig: Pointer, index: Int): String?
-			@JvmStatic external fun p2l_parameter_values(rig: Pointer): Pointer
-			@JvmStatic external fun p2l_evaluate(rig: Pointer)
-			@JvmStatic external fun p2l_update(rig: Pointer, dt: Float)
-			@JvmStatic external fun p2l_update_stages(rig: Pointer, dt: Float, stages: Int)
-			@JvmStatic external fun p2l_physics_reset(rig: Pointer)
-			@JvmStatic external fun p2l_clip_count(rig: Pointer): Int
-			@JvmStatic external fun p2l_clip_id(rig: Pointer, index: Int): String?
-			@JvmStatic external fun p2l_play(rig: Pointer, index: Int)
-			@JvmStatic external fun p2l_mesh_count(rig: Pointer): Int
-			@JvmStatic external fun p2l_mesh_id(rig: Pointer, index: Int): String?
-			@JvmStatic external fun p2l_mesh_vertex_count(rig: Pointer, index: Int): Int
-			@JvmStatic external fun p2l_mesh_vertices(rig: Pointer, index: Int): Pointer?
-			@JvmStatic external fun p2l_mesh_opacity(rig: Pointer, index: Int): Float
-			@JvmStatic external fun p2l_mesh_draw_order(rig: Pointer, index: Int): Float
-			@JvmStatic external fun p2l_render_order(rig: Pointer, out: IntArray?, capacity: Int): Int
-			@JvmStatic external fun p2l_canvas(rig: Pointer, width: FloatArray, height: FloatArray)
-			@JvmStatic external fun p2l_parameter_range(rig: Pointer, index: Int, min: FloatArray?, max: FloatArray?, defaultValue: FloatArray?): Byte
-			@JvmStatic external fun p2l_parameter_current(rig: Pointer): Pointer?
-			@JvmStatic external fun p2l_behaviors(rig: Pointer, flags: Int)
-			@JvmStatic external fun p2l_mesh_uvs(rig: Pointer, index: Int): Pointer?
-			@JvmStatic external fun p2l_mesh_indices(rig: Pointer, index: Int, count: IntArray): Pointer?
-			@JvmStatic external fun p2l_mesh_texture(rig: Pointer, index: Int): Int
-			@JvmStatic external fun p2l_mesh_blend(rig: Pointer, index: Int, culling: ByteArray): Int
-			@JvmStatic external fun p2l_mesh_masks(rig: Pointer, index: Int, out: IntArray?, capacity: Int, inverted: ByteArray?): Int
-			@JvmStatic external fun p2l_mesh_colors(rig: Pointer, index: Int, multiply: FloatArray, screen: FloatArray)
-			@JvmStatic external fun p2l_mesh_alpha_blend(rig: Pointer, index: Int): Int
-			@JvmStatic external fun p2l_render_commands(rig: Pointer, out: IntArray?, capacity: Int): Int
-			@JvmStatic external fun p2l_part_count(rig: Pointer): Int
-			@JvmStatic external fun p2l_part_id(rig: Pointer, index: Int): String?
-			@JvmStatic external fun p2l_part_group(rig: Pointer, index: Int, blend: IntArray?, alphaBlend: IntArray?, invertMask: ByteArray?): Int
-			@JvmStatic external fun p2l_part_masks(rig: Pointer, index: Int, out: IntArray?, capacity: Int): Int
-			@JvmStatic external fun p2l_part_composite(rig: Pointer, index: Int, opacity: FloatArray?, multiply: FloatArray?, screen: FloatArray?): Byte
-			@JvmStatic external fun p2l_advanced_available(rig: Pointer): Int
-			@JvmStatic external fun p2l_set_advanced(rig: Pointer, features: Int): Int
-			@JvmStatic external fun p2l_sim_reset(rig: Pointer)
 		}
 
 		private val encoder: RuntimeRigEncoder? by lazy {

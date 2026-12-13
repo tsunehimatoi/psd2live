@@ -1,15 +1,17 @@
 package io.github.psd2live.tools
 
-import com.sun.jna.Library
-import com.sun.jna.Memory
-import com.sun.jna.Native
-import com.sun.jna.Pointer
 import io.github.psd2live.document.Bounds
 import io.github.psd2live.core.PSD2LivePipeline
 import io.github.psd2live.core.encodeCubismPreviewBundle
 import java.awt.RenderingHints
 import java.awt.image.BufferedImage
 import java.io.File
+import java.lang.foreign.Arena
+import java.lang.foreign.FunctionDescriptor
+import java.lang.foreign.Linker
+import java.lang.foreign.MemorySegment
+import java.lang.foreign.SymbolLookup
+import java.lang.foreign.ValueLayout
 import kotlin.test.Test
 
 /**
@@ -21,13 +23,33 @@ import kotlin.test.Test
  * Writes build/tools/cubism-parity/<sample>-<view>.png: per pose, PSD2Live on the left, Cubism on the right. Windows only.
  */
 class CubismParityTool {
-	interface Renderer : Library {
-		fun Live2D_InitOffscreen(): Int
-		fun Live2D_CreateModelFromMemory(bundle: ByteArray, size: Long): Pointer?
-		fun Live2D_SetParameterValue(handle: Pointer, parameterId: String, value: Float)
-		fun Live2D_RefreshModel(handle: Pointer)
-		fun Live2D_RenderToRgba(handle: Pointer, width: Int, height: Int, scale: Float, offsetX: Float, offsetY: Float, out: Pointer): Int
-		fun Live2D_GetLastError(): Pointer?
+	private class Renderer(private val lookup: SymbolLookup) {
+		private val linker = Linker.nativeLinker()
+		private fun downcall(name: String, descriptor: FunctionDescriptor) =
+			linker.downcallHandle(lookup.find(name).orElseThrow { UnsatisfiedLinkError(name) }, descriptor)
+
+		private val initOffscreen = downcall("Live2D_InitOffscreen", FunctionDescriptor.of(ValueLayout.JAVA_INT))
+		private val createModelFromMemory = downcall("Live2D_CreateModelFromMemory", FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG))
+		private val setParameterValue = downcall("Live2D_SetParameterValue", FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_FLOAT))
+		private val refreshModel = downcall("Live2D_RefreshModel", FunctionDescriptor.ofVoid(ValueLayout.ADDRESS))
+		private val renderToRgba = downcall("Live2D_RenderToRgba", FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.ADDRESS))
+		private val getLastError = downcall("Live2D_GetLastError", FunctionDescriptor.of(ValueLayout.ADDRESS))
+
+		fun Live2D_InitOffscreen(): Int = initOffscreen.invokeExact() as Int
+		fun Live2D_CreateModelFromMemory(bundle: ByteArray, size: Long): MemorySegment? = Arena.ofConfined().use { arena ->
+			(createModelFromMemory.invokeExact(arena.allocateFrom(ValueLayout.JAVA_BYTE, *bundle), size) as MemorySegment).takeUnless { it == MemorySegment.NULL }
+		}
+		fun Live2D_SetParameterValue(handle: MemorySegment, parameterId: String, value: Float) {
+			Arena.ofConfined().use { arena ->
+				setParameterValue.invokeExact(handle, arena.allocateFrom(parameterId), value)
+				Unit
+			}
+		}
+		fun Live2D_RefreshModel(handle: MemorySegment) { refreshModel.invokeExact(handle) }
+		fun Live2D_RenderToRgba(handle: MemorySegment, width: Int, height: Int, scale: Float, offsetX: Float, offsetY: Float, out: MemorySegment): Int =
+			renderToRgba.invokeExact(handle, width, height, scale, offsetX, offsetY, out) as Int
+		fun Live2D_GetLastError(): String? = (getLastError.invokeExact() as MemorySegment)
+			.takeUnless { it == MemorySegment.NULL }?.reinterpret(Long.MAX_VALUE)?.getString(0, Charsets.UTF_8)
 	}
 
 	@Test fun poses() {
@@ -48,8 +70,8 @@ class CubismParityTool {
 			else -> built
 		}
 		val dll = File("src/main/resources/cubism/windows-x86_64/live2d_renderer.dll").absoluteFile
-		val native = Native.load(dll.path, Renderer::class.java)
-		fun failure(what: String) = native.Live2D_GetLastError()?.getString(0) ?: what
+		val native = Renderer(SymbolLookup.libraryLookup(dll.toPath(), Arena.global()))
+		fun failure(what: String) = native.Live2D_GetLastError() ?: what
 		check(native.Live2D_InitOffscreen() != 0) { failure("init") }
 		val bytes = encodeCubismPreviewBundle(preview.runtimeBundle)
 		val handle = native.Live2D_CreateModelFromMemory(bytes, bytes.size.toLong()) ?: error(failure("model"))
@@ -78,13 +100,14 @@ class CubismParityTool {
 		// Cubism draws the whole canvas; a close view is cut from a large frame.
 		val width = 4096
 		val height = (width * canvas.height / canvas.width).toInt()
-		val buffer = Memory(width.toLong() * height * 4)
 		val frames = views.associate { it.first to ArrayList<Pair<String, BufferedImage>>() }
-		for ((name, pose) in poses) {
-			for ((id, default) in defaults) native.Live2D_SetParameterValue(handle, id, pose[id] ?: default)
-			native.Live2D_RefreshModel(handle)
-			check(native.Live2D_RenderToRgba(handle, width, height, 1f, 0f, 0f, buffer) != 0) { failure("render") }
-			val raw = buffer.getByteArray(0, width * height * 4)
+		Arena.ofConfined().use { arena ->
+			val buffer = arena.allocate(width.toLong() * height * 4)
+			for ((name, pose) in poses) {
+				for ((id, default) in defaults) native.Live2D_SetParameterValue(handle, id, pose[id] ?: default)
+				native.Live2D_RefreshModel(handle)
+				check(native.Live2D_RenderToRgba(handle, width, height, 1f, 0f, 0f, buffer) != 0) { failure("render") }
+				val raw = buffer.toArray(ValueLayout.JAVA_BYTE)
 			val ints = IntArray(width * height) { i ->
 				val r = raw[i * 4].toInt() and 255; val g = raw[i * 4 + 1].toInt() and 255; val b = raw[i * 4 + 2].toInt() and 255; val a = raw[i * 4 + 3].toInt() and 255
 				(a shl 24) or (r shl 16) or (g shl 8) or b
@@ -104,6 +127,7 @@ class CubismParityTool {
 				}
 				frames.getValue(view) += "$name · PSD2Live" to mine
 				frames.getValue(view) += "$name · Cubism" to scaled
+				}
 			}
 		}
 		for ((view, list) in frames) sheet(list, File(output("cubism-parity"), "${sample.name}${if (legacy) "-legacy" else ""}-$view.png"), columns = 6)

@@ -11,9 +11,9 @@
 
 ## 1. 환경 준비
 
-- **JDK 21**: Windows에서는 시스템 창 프레임(최대화, 스냅, 테두리 크기 조절)을 유지하면서 앱이 제목 표시줄을 그릴 수 있는 **JetBrains Runtime(JBR) 21**을 권장합니다. 다른 JDK 21로도 빌드·테스트·실행할 수 있습니다.
-  - Windows 패키징(`createDistributable`, `packageExe`)은 기본적으로 JBR 21 SDK와 Windows SDK의 `mt.exe`를 요구합니다. 비-JBR로 패키징하려면 `-Ppsd2live.allowNonJbr=true`를 추가하세요.
-  - macOS의 `packageDmg`는 Swift 래퍼로 시스템 창 프레임을 유지하며 Gradle을 실행하는 임의의 JDK 21로 빌드할 수 있습니다.
+- **JDK 25**: Windows에서는 시스템 창 프레임(최대화, 스냅, 테두리 크기 조절)을 유지하면서 앱이 제목 표시줄을 그릴 수 있는 **JetBrains Runtime(JBR) 25**을 권장합니다. 다른 JDK 25로도 빌드·테스트·실행할 수 있습니다.
+  - Windows 패키징(`createDistributable`, `packageExe`)은 기본적으로 JBR 25 SDK와 Windows SDK의 `mt.exe`를 요구합니다. 비-JBR로 패키징하려면 `-Ppsd2live.allowNonJbr=true`를 추가하세요.
+  - macOS의 `packageDmg`는 Swift 래퍼로 시스템 창 프레임을 유지하며 Gradle을 실행하는 임의의 JDK 25로 빌드할 수 있습니다.
 - **Gradle**: 저장소 내장 Wrapper를 사용합니다. Windows는 `.\gradlew.bat`, Linux / macOS는 `./gradlew`(이하 `./gradlew`로 통일).
 - **선택 구성 요소**:
   - **Cubism SDK**: 빌드 필수 조건이 아니며 기본으로 내장 렌더러를 사용합니다. 네이티브 미리보기 설정은 [Cubism Native 미리보기](CUBISM_SDK_SETUP.md)를 참고하세요.

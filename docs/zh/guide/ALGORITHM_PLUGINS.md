@@ -40,7 +40,7 @@
 
 ## 2. 从模板编写第一个插件
 
-使用内置 MCP 开发工具可快速生成、构建并热更新 Kotlin 插件（需在本机安装 JDK 21 与 Gradle；若提示缺少 Gradle，可设置环境变量 `PSD2LIVE_GRADLE_BIN` 后重启应用）。
+使用内置 MCP 开发工具可快速生成、构建并热更新 Kotlin 插件（需在本机安装 JDK 25 与 Gradle；若提示缺少 Gradle，可设置环境变量 `PSD2LIVE_GRADLE_BIN` 后重启应用）。
 
 1. 在 **设置 → MCP** 获取本机连接信息，并按 [MCP 接口](../agent/MCP_AUTHORING.md) 配置 `tools/mcp_proxy.py`。
 2. 查看环境并生成插件模板（将路径替换为本机不存在或为空的绝对目录）：

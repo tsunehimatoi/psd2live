@@ -105,16 +105,20 @@ class ExportTargetsScenario {
 internal fun cubismCoreAccepts(studio: Studio, moc3: Path) {
 	val library = System.getenv("PSD2LIVE_TEST_CUBISM_CORE")?.takeIf { it.isNotBlank() }
 		?: return println("Cubism Core: PSD2LIVE_TEST_CUBISM_CORE is not set; the moc3 was not checked by the Core")
-	val core = com.sun.jna.Native.load(library, CubismCore::class.java)
+	val lookup = java.lang.foreign.SymbolLookup.libraryLookup(Path.of(library), java.lang.foreign.Arena.global())
+	val consistency = java.lang.foreign.Linker.nativeLinker().downcallHandle(
+		lookup.find("csmHasMocConsistency").orElseThrow(),
+		java.lang.foreign.FunctionDescriptor.of(
+			java.lang.foreign.ValueLayout.JAVA_INT,
+			java.lang.foreign.ValueLayout.ADDRESS,
+			java.lang.foreign.ValueLayout.JAVA_INT,
+		),
+	)
 	val bytes = Files.readAllBytes(moc3)
 	// The Core reads a moc aligned to 64 bytes.
-	com.sun.jna.Memory(bytes.size.toLong() + 63).use { memory ->
-		val aligned = memory.share((64 - com.sun.jna.Pointer.nativeValue(memory) % 64) % 64)
-		aligned.write(0, bytes, 0, bytes.size)
-		studio.expect("Cubism Core", core.csmHasMocConsistency(aligned, bytes.size) == 1) { "the official Cubism Core rejects ${moc3.fileName}" }
+	java.lang.foreign.Arena.ofConfined().use { arena ->
+		val aligned = arena.allocate(bytes.size.toLong(), 64L)
+		java.lang.foreign.MemorySegment.copy(bytes, 0, aligned, java.lang.foreign.ValueLayout.JAVA_BYTE, 0, bytes.size)
+		studio.expect("Cubism Core", (consistency.invokeExact(aligned, bytes.size) as Int) == 1) { "the official Cubism Core rejects ${moc3.fileName}" }
 	}
-}
-
-internal interface CubismCore : com.sun.jna.Library {
-	fun csmHasMocConsistency(moc: com.sun.jna.Pointer, size: Int): Int
 }

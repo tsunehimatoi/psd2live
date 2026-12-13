@@ -1,6 +1,7 @@
 package io.github.psd2live.core
 
-import com.sun.jna.Pointer
+import java.lang.foreign.MemorySegment
+import java.lang.foreign.ValueLayout
 import io.github.psd2live.format.compile.ExportOptions
 import io.github.psd2live.format.model.Canvas
 import io.github.psd2live.format.model.RigIR
@@ -33,12 +34,12 @@ class CubismParameterIdsTest {
         val native = Proxy.newProxyInstance(CubismNativeApi::class.java.classLoader, arrayOf(CubismNativeApi::class.java)) { _, method, args ->
             when (method.name) {
                 "Live2D_InitOffscreen" -> 1
-                "Live2D_CreateModelFromMemory" -> Pointer(1)
+                "Live2D_CreateModelFromMemory" -> MemorySegment.ofAddress(1L)
                 "Live2D_SetParameterValue" -> { values[args[1] as String] = args[2] as Float; null }
                 "Live2D_GetParameterCount" -> ids.size
                 "Live2D_CopyParameterValues" -> {
-                    val output = args[1] as Pointer
-                    ids.forEachIndexed { index, id -> output.setFloat(index * 4L, values[names.getValue(id)] ?: 0f) }
+                    val output = args[1] as MemorySegment
+                    ids.forEachIndexed { index, id -> output.set(ValueLayout.JAVA_FLOAT, index * 4L, values[names.getValue(id)] ?: 0f) }
                     ids.size
                 }
                 else -> null

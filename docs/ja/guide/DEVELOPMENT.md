@@ -11,9 +11,9 @@
 
 ## 1. 環境準備
 
-- **JDK 21**：Windows では **JetBrains Runtime（JBR）21** の使用を推奨します（最大化・スナップ・端ドラッグのリサイズなど標準ウィンドウ枠を保ちつつ独自タイトルバーを描画できるため）。他の JDK 21 でもビルド・テスト・実行は可能です。
-  - Windows パッケージング（`createDistributable`、`packageExe`）は既定で JBR 21 SDK と Windows SDK の `mt.exe` を要求します。非 JBR でパッケージ化する場合は `-Ppsd2live.allowNonJbr=true` を付けてください。
-  - macOS の `packageDmg` は Swift シェルでシステムウィンドウ枠を保持するため、Gradle を実行できる任意の JDK 21 でビルドできます。
+- **JDK 25**：Windows では **JetBrains Runtime（JBR）25** の使用を推奨します（最大化・スナップ・端ドラッグのリサイズなど標準ウィンドウ枠を保ちつつ独自タイトルバーを描画できるため）。他の JDK 25 でもビルド・テスト・実行は可能です。
+  - Windows パッケージング（`createDistributable`、`packageExe`）は既定で JBR 25 SDK と Windows SDK の `mt.exe` を要求します。非 JBR でパッケージ化する場合は `-Ppsd2live.allowNonJbr=true` を付けてください。
+  - macOS の `packageDmg` は Swift シェルでシステムウィンドウ枠を保持するため、Gradle を実行できる任意の JDK 25 でビルドできます。
 - **Gradle**：リポジトリ同梱の Wrapper を使用します。Windows は `.\gradlew.bat`、Linux / macOS は `./gradlew` を実行してください（以下 `./gradlew` に統一）。
 - **任意コンポーネント**：
   - **Cubism SDK**：ビルド前提ではありません（既定は組み込みレンダリング）。ネイティブプレビュー設定は [Cubism Native プレビュー](CUBISM_SDK_SETUP.md) を参照してください。

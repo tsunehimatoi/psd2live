@@ -40,7 +40,7 @@ Open **Settings → Algorithm Plugins**. Three sources are supported:
 
 ## 2. Writing Your First Plugin from a Template
 
-The built-in MCP dev tools let you scaffold, build, and hot-reload Kotlin plugins quickly (requires JDK 21 and Gradle installed locally; if Gradle is not detected, set the `PSD2LIVE_GRADLE_BIN` environment variable and restart the app).
+The built-in MCP dev tools let you scaffold, build, and hot-reload Kotlin plugins quickly (requires JDK 25 and Gradle installed locally; if Gradle is not detected, set the `PSD2LIVE_GRADLE_BIN` environment variable and restart the app).
 
 1. Get the local connection details from **Settings → MCP** and configure `tools/mcp_proxy.py` as described in [MCP Interface](../agent/MCP_AUTHORING.md).
 2. Inspect the dev contract and scaffold a plugin template (replace the path with a non-existent or empty absolute directory):

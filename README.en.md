@@ -227,7 +227,7 @@ Multiple edits can be committed atomically with `workspace_apply_edits`, or dry-
 
 ## Build from Source
 
-Requires JDK 21 (Windows release packages use JetBrains Runtime 21; see [Development & CLI](docs/en/guide/DEVELOPMENT.md)) and uses the bundled Gradle Wrapper. When Rust (`cargo`, `rustc` 1.87+) is installed, the Rust runtime is built automatically; without `cargo`, the build falls back to the built-in evaluator. On macOS 13+, run `./gradlew packageDmg` to build a DMG with a bundled runtime.
+Requires JDK 25 (Windows release packages use JetBrains Runtime 25; see [Development & CLI](docs/en/guide/DEVELOPMENT.md)) and uses the bundled Gradle Wrapper. When Rust (`cargo`, `rustc` 1.87+) is installed, the Rust runtime is built automatically; without `cargo`, the build falls back to the built-in evaluator. On macOS 13+, run `./gradlew packageDmg` to build a DMG with a bundled runtime.
 
 ```bash
 # Launch the GUI (Windows: .\gradlew.bat run or run-gui.bat)

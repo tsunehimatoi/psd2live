@@ -11,9 +11,9 @@ This page is for running from source, using the CLI, or contributing code. Relea
 
 ## 1. Environment Setup
 
-- **JDK 21**: On Windows, **JetBrains Runtime (JBR) 21** is recommended so the custom-drawn title bar keeps native window framing (maximize, snap, edge resize). Any JDK 21 works for building, testing, and running.
-  - Windows packaging (`createDistributable`, `packageExe`) expects JBR 21 SDK and Windows SDK `mt.exe` by default; pass `-Ppsd2live.allowNonJbr=true` to package with a non-JBR JDK.
-  - macOS `packageDmg` uses a Swift wrapper for native window framing and works with any JDK 21 running Gradle.
+- **JDK 25**: On Windows, **JetBrains Runtime (JBR) 25** is recommended so the custom-drawn title bar keeps native window framing (maximize, snap, edge resize). Any JDK 25 works for building, testing, and running.
+  - Windows packaging (`createDistributable`, `packageExe`) expects JBR 25 SDK and Windows SDK `mt.exe` by default; pass `-Ppsd2live.allowNonJbr=true` to package with a non-JBR JDK.
+  - macOS `packageDmg` uses a Swift wrapper for native window framing and works with any JDK 25 running Gradle.
 - **Gradle**: Use the bundled wrapper—`.\gradlew.bat` on Windows, `./gradlew` on Linux/macOS (written `./gradlew` below).
 - **Optional Components**:
   - **Cubism SDK**: Not required to build; built-in rendering is used by default. See [Cubism Native Preview](CUBISM_SDK_SETUP.md) for native preview setup.

@@ -227,7 +227,7 @@ PSD2Live는 Cubism Editor나 SDK 없이 실행되지만 Cubism 형식과 호환�
 
 ## 소스에서 빌드
 
-JDK 21이 필요하며(Windows 배포판은 JetBrains Runtime 21 사용, [개발과 명령줄](docs/ko/guide/DEVELOPMENT.md) 참조), Gradle은 저장소 내장 Wrapper를 사용합니다. Rust(cargo, rustc 1.87 이상)가 설치되어 있으면 Rust 런타임도 함께 빌드되며, cargo가 없으면 내장 평가기로 폴백합니다. macOS 13 이상에서는 `./gradlew packageDmg`로 런타임 포함 DMG를 만듭니다.
+JDK 25이 필요하며(Windows 배포판은 JetBrains Runtime 25 사용, [개발과 명령줄](docs/ko/guide/DEVELOPMENT.md) 참조), Gradle은 저장소 내장 Wrapper를 사용합니다. Rust(cargo, rustc 1.87 이상)가 설치되어 있으면 Rust 런타임도 함께 빌드되며, cargo가 없으면 내장 평가기로 폴백합니다. macOS 13 이상에서는 `./gradlew packageDmg`로 런타임 포함 DMG를 만듭니다.
 
 ```bash
 # GUI 실행 (Windows: .\gradlew.bat run 또는 run-gui.bat)

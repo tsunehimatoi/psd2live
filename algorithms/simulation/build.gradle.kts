@@ -5,7 +5,7 @@ import java.security.MessageDigest
 plugins { `java-library`; kotlin("jvm") }
 group = "io.github.psd2live.algorithms"
 version = "1.0.14"
-kotlin { jvmToolchain(21) }
+kotlin { jvmToolchain(25) }
 java { withSourcesJar() }
 dependencies {
     api(project(":algorithm-api"))

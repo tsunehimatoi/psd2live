@@ -40,7 +40,7 @@ jobs:
       - name: Test MCP script client (no server)
         run: python -m unittest discover -s tools -p 'test_*.py'
 
-      - name: Set up JDK 21 (JetBrains Runtime)
+      - name: Set up JDK 25 (JetBrains Runtime)
         uses: ./.github/actions/setup-jbr
 
       - name: Cache Gradle

@@ -41,7 +41,7 @@ class PluginDevScaffoldAndBuildTest {
         val sdkDir = tempDir.resolve("sdk")
         PluginDevContracts.stageSdkDirectory(sdkDir)
         val env = PluginDevContracts.environmentCheck(sdkDir = sdkDir, stageSdkIfMissing = false)
-        assertTrue(env.jdkOk, "Expected JDK 21+, got ${env.jdkVersion}")
+        assertTrue(env.jdkOk, "Expected JDK 25+, got ${env.jdkVersion}")
         assertTrue(env.sdkReady, "Expected staged SDK jars in $sdkDir, missing=${env.missing}")
         assertTrue(env.sdkJars.any { it.contains("algorithm-api") })
         assertTrue(env.sdkJars.any { it.contains("algorithm-worker") })

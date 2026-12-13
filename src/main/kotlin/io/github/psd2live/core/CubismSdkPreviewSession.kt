@@ -1,10 +1,12 @@
 package io.github.psd2live.core
 
-import com.sun.jna.Library
-import com.sun.jna.Memory
-import com.sun.jna.Native
-import com.sun.jna.NativeLibrary
-import com.sun.jna.Pointer
+import java.lang.foreign.Arena
+import java.lang.foreign.FunctionDescriptor
+import java.lang.foreign.Linker
+import java.lang.foreign.MemorySegment
+import java.lang.foreign.SymbolLookup
+import java.lang.foreign.ValueLayout
+import java.lang.invoke.MethodHandle
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -25,28 +27,112 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /** The native preview bridge (`native/live2d_renderer`); a test can stand in for it. */
-internal interface CubismNativeApi : Library {
+internal interface CubismNativeApi {
 	/** Initializes the framework on the context current on the calling thread; only with [CubismNativeBinding.drawCurrent]. */
 	fun Live2D_Init(): Int
 	fun Live2D_InitOffscreen(): Int
 	fun Live2D_Shutdown()
-	fun Live2D_CreateModel(modelFilePath: String): Pointer?
+	fun Live2D_CreateModel(modelFilePath: String): MemorySegment?
 	/** Only on libraries with [CubismNativeBinding.memoryModels]; [bundle] is [encodeCubismPreviewBundle]'s. */
-	fun Live2D_CreateModelFromMemory(bundle: ByteArray, size: Long): Pointer?
+	fun Live2D_CreateModelFromMemory(bundle: ByteArray, size: Long): MemorySegment?
 	/** Only on libraries with [CubismNativeBinding.textureReplace]; width and height 0 pass PNG bytes. */
-	fun Live2D_ReplaceTexture(handle: Pointer, index: Int, data: ByteArray, size: Long, width: Int, height: Int): Int
-	fun Live2D_DestroyModel(handle: Pointer)
-	fun Live2D_Update(handle: Pointer, deltaTime: Float)
+	fun Live2D_ReplaceTexture(handle: MemorySegment, index: Int, data: ByteArray, size: Long, width: Int, height: Int): Int
+	fun Live2D_DestroyModel(handle: MemorySegment)
+	fun Live2D_Update(handle: MemorySegment, deltaTime: Float)
 	/** Draws into the framebuffer bound on the current context; only with [CubismNativeBinding.drawCurrent]. */
-	fun Live2D_Draw(handle: Pointer, width: Int, height: Int, scale: Float, offsetX: Float, offsetY: Float)
-	fun Live2D_SetDragging(handle: Pointer, x: Float, y: Float)
-	fun Live2D_StartMotion(handle: Pointer, group: String, index: Int, priority: Int): Int
-	fun Live2D_SetParameterValue(handle: Pointer, parameterId: String, value: Float)
-	fun Live2D_GetParameterValue(handle: Pointer, parameterId: String): Float
-	fun Live2D_RefreshModel(handle: Pointer)
-	fun Live2D_GetParameterCount(handle: Pointer): Int
-	fun Live2D_CopyParameterValues(handle: Pointer, output: Pointer, capacity: Int): Int
-	fun Live2D_GetLastError(): Pointer?
+	fun Live2D_Draw(handle: MemorySegment, width: Int, height: Int, scale: Float, offsetX: Float, offsetY: Float)
+	fun Live2D_SetDragging(handle: MemorySegment, x: Float, y: Float)
+	fun Live2D_StartMotion(handle: MemorySegment, group: String, index: Int, priority: Int): Int
+	fun Live2D_SetParameterValue(handle: MemorySegment, parameterId: String, value: Float)
+	fun Live2D_GetParameterValue(handle: MemorySegment, parameterId: String): Float
+	fun Live2D_RefreshModel(handle: MemorySegment)
+	fun Live2D_GetParameterCount(handle: MemorySegment): Int
+	fun Live2D_CopyParameterValues(handle: MemorySegment, output: MemorySegment, capacity: Int): Int
+	fun Live2D_GetLastError(): MemorySegment?
+}
+
+/** Static-final MethodHandle FFM implementation of [CubismNativeApi] so C2 constant-folds all downcalls. */
+private object FfmCubismNativeApi : CubismNativeApi {
+	@Volatile internal var pendingLookup: SymbolLookup? = null
+	private val lookup: SymbolLookup = checkNotNull(pendingLookup) { "Cubism SymbolLookup not initialized" }
+	private val linker = Linker.nativeLinker()
+	private val cachedStrings = java.util.concurrent.ConcurrentHashMap<String, MemorySegment>()
+
+	private fun cString(value: String): MemorySegment =
+		cachedStrings.computeIfAbsent(value) { Arena.global().allocateFrom(it) }
+
+	private fun required(name: String, descriptor: FunctionDescriptor, vararg options: Linker.Option): MethodHandle =
+		linker.downcallHandle(lookup.find(name).orElseThrow { UnsatisfiedLinkError("Missing Cubism symbol: $name") }, descriptor, *options)
+
+	private fun optional(name: String, descriptor: FunctionDescriptor, vararg options: Linker.Option): MethodHandle? =
+		lookup.find(name).map { linker.downcallHandle(it, descriptor, *options) }.orElse(null)
+
+	private val initHandle = optional("Live2D_Init", FunctionDescriptor.of(ValueLayout.JAVA_INT))
+	private val initOffscreenHandle = required("Live2D_InitOffscreen", FunctionDescriptor.of(ValueLayout.JAVA_INT))
+	private val shutdownHandle = required("Live2D_Shutdown", FunctionDescriptor.ofVoid())
+	private val createModelHandle = required("Live2D_CreateModel", FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS))
+	private val createModelFromMemoryHandle = optional("Live2D_CreateModelFromMemory", FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG))
+	private val replaceTextureHandle = optional("Live2D_ReplaceTexture", FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT))
+	private val destroyModelHandle = required("Live2D_DestroyModel", FunctionDescriptor.ofVoid(ValueLayout.ADDRESS))
+	private val updateHandle = required("Live2D_Update", FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_FLOAT))
+	private val drawHandle = optional("Live2D_Draw", FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT))
+	private val setDraggingHandle = required("Live2D_SetDragging", FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT))
+	private val startMotionHandle = required("Live2D_StartMotion", FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT))
+	private val setParameterValueHandle = required("Live2D_SetParameterValue", FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_FLOAT), Linker.Option.critical(false))
+	private val getParameterValueHandle = required("Live2D_GetParameterValue", FunctionDescriptor.of(ValueLayout.JAVA_FLOAT, ValueLayout.ADDRESS, ValueLayout.ADDRESS), Linker.Option.critical(false))
+	private val refreshModelHandle = required("Live2D_RefreshModel", FunctionDescriptor.ofVoid(ValueLayout.ADDRESS))
+	private val getParameterCountHandle = required("Live2D_GetParameterCount", FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS), Linker.Option.critical(false))
+	private val copyParameterValuesHandle = required("Live2D_CopyParameterValues", FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT), Linker.Option.critical(false))
+	private val getLastErrorHandle = required("Live2D_GetLastError", FunctionDescriptor.of(ValueLayout.ADDRESS), Linker.Option.critical(false))
+
+	override fun Live2D_Init(): Int = (initHandle ?: throw UnsatisfiedLinkError("Live2D_Init")).invokeExact() as Int
+	override fun Live2D_InitOffscreen(): Int = initOffscreenHandle.invokeExact() as Int
+	override fun Live2D_Shutdown() { shutdownHandle.invokeExact() }
+
+	override fun Live2D_CreateModel(modelFilePath: String): MemorySegment? = Arena.ofConfined().use { arena ->
+		(createModelHandle.invokeExact(arena.allocateFrom(modelFilePath)) as MemorySegment).takeUnless { it == MemorySegment.NULL }
+	}
+
+	override fun Live2D_CreateModelFromMemory(bundle: ByteArray, size: Long): MemorySegment? = Arena.ofConfined().use { arena ->
+		val handle = createModelFromMemoryHandle ?: throw UnsatisfiedLinkError("Live2D_CreateModelFromMemory")
+		val data = arena.allocateFrom(ValueLayout.JAVA_BYTE, *bundle)
+		(handle.invokeExact(data, size) as MemorySegment).takeUnless { it == MemorySegment.NULL }
+	}
+
+	override fun Live2D_ReplaceTexture(handle: MemorySegment, index: Int, data: ByteArray, size: Long, width: Int, height: Int): Int =
+		Arena.ofConfined().use { arena ->
+			val fn = replaceTextureHandle ?: throw UnsatisfiedLinkError("Live2D_ReplaceTexture")
+			val buf = arena.allocateFrom(ValueLayout.JAVA_BYTE, *data)
+			fn.invokeExact(handle, index, buf, size, width, height) as Int
+		}
+
+	override fun Live2D_DestroyModel(handle: MemorySegment) { destroyModelHandle.invokeExact(handle) }
+	override fun Live2D_Update(handle: MemorySegment, deltaTime: Float) { updateHandle.invokeExact(handle, deltaTime) }
+
+	override fun Live2D_Draw(handle: MemorySegment, width: Int, height: Int, scale: Float, offsetX: Float, offsetY: Float) {
+		val fn = drawHandle ?: throw UnsatisfiedLinkError("Live2D_Draw")
+		fn.invokeExact(handle, width, height, scale, offsetX, offsetY)
+	}
+
+	override fun Live2D_SetDragging(handle: MemorySegment, x: Float, y: Float) { setDraggingHandle.invokeExact(handle, x, y) }
+
+	override fun Live2D_StartMotion(handle: MemorySegment, group: String, index: Int, priority: Int): Int =
+		startMotionHandle.invokeExact(handle, cString(group), index, priority) as Int
+
+	override fun Live2D_SetParameterValue(handle: MemorySegment, parameterId: String, value: Float) {
+		setParameterValueHandle.invokeExact(handle, cString(parameterId), value)
+	}
+
+	override fun Live2D_GetParameterValue(handle: MemorySegment, parameterId: String): Float =
+		getParameterValueHandle.invokeExact(handle, cString(parameterId)) as Float
+
+	override fun Live2D_RefreshModel(handle: MemorySegment) { refreshModelHandle.invokeExact(handle) }
+	override fun Live2D_GetParameterCount(handle: MemorySegment): Int = getParameterCountHandle.invokeExact(handle) as Int
+	override fun Live2D_CopyParameterValues(handle: MemorySegment, output: MemorySegment, capacity: Int): Int =
+		copyParameterValuesHandle.invokeExact(handle, output, capacity) as Int
+
+	override fun Live2D_GetLastError(): MemorySegment? =
+		(getLastErrorHandle.invokeExact() as MemorySegment).takeUnless { it == MemorySegment.NULL }
 }
 
 /** A loaded bridge and the optional entry points it exports (`size_t` is 64-bit on the supported x86-64 targets). */
@@ -171,12 +257,13 @@ class CubismSdkPreviewSession internal constructor(
 	/** How the session renders, for the log; null until the library is loaded. */
 	@Volatile var renderPath: String? = null
 		private set
-	private var model: Pointer? = null
+	private var model: MemorySegment? = null
 	private var parameterIds: List<ParameterId> = emptyList()
 	private var writtenParameterIds: Map<ParameterId, String> = emptyMap()
-	private var parameterMemory: Memory? = null
+	private var parameterArena: Arena? = null
+	private var parameterMemory: MemorySegment? = null
 	private var parameterMemoryCapacity = 0
-	private class NativeCanvas(var handle: Pointer) {
+	private class NativeCanvas(var handle: MemorySegment) {
         var lastRenderedFrameTimeNanos = 0L
         var previousFrameWasAnimated = false
         var lastPoseRequest: PreviewRenderRequest? = null
@@ -207,10 +294,10 @@ class CubismSdkPreviewSession internal constructor(
         return canvas
     }
 
-    private fun createModel(native: CubismNativeApi, source: ModelSource, failure: String): Pointer = when (source) {
+    private fun createModel(native: CubismNativeApi, source: ModelSource, failure: String): MemorySegment = when (source) {
         is ModelSource.InMemory -> native.Live2D_CreateModelFromMemory(source.bytes, source.bytes.size.toLong())
         is ModelSource.OnDisk -> native.Live2D_CreateModel(source.manifest.toString())
-    } ?: error(nativeError(native, failure))
+    }?.takeUnless { it == MemorySegment.NULL } ?: error(nativeError(native, failure))
 
 	/**
 	 * Follows [bundle] on the native thread. Requests coalesce to the newest one. With the in-memory entry
@@ -336,7 +423,7 @@ class CubismSdkPreviewSession internal constructor(
 		val source = ModelSource.InMemory(encodeCubismPreviewBundle(next.bundle))
 		val known = next.parameters.toSet()
 		val poses = nativeCanvases.mapValues { (_, canvas) -> copyParameterValues(native, canvas.handle) }
-		val created = ArrayList<Pointer>()
+		val created = ArrayList<MemorySegment>()
 		try {
 			val failure = "Cubism Core rejected the exported MOC3 model"
 			val replacements = nativeCanvases.mapValues { createModel(native, source, failure).also(created::add) }
@@ -378,7 +465,7 @@ class CubismSdkPreviewSession internal constructor(
 
 	private fun modelHandles() = nativeCanvases.values.map { it.handle } + listOfNotNull(model)
 
-	private fun destroyModels(native: CubismNativeApi, handles: List<Pointer>) {
+	private fun destroyModels(native: CubismNativeApi, handles: List<MemorySegment>) {
 		finishAll(handles.map { handle -> { native.Live2D_DestroyModel(handle) } })
 	}
 
@@ -658,11 +745,11 @@ class CubismSdkPreviewSession internal constructor(
 		return elapsed
 	}
 
-	private fun applyParameterValues(native: CubismNativeApi, handle: Pointer, values: Map<ParameterId, Float>) {
+	private fun applyParameterValues(native: CubismNativeApi, handle: MemorySegment, values: Map<ParameterId, Float>) {
 		for ((id, value) in values) native.Live2D_SetParameterValue(handle, writtenParameterIds[id] ?: id.raw, value)
 	}
 
-	private fun applyAnimatedVerticalTracking(native: CubismNativeApi, handle: Pointer, y: Float) {
+	private fun applyAnimatedVerticalTracking(native: CubismNativeApi, handle: MemorySegment, y: Float) {
 		if (y == 0f) return
 		for (binding in CUBISM_POINTER_TRACKING_BINDINGS) {
 			val amount = y * binding.yScale
@@ -672,22 +759,29 @@ class CubismSdkPreviewSession internal constructor(
 		}
 	}
 
-	private fun copyParameterValues(native: CubismNativeApi, handle: Pointer): Map<ParameterId, Float> {
+	private var parameterOutputBuffer = FloatArray(0)
+
+	private fun copyParameterValues(native: CubismNativeApi, handle: MemorySegment): Map<ParameterId, Float> {
 		val count = native.Live2D_GetParameterCount(handle).coerceAtLeast(0)
 		if (count == 0) return emptyMap()
 		val outputMemory = ensureParameterMemory(count)
 		val copied = native.Live2D_CopyParameterValues(handle, outputMemory, count).coerceIn(0, count)
-		val output = outputMemory.getFloatArray(0, copied)
-		return buildMap(minOf(copied, parameterIds.size)) {
-			for (index in 0 until minOf(copied, parameterIds.size)) put(parameterIds[index], output[index])
+		if (parameterOutputBuffer.size < copied) parameterOutputBuffer = FloatArray(copied)
+		val output = parameterOutputBuffer
+		if (copied > 0) MemorySegment.copy(outputMemory, ValueLayout.JAVA_FLOAT, 0L, output, 0, copied)
+		val limit = minOf(copied, parameterIds.size)
+		return buildMap(limit) {
+			for (index in 0 until limit) put(parameterIds[index], output[index])
 		}
 	}
 
-	private fun ensureParameterMemory(requiredFloats: Int): Memory {
+	private fun ensureParameterMemory(requiredFloats: Int): MemorySegment {
 		val existing = parameterMemory
 		if (existing != null && parameterMemoryCapacity >= requiredFloats) return existing
 		closeParameterMemory()
-		return Memory(requiredFloats.toLong() * Float.SIZE_BYTES).also {
+		val arena = Arena.ofAuto()
+		return arena.allocate(ValueLayout.JAVA_FLOAT, requiredFloats.toLong()).also {
+			parameterArena = arena
 			parameterMemory = it
 			parameterMemoryCapacity = requiredFloats
 		}
@@ -738,8 +832,11 @@ class CubismSdkPreviewSession internal constructor(
 		}
 	}
 
-	private fun nativeError(native: CubismNativeApi, fallback: String): String =
-		native.Live2D_GetLastError()?.getString(0, Charsets.UTF_8.name()).orEmpty().ifBlank { fallback }
+	private fun nativeError(native: CubismNativeApi, fallback: String): String {
+		val ptr = native.Live2D_GetLastError()
+		if (ptr == null || ptr == MemorySegment.NULL) return fallback
+		return ptr.reinterpret(Long.MAX_VALUE).getString(0, Charsets.UTF_8).ifBlank { fallback }
+	}
 
 	private fun postStatus(status: String?) {
 		if (!closed) SwingUtilities.invokeLater { if (!closed) onStatus(status) }
@@ -831,10 +928,9 @@ class CubismSdkPreviewSession internal constructor(
 	}
 
 	private fun closeParameterMemory() {
-		val memory = parameterMemory
+		parameterArena = null
 		parameterMemory = null
 		parameterMemoryCapacity = 0
-		memory?.close()
 	}
 
 	private object CubismNativeRuntime {
@@ -909,12 +1005,11 @@ class CubismSdkPreviewSession internal constructor(
 
 			val directory = Files.createTempDirectory("psd2live-cubism-5-r5-")
 			for (relative in runtimeFiles()) extract(directory, relative, customDir, platformDir)
-			System.setProperty("jna.library.path", directory.toString())
-			val path = directory.resolve(libraryName).toString()
-			val api = Native.load(path, CubismNativeApi::class.java)
-			// Libraries built before the in-memory entry points keep the file-based reload.
-			val library = NativeLibrary.getInstance(path)
-			fun exports(symbol: String) = runCatching { library.getFunction(symbol) }.isSuccess
+			val libraryPath = directory.resolve(libraryName)
+			val lookup = SymbolLookup.libraryLookup(libraryPath, Arena.global())
+			fun exports(symbol: String) = lookup.find(symbol).isPresent
+			FfmCubismNativeApi.pendingLookup = lookup
+			val api = FfmCubismNativeApi
 			return CubismNativeBinding(
 				api = api,
 				memoryModels = exports("Live2D_CreateModelFromMemory"),

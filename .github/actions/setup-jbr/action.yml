@@ -1,7 +1,7 @@
-name: Set up JetBrains Runtime 21
+name: Set up JetBrains Runtime 25
 description: >-
-  Installs a pinned JBR 21 SDK from JetBrains' download mirror. setup-java's jetbrains distribution resolves the
-  version from GitHub's release list, which intermittently comes back without JBR 21 and fails the job.
+  Installs a pinned JBR 25 SDK from JetBrains' download mirror. setup-java's jetbrains distribution resolves the
+  version from GitHub's release list, which intermittently comes back without JBR 25 and fails the job.
 runs:
   using: composite
   steps:
@@ -9,8 +9,8 @@ runs:
       id: jbr
       shell: bash
       env:
-        JBR_VERSION: 21.0.11
-        JBR_BUILD: b1163.116
+        JBR_VERSION: 25.0.5.1
+        JBR_BUILD: b635.117
       run: |
         case "${RUNNER_OS}-${RUNNER_ARCH}" in
           Linux-X64) platform=linux-x64 ;;
@@ -29,5 +29,5 @@ runs:
       with:
         distribution: jdkfile
         jdkFile: ${{ steps.jbr.outputs.file }}
-        java-version: "21"
+        java-version: "25"
         architecture: ${{ steps.jbr.outputs.arch }}

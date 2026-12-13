@@ -33,12 +33,22 @@ class NativeTitleBar private constructor(private val bar: WindowDecorations.Cust
 	fun forceHitTest(client: Boolean) = bar.forceHitTest(client)
 
 	companion object {
+		/** True when running on JBR 25's native Wayland toolkit (`-Dawt.toolkit.name=WLToolkit`). */
+		val isWaylandToolkit: Boolean by lazy {
+			System.getProperty("awt.toolkit.name").equals("WLToolkit", ignoreCase = true)
+		}
+
 		/** Linux window managers own the opaque window's caption, movement and resize edges, on any JDK. */
 		internal fun useSystemTitleBar(transparent: Boolean, osName: String = System.getProperty("os.name").orEmpty()): Boolean =
 			!transparent && osName.contains("linux", ignoreCase = true)
 
 		/** Whether this runtime gives a frame a custom title bar. */
 		val supported: Boolean by lazy { runCatching { JBR.isWindowDecorationsSupported() }.getOrDefault(false) }
+
+		/** Whether this runtime supports JBR's native rounded window corners manager. */
+		val roundedCornersSupported: Boolean by lazy {
+			runCatching { JBR.isRoundedCornersManagerSupported() }.getOrDefault(false)
+		}
 
 		/**
 		 * Gives [frame] a custom title bar; null when the runtime cannot. The runtime wants a height first: the bar's

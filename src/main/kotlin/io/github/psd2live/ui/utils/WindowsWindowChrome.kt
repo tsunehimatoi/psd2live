@@ -1,13 +1,19 @@
 package io.github.psd2live.ui.utils
 
-import com.sun.jna.Library
-import com.sun.jna.Native
-import com.sun.jna.Pointer
-import com.sun.jna.ptr.IntByReference
+import org.lwjgl.system.jawt.JAWT
+import org.lwjgl.system.jawt.JAWTFunctions
+import org.lwjgl.system.jawt.JAWTWin32DrawingSurfaceInfo
 import java.awt.Color
 import java.awt.Component
 import java.awt.Container
 import java.awt.Window
+import java.lang.foreign.Arena
+import java.lang.foreign.FunctionDescriptor
+import java.lang.foreign.Linker
+import java.lang.foreign.MemorySegment
+import java.lang.foreign.SymbolLookup
+import java.lang.foreign.ValueLayout
+import java.lang.invoke.MethodHandle
 import javax.swing.RootPaneContainer
 
 /**
@@ -26,14 +32,49 @@ internal object WindowsWindowChrome {
 
 	private val isWindows = System.getProperty("os.name").orEmpty().contains("windows", ignoreCase = true)
 
-	@Suppress("FunctionName")
-	private interface DwmApi : Library {
-		fun DwmSetWindowAttribute(hwnd: Pointer, dwAttribute: Int, pvAttribute: IntByReference, cbAttribute: Int): Int
+	private val dwmSetWindowAttribute: MethodHandle? by lazy {
+		if (!isWindows) return@lazy null
+		runCatching {
+			val lookup = SymbolLookup.libraryLookup("dwmapi", Arena.global())
+			val symbol = lookup.find("DwmSetWindowAttribute").orElse(null) ?: return@runCatching null
+			Linker.nativeLinker().downcallHandle(
+				symbol,
+				FunctionDescriptor.of(
+					ValueLayout.JAVA_INT,
+					ValueLayout.ADDRESS,
+					ValueLayout.JAVA_INT,
+					ValueLayout.ADDRESS,
+					ValueLayout.JAVA_INT,
+				),
+			)
+		}.getOrNull()
 	}
 
-	private val dwmapi: DwmApi? by lazy {
-		if (!isWindows) return@lazy null
-		runCatching { Native.load("dwmapi", DwmApi::class.java) }.getOrNull()
+	/** Returns the native Win32 `HWND` for a displayable AWT [window] via JAWT, or `0L` when unavailable. */
+	internal fun hwndOf(window: Window): Long {
+		if (!isWindows || !window.isDisplayable) return 0L
+		return runCatching {
+			JAWT.calloc().use { awt ->
+				awt.version(JAWTFunctions.JAWT_VERSION_1_4)
+				if (!JAWTFunctions.JAWT_GetAWT(awt)) return@use 0L
+				val ds = JAWTFunctions.JAWT_GetDrawingSurface(window, awt.GetDrawingSurface()) ?: return@use 0L
+				try {
+					if ((JAWTFunctions.JAWT_DrawingSurface_Lock(ds, ds.Lock()) and JAWTFunctions.JAWT_LOCK_ERROR) != 0) return@use 0L
+					try {
+						val dsi = JAWTFunctions.JAWT_DrawingSurface_GetDrawingSurfaceInfo(ds, ds.GetDrawingSurfaceInfo()) ?: return@use 0L
+						try {
+							JAWTWin32DrawingSurfaceInfo.create(dsi.platformInfo()).hwnd()
+						} finally {
+							JAWTFunctions.JAWT_DrawingSurface_FreeDrawingSurfaceInfo(dsi, ds.FreeDrawingSurfaceInfo())
+						}
+					} finally {
+						JAWTFunctions.JAWT_DrawingSurface_Unlock(ds, ds.Unlock())
+					}
+				} finally {
+					JAWTFunctions.JAWT_FreeDrawingSurface(ds, awt.FreeDrawingSurface())
+				}
+			}
+		}.getOrDefault(0L)
 	}
 
 	/** Converts `0xAARRGGBB` into Windows `COLORREF` (`0x00BBGGRR`). */
@@ -76,22 +117,23 @@ internal object WindowsWindowChrome {
 		val awtBg = Color(windowBackgroundArgb, false)
 		runCatching { syncSwingBackgrounds(window, awtBg) }
 
-		val api = dwmapi ?: return false
-		val hwnd = runCatching { Native.getWindowPointer(window) }.getOrNull() ?: return false
-		if (Pointer.nativeValue(hwnd) == 0L) return false
+		val setAttr = dwmSetWindowAttribute ?: return false
+		val hwndValue = hwndOf(window)
+		if (hwndValue == 0L) return false
+		val hwnd = MemorySegment.ofAddress(hwndValue)
 
-		val darkVal = IntByReference(if (darkTheme) 1 else 0)
-		runCatching { api.DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, darkVal, 4) }
+		return Arena.ofConfined().use { arena ->
+			val intBuf = arena.allocate(ValueLayout.JAVA_INT)
+			fun setInt(attribute: Int, value: Int): Int {
+				intBuf.set(ValueLayout.JAVA_INT, 0, value)
+				return runCatching { setAttr.invokeExact(hwnd, attribute, intBuf, 4) as Int }.getOrDefault(-1)
+			}
 
-		val captionVal = IntByReference(toColorRef(windowBackgroundArgb))
-		runCatching { api.DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, captionVal, 4) }
-
-		val borderVal = IntByReference(if (rounded) toColorRef(borderArgb) else DWMWA_COLOR_NONE)
-		runCatching { api.DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, borderVal, 4) }
-
-		val cornerVal = IntByReference(if (rounded) DWMWCP_ROUND else DWMWCP_DONOTROUND)
-		val cornerHr = runCatching { api.DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, cornerVal, 4) }
-			.getOrDefault(-1)
-		return rounded && cornerHr == 0
+			setInt(DWMWA_USE_IMMERSIVE_DARK_MODE, if (darkTheme) 1 else 0)
+			setInt(DWMWA_CAPTION_COLOR, toColorRef(windowBackgroundArgb))
+			setInt(DWMWA_BORDER_COLOR, if (rounded) toColorRef(borderArgb) else DWMWA_COLOR_NONE)
+			val cornerHr = setInt(DWMWA_WINDOW_CORNER_PREFERENCE, if (rounded) DWMWCP_ROUND else DWMWCP_DONOTROUND)
+			rounded && cornerHr == 0
+		}
 	}
 }

@@ -227,7 +227,7 @@ PSD2Live は Cubism Editor や SDK なしで動作しつつ、Cubism 形式と�
 
 ## ソースからのビルド
 
-JDK 21 が必要です（Windows 配布パッケージは JetBrains Runtime 21 を使用。詳細は[開発とコマンドライン](docs/ja/guide/DEVELOPMENT.md)）。Gradle はリポジトリ同梱の Wrapper を使います。Rust（cargo、rustc 1.87 以上）がインストールされていれば Rust ランタイムも同時にビルドされ、未導入時は組み込み評価器へフォールバックします。macOS 13 以降では `./gradlew packageDmg` でランタイム同梱の DMG を作成できます。
+JDK 25 が必要です（Windows 配布パッケージは JetBrains Runtime 25 を使用。詳細は[開発とコマンドライン](docs/ja/guide/DEVELOPMENT.md)）。Gradle はリポジトリ同梱の Wrapper を使います。Rust（cargo、rustc 1.87 以上）がインストールされていれば Rust ランタイムも同時にビルドされ、未導入時は組み込み評価器へフォールバックします。macOS 13 以降では `./gradlew packageDmg` でランタイム同梱の DMG を作成できます。
 
 ```bash
 # GUI を起動（Windows: .\gradlew.bat run または run-gui.bat）

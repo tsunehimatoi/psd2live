@@ -880,18 +880,21 @@ internal class MultisampledWindow(private val gpu: WindowGpu) : AutoCloseable {
 }
 
 /**
- * Windows DWM vsync wait via JNA (`dwmapi.DwmFlush`), executed off-EDT on a dedicated daemon thread so
+ * Windows DWM vsync wait via FFM (`dwmapi.DwmFlush`), executed off-EDT on a dedicated daemon thread so
  * [AdaptiveVsync] paces frames without mutating Skiko's `final` `SkiaLayerProperties.isVsyncEnabled` field.
  */
 internal object WindowsDwm {
-	private interface DwmApi : com.sun.jna.Library {
-		@Suppress("FunctionName")
-		fun DwmFlush(): Int
-	}
-
-	private val dwmapi: DwmApi? by lazy {
-		if (!GraphicsSettings.isWindows) return@lazy null
-		runCatching { com.sun.jna.Native.load("dwmapi", DwmApi::class.java) }.getOrNull()
+	private object Native {
+		val dwmFlush: java.lang.invoke.MethodHandle? = runCatching {
+			if (!GraphicsSettings.isWindows) return@runCatching null
+			val lookup = java.lang.foreign.SymbolLookup.libraryLookup("dwmapi", java.lang.foreign.Arena.global())
+			val symbol = lookup.find("DwmFlush").orElse(null) ?: return@runCatching null
+			java.lang.foreign.Linker.nativeLinker().downcallHandle(
+				symbol,
+				java.lang.foreign.FunctionDescriptor.of(java.lang.foreign.ValueLayout.JAVA_INT),
+				java.lang.foreign.Linker.Option.critical(false),
+			)
+		}.getOrNull()
 	}
 
 	private val executor by lazy {
@@ -902,10 +905,10 @@ internal object WindowsDwm {
 
 	/** Suspends until the next DWM composition cycle; no-op off Windows or when DWM is unavailable. */
 	suspend fun flushAsync() {
-		val api = dwmapi ?: return
+		val handle = Native.dwmFlush ?: return
 		kotlinx.coroutines.suspendCancellableCoroutine<Unit> { cont ->
 			val future = executor.submit {
-				runCatching { api.DwmFlush() }
+				runCatching { handle.invokeExact() as Int }
 				if (cont.isActive) cont.resume(Unit)
 			}
 			cont.invokeOnCancellation { future.cancel(false) }

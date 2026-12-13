@@ -56,7 +56,7 @@ if (hostOs == "macos") {
 }
 
 kotlin {
-	jvmToolchain(21)
+	jvmToolchain(25)
 	// Kotlin's redundant-null-check bytecode pass can spend minutes in FastAnalyzer on the large
 	// Compose/editor methods in this project, especially on a fresh Windows build. HotSpot still
 	// optimizes the resulting bytecode at runtime; skipping this compiler pass keeps clean builds usable.
@@ -95,6 +95,7 @@ dependencies {
 	implementation("org.lwjgl:lwjgl-opengl")
 	// The editing canvas renders on its own hidden-window GL context (io.github.psd2live.render).
 	implementation("org.lwjgl:lwjgl-glfw")
+	implementation("org.lwjgl:lwjgl-jawt")
 	implementation("org.lwjgl:lwjgl-stb")
 	implementation("org.lwjgl:lwjgl-nfd")
 	runtimeOnly("org.lwjgl:lwjgl::$lwjglNatives")
@@ -113,9 +114,8 @@ dependencies {
 	implementation("io.ktor:ktor-server-sse")
 	implementation("io.ktor:ktor-serialization-kotlinx-json")
 	runtimeOnly("org.slf4j:slf4j-nop:2.0.17")
-	implementation("net.java.dev.jna:jna:5.18.0")
 	// The main window's custom title bar on the JetBrains Runtime (Compose already brings this version).
-	implementation("org.jetbrains.runtime:jbr-api:1.9.0")
+	implementation("org.jetbrains.runtime:jbr-api:1.12.0")
 	implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
 	// Tiny pure-JVM WebAssembly interpreter for sandboxed wasm-inprocess-v1 modifier plugins (zero native deps).
 	implementation("com.dylibso.chicory:runtime:1.7.5")
@@ -129,11 +129,10 @@ dependencies {
 	testImplementation(kotlin("test"))
 }
 
-// JNA and zstd-jni bundle native libraries for every platform. Resolve them with only the build
+// zstd-jni bundles native libraries for every platform. Resolve it with only the build
 // host's, so run, tests and every Compose package (app image, Exe, Msi, Deb) carry just those.
 abstract class KeepHostNatives : TransformAction<KeepHostNatives.Parameters> {
 	interface Parameters : TransformParameters {
-		@get:Input val jnaDir: Property<String>
 		@get:Input val zstdDir: Property<String>
 	}
 
@@ -142,20 +141,14 @@ abstract class KeepHostNatives : TransformAction<KeepHostNatives.Parameters> {
 
 	override fun transform(outputs: TransformOutputs) {
 		val jar = input.get().asFile
-		val isJna = jar.name.startsWith("jna-")
-		val isZstd = jar.name.startsWith("zstd-jni-")
-		if (!isJna && !isZstd) {
+		if (!jar.name.startsWith("zstd-jni-")) {
 			outputs.file(input)
 			return
 		}
-		val jnaDir = "com/sun/jna/${parameters.jnaDir.get()}/"
-		// Platform directories are the hyphenated ones (linux-x86-64); ptr/, win32/ etc. hold classes.
-		val jnaPlatform = Regex("com/sun/jna/[^/]+-[^/]+/.*")
 		val zstdDir = "${parameters.zstdDir.get()}/"
 		val zstdPlatform = Regex("(?:aix|darwin|freebsd|linux|win)/[^/]+/.*")
 		fun keep(name: String) = when {
-			isJna && name.matches(jnaPlatform) -> name.startsWith(jnaDir)
-			isZstd && name.matches(zstdPlatform) -> name.startsWith(zstdDir)
+			name.matches(zstdPlatform) -> name.startsWith(zstdDir)
 			else -> true
 		}
 		ZipFile(jar).use { zin ->
@@ -179,8 +172,6 @@ dependencies {
 		from.attribute(hostNativesOnly, false)
 		to.attribute(hostNativesOnly, true)
 		parameters {
-			val arch = if (hostArm) "aarch64" else "x86-64"
-			jnaDir.set(if (hostOs == "windows") "win32-$arch" else "${hostOs.replace("macos", "darwin")}-$arch")
 			val zstdOs = when (hostOs) {
 				"windows" -> "win"
 				"macos" -> "darwin"
@@ -202,6 +193,7 @@ allprojects {
 		useJUnitPlatform()
 		filter.isFailOnNoMatchingTests = false
 		testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+		jvmArgs("--enable-native-access=ALL-UNNAMED", "--sun-misc-unsafe-memory-access=allow")
 	}
 }
 
@@ -505,6 +497,7 @@ val fetchPrebuiltRuntime = tasks.register("fetchPrebuiltRuntime") {
 afterEvaluate {
 	tasks.named<JavaExec>("run") {
 		dependsOn(buildRuntime, fetchPrebuiltRuntime)
+		javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(25)) })
 		systemProperty("psd2live.runtime.dir", runtimeLibrary.parentFile.absolutePath)
 	}
 	// createDistributable does not track what prepareAppResources put together, so a build adding ffmpeg
@@ -541,7 +534,17 @@ compose.desktop {
 		mainClass = "io.github.psd2live.MainKt"
 		// Half the machine's memory rather than a fixed 8 GB: a fixed cap left no room for the canvas's native
 		// (GPU, Skia) memory on 8 and 16 GB machines, where the system killed the app instead of it running out of heap.
-		jvmArgs += listOf("-XX:+UseZGC", "-XX:+ZGenerational", "-XX:MaxRAMPercentage=50", "-Dfile.encoding=UTF-8", "-Dsun.java2d.uiScale.enabled=true")
+		jvmArgs += listOf(
+			"-XX:+UseZGC",
+			"-XX:+UseCompactObjectHeaders",
+			"-XX:ConcGCThreads=2",
+			"-XX:ZAllocationSpikeTolerance=4",
+			"-XX:MaxRAMPercentage=50",
+			"--enable-native-access=ALL-UNNAMED",
+			"--sun-misc-unsafe-memory-access=allow",
+			"-Dfile.encoding=UTF-8",
+			"-Dsun.java2d.uiScale.enabled=true",
+		)
 		nativeDistributions {
 			// ModelDownloader uses HttpClient. Compose's automatic
 			// runtime module scan can miss this API because it is only loaded when
@@ -620,6 +623,74 @@ if (hostOs == "linux") afterEvaluate {
 		}
 }
 
+// JDK 25 AOT Cache (JEP 483 / 514 / 515): train a startup AOT cache on the packaged app image's own
+// runtime and classpath so cold launches reuse pre-linked classes and method profiles. Runs with
+// -XX:AOTMode=auto so any runtime mismatch falls back cleanly. Opt out with -Ppsd2live.aotCache=false.
+afterEvaluate {
+	val aotEnabled = providers.gradleProperty("psd2live.aotCache").map { it != "false" }.orElse(true)
+	val packageName = compose.desktop.application.nativeDistributions.packageName!!
+	tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>()
+		.matching { it.name in setOf("createDistributable", "createReleaseDistributable") }.configureEach {
+			val name = packageName
+			val imageDir = destinationDir.dir(if (hostOs == "macos") "$name.app" else name)
+			doLast {
+				if (!aotEnabled.get()) return@doLast
+				val root = imageDir.get().asFile
+				val (javaBin, appDir) = when (hostOs) {
+					"windows" -> root.resolve("runtime/bin/java.exe") to root.resolve("app")
+					"macos" -> root.resolve("Contents/runtime/Contents/Home/bin/java") to root.resolve("Contents/app")
+					else -> root.resolve("lib/runtime/bin/java") to root.resolve("lib/app")
+				}
+				val cfg = appDir.resolve("$name.cfg")
+				if (!javaBin.isFile || !cfg.isFile) return@doLast
+				val lines = cfg.readLines()
+				val rawJavaOpts = lines.filter { it.startsWith("java-options=") }
+					.map { it.removePrefix("java-options=").replace("\$APPDIR", appDir.absolutePath) }
+					.filterNot { it.startsWith("-XX:AOT") }
+				val classpath = lines.filter { it.startsWith("app.classpath=") }
+					.map { it.removePrefix("app.classpath=").replace("\$APPDIR", appDir.absolutePath) }
+					.joinToString(File.pathSeparator)
+				val mainClass = lines.firstOrNull { it.startsWith("app.mainclass=") }?.removePrefix("app.mainclass=")
+					?: return@doLast
+				val aotFile = appDir.resolve("psd2live.aot")
+				aotFile.delete()
+				val cmd = listOf(javaBin.absolutePath) + rawJavaOpts + listOf(
+					"-XX:AOTCacheOutput=${aotFile.absolutePath}",
+					"-cp", classpath,
+					mainClass,
+					"--aot-train",
+				)
+				val process = ProcessBuilder(cmd).directory(appDir).redirectErrorStream(true).start()
+				val output = process.inputStream.bufferedReader().readText()
+				val exit = process.waitFor()
+				if (exit == 0 && aotFile.isFile && aotFile.length() > 0L) {
+					val filtered = lines.filterNot { it.startsWith("java-options=-XX:AOT") }
+					val updated = buildList {
+						var inserted = false
+						for (line in filtered) {
+							add(line)
+							if (!inserted && line == "[JavaOptions]") {
+								add("java-options=-XX:AOTMode=auto")
+								add("java-options=-XX:AOTCache=\$APPDIR/psd2live.aot")
+								inserted = true
+							}
+						}
+						if (!inserted) {
+							add("[JavaOptions]")
+							add("java-options=-XX:AOTMode=auto")
+							add("java-options=-XX:AOTCache=\$APPDIR/psd2live.aot")
+						}
+					}
+					cfg.writeText(updated.joinToString("\n", postfix = "\n"))
+					logger.lifecycle("Generated JDK 25 AOT cache: ${aotFile.name} (${aotFile.length() / 1024} KB)")
+				} else {
+					aotFile.delete()
+					logger.warn("Skipping AOT cache generation (exit $exit): ${output.take(400)}")
+				}
+			}
+		}
+}
+
 // The released Windows app runs on the JetBrains Runtime: its custom title bar keeps the main window's native frame
 // (maximize, Snap, resize edges) under the app's own title bar. Other JDKs still build, test and run it, with the bar
 // drawn whole on an undecorated window, but a Windows package made on one would ship that.
@@ -633,7 +704,7 @@ afterEvaluate {
 			val release = File(home.get(), "release")
 			val implementor = if (release.isFile) release.readLines().firstOrNull { it.startsWith("IMPLEMENTOR=") }.orEmpty() else ""
 			if ("JetBrains" !in implementor && !allowed.get() && hostOs != "macos") throw GradleException(
-				"Packaging needs the JetBrains Runtime 21 SDK (JBR with jpackage), not ${home.get()} ($implementor). " +
+				"Packaging needs the JetBrains Runtime 25 SDK (JBR with jpackage), not ${home.get()} ($implementor). " +
 					"Point JAVA_HOME at one, or pass -Ppsd2live.allowNonJbr=true to package with this JDK.")
 		}
 	}

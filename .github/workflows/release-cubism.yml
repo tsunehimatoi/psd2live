@@ -112,7 +112,7 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.source_ref }}
 
-      - name: Set up JDK 21 (JetBrains Runtime)
+      - name: Set up JDK 25 (JetBrains Runtime)
         uses: ./.github/actions/setup-jbr
 
       - name: Ensure CMake
@@ -309,7 +309,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up JDK 21 (JetBrains Runtime)
+      - name: Set up JDK 25 (JetBrains Runtime)
         uses: ./.github/actions/setup-jbr
 
       - name: Set up Rust
@@ -378,7 +378,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends libglx-dev \
             || sudo apt-get install -y --no-install-recommends libglx-mesa-dev
 
-      - name: Set up JDK 21 (JetBrains Runtime)
+      - name: Set up JDK 25 (JetBrains Runtime)
         uses: ./.github/actions/setup-jbr
 
       - name: Download Cubism SDK

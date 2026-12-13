@@ -259,10 +259,11 @@ internal class P2lrtGlRenderer : AutoCloseable {
 			for (index in meshes.indices) {
 				val buffers = meshes[index]
 				if (buffers.vertexCount == 0) continue
-				val vertices = rig.verticesBuffer(index) ?: continue
-				val bytes = minOf(buffers.positionByteSize, vertices.remaining().toLong())
+				val srcAddr = rig.verticesAddress(index)
+				if (srcAddr == 0L) continue
+				val bytes = buffers.positionByteSize
 				if (bytes > 0L) {
-					MemoryUtil.memCopy(MemoryUtil.memAddress(vertices), baseAddr + buffers.positionByteOffset, bytes)
+					MemoryUtil.memCopy(srcAddr, baseAddr + buffers.positionByteOffset, bytes)
 				}
 			}
 			staging.position(0)

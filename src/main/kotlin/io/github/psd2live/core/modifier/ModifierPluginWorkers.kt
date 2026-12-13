@@ -40,10 +40,17 @@ internal object ModifierPluginWorkers {
                                  val dependencies: List<ModifierPluginReference>, val executionGeneration: Long = 0L,
                                  val extraEnvironment: Map<String, String> = emptyMap())
 
+    internal fun workerAotCachePath(entry: InstalledModifierPlugin): Path {
+        val cacheRoot = Path.of(System.getProperty("user.home"), ".psd2live", "cache", "aot", "workers")
+        val key = entry.reference.digest.take(16).ifBlank { entry.manifest.id.replace(Regex("[^a-zA-Z0-9._-]"), "_") }
+        return cacheRoot.resolve("$key.aot")
+    }
+
     internal fun launchCommand(entry: InstalledModifierPlugin, runtimeDir: Path): List<String> {
         val args = entry.manifest.commands[ModifierPluginStore.platform] ?: entry.manifest.commands.getValue("jvm")
-        val jarFlag = if (args.first() == "\$JAVA") args.indexOf("-jar") else -1
-        return args.mapIndexed { index, value ->
+        val isJava = args.firstOrNull() == "\$JAVA"
+        val jarFlag = if (isJava) args.indexOf("-jar") else -1
+        val resolved = args.mapIndexed { index, value ->
             when {
                 value == "\$JAVA" -> Path.of(System.getProperty("java.home"), "bin", if (ModifierPluginStore.platform.startsWith("windows")) "java.exe" else "java").toString()
                 // Windows Java can lose characters in an absolute -jar argument. The child already runs in runtimeDir.
@@ -53,6 +60,18 @@ internal object ModifierPluginWorkers {
                 else -> value
             }
         }
+        if (!isJava) return resolved
+        val extraJvmArgs = buildList {
+            if (resolved.none { it.contains("UseCompactObjectHeaders") }) add("-XX:+UseCompactObjectHeaders")
+            if (resolved.none { it.startsWith("--enable-native-access") }) add("--enable-native-access=ALL-UNNAMED")
+            val aotCache = workerAotCachePath(entry)
+            if (resolved.none { it.startsWith("-XX:AOTCache") } && Files.isRegularFile(aotCache)) {
+                add("-XX:AOTMode=auto")
+                add("-XX:AOTCache=${aotCache.toAbsolutePath()}")
+            }
+        }
+        if (extraJvmArgs.isEmpty()) return resolved
+        return listOf(resolved.first()) + extraJvmArgs + resolved.drop(1)
     }
 
     private fun workerKey(store: ModifierPluginStore, entry: InstalledModifierPlugin, executionGeneration: Long = 0L,

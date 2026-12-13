@@ -1,6 +1,6 @@
 package io.github.psd2live.core
 
-import com.sun.jna.Pointer
+import java.lang.foreign.MemorySegment
 import io.github.psd2live.util.PresentationToken
 import java.lang.reflect.Proxy
 import javax.swing.SwingUtilities
@@ -55,7 +55,7 @@ class CubismPresentationTest {
         val native = Proxy.newProxyInstance(CubismNativeApi::class.java.classLoader, arrayOf(CubismNativeApi::class.java)) { _, method, _ ->
             when (method.name) {
                 "Live2D_InitOffscreen" -> 1
-                "Live2D_CreateModelFromMemory" -> { check(!fail()) { "load failed" }; Pointer(1) }
+                "Live2D_CreateModelFromMemory" -> { check(!fail()) { "load failed" }; MemorySegment.ofAddress(1L) }
                 "Live2D_GetParameterCount", "Live2D_CopyParameterValues" -> 0
                 else -> null
             }

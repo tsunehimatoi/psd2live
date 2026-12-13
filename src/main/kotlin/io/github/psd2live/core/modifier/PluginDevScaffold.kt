@@ -127,7 +127,7 @@ internal object PluginDevScaffold {
         version = providers.gradleProperty("psd2live.pluginVersion").orNull ?: "0.1.0"
 
         kotlin {
-            jvmToolchain(21)
+            jvmToolchain(25)
         }
 
         repositories {

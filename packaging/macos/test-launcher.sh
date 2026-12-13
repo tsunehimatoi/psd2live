@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
-java_home="${JAVA_HOME:-$(/usr/libexec/java_home -v 21)}"
+java_home="${JAVA_HOME:-$(/usr/libexec/java_home -v 25)}"
 temp_dir="$(mktemp -d)"
 trap 'rm -rf "$temp_dir"' EXIT
 clang -Wall -Wextra "$root/packaging/macos/launch-test.c" \

@@ -1,11 +1,13 @@
 package io.github.psd2live.tools
 
-import com.sun.jna.Library
-import com.sun.jna.Memory
-import com.sun.jna.Native
-import com.sun.jna.Pointer
 import io.github.psd2live.core.PSD2LivePipeline
 import org.junit.jupiter.api.Assumptions.assumeTrue
+import java.lang.foreign.Arena
+import java.lang.foreign.FunctionDescriptor
+import java.lang.foreign.Linker
+import java.lang.foreign.MemorySegment
+import java.lang.foreign.SymbolLookup
+import java.lang.foreign.ValueLayout
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -18,23 +20,23 @@ import kotlin.test.assertEquals
  * Skipped without PSD2LIVE_TEST_CUBISM_CORE. Writes nothing; a sample the Core rejects fails the run.
  */
 class CubismCoreCheckTool {
-	interface Core : Library {
-		fun csmHasMocConsistency(moc: Pointer, size: Int): Int
-	}
-
 	@Test fun previewBundles() {
 		requireTools()
 		val corePath = System.getenv("PSD2LIVE_TEST_CUBISM_CORE")
 		assumeTrue(!corePath.isNullOrBlank(), "Set PSD2LIVE_TEST_CUBISM_CORE to the official Core library")
-		val core = Native.load(corePath, Core::class.java)
+		val lookup = SymbolLookup.libraryLookup(Path.of(corePath!!), Arena.global())
+		val consistency = Linker.nativeLinker().downcallHandle(
+			lookup.find("csmHasMocConsistency").orElseThrow(),
+			FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
+		)
 		for (sample in listOf("tml", "ds")) {
 			val preview = PSD2LivePipeline().buildPreview(Path.of("examples/$sample/psd-input/$sample.psd"))
 			val bytes = preview.runtimeBundle.assets.single { it.path.endsWith(".moc3") }.bytes
 			// The Core reads a moc aligned to 64 bytes.
-			Memory(bytes.size.toLong() + 63).use { memory ->
-				val aligned = memory.share((64 - Pointer.nativeValue(memory) % 64) % 64)
-				aligned.write(0, bytes, 0, bytes.size)
-				assertEquals(1, core.csmHasMocConsistency(aligned, bytes.size), "$sample preview rejected by Core")
+			Arena.ofConfined().use { arena ->
+				val aligned = arena.allocate(bytes.size.toLong(), 64L)
+				MemorySegment.copy(bytes, 0, aligned, ValueLayout.JAVA_BYTE, 0, bytes.size)
+				assertEquals(1, consistency.invokeExact(aligned, bytes.size) as Int, "$sample preview rejected by Core")
 			}
 			println("$sample: the Core accepts the preview moc3 (${bytes.size} bytes)")
 		}

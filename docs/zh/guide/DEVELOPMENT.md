@@ -11,9 +11,9 @@
 
 ## 1. 环境准备
 
-- **JDK 21**：推荐在 Windows 使用 **JetBrains Runtime（JBR）21**，可保留系统窗口框架（最大化、贴靠、拖边缩放）并由程序绘制标题栏；其他 JDK 21 也可构建、测试和运行。
-  - Windows 打包（`createDistributable`、`packageExe`）默认要求 JBR 21 SDK 与 Windows SDK 的 `mt.exe`；使用非 JBR 打包需加 `-Ppsd2live.allowNonJbr=true`。
-  - macOS 的 `packageDmg` 使用 Swift 外壳保留系统窗口框架，可用运行 Gradle 的任意 JDK 21 构建。
+- **JDK 25**：推荐在 Windows 使用 **JetBrains Runtime（JBR）25**，可保留系统窗口框架（最大化、贴靠、拖边缩放）并由程序绘制标题栏；其他 JDK 25 也可构建、测试和运行。
+  - Windows 打包（`createDistributable`、`packageExe`）默认要求 JBR 25 SDK 与 Windows SDK 的 `mt.exe`；使用非 JBR 打包需加 `-Ppsd2live.allowNonJbr=true`。
+  - macOS 的 `packageDmg` 使用 Swift 外壳保留系统窗口框架，可用运行 Gradle 的任意 JDK 25 构建。
 - **Gradle**：使用仓库自带 Wrapper，Windows 执行 `.\gradlew.bat`，Linux / macOS 执行 `./gradlew`（下文统一写作 `./gradlew`）。
 - **可选组件**：
   - **Cubism SDK**：非构建前提，默认使用内置渲染；原生预览配置见 [Cubism Native 预览](CUBISM_SDK_SETUP.md)。

@@ -22,7 +22,7 @@ runs:
     - uses: actions/setup-java@v5
       with:
         distribution: temurin
-        java-version: '21'
+        java-version: '25'
         cache: gradle
     - uses: dtolnay/rust-toolchain@stable
     - uses: ./.github/actions/test-native

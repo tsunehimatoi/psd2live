@@ -1,17 +1,16 @@
-// PSD2Live runtime bindings (MIT): the Rust runtime (runtime/) through JNA, as a GeometryEvaluator and a
-// player. Must not depend on any GPL module.
+// PSD2Live runtime bindings (MIT): the Rust runtime (runtime/) through the JDK Foreign Function & Memory API,
+// as a GeometryEvaluator and a player. Must not depend on any GPL module.
 plugins {
 	kotlin("jvm")
 }
 
 kotlin {
-	jvmToolchain(21)
+	jvmToolchain(25)
 	explicitApi()
 }
 
 dependencies {
 	api(project(":format-compile"))
-	implementation("net.java.dev.jna:jna:5.18.0")
 	testImplementation(kotlin("test"))
 }
 

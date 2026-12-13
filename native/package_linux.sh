@@ -204,7 +204,7 @@ cd "$SCRIPT_DIR"
 
 # Check for Java
 if ! command -v java &> /dev/null; then
-    echo "Error: Java not found. Please install JDK 21 or later." >&2
+    echo "Error: Java not found. Please install JDK 25 or later." >&2
     exit 1
 fi
 
@@ -224,7 +224,7 @@ cd "$SCRIPT_DIR"
 
 # Check for Java
 if ! command -v java &> /dev/null; then
-    echo "Error: Java not found. Please install JDK 21 or later." >&2
+    echo "Error: Java not found. Please install JDK 25 or later." >&2
     exit 1
 fi
 
@@ -275,7 +275,7 @@ Launch:
   ./psd2live.sh
 
 Requirements:
-- JDK 21 or later
+- JDK 25 or later
 - OpenGL / GLX (Mesa or vendor drivers) and an X11 display
   Headless: use xvfb-run ./psd2live.sh (see CUBISM_SDK_SETUP.md)
 
@@ -298,7 +298,7 @@ Launch:
   ./psd2live.sh
 
 Requirements:
-- JDK 21 or later
+- JDK 25 or later
 - OpenGL / GLX (Mesa or vendor drivers) and an X11 display (for Cubism preview)
 
 Optional Cubism SDK Preview:

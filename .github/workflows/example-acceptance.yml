@@ -17,7 +17,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Set up JDK 21 (JetBrains Runtime)
+      - name: Set up JDK 25 (JetBrains Runtime)
         uses: ./.github/actions/setup-jbr
       - name: Cache Gradle
         uses: actions/cache@v4

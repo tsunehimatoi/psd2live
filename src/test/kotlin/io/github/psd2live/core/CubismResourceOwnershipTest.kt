@@ -1,7 +1,7 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*
-import com.sun.jna.Pointer
+import java.lang.foreign.MemorySegment
 import io.github.psd2live.application.RenderPreviewBridge
 import io.github.psd2live.render.GlBinding
 import io.github.psd2live.render.GpuResources
@@ -302,9 +302,9 @@ class CubismResourceOwnershipTest {
                     initializations++
                     1
                 }
-                "Live2D_CreateModelFromMemory" -> Pointer(++next).also { live += next }
+                "Live2D_CreateModelFromMemory" -> MemorySegment.ofAddress(++next).also { live += next }
                 "Live2D_DestroyModel" -> {
-                    val id = Pointer.nativeValue(arguments[0] as Pointer)
+                    val id = (arguments[0] as MemorySegment).address()
                     destroyed += id
                     check(live.remove(id)) { "Model $id destroyed twice" }
                     check(id != throwAfterDestroy) { "Native failure after destroy" }

@@ -227,7 +227,7 @@ PSD2Live 不依赖 Cubism Editor 或 SDK 运行，但与 Cubism 格式保持兼�
 
 ## 从源码构建
 
-需要 JDK 21（Windows 发布包使用 JetBrains Runtime 21，见[开发与命令行](docs/zh/guide/DEVELOPMENT.md)），Gradle 使用仓库自带的 Wrapper。安装了 Rust（cargo，rustc 1.87 及以上）时会同时构建 Rust 运行时；无 cargo 时可回退到内置求值器。macOS 13 及以上用 `./gradlew packageDmg` 打出带运行时的 DMG。
+需要 JDK 25（Windows 发布包使用 JetBrains Runtime 25，见[开发与命令行](docs/zh/guide/DEVELOPMENT.md)），Gradle 使用仓库自带的 Wrapper。安装了 Rust（cargo，rustc 1.87 及以上）时会同时构建 Rust 运行时；无 cargo 时可回退到内置求值器。macOS 13 及以上用 `./gradlew packageDmg` 打出带运行时的 DMG。
 
 ```bash
 # 启动 GUI（Windows：.\gradlew.bat run 或 run-gui.bat）

@@ -55,6 +55,13 @@ import androidx.compose.ui.Alignment
 import io.github.psd2live.ui.state.AppSettings
 
 fun main(arguments: Array<String>) {
+	// Opt-in JBR 25 native Wayland toolkit on Linux (must be set before AWT initializes).
+	if (System.getProperty("os.name").orEmpty().contains("linux", ignoreCase = true) &&
+		System.getProperty("awt.toolkit.name").isNullOrBlank() &&
+		System.getenv("PSD2LIVE_WAYLAND")?.equals("1", ignoreCase = true) == true
+	) {
+		System.setProperty("awt.toolkit.name", "WLToolkit")
+	}
 	System.setProperty("sun.java2d.uiScale.enabled", "true")
 	// The name macOS shows in the menu bar and Dock instead of the main class; read when AWT starts.
 	System.setProperty("apple.awt.application.name", "PSD2Live")
@@ -72,6 +79,10 @@ fun main(arguments: Array<String>) {
 	if (filesToOpen != null) {
 		filesToOpen.forEach { io.github.psd2live.ui.utils.MacShell.enqueue(it) }
 		runGui()
+		return
+	}
+	if (command.first() == "--aot-train") {
+		runAotTraining()
 		return
 	}
 	if (command.first() == "--clear-user-data") {
@@ -427,4 +438,23 @@ internal data class CliOptions(val values: Map<String, String>, val flags: Set<S
 			return CliOptions(values, flags)
 		}
 	}
+}
+
+/**
+ * Lightweight headless warm-up executed during packaging to record JDK 25 AOT class loading, linking,
+ * and method profiling data without opening any window or writing user data.
+ */
+private fun runAotTraining() {
+	tr("cli.usage")
+	val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; encodeDefaults = true }
+	val element = json.parseToJsonElement("""{"aot":true,"version":25}""")
+	json.encodeToString(kotlinx.serialization.json.JsonElement.serializer(), element)
+	PipelineConfig()
+	io.github.psd2live.format.model.RigIR(
+		canvas = io.github.psd2live.format.model.Canvas(1024f, 1024f),
+		parameters = listOf(io.github.psd2live.format.model.Parameter("ParamAngleX", "Angle X", -30f, 30f, 0f)),
+		meshes = emptyList(),
+	)
+	java.lang.foreign.Linker.nativeLinker()
+	io.github.psd2live.core.PSD2LivePipeline()
 }

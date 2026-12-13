@@ -59,6 +59,7 @@ class P2lrtPreviewSession(
 		var lastFrameNanos = 0L
 		/** The rig's default values, reset per frame without allocating. */
 		var values = FloatArray(0)
+		var currentValues = FloatArray(0)
 		/** `parameterIds` by raw id and preallocated `ParameterId` keys, built once per rig instead of on every frame. */
 		var parameterIndex: Map<String, Int>? = null
 		var parameterIdObjects: Array<ParameterId>? = null
@@ -306,7 +307,8 @@ class P2lrtPreviewSession(
 				rig.evaluate()
 			}
 			view.evalStamp++
-			val currentValues = rig.current
+			val currentValues = if (view.currentValues.size != idObjects.size) FloatArray(idObjects.size).also { view.currentValues = it } else view.currentValues
+			rig.copyCurrentInto(currentValues)
 			val built = HashMap<ParameterId, Float>(idObjects.size * 2)
 			for (i in idObjects.indices) built[idObjects[i]] = currentValues[i]
 			view.lastFeatures = features

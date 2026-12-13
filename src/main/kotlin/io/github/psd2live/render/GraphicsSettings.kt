@@ -391,17 +391,31 @@ object GraphicsSettings {
 	}
 }
 
-/** Sets variables in the process's own environment, which the OpenGL library reads when it loads; JNA's libc. */
+/** Sets variables in the process's own environment, which the OpenGL library reads when it loads; FFM libc. */
 internal object NativeEnvironment {
-	private interface LibC : com.sun.jna.Library {
-		fun setenv(name: String, value: String, overwrite: Int): Int
+	private val setenvHandle: java.lang.invoke.MethodHandle? by lazy {
+		if (GraphicsSettings.isWindows) return@lazy null
+		runCatching {
+			val linker = java.lang.foreign.Linker.nativeLinker()
+			val symbol = linker.defaultLookup().find("setenv").orElse(null) ?: return@runCatching null
+			linker.downcallHandle(
+				symbol,
+				java.lang.foreign.FunctionDescriptor.of(
+					java.lang.foreign.ValueLayout.JAVA_INT,
+					java.lang.foreign.ValueLayout.ADDRESS,
+					java.lang.foreign.ValueLayout.ADDRESS,
+					java.lang.foreign.ValueLayout.JAVA_INT,
+				),
+			)
+		}.getOrNull()
 	}
-
-	private val libc: LibC? by lazy { runCatching { com.sun.jna.Native.load("c", LibC::class.java) }.getOrNull() }
 
 	/** True when [name] is [value] afterwards. A variable the user set is kept. */
 	fun set(name: String, value: String): Boolean {
 		if (System.getenv(name) != null) return false
-		return libc?.setenv(name, value, 0) == 0
+		val handle = setenvHandle ?: return false
+		return java.lang.foreign.Arena.ofConfined().use { arena ->
+			(handle.invokeExact(arena.allocateFrom(name), arena.allocateFrom(value), 0) as Int) == 0
+		}
 	}
 }
