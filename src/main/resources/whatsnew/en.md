@@ -1,3 +1,16 @@
+## v3.12.0 · 2026-12-13
+
+### New
+
+- **Project Format v3 & lossless migration.** Introduced the v3 project storage format for significantly smaller archives, near-instant opening, incremental saves, and integrity verification. Opening legacy v1/v2 projects now offers one-click lossless migration to v3 (with options to keep a backup or clean up after verification, or open directly in compatibility mode).
+- **History governance, non-blocking compaction & MCP Git history.** Added **Settings → Project & History** for configuring step/size compaction thresholds, hot-zone retention, and cleanup policies, paired with a non-blocking status banner offering one-click Repack, Prune Branches, Squash Cold, and Save Shallow Copy. Expanded MCP with Git-compatible history branching, log, diff, and compaction operations.
+- **9-point stylized head turn & VTS angle mapping.** Restored the 3×3 nine-point stylized head/face turn grid and remapped default head angles to VTS-standard `ParamAngleX` (`-30..30`) and `ParamAngleY` (`-20..20`) with rescaled preset motion curves, while preserving `-45..45` / `-30..30` compatibility for historical pinned face plugins in existing projects.
+
+### Improvements and fixes
+
+- **Neck `ParamAngleZ` lowering & parameter kind guards.** Fixed lowering of ordinary `ParamAngleZ` blend bindings on the neck during MOC3 export, and added guards and notices against incompatible parameter kinds during editing and export ([#103](https://github.com/tsunehimatoi/psd2live/issues/103)).
+- **Storage, history & memory hardening.** Bounded v2 history cache memory, hardened v3 packfile compression, crash recovery, and memory limits, eliminated lazy-history leaks, and fixed cold-history squash and UI threading edge cases.
+
 ## v3.11.0 · 2026-12-12
 
 ### New
