@@ -147,6 +147,16 @@ class GraphicsSettingsTest {
 		assertEquals("GpuPreference=2;", GraphicsDevices.windowsPreference(GpuChoice.HighPerformance))
 		assertEquals("GpuPreference=1;", GraphicsDevices.windowsPreference(GpuChoice.PowerSaving))
 		assertNull(GraphicsDevices.windowsPreference(GpuChoice.Auto))
+		val winDevices = listOf(
+			GpuDevice("8086&0001&11111111", "Integrated GPU", GpuDevice.INTEL, "", primary = true),
+			GpuDevice("10DE&0002&22222222", "Discrete GPU", GpuDevice.NVIDIA, "", primary = false),
+		)
+		assertEquals("SpecificAdapter=10DE&0002&22222222;GpuPreference=2;", GraphicsDevices.windowsPreference(GpuChoice.Device("10DE&0002&22222222"), winDevices))
+		assertEquals("SpecificAdapter=8086&0001&11111111;GpuPreference=1;", GraphicsDevices.windowsPreference(GpuChoice.Device("8086&0001&11111111"), winDevices))
+		if (GraphicsSettings.isWindows) {
+			val detected = GraphicsDevices.windowsDevices()
+			assertTrue(detected.isNotEmpty(), "Expected DXGI to enumerate at least one hardware GPU on Windows")
+		}
 	}
 
 	@Test fun lspciNamesCardsByTheirMarketingName() {
