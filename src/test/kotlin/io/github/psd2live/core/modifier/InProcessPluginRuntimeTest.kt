@@ -365,6 +365,111 @@ class InProcessPluginRuntimeTest {
     }
 
     @Test
+    fun hostAbiMatchesExactAlgorithmApiAndIsolatesEveryBundledPlugin() {
+        // Exact :algorithm-api contracts (including shared physics ABI types) delegate parent-first.
+        assertTrue(InProcessPluginRuntime.isHostAbiClass(InProcessModifierModule::class.java.name))
+        assertTrue(InProcessPluginRuntime.isHostAbiClass(RigModifierInstance::class.java.name))
+        assertTrue(InProcessPluginRuntime.isHostAbiClass("io.github.psd2live.algorithms.physics.PhysicsGroups"))
+        assertTrue(InProcessPluginRuntime.isHostAbiClass("io.github.psd2live.algorithms.physics.RigPhysicsEdit"))
+        assertTrue(InProcessPluginRuntime.isHostAbiClass("io.github.psd2live.algorithms.physics.PhysicsInput"))
+
+        // Host-internal core.modifier classes and plugin implementations are NOT host ABI.
+        assertFalse(InProcessPluginRuntime.isHostAbiClass(InProcessPluginRuntime::class.java.name))
+        assertFalse(InProcessPluginRuntime.isHostAbiClass(ModifierPluginStore::class.java.name))
+        assertFalse(InProcessPluginRuntime.isHostAbiClass("io.github.psd2live.core.modifier.SimulationInput"))
+        assertFalse(InProcessPluginRuntime.isHostAbiClass("io.github.psd2live.core.modifier.RigSimulationWeights"))
+        assertFalse(InProcessPluginRuntime.isHostAbiClass("io.github.psd2live.algorithms.physics.PhysicsPluginModule"))
+        assertFalse(InProcessPluginRuntime.isHostAbiClass("io.github.psd2live.algorithms.physics.PendulumAlgorithm"))
+
+        val artifacts = listOf("physics", "motion", "face", "swing", "simulation", "geometry.bend", "shadow.world")
+            .map { alias -> assertNotNull(BundledAlgorithmArtifacts.find(alias, 1), "Missing bundled $alias") }
+
+        val dir = Files.createTempDirectory("all-bundled-inprocess-")
+        val prefs = Preferences.userRoot().node("all-bundled-inprocess/" + UUID.randomUUID())
+        val store = ModifierPluginStore(dir.resolve("installed"), prefs)
+        val runtime = InProcessPluginRuntime(shadowBaseDir = dir.resolve("shadow"))
+        try {
+            BundledAlgorithmArtifacts.retain(store, artifacts)
+            val installedByRef = store.snapshot().associateBy { it.reference }
+            for (artifact in artifacts) {
+                val installed = assertNotNull(installedByRef[artifact.reference])
+                // No bundled plugin JAR may package any class that collides with the frozen host ABI.
+                for (jarRel in installed.manifest.files.keys.filter { it.endsWith(".jar", ignoreCase = true) }) {
+                    java.util.jar.JarFile(installed.directory.resolve(jarRel).toFile()).use { jar ->
+                        val entries = jar.entries()
+                        while (entries.hasMoreElements()) {
+                            val name = entries.nextElement().name
+                            if (!name.endsWith(".class") || name == "module-info.class") continue
+                            val className = name.removeSuffix(".class").replace('/', '.')
+                            assertFalse(
+                                InProcessPluginRuntime.isHostAbiClass(className),
+                                "Bundled plugin ${installed.reference.id} ($jarRel) collides with host ABI class: $className",
+                            )
+                        }
+                    }
+                }
+
+                // Every bundled plugin (including physics!) loads its entrypoint child-first in its own PluginClassLoader.
+                assertTrue(runtime.hotReload(installed, store))
+                val loader = assertNotNull(runtime.classLoaderFor(installed.reference))
+                val entrypoint = assertNotNull(installed.manifest.entrypointClass)
+                val loadedEntrypoint = loader.loadClass(entrypoint)
+                assertSame(
+                    loader,
+                    loadedEntrypoint.classLoader,
+                    "Expected ${installed.reference.id} entrypoint $entrypoint to be isolated in PluginClassLoader",
+                )
+            }
+
+            // End-to-end in-process evaluation of the isolated physics plugin sharing host PhysicsGroups ABI.
+            val physicsArtifact = artifacts.first { it.manifest.algorithms.any { a -> "physics" in a.aliases } }
+            val physicsInstalled = assertNotNull(installedByRef[physicsArtifact.reference])
+            val physicsLoader = assertNotNull(runtime.classLoaderFor(physicsInstalled.reference))
+            assertSame(
+                physicsLoader,
+                physicsLoader.loadClass("io.github.psd2live.algorithms.physics.PendulumAlgorithm").classLoader,
+            )
+            assertSame(
+                io.github.psd2live.algorithms.physics.PhysicsGroups::class.java,
+                physicsLoader.loadClass("io.github.psd2live.algorithms.physics.PhysicsGroups"),
+            )
+            val rigWithParams = syntheticWorkerRig().copy(
+                parameters = listOf(
+                    io.github.psd2live.format.model.Parameter("ParamAngleX", "Angle X", -30f, 30f, 0f),
+                    io.github.psd2live.format.model.Parameter("ParamHairFront", "Hair Front", -1f, 1f, 0f),
+                ),
+            )
+            val physicsConfig = io.github.psd2live.algorithms.physics.RigPhysicsEdit(
+                id = "p1",
+                name = "Hair",
+                inputs = listOf(io.github.psd2live.algorithms.physics.PhysicsInput("ParamAngleX")),
+                outputs = listOf(io.github.psd2live.algorithms.physics.PhysicsOutput("ParamHairFront")),
+            ).toJson()
+            val physicsOut = runtime.evaluate(
+                physicsInstalled,
+                physicsInstalled.manifest.algorithms.single(),
+                rigWithParams,
+                RigModifierInstance(
+                    id = "phys-isolated-1",
+                    type = physicsInstalled.manifest.algorithms.single().type,
+                    version = 1,
+                    targets = listOf(ModifierTarget("mesh", "m1")),
+                    config = physicsConfig,
+                    plugin = physicsInstalled.reference,
+                ),
+                {},
+                store,
+            )
+            assertEquals(1, physicsOut.physics.groups.size)
+            assertEquals("ParamHairFront", physicsOut.physics.groups.single().outputs.single().parameter)
+        } finally {
+            runtime.close()
+            prefs.removeNode()
+            ModifierPluginStore.deleteTree(dir)
+        }
+    }
+
+    @Test
     fun simulationPluginLoadsOwnedModifierHelpersChildFirstWithoutLinkageError() {
         assertFalse(InProcessPluginRuntime.isHostAbiClass("io.github.psd2live.core.modifier.SimulationInput"))
         assertFalse(InProcessPluginRuntime.isHostAbiClass("io.github.psd2live.core.modifier.SimulationInput\$Companion"))

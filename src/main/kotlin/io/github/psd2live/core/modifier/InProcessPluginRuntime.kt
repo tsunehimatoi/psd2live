@@ -39,7 +39,12 @@ internal class InProcessPluginRuntime(
         const val LEGACY_WORKER_MODE = "jvm-worker"
         private const val DEFAULT_MAX_LOADED_PLUGINS = 64
 
-        /** Frozen host ABI package prefixes delegated parent-first for type identity across the boundary. */
+        /**
+         * Frozen platform and neutral-IR package prefixes delegated parent-first for type identity
+         * across the plugin boundary. Plugin-shared `:algorithm-api` contracts are matched by exact
+         * class name via [HOST_ABI_EXACT_CLASSES] instead of broad package prefixes so host-internal
+         * or plugin-owned classes under the same package never split classloader identity.
+         */
         internal val HOST_ABI_PREFIXES = listOf(
             "java.",
             "javax.",
@@ -51,19 +56,52 @@ internal class InProcessPluginRuntime(
             "io.github.psd2live.format.model.",
             "io.github.psd2live.format.eval.",
             "io.github.psd2live.format.compile.",
-            "io.github.psd2live.core.modifier.",
-            "io.github.psd2live.algorithms.physics.",
         )
 
-        /**
-         * Plugin-owned classes historically placed under `io.github.psd2live.core.modifier.`.
-         * They reference plugin-side types (`RigSimEdit`, `VertexGroupKind`), so delegating them
-         * parent-first splits type identity across [PluginClassLoader] and the application loader.
-         */
-        private val PLUGIN_OWNED_CLASS_PREFIXES = listOf(
-            "io.github.psd2live.core.modifier.SimulationInput",
-            "io.github.psd2live.core.modifier.RigSimulationWeights",
-        )
+        private const val ALGORITHM_API_INDEX_RESOURCE = "/META-INF/psd2live/algorithm-api-classes.txt"
+
+        /** Exact compiled class names belonging to `:algorithm-api` (frozen host ABI). */
+        internal val HOST_ABI_EXACT_CLASSES: Set<String> by lazy { loadAlgorithmApiClasses() }
+
+        private fun loadAlgorithmApiClasses(): Set<String> {
+            val fromIndex = InProcessModifierModule::class.java
+                .getResourceAsStream(ALGORITHM_API_INDEX_RESOURCE)
+                ?.bufferedReader(Charsets.UTF_8)
+                ?.useLines { lines -> lines.map(String::trim).filter(String::isNotEmpty).toHashSet() }
+            if (!fromIndex.isNullOrEmpty()) return fromIndex
+
+            val location = InProcessModifierModule::class.java.protectionDomain?.codeSource?.location
+            if (location != null) {
+                val path = runCatching { Path.of(location.toURI()) }.getOrNull()
+                if (path != null && Files.isDirectory(path)) {
+                    val discovered = HashSet<String>()
+                    Files.walk(path).use { stream ->
+                        stream.filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".class") }
+                            .forEach { file ->
+                                val rel = path.relativize(file).toString().replace('\\', '/')
+                                discovered += rel.removeSuffix(".class").replace('/', '.')
+                            }
+                    }
+                    if (discovered.isNotEmpty()) return discovered
+                } else if (path != null && Files.isRegularFile(path) &&
+                    path.fileName.toString().startsWith("algorithm-api") &&
+                    path.fileName.toString().endsWith(".jar", ignoreCase = true)
+                ) {
+                    val discovered = HashSet<String>()
+                    java.util.jar.JarFile(path.toFile()).use { jar ->
+                        val entries = jar.entries()
+                        while (entries.hasMoreElements()) {
+                            val name = entries.nextElement().name
+                            if (name.endsWith(".class")) {
+                                discovered += name.removeSuffix(".class").replace('/', '.')
+                            }
+                        }
+                    }
+                    if (discovered.isNotEmpty()) return discovered
+                }
+            }
+            error("Unable to resolve :algorithm-api host ABI class index ($ALGORITHM_API_INDEX_RESOURCE)")
+        }
 
         val shared: InProcessPluginRuntime by lazy {
             InProcessPluginRuntime().also { runtime ->
@@ -76,8 +114,7 @@ internal class InProcessPluginRuntime(
         fun isInProcess(manifest: ModifierPluginManifest): Boolean = manifest.runtimeMode == RUNTIME_MODE
 
         internal fun isHostAbiClass(name: String): Boolean =
-            HOST_ABI_PREFIXES.any { name.startsWith(it) } &&
-                PLUGIN_OWNED_CLASS_PREFIXES.none { name == it || name.startsWith("$it\$") }
+            HOST_ABI_PREFIXES.any { name.startsWith(it) } || name in HOST_ABI_EXACT_CLASSES
 
         private fun typedWrites(writes: Set<String>): Set<String> =
             writes + listOfNotNull("restPose".takeIf { "rest_pose" in writes }, "hitArea".takeIf { "hit_areas" in writes })
