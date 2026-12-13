@@ -68,9 +68,12 @@ internal object RigModifierPipeline {
             RigModifierAlgorithms.evaluator(source, stack, pipeline.rawSourceRotations,
                 workerSession = pipeline.modifierBuildOwner.workerSession()).evaluate(
                 input, stack, pipeline.modifierCache, context,
-                reuseCapturedAuthorInputs = true, isolateFailures = true) {
+                reuseCapturedAuthorInputs = true, isolateFailures = true,
+                onProgress = { index, total ->
+                    val fraction = if (total <= 0) 0.85 else 0.80 + 0.14 * (index.toDouble() / total.toDouble())
+                    progress.update("Evaluating modifier stack", fraction)
+                }) {
                 if (Thread.currentThread().isInterrupted) throw CancellationException("Modifier evaluation cancelled")
-                progress.update("Evaluating modifier stack", .85)
             }
         }
         val puppet = RigIrMapper.fromIr(result.rig)

@@ -69,6 +69,7 @@ class CubismRuntimeBundle private constructor(private val content: Lazy<Content>
 	override fun hashCode() = content.value.hashCode()
 	override fun toString() = "CubismRuntimeBundle(manifestPath=$manifestPath, assets=$assets)"
 	internal fun materialize() { content.value }
+	internal val isMaterialized: Boolean get() = content.isInitialized()
 	companion object {
 		/** Intermediate candidates need geometry, not exported bytes. Materialize the final candidate on its worker. */
 		internal fun deferred(build: () -> CubismRuntimeBundle) = CubismRuntimeBundle(lazy { build().content.value })

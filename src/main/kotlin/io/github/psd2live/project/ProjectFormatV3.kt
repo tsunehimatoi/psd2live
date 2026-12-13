@@ -702,12 +702,15 @@ internal class V3ArchiveSession private constructor(
 				val manifest = ProjectManifestV3.fromJson(manifestJson)
 				ProjectVersionGovernance.validate(manifest)
 
-				// Validate entry inventory completeness (fast metadata check, no full read!)
+				// Validate entry inventory completeness (fast metadata check, no full read!).
+				// Non-authoritative cache/ entries may be deleted externally without invalidating the archive.
 				val entryNames = HashSet<String>()
 				for (e in zip.entries()) {
 					if (!e.isDirectory && e.name != ProjectArchive.MANIFEST) entryNames.add(e.name)
 				}
-				require(entryNames == manifest.files.keys) { "Project v3 inventory mismatch" }
+				val authoritativeActual = entryNames.filterNotTo(HashSet()) { it.startsWith("cache/") }
+				val authoritativeManifest = manifest.files.keys.filterNotTo(HashSet()) { it.startsWith("cache/") }
+				require(authoritativeActual == authoritativeManifest) { "Project v3 inventory mismatch" }
 
 				val (refs, nodeOrder) = ProjectFormatV3.readRefs(zip)
 				val indexEntry = requireNotNull(zip.getEntry(ProjectFormatV3.HISTORY_INDEX)) { "Missing ${ProjectFormatV3.HISTORY_INDEX}" }

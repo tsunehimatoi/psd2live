@@ -162,7 +162,7 @@ class PSD2LivePipeline {
             return RigPreviewModel(importedAnalysis, atlas, rig, config, bundle, PreviewRigSources.of(baseRig))
         }
         val inputs = generationInputs(analysis, config, progress, previousAtlas)
-        val (effectiveAnalysis, fullAtlas, generated) = if (ordinaryMaterials && config.rigEdits == RigEditOverlay.Empty)
+        val (effectiveAnalysis, fullAtlas, generated) = if (ordinaryMaterials && config.deletedLayerIds.isEmpty())
             generateWithAtlasEncoding(inputs, config, progress)
         else generatedBase(inputs, config, progress, materialsOnly = ordinaryMaterials)
         val baseRig = if (ordinaryMaterials)
@@ -232,8 +232,8 @@ class PSD2LivePipeline {
 	private data class GeneratedBase(val analysis: PipelineAnalysis, val atlas: PackedAtlas, val rig: BuiltRig)
 
 	/** What [generatedBase] computes before the rig builder runs: the analyses and the atlas the base is bound to. */
-	private class GenerationInputs(val baselineConfig: PipelineConfig, val analyses: RigGenerationSource.Analyses,
-	                               val generationConfig: PipelineConfig, val atlas: PackedAtlas, val visible: PipelineAnalysis) {
+	internal class GenerationInputs(val baselineConfig: PipelineConfig, val analyses: RigGenerationSource.Analyses,
+	                                val generationConfig: PipelineConfig, val atlas: PackedAtlas, val visible: PipelineAnalysis) {
 		/**
 		 * What binding a rig to [atlas] reads: every placement, the page sizes and the texture layers' rectangles. A rig
 		 * bound under an equal key has the texture coordinates a rig bound now would have.
@@ -248,6 +248,17 @@ class PSD2LivePipeline {
 			}
 			java.security.MessageDigest.getInstance("SHA-256").digest(text.encodeToByteArray()).joinToString("") { "%02x".format(it) }
 		}
+	}
+
+	/** Lightweight analyze + atlas pack for modifier HEAD cache restoration (no triangulation or PNG encoding). */
+	internal fun ordinaryGenerationInputs(
+		source: SourceArt,
+		config: PipelineConfig,
+		progress: ProgressListener = ProgressListener { _, _ -> },
+		previousAtlas: PackedAtlas? = null,
+	): GenerationInputs {
+		val analysis = RigBuildProfile.stage("pipeline: analyze") { RigGenerationSource.analyze(source, config) }
+		return generationInputs(analysis, config, progress, previousAtlas)
 	}
 
 	private fun generationInputs(input: PipelineAnalysis, config: PipelineConfig, progress: ProgressListener,

@@ -177,15 +177,18 @@ internal class RigModifierEvaluator(
                  cache: RigModifierEvaluationCache? = null, context: Any = Unit,
                  reuseCapturedAuthorInputs: Boolean = false,
                  isolateFailures: Boolean = false,
+                 onProgress: (Int, Int) -> Unit = { _, _ -> },
                  checkpoint: () -> Unit = {}): RigModifierResult = ModifierReadAhead().use {
-        evaluate(authored, stack, cache, context to isolateFailures, reuseCapturedAuthorInputs, isolateFailures, it, checkpoint)
+        evaluate(authored, stack, cache, context to isolateFailures, reuseCapturedAuthorInputs, isolateFailures, it, onProgress, checkpoint)
     }
 
     // Reuse captures only when the caller's context keys all author inputs outside the evaluated prefix.
     private fun evaluate(authored: RigIR, stack: RigModifierStack, cache: RigModifierEvaluationCache?, context: Any,
                          reuseCapturedAuthorInputs: Boolean,
                          isolateFailures: Boolean,
-                         ahead: ModifierReadAhead, checkpoint: () -> Unit): RigModifierResult {
+                         ahead: ModifierReadAhead,
+                         onProgress: (Int, Int) -> Unit,
+                         checkpoint: () -> Unit): RigModifierResult {
         val pluginRevision = ModifierPluginStore.shared.revision.value
         val definitions = resolveDefinitions(stack)
         if (!isolateFailures) validateOrder(stack, definitions)
@@ -235,7 +238,9 @@ internal class RigModifierEvaluator(
         // Tracked changes are checked against their actual reads and write preconditions.
         val readCache = previous?.readAlgorithms.orEmpty().filterKeys { it in instanceIds }.toMutableMap()
         var unavailableUpstream: String? = null
+        val totalInstances = stack.instances.size
         for ((index, instance) in stack.instances.withIndex()) {
+            onProgress(index, totalInstances)
             checkpoint()
             val definition = definitions[index]
             if (definition == null) {

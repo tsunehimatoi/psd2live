@@ -37,8 +37,9 @@ internal object ProjectHeadCache {
 	 * Raise when generation changes in a way the entries' own keys would not notice, so caches written by
 	 * earlier builds of the same version are ignored.
 	 */
-	const val GENERATOR = 1
+	const val GENERATOR = 2
 	private const val SKELETON = "skeleton-bake"
+	const val MODIFIER_HEAD = "modifier-head"
 	/** An entry larger than this is not written: rebuilding is cheaper than carrying it in every save. */
 	const val MAX_ENTRY_BYTES = 64 * 1024 * 1024
 
@@ -47,6 +48,66 @@ internal object ProjectHeadCache {
 
 	private val logger = System.getLogger("io.github.psd2live.project.ProjectHeadCache")
 	private val json = Json { ignoreUnknownKeys = true }
+
+	private const val MODIFIER_HEAD_CAPACITY = 8
+
+	private class LiveModifierHead(
+		val fingerprint: String,
+		val encode: () -> ByteArray?,
+	) {
+		@Volatile var encoded: java.lang.ref.SoftReference<ByteArray>? = null
+		fun bytes(): ByteArray? {
+			encoded?.get()?.let { return it }
+			return encode()?.also { encoded = java.lang.ref.SoftReference(it) }
+		}
+	}
+
+	private class SeededModifierHead(val fingerprint: String, val bytes: ByteArray)
+
+	private val liveModifierHeads = object : LinkedHashMap<String, java.lang.ref.SoftReference<LiveModifierHead>>(16, 0.75f, true) {
+		override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, java.lang.ref.SoftReference<LiveModifierHead>>?) =
+			size > MODIFIER_HEAD_CAPACITY
+	}
+	private val seededModifierHeads = object : LinkedHashMap<String, SeededModifierHead>(16, 0.75f, true) {
+		override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, SeededModifierHead>?) =
+			size > MODIFIER_HEAD_CAPACITY
+	}
+
+	/** Records a non-authoritative encoded modifier-stack HEAD preview for [revision] under [fingerprint]. */
+	fun rememberModifierHead(revision: String, fingerprint: String, encode: () -> ByteArray?) {
+		if (!enabled) return
+		synchronized(liveModifierHeads) {
+			liveModifierHeads[revision] = java.lang.ref.SoftReference(LiveModifierHead(fingerprint, encode))
+		}
+	}
+
+	/**
+	 * Returns the archive-seeded modifier-stack HEAD bytes for [revision] when [expectedFingerprint] matches, else null.
+	 * Only consults entries seeded by opening an archive ([seed]), never cross-pollinating unrelated in-memory builds.
+	 */
+	fun lookupModifierHead(revision: String, expectedFingerprint: String): ByteArray? {
+		if (!enabled) return null
+		return synchronized(seededModifierHeads) {
+			seededModifierHeads[revision]?.takeIf { it.fingerprint == expectedFingerprint }?.bytes
+		}
+	}
+
+	/** Clears all in-memory modifier head cache entries (for tests simulating a cold process). */
+	fun clearModifierHeads() {
+		synchronized(liveModifierHeads) { liveModifierHeads.clear() }
+		synchronized(seededModifierHeads) { seededModifierHeads.clear() }
+	}
+
+	private fun modifierHeadForSave(revision: String): Pair<String, ByteArray>? {
+		val live = synchronized(liveModifierHeads) { liveModifierHeads[revision]?.get() }
+		if (live != null) {
+			val bytes = live.bytes()
+			if (bytes != null) return live.fingerprint to bytes
+		}
+		val seeded = synchronized(seededModifierHeads) { seededModifierHeads[revision] }
+		if (seeded != null) return seeded.fingerprint to seeded.bytes
+		return null
+	}
 
 	/** What the cache is valid for. */
 	data class Key(val revision: String, val language: String = io.github.psd2live.i18n.I18n.currentLanguage.tag,
@@ -58,6 +119,11 @@ internal object ProjectHeadCache {
 			val skeleton = head.rigEdits.skeleton?.takeIf { it.enabled }
 			val bake = skeleton?.let { SkeletonBakeMemo.storedBake(it.toJson().toString()) }?.let(::encodeBake)
 			if (bake != null && bake.size <= maxEntryBytes) add(entry(root, SKELETON, "$SKELETON.bin", bake))
+			if (head.rigEdits.modifierStack != null) {
+				modifierHeadForSave(key.revision)?.let { (fingerprint, bytes) ->
+					if (bytes.size <= maxEntryBytes) add(entry(root, MODIFIER_HEAD, "$MODIFIER_HEAD.bin", bytes, fingerprint))
+				}
+			}
 		}
 		if (entries.isEmpty()) false else {
 			ProjectArchive.writeJson(root.resolve("$FOLDER/manifest.json"), buildJsonObject {
@@ -101,6 +167,13 @@ internal object ProjectHeadCache {
 				val bytes = read(folder, item) ?: continue
 				when (kind) {
 					SKELETON -> { SkeletonBakeMemo.seed(decodeBake(bytes)); seeded += SKELETON }
+					MODIFIER_HEAD -> {
+						val fingerprint = item["fingerprint"]?.jsonPrimitive?.contentOrNull
+						if (!fingerprint.isNullOrBlank()) {
+							synchronized(seededModifierHeads) { seededModifierHeads[key.revision] = SeededModifierHead(fingerprint, bytes) }
+							seeded += MODIFIER_HEAD
+						}
+					}
 				}
 			}
 			return seeded
@@ -112,11 +185,14 @@ internal object ProjectHeadCache {
 		}
 	}
 
-	private fun entry(root: Path, kind: String, file: String, bytes: ByteArray): JsonObject {
+	private fun entry(root: Path, kind: String, file: String, bytes: ByteArray, fingerprint: String? = null): JsonObject {
 		val path = root.resolve("$FOLDER/$file")
 		Files.createDirectories(path.parent)
 		Files.write(path, bytes)
-		return buildJsonObject { put("kind", kind); put("file", file); put("sha256", sha256(bytes)); put("bytes", bytes.size) }
+		return buildJsonObject {
+			put("kind", kind); put("file", file); put("sha256", sha256(bytes)); put("bytes", bytes.size)
+			if (fingerprint != null) put("fingerprint", fingerprint)
+		}
 	}
 
 	/** An entry's verified bytes, or null when it is missing, too large or does not match its checksum. */

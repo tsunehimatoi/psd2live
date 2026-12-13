@@ -15,6 +15,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import io.github.psd2live.rig.model.restMeshesToCanvasSpaceRig
 import io.github.psd2live.project.MaterializedRigStore
+import io.github.psd2live.project.ProjectHeadCache
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.project.WorkspaceRevisions
 import io.github.psd2live.project.config
@@ -280,6 +281,34 @@ internal class WorkspacePreviewBuilder(
                 observeBuildPlan(plan)
                 val before = current?.config?.rigEdits?.modifierStack
                 val after = config.rigEdits.modifierStack
+                val headRevision = if (after != null && config == decoded && ProjectHeadCache.enabled) WorkspaceRevisions.of(document) else null
+                val headFingerprint = headRevision?.let { rev ->
+                    io.github.psd2live.core.modifier.ModifierHeadCacheCodec.fingerprint(rev, config, inputs.rawSourceRotations)
+                }
+                fun rememberModifierHead(model: RigPreviewModel): RigPreviewModel = model.also { built ->
+                    if (headRevision != null && headFingerprint != null) {
+                        ProjectHeadCache.rememberModifierHead(headRevision, headFingerprint) {
+                            io.github.psd2live.core.modifier.ModifierHeadCacheCodec.encode(built, headFingerprint)
+                        }
+                    }
+                }
+                if (current == null && modifierCachesEnabled && headRevision != null && headFingerprint != null && prepared == null) {
+                    ProjectHeadCache.lookupModifierHead(headRevision, headFingerprint)?.let { cachedBytes ->
+                        val restored = io.github.psd2live.core.modifier.ModifierHeadCacheCodec.tryRestore(
+                            pipeline = pipeline,
+                            artwork = document.source,
+                            config = config,
+                            expectedFingerprint = headFingerprint,
+                            bytes = cachedBytes,
+                            progress = progress,
+                            previousAtlas = null,
+                            buildInputs = inputs,
+                        )
+                        if (restored != null) {
+                            return@runInterruptible restored
+                        }
+                    }
+                }
                 if (plan.route == WorkspaceBuildRoute.EXISTING_PIPELINE) {
                     // Keep established cache-key checks for empty stacks and non-pilot edits, including
                     // layer/parameter renames and simulation preparation. No new reuse is authorized here.
@@ -288,13 +317,13 @@ internal class WorkspacePreviewBuilder(
                     if (current != null && before != null && after != null && environmentUnchanged &&
                         current.analysis.source == document.source && before - "organization" == after - "organization" &&
                         config.copy(rigEdits = config.rigEdits.copy(modifierStack = before)) == current.config)
-                        return@runInterruptible current.copy(config = config).retainModifierCachesFrom(current).also {
+                        return@runInterruptible rememberModifierHead(current.copy(config = config).retainModifierCachesFrom(current).also {
                             it.modifierEvaluation = it.modifierEvaluation?.copy(buildInputs = inputs)
-                        }
+                        })
                     val existing = prepared?.apply { deferRuntimeBundles = pipeline.deferRuntimeBundles }
                         ?: pipeline.apply { reuseModifierInputs(current) }
-                    return@runInterruptible existing.buildPreview(document.source, config, progress, current?.atlas)
-                        .also { model -> model.modifierEvaluation = model.modifierEvaluation?.copy(buildInputs = inputs) }
+                    return@runInterruptible rememberModifierHead(existing.buildPreview(document.source, config, progress, current?.atlas)
+                        .also { model -> model.modifierEvaluation = model.modifierEvaluation?.copy(buildInputs = inputs) })
                 }
                 // Candidate-local pipeline state prevents a failed attempt from replacing the current snapshot.
                 // Sharing the existing owner is allowed only when the author-input keys may be checked again.
@@ -309,9 +338,9 @@ internal class WorkspacePreviewBuilder(
                 // Preparation remains responsible for baked draft content, but its speculative caches do not
                 // bypass this plan. Do not release an owner still backing the captured current model.
                 prepared?.modifierBuildOwner?.takeIf { it !== candidate.modifierBuildOwner && it !== current?.modifierBuildOwner && !it.published }?.close()
-                return@runInterruptible candidate.buildPreview(document.source, config, progress,
+                return@runInterruptible rememberModifierHead(candidate.buildPreview(document.source, config, progress,
                     current?.atlas?.takeIf { plan.stages.single { it.stage == WorkspaceBuildStage.ATLAS }.action == WorkspaceBuildAction.CHECK_EXISTING_KEY })
-                    .also { model -> model.modifierEvaluation = model.modifierEvaluation?.copy(buildInputs = inputs) }
+                    .also { model -> model.modifierEvaluation = model.modifierEvaluation?.copy(buildInputs = inputs) })
             }
             val materializable = pipeline.materializable(config)
             val revision = if (materializable) WorkspaceRevisions.of(document) else null
