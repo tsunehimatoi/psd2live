@@ -109,11 +109,15 @@ data class ModifierPluginManifest(
     val id: String,
     val version: String,
     val name: String,
-    /** Platform keys are windows-x86_64, linux-x86_64, macos-aarch64, etc. */
-    val commands: Map<String, List<String>>,
+    /** Platform keys are windows-x86_64, linux-x86_64, macos-aarch64, etc. Optional for `jvm-inprocess-v1`. */
+    val commands: Map<String, List<String>> = emptyMap(),
     /** SHA-256 of every payload file; the manifest itself is hashed as part of the package identity. */
     val files: Map<String, String>,
     val algorithms: List<ModifierPluginAlgorithm>,
     val dependencies: List<ModifierPluginDependency> = emptyList(),
     val conflicts: List<ModifierPluginDependency> = emptyList(),
+    /** Execution runtime mode (`"jvm-inprocess-v1"` for unified thin-JAR in-process plugins; null/`"jvm-worker"` for legacy workers). */
+    val runtimeMode: String? = null,
+    /** Fully-qualified [InProcessModifierModule] class name for `runtimeMode == "jvm-inprocess-v1"`. */
+    val entrypointClass: String? = null,
 )

@@ -157,6 +157,7 @@ internal object ModifierPluginWorkers {
 
     /** Drop recomputable state at a request boundary; active frames keep their bytes until decoding completes. */
     fun releaseCaches(store: ModifierPluginStore) {
+        InProcessPluginRuntime.shared.releaseCaches()
         workers.entries.filter { it.key.storeRoot == store.root.toAbsolutePath().normalize() }
             .forEach { it.value.releaseCaches() }
     }
@@ -179,6 +180,7 @@ internal object ModifierPluginWorkers {
         return null
     }
     fun stop(reference: ModifierPluginReference) {
+        InProcessPluginRuntime.shared.evict(reference)
         val key = workerKeys.remove(reference) ?: return
         workers.computeIfPresent(key) { _, worker ->
             worker.refs.remove(reference)
@@ -197,6 +199,19 @@ internal object ModifierPluginWorkers {
                  session: Session? = null,
                  executionGeneration: Long = session?.executionGeneration ?: 0L): RigIR {
         require(timeoutMillis > 0)
+        if (InProcessPluginRuntime.isInProcess(entry.manifest)) {
+            return InProcessPluginRuntime.shared.evaluate(
+                entry = entry,
+                algorithm = algorithm,
+                rig = rig,
+                instance = instance,
+                checkpoint = checkpoint,
+                store = store,
+                context = context,
+                declaredParameters = declaredParameters,
+                resolveRasters = resolveRasters,
+            )
+        }
         store.requireAvailable(entry.reference)
         val key = workerKey(store, entry, executionGeneration)
         require(session == null || session.store === store) { "Worker session belongs to another store" }

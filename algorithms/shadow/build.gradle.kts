@@ -20,6 +20,14 @@ dependencies {
     testImplementation(kotlin("test"))
 }
 
+val thinJar by tasks.registering(Jar::class) {
+    archiveClassifier.set("thin")
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from(sourceSets.main.get().output)
+}
+
 val workerJar by tasks.registering(Jar::class) {
     dependsOn(configurations.runtimeClasspath)
     archiveClassifier.set("worker")
@@ -69,13 +77,13 @@ private val shadowSpecs = listOf(
 )
 
 tasks.register("pluginPackages") {
-    dependsOn(workerJar)
+    dependsOn(thinJar)
     val output = layout.buildDirectory.dir("plugin-packages")
-    inputs.file(workerJar.flatMap { it.archiveFile })
+    inputs.file(thinJar.flatMap { it.archiveFile })
     outputs.dir(output)
     doLast {
         val root = output.get().asFile.apply { mkdirs() }
-        val jar = workerJar.get().archiveFile.get().asFile
+        val jar = thinJar.get().archiveFile.get().asFile
         val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(jar.readBytes()))
         for (spec in shadowSpecs) {
             val dir = root.resolve(spec.slug).apply { mkdirs() }
@@ -84,7 +92,8 @@ tasks.register("pluginPackages") {
             dir.resolve("plugin.json").writeText(
                 """
                 {"protocol":1,"id":"$pkgId","version":"1.0.0","name":"${spec.name}",
-                 "commands":{"jvm":["${'$'}JAVA","-jar","algorithm.jar"]},"files":{"algorithm.jar":"$digest"},
+                 "runtimeMode":"jvm-inprocess-v1","entrypointClass":"io.github.psd2live.algorithms.shadow.ShadowPluginModule",
+                 "commands":{},"files":{"algorithm.jar":"$digest"},
                  "algorithms":[{"type":"$pkgId/${spec.alias.substringAfterLast('.')}","aliases":["${spec.alias}"],"version":1,"name":"${spec.name}","category":"shadow",
                    "targets":["mesh"],"reads":[${spec.reads}],"writes":[${spec.writes}],"composableKinds":[${spec.composableKinds}],
                    "configSchema":{"type":"object"},"defaults":{}}]}

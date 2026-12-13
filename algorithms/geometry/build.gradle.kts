@@ -17,6 +17,14 @@ dependencies {
     testImplementation(kotlin("test"))
 }
 
+val thinJar = tasks.register<Jar>("thinJar") {
+    archiveClassifier.set("thin")
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from(sourceSets.main.get().output)
+}
+
 val workerJar = tasks.register<Jar>("workerJar") {
     dependsOn(configurations.runtimeClasspath)
     archiveClassifier.set("worker")
@@ -30,19 +38,20 @@ val workerJar = tasks.register<Jar>("workerJar") {
 }
 
 tasks.register("pluginPackage") {
-    dependsOn(workerJar)
+    dependsOn(thinJar)
     val output = layout.buildDirectory.dir("plugin")
-    inputs.file(workerJar.flatMap { it.archiveFile })
+    inputs.file(thinJar.flatMap { it.archiveFile })
     outputs.dir(output)
     doLast {
         val directory = output.get().asFile.apply { mkdirs() }
-        val jar = workerJar.get().archiveFile.get().asFile
+        val jar = thinJar.get().archiveFile.get().asFile
         val payload = directory.resolve("algorithm.jar")
         jar.copyTo(payload, overwrite = true)
         val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(payload.readBytes()))
         directory.resolve("plugin.json").writeText("""
             {"protocol":1,"id":"builtin.67656f6d657472792e62656e64.v1","version":"1.0.0","name":"Bend",
-             "commands":{"jvm":["${'$'}JAVA","-jar","algorithm.jar"]},"files":{"algorithm.jar":"$digest"},
+             "runtimeMode":"jvm-inprocess-v1","entrypointClass":"io.github.psd2live.algorithms.geometry.GeometryPluginModule",
+             "commands":{},"files":{"algorithm.jar":"$digest"},
              "algorithms":[{"type":"builtin.67656f6d657472792e62656e64.v1/bend","aliases":["geometry.bend"],"version":1,
                "name":"Bend","category":"geometry","targets":["mesh"],"reads":["mesh"],"writes":["mesh"],
                "modifies":["mesh.geometry"],"composableKinds":["mesh"],

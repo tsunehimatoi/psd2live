@@ -158,6 +158,12 @@ internal object RigStaticSourceCollector {
         val tuning = config.rigTuning
         val curve = if (config.mouthShape == "custom") config.mouthCurve else MouthCurve.preset(config.mouthShape)
         val unit = Bounds(0f, 0f, 1f, 1f)
+        val unitScale = MeshResolution.unitScale(config, context.analysis.source)
+        cache.prefetch(context.analysis.layers.mapNotNull { layer ->
+            if (canonicalByLayer[layer.source.id.raw] == null || atlas.placementByLayerId[layer.source.id.raw] == null ||
+                layer.opaquePixels == 0 || layer.semantic.tag in setOf(SemanticTag.TOOTH_T, SemanticTag.TOOTH_B)) null
+            else MeshResolution.input(layer.source, config.meshTrace, unitScale, config.meshAlphaCoverage) to RigBuilder.meshSettings(layer, config).first
+        }, config.alphaThreshold)
         val materials = context.analysis.layers.mapNotNull { layer ->
             val id = canonicalByLayer[layer.source.id.raw] ?: return@mapNotNull null
             val placement = atlas.placementByLayerId[layer.source.id.raw] ?: return@mapNotNull null

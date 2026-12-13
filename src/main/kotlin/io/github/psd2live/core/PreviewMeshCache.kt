@@ -70,24 +70,21 @@ class PreviewMeshCache(private val capacity: Int = 1024) {
 
     /**
      * Generates the meshes of [inputs] not cached yet, in parallel, so the callers that read them one by one
-     * find them cached. Returns once all are made; a failure is left for that caller to meet. Interrupting the
+     * find them cached. Hashing ([RasterDigest]), alpha-mask preprocessing, and adaptive triangulation all run
+     * in parallel across layers while keeping each layer's mesh output bit-for-bit deterministic.
+     * Returns once all are made; a failure is left for that caller to meet. Interrupting the
      * calling thread stops the meshes not started yet and rethrows.
      */
     internal fun prefetch(inputs: List<Pair<MeshResolution.Input, MeshSettings>>, alphaThreshold: Int) {
-        val missing = LinkedHashMap<Key, Pair<MeshResolution.Input, MeshSettings>>()
-        for ((input, settings) in inputs) {
-            val key = key(input.width, input.height, input.rgba, alphaThreshold, settings, input.unitScale, input.detail, input.coverAllAlpha)
-            if (synchronized(lock) { entries.containsKey(key) || key in pending }) continue
-            missing.putIfAbsent(key, input to settings)
-        }
-        if (missing.size < 2) return
+        if (inputs.size < 2) return
         val cancelled = AtomicBoolean()
-        val tasks = missing.values.map { (input, settings) ->
-            CompletableFuture.runAsync({
+        val tasks = inputs.map { (input, settings) ->
+            val work = RigBuildProfile.propagate {
                 if (!cancelled.get()) runCatching {
                     generate(input.width, input.height, input.rgba, alphaThreshold, settings, input.unitScale, input.detail, input.coverAllAlpha)
                 }
-            }, workers)
+            }
+            CompletableFuture.runAsync({ work() }, workers)
         }
         try {
             CompletableFuture.allOf(*tasks.toTypedArray()).get()
@@ -102,7 +99,7 @@ class PreviewMeshCache(private val capacity: Int = 1024) {
         val workers = java.util.concurrent.ThreadPoolExecutor(WORKERS, WORKERS, 30, java.util.concurrent.TimeUnit.SECONDS,
             java.util.concurrent.LinkedBlockingQueue()) { task -> Thread(task, "psd2live-mesh").apply { isDaemon = true } }
             .apply { allowCoreThreadTimeOut(true) }
-        val WORKERS get() = (Runtime.getRuntime().availableProcessors() - 1).coerceIn(1, 8)
+        val WORKERS get() = (Runtime.getRuntime().availableProcessors() - 1).coerceIn(1, 12)
     }
 
     private fun key(

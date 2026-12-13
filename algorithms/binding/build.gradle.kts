@@ -21,6 +21,14 @@ dependencies {
     testImplementation(kotlin("test"))
 }
 
+val thinJar by tasks.registering(Jar::class) {
+    archiveClassifier.set("thin")
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from(sourceSets.main.get().output)
+}
+
 val workerJar by tasks.registering(Jar::class) {
     dependsOn(configurations.runtimeClasspath)
     archiveClassifier.set("worker")
@@ -218,10 +226,10 @@ private val bindingManifestSpecs = listOf(
 )
 
 val pluginPackages by tasks.registering {
-    dependsOn(workerJar)
+    dependsOn(thinJar)
     val output = layout.buildDirectory.dir("plugin-packages")
     val packageVersion = project.version.toString()
-    inputs.file(workerJar.flatMap { it.archiveFile })
+    inputs.file(thinJar.flatMap { it.archiveFile })
     inputs.property("packageVersion", packageVersion)
     outputs.dir(output)
     doLast {
@@ -234,8 +242,9 @@ val pluginPackages by tasks.registering {
             mkdirs()
         }
         val runtime = root.resolve("shared/runtime.jar").apply { parentFile.mkdirs() }
-        workerJar.get().archiveFile.get().asFile.copyTo(runtime, overwrite = true)
+        thinJar.get().archiveFile.get().asFile.copyTo(runtime, overwrite = true)
         val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(runtime.readBytes()))
+        val entrypointClass = "io.github.psd2live.algorithms.binding.BindingPluginModule"
 
         val slugs = mutableListOf<String>()
         for (revision in 1..2) {
@@ -244,7 +253,8 @@ val pluginPackages by tasks.registering {
             val id = pluginId("rig.scaffold", revision)
             root.resolve("$slug/plugin.json").apply { parentFile.mkdirs() }.writeText("""
                 {"protocol":1,"id":"$id","version":"$packageVersion","name":"Binding structure",
-                 "commands":{"jvm":["${'$'}JAVA","-jar","runtime.jar"]},"files":{"runtime.jar":"$digest"},
+                 "runtimeMode":"jvm-inprocess-v1","entrypointClass":"$entrypointClass",
+                 "commands":{},"files":{"runtime.jar":"$digest"},
                  "algorithms":[{"type":"$id/structure","aliases":["rig.scaffold"],"version":$revision,"name":"Binding structure","category":"body",
                    "targets":["mesh"],"exclusiveFamily":"rig.scaffold","reads":["*"],"writes":["mesh","part","deformer","hierarchy"],
                    "creates":["meshes","parts","warpDeformers","rotationDeformers"],"modifies":["hierarchy"],
@@ -261,7 +271,8 @@ val pluginPackages by tasks.registering {
             val parameters = spec.parametersJson?.let { """"parameters":$it,""" } ?: ""
             root.resolve("${spec.slug}/plugin.json").apply { parentFile.mkdirs() }.writeText("""
                 {"protocol":1,"id":"$id","version":"$packageVersion","name":"${spec.name}",
-                 "commands":{"jvm":["${'$'}JAVA","-jar","runtime.jar"]},"files":{"runtime.jar":"$digest"},
+                 "runtimeMode":"jvm-inprocess-v1","entrypointClass":"$entrypointClass",
+                 "commands":{},"files":{"runtime.jar":"$digest"},
                  "algorithms":[{"type":"$id/${spec.entrypoint}","aliases":["${spec.type}"],"version":1,"name":"${spec.name}","category":"${spec.category}",
                    "targets":["mesh"],"requires":${jsonArray(spec.requires)},$provides$exclusive"contextVersion":2,
                    "reads":["*"],"writes":${jsonArray(spec.writes)},$creates$modifies"composableKinds":${jsonArray(spec.composableKinds)},$parameters

@@ -20,6 +20,14 @@ dependencies {
     testImplementation(kotlin("test"))
 }
 
+val thinJar by tasks.registering(Jar::class) {
+    archiveClassifier.set("thin")
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from(sourceSets.main.get().output)
+}
+
 val workerJar by tasks.registering(Jar::class) {
     dependsOn(configurations.runtimeClasspath)
     archiveClassifier.set("worker")
@@ -33,19 +41,20 @@ val workerJar by tasks.registering(Jar::class) {
 }
 
 tasks.register("pluginPackage") {
-    dependsOn(workerJar)
+    dependsOn(thinJar)
     val output = layout.buildDirectory.dir("plugin")
-    inputs.file(workerJar.flatMap { it.archiveFile })
+    inputs.file(thinJar.flatMap { it.archiveFile })
     outputs.dir(output)
     doLast {
         val directory = output.get().asFile.apply { mkdirs() }
-        val jar = workerJar.get().archiveFile.get().asFile
+        val jar = thinJar.get().archiveFile.get().asFile
         val payload = directory.resolve("algorithm.jar")
         jar.copyTo(payload, overwrite = true)
         val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(payload.readBytes()))
         directory.resolve("plugin.json").writeText("""
             {"protocol":1,"id":"builtin.7377696e67.v1","version":"1.0.11","name":"Swing",
-             "commands":{"jvm":["${'$'}JAVA","-jar","algorithm.jar"]},"files":{"algorithm.jar":"$digest"},
+             "runtimeMode":"jvm-inprocess-v1","entrypointClass":"io.github.psd2live.algorithms.swing.SwingPluginModule",
+             "commands":{},"files":{"algorithm.jar":"$digest"},
              "algorithms":[{"type":"builtin.7377696e67.v1/sway","aliases":["swing"],"version":1,"name":"Swing","category":"physics",
                "targets":["mesh","deformer"],"reads":["*"],"writes":["*"],"composableKinds":["deformer","mesh","hierarchy"],
                "creates":["warpDeformers","parameters"],"modifies":["mesh.offsets","deformer.keyforms","hierarchy"],

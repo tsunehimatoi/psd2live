@@ -1,0 +1,366 @@
+package io.github.psd2live.core.modifier
+
+import io.github.psd2live.core.RigBuildProfile
+import io.github.psd2live.format.model.RigIR
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.UUID
+import java.util.jar.JarEntry
+import java.util.jar.JarOutputStream
+import java.util.prefs.Preferences
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import javax.tools.ToolProvider
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNotSame
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+class InProcessPluginRuntimeTest {
+    private fun compileThinPluginZip(
+        workDir: Path,
+        pluginId: String,
+        version: String,
+        algorithmType: String,
+        opacityValue: Float,
+        helperTag: String,
+    ): Path {
+        val compiler = requireNotNull(ToolProvider.getSystemJavaCompiler()) {
+            "JDK compiler is required for InProcessPluginRuntimeTest"
+        }
+        val buildDir = Files.createTempDirectory(workDir, "thin-build-")
+        val srcDir = Files.createDirectories(buildDir.resolve("src/com/example/isolated"))
+        val classesDir = Files.createDirectories(buildDir.resolve("classes"))
+
+        val helperSrc = srcDir.resolve("IsolatedHelper.java")
+        Files.writeString(
+            helperSrc,
+            """
+            package com.example.isolated;
+
+            public final class IsolatedHelper {
+                public static final String TAG = "$helperTag";
+                public static float opacity() {
+                    return ${opacityValue}f;
+                }
+            }
+            """.trimIndent(),
+        )
+
+        val moduleSrc = srcDir.resolve("TestThinModule.java")
+        Files.writeString(
+            moduleSrc,
+            """
+            package com.example.isolated;
+
+            import io.github.psd2live.core.modifier.*;
+            import io.github.psd2live.format.model.Mesh;
+            import io.github.psd2live.format.model.RigIR;
+            import kotlin.Unit;
+            import kotlin.jvm.functions.Function0;
+            import java.util.Collections;
+
+            public final class TestThinModule implements InProcessModifierModule {
+                @Override
+                public ModifierAlgorithmPlugin resolve(String algorithmType, int version) {
+                    if (!"$algorithmType".equals(algorithmType) || version != 1) return null;
+                    return new ReadingModifierAlgorithmPlugin() {
+                        @Override
+                        public ModifierModelChanges changes(
+                            ModifierEvaluationInput input,
+                            RigModifierInstance instance,
+                            Function0<Unit> checkpoint
+                        ) {
+                            checkpoint.invoke();
+                            String targetId = instance.getTargets().get(0).getId();
+                            Mesh before = input.mesh(targetId);
+                            if (before == null) throw new IllegalStateException("Missing mesh: " + targetId);
+                            Mesh after = before.copy(
+                                before.getId(),
+                                before.getName() + ":" + IsolatedHelper.TAG,
+                                before.getParent(),
+                                before.getBlend(),
+                                before.getAlphaBlend(),
+                                before.getMaskedBy(),
+                                before.getInvertMask(),
+                                before.getGeometry(),
+                                before.getOffsets(),
+                                before.getChannels(),
+                                before.getDrawOrder(),
+                                IsolatedHelper.opacity(),
+                                before.getMultiply(),
+                                before.getScreen(),
+                                before.getCulling(),
+                                before.getVisible(),
+                                before.getSelectable(),
+                                before.getTextureSource(),
+                                before.getPage(),
+                                before.getTile(),
+                                before.getShapes(),
+                                before.getUserData()
+                            );
+                            ModifierObjectChanges<Mesh> meshChanges = new ModifierObjectChanges<>(
+                                Collections.emptyList(),
+                                Collections.singletonList(new ModifierObjectUpdate<>(before, after)),
+                                Collections.emptyList(),
+                                Collections.emptyList()
+                            );
+                            return new ModifierModelChanges(
+                                new ModifierObjectChanges<>(),
+                                new ModifierObjectChanges<>(),
+                                new ModifierObjectChanges<>(),
+                                meshChanges,
+                                new ModifierObjectChanges<>(),
+                                new ModifierObjectChanges<>(),
+                                null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                                Collections.emptyList()
+                            );
+                        }
+
+                        @Override
+                        public ModifierModelChanges changes(
+                            RigIR input,
+                            RigModifierInstance instance,
+                            ModifierAlgorithmContext context,
+                            Function0<Unit> checkpoint
+                        ) {
+                            return changes(new ModifierEvaluationInput(input, context), instance, checkpoint);
+                        }
+
+                        @Override
+                        public RigIR evaluate(
+                            RigIR input,
+                            RigModifierInstance instance,
+                            ModifierAlgorithmContext context,
+                            Function0<Unit> checkpoint
+                        ) {
+                            return changes(input, instance, context, checkpoint).apply(input, checkpoint);
+                        }
+
+                        @Override
+                        public RigIR evaluate(
+                            RigIR input,
+                            RigModifierInstance instance,
+                            Function0<Unit> checkpoint
+                        ) {
+                            return evaluate(input, instance, ModifierAlgorithmContext.Companion.getEmpty(), checkpoint);
+                        }
+                    };
+                }
+            }
+            """.trimIndent(),
+        )
+
+        val classpath = System.getProperty("java.class.path")
+        val errOut = java.io.ByteArrayOutputStream()
+        val result = compiler.run(
+            null,
+            null,
+            errOut,
+            "-cp",
+            classpath,
+            "-d",
+            classesDir.toString(),
+            helperSrc.toString(),
+            moduleSrc.toString(),
+        )
+        assertEquals(0, result, "javac must succeed compiling thin plugin fixture: ${errOut.toString(Charsets.UTF_8)}")
+
+        val jarPath = buildDir.resolve("plugin.jar")
+        JarOutputStream(Files.newOutputStream(jarPath)).use { jar ->
+            Files.walk(classesDir).use { stream ->
+                stream.filter { Files.isRegularFile(it) }.sorted().forEach { file ->
+                    val entryName = classesDir.relativize(file).toString().replace(File.separatorChar, '/')
+                    jar.putNextEntry(JarEntry(entryName))
+                    jar.write(Files.readAllBytes(file))
+                    jar.closeEntry()
+                }
+            }
+        }
+        val jarBytes = Files.readAllBytes(jarPath)
+        val jarHash = ModifierPluginStore.hash(jarBytes)
+
+        val manifestJson = """
+            {
+              "protocol": 1,
+              "id": "$pluginId",
+              "version": "$version",
+              "name": "Test Thin Plugin $version",
+              "runtimeMode": "jvm-inprocess-v1",
+              "entrypointClass": "com.example.isolated.TestThinModule",
+              "commands": {},
+              "files": {"plugin.jar": "$jarHash"},
+              "algorithms": [{
+                "type": "$algorithmType",
+                "version": 1,
+                "name": "Thin Op $version",
+                "targets": ["mesh"],
+                "reads": ["mesh"],
+                "writes": ["mesh"],
+                "configSchema": {"type": "object"},
+                "defaults": {}
+              }]
+            }
+        """.trimIndent()
+
+        val zipPath = workDir.resolve("${pluginId.replace('.', '_')}-$version.zip")
+        ZipOutputStream(Files.newOutputStream(zipPath)).use { zip ->
+            zip.putNextEntry(ZipEntry("plugin.json"))
+            zip.write(manifestJson.encodeToByteArray())
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("plugin.jar"))
+            zip.write(jarBytes)
+            zip.closeEntry()
+        }
+        return zipPath
+    }
+
+    @Test
+    fun childFirstIsolationMultiVersionCoexistenceZeroIpcAndCleanClose() {
+        val dir = Files.createTempDirectory("inprocess-runtime-test-")
+        val prefs = Preferences.userRoot().node("inprocess-runtime-test/" + UUID.randomUUID())
+        val store = ModifierPluginStore(dir.resolve("installed"), prefs)
+        val runtime = InProcessPluginRuntime(maxLoadedPlugins = 8)
+        try {
+            val zipV1 = compileThinPluginZip(dir, "thirdparty.iso", "1.0.0", "thirdparty.iso/op", 0.25f, "v1")
+            val zipV2 = compileThinPluginZip(dir, "thirdparty.iso", "2.0.0", "thirdparty.iso/op", 0.75f, "v2")
+
+            val pkgV1 = store.install(zipV1.toString())
+            val pkgV2 = store.install(zipV2.toString())
+            assertTrue(InProcessPluginRuntime.isInProcess(pkgV1.manifest))
+            assertTrue(InProcessPluginRuntime.isInProcess(pkgV2.manifest))
+
+            val rig = syntheticWorkerRig()
+            val instV1 = RigModifierInstance("i1", "thirdparty.iso/op", 1, listOf(ModifierTarget("mesh", "m1")), plugin = pkgV1.reference)
+            val instV2 = RigModifierInstance("i2", "thirdparty.iso/op", 1, listOf(ModifierTarget("mesh", "m1")), plugin = pkgV2.reference)
+
+            val wasRecording = RigBuildProfile.recording
+            RigBuildProfile.recording = true
+            val measurement = try {
+                RigBuildProfile.measure(RigBuildProfile.Operation("test", "rev", "cand", "inprocess", 0, 0)) {
+                    val out1 = runtime.evaluate(pkgV1, pkgV1.manifest.algorithms.single(), rig, instV1, {}, store)
+                    val out2 = runtime.evaluate(pkgV2, pkgV2.manifest.algorithms.single(), rig, instV2, {}, store)
+                    // Second evaluation of v1 hits the in-process read cache!
+                    val out1Cached = runtime.evaluate(pkgV1, pkgV1.manifest.algorithms.single(), rig, instV1, {}, store)
+                    Triple(out1, out2, out1Cached)
+                }
+            } finally {
+                RigBuildProfile.recording = wasRecording
+            }
+
+            val (out1, out2, out1Cached) = measurement.value
+            // Multi-version coexistence in a single JVM: both v1 and v2 produce their own isolated outputs!
+            assertEquals(0.25f, out1.meshes.single().opacity)
+            assertEquals("m1:v1", out1.meshes.single().name)
+            assertEquals(0.75f, out2.meshes.single().opacity)
+            assertEquals("m1:v2", out2.meshes.single().name)
+            assertEquals(out1, out1Cached)
+
+            // Zero IPC: in-process evaluations ran, zero external worker evaluations ran.
+            assertEquals(2L, measurement.stages["plugin inprocess evaluations"]?.second ?: 0L)
+            assertEquals(1L, measurement.stages["plugin inprocess read cache hits"]?.second ?: 0L)
+            assertEquals(0L, measurement.stages["plugin worker evaluations"]?.second ?: 0L)
+
+            // Child-first isolation: v1 and v2 have distinct PluginClassLoaders, each loaded its own IsolatedHelper,
+            // while frozen host ABI classes (RigIR, InProcessModifierModule) share parent identity.
+            val loaderV1 = assertNotNull(runtime.classLoaderFor(pkgV1.reference))
+            val loaderV2 = assertNotNull(runtime.classLoaderFor(pkgV2.reference))
+            assertNotSame(loaderV1, loaderV2)
+
+            val helperV1 = loaderV1.loadClass("com.example.isolated.IsolatedHelper")
+            val helperV2 = loaderV2.loadClass("com.example.isolated.IsolatedHelper")
+            assertSame(loaderV1, helperV1.classLoader)
+            assertSame(loaderV2, helperV2.classLoader)
+            assertNotSame(helperV1, helperV2)
+            assertEquals("v1", helperV1.getField("TAG").get(null))
+            assertEquals("v2", helperV2.getField("TAG").get(null))
+
+            assertSame(RigIR::class.java, loaderV1.loadClass(RigIR::class.java.name))
+            assertSame(InProcessModifierModule::class.java, loaderV1.loadClass(InProcessModifierModule::class.java.name))
+            assertFalse(loaderV1.isClosed)
+            assertFalse(loaderV2.isClosed)
+
+            // Clean ClassLoader.close() on eviction and runtime close (no Windows file handle leaks).
+            runtime.evict(pkgV1.reference)
+            assertTrue(loaderV1.isClosed)
+            assertNull(runtime.classLoaderFor(pkgV1.reference))
+            assertFalse(loaderV2.isClosed)
+
+            // Uninstall pkgV1 immediately deletes its JAR on Windows without file lock errors.
+            store.uninstall(pkgV1.reference)
+            assertFalse(Files.exists(pkgV1.directory))
+
+            runtime.close()
+            assertTrue(loaderV2.isClosed)
+            assertTrue(runtime.loadedReferences().isEmpty())
+            store.uninstall(pkgV2.reference)
+            assertFalse(Files.exists(pkgV2.directory))
+        } finally {
+            runtime.close()
+            prefs.removeNode()
+            ModifierPluginStore.deleteTree(dir)
+        }
+    }
+
+    @Test
+    fun legacyManifestWithoutRuntimeModeFallsBackToExternalWorker() {
+        val dir = Files.createTempDirectory("legacy-worker-fallback-")
+        val prefs = Preferences.userRoot().node("legacy-worker-fallback/" + UUID.randomUUID())
+        val store = ModifierPluginStore(dir.resolve("installed"), prefs)
+        var ref: ModifierPluginReference? = null
+        try {
+            val zip = createSyntheticPluginZip(dir, "shared.one", "shared.one/op", 1, protocol = 2)
+            val installed = store.install(zip.toString())
+            ref = installed.reference
+            assertNull(installed.manifest.runtimeMode)
+            assertFalse(InProcessPluginRuntime.isInProcess(installed.manifest))
+
+            val instance = RigModifierInstance(
+                id = "legacy-1",
+                type = "shared.one/op",
+                version = 1,
+                targets = listOf(ModifierTarget("mesh", "m1")),
+                config = buildJsonObject { },
+                plugin = installed.reference,
+            )
+            val result = ModifierPluginWorkers.evaluate(
+                installed,
+                installed.manifest.algorithms.single(),
+                syntheticWorkerRig(),
+                instance,
+                {},
+                store,
+            )
+            assertEquals(0.25f, result.meshes.single().opacity)
+        } finally {
+            ref?.let(ModifierPluginWorkers::stop)
+            prefs.removeNode()
+            ModifierPluginStore.deleteTree(dir)
+        }
+    }
+
+    @Test
+    fun bundledBuiltinPluginsRunInProcessViaUnifiedRuntime() {
+        val physics = assertNotNull(BundledAlgorithmArtifacts.find("physics", 1))
+        val motion = assertNotNull(BundledAlgorithmArtifacts.find("motion", 1))
+        val face = assertNotNull(BundledAlgorithmArtifacts.find("face", 1))
+        val swing = assertNotNull(BundledAlgorithmArtifacts.find("swing", 1))
+        val simulation = assertNotNull(BundledAlgorithmArtifacts.find("simulation", 1))
+        val bend = assertNotNull(BundledAlgorithmArtifacts.find("geometry.bend", 1))
+        val shadow = assertNotNull(BundledAlgorithmArtifacts.find("shadow.cast", 1))
+
+        for (artifact in listOf(physics, motion, face, swing, simulation, bend, shadow)) {
+            assertEquals(InProcessPluginRuntime.RUNTIME_MODE, artifact.manifest.runtimeMode, "Expected thin-JAR in-process runtimeMode for ${artifact.manifest.id}")
+            assertNotNull(artifact.manifest.entrypointClass, "Expected entrypointClass for ${artifact.manifest.id}")
+            assertNotEquals("", artifact.manifest.entrypointClass)
+        }
+    }
+}

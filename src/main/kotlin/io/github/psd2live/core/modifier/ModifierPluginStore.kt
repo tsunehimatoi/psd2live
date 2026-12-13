@@ -151,8 +151,26 @@ internal class ModifierPluginStore(val root: Path, private val preferences: Pref
                     p.id.isNotBlank() && p.name.isNotBlank() && p.min.isFinite() && p.max.isFinite() && p.default.isFinite() && p.min < p.max && p.default in p.min..p.max
                 }) { "Invalid plugin parameter definitions" }
             }
-            val command = requireNotNull(manifest.commands[platform] ?: manifest.commands["jvm"]) { "Plugin has no runtime for $platform" }
-            require(command.isNotEmpty() && command.size <= 64) { "Invalid plugin command" }
+            val isInProcess = InProcessPluginRuntime.isInProcess(manifest)
+            require(manifest.runtimeMode == null || manifest.runtimeMode == InProcessPluginRuntime.LEGACY_WORKER_MODE || isInProcess) {
+                "Unsupported plugin runtimeMode: ${manifest.runtimeMode}"
+            }
+            val command = manifest.commands[platform] ?: manifest.commands["jvm"]
+            if (isInProcess) {
+                val entryClass = manifest.entrypointClass
+                require(!entryClass.isNullOrBlank() && entryClass.length <= 256 && entryClass.none(Char::isISOControl)) {
+                    "In-process plugin requires a valid entrypointClass"
+                }
+                require(manifest.files.keys.any { it.endsWith(".jar", ignoreCase = true) }) {
+                    "In-process plugin must package at least one JAR file"
+                }
+                if (command != null) {
+                    require(command.isNotEmpty() && command.size <= 64) { "Invalid plugin command" }
+                }
+            } else {
+                requireNotNull(command) { "Plugin has no runtime for $platform" }
+                require(command.isNotEmpty() && command.size <= 64) { "Invalid plugin command" }
+            }
             require(manifest.files.size in 1..10000) { "Plugin payload is empty or too large" }
             var size = 0L
             val hashes = StringBuilder(hash(bytes))
@@ -169,8 +187,10 @@ internal class ModifierPluginStore(val root: Path, private val preferences: Pref
                 val relative = directory.relativize(path).toString().replace('\\', '/')
                 if (Files.isRegularFile(path)) require(relative in manifest.files || relative in setOf("plugin.json", ".origin", ".dependencies")) { "Unlisted plugin payload: $relative" }
             } }
-            require(command.first() == "\$JAVA" || command.first() in manifest.files) { "Plugin executable must be packaged" }
-            if (command.first() == "\$JAVA") require(command.size == 3 && command[1] == "-jar" && command[2] in manifest.files) { "JVM plugins must specify \$JAVA -jar payload.jar" }
+            if (command != null) {
+                require(command.first() == "\$JAVA" || command.first() in manifest.files) { "Plugin executable must be packaged" }
+                if (command.first() == "\$JAVA") require(command.size == 3 && command[1] == "-jar" && command[2] in manifest.files) { "JVM plugins must specify \$JAVA -jar payload.jar" }
+            }
             val identity = ModifierPluginReference(manifest.id, manifest.version, hash(hashes.toString().encodeToByteArray()))
             return InstalledModifierPlugin(manifest, identity, directory, enabledForDigest(identity.digest), commit)
         }

@@ -68,19 +68,64 @@ internal object ModifierHeadCacheCodec {
 		put(language)
 		put(rawSourceRotations.toString())
 		put(config.runtimeTarget.name)
-		put(store.builtinsEnabled().toString())
-		val packages = store.packages()
-			.sortedWith(compareBy({ it.reference.id }, { it.reference.version }, { it.reference.digest }))
-		for (pkg in packages) {
-			put(pkg.reference.id)
-			put(pkg.reference.version)
-			put(pkg.reference.digest)
-			put(pkg.enabled.toString())
-			pkg.reference.dependencyDigests.toSortedMap().forEach { (depId, depDigest) ->
-				put("$depId=$depDigest")
+		// Scope plugin hashing strictly to the resolved plugin references (and their dependencies)
+		// actually used by this project's modifierStack so installing/upgrading/toggling unrelated
+		// plugins never invalidates saved projects' modifier-head.bin.
+		val stack = config.rigEdits.modifierStack?.let { runCatching { RigModifierStack.fromJson(it) }.getOrNull() }
+		val usedReferences = LinkedHashSet<ModifierPluginReference>()
+		val unresolved = ArrayList<String>()
+		if (stack != null) {
+			val installedPackages = store.packages()
+			for (instance in stack.instances) {
+				if (!instance.enabled || instance.id in stack.appliedNodes) continue
+				if (instance.plugin == null && instance.type == SkeletonSkinModifier.TYPE && instance.version == 1) continue
+				val resolved = resolveUsedPluginReference(instance, store, installedPackages)
+				if (resolved != null) {
+					usedReferences += resolved
+				} else {
+					unresolved += "${instance.type}@${instance.version}:${instance.plugin?.id.orEmpty()}:${instance.plugin?.version.orEmpty()}:${instance.plugin?.digest.orEmpty()}"
+				}
 			}
 		}
+		for (ref in usedReferences.sortedWith(compareBy({ it.id }, { it.version }, { it.digest }))) {
+			val resolution = store.resolution(ref)
+			put("ref")
+			put(ref.id)
+			put(ref.version)
+			put(ref.digest)
+			put(resolution.available.toString())
+			ref.dependencyDigests.toSortedMap().forEach { (depId, depDigest) ->
+				put("lock:$depId=$depDigest")
+			}
+			for (dep in resolution.dependencies.sortedWith(compareBy({ it.id }, { it.version }, { it.digest }))) {
+				put("dep:${dep.id}@${dep.version}:${dep.digest}")
+			}
+		}
+		for (token in unresolved.sorted()) {
+			put("unresolved:$token")
+		}
 		return java.util.HexFormat.of().formatHex(digest.digest())
+	}
+
+	private fun resolveUsedPluginReference(
+		instance: RigModifierInstance,
+		store: ModifierPluginStore,
+		installedPackages: List<InstalledModifierPlugin>,
+	): ModifierPluginReference? {
+		val exact = instance.plugin
+		if (exact != null) {
+			val matched = installedPackages.firstOrNull { it.reference == exact } ?: store.findRunnable(exact)
+			if (matched != null && matched.manifest.algorithms.any { algorithm ->
+				algorithm.version == instance.version && (algorithm.type == instance.type || instance.type in algorithm.aliases)
+			}) {
+				return exact
+			}
+			val resolvedVersion = BuiltinModifierPlugins.resolveVersion(instance.type, instance.version, exact)
+			return BuiltinModifierPlugins.reference(instance.type, resolvedVersion) ?: exact
+		}
+		val resolvedVersion = BuiltinModifierPlugins.resolveVersion(instance.type, instance.version, null)
+		return BuiltinModifierPlugins.reference(instance.type, resolvedVersion)
+			?: ModifierPluginCatalog.algorithm(instance.type, instance.version, store)?.first?.reference
 	}
 
 	/**

@@ -1801,6 +1801,14 @@ object RigBuilder {
 		val moduleParams by lazy(LazyThreadSafetyMode.NONE) { moduleParameters(context, config, generatedChains) }
 		val knownParameters = if (!v2) emptySet() else (standardParameters(context, config) + moduleParams + expressions.parameters.map(RigIrMapper::parameterFromIr)).mapTo(HashSet()) { it.id }
 		val ghostIds = LinkedHashSet<DrawableId>()
+		if (meshCache != null) {
+			val unitScale = MeshResolution.unitScale(config, analysis.source)
+			meshCache.prefetch(orderedLayers.mapNotNull { layer ->
+				if (atlas.placementByLayerId[layer.source.id.raw] == null || layer.opaquePixels == 0 ||
+					layer.source.id.raw in seeds || layer.semantic.tag in setOf(SemanticTag.TOOTH_T, SemanticTag.TOOTH_B)) null
+				else MeshResolution.input(layer.source, config.meshTrace, unitScale, config.meshAlphaCoverage) to meshSettings(layer, config).first
+			}, config.alphaThreshold)
+		}
 		for ((drawIndex, layer) in orderedLayers.withIndex()) {
 			val placement = atlas.placementByLayerId[layer.source.id.raw]
 			if (placement == null || layer.opaquePixels == 0) {
