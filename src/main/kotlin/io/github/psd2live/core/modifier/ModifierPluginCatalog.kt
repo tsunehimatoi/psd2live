@@ -59,8 +59,9 @@ internal object ModifierPluginCatalog {
                     override fun evaluate(input: io.github.psd2live.format.model.RigIR, instance: RigModifierInstance,
                                           context: ModifierAlgorithmContext, checkpoint: () -> Unit): io.github.psd2live.format.model.RigIR {
                         val nativeInstance = native(instance)
-                        val declared = adaptedParameters(nativeInstance) +
-                            ReleasedBindingCompatibility.workerParameters(entry.reference, nativeInstance, context, checkpoint)
+                        val declared = (adaptedParameters(nativeInstance) +
+                            ReleasedBindingCompatibility.workerParameters(entry.reference, nativeInstance, context, checkpoint))
+                            .distinctBy { it.id }
                         return ModifierPluginWorkers.evaluate(entry, algorithm, input, instance, checkpoint, store,
                             context = context, resolveRasters = resolveRasters, declaredParameters = declared, session = workerSession)
                     }

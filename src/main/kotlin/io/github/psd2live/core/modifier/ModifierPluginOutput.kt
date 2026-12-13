@@ -278,8 +278,14 @@ internal object ModifierPluginOutput {
         require(declaredParameters.map { it.id }.distinct().size == declaredParameters.size) { "Duplicate captured shared parameter" }
         val approved = declaredParameters.associateBy { it.id }
         val existing = rig.parameters.mapTo(HashSet()) { it.id }
-        output.parameters.filter { it.id !in existing && it.id in approved }.forEach {
-            require(it == approved.getValue(it.id)) { "Plugin changed captured shared parameter ${it.id}" }
+        output.parameters.filter { it.id !in existing && it.id in approved }.forEach { actual ->
+            // Display names are localized UI labels and may differ across package versions or locales;
+            // validate the structural parameter contract (range, default, blend, repeat, keys).
+            val expected = approved.getValue(actual.id)
+            require(
+                actual.min == expected.min && actual.max == expected.max && actual.default == expected.default &&
+                    actual.blend == expected.blend && actual.repeat == expected.repeat && actual.keys == expected.keys
+            ) { "Plugin changed captured shared parameter ${actual.id}" }
         }
         val changes = RigModifierEvaluator.contributions(rig, output)
         require(changes.all { it.kind in algorithm.writes || "*" in algorithm.writes }) { "Plugin wrote undeclared object kinds" }
