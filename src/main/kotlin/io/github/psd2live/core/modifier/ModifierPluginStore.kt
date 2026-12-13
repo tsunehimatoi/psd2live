@@ -37,10 +37,28 @@ internal data class InstalledModifierPlugin(val manifest: ModifierPluginManifest
     val directory: Path, val enabled: Boolean, val gitCommit: String? = null,
     val dependencyLock: List<ModifierPluginReference>? = null)
 
+/** Project-scoped source of embedded `.p2lplugin` packages addressed by SHA-256 digest. */
+internal interface EmbeddedPluginProvider {
+    fun hasEmbeddedPlugin(sha256: String): Boolean
+    fun extractEmbeddedPlugin(sha256: String, target: Path): Boolean
+}
+
+/** Result of resolving a project-scoped embedded plugin on demand, gated by [PluginTrustRegistry]. */
+internal data class EmbeddedPluginResolution(
+    val reference: ModifierPluginReference,
+    val trustStatus: PluginTrustStatus,
+    val materializedDirectory: Path?,
+    val entry: InstalledModifierPlugin?,
+) {
+    val isRunnable: Boolean get() = trustStatus.allowsExecution && entry != null
+}
+
 /** Installation never executes package code. Payloads are immutable, and references pin their complete contents. */
 internal class ModifierPluginStore(val root: Path, private val preferences: Preferences,
                                    private val bundledWorkers: Boolean = false,
-                                   private val devArtifactResolver: (ModifierPluginReference) -> InstalledModifierPlugin? = PluginDevArtifactStore::resolve) {
+                                   private val devArtifactResolver: (ModifierPluginReference) -> InstalledModifierPlugin? = PluginDevArtifactStore::resolve,
+                                   val trustRegistry: PluginTrustRegistry = PluginTrustRegistry.shared,
+                                   private val inProcessRuntime: InProcessPluginRuntime = InProcessPluginRuntime.shared) {
     companion object {
         val shared by lazy {
             val prefs = Preferences.userRoot().node("io.github.psd2live.settings/algorithm-plugins")
@@ -155,6 +173,25 @@ internal class ModifierPluginStore(val root: Path, private val preferences: Pref
             require(manifest.runtimeMode == null || manifest.runtimeMode == InProcessPluginRuntime.LEGACY_WORKER_MODE || isInProcess) {
                 "Unsupported plugin runtimeMode: ${manifest.runtimeMode}"
             }
+            require(manifest.embedPolicy in PluginEmbedPolicy.supported) {
+                "Unsupported plugin embedPolicy: ${manifest.embedPolicy}"
+            }
+            require(manifest.libs.size <= 256 && manifest.libs.distinct().size == manifest.libs.size) {
+                "Invalid or duplicate plugin libs declaration"
+            }
+            manifest.libs.forEach { lib ->
+                inside(directory, lib)
+                require(lib.endsWith(".jar", ignoreCase = true)) {
+                    "Plugin lib must be a JAR file: $lib"
+                }
+                require(lib in manifest.files) {
+                    "Plugin lib must be listed in manifest files: $lib"
+                }
+            }
+            require(manifest.externalArtifacts.size <= 128 &&
+                manifest.externalArtifacts.map { it.artifactId }.distinct().size == manifest.externalArtifacts.size) {
+                "Invalid or duplicate externalArtifacts declaration"
+            }
             val command = manifest.commands[platform] ?: manifest.commands["jvm"]
             if (isInProcess) {
                 val entryClass = manifest.entrypointClass
@@ -205,6 +242,8 @@ internal class ModifierPluginStore(val root: Path, private val preferences: Pref
     val revision = changes.asStateFlow()
     private val loadProblems = ArrayList<String>()
     private var installed: List<InstalledModifierPlugin> = load()
+    private val embeddedProviders = LinkedHashMap<String, EmbeddedPluginProvider>()
+    private val materializedEmbedded = LinkedHashMap<String, InstalledModifierPlugin>()
     private data class CatalogSnapshot(val revision: Long, val packages: List<InstalledModifierPlugin>,
                                        val resolutions: MutableMap<ModifierPluginReference, ModifierPluginResolution> = LinkedHashMap())
     private var catalogSnapshot: CatalogSnapshot? = null
@@ -219,7 +258,154 @@ internal class ModifierPluginStore(val root: Path, private val preferences: Pref
         (shippedWorkers + installed).distinctBy { it.reference }
     }
     fun findRunnable(reference: ModifierPluginReference): InstalledModifierPlugin? =
-        runnablePackages().firstOrNull { it.reference == reference } ?: devArtifactResolver(reference)
+        runnablePackages().firstOrNull { it.reference == reference }
+            ?: devArtifactResolver(reference)
+            ?: resolveEmbeddedPlugin(reference)?.takeIf { it.isRunnable }?.entry
+
+    fun registerProjectEmbeddedProvider(projectId: String, provider: EmbeddedPluginProvider) = synchronized(lock) {
+        require(projectId.isNotBlank()) { "Project ID must not be blank" }
+        embeddedProviders[projectId] = provider
+        catalogSnapshot = null
+        changes.value++
+    }
+
+    fun unregisterProjectEmbeddedProvider(projectId: String) = synchronized(lock) {
+        if (embeddedProviders.remove(projectId) != null) {
+            catalogSnapshot = null
+            changes.value++
+        }
+    }
+
+    /**
+     * Resolves a project-scoped embedded plugin by `reference.digest` (SHA-256) on demand.
+     *
+     * Extraction and manifest verification NEVER execute plugin code. If [trustRegistry] evaluates
+     * the plugin as [PluginTrustStatus.UNTRUSTED], the returned [EmbeddedPluginResolution] surfaces
+     * it as materialized-only (`entry = null`, `isRunnable = false`) until the user trusts its SHA-256.
+     */
+    fun resolveEmbeddedPlugin(
+        reference: ModifierPluginReference,
+        provider: EmbeddedPluginProvider? = null,
+    ): EmbeddedPluginResolution? {
+        val sha256 = reference.digest.lowercase()
+        if (!digest.matches(sha256)) return null
+        val checked = synchronized(lock) {
+            materializedEmbedded[sha256]?.takeIf {
+                it.reference.id == reference.id &&
+                    it.reference.version == reference.version &&
+                    Files.isDirectory(it.directory)
+            }
+        } ?: materializeEmbeddedPlugin(reference, sha256, provider) ?: return null
+
+        val trustStatus = trustRegistry.evaluateTrust(
+            pluginId = checked.reference.id,
+            version = checked.reference.version,
+            sha256 = checked.reference.digest,
+            isDevLocal = false,
+        )
+        return if (trustStatus.allowsExecution) {
+            EmbeddedPluginResolution(
+                reference = checked.reference,
+                trustStatus = trustStatus,
+                materializedDirectory = checked.directory,
+                entry = checked,
+            )
+        } else {
+            EmbeddedPluginResolution(
+                reference = checked.reference,
+                trustStatus = PluginTrustStatus.UNTRUSTED,
+                materializedDirectory = checked.directory,
+                entry = null,
+            )
+        }
+    }
+
+    fun trustEmbeddedPlugin(
+        sha256: String,
+        pluginId: String? = null,
+        version: String? = null,
+    ): UserTrustedPluginRecord {
+        val record = trustRegistry.trustBySha256(sha256, pluginId, version)
+        synchronized(lock) {
+            catalogSnapshot = null
+            changes.value++
+        }
+        return record
+    }
+
+    fun revokeEmbeddedPluginTrust(sha256: String): Boolean {
+        val normalized = sha256.lowercase()
+        val revoked = trustRegistry.revokeTrust(normalized)
+        val affectedRef = synchronized(lock) {
+            catalogSnapshot = null
+            changes.value++
+            materializedEmbedded[normalized]?.reference
+        }
+        if (affectedRef != null) {
+            inProcessRuntime.evict(affectedRef)
+            ModifierPluginWorkers.stop(affectedRef)
+        }
+        inProcessRuntime.releaseCaches()
+        return revoked
+    }
+
+    private fun materializeEmbeddedPlugin(
+        reference: ModifierPluginReference,
+        sha256: String,
+        explicitProvider: EmbeddedPluginProvider?,
+    ): InstalledModifierPlugin? {
+        val embeddedRoot = root.resolve(".embedded")
+        val targetDir = embeddedRoot.resolve(sha256)
+        if (Files.isDirectory(targetDir) && Files.isRegularFile(targetDir.resolve("plugin.json"))) {
+            val existing = runCatching { inspectDirectory(targetDir, null) }.getOrNull()
+            if (existing != null &&
+                existing.reference.digest == sha256 &&
+                existing.reference.id == reference.id &&
+                existing.reference.version == reference.version
+            ) {
+                val matched = existing.copy(
+                    reference = existing.reference.copy(dependencyDigests = reference.dependencyDigests),
+                )
+                synchronized(lock) { materializedEmbedded[sha256] = matched }
+                return matched
+            }
+        }
+        val activeProvider = explicitProvider ?: synchronized(lock) {
+            embeddedProviders.values.firstOrNull { it.hasEmbeddedPlugin(sha256) }
+        } ?: return null
+        if (!activeProvider.hasEmbeddedPlugin(sha256)) return null
+
+        Files.createDirectories(embeddedRoot)
+        val staging = Files.createTempDirectory(embeddedRoot, ".materialize-")
+        try {
+            val archiveFile = staging.resolve("package.p2lplugin")
+            if (!activeProvider.extractEmbeddedPlugin(sha256, archiveFile)) return null
+            val packageDir = Files.createDirectory(staging.resolve("package"))
+            unzip(archiveFile, packageDir)
+            val packageLock = ModifierPluginZip.readLock(archiveFile)
+            val inspected = inspectDirectory(packageDir, null)
+            val checked = packageLock?.applyTo(inspected) ?: inspected
+            require(checked.reference.digest == sha256) {
+                "Embedded plugin digest mismatch: expected $sha256, got ${checked.reference.digest}"
+            }
+            require(checked.reference.id == reference.id && checked.reference.version == reference.version) {
+                "Embedded plugin identity mismatch: expected ${reference.id}@${reference.version}"
+            }
+            synchronized(lock) {
+                if (!Files.isDirectory(targetDir)) {
+                    movePackage(packageDir, targetDir)
+                }
+                val materialized = checked.copy(
+                    directory = targetDir,
+                    reference = checked.reference.copy(dependencyDigests = reference.dependencyDigests),
+                )
+                materializedEmbedded[sha256] = materialized
+                return materialized
+            }
+        } finally {
+            runCatching { deleteTree(staging) }
+        }
+    }
 
     /** Historical contents remain runnable only by exact reference, never as a new instance's default. */
     fun defaultPackages(): List<InstalledModifierPlugin> = runnablePackages().filter { entry ->
@@ -278,13 +464,18 @@ internal class ModifierPluginStore(val root: Path, private val preferences: Pref
             }
         }
         val devEntry = if (snapshot.packages.any { it.reference == reference }) null else devArtifactResolver(reference)
-        val candidates = if (overlayPackages.isEmpty() && devEntry == null) {
+        val embeddedEntry = if (snapshot.packages.any { it.reference == reference } || devEntry != null) {
+            null
+        } else {
+            resolveEmbeddedPlugin(reference)?.takeIf { it.isRunnable }?.entry
+        }
+        val candidates = if (overlayPackages.isEmpty() && devEntry == null && embeddedEntry == null) {
             snapshot.packages
         } else {
-            (snapshot.packages + overlayPackages + listOfNotNull(devEntry)).distinctBy { it.reference }
+            (snapshot.packages + overlayPackages + listOfNotNull(devEntry, embeddedEntry)).distinctBy { it.reference }
         }
         val result = ModifierPluginDependencies.resolve(reference, candidates)
-        if (overlayPackages.isEmpty() && devEntry == null) {
+        if (overlayPackages.isEmpty() && devEntry == null && embeddedEntry == null) {
             // Queries may include missing historical references; bound these as well as installed packages.
             if (snapshot.resolutions.size >= 256) snapshot.resolutions.remove(snapshot.resolutions.keys.first())
             snapshot.resolutions[reference] = result
@@ -300,7 +491,8 @@ internal class ModifierPluginStore(val root: Path, private val preferences: Pref
     fun verify(reference: ModifierPluginReference) = synchronized(lock) {
         val entry = installed.singleOrNull { it.reference == reference && it.enabled }
             ?: devArtifactResolver(reference)
-            ?: throw NoSuchElementException("Plugin reference is not installed or enabled: ${reference.id}@${reference.version}")
+            ?: resolveEmbeddedPlugin(reference)?.takeIf { it.isRunnable }?.entry
+            ?: throw NoSuchElementException("Plugin reference is not installed, enabled, or trusted: ${reference.id}@${reference.version}")
         require(inspectDirectory(entry.directory, entry.gitCommit).reference.copy(dependencyDigests = reference.dependencyDigests) == reference) { "Plugin contents changed after installation" }
         entry
     }
@@ -413,7 +605,11 @@ internal class ModifierPluginStore(val root: Path, private val preferences: Pref
         catalogSnapshot = null
         loadProblems.removeAll { it.startsWith(checked.reference.digest + ":") }
         // The same exact reference was already in the catalog. Archiving its bytes cannot invalidate a candidate.
-        if (!archiveOnly) changes.value++
+        if (!archiveOnly) {
+            inProcessRuntime.evict(result.reference)
+            inProcessRuntime.releaseCaches()
+            changes.value++
+        }
         result
     }
 
@@ -426,6 +622,7 @@ internal class ModifierPluginStore(val root: Path, private val preferences: Pref
         preferences.putBoolean(reference.digest, enabled); preferences.flush()
         stopAffected(reference)
         installed = installed.map { if (it == entry) it.copy(enabled = enabled) else it }
+        catalogSnapshot = null
         changes.value++
     }
 
@@ -436,8 +633,48 @@ internal class ModifierPluginStore(val root: Path, private val preferences: Pref
         movePackage(entry.directory, trash)
         installed = installed - entry
         preferences.remove(reference.digest)
+        catalogSnapshot = null
         changes.value++
         runCatching { deleteTree(trash) }
+    }
+
+    /**
+     * Reloads installed plugin metadata from disk, evicts affected in-process classloaders and
+     * caches, and bumps [revision].
+     */
+    fun reload(pluginId: String? = null) {
+        val toStop = synchronized(lock) {
+            val affected = if (pluginId == null) installed else installed.filter { it.reference.id == pluginId }
+            loadProblems.clear()
+            installed = load()
+            catalogSnapshot = null
+            changes.value++
+            affected.map { it.reference }
+        }
+        if (pluginId != null) {
+            inProcessRuntime.evictByPluginId(pluginId)
+        } else {
+            toStop.forEach { inProcessRuntime.evict(it) }
+        }
+        toStop.forEach { ModifierPluginWorkers.stop(it) }
+        inProcessRuntime.releaseCaches()
+    }
+
+    /**
+     * Explicit hot-reload hook for Dev Mode plugins: evicts affected classloaders and worker
+     * caches and bumps [revision] so downstream consumers pick up the refreshed code.
+     */
+    fun notifyDevReload(pluginId: String, reference: ModifierPluginReference? = null) {
+        if (reference != null) {
+            inProcessRuntime.evict(reference)
+            ModifierPluginWorkers.stop(reference)
+        }
+        inProcessRuntime.evictByPluginId(pluginId)
+        inProcessRuntime.releaseCaches()
+        synchronized(lock) {
+            catalogSnapshot = null
+            changes.value++
+        }
     }
 
     /** Windows scanners can briefly retain a package directory handle. Publish catalog changes only after rename. */
@@ -453,9 +690,15 @@ internal class ModifierPluginStore(val root: Path, private val preferences: Pref
     }
 
     private fun stopAffected(reference: ModifierPluginReference) {
-        installed.filter { it.reference == reference || reference in it.dependencyLock.orEmpty() ||
-            reference in ModifierPluginDependencies.resolve(it.reference, packages()).dependencies
-        }.forEach { ModifierPluginWorkers.stop(it.reference) }
+        val affected = installed.filter {
+            it.reference == reference || reference in it.dependencyLock.orEmpty() ||
+                reference in ModifierPluginDependencies.resolve(it.reference, packages()).dependencies
+        }
+        affected.forEach {
+            inProcessRuntime.evict(it.reference)
+            ModifierPluginWorkers.stop(it.reference)
+        }
+        inProcessRuntime.releaseCaches()
     }
 
     fun requireAvailable(reference: ModifierPluginReference) = synchronized(lock) {

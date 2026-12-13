@@ -6,20 +6,27 @@ import io.github.psd2live.format.model.Parameter
 import io.github.psd2live.format.model.RigIR
 import java.net.URL
 import java.net.URLClassLoader
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.util.Collections
+import java.util.Enumeration
 import java.util.concurrent.CancellationException
 
 /**
  * Unified in-process thin-JAR runtime for all plugins declaring `runtimeMode = "jvm-inprocess-v1"`
  * (both official bundled packages and third-party packages).
  *
- * Each immutable [ModifierPluginReference] (`id`, `version`, `digest`) is loaded in its own
- * child-first [URLClassLoader] that delegates parent-first ONLY for the frozen host ABI packages.
- * Invocation passes [RigIR], [ModifierAlgorithmContext], and [ModifierModelChanges] directly by
- * memory reference with zero IPC and zero serialization overhead.
+ * Each immutable [ModifierPluginReference] (`id`, `version`, `digest`) is shadow-copied into a
+ * per-load temporary directory (so original plugin JARs and `libs` JARs are never file-locked on
+ * Windows) and loaded in its own child-first [URLClassLoader] that delegates parent-first ONLY for
+ * the frozen host ABI packages. Invocation passes [RigIR], [ModifierAlgorithmContext], and
+ * [ModifierModelChanges] directly by memory reference with zero IPC and zero serialization overhead.
  */
 internal class InProcessPluginRuntime(
     private val maxLoadedPlugins: Int = DEFAULT_MAX_LOADED_PLUGINS,
     private val parentClassLoader: ClassLoader = InProcessPluginRuntime::class.java.classLoader,
+    private val shadowBaseDir: Path? = null,
 ) : AutoCloseable {
     init {
         require(maxLoadedPlugins > 0) { "maxLoadedPlugins must be positive" }
@@ -63,12 +70,15 @@ internal class InProcessPluginRuntime(
     }
 
     /**
-     * Child-first [URLClassLoader] isolating plugin classes and private dependencies per
+     * Child-first [URLClassLoader] isolating plugin classes and private `libs` JAR dependencies per
      * `(pluginId, version, digest)` while sharing only the frozen host ABI packages.
+     *
+     * All JAR URLs point into [shadowDirectory] so original plugin files are never locked on Windows.
      */
     internal class PluginClassLoader(
         urls: Array<URL>,
         parent: ClassLoader,
+        val shadowDirectory: Path,
     ) : URLClassLoader(urls, parent) {
         @Volatile var isClosed: Boolean = false
             private set
@@ -95,6 +105,19 @@ internal class InProcessPluginRuntime(
         }
 
         override fun getResource(name: String): URL? = findResource(name) ?: parent.getResource(name)
+
+        override fun getResources(name: String): Enumeration<URL> {
+            val combined = ArrayList<URL>()
+            val childResources = findResources(name)
+            while (childResources.hasMoreElements()) {
+                combined += childResources.nextElement()
+            }
+            val parentResources = parent.getResources(name)
+            while (parentResources.hasMoreElements()) {
+                combined += parentResources.nextElement()
+            }
+            return Collections.enumeration(combined)
+        }
 
         override fun close() {
             isClosed = true
@@ -137,20 +160,94 @@ internal class InProcessPluginRuntime(
     internal fun classLoaderFor(reference: ModifierPluginReference): PluginClassLoader? =
         synchronized(lock) { cache[reference]?.classLoader }
 
+    internal fun shadowDirectoryFor(reference: ModifierPluginReference): Path? =
+        synchronized(lock) { cache[reference]?.classLoader?.shadowDirectory }
+
     fun releaseCaches() {
         val entries = synchronized(lock) { cache.values.toList() }
         entries.forEach { it.clearReadCache() }
     }
 
-    fun evict(reference: ModifierPluginReference) {
+    fun unload(reference: ModifierPluginReference): Boolean {
         val toClose = synchronized(lock) {
-            val removed = cache.remove(reference) ?: return
+            val removed = cache.remove(reference) ?: return false
+            removed.clearReadCache()
             if (removed.activeCount == 0) removed else {
                 removed.pendingClose = true
                 null
             }
         }
         toClose?.let { closeLoaderQuietly(it.classLoader) }
+        return true
+    }
+
+    fun evict(reference: ModifierPluginReference) {
+        unload(reference)
+    }
+
+    fun evictByPluginId(pluginId: String): Int {
+        val toClose = ArrayList<PluginClassLoader>()
+        val evictedCount = synchronized(lock) {
+            val matchingKeys = cache.keys.filter { it.id == pluginId }
+            for (key in matchingKeys) {
+                val removed = cache.remove(key) ?: continue
+                removed.clearReadCache()
+                if (removed.activeCount == 0) {
+                    toClose += removed.classLoader
+                } else {
+                    removed.pendingClose = true
+                }
+            }
+            matchingKeys.size
+        }
+        toClose.forEach(::closeLoaderQuietly)
+        return evictedCount
+    }
+
+    /**
+     * Hot-reloads an in-process plugin by evicting any previously loaded classloaders for its
+     * `pluginId` and eagerly loading a fresh shadow-copied [PluginClassLoader] for [entry].
+     */
+    fun hotReload(
+        entry: InstalledModifierPlugin,
+        store: ModifierPluginStore = ModifierPluginStore.shared,
+    ): Boolean {
+        require(isInProcess(entry.manifest)) {
+            "Plugin ${entry.reference.id}@${entry.reference.version} does not declare runtimeMode=$RUNTIME_MODE"
+        }
+        check(!closed) { "InProcessPluginRuntime is closed" }
+        evictByPluginId(entry.reference.id)
+        val fresh = RigBuildProfile.stage("plugin inprocess hot-reload") { loadPlugin(entry, store) }
+        val toClose = ArrayList<PluginClassLoader>()
+        val installed = synchronized(lock) {
+            if (closed) {
+                toClose += fresh.classLoader
+                false
+            } else {
+                val previous = cache.put(entry.reference, fresh)
+                if (previous != null) {
+                    previous.clearReadCache()
+                    if (previous.activeCount == 0) {
+                        toClose += previous.classLoader
+                    } else {
+                        previous.pendingClose = true
+                    }
+                }
+                evictOverflowLocked(toClose)
+                true
+            }
+        }
+        toClose.forEach(::closeLoaderQuietly)
+        return installed
+    }
+
+    fun reload(
+        reference: ModifierPluginReference,
+        store: ModifierPluginStore = ModifierPluginStore.shared,
+    ): Boolean {
+        val entry = store.findRunnable(reference) ?: return false
+        if (!isInProcess(entry.manifest)) return false
+        return hotReload(entry, store)
     }
 
     override fun close() {
@@ -336,12 +433,14 @@ internal class InProcessPluginRuntime(
         val entrypoint = requireNotNull(verified.manifest.entrypointClass?.takeIf { it.isNotBlank() }) {
             "In-process plugin ${verified.reference.id}@${verified.reference.version} is missing entrypointClass"
         }
-        val urls = collectJarUrls(verified, store)
-        require(urls.isNotEmpty()) {
-            "In-process plugin ${verified.reference.id}@${verified.reference.version} contains no JAR files"
-        }
-        val loader = PluginClassLoader(urls.toTypedArray(), parentClassLoader)
+        val shadowDir = createShadowDirectory()
+        var loader: PluginClassLoader? = null
         try {
+            val urls = copyJarsToShadow(verified, store, shadowDir)
+            require(urls.isNotEmpty()) {
+                "In-process plugin ${verified.reference.id}@${verified.reference.version} contains no JAR files"
+            }
+            loader = PluginClassLoader(urls.toTypedArray(), parentClassLoader, shadowDir)
             val clazz = loader.loadClass(entrypoint)
             require(InProcessModifierModule::class.java.isAssignableFrom(clazz)) {
                 "Entrypoint $entrypoint does not implement ${InProcessModifierModule::class.java.name}"
@@ -349,30 +448,59 @@ internal class InProcessPluginRuntime(
             val module = instantiateModule(clazz)
             return LoadedPlugin(verified.reference, loader, module)
         } catch (failure: Throwable) {
-            closeLoaderQuietly(loader)
+            if (loader != null) {
+                closeLoaderQuietly(loader)
+            } else {
+                runCatching { ModifierPluginStore.deleteTree(shadowDir) }
+            }
             throw failure
         }
     }
 
-    private fun collectJarUrls(verified: InstalledModifierPlugin, store: ModifierPluginStore): List<URL> {
-        val urls = ArrayList<URL>()
-        verified.manifest.files.keys
-            .filter { it.endsWith(".jar", ignoreCase = true) }
+    private fun createShadowDirectory(): Path = if (shadowBaseDir != null) {
+        Files.createDirectories(shadowBaseDir)
+        Files.createTempDirectory(shadowBaseDir, "shadow-")
+    } else {
+        Files.createTempDirectory("psd2live-plugin-shadow-")
+    }
+
+    private fun orderedJarPaths(manifest: ModifierPluginManifest): List<String> {
+        val declaredLibs = manifest.libs.distinct()
+        val declaredLibSet = declaredLibs.toSet()
+        val primaryJars = manifest.files.keys
+            .filter { it.endsWith(".jar", ignoreCase = true) && it !in declaredLibSet }
             .sorted()
-            .forEach { rel ->
-                urls += ModifierPluginStore.inside(verified.directory, rel).toUri().toURL()
-            }
+        return primaryJars + declaredLibs
+    }
+
+    private fun copyPackageJarsToShadow(
+        pkg: InstalledModifierPlugin,
+        targetRoot: Path,
+        urls: MutableList<URL>,
+    ) {
+        for (rel in orderedJarPaths(pkg.manifest)) {
+            val source = ModifierPluginStore.inside(pkg.directory, rel)
+            val target = ModifierPluginStore.inside(targetRoot, rel)
+            Files.createDirectories(target.parent)
+            Files.copy(source, target, StandardCopyOption.REPLACE_EXISTING)
+            urls += target.toUri().toURL()
+        }
+    }
+
+    private fun copyJarsToShadow(
+        verified: InstalledModifierPlugin,
+        store: ModifierPluginStore,
+        shadowDir: Path,
+    ): List<URL> {
+        val urls = ArrayList<URL>()
+        copyPackageJarsToShadow(verified, Files.createDirectories(shadowDir.resolve("pkg")), urls)
         val deps = store.resolution(verified.reference).dependencies
         for (depRef in deps) {
             val depPkg = store.findRunnable(depRef) ?: continue
             if (isInProcess(depPkg.manifest)) {
                 val verifiedDep = store.workerPackage(depRef)
-                verifiedDep.manifest.files.keys
-                    .filter { it.endsWith(".jar", ignoreCase = true) }
-                    .sorted()
-                    .forEach { rel ->
-                        urls += ModifierPluginStore.inside(verifiedDep.directory, rel).toUri().toURL()
-                    }
+                val depShadowRoot = Files.createDirectories(shadowDir.resolve("deps").resolve(depRef.digest))
+                copyPackageJarsToShadow(verifiedDep, depShadowRoot, urls)
             }
         }
         return urls
@@ -393,5 +521,6 @@ internal class InProcessPluginRuntime(
 
     private fun closeLoaderQuietly(loader: PluginClassLoader) {
         runCatching { loader.close() }
+        runCatching { ModifierPluginStore.deleteTree(loader.shadowDirectory) }
     }
 }

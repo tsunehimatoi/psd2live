@@ -103,6 +103,56 @@ data class ModifierPluginDerivedOutput(
     }
 }
 
+object PluginEmbedPolicy {
+    const val AUTO = "auto"
+    const val EMBED = "embed"
+    const val EXTERNAL_ONLY = "external-only"
+    const val DEFAULT_MAX_AUTO_EMBED_BYTES: Long = 10L * 1024L * 1024L
+
+    val supported: Set<String> = setOf(AUTO, EMBED, EXTERNAL_ONLY)
+
+    fun shouldEmbed(
+        embedPolicy: String,
+        totalPackageBytes: Long,
+        maxAutoEmbedBytes: Long = DEFAULT_MAX_AUTO_EMBED_BYTES,
+    ): Boolean {
+        require(embedPolicy in supported) { "Unsupported embedPolicy: $embedPolicy" }
+        require(totalPackageBytes >= 0L) { "Package size must be non-negative" }
+        require(maxAutoEmbedBytes >= 0L) { "Max auto embed size must be non-negative" }
+        return when (embedPolicy) {
+            EXTERNAL_ONLY -> false
+            EMBED -> true
+            AUTO -> totalPackageBytes <= maxAutoEmbedBytes
+            else -> false
+        }
+    }
+}
+
+@Serializable
+data class ExternalArtifactRef(
+    val artifactId: String,
+    val sha256: String,
+    val sourceRef: String,
+    val sizeBytes: Long,
+    val kind: String,
+) {
+    init {
+        require(artifactId.isNotBlank() && artifactId.length <= 256 && artifactId.none(Char::isISOControl)) {
+            "Invalid external artifactId"
+        }
+        require(sha256.matches(Regex("[a-f0-9]{64}"))) {
+            "Invalid external artifact sha256: $sha256"
+        }
+        require(sourceRef.isNotBlank() && sourceRef.length <= 2048 && sourceRef.none(Char::isISOControl)) {
+            "Invalid external artifact sourceRef"
+        }
+        require(sizeBytes >= 0L) { "External artifact sizeBytes must be non-negative" }
+        require(kind.isNotBlank() && kind.length <= 64 && kind.none(Char::isISOControl)) {
+            "Invalid external artifact kind"
+        }
+    }
+}
+
 @Serializable
 data class ModifierPluginManifest(
     val protocol: Int = 1,
@@ -120,4 +170,15 @@ data class ModifierPluginManifest(
     val runtimeMode: String? = null,
     /** Fully-qualified [InProcessModifierModule] class name for `runtimeMode == "jvm-inprocess-v1"`. */
     val entrypointClass: String? = null,
-)
+    /** Project embedding policy: `"auto"` (embed if <= 10 MB), `"embed"`, or `"external-only"` (never embed in `.psd2live`). */
+    val embedPolicy: String = PluginEmbedPolicy.AUTO,
+    /** Relative paths to extra pure-JVM JARs inside the plugin package (e.g. `libs/foo.jar`). */
+    val libs: List<String> = emptyList(),
+    /** Declarative references to heavy external models/runtimes (never embedded in `.psd2live`). */
+    val externalArtifacts: List<ExternalArtifactRef> = emptyList(),
+) {
+    fun shouldEmbedInProject(
+        totalPackageBytes: Long,
+        maxAutoEmbedBytes: Long = PluginEmbedPolicy.DEFAULT_MAX_AUTO_EMBED_BYTES,
+    ): Boolean = PluginEmbedPolicy.shouldEmbed(embedPolicy, totalPackageBytes, maxAutoEmbedBytes)
+}

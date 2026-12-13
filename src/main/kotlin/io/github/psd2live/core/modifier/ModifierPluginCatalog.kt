@@ -159,6 +159,12 @@ internal object ModifierPluginCatalog {
             .thenBy { ModifierPluginVersion.parse(it.first.reference.version, legacy = true) })
     }
 
+    fun embeddedStatus(
+        reference: ModifierPluginReference,
+        store: ModifierPluginStore = ModifierPluginStore.shared,
+        provider: EmbeddedPluginProvider? = null,
+    ): EmbeddedPluginResolution? = store.resolveEmbeddedPlugin(reference, provider)
+
     fun requireAvailable(stack: RigModifierStack) {
         val missing = stack.instances.filter { it.enabled && it.id !in stack.appliedNodes && !available(it) }
         require(missing.isEmpty()) { "Missing or disabled algorithm plugins: ${missing.joinToString { "${it.id} (${it.type}@${it.version})" }}" }
