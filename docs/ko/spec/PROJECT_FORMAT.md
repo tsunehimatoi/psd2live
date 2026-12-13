@@ -1,115 +1,96 @@
 <!-- lang: zh en ko ja -->
 > [中文](../../zh/spec/PROJECT_FORMAT.md) · [English](../../en/spec/PROJECT_FORMAT.md) · **한국어** · [日本語](../../ja/spec/PROJECT_FORMAT.md)
 
-# 프로젝트 형식 v2
+# 프로젝트 형식 v3
 
-[문서 목록](../README.md) · [문서 레이어](DOCUMENT_LAYER.md) · [MCP 계약](../agent/MCP_AUTHORING.md)
+[문서 목록](../README.md) · [문서 계층](DOCUMENT_LAYER.md) · [알고리즘 플러그인 프로토콜](ALGORITHM_PLUGIN_PROTOCOL.md) · [MCP 계약](../agent/MCP_AUTHORING.md)
 
-`.psd2live`는 암호화되지 않은 ZIP 아카이브이며, JSON은 UTF-8, 래스터 리소스는 PNG를 사용합니다. 저장된 프로젝트에는 편집을 이어가는 데 필요한 모든 원본 소재와 분기 히스토리가 포함되며, 외부 원본 PSD 경로에 의존하지 않습니다. 내보내기 리포트 `.psd2live.json`은 프로젝트 아카이브가 아닙니다.
+`.psd2live`는 비암호화 프로젝트 컨테이너로, 외부 원본 PSD 경로에 의존하지 않고 편집을 이어 가는 데 필요한 모든 소스 소재, 편집 상태, 분기 히스토리 및 경량 내장 플러그인을 포함합니다. 내보내기 보고서 `.psd2live.json`은 프로젝트 아카이브가 아닙니다.
 
-## ZIP 인코딩과 결정성
+## 컨테이너 인코딩과 증분 저장
 
-- **압축 전략**: PNG(`assets/`, `images/`)와 CMO3 원본 파일은 이미 압축되어 있으므로 `STORED`로 기록합니다. 1 MiB 이상의 기타 비-JSON 파일(예: 원본 PSD)은 샘플링 테스트 후 압축 크기가 원본의 절반 미만일 때만 DEFLATE를 적용하고, 그렇지 않으면 `STORED`로 기록합니다. JSON 등 나머지 항목은 일반 DEFLATE를 사용합니다.
-- **결정적 레이아웃**: 항목은 이름순으로 정렬하고 수정 시각은 `1980-01-01`로 통일하며, `manifest.json`은 항상 마지막 항목으로 기록합니다. 기본 ZIP 한도를 초과하면 ZIP64로 기록합니다. 읽기 측에서는 임의의 압축 방식과 항목 순서를 허용하며, 매니페스트 해시는 항상 압축 해제된 바이트 기준으로 계산합니다.
-- **원자적 저장**: 불변 상태를 캡처한 뒤 같은 디렉터리의 임시 파일에 기록하고, 매니페스트와 CRC/길이를 검증한 다음 대상 파일을 원자적으로 교체합니다. 실패 시 기존 파일은 유지됩니다.
+- **외부 `STORED` ZIP**: v3 외부 ZIP의 모든 항목은 `STORED` 방식으로 기록되어 이중 압축을 제거하고 O(1) 임의 탐색을 지원합니다. 항목은 이름순으로 정렬되며 `manifest.json`은 항상 마지막 항목입니다. 클래식 ZIP 상한을 넘으면 자동으로 ZIP64를 기록합니다.
+- **Seekable Zstd Packfile**: 콘텐츠 주소 지정 객체는 `objects/pack/pack-<id>.p2lp`(데이터 프레임)와 `.p2li`(256 버킷 팬아웃 정렬 인덱스)에 저장됩니다. 데이터 프레임은 Zstd로 압축되며 네이티브 JNI를 사용할 수 없으면 순수 JVM Deflate로 자동 폴백합니다. 부동소수점 배열은 IEEE-754 바이트 셔플(`BINARY_FLOAT_JSON`)로 압축률을 높입니다.
+- **증분 저장 및 자동 재패킹**: 일상 저장은 기존 Packfile 바이트를 그대로 재사용하고 새 객체만 추가합니다. Packfile 수가 8개를 초과하거나 루즈 객체 비율이 20%를 넘으면 자동 재패킹을 수행합니다.
+- **원자적 교체**: 같은 디렉터리의 임시 파일에 기록한 뒤 `fsync`와 매니페스트 SHA-256 검증을 거쳐 대상 파일을 원자적으로 교체합니다. 실패하거나 취소하면 임시 파일을 삭제하고 원본 파일은 그대로 유지됩니다.
 
-## 저장 상태와 미저장 경계
-
-| 변경 유형 | 미저장(`*`) 표시 여부 |
-| --- | --- |
-| 원본 이미지, 모델 편집, 생성/내보내기 설정, 출력 디렉터리, 히스토리 전환 | 예 |
-| 파라미터 포즈 및 잠금, 스냅샷, 히스토리 주석, 타임라인 보조, 캔버스 레이어/디포머 표시 여부, 소재 및 작업 기록 | 예 |
-| 작업 공간 추가/삭제/이름 변경/순서 변경, 캔버스 전환 | 예 |
-| 선택 및 호버, 검색, 카메라, 포커스, 편집/미리보기 모드, 레이아웃, 패널 펼침 및 표시 옵션 | 아니오(수동 저장 시 복원 가능한 UI 상태로 함께 기록) |
-| 재생 상태, 트래킹 스위치, 실시간 미리보기 프레임, 관찰 로그 | 아니오 |
-
-## 아카이브 레이아웃 (v2)
-
-각 히스토리 리비전은 콘텐츠 주소 지정(content-addressed) 방식으로 독립된 문서 노드로 분할되며, 변경되지 않은 부분은 리비전 간에 공유됩니다. 각 노드는 자체 스키마 버전을 가집니다.
+## 아카이브 레이아웃(v3)
 
 | 경로 | 내용 |
 | --- | --- |
-| `manifest.json` | 형식 이름, 버전 `2`, 프로젝트 UUID, 전체 페이로드의 SHA-256 매니페스트 |
-| `source/original.psd` 또는 `original.cmo3` | 최초 가져온 원본 파일(이미지로 생성한 프로젝트는 루트 히스토리 원본 이미지에서 PSD 생성) |
-| `history/HEAD.json` | 현재 노드 및 노드 순서 |
-| `history/nodes/` | 불변 부모 체인 노드 및 메타데이터 |
-| `history/revisions/<key>.json` | 리비전 인덱스: `{schema, nodes:{유형:해시}, overrides?, clips?, payloads?, rig?, bakes?}` |
-| `document/nodes/<유형>/<sha256>.json` | 문서 노드 `{schema, kind, value}`(유형은 아래 참조) |
-| `document/nodes/payload/<sha256>.json` | 512자 이상의 대형 로그 항목 페이로드(리비전 스키마 2+의 `payloads`에 나열) |
-| `document/overrides/<sha256>.json` | 생성 결과 덮어쓰기 `generated_override` 및 로그 위치 |
-| `document/clips/<sha256>.json` | 모션 클립(`motions`), 생성 모션 설정(`motionPresets`), 모션 소스(`motionSources`), 표정(`expressions`), 포즈(`pose`) |
-| `document/bakes/<sha256>.bin` | 시뮬레이션 베이크 결과(패킹 JSON `PackedJson`, 리비전 스키마 4의 `bakes`에 나열) |
-| `assets/` | 중복 제거된 RGBA 래스터(PNG, 투명 픽셀 아래의 RGB 유지) |
-| `auxiliary/` | 임시 소재(`assets/`), 관찰 매핑(`views/`, `view-images/`), 레퍼런스 정합(`workflow/`), 작업 기록(`tasks.json`) |
-| `workspace.json` | 영속 UI 상태, 원본 소스 기술자(`originalSource`), 소재 카탈로그 목록(`assetCatalog`), 타임라인 보조(`timelineAids`) |
-| `images/<hash>.png` | 로그 이미지 |
-| `rig/objects/<sha256>.bin` | Rig 바이너리 객체(체크포인트가 참조하는 객체 및 각 리비전의 저작 상태 Rig 객체) |
-| `rig/revisions/<revision>.json` | 선택 사항, 각 리비전의 저작 상태 Rig 인덱스 |
-| `cache/head/` | 선택 사항, HEAD 리비전의 삭제 가능한 재구축 캐시(열기 속도 향상 전용, 리비전 식별에 미참여) |
-| `thumbnail.png` | 선택 사항, 시작 페이지 미리보기 이미지(정지 포즈, 긴 변 ≤ 256 px, 열 때 읽지 않음) |
+| `manifest.json` | 3계층 버전 거버넌스 매니페스트, 프로젝트 UUID, 플러그인 참조 및 전체 항목 SHA-256 목록 |
+| `objects/pack/pack-<id>.p2lp` / `.p2li` | 커밋, 트리, 문서 블롭, 저널 청크 및 베이크를 담는 Seekable Zstd Packfile과 정렬 인덱스 |
+| `objects/loose/` | 선택 항목. 아직 Packfile에 병합되지 않은 루즈 콘텐츠 주소 지정 객체 |
+| `history/index.p2li` | 사전 계산된 커밋 토폴로지 인덱스(`HEAD`만 디코딩하는 빠른 콜드 오픈 지원) |
+| `refs/HEAD` | 현재 헤드 노드, 활성 브랜치 및 노드 순서 |
+| `refs/heads/<브랜치>` / `refs/tags/<태그>` | Git 호환 브랜치 및 태그 참조 |
+| `refs/reflog.json` | 히스토리 복구 및 GC용 참조 변경 로그 |
+| `plugins/index.json` | 프로젝트가 참조하는 플러그인 목록(내장 정책 및 외부 선언 아티팩트 참조 포함) |
+| `plugins/<sha256>.p2lplugin` | SHA-256 중복 제거된 경량 내장 플러그인 패키지(최대 10 MB, 필요 시 지연 읽기) |
+| `source/original.psd` 또는 `original.cmo3` | 원본 가져오기 파일(이미지로 만든 프로젝트는 루트 히스토리에서 PSD 생성) |
+| `assets/` | 중복 제거 RGBA 래스터(PNG, 투명 픽셀 아래의 RGB 보존) |
+| `auxiliary/` | 임시 스테이징 소재, 관찰 매핑, 레퍼런스 정합 및 작업 기록 |
+| `workspace.json` | 영구 UI 상태, 원본 소스 설명자, 소재 카탈로그 및 타임라인 보조 |
+| `images/<hash>.png` | 저널 이미지 |
+| `rig/objects/<sha256>.bin` | 체크포인트 및 저작 상태 Rig 바이너리 객체(`RigIrBinary`) |
+| `rig/revisions/<revision>.json` | 선택 항목. 리비전별 저작 상태 Rig 인덱스 |
+| `cache/head/` | 선택 항목. 재구축 가능한 헤드 캐시(열기 가속 전용, 리비전 식별에 비관여) |
+| `thumbnail.png` | 선택 항목. 시작 페이지 미리보기(정지 자세, 긴 변 ≤ 256 px, 열 때 읽지 않음) |
 
-문서 노드 유형은 다음과 같습니다: `source`(원본 레이어와 그룹), `generation-source` / `mesh-source`(생성 및 메시 입력 스냅샷, 구버전 `placement-source`는 읽을 때 무시), `layers`(표시 여부, 소프트 삭제, 분류, 부모, 메시 및 텍스처 덮어쓰기), `settings`, `rig`(파라미터, 스켈레톤, 스윙, 시뮬레이션, 물리, 히트 영역, 모디파이어 스택), `journal`(덮어쓰기를 제외한 저작 편집 로그), `layout`(사용자 태그, 소재 연결, 생성 상태), `materials`(폴더와 항목을 포함한 소재 라이브러리), `document`(나머지 최상위 필드). `layout`과 `materials`는 Layout 상태가 있을 때만 기록됩니다.
+## 세밀한 Merkle 트리와 저널 청킹
 
-## 노드 및 리비전 스키마
+각 리비전 스냅샷은 객체 저장소에서 콘텐츠 주소 지정 Merkle 트리로 분할되어 변경되지 않은 서브트리는 커밋 간 그대로 공유됩니다.
 
-노드와 리비전 인덱스는 새 필드가 포함될 때만 스키마 버전을 올리며, 새 필드가 없는 노드는 기존 스키마를 바이트 단위로 그대로 유지합니다.
+- **루트 트리**: `document`, `source`(및 추가 소스), `layers`, `settings`, `layout`, `materials`, `rig`.
+- **`rig` 서브트리**: `core`, `importedCmo3`, `modifierStack`(인스턴스별 분할), `physics`, `warps`, `swings`, `interiorEffects`, `keyformSetEdits`, `hitAreas`, `clips`, `simulations`(외부화 `bakes` 포함), `journal`, `overrides`로 분할.
+- **저널 청킹**: 저작 편집 저널은 64개 항목 단위의 `JOURNAL_CHUNK` 객체로 저장되어 편집을 추가할 때 이전 저널 청크를 다시 쓰지 않습니다.
 
-| 레벨 | 적용 노드 / 인덱스 | 도입 필드 |
-| --- | --- | --- |
-| 노드 1 | 아래 새 필드가 없는 모든 노드 | 기본 필드 |
-| 노드 2 | `source` / 보조 원본 이미지, `layers`, `settings` | 레이어 부동소수점 `rect`, `textureOverrides`, `atlas`, `atlasArrangement` |
-| 노드 3 | `source` / 보조 원본 이미지 | 레이어 2×3 아핀 변환 `transform: [a, b, c, d, e, f]`(단위 변환은 생략) |
-| 노드 4 | `layout` / `materials` | 레퍼런스 이미지, 레퍼런스 레이어와 핀 포인트, 드로잉, 소재 캔버스 및 레퍼런스 마커 |
-| 노드 5 | `clips` | `expressions`, `pose`, 모션 클립 `events` |
-| 노드 5 | `rig` | `hitAreas`(히트 영역 목록) |
-| 노드 5 | `settings` | `rig.eyeParts`(눈 구조 보정) |
-| 노드 6 | `rig` | `modifierStack`(명시적 정렬 모디파이어 스택, 알고리즘 버전, 설정, 휴면 덮어쓰기, 입력 지문 `inputFingerprint` 등) |
-| 노드 6 | `clips` | 적용된 모션에 유지되는 안정 파일명 `file` |
-| 노드 7 | `clips` | 적용된 모션의 파라미터 범위 `captured_ranges`(`{min, max, repeat}`) |
-| 노드 8 | `clips` | 모션 소스 기록 `motionSources` |
-| 리비전 1 | 리비전 인덱스 | 외장 페이로드 없음 |
-| 리비전 2 | 리비전 인덱스 | 외장 로그 페이로드 `payloads`(로그에서 `{"$payload": "<sha256>"}`로 참조) |
-| 리비전 3 | 리비전 인덱스 | 체크포인트가 참조하는 Rig 객체 목록 `rig`(`rig/objects/`에 위치) |
-| 리비전 4 | 리비전 인덱스 | 외장 시뮬레이션 베이크 `bakes`(`rig` 노드에서 `{"$bake": "<sha256>"}`로 참조) |
+## 3계층 버전 거버넌스
 
-읽기 측은 지원 상한을 검증합니다: 일반 노드 1–4, `settings` 1–5, `rig` 1–6, `clips` 1–8, 리비전 인덱스 1–4. 알 수 없는 노드 유형이나 더 높은 스키마를 만나면 데이터를 조용히 버리지 않고 열기를 거부합니다.
+`manifest.json`은 세 가지 독립 계층으로 전방·후방 호환성을 관리하여 국소 스키마 확장이 컨테이너 형식을 깨뜨리지 않도록 합니다.
 
-## 체크포인트, 저작 상태 Rig 및 바이너리 인코딩
+1. **컨테이너 버전(`containerVersion` / `minReaderVersion`)**: 현재 `3`이며 비호환 컨테이너 또는 Packfile 구조 변경 시에만 증가합니다. 리더 버전이 `minReaderVersion`보다 낮으면 열기를 거부하고 업그레이드를 안내합니다.
+2. **기능 선언(`requiredCapabilities` / `optionalCapabilities`)**:
+   - `requiredCapabilities`(미지원 시 엄격 거부): `pack.zstd.v1`, `pack.deflate.v1`, `tree.rig-split.v1`, `journal.chunked.v1`, `encoding.binary-float.v1`.
+   - `optionalCapabilities`(미지원 시 안전 무시): `cache.head.v1`, `index.history.v1`, `refs.git.v1`, `embedded_plugins_v1`.
+3. **서브트리 스키마 레지스트리(`schemaRegistry`)**: 논리 서브트리(`document`, `source`, `layers`, `settings`, `layout`, `materials`, `rig.core`, `rig.modifiers`, `rig.physics`, `rig.clips`, `rig.simulations`, `rig.journal`, `rig.overrides` 등)마다 독립적인 단조 증가 정수 버전을 관리하며, 지원 상한을 넘는 서브트리 버전을 만나면 데이터를 조용히 버리지 않고 열기를 거부합니다.
 
-- **체크포인트(`rig_checkpoint`)**: 로그 항목 `{op, v:1, authored:{header, frame, deformers, meshes}, issues}`가 저작 상태 Rig 인덱스와 병합 문제를 로그에 영속화합니다. 참조하는 객체는 `rig/objects/`에 보관되며 문서 콘텐츠에 속합니다(메커니즘은 [문서 레이어](DOCUMENT_LAYER.md) 참조).
-- **저작 상태 Rig(`rig/revisions/`)**: HEAD, 각 분기 끝단, 체크포인트가 없는 리비전의 저작 상태 Rig 인덱스를 저장합니다(HEAD에는 메시-텍스처 페이지/레이어/중립 경계 매핑, 얼굴 파라미터, 바인딩 키 `binding_key` 포함). `-Dpsd2live.materializedRigs=false`로 읽기/쓰기를 끌 수 있습니다. 가져온 CMO3 모델은 저작 상태 Rig를 기록하지 않습니다.
-- **바이너리 객체 인코딩(`RigIrBinary` / `RigIrObjects`)**: 각 객체는 프레임, 단일 디포머 또는 단일 메시의 바이너리 IR이며(부동소수점은 원본 비트 그대로 저장), 바이트 SHA-256 이름으로 공유됩니다.
-  - 읽기는 `RigIrObjects.MIN_VERSION`(4) 이후의 모든 버전을 호환합니다.
-  - 버전 5부터 부동소수점 배열을 바이트 평면(byte-plane) 순으로 배치해 DEFLATE 압축률을 높였습니다. 버전 6은 히트 영역을 추가했고, 현재 최고 버전은 **7**(모션 이벤트, 비-파라미터 트랙, 트랙별 페이드 인/아웃 저장; 새 필드가 없는 객체는 호환성을 위해 버전 6으로 기록)입니다.
-- **헤드 캐시(`cache/head/`)**: HEAD 리비전의 스켈레톤 베이크(`skeleton-bake.bin`, 상한 64 MB)와 매니페스트(revision, `Compiler.version`, `ProjectHeadCache.GENERATOR`, 언어, `SkeletonRig.BAKE_VERSION` 기준 검증)를 저장합니다. 열 때 검증이 일치하지 않으면 즉시 폐기하고 전체 구축으로 폴백합니다. `-Dpsd2live.headCache=false`로 끌 수 있습니다.
+## 경량 내장 플러그인과 외부 전용 대형 플러그인
 
-## 패킹 JSON과 핵심 하위 구조
+v3 프로젝트는 `plugins/index.json`에서 두 가지 플러그인 정책을 구분합니다.
 
-- **패킹 JSON(`PackedJson`, `document/bakes/<sha256>.bin`)**: 시뮬레이션 베이크의 대형 부동소수점 배열을 무손실로 저장합니다. 매직 넘버 `P2LJ`, 버전 1, 빅엔디안 정수를 사용하며, 길이 ≥ 8인 정규 float32 배열을 JSON 내에서 `{"$f32": 순번}`으로 치환하고 원본 부동소수점 데이터를 바이트 평면 순으로 텍스트 뒤에 첨부합니다.
-- **스켈레톤 하위 구조(`rigEdits.skeleton`)**: 현재 버전은 **11**(아카이브 버전 2와 독립)이며, 명시적 `connected`, `parameterOverride`, `mirror`, `ik`, `symmetryAxisX`, `savedPoses`, `ikTargets`, 삼각형 보간 기반 `manualWeights`를 저장합니다. 구버전 누락 필드는 기본값으로 보완합니다.
-- **텍스처 및 아틀라스 필드**(자세한 내용은 [문서 레이어](DOCUMENT_LAYER.md) 참조):
-  - 원본 레이어 `rect: [left, top, width, height]`(부동소수점 캔버스 사각형, 정수 경계와 같으면 생략)
-  - `textureOverrides: {<레이어 ID>: {density?, lock?, pin?: {page, x, y}}}`(`layers` 노드에 위치)
-  - `atlas: {pageSize, maxPages, padding}` 및 `atlasArrangement: {fitStep, tiles: {<레이어 ID>: {page, x, y, rotation?, footprint?}}}`(`settings` 노드에 위치)
+- **경량 내장 플러그인(`embed-if-lightweight`)**: 비내장 플러그인 중 크기가 10 MB 이하인 경우 저장 시 `plugins/<sha256>.p2lplugin`으로 지연 패키징됩니다. 프로젝트를 열 때 미리 압축 해제하지 않으며 신뢰되고 평가가 필요할 때만 지연 읽기합니다. 히스토리 GC 또는 재패킹 실행 시 도달 가능한 어떤 커밋에서도 참조하지 않는 블롭을 자동 정리합니다.
+- **외부 전용 대형 플러그인(`external-only`)**: AI 모델, Python 런타임 또는 10 MB를 초과하는 패키지는 `.psd2live`에 포함하지 않고, 플러그인 식별자·SHA-256과 선언적 `externalArtifacts`(`artifactId`, `sha256`, `sourceRef`, `sizeBytes`, `kind`)만 기록합니다. 로컬 리소스가 없어도 저장된 구체화 출력으로 미리보기, 다른 부위 편집 및 내보내기를 정상 수행합니다.
 
-## 저작 로그와 원본 이미지 스냅샷
+신뢰 검증과 미신뢰 플러그인 확인 흐름은 [알고리즘 플러그인 프로토콜 및 계약](ALGORITHM_PLUGIN_PROTOCOL.md#5-신뢰-레지스트리-및-신뢰할-수-없는-플러그인-확인)을 참고하세요.
 
-정렬된 로그 `rigEdits.authoringJournal`은 재생 가능한 편집 명령을 기록합니다. 구버전 정적 필드는 원래 순서대로 호환 읽기되며 히스토리 노드를 덮어쓰지 않습니다.
+## 체크포인트, 저작 Rig 및 핵심 하위 구조
 
-- **일반 및 구조 명령**: 파라미터 생성/수정/삭제, 독립 Warp 생성(`warp`), 채널 및 지오메트리 키폼 편집(`canvas_geometry` v2는 희소 양자화 증분 사용)은 모두 커밋 순서대로 재생됩니다.
-- **메시 생성 및 교체**: `canvas_mesh_create`는 원래 생성 입력에 없던 신규 메시를 기록하고, `canvas_mesh_rebuild`는 토폴로지 교체 및 보간 출처를 기록하며, `mesh_generation_baseline`은 메시 생성 기준선을 기록합니다.
-- **분할 및 삭제**: 생성된 모델의 분할은 `art_primitive` 기록 직후 `rig_checkpoint`를 기록합니다. 레이어 영구 삭제는 체크포인트를 먼저 기록한 뒤 `layer_delete`를 기록합니다. 구버전 `canvas_source_partition` / `canvas_depth_split`과 소프트 삭제 `deletedLayerIds`(및 `layer_membership` 플래그)는 호환 읽기용으로만 유지됩니다.
-- **보조 원본 이미지 스냅샷**: 선택 사항인 `generationSource`(고정된 생성 입력 형태)와 `meshSource`(명시적 메시 재구축/입술 윤곽 입력)는 현재 `source`와 중복 제거된 PNG blob을 공유합니다.
+- **체크포인트(`rig_checkpoint`)**: 저작 상태 Rig 인덱스와 병합 문제를 저널에 영속화하며, 참조 객체는 문서 콘텐츠로서 `rig/objects/`에 보관됩니다([문서 계층](DOCUMENT_LAYER.md#체크포인트와-재생성-병합)).
+- **저작 상태 Rig(`rig/revisions/`)**: 헤드 및 브랜치 끝단의 저작 상태 Rig 인덱스를 보관해 오프라인 미리보기, 구체화 폴백 및 내보내기를 지원합니다(`-Dpsd2live.materializedRigs=false`로 비활성화 가능). 가져온 CMO3 모델에는 기록하지 않습니다.
+- **바이너리 객체 인코딩(`RigIrBinary`)**: SHA-256 기준 공유, 버전 4–7 호환. 버전 7은 모션 이벤트, 비파라미터 트랙 및 트랙별 페이드를 지원합니다(신규 필드가 없으면 버전 6 유지).
+- **패킹 JSON(`PackedJson`)**: 매직 `P2LJ`, 버전 1. 시뮬레이션 베이크의 대형 float32 배열을 무손실 저장합니다.
+- **헤드 캐시(`cache/head/`)**: 헤드 리비전의 스켈레톤 베이크(최대 64 MB)를 보관하며 리비전 및 컴파일러 버전 불일치 시 폐기 후 재구축합니다(`-Dpsd2live.headCache=false`로 비활성화 가능).
 
-## v1 호환, 작업 디렉터리 및 복구
+## WAL 충돌 복구 및 미저장 경계
 
-- **v1 마이그레이션**: v1 아카이브(리비전당 전체 스냅샷이 `workspace/<projectId>/history/snapshots/`에 위치)도 무손실로 열 수 있으며, 다음 저장 시 자동으로 v2로 업그레이드되고 같은 디렉터리에 `<이름>.v1.psd2live` 백업을 남깁니다.
-- **작업 디렉터리 최적화**: v2를 열 때는 HEAD 리비전만 디코딩하고 나머지 리비전은 필요할 때 디코딩합니다. 작업 디렉터리 `archive/` 미러는 이미 분할된 v2 노드를 재사용하며, `history/journal/`과 `history/bakes/`는 리비전 간 청크 단위로 로그와 베이크를 공유합니다. PNG는 하드 링크로 재사용해 중복 인코딩을 피합니다.
-- **원본 소스 및 복구**: PSD/CMO3를 가져올 때 원본 바이트를 작업 디렉터리 `sources/<sha256>.<형식>`에 복사하고 `workspace.json`에 `originalSource`를 기록합니다. 자동 복구는 `recovery.json`(스키마 `version: 1`)에 로드 신원, HEAD, 영속 포즈, 작업 기록을 저장하며, 정상 저장하거나 변경 사항을 버리고 종료하면 정리됩니다.
+- **로컬 작업 공간 WAL(`refs/WAL`)**: 로컬 작업 디렉터리는 커밋마다 CRC32 검증이 포함된 NDJSON 한 줄(`<crc32>|<json>\n`)을 `refs/WAL`에 추가합니다. 비정상 종료 후 다시 열면 유효한 레코드를 순서대로 재생하고 끝에 잘리거나 손상된 줄은 자동 무시하며, 정상 저장 시 WAL을 비웁니다.
+- **복구 체크포인트**: `recovery.json`에 로드 식별자, HEAD, 영구 포즈 및 작업을 기록하며 정상 저장 또는 폐기 종료 시 정리합니다.
+- **미저장 경계(`*`)**: 소스 이미지, 모델 편집, 생성/내보내기 설정, 히스토리 전환, 파라미터 포즈/잠금, 스냅샷, 캔버스 표시 여부, 소재 및 작업 공간 구조 변경은 미저장으로 표시됩니다. 선택, 카메라, 편집/미리보기 모드, 레이아웃, 재생 상태, 실시간 미리보기 프레임은 표시하지 않습니다.
 
-## 검증 경계와 진입점
+## 구버전 v1 / v2 호환성 및 무손실 마이그레이션
 
-- **검증 경계**: 열 때 아카이브 버전(1 또는 2), 매니페스트, 전체 파일 및 노드 해시, 스키마 상한, 페이로드/베이크/Rig 객체 참조, HEAD를 검증합니다. 중복 항목과 경로 이탈은 거부하며, 압축 해제 상한은 1,000,000개 항목과 실제 압축 해제 크기 64 GiB입니다.
-- **진입점**: UI에서는 PSD 가져오기(`Ctrl+Shift+O`), 열기(`Ctrl+O`), 저장 / 다른 이름으로 저장(`Ctrl+S` / `Ctrl+Shift+S`)을 제공합니다. MCP에서는 `project_save`, `project_save_as`, `project_open`, `history_checkpoint`, `history_list`, `history_checkout`을 제공합니다.
+- **스트리밍 무손실 마이그레이션**: 모든 v1 및 v2(전체 과거 노드·리비전 스키마 포함) 프로젝트를 v3로 무손실 업그레이드합니다. 위상 순서로 한 리비전씩 스트리밍 디코딩·패킹하여 대형 프로젝트의 메모리 피크를 억제합니다.
+- **전체 검증 및 원자적 커밋**: 임시 v3 파일을 작성한 뒤 전체 항목 SHA-256 검증과 재오픈을 통한 HEAD(및 루트/샘플) 스냅샷 논리 동등성 검증을 모두 통과한 경우에만 대상 파일을 교체합니다.
+- **원본 파일 처리 방식**:
+  - **백업 유지(기본값)**: 원본 파일을 `<파일명>.v1.psd2live` 또는 `<파일명>.v2.psd2live`로 보존해 언제든 되돌릴 수 있습니다.
+  - **검증 후 정리**: 무결성 및 동등성 검증이 모두 통과한 경우에만 기존 파일을 삭제합니다.
+  - **호환 모드로 열기**: 디스크의 구버전 파일을 수정하지 않고 열어 탐색·편집합니다.
 
-구현: [ProjectArchive](../../../src/main/kotlin/io/github/psd2live/project/ProjectArchive.kt) · [ProjectFormatV2](../../../src/main/kotlin/io/github/psd2live/project/ProjectFormatV2.kt) · [ProjectRepository](../../../src/main/kotlin/io/github/psd2live/project/ProjectRepository.kt) · [WorkspaceStore](../../../src/main/kotlin/io/github/psd2live/project/WorkspaceStore.kt)
+## 검증 경계 및 진입점
+
+- **검증 경계**: 열기 시 컨테이너 버전(1, 2 또는 3), 3계층 거버넌스 선언, 모든 파일·객체 해시, 참조 무결성 및 HEAD를 검증합니다. 중복 항목과 경로 이탈을 거부하며 압축 해제 상한은 1,000,000개 항목 및 실제 해제 크기 64 GiB입니다.
+- **UI 진입점**: PSD 가져오기(`Ctrl+Shift+O`), 열기(`Ctrl+O`), 저장 / 다른 이름으로 저장(`Ctrl+S` / `Ctrl+Shift+S`), 그리고 **설정 → 프로젝트 및 히스토리**의 재패킹, 미사용 브랜치 정리 및 콜드 히스토리 병합.
+- **MCP 진입점**: `project_save`, `project_save_as`, `project_open`, `history_checkpoint`, `history_list`, `history_checkout`, 그리고 Git 히스토리 작업 `history_log`, `history_status`, `history_branch`, `history_tag`, `history_diff`, `history_cherry_pick`, `history_reset`, `history_squash`, `history_gc`.
+
+구현: [ProjectFormatV3](../../../src/main/kotlin/io/github/psd2live/project/ProjectFormatV3.kt) · [PackFileV3](../../../src/main/kotlin/io/github/psd2live/project/PackFileV3.kt) · [MerkleTreeV3](../../../src/main/kotlin/io/github/psd2live/project/MerkleTreeV3.kt) · [ProjectVersionGovernance](../../../src/main/kotlin/io/github/psd2live/project/ProjectVersionGovernance.kt) · [ProjectEmbeddedPlugins](../../../src/main/kotlin/io/github/psd2live/project/ProjectEmbeddedPlugins.kt) · [LegacyProjectMigrator](../../../src/main/kotlin/io/github/psd2live/project/LegacyProjectMigrator.kt) · [ProjectRepository](../../../src/main/kotlin/io/github/psd2live/project/ProjectRepository.kt)

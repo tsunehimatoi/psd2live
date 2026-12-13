@@ -1,104 +1,117 @@
 <!-- lang: zh en ko ja -->
 > [中文](../../zh/spec/ALGORITHM_PLUGIN_PROTOCOL.md) · **English** · [한국어](../../ko/spec/ALGORITHM_PLUGIN_PROTOCOL.md) · [日本語](../../ja/spec/ALGORITHM_PLUGIN_PROTOCOL.md)
 
-# Algorithm Plugin Protocol and Contract
+# Algorithm Plugin Protocol & Contract
 
-[Documentation](../README.md) · [Algorithm Plugins Guide](../guide/ALGORITHM_PLUGINS.md) · [Neutral Rig IR and Export Targets](EXPORT_TARGETS.md)
+[Documentation](../README.md) · [Algorithm Plugins Guide](../guide/ALGORITHM_PLUGINS.md) · [Project Format v3](PROJECT_FORMAT.md) · [Neutral Rig IR & Export Targets](EXPORT_TARGETS.md)
 
-This specification defines the module boundaries, manifest format, worker communication protocol, and JVM contracts for PSD2Live algorithm plugins.
-
----
-
-## 1. Module Boundaries and Built-in Package Architecture
-
-- **MIT contract layer**: `:algorithm-api` (version `1.10.0`) depends only on `:format-model` and `kotlinx-serialization-json`; it must not depend on the main product module, Umamo, Compose, projects, or history. `:algorithm-worker` provides the standalone persistent JVM worker entry point `AlgorithmWorker.run(...)`.
-- **Built-in algorithm modules**:
-  - Standalone packaged modules: `:algorithms:physics`, `:algorithms:motion`, `:algorithms:swing`, `:algorithms:simulation`, `:algorithms:geometry` (each built via `:algorithms:<name>:pluginPackage`), and `:algorithms:shadow` (`:algorithms:shadow:pluginPackages`).
-  - Shared-runtime binding module: `:algorithms:binding` produces a single shared `shared/runtime.jar` (entry point `ExpressionWorker`) plus lightweight `<slug>/plugin.json` manifests per binding type via `:algorithms:binding:pluginPackages`. Binding modifiers use canonical facade `version = 1` (`rig.scaffold` retains both `v1` and `v2`).
-  - Engine-dependent GPL modules (`:algorithms:binding`, `:algorithms:swing`, `:algorithms:simulation`) convert IR through `PuppetIr` in `:umamo-ir-bridge` and do not depend on `:targets:cubism` or the proprietary Cubism SDK.
-- **Execution model**: Built-in instances whose package digest matches the bundled package are evaluated in-process; historical package versions and third-party packages are evaluated in persistent worker processes.
+This specification defines PSD2Live's unified 3-mode plugin runtime, frozen Host ABI, manifest and worker protocols, packaging and shared resource pool policies, and SHA-256 trust verification contract.
 
 ---
 
-## 2. Plugin Manifest (`plugin.json`)
+## 1. Unified 3-Mode Plugin Runtime
+
+Plugins declare their execution mode via `runtimeMode` in `plugin.json`, scheduled and validated under one unified host boundary:
+
+| Runtime Mode | Target Use Case | Core Isolation & Loading Mechanism |
+| --- | --- | --- |
+| `jvm-inprocess-v1` | Official built-ins and lightweight JVM/Kotlin third-party plugins | **Thin JAR + Shadow Copy hot-plug + `libs/*.jar` isolation**: each `(id, version, digest)` is shadow-copied into a temporary directory (avoiding Windows file locks for restart-free hot-unload/swap) and loaded in a child-first `URLClassLoader` isolating private dependencies while delegating parent-first only for frozen host ABI packages; zero-IPC direct memory invocation |
+| `wasm-inprocess-v1` | Cross-language sandboxed plugins (Rust / C / C++ / Zig compiled to `.wasm`) | **Pure-JVM WebAssembly sandbox (Chicory)**: zero native library dependencies and zero host filesystem or network imports; `.wasm` binaries load into heap memory as immutable modules (zero disk locks); requires exports `memory`, `psd2live_alloc(i32) -> i32`, `psd2live_execute(i32, i32) -> i64` (high 32-bit pointer, low 32-bit length), and optional `psd2live_dealloc(i32, i32)` |
+| `external-service-v1` | Heavy AI, Python, ONNX, or GPU inference plugins | **Isolated child process / service**: native crashes, Python tracebacks, or GPU OOMs are strictly contained to the plugin instance and never crash the host JVM; resolves shared pools with SHA-256 checks before launch and injects `PSD2LIVE_EXTERNAL_ARTIFACTS`, `PSD2LIVE_MODELS_DIR`, and `PSD2LIVE_RUNTIMES_DIR` |
+
+Legacy worker processes (`jvm-worker` and external process plugins without `runtimeMode`) remain supported through the pooled persistent worker backend.
+
+### Module Boundaries
+
+- **MIT contract layer**: `:algorithm-api` depends only on `:format-model` and `kotlinx-serialization-json`, never on the main app, Umamo, Compose, project, or history modules. `:algorithm-worker` provides the standalone persistent JVM worker entry point.
+- **Built-in algorithm modules**: Cover `binding` (shared runtime), `physics`, `motion`, `swing`, `simulation`, `geometry`, and `shadow`. GPL engine-backed modules bridge IR via `:umamo-ir-bridge` without depending on `:targets:cubism` or the proprietary Cubism SDK.
+
+---
+
+## 2. Frozen `SourceArtwork` ABI v1
+
+The host exposes read-only source artwork metadata through a frozen pure-data view under schema `source_artwork/1` (context key `source_artwork_v1`, `abiVersion = 1`):
+
+- **Strict internal isolation**: Host-internal types (source parsing and classification internals) never cross the plugin boundary.
+- **Pure-data snapshot**: `SourceArtworkViewV1` carries canvas dimensions and a list of `SourceLayerSnapshotV1` items (`layerId`, `name`, pixel-space `SourceLayerBoundsV1`, `semanticTags`, `parentId`, `opacity`, `visible`, `anchorX`, `anchorY`).
+- **Additive-only evolution**: Within `abiVersion == 1`, existing field names, types, and semantics are frozen; future revisions may only append optional fields with defaults.
+
+---
+
+## 3. Plugin Manifest (`plugin.json`)
 
 The package root must contain `plugin.json`:
 
-- **Identity and protocol**: `protocol` (`1` or `2`), `id`, `version` (SemVer), and `name`.
-- **Launch commands (`commands`)**: Argument arrays keyed by platform (such as `windows-x86_64`, `linux-x86_64`, `macos-arm64`) or generic `jvm` (for example `["$JAVA", "-jar", "worker.jar"]`), executed directly without a shell.
-- **File integrity (`files`)**: Lists relative paths and SHA-256 digests for all payloads; escaping paths, symlinks, and unlisted files are rejected.
+- **Identity and mode**: `protocol` (`1` or `2`), `id`, `version` (SemVer), `name`, optional `runtimeMode` (`jvm-inprocess-v1` / `wasm-inprocess-v1` / `external-service-v1`), and `wasmModule` (required when a WASM package contains multiple `.wasm` files).
+- **Embedding and external artifacts**: Optional `embedPolicy` (default `embed-if-lightweight`; heavy plugins declare `external-only`) and `externalArtifacts` (`artifactId`, `sha256`, `sourceRef`, `sizeBytes`, `kind`).
+- **Launch commands (`commands`)**: For external-process plugins, platform-keyed argument arrays (e.g., `windows-x86_64`, `linux-x86_64`, `macos-arm64`) or generic `jvm`, executed directly without a shell.
+- **File integrity (`files`)**: Relative paths and SHA-256 digests of all payload files; path traversal, symlinks, and unlisted files are rejected.
 - **Algorithm declarations (`algorithms`)**:
-  - `type` must start with `<packageId>/`; may include `aliases` (for stable legacy type names) and an integer `version`.
-  - `targets`, `requires`, `provides` (capability aliases), and `exclusiveFamily`.
-  - `reads`, `writes`, and `composableKinds`: declare component scopes (such as `mesh`, `deformer`, `parameter`, `part`, `hierarchy`, `relations`, `glue`, `physics`, `motion`, `textures`, `canvas`, `authoring`, `hit_areas`, `rest_pose`, `advanced`, or `*`).
-  - `configSchema` and `defaults`.
-  - Optional `contextVersion` (default `1`; when set to `2`, receives explicit upstream capability snapshots).
-  - Optional `parameters`: declares shared standard parameters (`id/name/min/max/default`), which must be compatible with any upstream definition of the same ID.
-  - Optional `derivedOutputs`: declares deterministic derived-object naming rules (`kind`, `localName`, `prefix`, `suffixes`, `numbered`); the host only accepts canonical prefixes and `_2.._10000` numeric suffixes.
-- **Package relations**: Optional `dependencies` and `conflicts` (supporting `minimum`, `maximum`, and `exact` SemVer constraints).
+  - `type` must start with `<packageId>/`; optional `aliases` and integer `version`.
+  - `targets`, `requires`, `provides`, `exclusiveFamily`.
+  - `reads`, `writes`, `composableKinds`: declared read/write domains (`mesh`, `deformer`, `parameter`, `part`, `hierarchy`, `relations`, `glue`, `physics`, `motion`, `textures`, `canvas`, `authoring`, `hit_areas`, `rest_pose`, `advanced`, or `*`).
+  - `configSchema`, `defaults`, optional `contextVersion` (`2` receives explicit upstream capability snapshots), `parameters` (shared standard parameters), and `derivedOutputs` (deterministic derived object naming rules).
+- **Package relations**: Optional `dependencies` and `conflicts` (`minimum`, `maximum`, `exact` SemVer ranges).
 
 ---
 
-## 3. Worker Communication Protocol
+## 4. Packaging Policy and Global Shared Resource Pools
 
-The host pools persistent worker processes by launch command and package digest. Each process handles requests serially and is recreated on timeout or failure; cancelling an in-flight request terminates the process without committing partial results. Standard output is reserved exclusively for protocol traffic; logs must go to standard error.
-
-### `protocol: 1` (NDJSON + Resource Directory)
-
-- Each request and response is a single line of UTF-8 JSON.
-- Binary payloads are stored as content-addressed files in `PSD2LIVE_PLUGIN_RESOURCES` and referenced as `{"sha256": "...", "bytes": N}`.
-
-### `protocol: 2` (Binary Framing, Zero Temp Files)
-
-- Designed for native binaries and high-throughput plugins; the host sets `PSD2LIVE_PLUGIN_PROTOCOL=2` on launch.
-- Frame layout: `[u32le headerLen][UTF-8 JSON header][u32le blobCount]([u32le keyLen][UTF-8 key][u32le dataLen][bytes])*`.
-- Binary references use inline keys `{"inline": "<key>", "bytes": N}`, avoiding disk writes and repeated hashing.
-
-### Request and Response Structure
-
-- **Request**: Includes `protocol`, `id`, `method`, `type`, `version`, `instance` (and full JVM `invocation`), `config`, `targets`, `capabilities`, a scope-filtered model delta index (`reset`/`changed`/`removed`/`mesh_order`/`deformer_order`), optional portable views (`meshes`/`parameters` with little-endian `f32le` buffers), and optional `context`.
-- **Response**: Echoes `protocol` and `id`, and returns exactly one of four mutually exclusive fields:
-  1. `commands`: Array of declarative edit commands.
-  2. `objects`: Incremental object diff (`changed`/`removed`/`mesh_order`/`deformer_order`; 64 MiB per resource, 512 MiB total).
-  3. `changes`: Structured model changes (requires negotiating `model_changes_v1` or `model_changes_v2`).
-  4. `error`: Structured error object.
+- **Lightweight embedding (`embed-if-lightweight`)**: Non-builtin plugins `<= 10 MB` are deduplicated into `plugins/<sha256>.p2lplugin` when saving v3 projects, read lazily on demand, and pruned by GC when unreferenced (see [Project Format v3](PROJECT_FORMAT.md#embedded-lightweight-plugins-vs-external-only-heavy-plugins)).
+- **Heavy external-only plugins (`external-only`)**: AI weights, ONNX models, and Python/CUDA runtimes are never bundled into `.psd2live`; only declarative `externalArtifacts` metadata is recorded.
+- **Global shared pools**:
+  - `~/.psd2live/models/`: shared AI models, weights, and checkpoints;
+  - `~/.psd2live/runtimes/`: shared Python environments, CUDA/ROCm, or ONNX runtimes (`kind` in `runtime`, `python`, `venv`, `conda`, `cuda`, `rocm`, `ort-runtime`).
+  - Every artifact is strictly verified by size and SHA-256; missing or mismatched artifacts block launch while preserving materialized fallback.
+- **Materialized fallback**: When an `external-only` plugin or its local artifacts are missing, preview, editing unrelated parts, and export continue normally from saved materialized output; local installation is required only to re-run that modifier.
 
 ---
 
-## 4. Command Protocol (Language-Agnostic)
+## 5. Trust Registry and Untrusted Plugin Confirmation
 
-External workers may return isolated candidate commands (without directly mutating documents, history, or UI); the host validates actual write scopes and invariants:
+The host maintains an offline-first SHA-256 verified plugin trust registry with five trust levels:
 
-| Category | Commands | Primary Write Scopes |
+| Status | Meaning | Executable | Stays Verified on Project Share |
+| --- | --- | --- | --- |
+| `VERIFIED_OFFICIAL` | Official built-in and official registry-verified plugins | Yes | Yes |
+| `VERIFIED_COMMUNITY` | Community registry-verified plugins | Yes | Yes |
+| `USER_TRUSTED` | Explicitly trusted by the user by SHA-256 (`~/.psd2live/trusted-plugins.json`) | Yes | No (local machine only) |
+| `DEV_LOCAL` | Local Dev Mode source directory | Yes | No (untrusted on other machines) |
+| `UNTRUSTED` | Not present in the verified registry or local trust store | No (materialized only) | No |
+
+- **Offline-first + signed incremental updates**: Ships with a bundled `verified-plugins.json` baseline and supports Ed25519-signed incremental manifest overlays.
+- **Untrusted embedded plugin flow**: Opening a v3 project containing untrusted embedded plugins **never executes embedded code**. The project opens safely in materialized mode and displays each plugin's ID, version, and full SHA-256 so the user can choose **Keep Materialized Only** or **Trust & Enable** by SHA-256.
+
+---
+
+## 6. Worker Communication Protocol and Command Contract
+
+Persistent workers (`external-service-v1` and legacy external workers) are pooled by command and package digest. Standard output is reserved for protocol traffic; logs must go to standard error.
+
+- **`protocol: 1` (NDJSON + resource directory)**: One UTF-8 JSON line per request/response; binary payloads live in `PSD2LIVE_PLUGIN_RESOURCES` referenced as `{"sha256": "...", "bytes": N}`.
+- **`protocol: 2` (binary framing, zero temp files)**: Host sets `PSD2LIVE_PLUGIN_PROTOCOL=2`; frame layout is `[u32le headerLen][UTF-8 JSON header][u32le blobCount]([u32le keyLen][UTF-8 key][u32le dataLen][bytes])*`, with inline refs `{"inline": "<key>", "bytes": N}`.
+- **Mutually exclusive responses**: Return one of `commands` (declarative edit commands), `objects` (incremental object diffs, 64 MiB per resource / 512 MiB total), `changes` (`model_changes_v1`/`v2`), or `error`.
+- **Cross-language commands**: Cover `structure`, `set`/`copy`/`delete`/`parameter_keys`, `mesh_opacity`/`mesh_positions`/`canvas_geometry`/`canvas_topology`/`canvas_create_warp`/`canvas_create_rotation`/`warp`, `canvas_create_glue`/`canvas_glue_edit`/`path_put`/`path_delete`, `vertex_group_put`/`vertex_group_delete`, and `physics`/`motion`. Non-shared new objects use deterministic IDs `modifier:<instanceId>:<localNameUtf8Hex>` (or manifest-approved `derivedOutputs`).
+
+---
+
+## 7. JVM Evolution Interfaces (`:algorithm-api`)
+
+| Interface / Contract | Capability | Core Responsibility |
 | --- | --- | --- |
-| Structure & parameters | `structure` | `parameter` / `hierarchy` / `relations` / `mesh` / `deformer` / `part` |
-| Keyforms & channels | `set` / `copy` / `delete` / `parameter_keys` | `mesh` / `deformer` / `parameter` / `glue` |
-| Meshes & deformers | `mesh_opacity` / `mesh_positions` / `canvas_geometry` / `canvas_topology` / `canvas_create_warp` / `canvas_create_rotation` / `warp` | `mesh` / `deformer` / `hierarchy` / `authoring` |
-| Glue & paths | `canvas_create_glue` / `canvas_glue_edit` / `path_put` / `path_delete` | `glue` / `authoring` |
-| Vertex weight groups | `vertex_group_put` / `vertex_group_delete` | `authoring` |
-| Physics & motions | `physics` / `motion` | `physics` / `motion` |
-
-Non-shared newly created objects use deterministic IDs: `modifier:<instanceId>:<UTF-8 hex of localName>` (or manifest-approved `derivedOutputs`).
-
----
-
-## 5. JVM Contract Evolution Interfaces (`:algorithm-api`)
-
-| Interface / Contract | Capability Negotiation | Core Responsibility |
-| --- | --- | --- |
-| `ModifierAlgorithmPlugin` | Base | Receives read-only `RigIR`, `RigModifierInstance`, and cancellation `checkpoint`; returns candidate `RigIR` (must not mutate input arrays in place) |
-| `ContextualModifierAlgorithmPlugin` | `author_context_v1` | Receives immutable `ModifierAlgorithmContext` (`values` metadata up to 1 MiB; `resources` up to 64 MiB each, 10,000 items max, 512 MiB total) |
-| `ChangingModifierAlgorithmPlugin` | `model_changes_v1` | Returns `ModifierModelChanges` (explicitly declaring adds, updates, deletes, reuses, and expected previous values; up to 10,000 object ops, 64 MiB per payload) |
-| `ModifierSourceInputs` | `source_layers/1` | Passes captured source layer metadata, unpremultiplied RGBA8 pixels, and `to_model` affine matrix (pixel coordinates Y-down) |
-| `ReadingModifierAlgorithmPlugin` | `input_reads_v1` / `input_mesh_ids_v1` | Reads objects on demand via `ModifierEvaluationInput` and records an exact `reads` set for fine-grained result caching (up to 10,000 entries) |
-| Explicit upstream capabilities | `contextVersion: 2` | Passes resolved upstream provider identities, configs, and package references via `ModifierAlgorithmContext.upstream` |
-| Generated image outputs | `model_changes_v2` | Submits newly generated meshes, RGBA8 pixels, and paths via `ModifierModelChanges.rasters` (`ModifierRasterOutput`); the host allocates atlas pages (64 MiB per resource, 256 MiB per batch; requires `mesh`/`part`/`hierarchy`/`textures`/`authoring` write scopes) |
+| `ModifierAlgorithmPlugin` | Base | Receives read-only `RigIR`, `RigModifierInstance`, and cancellation `checkpoint`; returns candidate `RigIR` without mutating inputs |
+| `ContextualModifierAlgorithmPlugin` | `author_context_v1` | Receives immutable `ModifierAlgorithmContext` (`values` ≤ 1 MiB; `resources` ≤ 64 MiB each, max 10,000 items, 512 MiB total) |
+| `ChangingModifierAlgorithmPlugin` | `model_changes_v1` | Returns `ModifierModelChanges` (explicit add/update/delete/reuse with expected previous values; max 10,000 ops, 64 MiB per payload) |
+| `ModifierSourceInputs` | `source_layers/1` | Provides captured source layer metadata, unpremultiplied RGBA8 pixels, and `to_model` affine matrices |
+| `SourceArtworkViewV1` | `source_artwork/1` | Frozen read-only source artwork metadata snapshot (`source_artwork_v1`) |
+| `ReadingModifierAlgorithmPlugin` | `input_reads_v1` / `input_mesh_ids_v1` | Reads objects on demand via `ModifierEvaluationInput` and records exact `reads` sets for fine-grained cache reuse |
+| Explicit upstream capabilities | `contextVersion: 2` | Passes resolved upstream provider identities, configs, and package refs via `ModifierAlgorithmContext.upstream` |
+| Generated image output | `model_changes_v2` | Submits new meshes, RGBA8 rasters, and paths via `ModifierModelChanges.rasters` for host atlas packing (64 MiB per resource, 256 MiB per batch) |
 
 ---
 
-## 6. Isolation, Caching, and Failure Semantics
+## 8. Isolation, Caching, and Failure Semantics
 
-- **Validation and commit**: After merging plugin results, the host validates structure, numerics, write scopes, output IDs, conflicts, and overrides; all mutations commit through isolated candidates and CAS transactions.
-- **Failure isolation**: If an unapplied instance fails evaluation, only that instance withholds its output and its downstream dependents pause; unrelated instances continue evaluating. Invalid requests, cancellations, or changes that break applied content reject the entire commit.
-- **Cache boundaries**: Plugin catalog snapshots, dependency resolution, and read-set evaluation caches are all keyed by content digests and actual read values; worker exit, disabling, or uninstallation never bypasses availability checks.
-- **Metric boundaries**: Algorithm generation, worker IPC, and synchronous bake durations are independent metrics and must not be added directly to canvas GPU readback or window presentation times.
+- **Validation and commit**: After merging plugin results, the host validates structure, numerics, write scopes, output IDs, conflicts, and overrides; all mutations commit via isolated candidates and CAS transactions.
+- **Failure isolation**: If an unapplied instance fails or an external service crashes, only that instance is withheld and its downstream dependents pause while unrelated instances continue. Invalid requests, cancellations, or mutations breaking applied contracts reject the entire commit.
+- **Cache boundaries**: Catalog snapshots, dependency resolution, and read-set evaluation caches validate against content digests and actual read values; uninstalling, disabling, or revoking trust never bypasses availability checks.

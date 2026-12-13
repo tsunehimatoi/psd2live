@@ -50,6 +50,11 @@ Finish any active typing or dragging, then press `Ctrl+S` to save. The bottom st
 
 > Recovery copies are only for crash recovery; always save a `.psd2live` project file for backups, sharing, or working across devices. For part sub-settings, see [Presets (Modifier Stack)](MODIFIERS.md#part-sub-features-and-linked-physics).
 
+### Upgrading Legacy Projects (v3 Format) and History Maintenance
+
+- **Upgrade legacy projects**: Opening a legacy `.psd2live` project displays the **Upgrade Legacy Project to v3** dialog. You can choose **Convert to v3 Now** (either **Keep backup of old project** by default, or **Clean up old file after conversion and verification succeed**) or click **Open in Compatibility Mode** to browse and edit without modifying the legacy file on disk.
+- **History maintenance**: Open **Settings → Project & History** to configure non-blocking compaction reminder thresholds (steps and size), hot-zone retention steps, and reflog retention days, or run **Repack**, **Prune Branches**, **Squash Cold**, and **Save Shallow Copy** manually. Reminders appear as a non-blocking strip above the status bar and never discard history without confirmation.
+
 ---
 
 ## 3. App Pages and Menus
@@ -79,7 +84,7 @@ Press `F1` again to return to your workspace. Includes **Manual**, **Tutorial**,
 - Layer rules are under **Manual → Asset Splitting / PSD Authoring → PSD Creation Notes**; shortcuts are under **Manual → Editing → Shortcut List**.
 
 ### Settings Page (`Ctrl+,`)
-Covers Scale & Display, Theme, Language, Display, Graphics, Hints, Shortcuts, Files & Data, and MCP. Most changes apply immediately (MCP requires **Apply & Restart**):
+Covers Scale & Display, Theme, Language, Display, Graphics, Hints, Shortcuts, Files & Data, Project & History, Algorithm Plugins, and MCP. Most changes apply immediately (MCP requires **Apply & Restart**):
 - **Display**: Windowed / Maximized / Fullscreen (`F11`).
 - **Graphics & Performance**: Quality presets (Low / Medium / High / Ultra), render path (GPU / GPU Window + Software Canvas / Full Software), GPU selection, VSync, anti-aliasing, texture filtering, and performance overlay. If the canvas renders abnormally, try **GPU Window, Software Canvas** first.
 - **Files & Data**: Inspect and clear error logs, crash-recovery leftovers, and recent files.

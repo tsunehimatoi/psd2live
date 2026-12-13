@@ -1,115 +1,96 @@
 <!-- lang: zh en ko ja -->
 > [中文](../../zh/spec/PROJECT_FORMAT.md) · **English** · [한국어](../../ko/spec/PROJECT_FORMAT.md) · [日本語](../../ja/spec/PROJECT_FORMAT.md)
 
-# Project Format v2
+# Project Format v3
 
-[Documentation](../README.md) · [Document Layer](DOCUMENT_LAYER.md) · [MCP Contract](../agent/MCP_AUTHORING.md)
+[Documentation](../README.md) · [Document Layer](DOCUMENT_LAYER.md) · [Algorithm Plugin Protocol](ALGORITHM_PLUGIN_PROTOCOL.md) · [MCP Authoring](../agent/MCP_AUTHORING.md)
 
-`.psd2live` is an unencrypted ZIP archive using UTF-8 JSON and PNG raster assets. A saved project contains all source artwork and branching history needed to continue editing without relying on the original external PSD path. Export reports (`.psd2live.json`) are not project archives.
+`.psd2live` is an unencrypted project container storing all source assets, authoring state, branching history, and lightweight embedded plugins required to continue editing without depending on external PSD paths. Export reports (`.psd2live.json`) are not project archives.
 
-## ZIP Encoding and Determinism
+## Container Encoding and Incremental Save
 
-- **Compression policy**: PNGs (`assets/`, `images/`) and CMO3 sources are already compressed and stored as `STORED`. Other non-JSON files ≥ 1 MiB (such as source PSDs) are sampled and DEFLATE-compressed only if compression shrinks them below half their original size, otherwise `STORED`. JSON and remaining entries use standard DEFLATE.
-- **Deterministic layout**: Entries are sorted by path, timestamps are fixed to `1980-01-01`, and `manifest.json` is always the final entry; ZIP64 is used when exceeding classic ZIP limits. Readers accept any compression method and entry order; manifest hashes always cover uncompressed bytes.
-- **Atomic save**: Captures immutable state, writes to a sibling temp file, verifies the manifest and CRC/lengths, then atomically replaces the target; failures leave the original file intact.
+- **Outer `STORED` ZIP**: Every v3 outer ZIP entry is written with `STORED` compression to eliminate double compression and allow O(1) random seeking. Entries are sorted by name, `manifest.json` is always the final entry, and ZIP64 is used automatically when classic ZIP limits are exceeded.
+- **Seekable Zstd Packfiles**: Content-addressed objects live in `objects/pack/pack-<id>.p2lp` (data frames) and `.p2li` (sorted 256-bucket fan-out index). Frames use Zstd compression with automatic pure-JVM Deflate fallback when native JNI is unavailable; float arrays use IEEE-754 byte-shuffle encoding (`BINARY_FLOAT_JSON`) for higher compression ratios.
+- **Incremental Save and Auto-Repack**: Routine saves reuse existing packfile bytes verbatim and append only new objects. Auto-repack runs when the pack count exceeds 8 or the loose object ratio exceeds 20%.
+- **Atomic Replacement**: Writes go to a temporary file in the same directory, `fsync` and verify the SHA-256 manifest inventory, then atomically replace the target. On failure or cancellation, the temporary file is removed and the original file remains intact.
 
-## Dirty State and Unsaved Boundaries
-
-| Change Type | Marks Unsaved (`*`) |
-| --- | --- |
-| Source image, model edits, generation/export settings, output directory, history checkout | Yes |
-| Parameter pose & locks, snapshots, history notes, timeline aids, canvas layer/deformer visibility, materials & task records | Yes |
-| Workspace add/remove/rename/reorder, canvas toggles | Yes |
-| Selection & hover, search, camera, focus, edit/preview mode, layout, panel collapse & display options | No (recoverable UI state is still recorded on manual save) |
-| Playback state, tracking toggle, live preview frames, observation logs | No |
-
-## Archive Layout (v2)
-
-Each history revision is content-addressed into independent document nodes so unchanged parts are shared across revisions, each carrying its own schema version:
+## Archive Layout (v3)
 
 | Path | Contents |
 | --- | --- |
-| `manifest.json` | Format name, version `2`, project UUID, and SHA-256 manifest of all payloads |
-| `source/original.psd` or `original.cmo3` | Original imported source file (image-created projects synthesize a PSD from root history) |
-| `history/HEAD.json` | Current HEAD node and node order |
-| `history/nodes/` | Immutable parent-linked history nodes and metadata |
-| `history/revisions/<key>.json` | Revision index: `{schema, nodes:{kind:hash}, overrides?, clips?, payloads?, rig?, bakes?}` |
-| `document/nodes/<kind>/<sha256>.json` | Document node `{schema, kind, value}` (kinds below) |
-| `document/nodes/payload/<sha256>.json` | Large journal entry payloads ≥ 512 chars (listed in revision schema 2+ `payloads`) |
-| `document/overrides/<sha256>.json` | Generated overrides (`generated_override`) and journal positions |
-| `document/clips/<sha256>.json` | Motion clips (`motions`), generated motion settings (`motionPresets`), motion sources (`motionSources`), expressions (`expressions`), and poses (`pose`) |
-| `document/bakes/<sha256>.bin` | Simulation bake results (`PackedJson`, listed in revision schema 4 `bakes`) |
+| `manifest.json` | 3-layer version governance manifest, project UUID, plugin references, and SHA-256 inventory of all entries |
+| `objects/pack/pack-<id>.p2lp` / `.p2li` | Seekable Zstd packfiles and sorted indices storing commits, trees, document blobs, journal chunks, and bakes |
+| `objects/loose/` | Optional loose content-addressed objects not yet merged into a packfile |
+| `history/index.p2li` | Precomputed commit topology index enabling O(HEAD) cold open |
+| `refs/HEAD` | Current head node, active branch, and node order |
+| `refs/heads/<branch>` / `refs/tags/<tag>` | Git-compatible branch and tag references |
+| `refs/reflog.json` | Reference update log for history recovery and GC |
+| `plugins/index.json` | Referenced plugin inventory (including embed policy and declarative external artifact refs) |
+| `plugins/<sha256>.p2lplugin` | Deduplicated lightweight embedded plugin packages (`<= 10 MB` cap, read lazily on demand) |
+| `source/original.psd` or `original.cmo3` | Original imported source file (image-created projects synthesize a PSD from root history source) |
 | `assets/` | Deduplicated RGBA rasters (PNG, preserving RGB under transparent pixels) |
-| `auxiliary/` | Staged assets (`assets/`), observation maps (`views/`, `view-images/`), reference registration (`workflow/`), and task records (`tasks.json`) |
-| `workspace.json` | Persistent UI state, original source descriptor (`originalSource`), asset catalog (`assetCatalog`), and timeline aids (`timelineAids`) |
+| `auxiliary/` | Staged assets, view mappings, reference registrations, and task records |
+| `workspace.json` | Persistent UI state, original source descriptor, asset catalog, and timeline aids |
 | `images/<hash>.png` | Journal images |
-| `rig/objects/<sha256>.bin` | Binary rig objects (checkpoint-referenced objects and per-revision authored rig objects) |
-| `rig/revisions/<revision>.json` | Optional per-revision authored-rig index |
-| `cache/head/` | Optional deletable rebuild cache for HEAD (speeds up open; excluded from revision identity) |
-| `thumbnail.png` | Optional Start-page preview (rest pose, long edge ≤ 256 px; not read on open) |
+| `rig/objects/<sha256>.bin` | Checkpoint and authored rig binary objects (`RigIrBinary`) |
+| `rig/revisions/<revision>.json` | Optional per-revision authored rig index |
+| `cache/head/` | Optional rebuildable head revision cache (accelerates open only; not part of revision identity) |
+| `thumbnail.png` | Optional Start Page preview (rest pose, long edge ≤ 256 px; skipped on open) |
 
-Document node kinds: `source` (source layers and groups), `generation-source` / `mesh-source` (generation and mesh input snapshots; legacy `placement-source` ignored on read), `layers` (visibility, soft-delete, classification, parent, mesh, and texture overrides), `settings`, `rig` (parameters, skeleton, swings, simulations, physics, hit areas, modifier stack), `journal` (authoring journal excluding overrides), `layout` (user tags, material links, generation state), `materials` (material library folders and items), and `document` (remaining top-level fields). `layout` and `materials` are only written when Layout state is present.
+## Fine-Grained Merkle Tree and Chunked Journal
 
-## Node and Revision Schemas
+Each revision snapshot is split into a hierarchy of content-addressed trees and blobs so unchanged subtrees are shared verbatim across commits:
 
-Node and revision schemas bump only when new fields are present; nodes without new fields remain byte-identical at their prior schema:
+- **Root tree**: `document`, `source` (plus extra sources), `layers`, `settings`, `layout`, `materials`, and `rig`.
+- **`rig` subtree**: Split by domain into `core`, `importedCmo3`, `modifierStack` (split per instance), `physics`, `warps`, `swings`, `interiorEffects`, `keyformSetEdits`, `hitAreas`, `clips`, `simulations` (with externalized `bakes`), `journal`, and `overrides`.
+- **Chunked journal**: Authoring journal entries are stored in 64-entry `JOURNAL_CHUNK` objects so appending edits never rewrites older journal chunks.
 
-| Level | Applicable Node / Index | Introduced Fields |
-| --- | --- | --- |
-| Node 1 | Any node without the fields below | Base fields |
-| Node 2 | `source` / extra sources, `layers`, `settings` | Floating-point layer `rect`, `textureOverrides`, `atlas`, `atlasArrangement` |
-| Node 3 | `source` / extra sources | 2×3 affine layer transform `transform: [a, b, c, d, e, f]` (omitted for identity) |
-| Node 4 | `layout` / `materials` | Reference images, reference layers & pins, drawings, material canvas & reference flags |
-| Node 5 | `clips` | `expressions`, `pose`, clip `events` |
-| Node 5 | `rig` | `hitAreas` (hit area list) |
-| Node 5 | `settings` | `rig.eyeParts` (eye structure corrections) |
-| Node 6 | `rig` | `modifierStack` (explicit ordered modifier stack, algorithm version, config, dormant overrides, `inputFingerprint`, etc.) |
-| Node 6 | `clips` | Preserved stable filename `file` for applied motions |
-| Node 7 | `clips` | Captured parameter ranges `captured_ranges` (`{min, max, repeat}`) for applied motions |
-| Node 8 | `clips` | Motion source records `motionSources` |
-| Revision 1 | Revision index | No external payloads |
-| Revision 2 | Revision index | Externalized journal payloads `payloads` (referenced as `{"$payload": "<sha256>"}`) |
-| Revision 3 | Revision index | Checkpoint-referenced rig objects `rig` (in `rig/objects/`) |
-| Revision 4 | Revision index | Externalized simulation bakes `bakes` (referenced in `rig` node as `{"$bake": "<sha256>"}`) |
+## Three-Layer Version Governance
 
-Reader bounds: general nodes 1–4, `settings` 1–5, `rig` 1–6, `clips` 1–8, revision index 1–4. Unknown node kinds or higher schemas are rejected on open rather than silently dropping data.
+`manifest.json` separates compatibility into three independent layers so local schema additions never break the container format:
 
-## Checkpoints, Authored Rigs, and Binary Encoding
+1. **Container version (`containerVersion` / `minReaderVersion`)**: Currently `3`; bumped only on incompatible container or packfile layout changes. Readers below `minReaderVersion` refuse to open and prompt an upgrade.
+2. **Capability declarations (`requiredCapabilities` / `optionalCapabilities`)**:
+   - `requiredCapabilities` (strictly rejected if unknown): `pack.zstd.v1`, `pack.deflate.v1`, `tree.rig-split.v1`, `journal.chunked.v1`, `encoding.binary-float.v1`.
+   - `optionalCapabilities` (safely ignored if unknown): `cache.head.v1`, `index.history.v1`, `refs.git.v1`, `embedded_plugins_v1`.
+3. **Subtree schema registry (`schemaRegistry`)**: Independent monotonically increasing integer versions per logical subtree (`document`, `source`, `layers`, `settings`, `layout`, `materials`, `rig.core`, `rig.modifiers`, `rig.physics`, `rig.clips`, `rig.simulations`, `rig.journal`, `rig.overrides`, etc.). Newer unknown subtree versions are rejected rather than silently dropping data.
 
-- **Checkpoints (`rig_checkpoint`)**: Journal entry `{op, v:1, authored:{header, frame, deformers, meshes}, issues}` persists the authored rig index and merge issues in the journal; referenced objects live in `rig/objects/` as document content (see [Document Layer](DOCUMENT_LAYER.md#checkpoints-and-regeneration-merge)).
-- **Authored rigs (`rig/revisions/`)**: Stores authored-rig indices for HEAD, branch tips, and checkpoint-free revisions (HEAD includes mesh-to-atlas/layer/neutral-bounds maps, face parameters, and `binding_key`). Can be disabled with `-Dpsd2live.materializedRigs=false`. Imported CMO3 models do not write authored rigs.
-- **Binary object encoding (`RigIrBinary` / `RigIrObjects`)**: Each object is a binary IR frame, single deformer, or single mesh (raw float bits), deduplicated by byte SHA-256:
-  - Reads all versions from `RigIrObjects.MIN_VERSION` (4) upward;
-  - Version 5 byte-planes float arrays for better DEFLATE compression; version 6 adds hit areas; current max is **7** (stores motion events, non-parameter tracks, and per-track fades; objects without new fields still write version 6 for compatibility).
-- **HEAD cache (`cache/head/`)**: Stores HEAD's skeleton bake (`skeleton-bake.bin`, ≤ 64 MB) and manifest validated against revision, `Compiler.version`, `ProjectHeadCache.GENERATOR`, locale, and `SkeletonRig.BAKE_VERSION`. Mismatches are discarded cleanly and fall back to full build; disable with `-Dpsd2live.headCache=false`.
+## Embedded Lightweight Plugins vs External-Only Heavy Plugins
 
-## Packed JSON and Core Substructures
+v3 archives separate plugin payloads into two policies in `plugins/index.json`:
 
-- **Packed JSON (`PackedJson`, `document/bakes/<sha256>.bin`)**: Losslessly stores large float arrays inside simulation bakes. Magic `P2LJ`, version 1, big-endian integers; arrays of length ≥ 8 with canonical float32 text are replaced in JSON by `{"$f32": index}` with raw byte-planed floats appended after the JSON text.
-- **Skeleton substructure (`rigEdits.skeleton`)**: Currently version **11** (independent of archive v2), storing explicit `connected`, `parameterOverride`, `mirror`, `ik`, `symmetryAxisX`, `savedPoses`, `ikTargets`, and triangle-interpolated `manualWeights`. Older versions populate defaults.
-- **Texture and atlas fields** (see [Document Layer](DOCUMENT_LAYER.md#per-layer-sizing-atlas-and-painting)):
-  - Source layer `rect: [left, top, width, height]` (floating-point canvas rect, omitted when equal to integer bounds);
-  - `textureOverrides: {<layerId>: {density?, lock?, pin?: {page, x, y}}}` (in `layers` node);
-  - `atlas: {pageSize, maxPages, padding}` and `atlasArrangement: {fitStep, tiles: {<layerId>: {page, x, y, rotation?, footprint?}}}` (in `settings` node).
+- **Embedded lightweight plugins (`embed-if-lightweight`)**: Non-builtin plugins `<= 10 MB` are lazily packaged into `plugins/<sha256>.p2lplugin` on save. Opening a project never pre-extracts them; bytes are read lazily only when trusted and needed for evaluation. Running history GC or repack prunes embedded blobs no longer referenced by any reachable commit.
+- **External-only heavy plugins (`external-only`)**: AI models, Python runtimes, and packages exceeding 10 MB are never embedded into `.psd2live`. Only lightweight metadata and declarative `externalArtifacts` (`artifactId`, `sha256`, `sourceRef`, `sizeBytes`, `kind`) are stored. When local artifacts are absent, the project still previews, edits other parts, and exports using materialized output.
 
-## Authoring Journal and Source Snapshots
+See [Algorithm Plugin Protocol & Contract](ALGORITHM_PLUGIN_PROTOCOL.md#5-trust-registry-and-untrusted-plugin-confirmation) for trust verification and untrusted plugin approval.
 
-The ordered journal `rigEdits.authoringJournal` records replayable edit commands; legacy static fields replay in their original order without rewriting history nodes:
+## Checkpoints, Authored Rigs, and Core Substructures
 
-- **Standard and structural commands**: Parameter create/update/delete, standalone warp creation (`warp`), and channel/geometry keyform edits (`canvas_geometry` v2 uses sparse quantized deltas) replay in commit order.
-- **Mesh creation and replacement**: `canvas_mesh_create` records newly created meshes absent from generation inputs; `canvas_mesh_rebuild` records topology replacement and interpolation source; `mesh_generation_baseline` records the mesh generation baseline.
-- **Splits and deletion**: Splits on generated models write `art_primitive` followed immediately by `rig_checkpoint`; true layer deletion writes `layer_delete` preceded by a checkpoint; legacy `canvas_source_partition` / `canvas_depth_split` and soft-delete `deletedLayerIds` (with `layer_membership` markers) are read-only for compatibility.
-- **Additional source snapshots**: Optional `generationSource` (frozen generation input shapes) and `meshSource` (explicit mesh rebuild / lip outline input) share deduplicated PNG blobs with `source`.
+- **Checkpoints (`rig_checkpoint`)**: Persist authored rig indices and merge issues in the journal; referenced objects live in `rig/objects/` as document content (see [Document Layer](DOCUMENT_LAYER.md#checkpoints-and-regeneration-merge)).
+- **Authored rigs (`rig/revisions/`)**: Store authored rig indices at HEAD and branch tips to enable offline preview, materialized fallback, and export; toggleable via `-Dpsd2live.materializedRigs=false`. Imported CMO3 models omit authored rigs.
+- **Binary object encoding (`RigIrBinary`)**: Content-addressed by SHA-256, compatible with versions 4–7; version 7 adds motion events, non-parameter tracks, and per-track fades while objects without new fields stay at version 6.
+- **Packed JSON (`PackedJson`)**: Magic `P2LJ`, version 1, storing large float32 arrays in simulation bakes losslessly.
+- **Head cache (`cache/head/`)**: Stores head revision skeleton bakes (64 MB cap), validated against revision and compiler version; discarded and rebuilt on mismatch (`-Dpsd2live.headCache=false` disables).
 
-## v1 Compatibility, Working Directory, and Recovery
+## WAL Crash Recovery and Unsaved Boundaries
 
-- **v1 migration**: v1 archives (full per-revision snapshots under `workspace/<projectId>/history/snapshots/`) still open losslessly; the next save upgrades automatically to v2 while keeping a `<name>.v1.psd2live` backup alongside.
-- **Working directory optimization**: Opening v2 decodes only HEAD on startup and other revisions lazily. Working directory `archive/` mirrors reuse split v2 nodes; `history/journal/` and `history/bakes/` share chunks across revisions; PNGs reuse hard links to avoid re-encoding.
-- **Original source and recovery**: Importing PSD/CMO3 copies raw bytes into `sources/<sha256>.<ext>` and records `originalSource` in `workspace.json`. Auto-recovery writes `recovery.json` (schema `version: 1`) capturing load identity, HEAD, persistent pose, and tasks, cleaned up on normal save or discard.
+- **Local workspace WAL (`refs/WAL`)**: Every commit appends one CRC32-verified NDJSON line (`<crc32>|<json>\n`) to `refs/WAL` in the local working store. After an abnormal exit, recovery replays all valid records in order and ignores any half-written or corrupt trailing line; normal saves truncate the WAL.
+- **Recovery checkpoint**: `recovery.json` records loading identity, HEAD, persistent pose, and tasks, and is cleared on clean save or discard.
+- **Unsaved boundary (`*`)**: Source art, model edits, generation/export settings, history switches, parameter poses/locks, snapshots, canvas visibility, assets, and workspace structure mark the project unsaved. Selection, camera, edit/preview mode, layout, playback state, and live preview frames do not.
+
+## Legacy v1 / v2 Compatibility and Lossless Migration
+
+- **Streaming lossless migration**: All v1 and v2 archives (across all historical node and revision schemas) migrate losslessly to v3. Revisions stream in topological order one at a time to keep memory bounded on large projects.
+- **Full verification and atomic commit**: Migration writes a temporary v3 archive, verifies the full SHA-256 inventory, and reopens it to confirm HEAD (and root/sampled) snapshot logical equivalence before touching the target path.
+- **Original file handling**:
+  - **Keep backup (default)**: Preserves the original archive beside the v3 file as `<stem>.v1.psd2live` or `<stem>.v2.psd2live` for rollback anytime.
+  - **Clean up after verification**: Deletes the legacy file only after integrity and equivalence checks succeed.
+  - **Compatibility mode**: Opens the legacy project without modifying the file on disk.
 
 ## Validation Boundaries and Entry Points
 
-- **Validation boundaries**: Open verifies archive version (1 or 2), manifest, all file and node hashes, schema upper bounds, payload/bake/rig-object references, and HEAD; rejects duplicate entries and path traversal; unpack limits are 1,000,000 entries and 64 GiB uncompressed data.
-- **Entry points**: UI Import PSD (`Ctrl+Shift+O`), Open (`Ctrl+O`), Save / Save As (`Ctrl+S` / `Ctrl+Shift+S`); MCP provides `project_save`, `project_save_as`, `project_open`, `history_checkpoint`, `history_list`, and `history_checkout`.
+- **Validation boundaries**: Opening validates container version (1, 2, or 3), 3-layer governance declarations, all entry and object hashes, reference integrity, and HEAD; duplicate entries and path traversal are rejected; extraction limits are 1,000,000 entries and 64 GiB uncompressed bytes.
+- **UI entry points**: Import PSD (`Ctrl+Shift+O`), Open (`Ctrl+O`), Save / Save As (`Ctrl+S` / `Ctrl+Shift+S`), and **Settings → Project & History** for repack, branch pruning, and cold-history squashing.
+- **MCP entry points**: `project_save`, `project_save_as`, `project_open`, `history_checkpoint`, `history_list`, `history_checkout`, and Git history operations `history_log`, `history_status`, `history_branch`, `history_tag`, `history_diff`, `history_cherry_pick`, `history_reset`, `history_squash`, `history_gc`.
 
-Implementation: [ProjectArchive](../../../src/main/kotlin/io/github/psd2live/project/ProjectArchive.kt) · [ProjectFormatV2](../../../src/main/kotlin/io/github/psd2live/project/ProjectFormatV2.kt) · [ProjectRepository](../../../src/main/kotlin/io/github/psd2live/project/ProjectRepository.kt) · [WorkspaceStore](../../../src/main/kotlin/io/github/psd2live/project/WorkspaceStore.kt)
+Implementation: [ProjectFormatV3](../../../src/main/kotlin/io/github/psd2live/project/ProjectFormatV3.kt) · [PackFileV3](../../../src/main/kotlin/io/github/psd2live/project/PackFileV3.kt) · [MerkleTreeV3](../../../src/main/kotlin/io/github/psd2live/project/MerkleTreeV3.kt) · [ProjectVersionGovernance](../../../src/main/kotlin/io/github/psd2live/project/ProjectVersionGovernance.kt) · [ProjectEmbeddedPlugins](../../../src/main/kotlin/io/github/psd2live/project/ProjectEmbeddedPlugins.kt) · [LegacyProjectMigrator](../../../src/main/kotlin/io/github/psd2live/project/LegacyProjectMigrator.kt) · [ProjectRepository](../../../src/main/kotlin/io/github/psd2live/project/ProjectRepository.kt)

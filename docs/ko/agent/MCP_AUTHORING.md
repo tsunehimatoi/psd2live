@@ -154,6 +154,9 @@
 | `project_open` / `project_save` / `project_save_as` | `.psd2live` 아카이브 열기/저장(백그라운드 작업). 프로젝트 전환 시 `discard_unsaved: true`가 없으면 미저장 변경 거부 |
 | `project_export_model` / `project_export_target` / `project_export_psd` | 모델 파일군 내보내기(`.psd2live.json` 기록), 지정 내보내기 대상으로 내보내기(`<name>.<target>.report.json` 기록, `settings` 키 목록은 스키마 설명에 포함) 또는 PSD 내보내기(`scale: 1|2|4`); 모두 백그라운드 작업 |
 | `history_checkpoint` / `history_list` / `history_checkout` | 체크포인트 생성, 분기 히스토리 조회 또는 `HEAD` 전환(이전 노드 체크아웃 후 편집 시 분기 생성) |
+| `history_log` / `history_status` / `history_diff` | 커밋 체인 기준 히스토리 로그 조회, 활성 브랜치/분리 HEAD 및 저장소 통계(Packfile 수, 루즈 비율, 정리 임계값) 조회, 임의 두 노드의 Merkle 트리 차이 비교 |
+| `history_branch` / `history_tag` | Git 호환 브랜치(`list`/`create`/`rename`/`delete`) 및 마일스톤 태그 관리(보호 참조는 GC 시 유지) |
+| `history_cherry_pick` / `history_reset` / `history_squash` / `history_gc` | 지정 커밋의 편집 증분을 `HEAD`에 재적용, `HEAD`(및 활성 브랜치)를 대상 참조로 리셋, 선형 구간을 동등한 단일 커밋으로 병합(핫 영역·마일스톤 유지), 도달성 GC·고아 노드 정리 및 선택적 v3 Packfile 재패킹(`history_gc`는 백그라운드 작업) |
 | `history_annotation_put` / `history_annotation_delete` / `history_annotation_get` | 히스토리 노드의 표시 제목, 메모, 숨김 플래그 읽기/쓰기(보조 데이터, 히스토리 트리나 리비전 번호 미변경) |
 | `job_get` / `job_wait` / `job_list` / `job_cancel` | 프로세스 내 백그라운드 작업 조회, 대기, 페이지네이션 목록 조회 또는 취소 요청 |
 
@@ -208,7 +211,7 @@
 | `modifier_catalog` / `modifier_plan` / `modifier_stack` / `modifier_apply_plan` | 등록된 알고리즘/프리셋 그룹/`baselines`/`presets` 조회; 추가 항목 읽기 전용 계획(물리/모션/시뮬레이션 프리셋 지원); 현재 스택·기여·`owned_keyforms`·`override_issues`·`organization` 조회; `modifier_apply`(`scope: prefix | selected`) 영향 읽기 전용 미리보기 |
 | `modifier_convert` / `modifier_initialize` | 기존 프로젝트를 명시적 모디파이어 스택으로 변환(모델 및 내보내기 동치 검증 수행, 불일치 시 `modifier_conversion_mismatch`), 또는 빈 스택에서 원본 이미지 가져오기 초기화(`modifiers` + 선택 `preset`) |
 | `modifier_add` / `modifier_add_group` / `modifier_update` / `modifier_enable` / `modifier_move` / `modifier_organize` / `modifier_remove` | 명시적 모디파이어 스택 인스턴스, 설정, 활성/비활성, 평가 순서, 폴더 정리(평가 순서 미변경), 제거(휴면 덮어쓰기 유지 및 ID 은퇴) 편집 |
-| `modifier_apply` / `modifier_switch` / `modifier_use_opening_artwork` | 모디파이어 적용(`scope: "prefix"` 기본 접두 적용, `"selected"` 선택 항목만 적용); 프리셋 라이브러리 ID로 일괄 전환(선택 `richness: base | minimal | standard | full`); 피팅 입 모디파이어가 숨긴 벌린 입 원화와 일치하는 치아/혀 활성화 |
+| `modifier_apply` / `modifier_switch` / `modifier_upgrade` / `modifier_use_opening_artwork` | 모디파이어 적용(`scope: "prefix"` 기본 접두 적용, `"selected"` 선택 항목만 적용); 프리셋 라이브러리 ID로 일괄 전환(선택 `richness: base | minimal | standard | full`); 단일 인스턴스(`instance_id` + 선택 `target_version`) 또는 전체 대상(`upgrade_all: true`)을 더 새로운 설치 플러그인 버전으로 명시적·가역적 업그레이드(1단계 실행 취소 가능, 고정 노드 제외); 피팅 입 모디파이어가 숨긴 벌린 입 원화와 일치하는 치아/혀 활성화 |
 | `modifier_code_plan` / `modifier_code_apply` | 선택한 모디파이어 인스턴스를 후보 플러그인 개발 빌드 산출물로 원자적 전환 계획 및 적용(서명된 `plan_token` 포함, 백그라운드 작업) |
 
 ### 5.5 변형, 키폼, 토폴로지, 객체 및 경로
@@ -335,4 +338,5 @@ View 계열 작업은 캡처된 커밋 모델에서 직접 PNG를 렌더링하�
 - [의도 작업](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceIntentOperations.kt)
 - [보조 상태 작업](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceAuxiliaryOperations.kt)
 - [MCP 도구 카탈로그 및 패밀리 정의](../../../src/main/kotlin/io/github/psd2live/agent/AgentToolCatalog.kt)
+- [Git 히스토리 및 저장소 유지 관리 작업](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceHistoryGitOperations.kt)
 - [프로젝트 저장소](../../../src/main/kotlin/io/github/psd2live/project/WorkspaceStore.kt)

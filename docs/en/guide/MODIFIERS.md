@@ -95,6 +95,11 @@ Swing, physics groups, cloth/hair simulation, and generated motions can all be a
 - **Simulation**: Bakes in the background against the current stack prefix; tune material, inputs, mode count, key points, exaggeration, blend-shape output mode, vertex weight groups, colliders (circle/capsule), and training clips. When auto-bake is enabled, upstream changes refresh within the same transaction; evaluation pauses if referenced clips are missing.
 - **Generated Motion**: Choose classic or natural presets (Idle, Blink, Nod, Shake, Natural Talk, etc.) and expand tracks to directly edit keyframe times, values, interpolation, Bezier handles, and event groups. The Blink motion modifier also contributes the runtime `EyeBlink` role.
 
+### Upgrading Modifiers and External Plugin Fallback
+
+- **Explicit Upgrades**: Saved projects stay pinned to their original plugin version and digest and never change silently after an app or plugin update. When a newer compatible version is installed, the **Presets** panel shows an **Upgrade** button beside eligible modifiers and **Upgrade All** in the header. Upgrading records a single history step that can be undone anytime with `Ctrl+Z`; applied modifiers are excluded.
+- **Materialized Output for Heavy External Plugins**: If a modifier comes from an external-only plugin whose local model or runtime is not installed, its details show a materialized notice and the required external artifacts. Preview, editing other parts, and export continue normally; install local resources only when you need to re-run it.
+
 ### Disabling, Removing, and Preserving Manual Edits
 
 - **Disable / Remove**: Disabled items stop evaluating, and downstream dependents show "Missing dependency". Both removing and disabling preserve manual edits made on generated content as dormant overrides; undoing or re-enabling the original instance restores them, while newly added instances do not inherit edits from old ones.
@@ -127,7 +132,7 @@ Before applying, the UI lists the apply scope, removed disabled items, retained 
 See [MCP Authoring](../agent/MCP_AUTHORING.md) for full modifier stack operation schemas. Common operations include:
 
 - **Query & Plan**: `modifier_catalog` (algorithm catalog), `modifier_stack` (current stack state and contributions), `modifier_plan` (plan additions and prerequisites; pair with `workspace_preview_regeneration` to preview, then commit with `modifier_add_group`).
-- **Apply**: Call `modifier_apply_plan` (with `id` and `scope`: `selected` or `prefix`, default `prefix`) to inspect impact and obtain `state`, then confirm with `modifier_apply` using the same `scope` and `state`.
+- **Apply & Upgrade**: Call `modifier_apply_plan` (with `id` and `scope`: `selected` or `prefix`, default `prefix`) to inspect impact and obtain `state`, then confirm with `modifier_apply` using the same `scope` and `state`; call `modifier_upgrade` to explicitly upgrade one or all eligible modifiers.
 - **Whole-Stack Initialization**: `rig_generate` accepts `preset_group` to pick a preset group or `none` (keep plain meshes only).
 
 For installing, uninstalling, and developing external algorithm plugins, see [Algorithm Plugins](ALGORITHM_PLUGINS.md).

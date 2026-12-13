@@ -154,6 +154,9 @@ Below is a summary of all public operations grouped by domain. Query `workspace_
 | `project_open` / `project_save` / `project_save_as` | Open or save `.psd2live` archives (background jobs); switching projects rejects unsaved changes unless `discard_unsaved: true` |
 | `project_export_model` / `project_export_target` / `project_export_psd` | Export a model bundle (writes `.psd2live.json`), export a specific target (writes `<name>.<target>.report.json`; `settings` keys are documented inline in the schema), or export PSD (`scale: 1|2|4`); all background jobs |
 | `history_checkpoint` / `history_list` / `history_checkout` | Create a checkpoint, list branching history, or switch `HEAD` (editing from an older node creates a branch) |
+| `history_log` / `history_status` / `history_diff` | Query commit log along the chain, inspect active branch/detached HEAD and storage stats (pack count, loose ratio, compaction thresholds), or diff the Merkle trees of any two history nodes |
+| `history_branch` / `history_tag` | Manage Git-compatible branches (`list`/`create`/`rename`/`delete`) and milestone tags (protected refs preserved during GC) |
+| `history_cherry_pick` / `history_reset` / `history_squash` / `history_gc` | Replay a commit's edit delta onto `HEAD`; reset `HEAD` (and active branch) to a resolved ref; squash a linear range into one equivalent commit (preserving hot steps and milestones); run reachability GC, prune orphaned nodes, and optionally repack v3 packfiles (`history_gc` is a background job) |
 | `history_annotation_put` / `history_annotation_delete` / `history_annotation_get` | Read/write display titles, notes, and hidden flags on history nodes (auxiliary data; does not alter history tree or revision) |
 | `job_get` / `job_wait` / `job_list` / `job_cancel` | Query, wait for, paginate, or request cancellation of in-process background jobs |
 
@@ -208,7 +211,7 @@ See [Rig Presets Architecture](../spec/RIG_PRESETS.md) and [Presets & Modifiers]
 | `modifier_catalog` / `modifier_plan` / `modifier_stack` / `modifier_apply_plan` | Query registered algorithms, preset groups, `baselines`, and `presets`; read-only plan additions (including physics/motion/simulation presets); inspect current stack, contributions, `owned_keyforms`, `override_issues`, and `organization`; read-only preview of `modifier_apply` (`scope: prefix | selected`) |
 | `modifier_convert` / `modifier_initialize` | Convert a legacy project to an explicit modifier stack (verified for model and export equivalence; mismatch returns `modifier_conversion_mismatch`); or initialize an empty stack on source import (`modifiers` + optional `preset`) |
 | `modifier_add` / `modifier_add_group` / `modifier_update` / `modifier_enable` / `modifier_move` / `modifier_organize` / `modifier_remove` | Edit explicit modifier stack instances, configuration, enable flags, evaluation order, folder organization (does not alter evaluation order), and removal (retains dormant overrides and retires IDs) |
-| `modifier_apply` / `modifier_switch` / `modifier_use_opening_artwork` | Bake modifiers (`scope: "prefix"` default bakes the prefix; `"selected"` bakes only selected items); switch presets from the preset library (optional `richness: base | minimal | standard | full`); enable hidden open-mouth artwork and matching teeth/tongue on fitted-mouth modifiers |
+| `modifier_apply` / `modifier_switch` / `modifier_upgrade` / `modifier_use_opening_artwork` | Bake modifiers (`scope: "prefix"` default bakes the prefix; `"selected"` bakes only selected items); switch presets from the preset library (optional `richness: base | minimal | standard | full`); explicitly and reversibly upgrade one instance (`instance_id` + optional `target_version`) or all eligible instances (`upgrade_all: true`) to newer installed plugin versions (single undoable step, skips applied nodes); enable hidden open-mouth artwork and matching teeth/tongue on fitted-mouth modifiers |
 | `modifier_code_plan` / `modifier_code_apply` | Plan and atomically switch selected modifier instances to a candidate plugin dev build artifact (signed `plan_token`, background job) |
 
 ### 5.5 Deformation, Keyforms, Topology, Objects & Paths
@@ -335,4 +338,5 @@ Atomic batch edit (`workspace_apply_edits`):
 - [Intent Operations](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceIntentOperations.kt)
 - [Auxiliary State Operations](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceAuxiliaryOperations.kt)
 - [MCP Tool Catalog & Families](../../../src/main/kotlin/io/github/psd2live/agent/AgentToolCatalog.kt)
+- [Git History & Storage Maintenance Operations](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceHistoryGitOperations.kt)
 - [Workspace Store](../../../src/main/kotlin/io/github/psd2live/project/WorkspaceStore.kt)

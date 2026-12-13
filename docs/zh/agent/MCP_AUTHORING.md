@@ -154,6 +154,9 @@
 | `project_open` / `project_save` / `project_save_as` | 打开/保存 `.psd2live` 归档（后台任务）；切换工程默认拒绝未保存修改，除非传 `discard_unsaved: true` |
 | `project_export_model` / `project_export_target` / `project_export_psd` | 导出模型文件族（写 `.psd2live.json`）、按指定导出目标导出（写 `<name>.<target>.report.json`，`settings` 键列表内联在 Schema 说明中）或导出 PSD（`scale: 1|2|4`）；均为后台任务 |
 | `history_checkpoint` / `history_list` / `history_checkout` | 创建检查点、查看分支历史或切换 `HEAD`（检出旧节点继续编辑形成分支） |
+| `history_log` / `history_status` / `history_diff` | 按提交链查询历史日志、查看当前分支/分离头指针与存储统计（Packfile 数量、松散比例、整理阈值），或对比任意两个历史节点的 Merkle 树差异 |
+| `history_branch` / `history_tag` | 管理 Git 兼容分支（`list`/`create`/`rename`/`delete`）与里程碑标签（受保护引用在 GC 时自动保留） |
+| `history_cherry_pick` / `history_reset` / `history_squash` / `history_gc` | 将指定提交的编辑增量遴选重放到 `HEAD`；将 `HEAD`（及当前分支）重置到目标引用；将线性区间折叠为等价单提交（保留热区与里程碑）；后台执行可达性垃圾回收、清理孤立节点并可选重打包 v3 Packfile（`history_gc` 为后台任务） |
 | `history_annotation_put` / `history_annotation_delete` / `history_annotation_get` | 读写历史节点的显示标题、备注与隐藏标记（辅助数据，不改变历史树或修订号） |
 | `job_get` / `job_wait` / `job_list` / `job_cancel` | 查询、等待、分页列出或请求取消进程内后台任务 |
 
@@ -208,7 +211,7 @@
 | `modifier_catalog` / `modifier_plan` / `modifier_stack` / `modifier_apply_plan` | 查询注册算法/预设组/`baselines`/`presets`；只读规划添加项（支持物理/动作/模拟预设）；读取当前栈、贡献、`owned_keyforms`、`override_issues` 与 `organization`；只读预览 `modifier_apply`（`scope: prefix | selected`）的影响 |
 | `modifier_convert` / `modifier_initialize` | 将旧工程显式转换为修改器栈（经模型与导出等价校验，不一致报 `modifier_conversion_mismatch`）；或在空白栈上完成源图导入初始化（`modifiers` + 可选 `preset`） |
 | `modifier_add` / `modifier_add_group` / `modifier_update` / `modifier_enable` / `modifier_move` / `modifier_organize` / `modifier_remove` | 编辑显式修改器栈实例、配置、启停、求值顺序、文件夹组织（不改变求值顺序）与移除（保留休眠覆盖并退休 ID） |
-| `modifier_apply` / `modifier_switch` / `modifier_use_opening_artwork` | 固化修改器（`scope: "prefix"` 默认固化前缀，`"selected"` 仅固化所选项）；按预设库 ID 整体切换预设（可选 `richness: base | minimal | standard | full`）；启用拟合嘴部修改器隐藏的张嘴原画及匹配牙齿/舌头 |
+| `modifier_apply` / `modifier_switch` / `modifier_upgrade` / `modifier_use_opening_artwork` | 固化修改器（`scope: "prefix"` 默认固化前缀，`"selected"` 仅固化所选项）；按预设库 ID 整体切换预设（可选 `richness: base | minimal | standard | full`）；显式可逆地将单个实例（`instance_id` + 可选 `target_version`）或全部可升级实例（`upgrade_all: true`）升级到更新的已安装插件版本（单步可撤销，跳过已固化节点）；启用拟合嘴部修改器隐藏的张嘴原画及匹配牙齿/舌头 |
 | `modifier_code_plan` / `modifier_code_apply` | 规划并原子将选定修改器实例切换到候选插件开发构建产物（带签名 `plan_token`，后台任务） |
 
 ### 5.5 变形、关键形、拓扑、对象与路径
@@ -343,4 +346,5 @@ View 系列直接从捕获的已提交模型渲染 PNG，不依赖桌面截图�
 - [意图操作](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceIntentOperations.kt)
 - [辅助状态操作](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceAuxiliaryOperations.kt)
 - [MCP 工具目录与族定义](../../../src/main/kotlin/io/github/psd2live/agent/AgentToolCatalog.kt)
+- [Git 历史与存储维护操作](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceHistoryGitOperations.kt)
 - [工程存储](../../../src/main/kotlin/io/github/psd2live/project/WorkspaceStore.kt)

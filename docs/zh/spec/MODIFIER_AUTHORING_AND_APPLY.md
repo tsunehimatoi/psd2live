@@ -10,7 +10,7 @@
 ## 几何修改器栈与求值契约
 
 - **文档存储**：修改器栈保存在 `WorkspaceDocument.rigEdits.modifierStack`，记录每个节点的 ID、顺序、启停、目标、配置、算法版本及插件包身份。源图层、基础网格、手工关键形与覆盖记录仍由文档持有；无修改器栈的旧工程保持原有生成与覆盖顺序。
-- **阶段求值**：`RigEditOverlay` 的基础作者编辑先重放，再由 `RigModifierEvaluator` 按栈顺序求值活动节点。每个节点完成后，先应用归属该节点的修正覆盖，再将输出交付下游。
+- **阶段求值与确定性 DAG 并行总线**：`RigEditOverlay` 的基础作者编辑先重放，再由 `RigModifierEvaluator` 求值活动修改器。`ModifierDagScheduler` 依据各节点的 `requires`、读写域、作用目标、共享参数与 `exclusiveFamily` 将栈划分为确定性波次（Wave）：同一波次内读写不相交的独立节点可并行求值，再按栈序确定性合并；若缺少显式隔离声明或存在潜在冲突，则保守插入依赖边以保持串行顺序。每个节点完成后，先应用归属该节点的修正覆盖，再将输出交付下游。
 - **依赖图投影**：`DocumentGenerators` 将活动节点投影为 `modifier:<id>`，首项读 `rig:authored`，后续项读前一项输出；缓存与应用规划均依据实际读取与写入记录。停用节点保留其配置与修正记录。
 - **内置几何修改器（`geometry.bend`）**：
   - 入口：网格目标的修改器面板「弯曲」，或 MCP `modifier_plan` / `modifier_add`（算法类型 `geometry.bend`）。
@@ -63,11 +63,13 @@
 ## 上下游依赖、内容编辑与失败隔离
 
 - **跨边界依赖检查**：规划检查配置能力、显式参数提供者、手工结构引用、动作输入及共享父级/轨道/模拟输入；模拟输入身份变化时需重新烘焙。当前提供 `selected` 与 `prefix` 两种范围，尚无自动最小依赖闭包选择；插件未声明的隐式读取仍由最终重建校验兜底。
-- **固化动作编辑**：固化动作建立独立作者记录并保留原始 Clip 数据（曲线、淡入淡出、事件与非参数轨道），停用不丢弃原始数据，曲线受限于原节点位置已有参数；复制固化副本保留在原阶段，前缀应用后转为普通动作。参数或部件改名同步更新引用。含事件/非参数轨道/逐轨道淡入淡出的对象使用 `RigIrBinary` 版本 7（不含新增字段的对象保持版本 6 兼容），固化参数范围记录在 `clips` schema 7（见[工程格式](PROJECT_FORMAT.md#节点-schema)）。
+- **固化动作编辑**：固化动作建立独立作者记录并保留原始 Clip 数据（曲线、淡入淡出、事件与非参数轨道），停用不丢弃原始数据，曲线受限于原节点位置已有参数；复制固化副本保留在原阶段，前缀应用后转为普通动作。参数或部件改名同步更新引用。含事件/非参数轨道/逐轨道淡入淡出的对象使用 `RigIrBinary` 版本 7（不含新增字段的对象保持版本 6 兼容），固化参数范围记录在 `clips` schema 7（见[工程格式](PROJECT_FORMAT.md#三层版本治理)）。
 - **固化物理编辑**：固化物理组接入普通调参、启停、拟合、删除与导入；内置摆动物理固化后改为按 ID 与输出冲突校验，不锁死无关物理列表或帧率。
+- **显式可逆的修改器升级（`modifier_upgrade`）**：旧工程默认锁定原有插件版本与内容摘要，绝不静默升级。当本机安装了更新的兼容版本时，可通过 GUI 或 MCP `modifier_upgrade`（指定单个 `instance_id` 及可选 `target_version`，或传 `upgrade_all: true` 批量升级）显式重绑定插件引用与算法版本，经完整重建与几何校验后以单步可撤销历史提交；已固化节点不参与升级。
+- **物化结果回退**：当修改器引用的内嵌插件尚未受信任，或引用的 `external-only` 重型插件及其外部资源未在本机安装时，宿主直接消费工程内已保存的物化输出，保证预览、编辑其他部位与导出正常进行，不执行未授权代码。
 - **失败隔离与原子性**：
   - 修改器处理当前输入失败时，回滚该节点输出并暂停它及依赖它的下游节点，独立节点继续执行；重新启用失败项会重试。
   - 普通编辑、设置修改或批量命令产生**新的**修改器执行失败，或删除/停用固化内容所依赖的提供者与输入参数且不满足下游契约时，整笔拒绝提交，模型与历史保持不变。
   - 未改变的已有失败不阻断无关编辑；主动停用提供者导致的下游停用保持可恢复状态。
 
-主要代码入口：`GeometryEditStages`、`GeneratedOverrides`、`RotationCorrections`、`JournalRecording`、`RigModifierEvaluator`、`AppliedModifierNode`、`ModifierApplyPlan`、`WorkspaceDocumentCommands`。
+主要代码入口：`GeometryEditStages`、`GeneratedOverrides`、`RotationCorrections`、`JournalRecording`、`RigModifierEvaluator`、`ModifierDagScheduler`、`AppliedModifierNode`、`ModifierApplyPlan`、`WorkspaceModifierUpgrade`、`WorkspaceDocumentCommands`。

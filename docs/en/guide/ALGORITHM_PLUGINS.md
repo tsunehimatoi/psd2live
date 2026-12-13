@@ -5,7 +5,7 @@
 
 [Documentation](../README.md) · [User Guide](USER_GUIDE.md) · [Plugin Protocol & Contract](../spec/ALGORITHM_PLUGIN_PROTOCOL.md) · [MCP Interface](../agent/MCP_AUTHORING.md)
 
-Every modifier in a preset is evaluated through the algorithm interface. Built-in algorithms run in-process; external plugins run in persistent worker processes and can be written in Python, Kotlin, Rust, C, C++, or C#. A single package can provide multiple algorithms.
+Every modifier in a preset is evaluated through an algorithm plugin. Built-in and lightweight JVM plugins hot-load directly in-process; WebAssembly plugins run inside a memory-safe sandbox without file or network access; heavy AI, Python, and GPU plugins run in isolated external processes. A single package can provide multiple algorithms.
 
 ---
 
@@ -23,8 +23,10 @@ Open **Settings → Algorithm Plugins**. Three sources are supported:
 
 ### Enabling, Disabling, and Uninstalling
 
-- **Install Directory**: Defaults to `~/.psd2live/plugins`. Enable/disable states are stored in local preferences; project files and preset JSON store only package references and digests, never executable code.
-- **Uninstalling and Missing Plugins**: After uninstalling a plugin, its modifier instances and overrides remain in the project, but are marked **Plugin Missing** and downstream dependent modifiers are paused (the project cannot be exported in this state). Reinstalling the package with the same version and digest restores them.
+- **Install Directory & Shared Pools**: External plugins install to `~/.psd2live/plugins` by default, with enable states stored in local preferences. Heavy AI and Python plugins share local model weights and runtimes under `~/.psd2live/models` and `~/.psd2live/runtimes` rather than duplicating them inside project files.
+- **Lightweight Project Embedding**: When saving a v3 `.psd2live` project, lightweight third-party plugins (up to 10 MB) are automatically carried inside the project archive so recipients do not have to install them separately. Heavy external plugins store only resource references.
+- **Untrusted Embedded Plugin Confirmation**: Opening a project with embedded plugins not listed in the verified registry opens safely in materialized mode without executing any plugin code, and shows the **Untrusted Embedded Plugins** dialog with each plugin's ID, version, and SHA-256. Choose **Keep Materialized Only** (to preview, edit other parts, and export safely) or **Trust & Enable** by SHA-256 if you trust the source.
+- **Uninstalling, Missing Plugins, and Heavy Plugin Fallback**: After uninstalling a regular plugin, its modifier instances and overrides remain in the project marked **Plugin Missing** while downstream dependents pause; reinstalling the same version and digest restores them. For external-only heavy plugins whose local model or runtime is not installed, the project uses saved materialized output so preview, editing other parts, and export work normally; install local resources only when you need to re-run that modifier.
 - **Built-in Algorithms**: Bundled built-in algorithm packages (covering `binding`, `physics`, `motion`, `swing`, `simulation`, `geometry`, and `shadow`) can be toggled individually, but their bundled files cannot be deleted.
 - **Automatic Refresh**: Installing, toggling, or uninstalling a plugin automatically refreshes evaluation for open projects in the background without adding a history node.
 

@@ -154,6 +154,9 @@
 | `project_open` / `project_save` / `project_save_as` | `.psd2live` アーカイブを開く / 保存する（バックグラウンドジョブ）。未保存変更がある場合、`discard_unsaved: true` がなければ切替を拒否 |
 | `project_export_model` / `project_export_target` / `project_export_psd` | モデルファイル群の書き出し（`.psd2live.json` を出力）、指定ターゲットへの書き出し（`<name>.<target>.report.json` を出力、`settings` キー一覧はスキーマ説明に内包）、または PSD 書き出し（`scale: 1|2|4`）。いずれもバックグラウンドジョブ |
 | `history_checkpoint` / `history_list` / `history_checkout` | チェックポイント作成、分岐履歴の一覧取得、`HEAD` 切替（過去ノードから編集すると分岐を作成） |
+| `history_log` / `history_status` / `history_diff` | コミットチェーンに沿った履歴ログ取得、アクティブブランチ / 分離 HEAD とストレージ統計（Packfile 数・ルーズ比率・整理しきい値）の照会、任意 2 ノード間の Merkle ツリー差分比較 |
+| `history_branch` / `history_tag` | Git 互換ブランチ（`list` / `create` / `rename` / `delete`）およびマイルストーンタグの管理（保護参照は GC で保持） |
+| `history_cherry_pick` / `history_reset` / `history_squash` / `history_gc` | 指定コミットの編集差分を `HEAD` へ適用、`HEAD`（およびアクティブブランチ）を指定参照へリセット、線形区間を等価な単一コミットへ統合（ホット領域とマイルストーンを保持）、到達可能性 GC・孤立ノード削除および任意の v3 Packfile 再パック（`history_gc` はバックグラウンドジョブ） |
 | `history_annotation_put` / `history_annotation_delete` / `history_annotation_get` | 履歴ノードの表示タイトル・メモ・非表示フラグを読み書き（補助データであり履歴木やリビジョンを変えない） |
 | `job_get` / `job_wait` / `job_list` / `job_cancel` | プロセス内バックグラウンドジョブの照会、待機、ページング一覧、キャンセル要求 |
 
@@ -208,7 +211,7 @@
 | `modifier_catalog` / `modifier_plan` / `modifier_stack` / `modifier_apply_plan` | 登録済みアルゴリズム / プリセット群 / `baselines` / `presets` を照会。追加計画の読み取り専用プレビュー（物理・モーション・シミュレーションプリセット対応）。現在のスタック・寄与・`owned_keyforms`・`override_issues`・`organization` を取得。`modifier_apply`（`scope: prefix | selected`）の影響を読み取り専用プレビュー |
 | `modifier_convert` / `modifier_initialize` | 旧プロジェクトを明示的モディファイアスタックへ変換（モデルと書き出しの等価検証を実施し、不一致時は `modifier_conversion_mismatch`）。または空スタック上でソース画像読み込み時の初期化を実行（`modifiers` + 任意 `preset`） |
 | `modifier_add` / `modifier_add_group` / `modifier_update` / `modifier_enable` / `modifier_move` / `modifier_organize` / `modifier_remove` | 明示的モディファイアスタックのインスタンス追加、設定変更、有効 / 無効、評価順変更、フォルダー整理（評価順不変）、削除（休眠上書きを保持し ID を退役） |
-| `modifier_apply` / `modifier_switch` / `modifier_use_opening_artwork` | モディファイアを確定（`scope: "prefix"` は既定で先頭から確定、`"selected"` は選択のみ）。プリセット ID で全体切替（任意 `richness: base | minimal | standard | full`）。フィッティング口モディファイアが隠した開き口原画と対応する歯・舌を有効化 |
+| `modifier_apply` / `modifier_switch` / `modifier_upgrade` / `modifier_use_opening_artwork` | モディファイアを確定（`scope: "prefix"` は既定で先頭から確定、`"selected"` は選択のみ）。プリセット ID で全体切替（任意 `richness: base | minimal | standard | full`）。単一インスタンス（`instance_id` + 任意 `target_version`）または対象全体（`upgrade_all: true`）を新しいインストール済みプラグイン版へ明示的・可逆的にアップグレード（1 ステップで取り消し可、確定済みノードは除外）。フィッティング口モディファイアが隠した開き口原画と対応する歯・舌を有効化 |
 | `modifier_code_plan` / `modifier_code_apply` | 選択モディファイアインスタンスを候補プラグイン開発ビルド成果物へ切り替える計画とアトミック適用（署名付き `plan_token` 使用、バックグラウンドジョブ） |
 
 ### 5.5 変形・キーフォーム・トポロジー・オブジェクト・パス
@@ -335,4 +338,5 @@ View 系操作はキャプチャしたコミット済みモデルから直接 PN
 - [インテント操作](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceIntentOperations.kt)
 - [補助状態操作](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceAuxiliaryOperations.kt)
 - [MCP ツールカタログとファミリー定義](../../../src/main/kotlin/io/github/psd2live/agent/AgentToolCatalog.kt)
+- [Git 履歴とストレージメンテナンス操作](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceHistoryGitOperations.kt)
 - [プロジェクトストレージ](../../../src/main/kotlin/io/github/psd2live/project/WorkspaceStore.kt)
