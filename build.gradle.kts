@@ -730,27 +730,21 @@ if (hostOs == "linux") afterEvaluate {
 // stays valid) before AOT cache training so BundledAlgorithmArtifacts SHA-256 lookup matches on macOS.
 if (hostOs == "macos") afterEvaluate {
 	val packageName = compose.desktop.application.nativeDistributions.packageName!!
-	val algorithmJarProviders = listOf(
-		":algorithms:binding",
-		":algorithms:physics",
-		":algorithms:motion",
-		":algorithms:swing",
-		":algorithms:simulation",
-		":algorithms:geometry",
-		":algorithms:shadow",
-	).map { modulePath -> project(modulePath).tasks.named<Jar>("jar").flatMap { it.archiveFile } }
+	val algorithmPrefixes = setOf("binding-", "physics-", "motion-", "swing-", "simulation-", "geometry-", "shadow-")
+	val runtimeElements = configurations.named("runtimeClasspath").flatMap { it.elements }
 	tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>()
 		.matching { it.name in setOf("createDistributable", "createReleaseDistributable") }.configureEach {
 			val imageDir = destinationDir.dir("$packageName.app")
-			val origJars = algorithmJarProviders
-			inputs.files(origJars).withPropertyName("bundledAlgorithmJars")
+			val classpathElements = runtimeElements
+			val prefixes = algorithmPrefixes
 			doLast {
 				val appDir = imageDir.get().asFile.resolve("Contents/app")
 				if (!appDir.isDirectory) return@doLast
 				val packaged = appDir.listFiles { f -> f.isFile && f.extension == "jar" }.orEmpty()
-				for (provider in origJars) {
-					val orig = provider.get().asFile
-					if (!orig.isFile) continue
+				val origJars = classpathElements.get()
+					.map { it.asFile }
+					.filter { f -> f.isFile && f.extension == "jar" && prefixes.any { f.name.startsWith(it) } }
+				for (orig in origJars) {
 					val stem = orig.nameWithoutExtension
 					val target = packaged.firstOrNull { f ->
 						f.name == orig.name || f.name.startsWith("$stem-")
