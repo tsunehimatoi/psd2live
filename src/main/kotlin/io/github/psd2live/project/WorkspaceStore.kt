@@ -81,6 +81,24 @@ internal class WorkspaceStore(
 		v3Session = null
 	}
 
+	/**
+	 * Temporarily detaches an open v3 session targeting [target] while [block] replaces the archive on disk
+	 * (required on Windows where an open ZipFile prevents atomic file replacement), then re-attaches it.
+	 */
+	internal fun <T> withDetachedV3Session(target: Path, block: () -> T): T {
+		val normalized = target.toAbsolutePath().normalize()
+		val existing = v3Session
+		if (existing == null || existing.archivePath != normalized) return block()
+		closeV3Session()
+		return try {
+			block()
+		} finally {
+			if (Files.isRegularFile(normalized)) {
+				runCatching { attachV3Session(V3ArchiveSession.open(normalized)) }
+			}
+		}
+	}
+
 	private fun isStored(path: Path): Boolean = path in stored || Files.isRegularFile(path).also { if (it) stored.add(path) }
 
     /**

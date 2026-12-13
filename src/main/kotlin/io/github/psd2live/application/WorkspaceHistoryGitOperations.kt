@@ -7,9 +7,18 @@ import io.github.psd2live.document.WorkspaceSettingsCodec
 import io.github.psd2live.history.HistoryBranch
 import io.github.psd2live.history.HistoryDiffResult
 import io.github.psd2live.history.HistoryLogEntry
+import io.github.psd2live.history.HistoryReflogEntry
+import io.github.psd2live.history.HistoryRefsState
 import io.github.psd2live.history.HistoryTag
 import io.github.psd2live.project.MutationAuthor
+import io.github.psd2live.project.ProjectFormatDetector
+import io.github.psd2live.project.ProjectFormatV3
+import io.github.psd2live.project.ProjectReflogEntry
+import io.github.psd2live.project.ProjectRefsState
+import io.github.psd2live.project.ProjectRepository
 import io.github.psd2live.project.WorkspaceDocument
+import io.github.psd2live.project.WorkspaceStore
+import java.nio.file.Files
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -60,6 +69,105 @@ interface WorkspaceHistoryStorageHook {
 		const val DEFAULT_NODE_ESTIMATE_BYTES = 64L * 1024L
 		val Default: WorkspaceHistoryStorageHook = object : WorkspaceHistoryStorageHook {}
 	}
+}
+
+/**
+ * Storage hook adapter backed by [ProjectRepository] / [ProjectFormatV3] for real v3 packfile
+ * statistics, garbage collection, and repacking.
+ */
+internal class ProjectRepositoryHistoryStorageHook(
+	private val repository: ProjectRepository,
+	private val activeStore: () -> WorkspaceStore? = { null },
+) : WorkspaceHistoryStorageHook {
+	override fun inspectStats(projectFile: Path?, nodeCount: Int): WorkspaceHistoryPackStats {
+		val stats = projectFile?.let { repository.inspectStats(it) }
+		if (stats != null) {
+			return WorkspaceHistoryPackStats(
+				formatVersion = stats.formatVersion,
+				archiveSizeBytes = stats.archiveSizeBytes,
+				packCount = stats.packCount,
+				looseObjectCount = stats.looseObjectCount,
+				looseRatio = stats.looseRatio,
+				estimatedHistoryBytes = stats.estimatedHistoryBytes,
+			)
+		}
+		return WorkspaceHistoryStorageHook.Default.inspectStats(projectFile, nodeCount)
+	}
+
+	override fun runGcAndRepack(
+		projectFile: Path?,
+		reachableNodeIds: Set<String>,
+		repack: Boolean,
+		dryRun: Boolean,
+	): WorkspaceHistoryStorageGcOutcome {
+		if (dryRun || projectFile == null || !Files.isRegularFile(projectFile)) {
+			return WorkspaceHistoryStorageGcOutcome(reclaimedBytes = 0L, repacked = false)
+		}
+		val detected = ProjectFormatDetector.detect(projectFile) ?: return WorkspaceHistoryStorageGcOutcome()
+		if (detected.containerVersion != ProjectFormatV3.VERSION) {
+			return WorkspaceHistoryStorageGcOutcome(reclaimedBytes = 0L, repacked = false)
+		}
+		val existingStats = repository.inspectStats(projectFile)
+		val needsGc = reachableNodeIds.isNotEmpty() && existingStats != null && reachableNodeIds.size < existingStats.historyNodeCount
+		if (!repack && !needsGc) {
+			return WorkspaceHistoryStorageGcOutcome(reclaimedBytes = 0L, repacked = false)
+		}
+		val keepIds = reachableNodeIds.takeIf { it.isNotEmpty() }
+		val store = activeStore()
+		val (_, gcResult) = if (store != null) {
+			store.withDetachedV3Session(projectFile) {
+				ProjectFormatV3.repackOrGc(projectFile, keepNodeIds = keepIds)
+			}
+		} else {
+			ProjectFormatV3.repackOrGc(projectFile, keepNodeIds = keepIds)
+		}
+		return WorkspaceHistoryStorageGcOutcome(
+			reclaimedBytes = gcResult.reclaimedBytes,
+			repacked = repack || gcResult.removedObjects > 0,
+		)
+	}
+}
+
+internal fun HistoryRefsState.toProjectRefsState(headNodeId: String): ProjectRefsState = ProjectRefsState(
+	headNodeId = headNodeId,
+	currentBranch = activeBranch,
+	branches = branches,
+	tags = tags.mapValues { (_, tag) -> tag.nodeId },
+	reflog = reflog.map { entry ->
+		ProjectReflogEntry(
+			timestamp = entry.timestamp.toString(),
+			ref = entry.ref,
+			oldNodeId = entry.oldNodeId,
+			newNodeId = entry.newNodeId,
+			reason = entry.reason,
+		)
+	},
+)
+
+internal fun ProjectRefsState.toHistoryRefsState(): HistoryRefsState {
+	val restoredBranches = branches.ifEmpty { mapOf(HistoryRefsState.DEFAULT_BRANCH to headNodeId) }
+	val restoredActive = currentBranch?.takeIf { it in restoredBranches }
+		?: if (branches.isEmpty()) HistoryRefsState.DEFAULT_BRANCH else null
+	val restoredTags = tags.mapValues { (name, nodeId) ->
+		HistoryTag(name = name, nodeId = nodeId)
+	}
+	val restoredReflog = reflog.mapIndexed { idx, entry ->
+		HistoryReflogEntry(
+			id = "reflog-${idx + 1}",
+			ref = entry.ref,
+			oldNodeId = entry.oldNodeId,
+			newNodeId = entry.newNodeId,
+			reason = entry.reason,
+			actor = "user",
+			timestamp = runCatching { Instant.parse(entry.timestamp) }.getOrDefault(Instant.EPOCH),
+		)
+	}
+	return HistoryRefsState(
+		activeBranch = restoredActive,
+		branches = restoredBranches,
+		tags = restoredTags,
+		reflog = restoredReflog,
+	)
 }
 
 /** ViewModel-ready status snapshot for Git history state, storage metrics, and compaction thresholds. */

@@ -130,8 +130,14 @@ internal class WorkspaceHost<V>(
     private val storeRoot: Path = WorkspaceStore.defaultRoot(),
     /** Task records and the save baseline; a host shares it with its presentation. */
     val lifecycle: WorkspaceLifecycleCoordinator = WorkspaceLifecycleCoordinator(),
-    private val historyStorageHook: WorkspaceHistoryStorageHook = WorkspaceHistoryStorageHook.Default,
+    historyStorageHook: WorkspaceHistoryStorageHook? = null,
+    private val defaultCompactionSettings: () -> io.github.psd2live.document.HistoryCompactionSettings = {
+        io.github.psd2live.document.HistoryCompactionSettings.Default
+    },
 ) : WorkspaceBackend, AutoCloseable {
+    private val repository = io.github.psd2live.project.ProjectRepository()
+    private val historyStorageHook: WorkspaceHistoryStorageHook =
+        historyStorageHook ?: ProjectRepositoryHistoryStorageHook(repository) { workspaceStore }
     override suspend fun previewDocumentEdits(state: String, edits: List<WorkspaceDocumentOperation>): JsonObject {
         val before = captureForMutation()
         if (state != before.state) throw WorkspaceConflict(state, before.state)
@@ -771,6 +777,7 @@ internal class WorkspaceHost<V>(
                 if (migrated != null) showCommit(preview, document, "Recovered legacy workspace", state, base = null)
             }
             discardEditorQueues()
+            if (workspaceStore !== store) workspaceStore.closeV3Session()
             workspaceStore = store
             recoveringProjectId = null
             taskProjectId = id
@@ -933,6 +940,7 @@ internal class WorkspaceHost<V>(
         /** Installed with unsaved edits: a restored session that was never saved as it stands. */
         dirty: Boolean = false,
         restoredTasks: List<WorkspaceTaskSnapshot>? = null,
+        refs: io.github.psd2live.history.HistoryRefsState? = tree.refsState(),
     ) = editMutex.withLock {
         val expected = expectation.view
         val expectedRuntime = expectation.runtimeState
@@ -952,10 +960,11 @@ internal class WorkspaceHost<V>(
             require(current.projectId == before.projectId && current.openGeneration == before.openGeneration &&
                 current.saveIdentity() == before.saveIdentity()) { "Workspace changed while opening project; open again after saving your edits" }
             installed = runtime.install(expectedRuntime, id, document, preview, tree.state(),
-                auxiliary = JsonObject(auxiliary + auxiliaryJson(state) + ("assetCatalog" to catalog.encode())), discardUnsaved = discardUnsaved, dirty = dirty) {
+                auxiliary = JsonObject(auxiliary + auxiliaryJson(state) + ("assetCatalog" to catalog.encode())), discardUnsaved = discardUnsaved, dirty = dirty, refs = refs) {
                 presentation.projectInstalled(state, expected, id, file, source, document, preview, dirty)
             }
             discardEditorQueues()
+            if (workspaceStore !== store) workspaceStore.closeV3Session()
             workspaceStore = store
             recoveringProjectId = null
             persistenceReadError = null
@@ -1791,8 +1800,9 @@ internal class WorkspaceHost<V>(
     }
 
     override fun historyCompactionSettings(): io.github.psd2live.document.HistoryCompactionSettings {
-        val captured = runtime.read().runtime.capture ?: return io.github.psd2live.document.HistoryCompactionSettings.Default
-        return io.github.psd2live.document.WorkspaceSettingsCodec.decodeHistoryCompaction(captured.document.settings)
+        val fallback = defaultCompactionSettings()
+        val captured = runtime.read().runtime.capture ?: return fallback
+        return io.github.psd2live.document.WorkspaceSettingsCodec.decodeHistoryCompaction(captured.document.settings, fallback)
     }
 
     override fun historyCompactionStatus(): io.github.psd2live.document.HistoryCompactionStatus =
@@ -1806,7 +1816,10 @@ internal class WorkspaceHost<V>(
         val projectFile = (lifecycle.capture()?.projectFile ?: presentation.current().facts().projectFile)?.let(Path::of)
         val nodeCount = historyState.selections.size
         val packStats = historyStorageHook.inspectStats(projectFile, nodeCount)
-        val settings = io.github.psd2live.document.WorkspaceSettingsCodec.decodeHistoryCompaction(captured.document.settings)
+        val settings = io.github.psd2live.document.WorkspaceSettingsCodec.decodeHistoryCompaction(
+            captured.document.settings,
+            defaultCompactionSettings(),
+        )
         val compactionStatus = settings.evaluate(nodeCount, packStats.estimatedHistoryBytes)
         return WorkspaceHistoryStatusSnapshot(
             projectId = captured.projectId,
@@ -2015,12 +2028,14 @@ internal class WorkspaceHost<V>(
         )
         val (gcResult, reachableIds) = prunePair
         val projectFile = (lifecycle.capture()?.projectFile ?: presentation.current().facts().projectFile)?.let(Path::of)
-        val storageOutcome = historyStorageHook.runGcAndRepack(
-            projectFile = projectFile,
-            reachableNodeIds = reachableIds,
-            repack = repack,
-            dryRun = dryRun,
-        )
+        val storageOutcome = runInterruptible(Dispatchers.IO) {
+            historyStorageHook.runGcAndRepack(
+                projectFile = projectFile,
+                reachableNodeIds = reachableIds,
+                repack = repack,
+                dryRun = dryRun,
+            )
+        }
         if (!dryRun && (gcResult.prunedNodeIds.isNotEmpty() || gcResult.prunedReflogCount > 0)) {
             scheduleHistoryPersistence(before.projectId)
         }
@@ -2169,7 +2184,6 @@ internal class WorkspaceHost<V>(
         base: WorkspaceDocument? = runtime.capture().document,
     ) = presentation.show(view, preview, base, next, status)
 
-    private val repository = io.github.psd2live.project.ProjectRepository()
     private val saves = Mutex()
 
     /** Reports [step] for [path], [fraction] of the way from [from] to [to] of the whole open or save. */
@@ -2192,6 +2206,7 @@ internal class WorkspaceHost<V>(
             captured = capture.baseline
             flushProjectPersistence()
             val thumbnail = withContext(Dispatchers.Default) { thumbnailOf(capture) }
+            val projectRefs = runtime.refs().toProjectRefsState(capture.history.headNodeId)
             repository.save(io.github.psd2live.project.ProjectSaveCapture(capture.projectId, capture.history,
                 capture.presentation, io.github.psd2live.project.OwnedProjectSource.resolve(capture.store.root, capture.auxiliary),
                 capture.store, capture.spatial, capture.tasks, capture.auxiliary, thumbnail), path,
@@ -2201,7 +2216,8 @@ internal class WorkspaceHost<V>(
                         io.github.psd2live.project.ProjectStage.PACKING -> progress(WorkspaceProjectStep.PACKING, path, 0.4f, 1f, fraction)
                         else -> Unit
                     }
-                }) {
+                },
+                refs = projectRefs) {
                 committed.set(true)
                 try {
                     completion?.committed(WorkspaceOperationOutput(savedResult(capture).lifecycleResult()))
@@ -2233,6 +2249,45 @@ internal class WorkspaceHost<V>(
             io.github.psd2live.project.WorkspaceViewOutputSpec(io.github.psd2live.project.ProjectThumbnail.LONG_EDGE)).png
     }.getOrNull()
 
+    /** Saves a shallow v3 copy containing only [keepNodeIds] (always including HEAD) without replacing the open project path. */
+    internal suspend fun saveShallowCopy(
+        path: Path,
+        keepNodeIds: Set<String>? = null,
+        actor: String = "user",
+        repository: io.github.psd2live.project.ProjectRepository = this.repository,
+    ): String = saves.withLock {
+        val capture = captureProject("Save shallow project copy", actor)
+        flushProjectPersistence()
+        val thumbnail = withContext(Dispatchers.Default) { thumbnailOf(capture) }
+        val effectiveKeep = (keepNodeIds ?: setOf(capture.history.headNodeId)) + capture.history.headNodeId
+        repository.saveShallow(
+            io.github.psd2live.project.ProjectSaveCapture(
+                capture.projectId,
+                capture.history,
+                capture.presentation,
+                io.github.psd2live.project.OwnedProjectSource.resolve(capture.store.root, capture.auxiliary),
+                capture.store,
+                capture.spatial,
+                capture.tasks,
+                capture.auxiliary,
+                thumbnail,
+            ),
+            path,
+            keepNodeIds = effectiveKeep,
+        )
+    }
+
+    /** Repacks the v3 archive at [path] into a single optimized packfile, safely detaching an open v3 session if needed. */
+    internal suspend fun repackProject(
+        path: Path,
+    ): io.github.psd2live.project.ProjectStorageStats = saves.withLock {
+        withContext(Dispatchers.IO) {
+            workspaceStore.withDetachedV3Session(path) {
+                io.github.psd2live.project.ProjectFormatV3.repackOrGc(path, keepNodeIds = null).first
+            }
+        }
+    }
+
     /** Reads the archive [path] and installs it as the workspace's project. */
     internal suspend fun openProject(path: Path, discardUnsaved: Boolean = true,
                                      repository: io.github.psd2live.project.ProjectRepository = this.repository) = saves.withLock {
@@ -2255,7 +2310,8 @@ internal class WorkspaceHost<V>(
                 }
                 val installed = withContext(WorkspacePreviewProgress { progress(WorkspaceProjectStep.BUILDING, path, 0.6f, 1f, it.toDouble()) }) {
                     installProject(opened.projectId, opened.file, opened.source, state,
-                        opened.history, opened.store, expected, discardUnsaved, opened.presentation)
+                        opened.history, opened.store, expected, discardUnsaved, opened.presentation,
+                        refs = opened.refs.toHistoryRefsState())
                 }
                 rememberProjectDirectory(opened.transferDirectory())
                 completion?.committed(WorkspaceOperationOutput(openedResult(installed).lifecycleResult()))
@@ -2304,6 +2360,7 @@ internal class WorkspaceHost<V>(
 			}
         }.getOrDefault(false)
         persistence.cancel()
+        workspaceStore.closeV3Session()
         val relinquished = closeReason != io.github.psd2live.application.WorkspaceCloseReason.ABNORMAL
         if (relinquished && sessionRecovery.pending()?.projectId == runtime.state.value.capture?.projectId)
             sessionRecovery.forget()

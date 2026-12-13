@@ -1,13 +1,14 @@
 package io.github.psd2live.ui.state
 
 import androidx.compose.runtime.Immutable
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
+import io.github.psd2live.document.HistoryCompactionSettings
+import io.github.psd2live.project.LegacyMigrationOptions
+import io.github.psd2live.project.LegacyProjectMigrator
+import io.github.psd2live.project.ProjectFormatDetector
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.zip.ZipFile
 
 /**
  * User-configurable history compaction thresholds and retention policy (Settings -> Project & History).
@@ -49,6 +50,14 @@ data class HistoryCompactionPreferences(
 		)
 	}
 
+	fun toDocumentSettings(): HistoryCompactionSettings = HistoryCompactionSettings(
+		historyCompactionEnabled = historyCompactionEnabled,
+		historyStepThreshold = historyStepThreshold,
+		historySizeThresholdMb = historySizeThresholdMb,
+		historyHotKeepSteps = historyHotKeepSteps,
+		historyReflogRetentionDays = historyReflogRetentionDays,
+	)
+
 	companion object {
 		const val DEFAULT_STEP_THRESHOLD = 500
 		const val DEFAULT_SIZE_THRESHOLD_MB = 200
@@ -61,6 +70,15 @@ data class HistoryCompactionPreferences(
 		const val MAX_HOT_KEEP_STEPS = 50_000
 		const val MAX_REFLOG_RETENTION_DAYS = 3650
 		const val BYTES_PER_MB = 1024L * 1024L
+
+		fun fromDocumentSettings(settings: HistoryCompactionSettings): HistoryCompactionPreferences =
+			HistoryCompactionPreferences(
+				historyCompactionEnabled = settings.historyCompactionEnabled,
+				historyStepThreshold = settings.historyStepThreshold,
+				historySizeThresholdMb = settings.historySizeThresholdMb,
+				historyHotKeepSteps = settings.historyHotKeepSteps,
+				historyReflogRetentionDays = settings.historyReflogRetentionDays,
+			).normalized()
 	}
 }
 
@@ -161,27 +179,9 @@ interface LegacyProjectMigrationBridge {
 }
 
 internal object DefaultLegacyProjectMigrationBridge : LegacyProjectMigrationBridge {
-	private val json = Json { ignoreUnknownKeys = true }
-
 	override fun detectLegacyVersion(file: Path): Int? {
-		if (!Files.isRegularFile(file)) return null
-		return runCatching {
-			ZipFile(file.toFile()).use { zip ->
-				val entry = zip.getEntry("manifest.json") ?: return null
-				val text = zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() }
-				parseLegacyVersionFromManifest(text)
-			}
-		}.getOrNull()
-	}
-
-	internal fun parseLegacyVersionFromManifest(manifestJson: String): Int? {
-		val root = runCatching { json.parseToJsonElement(manifestJson).jsonObject }.getOrNull() ?: return null
-		val containerVersion = root["containerVersion"]?.jsonPrimitive?.intOrNull
-		if (containerVersion != null) {
-			return containerVersion.takeIf { it in 1..2 }
-		}
-		val legacyVersion = root["version"]?.jsonPrimitive?.intOrNull ?: return null
-		return legacyVersion.takeIf { it in 1..2 }
+		val detected = ProjectFormatDetector.detect(file) ?: return null
+		return detected.containerVersion.takeIf { detected.isLegacy && it in 1..2 }
 	}
 
 	override suspend fun migrateToV3(
@@ -189,6 +189,17 @@ internal object DefaultLegacyProjectMigrationBridge : LegacyProjectMigrationBrid
 		keepBackup: Boolean,
 		onProgress: (Float) -> Unit,
 	): LegacyMigrationActionResult {
-		error("Project v3 migrator backend is not attached")
+		val caller = currentCoroutineContext()
+		val result = LegacyProjectMigrator.migrate(
+			source = file,
+			options = LegacyMigrationOptions(keepBackup = keepBackup),
+			progress = { onProgress(it.toFloat()) },
+			checkCancelled = { caller.ensureActive() },
+		)
+		return LegacyMigrationActionResult(
+			targetFile = result.targetFile,
+			backupFile = result.backupFile,
+			migratedRevisionCount = result.migratedRevisionCount,
+		)
 	}
 }

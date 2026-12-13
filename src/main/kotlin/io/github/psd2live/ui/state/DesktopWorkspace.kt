@@ -48,7 +48,18 @@ class DesktopWorkspace private constructor(
     internal val host: WorkspaceHost<PSD2LiveState>,
 ) : WorkspaceBackend by host, AutoCloseable {
     constructor(viewModel: PSD2LiveViewModel, storeRoot: Path = WorkspaceStore.defaultRoot()) :
-        this(viewModel, WorkspaceHost(DesktopPresentation(viewModel), storeRoot, viewModel.lifecycle))
+        this(
+            viewModel,
+            WorkspaceHost(
+                DesktopPresentation(viewModel),
+                storeRoot,
+                viewModel.lifecycle,
+                defaultCompactionSettings = { AppSettings.historyCompaction.toDocumentSettings() },
+            ),
+        )
+
+    /** Desktop compaction bridge wired directly to [WorkspaceHost] Git history ops and v3 storage. */
+    internal val historyCompactionBridge: HistoryCompactionActionBridge = DesktopHistoryCompactionBridge(this)
 
     /** Names the project whose unsaved edits only the store holds, so a killed app can offer them back. */
     internal val sessionRecovery: SessionRecovery get() = host.sessionRecovery
@@ -86,6 +97,82 @@ class DesktopWorkspace private constructor(
         host.saveCapture(path, actor, repository).history.headNodeId
 
     override fun close() = host.close()
+}
+
+/** Binds UI history compaction actions to [WorkspaceHost] and Project Format v3 storage operations. */
+internal class DesktopHistoryCompactionBridge(
+    private val workspace: DesktopWorkspace,
+) : HistoryCompactionActionBridge {
+    override fun inspectHistorySizeBytes(projectFile: Path?): Long {
+        runCatching { workspace.host.historyCompactionStatus().estimatedSizeBytes }
+            .getOrNull()
+            ?.let { return it }
+        if (projectFile != null) {
+            io.github.psd2live.project.ProjectFormatV3.inspectStats(projectFile)?.let { return it.estimatedHistoryBytes }
+            return runCatching { if (Files.isRegularFile(projectFile)) Files.size(projectFile) else 0L }.getOrDefault(0L)
+        }
+        return 0L
+    }
+
+    override suspend fun repack(projectFile: Path?): HistoryCompactionActionResult {
+        val loaded = runCatching { workspace.host.snapshot().loaded }.getOrDefault(false)
+        if (loaded) {
+            val gc = workspace.host.runHistoryGc(dryRun = false, repack = true)
+            return HistoryCompactionActionResult(
+                action = HistoryCompactionAction.REPACK,
+                message = "",
+                reclaimedBytes = gc.reclaimedBytes,
+            )
+        }
+        if (projectFile != null && Files.isRegularFile(projectFile)) {
+            val before = Files.size(projectFile)
+            workspace.host.repackProject(projectFile)
+            val after = Files.size(projectFile)
+            return HistoryCompactionActionResult(
+                action = HistoryCompactionAction.REPACK,
+                message = "",
+                reclaimedBytes = (before - after).coerceAtLeast(0L),
+            )
+        }
+        return HistoryCompactionActionResult(HistoryCompactionAction.REPACK, "")
+    }
+
+    override suspend fun pruneUnusedBranches(): HistoryCompactionActionResult {
+        workspace.host.pruneUnusedBranches(dryRun = false)
+        return HistoryCompactionActionResult(HistoryCompactionAction.PRUNE_BRANCHES, "")
+    }
+
+    override suspend fun squashColdHistory(hotKeepSteps: Int): HistoryCompactionActionResult {
+        val safeKeep = hotKeepSteps.coerceAtLeast(1)
+        val log = workspace.host.historyLog(ref = "HEAD", limit = Int.MAX_VALUE)
+        val items = log.items
+        if (items.size > safeKeep + 1) {
+            val coldTipId = items[safeKeep].node.id
+            val rootId = items.last().node.id
+            if (coldTipId != rootId) {
+                workspace.host.squashHistory(
+                    expectedState = log.state,
+                    baseRef = rootId,
+                    tipRef = coldTipId,
+                    summary = "Squash cold history",
+                )
+            }
+        }
+        val gc = workspace.host.runHistoryGc(dryRun = false, repack = true, hotKeepSteps = safeKeep)
+        return HistoryCompactionActionResult(
+            action = HistoryCompactionAction.SQUASH_COLD,
+            message = "",
+            reclaimedBytes = gc.reclaimedBytes,
+        )
+    }
+
+    override suspend fun saveShallowCopy(targetPath: Path): HistoryCompactionActionResult {
+        workspace.host.saveShallowCopy(targetPath)
+        return HistoryCompactionActionResult(
+            action = HistoryCompactionAction.SHALLOW_SAVE,
+            message = targetPath.fileName?.toString().orEmpty(),
+        )
+    }
 }
 
 /** The view model's state as a [WorkspaceHost]'s presentation. */

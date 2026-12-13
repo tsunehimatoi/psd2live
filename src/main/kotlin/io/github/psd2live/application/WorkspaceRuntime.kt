@@ -149,12 +149,13 @@ internal class WorkspaceRuntime<M>(
         auxiliary: JsonObject = JsonObject(emptyMap()),
         discardUnsaved: Boolean = false,
         dirty: Boolean = false,
+        refs: HistoryRefsState? = null,
         beforeInstall: () -> Unit = {},
     ): WorkspaceCapture<M> = commitModel(model) {
         checkState(expectedState)
         require(projectId.isNotBlank()) { "Project ID must not be blank" }
         if (mutableState.value.capture?.dirty == true && !discardUnsaved) throw WorkspaceUnsavedChanges()
-        val replacement = history?.let { WorkspaceHistoryTree.restore(it.selections, it.headNodeId) }
+        val replacement = history?.let { WorkspaceHistoryTree.restore(it.selections, it.headNodeId, refs = refs) }
             ?: WorkspaceRevisions.of(document).let { WorkspaceHistoryTree(document, it, it) }
         val head = replacement.head()
         require(WorkspaceRevisions.of(head.snapshot) == WorkspaceRevisions.of(document)) {

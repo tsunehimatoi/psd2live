@@ -44,6 +44,7 @@ internal class Studio(private val temp: Path, private val checks: Set<Check> = C
 	private val trail = ArrayList<String>()
 	private val allowed = HashSet<String>()
 	private val opened = ArrayList<Path>()
+	private val openedStores = ArrayList<WorkspaceStore>()
 	private var saves = 0
 	private var pendingReplayStep: String? = null
 
@@ -222,6 +223,7 @@ internal class Studio(private val temp: Path, private val checks: Set<Check> = C
 			forgetBuilds()
 			val project = ProjectRepository().open(file)
 			opened.add(project.transferDirectory())
+			openedStores.add(project.store)
 			val head = project.history.head().snapshot
 			val model = WorkspacePreviewBuilder().build(head)
 			Oracles.sameRig(name, "reopened", live.model.rig.puppet, model.rig.puppet)
@@ -292,6 +294,7 @@ internal class Studio(private val temp: Path, private val checks: Set<Check> = C
 	override fun close() {
 		if (timings.isNotEmpty()) println("Studio time: " + timings.entries.joinToString { "${it.key} ${it.value / 1_000_000} ms" })
 		forgetBuilds()
+		openedStores.forEach { runCatching { it.closeV3Session() } }
 		opened.forEach { runCatching { ProjectArchive.deleteTemporaryDirectory(it) } }
 	}
 

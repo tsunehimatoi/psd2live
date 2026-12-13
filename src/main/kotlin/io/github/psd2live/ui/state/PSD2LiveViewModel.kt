@@ -3597,6 +3597,9 @@ class PSD2LiveViewModel : AutoCloseable {
 
 	fun attachWorkspace(workspace: WorkspaceBackend) {
 		workspaceBackend = workspace
+        if (workspace is DesktopWorkspace && historyCompactionBridge === DefaultHistoryCompactionActionBridge) {
+            historyCompactionBridge = workspace.historyCompactionBridge
+        }
         persistenceObservation?.cancel()
         persistenceObservation = scope.launch {
             workspace.observePersistence().collect { saved ->
