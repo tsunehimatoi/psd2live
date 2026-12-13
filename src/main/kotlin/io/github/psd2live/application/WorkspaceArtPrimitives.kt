@@ -158,7 +158,7 @@ internal object WorkspaceArtPrimitives {
     /** Mesh ids for new parts, named as the generator names layers and distinct from every id in use. */
     fun allocate(document: WorkspaceDocument, model: RigPreviewModel, layers: List<WorkspaceSourceLayer>): List<String> {
         val reserved = LinkedHashSet<String>()
-        for (puppet in listOf(model.rig.puppet, model.baseRig.puppet)) {
+        for (puppet in listOf(model.rig.puppet, model.authored.rig.puppet, model.baseRig.puppet)) {
             puppet.drawables.forEach { reserved += it.id.raw }; puppet.deformers.forEach { reserved += it.id.raw }
         }
         reserved += document.rigEdits.splitDrawableIds.values
@@ -193,8 +193,9 @@ internal object WorkspaceArtPrimitives {
             LayerClassificationOverride(it.type, it.tag, it.side, it.parameter, it.switchId)
         } ?: LayerClassificationOverride()
         val ids = parts.map { it.id.raw }
-        val parent = if (id in document.parentOverrides) document.parentOverrides[id] else model.rig.puppet.drawables.firstOrNull {
-            it.id.raw == id || model.rig.ownLayerIdByDrawableId[it.id.raw] == id
+        val authored = model.authored.rig
+        val parent = if (id in document.parentOverrides) document.parentOverrides[id] else authored.puppet.drawables.firstOrNull {
+            it.id.raw == id || authored.ownLayerIdByDrawableId[it.id.raw] == id
         }?.parentDeformerId?.raw
         val owner = if (document.source.layers.any { it.id.raw == id }) id else document.source.layers
             .map { it.id.raw }.filter { id.startsWith("$it:") }.maxByOrNull(String::length)

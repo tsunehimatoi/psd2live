@@ -265,11 +265,11 @@ internal object Cmo3ModelImport {
 
     /** Imported atlas coordinates address image pages, whereas source partitions address canvas art.
      * Resolve through the immutable import triangle's UVs until that drawable has a canvas art tile. */
-    fun textureCanvas(preview: RigPreviewModel, drawable: Drawable): FloatArray {
+    fun textureCanvas(preview: RigPreviewModel, drawable: Drawable, puppet: PuppetModel = preview.rig.puppet): FloatArray {
         val mesh = requireNotNull(drawable.mesh)
         if (preview.config.rigEdits.importedCmo3 == null ||
-            preview.rig.puppet.atlas.tiles.single { it.id == drawable.atlasTileId }.source?.sourceId?.raw == PAINT_SOURCE_ID)
-            return RasterMeshJournal.TextureCoordinates(preview.rig.puppet, drawable).toCanvas(mesh.uvs)
+            puppet.atlas.tiles.single { it.id == drawable.atlasTileId }.source?.sourceId?.raw == PAINT_SOURCE_ID)
+            return RasterMeshJournal.TextureCoordinates(puppet, drawable).toCanvas(mesh.uvs)
         val original = decode(requireNotNull(preview.config.rigEdits.importedCmo3)).puppet.drawables.single { it.id == drawable.id }.mesh!!
         if (mesh.uvs.contentEquals(original.uvs)) return original.positions.copyOf()
         return FloatArray(mesh.uvs.size).also { canvas ->

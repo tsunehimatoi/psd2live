@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import io.github.psd2live.application.WorkspacePartitionEdits
 import io.github.psd2live.application.WorkspacePsdGuide
 import io.github.psd2live.document.Bounds
 import io.github.psd2live.core.Cmo3ModelImport
@@ -104,11 +105,9 @@ private fun buildSplitComponentMeshes(
     val id = item.offer.layerId
     val count = item.count
     if (count <= 0) return emptyList()
-    val drawable = model.rig.puppet.drawables.firstOrNull {
-        it.id.raw == id || model.rig.ownLayerIdByDrawableId[it.id.raw] == id
-    } ?: return emptyList()
+    val (authored, drawable) = WorkspacePartitionEdits.authoredDrawable(model, id) ?: return emptyList()
     val mesh = drawable.mesh ?: return emptyList()
-    val canvasCoords = Cmo3ModelImport.textureCanvas(model, drawable)
+    val canvasCoords = Cmo3ModelImport.textureCanvas(model, drawable, authored)
     val owners = item.offer.plan.ownerByVertex
     if (owners.size < mesh.vertexCount || canvasCoords.size < mesh.vertexCount * 2) return emptyList()
 

@@ -18,7 +18,8 @@ internal object WorkspacePartitionEdits {
     val supported = setOf("source_split_polygon", "source_split_components")
 
     fun wouldDiscardEdits(model: RigPreviewModel, id: String): Boolean {
-        val ids = model.rig.ownLayerIdByDrawableId.filterValues { it == id }.keys + id
+        val authored = model.authored.rig
+        val ids = authored.ownLayerIdByDrawableId.filterValues { it == id }.keys + id
         val edits = model.config.rigEdits
         fun references(value: JsonElement): Boolean = when (value) {
             is JsonObject -> value.values.any(::references)
@@ -32,7 +33,15 @@ internal object WorkspacePartitionEdits {
             edits.warpEdits.any { warp -> warp.meshIds.any { it in ids } } ||
             edits.authoringJournal.any(::references) || edits.structureEdits.any(::references) ||
             edits.simEdits.any { sim -> sim.targets.any { it in ids } } ||
-            model.rig.puppet.glues.any { it.meshA.raw in ids || it.meshB.raw in ids }
+            authored.puppet.glues.any { it.meshA.raw in ids || it.meshB.raw in ids }
+    }
+
+    /** Source partitions split the authored mesh (before modifier evaluation) so vertex ownership matches replay and checkpoints. */
+    fun authoredDrawable(model: RigPreviewModel, id: String): Pair<io.github.psd2live.rig.model.PuppetModel, io.github.psd2live.rig.model.Drawable>? {
+        val authored = model.authored.rig
+        val drawable = authored.puppet.drawables.firstOrNull { it.id.raw == id || authored.ownLayerIdByDrawableId[it.id.raw] == id }
+            ?: return null
+        return authored.puppet to drawable
     }
 
     fun componentPlan(model: RigPreviewModel, id: String, checkpoint: () -> Unit = {}): MeshComponentSplit.Plan? {
@@ -40,10 +49,9 @@ internal object WorkspacePartitionEdits {
         val source = model.analysis.source.layers.firstOrNull { it.id.raw == id }
             ?: model.analysis.layers.firstOrNull { it.source.id.raw == id }?.source ?: return null
         if (source.clipped || source.blend != LayerBlend.Normal || source.channelMask != ChannelMask.ALL) return null
-        val drawable = model.rig.puppet.drawables.firstOrNull { it.id.raw == id || model.rig.ownLayerIdByDrawableId[it.id.raw] == id }
-            ?: return null
+        val (authored, drawable) = authoredDrawable(model, id) ?: return null
         return drawable.mesh?.let { mesh ->
-            MeshComponentSplit.detectCanvas(mesh, source, Cmo3ModelImport.textureCanvas(model, drawable), checkpoint)
+            MeshComponentSplit.detectCanvas(mesh, source, Cmo3ModelImport.textureCanvas(model, drawable, authored), checkpoint)
         }
     }
 
@@ -104,17 +112,17 @@ internal object WorkspacePartitionEdits {
         work.progress(0.75f, "Preserving partition generation context")
         if (!imported) return materialize(document, model, id, pieces, sides, names, componentPlan, request, work)
         if (!migrate) return install(document, model, id, pieces, sides)
-        val drawable = model.rig.puppet.drawables.single { model.rig.ownLayerIdByDrawableId[it.id.raw] == id || it.id.raw == id }
-        val geometry = geometry(model, drawable, componentPlan, request, pieces.size, work)
+        val (authored, drawable) = requireNotNull(authoredDrawable(model, id)) { "Source mesh not found: $id" }
+        val geometry = geometry(model, authored, drawable, componentPlan, request, pieces.size, work)
         val frozen = WorkspaceLayerInsertionEdits.freeze(document, model)
         var next = install(frozen, model, id, pieces, sides)
         val ids = pieces.map { next.rigEdits.splitDrawableIds.getValue(it.id.raw) }
-        val command = SourcePartitionJournal.encode(model.rig.puppet, drawable.id, pieces.map { it.id.raw }, ids, names, geometry,
+        val command = SourcePartitionJournal.encode(authored, drawable.id, pieces.map { it.id.raw }, ids, names, geometry,
             textureSource = if (model.config.rigEdits.importedCmo3 == null) PuppetSourceAtlas.SOURCE_ID_RAW else Cmo3ModelImport.PAINT_SOURCE_ID,
             followCutVertices = componentPlan == null)
         // The pieces take the original's place in its hit areas, as they take its simulations.
         val overlay = RigHitAreas.replacingMeshes(SourcePartitionJournal.migrateSimulations(
-            MeshGenerationBaseline.preserve(next.rigEdits, model.config), model.rig.puppet, drawable.id.raw, ids, geometry),
+            MeshGenerationBaseline.preserve(next.rigEdits, model.config), authored, drawable.id.raw, ids, geometry),
             mapOf(drawable.id.raw to ids))
         next = next.copy(rigEdits = overlay.copy(authoringJournal = overlay.authoringJournal + command,
                 importedLayerIds = if (overlay.importedCmo3 == null) overlay.importedLayerIds else
@@ -123,10 +131,11 @@ internal object WorkspacePartitionEdits {
         return next
     }
 
-    fun geometry(model: RigPreviewModel, drawable: io.github.psd2live.rig.model.Drawable, componentPlan: MeshComponentSplit.Plan?,
+    fun geometry(model: RigPreviewModel, puppet: io.github.psd2live.rig.model.PuppetModel,
+                 drawable: io.github.psd2live.rig.model.Drawable, componentPlan: MeshComponentSplit.Plan?,
                  request: JsonObject, count: Int, work: WorkspaceRasterWork = WorkspaceRasterWork.Direct): SourcePartitionGeometry.Plan {
         val mesh = requireNotNull(drawable.mesh)
-        val canvas = Cmo3ModelImport.textureCanvas(model, drawable)
+        val canvas = Cmo3ModelImport.textureCanvas(model, drawable, puppet)
         return if (componentPlan != null) SourcePartitionGeometry.components(mesh, canvas,
             componentPlan.ownerByVertex, count, work::checkpoint) else {
             SourcePartitionGeometry.polygon(mesh, canvas, request.getValue("polygon").jsonArray.map {
@@ -143,12 +152,11 @@ internal object WorkspacePartitionEdits {
     private fun materialize(document: WorkspaceDocument, model: RigPreviewModel, id: String, pieces: List<WorkspaceSourceLayer>,
                             sides: List<Side>, names: List<String>, componentPlan: MeshComponentSplit.Plan?, request: JsonObject,
                             work: WorkspaceRasterWork): WorkspaceDocument {
-        val drawable = model.rig.puppet.drawables.single { model.rig.ownLayerIdByDrawableId[it.id.raw] == id || it.id.raw == id }
-        val geometry = geometry(model, drawable, componentPlan, request, pieces.size, work)
+        val (authored, drawable) = requireNotNull(authoredDrawable(model, id)) { "Source mesh not found: $id" }
+        val geometry = geometry(model, authored, drawable, componentPlan, request, pieces.size, work)
         val frozen = WorkspaceLayerInsertionEdits.freeze(document, model)
         val pieceIds = WorkspaceArtPrimitives.allocate(frozen, model, pieces)
         work.checkpoint()
-        val authored = model.authored.rig.puppet
         val command = SourcePartitionJournal.encode(authored, drawable.id, pieces.map { it.id.raw }, pieceIds, names, geometry,
             followCutVertices = componentPlan == null)
         val partitioned = SourcePartitionJournal.partition(authored, command) { clone, canvas -> clone to canvas }
@@ -195,8 +203,9 @@ internal object WorkspacePartitionEdits {
             LayerClassificationOverride(it.type, it.tag, it.side, it.parameter, it.switchId)
         } ?: LayerClassificationOverride()
         val ids = pieces.map { it.id.raw }
-        val parent = if (id in document.parentOverrides) document.parentOverrides[id] else model.rig.puppet.drawables.firstOrNull {
-            it.id.raw == id || model.rig.ownLayerIdByDrawableId[it.id.raw] == id
+        val authored = model.authored.rig
+        val parent = if (id in document.parentOverrides) document.parentOverrides[id] else authored.puppet.drawables.firstOrNull {
+            it.id.raw == id || authored.ownLayerIdByDrawableId[it.id.raw] == id
         }?.parentDeformerId?.raw
         val owner = if (document.source.layers.any { it.id.raw == id }) id else document.source.layers
             .map { it.id.raw }.filter { id.startsWith("$it:") }.maxByOrNull(String::length)
