@@ -129,11 +129,12 @@ dependencies {
 	testImplementation(kotlin("test"))
 }
 
-// JNA bundles native libraries for every platform. Resolve them with only the build
+// JNA and zstd-jni bundle native libraries for every platform. Resolve them with only the build
 // host's, so run, tests and every Compose package (app image, Exe, Msi, Deb) carry just those.
 abstract class KeepHostNatives : TransformAction<KeepHostNatives.Parameters> {
 	interface Parameters : TransformParameters {
 		@get:Input val jnaDir: Property<String>
+		@get:Input val zstdDir: Property<String>
 	}
 
 	@get:InputArtifact
@@ -141,15 +142,20 @@ abstract class KeepHostNatives : TransformAction<KeepHostNatives.Parameters> {
 
 	override fun transform(outputs: TransformOutputs) {
 		val jar = input.get().asFile
-		if (!jar.name.startsWith("jna-")) {
+		val isJna = jar.name.startsWith("jna-")
+		val isZstd = jar.name.startsWith("zstd-jni-")
+		if (!isJna && !isZstd) {
 			outputs.file(input)
 			return
 		}
 		val jnaDir = "com/sun/jna/${parameters.jnaDir.get()}/"
 		// Platform directories are the hyphenated ones (linux-x86-64); ptr/, win32/ etc. hold classes.
 		val jnaPlatform = Regex("com/sun/jna/[^/]+-[^/]+/.*")
+		val zstdDir = "${parameters.zstdDir.get()}/"
+		val zstdPlatform = Regex("(?:aix|darwin|freebsd|linux|win)/[^/]+/.*")
 		fun keep(name: String) = when {
-			name.matches(jnaPlatform) -> name.startsWith(jnaDir)
+			isJna && name.matches(jnaPlatform) -> name.startsWith(jnaDir)
+			isZstd && name.matches(zstdPlatform) -> name.startsWith(zstdDir)
 			else -> true
 		}
 		ZipFile(jar).use { zin ->
@@ -175,14 +181,21 @@ dependencies {
 		parameters {
 			val arch = if (hostArm) "aarch64" else "x86-64"
 			jnaDir.set(if (hostOs == "windows") "win32-$arch" else "${hostOs.replace("macos", "darwin")}-$arch")
+			val zstdOs = when (hostOs) {
+				"windows" -> "win"
+				"macos" -> "darwin"
+				else -> "linux"
+			}
+			val zstdArch = when {
+				hostArm -> "aarch64"
+				hostOs == "macos" -> "x86_64"
+				else -> "amd64"
+			}
+			zstdDir.set("$zstdOs/$zstdArch")
 		}
 	}
 }
 configurations.runtimeClasspath { attributes.attribute(hostNativesOnly, true) }
-
-tasks.named("compileTestKotlin").configure {
-	enabled = true
-}
 
 allprojects {
 	tasks.withType<Test>().configureEach {

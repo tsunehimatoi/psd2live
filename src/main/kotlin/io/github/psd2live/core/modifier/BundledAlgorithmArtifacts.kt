@@ -6,17 +6,15 @@ import java.nio.file.Files
 
 /** Full executable packages shipped with the app. Preserve exact payloads used by a project or worker. */
 internal object BundledAlgorithmArtifacts {
-    /** The binding worker runtime, bundled once for every package built on it instead of once per package. */
-    private const val SHARED_RUNTIME = "runtime.jar"
     data class Artifact(val resource: String, val bytes: ByteArray, val manifest: ModifierPluginManifest) {
         val reference = ModifierPluginReference(manifest.id, manifest.version, ModifierPluginStore.hash(
             buildString {
                 append(ModifierPluginStore.hash(bytes))
                 manifest.files.toSortedMap().forEach { (path, hash) -> append('\n').append(path).append(':').append(hash) }
             }.encodeToByteArray()))
-        /** Opens one bundled package file, using the shared runtime for the packages that ship without their copy. */
+        /** Opens one bundled package file, using the shared runtime directory for packages that share one JAR. */
         fun open(name: String): java.io.InputStream? = javaClass.getResourceAsStream(resource + name)
-            ?: if (name == SHARED_RUNTIME) javaClass.getResourceAsStream("/algorithm-plugins/shared/$SHARED_RUNTIME") else null
+            ?: javaClass.getResourceAsStream("/algorithm-plugins/shared/$name")
     }
     val artifacts: List<Artifact> by lazy {
         val index = requireNotNull(javaClass.getResourceAsStream("/algorithm-plugins/index.txt")) {
@@ -46,13 +44,14 @@ internal object BundledAlgorithmArtifacts {
                     for ((name, digest) in artifact.manifest.files) {
                         val path = ModifierPluginStore.inside(staging, name)
                         Files.createDirectories(path.parent)
-                        if (name == SHARED_RUNTIME) {
-                            val bytes = sharedRuntime.getOrPut(digest) {
+                        val local = javaClass.getResourceAsStream(artifact.resource + name)
+                        if (local != null) {
+                            local.use { Files.copy(it, path) }
+                        } else {
+                            val bytes = sharedRuntime.getOrPut("$name:$digest") {
                                 requireNotNull(artifact.open(name)) { "Missing bundled file ${artifact.resource}$name" }.use { it.readAllBytes() }
                             }
                             Files.write(path, bytes)
-                        } else {
-                            requireNotNull(artifact.open(name)) { "Missing bundled file ${artifact.resource}$name" }.use { Files.copy(it, path) }
                         }
                     }
                     store.installBundled(staging, artifact.reference)

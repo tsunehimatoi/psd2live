@@ -1,7 +1,6 @@
 package io.github.psd2live.project
 
 import io.github.psd2live.document.RigObjects
-import io.github.psd2live.history.WorkspaceHistorySelection
 import io.github.psd2live.history.WorkspaceHistoryState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive

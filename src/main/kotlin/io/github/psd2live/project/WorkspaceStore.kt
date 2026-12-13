@@ -13,7 +13,6 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.floatOrNull
@@ -34,7 +33,6 @@ import io.github.psd2live.document.art.LayerRaster
 import io.github.psd2live.document.art.SourceGroup
 import io.github.psd2live.document.art.SourceArt
 import io.github.psd2live.document.art.SourceLayer
-import io.github.psd2live.document.art.SourceLayerKind
 import io.github.psd2live.document.ParameterKind
 import java.io.ByteArrayOutputStream
 import java.nio.file.AccessDeniedException

@@ -3,7 +3,6 @@ package io.github.psd2live.ui.state
 import io.github.psd2live.core.finished
 import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.core.idRenames
-import io.github.psd2live.core.withRigEdits
 import io.github.psd2live.core.authoredMasksOf
 import io.github.psd2live.application.SessionRecovery
 
@@ -17,8 +16,6 @@ import io.github.psd2live.project.HistoryAnnotation
 import io.github.psd2live.project.ParameterSnapshot
 
 import io.github.psd2live.project.MutationAuthor
-import io.github.psd2live.document.WorkspaceSourceArt
-import io.github.psd2live.document.WorkspaceSourceLayer
 import io.github.psd2live.project.WorkspaceMutationResult
 import io.github.psd2live.project.WorkspaceProjectSnapshot
 
@@ -40,7 +37,6 @@ import io.github.psd2live.algorithms.motion.MotionKey
 import io.github.psd2live.document.MotionPresetSettings
 import io.github.psd2live.core.MotionPresets
 import io.github.psd2live.core.MeshComponentSplit
-import io.github.psd2live.core.PackedAtlas
 
 import io.github.psd2live.core.PSD2LivePipeline
 import io.github.psd2live.core.RigStructureEdits
@@ -50,26 +46,18 @@ import io.github.psd2live.core.PreviewBackend
 import io.github.psd2live.core.PreviewRenderRequest
 import io.github.psd2live.document.LayerClassificationOverride
 import io.github.psd2live.core.layerSelectionRange
-import io.github.psd2live.core.LayerImport
 import io.github.psd2live.document.LayerType
-import io.github.psd2live.core.PipelineAnalysis
 import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.core.ProgressListener
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.algorithms.physics.RigPhysicsEdit
-import io.github.psd2live.core.PhysicsAuthoring
 import io.github.psd2live.core.PhysicsCatalog
 import io.github.psd2live.core.PhysicsGenerator
 import io.github.psd2live.core.PhysicsGroup
-import io.github.psd2live.core.RigAuthoringJournal
-import io.github.psd2live.core.RigGeometryTools
 import io.github.psd2live.algorithms.swing.RigSwingEdit
-import io.github.psd2live.core.SwingAuthoring
-import io.github.psd2live.algorithms.swing.SwingGenerator
 import io.github.psd2live.algorithms.swing.SwingKind
 import io.github.psd2live.algorithms.swing.SwingPreset
-import io.github.psd2live.algorithms.swing.SwingPresets
 import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.ui.selectedParameterOwner
 import io.github.psd2live.document.SemanticTag
@@ -134,12 +122,9 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.prefs.Preferences
-import kotlin.math.PI
-import kotlin.math.roundToInt
 import io.github.psd2live.ui.theme.CustomTheme
 import io.github.psd2live.ui.theme.ThemeCatalog
 import io.github.psd2live.ui.theme.ThemeCodec
-import kotlin.math.sin
 
 class PSD2LiveViewModel : AutoCloseable {
 	internal val interior by lazy {

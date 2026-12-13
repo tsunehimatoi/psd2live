@@ -34,18 +34,6 @@ val thinJar by tasks.registering(Jar::class) {
     from(swingThin.elements.map { files -> files.map { zipTree(it.asFile) } })
 }
 
-val workerJar by tasks.registering(Jar::class) {
-    dependsOn(configurations.runtimeClasspath)
-    archiveClassifier.set("worker")
-    isPreserveFileTimestamps = false
-    isReproducibleFileOrder = true
-    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-    manifest { attributes["Main-Class"] = "io.github.psd2live.algorithms.simulation.SimulationWorker" }
-    from(sourceSets.main.get().output)
-    from(configurations.runtimeClasspath.map { files -> files.map { if (it.isDirectory) it else zipTree(it) } })
-    exclude("META-INF/*.SF", "META-INF/*.RSA", "META-INF/*.DSA")
-}
-
 tasks.register("pluginPackage") {
     dependsOn(thinJar)
     val output = layout.buildDirectory.dir("plugin")

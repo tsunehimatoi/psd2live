@@ -12,7 +12,6 @@ kotlin {
 }
 
 dependencies {
-	api(project(":format-model"))
 	api(project(":format-compile"))
 	implementation(kotlin("reflect"))
 	implementation("org.jdom:jdom:1.1.3")

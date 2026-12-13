@@ -28,18 +28,6 @@ val thinJar by tasks.registering(Jar::class) {
     from(sourceSets.main.get().output)
 }
 
-val workerJar by tasks.registering(Jar::class) {
-    dependsOn(configurations.runtimeClasspath)
-    archiveClassifier.set("worker")
-    isPreserveFileTimestamps = false
-    isReproducibleFileOrder = true
-    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-    manifest { attributes["Main-Class"] = "io.github.psd2live.algorithms.shadow.ShadowWorker" }
-    from(sourceSets.main.get().output)
-    from(configurations.runtimeClasspath.map { files -> files.map { if (it.isDirectory) it else zipTree(it) } })
-    exclude("META-INF/*.SF", "META-INF/*.RSA", "META-INF/*.DSA")
-}
-
 private data class ShadowManifestSpec(
     val slug: String,
     val alias: String,
@@ -82,18 +70,22 @@ tasks.register("pluginPackages") {
     inputs.file(thinJar.flatMap { it.archiveFile })
     outputs.dir(output)
     doLast {
-        val root = output.get().asFile.apply { mkdirs() }
+        val root = output.get().asFile.apply {
+            deleteRecursively()
+            mkdirs()
+        }
         val jar = thinJar.get().archiveFile.get().asFile
-        val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(jar.readBytes()))
+        val shared = root.resolve("shared/shadow-runtime.jar").apply { parentFile.mkdirs() }
+        jar.copyTo(shared, overwrite = true)
+        val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(shared.readBytes()))
         for (spec in shadowSpecs) {
             val dir = root.resolve(spec.slug).apply { mkdirs() }
-            jar.copyTo(dir.resolve("algorithm.jar"), overwrite = true)
             val pkgId = "builtin." + HexFormat.of().formatHex(spec.alias.toByteArray(Charsets.UTF_8)) + ".v1"
             dir.resolve("plugin.json").writeText(
                 """
                 {"protocol":1,"id":"$pkgId","version":"1.0.0","name":"${spec.name}",
                  "runtimeMode":"jvm-inprocess-v1","entrypointClass":"io.github.psd2live.algorithms.shadow.ShadowPluginModule",
-                 "commands":{},"files":{"algorithm.jar":"$digest"},
+                 "commands":{},"files":{"shadow-runtime.jar":"$digest"},
                  "algorithms":[{"type":"$pkgId/${spec.alias.substringAfterLast('.')}","aliases":["${spec.alias}"],"version":1,"name":"${spec.name}","category":"shadow",
                    "targets":["mesh"],"reads":[${spec.reads}],"writes":[${spec.writes}],"composableKinds":[${spec.composableKinds}],
                    "configSchema":{"type":"object"},"defaults":{}}]}

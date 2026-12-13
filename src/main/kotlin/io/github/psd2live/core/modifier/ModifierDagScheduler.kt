@@ -2,7 +2,6 @@ package io.github.psd2live.core.modifier
 
 import io.github.psd2live.format.model.Clip
 import io.github.psd2live.format.model.Deformer
-import io.github.psd2live.format.model.Glue
 import io.github.psd2live.format.model.Mesh
 import io.github.psd2live.format.model.Parameter
 import io.github.psd2live.format.model.Part

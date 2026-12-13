@@ -2,8 +2,6 @@ package io.github.psd2live.core.modifier.source
 
 import io.github.psd2live.core.recipe.of
 import io.github.psd2live.algorithms.binding.BindingProjection
-import io.github.psd2live.algorithms.binding.BodyStance
-import io.github.psd2live.algorithms.binding.BrowFittedInputs
 import io.github.psd2live.algorithms.binding.BrowLegacyInputs
 import io.github.psd2live.algorithms.binding.BrowShapeInputs
 import io.github.psd2live.algorithms.binding.BrowSpringInputs
@@ -11,7 +9,6 @@ import io.github.psd2live.algorithms.binding.BustBindingInputs
 import io.github.psd2live.algorithms.binding.ChainKind
 import io.github.psd2live.algorithms.binding.CreatureAlgorithm
 import io.github.psd2live.algorithms.binding.CreatureInputs
-import io.github.psd2live.algorithms.binding.DepthTurnInputs
 import io.github.psd2live.algorithms.binding.EyeFittedInputs
 import io.github.psd2live.algorithms.binding.EyeHighlightInput
 import io.github.psd2live.algorithms.binding.EyeLegacyInputs
@@ -24,7 +21,6 @@ import io.github.psd2live.algorithms.binding.HairChainsInputs
 import io.github.psd2live.algorithms.binding.HairFollowMotion
 import io.github.psd2live.algorithms.binding.HairLegacyInputs
 import io.github.psd2live.algorithms.binding.HairLegacyMotion
-import io.github.psd2live.algorithms.binding.LegacyBodyInputs
 import io.github.psd2live.algorithms.binding.LegacyFaceInputs
 import io.github.psd2live.algorithms.binding.LidFadeInputs
 import io.github.psd2live.algorithms.binding.NeckInputs
@@ -55,7 +51,6 @@ import io.github.psd2live.core.PreviewMeshCache
 import io.github.psd2live.core.RigBuilder
 import io.github.psd2live.core.fit.HairKind
 import io.github.psd2live.rig.model.DeformerId
-import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.rig.model.PartId
 import io.github.psd2live.rig.model.PuppetModel

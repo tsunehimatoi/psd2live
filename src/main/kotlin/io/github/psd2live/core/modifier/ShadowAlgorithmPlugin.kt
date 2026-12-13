@@ -6,7 +6,6 @@ import io.github.psd2live.algorithms.shadow.FormShadowAlgorithm
 import io.github.psd2live.algorithms.shadow.FormShadowConfig
 import io.github.psd2live.algorithms.shadow.ShadowWorldAlgorithm
 import io.github.psd2live.algorithms.shadow.ShadowWorldConfig
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 

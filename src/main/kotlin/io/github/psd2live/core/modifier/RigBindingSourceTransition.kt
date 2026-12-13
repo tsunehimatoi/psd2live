@@ -51,5 +51,3 @@ internal fun RigModifierSource.bindingSourceLayers(
         (target.id to layer).takeIf { layer.source.id.raw in atlas.placementByLayerId && accept(layer) }
     }.toMap()
 }
-
-internal val eyeBindingTags = setOf(SemanticTag.IRIDES, SemanticTag.EYEWHITE, SemanticTag.EYELASH, SemanticTag.EYE_CLOSE)

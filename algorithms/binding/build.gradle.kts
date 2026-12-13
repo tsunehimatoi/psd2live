@@ -29,18 +29,6 @@ val thinJar by tasks.registering(Jar::class) {
     from(sourceSets.main.get().output)
 }
 
-val workerJar by tasks.registering(Jar::class) {
-    dependsOn(configurations.runtimeClasspath)
-    archiveClassifier.set("worker")
-    isPreserveFileTimestamps = false
-    isReproducibleFileOrder = true
-    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-    manifest { attributes["Main-Class"] = "io.github.psd2live.algorithms.binding.ExpressionWorker" }
-    from(sourceSets.main.get().output)
-    from(configurations.runtimeClasspath.map { files -> files.map { if (it.isDirectory) it else zipTree(it) } })
-    exclude("META-INF/*.SF", "META-INF/*.RSA", "META-INF/*.DSA")
-}
-
 private data class BindingManifestSpec(
     val slug: String,
     val type: String,
@@ -280,16 +268,5 @@ val pluginPackages by tasks.registering {
             """.trimIndent(), Charsets.UTF_8)
         }
         root.resolve("index.txt").writeText(slugs.sorted().joinToString("\n", postfix = "\n"), Charsets.UTF_8)
-    }
-}
-
-val bindingPluginsElements by configurations.creating {
-    isCanBeConsumed = true
-    isCanBeResolved = false
-}
-
-artifacts {
-    add(bindingPluginsElements.name, pluginPackages.map { it.outputs.files.singleFile }) {
-        builtBy(pluginPackages)
     }
 }

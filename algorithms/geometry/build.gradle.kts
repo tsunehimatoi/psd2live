@@ -25,18 +25,6 @@ val thinJar = tasks.register<Jar>("thinJar") {
     from(sourceSets.main.get().output)
 }
 
-val workerJar = tasks.register<Jar>("workerJar") {
-    dependsOn(configurations.runtimeClasspath)
-    archiveClassifier.set("worker")
-    isPreserveFileTimestamps = false
-    isReproducibleFileOrder = true
-    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-    manifest { attributes["Main-Class"] = "io.github.psd2live.algorithms.geometry.GeometryWorker" }
-    from(sourceSets.main.get().output)
-    from(configurations.runtimeClasspath.map { files -> files.map { if (it.isDirectory) it else zipTree(it) } })
-    exclude("META-INF/*.SF", "META-INF/*.RSA", "META-INF/*.DSA")
-}
-
 tasks.register("pluginPackage") {
     dependsOn(thinJar)
     val output = layout.buildDirectory.dir("plugin")

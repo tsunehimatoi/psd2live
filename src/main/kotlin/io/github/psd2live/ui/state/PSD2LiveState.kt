@@ -3,7 +3,6 @@ package io.github.psd2live.ui.state
 import io.github.psd2live.document.MeshSettings
 import io.github.psd2live.document.MeshEdgeMode
 import io.github.psd2live.document.MeshFillAlgorithm
-import io.github.psd2live.document.SemanticTag
 
 import androidx.compose.runtime.Immutable
 import io.github.psd2live.document.LayerClassificationOverride
