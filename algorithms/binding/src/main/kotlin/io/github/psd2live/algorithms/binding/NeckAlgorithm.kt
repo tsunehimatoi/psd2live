@@ -21,9 +21,10 @@ class NeckAlgorithm : ReadingModifierAlgorithmPlugin {
         val context = input.context
         val source = NeckInputs.decode(context)
         if (source.targets.isEmpty()) return ModifierModelChanges()
-        require(input.parameter(ANGLE_Z) != null) { "Missing head tilt parameter" }
+        val angleZ = requireNotNull(input.parameter(ANGLE_Z)) { "Missing head tilt parameter" }
         val raw = ScaffoldMeshContext.decodeRawMeshes(context.resources.getValue(NeckInputs.SOURCE_MESHES), checkpoint)
         val availableMeshes by lazy { input.meshIds.toHashSet() }
+        val carriers = ArrayList<Deformer.Warp>()
         val updates = instance.targets.mapNotNull { reference ->
             checkpoint()
             val target = source.targets[reference.id] ?: return@mapNotNull null
@@ -72,9 +73,44 @@ class NeckAlgorithm : ReadingModifierAlgorithmPlugin {
                 require(source.masks.all { it in availableMeshes }) { "Missing captured neck mask source" }
                 source.masks
             } else mesh.maskedBy
-            ModifierObjectUpdate(mesh, mesh.copy(shapes = shapes, maskedBy = masks))
+            val shaped = mesh.copy(shapes = shapes, maskedBy = masks)
+            val next = if (angleZ.blend) shaped else {
+                // Cubism does not evaluate blend shapes bound to an ordinary parameter: lower ParamAngleZ
+                // into ordinary keyforms (or a carrying warp when the mesh grid budget would be exceeded).
+                // The neck lives under the torso rather than the head, so provide an axis sentinel so
+                // BlendShapeLowering folds ParamAngleZ instead of retyping it as a blend-shape parameter.
+                val parents = input.parentsOfMesh(mesh.id).map { deformer ->
+                    when (deformer) {
+                        is Deformer.Warp -> deformer.copy(shapes = emptyList())
+                        is Deformer.Rotation -> deformer.copy(shapes = emptyList())
+                    }
+                }
+                val sentinel = Deformer.Rotation(
+                    id = "__neck_angle_z_axis__",
+                    name = "__neck_angle_z_axis__",
+                    parent = null,
+                    part = null,
+                    baseAngle = 0f,
+                    pivot = KeyGrid(listOf(KeyAxis(ANGLE_Z, keys)), emptyList()),
+                )
+                val baseDeformers = parents + carriers + sentinel
+                val candidate = RigIR(input.canvas, input.parameters, deformers = baseDeformers, meshes = listOf(shaped))
+                val lowered = BlendShapeLowering({ _, name -> name }, checkpoint).lawful(candidate)
+                val added = lowered.deformers.drop(baseDeformers.size).filterIsInstance<Deformer.Warp>()
+                val remap = if (added.isEmpty()) null else ModelIdRemap(deformers = added.associate {
+                    it.id to ScaffoldBinding.deformerId(instance, mesh.id, it.id, shared = true)
+                })
+                if (remap != null) carriers += added.map { remap.deformer(it) as Deformer.Warp }
+                lowered.meshes.single().let { updated ->
+                    if (remap == null) updated else updated.copy(parent = updated.parent?.let(remap::deformer))
+                }
+            }
+            ModifierObjectUpdate(mesh, next)
         }
-        return ModifierModelChanges(meshes = ModifierObjectChanges(updated = updates))
+        return ModifierModelChanges(
+            meshes = ModifierObjectChanges(updated = updates),
+            deformers = ModifierObjectChanges(added = carriers),
+        )
     }
 
     private fun correspondence(original: ScaffoldMesh.RawMesh, geometry: MeshGeometry,

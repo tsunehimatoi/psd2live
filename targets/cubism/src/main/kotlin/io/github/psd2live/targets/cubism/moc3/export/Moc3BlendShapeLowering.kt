@@ -12,6 +12,8 @@ import io.github.psd2live.format.model.PartShape
 import io.github.psd2live.format.model.Pivot
 import io.github.psd2live.format.model.PivotShape
 import io.github.psd2live.format.model.Rgb
+import io.github.psd2live.targets.cubism.ExportEntityCategory
+import io.github.psd2live.targets.cubism.ExportNoticeReason
 import io.github.psd2live.targets.cubism.internal.colorAt
 import io.github.psd2live.targets.cubism.internal.meshGridDefaultDeltas
 import io.github.psd2live.targets.cubism.internal.rotationFormAt
@@ -39,6 +41,7 @@ internal fun lowerBlendShapes(
 	spaceOfParent: (String?) -> PointSpace,
 	scaleFactorOf: (Deformer.Rotation) -> Float,
 	colorsEnabled: Boolean,
+	noticeSink: Moc3ExportNotices,
 ): List<BlendShape> {
 	val defaultByParameter = parameters.associate { parameter -> parameter.id to parameter.default }
 	val defaultValue: (String) -> Float = { id -> defaultByParameter[id] ?: 0f }
@@ -54,12 +57,22 @@ internal fun lowerBlendShapes(
 	fun <TForm : Any> addRecord(
 		target: BlendShapeTarget,
 		localIndex: Int,
+		subject: String,
 		binding: BlendBinding<TForm>,
 		payloadOf: (TForm?) -> BlendShapeKeyform,
 	) {
 		val parameterIndex = plan.parameterIndex(binding.parameter)
 		if (parameterIndex < 0) {
 			return
+		}
+		if (!parameters[parameterIndex].blend) {
+			val category =
+				when (target) {
+					BlendShapeTarget.ART_MESH -> ExportEntityCategory.Drawable
+					BlendShapeTarget.WARP, BlendShapeTarget.ROTATION -> ExportEntityCategory.Deformer
+					BlendShapeTarget.PART -> ExportEntityCategory.Part
+				}
+			noticeSink.unsupported(category, subject, ExportNoticeReason.BlendShapeOnNormalParameter(binding.parameter))
 		}
 		records.add(
 			BlendShape(
@@ -103,7 +116,7 @@ internal fun lowerBlendShapes(
 			drawable.channels.colorAt(Channel.SCREEN_COLOR, drawable.screen, defaultValue)
 		val vertexCount = drawable.geometry?.positions?.size ?: 0
 		for (binding in drawable.shapes) {
-			addRecord(BlendShapeTarget.ART_MESH, localIndex, binding) { form: MeshShape? ->
+			addRecord(BlendShapeTarget.ART_MESH, localIndex, drawable.id, binding) { form: MeshShape? ->
 				val formDeltas = form?.deltas?.shared()
 				BlendShapeKeyform.Mesh(
 					ArtMeshKeyform(
@@ -158,7 +171,7 @@ internal fun lowerBlendShapes(
 					deformer.channels.colorAt(Channel.SCREEN_COLOR, deformer.screen, defaultValue)
 				val pointCount = (deformer.rows + 1) * (deformer.columns + 1) * 2
 				for (binding in deformer.shapes) {
-					addRecord(BlendShapeTarget.WARP, localIndex, binding) { form: LatticeShape? ->
+					addRecord(BlendShapeTarget.WARP, localIndex, deformer.id, binding) { form: LatticeShape? ->
 						val formPoints = form?.points?.shared()
 						BlendShapeKeyform.Warp(
 							WarpKeyform(
@@ -200,7 +213,7 @@ internal fun lowerBlendShapes(
 					deformer.channels.colorAt(Channel.SCREEN_COLOR, deformer.screen, defaultValue)
 				val scaleFactor = scaleFactorOf(deformer)
 				for (binding in deformer.shapes) {
-					addRecord(BlendShapeTarget.ROTATION, localIndex, binding) { form: PivotShape? ->
+					addRecord(BlendShapeTarget.ROTATION, localIndex, deformer.id, binding) { form: PivotShape? ->
 						val originDelta =
 							if (form == null) {
 								floatArrayOf(0f, 0f)
@@ -248,7 +261,7 @@ internal fun lowerBlendShapes(
 		val referenceDrawOrder =
 			part.channels.scalarAt(Channel.DRAW_ORDER, part.drawOrder.toFloat(), defaultValue)
 		for (binding in part.shapes) {
-			addRecord(BlendShapeTarget.PART, localIndex, binding) { form: PartShape? ->
+			addRecord(BlendShapeTarget.PART, localIndex, part.id, binding) { form: PartShape? ->
 				BlendShapeKeyform.Part(if (form == null) 0f else form.drawOrder - referenceDrawOrder)
 			}
 		}

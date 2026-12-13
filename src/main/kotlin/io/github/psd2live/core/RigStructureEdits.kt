@@ -278,6 +278,17 @@ internal object RigStructureEdits {
             }
             val parameterKind = edit["parameter_kind"]?.jsonPrimitive?.content?.let(ParameterKind::valueOf)
                 ?: existing?.kind ?: ParameterKind.NORMAL
+            if (existing != null && existing.kind != parameterKind) {
+                if (parameterKind == ParameterKind.NORMAL) {
+                    require(!hasBlendBindings(model, parameterId)) {
+                        "Cannot change blend shape parameter ${parameterId.raw} to normal while blend shapes are bound to it"
+                    }
+                } else {
+                    require(!hasKeyformAxes(model, parameterId)) {
+                        "Cannot change normal parameter ${parameterId.raw} to blend_shape while keyforms are bound to it"
+                    }
+                }
+            }
             val repeat = edit["repeat"]?.jsonPrimitive?.boolean ?: existing?.repeat ?: false
             var next = if (action == "create") {
 				model.withParameterCreated(
@@ -366,6 +377,30 @@ internal object RigStructureEdits {
             }
             else -> error("Unknown parameter-panel action: $action")
         }
+    }
+
+    private fun hasBlendBindings(model: PuppetModel, id: ParameterId): Boolean =
+        model.drawables.any { d -> d.blendShapes.any { it.parameterId == id } } ||
+            model.deformers.any { d ->
+                when (d) {
+                    is Deformer.Warp -> d.blendShapes.any { it.parameterId == id }
+                    is Deformer.Rotation -> d.blendShapes.any { it.parameterId == id }
+                }
+            } ||
+            model.parts.any { p -> p.blendShapes.any { it.parameterId == id } }
+
+    private fun hasKeyformAxes(model: PuppetModel, id: ParameterId): Boolean {
+        fun KeyformGrid<*>?.uses() = this?.axes?.any { it.parameterId == id } == true
+        fun ChannelGrids.uses() = gridsByChannel.values.any { it.uses() }
+        return model.drawables.any { it.geometryGrid.uses() || it.channelGrids.uses() } ||
+            model.deformers.any { d ->
+                when (d) {
+                    is Deformer.Warp -> d.geometryGrid.uses() || d.channelGrids.uses()
+                    is Deformer.Rotation -> d.geometryGrid.uses() || d.channelGrids.uses()
+                }
+            } ||
+            model.parts.any { it.channelGrids.uses() } ||
+            model.glues.any { it.channelGrids.uses() }
     }
 
     private fun List<ParameterNode>.anyGroup(id: ParameterGroupId): Boolean {

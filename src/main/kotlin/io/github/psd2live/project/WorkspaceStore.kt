@@ -1353,22 +1353,62 @@ internal class WorkspaceStore(
 		put("bottom", bottom)
 	}
 
-	/** Chunks and payloads read while loading one history, shared by the snapshots that name them. */
+	/**
+	 * Chunks, nodes and payloads read while loading one history, shared by the snapshots that name them.
+	 * Uses soft/weak references so navigating or saving a large history does not pin every historical
+	 * snapshot's JSON tree in heap until OOM.
+	 */
 	internal class SharedContent {
-		val chunks = HashMap<String, List<JsonObject>>()
-		val payloads = HashMap<String, String>()
-		val bakes = HashMap<String, JsonObject>()
+		val chunks: MutableMap<String, List<JsonObject>> = SoftValueMap()
+		val payloads: MutableMap<String, String> = SoftValueMap()
+		val bakes: MutableMap<String, JsonObject> = SoftValueMap()
 		/** Document nodes read from the archive mirror, by path. */
-		val nodes = HashMap<String, JsonObject>()
+		val nodes: MutableMap<String, JsonObject> = SoftValueMap()
 		/** One object per distinct bake written inline, as snapshots from before bakes were shared hold them. */
-		val inlineBakes = HashMap<JsonObject, JsonObject>()
+		val inlineBakes: MutableMap<JsonObject, JsonObject> = WeakKeySoftValueMap()
 		/** Each bake object's decoded result, so revisions with one bake share it. */
-		val bakeResults = java.util.IdentityHashMap<JsonObject, io.github.psd2live.algorithms.simulation.SimBakeResult>()
+		val bakeResults: MutableMap<JsonObject, io.github.psd2live.algorithms.simulation.SimBakeResult> = WeakKeySoftValueMap()
 		/**
 		 * One object per distinct entry: a journal's last chunk ends at its end, so a revision and the next one
 		 * hold the same trailing entries in different chunks.
 		 */
-		val entries = HashMap<JsonObject, JsonObject>()
+		val entries: MutableMap<JsonObject, JsonObject> = WeakKeySoftValueMap()
+	}
+
+	private class SoftValueMap<K, V : Any> : AbstractMutableMap<K, V>() {
+		private val data = HashMap<K, java.lang.ref.SoftReference<V>>()
+
+		override fun get(key: K): V? {
+			val ref = data[key] ?: return null
+			val value = ref.get()
+			if (value == null) data.remove(key)
+			return value
+		}
+
+		override fun put(key: K, value: V): V? = data.put(key, java.lang.ref.SoftReference(value))?.get()
+
+		override fun remove(key: K): V? = data.remove(key)?.get()
+
+		override val entries: MutableSet<MutableMap.MutableEntry<K, V>>
+			get() = throw UnsupportedOperationException("SoftValueMap does not support entry iteration")
+	}
+
+	private class WeakKeySoftValueMap<K, V : Any> : AbstractMutableMap<K, V>() {
+		private val data = java.util.WeakHashMap<K, java.lang.ref.SoftReference<V>>()
+
+		override fun get(key: K): V? {
+			val ref = data[key] ?: return null
+			val value = ref.get()
+			if (value == null) data.remove(key)
+			return value
+		}
+
+		override fun put(key: K, value: V): V? = data.put(key, java.lang.ref.SoftReference(value))?.get()
+
+		override fun remove(key: K): V? = data.remove(key)?.get()
+
+		override val entries: MutableSet<MutableMap.MutableEntry<K, V>>
+			get() = throw UnsupportedOperationException("WeakKeySoftValueMap does not support entry iteration")
 	}
 
 	companion object {

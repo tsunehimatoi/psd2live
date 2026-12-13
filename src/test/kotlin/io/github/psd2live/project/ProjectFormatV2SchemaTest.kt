@@ -111,4 +111,25 @@ class ProjectFormatV2SchemaTest {
 		)
 	}
 
+	@Test fun softNodeCacheReusesSharedNodesAndEvictsFinishedOnes() {
+		val shared = buildJsonObject { put("shared", true) }
+		val rev1Only = buildJsonObject { put("rev", 1) }
+		val rev2Only = buildJsonObject { put("rev", 2) }
+		val cache = ProjectFormatV2.SoftNodeCache(mutableMapOf("shared" to 2, "rev1" to 1, "rev2" to 1))
+
+		cache["shared"] = shared
+		cache["rev1"] = rev1Only
+		assertEquals(shared, cache["shared"])
+		assertEquals(rev1Only, cache["rev1"])
+
+		cache.release(listOf("shared", "rev1"))
+		assertEquals(shared, cache["shared"])
+		assertEquals(null, cache["rev1"])
+		assertEquals(1, cache.cachedCount())
+
+		cache["rev2"] = rev2Only
+		cache.release(listOf("shared", "rev2"))
+		assertEquals(0, cache.cachedCount())
+	}
+
 }

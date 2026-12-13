@@ -87,6 +87,7 @@ public object Moc3Export {
 							{ parentId -> context.spaceOfParent(parentId) },
 							{ rotation -> context.rotationScaleFactorFor(rotation) },
 							context.colorsEnabled,
+							noticeSink,
 						)
 					},
 			)

@@ -181,29 +181,42 @@ internal object ProjectFormatV2 {
 		require(store.startsWith(workspace)) { "Project store path escapes the archive" }
 		require(!Files.exists(store)) { "Project store entries in a v2 archive" }
 		val revisions = history.resolve("revisions")
-		val cache = HashMap<String, JsonObject>()
 		val written = HashSet<String>()
 		val adopted = LinkedHashMap<String, Pair<JsonObject, Collection<String>>>()
 		val present = HashSet<String>()
 		val scannedRigs = HashSet<JsonElement>()
 		val pluginReferences = LinkedHashSet<JsonObject>()
-		if (Files.isDirectory(revisions)) Files.list(revisions).use { paths -> paths.sorted().toList() }.forEach { file ->
-			val index = json.parseToJsonElement(Files.readString(file)).jsonObject
-			// Revisions name mostly the same rig objects: each is looked for once.
-			val snapshot = join(root, index, cache) { hash -> hash in present || Files.isRegularFile(root.resolve(RIG_OBJECTS).resolve("$hash.bin")).also { if (it) present.add(hash) } }
-			index.getValue("nodes").jsonObject["rig"]?.takeIf(scannedRigs::add)?.let {
-				((snapshot["rigEdits"] as? JsonObject)?.get("modifierStack") as? JsonObject)?.let { stack ->
-					pluginReferences.addAll(RigModifierJson.pluginReferenceObjects(stack))
+		if (Files.isDirectory(revisions)) {
+			val revisionEntries = Files.list(revisions).use { paths -> paths.sorted().toList() }.map { file ->
+				file to json.parseToJsonElement(Files.readString(file)).jsonObject
+			}
+			val remaining = HashMap<String, Int>()
+			for ((_, index) in revisionEntries) {
+				for (key in cacheKeysOf(index)) remaining[key] = (remaining[key] ?: 0) + 1
+			}
+			val cache = SoftNodeCache(remaining)
+			for ((file, index) in revisionEntries) {
+				val revisionKeys = cacheKeysOf(index)
+				try {
+					// Revisions name mostly the same rig objects: each is looked for once.
+					val snapshot = join(root, index, cache) { hash -> hash in present || Files.isRegularFile(root.resolve(RIG_OBJECTS).resolve("$hash.bin")).also { if (it) present.add(hash) } }
+					index.getValue("nodes").jsonObject["rig"]?.takeIf(scannedRigs::add)?.let {
+						((snapshot["rigEdits"] as? JsonObject)?.get("modifierStack") as? JsonObject)?.let { stack ->
+							pluginReferences.addAll(RigModifierJson.pluginReferenceObjects(stack))
+						}
+					}
+					val key = file.fileName.toString().removeSuffix(".json")
+					if (key.matches(HASH) && isCurrent(index, snapshot)) adopted[key] = index to WorkspaceStore.rasterFiles(snapshot)
+					// The working store reads an adopted revision from the mirror when it is first used.
+					if (key in adopted) continue
+					// Written as the working store writes a commit: revisions share journal chunks, so opening reads each
+					// entry once and every revision holds the same entry objects instead of its own copy of the journal.
+					val stored = WorkspaceStore.shareContent(snapshot) { relative, bytes -> if (written.add(relative)) write(store.resolve(relative), bytes()) }
+					write(store.resolve("history/snapshots").resolve(file.fileName.toString()), stored.toString().encodeToByteArray())
+				} finally {
+					cache.release(revisionKeys)
 				}
 			}
-			val key = file.fileName.toString().removeSuffix(".json")
-			if (key.matches(HASH) && isCurrent(index, snapshot)) adopted[key] = index to WorkspaceStore.rasterFiles(snapshot)
-			// The working store reads an adopted revision from the mirror when it is first used.
-			if (key in adopted) return@forEach
-			// Written as the working store writes a commit: revisions share journal chunks, so opening reads each
-			// entry once and every revision holds the same entry objects instead of its own copy of the journal.
-			val stored = WorkspaceStore.shareContent(snapshot) { relative, bytes -> if (written.add(relative)) write(store.resolve(relative), bytes()) }
-			write(store.resolve("history/snapshots").resolve(file.fileName.toString()), stored.toString().encodeToByteArray())
 		}
 		move(history.resolve("HEAD.json"), store.resolve("HEAD.json"))
 		moveTree(history.resolve("nodes"), store.resolve("history/nodes"))
@@ -517,6 +530,58 @@ internal object ProjectFormatV2 {
 	}
 
 	private val HASH = Regex("[0-9a-f]{64}")
+
+	internal fun cacheKeysOf(index: JsonObject): Set<String> = buildSet {
+		(index["nodes"] as? JsonObject)?.forEach { (kind, hash) ->
+			(hash as? JsonPrimitive)?.contentOrNull?.let { add("document/nodes/$kind/$it") }
+		}
+		(index["overrides"] as? JsonPrimitive)?.contentOrNull?.let { add("document/overrides/$it") }
+		(index["clips"] as? JsonPrimitive)?.contentOrNull?.let { add("document/clips/$it") }
+		(index["payloads"] as? JsonArray)?.forEach { hash ->
+			(hash as? JsonPrimitive)?.contentOrNull?.let { add("document/nodes/$PAYLOAD/$it") }
+		}
+		(index["bakes"] as? JsonArray)?.forEach { hash ->
+			(hash as? JsonPrimitive)?.contentOrNull?.let { add("$BAKES/$it") }
+		}
+	}
+
+	/**
+	 * Soft-referenced, ref-counted node cache used while unpacking a v2 archive: shared nodes are reused across
+	 * revisions, evicted as soon as the last revision referencing them finishes, and reclaimable by GC under
+	 * memory pressure before an OutOfMemoryError can occur.
+	 */
+	internal class SoftNodeCache(private val remaining: MutableMap<String, Int>) : AbstractMutableMap<String, JsonObject>() {
+		private val data = HashMap<String, java.lang.ref.SoftReference<JsonObject>>()
+
+		override fun get(key: String): JsonObject? {
+			val ref = data[key] ?: return null
+			val value = ref.get()
+			if (value == null) data.remove(key)
+			return value
+		}
+
+		override fun put(key: String, value: JsonObject): JsonObject? =
+			data.put(key, java.lang.ref.SoftReference(value))?.get()
+
+		override fun remove(key: String): JsonObject? = data.remove(key)?.get()
+
+		override val entries: MutableSet<MutableMap.MutableEntry<String, JsonObject>>
+			get() = throw UnsupportedOperationException("SoftNodeCache does not support entry iteration")
+
+		fun release(keys: Iterable<String>) {
+			for (key in keys) {
+				val next = (remaining[key] ?: 0) - 1
+				if (next <= 0) {
+					remaining.remove(key)
+					data.remove(key)
+				} else {
+					remaining[key] = next
+				}
+			}
+		}
+
+		internal fun cachedCount(): Int = data.size
+	}
 
 	private fun sha256(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 255) }
 }
