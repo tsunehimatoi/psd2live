@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.Text
+import io.github.psd2live.ui.components.Text
 import io.github.psd2live.ui.components.CompactButton
 import io.github.psd2live.ui.theme.Spacing
 import androidx.compose.runtime.Composable

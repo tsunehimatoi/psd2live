@@ -21,13 +21,7 @@ dependencies {
     testImplementation(kotlin("test"))
 }
 
-val thinJar by tasks.registering(Jar::class) {
-    archiveClassifier.set("thin")
-    isPreserveFileTimestamps = false
-    isReproducibleFileOrder = true
-    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-    from(sourceSets.main.get().output)
-}
+val mainJar = tasks.named<Jar>("jar")
 
 private data class BindingManifestSpec(
     val slug: String,
@@ -214,10 +208,10 @@ private val bindingManifestSpecs = listOf(
 )
 
 val pluginPackages by tasks.registering {
-    dependsOn(thinJar)
+    dependsOn(mainJar)
     val output = layout.buildDirectory.dir("plugin-packages")
     val packageVersion = project.version.toString()
-    inputs.file(thinJar.flatMap { it.archiveFile })
+    inputs.file(mainJar.flatMap { it.archiveFile })
     inputs.property("packageVersion", packageVersion)
     outputs.dir(output)
     doLast {
@@ -229,9 +223,8 @@ val pluginPackages by tasks.registering {
             deleteRecursively()
             mkdirs()
         }
-        val runtime = root.resolve("shared/runtime.jar").apply { parentFile.mkdirs() }
-        thinJar.get().archiveFile.get().asFile.copyTo(runtime, overwrite = true)
-        val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(runtime.readBytes()))
+        val jar = mainJar.get().archiveFile.get().asFile
+        val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(jar.readBytes()))
         val entrypointClass = "io.github.psd2live.algorithms.binding.BindingPluginModule"
 
         val slugs = mutableListOf<String>()

@@ -12,9 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.DropdownMenu
-import androidx.compose.material.DropdownMenuItem
-import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -307,16 +304,14 @@ internal fun SettingsAssetBridgeSection(viewModel: PSD2LiveViewModel) {
 						onClick = { addMenuExpanded = true },
 						height = 24.dp,
 					)
-					DropdownMenu(
+					AppDropdownMenu(
 						expanded = addMenuExpanded,
 						onDismissRequest = { addMenuExpanded = false },
-						modifier = Modifier
-							.background(colors.panelElevated)
-							.border(1.dp, colors.border, RoundedCornerShape(Corners.Control)),
 					) {
 						allProviders.forEach { prov ->
 							val provLabel = tr(TextureEnhanceController.providerDisplayNameKey(prov.id))
-							DropdownMenuItem(
+							AppMenuItem(
+								text = provLabel,
 								onClick = {
 									addMenuExpanded = false
 									val existingCount = profiles.count { it.providerId == prov.id }
@@ -324,13 +319,7 @@ internal fun SettingsAssetBridgeSection(viewModel: PSD2LiveViewModel) {
 									controller.createProfileForProvider(prov.id, newName, makeActive = true)
 									savedNotice = false
 								},
-							) {
-								Text(
-									text = provLabel,
-									style = typography.body.copy(fontSize = 11.5.sp),
-									color = colors.textPrimary,
-								)
-							}
+							)
 						}
 					}
 				}

@@ -31,7 +31,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import kotlin.math.roundToInt
-import androidx.compose.material.Divider
+import io.github.psd2live.ui.components.Divider
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -44,7 +44,7 @@ import io.github.psd2live.ui.state.TreeDropMark
 import io.github.psd2live.ui.utils.NativeFilePicker
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.Text
+import io.github.psd2live.ui.components.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Composable
@@ -606,12 +606,24 @@ private fun HierarchyTreeList(
 	val itemBoundsMap = remember { mutableMapOf<Any, ItemLayoutInfo>() }
 	var containerCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     viewModel.pendingSkeletonReparent?.let { change ->
-        androidx.compose.material.AlertDialog(
+        androidx.compose.ui.window.Popup(
+            alignment = Alignment.Center,
             onDismissRequest = { viewModel.resolveSkeletonReparent(false) },
-            text = { Text(tr("skeleton.reparent", change.child)) },
-            confirmButton = { CompactButton(text = tr("materials.editor.apply"), onClick = { viewModel.resolveSkeletonReparent(true) }) },
-            dismissButton = { CompactButton(text = tr("action.cancel"), onClick = { viewModel.resolveSkeletonReparent(false) }) },
-        )
+            properties = androidx.compose.ui.window.PopupProperties(focusable = true),
+        ) {
+            io.github.psd2live.ui.components.ModalDialogFrame(
+                width = 380.dp,
+                title = tr("materials.editor.apply"),
+                onDismiss = { viewModel.resolveSkeletonReparent(false) },
+                onConfirm = { viewModel.resolveSkeletonReparent(true) },
+                footer = {
+                    CompactButton(text = tr("action.cancel"), onClick = { viewModel.resolveSkeletonReparent(false) })
+                    CompactButton(text = tr("materials.editor.apply"), onClick = { viewModel.resolveSkeletonReparent(true) })
+                },
+            ) {
+                Text(tr("skeleton.reparent", change.child))
+            }
+        }
     }
 	var treeRowCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 	var rulerSplitterCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }

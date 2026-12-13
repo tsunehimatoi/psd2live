@@ -11,8 +11,6 @@ import io.github.psd2live.ui.views.texture.MenuGlide
 import io.github.psd2live.ui.views.texture.glideItem
 import io.github.psd2live.ui.views.tooloptions.GlidingColumn
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.Divider
-import androidx.compose.material.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment

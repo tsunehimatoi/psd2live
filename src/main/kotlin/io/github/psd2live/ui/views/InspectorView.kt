@@ -30,8 +30,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.Divider
-import androidx.compose.material.Text
+import io.github.psd2live.ui.components.Divider
+import io.github.psd2live.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,8 +55,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.material.DropdownMenu
-import androidx.compose.material.DropdownMenuItem
 import io.github.psd2live.core.ClassifiedLayer
 import io.github.psd2live.document.LayerClassificationOverride
 import io.github.psd2live.document.LayerType
@@ -803,7 +801,7 @@ internal fun LayersTableView(
 							// What the layer's pixels are and where they go: original, texture tile, canvas, mesh.
 							androidx.compose.foundation.TooltipArea(
 								tooltip = {
-									androidx.compose.material.Surface(color = colors.panelElevated, shape = androidx.compose.foundation.shape.RoundedCornerShape(3.dp),
+									io.github.psd2live.ui.components.Surface(color = colors.panelElevated, shape = androidx.compose.foundation.shape.RoundedCornerShape(3.dp),
 										border = BorderStroke(1.dp, colors.border), elevation = 4.dp) {
 										Text(text = layerPixelSummary(state, layerId), style = typography.caption.copy(fontSize = 10.sp),
 											color = colors.textPrimary, modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp))

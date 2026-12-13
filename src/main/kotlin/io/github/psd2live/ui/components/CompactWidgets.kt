@@ -49,12 +49,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material.DropdownMenu
-import androidx.compose.material.DropdownMenuItem
-import androidx.compose.material.Slider
-import androidx.compose.material.SliderDefaults
-import androidx.compose.material.Surface
-import androidx.compose.material.Text
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.input.pointer.PointerButton
@@ -751,7 +745,7 @@ fun CompactMenuSection(title: String) {
 @Composable
 fun CompactMenuDivider() {
 	val colors = LocalToolColors.current
-	androidx.compose.material.Divider(
+	Divider(
 		color = colors.divider.copy(alpha = 0.6f),
 		thickness = 0.5.dp,
 		modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp),

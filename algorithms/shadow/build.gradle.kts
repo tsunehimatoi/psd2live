@@ -20,13 +20,7 @@ dependencies {
     testImplementation(kotlin("test"))
 }
 
-val thinJar by tasks.registering(Jar::class) {
-    archiveClassifier.set("thin")
-    isPreserveFileTimestamps = false
-    isReproducibleFileOrder = true
-    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-    from(sourceSets.main.get().output)
-}
+val mainJar = tasks.named<Jar>("jar")
 
 private data class ShadowManifestSpec(
     val slug: String,
@@ -65,19 +59,17 @@ private val shadowSpecs = listOf(
 )
 
 tasks.register("pluginPackages") {
-    dependsOn(thinJar)
+    dependsOn(mainJar)
     val output = layout.buildDirectory.dir("plugin-packages")
-    inputs.file(thinJar.flatMap { it.archiveFile })
+    inputs.file(mainJar.flatMap { it.archiveFile })
     outputs.dir(output)
     doLast {
         val root = output.get().asFile.apply {
             deleteRecursively()
             mkdirs()
         }
-        val jar = thinJar.get().archiveFile.get().asFile
-        val shared = root.resolve("shared/shadow-runtime.jar").apply { parentFile.mkdirs() }
-        jar.copyTo(shared, overwrite = true)
-        val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(shared.readBytes()))
+        val jar = mainJar.get().archiveFile.get().asFile
+        val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(jar.readBytes()))
         for (spec in shadowSpecs) {
             val dir = root.resolve(spec.slug).apply { mkdirs() }
             val pkgId = "builtin." + HexFormat.of().formatHex(spec.alias.toByteArray(Charsets.UTF_8)) + ".v1"

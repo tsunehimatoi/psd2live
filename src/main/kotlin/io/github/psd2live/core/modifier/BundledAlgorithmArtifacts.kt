@@ -2,19 +2,78 @@ package io.github.psd2live.core.modifier
 
 import io.github.psd2live.core.RigBuildProfile
 import kotlinx.serialization.json.Json
+import java.io.File
+import java.io.InputStream
+import java.net.URI
 import java.nio.file.Files
+import java.nio.file.Path
+import java.util.jar.Attributes
+import java.util.jar.JarFile
 
 /** Full executable packages shipped with the app. Preserve exact payloads used by a project or worker. */
 internal object BundledAlgorithmArtifacts {
+    private val classpathJarsBySha256: Map<String, Path> by lazy {
+        val candidates = LinkedHashSet<Path>()
+        fun addJar(path: Path) {
+            val normalized = path.toAbsolutePath().normalize()
+            if (!Files.isRegularFile(normalized) || !normalized.fileName.toString().endsWith(".jar", ignoreCase = true)) return
+            if (!candidates.add(normalized)) return
+            runCatching {
+                JarFile(normalized.toFile()).use { jar ->
+                    val cp = jar.manifest?.mainAttributes?.getValue(Attributes.Name.CLASS_PATH).orEmpty()
+                    val parent = normalized.parent ?: return@use
+                    for (token in cp.split(' ').filter { it.isNotBlank() }) {
+                        val target = runCatching { Path.of(parent.toUri().resolve(URI(token))) }.getOrNull() ?: continue
+                        addJar(target)
+                    }
+                }
+            }
+        }
+        System.getProperty("java.class.path").orEmpty()
+            .split(File.pathSeparatorChar)
+            .filter { it.isNotBlank() }
+            .forEach { addJar(Path.of(it)) }
+        runCatching {
+            val self = Path.of(BundledAlgorithmArtifacts::class.java.protectionDomain.codeSource.location.toURI())
+            val dir = if (Files.isDirectory(self)) self else self.parent
+            if (dir != null && Files.isDirectory(dir)) {
+                Files.list(dir).use { stream -> stream.forEach { addJar(it) } }
+            }
+        }
+        val byDigest = LinkedHashMap<String, Path>(candidates.size)
+        for (jar in candidates) {
+            runCatching { ModifierPluginStore.hash(jar) }.getOrNull()?.let { digest ->
+                byDigest.putIfAbsent(digest, jar)
+            }
+        }
+        byDigest
+    }
+
+    private fun openFromClasspath(entrypointClass: String?, expectedDigest: String?): InputStream? {
+        if (expectedDigest == null) return null
+        if (!entrypointClass.isNullOrBlank()) {
+            val direct = runCatching {
+                val url = Class.forName(entrypointClass, false, BundledAlgorithmArtifacts::class.java.classLoader)
+                    .protectionDomain?.codeSource?.location ?: return@runCatching null
+                val path = Path.of(url.toURI())
+                if (Files.isRegularFile(path) && ModifierPluginStore.hash(path) == expectedDigest) path else null
+            }.getOrNull()
+            if (direct != null) return Files.newInputStream(direct)
+        }
+        val matched = classpathJarsBySha256[expectedDigest] ?: return null
+        return Files.newInputStream(matched)
+    }
+
     data class Artifact(val resource: String, val bytes: ByteArray, val manifest: ModifierPluginManifest) {
         val reference = ModifierPluginReference(manifest.id, manifest.version, ModifierPluginStore.hash(
             buildString {
                 append(ModifierPluginStore.hash(bytes))
                 manifest.files.toSortedMap().forEach { (path, hash) -> append('\n').append(path).append(':').append(hash) }
             }.encodeToByteArray()))
-        /** Opens one bundled package file, using the shared runtime directory for packages that share one JAR. */
-        fun open(name: String): java.io.InputStream? = javaClass.getResourceAsStream(resource + name)
+        /** Opens one bundled package file from embedded resources or the matching runtime classpath JAR. */
+        fun open(name: String): InputStream? = javaClass.getResourceAsStream(resource + name)
             ?: javaClass.getResourceAsStream("/algorithm-plugins/shared/$name")
+            ?: openFromClasspath(manifest.entrypointClass, manifest.files[name])
     }
     val artifacts: List<Artifact> by lazy {
         val index = requireNotNull(javaClass.getResourceAsStream("/algorithm-plugins/index.txt")) {

@@ -1,6 +1,6 @@
 package io.github.psd2live.tools
 
-import androidx.compose.material.Text
+import io.github.psd2live.ui.components.Text
 import androidx.compose.ui.awt.ComposeWindow
 import io.github.psd2live.ui.state.AppSettings
 import io.github.psd2live.ui.state.WindowMode

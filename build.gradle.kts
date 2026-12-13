@@ -55,13 +55,20 @@ if (hostOs == "macos") {
 	extensions.extraProperties.set("compose.desktop.packaging.checkJdkVendor", "false")
 }
 
+// Enable full Kotlin bytecode optimization for release packages via -Ppsd2live.releaseOptimize=true.
+// Local dev and PR CI keep -Xno-optimize so FastAnalyzer does not slow down routine builds.
+val releaseOptimize: Boolean =
+	findProperty("psd2live.releaseOptimize")?.toString()?.equals("true", ignoreCase = true) == true
+
 kotlin {
 	jvmToolchain(25)
 	// Kotlin's redundant-null-check bytecode pass can spend minutes in FastAnalyzer on the large
-	// Compose/editor methods in this project, especially on a fresh Windows build. HotSpot still
-	// optimizes the resulting bytecode at runtime; skipping this compiler pass keeps clean builds usable.
+	// Compose/editor methods in this project, especially on a fresh Windows build. Skip it for fast
+	// local iteration and PR CI; release workflows pass -Ppsd2live.releaseOptimize=true.
 	compilerOptions {
-		freeCompilerArgs.add("-Xno-optimize")
+		if (!releaseOptimize) {
+			freeCompilerArgs.add("-Xno-optimize")
+		}
 	}
 }
 
@@ -113,7 +120,7 @@ dependencies {
 	implementation("io.ktor:ktor-server-content-negotiation")
 	implementation("io.ktor:ktor-server-sse")
 	implementation("io.ktor:ktor-serialization-kotlinx-json")
-	runtimeOnly("org.slf4j:slf4j-nop:2.0.17")
+	runtimeOnly("org.slf4j:slf4j-nop:2.0.18")
 	// The main window's custom title bar on the JetBrains Runtime (Compose already brings this version).
 	implementation("org.jetbrains.runtime:jbr-api:1.12.0")
 	implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
@@ -121,11 +128,12 @@ dependencies {
 	implementation("com.dylibso.chicory:runtime:1.7.5")
 	implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
 	implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.11.0")
-	implementation(compose.desktop.currentOs)
+	implementation(compose.desktop.currentOs) {
+		exclude(group = "org.jetbrains.compose.material")
+	}
 	implementation("org.jetbrains.compose.runtime:runtime:1.11.1")
 	implementation("org.jetbrains.compose.foundation:foundation:1.11.1")
 	implementation("org.jetbrains.compose.ui:ui:1.11.1")
-	implementation("org.jetbrains.compose.material:material:1.11.1")
 	testImplementation(kotlin("test"))
 }
 
@@ -197,7 +205,8 @@ allprojects {
 	}
 }
 
-// Preserve the module-level quickTest entry points.
+// Preserve the module-level quickTest entry points and keep algorithm module JARs reproducible
+// so bundled plugin manifests can reference the runtimeClasspath JARs directly without duplicating them.
 subprojects {
 	if (path.startsWith(":format-") || path.startsWith(":targets:")) {
 		plugins.withId("org.jetbrains.kotlin.jvm") {
@@ -205,6 +214,13 @@ subprojects {
 				group = "verification"
 				dependsOn("test")
 			}
+		}
+	}
+	if (path.startsWith(":algorithms:")) {
+		tasks.withType<Jar>().configureEach {
+			isPreserveFileTimestamps = false
+			isReproducibleFileOrder = true
+			duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 		}
 	}
 }
@@ -316,13 +332,14 @@ tasks.processResources {
     val bindingPackagesDir = project(":algorithms:binding").layout.buildDirectory.dir("plugin-packages")
     from(bindingPackagesDir) {
         into("algorithm-plugins")
-        exclude("index.txt")
+        exclude("index.txt", "**/*.jar")
     }
     val bundledAlgorithms = mutableListOf<String>()
     fun bundledAlgorithm(name: String, module: String, directory: String = "plugin") {
         bundledAlgorithms += name
         from(project(module).layout.buildDirectory.dir(directory)) {
             into("algorithm-plugins/$name")
+            exclude("**/*.jar")
         }
     }
     dependsOn(":algorithms:physics:pluginPackage")
@@ -339,7 +356,7 @@ tasks.processResources {
     val shadowPackagesDir = project(":algorithms:shadow").layout.buildDirectory.dir("plugin-packages")
     from(shadowPackagesDir) {
         into("algorithm-plugins")
-        exclude("index.txt")
+        exclude("index.txt", "**/*.jar")
     }
     doLast {
         val bundle = destinationDir.resolve("algorithm-plugins")

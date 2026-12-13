@@ -1,7 +1,7 @@
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.Text
+import io.github.psd2live.ui.components.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp

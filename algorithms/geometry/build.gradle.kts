@@ -17,25 +17,17 @@ dependencies {
     testImplementation(kotlin("test"))
 }
 
-val thinJar = tasks.register<Jar>("thinJar") {
-    archiveClassifier.set("thin")
-    isPreserveFileTimestamps = false
-    isReproducibleFileOrder = true
-    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-    from(sourceSets.main.get().output)
-}
+val mainJar = tasks.named<Jar>("jar")
 
 tasks.register("pluginPackage") {
-    dependsOn(thinJar)
+    dependsOn(mainJar)
     val output = layout.buildDirectory.dir("plugin")
-    inputs.file(thinJar.flatMap { it.archiveFile })
+    inputs.file(mainJar.flatMap { it.archiveFile })
     outputs.dir(output)
     doLast {
-        val directory = output.get().asFile.apply { mkdirs() }
-        val jar = thinJar.get().archiveFile.get().asFile
-        val payload = directory.resolve("algorithm.jar")
-        jar.copyTo(payload, overwrite = true)
-        val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(payload.readBytes()))
+        val directory = output.get().asFile.apply { deleteRecursively(); mkdirs() }
+        val jar = mainJar.get().archiveFile.get().asFile
+        val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(jar.readBytes()))
         directory.resolve("plugin.json").writeText("""
             {"protocol":1,"id":"builtin.67656f6d657472792e62656e64.v1","version":"1.0.0","name":"Bend",
              "runtimeMode":"jvm-inprocess-v1","entrypointClass":"io.github.psd2live.algorithms.geometry.GeometryPluginModule",
