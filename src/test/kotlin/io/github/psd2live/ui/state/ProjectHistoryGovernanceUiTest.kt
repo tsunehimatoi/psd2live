@@ -1,0 +1,200 @@
+package io.github.psd2live.ui.state
+
+import io.github.psd2live.testing.MESSAGE_BUNDLES
+import io.github.psd2live.testing.messageBundle
+import io.github.psd2live.testing.missingMessages
+import io.github.psd2live.ui.components.compactionBannerMessage
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import kotlin.io.path.readText
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class ProjectHistoryGovernanceUiTest {
+
+	@Test
+	fun compactionPreferencesHaveExpectedDefaultsAndEvaluation() {
+		val defaults = HistoryCompactionPreferences()
+		assertTrue(defaults.historyCompactionEnabled)
+		assertEquals(500, defaults.historyStepThreshold)
+		assertEquals(200, defaults.historySizeThresholdMb)
+		assertEquals(200, defaults.historyHotKeepSteps)
+		assertEquals(30, defaults.historyReflogRetentionDays)
+
+		assertNull(defaults.evaluate(nodeCount = 499, estimatedSizeBytes = 199L * HistoryCompactionPreferences.BYTES_PER_MB))
+
+		val stepAlert = defaults.evaluate(nodeCount = 500, estimatedSizeBytes = 10L * HistoryCompactionPreferences.BYTES_PER_MB)
+		assertNotNull(stepAlert)
+		assertTrue(stepAlert.exceedsSteps)
+		assertFalse(stepAlert.exceedsSize)
+		assertTrue(compactionBannerMessage(stepAlert).contains("500"))
+
+		val sizeAlert = defaults.evaluate(nodeCount = 20, estimatedSizeBytes = 250L * HistoryCompactionPreferences.BYTES_PER_MB)
+		assertNotNull(sizeAlert)
+		assertFalse(sizeAlert.exceedsSteps)
+		assertTrue(sizeAlert.exceedsSize)
+		assertTrue(compactionBannerMessage(sizeAlert).contains("200 MB"))
+
+		val bothAlert = defaults.evaluate(nodeCount = 800, estimatedSizeBytes = 300L * HistoryCompactionPreferences.BYTES_PER_MB)
+		assertNotNull(bothAlert)
+		assertTrue(bothAlert.exceedsSteps)
+		assertTrue(bothAlert.exceedsSize)
+		assertTrue(compactionBannerMessage(bothAlert).contains("800"))
+
+		// Disabling reminders suppresses alert regardless of size/steps.
+		assertNull(defaults.copy(historyCompactionEnabled = false).evaluate(nodeCount = 5000, estimatedSizeBytes = 1024L * HistoryCompactionPreferences.BYTES_PER_MB))
+
+		// Setting individual threshold to 0 disables only that check.
+		val stepsDisabled = defaults.copy(historyStepThreshold = 0)
+		assertNull(stepsDisabled.evaluate(nodeCount = 5000, estimatedSizeBytes = 50L * HistoryCompactionPreferences.BYTES_PER_MB))
+		assertNotNull(stepsDisabled.evaluate(nodeCount = 10, estimatedSizeBytes = 250L * HistoryCompactionPreferences.BYTES_PER_MB))
+	}
+
+	@Test
+	fun compactionPreferencesNormalizeOutOfRangeValues() {
+		val normalized = HistoryCompactionPreferences(
+			historyCompactionEnabled = true,
+			historyStepThreshold = -10,
+			historySizeThresholdMb = -5,
+			historyHotKeepSteps = 0,
+			historyReflogRetentionDays = 99999,
+		).normalized()
+		assertEquals(0, normalized.historyStepThreshold)
+		assertEquals(0, normalized.historySizeThresholdMb)
+		assertEquals(HistoryCompactionPreferences.MIN_HOT_KEEP_STEPS, normalized.historyHotKeepSteps)
+		assertEquals(HistoryCompactionPreferences.MAX_REFLOG_RETENTION_DAYS, normalized.historyReflogRetentionDays)
+	}
+
+	@Test
+	fun legacyMigrationPromptFormatsBackupNameForV1AndV2() {
+		val v1 = LegacyMigrationPromptState(Path.of("character.psd2live"), detectedVersion = 1)
+		assertEquals("character.v1.psd2live", v1.backupFileName)
+
+		val v2 = LegacyMigrationPromptState(Path.of("dir", "hero.PSD2LIVE"), detectedVersion = 2)
+		assertEquals("hero.v2.psd2live", v2.backupFileName)
+	}
+
+	@Test
+	fun legacyManifestDetectorIdentifiesV1V2AndSkipsV3() {
+		val dir = Files.createTempDirectory("psd2live-legacy-detect-")
+		try {
+			fun writeZip(name: String, manifest: String): Path {
+				val path = dir.resolve(name)
+				ZipOutputStream(Files.newOutputStream(path)).use { zip ->
+					zip.putNextEntry(ZipEntry("manifest.json"))
+					zip.write(manifest.toByteArray(Charsets.UTF_8))
+					zip.closeEntry()
+				}
+				return path
+			}
+
+			val v1 = writeZip("old1.psd2live", """{"format":"PSD2Live","version":1}""")
+			val v2 = writeZip("old2.psd2live", """{"format":"PSD2Live","version":2,"projectId":"p1"}""")
+			val v3 = writeZip("new3.psd2live", """{"format":"PSD2Live","containerVersion":3,"minReaderVersion":3}""")
+
+			assertEquals(1, DefaultLegacyProjectMigrationBridge.detectLegacyVersion(v1))
+			assertEquals(2, DefaultLegacyProjectMigrationBridge.detectLegacyVersion(v2))
+			assertNull(DefaultLegacyProjectMigrationBridge.detectLegacyVersion(v3))
+			assertNull(DefaultLegacyProjectMigrationBridge.detectLegacyVersion(dir.resolve("missing.psd2live")))
+		} finally {
+			Files.walk(dir).use { paths ->
+				paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
+			}
+		}
+	}
+
+	@Test
+	fun projectHistorySettingsTopicAndAllNewI18nKeysArePresentInAllFourLanguages() {
+		assertTrue(SettingsTopic.PROJECT_HISTORY in SettingsTopic.entries)
+		assertEquals("settings.history.title", SettingsTopic.PROJECT_HISTORY.labelKey)
+
+		val requiredKeys = listOf(
+			"project.migration.title",
+			"project.migration.subtitle",
+			"project.migration.description",
+			"project.migration.oldFileHandling",
+			"project.migration.keepBackup",
+			"project.migration.keepBackup.desc",
+			"project.migration.cleanupOld",
+			"project.migration.cleanupOld.desc",
+			"project.migration.compatHint",
+			"project.migration.openCompat",
+			"project.migration.convertNow",
+			"project.migration.converting",
+			"project.migration.failed",
+			"project.migration.doneWithBackup",
+			"project.migration.doneCleaned",
+			"settings.history.title",
+			"settings.history.desc",
+			"settings.history.group.thresholds",
+			"settings.history.compactionEnabled",
+			"settings.history.compactionEnabled.label",
+			"settings.history.compactionEnabled.desc",
+			"settings.history.stepThreshold",
+			"settings.history.stepThreshold.desc",
+			"settings.history.sizeThresholdMb",
+			"settings.history.sizeThresholdMb.desc",
+			"settings.history.group.retention",
+			"settings.history.hotKeepSteps",
+			"settings.history.hotKeepSteps.desc",
+			"settings.history.reflogRetentionDays",
+			"settings.history.reflogRetentionDays.desc",
+			"settings.history.unit.steps",
+			"settings.history.unit.days",
+			"settings.history.group.current",
+			"settings.history.currentStats",
+			"settings.history.currentStats.value",
+			"settings.history.currentStats.none",
+			"settings.history.quickActions",
+			"settings.history.quickActions.desc",
+			"history.compaction.banner.steps",
+			"history.compaction.banner.size",
+			"history.compaction.banner.both",
+			"history.compaction.banner.dismiss",
+			"history.compaction.action.repack",
+			"history.compaction.action.prune",
+			"history.compaction.action.squash",
+			"history.compaction.action.shallowSave",
+			"history.compaction.action.settings",
+			"history.compaction.done.repack",
+			"history.compaction.done.prune",
+			"history.compaction.done.squash",
+			"history.compaction.done.shallowSave",
+			"history.compaction.failed",
+		)
+		assertEquals(emptyList(), missingMessages(requiredKeys))
+		for (bundle in MESSAGE_BUNDLES) {
+			val props = messageBundle(bundle)
+			for (key in requiredKeys) {
+				assertTrue(!props.getProperty(key).isNullOrBlank(), "$bundle missing or blank key: $key")
+			}
+		}
+	}
+
+	@Test
+	fun newUiComponentsRespectDccThemeAndModalRules() {
+		val files = listOf(
+			Path.of("src/main/kotlin/io/github/psd2live/ui/components/LegacyProjectMigrationDialog.kt"),
+			Path.of("src/main/kotlin/io/github/psd2live/ui/components/SettingsProjectHistorySection.kt"),
+			Path.of("src/main/kotlin/io/github/psd2live/ui/components/HistoryCompactionBanner.kt"),
+		)
+		val hardcodedColor = Regex("""Color\(\s*0x[0-9A-Fa-f]+""")
+		for (file in files) {
+			val text = file.readText()
+			assertNull(hardcodedColor.find(text), "${file.fileName} must use LocalToolColors instead of hardcoded Color(0x...)")
+			assertFalse(text.contains("●"), "${file.fileName} must not use decorative dots")
+		}
+		val dialogText = files[0].readText()
+		assertTrue(dialogText.contains("ModalDialogFrame("), "LegacyProjectMigrationDialog must use ModalDialogFrame")
+		assertTrue(dialogText.contains("onConfirm ="), "LegacyProjectMigrationDialog must support Enter via onConfirm")
+		val openCompatIdx = dialogText.indexOf("project.migration.openCompat")
+		val convertNowIdx = dialogText.indexOf("project.migration.convertNow")
+		assertTrue(openCompatIdx in 1 until convertNowIdx, "Primary action (Convert to v3 Now) must be last in footer")
+	}
+}

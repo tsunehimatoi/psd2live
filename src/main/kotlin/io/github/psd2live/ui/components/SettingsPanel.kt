@@ -129,6 +129,7 @@ internal fun SettingsPanel(topic: SettingsTopic, state: PSD2LiveState, viewModel
 				onPresetChange = viewModel::applyKeymapPreset,
 			)
 			SettingsTopic.FILES -> SettingsFilesSection(state, viewModel)
+			SettingsTopic.PROJECT_HISTORY -> SettingsProjectHistorySection(state, viewModel)
 			SettingsTopic.MCP -> SettingsMcpSection()
 			SettingsTopic.ASSET_BRIDGE -> SettingsAssetBridgeSection(viewModel)
             SettingsTopic.PLUGINS -> SettingsPluginsSection()
@@ -203,6 +204,11 @@ private fun SettingsTopicIcon(topic: SettingsTopic, tint: Color) {
 				line(5.6f, 11.0f, 12.4f, 11.0f, ICON_FINE)
 			}
 			SettingsTopic.FILES -> folder()
+			SettingsTopic.PROJECT_HISTORY -> {
+				shape(circlePath(9f, 9f, 6.2f))
+				line(9f, 5.2f, 9f, 9.2f, ICON_FINE)
+				line(9f, 9.2f, 12.2f, 11.0f, ICON_FINE)
+			}
 			SettingsTopic.MCP -> {
 				ring(5.0f, 9.0f, 2.2f); ring(13.0f, 5.0f, 2.2f); ring(13.0f, 13.0f, 2.2f)
 				line(7.0f, 8.0f, 11.0f, 6.0f, ICON_FINE)

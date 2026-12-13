@@ -427,6 +427,41 @@ object AppSettings {
 		}
 
 	private const val KEY_RECENT_FILES = "recent_files"
+	private const val KEY_HISTORY_COMPACTION_ENABLED = "history_compaction_enabled"
+	private const val KEY_HISTORY_STEP_THRESHOLD = "history_step_threshold"
+	private const val KEY_HISTORY_SIZE_THRESHOLD_MB = "history_size_threshold_mb"
+	private const val KEY_HISTORY_HOT_KEEP_STEPS = "history_hot_keep_steps"
+	private const val KEY_HISTORY_REFLOG_RETENTION_DAYS = "history_reflog_retention_days"
+
+	private val historyCompactionState = kotlinx.coroutines.flow.MutableStateFlow(readHistoryCompaction())
+
+	private fun readHistoryCompaction(): HistoryCompactionPreferences = runCatching {
+		HistoryCompactionPreferences(
+			historyCompactionEnabled = preferences.getBoolean(KEY_HISTORY_COMPACTION_ENABLED, true),
+			historyStepThreshold = preferences.getInt(KEY_HISTORY_STEP_THRESHOLD, HistoryCompactionPreferences.DEFAULT_STEP_THRESHOLD),
+			historySizeThresholdMb = preferences.getInt(KEY_HISTORY_SIZE_THRESHOLD_MB, HistoryCompactionPreferences.DEFAULT_SIZE_THRESHOLD_MB),
+			historyHotKeepSteps = preferences.getInt(KEY_HISTORY_HOT_KEEP_STEPS, HistoryCompactionPreferences.DEFAULT_HOT_KEEP_STEPS),
+			historyReflogRetentionDays = preferences.getInt(KEY_HISTORY_REFLOG_RETENTION_DAYS, HistoryCompactionPreferences.DEFAULT_REFLOG_RETENTION_DAYS),
+		).normalized()
+	}.getOrDefault(HistoryCompactionPreferences())
+
+	/** Thresholds and retention policy for non-blocking history compaction prompts. */
+	val historyCompactionFlow: kotlinx.coroutines.flow.StateFlow<HistoryCompactionPreferences> get() = historyCompactionState
+
+	var historyCompaction: HistoryCompactionPreferences
+		get() = historyCompactionState.value
+		set(value) {
+			val normalized = value.normalized()
+			historyCompactionState.value = normalized
+			runCatching {
+				preferences.putBoolean(KEY_HISTORY_COMPACTION_ENABLED, normalized.historyCompactionEnabled)
+				preferences.putInt(KEY_HISTORY_STEP_THRESHOLD, normalized.historyStepThreshold)
+				preferences.putInt(KEY_HISTORY_SIZE_THRESHOLD_MB, normalized.historySizeThresholdMb)
+				preferences.putInt(KEY_HISTORY_HOT_KEEP_STEPS, normalized.historyHotKeepSteps)
+				preferences.putInt(KEY_HISTORY_REFLOG_RETENTION_DAYS, normalized.historyReflogRetentionDays)
+				preferences.flush()
+			}
+		}
 
 	/** Shows the step-by-step import guide when opening a PSD. */
 	var showPsdImportGuide: Boolean
@@ -673,6 +708,12 @@ object AppSettings {
 			preferences.remove("workspace_tab_rail_expanded")
 			workspaceTabRailExpandedState.value = true
 			preferences.remove(KEY_PSD_IMPORT_MODE)
+			preferences.remove(KEY_HISTORY_COMPACTION_ENABLED)
+			preferences.remove(KEY_HISTORY_STEP_THRESHOLD)
+			preferences.remove(KEY_HISTORY_SIZE_THRESHOLD_MB)
+			preferences.remove(KEY_HISTORY_HOT_KEEP_STEPS)
+			preferences.remove(KEY_HISTORY_REFLOG_RETENTION_DAYS)
+			historyCompactionState.value = HistoryCompactionPreferences()
 			// Enumerated by prefix so there is no action-name list to keep up to date.
 			preferences.keys().filter { it.startsWith(KEYMAP_PREFIX) }.forEach { preferences.remove(it) }
 			preferences.flush()

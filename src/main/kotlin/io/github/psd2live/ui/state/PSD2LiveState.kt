@@ -467,6 +467,14 @@ data class PSD2LiveState(
     val projectSaveError: String? = null,
     val recoveryPersistence: io.github.psd2live.application.WorkspacePersistenceState? = null,
     val showProjectLocationDialog: Boolean = false,
+    /** Open-time prompt shown when opening a legacy v1 or v2 `.psd2live` project. */
+    val legacyMigrationPrompt: LegacyMigrationPromptState? = null,
+    /** Estimated history/project archive size in bytes used to evaluate compaction thresholds. */
+    val projectHistorySizeBytes: Long = 0L,
+    /** The open generation for which the user dismissed the non-blocking compaction banner. */
+    val historyCompactionBannerDismissedGeneration: Long = -1L,
+    /** Whether a background history compaction action (repack/prune/squash/shallow save) is running. */
+    val historyCompactionBusy: Boolean = false,
     val showExportDialog: Boolean = false,
     val showExportPsdDialog: Boolean = false,
     val svgResolutionMaterialId: String? = null,

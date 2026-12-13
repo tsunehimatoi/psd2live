@@ -2651,12 +2651,30 @@ class PSD2LiveViewModel : AutoCloseable {
 
     private var openingProjectJob: Job? = null
 
+    /** Pluggable bridge for detecting and converting legacy v1/v2 `.psd2live` projects to v3. */
+    var legacyMigrationBridge: LegacyProjectMigrationBridge = DefaultLegacyProjectMigrationBridge
+
+    /** Pluggable bridge for non-blocking history compaction actions (repack/prune/squash/shallow save). */
+    var historyCompactionBridge: HistoryCompactionActionBridge = DefaultHistoryCompactionActionBridge
+
     fun openProject(path: Path) {
         if (openingProjectJob?.isActive == true) return
         withSavedChanges {
             if (openingProjectJob?.isActive == true) return@withSavedChanges
             openingProjectJob = scope.launch {
                 try {
+                    val legacyVersion = withContext(Dispatchers.IO) { legacyMigrationBridge.detectLegacyVersion(path) }
+                    if (legacyVersion != null) {
+                        updateState {
+                            it.copy(
+                                legacyMigrationPrompt = LegacyMigrationPromptState(
+                                    file = path.toAbsolutePath().normalize(),
+                                    detectedVersion = legacyVersion,
+                                ),
+                            )
+                        }
+                        return@launch
+                    }
                     val generation = _state.value.projectOpenGeneration
                     openProjectNow(path, discardUnsaved = true)
                     if (_state.value.projectOpenGeneration != generation) leaveStartPage()
@@ -2666,6 +2684,137 @@ class PSD2LiveViewModel : AutoCloseable {
                     updateState { it.copy(errorMessage = failure.message) }
                 } finally {
                     if (openingProjectJob === coroutineContext[Job]) openingProjectJob = null
+                }
+            }
+        }
+    }
+
+    fun dismissLegacyMigrationPrompt() {
+        val prompt = _state.value.legacyMigrationPrompt ?: return
+        if (prompt.inProgress) return
+        updateState { it.copy(legacyMigrationPrompt = null) }
+    }
+
+    fun openLegacyProjectInCompatibilityMode() {
+        val prompt = _state.value.legacyMigrationPrompt ?: return
+        if (prompt.inProgress || openingProjectJob?.isActive == true) return
+        updateState { it.copy(legacyMigrationPrompt = null) }
+        openingProjectJob = scope.launch {
+            try {
+                val generation = _state.value.projectOpenGeneration
+                openProjectNow(prompt.file, discardUnsaved = true)
+                if (_state.value.projectOpenGeneration != generation) leaveStartPage()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                updateState { it.copy(errorMessage = failure.message) }
+            } finally {
+                if (openingProjectJob === coroutineContext[Job]) openingProjectJob = null
+            }
+        }
+    }
+
+    fun convertAndOpenLegacyProject(keepBackup: Boolean) {
+        val prompt = _state.value.legacyMigrationPrompt ?: return
+        if (prompt.inProgress || openingProjectJob?.isActive == true) return
+        openingProjectJob = scope.launch {
+            updateState {
+                it.copy(
+                    legacyMigrationPrompt = prompt.copy(
+                        inProgress = true,
+                        progress = 0f,
+                        errorMessage = null,
+                    ),
+                )
+            }
+            try {
+                val migrated = withContext(Dispatchers.IO) {
+                    legacyMigrationBridge.migrateToV3(prompt.file, keepBackup) { fraction ->
+                        updateState { current ->
+                            val active = current.legacyMigrationPrompt ?: return@updateState current
+                            current.copy(legacyMigrationPrompt = active.copy(progress = fraction.coerceIn(0f, 1f)))
+                        }
+                    }
+                }
+                updateState { it.copy(legacyMigrationPrompt = null) }
+                val generation = _state.value.projectOpenGeneration
+                openProjectNow(migrated.targetFile, discardUnsaved = true)
+                if (_state.value.projectOpenGeneration != generation) {
+                    leaveStartPage()
+                    val statusMsg = if (migrated.backupFile != null) {
+                        tr("project.migration.doneWithBackup", migrated.backupFile.fileName?.toString().orEmpty())
+                    } else {
+                        tr("project.migration.doneCleaned")
+                    }
+                    updateState { it.copy(statusText = statusMsg).withLog(statusMsg, tag = "Project") }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                updateState { current ->
+                    val active = current.legacyMigrationPrompt ?: prompt
+                    current.copy(
+                        legacyMigrationPrompt = active.copy(
+                            inProgress = false,
+                            errorMessage = failure.message ?: failure::class.simpleName.orEmpty(),
+                        ),
+                    )
+                }
+            } finally {
+                if (openingProjectJob === coroutineContext[Job]) openingProjectJob = null
+            }
+        }
+    }
+
+    fun dismissHistoryCompactionBanner() {
+        updateState { it.copy(historyCompactionBannerDismissedGeneration = it.projectOpenGeneration) }
+    }
+
+    fun triggerHistoryCompaction(action: HistoryCompactionAction, shallowTargetPath: Path? = null) {
+        if (_state.value.historyCompactionBusy) return
+        val projectFile = _state.value.projectFile?.let(Path::of)
+        scope.launch {
+            updateState { it.copy(historyCompactionBusy = true) }
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    when (action) {
+                        HistoryCompactionAction.REPACK -> historyCompactionBridge.repack(projectFile)
+                        HistoryCompactionAction.PRUNE_BRANCHES -> historyCompactionBridge.pruneUnusedBranches()
+                        HistoryCompactionAction.SQUASH_COLD ->
+                            historyCompactionBridge.squashColdHistory(AppSettings.historyCompaction.historyHotKeepSteps)
+                        HistoryCompactionAction.SHALLOW_SAVE -> {
+                            val target = requireNotNull(shallowTargetPath) { "Shallow save target path is required" }
+                            historyCompactionBridge.saveShallowCopy(target)
+                        }
+                    }
+                }
+                val refreshedSize = withContext(Dispatchers.IO) {
+                    historyCompactionBridge.inspectHistorySizeBytes(projectFile)
+                }
+                val feedback = result.message.ifBlank {
+                    when (action) {
+                        HistoryCompactionAction.REPACK -> tr("history.compaction.done.repack")
+                        HistoryCompactionAction.PRUNE_BRANCHES -> tr("history.compaction.done.prune")
+                        HistoryCompactionAction.SQUASH_COLD -> tr("history.compaction.done.squash")
+                        HistoryCompactionAction.SHALLOW_SAVE -> tr("history.compaction.done.shallowSave")
+                    }
+                }
+                updateState {
+                    it.copy(
+                        historyCompactionBusy = false,
+                        projectHistorySizeBytes = refreshedSize,
+                        statusText = feedback,
+                    ).withLog(feedback, tag = "History")
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                val message = tr("history.compaction.failed", failure.message ?: failure::class.simpleName.orEmpty())
+                updateState {
+                    it.copy(
+                        historyCompactionBusy = false,
+                        statusText = message,
+                    ).withLog(message, level = LogLevel.WARNING, tag = "History")
                 }
             }
         }
@@ -2692,6 +2841,9 @@ class PSD2LiveViewModel : AutoCloseable {
         state.projectFile?.let(AppSettings::rememberRecentFile)
         replaceState(state.copy(
             projectDirty = dirty, recoveryPersistence = null,
+            legacyMigrationPrompt = null,
+            historyCompactionBusy = false,
+            projectHistorySizeBytes = historyCompactionBridge.inspectHistorySizeBytes(state.projectFile?.let(Path::of)),
             projectOpenGeneration = _state.value.projectOpenGeneration + 1,
             recentFiles = AppSettings.recentFiles(),
         ))

@@ -770,6 +770,8 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 						onRevealFile = ::openFolder,
 						filesDragging = isDraggingOver,
 					)
+					// Non-blocking history compaction strip when open project exceeds configured thresholds.
+					io.github.psd2live.ui.components.HistoryCompactionBanner(state, viewModel, window)
 					// Selection / tool hint bar ("已选 N 个对象 / M 个控制点 · …")
 					if (task == null) {
 						// The bar shows no pose: a dragged slider or a playing preview leaves it (and its tooltip area, whose
@@ -852,6 +854,14 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 		}
 
 		io.github.psd2live.ui.components.ProjectLocationDialog(state, viewModel, window)
+		state.legacyMigrationPrompt?.let { prompt ->
+			io.github.psd2live.ui.components.LegacyProjectMigrationDialog(
+				prompt = prompt,
+				onConvertToV3 = viewModel::convertAndOpenLegacyProject,
+				onOpenCompatibility = viewModel::openLegacyProjectInCompatibilityMode,
+				onCancel = viewModel::dismissLegacyMigrationPrompt,
+			)
+		}
 		ExportDialog(
 			state = state,
 			viewModel = viewModel,

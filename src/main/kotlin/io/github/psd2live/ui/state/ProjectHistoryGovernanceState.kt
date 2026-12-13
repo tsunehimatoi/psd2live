@@ -1,0 +1,194 @@
+package io.github.psd2live.ui.state
+
+import androidx.compose.runtime.Immutable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.zip.ZipFile
+
+/**
+ * User-configurable history compaction thresholds and retention policy (Settings -> Project & History).
+ * Field names and defaults mirror `io.github.psd2live.document.HistoryCompactionSettings`.
+ */
+@Immutable
+data class HistoryCompactionPreferences(
+	val historyCompactionEnabled: Boolean = true,
+	val historyStepThreshold: Int = DEFAULT_STEP_THRESHOLD,
+	val historySizeThresholdMb: Int = DEFAULT_SIZE_THRESHOLD_MB,
+	val historyHotKeepSteps: Int = DEFAULT_HOT_KEEP_STEPS,
+	val historyReflogRetentionDays: Int = DEFAULT_REFLOG_RETENTION_DAYS,
+) {
+	fun normalized(): HistoryCompactionPreferences = copy(
+		historyStepThreshold = historyStepThreshold.coerceIn(0, MAX_STEP_THRESHOLD),
+		historySizeThresholdMb = historySizeThresholdMb.coerceIn(0, MAX_SIZE_THRESHOLD_MB),
+		historyHotKeepSteps = historyHotKeepSteps.coerceIn(MIN_HOT_KEEP_STEPS, MAX_HOT_KEEP_STEPS),
+		historyReflogRetentionDays = historyReflogRetentionDays.coerceIn(0, MAX_REFLOG_RETENTION_DAYS),
+	)
+
+	/**
+	 * Evaluates whether the open project's history exceeds configured step or size thresholds.
+	 * Returns null when compaction reminders are disabled or neither threshold is exceeded.
+	 */
+	fun evaluate(nodeCount: Int, estimatedSizeBytes: Long): HistoryCompactionAlert? {
+		if (!historyCompactionEnabled) return null
+		val safeNodes = nodeCount.coerceAtLeast(0)
+		val safeBytes = estimatedSizeBytes.coerceAtLeast(0L)
+		val exceedsSteps = historyStepThreshold > 0 && safeNodes >= historyStepThreshold
+		val thresholdBytes = historySizeThresholdMb.toLong() * BYTES_PER_MB
+		val exceedsSize = historySizeThresholdMb > 0 && safeBytes >= thresholdBytes
+		if (!exceedsSteps && !exceedsSize) return null
+		return HistoryCompactionAlert(
+			nodeCount = safeNodes,
+			estimatedSizeBytes = safeBytes,
+			exceedsSteps = exceedsSteps,
+			exceedsSize = exceedsSize,
+			preferences = this,
+		)
+	}
+
+	companion object {
+		const val DEFAULT_STEP_THRESHOLD = 500
+		const val DEFAULT_SIZE_THRESHOLD_MB = 200
+		const val DEFAULT_HOT_KEEP_STEPS = 200
+		const val DEFAULT_REFLOG_RETENTION_DAYS = 30
+
+		const val MAX_STEP_THRESHOLD = 100_000
+		const val MAX_SIZE_THRESHOLD_MB = 100_000
+		const val MIN_HOT_KEEP_STEPS = 1
+		const val MAX_HOT_KEEP_STEPS = 50_000
+		const val MAX_REFLOG_RETENTION_DAYS = 3650
+		const val BYTES_PER_MB = 1024L * 1024L
+	}
+}
+
+/** Non-blocking threshold alert evaluated for the currently open project. */
+@Immutable
+data class HistoryCompactionAlert(
+	val nodeCount: Int,
+	val estimatedSizeBytes: Long,
+	val exceedsSteps: Boolean,
+	val exceedsSize: Boolean,
+	val preferences: HistoryCompactionPreferences,
+) {
+	val estimatedSizeMb: Double get() = estimatedSizeBytes.toDouble() / HistoryCompactionPreferences.BYTES_PER_MB
+}
+
+/** Compaction actions offered by the non-blocking compaction strip and Settings -> Project & History. */
+enum class HistoryCompactionAction {
+	REPACK,
+	PRUNE_BRANCHES,
+	SQUASH_COLD,
+	SHALLOW_SAVE,
+}
+
+data class HistoryCompactionActionResult(
+	val action: HistoryCompactionAction,
+	val message: String,
+	val reclaimedBytes: Long = 0L,
+)
+
+/**
+ * UI-to-backend bridge for history compaction operations.
+ * Post-merge, this connects directly to `ProjectRepository.repack/gc/saveShallow` and `WorkspaceHost` Git history ops.
+ */
+interface HistoryCompactionActionBridge {
+	fun inspectHistorySizeBytes(projectFile: Path?): Long =
+		projectFile?.let { runCatching { if (Files.isRegularFile(it)) Files.size(it) else 0L }.getOrDefault(0L) } ?: 0L
+
+	suspend fun repack(projectFile: Path?): HistoryCompactionActionResult
+	suspend fun pruneUnusedBranches(): HistoryCompactionActionResult
+	suspend fun squashColdHistory(hotKeepSteps: Int): HistoryCompactionActionResult
+	suspend fun saveShallowCopy(targetPath: Path): HistoryCompactionActionResult
+}
+
+internal object DefaultHistoryCompactionActionBridge : HistoryCompactionActionBridge {
+	override suspend fun repack(projectFile: Path?): HistoryCompactionActionResult =
+		HistoryCompactionActionResult(HistoryCompactionAction.REPACK, "")
+
+	override suspend fun pruneUnusedBranches(): HistoryCompactionActionResult =
+		HistoryCompactionActionResult(HistoryCompactionAction.PRUNE_BRANCHES, "")
+
+	override suspend fun squashColdHistory(hotKeepSteps: Int): HistoryCompactionActionResult =
+		HistoryCompactionActionResult(HistoryCompactionAction.SQUASH_COLD, "")
+
+	override suspend fun saveShallowCopy(targetPath: Path): HistoryCompactionActionResult =
+		HistoryCompactionActionResult(HistoryCompactionAction.SHALLOW_SAVE, targetPath.fileName?.toString().orEmpty())
+}
+
+/** State for the open-time legacy v1/v2 project migration dialog. */
+@Immutable
+data class LegacyMigrationPromptState(
+	val file: Path,
+	val detectedVersion: Int,
+	val inProgress: Boolean = false,
+	val progress: Float = 0f,
+	val errorMessage: String? = null,
+) {
+	val fileName: String get() = file.fileName?.toString() ?: file.toString()
+
+	val backupFileName: String
+		get() {
+			val name = fileName
+			val suffix = ".psd2live"
+			val stem = if (name.endsWith(suffix, ignoreCase = true)) name.dropLast(suffix.length) else name
+			return "$stem.v$detectedVersion$suffix"
+		}
+}
+
+data class LegacyMigrationActionResult(
+	val targetFile: Path,
+	val backupFile: Path? = null,
+	val migratedRevisionCount: Int = 0,
+)
+
+/**
+ * UI-to-storage bridge for open-time legacy project format detection and v3 conversion.
+ * Post-merge, this delegates directly to `ProjectFormatDetector.detect` and `LegacyProjectMigrator.migrate`.
+ */
+interface LegacyProjectMigrationBridge {
+	/** Returns 1 or 2 when [file] is a legacy v1/v2 `.psd2live` archive; null for v3+ or non-project files. */
+	fun detectLegacyVersion(file: Path): Int?
+
+	/** Converts [file] to v3 in place (with backup or verified cleanup according to [keepBackup]). */
+	suspend fun migrateToV3(
+		file: Path,
+		keepBackup: Boolean,
+		onProgress: (Float) -> Unit = {},
+	): LegacyMigrationActionResult
+}
+
+internal object DefaultLegacyProjectMigrationBridge : LegacyProjectMigrationBridge {
+	private val json = Json { ignoreUnknownKeys = true }
+
+	override fun detectLegacyVersion(file: Path): Int? {
+		if (!Files.isRegularFile(file)) return null
+		return runCatching {
+			ZipFile(file.toFile()).use { zip ->
+				val entry = zip.getEntry("manifest.json") ?: return null
+				val text = zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() }
+				parseLegacyVersionFromManifest(text)
+			}
+		}.getOrNull()
+	}
+
+	internal fun parseLegacyVersionFromManifest(manifestJson: String): Int? {
+		val root = runCatching { json.parseToJsonElement(manifestJson).jsonObject }.getOrNull() ?: return null
+		val containerVersion = root["containerVersion"]?.jsonPrimitive?.intOrNull
+		if (containerVersion != null) {
+			return containerVersion.takeIf { it in 1..2 }
+		}
+		val legacyVersion = root["version"]?.jsonPrimitive?.intOrNull ?: return null
+		return legacyVersion.takeIf { it in 1..2 }
+	}
+
+	override suspend fun migrateToV3(
+		file: Path,
+		keepBackup: Boolean,
+		onProgress: (Float) -> Unit,
+	): LegacyMigrationActionResult {
+		error("Project v3 migrator backend is not attached")
+	}
+}
