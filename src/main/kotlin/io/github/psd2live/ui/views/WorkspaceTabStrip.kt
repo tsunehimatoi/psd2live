@@ -78,12 +78,15 @@ import io.github.psd2live.ui.components.AppMenuHeader
 import io.github.psd2live.ui.components.AppMenuItem
 import io.github.psd2live.ui.components.AppMenuSeparator
 import io.github.psd2live.ui.components.IconClose
+import io.github.psd2live.ui.components.IconFolder
 import io.github.psd2live.ui.state.AppPage
 import io.github.psd2live.ui.state.CanvasMode
 import io.github.psd2live.ui.state.pageOfModule
 import io.github.psd2live.ui.state.EditorWorkspace
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
+import io.github.psd2live.ui.state.ShortcutAction
+import io.github.psd2live.ui.state.StartSection
 import io.github.psd2live.ui.state.TextureEnhanceStage
 import io.github.psd2live.ui.state.WorkspacePreset
 import io.github.psd2live.ui.state.displayName
@@ -93,6 +96,7 @@ import io.github.psd2live.ui.theme.Motion
 import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.ui.theme.handCursor
 import io.github.psd2live.ui.theme.selectOrOpen
+import io.github.psd2live.ui.views.texture.BarTooltip
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -215,24 +219,85 @@ fun WorkspaceStrip(
 		}
 	}
 
+	val hasOpenModel = state.previewModel != null
+	val activeAppSection = viewModel.activeAppSection
+	val workflowPages = viewModel.openWorkflowPages
+	val workflowEntries = remember { AppPage.entries.filter { it != AppPage.START } }
+
 	Row(
 		modifier = modifier.fillMaxHeight(),
 		verticalAlignment = Alignment.CenterVertically,
 	) {
+		StripHomeButton(
+			isActive = activeAppSection == StartSection.RECENT,
+			onClick = { viewModel.toggleStartSection(StartSection.RECENT) },
+		)
 		Row(
 			modifier = Modifier
 				.weight(1f)
 				.fillMaxHeight()
-				// The first tab lines up with the panels' edge below it.
 				.horizontalScroll(rememberScrollState()),
 			verticalAlignment = Alignment.CenterVertically,
 			horizontalArrangement = Arrangement.spacedBy(chipSpacing),
 		) {
-			// A page's tab lives while the page is open: the start page's folds away once a project takes over, help's
-			// and settings' when closed, and each opens out again when its page is asked for.
-			AppPage.entries.forEach { page ->
+			if (hasOpenModel) {
+				Box(Modifier.padding(horizontal = 3.dp).width(1.dp).height(14.dp).background(LocalToolColors.current.divider))
+				val pageShown = activePage != null
+				state.workspaces.forEachIndexed { index, item ->
+					// Keyed by workspace, so a swap moves the dragged chip's gesture along with it instead of
+					// handing its slot to the neighbour, which restarted the gesture and ended the drag.
+					key(item.id) {
+						val dragging = draggingId == item.id
+						WorkspaceChip(
+							workspace = item,
+							isActive = !pageShown && item.id == state.activeWorkspaceId,
+							canClose = state.workspaces.size > 1,
+							canCloseRight = index < state.workspaces.lastIndex,
+							onSelect = { viewModel.setActiveWorkspace(item.id) },
+							onClose = { viewModel.closeWorkspace(item.id) },
+							onCloseOthers = { viewModel.closeOtherWorkspaces(item.id) },
+							onCloseRight = { viewModel.closeWorkspacesToRight(item.id) },
+							onRename = { viewModel.renameWorkspace(item.id, it) },
+							onDuplicate = { viewModel.duplicateWorkspace(item.id) },
+							onDragStart = {
+								val slot = chipBounds[item.id]?.first ?: 0f
+								// Picked up mid-slide, the chip starts from where it is drawn.
+								dragPointerLeft = slot + slide(item.id).value
+								dragLeft = dragPointerLeft
+								settlingId = null
+								draggingId = item.id
+							},
+							onDrag = { dragChip(item.id, it) },
+							onDragEnd = { endDrag(item.id) },
+							modifier = Modifier
+								.onGloballyPositioned { chipBounds[item.id] = it.positionInParent().x to it.size.width.toFloat() }
+								.zIndex(if (dragging || settlingId == item.id) 1f else 0f)
+								.graphicsLayer {
+									translationX = if (dragging) dragLeft - (chipBounds[item.id]?.first ?: dragLeft) else slide(item.id).value
+								},
+						)
+						DisposableEffect(Unit) {
+							onDispose {
+								chipBounds.remove(item.id)
+								chipSlides.remove(item.id)
+							}
+						}
+					}
+				}
+				NewWorkspaceButton(onCreate = { viewModel.addWorkspace(it) })
+			}
+			androidx.compose.animation.AnimatedVisibility(
+				visible = workflowPages.isNotEmpty(),
+				enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(Motion.Fade, delayMillis = Motion.Instant)) +
+					androidx.compose.animation.expandHorizontally(androidx.compose.animation.core.tween(Motion.Expand), expandFrom = Alignment.Start),
+				exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(Motion.Instant)) +
+					androidx.compose.animation.shrinkHorizontally(androidx.compose.animation.core.tween(Motion.Expand), shrinkTowards = Alignment.Start),
+			) {
+				Box(Modifier.padding(horizontal = 3.dp).width(1.dp).height(14.dp).background(LocalToolColors.current.divider))
+			}
+			workflowEntries.forEach { page ->
 				androidx.compose.animation.AnimatedVisibility(
-					visible = page in viewModel.openPages,
+					visible = page in workflowPages,
 					enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(Motion.Fade, delayMillis = Motion.Instant)) +
 						androidx.compose.animation.expandHorizontally(androidx.compose.animation.core.tween(Motion.Expand), expandFrom = Alignment.Start),
 					exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(Motion.Instant)) +
@@ -243,79 +308,127 @@ fun WorkspaceStrip(
 						isActive = activePage == page,
 						progress = if (page == AppPage.TEXTURE_ENHANCE) enhanceProgress else null,
 						onSelect = { viewModel.showPage(page) },
-						onClose = if (page == AppPage.START) null else ({ viewModel.closePage(page) }),
+						onClose = { viewModel.closePage(page) },
 					)
 				}
 			}
-			// Keeps the pages apart from the workspaces, which can be reordered among themselves.
-			// It folds with the last page's tab, so the workspaces glide over together instead of jumping at the end.
-			androidx.compose.animation.AnimatedVisibility(
-				visible = viewModel.openPages.isNotEmpty(),
-				enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(Motion.Fade, delayMillis = Motion.Instant)) +
-					androidx.compose.animation.expandHorizontally(androidx.compose.animation.core.tween(Motion.Expand), expandFrom = Alignment.Start),
-				exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(Motion.Instant)) +
-					androidx.compose.animation.shrinkHorizontally(androidx.compose.animation.core.tween(Motion.Expand), shrinkTowards = Alignment.Start),
-			) {
-				Box(Modifier.padding(horizontal = 2.dp).width(1.dp).height(14.dp).background(LocalToolColors.current.divider))
-			}
-			val pageShown = activePage != null
-			state.workspaces.forEachIndexed { index, item ->
-				// Keyed by workspace, so a swap moves the dragged chip's gesture along with it instead of
-				// handing its slot to the neighbour, which restarted the gesture and ended the drag.
-				key(item.id) {
-					val dragging = draggingId == item.id
-					WorkspaceChip(
-						workspace = item,
-						isActive = !pageShown && item.id == state.activeWorkspaceId,
-						canClose = state.workspaces.size > 1,
-						canCloseRight = index < state.workspaces.lastIndex,
-						onSelect = { viewModel.setActiveWorkspace(item.id) },
-						onClose = { viewModel.closeWorkspace(item.id) },
-						onCloseOthers = { viewModel.closeOtherWorkspaces(item.id) },
-						onCloseRight = { viewModel.closeWorkspacesToRight(item.id) },
-						onRename = { viewModel.renameWorkspace(item.id, it) },
-						onDuplicate = { viewModel.duplicateWorkspace(item.id) },
-						onDragStart = {
-							val slot = chipBounds[item.id]?.first ?: 0f
-							// Picked up mid-slide, the chip starts from where it is drawn.
-							dragPointerLeft = slot + slide(item.id).value
-							dragLeft = dragPointerLeft
-							settlingId = null
-							draggingId = item.id
-						},
-						onDrag = { dragChip(item.id, it) },
-						onDragEnd = { endDrag(item.id) },
-						modifier = Modifier
-							.onGloballyPositioned { chipBounds[item.id] = it.positionInParent().x to it.size.width.toFloat() }
-							.zIndex(if (dragging || settlingId == item.id) 1f else 0f)
-							.graphicsLayer {
-								translationX = if (dragging) dragLeft - (chipBounds[item.id]?.first ?: dragLeft) else slide(item.id).value
-							},
-					)
-					DisposableEffect(Unit) {
-						onDispose {
-							chipBounds.remove(item.id)
-							chipSlides.remove(item.id)
-						}
-					}
-				}
-			}
-			NewWorkspaceButton(onCreate = { viewModel.addWorkspace(it) })
 		}
 
-		Box {
-			TabStripButton(label = "${tr("workspace.windows")} \u25BE") { showWindowMenu = true }
-			TabStripDropdown(expanded = showWindowMenu, onDismissRequest = { showWindowMenu = false }) {
-				WindowModulesMenuContent(
-					state = state,
-					viewModel = viewModel,
-					layoutModules = layoutModules,
-					onResetLayout = onResetLayout,
-					onDismiss = { showWindowMenu = false },
-				)
+		if (hasOpenModel && activePage == null) {
+			Box {
+				TabStripButton(label = "${tr("workspace.windows")} \u25BE") { showWindowMenu = true }
+				TabStripDropdown(expanded = showWindowMenu, onDismissRequest = { showWindowMenu = false }) {
+					WindowModulesMenuContent(
+						state = state,
+						viewModel = viewModel,
+						layoutModules = layoutModules,
+						onResetLayout = onResetLayout,
+						onDismiss = { showWindowMenu = false },
+					)
+				}
 			}
+			Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(14.dp).background(LocalToolColors.current.divider))
 		}
+		StripSystemActions(
+			activeSection = activeAppSection,
+			settingsShortcut = state.keymap.labelFor(ShortcutAction.OPEN_SETTINGS),
+			onSelectSection = { viewModel.toggleStartSection(it) },
+		)
 		Spacer(Modifier.width(2.dp))
+	}
+}
+
+@Composable
+private fun StripHomeButton(
+	isActive: Boolean,
+	onClick: () -> Unit,
+) {
+	val colors = LocalToolColors.current
+	val typography = LocalToolTypography.current
+	val interactionSource = remember { MutableInteractionSource() }
+	val isHovered by interactionSource.collectIsHoveredAsState()
+	val tint = if (isActive) colors.accent else if (isHovered) colors.textPrimary else colors.textMuted
+	Box(
+		modifier = Modifier
+			.height(22.dp)
+			.clip(RoundedCornerShape(Corners.Control))
+			.background(when {
+				isActive -> colors.controlBackground
+				isHovered -> colors.controlHover.copy(alpha = 0.6f)
+				else -> Color.Transparent
+			})
+			.hoverable(interactionSource)
+			.handCursor()
+			.clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
+		contentAlignment = Alignment.Center,
+	) {
+		Row(
+			modifier = Modifier.padding(horizontal = 8.dp),
+			verticalAlignment = Alignment.CenterVertically,
+			horizontalArrangement = Arrangement.spacedBy(5.dp),
+		) {
+			IconFolder(Modifier.size(12.dp), tint)
+			Text(
+				text = tr("start.nav.recent"),
+				style = typography.body.copy(fontSize = 11.5.sp, fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal),
+				color = if (isActive || isHovered) colors.textPrimary else colors.textMuted,
+				maxLines = 1,
+			)
+		}
+	}
+}
+
+@Composable
+private fun StripSystemActions(
+	activeSection: StartSection?,
+	settingsShortcut: String?,
+	onSelectSection: (StartSection) -> Unit,
+) {
+	Row(
+		verticalAlignment = Alignment.CenterVertically,
+		horizontalArrangement = Arrangement.spacedBy(2.dp),
+	) {
+		StripSystemIconButton(
+			label = tr("page.settings"),
+			shortcut = settingsShortcut,
+			isActive = activeSection == StartSection.SETTINGS,
+			onClick = { onSelectSection(StartSection.SETTINGS) },
+		) { SettingsIcon(it, Modifier.size(15.dp)) }
+	}
+}
+
+@Composable
+private fun StripSystemIconButton(
+	label: String,
+	shortcut: String?,
+	isActive: Boolean,
+	onClick: () -> Unit,
+	icon: @Composable (Color) -> Unit,
+) {
+	val colors = LocalToolColors.current
+	val interaction = remember { MutableInteractionSource() }
+	val hovered by interaction.collectIsHoveredAsState()
+	val tip = buildString {
+		append(label)
+		if (!shortcut.isNullOrBlank()) append("  ($shortcut)")
+	}
+	val tint = if (isActive) colors.accent else if (hovered) colors.textPrimary else colors.textMuted
+	BarTooltip(tip) {
+		Box(
+			Modifier.size(22.dp)
+				.clip(RoundedCornerShape(Corners.Control))
+				.background(when {
+					isActive -> colors.controlBackground
+					hovered -> colors.controlHover.copy(alpha = 0.6f)
+					else -> Color.Transparent
+				})
+				.hoverable(interaction)
+				.clickable(interactionSource = interaction, indication = null, onClick = onClick)
+				.handCursor(),
+			contentAlignment = Alignment.Center,
+		) {
+			icon(tint)
+		}
 	}
 }
 

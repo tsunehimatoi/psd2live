@@ -82,6 +82,8 @@ internal object MacShell {
 		var onToggleTheme: () -> Unit = {}
 		var onShowSettings: () -> Unit = {}
 		var onOpenHelp: () -> Unit = {}
+		var onOpenUpdates: () -> Unit = {}
+		var onCheckUpdates: () -> Unit = {}
 		var onShowHistory: () -> Unit = {}
 	}
 
@@ -111,6 +113,8 @@ internal object MacShell {
 		onToggleTheme: () -> Unit,
 		onShowSettings: () -> Unit,
 		onOpenHelp: () -> Unit,
+		onOpenUpdates: () -> Unit = {},
+		onCheckUpdates: () -> Unit = {},
 		onShowHistory: () -> Unit,
 	) {
 		DisposableEffect(window) {
@@ -141,6 +145,8 @@ internal object MacShell {
 			actions.onToggleTheme = onToggleTheme
 			actions.onShowSettings = onShowSettings
 			actions.onOpenHelp = onOpenHelp
+			actions.onOpenUpdates = onOpenUpdates
+			actions.onCheckUpdates = onCheckUpdates
 			actions.onShowHistory = onShowHistory
 			ScreenMenu.current?.update(isBusy, hasInput, recentFiles, darkTheme)
 		}
@@ -183,6 +189,8 @@ internal object MacShell {
 			))
 			bar.add(menu(tr("menu.help"),
 				item("help", tr("menu.help.open")) { actions.onOpenHelp() },
+				item("updates", tr("start.nav.updates")) { actions.onOpenUpdates() },
+				item("checkUpdates", tr("menu.help.checkUpdates")) { actions.onCheckUpdates() },
 				item("settings", tr("dialog.settings.title")) { actions.onShowSettings() },
 			))
 			window.jMenuBar = bar

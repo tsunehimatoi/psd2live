@@ -240,6 +240,10 @@ class PSD2LiveViewModel : AutoCloseable {
     /** The presets the next PSD import applies. */
     internal var startChoices by mutableStateOf(AppSettings.startChoices)
         private set
+    /** Status of the latest GitHub Releases update check triggered from Help. */
+    internal var updateCheckState by mutableStateOf<UpdateCheckState>(UpdateCheckState.Idle)
+        private set
+    private var updateCheckJob: Job? = null
 
     /**
      * A swing being authored on the canvas. [draft] keeps the targets as picked (meshes stay meshes until the
@@ -1483,6 +1487,15 @@ class PSD2LiveViewModel : AutoCloseable {
         resumeMeshSplits()
     }
 
+    /** Whether a model is currently loaded in the editor workspace. */
+    internal val hasOpenModel: Boolean get() = _state.value.previewModel != null
+
+    /** The active application-level destination (Projects / Updates / Help / Settings), or null when in a workspace or workflow page. */
+    internal val activeAppSection: StartSection? get() = if (activePage == AppPage.START) startSection else null
+
+    /** Currently open temporary workflow pages (such as PSD Guide or Texture Enhance), separate from app-level destinations. */
+    internal val openWorkflowPages: List<AppPage> get() = openPages.filter { it != AppPage.START }
+
     /** Shows the start page, on [section] when given. */
     internal fun showStartPage(section: StartSection? = null) {
         section?.let(::setStartSection)
@@ -1510,6 +1523,16 @@ class PSD2LiveViewModel : AutoCloseable {
         showStartPage(StartSection.HELP)
     }
 
+    /** Checks GitHub Releases for a newer version; optionally navigates to Help > About to display the status. */
+    internal fun checkForUpdates(openAbout: Boolean = false) {
+        if (openAbout) showHelp(HelpTab.ABOUT)
+        if (updateCheckJob?.isActive == true) return
+        updateCheckState = UpdateCheckState.Checking
+        updateCheckJob = scope.launch {
+            updateCheckState = GitHubReleaseChecker.checkLatest()
+        }
+    }
+
     internal fun setHelpTab(tab: HelpTab) {
         helpTab = tab
     }
@@ -1526,12 +1549,17 @@ class PSD2LiveViewModel : AutoCloseable {
         settingsTopic = topic
     }
 
-    /** Shows [section] on the start hub, or goes back to the workspace when it already shows: what its shortcut does. */
+    /** Shows [section], or returns to the workspace when it is already active and a model is open. */
     internal fun toggleStartSection(section: StartSection) {
-        if (activePage == AppPage.START && startSection == section) showWorkspace() else showStartPage(section)
+        if (activePage == AppPage.START && startSection == section) {
+            if (hasOpenModel) showWorkspace()
+            else if (section != StartSection.RECENT) setStartSection(StartSection.RECENT)
+        } else {
+            showStartPage(section)
+        }
     }
 
-    /** Closes [page]'s tab, showing the workspace if it was the page shown. */
+    /** Closes [page]'s tab, returning to the workspace if a model is open or to Projects otherwise. */
     internal fun closePage(page: AppPage) {
         if (page == AppPage.PSD_GUIDE) {
             if (!psdGuide.saving) {
@@ -1542,7 +1570,9 @@ class PSD2LiveViewModel : AutoCloseable {
         }
         if (page == AppPage.START && activePage == AppPage.START && startSection == StartSection.SETTINGS) endSettingsPage()
         openPages = openPages - page
-        if (activePage == page) activePage = null
+        if (activePage == page) {
+            if (hasOpenModel) activePage = null else showStartPage(StartSection.RECENT)
+        }
     }
 
     /** Back to the active workspace, every page keeping its tab. */

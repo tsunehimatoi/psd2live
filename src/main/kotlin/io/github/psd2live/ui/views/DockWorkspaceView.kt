@@ -581,22 +581,12 @@ private fun StartHubWorkspace(
     viewModel: PSD2LiveViewModel,
     actions: PageActions,
 ) {
-    val compact = viewModel.startSection == StartSection.HELP || viewModel.startSection == StartSection.SETTINGS
-    val railWidth by animateDpAsState(
-        targetValue = if (compact) 44.dp else 196.dp,
-        animationSpec = tween(Motion.Expand, easing = FastOutSlowInEasing),
-    )
-    Row(modifier) {
-        StartHubPanelFrame(null, Modifier.width(railWidth).fillMaxHeight()) {
-            StartNavPanel(state, viewModel, compact = compact)
-        }
-        Spacer(Modifier.width(Spacing.Gap))
-        Box(Modifier.weight(1f).fillMaxHeight()) {
-            if (compact) {
-                StartHubSplitContent(state, viewModel, actions, Modifier.fillMaxSize())
-            } else {
-                PageDock(AppPage.START, pageSession, Modifier.fillMaxSize(), mainWindow, state, viewModel, actions)
-            }
+    val splitContent = viewModel.startSection == StartSection.HELP || viewModel.startSection == StartSection.SETTINGS
+    Box(modifier) {
+        if (splitContent) {
+            StartHubSplitContent(state, viewModel, actions, Modifier.fillMaxSize())
+        } else {
+            PageDock(AppPage.START, pageSession, Modifier.fillMaxSize(), mainWindow, state, viewModel, actions)
         }
     }
 }

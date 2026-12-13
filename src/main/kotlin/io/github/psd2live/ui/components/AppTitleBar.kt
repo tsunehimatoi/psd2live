@@ -212,6 +212,10 @@ fun AppTitleBar(
 	onPrevTab: () -> Unit = {},
 	/** Opens the help page on the topic last read there. */
 	onOpenHelp: () -> Unit = {},
+	/** Opens the release notes / what's new page. */
+	onOpenUpdates: () -> Unit = {},
+	/** Checks GitHub Releases for a newer version. */
+	onCheckUpdates: () -> Unit = {},
 	tutorialMenuForce: String? = null,
 	tutorialHighlightTarget: TutorialTargetId? = null,
 	tutorialId: TutorialId? = null,
@@ -769,6 +773,17 @@ fun AppTitleBar(
 						onHover = { activeSubmenu = null },
 						onClick = { activeMenu = null; activeSubmenu = null; onOpenHelp() },
 					)
+					AppMenuItem(
+						text = tr("start.nav.updates"),
+						onHover = { activeSubmenu = null },
+						onClick = { activeMenu = null; activeSubmenu = null; onOpenUpdates() },
+					)
+					AppMenuItem(
+						text = tr("menu.help.checkUpdates"),
+						onHover = { activeSubmenu = null },
+						onClick = { activeMenu = null; activeSubmenu = null; onCheckUpdates() },
+					)
+					AppMenuSeparator()
 					AppSubmenuItem(
 						text = tr("menu.help.online"),
 						isOpen = activeSubmenu == "online",
@@ -897,14 +912,6 @@ fun AppTitleBar(
 			TitleBarThemeToggle(
 				darkTheme = darkTheme,
 				onClick = onToggleTheme,
-			)
-			TitleBarSettingsButton(
-				shown = settingsShown,
-				onClick = {
-					activeMenu = null
-					activeSubmenu = null
-					onShowSettings()
-				},
 			)
 
 			Spacer(modifier = Modifier.width(4.dp))

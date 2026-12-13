@@ -166,10 +166,25 @@ private fun rememberStartFiles(state: PSD2LiveState, selection: StartSelection):
 	return StartFiles(recent, selection)
 }
 
+/** Normalized path comparison helper for matching the currently open document against recent entries. */
+private fun sameFilePath(a: String?, b: String?): Boolean {
+	if (a.isNullOrBlank() || b.isNullOrBlank()) return false
+	return runCatching { File(a).canonicalFile == File(b).canonicalFile }.getOrElse { a == b }
+}
+
+/** The path of the currently open project/source if a model is loaded in the editor. */
+private fun activeOpenFilePath(state: PSD2LiveState): String? {
+	if (state.previewModel == null) return null
+	return state.projectFile?.takeIf { it.isNotBlank() } ?: state.inputPath.takeIf { it.isNotBlank() }
+}
+
 /** What the main panel's action does for the section shown; Enter does the same. */
-private fun startPrimary(section: StartSection, files: StartFiles, viewModel: PSD2LiveViewModel) {
+private fun startPrimary(section: StartSection, files: StartFiles, activePath: String?, viewModel: PSD2LiveViewModel) {
 	when (section) {
-		StartSection.RECENT -> files.selectedRecent?.let { viewModel.openRecentFile(it.path) }
+		StartSection.RECENT -> files.selectedRecent?.let { file ->
+			if (sameFilePath(file.path, activePath)) viewModel.showWorkspace()
+			else viewModel.openRecentFile(file.path)
+		}
 		StartSection.UPDATES, StartSection.HELP, StartSection.SETTINGS -> {}
 	}
 }
@@ -192,141 +207,6 @@ internal fun startDetailsTitle(section: StartSection) = when (section) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Panels
 // ---------------------------------------------------------------------------------------------------------------------
-
-/**
- * The start page's compact command & status rail: app version strip, active session return bar when a model is open,
- * Projects / Updates / Help / Settings navigation with keycap shortcuts, and a persistent environment summary footer.
- */
-@Composable
-internal fun StartNavPanel(state: PSD2LiveState, viewModel: PSD2LiveViewModel, compact: Boolean = false) {
-	val section = viewModel.startSection
-	val recent = rememberExistingRecentFiles(state.recentFiles)
-	val order = StartSection.entries
-	val helpShortcut = state.keymap.labelFor(ShortcutAction.OPEN_HELP)
-	val settingsShortcut = state.keymap.labelFor(ShortcutAction.OPEN_SETTINGS)
-
-	Column(Modifier.fillMaxSize()) {
-		StartBrandStrip(compact)
-		if (state.previewModel != null) {
-			ActiveSessionStrip(state, viewModel, compact)
-		}
-		Box(Modifier.weight(1f).fillMaxWidth()) {
-			PageNavList(
-				onStep = { step -> viewModel.setStartSection(order[(order.indexOf(section) + step).mod(order.size)]) },
-			) {
-				StartNavGroup(tr("start.nav.group.open"), compact)
-				StartNavEntry(
-					label = tr("start.nav.recent"),
-					selected = section == StartSection.RECENT,
-					trailing = recent?.size?.toString(),
-					compact = compact,
-					onClick = { viewModel.setStartSection(StartSection.RECENT) },
-				) { IconFolder(Modifier.size(13.dp), it) }
-
-				StartNavGroup(tr("start.nav.group.learn"), compact)
-				StartNavEntry(
-					label = tr("start.nav.updates"),
-					selected = section == StartSection.UPDATES,
-					compact = compact,
-					onClick = { viewModel.setStartSection(StartSection.UPDATES) },
-				) { UpdatesIcon(Modifier.size(13.dp), it) }
-				StartNavEntry(
-					label = tr("page.help"),
-					selected = section == StartSection.HELP,
-					compact = compact,
-					shortcut = helpShortcut,
-					onClick = { viewModel.setStartSection(StartSection.HELP) },
-				) { HelpSectionIcon(Modifier.size(13.dp), it) }
-				StartNavEntry(
-					label = tr("page.settings"),
-					selected = section == StartSection.SETTINGS,
-					compact = compact,
-					shortcut = settingsShortcut,
-					onClick = { viewModel.setStartSection(StartSection.SETTINGS) },
-				) { SettingsIcon(it, Modifier.size(13.dp)) }
-			}
-		}
-		StartEnvironmentFooter(state, compact)
-	}
-}
-
-@Composable
-private fun StartNavGroup(title: String, compact: Boolean) {
-	if (!compact) {
-		PageNavGroup(title)
-	} else {
-		Box(
-			Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp)
-				.height(0.5.dp).background(LocalToolColors.current.divider),
-		)
-	}
-}
-
-@Composable
-private fun StartNavEntry(
-	label: String,
-	selected: Boolean,
-	compact: Boolean,
-	enabled: Boolean = true,
-	trailing: String? = null,
-	shortcut: String? = null,
-	onClick: () -> Unit,
-	icon: @Composable (Color) -> Unit,
-) {
-	if (!compact) {
-		PageNavItem(
-			label = label,
-			selected = selected,
-			trailing = trailing,
-			enabled = enabled,
-			onClick = onClick,
-			trailingContent = shortcut?.takeIf { it.isNotBlank() }?.let { { KeycapBadge(it) } },
-			icon = icon,
-		)
-		return
-	}
-	val colors = LocalToolColors.current
-	val interaction = remember { MutableInteractionSource() }
-	val hovered by interaction.collectIsHoveredAsState()
-	val tip = buildString {
-		append(label)
-		if (!shortcut.isNullOrBlank()) append("  ($shortcut)")
-	}
-	val iconTint = if (selected) colors.selectionText else if (enabled) colors.textMuted else colors.textDisabled
-	BarTooltip(tip) {
-		Box(
-			Modifier.fillMaxWidth().height(28.dp).padding(horizontal = 5.dp, vertical = 1.dp)
-				.clip(RoundedCornerShape(Corners.Control))
-				.background(when {
-					selected -> colors.selection
-					hovered && enabled -> colors.controlHover.copy(alpha = 0.45f)
-					else -> Color.Transparent
-				})
-				.hoverable(interaction)
-				.clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick)
-				.handCursor(enabled),
-			contentAlignment = Alignment.Center,
-		) {
-			icon(iconTint)
-		}
-	}
-}
-
-@Composable
-private fun UpdatesIcon(modifier: Modifier, tint: Color) {
-	GridIcon(modifier, tint) {
-		shape(path {
-			m(7.6f, 3.8f)
-			q(7.6f, 9.8f, 13.6f, 9.8f)
-			q(7.6f, 9.8f, 7.6f, 15.8f)
-			q(7.6f, 9.8f, 1.6f, 9.8f)
-			q(7.6f, 9.8f, 7.6f, 3.8f)
-			z()
-		})
-		line(14.2f, 2.0f, 14.2f, 6.0f)
-		line(12.2f, 4.0f, 16.2f, 4.0f)
-	}
-}
 
 @Composable
 internal fun HelpSectionIcon(modifier: Modifier, tint: Color, strokeScale: Float = 1f) {
@@ -422,113 +302,8 @@ private fun IconBlankCanvas(modifier: Modifier, tint: Color, strokeScale: Float 
 	}
 }
 
-/** Flat edge-to-edge software identity strip at the top of the navigation rail. */
-@Composable
-private fun StartBrandStrip(compact: Boolean) {
-	val colors = LocalToolColors.current
-	val typography = LocalToolTypography.current
-	if (compact) {
-		BarTooltip("PSD2Live v${AppVersion.value}") {
-			Box(
-				Modifier.fillMaxWidth().height(28.dp)
-					.background(colors.panelElevated)
-					.drawBehind { drawLine(colors.divider, Offset(0f, size.height), Offset(size.width, size.height), 0.5.dp.toPx()) },
-				contentAlignment = Alignment.Center,
-			) {
-				StartIcon(Modifier.size(14.dp), colors.accent)
-			}
-		}
-		return
-	}
-	Row(
-		Modifier.fillMaxWidth().height(28.dp)
-			.background(colors.panelElevated)
-			.drawBehind { drawLine(colors.divider, Offset(0f, size.height), Offset(size.width, size.height), 0.5.dp.toPx()) }
-			.padding(horizontal = 10.dp),
-		verticalAlignment = Alignment.CenterVertically,
-		horizontalArrangement = Arrangement.spacedBy(6.dp),
-	) {
-		StartIcon(Modifier.size(13.dp), colors.accent)
-		Text("PSD2Live", style = typography.body.copy(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold), color = colors.textPrimary)
-		Spacer(Modifier.weight(1f))
-		StatusBadge("v${AppVersion.value}", colors.textMuted, colors.controlBackground)
-	}
-}
-
-/** Single-row active session return strip when a model is open in the background. */
-@Composable
-private fun ActiveSessionStrip(state: PSD2LiveState, viewModel: PSD2LiveViewModel, compact: Boolean) {
-	val colors = LocalToolColors.current
-	val typography = LocalToolTypography.current
-	val name = state.projectFile?.let { File(it).name } ?: state.projectSourceName ?: tr("start.session.unsaved")
-	if (compact) {
-		val interaction = remember { MutableInteractionSource() }
-		val hovered by interaction.collectIsHoveredAsState()
-		BarTooltip("${tr("start.session.return")}: $name") {
-			Box(
-				Modifier.fillMaxWidth().height(28.dp)
-					.background(if (hovered) colors.highlightContainer.copy(alpha = 0.7f) else colors.highlightContainer.copy(alpha = 0.45f))
-					.drawBehind { drawLine(colors.divider, Offset(0f, size.height), Offset(size.width, size.height), 0.5.dp.toPx()) }
-					.hoverable(interaction)
-					.clickable(interactionSource = interaction, indication = null, onClick = { viewModel.leaveStartPage() })
-					.handCursor(),
-				contentAlignment = Alignment.Center,
-			) {
-				StartIcon(Modifier.size(12.dp), colors.highlight)
-			}
-		}
-		return
-	}
-	Row(
-		Modifier.fillMaxWidth().height(28.dp)
-			.background(colors.highlightContainer.copy(alpha = 0.45f))
-			.drawBehind { drawLine(colors.divider, Offset(0f, size.height), Offset(size.width, size.height), 0.5.dp.toPx()) }
-			.padding(horizontal = 8.dp),
-		verticalAlignment = Alignment.CenterVertically,
-		horizontalArrangement = Arrangement.spacedBy(6.dp),
-	) {
-		Text(name, style = typography.body.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Medium), color = colors.textPrimary,
-			maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-		CompactButton(tr("start.session.return"), { viewModel.leaveStartPage() }, height = 20.dp)
-	}
-}
-
-/** Compact environment readout at the bottom of the navigation rail. */
-@Composable
-private fun StartEnvironmentFooter(state: PSD2LiveState, compact: Boolean) {
-	val colors = LocalToolColors.current
-	val typography = LocalToolTypography.current
-	if (compact) {
-		BarTooltip("${tr("start.env.atlas")}: ${state.atlasSize}px") {
-			Box(
-				Modifier.fillMaxWidth()
-					.background(colors.panelElevated)
-					.drawBehind { drawLine(colors.divider, Offset(0f, 0f), Offset(size.width, 0f), 0.5.dp.toPx()) }
-					.padding(vertical = 6.dp),
-				contentAlignment = Alignment.Center,
-			) {
-				Text("${state.atlasSize}", style = typography.monoSmall.copy(fontSize = 9.sp), color = colors.textMuted)
-			}
-		}
-		return
-	}
-	Column(
-		Modifier.fillMaxWidth()
-			.background(colors.panelElevated)
-			.drawBehind { drawLine(colors.divider, Offset(0f, 0f), Offset(size.width, 0f), 0.5.dp.toPx()) }
-			.padding(horizontal = 10.dp, vertical = 6.dp),
-		verticalArrangement = Arrangement.spacedBy(2.dp),
-	) {
-		Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-			Text(tr("start.env.atlas"), style = typography.caption.copy(fontSize = 10.sp), color = colors.textMuted, modifier = Modifier.weight(1f))
-			Text("${state.atlasSize}px", style = typography.monoSmall.copy(fontSize = 10.sp), color = colors.textPrimary)
-		}
-	}
-}
-
 /**
- * Dual-pane Help or Settings content embedded inside the start hub when [StartSection.HELP] or
- * [StartSection.SETTINGS] is active.
+ * Dual-pane Help or Settings content shown full-width when [StartSection.HELP] or [StartSection.SETTINGS] is active.
  */
 @Composable
 internal fun StartHubSplitContent(state: PSD2LiveState, viewModel: PSD2LiveViewModel, actions: PageActions, modifier: Modifier = Modifier) {
@@ -553,6 +328,8 @@ internal fun StartHubSplitContent(state: PSD2LiveState, viewModel: PSD2LiveViewM
 					onOpenPage = viewModel::showHelpPage,
 					onStartInteractiveTutorial = actions.onStartTutorialPath,
 					operationDocs = viewModel.operationDocs,
+					updateCheckState = viewModel.updateCheckState,
+					onCheckUpdates = { viewModel.checkForUpdates(openAbout = false) },
 				)
 			} else {
 				SettingsPanel(viewModel.settingsTopic, state, viewModel)
@@ -592,7 +369,8 @@ internal fun StartMainPanel(state: PSD2LiveState, viewModel: PSD2LiveViewModel, 
 	val section = viewModel.startSection
 	val enabled = !state.isBusy
 	val files = rememberStartFiles(state, model.selection)
-	val primary = { startPrimary(section, files, viewModel) }
+	val activePath = activeOpenFilePath(state)
+	val primary = { startPrimary(section, files, activePath, viewModel) }
 	val focus = remember { FocusRequester() }
 	LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 	Column(
@@ -610,13 +388,14 @@ internal fun StartMainPanel(state: PSD2LiveState, viewModel: PSD2LiveViewModel, 
 			when (section) {
 				StartSection.RECENT -> RecentBrowser(
 					recent = files.recent,
+					activePath = activePath,
 					model = model,
 					enabled = enabled,
 					openShortcut = state.keymap.labelFor(ShortcutAction.OPEN_PROJECT),
 					onOpenAny = actions.onOpenAny ?: actions.onOpenProject,
 					onNewBlankCanvas = { viewModel.createLayoutProject(DEFAULT_BLANK_CANVAS_SIZE, DEFAULT_BLANK_CANVAS_SIZE) },
 					onHowToStart = { viewModel.showHelpPage(Manual.FIRST_MANUAL) },
-					actions = recentFileActions(viewModel, actions),
+					actions = recentFileActions(viewModel, activePath, actions),
 					modifier = Modifier.fillMaxSize(),
 				)
 				StartSection.UPDATES -> WhatsNewPanel(state.currentLanguage, model.updates, enabled, actions.onStartTutorial)
@@ -625,7 +404,7 @@ internal fun StartMainPanel(state: PSD2LiveState, viewModel: PSD2LiveViewModel, 
 			if (actions.filesDragging) DropHighlight(tr("psdGuide.start.drop"))
 		}
 		if (section == StartSection.RECENT) {
-			StartActionBar(files, enabled, primary)
+			StartActionBar(files, activePath, enabled, primary)
 		}
 	}
 }
@@ -684,6 +463,7 @@ private fun DropHighlight(text: String) {
 @Composable
 private fun RecentBrowser(
 	recent: List<RecentFile>?,
+	activePath: String?,
 	model: StartPageModel,
 	enabled: Boolean,
 	openShortcut: String?,
@@ -767,7 +547,8 @@ private fun RecentBrowser(
 							}
 						}
 						shown.forEach { file ->
-							RecentTile(file, file.path == selection.recentPath, model.card.dp, enabled, onClick = { selection.recentPath = file.path }, actions)
+							val isEditing = sameFilePath(file.path, activePath)
+							RecentTile(file, file.path == selection.recentPath, isEditing, model.card.dp, enabled, onClick = { selection.recentPath = file.path }, actions)
 						}
 					}
 				}
@@ -806,7 +587,8 @@ private fun RecentBrowser(
 								}
 							}
 							shown.forEach { file ->
-								RecentRow(file, file.path == selection.recentPath, enabled, onClick = { selection.recentPath = file.path }, actions)
+								val isEditing = sameFilePath(file.path, activePath)
+								RecentRow(file, file.path == selection.recentPath, isEditing, enabled, onClick = { selection.recentPath = file.path }, actions)
 							}
 						}
 					}
@@ -944,7 +726,7 @@ private fun RecentTableHeader() {
  * metadata underneath.
  */
 @Composable
-private fun RecentTile(file: RecentFile, selected: Boolean, size: Dp, enabled: Boolean, onClick: () -> Unit, actions: RecentFileActions) {
+private fun RecentTile(file: RecentFile, selected: Boolean, isEditing: Boolean, size: Dp, enabled: Boolean, onClick: () -> Unit, actions: RecentFileActions) {
 	val colors = LocalToolColors.current
 	val typography = LocalToolTypography.current
 	val details = rememberRecentFileDetails(file)
@@ -956,7 +738,7 @@ private fun RecentTile(file: RecentFile, selected: Boolean, size: Dp, enabled: B
 		hovered && enabled -> colors.accent.copy(alpha = 0.35f)
 		else -> Color.Transparent
 	}, tween(Motion.Instant))
-	RecentFileMenuHost(file, enabled, onClick, actions) {
+	RecentFileMenuHost(file, isEditing, enabled, onClick, actions) {
 		Column(
 			Modifier.padding(3.dp).glideItem(enabled)
 				.background(fill)
@@ -969,6 +751,11 @@ private fun RecentTile(file: RecentFile, selected: Boolean, size: Dp, enabled: B
 		) {
 			Box(Modifier.size(size, size * 0.75f)) {
 				Thumbnail(details?.thumbnail, file.kind, Modifier.fillMaxSize())
+				if (isEditing) {
+					Box(Modifier.align(Alignment.TopStart).padding(3.dp)) {
+						StatusBadge(tr("start.recent.editing"), colors.highlight, colors.windowBackground.copy(alpha = 0.88f))
+					}
+				}
 				val kindTag = if (file.kind == RecentFileKind.PSD) "PSD" else "PROJ"
 				val tagColor = if (file.kind == RecentFileKind.PSD) colors.accent else colors.warning
 				Box(Modifier.align(Alignment.TopEnd).padding(3.dp)) {
@@ -1001,12 +788,12 @@ private fun buildTileMeta(details: RecentFileDetails?): String {
  * A recent file row in list mode: small thumbnail, name, directory, kind, canvas, modified date, and size.
  */
 @Composable
-private fun RecentRow(file: RecentFile, selected: Boolean, enabled: Boolean, onClick: () -> Unit, actions: RecentFileActions) {
+private fun RecentRow(file: RecentFile, selected: Boolean, isEditing: Boolean, enabled: Boolean, onClick: () -> Unit, actions: RecentFileActions) {
 	val colors = LocalToolColors.current
 	val details = rememberRecentFileDetails(file)
 	val muted = if (selected) colors.selectionText.copy(alpha = 0.75f) else colors.textMuted
 	val fill by animateColorAsState(selectionFill(selected), tween(Motion.Instant))
-	RecentFileMenuHost(file, enabled, onClick, actions) { RecentRowContent(file, selected, details, muted,
+	RecentFileMenuHost(file, isEditing, enabled, onClick, actions) { RecentRowContent(file, selected, isEditing, details, muted,
 		Modifier.fillMaxWidth().height(26.dp)
 			.glideItem(enabled)
 			.background(fill)
@@ -1017,7 +804,7 @@ private fun RecentRow(file: RecentFile, selected: Boolean, enabled: Boolean, onC
 }
 
 @Composable
-private fun RecentRowContent(file: RecentFile, selected: Boolean, details: RecentFileDetails?, muted: Color, modifier: Modifier) {
+private fun RecentRowContent(file: RecentFile, selected: Boolean, isEditing: Boolean, details: RecentFileDetails?, muted: Color, modifier: Modifier) {
 	val colors = LocalToolColors.current
 	val typography = LocalToolTypography.current
 	Row(
@@ -1026,8 +813,17 @@ private fun RecentRowContent(file: RecentFile, selected: Boolean, details: Recen
 		horizontalArrangement = Arrangement.spacedBy(6.dp),
 	) {
 		Thumbnail(details?.thumbnail, file.kind, Modifier.size(22.dp))
-		Text(file.name, color = if (selected) colors.selectionText else colors.textPrimary, fontSize = 11.sp, maxLines = 1,
-			overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(0.45f))
+		Row(
+			Modifier.weight(0.45f),
+			verticalAlignment = Alignment.CenterVertically,
+			horizontalArrangement = Arrangement.spacedBy(5.dp),
+		) {
+			Text(file.name, color = if (selected) colors.selectionText else colors.textPrimary, fontSize = 11.sp, maxLines = 1,
+				overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+			if (isEditing) {
+				StatusBadge(tr("start.recent.editing"), colors.highlight, colors.highlightContainer.copy(alpha = 0.65f))
+			}
+		}
 		Text(file.directory, color = muted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(0.55f))
 		Text(kindLabel(file.kind), color = muted, fontSize = 10.sp, modifier = Modifier.width(36.dp), maxLines = 1)
 		Text(details?.canvasWidth?.let { "$it×${details.canvasHeight}" } ?: "—", style = typography.monoSmall.copy(fontSize = 10.sp),
@@ -1084,15 +880,18 @@ private class RecentFileActions(
 	val forget: (RecentFile) -> Unit,
 )
 
-private fun recentFileActions(viewModel: PSD2LiveViewModel, actions: PageActions) = RecentFileActions(
-	open = { viewModel.openRecentFile(it.path) },
+private fun recentFileActions(viewModel: PSD2LiveViewModel, activePath: String?, actions: PageActions) = RecentFileActions(
+	open = { file ->
+		if (sameFilePath(file.path, activePath)) viewModel.showWorkspace()
+		else viewModel.openRecentFile(file.path)
+	},
 	reveal = { actions.onRevealFile(it.directory) },
 	forget = { viewModel.forgetRecentFile(it.path) },
 )
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun RecentFileMenuHost(file: RecentFile, enabled: Boolean, onSelect: () -> Unit, actions: RecentFileActions, content: @Composable () -> Unit) {
+private fun RecentFileMenuHost(file: RecentFile, isEditing: Boolean, enabled: Boolean, onSelect: () -> Unit, actions: RecentFileActions, content: @Composable () -> Unit) {
 	var menuAt by remember { mutableStateOf<Offset?>(null) }
 	Box(Modifier.onPointerEvent(PointerEventType.Press) { event ->
 		if (event.button == PointerButton.Secondary) {
@@ -1102,11 +901,15 @@ private fun RecentFileMenuHost(file: RecentFile, enabled: Boolean, onSelect: () 
 	}) {
 		content()
 		val close = { menuAt = null }
+		val primaryLabel = when {
+			isEditing -> tr("start.action.recent.continue")
+			file.kind == RecentFileKind.PSD -> tr("psdGuide.start.open")
+			else -> tr("start.action.recent.open")
+		}
 		PressMenu(menuAt != null, menuAt ?: Offset.Zero, onDismissRequest = close) {
 			GlidingColumn(Modifier.width(200.dp), 4, highlights = { i -> i == 1 || (i != 2 && enabled) }) { i ->
 				when (i) {
-					0 -> FloatingMenuRow(tr(if (file.kind == RecentFileKind.PSD) "psdGuide.start.open" else "start.action.recent.open"),
-						{ close(); actions.open(file) }, enabled = enabled)
+					0 -> FloatingMenuRow(primaryLabel, { close(); actions.open(file) }, enabled = enabled)
 					1 -> FloatingMenuRow(tr("start.recent.reveal"), { close(); actions.reveal(file) })
 					2 -> FloatingMenuDivider()
 					else -> FloatingMenuRow(tr("start.recent.forget"), { close(); actions.forget(file) }, enabled = enabled)
@@ -1184,13 +987,20 @@ private fun InspectorNote(text: String) {
 @Composable
 private fun StartActionBar(
 	files: StartFiles,
+	activePath: String?,
 	enabled: Boolean,
 	primary: () -> Unit,
 ) {
 	val colors = LocalToolColors.current
 	val typography = LocalToolTypography.current
 	val selectedRecent = files.selectedRecent
+	val isEditing = sameFilePath(selectedRecent?.path, activePath)
 	val hint = selectedRecent?.path ?: tr("start.recent.pick")
+	val actionLabel = when {
+		isEditing -> tr("start.action.recent.continue")
+		selectedRecent?.kind == RecentFileKind.PSD -> tr("psdGuide.start.open")
+		else -> tr("start.action.recent.open")
+	}
 	Row(
 		Modifier.fillMaxWidth().height(36.dp)
 			.background(colors.panelElevated)
@@ -1203,7 +1013,7 @@ private fun StartActionBar(
 			overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
 		KeycapBadge("Enter")
 		AccentButton(
-			tr(if (selectedRecent?.kind == RecentFileKind.PSD) "psdGuide.start.open" else "start.action.recent.open"),
+			actionLabel,
 			primary, enabled = enabled && selectedRecent != null, emphasis = true,
 		) { IconFolder(modifier = Modifier.size(12.dp), tint = it) }
 	}

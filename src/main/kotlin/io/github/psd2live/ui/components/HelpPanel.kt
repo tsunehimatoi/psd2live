@@ -50,6 +50,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.ui.draw.clip
 import io.github.psd2live.ui.state.HelpTab
+import io.github.psd2live.ui.state.UpdateCheckState
 import io.github.psd2live.ui.views.PageBody
 import io.github.psd2live.ui.views.PageNavItem
 import io.github.psd2live.ui.views.PageNavList
@@ -76,6 +77,8 @@ internal fun HelpPanel(
 	onOpenUrl: (String) -> Unit = { DesktopUtils.openBrowser(it) },
 	onStartInteractiveTutorial: ((TutorialId, TutorialPath) -> Unit)? = null,
 	operationDocs: () -> List<AgentOperationDoc> = { emptyList() },
+	updateCheckState: UpdateCheckState = UpdateCheckState.Idle,
+	onCheckUpdates: () -> Unit = {},
 ) {
 	val operations = remember { operationDocs() }
 	var query by remember(page) { mutableStateOf("") }
@@ -123,7 +126,11 @@ internal fun HelpPanel(
 				)
 				HelpTab.EXAMPLES -> ExamplesContent(onOpenUrl)
 				HelpTab.LICENSES -> LicensesContent(onOpenUrl)
-				HelpTab.ABOUT -> DccAboutContent()
+				HelpTab.ABOUT -> DccAboutContent(
+					updateCheckState = updateCheckState,
+					onCheckUpdates = onCheckUpdates,
+					onOpenUrl = onOpenUrl,
+				)
 			}
 		}
 	}
@@ -550,7 +557,11 @@ private fun DccCommunityLinksContent(
 // 5. DCC About Content (Technical Spec Sheet)
 // ---------------------------------------------------------------------------
 @Composable
-private fun DccAboutContent() {
+private fun DccAboutContent(
+	updateCheckState: UpdateCheckState,
+	onCheckUpdates: () -> Unit,
+	onOpenUrl: (String) -> Unit,
+) {
 	val colors = LocalToolColors.current
 	val typography = LocalToolTypography.current
 
@@ -558,6 +569,7 @@ private fun DccAboutContent() {
 	val javaVendor = System.getProperty("java.vendor").orEmpty()
 	val osName = System.getProperty("os.name").orEmpty()
 	val osArch = System.getProperty("os.arch").orEmpty()
+	val checking = updateCheckState is UpdateCheckState.Checking
 
 	Column(
 		modifier = Modifier
@@ -568,6 +580,7 @@ private fun DccAboutContent() {
 		verticalArrangement = Arrangement.spacedBy(8.dp),
 	) {
 		Row(
+			modifier = Modifier.fillMaxWidth(),
 			verticalAlignment = Alignment.CenterVertically,
 			horizontalArrangement = Arrangement.spacedBy(8.dp),
 		) {
@@ -580,6 +593,21 @@ private fun DccAboutContent() {
 				text = "v" + io.github.psd2live.AppVersion.value,
 				style = typography.monoSmall.copy(fontSize = 11.sp),
 				color = colors.accent,
+			)
+			Spacer(Modifier.weight(1f))
+			CompactButton(
+				text = tr(if (checking) "help.update.checking" else "menu.help.checkUpdates"),
+				onClick = onCheckUpdates,
+				enabled = !checking,
+				height = 22.dp,
+			)
+		}
+
+		if (updateCheckState !is UpdateCheckState.Idle) {
+			UpdateCheckResultCard(
+				state = updateCheckState,
+				onRetry = onCheckUpdates,
+				onOpenUrl = onOpenUrl,
 			)
 		}
 
@@ -622,6 +650,107 @@ private fun DccAboutContent() {
 			style = typography.monoSmall.copy(fontSize = 10.sp),
 			color = colors.textMuted,
 		)
+	}
+}
+
+@Composable
+private fun UpdateCheckResultCard(
+	state: UpdateCheckState,
+	onRetry: () -> Unit,
+	onOpenUrl: (String) -> Unit,
+) {
+	val colors = LocalToolColors.current
+	val typography = LocalToolTypography.current
+	val borderColor = when (state) {
+		is UpdateCheckState.UpdateAvailable -> colors.accent.copy(alpha = 0.6f)
+		is UpdateCheckState.Failed -> colors.warning.copy(alpha = 0.6f)
+		else -> colors.divider
+	}
+	Column(
+		modifier = Modifier
+			.fillMaxWidth()
+			.background(colors.panelBackground)
+			.border(BorderStroke(1.dp, borderColor))
+			.padding(horizontal = 10.dp, vertical = 8.dp),
+		verticalArrangement = Arrangement.spacedBy(6.dp),
+	) {
+		when (state) {
+			UpdateCheckState.Idle -> Unit
+			UpdateCheckState.Checking -> {
+				Text(
+					text = tr("help.update.checkingDesc"),
+					style = typography.caption.copy(fontSize = 11.sp),
+					color = colors.textMuted,
+				)
+			}
+			is UpdateCheckState.UpToDate -> {
+				Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+					Text(
+						text = tr("help.update.upToDate", "v${state.latestVersion}"),
+						style = typography.caption.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+						color = colors.textPrimary,
+						modifier = Modifier.weight(1f),
+					)
+					CompactButton(
+						text = tr("help.update.viewReleases"),
+						onClick = { onOpenUrl(state.releaseUrl) },
+						height = 22.dp,
+					)
+				}
+			}
+			is UpdateCheckState.UpdateAvailable -> {
+				Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+					Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+						Text(
+							text = tr("help.update.available", "v${state.latestVersion}"),
+							style = typography.caption.copy(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
+							color = colors.accent,
+						)
+						state.publishedAt?.let { date ->
+							Text(
+								text = tr("help.update.publishedAt", date),
+								style = typography.monoSmall.copy(fontSize = 10.sp),
+								color = colors.textMuted,
+							)
+						}
+					}
+					CompactButton(
+						text = tr("help.update.download"),
+						onClick = { onOpenUrl(state.releaseUrl) },
+						isPrimary = true,
+						height = 22.dp,
+					)
+				}
+				val preview = state.notes.lineSequence().take(8).joinToString("\n").trim()
+				if (preview.isNotEmpty()) {
+					Text(
+						text = preview,
+						style = typography.caption.copy(fontSize = 10.5.sp, lineHeight = 14.5.sp),
+						color = colors.textMuted,
+					)
+				}
+			}
+			is UpdateCheckState.Failed -> {
+				Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+					Text(
+						text = tr("help.update.failed", state.message),
+						style = typography.caption.copy(fontSize = 11.sp),
+						color = colors.warning,
+						modifier = Modifier.weight(1f),
+					)
+					CompactButton(
+						text = tr("help.update.retry"),
+						onClick = onRetry,
+						height = 22.dp,
+					)
+					CompactButton(
+						text = tr("help.update.viewReleases"),
+						onClick = { onOpenUrl(DesktopUtils.GITHUB_RELEASES_URL) },
+						height = 22.dp,
+					)
+				}
+			}
+		}
 	}
 }
 

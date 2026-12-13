@@ -581,7 +581,17 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 				// keys that follow and the app seems stuck until Alt or Esc is pressed again (after an Alt + drag
 				// brush adjustment too). Every view has seen the release by the time it bubbles up here, so taking
 				// it now only keeps it from Windows.
-				.onKeyEvent { event -> event.type == KeyEventType.KeyUp && (event.key == Key.AltLeft || event.key == Key.AltRight) }
+				.onKeyEvent { event ->
+					when {
+						event.type == KeyEventType.KeyUp && (event.key == Key.AltLeft || event.key == Key.AltRight) -> true
+						event.type == KeyEventType.KeyDown && event.key == Key.Escape &&
+							viewModel.activePage == AppPage.START && viewModel.hasOpenModel && !tutorialShown -> {
+							viewModel.showWorkspace()
+							true
+						}
+						else -> false
+					}
+				}
 				// The mouse twin of the key handler above: a wheel notch or a button bound to an application
 				// shortcut fires it before any view sees the input, and anything unbound passes untouched.
 				// While a shortcut is being recorded the recording cell takes the mouse instead.
@@ -610,7 +620,7 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 					val sidebars = remember(workspace.id, workspace.preset, workspace.layoutJson, workspace.canvases.map { it.id }, workspace.placeModules) {
 						workspace.sidebars()
 					}
-					val sidebarToggles = sidebars.map { (side, modules) ->
+					val sidebarToggles = if (viewModel.activePage != null || !viewModel.hasOpenModel) emptyList() else sidebars.map { (side, modules) ->
 						SidebarToggle(
 							side = side,
 							active = modules.any { it !in workspace.hiddenModules },
@@ -644,6 +654,8 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 							onToggleTheme = { viewModel.toggleDarkTheme() },
 							onShowSettings = { viewModel.toggleStartSection(StartSection.SETTINGS) },
 							onOpenHelp = { viewModel.showStartPage(StartSection.HELP) },
+							onOpenUpdates = { viewModel.showStartPage(StartSection.UPDATES) },
+							onCheckUpdates = { viewModel.checkForUpdates(openAbout = true) },
 							onShowHistory = { viewModel.showHistoryModule() },
 						)
 					}
@@ -705,6 +717,8 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 						onNextTab = { viewModel.cycleWorkspace(1) },
 						onPrevTab = { viewModel.cycleWorkspace(-1) },
 						onOpenHelp = { viewModel.showStartPage(StartSection.HELP) },
+						onOpenUpdates = { viewModel.showStartPage(StartSection.UPDATES) },
+						onCheckUpdates = { viewModel.checkForUpdates(openAbout = true) },
 						tutorialMenuForce = if (tutorialShown) workspaceTutorialStep.forcesMenu else null,
 						tutorialHighlightTarget = if (tutorialShown) {
 							workspaceTutorialStep.effectiveTargetId(state)

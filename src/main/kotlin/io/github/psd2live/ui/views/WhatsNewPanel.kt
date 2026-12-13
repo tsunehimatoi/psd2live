@@ -55,7 +55,7 @@ internal fun WhatsNewPanel(language: AppLanguage, list: LazyListState, enabled: 
 	val releases = remember(language) { WhatsNew.releases(language) }
 	Column(Modifier.fillMaxSize()) {
 		PanelToolbar {
-			PanelToolbarTitle(tr("whatsnew.intro"), Modifier.weight(1f))
+			Spacer(Modifier.weight(1f))
 			PanelToolButton(tr("whatsnew.full"), showLabel = true, onClick = { DesktopUtils.openBrowser(DesktopUtils.GITHUB_RELEASES_URL) },
 				enabled = true, tooltip = DesktopUtils.GITHUB_RELEASES_URL) {}
 		}
