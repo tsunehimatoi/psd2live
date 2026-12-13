@@ -242,6 +242,8 @@ tasks.withType<Test>().configureEach {
 	// App settings use Java Preferences, which the platform shares between processes (and with the
 	// user's real settings); every test JVM gets its own in-memory store instead.
 	systemProperty("java.util.prefs.PreferencesFactory", "io.github.psd2live.testing.MemoryPreferencesFactory")
+	// Isolate dev-plugin artifact tests from the user's real ~/.psd2live/dev-artifacts directory.
+	systemProperty("psd2live.devArtifacts.dir", layout.buildDirectory.dir("tmp/test-dev-artifacts").get().asFile.absolutePath)
 	// The Rust runtime, when built with `cargo build --release` in runtime/; tests that need it skip without it.
 	systemProperty("psd2live.runtime.dir", file("runtime/target/release").absolutePath)
 }

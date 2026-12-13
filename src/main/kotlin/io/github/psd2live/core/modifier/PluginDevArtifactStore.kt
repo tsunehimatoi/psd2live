@@ -314,7 +314,13 @@ internal object PluginDevArtifactStore {
     }
 
     val shared by lazy {
-        Store(Path.of(System.getProperty("user.home"), ".psd2live", "dev-artifacts"))
+        val override = System.getProperty("psd2live.devArtifacts.dir")?.trim().orEmpty()
+        val dir = if (override.isNotEmpty()) {
+            Path.of(override)
+        } else {
+            Path.of(System.getProperty("user.home"), ".psd2live", "dev-artifacts")
+        }
+        Store(dir)
     }
 
     fun seal(
