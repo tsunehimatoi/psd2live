@@ -2688,6 +2688,7 @@ class PSD2LiveViewModel : AutoCloseable {
                 try {
                     val legacyVersion = withContext(Dispatchers.IO) { legacyMigrationBridge.detectLegacyVersion(path) }
                     if (legacyVersion != null) {
+                        if (openingProjectJob === coroutineContext[Job]) openingProjectJob = null
                         updateState {
                             it.copy(
                                 legacyMigrationPrompt = LegacyMigrationPromptState(

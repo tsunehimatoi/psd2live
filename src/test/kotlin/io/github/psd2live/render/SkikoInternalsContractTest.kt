@@ -189,6 +189,7 @@ class SkikoInternalsContractTest {
 	@Test fun adaptiveVsyncDoesNotSpinWhenInactiveAndAdaptsWhenActive() {
 		val previousOptions = GraphicsSettings.current
 		val previousProp = System.getProperty("skiko.vsync.enabled")
+		val previousRenderApi = System.getProperty("skiko.renderApi")
 		try {
 			System.clearProperty("skiko.vsync.enabled")
 			GraphicsSettings.applyAtStartup(GraphicsOptions(vsync = VsyncMode.ADAPTIVE))
@@ -227,6 +228,8 @@ class SkikoInternalsContractTest {
 		} finally {
 			if (previousProp != null) System.setProperty("skiko.vsync.enabled", previousProp)
 			else System.clearProperty("skiko.vsync.enabled")
+			if (previousRenderApi != null) System.setProperty("skiko.renderApi", previousRenderApi)
+			else System.clearProperty("skiko.renderApi")
 			GraphicsSettings.update(previousOptions)
 		}
 	}

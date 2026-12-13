@@ -289,6 +289,9 @@ data class GraphicsOptions(
 object GraphicsSettings {
 	private val os = System.getProperty("os.name").orEmpty()
 	internal val isWindows = os.contains("windows", ignoreCase = true)
+	internal val isWindowsArm64 = isWindows && System.getProperty("os.arch").orEmpty().lowercase().let {
+		it.startsWith("aarch64") || it.startsWith("arm")
+	}
 	internal val isLinux = os.contains("linux", ignoreCase = true)
 	internal val isMac = os.contains("mac", ignoreCase = true)
 
@@ -352,7 +355,8 @@ object GraphicsSettings {
 		if (!explicitApi) when {
 			options.renderPath == RenderPath.SOFTWARE -> System.setProperty("skiko.renderApi", "SOFTWARE")
 			// Skiko would pick Direct3D on Windows; the canvases draw in an OpenGL context.
-			isWindows -> System.setProperty("skiko.renderApi", "OPENGL")
+			// Windows ARM64 Skiko does not support OpenGL, so keep its native default there.
+			isWindows && !isWindowsArm64 -> System.setProperty("skiko.renderApi", "OPENGL")
 		}
 		val explicitVsync = System.getProperty("skiko.vsync.enabled") != null
 		if (isWindows && options.renderPath != RenderPath.SOFTWARE && !explicitVsync) {

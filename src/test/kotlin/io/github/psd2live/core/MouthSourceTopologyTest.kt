@@ -51,7 +51,7 @@ class MouthSourceTopologyTest {
         val base = expanded.instances.last()
         val part = folded.instances.last()
         val context = source.mouthFittedContext(base).withUpstream(upstream)
-        val historical = source.mouthFittedContext(base.copy(plugin = requireNotNull(base.plugin).copy(digest = "0".repeat(64))))
+        val historical = source.mouthFittedContext(base.copy(plugin = requireNotNull(base.plugin).copy(version = "1.0.66", digest = "0".repeat(64))))
         assertFalse(MouthFittedSourceAlgorithm.COARSE_CONTEXT in historical.values)
         assertFalse(ModifierParameterI18n.CONTEXT_KEY in historical.values)
         val releasedPin = ModifierPluginReference("builtin.6d6f7574682f666974746564.v1", "1.0.67",

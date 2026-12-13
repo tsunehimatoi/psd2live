@@ -730,15 +730,16 @@ if (hostOs == "linux") afterEvaluate {
 afterEvaluate {
 	val aotEnabled = providers.gradleProperty("psd2live.aotCache").map { it != "false" }.orElse(true)
 	val packageName = compose.desktop.application.nativeDistributions.packageName!!
+	val currentHostOs = hostOs
 	tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>()
 		.matching { it.name in setOf("createDistributable", "createReleaseDistributable") }.configureEach {
 			val name = packageName
-			val imageDir = destinationDir.dir(if (hostOs == "macos") "$name.app" else name)
+			val imageDir = destinationDir.dir(if (currentHostOs == "macos") "$name.app" else name)
 			inputs.property("aotCache", aotEnabled)
 			doLast {
 				if (!aotEnabled.get()) return@doLast
 				val root = imageDir.get().asFile
-				val (javaBin, appDir) = when (hostOs) {
+				val (javaBin, appDir) = when (currentHostOs) {
 					"windows" -> root.resolve("runtime/bin/java.exe") to root.resolve("app")
 					"macos" -> root.resolve("Contents/runtime/Contents/Home/bin/java") to root.resolve("Contents/app")
 					else -> root.resolve("lib/runtime/bin/java") to root.resolve("lib/app")
@@ -814,13 +815,14 @@ afterEvaluate {
 // -Ppsd2live.allowNonJbr=true packages anyway. macOS packageDmg uses whatever JDK runs Gradle: the Swift shell keeps
 // the system window frame, so the runtime does not have to be JBR.
 afterEvaluate {
+	val currentHostOs = hostOs
 	tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>().configureEach {
 		val home = javaHome
 		val allowed = providers.gradleProperty("psd2live.allowNonJbr").map { it == "true" }.orElse(false)
 		doFirst {
 			val release = File(home.get(), "release")
 			val implementor = if (release.isFile) release.readLines().firstOrNull { it.startsWith("IMPLEMENTOR=") }.orEmpty() else ""
-			if ("JetBrains" !in implementor && !allowed.get() && hostOs != "macos") throw GradleException(
+			if ("JetBrains" !in implementor && !allowed.get() && currentHostOs != "macos") throw GradleException(
 				"Packaging needs the JetBrains Runtime 25 SDK (JBR with jpackage), not ${home.get()} ($implementor). " +
 					"Point JAVA_HOME at one, or pass -Ppsd2live.allowNonJbr=true to package with this JDK.")
 		}
@@ -834,26 +836,35 @@ if (hostOs == "windows") afterEvaluate {
 	val distributions = compose.desktop.application.nativeDistributions
 	val packageName = distributions.packageName!!
 	val utf8Manifest = file("packaging/windows/utf8.manifest")
+	val currentArch = if (hostArm) "arm64" else "x64"
 	tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>()
 		.matching { it.name in setOf("createDistributable", "createReleaseDistributable") }.configureEach {
 			val image = destinationDir.dir(packageName)
-			inputs.file(utf8Manifest)
+			val name = packageName
+			val manifestFile = utf8Manifest
+			val arch = currentArch
+			inputs.file(manifestFile)
 			doLast {
 				// Both launchers locate DLLs via narrow Windows APIs before the JVM starts.
 				val sdkBin = File(System.getenv("ProgramFiles(x86)"), "Windows Kits/10/bin")
-				val arch = if (hostArm) "arm64" else "x64"
 				val mt = (System.getenv("PATH").split(File.pathSeparator).map { File(it, "mt.exe") } +
 					sdkBin.listFiles().orEmpty().sortedByDescending { it.name }.flatMap {
 						listOf(it.resolve("$arch/mt.exe"), it.resolve("x86/mt.exe"))
 					}).firstOrNull { it.isFile } ?: error("Windows packaging requires mt.exe from the Windows SDK.")
-				for (relative in listOf("$packageName.exe", "runtime/bin/java.exe")) {
+				fun runMt(vararg args: String) {
+					val process = ProcessBuilder(listOf(mt.absolutePath) + args).redirectErrorStream(true).start()
+					val output = process.inputStream.bufferedReader().readText()
+					val exit = process.waitFor()
+					if (exit != 0) throw GradleException("mt.exe failed (exit $exit): $output")
+				}
+				for (relative in listOf("$name.exe", "runtime/bin/java.exe")) {
 					val target = image.get().asFile.resolve(relative)
 					val patched = temporaryDir.resolve("patched.exe")
 					val existing = temporaryDir.resolve("launcher.manifest")
 					target.copyTo(patched, overwrite = true)
 					patched.setWritable(true)
-					providers.exec { commandLine(mt, "-nologo", "-inputresource:$patched;#1", "-out:$existing") }.result.get()
-					providers.exec { commandLine(mt, "-nologo", "-manifest", existing, utf8Manifest, "-outputresource:$patched;#1") }.result.get()
+					runMt("-nologo", "-inputresource:$patched;#1", "-out:$existing")
+					runMt("-nologo", "-manifest", existing.absolutePath, manifestFile.absolutePath, "-outputresource:$patched;#1")
 					target.setWritable(true)
 					Files.move(patched.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
 				}
