@@ -38,6 +38,20 @@ internal object ModifierPluginCatalog {
                     }
                     return instance.copy(type = adapter.type)
                 }
+                fun adaptedParameters(instance: RigModifierInstance): List<io.github.psd2live.format.model.Parameter> {
+                    val base = adapter.parameters(instance)
+                    val manifestRanges = algorithm.parameters.associateBy { it.id }
+                    val isHistoricalBuiltin = isBuiltin && entry.reference != BuiltinModifierPlugins.reference(adapter.type, adapter.version)
+                    return base.map { param ->
+                        val declared = manifestRanges[param.id]
+                        when {
+                            declared != null -> param.copy(min = declared.min, max = declared.max, default = declared.default)
+                            isHistoricalBuiltin && param.id == "ParamAngleX" -> param.copy(min = -45f, max = 45f, default = 0f)
+                            isHistoricalBuiltin && param.id == "ParamAngleY" -> param.copy(min = -30f, max = 30f, default = 0f)
+                            else -> param
+                        }
+                    }
+                }
                 val worker = object : ContextualModifierAlgorithmPlugin, ModifierOptionalUpstream, ModifierVersionSelection {
                     override val optionalUpstream = adapter.optionalUpstream
                     override val canonicalOptInType = (adapter.plugin as? ModifierVersionSelection)?.canonicalOptInType
@@ -45,14 +59,14 @@ internal object ModifierPluginCatalog {
                     override fun evaluate(input: io.github.psd2live.format.model.RigIR, instance: RigModifierInstance,
                                           context: ModifierAlgorithmContext, checkpoint: () -> Unit): io.github.psd2live.format.model.RigIR {
                         val nativeInstance = native(instance)
-                        val declared = adapter.parameters(nativeInstance) +
+                        val declared = adaptedParameters(nativeInstance) +
                             ReleasedBindingCompatibility.workerParameters(entry.reference, nativeInstance, context, checkpoint)
                         return ModifierPluginWorkers.evaluate(entry, algorithm, input, instance, checkpoint, store,
                             context = context, resolveRasters = resolveRasters, declaredParameters = declared, session = workerSession)
                     }
                 }
                 adapter.copy(type = type, pluginReference = entry.reference, plugin = worker,
-                    parameters = { adapter.parameters(native(it)) },
+                    parameters = { adaptedParameters(native(it)) },
                     authorContext = { (adapter.workerAuthorContext ?: adapter.authorContext)(native(it)) },
                     validate = { rig, instance -> adapter.validate(rig, native(instance)) },
                     providers = { adapter.providers(native(it)) },

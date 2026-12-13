@@ -39,8 +39,9 @@
 
 | ID | 範囲 | 既定値 | 由来 / 説明 |
 | --- | --- | --- | --- |
-| `ParamAngleX` | -45…45 | 0 | 顔の左右回転 |
-| `ParamAngleY`, `ParamAngleZ` | -30…30 | 0 | 顔の上下・傾き |
+| `ParamAngleX` | -30…30 | 0 | 顔の左右回転 |
+| `ParamAngleY` | -20…20 | 0 | 顔の上下 |
+| `ParamAngleZ` | -30…30 | 0 | 顔の傾き |
 | `ParamBodyAngleX`, `ParamBodyAngleY`, `ParamBodyAngleZ`, `ParamBodyLean`, `ParamProportion` | -10…10 | 0 | 体の左右・上下・傾き・前後傾・頭身比 |
 | `ParamEyeLOpen`, `ParamEyeROpen` | 0…1（`eye.wide` 時は 0…2） | 1 | 左右の目の開閉（`1..2` 区間は穏やかな見開き、1 が原画に正確一致） |
 | `ParamEyeBallX`, `ParamEyeBallY`, `ParamEyeBallForm` | -1…1 | 0 | 共有視線と瞳孔スケール |

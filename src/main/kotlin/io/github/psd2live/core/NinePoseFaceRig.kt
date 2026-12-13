@@ -50,8 +50,8 @@ internal class NinePoseFaceRig(
 	val initialAngleZ: Float get() = coordinateSpace.angleDegrees
 
 	companion object {
-		val angleXKeys = floatArrayOf(-45f, 0f, 45f)
-		val angleYKeys = floatArrayOf(-30f, 0f, 30f)
+		val angleXKeys = floatArrayOf(-30f, 0f, 30f)
+		val angleYKeys = floatArrayOf(-20f, 0f, 20f)
 
 		fun from(analysis: PipelineAnalysis, tuning: RigTuning = RigTuning()): NinePoseFaceRig {
 			val initialAngleZ = HeadOrientationEstimator.estimate(analysis.layers, analysis.anchors.face)
@@ -338,10 +338,10 @@ internal class NinePoseFaceRig(
 	}
 
 	private fun artisticYaw(angleX: Float, strength: Float): Float =
-		(tanh(angleX / tuning.yawEase) * strength.coerceIn(0f, 4f)).coerceIn(-4.6f, 4.6f)
+		(tanh(angleX * (45f / 30f) / tuning.yawEase) * strength.coerceIn(0f, 4f)).coerceIn(-4.6f, 4.6f)
 
 	private fun artisticPitch(angleY: Float, strength: Float): Float =
-		(tanh(angleY / tuning.pitchEase) * strength.coerceIn(0f, 4f)).coerceIn(-4.4f, 4.4f)
+		(tanh(angleY * (30f / 20f) / tuning.pitchEase) * strength.coerceIn(0f, 4f)).coerceIn(-4.4f, 4.4f)
 
 	/** C1-continuous roll: short near-contour reveal, broad identity plateau, long far compression. */
 	private fun perspectiveRollProfile(orientedX: Float): Float {

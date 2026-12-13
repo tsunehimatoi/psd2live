@@ -26,8 +26,8 @@ object DepthTurnMotion {
             val boundedStrength = strength.coerceIn(0f, 2f)
             val canvasX = head.left + u * head.width
             val canvasY = head.top + v * head.height
-            val yaw = yawAngle / 45f * boundedStrength
-            val pitch = pitchAngle / 30f * boundedStrength
+            val yaw = yawAngle / 30f * boundedStrength
+            val pitch = pitchAngle / 20f * boundedStrength
             val crownArch = sin(PI * u).toFloat().coerceAtLeast(0f)
             val shellX = yaw * head.width * (shellTurn + crownArch * shellCrown) / 100f
             val shellY = -pitch * head.height * shellTilt / 100f

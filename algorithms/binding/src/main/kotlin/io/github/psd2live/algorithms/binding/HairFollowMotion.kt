@@ -36,8 +36,8 @@ object HairFollowMotion {
 		pitchParallax: Float,
 		yawPerspective: Float = 0f,
 	): Pair<Float, Float> {
-		val yaw = angleX / 45f
-		val pitch = angleY / 30f
+		val yaw = angleX / 30f
+		val pitch = angleY / 20f
 		val yawDepthWeight = 0.62f + v * 0.38f
 		// Both endpoints receive the same vertical offset. The middle retains a depth bulge without
 		// turning signed pitch into a global height scale.
@@ -61,8 +61,8 @@ object HairFollowMotion {
             (frame.right - bounds.left) / width, (frame.bottom - bounds.top) / height)
         val roll = Roll(head.pivotX, head.pivotY, head.chinY, tuning.hold / 100f)
         val bends = roll.hold > 0f && frame.bottom > roll.chinY + frame.height * 0.1f
-        val axes = listOf(KeyAxis("ParamAngleX", Floats.values(-45f, 0f, 45f)),
-            KeyAxis("ParamAngleY", Floats.values(-30f, 0f, 30f))) +
+        val axes = listOf(KeyAxis("ParamAngleX", Floats.values(-30f, 0f, 30f)),
+            KeyAxis("ParamAngleY", Floats.values(-20f, 0f, 20f))) +
             listOf(KeyAxis("ParamAngleZ", Floats.values(-30f, 0f, 30f))).takeIf { bends }.orEmpty()
         return KeyGrid(axes, BindingAxes.coordinates(axes.asReversed()).map { coordinate ->
             val keys = IntArray(coordinate.size) { coordinate[coordinate.size - 1 - it] }

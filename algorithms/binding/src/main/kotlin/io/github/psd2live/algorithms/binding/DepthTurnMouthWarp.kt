@@ -28,8 +28,8 @@ data class DepthTurnMouthWarp(
 
     fun place(warp: Deformer.Warp, head: HeadTurn, centerX: Float, radiusX: Float, strength: Float,
               checkpoint: () -> Unit): Deformer.Warp {
-        val legacyYaw = floatArrayOf(-45f, 0f, 45f)
-        val legacyPitch = floatArrayOf(-30f, 0f, 30f)
+        val legacyYaw = floatArrayOf(-30f, 0f, 30f)
+        val legacyPitch = floatArrayOf(-20f, 0f, 20f)
         val parentWidth = parentFrame.width.coerceAtLeast(1e-4f)
         val parentHeight = parentFrame.height.coerceAtLeast(1e-4f)
         // Use the same affine terms as featureWarp: the subtraction happens before division.
@@ -72,8 +72,8 @@ data class DepthTurnMouthWarp(
     private fun offset(u: Float, v: Float, angleX: Float, angleY: Float, centerX: Float, radiusX: Float,
                        strength: Float): Pair<Float, Float> {
         if (angleX == 0f && angleY == 0f) return 0f to 0f
-        val yaw = (tanh(angleX / yawEase) * strength.coerceIn(0f, 4f)).coerceIn(-4.6f, 4.6f)
-        val pitch = (tanh(angleY / pitchEase) * strength.coerceIn(0f, 4f)).coerceIn(-4.4f, 4.4f)
+        val yaw = (tanh(angleX * (45f / 30f) / yawEase) * strength.coerceIn(0f, 4f)).coerceIn(-4.6f, 4.6f)
+        val pitch = (tanh(angleY * (30f / 20f) / pitchEase) * strength.coerceIn(0f, 4f)).coerceIn(-4.4f, 4.4f)
         val absYaw = abs(yaw)
         val direction = if (yaw == 0f) 0f else sign(yaw)
         val pointX = region.left + u * region.width

@@ -60,4 +60,54 @@ class ReleasedBindingCompatibilityTest {
                 instance, algorithm, declared)
         }
     }
+
+    @Test fun historicalFacePluginsKeepLegacyAngleRangesWhileManifestDeclaredPackagesUseVtsRanges() {
+        val currentEntry = requireNotNull(BuiltinModifierPlugins.entry("face/fitted", 1))
+        val currentArtifact = requireNotNull(currentEntry.artifact)
+        val currentManifest = currentArtifact.manifest
+        val currentAlg = currentManifest.algorithms.single()
+        assertEquals(-30f, currentAlg.parameters.single { it.id == "ParamAngleX" }.min)
+        assertEquals(30f, currentAlg.parameters.single { it.id == "ParamAngleX" }.max)
+        assertEquals(-20f, currentAlg.parameters.single { it.id == "ParamAngleY" }.min)
+        assertEquals(20f, currentAlg.parameters.single { it.id == "ParamAngleY" }.max)
+
+        val captured = BuiltinModifierPlugins.definitions(null)
+        val dummyRoot = java.nio.file.Path.of(".")
+        val historicalRef = currentEntry.reference.copy(version = "1.0.68", digest = "a".repeat(64))
+        val historicalManifest = currentManifest.copy(
+            version = "1.0.68",
+            algorithms = listOf(currentAlg.copy(parameters = emptyList())),
+        )
+        val historicalPkg = InstalledModifierPlugin(historicalManifest, historicalRef, dummyRoot, enabled = true)
+        val futureRef = currentEntry.reference.copy(version = "1.0.70", digest = "b".repeat(64))
+        val futurePkg = InstalledModifierPlugin(currentManifest.copy(version = "1.0.70"), futureRef, dummyRoot, enabled = true)
+
+        val defs = ModifierPluginCatalog.definitions(
+            captured = captured,
+            references = setOf(historicalRef, futureRef),
+            overlayPackages = listOf(historicalPkg, futurePkg),
+        )
+        val instance = RigModifierInstance("face", "face/fitted", 1, listOf(ModifierTarget("mesh", "skin")))
+
+        val historicalDef = defs.single { it.type == "face/fitted" && it.pluginReference == historicalRef }
+        val historicalParams = historicalDef.parameters(instance.copy(plugin = historicalRef)).associateBy { it.id }
+        assertEquals(-45f, historicalParams.getValue("ParamAngleX").min)
+        assertEquals(45f, historicalParams.getValue("ParamAngleX").max)
+        assertEquals(-30f, historicalParams.getValue("ParamAngleY").min)
+        assertEquals(30f, historicalParams.getValue("ParamAngleY").max)
+
+        val rig = RigIR(Canvas(1f, 1f), emptyList())
+        val historicalOutput = rig.copy(parameters = historicalParams.values.toList())
+        assertEquals(historicalOutput, ModifierPluginOutput.validate(
+            rig, historicalOutput, instance.copy(plugin = historicalRef), historicalManifest.algorithms.single(),
+            historicalParams.values.toList(),
+        ))
+
+        val futureDef = defs.single { it.type == "face/fitted" && it.pluginReference == futureRef }
+        val futureParams = futureDef.parameters(instance.copy(plugin = futureRef)).associateBy { it.id }
+        assertEquals(-30f, futureParams.getValue("ParamAngleX").min)
+        assertEquals(30f, futureParams.getValue("ParamAngleX").max)
+        assertEquals(-20f, futureParams.getValue("ParamAngleY").min)
+        assertEquals(20f, futureParams.getValue("ParamAngleY").max)
+    }
 }

@@ -9,8 +9,8 @@ object LegacyFaceBinding {
     const val angleY = "ParamAngleY"
     const val angleZ = "ParamAngleZ"
     private const val bodyLean = "ParamBodyLean"
-    private val x = KeyAxis(angleX, Floats.values(-45f, 0f, 45f))
-    private val y = KeyAxis(angleY, Floats.values(-30f, 0f, 30f))
+    private val x = KeyAxis(angleX, Floats.values(-30f, 0f, 30f))
+    private val y = KeyAxis(angleY, Floats.values(-20f, 0f, 20f))
     private val z = KeyAxis(angleZ, Floats.values(-30f, 0f, 30f))
     private val xy = listOf(x, y)
 

@@ -25,8 +25,8 @@ class FittedFaceLatticesTest {
     ), { it })
     private val input = RigIR(
         Canvas(160f, 320f),
-        listOf(Parameter("ParamAngleX", "Yaw", -45f, 45f, 0f),
-            Parameter("ParamAngleY", "Pitch", -30f, 30f, 0f)),
+        listOf(Parameter("ParamAngleX", "Yaw", -30f, 30f, 0f),
+            Parameter("ParamAngleY", "Pitch", -20f, 20f, 0f)),
         parts = listOf(Part("PartBody", "Body", emptyList()), Part("PartHead", "Head", emptyList()),
             Part("PartFace", "Face", emptyList())),
         deformers = scaffold.deformers,
@@ -61,7 +61,7 @@ class FittedFaceLatticesTest {
             val grid = assertNotNull(skin.lattice)
             assertContentEquals(FaceTurn.YAW_KEYS, grid.axes[0].keys.shared())
             assertContentEquals(FaceTurn.PITCH_KEYS, grid.axes[1].keys.shared())
-            assertEquals(45, grid.cells.size)
+            assertEquals(9, grid.cells.size)
             assertTrue(grid.cells.all { cell -> cell.form.points.shared().all(Float::isFinite) })
             actual.deformers
         }
@@ -73,8 +73,8 @@ class FittedFaceLatticesTest {
         val withoutEyes = source.copy(source = source.source.copy(landmarks = FaceLandmarks(emptyList(), marks.contour, emptyMap())))
         val transported = FittedFaceLattices.Inputs.decode(withoutEyes.encode())
         assertTrue(FittedFaceLattices.changes(input, transported).deformers.isEmpty)
-        assertEquals(source.source.depthTurn().delta(84f, 88f, HeadShell.SKIN, 45f, 30f),
-            transported.source.depthTurn().delta(84f, 88f, HeadShell.SKIN, 45f, 30f))
+        assertEquals(source.source.depthTurn().delta(84f, 88f, HeadShell.SKIN, 30f, 20f),
+            transported.source.depthTurn().delta(84f, 88f, HeadShell.SKIN, 30f, 20f))
     }
 
     private fun source(preset: String?) = FittedFaceLattices.Inputs(

@@ -128,7 +128,7 @@ Limbs are better done with the skeleton: build the bone chain, bind the meshes, 
 @@ t-xy | 5. Adding Facial XY Movement
 Make the face turn left and right (Angle X) and nod up and down (Angle Y). PSD2Live generates nine poses for the head from combinations of end and middle points, and your work is mostly to check the diagonals and fix whatever looks unnatural.
 ## Check the head turn
-1. In the Parameters panel, drag **Angle X** (-45 to 45) and **Angle Y** (-30 to 30), and also pull both to their end points at once to see the diagonal poses.
+1. In the Parameters panel, drag **Angle X** (-30 to 30) and **Angle Y** (-20 to 20), and also pull both to their end points at once to see the diagonal poses.
 2. The overall head amplitude is tuned with **Head range** in **Model presets**.
 3. Details are tuned in groups such as **Rig Values → Head turn**, for example **Face turn**, **Face tilt**, **Corner fix** and **Shell turn**; how the eyes change with the head turn is in the **Eyes** group (**Far eye narrow**, **Near eye widen**).
 ## Fix the keyforms

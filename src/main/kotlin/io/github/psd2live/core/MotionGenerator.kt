@@ -179,29 +179,29 @@ object MotionGenerator {
 	 */
 	fun nodTracks(count: Int = 1): List<MotionTrack> {
 		val nods = count.coerceAtLeast(1)
-		val head = mutableListOf(0f to 0f, 0.16f to 4.5f)
+		val head = mutableListOf(0f to 0f, 0.16f to 3f)
 		val eyes = mutableListOf(0f to 1f, 0.16f to 1f)
 		val tilt = mutableListOf(0f to 0f, 0.16f to 1.2f)
 		var time = 0.16f
 		for (index in 0 until nods) {
-			val depth = 22f * (1f - 0.12f * index).coerceAtLeast(0.5f)
+			val depth = 15f * (1f - 0.12f * index).coerceAtLeast(0.5f)
 			val bottom = time + 0.22f
 			head += bottom to -depth
 			eyes += bottom to (0.55f + 0.06f * index).coerceAtMost(0.8f)
-			tilt += bottom to -2.4f * (depth / 22f)
+			tilt += bottom to -2.4f * (depth / 15f)
 			if (index < nods - 1) {
 				val crest = bottom + 0.4f
-				head += crest to -3.5f
+				head += crest to -2.5f
 				eyes += crest to 0.9f
 				tilt += crest to 0.5f
 				time = crest
 			} else {
-				head += listOf(bottom + 0.46f to 7f, bottom + 0.78f to -1.8f, bottom + 1.2f to 0f)
+				head += listOf(bottom + 0.46f to 4.8f, bottom + 0.78f to -1.2f, bottom + 1.2f to 0f)
 				eyes += listOf(bottom + 0.3f to 1f, bottom + 1.2f to 1f)
 				tilt += listOf(bottom + 0.46f to 1.5f, bottom + 1.2f to 0f)
 			}
 		}
-		val lean = head.map { (t, v) -> t to if (v < -8f) 2.2f * (v / -22f) else 0f }
+		val lean = head.map { (t, v) -> t to if (v < -5f) 2.2f * (v / -15f) else 0f }
 		return listOf(
 			MotionCurveMath.eased("ParamAngleY", head),
 			MotionCurveMath.eased("ParamBodyAngleY", followed(head, 0.1f) { v -> v * if (v < 0f) 0.22f else 0.16f }),
@@ -227,18 +227,18 @@ object MotionGenerator {
 	 */
 	fun shakeTracks(count: Int = 1): List<MotionTrack> {
 		val shakes = count.coerceAtLeast(1)
-		val head = mutableListOf(0f to 0f, 0.14f to 5f)
+		val head = mutableListOf(0f to 0f, 0.14f to 3.5f)
 		var time = 0.14f
 		for (index in 0 until shakes) {
-			val reach = 22f * (1f - 0.14f * index).coerceAtLeast(0.5f)
+			val reach = 15f * (1f - 0.14f * index).coerceAtLeast(0.5f)
 			val out = 0.26f + 0.03f * index
 			val back = 0.22f
 			head += (time + out) to -reach
 			head += (time + out + back) to reach * 0.9f
 			time += out + back
 		}
-		head += listOf(time + 0.28f to -6f, time + 0.62f to 1.4f, time + 1.05f to 0f)
-		val eyes = head.map { (t, v) -> t to if (kotlin.math.abs(v) > 12f) 0.78f else 1f }
+		head += listOf(time + 0.28f to -4f, time + 0.62f to 1f, time + 1.05f to 0f)
+		val eyes = head.map { (t, v) -> t to if (kotlin.math.abs(v) > 8f) 0.78f else 1f }
 		return listOf(
 			MotionCurveMath.eased("ParamAngleX", head),
 			MotionCurveMath.eased("ParamBodyAngleX", followed(head, 0.1f) { it * 0.16f }),

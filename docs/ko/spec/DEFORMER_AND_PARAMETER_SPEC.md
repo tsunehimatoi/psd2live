@@ -39,8 +39,9 @@
 
 | ID | 범위 | 기본값 | 출처 / 설명 |
 | --- | --- | --- | --- |
-| `ParamAngleX` | -45…45 | 0 | 머리 좌우 회전 |
-| `ParamAngleY`, `ParamAngleZ` | -30…30 | 0 | 머리 상하 끄덕임, 갸우뚱 |
+| `ParamAngleX` | -30…30 | 0 | 머리 좌우 회전 |
+| `ParamAngleY` | -20…20 | 0 | 머리 상하 끄덕임 |
+| `ParamAngleZ` | -30…30 | 0 | 머리 갸우뚱 |
 | `ParamBodyAngleX`, `ParamBodyAngleY`, `ParamBodyAngleZ`, `ParamBodyLean`, `ParamProportion` | -10…10 | 0 | 몸통 회전, 상하, 기울기, 앞뒤 기울기, 등신비 |
 | `ParamEyeLOpen`, `ParamEyeROpen` | 0…1(`eye.wide` 사용 시 0…2) | 1 | 좌우 눈 개폐(`1..2` 구간은 완만히 크게 뜨기, 1은 원화와 정확히 일치) |
 | `ParamEyeBallX`, `ParamEyeBallY`, `ParamEyeBallForm` | -1…1 | 0 | 공유 시선과 동공 크기 조절 |

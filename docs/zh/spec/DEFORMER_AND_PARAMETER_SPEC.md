@@ -39,8 +39,9 @@
 
 | ID | 范围 | 默认值 | 来源 / 说明 |
 | --- | --- | --- | --- |
-| `ParamAngleX` | -45…45 | 0 | 头部左右转 |
-| `ParamAngleY`, `ParamAngleZ` | -30…30 | 0 | 头部俯仰、歪头 |
+| `ParamAngleX` | -30…30 | 0 | 头部左右转 |
+| `ParamAngleY` | -20…20 | 0 | 头部俯仰 |
+| `ParamAngleZ` | -30…30 | 0 | 头部歪头 |
 | `ParamBodyAngleX`, `ParamBodyAngleY`, `ParamBodyAngleZ`, `ParamBodyLean`, `ParamProportion` | -10…10 | 0 | 身体转、上下、倾、前后倾、头身比 |
 | `ParamEyeLOpen`, `ParamEyeROpen` | 0…1（`eye.wide` 时 0…2） | 1 | 左右眼开合（`1..2` 段温和睁大，1 精确对应原画） |
 | `ParamEyeBallX`, `ParamEyeBallY`, `ParamEyeBallForm` | -1…1 | 0 | 共享视线与瞳孔缩放 |

@@ -1292,8 +1292,9 @@ PSD2Live 生成的身体就是这样叠起来的（以层级树中的实际结�
 生成的模型使用 Cubism 标准参数 ID，所以导出后可以直接接上各种运行时和面部追踪软件。下表是默认生成的参数；网格模式、关闭了某些变形器或缺少相应部件时，实际集合会不同，以参数面板为准。
 | ID | 名称 | 范围 | 默认值 |
 |---|---|---|---|
-| `ParamAngleX` | 角度 X | -45…45 | 0 |
-| `ParamAngleY` / `ParamAngleZ` | 角度 Y / 角度 Z | -30…30 | 0 |
+| `ParamAngleX` | 角度 X | -30…30 | 0 |
+| `ParamAngleY` | 角度 Y | -20…20 | 0 |
+| `ParamAngleZ` | 角度 Z | -30…30 | 0 |
 | `ParamBodyAngleX` / `Y` / `Z` | 身体角度 X / Y / Z | -10…10 | 0 |
 | `ParamBodyLean` | 身体前后倾 | -10…10 | 0 |
 | `ParamProportion` | 大小变（头身比） | -10…10 | 0 |

@@ -227,10 +227,10 @@ class LegacyFaceMotion(
 	}
 
 	private fun artisticYaw(angleX: Float, strength: Float): Float =
-		(tanh(angleX / tuning.yawEase) * strength.coerceIn(0f, 4f)).coerceIn(-4.6f, 4.6f)
+		(tanh(angleX * (45f / 30f) / tuning.yawEase) * strength.coerceIn(0f, 4f)).coerceIn(-4.6f, 4.6f)
 
 	private fun artisticPitch(angleY: Float, strength: Float): Float =
-		(tanh(angleY / tuning.pitchEase) * strength.coerceIn(0f, 4f)).coerceIn(-4.4f, 4.4f)
+		(tanh(angleY * (30f / 20f) / tuning.pitchEase) * strength.coerceIn(0f, 4f)).coerceIn(-4.4f, 4.4f)
 
 	/** C1-continuous roll: short near-contour reveal, broad identity plateau, long far compression. */
 	private fun perspectiveRollProfile(orientedX: Float): Float {
@@ -264,8 +264,8 @@ class LegacyFaceMotion(
 			val boundedStrength = strength.coerceIn(0f, 2f)
 			val canvasX = head.left + u * head.width
 			val canvasY = head.top + v * head.height
-			val yaw = angleX / 45f * boundedStrength
-			val pitch = angleY / 30f * boundedStrength
+			val yaw = angleX / 30f * boundedStrength
+			val pitch = angleY / 20f * boundedStrength
 			val crownArch = sin(PI * u).toFloat().coerceAtLeast(0f)
 			val shellX = yaw * head.width * (tuning.headShellTurn + crownArch * tuning.headShellCrown) / 100f
 			val shellY = -pitch * head.height * tuning.headShellTilt / 100f
@@ -275,7 +275,7 @@ class LegacyFaceMotion(
 		fun faceContourPoint(
 			u: Float, v: Float, angleX: Float, strength: Float, socketY: Float, tuning: LegacyFaceTuning = LegacyFaceTuning(),
 		): Pair<Float, Float> {
-			val turn = (-angleX / 45f * strength).coerceIn(0f, 1f)
+			val turn = (-angleX / 30f * strength).coerceIn(0f, 1f)
 			val distance = (abs(v - socketY) / 0.18f).coerceIn(0f, 1f)
 			val horizontal = (u / 0.35f).coerceIn(0f, 1f)
 			// Two joined cubic Bezier segments have zero tangent at the socket and support edges.
@@ -289,8 +289,8 @@ class LegacyFaceMotion(
 			tuning: LegacyFaceTuning = LegacyFaceTuning(),
 			aspectRatio: Float = 1f,
 		): Pair<Float, Float> {
-			val yaw = (angleX / 45f * strength).coerceIn(-1f, 1f)
-			val pitch = (angleY / 30f * strength).coerceIn(-1f, 1f)
+			val yaw = (angleX / 30f * strength).coerceIn(-1f, 1f)
+			val pitch = (angleY / 20f * strength).coerceIn(-1f, 1f)
 			// Cubic Bezier with endpoints 0 and handles 4/3 peaks at 1 at t=1/2.
 			fun bow(t: Float): Float = cubic(0f, 4f / 3f, 4f / 3f, 0f, t)
 			val x = 0.5f + (u - 0.5f) * (1f - tuning.displacementNarrow / 100f * abs(yaw)) +
@@ -348,8 +348,8 @@ class LegacyFaceMotion(
 			pitchParallax: Float,
 			yawPerspective: Float = 0f,
 		): Pair<Float, Float> {
-			val yaw = angleX / 45f
-			val pitch = angleY / 30f
+			val yaw = angleX / 30f
+			val pitch = angleY / 20f
 			val yawDepthWeight = 0.62f + v * 0.38f
 			// Both endpoints receive the same vertical offset. The middle retains a depth bulge without
 			// turning signed pitch into a global height scale.

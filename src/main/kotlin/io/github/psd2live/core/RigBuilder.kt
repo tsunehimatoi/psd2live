@@ -114,8 +114,8 @@ object StandardParameters {
 
 	val all: List<Parameter>
 		get() = listOf(
-			Parameter(ANGLE_X, tr("model.parameter.angleX"), -45f, 45f, 0f),
-			Parameter(ANGLE_Y, tr("model.parameter.angleY"), -30f, 30f, 0f),
+			Parameter(ANGLE_X, tr("model.parameter.angleX"), -30f, 30f, 0f),
+			Parameter(ANGLE_Y, tr("model.parameter.angleY"), -20f, 20f, 0f),
 			Parameter(ANGLE_Z, tr("model.parameter.angleZ"), -30f, 30f, 0f),
 			Parameter(BODY_X, tr("model.parameter.bodyX"), -10f, 10f, 0f),
 			Parameter(BODY_Y, tr("model.parameter.bodyY"), -10f, 10f, 0f),
@@ -3292,7 +3292,7 @@ object RigBuilder {
 	internal fun faceContourPoint(
 		u: Float, v: Float, angleX: Float, strength: Float, socketY: Float, tuning: RigTuning = RigTuning(),
 	): Pair<Float, Float> {
-		val turn = (-angleX / 45f * strength).coerceIn(0f, 1f)
+		val turn = (-angleX / 30f * strength).coerceIn(0f, 1f)
 		val distance = (abs(v - socketY) / 0.18f).coerceIn(0f, 1f)
 		val horizontal = (u / 0.35f).coerceIn(0f, 1f)
 		// Two joined cubic Bezier segments have zero tangent at the socket and support edges.
@@ -3306,8 +3306,8 @@ object RigBuilder {
 		tuning: RigTuning = RigTuning(),
 		aspectRatio: Float = 1f,
 	): Pair<Float, Float> {
-		val yaw = (angleX / 45f * strength).coerceIn(-1f, 1f)
-		val pitch = (angleY / 30f * strength).coerceIn(-1f, 1f)
+		val yaw = (angleX / 30f * strength).coerceIn(-1f, 1f)
+		val pitch = (angleY / 20f * strength).coerceIn(-1f, 1f)
 		// Cubic Bezier with endpoints 0 and handles 4/3 peaks at 1 at t=1/2.
 		fun bow(t: Float): Float = BezierWarp.cubic(0f, 4f / 3f, 4f / 3f, 0f, t)
 		val x = 0.5f + (u - 0.5f) * (1f - tuning.displacementNarrow / 100f * abs(yaw)) +

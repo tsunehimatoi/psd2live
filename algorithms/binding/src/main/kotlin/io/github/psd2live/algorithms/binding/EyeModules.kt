@@ -291,7 +291,7 @@ object EyeModules {
 		val reach = 0.2f * iris.width * options.parallax
 		return listOf(
 			BlendBinding(ANGLE_X, Floats.values(-30f, 0f, 30f), 1, listOf(shift(reach, 0f), null, shift(-reach, 0f))),
-			BlendBinding(ANGLE_Y, Floats.values(-30f, 0f, 30f), 1, listOf(shift(0f, -0.6f * reach), null, shift(0f, 0.6f * reach))),
+			BlendBinding(ANGLE_Y, Floats.values(-20f, 0f, 20f), 1, listOf(shift(0f, -0.6f * reach), null, shift(0f, 0.6f * reach))),
 		)
 	}
 

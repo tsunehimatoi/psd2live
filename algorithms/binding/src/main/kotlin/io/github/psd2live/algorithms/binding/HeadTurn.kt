@@ -64,7 +64,7 @@ class HeadTurn(
 			val e = if (t >= 0f) a + extra else a - extra
 			return sin(e + angle) - sin(e)
 		}
-		val yawRad = yaw * PI.toFloat() / 180f; val pitchRad = pitch * PI.toFloat() / 180f
+		val yawRad = yaw * (45f / 30f) * PI.toFloat() / 180f; val pitchRad = pitch * (30f / 20f) * PI.toFloat() / 180f
 		// Hair hanging below the head turns less the further it hangs.
 		val follow = if (!shell.hang || y <= chinY) 1f else (1f - (y - chinY) / (radiusY * 3f)).coerceIn(0.3f, 1f)
 		// The back hair round the crown hugs the skull and barely shows going the other way; lower down it swings out more.
@@ -104,8 +104,8 @@ class HeadTurn(
 	}
 
 	companion object {
-		val YAW_KEYS = floatArrayOf(-45f, -30f, -15f, 0f, 15f, 30f, 45f)
-		val PITCH_KEYS = floatArrayOf(-30f, -15f, 0f, 15f, 30f)
+		val YAW_KEYS = floatArrayOf(-30f, 0f, 30f)
+		val PITCH_KEYS = floatArrayOf(-20f, 0f, 20f)
 		/** How much of the turn the head leans into it. */
 		private const val ROLL = 0.08f
 	}

@@ -23,7 +23,7 @@ object HairLegacyMotion {
 
     val turnAxes = setOf("ParamAngleX", "ParamAngleY", "ParamAngleZ")
     private val headAxes = turnAxes.mapIndexed { index, id ->
-        val limit = if (index == 0) 45f else 30f
+        val limit = when (index) { 0 -> 30f; 1 -> 20f; else -> 30f }
         KeyAxis(id, Floats.values(-limit, 0f, limit))
     }
 

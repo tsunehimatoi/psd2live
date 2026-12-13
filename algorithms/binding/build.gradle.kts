@@ -9,7 +9,7 @@ plugins {
 }
 
 group = "io.github.psd2live.algorithms"
-version = "1.0.68"
+version = "1.0.69"
 
 kotlin { jvmToolchain(21) }
 
@@ -52,6 +52,8 @@ private data class BindingManifestSpec(
 private val defaultComposable = listOf("mesh", "part", "deformer", "hierarchy", "relations", "parameter")
 private val physicsComposable = defaultComposable + "physics"
 private val baseWrites = listOf("mesh", "part", "deformer", "hierarchy", "relations", "parameter")
+private val faceParametersJson =
+    """[{"id":"ParamAngleX","name":"Angle X","min":-30,"max":30,"default":0},{"id":"ParamAngleY","name":"Angle Y","min":-20,"max":20,"default":0},{"id":"ParamAngleZ","name":"Angle Z","min":-30,"max":30,"default":0}]"""
 private val restPoseWrites = baseWrites + "rest_pose"
 private val physicsWrites = baseWrites + "physics"
 
@@ -69,11 +71,14 @@ private val bindingManifestSpecs = listOf(
         writes = baseWrites,
         creates = listOf("parameters", "warpDeformers", "rotationDeformers"),
         modifies = listOf("mesh.offsets", "deformer.keyforms"),
-        composableKinds = defaultComposable),
+        composableKinds = defaultComposable,
+        parametersJson = faceParametersJson),
     BindingManifestSpec("face-legacy", "face/legacy", "binding", "Legacy face binding", "face",
-        exclusiveFamily = "base:face", writes = baseWrites, composableKinds = defaultComposable),
+        exclusiveFamily = "base:face", writes = baseWrites, composableKinds = defaultComposable,
+        parametersJson = faceParametersJson),
     BindingManifestSpec("face-fitted", "face/fitted", "binding", "Fitted face", "face",
-        provides = listOf("face/legacy"), exclusiveFamily = "base:face", writes = baseWrites, composableKinds = defaultComposable),
+        provides = listOf("face/legacy"), exclusiveFamily = "base:face", writes = baseWrites, composableKinds = defaultComposable,
+        parametersJson = faceParametersJson),
     BindingManifestSpec("eye-part", "eye", "part", "Eyes", "eye",
         provides = listOf("eye/fitted", "eye/legacy"), exclusiveFamily = "base:eye",
         writes = physicsWrites,

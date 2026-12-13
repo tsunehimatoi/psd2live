@@ -116,10 +116,10 @@ object RigIntegrityValidator {
 	): List<String> {
 		val warnings = mutableListOf<String>()
 		val poses = listOf(
-			"AngleX=-45" to mapOf(StandardParameters.ANGLE_X to -45f),
-			"AngleX=45" to mapOf(StandardParameters.ANGLE_X to 45f),
-			"AngleY=-30" to mapOf(StandardParameters.ANGLE_Y to -30f),
-			"AngleY=30" to mapOf(StandardParameters.ANGLE_Y to 30f),
+			"AngleX=-30" to mapOf(StandardParameters.ANGLE_X to -30f),
+			"AngleX=30" to mapOf(StandardParameters.ANGLE_X to 30f),
+			"AngleY=-20" to mapOf(StandardParameters.ANGLE_Y to -20f),
+			"AngleY=20" to mapOf(StandardParameters.ANGLE_Y to 20f),
 		)
 		val evaluator = RigDeformationEvaluator()
 		val expectedIds = puppet.drawables.filter { it.mesh != null }.mapTo(linkedSetOf()) { it.id }

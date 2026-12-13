@@ -18,7 +18,7 @@ class LegacyFaceAlgorithm : ChangingModifierAlgorithmPlugin {
     ): ModifierModelChanges {
         val base = LegacyFaceInputs.decode(context, checkpoint)
         val angles = listOf(LegacyFaceBinding.angleX, LegacyFaceBinding.angleY, LegacyFaceBinding.angleZ).mapIndexed { i, id ->
-            val limit = if (i == 0) 45f else 30f
+            val limit = when (i) { 0 -> 30f; 1 -> 20f; else -> 30f }
             Parameter(id, base.parameterLabels[i], -limit, limit, 0f)
         }
         val bound = LegacyFaceBinding.bind(

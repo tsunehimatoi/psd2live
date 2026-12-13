@@ -13,8 +13,8 @@ import kotlin.math.hypot
  * of the face follows a thin-plate spline through them, so the face keeps its own shape. The parts on the face (eyes,
  * brows, mouth, ears, hair) take their own moves from the same pose ([Pose], [FeatureTurn]).
  *
- * Amounts are in the face's width ([unit]); a turn's share is its angle over the parameter's end (45 degrees), a
- * look's over 30. The angles are only where the parameter is: the style says how far the head turns at its end.
+ * Amounts are in the face's width ([unit]); a turn's share is its angle over the parameter's end (30 degrees), a
+ * look's over 20. The angles are only where the parameter is: the style says how far the head turns at its end.
  */
 class FaceTurn(private val marks: FaceLandmarks, private val setting: TurnStyle.Setting = TurnStyle.Setting(), val style: TurnStyle = TurnStyle.DEFAULT) {
 	private val eyeL = marks["eye.L.inner"]?.let { i -> marks["eye.L.outer"]?.let { o -> ((i.x + o.x) / 2) to ((i.y + o.y) / 2) } }
@@ -171,10 +171,10 @@ class FaceTurn(private val marks: FaceLandmarks, private val setting: TurnStyle.
 
 	companion object {
 		/** The turn's and the look's parameter ends, in degrees. */
-		const val TURN_END = 45f
-		const val LOOK_END = 30f
-		/** The keys the face's warps are drawn at: the turn's in quarters of the way, the look's in halves. */
-		val YAW_KEYS = floatArrayOf(-45f, -33.75f, -22.5f, -11.25f, 0f, 11.25f, 22.5f, 33.75f, 45f)
-		val PITCH_KEYS = floatArrayOf(-30f, -15f, 0f, 15f, 30f)
+		const val TURN_END = 30f
+		const val LOOK_END = 20f
+		/** The keys the face's warps are drawn at: nine poses (3x3) across the turn and look ends. */
+		val YAW_KEYS = floatArrayOf(-30f, 0f, 30f)
+		val PITCH_KEYS = floatArrayOf(-20f, 0f, 20f)
 	}
 }

@@ -122,8 +122,8 @@ class LegacyBodyAlgorithm : ChangingModifierAlgorithmPlugin {
             require(grid.axes.any { it.parameter == headY } && grid.axes.all { it.parameter in setOf(headX, headY, headZ) })
             node.copy(lattice = grid)
         }
-        val pose = neutral.copy(parameters = listOf(Parameter(headX, headX, -45f, 45f, 0f),
-            Parameter(headY, headY, -30f, 30f, 0f), Parameter(headZ, headZ, -30f, 30f, 0f), Parameter(LegacyBodyMotion.lean, "", -10f, 10f, 0f)),
+        val pose = neutral.copy(parameters = listOf(Parameter(headX, headX, -30f, 30f, 0f),
+            Parameter(headY, headY, -20f, 20f, 0f), Parameter(headZ, headZ, -30f, 30f, 0f), Parameter(LegacyBodyMotion.lean, "", -10f, 10f, 0f)),
             deformers = LegacyBodyMotion.withFaceLean(warps, tuning), meshes = emptyList())
         return BindingProjection.retain(pose, setOf(LegacyBodyMotion.lean), checkpoint = checkpoint).deformers.associateBy { it.id }
     }

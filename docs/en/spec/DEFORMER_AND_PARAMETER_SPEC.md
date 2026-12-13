@@ -39,8 +39,9 @@ The table below lists standard parameters from `StandardParameters` and built-in
 
 | ID | Range | Default | Source / Description |
 | --- | --- | --- | --- |
-| `ParamAngleX` | -45…45 | 0 | Head yaw (left/right turn) |
-| `ParamAngleY`, `ParamAngleZ` | -30…30 | 0 | Head pitch and roll |
+| `ParamAngleX` | -30…30 | 0 | Head yaw (left/right turn) |
+| `ParamAngleY` | -20…20 | 0 | Head pitch |
+| `ParamAngleZ` | -30…30 | 0 | Head roll |
 | `ParamBodyAngleX`, `ParamBodyAngleY`, `ParamBodyAngleZ`, `ParamBodyLean`, `ParamProportion` | -10…10 | 0 | Body turn, vertical, tilt, lean, and proportion |
 | `ParamEyeLOpen`, `ParamEyeROpen` | 0…1 (0…2 with `eye.wide`) | 1 | Left/right eye open (`1..2` gently widens; `1` matches source art exactly) |
 | `ParamEyeBallX`, `ParamEyeBallY`, `ParamEyeBallForm` | -1…1 | 0 | Shared gaze and pupil scale |

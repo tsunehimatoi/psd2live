@@ -30,7 +30,7 @@ object FittedFaceBindingAlgorithm : ChangingModifierAlgorithmPlugin {
             if (alias in existing) canonical to alias else null
         }.toMap()
         val angles = listOf(LegacyFaceBinding.angleX, LegacyFaceBinding.angleY, LegacyFaceBinding.angleZ).mapIndexed { i, id ->
-            val limit = if (i == 0) 45f else 30f
+            val limit = when (i) { 0 -> 30f; 1 -> 20f; else -> 30f }
             Parameter(id, base.parameterLabels[i], -limit, limit, 0f)
         }
         val folderId = ModifierParameterGroups.resolveId(instance, ModifierParameterGroups.FACE)

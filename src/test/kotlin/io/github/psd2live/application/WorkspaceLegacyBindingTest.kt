@@ -238,7 +238,9 @@ class WorkspaceLegacyBindingTest {
         })
         val before = f.now.model
         val face = before.rig.puppet.deformers.filterIsInstance<Deformer.Warp>().single { it.name == io.github.psd2live.i18n.tr("model.deformer.face") }
-        assertTrue(face.geometryGrid!!.axes.single { it.parameterId == StandardParameters.ANGLE_X }.keys.size > 3)
+        val faceGrid = requireNotNull(face.geometryGrid)
+        assertContentEquals(io.github.psd2live.core.fit.FaceTurn.YAW_KEYS, faceGrid.axes.single { it.parameterId == StandardParameters.ANGLE_X }.keys)
+        assertContentEquals(io.github.psd2live.core.fit.FaceTurn.PITCH_KEYS, faceGrid.axes.single { it.parameterId == StandardParameters.ANGLE_Y }.keys)
         f.edit("modifier_add", f.addition("brow/fitted", "brow"))
         val shape = f.addition("brow.shape", "shape", config = buildJsonObject {
             put("scaffold", "structure")

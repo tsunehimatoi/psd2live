@@ -580,4 +580,16 @@ class FaceTurnTest {
 		}
 		assertTrue(differsFromIndependentFit)
 	}
+
+	@Test fun styledHeadTurnUsesNinePoseVtsAngleRanges() {
+		assertEquals(30f, FaceTurn.TURN_END)
+		assertEquals(20f, FaceTurn.LOOK_END)
+		assertEquals(listOf(-30f, 0f, 30f), FaceTurn.YAW_KEYS.toList())
+		assertEquals(listOf(-20f, 0f, 20f), FaceTurn.PITCH_KEYS.toList())
+		val params = StandardParameters.all.associateBy { it.id }
+		assertEquals(-30f, params.getValue(StandardParameters.ANGLE_X).min)
+		assertEquals(30f, params.getValue(StandardParameters.ANGLE_X).max)
+		assertEquals(-20f, params.getValue(StandardParameters.ANGLE_Y).min)
+		assertEquals(20f, params.getValue(StandardParameters.ANGLE_Y).max)
+	}
 }

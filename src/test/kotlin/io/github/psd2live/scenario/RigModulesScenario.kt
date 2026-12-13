@@ -143,16 +143,19 @@ class RigModulesScenario {
 		allow("REGENERATION_CONFLICT")
 		fun turns(layer: String) = rides(puppet, mesh(layer), "ParamAngleX")
 		// The mouth turns as one in its warp, keyed at the turn's own angles, its layers taking no turn of their own.
-		fun mouthTurns(): Boolean {
+		fun mouthWarpGrid(): io.github.psd2live.rig.model.KeyformGrid<io.github.psd2live.rig.model.WarpLatticeForm> {
 			val parent = puppet.drawables.single { it.id.raw == mesh("mouth") }.parentDeformerId
 			val warp = puppet.deformers.single { it.id == parent } as io.github.psd2live.rig.model.Deformer.Warp
-			return warp.geometryGrid!!.axes.any { it.parameterId.raw == "ParamAngleX" && it.keys.toList() == io.github.psd2live.core.fit.HeadTurn.YAW_KEYS.toList() }
+			return warp.geometryGrid!!
 		}
+		fun mouthTurns(): Boolean =
+			mouthWarpGrid().axes.any { it.parameterId.raw == "ParamAngleX" && it.keys.toList() == io.github.psd2live.core.fit.HeadTurn.YAW_KEYS.toList() }
+		val depthMouth = mouthWarpGrid()
 		expect("new project", turns("face") && mouthTurns() && !turns("mouth") && turns("back_hair")) { "every layer of the head turns on its shell, the mouth in its warp" }
 		settings("no depth turn", buildJsonObject {
 			putJsonObject(WorkspaceSettingsCodec.RIG) { putJsonObject("modules") { putJsonObject("face.depth-turn") { put("on", false) } } }
 		})
-		expect("off", !turns("face") && !mouthTurns()) { "switched off, the head turns as it did" }
+		expect("off", !turns("face") && mouthWarpGrid() != depthMouth) { "switched off, the head turns as it did" }
 	}
 
 	@Test fun hairHangsInChainsOnPendulumsOfItsOwn() = Studio.run(temp, Characters.head(hairChains = true)) {
@@ -214,7 +217,7 @@ class RigModulesScenario {
 			val raw = puppet.copy(drawables = puppet.drawables.map { if (it.id == face.id) it.copy(blendShapes = shapes) else it })
 			val lawful = CubismBlendShapes.lawful(raw)
 			val evaluator = io.github.psd2live.rig.model.RigDeformationEvaluator()
-			val poses = listOf(emptyMap(), mapOf("ParamAngleY" to 20f, "ParamMouthOpenY" to 0.6f), mapOf("ParamAngleY" to -30f, "ParamEyeBallX" to 0.4f,
+			val poses = listOf(emptyMap(), mapOf("ParamAngleY" to 15f, "ParamMouthOpenY" to 0.6f), mapOf("ParamAngleY" to -20f, "ParamEyeBallX" to 0.4f,
 				"ParamBrowLY" to -0.7f, "ParamMouthForm" to 0.3f, "ParamMouthOpenY" to 1f))
 			val error = poses.maxOf { pose ->
 				val p = pose.mapKeys { io.github.psd2live.rig.model.ParameterId(it.key) }
@@ -225,12 +228,12 @@ class RigModulesScenario {
 			expect(label, moved.blendShapes.none { it.parameterId.raw in setOf("ParamAngleX", "ParamAngleY", "ParamMouthForm") } && error <= tolerance) {
 				"shapes on axes kept as blend shapes, or moved the mesh elsewhere: error $error, ${moved.blendShapes.map { it.parameterId.raw }}" }
 		}
-		check("folded", listOf(shape("ParamAngleY", floatArrayOf(-30f, 0f, 30f), 1, "ParamMouthOpenY")), 1e-3f)
-		check("carried", listOf(shape("ParamAngleY", floatArrayOf(-30f, -15f, 0f, 15f, 30f), 2), shape("ParamAngleX", floatArrayOf(-30f, -15f, 0f, 15f, 30f), 2),
+		check("folded", listOf(shape("ParamAngleY", floatArrayOf(-20f, 0f, 20f), 1, "ParamMouthOpenY")), 1e-3f)
+		check("carried", listOf(shape("ParamAngleY", floatArrayOf(-20f, -10f, 0f, 10f, 20f), 2), shape("ParamAngleX", floatArrayOf(-30f, -15f, 0f, 15f, 30f), 2),
 			shape("ParamMouthForm", floatArrayOf(-1f, -0.5f, 0f, 0.5f, 1f), 2, "ParamMouthOpenY")), 0.75f)
 		fun carriers(model: io.github.psd2live.rig.model.PuppetModel) = model.deformers.count { it.id.raw.startsWith(face.id.raw + "_") }
 		expect("a warp of its own", carriers(puppet) < carriers(CubismBlendShapes.lawful(puppet.copy(drawables = puppet.drawables.map { if (it.id == face.id) it.copy(blendShapes = listOf(
-				shape("ParamAngleY", floatArrayOf(-30f, -15f, 0f, 15f, 30f), 2), shape("ParamAngleX", floatArrayOf(-30f, -15f, 0f, 15f, 30f), 2),
+				shape("ParamAngleY", floatArrayOf(-20f, -10f, 0f, 10f, 20f), 2), shape("ParamAngleX", floatArrayOf(-30f, -15f, 0f, 15f, 30f), 2),
 				shape("ParamMouthForm", floatArrayOf(-1f, -0.5f, 0f, 0.5f, 1f), 2, "ParamMouthOpenY"))) else it })))) {
 			"past the mesh's budget the shapes did not go to a warp of the mesh's own" }
 	}
