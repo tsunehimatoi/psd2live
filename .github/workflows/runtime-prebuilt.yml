@@ -25,6 +25,7 @@ jobs:
   publish:
     name: Publish (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -41,13 +42,21 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 25 (Temurin)
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "25"
 
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust runtime build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: runtime -> target
 
       # The same hash the build computes, from the same script.
       - name: Name the asset

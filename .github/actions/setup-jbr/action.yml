@@ -5,7 +5,7 @@ description: >-
 runs:
   using: composite
   steps:
-    - name: Download JBR SDK
+    - name: Resolve JBR SDK archive
       id: jbr
       shell: bash
       env:
@@ -20,10 +20,23 @@ runs:
           *) echo "No JBR SDK for ${RUNNER_OS}-${RUNNER_ARCH}" >&2; exit 1 ;;
         esac
         file="jbrsdk-${JBR_VERSION}-${platform}-${JBR_BUILD}.tar.gz"
-        curl -fsSL --retry 5 --retry-all-errors -o "${RUNNER_TEMP}/${file}" \
-          "https://cache-redirector.jetbrains.com/intellij-jbr/${file}"
         echo "file=${RUNNER_TEMP}/${file}" >> "$GITHUB_OUTPUT"
+        echo "url=https://cache-redirector.jetbrains.com/intellij-jbr/${file}" >> "$GITHUB_OUTPUT"
+        echo "cache_key=jbrsdk-${JBR_VERSION}-${platform}-${JBR_BUILD}" >> "$GITHUB_OUTPUT"
         echo "arch=$([ "${RUNNER_ARCH}" = ARM64 ] && echo aarch64 || echo x64)" >> "$GITHUB_OUTPUT"
+    - name: Cache JBR SDK archive
+      id: jbr-cache
+      uses: actions/cache@v4
+      with:
+        path: ${{ steps.jbr.outputs.file }}
+        key: ${{ steps.jbr.outputs.cache_key }}
+    - name: Download JBR SDK
+      if: steps.jbr-cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        JBR_FILE: ${{ steps.jbr.outputs.file }}
+        JBR_URL: ${{ steps.jbr.outputs.url }}
+      run: curl -fsSL --retry 5 --retry-all-errors -o "${JBR_FILE}" "${JBR_URL}"
     - name: Install JBR SDK
       uses: actions/setup-java@v5
       with:

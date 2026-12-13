@@ -7,6 +7,9 @@ inputs:
   run-tests:
     description: Run the JVM test suite before packaging.
     default: 'true'
+  release-optimize:
+    description: Enable full Kotlin bytecode optimization (-Ppsd2live.releaseOptimize=true).
+    default: 'false'
 outputs:
   dmg:
     description: Path to the built DMG.
@@ -23,8 +26,14 @@ runs:
       with:
         distribution: temurin
         java-version: '25'
-        cache: gradle
+    - name: Set up Gradle
+      uses: gradle/actions/setup-gradle@v4
     - uses: dtolnay/rust-toolchain@stable
+    - name: Cache Rust runtime build
+      if: inputs.run-tests != 'true'
+      uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: runtime -> target
     - uses: ./.github/actions/test-native
       if: inputs.run-tests == 'true'
     - name: Test launcher error handling
@@ -35,6 +44,7 @@ runs:
       shell: bash
       env:
         RUN_TESTS: ${{ inputs.run-tests }}
+        RELEASE_OPTIMIZE: ${{ inputs.release-optimize }}
         PSD2LIVE_NATIVE_REQUIRED: '1'
       run: |
         tasks=(packageDistributionForCurrentOS)
@@ -42,7 +52,9 @@ runs:
           tasks+=(test)
           if [[ "$(uname -m)" == arm64 ]]; then tasks+=(pluginBuildTest); fi
         fi
-        ./gradlew "${tasks[@]}" --no-daemon
+        args=(--no-daemon)
+        if [[ "$RELEASE_OPTIMIZE" == true ]]; then args+=(-Ppsd2live.releaseOptimize=true); fi
+        ./gradlew "${tasks[@]}" "${args[@]}"
         images=(build/PSD2Live-*-macos-*.dmg)
         [[ ${#images[@]} -eq 1 && -s "${images[0]}" ]]
         echo "dmg=${images[0]}" >> "$GITHUB_OUTPUT"

@@ -103,6 +103,7 @@ jobs:
     name: Build Windows Cubism
     needs: prepare
     runs-on: windows-2022  # Cubism Core_MT.lib is MSVC 143; windows-latest is VS 2026-only
+    timeout-minutes: 90
     environment: release-cubism
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
@@ -114,6 +115,14 @@ jobs:
 
       - name: Set up JDK 25 (JetBrains Runtime)
         uses: ./.github/actions/setup-jbr
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Cache Rust runtime build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: runtime -> target
 
       - name: Ensure CMake
         shell: bash
@@ -204,9 +213,10 @@ jobs:
         with:
           arch: x64
 
-      - name: Setup Ninja
+      # Ninja for the native Cubism renderer, Inno Setup 6 for packageExe (packaging/windows/psd2live.iss).
+      - name: Install Ninja and Inno Setup
         shell: bash
-        run: choco install ninja -y
+        run: choco install ninja innosetup -y --no-progress
 
       - name: Build native renderer
         shell: cmd
@@ -224,14 +234,10 @@ jobs:
           fi
           ls -la src/main/resources/cubism/windows-x86_64/
 
-      # packageExe builds the installer with Inno Setup 6 (packaging/windows/psd2live.iss).
-      - name: Install Inno Setup
-        run: choco install innosetup -y --no-progress
-
       - name: Package with Cubism
         shell: cmd
         run: |
-          gradlew.bat packageDistributionForCurrentOS -Ppsd2live.includeCubism=true --no-daemon
+          gradlew.bat packageDistributionForCurrentOS -Ppsd2live.includeCubism=true -Ppsd2live.releaseOptimize=true --no-daemon
 
       - name: Collect Windows artifacts
         shell: pwsh
@@ -276,7 +282,7 @@ jobs:
       - name: Package with Cubism and ffmpeg
         shell: cmd
         run: |
-          gradlew.bat packageDistributionForCurrentOS -Ppsd2live.includeCubism=true "-Ppsd2live.ffmpegDir=%FFMPEG_BUNDLE%" --no-daemon
+          gradlew.bat packageDistributionForCurrentOS -Ppsd2live.includeCubism=true -Ppsd2live.releaseOptimize=true "-Ppsd2live.ffmpegDir=%FFMPEG_BUNDLE%" --no-daemon
 
       - name: Collect Windows artifacts with ffmpeg
         shell: pwsh
@@ -294,6 +300,7 @@ jobs:
         with:
           name: windows-cubism
           path: dist-artifacts/*
+          retention-days: 14
           if-no-files-found: error
 
   # Windows on ARM: Live2D ships no Cubism Core for it, so the package has no Cubism and needs no SDK;
@@ -303,17 +310,28 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.refresh_cubism != 'true'
     runs-on: windows-11-arm
+    timeout-minutes: 90
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.source_ref }}
 
       - name: Set up JDK 25 (JetBrains Runtime)
         uses: ./.github/actions/setup-jbr
 
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust runtime build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: runtime -> target
 
       - name: Install Inno Setup
         run: choco install innosetup -y --no-progress
@@ -321,7 +339,7 @@ jobs:
       - name: Package
         shell: cmd
         run: |
-          gradlew.bat packageDistributionForCurrentOS --no-daemon
+          gradlew.bat packageDistributionForCurrentOS -Ppsd2live.releaseOptimize=true --no-daemon
 
       - name: Collect Windows ARM64 artifacts
         shell: pwsh
@@ -332,12 +350,14 @@ jobs:
         with:
           name: windows-arm64
           path: dist-artifacts/*
+          retention-days: 14
           if-no-files-found: error
 
   build-linux:
     name: Build Linux Cubism (${{ matrix.arch }})
     needs: prepare
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
     environment: release-cubism
     strategy:
       matrix:
@@ -380,6 +400,14 @@ jobs:
 
       - name: Set up JDK 25 (JetBrains Runtime)
         uses: ./.github/actions/setup-jbr
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Cache Rust runtime build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: runtime -> target
 
       - name: Download Cubism SDK
         env:
@@ -471,12 +499,10 @@ jobs:
           fi
           ls -la src/main/resources/cubism/${{ matrix.platform }}/
 
-      - name: Package Deb with Cubism
-        run: ./gradlew packageDeb -Ppsd2live.includeCubism=true --no-daemon
-
-      # For distributions without a Deb (Fedora, Arch, ...): the app image with its own Java runtime, extract and run.
-      - name: Package tar.gz with Cubism
-        run: ./gradlew createDistributable -Ppsd2live.includeCubism=true --no-daemon
+      # packageDeb depends on createDistributable (build.gradle.kts), producing both the .deb and the
+      # self-contained app image (for the .tar.gz) in a single Gradle invocation.
+      - name: Package Deb and app image with Cubism
+        run: ./gradlew packageDeb -Ppsd2live.includeCubism=true -Ppsd2live.releaseOptimize=true --no-daemon
 
       - name: Collect Linux artifacts
         run: |
@@ -514,6 +540,7 @@ jobs:
         with:
           name: linux-cubism-${{ matrix.arch }}
           path: dist-artifacts/*
+          retention-days: 14
           if-no-files-found: error
 
   # Public macOS builds use the built-in preview and do not download the proprietary SDK.
@@ -522,6 +549,7 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.refresh_cubism != 'true'
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -532,11 +560,14 @@ jobs:
             arch: x86_64
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.source_ref }}
       - uses: ./.github/actions/package-macos
         id: package
         with:
           architecture: ${{ matrix.arch }}
           run-tests: 'false'
+          release-optimize: 'true'
       - name: Collect macOS artifact
         shell: bash
         env:
@@ -550,6 +581,7 @@ jobs:
         with:
           name: macos-${{ matrix.arch }}
           path: dist-artifacts/*.dmg
+          retention-days: 14
           if-no-files-found: error
 
   release:
@@ -561,6 +593,7 @@ jobs:
       (needs.prepare.outputs.refresh_cubism == 'true' ||
       (needs.build-windows-arm64.result == 'success' && needs.build-macos.result == 'success'))
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     environment: release-cubism
     permissions:
       contents: write
@@ -573,6 +606,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.source_ref }}
 
       - name: Download Windows artifacts
         uses: actions/download-artifact@v4

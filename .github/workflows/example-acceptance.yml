@@ -19,14 +19,8 @@ jobs:
           python-version: '3.12'
       - name: Set up JDK 25 (JetBrains Runtime)
         uses: ./.github/actions/setup-jbr
-      - name: Cache Gradle
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: ${{ runner.os }}-example-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
-          restore-keys: ${{ runner.os }}-example-gradle-
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
       - name: Cache pinned assets
         uses: actions/cache@v4
         with:
@@ -45,6 +39,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: example-acceptance
+          retention-days: 14
           path: |
             build/tools/export-golden/
             build/reports/tests/

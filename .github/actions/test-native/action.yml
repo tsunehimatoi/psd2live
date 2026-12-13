@@ -3,6 +3,12 @@ description: Build the native artifacts subsequently loaded by the JVM parity te
 runs:
   using: composite
   steps:
+    - name: Cache Rust builds
+      uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: |
+          runtime -> target
+          plugins/native-core -> target
     - shell: bash
       run: |
         cargo test --locked --release --manifest-path runtime/Cargo.toml
