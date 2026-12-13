@@ -29,6 +29,10 @@ internal class ProjectRepository(
 	private val writeArchive: ((Path, Path, String) -> Unit)? = null,
 	/** Target format version for saves (defaults to Project Format v3). */
 	private val targetFormatVersion: Int = ProjectFormatV3.VERSION,
+	/** Optional callback resolving plugin references into packages for v3 embedding. */
+	private val pluginPackageResolver: PluginPackageResolver = PluginPackageResolver.NONE,
+	/** Maximum plugin package size (bytes) eligible for embedding in v3 archives. */
+	private val maxEmbeddedPluginBytes: Long = ProjectEmbeddedPlugins.DEFAULT_MAX_EMBED_BYTES,
 ) {
 	private val saves = Mutex()
 	private val json = Json { ignoreUnknownKeys = true }
@@ -352,11 +356,90 @@ internal class ProjectRepository(
 					}
 					staged(5)
 
-					// Optional Head Cache & Thumbnail
+					// Optional Head Cache, Embedded Plugins & Thumbnail
 					val optionalCaps = LinkedHashSet<String>().apply {
 						add(ProjectCapabilities.INDEX_HISTORY_V1)
 						if (effectiveRefs.branches.isNotEmpty() || effectiveRefs.tags.isNotEmpty() || effectiveRefs.reflog.isNotEmpty()) {
 							add(ProjectCapabilities.REFS_GIT_V1)
+						}
+					}
+
+					// Project-bundled lightweight plugins (`plugins/index.json` + deduplicated `plugins/<sha256>.p2lplugin`)
+					val sourceSession = capture.store.v3Session?.takeIf { !it.isClosed && it.manifest.projectId == capture.projectId }
+					if (pluginRefs.isNotEmpty()) {
+						val descriptorsByKey = LinkedHashMap<Triple<String, String, String>, EmbeddedPluginDescriptor>()
+						for (ref in pluginRefs) {
+							val resolved = pluginPackageResolver.resolve(ref)
+							if (resolved != null) {
+								val normalizedSha = resolved.sha256.lowercase()
+								val eligible = ProjectEmbeddedPlugins.shouldEmbedBlob(
+									sizeBytes = resolved.sizeBytes,
+									embedPolicy = resolved.embedPolicy,
+									maxEmbedBytes = maxEmbeddedPluginBytes,
+								) && ProjectEmbeddedPlugins.isValidSha256(normalizedSha)
+								var effectiveEntryPath: String? = null
+								var effectiveSizeBytes = resolved.sizeBytes
+								if (eligible) {
+									val candidateEntryPath = ProjectEmbeddedPlugins.entryPathForSha256(normalizedSha)
+									when {
+										candidateEntryPath in addedEntryNames -> {
+											effectiveEntryPath = candidateEntryPath
+										}
+										sourceSession != null && sourceSession.hasEntry(candidateEntryPath) -> {
+											addEntry(ProjectFormatV3.ArchiveSourceEntry.ZipCopy(candidateEntryPath, sourceSession.zipFile, candidateEntryPath))
+											effectiveEntryPath = candidateEntryPath
+										}
+										resolved.packagePath != null && Files.isRegularFile(resolved.packagePath) -> {
+											val actualSize = Files.size(resolved.packagePath)
+											effectiveSizeBytes = actualSize
+											if (actualSize <= maxEmbeddedPluginBytes) {
+												addEntry(ProjectFormatV3.ArchiveSourceEntry.FilePath(candidateEntryPath, resolved.packagePath))
+												effectiveEntryPath = candidateEntryPath
+											}
+										}
+										resolved.packageBytes != null -> {
+											val bytes = resolved.packageBytes.invoke()
+											effectiveSizeBytes = bytes.size.toLong()
+											if (effectiveSizeBytes <= maxEmbeddedPluginBytes) {
+												addEntry(ProjectFormatV3.ArchiveSourceEntry.Bytes(candidateEntryPath, bytes))
+												effectiveEntryPath = candidateEntryPath
+											}
+										}
+									}
+								}
+								val descriptor = EmbeddedPluginDescriptor(
+									pluginId = resolved.pluginId,
+									version = resolved.version,
+									sha256 = normalizedSha,
+									entryPath = effectiveEntryPath,
+									sizeBytes = effectiveSizeBytes,
+									embedPolicy = resolved.embedPolicy.wireValue,
+									externalArtifacts = resolved.externalArtifacts,
+								)
+								descriptorsByKey.putIfAbsent(Triple(descriptor.pluginId, descriptor.version, descriptor.sha256), descriptor)
+							} else {
+								val existingDesc = sourceSession?.findEmbeddedPlugin(ref)
+								if (existingDesc != null) {
+									val ep = existingDesc.entryPath
+									val reusedEntryPath = if (!ep.isNullOrBlank() && sourceSession.hasEntry(ep)) {
+										addEntry(ProjectFormatV3.ArchiveSourceEntry.ZipCopy(ep, sourceSession.zipFile, ep))
+										ep
+									} else {
+										null
+									}
+									val descriptor = existingDesc.copy(entryPath = reusedEntryPath)
+									descriptorsByKey.putIfAbsent(Triple(descriptor.pluginId, descriptor.version, descriptor.sha256), descriptor)
+								}
+							}
+						}
+						if (descriptorsByKey.isNotEmpty()) {
+							addEntry(
+								ProjectFormatV3.ArchiveSourceEntry.Bytes(
+									ProjectEmbeddedPlugins.PLUGINS_INDEX,
+									ProjectEmbeddedPlugins.encodeIndex(descriptorsByKey.values),
+								)
+							)
+							optionalCaps.add(ProjectCapabilities.EMBEDDED_PLUGINS_V1)
 						}
 					}
 					if (writeHeadCache) {
@@ -606,18 +689,18 @@ internal class ProjectRepository(
 				val store = WorkspaceStore(root.resolve("workspace"))
 				val projectDir = store.projectRoot(id)
 
-				// Extract ONLY source, lightweight auxiliary metadata, optional head cache, and optional rig/ dir.
-				// Never extract packfiles or raster assets on open!
-				val sourceEntry = when {
-					v3.hasEntry("source/original.cmo3") -> "source/original.cmo3"
-					v3.hasEntry("source/original.psd") -> "source/original.psd"
+				// Extract ONLY source (streamed directly into OwnedProjectSource — single disk write, no duplicate copy),
+				// lightweight auxiliary metadata, optional head cache, and optional rig/ dir.
+				// Never extract packfiles, raster assets, or embedded plugin blobs on open!
+				val (sourceEntry, sourceFormat) = when {
+					v3.hasEntry("source/original.cmo3") -> "source/original.cmo3" to "cmo3"
+					v3.hasEntry("source/original.psd") -> "source/original.psd" to "psd"
 					else -> throw IllegalArgumentException("Project has no original source")
 				}
-				val sourceFile = root.resolve(sourceEntry)
-				Files.createDirectories(sourceFile.parent)
-				v3.zipFile.getInputStream(v3.zipFile.getEntry(sourceEntry)).use { input ->
-					Files.copy(input, sourceFile)
+				val owned = v3.zipFile.getInputStream(v3.zipFile.getEntry(sourceEntry)).use { input ->
+					OwnedProjectSource.captureStream(store.root, sourceFormat, input)
 				}
+				val sourceFile = owned.path
 				progress.report(ProjectStage.EXTRACTING, 0.5)
 
 				// Extract lightweight auxiliary metadata (streamed directly to disk)
@@ -661,7 +744,6 @@ internal class ProjectRepository(
 					JsonObject(log)
 				})
 
-				val owned = OwnedProjectSource.capture(store.root, sourceFile)
 				ui[OwnedProjectSource.KEY]?.let { require(it == owned.descriptor) { "Original source descriptor does not match the archived bytes" } }
 				ui[OwnedProjectSource.KEY] = owned.descriptor
 				store.validateAssetCatalog(id, WorkspaceAssetCatalog.read(JsonObject(ui)) ?: store.existingAssetCatalog(id))
@@ -802,6 +884,15 @@ internal class OpenedProject(
 
 	fun diffNodes(baseNodeId: String, tipNodeId: String): MerkleTreeDiff? =
 		v3Session?.diffNodes(baseNodeId, tipNodeId)
+
+	fun listEmbeddedPlugins(): List<EmbeddedPluginDescriptor> =
+		v3Session?.listEmbeddedPlugins().orEmpty()
+
+	fun openEmbeddedPluginBytes(sha256: String): ByteArray? =
+		v3Session?.openEmbeddedPluginBytes(sha256)
+
+	fun extractEmbeddedPlugin(sha256: String, target: Path): Boolean =
+		v3Session?.extractEmbeddedPlugin(sha256, target) ?: false
 
 	fun transferDirectory(): Path {
 		check(owned) { "Project directory ownership already transferred" }

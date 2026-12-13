@@ -36,6 +36,7 @@ internal object ProjectCapabilities {
 	const val CACHE_HEAD_V1 = "cache.head.v1"
 	const val INDEX_HISTORY_V1 = "index.history.v1"
 	const val REFS_GIT_V1 = "refs.git.v1"
+	const val EMBEDDED_PLUGINS_V1 = "embedded_plugins_v1"
 
 	val SUPPORTED_REQUIRED: Set<String> = setOf(
 		PACK_ZSTD_V1,
@@ -49,6 +50,7 @@ internal object ProjectCapabilities {
 		CACHE_HEAD_V1,
 		INDEX_HISTORY_V1,
 		REFS_GIT_V1,
+		EMBEDDED_PLUGINS_V1,
 	)
 }
 

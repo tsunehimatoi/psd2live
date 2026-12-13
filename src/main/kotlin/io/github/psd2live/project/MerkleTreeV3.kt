@@ -642,6 +642,32 @@ internal object MerkleTreeV3 {
 	fun collectReachableObjects(rootTreeHashes: Collection<String>, store: V3ObjectStore): Set<String> =
 		collectReachableWithPaths(rootTreeHashes, store).keys
 
+	/**
+	 * Collects all plugin reference objects referenced by `rig/modifierStack` across [rootTreeHashes]
+	 * without decoding full snapshots.
+	 */
+	fun collectPluginReferences(rootTreeHashes: Collection<String>, store: V3ObjectStore): Set<JsonObject> {
+		val refs = LinkedHashSet<JsonObject>()
+		val seenRigTrees = HashSet<String>()
+		val seenModifierStacks = HashSet<String>()
+		for (rootHash in rootTreeHashes.distinct()) {
+			val rootObj = store.get(rootHash) ?: continue
+			if (rootObj.type != PackObjectType.TREE) continue
+			val rootTree = runCatching { ByteShuffleFloatCodec.decodeJson(rootObj.encoding, rootObj.bytes).jsonObject }.getOrNull() ?: continue
+			val rigHash = (rootTree["entries"] as? JsonObject)?.get("rig")?.jsonPrimitive?.contentOrNull ?: continue
+			if (!seenRigTrees.add(rigHash)) continue
+			val rigObj = store.get(rigHash) ?: continue
+			if (rigObj.type != PackObjectType.TREE) continue
+			val rigTree = runCatching { ByteShuffleFloatCodec.decodeJson(rigObj.encoding, rigObj.bytes).jsonObject }.getOrNull() ?: continue
+			val stackHash = (rigTree["entries"] as? JsonObject)?.get("modifierStack")?.jsonPrimitive?.contentOrNull ?: continue
+			if (!seenModifierStacks.add(stackHash)) continue
+			runCatching { readModifierStack(stackHash, store) }.getOrNull()?.let { stack ->
+				refs.addAll(RigModifierJson.pluginReferenceObjects(stack))
+			}
+		}
+		return refs
+	}
+
 	private fun collectBakeRefs(elem: JsonElement, onHash: (String) -> Unit) {
 		when (elem) {
 			is JsonObject -> {

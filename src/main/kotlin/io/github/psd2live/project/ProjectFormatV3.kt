@@ -434,10 +434,33 @@ internal object ProjectFormatV3 {
 			require(keptCommits.isNotEmpty()) { "GC cannot prune all commits" }
 			val keptTreeHashes = keptCommits.map { it.treeHash }.distinct()
 			val reachableWithPaths = MerkleTreeV3.collectReachableWithPaths(keptTreeHashes, session.objectStore)
+			val reachablePluginRefs = MerkleTreeV3.collectPluginReferences(keptTreeHashes, session.objectStore)
 			progress(0.3)
 
+			val reachablePluginSha256s = reachablePluginRefs.mapNotNull { ProjectEmbeddedPlugins.extractReferenceSha256(it) }.toSet()
+			val reachablePluginIdVersions = reachablePluginRefs.mapNotNull { ref ->
+				val id = ProjectEmbeddedPlugins.extractReferenceId(ref) ?: return@mapNotNull null
+				val ver = ProjectEmbeddedPlugins.extractReferenceVersion(ref) ?: return@mapNotNull null
+				id to ver
+			}.toSet()
+			val existingDescriptors = session.listEmbeddedPlugins()
+			val keptDescriptors = existingDescriptors.filter { desc ->
+				desc.sha256.lowercase() in reachablePluginSha256s ||
+					(desc.pluginId to desc.version) in reachablePluginIdVersions
+			}
+			val keptPluginBlobPaths = LinkedHashSet<String>()
+			for (desc in keptDescriptors) {
+				val ep = desc.entryPath
+				if (!ep.isNullOrBlank() && session.hasEntry(ep)) {
+					keptPluginBlobPaths.add(ep)
+				}
+			}
+			val existingPluginBlobCount = session.listEntriesWithPrefix(ProjectEmbeddedPlugins.PLUGINS_PREFIX)
+				.count { it.endsWith(ProjectEmbeddedPlugins.PLUGIN_BLOB_EXTENSION) }
+			val removedPluginBlobs = (existingPluginBlobCount - keptPluginBlobPaths.size).coerceAtLeast(0)
+
 			val allExistingHashes = session.allObjectHashes()
-			removedObjects = (allExistingHashes - reachableWithPaths.keys).size
+			removedObjects = (allExistingHashes - reachableWithPaths.keys).size + removedPluginBlobs
 
 			val inputs = ArrayList<PackObjectInput>(reachableWithPaths.size)
 			for ((h, pathAndOrder) in reachableWithPaths) {
@@ -459,7 +482,7 @@ internal object ProjectFormatV3 {
 			progress(0.6)
 
 			val entries = ArrayList<ArchiveSourceEntry>()
-			// Copy all non-pack, non-loose, non-history-index, non-refs entries verbatim
+			// Copy all non-pack, non-loose, non-history-index, non-refs, non-plugins entries verbatim
 			val zip = session.zipFile
 			for (ze in zip.entries()) {
 				if (ze.isDirectory) continue
@@ -471,9 +494,20 @@ internal object ProjectFormatV3 {
 					name.startsWith(OBJECTS_LOOSE_PREFIX) ||
 					name.startsWith(REFS_HEADS_PREFIX) ||
 					name.startsWith(REFS_TAGS_PREFIX) ||
-					name == REFS_REFLOG
+					name == REFS_REFLOG ||
+					name == ProjectEmbeddedPlugins.PLUGINS_INDEX ||
+					(name.startsWith(ProjectEmbeddedPlugins.PLUGINS_PREFIX) && name.endsWith(ProjectEmbeddedPlugins.PLUGIN_BLOB_EXTENSION))
 				) continue
 				entries += ArchiveSourceEntry.ZipCopy(name, zip, name)
+			}
+			for (blobPath in keptPluginBlobPaths.sorted()) {
+				entries += ArchiveSourceEntry.ZipCopy(blobPath, zip, blobPath)
+			}
+			if (keptDescriptors.isNotEmpty()) {
+				entries += ArchiveSourceEntry.Bytes(
+					ProjectEmbeddedPlugins.PLUGINS_INDEX,
+					ProjectEmbeddedPlugins.encodeIndex(keptDescriptors),
+				)
 			}
 			entries += ArchiveSourceEntry.Bytes("${OBJECTS_PACK_PREFIX}pack-${packed.packId}.p2lp", packed.packBytes)
 			entries += ArchiveSourceEntry.Bytes("${OBJECTS_PACK_PREFIX}pack-${packed.packId}.p2li", packed.indexBytes)
@@ -492,15 +526,22 @@ internal object ProjectFormatV3 {
 			if (packed.usesZstd) reqCaps.add(ProjectCapabilities.PACK_ZSTD_V1)
 			if (packed.usesDeflate) reqCaps.add(ProjectCapabilities.PACK_DEFLATE_V1)
 
+			val optCaps = LinkedHashSet(session.manifest.optionalCapabilities)
+			if (keptDescriptors.isNotEmpty()) {
+				optCaps.add(ProjectCapabilities.EMBEDDED_PLUGINS_V1)
+			} else {
+				optCaps.remove(ProjectCapabilities.EMBEDDED_PLUGINS_V1)
+			}
+
 			// Write to a sibling temp file, verify, close session in beforeReplace, then atomically replace target (Windows lock safety).
 			writeStoredArchive(
 				target = path,
 				projectId = session.manifest.projectId,
 				entries = entries,
 				requiredCapabilities = reqCaps,
-				optionalCapabilities = session.manifest.optionalCapabilities,
+				optionalCapabilities = optCaps,
 				schemaRegistry = session.manifest.schemaRegistry,
-				pluginReferences = session.manifest.pluginReferences,
+				pluginReferences = reachablePluginRefs,
 				progress = { p -> progress(0.6 + 0.4 * p) },
 				beforeReplace = { session.close() },
 			)
@@ -588,8 +629,61 @@ internal class V3ArchiveSession private constructor(
 
 	@Volatile
 	private var closed = false
+	private var cachedEmbeddedPlugins: List<EmbeddedPluginDescriptor>? = null
 
 	val isClosed: Boolean get() = closed
+
+	/**
+	 * Lazily reads `plugins/index.json` (tiny metadata) on first call without reading any `.p2lplugin` blobs.
+	 */
+	@Synchronized
+	fun listEmbeddedPlugins(): List<EmbeddedPluginDescriptor> {
+		check(!closed) { "V3ArchiveSession is closed" }
+		cachedEmbeddedPlugins?.let { return it }
+		val entry = zipFile.getEntry(ProjectEmbeddedPlugins.PLUGINS_INDEX)
+		val parsed = if (entry == null) {
+			emptyList()
+		} else {
+			ProjectEmbeddedPlugins.decodeIndex(zipFile.getInputStream(entry).use { it.readBytes() })
+		}
+		cachedEmbeddedPlugins = parsed
+		return parsed
+	}
+
+	@Synchronized
+	fun findEmbeddedPlugin(pluginReference: JsonObject): EmbeddedPluginDescriptor? {
+		val refSha = ProjectEmbeddedPlugins.extractReferenceSha256(pluginReference)
+		val refId = ProjectEmbeddedPlugins.extractReferenceId(pluginReference)
+		val refVersion = ProjectEmbeddedPlugins.extractReferenceVersion(pluginReference)
+		val all = listEmbeddedPlugins()
+		if (refSha != null) {
+			all.firstOrNull { it.sha256.lowercase() == refSha }?.let { return it }
+		}
+		if (refId != null && refVersion != null) {
+			all.firstOrNull { it.pluginId == refId && it.version == refVersion }?.let { return it }
+		}
+		return null
+	}
+
+	/** Reads an embedded plugin blob (`plugins/<sha256>.p2lplugin`) lazily on demand. */
+	@Synchronized
+	fun openEmbeddedPluginBytes(sha256: String): ByteArray? {
+		check(!closed) { "V3ArchiveSession is closed" }
+		val normalized = sha256.lowercase()
+		if (!ProjectEmbeddedPlugins.isValidSha256(normalized)) return null
+		val entryPath = ProjectEmbeddedPlugins.entryPathForSha256(normalized)
+		return readEntryBytes(entryPath)
+	}
+
+	/** Extracts an embedded plugin blob (`plugins/<sha256>.p2lplugin`) to [target] lazily on demand. */
+	@Synchronized
+	fun extractEmbeddedPlugin(sha256: String, target: Path): Boolean {
+		check(!closed) { "V3ArchiveSession is closed" }
+		val normalized = sha256.lowercase()
+		if (!ProjectEmbeddedPlugins.isValidSha256(normalized)) return false
+		val entryPath = ProjectEmbeddedPlugins.entryPathForSha256(normalized)
+		return copyEntryToFile(entryPath, target)
+	}
 
 	fun treeHashForSnapshotHash(snapshotHash: String): String? = treeBySnapshotHash[snapshotHash]
 	fun treeHashForSnapshotKey(snapshotKey: String): String? = treeBySnapshotKey[snapshotKey]
