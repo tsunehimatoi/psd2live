@@ -200,7 +200,36 @@ allprojects {
 	tasks.withType<Test>().configureEach {
 		useJUnitPlatform()
 		filter.isFailOnNoMatchingTests = false
-		testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+		testLogging {
+			exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+			warn {
+				events(org.gradle.api.tasks.testing.logging.TestLogEvent.FAILED)
+				exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+				showExceptions = true
+				showCauses = true
+				showStackTraces = true
+			}
+			quiet {
+				events(org.gradle.api.tasks.testing.logging.TestLogEvent.FAILED)
+				exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+				showExceptions = true
+				showCauses = true
+				showStackTraces = true
+			}
+		}
+		val testTaskPath = path
+		addTestListener(object : org.gradle.api.tasks.testing.TestListener {
+			override fun beforeSuite(suite: org.gradle.api.tasks.testing.TestDescriptor) {}
+			override fun beforeTest(testDescriptor: org.gradle.api.tasks.testing.TestDescriptor) {}
+			override fun afterTest(testDescriptor: org.gradle.api.tasks.testing.TestDescriptor, result: org.gradle.api.tasks.testing.TestResult) {}
+			override fun afterSuite(suite: org.gradle.api.tasks.testing.TestDescriptor, result: org.gradle.api.tasks.testing.TestResult) {
+				if (suite.parent == null && result.testCount > 0) {
+					val tenths = ((result.endTime - result.startTime).coerceAtLeast(0L) + 50L) / 100L
+					val skipped = if (result.skippedTestCount > 0) ", ${result.skippedTestCount} skipped" else ""
+					println("[$testTaskPath] ${result.successfulTestCount} passed, ${result.failedTestCount} failed$skipped (${tenths / 10}.${tenths % 10}s)")
+				}
+			}
+		})
 		jvmArgs("--enable-native-access=ALL-UNNAMED", "--sun-misc-unsafe-memory-access=allow")
 	}
 }

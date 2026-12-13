@@ -510,8 +510,9 @@ class WorkspaceModifierCommandsTest {
         f.edit("modifier_organize", buildJsonObject { put("nodes", RigModifierOrganization.encode(nodes)) })
         val organized = f.now
         assertSame(before.model.rig, organized.model.rig, "Organization must not rebuild generated content")
-        assertEquals(stack.instances, RigModifierStack.fromJson(organized.document.rigEdits.modifierStack!!).instances)
-        assertEquals(nodes, RigModifierStack.fromJson(organized.document.rigEdits.modifierStack!!).organization)
+        val organizedStack = RigModifierStack.fromJson(organized.document.rigEdits.modifierStack!!)
+        assertEquals(stack.instances, organizedStack.instances)
+        assertEquals(nodes, organizedStack.organization)
         val cold = f.builder.build(organized.document)
         assertEquals(RigIrCompiler.compile(before.model), RigIrCompiler.compile(cold))
         f.runtime.checkout(f.now.projectId, f.now.state, before.historyHead)

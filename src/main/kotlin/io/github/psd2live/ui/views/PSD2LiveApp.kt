@@ -876,7 +876,7 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 		}
 		if (resolutionMaterial != null && state.layout.canSetResolution(resolutionMaterial)) {
 			val approxDensity = resolutionMaterial.placement?.takeIf { it.width > 0 }?.let {
-				resolutionMaterial.raster.width.toFloat() / it.width.toFloat()
+				resolutionMaterial.raster.width.toFloat() / it.width
 			}
 			io.github.psd2live.ui.components.SvgResolutionDialog(
 				itemName = resolutionMaterial.name,
@@ -900,7 +900,7 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 		val splitSvg = splitMaterial?.svg
 		if (splitRequest != null && splitMaterial != null && splitMaterial.kind == io.github.psd2live.project.MaterialKind.VECTOR && splitSvg != null) {
 			val defaultDensity = splitMaterial.placement?.takeIf { it.width > 0 }?.let {
-				(splitMaterial.raster.width.toFloat() / it.width.toFloat()).coerceIn(
+				(splitMaterial.raster.width.toFloat() / it.width).coerceIn(
 					io.github.psd2live.application.WorkspaceDrawingEdits.MIN_DENSITY,
 					io.github.psd2live.application.WorkspaceDrawingEdits.MAX_DENSITY,
 				)

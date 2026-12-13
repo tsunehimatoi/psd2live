@@ -126,6 +126,8 @@ import io.github.psd2live.ui.theme.CustomTheme
 import io.github.psd2live.ui.theme.ThemeCatalog
 import io.github.psd2live.ui.theme.ThemeCodec
 
+private val prettyJson = kotlinx.serialization.json.Json { prettyPrint = true }
+
 class PSD2LiveViewModel : AutoCloseable {
 	internal val interior by lazy {
 		InteriorController(
@@ -1386,7 +1388,7 @@ class PSD2LiveViewModel : AutoCloseable {
         val backend = workspaceBackend ?: run { setErrorMessage("Project workspace unavailable"); return }
         val sessionState = session.sessionState
         // A material session outlives the edits made while it was open: it commits against the state now current.
-        val state = if (session.paintsMaterial) backend.snapshot().state ?: session.workspaceState else session.workspaceState
+        val state = if (session.paintsMaterial) backend.snapshot().state else session.workspaceState
         updateState { it.copy(canvasEditBusy = true) }
         scope.launch {
             try {
@@ -3435,9 +3437,9 @@ class PSD2LiveViewModel : AutoCloseable {
         val intents = taken.intents
         val effects = taken.effects
         val settingsOnly = taken.settingsOnly
-        val result = if (settingsOnly) workspace.submitEditorSettingsDraft(expected.projectId!!, expected.state!!, draft, intents,
+        val result = if (settingsOnly) workspace.submitEditorSettingsDraft(expected.projectId!!, expected.state, draft, intents,
             summary ?: "Updated model presets", MutationAuthor.USER)
-        else workspace.submitEditorDraft(expected.projectId!!, expected.state!!, draft, intents,
+        else workspace.submitEditorDraft(expected.projectId!!, expected.state, draft, intents,
             summary ?: "Workspace changed in the editor", MutationAuthor.USER)
         synchronized(stateLock) {
             editorDraftCount++
@@ -4779,7 +4781,7 @@ class PSD2LiveViewModel : AutoCloseable {
 		) ?: return
 		scope.launch {
 			try {
-				val jsonText = kotlinx.serialization.json.Json { prettyPrint = true }.encodeToString(template.toJson()) + "\n"
+				val jsonText = prettyJson.encodeToString(template.toJson()) + "\n"
 				withContext(Dispatchers.IO) { java.nio.file.Files.writeString(java.nio.file.Path.of(path), jsonText) }
 				updateState { it.copy(statusText = tr("animation.template.saved", clip.name)) }
 			} catch (failure: Exception) {

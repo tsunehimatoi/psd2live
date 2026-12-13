@@ -380,7 +380,7 @@ private fun PageChip(
 					Modifier.size(14.dp).clip(RoundedCornerShape(3.dp))
 						.background(if (closeHovered) colors.controlHover else Color.Transparent)
 						.hoverable(closeInteraction)
-						.clickable(interactionSource = closeInteraction, indication = null, onClick = onClose!!),
+						.clickable(interactionSource = closeInteraction, indication = null, onClick = onClose),
 					contentAlignment = Alignment.Center,
 				) {
 					IconClose(Modifier.size(7.dp), if (closeHovered) colors.textPrimary else colors.textMuted)

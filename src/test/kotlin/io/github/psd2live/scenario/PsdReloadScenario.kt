@@ -278,8 +278,10 @@ class PsdReloadScenario {
         assertContentEquals(empty.raster.rgba, shown.analysis.source.layers.single { it.id == empty.id }.raster.rgba)
         old.rig.puppet.drawables.filter { it.mesh != null }.forEach { drawable ->
             val kept = shown.rig.puppet.drawables.single { it.id == drawable.id }
-            assertContentEquals(drawable.mesh!!.positions, kept.mesh!!.positions)
-            assertContentEquals(drawable.mesh!!.indices, kept.mesh!!.indices)
+            val oldMesh = drawable.mesh!!
+            val keptMesh = kept.mesh!!
+            assertContentEquals(oldMesh.positions, keptMesh.positions)
+            assertContentEquals(oldMesh.indices, keptMesh.indices)
         }
         assertFalse(workspace.reload(psd).applied)
     }
