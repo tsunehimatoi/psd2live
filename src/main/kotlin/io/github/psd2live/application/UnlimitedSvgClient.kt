@@ -39,6 +39,7 @@ internal class UnlimitedSvgClient(
         private val openHandle = linker.downcallHandle(
             stdlib.find("open").orElseThrow { UnsatisfiedLinkError("open") },
             FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
+            Linker.Option.firstVariadicArg(2),
         )
         private val flockHandle = linker.downcallHandle(
             stdlib.find("flock").orElseThrow { UnsatisfiedLinkError("flock") },

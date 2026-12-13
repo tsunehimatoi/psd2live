@@ -151,8 +151,28 @@ class GraphicsSettingsTest {
 			GpuDevice("8086&0001&11111111", "Integrated GPU", GpuDevice.INTEL, "", primary = true),
 			GpuDevice("10DE&0002&22222222", "Discrete GPU", GpuDevice.NVIDIA, "", primary = false),
 		)
-		assertEquals("SpecificAdapter=10DE&0002&22222222;GpuPreference=2;", GraphicsDevices.windowsPreference(GpuChoice.Device("10DE&0002&22222222"), winDevices))
-		assertEquals("SpecificAdapter=8086&0001&11111111;GpuPreference=1;", GraphicsDevices.windowsPreference(GpuChoice.Device("8086&0001&11111111"), winDevices))
+		// Windows 11 (build >= 22000): SpecificAdapter requires GpuPreference=1073741824 (0x40000000).
+		assertEquals(
+			"SpecificAdapter=10DE&0002&22222222;GpuPreference=1073741824;",
+			GraphicsDevices.windowsPreference(GpuChoice.Device("10DE&0002&22222222"), winDevices, windowsBuild = 22000),
+		)
+		assertEquals(
+			"SpecificAdapter=8086&0001&11111111;GpuPreference=1073741824;",
+			GraphicsDevices.windowsPreference(GpuChoice.Device("8086&0001&11111111"), winDevices, windowsBuild = 22621),
+		)
+		// Windows 10 (build < 22000): falls back to tier preference (1 = integrated, 2 = discrete/unknown).
+		assertEquals(
+			"GpuPreference=2;",
+			GraphicsDevices.windowsPreference(GpuChoice.Device("10DE&0002&22222222"), winDevices, windowsBuild = 19045),
+		)
+		assertEquals(
+			"GpuPreference=1;",
+			GraphicsDevices.windowsPreference(GpuChoice.Device("8086&0001&11111111"), winDevices, windowsBuild = 21999),
+		)
+		assertEquals(
+			"GpuPreference=2;",
+			GraphicsDevices.windowsPreference(GpuChoice.Device("FFFF&9999&00000000"), winDevices, windowsBuild = 19045),
+		)
 		if (GraphicsSettings.isWindows) {
 			val detected = GraphicsDevices.windowsDevices()
 			assertTrue(detected.isNotEmpty(), "Expected DXGI to enumerate at least one hardware GPU on Windows")

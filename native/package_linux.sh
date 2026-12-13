@@ -212,7 +212,17 @@ fi
 export CUBISM_SDK_PATH="$(ls -d "$SCRIPT_DIR"/cubism/linux-* | head -1)"
 
 # Launch PSD2Live (fat jar with Main-Class)
-exec java -jar psd2live.jar "$@"
+exec java \
+    -XX:+UseZGC \
+    -XX:+UseCompactObjectHeaders \
+    -XX:ConcGCThreads=2 \
+    -XX:ZAllocationSpikeTolerance=4 \
+    -XX:MaxRAMPercentage=50 \
+    --enable-native-access=ALL-UNNAMED \
+    --sun-misc-unsafe-memory-access=allow \
+    -Dfile.encoding=UTF-8 \
+    -Dsun.java2d.uiScale.enabled=true \
+    -jar psd2live.jar "$@"
 LAUNCHER_EOF
   else
     cat > "$DIST_DIR/psd2live.sh" << 'LAUNCHER_EOF'
@@ -229,7 +239,17 @@ if ! command -v java &> /dev/null; then
 fi
 
 # Launch PSD2Live (fat jar with Main-Class)
-exec java -jar psd2live.jar "$@"
+exec java \
+    -XX:+UseZGC \
+    -XX:+UseCompactObjectHeaders \
+    -XX:ConcGCThreads=2 \
+    -XX:ZAllocationSpikeTolerance=4 \
+    -XX:MaxRAMPercentage=50 \
+    --enable-native-access=ALL-UNNAMED \
+    --sun-misc-unsafe-memory-access=allow \
+    -Dfile.encoding=UTF-8 \
+    -Dsun.java2d.uiScale.enabled=true \
+    -jar psd2live.jar "$@"
 LAUNCHER_EOF
   fi
 else

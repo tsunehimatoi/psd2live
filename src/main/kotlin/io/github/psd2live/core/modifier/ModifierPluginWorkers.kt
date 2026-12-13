@@ -40,9 +40,18 @@ internal object ModifierPluginWorkers {
                                  val dependencies: List<ModifierPluginReference>, val executionGeneration: Long = 0L,
                                  val extraEnvironment: Map<String, String> = emptyMap())
 
-    internal fun workerAotCachePath(entry: InstalledModifierPlugin): Path {
-        val cacheRoot = Path.of(System.getProperty("user.home"), ".psd2live", "cache", "aot", "workers")
-        val key = entry.reference.digest.take(16).ifBlank { entry.manifest.id.replace(Regex("[^a-zA-Z0-9._-]"), "_") }
+    private val UNSAFE_AOT_KEY_CHARS = Regex("[^a-zA-Z0-9._-]")
+
+    internal fun workerAotCachePath(
+        entry: InstalledModifierPlugin,
+        aotCacheDir: String? = System.getProperty("psd2live.worker.aotCacheDir"),
+        cacheDir: String? = System.getProperty("psd2live.cache.dir"),
+        userHome: String = System.getProperty("user.home"),
+    ): Path {
+        val cacheRoot = aotCacheDir?.takeIf(String::isNotBlank)?.let(Path::of)
+            ?: cacheDir?.takeIf(String::isNotBlank)?.let { Path.of(it, "aot", "workers") }
+            ?: Path.of(userHome, ".psd2live", "cache", "aot", "workers")
+        val key = entry.reference.digest.take(16).ifBlank { entry.manifest.id.replace(UNSAFE_AOT_KEY_CHARS, "_") }
         return cacheRoot.resolve("$key.aot")
     }
 
@@ -64,6 +73,7 @@ internal object ModifierPluginWorkers {
         val extraJvmArgs = buildList {
             if (resolved.none { it.contains("UseCompactObjectHeaders") }) add("-XX:+UseCompactObjectHeaders")
             if (resolved.none { it.startsWith("--enable-native-access") }) add("--enable-native-access=ALL-UNNAMED")
+            if (resolved.none { it.startsWith("--sun-misc-unsafe-memory-access") }) add("--sun-misc-unsafe-memory-access=allow")
             val aotCache = workerAotCachePath(entry)
             if (resolved.none { it.startsWith("-XX:AOTCache") } && Files.isRegularFile(aotCache)) {
                 add("-XX:AOTMode=auto")

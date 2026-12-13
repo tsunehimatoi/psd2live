@@ -21,6 +21,7 @@ import javax.swing.RootPaneContainer
  * backing colors so opaque undecorated/custom-chrome OpenGL windows never show square corners or a white top seam.
  */
 internal object WindowsWindowChrome {
+	private const val DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1 = 19
 	private const val DWMWA_USE_IMMERSIVE_DARK_MODE = 20
 	private const val DWMWA_WINDOW_CORNER_PREFERENCE = 33
 	private const val DWMWA_BORDER_COLOR = 34
@@ -129,7 +130,10 @@ internal object WindowsWindowChrome {
 				return runCatching { setAttr.invokeExact(hwnd, attribute, intBuf, 4) as Int }.getOrDefault(-1)
 			}
 
-			setInt(DWMWA_USE_IMMERSIVE_DARK_MODE, if (darkTheme) 1 else 0)
+			val darkValue = if (darkTheme) 1 else 0
+			if (setInt(DWMWA_USE_IMMERSIVE_DARK_MODE, darkValue) != 0) {
+				setInt(DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1, darkValue)
+			}
 			setInt(DWMWA_CAPTION_COLOR, toColorRef(windowBackgroundArgb))
 			setInt(DWMWA_BORDER_COLOR, if (rounded) toColorRef(borderArgb) else DWMWA_COLOR_NONE)
 			val cornerHr = setInt(DWMWA_WINDOW_CORNER_PREFERENCE, if (rounded) DWMWCP_ROUND else DWMWCP_DONOTROUND)

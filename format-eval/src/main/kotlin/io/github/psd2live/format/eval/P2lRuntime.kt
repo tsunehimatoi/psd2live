@@ -350,16 +350,17 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 	}
 
 	private class ThreadScratch {
-		val multiply: MemorySegment = Arena.global().allocate(FLOAT, 3L)
-		val screen: MemorySegment = Arena.global().allocate(FLOAT, 3L)
-		val opacity: MemorySegment = Arena.global().allocate(FLOAT)
+		private val fixedArena: Arena = Arena.ofAuto()
+		val multiply: MemorySegment = fixedArena.allocate(FLOAT, 3L)
+		val screen: MemorySegment = fixedArena.allocate(FLOAT, 3L)
+		val opacity: MemorySegment = fixedArena.allocate(FLOAT)
 		var ints: MemorySegment = MemorySegment.NULL
 		var intsCapacity: Int = 0
 
 		fun ensureInts(minSize: Int): MemorySegment {
 			if (intsCapacity < minSize) {
 				val next = maxOf(minSize, 256)
-				ints = Arena.global().allocate(INT, next.toLong())
+				ints = Arena.ofAuto().allocate(INT, next.toLong())
 				intsCapacity = next
 			}
 			return ints
@@ -715,6 +716,70 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		public const val ABI_MAJOR: Int = 1
 		public const val ABI_MINOR: Int = 1
 
+		internal val REQUIRED_SYMBOLS: List<String> = listOf(
+			"p2l_rig_load",
+			"p2l_rig_free",
+			"p2l_model_load",
+			"p2l_model_free",
+			"p2l_rig_create",
+			"p2l_rig_failure",
+			"p2l_version",
+			"p2l_abi_version",
+			"p2l_parameter_count",
+			"p2l_parameter_id",
+			"p2l_parameter_values",
+			"p2l_evaluate",
+			"p2l_update",
+			"p2l_update_stages",
+			"p2l_physics_reset",
+			"p2l_clip_count",
+			"p2l_clip_id",
+			"p2l_play",
+			"p2l_mesh_count",
+			"p2l_mesh_id",
+			"p2l_mesh_vertex_count",
+			"p2l_mesh_vertices",
+			"p2l_mesh_opacity",
+			"p2l_mesh_draw_order",
+			"p2l_render_order",
+			"p2l_canvas",
+			"p2l_parameter_range",
+			"p2l_parameter_current",
+			"p2l_behaviors",
+			"p2l_mesh_uvs",
+			"p2l_mesh_indices",
+			"p2l_mesh_texture",
+			"p2l_mesh_blend",
+			"p2l_mesh_masks",
+			"p2l_mesh_colors",
+			"p2l_mesh_alpha_blend",
+			"p2l_render_commands",
+			"p2l_part_count",
+			"p2l_part_id",
+			"p2l_part_group",
+			"p2l_part_masks",
+			"p2l_part_composite",
+			"p2l_advanced_available",
+			"p2l_set_advanced",
+			"p2l_sim_reset",
+		)
+
+		internal fun isCompatibleAbi(abi: Int): Boolean =
+			(abi ushr 16) == ABI_MAJOR && (abi and 0xffff) >= ABI_MINOR
+
+		internal fun validateLookup(lookup: SymbolLookup, readAbi: (MemorySegment) -> Int = ::readAbiVersion): Boolean {
+			val abiSymbol = lookup.find("p2l_abi_version").orElse(null) ?: return false
+			val abi = readAbi(abiSymbol)
+			if (!isCompatibleAbi(abi)) return false
+			for (symbol in REQUIRED_SYMBOLS) {
+				if (lookup.find(symbol).isEmpty) return false
+			}
+			return true
+		}
+
+		private fun readAbiVersion(symbol: MemorySegment): Int =
+			Linker.nativeLinker().downcallHandle(symbol, FunctionDescriptor.of(INT), Linker.Option.critical(false)).invokeExact() as Int
+
 		private val loadLock = Any()
 		@Volatile private var pendingPrimaryLookup: SymbolLookup? = null
 		private var primaryPath: String? = null
@@ -730,19 +795,31 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 			val bindings: Bindings = try {
 				synchronized(loadLock) {
 					if (primaryPath == null) {
-						pendingPrimaryLookup = SymbolLookup.libraryLookup(library.toPath(), Arena.global())
-						val primary = PrimaryBindings
-						primaryPath = canonical
-						primary
+						val lookup = SymbolLookup.libraryLookup(library.toPath(), Arena.global())
+						if (!validateLookup(lookup)) return null
+						pendingPrimaryLookup = lookup
+						try {
+							val primary = PrimaryBindings
+							primaryPath = canonical
+							primary
+						} finally {
+							pendingPrimaryLookup = null
+						}
 					} else if (primaryPath == canonical) {
 						PrimaryBindings
 					} else {
-						extraLibraries.computeIfAbsent(canonical) {
-							InstanceBindings(SymbolLookup.libraryLookup(library.toPath(), Arena.global()))
+						extraLibraries[canonical] ?: run {
+							val lookup = SymbolLookup.libraryLookup(library.toPath(), Arena.global())
+							if (!validateLookup(lookup)) return null
+							InstanceBindings(lookup).also { extraLibraries[canonical] = it }
 						}
 					}
 				}
 			} catch (_: UnsatisfiedLinkError) {
+				return null
+			} catch (_: LinkageError) {
+				return null
+			} catch (_: IllegalArgumentException) {
 				return null
 			}
 			val runtime = P2lRuntime(bindings)
@@ -750,8 +827,10 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 				runtime.abiVersion
 			} catch (_: UnsatisfiedLinkError) {
 				return null
+			} catch (_: LinkageError) {
+				return null
 			}
-			return runtime.takeIf { (abi ushr 16) == ABI_MAJOR && (abi and 0xffff) >= ABI_MINOR }
+			return runtime.takeIf { isCompatibleAbi(abi) }
 		}
 
 		private val encoder: RuntimeRigEncoder? by lazy {

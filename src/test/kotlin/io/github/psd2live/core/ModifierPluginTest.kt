@@ -493,4 +493,30 @@ class ModifierPluginTest {
         assertTrue(afterTamper.problems().single().startsWith(installed.reference.digest))
     }
 
+    @Test fun javaWorkerLaunchIncludesJdk25FlagsAndAotCachePathHonorsOverrides() = fixture { root, store, _ ->
+        val staged = packageAt(root.resolve("package"))
+        val installed = store.install(staged.toString())
+        val command = ModifierPluginWorkers.launchCommand(installed, staged)
+        assertTrue("-XX:+UseCompactObjectHeaders" in command, "Missing compact headers flag: $command")
+        assertTrue("--enable-native-access=ALL-UNNAMED" in command, "Missing native-access flag: $command")
+        assertTrue("--sun-misc-unsafe-memory-access=allow" in command, "Missing unsafe-access flag: $command")
+
+        val customAot = root.resolve("custom-aot")
+        val customCache = root.resolve("custom-cache")
+        val fakeHome = root.resolve("fake-home")
+        val expectedName = "${installed.reference.digest.take(16)}.aot"
+        assertEquals(
+            customAot.resolve(expectedName),
+            ModifierPluginWorkers.workerAotCachePath(installed, aotCacheDir = customAot.toString(), cacheDir = customCache.toString(), userHome = fakeHome.toString()),
+        )
+        assertEquals(
+            customCache.resolve("aot").resolve("workers").resolve(expectedName),
+            ModifierPluginWorkers.workerAotCachePath(installed, aotCacheDir = null, cacheDir = customCache.toString(), userHome = fakeHome.toString()),
+        )
+        assertEquals(
+            fakeHome.resolve(".psd2live").resolve("cache").resolve("aot").resolve("workers").resolve(expectedName),
+            ModifierPluginWorkers.workerAotCachePath(installed, aotCacheDir = null, cacheDir = null, userHome = fakeHome.toString()),
+        )
+    }
+
 }

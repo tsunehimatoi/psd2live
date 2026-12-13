@@ -15,7 +15,6 @@ dependencies {
 	// zstd chunk compression, pure Java (Apache-2.0).
 	implementation("io.airlift:aircompressor:0.27")
 	testImplementation(kotlin("test"))
-	testImplementation("net.java.dev.jna:jna:5.18.0")
 }
 
 tasks.withType<Test>().configureEach {

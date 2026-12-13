@@ -236,6 +236,8 @@ tasks.withType<Test>().configureEach {
 	systemProperty("java.util.prefs.PreferencesFactory", "io.github.psd2live.testing.MemoryPreferencesFactory")
 	// Isolate dev-plugin artifact tests from the user's real ~/.psd2live/dev-artifacts directory.
 	systemProperty("psd2live.devArtifacts.dir", layout.buildDirectory.dir("tmp/test-dev-artifacts").get().asFile.absolutePath)
+	// Isolate worker AOT cache lookups from the user's real ~/.psd2live/cache/aot/workers directory.
+	systemProperty("psd2live.worker.aotCacheDir", layout.buildDirectory.dir("tmp/test-worker-aot-cache").get().asFile.absolutePath)
 	// The Rust runtime, when built with `cargo build --release` in runtime/; tests that need it skip without it.
 	systemProperty("psd2live.runtime.dir", file("runtime/target/release").absolutePath)
 }
@@ -633,6 +635,7 @@ afterEvaluate {
 		.matching { it.name in setOf("createDistributable", "createReleaseDistributable") }.configureEach {
 			val name = packageName
 			val imageDir = destinationDir.dir(if (hostOs == "macos") "$name.app" else name)
+			inputs.property("aotCache", aotEnabled)
 			doLast {
 				if (!aotEnabled.get()) return@doLast
 				val root = imageDir.get().asFile
@@ -643,15 +646,24 @@ afterEvaluate {
 				}
 				val cfg = appDir.resolve("$name.cfg")
 				if (!javaBin.isFile || !cfg.isFile) return@doLast
+				fun expandCfgValue(raw: String): String {
+					val unquoted = if (raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"')) raw.substring(1, raw.length - 1) else raw
+					return unquoted
+						.replace("\$APPDIR", appDir.absolutePath)
+						.replace("\$ROOTDIR", root.absolutePath)
+				}
 				val lines = cfg.readLines()
 				val rawJavaOpts = lines.filter { it.startsWith("java-options=") }
-					.map { it.removePrefix("java-options=").replace("\$APPDIR", appDir.absolutePath) }
+					.map { expandCfgValue(it.removePrefix("java-options=")) }
 					.filterNot { it.startsWith("-XX:AOT") }
 				val classpath = lines.filter { it.startsWith("app.classpath=") }
-					.map { it.removePrefix("app.classpath=").replace("\$APPDIR", appDir.absolutePath) }
+					.map { expandCfgValue(it.removePrefix("app.classpath=")) }
+					.filter { it.isNotBlank() }
 					.joinToString(File.pathSeparator)
-				val mainClass = lines.firstOrNull { it.startsWith("app.mainclass=") }?.removePrefix("app.mainclass=")
+				val mainClass = lines.firstOrNull { it.startsWith("app.mainclass=") }
+					?.removePrefix("app.mainclass=")?.let(::expandCfgValue)?.takeIf { it.isNotBlank() }
 					?: return@doLast
+				if (classpath.isBlank()) return@doLast
 				val aotFile = appDir.resolve("psd2live.aot")
 				aotFile.delete()
 				val cmd = listOf(javaBin.absolutePath) + rawJavaOpts + listOf(
@@ -660,9 +672,15 @@ afterEvaluate {
 					mainClass,
 					"--aot-train",
 				)
-				val process = ProcessBuilder(cmd).directory(appDir).redirectErrorStream(true).start()
-				val output = process.inputStream.bufferedReader().readText()
-				val exit = process.waitFor()
+				val (exit, output) = try {
+					val process = ProcessBuilder(cmd).directory(appDir).redirectErrorStream(true).start()
+					val text = process.inputStream.bufferedReader().readText()
+					process.waitFor() to text
+				} catch (e: Exception) {
+					aotFile.delete()
+					logger.warn("Skipping AOT cache generation (could not run bundled java): ${e.message}")
+					return@doLast
+				}
 				if (exit == 0 && aotFile.isFile && aotFile.length() > 0L) {
 					val filtered = lines.filterNot { it.startsWith("java-options=-XX:AOT") }
 					val updated = buildList {

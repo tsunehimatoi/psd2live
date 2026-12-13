@@ -8,6 +8,7 @@ import java.lang.foreign.MemorySegment
 import java.lang.foreign.SymbolLookup
 import java.lang.foreign.ValueLayout
 import java.nio.charset.StandardCharsets
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /**
@@ -85,14 +86,51 @@ object GraphicsDevices {
 	fun windowsPreference(choice: GpuChoice): String? = windowsPreference(choice, listed)
 
 	/** The value of Windows' per-program graphics preference for [choice] against [devices]. */
-	fun windowsPreference(choice: GpuChoice, devices: List<GpuDevice>): String? = when (choice) {
+	fun windowsPreference(choice: GpuChoice, devices: List<GpuDevice>): String? =
+		windowsPreference(choice, devices, windowsBuildNumber)
+
+	/**
+	 * The value of Windows' per-program graphics preference for [choice] against [devices] on [windowsBuild].
+	 * Windows 11 (build >= 22000) requires `GpuPreference=1073741824` (`0x40000000`) alongside `SpecificAdapter`
+	 * so the OS honors the adapter; Windows 10 ignores `SpecificAdapter` and falls back to tier 1/2.
+	 */
+	internal fun windowsPreference(choice: GpuChoice, devices: List<GpuDevice>, windowsBuild: Int): String? = when (choice) {
 		GpuChoice.Auto -> null
 		GpuChoice.PowerSaving -> "GpuPreference=1;"
 		GpuChoice.HighPerformance -> "GpuPreference=2;"
 		is GpuChoice.Device -> {
-			val device = devices.firstOrNull { it.id.equals(choice.id, ignoreCase = true) }
-			val tier = if (device?.integrated == true) 1 else 2
-			"SpecificAdapter=${choice.id};GpuPreference=$tier;"
+			if (windowsBuild >= WINDOWS_11_BUILD) {
+				"SpecificAdapter=${choice.id};GpuPreference=$GPU_PREFERENCE_SPECIFIC_ADAPTER;"
+			} else {
+				val device = devices.firstOrNull { it.id.equals(choice.id, ignoreCase = true) }
+				val tier = if (device?.integrated == true) 1 else 2
+				"GpuPreference=$tier;"
+			}
+		}
+	}
+
+	private const val WINDOWS_11_BUILD = 22000
+	private const val GPU_PREFERENCE_SPECIFIC_ADAPTER = 1073741824 // 0x40000000
+
+	private val windowsBuildNumber: Int by lazy {
+		if (!GraphicsSettings.isWindows) return@lazy 0
+		val build = runCatching {
+			val ntdll = SymbolLookup.libraryLookup("ntdll", Arena.global())
+			val sym = ntdll.find("RtlGetVersion").orElse(null) ?: return@runCatching 0
+			val handle = Linker.nativeLinker().downcallHandle(
+				sym,
+				FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
+			)
+			Arena.ofConfined().use { arena ->
+				val info = arena.allocate(276L, 4L) // sizeof(RTL_OSVERSIONINFOW)
+				info.set(ValueLayout.JAVA_INT, 0L, 276)
+				if ((handle.invokeExact(info) as Int) == 0) info.get(ValueLayout.JAVA_INT, 12L) else 0
+			}
+		}.getOrDefault(0)
+		when {
+			build > 0 -> build
+			System.getProperty("os.name").orEmpty().contains("windows 11", ignoreCase = true) -> WINDOWS_11_BUILD
+			else -> 0
 		}
 	}
 
@@ -209,8 +247,8 @@ object GraphicsDevices {
 										val vendorId = desc.get(ValueLayout.JAVA_INT, 256L)
 										val deviceId = desc.get(ValueLayout.JAVA_INT, 260L)
 										val subSysId = desc.get(ValueLayout.JAVA_INT, 264L)
-										val id = "%04X&%04X&%08X".format(vendorId, deviceId, subSysId)
-										val vendor = "0x%04x".format(vendorId)
+										val id = "%04X&%04X&%08X".format(Locale.ROOT, vendorId, deviceId, subSysId)
+										val vendor = "0x%04x".format(Locale.ROOT, vendorId)
 										if (name.isNotEmpty()) {
 											result += GpuDevice(id = id, name = name, vendor = vendor, driver = "", primary = result.isEmpty())
 										}
@@ -232,7 +270,7 @@ object GraphicsDevices {
 
 	/** JDK 25 FFM bridge to `advapi32.dll` for updating `HKCU\Software\Microsoft\DirectX\UserGpuPreferences`. */
 	private object WindowsRegistry {
-		private const val HKEY_CURRENT_USER = 0x80000001L
+		private const val HKEY_CURRENT_USER = 0x80000001.toInt().toLong()
 		private const val KEY_SET_VALUE = 0x0002
 		private const val REG_SZ = 1
 		private const val ERROR_SUCCESS = 0

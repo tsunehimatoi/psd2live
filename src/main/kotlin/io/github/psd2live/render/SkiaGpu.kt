@@ -892,7 +892,6 @@ internal object WindowsDwm {
 			java.lang.foreign.Linker.nativeLinker().downcallHandle(
 				symbol,
 				java.lang.foreign.FunctionDescriptor.of(java.lang.foreign.ValueLayout.JAVA_INT),
-				java.lang.foreign.Linker.Option.critical(false),
 			)
 		}.getOrNull()
 	}

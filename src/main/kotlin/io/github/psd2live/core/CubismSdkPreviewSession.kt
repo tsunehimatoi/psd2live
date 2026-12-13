@@ -53,6 +53,30 @@ internal interface CubismNativeApi {
 
 @Volatile private var pendingCubismLookup: SymbolLookup? = null
 
+internal val REQUIRED_CUBISM_SYMBOLS: List<String> = listOf(
+	"Live2D_InitOffscreen",
+	"Live2D_Shutdown",
+	"Live2D_CreateModel",
+	"Live2D_DestroyModel",
+	"Live2D_Update",
+	"Live2D_SetDragging",
+	"Live2D_StartMotion",
+	"Live2D_SetParameterValue",
+	"Live2D_GetParameterValue",
+	"Live2D_RefreshModel",
+	"Live2D_GetParameterCount",
+	"Live2D_CopyParameterValues",
+	"Live2D_GetLastError",
+)
+
+internal fun validateCubismLookup(lookup: SymbolLookup) {
+	for (symbol in REQUIRED_CUBISM_SYMBOLS) {
+		if (lookup.find(symbol).isEmpty) {
+			throw UnsatisfiedLinkError("Missing Cubism symbol: $symbol")
+		}
+	}
+}
+
 /** Static-final MethodHandle FFM implementation of [CubismNativeApi] so C2 constant-folds all downcalls. */
 private object FfmCubismNativeApi : CubismNativeApi {
 	private val lookup: SymbolLookup = checkNotNull(pendingCubismLookup) { "Cubism SymbolLookup not initialized" }
@@ -1008,9 +1032,14 @@ class CubismSdkPreviewSession internal constructor(
 			for (relative in runtimeFiles()) extract(directory, relative, customDir, platformDir)
 			val libraryPath = directory.resolve(libraryName)
 			val lookup = SymbolLookup.libraryLookup(libraryPath, Arena.global())
+			validateCubismLookup(lookup)
 			fun exports(symbol: String) = lookup.find(symbol).isPresent
 			pendingCubismLookup = lookup
-			val api = FfmCubismNativeApi
+			val api = try {
+				FfmCubismNativeApi
+			} finally {
+				pendingCubismLookup = null
+			}
 			return CubismNativeBinding(
 				api = api,
 				memoryModels = exports("Live2D_CreateModelFromMemory"),
