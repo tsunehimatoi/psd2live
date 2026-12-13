@@ -13,11 +13,11 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -47,12 +47,14 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path as ComposePath
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -116,39 +118,48 @@ import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlin.math.roundToInt
 
 private const val DEFAULT_BLANK_CANVAS_SIZE = 2048
 
 private val DateFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault())
 private val ShortDateFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm").withZone(ZoneId.systemDefault())
 
+internal enum class RecentKindFilter { ALL, PROJECT, PSD }
+internal enum class RecentSortOrder { RECENT, NAME }
+
 /** What the projects browser has picked and filtered while the start page shows. */
 @Stable
 internal class StartSelection {
 	var recentPath by mutableStateOf<String?>(null)
 	var recentFilter by mutableStateOf("")
-	var showProjects by mutableStateOf(true)
-	var showPsds by mutableStateOf(true)
+	var kindFilter by mutableStateOf(RecentKindFilter.ALL)
+	var sortOrder by mutableStateOf(RecentSortOrder.RECENT)
 	var recentGrid by mutableStateOf(true)
 }
 
 /**
- * What the start page's panels share while the app runs: what the list picked and card size.
+ * What the start page's panels share while the app runs: what the list picked and grid column count.
  * The panels dock, float and redock on their own, so none of it may live in one panel's composition.
  */
 @Stable
 internal class StartPageModel {
 	val selection = StartSelection()
-	var card by mutableStateOf(AppSettings.startPanelSize("card", 168f, CARD))
+	var columns by mutableStateOf(AppSettings.startPanelSize("columns", 5f, COLUMNS).roundToInt().coerceIn(MIN_COLUMNS, MAX_COLUMNS))
 	/** Where the release notes are scrolled, shared with the version list that jumps through them. */
 	val updates = LazyListState()
 
-	fun saveSizes() {
-		AppSettings.setStartPanelSize("card", card)
+	fun setColumnCount(count: Int) {
+		val clamped = count.coerceIn(MIN_COLUMNS, MAX_COLUMNS)
+		if (columns == clamped) return
+		columns = clamped
+		AppSettings.setStartPanelSize("columns", clamped.toFloat())
 	}
 
 	companion object {
-		val CARD = 120f..300f
+		const val MIN_COLUMNS = 2
+		const val MAX_COLUMNS = 8
+		val COLUMNS = MIN_COLUMNS.toFloat()..MAX_COLUMNS.toFloat()
 	}
 }
 
@@ -226,13 +237,12 @@ internal fun HelpSectionIcon(modifier: Modifier, tint: Color, strokeScale: Float
 /**
  * Composite icon reusing the exact app glyphs for PSD ([psdFile] with "Ps" monogram),
  * Cubism CMO3 ([cmo3File] notched shield with ribbon wings), and Project ([folder]) fanned cleanly
- * with crisp foreground occlusion.
+ * with true geometric Difference clipping so rear strokes never bleed through on hover or transparent fills.
  */
 @Composable
 private fun IconOpenAny(
 	modifier: Modifier,
 	tint: Color,
-	backdrop: Color,
 	strokeScale: Float = 1f,
 ) {
 	Canvas(modifier) {
@@ -242,61 +252,67 @@ private fun IconOpenAny(
 		val cy = size.height / 2f
 		val subScale = 0.66f
 		val frontScale = 0.72f
-		val rearTint = tint.copy(alpha = tint.alpha * 0.80f)
+		val frontOffsetY = side * 0.15f
+		val rearTint = tint.copy(alpha = tint.alpha * 0.78f)
 
-		// Left-rear: authentic Ps folded document.
-		withTransform({
-			translate(left = -side * 0.28f, top = -side * 0.10f)
-			rotate(degrees = -11f, pivot = Offset(cx, cy))
-			scale(scaleX = subScale, scaleY = subScale, pivot = Offset(cx, cy))
-		}) {
-			IconPen(this, rearTint, strokeScale).psdFile()
+		// Build the foreground folder silhouette in canvas coordinates for exact ClipOp.Difference knockout.
+		val cell = side / 18f
+		val ox = (size.width - side) / 2f
+		val oy = (size.height - side) / 2f
+		fun fx(u: Float): Float = cx + (ox + u * cell - cx) * frontScale
+		fun fy(v: Float): Float = cy + (oy + v * cell - cy) * frontScale + frontOffsetY
+		val folderCutout = ComposePath().apply {
+			moveTo(fx(1.5f), fy(4.8f))
+			quadraticTo(fx(1.5f), fy(2.7f), fx(3.6f), fy(2.7f))
+			lineTo(fx(7.0f), fy(2.7f))
+			lineTo(fx(8.6f), fy(4.5f))
+			lineTo(fx(14.4f), fy(4.5f))
+			quadraticTo(fx(16.5f), fy(4.5f), fx(16.5f), fy(6.6f))
+			lineTo(fx(16.5f), fy(13.4f))
+			quadraticTo(fx(16.5f), fy(15.5f), fx(14.4f), fy(15.5f))
+			lineTo(fx(3.6f), fy(15.5f))
+			quadraticTo(fx(1.5f), fy(15.5f), fx(1.5f), fy(13.4f))
+			close()
 		}
 
-		// Right-rear: authentic Cubism CMO3 notched shield with folded ribbon wings.
-		withTransform({
-			translate(left = side * 0.28f, top = -side * 0.10f)
-			rotate(degrees = 11f, pivot = Offset(cx, cy))
-			scale(scaleX = subScale, scaleY = subScale, pivot = Offset(cx, cy))
-		}) {
-			IconPen(this, rearTint, strokeScale).cmo3File()
+		// Clip out the foreground folder silhouette before drawing the rear documents so zero lines bleed through.
+		clipPath(folderCutout, clipOp = ClipOp.Difference) {
+			// Left-rear: authentic Ps folded document.
+			withTransform({
+				translate(left = -side * 0.28f, top = -side * 0.10f)
+				rotate(degrees = -11f, pivot = Offset(cx, cy))
+				scale(scaleX = subScale, scaleY = subScale, pivot = Offset(cx, cy))
+			}) {
+				IconPen(this, rearTint, strokeScale).psdFile()
+			}
+
+			// Right-rear: authentic Cubism CMO3 notched shield with folded ribbon wings.
+			withTransform({
+				translate(left = side * 0.28f, top = -side * 0.10f)
+				rotate(degrees = 11f, pivot = Offset(cx, cy))
+				scale(scaleX = subScale, scaleY = subScale, pivot = Offset(cx, cy))
+			}) {
+				IconPen(this, rearTint, strokeScale).cmo3File()
+			}
 		}
 
-		// Foreground center-bottom: solid backdrop knock-out + authentic Project folder.
+		// Foreground center-bottom: authentic Project folder.
 		withTransform({
-			translate(left = 0f, top = side * 0.15f)
+			translate(left = 0f, top = frontOffsetY)
 			scale(scaleX = frontScale, scaleY = frontScale, pivot = Offset(cx, cy))
 		}) {
-			val maskPen = IconPen(this, backdrop, strokeScale)
-			maskPen.fill(
-				maskPen.path {
-					m(2.0f, 4.8f); q(2.0f, 3.2f, 3.6f, 3.2f); l(6.8f, 3.2f); l(8.4f, 5.0f)
-					l(14.4f, 5.0f); q(16.0f, 5.0f, 16.0f, 6.6f); l(16.0f, 13.4f)
-					q(16.0f, 15.0f, 14.4f, 15.0f); l(3.6f, 15.0f); q(2.0f, 15.0f, 2.0f, 13.4f); z()
-				},
-				backdrop,
-			)
 			IconPen(this, tint, strokeScale).folder()
 		}
 	}
 }
 
-/** Blank canvas icon: framed blueprint canvas with rule-of-thirds guides, registration brackets, and centered plus. */
+/** Blank canvas icon: clean rounded document frame with a crisp centered plus. */
 @Composable
 private fun IconBlankCanvas(modifier: Modifier, tint: Color, strokeScale: Float = 1f) {
 	GridIcon(modifier, tint, strokeScale) {
-		val guideTint = color.copy(alpha = color.alpha * 0.22f)
-		// Soft canvas body + dashed inner border
-		fillBox(2.6f, 2.6f, 12.8f, 12.8f, 1.0f, soft)
-		box(2.6f, 2.6f, 12.8f, 12.8f, 1.0f, ICON_FINE, color.copy(alpha = color.alpha * 0.55f), dash = floatArrayOf(1.4f, 1.4f))
-		// Subtle rule-of-thirds grid lines
-		line(6.86f, 2.8f, 6.86f, 15.2f, ICON_FINE * 0.8f, guideTint)
-		line(11.14f, 2.8f, 11.14f, 15.2f, ICON_FINE * 0.8f, guideTint)
-		line(2.8f, 6.86f, 15.2f, 6.86f, ICON_FINE * 0.8f, guideTint)
-		line(2.8f, 11.14f, 15.2f, 11.14f, ICON_FINE * 0.8f, guideTint)
-		// Crisp registration corner brackets
-		brackets(1.8f, 1.8f, 16.2f, 16.2f, arm = 2.6f)
-		// Centered plus
+		val frame = rectPath(2.4f, 3.0f, 13.2f, 12.0f, 1.8f)
+		fill(frame, soft)
+		outline(frame)
 		line(9.0f, 6.4f, 9.0f, 11.6f)
 		line(6.4f, 9.0f, 11.6f, 9.0f)
 	}
@@ -414,20 +430,19 @@ internal fun StartDetailsPanel(state: PSD2LiveState, viewModel: PSD2LiveViewMode
 	val model = actions.start
 	val enabled = !state.isBusy
 	val files = rememberStartFiles(state, model.selection)
+	val activePath = activeOpenFilePath(state)
 	if (viewModel.startSection == StartSection.UPDATES) {
 		WhatsNewVersions(state.currentLanguage, model.updates)
 		return
 	}
-	Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-		when (viewModel.startSection) {
-			StartSection.RECENT -> RecentInspector(
-				file = files.selectedRecent,
-				enabled = enabled,
-				viewModel = viewModel,
-				onRevealFile = actions.onRevealFile,
-			)
-			StartSection.UPDATES, StartSection.HELP, StartSection.SETTINGS -> {}
-		}
+	if (viewModel.startSection == StartSection.RECENT) {
+		RecentInspector(
+			file = files.selectedRecent,
+			isEditing = sameFilePath(files.selectedRecent?.path, activePath),
+			enabled = enabled,
+			viewModel = viewModel,
+			onRevealFile = actions.onRevealFile,
+		)
 	}
 }
 
@@ -455,11 +470,9 @@ private fun DropHighlight(text: String) {
 // ---------------------------------------------------------------------------------------------------------------------
 
 /**
- * The projects browser: filter/kind/view toolbar over a thumbnail grid or structured data table.
- * Always leads with unified Open (.psd2live/.psd/.cmo3) and Start from Blank Canvas tiles, plus a
- * "How to Start?" tile pointing to Help when no recent projects exist.
+ * The projects browser: segmented kind filter, sort toggle, column-count stepper, and grid/list toggle
+ * over a column-fitted unified card grid or structured data table.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RecentBrowser(
 	recent: List<RecentFile>?,
@@ -476,79 +489,136 @@ private fun RecentBrowser(
 	val selection = model.selection
 	val colors = LocalToolColors.current
 	val typography = LocalToolTypography.current
-	val filtering = selection.recentFilter.isNotBlank()
-	val shown = recent.orEmpty().filter { file ->
-		(if (file.kind == RecentFileKind.PROJECT) selection.showProjects else selection.showPsds) &&
-			(!filtering || file.name.contains(selection.recentFilter.trim(), ignoreCase = true))
+	val query = selection.recentFilter.trim()
+	val filtering = query.isNotEmpty()
+	val filtered = recent.orEmpty().filter { file ->
+		val kindMatch = when (selection.kindFilter) {
+			RecentKindFilter.ALL -> true
+			RecentKindFilter.PROJECT -> file.kind == RecentFileKind.PROJECT
+			RecentKindFilter.PSD -> file.kind == RecentFileKind.PSD
+		}
+		val textMatch = !filtering ||
+			file.name.contains(query, ignoreCase = true) ||
+			file.directory.contains(query, ignoreCase = true)
+		kindMatch && textMatch
+	}
+	val shown = when (selection.sortOrder) {
+		RecentSortOrder.RECENT -> filtered
+		RecentSortOrder.NAME -> filtered.sortedBy { it.name.lowercase() }
 	}
 	Column(modifier) {
-		val kinds = listOf(tr("canvas.start.kind.project"), tr("canvas.start.kind.psd"))
-		PanelToolbar(labels = kinds, iconCount = 4, search = PanelSearch(selection.recentFilter, { selection.recentFilter = it }, tr("start.recent.filter")),
-			reservedWidth = 96.dp) { labelsShown ->
-			PanelToolButton(kinds[0], showLabel = labelsShown > 0, onClick = { selection.showProjects = !selection.showProjects },
-				enabled = true, tooltip = tr("start.recent.showProjects"), active = selection.showProjects) {
-				IconFolder(Modifier.size(12.dp), if (selection.showProjects) colors.accent else colors.textMuted)
-			}
-			PanelToolButton(kinds[1], showLabel = labelsShown > 1, onClick = { selection.showPsds = !selection.showPsds },
-				enabled = true, tooltip = tr("start.recent.showPsds"), active = selection.showPsds) {
-				IconPsd(Modifier.size(12.dp), if (selection.showPsds) colors.accent else colors.textMuted)
-			}
-			Spacer(Modifier.weight(1f))
-			if (selection.recentGrid) CompactSlider(
-				value = model.card,
-				onValueChange = { model.card = it },
-				onValueChangeFinished = { model.saveSizes() },
-				valueRange = StartPageModel.CARD,
-				height = 12.dp,
-				modifier = Modifier.width(72.dp),
+		PanelToolbar(
+			search = PanelSearch(selection.recentFilter, { selection.recentFilter = it }, tr("start.recent.filter")),
+		) {
+			KindFilterSegmented(
+				selected = selection.kindFilter,
+				onSelect = { selection.kindFilter = it },
 			)
-			PanelToolButton(tr("start.recent.grid"), showLabel = false, onClick = { selection.recentGrid = true }, enabled = true,
-				tooltip = tr("start.recent.grid"), active = selection.recentGrid) { GridGlyph(colors.textPrimary) }
-			PanelToolButton(tr("start.recent.list"), showLabel = false, onClick = { selection.recentGrid = false }, enabled = true,
-				tooltip = tr("start.recent.list"), active = !selection.recentGrid) { ListGlyph(colors.textPrimary) }
+			SortOrderButton(
+				order = selection.sortOrder,
+				onToggle = {
+					selection.sortOrder = if (selection.sortOrder == RecentSortOrder.RECENT) RecentSortOrder.NAME else RecentSortOrder.RECENT
+				},
+			)
+			Spacer(Modifier.weight(1f))
+			if (selection.recentGrid) {
+				ColumnCountStepper(
+					columns = model.columns,
+					onChange = { model.setColumnCount(it) },
+				)
+			}
+			ViewModeSegmented(
+				grid = selection.recentGrid,
+				onSelectGrid = { selection.recentGrid = it },
+			)
 		}
 		when {
 			recent == null -> Spacer(Modifier.weight(1f))
-			shown.isEmpty() && filtering -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-				Text(tr("start.recent.noMatch"), style = typography.caption.copy(fontSize = 11.sp), color = colors.textDisabled)
+			shown.isEmpty() && (filtering || selection.kindFilter != RecentKindFilter.ALL) -> Box(
+				Modifier.weight(1f).fillMaxWidth(),
+				contentAlignment = Alignment.Center,
+			) {
+				Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+					Text(tr("start.recent.noMatch"), style = typography.caption.copy(fontSize = 11.sp), color = colors.textMuted)
+					CompactButton(
+						text = tr("start.recent.clearFilter"),
+						onClick = {
+							selection.recentFilter = ""
+							selection.kindFilter = RecentKindFilter.ALL
+						},
+						height = 22.dp,
+					)
+				}
 			}
-			selection.recentGrid -> Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-				MenuGlide(Modifier.fillMaxWidth().padding(4.dp)) {
-					FlowRow(Modifier.fillMaxWidth()) {
-						if (!filtering) {
-							StartActionTile(
-								size = model.card.dp,
-								title = tr("start.tile.open"),
-								subtitle = tr("start.tile.open.sub"),
-								enabled = enabled && onOpenAny != null,
-								onClick = { onOpenAny?.invoke() },
-							) { tint, bg, iconW, iconH, strokeScale ->
-								IconOpenAny(Modifier.size(iconW, iconH), tint, bg, strokeScale)
-							}
-							StartActionTile(
-								size = model.card.dp,
-								title = tr("start.tile.blankCanvas"),
-								subtitle = tr("start.tile.blankCanvas.sub"),
-								enabled = enabled,
-								onClick = onNewBlankCanvas,
-							) { tint, _, _, iconH, strokeScale ->
-								IconBlankCanvas(Modifier.size(iconH), tint, strokeScale)
-							}
-							if (recent.isEmpty()) {
-								StartActionTile(
-									size = model.card.dp,
-									title = tr("start.tile.howToStart"),
-									subtitle = tr("start.tile.howToStart.sub"),
-									enabled = enabled,
-									onClick = onHowToStart,
-								) { tint, _, _, iconH, strokeScale ->
-									HelpSectionIcon(Modifier.size(iconH), tint, strokeScale)
+			selection.recentGrid -> BoxWithConstraints(
+				Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+			) {
+				val cols = model.columns.coerceIn(StartPageModel.MIN_COLUMNS, StartPageModel.MAX_COLUMNS)
+				val gridPad = 8.dp
+				val gridGap = 8.dp
+				val showActions = !filtering && selection.kindFilter == RecentKindFilter.ALL
+				val entries = buildList<GridCardItem> {
+					if (showActions) {
+						add(GridCardItem.OpenAny)
+						add(GridCardItem.BlankCanvas)
+						if (recent.isEmpty()) add(GridCardItem.HowToStart)
+					}
+					shown.forEach { add(GridCardItem.Recent(it)) }
+				}
+				Column(
+					modifier = Modifier.fillMaxWidth().padding(gridPad),
+					verticalArrangement = Arrangement.spacedBy(gridGap),
+				) {
+					entries.chunked(cols).forEach { rowItems ->
+						Row(
+							modifier = Modifier.fillMaxWidth(),
+							horizontalArrangement = Arrangement.spacedBy(gridGap),
+						) {
+							rowItems.forEach { entry ->
+								Box(Modifier.weight(1f)) {
+									when (entry) {
+										GridCardItem.OpenAny -> StartActionTile(
+											title = tr("start.tile.open"),
+											subtitle = tr("start.tile.open.sub"),
+											enabled = enabled && onOpenAny != null,
+											onClick = { onOpenAny?.invoke() },
+										) { tint, iconW, iconH, strokeScale ->
+											IconOpenAny(Modifier.size(iconW, iconH), tint, strokeScale)
+										}
+										GridCardItem.BlankCanvas -> StartActionTile(
+											title = tr("start.tile.blankCanvas"),
+											subtitle = tr("start.tile.blankCanvas.sub"),
+											enabled = enabled,
+											onClick = onNewBlankCanvas,
+										) { tint, _, iconH, strokeScale ->
+											IconBlankCanvas(Modifier.size(iconH), tint, strokeScale)
+										}
+										GridCardItem.HowToStart -> StartActionTile(
+											title = tr("start.tile.howToStart"),
+											subtitle = tr("start.tile.howToStart.sub"),
+											enabled = enabled,
+											onClick = onHowToStart,
+										) { tint, _, iconH, strokeScale ->
+											HelpSectionIcon(Modifier.size(iconH), tint, strokeScale)
+										}
+										is GridCardItem.Recent -> {
+											val file = entry.file
+											val isEditing = sameFilePath(file.path, activePath)
+											RecentTile(
+												file = file,
+												selected = file.path == selection.recentPath,
+												isEditing = isEditing,
+												enabled = enabled,
+												onClick = { selection.recentPath = file.path },
+												actions = actions,
+											)
+										}
+									}
 								}
 							}
-						}
-						shown.forEach { file ->
-							val isEditing = sameFilePath(file.path, activePath)
-							RecentTile(file, file.path == selection.recentPath, isEditing, model.card.dp, enabled, onClick = { selection.recentPath = file.path }, actions)
+							repeat(cols - rowItems.size) {
+								Spacer(Modifier.weight(1f))
+							}
 						}
 					}
 				}
@@ -558,7 +628,7 @@ private fun RecentBrowser(
 				Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
 					MenuGlide(Modifier.fillMaxWidth()) {
 						Column(Modifier.fillMaxWidth()) {
-							if (!filtering) {
+							if (!filtering && selection.kindFilter == RecentKindFilter.ALL) {
 								StartActionRow(
 									title = tr("start.tile.open"),
 									description = tr("start.tile.open.desc"),
@@ -566,7 +636,7 @@ private fun RecentBrowser(
 									trailing = openShortcut.orEmpty(),
 									enabled = enabled && onOpenAny != null,
 									onClick = { onOpenAny?.invoke() },
-								) { tint -> IconOpenAny(Modifier.size(20.dp, 16.dp), tint, colors.panelBackground, strokeScale = 0.9f) }
+								) { tint -> IconOpenAny(Modifier.size(20.dp, 16.dp), tint, strokeScale = 0.9f) }
 								StartActionRow(
 									title = tr("start.tile.blankCanvas"),
 									description = tr("start.tile.blankCanvas.desc"),
@@ -598,56 +668,320 @@ private fun RecentBrowser(
 	}
 }
 
-/** Action tile in the Projects grid (Open, Blank Canvas, empty-state How to Start). */
+private sealed interface GridCardItem {
+	data object OpenAny : GridCardItem
+	data object BlankCanvas : GridCardItem
+	data object HowToStart : GridCardItem
+	data class Recent(val file: RecentFile) : GridCardItem
+}
+
+/** Three-way segmented filter control: All / Projects / PSD. */
 @Composable
-private fun StartActionTile(
-	size: Dp,
-	title: String,
-	subtitle: String,
-	enabled: Boolean,
-	onClick: () -> Unit,
-	icon: @Composable (tint: Color, backdrop: Color, iconWidth: Dp, iconHeight: Dp, strokeScale: Float) -> Unit,
+private fun KindFilterSegmented(
+	selected: RecentKindFilter,
+	onSelect: (RecentKindFilter) -> Unit,
+) {
+	val colors = LocalToolColors.current
+	val typography = LocalToolTypography.current
+	val shape = RoundedCornerShape(Corners.Control)
+	val items = listOf(
+		RecentKindFilter.ALL to tr("start.recent.filter.all"),
+		RecentKindFilter.PROJECT to tr("canvas.start.kind.project"),
+		RecentKindFilter.PSD to tr("canvas.start.kind.psd"),
+	)
+	Row(
+		modifier = Modifier
+			.height(22.dp)
+			.clip(shape)
+			.background(colors.panelBackground)
+			.border(0.5.dp, colors.divider, shape)
+			.padding(1.5.dp),
+		verticalAlignment = Alignment.CenterVertically,
+		horizontalArrangement = Arrangement.spacedBy(1.dp),
+	) {
+		items.forEach { (kind, label) ->
+			val active = selected == kind
+			val interaction = remember { MutableInteractionSource() }
+			val hovered by interaction.collectIsHoveredAsState()
+			Box(
+				modifier = Modifier
+					.fillMaxHeight()
+					.clip(RoundedCornerShape(Corners.Control - 1.dp))
+					.background(when {
+						active -> colors.controlBackground
+						hovered -> colors.controlHover.copy(alpha = 0.55f)
+						else -> Color.Transparent
+					})
+					.hoverable(interaction)
+					.clickable(interactionSource = interaction, indication = null) { onSelect(kind) }
+					.handCursor()
+					.padding(horizontal = 8.dp),
+				contentAlignment = Alignment.Center,
+			) {
+				Text(
+					text = label,
+					style = typography.caption.copy(
+						fontSize = 10.5.sp,
+						fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+					),
+					color = if (active || hovered) colors.textPrimary else colors.textMuted,
+					maxLines = 1,
+				)
+			}
+		}
+	}
+}
+
+/** Compact toggle button for sorting recent files by most recent or by name. */
+@Composable
+private fun SortOrderButton(
+	order: RecentSortOrder,
+	onToggle: () -> Unit,
 ) {
 	val colors = LocalToolColors.current
 	val typography = LocalToolTypography.current
 	val interaction = remember { MutableInteractionSource() }
 	val hovered by interaction.collectIsHoveredAsState()
+	val label = tr(if (order == RecentSortOrder.RECENT) "start.recent.sort.recent" else "start.recent.sort.name")
+	val shape = RoundedCornerShape(Corners.Control)
+	BarTooltip(tr("start.recent.sort.tooltip")) {
+		Row(
+			modifier = Modifier
+				.height(22.dp)
+				.clip(shape)
+				.background(if (hovered) colors.controlHover.copy(alpha = 0.6f) else colors.panelBackground)
+				.border(0.5.dp, colors.divider, shape)
+				.hoverable(interaction)
+				.clickable(interactionSource = interaction, indication = null, onClick = onToggle)
+				.handCursor()
+				.padding(horizontal = 7.dp),
+			verticalAlignment = Alignment.CenterVertically,
+			horizontalArrangement = Arrangement.spacedBy(4.dp),
+		) {
+			SortGlyph(if (hovered) colors.textPrimary else colors.textMuted)
+			Text(
+				text = label,
+				style = typography.caption.copy(fontSize = 10.5.sp),
+				color = if (hovered) colors.textPrimary else colors.textMuted,
+				maxLines = 1,
+			)
+		}
+	}
+}
+
+@Composable
+private fun SortGlyph(tint: Color) {
+	GridIcon(Modifier.size(11.dp), tint) {
+		line(5.8f, 3.5f, 5.8f, 14.5f)
+		line(3.3f, 6.2f, 5.8f, 3.5f)
+		line(8.3f, 6.2f, 5.8f, 3.5f)
+		line(12.2f, 3.5f, 12.2f, 14.5f)
+		line(9.7f, 11.8f, 12.2f, 14.5f)
+		line(14.7f, 11.8f, 12.2f, 14.5f)
+	}
+}
+
+/** Discrete column-count stepper replacing the legacy continuous slider. */
+@Composable
+private fun ColumnCountStepper(
+	columns: Int,
+	onChange: (Int) -> Unit,
+) {
+	val colors = LocalToolColors.current
+	val typography = LocalToolTypography.current
+	val shape = RoundedCornerShape(Corners.Control)
+	val canDecrease = columns > StartPageModel.MIN_COLUMNS
+	val canIncrease = columns < StartPageModel.MAX_COLUMNS
+	Row(
+		modifier = Modifier
+			.height(22.dp)
+			.clip(shape)
+			.background(colors.panelBackground)
+			.border(0.5.dp, colors.divider, shape)
+			.padding(1.5.dp),
+		verticalAlignment = Alignment.CenterVertically,
+	) {
+		StepperIconButton(
+			tooltip = tr("start.recent.columns.fewer"),
+			enabled = canDecrease,
+			onClick = { onChange(columns - 1) },
+		) { tint ->
+			GridIcon(Modifier.size(10.dp), tint) { line(3.5f, 9.0f, 14.5f, 9.0f) }
+		}
+		BarTooltip(tr("start.recent.columns.label", columns)) {
+			Text(
+				text = tr("start.recent.columns.short", columns),
+				style = typography.monoSmall.copy(fontSize = 10.sp),
+				color = colors.textMuted,
+				maxLines = 1,
+				modifier = Modifier.padding(horizontal = 5.dp),
+			)
+		}
+		StepperIconButton(
+			tooltip = tr("start.recent.columns.more"),
+			enabled = canIncrease,
+			onClick = { onChange(columns + 1) },
+		) { tint ->
+			GridIcon(Modifier.size(10.dp), tint) {
+				line(3.5f, 9.0f, 14.5f, 9.0f)
+				line(9.0f, 3.5f, 9.0f, 14.5f)
+			}
+		}
+	}
+}
+
+@Composable
+private fun StepperIconButton(
+	tooltip: String,
+	enabled: Boolean,
+	onClick: () -> Unit,
+	icon: @Composable (Color) -> Unit,
+) {
+	val colors = LocalToolColors.current
+	val interaction = remember { MutableInteractionSource() }
+	val hovered by interaction.collectIsHoveredAsState()
+	val tint = when {
+		!enabled -> colors.textDisabled
+		hovered -> colors.textPrimary
+		else -> colors.textMuted
+	}
+	BarTooltip(tooltip) {
+		Box(
+			modifier = Modifier
+				.size(19.dp)
+				.clip(RoundedCornerShape(Corners.Control - 1.dp))
+				.background(if (hovered && enabled) colors.controlHover.copy(alpha = 0.6f) else Color.Transparent)
+				.hoverable(interaction, enabled)
+				.clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick)
+				.handCursor(enabled),
+			contentAlignment = Alignment.Center,
+		) {
+			icon(tint)
+		}
+	}
+}
+
+/** Segmented toggle between Grid and List views matching [KindFilterSegmented] and [ColumnCountStepper]. */
+@Composable
+private fun ViewModeSegmented(
+	grid: Boolean,
+	onSelectGrid: (Boolean) -> Unit,
+) {
+	val colors = LocalToolColors.current
+	val shape = RoundedCornerShape(Corners.Control)
+	Row(
+		modifier = Modifier
+			.height(22.dp)
+			.clip(shape)
+			.background(colors.panelBackground)
+			.border(0.5.dp, colors.divider, shape)
+			.padding(1.5.dp),
+		verticalAlignment = Alignment.CenterVertically,
+		horizontalArrangement = Arrangement.spacedBy(1.dp),
+	) {
+		ViewModeSegmentButton(
+			tooltip = tr("start.recent.grid"),
+			active = grid,
+			onClick = { onSelectGrid(true) },
+		) { GridGlyph(it) }
+		ViewModeSegmentButton(
+			tooltip = tr("start.recent.list"),
+			active = !grid,
+			onClick = { onSelectGrid(false) },
+		) { ListGlyph(it) }
+	}
+}
+
+@Composable
+private fun ViewModeSegmentButton(
+	tooltip: String,
+	active: Boolean,
+	onClick: () -> Unit,
+	icon: @Composable (Color) -> Unit,
+) {
+	val colors = LocalToolColors.current
+	val interaction = remember { MutableInteractionSource() }
+	val hovered by interaction.collectIsHoveredAsState()
+	val tint = if (active || hovered) colors.textPrimary else colors.textMuted
+	BarTooltip(tooltip) {
+		Box(
+			modifier = Modifier
+				.size(21.dp, 19.dp)
+				.clip(RoundedCornerShape(Corners.Control - 1.dp))
+				.background(when {
+					active -> colors.controlBackground
+					hovered -> colors.controlHover.copy(alpha = 0.55f)
+					else -> Color.Transparent
+				})
+				.hoverable(interaction)
+				.clickable(interactionSource = interaction, indication = null, onClick = onClick)
+				.handCursor(),
+			contentAlignment = Alignment.Center,
+		) {
+			icon(tint)
+		}
+	}
+}
+
+/** Action tile in the Projects grid (Open, Blank Canvas, empty-state How to Start), unified with [RecentTile]. */
+@Composable
+private fun StartActionTile(
+	title: String,
+	subtitle: String,
+	enabled: Boolean,
+	onClick: () -> Unit,
+	icon: @Composable (tint: Color, iconWidth: Dp, iconHeight: Dp, strokeScale: Float) -> Unit,
+) {
+	val colors = LocalToolColors.current
+	val typography = LocalToolTypography.current
+	val interaction = remember { MutableInteractionSource() }
+	val hovered by interaction.collectIsHoveredAsState()
+	val cardShape = RoundedCornerShape(Corners.Control)
+	val thumbShape = RoundedCornerShape(Corners.Control - 1.dp)
+	val cardBg by animateColorAsState(
+		if (hovered && enabled) colors.controlHover.copy(alpha = 0.45f) else colors.panelElevated.copy(alpha = 0.55f),
+		tween(Motion.Instant),
+	)
 	val edge by animateColorAsState(
-		if (hovered && enabled) colors.accent.copy(alpha = 0.55f) else colors.divider,
+		if (hovered && enabled) colors.accent.copy(alpha = 0.55f) else colors.divider.copy(alpha = 0.65f),
 		tween(Motion.Instant),
 	)
 	val thumbBg by animateColorAsState(
-		if (hovered && enabled) colors.accent.copy(alpha = 0.10f) else colors.panelElevated,
+		if (hovered && enabled) colors.accent.copy(alpha = 0.08f) else colors.panelBackground.copy(alpha = 0.72f),
 		tween(Motion.Instant),
 	)
-	val thumbHeight = size * 0.75f
-	val iconHeight = thumbHeight * 0.76f
-	val iconWidth = size * 0.80f
-	val strokeScale = (22f / iconHeight.value).coerceIn(0.24f, 0.85f)
 	Column(
-		Modifier.padding(3.dp).glideItem(enabled)
-			.border(0.5.dp, edge)
+		Modifier.fillMaxWidth()
+			.clip(cardShape)
+			.background(cardBg)
+			.border(0.5.dp, edge, cardShape)
 			.hoverable(interaction, enabled)
 			.clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick)
 			.handCursor(enabled)
-			.padding(4.dp),
+			.padding(6.dp),
 		horizontalAlignment = Alignment.CenterHorizontally,
 	) {
-		Box(
-			Modifier.size(size, thumbHeight).background(thumbBg),
+		BoxWithConstraints(
+			Modifier.fillMaxWidth()
+				.aspectRatio(4f / 3f)
+				.clip(thumbShape)
+				.background(thumbBg),
 			contentAlignment = Alignment.Center,
 		) {
-			icon(if (hovered && enabled) colors.accent else colors.textMuted, thumbBg, iconWidth, iconHeight, strokeScale)
+			val iconHeight = (maxHeight * 0.58f).coerceIn(28.dp, 76.dp)
+			val iconWidth = (maxWidth * 0.62f).coerceIn(36.dp, 96.dp)
+			val strokeScale = (20f / iconHeight.value).coerceIn(0.28f, 0.85f)
+			icon(if (hovered && enabled) colors.accent else colors.textMuted, iconWidth, iconHeight, strokeScale)
 		}
 		Text(
 			title,
 			color = if (!enabled) colors.textDisabled else colors.textPrimary,
-			fontSize = 10.5.sp,
+			fontSize = 11.sp,
 			fontWeight = FontWeight.Medium,
 			maxLines = 1,
 			overflow = TextOverflow.Ellipsis,
 			textAlign = TextAlign.Center,
-			modifier = Modifier.width(size).padding(top = 3.dp),
+			modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
 		)
 		Text(
 			subtitle,
@@ -656,7 +990,7 @@ private fun StartActionTile(
 			maxLines = 1,
 			overflow = TextOverflow.Ellipsis,
 			textAlign = TextAlign.Center,
-			modifier = Modifier.width(size).padding(top = 1.dp),
+			modifier = Modifier.fillMaxWidth().padding(top = 1.dp, bottom = 1.dp),
 		)
 	}
 }
@@ -722,57 +1056,62 @@ private fun RecentTableHeader() {
 }
 
 /**
- * A recent file tile in grid mode: checkerboard thumbnail with a corner type badge, filename, and compact technical
- * metadata underneath.
+ * A recent file tile in grid mode: unified rounded card, consistent checkerboard thumbnail for both
+ * projects and PSDs, corner badges, filename, and compact technical metadata underneath.
  */
 @Composable
-private fun RecentTile(file: RecentFile, selected: Boolean, isEditing: Boolean, size: Dp, enabled: Boolean, onClick: () -> Unit, actions: RecentFileActions) {
+private fun RecentTile(file: RecentFile, selected: Boolean, isEditing: Boolean, enabled: Boolean, onClick: () -> Unit, actions: RecentFileActions) {
 	val colors = LocalToolColors.current
 	val typography = LocalToolTypography.current
 	val details = rememberRecentFileDetails(file)
 	val interaction = remember { MutableInteractionSource() }
 	val hovered by interaction.collectIsHoveredAsState()
-	val fill by animateColorAsState(selectionFill(selected), tween(Motion.Instant))
+	val cardShape = RoundedCornerShape(Corners.Control)
+	val thumbShape = RoundedCornerShape(Corners.Control - 1.dp)
+	val fill by animateColorAsState(when {
+		selected -> colors.selection
+		hovered && enabled -> colors.controlHover.copy(alpha = 0.45f)
+		else -> colors.panelElevated.copy(alpha = 0.55f)
+	}, tween(Motion.Instant))
 	val edge by animateColorAsState(when {
-		selected -> colors.accent.copy(alpha = 0.7f)
-		hovered && enabled -> colors.accent.copy(alpha = 0.35f)
-		else -> Color.Transparent
+		selected -> colors.accent
+		hovered && enabled -> colors.accent.copy(alpha = 0.5f)
+		else -> colors.divider.copy(alpha = 0.65f)
 	}, tween(Motion.Instant))
 	RecentFileMenuHost(file, isEditing, enabled, onClick, actions) {
 		Column(
-			Modifier.padding(3.dp).glideItem(enabled)
+			Modifier.fillMaxWidth()
+				.clip(cardShape)
 				.background(fill)
-				.border(0.5.dp, edge)
+				.border(if (selected) 1.dp else 0.5.dp, edge, cardShape)
 				.hoverable(interaction, enabled)
 				.selectOrOpen(enabled, onClick) { actions.open(file) }
 				.handCursor(enabled)
-				.padding(4.dp),
+				.padding(6.dp),
 			horizontalAlignment = Alignment.CenterHorizontally,
 		) {
-			Box(Modifier.size(size, size * 0.75f)) {
+			Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f).clip(thumbShape)) {
 				Thumbnail(details?.thumbnail, file.kind, Modifier.fillMaxSize())
 				if (isEditing) {
-					Box(Modifier.align(Alignment.TopStart).padding(3.dp)) {
+					Box(Modifier.align(Alignment.TopStart).padding(4.dp)) {
 						StatusBadge(tr("start.recent.editing"), colors.highlight, colors.windowBackground.copy(alpha = 0.88f))
 					}
 				}
 				val kindTag = if (file.kind == RecentFileKind.PSD) "PSD" else "PROJ"
 				val tagColor = if (file.kind == RecentFileKind.PSD) colors.accent else colors.warning
-				Box(Modifier.align(Alignment.TopEnd).padding(3.dp)) {
+				Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) {
 					StatusBadge(kindTag, tagColor, colors.windowBackground.copy(alpha = 0.85f))
 				}
 			}
-			Text(file.name, color = if (selected) colors.selectionText else colors.textPrimary, fontSize = 10.5.sp,
+			Text(file.name, color = if (selected) colors.selectionText else colors.textPrimary, fontSize = 11.sp,
 				fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal, maxLines = 1,
 				overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-				modifier = Modifier.width(size).padding(top = 3.dp))
+				modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
 			val meta = buildTileMeta(details)
-			if (meta.isNotEmpty()) {
-				Text(meta, style = typography.monoSmall.copy(fontSize = 9.5.sp),
-					color = if (selected) colors.selectionText.copy(alpha = 0.75f) else colors.textMuted,
-					maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-					modifier = Modifier.width(size).padding(top = 1.dp))
-			}
+			Text(meta.ifEmpty { " " }, style = typography.monoSmall.copy(fontSize = 9.5.sp),
+				color = if (selected) colors.selectionText.copy(alpha = 0.78f) else colors.textMuted,
+				maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+				modifier = Modifier.fillMaxWidth().padding(top = 1.dp, bottom = 1.dp))
 		}
 	}
 }
@@ -835,21 +1174,20 @@ private fun RecentRowContent(file: RecentFile, selected: Boolean, isEditing: Boo
 	}
 }
 
-/** A file's picture (without background for PSDs), or its kind's icon while it has none. */
+/** A file's picture over a unified subtle checkerboard backdrop, or its kind's icon while loading. */
 @Composable
 private fun Thumbnail(image: ImageBitmap?, kind: RecentFileKind, modifier: Modifier) {
 	val colors = LocalToolColors.current
 	Box(
-		if (kind == RecentFileKind.PSD) modifier
-		else modifier.drawBehind {
+		modifier.drawBehind {
 			drawChecker(Offset.Zero, size, colors.checkerLight, colors.checkerDark, 5.dp.toPx())
 		},
 		contentAlignment = Alignment.Center,
 	) {
-		if (image != null) Image(image, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(2.dp))
+		if (image != null) Image(image, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(3.dp))
 		else when (kind) {
-			RecentFileKind.PROJECT -> IconFolder(modifier = Modifier.size(16.dp), tint = colors.warning.copy(alpha = 0.8f))
-			RecentFileKind.PSD -> IconPsd(Modifier.size(16.dp), colors.accent.copy(alpha = 0.85f))
+			RecentFileKind.PROJECT -> IconFolder(modifier = Modifier.size(18.dp), tint = colors.warning.copy(alpha = 0.8f))
+			RecentFileKind.PSD -> IconPsd(Modifier.size(18.dp), colors.accent.copy(alpha = 0.85f))
 		}
 	}
 }
@@ -938,46 +1276,196 @@ private fun formatBytes(bytes: Long): String = when {
 @Composable
 private fun RecentInspector(
 	file: RecentFile?,
+	isEditing: Boolean,
 	enabled: Boolean,
 	viewModel: PSD2LiveViewModel,
 	onRevealFile: (String) -> Unit,
 ) {
-	if (file == null) {
-		InspectorNote(tr("start.recent.pick"))
-		return
-	}
 	val colors = LocalToolColors.current
 	val typography = LocalToolTypography.current
+	if (file == null) {
+		Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+			Text(
+				text = tr("start.recent.pick"),
+				style = typography.caption.copy(fontSize = 11.sp),
+				color = colors.textMuted,
+				textAlign = TextAlign.Center,
+			)
+		}
+		return
+	}
 	val details = rememberRecentFileDetails(file)
-	val previewHeight = if (file.kind == RecentFileKind.PSD) 128.dp else 172.dp
-	Column(Modifier.fillMaxWidth()) {
-		Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-			Thumbnail(details?.thumbnail, file.kind, Modifier.fillMaxWidth().height(previewHeight).border(0.5.dp, colors.divider))
-			InspectorFormRow(tr("start.recent.column.kind")) { Text(kindLabel(file.kind), fontSize = 11.sp, color = colors.textPrimary) }
-			if (details?.canvasWidth != null && details.canvasHeight != null) InspectorFormRow(tr("start.recent.canvas")) {
-				Text("${details.canvasWidth} × ${details.canvasHeight}", style = typography.monoSmall, color = colors.textPrimary)
+	val cardShape = RoundedCornerShape(Corners.Control)
+	val kindTag = if (file.kind == RecentFileKind.PSD) "PSD" else "PROJ"
+	val tagColor = if (file.kind == RecentFileKind.PSD) colors.accent else colors.warning
+	val primaryLabel = when {
+		isEditing -> tr("start.action.recent.continue")
+		file.kind == RecentFileKind.PSD -> tr("psdGuide.start.open")
+		else -> tr("start.action.recent.open")
+	}
+
+	Column(
+		modifier = Modifier
+			.fillMaxSize()
+			.verticalScroll(rememberScrollState())
+			.padding(10.dp),
+		verticalArrangement = Arrangement.spacedBy(10.dp),
+	) {
+		// 1. Preview thumbnail aligned cleanly with the cards below.
+		Thumbnail(
+			details?.thumbnail,
+			file.kind,
+			Modifier.fillMaxWidth()
+				.aspectRatio(4f / 3f)
+				.clip(cardShape)
+				.border(0.5.dp, colors.divider.copy(alpha = 0.75f), cardShape),
+		)
+
+		// 2. Identity header: file name + type / editing badges.
+		Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+			Text(
+				text = file.name,
+				style = typography.body.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold, lineHeight = 16.sp),
+				color = colors.textPrimary,
+				maxLines = 2,
+				overflow = TextOverflow.Ellipsis,
+			)
+			Row(
+				verticalAlignment = Alignment.CenterVertically,
+				horizontalArrangement = Arrangement.spacedBy(5.dp),
+			) {
+				StatusBadge(kindTag, tagColor, colors.panelElevated)
+				if (isEditing) {
+					StatusBadge(tr("start.recent.editing"), colors.highlight, colors.highlightContainer.copy(alpha = 0.65f))
+				}
 			}
-			InspectorFormRow(tr("start.recent.column.modified")) {
-				Text(details?.let { DateFormat.format(Instant.ofEpochMilli(it.modifiedMillis)) }.orEmpty(), style = typography.monoSmall, color = colors.textPrimary)
+		}
+
+		// 3. Structured key-value metadata card with crisp left-key / right-value alignment.
+		Column(
+			modifier = Modifier
+				.fillMaxWidth()
+				.clip(cardShape)
+				.background(colors.panelElevated.copy(alpha = 0.6f))
+				.border(0.5.dp, colors.divider.copy(alpha = 0.7f), cardShape),
+		) {
+			InspectorMetaRow(
+				label = tr("start.recent.column.kind"),
+				value = kindLabel(file.kind),
+				mono = false,
+				showDivider = false,
+			)
+			if (details?.canvasWidth != null && details.canvasHeight != null) {
+				InspectorMetaRow(
+					label = tr("start.recent.canvas"),
+					value = "${details.canvasWidth} × ${details.canvasHeight}",
+					mono = true,
+					showDivider = true,
+				)
 			}
-			InspectorFormRow(tr("start.recent.column.size")) {
-				Text(details?.let { formatBytes(it.sizeBytes) }.orEmpty(), style = typography.monoSmall, color = colors.textPrimary)
+			InspectorMetaRow(
+				label = tr("start.recent.column.modified"),
+				value = details?.let { DateFormat.format(Instant.ofEpochMilli(it.modifiedMillis)) } ?: "—",
+				mono = true,
+				showDivider = true,
+			)
+			InspectorMetaRow(
+				label = tr("start.recent.column.size"),
+				value = details?.let { formatBytes(it.sizeBytes) } ?: "—",
+				mono = true,
+				showDivider = true,
+			)
+			// Full-width location block so long paths align cleanly with the table edges.
+			Box(Modifier.fillMaxWidth().height(0.5.dp).background(colors.divider.copy(alpha = 0.55f)))
+			Column(
+				modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
+				verticalArrangement = Arrangement.spacedBy(3.dp),
+			) {
+				Text(
+					text = tr("start.recent.column.location"),
+					style = typography.caption.copy(fontSize = 10.sp),
+					color = colors.textMuted,
+				)
+				BarTooltip(file.directory) {
+					Text(
+						text = file.directory,
+						style = typography.monoSmall.copy(fontSize = 10.sp, lineHeight = 14.sp),
+						color = colors.textPrimary.copy(alpha = 0.85f),
+						maxLines = 3,
+						overflow = TextOverflow.Ellipsis,
+					)
+				}
 			}
-			InspectorFormRow(tr("start.recent.column.location")) {
-				Text(file.directory, fontSize = 10.5.sp, color = colors.textMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
-			}
-			Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-				CompactButton(tr("start.recent.reveal"), { onRevealFile(file.directory) }, height = 22.dp)
-				CompactButton(tr("start.recent.forget"), { viewModel.forgetRecentFile(file.path) }, enabled = enabled, height = 22.dp)
+		}
+
+		// 4. Full-width aligned action buttons.
+		Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+			CompactButton(
+				text = primaryLabel,
+				onClick = {
+					if (isEditing) viewModel.showWorkspace()
+					else viewModel.openRecentFile(file.path)
+				},
+				enabled = enabled,
+				isPrimary = true,
+				height = 26.dp,
+				modifier = Modifier.fillMaxWidth(),
+			)
+			Row(
+				modifier = Modifier.fillMaxWidth(),
+				horizontalArrangement = Arrangement.spacedBy(6.dp),
+			) {
+				CompactButton(
+					text = tr("start.recent.reveal"),
+					onClick = { onRevealFile(file.directory) },
+					height = 24.dp,
+					modifier = Modifier.weight(1f),
+				)
+				CompactButton(
+					text = tr("start.recent.forget"),
+					onClick = { viewModel.forgetRecentFile(file.path) },
+					enabled = enabled,
+					height = 24.dp,
+					modifier = Modifier.weight(1f),
+				)
 			}
 		}
 	}
 }
 
 @Composable
-private fun InspectorNote(text: String) {
-	Text(text, style = LocalToolTypography.current.caption.copy(fontSize = 10.5.sp, lineHeight = 14.sp),
-		color = LocalToolColors.current.textMuted, modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp))
+private fun InspectorMetaRow(
+	label: String,
+	value: String,
+	mono: Boolean,
+	showDivider: Boolean,
+) {
+	val colors = LocalToolColors.current
+	val typography = LocalToolTypography.current
+	if (showDivider) {
+		Box(Modifier.fillMaxWidth().height(0.5.dp).background(colors.divider.copy(alpha = 0.55f)))
+	}
+	Row(
+		modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+		verticalAlignment = Alignment.CenterVertically,
+		horizontalArrangement = Arrangement.spacedBy(8.dp),
+	) {
+		Text(
+			text = label,
+			style = typography.caption.copy(fontSize = 10.5.sp),
+			color = colors.textMuted,
+			maxLines = 1,
+		)
+		Text(
+			text = value,
+			style = if (mono) typography.monoSmall.copy(fontSize = 10.5.sp) else typography.body.copy(fontSize = 10.5.sp),
+			color = colors.textPrimary,
+			maxLines = 1,
+			overflow = TextOverflow.Ellipsis,
+			textAlign = TextAlign.End,
+			modifier = Modifier.weight(1f),
+		)
+	}
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1028,10 +1516,12 @@ private fun StartActionBar(
 private fun KeycapBadge(text: String) {
 	val colors = LocalToolColors.current
 	val typography = LocalToolTypography.current
+	val shape = RoundedCornerShape(Corners.Control - 1.dp)
 	Box(
-		Modifier.background(colors.panelElevated)
-			.border(0.5.dp, colors.border)
-			.padding(horizontal = 4.dp, vertical = 1.dp),
+		Modifier.clip(shape)
+			.background(colors.panelBackground)
+			.border(0.5.dp, colors.border, shape)
+			.padding(horizontal = 5.dp, vertical = 1.5.dp),
 	) {
 		Text(text, style = typography.monoSmall.copy(fontSize = 9.5.sp), color = colors.textMuted, maxLines = 1)
 	}
@@ -1041,9 +1531,11 @@ private fun KeycapBadge(text: String) {
 @Composable
 private fun StatusBadge(text: String, color: Color, background: Color) {
 	val typography = LocalToolTypography.current
+	val shape = RoundedCornerShape(Corners.Control - 1.dp)
 	Box(
-		Modifier.background(background)
-			.padding(horizontal = 5.dp, vertical = 1.dp),
+		Modifier.clip(shape)
+			.background(background)
+			.padding(horizontal = 5.dp, vertical = 1.5.dp),
 	) {
 		Text(text, style = typography.monoSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Medium), color = color, maxLines = 1)
 	}
