@@ -51,10 +51,11 @@ internal interface CubismNativeApi {
 	fun Live2D_GetLastError(): MemorySegment?
 }
 
+@Volatile private var pendingCubismLookup: SymbolLookup? = null
+
 /** Static-final MethodHandle FFM implementation of [CubismNativeApi] so C2 constant-folds all downcalls. */
 private object FfmCubismNativeApi : CubismNativeApi {
-	@Volatile internal var pendingLookup: SymbolLookup? = null
-	private val lookup: SymbolLookup = checkNotNull(pendingLookup) { "Cubism SymbolLookup not initialized" }
+	private val lookup: SymbolLookup = checkNotNull(pendingCubismLookup) { "Cubism SymbolLookup not initialized" }
 	private val linker = Linker.nativeLinker()
 	private val cachedStrings = java.util.concurrent.ConcurrentHashMap<String, MemorySegment>()
 
@@ -1008,7 +1009,7 @@ class CubismSdkPreviewSession internal constructor(
 			val libraryPath = directory.resolve(libraryName)
 			val lookup = SymbolLookup.libraryLookup(libraryPath, Arena.global())
 			fun exports(symbol: String) = lookup.find(symbol).isPresent
-			FfmCubismNativeApi.pendingLookup = lookup
+			pendingCubismLookup = lookup
 			val api = FfmCubismNativeApi
 			return CubismNativeBinding(
 				api = api,
