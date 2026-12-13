@@ -37,7 +37,8 @@ internal object ModifierPluginWorkers {
     )).sorted().map(::JsonPrimitive))
 
     private data class WorkerKey(val storeRoot: Path, val protocol: Int, val command: List<String>, val files: Map<String, String>,
-                                 val dependencies: List<ModifierPluginReference>, val executionGeneration: Long = 0L)
+                                 val dependencies: List<ModifierPluginReference>, val executionGeneration: Long = 0L,
+                                 val extraEnvironment: Map<String, String> = emptyMap())
 
     internal fun launchCommand(entry: InstalledModifierPlugin, runtimeDir: Path): List<String> {
         val args = entry.manifest.commands[ModifierPluginStore.platform] ?: entry.manifest.commands.getValue("jvm")
@@ -54,7 +55,8 @@ internal object ModifierPluginWorkers {
         }
     }
 
-    private fun workerKey(store: ModifierPluginStore, entry: InstalledModifierPlugin, executionGeneration: Long = 0L): WorkerKey {
+    private fun workerKey(store: ModifierPluginStore, entry: InstalledModifierPlugin, executionGeneration: Long = 0L,
+                          extraEnvironment: Map<String, String> = emptyMap()): WorkerKey {
         val raw = entry.manifest.commands[ModifierPluginStore.platform] ?: entry.manifest.commands.getValue("jvm")
         val normalized = raw.mapIndexed { index, value ->
             when {
@@ -66,7 +68,7 @@ internal object ModifierPluginWorkers {
         }
         val dependencies = store.resolution(entry.reference).dependencies
         return WorkerKey(store.root.toAbsolutePath().normalize(), entry.manifest.protocol, normalized, entry.manifest.files,
-            dependencies, executionGeneration)
+            dependencies, executionGeneration, extraEnvironment)
     }
 
     private val nextGeneration = java.util.concurrent.atomic.AtomicLong(1L)
@@ -99,11 +101,11 @@ internal object ModifierPluginWorkers {
         private val closed = java.util.concurrent.atomic.AtomicBoolean()
         private val keys = ConcurrentHashMap.newKeySet<WorkerKey>()
         private val released = java.util.concurrent.CompletableFuture<Unit>()
-        internal fun acquire(entry: InstalledModifierPlugin): Worker {
+        internal fun acquire(entry: InstalledModifierPlugin, extraEnvironment: Map<String, String> = emptyMap()): Worker {
             check(!closed.get()) { "Plugin worker session is closed" }
-            val key = workerKey(store, entry, executionGeneration)
+            val key = workerKey(store, entry, executionGeneration, extraEnvironment)
             keys.add(key)
-            val worker = acquireWorker(store, entry, key, this)
+            val worker = acquireWorker(store, entry, key, this, extraEnvironment)
             if (closed.get()) {
                 // Close may have detached the key while its process was still being launched.
                 workers.computeIfPresent(key) { _, current ->
@@ -157,15 +159,16 @@ internal object ModifierPluginWorkers {
 
     /** Drop recomputable state at a request boundary; active frames keep their bytes until decoding completes. */
     fun releaseCaches(store: ModifierPluginStore) {
-        InProcessPluginRuntime.shared.releaseCaches()
+        ModifierPluginRuntimeDispatcher.releaseAllCaches()
         workers.entries.filter { it.key.storeRoot == store.root.toAbsolutePath().normalize() }
             .forEach { it.value.releaseCaches() }
     }
 
-    private fun acquireWorker(store: ModifierPluginStore, entry: InstalledModifierPlugin, key: WorkerKey, session: Session?): Worker =
+    private fun acquireWorker(store: ModifierPluginStore, entry: InstalledModifierPlugin, key: WorkerKey, session: Session?,
+                              extraEnvironment: Map<String, String> = emptyMap()): Worker =
         workers.compute(key) { _, existing ->
             val current = if (existing != null && !existing.isClosed) existing else Worker(store.workerPackage(entry.reference), store,
-                session?.retirementQueue ?: retirements)
+                session?.retirementQueue ?: retirements, extraEnvironment)
             current.also {
                 it.refs.add(entry.reference)
                 if (session == null) it.unscoped = true else it.sessions.add(session)
@@ -180,7 +183,7 @@ internal object ModifierPluginWorkers {
         return null
     }
     fun stop(reference: ModifierPluginReference) {
-        InProcessPluginRuntime.shared.evict(reference)
+        ModifierPluginRuntimeDispatcher.evictAll(reference)
         val key = workerKeys.remove(reference) ?: return
         workers.computeIfPresent(key) { _, worker ->
             worker.refs.remove(reference)
@@ -199,23 +202,51 @@ internal object ModifierPluginWorkers {
                  session: Session? = null,
                  executionGeneration: Long = session?.executionGeneration ?: 0L): RigIR {
         require(timeoutMillis > 0)
-        if (InProcessPluginRuntime.isInProcess(entry.manifest)) {
-            return InProcessPluginRuntime.shared.evaluate(
+        ModifierPluginRuntimeDispatcher.backendFor(entry.manifest)?.let { backend ->
+            return backend.evaluate(
                 entry = entry,
                 algorithm = algorithm,
                 rig = rig,
                 instance = instance,
                 checkpoint = checkpoint,
                 store = store,
+                timeoutMillis = timeoutMillis,
                 context = context,
                 declaredParameters = declaredParameters,
                 resolveRasters = resolveRasters,
+                session = session,
+                executionGeneration = executionGeneration,
             )
         }
+        return evaluateProcess(
+            entry = entry,
+            algorithm = algorithm,
+            rig = rig,
+            instance = instance,
+            checkpoint = checkpoint,
+            store = store,
+            timeoutMillis = timeoutMillis,
+            context = context,
+            declaredParameters = declaredParameters,
+            resolveRasters = resolveRasters,
+            session = session,
+            executionGeneration = executionGeneration,
+        )
+    }
+
+    internal fun evaluateProcess(entry: InstalledModifierPlugin, algorithm: ModifierPluginAlgorithm, rig: RigIR,
+                                 instance: RigModifierInstance, checkpoint: () -> Unit, store: ModifierPluginStore = ModifierPluginStore.shared,
+                                 timeoutMillis: Long = 120_000, context: ModifierAlgorithmContext = ModifierAlgorithmContext.Empty,
+                                 declaredParameters: List<io.github.psd2live.format.model.Parameter> = emptyList(),
+                                 resolveRasters: ModifierRasterResolver = RigModifierRasterAssets::resolve,
+                                 session: Session? = null,
+                                 executionGeneration: Long = session?.executionGeneration ?: 0L,
+                                 extraEnvironment: Map<String, String> = emptyMap()): RigIR {
+        require(timeoutMillis > 0)
         store.requireAvailable(entry.reference)
-        val key = workerKey(store, entry, executionGeneration)
+        val key = workerKey(store, entry, executionGeneration, extraEnvironment)
         require(session == null || session.store === store) { "Worker session belongs to another store" }
-        val worker = session?.acquire(entry) ?: acquireWorker(store, entry, key, null)
+        val worker = session?.acquire(entry, extraEnvironment) ?: acquireWorker(store, entry, key, null, extraEnvironment)
         workerKeys[entry.reference] = key
         try {
             val result = worker.evaluate(entry, algorithm, rig, instance, checkpoint, timeoutMillis, context, declaredParameters, resolveRasters)
@@ -244,7 +275,8 @@ internal object ModifierPluginWorkers {
                                  val objects: Map<String, JsonElement>)
 
     internal class Worker(launchEntry: InstalledModifierPlugin, private val store: ModifierPluginStore,
-                          private val retirementQueue: WorkerRetirementQueue) : AutoCloseable {
+                          private val retirementQueue: WorkerRetirementQueue,
+                          private val extraEnvironment: Map<String, String> = emptyMap()) : AutoCloseable {
         val refs: MutableSet<ModifierPluginReference> = ConcurrentHashMap.newKeySet()
         val sessions = HashSet<Session>()
         var unscoped = false
@@ -308,6 +340,9 @@ internal object ModifierPluginWorkers {
             environment()["PSD2LIVE_PLUGIN_PROTOCOL"] = protocol.toString()
             if (resolvedDeps.isNotEmpty()) {
                 environment()["PSD2LIVE_PLUGIN_DEPS"] = runtimeDir.resolve("deps.json").toString()
+            }
+            for ((k, v) in extraEnvironment) {
+                environment()[k] = v
             }
         }.start() } catch (failure: Exception) { resourceFiles.close(); throw failure }
         private val errors = StringBuilder()

@@ -166,10 +166,18 @@ data class ModifierPluginManifest(
     val algorithms: List<ModifierPluginAlgorithm>,
     val dependencies: List<ModifierPluginDependency> = emptyList(),
     val conflicts: List<ModifierPluginDependency> = emptyList(),
-    /** Execution runtime mode (`"jvm-inprocess-v1"` for unified thin-JAR in-process plugins; null/`"jvm-worker"` for legacy workers). */
+    /**
+     * Execution runtime mode:
+     * - `"jvm-inprocess-v1"`: unified thin-JAR in-process plugins
+     * - `"wasm-inprocess-v1"`: sandboxed pure-JVM WebAssembly plugins
+     * - `"external-service-v1"`: process/service-isolated heavy AI / Python / GPU plugins
+     * - `null` or `"jvm-worker"`: legacy worker processes
+     */
     val runtimeMode: String? = null,
     /** Fully-qualified [InProcessModifierModule] class name for `runtimeMode == "jvm-inprocess-v1"`. */
     val entrypointClass: String? = null,
+    /** Relative path to the `.wasm` module inside the package for `runtimeMode == "wasm-inprocess-v1"`. */
+    val wasmModule: String? = null,
     /** Project embedding policy: `"auto"` (embed if <= 10 MB), `"embed"`, or `"external-only"` (never embed in `.psd2live`). */
     val embedPolicy: String = PluginEmbedPolicy.AUTO,
     /** Relative paths to extra pure-JVM JARs inside the plugin package (e.g. `libs/foo.jar`). */

@@ -8,7 +8,8 @@ internal object ModifierPluginCatalog {
                     references: Set<ModifierPluginReference>? = null,
                     workerSession: ModifierPluginWorkers.Session? = null,
                     overlayPackages: List<InstalledModifierPlugin> = emptyList(),
-                    referencePinsContext: (() -> ModifierAlgorithmContext)? = null): List<RigModifierDefinition> {
+                    referencePinsContext: (() -> ModifierAlgorithmContext)? = null,
+                    sourceArtworkContext: (() -> ModifierAlgorithmContext)? = null): List<RigModifierDefinition> {
         val defaults = store.defaultPackages().mapTo(HashSet()) { it.reference }
         val devResolved = if (references == null) emptyList() else references.mapNotNull { store.findRunnable(it) }
         val candidates = (overlayPackages + devResolved + store.runnablePackages()).distinctBy { it.reference }
@@ -73,7 +74,10 @@ internal object ModifierPluginCatalog {
                     providers = { adapter.providers(native(it)) },
                     resolveParameter = { instance, before, declared -> adapter.resolveParameter(native(instance), before, declared) },
                     references = { before, after, instance -> adapter.references(before, after, native(instance)) },
-                    cacheReads = algorithm.reads + algorithm.writes, upstreamInputs = algorithm.contextVersion >= 2)
+                    cacheReads = algorithm.reads + algorithm.writes,
+                    dagReads = algorithm.reads,
+                    dagWrites = algorithm.writes,
+                    upstreamInputs = algorithm.contextVersion >= 2)
             } else {
                 val worker = object : ContextualModifierAlgorithmPlugin {
                     override fun evaluate(input: io.github.psd2live.format.model.RigIR, instance: RigModifierInstance,
@@ -81,12 +85,13 @@ internal object ModifierPluginCatalog {
                         ModifierPluginWorkers.evaluate(entry, algorithm, input, instance, checkpoint, store, context = context,
                             resolveRasters = resolveRasters, session = workerSession)
                 }
-                val standaloneAuthorCtx: (RigModifierInstance) -> ModifierAlgorithmContext =
-                    if (algorithm.authorContext == RigReferencePinsCapture.SCHEMA && referencePinsContext != null) {
-                        { referencePinsContext() }
-                    } else {
-                        { ModifierAlgorithmContext.Empty }
-                    }
+                val standaloneAuthorCtx: (RigModifierInstance) -> ModifierAlgorithmContext = when {
+                    algorithm.authorContext == RigReferencePinsCapture.SCHEMA && referencePinsContext != null ->
+                        ({ _: RigModifierInstance -> referencePinsContext() })
+                    algorithm.authorContext == SourceArtworkAbiV1.SCHEMA && sourceArtworkContext != null ->
+                        ({ _: RigModifierInstance -> sourceArtworkContext() })
+                    else -> ({ _: RigModifierInstance -> ModifierAlgorithmContext.Empty })
+                }
                 RigModifierDefinition(type, algorithm.version, requires = algorithm.requires, provides = algorithm.provides,
                 references = { before, after, _ -> ModifierPluginOutput.sidecars(before, after) },
                 parameters = { algorithm.parameters.map { it.definition() } },
@@ -96,6 +101,7 @@ internal object ModifierPluginCatalog {
                     ModifierPluginSchema.validate(instance.config, algorithm.configSchema)
                 },
                 pluginReference = entry.reference, plugin = worker, cacheReads = algorithm.reads + algorithm.writes,
+                dagReads = algorithm.reads, dagWrites = algorithm.writes,
                 upstreamInputs = algorithm.contextVersion >= 2, authorContext = standaloneAuthorCtx)
             }
         }.map { it.copy(defaultSelection = entry.reference in defaults) } }

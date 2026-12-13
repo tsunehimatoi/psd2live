@@ -117,6 +117,8 @@ dependencies {
 	// The main window's custom title bar on the JetBrains Runtime (Compose already brings this version).
 	implementation("org.jetbrains.runtime:jbr-api:1.9.0")
 	implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
+	// Tiny pure-JVM WebAssembly interpreter for sandboxed wasm-inprocess-v1 modifier plugins (zero native deps).
+	implementation("com.dylibso.chicory:runtime:1.7.5")
 	implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
 	implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.11.0")
 	implementation(compose.desktop.currentOs)

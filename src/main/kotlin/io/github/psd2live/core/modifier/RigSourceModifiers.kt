@@ -1,6 +1,7 @@
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.document.*
+import io.github.psd2live.document.art.isEffectivelyVisible
 import io.github.psd2live.algorithms.binding.ExpressionChannels
 import io.github.psd2live.algorithms.binding.ScaffoldAlgorithm
 import io.github.psd2live.algorithms.binding.ScaffoldParts
@@ -115,6 +116,53 @@ internal class RigModifierSource(
     private val templates = HashMap<Map<String, JsonObject>, Template>()
     private val transitions = HashMap<Pair<String, ModifierTarget>, Pair<RigModifierChains.Projection, RigModifierChains.Projection>>()
     private val chainProjections = java.util.IdentityHashMap<PuppetModel, MutableMap<List<RigModifierChains.Owned>, RigModifierChains.Projection>>()
+
+    private val sourceArtworkSnapshotV1: SourceArtworkViewV1 by lazy {
+        val snapshots = analysis.layers
+            .sortedBy { it.source.order }
+            .map { layer ->
+                val raw = layer.source
+                val width = (layer.bounds.right - layer.bounds.left).coerceAtLeast(0f)
+                val height = (layer.bounds.bottom - layer.bounds.top).coerceAtLeast(0f)
+                val tags = buildList {
+                    add(layer.semantic.tag.name)
+                    if (layer.semantic.side != Side.NONE) add("side:${layer.semantic.side.name}")
+                    layer.semantic.role?.let { add("role:${it.name}") }
+                }
+                val anchorX = if (layer.centroidX.isFinite() && layer.opaquePixels > 0) layer.centroidX
+                    else layer.bounds.left + width * 0.5f
+                val anchorY = if (layer.centroidY.isFinite() && layer.opaquePixels > 0) layer.centroidY
+                    else layer.bounds.top + height * 0.5f
+                SourceLayerSnapshotV1(
+                    layerId = raw.id.raw,
+                    name = raw.name,
+                    bounds = SourceLayerBoundsV1(
+                        left = layer.bounds.left,
+                        top = layer.bounds.top,
+                        width = width,
+                        height = height,
+                    ),
+                    semanticTags = tags,
+                    parentId = raw.groupPath.takeIf { it.isNotBlank() },
+                    opacity = raw.opacity.coerceIn(0f, 1f),
+                    visible = rawArtwork.isEffectivelyVisible(raw),
+                    anchorX = anchorX,
+                    anchorY = anchorY,
+                )
+            }
+        SourceArtworkViewV1(
+            abiVersion = SourceArtworkAbiV1.ABI_VERSION,
+            canvasWidth = rawArtwork.widthPx.coerceAtLeast(0),
+            canvasHeight = rawArtwork.heightPx.coerceAtLeast(0),
+            layers = snapshots,
+        )
+    }
+
+    /** Frozen Host ABI v1 read-only snapshot of the document's source artwork (zero host-internal types). */
+    fun sourceArtworkViewV1(): SourceArtworkViewV1 = sourceArtworkSnapshotV1
+
+    /** Packages [sourceArtworkViewV1] as a standalone [ModifierAlgorithmContext] under `source_artwork/1`. */
+    fun sourceArtworkContext(): ModifierAlgorithmContext = sourceArtworkSnapshotV1.toContext()
 
     fun skinClipContext(instance: RigModifierInstance): ModifierAlgorithmContext {
         val clips = sourceClips

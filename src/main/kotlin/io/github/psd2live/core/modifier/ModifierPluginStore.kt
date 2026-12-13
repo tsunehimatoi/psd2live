@@ -170,7 +170,9 @@ internal class ModifierPluginStore(val root: Path, private val preferences: Pref
                 }) { "Invalid plugin parameter definitions" }
             }
             val isInProcess = InProcessPluginRuntime.isInProcess(manifest)
-            require(manifest.runtimeMode == null || manifest.runtimeMode == InProcessPluginRuntime.LEGACY_WORKER_MODE || isInProcess) {
+            val isWasm = WasmPluginRuntime.isWasm(manifest)
+            val isExternalService = ExternalServicePluginRuntime.isExternalService(manifest)
+            require(manifest.runtimeMode == null || manifest.runtimeMode in ModifierPluginRuntimeModes.supported) {
                 "Unsupported plugin runtimeMode: ${manifest.runtimeMode}"
             }
             require(manifest.embedPolicy in PluginEmbedPolicy.supported) {
@@ -193,20 +195,42 @@ internal class ModifierPluginStore(val root: Path, private val preferences: Pref
                 "Invalid or duplicate externalArtifacts declaration"
             }
             val command = manifest.commands[platform] ?: manifest.commands["jvm"]
-            if (isInProcess) {
-                val entryClass = manifest.entrypointClass
-                require(!entryClass.isNullOrBlank() && entryClass.length <= 256 && entryClass.none(Char::isISOControl)) {
-                    "In-process plugin requires a valid entrypointClass"
+            when {
+                isInProcess -> {
+                    val entryClass = manifest.entrypointClass
+                    require(!entryClass.isNullOrBlank() && entryClass.length <= 256 && entryClass.none(Char::isISOControl)) {
+                        "In-process plugin requires a valid entrypointClass"
+                    }
+                    require(manifest.files.keys.any { it.endsWith(".jar", ignoreCase = true) }) {
+                        "In-process plugin must package at least one JAR file"
+                    }
+                    if (command != null) {
+                        require(command.isNotEmpty() && command.size <= 64) { "Invalid plugin command" }
+                    }
                 }
-                require(manifest.files.keys.any { it.endsWith(".jar", ignoreCase = true) }) {
-                    "In-process plugin must package at least one JAR file"
+                isWasm -> {
+                    manifest.wasmModule?.let { rel ->
+                        inside(directory, rel)
+                        require(rel.endsWith(".wasm", ignoreCase = true)) {
+                            "WASM plugin wasmModule must be a .wasm file: $rel"
+                        }
+                        require(rel in manifest.files) {
+                            "WASM plugin wasmModule must be listed in manifest files: $rel"
+                        }
+                    }
+                    WasmPluginRuntime.resolveWasmRelativePath(manifest)
+                    if (command != null) {
+                        require(command.isNotEmpty() && command.size <= 64) { "Invalid plugin command" }
+                    }
                 }
-                if (command != null) {
+                isExternalService -> {
+                    requireNotNull(command) { "External service plugin has no runtime command for $platform" }
                     require(command.isNotEmpty() && command.size <= 64) { "Invalid plugin command" }
                 }
-            } else {
-                requireNotNull(command) { "Plugin has no runtime for $platform" }
-                require(command.isNotEmpty() && command.size <= 64) { "Invalid plugin command" }
+                else -> {
+                    requireNotNull(command) { "Plugin has no runtime for $platform" }
+                    require(command.isNotEmpty() && command.size <= 64) { "Invalid plugin command" }
+                }
             }
             require(manifest.files.size in 1..10000) { "Plugin payload is empty or too large" }
             var size = 0L

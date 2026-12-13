@@ -6,11 +6,16 @@ import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.format.model.Deformer
 import io.github.psd2live.core.GeneratedOverrideIssue
 import io.github.psd2live.core.RigBuildProfile
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.boolean
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** An adapter for a version of an existing algorithm; it receives the actual preceding result. */
 internal data class RigModifierDefinition(
@@ -36,6 +41,9 @@ internal data class RigModifierDefinition(
     val cacheReads: Set<String>? = null,
     /** Required for direct-output plugins; checked before any change is applied. */
     val changeWrites: Set<String>? = null,
+    /** Optional explicit component read/write domains for DAG parallel scheduling. */
+    val dagReads: Set<String>? = null,
+    val dagWrites: Set<String>? = null,
     val upstreamInputs: Boolean = false,
     val authorContext: (RigModifierInstance) -> ModifierAlgorithmContext = { ModifierAlgorithmContext.Empty },
     val workerAuthorContext: ((RigModifierInstance) -> ModifierAlgorithmContext)? = null,
@@ -169,10 +177,47 @@ internal class RigModifierEvaluator(
     /** Host settings must not change the input contract of archived algorithms. */
     private val algorithmInstance: (RigModifierInstance) -> RigModifierInstance = { it },
     private val customizeGenerated: (RigIR, RigIR, RigModifierInstance) -> RigIR = { _, generated, _ -> generated },
+    private val parallelExecution: Boolean = true,
     private val applyOverrides: (RigIR, RigModifierInstance, List<JsonObject>) -> ModifierOverrideResult = { rig, _, edits ->
         require(edits.isEmpty()) { "This evaluator has no override replayer" }; ModifierOverrideResult(rig)
     },
 ) {
+    private sealed class WavePrecomputed(val base: RigIR) {
+        class Reading(
+            base: RigIR,
+            val instance: RigModifierInstance,
+            val plugin: ReadingModifierAlgorithmPlugin,
+            val context: ModifierAlgorithmContext,
+            val reads: ModifierReadSet,
+            val changes: ModifierModelChanges,
+        ) : WavePrecomputed(base)
+
+        class Changing(
+            base: RigIR,
+            val changes: ModifierModelChanges,
+        ) : WavePrecomputed(base)
+
+        class Full(
+            base: RigIR,
+            val output: RigIR,
+        ) : WavePrecomputed(base)
+
+        class Failed(
+            base: RigIR,
+            val failure: Exception,
+        ) : WavePrecomputed(base)
+    }
+
+    private data class WaveCandidate(
+        val index: Int,
+        val instance: RigModifierInstance,
+        val definition: RigModifierDefinition,
+        val invocation: RigModifierInstance,
+        val authorContext: ModifierAlgorithmContext,
+    )
+
+    fun planWaves(stack: RigModifierStack, startIndex: Int = 0): ModifierDagPlan =
+        ModifierDagScheduler.planWaves(stack, resolveDefinitions(stack), registry, startIndex)
     fun evaluate(authored: RigIR, stack: RigModifierStack,
                  cache: RigModifierEvaluationCache? = null, context: Any = Unit,
                  reuseCapturedAuthorInputs: Boolean = false,
@@ -239,9 +284,145 @@ internal class RigModifierEvaluator(
         val readCache = previous?.readAlgorithms.orEmpty().filterKeys { it in instanceIds }.toMutableMap()
         var unavailableUpstream: String? = null
         val totalInstances = stack.instances.size
+        val dagPlan = if (parallelExecution && totalInstances - reuse > 1) {
+            ModifierDagScheduler.planWaves(stack, definitions, registry, reuse)
+        } else null
+        val wavePrecomputed = HashMap<Int, WavePrecomputed>()
+        val dispatchedWaves = HashSet<Int>()
+
+        fun dispatchWaveIfEligible(startIndex: Int) {
+            val plan = dagPlan ?: return
+            if (unavailableUpstream != null) return
+            val waveLevel = plan.waveByIndex[startIndex] ?: return
+            if (!dispatchedWaves.add(waveLevel)) return
+            val wave = plan.waves.firstOrNull { it.level == waveLevel } ?: return
+            val waveIndices = wave.indices.filter { it >= startIndex && it >= reuse }
+            if (waveIndices.size < 2) return
+
+            val waveBase = current
+            val candidates = ArrayList<WaveCandidate>(waveIndices.size)
+            for (idx in waveIndices) {
+                val candInstance = stack.instances[idx]
+                val candDef = definitions[idx] ?: continue
+                if (!candInstance.enabled) continue
+                if (idx in wavePrecomputed) continue
+                val candBakedWeights = stack.pendingWeightEdits[candInstance.id].orEmpty().takeIf {
+                    candInstance.type == "simulation" && candInstance.id !in stack.appliedNodes
+                }.orEmpty()
+                if (candBakedWeights.isNotEmpty()) continue
+
+                // Pre-check dependencies & validation on caller thread so failing nodes stay isolated.
+                val selectedProviders = runCatching { candDef.providers(candInstance) }.getOrNull() ?: continue
+                val missingDep = candDef.requires.any { req ->
+                    val prov = selectedProviders[req]
+                    candInstance.targets.any { target ->
+                        available.none { registry.provides(it, req) && target in it.targets && (prov == null || it.id == prov) }
+                    }
+                } || selectedProviders.any { (type, prov) ->
+                    type !in candDef.requires && available.none { it.id == prov && registry.provides(it, type) }
+                } || candInstance.parameterProviders.any { (param, prov) ->
+                    available.none { it.id == prov } || waveBase.parameters.none { it.id == param }
+                } || runCatching { candDef.motionInputs(candInstance) }.getOrNull()
+                    ?.any { id -> waveBase.clips.none { it.id == id } } != false
+                if (missingDep) continue
+
+                if (runCatching { validateTargets(waveBase, candInstance); candDef.validate(waveBase, candInstance) }.isFailure) {
+                    continue
+                }
+
+                val candCaptured = runCatching { capture(candInstance) }.getOrNull() ?: continue
+                val candAuthorContext = if (candDef.upstreamInputs || candDef.plugin is ReadingModifierAlgorithmPlugin) {
+                    val capabilities = (candDef.requires + candDef.optionalUpstream).sorted().flatMap { required ->
+                        available.filter {
+                            registry.provides(it, required) &&
+                                it.targets.any { target -> target in candInstance.targets } &&
+                                (selectedProviders[required] == null || it.id == selectedProviders[required])
+                        }.map {
+                            ModifierUpstreamCapability(required, it.type, it.version, it.targets, it.id, it.config, it.outputAliases, it.plugin)
+                        }
+                    }
+                    candCaptured.withUpstream(capabilities)
+                } else candCaptured
+
+                // Skip nodes that are already warm in algorithmCache or readCache.
+                val candInputKey = if (candDef.plugin is ReadingModifierAlgorithmPlugin) null else
+                    candDef.cacheReads?.let { ModifierInputCache.input(waveBase, it) to candAuthorContext }
+                if (candInputKey != null && algorithmCache[candInstance.id]?.let { it.instance == candInstance && it.input == candInputKey } == true) {
+                    continue
+                }
+                if (candDef.plugin is ReadingModifierAlgorithmPlugin &&
+                    readCache[candInstance.id]?.let {
+                        it.instance == candInstance && it.plugin === candDef.plugin &&
+                            it.context == candAuthorContext && it.reads.matches(waveBase, candAuthorContext)
+                    } == true
+                ) {
+                    continue
+                }
+
+                val invocation = RigModifierInput.workerInstance(waveBase, algorithmInstance(candInstance))
+                candidates += WaveCandidate(idx, candInstance, candDef, invocation, candAuthorContext)
+            }
+
+            if (candidates.size < 2) return
+            checkpoint()
+            val ownerThread = Thread.currentThread()
+            val cancelled = AtomicBoolean(false)
+            val waveResults = runBlocking {
+                candidates.map { cand ->
+                    val task = RigBuildProfile.propagate<Pair<Int, WavePrecomputed>> {
+                        val taskCheckpoint: () -> Unit = {
+                            if (cancelled.get() || ownerThread.isInterrupted || Thread.currentThread().isInterrupted) {
+                                throw java.util.concurrent.CancellationException("Modifier wave evaluation cancelled")
+                            }
+                            checkpoint()
+                        }
+                        try {
+                            taskCheckpoint()
+                            val outcome = when (val plugin = cand.definition.plugin) {
+                                is ReadingModifierAlgorithmPlugin -> {
+                                    val view = ModifierEvaluationInput(waveBase, cand.authorContext)
+                                    val changes = plugin.changes(view, cand.invocation, taskCheckpoint)
+                                    WavePrecomputed.Reading(waveBase, cand.instance, plugin, cand.authorContext, view.reads(), changes)
+                                }
+                                is ChangingModifierAlgorithmPlugin -> {
+                                    val changes = plugin.changes(waveBase, cand.invocation, cand.authorContext, taskCheckpoint)
+                                    WavePrecomputed.Changing(waveBase, changes)
+                                }
+                                is ContextualModifierAlgorithmPlugin -> {
+                                    val rawOut = plugin.evaluate(waveBase, cand.invocation, cand.authorContext, taskCheckpoint)
+                                    WavePrecomputed.Full(waveBase, rawOut)
+                                }
+                                else -> {
+                                    val rawOut = plugin.evaluate(waveBase, cand.invocation, taskCheckpoint)
+                                    WavePrecomputed.Full(waveBase, rawOut)
+                                }
+                            }
+                            cand.index to outcome
+                        } catch (cancellation: java.util.concurrent.CancellationException) {
+                            cancelled.set(true)
+                            throw cancellation
+                        } catch (interrupted: InterruptedException) {
+                            cancelled.set(true)
+                            Thread.currentThread().interrupt()
+                            throw java.util.concurrent.CancellationException("Modifier wave evaluation interrupted").apply {
+                                initCause(interrupted)
+                            }
+                        } catch (failure: Exception) {
+                            cand.index to WavePrecomputed.Failed(waveBase, failure)
+                        }
+                    }
+                    async(Dispatchers.Default) { task() }
+                }.awaitAll()
+            }
+            for ((idx, precomputed) in waveResults) {
+                wavePrecomputed[idx] = precomputed
+            }
+        }
+
         for ((index, instance) in stack.instances.withIndex()) {
             onProgress(index, totalInstances)
             checkpoint()
+            if (index >= reuse) dispatchWaveIfEligible(index)
             val definition = definitions[index]
             if (definition == null) {
                 entries += ModifierEvaluation(instance, if (instance.enabled) ModifierStatus.MISSING_PLUGIN else ModifierStatus.DISABLED)
@@ -360,58 +541,104 @@ internal class RigModifierEvaluator(
                     io.github.psd2live.core.RigBuildProfile.count("modifier dependency cache hits")
                     cached.patch.apply(before)
                 } else RigBuildProfile.modifierStage("evaluate", instance.type) {
-                    val invocation = RigModifierInput.workerInstance(before, algorithmInstance(instance))
-                    val plugin = definition.plugin
-                    when (plugin) {
-                        is ReadingModifierAlgorithmPlugin -> {
-                            val speculative = ahead.take(index)
-                            val cachedRead = (speculative ?: readCache[instance.id])?.takeIf {
-                                it.instance == instance && it.plugin === plugin && it.context == authorContext && it.reads.matches(before, authorContext)
-                            }
-                            val reused = cachedRead?.let {
-                                it.changes.requireWrites(requireNotNull(definition.changeWrites) { "${instance.type}: missing change write contract" })
-                                // Writes have their own preconditions even when a plugin did not read that object.
-                                try { it.changes.applyWithResources(before, checkpoint, resolveRasters) } catch (_: IllegalArgumentException) { null }
-                            }
-                            if (reused != null) {
-                                if (speculative != null && cachedRead === speculative) {
-                                    RigBuildProfile.count("modifier parallel evaluations")
-                                    readCache[instance.id] = speculative
-                                } else RigBuildProfile.count("modifier read cache hits")
-                                reused
-                            } else {
-                                val next = stack.instances.getOrNull(index + 1)
-                                val nextDefinition = definitions.getOrNull(index + 1)
-                                val nextPlugin = nextDefinition?.plugin as? ReadingModifierAlgorithmPlugin
-                                if (next != null && next.enabled && nextDefinition != null && nextPlugin != null &&
-                                    nextDefinition.requires.isEmpty() && nextDefinition.optionalUpstream.isEmpty() &&
-                                    nextDefinition.exclusiveFamily == null && next.id !in readCache &&
-                                    physicsOrder.isEmpty() && stack.overrides[instance.id].isNullOrEmpty() &&
-                                    ahead.canOverlap(definition, nextDefinition) &&
-                                    next.parameterProviders.all { (parameter, provider) ->
-                                        available.any { it.id == provider } && parameter in existing
-                                    }) {
-                                    // Source capture stays on the caller. A rejected probe is validated in stack order.
-                                    val nextContext = try {
-                                        if (nextDefinition.motionInputs(next).all { id -> before.clips.any { it.id == id } })
-                                            capture(next).withUpstream(emptyList())
-                                        else null
-                                    } catch (_: IllegalArgumentException) { null }
-                                    if (nextContext != null && algorithmInstance(next) == next) ahead.start(index + 1, next, nextPlugin, before, nextContext)
+                    val precomputed = wavePrecomputed.remove(index)
+                    val fromWave: RigIR? = when (precomputed) {
+                        is WavePrecomputed.Failed -> {
+                            if (before == precomputed.base) throw precomputed.failure
+                            null
+                        }
+                        is WavePrecomputed.Reading -> {
+                            if (precomputed.instance == instance &&
+                                precomputed.plugin === definition.plugin &&
+                                precomputed.context == authorContext &&
+                                precomputed.reads.matches(before, authorContext)
+                            ) {
+                                precomputed.changes.requireWrites(requireNotNull(definition.changeWrites) { "${instance.type}: missing change write contract" })
+                                try {
+                                    precomputed.changes.applyWithResources(before, checkpoint, resolveRasters).also {
+                                        RigBuildProfile.count("modifier dag parallel evaluations")
+                                        readCache[instance.id] = ModifierInputCache.ReadEntry(
+                                            instance, precomputed.plugin, authorContext, precomputed.reads, precomputed.changes,
+                                        )
+                                    }
+                                } catch (_: IllegalArgumentException) {
+                                    null
                                 }
-                                val view = ModifierEvaluationInput(before, authorContext)
-                                val changes = plugin.changes(view, invocation, checkpoint)
-                                changes.requireWrites(requireNotNull(definition.changeWrites) { "${instance.type}: missing change write contract" })
-                                changes.applyWithResources(before, checkpoint, resolveRasters).also {
-                                    readCache[instance.id] = ModifierInputCache.ReadEntry(instance, plugin, authorContext, view.reads(), changes)
+                            } else null
+                        }
+                        is WavePrecomputed.Changing -> {
+                            precomputed.changes.requireWrites(requireNotNull(definition.changeWrites) { "${instance.type}: missing change write contract" })
+                            try {
+                                precomputed.changes.applyWithResources(before, checkpoint, resolveRasters).also {
+                                    RigBuildProfile.count("modifier dag parallel evaluations")
                                 }
+                            } catch (_: IllegalArgumentException) {
+                                null
                             }
                         }
-                        is ChangingModifierAlgorithmPlugin -> plugin.changes(before, invocation, authorContext, checkpoint).also {
-                            it.requireWrites(requireNotNull(definition.changeWrites) { "${instance.type}: missing change write contract" })
-                        }.applyWithResources(before, checkpoint, resolveRasters)
-                        is ContextualModifierAlgorithmPlugin -> plugin.evaluate(before, invocation, authorContext, checkpoint)
-                        else -> plugin.evaluate(before, invocation, checkpoint)
+                        is WavePrecomputed.Full -> {
+                            ModifierDagMerge.mergeIfDisjoint(precomputed.base, before, precomputed.output)?.also {
+                                RigBuildProfile.count("modifier dag parallel evaluations")
+                            }
+                        }
+                        null -> null
+                    }
+                    if (fromWave != null) {
+                        fromWave
+                    } else {
+                        val invocation = RigModifierInput.workerInstance(before, algorithmInstance(instance))
+                        val plugin = definition.plugin
+                        when (plugin) {
+                            is ReadingModifierAlgorithmPlugin -> {
+                                val speculative = ahead.take(index)
+                                val cachedRead = (speculative ?: readCache[instance.id])?.takeIf {
+                                    it.instance == instance && it.plugin === plugin && it.context == authorContext && it.reads.matches(before, authorContext)
+                                }
+                                val reused = cachedRead?.let {
+                                    it.changes.requireWrites(requireNotNull(definition.changeWrites) { "${instance.type}: missing change write contract" })
+                                    // Writes have their own preconditions even when a plugin did not read that object.
+                                    try { it.changes.applyWithResources(before, checkpoint, resolveRasters) } catch (_: IllegalArgumentException) { null }
+                                }
+                                if (reused != null) {
+                                    if (speculative != null && cachedRead === speculative) {
+                                        RigBuildProfile.count("modifier parallel evaluations")
+                                        readCache[instance.id] = speculative
+                                    } else RigBuildProfile.count("modifier read cache hits")
+                                    reused
+                                } else {
+                                    val next = stack.instances.getOrNull(index + 1)
+                                    val nextDefinition = definitions.getOrNull(index + 1)
+                                    val nextPlugin = nextDefinition?.plugin as? ReadingModifierAlgorithmPlugin
+                                    if (next != null && next.enabled && nextDefinition != null && nextPlugin != null &&
+                                        nextDefinition.requires.isEmpty() && nextDefinition.optionalUpstream.isEmpty() &&
+                                        nextDefinition.exclusiveFamily == null && next.id !in readCache &&
+                                        physicsOrder.isEmpty() && stack.overrides[instance.id].isNullOrEmpty() &&
+                                        ahead.canOverlap(definition, nextDefinition) &&
+                                        next.parameterProviders.all { (parameter, provider) ->
+                                            available.any { it.id == provider } && parameter in existing
+                                        }) {
+                                        // Source capture stays on the caller. A rejected probe is validated in stack order.
+                                        val nextContext = try {
+                                            if (nextDefinition.motionInputs(next).all { id -> before.clips.any { it.id == id } })
+                                                capture(next).withUpstream(emptyList())
+                                            else null
+                                        } catch (_: IllegalArgumentException) { null }
+                                        if (nextContext != null && algorithmInstance(next) == next) ahead.start(index + 1, next, nextPlugin, before, nextContext)
+                                    }
+                                    val view = ModifierEvaluationInput(before, authorContext)
+                                    val changes = plugin.changes(view, invocation, checkpoint)
+                                    changes.requireWrites(requireNotNull(definition.changeWrites) { "${instance.type}: missing change write contract" })
+                                    changes.applyWithResources(before, checkpoint, resolveRasters).also {
+                                        readCache[instance.id] = ModifierInputCache.ReadEntry(instance, plugin, authorContext, view.reads(), changes)
+                                    }
+                                }
+                            }
+                            is ChangingModifierAlgorithmPlugin -> plugin.changes(before, invocation, authorContext, checkpoint).also {
+                                it.requireWrites(requireNotNull(definition.changeWrites) { "${instance.type}: missing change write contract" })
+                            }.applyWithResources(before, checkpoint, resolveRasters)
+                            is ContextualModifierAlgorithmPlugin -> plugin.evaluate(before, invocation, authorContext, checkpoint)
+                            else -> plugin.evaluate(before, invocation, checkpoint)
+                        }
                     }
                 }
                 // Both caches retain raw changes. Derived parameter order must be recomputed from the

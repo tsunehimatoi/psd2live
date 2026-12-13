@@ -27,10 +27,12 @@ internal class InProcessPluginRuntime(
     private val maxLoadedPlugins: Int = DEFAULT_MAX_LOADED_PLUGINS,
     private val parentClassLoader: ClassLoader = InProcessPluginRuntime::class.java.classLoader,
     private val shadowBaseDir: Path? = null,
-) : AutoCloseable {
+) : ModifierPluginRuntimeBackend {
     init {
         require(maxLoadedPlugins > 0) { "maxLoadedPlugins must be positive" }
     }
+
+    override val runtimeMode: String = RUNTIME_MODE
 
     companion object {
         const val RUNTIME_MODE = "jvm-inprocess-v1"
@@ -163,7 +165,7 @@ internal class InProcessPluginRuntime(
     internal fun shadowDirectoryFor(reference: ModifierPluginReference): Path? =
         synchronized(lock) { cache[reference]?.classLoader?.shadowDirectory }
 
-    fun releaseCaches() {
+    override fun releaseCaches() {
         val entries = synchronized(lock) { cache.values.toList() }
         entries.forEach { it.clearReadCache() }
     }
@@ -181,11 +183,11 @@ internal class InProcessPluginRuntime(
         return true
     }
 
-    fun evict(reference: ModifierPluginReference) {
+    override fun evict(reference: ModifierPluginReference) {
         unload(reference)
     }
 
-    fun evictByPluginId(pluginId: String): Int {
+    override fun evictByPluginId(pluginId: String): Int {
         val toClose = ArrayList<PluginClassLoader>()
         val evictedCount = synchronized(lock) {
             val matchingKeys = cache.keys.filter { it.id == pluginId }
@@ -267,6 +269,31 @@ internal class InProcessPluginRuntime(
         }
         toClose.forEach(::closeLoaderQuietly)
     }
+
+    override fun evaluate(
+        entry: InstalledModifierPlugin,
+        algorithm: ModifierPluginAlgorithm,
+        rig: RigIR,
+        instance: RigModifierInstance,
+        checkpoint: () -> Unit,
+        store: ModifierPluginStore,
+        timeoutMillis: Long,
+        context: ModifierAlgorithmContext,
+        declaredParameters: List<Parameter>,
+        resolveRasters: ModifierRasterResolver,
+        session: ModifierPluginWorkers.Session?,
+        executionGeneration: Long,
+    ): RigIR = evaluate(
+        entry = entry,
+        algorithm = algorithm,
+        rig = rig,
+        instance = instance,
+        checkpoint = checkpoint,
+        store = store,
+        context = context,
+        declaredParameters = declaredParameters,
+        resolveRasters = resolveRasters,
+    )
 
     fun evaluate(
         entry: InstalledModifierPlugin,
