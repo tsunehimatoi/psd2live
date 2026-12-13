@@ -22,7 +22,7 @@ plugins {
 }
 
 group = "io.github.psd2live"
-version = "3.13.0"
+version = "3.13.1"
 
 // Cubism proprietary binaries under src/main/resources/cubism/ are opt-in only.
 // Default jars/distributions must NOT embed them. Enable with:

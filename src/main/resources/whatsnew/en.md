@@ -1,3 +1,23 @@
+## v3.13.1 · 2026-12-14
+
+### New & Fixes
+
+- **Native "Apply (Bake to Base)" UI in the Modifier Stack.** Added an **Apply** button in the Modifier Stack header, row context menu, and confirmation dialog so you can bake modifier outputs directly into native model parameters, meshes, and deformers and remove them from the stack (undoable with `Ctrl+Z`), including merging frozen modifiers and their predecessors into the base rig.
+- **Preserved simulation fingerprints on apply.** Applying upstream modifiers now keeps authored part roles and expression signatures intact so downstream simulation modifiers stay valid instead of invalidating.
+- **Fixed in-process plugin class isolation.** Loaded simulation plugin helpers child-first, tightened the host/plugin shared interface boundary to the exact `algorithm-api` contract, and isolated the physics plugin implementation to prevent conflicts between custom/versioned plugins and the host app.
+
+### Additional notes on the v3.13.0 plugin system
+
+- **Built-in plugins, external plugins & project size.**
+  - Plugins come in two kinds: **built-in plugins** shipped with the app (all 7 bundled algorithm packages total about **3.9 MB** and are not duplicated into each project) and **external plugins** (custom or third-party).
+  - When saving a v3 `.psd2live` project, lightweight external plugins you use (up to **10 MB** each) are automatically bundled inside the project file, increasing file size only by those plugins themselves; built-in and heavy external plugins are pinned by version and materialized results instead. Updating PSD2Live therefore preserves older projects without breaking their existing look.
+- **Blender-style modifier workflow.**
+  - Using plugins feels like Blender's modifier stack: stack non-destructive modifiers in order, toggle or tweak parameters anytime, and click **Upgrade** / **Upgrade All** whenever newer bundled or local plugin versions are available (fully undoable).
+  - Just like in Blender, you can click **Apply** on a modifier to permanently bake its output into the native base model and avoid conflicts with manual edits.
+- **Author plugins like Minecraft mods (JAR + WASM).**
+  - Plugins are standalone **JAR packages** or **WebAssembly (WASM) modules** (with external processes supported for heavy AI workloads). Your AI agent can build and package modifiers just like writing Minecraft mods—editing models using the code workflow LLMs know best.
+- **Share reusable plugins.** If you build a generally useful plugin, feel free to share it with the community by opening a GitHub Issue linking your repository or submitting a Pull Request.
+
 ## v3.13.0 · 2026-12-14
 
 ### New
