@@ -63,21 +63,26 @@ Writes the target's files and <base>.<target>.report.json, which lists what the 
 			System.err.println(failure.message); System.err.println(USAGE); return 2
 		}
 		return try {
+			System.setProperty("java.awt.headless", "true")
 			val source = input!!.toAbsolutePath()
 			val preview = runBlocking { io.github.psd2live.application.WorkspaceModelLoader.load(source) }
-			val target = ExportService.registry(preview.config)[targetId!!]
-			val baseName = name ?: source.fileName.toString().substringBeforeLast('.').ifBlank { "model" }
-			val directory = output ?: source.parent.resolve("${baseName}-${target.id}")
-			val report = ExportService.export(preview, target, ExportService.options(target, baseName, preview.config, settings), directory)
-			println("Exported ${report.files.size} files to ${directory.toAbsolutePath()} (compiler ${report.compiler})")
-			report.files.forEach { println("  $it") }
-			if (report.losses.isNotEmpty()) {
-				println("${report.losses.size} losses (see ${baseName}.${target.id}.report.json):")
-				report.losses.groupBy { it.feature to it.handling }.forEach { (key, entries) ->
-					println("  ${key.first.name.lowercase()} ${key.second.name.lowercase()}: ${entries.size}  e.g. ${entries.first().note}")
+			try {
+				val target = ExportService.registry(preview.config)[targetId!!]
+				val baseName = name ?: source.fileName.toString().substringBeforeLast('.').ifBlank { "model" }
+				val directory = output ?: source.parent.resolve("${baseName}-${target.id}")
+				val report = ExportService.export(preview, target, ExportService.options(target, baseName, preview.config, settings), directory)
+				println("Exported ${report.files.size} files to ${directory.toAbsolutePath()} (compiler ${report.compiler})")
+				report.files.forEach { println("  $it") }
+				if (report.losses.isNotEmpty()) {
+					println("${report.losses.size} losses (see ${baseName}.${target.id}.report.json):")
+					report.losses.groupBy { it.feature to it.handling }.forEach { (key, entries) ->
+						println("  ${key.first.name.lowercase()} ${key.second.name.lowercase()}: ${entries.size}  e.g. ${entries.first().note}")
+					}
 				}
+				0
+			} finally {
+				runCatching { preview.modifierBuildOwner?.close() }
 			}
-			0
 		} catch (failure: Exception) {
 			System.err.println("Export failed: ${failure.message ?: failure.javaClass.simpleName}")
 			1

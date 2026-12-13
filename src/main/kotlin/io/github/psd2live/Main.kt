@@ -72,15 +72,16 @@ fun main(arguments: Array<String>) {
 	configureLanguage(arguments)
 	val command = commandArguments(arguments)
 	val filesToOpen = io.github.psd2live.ui.utils.MacShell.guiFiles(command)
-	// Canvases draw on the GPU in Skia's own OpenGL context, so Skia must draw the window with OpenGL; the editor
-	// starts with the user's graphics settings (render path, card, vsync, driver threading), before its first window.
-	io.github.psd2live.render.GraphicsSettings.applyAtStartup(
-		if (filesToOpen != null) AppSettings.graphics else io.github.psd2live.render.GraphicsOptions())
 	if (filesToOpen != null) {
+		// Canvases draw on the GPU in Skia's own OpenGL context, so Skia must draw the window with OpenGL; the editor
+		// starts with the user's graphics settings (render path, card, vsync, driver threading), before its first window.
+		io.github.psd2live.render.GraphicsSettings.applyAtStartup(AppSettings.graphics)
 		filesToOpen.forEach { io.github.psd2live.ui.utils.MacShell.enqueue(it) }
 		runGui()
 		return
 	}
+	// CLI and headless MCP paths render images on the CPU and never open a window.
+	System.setProperty("java.awt.headless", "true")
 	if (command.first() == "--aot-train") {
 		runAotTraining()
 		return
@@ -135,6 +136,7 @@ fun main(arguments: Array<String>) {
 	println(tr("cli.complete", result.exportedFiles.size))
 	result.exportedFiles.forEach { println("  ${it.path.absolutePathString()} (${it.bytes} bytes)") }
 	result.warnings.forEach { System.err.println(tr("cli.warning", it)) }
+	exitProcess(0)
 }
 
 /** The Dock shows the Java icon on macOS: the window icon only reaches the title bar and taskbar elsewhere. */

@@ -21,33 +21,83 @@ import java.util.concurrent.CountDownLatch
  * instance lock. Prints the endpoint, the token and what it can do, then serves until stopped.
  */
 internal object HeadlessMcp {
+	internal const val USAGE = "Usage: psd2live mcp [--port N] [--token T] [--store DIR] [--profile core|full] [--runtime-file FILE]"
+	private const val SHUTDOWN_WATCHDOG_MILLIS = 15_000L
+
+	internal data class Options(
+		val port: Int = DEFAULT_MCP_PORT,
+		val token: String? = null,
+		val store: Path? = null,
+		val profile: AgentToolProfile = AgentToolProfile.CORE,
+		val runtimeFile: Path? = null,
+	)
+
+	/** Parses `mcp` CLI arguments, or returns null when `--help`/`-h` was requested. */
+	internal fun parseOptions(arguments: List<String>): Options? {
+		val rest = arguments.drop(1)
+		if (rest.any { it == "--help" || it == "-h" }) return null
+		val values = rest.chunked(2).associate { pair ->
+			require(pair.size == 2 && pair[0] in setOf("--port", "--token", "--store", "--profile", "--runtime-file")) { USAGE }
+			pair[0] to pair[1]
+		}
+		val port = values["--port"]?.let { raw ->
+			raw.toIntOrNull()?.takeIf { it in 0..65535 } ?: throw IllegalArgumentException("Invalid port: $raw")
+		} ?: DEFAULT_MCP_PORT
+		val profile = values["--profile"]?.let {
+			requireNotNull(AgentToolProfile.fromKey(it)) { "Unknown profile: $it" }
+		} ?: AgentToolProfile.CORE
+		return Options(
+			port = port,
+			token = values["--token"],
+			store = values["--store"]?.let { Path.of(it).toAbsolutePath() },
+			profile = profile,
+			runtimeFile = values["--runtime-file"]?.let { Path.of(it).toAbsolutePath() },
+		)
+	}
+
 	fun run(arguments: List<String>): Int {
 		// Views render with AWT images on the CPU; nothing needs a display.
 		System.setProperty("java.awt.headless", "true")
-		val options = arguments.drop(1).chunked(2).associate { pair ->
-			require(pair.size == 2 && pair[0] in setOf("--port", "--token", "--store", "--profile")) { "Usage: mcp [--port N] [--token T] [--store DIR] [--profile core|full]" }
-			pair[0] to pair[1]
+		val parsed = parseOptions(arguments) ?: run {
+			println(USAGE)
+			return 0
 		}
-		val store = Path.of(options["--store"] ?: Path.of(System.getProperty("user.home"), "psd2live-mcp").toString()).toAbsolutePath()
+		val store = parsed.store ?: Path.of(System.getProperty("user.home"), "psd2live-mcp").toAbsolutePath()
 		Files.createDirectories(store)
-		val profile = options["--profile"]?.let { requireNotNull(AgentToolProfile.fromKey(it)) { "Unknown profile: $it" } } ?: AgentToolProfile.CORE
 		val presentation = HeadlessPresentation()
 		val host = WorkspaceHost(presentation, store)
 		presentation.attach(host)
 		val operations = WorkspaceOperations(host)
-		val service = AgentMcpService(host, AgentMcpConfig(port = options["--port"]?.toInt() ?: DEFAULT_MCP_PORT,
-			token = options["--token"] ?: AgentMcpCredentials.generateToken(), profile = profile), operations)
+		// Do not write the default ~/.psd2live/mcp-runtime.json unless explicitly requested, so a headless session
+		// never overwrites a running editor's discovery metadata or mismatches its stored preferences token.
+		val service = AgentMcpService(host, AgentMcpConfig(
+			port = parsed.port,
+			token = parsed.token ?: AgentMcpCredentials.generateToken(),
+			profile = parsed.profile,
+			runtimeFile = parsed.runtimeFile,
+		), operations)
 		val connection = service.start()
 		println("endpoint ${connection.endpoint}")
 		println("token ${connection.token}")
-		println("profile ${profile.key}")
+		println("profile ${parsed.profile.key}")
 		println("store $store")
 		// Motion sampling runs the Cubism Core, which a build may leave out; every other operation needs nothing more.
 		println("capabilities view_sample_motion=${if (CubismSdkPreviewSession.coreAvailable()) "yes" else "no"}")
 		System.out.flush()
 		val stopped = CountDownLatch(1)
 		Runtime.getRuntime().addShutdownHook(Thread({
+			val watchdog = Thread({
+				try {
+					Thread.sleep(SHUTDOWN_WATCHDOG_MILLIS)
+				} catch (_: InterruptedException) {
+					return@Thread
+				}
+				System.err.println("Headless MCP did not exit within ${SHUTDOWN_WATCHDOG_MILLIS / 1000} s; halting.")
+				Runtime.getRuntime().halt(1)
+			}, "psd2live-mcp-exit-watchdog").apply { isDaemon = true }
+			watchdog.start()
 			runCatching { service.close() }; runCatching { operations.close() }; runCatching { host.close() }; runCatching { presentation.close() }
+			watchdog.interrupt()
 			stopped.countDown()
 		}, "psd2live-mcp-shutdown"))
 		stopped.await()
