@@ -79,8 +79,9 @@ object CharacterAnalyzer {
             require(baseline.layers.size == calibrationIds.size) { "Registration calibration source layers are missing" }
             analyze(baseline, config.copy(deletedLayerIds = emptySet(), rigEdits = config.rigEdits.copy(calibrationLayerIds = emptySet())))
         }
-        return PipelineAnalysis(source, layers, calibration?.anchors ?: anchors, warnings,
-            RigBuildProfile.stage("analyze: composite preview") { preview() }, calibration)
+        return PipelineAnalysis.lazyPreview(source, layers, calibration?.anchors ?: anchors, warnings, calibration) {
+            RigBuildProfile.stage("analyze: composite preview") { preview() }
+        }
 	}
 
 	/** Unnamed unilateral brows use artwork placement; drawings spanning both eyes remain bilateral. */

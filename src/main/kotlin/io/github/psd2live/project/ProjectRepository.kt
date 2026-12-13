@@ -12,12 +12,15 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.zip.ZipFile
 
 /** Serializes saves, while model edits may continue against the next workspace revision. */
 internal class ProjectRepository(
@@ -546,8 +549,34 @@ internal class ProjectRepository(
 		progress: ProjectProgress = ProjectProgress.NONE,
 	): OpenedProject = saves.withLock {
 		val normalized = path.toAbsolutePath().normalize()
-		val detected = withContext(Dispatchers.IO) { ProjectFormatDetector.detect(normalized) }
-		if (detected != null && detected.isLegacy && migrationPolicy is LegacyMigrationPolicy.MIGRATE_TO_V3) {
+		// Probe the archive once; if it is already v3, hand the open ZipFile and parsed manifest directly to openV3.
+		val probe: Triple<Int, ZipFile, JsonObject>? = withContext(Dispatchers.IO) {
+			if (!Files.isRegularFile(normalized)) return@withContext null
+			val zip = runCatching { ZipFile(normalized.toFile()) }.getOrNull() ?: return@withContext null
+			val parsed = runCatching {
+				val entry = zip.getEntry(ProjectArchive.MANIFEST) ?: return@runCatching null
+				val manifest = zip.getInputStream(entry).use {
+					json.parseToJsonElement(it.readBytes().decodeToString()).jsonObject
+				}
+				if (manifest["format"]?.jsonPrimitive?.contentOrNull != ProjectManifestV3.FORMAT_NAME) return@runCatching null
+				val version = manifest["containerVersion"]?.jsonPrimitive?.intOrNull
+					?: manifest["version"]?.jsonPrimitive?.intOrNull
+					?: return@runCatching null
+				version to manifest
+			}.getOrNull()
+			if (parsed == null) {
+				runCatching { zip.close() }
+				null
+			} else {
+				Triple(parsed.first, zip, parsed.second)
+			}
+		}
+		if (probe != null && probe.first >= ProjectFormatV3.VERSION) {
+			return@withLock openV3(normalized, progress, preopenedZip = probe.second, preopenedManifestJson = probe.third)
+		}
+		val legacyVersion = probe?.first
+		probe?.second?.let { runCatching { it.close() } }
+		if (legacyVersion != null && legacyVersion < ProjectFormatV3.VERSION && migrationPolicy is LegacyMigrationPolicy.MIGRATE_TO_V3) {
 			withContext(Dispatchers.IO) {
 				LegacyProjectMigrator.migrate(
 					source = normalized,
@@ -557,19 +586,21 @@ internal class ProjectRepository(
 			}
 			return@withLock openV3(normalized, progress)
 		}
-		if (detected != null && detected.containerVersion >= ProjectFormatV3.VERSION) {
-			return@withLock openV3(normalized, progress)
-		}
 		openLegacy(normalized, progress)
 	}
 
-	private suspend fun openV3(path: Path, progress: ProjectProgress): OpenedProject {
+	private suspend fun openV3(
+		path: Path,
+		progress: ProjectProgress,
+		preopenedZip: ZipFile? = null,
+		preopenedManifestJson: JsonObject? = null,
+	): OpenedProject {
 		var tempRoot: Path? = null
 		var session: V3ArchiveSession? = null
 		try {
 			return withContext(Dispatchers.IO) {
 				progress.report(ProjectStage.EXTRACTING, 0.0)
-				val v3 = V3ArchiveSession.open(path).also { session = it }
+				val v3 = V3ArchiveSession.open(path, preopenedZip, preopenedManifestJson).also { session = it }
 				val root = Files.createTempDirectory("psd2live-project-").toAbsolutePath().normalize().also { tempRoot = it }
 				val id = v3.manifest.projectId
 				val store = WorkspaceStore(root.resolve("workspace"))
@@ -652,6 +683,7 @@ internal class ProjectRepository(
 			}
 		} catch (failure: Throwable) {
 			runCatching { session?.close() }
+			if (session == null) runCatching { preopenedZip?.close() }
 			tempRoot?.let { withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { ProjectArchive.deleteTemporaryDirectory(it) } }
 			throw failure
 		}

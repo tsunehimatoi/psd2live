@@ -818,7 +818,7 @@ class PSD2LivePipeline {
 		validate: Boolean = validatesPreviewBundles(),
 		preview: Boolean = true,
 	): Pair<CubismRuntimeBundle, ExportReport> {
-		val textures = if (preview && rig.modifierOutput == null) atlas.forPreview() else atlas
+		val textures = if (preview && (rig.modifierOutput == null || !atlas.pages.all { it.hasCanonicalPng })) atlas.forPreview() else atlas
 		val compiled = RigIrCompiler.compile(analysis, textures, rig, config)
 		// The Cubism SDK applies a pose3 as it loads, hiding every part of a group but the first; the editor shows and
 		// edits all of them, so only written bundles carry the pose.

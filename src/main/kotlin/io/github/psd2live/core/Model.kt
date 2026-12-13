@@ -220,14 +220,94 @@ data class PackedAtlas(
 	internal fun forPreview(): PackedAtlas = copy(pages = pages.map { it.forPreview })
 }
 
-data class PipelineAnalysis(
+class PipelineAnalysis private constructor(
 	val source: SourceArt,
 	val layers: List<ClassifiedLayer>,
 	val anchors: RigAnchors,
 	val warnings: List<String>,
-	val preview: BufferedImage,
-    val calibration: PipelineAnalysis? = null,
-)
+	private val previewLazy: Lazy<BufferedImage>,
+	val calibration: PipelineAnalysis? = null,
+) {
+	constructor(
+		source: SourceArt,
+		layers: List<ClassifiedLayer>,
+		anchors: RigAnchors,
+		warnings: List<String>,
+		preview: BufferedImage,
+		calibration: PipelineAnalysis? = null,
+	) : this(source, layers, anchors, warnings, lazyOf(preview), calibration)
+
+	/** Lazily composited preview image; computed on demand when requested by guide/import UI. */
+	val preview: BufferedImage get() = previewLazy.value
+	internal val isPreviewMaterialized: Boolean get() = previewLazy.isInitialized()
+
+	fun copy(
+		source: SourceArt = this.source,
+		layers: List<ClassifiedLayer> = this.layers,
+		anchors: RigAnchors = this.anchors,
+		warnings: List<String> = this.warnings,
+		preview: BufferedImage? = null,
+		calibration: PipelineAnalysis? = this.calibration,
+	): PipelineAnalysis = PipelineAnalysis(
+		source = source,
+		layers = layers,
+		anchors = anchors,
+		warnings = warnings,
+		previewLazy = if (preview != null) lazyOf(preview) else this.previewLazy,
+		calibration = calibration,
+	)
+
+	internal fun copyLazyPreview(
+		source: SourceArt = this.source,
+		layers: List<ClassifiedLayer> = this.layers,
+		anchors: RigAnchors = this.anchors,
+		warnings: List<String> = this.warnings,
+		previewLazy: Lazy<BufferedImage> = this.previewLazy,
+		calibration: PipelineAnalysis? = this.calibration,
+	): PipelineAnalysis = PipelineAnalysis(source, layers, anchors, warnings, previewLazy, calibration)
+
+	internal fun sharePreviewLazy(): Lazy<BufferedImage> = previewLazy
+
+	override fun equals(other: Any?): Boolean {
+		if (this === other) return true
+		if (other !is PipelineAnalysis) return false
+		return source == other.source &&
+			layers == other.layers &&
+			anchors == other.anchors &&
+			warnings == other.warnings &&
+			calibration == other.calibration
+	}
+
+	override fun hashCode(): Int {
+		var result = source.hashCode()
+		result = 31 * result + layers.hashCode()
+		result = 31 * result + anchors.hashCode()
+		result = 31 * result + warnings.hashCode()
+		result = 31 * result + (calibration?.hashCode() ?: 0)
+		return result
+	}
+
+	override fun toString(): String =
+		"PipelineAnalysis(source=$source, layers=$layers, anchors=$anchors, warnings=$warnings, calibration=$calibration)"
+
+	companion object {
+		internal fun lazyPreview(
+			source: SourceArt,
+			layers: List<ClassifiedLayer>,
+			anchors: RigAnchors,
+			warnings: List<String>,
+			calibration: PipelineAnalysis? = null,
+			preview: () -> BufferedImage,
+		): PipelineAnalysis = PipelineAnalysis(
+			source = source,
+			layers = layers,
+			anchors = anchors,
+			warnings = warnings,
+			previewLazy = lazy(LazyThreadSafetyMode.SYNCHRONIZED, preview),
+			calibration = calibration,
+		)
+	}
+}
 
 /** The exact atlas and rig shown by the workbench before export. */
 data class RigPreviewModel(

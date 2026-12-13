@@ -116,7 +116,7 @@ internal object RigGenerationSource {
             .filterNot { layer -> (layer.source as? MouthLipLayer)?.ownerId?.let { it in owned } == true }
             .associateBy { it.source.id.raw }
         val texturesStart = System.nanoTime()
-        val textures = geometry.copy(source = input.source, preview = input.preview, layers = geometry.layers.map { layer ->
+        val textures = geometry.copyLazyPreview(source = input.source, previewLazy = input.sharePreviewLazy(), layers = geometry.layers.map { layer ->
             // Keeping a generated ribbon's mesh also keeps its generated raster and contour.
             val lip = layer.source as? MouthLipLayer
             if (lip != null) {

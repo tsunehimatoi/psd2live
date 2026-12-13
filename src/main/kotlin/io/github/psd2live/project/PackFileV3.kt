@@ -586,9 +586,12 @@ internal object ZipStoredEntryLocator {
 	 * Returns `(dataOffset, size)` for a STORED entry, or null if the entry is compressed or cannot be located.
 	 * Parses the ZIP central directory directly to obtain the exact local header offset.
 	 */
-	fun locateStoredEntries(file: Path): Map<String, Pair<Long, Long>> {
+	fun locateStoredEntries(file: Path): Map<String, Pair<Long, Long>> =
+		FileChannel.open(file, StandardOpenOption.READ).use(::locateStoredEntries)
+
+	fun locateStoredEntries(ch: FileChannel): Map<String, Pair<Long, Long>> {
 		val result = HashMap<String, Pair<Long, Long>>()
-		FileChannel.open(file, StandardOpenOption.READ).use { ch ->
+		run {
 			val fileSize = ch.size()
 			if (fileSize < 22) return emptyMap()
 			// Locate End of Central Directory (EOCD)

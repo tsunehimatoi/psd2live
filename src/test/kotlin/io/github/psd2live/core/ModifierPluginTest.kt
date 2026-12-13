@@ -450,4 +450,47 @@ class ModifierPluginTest {
         assertNotEquals(RigModifierInput.simulationFingerprint(connected, edit), RigModifierInput.simulationFingerprint(connected.copy(meshes = listOf(body, eye.copy(opacity = .5f))), edit))
     }
 
+    @Test fun catalogStatCacheAcceleratesReloadAndStillDetectsTamperingAndUnlistedFiles() = fixture { root, store, preferences ->
+        val source = packageAt(root.resolve("package"))
+        val installed = store.install(source.toString())
+        // Age files past the racy-stat guard so the stat cache is eligible.
+        val past = java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis() - 10_000L)
+        Files.walk(installed.directory).use { stream ->
+            stream.filter(Files::isRegularFile).forEach { Files.setLastModifiedTime(it, past) }
+        }
+        // First reopen populates .catalog-cache.json.
+        val firstReopen = ModifierPluginStore(store.root, preferences)
+        assertEquals(listOf(installed.reference), firstReopen.snapshot().map { it.reference })
+        assertTrue(firstReopen.problems().isEmpty())
+        val cacheFile = store.root.resolve(".catalog-cache.json")
+        assertTrue(Files.isRegularFile(cacheFile), "Expected non-authoritative .catalog-cache.json")
+
+        // Second reopen hits the stat cache cleanly.
+        val secondReopen = ModifierPluginStore(store.root, preferences)
+        assertEquals(listOf(installed.reference), secondReopen.snapshot().map { it.reference })
+        assertTrue(secondReopen.problems().isEmpty())
+
+        // Corrupting .catalog-cache.json falls back cleanly to full verification.
+        Files.writeString(cacheFile, "{not-valid-json")
+        val afterCorruptCache = ModifierPluginStore(store.root, preferences)
+        assertEquals(listOf(installed.reference), afterCorruptCache.snapshot().map { it.reference })
+        assertTrue(afterCorruptCache.problems().isEmpty())
+
+        // Adding an unlisted file invalidates the stat cache entry and is rejected on load.
+        val unlisted = installed.directory.resolve("extra.bin")
+        Files.write(unlisted, byteArrayOf(1, 2, 3))
+        val afterUnlisted = ModifierPluginStore(store.root, preferences)
+        assertTrue(afterUnlisted.snapshot().isEmpty())
+        assertTrue(afterUnlisted.problems().single().startsWith(installed.reference.digest))
+        Files.deleteIfExists(unlisted)
+
+        // Modifying a payload file invalidates the stat cache entry and is rejected on load.
+        val healthyAgain = ModifierPluginStore(store.root, preferences)
+        assertEquals(listOf(installed.reference), healthyAgain.snapshot().map { it.reference })
+        Files.write(installed.directory.resolve("example.jar"), byteArrayOf(9, 9, 9))
+        val afterTamper = ModifierPluginStore(store.root, preferences)
+        assertTrue(afterTamper.snapshot().isEmpty())
+        assertTrue(afterTamper.problems().single().startsWith(installed.reference.digest))
+    }
+
 }

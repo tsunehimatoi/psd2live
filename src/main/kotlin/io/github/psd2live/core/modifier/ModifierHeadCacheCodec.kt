@@ -357,7 +357,9 @@ internal object ModifierHeadCacheCodec {
 		val nonPngAssets = decoded.bundleNonPngAssets
 		if (manifestPath != null && texturePaths != null && nonPngAssets != null && texturePaths.size == atlas.pages.size) {
 			return CubismRuntimeBundle.deferred {
-				val textureAssets = atlas.pages.parallelStream().map { it.png }.toList().mapIndexed { index, png ->
+				val textureAssets = atlas.pages.parallelStream().map { page ->
+					if (page.hasCanonicalPng) page.png else page.previewPng
+				}.toList().mapIndexed { index, png ->
 					CubismRuntimeAsset(texturePaths[index], png)
 				}
 				CubismRuntimeBundle(manifestPath, nonPngAssets + textureAssets)
@@ -365,6 +367,41 @@ internal object ModifierHeadCacheCodec {
 		}
 		return CubismRuntimeBundle.deferred {
 			pipeline.buildRuntimeBundle("psd2live-preview", analysis, atlas, rig, config).first
+		}
+	}
+
+	private class StageRef(
+		val frame: Int,
+		val deformers: IntArray,
+		val meshes: IntArray,
+	)
+
+	/**
+	 * Lazily joins intermediate stage [RigIR] outputs on first indexed access so project open
+	 * avoids deserializing all intermediate modifier stages into JVM heap until a follow-up edit
+	 * actually inspects them.
+	 */
+	private class LazyStageOutputs(
+		private val pool: List<ByteArray>,
+		private val refs: List<StageRef>,
+	) : AbstractList<RigIR>() {
+		private val decoded = arrayOfNulls<RigIR>(refs.size)
+
+		override val size: Int get() = refs.size
+
+		override fun get(index: Int): RigIR {
+			if (index !in refs.indices) throw IndexOutOfBoundsException("Index $index out of bounds for length ${refs.size}")
+			decoded[index]?.let { return it }
+			return synchronized(decoded) {
+				decoded[index]?.let { return@synchronized it }
+				val ref = refs[index]
+				val objects = RigIrObjects.Objects(
+					frame = pool[ref.frame],
+					deformers = ref.deformers.map { pool[it] },
+					meshes = ref.meshes.map { pool[it] },
+				)
+				RigIrObjects.join(objects).also { decoded[index] = it }
+			}
 		}
 	}
 
@@ -414,15 +451,30 @@ internal object ModifierHeadCacheCodec {
 					blobs += ByteArray(len).also(input::readFully)
 				}
 
-				fun readObjects(ref: JsonObject): RigIrObjects.Objects = RigIrObjects.Objects(
-					frame = pool[ref.getValue("frame").jsonPrimitive.int],
-					deformers = ref.getValue("deformers").jsonArray.map { pool[it.jsonPrimitive.int] },
-					meshes = ref.getValue("meshes").jsonArray.map { pool[it.jsonPrimitive.int] },
-				)
+				fun readStageRef(ref: JsonObject): StageRef {
+					val frame = ref.getValue("frame").jsonPrimitive.int
+					val deformersArr = ref.getValue("deformers").jsonArray
+					val deformers = IntArray(deformersArr.size) { deformersArr[it].jsonPrimitive.int }
+					val meshesArr = ref.getValue("meshes").jsonArray
+					val meshes = IntArray(meshesArr.size) { meshesArr[it].jsonPrimitive.int }
+					if (frame !in pool.indices || deformers.any { it !in pool.indices } || meshes.any { it !in pool.indices }) {
+						throw IOException("Modifier head cache pool index out of range")
+					}
+					return StageRef(frame, deformers, meshes)
+				}
+
+				fun readObjects(ref: JsonObject): RigIrObjects.Objects {
+					val parsed = readStageRef(ref)
+					return RigIrObjects.Objects(
+						frame = pool[parsed.frame],
+						deformers = parsed.deformers.map { pool[it] },
+						meshes = parsed.meshes.map { pool[it] },
+					)
+				}
 
 				val entryArray = header.getValue("entries").jsonArray
-				val stageRefs = header.getValue("stage_output_refs").jsonArray
-				if (entryArray.size != stack.instances.size || stageRefs.size != stack.instances.size) return null
+				val stageRefsJson = header.getValue("stage_output_refs").jsonArray
+				if (entryArray.size != stack.instances.size || stageRefsJson.size != stack.instances.size) return null
 
 				val entries = entryArray.mapIndexed { index, element ->
 					decodeEvaluation(stack.instances[index], element.jsonObject)
@@ -434,7 +486,8 @@ internal object ModifierHeadCacheCodec {
 				val baseRigObjects = readObjects(header.getValue("base_rig_ref").jsonObject)
 				val authoredIr = RigIrObjects.join(readObjects(header.getValue("authored_ir_ref").jsonObject))
 				val finalOutput = RigIrObjects.join(readObjects(header.getValue("final_output_ref").jsonObject))
-				val stageOutputs = stageRefs.map { RigIrObjects.join(readObjects(it.jsonObject)) }
+				val stageRefs = stageRefsJson.map { readStageRef(it.jsonObject) }
+				val stageOutputs: List<RigIR> = LazyStageOutputs(pool, stageRefs)
 
 				val bundleManifest = header["bundle_manifest"]?.jsonPrimitive?.contentOrNull
 				val bundleTexturePaths = header["bundle_textures"]?.jsonArray?.map { it.jsonPrimitive.content }

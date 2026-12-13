@@ -5,10 +5,24 @@ import io.github.psd2live.core.RigBuildProfile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.util.concurrent.Callable
 import java.util.concurrent.CancellationException
@@ -59,6 +73,9 @@ internal class ModifierPluginStore(val root: Path, private val preferences: Pref
         private val digest = Regex("[a-f0-9]{64}")
         private val codec = Json { encodeDefaults = true }
         private const val MAX_BYTES = 512L * 1024 * 1024
+        private const val CATALOG_CACHE_FILE = ".catalog-cache.json"
+        private const val CATALOG_CACHE_VERSION = 1
+        private const val RACY_STAT_WINDOW_MILLIS = 2_000L
         private fun checkCancelled() { if (Thread.currentThread().isInterrupted) throw java.util.concurrent.CancellationException("Plugin operation cancelled") }
         internal fun inside(root: Path, relative: String): Path {
             require(relative.isNotBlank() && !relative.contains('\\') && !relative.contains(':')) { "Invalid plugin path: $relative" }
@@ -441,14 +458,158 @@ internal class ModifierPluginStore(val root: Path, private val preferences: Pref
         dependencies.keys.forEach(::visit)
     }
 
+    private data class CachedFileStat(val size: Long, val mtimeMillis: Long)
+    private data class CatalogStatCache(val writtenAtMillis: Long, val entries: Map<String, Map<String, CachedFileStat>>)
+    private data class LoadedPlugin(
+        val path: Path,
+        val result: Result<InstalledModifierPlugin>,
+        val stats: Map<String, CachedFileStat>?,
+        val fromCache: Boolean,
+    )
+
+    private fun readStatCache(): CatalogStatCache? {
+        val file = root.resolve(CATALOG_CACHE_FILE)
+        if (!Files.isRegularFile(file, NOFOLLOW_LINKS)) return null
+        return runCatching {
+            val obj = codec.parseToJsonElement(Files.readString(file)).jsonObject
+            if (obj["version"]?.jsonPrimitive?.intOrNull != CATALOG_CACHE_VERSION) return null
+            if (obj["platform"]?.jsonPrimitive?.contentOrNull != platform) return null
+            val writtenAt = obj["writtenAtMillis"]?.jsonPrimitive?.longOrNull ?: return null
+            val entriesObj = obj["entries"]?.jsonObject ?: return null
+            val entries = HashMap<String, Map<String, CachedFileStat>>(entriesObj.size)
+            for ((digestKey, filesEl) in entriesObj) {
+                val filesObj = filesEl.jsonObject
+                val files = HashMap<String, CachedFileStat>(filesObj.size)
+                for ((rel, statEl) in filesObj) {
+                    val arr = statEl.jsonArray
+                    if (arr.size != 2) return null
+                    files[rel] = CachedFileStat(arr[0].jsonPrimitive.long, arr[1].jsonPrimitive.long)
+                }
+                entries[digestKey] = files
+            }
+            CatalogStatCache(writtenAt, entries)
+        }.getOrNull()
+    }
+
+    private fun writeStatCache(entries: Map<String, Map<String, CachedFileStat>>) {
+        runCatching {
+            if (!Files.isDirectory(root)) return
+            val now = System.currentTimeMillis()
+            val payload = buildJsonObject {
+                put("version", CATALOG_CACHE_VERSION)
+                put("platform", platform)
+                put("writtenAtMillis", now)
+                put("entries", buildJsonObject {
+                    for ((digestKey, files) in entries.toSortedMap()) {
+                        put(digestKey, buildJsonObject {
+                            for ((rel, stat) in files.toSortedMap()) {
+                                put(rel, JsonArray(listOf(JsonPrimitive(stat.size), JsonPrimitive(stat.mtimeMillis))))
+                            }
+                        })
+                    }
+                })
+            }.toString()
+            val temp = Files.createTempFile(root, ".catalog-cache-", ".tmp")
+            try {
+                Files.writeString(temp, payload)
+                try { Files.move(temp, root.resolve(CATALOG_CACHE_FILE), ATOMIC_MOVE, REPLACE_EXISTING) }
+                catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                    Files.move(temp, root.resolve(CATALOG_CACHE_FILE), REPLACE_EXISTING)
+                }
+            } finally {
+                Files.deleteIfExists(temp)
+            }
+        }
+    }
+
+    private fun collectDirectoryStats(directory: Path): Map<String, CachedFileStat>? {
+        val stats = HashMap<String, CachedFileStat>()
+        var valid = true
+        Files.walk(directory).use { stream ->
+            val iterator = stream.iterator()
+            while (iterator.hasNext()) {
+                val path = iterator.next()
+                val attrs = Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+                if (attrs.isSymbolicLink) { valid = false; break }
+                if (attrs.isRegularFile) {
+                    val relative = directory.relativize(path).toString().replace('\\', '/')
+                    stats[relative] = CachedFileStat(attrs.size(), attrs.lastModifiedTime().toMillis())
+                }
+            }
+        }
+        return if (valid) stats else null
+    }
+
+    private fun readInstalledFast(path: Path, cache: CatalogStatCache): LoadedPlugin? {
+        val digestName = path.fileName.toString()
+        val cachedFiles = cache.entries[digestName] ?: return null
+        val safeCutoff = cache.writtenAtMillis - RACY_STAT_WINDOW_MILLIS
+        val actualStats = runCatching { collectDirectoryStats(path) }.getOrNull() ?: return null
+        if (actualStats.size != cachedFiles.size) return null
+        for ((rel, expected) in cachedFiles) {
+            val actual = actualStats[rel] ?: return null
+            if (actual.size != expected.size || actual.mtimeMillis != expected.mtimeMillis) return null
+            if (actual.mtimeMillis >= safeCutoff) return null
+        }
+        return try {
+            val manifestFile = path.resolve("plugin.json")
+            val manifestBytes = Files.readAllBytes(manifestFile)
+            if (manifestBytes.size > 1024 * 1024) return null
+            val manifest = codec.decodeFromString(ModifierPluginManifest.serializer(), manifestBytes.decodeToString())
+            val expectedMeta = setOf("plugin.json", ".origin", ".dependencies")
+            for (rel in actualStats.keys) {
+                if (rel !in manifest.files && rel !in expectedMeta) return null
+            }
+            if (!manifest.files.keys.all { it in actualStats }) return null
+            val hashes = StringBuilder(hash(manifestBytes))
+            manifest.files.toSortedMap().forEach { (name, expected) ->
+                hashes.append('\n').append(name).append(':').append(expected)
+            }
+            val baseDigest = hash(hashes.toString().encodeToByteArray())
+            if (baseDigest != digestName) return null
+            val commit = path.resolve(".origin").takeIf(Files::exists)?.let(Files::readString)
+            val dependencies = path.resolve(".dependencies").takeIf(Files::exists)?.let {
+                require(Files.size(it) <= 1024 * 1024) { "Dependency lock is too large" }
+                codec.decodeFromString(kotlinx.serialization.builtins.ListSerializer(ModifierPluginReference.serializer()), Files.readString(it))
+            }
+            val reference = ModifierPluginReference(
+                manifest.id,
+                manifest.version,
+                baseDigest,
+                dependencies.orEmpty().associate { "${it.id}@${it.version}" to it.digest },
+            )
+            val entry = InstalledModifierPlugin(
+                manifest = manifest,
+                reference = reference,
+                directory = path,
+                enabled = preferences.getBoolean(baseDigest, true),
+                gitCommit = commit,
+                dependencyLock = dependencies,
+            )
+            LoadedPlugin(path, Result.success(entry), actualStats, fromCache = true)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun load(): List<InstalledModifierPlugin> = RigBuildProfile.stage("plugin load: installed catalog") {
         if (!Files.isDirectory(root)) return emptyList()
         val paths = Files.list(root).use { paths -> paths.filter { digest.matches(it.fileName.toString()) }.toList() }
-        val threads = minOf(paths.size, Runtime.getRuntime().availableProcessors(), 4)
-        val results = if (threads < 2) paths.map(::readInstalled) else {
+        if (paths.isEmpty()) return emptyList()
+        val statCache = readStatCache()
+        fun loadOne(path: Path): LoadedPlugin {
+            if (statCache != null) {
+                readInstalledFast(path, statCache)?.let { return it }
+            }
+            val result = readInstalled(path)
+            val stats = if (result.isSuccess) runCatching { collectDirectoryStats(path) }.getOrNull() else null
+            return LoadedPlugin(path, result, stats, fromCache = false)
+        }
+        val threads = minOf(paths.size, Runtime.getRuntime().availableProcessors()).coerceAtLeast(1)
+        val loaded = if (threads < 2) paths.map(::loadOne) else {
             val pool = Executors.newFixedThreadPool(threads) { task -> Thread(task, "psd2live-plugin-load").apply { isDaemon = true } }
             try {
-                pool.invokeAll(paths.map { path -> Callable { readInstalled(path) } }).map { future ->
+                pool.invokeAll(paths.map { path -> Callable { loadOne(path) } }).map { future ->
                     try { future.get() } catch (failure: ExecutionException) { throw failure.cause ?: failure }
                 }
             } catch (interrupted: InterruptedException) {
@@ -458,12 +619,25 @@ internal class ModifierPluginStore(val root: Path, private val preferences: Pref
                 pool.shutdownNow()
             }
         }
-        paths.zip(results).mapNotNull { (path, result) ->
-            result.getOrElse { failure ->
-                loadProblems += "${path.fileName}: ${failure.message}"
-                null
-            }
+        val nextCache = HashMap<String, Map<String, CachedFileStat>>(loaded.size)
+        var dirty = statCache == null
+        val plugins = loaded.mapNotNull { item ->
+            item.result.fold(
+                onSuccess = { plugin ->
+                    if (!item.fromCache) dirty = true
+                    item.stats?.let { nextCache[plugin.reference.digest] = it }
+                    plugin
+                },
+                onFailure = { failure ->
+                    dirty = true
+                    loadProblems += "${item.path.fileName}: ${failure.message}"
+                    null
+                },
+            )
         }
+        if (statCache != null && statCache.entries.keys != nextCache.keys) dirty = true
+        if (dirty && nextCache.isNotEmpty()) writeStatCache(nextCache)
+        plugins
     }
 
     private fun readInstalled(path: Path): Result<InstalledModifierPlugin> = try {

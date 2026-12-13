@@ -690,15 +690,22 @@ internal class V3ArchiveSession private constructor(
 	companion object {
 		private val json = Json { ignoreUnknownKeys = true }
 
-		fun open(path: Path): V3ArchiveSession {
+		fun open(path: Path): V3ArchiveSession = open(path, null, null)
+
+		fun open(
+			path: Path,
+			preopenedZip: ZipFile?,
+			preopenedManifestJson: JsonObject?,
+		): V3ArchiveSession {
 			val normalized = path.toAbsolutePath().normalize()
-			val zip = ZipFile(normalized.toFile())
+			val zip = preopenedZip ?: ZipFile(normalized.toFile())
 			var channel: FileChannel? = null
 			val readers = ArrayList<PackFileV3Reader>()
 			try {
-				val manifestEntry = requireNotNull(zip.getEntry(ProjectArchive.MANIFEST)) { "Missing manifest.json" }
-				val manifestJson = json
-					.parseToJsonElement(zip.getInputStream(manifestEntry).use { it.readBytes().decodeToString() }).jsonObject
+				val manifestJson = preopenedManifestJson ?: run {
+					val manifestEntry = requireNotNull(zip.getEntry(ProjectArchive.MANIFEST)) { "Missing manifest.json" }
+					json.parseToJsonElement(zip.getInputStream(manifestEntry).use { it.readBytes().decodeToString() }).jsonObject
+				}
 				val manifest = ProjectManifestV3.fromJson(manifestJson)
 				ProjectVersionGovernance.validate(manifest)
 
@@ -716,8 +723,8 @@ internal class V3ArchiveSession private constructor(
 				val indexEntry = requireNotNull(zip.getEntry(ProjectFormatV3.HISTORY_INDEX)) { "Missing ${ProjectFormatV3.HISTORY_INDEX}" }
 				val commits = ProjectFormatV3.decodeHistoryIndex(zip.getInputStream(indexEntry).use { it.readBytes() })
 
-				val storedOffsets = ZipStoredEntryLocator.locateStoredEntries(normalized)
 				channel = FileChannel.open(normalized, StandardOpenOption.READ)
+				val storedOffsets = ZipStoredEntryLocator.locateStoredEntries(channel)
 
 				val packPairs = ArrayList<Pair<String, String>>()
 				val packEntries = entryNames.filter { it.startsWith(ProjectFormatV3.OBJECTS_PACK_PREFIX) && it.endsWith(".p2lp") }.sorted()

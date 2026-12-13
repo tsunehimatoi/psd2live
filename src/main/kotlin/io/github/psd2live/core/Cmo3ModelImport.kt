@@ -260,7 +260,7 @@ internal object Cmo3ModelImport {
         val box = Bounds(0f, 0f, source.widthPx.toFloat(), source.heightPx.toFloat())
         val anchors = if (layers.any { it.opaquePixels > 0 }) CharacterAnalyzer.anchorsFor(layers)
             else RigAnchors(box, box, box, box.centerX, box.centerY, box.centerX, box.bottom, box.centerY, box.bottom)
-        return PipelineAnalysis(source, layers, anchors, source.warnings, PreviewRenderer.composite(source))
+        return PipelineAnalysis.lazyPreview(source, layers, anchors, source.warnings) { PreviewRenderer.composite(source) }
     }
 
     /** Imported atlas coordinates address image pages, whereas source partitions address canvas art.
