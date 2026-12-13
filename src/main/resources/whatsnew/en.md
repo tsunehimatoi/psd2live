@@ -1,3 +1,38 @@
+## v3.13.0 · 2026-12-14
+
+### New
+
+- **Reworked plugin architecture (in-process hot-plug, sandbox, and external heavy plugins).**
+  - Built-in algorithms and lightweight third-party plugins now run directly inside the app with restart-free install, update, toggle, and uninstall—no more file-locking issues on Windows.
+  - Added **WebAssembly sandboxed plugins** (no file or network access) and **heavy AI / Python / GPU external plugins** whose model weights and runtimes are stored in shared local folders rather than duplicated per project.
+  - Independent modifiers now evaluate in parallel, and plugins can directly read the original source artwork.
+- **Portable lightweight plugins in v3 projects with trust protection.**
+  - Saving a v3 `.psd2live` project automatically bundles used lightweight third-party plugins (up to 10 MB) inside the project file and avoids duplicate source image copies, so sharing or moving projects to another computer works without missing-plugin errors.
+  - Opening a project with unverified embedded plugins loads safely in materialized-result mode (**without running any embedded plugin code**) and shows an **Untrusted Embedded Plugins** dialog: you can keep the materialized results to preview, edit other parts, and export as usual, or click **Trust & Enable** once you verify the source.
+  - Projects using heavy external plugins can still be previewed, edited elsewhere, and exported on machines without the local model or runtime; those resources are only needed if you choose to re-run that modifier.
+- **One-click modifier version upgrades (never silent, fully undoable).**
+  - Existing projects stay pinned to their original plugin versions so updating the app or plugins never silently alters your rig.
+  - When a newer compatible plugin is installed, **Upgrade** and **Upgrade All** buttons appear in the Modifier Stack panel. Upgrading preserves your parameters and manual edits as a single undoable history step (`Ctrl+Z`), and is also available via MCP (`modifier_upgrade`).
+- **Streamlined navigation, refreshed Projects browser & update checker.**
+  - Removed the redundant nested sidebar on the Start page so app pages and open project tabs are cleanly separated in both left and top navigation layouts; open projects are labeled "Editing" with a direct "Continue Editing" action.
+  - Upgraded the Projects browser to column-count grid scaling, unified card and thumbnail styling, added filter and "Recent / Name" sort controls, and aligned the right-hand file inspector.
+  - Added **Check for Updates** (via GitHub Releases) and moved What's New into the **Help** menu.
+- **Direct Windows GPU selection & optional Linux Wayland support.**
+  - Windows now enumerates installed GPUs directly and writes per-adapter graphics preferences without shelling out to external registry tools.
+  - Added optional native Wayland display support on Linux.
+
+### Improvements and fixes
+
+- **Much faster project opening, quicker startup & smaller installers.**
+  - Cached the latest modifier-stack output so reopening a project no longer recomputes every modifier from scratch, with intermediate stages loaded on demand—significantly cutting open time and memory usage.
+  - Upgraded the bundled runtime to JDK 25 / JBR 25 with startup warmup caching, and removed redundant UI libraries and duplicate bundled algorithm packages for faster launch and noticeably smaller installers.
+- **Legacy project plugin compatibility & crash guards.**
+  - Fixed compatibility when opening or upgrading older projects using built-in binding plugins (eye smile/emotion/aftershock, body/arms, hair, and mesh splitting).
+  - Fixed false shared-parameter validation errors caused by localized parameter display names.
+  - Broken plugins are now blocked cleanly with a clear message before applying instead of crashing the interface.
+- **Cross-platform & legacy OS stability fixes.**
+  - Fixed Windows 10/11 dark title bar and GPU preference fallbacks, frame-sync stall risks, Cubism preview startup initialization errors, and Linux launcher compatibility issues.
+
 ## v3.12.0 · 2026-12-13
 
 ### New
