@@ -135,6 +135,7 @@ internal fun DrawScope.drawToolIcon(
         CanvasTool.GLUE -> pen.glue()
         CanvasTool.SUBDIVIDE -> pen.subdivide()
         CanvasTool.MESH_POINT -> pen.meshPoint(meshPointMode ?: MeshPointMode.POINT)
+        CanvasTool.ARTMESH_SPLIT -> pen.artMeshSplit()
         CanvasTool.WEIGHT_PAINT -> pen.weightPaint()
         CanvasTool.WEIGHT_GRADIENT -> pen.weightGradient()
         CanvasTool.SIM_OBSTACLE -> pen.simObstacle()
@@ -428,6 +429,17 @@ private fun IconPen.skeletonEdit() {
 
 /** The point tool's face in hand: a lone point, or a line of points joined by edges. */
 private fun IconPen.meshPoint(mode: MeshPointMode) = if (mode == MeshPointMode.LINE) meshLine() else meshPoints()
+
+/** ArtMesh Bezier split: a smooth cut curve with tangent handles slicing a mesh silhouette in two. */
+private fun IconPen.artMeshSplit() {
+    outline(path { m(2.6f, 14.8f); c(5.2f, 7.6f, 12.8f, 10.4f, 15.4f, 3.2f) }, width = 1.6f)
+    line(5.2f, 7.6f, 9f, 9f, width = ICON_FINE)
+    line(12.8f, 10.4f, 9f, 9f, width = ICON_FINE)
+    dot(5.2f, 7.6f, 1.2f); dot(12.8f, 10.4f, 1.2f)
+    fillBox(7.7f, 7.7f, 2.6f, 2.6f, r = 0f)
+    outline(path { m(2.2f, 4.6f); l(6.2f, 2.8f) }, width = ICON_FINE, dash = floatArrayOf(1.4f, 1.2f))
+    outline(path { m(11.8f, 15.2f); l(15.8f, 13.4f) }, width = ICON_FINE, dash = floatArrayOf(1.4f, 1.2f))
+}
 
 /** Mesh points: a mesh triangle on its corners, and the new point being joined to it. */
 private fun IconPen.meshPoints() {

@@ -15,7 +15,7 @@ import kotlin.coroutines.CoroutineContext
 
 /** Source partitions preserve the original layer and allocate stable identities in the candidate. */
 internal object WorkspacePartitionEdits {
-    val supported = setOf("source_split_polygon", "source_split_components")
+    val supported = setOf("source_split_polygon", "source_split_components", "source_split_curves")
 
     fun wouldDiscardEdits(model: RigPreviewModel, id: String): Boolean {
         val authored = model.authored.rig
@@ -85,13 +85,25 @@ internal object WorkspacePartitionEdits {
         require(sides.size == names.size) { "Provide one side per piece" }
         val componentPlan = if (operation.operation == "source_split_components")
             componentPlan(model, id, work::checkpoint) ?: throw IllegalArgumentException("Layer has no splittable mesh islands: $id") else null
-        val pieces = if (operation.operation == "source_split_polygon") {
-            require(names.size == 2) { "Polygon partition requires two names" }
-            partitionSourcePolygon(source, request, pieceIds, work)
-        } else {
-            val plan = requireNotNull(componentPlan)
-            require(plan.components.size == names.size) { "Names must match the current mesh island count: ${plan.components.size}" }
-            plan.pieces(names, pieceIds, work::checkpoint)
+        var splitAnalysis: ArtMeshSplitAnalysis? = null
+        val rebuildMode = SplitMeshRebuildMode.fromJson(request["rebuild_mode"]?.jsonPrimitive?.contentOrNull)
+        val pieces = when (operation.operation) {
+            "source_split_polygon" -> {
+                require(names.size == 2) { "Polygon partition requires two names" }
+                partitionSourcePolygon(source, request, pieceIds, work)
+            }
+            "source_split_curves" -> {
+                val curves = request.getValue("curves").jsonArray.map { SplitCutCurve.fromJson(it.jsonObject) }
+                require(curves.any { it.anchors.size >= 2 }) { "Provide at least one cut curve with two or more anchors" }
+                val (analysis, built) = ArtMeshSplitEngine.materializePieceLayers(source, curves, names, pieceIds, work::checkpoint)
+                splitAnalysis = analysis
+                built
+            }
+            else -> {
+                val plan = requireNotNull(componentPlan)
+                require(plan.components.size == names.size) { "Names must match the current mesh island count: ${plan.components.size}" }
+                plan.pieces(names, pieceIds, work::checkpoint)
+            }
         }
         // An unpublished import has no authored rig to migrate. Keep its pixels, without pinning an early binding.
         if (freshSource) {
@@ -110,16 +122,17 @@ internal object WorkspacePartitionEdits {
                     pieces.associate { it.id.raw to (document.layerVisibility[id] ?: source.visible) })
         }
         work.progress(0.75f, "Preserving partition generation context")
-        if (!imported) return materialize(document, model, id, pieces, sides, names, componentPlan, request, work)
+        if (!imported) return materialize(document, model, id, pieces, sides, names, componentPlan, splitAnalysis, rebuildMode, request, work)
         if (!migrate) return install(document, model, id, pieces, sides)
         val (authored, drawable) = requireNotNull(authoredDrawable(model, id)) { "Source mesh not found: $id" }
-        val geometry = geometry(model, authored, drawable, componentPlan, request, pieces.size, work)
+        val geometry = geometry(model, authored, drawable, componentPlan, splitAnalysis, rebuildMode, request, pieces.size, work)
         val frozen = WorkspaceLayerInsertionEdits.freeze(document, model)
         var next = install(frozen, model, id, pieces, sides)
         val ids = pieces.map { next.rigEdits.splitDrawableIds.getValue(it.id.raw) }
+        val followCut = componentPlan == null && (splitAnalysis == null || rebuildMode == SplitMeshRebuildMode.CLIP_ONLY)
         val command = SourcePartitionJournal.encode(authored, drawable.id, pieces.map { it.id.raw }, ids, names, geometry,
             textureSource = if (model.config.rigEdits.importedCmo3 == null) PuppetSourceAtlas.SOURCE_ID_RAW else Cmo3ModelImport.PAINT_SOURCE_ID,
-            followCutVertices = componentPlan == null)
+            followCutVertices = followCut)
         // The pieces take the original's place in its hit areas, as they take its simulations.
         val overlay = RigHitAreas.replacingMeshes(SourcePartitionJournal.migrateSimulations(
             MeshGenerationBaseline.preserve(next.rigEdits, model.config), authored, drawable.id.raw, ids, geometry),
@@ -133,12 +146,23 @@ internal object WorkspacePartitionEdits {
 
     fun geometry(model: RigPreviewModel, puppet: io.github.psd2live.rig.model.PuppetModel,
                  drawable: io.github.psd2live.rig.model.Drawable, componentPlan: MeshComponentSplit.Plan?,
+                 splitAnalysis: ArtMeshSplitAnalysis?, rebuildMode: SplitMeshRebuildMode,
                  request: JsonObject, count: Int, work: WorkspaceRasterWork = WorkspaceRasterWork.Direct): SourcePartitionGeometry.Plan {
         val mesh = requireNotNull(drawable.mesh)
         val canvas = Cmo3ModelImport.textureCanvas(model, drawable, puppet)
-        return if (componentPlan != null) SourcePartitionGeometry.components(mesh, canvas,
-            componentPlan.ownerByVertex, count, work::checkpoint) else {
-            SourcePartitionGeometry.polygon(mesh, canvas, request.getValue("polygon").jsonArray.map {
+        return when {
+            componentPlan != null -> SourcePartitionGeometry.components(mesh, canvas,
+                componentPlan.ownerByVertex, count, work::checkpoint)
+            splitAnalysis != null -> {
+                val glued = puppet.glues.flatMapTo(HashSet()) { glue ->
+                    buildList {
+                        if (glue.meshA == drawable.id) glue.pairs.forEach { add(it.indexA) }
+                        if (glue.meshB == drawable.id) glue.pairs.forEach { add(it.indexB) }
+                    }
+                }
+                ArtMeshSplitEngine.buildPartitionPlan(mesh, canvas, splitAnalysis, rebuildMode, glued, work::checkpoint)
+            }
+            else -> SourcePartitionGeometry.polygon(mesh, canvas, request.getValue("polygon").jsonArray.map {
                 val pair = it.jsonArray; pair[0].jsonPrimitive.double to pair[1].jsonPrimitive.double
             }, work::checkpoint)
         }
@@ -150,15 +174,17 @@ internal object WorkspacePartitionEdits {
      * and the user's changes to the original carry onto them.
      */
     private fun materialize(document: WorkspaceDocument, model: RigPreviewModel, id: String, pieces: List<WorkspaceSourceLayer>,
-                            sides: List<Side>, names: List<String>, componentPlan: MeshComponentSplit.Plan?, request: JsonObject,
+                            sides: List<Side>, names: List<String>, componentPlan: MeshComponentSplit.Plan?,
+                            splitAnalysis: ArtMeshSplitAnalysis?, rebuildMode: SplitMeshRebuildMode, request: JsonObject,
                             work: WorkspaceRasterWork): WorkspaceDocument {
         val (authored, drawable) = requireNotNull(authoredDrawable(model, id)) { "Source mesh not found: $id" }
-        val geometry = geometry(model, authored, drawable, componentPlan, request, pieces.size, work)
+        val geometry = geometry(model, authored, drawable, componentPlan, splitAnalysis, rebuildMode, request, pieces.size, work)
         val frozen = WorkspaceLayerInsertionEdits.freeze(document, model)
         val pieceIds = WorkspaceArtPrimitives.allocate(frozen, model, pieces)
         work.checkpoint()
+        val followCut = componentPlan == null && (splitAnalysis == null || rebuildMode == SplitMeshRebuildMode.CLIP_ONLY)
         val command = SourcePartitionJournal.encode(authored, drawable.id, pieces.map { it.id.raw }, pieceIds, names, geometry,
-            followCutVertices = componentPlan == null)
+            followCutVertices = followCut)
         val partitioned = SourcePartitionJournal.partition(authored, command) { clone, canvas -> clone to canvas }
         work.checkpoint()
         // The parts as the user's own: what a split of an original the generators do not make declares.

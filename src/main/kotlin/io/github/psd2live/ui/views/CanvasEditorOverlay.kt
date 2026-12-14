@@ -882,6 +882,11 @@ internal fun BoxScope.CanvasEditorOverlay(
             else editor.knifeHover?.let { at -> drawMeshHandle(at, MeshLook.Structure, colors.accent, hovered = true) }
         }
 
+        // 3g''. PS-pen ArtMesh Bezier split session (color overlay / solo preview, L/R ribbons, curves & handles).
+        if (editor.tool == CanvasTool.ARTMESH_SPLIT) {
+            drawArtMeshSplitOverlay(editor, viewport, colors, textMeasurer)
+        }
+
         // 3h. The weight gradient: the drag from full to empty, with the two lines the ramp runs between.
         editor.weightGradient?.let { (from, to) ->
             val axis = to - from
@@ -1568,8 +1573,9 @@ internal fun BoxScope.CanvasEditorOverlay(
 
     // The session is opened here rather than in composition: the bars only ever read it, and one opened while
     // they draw would be a state write during composition.
-    LaunchedEffect(editor.state.selectedLayerId, editor.hierarchyMode) {
+    LaunchedEffect(editor.state.selectedLayerId, editor.hierarchyMode, editor.tool) {
         if (editor.hierarchyMode == EditHierarchyMode.PAINT) editor.ensurePaintSession()
+        if (editor.hierarchyMode == EditHierarchyMode.EDIT && editor.tool == CanvasTool.ARTMESH_SPLIT) editor.ensureSplitSession()
     }
 
     // The values that tune the tool in hand, at the bottom left.
@@ -1592,6 +1598,8 @@ internal fun BoxScope.CanvasEditorOverlay(
     // generation bar.
     var generationBarWidth by remember { mutableStateOf(0) }
     PaintSessionBar(editor, modeBarWidth, generationBarWidth, focus)
+    ArtMeshSplitSessionBar(editor, modeBarWidth, generationBarWidth, focus)
+    ArtMeshSplitRegionStrip(editor, focus)
 
     // Top right: what waits for generation, and the button that generates the rig; only the button where the
     // canvas leaves little room beside the mode bar.

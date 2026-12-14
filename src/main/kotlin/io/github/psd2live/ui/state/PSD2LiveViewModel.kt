@@ -8109,6 +8109,33 @@ class PSD2LiveViewModel : AutoCloseable {
 				kotlinx.serialization.json.buildJsonObject { put("layer_id", layerId) })), MutationAuthor.USER) }
 	}
 
+	/** Commits an ArtMesh Bezier split session into multiple ArtMeshes in one atomic history step. */
+	fun commitArtMeshSplit(
+		layerId: String,
+		curves: List<io.github.psd2live.core.SplitCutCurve>,
+		names: List<String>,
+		rebuildMode: io.github.psd2live.core.SplitMeshRebuildMode,
+		onCommitted: () -> Unit = {},
+	) {
+		val workspace = workspaceBackend?.takeUnless { editorSessions.anyOpen } ?: return
+		val port: io.github.psd2live.application.WorkspaceDocumentPort = workspace
+		val layerName = _state.value.analysis?.source?.layers?.firstOrNull { it.id.raw == layerId }?.name ?: layerId
+		val req = kotlinx.serialization.json.buildJsonObject {
+			put("layer_id", kotlinx.serialization.json.JsonPrimitive(layerId))
+			put("curves", kotlinx.serialization.json.JsonArray(curves.map { it.toJson() }))
+			put("names", kotlinx.serialization.json.JsonArray(names.map { kotlinx.serialization.json.JsonPrimitive(it) }))
+			put("rebuild_mode", kotlinx.serialization.json.JsonPrimitive(rebuildMode.jsonName))
+		}
+		runWorkspaceCommand(after = { onCommitted() }) { state ->
+			port.applyDocumentEdits(
+				state,
+				tr("editor.split.commitSummary", layerName, names.size),
+				listOf(io.github.psd2live.application.WorkspaceDocumentOperation("source_split_curves", req)),
+				MutationAuthor.USER,
+			)
+		}
+	}
+
 	fun setLayerDrawOrder(targetId: String, order: Float) {
 		changeLayerDrawOrder(targetId, order)
 	}

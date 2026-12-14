@@ -538,6 +538,9 @@ internal fun ToolDetailsView(
                 CanvasTool.MESH_POINT -> {
                     Text(expandShortcutMarkup(tr(editor.meshPointMode.hintKey), editor.state.keymap), style = typography.caption, color = colors.textMuted)
                 }
+                CanvasTool.ARTMESH_SPLIT -> {
+                    Text(expandShortcutMarkup(tr("editor.split.hint"), editor.state.keymap), style = typography.caption, color = colors.textMuted)
+                }
                 CanvasTool.SKELETON_POSE -> {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(

@@ -126,6 +126,8 @@ internal enum class CanvasTool(val action: ShortcutAction) {
      * connect, Alt-click to delete) or a line (click anchors along it, every two joined by an edge, commit with Enter).
      */
     MESH_POINT(ShortcutAction.TOOL_MESH_POINT),
+    /** PS-pen Bezier ArtMesh split tool: draws cut curves with per-line L/R feather & overlap and splits into multiple ArtMeshes. */
+    ARTMESH_SPLIT(ShortcutAction.TOOL_ARTMESH_SPLIT),
     /** Paints a simulation vertex group (pin, stiffness, goal...) on the edited meshes. */
     WEIGHT_PAINT(ShortcutAction.TOOL_WEIGHT_PAINT),
     /** Drags a linear gradient into the same vertex group the weight brush paints. */
@@ -337,7 +339,7 @@ internal val TOOLBAR_TOOL_ORDER = listOf(
     CanvasTool.SELECT, CanvasTool.TRANSFORM, CanvasTool.LASSO_SELECT, CanvasTool.BRUSH_SELECT,
     CanvasTool.BRUSH, CanvasTool.SMOOTH, CanvasTool.INFLATE,
     CanvasTool.SKELETON_POSE, CanvasTool.SKELETON_EDIT,
-    CanvasTool.MESH_POINT, CanvasTool.SUBDIVIDE, CanvasTool.GLUE,
+    CanvasTool.MESH_POINT, CanvasTool.SUBDIVIDE, CanvasTool.GLUE, CanvasTool.ARTMESH_SPLIT,
     CanvasTool.INTERIOR, CanvasTool.FEATURE,
     CanvasTool.WEIGHT_PAINT, CanvasTool.WEIGHT_GRADIENT, CanvasTool.SIM_OBSTACLE, CanvasTool.SIM_TEXTURE_DIRECTION,
     CanvasTool.PAINT_BRUSH, CanvasTool.PAINT_PENCIL, CanvasTool.PAINT_ERASER, CanvasTool.PAINT_BLUR,
@@ -371,6 +373,7 @@ internal fun toolbarGroups(mode: EditHierarchyMode): List<List<CanvasTool>> = wh
         listOf(CanvasTool.SELECT, CanvasTool.TRANSFORM, CanvasTool.LASSO_SELECT, CanvasTool.BRUSH_SELECT),
         listOf(CanvasTool.BRUSH, CanvasTool.SMOOTH, CanvasTool.INFLATE),
         listOf(CanvasTool.MESH_POINT, CanvasTool.SUBDIVIDE, CanvasTool.GLUE),
+        listOf(CanvasTool.ARTMESH_SPLIT),
     )
     EditHierarchyMode.SIMULATE -> listOf(
         listOf(CanvasTool.WEIGHT_PAINT, CanvasTool.WEIGHT_GRADIENT, CanvasTool.SIM_OBSTACLE, CanvasTool.SIM_TEXTURE_DIRECTION),
@@ -1194,6 +1197,7 @@ internal class CanvasEditor(
         val target = source?.let { target(it, selectedLayerId, selectedDeformerId) }
         val hintKey = when {
             tool == CanvasTool.MESH_POINT -> meshPointMode.hintKey
+            tool == CanvasTool.ARTMESH_SPLIT -> "editor.split.hint"
             tool == CanvasTool.SUBDIVIDE -> "editor.subdivideHint"
             tool == CanvasTool.SELECT && target?.kind == "rotation" -> "editor.rotationGestureHint"
             tool == CanvasTool.CREATE_DEFORM_PATH -> "editor.pathHint"
@@ -1413,7 +1417,7 @@ internal class CanvasEditor(
      */
     val paintWorking: Boolean get() = paintPending > 0
     private var paintPending by mutableStateOf(0)
-    private val paintWork = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+    internal val paintWork = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
     /** The session's background edits; cancelled with the session, a fresh one for the next. */
     private var paintSessionWork = kotlinx.coroutines.SupervisorJob(paintWork.coroutineContext[kotlinx.coroutines.Job])
     private var paintJob: kotlinx.coroutines.Job? = null
@@ -1894,6 +1898,13 @@ internal class CanvasEditor(
     var pointStroke by mutableStateOf<List<Offset>>(emptyList())
     private var pointStroking = false
 
+    /** PS-pen-style ArtMesh Bezier split session (active when using [CanvasTool.ARTMESH_SPLIT]). */
+    var splitSession by mutableStateOf<ArtMeshSplitSession?>(null)
+    internal var splitDragState by mutableStateOf<SplitPenDrag?>(null)
+    internal var splitHoverScreen by mutableStateOf<Offset?>(null)
+    internal var splitHoverTarget by mutableStateOf<SplitPenHit?>(null)
+    internal var splitLastAltHeld = false
+
     /** Canvas pixels between the vertices one point-tool stroke lays; a click lays one. */
     var pointSpacing by mutableStateOf(24f)
 
@@ -2001,7 +2012,7 @@ internal class CanvasEditor(
     /** The rectangle an object-mode box drag moves a file-imported layer to, when the drag only moves and scales it. */
     private var start = Offset.Zero
     private var previous = Offset.Zero
-    private var targetAtPress: CanvasTarget? = null
+    internal var targetAtPress: CanvasTarget? = null
     private var original: PuppetModel? = null
 
     private var pending: JsonObject? = null
@@ -2032,7 +2043,7 @@ internal class CanvasEditor(
     private var lastPaintBitmapAt = 0L
     /** State, so chrome that lasts only as long as the gesture (the drag guide) leaves on the release itself. */
     private var draggingState by mutableStateOf(false)
-    private var dragging: Boolean
+    internal var dragging: Boolean
         get() = draggingState
         set(value) {
             if (value && !draggingState && hierarchyMode == EditHierarchyMode.DEFORM && !posing() && capturedEditPose == null) {
@@ -3032,6 +3043,8 @@ internal class CanvasEditor(
         knifeDraft = emptyList(); knifeDrawableId = null; subdividing = false; subdivideEdges = emptySet()
         knifeHover = null; knifeSnapKind = null
         pointStroking = false; pointStroke = emptyList()
+        splitDragState = null
+        splitSession?.finishCurrentCurve()
         placementInput = null; knifeInput = null; pathInput = null
         placement = null; placementHandle = PlacementHandle.NONE; placementDragStart = null; placementDragSnapshot = null
         glueStroking = false
@@ -3899,7 +3912,7 @@ internal class CanvasEditor(
         tool in SKELETON_TOOLS -> EditHierarchyMode.SKELETON
         tool in PAINT_TOOLS -> EditHierarchyMode.PAINT
         tool in WEIGHT_TOOLS || tool == CanvasTool.SIM_OBSTACLE || tool == CanvasTool.SIM_TEXTURE_DIRECTION -> EditHierarchyMode.SIMULATE
-        tool == CanvasTool.SUBDIVIDE || tool == CanvasTool.MESH_POINT -> EditHierarchyMode.EDIT
+        tool == CanvasTool.SUBDIVIDE || tool == CanvasTool.MESH_POINT || tool == CanvasTool.ARTMESH_SPLIT -> EditHierarchyMode.EDIT
         else -> EditHierarchyMode.DEFORM
     }
 
@@ -4316,6 +4329,9 @@ internal class CanvasEditor(
         }
         if (pointing && !dragging) {
             target()?.takeIf { it.kind == "mesh" }?.let { pointSpot(pos, it, viewport, hover = true) }
+        }
+        if (tool == CanvasTool.ARTMESH_SPLIT && !dragging) {
+            hoverArtMeshSplit(pos, viewport)
         }
         if (tool == CanvasTool.SUBDIVIDE && !dragging) {
             subdivideEdges = target()?.takeIf { it.kind == "mesh" }?.let { edgesWithin(pos, pos, it, viewport) }.orEmpty()
@@ -6765,6 +6781,12 @@ internal class CanvasEditor(
             return true
         }
 
+        // 1d. PS-pen-style ArtMesh Bezier split session.
+        if (tool == CanvasTool.ARTMESH_SPLIT) {
+            if (editable) pressArtMeshSplit(pos, viewport, shift, alt)
+            return true
+        }
+
         // 2. Level 2 Bezier Deformer in DEFORM mode
         if (hierarchyMode == EditHierarchyMode.DEFORM && 2 in editLevels) {
             val t = target()
@@ -7060,6 +7082,10 @@ internal class CanvasEditor(
             return
         }
 
+        if (tool == CanvasTool.ARTMESH_SPLIT && dragArtMeshSplit(pos, viewport, altHeld)) {
+            previous = pos
+            return
+        }
         if (pointStroking) {
             if ((pos - (pointStroke.lastOrNull() ?: pos)).getDistance() >= 2f) pointStroke = pointStroke + pos
             previous = pos
@@ -7358,6 +7384,9 @@ internal class CanvasEditor(
         if (poseDrag != null) {
             endPose()
             dragging = false
+            return
+        }
+        if (tool == CanvasTool.ARTMESH_SPLIT && releaseArtMeshSplit()) {
             return
         }
         if (pointStroking) {

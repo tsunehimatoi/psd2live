@@ -81,6 +81,7 @@ import io.github.psd2live.ui.CanvasTool
 import io.github.psd2live.ui.CreatePlacementKind
 import io.github.psd2live.ui.EditHierarchyMode
 import io.github.psd2live.ui.MeshPointMode
+import io.github.psd2live.ui.commitSplitSession
 import io.github.psd2live.ui.PaintShape
 import io.github.psd2live.ui.SelectionStyle
 import io.github.psd2live.ui.VERTEX_TOOLS
@@ -1042,6 +1043,7 @@ fun CanvasViewportComposable(
 			// The two chords arm the point tool's two faces, the way the shape chords arm the shape tool's.
 			ShortcutAction.TOOL_KNIFE -> { editor.selectMeshPointMode(MeshPointMode.LINE); true }
 			ShortcutAction.TOOL_MESH_POINT -> { editor.selectMeshPointMode(MeshPointMode.POINT); true }
+			ShortcutAction.TOOL_ARTMESH_SPLIT -> { editor.activateTool(CanvasTool.ARTMESH_SPLIT); true }
 			ShortcutAction.TOOL_WEIGHT_PAINT -> { editor.activateTool(CanvasTool.WEIGHT_PAINT); true }
 			ShortcutAction.TOOL_WEIGHT_GRADIENT -> { editor.activateTool(CanvasTool.WEIGHT_GRADIENT); true }
 			ShortcutAction.TOOL_SIM_OBSTACLE -> { editor.activateTool(CanvasTool.SIM_OBSTACLE); true }
@@ -1098,6 +1100,12 @@ fun CanvasViewportComposable(
 					viewModel.swingSession != null -> { viewModel.commitSwing(); true }
 					editor.hierarchyMode == EditHierarchyMode.PAINT && editor.paintTransform != null -> { editor.applyPaintTransform(); true }
 					editor.hierarchyMode == EditHierarchyMode.PAINT && editor.paintSelectDraft.isNotEmpty() -> editor.finishPaintPolygon()
+					editor.tool == CanvasTool.ARTMESH_SPLIT && editor.splitSession != null -> {
+						val s = editor.splitSession!!
+						if (s.drawingCurve) s.finishCurrentCurve()
+						else if (s.regions.size >= 2) editor.commitSplitSession()
+						true
+					}
 					editor.knifing -> { editor.finishKnife(); true }
 					editor.tool == CanvasTool.INTERIOR -> editor.interiorTool.finish()
 					editor.placement != null && editor.placement?.kind != CreatePlacementKind.PATH -> {
@@ -1117,6 +1125,7 @@ fun CanvasViewportComposable(
 			ShortcutAction.PASTE -> editor.hierarchyMode == EditHierarchyMode.SELECT && editor.editable && viewModel.pasteObjects()
 			ShortcutAction.DELETE_SELECTION -> {
 				if (selectedReference() != null) { referenceInteraction.cancel(); viewModel.removeReference(requireNotNull(selectedReference()).id) }
+				else if (editor.tool == CanvasTool.ARTMESH_SPLIT && editor.splitSession != null) editor.splitSession?.deleteSelectedCurve()
 				else if (editor.knifing || editor.drawingPath) editor.undoDraftPoint()
 				else if (editor.tool == CanvasTool.INTERIOR) editor.interiorTool.deleteSelection()
 				else if (editor.tool == CanvasTool.SIM_OBSTACLE) editor.simObstacleTool.deleteSelection()
@@ -1418,6 +1427,11 @@ fun CanvasViewportComposable(
                     gesture == null && !camera.isDragging && !editor.inGesture && !editor.adjustingBrush &&
                     viewModel.swingSession == null && (selectedReference() != null || referenceAt(change.position) != null || canvasContextMenuHasContent(editor))
                 ) {
+                    if (mode == CanvasMode.EDIT && editor.tool == CanvasTool.ARTMESH_SPLIT && editor.splitSession?.drawingCurve == true) {
+                        editor.splitSession?.finishCurrentCurve()
+                        change.consume()
+                        return@onPointerEvent
+                    }
                     referenceAt(change.position)?.let { viewModel.selectReference(it.id, canvasId, canvasState.activeWorkspace.id) }
                     contextMenuOffset = change.position
                     showContextMenu = true

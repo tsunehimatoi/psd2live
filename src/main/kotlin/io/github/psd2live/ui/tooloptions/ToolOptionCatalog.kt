@@ -81,6 +81,37 @@ internal val POINT_SPACING = SliderOption("point.spacing", "editor.pointSpacing"
 
 internal val POINT_MIRROR = ToggleOption("point.mirror", "editor.pointMirror", { it.pointMirror }, { e, on -> e.pointMirror = on })
 
+// ─── ArtMesh Split ──────────────────────────────────────────────────────────
+
+internal val SPLIT_LEFT_FEATHER = SliderOption("split.leftFeather", "editor.split.leftFeather", OptionUnit.PX, { 0f..128f },
+    { it.splitSession?.selectedCurve?.leftFeatherPx ?: 0f },
+    { e, v -> e.splitSession?.setSelectedCurveParams(leftFeather = v, transient = true) },
+    step = 1f, integer = true, finish = { it.splitSession?.commitTransient() })
+
+internal val SPLIT_RIGHT_FEATHER = SliderOption("split.rightFeather", "editor.split.rightFeather", OptionUnit.PX, { 0f..128f },
+    { it.splitSession?.selectedCurve?.rightFeatherPx ?: 0f },
+    { e, v -> e.splitSession?.setSelectedCurveParams(rightFeather = v, transient = true) },
+    step = 1f, integer = true, finish = { it.splitSession?.commitTransient() })
+
+internal val SPLIT_LEFT_OVERLAP = SliderOption("split.leftOverlap", "editor.split.leftOverlap", OptionUnit.PX, { 0f..128f },
+    { it.splitSession?.selectedCurve?.leftOverlapPx ?: 0f },
+    { e, v -> e.splitSession?.setSelectedCurveParams(leftOverlap = v, transient = true) },
+    step = 1f, integer = true, finish = { it.splitSession?.commitTransient() })
+
+internal val SPLIT_RIGHT_OVERLAP = SliderOption("split.rightOverlap", "editor.split.rightOverlap", OptionUnit.PX, { 0f..128f },
+    { it.splitSession?.selectedCurve?.rightOverlapPx ?: 0f },
+    { e, v -> e.splitSession?.setSelectedCurveParams(rightOverlap = v, transient = true) },
+    step = 1f, integer = true, finish = { it.splitSession?.commitTransient() })
+
+internal val SPLIT_LINK_LR = ToggleOption("split.linkLR", "editor.split.linkLR",
+    { it.splitSession?.linkLeftRight == true }, { e, on -> e.splitSession?.linkLeftRight = on })
+
+internal val SPLIT_SHOW_COLORS = ToggleOption("split.showColors", "editor.split.showColors",
+    { it.splitSession?.showRegionColors == true }, { e, on -> e.splitSession?.showRegionColors = on })
+
+internal val SPLIT_SHOW_MESH = ToggleOption("split.showMesh", "editor.split.showMesh",
+    { it.splitSession?.showPreviewMesh == true }, { e, on -> e.splitSession?.togglePreviewMesh(on) })
+
 internal val GLUE_DISTANCE = SliderOption("glue.distance", "editor.glueDistance", OptionUnit.PX, { 0.5f..200f },
     { it.glueDistance }, { e, v -> e.glueDistance = v }, logarithmic = true, role = OptionRole.SIZE)
 
@@ -506,6 +537,32 @@ private fun MutableList<ToolOption>.addPointModes(editor: CanvasEditor) {
             add(ActionOption("knife.undoPoint", "editor.undoPoint", { !it.busy && it.knifeDraft.isNotEmpty() }, { it.undoDraftPoint() },
                 OptionIcon.UNDO, keepsMenu = true, place = OptionPlace.TOP))
             add(ActionOption("knife.cancel", "action.cancel", { !it.busy && it.knifeDraft.isNotEmpty() }, { it.cancel() }, OptionIcon.CANCEL, place = OptionPlace.TOP))
+        }
+        CanvasTool.ARTMESH_SPLIT -> {
+            val split = editor.splitSession
+            if (split?.selectedCurve != null) {
+                add(SPLIT_LEFT_FEATHER)
+                add(SPLIT_RIGHT_FEATHER)
+                add(SPLIT_LEFT_OVERLAP)
+                add(SPLIT_RIGHT_OVERLAP)
+                add(SPLIT_LINK_LR)
+            } else {
+                add(NoteOption("split.hint", { tr("editor.split.drawHint") }))
+            }
+            add(SPLIT_SHOW_COLORS)
+            add(SPLIT_SHOW_MESH)
+            add(ActionOption("split.newCurve", "editor.split.newCurve",
+                { it.splitSession != null && it.splitSession?.drawingCurve == true },
+                { it.splitSession?.finishCurrentCurve() }, OptionIcon.CONFIRM, place = OptionPlace.MENU))
+            add(ActionOption("split.reverseCurve", "editor.split.reverseCurve",
+                { it.splitSession?.selectedCurve != null },
+                { it.splitSession?.reverseSelectedCurve() }, OptionIcon.MIRROR, place = OptionPlace.MENU))
+            add(ActionOption("split.deleteCurve", "editor.split.deleteCurve",
+                { it.splitSession?.selectedCurve != null },
+                { it.splitSession?.deleteSelectedCurve() }, OptionIcon.DELETE, danger = true, place = OptionPlace.MENU))
+            add(ActionOption("split.clearAll", "editor.split.clearAll",
+                { it.splitSession?.curves?.isNotEmpty() == true },
+                { it.splitSession?.clearAllCurves() }, OptionIcon.CLEAR, danger = true, place = OptionPlace.MENU))
         }
         else -> Unit
     }

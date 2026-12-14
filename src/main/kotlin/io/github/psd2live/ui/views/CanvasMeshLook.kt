@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -68,6 +69,31 @@ internal fun DrawScope.drawSelectedWires(segments: List<Offset>, accent: Color) 
 	drawPoints(segments, PointMode.Lines, MeshLook.Halo, MeshLook.WIRE_SELECTED + 2.6f)
 	drawPoints(segments, PointMode.Lines, Color.White, MeshLook.WIRE_SELECTED + 1.2f)
 	drawPoints(segments, PointMode.Lines, accent, MeshLook.WIRE_SELECTED)
+}
+
+/**
+ * Cubism-aligned dashed wires for unclosed/dangling edges and live pending connections:
+ * drawn as one Path with a dark halo underneath so dashes read cleanly over any artwork.
+ */
+internal fun DrawScope.drawMeshDashedWires(
+	segments: List<Offset>,
+	tone: Color,
+	width: Float = 1.4f,
+	dashOn: Float = 6f,
+	dashOff: Float = 4f,
+	alpha: Float = 0.92f,
+) {
+	if (segments.size < 2) return
+	val path = Path()
+	var i = 0
+	while (i + 1 < segments.size) {
+		path.moveTo(segments[i].x, segments[i].y)
+		path.lineTo(segments[i + 1].x, segments[i + 1].y)
+		i += 2
+	}
+	val dash = PathEffect.dashPathEffect(floatArrayOf(dashOn, dashOff), 0f)
+	drawPath(path, MeshLook.Halo.copy(alpha = 0.65f), style = Stroke(width + MeshLook.HALO_EXTRA, pathEffect = dash))
+	drawPath(path, tone.copy(alpha = tone.alpha * alpha), style = Stroke(width, pathEffect = dash))
 }
 
 /** One editable point in the state it is in. [tone] is the structure's; [accent] the selection's. */

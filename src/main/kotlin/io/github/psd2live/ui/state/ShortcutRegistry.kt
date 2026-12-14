@@ -128,6 +128,7 @@ enum class ShortcutAction(
     // The point tool's two faces. TOOL_KNIFE keeps its name so saved keymaps still bind the line face.
     TOOL_KNIFE(ShortcutCategory.CANVAS_TOOLS, "shortcut.meshPointLine"),
     TOOL_MESH_POINT(ShortcutCategory.CANVAS_TOOLS, "shortcut.meshPointPoint"),
+    TOOL_ARTMESH_SPLIT(ShortcutCategory.CANVAS_TOOLS, "editor.tool.artmesh_split"),
     TOOL_WEIGHT_PAINT(ShortcutCategory.CANVAS_TOOLS, "editor.tool.weight_paint"),
     TOOL_WEIGHT_GRADIENT(ShortcutCategory.CANVAS_TOOLS, "editor.tool.weight_gradient"),
     TOOL_SIM_OBSTACLE(ShortcutCategory.CANVAS_TOOLS, "editor.tool.sim_obstacle"),
@@ -353,6 +354,7 @@ private val PS_DEFAULTS: Map<ShortcutAction, List<KeyBinding>> = mapOf(
     ShortcutAction.TOOL_KNIFE to keys("K"),
     // Beside the subdivide brush's M: both add points to a mesh.
     ShortcutAction.TOOL_MESH_POINT to keys("Alt+M"),
+    ShortcutAction.TOOL_ARTMESH_SPLIT to keys("Shift+C"),
     ShortcutAction.TOOL_WEIGHT_PAINT to keys("Shift+V"),
     ShortcutAction.TOOL_WEIGHT_GRADIENT to keys("Alt+V"),
     ShortcutAction.TOOL_SIM_OBSTACLE to keys("Alt+C"),

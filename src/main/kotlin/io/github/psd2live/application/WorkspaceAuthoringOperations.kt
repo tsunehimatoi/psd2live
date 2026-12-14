@@ -160,6 +160,23 @@ internal fun registerAuthoringOperations(registry: WorkspaceOperationRegistry, w
         }).also(completion::committed)
     }
 
+    register("source_split_curves", "Split a source artwork layer and its ArtMesh along one or more Bezier cut curves with independent left/right feathering, overlap, and local-preserving mesh rebuild.",
+        objectSchema(buildJsonObject {
+            put("state", string()); put("layer_id", string())
+            put("curves", WorkspaceResultSchema.array(buildJsonObject { put("type", "object") }))
+            put("names", WorkspaceResultSchema.array(string()))
+            put("sides", WorkspaceResultSchema.array(string()))
+            put("piece_ids", WorkspaceResultSchema.array(string()))
+            put("rebuild_mode", choices("local_rebuild", "clip_only", "full_rebuild"))
+        }, listOf("state", "layer_id", "curves", "names")), WorkspaceOperationKind.DOCUMENT) { request ->
+        val layerId = request.text("layer_id")
+        val state = request.text("state")
+        val completion = requireNotNull(kotlinx.coroutines.currentCoroutineContext()[WorkspaceJobCompletion])
+        val result = workspace.applyDocumentEdits(state, "Split layer $layerId",
+            listOf(WorkspaceDocumentOperation("source_split_curves", JsonObject(request - "state"))), MutationAuthor.AGENT)
+        WorkspaceOperationOutput(JsonObject(result.sourceResult())).also(completion::committed)
+    }
+
     val structureSchema = buildJsonObject {
         put("target", string())
         put("settings", buildJsonObject { put("type", "object"); put("additionalProperties", false)
