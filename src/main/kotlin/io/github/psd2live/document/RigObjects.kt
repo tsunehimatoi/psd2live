@@ -21,6 +21,7 @@ internal object RigObjects {
     private val HASH = Regex("[0-9a-f]{64}")
     private val held = ConcurrentHashMap<String, ByteArray>()
     private val folders = CopyOnWriteArrayList<Path>()
+    private val sources = CopyOnWriteArrayList<Pair<Any, (String) -> ByteArray?>>()
 
     /** Holds [bytes] and returns their hash. */
     fun put(bytes: ByteArray): String = sha256(bytes).also { held.putIfAbsent(it, bytes) }
@@ -36,11 +37,18 @@ internal object RigObjects {
             if (sha256(bytes) != hash) throw IOException("Rig object checksum mismatch: $hash")
             return bytes
         }
+        for ((_, reader) in sources) {
+            val bytes = reader(hash) ?: continue
+            if (sha256(bytes) != hash) throw IOException("Rig object checksum mismatch: $hash")
+            return bytes
+        }
         throw IOException("Rig object is missing: $hash")
     }
 
     fun has(hash: String): Boolean =
-        hash.matches(HASH) && (held.containsKey(hash) || folders.any { Files.isRegularFile(it.resolve("$hash.bin")) })
+        hash.matches(HASH) && (held.containsKey(hash) ||
+            folders.any { Files.isRegularFile(it.resolve("$hash.bin")) } ||
+            sources.any { it.second(hash) != null })
 
     /** Reads objects from [folder] too (an archive's or a working store's object folder). */
     fun addFolder(folder: Path) {
@@ -48,22 +56,40 @@ internal object RigObjects {
         if (normalized !in folders) folders.add(0, normalized)
     }
 
+    /** Registers a lazy on-demand byte source (e.g. an open v3 archive session) without extracting objects to disk. */
+    fun addSource(owner: Any, reader: (String) -> ByteArray?) {
+        sources.removeIf { it.first === owner }
+        sources.add(0, owner to reader)
+    }
+
+    /** Unregisters a lazy byte source when its owner closes. */
+    fun removeSource(owner: Any) {
+        sources.removeIf { it.first === owner }
+    }
+
     /**
      * Writes the objects [hashes] name into [folder], linking or copying those another folder has. Objects held in
      * memory that [folder] - a registered folder - now holds are let go.
      */
-    fun writeTo(folder: Path, hashes: Collection<String>) {
+    fun writeTo(folder: Path, hashes: Collection<String>, skipHashes: Set<String> = emptySet()) {
+        val needed = if (skipHashes.isEmpty()) hashes.toSet() else hashes.filterTo(LinkedHashSet()) { it !in skipHashes }
+        if (needed.isEmpty()) return
         Files.createDirectories(folder)
         val registered = folder.toAbsolutePath().normalize() in folders
-        for (hash in hashes.toSet()) {
+        for (hash in needed) {
             require(hash.matches(HASH)) { "Invalid rig object name" }
             val target = folder.resolve("$hash.bin")
             if (!Files.exists(target)) {
                 val bytes = held[hash]
                 if (bytes != null) Files.write(target, bytes) else {
                     val source = folders.map { it.resolve("$hash.bin") }.firstOrNull { it != target && Files.isRegularFile(it) }
-                        ?: throw IOException("Rig object is missing: $hash")
-                    try { Files.createLink(target, source) } catch (_: Exception) { Files.copy(source, target) }
+                    if (source != null) {
+                        try { Files.createLink(target, source) } catch (_: Exception) { Files.copy(source, target) }
+                    } else {
+                        val lazyBytes = sources.firstNotNullOfOrNull { it.second(hash) }
+                            ?: throw IOException("Rig object is missing: $hash")
+                        Files.write(target, lazyBytes)
+                    }
                 }
             }
             if (registered) held.remove(hash)
@@ -74,6 +100,7 @@ internal object RigObjects {
     fun clear() {
         held.clear()
         folders.clear()
+        sources.clear()
     }
 
     /** Every object hash a materialized rig [index] names. */

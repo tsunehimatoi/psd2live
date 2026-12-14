@@ -118,7 +118,12 @@ internal object ProjectFormatV3 {
 		val name: String
 		class Bytes(override val name: String, val data: ByteArray) : ArchiveSourceEntry
 		class FilePath(override val name: String, val path: Path) : ArchiveSourceEntry
-		class ZipCopy(override val name: String, val zip: ZipFile, val entryName: String) : ArchiveSourceEntry
+		class ZipCopy(
+			override val name: String,
+			val zip: ZipFile,
+			val entryName: String,
+			val sourceSession: V3ArchiveSession? = null,
+		) : ArchiveSourceEntry
 	}
 
 	/**
@@ -149,6 +154,7 @@ internal object ProjectFormatV3 {
 		val totalEntries = sorted.size.coerceAtLeast(1).toDouble()
 		try {
 			val digests = LinkedHashMap<String, ProjectArchive.Digest>(sorted.size)
+			val streamScratch = ByteArray(1 shl 18)
 			lateinit var manifestBytes: ByteArray
 			FileChannel.open(temporary, StandardOpenOption.WRITE).use { channel ->
 				val zip = ZipWriter(channel)
@@ -164,7 +170,7 @@ internal object ProjectFormatV3 {
 							lateinit var d: ProjectArchive.Digest
 							zip.stream(entry.name, ZipWriter.STORED, size) { out ->
 								d = Files.newInputStream(entry.path).use { input ->
-									measureStream(input, Channels.newOutputStream(out))
+									measureStream(input, Channels.newOutputStream(out), streamScratch)
 								}
 								d.crc
 							}
@@ -173,11 +179,30 @@ internal object ProjectFormatV3 {
 						is ArchiveSourceEntry.ZipCopy -> {
 							val ze = requireNotNull(entry.zip.getEntry(entry.entryName)) { "Missing source entry: ${entry.entryName}" }
 							val size = ze.size
-							if (size >= 0) {
+							val session = entry.sourceSession
+							val stored = if (session != null && !session.isClosed) session.storedIndex.locate(entry.entryName) else null
+							val knownSha = if (session != null) session.manifest.files[entry.entryName] else null
+							if (stored != null && knownSha != null && ze.crc >= 0L && stored.second == size) {
+								// Zero-copy transfer directly from source FileChannel to destination FileChannel.
+								zip.stream(entry.name, ZipWriter.STORED, size) { out ->
+									var pos = stored.first
+									var remaining = size
+									while (remaining > 0L) {
+										val transferred = session!!.channel.transferTo(pos, remaining, out)
+										if (transferred <= 0L) {
+											throw IllegalStateException("Unexpected EOF transferring ${entry.entryName}")
+										}
+										pos += transferred
+										remaining -= transferred
+									}
+									ze.crc
+								}
+								ProjectArchive.Digest(knownSha, ze.crc, size)
+							} else if (size >= 0) {
 								lateinit var d: ProjectArchive.Digest
 								zip.stream(entry.name, ZipWriter.STORED, size) { out ->
 									d = entry.zip.getInputStream(ze).use { input ->
-										measureStream(input, Channels.newOutputStream(out))
+										measureStream(input, Channels.newOutputStream(out), streamScratch)
 									}
 									d.crc
 								}
@@ -492,10 +517,10 @@ internal object ProjectFormatV3 {
 					name == ProjectEmbeddedPlugins.PLUGINS_INDEX ||
 					(name.startsWith(ProjectEmbeddedPlugins.PLUGINS_PREFIX) && name.endsWith(ProjectEmbeddedPlugins.PLUGIN_BLOB_EXTENSION))
 				) continue
-				entries += ArchiveSourceEntry.ZipCopy(name, zip, name)
+				entries += ArchiveSourceEntry.ZipCopy(name, zip, name, session)
 			}
 			for (blobPath in keptPluginBlobPaths.sorted()) {
-				entries += ArchiveSourceEntry.ZipCopy(blobPath, zip, blobPath)
+				entries += ArchiveSourceEntry.ZipCopy(blobPath, zip, blobPath, session)
 			}
 			if (keptDescriptors.isNotEmpty()) {
 				entries += ArchiveSourceEntry.Bytes(
@@ -558,14 +583,13 @@ internal object ProjectFormatV3 {
 
 	internal fun measureBytes(bytes: ByteArray): ProjectArchive.Digest {
 		val crc = CRC32().apply { update(bytes) }.value
-		val sha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+		val sha = PackFileV3.sha256Hex(bytes)
 		return ProjectArchive.Digest(sha, crc, bytes.size.toLong())
 	}
 
-	private fun measureStream(input: java.io.InputStream, output: java.io.OutputStream): ProjectArchive.Digest {
+	private fun measureStream(input: java.io.InputStream, output: java.io.OutputStream, buf: ByteArray = ByteArray(1 shl 16)): ProjectArchive.Digest {
 		val md = MessageDigest.getInstance("SHA-256")
 		val crc = CRC32()
-		val buf = ByteArray(1 shl 16)
 		var size = 0L
 		while (true) {
 			val n = input.read(buf)
@@ -605,7 +629,8 @@ internal object ProjectFormatV3 {
 internal class V3ArchiveSession private constructor(
 	val archivePath: Path,
 	internal val zipFile: ZipFile,
-	private val channel: FileChannel,
+	internal val channel: FileChannel,
+	internal val storedIndex: ZipStoredEntryIndex,
 	val manifest: ProjectManifestV3,
 	val refs: ProjectRefsState,
 	val nodeOrder: List<String>,
@@ -696,6 +721,16 @@ internal class V3ArchiveSession private constructor(
 		return MerkleTreeV3.readSnapshot(treeHash, objectStore)
 	}
 
+	/**
+	 * Lock-free exact-size read for `STORED` entries via positional `FileChannel.read` (`pread`),
+	 * falling back to synchronized `ZipFile` streaming only for compressed entries.
+	 */
+	fun readStoredOrEntryBytes(entryName: String): ByteArray? {
+		check(!closed) { "V3ArchiveSession is closed" }
+		storedIndex.readBytes(entryName)?.let { return it }
+		return readEntryBytes(entryName)
+	}
+
 	@Synchronized
 	fun readEntryBytes(entryName: String): ByteArray? {
 		check(!closed) { "V3ArchiveSession is closed" }
@@ -770,6 +805,7 @@ internal class V3ArchiveSession private constructor(
 	override fun close() {
 		if (closed) return
 		closed = true
+		io.github.psd2live.document.RigObjects.removeSource(this)
 		packReaders.forEach { runCatching { it.close() } }
 		runCatching { channel.close() }
 		runCatching { zipFile.close() }
@@ -812,17 +848,17 @@ internal class V3ArchiveSession private constructor(
 				val commits = ProjectFormatV3.decodeHistoryIndex(zip.getInputStream(indexEntry).use { it.readBytes() })
 
 				channel = FileChannel.open(normalized, StandardOpenOption.READ)
-				val storedOffsets = ZipStoredEntryLocator.locateStoredEntries(channel)
+				val storedIndex = ZipStoredEntryLocator.buildIndex(channel)
 
 				val packPairs = ArrayList<Pair<String, String>>()
 				val packEntries = entryNames.filter { it.startsWith(ProjectFormatV3.OBJECTS_PACK_PREFIX) && it.endsWith(".p2lp") }.sorted()
 				for (packName in packEntries) {
 					val idxName = packName.removeSuffix(".p2lp") + ".p2li"
 					packPairs += packName to idxName
-					readers += PackFileV3Reader.fromZip(zip, channel, storedOffsets, packName, idxName)
+					readers += PackFileV3Reader.fromZip(zip, channel, storedIndex, packName, idxName)
 				}
 
-				return V3ArchiveSession(normalized, zip, channel, manifest, refs, nodeOrder, commits, readers, packPairs)
+				return V3ArchiveSession(normalized, zip, channel, storedIndex, manifest, refs, nodeOrder, commits, readers, packPairs)
 			} catch (failure: Throwable) {
 				readers.forEach { runCatching { it.close() } }
 				runCatching { channel?.close() }

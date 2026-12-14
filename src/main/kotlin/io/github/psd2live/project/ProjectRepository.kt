@@ -3,6 +3,7 @@ package io.github.psd2live.project
 import io.github.psd2live.document.RigObjects
 import io.github.psd2live.history.WorkspaceHistoryState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -181,22 +182,32 @@ internal class ProjectRepository(
 					stagingStore.persistTasks(capture.projectId, capture.tasks)
 					staged(2)
 
-					// Original source
-					Files.createDirectories(root.resolve("source"))
+					// Original source (avoid redundant 25MB+ copy to staging dir when already on disk or in existing v3 archive)
 					val original = capture.originalSource
 					val sourceEntryName: String
+					val sourceArchiveEntry: ProjectFormatV3.ArchiveSourceEntry
 					if (original == null) {
+						Files.createDirectories(root.resolve("source"))
 						val source = capture.history.selections.single { it.node.parentId == null }.snapshot.source
 						sourceEntryName = "source/original.psd"
-						Files.write(root.resolve(sourceEntryName), io.github.psd2live.codec.psd.PsdWriter.write(source))
+						val stagedSource = root.resolve(sourceEntryName)
+						Files.write(stagedSource, io.github.psd2live.codec.psd.PsdWriter.write(source))
+						sourceArchiveEntry = ProjectFormatV3.ArchiveSourceEntry.FilePath(sourceEntryName, stagedSource)
 					} else {
 						require(Files.isRegularFile(original)) { "Original source is unavailable: $original" }
 						sourceEntryName = if (original.fileName.toString().endsWith(".cmo3", true)) "source/original.cmo3" else "source/original.psd"
-						ProjectArchive.copyKeepingTime(original, root.resolve(sourceEntryName))
-						capture.auxiliary[OwnedProjectSource.KEY]?.jsonObject?.get("sha256")?.jsonPrimitive?.content?.let { expected ->
-							require(ProjectArchive.Digests.of(sourceEntryName, root.resolve(sourceEntryName)).sha256 == expected) {
+						val expectedSha = capture.auxiliary[OwnedProjectSource.KEY]?.jsonObject?.get("sha256")?.jsonPrimitive?.content
+						if (expectedSha != null) {
+							require(ProjectArchive.Digests.of(sourceEntryName, original).sha256 == expectedSha) {
 								"Owned original source bytes no longer match their descriptor"
 							}
+						}
+						sourceArchiveEntry = if (canReuseSession && existingSession!!.hasEntry(sourceEntryName) &&
+							expectedSha != null && existingSession.manifest.files[sourceEntryName] == expectedSha
+						) {
+							ProjectFormatV3.ArchiveSourceEntry.ZipCopy(sourceEntryName, existingSession.zipFile, sourceEntryName, existingSession)
+						} else {
+							ProjectFormatV3.ArchiveSourceEntry.FilePath(sourceEntryName, original)
 						}
 					}
 
@@ -223,7 +234,7 @@ internal class ProjectRepository(
 					})
 					val uiBytes = ProjectArchive.json.encodeToString(kotlinx.serialization.json.JsonElement.serializer(), JsonObject(ui)).encodeToByteArray()
 					addEntry(ProjectFormatV3.ArchiveSourceEntry.Bytes("workspace.json", uiBytes))
-					addEntry(ProjectFormatV3.ArchiveSourceEntry.FilePath(sourceEntryName, root.resolve(sourceEntryName)))
+					addEntry(sourceArchiveEntry)
 					staged(3)
 
 					// Packfiles: incremental reuse or auto-repack
@@ -265,8 +276,8 @@ internal class ProjectRepository(
 						} else {
 							// Reuse existing packfiles verbatim (zero re-compression!)
 							for ((packName, idxName) in existingSession.packEntryPairs) {
-								addEntry(ProjectFormatV3.ArchiveSourceEntry.ZipCopy(packName, existingSession.zipFile, packName))
-								addEntry(ProjectFormatV3.ArchiveSourceEntry.ZipCopy(idxName, existingSession.zipFile, idxName))
+								addEntry(ProjectFormatV3.ArchiveSourceEntry.ZipCopy(packName, existingSession.zipFile, packName, existingSession))
+								addEntry(ProjectFormatV3.ArchiveSourceEntry.ZipCopy(idxName, existingSession.zipFile, idxName, existingSession))
 							}
 							if (pending.isNotEmpty()) {
 								val delta = PackFileV3Writer.write(pending, compressionLevel = ZstdFrameCodec.LEVEL_INCREMENTAL)
@@ -305,7 +316,7 @@ internal class ProjectRepository(
 					}
 					if (canReuseSession) {
 						for (assetEntry in existingSession!!.listEntriesWithPrefix("assets/")) {
-							addEntry(ProjectFormatV3.ArchiveSourceEntry.ZipCopy(assetEntry, existingSession.zipFile, assetEntry))
+							addEntry(ProjectFormatV3.ArchiveSourceEntry.ZipCopy(assetEntry, existingSession.zipFile, assetEntry, existingSession))
 						}
 					}
 
@@ -327,13 +338,19 @@ internal class ProjectRepository(
 					}
 
 					// Rig objects & materialized rigs
-					if (newRigObjectHashes.isNotEmpty()) {
-						RigObjects.writeTo(root.resolve(ProjectFormatV2.RIG_OBJECTS), newRigObjectHashes)
-					}
+					val existingRigObjectHashes = HashSet<String>()
 					if (canReuseSession) {
-						for (rigEntry in existingSession!!.listEntriesWithPrefix("${ProjectFormatV2.RIG_OBJECTS}/")) {
-							addEntry(ProjectFormatV3.ArchiveSourceEntry.ZipCopy(rigEntry, existingSession.zipFile, rigEntry))
+						val prefix = "${ProjectFormatV2.RIG_OBJECTS}/"
+						for (rigEntry in existingSession!!.listEntriesWithPrefix(prefix)) {
+							addEntry(ProjectFormatV3.ArchiveSourceEntry.ZipCopy(rigEntry, existingSession.zipFile, rigEntry, existingSession))
+							val fileName = rigEntry.removePrefix(prefix)
+							if (fileName.endsWith(".bin") && '/' !in fileName) {
+								existingRigObjectHashes.add(fileName.removeSuffix(".bin"))
+							}
 						}
+					}
+					if (newRigObjectHashes.isNotEmpty()) {
+						RigObjects.writeTo(root.resolve(ProjectFormatV2.RIG_OBJECTS), newRigObjectHashes, existingRigObjectHashes)
 					}
 					// Only invoke MaterializedRigStore for loaded selections (avoid forcing lazy history loads!)
 					val loadedSelections = capture.history.selections.filter { it.isLoaded }
@@ -342,7 +359,7 @@ internal class ProjectRepository(
 							headNodeId = capture.history.headNodeId,
 							selections = loadedSelections,
 						)
-						MaterializedRigStore.write(root, loadedState, emptyMap())
+						MaterializedRigStore.write(root, loadedState, emptyMap(), skipObjectHashes = existingRigObjectHashes)
 					}
 					val rigDir = root.resolve(MaterializedRigStore.FOLDER)
 					if (Files.isDirectory(rigDir)) {
@@ -385,7 +402,7 @@ internal class ProjectRepository(
 											effectiveEntryPath = candidateEntryPath
 										}
 										sourceSession != null && sourceSession.hasEntry(candidateEntryPath) -> {
-											addEntry(ProjectFormatV3.ArchiveSourceEntry.ZipCopy(candidateEntryPath, sourceSession.zipFile, candidateEntryPath))
+											addEntry(ProjectFormatV3.ArchiveSourceEntry.ZipCopy(candidateEntryPath, sourceSession.zipFile, candidateEntryPath, sourceSession))
 											effectiveEntryPath = candidateEntryPath
 										}
 										resolved.packagePath != null && Files.isRegularFile(resolved.packagePath) -> {
@@ -689,55 +706,55 @@ internal class ProjectRepository(
 				val projectDir = store.projectRoot(id)
 
 				// Extract ONLY source (streamed directly into OwnedProjectSource — single disk write, no duplicate copy),
-				// lightweight auxiliary metadata, optional head cache, and optional rig/ dir.
-				// Never extract packfiles, raster assets, or embedded plugin blobs on open!
+				// lightweight auxiliary metadata, and optional head cache.
+				// Never extract packfiles, raster assets, rig/ objects, or embedded plugin blobs on open!
 				val (sourceEntry, sourceFormat) = when {
 					v3.hasEntry("source/original.cmo3") -> "source/original.cmo3" to "cmo3"
 					v3.hasEntry("source/original.psd") -> "source/original.psd" to "psd"
 					else -> throw IllegalArgumentException("Project has no original source")
 				}
-				val owned = v3.zipFile.getInputStream(v3.zipFile.getEntry(sourceEntry)).use { input ->
-					OwnedProjectSource.captureStream(store.root, sourceFormat, input)
-				}
-				val sourceFile = owned.path
-				progress.report(ProjectStage.EXTRACTING, 0.5)
+				// Adopt materialized rigs & rig objects directly from the open v3 session (zero temp file writes!).
+				MaterializedRigStore.adoptFromV3(v3)
 
-				// Extract lightweight auxiliary metadata (streamed directly to disk)
-				for (auxEntry in v3.listEntriesWithPrefix("auxiliary/")) {
-					val rel = auxEntry.removePrefix("auxiliary/")
-					val dst = projectDir.resolve(rel).normalize()
-					require(dst.startsWith(projectDir)) { "Auxiliary entry escapes project" }
-					v3.copyEntryToFile(auxEntry, dst)
-				}
-
-				// Extract optional head cache & rig objects if present (streamed directly to disk)
-				for (prefix in listOf("${ProjectHeadCache.FOLDER}/", "${MaterializedRigStore.FOLDER}/")) {
-					for (entryName in v3.listEntriesWithPrefix(prefix)) {
+				// Overlap disk extraction (source + auxiliary + head cache) with CPU-heavy HEAD raster decoding!
+				val extractionJob = async(Dispatchers.IO) {
+					val owned = v3.zipFile.getInputStream(v3.zipFile.getEntry(sourceEntry)).use { input ->
+						OwnedProjectSource.captureStream(store.root, sourceFormat, input)
+					}
+					for (auxEntry in v3.listEntriesWithPrefix("auxiliary/")) {
+						val rel = auxEntry.removePrefix("auxiliary/")
+						val dst = projectDir.resolve(rel).normalize()
+						require(dst.startsWith(projectDir)) { "Auxiliary entry escapes project" }
+						v3.copyEntryToFile(auxEntry, dst)
+					}
+					for (entryName in v3.listEntriesWithPrefix("${ProjectHeadCache.FOLDER}/")) {
 						val dst = root.resolve(entryName).normalize()
 						require(dst.startsWith(root)) { "Entry escapes project root: $entryName" }
 						v3.copyEntryToFile(entryName, dst)
 					}
+					owned
 				}
+
+				progress.report(ProjectStage.EXTRACTING, 0.5)
+
+				// Load history lazily (only HEAD snapshot + its rasters are decoded on open, lock-free via FileChannel!)
+				val tree = store.loadHistoryFromV3(id, v3)
+				val owned = extractionJob.await()
+				val sourceFile = owned.path
 				progress.report(ProjectStage.EXTRACTING, 1.0)
 				progress.report(ProjectStage.READING, 0.0)
-
-				// Adopt materialized rigs & rig objects before loading HEAD
-				MaterializedRigStore.adopt(root)
-
-				// Load history lazily (only HEAD snapshot is decoded on open!)
-				val tree = store.loadHistoryFromV3(id, v3)
 				progress.report(ProjectStage.READING, 0.6)
 
 				// Seed optional head cache (non-authoritative)
 				ProjectHeadCache.seed(root, ProjectHeadCache.Key(tree.head().node.revisionId))
 
-				val uiBytes = requireNotNull(v3.readEntryBytes("workspace.json")) { "Missing workspace.json" }
+				val uiBytes = requireNotNull(v3.readStoredOrEntryBytes("workspace.json")) { "Missing workspace.json" }
 				val ui = json.parseToJsonElement(uiBytes.decodeToString()).jsonObject.toMutableMap()
 				ui["logEntries"] = JsonArray(ui["logEntries"]?.jsonArray.orEmpty().map { entry ->
 					val log = entry.jsonObject.toMutableMap()
 					log.remove("imagePath")?.jsonPrimitive?.content?.let { name ->
 						require(!Path.of(name).isAbsolute && !name.contains("..")) { "Invalid log image reference" }
-						val imgBytes = requireNotNull(v3.readEntryBytes(name)) { "Missing log image: $name" }
+						val imgBytes = requireNotNull(v3.readStoredOrEntryBytes(name)) { "Missing log image: $name" }
 						log["image"] = JsonPrimitive(java.util.Base64.getEncoder().encodeToString(imgBytes))
 					}
 					JsonObject(log)

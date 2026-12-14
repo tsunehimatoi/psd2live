@@ -15,9 +15,22 @@ internal object PngRgbaDecoder {
 	/** Ancillary chunks that do not change the decoded pixels. */
 	private val IGNORED = setOf("tEXt", "zTXt", "iTXt", "tIME", "pHYs", "bKGD", "sRGB", "sPLT", "hIST")
 
-	fun decode(png: ByteArray, expectedWidth: Int, expectedHeight: Int): ByteArray? {
+	fun decode(png: ByteArray, expectedWidth: Int, expectedHeight: Int): ByteArray? =
+		decodeInternal(png, expectedWidth, expectedHeight, null)
+
+	/**
+	 * Decodes [png] straight to RGBA bytes while streaming each freshly-unfiltered scanline into [digest]
+	 * while it is still hot in L1 cache, avoiding a second full-image DRAM pass for SHA-256 verification.
+	 */
+	fun decodeWithDigest(png: ByteArray, expectedWidth: Int, expectedHeight: Int, digest: java.security.MessageDigest): ByteArray? {
+		digest.reset()
+		return decodeInternal(png, expectedWidth, expectedHeight, digest)
+	}
+
+	private fun decodeInternal(png: ByteArray, expectedWidth: Int, expectedHeight: Int, digest: java.security.MessageDigest?): ByteArray? {
+		if (png.size < 8 + 25) return null
+		for (i in 0 until 8) if (png[i] != SIGNATURE[i]) return null
 		val buffer = ByteBuffer.wrap(png)
-		if (png.size < 8 + 25 || !png.copyOfRange(0, 8).contentEquals(SIGNATURE)) return null
 		buffer.position(8)
 		var width = 0; var height = 0; var channels = 0
 		val idat = ArrayList<IntArray>()
@@ -26,11 +39,13 @@ internal object PngRgbaDecoder {
 			if (buffer.remaining() < 12) return null
 			val length = buffer.int
 			if (length < 0 || length > buffer.remaining() - 8) return null
-			val type = String(png, buffer.position(), 4, Charsets.ISO_8859_1)
-			val data = buffer.position() + 4
+			val typePos = buffer.position()
+			val data = typePos + 4
 			buffer.position(data + length + 4)
 			if (first) {
-				if (type != "IHDR" || length != 13) return null
+				if (length != 13 || png[typePos] != 'I'.code.toByte() || png[typePos + 1] != 'H'.code.toByte() ||
+					png[typePos + 2] != 'D'.code.toByte() || png[typePos + 3] != 'R'.code.toByte()
+				) return null
 				first = false
 				val header = ByteBuffer.wrap(png, data, 13)
 				width = header.int; height = header.int
@@ -41,19 +56,141 @@ internal object PngRgbaDecoder {
 				if (width != expectedWidth || height != expectedHeight || width <= 0 || height <= 0) return null
 				continue
 			}
-			when (type) {
-				"IDAT" -> idat.add(intArrayOf(data, length))
-				"IEND" -> break
-				in IGNORED -> {}
+			val b0 = png[typePos]; val b1 = png[typePos + 1]; val b2 = png[typePos + 2]; val b3 = png[typePos + 3]
+			when {
+				b0 == 'I'.code.toByte() && b1 == 'D'.code.toByte() && b2 == 'A'.code.toByte() && b3 == 'T'.code.toByte() ->
+					idat.add(intArrayOf(data, length))
+				b0 == 'I'.code.toByte() && b1 == 'E'.code.toByte() && b2 == 'N'.code.toByte() && b3 == 'D'.code.toByte() ->
+					break
+				String(png, typePos, 4, Charsets.ISO_8859_1) in IGNORED -> {}
 				else -> return null
 			}
 		}
 		if (idat.isEmpty()) return null
-		return inflate(png, idat, width, height, channels)
+		return if (channels == 4) inflateRgba(png, idat, width, height, digest) else inflateRgb(png, idat, width, height, digest)
 	}
 
-	private fun inflate(png: ByteArray, idat: List<IntArray>, width: Int, height: Int, channels: Int): ByteArray? {
-		val stride = Math.multiplyExact(width, channels)
+	/**
+	 * Fast path for 8-bit RGBA PNGs: inflates in 64 KB chunks (minimizing JNI calls) and unfilters each
+	 * scanline directly in-place inside the output buffer (zero intermediate row copies).
+	 */
+	private fun inflateRgba(png: ByteArray, idat: List<IntArray>, width: Int, height: Int, digest: java.security.MessageDigest?): ByteArray? {
+		val stride = Math.multiplyExact(width, 4)
+		val out = ByteArray(Math.multiplyExact(stride, height))
+		val chunkBuf = ByteArray(65_536)
+		var bufPos = 0
+		var bufEnd = 0
+		var idatIndex = 0
+		val inflater = Inflater()
+		try {
+			fun refill(): Boolean {
+				bufPos = 0
+				bufEnd = 0
+				while (bufEnd == 0) {
+					val n = inflater.inflate(chunkBuf, 0, chunkBuf.size)
+					if (n > 0) {
+						bufEnd = n
+						return true
+					}
+					if (inflater.finished() || inflater.needsDictionary()) return false
+					if (inflater.needsInput()) {
+						if (idatIndex == idat.size) return false
+						val seg = idat[idatIndex++]
+						inflater.setInput(png, seg[0], seg[1])
+					}
+				}
+				return true
+			}
+
+			for (y in 0 until height) {
+				if (bufPos >= bufEnd && !refill()) return null
+				val filterType = chunkBuf[bufPos++].toInt() and 0xFF
+				val rowStart = y * stride
+				var filled = 0
+				while (filled < stride) {
+					if (bufPos >= bufEnd && !refill()) return null
+					val take = minOf(stride - filled, bufEnd - bufPos)
+					System.arraycopy(chunkBuf, bufPos, out, rowStart + filled, take)
+					bufPos += take
+					filled += take
+				}
+				if (!unfilterRgbaInPlace(out, rowStart, stride, filterType, hasPrev = y > 0)) return null
+				digest?.update(out, rowStart, stride)
+			}
+			return out
+		} catch (_: DataFormatException) {
+			return null
+		} finally {
+			inflater.end()
+		}
+	}
+
+	private fun unfilterRgbaInPlace(out: ByteArray, rowStart: Int, stride: Int, filterType: Int, hasPrev: Boolean): Boolean {
+		val rowEnd = rowStart + stride
+		when (filterType) {
+			0 -> {}
+			1 -> {
+				for (i in rowStart + 4 until rowEnd) {
+					out[i] = (out[i] + out[i - 4]).toByte()
+				}
+			}
+			2 -> {
+				if (hasPrev) {
+					val prevStart = rowStart - stride
+					for (i in 0 until stride) {
+						out[rowStart + i] = (out[rowStart + i] + out[prevStart + i]).toByte()
+					}
+				}
+			}
+			3 -> {
+				if (hasPrev) {
+					val prevStart = rowStart - stride
+					val firstEnd = minOf(4, stride)
+					for (i in 0 until firstEnd) {
+						out[rowStart + i] = (out[rowStart + i] + ((out[prevStart + i].toInt() and 0xFF) ushr 1)).toByte()
+					}
+					for (i in 4 until stride) {
+						val a = out[rowStart + i - 4].toInt() and 0xFF
+						val b = out[prevStart + i].toInt() and 0xFF
+						out[rowStart + i] = (out[rowStart + i] + ((a + b) ushr 1)).toByte()
+					}
+				} else {
+					for (i in rowStart + 4 until rowEnd) {
+						out[i] = (out[i] + ((out[i - 4].toInt() and 0xFF) ushr 1)).toByte()
+					}
+				}
+			}
+			4 -> {
+				if (hasPrev) {
+					val prevStart = rowStart - stride
+					val firstEnd = minOf(4, stride)
+					for (i in 0 until firstEnd) {
+						out[rowStart + i] = (out[rowStart + i] + out[prevStart + i]).toByte()
+					}
+					for (i in 4 until stride) {
+						val a = out[rowStart + i - 4].toInt() and 0xFF
+						val b = out[prevStart + i].toInt() and 0xFF
+						val c = out[prevStart + i - 4].toInt() and 0xFF
+						val p = a + b - c
+						val pa = if (p >= a) p - a else a - p
+						val pb = if (p >= b) p - b else b - p
+						val pc = if (p >= c) p - c else c - p
+						val pred = if (pa <= pb && pa <= pc) a else if (pb <= pc) b else c
+						out[rowStart + i] = (out[rowStart + i] + pred).toByte()
+					}
+				} else {
+					for (i in rowStart + 4 until rowEnd) {
+						out[i] = (out[i] + out[i - 4]).toByte()
+					}
+				}
+			}
+			else -> return false
+		}
+		return true
+	}
+
+	private fun inflateRgb(png: ByteArray, idat: List<IntArray>, width: Int, height: Int, digest: java.security.MessageDigest?): ByteArray? {
+		val stride = Math.multiplyExact(width, 3)
 		val out = ByteArray(Math.multiplyExact(Math.multiplyExact(width, height), 4))
 		var row = ByteArray(stride + 1)
 		var previous = ByteArray(stride + 1)
@@ -69,21 +206,20 @@ internal object PngRgbaDecoder {
 						if (inflater.finished() || inflater.needsDictionary()) return null
 						if (inflater.needsInput()) {
 							if (chunk == idat.size) return null
-							val (offset, length) = idat[chunk++].let { it[0] to it[1] }
-							inflater.setInput(png, offset, length)
+							val seg = idat[chunk++]
+							inflater.setInput(png, seg[0], seg[1])
 						}
 					}
 				}
-				if (!unfilter(row, previous, channels)) return null
-				var o = y * width * 4
-				if (channels == 4) System.arraycopy(row, 1, out, o, stride)
-				else {
-					var i = 1
-					for (x in 0 until width) {
-						out[o] = row[i]; out[o + 1] = row[i + 1]; out[o + 2] = row[i + 2]; out[o + 3] = -1
-						o += 4; i += 3
-					}
+				if (!unfilter(row, previous, 3)) return null
+				val rowStart = y * width * 4
+				var o = rowStart
+				var i = 1
+				for (x in 0 until width) {
+					out[o] = row[i]; out[o + 1] = row[i + 1]; out[o + 2] = row[i + 2]; out[o + 3] = -1
+					o += 4; i += 3
 				}
+				digest?.update(out, rowStart, width * 4)
 				val swap = previous; previous = row; row = swap
 			}
 			return out

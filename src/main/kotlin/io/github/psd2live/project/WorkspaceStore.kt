@@ -1273,7 +1273,12 @@ internal class WorkspaceStore(
         val existing = rasterSource?.projectRoot(project.fileName.toString())?.resolve("blobs/$name")
         if (existing != null && linkRaster(existing, path)) { stored.add(path); return hash }
         val image = RasterImages.rasterImage(width, height, rgba)
-        val bytes = ByteArrayOutputStream().use { out -> javax.imageio.ImageIO.write(image, "png", out); out.toByteArray() }
+        val bytes = ByteArrayOutputStream().use { out ->
+            javax.imageio.stream.MemoryCacheImageOutputStream(out).use { stream ->
+                javax.imageio.ImageIO.write(image, "png", stream)
+            }
+            out.toByteArray()
+        }
         writeImmutable(path, bytes)
 		stored.add(path)
 		return hash
@@ -1311,11 +1316,14 @@ internal class WorkspaceStore(
 		val png = project.resolve("blobs/$pngName")
         val pngBytes: ByteArray? = when {
             Files.isRegularFile(png) -> Files.readAllBytes(png)
-            else -> v3Session?.readEntryBytes("assets/$pngName")
+            else -> v3Session?.readStoredOrEntryBytes("assets/$pngName")
         }
         if (pngBytes != null) {
-            // The store's own RGBA PNGs decode directly; anything else, or a result that does not match, through ImageIO.
-            PngRgbaDecoder.decode(pngBytes, width, height)?.let { bytes -> if (sha256(bytes) == hash) return verifiedRaster(bytes, hash) }
+            // The store's own RGBA PNGs decode directly with L1-cache streaming SHA-256; anything else falls back to ImageIO.
+            val md = PackFileV3.threadLocalSha256()
+            PngRgbaDecoder.decodeWithDigest(pngBytes, width, height, md)?.let { bytes ->
+                if (java.util.HexFormat.of().formatHex(md.digest()) == hash) return verifiedRaster(bytes, hash)
+            }
             val image = javax.imageio.ImageIO.read(javax.imageio.stream.MemoryCacheImageInputStream(java.io.ByteArrayInputStream(pngBytes))) ?: error("Invalid PNG: $hash")
             require(image.width == width && image.height == height) { "Raster dimensions mismatch" }
             val bytes = rgbaOf(image)
@@ -1326,7 +1334,7 @@ internal class WorkspaceStore(
         val file = project.resolve("blobs/$gzName")
         val gzBytes: ByteArray? = when {
             Files.isRegularFile(file) -> Files.readAllBytes(file)
-            else -> v3Session?.readEntryBytes("assets/$gzName")
+            else -> v3Session?.readStoredOrEntryBytes("assets/$gzName")
         }
 		require(gzBytes != null) { "Stored raster blob is missing: $hash" }
 		val rgba = GZIPInputStream(java.io.ByteArrayInputStream(gzBytes)).use { input -> input.readNBytes(expected + 1) }
@@ -1346,13 +1354,19 @@ internal class WorkspaceStore(
 		for (snapshot in snapshots) for ((hash, width, height) in rasterRefs(snapshot)) if (hash !in loaded) blobs.getOrPut(hash) { Blob(hash, width, height) }
 		if (blobs.isEmpty()) return emptyMap()
 		val largest = blobs.values.maxOf { it.width.toLong() * it.height * 4 }
-		val threads = minOf(Runtime.getRuntime().availableProcessors().toLong(), 8L, blobs.size.toLong(),
-			Runtime.getRuntime().maxMemory() / 4 / maxOf(1L, largest * 2)).toInt().coerceAtLeast(1)
+		val threads = minOf(Runtime.getRuntime().availableProcessors().toLong(), 16L, blobs.size.toLong(),
+			Runtime.getRuntime().maxMemory() / 3 / maxOf(1L, largest * 2)).toInt().coerceAtLeast(1)
 		if (threads == 1) return blobs.mapValues { (_, blob) -> loadRaster(project, blob.hash, blob.width, blob.height) }
+		// Schedule largest rasters first (LPT) so one huge upscaled layer doesn't trail at the end on a single core.
+		val orderedBlobs = blobs.values.sortedByDescending { it.width.toLong() * it.height }
 		val pool = java.util.concurrent.Executors.newFixedThreadPool(threads) { task -> Thread(task, "psd2live-raster-load").apply { isDaemon = true } }
 		try {
-			val futures = blobs.mapValues { (_, blob) -> pool.submit<ByteArray> { loadRaster(project, blob.hash, blob.width, blob.height) } }
-			return futures.mapValues { (_, future) ->
+			val futures = LinkedHashMap<String, java.util.concurrent.Future<ByteArray>>(orderedBlobs.size)
+			for (blob in orderedBlobs) {
+				futures[blob.hash] = pool.submit<ByteArray> { loadRaster(project, blob.hash, blob.width, blob.height) }
+			}
+			return blobs.keys.associateWith { hash ->
+				val future = futures.getValue(hash)
 				try { future.get() } catch (failure: java.util.concurrent.ExecutionException) {
 					futures.values.forEach { it.cancel(true) }
 					throw failure.cause ?: failure
@@ -1516,8 +1530,7 @@ internal class WorkspaceStore(
 
 	private fun fileKey(value: String): String = sha256(value.encodeToByteArray())
 
-	private fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
-		.digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+	private fun sha256(bytes: ByteArray): String = PackFileV3.sha256Hex(bytes)
 
 	private fun kotlinx.serialization.json.JsonObjectBuilder.putBounds(
 		name: String,

@@ -100,8 +100,38 @@ internal object MaterializedRigStore {
         }
     }
 
+    /**
+     * Adopts rig objects and authored revisions directly from an open [V3ArchiveSession] without
+     * extracting hundreds of `rig/` files to a temporary directory on open.
+     */
+    fun adoptFromV3(session: V3ArchiveSession) {
+        RigObjects.addSource(session) { hash ->
+            if (session.isClosed) null else session.readStoredOrEntryBytes("${ProjectFormatV2.RIG_OBJECTS}/$hash.bin")
+        }
+        if (!enabled) return
+        val prefix = "$FOLDER/revisions/"
+        try {
+            for (entryName in session.listEntriesWithPrefix(prefix)) {
+                val fileName = entryName.removePrefix(prefix)
+                if ('/' in fileName || !fileName.endsWith(".json")) continue
+                val revision = fileName.removeSuffix(".json")
+                if (!revision.matches(SAFE_NAME)) continue
+                val bytes = session.readStoredOrEntryBytes(entryName) ?: continue
+                val index = json.parseToJsonElement(bytes.decodeToString()).jsonObject
+                synchronized(stored) { stored[revision] = Stored(index) }
+            }
+        } catch (failure: Exception) {
+            logger.log(System.Logger.Level.WARNING, "Stored authored rigs not read from v3 session", failure)
+        }
+    }
+
     /** Writes into [root] the rig objects [history]'s checkpoints name and eligible authored revisions. */
-    fun write(root: Path, history: WorkspaceHistoryState<WorkspaceDocument>, staged: Map<String, JsonObject> = emptyMap()) {
+    fun write(
+        root: Path,
+        history: WorkspaceHistoryState<WorkspaceDocument>,
+        staged: Map<String, JsonObject> = emptyMap(),
+        skipObjectHashes: Set<String> = emptySet(),
+    ) {
         val objects = root.resolve(ProjectFormatV2.RIG_OBJECTS)
         fun index(selection: io.github.psd2live.history.WorkspaceHistorySelection<WorkspaceDocument>) =
             if (selection.isLoaded) null else staged[WorkspaceStore.snapshotKey(selection.node.snapshotHash)]
@@ -110,7 +140,7 @@ internal object MaterializedRigStore {
                 ?: RigObjects.checkpointHashes(selection.snapshot.rigEdits.authoringJournal)
         }
         val required = checkpoints.flatten()
-        if (required.isNotEmpty()) RigObjects.writeTo(objects, required)
+        if (required.isNotEmpty()) RigObjects.writeTo(objects, required, skipObjectHashes)
         if (!enabled) return
         val parents = history.selections.mapNotNullTo(HashSet()) { it.node.parentId }
         val written = HashSet<String>()
@@ -120,7 +150,7 @@ internal object MaterializedRigStore {
             if (!revision.matches(SAFE_NAME) || !written.add(revision)) continue
             try {
                 val index = synchronized(stored) { stored[revision] }?.index ?: liveIndex(revision) ?: continue
-                RigObjects.writeTo(objects, RigObjects.materializedHashes(index))
+                RigObjects.writeTo(objects, RigObjects.materializedHashes(index), skipObjectHashes)
                 Files.createDirectories(root.resolve("$FOLDER/revisions"))
                 Files.writeString(root.resolve("$FOLDER/revisions/$revision.json"), index.toString())
             } catch (failure: Exception) {

@@ -257,14 +257,18 @@ internal object PackFileV3 {
 	const val DEFAULT_FRAME_TARGET_BYTES = 512 * 1024
 	const val REPACK_FRAME_TARGET_BYTES = 2 * 1024 * 1024
 
+	private val sha256Local = ThreadLocal.withInitial { MessageDigest.getInstance("SHA-256") }
+
+	internal fun threadLocalSha256(): MessageDigest = sha256Local.get().apply { reset() }
+
 	fun sha256Hex(bytes: ByteArray): String =
-		HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+		HexFormat.of().formatHex(sha256Bytes(bytes))
 
 	fun sha256Bytes(bytes: ByteArray): ByteArray =
-		MessageDigest.getInstance("SHA-256").digest(bytes)
+		sha256Local.get().apply { reset() }.digest(bytes)
 
 	fun sha256Bytes(bytes: ByteArray, offset: Int, length: Int): ByteArray =
-		MessageDigest.getInstance("SHA-256").apply { update(bytes, offset, length) }.digest()
+		sha256Local.get().apply { reset(); update(bytes, offset, length) }.digest()
 
 	fun hexToBytes(hex: String): ByteArray {
 		require(hex.length == 64) { "Expected 64-char SHA-256 hex, got length ${hex.length}" }
@@ -317,45 +321,27 @@ internal object PackFileV3Writer {
 		// Reserve 20-byte header: magic(4) + version(2) + flags(2) + frameCount(4) + frameTableOffset(8)
 		packOut.write(ByteArray(20))
 
-		val frames = ArrayList<FrameMeta>()
+		val rawFrames = ArrayList<ByteArray>()
 		val indexRecords = ArrayList<IndexRecord>(sorted.size)
 		val frameBuf = ByteArrayOutputStream()
-		val frameHeaderBytes = ByteArray(13)
-		val frameHeaderBuf = ByteBuffer.wrap(frameHeaderBytes).order(ByteOrder.BIG_ENDIAN)
 		val recHeaderBytes = ByteArray(6)
 		val recHeaderBuf = ByteBuffer.wrap(recHeaderBytes).order(ByteOrder.BIG_ENDIAN)
 		var totalUncompressed = 0L
-		var usesZstd = false
-		var usesDeflate = false
 
-		fun flushFrame() {
+		fun flushRawFrame() {
 			if (frameBuf.size() == 0) return
 			val raw = frameBuf.toByteArray()
 			frameBuf.reset()
 			totalUncompressed += raw.size
-			val (codec, compressed) = ZstdFrameCodec.compress(raw, compressionLevel, forceDeflate)
-			when (codec) {
-				PackFrameCodec.ZSTD -> usesZstd = true
-				PackFrameCodec.DEFLATE -> usesDeflate = true
-				PackFrameCodec.RAW -> Unit
-			}
-			val frameOffset = packOut.size().toLong()
-			frameHeaderBuf.clear()
-			frameHeaderBuf.put(codec.code)
-			frameHeaderBuf.putInt(raw.size)
-			frameHeaderBuf.putInt(compressed.size)
-			frameHeaderBuf.putInt(PackFileV3.crc32(raw))
-			packOut.write(frameHeaderBytes)
-			packOut.write(compressed)
-			frames += FrameMeta(frameOffset, 13 + compressed.size, raw.size)
+			rawFrames += raw
 		}
 
 		for (obj in sorted) {
 			val recordSize = 6 + obj.bytes.size
 			if (frameBuf.size() > 0 && frameBuf.size() + recordSize > frameTargetBytes) {
-				flushFrame()
+				flushRawFrame()
 			}
-			val frameIndex = frames.size
+			val frameIndex = rawFrames.size
 			val offsetInFrame = frameBuf.size()
 			recHeaderBuf.clear()
 			recHeaderBuf.put(obj.type.code)
@@ -373,7 +359,40 @@ internal object PackFileV3Writer {
 				encoding = obj.encoding,
 			)
 		}
-		flushFrame()
+		flushRawFrame()
+
+		class CompressedFrame(val rawSize: Int, val crc: Int, val codec: PackFrameCodec, val data: ByteArray)
+		fun compressOne(raw: ByteArray): CompressedFrame {
+			val (codec, compressed) = ZstdFrameCodec.compress(raw, compressionLevel, forceDeflate)
+			return CompressedFrame(raw.size, PackFileV3.crc32(raw), codec, compressed)
+		}
+		val compressedFrames = if (rawFrames.size > 1) {
+			rawFrames.parallelStream().map(::compressOne).toList()
+		} else {
+			rawFrames.map(::compressOne)
+		}
+
+		val frames = ArrayList<FrameMeta>(compressedFrames.size)
+		val frameHeaderBytes = ByteArray(13)
+		val frameHeaderBuf = ByteBuffer.wrap(frameHeaderBytes).order(ByteOrder.BIG_ENDIAN)
+		var usesZstd = false
+		var usesDeflate = false
+		for (cf in compressedFrames) {
+			when (cf.codec) {
+				PackFrameCodec.ZSTD -> usesZstd = true
+				PackFrameCodec.DEFLATE -> usesDeflate = true
+				PackFrameCodec.RAW -> Unit
+			}
+			val frameOffset = packOut.size().toLong()
+			frameHeaderBuf.clear()
+			frameHeaderBuf.put(cf.codec.code)
+			frameHeaderBuf.putInt(cf.rawSize)
+			frameHeaderBuf.putInt(cf.data.size)
+			frameHeaderBuf.putInt(cf.crc)
+			packOut.write(frameHeaderBytes)
+			packOut.write(cf.data)
+			frames += FrameMeta(frameOffset, 13 + cf.data.size, cf.rawSize)
+		}
 
 		val frameTableOffset = packOut.size().toLong()
 		val tableBuf = ByteBuffer.allocate(frames.size * 16 + 16).order(ByteOrder.BIG_ENDIAN)
@@ -578,6 +597,44 @@ internal class FileSliceRandomAccess(
 }
 
 /**
+ * Lazy index of `STORED` ZIP entries built from a single sequential Central Directory read.
+ * Avoids N random local-header `pread` syscalls on archive open; resolves each entry's exact
+ * `(dataOffset, size)` on first access and caches it lock-free in a [java.util.concurrent.ConcurrentHashMap].
+ */
+internal class ZipStoredEntryIndex(
+	private val channel: FileChannel,
+	private val localHeaders: Map<String, Pair<Long, Long>>,
+) {
+	private val resolved = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Long>>()
+	internal val entryNames: Set<String> get() = localHeaders.keys
+
+	/** Returns `(dataOffset, size)` for [entryName], or null if it is not a `STORED` entry. */
+	fun locate(entryName: String): Pair<Long, Long>? {
+		resolved[entryName]?.let { return it }
+		val (localOffset, uncompSize) = localHeaders[entryName] ?: return null
+		val localHdr = ByteArray(30)
+		ZipStoredEntryLocator.readFully(channel, localOffset, localHdr)
+		val lh = ByteBuffer.wrap(localHdr).order(ByteOrder.LITTLE_ENDIAN)
+		if (lh.int != 0x04034b50) return null
+		lh.position(26)
+		val lNameLen = lh.short.toInt() and 0xFFFF
+		val lExtraLen = lh.short.toInt() and 0xFFFF
+		val pair = (localOffset + 30L + lNameLen + lExtraLen) to uncompSize
+		resolved.putIfAbsent(entryName, pair)
+		return pair
+	}
+
+	/** Lock-free exact-size read of a `STORED` entry via positional `FileChannel.read` (`pread`). */
+	fun readBytes(entryName: String): ByteArray? {
+		val (dataOffset, size) = locate(entryName) ?: return null
+		if (size > Int.MAX_VALUE.toLong()) return null
+		val out = ByteArray(size.toInt())
+		ZipStoredEntryLocator.readFully(channel, dataOffset, out)
+		return out
+	}
+}
+
+/**
  * Locates the exact byte offset of a `STORED` ZIP entry's payload inside a `.psd2live` file so
  * [PackFileV3Reader] can seek directly to individual Zstd frames in O(1) without extracting the ZIP.
  */
@@ -590,109 +647,111 @@ internal object ZipStoredEntryLocator {
 		FileChannel.open(file, StandardOpenOption.READ).use(::locateStoredEntries)
 
 	fun locateStoredEntries(ch: FileChannel): Map<String, Pair<Long, Long>> {
+		val index = buildIndex(ch)
 		val result = HashMap<String, Pair<Long, Long>>()
-		run {
-			val fileSize = ch.size()
-			if (fileSize < 22) return emptyMap()
-			// Locate End of Central Directory (EOCD)
-			val searchLen = minOf(fileSize, 65535L + 22L).toInt()
-			val tailBuf = ByteArray(searchLen)
-			readFully(ch, fileSize - searchLen, tailBuf)
-			var eocdRel = -1
-			for (i in searchLen - 22 downTo 0) {
-				if (tailBuf[i] == 0x50.toByte() && tailBuf[i + 1] == 0x4b.toByte() &&
-					tailBuf[i + 2] == 0x05.toByte() && tailBuf[i + 3] == 0x06.toByte()
-				) {
-					eocdRel = i
-					break
-				}
-			}
-			if (eocdRel < 0) return emptyMap()
-			val eocd = ByteBuffer.wrap(tailBuf, eocdRel, 22).slice().order(ByteOrder.LITTLE_ENDIAN)
-			eocd.position(10)
-			var entryCount = eocd.short.toLong() and 0xFFFFL
-			var cdSize = eocd.int.toLong() and 0xFFFFFFFFL
-			var cdOffset = eocd.int.toLong() and 0xFFFFFFFFL
-
-			// Check for ZIP64 EOCD locator right before EOCD
-			if (cdOffset == 0xFFFFFFFFL || cdSize == 0xFFFFFFFFL || entryCount == 0xFFFFL) {
-				val eocdPos = fileSize - searchLen + eocdRel
-				if (eocdPos >= 20) {
-					val loc = ByteArray(20)
-					readFully(ch, eocdPos - 20, loc)
-					val locBuf = ByteBuffer.wrap(loc).order(ByteOrder.LITTLE_ENDIAN)
-					if (locBuf.int == 0x07064b50) {
-						locBuf.int // disk
-						val z64Offset = locBuf.long
-						val z64 = ByteArray(56)
-						readFully(ch, z64Offset, z64)
-						val z64Buf = ByteBuffer.wrap(z64).order(ByteOrder.LITTLE_ENDIAN)
-						if (z64Buf.int == 0x06064b50) {
-							z64Buf.position(32)
-							entryCount = z64Buf.long
-							cdSize = z64Buf.long
-							cdOffset = z64Buf.long
-						}
-					}
-				}
-			}
-
-			if (cdSize <= 0 || cdSize > 128L * 1024 * 1024 || cdOffset + cdSize > fileSize) return emptyMap()
-			val cdBytes = ByteArray(cdSize.toInt())
-			readFully(ch, cdOffset, cdBytes)
-			val cd = ByteBuffer.wrap(cdBytes).order(ByteOrder.LITTLE_ENDIAN)
-			val localHdr = ByteArray(30)
-			while (cd.remaining() >= 46) {
-				if (cd.int != 0x02014b50) break
-				cd.position(cd.position() + 6)
-				val method = cd.short.toInt() and 0xFFFF
-				cd.position(cd.position() + 8)
-				val compSize32 = cd.int.toLong() and 0xFFFFFFFFL
-				val uncompSize32 = cd.int.toLong() and 0xFFFFFFFFL
-				val nameLen = cd.short.toInt() and 0xFFFF
-				val extraLen = cd.short.toInt() and 0xFFFF
-				val commentLen = cd.short.toInt() and 0xFFFF
-				cd.position(cd.position() + 8)
-				val localOffset32 = cd.int.toLong() and 0xFFFFFFFFL
-
-				val nameBytes = ByteArray(nameLen).also(cd::get)
-				val extraBytes = ByteArray(extraLen).also(cd::get)
-				cd.position(cd.position() + commentLen)
-
-				if (method != ZipEntry.STORED) continue
-
-				var uncompSize = uncompSize32
-				var localOffset = localOffset32
-				if (uncompSize32 == 0xFFFFFFFFL || compSize32 == 0xFFFFFFFFL || localOffset32 == 0xFFFFFFFFL) {
-					val eb = ByteBuffer.wrap(extraBytes).order(ByteOrder.LITTLE_ENDIAN)
-					while (eb.remaining() >= 4) {
-						val tag = eb.short.toInt() and 0xFFFF
-						val sz = eb.short.toInt() and 0xFFFF
-						if (tag == 1 && eb.remaining() >= sz) {
-							val end = eb.position() + sz
-							if (uncompSize32 == 0xFFFFFFFFL && eb.remaining() >= 8) uncompSize = eb.long
-							if (compSize32 == 0xFFFFFFFFL && eb.remaining() >= 8) eb.long
-							if (localOffset32 == 0xFFFFFFFFL && eb.remaining() >= 8) localOffset = eb.long
-							eb.position(end)
-						} else {
-							eb.position((eb.position() + sz).coerceAtMost(eb.limit()))
-						}
-					}
-				}
-				readFully(ch, localOffset, localHdr)
-				val lh = ByteBuffer.wrap(localHdr).order(ByteOrder.LITTLE_ENDIAN)
-				if (lh.int != 0x04034b50) continue
-				lh.position(26)
-				val lNameLen = lh.short.toInt() and 0xFFFF
-				val lExtraLen = lh.short.toInt() and 0xFFFF
-				val dataOffset = localOffset + 30L + lNameLen + lExtraLen
-				result[nameBytes.decodeToString()] = dataOffset to uncompSize
-			}
+		for (name in index.entryNames) {
+			index.locate(name)?.let { result[name] = it }
 		}
 		return result
 	}
 
-	private fun readFully(ch: FileChannel, offset: Long, dst: ByteArray) {
+	fun buildIndex(ch: FileChannel): ZipStoredEntryIndex =
+		ZipStoredEntryIndex(ch, parseCentralDirectoryStored(ch))
+
+	private fun parseCentralDirectoryStored(ch: FileChannel): Map<String, Pair<Long, Long>> {
+		val result = HashMap<String, Pair<Long, Long>>()
+		val fileSize = ch.size()
+		if (fileSize < 22) return emptyMap()
+		// Locate End of Central Directory (EOCD)
+		val searchLen = minOf(fileSize, 65535L + 22L).toInt()
+		val tailBuf = ByteArray(searchLen)
+		readFully(ch, fileSize - searchLen, tailBuf)
+		var eocdRel = -1
+		for (i in searchLen - 22 downTo 0) {
+			if (tailBuf[i] == 0x50.toByte() && tailBuf[i + 1] == 0x4b.toByte() &&
+				tailBuf[i + 2] == 0x05.toByte() && tailBuf[i + 3] == 0x06.toByte()
+			) {
+				eocdRel = i
+				break
+			}
+		}
+		if (eocdRel < 0) return emptyMap()
+		val eocd = ByteBuffer.wrap(tailBuf, eocdRel, 22).slice().order(ByteOrder.LITTLE_ENDIAN)
+		eocd.position(10)
+		var entryCount = eocd.short.toLong() and 0xFFFFL
+		var cdSize = eocd.int.toLong() and 0xFFFFFFFFL
+		var cdOffset = eocd.int.toLong() and 0xFFFFFFFFL
+
+		// Check for ZIP64 EOCD locator right before EOCD
+		if (cdOffset == 0xFFFFFFFFL || cdSize == 0xFFFFFFFFL || entryCount == 0xFFFFL) {
+			val eocdPos = fileSize - searchLen + eocdRel
+			if (eocdPos >= 20) {
+				val loc = ByteArray(20)
+				readFully(ch, eocdPos - 20, loc)
+				val locBuf = ByteBuffer.wrap(loc).order(ByteOrder.LITTLE_ENDIAN)
+				if (locBuf.int == 0x07064b50) {
+					locBuf.int // disk
+					val z64Offset = locBuf.long
+					val z64 = ByteArray(56)
+					readFully(ch, z64Offset, z64)
+					val z64Buf = ByteBuffer.wrap(z64).order(ByteOrder.LITTLE_ENDIAN)
+					if (z64Buf.int == 0x06064b50) {
+						z64Buf.position(32)
+						entryCount = z64Buf.long
+						cdSize = z64Buf.long
+						cdOffset = z64Buf.long
+					}
+				}
+			}
+		}
+
+		if (cdSize <= 0 || cdSize > 128L * 1024 * 1024 || cdOffset + cdSize > fileSize) return emptyMap()
+		val cdBytes = ByteArray(cdSize.toInt())
+		readFully(ch, cdOffset, cdBytes)
+		val cd = ByteBuffer.wrap(cdBytes).order(ByteOrder.LITTLE_ENDIAN)
+		while (cd.remaining() >= 46) {
+			if (cd.int != 0x02014b50) break
+			cd.position(cd.position() + 6)
+			val method = cd.short.toInt() and 0xFFFF
+			cd.position(cd.position() + 8)
+			val compSize32 = cd.int.toLong() and 0xFFFFFFFFL
+			val uncompSize32 = cd.int.toLong() and 0xFFFFFFFFL
+			val nameLen = cd.short.toInt() and 0xFFFF
+			val extraLen = cd.short.toInt() and 0xFFFF
+			val commentLen = cd.short.toInt() and 0xFFFF
+			cd.position(cd.position() + 8)
+			val localOffset32 = cd.int.toLong() and 0xFFFFFFFFL
+
+			val nameBytes = ByteArray(nameLen).also(cd::get)
+			val extraBytes = ByteArray(extraLen).also(cd::get)
+			cd.position(cd.position() + commentLen)
+
+			if (method != ZipEntry.STORED) continue
+
+			var uncompSize = uncompSize32
+			var localOffset = localOffset32
+			if (uncompSize32 == 0xFFFFFFFFL || compSize32 == 0xFFFFFFFFL || localOffset32 == 0xFFFFFFFFL) {
+				val eb = ByteBuffer.wrap(extraBytes).order(ByteOrder.LITTLE_ENDIAN)
+				while (eb.remaining() >= 4) {
+					val tag = eb.short.toInt() and 0xFFFF
+					val sz = eb.short.toInt() and 0xFFFF
+					if (tag == 1 && eb.remaining() >= sz) {
+						val end = eb.position() + sz
+						if (uncompSize32 == 0xFFFFFFFFL && eb.remaining() >= 8) uncompSize = eb.long
+						if (compSize32 == 0xFFFFFFFFL && eb.remaining() >= 8) eb.long
+						if (localOffset32 == 0xFFFFFFFFL && eb.remaining() >= 8) localOffset = eb.long
+						eb.position(end)
+					} else {
+						eb.position((eb.position() + sz).coerceAtMost(eb.limit()))
+					}
+				}
+			}
+			result[nameBytes.decodeToString()] = localOffset to uncompSize
+		}
+		return result
+	}
+
+	internal fun readFully(ch: FileChannel, offset: Long, dst: ByteArray) {
 		val buf = ByteBuffer.wrap(dst)
 		var pos = offset
 		while (buf.hasRemaining()) {
@@ -818,6 +877,22 @@ internal class PackFileV3Reader(
 			val idxEntry = requireNotNull(zip.getEntry(indexEntryName)) { "Missing pack index: $indexEntryName" }
 			val index = PackFileV3Index.parse(zip.getInputStream(idxEntry).use { it.readBytes() })
 			val stored = storedOffsets[packEntryName]
+			val source: RandomAccessData = if (channel != null && stored != null) {
+				FileSliceRandomAccess(channel, stored.first, stored.second, closeChannel = false)
+			} else {
+				val packEntry = requireNotNull(zip.getEntry(packEntryName)) { "Missing packfile: $packEntryName" }
+				ByteArrayRandomAccess(zip.getInputStream(packEntry).use { it.readBytes() })
+			}
+			return PackFileV3Reader(index, source)
+		}
+
+		fun fromZip(zip: ZipFile, channel: FileChannel?, storedIndex: ZipStoredEntryIndex?, packEntryName: String, indexEntryName: String): PackFileV3Reader {
+			val idxBytes = storedIndex?.readBytes(indexEntryName) ?: run {
+				val idxEntry = requireNotNull(zip.getEntry(indexEntryName)) { "Missing pack index: $indexEntryName" }
+				zip.getInputStream(idxEntry).use { it.readBytes() }
+			}
+			val index = PackFileV3Index.parse(idxBytes)
+			val stored = storedIndex?.locate(packEntryName)
 			val source: RandomAccessData = if (channel != null && stored != null) {
 				FileSliceRandomAccess(channel, stored.first, stored.second, closeChannel = false)
 			} else {
