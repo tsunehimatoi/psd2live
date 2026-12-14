@@ -84,7 +84,12 @@ class PreviewSessions(
 	private fun loadActive(model: RigPreviewModel) {
 		when (active) {
 			PreviewBackend.CUBISM -> {
-				cubism.load(model.runtimeBundle, model.rig.puppet.parameters.map { it.id }, presentation)
+				cubism.load(
+					model.runtimeBundle,
+					model.rig.puppet.parameters.map { it.id },
+					presentation,
+					atlasPages = model.atlas.pages.map { it.image },
+				)
 				if (p2lrtViews.isNotEmpty()) p2lrt.load(model, presentation)
 			}
 			PreviewBackend.P2LRT -> p2lrt.load(model, presentation)

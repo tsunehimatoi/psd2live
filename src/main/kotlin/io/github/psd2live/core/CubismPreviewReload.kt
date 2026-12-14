@@ -98,15 +98,68 @@ private fun normalizeBundlePath(path: String): String {
 }
 
 /**
+ * Minimal 1x1 transparent PNG used as a placeholder in [encodeCubismPreviewBundle] when real texture pages
+ * will be uploaded directly as raw RGBA via `Live2D_ReplaceTexture`, avoiding single-threaded `stb_image`
+ * PNG decoding on the EDT inside `Live2D_CreateModelFromMemory`.
+ */
+internal val CUBISM_STUB_TEXTURE_PNG: ByteArray by lazy {
+	val out = java.io.ByteArrayOutputStream(96)
+	val img = java.awt.image.BufferedImage(1, 1, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+	javax.imageio.ImageIO.write(img, "png", out)
+	out.toByteArray()
+}
+
+/** Straight-alpha RGBA texture pixels ready for `Live2D_ReplaceTexture(..., width, height)`. */
+internal class PreparedRgbaTexture(
+	val width: Int,
+	val height: Int,
+	val rgba: ByteArray,
+)
+
+/** Converts [image] into packed straight-alpha RGBA bytes matching `stbi_load_from_memory(..., STBI_rgb_alpha)`. */
+internal fun decodeRgbaTexture(image: java.awt.image.BufferedImage): PreparedRgbaTexture {
+	val width = image.width
+	val height = image.height
+	val pixelCount = width * height
+	val argb = if (image.type == java.awt.image.BufferedImage.TYPE_INT_ARGB) {
+		(image.raster.dataBuffer as? java.awt.image.DataBufferInt)?.data?.takeIf { it.size == pixelCount }
+			?: image.getRGB(0, 0, width, height, null, 0, width)
+	} else {
+		image.getRGB(0, 0, width, height, null, 0, width)
+	}
+	val rgba = ByteArray(pixelCount * 4)
+	var dst = 0
+	for (i in 0 until pixelCount) {
+		val c = argb[i]
+		rgba[dst] = (c ushr 16).toByte()
+		rgba[dst + 1] = (c ushr 8).toByte()
+		rgba[dst + 2] = c.toByte()
+		rgba[dst + 3] = (c ushr 24).toByte()
+		dst += 4
+	}
+	return PreparedRgbaTexture(width, height, rgba)
+}
+
+/** Decodes PNG bytes off the EDT into straight-alpha RGBA; null if the bytes cannot be decoded. */
+internal fun decodeRgbaTexture(pngBytes: ByteArray): PreparedRgbaTexture? {
+	val image = runCatching { javax.imageio.ImageIO.read(java.io.ByteArrayInputStream(pngBytes)) }.getOrNull() ?: return null
+	return decodeRgbaTexture(image)
+}
+
+/**
  * The native renderer's in-memory transport (`Live2D_CreateModelFromMemory`): every byte of [bundle]
  * behind a small little-endian envelope, so no preview reload writes a temporary directory.
+ * Paths in [stubTextures] are replaced with [CUBISM_STUB_TEXTURE_PNG] so the real pages can be uploaded
+ * via `Live2D_ReplaceTexture` without decoding multi-megapixel PNGs on the EDT.
  */
-internal fun encodeCubismPreviewBundle(bundle: CubismRuntimeBundle): ByteArray {
+internal fun encodeCubismPreviewBundle(bundle: CubismRuntimeBundle, stubTextures: Set<String> = emptySet()): ByteArray {
 	val magic = "QDPREVIEW".encodeToByteArray()
 	val manifest = bundle.manifestPath.encodeToByteArray()
 	val paths = bundle.assets.map { it.path.encodeToByteArray() }
+	val payloads = if (stubTextures.isEmpty()) bundle.assets.map { it.bytes }
+	else bundle.assets.map { if (it.path in stubTextures) CUBISM_STUB_TEXTURE_PNG else it.bytes }
 	var size = magic.size.toLong() + 12 + manifest.size
-	for ((index, asset) in bundle.assets.withIndex()) size += 12L + paths[index].size + asset.bytes.size
+	for (index in bundle.assets.indices) size += 12L + paths[index].size + payloads[index].size
 	require(size <= Int.MAX_VALUE - 8) { "Cubism preview bundle is too large to pass in memory" }
 	val buffer = ByteBuffer.allocate(size.toInt()).order(ByteOrder.LITTLE_ENDIAN)
 	buffer.put(magic)
@@ -114,11 +167,11 @@ internal fun encodeCubismPreviewBundle(bundle: CubismRuntimeBundle): ByteArray {
 	buffer.putInt(manifest.size)
 	buffer.putInt(bundle.assets.size)
 	buffer.put(manifest)
-	for ((index, asset) in bundle.assets.withIndex()) {
+	for (index in bundle.assets.indices) {
 		buffer.putInt(paths[index].size)
-		buffer.putLong(asset.bytes.size.toLong())
+		buffer.putLong(payloads[index].size.toLong())
 		buffer.put(paths[index])
-		buffer.put(asset.bytes)
+		buffer.put(payloads[index])
 	}
 	return buffer.array()
 }

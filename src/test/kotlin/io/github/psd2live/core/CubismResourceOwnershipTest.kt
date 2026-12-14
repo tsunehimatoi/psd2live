@@ -265,10 +265,95 @@ class CubismResourceOwnershipTest {
         assertEquals(0, native.shutdowns)
     }
 
+    @Test fun asyncPrepareStubsTexturesInCreateModelAndChunksRgbaUploadsAcrossTurns() {
+        val gpu = QueuedGpu()
+        var createBundleSize = 0
+        val uploadedPages = mutableListOf<Triple<Int, Int, ByteArray>>()
+        val destroyed = mutableListOf<Long>()
+        var nextHandle = 0L
+        val api = Proxy.newProxyInstance(
+            CubismNativeApi::class.java.classLoader, arrayOf(CubismNativeApi::class.java),
+        ) { _, method, args ->
+            when (method.name) {
+                "Live2D_Init" -> 1
+                "Live2D_CreateModelFromMemory" -> {
+                    createBundleSize = (args[0] as ByteArray).size
+                    MemorySegment.ofAddress(++nextHandle)
+                }
+                "Live2D_ReplaceTexture" -> {
+                    val page = args[1] as Int
+                    val data = (args[2] as ByteArray).copyOf()
+                    val width = args[4] as Int
+                    val height = args[5] as Int
+                    assertTrue(width > 0 && height > 0, "Expected raw RGBA upload, got PNG ($width x $height)")
+                    uploadedPages += Triple(page, width * height * 4, data)
+                    1
+                }
+                "Live2D_DestroyModel" -> { destroyed += (args[0] as MemorySegment).address(); null }
+                "Live2D_StartMotion" -> 1
+                "Live2D_Shutdown" -> null
+                "Live2D_GetParameterCount", "Live2D_CopyParameterValues" -> 0
+                else -> null
+            }
+        } as CubismNativeApi
+        val binding = CubismNativeBinding(api, memoryModels = true, textureReplace = true, drawCurrent = true, callerContextModels = true)
+        val statuses = java.util.Collections.synchronizedList(mutableListOf<String?>())
+        val session = CubismSdkPreviewSession({}, statuses::add, null, { binding }, gpu, asyncPrepare = true)
+        try {
+            val img0 = java.awt.image.BufferedImage(2, 1, java.awt.image.BufferedImage.TYPE_INT_ARGB).apply {
+                setRGB(0, 0, 0x80112233.toInt())
+                setRGB(1, 0, 0xFF445566.toInt())
+            }
+            val img1 = java.awt.image.BufferedImage(1, 1, java.awt.image.BufferedImage.TYPE_INT_ARGB).apply {
+                setRGB(0, 0, 0xCC778899.toInt())
+            }
+            val fakeLargePng = ByteArray(16_384) { 0x42 }
+            val manifest = """{"FileReferences":{"Moc":"model.moc3","Textures":["tex0.png","tex1.png"]}}"""
+            val texturedBundle = CubismRuntimeBundle("model.model3.json", listOf(
+                CubismRuntimeAsset("model.model3.json", manifest.encodeToByteArray()),
+                CubismRuntimeAsset("model.moc3", byteArrayOf(1)),
+                CubismRuntimeAsset("tex0.png", fakeLargePng),
+                CubismRuntimeAsset("tex1.png", fakeLargePng),
+            ))
+            session.load(texturedBundle, emptyList(), atlasPages = listOf(img0, img1))
+            // Wait for background prepareExecutor to queue the first GL turn.
+            val deadline = System.nanoTime() + 5_000_000_000L
+            while (gpu.pendingCount() == 0 && System.nanoTime() < deadline) Thread.sleep(5)
+            assertTrue(gpu.pendingCount() > 0, "Expected background preparation to schedule a GL turn")
+
+            // Turn 1: creates model with 1x1 stub PNGs (much smaller than the 32KB real PNGs), yields before page 0.
+            gpu.drain()
+            assertTrue(createBundleSize < 4_096, "Expected stubbed bundle (<4KB), got $createBundleSize bytes")
+            assertEquals(0, uploadedPages.size, "Expected EDT yield between model creation and first texture page")
+
+            // Turn 2: SwingUtilities.invokeLater schedules page 0 upload.
+            SwingUtilities.invokeAndWait {}
+            gpu.drain()
+            assertEquals(1, uploadedPages.size, "Expected exactly 1 texture page uploaded per EDT turn")
+            assertEquals(0, uploadedPages[0].first)
+            assertEquals(listOf(0x11.toByte(), 0x22.toByte(), 0x33.toByte(), 0x80.toByte(),
+                0x44.toByte(), 0x55.toByte(), 0x66.toByte(), 0xFF.toByte()), uploadedPages[0].third.toList())
+
+            // Turn 3: page 1 upload completes and marks session ready.
+            SwingUtilities.invokeAndWait {}
+            gpu.drain()
+            assertEquals(2, uploadedPages.size)
+            assertEquals(1, uploadedPages[1].first)
+            assertEquals(listOf(0x77.toByte(), 0x88.toByte(), 0x99.toByte(), 0xCC.toByte()), uploadedPages[1].third.toList())
+            SwingUtilities.invokeAndWait {}
+            assertEquals("ready", statuses.lastOrNull())
+        } finally {
+            session.close()
+            gpu.drain()
+        }
+        assertEquals(listOf(1L), destroyed)
+    }
+
     private class QueuedGpu(var owner: GpuResources = owner()) : PreviewGpuExecutor {
         override val providesContext = true
-        private val tasks = ArrayDeque<(PreviewGpuResources?) -> Unit>()
+        private val tasks = java.util.concurrent.ConcurrentLinkedDeque<(PreviewGpuResources?) -> Unit>()
         private var closed = false
+        fun pendingCount(): Int = tasks.size
         override fun execute(task: (PreviewGpuResources?) -> Unit): Boolean {
             if (closed) return false
             tasks.addLast(task)

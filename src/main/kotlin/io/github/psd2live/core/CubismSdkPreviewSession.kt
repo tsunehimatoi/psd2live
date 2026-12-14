@@ -220,12 +220,13 @@ class CubismSdkPreviewSession internal constructor(
 	private val stagingRoot: java.nio.file.Path?,
 	private val nativeLoader: () -> CubismNativeBinding,
 	private val gpu: PreviewGpuExecutor = PreviewRenderHost.threadGpuExecutor("cubism-sdk-preview"),
+	private val asyncPrepare: Boolean = false,
 ) : AutoCloseable {
 	constructor(
 		onFrame: (PreviewFrame) -> Unit,
 		onStatus: (String?) -> Unit,
 		stagingRoot: java.nio.file.Path? = null,
-	) : this(onFrame, onStatus, stagingRoot, CubismNativeRuntime::load, PreviewRenderHost.primaryGpuExecutor())
+	) : this(onFrame, onStatus, stagingRoot, CubismNativeRuntime::load, PreviewRenderHost.primaryGpuExecutor(), asyncPrepare = true)
 
 	companion object {
 		/** A session drawing nothing, on a thread of its own without a window: samples motions for a host with no canvas. */
@@ -251,21 +252,53 @@ class CubismSdkPreviewSession internal constructor(
 		val bundle: CubismRuntimeBundle,
 		val parameters: List<ParameterId>,
 		val presentation: io.github.psd2live.util.PresentationToken?,
+		val atlasPages: List<java.awt.image.BufferedImage> = emptyList(),
 	)
+
+	/** CPU-prepared reload data built off the EDT (fingerprints, stubbed bundle, decoded RGBA pages). */
+	private class PreparedLoad(
+		val load: PendingLoad,
+		val fingerprint: CubismBundleFingerprint,
+		val writtenParameterIds: Map<ParameterId, String>,
+		val manifestText: String?,
+		val stubbedBundleBytes: ByteArray?,
+		val rgbaTextures: List<PreparedRgbaTexture?>,
+	)
+
+	/** Chunked GPU texture upload state, advanced on the native GL thread (1 page per turn in async mode). */
+	private class PendingTextureUpload(
+		val generation: Long,
+		val targets: List<MemorySegment>,
+		val unownedHandles: MutableList<MemorySegment>,
+		val pages: List<Int>,
+		val textures: List<PreparedRgbaTexture?>,
+		val onComplete: () -> Unit,
+	) {
+		var nextIndex: Int = 0
+	}
 
 	/** Where live models come from: the encoded bundle in memory, or a materialized manifest on old libraries. */
 	private sealed interface ModelSource {
-		class InMemory(val bytes: ByteArray) : ModelSource
+		class InMemory(val bytes: ByteArray, val stubbed: Boolean = false) : ModelSource
 		class OnDisk(val manifest: Path) : ModelSource
 	}
 
+	private val prepareExecutor = if (asyncPrepare) {
+		java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "cubism-preview-prepare").apply { isDaemon = true } }
+	} else null
+	private val pendingPrepare = AtomicReference<PendingLoad?>(null)
+	private val prepareScheduled = AtomicBoolean(false)
+	private var lastPreparedFingerprint: CubismBundleFingerprint? = null
 	private val renderWorkerScheduled = AtomicBoolean(false)
 	private val latestRender = CanvasLatestQueue<QueuedRender>()
 	private val deliveryScheduled = AtomicBoolean(false)
 	private val latestDelivery = CanvasLatestQueue<QueuedDelivery>()
 	/** Reload requests coalesce: the native thread only ever applies the newest bundle. */
-	private val pendingLoad = AtomicReference<PendingLoad?>(null)
+	private val pendingLoad = AtomicReference<PreparedLoad?>(null)
 	private val loadScheduled = AtomicBoolean(false)
+	private var pendingUpload: PendingTextureUpload? = null
+	private var loadedBundle: CubismRuntimeBundle? = null
+	private var loadedAtlasPages: List<java.awt.image.BufferedImage> = emptyList()
 	@Volatile private var generation = 0L
 	@Volatile private var loadedGeneration = -1L
 	private var loadedPresentation: io.github.psd2live.util.PresentationToken? = null
@@ -311,12 +344,46 @@ class CubismSdkPreviewSession internal constructor(
         nativeCanvases[viewId]?.let { return it }
         // The model created while loading serves the first view.
         val loaded = model
-        val handle = loaded ?: createModel(native, requireNotNull(modelSource), "Could not create canvas preview")
+        val handle = loaded ?: createModelForAdditionalView(native)
         model = null
         val canvas = NativeCanvas(handle)
         nativeCanvases[viewId] = canvas
         if (loaded == null && hasIdleMotion) native.Live2D_StartMotion(handle, "Idle", 0, 1)
         return canvas
+    }
+
+    private fun createModelForAdditionalView(native: CubismNativeApi): MemorySegment {
+        val source = requireNotNull(modelSource)
+        if (source is ModelSource.InMemory && source.stubbed) {
+            val handle = createModel(native, source, "Could not create canvas preview")
+            try {
+                val pages = loadedAtlasPages
+                val bundle = loadedBundle
+                val fingerprint = loadedFingerprint
+                if (pages.isNotEmpty() && fingerprint != null && pages.size == fingerprint.texturePaths.size) {
+                    for (i in pages.indices) {
+                        val tex = decodeRgbaTexture(pages[i])
+                        if (native.Live2D_ReplaceTexture(handle, i, tex.rgba, tex.rgba.size.toLong(), tex.width, tex.height) == 0) {
+                            error(nativeError(native, "OpenGL rejected texture page $i"))
+                        }
+                    }
+                    return handle
+                } else if (bundle != null && fingerprint != null) {
+                    val bytes = bundle.assets.associate { it.path to it.bytes }
+                    for (i in fingerprint.texturePaths.indices) {
+                        val png = bytes[fingerprint.texturePaths[i]] ?: continue
+                        if (native.Live2D_ReplaceTexture(handle, i, png, png.size.toLong(), 0, 0) == 0) {
+                            error(nativeError(native, "OpenGL rejected texture page $i"))
+                        }
+                    }
+                    return handle
+                }
+            } catch (failure: Throwable) {
+                runCatching { native.Live2D_DestroyModel(handle) }
+                throw failure
+            }
+        }
+        return createModel(native, source, "Could not create canvas preview")
     }
 
     private fun createModel(native: CubismNativeApi, source: ModelSource, failure: String): MemorySegment = when (source) {
@@ -329,14 +396,84 @@ class CubismSdkPreviewSession internal constructor(
 	 * points the live models stay: texture-only changes upload just the changed pages, other changes rebuild
 	 * each model from memory and restore its pose. Older libraries reload through a materialized directory.
 	 */
-	fun load(bundle: CubismRuntimeBundle, parameters: List<ParameterId>, presentation: io.github.psd2live.util.PresentationToken? = null) {
+	fun load(
+		bundle: CubismRuntimeBundle,
+		parameters: List<ParameterId>,
+		presentation: io.github.psd2live.util.PresentationToken? = null,
+		atlasPages: List<java.awt.image.BufferedImage> = emptyList(),
+	) {
 		if (closed) return
 		contextFailure?.let { postStatus(it.message); return }
-		val target = PendingLoad(++generation, bundle, parameters, presentation)
+		val target = PendingLoad(++generation, bundle, parameters, presentation, atlasPages)
 		loadedGeneration = -1L
-		pendingLoad.set(target)
-		if (closed || contextFailure != null) pendingLoad.compareAndSet(target, null)
+		pendingPrepare.set(target)
+		if (closed || contextFailure != null) pendingPrepare.compareAndSet(target, null)
+		else if (prepareExecutor != null) schedulePrepare()
 		else scheduleLoad()
+	}
+
+	private fun schedulePrepare() {
+		val executor = prepareExecutor ?: return
+		if (closed || !prepareScheduled.compareAndSet(false, true)) return
+		try {
+			executor.execute(::drainPrepares)
+		} catch (_: java.util.concurrent.RejectedExecutionException) {
+			prepareScheduled.set(false)
+		}
+	}
+
+	private fun drainPrepares() {
+		try {
+			while (!closed) {
+				val next = pendingPrepare.getAndSet(null) ?: break
+				if (next.generation != generation) continue
+				val prepared = try {
+					prepareLoad(next, lastPreparedFingerprint)
+				} catch (failure: Throwable) {
+					if (!closed && next.generation == generation) {
+						postStatus("prepare Cubism preview: ${failure.message ?: failure.javaClass.simpleName}")
+					}
+					continue
+				}
+				lastPreparedFingerprint = prepared.fingerprint
+				if (closed || next.generation != generation) continue
+				pendingLoad.set(prepared)
+				if (!closed && contextFailure == null) scheduleLoad()
+			}
+		} finally {
+			prepareScheduled.set(false)
+			if (!closed && pendingPrepare.get() != null) schedulePrepare()
+		}
+	}
+
+	/**
+	 * Performs CPU-heavy load preparation (SHA-256 fingerprinting, MOC3 parameter mapping, stubbed bundle encoding,
+	 * and straight-RGBA texture extraction/decoding) so the EDT only runs lightweight GL calls.
+	 */
+	private fun prepareLoad(next: PendingLoad, previousFingerprint: CubismBundleFingerprint?): PreparedLoad {
+		val fingerprint = CubismBundleFingerprint.of(next.bundle, previousFingerprint)
+		val writtenParameterIds = cubismWrittenParameterIds(next.bundle, next.parameters)
+		val manifestText = next.bundle.assets.firstOrNull { it.path == next.bundle.manifestPath }?.bytes?.decodeToString()
+		val texturePaths = fingerprint.texturePaths
+		if (texturePaths.isEmpty()) {
+			return PreparedLoad(next, fingerprint, writtenParameterIds, manifestText, stubbedBundleBytes = null, rgbaTextures = emptyList())
+		}
+		val stubbedBundleBytes = encodeCubismPreviewBundle(next.bundle, stubTextures = texturePaths.toSet())
+		val rgbaTextures: List<PreparedRgbaTexture?> = if (next.atlasPages.size == texturePaths.size) {
+			if (next.atlasPages.size > 1 && asyncPrepare) {
+				next.atlasPages.parallelStream().map { decodeRgbaTexture(it) }.toList()
+			} else {
+				next.atlasPages.map { decodeRgbaTexture(it) }
+			}
+		} else {
+			val assetsByPath = next.bundle.assets.associate { it.path to it.bytes }
+			if (texturePaths.size > 1 && asyncPrepare) {
+				texturePaths.parallelStream().map { path -> assetsByPath[path]?.let(::decodeRgbaTexture) }.toList()
+			} else {
+				texturePaths.map { path -> assetsByPath[path]?.let(::decodeRgbaTexture) }
+			}
+		}
+		return PreparedLoad(next, fingerprint, writtenParameterIds, manifestText, stubbedBundleBytes, rgbaTextures)
 	}
 
 	private fun scheduleLoad() {
@@ -344,55 +481,174 @@ class CubismSdkPreviewSession internal constructor(
 		if (!onNativeThread({ loadScheduled.set(false) }, ::drainLoads)) loadScheduled.set(false)
 	}
 
-	private fun drainLoads() {
-		try {
-			while (!closed) {
-				val next = pendingLoad.getAndSet(null) ?: break
-				if (next.generation == generation) applyLoad(next)
-			}
-		} finally {
-			loadScheduled.set(false)
-			if (!closed && pendingLoad.get() != null) scheduleLoad()
+	private fun abortPendingUpload(native: CubismNativeApi?) {
+		val upload = pendingUpload ?: return
+		pendingUpload = null
+		if (native != null && upload.unownedHandles.isNotEmpty()) {
+			val handles = ArrayList(upload.unownedHandles)
+			upload.unownedHandles.clear()
+			destroyModels(native, handles)
 		}
 	}
 
-	private fun applyLoad(next: PendingLoad) {
+	private fun drainLoads() {
+		var yieldBeforeNextChunk = false
+		try {
+			if (closed) return
+			if (prepareExecutor != null) {
+				val next = pendingLoad.getAndSet(null)
+				if (next != null && next.load.generation == generation) {
+					applyLoad(next)
+					// If applyLoad queued chunked texture uploads, yield the EDT before uploading page 0.
+					if (pendingUpload != null) {
+						yieldBeforeNextChunk = true
+						return
+					}
+				}
+			} else {
+				while (!closed) {
+					val raw = pendingPrepare.getAndSet(null) ?: break
+					if (raw.generation == generation) {
+						val prepared = try {
+							prepareLoad(raw, loadedFingerprint)
+						} catch (failure: Throwable) {
+							binding?.api?.let { native -> runCatching { disposeModels(native) } }
+							postStatus("compare runtime bundle: ${failure.message ?: failure.javaClass.simpleName}")
+							continue
+						}
+						applyLoad(prepared)
+					}
+				}
+			}
+			val upload = pendingUpload
+			if (!closed && upload != null) {
+				val current = binding
+				if (upload.generation != generation || current == null) {
+					abortPendingUpload(current?.api)
+				} else {
+					stepTextureUpload(current.api, upload)
+					if (pendingUpload != null && asyncPrepare) yieldBeforeNextChunk = true
+				}
+			}
+		} finally {
+			loadScheduled.set(false)
+			if (!closed) {
+				val hasPrepared = if (prepareExecutor != null) pendingLoad.get() != null else pendingPrepare.get() != null
+				if (hasPrepared) {
+					scheduleLoad()
+				} else if (pendingUpload != null) {
+					if (yieldBeforeNextChunk) SwingUtilities.invokeLater { if (!closed) scheduleLoad() }
+					else scheduleLoad()
+				}
+			}
+		}
+	}
+
+	private fun stepTextureUpload(native: CubismNativeApi, upload: PendingTextureUpload) {
+		try {
+			val maxPagesThisTurn = if (asyncPrepare) 1 else Int.MAX_VALUE
+			var uploaded = 0
+			while (upload.nextIndex < upload.pages.size && uploaded < maxPagesThisTurn) {
+				if (closed || upload.generation != generation) {
+					abortPendingUpload(native)
+					return
+				}
+				val page = upload.pages[upload.nextIndex]
+				val tex = upload.textures.getOrNull(page)
+					?: error("Missing decoded RGBA texture for page $page")
+				for (handle in upload.targets) {
+					if (native.Live2D_ReplaceTexture(handle, page, tex.rgba, tex.rgba.size.toLong(), tex.width, tex.height) == 0) {
+						error(nativeError(native, "OpenGL rejected texture page $page"))
+					}
+				}
+				upload.nextIndex++
+				uploaded++
+			}
+			if (upload.nextIndex >= upload.pages.size) {
+				pendingUpload = null
+				upload.unownedHandles.clear()
+				if (!closed && upload.generation == generation) {
+					upload.onComplete()
+				}
+			}
+		} catch (failure: Throwable) {
+			abortPendingUpload(native)
+			postStatus("upload Cubism texture: ${failure.message ?: failure.javaClass.simpleName}")
+		}
+	}
+
+	private fun finishLoad(prepared: PreparedLoad, applied: CubismPreviewReload, requeue: Boolean) {
+		val next = prepared.load
+		loadedFingerprint = prepared.fingerprint
+		loadedBundle = next.bundle
+		loadedAtlasPages = next.atlasPages
+		lastAppliedReload = applied
+		parameterIds = next.parameters
+		writtenParameterIds = prepared.writtenParameterIds
+		loadedPresentation = next.presentation
+		loadedGeneration = next.generation
+		if (requeue) requeueLastRequests()
+		postStatus(if (next.generation == generation) "ready" else null)
+		scheduleRenderWorker()
+	}
+
+	private fun applyLoad(prepared: PreparedLoad) {
+		val next = prepared.load
 		var stage = "load native library"
 		try {
 			val current = binding ?: initializeBinding { stage = it }
 			val native = current.api
+			abortPendingUpload(native)
 			// Older bridges use their hidden context for in-memory models, even in a window.
 			val memoryModels = current.memoryModels && (!gpu.providesContext || current.callerContextModels)
+			val canStreamRgba = memoryModels && current.textureReplace &&
+				prepared.stubbedBundleBytes != null && prepared.rgbaTextures.isNotEmpty() &&
+				prepared.rgbaTextures.all { it != null }
 			stage = "compare runtime bundle"
-			val fingerprint = CubismBundleFingerprint.of(next.bundle, loadedFingerprint)
+			val fingerprint = prepared.fingerprint
 			val live = model != null || nativeCanvases.isNotEmpty()
 			val plan = planCubismPreviewReload(
 				loadedFingerprint.takeIf { live && modelSource is ModelSource.InMemory },
 				fingerprint, memoryModels, current.textureReplace,
 			)
-			val nextParameterIds = cubismWrittenParameterIds(next.bundle, next.parameters)
-			val manifestText = next.bundle.assets.firstOrNull { it.path == next.bundle.manifestPath }?.bytes?.decodeToString()
-			var applied = plan
+			val nextParameterIds = prepared.writtenParameterIds
+			val manifestText = prepared.manifestText
 			when (plan) {
-				CubismPreviewReload.Unchanged -> Unit
+				CubismPreviewReload.Unchanged -> finishLoad(prepared, plan, requeue = true)
 				is CubismPreviewReload.Textures -> {
 					stage = "replace texture pages"
-					if (!replaceTextures(native, next.bundle, fingerprint, plan.pages)) {
+					if (canStreamRgba) {
+						val handles = listOfNotNull(model) + nativeCanvases.values.map { it.handle }
+						modelSource = ModelSource.InMemory(prepared.stubbedBundleBytes, stubbed = true)
+						pendingUpload = PendingTextureUpload(
+							generation = next.generation,
+							targets = handles,
+							unownedHandles = mutableListOf(),
+							pages = plan.pages,
+							textures = prepared.rgbaTextures,
+							onComplete = { finishLoad(prepared, plan, requeue = true) },
+						)
+						if (!asyncPrepare) {
+							pendingUpload?.let { stepTextureUpload(native, it) }
+						}
+					} else if (replaceTextures(native, next.bundle, fingerprint, plan.pages)) {
+						finishLoad(prepared, plan, requeue = true)
+					} else {
 						stage = "rebuild Cubism model in place"
-						recreateInPlace(native, next, manifestText, nextParameterIds)
-						applied = CubismPreviewReload.Recreate
+						recreateInPlace(native, prepared, canStreamRgba = false)
 					}
 				}
 				CubismPreviewReload.Recreate -> {
 					stage = "rebuild Cubism model in place"
-					recreateInPlace(native, next, manifestText, nextParameterIds)
+					recreateInPlace(native, prepared, canStreamRgba)
 				}
 				CubismPreviewReload.Full -> {
 					postStatus(null)
 					stage = "dispose previous Cubism model"
 					disposeModels(native)
 					stage = if (memoryModels) "encode runtime bundle" else "materialize exported runtime family"
-					val source = if (memoryModels) ModelSource.InMemory(encodeCubismPreviewBundle(next.bundle))
+					val source = if (canStreamRgba) ModelSource.InMemory(prepared.stubbedBundleBytes, stubbed = true)
+						else if (memoryModels) ModelSource.InMemory(encodeCubismPreviewBundle(next.bundle))
 						else ModelSource.OnDisk(materialize(next.bundle))
 					modelSource = source
 					stage = "create Cubism model"
@@ -403,17 +659,23 @@ class CubismSdkPreviewSession internal constructor(
 						stage = "start generated idle motion"
 						native.Live2D_StartMotion(loaded, "Idle", 0, 1)
 					}
+					if (canStreamRgba) {
+						pendingUpload = PendingTextureUpload(
+							generation = next.generation,
+							targets = listOf(loaded),
+							unownedHandles = mutableListOf(),
+							pages = prepared.rgbaTextures.indices.toList(),
+							textures = prepared.rgbaTextures,
+							onComplete = { finishLoad(prepared, CubismPreviewReload.Full, requeue = false) },
+						)
+						if (!asyncPrepare) {
+							pendingUpload?.let { stepTextureUpload(native, it) }
+						}
+					} else {
+						finishLoad(prepared, CubismPreviewReload.Full, requeue = false)
+					}
 				}
 			}
-			loadedFingerprint = fingerprint
-			lastAppliedReload = applied
-			parameterIds = next.parameters
-			writtenParameterIds = nextParameterIds
-			loadedPresentation = next.presentation
-			loadedGeneration = next.generation
-			if (plan != CubismPreviewReload.Full) requeueLastRequests()
-			postStatus(if (next.generation == generation) "ready" else null)
-			scheduleRenderWorker()
 		} catch (failure: Throwable) {
 			binding?.api?.let { native -> runCatching { disposeModels(native) } }
 			postStatus("$stage: ${failure.message ?: failure.javaClass.simpleName}")
@@ -444,35 +706,60 @@ class CubismSdkPreviewSession internal constructor(
 	 * Rebuilds every live model from the new bundle without dropping its view: each keeps its clock and is
 	 * set to the pose its old model showed, so the preview does not jump before the next request arrives.
 	 */
-	private fun recreateInPlace(native: CubismNativeApi, next: PendingLoad, manifestText: String?, nextParameterIds: Map<ParameterId, String>) {
-		val source = ModelSource.InMemory(encodeCubismPreviewBundle(next.bundle))
+	private fun recreateInPlace(native: CubismNativeApi, prepared: PreparedLoad, canStreamRgba: Boolean) {
+		val next = prepared.load
+		val source = if (canStreamRgba) ModelSource.InMemory(requireNotNull(prepared.stubbedBundleBytes), stubbed = true)
+		else ModelSource.InMemory(encodeCubismPreviewBundle(next.bundle))
 		val known = next.parameters.toSet()
-		val poses = nativeCanvases.mapValues { (_, canvas) -> copyParameterValues(native, canvas.handle) }
 		val created = ArrayList<MemorySegment>()
 		try {
 			val failure = "Cubism Core rejected the exported MOC3 model"
 			val replacements = nativeCanvases.mapValues { createModel(native, source, failure).also(created::add) }
 			val idle = if (model != null || nativeCanvases.isEmpty()) createModel(native, source, failure).also(created::add) else null
-			val previous = modelHandles()
-			model = idle
-			for ((viewId, canvas) in nativeCanvases) {
-				canvas.handle = replacements.getValue(viewId)
-				canvas.lastPoseRequest = null
-				canvas.lastOutputParameters = null
+			val commitSwap = {
+				val poses = nativeCanvases.mapValues { (_, canvas) -> copyParameterValues(native, canvas.handle) }
+				val previous = modelHandles()
+				model = idle
+				for ((viewId, canvas) in nativeCanvases) {
+					replacements[viewId]?.let { replacement ->
+						canvas.handle = replacement
+						canvas.lastPoseRequest = null
+						canvas.lastOutputParameters = null
+					}
+				}
+				// Destroy any replacement whose view was removed while textures were streaming.
+				val orphaned = replacements.filterKeys { it !in nativeCanvases }.values.toList()
+				modelSource = source
+				destroyModels(native, previous + orphaned)
+				adoptManifest(prepared.manifestText)
+				idle?.let { if (hasIdleMotion) native.Live2D_StartMotion(it, "Idle", 0, 1) }
+				for ((viewId, canvas) in nativeCanvases) {
+					val handle = canvas.handle
+					if (hasIdleMotion) native.Live2D_StartMotion(handle, "Idle", 0, 1)
+					val pose = poses[viewId].orEmpty()
+					for ((id, value) in pose) if (id in known) native.Live2D_SetParameterValue(handle, prepared.writtenParameterIds[id] ?: id.raw, value)
+					if (pose.isNotEmpty()) native.Live2D_RefreshModel(handle)
+				}
+				finishLoad(prepared, CubismPreviewReload.Recreate, requeue = true)
 			}
-			modelSource = source
-			// All replacements are owned before the next native call. A failed destroy or pose update
-			// must not leave old handles live in the session or lose track of replacements.
-			created.clear()
-			destroyModels(native, previous)
-			adoptManifest(manifestText)
-			idle?.let { if (hasIdleMotion) native.Live2D_StartMotion(it, "Idle", 0, 1) }
-			for ((viewId, canvas) in nativeCanvases) {
-				val handle = canvas.handle
-				if (hasIdleMotion) native.Live2D_StartMotion(handle, "Idle", 0, 1)
-				val pose = poses.getValue(viewId)
-				for ((id, value) in pose) if (id in known) native.Live2D_SetParameterValue(handle, nextParameterIds[id] ?: id.raw, value)
-				if (pose.isNotEmpty()) native.Live2D_RefreshModel(handle)
+			if (canStreamRgba) {
+				val targets = ArrayList(created)
+				pendingUpload = PendingTextureUpload(
+					generation = next.generation,
+					targets = targets,
+					unownedHandles = targets,
+					pages = prepared.rgbaTextures.indices.toList(),
+					textures = prepared.rgbaTextures,
+					onComplete = commitSwap,
+				)
+				// Ownership transferred to pendingUpload.
+				created.clear()
+				if (!asyncPrepare) {
+					pendingUpload?.let { stepTextureUpload(native, it) }
+				}
+			} else {
+				created.clear()
+				commitSwap()
 			}
 		} finally {
 			destroyModels(native, created)
@@ -495,11 +782,14 @@ class CubismSdkPreviewSession internal constructor(
 	}
 
 	private fun disposeModels(native: CubismNativeApi) {
+		abortPendingUpload(native)
 		val handles = modelHandles()
 		nativeCanvases.clear()
 		model = null
 		modelSource = null
 		loadedFingerprint = null
+		loadedBundle = null
+		loadedAtlasPages = emptyList()
 		destroyModels(native, handles)
 	}
 
@@ -881,7 +1171,9 @@ class CubismSdkPreviewSession internal constructor(
 		generation++
 		latestRender.clear()
 		latestDelivery.clear()
+		pendingPrepare.set(null)
 		pendingLoad.set(null)
+		prepareExecutor?.shutdownNow()
 		if (!onNativeThread({ cleanupDone.complete(Unit) }) {
 			try {
 				closeOnNativeThread()
@@ -935,12 +1227,16 @@ class CubismSdkPreviewSession internal constructor(
 		bindingResources = null
 		renderPath = null
 		model = null
+		pendingUpload = null
 		nativeCanvases.clear()
 		renderedViews.clear()
 		modelSource = null
 		loadedFingerprint = null
+		loadedBundle = null
+		loadedAtlasPages = emptyList()
 		loadedPresentation = null
 		loadedGeneration = -1L
+		pendingPrepare.set(null)
 		pendingLoad.set(null)
 		latestRender.clear()
 		latestDelivery.clear()
