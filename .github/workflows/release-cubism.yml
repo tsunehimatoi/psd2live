@@ -783,19 +783,48 @@ jobs:
           release_id=$(jq -er '.id' current-release.json)
           gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$release_id" -F body=@release-body.md --silent
 
-      # softprops creates the tag from target_commitish when missing (workflow_dispatch).
-      # Pushing a tag yourself also triggers this workflow; prefer one entry path.
+      # Create or update the GitHub Release using gh CLI with retries (avoids third-party action Node 20 deprecation
+      # and handles transient API/upload errors cleanly).
       - name: Create or update GitHub Release
         if: needs.prepare.outputs.refresh_cubism != 'true'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ env.TAG }}
-          name: PSD2Live v${{ env.VERSION }}
-          target_commitish: ${{ needs.prepare.outputs.source_ref }}
-          draft: false
-          prerelease: ${{ inputs.prerelease == true }}
-          fail_on_unmatched_files: true
-          overwrite_files: true
-          make_latest: ${{ inputs.prerelease == true && 'false' || 'true' }}
-          body_path: release-body.md
-          files: release-assets/*
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOURCE_REF: ${{ needs.prepare.outputs.source_ref }}
+          IS_PRERELEASE: ${{ inputs.prerelease == true }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(release-assets/*)
+          if [[ ${#files[@]} -eq 0 ]]; then
+            echo "::error::No release assets found under release-assets/"
+            exit 1
+          fi
+          flags=(--title "PSD2Live v$VERSION" --notes-file release-body.md)
+          if [[ "$IS_PRERELEASE" == "true" ]]; then
+            flags+=(--prerelease)
+          else
+            flags+=(--latest)
+          fi
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Updating existing release $TAG..."
+            for attempt in 1 2 3; do
+              if gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" "${flags[@]}"; then break; fi
+              if [[ "$attempt" -eq 3 ]]; then exit 1; fi
+              sleep $((attempt * 5))
+            done
+          else
+            echo "Creating release $TAG at $SOURCE_REF..."
+            for attempt in 1 2 3; do
+              if gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_REF" "${flags[@]}"; then break; fi
+              if [[ "$attempt" -eq 3 ]]; then exit 1; fi
+              sleep $((attempt * 5))
+            done
+          fi
+          echo "Uploading ${#files[@]} release assets..."
+          for asset in "${files[@]}"; do
+            for attempt in 1 2 3; do
+              if gh release upload "$TAG" "$asset" --repo "$GITHUB_REPOSITORY" --clobber; then break; fi
+              if [[ "$attempt" -eq 3 ]]; then exit 1; fi
+              sleep $((attempt * 5))
+            done
+          done
