@@ -1355,7 +1355,7 @@ internal class WorkspaceStore(
 		if (blobs.isEmpty()) return emptyMap()
 		val largest = blobs.values.maxOf { it.width.toLong() * it.height * 4 }
 		val threads = minOf(Runtime.getRuntime().availableProcessors().toLong(), 16L, blobs.size.toLong(),
-			Runtime.getRuntime().maxMemory() / 3 / maxOf(1L, largest * 2)).toInt().coerceAtLeast(1)
+			Runtime.getRuntime().maxMemory() / 2 / maxOf(1L, largest + largest / 4)).toInt().coerceAtLeast(1)
 		if (threads == 1) return blobs.mapValues { (_, blob) -> loadRaster(project, blob.hash, blob.width, blob.height) }
 		// Schedule largest rasters first (LPT) so one huge upscaled layer doesn't trail at the end on a single core.
 		val orderedBlobs = blobs.values.sortedByDescending { it.width.toLong() * it.height }

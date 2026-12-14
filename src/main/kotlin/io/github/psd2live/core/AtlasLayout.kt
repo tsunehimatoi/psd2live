@@ -468,27 +468,19 @@ internal object AtlasLayout {
         for (tile in tiles) {
             if (caller.isInterrupted) throw InterruptedException()
             val raster = tile.texture.raster; val at = tile.at
-            val rgba = RasterResample.resize(raster.rgba, raster.width, raster.height, at.width, at.height)
             // Direct pixel copy retains RGB even when alpha is zero (Graphics may discard it).
             val mask = tile.mask
             if (at.rotation != 0f) {
+                val rgba = RasterResample.resize(raster.rgba, raster.width, raster.height, at.width, at.height)
                 val pixels = argb(rgba, at.width * at.height)
                 writeTurned(data, size, size, at, pixels, mask)
             } else if (mask == null) {
                 // As setRGB would, refuse a rectangle off the page.
                 if (at.x < 0 || at.y < 0 || at.x + at.width > size || at.y + at.height > size) throw ArrayIndexOutOfBoundsException("Coordinate out of bounds!")
-                val w = at.width
-                for (row in 0 until at.height) {
-                    var src = row * w * 4
-                    var dst = (at.y + row) * size + at.x
-                    val dstEnd = dst + w
-                    while (dst < dstEnd) {
-                        data[dst++] = ((rgba[src + 3].toInt() and 0xff) shl 24) or ((rgba[src].toInt() and 0xff) shl 16) or
-                            ((rgba[src + 1].toInt() and 0xff) shl 8) or (rgba[src + 2].toInt() and 0xff)
-                        src += 4
-                    }
-                }
+                // Resize directly into the page ARGB IntArray (zero intermediate 500MB RGBA ByteArray + single pass).
+                RasterResample.resizeIntoArgb(raster.rgba, raster.width, raster.height, at.width, at.height, data, size, at.x, at.y)
             } else {
+                val rgba = RasterResample.resize(raster.rgba, raster.width, raster.height, at.width, at.height)
                 writeMasked(image, at, mask) { x, y, length, offset ->
                     var src = offset * 4
                     var dst = y * size + x

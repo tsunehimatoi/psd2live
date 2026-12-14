@@ -24,6 +24,39 @@ public object RasterResample {
 	}
 
 	/**
+	 * Resizes [rgba] ([width] x [height]) onto [newWidth] x [newHeight] and writes packed `TYPE_INT_ARGB`
+	 * pixels directly into [dst] at ([dstX], [dstY]) with stride [dstStride], avoiding an intermediate
+	 * RGBA [ByteArray] allocation and second pass. Produces bit-exact identical pixels to [resize].
+	 */
+	public fun resizeIntoArgb(
+		rgba: ByteArray, width: Int, height: Int,
+		newWidth: Int, newHeight: Int,
+		dst: IntArray, dstStride: Int, dstX: Int, dstY: Int,
+	) {
+		require(width >= 0 && height >= 0 && newWidth >= 0 && newHeight >= 0) { "Raster sizes must not be negative" }
+		require(rgba.size.toLong() == width.toLong() * height * 4) { "RGBA buffer does not match its size" }
+		if (width == 0 || height == 0 || newWidth == 0 || newHeight == 0) return
+		if (newWidth == width && newHeight == height) {
+			for (row in 0 until height) {
+				var src = row * width * 4
+				var d = (dstY + row) * dstStride + dstX
+				val dEnd = d + width
+				while (d < dEnd) {
+					dst[d++] = ((rgba[src + 3].toInt() and 0xff) shl 24) or ((rgba[src].toInt() and 0xff) shl 16) or
+						((rgba[src + 1].toInt() and 0xff) shl 8) or (rgba[src + 2].toInt() and 0xff)
+					src += 4
+				}
+			}
+			return
+		}
+		resampleInto(
+			rgba, width, height, newWidth, newHeight,
+			0.0, width.toDouble() / newWidth, 0.0, height.toDouble() / newHeight,
+			outBytes = null, outArgb = dst, argbStride = dstStride, argbX = dstX, argbY = dstY,
+		)
+	}
+
+	/**
 	 * A [newWidth] x [newHeight] raster whose pixel (i, j) covers the source rectangle starting at
 	 * ([originX] + i * [stepX], [originY] + j * [stepY]) of size [stepX] x [stepY] source pixels.
 	 */
@@ -36,159 +69,249 @@ public object RasterResample {
 		require(stepX.isFinite() && stepY.isFinite() && stepX > 0.0 && stepY > 0.0) { "Resample step must be positive" }
 		val out = ByteArray(Math.multiplyExact(Math.multiplyExact(newWidth, newHeight), 4))
 		if (width == 0 || height == 0 || newWidth == 0 || newHeight == 0) return out
+		resampleInto(rgba, width, height, newWidth, newHeight, originX, stepX, originY, stepY, outBytes = out)
+		return out
+	}
+
+	private fun resampleInto(
+		rgba: ByteArray, width: Int, height: Int, newWidth: Int, newHeight: Int,
+		originX: Double, stepX: Double, originY: Double, stepY: Double,
+		outBytes: ByteArray? = null,
+		outArgb: IntArray? = null,
+		argbStride: Int = 0,
+		argbX: Int = 0,
+		argbY: Int = 0,
+	) {
 		val columns = buildWeights(width, newWidth, originX, stepX)
 		val rows = buildWeights(height, newHeight, originY, stepY)
-		val horizontal = FloatArray(Math.multiplyExact(Math.multiplyExact(newWidth, height), 4))
+		var maxRowCount = 1
+		for (c in rows.counts) if (c > maxRowCount) maxRowCount = c
+		val rowStride = Math.multiplyExact(newWidth, 4)
 		val caller = Thread.currentThread()
-		val parallel = width.toLong() * height >= 262_144L || newWidth.toLong() * newHeight >= 262_144L
+		val parallel = (width.toLong() * height >= 262_144L || newWidth.toLong() * newHeight >= 262_144L) && newHeight >= 64
 
-		fun horizontalRow(y: Int, line: FloatArray) {
-			if (caller.isInterrupted) throw InterruptedException()
-			val base = y * width * 4
-			var minX = width
-			var maxX = -1
-			for (x in 0 until width) {
-				val offset = base + x * 4
-				val aByte = rgba[offset + 3].toInt() and 0xff
-				val lo = x * 4
-				if (aByte == 0) {
-					line[lo] = 0f; line[lo + 1] = 0f; line[lo + 2] = 0f; line[lo + 3] = 0f
-				} else {
-					if (x < minX) minX = x
-					maxX = x
-					val alpha = aByte / 255f
-					line[lo] = (rgba[offset].toInt() and 0xff) * alpha
-					line[lo + 1] = (rgba[offset + 1].toInt() and 0xff) * alpha
-					line[lo + 2] = (rgba[offset + 2].toInt() and 0xff) * alpha
-					line[lo + 3] = alpha
-				}
+		fun writePixel(j: Int, i: Int, rByte: Int, gByte: Int, bByte: Int, aByte: Int) {
+			if (outBytes != null) {
+				val o = (j * newWidth + i) * 4
+				outBytes[o] = rByte.toByte()
+				outBytes[o + 1] = gByte.toByte()
+				outBytes[o + 2] = bByte.toByte()
+				outBytes[o + 3] = aByte.toByte()
+			} else if (outArgb != null) {
+				outArgb[(argbY + j) * argbStride + argbX + i] = (aByte shl 24) or (rByte shl 16) or (gByte shl 8) or bByte
 			}
-			if (maxX < minX) return // Entire row is transparent; horizontal is already zeroed.
-			val target = y * newWidth * 4
+		}
+
+		fun processVerticalStripe(jStart: Int, jEnd: Int) {
+			// Streaming ring buffer of at most maxRowCount horizontal rows (typically 2-4 rows = ~100 KB, L2-cache resident)
+			// instead of allocating a giant FloatArray(newWidth * height * 4) per tile.
+			val ringSlots = maxRowCount
+			val ring = FloatArray(ringSlots * rowStride)
+			val ringRowId = IntArray(ringSlots) { -1 }
+			val ringEmpty = BooleanArray(ringSlots)
+			val line = FloatArray(width * 4)
 			val cStarts = columns.starts
 			val cCounts = columns.counts
 			val cOffsets = columns.weightOffsets
 			val cWeights = columns.weights
-			for (i in 0 until newWidth) {
-				val count = cCounts[i]
-				if (count == 0) continue
-				val first = cStarts[i]
-				if (first > maxX || first + count - 1 < minX) continue
-				val wOff = cOffsets[i]
-				var r = 0f; var g = 0f; var b = 0f; var a = 0f
-				var src = first * 4
-				for (k in 0 until count) {
-					val weight = cWeights[wOff + k]
-					r += line[src] * weight
-					g += line[src + 1] * weight
-					b += line[src + 2] * weight
-					a += line[src + 3] * weight
-					src += 4
-				}
-				val o = target + i * 4
-				horizontal[o] = r; horizontal[o + 1] = g; horizontal[o + 2] = b; horizontal[o + 3] = a
-			}
-		}
-
-		fun verticalRow(j: Int) {
-			if (caller.isInterrupted) throw InterruptedException()
-			val count = rows.counts[j]
-			if (count == 0) return
-			val first = rows.starts[j]
-			val wOff = rows.weightOffsets[j]
+			val rStarts = rows.starts
+			val rCounts = rows.counts
+			val rOffsets = rows.weightOffsets
 			val rWeights = rows.weights
-			val rowStride = newWidth * 4
-			val outRow = j * rowStride
-			if (count == 1) {
-				val weight = rWeights[wOff]
-				val srcRow = first * rowStride
-				for (i in 0 until newWidth) {
-					val src = srcRow + i * 4
-					val a = horizontal[src + 3] * weight
-					if (a <= 0f) continue
-					val alpha = if (a > 1f) 1f else a
-					val alphaByte = (alpha * 255f).roundToInt().coerceIn(0, 255)
-					if (alphaByte == 0) continue
-					val o = outRow + i * 4
-					out[o] = ((horizontal[src] * weight) / a).roundToInt().coerceIn(0, 255).toByte()
-					out[o + 1] = ((horizontal[src + 1] * weight) / a).roundToInt().coerceIn(0, 255).toByte()
-					out[o + 2] = ((horizontal[src + 2] * weight) / a).roundToInt().coerceIn(0, 255).toByte()
-					out[o + 3] = alphaByte.toByte()
+
+			fun ensureHorizontalRow(y: Int): Int {
+				val slot = y % ringSlots
+				if (ringRowId[slot] == y) return slot
+				if (caller.isInterrupted) throw InterruptedException()
+				ringRowId[slot] = y
+				val base = y * width * 4
+				var minX = width
+				var maxX = -1
+				for (x in 0 until width) {
+					val offset = base + x * 4
+					val aByte = rgba[offset + 3].toInt() and 0xff
+					val lo = x * 4
+					if (aByte == 0) {
+						line[lo] = 0f; line[lo + 1] = 0f; line[lo + 2] = 0f; line[lo + 3] = 0f
+					} else {
+						if (x < minX) minX = x
+						maxX = x
+						val alpha = aByte / 255f
+						line[lo] = (rgba[offset].toInt() and 0xff) * alpha
+						line[lo + 1] = (rgba[offset + 1].toInt() and 0xff) * alpha
+						line[lo + 2] = (rgba[offset + 2].toInt() and 0xff) * alpha
+						line[lo + 3] = alpha
+					}
 				}
-				return
+				if (maxX < minX) {
+					ringEmpty[slot] = true
+					return slot
+				}
+				ringEmpty[slot] = false
+				val target = slot * rowStride
+				for (i in 0 until newWidth) {
+					val count = cCounts[i]
+					val o = target + i * 4
+					if (count == 0) {
+						ring[o] = 0f; ring[o + 1] = 0f; ring[o + 2] = 0f; ring[o + 3] = 0f
+						continue
+					}
+					val first = cStarts[i]
+					if (first > maxX || first + count - 1 < minX) {
+						ring[o] = 0f; ring[o + 1] = 0f; ring[o + 2] = 0f; ring[o + 3] = 0f
+						continue
+					}
+					val wOff = cOffsets[i]
+					var r = 0f; var g = 0f; var b = 0f; var a = 0f
+					var src = first * 4
+					for (k in 0 until count) {
+						val weight = cWeights[wOff + k]
+						r += line[src] * weight
+						g += line[src + 1] * weight
+						b += line[src + 2] * weight
+						a += line[src + 3] * weight
+						src += 4
+					}
+					ring[o] = r; ring[o + 1] = g; ring[o + 2] = b; ring[o + 3] = a
+				}
+				return slot
 			}
-			if (count == 2) {
-				val w0 = rWeights[wOff]; val w1 = rWeights[wOff + 1]
-				val s0 = first * rowStride; val s1 = (first + 1) * rowStride
+
+			val slotOffsets = IntArray(ringSlots)
+			for (j in jStart until jEnd) {
+				val count = rCounts[j]
+				if (count == 0) continue
+				val first = rStarts[j]
+				val wOff = rOffsets[j]
+				var allEmpty = true
+				for (k in 0 until count) {
+					val slot = ensureHorizontalRow(first + k)
+					slotOffsets[k] = if (ringEmpty[slot]) -1 else slot * rowStride
+					if (!ringEmpty[slot]) allEmpty = false
+				}
+				if (allEmpty) continue
+				if (count == 1) {
+					val s0 = slotOffsets[0]
+					val weight = rWeights[wOff]
+					for (i in 0 until newWidth) {
+						val src = s0 + i * 4
+						val a = ring[src + 3] * weight
+						if (a <= 0f) continue
+						val alpha = if (a > 1f) 1f else a
+						val alphaByte = (alpha * 255f).roundToInt().coerceIn(0, 255)
+						if (alphaByte == 0) continue
+						writePixel(
+							j, i,
+							((ring[src] * weight) / a).roundToInt().coerceIn(0, 255),
+							((ring[src + 1] * weight) / a).roundToInt().coerceIn(0, 255),
+							((ring[src + 2] * weight) / a).roundToInt().coerceIn(0, 255),
+							alphaByte,
+						)
+					}
+					continue
+				}
+				if (count == 2) {
+					val s0 = slotOffsets[0]; val s1 = slotOffsets[1]
+					val w0 = rWeights[wOff]; val w1 = rWeights[wOff + 1]
+					when {
+						s0 >= 0 && s1 >= 0 -> {
+							for (i in 0 until newWidth) {
+								val i4 = i * 4
+								val p0 = s0 + i4; val p1 = s1 + i4
+								val a = ring[p0 + 3] * w0 + ring[p1 + 3] * w1
+								if (a <= 0f) continue
+								val alpha = if (a > 1f) 1f else a
+								val alphaByte = (alpha * 255f).roundToInt().coerceIn(0, 255)
+								if (alphaByte == 0) continue
+								val r = ring[p0] * w0 + ring[p1] * w1
+								val g = ring[p0 + 1] * w0 + ring[p1 + 1] * w1
+								val b = ring[p0 + 2] * w0 + ring[p1 + 2] * w1
+								writePixel(
+									j, i,
+									(r / a).roundToInt().coerceIn(0, 255),
+									(g / a).roundToInt().coerceIn(0, 255),
+									(b / a).roundToInt().coerceIn(0, 255),
+									alphaByte,
+								)
+							}
+						}
+						s0 >= 0 -> {
+							for (i in 0 until newWidth) {
+								val i4 = i * 4
+								val p0 = s0 + i4
+								val a = ring[p0 + 3] * w0
+								if (a <= 0f) continue
+								val alpha = if (a > 1f) 1f else a
+								val alphaByte = (alpha * 255f).roundToInt().coerceIn(0, 255)
+								if (alphaByte == 0) continue
+								writePixel(
+									j, i,
+									((ring[p0] * w0) / a).roundToInt().coerceIn(0, 255),
+									((ring[p0 + 1] * w0) / a).roundToInt().coerceIn(0, 255),
+									((ring[p0 + 2] * w0) / a).roundToInt().coerceIn(0, 255),
+									alphaByte,
+								)
+							}
+						}
+						else -> {
+							for (i in 0 until newWidth) {
+								val i4 = i * 4
+								val p1 = s1 + i4
+								val a = ring[p1 + 3] * w1
+								if (a <= 0f) continue
+								val alpha = if (a > 1f) 1f else a
+								val alphaByte = (alpha * 255f).roundToInt().coerceIn(0, 255)
+								if (alphaByte == 0) continue
+								writePixel(
+									j, i,
+									((ring[p1] * w1) / a).roundToInt().coerceIn(0, 255),
+									((ring[p1 + 1] * w1) / a).roundToInt().coerceIn(0, 255),
+									((ring[p1 + 2] * w1) / a).roundToInt().coerceIn(0, 255),
+									alphaByte,
+								)
+							}
+						}
+					}
+					continue
+				}
 				for (i in 0 until newWidth) {
 					val i4 = i * 4
-					val p0 = s0 + i4; val p1 = s1 + i4
-					val a = horizontal[p0 + 3] * w0 + horizontal[p1 + 3] * w1
+					var r = 0f; var g = 0f; var b = 0f; var a = 0f
+					for (k in 0 until count) {
+						val sOff = slotOffsets[k]
+						if (sOff < 0) continue
+						val src = sOff + i4
+						val weight = rWeights[wOff + k]
+						r += ring[src] * weight
+						g += ring[src + 1] * weight
+						b += ring[src + 2] * weight
+						a += ring[src + 3] * weight
+					}
 					if (a <= 0f) continue
 					val alpha = if (a > 1f) 1f else a
 					val alphaByte = (alpha * 255f).roundToInt().coerceIn(0, 255)
 					if (alphaByte == 0) continue
-					val r = horizontal[p0] * w0 + horizontal[p1] * w1
-					val g = horizontal[p0 + 1] * w0 + horizontal[p1 + 1] * w1
-					val b = horizontal[p0 + 2] * w0 + horizontal[p1 + 2] * w1
-					val o = outRow + i4
-					out[o] = (r / a).roundToInt().coerceIn(0, 255).toByte()
-					out[o + 1] = (g / a).roundToInt().coerceIn(0, 255).toByte()
-					out[o + 2] = (b / a).roundToInt().coerceIn(0, 255).toByte()
-					out[o + 3] = alphaByte.toByte()
+					writePixel(
+						j, i,
+						(r / a).roundToInt().coerceIn(0, 255),
+						(g / a).roundToInt().coerceIn(0, 255),
+						(b / a).roundToInt().coerceIn(0, 255),
+						alphaByte,
+					)
 				}
-				return
-			}
-			val baseRow = first * rowStride
-			for (i in 0 until newWidth) {
-				var r = 0f; var g = 0f; var b = 0f; var a = 0f
-				var src = baseRow + i * 4
-				for (k in 0 until count) {
-					val weight = rWeights[wOff + k]
-					r += horizontal[src] * weight
-					g += horizontal[src + 1] * weight
-					b += horizontal[src + 2] * weight
-					a += horizontal[src + 3] * weight
-					src += rowStride
-				}
-				if (a <= 0f) continue
-				val alpha = if (a > 1f) 1f else a
-				val alphaByte = (alpha * 255f).roundToInt().coerceIn(0, 255)
-				if (alphaByte == 0) continue
-				val o = outRow + i * 4
-				out[o] = (r / a).roundToInt().coerceIn(0, 255).toByte()
-				out[o + 1] = (g / a).roundToInt().coerceIn(0, 255).toByte()
-				out[o + 2] = (b / a).roundToInt().coerceIn(0, 255).toByte()
-				out[o + 3] = alphaByte.toByte()
 			}
 		}
 
-		if (parallel && height >= 64) {
-			val stripe = 32
-			val stripes = (height + stripe - 1) / stripe
-			java.util.stream.IntStream.range(0, stripes).parallel().forEach { s ->
-				val line = FloatArray(width * 4)
-				val start = s * stripe
-				val end = min(height, start + stripe)
-				for (y in start until end) horizontalRow(y, line)
-			}
-		} else {
-			val line = FloatArray(width * 4)
-			for (y in 0 until height) horizontalRow(y, line)
-		}
-
-		if (parallel && newHeight >= 64) {
-			val stripe = 32
+		if (parallel) {
+			val stripe = 64
 			val stripes = (newHeight + stripe - 1) / stripe
 			java.util.stream.IntStream.range(0, stripes).parallel().forEach { s ->
 				val start = s * stripe
-				val end = min(newHeight, start + stripe)
-				for (j in start until end) verticalRow(j)
+				processVerticalStripe(start, min(newHeight, start + stripe))
 			}
 		} else {
-			for (j in 0 until newHeight) verticalRow(j)
+			processVerticalStripe(0, newHeight)
 		}
-		return out
 	}
 
 	private class FlatWeights(

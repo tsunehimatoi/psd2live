@@ -280,12 +280,23 @@ internal object AtlasArrange {
 		val shapes = HashMap<String, Shape>()
 		val placed = HashMap<Int, MutableList<Pair<Request, Shape>>>()
 		val pending = ArrayList<Request>()
-		for (request in requests) {
+		val precomputedShapes: List<Shape?> = if (requests.size > 4) {
+			requests.parallelStream().map { request ->
+				val stored = request.stored ?: return@map null
+				shape(stored.x, stored.y, request.width, request.height, request.rasterWidth, request.rasterHeight, request.footprint, stored.rotation)
+			}.toList()
+		} else {
+			requests.map { request ->
+				val stored = request.stored ?: return@map null
+				shape(stored.x, stored.y, request.width, request.height, request.rasterWidth, request.rasterHeight, request.footprint, stored.rotation)
+			}
+		}
+		for ((idx, request) in requests.withIndex()) {
 			val stored = request.stored
 			if (stored == null) { pending += request; continue }
 			val box = io.github.psd2live.core.TileTurn.bounds(stored.x.toFloat(), stored.y.toFloat(), request.width.toFloat(), request.height.toFloat(), stored.rotation)
 			val fits = stored.page < maxPages && box[0] >= -1e-3f && box[1] >= -1e-3f && box[2] <= pageSize + 1e-3f && box[3] <= pageSize + 1e-3f
-			val shape = shape(stored.x, stored.y, request.width, request.height, request.rasterWidth, request.rasterHeight, request.footprint, stored.rotation)
+			val shape = precomputedShapes[idx]!!
 			val clear = fits && placed[stored.page].orEmpty().none { (other, otherShape) ->
 				val a = spots.getValue(other.id)
 				meet(stored.x, stored.y, request.width, request.height, stored.rotation, request.footprint == null, shape,
@@ -429,17 +440,37 @@ internal object AtlasArrange {
 	fun covering(footprint: TextureFootprint, raster: LayerRaster): TextureFootprint? {
 		val cell = footprint.cell; val columns = footprint.columns
 		if (columns != ceilDiv(raster.width, cell) || footprint.rows != ceilDiv(raster.height, cell)) return null
+		val width = raster.width
+		val height = raster.height
 		val rgba = raster.rgba
+		val baseBits = footprint.bits
 		var grown: java.util.BitSet? = null
-		for (y in 0 until raster.height) {
-			val row = y / cell * columns
-			var x = 0
-			while (x < raster.width) {
-				val index = row + x / cell
-				val owned = footprint.bits[index] || grown?.get(index) == true
-				if (!owned && (rgba[(y * raster.width + x) * 4 + 3].toInt() and 0xff) < COVER_ALPHA) { x++; continue }
-				if (!owned) (grown ?: (footprint.bits.clone() as java.util.BitSet).also { grown = it }).set(index)
-				x = (x / cell + 1) * cell
+		for (cellRow in 0 until footprint.rows) {
+			val yStart = cellRow * cell
+			val yEnd = minOf(yStart + cell, height)
+			val rowOffset = cellRow * columns
+			for (col in 0 until columns) {
+				val index = rowOffset + col
+				if (baseBits[index] || grown?.get(index) == true) continue
+				val xStart = col * cell
+				val xEnd = minOf(xStart + cell, width)
+				var found = false
+				var y = yStart
+				while (y < yEnd && !found) {
+					var o = (y * width + xStart) * 4 + 3
+					val oEnd = (y * width + xEnd) * 4 + 3
+					while (o < oEnd) {
+						if ((rgba[o].toInt() and 0xff) >= COVER_ALPHA) {
+							found = true
+							break
+						}
+						o += 4
+					}
+					y++
+				}
+				if (found) {
+					(grown ?: (baseBits.clone() as java.util.BitSet).also { grown = it }).set(index)
+				}
 			}
 		}
 		return grown?.let { TextureFootprint(cell, columns, footprint.rows, it) } ?: footprint
