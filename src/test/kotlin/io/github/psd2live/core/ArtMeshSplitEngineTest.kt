@@ -144,6 +144,35 @@ class ArtMeshSplitEngineTest {
         // Cut line only spans x=28..92 at y=60 — well inside the 0..120 raster bounds!
         val shortCut = SplitCutCurve("s", listOf(SplitBezierAnchor(28f, 60f), SplitBezierAnchor(92f, 60f)))
         val analysis = ArtMeshSplitEngine.analyze(layer, listOf(shortCut), maxSide = 0)
-        assertEquals(2, analysis.regionCount, "Ray-extended open cut must cleanly separate the inner artwork into 2 regions")
+        assertEquals(2, analysis.regionCount, "Open cut must cleanly separate the inner artwork into 2 regions")
+    }
+
+    @Test
+    fun `diagonal cut on left arm of U-shaped arch does not slice across right arm tip`() {
+        // 120x120 inverted U-shaped arch (like front hair): top bar y=10..35, left leg x=10..35 y=10..110, right leg x=85..110 y=10..110
+        val size = 120
+        val rgba = ByteArray(size * size * 4)
+        for (y in 10 until 110) {
+            for (x in 10 until 110) {
+                val inArch = y < 35 || x < 35 || x >= 85
+                if (inArch) {
+                    val p = (y * size + x) * 4
+                    rgba[p] = 200.toByte(); rgba[p + 1] = 180.toByte(); rgba[p + 2] = 160.toByte(); rgba[p + 3] = 255.toByte()
+                }
+            }
+        }
+        val layer = solidSquareLayer(size).copy(
+            bounds = LayerBounds(0, 0, size, size),
+            raster = LayerRaster(size, size, rgba),
+        )
+        // Left diagonal cut aimed downward-right toward the right leg tip, stopping in the middle transparent gap
+        val leftCut = SplitCutCurve("l", listOf(SplitBezierAnchor(5f, 20f), SplitBezierAnchor(45f, 60f)))
+        val rightCut = SplitCutCurve("r", listOf(SplitBezierAnchor(115f, 20f), SplitBezierAnchor(75f, 60f)))
+        val analysis = ArtMeshSplitEngine.analyze(layer, listOf(leftCut, rightCut), maxSide = 0)
+        assertEquals(3, analysis.regionCount, "Arch with two arm cuts must produce exactly 3 regions")
+        // Top of right leg (x=95, y=60) and bottom tip of right leg (x=95, y=105) must belong to the SAME region!
+        val rightMidOwner = analysis.ownerGrid[60 * size + 95]
+        val rightTipOwner = analysis.ownerGrid[105 * size + 95]
+        assertEquals(rightMidOwner, rightTipOwner, "Left diagonal cut must NOT slice the bottom-right tip of the right arm")
     }
 }

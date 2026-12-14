@@ -178,18 +178,10 @@ internal object ArtMeshSplitEngine {
                 rasterizeBarrierSegment(barrier, gw, gh, poly[i].first, poly[i].second, poly[i + 1].first, poly[i + 1].second)
             }
         }
-        // Extend open curve endpoints along their end tangents until hitting another curve barrier or the raster border,
-        // so cuts drawn across the artwork silhouette never leak around transparent bounding-box margins.
-        for ((cIdx, curve) in validCurves.withIndex()) {
-            if (curve.closed) continue
-            val poly = polylinesGrid[cIdx]
-            if (poly.size < 2) continue
-            extendBarrierRay(barrier, gw, gh, poly[0].first, poly[0].second, poly[0].first - poly[1].first, poly[0].second - poly[1].second)
-            val last = poly.lastIndex
-            extendBarrierRay(barrier, gw, gh, poly[last].first, poly[last].second, poly[last].first - poly[last - 1].first, poly[last].second - poly[last - 1].second)
-        }
 
-        // 4-connected component labeling on non-barrier pixels.
+        // 4-connected component labeling strictly on non-transparent, non-barrier pixels.
+        // Never extends cut curves beyond their drawn endpoints, so cuts on one branch of a concave
+        // shape (e.g. U-shaped hair arch) never slice across another branch, and never leak around transparent margins.
         val rawLabels = IntArray(gw * gh) { -1 }
         val compOpaque = ArrayList<Int>()
         val compSumX = ArrayList<Double>()
@@ -200,6 +192,7 @@ internal object ArtMeshSplitEngine {
             for (x in 0 until gw) {
                 val start = y * gw + x
                 if (barrier[start] || rawLabels[start] != -1) continue
+                if ((previewRgba[start * 4 + 3].toInt() and 0xFF) <= alphaThreshold) continue
                 val label = compOpaque.size
                 var opaque = 0
                 var sumX = 0.0
@@ -210,29 +203,34 @@ internal object ArtMeshSplitEngine {
                 queue[tail++] = start
                 while (head < tail) {
                     val idx = queue[head++]
-                    val a = previewRgba[idx * 4 + 3].toInt() and 0xFF
-                    if (a > alphaThreshold) {
-                        opaque++
-                        sumX += (idx % gw) + 0.5
-                        sumY += (idx / gw) + 0.5
-                    }
+                    opaque++
+                    sumX += (idx % gw) + 0.5
+                    sumY += (idx / gw) + 0.5
                     val cx = idx % gw
                     val cy = idx / gw
                     if (cx > 0) {
                         val n = idx - 1
-                        if (!barrier[n] && rawLabels[n] == -1) { rawLabels[n] = label; queue[tail++] = n }
+                        if (!barrier[n] && rawLabels[n] == -1 && (previewRgba[n * 4 + 3].toInt() and 0xFF) > alphaThreshold) {
+                            rawLabels[n] = label; queue[tail++] = n
+                        }
                     }
                     if (cx + 1 < gw) {
                         val n = idx + 1
-                        if (!barrier[n] && rawLabels[n] == -1) { rawLabels[n] = label; queue[tail++] = n }
+                        if (!barrier[n] && rawLabels[n] == -1 && (previewRgba[n * 4 + 3].toInt() and 0xFF) > alphaThreshold) {
+                            rawLabels[n] = label; queue[tail++] = n
+                        }
                     }
                     if (cy > 0) {
                         val n = idx - gw
-                        if (!barrier[n] && rawLabels[n] == -1) { rawLabels[n] = label; queue[tail++] = n }
+                        if (!barrier[n] && rawLabels[n] == -1 && (previewRgba[n * 4 + 3].toInt() and 0xFF) > alphaThreshold) {
+                            rawLabels[n] = label; queue[tail++] = n
+                        }
                     }
                     if (cy + 1 < gh) {
                         val n = idx + gw
-                        if (!barrier[n] && rawLabels[n] == -1) { rawLabels[n] = label; queue[tail++] = n }
+                        if (!barrier[n] && rawLabels[n] == -1 && (previewRgba[n * 4 + 3].toInt() and 0xFF) > alphaThreshold) {
+                            rawLabels[n] = label; queue[tail++] = n
+                        }
                     }
                 }
                 compOpaque += opaque
@@ -1060,34 +1058,6 @@ internal object ArtMeshSplitEngine {
             // 4-connected thickening: if moving diagonally, also mark an orthogonal bridge pixel so 4-BFS never leaks.
             if (x != prevX && y != prevY) mark(x, prevY)
             mark(x, y)
-            prevX = x; prevY = y
-        }
-    }
-
-    /** Marches a 4-connected barrier ray from `(startX, startY)` along `(dirX, dirY)` until hitting the box edge or another barrier. */
-    private fun extendBarrierRay(barrier: BooleanArray, w: Int, h: Int, startX: Float, startY: Float, dirX: Float, dirY: Float) {
-        val len = hypot(dirX, dirY)
-        if (len < 1e-4f) return
-        val ux = dirX / len
-        val uy = dirY / len
-        val maxSteps = (w + h) * 2
-        var prevX = startX.roundToInt()
-        var prevY = startY.roundToInt()
-        var leftStart = false
-        for (step in 1..maxSteps) {
-            val fx = startX + ux * (step * 0.5f)
-            val fy = startY + uy * (step * 0.5f)
-            val x = fx.roundToInt()
-            val y = fy.roundToInt()
-            if (x == prevX && y == prevY) continue
-            if (x !in 0 until w || y !in 0 until h) break
-            // Stop cleanly if this ray meets another curve's barrier (e.g. T-junction), after stepping away from our own endpoint.
-            if (leftStart && barrier[y * w + x]) break
-            if (step > 4) leftStart = true
-            if (x != prevX && y != prevY && x in 0 until w && prevY in 0 until h) {
-                barrier[prevY * w + x] = true
-            }
-            barrier[y * w + x] = true
             prevX = x; prevY = y
         }
     }
