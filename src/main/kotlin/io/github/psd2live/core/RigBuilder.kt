@@ -1806,7 +1806,7 @@ object RigBuilder {
 			meshCache.prefetch(orderedLayers.mapNotNull { layer ->
 				if (atlas.placementByLayerId[layer.source.id.raw] == null || layer.opaquePixels == 0 ||
 					layer.source.id.raw in seeds || layer.semantic.tag in setOf(SemanticTag.TOOTH_T, SemanticTag.TOOTH_B)) null
-				else MeshResolution.input(layer.source, config.meshTrace, unitScale, config.meshAlphaCoverage) to meshSettings(layer, config).first
+				else MeshResolution.input(layer.source, config.meshTrace, unitScale, config.alphaCoverageFor(layer.source.id.raw)) to meshSettings(layer, config).first
 			}, config.alphaThreshold)
 		}
 		for ((drawIndex, layer) in orderedLayers.withIndex()) {
@@ -2581,7 +2581,7 @@ object RigBuilder {
 		val styledFace = (styledMesh || mountedOnFace) && context.faceTurn(config) != null
 		val styledTurn = if (styledMesh && styledFace) context.head to context.faceLandmarks(config) else null
 		val key = MeshKey(layer.meta(), layer.source.raster.width, layer.source.raster.height,
-			MeshResolution.input(layer.source, config.meshTrace, MeshResolution.unitScale(config, context.analysis.source), config.meshAlphaCoverage).key,
+			MeshResolution.input(layer.source, config.meshTrace, MeshResolution.unitScale(config, context.analysis.source), config.alphaCoverageFor(layer.source.id.raw)).key,
 			rigLayer.bounds, rigLayer.centroidX, rigLayer.centroidY, parentId, parentFrame, headSpace,
 			listOf(rigLayer.semantic, if (eyeGeometry) faceSignature(context.faceRig) else null, localEyes, localBrow, localMouth, context.headTurn(config)?.let {
 				listOf(faceSignature(context.faceRig), headShell(rigLayer), io.github.psd2live.document.RigModules.FACE_DEPTH_TURN.let { m ->
@@ -3553,7 +3553,7 @@ object RigBuilder {
 		// All consumers read these arrays as captured source geometry. Motion settings only affect the frame
 		// and whether the contour replaces the source boundary.
 		val key = listOf(layer, parent == null, frame, space, unitScale, meshSettings(layer, config), config.meshTrace,
-			config.alphaThreshold, contour, placement, page.width, page.height)
+			config.alphaThresholdFor(layer.source.id.raw), contour, placement, page.width, page.height)
 		return stages.get("fitted mouth source mesh", 128, key, build)
 	}
 
@@ -3719,7 +3719,7 @@ object RigBuilder {
 		if (layer.semantic.tag in setOf(SemanticTag.TOOTH_T, SemanticTag.TOOTH_B)) {
 			return buildRectangularFallbackMesh(layer, parentFrame, headSpace, effectiveSpacing)
 		}
-		val adaptive = MeshResolution.mesh(MeshResolution.input(layer.source, config.meshTrace, unitScale, config.meshAlphaCoverage), config.alphaThreshold, settings, meshCache)
+		val adaptive = MeshResolution.mesh(MeshResolution.input(layer.source, config.meshTrace, unitScale, config.alphaCoverageFor(layer.source.id.raw)), config.alphaThresholdFor(layer.source.id.raw), settings, meshCache)
 		if (adaptive != null) {
 			val positions = FloatArray(adaptive.positions.size)
 			val canvas = FloatArray(adaptive.positions.size)

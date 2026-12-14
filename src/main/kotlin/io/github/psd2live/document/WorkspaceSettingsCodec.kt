@@ -352,6 +352,8 @@ internal object WorkspaceSettingsCodec {
                     put("suppressBoundaryDiagonals", v.suppressBoundaryDiagonals)
                     put("fillParameters", encodeFillParameters(v.fillParameters))
                     if (v.wrap != 0f) put("wrap", v.wrap)
+                    v.alphaCoverage?.let { put("alphaCoverage", it) }
+                    v.alphaThreshold?.let { put("alphaThreshold", it) }
                 })
             }
         }

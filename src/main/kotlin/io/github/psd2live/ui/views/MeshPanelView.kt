@@ -316,6 +316,36 @@ private fun SelectedMeshSettingsEditor(
 				enabled = !isBusy,
 				showHints = showHints,
 			)
+			MeshFormRow(label = tr("settings.alphaThreshold")) {
+				CompactNumberSpinner(
+					value = (draft.alphaThreshold ?: state.alphaThreshold).toDouble(),
+					onValueChange = { value ->
+						val next = draft.copy(alphaThreshold = value.toInt().coerceIn(0, 255))
+						draft = next
+						viewModel.previewPartMeshSettings(layerId, next)
+					},
+					min = 0.0,
+					max = 255.0,
+					step = 1.0,
+					decimals = 0,
+					unit = tr("settings.unit.byte"),
+					enabled = !isBusy,
+					modifier = Modifier.weight(1f),
+					height = 22.dp,
+				)
+			}
+			if (showHints) Text(tr("mesh.settings.alphaThresholdHint"), style = typography.caption.copy(fontSize = 9.sp), color = colors.textMuted)
+			CompactCheckbox(
+				checked = draft.alphaCoverage ?: state.meshAlphaCoverage,
+				onCheckedChange = { enabled ->
+					val next = draft.copy(alphaCoverage = enabled)
+					draft = next
+					viewModel.previewPartMeshSettings(layerId, next)
+				},
+				label = tr("mesh.settings.alphaCoverage"),
+				enabled = !isBusy,
+			)
+			if (showHints) Text(tr("mesh.settings.alphaCoverageHint"), style = typography.caption.copy(fontSize = 9.sp), color = colors.textMuted)
 		}
 
 		// What the layer's mesh is now: its vertices, and the edge spacing in canvas units its settings give.
@@ -396,7 +426,9 @@ private fun MeshSettingsFields(
 		suppressDiagonals: Boolean = settings.suppressBoundaryDiagonals,
 		fill: MeshFillParameters = settings.fillParameters,
 		wrap: Float = settings.wrap,
-	) = onChange(MeshSettings(outer, mode, width, edgeDistance, density, algorithm, suppressDiagonals, fill, wrap))
+		alphaCoverage: Boolean? = settings.alphaCoverage,
+		alphaThreshold: Int? = settings.alphaThreshold,
+	) = onChange(MeshSettings(outer, mode, width, edgeDistance, density, algorithm, suppressDiagonals, fill, wrap, alphaCoverage, alphaThreshold))
 
 	Text(
 		tr("mesh.settings.shapeGroup"),

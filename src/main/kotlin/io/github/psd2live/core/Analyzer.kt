@@ -12,8 +12,8 @@ object CharacterAnalyzer {
 	/** [layer] classified at canvas resolution ([CanvasDensity]): a dense layer is analysed through its canvas view. */
 	internal fun classify(layer: io.github.psd2live.document.art.SourceLayer, config: PipelineConfig): ClassifiedLayer {
 		val canvas = CanvasDensity.canvasLayer(layer)
-		val classified = LayerClassifier.classify(canvas, config.alphaThreshold)
-		val covered = if (config.meshAlphaCoverage && classified.opaquePixels == 0) LayerClassifier.classify(canvas, 1) else classified
+		val classified = LayerClassifier.classify(canvas, config.alphaThresholdFor(layer.id.raw))
+		val covered = if (config.alphaCoverageFor(layer.id.raw) && classified.opaquePixels == 0) LayerClassifier.classify(canvas, 1) else classified
 		return covered.withOverride(config.layerOverrides[layer.id.raw])
 	}
 
@@ -21,7 +21,7 @@ object CharacterAnalyzer {
 	internal fun expandLayer(original: ClassifiedLayer, config: PipelineConfig, unitScale: Float = 1f,
 	                         references: LegacySplitReferences = LegacySplitReferences(config)): List<ClassifiedLayer> {
 		if (!references.preserves(original.source.id.raw)) return listOf(original)
-		return ComponentSplitter.split(original, config.meshSpacing.toFloat(), config.alphaThreshold, unitScale, config.meshAlphaCoverage).map { component ->
+		return ComponentSplitter.split(original, config.meshSpacing.toFloat(), config.alphaThresholdFor(original.source.id.raw), unitScale, config.alphaCoverageFor(original.source.id.raw)).map { component ->
 			val override = config.layerOverrides[component.source.id.raw] ?: config.layerOverrides[original.source.id.raw]
 			component.withOverride(override, preserveSide = component.source.id != original.source.id)
 		}

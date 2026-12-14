@@ -145,6 +145,76 @@ class MeshAlphaCoverageTest {
         assertEquals(cold, warm)
     }
 
+    @Test
+    fun perLayerAlphaCoverageAppliesOnlyToOverriddenLayer() {
+        val softPixels = raster { x, y -> when {
+            x in 10..21 && y in 10..21 -> 255
+            x in 4..27 && y in 4..27 -> 2
+            else -> 0
+        } }
+        fun layer(id: String, order: Int) = io.github.psd2live.document.WorkspaceSourceLayer(
+            id = io.github.psd2live.document.art.LayerId(id), name = id, groupPath = "",
+            kind = io.github.psd2live.document.art.SourceLayerKind.Raster, visible = true,
+            order = order, bounds = io.github.psd2live.document.art.LayerBounds(0, 0, 32, 32), opacity = 1f,
+            clipped = false, blend = io.github.psd2live.document.art.LayerBlend.Normal,
+            channelMask = io.github.psd2live.document.art.ChannelMask.ALL,
+            raster = io.github.psd2live.document.art.LayerRaster(32, 32, softPixels),
+            sourceAssetId = null, sourceSpatialReferenceId = null, derived = false,
+        )
+        val art = io.github.psd2live.document.WorkspaceSourceArt(32, 32, listOf(layer("blush", 0), layer("hand", 1)), emptyList())
+        val base = PipelineConfig(meshOuterMargin = 0f, meshOnly = true, alphaThreshold = 8, atlasSize = 128, generatePhysics = false, exportMoc3 = false)
+        val pipeline = PSD2LivePipeline()
+        val before = pipeline.buildPreview(art, base)
+        val beforeBlush = before.rig.puppet.drawables.single { before.rig.layerIdByDrawableId[it.id.raw] == "blush" }.mesh!!
+        val beforeHand = before.rig.puppet.drawables.single { before.rig.layerIdByDrawableId[it.id.raw] == "hand" }.mesh!!
+
+        val perLayer = base.copy(meshOverrides = mapOf("blush" to base.defaultMeshSettings(null).copy(alphaCoverage = true)))
+        val after = pipeline.buildPreview(art, perLayer)
+        val afterBlush = after.rig.puppet.drawables.single { after.rig.layerIdByDrawableId[it.id.raw] == "blush" }.mesh!!
+        val afterHand = after.rig.puppet.drawables.single { after.rig.layerIdByDrawableId[it.id.raw] == "hand" }.mesh!!
+
+        assertTrue(afterHand.positions.contentEquals(beforeHand.positions) && afterHand.indices.contentEquals(beforeHand.indices),
+            "Unrelated layer mesh changed when per-layer alphaCoverage was enabled on another layer")
+        fun spanX(mesh: io.github.psd2live.rig.model.DrawableMesh): Float {
+            var minX = Float.POSITIVE_INFINITY; var maxX = Float.NEGATIVE_INFINITY
+            for (i in mesh.positions.indices step 2) {
+                minX = minOf(minX, mesh.positions[i]); maxX = maxOf(maxX, mesh.positions[i])
+            }
+            return maxX - minX
+        }
+        assertTrue(spanX(afterBlush) > spanX(beforeBlush) + 0.1f,
+            "Overridden layer mesh did not expand to cover soft alpha ring: before=${spanX(beforeBlush)}, after=${spanX(afterBlush)}")
+        assertEquals(spanX(beforeHand), spanX(afterHand),
+            "Non-overridden layer unexpectedly changed span")
+
+        // Single-layer materialized rebuild only flags the overridden layer.
+        assertEquals(setOf(before.rig.puppet.drawables.single { before.rig.layerIdByDrawableId[it.id.raw] == "blush" }.id.raw),
+            pipeline.meshSettingsChangedDrawableIds(before, perLayer))
+
+        // Per-layer alphaThreshold also applies only to the overridden layer without touching the other.
+        val softBlushPixels = raster { x, y -> when {
+            x in 10..21 && y in 10..21 -> 40
+            x in 4..27 && y in 4..27 -> 20
+            else -> 0
+        } }
+        val blushArt = io.github.psd2live.document.WorkspaceSourceArt(32, 32, listOf(
+            layer("blush", 0).copy(raster = io.github.psd2live.document.art.LayerRaster(32, 32, softBlushPixels)),
+            layer("hand", 1).copy(raster = io.github.psd2live.document.art.LayerRaster(32, 32, softBlushPixels)),
+        ), emptyList())
+        val highThresholdBase = base.copy(alphaThreshold = 30)
+        val beforeHigh = pipeline.buildPreview(blushArt, highThresholdBase)
+        val beforeHighBlush = beforeHigh.rig.puppet.drawables.single { beforeHigh.rig.layerIdByDrawableId[it.id.raw] == "blush" }.mesh!!
+        val beforeHighHand = beforeHigh.rig.puppet.drawables.single { beforeHigh.rig.layerIdByDrawableId[it.id.raw] == "hand" }.mesh!!
+        val perThreshold = highThresholdBase.copy(meshOverrides = mapOf("blush" to highThresholdBase.defaultMeshSettings(null).copy(alphaThreshold = 8)))
+        val afterThreshold = pipeline.buildPreview(blushArt, perThreshold)
+        val afterThresholdBlush = afterThreshold.rig.puppet.drawables.single { afterThreshold.rig.layerIdByDrawableId[it.id.raw] == "blush" }.mesh!!
+        val afterThresholdHand = afterThreshold.rig.puppet.drawables.single { afterThreshold.rig.layerIdByDrawableId[it.id.raw] == "hand" }.mesh!!
+        assertTrue(afterThresholdHand.positions.contentEquals(beforeHighHand.positions) && afterThresholdHand.indices.contentEquals(beforeHighHand.indices),
+            "Unrelated layer mesh changed when per-layer alphaThreshold was lowered on another layer")
+        assertTrue(spanX(afterThresholdBlush) > spanX(beforeHighBlush) + 0.1f,
+            "Overridden layer mesh did not expand under per-layer alphaThreshold")
+    }
+
     private fun raster(alpha: (Int, Int) -> Int) = ByteArray(32 * 32 * 4).also { rgba ->
         for (y in 0 until 32) for (x in 0 until 32) rgba[(y * 32 + x) * 4 + 3] = alpha(x, y).toByte()
     }

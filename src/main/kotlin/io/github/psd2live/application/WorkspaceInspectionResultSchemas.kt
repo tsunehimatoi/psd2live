@@ -86,10 +86,11 @@ internal object WorkspaceSettingsResultTypes {
     private val meshFields = mapOf("outerMargin" to s.number(), "edgeMode" to s.choices(*MeshEdgeMode.entries.map { it.name }.toTypedArray()),
         "edgeWidth" to s.number(), "maxEdgeDistance" to s.number(), "interiorDensity" to s.number(),
         "fillAlgorithm" to s.choices(*MeshFillAlgorithm.entries.map { it.name }.toTypedArray()),
-        "suppressBoundaryDiagonals" to s.boolean(), "fillParameters" to fill, "wrap" to s.number())
+        "suppressBoundaryDiagonals" to s.boolean(), "fillParameters" to fill, "wrap" to s.number(),
+        "alphaCoverage" to s.boolean(), "alphaThreshold" to s.integer(0, 255))
     val layerMesh = s.obj(meshFields + ("overridden" to s.boolean()))
-    /** A stored override leaves out a wrap of zero. */
-    private val storedMesh = s.obj(meshFields, meshFields.keys - "wrap")
+    /** A stored override leaves out a wrap of zero and inherited alphaCoverage / alphaThreshold. */
+    private val storedMesh = s.obj(meshFields, meshFields.keys - "wrap" - "alphaCoverage" - "alphaThreshold")
     private val booleanFields = listOf("meshSuppressBoundaryDiagonals", "meshOnly", "generateDeformers", "featureDisplacementEnabled", "mouthOutlineEnabled",
         "seeThroughBrows", "seeThroughEyes", "exportMotions", "motionBasic", "motionIdle", "motionBlink", "motionNod", "motionShake", "motionSkeleton", "generatePhysics",
         "physicsFrontHair", "physicsBackHair", "physicsEyeJelly", "hairSimulationFront", "hairSimulationBack", "exportCmo3", "exportMoc3", "exportJson", "exportCan3",

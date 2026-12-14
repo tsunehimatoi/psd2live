@@ -242,6 +242,8 @@ internal class WorkspaceReadSession(
             put("suppressBoundaryDiagonals", settings.suppressBoundaryDiagonals)
             put("fillParameters", WorkspaceSettingsCodec.encodeFillParameters(settings.fillParameters))
             put("wrap", settings.wrap)
+            put("alphaCoverage", settings.alphaCoverage ?: captured.document.config().meshAlphaCoverage)
+            put("alphaThreshold", settings.alphaThreshold ?: captured.document.config().alphaThreshold)
         }
     }
 

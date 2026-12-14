@@ -760,6 +760,8 @@ internal class WorkspaceStore(
 					put("suppressBoundaryDiagonals", s.suppressBoundaryDiagonals)
 					put("fillParameters", io.github.psd2live.document.WorkspaceSettingsCodec.encodeFillParameters(s.fillParameters))
 					if (s.wrap != 0f) put("wrap", s.wrap)
+					s.alphaCoverage?.let { put("alphaCoverage", it) }
+					s.alphaThreshold?.let { put("alphaThreshold", it) }
 				})
 			}
 		}
@@ -1048,6 +1050,8 @@ internal class WorkspaceStore(
 				suppressBoundaryDiagonals = obj["suppressBoundaryDiagonals"]?.jsonPrimitive?.booleanOrNull ?: false,
 				fillParameters = io.github.psd2live.document.WorkspaceSettingsCodec.decodeFillParameters(obj["fillParameters"]),
 				wrap = io.github.psd2live.document.WorkspaceSettingsCodec.decodeWrap(obj["wrap"]),
+				alphaCoverage = obj["alphaCoverage"]?.jsonPrimitive?.booleanOrNull,
+				alphaThreshold = obj["alphaThreshold"]?.jsonPrimitive?.intOrNull?.coerceIn(0, 255),
 			)
 		}
 		return WorkspaceDocument(

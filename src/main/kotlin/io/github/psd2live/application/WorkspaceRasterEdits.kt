@@ -85,7 +85,8 @@ internal object WorkspaceRasterEdits {
         if (WorkspaceMaterialLinks.shared(document, id) != null) return prepare(document, model, WorkspacePaintRaster(layerId, layer.raster,
             rebuildMesh = true, rect = LayerSpace.of(layer).let { LayerCanvasRect(it.left, it.top, it.width, it.height) }), work)
         val own = PaintSpace.of(layer, document.source.widthPx, document.source.heightPx).cropLayer(layer, work::checkpoint)
-        require((0 until own.raster.width * own.raster.height).any { (own.raster.rgba[it * 4 + 3].toInt() and 255) > model.config.alphaThreshold }) {
+        val alphaFloor = if (model.config.alphaCoverageFor(id)) 0 else model.config.alphaThresholdFor(id)
+        require((0 until own.raster.width * own.raster.height).any { (own.raster.rgba[it * 4 + 3].toInt() and 255) > alphaFloor }) {
             "Layer $layerId has no visible pixels to mesh"
         }
         return prepare(document, model, WorkspacePaintRaster(layerId, own.raster, rebuildMesh = true,
@@ -118,9 +119,10 @@ internal object WorkspaceRasterEdits {
             else PaintPixels(painted.raster, painted.rect ?: LayerCanvasRect.of(painted.bounds))
         val samePixels = painted.samePixels(PaintSpace.of(layer, canvasWidth, canvasHeight).cropLayer(layer, work::checkpoint))
         val missingMesh = model.rig.puppet.drawables.none { drawable -> drawable.mesh != null && model.rig.ownLayerIdByDrawableId[drawable.id.raw] == id }
+        val alphaFloor = if (model.config.alphaCoverageFor(id)) 0 else model.config.alphaThresholdFor(id)
         val visiblePixels = (0 until painted.raster.width * painted.raster.height).any {
             if (it % painted.raster.width == 0) work.checkpoint()
-            (painted.raster.rgba[it * 4 + 3].toInt() and 255) > model.config.alphaThreshold
+            (painted.raster.rgba[it * 4 + 3].toInt() and 255) > alphaFloor
         }
         val rebuild = visiblePixels && (request.rebuildMesh || missingMesh) && !DepthSplit.isFrontLayer(model, id)
         if (samePixels && !rebuild) return document

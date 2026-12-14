@@ -449,6 +449,8 @@ internal object WorkspaceStateCodec {
                     put("suppressBoundaryDiagonals", v.suppressBoundaryDiagonals)
                     put("fillParameters", encodeFillParameters(v.fillParameters))
                     if (v.wrap != 0f) put("wrap", v.wrap)
+                    v.alphaCoverage?.let { put("alphaCoverage", it) }
+                    v.alphaThreshold?.let { put("alphaThreshold", it) }
                 })
             }
         }
@@ -595,7 +597,9 @@ internal object WorkspaceStateCodec {
             val suppressBoundaryDiagonals = obj["suppressBoundaryDiagonals"]?.jsonPrimitive?.booleanOrNull ?: false
             k to MeshSettings(outerMargin, edgeMode, edgeWidth, maxEdgeDistance, interiorDensity,
                 fillAlgorithm, suppressBoundaryDiagonals, decodeFillParameters(obj["fillParameters"]),
-                io.github.psd2live.document.WorkspaceSettingsCodec.decodeWrap(obj["wrap"]))
+                io.github.psd2live.document.WorkspaceSettingsCodec.decodeWrap(obj["wrap"]),
+                obj["alphaCoverage"]?.jsonPrimitive?.booleanOrNull,
+                obj["alphaThreshold"]?.jsonPrimitive?.intOrNull?.coerceIn(0, 255))
         }?.toMap() ?: base.meshOverrides,
         texturePadding = value["texturePadding"]?.jsonPrimitive?.int ?: base.texturePadding,
         alphaThreshold = value["alphaThreshold"]?.jsonPrimitive?.int ?: base.alphaThreshold,

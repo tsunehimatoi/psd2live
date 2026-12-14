@@ -190,6 +190,16 @@ data class MeshSettings(
 	 * drawn edge as is.
 	 */
 	val wrap: Float = 0f,
+	/**
+	 * Per-layer override for [PipelineConfig.meshAlphaCoverage]: when non-null, covers every pixel with any alpha
+	 * (true) or only those above [PipelineConfig.alphaThreshold] (false); null inherits the project setting.
+	 */
+	val alphaCoverage: Boolean? = null,
+	/**
+	 * Per-layer override for [PipelineConfig.alphaThreshold] (0..255): pixels with alpha strictly above this count as
+	 * part of the mesh silhouette when alpha coverage is off; null inherits the project setting.
+	 */
+	val alphaThreshold: Int? = null,
 )
 
 /** [PipelineConfig.drawOrderStep] for a new document. */
@@ -332,6 +342,12 @@ data class PipelineConfig(
 ) {
 	/** The budget the atlas is packed within: [atlasBudget], else the legacy page size and padding with the default page count. */
 	fun effectiveAtlasBudget(): AtlasBudget = atlasBudget ?: AtlasBudget(atlasSize.coerceAtLeast(1), AtlasBudget.DEFAULT_MAX_PAGES, texturePadding.coerceAtLeast(0))
+
+	/** Effective alpha coverage for [layerId]: per-layer override when set, otherwise [meshAlphaCoverage]. */
+	fun alphaCoverageFor(layerId: String): Boolean = meshOverrides[layerId]?.alphaCoverage ?: meshAlphaCoverage
+
+	/** Effective alpha threshold (0..255) for [layerId]: per-layer override when set, otherwise [alphaThreshold]. */
+	fun alphaThresholdFor(layerId: String): Int = meshOverrides[layerId]?.alphaThreshold ?: alphaThreshold
 }
 
 data class LayerClassificationOverride(

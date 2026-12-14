@@ -7595,6 +7595,8 @@ class PSD2LiveViewModel : AutoCloseable {
         put("fillAlgorithm", settings.fillAlgorithm.name); put("suppressBoundaryDiagonals", settings.suppressBoundaryDiagonals)
         put("fillParameters", io.github.psd2live.document.WorkspaceSettingsCodec.encodeFillParameters(settings.fillParameters))
         put("wrap", settings.wrap)
+        settings.alphaCoverage?.let { put("alphaCoverage", it) }
+        settings.alphaThreshold?.let { put("alphaThreshold", it) }
     }
 
     private fun runWorkspaceCommand(after: suspend () -> Unit = {}, onFinished: () -> Unit = {}, action: suspend (String) -> WorkspaceMutationResult) {

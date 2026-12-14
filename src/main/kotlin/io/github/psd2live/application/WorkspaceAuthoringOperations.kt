@@ -317,6 +317,10 @@ internal fun registerAuthoringOperations(registry: WorkspaceOperationRegistry, w
                 put("fillParameters", fillParameterFields)
                 put("wrap", buildJsonObject { put("type", "number"); put("minimum", 0); put("maximum", io.github.psd2live.core.MeshWrap.range.endInclusive)
                     put("description", "Wrap topology in mesh units: outline gaps narrower than this are closed; 0 traces the drawn edge") })
+                put("alphaCoverage", buildJsonObject { put("type", "boolean")
+                    put("description", "Override project meshAlphaCoverage for this layer only: true covers every pixel with any alpha so soft edges are never clipped, without regenerating other layers") })
+                put("alphaThreshold", buildJsonObject { put("type", "integer"); put("minimum", 0); put("maximum", 255)
+                    put("description", "Override project alphaThreshold (0-255) for this layer only: pixels with alpha above this form the mesh silhouette when alphaCoverage is false") })
             }))
         }, listOf("state", "layer_id"), true) { a ->
         workspace.setLayerMeshSettings(a.text("state"), a.text("layer_id"), a["changes"]?.jsonObject,

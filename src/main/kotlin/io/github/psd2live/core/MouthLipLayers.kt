@@ -110,7 +110,7 @@ internal object MouthLipLayers {
             width = owner.source.raster.width,
             height = owner.source.raster.height,
             rgba = owner.source.raster.rgba,
-            alphaThreshold = config.alphaThreshold,
+            alphaThreshold = config.alphaThresholdFor(owner.source.id.raw),
             spacing = max(6f, config.meshMaxEdgeDistance * 0.45f),
             interiorSpacing = max(12f, config.meshInteriorDensity * 0.45f),
             outerMargin = 0f,
@@ -121,7 +121,7 @@ internal object MouthLipLayers {
                 ?: config.meshSuppressBoundaryDiagonals,
             fillParameters = config.meshOverrides[owner.source.id.raw]?.fillParameters ?: config.meshFillParameters,
             unitScale = unitScale,
-            coverAllAlpha = config.meshAlphaCoverage,
+            coverAllAlpha = config.alphaCoverageFor(owner.source.id.raw),
         )
         if (adaptive == null) return emptyList()
         val positions = FloatArray(adaptive.positions.size)

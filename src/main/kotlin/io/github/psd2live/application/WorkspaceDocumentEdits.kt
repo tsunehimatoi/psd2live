@@ -196,11 +196,13 @@ internal object WorkspaceDocumentEdits {
         require(document.source.layers.any { it.id.raw == id } && id !in document.deletedLayerIds) { "Layer not found: $id" }
         if (reset) return document.copy(meshOverrides = document.meshOverrides - id)
         val change = requireNotNull(changes)
-        val allowed = setOf("outerMargin", "edgeMode", "edgeWidth", "maxEdgeDistance", "interiorDensity", "fillAlgorithm", "suppressBoundaryDiagonals", "fillParameters", "wrap")
+        val allowed = setOf("outerMargin", "edgeMode", "edgeWidth", "maxEdgeDistance", "interiorDensity", "fillAlgorithm", "suppressBoundaryDiagonals", "fillParameters", "wrap", "alphaCoverage", "alphaThreshold")
         require(change.keys.all { it in allowed }) { "Unknown layer mesh setting" }
         val base = document.meshOverrides[id] ?: document.config().defaultMeshSettings(model.analysis.layers.firstOrNull { it.source.id.raw == id }?.semantic?.tag)
         fun number(key: String, fallback: Float, range: ClosedFloatingPointRange<Float>) = change[key]?.jsonPrimitive?.float
             ?.also { require(it.isFinite() && it in range) { "$key is outside its UI range" } } ?: fallback
+        val alphaThreshold = change["alphaThreshold"]?.jsonPrimitive?.int
+            ?.also { require(it in 0..255) { "alphaThreshold is outside its UI range" } } ?: base.alphaThreshold
         val settings = MeshSettings(number("outerMargin", base.outerMargin, 0f..32f),
             change["edgeMode"]?.jsonPrimitive?.content?.let(MeshEdgeMode::valueOf) ?: base.edgeMode,
             number("edgeWidth", base.edgeWidth, 0.5f..32f), number("maxEdgeDistance", base.maxEdgeDistance, 6f..128f),
@@ -208,7 +210,9 @@ internal object WorkspaceDocumentEdits {
             change["fillAlgorithm"]?.jsonPrimitive?.content?.let(MeshFillAlgorithm::valueOf) ?: base.fillAlgorithm,
             change["suppressBoundaryDiagonals"]?.jsonPrimitive?.boolean ?: base.suppressBoundaryDiagonals,
             change["fillParameters"]?.jsonObject?.let { WorkspaceSettingsCodec.mergeFillParameters(base.fillParameters, it) } ?: base.fillParameters,
-            number("wrap", base.wrap, io.github.psd2live.core.MeshWrap.range))
+            number("wrap", base.wrap, io.github.psd2live.core.MeshWrap.range),
+            change["alphaCoverage"]?.jsonPrimitive?.boolean ?: base.alphaCoverage,
+            alphaThreshold)
         return if (settings == base) document else document.copy(meshOverrides = document.meshOverrides + (id to settings))
     }
 

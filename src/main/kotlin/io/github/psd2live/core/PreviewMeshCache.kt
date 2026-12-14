@@ -81,7 +81,7 @@ class PreviewMeshCache(private val capacity: Int = 1024) {
         val tasks = inputs.map { (input, settings) ->
             val work = RigBuildProfile.propagate {
                 if (!cancelled.get()) runCatching {
-                    generate(input.width, input.height, input.rgba, alphaThreshold, settings, input.unitScale, input.detail, input.coverAllAlpha)
+                    generate(input.width, input.height, input.rgba, settings.alphaThreshold ?: alphaThreshold, settings, input.unitScale, input.detail, input.coverAllAlpha)
                 }
             }
             CompletableFuture.runAsync({ work() }, workers)

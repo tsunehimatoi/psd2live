@@ -53,7 +53,7 @@ internal object MeshCoverage {
                 }
             }
         }
-        val threshold = model.config.alphaThreshold
+        val threshold = if (model.config.alphaCoverageFor(layerId)) 0 else model.config.alphaThresholdFor(layerId)
         var visible = 0; var outside = 0
         for (y in 0 until rows) for (x in 0 until columns) {
             val px = min(raster.width - 1, x * step + step / 2); val py = min(raster.height - 1, y * step + step / 2)

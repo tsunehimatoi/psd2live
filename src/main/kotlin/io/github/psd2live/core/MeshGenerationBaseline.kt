@@ -44,7 +44,9 @@ internal object MeshGenerationBaseline {
                 MeshFillAlgorithm.valueOf(mesh.getValue("fillAlgorithm").jsonPrimitive.content),
                 mesh.getValue("suppressBoundaryDiagonals").jsonPrimitive.boolean,
                 WorkspaceSettingsCodec.decodeFillParameters(mesh.getValue("fillParameters")),
-                WorkspaceSettingsCodec.decodeWrap(mesh["wrap"]))
+                WorkspaceSettingsCodec.decodeWrap(mesh["wrap"]),
+                mesh["alphaCoverage"]?.jsonPrimitive?.booleanOrNull,
+                mesh["alphaThreshold"]?.jsonPrimitive?.intOrNull?.coerceIn(0, 255))
         }
         val basis = if ("meshUnits" in settings) generation else generation.copy(meshUnits = MeshUnits.PIXELS)
         return WorkspaceSettingsCodec.decode(settings, basis).copy(meshOverrides = overrides)
