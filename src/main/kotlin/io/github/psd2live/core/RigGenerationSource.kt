@@ -116,10 +116,10 @@ internal object RigGenerationSource {
             .filterNot { layer -> (layer.source as? MouthLipLayer)?.ownerId?.let { it in owned } == true }
             .associateBy { it.source.id.raw }
         val texturesStart = System.nanoTime()
-        val textures = geometry.copyLazyPreview(source = input.source, previewLazy = input.sharePreviewLazy(), layers = geometry.layers.map { layer ->
+        fun mapTextureLayer(layer: ClassifiedLayer): ClassifiedLayer {
             // Keeping a generated ribbon's mesh also keeps its generated raster and contour.
             val lip = layer.source as? MouthLipLayer
-            if (lip != null) {
+            return if (lip != null) {
                 val owner = current[lip.ownerId] ?: lip
                 val visible = visible(owner.raster)
                 val replacement = if (visible) generated[lip.id.raw]?.source else null
@@ -146,7 +146,13 @@ internal object RigGenerationSource {
                     centroidX = classified.centroidX, centroidY = classified.centroidY,
                     opaquePixels = classified.opaquePixels.coerceAtLeast(1))
             }
-        } + generated.values.filter { generatedLayer -> geometry.layers.none { it.source.id == generatedLayer.source.id } }.map { layer ->
+        }
+        val mappedGeometryLayers = if (geometry.layers.size > 4) {
+            geometry.layers.parallelStream().map(::mapTextureLayer).toList()
+        } else {
+            geometry.layers.map(::mapTextureLayer)
+        }
+        val textures = geometry.copyLazyPreview(source = input.source, previewLazy = input.sharePreviewLazy(), layers = mappedGeometryLayers + generated.values.filter { generatedLayer -> geometry.layers.none { it.source.id == generatedLayer.source.id } }.map { layer ->
             val lip = layer.source as MouthLipLayer
             val owner = current.getValue(lip.ownerId)
             val visible = visible(owner.raster)

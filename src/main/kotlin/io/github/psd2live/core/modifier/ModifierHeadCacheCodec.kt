@@ -260,30 +260,49 @@ internal object ModifierHeadCacheCodec {
 		val ordinary = RigModifierPipeline.ordinaryConfig(config)
 		if (!pipeline.materializable(ordinary) || RigLayerDeletion.deferred(ordinary)) return null
 
-		val decoded = try {
-			decodePayload(bytes, expectedFingerprint, stack)
-		} catch (_: Exception) {
-			return null
-		} ?: return null
+		// Overlap CPU-heavy modifier cache payload + base rig decoding with analyze + atlas packing.
+		val decodeFuture = java.util.concurrent.CompletableFuture.supplyAsync {
+			val payload = try {
+				decodePayload(bytes, expectedFingerprint, stack)
+			} catch (_: Exception) {
+				null
+			} ?: return@supplyAsync null
+			val base = try {
+				MaterializedRigCodec.decode(payload.baseRigHeader, payload.baseRigObjects)
+			} catch (_: Exception) {
+				null
+			} ?: return@supplyAsync null
+			val puppet = try {
+				RigIrMapper.fromIr(payload.finalOutput)
+			} catch (_: Exception) {
+				null
+			} ?: return@supplyAsync null
+			Triple(payload, base, puppet)
+		}
 
 		// Lightweight analyze + atlas pack ONLY (no mesh triangulation, no PNG encoding, no modifiers).
 		val ordinaryMeshConfig = ordinary.copy(meshOnly = true)
-		val inputs = pipeline.ordinaryGenerationInputs(
-			artwork,
-			ordinaryMeshConfig,
-			ProgressListener { message, fraction -> progress.update(message, fraction * 0.65) },
-			previousAtlas,
-		)
+		val inputs = try {
+			pipeline.ordinaryGenerationInputs(
+				artwork,
+				ordinaryMeshConfig,
+				ProgressListener { message, fraction -> progress.update(message, fraction * 0.65) },
+				previousAtlas,
+			)
+		} catch (failure: Throwable) {
+			decodeFuture.cancel(true)
+			throw failure
+		}
+		val (decoded, baseDecoded, puppet) = try {
+			decodeFuture.get()
+		} catch (_: Exception) {
+			null
+		} ?: return null
 		if (inputs.bindingKey != decoded.bindingKey) return null
 
 		progress.update("Restoring cached modifier rig", 0.75)
 
 		// Reconstruct ordinary base AuthoredRig and rebind to the freshly packed atlas.
-		val baseDecoded = try {
-			MaterializedRigCodec.decode(decoded.baseRigHeader, decoded.baseRigObjects)
-		} catch (_: Exception) {
-			return null
-		}
 		val reboundBase = PuppetSourceAtlas.build(inputs.analyses.textures, inputs.atlas)
 			.let { (atlas, sources) -> baseDecoded.authored.reboundTo(atlas, sources) }
 		val (baseAtlas, baseRigFinished) = RigLayerDeletion.compact(
@@ -296,7 +315,6 @@ internal object ModifierHeadCacheCodec {
 		)
 
 		val finalOutput = decoded.finalOutput
-		val puppet = RigIrMapper.fromIr(finalOutput)
 
 		val skin = stack.instances.singleOrNull { it.enabled && it.type == SkeletonSkinModifier.TYPE }
 		val binding = config.rigEdits.skeleton?.takeIf {

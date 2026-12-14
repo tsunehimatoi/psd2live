@@ -173,7 +173,11 @@ internal object AtlasLayout {
      */
     private fun kept(items: List<Item>, arrangement: AtlasArrangement, pageSize: Int, padding: Int, maxPages: Int): Solved {
         val fit = arrangement.fit
-        val requests = items.map { item -> keptRequest(item, fit, arrangement.tiles[item.id], pageSize, padding) }
+        val requests = if (items.size > 4) {
+            items.parallelStream().map { item -> keptRequest(item, fit, arrangement.tiles[item.id], pageSize, padding) }.toList()
+        } else {
+            items.map { item -> keptRequest(item, fit, arrangement.tiles[item.id], pageSize, padding) }
+        }
         val kept = AtlasArrange.keep(requests, pageSize, padding, maxPages)
         val placements = LinkedHashMap<String, AtlasPlacement>()
         val masks = HashMap<String, AtlasArrange.Shape>()
@@ -375,14 +379,32 @@ internal object AtlasLayout {
         val sizes = tiles.map { intArrayOf(it.width + padding * 2, it.height + padding * 2) }
         var best: RectPack.Packed? = null
         var bestOrder: IntArray? = null
-        for (order in ORDERS) {
-            val indices = free.indices.sortedWith(order(tiles)).toIntArray()
-            val ordered = indices.map { sizes[it] }
-            for (heuristic in RectPack.Heuristic.entries) {
-                val packed = RectPack.pack(ordered, pageSize, maxPages, obstacles, heuristic) ?: continue
+        if (free.size >= 16) {
+            val candidates = ORDERS.map { order ->
+                val indices = free.indices.sortedWith(order(tiles)).toIntArray()
+                indices to indices.map { sizes[it] }
+            }.flatMap { (indices, ordered) ->
+                RectPack.Heuristic.entries.map { heuristic -> Triple(indices, ordered, heuristic) }
+            }
+            val results = candidates.parallelStream().map { (indices, ordered, heuristic) ->
+                RectPack.pack(ordered, pageSize, maxPages, obstacles, heuristic)?.let { it to indices }
+            }.toList()
+            for (pair in results) {
+                val (packed, indices) = pair ?: continue
                 val current = best
                 if (current == null || packed.pageCount < current.pageCount ||
                     packed.pageCount == current.pageCount && packed.lastBottom < current.lastBottom) { best = packed; bestOrder = indices }
+            }
+        } else {
+            for (order in ORDERS) {
+                val indices = free.indices.sortedWith(order(tiles)).toIntArray()
+                val ordered = indices.map { sizes[it] }
+                for (heuristic in RectPack.Heuristic.entries) {
+                    val packed = RectPack.pack(ordered, pageSize, maxPages, obstacles, heuristic) ?: continue
+                    val current = best
+                    if (current == null || packed.pageCount < current.pageCount ||
+                        packed.pageCount == current.pageCount && packed.lastBottom < current.lastBottom) { best = packed; bestOrder = indices }
+                }
             }
         }
         val packed = best ?: return null
@@ -448,15 +470,36 @@ internal object AtlasLayout {
             val raster = tile.texture.raster; val at = tile.at
             val rgba = RasterResample.resize(raster.rgba, raster.width, raster.height, at.width, at.height)
             // Direct pixel copy retains RGB even when alpha is zero (Graphics may discard it).
-            val pixels = argb(rgba, at.width * at.height)
             val mask = tile.mask
-            if (at.rotation != 0f) writeTurned(data, size, size, at, pixels, mask)
-            else if (mask == null) {
+            if (at.rotation != 0f) {
+                val pixels = argb(rgba, at.width * at.height)
+                writeTurned(data, size, size, at, pixels, mask)
+            } else if (mask == null) {
                 // As setRGB would, refuse a rectangle off the page.
                 if (at.x < 0 || at.y < 0 || at.x + at.width > size || at.y + at.height > size) throw ArrayIndexOutOfBoundsException("Coordinate out of bounds!")
-                for (row in 0 until at.height) System.arraycopy(pixels, row * at.width, data, (at.y + row) * size + at.x, at.width)
+                val w = at.width
+                for (row in 0 until at.height) {
+                    var src = row * w * 4
+                    var dst = (at.y + row) * size + at.x
+                    val dstEnd = dst + w
+                    while (dst < dstEnd) {
+                        data[dst++] = ((rgba[src + 3].toInt() and 0xff) shl 24) or ((rgba[src].toInt() and 0xff) shl 16) or
+                            ((rgba[src + 1].toInt() and 0xff) shl 8) or (rgba[src + 2].toInt() and 0xff)
+                        src += 4
+                    }
+                }
+            } else {
+                writeMasked(image, at, mask) { x, y, length, offset ->
+                    var src = offset * 4
+                    var dst = y * size + x
+                    val dstEnd = dst + length
+                    while (dst < dstEnd) {
+                        data[dst++] = ((rgba[src + 3].toInt() and 0xff) shl 24) or ((rgba[src].toInt() and 0xff) shl 16) or
+                            ((rgba[src + 1].toInt() and 0xff) shl 8) or (rgba[src + 2].toInt() and 0xff)
+                        src += 4
+                    }
+                }
             }
-            else writeMasked(image, at, mask) { x, y, length, offset -> System.arraycopy(pixels, offset, data, y * size + x, length) }
         }
         val page = AtlasPage.composed(image, recipe, base, dirtyRows)
         synchronized(pageCache) { pageCache[recipe] = SoftReference(page) }

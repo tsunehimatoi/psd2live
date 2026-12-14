@@ -141,8 +141,8 @@ internal object WorkspaceRevisions {
 	/** Records [digest] as [rgba]'s SHA-256 when the caller has just verified it (a raster loaded from its digest-named blob). */
 	fun seedRasterDigest(rgba: ByteArray, digest: String) { rasterDigests[rgba] = digest }
 
-	internal fun sha256(value: ByteArray): String = hex(MessageDigest.getInstance("SHA-256").digest(value))
-	internal fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it.toInt() and 255) }
+	internal fun sha256(value: ByteArray): String = PackFileV3.sha256Hex(value)
+	internal fun hex(bytes: ByteArray): String = java.util.HexFormat.of().formatHex(bytes)
 
 	/**
 	 * The canonical text is `prefix + entry0 + ", " + entry1 + ... + suffix + tail`: the overlay's data-class text
