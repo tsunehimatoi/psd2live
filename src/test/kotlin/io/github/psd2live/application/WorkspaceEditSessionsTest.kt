@@ -46,7 +46,7 @@ class WorkspaceEditSessionsTest {
         val (doc, model) = simpleDocAndModel()
         val curve = SplitCutCurve(
             id = "c1",
-            anchors = listOf(SplitBezierAnchor(40f, 10f), SplitBezierAnchor(40f, 70f)),
+            anchors = listOf(SplitBezierAnchor(40f, 4f), SplitBezierAnchor(40f, 76f)),
             leftFeatherPx = 4f,
             rightFeatherPx = 2f,
             leftOverlapPx = 4f,
