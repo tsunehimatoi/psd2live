@@ -2415,7 +2415,10 @@ internal class WorkspaceHost<V>(
                 )
                 val registeredBeforeInstall = embeddedInspection.allowedEmbeddedSha256s.isNotEmpty()
                 if (registeredBeforeInstall) {
-                    pluginStore.registerProjectEmbeddedProvider(opened.projectId, embeddedProvider)
+                    // Do not bump pluginStore.revision mid-open: a revision bump triggers a background refreshModel()
+                    // on the outgoing project, mutating its runtime state token and causing installProject() to fail
+                    // with WorkspaceConflict (and triggering a redundant rebuild right after install).
+                    pluginStore.registerProjectEmbeddedProvider(opened.projectId, embeddedProvider, notify = false)
                 }
                 val installed = try {
                     withContext(WorkspacePreviewProgress { progress(WorkspaceProjectStep.BUILDING, path, 0.6f, 1f, it.toDouble()) }) {
@@ -2428,7 +2431,7 @@ internal class WorkspaceHost<V>(
                     if (registeredBeforeInstall) {
                         val previousActive = synchronized(embeddedPluginLock) { activeEmbeddedProjectId }
                         if (previousActive != opened.projectId) {
-                            pluginStore.unregisterProjectEmbeddedProvider(opened.projectId)
+                            pluginStore.unregisterProjectEmbeddedProvider(opened.projectId, notify = false)
                         }
                     }
                     throw failure
@@ -2436,7 +2439,7 @@ internal class WorkspaceHost<V>(
                 synchronized(embeddedPluginLock) {
                     val previousProjectId = activeEmbeddedProjectId
                     if (previousProjectId != null && previousProjectId != opened.projectId) {
-                        pluginStore.unregisterProjectEmbeddedProvider(previousProjectId)
+                        pluginStore.unregisterProjectEmbeddedProvider(previousProjectId, notify = false)
                     }
                     activeEmbeddedProjectId = opened.projectId
                     activeEmbeddedProvider = embeddedProvider

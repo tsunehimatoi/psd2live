@@ -302,17 +302,24 @@ internal class ModifierPluginStore(val root: Path, private val preferences: Pref
             ?: devArtifactResolver(reference)
             ?: resolveEmbeddedPlugin(reference)?.takeIf { it.isRunnable }?.entry
 
-    fun registerProjectEmbeddedProvider(projectId: String, provider: EmbeddedPluginProvider) = synchronized(lock) {
+    fun registerProjectEmbeddedProvider(
+        projectId: String,
+        provider: EmbeddedPluginProvider,
+        notify: Boolean = true,
+    ) = synchronized(lock) {
         require(projectId.isNotBlank()) { "Project ID must not be blank" }
         embeddedProviders[projectId] = provider
         catalogSnapshot = null
-        changes.value++
+        if (notify) changes.value++
     }
 
-    fun unregisterProjectEmbeddedProvider(projectId: String) = synchronized(lock) {
+    fun unregisterProjectEmbeddedProvider(
+        projectId: String,
+        notify: Boolean = true,
+    ) = synchronized(lock) {
         if (embeddedProviders.remove(projectId) != null) {
             catalogSnapshot = null
-            changes.value++
+            if (notify) changes.value++
         }
     }
 
