@@ -7,6 +7,21 @@
 
 Only changes a user can notice are recorded. Versions v1.4.2 and earlier are on [Releases](https://github.com/tsunehimatoi/psd2live/releases).
 
+## v3.13.3 · 2026-12-14
+
+### New Features
+
+- **Bezier ArtMesh Split Tool.** Added a Bezier curve split tool on the canvas with feathering, overlap, and live preview, flood-filling opaque pixels only for clean part separation.
+- **Multi-Instance Windows, Adaptive MCP Port & Cross-Project Copy/Paste.** Run multiple PSD2Live windows in parallel with isolated locks, logs, recovery, and temp files, plus a conflict prompt to focus already-open projects. The MCP server now auto-probes fallback ports, and rig, keyform, and motion clipboards persist across projects.
+- **Hierarchy Relationship Views & UX Upgrade.** Added a 3-mode view switcher in the Hierarchy panel to inspect masks (clipping), glue, and depth-split relationships, along with drag-to-clip prompts, inline popovers, relation-aware sorting, root-to-selection path highlighting, relation/ruler toggles, and unified hover callouts.
+- **Per-Layer Mesh Alpha Coverage & Threshold Overrides.** Override alpha coverage and alpha threshold on individual layers from the Mesh panel or MCP without regenerating other layers.
+
+### Fixes & Improvements
+
+- **Docs, In-App Help & CLI/MCP DX Improvements.** Added a glossary, workflow guides, and a plugin development/hot-reload guide, enabled full-text manual search in the in-app help panel, and improved MCP help resources and CLI/MCP descriptions.
+- **Fixed Plugin Development & Build Issues.** Auto-stages the plugin SDK with `format-eval`, inherits `JAVA_HOME` and TLS truststore settings in Gradle child processes, preserves executable permissions for external worker files, and adds `$PYTHON` command token support.
+- **Fixed Missing Draw Order Step in MCP Settings Inspection.** Workspace settings inspection now includes the draw order step (`drawOrderStep`).
+
 ## v3.13.2 · 2026-12-14
 
 ### Fixes & Improvements
