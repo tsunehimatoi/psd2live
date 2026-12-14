@@ -109,6 +109,7 @@ import io.github.psd2live.ui.components.IconTrash
 import io.github.psd2live.ui.components.IconWarpDeformer
 import io.github.psd2live.ui.components.DrawOrderRuler
 import io.github.psd2live.ui.components.DrawOrderInputDialog
+import io.github.psd2live.ui.components.PanelHoverCallout
 import io.github.psd2live.ui.components.IconContextualWarp
 import io.github.psd2live.ui.components.IconPin
 import io.github.psd2live.ui.components.IconMeshWireframe
@@ -145,7 +146,7 @@ internal fun DockHierarchyView(
 	val density = LocalDensity.current
 	val model = state.previewModel
 
-	val meshPreviewHover = remember(model) { mutableStateOf<MeshPreviewHover?>(null) }
+	val hierarchyHoverPreview = remember(model) { mutableStateOf<HierarchyHoverPreview?>(null) }
 	var rowCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 	var splitterCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 	var activeDrawOrderTarget by remember { mutableStateOf<DrawOrderDialogTarget?>(null) }
@@ -162,7 +163,7 @@ internal fun DockHierarchyView(
 							)
 						}
 					} else {
-						CompositionLocalProvider(LocalMeshPreviewHover provides meshPreviewHover) {
+						CompositionLocalProvider(LocalHierarchyHoverPreview provides hierarchyHoverPreview) {
 						HierarchyTreeList(
 							model = model,
 							state = state,
@@ -177,23 +178,16 @@ internal fun DockHierarchyView(
 					}
         }
 
-		// Dock panels clip to their rounded chrome; float the mesh card past the right edge
-		// onto the canvas, matching HierarchyView's overlay without being cropped.
+		// Unified outside callout with directional arrow for both ArtMesh rows and relation traces
 		if (model != null) {
-			meshPreviewHover.value?.let { hover ->
+			hierarchyHoverPreview.value?.let { hover ->
 				val panel = rowCoords?.takeIf { it.isAttached }
 				if (panel != null) {
-					val originY = panel.positionInRoot().y
-					val anchorY = hover.centerYInRoot - originY
-					val sidePx = with(density) { 180.dp.toPx() }
-					val top = (anchorY - sidePx / 2).coerceIn(0f, (panel.size.height - sidePx).coerceAtLeast(0f))
-					Popup(
-						alignment = Alignment.TopStart,
-						offset = IntOffset(panel.size.width, top.roundToInt()),
-						properties = PopupProperties(focusable = false, clippingEnabled = false),
-					) {
-						Box(Modifier.size(188.dp, 180.dp)) {
-							HierarchyMeshPreview(model, hover.drawableId, 0.dp, sidePx / 2)
+					val anchorY = hover.centerYInRoot - panel.positionInRoot().y
+					PanelHoverCallout(anchorYInAnchor = anchorY) {
+						when (hover) {
+							is HierarchyHoverPreview.Mesh -> HierarchyMeshPreviewContent(model, hover.drawableId)
+							is HierarchyHoverPreview.Relation -> HierarchyRelationHoverPreview(model, hover.hover, hover.relations)
 						}
 					}
 				}
@@ -501,7 +495,7 @@ internal fun selectHierarchyItem(viewModel: PSD2LiveViewModel, state: PSD2LiveSt
     }
 }
 
-internal enum class TreeDropKind { REPARENT, CLIP_MASK }
+internal enum class TreeDropKind { REPARENT, CLIP_MASK, INSERT_ABOVE, INSERT_BELOW }
 
 internal class TreeDragState {
 	var draggedItem by mutableStateOf<ItemLayoutInfo?>(null)
@@ -509,6 +503,8 @@ internal class TreeDragState {
 	var hoverDropKind by mutableStateOf(TreeDropKind.REPARENT)
 	var hoverInvertMask by mutableStateOf(false)
 	var hoverBlockedReason by mutableStateOf<String?>(null)
+	var hoverInsertLineY by mutableStateOf<Float?>(null)
+	var hoverSiblingParentId by mutableStateOf<String?>(null)
 	var isDragging by mutableStateOf(false)
 	var isPressed by mutableStateOf(false)
 	var pressPos by mutableStateOf(Offset.Zero)
@@ -524,6 +520,8 @@ internal class TreeDragState {
 		this.hoverDropKind = TreeDropKind.REPARENT
 		this.hoverInvertMask = false
 		this.hoverBlockedReason = null
+		this.hoverInsertLineY = null
+		this.hoverSiblingParentId = null
 		this.isDragging = false
 		this.isPressed = true
 	}
@@ -547,6 +545,8 @@ internal class TreeDragState {
 			// Hit-test against all visible rows
 			val hit = itemBounds.hierarchyRowAt(pos.y, includeRoot = true)
 			hoverBlockedReason = null
+			hoverInsertLineY = null
+			hoverSiblingParentId = null
 			if (hit != null) {
 				if (hit.id == "ROOT") {
 					hoverTargetId = "ROOT"
@@ -562,20 +562,56 @@ internal class TreeDragState {
 					hoverTargetId = if (canDrop) hit.targetId else null
 					hoverDropKind = TreeDropKind.REPARENT
 					hoverInvertMask = false
-				} else if (!dItem.isDeformer && hit.objectId != dItem.objectId && canClipTarget(hit.objectId)) {
-					if (relations.wouldCreateMaskCycle(dItem.objectId, hit.objectId)) {
-						hoverTargetId = null
-						hoverDropKind = TreeDropKind.CLIP_MASK
-						hoverBlockedReason = tr("canvas.hierarchy.maskDropCycle")
-					} else {
-						hoverTargetId = hit.objectId
-						hoverDropKind = TreeDropKind.CLIP_MASK
-						hoverInvertMask = altPressed
-					}
 				} else {
-					hoverTargetId = null
-					hoverDropKind = TreeDropKind.REPARENT
-					hoverInvertMask = false
+					val rowH = (hit.bottom - hit.top).coerceAtLeast(1f)
+					val frac = ((pos.y - hit.top) / rowH).coerceIn(0f, 1f)
+					if (dItem.isDeformer) {
+						// Dropping a deformer between two meshes reparents it into that mesh's parent deformer
+						val targetParent = hit.currentParentId
+						val canDrop = targetParent == null ||
+							(targetParent != dItem.id && !isDescendantOf(targetParent, dItem.id, deformers, parentOverrides))
+						if (canDrop) {
+							val above = frac < 0.5f
+							hoverTargetId = hit.objectId
+							hoverDropKind = if (above) TreeDropKind.INSERT_ABOVE else TreeDropKind.INSERT_BELOW
+							hoverInsertLineY = if (above) hit.top else hit.bottom
+							hoverSiblingParentId = targetParent
+							hoverInvertMask = false
+						} else {
+							hoverTargetId = null
+							hoverDropKind = TreeDropKind.REPARENT
+							hoverInvertMask = false
+						}
+					} else if (frac < 0.28f || frac > 0.72f) {
+						// Top / bottom edge of a mesh row: insert between meshes as sibling / reorder draw order
+						if (hit.objectId == dItem.objectId) {
+							hoverTargetId = null
+							hoverDropKind = TreeDropKind.REPARENT
+							hoverInvertMask = false
+						} else {
+							val above = frac < 0.5f
+							hoverTargetId = hit.objectId
+							hoverDropKind = if (above) TreeDropKind.INSERT_ABOVE else TreeDropKind.INSERT_BELOW
+							hoverInsertLineY = if (above) hit.top else hit.bottom
+							hoverSiblingParentId = hit.currentParentId
+							hoverInvertMask = false
+						}
+					} else if (hit.objectId != dItem.objectId && canClipTarget(hit.objectId)) {
+						// Middle 44% of a mesh row: clip / invert-mask onto this mesh
+						if (relations.wouldCreateMaskCycle(dItem.objectId, hit.objectId)) {
+							hoverTargetId = null
+							hoverDropKind = TreeDropKind.CLIP_MASK
+							hoverBlockedReason = tr("canvas.hierarchy.maskDropCycle")
+						} else {
+							hoverTargetId = hit.objectId
+							hoverDropKind = TreeDropKind.CLIP_MASK
+							hoverInvertMask = altPressed
+						}
+					} else {
+						hoverTargetId = null
+						hoverDropKind = TreeDropKind.REPARENT
+						hoverInvertMask = false
+					}
 				}
 			} else {
 				// If not over any item: check if below all items
@@ -596,22 +632,27 @@ internal class TreeDragState {
 	fun onRelease(
 		viewModel: PSD2LiveViewModel,
 		onClipDrop: (dragged: ItemLayoutInfo, maskDrawableId: String, invert: Boolean, dropPos: Offset) -> Unit = { _, _, _, _ -> },
+		onInsertSibling: (dragged: ItemLayoutInfo, targetDrawableId: String, targetParentId: String?, above: Boolean) -> Unit = { _, _, _, _ -> },
 		onSelectItem: (ItemLayoutInfo) -> Unit,
 	) {
 		val item = draggedItem
 		val target = hoverTargetId
 		val kind = hoverDropKind
 		val invert = hoverInvertMask
+		val siblingParent = hoverSiblingParentId
 		val dropPos = currentMousePos
 		val wasDragging = isDragging
 
 		if (wasDragging && item != null && target != null) {
-			if (kind == TreeDropKind.CLIP_MASK) {
-				onClipDrop(item, target, invert, dropPos)
-			} else {
-				val newParent = if (target == "ROOT") null else target
-				if (newParent != item.currentParentId) {
-					viewModel.reparentItem(item.objectId, newParent)
+			when (kind) {
+				TreeDropKind.CLIP_MASK -> onClipDrop(item, target, invert, dropPos)
+				TreeDropKind.INSERT_ABOVE -> onInsertSibling(item, target, siblingParent, true)
+				TreeDropKind.INSERT_BELOW -> onInsertSibling(item, target, siblingParent, false)
+				TreeDropKind.REPARENT -> {
+					val newParent = if (target == "ROOT") null else target
+					if (newParent != item.currentParentId) {
+						viewModel.reparentItem(item.objectId, newParent)
+					}
 				}
 			}
 		} else if (!wasDragging && item != null) {
@@ -626,6 +667,8 @@ internal class TreeDragState {
 		hoverDropKind = TreeDropKind.REPARENT
 		hoverInvertMask = false
 		hoverBlockedReason = null
+		hoverInsertLineY = null
+		hoverSiblingParentId = null
 		isDragging = false
 		isPressed = false
 		pressPos = Offset.Zero
@@ -687,9 +730,12 @@ private fun HierarchyTreeList(
 	val parentOverrides = state.hierarchyParentOverrides
 
 	var sort by remember { mutableStateOf(HierarchySort.decode(AppSettings.hierarchySort)) }
-	var viewMode by remember { mutableStateOf(HierarchyViewMode.decode(AppSettings.hierarchyViewMode)) }
+	var showRelations by remember { mutableStateOf(AppSettings.showHierarchyRelations) }
+	var showDrawOrderRuler by remember { mutableStateOf(AppSettings.showDrawOrderRuler) }
 	var pendingClipDrop by remember { mutableStateOf<PendingClipDrop?>(null) }
-	val compactExpandedMap = remember(model) { mutableStateMapOf<String, Boolean>() }
+	var gutterPopoverTarget by remember { mutableStateOf<Pair<String, Offset>?>(null) }
+	var gutterCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+	val hoverPreviewHost = LocalHierarchyHoverPreview.current
 	val rowMidYByDrawableId = remember(model) { mutableStateMapOf<String, Float>() }
 
 	val relations = remember(model) { HierarchyRelationIndex.build(model) }
@@ -712,7 +758,8 @@ private fun HierarchyTreeList(
 
 	val drawableIdsByLayer = remember(model) {
 		buildMap<String, List<String>> {
-			for ((drawableId, layerId) in model.rig.layerIdByDrawableId) {
+			for ((drawableId, layerId) in model.rig.ownLayerIdByDrawableId) {
+				if (drawableId in model.rig.seeThroughCopies || drawableId in model.rig.copiedDrawableIds) continue
 				this[layerId] = (this[layerId].orEmpty() + drawableId).distinct()
 			}
 		}
@@ -742,15 +789,14 @@ private fun HierarchyTreeList(
 			expandedMap[parent] = true
 			parent = effectiveParent(parent, deformerById[parent]?.parent?.raw, parentOverrides)
 		}
-		relations.compactMaskHostOf(targetDrawableId)?.let { compactExpandedMap[it] = true }
-		relations.depthSplitOf(targetDrawableId)?.let { compactExpandedMap[it.backDrawableId] = true }
 		viewModel.selectDrawables(listOf(targetDrawableId))
 	}
 	val relationUi = HierarchyRelationUiContext(
-		viewMode = viewMode,
+		showRelations = showRelations,
 		relations = relations,
 		highlight = relationHighlight,
-		compactExpandedMap = compactExpandedMap,
+		selectedDrawableIds = selectedDrawableIds,
+		focalDrawableIds = focalDrawableIds,
 		rowMidYByDrawableId = rowMidYByDrawableId,
 		allDrawables = drawables,
 		drawableById = drawableById,
@@ -824,23 +870,42 @@ private fun HierarchyTreeList(
 			// A reference joins the hierarchy as one of its members, in front of the model at first.
 			io.github.psd2live.ui.components.CompactIconButton(onClick = { viewModel.addReferenceImage() },
 				enabled = state.analysis != null, tooltip = tr("references.add"), size = 22.dp) { IconReferenceImage(tint = colors.textMuted, size = 13.dp) }
-			HierarchyViewModeButton(viewMode) { next ->
-				viewMode = next
-				AppSettings.hierarchyViewMode = next.encode()
+			PanelToolButton(
+				label = tr("canvas.hierarchy.toggleRelations"),
+				showLabel = false,
+				onClick = {
+					showRelations = !showRelations
+					AppSettings.showHierarchyRelations = showRelations
+				},
+				enabled = true,
+				active = showRelations,
+				tooltip = tr("canvas.hierarchy.toggleRelations"),
+			) {
+				IconRelationTraces(tint = if (showRelations) colors.accent else colors.textMuted)
+			}
+			PanelToolButton(
+				label = tr("canvas.hierarchy.toggleDrawOrderRuler"),
+				showLabel = false,
+				onClick = {
+					showDrawOrderRuler = !showDrawOrderRuler
+					AppSettings.showDrawOrderRuler = showDrawOrderRuler
+				},
+				enabled = true,
+				active = showDrawOrderRuler,
+				tooltip = tr("canvas.hierarchy.toggleDrawOrderRuler"),
+			) {
+				IconDrawOrder(
+					modifier = Modifier.size(13.dp),
+					tint = if (showDrawOrderRuler) colors.accent else colors.textMuted,
+				)
 			}
 			HierarchySortMenu(sort) { next ->
 				sort = next
 				AppSettings.hierarchySort = next.takeUnless { it.isDefault }?.encode()
 			}
 			PanelExpandCollapseButtons(
-				onExpandAll = {
-					deformers.forEach { expandedMap[it.id.raw] = true }
-					compactExpandedMap.keys.forEach { compactExpandedMap[it] = true }
-				},
-				onCollapseAll = {
-					deformers.forEach { expandedMap[it.id.raw] = false }
-					drawables.forEach { compactExpandedMap[it.id.raw] = false }
-				},
+				onExpandAll = { deformers.forEach { expandedMap[it.id.raw] = true } },
+				onCollapseAll = { deformers.forEach { expandedMap[it.id.raw] = false } },
 			)
 		}
 
@@ -870,8 +935,12 @@ private fun HierarchyTreeList(
 						.then(treeDropZone)
 						.drawWithContent {
 							drawContent()
-							val drop = treeDrop ?: return@drawWithContent
 							val line = 2.dp.toPx()
+							val insertY = treeDragState.hoverInsertLineY
+							if (treeDragState.isDragging && insertY != null) {
+								drawRect(colors.accent, Offset(0f, insertY - line / 2f), Size(size.width, line))
+							}
+							val drop = treeDrop ?: return@drawWithContent
 							when (drop.mark) {
 								TreeDropMark.INTO -> drawRect(colors.accent.copy(alpha = 0.26f), Offset(0f, drop.rowTop), Size(size.width, drop.rowBottom - drop.rowTop))
 								TreeDropMark.ABOVE -> drawRect(colors.accent, Offset(0f, drop.rowTop - line / 2f), Size(size.width, line))
@@ -933,6 +1002,45 @@ private fun HierarchyTreeList(
 												)
 											} else {
 												viewModel.applyClipMask(batchTargets, maskDrawableId, replace = false, invert = invert)
+											}
+										}
+									},
+									onInsertSibling = { dragged, targetDrawableId, targetParentId, above ->
+										if (dragged.currentParentId != targetParentId) {
+											viewModel.reparentItem(dragged.objectId, targetParentId)
+										} else if (!dragged.isDeformer && dragged.objectId != targetDrawableId) {
+											// Same parent: reorder draw order relative to the target mesh and its adjacent neighbor
+											val targetDrawable = drawableById[targetDrawableId]
+											val draggedDrawable = drawableById[dragged.objectId]
+											val isCopy = dragged.objectId in model.rig.seeThroughCopies || dragged.objectId in model.rig.copiedDrawableIds
+											if (targetDrawable != null && draggedDrawable != null && !isCopy) {
+												fun effectiveOrder(d: io.github.psd2live.rig.model.Drawable): Float {
+													val own = model.rig.ownLayerIdByDrawableId[d.id.raw] ?: d.id.raw
+													return state.getEffectiveDrawOrder(d.id.raw, own, d.drawOrder)
+												}
+												val visibleMeshRows = itemBoundsMap.values
+													.filter { !it.isDeformer && it.isAttached() }
+													.sortedBy { it.top }
+												val targetIdx = visibleMeshRows.indexOfFirst { it.objectId == targetDrawableId }
+												val neighborId = when {
+													targetIdx < 0 -> null
+													above -> visibleMeshRows.getOrNull(targetIdx - 1)?.objectId
+													else -> visibleMeshRows.getOrNull(targetIdx + 1)?.objectId
+												}?.takeIf { it != dragged.objectId }
+												val targetOrder = effectiveOrder(targetDrawable)
+												val neighborOrder = neighborId?.let { drawableById[it] }?.let(::effectiveOrder)
+												val higherOnTop = !(sort.mode == HierarchySortMode.DRAW_ORDER && sort.reversed)
+												val wantHigher = if (above) higherOnTop else !higherOnTop
+												val nextOrder = when {
+													neighborOrder != null && ((wantHigher && neighborOrder > targetOrder) || (!wantHigher && neighborOrder < targetOrder)) -> {
+														val mid = ((targetOrder + neighborOrder) * 0.5f).roundToInt().toFloat()
+														if (mid != targetOrder && mid != neighborOrder) mid
+														else (targetOrder + if (wantHigher) 1f else -1f)
+													}
+													else -> targetOrder + if (wantHigher) 1f else -1f
+												}.coerceIn(0f, 1000f)
+												val orderKey = model.rig.ownLayerIdByDrawableId[dragged.objectId] ?: dragged.objectId
+												viewModel.setLayerDrawOrder(orderKey, nextOrder)
 											}
 										}
 									},
@@ -1019,7 +1127,7 @@ private fun HierarchyTreeList(
 					}
 				}
 
-				val selectedAncestorDeformerIds = remember(model, state.selectedLayerId, state.selectedDeformerId, state.hierarchyParentOverrides) {
+				val selectedAncestorDeformerIds = remember(model, selectedDrawableIds, state.selectedDeformerId, state.hierarchyParentOverrides) {
 					val ancestors = mutableSetOf<String>()
 					val deformerById = model.rig.puppet.deformers.associateBy { it.id.raw }
 					fun collectAncestors(startParent: String?) {
@@ -1030,9 +1138,8 @@ private fun HierarchyTreeList(
 							parent = state.hierarchyParentOverrides[parent] ?: deformerById[parent]?.parent?.raw
 						}
 					}
-					state.selectedLayerId?.let { layerId ->
-						val drawableId = model.rig.ownLayerIdByDrawableId.entries.firstOrNull { it.value == layerId }?.key
-						val drawable = drawableId?.let { id -> model.rig.puppet.drawables.firstOrNull { it.id.raw == id } }
+					for (drawableId in selectedDrawableIds) {
+						val drawable = drawableById[drawableId]
 						collectAncestors(drawable?.let { state.hierarchyParentOverrides[it.id.raw] ?: it.parentDeformerId?.raw })
 					}
 					state.selectedDeformerId?.let { deformerId ->
@@ -1066,11 +1173,7 @@ private fun HierarchyTreeList(
 				// References are members of the hierarchy: images in front of the model above it, those behind below it,
 				// and reference layers where they sit in the stack.
 				if (!searchFilter.active) for (row in referenceRows(state, under = false)) ReferenceTreeRow(row, TREE_BASE_PADDING_DP.dp, state, viewModel)
-				val visibleRootDrawables = if (!searchFilter.active && viewMode == HierarchyViewMode.COMPACT) {
-					rootDrawables.filterNot { relationUi.isHoistedInCompact(it.id.raw) }
-				} else {
-					rootDrawables
-				}
+				val visibleRootDrawables = rootDrawables
 				for ((index, chain) in rootChains.withIndex()) {
 					val isLast = index == rootChains.lastIndex && visibleRootDrawables.isEmpty()
 					DeformerTreeItem(
@@ -1144,6 +1247,8 @@ private fun HierarchyTreeList(
 				val dragItem = treeDragState.draggedItem!!
 				val hoverTarget = treeDragState.hoverTargetId
 				val isClipDrop = treeDragState.hoverDropKind == TreeDropKind.CLIP_MASK
+				val isInsertDrop = treeDragState.hoverDropKind == TreeDropKind.INSERT_ABOVE ||
+					treeDragState.hoverDropKind == TreeDropKind.INSERT_BELOW
 				val hoverLabel = when {
 					treeDragState.hoverBlockedReason != null -> "⊘ ${treeDragState.hoverBlockedReason}"
 					hoverTarget == null -> "⊘"
@@ -1152,6 +1257,20 @@ private fun HierarchyTreeList(
 						val targetName = relations.nameOf(hoverTarget)
 						if (treeDragState.hoverInvertMask) tr("canvas.hierarchy.maskDropPreviewInvert", targetName)
 						else tr("canvas.hierarchy.maskDropPreviewClip", targetName)
+					}
+					isInsertDrop -> {
+						val siblingParent = treeDragState.hoverSiblingParentId
+						if (dragItem.currentParentId != siblingParent) {
+							val parentName = siblingParent?.let { deformerNameById[it] ?: it } ?: tr("canvas.hierarchy.root")
+							tr("canvas.hierarchy.dropInsertSibling", parentName)
+						} else {
+							val targetName = relations.nameOf(hoverTarget)
+							if (treeDragState.hoverDropKind == TreeDropKind.INSERT_ABOVE) {
+								tr("canvas.hierarchy.dropReorderAbove", targetName)
+							} else {
+								tr("canvas.hierarchy.dropReorderBelow", targetName)
+							}
+						}
 					}
 					else -> "→ " + (deformers.find { it.id.raw == hoverTarget }?.name ?: hoverTarget)
 				}
@@ -1218,65 +1337,124 @@ private fun HierarchyTreeList(
 			}
 				}
 
-				// Hybrid mode: right-side relation curves gutter
-				if (viewMode == HierarchyViewMode.HYBRID && relations.hasAnyRelations) {
-					HierarchyRelationGutter(
-						relations = relations,
-						rowMidYByDrawableId = rowMidYByDrawableId,
-						focalDrawableIds = focalDrawableIds,
-					)
+				// Right-side clickable relation traces gutter (toggled by toolbar button)
+				if (showRelations && relations.hasAnyRelations) {
+					Box(Modifier.fillMaxHeight().onGloballyPositioned { gutterCoords = it }) {
+						HierarchyRelationGutter(
+							relations = relations,
+							rowMidYByDrawableId = rowMidYByDrawableId,
+							focalDrawableIds = focalDrawableIds,
+							onMaskEdgeClick = { targetDrawableId, inverted, altPressed, clickPos ->
+								hoverPreviewHost?.value = null
+								val editableNow = !state.isBusy && !state.workspaceEditBusy && !state.editorDraftBusy
+								if (altPressed && editableNow) {
+									viewModel.setInvertMask(listOf(targetDrawableId), !inverted)
+								} else {
+									gutterPopoverTarget = targetDrawableId to clickPos
+								}
+							},
+							onPairEdgeClick = { idA, idB ->
+								hoverPreviewHost?.value = null
+								viewModel.selectDrawables(listOf(idA, idB))
+							},
+							onHoverEdgeChange = { hover ->
+								val host = hoverPreviewHost ?: return@HierarchyRelationGutter
+								if (hover != null && gutterPopoverTarget == null) {
+									val coords = gutterCoords?.takeIf { it.isAttached }
+									if (coords != null) {
+										host.value = HierarchyHoverPreview.Relation(
+											hover = hover,
+											relations = relations,
+											centerYInRoot = coords.positionInRoot().y + hover.anchorY,
+										)
+									}
+								} else if (host.value is HierarchyHoverPreview.Relation) {
+									host.value = null
+								}
+							},
+						)
+						gutterPopoverTarget?.let { (targetId, pos) ->
+							val targetDrawable = drawableById[targetId]
+							if (targetDrawable != null) {
+								val editableNow = !state.isBusy && !state.workspaceEditBusy && !state.editorDraftBusy
+								Popup(
+									alignment = Alignment.TopEnd,
+									offset = IntOffset(-40, pos.y.roundToInt().coerceAtLeast(4)),
+									onDismissRequest = { gutterPopoverTarget = null },
+									properties = PopupProperties(focusable = true),
+								) {
+									DrawableMaskPopover(
+										drawable = targetDrawable,
+										binding = relations.maskBindingOf(targetId),
+										allDrawables = drawables,
+										relations = relations,
+										editable = editableNow,
+										onApplyMask = { maskId, replace, inv -> viewModel.applyClipMask(listOf(targetId), maskId, replace, inv) },
+										onRemoveMask = { maskId -> viewModel.removeClipMask(targetId, maskId) },
+										onSetInvert = { inv -> viewModel.setInvertMask(listOf(targetId), inv) },
+										onClearMasks = { viewModel.clearClipMasks(listOf(targetId)) },
+										onPickFromCanvas = { viewModel.beginClipMaskPick(targetId) },
+										onRevealDrawable = revealDrawable,
+										onDismiss = { gutterPopoverTarget = null },
+									)
+								}
+							}
+						}
+					}
 				}
 			}
 
-			// Native mode: standalone collapsible drawer below the tree for Glues & Depth Splits
-			if (viewMode == HierarchyViewMode.NATIVE) {
+			// Collapsible bottom drawer for standalone Glues & Depth Splits
+			if (showRelations) {
 				HierarchyExternalRelationsDrawer(
 					relations = relations,
 					selectedDrawableIds = selectedDrawableIds,
 					onSelectDrawables = { viewModel.selectDrawables(it) },
 				)
 			}
-		}
+			}
 
-			// Resizable Splitter Handle between Tree List and Draw Order Ruler
-			Box(
-				modifier = Modifier
-					.width(3.dp)
-					.fillMaxHeight()
-					.background(colors.divider)
-					.onGloballyPositioned { rulerSplitterCoords = it }
-					.pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(Cursor.E_RESIZE_CURSOR)))
-					.pointerInput(density) {
-						awaitEachGesture {
-							val down = awaitFirstDown()
-							val grabOffset = down.position.x
-							while (true) {
-								val event = awaitPointerEvent()
-								val change = event.changes.firstOrNull { it.id == down.id } ?: break
-								if (!change.pressed) break
-								change.consume()
-								val row = treeRowCoords
-								val splitter = rulerSplitterCoords
-								if (row != null && splitter != null && row.isAttached && splitter.isAttached) {
-									val mouseInRow = row.localPositionOf(splitter, change.position)
-									val mouseX = mouseInRow.x - grabOffset
-									val rulerWidthPx = row.size.width - mouseX
-									val widthDp = with(density) { rulerWidthPx.toDp() }
-									viewModel.setDrawOrderRulerWidth(widthDp.value)
+			if (showDrawOrderRuler) {
+				// Resizable Splitter Handle between Tree List and Draw Order Ruler
+				Box(
+					modifier = Modifier
+						.width(3.dp)
+						.fillMaxHeight()
+						.background(colors.divider)
+						.onGloballyPositioned { rulerSplitterCoords = it }
+						.pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(Cursor.E_RESIZE_CURSOR)))
+						.pointerInput(density) {
+							awaitEachGesture {
+								val down = awaitFirstDown()
+								val grabOffset = down.position.x
+								while (true) {
+									val event = awaitPointerEvent()
+									val change = event.changes.firstOrNull { it.id == down.id } ?: break
+									if (!change.pressed) break
+									change.consume()
+									val row = treeRowCoords
+									val splitter = rulerSplitterCoords
+									if (row != null && splitter != null && row.isAttached && splitter.isAttached) {
+										val mouseInRow = row.localPositionOf(splitter, change.position)
+										val mouseX = mouseInRow.x - grabOffset
+										val rulerWidthPx = row.size.width - mouseX
+										val widthDp = with(density) { rulerWidthPx.toDp() }
+										viewModel.setDrawOrderRulerWidth(widthDp.value)
+									}
 								}
 							}
-						}
-					},
-			)
+						},
+				)
 
-			// Draw Order Ruler
-			DrawOrderRuler(
-				model = model,
-				state = state,
-				viewModel = viewModel,
-				width = state.drawOrderRulerWidth.dp,
-				onRequestSetOrder = onRequestSetOrder,
-			)
+				// Draw Order Ruler
+				DrawOrderRuler(
+					model = model,
+					state = state,
+					viewModel = viewModel,
+					width = state.drawOrderRulerWidth.dp,
+					onRequestSetOrder = onRequestSetOrder,
+				)
+			}
 		}
 	}
 }
@@ -1301,6 +1479,8 @@ private fun DeformerTreeItem(
 	searchFilter: HierarchySearchFilter = HierarchySearchFilter.Inactive,
 	selectedAncestorDeformerIds: Set<String> = emptySet(),
 	selectedDescendantLabelByAncestor: Map<String, String> = emptyMap(),
+	ancestorPathActive: List<Boolean> = emptyList(),
+	hasSelectedSiblingBelow: Boolean = false,
 	onRequestSetOrder: ((targetId: String, name: String, currentOrder: Float, defaultOrder: Float, isOverridden: Boolean) -> Unit)? = null,
 	onRequestOpenDeformPaths: ((String) -> Unit)? = null,
 	onRequestCreate: ((CreatePlacementKind, CreateRelation, Boolean, String) -> Unit)? = null,
@@ -1346,8 +1526,6 @@ private fun DeformerTreeItem(
 	}
 	val visibleChildDrawables = if (searchFilter.active) {
 		childDrawables.filter { searchFilter.isVisible(it.id.raw) }
-	} else if (relationUi.viewMode == HierarchyViewMode.COMPACT) {
-		childDrawables.filterNot { relationUi.isHoistedInCompact(it.id.raw) }
 	} else {
 		childDrawables
 	}
@@ -1396,6 +1574,8 @@ private fun DeformerTreeItem(
 	}
 
 	val startX = (TREE_BASE_PADDING_DP + depth * TREE_INDENT_STEP_DP).dp
+	val isOnSelectedPath = isSelected || isAncestorOfSelected
+	val pathLineColor = colors.accent
 
 	Box(modifier = Modifier.fillMaxWidth()) {
 		Row(
@@ -1408,7 +1588,7 @@ private fun DeformerTreeItem(
 						isSelected -> colors.selection
 						isCurrentDragged -> colors.panelElevated.copy(alpha = 0.45f)
 						isHovered -> colors.controlHover.copy(alpha = 0.3f)
-						isAncestorOfSelected -> colors.accent.copy(alpha = 0.14f)
+						isAncestorOfSelected -> colors.accent.copy(alpha = 0.06f)
 						else -> Color.Transparent
 					}
 				)
@@ -1437,16 +1617,19 @@ private fun DeformerTreeItem(
 				}
 				.drawBehind {
 					val midY = size.height * 0.5f
+					val baseStroke = 1.dp.toPx()
+					val activeStroke = 2.dp.toPx()
 
-					// Ancestor guidelines
+					// Ancestor guidelines (colored & thickened when carrying the root-to-selection path)
 					for (a in 0 until depth - 1) {
 						if (a < ancestorHasNextSibling.size && ancestorHasNextSibling[a]) {
 							val ancDotX = (TREE_BASE_PADDING_DP + a * TREE_INDENT_STEP_DP + TREE_DOT_OFFSET_DP).dp.toPx()
+							val active = ancestorPathActive.getOrElse(a) { false }
 							drawLine(
-								color = guideColor,
+								color = if (active) pathLineColor else guideColor,
 								start = Offset(ancDotX, 0f),
 								end = Offset(ancDotX, size.height),
-								strokeWidth = 1.2f,
+								strokeWidth = if (active) activeStroke else baseStroke,
 							)
 						}
 					}
@@ -1454,23 +1637,33 @@ private fun DeformerTreeItem(
 					// Immediate parent connection
 					if (depth > 0) {
 						val parentDotX = (TREE_BASE_PADDING_DP + (depth - 1) * TREE_INDENT_STEP_DP + TREE_DOT_OFFSET_DP).dp.toPx()
-						val verticalEndY = if (isLastChild) midY else size.height
+						val upperActive = isOnSelectedPath || hasSelectedSiblingBelow
+						val lowerActive = !isLastChild && hasSelectedSiblingBelow
 
-						// Vertical trunk (terminates at midY for last child forming 'L')
+						// Upper vertical trunk (0 -> midY)
 						drawLine(
-							color = guideColor,
+							color = if (upperActive) pathLineColor else guideColor,
 							start = Offset(parentDotX, 0f),
-							end = Offset(parentDotX, verticalEndY),
-							strokeWidth = 1.2f,
+							end = Offset(parentDotX, midY),
+							strokeWidth = if (upperActive) activeStroke else baseStroke,
 						)
+						// Lower vertical trunk (midY -> bottom) when more siblings follow
+						if (!isLastChild) {
+							drawLine(
+								color = if (lowerActive) pathLineColor else guideColor,
+								start = Offset(parentDotX, midY),
+								end = Offset(parentDotX, size.height),
+								strokeWidth = if (lowerActive) activeStroke else baseStroke,
+							)
+						}
 
 						// Horizontal branch into type icon
 						val branchEndX = (startX + 1.dp).toPx()
 						drawLine(
-							color = activeGuideColor,
+							color = if (isOnSelectedPath) pathLineColor else activeGuideColor,
 							start = Offset(parentDotX, midY),
 							end = Offset(branchEndX, midY),
-							strokeWidth = 1.2f,
+							strokeWidth = if (isOnSelectedPath) activeStroke else baseStroke,
 						)
 					}
 
@@ -1478,10 +1671,10 @@ private fun DeformerTreeItem(
 					if (isExpanded && hasChildren) {
 						val myDotX = (TREE_BASE_PADDING_DP + depth * TREE_INDENT_STEP_DP + TREE_DOT_OFFSET_DP).dp.toPx()
 						drawLine(
-							color = guideColor,
+							color = if (isAncestorOfSelected) pathLineColor else guideColor,
 							start = Offset(myDotX, midY + (TREE_ICON_SIZE_DP / 2f).dp.toPx()),
 							end = Offset(myDotX, size.height),
-							strokeWidth = 1.2f,
+							strokeWidth = if (isAncestorOfSelected) activeStroke else baseStroke,
 						)
 					}
 				}
@@ -1697,13 +1890,6 @@ private fun DeformerTreeItem(
 					modifier = Modifier.widthIn(max = 88.dp),
 				)
 				Spacer(Modifier.width(3.dp))
-			} else if (isAncestorOfSelected) {
-				Text(
-					text = "[${tr("canvas.hierarchy.ancestorBadge")}]",
-					style = typography.monoSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
-					color = colors.accent,
-				)
-				Spacer(Modifier.width(3.dp))
 			}
 
 			if (tailDeformer !is Deformer.Warp) {
@@ -1750,9 +1936,17 @@ private fun DeformerTreeItem(
 
 	// Render children recursively
 	if (isExpanded) {
+		val chainOnPath = visibleChildChains.map { c ->
+			c.deformers.any { it.id.raw == state.selectedDeformerId || it.id.raw in selectedAncestorDeformerIds }
+		}
+		val drawableOnPath = visibleChildDrawables.map { d -> d.id.raw in relationUi.selectedDrawableIds }
+		val anyDrawableOnPath = drawableOnPath.any { it }
+
 		for ((cIndex, childChain) in visibleChildChains.withIndex()) {
 			val isLast = (cIndex == visibleChildChains.lastIndex && visibleChildDrawables.isEmpty())
+			val laterSelected = anyDrawableOnPath || (cIndex + 1 until chainOnPath.size).any { chainOnPath[it] }
 			val nextAncestors = ancestorHasNextSibling + (!isLast)
+			val nextActivePath = ancestorPathActive + laterSelected
 			DeformerTreeItem(
 				chain = childChain,
 				depth = depth + 1,
@@ -1771,6 +1965,8 @@ private fun DeformerTreeItem(
 				searchFilter = searchFilter,
 				selectedAncestorDeformerIds = selectedAncestorDeformerIds,
 				selectedDescendantLabelByAncestor = selectedDescendantLabelByAncestor,
+				ancestorPathActive = nextActivePath,
+				hasSelectedSiblingBelow = laterSelected,
 				onRequestSetOrder = onRequestSetOrder,
 				onRequestOpenDeformPaths = onRequestOpenDeformPaths,
 				onRequestCreate = onRequestCreate,
@@ -1778,7 +1974,9 @@ private fun DeformerTreeItem(
 		}
 		for ((dIndex, childDrawable) in visibleChildDrawables.withIndex()) {
 			val isLast = (dIndex == visibleChildDrawables.lastIndex)
+			val laterSelected = (dIndex + 1 until drawableOnPath.size).any { drawableOnPath[it] }
 			val nextAncestors = ancestorHasNextSibling + (!isLast)
+			val nextActivePath = ancestorPathActive + laterSelected
 			DrawableTreeItem(
 				drawable = childDrawable,
 				depth = depth + 1,
@@ -1792,6 +1990,8 @@ private fun DeformerTreeItem(
 				itemBoundsMap = itemBoundsMap,
 				relationUi = relationUi,
 				searchFilter = searchFilter,
+				ancestorPathActive = nextActivePath,
+				hasSelectedSiblingBelow = laterSelected,
 				onRequestSetOrder = onRequestSetOrder,
 				onRequestOpenDeformPaths = onRequestOpenDeformPaths,
 				onRequestCreate = onRequestCreate,
@@ -1815,30 +2015,36 @@ internal fun DrawableTreeItem(
 	itemBoundsMap: MutableMap<Any, ItemLayoutInfo>,
 	relationUi: HierarchyRelationUiContext,
 	searchFilter: HierarchySearchFilter = HierarchySearchFilter.Inactive,
+	ancestorPathActive: List<Boolean> = emptyList(),
+	hasSelectedSiblingBelow: Boolean = false,
 	onRequestSetOrder: ((targetId: String, name: String, currentOrder: Float, defaultOrder: Float, isOverridden: Boolean) -> Unit)? = null,
 	onRequestOpenDeformPaths: ((String) -> Unit)? = null,
 	onRequestCreate: ((CreatePlacementKind, CreateRelation, Boolean, String) -> Unit)? = null,
-	compactNestedUnderParentDeformer: String? = null,
 ) {
 	val colors = LocalToolColors.current
 	val typography = LocalToolTypography.current
 	val relations = relationUi.relations
-	val viewMode = relationUi.viewMode
+	val showRelations = relationUi.showRelations
 	val highlight = relationUi.highlight
 	val editable = !state.isBusy && !state.workspaceEditBusy && !state.editorDraftBusy
 
-	val meshPreviewHover = LocalMeshPreviewHover.current
-	DisposableEffect(drawable.id, meshPreviewHover, relationUi.rowMidYByDrawableId) {
+	val hoverPreviewHost = LocalHierarchyHoverPreview.current
+	DisposableEffect(drawable.id, hoverPreviewHost, relationUi.rowMidYByDrawableId) {
 		onDispose {
-			if (meshPreviewHover?.value?.drawableId == drawable.id.raw) meshPreviewHover.value = null
+			if ((hoverPreviewHost?.value as? HierarchyHoverPreview.Mesh)?.drawableId == drawable.id.raw) {
+				hoverPreviewHost?.value = null
+			}
 			relationUi.rowMidYByDrawableId.remove(drawable.id.raw)
 		}
 	}
-	val layerId = model.rig.layerIdByDrawableId[drawable.id.raw]
+	val isCopyDrawable = drawable.id.raw in model.rig.seeThroughCopies || drawable.id.raw in model.rig.copiedDrawableIds
+	val ownLayerId = model.rig.ownLayerIdByDrawableId[drawable.id.raw]
+	val layerId = if (isCopyDrawable) null else ownLayerId
 	val itemId = layerId ?: drawable.id.raw
-	val isLayerSelected = layerId != null && (layerId == state.selectedLayerId || layerId in state.selectedLayerIds)
-	val isSelfVisible = layerId == null || state.isLayerVisible(layerId)
-	val isEffectiveVisible = layerId == null || layerId in state.effectiveVisibleLayerIds
+	val isLayerSelected = itemId == state.selectedLayerId || itemId in state.selectedLayerIds
+	val visibilityLayerId = ownLayerId ?: model.rig.layerIdByDrawableId[drawable.id.raw]
+	val isSelfVisible = visibilityLayerId == null || state.isLayerVisible(visibilityLayerId)
+	val isEffectiveVisible = visibilityLayerId == null || visibilityLayerId in state.effectiveVisibleLayerIds
 
 	if (!searchFilter.active) {
 		// Visible in normal mode
@@ -1850,21 +2056,6 @@ internal fun DrawableTreeItem(
 
 	val maskBinding = relations.maskBindingOf(drawable.id.raw)
 	val maskedMembers = relations.maskedMembersOf(drawable.id.raw)
-	val depthSplit = relations.depthSplitOf(drawable.id.raw)
-	val glueLinks = relations.gluesOf(drawable.id.raw)
-
-	// Logical children rendered underneath this row in COMPACT view mode
-	val compactDepthFront = if (viewMode == HierarchyViewMode.COMPACT && !searchFilter.active &&
-		depthSplit != null && depthSplit.backDrawableId == drawable.id.raw
-	) relationUi.drawableById[depthSplit.frontDrawableId] else null
-	val compactMaskKids = if (viewMode == HierarchyViewMode.COMPACT && !searchFilter.active) {
-		relations.compactMaskedChildrenOf(drawable.id.raw).mapNotNull { relationUi.drawableById[it.drawableId] }
-	} else emptyList()
-	val compactGlueKids = if (viewMode == HierarchyViewMode.COMPACT && !searchFilter.active) {
-		glueLinks.filter { it.meshA == drawable.id.raw }
-	} else emptyList()
-	val hasCompactChildren = compactDepthFront != null || compactMaskKids.isNotEmpty() || compactGlueKids.isNotEmpty()
-	val isCompactExpanded = relationUi.compactExpandedMap[drawable.id.raw] ?: true
 
 	val guideColor = colors.textPrimary.copy(alpha = 0.42f)
 	val activeGuideColor = if (isLayerSelected) colors.selectionText.copy(alpha = 0.9f) else guideColor
@@ -1874,13 +2065,6 @@ internal fun DrawableTreeItem(
 		treeDragState.hoverDropKind == TreeDropKind.CLIP_MASK &&
 		treeDragState.hoverTargetId == drawable.id.raw
 
-	val isHighlightedMaskSource = drawable.id.raw in highlight.maskSources
-	val isHighlightedInvertSource = drawable.id.raw in highlight.invertedMaskSources
-	val isHighlightedMaskedTarget = drawable.id.raw in highlight.maskedTargets
-	val isHighlightedInvertTarget = drawable.id.raw in highlight.invertedMaskedTargets
-	val isHighlightedDepthPeer = drawable.id.raw in highlight.depthPeers
-	val isHighlightedGluePeer = drawable.id.raw in highlight.gluePeers
-
 	var isHovered by remember { mutableStateOf(false) }
 	var showMenu by remember { mutableStateOf(false) }
 	var showMaskPopover by remember { mutableStateOf(false) }
@@ -1889,24 +2073,18 @@ internal fun DrawableTreeItem(
 	var rowCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
 	val startX = (TREE_BASE_PADDING_DP + depth * TREE_INDENT_STEP_DP).dp
-	val rowHeight = if (viewMode == HierarchyViewMode.HYBRID) (TREE_ROW_HEIGHT_DP + 2).dp else TREE_ROW_HEIGHT_DP.dp
+	val rowHeight = TREE_ROW_HEIGHT_DP.dp
 	val layerDotAwt = if (layerId != null) ComponentPalette.strong(layerId) else java.awt.Color.GRAY
 
 	val relationBg = when {
 		isClipDropTarget -> (if (treeDragState.hoverInvertMask) colors.warning else colors.accent).copy(alpha = 0.26f)
 		isLayerSelected -> colors.selection
 		isCurrentDragged -> colors.panelElevated.copy(alpha = 0.45f)
-		isHighlightedInvertSource || isHighlightedInvertTarget -> colors.warning.copy(alpha = 0.14f)
-		isHighlightedMaskSource || isHighlightedMaskedTarget -> colors.accent.copy(alpha = 0.14f)
-		isHighlightedDepthPeer -> colors.warning.copy(alpha = 0.11f)
-		isHighlightedGluePeer -> colors.controlHover.copy(alpha = 0.38f)
 		isHovered -> colors.controlHover.copy(alpha = 0.3f)
 		else -> Color.Transparent
 	}
 
 	val actualParentDeformer = effectiveParent(drawable.id.raw, drawable.parentDeformerId?.raw, state.hierarchyParentOverrides)
-	val showCrossDeformerTag = compactNestedUnderParentDeformer != null &&
-		actualParentDeformer != compactNestedUnderParentDeformer
 
 	Box(modifier = Modifier.fillMaxWidth()) {
 		Row(
@@ -1921,8 +2099,8 @@ internal fun DrawableTreeItem(
 				)
 				.onGloballyPositioned { coords ->
 					rowCoords = coords
-					if (meshPreviewHover?.value?.drawableId == drawable.id.raw) {
-						meshPreviewHover.value = MeshPreviewHover(drawable.id.raw, coords.positionInRoot().y + coords.size.height / 2f)
+					if ((hoverPreviewHost?.value as? HierarchyHoverPreview.Mesh)?.drawableId == drawable.id.raw) {
+						hoverPreviewHost?.value = HierarchyHoverPreview.Mesh(drawable.id.raw, coords.positionInRoot().y + coords.size.height / 2f)
 					}
 					val parent = containerCoordinates
 					if (parent != null && parent.isAttached && coords.isAttached) {
@@ -1945,16 +2123,20 @@ internal fun DrawableTreeItem(
 				}
 				.drawBehind {
 					val midY = size.height * 0.5f
+					val baseStroke = 1.dp.toPx()
+					val activeStroke = 2.dp.toPx()
+					val pathLineColor = colors.accent
 
-					// Ancestor guidelines
+					// Ancestor guidelines (colored & thickened along root-to-selection path)
 					for (a in 0 until depth - 1) {
 						if (a < ancestorHasNextSibling.size && ancestorHasNextSibling[a]) {
 							val ancDotX = (TREE_BASE_PADDING_DP + a * TREE_INDENT_STEP_DP + TREE_DOT_OFFSET_DP).dp.toPx()
+							val active = ancestorPathActive.getOrElse(a) { false }
 							drawLine(
-								color = guideColor,
+								color = if (active) pathLineColor else guideColor,
 								start = Offset(ancDotX, 0f),
 								end = Offset(ancDotX, size.height),
-								strokeWidth = 1.2f,
+								strokeWidth = if (active) activeStroke else baseStroke,
 							)
 						}
 					}
@@ -1962,18 +2144,26 @@ internal fun DrawableTreeItem(
 					// Immediate parent connection
 					if (depth > 0) {
 						val parentDotX = (TREE_BASE_PADDING_DP + (depth - 1) * TREE_INDENT_STEP_DP + TREE_DOT_OFFSET_DP).dp.toPx()
-						val verticalEndY = if (isLastChild) midY else size.height
-						val branchColor = if (compactNestedUnderParentDeformer != null && maskBinding != null) {
-							(if (maskBinding.invert) colors.warning else colors.accent).copy(alpha = 0.65f)
-						} else activeGuideColor
+						val upperActive = isLayerSelected || hasSelectedSiblingBelow
+						val lowerActive = !isLastChild && hasSelectedSiblingBelow
+						val branchColor = if (isLayerSelected) pathLineColor else activeGuideColor
 
-						// Vertical trunk (stops at midY for last child forming 'L')
+						// Upper vertical trunk (0 -> midY)
 						drawLine(
-							color = if (compactNestedUnderParentDeformer != null) branchColor.copy(alpha = 0.45f) else guideColor,
+							color = if (upperActive) pathLineColor else guideColor,
 							start = Offset(parentDotX, 0f),
-							end = Offset(parentDotX, verticalEndY),
-							strokeWidth = 1.2f,
+							end = Offset(parentDotX, midY),
+							strokeWidth = if (upperActive) activeStroke else baseStroke,
 						)
+						// Lower vertical trunk (midY -> bottom) when more siblings follow
+						if (!isLastChild) {
+							drawLine(
+								color = if (lowerActive) pathLineColor else guideColor,
+								start = Offset(parentDotX, midY),
+								end = Offset(parentDotX, size.height),
+								strokeWidth = if (lowerActive) activeStroke else baseStroke,
+							)
+						}
 
 						// Horizontal branch into type icon
 						val branchEndX = (startX + 1.dp).toPx()
@@ -1981,37 +2171,28 @@ internal fun DrawableTreeItem(
 							color = branchColor,
 							start = Offset(parentDotX, midY),
 							end = Offset(branchEndX, midY),
-							strokeWidth = 1.2f,
-						)
-					}
-
-					// Stub down into compact logical children when expanded
-					if (hasCompactChildren && isCompactExpanded) {
-						val selfDotX = (TREE_BASE_PADDING_DP + depth * TREE_INDENT_STEP_DP + TREE_DOT_OFFSET_DP).dp.toPx()
-						drawLine(
-							color = colors.accent.copy(alpha = 0.45f),
-							start = Offset(selfDotX, midY + 5.dp.toPx()),
-							end = Offset(selfDotX, size.height),
-							strokeWidth = 1.2f,
+							strokeWidth = if (isLayerSelected) activeStroke else baseStroke,
 						)
 					}
 				}
 				.onPointerEvent(PointerEventType.Enter) {
 					if (treeDragState.isPressed) return@onPointerEvent
 					isHovered = true
-					meshPreviewHover?.value = rowCoords?.takeIf { it.isAttached && drawable.mesh != null }?.let {
-						MeshPreviewHover(drawable.id.raw, it.positionInRoot().y + it.size.height / 2f)
+					hoverPreviewHost?.value = rowCoords?.takeIf { it.isAttached && drawable.mesh != null }?.let {
+						HierarchyHoverPreview.Mesh(drawable.id.raw, it.positionInRoot().y + it.size.height / 2f)
 					}
-					viewModel.setHoveredItem(layerId = layerId, deformerId = null)
+					viewModel.setHoveredItem(layerId = itemId, deformerId = null)
 				}
 				.onPointerEvent(PointerEventType.Exit) {
 					if (!isHovered) return@onPointerEvent
 					isHovered = false
-					if (meshPreviewHover?.value?.drawableId == drawable.id.raw) meshPreviewHover.value = null
+					if ((hoverPreviewHost?.value as? HierarchyHoverPreview.Mesh)?.drawableId == drawable.id.raw) {
+						hoverPreviewHost?.value = null
+					}
 					viewModel.setHoveredItem(null, null)
 				}
 				.onPointerEvent(PointerEventType.Press) { event ->
-					meshPreviewHover?.value = null
+					if (hoverPreviewHost?.value is HierarchyHoverPreview.Mesh) hoverPreviewHost.value = null
 					if (event.button == PointerButton.Secondary) {
 						if (reference != null || layerId != null) {
 							val clickPos = event.changes.firstOrNull()?.position ?: Offset.Zero
@@ -2052,95 +2233,19 @@ internal fun DrawableTreeItem(
 			if (reference != null) IconReferenceImage(if (isLayerSelected) colors.selectionText else colors.accent, 12.dp)
 			else HierarchyTypeIcon(kind = HierarchyIconKind.MESH, tint = Color(layerDotAwt.red, layerDotAwt.green, layerDotAwt.blue))
 
-			// 2. 14dp slot aligned with deformer chevron: compact expand toggle OR PS-style clip/invert icon
-			if (hasCompactChildren) {
-				Box(
-					modifier = Modifier
-						.width(14.dp)
-						.height(rowHeight)
-						.handCursor()
-						.clickable {
-							treeDragState.clear()
-							relationUi.compactExpandedMap[drawable.id.raw] = !isCompactExpanded
-						},
-					contentAlignment = Alignment.Center,
-				) {
-					IconChevron(
-						expanded = isCompactExpanded,
-						modifier = Modifier.size(9.dp),
-						tint = if (isLayerSelected) colors.selectionText else colors.textMuted,
-					)
-				}
-			} else if (maskBinding != null) {
-				val maskTint = when {
-					isLayerSelected -> colors.selectionText
-					maskBinding.invert -> colors.warning
-					else -> colors.accent
-				}
-				val tipNames = maskBinding.maskIds.joinToString(", ") { relations.nameOf(it) }
-				val tip = if (maskBinding.invert) {
-					tr("canvas.hierarchy.maskTooltipInvert", tipNames)
-				} else {
-					tr("canvas.hierarchy.maskTooltipClip", tipNames)
-				}
-				HierarchyTooltip(tip) {
-					Box(
-						modifier = Modifier
-							.width(14.dp)
-							.height(rowHeight)
-							.handCursor()
-							.onPointerEvent(PointerEventType.Press) { event ->
-								if (event.button == PointerButton.Primary) {
-									event.changes.firstOrNull()?.consume()
-									treeDragState.clear()
-									if (event.keyboardModifiers.isAltPressed && editable) {
-										viewModel.setInvertMask(listOf(drawable.id.raw), !maskBinding.invert)
-									} else {
-										showMaskPopover = true
-									}
-								}
-							},
-						contentAlignment = Alignment.Center,
-					) {
-						if (maskBinding.invert) IconInvertMask(Modifier.size(11.dp), maskTint)
-						else IconClipMask(Modifier.size(11.dp), maskTint)
-					}
-				}
-			} else {
-				Spacer(Modifier.width(14.dp))
-			}
+			// 2. 14dp slot aligned with deformer chevron (clean alignment; mask editing lives on the right tag & clickable arrow)
+			Spacer(Modifier.width(14.dp))
 
-			// When compact mode uses the 14dp slot for chevron AND this drawable is also masked, show a tiny clip icon before name
-			if (hasCompactChildren && maskBinding != null) {
-				val maskTint = when {
-					isLayerSelected -> colors.selectionText
-					maskBinding.invert -> colors.warning
-					else -> colors.accent
-				}
-				Box(
-					modifier = Modifier
-						.padding(end = 3.dp)
-						.handCursor()
-						.clickable {
-							treeDragState.clear()
-							showMaskPopover = true
-						},
-					contentAlignment = Alignment.Center,
-				) {
-					if (maskBinding.invert) IconInvertMask(Modifier.size(10.dp), maskTint)
-					else IconClipMask(Modifier.size(10.dp), maskTint)
-				}
+			val nameColor = when {
+				!isEffectiveVisible -> colors.textDisabled
+				isLayerSelected -> colors.selectionText
+				else -> colors.textPrimary
 			}
-
 			Text(
 				text = highlightSearchMatches(
 					text = drawable.name,
 					query = if (searchFilter.isMatch(drawable.id.raw)) searchFilter.query else "",
-					baseColor = when {
-						!isEffectiveVisible -> colors.textDisabled
-						isLayerSelected -> colors.selectionText
-						else -> colors.textPrimary
-					},
+					baseColor = nameColor,
 					highlightColor = if (isLayerSelected) colors.selectionText else colors.accent,
 				),
 				style = typography.body.copy(fontSize = 11.sp),
@@ -2149,115 +2254,7 @@ internal fun DrawableTreeItem(
 				modifier = Modifier.weight(1f),
 			)
 
-			// Relation pills (HYBRID shows full relation pills; COMPACT shows concise cross-deformer / extra-mask / depth / glue cues)
-			if (viewMode != HierarchyViewMode.NATIVE) {
-				Row(
-					horizontalArrangement = Arrangement.spacedBy(3.dp),
-					verticalAlignment = Alignment.CenterVertically,
-					modifier = Modifier.padding(start = 3.dp),
-				) {
-					// Cross-deformer origin note when hoisted under a mask in COMPACT mode
-					if (showCrossDeformerTag) {
-						val defLabel = actualParentDeformer?.let { relationUi.deformerNameById[it] ?: it }
-							?: tr("canvas.hierarchy.root")
-						HierarchyRelationPill(
-							text = defLabel,
-							tint = if (isLayerSelected) colors.selectionText.copy(alpha = 0.85f) else colors.textMuted,
-							background = if (isLayerSelected) colors.selectionText.copy(alpha = 0.14f) else colors.panelElevated,
-							tooltip = tr("canvas.hierarchy.crossDeformerHint", defLabel),
-						)
-					}
-
-					// Masked-by pill (full in HYBRID; extra-mask count only in COMPACT when already nested under primary mask)
-					if (maskBinding != null && (viewMode == HierarchyViewMode.HYBRID || (viewMode == HierarchyViewMode.COMPACT && (compactNestedUnderParentDeformer == null || maskBinding.maskIds.size > 1)))) {
-						val firstName = relations.nameOf(maskBinding.maskIds.first())
-						val label = when {
-							viewMode == HierarchyViewMode.COMPACT && compactNestedUnderParentDeformer != null ->
-								"+${maskBinding.maskIds.size - 1}"
-							maskBinding.maskIds.size > 1 -> "$firstName +${maskBinding.maskIds.size - 1}"
-							else -> firstName
-						}
-						val pillTint = when {
-							isLayerSelected -> colors.selectionText
-							maskBinding.invert -> colors.warning
-							else -> colors.accent
-						}
-						val pillBg = when {
-							isLayerSelected -> colors.selectionText.copy(alpha = 0.16f)
-							maskBinding.invert -> colors.warning.copy(alpha = 0.15f)
-							else -> colors.accent.copy(alpha = 0.14f)
-						}
-						val tipNames = maskBinding.maskIds.joinToString(", ") { relations.nameOf(it) }
-						HierarchyRelationPill(
-							text = label,
-							tint = pillTint,
-							background = pillBg,
-							tooltip = if (maskBinding.invert) tr("canvas.hierarchy.maskTooltipInvert", tipNames)
-							else tr("canvas.hierarchy.maskTooltipClip", tipNames),
-							onClick = {
-								treeDragState.clear()
-								showMaskPopover = true
-							},
-						)
-					}
-
-					// Mask source count pill (shows how many drawables clip to this mesh)
-					if (maskedMembers.isNotEmpty() && (viewMode == HierarchyViewMode.HYBRID || !isCompactExpanded)) {
-						val pillTint = if (isLayerSelected) colors.selectionText else colors.accent
-						val pillBg = if (isLayerSelected) colors.selectionText.copy(alpha = 0.16f) else colors.accent.copy(alpha = 0.12f)
-						val memberNames = maskedMembers.joinToString(", ") { relations.nameOf(it.drawableId) }
-						HierarchyRelationPill(
-							text = maskedMembers.size.toString(),
-							tint = pillTint,
-							background = pillBg,
-							tooltip = tr("canvas.hierarchy.maskSourceTooltip", maskedMembers.size, memberNames),
-							onClick = {
-								treeDragState.clear()
-								showMembersPopover = true
-							},
-							leadingIcon = { IconMaskSource(Modifier.size(9.dp), it) },
-						)
-					}
-
-					// Depth-split role pill (front / back)
-					if (depthSplit != null) {
-						val isFront = depthSplit.isFront(drawable.id.raw)
-						val peerId = depthSplit.otherOf(drawable.id.raw)
-						val pillTint = if (isLayerSelected) colors.selectionText else colors.warning
-						val pillBg = if (isLayerSelected) colors.selectionText.copy(alpha = 0.16f) else colors.warning.copy(alpha = 0.14f)
-						HierarchyRelationPill(
-							text = tr(if (isFront) "canvas.hierarchy.depthFrontShort" else "canvas.hierarchy.depthBackShort"),
-							tint = pillTint,
-							background = pillBg,
-							tooltip = peerId?.let { tr("canvas.hierarchy.depthPeerTooltip", relations.nameOf(it)) },
-							onClick = {
-								treeDragState.clear()
-								if (peerId != null) relationUi.onRevealDrawable(peerId)
-							},
-							leadingIcon = { IconDepthSplit(Modifier.size(9.dp), it) },
-						)
-					}
-
-					// Glue count pill (HYBRID or collapsed COMPACT)
-					if (glueLinks.isNotEmpty() && (viewMode == HierarchyViewMode.HYBRID || !isCompactExpanded)) {
-						val peers = glueLinks.mapNotNull { it.otherOf(drawable.id.raw) }.distinct()
-						val peerNames = peers.joinToString(", ") { relations.nameOf(it) }
-						val pillTint = if (isLayerSelected) colors.selectionText else colors.highlight
-						val pillBg = if (isLayerSelected) colors.selectionText.copy(alpha = 0.16f) else colors.panelElevated
-						HierarchyRelationPill(
-							text = glueLinks.size.toString(),
-							tint = pillTint,
-							background = pillBg,
-							tooltip = tr("canvas.hierarchy.glueTooltip", glueLinks.size, peerNames),
-							onClick = {
-								treeDragState.clear()
-								viewModel.selectDrawables(listOf(drawable.id.raw) + peers)
-							},
-							leadingIcon = { IconGlueLink(Modifier.size(9.dp), it) },
-						)
-					}
-				}
-			}
+			// Keep tree rows clean without inline mask/relation tags; relations are shown via the right-side clickable traces (Hybrid) or Topology View.
 
 			val owner = remember(model, drawable.id) {
 				model.config.rigEdits.skeleton?.bones?.firstOrNull { drawable.id.raw in it.drawableIds }
@@ -2349,125 +2346,5 @@ internal fun DrawableTreeItem(
 				state, viewModel, close = { showMenu = false }, onRequestSetOrder = onRequestSetOrder, onRequestCreate = onRequestCreate,
 				selectionCount = menuSelectionCount, onOpenMaskPopover = { showMaskPopover = true })
 		}
-	}
-
-	// Render logical children in COMPACT mode (depth-split front slice, masked members, and Glue links)
-	if (hasCompactChildren && isCompactExpanded) {
-		val totalLogicalKids = (if (compactDepthFront != null) 1 else 0) + compactMaskKids.size + compactGlueKids.size
-		var rendered = 0
-		if (compactDepthFront != null) {
-			rendered++
-			val isLast = rendered == totalLogicalKids
-			DrawableTreeItem(
-				drawable = compactDepthFront,
-				depth = depth + 1,
-				isLastChild = isLast,
-				ancestorHasNextSibling = ancestorHasNextSibling + (!isLastChild),
-				model = model,
-				state = state,
-				viewModel = viewModel,
-				treeDragState = treeDragState,
-				containerCoordinates = containerCoordinates,
-				itemBoundsMap = itemBoundsMap,
-				relationUi = relationUi,
-				searchFilter = searchFilter,
-				onRequestSetOrder = onRequestSetOrder,
-				onRequestOpenDeformPaths = onRequestOpenDeformPaths,
-				onRequestCreate = onRequestCreate,
-				compactNestedUnderParentDeformer = actualParentDeformer,
-			)
-		}
-		for (child in compactMaskKids) {
-			rendered++
-			val isLast = rendered == totalLogicalKids
-			DrawableTreeItem(
-				drawable = child,
-				depth = depth + 1,
-				isLastChild = isLast,
-				ancestorHasNextSibling = ancestorHasNextSibling + (!isLastChild),
-				model = model,
-				state = state,
-				viewModel = viewModel,
-				treeDragState = treeDragState,
-				containerCoordinates = containerCoordinates,
-				itemBoundsMap = itemBoundsMap,
-				relationUi = relationUi,
-				searchFilter = searchFilter,
-				onRequestSetOrder = onRequestSetOrder,
-				onRequestOpenDeformPaths = onRequestOpenDeformPaths,
-				onRequestCreate = onRequestCreate,
-				compactNestedUnderParentDeformer = actualParentDeformer,
-			)
-		}
-		for (glue in compactGlueKids) {
-			rendered++
-			val isLast = rendered == totalLogicalKids
-			CompactGlueChildRow(
-				glue = glue,
-				relations = relations,
-				depth = depth + 1,
-				isLastChild = isLast,
-				ancestorHasNextSibling = ancestorHasNextSibling + (!isLastChild),
-				onSelect = { viewModel.selectDrawables(listOf(glue.meshA, glue.meshB)) },
-			)
-		}
-	}
-}
-
-@Composable
-private fun CompactGlueChildRow(
-	glue: GlueLink,
-	relations: HierarchyRelationIndex,
-	depth: Int,
-	isLastChild: Boolean,
-	ancestorHasNextSibling: List<Boolean>,
-	onSelect: () -> Unit,
-) {
-	val colors = LocalToolColors.current
-	val typography = LocalToolTypography.current
-	val startX = (TREE_BASE_PADDING_DP + depth * TREE_INDENT_STEP_DP).dp
-	val guideColor = colors.textPrimary.copy(alpha = 0.35f)
-
-	Row(
-		modifier = Modifier
-			.fillMaxWidth()
-			.height((TREE_ROW_HEIGHT_DP - 1).dp)
-			.handCursor()
-			.clickable(onClick = onSelect)
-			.drawBehind {
-				val midY = size.height * 0.5f
-				for (a in 0 until depth - 1) {
-					if (a < ancestorHasNextSibling.size && ancestorHasNextSibling[a]) {
-						val ancDotX = (TREE_BASE_PADDING_DP + a * TREE_INDENT_STEP_DP + TREE_DOT_OFFSET_DP).dp.toPx()
-						drawLine(guideColor, Offset(ancDotX, 0f), Offset(ancDotX, size.height), 1.2f)
-					}
-				}
-				if (depth > 0) {
-					val parentDotX = (TREE_BASE_PADDING_DP + (depth - 1) * TREE_INDENT_STEP_DP + TREE_DOT_OFFSET_DP).dp.toPx()
-					val verticalEndY = if (isLastChild) midY else size.height
-					drawLine(guideColor, Offset(parentDotX, 0f), Offset(parentDotX, verticalEndY), 1.2f)
-					drawLine(guideColor, Offset(parentDotX, midY), Offset((startX + 1.dp).toPx(), midY), 1.2f)
-				}
-			}
-			.padding(start = startX, end = 6.dp),
-		verticalAlignment = Alignment.CenterVertically,
-		horizontalArrangement = Arrangement.spacedBy(5.dp),
-	) {
-		Spacer(Modifier.width(1.dp))
-		IconGlueLink(Modifier.size(11.dp), colors.highlight)
-		Text(
-			text = "${tr("canvas.hierarchy.gluePrefix")} ↔ ${relations.nameOf(glue.meshB)}",
-			style = typography.caption.copy(fontSize = 10.sp),
-			color = colors.textMuted,
-			maxLines = 1,
-			overflow = TextOverflow.Ellipsis,
-			modifier = Modifier.weight(1f),
-		)
-		Text(
-			text = tr("canvas.hierarchy.gluePairsShort", glue.pairCount),
-			style = typography.caption.copy(fontSize = 9.5.sp),
-			color = colors.textMuted,
-			maxLines = 1,
-		)
 	}
 }

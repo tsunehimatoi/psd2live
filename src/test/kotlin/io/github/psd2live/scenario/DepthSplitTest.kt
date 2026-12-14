@@ -66,6 +66,7 @@ class DepthSplitTest {
             assertTrue(inactive.isEmpty(), inactive.joinToString("\n") { "${it.instance.type}: ${it.status} ${it.errorDetails ?: it.missingDependencies}" })
             val drawables = puppet.drawables.associateBy { it.id.raw }
             assertFalse(source in drawables)
+            assertEquals(drawables.getValue(back).parentDeformerId, drawables.getValue(front).parentDeformerId)
             assertTrue(drawables.getValue(back).drawOrder < drawables.getValue(middle).drawOrder)
             assertTrue(drawables.getValue(middle).drawOrder < drawables.getValue(front).drawOrder)
             assertTrue(puppet.glues.any { it.meshA.raw == back && it.meshB.raw == front })

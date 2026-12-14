@@ -3,32 +3,14 @@ package io.github.psd2live.ui.views
 import io.github.psd2live.core.ArtPrimitiveJournal
 import io.github.psd2live.core.DepthSplit
 import io.github.psd2live.core.RigPreviewModel
+import io.github.psd2live.core.SeeThroughLayers
 import io.github.psd2live.core.authoredMasksOf
+import io.github.psd2live.i18n.tr
 import io.github.psd2live.rig.model.Drawable
 import io.github.psd2live.rig.model.Glue
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
-
-/** Three presentation modes for the hierarchy tree; none of them mutates the underlying deformer tree. */
-internal enum class HierarchyViewMode(val labelKey: String, val descKey: String) {
-	/** Clean native deformer tree; Glues and depth splits stay in a separate collapsible drawer below. */
-	NATIVE("canvas.hierarchy.viewMode.native", "canvas.hierarchy.viewMode.nativeDesc"),
-	/** Rich hybrid tree: full deformer tree plus right-side relation badges, gutter links and highlights. */
-	HYBRID("canvas.hierarchy.viewMode.hybrid", "canvas.hierarchy.viewMode.hybridDesc"),
-	/** Compact grouped tree: smartly nests masked drawables, depth-split pairs and glue relations. */
-	COMPACT("canvas.hierarchy.viewMode.compact", "canvas.hierarchy.viewMode.compactDesc"),
-	;
-
-	fun next(): HierarchyViewMode = entries[(ordinal + 1) % entries.size]
-
-	fun encode(): String = name
-
-	companion object {
-		fun decode(text: String?): HierarchyViewMode =
-			entries.firstOrNull { it.name == text } ?: HYBRID
-	}
-}
 
 internal data class MaskBinding(val maskIds: List<String>, val invert: Boolean)
 
@@ -98,11 +80,15 @@ internal class HierarchyRelationIndex(
 	val glues: List<GlueLink>,
 	val standaloneGlues: List<GlueLink>,
 	val gluesByDrawable: Map<String, List<GlueLink>>,
-	private val compactPrimaryMaskByTarget: Map<String, String>,
-	private val compactChildrenByMask: Map<String, List<MaskedMember>>,
+	val seeThroughCopyToOriginal: Map<String, String>,
+	val seeThroughOriginals: Set<String>,
 ) {
 	val hasAnyRelations: Boolean
 		get() = masksByTarget.isNotEmpty() || depthSplits.isNotEmpty() || standaloneGlues.isNotEmpty()
+
+	fun isSeeThroughCopy(drawableId: String): Boolean = drawableId in seeThroughCopyToOriginal
+
+	fun isSeeThroughOriginal(drawableId: String): Boolean = drawableId in seeThroughOriginals
 
 	fun nameOf(drawableId: String): String = drawableNameById[drawableId] ?: drawableId
 
@@ -113,13 +99,6 @@ internal class HierarchyRelationIndex(
 	fun depthSplitOf(drawableId: String): DepthSplitPair? = depthSplitByDrawable[drawableId]
 
 	fun gluesOf(drawableId: String): List<GlueLink> = gluesByDrawable[drawableId].orEmpty()
-
-	/** In COMPACT mode, returns the primary mask source under which [drawableId] is logically grouped, or null. */
-	fun compactMaskHostOf(drawableId: String): String? = compactPrimaryMaskByTarget[drawableId]
-
-	/** In COMPACT mode, returns the drawables logically nested under [maskDrawableId]. */
-	fun compactMaskedChildrenOf(maskDrawableId: String): List<MaskedMember> =
-		compactChildrenByMask[maskDrawableId].orEmpty()
 
 	/**
 	 * Returns true if adding [maskId] as a mask of [targetId] would create a direct or indirect mask cycle
@@ -193,8 +172,8 @@ internal class HierarchyRelationIndex(
 			glues = emptyList(),
 			standaloneGlues = emptyList(),
 			gluesByDrawable = emptyMap(),
-			compactPrimaryMaskByTarget = emptyMap(),
-			compactChildrenByMask = emptyMap(),
+			seeThroughCopyToOriginal = emptyMap(),
+			seeThroughOriginals = emptySet(),
 		)
 
 		fun build(model: RigPreviewModel): HierarchyRelationIndex {
@@ -205,6 +184,8 @@ internal class HierarchyRelationIndex(
 				drawables = puppet.drawables,
 				glues = puppet.glues,
 				depthPairs = depthPairs,
+				knownSeeThroughCopies = model.rig.seeThroughCopies,
+				knownSeeThroughWindows = model.rig.seeThroughWindows.keys,
 			) { drawable ->
 				val authored = model.rig.authoredMasksOf(drawable)
 				authored.maskedBy.map { it.raw } to authored.invertMask
@@ -215,18 +196,65 @@ internal class HierarchyRelationIndex(
 			drawables: List<Drawable>,
 			glues: List<Glue>,
 			depthPairs: List<DepthSplitPair>,
+			knownSeeThroughCopies: Map<String, String> = emptyMap(),
+			knownSeeThroughWindows: Set<String> = emptySet(),
 			authoredMasks: (Drawable) -> Pair<List<String>, Boolean> = { d -> d.maskedBy.map { it.raw } to d.invertMask },
 		): HierarchyRelationIndex {
 			val presentIds = drawables.mapTo(LinkedHashSet()) { it.id.raw }
 			val nameById = drawables.associate { it.id.raw to it.name }
+			val byId = drawables.associateBy { it.id.raw }
+
+			// Detect both legacy and modifier-generated see-through copies and windowed originals so their
+			// internal runtime mask plumbing never pollutes user-facing clipping topology.
+			val seeThroughCopies = LinkedHashMap<String, String>()
+			val seeThroughOriginals = LinkedHashSet<String>()
+			for ((copyId, origId) in knownSeeThroughCopies) {
+				if (copyId in presentIds && origId in presentIds) {
+					seeThroughCopies[copyId] = origId
+					seeThroughOriginals += origId
+				}
+			}
+			for (winId in knownSeeThroughWindows) {
+				if (winId in presentIds) seeThroughOriginals += winId
+			}
+			val byName = drawables.groupBy { it.name }
+			for (d in drawables) {
+				val id = d.id.raw
+				if (id in seeThroughCopies) continue
+				if (id.endsWith(SeeThroughLayers.SUFFIX)) {
+					val origId = id.removeSuffix(SeeThroughLayers.SUFFIX)
+					if (origId in byId) {
+						seeThroughCopies[id] = origId
+						seeThroughOriginals += origId
+						continue
+					}
+				}
+				// Modifier-generated see-through copy: named `tr("model.drawable.seeThrough", orig.name)` with matching masks
+				if (d.maskedBy.isNotEmpty() && !d.invertMask) {
+					for (candidate in drawables) {
+						if (candidate.id == d.id) continue
+						if (d.name == tr("model.drawable.seeThrough", candidate.name)) {
+							seeThroughCopies[id] = candidate.id.raw
+							if (candidate.invertMask && candidate.maskedBy == d.maskedBy) {
+								seeThroughOriginals += candidate.id.raw
+							}
+							break
+						}
+					}
+				}
+			}
+			// Suppress unused local if needed
+			byName.size
 
 			val masksByTarget = LinkedHashMap<String, MaskBinding>()
 			val targetsByMaskMut = LinkedHashMap<String, MutableList<MaskedMember>>()
 
 			for (drawable in drawables) {
 				val id = drawable.id.raw
+				if (id in seeThroughCopies) continue
 				val (rawMasks, invert) = authoredMasks(drawable)
-				val validMasks = rawMasks.filter { it in presentIds && it != id }.distinct()
+				if (id in seeThroughOriginals && invert) continue
+				val validMasks = rawMasks.filter { it in presentIds && it != id && it !in seeThroughCopies }.distinct()
 				if (validMasks.isEmpty()) continue
 				masksByTarget[id] = MaskBinding(validMasks, invert)
 				for (maskId in validMasks) {
@@ -277,27 +305,6 @@ internal class HierarchyRelationIndex(
 				}
 			}
 
-			// Compact-mode logical mask nesting: each masked drawable picks its first mask as its visual host,
-			// avoiding cycles and keeping depth-split fronts paired with their backs rather than hoisted away.
-			val compactHost = LinkedHashMap<String, String>()
-			val compactChildrenMut = LinkedHashMap<String, MutableList<MaskedMember>>()
-			fun createsHostCycle(child: String, candidateHost: String): Boolean {
-				var cur: String? = candidateHost
-				val seen = HashSet<String>()
-				while (cur != null && seen.add(cur)) {
-					if (cur == child) return true
-					cur = compactHost[cur]
-				}
-				return false
-			}
-			for ((targetId, binding) in masksByTarget) {
-				val depthPair = depthByDrawable[targetId]
-				if (depthPair != null && depthPair.isFront(targetId)) continue
-				val candidate = binding.maskIds.firstOrNull { !createsHostCycle(targetId, it) } ?: continue
-				compactHost[targetId] = candidate
-				compactChildrenMut.getOrPut(candidate) { mutableListOf() }.add(MaskedMember(targetId, binding.invert))
-			}
-
 			return HierarchyRelationIndex(
 				drawableNameById = nameById,
 				masksByTarget = masksByTarget,
@@ -307,8 +314,8 @@ internal class HierarchyRelationIndex(
 				glues = allGlues,
 				standaloneGlues = standaloneGlues,
 				gluesByDrawable = gluesByDrawableMut.mapValues { it.value.toList() },
-				compactPrimaryMaskByTarget = compactHost,
-				compactChildrenByMask = compactChildrenMut.mapValues { it.value.toList() },
+				seeThroughCopyToOriginal = seeThroughCopies,
+				seeThroughOriginals = seeThroughOriginals,
 			)
 		}
 

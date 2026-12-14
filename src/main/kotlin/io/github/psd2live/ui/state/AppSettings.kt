@@ -563,7 +563,8 @@ object AppSettings {
 		}
 
 	private const val KEY_HIERARCHY_SORT = "hierarchy_sort"
-	private const val KEY_HIERARCHY_VIEW_MODE = "hierarchy_view_mode"
+	private const val KEY_SHOW_HIERARCHY_RELATIONS = "hierarchy_show_relations"
+	private const val KEY_SHOW_DRAW_ORDER_RULER = "hierarchy_show_draw_order_ruler"
 
 	/** The hierarchy tree's sibling order, as the tree encodes it; null for the model's order. */
 	var hierarchySort: String?
@@ -575,12 +576,22 @@ object AppSettings {
 			}
 		}
 
-	/** The hierarchy tree's presentation mode (NATIVE / HYBRID / COMPACT); null for default. */
-	var hierarchyViewMode: String?
-		get() = runCatching { preferences.get(KEY_HIERARCHY_VIEW_MODE, null) }.getOrNull()
+	/** Whether the hierarchy tree displays right-side mask/glue/depth-split relation traces. */
+	var showHierarchyRelations: Boolean
+		get() = runCatching { preferences.getBoolean(KEY_SHOW_HIERARCHY_RELATIONS, true) }.getOrDefault(true)
 		set(value) {
 			runCatching {
-				if (value == null) preferences.remove(KEY_HIERARCHY_VIEW_MODE) else preferences.put(KEY_HIERARCHY_VIEW_MODE, value)
+				preferences.putBoolean(KEY_SHOW_HIERARCHY_RELATIONS, value)
+				preferences.flush()
+			}
+		}
+
+	/** Whether the hierarchy tree displays the right-side draw order ruler. */
+	var showDrawOrderRuler: Boolean
+		get() = runCatching { preferences.getBoolean(KEY_SHOW_DRAW_ORDER_RULER, true) }.getOrDefault(true)
+		set(value) {
+			runCatching {
+				preferences.putBoolean(KEY_SHOW_DRAW_ORDER_RULER, value)
 				preferences.flush()
 			}
 		}

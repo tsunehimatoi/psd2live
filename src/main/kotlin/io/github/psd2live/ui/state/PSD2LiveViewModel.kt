@@ -2594,7 +2594,10 @@ class PSD2LiveViewModel : AutoCloseable {
     fun selectDrawables(drawableIds: List<String>) {
         val preview = _state.value.previewModel ?: return
         val layerIds = drawableIds.mapNotNull { id ->
-            preview.rig.layerIdByDrawableId[id] ?: id.takeIf { preview.rig.puppet.drawables.any { d -> d.id.raw == id } }
+            val isCopy = id in preview.rig.seeThroughCopies || id in preview.rig.copiedDrawableIds
+            if (isCopy) id
+            else preview.rig.ownLayerIdByDrawableId[id]
+                ?: id.takeIf { preview.rig.puppet.drawables.any { d -> d.id.raw == id } }
         }.distinct()
         if (layerIds.isEmpty()) return
         selectionAnchorId = layerIds.first()

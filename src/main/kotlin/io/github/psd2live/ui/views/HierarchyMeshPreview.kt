@@ -28,58 +28,40 @@ import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.rig.model.Drawable
 
-// Only tree rows publish here; hovering the main canvas must not open this preview.
-internal data class MeshPreviewHover(val drawableId: String, val centerYInRoot: Float)
-internal val LocalMeshPreviewHover = staticCompositionLocalOf<MutableState<MeshPreviewHover?>?> { null }
+// Only hierarchy rows and relation traces publish here; hovering the main canvas must not open this preview.
+internal sealed class HierarchyHoverPreview {
+    abstract val centerYInRoot: Float
 
+    data class Mesh(val drawableId: String, override val centerYInRoot: Float) : HierarchyHoverPreview()
+    data class Relation(
+        val hover: GutterHoverPreview,
+        val relations: HierarchyRelationIndex,
+        override val centerYInRoot: Float,
+    ) : HierarchyHoverPreview()
+}
+
+internal val LocalHierarchyHoverPreview = staticCompositionLocalOf<MutableState<HierarchyHoverPreview?>?> { null }
+
+/** Pure thumbnail content for an ArtMesh hover preview, meant to be hosted inside [io.github.psd2live.ui.components.PanelHoverCallout]. */
 @Composable
-internal fun HierarchyMeshPreview(
+internal fun HierarchyMeshPreviewContent(
     model: RigPreviewModel,
     drawableId: String,
-    sidebarRight: Dp,
-    anchorY: Float,
+    side: Dp = 180.dp,
 ) {
     val drawable = model.rig.puppet.drawables.firstOrNull { it.id.raw == drawableId } ?: return
     val source = rememberMeshThumbnail(model, drawable) ?: return
     val colors = LocalToolColors.current
-    val density = LocalDensity.current
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val side = minOf(180.dp, maxHeight)
-        val sidePx = with(density) { side.toPx() }
-        val availableHeight = with(density) { maxHeight.toPx() }
-        val top = (anchorY - sidePx / 2).coerceIn(0f, (availableHeight - sidePx).coerceAtLeast(0f))
-        val arrowY = (anchorY - top).coerceIn(0f, sidePx)
-        Canvas(
-            Modifier.offset { IntOffset(with(density) { sidebarRight.roundToPx() }, top.roundToInt()) }
-                .size(side + 8.dp, side),
-        ) {
-            val arrowWidth = 8.dp.toPx()
-            val halfArrow = 6.dp.toPx().coerceAtMost(sidePx / 2)
-            val arrowBase = arrowY.coerceIn(halfArrow, sidePx - halfArrow)
-            val outline = Path().apply {
-                moveTo(arrowWidth, 0f)
-                lineTo(size.width, 0f)
-                lineTo(size.width, size.height)
-                lineTo(arrowWidth, size.height)
-                lineTo(arrowWidth, arrowBase + halfArrow)
-                lineTo(0f, arrowY)
-                lineTo(arrowWidth, arrowBase - halfArrow)
-                close()
-            }
-            drawPath(outline, colors.panelBackground)
-            clipRect(left = arrowWidth, top = 0f, right = size.width, bottom = size.height) {
-                drawRect(colors.checkerDark)
-                val scale = (sidePx - 16.dp.toPx()).coerceAtLeast(1f) / maxOf(source.width, source.height)
-                val width = (source.width * scale).roundToInt().coerceAtLeast(1)
-                val height = (source.height * scale).roundToInt().coerceAtLeast(1)
-                drawImage(
-                    source,
-                    dstOffset = IntOffset((arrowWidth + (sidePx - width) / 2).roundToInt(), ((sidePx - height) / 2).roundToInt()),
-                    dstSize = IntSize(width, height),
-                )
-            }
-            drawPath(outline, colors.border, style = Stroke(1.dp.toPx()))
-        }
+    Canvas(Modifier.size(side)) {
+        drawRect(colors.checkerDark)
+        val scale = (size.minDimension - 16.dp.toPx()).coerceAtLeast(1f) / maxOf(source.width, source.height)
+        val width = (source.width * scale).roundToInt().coerceAtLeast(1)
+        val height = (source.height * scale).roundToInt().coerceAtLeast(1)
+        drawImage(
+            source,
+            dstOffset = IntOffset(((size.width - width) / 2f).roundToInt(), ((size.height - height) / 2f).roundToInt()),
+            dstSize = IntSize(width, height),
+        )
     }
 }
 

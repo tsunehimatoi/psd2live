@@ -76,12 +76,14 @@ internal object RigModifierPipeline {
                 if (Thread.currentThread().isInterrupted) throw CancellationException("Modifier evaluation cancelled")
             }
         }
-        val puppet = RigIrMapper.fromIr(result.rig)
+        val rawPuppet = RigIrMapper.fromIr(result.rig)
+        val puppet = DepthSplit.alignFrontParents(rawPuppet, config.rigEdits)
+        val alignedIr = if (puppet === rawPuppet) result.rig else result.rig.withPuppet(puppet)
         val skin = stack.instances.singleOrNull { it.enabled && it.type == SkeletonSkinModifier.TYPE }
         val binding = config.rigEdits.skeleton?.takeIf { it.enabled && skin != null &&
             result.entries.any { entry -> entry.instance.id == skin.id && entry.status == ModifierStatus.ACTIVE }
         }?.let { SkeletonSkinModifier.bindingInput(puppet, source, it) }
-        val output = RigIrCompiler.completeDeferredMotionTracks(input, result.rig, puppet.parameters, config)
+        val output = RigIrCompiler.completeDeferredMotionTracks(input, alignedIr, puppet.parameters, config)
         val evaluated = base.rig.withModifierMeshes(puppet, output.textures.tileArt)
             .copy(modifierOutput = output, modifierReport = result.report(), skeletonInput = binding)
         val extra = RigModifierRasterAssets.layers(evaluated, config).filterNot { it.source.id.raw in base.atlas.placementByLayerId }

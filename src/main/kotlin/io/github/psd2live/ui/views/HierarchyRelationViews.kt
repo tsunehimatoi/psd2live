@@ -28,20 +28,29 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isAltPressed
+import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.i18n.tr
+import kotlin.math.roundToInt
 import io.github.psd2live.rig.model.Drawable
 import io.github.psd2live.ui.components.AppMenuHeader
 import io.github.psd2live.ui.components.AppMenuItem
@@ -125,88 +134,20 @@ internal fun IconDepthSplit(modifier: Modifier = Modifier.size(12.dp), tint: Col
 	}
 }
 
-/** Icon for each of the three hierarchy tree view modes. */
+/** Toolbar icon for toggling right-side relation traces (masks, glues, depth splits). */
 @Composable
-internal fun IconHierarchyViewMode(mode: HierarchyViewMode, tint: Color, modifier: Modifier = Modifier.size(13.dp)) {
+internal fun IconRelationTraces(tint: Color, modifier: Modifier = Modifier.size(13.dp)) {
 	GridIcon(modifier, tint) {
-		when (mode) {
-			HierarchyViewMode.NATIVE -> {
-				// Clean plain tree
-				line(3f, 4.5f, 14.5f, 4.5f)
-				line(6f, 9f, 14.5f, 9f)
-				line(6f, 13.5f, 14.5f, 13.5f)
-				line(3.5f, 6.5f, 3.5f, 13.5f, width = ICON_FINE)
-			}
-			HierarchyViewMode.HYBRID -> {
-				// Tree on left + relation arc on right
-				line(2.5f, 4.5f, 10.5f, 4.5f)
-				line(5f, 9f, 10.5f, 9f)
-				line(5f, 13.5f, 10.5f, 13.5f)
-				outline(path {
-					m(12.5f, 4.5f)
-					q(16.5f, 9f, 12.5f, 13.5f)
-				}, width = ICON_FINE)
-			}
-			HierarchyViewMode.COMPACT -> {
-				// Smart grouped container box
-				panel(2.5f, 3f, 13f, 6.5f, r = 1.2f, width = ICON_FINE)
-				line(5f, 6.2f, 13f, 6.2f, width = ICON_FINE)
-				panel(4.5f, 11.5f, 11f, 3.8f, r = 1f, width = ICON_FINE)
-			}
-		}
-	}
-}
-
-// -----------------------------------------------------------------------------
-// Toolbar 3-state view mode switcher
-// -----------------------------------------------------------------------------
-
-@Composable
-internal fun HierarchyViewModeButton(
-	mode: HierarchyViewMode,
-	onChange: (HierarchyViewMode) -> Unit,
-) {
-	val colors = LocalToolColors.current
-	var open by remember { mutableStateOf(false) }
-	val tooltip = "${tr("canvas.hierarchy.viewMode")}: ${tr(mode.labelKey)}"
-	Box(contentAlignment = Alignment.Center) {
-		PanelToolButton(
-			label = tr("canvas.hierarchy.viewMode"),
-			showLabel = false,
-			onClick = { open = !open },
-			enabled = true,
-			active = open,
-			tooltip = tooltip,
-		) {
-			IconHierarchyViewMode(
-				mode = mode,
-				tint = if (mode == HierarchyViewMode.NATIVE) colors.textMuted else colors.accent,
-			)
-		}
-		if (open) {
-			Popup(
-				alignment = Alignment.BottomEnd,
-				offset = IntOffset(0, 4),
-				onDismissRequest = { open = false },
-				properties = PopupProperties(focusable = true),
-			) {
-				AppMenuPanel(Modifier.widthIn(min = 210.dp, max = 280.dp)) {
-					AppMenuHeader(tr("canvas.hierarchy.viewMode"))
-					for (option in HierarchyViewMode.entries) {
-						AppMenuItem(
-							text = tr(option.labelKey),
-							icon = { tint -> IconHierarchyViewMode(option, tint) },
-							isChecked = option == mode,
-							onClick = {
-								onChange(option)
-								open = false
-							},
-						)
-					}
-					AppMenuHeader(tr(mode.descKey))
-				}
-			}
-		}
+		line(2.5f, 4.5f, 9f, 4.5f)
+		line(2.5f, 9f, 8f, 9f)
+		line(2.5f, 13.5f, 9f, 13.5f)
+		outline(path {
+			m(11.5f, 4.5f)
+			l(15f, 4.5f)
+			l(15f, 13.5f)
+			l(11.5f, 13.5f)
+		}, width = ICON_FINE)
+		chevron(11.2f, 13.5f, -1f, 0f, length = 2.4f, width = ICON_FINE)
 	}
 }
 
@@ -725,14 +666,63 @@ internal fun HierarchyExternalRelationsDrawer(
 }
 
 // -----------------------------------------------------------------------------
-// Hybrid-mode right-side relation gutter (curves connecting visible rows)
+// Hybrid-mode right-side relation gutter (rounded orthogonal traces, filled arrowheads, clickable)
 // -----------------------------------------------------------------------------
 
+internal enum class GutterEdgeKind { MASK, DEPTH_SPLIT, GLUE }
+
+internal data class GutterHoverPreview(
+	val fromId: String,
+	val toId: String,
+	val kind: GutterEdgeKind,
+	val inverted: Boolean,
+	val pairCount: Int,
+	val anchorY: Float,
+)
+
+private data class GutterEdge(
+	val fromId: String,
+	val toId: String,
+	val kind: GutterEdgeKind,
+	val inverted: Boolean,
+	val pairCount: Int,
+	val active: Boolean,
+	val yFrom: Float,
+	val yTo: Float,
+	val color: Color,
+	val dashed: Boolean,
+	val arrowToY2: Boolean,
+) {
+	val span: Float get() = abs(yTo - yFrom)
+}
+
+private data class LaidOutGutterEdge(
+	val edge: GutterEdge,
+	val xEdge: Float,
+	val laneX: Float,
+) {
+	fun hitTest(pos: Offset, tolerancePx: Float): Boolean {
+		val loY = minOf(edge.yFrom, edge.yTo)
+		val hiY = maxOf(edge.yFrom, edge.yTo)
+		// Horizontal leg at yFrom
+		if (abs(pos.y - edge.yFrom) <= tolerancePx && pos.x in (xEdge - tolerancePx)..(laneX + tolerancePx)) return true
+		// Horizontal leg at yTo (including arrowhead)
+		if (abs(pos.y - edge.yTo) <= tolerancePx && pos.x in (xEdge - tolerancePx)..(laneX + tolerancePx)) return true
+		// Vertical trunk at laneX
+		if (abs(pos.x - laneX) <= tolerancePx && pos.y in (loY - tolerancePx)..(hiY + tolerancePx)) return true
+		return false
+	}
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun HierarchyRelationGutter(
 	relations: HierarchyRelationIndex,
 	rowMidYByDrawableId: Map<String, Float>,
 	focalDrawableIds: Set<String>,
+	onMaskEdgeClick: (targetDrawableId: String, inverted: Boolean, altPressed: Boolean, clickOffset: Offset) -> Unit = { _, _, _, _ -> },
+	onPairEdgeClick: (idA: String, idB: String) -> Unit = { _, _ -> },
+	onHoverEdgeChange: (GutterHoverPreview?) -> Unit = {},
 	modifier: Modifier = Modifier,
 ) {
 	val colors = LocalToolColors.current
@@ -741,85 +731,190 @@ internal fun HierarchyRelationGutter(
 	val invertColor = colors.warning
 	val glueColor = colors.highlight
 	val depthColor = colors.warning
+	val laidOut = remember { mutableListOf<LaidOutGutterEdge>() }
+	var hoveredIndex by remember { mutableStateOf(-1) }
 
-	Canvas(modifier = modifier.width(24.dp).fillMaxHeight()) {
+	Canvas(
+		modifier = modifier
+			.width(38.dp)
+			.fillMaxHeight()
+			.then(if (hoveredIndex >= 0) Modifier.handCursor() else Modifier)
+			.onPointerEvent(PointerEventType.Move) { event ->
+				val pos = event.changes.firstOrNull()?.position ?: return@onPointerEvent
+				val tol = 10f * density
+				val idx = laidOut.indexOfLast { it.hitTest(pos, tol) }
+				hoveredIndex = idx
+				if (idx >= 0) {
+					val e = laidOut[idx].edge
+					onHoverEdgeChange(GutterHoverPreview(e.fromId, e.toId, e.kind, e.inverted, e.pairCount, pos.y))
+				} else {
+					onHoverEdgeChange(null)
+				}
+			}
+			.onPointerEvent(PointerEventType.Exit) {
+				hoveredIndex = -1
+				onHoverEdgeChange(null)
+			}
+			.onPointerEvent(PointerEventType.Press) { event ->
+				if (event.button != PointerButton.Primary) return@onPointerEvent
+				val pos = event.changes.firstOrNull()?.position ?: return@onPointerEvent
+				val tol = 10f * density
+				val hit = laidOut.lastOrNull { it.hitTest(pos, tol) } ?: return@onPointerEvent
+				event.changes.firstOrNull()?.consume()
+				onHoverEdgeChange(null)
+				when (hit.edge.kind) {
+					GutterEdgeKind.MASK -> onMaskEdgeClick(
+						hit.edge.toId,
+						hit.edge.inverted,
+						event.keyboardModifiers.isAltPressed,
+						pos,
+					)
+					GutterEdgeKind.DEPTH_SPLIT, GutterEdgeKind.GLUE -> onPairEdgeClick(hit.edge.fromId, hit.edge.toId)
+				}
+			},
+	) {
+		laidOut.clear()
 		if (rowMidYByDrawableId.isEmpty()) return@Canvas
-		val xEdge = 2f
-		val maxDepthX = size.width - 3f
+		val xEdge = 3.dp.toPx()
+		val maxX = size.width - 4.dp.toPx()
 
-		fun drawArc(y1: Float, y2: Float, color: Color, active: Boolean, dashed: Boolean, arrowToY2: Boolean, laneOffset: Float) {
+		val edges = mutableListOf<GutterEdge>()
+
+		fun collect(
+			fromId: String,
+			toId: String,
+			kind: GutterEdgeKind,
+			inverted: Boolean,
+			pairCount: Int,
+			y1: Float,
+			y2: Float,
+			color: Color,
+			active: Boolean,
+			dashed: Boolean,
+			arrowToY2: Boolean,
+		) {
 			if (y1 < -20f && y2 < -20f) return
 			if (y1 > size.height + 20f && y2 > size.height + 20f) return
-			val alpha = when {
-				active -> 0.92f
-				hasFocus -> 0.12f
-				else -> 0.30f
-			}
-			val strokeW = if (active) 1.6f else 1.0f
-			val span = abs(y2 - y1)
-			val bulge = (6f + (span * 0.08f).coerceAtMost(10f) + laneOffset).coerceAtMost(maxDepthX - xEdge)
-			val cx = xEdge + bulge
-			val path = Path().apply {
-				moveTo(xEdge, y1)
-				cubicTo(cx, y1, cx, y2, xEdge, y2)
-			}
-			drawPath(
-				path = path,
-				color = color.copy(alpha = alpha),
-				style = Stroke(
-					width = strokeW,
-					cap = StrokeCap.Round,
-					pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(4f, 3f)) else null,
-				),
-			)
-			if (arrowToY2) {
-				val arrowLen = if (active) 3.8f else 2.8f
-				val head = Path().apply {
-					moveTo(xEdge + arrowLen, y2 - arrowLen * 0.65f)
-					lineTo(xEdge, y2)
-					lineTo(xEdge + arrowLen, y2 + arrowLen * 0.65f)
-				}
-				drawPath(head, color.copy(alpha = alpha), style = Stroke(width = strokeW, cap = StrokeCap.Round))
-			}
+			edges += GutterEdge(fromId, toId, kind, inverted, pairCount, active, y1, y2, color, dashed, arrowToY2)
 		}
 
-		// 1. Depth-split pairs (tightest inner lane)
 		for (pair in relations.depthSplits) {
 			val yBack = rowMidYByDrawableId[pair.backDrawableId] ?: continue
 			val yFront = rowMidYByDrawableId[pair.frontDrawableId] ?: continue
 			val active = pair.backDrawableId in focalDrawableIds || pair.frontDrawableId in focalDrawableIds
-			drawArc(yBack, yFront, depthColor, active, dashed = false, arrowToY2 = false, laneOffset = 0f)
+			collect(pair.backDrawableId, pair.frontDrawableId, GutterEdgeKind.DEPTH_SPLIT, false, 0, yBack, yFront, depthColor, active, dashed = false, arrowToY2 = false)
 		}
-
-		// 2. Standalone Glues (middle lane)
 		for (glue in relations.standaloneGlues) {
 			val yA = rowMidYByDrawableId[glue.meshA] ?: continue
 			val yB = rowMidYByDrawableId[glue.meshB] ?: continue
 			val active = glue.meshA in focalDrawableIds || glue.meshB in focalDrawableIds
-			drawArc(yA, yB, glueColor, active, dashed = true, arrowToY2 = false, laneOffset = 3f)
+			collect(glue.meshA, glue.meshB, GutterEdgeKind.GLUE, false, glue.pairCount, yA, yB, glueColor, active, dashed = true, arrowToY2 = false)
 		}
-
-		// 3. Clipping / Inverted Masks (outer lane, arrow pointing to mask source)
 		for ((targetId, binding) in relations.masksByTarget) {
 			val yTarget = rowMidYByDrawableId[targetId] ?: continue
 			for (maskId in binding.maskIds) {
 				val yMask = rowMidYByDrawableId[maskId] ?: continue
 				val active = targetId in focalDrawableIds || maskId in focalDrawableIds
-				drawArc(
-					y1 = yTarget,
-					y2 = yMask,
+				collect(
+					fromId = maskId,
+					toId = targetId,
+					kind = GutterEdgeKind.MASK,
+					inverted = binding.invert,
+					pairCount = 0,
+					y1 = yMask,
+					y2 = yTarget,
 					color = if (binding.invert) invertColor else maskColor,
 					active = active,
 					dashed = binding.invert,
 					arrowToY2 = true,
-					laneOffset = 6f,
 				)
+			}
+		}
+
+		if (edges.isEmpty()) return@Canvas
+
+		edges.sortBy { it.span }
+		val laneRanges = mutableListOf<MutableList<Pair<Float, Float>>>()
+		val laneStep = 6.dp.toPx()
+		val dashOn = 3.5.dp.toPx()
+		val dashOff = 2.5.dp.toPx()
+		val arrowLen = 5.dp.toPx()
+		val arrowHalfH = 2.6.dp.toPx()
+
+		// Assign lanes first, then draw inactive edges underneath active/hovered edges
+		val assigned = edges.mapIndexed { idx, edge ->
+			val lo = minOf(edge.yFrom, edge.yTo) - 2.dp.toPx()
+			val hi = maxOf(edge.yFrom, edge.yTo) + 2.dp.toPx()
+			var laneIdx = laneRanges.indexOfFirst { ranges -> ranges.none { (a, b) -> lo <= b && hi >= a } }
+			if (laneIdx < 0) {
+				laneIdx = laneRanges.size
+				laneRanges.add(mutableListOf())
+			}
+			laneRanges[laneIdx] += lo to hi
+			val laneX = (xEdge + 8.dp.toPx() + laneIdx * laneStep).coerceAtMost(maxX)
+			laidOut += LaidOutGutterEdge(edge, xEdge, laneX)
+			Triple(idx, edge, laneX)
+		}
+
+		for ((idx, edge, laneX) in assigned.sortedBy { (i, e, _) ->
+			when {
+				i == hoveredIndex -> 2
+				e.active -> 1
+				else -> 0
+			}
+		}) {
+			val isHovered = idx == hoveredIndex
+			val alpha = when {
+				isHovered -> 1.0f
+				edge.active -> 0.95f
+				hasFocus -> 0.35f
+				else -> 0.62f
+			}
+			val strokeW = when {
+				isHovered -> 2.2.dp.toPx()
+				edge.active -> 2.dp.toPx()
+				else -> 1.2.dp.toPx()
+			}
+			val paintColor = edge.color.copy(alpha = alpha)
+			val endX = if (edge.arrowToY2) xEdge + arrowLen - 0.5.dp.toPx() else xEdge
+
+			val path = Path().apply {
+				moveTo(xEdge, edge.yFrom)
+				lineTo(laneX, edge.yFrom)
+				lineTo(laneX, edge.yTo)
+				lineTo(endX, edge.yTo)
+			}
+			drawPath(
+				path = path,
+				color = paintColor,
+				style = Stroke(
+					width = strokeW,
+					cap = StrokeCap.Square,
+					join = StrokeJoin.Miter,
+					pathEffect = if (edge.dashed) PathEffect.dashPathEffect(floatArrayOf(dashOn, dashOff)) else null,
+				),
+			)
+
+			// Clean anchor dot at origin
+			drawCircle(paintColor, radius = (if (isHovered || edge.active) 2.1.dp else 1.6.dp).toPx(), center = Offset(xEdge, edge.yFrom))
+
+			if (edge.arrowToY2) {
+				// Crisp filled triangle arrowhead pointing cleanly at the target row without stroke overlap
+				val head = Path().apply {
+					moveTo(xEdge - 0.5.dp.toPx(), edge.yTo)
+					lineTo(xEdge + arrowLen, edge.yTo - arrowHalfH)
+					lineTo(xEdge + arrowLen, edge.yTo + arrowHalfH)
+					close()
+				}
+				drawPath(head, paintColor)
+			} else {
+				drawCircle(paintColor, radius = (if (isHovered || edge.active) 2.1.dp else 1.6.dp).toPx(), center = Offset(xEdge, edge.yTo))
 			}
 		}
 	}
 }
 
-/** Compact inline badge used in HYBRID and COMPACT hierarchy rows. */
+/** Bracketed text tag matching the hierarchy's `[父级]` badge style, used in HYBRID and COMPACT rows. */
 @Composable
 internal fun HierarchyRelationPill(
 	text: String,
@@ -827,26 +922,23 @@ internal fun HierarchyRelationPill(
 	background: Color,
 	tooltip: String? = null,
 	onClick: (() -> Unit)? = null,
-	leadingIcon: (@Composable (Color) -> Unit)? = null,
 ) {
 	val typography = LocalToolTypography.current
 	val chip: @Composable () -> Unit = {
-		Row(
+		Box(
 			modifier = Modifier
-				.background(background, RoundedCornerShape(3.dp))
+				.background(background, RoundedCornerShape(2.dp))
 				.then(if (onClick != null) Modifier.handCursor().clickable(onClick = onClick) else Modifier)
-				.padding(horizontal = 4.dp, vertical = 1.dp),
-			verticalAlignment = Alignment.CenterVertically,
-			horizontalArrangement = Arrangement.spacedBy(3.dp),
+				.padding(horizontal = 3.dp, vertical = 0.5.dp),
+			contentAlignment = Alignment.Center,
 		) {
-			if (leadingIcon != null) leadingIcon(tint)
 			Text(
-				text = text,
-				style = typography.caption.copy(fontSize = 9.5.sp),
+				text = "[$text]",
+				style = typography.monoSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
 				color = tint,
 				maxLines = 1,
 				overflow = TextOverflow.Ellipsis,
-				modifier = Modifier.widthIn(max = 78.dp),
+				modifier = Modifier.widthIn(max = 98.dp),
 			)
 		}
 	}
@@ -881,21 +973,149 @@ internal fun HierarchyTooltip(text: String, content: @Composable () -> Unit) {
 
 /** Shared view-layer relation context passed down the hierarchy tree without bloating item signatures. */
 internal data class HierarchyRelationUiContext(
-	val viewMode: HierarchyViewMode,
+	val showRelations: Boolean,
 	val relations: HierarchyRelationIndex,
 	val highlight: RelationHighlight,
-	val compactExpandedMap: MutableMap<String, Boolean>,
+	val selectedDrawableIds: Set<String>,
+	val focalDrawableIds: Set<String>,
 	val rowMidYByDrawableId: MutableMap<String, Float>,
 	val allDrawables: List<Drawable>,
 	val drawableById: Map<String, Drawable>,
 	val deformerNameById: Map<String, String>,
 	val onRevealDrawable: (String) -> Unit,
+)
+
+/**
+ * Dual-thumbnail hover preview content for a mask, depth-split or Glue trace,
+ * hosted inside [io.github.psd2live.ui.components.PanelHoverCallout].
+ */
+@Composable
+internal fun HierarchyRelationHoverPreview(
+	model: RigPreviewModel,
+	hover: GutterHoverPreview,
+	relations: HierarchyRelationIndex,
 ) {
-	fun isHoistedInCompact(drawableId: String): Boolean {
-		if (viewMode != HierarchyViewMode.COMPACT) return false
-		if (relations.compactMaskHostOf(drawableId) != null) return true
-		val depth = relations.depthSplitOf(drawableId)
-		return depth != null && depth.isFront(drawableId) && depth.backDrawableId in drawableById
+	val colors = LocalToolColors.current
+	val typography = LocalToolTypography.current
+	val fromDrawable = model.rig.puppet.drawables.firstOrNull { it.id.raw == hover.fromId }
+	val toDrawable = model.rig.puppet.drawables.firstOrNull { it.id.raw == hover.toId }
+	val fromThumb = fromDrawable?.let { rememberMeshThumbnail(model, it) }
+	val toThumb = toDrawable?.let { rememberMeshThumbnail(model, it) }
+
+	val accent = when (hover.kind) {
+		GutterEdgeKind.MASK -> if (hover.inverted) colors.warning else colors.accent
+		GutterEdgeKind.DEPTH_SPLIT -> colors.warning
+		GutterEdgeKind.GLUE -> colors.highlight
+	}
+	val title = when (hover.kind) {
+		GutterEdgeKind.MASK -> tr(if (hover.inverted) "canvas.hierarchy.maskModeInvert" else "canvas.hierarchy.maskModeNormal")
+		GutterEdgeKind.DEPTH_SPLIT -> tr("canvas.hierarchy.depthSplitBadge")
+		GutterEdgeKind.GLUE -> "${tr("canvas.hierarchy.gluePrefix")} · ${tr("canvas.hierarchy.gluePairsShort", hover.pairCount)}"
+	}
+	val arrowGlyph = when (hover.kind) {
+		GutterEdgeKind.MASK -> if (hover.inverted) "⊘→" else "→"
+		GutterEdgeKind.DEPTH_SPLIT -> "⇄"
+		GutterEdgeKind.GLUE -> "══"
+	}
+	val hint = tr(if (hover.kind == GutterEdgeKind.MASK) "canvas.hierarchy.hoverHintMask" else "canvas.hierarchy.hoverHintPair")
+
+	Column(
+		modifier = Modifier.width(232.dp).padding(8.dp),
+		verticalArrangement = Arrangement.spacedBy(6.dp),
+	) {
+		Row(
+			verticalAlignment = Alignment.CenterVertically,
+			horizontalArrangement = Arrangement.spacedBy(5.dp),
+		) {
+			when (hover.kind) {
+				GutterEdgeKind.MASK -> if (hover.inverted) IconInvertMask(Modifier.size(12.dp), accent) else IconClipMask(Modifier.size(12.dp), accent)
+				GutterEdgeKind.DEPTH_SPLIT -> IconDepthSplit(Modifier.size(12.dp), accent)
+				GutterEdgeKind.GLUE -> IconGlueLink(Modifier.size(12.dp), accent)
+			}
+			Text(
+				text = title,
+				style = typography.body.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+				color = accent,
+				maxLines = 1,
+				overflow = TextOverflow.Ellipsis,
+			)
+		}
+
+		Row(
+			modifier = Modifier.fillMaxWidth(),
+			verticalAlignment = Alignment.CenterVertically,
+			horizontalArrangement = Arrangement.spacedBy(6.dp),
+		) {
+			RelationThumbTile(
+				name = relations.nameOf(hover.fromId),
+				thumb = fromThumb,
+				borderColor = colors.border,
+				modifier = Modifier.weight(1f),
+			)
+			Text(
+				text = arrowGlyph,
+				style = typography.monoSmall.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+				color = accent,
+			)
+			RelationThumbTile(
+				name = relations.nameOf(hover.toId),
+				thumb = toThumb,
+				borderColor = accent.copy(alpha = 0.75f),
+				modifier = Modifier.weight(1f),
+			)
+		}
+
+		Text(
+			text = hint,
+			style = typography.caption.copy(fontSize = 9.5.sp),
+			color = colors.textMuted,
+			maxLines = 1,
+			overflow = TextOverflow.Ellipsis,
+		)
+	}
+}
+
+@Composable
+private fun RelationThumbTile(
+	name: String,
+	thumb: androidx.compose.ui.graphics.ImageBitmap?,
+	borderColor: Color,
+	modifier: Modifier = Modifier,
+) {
+	val colors = LocalToolColors.current
+	val typography = LocalToolTypography.current
+	Column(
+		modifier = modifier,
+		horizontalAlignment = Alignment.CenterHorizontally,
+		verticalArrangement = Arrangement.spacedBy(3.dp),
+	) {
+		Box(
+			modifier = Modifier
+				.size(84.dp)
+				.background(colors.checkerDark, RoundedCornerShape(3.dp))
+				.border(BorderStroke(1.dp, borderColor), RoundedCornerShape(3.dp)),
+			contentAlignment = Alignment.Center,
+		) {
+			if (thumb != null) {
+				Canvas(Modifier.size(76.dp)) {
+					val scale = minOf(size.width / thumb.width.coerceAtLeast(1), size.height / thumb.height.coerceAtLeast(1))
+					val w = (thumb.width * scale).roundToInt().coerceAtLeast(1)
+					val h = (thumb.height * scale).roundToInt().coerceAtLeast(1)
+					drawImage(
+						thumb,
+						dstOffset = IntOffset(((size.width - w) / 2f).roundToInt(), ((size.height - h) / 2f).roundToInt()),
+						dstSize = IntSize(w, h),
+					)
+				}
+			}
+		}
+		Text(
+			text = name,
+			style = typography.caption.copy(fontSize = 10.sp),
+			color = colors.textPrimary,
+			maxLines = 1,
+			overflow = TextOverflow.Ellipsis,
+		)
 	}
 }
 

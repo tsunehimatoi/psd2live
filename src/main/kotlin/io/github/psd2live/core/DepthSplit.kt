@@ -308,8 +308,9 @@ internal object DepthSplit {
             layerOverrides = config.layerOverrides + (frontId to inherited),
             // Journal-created parents do not exist during base generation. Replay clones the
             // source's actual parent; the placeholder needs its original generation frame.
-            parentOverrides = config.parentOverrides + (frontId to current.baseRig.puppet.drawables
-                .firstOrNull { it.id == source.id }?.parentDeformerId?.raw),
+            parentOverrides = config.parentOverrides + (frontId to (current.rig.puppet.drawables
+                .firstOrNull { it.id == source.id }?.parentDeformerId?.raw
+                ?: current.baseRig.puppet.drawables.firstOrNull { it.id == source.id }?.parentDeformerId?.raw)),
             layerVisibility = config.layerVisibility + (frontId to source.isVisible),
             meshOverrides = config.meshOverrides + listOfNotNull(config.meshOverrides[layerId]?.let { frontId to it }).toMap(),
             drawOrderOverrides = orders,
@@ -375,6 +376,94 @@ internal object DepthSplit {
                 .filter { it.drawableId == source.id }.map { it.copy(id = "$glueId/${it.id}", drawableId = id) },
             vertexGroups = model.vertexGroups.filterNot { it.drawableId == id } + model.vertexGroups
                 .filter { it.drawableId == source.id }.map { it.copy(drawableId = id, weights = it.weights.copyOf()) },
+        ).withDerivedRenderRoot()
+    }
+
+    /**
+     * Ensures every depth-split front slice sits under the same parent deformer as its back slice when
+     * generators (such as swings or bones) wrapped the back slice into a deeper deformer, unless the user
+     * explicitly reparented the front slice afterwards.
+     */
+    fun alignFrontParents(model: PuppetModel, overlay: RigEditOverlay): PuppetModel {
+        val journal = overlay.authoringJournal
+        if (journal.isEmpty()) return model
+        val glueById = model.glues.mapNotNull { g -> g.id?.let { it to g } }.toMap()
+        val pairs = mutableListOf<Triple<String, String, Int>>() // (backId, frontId, journalIndex)
+        journal.forEachIndexed { index, entry ->
+            when (entry["op"]?.jsonPrimitive?.contentOrNull) {
+                OP -> {
+                    val backId = entry["source"]?.jsonPrimitive?.contentOrNull ?: return@forEachIndexed
+                    val frontId = entry["id"]?.jsonPrimitive?.contentOrNull ?: return@forEachIndexed
+                    pairs += Triple(backId, frontId, index)
+                }
+                ArtPrimitiveJournal.OP -> {
+                    val depth = entry["depth"] as? JsonObject ?: return@forEachIndexed
+                    val glueId = depth["glue_id"]?.jsonPrimitive?.contentOrNull ?: return@forEachIndexed
+                    val weld = glueById[glueId] ?: return@forEachIndexed
+                    pairs += Triple(weld.meshA.raw, weld.meshB.raw, index)
+                }
+            }
+        }
+        if (pairs.isEmpty()) return model
+
+        fun explicitlyReparentedAfter(drawableId: String, afterIndex: Int): Boolean {
+            for (i in (afterIndex + 1) until journal.size) {
+                val entry = journal[i]
+                if (entry["op"]?.jsonPrimitive?.contentOrNull != "structure") continue
+                val edits = entry["edits"] as? JsonArray ?: continue
+                for (edit in edits) {
+                    val obj = edit as? JsonObject ?: continue
+                    val action = obj["action"]?.jsonPrimitive?.contentOrNull
+                    val kind = obj["kind"]?.jsonPrimitive?.contentOrNull
+                    val id = obj["id"]?.jsonPrimitive?.contentOrNull
+                    if (kind == "mesh" && id == drawableId && (action == "bind" || action == "move")) return true
+                }
+            }
+            return false
+        }
+
+        val byId = model.drawables.associateBy { it.id.raw }
+        val updates = LinkedHashMap<DrawableId, Drawable>()
+        val targetBackByFront = LinkedHashMap<DrawableId, DrawableId>()
+        for ((backId, frontId, createdAt) in pairs) {
+            val back = byId[backId] ?: continue
+            val front = byId[frontId] ?: continue
+            if (front.parentDeformerId == back.parentDeformerId) continue
+            if (explicitlyReparentedAfter(frontId, createdAt)) continue
+            val updatedMesh = front.mesh?.let { frontMesh ->
+                val oldMap = drawableSpaceMappingRig(model, emptyMap(), front.id)
+                val probeModel = model.copy(drawables = model.drawables.map {
+                    if (it.id == front.id) it.copy(parentDeformerId = back.parentDeformerId) else it
+                })
+                val newMap = drawableSpaceMappingRig(probeModel, emptyMap(), front.id)
+                if (oldMap != null && newMap != null) {
+                    val world = oldMap.localToWorld(frontMesh.positions)
+                    val seed = back.mesh?.positions?.takeIf { it.size == frontMesh.positions.size } ?: frontMesh.positions
+                    val local = newMap.worldToLocal(world, seed, (0 until frontMesh.vertexCount).toSet())
+                    if (local.size == frontMesh.positions.size) {
+                        DrawableMesh(local, frontMesh.uvs.copyOf(), frontMesh.indices.copyOf())
+                    } else frontMesh
+                } else frontMesh
+            }
+            updates[front.id] = front.copy(parentDeformerId = back.parentDeformerId, mesh = updatedMesh)
+            targetBackByFront[front.id] = back.id
+        }
+        if (updates.isEmpty()) return model
+
+        fun placeBesideBack(children: List<OrgChild>): List<OrgChild> {
+            val withoutFronts = children.filterNot { it is OrgChild.Drawable && it.id in targetBackByFront }
+            return withoutFronts.flatMap { child ->
+                if (child is OrgChild.Drawable) {
+                    val attached = targetBackByFront.entries.filter { it.value == child.id }.map { OrgChild.Drawable(it.key) }
+                    if (attached.isEmpty()) listOf(child) else listOf(child) + attached
+                } else listOf(child)
+            }
+        }
+
+        return model.copy(
+            drawables = model.drawables.map { updates[it.id] ?: it },
+            parts = model.parts.map { it.copy(children = placeBesideBack(it.children)) },
+            rootChildren = placeBesideBack(model.rootChildren),
         ).withDerivedRenderRoot()
     }
 }

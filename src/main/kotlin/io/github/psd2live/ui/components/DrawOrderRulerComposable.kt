@@ -700,27 +700,10 @@ fun DrawOrderRuler(
 			},
 		)
 
-		// Hover card: the mesh of every mark under the pointer (only recomposes when hit group changes)
+		// Hover card: unified outside callout with directional arrow
 		val card = hoveredCard
 		if (model != null && card != null && card.group.isNotEmpty()) {
-			Popup(
-				popupPositionProvider = object : PopupPositionProvider {
-					override fun calculatePosition(
-						anchorBounds: IntRect,
-						windowSize: IntSize,
-						layoutDirection: LayoutDirection,
-						popupContentSize: IntSize,
-					): IntOffset {
-						val right = anchorBounds.right + 6
-						val x = if (right + popupContentSize.width <= windowSize.width) right
-							else (anchorBounds.left - 6 - popupContentSize.width).coerceAtLeast(0)
-						val y = (anchorBounds.top + card.anchorY - popupContentSize.height / 2f).roundToInt()
-							.coerceIn(8, (windowSize.height - popupContentSize.height - 8).coerceAtLeast(8))
-						return IntOffset(x, y)
-					}
-				},
-				properties = PopupProperties(focusable = false),
-			) {
+			PanelHoverCallout(anchorYInAnchor = card.anchorY) {
 				DrawOrderHoverCard(model, card.group)
 			}
 		}
@@ -753,10 +736,7 @@ private fun DrawOrderHoverCard(model: RigPreviewModel, group: List<DrawableOrder
 	val minOrder = group.minOf { it.effectiveOrder }.roundToInt()
 	val maxOrder = group.maxOf { it.effectiveOrder }.roundToInt()
 	Column(
-		modifier = Modifier
-			.background(colors.panelElevated, RoundedCornerShape(3.dp))
-			.border(BorderStroke(1.dp, colors.borderHover), RoundedCornerShape(3.dp))
-			.padding(6.dp),
+		modifier = Modifier.padding(6.dp),
 		verticalArrangement = Arrangement.spacedBy(5.dp),
 	) {
 		Text(

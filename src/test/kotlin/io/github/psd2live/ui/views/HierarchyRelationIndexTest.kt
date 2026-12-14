@@ -135,28 +135,20 @@ class HierarchyRelationIndexTest {
 	}
 
 	@Test
-	fun compactModeKeepsDepthFrontWithBackAndHoistsMaskedDrawables() {
+	fun filtersSystemSeeThroughWindowsAndCopiesFromMaskTopology() {
 		val drawables = listOf(
-			mesh("face"),
-			mesh("blush", masks = listOf("face")),
-			mesh("sleeveBack"),
-			mesh("sleeveFront", masks = listOf("face")),
+			mesh("eyewhite-l", "eyewhite-l"),
+			mesh("irides-l", "irides-l", masks = listOf("eyewhite-l")),
+			mesh("hair", "front hair-t", masks = listOf("eyewhite-l"), invert = true),
+			mesh("hair_st", io.github.psd2live.i18n.tr("model.drawable.seeThrough", "front hair-t"), masks = listOf("eyewhite-l"), invert = false),
 		)
-		val depthPairs = listOf(DepthSplitPair("sleeveBack", "sleeveFront", null))
-		val index = HierarchyRelationIndex.build(drawables, emptyList(), depthPairs)
+		val index = HierarchyRelationIndex.build(drawables, emptyList(), emptyList())
 
-		assertEquals("face", index.compactMaskHostOf("blush"))
-		assertNull(index.compactMaskHostOf("sleeveFront"))
-		assertEquals(listOf("blush"), index.compactMaskedChildrenOf("face").map { it.drawableId })
-	}
-
-	@Test
-	fun viewModeEncodesDecodesAndCycles() {
-		assertEquals(HierarchyViewMode.HYBRID, HierarchyViewMode.decode(null))
-		assertEquals(HierarchyViewMode.NATIVE, HierarchyViewMode.decode("NATIVE"))
-		assertEquals(HierarchyViewMode.COMPACT, HierarchyViewMode.decode("COMPACT"))
-		assertEquals(HierarchyViewMode.HYBRID, HierarchyViewMode.NATIVE.next())
-		assertEquals(HierarchyViewMode.COMPACT, HierarchyViewMode.HYBRID.next())
-		assertEquals(HierarchyViewMode.NATIVE, HierarchyViewMode.COMPACT.next())
+		assertTrue(index.isSeeThroughCopy("hair_st"))
+		assertTrue(index.isSeeThroughOriginal("hair"))
+		assertNull(index.maskBindingOf("hair"))
+		assertNull(index.maskBindingOf("hair_st"))
+		// Eye white only counts the genuine user mask member (irides-l), not the see-through plumbing
+		assertEquals(listOf("irides-l"), index.maskedMembersOf("eyewhite-l").map { it.drawableId })
 	}
 }

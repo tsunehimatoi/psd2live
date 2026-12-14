@@ -163,11 +163,13 @@ internal fun clusterRelatedSiblings(
 		}
 	}
 
-	// 2. Same-parent clipping/inverted masks: pull masked drawables next to their primary mask source.
+	// 2. Same-parent positive clipping masks: pull masked drawables next to their primary mask source.
 	for (drawable in siblings) {
 		val id = drawable.id.raw
 		if (id in claimedAsFollower) continue
-		val primaryMask = relations.maskBindingOf(id)?.maskIds?.firstOrNull { it in siblingIds } ?: continue
+		val binding = relations.maskBindingOf(id) ?: continue
+		if (binding.invert) continue
+		val primaryMask = binding.maskIds.firstOrNull { it in siblingIds } ?: continue
 		attach(primaryMask, id)
 	}
 
