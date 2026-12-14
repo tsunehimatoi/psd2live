@@ -26,6 +26,8 @@ class HeadlessMcpCliTest {
 		assertNull(defaults.store)
 		assertNull(defaults.runtimeFile)
 		assertNull(defaults.pidFile)
+		assertNull(defaults.instancesDir)
+		assertEquals(true, defaults.registerInstance)
 		assertNull(defaults.locale)
 		assertNull(defaults.parentPid)
 		assertNull(defaults.idleTimeoutSeconds)
@@ -43,6 +45,8 @@ class HeadlessMcpCliTest {
 					"--profile", "full",
 					"--runtime-file", "custom-runtime.json",
 					"--pid-file", "custom.pid",
+					"--instances-dir", "custom-instances",
+					"--no-register-instance",
 					"--locale", "ja-JP",
 					"--parent-pid", "12345",
 					"--idle-timeout", "300",
@@ -56,6 +60,8 @@ class HeadlessMcpCliTest {
 		assertEquals(AgentToolProfile.FULL, parsed.profile)
 		assertEquals(Path.of("custom-runtime.json").toAbsolutePath(), parsed.runtimeFile)
 		assertEquals(Path.of("custom.pid").toAbsolutePath(), parsed.pidFile)
+		assertEquals(Path.of("custom-instances").toAbsolutePath(), parsed.instancesDir)
+		assertEquals(false, parsed.registerInstance)
 		assertEquals(Locale.forLanguageTag("ja-JP"), parsed.locale)
 		assertEquals(12345L, parsed.parentPid)
 		assertEquals(300L, parsed.idleTimeoutSeconds)
@@ -70,6 +76,7 @@ class HeadlessMcpCliTest {
 			HeadlessMcp.ENV_PROFILE to "full",
 			HeadlessMcp.ENV_RUNTIME_FILE to "env-runtime.json",
 			HeadlessMcp.ENV_PID_FILE to "env.pid",
+			HeadlessMcp.ENV_INSTANCES_DIR to "env-instances",
 			HeadlessMcp.ENV_LOCALE to "zh_CN",
 			HeadlessMcp.ENV_PARENT_PID to "9876",
 			HeadlessMcp.ENV_IDLE_TIMEOUT to "120",
@@ -81,6 +88,8 @@ class HeadlessMcpCliTest {
 		assertEquals(AgentToolProfile.FULL, fromEnv.profile)
 		assertEquals(Path.of("env-runtime.json").toAbsolutePath(), fromEnv.runtimeFile)
 		assertEquals(Path.of("env.pid").toAbsolutePath(), fromEnv.pidFile)
+		assertEquals(Path.of("env-instances").toAbsolutePath(), fromEnv.instancesDir)
+		assertEquals(true, fromEnv.registerInstance)
 		assertEquals(Locale.forLanguageTag("zh-CN"), fromEnv.locale)
 		assertEquals(9876L, fromEnv.parentPid)
 		assertEquals(120L, fromEnv.idleTimeoutSeconds)

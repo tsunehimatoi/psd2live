@@ -33,10 +33,24 @@ internal class HeadlessPresentation(
     @Volatile private var view = View()
     @Volatile private var saving = 0
     private var dirty: () -> Boolean = { false }
+    private var instanceRegistry: AppInstanceRegistry? = null
     private val sampler = lazy { CubismSdkPreviewSession.windowless() }
 
     /** Reports the [host]'s unsaved changes as this presentation's, as an editor does. */
-    fun attach(host: WorkspaceHost<View>) { dirty = host::hasUnsavedChanges }
+    fun attach(host: WorkspaceHost<View>, registry: AppInstanceRegistry? = null) {
+        dirty = host::hasUnsavedChanges
+        instanceRegistry = registry
+    }
+
+    private fun syncRegistry() {
+        val current = view
+        instanceRegistry?.updateProject(
+            projectId = current.projectId,
+            projectName = current.sourceName,
+            projectFile = current.projectFile,
+            dirty = current.projectId != null && dirty(),
+        )
+    }
 
     override fun current(): View = view
     override fun <T> withCurrent(read: (View) -> T): T = synchronized(this) { read(view) }
@@ -56,7 +70,9 @@ internal class HeadlessPresentation(
     override fun config(view: View): PipelineConfig = config
     override fun basis(view: View): Pair<RigPreviewModel?, Map<String, Float>> = null to emptyMap()
 
-    override fun show(view: View, preview: RigPreviewModel, base: WorkspaceDocument?, next: WorkspaceDocument, status: String) = Unit
+    override fun show(view: View, preview: RigPreviewModel, base: WorkspaceDocument?, next: WorkspaceDocument, status: String) {
+        syncRegistry()
+    }
 
     override fun draftYielded(view: View, fields: List<String>) = Unit
     override fun savedView(capture: WorkspaceCapture<RigPreviewModel>, view: View): View = view
@@ -77,17 +93,20 @@ internal class HeadlessPresentation(
 
     override fun sourceInstalled(view: View, document: WorkspaceDocument, preview: RigPreviewModel, path: Path?, projectId: String) {
         this.view = View(projectId, null, path?.toString(), path?.fileName?.toString())
+        syncRegistry()
     }
 
     override fun cmo3Installed(view: View, document: WorkspaceDocument, preview: RigPreviewModel, path: Path, projectId: String,
                                replacing: Boolean) {
         this.view = if (replacing) this.view.copy(projectId = projectId) else View(projectId, null, path.toString(), path.fileName.toString())
+        syncRegistry()
     }
 
     override fun projectInstalled(view: View, expected: View, projectId: String, file: Path?, source: Path, document: WorkspaceDocument,
                                   preview: RigPreviewModel, dirty: Boolean) {
         val name = (view.presentation["projectSourceName"] as? JsonPrimitive)?.content ?: source.fileName?.toString()
         this.view = view.copy(projectId = projectId, projectFile = file?.toString(), inputPath = source.toString(), sourceName = name)
+        syncRegistry()
     }
 
     override fun importedSource(view: View): WorkspaceImportedSource? = null
@@ -97,6 +116,7 @@ internal class HeadlessPresentation(
     override fun saveStarted() { synchronized(this) { saving++ } }
     override fun saveFinished(path: Path, head: String, baseline: View, runtimeState: String, runtimeSaved: Boolean) {
         synchronized(this) { saving--; if (view.projectId == baseline.projectId) view = view.copy(projectFile = path.toString()) }
+        syncRegistry()
     }
     override fun saveFailed(failure: Throwable, view: View) { synchronized(this) { saving-- } }
 

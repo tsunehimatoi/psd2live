@@ -1085,6 +1085,16 @@ abstract class BuildHeadlessFatJar : DefaultTask() {
 			"io/github/psd2live/FreezeWatchdog",
 			"io/github/psd2live/application/RenderPreviewBridge",
 			"icons/",
+			"manual/",
+		)
+		val zstdNativePattern = Regex("(?:aix|darwin|freebsd|linux|win)/[^/]+/.*")
+		val keptZstdNativePrefixes = listOf(
+			"win/amd64/",
+			"win/aarch64/",
+			"linux/amd64/",
+			"linux/aarch64/",
+			"darwin/x86_64/",
+			"darwin/aarch64/",
 		)
 		val services = LinkedHashMap<String, LinkedHashSet<String>>()
 		val written = HashSet<String>()
@@ -1094,6 +1104,7 @@ abstract class BuildHeadlessFatJar : DefaultTask() {
 			for (jarFile in allJars) {
 				if (!jarFile.isFile || !jarFile.name.endsWith(".jar")) continue
 				val isApp = jarFile == appJar.get().asFile
+				val isZstd = jarFile.name.startsWith("zstd-jni-")
 				ZipFile(jarFile).use { zip ->
 					val entries = zip.entries()
 					while (entries.hasMoreElements()) {
@@ -1103,6 +1114,7 @@ abstract class BuildHeadlessFatJar : DefaultTask() {
 						if (name == "META-INF/MANIFEST.MF" || name == "module-info.class" || name.endsWith("/module-info.class")) continue
 						if (name.startsWith("META-INF/") && (name.endsWith(".SF") || name.endsWith(".DSA") || name.endsWith(".RSA"))) continue
 						if (isApp && excludedPrefixes.any { name.startsWith(it) }) continue
+						if (isZstd && zstdNativePattern.matches(name) && keptZstdNativePrefixes.none { name.startsWith(it) }) continue
 						if (name.startsWith("META-INF/services/")) {
 							val lines = zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).readLines()
 								.map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }
@@ -1164,7 +1176,7 @@ val headlessRuntime = tasks.register<Exec>("headlessRuntime") {
 			"--strip-debug",
 			"--no-header-files",
 			"--no-man-pages",
-			"--compress=zip-6",
+			"--compress=zip-9",
 			"--output",
 			runtimeDir.get().asFile.absolutePath,
 		)
