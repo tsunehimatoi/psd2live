@@ -1,38 +1,32 @@
-## v3.13.3 · 2026-12-14
+## v3.14.0 · 2026-12-14
 
 ### 新功能
 
-- **ArtMesh 贝塞尔分割工具**：画布新增贝塞尔曲线分割工具，支持羽化、重叠过渡与实时预览，并仅对不透明像素进行连通区域拆分，方便精细切分图层部件。
-- **多开窗口、自适应 MCP 端口与跨工程复制粘贴**：支持同时运行多个 PSD2Live 窗口，各自隔离锁、日志、自动恢复与临时文件；打开冲突工程时提供聚焦切换提示；MCP 服务支持自动探测可用端口；支持跨工程持久复制粘贴绑定、关键形与动作数据。
-- **层级面板关系视图与交互升级**：层级面板新增三种模式切换，直观查看遮罩（剪贴）、胶水与景深拆分关系，支持拖拽建立遮罩、行内弹出层、关系感知排序、根到选中项路径高亮、关系连线/标尺开关与统一悬停提示。
-- **单图层网格透明度覆盖与阈值独立设置**：可在网格面板及 MCP 中为单个图层单独覆盖透明度覆盖（Alpha Coverage）与透明度阈值，无需重新生成其他图层网格。
+- **独立无头分发包与跨平台 Fat JAR**：新增不含图形界面的无头便携包（覆盖 Windows / Linux / macOS 的 x64 与 ARM64，内置精简运行时）以及跨平台 Fat JAR（需 Java 25+），面向命令行批处理、CI 与 MCP 自动化场景，体积更轻且无需图形桌面环境。
+- **无头 MCP 环境变量、生命周期与多实例注册**：`psd2live mcp` 全部选项现均支持环境变量配置，新增 `--locale`、`--pid-file`、`--parent-pid`（父进程退出自动关闭）、`--idle-timeout`（空闲自动退出）与多实例注册表接入，可与桌面端及代理工具按项目名协同发现。
 
 ### 修复与改进
 
-- **文档、应用内帮助与 CLI/MCP 体验优化**：新增术语表、工作流与插件开发/热重载指南，应用内帮助支持全文搜索，补充 MCP 帮助资源与更清晰的 CLI/MCP 说明。
-- **修复插件开发与构建工具问题**：自动准备含 `format-eval` 的插件 SDK，Gradle 子进程正确继承 `JAVA_HOME` 与 TLS 信任库，保留外部 worker 文件的可执行权限，并支持 `$PYTHON` 占位符。
-- **修复 MCP 设置查询缺少绘制顺序步长**：工作区设置检查结果现在包含绘制顺序步长（`drawOrderStep`）。
+- **Cubism 导出 ID 稳定性与语义化短命名**：新建内置摆动与链条修改器现自动生成简洁的 Cubism 风格短参数名；导出超长 ID 改为顺序无关的确定性短哈希映射，侧车文件同步更新，且不再误报为内容丢失。
+- **MCP 变形器稳定定位**：工作区总览新增与界面语言无关的变形器角色标识（`role`），跨语言脚本可直接按稳定目标 ID 或角色定位核心容器。
 
-Windows x64 和 Linux 安装包含 Cubism 预览，Windows ARM64 和 macOS 使用内置预览渲染器。
+Windows x64 和 Linux 安装包含 Cubism 预览，Windows ARM64 和 macOS 使用内置预览渲染器；无头便携包自带精简运行时，跨平台 Fat JAR 需本机安装 Java 25+。
 
 <details>
 <summary>English</summary>
 
-## v3.13.3 · 2026-12-14
+## v3.14.0 · 2026-12-14
 
 ### New Features
 
-- **Bezier ArtMesh Split Tool.** Added a Bezier curve split tool on the canvas with feathering, overlap, and live preview, flood-filling opaque pixels only for clean part separation.
-- **Multi-Instance Windows, Adaptive MCP Port & Cross-Project Copy/Paste.** Run multiple PSD2Live windows in parallel with isolated locks, logs, recovery, and temp files, plus a conflict prompt to focus already-open projects. The MCP server now auto-probes fallback ports, and rig, keyform, and motion clipboards persist across projects.
-- **Hierarchy Relationship Views & UX Upgrade.** Added a 3-mode view switcher in the Hierarchy panel to inspect masks (clipping), glue, and depth-split relationships, along with drag-to-clip prompts, inline popovers, relation-aware sorting, root-to-selection path highlighting, relation/ruler toggles, and unified hover callouts.
-- **Per-Layer Mesh Alpha Coverage & Threshold Overrides.** Override alpha coverage and alpha threshold on individual layers from the Mesh panel or MCP without regenerating other layers.
+- **Standalone Headless Bundles & Cross-Platform Fat JAR.** Added GUI-free headless portable packages (Windows, Linux, and macOS on x64 and ARM64 with a minimal bundled runtime) plus a cross-platform Fat JAR (Java 25+) for CLI batching, CI, and MCP automation without desktop graphics dependencies.
+- **Headless MCP Environment Variables, Lifecycle Controls & Multi-Instance Registration.** Every `psd2live mcp` flag now supports environment variable fallbacks, along with `--locale`, `--pid-file`, `--parent-pid` (auto-exit when parent exits), `--idle-timeout`, and shared multi-instance registration for seamless discovery alongside desktop windows.
 
 ### Fixes & Improvements
 
-- **Docs, In-App Help & CLI/MCP DX Improvements.** Added a glossary, workflow guides, and a plugin development/hot-reload guide, enabled full-text manual search in the in-app help panel, and improved MCP help resources and CLI/MCP descriptions.
-- **Fixed Plugin Development & Build Issues.** Auto-stages the plugin SDK with `format-eval`, inherits `JAVA_HOME` and TLS truststore settings in Gradle child processes, preserves executable permissions for external worker files, and adds `$PYTHON` command token support.
-- **Fixed Missing Draw Order Step in MCP Settings Inspection.** Workspace settings inspection now includes the draw order step (`drawOrderStep`).
+- **Stable Cubism Export IDs & Semantic Short Names.** Newly created built-in swing and chain modifiers now use concise Cubism-style parameter IDs. Long IDs exported to `.moc3` use order-independent deterministic short hashes with sidecars updated in lockstep, reported as approximated rather than dropped.
+- **Locale-Independent Deformer Lookup in MCP.** Workspace overview now exposes a locale-independent deformer `role` alongside stable target IDs so cross-locale scripts can locate core containers reliably.
 
-Windows x64 and Linux packages include Cubism preview. Windows ARM64 and macOS use the built-in preview renderer.
+Windows x64 and Linux packages include Cubism preview. Windows ARM64 and macOS use the built-in preview renderer. Headless portable bundles include a minimal runtime; the cross-platform Fat JAR requires Java 25+.
 
 </details>

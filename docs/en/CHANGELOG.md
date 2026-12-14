@@ -7,6 +7,18 @@
 
 Only changes a user can notice are recorded. Versions v1.4.2 and earlier are on [Releases](https://github.com/tsunehimatoi/psd2live/releases).
 
+## v3.14.0 · 2026-12-14
+
+### New Features
+
+- **Standalone Headless Bundles & Cross-Platform Fat JAR.** Added GUI-free headless portable packages (Windows, Linux, and macOS on x64 and ARM64 with a minimal bundled runtime) plus a cross-platform Fat JAR (Java 25+) for CLI batching, CI, and MCP automation without desktop graphics dependencies.
+- **Headless MCP Environment Variables, Lifecycle Controls & Multi-Instance Registration.** Every `psd2live mcp` flag now supports environment variable fallbacks, along with `--locale`, `--pid-file`, `--parent-pid` (auto-exit when parent exits), `--idle-timeout`, and shared multi-instance registration for seamless discovery alongside desktop windows.
+
+### Fixes & Improvements
+
+- **Stable Cubism Export IDs & Semantic Short Names.** Newly created built-in swing and chain modifiers now use concise Cubism-style parameter IDs. Long IDs exported to `.moc3` use order-independent deterministic short hashes with sidecars updated in lockstep, reported as approximated rather than dropped.
+- **Locale-Independent Deformer Lookup in MCP.** Workspace overview now exposes a locale-independent deformer `role` alongside stable target IDs so cross-locale scripts can locate core containers reliably.
+
 ## v3.13.3 · 2026-12-14
 
 ### New Features
