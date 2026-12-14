@@ -199,17 +199,69 @@ internal object PluginDevBuilder {
         }
     }
 
+    internal val TLS_TRUSTSTORE_PROPERTIES: List<String> = listOf(
+        "javax.net.ssl.trustStore",
+        "javax.net.ssl.trustStoreType",
+        "javax.net.ssl.trustStorePassword",
+        "javax.net.ssl.trustStoreProvider",
+    )
+
+    internal fun buildGradleProcessLaunch(
+        command: List<String>,
+        hostJavaHome: String? = System.getProperty("java.home"),
+        hostSystemProperty: (String) -> String? = System::getProperty,
+        existingEnv: Map<String, String> = System.getenv(),
+    ): Pair<List<String>, Map<String, String>> {
+        val tlsProps = TLS_TRUSTSTORE_PROPERTIES.mapNotNull { key ->
+            val value = hostSystemProperty(key)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            key to value
+        }
+        val effectiveCommand = buildList {
+            addAll(command)
+            for ((key, value) in tlsProps) {
+                if (command.none { it.startsWith("-D$key=") }) {
+                    add("-D$key=$value")
+                }
+            }
+        }
+        val envOverrides = LinkedHashMap<String, String>()
+        val normalizedJavaHome = hostJavaHome?.trim()?.takeIf { it.isNotEmpty() }
+        if (normalizedJavaHome != null) {
+            envOverrides["JAVA_HOME"] = normalizedJavaHome
+        }
+        if (tlsProps.isNotEmpty()) {
+            val existingOpts = existingEnv["GRADLE_OPTS"].orEmpty().trim()
+            val addedOpts = tlsProps.mapNotNull { (key, value) ->
+                if (existingOpts.contains("-D$key=")) null
+                else formatGradleOpt("-D$key=$value")
+            }
+            if (addedOpts.isNotEmpty()) {
+                envOverrides["GRADLE_OPTS"] = listOf(existingOpts, addedOpts.joinToString(" "))
+                    .filter { it.isNotBlank() }
+                    .joinToString(" ")
+            }
+        }
+        return effectiveCommand to envOverrides
+    }
+
+    private fun formatGradleOpt(option: String): String {
+        val needsQuoting = option.any { it.isWhitespace() || it == '"' }
+        return if (!needsQuoting) option else "\"${option.replace("\"", "\\\"")}\""
+    }
+
     private fun runGradleProcess(
         command: List<String>,
         workingDir: Path,
         logFile: Path,
         timeoutMillis: Long,
     ): Int {
-        val process = ProcessBuilder(command)
+        val (effectiveCommand, envOverrides) = buildGradleProcessLaunch(command)
+        val builder = ProcessBuilder(effectiveCommand)
             .directory(workingDir.toFile())
             .redirectErrorStream(true)
             .redirectOutput(logFile.toFile())
-            .start()
+        builder.environment().putAll(envOverrides)
+        val process = builder.start()
         try {
             val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis.coerceAtLeast(1_000L))
             while (true) {
@@ -369,8 +421,8 @@ internal object PluginDevBuilder {
                 ModifierPluginSchema.check(alg.configSchema)
                 ModifierPluginSchema.validate(alg.defaults, alg.configSchema)
             }
-            val command = requireNotNull(manifest.commands[ModifierPluginStore.platform] ?: manifest.commands["jvm"]) {
-                "Plugin has no runtime command for ${ModifierPluginStore.platform} or jvm"
+            val command = requireNotNull(ModifierPluginStore.resolvePlatformCommand(manifest)) {
+                "Plugin has no runtime command for ${ModifierPluginStore.platform}, jvm, or python"
             }
             require(command.isNotEmpty() && command.size <= 64) { "Invalid plugin command" }
             require(manifest.files.size in 1..10_000) { "Plugin payload files map is empty or too large" }
@@ -384,13 +436,7 @@ internal object PluginDevBuilder {
                 require(totalBytes <= MAX_PACKAGE_BYTES) { "Plugin payload exceeds size limit" }
                 require(ModifierPluginStore.hash(path) == expectedHash) { "Plugin checksum mismatch: $name" }
             }
-            if (command.first() == "\$JAVA") {
-                require(command.size == 3 && command[1] == "-jar" && command[2] in manifest.files) {
-                    "JVM plugins must specify \$JAVA -jar <packaged.jar>"
-                }
-            } else {
-                require(command.first() in manifest.files) { "Plugin executable must be packaged" }
-            }
+            ModifierPluginStore.validateCommandEntrypoint(command, manifest.files)
         } catch (failure: IllegalArgumentException) {
             throw PluginDevException("plugin_api_incompatible", failure.message ?: "Incompatible plugin manifest", cause = failure)
         }

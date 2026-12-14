@@ -95,6 +95,23 @@ internal class ModifierPluginStore(val root: Path, private val preferences: Pref
         private const val CATALOG_CACHE_VERSION = 1
         private const val RACY_STAT_WINDOW_MILLIS = 2_000L
         private fun checkCancelled() { if (Thread.currentThread().isInterrupted) throw java.util.concurrent.CancellationException("Plugin operation cancelled") }
+        internal val ALLOWED_PYTHON_FLAGS: Set<String> = setOf("-u", "-B", "-E", "-I", "-s", "-S", "-O")
+        internal fun resolvePlatformCommand(manifest: ModifierPluginManifest, targetPlatform: String = platform): List<String>? =
+            manifest.commands[targetPlatform] ?: manifest.commands["jvm"] ?: manifest.commands["python"]
+        internal fun validateCommandEntrypoint(command: List<String>, files: Map<String, String>) {
+            when (command.first()) {
+                "\$JAVA" -> require(command.size == 3 && command[1] == "-jar" && command[2] in files) {
+                    "JVM plugins must specify \$JAVA -jar payload.jar"
+                }
+                "\$PYTHON" -> {
+                    val scriptIndex = (1 until command.size).firstOrNull { command[it] !in ALLOWED_PYTHON_FLAGS }
+                    require(scriptIndex != null && command[scriptIndex] in files) {
+                        "Python plugins must specify \$PYTHON [flags] <packaged-script>"
+                    }
+                }
+                else -> require(command.first() in files) { "Plugin executable must be packaged" }
+            }
+        }
         internal fun inside(root: Path, relative: String): Path {
             require(relative.isNotBlank() && !relative.contains('\\') && !relative.contains(':')) { "Invalid plugin path: $relative" }
             val path = root.resolve(relative).normalize()
@@ -194,7 +211,7 @@ internal class ModifierPluginStore(val root: Path, private val preferences: Pref
                 manifest.externalArtifacts.map { it.artifactId }.distinct().size == manifest.externalArtifacts.size) {
                 "Invalid or duplicate externalArtifacts declaration"
             }
-            val command = manifest.commands[platform] ?: manifest.commands["jvm"]
+            val command = resolvePlatformCommand(manifest)
             when {
                 isInProcess -> {
                     val entryClass = manifest.entrypointClass
@@ -249,8 +266,7 @@ internal class ModifierPluginStore(val root: Path, private val preferences: Pref
                 if (Files.isRegularFile(path)) require(relative in manifest.files || relative in setOf("plugin.json", ".origin", ".dependencies")) { "Unlisted plugin payload: $relative" }
             } }
             if (command != null) {
-                require(command.first() == "\$JAVA" || command.first() in manifest.files) { "Plugin executable must be packaged" }
-                if (command.first() == "\$JAVA") require(command.size == 3 && command[1] == "-jar" && command[2] in manifest.files) { "JVM plugins must specify \$JAVA -jar payload.jar" }
+                validateCommandEntrypoint(command, manifest.files)
             }
             val identity = ModifierPluginReference(manifest.id, manifest.version, hash(hashes.toString().encodeToByteArray()))
             return InstalledModifierPlugin(manifest, identity, directory, enabledForDigest(identity.digest), commit)

@@ -43,8 +43,8 @@
 包根目录必须包含 `plugin.json`：
 
 - **身份与模式**：`protocol`（`1` 或 `2`）、`id`、`version`（语义版本）、`name`、可选 `runtimeMode`（`jvm-inprocess-v1` / `wasm-inprocess-v1` / `external-service-v1`）、`wasmModule`（WASM 模式含多 `.wasm` 时指定）。
-- **内嵌与外部资源**：可选 `embedPolicy`（默认 `embed-if-lightweight`，重型插件声明 `external-only`）与 `externalArtifacts`（声明所需模型/运行时的 `artifactId`、`sha256`、`sourceRef`、`sizeBytes`、`kind`）。
-- **启动命令（`commands`）**：外部进程模式按平台键（如 `windows-x86_64`、`linux-x86_64`、`macos-arm64`）或通用 `jvm` 声明参数数组，直接执行不经 shell。
+- **内嵌与外部资源**：可选 `embedPolicy`（支持 `auto`（默认，≤ 10 MB 时自动内嵌）、`embed`、`external-only`）与 `externalArtifacts`（声明所需模型/运行时的 `artifactId`、`sha256`、`sourceRef`、`sizeBytes`、`kind`）。
+- **启动命令（`commands`）**：外部进程模式按平台键（如 `windows-x86_64`、`linux-x86_64`、`macos-aarch64`）或通用 `jvm` / `python` 声明参数数组，支持 `$JAVA` 与 `$PYTHON` 宿主解释器令牌，直接执行不经 shell。
 - **文件完整性（`files`）**：列出全部载荷的相对路径与 SHA-256；禁止越界路径、符号链接及未列出文件。
 - **算法声明（`algorithms`）**：
   - `type` 须以 `<包ID>/` 开头；可附 `aliases` 与整数 `version`。
@@ -57,7 +57,7 @@
 
 ## 4. 打包策略与全局共享资源池
 
-- **轻量内嵌（`embed-if-lightweight`）**：体积 ≤ 10 MB 的非内置插件在保存 v3 工程时自动去重打包至 `plugins/<sha256>.p2lplugin`，按需惰性读取，并在 GC 时清理无引用包（详见 [工程格式 v3](PROJECT_FORMAT.md#内嵌轻量插件与外部重型插件)）。
+- **轻量内嵌（清单 `auto` / `embed`，对应 v3 归档策略 `embed-if-lightweight`）**：体积 ≤ 10 MB 的非内置插件在保存 v3 工程时自动去重打包至 `plugins/<sha256>.p2lplugin`，按需惰性读取，并在 GC 时清理无引用包（详见 [工程格式 v3](PROJECT_FORMAT.md#内嵌轻量插件与外部重型插件)）。
 - **重型外部插件（`external-only`）**：AI 权重、ONNX 模型或 Python/CUDA 环境绝不随工程打包，仅在工程清单中记录声明式 `externalArtifacts`。
 - **全局共享缓存池**：
   - `~/.psd2live/models/`：存放 AI 模型权重与检查点文件；

@@ -169,18 +169,21 @@ internal object PluginDevContracts {
         val hasApi = jars.any { it.contains("algorithm-api") }
         val hasWorker = jars.any { it.contains("algorithm-worker") }
         val hasModel = jars.any { it.contains("format-model") }
-        return hasApi && hasWorker && hasModel
+        val hasEval = jars.any { it.contains("format-eval") }
+        return hasApi && hasWorker && hasModel && hasEval
     }
 
     /**
-     * Stages host `algorithm-api`, `format-model`, `algorithm-worker`, and serialization jars
-     * from the running host classpath into [targetDir] so standalone plugin builds work offline.
+     * Stages host `algorithm-api`, `format-model`, `format-eval`, `format-compile`,
+     * `algorithm-worker`, and serialization jars from the running host classpath into
+     * [targetDir] so standalone plugin builds work offline.
      */
     fun stageSdkDirectory(targetDir: Path = configuredSdkDir() ?: defaultSdkDir()): Path {
         Files.createDirectories(targetDir)
         val anchors = linkedMapOf<String, Class<*>>(
             "algorithm-api" to ModifierAlgorithmPlugin::class.java,
             "format-model" to RigIR::class.java,
+            "format-eval" to io.github.psd2live.format.eval.P2lRuntime::class.java,
             "format-compile" to io.github.psd2live.format.compile.RigIrBinary::class.java,
             "algorithm-worker" to AlgorithmWorker::class.java,
             "kotlinx-serialization-json" to Json::class.java,
@@ -207,9 +210,9 @@ internal object PluginDevContracts {
             }
         }
 
-        // Also sweep java.class.path for format-compile or kotlinx-serialization jars if not yet staged.
+        // Also sweep java.class.path for format-eval, format-compile or kotlinx-serialization jars if not yet staged.
         val cpEntries = classpathEntries(System.getProperty("java.class.path").orEmpty())
-        val extraPrefixes = listOf("algorithm-api", "algorithm-worker", "format-model", "format-compile", "kotlinx-serialization-")
+        val extraPrefixes = listOf("algorithm-api", "algorithm-worker", "format-model", "format-eval", "format-compile", "kotlinx-serialization-")
         for (entry in cpEntries) {
             val pathStr = entry.toString().replace('\\', '/')
             if (Files.isRegularFile(entry) && entry.fileName.toString().endsWith(".jar")) {
@@ -218,6 +221,9 @@ internal object PluginDevContracts {
                     val dest = targetDir.resolve(fileName)
                     if (!Files.exists(dest)) Files.copy(entry, dest, StandardCopyOption.REPLACE_EXISTING)
                 }
+            } else if (Files.isDirectory(entry) && pathStr.contains("/format-eval/")) {
+                val dest = targetDir.resolve("format-eval.jar")
+                if (!Files.exists(dest)) packageClassesDirToJar(entry, dest)
             } else if (Files.isDirectory(entry) && pathStr.contains("/format-compile/")) {
                 val dest = targetDir.resolve("format-compile.jar")
                 if (!Files.exists(dest)) packageClassesDirToJar(entry, dest)
@@ -318,7 +324,11 @@ internal object PluginDevContracts {
         return emptyList<String>() to "missing"
     }
 
-    fun describe(includeExample: Boolean = true, sdkDir: Path = configuredSdkDir() ?: defaultSdkDir()): JsonObject = buildJsonObject {
+    fun describe(
+        includeExample: Boolean = true,
+        sdkDir: Path = configuredSdkDir() ?: defaultSdkDir(),
+        stageSdkIfMissing: Boolean = true,
+    ): JsonObject = buildJsonObject {
         put("host_api_version", HOST_API_VERSION)
         putJsonObject("protocol") {
             put("min", HOST_PROTOCOL_MIN)
@@ -352,7 +362,7 @@ internal object PluginDevContracts {
                 put("version_property", "psd2live.pluginVersion")
             })
         }
-        put("environment", environmentCheck(sdkDir = sdkDir, stageSdkIfMissing = false).toJson())
+        put("environment", environmentCheck(sdkDir = sdkDir, stageSdkIfMissing = stageSdkIfMissing).toJson())
         if (includeExample) {
             put("minimal_example", minimalExample())
         }

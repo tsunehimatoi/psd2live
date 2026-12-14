@@ -43,8 +43,8 @@
 패키지 루트에 `plugin.json`이 반드시 존재해야 합니다.
 
 - **식별자 및 모드**: `protocol`(`1` 또는 `2`), `id`, `version`(SemVer), `name`, 선택 `runtimeMode`(`jvm-inprocess-v1` / `wasm-inprocess-v1` / `external-service-v1`), `wasmModule`(다수 `.wasm` 포함 시 지정).
-- **내장 정책 및 외부 아티팩트**: 선택 `embedPolicy`(기본 `embed-if-lightweight`, 대형 플러그인은 `external-only`) 및 `externalArtifacts`(`artifactId`, `sha256`, `sourceRef`, `sizeBytes`, `kind`).
-- **실행 명령(`commands`)**: 외부 프로세스 모드에서 플랫폼 키(`windows-x86_64`, `linux-x86_64`, `macos-arm64` 등) 또는 공용 `jvm` 인자 배열을 선언하며 셸을 거치지 않고 직접 실행합니다.
+- **내장 정책 및 외부 아티팩트**: 선택 `embedPolicy`(`auto`(기본, 10 MB 이하 자동 내장), `embed`, 대형 플러그인용 `external-only`) 및 `externalArtifacts`(`artifactId`, `sha256`, `sourceRef`, `sizeBytes`, `kind`).
+- **실행 명령(`commands`)**: 외부 프로세스 모드에서 플랫폼 키(`windows-x86_64`, `linux-x86_64`, `macos-aarch64` 등) 또는 공용 `jvm` / `python` 인자 배열을 선언하며 `$JAVA` 및 `$PYTHON` 호스트 인터프리터 토큰을 지원하고 셸을 거치지 않고 직접 실행합니다.
 - **파일 무결성(`files`)**: 모든 페이로드의 상대 경로와 SHA-256. 경로 이탈, 심볼릭 링크, 미등록 파일은 거부합니다.
 - **알고리즘 선언(`algorithms`)**:
   - `type`은 `<패키지ID>/`로 시작; 선택 `aliases` 및 정수 `version`.
@@ -57,7 +57,7 @@
 
 ## 4. 패키징 정책 및 전역 공용 리소스 풀
 
-- **경량 내장(`embed-if-lightweight`)**: 10 MB 이하 비내장 플러그인은 v3 저장 시 `plugins/<sha256>.p2lplugin`으로 중복 제거 저장되며 필요 시 지연 읽기하고 GC에서 미참조 블롭을 정리합니다([프로젝트 형식 v3](PROJECT_FORMAT.md#경량-내장-플러그인과-외부-전용-대형-플러그인)).
+- **경량 내장(매니페스트 `auto` / `embed`, v3 아카이브 정책 `embed-if-lightweight`에 매핑)**: 10 MB 이하 비내장 플러그인은 v3 저장 시 `plugins/<sha256>.p2lplugin`으로 중복 제거 저장되며 필요 시 지연 읽기하고 GC에서 미참조 블롭을 정리합니다([프로젝트 형식 v3](PROJECT_FORMAT.md#경량-내장-플러그인과-외부-전용-대형-플러그인)).
 - **외부 전용 대형 플러그인(`external-only`)**: AI 가중치, ONNX 모델, Python/CUDA 런타임은 `.psd2live`에 포함하지 않고 선언적 `externalArtifacts`만 기록합니다.
 - **전역 공용 풀**:
   - `~/.psd2live/models/`: 공용 AI 모델, 가중치 및 체크포인트;

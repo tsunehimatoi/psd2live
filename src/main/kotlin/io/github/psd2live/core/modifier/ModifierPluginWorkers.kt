@@ -55,13 +55,67 @@ internal object ModifierPluginWorkers {
         return cacheRoot.resolve("$key.aot")
     }
 
-    internal fun launchCommand(entry: InstalledModifierPlugin, runtimeDir: Path): List<String> {
-        val args = entry.manifest.commands[ModifierPluginStore.platform] ?: entry.manifest.commands.getValue("jvm")
+    internal fun resolvePythonExecutable(
+        targetPlatform: String = ModifierPluginStore.platform,
+        explicitBin: String? = System.getProperty("psd2live.pythonBin")?.takeIf(String::isNotBlank)
+            ?: System.getenv("PSD2LIVE_PYTHON")?.takeIf(String::isNotBlank)
+            ?: System.getenv("PSD2LIVE_PYTHON_BIN")?.takeIf(String::isNotBlank),
+        pathEnv: String = System.getenv("PATH").orEmpty(),
+        pathSeparator: String = java.io.File.pathSeparator,
+    ): String {
+        if (!explicitBin.isNullOrBlank()) return explicitBin.trim()
+        val isWindows = targetPlatform.startsWith("windows")
+        val candidates = if (isWindows) listOf("python.exe", "python3.exe") else listOf("python3", "python")
+        var fallbackWindowsApps: String? = null
+        for (dir in pathEnv.split(pathSeparator)) {
+            if (dir.isBlank()) continue
+            val dirPath = runCatching { Path.of(dir) }.getOrNull() ?: continue
+            val isWindowsApps = isWindows && dir.replace('/', '\\').contains("\\WindowsApps", ignoreCase = true)
+            for (name in candidates) {
+                val candidate = dirPath.resolve(name)
+                if (Files.isRegularFile(candidate) && (isWindows || Files.isExecutable(candidate))) {
+                    if (isWindowsApps) {
+                        if (fallbackWindowsApps == null) fallbackWindowsApps = candidate.toAbsolutePath().toString()
+                    } else {
+                        return candidate.toAbsolutePath().toString()
+                    }
+                }
+            }
+        }
+        if (!isWindows) {
+            for (standard in listOf("/usr/bin/python3", "/usr/local/bin/python3", "/opt/homebrew/bin/python3")) {
+                val candidate = Path.of(standard)
+                if (Files.isRegularFile(candidate) && Files.isExecutable(candidate)) {
+                    return candidate.toString()
+                }
+            }
+        }
+        return fallbackWindowsApps ?: if (isWindows) "python.exe" else "python3"
+    }
+
+    internal fun copyRuntimeFile(source: Path, target: Path) {
+        Files.createDirectories(target.parent)
+        Files.copy(source, target)
+        if (Files.isExecutable(source)) {
+            target.toFile().setExecutable(true, true)
+        }
+    }
+
+    internal fun launchCommand(
+        entry: InstalledModifierPlugin,
+        runtimeDir: Path,
+        targetPlatform: String = ModifierPluginStore.platform,
+        pythonExecutable: () -> String = { resolvePythonExecutable(targetPlatform) },
+    ): List<String> {
+        val args = requireNotNull(ModifierPluginStore.resolvePlatformCommand(entry.manifest, targetPlatform)) {
+            "Plugin has no runtime command for $targetPlatform, jvm, or python"
+        }
         val isJava = args.firstOrNull() == "\$JAVA"
         val jarFlag = if (isJava) args.indexOf("-jar") else -1
         val resolved = args.mapIndexed { index, value ->
             when {
-                value == "\$JAVA" -> Path.of(System.getProperty("java.home"), "bin", if (ModifierPluginStore.platform.startsWith("windows")) "java.exe" else "java").toString()
+                value == "\$JAVA" -> Path.of(System.getProperty("java.home"), "bin", if (targetPlatform.startsWith("windows")) "java.exe" else "java").toString()
+                value == "\$PYTHON" -> pythonExecutable()
                 // Windows Java can lose characters in an absolute -jar argument. The child already runs in runtimeDir.
                 jarFlag >= 0 && index == jarFlag + 1 && value in entry.manifest.files -> "./$value"
                 value in entry.manifest.files -> runtimeDir.resolve(value).toString()
@@ -86,10 +140,13 @@ internal object ModifierPluginWorkers {
 
     private fun workerKey(store: ModifierPluginStore, entry: InstalledModifierPlugin, executionGeneration: Long = 0L,
                           extraEnvironment: Map<String, String> = emptyMap()): WorkerKey {
-        val raw = entry.manifest.commands[ModifierPluginStore.platform] ?: entry.manifest.commands.getValue("jvm")
+        val raw = requireNotNull(ModifierPluginStore.resolvePlatformCommand(entry.manifest)) {
+            "Plugin has no runtime command for ${ModifierPluginStore.platform}, jvm, or python"
+        }
         val normalized = raw.mapIndexed { index, value ->
             when {
                 value == "\$JAVA" -> "\$JAVA"
+                value == "\$PYTHON" -> "\$PYTHON"
                 value in entry.manifest.files -> "file:$value:${entry.manifest.files.getValue(value)}"
                 index == 0 -> ModifierPluginStore.inside(entry.directory, value).toString()
                 else -> value
@@ -338,8 +395,7 @@ internal object ModifierPluginWorkers {
                         val source = ModifierPluginStore.inside(sourceRoot, relative)
                         val target = targetRoot.resolve(relative).normalize()
                         require(target.startsWith(targetRoot))
-                        Files.createDirectories(target.parent)
-                        Files.copy(source, target)
+                        copyRuntimeFile(source, target)
                     }
                 }
                 copyFiles(launchEntry.directory, dir, launchEntry.manifest.files)
@@ -363,10 +419,15 @@ internal object ModifierPluginWorkers {
                 }
             }
         } catch (failure: Exception) { resourceFiles.close(); throw failure }
+        private val isPythonCommand = ModifierPluginStore.resolvePlatformCommand(launchEntry.manifest)?.firstOrNull() == "\$PYTHON"
         private val command = launchCommand(launchEntry, runtimeDir)
         private val process = try { ProcessBuilder(command).directory(runtimeDir.toFile()).apply {
             environment()["PSD2LIVE_PLUGIN_RESOURCES"] = resources.toString()
             environment()["PSD2LIVE_PLUGIN_PROTOCOL"] = protocol.toString()
+            if (isPythonCommand) {
+                environment().putIfAbsent("PYTHONUNBUFFERED", "1")
+                environment().putIfAbsent("PYTHONUTF8", "1")
+            }
             if (resolvedDeps.isNotEmpty()) {
                 environment()["PSD2LIVE_PLUGIN_DEPS"] = runtimeDir.resolve("deps.json").toString()
             }

@@ -43,8 +43,8 @@ The host exposes read-only source artwork metadata through a frozen pure-data vi
 The package root must contain `plugin.json`:
 
 - **Identity and mode**: `protocol` (`1` or `2`), `id`, `version` (SemVer), `name`, optional `runtimeMode` (`jvm-inprocess-v1` / `wasm-inprocess-v1` / `external-service-v1`), and `wasmModule` (required when a WASM package contains multiple `.wasm` files).
-- **Embedding and external artifacts**: Optional `embedPolicy` (default `embed-if-lightweight`; heavy plugins declare `external-only`) and `externalArtifacts` (`artifactId`, `sha256`, `sourceRef`, `sizeBytes`, `kind`).
-- **Launch commands (`commands`)**: For external-process plugins, platform-keyed argument arrays (e.g., `windows-x86_64`, `linux-x86_64`, `macos-arm64`) or generic `jvm`, executed directly without a shell.
+- **Embedding and external artifacts**: Optional `embedPolicy` (`auto` by default, embedding when `<= 10 MB`; `embed`; or `external-only` for heavy plugins) and `externalArtifacts` (`artifactId`, `sha256`, `sourceRef`, `sizeBytes`, `kind`).
+- **Launch commands (`commands`)**: For external-process plugins, platform-keyed argument arrays (e.g., `windows-x86_64`, `linux-x86_64`, `macos-aarch64`) or generic `jvm` / `python`, supporting the `$JAVA` and `$PYTHON` host interpreter tokens, executed directly without a shell.
 - **File integrity (`files`)**: Relative paths and SHA-256 digests of all payload files; path traversal, symlinks, and unlisted files are rejected.
 - **Algorithm declarations (`algorithms`)**:
   - `type` must start with `<packageId>/`; optional `aliases` and integer `version`.
@@ -57,7 +57,7 @@ The package root must contain `plugin.json`:
 
 ## 4. Packaging Policy and Global Shared Resource Pools
 
-- **Lightweight embedding (`embed-if-lightweight`)**: Non-builtin plugins `<= 10 MB` are deduplicated into `plugins/<sha256>.p2lplugin` when saving v3 projects, read lazily on demand, and pruned by GC when unreferenced (see [Project Format v3](PROJECT_FORMAT.md#embedded-lightweight-plugins-vs-external-only-heavy-plugins)).
+- **Lightweight embedding (manifest `auto` / `embed`, mapped to v3 archive policy `embed-if-lightweight`)**: Non-builtin plugins `<= 10 MB` are deduplicated into `plugins/<sha256>.p2lplugin` when saving v3 projects, read lazily on demand, and pruned by GC when unreferenced (see [Project Format v3](PROJECT_FORMAT.md#embedded-lightweight-plugins-vs-external-only-heavy-plugins)).
 - **Heavy external-only plugins (`external-only`)**: AI weights, ONNX models, and Python/CUDA runtimes are never bundled into `.psd2live`; only declarative `externalArtifacts` metadata is recorded.
 - **Global shared pools**:
   - `~/.psd2live/models/`: shared AI models, weights, and checkpoints;

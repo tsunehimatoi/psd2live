@@ -1,5 +1,6 @@
 package io.github.psd2live.core.modifier
 
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -46,12 +47,143 @@ class PluginDevScaffoldAndBuildTest {
         assertTrue(env.sdkJars.any { it.contains("algorithm-api") })
         assertTrue(env.sdkJars.any { it.contains("algorithm-worker") })
         assertTrue(env.sdkJars.any { it.contains("format-model") })
+        assertTrue(env.sdkJars.any { it.contains("format-eval") })
 
         val contract = PluginDevContracts.describe(includeExample = true, sdkDir = sdkDir)
         assertEquals(PluginDevContracts.HOST_API_VERSION, contract["host_api_version"]?.jsonPrimitive?.content)
         assertTrue(contract["targets"]!!.jsonArray.any { it.jsonPrimitive.content == "mesh" })
         assertTrue(contract["config_schema_keywords"]!!.jsonArray.any { it.jsonPrimitive.content == "minimum" })
         assertNotNull(contract["minimal_example"]?.jsonObject?.get("worker_source"))
+    }
+
+    @Test
+    fun `describe auto-stages SDK on fresh directory without false env_sdk_missing`() {
+        val freshSdkDir = tempDir.resolve("fresh-sdk")
+        assertFalse(Files.exists(freshSdkDir))
+
+        val contract = PluginDevContracts.describe(includeExample = false, sdkDir = freshSdkDir)
+        val env = contract["environment"]!!.jsonObject
+        assertTrue(env["sdk_ready"]!!.jsonPrimitive.boolean, "Expected describe() to stage SDK into $freshSdkDir, env=$env")
+        val sdkJars = env["sdk_jars"]!!.jsonArray.map { it.jsonPrimitive.content }
+        assertTrue(sdkJars.any { it.contains("algorithm-api") })
+        assertTrue(sdkJars.any { it.contains("algorithm-worker") })
+        assertTrue(sdkJars.any { it.contains("format-model") })
+        assertTrue(sdkJars.any { it.contains("format-eval") })
+        val missing = env["missing"]!!.jsonArray.map { it.jsonPrimitive.content }
+        assertFalse("psd2live_sdk" in missing)
+        val diagnosticCodes = env["diagnostics"]!!.jsonArray.map { it.jsonObject["code"]!!.jsonPrimitive.content }
+        assertFalse("env_sdk_missing" in diagnosticCodes)
+    }
+
+    @Test
+    fun `gradle child process inherits host JAVA_HOME and TLS truststore properties`() {
+        val baseCmd = listOf("gradlew", "pluginPackage", "--no-daemon")
+        val hostProps = mapOf(
+            "javax.net.ssl.trustStore" to "/etc/ssl/corp certs/cacerts",
+            "javax.net.ssl.trustStoreType" to "PKCS12",
+            "javax.net.ssl.trustStorePassword" to "changeit",
+            "javax.net.ssl.trustStoreProvider" to "SUN",
+        )
+        val (effectiveCmd, envOverrides) = PluginDevBuilder.buildGradleProcessLaunch(
+            command = baseCmd,
+            hostJavaHome = "/opt/jdk-25",
+            hostSystemProperty = { hostProps[it] },
+            existingEnv = mapOf("GRADLE_OPTS" to "-Xmx512m"),
+        )
+
+        assertEquals("/opt/jdk-25", envOverrides["JAVA_HOME"])
+        val gradleOpts = envOverrides["GRADLE_OPTS"] ?: ""
+        assertTrue(gradleOpts.startsWith("-Xmx512m "), "Expected existing GRADLE_OPTS preserved: $gradleOpts")
+        assertTrue(gradleOpts.contains("\"-Djavax.net.ssl.trustStore=/etc/ssl/corp certs/cacerts\""), gradleOpts)
+        assertTrue(gradleOpts.contains("-Djavax.net.ssl.trustStoreType=PKCS12"), gradleOpts)
+        assertTrue(gradleOpts.contains("-Djavax.net.ssl.trustStorePassword=changeit"), gradleOpts)
+        assertTrue(gradleOpts.contains("-Djavax.net.ssl.trustStoreProvider=SUN"), gradleOpts)
+
+        assertTrue("-Djavax.net.ssl.trustStore=/etc/ssl/corp certs/cacerts" in effectiveCmd)
+        assertTrue("-Djavax.net.ssl.trustStoreType=PKCS12" in effectiveCmd)
+        assertTrue("-Djavax.net.ssl.trustStorePassword=changeit" in effectiveCmd)
+        assertTrue("-Djavax.net.ssl.trustStoreProvider=SUN" in effectiveCmd)
+    }
+
+    @Test
+    fun `runtime file copy preserves executable bit`() {
+        val src = tempDir.resolve("src-worker")
+        Files.writeString(src, "#!/usr/bin/env python3\nprint('ok')\n")
+        src.toFile().setExecutable(true, true)
+
+        val dst = tempDir.resolve("runtime").resolve("bin").resolve("worker")
+        ModifierPluginWorkers.copyRuntimeFile(src, dst)
+
+        assertTrue(Files.isRegularFile(dst))
+        if (Files.isExecutable(src)) {
+            assertTrue(Files.isExecutable(dst), "Expected copied runtime file to preserve executable bit")
+        }
+    }
+
+    @Test
+    fun `python interpreter token is validated and resolved across platforms`() {
+        val pkgDir = tempDir.resolve("py-plugin").also { Files.createDirectories(it) }
+        val workerPy = pkgDir.resolve("worker.py")
+        val sdkPy = pkgDir.resolve("psd2live_plugin.py")
+        Files.writeString(workerPy, "import psd2live_plugin\n")
+        Files.writeString(sdkPy, "# sdk\n")
+
+        val filesMap = mapOf(
+            "worker.py" to ModifierPluginStore.hash(workerPy),
+            "psd2live_plugin.py" to ModifierPluginStore.hash(sdkPy),
+        )
+        val manifest = ModifierPluginManifest(
+            protocol = 2,
+            id = "custom.pyfx",
+            version = "1.0.0",
+            name = "Python FX",
+            commands = mapOf("python" to listOf("\$PYTHON", "-u", "worker.py")),
+            files = filesMap,
+            algorithms = listOf(
+                ModifierPluginAlgorithm(
+                    type = "custom.pyfx/op",
+                    version = 1,
+                    name = "Py Op",
+                    category = "plugins",
+                    targets = setOf("mesh"),
+                    reads = setOf("mesh"),
+                    writes = setOf("mesh"),
+                    composableKinds = setOf("mesh"),
+                    configSchema = kotlinx.serialization.json.buildJsonObject { },
+                    defaults = kotlinx.serialization.json.buildJsonObject { },
+                )
+            ),
+        )
+        val codec = kotlinx.serialization.json.Json { encodeDefaults = true }
+        Files.writeString(pkgDir.resolve("plugin.json"), codec.encodeToString(ModifierPluginManifest.serializer(), manifest))
+
+        val installed = ModifierPluginStore.inspectPackageDirectory(pkgDir)
+        assertEquals("custom.pyfx", installed.manifest.id)
+        val validated = PluginDevBuilder.validateStagedPackage(pkgDir)
+        assertEquals("custom.pyfx", validated.id)
+
+        val runtimeDir = tempDir.resolve("py-runtime")
+        val launch = ModifierPluginWorkers.launchCommand(
+            entry = installed,
+            runtimeDir = runtimeDir,
+            targetPlatform = "linux-x86_64",
+            pythonExecutable = { "/usr/bin/python3" },
+        )
+        assertEquals(listOf("/usr/bin/python3", "-u", runtimeDir.resolve("worker.py").toString()), launch)
+
+        // Reject inline code execution or unpackaged script paths
+        assertThrows(IllegalArgumentException::class.java) {
+            ModifierPluginStore.validateCommandEntrypoint(listOf("\$PYTHON", "-c", "print(1)"), filesMap)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ModifierPluginStore.validateCommandEntrypoint(listOf("\$PYTHON", "missing.py"), filesMap)
+        }
+
+        // Verify explicit override resolution
+        assertEquals(
+            "/custom/venv/bin/python",
+            ModifierPluginWorkers.resolvePythonExecutable(targetPlatform = "linux-x86_64", explicitBin = "/custom/venv/bin/python"),
+        )
     }
 
     @Test

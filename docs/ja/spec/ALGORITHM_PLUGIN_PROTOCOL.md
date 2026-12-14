@@ -43,8 +43,8 @@
 パッケージルートに `plugin.json` が必須です。
 
 - **識別子とモード**：`protocol`（`1` または `2`）、`id`、`version`（SemVer）、`name`、任意 `runtimeMode`（`jvm-inprocess-v1` / `wasm-inprocess-v1` / `external-service-v1`）、`wasmModule`（複数 `.wasm` を含む場合に指定）。
-- **埋め込みと外部アーティファクト**：任意 `embedPolicy`（既定 `embed-if-lightweight`、重型プラグインは `external-only`）および `externalArtifacts`（`artifactId`、`sha256`、`sourceRef`、`sizeBytes`、`kind`）。
-- **起動コマンド（`commands`）**：外部プロセス向けにプラットフォームキー（`windows-x86_64`、`linux-x86_64`、`macos-arm64` 等）または汎用 `jvm` の引数配列を宣言し、シェルを介さず直接実行します。
+- **埋め込みと外部アーティファクト**：任意 `embedPolicy`（`auto`（既定、10 MB 以下で自動埋め込み）、`embed`、重型プラグイン用の `external-only`）および `externalArtifacts`（`artifactId`、`sha256`、`sourceRef`、`sizeBytes`、`kind`）。
+- **起動コマンド（`commands`）**：外部プロセス向けにプラットフォームキー（`windows-x86_64`、`linux-x86_64`、`macos-aarch64` 等）または汎用 `jvm` / `python` の引数配列を宣言し、`$JAVA`・`$PYTHON` ホストインタプリタトークンに対応、シェルを介さず直接実行します。
 - **ファイル完全性（`files`）**：全ペイロードの相対パスと SHA-256。パストラバーサル、シンボリックリンク、未記載ファイルは拒否されます。
 - **アルゴリズム宣言（`algorithms`）**：
   - `type` は `<パッケージID>/` で開始。任意で `aliases` と整数 `version`。
@@ -57,7 +57,7 @@
 
 ## 4. パッケージング方針とグローバル共有リソースプール
 
-- **軽量埋め込み（`embed-if-lightweight`）**：10 MB 以下の非組み込みプラグインは v3 保存時に `plugins/<sha256>.p2lplugin` へ重複排除格納され、必要時のみ遅延読み込みし、GC で未参照ブロブを整理します（[プロジェクト形式 v3](PROJECT_FORMAT.md#軽量埋め込みプラグインと外部専用重型プラグイン)）。
+- **軽量埋め込み（マニフェスト `auto` / `embed`、v3 アーカイブ方針 `embed-if-lightweight` に対応）**：10 MB 以下の非組み込みプラグインは v3 保存時に `plugins/<sha256>.p2lplugin` へ重複排除格納され、必要時のみ遅延読み込みし、GC で未参照ブロブを整理します（[プロジェクト形式 v3](PROJECT_FORMAT.md#軽量埋め込みプラグインと外部専用重型プラグイン)）。
 - **外部専用重型プラグイン（`external-only`）**：AI 重み、ONNX モデル、Python/CUDA 環境は `.psd2live` に同梱せず、宣言的 `externalArtifacts` のみ記録します。
 - **グローバル共有プール**：
   - `~/.psd2live/models/`：AI モデル・重み・チェックポイント；
