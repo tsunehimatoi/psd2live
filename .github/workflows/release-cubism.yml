@@ -396,7 +396,7 @@ jobs:
           # windows-11-arm runs x86 ISCC under emulation and can occasionally hit Gradle concurrent-job timeouts;
           # cap workers, disable ephemeral config cache, and allow one clean retry.
           for ($attempt = 1; $attempt -le 2; $attempt++) {
-            & .\gradlew.bat packageDistributionForCurrentOS headlessPortable -Ppsd2live.releaseOptimize=true --no-daemon --no-configuration-cache --max-workers=2 --stacktrace
+            & .\gradlew.bat packageDistributionForCurrentOS headlessPortable "-Ppsd2live.releaseOptimize=true" --no-daemon --no-configuration-cache --max-workers=2 --stacktrace
             if ($LASTEXITCODE -eq 0) { break }
             if ($attempt -eq 2) { throw "Windows ARM64 packaging failed after 2 attempts (exit $LASTEXITCODE)" }
             Write-Warning "Windows ARM64 packaging attempt $attempt failed; retrying..."
