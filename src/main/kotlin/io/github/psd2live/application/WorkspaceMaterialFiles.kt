@@ -152,7 +152,11 @@ internal object WorkspaceMaterialFiles {
     }
 
     private fun fallbackDecode(bytes: ByteArray, name: String): LayerRaster {
-        stbDecode(bytes, name)?.let { return it }
+        try {
+            stbDecode(bytes, name)?.let { return it }
+        } catch (_: LinkageError) {
+            // LWJGL is omitted in headless distributions; fall through to ImageIO/WebP.
+        }
         webpDecode(bytes, name)?.let { return it }
         throw IllegalArgumentException("Unsupported image: $name")
     }

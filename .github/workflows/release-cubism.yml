@@ -295,6 +295,18 @@ jobs:
           if ($jars.Count -ne 1) { throw "Expected one packaged PSD2Live JAR, found $($jars.Count)" }
           python -c "import sys,zipfile; names=zipfile.ZipFile(sys.argv[1]).namelist(); assert 'cubism/windows-x86_64/live2d_renderer.dll' in names" $jars[0].FullName
 
+      - name: Package headless portable (Windows x64)
+        shell: cmd
+        run: |
+          gradlew.bat headlessPortable -Ppsd2live.includeCubism=true -Ppsd2live.releaseOptimize=true --no-daemon
+
+      - name: Collect Windows headless artifact
+        shell: pwsh
+        run: |
+          $zip = "build/distributions/PSD2Live-$env:VERSION-windows-x64-headless.zip"
+          if (-not (Test-Path $zip)) { throw "Missing headless bundle: $zip" }
+          Copy-Item $zip "dist-artifacts/" -Force
+
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -344,6 +356,18 @@ jobs:
       - name: Collect Windows ARM64 artifacts
         shell: pwsh
         run: ./.github/scripts/collect-windows-artifacts.ps1 -Version $env:VERSION -Suffix "" -Arch arm64
+
+      - name: Package headless portable (Windows ARM64)
+        shell: cmd
+        run: |
+          gradlew.bat headlessPortable -Ppsd2live.releaseOptimize=true --no-daemon
+
+      - name: Collect Windows ARM64 headless artifact
+        shell: pwsh
+        run: |
+          $zip = "build/distributions/PSD2Live-$env:VERSION-windows-arm64-headless.zip"
+          if (-not (Test-Path $zip)) { throw "Missing headless bundle: $zip" }
+          Copy-Item $zip "dist-artifacts/" -Force
 
       - name: Upload Windows ARM64 artifacts
         uses: actions/upload-artifact@v4
@@ -535,6 +559,28 @@ jobs:
           # Example if re-enabled later:
           # xvfb-run -a timeout 15s ./gradlew run -Ppsd2live.includeCubism=true || true
 
+      - name: Package headless portable (Linux ${{ matrix.asset_arch }})
+        run: ./gradlew headlessPortable -Ppsd2live.includeCubism=true -Ppsd2live.releaseOptimize=true --no-daemon
+
+      - name: Package cross-platform headless fat JAR
+        if: matrix.arch == 'amd64' && needs.prepare.outputs.refresh_cubism != 'true'
+        run: ./gradlew headlessFatJar -Ppsd2live.releaseOptimize=true --no-daemon
+
+      - name: Collect Linux headless artifacts
+        run: |
+          set -euo pipefail
+          OUT=dist-artifacts
+          mkdir -p "$OUT"
+          HEADLESS="build/distributions/PSD2Live-${VERSION}-linux-${{ matrix.asset_arch }}-headless.tar.gz"
+          test -s "$HEADLESS"
+          cp "$HEADLESS" "$OUT/"
+          if [[ "${{ matrix.arch }}" == "amd64" && "${{ needs.prepare.outputs.refresh_cubism }}" != "true" ]]; then
+            FAT="build/distributions/PSD2Live-${VERSION}-headless.jar"
+            test -s "$FAT"
+            cp "$FAT" "$OUT/"
+          fi
+          ls -la "$OUT"
+
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -568,19 +614,26 @@ jobs:
           architecture: ${{ matrix.arch }}
           run-tests: 'false'
           release-optimize: 'true'
-      - name: Collect macOS artifact
+      - name: Package headless portable (macOS ${{ matrix.arch }})
+        shell: bash
+        run: ./gradlew headlessPortable -Ppsd2live.releaseOptimize=true --no-daemon
+      - name: Collect macOS artifacts
         shell: bash
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
           ARCH: ${{ matrix.arch }}
           DMG: ${{ steps.package.outputs.dmg }}
         run: |
+          set -euo pipefail
           mkdir -p dist-artifacts
           cp "$DMG" "dist-artifacts/PSD2Live-${VERSION}-macos-${ARCH}.dmg"
+          HEADLESS="build/distributions/PSD2Live-${VERSION}-macos-${ARCH}-headless.tar.gz"
+          test -s "$HEADLESS"
+          cp "$HEADLESS" "dist-artifacts/"
       - uses: actions/upload-artifact@v4
         with:
           name: macos-${{ matrix.arch }}
-          path: dist-artifacts/*.dmg
+          path: dist-artifacts/*
           retention-days: 14
           if-no-files-found: error
 

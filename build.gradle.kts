@@ -1010,3 +1010,239 @@ tasks.register<Jar>("buildPluginExample") {
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     exclude("META-INF/*.SF", "META-INF/*.RSA", "META-INF/*.DSA")
 }
+
+// ---------------------------------------------------------------------------
+// Headless CLI / MCP distribution (no Compose, Skiko, LWJGL, or desktop UI)
+// ---------------------------------------------------------------------------
+fun Configuration.excludeDesktopUiDeps() {
+	exclude(group = "org.jetbrains.compose")
+	exclude(group = "org.jetbrains.compose.runtime")
+	exclude(group = "org.jetbrains.compose.foundation")
+	exclude(group = "org.jetbrains.compose.ui")
+	exclude(group = "org.jetbrains.compose.material")
+	exclude(group = "org.jetbrains.compose.material3")
+	exclude(group = "org.jetbrains.compose.animation")
+	exclude(group = "org.jetbrains.compose.desktop")
+	exclude(group = "org.jetbrains.skiko")
+	exclude(group = "org.lwjgl")
+	exclude(group = "org.jetbrains.runtime", module = "jbr-api")
+	exclude(group = "org.jetbrains.kotlinx", module = "kotlinx-coroutines-swing")
+	exclude(group = "androidx.compose.runtime")
+	exclude(group = "androidx.compose.ui")
+	exclude(group = "androidx.compose.foundation")
+	exclude(group = "androidx.collection")
+	exclude(group = "androidx.annotation")
+	exclude(group = "androidx.lifecycle")
+}
+
+fun Configuration.configureHeadlessRuntime(keepOnlyHostNatives: Boolean) {
+	extendsFrom(configurations.runtimeClasspath.get())
+	isCanBeConsumed = false
+	isCanBeResolved = true
+	attributes {
+		attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage::class.java, Usage.JAVA_RUNTIME))
+		attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category::class.java, Category.LIBRARY))
+		attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements::class.java, LibraryElements.JAR))
+		attribute(TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE, objects.named(TargetJvmEnvironment::class.java, TargetJvmEnvironment.STANDARD_JVM))
+		attribute(hostNativesOnly, keepOnlyHostNatives)
+	}
+	excludeDesktopUiDeps()
+}
+
+val headlessFatRuntime = configurations.create("headlessFatRuntime") {
+	configureHeadlessRuntime(keepOnlyHostNatives = false)
+}
+
+val headlessHostRuntime = configurations.create("headlessHostRuntime") {
+	configureHeadlessRuntime(keepOnlyHostNatives = true)
+}
+
+abstract class BuildHeadlessFatJar : DefaultTask() {
+	@get:InputFile
+	abstract val appJar: RegularFileProperty
+
+	@get:InputFiles
+	@get:Classpath
+	abstract val dependencyJars: ConfigurableFileCollection
+
+	@get:OutputFile
+	abstract val outputJar: RegularFileProperty
+
+	@TaskAction
+	fun buildJar() {
+		val outFile = outputJar.get().asFile
+		outFile.parentFile.mkdirs()
+		val manifest = Manifest().apply {
+			mainAttributes[Attributes.Name.MANIFEST_VERSION] = "1.0"
+			mainAttributes[Attributes.Name.MAIN_CLASS] = "io.github.psd2live.HeadlessMainKt"
+			mainAttributes[Attributes.Name("Enable-Native-Access")] = "ALL-UNNAMED"
+		}
+		val excludedPrefixes = listOf(
+			"io/github/psd2live/ui/",
+			"io/github/psd2live/render/",
+			"io/github/psd2live/MainKt",
+			"io/github/psd2live/ExitWatchdog",
+			"io/github/psd2live/FreezeWatchdog",
+			"io/github/psd2live/application/RenderPreviewBridge",
+			"icons/",
+		)
+		val services = LinkedHashMap<String, LinkedHashSet<String>>()
+		val written = HashSet<String>()
+		val allJars = listOf(appJar.get().asFile) + dependencyJars.files.sortedBy { it.name }
+
+		JarOutputStream(outFile.outputStream().buffered(), manifest).use { jos ->
+			for (jarFile in allJars) {
+				if (!jarFile.isFile || !jarFile.name.endsWith(".jar")) continue
+				val isApp = jarFile == appJar.get().asFile
+				ZipFile(jarFile).use { zip ->
+					val entries = zip.entries()
+					while (entries.hasMoreElements()) {
+						val entry = entries.nextElement()
+						val name = entry.name
+						if (entry.isDirectory) continue
+						if (name == "META-INF/MANIFEST.MF" || name == "module-info.class" || name.endsWith("/module-info.class")) continue
+						if (name.startsWith("META-INF/") && (name.endsWith(".SF") || name.endsWith(".DSA") || name.endsWith(".RSA"))) continue
+						if (isApp && excludedPrefixes.any { name.startsWith(it) }) continue
+						if (name.startsWith("META-INF/services/")) {
+							val lines = zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).readLines()
+								.map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }
+							if (lines.isNotEmpty()) {
+								services.getOrPut(name) { LinkedHashSet() }.addAll(lines)
+							}
+							continue
+						}
+						if (!written.add(name)) continue
+						val outEntry = JarEntry(name).apply { time = 0L }
+						jos.putNextEntry(outEntry)
+						zip.getInputStream(entry).use { it.copyTo(jos) }
+						jos.closeEntry()
+					}
+				}
+			}
+			for ((serviceName, providers) in services.toSortedMap()) {
+				val outEntry = JarEntry(serviceName).apply { time = 0L }
+				jos.putNextEntry(outEntry)
+				jos.write((providers.joinToString("\n") + "\n").toByteArray(Charsets.UTF_8))
+				jos.closeEntry()
+			}
+		}
+	}
+}
+
+val headlessFatJar = tasks.register<BuildHeadlessFatJar>("headlessFatJar") {
+	group = "distribution"
+	description = "Builds a cross-platform headless CLI/MCP fat JAR without Compose, Skiko, or LWJGL."
+	dependsOn(tasks.named("jar"))
+	appJar.set(tasks.named<Jar>("jar").flatMap { it.archiveFile })
+	dependencyJars.from(headlessFatRuntime)
+	outputJar.set(layout.buildDirectory.file("distributions/PSD2Live-${project.version}-headless.jar"))
+}
+
+val headlessHostJar = tasks.register<BuildHeadlessFatJar>("headlessHostJar") {
+	group = "distribution"
+	description = "Builds a host-native headless CLI/MCP JAR for portable bundling."
+	dependsOn(tasks.named("jar"))
+	appJar.set(tasks.named<Jar>("jar").flatMap { it.archiveFile })
+	dependencyJars.from(headlessHostRuntime)
+	outputJar.set(layout.buildDirectory.file("headless/psd2live-headless.jar"))
+}
+
+val headlessRuntime = tasks.register<Exec>("headlessRuntime") {
+	group = "distribution"
+	description = "Creates a minimal jlink JRE image for the headless CLI/MCP portable distribution."
+	val runtimeDir = layout.buildDirectory.dir("headless/runtime")
+	val jdkHome = javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(25)) }.map { it.metadata.installationPath }
+	val jlinkRel = if (hostOs == "windows") "bin/jlink.exe" else "bin/jlink"
+	outputs.dir(runtimeDir)
+	doFirst {
+		runtimeDir.get().asFile.deleteRecursively()
+		val jlink = jdkHome.get().file(jlinkRel).asFile.absolutePath
+		commandLine(
+			jlink,
+			"--add-modules",
+			"java.base,java.desktop,java.logging,java.management,java.net.http,java.prefs,java.xml,jdk.crypto.ec,jdk.unsupported",
+			"--strip-debug",
+			"--no-header-files",
+			"--no-man-pages",
+			"--compress=zip-6",
+			"--output",
+			runtimeDir.get().asFile.absolutePath,
+		)
+	}
+}
+
+val headlessStage = tasks.register("headlessStage") {
+	group = "distribution"
+	description = "Stages the headless portable directory (runtime, headless JAR, launcher scripts, mcp_proxy.py)."
+	dependsOn(headlessHostJar, headlessRuntime)
+	val stageDir = layout.buildDirectory.dir("headless/stage/PSD2Live-headless")
+	val jarFile = headlessHostJar.flatMap { it.outputJar }
+	val runtimeDir = layout.buildDirectory.dir("headless/runtime")
+	val proxyFile = layout.projectDirectory.file("tools/mcp_proxy.py")
+	inputs.file(jarFile)
+	inputs.dir(runtimeDir)
+	inputs.file(proxyFile)
+	outputs.dir(stageDir)
+	doLast {
+		val root = stageDir.get().asFile
+		root.deleteRecursively()
+		root.mkdirs()
+		runtimeDir.get().asFile.copyRecursively(root.resolve("runtime"), overwrite = true)
+		val appDir = root.resolve("app").apply { mkdirs() }
+		jarFile.get().asFile.copyTo(appDir.resolve("psd2live-headless.jar"), overwrite = true)
+		proxyFile.asFile.copyTo(root.resolve("mcp_proxy.py"), overwrite = true)
+		val binDir = root.resolve("bin").apply { mkdirs() }
+		val bat = binDir.resolve("psd2live-headless.bat")
+		bat.writeText(
+			"@echo off\r\n" +
+				"setlocal\r\n" +
+				"set \"DIR=%~dp0..\"\r\n" +
+				"\"%DIR%\\runtime\\bin\\java.exe\" -Djava.awt.headless=true --enable-native-access=ALL-UNNAMED -jar \"%DIR%\\app\\psd2live-headless.jar\" %*\r\n",
+			Charsets.UTF_8,
+		)
+		val sh = binDir.resolve("psd2live-headless")
+		sh.writeText(
+			"#!/usr/bin/env sh\n" +
+				"set -eu\n" +
+				"DIR=\"\$(CDPATH= cd -- \"\$(dirname -- \"\$0\")/..\" && pwd)\"\n" +
+				"exec \"\$DIR/runtime/bin/java\" -Djava.awt.headless=true --enable-native-access=ALL-UNNAMED -jar \"\$DIR/app/psd2live-headless.jar\" \"\$@\"\n",
+			Charsets.UTF_8,
+		)
+		sh.setExecutable(true, false)
+		// Ensure bundled java binaries remain executable on Unix.
+		root.resolve("runtime/bin").listFiles()?.forEach { it.setExecutable(true, false) }
+	}
+}
+
+val headlessPortable = if (hostOs == "windows") {
+	val arch = if (hostArm) "arm64" else "x64"
+	tasks.register<Zip>("headlessPortable") {
+		group = "distribution"
+		description = "Packages the headless CLI/MCP portable ZIP for Windows."
+		dependsOn(headlessStage)
+		from(layout.buildDirectory.dir("headless/stage"))
+		destinationDirectory.set(layout.buildDirectory.dir("distributions"))
+		archiveFileName.set("PSD2Live-${project.version}-windows-$arch-headless.zip")
+	}
+} else {
+	val arch = when {
+		hostArm -> "arm64"
+		hostOs == "macos" -> "x86_64"
+		else -> "x64"
+	}
+	tasks.register<Tar>("headlessPortable") {
+		group = "distribution"
+		description = "Packages the headless CLI/MCP portable tar.gz for $hostOs."
+		dependsOn(headlessStage)
+		compression = Compression.GZIP
+		from(layout.buildDirectory.dir("headless/stage")) {
+			eachFile {
+				if (path.endsWith("/bin/psd2live-headless") || path.contains("/runtime/bin/")) {
+					permissions { unix("rwxr-xr-x") }
+				}
+			}
+		}
+		destinationDirectory.set(layout.buildDirectory.dir("distributions"))
+		archiveFileName.set("PSD2Live-${project.version}-$hostOs-$arch-headless.tar.gz")
+	}
+}

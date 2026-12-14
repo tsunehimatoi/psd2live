@@ -13,16 +13,23 @@ CUBISM_PACKAGES = {
     "windows-x64-portable.zip",
     "windows-x64-setup-ffmpeg.exe",
     "windows-x64-portable-ffmpeg.zip",
+    "windows-x64-headless.zip",
     "linux-x64.deb",
     "linux-x64.tar.gz",
+    "linux-x64-headless.tar.gz",
     "linux-arm64.deb",
     "linux-arm64.tar.gz",
+    "linux-arm64-headless.tar.gz",
 }
 OTHER_PACKAGES = {
     "windows-arm64-setup.exe",
     "windows-arm64-portable.zip",
+    "windows-arm64-headless.zip",
     "macos-arm64.dmg",
+    "macos-arm64-headless.tar.gz",
     "macos-x86_64.dmg",
+    "macos-x86_64-headless.tar.gz",
+    "headless.jar",
 }
 
 
