@@ -4,6 +4,7 @@ import io.github.psd2live.format.model.Glue
 import io.github.psd2live.targets.cubism.ExportEntityCategory
 import io.github.psd2live.targets.cubism.ExportNoticeReason
 import io.github.psd2live.targets.cubism.moc3.format.moc.Sections
+import java.security.MessageDigest
 
 /** The id each object is written under, one namespace per moc id space. */
 internal class Moc3ExportIds(
@@ -73,11 +74,13 @@ private class Moc3IdSpace(
 			claimedIds.add(modelId)
 			return modelId
 		}
-		val truncated = fittedToIdRecord(modelId)
+		val prefix = readablePrefix(modelId)
+		val hashSuffix = "_${shortHash(modelId)}"
+		val truncated = fittedToIdRecord(prefix, hashSuffix)
 		var written = truncated
 		var disambiguator = 2
 		while (!claimedIds.add(written)) {
-			written = fittedToIdRecord(modelId, "-$disambiguator")
+			written = fittedToIdRecord(prefix, "$hashSuffix-$disambiguator")
 			disambiguator++
 		}
 		noticeSink.unsupported(
@@ -93,7 +96,53 @@ private class Moc3IdSpace(
 	}
 }
 
+private const val SHORT_HASH_HEX_LEN = 10
+
 private fun fitsIdRecord(id: String): Boolean = id.encodeToByteArray().size < Sections.ID_STRIDE
+
+private fun shortHash(id: String): String {
+	val digest = MessageDigest.getInstance("SHA-256").digest(id.encodeToByteArray())
+	val sb = StringBuilder(SHORT_HASH_HEX_LEN)
+	for (i in 0 until SHORT_HASH_HEX_LEN / 2) {
+		val b = digest[i].toInt() and 0xFF
+		sb.append("0123456789abcdef"[b ushr 4])
+		sb.append("0123456789abcdef"[b and 0x0F])
+	}
+	return sb.toString()
+}
+
+private fun readablePrefix(modelId: String): String {
+	if (!modelId.startsWith("modifier:")) return modelId
+	val rest = modelId.removePrefix("modifier:")
+	val colon = rest.indexOf(':')
+	if (colon <= 0 || colon == rest.lastIndex) return modelId
+	val instanceId = rest.substring(0, colon)
+	val hex = rest.substring(colon + 1)
+	if (hex.length % 2 != 0) return modelId
+	val decoded = runCatching {
+		val bytes = ByteArray(hex.length / 2) { i ->
+			hex.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+		}
+		bytes.decodeToString(throwOnInvalidSequence = true)
+	}.getOrNull() ?: return modelId
+	val cleanInstance = sanitizeToken(instanceId)
+	val cleanLocal = sanitizeToken(decoded)
+	return listOf(cleanInstance, cleanLocal).filter { it.isNotEmpty() }.joinToString("_").ifEmpty { "mod" }
+}
+
+private fun sanitizeToken(raw: String): String =
+	buildString(raw.length) {
+		var prevUnderscore = false
+		for (ch in raw) {
+			if (ch in 'A'..'Z' || ch in 'a'..'z' || ch in '0'..'9') {
+				append(ch)
+				prevUnderscore = false
+			} else if (!prevUnderscore && isNotEmpty()) {
+				append('_')
+				prevUnderscore = true
+			}
+		}
+	}.trim('_')
 
 private fun fittedToIdRecord(
 	id: String,
@@ -107,5 +156,6 @@ private fun fittedToIdRecord(
 	if (fitted.isNotEmpty() && fitted.last().isHighSurrogate()) {
 		fitted = fitted.dropLast(1)
 	}
-	return fitted + suffix
+	fitted = fitted.trimEnd('_')
+	return if (fitted.isEmpty()) suffix.trimStart('_') else fitted + suffix
 }

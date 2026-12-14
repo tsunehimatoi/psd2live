@@ -178,6 +178,7 @@ internal object WorkspacePresetInitialization {
             })
         }
         if (cliBindings == null) {
+            stack = SemanticOutputAliases.forPresetStack(model, config, stack)
             stack = stack.copy(instances = RigPartFolding.foldAll(stack.instances, pluginOverrides.keys + requestedVersions.keys,
                 freshInstanceIds = stack.instances.filter { it.type !in requestedVersions }.mapTo(hashSetOf()) { it.id }))
         }

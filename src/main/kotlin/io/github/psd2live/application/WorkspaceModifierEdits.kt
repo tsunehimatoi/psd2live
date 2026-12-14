@@ -178,9 +178,18 @@ internal object WorkspaceModifierEdits {
         if (devEntry != null) {
             PluginDevArtifactStore.adoptByReference(devEntry.reference, request["project_id"]?.jsonPrimitive?.contentOrNull ?: "workspace")
         }
+        val requestedId = request["id"]?.jsonPrimitive?.content
+        val outputAliases = if (stored == "swing") {
+            runCatching {
+                val chosenId = stack.peekNextId(requestedId)
+                SemanticOutputAliases.forSwing(chosenId, io.github.psd2live.algorithms.swing.RigSwingEdit.fromJson(config))
+            }.getOrDefault(emptyMap())
+        } else {
+            emptyMap()
+        }
         val candidate = stack.add(stored, version, targets, config,
-            request["group"]?.jsonPrimitive?.content, request["id"]?.jsonPrimitive?.content,
-            plugin = resolvedPlugin)
+            request["group"]?.jsonPrimitive?.content, requestedId,
+            outputAliases = outputAliases, plugin = resolvedPlugin)
         val instance = candidate.instances.last()
         registry.definition(instance)
         val captured = if (model == null) candidate else candidate.update(instance.id) { captureParameterProviders(it, model) }

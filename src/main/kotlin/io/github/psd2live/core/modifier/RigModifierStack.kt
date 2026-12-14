@@ -73,6 +73,14 @@ internal data class RigModifierStack(
             appliedNodes = appliedNodes.filterKeys { it in owners })
     }
 
+    fun peekNextId(id: String? = null): String {
+        if (id != null) return id
+        var sequence = nextId
+        val reserved = instances.mapTo(HashSet()) { it.id } + retiredIds + appliedNodes.keys
+        while ("m$sequence" in reserved) sequence = Math.addExact(sequence, 1)
+        return "m$sequence"
+    }
+
     fun add(type: String, version: Int, targets: List<ModifierTarget>, config: JsonObject = JsonObject(emptyMap()),
             presetGroup: String? = null, id: String? = null, outputAliases: Map<String, String> = emptyMap(), plugin: ModifierPluginReference? = null): RigModifierStack {
         var sequence = nextId

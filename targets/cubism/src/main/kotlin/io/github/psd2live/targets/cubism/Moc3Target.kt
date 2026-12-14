@@ -207,8 +207,26 @@ public object Moc3Target : ExportTarget {
 	public fun loss(notice: ExportNotice): LossEntry = when (notice) {
 		is ExportNotice.FeatureStripped -> LossEntry(notice.subjects.joinToString(",").ifEmpty { "*" }, Feature.STRUCTURE, Handling.DROPPED,
 			note = "${notice.feature} is not supported by the target runtime version")
-		is ExportNotice.UnsupportedChange -> LossEntry(notice.subject ?: "*", Feature.STRUCTURE, Handling.DROPPED,
-			note = "${notice.category} change not representable: ${notice.reason}")
+		is ExportNotice.UnsupportedChange -> when (val reason = notice.reason) {
+			is ExportNoticeReason.IdTruncated -> LossEntry(
+				notice.subject ?: "*",
+				Feature.STRUCTURE,
+				Handling.APPROXIMATED,
+				note = "${notice.category} ID exceeds ${reason.recordByteWidth - 1} bytes; shortened deterministically to ${reason.writtenId} with sidecars updated",
+			)
+			is ExportNoticeReason.IdTruncatedAndDisambiguated -> LossEntry(
+				notice.subject ?: "*",
+				Feature.STRUCTURE,
+				Handling.APPROXIMATED,
+				note = "${notice.category} ID exceeds ${reason.recordByteWidth - 1} bytes; shortened and disambiguated to ${reason.writtenId} with sidecars updated",
+			)
+			else -> LossEntry(
+				notice.subject ?: "*",
+				Feature.STRUCTURE,
+				Handling.DROPPED,
+				note = "${notice.category} change not representable: $reason",
+			)
+		}
 		is ExportNotice.WeldDivergence -> LossEntry(notice.drawableNames.joinToString(","), Feature.GLUE, Handling.APPROXIMATED,
 			note = "Welded meshes diverge after lowering")
 		is ExportNotice.MissingSourceArt -> LossEntry("*", Feature.TEXTURE_SIZE, Handling.APPROXIMATED,

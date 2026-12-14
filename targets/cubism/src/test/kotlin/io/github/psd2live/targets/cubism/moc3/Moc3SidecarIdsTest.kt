@@ -1,6 +1,10 @@
 package io.github.psd2live.targets.cubism.moc3
 
+import io.github.psd2live.format.compile.Handling
 import io.github.psd2live.format.model.*
+import io.github.psd2live.targets.cubism.ExportNotice
+import io.github.psd2live.targets.cubism.ExportNoticeReason
+import io.github.psd2live.targets.cubism.Moc3Target
 import io.github.psd2live.targets.cubism.internal.canvasToParentSpaceFor
 import io.github.psd2live.targets.cubism.internal.restMeshesToCanvasSpace
 import io.github.psd2live.targets.cubism.moc3.export.Moc3Export
@@ -15,6 +19,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 /** Sidecars name the objects as the moc wrote them, and leave out parts it did not write. */
 class Moc3SidecarIdsTest {
@@ -185,7 +190,7 @@ class Moc3SidecarIdsTest {
 		val files = bundle.files.associate { it.name to it.bytes }
 		val written = Moc3.read(files.getValue("m.moc3")).parameters.map { it.id }
 		assertEquals(2, written.distinct().size)
-		assertEquals(written.first().take(60), written.last().take(60))
+		assertEquals(written.first().take(50), written.last().take(50))
 		assertNotEquals(listOf(longParameter, otherId), written)
 
 		fun payload(name: String) = Json.parseToJsonElement(files.getValue(name).decodeToString()).jsonObject
@@ -220,5 +225,29 @@ class Moc3SidecarIdsTest {
 		val ids = Moc3Export.toMocDocument(model, MocVersion.V53, canvasToParentSpaceFor(model)).writtenIds
 		val motion = sidecar(Moc3Sidecars.SidecarKind.Motion, "m.motion3.json", """{"Version":3,"Curves":[{"Target":"PartOpacity","Id":"PartA","Segments":[0,1]}]}""")
 		assertSame(motion, Moc3Sidecars.withWrittenIds(motion, model, ids))
+	}
+
+	@Test fun shortenedIdsAreOrderIndependentReadableAndApproximated() {
+		val first = "modifier:m12:" + "chain-parameter:HairFront:12:hair_front_l:A".encodeToByteArray().joinToString("") { "%02x".format(it) }
+		val second = "modifier:m12:" + "chain-parameter:HairFront:12:hair_front_r:A".encodeToByteArray().joinToString("") { "%02x".format(it) }
+		val base = rig()
+		val forward = base.copy(parameters = base.parameters + Parameter(first, "f", -1f, 1f, 0f) + Parameter(second, "s", -1f, 1f, 0f))
+		val reversed = base.copy(parameters = base.parameters + Parameter(second, "s", -1f, 1f, 0f) + Parameter(first, "f", -1f, 1f, 0f))
+
+		val fwdExport = Moc3Export.toMocDocument(forward, MocVersion.V53, canvasToParentSpaceFor(forward))
+		val revExport = Moc3Export.toMocDocument(reversed, MocVersion.V53, canvasToParentSpaceFor(reversed))
+
+		val fwdFirst = fwdExport.writtenIds.parameterId(first)
+		val fwdSecond = fwdExport.writtenIds.parameterId(second)
+		assertEquals(fwdFirst, revExport.writtenIds.parameterId(first))
+		assertEquals(fwdSecond, revExport.writtenIds.parameterId(second))
+		assertNotEquals(fwdFirst, fwdSecond)
+		assertTrue(fwdFirst.startsWith("m12_chain_parameter_HairFront_"), "Expected readable decoded prefix, got $fwdFirst")
+		assertTrue(fwdFirst.encodeToByteArray().size < 64)
+
+		val truncationNotices = fwdExport.report.notices.filterIsInstance<ExportNotice.UnsupportedChange>()
+			.filter { it.reason is ExportNoticeReason.IdTruncated || it.reason is ExportNoticeReason.IdTruncatedAndDisambiguated }
+		assertTrue(truncationNotices.isNotEmpty())
+		assertTrue(truncationNotices.all { Moc3Target.loss(it).handling == Handling.APPROXIMATED })
 	}
 }

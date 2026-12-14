@@ -230,8 +230,8 @@ private val overviewSchema: JsonObject by lazy {
             "default" to s.number(), "kind" to s.string(), "repeat" to s.boolean()))),
         "layers" to page(s.obj(mapOf("id" to s.handle(), "name" to s.string(), "role" to s.string(), "side" to s.string(), "visible" to s.boolean()))),
         "meshes" to s.integer(0),
-        "deformers" to page(s.obj(mapOf("target" to s.handle(), "name" to s.string(), "parent" to s.nullable(s.handle()),
-            "children" to s.integer(0)))),
+        "deformers" to page(s.obj(mapOf("target" to s.handle(), "name" to s.string(), "role" to s.nullable(s.string()),
+            "parent" to s.nullable(s.handle()), "children" to s.integer(0)))),
         "physics" to page(s.obj(mapOf("id" to s.handle(), "name" to s.string(), "origin" to s.string(), "enabled" to s.boolean(),
             "inputs" to s.array(s.handle()), "outputs" to s.array(s.handle())))),
         "motions" to page(s.obj(mapOf("id" to s.handle(), "name" to s.string(), "duration" to s.number(), "loop" to s.boolean()))),
@@ -262,6 +262,7 @@ private fun WorkspaceQueries.overview(limit: Int): JsonObject {
             val parent = row["parentId"]?.jsonPrimitive?.contentOrNull
             buildJsonObject {
                 put("target", "${row.getValue("kind").jsonPrimitive.content}:$id"); put("name", row.getValue("name"))
+                put("role", standardDeformerRole(id)?.let(::JsonPrimitive) ?: JsonNull)
                 put("parent", ref(parent?.let(kinds::get), parent)?.let(::JsonPrimitive) ?: JsonNull)
                 put("children", objects.count { it["parentId"]?.jsonPrimitive?.contentOrNull == id && it.getValue("kind").jsonPrimitive.content != "part" })
             }
@@ -276,6 +277,27 @@ private fun WorkspaceQueries.overview(limit: Int): JsonObject {
         } } else emptyList()))
     }
 }
+
+private val STANDARD_DEFORMER_ROLES = mapOf(
+    "DeformBodyXY" to "body",
+    "DeformBodyLean" to "body_lean",
+    "DeformLegs" to "legs",
+    "DeformBodyZBreath" to "breath",
+    "DeformHeadRotation" to "head_rotation",
+    "DeformHeadContainer" to "head_container",
+    "DeformFaceNinePose" to "face",
+    "DeformFaceContour" to "face_contour",
+    "DeformFeatureDisplacement" to "feature_displacement",
+    "DeformHairFrontFollow" to "hair_front_follow",
+    "DeformHairFrontPhysics" to "hair_front_physics",
+    "DeformHairBackFollow" to "hair_back_follow",
+    "DeformHairBackPhysics" to "hair_back_physics",
+    "DeformEyes" to "eyes",
+    "DeformBrows" to "brows",
+    "DeformEars" to "ears",
+)
+
+private fun standardDeformerRole(id: String): String? = STANDARD_DEFORMER_ROLES[id]
 
 private fun text(description: String) = buildJsonObject { put("type", "string"); put("minLength", 1); put("description", description) }
 

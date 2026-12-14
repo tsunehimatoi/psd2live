@@ -511,8 +511,13 @@ internal object WorkspaceDocumentEdits {
                 owner?.targets?.firstOrNull { it.id == target }
                     ?: io.github.psd2live.core.modifier.ModifierTarget(if (puppet.deformers.any { it.id.raw == target }) "deformer" else "mesh", target)
             }
-            val next = if (owner == null) stack.add("swing", 1, targets, source.toJson(), id = source.id)
-            else stack.update(owner.id) { it.copy(targets = targets, config = JsonObject(it.config + source.toJson())) }
+            val next = if (owner == null) {
+                val chosenId = stack.peekNextId(source.id)
+                stack.add("swing", 1, targets, source.toJson(), id = source.id,
+                    outputAliases = SemanticOutputAliases.forSwing(chosenId, source))
+            } else {
+                stack.update(owner.id) { it.copy(targets = targets, config = JsonObject(it.config + source.toJson())) }
+            }
             return document.copy(rigEdits = document.rigEdits.copy(modifierStack = next.toJson()))
         }
         val overlay = SwingAuthoring.put(document.rigEdits, puppet, edit, estimatePhysics)

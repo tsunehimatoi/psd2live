@@ -11,7 +11,9 @@ import io.github.psd2live.application.WorkspaceOperations
 import io.github.psd2live.core.CubismSdkPreviewSession
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * `psd2live mcp`: the MCP endpoint without a window, for an agent working alone. It serves the same operations as the
@@ -21,17 +23,33 @@ import java.util.concurrent.CountDownLatch
  * instance lock. Prints the endpoint, the token and what it can do, then serves until stopped.
  */
 internal object HeadlessMcp {
+	internal const val ENV_PORT = "PSD2LIVE_MCP_PORT"
+	internal const val ENV_TOKEN = "PSD2LIVE_MCP_TOKEN"
+	internal const val ENV_STORE = "PSD2LIVE_MCP_STORE"
+	internal const val ENV_PROFILE = "PSD2LIVE_MCP_PROFILE"
+	internal const val ENV_RUNTIME_FILE = "PSD2LIVE_MCP_RUNTIME_FILE"
+	internal const val ENV_PID_FILE = "PSD2LIVE_MCP_PID_FILE"
+	internal const val ENV_LOCALE = "PSD2LIVE_LOCALE"
+	internal const val ENV_PARENT_PID = "PSD2LIVE_MCP_PARENT_PID"
+	internal const val ENV_IDLE_TIMEOUT = "PSD2LIVE_MCP_IDLE_TIMEOUT"
+
 	internal const val USAGE = """Usage:
   psd2live mcp [--port N] [--token T] [--store DIR] [--profile core|full] [--runtime-file FILE]
+               [--pid-file FILE] [--locale TAG] [--parent-pid PID] [--idle-timeout SEC]
 
 Starts a headless Streamable HTTP MCP server bound to 127.0.0.1 without opening a GUI window.
+All options can also be provided via environment variables (CLI flags take precedence).
 
 Options & Defaults:
-  --port N            Port to bind (default: 23871; pass 0 for an ephemeral OS-assigned port)
-  --token T           Bearer token, 32..256 URL-safe chars (default: auto-generated)
-  --store DIR         Isolated workspace store directory (default: ~/psd2live-mcp)
-  --profile core|full Toolset mode: `core` folds ops into families; `full` exposes all ops (default: core)
-  --runtime-file FILE Write connection metadata JSON to FILE (omitted by default to avoid clobbering desktop)
+  --port N             Port to bind (env: PSD2LIVE_MCP_PORT; default: 23871; 0 for ephemeral)
+  --token T            Bearer token, 32..256 URL-safe chars (env: PSD2LIVE_MCP_TOKEN; default: auto-generated)
+  --store DIR          Isolated workspace store directory (env: PSD2LIVE_MCP_STORE; default: ~/psd2live-mcp)
+  --profile core|full  Toolset mode: `core` folds ops into families; `full` exposes all ops (env: PSD2LIVE_MCP_PROFILE; default: core)
+  --runtime-file FILE  Write connection metadata JSON to FILE (env: PSD2LIVE_MCP_RUNTIME_FILE; omitted by default)
+  --pid-file FILE      Write current PID to FILE and remove on exit (env: PSD2LIVE_MCP_PID_FILE)
+  --locale TAG         Locale tag such as en, zh-CN, ja, ko (env: PSD2LIVE_LOCALE; default: JVM locale)
+  --parent-pid PID     Exit cleanly when parent process PID terminates (env: PSD2LIVE_MCP_PARENT_PID)
+  --idle-timeout SEC   Exit cleanly after SEC seconds with no MCP requests or running jobs (env: PSD2LIVE_MCP_IDLE_TIMEOUT)
 
 Stdout Handshake (for agents/scripts):
   endpoint http://127.0.0.1:<port>/mcp
@@ -42,6 +60,12 @@ Stdout Handshake (for agents/scripts):
 
 Exit codes: 0 clean shutdown, 1 startup/runtime failure, 2 usage error."""
 	private const val SHUTDOWN_WATCHDOG_MILLIS = 15_000L
+	private const val MONITOR_POLL_MILLIS = 1_000L
+
+	private val SUPPORTED_FLAGS = setOf(
+		"--port", "--token", "--store", "--profile", "--runtime-file",
+		"--pid-file", "--locale", "--parent-pid", "--idle-timeout",
+	)
 
 	internal data class Options(
 		val port: Int = DEFAULT_MCP_PORT,
@@ -49,28 +73,51 @@ Exit codes: 0 clean shutdown, 1 startup/runtime failure, 2 usage error."""
 		val store: Path? = null,
 		val profile: AgentToolProfile = AgentToolProfile.CORE,
 		val runtimeFile: Path? = null,
+		val pidFile: Path? = null,
+		val locale: Locale? = null,
+		val parentPid: Long? = null,
+		val idleTimeoutSeconds: Long? = null,
 	)
 
-	/** Parses `mcp` CLI arguments, or returns null when `--help`/`-h` was requested. */
-	internal fun parseOptions(arguments: List<String>): Options? {
+	/** Parses `mcp` CLI arguments with environment fallbacks, or returns null when `--help`/`-h` was requested. */
+	internal fun parseOptions(arguments: List<String>, env: Map<String, String> = System.getenv()): Options? {
 		val rest = arguments.drop(1)
 		if (rest.any { it == "--help" || it == "-h" }) return null
 		val values = rest.chunked(2).associate { pair ->
-			require(pair.size == 2 && pair[0] in setOf("--port", "--token", "--store", "--profile", "--runtime-file")) { USAGE }
+			require(pair.size == 2 && pair[0] in SUPPORTED_FLAGS) { USAGE }
 			pair[0] to pair[1]
 		}
-		val port = values["--port"]?.let { raw ->
+		val resolveOption: (String, String) -> String? = { flag, envKey ->
+			values[flag] ?: env[envKey]?.trim()?.takeIf { it.isNotEmpty() }
+		}
+
+		val port = resolveOption("--port", ENV_PORT)?.let { raw ->
 			raw.toIntOrNull()?.takeIf { it in 0..65535 } ?: throw IllegalArgumentException("Invalid port: $raw")
 		} ?: DEFAULT_MCP_PORT
-		val profile = values["--profile"]?.let {
+		val profile = resolveOption("--profile", ENV_PROFILE)?.let {
 			requireNotNull(AgentToolProfile.fromKey(it)) { "Unknown profile: $it" }
 		} ?: AgentToolProfile.CORE
+		val locale = resolveOption("--locale", ENV_LOCALE)?.let { raw ->
+			val parsed = Locale.forLanguageTag(raw.replace('_', '-'))
+			require(parsed.language.isNotEmpty()) { "Invalid locale: $raw" }
+			parsed
+		}
+		val parentPid = resolveOption("--parent-pid", ENV_PARENT_PID)?.let { raw ->
+			raw.toLongOrNull()?.takeIf { it > 0 } ?: throw IllegalArgumentException("Invalid parent PID: $raw")
+		}
+		val idleTimeoutSeconds = resolveOption("--idle-timeout", ENV_IDLE_TIMEOUT)?.let { raw ->
+			raw.toLongOrNull()?.takeIf { it > 0 } ?: throw IllegalArgumentException("Invalid idle timeout: $raw")
+		}
 		return Options(
 			port = port,
-			token = values["--token"],
-			store = values["--store"]?.let { Path.of(it).toAbsolutePath() },
+			token = resolveOption("--token", ENV_TOKEN),
+			store = resolveOption("--store", ENV_STORE)?.let { Path.of(it).toAbsolutePath() },
 			profile = profile,
-			runtimeFile = values["--runtime-file"]?.let { Path.of(it).toAbsolutePath() },
+			runtimeFile = resolveOption("--runtime-file", ENV_RUNTIME_FILE)?.let { Path.of(it).toAbsolutePath() },
+			pidFile = resolveOption("--pid-file", ENV_PID_FILE)?.let { Path.of(it).toAbsolutePath() },
+			locale = locale,
+			parentPid = parentPid,
+			idleTimeoutSeconds = idleTimeoutSeconds,
 		)
 	}
 
@@ -87,6 +134,7 @@ Exit codes: 0 clean shutdown, 1 startup/runtime failure, 2 usage error."""
 			if (failure.message != USAGE) System.err.println(USAGE)
 			return 2
 		}
+		parsed.locale?.let { Locale.setDefault(it) }
 		val store = parsed.store ?: Path.of(System.getProperty("user.home"), "psd2live-mcp").toAbsolutePath()
 		Files.createDirectories(store)
 		val presentation = HeadlessPresentation()
@@ -102,6 +150,10 @@ Exit codes: 0 clean shutdown, 1 startup/runtime failure, 2 usage error."""
 			runtimeFile = parsed.runtimeFile,
 		), operations)
 		val connection = service.start()
+		parsed.pidFile?.let { file ->
+			file.parent?.let { Files.createDirectories(it) }
+			Files.writeString(file, ProcessHandle.current().pid().toString())
+		}
 		println("endpoint ${connection.endpoint}")
 		println("token ${connection.token}")
 		println("profile ${parsed.profile.key}")
@@ -109,8 +161,11 @@ Exit codes: 0 clean shutdown, 1 startup/runtime failure, 2 usage error."""
 		// Motion sampling runs the Cubism Core, which a build may leave out; every other operation needs nothing more.
 		println("capabilities view_sample_motion=${if (CubismSdkPreviewSession.coreAvailable()) "yes" else "no"}")
 		System.out.flush()
+
 		val stopped = CountDownLatch(1)
-		Runtime.getRuntime().addShutdownHook(Thread({
+		val shuttingDown = AtomicBoolean(false)
+		val performShutdown = Runnable {
+			if (!shuttingDown.compareAndSet(false, true)) return@Runnable
 			val watchdog = Thread({
 				try {
 					Thread.sleep(SHUTDOWN_WATCHDOG_MILLIS)
@@ -121,11 +176,49 @@ Exit codes: 0 clean shutdown, 1 startup/runtime failure, 2 usage error."""
 				Runtime.getRuntime().halt(1)
 			}, "psd2live-mcp-exit-watchdog").apply { isDaemon = true }
 			watchdog.start()
-			runCatching { service.close() }; runCatching { operations.close() }; runCatching { host.close() }; runCatching { presentation.close() }
+			runCatching { service.close() }
+			runCatching { operations.close() }
+			runCatching { host.close() }
+			runCatching { presentation.close() }
+			parsed.pidFile?.let { runCatching { Files.deleteIfExists(it) } }
 			watchdog.interrupt()
 			stopped.countDown()
-		}, "psd2live-mcp-shutdown"))
+		}
+
+		val shutdownHook = Thread(performShutdown, "psd2live-mcp-shutdown")
+		Runtime.getRuntime().addShutdownHook(shutdownHook)
+
+		if (parsed.parentPid != null || parsed.idleTimeoutSeconds != null) {
+			val idleNanos = parsed.idleTimeoutSeconds?.let { it * 1_000_000_000L }
+			Thread({
+				while (stopped.count > 0) {
+					try {
+						Thread.sleep(MONITOR_POLL_MILLIS)
+					} catch (_: InterruptedException) {
+						return@Thread
+					}
+					if (parsed.parentPid != null) {
+						val alive = ProcessHandle.of(parsed.parentPid).map { it.isAlive }.orElse(false)
+						if (!alive) {
+							System.err.println("Parent process ${parsed.parentPid} exited; shutting down headless MCP.")
+							performShutdown.run()
+							return@Thread
+						}
+					}
+					if (idleNanos != null && !service.hasInFlightRequests() && !host.snapshot().busy) {
+						val idleFor = System.nanoTime() - service.lastActivityNanos
+						if (idleFor >= idleNanos) {
+							System.err.println("Headless MCP idle for ${parsed.idleTimeoutSeconds}s; shutting down.")
+							performShutdown.run()
+							return@Thread
+						}
+					}
+				}
+			}, "psd2live-mcp-lifecycle-monitor").apply { isDaemon = true }.start()
+		}
+
 		stopped.await()
+		runCatching { Runtime.getRuntime().removeShutdownHook(shutdownHook) }
 		return 0
 	}
 }

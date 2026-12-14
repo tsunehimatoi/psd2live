@@ -112,8 +112,13 @@ class AgentMcpService internal constructor(
 	private var engine: EmbeddedServer<*, *>? = null
 	private val isClosed = AtomicBoolean(false)
 	private val currentPid = ProcessHandle.current().pid()
+	private val lastActivityNanosRef = java.util.concurrent.atomic.AtomicLong(System.nanoTime())
+	private val inFlightRequestsRef = java.util.concurrent.atomic.AtomicInteger(0)
 	private var shutdownHook: Thread? = null
 	private var writtenRuntimeEndpoint: String? = null
+
+	val lastActivityNanos: Long get() = lastActivityNanosRef.get()
+	fun hasInFlightRequests(): Boolean = inFlightRequestsRef.get() > 0
 
 	lateinit var connectionInfo: AgentMcpConnectionInfo
 		private set
@@ -134,7 +139,9 @@ class AgentMcpService internal constructor(
 				shutdownGracePeriod = SHUTDOWN_GRACE_MILLIS
 				shutdownTimeout = SHUTDOWN_TIMEOUT_MILLIS
 			}) {
-				configureAgentMcp(workspace, config.token, config.maxRequestBodyBytes, catalog)
+				configureAgentMcp(workspace, config.token, config.maxRequestBodyBytes, catalog) {
+					lastActivityNanosRef.set(System.nanoTime())
+				}
 			}
 			try {
 				started.start(wait = false)
@@ -287,7 +294,13 @@ internal fun bearerMatches(provided: String, expected: String): Boolean {
 	return MessageDigest.isEqual(providedDigest, expectedDigest)
 }
 
-internal fun Application.configureAgentMcp(workspace: WorkspaceBackend, authToken: String, maxRequestBodyBytes: Long, catalog: AgentToolCatalog) {
+internal fun Application.configureAgentMcp(
+	workspace: WorkspaceBackend,
+	authToken: String,
+	maxRequestBodyBytes: Long,
+	catalog: AgentToolCatalog,
+	onActivity: (() -> Unit)? = null,
+) {
 	require(AgentMcpCredentials.isValidToken(authToken)) { "Agent MCP bearer token is invalid" }
 	install(ContentNegotiation) { json(McpJson) }
     installExactToolPublication(catalog)
@@ -311,15 +324,18 @@ internal fun Application.configureAgentMcp(workspace: WorkspaceBackend, authToke
 		authenticate("agent-mcp-bearer") {
 			route("/mcp") {
 				sse {
+					onActivity?.invoke()
 					val transport = findTransport(call.request.header(MCP_SESSION_ID_HEADER), transports)
 					if (transport == null) {
 						call.respond(HttpStatusCode.NotFound, "MCP session not found")
 						return@sse
 					}
 					transport.handleRequest(this, call)
+					onActivity?.invoke()
 				}
 
 				post {
+					onActivity?.invoke()
 					val sessionId = call.request.header(MCP_SESSION_ID_HEADER)
 					val transport = if (sessionId == null) {
 						createTransport(workspace, transports, maxRequestBodyBytes, catalog, diagnostics)
@@ -331,9 +347,11 @@ internal fun Application.configureAgentMcp(workspace: WorkspaceBackend, authToke
 						return@post
 					}
 					transport.handleRequest(null, call)
+					onActivity?.invoke()
 				}
 
 				delete {
+					onActivity?.invoke()
 					val sessionId = call.request.header(MCP_SESSION_ID_HEADER)
 					val transport = findTransport(sessionId, transports)
 					if (transport == null) {
@@ -345,6 +363,7 @@ internal fun Application.configureAgentMcp(workspace: WorkspaceBackend, authToke
 						transport.handleRequest(null, call)
 					} finally {
 						diagnostics.deleteFinished(sessionId)
+						onActivity?.invoke()
 					}
 				}
 			}
@@ -481,7 +500,7 @@ private val MCP_GLOSSARY_DOC = """
 
 - `state`: Opaque optimistic-concurrency (CAS) token representing the current revision. Required for writes; chain the new `state` returned by each write.
 - `history_node_id`: Node identifier in the branching history tree. Never pass `history_node_id` as `state`.
-- `kind:id` targets: Object addresses prefixed with `mesh:`, `warp:`, `rotation:`, `part:`, or `glue:`.
+- `kind:id` targets: Object addresses prefixed with `mesh:`, `warp:`, `rotation:`, `part:`, or `glue:`. Always address deformers by their locale-independent `target` ID or `role` from `workspace_overview` rather than localized display `name` (in headless mode, `--locale` / `PSD2LIVE_LOCALE` also pins display names).
 - `Layout project`: A pre-rig draft project where layers can be arranged/painted before calling `rig_generate`.
 - `Modifier stack`: Ordered explicit algorithmic stack (`modifier` family). Legacy rigs can be migrated via `modifier(op=convert)`.
 - `CANDIDATE` / `ADOPTED` dev artifacts: `plugin_dev(op=build)` seals a `CANDIDATE` (24h TTL); `modifier(op=code_apply)` promotes it to permanent `ADOPTED` so undo/redo and reopen always replay cleanly.
