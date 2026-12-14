@@ -128,14 +128,26 @@ internal fun decodeRgbaTexture(image: java.awt.image.BufferedImage): PreparedRgb
 		image.getRGB(0, 0, width, height, null, 0, width)
 	}
 	val rgba = ByteArray(pixelCount * 4)
-	var dst = 0
-	for (i in 0 until pixelCount) {
-		val c = argb[i]
-		rgba[dst] = (c ushr 16).toByte()
-		rgba[dst + 1] = (c ushr 8).toByte()
-		rgba[dst + 2] = c.toByte()
-		rgba[dst + 3] = (c ushr 24).toByte()
-		dst += 4
+	fun convertRange(start: Int, end: Int) {
+		var dst = start * 4
+		for (i in start until end) {
+			val c = argb[i]
+			rgba[dst] = (c ushr 16).toByte()
+			rgba[dst + 1] = (c ushr 8).toByte()
+			rgba[dst + 2] = c.toByte()
+			rgba[dst + 3] = (c ushr 24).toByte()
+			dst += 4
+		}
+	}
+	if (pixelCount >= 262_144) {
+		val stripe = 65_536
+		val stripes = (pixelCount + stripe - 1) / stripe
+		java.util.stream.IntStream.range(0, stripes).parallel().forEach { s ->
+			val start = s * stripe
+			convertRange(start, minOf(start + stripe, pixelCount))
+		}
+	} else {
+		convertRange(0, pixelCount)
 	}
 	return PreparedRgbaTexture(width, height, rgba)
 }

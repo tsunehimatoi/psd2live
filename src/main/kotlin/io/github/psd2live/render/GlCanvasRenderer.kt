@@ -774,18 +774,10 @@ internal class GlCanvasRenderer(
 		if (width <= 0 || height <= 0 || raster.rgba.size < width * height * 4) return null
 		view.rastersDrawn += raster.rgba
 		return view.rasters.getOrPut(raster.rgba) {
-			val rgba = raster.rgba
-			val pixels = MemoryUtil.memAlloc(width * height * 4)
+			val premul = PageTextures.premultiplyRgba(raster.rgba, width * height)
+			val pixels = MemoryUtil.memAlloc(premul.size)
 			try {
-				for (i in 0 until width * height) {
-					val o = i * 4
-					val a = rgba[o + 3].toInt() and 0xff
-					// Rounded like Skia's own premultiply, as the atlas pages are.
-					if (a == 255) pixels.put(rgba[o]).put(rgba[o + 1]).put(rgba[o + 2]).put(rgba[o + 3])
-					else pixels.put((((rgba[o].toInt() and 0xff) * a + 127) / 255).toByte())
-						.put((((rgba[o + 1].toInt() and 0xff) * a + 127) / 255).toByte())
-						.put((((rgba[o + 2].toInt() and 0xff) * a + 127) / 255).toByte()).put(a.toByte())
-				}
+				pixels.put(premul)
 				pixels.flip()
 				val texture = GL11.glGenTextures()
 				GL11.glBindTexture(GL11.GL_TEXTURE_2D, texture)

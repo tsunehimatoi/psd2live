@@ -10,6 +10,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,12 +43,16 @@ fun ImageLightboxDialog(
 	val colors = LocalToolColors.current
 	val typography = LocalToolTypography.current
 
-	val bufferedImage: BufferedImage? = remember(imageBytes) {
-		runCatching { ImageIO.read(ByteArrayInputStream(imageBytes)) }.getOrNull()
+	val decoded by androidx.compose.runtime.produceState<Pair<BufferedImage, androidx.compose.ui.graphics.ImageBitmap>?>(null, imageBytes) {
+		value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+			runCatching {
+				val img = ImageIO.read(ByteArrayInputStream(imageBytes)) ?: return@runCatching null
+				img to img.toImageBitmapFast()
+			}.getOrNull()
+		}
 	}
-	val bitmap = remember(bufferedImage) {
-		bufferedImage?.toImageBitmapFast()
-	}
+	val bufferedImage = decoded?.first
+	val bitmap = decoded?.second
 
 	fun copyImageToClipboard() {
 		if (bufferedImage == null) return

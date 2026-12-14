@@ -14,6 +14,75 @@ import java.awt.image.DataBufferInt
  * canvas's renderer and the p2lrt preview's upload through here. Runs with the context current.
  */
 internal object PageTextures {
+	private const val PARALLEL_PIXEL_THRESHOLD = 262_144
+	private const val STRIPE_PIXELS = 65_536
+
+	/**
+	 * Premultiplies straight-alpha ARGB ints (rounded like Skia's premultiply) into a new [IntArray],
+	 * parallelized across CPU cores for large atlas pages so EDT texture uploads do not stall.
+	 */
+	internal fun premultiplyArgb(source: IntArray, pixelCount: Int): IntArray {
+		val out = IntArray(pixelCount)
+		fun premulRange(start: Int, end: Int) {
+			for (i in start until end) {
+				val c = source[i]
+				val a = c ushr 24
+				out[i] = when (a) {
+					255 -> c
+					0 -> 0
+					else -> (a shl 24) or ((((c ushr 16 and 0xff) * a + 127) / 255) shl 16) or
+						((((c ushr 8 and 0xff) * a + 127) / 255) shl 8) or (((c and 0xff) * a + 127) / 255)
+				}
+			}
+		}
+		if (pixelCount >= PARALLEL_PIXEL_THRESHOLD) {
+			val stripes = (pixelCount + STRIPE_PIXELS - 1) / STRIPE_PIXELS
+			java.util.stream.IntStream.range(0, stripes).parallel().forEach { s ->
+				val start = s * STRIPE_PIXELS
+				premulRange(start, minOf(start + STRIPE_PIXELS, pixelCount))
+			}
+		} else {
+			premulRange(0, pixelCount)
+		}
+		return out
+	}
+
+	/**
+	 * Premultiplies straight-alpha RGBA8888 bytes (rounded like Skia's premultiply) into a new [ByteArray],
+	 * parallelized across CPU cores for large rasters.
+	 */
+	internal fun premultiplyRgba(rgba: ByteArray, pixelCount: Int): ByteArray {
+		val out = ByteArray(pixelCount * 4)
+		fun premulRange(start: Int, end: Int) {
+			for (i in start until end) {
+				val o = i * 4
+				val a = rgba[o + 3].toInt() and 0xff
+				if (a == 0) continue
+				if (a == 255) {
+					out[o] = rgba[o]
+					out[o + 1] = rgba[o + 1]
+					out[o + 2] = rgba[o + 2]
+					out[o + 3] = (-1).toByte()
+				} else {
+					out[o] = (((rgba[o].toInt() and 0xff) * a + 127) / 255).toByte()
+					out[o + 1] = (((rgba[o + 1].toInt() and 0xff) * a + 127) / 255).toByte()
+					out[o + 2] = (((rgba[o + 2].toInt() and 0xff) * a + 127) / 255).toByte()
+					out[o + 3] = a.toByte()
+				}
+			}
+		}
+		if (pixelCount >= PARALLEL_PIXEL_THRESHOLD) {
+			val stripes = (pixelCount + STRIPE_PIXELS - 1) / STRIPE_PIXELS
+			java.util.stream.IntStream.range(0, stripes).parallel().forEach { s ->
+				val start = s * STRIPE_PIXELS
+				premulRange(start, minOf(start + STRIPE_PIXELS, pixelCount))
+			}
+		} else {
+			premulRange(0, pixelCount)
+		}
+		return out
+	}
+
 	/**
 	 * [image] as a premultiplied texture, with mipmaps unless [mipmaps] is off. Java's ARGB ints go up as they are,
 	 * as BGRA in 8-8-8-8 reversed: the order of an ARGB int's bytes in memory, and the one Windows and NVIDIA drivers
@@ -22,24 +91,16 @@ internal object PageTextures {
 	fun upload(image: BufferedImage, mipmaps: Boolean, filtering: TextureFiltering): Int {
 		val width = image.width
 		val height = image.height
-		val raster = (image.raster.dataBuffer as? DataBufferInt)?.data?.takeIf { it.size == width * height }
+		val pixelCount = width * height
+		val raster = (image.raster.dataBuffer as? DataBufferInt)?.data?.takeIf { it.size == pixelCount }
 		val premultipliedInput = raster != null && image.type == BufferedImage.TYPE_INT_ARGB_PRE
 		val source = if (raster != null && (premultipliedInput || image.type == BufferedImage.TYPE_INT_ARGB)) raster
 			else image.getRGB(0, 0, width, height, null, 0, width)
-		val pixels = if (premultipliedInput) null else MemoryUtil.memAllocInt(width * height)
+		val pixels = if (premultipliedInput) null else MemoryUtil.memAllocInt(pixelCount)
 		try {
 			if (pixels != null) {
-				for (i in 0 until width * height) {
-					val c = source[i]
-					val a = c ushr 24
-					// Rounded like Skia's own premultiply, so the GPU and software painters sample the same texels.
-					pixels.put(when (a) {
-						255 -> c
-						0 -> 0
-						else -> (a shl 24) or ((((c ushr 16 and 0xff) * a + 127) / 255) shl 16) or
-							((((c ushr 8 and 0xff) * a + 127) / 255) shl 8) or (((c and 0xff) * a + 127) / 255)
-					})
-				}
+				val premul = premultiplyArgb(source, pixelCount)
+				pixels.put(premul)
 				pixels.flip()
 			}
 			val texture = GL11.glGenTextures()

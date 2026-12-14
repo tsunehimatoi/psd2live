@@ -299,4 +299,44 @@ class SkikoInternalsContractTest {
 			job.cancel()
 		}
 	}
+
+	@Test fun pageTexturesParallelPremultiplyMatchesExactRoundingForArgbAndRgba() {
+		// Exceed PARALLEL_PIXEL_THRESHOLD (262_144) to exercise the multi-stripe parallel path.
+		val count = 300_000
+		val argb = IntArray(count) { i ->
+			when (i % 4) {
+				0 -> 0x00AABBCC // alpha 0 -> 0
+				1 -> 0xFF112233.toInt() // alpha 255 -> unchanged
+				2 -> 0x80FF8040.toInt() // alpha 128 -> rounded premul
+				else -> 0x40C86432 // alpha 64 -> rounded premul
+			}
+		}
+		val premulArgb = PageTextures.premultiplyArgb(argb, count)
+		assertEquals(0, premulArgb[0])
+		assertEquals(0xFF112233.toInt(), premulArgb[1])
+		// (255*128+127)/255 = 128 (0x80), (128*128+127)/255 = 64 (0x40), (64*128+127)/255 = 32 (0x20)
+		assertEquals(0x80804020.toInt(), premulArgb[2])
+		// (200*64+127)/255 = 50 (0x32), (100*64+127)/255 = 25 (0x19), (50*64+127)/255 = 13 (0x0D)
+		assertEquals(0x4032190D, premulArgb[3])
+		assertEquals(premulArgb[2], premulArgb[count - 2])
+
+		val rgba = ByteArray(count * 4)
+		for (i in 0 until count) {
+			val c = argb[i]
+			val o = i * 4
+			rgba[o] = (c ushr 16).toByte()
+			rgba[o + 1] = (c ushr 8).toByte()
+			rgba[o + 2] = c.toByte()
+			rgba[o + 3] = (c ushr 24).toByte()
+		}
+		val premulRgba = PageTextures.premultiplyRgba(rgba, count)
+		for (idx in listOf(0, 1, 2, 3, count - 2, count - 1)) {
+			val expected = premulArgb[idx]
+			val o = idx * 4
+			assertEquals((expected ushr 16 and 0xff).toByte(), premulRgba[o])
+			assertEquals((expected ushr 8 and 0xff).toByte(), premulRgba[o + 1])
+			assertEquals((expected and 0xff).toByte(), premulRgba[o + 2])
+			assertEquals((expected ushr 24 and 0xff).toByte(), premulRgba[o + 3])
+		}
+	}
 }
