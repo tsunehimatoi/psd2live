@@ -82,6 +82,7 @@ internal object RigAuthoringJournal {
         "parameter_keys" -> ParameterKeyEdits.apply(model, edit)
         "structure" -> RigStructureEdits.apply(model, edit.getValue("edits").jsonArray.map { it.jsonObject })
         RigObjectPaste.OP -> RigObjectPaste.apply(model, edit)
+        RigCrossProjectTransfer.OP_IMPORT_DEFORMER -> RigCrossProjectTransfer.replayDeformer(model, edit)
         RigIdConversion.OP -> RigIdConversion.apply(model, edit)
         else -> error("Unknown authoring journal operation")
         }

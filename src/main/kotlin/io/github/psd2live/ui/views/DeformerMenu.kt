@@ -60,7 +60,7 @@ internal fun DeformerMenu(
     add(false) { FloatingMenuSection(tr("objectOps.section")) }
     add { FloatingMenuRow(tr("objectOps.copy"), { close(); viewModel.copyObjects(listOf(self)) },
         trailing = state.keymap.labelFor(ShortcutAction.COPY), icon = { GridIcon(Modifier.size(12.dp), it) { copySheets() } }) }
-    val canPaste = editable && viewModel.objectClipboard.isNotEmpty()
+    val canPaste = editable && viewModel.hasObjectClipboard()
     add(highlight = canPaste) { FloatingMenuRow(tr("objectOps.pasteInto"), { close(); viewModel.pasteObjects(parent = self) },
         enabled = canPaste, icon = { GridIcon(Modifier.size(12.dp), it) { pasteBoard() } }) }
     add(false) { FloatingMenuSection(tr("canvas.hierarchy.menuView")) }

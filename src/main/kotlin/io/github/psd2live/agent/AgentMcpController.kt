@@ -76,8 +76,9 @@ class AgentMcpController(
     private val host: String = "127.0.0.1",
     /** Told of every tool call any endpoint this controller starts serves. */
     private val observer: AgentCallObserver? = null,
+    private val instanceRegistry: io.github.psd2live.application.AppInstanceRegistry? = null,
 ) : AutoCloseable {
-    private val operations = WorkspaceOperations(workspace)
+    private val operations = WorkspaceOperations(workspace, instanceRegistry = instanceRegistry)
     private var service: AgentMcpService? = null
     private var closed = false
     private val _settings = MutableStateFlow(store.load())
@@ -85,6 +86,8 @@ class AgentMcpController(
 
     val settings: StateFlow<AgentMcpSettings> = _settings.asStateFlow()
     val status: StateFlow<AgentMcpStatus> = _status.asStateFlow()
+    val runningInstances: StateFlow<List<io.github.psd2live.application.RunningInstanceInfo>>?
+        get() = instanceRegistry?.instances
 
     /** Every operation as the help page describes it: its calls in both tool profiles and its request fields. */
     fun operationDocs(): List<AgentOperationDoc> = agentOperationDocs(operations.registry.definitions())

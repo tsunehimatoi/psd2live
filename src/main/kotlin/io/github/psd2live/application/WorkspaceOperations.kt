@@ -7,7 +7,8 @@ import kotlinx.coroutines.withContext
 
 /** Process-owned operations and jobs are shared by all desktop MCP sessions. */
 internal class WorkspaceOperations(private val workspace: WorkspaceBackend,
-                                   presetLibrary: WorkspacePhysicsPresetLibrary = WorkspacePhysicsPresetLibrary.shared) : AutoCloseable {
+                                   presetLibrary: WorkspacePhysicsPresetLibrary = WorkspacePhysicsPresetLibrary.shared,
+                                   private val instanceRegistry: AppInstanceRegistry? = null) : AutoCloseable {
     private val requests = WorkspaceRequestExecutor(workspace)
     val registry = WorkspaceOperationRegistry(requests)
     private val jobs = WorkspaceJobs()
@@ -45,6 +46,7 @@ internal class WorkspaceOperations(private val workspace: WorkspaceBackend,
         registerPhysicsPresetLibraryOperations(registry, presetLibrary)
         registerRigModuleOperations(registry, workspace)
         registerHistoryGitOperations(registry, workspace, jobs)
+        registerInstanceAwarenessOperations()
         for ((id, commandId) in mapOf("project_import_psd" to "asset_import_psd", "project_create_artwork" to "asset_create_artwork")) {
             val command = commands.get(commandId)
             register(id, "Create a new source project from ${if (id == "project_import_psd") "an absolute PSD path" else "placed local raster layers"}. Unsaved changes are rejected unless discard_unsaved=true. Source reading, isolated rebuilding and installation run in a process-owned job; use job_wait/job_get for the committed project and state.",
@@ -227,6 +229,76 @@ internal class WorkspaceOperations(private val workspace: WorkspaceBackend,
                 put("items", JsonArray(matching.drop(offset).take(limit).map { it.toJson(includeResult = false) }))
                 put("total", matching.size)
                 if (offset.toLong() + limit < matching.size) put("next", offset + limit)
+            })
+        }
+    }
+
+    private fun registerInstanceAwarenessOperations() {
+        val instanceItemSchema = buildJsonObject {
+            put("type", "object")
+            put("additionalProperties", false)
+            putJsonObject("properties") {
+                put("instance_id", buildJsonObject { put("type", "string") })
+                put("pid", buildJsonObject { put("type", "integer") })
+                put("is_current", buildJsonObject { put("type", "boolean") })
+                put("kind", buildJsonObject { put("type", "string") })
+                put("project_id", buildJsonObject { put("type", listOf("string", "null").let { JsonArray(it.map(::JsonPrimitive)) }) })
+                put("project_name", buildJsonObject { put("type", listOf("string", "null").let { JsonArray(it.map(::JsonPrimitive)) }) })
+                put("project_file", buildJsonObject { put("type", listOf("string", "null").let { JsonArray(it.map(::JsonPrimitive)) }) })
+                put("dirty", buildJsonObject { put("type", "boolean") })
+                put("mcp_endpoint", buildJsonObject { put("type", listOf("string", "null").let { JsonArray(it.map(::JsonPrimitive)) }) })
+                put("mcp_profile", buildJsonObject { put("type", listOf("string", "null").let { JsonArray(it.map(::JsonPrimitive)) }) })
+                put("started_at", buildJsonObject { put("type", "integer") })
+                put("last_active_at", buildJsonObject { put("type", "integer") })
+            }
+            put("required", JsonArray(listOf(
+                "instance_id", "pid", "is_current", "kind", "dirty", "started_at", "last_active_at"
+            ).map(::JsonPrimitive)))
+        }
+        val resultSchema = buildJsonObject {
+            put("type", "object")
+            put("additionalProperties", false)
+            putJsonObject("properties") {
+                put("instances", buildJsonObject {
+                    put("type", "array")
+                    put("items", instanceItemSchema)
+                })
+                put("total", buildJsonObject { put("type", "integer"); put("minimum", 0) })
+            }
+            put("required", JsonArray(listOf("instances", "total").map(::JsonPrimitive)))
+        }
+        registry.register(
+            WorkspaceOperationDefinition(
+                id = "workspace_list_instances",
+                description = "List all currently running local PSD2Live instances, including their open project, dirty status, and MCP endpoint.",
+                requestSchema = schema(emptyMap()),
+                kind = WorkspaceOperationKind.QUERY,
+                workspaceBound = false,
+                resultSchema = resultSchema,
+            )
+        ) { _, _ ->
+            val live = instanceRegistry?.listLiveInstances()
+                ?: AppInstanceRegistry(currentInstanceId = "__query__").use { it.listLiveInstances().filter { inst -> inst.instanceId != "__query__" } }
+            WorkspaceOperationOutput(buildJsonObject {
+                putJsonArray("instances") {
+                    for (inst in live) {
+                        add(buildJsonObject {
+                            put("instance_id", inst.instanceId)
+                            put("pid", inst.pid)
+                            put("is_current", inst.isCurrent)
+                            put("kind", inst.kind)
+                            inst.projectId?.let { put("project_id", it) }
+                            inst.projectName?.let { put("project_name", it) }
+                            inst.projectFile?.let { put("project_file", it) }
+                            put("dirty", inst.dirty)
+                            inst.mcpEndpoint?.let { put("mcp_endpoint", it) }
+                            inst.mcpProfile?.let { put("mcp_profile", it) }
+                            put("started_at", inst.startedAt)
+                            put("last_active_at", inst.lastActiveAt)
+                        })
+                    }
+                }
+                put("total", live.size)
             })
         }
     }

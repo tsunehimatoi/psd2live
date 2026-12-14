@@ -18,18 +18,61 @@ import java.time.format.DateTimeFormatter
 internal object SessionLog {
 	/** Above this the file stops growing; the console still gets everything. */
 	private const val MAX_BYTES = 16L * 1024 * 1024
+	private const val MAX_PID_LOGS = 8
+	private var primaryLock: java.nio.channels.FileLock? = null
+	private var primaryLockChannel: java.nio.channels.FileChannel? = null
 
 	fun install(directory: Path): Path? = runCatching {
 		Files.createDirectories(directory)
-		val file = directory.resolve("psd2live.log")
-		if (Files.exists(file)) Files.move(file, directory.resolve("psd2live.previous.log"), StandardCopyOption.REPLACE_EXISTING)
+		val file = selectLogFile(directory)
 		val sink = CappedFile(file, MAX_BYTES)
 		System.setOut(PrintStream(Tee(System.out, sink), true, Charsets.UTF_8))
 		System.setErr(PrintStream(Tee(System.err, sink), true, Charsets.UTF_8))
-		println("PSD2Live ${AppVersion.value} · ${now()} · Java ${System.getProperty("java.version")} · " +
+		println("PSD2Live ${AppVersion.value} · ${now()} · PID ${ProcessHandle.current().pid()} · Java ${System.getProperty("java.version")} · " +
 			"${System.getProperty("os.name")} ${System.getProperty("os.version")} ${System.getProperty("os.arch")}")
 		file
 	}.onFailure { System.err.println("Session log unavailable: $it") }.getOrNull()
+
+	private fun selectLogFile(directory: Path): Path {
+		val lockPath = directory.resolve(".psd2live.log.lock")
+		val acquired = runCatching {
+			val ch = java.nio.channels.FileChannel.open(
+				lockPath,
+				java.nio.file.StandardOpenOption.CREATE,
+				java.nio.file.StandardOpenOption.WRITE,
+			)
+			val lock = ch.tryLock()
+			if (lock == null) {
+				ch.close()
+				false
+			} else {
+				primaryLockChannel = ch
+				primaryLock = lock
+				true
+			}
+		}.getOrDefault(false)
+		if (acquired) {
+			val primary = directory.resolve("psd2live.log")
+			if (Files.exists(primary)) {
+				runCatching { Files.move(primary, directory.resolve("psd2live.previous.log"), StandardCopyOption.REPLACE_EXISTING) }
+			}
+			return primary
+		}
+		pruneOldPidLogs(directory)
+		return directory.resolve("psd2live-${ProcessHandle.current().pid()}.log")
+	}
+
+	private fun pruneOldPidLogs(directory: Path) {
+		runCatching {
+			val pidLogs = Files.list(directory).use { stream ->
+				stream.filter {
+					val name = it.fileName.toString()
+					Files.isRegularFile(it) && name.startsWith("psd2live-") && name.endsWith(".log")
+				}.sorted(compareByDescending<Path> { runCatching { Files.getLastModifiedTime(it).toMillis() }.getOrDefault(0L) }).toList()
+			}
+			pidLogs.drop(MAX_PID_LOGS).forEach { runCatching { Files.deleteIfExists(it) } }
+		}
+	}
 
 	fun now(): String = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
 

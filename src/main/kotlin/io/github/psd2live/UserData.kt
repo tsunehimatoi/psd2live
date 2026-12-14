@@ -15,9 +15,13 @@ internal class UserData(
 	private val folders: List<Path> = listOf(Path.of(System.getProperty("user.home"), ".psd2live")),
 	private val clearPreferences: () -> Unit = ::clearPreferenceNodes,
 ) {
-	/** Deletes it all, or nothing while an editor holds the store: returns false then. */
+	/** Deletes it all, or nothing while any editor holds the store or an instance lock: returns false then. */
 	fun clear(): Boolean {
-		// Hold the instance lock until the store is gone. Releasing it first lets a second editor
+		// Refuse cleanup if any multi-instance editor holds a live lock in store or user data folders.
+		if (AppInstanceLock.hasAnyLiveInstance(store) || folders.any(AppInstanceLock::hasAnyLiveInstance)) {
+			return false
+		}
+		// Hold the exclusive cleanup lock until the store is gone. Releasing it first lets a second editor
 		// start against a directory this cleanup is still deleting.
 		val held = if (Files.isDirectory(store)) AppInstanceLock.acquire(store) ?: return false else null
 		val lockFile = store.resolve(".instance.lock")

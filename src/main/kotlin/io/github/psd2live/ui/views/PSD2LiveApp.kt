@@ -674,6 +674,7 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 						onOpenPsd = onOpenPsdAction,
 						onReplaceCmo3 = onReplaceCmo3Action,
                         onNewLayout = { viewModel.createLayoutProject(2048, 2048) },
+                        onNewWindow = viewModel::launchNewWindow,
                         onNewCmo3 = onNewCmo3Action,
                         onAddReferenceImage = { if (hasInput && !isBusy) viewModel.addReferenceImage() },
                         onOpenProject = onOpenProjectAction,
@@ -852,6 +853,14 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 				onConvertToV3 = viewModel::convertAndOpenLegacyProject,
 				onOpenCompatibility = viewModel::openLegacyProjectInCompatibilityMode,
 				onCancel = viewModel::dismissLegacyMigrationPrompt,
+			)
+		}
+		state.projectConflictPrompt?.let { prompt ->
+			ProjectConflictDialog(
+				prompt = prompt,
+				onSwitchToWindow = viewModel::focusConflictingInstance,
+				onOpenAsCopy = viewModel::openConflictingProjectAsCopy,
+				onCancel = viewModel::dismissProjectConflict,
 			)
 		}
 		state.untrustedPluginPrompt?.let { prompt ->
@@ -1043,6 +1052,66 @@ private fun StatusBar(
 			}
 		}
 
+		if (state.runningInstances.size > 1) {
+			Spacer(Modifier.width(10.dp))
+			Box {
+				var showWindowsMenu by remember { mutableStateOf(false) }
+				Row(
+					modifier = Modifier
+						.height(18.dp)
+						.background(colors.controlBackground, RoundedCornerShape(3.dp))
+						.border(BorderStroke(1.dp, colors.border), RoundedCornerShape(3.dp))
+						.clickable { showWindowsMenu = true }
+						.handCursor()
+						.padding(horizontal = 6.dp),
+					verticalAlignment = Alignment.CenterVertically,
+					horizontalArrangement = Arrangement.spacedBy(4.dp),
+				) {
+					Text(
+						text = tr("statusbar.windows", state.runningInstances.size),
+						style = typography.caption.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Medium),
+						color = colors.textPrimary,
+					)
+					IconChevron(
+						expanded = showWindowsMenu,
+						modifier = Modifier.size(8.dp),
+						tint = colors.textMuted,
+					)
+				}
+				AppDropdownMenu(
+					expanded = showWindowsMenu,
+					onDismissRequest = { showWindowsMenu = false },
+				) {
+					AppMenuHeader(tr("statusbar.windows.header"))
+					state.runningInstances.forEach { inst ->
+						val name = inst.projectName ?: tr("statusbar.windows.emptyProject")
+						val portText = inst.mcpPort?.let { " · MCP :$it" }.orEmpty()
+						val label = if (inst.isCurrent) {
+							"$name (${tr("statusbar.windows.current")})$portText"
+						} else {
+							"$name$portText"
+						}
+						AppMenuItem(
+							text = label,
+							enabled = !inst.isCurrent,
+							onClick = {
+								showWindowsMenu = false
+								viewModel.focusRunningInstance(inst)
+							},
+						)
+					}
+					AppMenuSeparator()
+					AppMenuItem(
+						text = tr("menu.file.newWindow"),
+						onClick = {
+							showWindowsMenu = false
+							viewModel.launchNewWindow()
+						},
+					)
+				}
+			}
+		}
+
 		Spacer(Modifier.width(10.dp))
 
 		// UI scale chip — same AppMenu* language as the View menu / tab-strip dropdowns.
@@ -1132,6 +1201,28 @@ private fun ModalDialog(
 		footer = { CompactButton(text = confirmText, onClick = onDismiss, isPrimary = true) },
 	) {
 		ModalMessage(message)
+	}
+}
+
+@Composable
+private fun ProjectConflictDialog(
+	prompt: io.github.psd2live.ui.state.ProjectConflictPromptState,
+	onSwitchToWindow: () -> Unit,
+	onOpenAsCopy: () -> Unit,
+	onCancel: () -> Unit,
+) {
+	ModalDialogFrame(
+		title = tr("project.conflict.title"),
+		onDismiss = onCancel,
+		width = 460.dp,
+		onConfirm = onSwitchToWindow,
+		footer = {
+			CompactButton(text = tr("common.cancel"), onClick = onCancel)
+			CompactButton(text = tr("project.conflict.openCopy"), onClick = onOpenAsCopy)
+			CompactButton(text = tr("project.conflict.switch"), onClick = onSwitchToWindow, isPrimary = true)
+		},
+	) {
+		ModalMessage(tr("project.conflict.message", prompt.file.fileName.toString(), prompt.owner.pid.toString()))
 	}
 }
 

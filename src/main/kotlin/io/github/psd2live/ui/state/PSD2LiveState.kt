@@ -623,6 +623,10 @@ data class PSD2LiveState(
 	val mutedPrompts: Set<AppPrompt> = AppSettings.mutedPrompts(),
 	val hoveredLayerId: String? = null,
 	val hoveredDeformerId: String? = null,
+	/** All currently alive local PSD2Live instances reported by the shared instance registry. */
+	val runningInstances: List<io.github.psd2live.application.RunningInstanceInfo> = emptyList(),
+	/** Non-null when the user tries to open a `.psd2live` file already held by another running instance. */
+	val projectConflictPrompt: ProjectConflictPromptState? = null,
 	val layerVisibility: Map<String, Boolean> = emptyMap(),
 	/** The document's own layer visibility. [layerVisibility] is the focused canvas's local filter and never enters it. */
 	val documentLayerVisibility: Map<String, Boolean> = emptyMap(),
@@ -949,6 +953,12 @@ data class PSD2LiveState(
 	fun minRequiredAtlasSize(): Int =
         minimumAtlasSize(previewModel?.analysis ?: analysis, texturePadding)
 }
+
+/** Prompt shown when opening a `.psd2live` archive that is already open in another live PSD2Live window. */
+data class ProjectConflictPromptState(
+	val file: java.nio.file.Path,
+	val owner: io.github.psd2live.application.RunningInstanceInfo,
+)
 
 /**
  * A finished export: [message] says what was written, [folder] is what Open folder opens, and [notes] (the

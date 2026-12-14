@@ -90,6 +90,12 @@ internal fun SettingsMcpSection(onOpenHelpPage: ((String) -> Unit)? = null) {
 		when (val current = status) {
 			is AgentMcpStatus.Running -> {
 				val connection = current.connection
+				if (connection.portFallback) {
+					SettingsHint(
+						tr("settings.mcp.portFallback", connection.preferredPort.toString(), connection.port.toString()),
+						color = colors.warning,
+					)
+				}
 				SettingsRow(tr("dialog.agent.endpoint")) {
 					Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
 						Text(connection.endpoint, style = typography.monoSmall.copy(fontSize = 11.sp), color = colors.textPrimary,
@@ -183,6 +189,33 @@ internal fun SettingsMcpSection(onOpenHelpPage: ((String) -> Unit)? = null) {
 			}, enabled = dirty && !applying, height = 22.dp)
 			CompactButton(tr(if (applying) "dialog.agent.applying" else "dialog.agent.apply"), onClick = ::apply,
 				enabled = problem == null && !applying && (dirty || status is AgentMcpStatus.Failed), isPrimary = true, height = 22.dp)
+		}
+	}
+
+	val instancesFlow = controller.runningInstances
+	if (instancesFlow != null) {
+		val allInstances by instancesFlow.collectAsState()
+		val peers = allInstances.filter { !it.isCurrent && !it.mcpEndpoint.isNullOrBlank() }
+		if (peers.isNotEmpty()) {
+			SettingsGroup(tr("settings.mcp.otherInstances")) {
+				peers.forEach { peer ->
+					val label = peer.projectName ?: tr("statusbar.windows.emptyProject")
+					val endpoint = peer.mcpEndpoint.orEmpty()
+					SettingsRow(label) {
+						Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+							Text(
+								endpoint,
+								style = typography.monoSmall.copy(fontSize = 11.sp),
+								color = colors.textPrimary,
+								modifier = Modifier.weight(1f),
+								maxLines = 1,
+								overflow = TextOverflow.Ellipsis,
+							)
+							CompactButton(tr("dialog.agent.copy"), onClick = { copy(endpoint, label) }, height = 22.dp)
+						}
+					}
+				}
+			}
 		}
 	}
 }

@@ -98,6 +98,8 @@ internal class WorkspaceHost<V>(
     },
     private val pluginStore: io.github.psd2live.core.modifier.ModifierPluginStore =
         io.github.psd2live.core.modifier.ModifierPluginStore.shared,
+    internal val instanceId: String? = null,
+    internal val instanceRegistry: AppInstanceRegistry? = null,
 ) : WorkspaceBackend, AutoCloseable {
     internal val repository = io.github.psd2live.project.ProjectRepository(
         pluginPackageResolver = StorePluginPackageResolver(pluginStore),
@@ -577,9 +579,13 @@ internal class WorkspaceHost<V>(
 	private val historyLock = Any()
 	private var workspaceStore = WorkspaceStore(storeRoot)
 	/** Names the project whose unsaved edits only the store holds, so a killed app can offer them back. */
-	internal val sessionRecovery = SessionRecovery(storeRoot)
-    private val resources = io.github.psd2live.project.WorkspaceProjectResources(storeRoot).also {
-        it.reclaimOrphans(sessionRecovery.pending()?.storeRoot)
+	internal val sessionRecovery = SessionRecovery(
+        root = storeRoot,
+        instanceId = instanceId,
+        isInstanceAlive = { id -> instanceRegistry?.isInstanceAlive(id) == true },
+    )
+    private val resources = io.github.psd2live.project.WorkspaceProjectResources(storeRoot, instanceId).also {
+        it.reclaimOrphans(sessionRecovery.protectedStoreRoots())
     }
 	private val persistence = io.github.psd2live.application.WorkspacePersistenceCoordinator()
 	@Volatile private var persistenceReadError: String? = null
@@ -618,6 +624,13 @@ internal class WorkspaceHost<V>(
     private val draftScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val draftQueue = WorkspaceDraftQueue(runtime, draftScope)
     private val textureCommands = WorkspaceTextureCommands(runtime)
+    private val crossProjectPaste = WorkspaceCrossProjectPaste(runtime)
+
+    internal suspend fun copyObjectsToCrossProjectClipboard(targets: List<String>) =
+        crossProjectPaste.copyFromCurrentProject(targets)
+
+    internal suspend fun pasteObjectsFromCrossProjectClipboard(targetParent: String?, summary: String) =
+        crossProjectPaste.pasteIntoCurrentProject(targetParent, summary)
     private val sourceImporter = WorkspaceSourceImporter(runtime, { document -> previewBuilder.build(document) },
         initialWorkspaceIds = { presentation.current().facts().workspaceIds })
     private val cmo3Importer = WorkspaceCmo3Importer(runtime, { document, current -> previewBuilder.build(document, current) },
@@ -710,11 +723,11 @@ internal class WorkspaceHost<V>(
         if (projectDirectories.size > 1) schedulePersistence(::releaseInactiveProjectDirectories)
     }
     private fun releaseInactiveProjectDirectories() {
-        val recoveryRoot = sessionRecovery.pending()?.storeRoot
+        val protectedRoots = sessionRecovery.protectedStoreRoots()
         synchronized(historyLock) {
             val activeRoot = workspaceStore.root
             projectDirectories.filterNot { directory ->
-                recoveryRoot?.startsWith(directory) == true || activeRoot.startsWith(directory)
+                protectedRoots.any { it.startsWith(directory) } || activeRoot.startsWith(directory)
             }.forEach { directory -> runCatching { resources.release(directory) } }
             projectDirectories.removeIf { directory -> !Files.exists(directory) }
         }
@@ -2349,9 +2362,34 @@ internal class WorkspaceHost<V>(
         }
     }
 
+    /**
+     * Opens [path] as a detached copy so another running instance that already holds [path] is never
+     * locked or overwritten. Copies the archive into a managed temporary directory first so Windows
+     * V3 ZipFile handles do not block the primary instance from saving.
+     */
+    internal suspend fun openProjectAsCopy(path: Path, discardUnsaved: Boolean = true): WorkspaceMutationResult {
+        require(path.isAbsolute && Files.isRegularFile(path)) { "Provide an absolute project archive path" }
+        val tempDir = runInterruptible(Dispatchers.IO) {
+            Files.createTempDirectory("psd2live-project-").also { dir ->
+                val copyTarget = dir.resolve(path.fileName.toString())
+                Files.copy(path, copyTarget, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            }
+        }
+        val copyArchive = tempDir.resolve(path.fileName.toString())
+        val installed = try {
+            openProject(copyArchive, discardUnsaved = discardUnsaved, detachAsCopy = true)
+        } catch (t: Throwable) {
+            runCatching { io.github.psd2live.project.ProjectArchive.deleteTemporaryDirectory(tempDir) }
+            throw t
+        }
+        rememberProjectDirectory(tempDir)
+        return openedResult(installed)
+    }
+
     /** Reads the archive [path] and installs it as the workspace's project. */
     internal suspend fun openProject(path: Path, discardUnsaved: Boolean = true,
-                                     repository: io.github.psd2live.project.ProjectRepository = this.repository) = saves.withLock {
+                                     repository: io.github.psd2live.project.ProjectRepository = this.repository,
+                                     detachAsCopy: Boolean = false) = saves.withLock {
         val expected = captureProjectOpen(discardUnsaved)
         val completion = currentCoroutineContext()[WorkspaceJobCompletion]
         try {
@@ -2381,8 +2419,9 @@ internal class WorkspaceHost<V>(
                 }
                 val installed = try {
                     withContext(WorkspacePreviewProgress { progress(WorkspaceProjectStep.BUILDING, path, 0.6f, 1f, it.toDouble()) }) {
-                        installProject(opened.projectId, opened.file, opened.source, state,
+                        installProject(opened.projectId, if (detachAsCopy) null else opened.file, opened.source, state,
                             opened.history, opened.store, expected, discardUnsaved, opened.presentation,
+                            dirty = detachAsCopy,
                             refs = opened.refs.toHistoryRefsState())
                     }
                 } catch (failure: Throwable) {
@@ -2529,11 +2568,11 @@ internal class WorkspaceHost<V>(
         if (flushed && (relinquished || persistence.status.value.failures.isEmpty())) {
             // Opened archives are owned temporary directories. Recovery may still need the active
             // one after a crash/shutdown, but old or saved sessions need not accumulate on disk.
-            val recoveryRoot = sessionRecovery.pending()?.storeRoot
+            val protectedRoots = sessionRecovery.protectedStoreRoots()
             val activeRoot = workspaceStore.root.takeIf { !relinquished && presentation.current().facts().dirty }
             synchronized(historyLock) {
                 projectDirectories.filterNot { directory ->
-                    recoveryRoot?.startsWith(directory) == true || activeRoot?.startsWith(directory) == true
+                    protectedRoots.any { it.startsWith(directory) } || activeRoot?.startsWith(directory) == true
                 }.forEach { directory -> runCatching { resources.release(directory) } }
                 projectDirectories.removeIf { directory -> !Files.exists(directory) }
             }

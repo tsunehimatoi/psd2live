@@ -74,10 +74,18 @@ data class AgentMcpConfig(
 	val profile: AgentToolProfile = AgentToolProfile.CORE,
     val maxRequestBodyBytes: Long = DEFAULT_MCP_MAX_REQUEST_BODY_BYTES,
     val runtimeFile: Path? = defaultMcpRuntimeFile(),
+    /** When true and [port] > 0 is already in use, probe consecutive ports up to [maxPortProbeCount]. */
+    val autoPortFallback: Boolean = true,
+    val maxPortProbeCount: Int = DEFAULT_MAX_PORT_PROBE_COUNT,
 ) {
     init {
         require(maxRequestBodyBytes > 0) { "MCP request body limit must be positive" }
         require(port in 0..65535) { "MCP port must be 0..65535" }
+        require(maxPortProbeCount >= 0) { "MCP port probe count must be non-negative" }
+    }
+
+    companion object {
+        const val DEFAULT_MAX_PORT_PROBE_COUNT = 64
     }
 }
 
@@ -85,6 +93,8 @@ data class AgentMcpConnectionInfo(
 	val endpoint: String,
 	val token: String,
 	val profile: AgentToolProfile = AgentToolProfile.CORE,
+	val preferredPort: Int = java.net.URI(endpoint).port,
+	val portFallback: Boolean = false,
 ) {
 	val port: Int get() = java.net.URI(endpoint).port
 }
@@ -111,47 +121,74 @@ class AgentMcpService internal constructor(
 	fun start(): AgentMcpConnectionInfo {
 		check(engine == null) { "Agent MCP service is already running" }
 		val catalog = AgentToolCatalog(operations.registry, workspace, config.profile, observer)
-		val started = embeddedServer(CIO, configure = {
-			connector {
-				host = config.host
-				port = config.port
-			}
-			// Ktor stops itself from a JVM shutdown hook too; connected MCP clients hold streams open,
-			// so its 1 s grace and 5 s timeout defaults would stall every exit.
-			shutdownGracePeriod = SHUTDOWN_GRACE_MILLIS
-			shutdownTimeout = SHUTDOWN_TIMEOUT_MILLIS
-		}) {
-			configureAgentMcp(workspace, config.token, config.maxRequestBodyBytes, catalog)
-		}
-		try {
-			started.start(wait = false)
-			engine = started
-			val actualPort = runBlocking {
-				withTimeout(2_000L) {
-					val connectors = started.engine.resolvedConnectors()
-					connectors.firstOrNull()?.port ?: error("No connectors resolved for MCP server")
+		val candidates = candidatePorts(config.port, config.autoPortFallback, config.maxPortProbeCount)
+		var lastBindFailure: Throwable? = null
+		for (candidatePort in candidates) {
+			val started = embeddedServer(CIO, configure = {
+				connector {
+					host = config.host
+					port = candidatePort
 				}
+				// Ktor stops itself from a JVM shutdown hook too; connected MCP clients hold streams open,
+				// so its 1 s grace and 5 s timeout defaults would stall every exit.
+				shutdownGracePeriod = SHUTDOWN_GRACE_MILLIS
+				shutdownTimeout = SHUTDOWN_TIMEOUT_MILLIS
+			}) {
+				configureAgentMcp(workspace, config.token, config.maxRequestBodyBytes, catalog)
 			}
-			val info = AgentMcpConnectionInfo(
-				endpoint = "http://${config.host}:$actualPort/mcp",
-				token = config.token,
-				profile = config.profile,
-			).also { connectionInfo = it }
-			config.runtimeFile?.let { file ->
-				runCatching { writeRuntimeFile(file, currentPid, info) }.onSuccess {
-					writtenRuntimeEndpoint = info.endpoint
-					val hook = Thread({ removeRuntimeFile(file, currentPid, info.endpoint) }, "psd2live-mcp-runtime-cleanup")
-					shutdownHook = hook
-					runCatching { Runtime.getRuntime().addShutdownHook(hook) }
+			try {
+				started.start(wait = false)
+				engine = started
+				val actualPort = runBlocking {
+					withTimeout(2_000L) {
+						val connectors = started.engine.resolvedConnectors()
+						connectors.firstOrNull()?.port ?: error("No connectors resolved for MCP server")
+					}
 				}
+				val preferred = if (config.port > 0) config.port else actualPort
+				val info = AgentMcpConnectionInfo(
+					endpoint = "http://${config.host}:$actualPort/mcp",
+					token = config.token,
+					profile = config.profile,
+					preferredPort = preferred,
+					portFallback = config.port > 0 && actualPort != config.port,
+				).also { connectionInfo = it }
+				config.runtimeFile?.let { file ->
+					runCatching { writeRuntimeFile(file, currentPid, info) }.onSuccess {
+						writtenRuntimeEndpoint = info.endpoint
+						val hook = Thread({ removeRuntimeFile(file, currentPid, info.endpoint) }, "psd2live-mcp-runtime-cleanup")
+						shutdownHook = hook
+						runCatching { Runtime.getRuntime().addShutdownHook(hook) }
+					}
+				}
+				return info
+			} catch (t: Throwable) {
+				cleanupRuntimeFile()
+				runCatching { started.stop(gracePeriodMillis = 50, timeoutMillis = 200) }
+				engine = null
+				if (isAddressInUse(t) && candidatePort != candidates.last()) {
+					lastBindFailure = t
+					continue
+				}
+				throw t
 			}
-			return info
-		} catch (t: Throwable) {
-			cleanupRuntimeFile()
-			runCatching { started.stop(gracePeriodMillis = 50, timeoutMillis = 200) }
-			engine = null
-			throw t
 		}
+		throw lastBindFailure ?: IllegalStateException("No available port starting from ${config.port}")
+	}
+
+	private fun candidatePorts(preferred: Int, fallback: Boolean, maxProbe: Int): List<Int> {
+		if (preferred == 0 || !fallback || maxProbe <= 0) return listOf(preferred)
+		val end = (preferred + maxProbe).coerceAtMost(65535)
+		return (preferred..end).toList()
+	}
+
+	private fun isAddressInUse(failure: Throwable): Boolean {
+		var current: Throwable? = failure
+		while (current != null) {
+			if (current is java.net.BindException) return true
+			current = current.cause
+		}
+		return false
 	}
 
 	override fun close() {

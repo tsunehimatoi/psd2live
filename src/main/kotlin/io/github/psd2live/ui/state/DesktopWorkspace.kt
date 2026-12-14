@@ -47,7 +47,12 @@ class DesktopWorkspace private constructor(
     private val viewModel: PSD2LiveViewModel,
     internal val host: WorkspaceHost<PSD2LiveState>,
 ) : WorkspaceBackend by host, AutoCloseable {
-    constructor(viewModel: PSD2LiveViewModel, storeRoot: Path = WorkspaceStore.defaultRoot()) :
+    constructor(
+        viewModel: PSD2LiveViewModel,
+        storeRoot: Path = WorkspaceStore.defaultRoot(),
+        instanceId: String? = null,
+        instanceRegistry: io.github.psd2live.application.AppInstanceRegistry? = null,
+    ) :
         this(
             viewModel,
             WorkspaceHost(
@@ -55,8 +60,20 @@ class DesktopWorkspace private constructor(
                 storeRoot,
                 viewModel.lifecycle,
                 defaultCompactionSettings = { AppSettings.historyCompaction.toDocumentSettings() },
+                instanceId = instanceId,
+                instanceRegistry = instanceRegistry,
             ),
         )
+
+    /** Opens [path] as an unsaved detached copy without locking or targeting the original archive file. */
+    internal suspend fun openProjectAsCopy(path: Path, discardUnsaved: Boolean = true) =
+        host.openProjectAsCopy(path, discardUnsaved)
+
+    internal suspend fun copyObjectsToCrossProjectClipboard(targets: List<String>) =
+        host.copyObjectsToCrossProjectClipboard(targets)
+
+    internal suspend fun pasteObjectsFromCrossProjectClipboard(targetParent: String?, summary: String) =
+        host.pasteObjectsFromCrossProjectClipboard(targetParent, summary)
 
     /** Desktop compaction bridge wired directly to [WorkspaceHost] Git history ops and v3 storage. */
     internal val historyCompactionBridge: HistoryCompactionActionBridge = DesktopHistoryCompactionBridge(this)

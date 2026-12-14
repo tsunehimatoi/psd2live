@@ -4,7 +4,11 @@ from pathlib import Path
 from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[0]))
-from mcp_proxy import Client, McpError
+import json
+import os
+import tempfile
+import mcp_proxy
+from mcp_proxy import Client, McpError, select_instance, _discover_instances
 
 
 class ClientJobTest(unittest.TestCase):
@@ -43,6 +47,42 @@ class ClientJobTest(unittest.TestCase):
         with self.assertRaises(McpError) as raised:
             client.call("project_create")
         self.assertIn("failed edit", str(raised.exception))
+
+
+class MultiInstanceDiscoveryTest(unittest.TestCase):
+    def test_discovers_live_instances_and_selects_by_project_or_recency(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pid = os.getpid()
+            (root / "a.json").write_text(json.dumps({
+                "instanceId": "gui-a",
+                "pid": pid,
+                "projectName": "Hero.psd2live",
+                "projectFile": "C:/models/Hero.psd2live",
+                "mcpEndpoint": "http://127.0.0.1:23871/mcp",
+                "lastActiveAt": 1000,
+            }), encoding="utf-8")
+            (root / "b.json").write_text(json.dumps({
+                "instanceId": "gui-b",
+                "pid": pid,
+                "projectName": "Mascot.psd2live",
+                "projectFile": "C:/models/Mascot.psd2live",
+                "mcpEndpoint": "http://127.0.0.1:23872/mcp",
+                "lastActiveAt": 2000,
+            }), encoding="utf-8")
+            (root / "dead.json").write_text(json.dumps({
+                "instanceId": "gui-dead",
+                "pid": 99999999,
+                "projectName": "Dead.psd2live",
+                "mcpEndpoint": "http://127.0.0.1:23873/mcp",
+                "lastActiveAt": 9999,
+            }), encoding="utf-8")
+
+            live = _discover_instances(root)
+            self.assertEqual([item["instanceId"] for item in live], ["gui-b", "gui-a"])
+            self.assertEqual(select_instance(live)["instanceId"], "gui-b")
+            self.assertEqual(select_instance(live, project_selector="hero")["instanceId"], "gui-a")
+            self.assertEqual(select_instance(live, instance_selector="gui-a")["mcpEndpoint"], "http://127.0.0.1:23871/mcp")
 
 
 if __name__ == "__main__":

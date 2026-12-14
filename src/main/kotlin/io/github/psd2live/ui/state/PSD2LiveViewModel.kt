@@ -1923,19 +1923,56 @@ class PSD2LiveViewModel : AutoCloseable {
         return meshes + listOfNotNull(deformer)
     }
 
+    /** True when either the in-memory clipboard or the shared cross-project clipboard holds Rig objects. */
+    internal fun hasObjectClipboard(): Boolean =
+        objectClipboard.isNotEmpty() || io.github.psd2live.project.CrossProjectClipboard.shared.latestObjectMeta() != null
+
     /** Copies [targets] (default: the selection); false when there is nothing to copy. */
     internal fun copyObjects(targets: List<String> = selectedObjectTargets()): Boolean {
         if (targets.isEmpty()) { setErrorMessage(tr("objectOps.nothingSelected")); return false }
-        objectClipboard = targets.distinct()
+        val unique = targets.distinct()
+        objectClipboard = unique
         updateState { it.copy(statusText = tr("objectOps.copied", objectClipboard.size)) }
+        val workspace = workspaceBackend as? DesktopWorkspace
+        if (workspace != null) {
+            scope.launch(Dispatchers.IO) {
+                runCatching { workspace.copyObjectsToCrossProjectClipboard(unique) }
+            }
+        }
         return true
     }
 
     /**
      * Pastes the copied objects as one undoable edit, under [parent] (`warp:ID` / `rotation:ID`; default: under the
-     * originals' parent). Copied objects deleted since are left out.
+     * originals' parent). Uses fast in-project paste when copying within the same project, and falls back to the
+     * shared cross-project clipboard package when pasting from another project or window.
      */
     internal fun pasteObjects(parent: String? = null): Boolean {
+        val currentProjectId = _state.value.projectId
+        val sharedMeta = io.github.psd2live.project.CrossProjectClipboard.shared.latestObjectMeta()
+        val useCrossProject = sharedMeta != null && (
+            (sharedMeta.sourceProjectId != null && sharedMeta.sourceProjectId != currentProjectId) ||
+                objectClipboard.isEmpty()
+            )
+        if (useCrossProject) {
+            val workspace = workspaceBackend as? DesktopWorkspace ?: return false
+            scope.launch {
+                try {
+                    val outcome = workspace.pasteObjectsFromCrossProjectClipboard(parent, tr("objectOps.pastedCrossProject", 1))
+                    val status = if (outcome.createdParameterCount > 0) {
+                        tr("objectOps.pastedCrossProjectWithParams", outcome.pastedCount, outcome.createdParameterCount)
+                    } else {
+                        tr("objectOps.pastedCrossProject", outcome.pastedCount)
+                    }
+                    updateState { it.copy(statusText = status) }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    setErrorMessage(failure.message ?: failure.javaClass.simpleName)
+                }
+            }
+            return true
+        }
         val puppet = _state.value.previewModel?.rig?.puppet ?: return false
         val present = objectClipboard.filter { target -> io.github.psd2live.application.WorkspaceObjectEdits.objects(puppet)
             .any { "${it.first}:${it.second}" == target } }
@@ -2811,6 +2848,17 @@ class PSD2LiveViewModel : AutoCloseable {
 
     fun openProject(path: Path) {
         if (openingProjectJob?.isActive == true) return
+        val normalized = path.toAbsolutePath().normalize()
+        val holder = instanceRegistry?.findInstanceHoldingProject(normalized)
+        if (holder != null) {
+            updateState { it.copy(projectConflictPrompt = ProjectConflictPromptState(normalized, holder)) }
+            return
+        }
+        openProjectUnchecked(normalized)
+    }
+
+    private fun openProjectUnchecked(path: Path) {
+        if (openingProjectJob?.isActive == true) return
         withSavedChanges {
             if (openingProjectJob?.isActive == true) return@withSavedChanges
             openingProjectJob = scope.launch {
@@ -2838,6 +2886,58 @@ class PSD2LiveViewModel : AutoCloseable {
                 } finally {
                     if (openingProjectJob === coroutineContext[Job]) openingProjectJob = null
                 }
+            }
+        }
+    }
+
+    fun dismissProjectConflict() {
+        updateState { it.copy(projectConflictPrompt = null) }
+    }
+
+    fun focusConflictingInstance() {
+        val prompt = _state.value.projectConflictPrompt ?: return
+        updateState { it.copy(projectConflictPrompt = null) }
+        focusRunningInstance(prompt.owner)
+    }
+
+    fun openConflictingProjectAsCopy() {
+        val prompt = _state.value.projectConflictPrompt ?: return
+        updateState { it.copy(projectConflictPrompt = null) }
+        if (openingProjectJob?.isActive == true) return
+        withSavedChanges {
+            if (openingProjectJob?.isActive == true) return@withSavedChanges
+            openingProjectJob = scope.launch {
+                try {
+                    val workspace = workspaceBackend as? DesktopWorkspace ?: return@launch
+                    val generation = _state.value.projectOpenGeneration
+                    executeUserProject({ workspace.openProjectAsCopy(prompt.file, discardUnsaved = true) }, discardRejectedDraft = true)
+                    if (_state.value.projectOpenGeneration != generation) leaveStartPage()
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    updateState { it.copy(errorMessage = failure.message) }
+                } finally {
+                    if (openingProjectJob === coroutineContext[Job]) openingProjectJob = null
+                }
+            }
+        }
+    }
+
+    fun focusRunningInstance(instance: io.github.psd2live.application.RunningInstanceInfo) {
+        if (instance.isCurrent) return
+        scope.launch(Dispatchers.IO) {
+            val focused = io.github.psd2live.application.InstanceIpcClient.requestFocus(instance)
+            if (!focused) {
+                instanceRegistry?.refresh()
+            }
+        }
+    }
+
+    fun launchNewWindow() {
+        scope.launch(Dispatchers.IO) {
+            val launched = io.github.psd2live.ui.utils.AppLauncher.launchNewWindow()
+            if (!launched) {
+                updateState { it.copy(errorMessage = tr("app.newWindowFailed")) }
             }
         }
     }
@@ -3818,6 +3918,7 @@ class PSD2LiveViewModel : AutoCloseable {
 		scope.launch {
 			try {
 				workspace.restoreSession(session)
+				workspace.sessionRecovery.forget(session)
 				addLog(tr("recovery.restored", session.name), level = LogLevel.SUCCESS, tag = "Project")
 			} catch (failure: Exception) {
 				if (failure is kotlinx.coroutines.CancellationException) throw failure
@@ -3827,8 +3928,10 @@ class PSD2LiveViewModel : AutoCloseable {
 	}
 
 	internal fun discardRecoveredSession() {
+		val offered = recoveryOffer.value
 		recoveryOffer.value = null
-		(workspaceBackend as? DesktopWorkspace)?.sessionRecovery?.forget()
+		val recovery = (workspaceBackend as? DesktopWorkspace)?.sessionRecovery
+		if (offered != null) recovery?.forget(offered) else recovery?.forget()
 	}
 
     internal fun projectSaveFeedback(state: PSD2LiveState) = projectSaveFeedback(state,
@@ -3838,6 +3941,38 @@ class PSD2LiveViewModel : AutoCloseable {
     private var embeddedPluginTrustObservation: Job? = null
     private var externalOnlyPluginObservation: Job? = null
     private var trustingEmbeddedPluginsJob: Job? = null
+    private var instanceRegistry: io.github.psd2live.application.AppInstanceRegistry? = null
+    private var instanceRegistryObservation: Job? = null
+    private var instanceProjectSyncObservation: Job? = null
+
+    internal fun attachInstanceRegistry(registry: io.github.psd2live.application.AppInstanceRegistry) {
+        instanceRegistry = registry
+        registry.startWatching(scope)
+        instanceRegistryObservation?.cancel()
+        instanceRegistryObservation = scope.launch {
+            registry.instances.collect { live ->
+                updateState { current ->
+                    if (current.runningInstances == live) current else current.copy(runningInstances = live)
+                }
+            }
+        }
+        instanceProjectSyncObservation?.cancel()
+        instanceProjectSyncObservation = scope.launch {
+            var lastKey: Quadruple<String?, String?, String?, Boolean>? = null
+            _state.collect { s ->
+                val projectName = s.projectFile?.let { runCatching { Path.of(it).fileName.toString() }.getOrNull() }
+                    ?: s.inputPath.takeIf { it.isNotBlank() }?.let { runCatching { Path.of(it).fileName.toString() }.getOrNull() }
+                    ?: s.projectId?.let { tr("project.untitled") }
+                val key = Quadruple(s.projectId, projectName, s.projectFile, s.projectDirty)
+                if (key != lastKey) {
+                    lastKey = key
+                    registry.updateProject(key.first, key.second, key.third, key.fourth)
+                }
+            }
+        }
+    }
+
+    private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
     fun retryRecoveryPersistence() { workspaceBackend?.retryPersistence() }
 
 	fun attachWorkspace(workspace: WorkspaceBackend) {
@@ -3874,7 +4009,7 @@ class PSD2LiveViewModel : AutoCloseable {
             updateState { it.copy(untrustedPluginPrompt = null, externalOnlyPlugins = emptyList()) }
         }
         (workspace as? DesktopWorkspace)?.attachCurrentWorkspace()
-		recoveryOffer.value = (workspace as? DesktopWorkspace)?.sessionRecovery?.pending()
+		recoveryOffer.value = (workspace as? DesktopWorkspace)?.sessionRecovery?.pendingForRecovery()
 		runCatching {
 			val snapshot = workspace.history()
 			updateState { it.copy(historySnapshot = snapshot, projectDirty = it.projectDirty || (it.historySnapshot != null && it.historySnapshot.headNodeId != snapshot.headNodeId), projectEditVersion = it.projectEditVersion + if (it.historySnapshot?.headNodeId != snapshot.headNodeId) 1 else 0) }
@@ -4110,6 +4245,11 @@ class PSD2LiveViewModel : AutoCloseable {
 		try {
 			when (kind) {
 				RecentFileKind.PROJECT -> {
+					val holder = instanceRegistry?.findInstanceHoldingProject(target)
+					if (holder != null) {
+						updateState { it.copy(projectConflictPrompt = ProjectConflictPromptState(target, holder)) }
+						return
+					}
 					val generation = _state.value.projectOpenGeneration
 					openProjectNow(target, discardUnsaved = true)
 					if (_state.value.projectOpenGeneration != generation) leaveStartPage()
@@ -5360,12 +5500,59 @@ class PSD2LiveViewModel : AutoCloseable {
 		if (editingMotionClip()?.id == clip.id && motionEditor.selection == selection) motionEditor.selection = moved
 	}
 
+	private var lastSyncedMotionClipId: String? = null
+
 	fun copySelectedMotionKeys() {
 		val clip = editingMotionClip() ?: return
-		motionEditor.clipboard = MotionKeyEdits.copy(clip, motionEditor.selection)
+		val copied = MotionKeyEdits.copy(clip, motionEditor.selection)
+		motionEditor.clipboard = copied
+		if (copied.isNotEmpty()) {
+			val payload = kotlinx.serialization.json.buildJsonObject {
+				putJsonArray("keys") {
+					copied.forEach { (id, key) ->
+						add(kotlinx.serialization.json.buildJsonObject {
+							put("parameter", id)
+							put("key", motionKeyJson(key))
+						})
+					}
+				}
+			}
+			runCatching {
+				val meta = io.github.psd2live.project.CrossProjectClipboard.shared.writeMotionClip(_state.value.projectId, payload)
+				lastSyncedMotionClipId = meta.clipId
+			}
+		}
+	}
+
+	private fun syncMotionClipboardFromShared() {
+		val envelope = io.github.psd2live.project.CrossProjectClipboard.shared.readLatestMotionClip() ?: return
+		if (envelope.meta.clipId == lastSyncedMotionClipId) return
+		lastSyncedMotionClipId = envelope.meta.clipId
+		val decoded = runCatching {
+			envelope.payload["keys"]?.jsonArray.orEmpty().mapNotNull { el ->
+				val obj = el.jsonObject
+				val parameterId = obj["parameter"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+				val keyObj = obj["key"]?.jsonObject ?: return@mapNotNull null
+				val outArr = keyObj["out"]?.jsonArray
+				val inArr = keyObj["in"]?.jsonArray
+				val interpolation = keyObj["interpolation"]?.jsonPrimitive?.contentOrNull
+					?.let { name -> runCatching { io.github.psd2live.algorithms.motion.MotionInterpolation.valueOf(name) }.getOrNull() }
+					?: io.github.psd2live.algorithms.motion.MotionInterpolation.BEZIER
+				val key = MotionKey(
+					time = keyObj.getValue("time").jsonPrimitive.float,
+					value = keyObj.getValue("value").jsonPrimitive.float,
+					interpolation = interpolation,
+					outHandle = if (outArr != null && outArr.size == 2) MotionHandle(outArr[0].jsonPrimitive.float, outArr[1].jsonPrimitive.float) else MotionHandle(),
+					inHandle = if (inArr != null && inArr.size == 2) MotionHandle(inArr[0].jsonPrimitive.float, inArr[1].jsonPrimitive.float) else MotionHandle(),
+				)
+				parameterId to key
+			}
+		}.getOrNull() ?: return
+		if (decoded.isNotEmpty()) motionEditor.clipboard = decoded
 	}
 
 	fun pasteMotionKeys() {
+		syncMotionClipboardFromShared()
 		val keys = motionEditor.clipboard.takeIf { it.isNotEmpty() } ?: return
 		val clip = editingMotionClip() ?: return
 		val at = motionEditor.livePlayhead
@@ -6979,12 +7166,21 @@ class PSD2LiveViewModel : AutoCloseable {
 				val previous = last
 				last = next
 				when (next) {
-					is io.github.psd2live.agent.AgentMcpStatus.Running -> addLog(tr("log.ai.running", next.connection.endpoint, next.connection.profile.key),
-						level = LogLevel.SUCCESS, source = LogSource.MCP_SERVER, tag = "Server")
-					is io.github.psd2live.agent.AgentMcpStatus.Failed -> addLog(tr("log.ai.failed", next.message),
-						level = LogLevel.ERROR, source = LogSource.MCP_SERVER, tag = "Server")
-					io.github.psd2live.agent.AgentMcpStatus.Stopped -> if (previous != null) addLog(tr("log.ai.stopped"),
-						level = LogLevel.WARNING, source = LogSource.MCP_SERVER, tag = "Server")
+					is io.github.psd2live.agent.AgentMcpStatus.Running -> {
+						instanceRegistry?.updateMcp(next.connection.endpoint, next.connection.profile.key)
+						addLog(tr("log.ai.running", next.connection.endpoint, next.connection.profile.key),
+							level = LogLevel.SUCCESS, source = LogSource.MCP_SERVER, tag = "Server")
+					}
+					is io.github.psd2live.agent.AgentMcpStatus.Failed -> {
+						instanceRegistry?.updateMcp(null, null)
+						addLog(tr("log.ai.failed", next.message),
+							level = LogLevel.ERROR, source = LogSource.MCP_SERVER, tag = "Server")
+					}
+					io.github.psd2live.agent.AgentMcpStatus.Stopped -> {
+						instanceRegistry?.updateMcp(null, null)
+						if (previous != null) addLog(tr("log.ai.stopped"),
+							level = LogLevel.WARNING, source = LogSource.MCP_SERVER, tag = "Server")
+					}
 				}
 			}
 		}

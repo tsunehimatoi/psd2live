@@ -4764,13 +4764,36 @@ internal class CanvasEditor(
      * writes what was copied, however the source changes after), the key it was copied at and what the paste rows
      * name it.
      */
-    internal class KeyformClip(val snapshot: KeyformTools.Snapshot, val key: Map<String, Float>, val label: String) {
+    internal class KeyformClip(
+        val snapshot: KeyformTools.Snapshot,
+        val key: Map<String, Float>,
+        val label: String,
+        val fromCrossProject: Boolean = false,
+    ) {
         val kind: String get() = snapshot.kind
         val id: String get() = snapshot.id
     }
 
     /** What a paste writes: one clip per object copied together. */
     var keyformClipboard by mutableStateOf<List<KeyformClip>>(emptyList())
+    private var lastSyncedKeyformClipId: String? = null
+
+    internal fun syncKeyformClipboardFromShared() {
+        val envelope = io.github.psd2live.project.CrossProjectClipboard.shared.readLatestKeyformClip() ?: return
+        if (envelope.meta.clipId == lastSyncedKeyformClipId) return
+        lastSyncedKeyformClipId = envelope.meta.clipId
+        val crossProject = envelope.meta.sourceProjectId != state.projectId
+        val decoded = runCatching {
+            envelope.payload["clips"]?.jsonArray.orEmpty().map { el ->
+                val obj = el.jsonObject
+                val snap = KeyformTools.decodeSnapshot(obj.getValue("snapshot").jsonObject)
+                val key = obj["key"]?.jsonObject.orEmpty().mapValues { it.value.jsonPrimitive.float }
+                val label = obj["label"]?.jsonPrimitive?.contentOrNull ?: snap.id
+                KeyformClip(snap, key, label, fromCrossProject = crossProject)
+            }
+        }.getOrNull() ?: return
+        if (decoded.isNotEmpty()) keyformClipboard = decoded
+    }
 
     /** A keyform tool the deform menu runs on the keys in hand (see [KeyformTools]). */
     enum class KeyformToolAction { RESET_DEFAULT, RESET_REST, INTERPOLATE, PASTE, RESTORE }
@@ -4855,19 +4878,41 @@ internal class CanvasEditor(
     /** Copies the shape and look of each object in hand at the key the canvas shows it at, for [KeyformToolAction.PASTE]. */
     fun copyKeyform() {
         val source = editSource ?: return
-        keyformClipboard = keyformTargets().mapNotNull { (t, key) ->
+        val clips = keyformTargets().mapNotNull { (t, key) ->
             val snapshot = runCatching { KeyformTools.snapshot(source, "${t.kind}:${t.id}", key) }.getOrNull() ?: return@mapNotNull null
             val name = objectLabel(t.id)
             KeyformClip(snapshot, key, if (key.isEmpty()) name else "$name · ${describeKey(source, key)}")
         }
+        keyformClipboard = clips
+        if (clips.isNotEmpty()) {
+            val payload = kotlinx.serialization.json.buildJsonObject {
+                put("clips", kotlinx.serialization.json.JsonArray(clips.map { clip ->
+                    kotlinx.serialization.json.buildJsonObject {
+                        put("snapshot", KeyformTools.encodeSnapshot(clip.snapshot))
+                        put("key", kotlinx.serialization.json.JsonObject(clip.key.mapValues { kotlinx.serialization.json.JsonPrimitive(it.value) }))
+                        put("label", kotlinx.serialization.json.JsonPrimitive(clip.label))
+                    }
+                }))
+            }
+            runCatching {
+                val meta = io.github.psd2live.project.CrossProjectClipboard.shared.writeKeyformClip(state.projectId, payload)
+                lastSyncedKeyformClipId = meta.clipId
+            }
+        }
     }
 
     /** What the paste row names: the one copied shape, or how many there are. */
-    fun keyformClipboardLabel(): String = keyformClipboard.singleOrNull()?.label
-        ?: if (keyformClipboard.isEmpty()) "…" else tr("editor.keyform.shapes", keyformClipboard.size)
+    fun keyformClipboardLabel(): String {
+        syncKeyformClipboardFromShared()
+        return keyformClipboard.singleOrNull()?.label
+            ?: if (keyformClipboard.isEmpty()) "…" else tr("editor.keyform.shapes", keyformClipboard.size)
+    }
 
     /** The objects in hand a paste can write to now: those whose key the canvas shows is one of their keyforms. */
-    fun keyformPasteDestinations(): List<String> = keyformTargets().filter { (t, key) -> onKey(t, key) }.map { it.first.id }
+    fun keyformPasteDestinations(): List<String> {
+        syncKeyformClipboardFromShared()
+        return keyformTargets().filter { (t, key) -> onKey(t, key) }.map { it.first.id }
+    }
 
     /**
      * Whether [clip] can be pasted onto [destination] with [channels]: its shape only onto the same object or one of its
@@ -4876,7 +4921,7 @@ internal class CanvasEditor(
     fun keyformPasteFits(clip: KeyformClip, destination: String, channels: Set<String> = setOf("geometry")): Boolean {
         val source = editSource ?: return false
         val t = keyformTargets().firstOrNull { it.first.id == destination }?.first ?: return false
-        if ("geometry" in channels && KeyformTools.misfit(source, clip.snapshot, "${t.kind}:${t.id}") != null) return false
+        if ("geometry" in channels && KeyformTools.misfit(source, clip.snapshot, "${t.kind}:${t.id}", crossProject = clip.fromCrossProject) != null) return false
         return "drawOrder" !in channels || t.kind == "mesh"
     }
 
@@ -4885,6 +4930,7 @@ internal class CanvasEditor(
      * taken that it fits ([keyformPasteFits]); null leaves a shape out.
      */
     fun keyformPastePairs(channels: Set<String> = setOf("geometry")): List<Pair<KeyformClip, String?>> {
+        syncKeyformClipboardFromShared()
         val free = keyformPasteDestinations().toMutableList()
         val own = keyformClipboard.map { clip -> clip.id.takeIf { it in free && keyformPasteFits(clip, it, channels) } }
         own.filterNotNull().forEach { free -= it }

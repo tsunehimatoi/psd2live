@@ -29,6 +29,9 @@ DEFAULT_PORT = 23871
 REQUEST_TIMEOUT_SECONDS = float(os.environ.get("PSD2LIVE_MCP_TIMEOUT", "60"))
 TOKEN_ENV = "PSD2LIVE_MCP_TOKEN"
 RUNTIME_FILE_ENV = "PSD2LIVE_MCP_RUNTIME_FILE"
+INSTANCES_DIR_ENV = "PSD2LIVE_MCP_INSTANCES_DIR"
+INSTANCE_SELECT_ENV = "PSD2LIVE_MCP_INSTANCE"
+PROJECT_SELECT_ENV = "PSD2LIVE_MCP_PROJECT"
 MAX_MATERIAL_IMPORT_PATHS = 64
 MAX_BATCH_EDITS = 128
 TRANSIENT_HTTP_STATUSES = {408, 425, 429, 502, 503, 504}
@@ -88,6 +91,69 @@ def _runtime_file_path() -> Path:
     if override:
         return Path(override)
     return Path.home() / ".psd2live" / "mcp-runtime.json"
+
+
+def _instances_dir_path() -> Path:
+    override = os.environ.get(INSTANCES_DIR_ENV)
+    if override:
+        return Path(override)
+    return Path.home() / ".psd2live" / "instances"
+
+
+def _discover_instances(instances_dir: Path | None = None) -> list[dict]:
+    """Return live running PSD2Live instances from ~/.psd2live/instances/*.json, sorted by lastActiveAt desc."""
+    directory = instances_dir or _instances_dir_path()
+    if not directory.is_dir():
+        return []
+    found: list[dict] = []
+    try:
+        entries = list(directory.glob("*.json"))
+    except OSError:
+        return []
+    for entry in entries:
+        try:
+            data = json.loads(entry.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        if not _is_pid_alive(data.get("pid")):
+            continue
+        endpoint = data.get("mcpEndpoint")
+        if isinstance(endpoint, str) and endpoint:
+            try:
+                require_local_endpoint(endpoint)
+            except SystemExit:
+                continue
+        found.append(data)
+    found.sort(key=lambda item: int(item.get("lastActiveAt") or 0), reverse=True)
+    return found
+
+
+def select_instance(
+    instances: list[dict],
+    instance_selector: str | None = None,
+    project_selector: str | None = None,
+) -> dict | None:
+    """Select one live instance with an MCP endpoint by instance ID/PID, project name/path, or most recent activity."""
+    with_mcp = [item for item in instances if isinstance(item.get("mcpEndpoint"), str) and item.get("mcpEndpoint")]
+    if not with_mcp:
+        return None
+    if instance_selector:
+        needle = instance_selector.strip().lower()
+        for item in with_mcp:
+            if str(item.get("instanceId", "")).lower() == needle or str(item.get("pid", "")) == needle:
+                return item
+        return None
+    if project_selector:
+        needle = project_selector.strip().lower()
+        for item in with_mcp:
+            name = str(item.get("projectName") or "").lower()
+            path = str(item.get("projectFile") or "").lower()
+            if needle in name or needle in path:
+                return item
+        return None
+    return with_mcp[0]
 
 
 def _is_pid_alive(pid: object) -> bool:
@@ -158,10 +224,25 @@ def require_local_endpoint(endpoint: str) -> str:
     return endpoint
 
 
-def get_endpoint() -> str:
+def get_endpoint(
+    instance_selector: str | None = None,
+    project_selector: str | None = None,
+) -> str:
     endpoint = os.environ.get("PSD2LIVE_MCP_ENDPOINT")
-    if endpoint:
+    if endpoint and not instance_selector and not project_selector:
         return require_local_endpoint(endpoint)
+    inst_sel = instance_selector or os.environ.get(INSTANCE_SELECT_ENV)
+    proj_sel = project_selector or os.environ.get(PROJECT_SELECT_ENV)
+    instances = _discover_instances()
+    if instances:
+        chosen = select_instance(instances, inst_sel, proj_sel)
+        if chosen and isinstance(chosen.get("mcpEndpoint"), str):
+            if len(instances) > 1 and not inst_sel and not proj_sel:
+                label = chosen.get("projectName") or chosen.get("instanceId")
+                sys.stderr.write(f"[mcp_proxy] Multiple instances running ({len(instances)}); targeting {label} at {chosen['mcpEndpoint']}\n")
+            return require_local_endpoint(chosen["mcpEndpoint"])
+        if inst_sel or proj_sel:
+            raise SystemExit(f"No running PSD2Live instance matched selector (instance={inst_sel!r}, project={proj_sel!r})")
     runtime = _read_runtime_info()
     if runtime:
         runtime_endpoint = runtime.get("endpoint")
@@ -785,6 +866,22 @@ def _cli(arguments: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1 and sys.argv[1] in {"call", "operations"}:
-        raise SystemExit(_cli(sys.argv[1:]))
+    argv = list(sys.argv[1:])
+    if "--list-instances" in argv:
+        print(json.dumps(_discover_instances(), ensure_ascii=False, indent=2))
+        raise SystemExit(0)
+    if "--instance" in argv:
+        idx = argv.index("--instance")
+        if idx + 1 < len(argv):
+            os.environ[INSTANCE_SELECT_ENV] = argv[idx + 1]
+            del argv[idx:idx + 2]
+            ENDPOINT = get_endpoint()
+    if "--project" in argv:
+        idx = argv.index("--project")
+        if idx + 1 < len(argv):
+            os.environ[PROJECT_SELECT_ENV] = argv[idx + 1]
+            del argv[idx:idx + 2]
+            ENDPOINT = get_endpoint()
+    if argv and argv[0] in {"call", "operations"}:
+        raise SystemExit(_cli(argv))
     raise SystemExit(main())

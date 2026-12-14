@@ -179,23 +179,45 @@ private fun useAppIconInDock() {
 private fun runGui() {
 	SessionLog.install(Path.of(System.getProperty("user.home"), ".psd2live", "logs"))
 	FreezeWatchdog().start()
+	val instanceId = io.github.psd2live.application.AppInstanceRegistry.newInstanceId()
 	val instanceLock = try {
-		AppInstanceLock.acquire(WorkspaceStore.defaultRoot()) ?: run {
-			// Held by a running editor; leave it alone rather than share its store and MCP port.
-			System.err.println(tr("app.alreadyRunning"))
-			runCatching { JOptionPane.showMessageDialog(null, tr("app.alreadyRunning"), tr("app.title"), JOptionPane.WARNING_MESSAGE) }
-			exitProcess(1)
-		}
+		AppInstanceLock.acquireInstance(WorkspaceStore.defaultRoot(), instanceId)
 	} catch (failure: IOException) {
 		System.err.println("Instance lock unavailable, continuing without it: ${failure.message}")
 		null
 	}
+	val instanceRegistry = io.github.psd2live.application.AppInstanceRegistry(currentInstanceId = instanceId)
+	val mainFrameRef = java.util.concurrent.atomic.AtomicReference<java.awt.Frame?>()
+	val ipcServer = io.github.psd2live.application.InstanceIpcServer(onFocusRequested = {
+		javax.swing.SwingUtilities.invokeLater {
+			val frame = mainFrameRef.get() ?: return@invokeLater
+			if ((frame.extendedState and java.awt.Frame.ICONIFIED) != 0) {
+				frame.extendedState = frame.extendedState and java.awt.Frame.ICONIFIED.inv()
+			}
+			frame.isVisible = true
+			frame.toFront()
+			frame.requestFocus()
+			// Brief alwaysOnTop toggle helps raise the window reliably on Windows when another process requests focus.
+			if (frame.isAlwaysOnTopSupported && !frame.isAlwaysOnTop) {
+				frame.isAlwaysOnTop = true
+				frame.isAlwaysOnTop = false
+			}
+		}
+	})
+	runCatching { ipcServer.start() }.onSuccess { port ->
+		instanceRegistry.updateIpc(port, ipcServer.token)
+	}.onFailure { failure ->
+		System.err.println("Instance IPC unavailable: ${failure.message}")
+	}
+	instanceRegistry.publish()
+
 	AppSettings.beginCanvasBackgroundSession()
 	val viewModel = PSD2LiveViewModel()
 	val failureReports = UiFailureReports()
-	val agentWorkspace = DesktopWorkspace(viewModel)
+	val agentWorkspace = DesktopWorkspace(viewModel, instanceId = instanceId, instanceRegistry = instanceRegistry)
 	viewModel.attachWorkspace(agentWorkspace)
-	val agentMcp = AgentMcpController(agentWorkspace, observer = viewModel.agentCallObserver)
+	viewModel.attachInstanceRegistry(instanceRegistry)
+	val agentMcp = AgentMcpController(agentWorkspace, observer = viewModel.agentCallObserver, instanceRegistry = instanceRegistry)
 	agentMcp.start()
 	viewModel.operationDocs = agentMcp::operationDocs
 	viewModel.watchAgentMcp(agentMcp.status)
@@ -204,6 +226,8 @@ private fun runGui() {
 	val shutdown = {
 		runCatching { viewModel.close() }
 		runCatching { agentMcp.close() }
+		runCatching { ipcServer.close() }
+		runCatching { instanceRegistry.close() }
 		Unit
 	}
 	val watchdog = ExitWatchdog()
@@ -249,7 +273,7 @@ private fun runGui() {
 				if (bounds == null) WindowState(placement, position = WindowPosition(Alignment.Center), size = DpSize(AppSettings.windowWidth.dp, AppSettings.windowHeight.dp))
 				else WindowState(placement, position = WindowPosition(bounds.x.dp, bounds.y.dp), size = DpSize(bounds.width.dp, bounds.height.dp))
 			}
-			val mainFrame = remember { java.util.concurrent.atomic.AtomicReference<java.awt.Frame?>() }
+			val mainFrame = remember { mainFrameRef }
 			val closeScope = rememberCoroutineScope()
 			val closeApp: () -> Unit = {
 				viewModel.withSavedChanges {
@@ -345,8 +369,16 @@ private fun runGui() {
 						}
 						DisposableEffect(window) {
 							mainFrame.set(window)
+							val focusListener = object : java.awt.event.WindowFocusListener {
+								override fun windowGainedFocus(e: java.awt.event.WindowEvent?) {
+									instanceRegistry.markActive()
+								}
+								override fun windowLostFocus(e: java.awt.event.WindowEvent?) = Unit
+							}
+							window.addWindowFocusListener(focusListener)
 							val uninstall = MainWindowModes.install(window)
 							onDispose {
+								window.removeWindowFocusListener(focusListener)
 								SkiaGpu.disposeWindow(window)
 								uninstall()
 								mainFrame.compareAndSet(window, null)

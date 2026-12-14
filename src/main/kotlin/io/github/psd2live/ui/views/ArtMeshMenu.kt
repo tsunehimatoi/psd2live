@@ -251,7 +251,7 @@ internal fun objectRows(drawable: Drawable, state: PSD2LiveState, viewModel: PSD
     add(false, false) { FloatingMenuSection(tr("objectOps.section")) }
     add(true, false) { FloatingMenuRow(tr("objectOps.copy"), { close(); viewModel.copyObjects(if (self in selection) selection else listOf(self)) },
         trailing = state.keymap.labelFor(ShortcutAction.COPY), icon = { GridIcon(Modifier.size(12.dp), it) { copySheets() } }) }
-    val canPaste = editable && viewModel.objectClipboard.isNotEmpty()
+    val canPaste = editable && viewModel.hasObjectClipboard()
     add(canPaste, false) { FloatingMenuRow(tr("objectOps.paste"), { close(); viewModel.pasteObjects() }, enabled = canPaste,
         trailing = state.keymap.labelFor(ShortcutAction.PASTE), icon = { GridIcon(Modifier.size(12.dp), it) { pasteBoard() } }) }
     if (drawable.mesh != null && targets.isNotEmpty() && self in selection) add(editable, false) {

@@ -168,6 +168,7 @@ fun AppTitleBar(
     onReplaceCmo3: () -> Unit = {},
     onNewCmo3: () -> Unit = {},
     onNewLayout: () -> Unit = {},
+    onNewWindow: () -> Unit = {},
     onAddReferenceImage: () -> Unit = {},
     onOpenProject: () -> Unit,
 	/** Recently opened projects and PSDs, newest first; File > Open Recent lists those that still exist. */
@@ -372,6 +373,7 @@ fun AppTitleBar(
 					} else null,
 				) {
 					AppMenuItem(text = tr("menu.file.startPage"), onHover = { activeSubmenu = null }, onClick = { activeMenu = null; onStartScreen() })
+					AppMenuItem(text = tr("menu.file.newWindow"), onHover = { activeSubmenu = null }, onClick = { activeMenu = null; onNewWindow() })
 					AppMenuSeparator()
 					// Project
 					AppMenuItem(text = tr("project.open"), shortcut = keymap.labelFor(ShortcutAction.OPEN_PROJECT), enabled = !isBusy, onHover = { activeSubmenu = null }, onClick = { activeMenu = null; onOpenProject() })

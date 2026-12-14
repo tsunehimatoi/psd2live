@@ -94,11 +94,11 @@ internal object KeyformTools {
      * object, under the same parent, since a move means the same only in the same space. The same object is held to
      * its points too: its mesh or lattice may have been rebuilt since the copy.
      */
-    fun misfit(model: PuppetModel, snapshot: Snapshot, destination: String): String? {
+    fun misfit(model: PuppetModel, snapshot: Snapshot, destination: String, crossProject: Boolean = false): String? {
         val other = runCatching { Shape.of(model, destination) }.getOrElse { return it.message }
         if (other.kind != snapshot.kind) return "Paste source and destination must be the same kind (got ${snapshot.kind} and ${other.kind})"
-        val same = other.id == snapshot.id
-        if (!same && other.parent != snapshot.parent) return "${other.id} is under ${other.parent ?: "the root"}, not under ${snapshot.parent ?: "the root"} as ${snapshot.id}; a move pastes only within one parent"
+        val same = !crossProject && other.id == snapshot.id
+        if (!crossProject && !same && other.parent != snapshot.parent) return "${other.id} is under ${other.parent ?: "the root"}, not under ${snapshot.parent ?: "the root"} as ${snapshot.id}; a move pastes only within one parent"
         return when (other.kind) {
             "mesh" -> if (other.pointCount != snapshot.pointCount || !other.indices.contentEquals(snapshot.indices))
                 (if (same) "${other.id} has other points or triangles than when it was copied; copy it again" else "${other.id} has other points or triangles than ${snapshot.id}") else null
@@ -107,6 +107,58 @@ internal object KeyformTools {
                 else "${other.id} is a ${other.rows}×${other.columns} warp, ${snapshot.id} ${snapshot.rows}×${snapshot.columns}") else null
             else -> null
         }
+    }
+
+    /** Encodes [snapshot] into a portable JSON object for cross-project keyform copy/paste. */
+    fun encodeSnapshot(snapshot: Snapshot): JsonObject = buildJsonObject {
+        put("kind", snapshot.kind)
+        put("id", snapshot.id)
+        snapshot.parent?.let { put("parent", it) }
+        snapshot.rows?.let { put("rows", it) }
+        snapshot.columns?.let { put("columns", it) }
+        snapshot.indices?.let { arr -> put("indices", JsonArray(arr.map(::JsonPrimitive))) }
+        put("shape", JsonArray(snapshot.shape.map(::JsonPrimitive)))
+        put("reference", JsonArray(snapshot.reference.map(::JsonPrimitive)))
+        putJsonObject("channels") {
+            snapshot.channels.forEach { (name, value) ->
+                when (value) {
+                    is ChannelValue.Scalar -> put(name, buildJsonObject { put("type", "scalar"); put("value", value.value) })
+                    is ChannelValue.Color -> put(name, buildJsonObject {
+                        put("type", "color")
+                        put("value", JsonArray(listOf(value.color.red, value.color.green, value.color.blue).map(::JsonPrimitive)))
+                    })
+                    is ChannelValue.Flag -> put(name, buildJsonObject { put("type", "flag"); put("value", value.flag) })
+                }
+            }
+        }
+    }
+
+    /** Decodes a portable JSON snapshot produced by [encodeSnapshot]. */
+    fun decodeSnapshot(json: JsonObject): Snapshot {
+        val channels = json["channels"]?.jsonObject.orEmpty().mapNotNull { (name, el) ->
+            val obj = el.jsonObject
+            val value: ChannelValue = when (obj["type"]?.jsonPrimitive?.contentOrNull) {
+                "scalar" -> ChannelValue.Scalar(obj.getValue("value").jsonPrimitive.float)
+                "color" -> {
+                    val c = obj.getValue("value").jsonArray.map { it.jsonPrimitive.float }
+                    ChannelValue.Color(ColorRgb(c[0], c[1], c[2]))
+                }
+                "flag" -> ChannelValue.Flag(obj.getValue("value").jsonPrimitive.boolean)
+                else -> return@mapNotNull null
+            }
+            name to value
+        }.toMap()
+        return Snapshot(
+            kind = json.getValue("kind").jsonPrimitive.content,
+            id = json.getValue("id").jsonPrimitive.content,
+            parent = json["parent"]?.jsonPrimitive?.contentOrNull,
+            rows = json["rows"]?.jsonPrimitive?.intOrNull,
+            columns = json["columns"]?.jsonPrimitive?.intOrNull,
+            indices = json["indices"]?.jsonArray?.map { it.jsonPrimitive.int }?.toIntArray(),
+            shape = json.getValue("shape").jsonArray.map { it.jsonPrimitive.float }.toFloatArray(),
+            reference = json.getValue("reference").jsonArray.map { it.jsonPrimitive.float }.toFloatArray(),
+            channels = channels,
+        )
     }
 
     fun compile(model: PuppetModel, command: JsonObject): List<JsonObject> {
