@@ -144,7 +144,14 @@ jobs:
           if (Test-Path vendor) { Remove-Item -Recurse -Force vendor }
           New-Item -ItemType Directory -Force -Path vendor | Out-Null
           Write-Host "Fetching $env:SDK_ASSET from $env:SDK_REPO @$env:SDK_TAG"
-          gh release download $env:SDK_TAG -p $env:SDK_ASSET -R $env:SDK_REPO --dir vendor
+          $downloaded = $false
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            gh release download $env:SDK_TAG -p $env:SDK_ASSET -R $env:SDK_REPO --dir vendor --clobber
+            if ($LASTEXITCODE -eq 0) { $downloaded = $true; break }
+            Write-Warning "Cubism SDK download attempt $attempt failed (exit $LASTEXITCODE); retrying..."
+            Start-Sleep -Seconds ($attempt * 5)
+          }
+          if (-not $downloaded) { throw "Failed to download Cubism SDK after 3 attempts" }
           $zipPath = Join-Path (Get-Location) "vendor/$env:SDK_ASSET"
           if (-not (Test-Path $zipPath)) { throw "Downloaded zip missing: $zipPath" }
           Write-Host "Zip size: $((Get-Item $zipPath).Length) bytes"
@@ -214,9 +221,24 @@ jobs:
           arch: x64
 
       # Ninja for the native Cubism renderer, Inno Setup 6 for packageExe (packaging/windows/psd2live.iss).
-      - name: Install Ninja and Inno Setup
-        shell: bash
-        run: choco install ninja innosetup -y --no-progress
+      - name: Ensure Ninja and Inno Setup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $need = @()
+          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) { $need += "ninja" }
+          $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc -and -not (Get-Command ISCC.exe -ErrorAction SilentlyContinue)) { $need += "innosetup" }
+          if ($need.Count -gt 0) {
+            for ($attempt = 1; $attempt -le 3; $attempt++) {
+              choco install @need -y --no-progress
+              if ($LASTEXITCODE -eq 0) { break }
+              if ($attempt -eq 3) { throw "choco install $($need -join ' ') failed after 3 attempts" }
+              Start-Sleep -Seconds ($attempt * 5)
+            }
+          } else {
+            Write-Host "Ninja and Inno Setup already installed."
+          }
 
       - name: Build native renderer
         shell: cmd
@@ -234,14 +256,23 @@ jobs:
           fi
           ls -la src/main/resources/cubism/windows-x86_64/
 
-      - name: Package with Cubism
+      - name: Package desktop and headless portable with Cubism
         shell: cmd
         run: |
-          gradlew.bat packageDistributionForCurrentOS -Ppsd2live.includeCubism=true -Ppsd2live.releaseOptimize=true --no-daemon
+          gradlew.bat packageDistributionForCurrentOS headlessPortable -Ppsd2live.includeCubism=true -Ppsd2live.releaseOptimize=true --no-daemon --no-configuration-cache --stacktrace
 
-      - name: Collect Windows artifacts
+      - name: Collect Windows artifacts and smoke-test headless
         shell: pwsh
-        run: ./.github/scripts/collect-windows-artifacts.ps1 -Version $env:VERSION -Suffix ""
+        run: |
+          $ErrorActionPreference = "Stop"
+          ./.github/scripts/collect-windows-artifacts.ps1 -Version $env:VERSION -Suffix ""
+          $zip = "build/distributions/PSD2Live-$env:VERSION-windows-x64-headless.zip"
+          if (-not (Test-Path $zip)) { throw "Missing headless bundle: $zip" }
+          Copy-Item $zip "dist-artifacts/" -Force
+          & "build/headless/stage/PSD2Live-headless/bin/psd2live-headless.bat" targets | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Headless smoke test (targets) failed" }
+          & "build/headless/stage/PSD2Live-headless/bin/psd2live-headless.bat" mcp --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Headless smoke test (mcp --help) failed" }
 
       - name: Verify packaged Cubism preview bridge
         shell: pwsh
@@ -261,7 +292,16 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $zip = Join-Path $env:RUNNER_TEMP "ffmpeg.zip"
-          Invoke-WebRequest -Uri $env:FFMPEG_URL -OutFile $zip
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            try {
+              Invoke-WebRequest -Uri $env:FFMPEG_URL -OutFile $zip
+              break
+            } catch {
+              if ($attempt -eq 3) { throw }
+              Write-Warning "ffmpeg download attempt $attempt failed: $($_.Exception.Message); retrying..."
+              Start-Sleep -Seconds ($attempt * 5)
+            }
+          }
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($hash -ne $env:FFMPEG_SHA256) { throw "ffmpeg archive SHA-256 $hash does not match $env:FFMPEG_SHA256" }
           $extract = Join-Path $env:RUNNER_TEMP "ffmpeg-extract"
@@ -282,7 +322,7 @@ jobs:
       - name: Package with Cubism and ffmpeg
         shell: cmd
         run: |
-          gradlew.bat packageDistributionForCurrentOS -Ppsd2live.includeCubism=true -Ppsd2live.releaseOptimize=true "-Ppsd2live.ffmpegDir=%FFMPEG_BUNDLE%" --no-daemon
+          gradlew.bat packageDistributionForCurrentOS -Ppsd2live.includeCubism=true -Ppsd2live.releaseOptimize=true "-Ppsd2live.ffmpegDir=%FFMPEG_BUNDLE%" --no-daemon --no-configuration-cache --stacktrace
 
       - name: Collect Windows artifacts with ffmpeg
         shell: pwsh
@@ -294,18 +334,6 @@ jobs:
           $jars = @(Get-ChildItem 'build/compose/binaries/main/app/PSD2Live/app' -File -Filter "psd2live-$env:VERSION*.jar")
           if ($jars.Count -ne 1) { throw "Expected one packaged PSD2Live JAR, found $($jars.Count)" }
           python -c "import sys,zipfile; names=zipfile.ZipFile(sys.argv[1]).namelist(); assert 'cubism/windows-x86_64/live2d_renderer.dll' in names" $jars[0].FullName
-
-      - name: Package headless portable (Windows x64)
-        shell: cmd
-        run: |
-          gradlew.bat headlessPortable -Ppsd2live.includeCubism=true -Ppsd2live.releaseOptimize=true --no-daemon
-
-      - name: Collect Windows headless artifact
-        shell: pwsh
-        run: |
-          $zip = "build/distributions/PSD2Live-$env:VERSION-windows-x64-headless.zip"
-          if (-not (Test-Path $zip)) { throw "Missing headless bundle: $zip" }
-          Copy-Item $zip "dist-artifacts/" -Force
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
@@ -345,29 +373,48 @@ jobs:
         with:
           workspaces: runtime -> target
 
-      - name: Install Inno Setup
-        run: choco install innosetup -y --no-progress
-
-      - name: Package
-        shell: cmd
-        run: |
-          gradlew.bat packageDistributionForCurrentOS -Ppsd2live.releaseOptimize=true --no-daemon
-
-      - name: Collect Windows ARM64 artifacts
-        shell: pwsh
-        run: ./.github/scripts/collect-windows-artifacts.ps1 -Version $env:VERSION -Suffix "" -Arch arm64
-
-      - name: Package headless portable (Windows ARM64)
-        shell: cmd
-        run: |
-          gradlew.bat headlessPortable -Ppsd2live.releaseOptimize=true --no-daemon
-
-      - name: Collect Windows ARM64 headless artifact
+      - name: Ensure Inno Setup
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
+          $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc -and -not (Get-Command ISCC.exe -ErrorAction SilentlyContinue)) {
+            for ($attempt = 1; $attempt -le 3; $attempt++) {
+              choco install innosetup -y --no-progress
+              if ($LASTEXITCODE -eq 0) { break }
+              if ($attempt -eq 3) { throw "choco install innosetup failed after 3 attempts" }
+              Start-Sleep -Seconds ($attempt * 5)
+            }
+          } else {
+            Write-Host "Inno Setup already installed: $iscc"
+          }
+
+      - name: Package desktop and headless portable (Windows ARM64)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          # windows-11-arm runs x86 ISCC under emulation and can occasionally hit Gradle concurrent-job timeouts;
+          # cap workers, disable ephemeral config cache, and allow one clean retry.
+          for ($attempt = 1; $attempt -le 2; $attempt++) {
+            & .\gradlew.bat packageDistributionForCurrentOS headlessPortable -Ppsd2live.releaseOptimize=true --no-daemon --no-configuration-cache --max-workers=2 --stacktrace
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($attempt -eq 2) { throw "Windows ARM64 packaging failed after 2 attempts (exit $LASTEXITCODE)" }
+            Write-Warning "Windows ARM64 packaging attempt $attempt failed; retrying..."
+            Start-Sleep -Seconds 10
+          }
+
+      - name: Collect Windows ARM64 artifacts and smoke-test headless
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          ./.github/scripts/collect-windows-artifacts.ps1 -Version $env:VERSION -Suffix "" -Arch arm64
           $zip = "build/distributions/PSD2Live-$env:VERSION-windows-arm64-headless.zip"
           if (-not (Test-Path $zip)) { throw "Missing headless bundle: $zip" }
           Copy-Item $zip "dist-artifacts/" -Force
+          & "build/headless/stage/PSD2Live-headless/bin/psd2live-headless.bat" targets | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Headless smoke test (targets) failed" }
+          & "build/headless/stage/PSD2Live-headless/bin/psd2live-headless.bat" mcp --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Headless smoke test (mcp --help) failed" }
 
       - name: Upload Windows ARM64 artifacts
         uses: actions/upload-artifact@v4
@@ -384,6 +431,7 @@ jobs:
     timeout-minutes: 90
     environment: release-cubism
     strategy:
+      fail-fast: false
       matrix:
         include:
           - runner: ubuntu-22.04
@@ -412,15 +460,20 @@ jobs:
 
       - name: Install native build deps
         run: |
-          sudo apt-get update
-          # libglx-dev is virtual on some Ubuntu releases; fall back to mesa.
-          sudo apt-get install -y --no-install-recommends \
-            cmake g++ \
-            libgl1-mesa-dev \
-            libglu1-mesa-dev \
-            libx11-dev xvfb zip unzip
-          sudo apt-get install -y --no-install-recommends libglx-dev \
-            || sudo apt-get install -y --no-install-recommends libglx-mesa-dev
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if sudo apt-get update && \
+              sudo apt-get install -y --no-install-recommends \
+                cmake g++ \
+                libgl1-mesa-dev \
+                libglu1-mesa-dev \
+                libx11-dev xvfb zip unzip && \
+              (sudo apt-get install -y --no-install-recommends libglx-dev || sudo apt-get install -y --no-install-recommends libglx-mesa-dev); then
+              break
+            fi
+            if [[ "$attempt" -eq 3 ]]; then exit 1; fi
+            sleep $((attempt * 5))
+          done
 
       - name: Set up JDK 25 (JetBrains Runtime)
         uses: ./.github/actions/setup-jbr
@@ -445,7 +498,13 @@ jobs:
           rm -rf vendor
           mkdir -p vendor
           echo "Fetching $SDK_ASSET from $SDK_REPO @$SDK_TAG"
-          gh release download "$SDK_TAG" -p "$SDK_ASSET" -R "$SDK_REPO" --dir vendor
+          for attempt in 1 2 3; do
+            if gh release download "$SDK_TAG" -p "$SDK_ASSET" -R "$SDK_REPO" --dir vendor --clobber; then
+              break
+            fi
+            if [[ "$attempt" -eq 3 ]]; then exit 1; fi
+            sleep $((attempt * 5))
+          done
           ZIP="vendor/$SDK_ASSET"
           test -f "$ZIP"
           echo "Zip size: $(wc -c < "$ZIP") bytes"
@@ -524,9 +583,9 @@ jobs:
           ls -la src/main/resources/cubism/${{ matrix.platform }}/
 
       # packageDeb depends on createDistributable (build.gradle.kts), producing both the .deb and the
-      # self-contained app image (for the .tar.gz) in a single Gradle invocation.
-      - name: Package Deb and app image with Cubism
-        run: ./gradlew packageDeb -Ppsd2live.includeCubism=true -Ppsd2live.releaseOptimize=true --no-daemon
+      # self-contained app image (for the .tar.gz), plus headlessPortable in one Gradle invocation.
+      - name: Package Deb, app image, and headless portable with Cubism
+        run: ./gradlew packageDeb headlessPortable -Ppsd2live.includeCubism=true -Ppsd2live.releaseOptimize=true --no-daemon --no-configuration-cache --stacktrace
 
       - name: Collect Linux artifacts
         run: |
@@ -559,14 +618,11 @@ jobs:
           # Example if re-enabled later:
           # xvfb-run -a timeout 15s ./gradlew run -Ppsd2live.includeCubism=true || true
 
-      - name: Package headless portable (Linux ${{ matrix.asset_arch }})
-        run: ./gradlew headlessPortable -Ppsd2live.includeCubism=true -Ppsd2live.releaseOptimize=true --no-daemon
-
       - name: Package cross-platform headless fat JAR
         if: matrix.arch == 'amd64' && needs.prepare.outputs.refresh_cubism != 'true'
-        run: ./gradlew headlessFatJar -Ppsd2live.releaseOptimize=true --no-daemon
+        run: ./gradlew headlessFatJar -Ppsd2live.releaseOptimize=true --no-daemon --no-configuration-cache --stacktrace
 
-      - name: Collect Linux headless artifacts
+      - name: Collect Linux headless artifacts and smoke-test
         run: |
           set -euo pipefail
           OUT=dist-artifacts
@@ -574,9 +630,12 @@ jobs:
           HEADLESS="build/distributions/PSD2Live-${VERSION}-linux-${{ matrix.asset_arch }}-headless.tar.gz"
           test -s "$HEADLESS"
           cp "$HEADLESS" "$OUT/"
+          build/headless/stage/PSD2Live-headless/bin/psd2live-headless targets >/dev/null
+          build/headless/stage/PSD2Live-headless/bin/psd2live-headless mcp --help >/dev/null
           if [[ "${{ matrix.arch }}" == "amd64" && "${{ needs.prepare.outputs.refresh_cubism }}" != "true" ]]; then
             FAT="build/distributions/PSD2Live-${VERSION}-headless.jar"
             test -s "$FAT"
+            java -Djava.awt.headless=true --enable-native-access=ALL-UNNAMED -jar "$FAT" targets >/dev/null
             cp "$FAT" "$OUT/"
           fi
           ls -la "$OUT"
@@ -616,8 +675,8 @@ jobs:
           release-optimize: 'true'
       - name: Package headless portable (macOS ${{ matrix.arch }})
         shell: bash
-        run: ./gradlew headlessPortable -Ppsd2live.releaseOptimize=true --no-daemon
-      - name: Collect macOS artifacts
+        run: ./gradlew headlessPortable -Ppsd2live.releaseOptimize=true --no-daemon --no-configuration-cache --stacktrace
+      - name: Collect macOS artifacts and smoke-test headless
         shell: bash
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
@@ -629,6 +688,8 @@ jobs:
           cp "$DMG" "dist-artifacts/PSD2Live-${VERSION}-macos-${ARCH}.dmg"
           HEADLESS="build/distributions/PSD2Live-${VERSION}-macos-${ARCH}-headless.tar.gz"
           test -s "$HEADLESS"
+          build/headless/stage/PSD2Live-headless/bin/psd2live-headless targets >/dev/null
+          build/headless/stage/PSD2Live-headless/bin/psd2live-headless mcp --help >/dev/null
           cp "$HEADLESS" "dist-artifacts/"
       - uses: actions/upload-artifact@v4
         with:
