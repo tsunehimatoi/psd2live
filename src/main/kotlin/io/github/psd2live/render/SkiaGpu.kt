@@ -364,8 +364,6 @@ class WindowGpu internal constructor(
 	internal fun valid(): Boolean = !disposed && SkiaGpu.sameRedrawer(layer, redrawer)
 
 	internal fun rendererLost() {
-		updateCompositedState(false)
-		resumeFrameWaiters(System.nanoTime())
 		dispose()
 	}
 
@@ -587,6 +585,12 @@ class WindowGpu internal constructor(
 
 	fun hideView(viewId: String, expected: CompositedView) { compositor?.hide(viewId, expected) }
 
+	/** Yields briefly when the window cannot deliver a vsync frame, so callers in `while (isActive)` loops never busy-spin or starve the EDT. */
+	private suspend fun fallbackFrame(): Long {
+		kotlinx.coroutines.delay(16L)
+		return System.nanoTime()
+	}
+
 	/**
 	 * Suspends until the window next renders and returns its frame time, asking for that frame. A preview's frame
 	 * pump waits here rather than on Compose's frame clock: a waiter there makes Compose draw the whole window
@@ -597,10 +601,10 @@ class WindowGpu internal constructor(
 	 * asked for only once the limit allows it: previews are what keep a window drawing continuously.
 	 */
 	suspend fun awaitFrame(): Long {
-		if (!valid() || !isDisplayable) return System.nanoTime()
+		if (!valid() || !isDisplayable) return fallbackFrame()
 		if (GraphicsSettings.pauseInBackground) {
 			while (GraphicsSettings.pauseInBackground && !windowActive()) {
-				if (!valid() || !isDisplayable) return System.nanoTime()
+				if (!valid() || !isDisplayable) return fallbackFrame()
 				kotlinx.coroutines.delay(100L)
 			}
 		}
@@ -615,10 +619,10 @@ class WindowGpu internal constructor(
 			val wait = lastWaitedFrame + 1_000_000_000L / cap - refreshNanos() / 2 - System.nanoTime()
 			if (wait > 1_000_000L) kotlinx.coroutines.delay(wait / 1_000_000L)
 		}
-		if (!valid() || !isDisplayable) return System.nanoTime()
-		return kotlinx.coroutines.suspendCancellableCoroutine { waiter ->
+		if (!valid() || !isDisplayable) return fallbackFrame()
+		val frameTime = kotlinx.coroutines.suspendCancellableCoroutine { waiter ->
 			if (!valid() || !isDisplayable) {
-				waiter.resume(System.nanoTime())
+				waiter.resume(0L)
 				return@suspendCancellableCoroutine
 			}
 			synchronized(frameWaiters) { frameWaiters += waiter }
@@ -632,6 +636,8 @@ class WindowGpu internal constructor(
 				}
 			}
 		}
+		if (!valid() || !isDisplayable) return fallbackFrame()
+		return frameTime
 	}
 
 	/** When the last frame a preview waited for started ([System.nanoTime]). */

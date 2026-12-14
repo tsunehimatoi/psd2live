@@ -1,6 +1,12 @@
 package io.github.psd2live.render
 
 import io.github.psd2live.application.RenderPreviewBridge
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.jetbrains.skia.ImageInfo
 import org.jetbrains.skia.SurfaceProps
 import org.jetbrains.skiko.SkiaLayer
@@ -268,5 +274,29 @@ class SkikoInternalsContractTest {
 		// Wrapper degrades safely after its backing WindowGpu was collected.
 		assertFalse(w1.post {})
 		assertFalse(r1.coreProfile)
+	}
+
+	@Test fun awaitFrameSuspendsInsteadOfSpinningAfterDisposeOnImmediateDispatcher() = runBlocking {
+		val contextField = assertNotNull(SkikoInternals.contextHandlerContextField)
+		val layer = SkiaLayer()
+		val redrawer = Any()
+		val gpu = WindowGpu(layer, redrawer, GlBinding.Wgl(1L, redrawer, null, layer), Any(), contextField)
+		gpu.dispose()
+
+		var iterations = 0
+		val job = CoroutineScope(Dispatchers.Unconfined).launch {
+			while (isActive) {
+				gpu.awaitFrame()
+				iterations++
+			}
+		}
+		try {
+			// If awaitFrame() returned synchronously on a disposed WindowGpu, launch(Dispatchers.Unconfined) above
+			// would never have returned (infinite spin on the caller thread).
+			delay(45L)
+			assertTrue(iterations in 1..6, "Disposed WindowGpu.awaitFrame must pace via suspension, got $iterations iterations")
+		} finally {
+			job.cancel()
+		}
 	}
 }
