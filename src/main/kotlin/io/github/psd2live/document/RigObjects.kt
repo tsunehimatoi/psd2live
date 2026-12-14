@@ -18,10 +18,16 @@ import java.util.concurrent.CopyOnWriteArrayList
  * archive register their object folders; a save copies what its revisions reference.
  */
 internal object RigObjects {
+    private class Source(
+        val owner: Any,
+        val exists: (String) -> Boolean,
+        val read: (String) -> ByteArray?,
+    )
+
     private val HASH = Regex("[0-9a-f]{64}")
     private val held = ConcurrentHashMap<String, ByteArray>()
     private val folders = CopyOnWriteArrayList<Path>()
-    private val sources = CopyOnWriteArrayList<Pair<Any, (String) -> ByteArray?>>()
+    private val sources = CopyOnWriteArrayList<Source>()
 
     /** Holds [bytes] and returns their hash. */
     fun put(bytes: ByteArray): String = sha256(bytes).also { held.putIfAbsent(it, bytes) }
@@ -37,8 +43,8 @@ internal object RigObjects {
             if (sha256(bytes) != hash) throw IOException("Rig object checksum mismatch: $hash")
             return bytes
         }
-        for ((_, reader) in sources) {
-            val bytes = reader(hash) ?: continue
+        for (source in sources) {
+            val bytes = runCatching { source.read(hash) }.getOrNull() ?: continue
             if (sha256(bytes) != hash) throw IOException("Rig object checksum mismatch: $hash")
             return bytes
         }
@@ -48,7 +54,7 @@ internal object RigObjects {
     fun has(hash: String): Boolean =
         hash.matches(HASH) && (held.containsKey(hash) ||
             folders.any { Files.isRegularFile(it.resolve("$hash.bin")) } ||
-            sources.any { it.second(hash) != null })
+            sources.any { runCatching { it.exists(hash) }.getOrDefault(false) })
 
     /** Reads objects from [folder] too (an archive's or a working store's object folder). */
     fun addFolder(folder: Path) {
@@ -58,13 +64,22 @@ internal object RigObjects {
 
     /** Registers a lazy on-demand byte source (e.g. an open v3 archive session) without extracting objects to disk. */
     fun addSource(owner: Any, reader: (String) -> ByteArray?) {
-        sources.removeIf { it.first === owner }
-        sources.add(0, owner to reader)
+        addSource(owner, { hash -> runCatching { reader(hash) != null }.getOrDefault(false) }, reader)
+    }
+
+    /**
+     * Registers a lazy on-demand byte source with a metadata-only existence probe, so [has] does not read a
+     * whole object just to answer.
+     */
+    fun addSource(owner: Any, exists: (String) -> Boolean, reader: (String) -> ByteArray?) {
+        val source = Source(owner, exists, reader)
+        sources.removeIf { it.owner === owner }
+        sources.add(0, source)
     }
 
     /** Unregisters a lazy byte source when its owner closes. */
     fun removeSource(owner: Any) {
-        sources.removeIf { it.first === owner }
+        sources.removeIf { it.owner === owner }
     }
 
     /**
@@ -86,7 +101,7 @@ internal object RigObjects {
                     if (source != null) {
                         try { Files.createLink(target, source) } catch (_: Exception) { Files.copy(source, target) }
                     } else {
-                        val lazyBytes = sources.firstNotNullOfOrNull { it.second(hash) }
+                        val lazyBytes = sources.firstNotNullOfOrNull { source -> runCatching { source.read(hash) }.getOrNull() }
                             ?: throw IOException("Rig object is missing: $hash")
                         Files.write(target, lazyBytes)
                     }

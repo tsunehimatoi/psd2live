@@ -17,34 +17,46 @@ internal object PageTextures {
 	private const val PARALLEL_PIXEL_THRESHOLD = 262_144
 	private const val STRIPE_PIXELS = 65_536
 
+	private fun forEachStripe(pixelCount: Int, action: (Int, Int) -> Unit) {
+		if (pixelCount <= 0) return
+		if (pixelCount >= PARALLEL_PIXEL_THRESHOLD) {
+			val stripes = (pixelCount + STRIPE_PIXELS - 1) / STRIPE_PIXELS
+			java.util.stream.IntStream.range(0, stripes).parallel().forEach { s ->
+				val start = s * STRIPE_PIXELS
+				action(start, minOf(start + STRIPE_PIXELS, pixelCount))
+			}
+		} else {
+			action(0, pixelCount)
+		}
+	}
+
 	/**
 	 * Premultiplies straight-alpha ARGB ints (rounded like Skia's premultiply) into a new [IntArray],
 	 * parallelized across CPU cores for large atlas pages so EDT texture uploads do not stall.
 	 */
 	internal fun premultiplyArgb(source: IntArray, pixelCount: Int): IntArray {
 		val out = IntArray(pixelCount)
-		fun premulRange(start: Int, end: Int) {
+		premultiplyArgbInto(source, pixelCount, java.nio.IntBuffer.wrap(out))
+		return out
+	}
+
+	/** Writes the premultiplied ARGB ints into [out] at their absolute indices, writing no extra buffer. */
+	internal fun premultiplyArgbInto(source: IntArray, pixelCount: Int, out: java.nio.IntBuffer) {
+		require(pixelCount >= 0) { "Pixel count must not be negative" }
+		require(pixelCount <= source.size) { "ARGB buffer does not match its pixel count" }
+		require(pixelCount <= out.capacity()) { "Destination does not match its pixel count" }
+		forEachStripe(pixelCount) { start, end ->
 			for (i in start until end) {
 				val c = source[i]
 				val a = c ushr 24
-				out[i] = when (a) {
+				out.put(i, when (a) {
 					255 -> c
 					0 -> 0
 					else -> (a shl 24) or ((((c ushr 16 and 0xff) * a + 127) / 255) shl 16) or
 						((((c ushr 8 and 0xff) * a + 127) / 255) shl 8) or (((c and 0xff) * a + 127) / 255)
-				}
+				})
 			}
 		}
-		if (pixelCount >= PARALLEL_PIXEL_THRESHOLD) {
-			val stripes = (pixelCount + STRIPE_PIXELS - 1) / STRIPE_PIXELS
-			java.util.stream.IntStream.range(0, stripes).parallel().forEach { s ->
-				val start = s * STRIPE_PIXELS
-				premulRange(start, minOf(start + STRIPE_PIXELS, pixelCount))
-			}
-		} else {
-			premulRange(0, pixelCount)
-		}
-		return out
 	}
 
 	/**
@@ -53,34 +65,38 @@ internal object PageTextures {
 	 */
 	internal fun premultiplyRgba(rgba: ByteArray, pixelCount: Int): ByteArray {
 		val out = ByteArray(pixelCount * 4)
-		fun premulRange(start: Int, end: Int) {
+		premultiplyRgbaInto(rgba, pixelCount, java.nio.ByteBuffer.wrap(out))
+		return out
+	}
+
+	/** Writes the premultiplied RGBA bytes into [out] at their absolute indices, writing no extra buffer. */
+	internal fun premultiplyRgbaInto(rgba: ByteArray, pixelCount: Int, out: java.nio.ByteBuffer) {
+		require(pixelCount >= 0) { "Pixel count must not be negative" }
+		require(pixelCount.toLong() * 4 <= rgba.size.toLong()) { "RGBA buffer does not match its pixel count" }
+		require(pixelCount.toLong() * 4 <= out.capacity().toLong()) { "Destination does not match its pixel count" }
+		forEachStripe(pixelCount) { start, end ->
 			for (i in start until end) {
 				val o = i * 4
 				val a = rgba[o + 3].toInt() and 0xff
-				if (a == 0) continue
-				if (a == 255) {
-					out[o] = rgba[o]
-					out[o + 1] = rgba[o + 1]
-					out[o + 2] = rgba[o + 2]
-					out[o + 3] = (-1).toByte()
+				if (a == 0) {
+					// The destination may be uninitialized off-heap memory: write transparent black explicitly.
+					out.put(o, 0)
+					out.put(o + 1, 0)
+					out.put(o + 2, 0)
+					out.put(o + 3, 0)
+				} else if (a == 255) {
+					out.put(o, rgba[o])
+					out.put(o + 1, rgba[o + 1])
+					out.put(o + 2, rgba[o + 2])
+					out.put(o + 3, (-1).toByte())
 				} else {
-					out[o] = (((rgba[o].toInt() and 0xff) * a + 127) / 255).toByte()
-					out[o + 1] = (((rgba[o + 1].toInt() and 0xff) * a + 127) / 255).toByte()
-					out[o + 2] = (((rgba[o + 2].toInt() and 0xff) * a + 127) / 255).toByte()
-					out[o + 3] = a.toByte()
+					out.put(o, (((rgba[o].toInt() and 0xff) * a + 127) / 255).toByte())
+					out.put(o + 1, (((rgba[o + 1].toInt() and 0xff) * a + 127) / 255).toByte())
+					out.put(o + 2, (((rgba[o + 2].toInt() and 0xff) * a + 127) / 255).toByte())
+					out.put(o + 3, a.toByte())
 				}
 			}
 		}
-		if (pixelCount >= PARALLEL_PIXEL_THRESHOLD) {
-			val stripes = (pixelCount + STRIPE_PIXELS - 1) / STRIPE_PIXELS
-			java.util.stream.IntStream.range(0, stripes).parallel().forEach { s ->
-				val start = s * STRIPE_PIXELS
-				premulRange(start, minOf(start + STRIPE_PIXELS, pixelCount))
-			}
-		} else {
-			premulRange(0, pixelCount)
-		}
-		return out
 	}
 
 	/**
@@ -99,9 +115,9 @@ internal object PageTextures {
 		val pixels = if (premultipliedInput) null else MemoryUtil.memAllocInt(pixelCount)
 		try {
 			if (pixels != null) {
-				val premul = premultiplyArgb(source, pixelCount)
-				pixels.put(premul)
-				pixels.flip()
+				premultiplyArgbInto(source, pixelCount, pixels)
+				// Absolute writes leave the buffer at position 0 with its full limit, as GL expects.
+				pixels.position(0)
 			}
 			val texture = GL11.glGenTextures()
 			GL11.glBindTexture(GL11.GL_TEXTURE_2D, texture)

@@ -34,6 +34,15 @@ import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import javax.imageio.ImageIO
 
+private sealed interface LightboxDecode {
+	data object Loading : LightboxDecode
+	data object Failed : LightboxDecode
+	class Ready(
+		val image: BufferedImage,
+		val bitmap: androidx.compose.ui.graphics.ImageBitmap,
+	) : LightboxDecode
+}
+
 @Composable
 fun ImageLightboxDialog(
 	imageBytes: ByteArray,
@@ -43,16 +52,17 @@ fun ImageLightboxDialog(
 	val colors = LocalToolColors.current
 	val typography = LocalToolTypography.current
 
-	val decoded by androidx.compose.runtime.produceState<Pair<BufferedImage, androidx.compose.ui.graphics.ImageBitmap>?>(null, imageBytes) {
+	val decoded by androidx.compose.runtime.produceState<LightboxDecode>(LightboxDecode.Loading, imageBytes) {
 		value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
 			runCatching {
-				val img = ImageIO.read(ByteArrayInputStream(imageBytes)) ?: return@runCatching null
-				img to img.toImageBitmapFast()
-			}.getOrNull()
+				val img = ImageIO.read(ByteArrayInputStream(imageBytes)) ?: return@runCatching LightboxDecode.Failed
+				LightboxDecode.Ready(img, img.toImageBitmapFast())
+			}.getOrDefault(LightboxDecode.Failed)
 		}
 	}
-	val bufferedImage = decoded?.first
-	val bitmap = decoded?.second
+	val ready = decoded as? LightboxDecode.Ready
+	val bufferedImage = ready?.image
+	val bitmap = ready?.bitmap
 
 	fun copyImageToClipboard() {
 		if (bufferedImage == null) return
@@ -101,11 +111,17 @@ fun ImageLightboxDialog(
 						.padding(8.dp),
 					alignment = Alignment.Center,
 				)
-			} else {
+			} else if (decoded is LightboxDecode.Failed) {
 				Text(
 					text = tr("lightbox.decodeFailed"),
 					style = typography.body.copy(fontSize = 12.sp),
 					color = colors.error,
+				)
+			} else {
+				Text(
+					text = tr("lightbox.decoding"),
+					style = typography.body.copy(fontSize = 12.sp),
+					color = colors.textMuted,
 				)
 			}
 		}
@@ -134,4 +150,3 @@ fun CheckerboardBackground(
 		}
 	}
 }
-

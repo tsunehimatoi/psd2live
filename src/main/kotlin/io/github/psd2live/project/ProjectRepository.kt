@@ -713,9 +713,6 @@ internal class ProjectRepository(
 					v3.hasEntry("source/original.psd") -> "source/original.psd" to "psd"
 					else -> throw IllegalArgumentException("Project has no original source")
 				}
-				// Adopt materialized rigs & rig objects directly from the open v3 session (zero temp file writes!).
-				MaterializedRigStore.adoptFromV3(v3)
-
 				// Overlap disk extraction (source + auxiliary + head cache) with CPU-heavy HEAD raster decoding!
 				val extractionJob = async(Dispatchers.IO) {
 					val owned = v3.zipFile.getInputStream(v3.zipFile.getEntry(sourceEntry)).use { input ->

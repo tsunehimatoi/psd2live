@@ -321,19 +321,56 @@ internal object PackFileV3Writer {
 		// Reserve 20-byte header: magic(4) + version(2) + flags(2) + frameCount(4) + frameTableOffset(8)
 		packOut.write(ByteArray(20))
 
+		val frames = ArrayList<FrameMeta>()
+		val frameHeaderBytes = ByteArray(13)
+		val frameHeaderBuf = ByteBuffer.wrap(frameHeaderBytes).order(ByteOrder.BIG_ENDIAN)
+		var usesZstd = false
+		var usesDeflate = false
 		val rawFrames = ArrayList<ByteArray>()
+		val frameBatchSize = minOf(Runtime.getRuntime().availableProcessors().coerceAtLeast(1), 8)
 		val indexRecords = ArrayList<IndexRecord>(sorted.size)
 		val frameBuf = ByteArrayOutputStream()
 		val recHeaderBytes = ByteArray(6)
 		val recHeaderBuf = ByteBuffer.wrap(recHeaderBytes).order(ByteOrder.BIG_ENDIAN)
 		var totalUncompressed = 0L
 
+		class CompressedFrame(val rawSize: Int, val crc: Int, val codec: PackFrameCodec, val data: ByteArray)
+		fun compressOne(raw: ByteArray): CompressedFrame {
+			val (codec, compressed) = ZstdFrameCodec.compress(raw, compressionLevel, forceDeflate)
+			return CompressedFrame(raw.size, PackFileV3.crc32(raw), codec, compressed)
+		}
+		fun drainRawFrames() {
+			if (rawFrames.isEmpty()) return
+			val compressedFrames = if (rawFrames.size > 1) {
+				rawFrames.parallelStream().map(::compressOne).toList()
+			} else {
+				rawFrames.map(::compressOne)
+			}
+			rawFrames.clear()
+			for (cf in compressedFrames) {
+				when (cf.codec) {
+					PackFrameCodec.ZSTD -> usesZstd = true
+					PackFrameCodec.DEFLATE -> usesDeflate = true
+					PackFrameCodec.RAW -> Unit
+				}
+				val frameOffset = packOut.size().toLong()
+				frameHeaderBuf.clear()
+				frameHeaderBuf.put(cf.codec.code)
+				frameHeaderBuf.putInt(cf.rawSize)
+				frameHeaderBuf.putInt(cf.data.size)
+				frameHeaderBuf.putInt(cf.crc)
+				packOut.write(frameHeaderBytes)
+				packOut.write(cf.data)
+				frames += FrameMeta(frameOffset, 13 + cf.data.size, cf.rawSize)
+			}
+		}
 		fun flushRawFrame() {
 			if (frameBuf.size() == 0) return
 			val raw = frameBuf.toByteArray()
 			frameBuf.reset()
 			totalUncompressed += raw.size
 			rawFrames += raw
+			if (rawFrames.size >= frameBatchSize) drainRawFrames()
 		}
 
 		for (obj in sorted) {
@@ -341,7 +378,7 @@ internal object PackFileV3Writer {
 			if (frameBuf.size() > 0 && frameBuf.size() + recordSize > frameTargetBytes) {
 				flushRawFrame()
 			}
-			val frameIndex = rawFrames.size
+			val frameIndex = frames.size + rawFrames.size
 			val offsetInFrame = frameBuf.size()
 			recHeaderBuf.clear()
 			recHeaderBuf.put(obj.type.code)
@@ -360,39 +397,7 @@ internal object PackFileV3Writer {
 			)
 		}
 		flushRawFrame()
-
-		class CompressedFrame(val rawSize: Int, val crc: Int, val codec: PackFrameCodec, val data: ByteArray)
-		fun compressOne(raw: ByteArray): CompressedFrame {
-			val (codec, compressed) = ZstdFrameCodec.compress(raw, compressionLevel, forceDeflate)
-			return CompressedFrame(raw.size, PackFileV3.crc32(raw), codec, compressed)
-		}
-		val compressedFrames = if (rawFrames.size > 1) {
-			rawFrames.parallelStream().map(::compressOne).toList()
-		} else {
-			rawFrames.map(::compressOne)
-		}
-
-		val frames = ArrayList<FrameMeta>(compressedFrames.size)
-		val frameHeaderBytes = ByteArray(13)
-		val frameHeaderBuf = ByteBuffer.wrap(frameHeaderBytes).order(ByteOrder.BIG_ENDIAN)
-		var usesZstd = false
-		var usesDeflate = false
-		for (cf in compressedFrames) {
-			when (cf.codec) {
-				PackFrameCodec.ZSTD -> usesZstd = true
-				PackFrameCodec.DEFLATE -> usesDeflate = true
-				PackFrameCodec.RAW -> Unit
-			}
-			val frameOffset = packOut.size().toLong()
-			frameHeaderBuf.clear()
-			frameHeaderBuf.put(cf.codec.code)
-			frameHeaderBuf.putInt(cf.rawSize)
-			frameHeaderBuf.putInt(cf.data.size)
-			frameHeaderBuf.putInt(cf.crc)
-			packOut.write(frameHeaderBytes)
-			packOut.write(cf.data)
-			frames += FrameMeta(frameOffset, 13 + cf.data.size, cf.rawSize)
-		}
+		drainRawFrames()
 
 		val frameTableOffset = packOut.size().toLong()
 		val tableBuf = ByteBuffer.allocate(frames.size * 16 + 16).order(ByteOrder.BIG_ENDIAN)

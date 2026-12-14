@@ -255,15 +255,24 @@ class CubismSdkPreviewSession internal constructor(
 		val atlasPages: List<java.awt.image.BufferedImage> = emptyList(),
 	)
 
-	/** CPU-prepared reload data built off the EDT (fingerprints, stubbed bundle, decoded RGBA pages). */
+	/**
+	 * CPU-prepared reload data built off the EDT (fingerprint and stubbed bundle). Decoded RGBA texture pages are
+	 * filled in later, only for the pages the reload plan actually needs.
+	 */
 	private class PreparedLoad(
 		val load: PendingLoad,
 		val fingerprint: CubismBundleFingerprint,
 		val writtenParameterIds: Map<ParameterId, String>,
 		val manifestText: String?,
 		val stubbedBundleBytes: ByteArray?,
-		val rgbaTextures: List<PreparedRgbaTexture?>,
-	)
+	) {
+		/** Decoded straight-alpha pages by page index; published by the prepare executor, read by the native thread. */
+		@Volatile var rgbaTextures: List<PreparedRgbaTexture?> = emptyList()
+		/** Pages whose decode was attempted (a null entry in [rgbaTextures] means that page failed to decode). */
+		@Volatile var decodedPages: Set<Int> = emptySet()
+		/** True while the prepare executor is decoding pages this load asked for. */
+		@Volatile var texturesPending: Boolean = false
+	}
 
 	/** Chunked GPU texture upload state, advanced on the native GL thread (1 page per turn in async mode). */
 	private class PendingTextureUpload(
@@ -448,32 +457,87 @@ class CubismSdkPreviewSession internal constructor(
 
 	/**
 	 * Performs CPU-heavy load preparation (SHA-256 fingerprinting, MOC3 parameter mapping, stubbed bundle encoding,
-	 * and straight-RGBA texture extraction/decoding) so the EDT only runs lightweight GL calls.
+	 * and in non-async mode straight-RGBA texture extraction/decoding) so the EDT only runs lightweight GL calls.
+	 * In async mode the texture pages are decoded later, only for the pages the computed reload plan needs.
 	 */
 	private fun prepareLoad(next: PendingLoad, previousFingerprint: CubismBundleFingerprint?): PreparedLoad {
 		val fingerprint = CubismBundleFingerprint.of(next.bundle, previousFingerprint)
 		val writtenParameterIds = cubismWrittenParameterIds(next.bundle, next.parameters)
 		val manifestText = next.bundle.assets.firstOrNull { it.path == next.bundle.manifestPath }?.bytes?.decodeToString()
 		val texturePaths = fingerprint.texturePaths
-		if (texturePaths.isEmpty()) {
-			return PreparedLoad(next, fingerprint, writtenParameterIds, manifestText, stubbedBundleBytes = null, rgbaTextures = emptyList())
+		val stubbedBundleBytes = if (texturePaths.isEmpty()) null
+			else encodeCubismPreviewBundle(next.bundle, stubTextures = texturePaths.toSet())
+		val prepared = PreparedLoad(next, fingerprint, writtenParameterIds, manifestText, stubbedBundleBytes)
+		if (!asyncPrepare && texturePaths.isNotEmpty()) {
+			// Non-async preparation has no background executor to decode later, so decode every page now.
+			val pages = texturePaths.indices.toList()
+			val decoded = pages.map { page -> page to decodeTexturePage(prepared, page) }
+			val textures = ArrayList<PreparedRgbaTexture?>(texturePaths.size)
+			for (i in texturePaths.indices) textures += null
+			for ((page, texture) in decoded) textures[page] = texture
+			prepared.rgbaTextures = textures
+			prepared.decodedPages = texturePaths.indices.toSet()
 		}
-		val stubbedBundleBytes = encodeCubismPreviewBundle(next.bundle, stubTextures = texturePaths.toSet())
-		val rgbaTextures: List<PreparedRgbaTexture?> = if (next.atlasPages.size == texturePaths.size) {
-			if (next.atlasPages.size > 1 && asyncPrepare) {
-				next.atlasPages.parallelStream().map { decodeRgbaTexture(it) }.toList()
-			} else {
-				next.atlasPages.map { decodeRgbaTexture(it) }
+		return prepared
+	}
+
+	/** Decodes [page] from the atlas page images, or from the bundle's PNG asset when no images were supplied. */
+	private fun decodeTexturePage(prepared: PreparedLoad, page: Int): PreparedRgbaTexture? {
+		val paths = prepared.fingerprint.texturePaths
+		if (page !in paths.indices) return null
+		val load = prepared.load
+		if (load.atlasPages.size == paths.size) return decodeRgbaTexture(load.atlasPages[page])
+		val path = paths[page]
+		val bytes = load.bundle.assets.firstOrNull { it.path == path }?.bytes ?: return null
+		return decodeRgbaTexture(bytes)
+	}
+
+	/** Decodes only [pages] on the prepare executor and schedules the deferred [applyLoad] again when done. */
+	private fun requestTextureDecode(prepared: PreparedLoad, pages: Collection<Int>) {
+		val executor = prepareExecutor ?: return
+		val missing = pages.distinct().filter { it !in prepared.decodedPages && it in prepared.fingerprint.texturePaths.indices }
+		if (missing.isEmpty() || prepared.texturesPending) return
+		prepared.texturesPending = true
+		try {
+			executor.execute {
+				try {
+					var decoded: List<Pair<Int, PreparedRgbaTexture?>> = emptyList()
+					var attempted = false
+					try {
+						if (!closed && prepared.load.generation == generation) {
+							decoded = if (missing.size > 1) {
+								missing.parallelStream().map { page -> page to decodeTexturePage(prepared, page) }.toList()
+							} else {
+								missing.map { page -> page to decodeTexturePage(prepared, page) }
+							}
+							attempted = true
+						}
+					} catch (_: Throwable) {
+						attempted = true
+					}
+					if (attempted) {
+						val textures = ArrayList<PreparedRgbaTexture?>(prepared.fingerprint.texturePaths.size)
+						for (i in prepared.fingerprint.texturePaths.indices) textures += prepared.rgbaTextures.getOrNull(i)
+						for ((page, texture) in decoded) if (page in textures.indices) textures[page] = texture
+						prepared.rgbaTextures = textures
+						prepared.decodedPages = prepared.decodedPages + missing
+					}
+				} finally {
+					prepared.texturesPending = false
+					if (!closed && prepared.load.generation == generation) scheduleLoad()
+				}
 			}
-		} else {
-			val assetsByPath = next.bundle.assets.associate { it.path to it.bytes }
-			if (texturePaths.size > 1 && asyncPrepare) {
-				texturePaths.parallelStream().map { path -> assetsByPath[path]?.let(::decodeRgbaTexture) }.toList()
-			} else {
-				texturePaths.map { path -> assetsByPath[path]?.let(::decodeRgbaTexture) }
+		} catch (_: java.util.concurrent.RejectedExecutionException) {
+			prepared.texturesPending = false
+			if (!closed && prepared.load.generation == generation) {
+				// Mark the pages as attempted so applyLoad falls back to the PNG path instead of retrying forever.
+				val textures = ArrayList<PreparedRgbaTexture?>(prepared.fingerprint.texturePaths.size)
+				for (i in prepared.fingerprint.texturePaths.indices) textures += prepared.rgbaTextures.getOrNull(i)
+				prepared.rgbaTextures = textures
+				prepared.decodedPages = prepared.decodedPages + missing
+				scheduleLoad()
 			}
 		}
-		return PreparedLoad(next, fingerprint, writtenParameterIds, manifestText, stubbedBundleBytes, rgbaTextures)
 	}
 
 	private fun scheduleLoad() {
@@ -497,12 +561,20 @@ class CubismSdkPreviewSession internal constructor(
 			if (closed) return
 			if (prepareExecutor != null) {
 				val next = pendingLoad.getAndSet(null)
-				if (next != null && next.load.generation == generation) {
-					applyLoad(next)
-					// If applyLoad queued chunked texture uploads, yield the EDT before uploading page 0.
-					if (pendingUpload != null) {
-						yieldBeforeNextChunk = true
-						return
+				if (next != null) {
+					if (next.load.generation == generation && !next.texturesPending) {
+						val applied = applyLoad(next)
+						if (!applied) {
+							// The load waits for its texture pages to decode; keep it unless a newer one replaced it.
+							if (next.load.generation == generation) pendingLoad.compareAndSet(null, next)
+						} else if (pendingUpload != null) {
+							// If applyLoad queued chunked texture uploads, yield the EDT before uploading page 0.
+							yieldBeforeNextChunk = true
+							return
+						}
+					} else if (next.load.generation == generation) {
+						// A decode is still in flight; its completion schedules the next turn.
+						pendingLoad.compareAndSet(null, next)
 					}
 				}
 			} else {
@@ -533,7 +605,10 @@ class CubismSdkPreviewSession internal constructor(
 		} finally {
 			loadScheduled.set(false)
 			if (!closed) {
-				val hasPrepared = if (prepareExecutor != null) pendingLoad.get() != null else pendingPrepare.get() != null
+				val hasPrepared = if (prepareExecutor != null) {
+					val pending = pendingLoad.get()
+					pending != null && pending.load.generation == generation && !pending.texturesPending
+				} else pendingPrepare.get() != null
 				if (hasPrepared) {
 					scheduleLoad()
 				} else if (pendingUpload != null) {
@@ -565,10 +640,14 @@ class CubismSdkPreviewSession internal constructor(
 				uploaded++
 			}
 			if (upload.nextIndex >= upload.pages.size) {
-				pendingUpload = null
-				upload.unownedHandles.clear()
 				if (!closed && upload.generation == generation) {
+					pendingUpload = null
+					upload.unownedHandles.clear()
 					upload.onComplete()
+				} else {
+					// A newer load (or close) superseded this upload during the last chunk. The created
+					// models in unownedHandles were never committed, so destroy them instead of leaking them.
+					abortPendingUpload(native)
 				}
 			}
 		} catch (failure: Throwable) {
@@ -592,7 +671,7 @@ class CubismSdkPreviewSession internal constructor(
 		scheduleRenderWorker()
 	}
 
-	private fun applyLoad(prepared: PreparedLoad) {
+	private fun applyLoad(prepared: PreparedLoad): Boolean {
 		val next = prepared.load
 		var stage = "load native library"
 		try {
@@ -601,9 +680,6 @@ class CubismSdkPreviewSession internal constructor(
 			abortPendingUpload(native)
 			// Older bridges use their hidden context for in-memory models, even in a window.
 			val memoryModels = current.memoryModels && (!gpu.providesContext || current.callerContextModels)
-			val canStreamRgba = memoryModels && current.textureReplace &&
-				prepared.stubbedBundleBytes != null && prepared.rgbaTextures.isNotEmpty() &&
-				prepared.rgbaTextures.all { it != null }
 			stage = "compare runtime bundle"
 			val fingerprint = prepared.fingerprint
 			val live = model != null || nativeCanvases.isNotEmpty()
@@ -611,6 +687,24 @@ class CubismSdkPreviewSession internal constructor(
 				loadedFingerprint.takeIf { live && modelSource is ModelSource.InMemory },
 				fingerprint, memoryModels, current.textureReplace,
 			)
+			// Decode only the pages this plan will actually upload: none for Unchanged, the changed pages
+			// for a texture-only reload, and every page when the models are rebuilt from the stub bundle.
+			val streamCapable = memoryModels && current.textureReplace && prepared.stubbedBundleBytes != null
+			val neededPages: List<Int> = when {
+				!streamCapable -> emptyList()
+				plan is CubismPreviewReload.Textures -> plan.pages
+				plan == CubismPreviewReload.Recreate || plan == CubismPreviewReload.Full ->
+					fingerprint.texturePaths.indices.toList()
+				else -> emptyList()
+			}
+			if (neededPages.any { it !in prepared.decodedPages }) {
+				if (asyncPrepare) {
+					requestTextureDecode(prepared, neededPages)
+					return false
+				}
+			}
+			val canStreamRgba = streamCapable && neededPages.isNotEmpty() &&
+				neededPages.all { prepared.rgbaTextures.getOrNull(it) != null }
 			val nextParameterIds = prepared.writtenParameterIds
 			val manifestText = prepared.manifestText
 			when (plan) {
@@ -664,7 +758,7 @@ class CubismSdkPreviewSession internal constructor(
 							generation = next.generation,
 							targets = listOf(loaded),
 							unownedHandles = mutableListOf(),
-							pages = prepared.rgbaTextures.indices.toList(),
+							pages = fingerprint.texturePaths.indices.toList(),
 							textures = prepared.rgbaTextures,
 							onComplete = { finishLoad(prepared, CubismPreviewReload.Full, requeue = false) },
 						)
@@ -676,9 +770,11 @@ class CubismSdkPreviewSession internal constructor(
 					}
 				}
 			}
+			return true
 		} catch (failure: Throwable) {
 			binding?.api?.let { native -> runCatching { disposeModels(native) } }
 			postStatus("$stage: ${failure.message ?: failure.javaClass.simpleName}")
+			return true
 		}
 	}
 
@@ -748,7 +844,7 @@ class CubismSdkPreviewSession internal constructor(
 					generation = next.generation,
 					targets = targets,
 					unownedHandles = targets,
-					pages = prepared.rgbaTextures.indices.toList(),
+					pages = prepared.fingerprint.texturePaths.indices.toList(),
 					textures = prepared.rgbaTextures,
 					onComplete = commitSwap,
 				)

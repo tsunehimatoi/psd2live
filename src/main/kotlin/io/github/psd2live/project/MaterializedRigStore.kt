@@ -105,9 +105,17 @@ internal object MaterializedRigStore {
      * extracting hundreds of `rig/` files to a temporary directory on open.
      */
     fun adoptFromV3(session: V3ArchiveSession) {
-        RigObjects.addSource(session) { hash ->
-            if (session.isClosed) null else session.readStoredOrEntryBytes("${ProjectFormatV2.RIG_OBJECTS}/$hash.bin")
-        }
+        val rigPrefix = "${ProjectFormatV2.RIG_OBJECTS}/"
+        RigObjects.addSource(
+            session,
+            exists = { hash ->
+                !session.isClosed && runCatching { session.hasEntry("$rigPrefix$hash.bin") }.getOrDefault(false)
+            },
+            reader = { hash ->
+                if (session.isClosed) null
+                else runCatching { session.readStoredOrEntryBytes("$rigPrefix$hash.bin") }.getOrNull()
+            },
+        )
         if (!enabled) return
         val prefix = "$FOLDER/revisions/"
         try {

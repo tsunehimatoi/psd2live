@@ -774,11 +774,11 @@ internal class GlCanvasRenderer(
 		if (width <= 0 || height <= 0 || raster.rgba.size < width * height * 4) return null
 		view.rastersDrawn += raster.rgba
 		return view.rasters.getOrPut(raster.rgba) {
-			val premul = PageTextures.premultiplyRgba(raster.rgba, width * height)
-			val pixels = MemoryUtil.memAlloc(premul.size)
+			val pixels = MemoryUtil.memAlloc(width * height * 4)
 			try {
-				pixels.put(premul)
-				pixels.flip()
+				PageTextures.premultiplyRgbaInto(raster.rgba, width * height, pixels)
+				// Absolute writes leave the buffer at position 0 with its full limit, as GL expects.
+				pixels.position(0)
 				val texture = GL11.glGenTextures()
 				GL11.glBindTexture(GL11.GL_TEXTURE_2D, texture)
 				GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 1)

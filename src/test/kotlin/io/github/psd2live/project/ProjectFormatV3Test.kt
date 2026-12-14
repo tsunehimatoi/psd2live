@@ -3,6 +3,7 @@ package io.github.psd2live.project
 import io.github.psd2live.algorithms.physics.RigPhysicsEdit
 import io.github.psd2live.core.modifier.ModifierTarget
 import io.github.psd2live.core.modifier.RigModifierStack
+import io.github.psd2live.document.RigObjects
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -21,6 +22,7 @@ import java.nio.file.StandardOpenOption
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -368,5 +370,57 @@ class ProjectFormatV3Test {
 			assertTrue(extractedFiles.none { it.contains("/blobs/") && it.endsWith(".png") }, "Raster PNGs must never be extracted on lazy open: $extractedFiles")
 			assertEquals(1, opened.history.selections().count { it.isLoaded }, "Only HEAD must be decoded on lazy open")
 		}
+	}
+
+	@Test
+	fun attachingReplacementV3SessionKeepsRigObjectsReadable() = runBlocking<Unit> {
+		val project = SyntheticProject(temp.resolve("attach-rigs"), layers = 1, size = 8, revisions = 2)
+		val original = temp.resolve("attach-source.psd2live")
+		ProjectRepository(writeHeadCache = false).save(project.capture(), original)
+
+		val manifest = ZipFile(original.toFile()).use { zip ->
+			val entry = requireNotNull(zip.getEntry(ProjectArchive.MANIFEST))
+			ProjectManifestV3.fromJson(
+				Json.parseToJsonElement(zip.getInputStream(entry).use { it.readBytes().decodeToString() }).jsonObject
+			)
+		}
+		val entries = ArrayList<ProjectFormatV3.ArchiveSourceEntry>()
+		ZipFile(original.toFile()).use { zip ->
+			for (entry in zip.entries()) {
+				if (entry.name == ProjectArchive.MANIFEST) continue
+				entries += ProjectFormatV3.ArchiveSourceEntry.Bytes(entry.name, zip.getInputStream(entry).use { it.readBytes() })
+			}
+		}
+		val rigBytes = ByteArray(64) { (it * 37 + 11).toByte() }
+		val rigHash = PackFileV3.sha256Hex(rigBytes)
+		entries += ProjectFormatV3.ArchiveSourceEntry.Bytes("${ProjectFormatV2.RIG_OBJECTS}/$rigHash.bin", rigBytes)
+		val archive = temp.resolve("with-rig.psd2live")
+		ProjectFormatV3.writeStoredArchive(
+			target = archive,
+			projectId = manifest.projectId,
+			entries = entries,
+			requiredCapabilities = manifest.requiredCapabilities,
+			optionalCapabilities = manifest.optionalCapabilities,
+			schemaRegistry = manifest.schemaRegistry,
+			pluginReferences = manifest.pluginReferences,
+		)
+
+		val store = WorkspaceStore(temp.resolve("attach-store"))
+		val first = V3ArchiveSession.open(archive)
+		store.attachV3Session(first)
+		assertContentEquals(rigBytes, RigObjects.get(rigHash))
+
+		// Replacing the open session (as a save-over-open or repack does) must transfer the lazy rig objects source.
+		val second = V3ArchiveSession.open(archive)
+		store.attachV3Session(second)
+		assertTrue(first.isClosed)
+		assertContentEquals(rigBytes, RigObjects.get(rigHash))
+
+		// Objects persisted to the working store's rig folder stay readable after the archive closes.
+		val workingObjects = store.projectRoot(manifest.projectId).resolve(ProjectFormatV2.WORKING_RIG_OBJECTS)
+		Files.createDirectories(workingObjects)
+		Files.write(workingObjects.resolve("$rigHash.bin"), rigBytes)
+		store.closeV3Session()
+		assertContentEquals(rigBytes, RigObjects.get(rigHash))
 	}
 }

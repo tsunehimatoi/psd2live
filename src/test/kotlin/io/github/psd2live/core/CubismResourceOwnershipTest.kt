@@ -321,9 +321,12 @@ class CubismResourceOwnershipTest {
             while (gpu.pendingCount() == 0 && System.nanoTime() < deadline) Thread.sleep(5)
             assertTrue(gpu.pendingCount() > 0, "Expected background preparation to schedule a GL turn")
 
-            // Turn 1: creates model with 1x1 stub PNGs (much smaller than the 32KB real PNGs), yields before page 0.
-            gpu.drain()
-            assertTrue(createBundleSize < 4_096, "Expected stubbed bundle (<4KB), got $createBundleSize bytes")
+            // The initial GL turn may first defer for background RGBA decoding; wait for the turn that creates
+            // the model with 1x1 stub PNGs (much smaller than the 32KB real PNGs). It yields before page 0.
+            while (createBundleSize == 0 && System.nanoTime() < deadline) {
+                if (gpu.pendingCount() > 0) gpu.drain() else Thread.sleep(5)
+            }
+            assertTrue(createBundleSize in 1 until 4_096, "Expected stubbed bundle (<4KB), got $createBundleSize bytes")
             assertEquals(0, uploadedPages.size, "Expected EDT yield between model creation and first texture page")
 
             // Turn 2: SwingUtilities.invokeLater schedules page 0 upload.
@@ -347,6 +350,65 @@ class CubismResourceOwnershipTest {
             gpu.drain()
         }
         assertEquals(listOf(1L), destroyed)
+    }
+
+    @Test fun asyncUploadSupersededAtLastChunkDestroysUncommittedReplacements() {
+        val gpu = QueuedGpu()
+        val destroyed = java.util.Collections.synchronizedList(mutableListOf<Long>())
+        var nextHandle = 0L
+        var onReplaceTexture: (() -> Unit)? = null
+        val api = Proxy.newProxyInstance(
+            CubismNativeApi::class.java.classLoader, arrayOf(CubismNativeApi::class.java),
+        ) { _, method, args ->
+            when (method.name) {
+                "Live2D_Init" -> 1
+                "Live2D_CreateModelFromMemory" -> MemorySegment.ofAddress(++nextHandle)
+                "Live2D_ReplaceTexture" -> {
+                    val trigger = onReplaceTexture
+                    onReplaceTexture = null
+                    trigger?.invoke()
+                    1
+                }
+                "Live2D_DestroyModel" -> { destroyed += (args[0] as MemorySegment).address(); null }
+                "Live2D_StartMotion" -> 1
+                "Live2D_Shutdown" -> null
+                "Live2D_GetParameterCount", "Live2D_CopyParameterValues" -> 0
+                else -> null
+            }
+        } as CubismNativeApi
+        val binding = CubismNativeBinding(api, memoryModels = true, textureReplace = true, drawCurrent = true, callerContextModels = true)
+        val created = CubismSdkPreviewSession({}, {}, null, { binding }, gpu, asyncPrepare = true)
+        fun bundle(version: Int) = CubismRuntimeBundle("model.model3.json", listOf(
+            CubismRuntimeAsset("model.model3.json", """{"FileReferences":{"Moc":"model.moc3","Textures":["tex0.png"]}}""".encodeToByteArray()),
+            CubismRuntimeAsset("model.moc3", byteArrayOf(version.toByte())),
+            CubismRuntimeAsset("tex0.png", byteArrayOf(1, 2, 3)),
+        ))
+        fun pump(condition: () -> Boolean) {
+            val deadline = System.nanoTime() + 5_000_000_000L
+            while (!condition() && System.nanoTime() < deadline) {
+                if (gpu.pendingCount() > 0) gpu.drain() else Thread.sleep(2)
+                SwingUtilities.invokeAndWait {}
+            }
+            assertTrue(condition(), "Timed out waiting for the async Cubism preview")
+        }
+        val image = java.awt.image.BufferedImage(2, 2, java.awt.image.BufferedImage.TYPE_INT_ARGB).apply {
+            setRGB(0, 0, 0x80112233.toInt())
+            setRGB(1, 1, 0xFF445566.toInt())
+        }
+        try {
+            created.load(bundle(1), emptyList(), atlasPages = listOf(image))
+            pump { created.lastAppliedReload == CubismPreviewReload.Full }
+            assertEquals(1L, nextHandle)
+            // Rebuild the live model for a changed moc; supersede that load during its final texture chunk.
+            onReplaceTexture = { created.load(bundle(3), emptyList(), atlasPages = listOf(image)) }
+            created.load(bundle(2), emptyList(), atlasPages = listOf(image))
+            pump { destroyed.contains(2L) }
+            assertTrue(2L in destroyed, "The uncommitted replacement model must be destroyed when its upload is superseded")
+        } finally {
+            created.close()
+            val deadline = System.nanoTime() + 5_000_000_000L
+            while (gpu.pendingCount() > 0 && System.nanoTime() < deadline) gpu.drain()
+        }
     }
 
     private class QueuedGpu(var owner: GpuResources = owner()) : PreviewGpuExecutor {

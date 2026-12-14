@@ -11,6 +11,26 @@ import javax.imageio.ImageIO
 import kotlin.test.*
 
 class AtlasPageReuseTest {
+    @Test fun resizeIntoArgbClearsTransparentOutputsInAReusedDestination() {
+        val source = byteArrayOf(
+            200.toByte(), 100.toByte(), 50.toByte(), 0,
+            255.toByte(), 10.toByte(), 20.toByte(), 255.toByte(),
+        )
+        val destination = IntArray(4 * 2) { 0x7F00FF00 }
+        RasterResample.resizeIntoArgb(source, 2, 1, 4, 2, destination, 4, 0, 0)
+
+        val expected = RasterResample.resize(source, 2, 1, 4, 2)
+        for (i in destination.indices) {
+            val o = i * 4
+            val argb = ((expected[o + 3].toInt() and 0xff) shl 24) or
+                ((expected[o].toInt() and 0xff) shl 16) or
+                ((expected[o + 1].toInt() and 0xff) shl 8) or
+                (expected[o + 2].toInt() and 0xff)
+            assertEquals(argb, destination[i], "Pixel $i must match resize(), including clear transparent pixels")
+        }
+        assertEquals(0, destination[0], "A transparent output pixel must overwrite stale destination content")
+    }
+
     @Test fun identicalColdPagesShareTheirImageAndEncodingsButKeepTheirBindings() {
         val pixels = ByteArray(8 * 8 * 4) { index ->
             if (index % 4 == 3) (if (index / 4 == 0) 0 else 255).toByte() else (index + 17).toByte()

@@ -184,16 +184,29 @@ internal object ProjectFormatV3 {
 							val knownSha = if (session != null) session.manifest.files[entry.entryName] else null
 							if (stored != null && knownSha != null && ze.crc >= 0L && stored.second == size) {
 								// Zero-copy transfer directly from source FileChannel to destination FileChannel.
+								val sourceSession = requireNotNull(session)
 								zip.stream(entry.name, ZipWriter.STORED, size) { out ->
 									var pos = stored.first
 									var remaining = size
 									while (remaining > 0L) {
-										val transferred = session!!.channel.transferTo(pos, remaining, out)
-										if (transferred <= 0L) {
-											throw IllegalStateException("Unexpected EOF transferring ${entry.entryName}")
+										val transferred = sourceSession.channel.transferTo(pos, remaining, out)
+										if (transferred > 0L) {
+											pos += transferred
+											remaining -= transferred
+											continue
 										}
-										pos += transferred
-										remaining -= transferred
+										// Some channels/platforms can report zero progress; finish by positional copy.
+										val buffer = ByteBuffer.allocate(minOf(remaining, 1L shl 20).toInt())
+										while (remaining > 0L) {
+											buffer.clear()
+											buffer.limit(minOf(remaining, buffer.capacity().toLong()).toInt())
+											val read = sourceSession.channel.read(buffer, pos)
+											if (read <= 0) throw IllegalStateException("Unexpected EOF transferring ${entry.entryName}")
+											buffer.flip()
+											while (buffer.hasRemaining()) out.write(buffer)
+											pos += read
+											remaining -= read
+										}
 									}
 									ze.crc
 								}

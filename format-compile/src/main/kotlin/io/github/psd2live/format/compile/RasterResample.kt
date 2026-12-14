@@ -49,6 +49,12 @@ public object RasterResample {
 			}
 			return
 		}
+		// Resampling writes zero for fully transparent output pixels, as resize() returns; clear the target
+		// rectangle first so stale pixels in a reused buffer cannot show through.
+		for (row in 0 until newHeight) {
+			val start = (dstY + row) * dstStride + dstX
+			java.util.Arrays.fill(dst, start, start + newWidth, 0)
+		}
 		resampleInto(
 			rgba, width, height, newWidth, newHeight,
 			0.0, width.toDouble() / newWidth, 0.0, height.toDouble() / newHeight,

@@ -318,13 +318,21 @@ internal object ProjectArchive {
                 readers.submit<Long> {
                     val zip = local.get()
                     val crc = CRC32()
+                    val sha = MessageDigest.getInstance("SHA-256")
                     val buffer = ByteArray(1 shl 16)
                     var size = 0L
                     zip.getInputStream(zip.getEntry(name)).use { input ->
-                        while (true) { val n = input.read(buffer); if (n < 0) break; size += n; crc.update(buffer, 0, n) }
+                        while (true) {
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            size += n; crc.update(buffer, 0, n); sha.update(buffer, 0, n)
+                        }
                     }
                     val digest = expected.getValue(name)
-                    require(size == digest.size && crc.value == digest.crc) { "Project entry does not match what was written: $name" }
+                    require(size == digest.size && crc.value == digest.crc &&
+                        HexFormat.of().formatHex(sha.digest()) == digest.sha256) {
+                        "Project entry does not match what was written: $name"
+                    }
                     size
                 }
             }
