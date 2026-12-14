@@ -21,7 +21,6 @@
 | `:targets:dragonbones` | `dragonbones`: DragonBones 5.5 스켈레톤 JSON + 아틀라스 | MIT |
 | `:targets:gltf` | `gltf`: glTF 2.0 바이너리(`.glb`) | MIT |
 | `:targets:unity` | `unity`: Unity 6.0+ 프리팹 패키지(`.p2lunity` + 텍스처 + 임포트 스크립트) | MIT |
-| `:umamo-ir-bridge` | `PuppetModel`과 `RigIR` 간 양방향 변환기 `io.github.psd2live.bridge.PuppetIr`(다운그레이드, 컴파일, 출력 미포함) | GPL-3 |
 | `:targets:cubism` | Cubism 대상 다운그레이드, `moc3`, `cmo3`(`.can3` 포함), `vtube-studio` 컴파일 및 사이드카 파일 출력 | GPL-3 |
 | `:targets:psd` | `psd-pose`: 지정 포즈의 레이어 분리 PSD | GPL-3 |
 | 루트 프로젝트 | `RigIrCompiler`, `IrFrameRenderer`, `ExportService`, CLI 및 UI | GPL-3 |

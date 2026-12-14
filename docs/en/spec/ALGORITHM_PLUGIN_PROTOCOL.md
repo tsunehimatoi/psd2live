@@ -23,8 +23,8 @@ Legacy worker processes (`jvm-worker` and external process plugins without `runt
 
 ### Module Boundaries
 
-- **MIT contract layer**: `:algorithm-api` depends only on `:format-model` and `kotlinx-serialization-json`, never on the main app, Umamo, Compose, project, or history modules. `:algorithm-worker` provides the standalone persistent JVM worker entry point.
-- **Built-in algorithm modules**: Cover `binding` (shared runtime), `physics`, `motion`, `swing`, `simulation`, `geometry`, and `shadow`. GPL engine-backed modules bridge IR via `:umamo-ir-bridge` without depending on `:targets:cubism` or the proprietary Cubism SDK.
+- **MIT contract layer**: `:algorithm-api` depends only on `:format-model` and `kotlinx-serialization-json`, never on the main app, Compose, project, or history modules. `:algorithm-worker` provides the standalone persistent JVM worker entry point.
+- **Built-in algorithm modules**: Cover `binding` (shared runtime), `physics`, `motion`, `swing`, `simulation`, `geometry`, and `shadow`. Modules exchange IR through `:format-model` without depending on `:targets:cubism` or the proprietary Cubism SDK.
 
 ---
 
@@ -42,7 +42,7 @@ The host exposes read-only source artwork metadata through a frozen pure-data vi
 
 The package root must contain `plugin.json`:
 
-- **Identity and mode**: `protocol` (`1` or `2`), `id`, `version` (SemVer), `name`, optional `runtimeMode` (`jvm-inprocess-v1` / `wasm-inprocess-v1` / `external-service-v1`), and `wasmModule` (required when a WASM package contains multiple `.wasm` files).
+- **Identity and mode**: `protocol` (`1` or `2`), `id`, `version` (SemVer), `name`, optional `runtimeMode` (`jvm-inprocess-v1` / `wasm-inprocess-v1` / `external-service-v1`), `entrypointClass` (required for `jvm-inprocess-v1`, pointing to an `InProcessModifierModule` implementation), `libs` (optional extra JAR paths for `jvm-inprocess-v1`), and `wasmModule` (required when a WASM package contains multiple `.wasm` files).
 - **Embedding and external artifacts**: Optional `embedPolicy` (`auto` by default, embedding when `<= 10 MB`; `embed`; or `external-only` for heavy plugins) and `externalArtifacts` (`artifactId`, `sha256`, `sourceRef`, `sizeBytes`, `kind`).
 - **Launch commands (`commands`)**: For external-process plugins, platform-keyed argument arrays (e.g., `windows-x86_64`, `linux-x86_64`, `macos-aarch64`) or generic `jvm` / `python`, supporting the `$JAVA` and `$PYTHON` host interpreter tokens, executed directly without a shell.
 - **File integrity (`files`)**: Relative paths and SHA-256 digests of all payload files; path traversal, symlinks, and unlisted files are rejected.
@@ -91,6 +91,7 @@ Persistent workers (`external-service-v1` and legacy external workers) are poole
 - **`protocol: 1` (NDJSON + resource directory)**: One UTF-8 JSON line per request/response; binary payloads live in `PSD2LIVE_PLUGIN_RESOURCES` referenced as `{"sha256": "...", "bytes": N}`.
 - **`protocol: 2` (binary framing, zero temp files)**: Host sets `PSD2LIVE_PLUGIN_PROTOCOL=2`; frame layout is `[u32le headerLen][UTF-8 JSON header][u32le blobCount]([u32le keyLen][UTF-8 key][u32le dataLen][bytes])*`, with inline refs `{"inline": "<key>", "bytes": N}`.
 - **Mutually exclusive responses**: Return one of `commands` (declarative edit commands), `objects` (incremental object diffs, 64 MiB per resource / 512 MiB total), `changes` (`model_changes_v1`/`v2`), or `error`.
+- **`wasm-inprocess-v1` (Chicory JSON payload)**: Request JSON carries `protocol`, `runtimeMode`, `type`, `version`, `instance`, `config`, `targets`, `parameters`, `declared_parameters`, `meshes`, and `context`; response is `{"commands": [...]}` or `{"error": "..."}` (16 MiB limit per request/response).
 - **Cross-language commands**: Cover `structure`, `set`/`copy`/`delete`/`parameter_keys`, `mesh_opacity`/`mesh_positions`/`canvas_geometry`/`canvas_topology`/`canvas_create_warp`/`canvas_create_rotation`/`warp`, `canvas_create_glue`/`canvas_glue_edit`/`path_put`/`path_delete`, `vertex_group_put`/`vertex_group_delete`, and `physics`/`motion`. Non-shared new objects use deterministic IDs `modifier:<instanceId>:<localNameUtf8Hex>` (or manifest-approved `derivedOutputs`).
 
 ---
@@ -99,6 +100,7 @@ Persistent workers (`external-service-v1` and legacy external workers) are poole
 
 | Interface / Contract | Capability | Core Responsibility |
 | --- | --- | --- |
+| `InProcessModifierModule` | `jvm-inprocess-v1` | In-process JVM plugin entrypoint (Kotlin `object` singleton or public no-arg constructor) declared via `entrypointClass` |
 | `ModifierAlgorithmPlugin` | Base | Receives read-only `RigIR`, `RigModifierInstance`, and cancellation `checkpoint`; returns candidate `RigIR` without mutating inputs |
 | `ContextualModifierAlgorithmPlugin` | `author_context_v1` | Receives immutable `ModifierAlgorithmContext` (`values` ≤ 1 MiB; `resources` ≤ 64 MiB each, max 10,000 items, 512 MiB total) |
 | `ChangingModifierAlgorithmPlugin` | `model_changes_v1` | Returns `ModifierModelChanges` (explicit add/update/delete/reuse with expected previous values; max 10,000 ops, 64 MiB per payload) |

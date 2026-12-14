@@ -38,8 +38,9 @@ internal val AGENT_TOOL_FAMILIES = listOf(
         it.startsWith("preview")
     },
     AgentToolFamily("swing", "Create, replace or delete a regenerating swing on Warps or Meshes.") { it.startsWith("preview") },
-    AgentToolFamily("modifier", "Inspect and edit explicit preset content: add independent instances or groups, adjust, enable, reorder, remove, or apply a prefix as ordinary content."),
-    AgentToolFamily("plugin_dev", "Discover host plugin contracts, scaffold standalone Kotlin/Gradle projects, register and build plugins, or export an installable ZIP from a built artifact."),
+    AgentToolFamily("modifier", "Inspect and edit explicit modifier stack content: add/update/reorder/enable/remove instances, apply a prefix, upgrade versions, or hot-swap plugin code via code_plan -> code_apply."),
+    AgentToolFamily("plugin", "List, inspect, install, enable, disable or uninstall local algorithm plugins (ZIP, directory or Git URL).") { it.startsWith("dev_") },
+    AgentToolFamily("plugin_dev", "Discover host plugin contracts, scaffold Kotlin/Gradle projects, register/build dev plugins (managed_build or built_package), or export installable ZIPs. Hot-reload loop: plugin_dev(register/build) -> modifier(code_plan) -> modifier(code_apply)."),
     AgentToolFamily("source_paint", "Paint one gesture on a source layer in canvas units: brush, pencil, eraser, bucket, shape or clear."),
     AgentToolFamily("snapshot", "Save, rename, delete, apply, read or list named parameter poses. Does not change rig history."),
     AgentToolFamily("history", "List the branching history, move HEAD to a node, or add an explicit checkpoint.") { it.startsWith("annotation") },
@@ -142,5 +143,9 @@ internal fun AgentToolFamily.description(members: List<WorkspaceOperationDefinit
         if (required.isNotEmpty()) append(": ").append(required.joinToString(", "))
         if ("oneOf" in request) append(" (variants)")
         if (member.jobBacked) append(" [job]")
+        val shortSummary = member.summary.takeIf { it.isNotBlank() }?.let {
+            if (it.length <= 96) it else it.take(93).trimEnd() + "..."
+        }
+        if (shortSummary != null) append(" — ").append(shortSummary)
     }
 }

@@ -330,7 +330,15 @@ Atomic batch edit (`workspace_apply_edits`):
 
 ---
 
-## 7. Related Source Files
+## 7. Comparing HD Layer Candidates
+
+`material_vectorize_hd` accepts `layer_ids` and `density`. SVGs that pass static measurement are saved alongside the project as candidates while the active layer keeps its original material. Use `material_hd_report` (`route`, `attempts`, `status`) to inspect routing, backing, gate metrics, and fallback reasons.
+
+`view_compare_hd` accepts `layer_id`, `scale` (`1`, `2`, or `4`), optional pose `parameters`, and a local top-left `origin: [x, y]`. The two returned PNGs show the original and candidate in the current visible layer group under the same pose across a 128 × 128 canvas-pixel crop. Use the returned `rect` to lock the region or pan to inspect fine strokes, soft lighting, and edges. The layer menu also opens this comparison. Call `material_adopt_hd` to adopt explicitly; use `material_preview_hd` to preview full motion temporarily and `material_revert_hd` to switch back (both preserve the original material reference).
+
+Desktop installs queue inference through `~/.psd2live/locks/unlimited-svg.lock` by default. Processes sharing one inference server should set the same absolute `PSD2LIVE_SVG_LOCK` path (`-Dpsd2live.svg.lock=...` takes precedence). The client holds an exclusive lock until a response arrives, releasing and backing off on HTTP 503. Endpoint and timeout can be configured via `-Dpsd2live.svg.endpoint=...` and `-Dpsd2live.svg.timeoutMs=...`.
+
+## 8. Related Source Files
 
 - [Workspace Operations Registry](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceOperations.kt)
 - [Authoring Operations & Schemas](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceAuthoringOperations.kt)

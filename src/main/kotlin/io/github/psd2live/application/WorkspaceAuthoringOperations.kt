@@ -25,6 +25,7 @@ internal fun registerAuthoringOperations(registry: WorkspaceOperationRegistry, w
         "appearance" to "object_edit_appearance", "structure" to "rig_edit_structure")
 
     fun register(id: String, description: String, schema: JsonObject, kind: WorkspaceOperationKind,
+                 summary: String? = null,
                  handler: suspend (JsonObject) -> WorkspaceOperationOutput) {
         val sampling = id in WorkspaceSamplingJobs.supported
         val motionObservation = id == WorkspaceObservationJobs.motion
@@ -45,7 +46,8 @@ internal fun registerAuthoringOperations(registry: WorkspaceOperationRegistry, w
             description + if (background) " Returns a process-owned job handle; use job_wait/job_get for the result, state and diagnostics. Disconnecting does not cancel execution." else "",
             schema, kind, jobBacked = background, workspaceBound = background || kind != WorkspaceOperationKind.QUERY,
             resultSchema = requireNotNull(if (background) WorkspaceJobResultSchemas.operationOutput(id) else WorkspaceAuthoringResultSchemas.forOperation(id)) { "No result contract: $id" },
-            jobResultSchema = if (background) WorkspaceJobResultSchemas.result(id) else null)) { request, _ ->
+            jobResultSchema = if (background) WorkspaceJobResultSchemas.result(id) else null,
+            summary = summary ?: defaultOperationSummary(description))) { request, _ ->
             if (motionObservation) WorkspaceObservationJobs.start(workspace, jobs, request)
             else if (sampling) WorkspaceSamplingJobs.start(workspace, jobs, id, request)
             else if (!background) handler(request) else startWorkspaceOperationJob(workspace, jobs, id) {
@@ -69,7 +71,7 @@ internal fun registerAuthoringOperations(registry: WorkspaceOperationRegistry, w
                  handler: suspend (JsonObject) -> WorkspaceOperationOutput) {
         val variants = schema["oneOf"]?.jsonArray?.map { it.jsonObject }
         if (variants == null) {
-            register(directNames.getValue(name), description, schema, if (mutating) WorkspaceOperationKind.DOCUMENT else WorkspaceOperationKind.QUERY, handler)
+            register(directNames.getValue(name), description, schema, if (mutating) WorkspaceOperationKind.DOCUMENT else WorkspaceOperationKind.QUERY, handler = handler)
         } else variants.forEach { branch ->
             val mode = branch.getValue("properties").jsonObject.getValue("mode").jsonObject.getValue("const").jsonPrimitive.content
             val id = "${if (name == "paint") "source_paint" else name}_$mode"
@@ -79,7 +81,8 @@ internal fun registerAuthoringOperations(registry: WorkspaceOperationRegistry, w
                 (name == "motion" && mode in setOf("list", "get", "sample")) ||
                 (name == "path" && mode in setOf("get", "list", "preview")) || (name == "simulation" && mode in setOf("simulate", "compare"))
             val kind = when { query -> WorkspaceOperationKind.QUERY; name == "preview" -> WorkspaceOperationKind.SESSION; else -> WorkspaceOperationKind.DOCUMENT }
-            register(id, "$description Operation: $mode.", publicSchema, kind) { input -> handler(JsonObject(input + ("mode" to JsonPrimitive(mode)))) }
+            val variantSummary = "[${mode.replace('_', ' ')}] ${defaultOperationSummary(description)}"
+            register(id, "$description Operation: $mode.", publicSchema, kind, summary = variantSummary) { input -> handler(JsonObject(input + ("mode" to JsonPrimitive(mode)))) }
         }
     }
     fun registerJsonOperation(name: String, description: String, fields: JsonObject, required: List<String> = emptyList(),

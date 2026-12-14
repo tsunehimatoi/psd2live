@@ -32,8 +32,17 @@ internal object AnimationCli {
   psd2live animation bake-physics <model> <clip-id-or-name> <new.psd2live> [fps] [tail-seconds]
   psd2live animation bake-lip <model> <audio.wav> <new.psd2live> [fps] [gain] [mouth-parameter]
 
-Record accepts timed parameter values or controller positions. All output paths must be new.
-See docs/zh/guide/ANIMATION_AUTHORING.md for examples."""
+Defaults:
+  bake-physics: fps=30, tail-seconds=1.5
+  bake-lip:     fps=30, gain=1.0, mouth-parameter=ParamMouthOpenY
+
+Output & Input Formats:
+  - `list` writes pretty-printed JSON to stdout; all other commands write plain status text.
+  - All output file paths (<new.psd2live>, <new-template.json>) must not already exist.
+  - Minimal <take.json> example:
+      {"name":"nod","fps":30,"samples":[{"time":0.0,"values":{"ParamAngleY":0}},{"time":0.5,"values":{"ParamAngleY":-15}}]}
+
+Exit codes: 0 success, 1 runtime failure, 2 usage error."""
 
     private val json = Json { prettyPrint = true }
 

@@ -1,0 +1,46 @@
+name: Export or Rig Quality Issue
+description: Report an issue with moc3, cmo3, p2lrt, Spine, Unity, Web, video export, or auto-rigging output.
+title: "[Export/Rig]: "
+labels: ["bug", "export"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: PSD2Live Version
+      placeholder: "e.g. 3.15.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: target
+    attributes:
+      label: Export Target / Pipeline
+      options:
+        - moc3 / Cubism runtime
+        - cmo3 / Cubism Editor
+        - vtube-studio
+        - p2lrt (PSD2Live Runtime)
+        - web / gltf / unity / spine / dragonbones
+        - raster / video (png, gif, mp4, webm, etc.)
+        - psd-pose
+        - Auto-Rig / Mesh / Deformer generation
+    validations:
+      required: true
+  - type: input
+    id: consumer
+    attributes:
+      label: Target Viewer / SDK Version
+      description: e.g. Cubism Editor 5.2, VTube Studio 1.32, Web player, Godot 4.x.
+      placeholder: "e.g. Cubism SDK 5.0 / VTube Studio"
+  - type: textarea
+    id: details
+    attributes:
+      label: Expected vs Actual Result
+      description: Describe visual artifacts, missing parameters, clipping issues, or degradation warnings.
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Export Report / Loss Entries
+      description: Paste relevant sections of `<name>.<target>.report.json` or `.psd2live.json` if available.
+      render: json

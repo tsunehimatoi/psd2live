@@ -92,4 +92,4 @@
 
 키폼 복사/붙여넣기, 초기화, 보간, 다중 키 편집, 미러는 커밋 시 모두 일반 `set`으로 전개되며(재생 시 다른 키에 의존하지 않음), GUI와 MCP가 `keyform_apply`를 공유합니다. 생성기가 소유한 키폼 위의 기하 편집은 `generated_override`로 기록됩니다.
 
-소스 진입점: [RigBuilder / StandardParameters](../../../src/main/kotlin/io/github/psd2live/core/RigBuilder.kt) · [PSD2LivePipeline](../../../src/main/kotlin/io/github/psd2live/core/PSD2LivePipeline.kt) · [PuppetModel](../../../umamo/src/main/kotlin/org/umamo/runtime/model/PuppetModel.kt)
+소스 진입점: [RigBuilder / StandardParameters](../../../src/main/kotlin/io/github/psd2live/core/RigBuilder.kt) · [PSD2LivePipeline](../../../src/main/kotlin/io/github/psd2live/core/PSD2LivePipeline.kt)

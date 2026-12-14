@@ -93,7 +93,10 @@ fun main(arguments: Array<String>) {
 	}
 	if (command.first() == "mcp") {
 		// A failure to start must end the process: the workspace's threads would keep it alive otherwise.
-		exitProcess(runCatching { HeadlessMcp.run(command) }.getOrElse { it.printStackTrace(); 1 })
+		exitProcess(runCatching { HeadlessMcp.run(command) }.getOrElse { failure ->
+			System.err.println(failure.message ?: failure.javaClass.simpleName)
+			1
+		})
 	}
 	if (command.first() == "export" || command.first() == "targets") {
 		exitProcess(ExportCli.run(command))
@@ -105,29 +108,51 @@ fun main(arguments: Array<String>) {
 		printUsage()
 		return
 	}
-	val options = CliOptions.parse(command.toTypedArray())
-	val config = PipelineConfig(
-		atlasSize = options.int("--atlas", 4096),
-		meshSpacing = options.int("--mesh-spacing", 64),
-		meshUnits = if (options.flags.contains("--mesh-pixels")) io.github.psd2live.document.MeshUnits.PIXELS
-			else io.github.psd2live.document.MeshUnits.DOCUMENT,
-		meshWrap = options.float("--mesh-wrap", 0f).takeIf { it.isFinite() }?.coerceIn(io.github.psd2live.core.MeshWrap.range) ?: 0f,
-		headTurnStrength = options.float("--head-strength", 1f),
-		bodyStrength = options.float("--body-strength", 1f),
-		meshOnly = options.flags.contains("--mesh-only"),
-		generateDeformers = !options.flags.contains("--no-deformers"),
-		seeThroughBrows = !options.flags.contains("--no-see-through"),
-		seeThroughEyes = !options.flags.contains("--no-see-through") && !options.flags.contains("--no-see-through-eyes"),
-		seeThroughOpacity = options.float("--see-through-opacity", io.github.psd2live.core.SeeThroughLayers.DEFAULT_OPACITY)
-			.takeIf { it.isFinite() }?.coerceIn(io.github.psd2live.core.SeeThroughLayers.OPACITY_RANGE) ?: io.github.psd2live.core.SeeThroughLayers.DEFAULT_OPACITY,
-		exportMotions = !options.flags.contains("--no-motions"),
-		generatePhysics = !options.flags.contains("--no-physics"),
-		exportCmo3 = !options.flags.contains("--no-cmo3"),
-		exportMoc3 = !options.flags.contains("--no-moc3"),
-		exportJson = !options.flags.contains("--no-json"),
-	)
-	require(config.exportCmo3 || config.exportMoc3 || config.exportJson) { tr("cli.exportFormatRequired") }
-	val input = Path.of(options.required("--input"))
+	val options = try {
+		CliOptions.parse(command.toTypedArray())
+	} catch (failure: IllegalArgumentException) {
+		System.err.println(failure.message)
+		System.err.println("Run `psd2live --help` for usage.")
+		exitProcess(2)
+	}
+	val config = try {
+		PipelineConfig(
+			atlasSize = options.int("--atlas", 4096),
+			meshSpacing = options.int("--mesh-spacing", 64),
+			meshUnits = if (options.flags.contains("--mesh-pixels")) io.github.psd2live.document.MeshUnits.PIXELS
+				else io.github.psd2live.document.MeshUnits.DOCUMENT,
+			meshWrap = options.float("--mesh-wrap", 0f).takeIf { it.isFinite() }?.coerceIn(io.github.psd2live.core.MeshWrap.range) ?: 0f,
+			headTurnStrength = options.float("--head-strength", 1f),
+			bodyStrength = options.float("--body-strength", 1f),
+			meshOnly = options.flags.contains("--mesh-only"),
+			generateDeformers = !options.flags.contains("--no-deformers"),
+			seeThroughBrows = !options.flags.contains("--no-see-through"),
+			seeThroughEyes = !options.flags.contains("--no-see-through") && !options.flags.contains("--no-see-through-eyes"),
+			seeThroughOpacity = options.float("--see-through-opacity", io.github.psd2live.core.SeeThroughLayers.DEFAULT_OPACITY)
+				.takeIf { it.isFinite() }?.coerceIn(io.github.psd2live.core.SeeThroughLayers.OPACITY_RANGE) ?: io.github.psd2live.core.SeeThroughLayers.DEFAULT_OPACITY,
+			exportMotions = !options.flags.contains("--no-motions"),
+			generatePhysics = !options.flags.contains("--no-physics"),
+			exportCmo3 = !options.flags.contains("--no-cmo3"),
+			exportMoc3 = !options.flags.contains("--no-moc3"),
+			exportJson = !options.flags.contains("--no-json"),
+		).also {
+			require(it.exportCmo3 || it.exportMoc3 || it.exportJson) { tr("cli.exportFormatRequired") }
+		}
+	} catch (failure: RuntimeException) {
+		if (failure is IllegalArgumentException || failure is IllegalStateException) {
+			System.err.println(failure.message)
+			System.err.println("Run `psd2live --help` for usage.")
+			exitProcess(2)
+		}
+		throw failure
+	}
+	val input = try {
+		Path.of(options.required("--input"))
+	} catch (failure: IllegalStateException) {
+		System.err.println(failure.message)
+		System.err.println("Run `psd2live --help` for usage.")
+		exitProcess(2)
+	}
 	val output = Path.of(options.value("--output") ?: input.toAbsolutePath().parent.resolve("psd2live-output").toString())
 	println(tr("cli.start", input.toAbsolutePath(), output.toAbsolutePath()))
 	val result = PSD2LivePipeline().run(input, output, config, ProgressListener { stage, fraction ->
@@ -406,7 +431,8 @@ private fun configureLanguage(arguments: Array<String>) {
 
 private fun printUsage() {
     println(tr("cli.usage"))
-    println("  psd2live animation --help")
+    println()
+    println(tr("cli.usage.subcommands"))
 }
 
 internal data class CliOptions(val values: Map<String, String>, val flags: Set<String>) {

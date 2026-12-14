@@ -17,7 +17,7 @@ import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 
 @Composable
-internal fun SettingsPluginsSection() {
+internal fun SettingsPluginsSection(onOpenHelpPage: ((String) -> Unit)? = null) {
     val revision by ModifierPluginStore.shared.revision.collectAsState()
     val entries = remember(revision) { WorkspacePluginManagement.execute("plugin_list", JsonObject(emptyMap())).getValue("plugins").jsonArray }
     val scope = rememberCoroutineScope()
@@ -38,6 +38,9 @@ internal fun SettingsPluginsSection() {
         }
     }
     SettingsSectionDescription(tr("plugins.description"))
+    if (onOpenHelpPage != null) {
+        CompactButton(tr("help.openManual"), onClick = { onOpenHelpPage("plugins") }, height = 22.dp)
+    }
     ModifierPluginStore.shared.problems().forEach { SettingsHint(it, indent = false) }
     SettingsGroup(tr("plugins.install")) {
         SettingsRow(tr("plugins.source")) {

@@ -276,7 +276,7 @@ python tools/examples/fetch.py --case tml
 
 | 구성 | 라이선스 |
 | --- | --- |
-| 앱 본체, 엔진 `umamo`, IR 브리지 `umamo-ir-bridge`, 알고리즘 계약 및 내장 알고리즘 모듈(`algorithm-api`, `algorithm-worker`, `algorithms/*`), Cubism 및 PSD 내보내기 대상(`targets/cubism`, `targets/psd`) | [GPL-3.0](LICENSE) |
+| 앱 본체, 알고리즘 계약 및 내장 알고리즘 모듈(`algorithm-api`, `algorithm-worker`, `algorithms/*`), Cubism 및 PSD 내보내기 대상(`targets/cubism`, `targets/psd`) | [GPL-3.0](LICENSE) |
 | 중립 리그 IR `format-model`, 참조 평가기 `format-eval`, 내보내기 컴파일 프레임워크 `format-compile`, 기타 내보내기 대상(`targets/raster`, `targets/runtime`, `targets/web`, `targets/spine`, `targets/dragonbones`, `targets/gltf`, `targets/unity`), Rust 런타임 `runtime/`(`runtime/godot/` 포함) | MIT(개별 재사용 가능) |
 
 애플리케이션 전체는 GPL-3.0으로 배포되며, 각 모듈의 라이선스는 해당 `LICENSE`와 [내보내기 대상](docs/ko/spec/EXPORT_TARGETS.md)을 참고하세요. 서드파티 구성 요소는 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), 예제 소재의 사용 조건은 각 안내를 따릅니다.

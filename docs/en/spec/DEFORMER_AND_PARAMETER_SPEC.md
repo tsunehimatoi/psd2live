@@ -92,4 +92,4 @@ The table below compares common Cubism Editor deformation and keyform editing ca
 
 Keyform copy/paste, reset, interpolate, multi-key edit, and mirror all expand into plain `set` commands on commit (replay does not depend on other keys), shared by GUI and MCP via `keyform_apply`. Geometry edits on generator-owned keyforms are recorded as `generated_override`.
 
-Source entry points: [RigBuilder / StandardParameters](../../../src/main/kotlin/io/github/psd2live/core/RigBuilder.kt) · [PSD2LivePipeline](../../../src/main/kotlin/io/github/psd2live/core/PSD2LivePipeline.kt) · [PuppetModel](../../../umamo/src/main/kotlin/org/umamo/runtime/model/PuppetModel.kt)
+Source entry points: [RigBuilder / StandardParameters](../../../src/main/kotlin/io/github/psd2live/core/RigBuilder.kt) · [PSD2LivePipeline](../../../src/main/kotlin/io/github/psd2live/core/PSD2LivePipeline.kt)

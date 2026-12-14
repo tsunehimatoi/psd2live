@@ -133,7 +133,7 @@ Common environment variables: `PSD2LIVE_SAMPLE` (`tml`/`ds` or a PSD path), `PSD
 
 ## 5. Codebase Layout & Core Invariants
 
-The repository contains the root project plus 23 Gradle subprojects (see [`settings.gradle.kts`](../../../settings.gradle.kts)):
+The repository contains the root project plus 21 Gradle subprojects (see [`settings.gradle.kts`](../../../settings.gradle.kts)):
 
 ```text
 psd2live/
@@ -148,8 +148,6 @@ psd2live/
 │  ├─ ui/                # Compose Desktop UI, ViewModel, theme, shortcuts & interactive tutorial
 │  ├─ i18n/              # 4-language message loader (src/main/resources/i18n/)
 │  └─ util/              # Shared utilities
-├─ umamo/                # General engine (GPL): runtime, format, interop, render, edit
-├─ umamo-ir-bridge/      # GPL bridge (PuppetIr)
 ├─ format-model/         # Neutral rig IR (MIT)
 ├─ format-compile/       # Export compiler framework & loss reports (MIT)
 ├─ format-eval/          # Runtime evaluation bindings (MIT)
@@ -166,11 +164,26 @@ psd2live/
 
 ### Core Invariants
 
-- **Module & Layer Boundaries**: MIT modules must never depend on GPL modules (`:umamo` / `:umamo-ir-bridge`). Root package boundaries are enforced by `LayerDependencyTest`; never place pipeline or business logic inside Compose UI.
-- **Rebuild & Replay**: `PuppetModel` is not persistent state—projects persist `WorkspaceDocument` and serializable `RigEditOverlay`. New edits must land in serializable fields (preferably as `authoringJournal` JSON commands) shared by GUI and MCP; see [Document Layer](../spec/DOCUMENT_LAYER.md).
-- **4-Language Sync**: New UI strings must be added to all four `Messages{,_zh_CN,_ja,_ko}.properties` files (`CatalogContractsTest`); feature updates must sync all four `src/main/resources/whatsnew/<lang>.md` files (`WhatsNewTest`).
+- **Module & Layer Boundaries**: MIT modules (`format-*`, open `targets:*`, `algorithm-api`) must never depend on GPL modules. Root package boundaries are enforced by `LayerDependencyTest`; never place pipeline or business logic inside Compose UI.
+- **Rebuild & Replay**: Projects persist `WorkspaceDocument` and serializable `RigEditOverlay`. New edits must land in serializable fields (preferably as `authoringJournal` JSON commands) shared by GUI and MCP; see [Document Layer](../spec/DOCUMENT_LAYER.md).
+- **4-Language Sync**: New UI strings must update all four `Messages{,_zh_CN,_ja,_ko}.properties` files (`CatalogContractsTest`); in-app manual pages must sync `manual/{zh,en,ja,ko}/` (`ManualTest`); feature updates must sync `src/main/resources/whatsnew/<lang>.md` (`WhatsNewTest`).
 - **Delivery Check**: When shipping runtime models, include every file referenced by `.model3.json`. `.psd2live.json` is a diagnostic report only—save a `.psd2live` project to continue editing later.
+
+### Data Flow & Common Feature Recipes
+
+```mermaid
+flowchart LR
+    Doc["WorkspaceDocument<br/>(Source + RigEditOverlay + Settings)"] --> Build["RigBuilder<br/>Base Rig"]
+    Build --> Replay["RigEditOverlay.applyTo<br/>Journal + Modifier Stack"]
+    Replay --> IR["RigIrCompiler -> RigIR"]
+    IR --> Export["ExportTarget<br/>(Cubism / p2lrt / Web / Unity / Video)"]
+```
+
+- **Add a replayable edit**: Define a deterministic JSON command in `core/RigAuthoringJournal.kt` → register operation + strict `requestSchema`/`resultSchema` in `application/WorkspaceAuthoringOperations.kt` → dispatch from UI via `beginEditorGesture` / `beginEditorField` → test undo/redo and save/reopen replay.
+- **Add UI & shortcuts**: Reuse `LocalToolColors` / `LocalToolTypography` / `PanelChrome` / `Compact*`, register shortcuts only in `ui/state/ShortcutRegistry.kt`, and sync all 4 `Messages*.properties`.
+- **Add a generator or export target**: Register generators in `core/DocumentGenerators.kt` with `GeneratedOverrides`; implement `:format-compile` `ExportTarget` with deterministic outputs (no timestamps or random IDs).
+- **Key contract tests**: `LayerDependencyTest` (module/package boundaries), `CatalogContractsTest` (4-language keys & operation contracts), `ManualTest` (in-app manual parity & `mcp.txt`), `ProjectFormatV2Test` (lossless archive round-trip), and `pluginBuildTest` (end-to-end plugin build).
 
 ---
 
-Related: [Cubism Native Preview](CUBISM_SDK_SETUP.md) · [CI & Release](CUBISM_CI_RELEASE.md) · [Algorithm Plugins](ALGORITHM_PLUGINS.md) · [`build.gradle.kts`](../../../build.gradle.kts)
+Related: [Contributing](../../../CONTRIBUTING.md) · [Plugin Development & Hot Reload](PLUGIN_DEVELOPMENT.md) · [Cubism Native Preview](CUBISM_SDK_SETUP.md) · [CI & Release](CUBISM_CI_RELEASE.md) · [`build.gradle.kts`](../../../build.gradle.kts)

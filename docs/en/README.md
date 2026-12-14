@@ -7,6 +7,16 @@
 
 To learn the UI hands-on, start with the in-app **Tutorial** under Help (`F1`): 18 lessons on the beginner track and 13 lessons on the Cubism-experienced track. Use the documents below as a reference for workflows, formats, and interfaces.
 
+## Start Here by Role
+
+| Role | Recommended Reading Path |
+| --- | --- |
+| **New Artist / First PSD** | In-app `F1` tutorials → [Workflow Guides](./guide/WORKFLOWS.md) → [User Guide](./guide/USER_GUIDE.md) → [Glossary](./guide/GLOSSARY.md) |
+| **Cubism Editor User** | [Glossary](./guide/GLOSSARY.md) → [User Guide](./guide/USER_GUIDE.md) → [Presets & Modifiers](./guide/MODIFIERS.md) |
+| **AI / MCP User & Agent** | [MCP Authoring](./agent/MCP_AUTHORING.md) → [Workflow Guides](./guide/WORKFLOWS.md) → [Agent Design](./agent/AGENT_DESIGN.md) |
+| **Plugin Author** | [Plugin Development & Hot Reload](./guide/PLUGIN_DEVELOPMENT.md) → [Algorithm Plugin Protocol](./spec/ALGORITHM_PLUGIN_PROTOCOL.md) → [Algorithm Plugins](./guide/ALGORITHM_PLUGINS.md) |
+| **Core Contributor / Coding Agent** | [Contributing (with 1-Min Repo Map)](../../CONTRIBUTING.md) → [Development & CLI](./guide/DEVELOPMENT.md) → [Security Policy](../../SECURITY.md) |
+
 ## Directory Layout
 
 `en/`, `ja/`, and `ko/` mirror `zh/` one-to-one. The tree below expands `en/`; the other languages follow the same structure.
@@ -33,6 +43,8 @@ docs/
 | Document | Topics |
 | --- | --- |
 | [Changelog](CHANGELOG.md) | User-visible changes across releases |
+| [Workflow Guides](./guide/WORKFLOWS.md) | 6 end-to-end workflows mapped across GUI, CLI, and MCP |
+| [Glossary](./guide/GLOSSARY.md) | Unified definitions for Live2D, Modifier Stack, MCP, and plugins |
 | [User Guide](./guide/USER_GUIDE.md) | Written companion to the in-app tutorial, common shortcuts, workspaces, and texture workspace |
 | [Canvas Editor](./guide/CANVAS_EDITOR.md) | Mode menu, deformation, mesh topology, Glue, weights, and painting sessions |
 | [Assets & Layout](./guide/LAYOUT.md) | Asset library, place-before-generate workflow, regeneration, and semantic tags |
@@ -51,7 +63,10 @@ docs/
 
 | Document | Topics |
 | --- | --- |
-| [Development & CLI](./guide/DEVELOPMENT.md) | Running from source, CLI flags, testing and packaging, and codebase layout |
+| [Development & CLI](./guide/DEVELOPMENT.md) | Running from source, CLI flags, module layout, feature recipes, testing, and packaging |
+| [Plugin Development & Hot Reload](./guide/PLUGIN_DEVELOPMENT.md) | Runtime modes, multi-language authoring, MCP/GUI hot-reload loop, and packaging |
+| [Contributing Guide](../../CONTRIBUTING.md) | Branch/commit conventions, MIT/GPL boundaries, PR checklist, and Coding Agent repo map |
+| [Security Policy](../../SECURITY.md) | Vulnerability reporting, local MCP auth, and plugin trust boundaries |
 | [Cubism Native Preview](./guide/CUBISM_SDK_SETUP.md) | Optional official SDK preview bridge build and deployment |
 | [CI & Release](./guide/CUBISM_CI_RELEASE.md) | GitHub Actions testing and SDK-enabled release pipeline |
 
@@ -61,7 +76,7 @@ docs/
 | --- | --- |
 | [PSD Layer Spec](./spec/PSD_LAYER_SPEC.md) | Layering requirements, layer naming tables, left/right conventions, and variants |
 | [Deformers & Parameters](./spec/DEFORMER_AND_PARAMETER_SPEC.md) | Auto-generated hierarchy, coordinate conventions, and default parameters |
-| [Project Format v2](./spec/PROJECT_FORMAT.md) | `.psd2live` archive layout, v1 migration, saving, and validation |
+| [Project Format v3](./spec/PROJECT_FORMAT.md) | `.psd2live` archive layout, v1/v2 migration, embedded plugins, saving, and validation |
 | [Layout Manifest](./spec/LAYOUT_MANIFEST.md) | JSON / zip interchange format for layered assets |
 | [Export Targets](./spec/EXPORT_TARGETS.md) | Neutral rig IR, export formats and loss reports, and module licenses |
 | [Runtime](./spec/RUNTIME.md) | Rust runtime, `.p2lrt` format, web player, and Godot node |
@@ -87,7 +102,6 @@ docs/
 - [Native Bridge Build Scripts](../../native/README.md)
 - [Runtime Language & Platform Bindings](../../runtime/bindings/README.md)
 - [Godot 4 Runtime Node](../../runtime/godot/README.md)
-- [Umamo IR Bridge Module](../../umamo-ir-bridge/README.md)
 - [Third-Party Notices](../../THIRD_PARTY_NOTICES.md)
 
 ## Maintenance Conventions

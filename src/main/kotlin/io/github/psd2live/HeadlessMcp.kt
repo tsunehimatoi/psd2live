@@ -21,7 +21,26 @@ import java.util.concurrent.CountDownLatch
  * instance lock. Prints the endpoint, the token and what it can do, then serves until stopped.
  */
 internal object HeadlessMcp {
-	internal const val USAGE = "Usage: psd2live mcp [--port N] [--token T] [--store DIR] [--profile core|full] [--runtime-file FILE]"
+	internal const val USAGE = """Usage:
+  psd2live mcp [--port N] [--token T] [--store DIR] [--profile core|full] [--runtime-file FILE]
+
+Starts a headless Streamable HTTP MCP server bound to 127.0.0.1 without opening a GUI window.
+
+Options & Defaults:
+  --port N            Port to bind (default: 23871; pass 0 for an ephemeral OS-assigned port)
+  --token T           Bearer token, 32..256 URL-safe chars (default: auto-generated)
+  --store DIR         Isolated workspace store directory (default: ~/psd2live-mcp)
+  --profile core|full Toolset mode: `core` folds ops into families; `full` exposes all ops (default: core)
+  --runtime-file FILE Write connection metadata JSON to FILE (omitted by default to avoid clobbering desktop)
+
+Stdout Handshake (for agents/scripts):
+  endpoint http://127.0.0.1:<port>/mcp
+  token <bearer-token>
+  profile <core|full>
+  store <absolute-path>
+  capabilities view_sample_motion=<yes|no>
+
+Exit codes: 0 clean shutdown, 1 startup/runtime failure, 2 usage error."""
 	private const val SHUTDOWN_WATCHDOG_MILLIS = 15_000L
 
 	internal data class Options(
@@ -58,9 +77,15 @@ internal object HeadlessMcp {
 	fun run(arguments: List<String>): Int {
 		// Views render with AWT images on the CPU; nothing needs a display.
 		System.setProperty("java.awt.headless", "true")
-		val parsed = parseOptions(arguments) ?: run {
-			println(USAGE)
-			return 0
+		val parsed = try {
+			parseOptions(arguments) ?: run {
+				println(USAGE)
+				return 0
+			}
+		} catch (failure: IllegalArgumentException) {
+			System.err.println(failure.message)
+			if (failure.message != USAGE) System.err.println(USAGE)
+			return 2
 		}
 		val store = parsed.store ?: Path.of(System.getProperty("user.home"), "psd2live-mcp").toAbsolutePath()
 		Files.createDirectories(store)

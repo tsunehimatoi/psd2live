@@ -129,9 +129,9 @@ internal fun SettingsPanel(topic: SettingsTopic, state: PSD2LiveState, viewModel
 			)
 			SettingsTopic.FILES -> SettingsFilesSection(state, viewModel)
 			SettingsTopic.PROJECT_HISTORY -> SettingsProjectHistorySection(state, viewModel)
-			SettingsTopic.MCP -> SettingsMcpSection()
+			SettingsTopic.MCP -> SettingsMcpSection(onOpenHelpPage = viewModel::showHelpPage)
 			SettingsTopic.ASSET_BRIDGE -> SettingsAssetBridgeSection(viewModel)
-            SettingsTopic.PLUGINS -> SettingsPluginsSection()
+            SettingsTopic.PLUGINS -> SettingsPluginsSection(onOpenHelpPage = viewModel::showHelpPage)
 		}
 	} }
 }

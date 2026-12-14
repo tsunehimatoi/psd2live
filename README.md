@@ -276,7 +276,7 @@ python tools/examples/fetch.py --case tml
 
 | 部分 | 许可 |
 | --- | --- |
-| 应用本体、引擎 `umamo`、IR 桥接 `umamo-ir-bridge`、算法契约与内置算法模块（`algorithm-api`、`algorithm-worker`、`algorithms/*`）、Cubism 与 PSD 导出目标（`targets/cubism`、`targets/psd`） | [GPL-3.0](LICENSE) |
+| 应用本体、算法契约与内置算法模块（`algorithm-api`、`algorithm-worker`、`algorithms/*`）、Cubism 与 PSD 导出目标（`targets/cubism`、`targets/psd`） | [GPL-3.0](LICENSE) |
 | 中立绑定 IR `format-model`、参考求值器 `format-eval`、导出编译框架 `format-compile`、其余导出目标（`targets/raster`、`targets/runtime`、`targets/web`、`targets/spine`、`targets/dragonbones`、`targets/gltf`、`targets/unity`）、Rust 运行时 `runtime/`（含 `runtime/godot/`） | MIT，可单独复用 |
 
 应用整体以 GPL-3.0 发布，各模块许可见其 `LICENSE` 与[导出目标](docs/zh/spec/EXPORT_TARGETS.md)。第三方组件见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，示例素材的使用条件见各自说明。

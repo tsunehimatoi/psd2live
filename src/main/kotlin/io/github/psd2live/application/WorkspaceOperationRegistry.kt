@@ -19,6 +19,7 @@ internal data class WorkspaceOperationDefinition(
     val workspaceBound: Boolean = kind != WorkspaceOperationKind.QUERY,
     val resultSchema: JsonObject,
     val jobResultSchema: JsonObject? = null,
+    val summary: String = defaultOperationSummary(description),
 ) {
     init {
         require(Regex("[a-z][a-z0-9]*(?:_[a-z0-9]+)+").matches(id)) { "Use a domain_operation identifier" }
@@ -56,6 +57,13 @@ internal data class WorkspaceOperationDefinition(
 
 /** Actor identity comes from the adapter, never from a client-supplied author field. */
 internal data class WorkspaceOperationContext(val author: MutationAuthor)
+
+internal fun defaultOperationSummary(description: String): String {
+    val trimmed = description.trim()
+    val end = Regex("\\.\\s").find(trimmed)?.range?.first
+    val sentence = if (end == null) trimmed else trimmed.substring(0, end + 1)
+    return if (sentence.length <= 140) sentence else sentence.take(137).trimEnd() + "..."
+}
 
 /** One envelope drives transport publication and validation, including rejection of unknown fields. */
 internal fun WorkspaceOperationDefinition.requestEnvelope(): JsonObject = buildJsonObject {

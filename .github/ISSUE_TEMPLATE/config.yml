@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation Index
+    url: https://github.com/tsunehimatoi/psd2live/blob/main/docs/README.md
+    about: Browse user guides, glossary, workflows, MCP authoring, and plugin development docs.
+  - name: Security Policy
+    url: https://github.com/tsunehimatoi/psd2live/blob/main/SECURITY.md
+    about: Please report security vulnerabilities privately rather than in public issues.

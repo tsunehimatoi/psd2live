@@ -133,13 +133,20 @@ internal class WorkspaceOperations(private val workspace: WorkspaceBackend,
                 words.all { word -> word in it.id.replace('_', ' ') || word in it.description.lowercase() } }
             val offset = request["offset"]?.jsonPrimitive?.int ?: 0
             val limit = request["limit"]?.jsonPrimitive?.int ?: 24
+            val domains = linkedMapOf<String, Int>()
+            registry.definitions().forEach { def ->
+                val prefix = def.id.substringBefore('_')
+                domains[prefix] = (domains[prefix] ?: 0) + 1
+            }
             WorkspaceOperationOutput(buildJsonObject {
                 put("items", JsonArray(matching.drop(offset).take(limit).map { definition ->
-                    // Operations of one family share a long description; a page repeats only its opening.
-                    JsonObject(definition.toJson() + ("description" to JsonPrimitive(firstSentence(definition.description))))
+                    JsonObject(definition.toJson() + ("description" to JsonPrimitive(definition.summary)))
                 }))
                 put("total", matching.size)
                 if (offset.toLong() + limit < matching.size) put("next", offset + limit)
+                if (domain == null && kind == null && words.isEmpty() && offset == 0) {
+                    put("domains", buildJsonObject { domains.forEach { (k, v) -> put(k, v) } })
+                }
             })
         }
         register("workspace_get_operation", "Read one operation's exact request schema, field help, business kind and execution metadata.",

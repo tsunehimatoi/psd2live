@@ -100,6 +100,9 @@ When the display is wrong, the preview will not open or the program exits unexpe
 | The model is not visible on the canvas | Press {key:FRAME_VIEW} to frame the selection, or {key:RESET_CAMERA} to reset the camera, then check layer visibility |
 | The program exited abnormally | At the next launch it asks whether to restore unsaved edits (see [[autosave]]) |
 | Settings or UI state are corrupted | Click **Reset Defaults** at the bottom of the settings page's list; if that does not help, close the program and run it once with the `--clear-user-data` argument to clear settings and local data |
+| MCP cannot connect or returns `state_conflict` | Check **Settings → MCP** is running with no port conflict and matching token; Stdio proxy requires Python 3; on `state_conflict`, refresh `state` via `workspace_inspect` and retry |
+| Algorithm plugin fails to load or evaluate | Check **Settings → Algorithm Plugins** for issues and enabled status; for dev plugins, inspect build/runtime logs in `~/.psd2live/dev-logs/` (see [[plugins]]) |
+| Simulation bake is stale or invalid | After editing meshes, weights, or parameters, click **Bake** again in the simulation panel to refresh exported parameters and pendulums (see [[simulation]]) |
 ## Before reporting a problem
 1. Open the **Log** panel, filter for errors by level and source, and click **Copy Log**.
 2. **Settings → Files & data** shows the location of the **Error logs**; it can also clean up leftovers that an abnormal exit left in the system temp folder.
@@ -150,6 +153,11 @@ PSD2Live mostly uses Live2D's common terms; a few are named differently in the i
 | Baking | Converting features Cubism does not have into native deformers, keyforms or pendulums |
 | Texture atlas | The texture pages that pack each layer's pixels; texture density can be set per layer |
 | Reference layer | A layer shown on the canvas that takes no part in generation or export |
+| Modifier Stack | Ordered stack of algorithmic nodes (physics, swing, simulation, plugins) that can be reordered, toggled, or applied (see [[modifier-stack]]) |
+| Algorithm Plugin | Local or third-party package extending the Modifier Stack via in-process JVM/WASM or external services (see [[plugins]]) |
+| Materialized Rig | Safe snapshot mode used when opening projects with untrusted embedded plugins without running plugin code |
+| Texture Enhance | Generates vectorized high-resolution layer candidates with side-by-side comparison before adopting (see [[texture-enhance]]) |
+| Asset Bridge | Workflow connecting external drawing or AI asset tools directly to project layers (see [[asset-bridge]]) |
 
 @@ shortcut | List of shortcut keys
 The table below lists every shortcut and your current binding. The default is Photoshop style; under **Settings → Shortcuts** the "Preset" can be switched to Blender style or Live2D Cubism style, and you can also rebind individual keys. The Cubism style adds the commonly used Cubism Editor keys to the Photoshop layout, so it feels closer when you come from Cubism.
@@ -199,11 +207,15 @@ The Settings page stores machine-level preferences unrelated to any project: int
 | Scale and display | UI scale and font size; one click adopts the scale recommended for the monitor, and the current monitor's resolution and system scale are shown |
 | Theme | Choose a color theme, or duplicate one and adjust the colors yourself |
 | Language | 中文, English, 日本語, 한국어 |
+| Graphics | GPU render backend, adapter selection, vsync, and driver threading |
 | Canvas Interaction | Whether the editing canvas and atlas page render in software, and the rendering method currently in use |
 | Prompts | The list of windows for which "Don't show again" was ticked; re-enable them one by one or **Show all prompts again** |
 | Shortcuts | Presets and per-key rebinding (see [[shortcut]]) |
 | Files & data | Recent files, the last export folder, and the locations and sizes of the install, workspace storage, error logs and so on |
-| MCP | Status and settings of the local MCP service; after changing the port, token and so on, click **Apply and restart** |
+| Project history | Branch history retention and local storage maintenance options |
+| MCP | Status and settings of the local MCP service; after changing the port, token and so on, click **Apply and restart** (see [[external-application-integration]]) |
+| Asset Bridge | Configuration for external drawing or AI asset bridge workflows (see [[asset-bridge]]) |
+| Algorithm Plugins | Install, enable/disable, or uninstall plugins and manage dev sources and retained artifacts (see [[plugins]]) |
 **Reset Defaults** at the bottom of the list resets all settings. Settings, layouts and shortcuts are stored on this machine and do not travel with the project.
 
 @@ menus | Menu
@@ -2130,3 +2142,39 @@ The **User data and events** section at the bottom of the Animation panel lists 
 - Click an event to open that motion and move the playhead to that moment.
 - Events are edited in a custom motion's settings and mesh user data in the Inspector; see [[userdata]].
 - After export, events are in each motion's `motion3.json` `UserData` and mesh user data is in `userdata3.json`.
+
+
+@@ modifier-stack | Modifier Stack
+The Modifier Stack manages automatic generation and extension algorithms (physics, swing, cloth simulation, and custom plugins) as an explicit ordered list that you can reorder, toggle, upgrade, or bake.
+## Common actions
+- **Add & group**: Click **Add Preset** to insert built-in algorithms, preset groups, or **Custom Extension** dev artifacts.
+- **Toggle, reorder & conflicts**: Toggle nodes to compare effects, drag to change evaluation order, and watch dependency/conflict hints.
+- **Apply up to here**: Materializes the selected node or stack prefix into ordinary editable rig content.
+- **Upgrade & live code update**: Upgrade outdated plugin versions in one click, or click **Update Code…** on dev plugins to hot-reload (see [[plugins]]).
+*> Legacy projects can be explicitly converted to a Modifier Stack after an isolated equivalence check.
+
+@@ plugins | Algorithm Plugins & Hot Reload
+PSD2Live extends the Modifier Stack through algorithm plugins supporting in-process JVM (`jvm-inprocess-v1`), in-process WASM (`wasm-inprocess-v1`), isolated external services (`external-service-v1`), and multi-language external workers.
+## Install & manage
+1. Open **Settings → Algorithm Plugins**, enter a local folder, `.zip` archive, or Git URL (plus optional branch/tag/commit), and click **Install**.
+2. Installation verifies manifest fields and SHA-256 digests without running build or post-install scripts.
+3. Enable, disable, or uninstall non-builtin plugins anytime (uninstalling preserves existing document instances).
+## Security & untrusted embedded plugins
+- v3 `.psd2live` projects automatically embed non-builtin plugins up to 10 MB. Opening a project with an untrusted embedded plugin loads safely in **materialized mode** without running code until you verify its SHA-256 and click **Trust & Enable**.
+## Development & hot reload
+- **GUI live update**: Click **Update Code…** on a modifier card, choose a registered dev source (or folder), and click **Build & Apply** for a single undoable swap.
+- **MCP 4-step hot-reload loop**: `plugin_dev_register` → `plugin_dev_build` (`CANDIDATE` artifact) → `modifier_code_plan` (5-min `plan_token`) → `modifier_code_apply` (atomic swap promoting the artifact to permanent `ADOPTED`).
+
+@@ texture-enhance | Texture Enhance
+Texture Enhance generates high-resolution vectorized candidates for selected layers with side-by-side comparison under the same pose before you adopt or revert.
+## Workflow
+1. Press {key:TEXTURE_ENHANCE} to open **Texture Enhance**, select target layers, and choose a density setting.
+2. Inspect fine strokes, soft lighting, and edges in the comparison view, or preview full motion temporarily.
+3. Click **Adopt** to keep the candidate or **Revert** to restore the original material (both preserve the original reference).
+
+@@ asset-bridge | Asset Bridge
+Asset Bridge connects external drawing or AI generation tools to layers in the current project—ideal for incremental Layout authoring or replacing individual parts.
+## Typical steps
+1. Configure bridge endpoints or paths under **Settings → Asset Bridge**.
+2. Import external PNG assets and register them against reference frames or landmarks on the canvas.
+3. Commit to target layers and continue rigging via [[update-generated-rig]] or [[layout-project]].

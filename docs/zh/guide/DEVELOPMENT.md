@@ -133,7 +133,7 @@ PSD2LIVE_TOOLS=1 PSD2LIVE_SAMPLE=tml ./gradlew test --tests "io.github.psd2live.
 
 ## 5. 代码结构与核心约束
 
-仓库包含根项目与 23 个 Gradle 子模块（见 [`settings.gradle.kts`](../../../settings.gradle.kts)）：
+仓库包含根项目与 21 个 Gradle 子模块（见 [`settings.gradle.kts`](../../../settings.gradle.kts)）：
 
 ```text
 psd2live/
@@ -148,8 +148,6 @@ psd2live/
 │  ├─ ui/                # Compose Desktop 界面、ViewModel、主题、快捷键与交互教程
 │  ├─ i18n/              # 四语文案加载（src/main/resources/i18n/）
 │  └─ util/              # 通用工具
-├─ umamo/                # 通用引擎（GPL）：runtime、format、interop、render、edit
-├─ umamo-ir-bridge/      # GPL 转换桥（PuppetIr）
 ├─ format-model/         # 中立绑定 IR（MIT）
 ├─ format-compile/       # 导出编译框架与损失报告（MIT）
 ├─ format-eval/          # 运行时求值绑定（MIT）
@@ -166,11 +164,26 @@ psd2live/
 
 ### 核心不变式
 
-- **模块与层依赖**：MIT 模块不得依赖 GPL 模块（`:umamo` / `:umamo-ir-bridge`）；根项目包边界由 `LayerDependencyTest` 强制检查，禁止把流水线或业务逻辑写进 Compose 界面。
-- **重建与重放**：`PuppetModel` 不是持久状态，工程持久化的是 `WorkspaceDocument` 与可序列化的 `RigEditOverlay`。新增编辑必须落入可序列化字段（优先作为 `authoringJournal` JSON 命令），且 GUI 与 MCP 共用同一套操作，详见 [文档层](../spec/DOCUMENT_LAYER.md)。
-- **四语同步**：新增界面文案须同时更新 `Messages{,_zh_CN,_ja,_ko}.properties`（`CatalogContractsTest` 校验）；功能更新须同步四份 `src/main/resources/whatsnew/<语言>.md`（`WhatsNewTest` 校验）。
+- **模块与层依赖**：MIT 模块（`format-*`、`targets:*` 中开放目标、`algorithm-api`）不得依赖 GPL 模块；根项目包边界由 `LayerDependencyTest` 强制检查，禁止把流水线或业务逻辑写进 Compose 界面。
+- **重建与重放**：工程持久化的是 `WorkspaceDocument` 与可序列化的 `RigEditOverlay`。新增编辑必须落入可序列化字段（优先作为 `authoringJournal` JSON 命令），且 GUI 与 MCP 共用同一套操作，详见 [文档层](../spec/DOCUMENT_LAYER.md)。
+- **四语同步**：新增界面文案须同时更新 `Messages{,_zh_CN,_ja,_ko}.properties`（`CatalogContractsTest` 校验）；内置手册须同步 `manual/{zh,en,ja,ko}/`（`ManualTest` 校验）；功能更新须同步 `src/main/resources/whatsnew/<语言>.md`（`WhatsNewTest` 校验）。
 - **交付核对**：导出运行时模型时须完整交付 `.model3.json` 引用的全部文件；`.psd2live.json` 仅为诊断报告，继续编辑请保存 `.psd2live` 工程。
+
+### 数据流与常见功能开发配方
+
+```mermaid
+flowchart LR
+    Doc["WorkspaceDocument<br/>(源图 + RigEditOverlay + 设置)"] --> Build["RigBuilder<br/>基础生成"]
+    Build --> Replay["RigEditOverlay.applyTo<br/>重放日志 + 修改器栈"]
+    Replay --> IR["RigIrCompiler -> RigIR"]
+    IR --> Export["ExportTarget<br/>(Cubism / p2lrt / Web / Unity / 视频)"]
+```
+
+- **新增一个可重放编辑**：在 `core/RigAuthoringJournal.kt` 定义确定性 JSON 命令 → 在 `application/WorkspaceAuthoringOperations.kt` 注册操作与严格 `requestSchema`/`resultSchema` → UI 连续拖拽用 `beginEditorGesture` / `beginEditorField` 走同一命令 → 补齐撤销/重做与保存重开测试。
+- **新增 UI 与快捷键**：复用 `LocalToolColors` / `LocalToolTypography` / `PanelChrome` / `Compact*`，快捷键只登记在 `ui/state/ShortcutRegistry.kt`，四语文案同步写入 `Messages*.properties`。
+- **新增生成器或导出目标**：生成器在 `core/DocumentGenerators.kt` 登记并接入 `GeneratedOverrides`；导出目标实现 `:format-compile` 的 `ExportTarget` 契约，不引入时间戳或随机 ID。
+- **常用契约测试**：`LayerDependencyTest`（模块与包边界）、`CatalogContractsTest`（四语键集与操作契约）、`ManualTest`（内置帮助四语与 `mcp.txt` 映射）、`ProjectFormatV2Test`（归档拆分无损）、`pluginBuildTest`（插件端到端构建）。
 
 ---
 
-相关：[Cubism Native 预览](CUBISM_SDK_SETUP.md) · [CI 与发行](CUBISM_CI_RELEASE.md) · [算法插件](ALGORITHM_PLUGINS.md) · [`build.gradle.kts`](../../../build.gradle.kts)
+相关：[贡献指南](../../../CONTRIBUTING.md) · [插件开发与热重载](PLUGIN_DEVELOPMENT.md) · [Cubism Native 预览](CUBISM_SDK_SETUP.md) · [CI 与发行](CUBISM_CI_RELEASE.md) · [`build.gradle.kts`](../../../build.gradle.kts)

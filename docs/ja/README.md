@@ -7,6 +7,16 @@
 
 基本操作を学ぶには、まずアプリ内ヘルプページの **チュートリアル**（`F1`）をお試しください。未経験者向けコース 18 レッスン、Cubism 経験者向けコース 13 レッスンを用意しています。以下のドキュメントは操作の振り返りや、コアフォーマット・インターフェースの確認用です。
 
+## 役割別スタートガイド
+
+| 役割 | 推奨ルート |
+| --- | --- |
+| **初心者 / 初回 PSD** | アプリ内 `F1` チュートリアル → [ワークフローガイド](./guide/WORKFLOWS.md) → [操作クイックガイド](./guide/USER_GUIDE.md) → [用語集](./guide/GLOSSARY.md) |
+| **Cubism 経験者** | [用語集](./guide/GLOSSARY.md) → [操作クイックガイド](./guide/USER_GUIDE.md) → [プリセットとモディファイア](./guide/MODIFIERS.md) |
+| **AI / MCP ユーザー・エージェント** | [MCP オーサリング](./agent/MCP_AUTHORING.md) → [ワークフローガイド](./guide/WORKFLOWS.md) → [エージェント設計](./agent/AGENT_DESIGN.md) |
+| **プラグイン開発者** | [プラグイン開発とホットリロード](./guide/PLUGIN_DEVELOPMENT.md) → [アルゴリズムプラグインプロトコル](./spec/ALGORITHM_PLUGIN_PROTOCOL.md) → [アルゴリズムプラグイン](./guide/ALGORITHM_PLUGINS.md) |
+| **本体コントリビューター / Coding Agent** | [コントリビューションガイド（1分リポジトリ地図付き）](../../CONTRIBUTING.md) → [開発とコマンドライン](./guide/DEVELOPMENT.md) → [セキュリティポリシー](../../SECURITY.md) |
+
 ## ディレクトリ構成
 
 `en/`、`ja/`、`ko/` は `zh/` と 1 対 1 で対応しています。以下は日本語版を中心とした構成です（他言語も同一のパス構成です）。
@@ -33,6 +43,8 @@ docs/
 | ドキュメント | 内容 |
 | --- | --- |
 | [更新履歴](CHANGELOG.md) | 各バージョンでユーザーが体感できる変更点 |
+| [ワークフローガイド](./guide/WORKFLOWS.md) | 主要 6 ワークフローの GUI / CLI / MCP 対応入口 |
+| [用語集](./guide/GLOSSARY.md) | Live2D・モディファイアスタック・MCP・プラグインの統一用語集 |
 | [操作クイックガイド](./guide/USER_GUIDE.md) | アプリ内チュートリアル対応のテキスト版、主要ショートカット、ワークスペースとテクスチャワークスペース |
 | [キャンバス編集](./guide/CANVAS_EDITOR.md) | モードメニュー、変形、メッシュトポロジー、グルー、ウェイト、ペイントセッション |
 | [素材と Layout](./guide/LAYOUT.md) | 素材ライブラリ、配置してから生成、再生成、セマンティックタグ |
@@ -51,7 +63,10 @@ docs/
 
 | ドキュメント | 内容 |
 | --- | --- |
-| [開発とコマンドライン](./guide/DEVELOPMENT.md) | ソースからの起動、CLI 引数、テストとパッケージ作成、コード構成 |
+| [開発とコマンドライン](./guide/DEVELOPMENT.md) | ソースからの起動、CLI 引数、開発レシピ、テストとパッケージ作成、コード構成 |
+| [プラグイン開発とホットリロード](./guide/PLUGIN_DEVELOPMENT.md) | ランタイム選定、多言語開発、MCP/GUI ホットリロード、配布 |
+| [コントリビューションガイド](../../CONTRIBUTING.md) | コミット規約、MIT/GPL 境界、PR チェックリスト、Coding Agent 向け地図 |
+| [セキュリティポリシー](../../SECURITY.md) | 脆弱性報告、ローカル MCP、プラグイン信頼境界 |
 | [Cubism Native プレビュー](./guide/CUBISM_SDK_SETUP.md) | 任意の公式 SDK プレビューブリッジのビルドと配置 |
 | [CI とリリース](./guide/CUBISM_CI_RELEASE.md) | GitHub Actions のテストと SDK 同梱リリース手順 |
 
@@ -61,7 +76,7 @@ docs/
 | --- | --- |
 | [PSD 素材と命名規則](./spec/PSD_LAYER_SPEC.md) | レイヤー分け要件、レイヤー名一覧、左右指定と差分 |
 | [デフォーマとパラメータ](./spec/DEFORMER_AND_PARAMETER_SPEC.md) | 自動生成される構造、座標規約、既定パラメータ |
-| [プロジェクト形式 v2](./spec/PROJECT_FORMAT.md) | `.psd2live` アーカイブ構造、v1 移行、保存と検証 |
+| [プロジェクト形式 v3](./spec/PROJECT_FORMAT.md) | `.psd2live` アーカイブ構造、v1/v2 移行、埋め込みプラグイン、保存と検証 |
 | [Layout マニフェスト](./spec/LAYOUT_MANIFEST.md) | レイヤー素材の JSON / ZIP 交換形式 |
 | [書き出しターゲット](./spec/EXPORT_TARGETS.md) | 中立リグ IR、各書き出し形式とロスレポート、モジュールライセンス |
 | [ランタイム](./spec/RUNTIME.md) | Rust ランタイム、`.p2lrt` 形式、Web プレイヤーと Godot ノード |
@@ -87,7 +102,6 @@ docs/
 - [ネイティブブリッジビルドスクリプト](../../native/README.md)
 - [ランタイム多言語・プラットフォームバインディング](../../runtime/bindings/README.md)
 - [Godot 4 ランタイムノード](../../runtime/godot/README.md)
-- [Umamo IR ブリッジモジュール](../../umamo-ir-bridge/README.md)
 - [サードパーティコンポーネント通知](../../THIRD_PARTY_NOTICES.md)
 
 ## メンテナンス規約

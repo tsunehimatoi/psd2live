@@ -1,0 +1,36 @@
+name: Docs Check
+
+on:
+  push:
+    branches: [master, main]
+    paths:
+      - 'docs/**'
+      - 'README*.md'
+      - 'CONTRIBUTING.md'
+      - 'SECURITY.md'
+      - '.github/scripts/check_docs.py'
+  pull_request:
+    branches: [master, main]
+    paths:
+      - 'docs/**'
+      - 'README*.md'
+      - 'CONTRIBUTING.md'
+      - 'SECURITY.md'
+      - '.github/scripts/check_docs.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  docs:
+    name: Docs Parity & Links
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check 4-language doc parity and relative links
+        run: python .github/scripts/check_docs.py

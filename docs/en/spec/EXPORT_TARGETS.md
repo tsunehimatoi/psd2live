@@ -21,7 +21,6 @@ All exports start from the same neutral rig IR (`RigIR`): the editor compiles th
 | `:targets:dragonbones` | `dragonbones`: DragonBones 5.5 skeleton JSON + atlas | MIT |
 | `:targets:gltf` | `gltf`: glTF 2.0 binary (`.glb`) | MIT |
 | `:targets:unity` | `unity`: Unity 6.0+ prefab package (`.p2lunity` + textures + importer script) | MIT |
-| `:umamo-ir-bridge` | Bidirectional converter `io.github.psd2live.bridge.PuppetIr` between `PuppetModel` and `RigIR` (no lowering, compilation, or writing) | GPL-3 |
 | `:targets:cubism` | Cubism lowering, `moc3`, `cmo3` (with `.can3`), `vtube-studio` compilation, and sidecar writers | GPL-3 |
 | `:targets:psd` | `psd-pose`: Layered PSD at a specified pose | GPL-3 |
 | Root project | `RigIrCompiler`, `IrFrameRenderer`, `ExportService`, CLI, and GUI | GPL-3 |

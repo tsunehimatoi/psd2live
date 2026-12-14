@@ -1,0 +1,67 @@
+name: Bug Report
+description: Report a crash, UI bug, CLI/MCP error, or unexpected behavior in PSD2Live.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check the in-app **Help -> Troubleshooting** (`F1`) and existing issues before filing a new report.
+  - type: input
+    id: version
+    attributes:
+      label: PSD2Live Version
+      description: Found in Help -> About or `psd2live --help`.
+      placeholder: "e.g. 3.15.0 or local build"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - Windows 11 / 10 (x64)
+        - macOS (Apple Silicon / arm64)
+        - macOS (Intel / x64)
+        - Linux (x64)
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected Area
+      options:
+        - Desktop GUI / Canvas
+        - PSD Import / Auto-Rig
+        - Modifier Stack / Simulation / Physics
+        - Animation / Motion / Lip-Sync
+        - CLI
+        - MCP / AI Authoring
+        - Project Save / History
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected to happen instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Open ...
+        2. Click / Run ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / Diagnostics
+      description: Paste relevant log lines from `~/.psd2live/logs/`, CLI stderr, or MCP error JSON. Please omit personal paths or tokens.
+      render: text

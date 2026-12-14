@@ -23,8 +23,8 @@
 
 ### 모듈 경계
 
-- **MIT 계약 계층**: `:algorithm-api`는 `:format-model`과 `kotlinx-serialization-json`에만 의존하며 메인 앱, Umamo, Compose, 프로젝트 또는 히스토리에 의존하지 않습니다. `:algorithm-worker`는 독립 상주 JVM 워커 진입점을 제공합니다.
-- **내장 알고리즘 모듈**: `binding`(공용 런타임), `physics`, `motion`, `swing`, `simulation`, `geometry`, `shadow`를 포함합니다. 엔진 의존 GPL 모듈은 `:umamo-ir-bridge`를 통해 IR을 변환하며 `:targets:cubism`이나 독점 Cubism SDK에 의존하지 않습니다.
+- **MIT 계약 계층**: `:algorithm-api`는 `:format-model`과 `kotlinx-serialization-json`에만 의존하며 메인 앱, Compose, 프로젝트 또는 히스토리에 의존하지 않습니다. `:algorithm-worker`는 독립 상주 JVM 워커 진입점을 제공합니다.
+- **내장 알고리즘 모듈**: `binding`(공용 런타임), `physics`, `motion`, `swing`, `simulation`, `geometry`, `shadow`를 포함합니다. 각 모듈은 `:format-model`을 통해 IR을 공유하며 `:targets:cubism`이나 독점 Cubism SDK에 의존하지 않습니다.
 
 ---
 
@@ -42,7 +42,7 @@
 
 패키지 루트에 `plugin.json`이 반드시 존재해야 합니다.
 
-- **식별자 및 모드**: `protocol`(`1` 또는 `2`), `id`, `version`(SemVer), `name`, 선택 `runtimeMode`(`jvm-inprocess-v1` / `wasm-inprocess-v1` / `external-service-v1`), `wasmModule`(다수 `.wasm` 포함 시 지정).
+- **식별자 및 모드**: `protocol`(`1` 또는 `2`), `id`, `version`(SemVer), `name`, 선택 `runtimeMode`(`jvm-inprocess-v1` / `wasm-inprocess-v1` / `external-service-v1`), `entrypointClass`(`jvm-inprocess-v1` 필수, `InProcessModifierModule` 구현 클래스), `libs`(`jvm-inprocess-v1` 선택 추가 JAR), `wasmModule`(다수 `.wasm` 포함 시 지정).
 - **내장 정책 및 외부 아티팩트**: 선택 `embedPolicy`(`auto`(기본, 10 MB 이하 자동 내장), `embed`, 대형 플러그인용 `external-only`) 및 `externalArtifacts`(`artifactId`, `sha256`, `sourceRef`, `sizeBytes`, `kind`).
 - **실행 명령(`commands`)**: 외부 프로세스 모드에서 플랫폼 키(`windows-x86_64`, `linux-x86_64`, `macos-aarch64` 등) 또는 공용 `jvm` / `python` 인자 배열을 선언하며 `$JAVA` 및 `$PYTHON` 호스트 인터프리터 토큰을 지원하고 셸을 거치지 않고 직접 실행합니다.
 - **파일 무결성(`files`)**: 모든 페이로드의 상대 경로와 SHA-256. 경로 이탈, 심볼릭 링크, 미등록 파일은 거부합니다.
@@ -91,6 +91,7 @@
 - **`protocol: 1`(NDJSON + 리소스 디렉터리)**: 요청/응답당 한 줄 UTF-8 JSON; 바이너리는 `PSD2LIVE_PLUGIN_RESOURCES`에 저장하고 `{"sha256": "...", "bytes": N}`로 참조.
 - **`protocol: 2`(바이너리 프레이밍, 임시 파일 없음)**: 호스트가 `PSD2LIVE_PLUGIN_PROTOCOL=2`를 설정하며 프레임 구조는 `[u32le headerLen][UTF-8 JSON header][u32le blobCount]([u32le keyLen][UTF-8 key][u32le dataLen][bytes])*`, 인라인 참조는 `{"inline": "<key>", "bytes": N}`.
 - **상호 배타 응답**: `commands`, `objects`(단일 64 MiB / 합계 512 MiB), `changes`(`model_changes_v1`/`v2`), `error` 중 하나를 반환합니다.
+- **`wasm-inprocess-v1`(Chicory JSON 페이로드)**: 요청 JSON은 `protocol`, `runtimeMode`, `type`, `version`, `instance`, `config`, `targets`, `parameters`, `declared_parameters`, `meshes`, `context`를 포함하며 응답은 `{"commands": [...]}` 또는 `{"error": "..."}`(요청·응답 각 16 MiB 상한).
 - **다국어 공용 명령**: `structure`, `set`/`copy`/`delete`/`parameter_keys`, `mesh_opacity`/`mesh_positions`/`canvas_geometry`/`canvas_topology`/`canvas_create_warp`/`canvas_create_rotation`/`warp`, `canvas_create_glue`/`canvas_glue_edit`/`path_put`/`path_delete`, `vertex_group_put`/`vertex_group_delete`, `physics`/`motion`. 비공유 신규 객체는 결정적 ID `modifier:<인스턴스ID>:<로컬명UTF-8 16진>`(또는 매니페스트 승인 `derivedOutputs`)을 사용합니다.
 
 ---
@@ -99,6 +100,7 @@
 
 | 인터페이스 / 계약 | 기능 협상 | 핵심 역할 |
 | --- | --- | --- |
+| `InProcessModifierModule` | `jvm-inprocess-v1` | 인프로세스 JVM 플러그인 진입점(Kotlin `object` 싱글턴 또는 인자 없는 생성자), `entrypointClass`로 선언 |
 | `ModifierAlgorithmPlugin` | 기본 | 읽기 전용 `RigIR`, `RigModifierInstance`, 취소 `checkpoint`를 받아 입력을 변조하지 않고 후보 `RigIR` 반환 |
 | `ContextualModifierAlgorithmPlugin` | `author_context_v1` | 불변 `ModifierAlgorithmContext` 수신(`values` 1 MiB, `resources` 단일 64 MiB·최대 10000개·합계 512 MiB) |
 | `ChangingModifierAlgorithmPlugin` | `model_changes_v1` | `ModifierModelChanges` 반환(추가/수정/삭제/재사용 및 기대 이전값, 최대 10000 작업·단일 64 MiB) |

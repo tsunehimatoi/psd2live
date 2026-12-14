@@ -103,10 +103,22 @@ internal object WorkspacePluginSchemas {
         "id" to s.handle(), "version" to s.handle(), "digest" to s.handle(), "name" to s.handle(),
         "enabled" to s.boolean(), "builtin" to s.boolean(), "git_commit" to s.nullable(s.handle()), "algorithms" to s.array(algorithm)))
     val result = s.obj(mapOf("plugins" to s.array(plugin), "problems" to s.array(s.string())))
+    private fun described(schema: JsonObject, text: String) = JsonObject(schema + ("description" to JsonPrimitive(text)))
     fun request(id: String) = when (id) {
         "plugin_list" -> s.obj(emptyMap())
-        "plugin_inspect", "plugin_install" -> s.obj(mapOf("source" to s.handle(), "ref" to s.handle()), setOf("source"))
-        else -> s.obj(mapOf("id" to s.handle(), "digest" to s.handle()))
+        "plugin_inspect", "plugin_install" -> s.obj(
+            mapOf(
+                "source" to described(s.handle(), "Local directory, .zip archive path, or HTTPS/SSH/git:// repository URL."),
+                "ref" to described(s.handle(), "Optional Git branch, tag, or commit when source is a Git URL."),
+            ),
+            setOf("source"),
+        )
+        else -> s.obj(
+            mapOf(
+                "id" to described(s.handle(), "Plugin package ID (or legacy 'builtin' for all bundled algorithms)."),
+                "digest" to described(s.handle(), "Content SHA-256 digest returned by plugin_list."),
+            ),
+        )
     }
 }
 
@@ -120,7 +132,16 @@ internal fun registerPluginOperations(registry: WorkspaceOperationRegistry, jobs
             WorkspacePluginSchemas.request(id), if (background) WorkspaceOperationKind.SESSION else WorkspaceOperationKind.QUERY,
             workspaceBound = false, jobBacked = background, destructive = id == "plugin_uninstall",
             resultSchema = if (background) requireNotNull(WorkspaceJobResultSchemas.operationOutput(id)) else WorkspacePluginSchemas.result,
-            jobResultSchema = if (background) WorkspacePluginSchemas.result else null)) { request, _ ->
+            jobResultSchema = if (background) WorkspacePluginSchemas.result else null,
+            summary = when (id) {
+                "plugin_list" -> "List installed and bundled algorithm plugins with digests, status, and algorithms."
+                "plugin_inspect" -> "Validate a local directory, ZIP, or Git plugin package without installing or executing it."
+                "plugin_install" -> "Install a pre-built algorithm plugin package from a local path, ZIP, or Git URL."
+                "plugin_enable" -> "Enable an installed or bundled algorithm plugin by id/digest."
+                "plugin_disable" -> "Disable an installed or bundled algorithm plugin by id/digest."
+                "plugin_uninstall" -> "Uninstall a non-bundled algorithm plugin while preserving document instances."
+                else -> "Manage local algorithm plugins."
+            })) { request, _ ->
             if (!background) WorkspaceOperationOutput(WorkspacePluginManagement.execute(id, request)) else {
                 val job = jobs.start(id, null, "plugins", WorkspacePluginSchemas.result) {
                     val completion = kotlin.coroutines.coroutineContext[WorkspaceJobCompletion]

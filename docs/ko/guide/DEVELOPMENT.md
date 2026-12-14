@@ -133,7 +133,7 @@ PSD2LIVE_TOOLS=1 PSD2LIVE_SAMPLE=tml ./gradlew test --tests "io.github.psd2live.
 
 ## 5. 코드 구조 및 핵심 불변식
 
-저장소는 루트 프로젝트와 23개 Gradle 하위 모듈로 구성됩니다([`settings.gradle.kts`](../../../settings.gradle.kts) 참고).
+저장소는 루트 프로젝트와 21개 Gradle 하위 모듈로 구성됩니다([`settings.gradle.kts`](../../../settings.gradle.kts) 참고).
 
 ```text
 psd2live/
@@ -148,8 +148,6 @@ psd2live/
 │  ├─ ui/                # Compose Desktop UI, ViewModel, 테마, 단축키, 인터랙티브 튜토리얼
 │  ├─ i18n/              # 4개 언어 문구 로더(src/main/resources/i18n/)
 │  └─ util/              # 공용 유틸리티
-├─ umamo/                # 공용 엔진(GPL): runtime, format, interop, render, edit
-├─ umamo-ir-bridge/      # GPL 변환 브리지(PuppetIr)
 ├─ format-model/         # 중립 리깅 IR(MIT)
 ├─ format-compile/       # 내보내기 컴파일 프레임워크 및 손실 리포트(MIT)
 ├─ format-eval/          # 런타임 평가 바인딩(MIT)
@@ -166,11 +164,26 @@ psd2live/
 
 ### 핵심 불변식
 
-- **모듈 및 계층 의존성**: MIT 모듈은 GPL 모듈(`:umamo` / `:umamo-ir-bridge`)에 의존할 수 없습니다. 루트 프로젝트의 패키지 경계는 `LayerDependencyTest`로 강제되며 파이프라인이나 비즈니스 로직을 Compose UI에 작성하지 않습니다.
-- **재구성 및 리플레이**: `PuppetModel`은 영속 상태가 아닙니다. 프로젝트가 영속화하는 것은 `WorkspaceDocument`와 직렬화 가능한 `RigEditOverlay`입니다. 새 편집 기능은 직렬화 가능한 필드(우선 `authoringJournal` JSON 명령)에 기록되어야 하며 GUI와 MCP가 같은 작업을 공유합니다. 자세한 내용은 [문서 계층](../spec/DOCUMENT_LAYER.md)을 참고하세요.
-- **4개 언어 동기화**: UI 문구를 추가하면 `Messages{,_zh_CN,_ja,_ko}.properties`를 모두 갱신해야 합니다(`CatalogContractsTest` 검증). 기능 업데이트 시 네 언어의 `src/main/resources/whatsnew/<언어>.md`도 함께 갱신합니다(`WhatsNewTest` 검증).
+- **모듈 및 계층 의존성**: MIT 모듈(`format-*`, 오픈 `targets:*`, `algorithm-api`)은 GPL 모듈에 의존할 수 없습니다. 루트 프로젝트의 패키지 경계는 `LayerDependencyTest`로 강제되며 파이프라인이나 비즈니스 로직을 Compose UI에 작성하지 않습니다.
+- **재구성 및 리플레이**: 프로젝트가 영속화하는 것은 `WorkspaceDocument`와 직렬화 가능한 `RigEditOverlay`입니다. 새 편집 기능은 직렬화 가능한 필드(우선 `authoringJournal` JSON 명령)에 기록되어야 하며 GUI와 MCP가 같은 작업을 공유합니다. 자세한 내용은 [문서 계층](../spec/DOCUMENT_LAYER.md)을 참고하세요.
+- **4개 언어 동기화**: UI 문구는 `Messages{,_zh_CN,_ja,_ko}.properties`(`CatalogContractsTest`), 앱 내 매뉴얼은 `manual/{zh,en,ja,ko}/`(`ManualTest`), 새 소식은 `src/main/resources/whatsnew/<언어>.md`(`WhatsNewTest`)를 4개 언어로 동기화합니다.
 - **배포 파일 확인**: 런타임 모델을 내보낼 때는 `.model3.json`이 참조하는 모든 파일을 함께 전달해야 합니다. `.psd2live.json`은 진단 리포트일 뿐이므로 편집을 이어 가려면 `.psd2live` 프로젝트로 저장하세요.
+
+### 데이터 흐름 및 주요 개발 레시피
+
+```mermaid
+flowchart LR
+    Doc["WorkspaceDocument<br/>(소재 + RigEditOverlay + 설정)"] --> Build["RigBuilder<br/>기본 생성"]
+    Build --> Replay["RigEditOverlay.applyTo<br/>저널 + 모디파이어 스택"]
+    Replay --> IR["RigIrCompiler -> RigIR"]
+    IR --> Export["ExportTarget<br/>(Cubism / p2lrt / Web / Unity / 영상)"]
+```
+
+- **리플레이 가능한 편집 추가**: `core/RigAuthoringJournal.kt`에 결정적 JSON 명령 추가 → `application/WorkspaceAuthoringOperations.kt`에 작업과 엄격한 스키마 등록 → UI는 `beginEditorGesture` / `beginEditorField`로 동일 명령 실행 → 실행취소 및 저장/재오픈 테스트 작성.
+- **UI 및 단축키 추가**: `LocalToolColors` / `LocalToolTypography` / `PanelChrome` / `Compact*` 재사용, 단축키는 `ui/state/ShortcutRegistry.kt`에만 등록, 4개 언어 `Messages*.properties` 동기화.
+- **생성기 / 내보내기 대상 추가**: 생성기는 `core/DocumentGenerators.kt` 및 `GeneratedOverrides`에 등록; 내보내기 대상은 `:format-compile`의 `ExportTarget` 구현(타임스탬프·랜덤 ID 금지).
+- **핵심 계약 테스트**: `LayerDependencyTest`, `CatalogContractsTest`, `ManualTest`, `ProjectFormatV2Test`, `pluginBuildTest`.
 
 ---
 
-관련 문서: [Cubism Native 미리보기](CUBISM_SDK_SETUP.md) · [CI 및 릴리스](CUBISM_CI_RELEASE.md) · [알고리즘 플러그인](ALGORITHM_PLUGINS.md) · [`build.gradle.kts`](../../../build.gradle.kts)
+관련 문서: [기여 가이드](../../../CONTRIBUTING.md) · [플러그인 개발 및 핫 리로드](PLUGIN_DEVELOPMENT.md) · [Cubism Native 미리보기](CUBISM_SDK_SETUP.md) · [CI 및 릴리스](CUBISM_CI_RELEASE.md) · [`build.gradle.kts`](../../../build.gradle.kts)

@@ -7,6 +7,16 @@
 
 学习操作请先用程序内帮助页的 **教程**（`F1`）：零基础路线 18 课，Cubism 经验者路线 13 课。下列文档用于回看操作与查阅核心格式及接口。
 
+## 按角色从这里开始
+
+| 你的角色 | 推荐阅读路径 |
+| --- | --- |
+| **新手美术 / 首次导入 PSD** | 程序内 `F1` 教程 → [端到端流程指引](zh/guide/WORKFLOWS.md) → [操作速查](zh/guide/USER_GUIDE.md) → [术语表](zh/guide/GLOSSARY.md) |
+| **Live2D Cubism 迁移者** | [术语表](zh/guide/GLOSSARY.md) → [操作速查](zh/guide/USER_GUIDE.md) → [预设与修改器](zh/guide/MODIFIERS.md) |
+| **AI / MCP 协作用户与 Agent** | [MCP 协作指南](zh/agent/MCP_AUTHORING.md) → [端到端流程指引](zh/guide/WORKFLOWS.md) → [Agent 协作边界](zh/agent/AGENT_DESIGN.md) |
+| **算法插件开发者** | [插件开发与热重载](zh/guide/PLUGIN_DEVELOPMENT.md) → [算法插件协议规范](zh/spec/ALGORITHM_PLUGIN_PROTOCOL.md) → [算法插件](zh/guide/ALGORITHM_PLUGINS.md) |
+| **主程序贡献者 / Coding Agent** | [贡献指南（含 1 分钟仓库地图）](../CONTRIBUTING.md) → [开发与命令行](zh/guide/DEVELOPMENT.md) → [安全策略](../SECURITY.md) |
+
 ## 目录结构
 
 `en/`、`ja/`、`ko/` 与 `zh/` 的文件一一对应。下面只展开中文主稿；其余三种语言是同一套路径。
@@ -32,6 +42,8 @@ docs/
 | 文档 | 内容 |
 | --- | --- |
 | [更新日志](zh/CHANGELOG.md) | 各版本中使用者能感知到的变化 |
+| [端到端流程指引](zh/guide/WORKFLOWS.md) | 6 条核心工作流的 GUI / CLI / MCP 对应入口 |
+| [术语表](zh/guide/GLOSSARY.md) | Live2D、修改器栈、MCP 与插件体系的统一术语定义 |
 | [操作速查](zh/guide/USER_GUIDE.md) | 与程序内教程对应的文字版、常用快捷键、工作区与纹理工作区 |
 | [画布编辑](zh/guide/CANVAS_EDITOR.md) | 模式菜单、形变、网格拓扑、Glue、权重、绘画会话 |
 | [素材与 Layout](zh/guide/LAYOUT.md) | 素材库、先摆放再生成、重新生成、语义标签 |
@@ -50,7 +62,10 @@ docs/
 
 | 文档 | 内容 |
 | --- | --- |
-| [开发与命令行](zh/guide/DEVELOPMENT.md) | 源码运行、CLI 参数、测试与打包、代码结构 |
+| [开发与命令行](zh/guide/DEVELOPMENT.md) | 源码运行、CLI 参数、模块结构、开发配方、测试与打包 |
+| [插件开发与热重载](zh/guide/PLUGIN_DEVELOPMENT.md) | 运行时选型、多语言开发、MCP/GUI 热重载闭环与打包分发 |
+| [贡献指南](../CONTRIBUTING.md) | 分支/提交规范、MIT/GPL 红线、Issue/PR 检查清单与 Agent 仓库地图 |
+| [安全策略](../SECURITY.md) | 漏洞反馈渠道、本地 MCP 与插件信任隔离边界 |
 | [Cubism Native 预览](zh/guide/CUBISM_SDK_SETUP.md) | 可选的官方 SDK 预览桥接构建与部署 |
 | [CI 与发行](zh/guide/CUBISM_CI_RELEASE.md) | GitHub Actions 测试与含 SDK 的发行流程 |
 
@@ -60,7 +75,7 @@ docs/
 | --- | --- |
 | [PSD 素材与命名](zh/spec/PSD_LAYER_SPEC.md) | 分层要求、图层名称表、左右与差分 |
 | [变形器与参数](zh/spec/DEFORMER_AND_PARAMETER_SPEC.md) | 自动生成的结构、坐标约定、默认参数 |
-| [工程格式 v2](zh/spec/PROJECT_FORMAT.md) | `.psd2live` 归档布局、v1 迁移、保存与校验 |
+| [工程格式 v3](zh/spec/PROJECT_FORMAT.md) | `.psd2live` 归档布局、v1/v2 迁移、嵌入插件、保存与校验 |
 | [Layout 清单](zh/spec/LAYOUT_MANIFEST.md) | 分层素材的 JSON / zip 交换格式 |
 | [导出目标](zh/spec/EXPORT_TARGETS.md) | 中立绑定 IR、各导出格式与损失报告、模块许可证 |
 | [运行时](zh/spec/RUNTIME.md) | Rust 运行时、`.p2lrt` 格式、网页播放器与 Godot 节点 |
@@ -86,7 +101,6 @@ docs/
 - [原生桥接构建脚本](../native/README.md)
 - [运行时多语言与平台绑定](../runtime/bindings/README.md)
 - [Godot 4 运行时节点](../runtime/godot/README.md)
-- [Umamo IR 桥接模块](../umamo-ir-bridge/README.md)
 - [第三方组件声明](../THIRD_PARTY_NOTICES.md)
 
 ## 维护约定

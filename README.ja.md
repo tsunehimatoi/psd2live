@@ -276,7 +276,7 @@ Issue 報告、再現可能な PSD の提供、ドキュメント修正、コー
 
 | 対象 | ライセンス |
 | --- | --- |
-| アプリ本体、エンジン `umamo`、IR ブリッジ `umamo-ir-bridge`、アルゴリズム契約と組み込みアルゴリズムモジュール（`algorithm-api`、`algorithm-worker`、`algorithms/*`）、Cubism / PSD 書き出しターゲット（`targets/cubism`、`targets/psd`） | [GPL-3.0](LICENSE) |
+| アプリ本体、アルゴリズム契約と組み込みアルゴリズムモジュール（`algorithm-api`、`algorithm-worker`、`algorithms/*`）、Cubism / PSD 書き出しターゲット（`targets/cubism`、`targets/psd`） | [GPL-3.0](LICENSE) |
 | 中立リグ IR `format-model`、参照評価器 `format-eval`、書き出しコンパイル基盤 `format-compile`、その他の書き出しターゲット（`targets/raster`、`targets/runtime`、`targets/web`、`targets/spine`、`targets/dragonbones`、`targets/gltf`、`targets/unity`）、Rust ランタイム `runtime/`（`runtime/godot/` を含む） | MIT（単独再利用可） |
 
 アプリ全体は GPL-3.0 で配布されます。各モジュールのライセンスは各 `LICENSE` および[書き出しターゲット](docs/ja/spec/EXPORT_TARGETS.md)を参照してください。サードパーティ製コンポーネントは [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)、サンプル素材の利用条件は各説明に従ってください。

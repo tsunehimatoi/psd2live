@@ -124,48 +124,71 @@ internal object WorkspacePluginDevSchemas {
         ),
     )
 
+    private fun described(schema: JsonObject, text: String) = JsonObject(schema + ("description" to JsonPrimitive(text)))
+
     fun request(id: String): JsonObject = when (id) {
-        "plugin_dev_contract" -> s.obj(mapOf("include_example" to s.boolean()), emptySet())
+        "plugin_dev_contract" -> s.obj(
+            mapOf("include_example" to described(s.boolean(), "Include a minimal plugin manifest and Kotlin source example.")),
+            emptySet(),
+        )
         "plugin_dev_scaffold" -> s.obj(
             mapOf(
-                "target_dir" to s.handle(),
-                "plugin_id" to s.handle(),
-                "name" to s.handle(),
-                "algorithm_type" to s.handle(),
-                "algorithm_name" to s.handle(),
-                "base_version" to s.handle(),
-                "targets" to s.array(s.choices("mesh", "deformer", "part", "layer"), 1, 16),
-                "package_name" to s.handle(),
+                "target_dir" to described(s.handle(), "Absolute path to a new or empty directory for the Gradle/Kotlin project."),
+                "plugin_id" to described(s.handle(), "Reverse-domain plugin package ID (e.g. com.example.myplugin)."),
+                "name" to described(s.handle(), "Human-readable display name of the plugin."),
+                "algorithm_type" to described(s.handle(), "Optional algorithm type ID prefixed with '<plugin_id>/'."),
+                "algorithm_name" to described(s.handle(), "Optional display name for the initial algorithm."),
+                "base_version" to described(s.handle(), "Optional SemVer base version (default 0.1.0)."),
+                "targets" to described(s.array(s.choices("mesh", "deformer", "part", "layer"), 1, 16), "Allowed target kinds for the algorithm."),
+                "package_name" to described(s.handle(), "Optional Kotlin package name for generated sources."),
             ),
             setOf("target_dir", "plugin_id", "name"),
         )
-        "plugin_dev_list" -> s.obj(mapOf("source_id" to s.handle()), emptySet())
+        "plugin_dev_list" -> s.obj(
+            mapOf("source_id" to described(s.handle(), "Optional dev source ID to filter registered sources and artifacts.")),
+            emptySet(),
+        )
         "plugin_dev_register" -> s.obj(
             mapOf(
-                "source" to s.handle(),
-                "mode" to s.choices("managed_build", "built_package"),
-                "profile_id" to s.handle(),
-                "source_id" to s.handle(),
+                "source" to described(s.handle(), "Absolute path to Gradle project dir (managed_build) or built dir/.zip (built_package)."),
+                "mode" to described(s.choices("managed_build", "built_package"), "'managed_build' for Gradle/Kotlin or 'built_package' for Rust/Python/WASM/custom builds."),
+                "profile_id" to described(s.handle(), "Build profile ID (default 'custom-plugin' for managed_build)."),
+                "source_id" to described(s.handle(), "Optional existing source_id to update in place."),
             ),
             setOf("source", "mode"),
         )
         "plugin_dev_build" -> s.obj(
             mapOf(
-                "source_id" to s.handle(),
-                "ttl_millis" to s.integer(1000),
-                "timeout_millis" to s.integer(1000),
-                "dependency_lock" to s.array(reference),
+                "source_id" to described(s.handle(), "Registered dev source ID returned by plugin_dev_register."),
+                "ttl_millis" to described(s.integer(1000), "Retention TTL in ms for the CANDIDATE artifact (default 24h)."),
+                "timeout_millis" to described(s.integer(1000), "Build timeout in ms (default 180000)."),
+                "dependency_lock" to described(s.array(reference), "Optional explicit dependency package references to pin."),
             ),
             setOf("source_id"),
         )
-        "plugin_dev_detach" -> s.obj(mapOf("source_id" to s.handle()), setOf("source_id"))
-        "plugin_dev_export" -> s.obj(mapOf("artifact_id" to s.handle(), "path" to s.handle()))
+        "plugin_dev_detach" -> s.obj(
+            mapOf("source_id" to described(s.handle(), "Registered dev source ID to detach (preserves adopted artifacts).")),
+            setOf("source_id"),
+        )
+        "plugin_dev_export" -> s.obj(
+            mapOf(
+                "artifact_id" to described(s.handle(), "Built dev artifact ID (art_...) to export."),
+                "path" to described(s.handle(), "Absolute output path for the installable .zip archive."),
+            ),
+        )
         "modifier_code_plan" -> s.obj(
-            mapOf("artifact_id" to s.handle(), "instance_ids" to s.array(s.handle(), 0, 128)),
+            mapOf(
+                "artifact_id" to described(s.handle(), "Built dev artifact ID to hot-swap into matching modifier instances."),
+                "instance_ids" to described(s.array(s.handle(), 0, 128), "Optional subset of modifier instance IDs (defaults to all matching pluginId)."),
+            ),
             setOf("artifact_id"),
         )
         "modifier_code_apply" -> s.obj(
-            mapOf("state" to s.handle(), "plan_token" to s.handle(), "request_id" to s.handle()),
+            mapOf(
+                "state" to described(s.handle(), "Current opaque CAS state token from workspace_inspect/project_status."),
+                "plan_token" to described(s.handle(), "Signed plan_token returned by modifier_code_plan (5 min TTL)."),
+                "request_id" to described(s.handle(), "Unique idempotency key for this atomic hot-reload commit."),
+            ),
             setOf("state", "plan_token", "request_id"),
         )
         else -> error("Unknown plugin dev operation: $id")

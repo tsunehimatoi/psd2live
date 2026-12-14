@@ -152,7 +152,17 @@ internal fun HelpNav(selected: HelpTab, page: String, onSelect: (HelpTab) -> Uni
 	val others = HelpTab.entries.filter { it != HelpTab.MANUAL && it != HelpTab.TUTORIALS }
 	fun title(id: String) = texts[id]?.title ?: id
 	val needle = query.trim()
-	val matches = if (needle.isEmpty()) emptyList() else Manual.pages.filter { title(it.id).contains(needle, ignoreCase = true) }
+	val matches = if (needle.isEmpty()) emptyList() else {
+		val titleMatches = Manual.pages.filter { title(it.id).contains(needle, ignoreCase = true) }
+		val titleIds = titleMatches.mapTo(hashSetOf()) { it.id }
+		val bodyOrOpMatches = Manual.pages.filter { page ->
+			page.id !in titleIds && (
+				(texts[page.id]?.body?.contains(needle, ignoreCase = true) == true) ||
+				Manual.operations[page.id].orEmpty().any { op -> op.contains(needle, ignoreCase = true) }
+			)
+		}
+		titleMatches + bodyOrOpMatches
+	}
 
 	// What the arrow keys step through: the rows shown that open.
 	fun visible(nodes: List<Manual.Node>): List<String> = nodes.flatMap { node ->
@@ -395,11 +405,11 @@ private fun DccShortcutsContent(keymap: Keymap, query: String) {
 	// The pointer basics no binding can change stay literal; the rebindable mouse gestures (pan, zoom drag,
 	// brush adjust) are listed with the registry below.
 	DccShortcutGroup(
-		title = tr("help.shortcuts.group.view"),
+		title = tr("help.shortcuts.group.fixedPointer"),
 		shortcuts = listOf(
-			tr("help.shortcuts.zoomWheel") to "Wheel",
-			tr("help.shortcuts.panCanvas") to "Space + Left Drag",
-			tr("help.shortcuts.selectLayer") to "Left Click",
+			tr("help.shortcuts.zoomWheel") to tr("help.shortcuts.key.wheel"),
+			tr("help.shortcuts.panCanvas") to tr("help.shortcuts.key.spaceLeftDrag"),
+			tr("help.shortcuts.selectLayer") to tr("help.shortcuts.key.leftClick"),
 		),
 	)
 

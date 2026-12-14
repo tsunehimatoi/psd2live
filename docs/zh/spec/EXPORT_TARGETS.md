@@ -21,7 +21,6 @@
 | `:targets:dragonbones` | `dragonbones`：DragonBones 5.5 骨骼 JSON + 图集 | MIT |
 | `:targets:gltf` | `gltf`：glTF 2.0 二进制（`.glb`） | MIT |
 | `:targets:unity` | `unity`：Unity 6.0+ 预制体包（`.p2lunity` + 贴图 + 导入脚本） | MIT |
-| `:umamo-ir-bridge` | `PuppetModel` 与 `RigIR` 的双向转换器 `io.github.psd2live.bridge.PuppetIr`（不含降级、编译或写出） | GPL-3 |
 | `:targets:cubism` | Cubism 目标降级、`moc3`、`cmo3`（含 `.can3`）、`vtube-studio` 编译与旁车文件写出 | GPL-3 |
 | `:targets:psd` | `psd-pose`：指定姿势的分层 PSD | GPL-3 |
 | 根项目 | `RigIrCompiler`、`IrFrameRenderer`、`ExportService`、CLI 与界面 | GPL-3 |

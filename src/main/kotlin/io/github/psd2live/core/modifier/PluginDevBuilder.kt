@@ -421,10 +421,18 @@ internal object PluginDevBuilder {
                 ModifierPluginSchema.check(alg.configSchema)
                 ModifierPluginSchema.validate(alg.defaults, alg.configSchema)
             }
-            val command = requireNotNull(ModifierPluginStore.resolvePlatformCommand(manifest)) {
-                "Plugin has no runtime command for ${ModifierPluginStore.platform}, jvm, or python"
+            val inProcess = manifest.runtimeMode == ModifierPluginRuntimeModes.JVM_INPROCESS_V1 ||
+                manifest.runtimeMode == ModifierPluginRuntimeModes.WASM_INPROCESS_V1
+            val command = if (inProcess) {
+                ModifierPluginStore.resolvePlatformCommand(manifest)
+            } else {
+                requireNotNull(ModifierPluginStore.resolvePlatformCommand(manifest)) {
+                    "Plugin has no runtime command for ${ModifierPluginStore.platform}, jvm, or python"
+                }
             }
-            require(command.isNotEmpty() && command.size <= 64) { "Invalid plugin command" }
+            if (command != null) {
+                require(command.isNotEmpty() && command.size <= 64) { "Invalid plugin command" }
+            }
             require(manifest.files.size in 1..10_000) { "Plugin payload files map is empty or too large" }
             var totalBytes = 0L
             manifest.files.toSortedMap().forEach { (name, expectedHash) ->
@@ -436,7 +444,9 @@ internal object PluginDevBuilder {
                 require(totalBytes <= MAX_PACKAGE_BYTES) { "Plugin payload exceeds size limit" }
                 require(ModifierPluginStore.hash(path) == expectedHash) { "Plugin checksum mismatch: $name" }
             }
-            ModifierPluginStore.validateCommandEntrypoint(command, manifest.files)
+            if (command != null) {
+                ModifierPluginStore.validateCommandEntrypoint(command, manifest.files)
+            }
         } catch (failure: IllegalArgumentException) {
             throw PluginDevException("plugin_api_incompatible", failure.message ?: "Incompatible plugin manifest", cause = failure)
         }

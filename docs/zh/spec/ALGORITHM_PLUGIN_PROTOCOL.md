@@ -23,8 +23,8 @@
 
 ### 模块边界
 
-- **MIT 契约层**：`:algorithm-api` 仅依赖 `:format-model` 与 `kotlinx-serialization-json`，不得依赖产品主模块、Umamo、Compose、工程或历史。`:algorithm-worker` 提供独立常驻 JVM 工作进程入口。
-- **内置算法模块**：覆盖 `binding`（共享运行时）、`physics`、`motion`、`swing`、`simulation`、`geometry` 与 `shadow`。依赖引擎的 GPL 模块通过 `:umamo-ir-bridge` 转换 IR，不依赖 `:targets:cubism` 或专有 Cubism SDK。
+- **MIT 契约层**：`:algorithm-api` 仅依赖 `:format-model` 与 `kotlinx-serialization-json`，不得依赖产品主模块、Compose、工程或历史。`:algorithm-worker` 提供独立常驻 JVM 工作进程入口。
+- **内置算法模块**：覆盖 `binding`（共享运行时）、`physics`、`motion`、`swing`、`simulation`、`geometry` 与 `shadow`。各模块通过 `:format-model` 共享 IR，不依赖 `:targets:cubism` 或专有 Cubism SDK。
 
 ---
 
@@ -42,7 +42,7 @@
 
 包根目录必须包含 `plugin.json`：
 
-- **身份与模式**：`protocol`（`1` 或 `2`）、`id`、`version`（语义版本）、`name`、可选 `runtimeMode`（`jvm-inprocess-v1` / `wasm-inprocess-v1` / `external-service-v1`）、`wasmModule`（WASM 模式含多 `.wasm` 时指定）。
+- **身份与模式**：`protocol`（`1` 或 `2`）、`id`、`version`（语义版本）、`name`、可选 `runtimeMode`（`jvm-inprocess-v1` / `wasm-inprocess-v1` / `external-service-v1`）、`entrypointClass`（`jvm-inprocess-v1` 必填，指向 `InProcessModifierModule` 实现类）、`libs`（`jvm-inprocess-v1` 可选第三方 JAR 列表）与 `wasmModule`（WASM 模式含多 `.wasm` 时指定）。
 - **内嵌与外部资源**：可选 `embedPolicy`（支持 `auto`（默认，≤ 10 MB 时自动内嵌）、`embed`、`external-only`）与 `externalArtifacts`（声明所需模型/运行时的 `artifactId`、`sha256`、`sourceRef`、`sizeBytes`、`kind`）。
 - **启动命令（`commands`）**：外部进程模式按平台键（如 `windows-x86_64`、`linux-x86_64`、`macos-aarch64`）或通用 `jvm` / `python` 声明参数数组，支持 `$JAVA` 与 `$PYTHON` 宿主解释器令牌，直接执行不经 shell。
 - **文件完整性（`files`）**：列出全部载荷的相对路径与 SHA-256；禁止越界路径、符号链接及未列出文件。
@@ -91,6 +91,7 @@
 - **`protocol: 1`（NDJSON + 资源目录）**：每条请求/响应占一行 UTF-8 JSON，二进制载荷存于 `PSD2LIVE_PLUGIN_RESOURCES`，引用格式为 `{"sha256": "...", "bytes": N}`。
 - **`protocol: 2`（二进制分帧，零临时文件）**：宿主设置 `PSD2LIVE_PLUGIN_PROTOCOL=2`，帧格式为 `[u32le headerLen][UTF-8 JSON header][u32le blobCount]([u32le keyLen][UTF-8 key][u32le dataLen][bytes])*`，二进制引用改为 `{"inline": "<key>", "bytes": N}`。
 - **互斥响应**：返回 `commands`（声明式编辑命令）、`objects`（增量对象差异，单资源 64 MiB、总计 512 MiB）、`changes`（结构化变更 `model_changes_v1`/`v2`）或 `error` 之一。
+- **`wasm-inprocess-v1`（Chicory JSON 载荷）**：请求 JSON 包含 `protocol`、`runtimeMode`、`type`、`version`、`instance`、`config`、`targets`、`parameters`、`declared_parameters`、`meshes`、`context`；响应为 `{"commands": [...]}` 或 `{"error": "..."}`，单次请求与响应上限均为 16 MiB。
 - **多语言通用命令**：覆盖 `structure`、`set`/`copy`/`delete`/`parameter_keys`、`mesh_opacity`/`mesh_positions`/`canvas_geometry`/`canvas_topology`/`canvas_create_warp`/`canvas_create_rotation`/`warp`、`canvas_create_glue`/`canvas_glue_edit`/`path_put`/`path_delete`、`vertex_group_put`/`vertex_group_delete`、`physics`/`motion`。非共享新增对象使用确定性 ID：`modifier:<实例ID>:<局部名称UTF-8十六进制>`（或清单批准的 `derivedOutputs`）。
 
 ---
@@ -99,6 +100,7 @@
 
 | 接口 / 契约 | 能力协商 | 核心职责 |
 | --- | --- | --- |
+| `InProcessModifierModule` | `jvm-inprocess-v1` | 进程内 JVM 插件入口（须为 Kotlin `object` 单例或提供无参构造函数），通过 `entrypointClass` 声明并注册算法实现 |
 | `ModifierAlgorithmPlugin` | 基础 | 接收只读 `RigIR`、`RigModifierInstance` 与取消检查 `checkpoint`，返回候选 `RigIR`（不得原地修改输入数组） |
 | `ContextualModifierAlgorithmPlugin` | `author_context_v1` | 接收不可变 `ModifierAlgorithmContext`（`values` 上限 1 MiB，`resources` 单项 64 MiB、最多 10000 项、总计 512 MiB） |
 | `ChangingModifierAlgorithmPlugin` | `model_changes_v1` | 返回 `ModifierModelChanges`（显式声明新增/更新/删除/复用及预期旧值，对象操作上限 10000、单载荷 64 MiB） |

@@ -18,11 +18,27 @@ internal object ExportCli {
   psd2live export <input.psd2live|input.psd> --target <id> [--output <dir>] [--name <base>] [--set key=value]...
   psd2live targets
 
-Writes the target's files and <base>.<target>.report.json, which lists what the target could not keep."""
+Defaults:
+  --output <dir>   <input-dir>/<base>-<target>
+  --name <base>    Input file basename without extension
+
+Outputs:
+  Writes the target's files plus <base>.<target>.report.json listing any loss/degradation entries.
+
+Examples:
+  psd2live targets
+  psd2live export character.psd2live --target p2lrt --output dist/
+  psd2live export character.psd --target vtube-studio --set sdk_version=5.0
+
+Exit codes: 0 success, 1 export failure, 2 usage error."""
 
 	fun run(arguments: List<String>): Int {
 		val registry = ExportService.registry(PipelineConfig())
 		if (arguments.first() == "targets") {
+			if (arguments.drop(1).any { it == "--help" || it == "-h" }) {
+				println(USAGE)
+				return 0
+			}
 			registry.targets.forEach { target ->
 				val note = if (target.id in ExportService.experimental) " (experimental)" else ""
 				println("%-14s %-7s %s%s".format(target.id, target.family.name.lowercase(), target.description, note))

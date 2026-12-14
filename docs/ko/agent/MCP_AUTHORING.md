@@ -330,7 +330,15 @@ View 계열 작업은 캡처된 커밋 모델에서 직접 PNG를 렌더링하�
 
 ---
 
-## 7. 관련 구현
+## 7. 레이어 고해상도 후보 비교
+
+`material_vectorize_hd`는 `layer_ids`와 `density`를 받습니다. 정적 측정을 통과한 SVG는 후보로 프로젝트와 함께 저장되며, 현재 레이어는 원본 소재를 유지합니다. `material_hd_report`의 `route`, `attempts`, `status`로 분기, 배경, 게이트 지표와 폴백 사유를 확인할 수 있습니다.
+
+`view_compare_hd`는 `layer_id`, `scale`(1, 2 또는 4), 선택적 포즈 `parameters`, 국소 좌상단 `origin: [x, y]`를 받습니다. 반환되는 두 장의 PNG는 현재 보이는 레이어 그룹에서 동일 포즈와 128 × 128 캔버스 픽셀 영역의 원본과 후보입니다. 반환된 `rect`로 위치를 고정하거나 이동해 가는 선, 부드러운 빛, 경계선을 확인할 수 있으며 레이어 메뉴에서도 비교를 열 수 있습니다. 명시적 채택은 `material_adopt_hd`, 전체 모션 확인을 위한 임시 적용은 `material_preview_hd`, 원본 복귀는 `material_revert_hd`를 사용합니다(모두 원본 소재 참조를 유지합니다).
+
+데스크톱 설치본은 기본으로 `~/.psd2live/locks/unlimited-svg.lock`을 통해 대기열을 직렬화합니다. 같은 추론 서버를 공유하는 프로세스는 동일한 절대 경로 `PSD2LIVE_SVG_LOCK`을 설정해야 합니다(`-Dpsd2live.svg.lock=...` 우선). 클라이언트는 응답을 받을 때까지 배타 잠금을 유지하고 503 응답 시 잠금을 해제하고 백오프합니다. 서버 주소와 타임아웃은 `-Dpsd2live.svg.endpoint=...`와 `-Dpsd2live.svg.timeoutMs=...`로 설정할 수 있습니다.
+
+## 8. 관련 구현
 
 - [애플리케이션 계층 작업 총 레지스트리](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceOperations.kt)
 - [저작 작업 및 스키마](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceAuthoringOperations.kt)

@@ -23,8 +23,8 @@
 
 ### モジュール境界
 
-- **MIT 契約層**：`:algorithm-api` は `:format-model` と `kotlinx-serialization-json` のみに依存し、アプリ本体・Umamo・Compose・プロジェクト・履歴に依存しません。`:algorithm-worker` は独立常駐 JVM ワーカーのエントリーポイントを提供します。
-- **組み込みアルゴリズムモジュール**：`binding`（共有ランタイム）、`physics`、`motion`、`swing`、`simulation`、`geometry`、`shadow` を網羅します。エンジン依存の GPL モジュールは `:umamo-ir-bridge` 経由で IR 変換し、`:targets:cubism` やプロプライエタリ Cubism SDK に依存しません。
+- **MIT 契約層**：`:algorithm-api` は `:format-model` と `kotlinx-serialization-json` のみに依存し、アプリ本体・Compose・プロジェクト・履歴に依存しません。`:algorithm-worker` は独立常駐 JVM ワーカーのエントリーポイントを提供します。
+- **組み込みアルゴリズムモジュール**：`binding`（共有ランタイム）、`physics`、`motion`、`swing`、`simulation`、`geometry`、`shadow` を網羅します。各モジュールは `:format-model` 経由で IR を共有し、`:targets:cubism` やプロプライエタリ Cubism SDK に依存しません。
 
 ---
 
@@ -42,7 +42,7 @@
 
 パッケージルートに `plugin.json` が必須です。
 
-- **識別子とモード**：`protocol`（`1` または `2`）、`id`、`version`（SemVer）、`name`、任意 `runtimeMode`（`jvm-inprocess-v1` / `wasm-inprocess-v1` / `external-service-v1`）、`wasmModule`（複数 `.wasm` を含む場合に指定）。
+- **識別子とモード**：`protocol`（`1` または `2`）、`id`、`version`（SemVer）、`name`、任意 `runtimeMode`（`jvm-inprocess-v1` / `wasm-inprocess-v1` / `external-service-v1`）、`entrypointClass`（`jvm-inprocess-v1` で必須、`InProcessModifierModule` 実装クラス）、`libs`（`jvm-inprocess-v1` 用の任意追加 JAR）、`wasmModule`（複数 `.wasm` を含む場合に指定）。
 - **埋め込みと外部アーティファクト**：任意 `embedPolicy`（`auto`（既定、10 MB 以下で自動埋め込み）、`embed`、重型プラグイン用の `external-only`）および `externalArtifacts`（`artifactId`、`sha256`、`sourceRef`、`sizeBytes`、`kind`）。
 - **起動コマンド（`commands`）**：外部プロセス向けにプラットフォームキー（`windows-x86_64`、`linux-x86_64`、`macos-aarch64` 等）または汎用 `jvm` / `python` の引数配列を宣言し、`$JAVA`・`$PYTHON` ホストインタプリタトークンに対応、シェルを介さず直接実行します。
 - **ファイル完全性（`files`）**：全ペイロードの相対パスと SHA-256。パストラバーサル、シンボリックリンク、未記載ファイルは拒否されます。
@@ -91,6 +91,7 @@
 - **`protocol: 1`（NDJSON + リソースディレクトリ）**：1 リクエスト/レスポンス 1 行の UTF-8 JSON。バイナリは `PSD2LIVE_PLUGIN_RESOURCES` に保存し `{"sha256": "...", "bytes": N}` で参照。
 - **`protocol: 2`（バイナリフレーミング、一時ファイル不要）**：ホストが `PSD2LIVE_PLUGIN_PROTOCOL=2` を設定。`[u32le headerLen][UTF-8 JSON header][u32le blobCount]([u32le keyLen][UTF-8 key][u32le dataLen][bytes])*` 形式で、`{"inline": "<key>", "bytes": N}` によりインライン参照。
 - **排他的レスポンス**：`commands`、`objects`（単一 64 MiB / 合計 512 MiB）、`changes`（`model_changes_v1`/`v2`）、`error` のいずれか 1 つを返します。
+- **`wasm-inprocess-v1`（Chicory JSON ペイロード）**：リクエスト JSON は `protocol`、`runtimeMode`、`type`、`version`、`instance`、`config`、`targets`、`parameters`、`declared_parameters`、`meshes`、`context` を含み、レスポンスは `{"commands": [...]}` または `{"error": "..."}`（リクエスト・レスポンス各 16 MiB 上限）。
 - **多言語共通コマンド**：`structure`、`set`/`copy`/`delete`/`parameter_keys`、`mesh_opacity`/`mesh_positions`/`canvas_geometry`/`canvas_topology`/`canvas_create_warp`/`canvas_create_rotation`/`warp`、`canvas_create_glue`/`canvas_glue_edit`/`path_put`/`path_delete`、`vertex_group_put`/`vertex_group_delete`、`physics`/`motion`。非共有の新規オブジェクトは決定論的 ID `modifier:<インスタンスID>:<ローカル名UTF-8 16進>`（またはマニフェスト承認済み `derivedOutputs`）を使用します。
 
 ---
@@ -99,6 +100,7 @@
 
 | インターフェース / 契約 | ケイパビリティ | 主な責務 |
 | --- | --- | --- |
+| `InProcessModifierModule` | `jvm-inprocess-v1` | プロセス内 JVM プラグインのエントリーポイント（Kotlin `object` シングルトンまたは引数なしコンストラクタ）。`entrypointClass` で宣言 |
 | `ModifierAlgorithmPlugin` | 基本 | 読み取り専用 `RigIR`、`RigModifierInstance`、`checkpoint` を受け取り、入力を破壊せず候補 `RigIR` を返す |
 | `ContextualModifierAlgorithmPlugin` | `author_context_v1` | 不変 `ModifierAlgorithmContext` を受け取る（`values` 上限 1 MiB、`resources` 単体 64 MiB・最大 10000 件・合計 512 MiB） |
 | `ChangingModifierAlgorithmPlugin` | `model_changes_v1` | `ModifierModelChanges` を返す（追加/更新/削除/再利用と期待旧値、最大 10000 操作・単体 64 MiB） |

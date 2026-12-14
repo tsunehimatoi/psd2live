@@ -1,0 +1,49 @@
+name: Plugin or Hot-Reload Issue
+description: Report an issue with algorithm plugins, plugin-sdk, packaging, trust, or plugin_dev hot reload.
+title: "[Plugin]: "
+labels: ["bug", "plugins"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: PSD2Live Version & Host API Version
+      description: Run MCP `plugin_dev_contract` or check Help -> About.
+      placeholder: "e.g. PSD2Live 3.15.0 / host_api_version 1.10.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: runtime_mode
+    attributes:
+      label: Plugin Runtime Mode
+      options:
+        - jvm-inprocess-v1 (Kotlin / JVM thin JAR)
+        - wasm-inprocess-v1 (WebAssembly / Chicory)
+        - external-service-v1 (Python / AI / GPU service)
+        - Legacy external worker (Rust / Python / C / C++ / C# / JVM fat JAR)
+        - Embedded plugin (.p2lplugin in v3 .psd2live)
+    validations:
+      required: true
+  - type: dropdown
+    id: stage
+    attributes:
+      label: Failing Stage
+      options:
+        - Scaffold / Register (`plugin_dev_scaffold` / `plugin_dev_register`)
+        - Build / Ingest (`plugin_dev_build` / `pack.py`)
+        - Hot Reload (`modifier_code_plan` / `modifier_code_apply` / Update Code dialog)
+        - Install / Trust / Enable (`plugin_install` / Untrusted dialog)
+        - Runtime Evaluation
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Problem Description & Reproduction Steps
+    validations:
+      required: true
+  - type: textarea
+    id: manifest_and_logs
+    attributes:
+      label: plugin.json Excerpt & Dev Logs
+      description: Include relevant `plugin.json` fields and error lines from `~/.psd2live/dev-logs/`.
+      render: text

@@ -39,9 +39,12 @@ private val TOKEN_MASK = "•".repeat(24)
  * settings. Unlike the other topics these are a draft until applied, since applying restarts the service.
  */
 @Composable
-internal fun SettingsMcpSection() {
+internal fun SettingsMcpSection(onOpenHelpPage: ((String) -> Unit)? = null) {
 	val controller = LocalAgentMcp.current
 	SettingsSectionDescription(tr("settings.mcp.desc"))
+	if (onOpenHelpPage != null) {
+		CompactButton(tr("help.openManual"), onClick = { onOpenHelpPage("external-application-integration") }, height = 22.dp)
+	}
 	if (controller == null) {
 		Notice(tr("settings.mcp.unavailable"), LocalToolColors.current.textMuted)
 		return

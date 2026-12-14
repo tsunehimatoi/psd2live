@@ -330,7 +330,15 @@ View 系操作はキャプチャしたコミット済みモデルから直接 PN
 
 ---
 
-## 7. 関連実装
+## 7. レイヤー高解像度候補の比較
+
+`material_vectorize_hd` は `layer_ids` と `density` を受け取ります。静的計測を通過した SVG は候補としてプロジェクトと共に保存され、現在のレイヤーは元の素材を維持します。`material_hd_report` の `route`、`attempts`、`status` で振り分け、下地、ゲート指標、フォールバック理由を確認できます。
+
+`view_compare_hd` は `layer_id`、`scale`（1・2・4）、任意のポーズ `parameters`、局所左上座標 `origin: [x, y]` を受け取ります。返される 2 枚の PNG は現在表示中のレイヤーグループ内で同一ポーズ・128 × 128 キャンバスピクセル領域の原本と候補です。返された `rect` で位置を固定するか、移動して細線・柔らかい光・境界線を確認できます。レイヤーメニューからも比較を開けます。明示採用は `material_adopt_hd`、一時適用して全体モーションを確認する場合は `material_preview_hd`、元に戻す場合は `material_revert_hd` を使います（いずれも元素材への参照を保持します）。
+
+デスクトップ版は既定で `~/.psd2live/locks/unlimited-svg.lock` 経由で直列化します。同一の推論サーバーを共有するプロセスは同じ絶対パスの `PSD2LIVE_SVG_LOCK` を指定してください（`-Dpsd2live.svg.lock=...` が優先）。クライアントは応答受信まで排他ロックを保持し、503 応答時は解放してバックオフします。接続先とタイムアウトは `-Dpsd2live.svg.endpoint=...` と `-Dpsd2live.svg.timeoutMs=...` で設定できます。
+
+## 8. 関連実装
 
 - [アプリケーション層操作総登録](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceOperations.kt)
 - [オーサリング操作とスキーマ](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceAuthoringOperations.kt)

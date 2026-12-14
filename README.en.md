@@ -276,7 +276,7 @@ You can also [submit to the examples repository](https://github.com/tsunehimatoi
 
 | Component | License |
 | --- | --- |
-| Application, `umamo` engine, `umamo-ir-bridge`, algorithm contract & built-in modules (`algorithm-api`, `algorithm-worker`, `algorithms/*`), Cubism & PSD export targets (`targets/cubism`, `targets/psd`) | [GPL-3.0](LICENSE) |
+| Application, algorithm contract & built-in modules (`algorithm-api`, `algorithm-worker`, `algorithms/*`), Cubism & PSD export targets (`targets/cubism`, `targets/psd`) | [GPL-3.0](LICENSE) |
 | Neutral rig IR `format-model`, reference evaluator `format-eval`, export compiler framework `format-compile`, other export targets (`targets/raster`, `targets/runtime`, `targets/web`, `targets/spine`, `targets/dragonbones`, `targets/gltf`, `targets/unity`), Rust runtime `runtime/` (including `runtime/godot/`) | MIT, reusable standalone |
 
 The application as a whole is released under GPL-3.0; see each module's `LICENSE` and [Export Targets](docs/en/spec/EXPORT_TARGETS.md) for details. Third-party notices are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), and sample artwork terms are documented alongside each asset.

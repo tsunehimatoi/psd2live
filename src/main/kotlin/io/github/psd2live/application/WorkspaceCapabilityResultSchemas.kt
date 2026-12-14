@@ -27,7 +27,15 @@ internal object WorkspaceCapabilityResultSchemas {
     ) + listOf("minProperties", "minItems", "maxItems", "minLength", "maxLength").associateWith { s.integer(0) } +
         listOf("minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum").associateWith { s.number() }, emptySet())
 
-    val list = s.obj(mapOf("items" to s.array(s.obj(metadata)), "total" to s.integer(0), "next" to s.integer(1)), setOf("items", "total"))
+    val list = s.obj(
+        mapOf(
+            "items" to s.array(s.obj(metadata)),
+            "total" to s.integer(0),
+            "next" to s.integer(1),
+            "domains" to s.dictionary(s.integer(1)),
+        ),
+        setOf("items", "total"),
+    )
     private val contracts = mapOf("request_schema" to ref("schema"), "output_schema" to ref("schema"))
     val detail = JsonObject(s.union(listOf(
         s.obj(metadata + contracts + ("job_backed" to s.constant(false))),

@@ -21,7 +21,6 @@
 | `:targets:dragonbones` | `dragonbones`：DragonBones 5.5 スケルトン JSON + アトラス | MIT |
 | `:targets:gltf` | `gltf`：glTF 2.0 バイナリ（`.glb`） | MIT |
 | `:targets:unity` | `unity`：Unity 6.0+ プレハブパッケージ（`.p2lunity` + テクスチャ + インポートスクリプト） | MIT |
-| `:umamo-ir-bridge` | `PuppetModel` と `RigIR` の双方向変換器 `io.github.psd2live.bridge.PuppetIr`（ダウングレード・コンパイル・書き出しは含まない） | GPL-3 |
 | `:targets:cubism` | Cubism 向けダウングレード、`moc3`、`cmo3`（`.can3` 含む）、`vtube-studio` コンパイル、サイドカー書き出し | GPL-3 |
 | `:targets:psd` | `psd-pose`：指定ポーズのレイヤー分け PSD | GPL-3 |
 | ルートプロジェクト | `RigIrCompiler`、`IrFrameRenderer`、`ExportService`、CLI、UI | GPL-3 |

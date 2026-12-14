@@ -133,7 +133,7 @@ PSD2LIVE_TOOLS=1 PSD2LIVE_SAMPLE=tml ./gradlew test --tests "io.github.psd2live.
 
 ## 5. コード構成とコア不変条件
 
-リポジトリはルートプロジェクトと 23 個の Gradle サブモジュールで構成されます（[`settings.gradle.kts`](../../../settings.gradle.kts) を参照）。
+リポジトリはルートプロジェクトと 21 個の Gradle サブモジュールで構成されます（[`settings.gradle.kts`](../../../settings.gradle.kts) を参照）。
 
 ```text
 psd2live/
@@ -148,8 +148,6 @@ psd2live/
 │  ├─ ui/                # Compose Desktop UI・ViewModel・テーマ・ショートカット・対話型チュートリアル
 │  ├─ i18n/              # 4 言語メッセージ読み込み（src/main/resources/i18n/）
 │  └─ util/              # 汎用ユーティリティ
-├─ umamo/                # 汎用エンジン（GPL）：runtime、format、interop、render、edit
-├─ umamo-ir-bridge/      # GPL 変換ブリッジ（PuppetIr）
 ├─ format-model/         # 中立リグ IR（MIT）
 ├─ format-compile/       # 書き出しコンパイル基盤と損失レポート（MIT）
 ├─ format-eval/          # ランタイム評価バインディング（MIT）
@@ -166,11 +164,26 @@ psd2live/
 
 ### コア不変条件
 
-- **モジュールとレイヤー依存**：MIT モジュールは GPL モジュール（`:umamo` / `:umamo-ir-bridge`）に依存できません。ルートプロジェクトのパッケージ境界は `LayerDependencyTest` で強制され、パイプラインや業務ロジックを Compose UI に書くことは禁止されています。
-- **再構築とリプレイ**：`PuppetModel` は永続状態ではなく、プロジェクトが保存するのは `WorkspaceDocument` とシリアライズ可能な `RigEditOverlay` です。新しい編集は必ずシリアライズ可能フィールド（優先的に `authoringJournal` の JSON コマンド）へ記録し、GUI と MCP で同一の操作を共有します。詳細は [ドキュメント層](../spec/DOCUMENT_LAYER.md) を参照してください。
-- **4 言語同期**：UI 文言を追加するときは `Messages{,_zh_CN,_ja,_ko}.properties` を同時に更新します（`CatalogContractsTest` で検証）。機能更新時は 4 言語の `src/main/resources/whatsnew/<言語>.md` も同期します（`WhatsNewTest` で検証）。
+- **モジュールとレイヤー依存**：MIT モジュール（`format-*`、オープンな `targets:*`、`algorithm-api`）は GPL モジュールに依存できません。ルートプロジェクトのパッケージ境界は `LayerDependencyTest` で強制され、パイプラインや業務ロジックを Compose UI に書くことは禁止されています。
+- **再構築とリプレイ**：プロジェクトが保存するのは `WorkspaceDocument` とシリアライズ可能な `RigEditOverlay` です。新しい編集は必ずシリアライズ可能フィールド（優先的に `authoringJournal` の JSON コマンド）へ記録し、GUI と MCP で同一の操作を共有します。詳細は [ドキュメント層](../spec/DOCUMENT_LAYER.md) を参照してください。
+- **4 言語同期**：UI 文言は `Messages{,_zh_CN,_ja,_ko}.properties`（`CatalogContractsTest`）、アプリ内マニュアルは `manual/{zh,en,ja,ko}/`（`ManualTest`）、機能更新は `src/main/resources/whatsnew/<言語>.md`（`WhatsNewTest`）を同期します。
 - **納品確認**：ランタイムモデルを書き出す際は `.model3.json` が参照するすべてのファイルを揃えて納品してください。`.psd2live.json` は診断レポート専用であり、継続編集には `.psd2live` プロジェクトを保存します。
+
+### データフローと代表的な開発レシピ
+
+```mermaid
+flowchart LR
+    Doc["WorkspaceDocument<br/>(素材 + RigEditOverlay + 設定)"] --> Build["RigBuilder<br/>ベース生成"]
+    Build --> Replay["RigEditOverlay.applyTo<br/>ジャーナル + モディファイアスタック"]
+    Replay --> IR["RigIrCompiler -> RigIR"]
+    IR --> Export["ExportTarget<br/>(Cubism / p2lrt / Web / Unity / 動画)"]
+```
+
+- **リプレイ可能な編集を追加**：`core/RigAuthoringJournal.kt` に決定的 JSON コマンドを追加 → `application/WorkspaceAuthoringOperations.kt` に操作と厳格なスキーマを登録 → UI は `beginEditorGesture` / `beginEditorField` 経由で同一コマンドを実行 → アンドゥ・保存再オープンをテスト。
+- **UI とショートカット追加**：`LocalToolColors` / `LocalToolTypography` / `PanelChrome` / `Compact*` を再利用し、ショートカットは `ui/state/ShortcutRegistry.kt` に一元登録、4 言語の `Messages*.properties` を更新。
+- **ジェネレーター / 書き出しターゲット追加**：ジェネレーターは `core/DocumentGenerators.kt` と `GeneratedOverrides` に登録；書き出しターゲットは `:format-compile` の `ExportTarget` を実装（タイムスタンプやランダム ID 禁止）。
+- **主な契約テスト**：`LayerDependencyTest`、`CatalogContractsTest`、`ManualTest`、`ProjectFormatV2Test`、`pluginBuildTest`。
 
 ---
 
-関連：[Cubism Native プレビュー](CUBISM_SDK_SETUP.md) · [CI とリリース](CUBISM_CI_RELEASE.md) · [アルゴリズムプラグイン](ALGORITHM_PLUGINS.md) · [`build.gradle.kts`](../../../build.gradle.kts)
+関連：[コントリビューションガイド](../../../CONTRIBUTING.md) · [プラグイン開発とホットリロード](PLUGIN_DEVELOPMENT.md) · [Cubism Native プレビュー](CUBISM_SDK_SETUP.md) · [CI とリリース](CUBISM_CI_RELEASE.md) · [`build.gradle.kts`](../../../build.gradle.kts)

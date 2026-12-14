@@ -373,26 +373,130 @@ internal fun createAgentMcpServer(workspace: WorkspaceBackend, catalog: AgentToo
 			contents = listOf(TextResourceContents(workspace.snapshot().toJson(true).toString(), request.uri, "application/json")),
 		)
 	}
+	server.addResource(
+		uri = "psd2live://docs/workflows",
+		name = "PSD2Live MCP workflow recipes",
+		description = "Step-by-step MCP operation chains for PSD import, Layout -> rig_generate, axis authoring, simulation bake, export, and plugin hot reload.",
+		mimeType = "text/markdown",
+	) { request ->
+		ReadResourceResult(
+			contents = listOf(TextResourceContents(MCP_WORKFLOWS_DOC, request.uri, "text/markdown")),
+		)
+	}
+	server.addResource(
+		uri = "psd2live://docs/glossary",
+		name = "PSD2Live MCP glossary",
+		description = "Definitions of state tokens, history_node_id, kind:id targets, modifier stacks, Layout projects, candidate/adopted artifacts, and plan_token.",
+		mimeType = "text/markdown",
+	) { request ->
+		ReadResourceResult(
+			contents = listOf(TextResourceContents(MCP_GLOSSARY_DOC, request.uri, "text/markdown")),
+		)
+	}
+	server.addResource(
+		uri = "psd2live://docs/errors",
+		name = "PSD2Live MCP error codes and recovery",
+		description = "Machine-readable WorkspaceFailure error codes (state_conflict, not_generated, unsaved_changes, etc.) and exact recovery actions.",
+		mimeType = "text/markdown",
+	) { request ->
+		ReadResourceResult(
+			contents = listOf(TextResourceContents(MCP_ERRORS_DOC, request.uri, "text/markdown")),
+		)
+	}
 
     installOperationTools(server, catalog)
     return server
 }
 
+private val MCP_WORKFLOWS_DOC = """
+# PSD2Live MCP Workflow Recipes
+
+## 1. Inspect & Refine an Open Model
+1. Call `workspace_overview` or `workspace_inspect` to read `project_id`, `state`, hierarchy, and parameters.
+2. Render before editing with `view(op=render)` to establish a visual baseline.
+3. Author multi-step edits cleanly with `author_axis`, `author_physics`, or batch atomic edits with `workspace_apply_edits` (test risky edits with `workspace_preview_edits` / `dry_run` first).
+4. Re-render with `view(op=render)` and compare; roll back with `history(op=checkout)` if needed.
+
+## 2. Blank Layout Project -> Full Rig
+1. `project(op=create)` creates a blank Layout project.
+2. Import and place layers via `asset_import_png` + `layer_place` (via `workspace_call` in `core` profile).
+3. Convert to a full editable rig with `rig_generate` (preserves existing base meshes and three-way merges bindings).
+
+## 3. Physics & 2D Cloth Simulation -> Bake
+1. Configure via `modifier(op=add/update)` or `simulation(op=put)`.
+2. Bake into parameters and pendulums with `simulation(op=bake)` (async `[job]`; wait via `job(op=wait)`).
+
+## 4. Export to Targets
+1. Run `project(op=export_target)` (or `project(op=export_model)` for Cubism) with the latest `state`.
+2. Wait for `[job]` completion and inspect the returned files and loss/degradation report.
+
+## 5. Algorithm Plugin Development & Hot-Reload Loop
+1. Inspect host contract & SDK: `plugin_dev(op=contract)`.
+2. Scaffold (`plugin_dev(op=scaffold)`) or register existing source (`plugin_dev(op=register)` with `mode=managed_build` or `built_package`).
+3. Edit source on disk -> `plugin_dev(op=build)` -> seals immutable `CANDIDATE` `artifact_id`.
+4. `modifier(op=code_plan, artifact_id=...)` -> validates capabilities/deps/configSchema and issues a 5-min `plan_token`.
+5. `modifier(op=code_apply, state=..., plan_token=..., request_id=...)` -> atomic single-history-node swap (promotes artifact to permanent `ADOPTED`; undoable via `history(op=checkout)`).
+6. Export shareable ZIP with `plugin_dev(op=export)`.
+""".trimIndent()
+
+private val MCP_GLOSSARY_DOC = """
+# PSD2Live MCP Glossary
+
+- `state`: Opaque optimistic-concurrency (CAS) token representing the current revision. Required for writes; chain the new `state` returned by each write.
+- `history_node_id`: Node identifier in the branching history tree. Never pass `history_node_id` as `state`.
+- `kind:id` targets: Object addresses prefixed with `mesh:`, `warp:`, `rotation:`, `part:`, or `glue:`.
+- `Layout project`: A pre-rig draft project where layers can be arranged/painted before calling `rig_generate`.
+- `Modifier stack`: Ordered explicit algorithmic stack (`modifier` family). Legacy rigs can be migrated via `modifier(op=convert)`.
+- `CANDIDATE` / `ADOPTED` dev artifacts: `plugin_dev(op=build)` seals a `CANDIDATE` (24h TTL); `modifier(op=code_apply)` promotes it to permanent `ADOPTED` so undo/redo and reopen always replay cleanly.
+- `plan_token`: Short-lived (5 min) HMAC-SHA256 signed token issued by `modifier(op=code_plan)` and consumed by `modifier(op=code_apply)`.
+- `DOCUMENT` vs `PIXELS`: Mesh spacing unit modes (`DOCUMENT` normalizes to a 2048 px document; `PIXELS` uses raw source pixels).
+""".trimIndent()
+
+private val MCP_ERRORS_DOC = """
+# PSD2Live MCP Error Codes & Recovery
+
+| Error Code | Cause | Recovery Action |
+| --- | --- | --- |
+| `state_conflict` | Passed stale `state` (another edit occurred). Response includes `actual_state`. | Refresh via `workspace_inspect` / `workspace_overview` (or read `actual_state`), reconcile changes, and retry with a new `request_id`. |
+| `project_conflict` | `project_id` does not match the currently open project. | Call `workspace_overview` to confirm active `project_id`. |
+| `request_id_reused` | Same `request_id` sent with different arguments. | Reuse the exact original arguments to recover a lost response, or generate a new `request_id` for a new edit. |
+| `unsaved_changes` | Switching/closing a project with unsaved edits. | Save via `project(op=save)` first, or pass `discard_unsaved: true` if intentional. |
+| `not_generated` | Rig-only operation called on a Layout project before `rig_generate`. | Call `rig_generate` first, or use Layout/layer operations. |
+| `generated_copy` | Attempted to mutate a generator-owned copy directly in a disallowed way. | Edit via the owning modifier/generator or supported override channel. |
+| `geometry_unsafe` | Deformation/mesh edit produced invalid or inverted geometry. | Reduce deformation amplitude, inspect cage/mesh bounds, or test with `workspace_preview_edits`. |
+| `modifier_conversion_mismatch` | `modifier(op=convert)` candidate did not match the legacy rig output. | Inspect reported diff details before retrying or editing modifiers manually. |
+| `invalid_request` / `invalid_edit` | Schema violation or domain constraint failure. | Inspect exact schema with `workspace_get_operation` and fix offending fields. |
+""".trimIndent()
+
 private fun agentInstructions(profile: AgentToolProfile): String {
     val discovery = when (profile) {
         AgentToolProfile.CORE -> """
-            PSD2Live is a recoverable model editor. Start with workspace_overview. author_axis (a parameter with its shapes) and author_physics (a physics group with its fit) each compile a common multi-step edit into one history step. Family tools (view, motion, skeleton, physics, project, job and others) run the operation <family>_<op> named by op; their descriptions list each op's required fields. Other operations are called through workspace_call. Find operations with workspace_list_operations (filter by domain) and read exact fields with workspace_get_operation; an operation ID is also its name in workspace_apply_edits. Use workspace_inspect to inspect context and relevant objects, understand existing motion ownership, and plan your own work. There are no task recipes or required skills.
-            Wrap tool arguments in a request object. Writes require the opaque state from workspace_inspect or the preceding result; request_id and project_id may be omitted, and an identical retry recovers the original result. Background operations wait up to wait_ms and return the finished job with its result; a job still running returns its id for job_wait. Apply several document edits as one history step with workspace_apply_edits.
+            ## Startup & Discovery (`core` profile)
+            - Start with `workspace_overview` and `workspace_inspect` to read `project_id`, `state`, hierarchy, and motion ownership.
+            - High-level builders: `author_axis` (parameter + keyforms) and `author_physics` (physics group + fit) compile multi-step edits into one history step.
+            - Family tools (`view`, `parameter`, `motion`, `modifier`, `plugin`, `plugin_dev`, `project`, `job`, etc.) run `<family>_<op>` via `op`; their descriptions list each op's required fields and summary.
+            - Other operations run through `workspace_call`. Use `workspace_list_operations` (returns `domains` counts on unfiltered first page) and `workspace_get_operation` for exact schemas.
+            - Wrap tool arguments in a `request` object. Writes require the latest opaque `state`; `request_id` and `project_id` may be omitted in `core` mode. Background `[job]` ops wait up to `wait_ms` and return a `job_id` for `job(op=wait)` if still running.
         """
         AgentToolProfile.FULL -> """
-            PSD2Live is a recoverable model editor. Use workspace_list_operations to discover capabilities and workspace_get_operation for exact fields. Use workspace_inspect to inspect context and relevant objects, understand existing motion ownership, and plan your own work. There are no task recipes or required skills.
-            Wrap all tool arguments in a request object and follow the published exact schema. Model and PSD exports return process-local job handles; use job_wait/job_get to collect results and job_cancel to cancel explicitly. All mutations require request_id; workspace-bound mutations also require project_id and the opaque state from workspace_inspect. Use null project_id only for creation/import into an unloaded workspace. Retry identical arguments and request_id to recover the original result after a disconnected call. Use a new request_id for changed arguments or expectations.
+            ## Startup & Discovery (`full` profile)
+            - Start with `workspace_overview` / `workspace_inspect` and discover operations via `workspace_list_operations` (returns `domains` counts on unfiltered first page) + `workspace_get_operation`.
+            - Wrap all tool arguments in a `request` object matching the published exact schema.
+            - All mutations require `request_id`; workspace-bound mutations also require `project_id` and the latest opaque `state`. Use `project_id: null` only when creating/importing into an unloaded workspace.
+            - Retry identical arguments and `request_id` to recover a disconnected call; use a new `request_id` for changed arguments. Background `[job]` ops return job handles for `job_wait`/`job_get`/`job_cancel`.
         """
     }.trimIndent()
-    return discovery + "\n" + """
-        Chain the returned project_id and state after document writes. history_node_id identifies a history entry and cannot be used as a state token. A write updates the model and creates history; it is not an uncommitted preview. Reconcile workspace_inspect/history_list after uncertain writes. Preserve useful milestones and restore deliberately.
-        Separate source artwork, motion hierarchy, parameter definitions, authored keyforms, and observation poses. Prefer existing owners; add a fitted Warp only for independent motion. All surface points may deform, including empty and boundary cage points. Use broad fields, not isolated mesh vertices.
-        Keyform and deformation edits name exact destination keys; viewing parent parameters does not mean binding them again. Plan endpoints, meaningful combinations and intermediate observations. Keep other keys and channels. Physics drives already-authored output forms.
-        Generate or edit artwork with available host image tools when needed, then import/register it through asset_import_png and asset_register. Compare actual model renders, never generated illustrations as proof of motion. Structural validity and appearance are different. Report only observed results and remaining limitations.
+    return discovery + "\n\n" + """
+        ## State, History & Authoring Rules
+        - Chain the returned `project_id` and `state` after every write. Never pass `history_node_id` as `state`.
+        - Group related edits into one undoable history node via `workspace_apply_edits` (preview safely with `workspace_preview_edits`).
+        - Prefer existing deformer/parameter owners; add a fitted Warp only for independent motion. Deform broad fields, not isolated vertices.
+        - Compare actual `view(op=render)` frames to verify visual results; structural validity and visual appearance are distinct.
+
+        ## Help Resources (Read On Demand)
+        - `psd2live://project/current/manifest` — live open project manifest (JSON).
+        - `psd2live://docs/workflows` — step-by-step recipes (PSD refine, Layout -> `rig_generate`, simulation bake, export, plugin hot-reload loop `plugin_dev(build) -> modifier(code_plan) -> modifier(code_apply)`).
+        - `psd2live://docs/glossary` — canonical terms (`state`, `kind:id`, modifier stack, `plan_token`, `CANDIDATE`/`ADOPTED`).
+        - `psd2live://docs/errors` — `WorkspaceFailure` error codes and exact recovery actions.
     """.trimIndent()
 }

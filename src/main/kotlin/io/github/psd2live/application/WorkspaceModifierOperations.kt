@@ -24,7 +24,22 @@ internal fun registerModifierOperations(registry: WorkspaceOperationRegistry, wo
                     "Returns a process job; use job_wait/job_get for its committed state."
         },
         WorkspaceModifierSchemas.request(id), WorkspaceOperationKind.DOCUMENT, jobBacked = true, batchable = true,
-        resultSchema = requireNotNull(WorkspaceJobResultSchemas.operationOutput(id)), jobResultSchema = WorkspaceJobResultSchemas.result(id))) { request, context ->
+        resultSchema = requireNotNull(WorkspaceJobResultSchemas.operationOutput(id)), jobResultSchema = WorkspaceJobResultSchemas.result(id),
+        summary = when (id) {
+            "modifier_add" -> "Add a modifier instance or group to the explicit modifier stack."
+            "modifier_update" -> "Update configuration or targets of an existing modifier instance."
+            "modifier_move" -> "Reorder a modifier instance in evaluation order."
+            "modifier_remove" -> "Remove a modifier instance from the modifier stack."
+            "modifier_enable" -> "Enable or disable a modifier instance without removing it."
+            "modifier_apply" -> "Materialize/bake a selected modifier or stack prefix into ordinary content."
+            "modifier_convert" -> "Migrate a legacy project to an explicit modifier stack."
+            "modifier_organize" -> "Rearrange modifier presentation folders without changing evaluation order."
+            "modifier_initialize" -> "Initialize an empty modifier stack after splitting/naming source artwork."
+            "modifier_switch" -> "Replace the entire modifier stack with a saved preset from preferences."
+            WorkspaceMouthArtwork.USE_OPENING -> "Enable hidden open-mouth artwork for an active fitted Mouth modifier."
+            WorkspaceModifierUpgrade.OPERATION -> "Upgrade one or all outdated modifier instances to a newer plugin version."
+            else -> "Edit explicit modifier stack content in one atomic history commit."
+        })) { request, context ->
         startDocumentBatch(workspace, workspace, jobs, id, request.getValue("state").jsonPrimitive.content,
             when (id) {
                 "modifier_convert" -> "Converted model presets"
