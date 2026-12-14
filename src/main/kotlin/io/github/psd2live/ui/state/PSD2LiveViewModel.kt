@@ -2471,14 +2471,140 @@ class PSD2LiveViewModel : AutoCloseable {
     }
 
     private fun recordStructure(edit: kotlinx.serialization.json.JsonObject) {
+        recordStructures(listOf(edit))
+    }
+
+    private fun recordStructures(edits: List<kotlinx.serialization.json.JsonObject>) {
+        if (edits.isEmpty()) return
         val expected = currentWorkspaceState() ?: return
         val command = kotlinx.serialization.json.JsonObject(
             linkedMapOf(
                 "op" to kotlinx.serialization.json.JsonPrimitive("structure"),
-                "edits" to kotlinx.serialization.json.JsonArray(listOf(edit)),
+                "edits" to kotlinx.serialization.json.JsonArray(edits),
             ),
         )
         saveAuthoringEdits(expected, kotlinx.serialization.json.JsonArray(listOf(command))) {}
+    }
+
+    /**
+     * Applies [maskDrawableId] to one or more [targetDrawableIds] as a single history node.
+     * When [replace] is false, [maskDrawableId] is appended to existing authored masks; when true, it replaces them.
+     * When [invert] is non-null, `invert_mask` is updated in the same edit.
+     */
+    fun applyClipMask(
+        targetDrawableIds: List<String>,
+        maskDrawableId: String,
+        replace: Boolean = false,
+        invert: Boolean? = null,
+    ) {
+        val preview = _state.value.previewModel ?: return
+        val drawables = preview.rig.puppet.drawables
+        val byId = drawables.associateBy { it.id.raw }
+        val mask = byId[maskDrawableId] ?: return
+        val authoredById = drawables.associate { it.id.raw to preview.rig.authoredMasksOf(it) }
+
+        fun wouldCycle(targetId: String, candidateMaskId: String): Boolean {
+            if (targetId == candidateMaskId) return true
+            val visited = HashSet<String>()
+            val queue = ArrayDeque<String>()
+            queue.add(candidateMaskId)
+            while (queue.isNotEmpty()) {
+                val cur = queue.removeFirst()
+                if (!visited.add(cur)) continue
+                for (m in authoredById[cur]?.maskedBy.orEmpty()) {
+                    if (m.raw == targetId) return true
+                    if (m.raw !in visited) queue.add(m.raw)
+                }
+            }
+            return false
+        }
+
+        val edits = mutableListOf<kotlinx.serialization.json.JsonObject>()
+        for (targetId in targetDrawableIds.distinct()) {
+            val authored = authoredById[targetId] ?: continue
+            if (wouldCycle(targetId, mask.id.raw)) continue
+            val oldIds = authored.maskedBy.map { it.raw }
+            val nextIds = if (replace) listOf(mask.id.raw) else (oldIds + mask.id.raw).distinct()
+            val nextInvert = invert ?: authored.invertMask
+            if (nextIds == oldIds && nextInvert == authored.invertMask) continue
+            val fields = linkedMapOf<String, kotlinx.serialization.json.JsonElement>(
+                "masked_by" to kotlinx.serialization.json.JsonArray(nextIds.map { kotlinx.serialization.json.JsonPrimitive(it) }),
+            )
+            if (nextInvert != authored.invertMask) {
+                fields["invert_mask"] = kotlinx.serialization.json.JsonPrimitive(nextInvert)
+            }
+            edits += structureEdit("static", "mesh", targetId, kotlinx.serialization.json.JsonObject(fields))
+        }
+        recordStructures(edits)
+    }
+
+    /** Removes a single [maskDrawableId] from [targetDrawableId]; resets `invert_mask` if no masks remain. */
+    fun removeClipMask(targetDrawableId: String, maskDrawableId: String) {
+        val preview = _state.value.previewModel ?: return
+        val target = preview.rig.puppet.drawables.firstOrNull { it.id.raw == targetDrawableId } ?: return
+        val authored = preview.rig.authoredMasksOf(target)
+        val oldIds = authored.maskedBy.map { it.raw }
+        val nextIds = oldIds.filterNot { it == maskDrawableId }
+        if (nextIds == oldIds) return
+        val fields = linkedMapOf<String, kotlinx.serialization.json.JsonElement>(
+            "masked_by" to kotlinx.serialization.json.JsonArray(nextIds.map { kotlinx.serialization.json.JsonPrimitive(it) }),
+        )
+        if (nextIds.isEmpty() && authored.invertMask) {
+            fields["invert_mask"] = kotlinx.serialization.json.JsonPrimitive(false)
+        }
+        recordStructures(listOf(structureEdit("static", "mesh", targetDrawableId, kotlinx.serialization.json.JsonObject(fields))))
+    }
+
+    /** Clears all authored clipping masks (and resets `invert_mask`) for [targetDrawableIds] in one history node. */
+    fun clearClipMasks(targetDrawableIds: List<String>) {
+        val preview = _state.value.previewModel ?: return
+        val byId = preview.rig.puppet.drawables.associateBy { it.id.raw }
+        val edits = mutableListOf<kotlinx.serialization.json.JsonObject>()
+        for (targetId in targetDrawableIds.distinct()) {
+            val target = byId[targetId] ?: continue
+            val authored = preview.rig.authoredMasksOf(target)
+            if (authored.maskedBy.isEmpty() && !authored.invertMask) continue
+            val fields = linkedMapOf<String, kotlinx.serialization.json.JsonElement>(
+                "masked_by" to kotlinx.serialization.json.JsonArray(emptyList()),
+                "invert_mask" to kotlinx.serialization.json.JsonPrimitive(false),
+            )
+            edits += structureEdit("static", "mesh", targetId, kotlinx.serialization.json.JsonObject(fields))
+        }
+        recordStructures(edits)
+    }
+
+    /** Toggles `invert_mask` for all masked drawables in [targetDrawableIds] in one history node. */
+    fun setInvertMask(targetDrawableIds: List<String>, invert: Boolean) {
+        val preview = _state.value.previewModel ?: return
+        val byId = preview.rig.puppet.drawables.associateBy { it.id.raw }
+        val edits = mutableListOf<kotlinx.serialization.json.JsonObject>()
+        for (targetId in targetDrawableIds.distinct()) {
+            val target = byId[targetId] ?: continue
+            val authored = preview.rig.authoredMasksOf(target)
+            if (authored.maskedBy.isEmpty() || authored.invertMask == invert) continue
+            val fields = linkedMapOf<String, kotlinx.serialization.json.JsonElement>(
+                "invert_mask" to kotlinx.serialization.json.JsonPrimitive(invert),
+            )
+            edits += structureEdit("static", "mesh", targetId, kotlinx.serialization.json.JsonObject(fields))
+        }
+        recordStructures(edits)
+    }
+
+    /** Selects one or more drawables by their drawable IDs, mapping each to its hierarchy layer ID. */
+    fun selectDrawables(drawableIds: List<String>) {
+        val preview = _state.value.previewModel ?: return
+        val layerIds = drawableIds.mapNotNull { id ->
+            preview.rig.layerIdByDrawableId[id] ?: id.takeIf { preview.rig.puppet.drawables.any { d -> d.id.raw == id } }
+        }.distinct()
+        if (layerIds.isEmpty()) return
+        selectionAnchorId = layerIds.first()
+        updateState { current ->
+            current.copy(
+                selectedLayerId = layerIds.first(),
+                selectedLayerIds = layerIds.toCollection(LinkedHashSet()),
+                selectedDeformerId = null,
+            )
+        }
     }
 
     fun saveParameterDefinition(

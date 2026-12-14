@@ -70,9 +70,15 @@ internal fun sortHierarchyChildren(
 	drawableChildren: Map<String?, List<Drawable>>,
 	sort: HierarchySort,
 	bounds: Map<String, MeshBounds>,
+	relations: HierarchyRelationIndex? = null,
 	drawOrder: (Drawable) -> Float,
 ): Pair<Map<String?, List<Deformer>>, Map<String?, List<Drawable>>> {
-	if (sort == HierarchySort(HierarchySortMode.MODEL)) return deformerChildren to drawableChildren
+	if (sort == HierarchySort(HierarchySortMode.MODEL)) {
+		val clusteredDrawables = if (relations != null && relations.hasAnyRelations) {
+			drawableChildren.mapValues { (_, list) -> clusterRelatedSiblings(list, relations) }
+		} else drawableChildren
+		return deformerChildren to clusteredDrawables
+	}
 
 	val subtreeBounds = HashMap<String, MeshBounds?>()
 	val subtreeOrder = HashMap<String, Float?>()
@@ -109,7 +115,89 @@ internal fun sortHierarchyChildren(
 	}
 
 	return deformerChildren.mapValues { (_, list) -> list.sortedFor(sort, ::deformerKey) { it.name } } to
-		drawableChildren.mapValues { (_, list) -> list.sortedFor(sort, ::drawableKey) { it.name } }
+		drawableChildren.mapValues { (_, list) ->
+			val sorted = list.sortedFor(sort, ::drawableKey) { it.name }
+			if (relations != null && relations.hasAnyRelations) clusterRelatedSiblings(sorted, relations) else sorted
+		}
+}
+
+/**
+ * Gently pulls related sibling drawables (depth-split pairs, same-parent mask clusters, and glue peers)
+ * next to each other while preserving the overall primary sort trend of their anchor items.
+ */
+internal fun clusterRelatedSiblings(
+	siblings: List<Drawable>,
+	relations: HierarchyRelationIndex,
+): List<Drawable> {
+	if (siblings.size <= 2) return siblings
+	val byId = siblings.associateBy { it.id.raw }
+	val siblingIds = byId.keys
+
+	// Followers pulled immediately after an anchor drawable (preserving each follower's relative order).
+	val followersByAnchor = LinkedHashMap<String, MutableList<String>>()
+	val anchorOf = HashMap<String, String>()
+	val claimedAsFollower = HashSet<String>()
+
+	fun attach(anchorId: String, followerId: String) {
+		if (anchorId == followerId || anchorId !in siblingIds || followerId !in siblingIds) return
+		if (followerId in claimedAsFollower) return
+		// Prevent cycles where anchorId already follows followerId directly or transitively.
+		var cur: String? = anchorId
+		val seen = HashSet<String>()
+		while (cur != null && seen.add(cur)) {
+			if (cur == followerId) return
+			cur = anchorOf[cur]
+		}
+		claimedAsFollower += followerId
+		anchorOf[followerId] = anchorId
+		followersByAnchor.getOrPut(anchorId) { mutableListOf() }.add(followerId)
+	}
+
+	// 1. Depth-split pairs: keep front and back immediately adjacent under the same parent.
+	for (drawable in siblings) {
+		val id = drawable.id.raw
+		val pair = relations.depthSplitOf(id) ?: continue
+		val peer = pair.otherOf(id) ?: continue
+		if (peer in siblingIds && id !in claimedAsFollower && peer !in claimedAsFollower) {
+			attach(id, peer)
+		}
+	}
+
+	// 2. Same-parent clipping/inverted masks: pull masked drawables next to their primary mask source.
+	for (drawable in siblings) {
+		val id = drawable.id.raw
+		if (id in claimedAsFollower) continue
+		val primaryMask = relations.maskBindingOf(id)?.maskIds?.firstOrNull { it in siblingIds } ?: continue
+		attach(primaryMask, id)
+	}
+
+	// 3. Same-parent standalone Glue pairs: pull unclaimed peers next to the earlier sibling.
+	for (drawable in siblings) {
+		val id = drawable.id.raw
+		if (id in claimedAsFollower) continue
+		for (glue in relations.gluesOf(id)) {
+			val peer = glue.otherOf(id) ?: continue
+			if (peer in siblingIds && peer !in claimedAsFollower && peer != id) {
+				attach(id, peer)
+			}
+		}
+	}
+
+	if (claimedAsFollower.isEmpty()) return siblings
+
+	val result = ArrayList<Drawable>(siblings.size)
+	val emitted = HashSet<String>(siblings.size)
+	fun emit(id: String) {
+		if (!emitted.add(id)) return
+		byId[id]?.let { result += it }
+		for (child in followersByAnchor[id].orEmpty()) emit(child)
+	}
+	for (drawable in siblings) {
+		if (drawable.id.raw !in claimedAsFollower) emit(drawable.id.raw)
+	}
+	// Safety net in case of any cycle.
+	for (drawable in siblings) emit(drawable.id.raw)
+	return result
 }
 
 private fun <T> List<T>.sortedFor(sort: HierarchySort, key: (T) -> Float?, name: (T) -> String): List<T> {

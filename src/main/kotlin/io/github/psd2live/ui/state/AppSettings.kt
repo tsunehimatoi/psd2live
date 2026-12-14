@@ -563,6 +563,7 @@ object AppSettings {
 		}
 
 	private const val KEY_HIERARCHY_SORT = "hierarchy_sort"
+	private const val KEY_HIERARCHY_VIEW_MODE = "hierarchy_view_mode"
 
 	/** The hierarchy tree's sibling order, as the tree encodes it; null for the model's order. */
 	var hierarchySort: String?
@@ -570,6 +571,16 @@ object AppSettings {
 		set(value) {
 			runCatching {
 				if (value == null) preferences.remove(KEY_HIERARCHY_SORT) else preferences.put(KEY_HIERARCHY_SORT, value)
+				preferences.flush()
+			}
+		}
+
+	/** The hierarchy tree's presentation mode (NATIVE / HYBRID / COMPACT); null for default. */
+	var hierarchyViewMode: String?
+		get() = runCatching { preferences.get(KEY_HIERARCHY_VIEW_MODE, null) }.getOrNull()
+		set(value) {
+			runCatching {
+				if (value == null) preferences.remove(KEY_HIERARCHY_VIEW_MODE) else preferences.put(KEY_HIERARCHY_VIEW_MODE, value)
 				preferences.flush()
 			}
 		}

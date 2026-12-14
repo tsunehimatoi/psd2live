@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.psd2live.application.ImageLayerInsertion
+import io.github.psd2live.core.authoredMasksOf
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.CreatePlacementKind
 import io.github.psd2live.ui.CreateRelation
@@ -34,6 +35,7 @@ internal fun ArtMeshMenu(
     onRequestCreate: ((CreatePlacementKind, CreateRelation, Boolean, String) -> Unit)? = null,
     /** How many layers the hierarchy has selected; the rows below still act on this row's layer only. */
     selectionCount: Int = 1,
+    onOpenMaskPopover: (() -> Unit)? = null,
 ) {
     val editable = !state.isBusy && !state.workspaceEditBusy && !state.editorDraftBusy
     val rows = mutableListOf<Triple<Boolean, Boolean, @Composable () -> Unit>>()
@@ -73,6 +75,89 @@ internal fun ArtMeshMenu(
             if (picked.isNotEmpty()) viewModel.importLayersFromFiles(picked, ImageLayerInsertion(parentId, drawable.id.raw))
         }, enabled = editable, icon = { IconSelectionBounds(it, Modifier.size(12.dp)) }) }
         if (drawable.mesh != null) {
+            section("canvas.hierarchy.maskMenuSection")
+            val preview = state.previewModel
+            val authoredMask = preview?.rig?.authoredMasksOf(drawable) ?: drawable
+            val hasMasks = authoredMask.maskedBy.isNotEmpty()
+            if (onOpenMaskPopover != null) {
+                add(highlight = editable) {
+                    FloatingMenuRow(
+                        label = tr("canvas.hierarchy.maskMenuManage"),
+                        onClick = { close(); onOpenMaskPopover() },
+                        enabled = editable,
+                        trailing = authoredMask.maskedBy.size.takeIf { it > 0 }?.toString(),
+                        icon = { if (authoredMask.invertMask) IconInvertMask(Modifier.size(12.dp), it) else IconClipMask(Modifier.size(12.dp), it) },
+                    )
+                }
+            }
+            add(highlight = editable) {
+                FloatingMenuRow(
+                    label = tr("inspector.pickClipFromCanvas"),
+                    onClick = { close(); viewModel.beginClipMaskPick(drawable.id.raw) },
+                    enabled = editable,
+                    icon = { IconMaskSource(Modifier.size(12.dp), it) },
+                )
+            }
+            if (hasMasks) {
+                add(highlight = editable) {
+                    FloatingMenuRow(
+                        label = tr(if (authoredMask.invertMask) "canvas.hierarchy.maskMenuSwitchNormal" else "canvas.hierarchy.maskMenuSwitchInvert"),
+                        onClick = { close(); viewModel.setInvertMask(listOf(drawable.id.raw), !authoredMask.invertMask) },
+                        enabled = editable,
+                        icon = { if (authoredMask.invertMask) IconClipMask(Modifier.size(12.dp), it) else IconInvertMask(Modifier.size(12.dp), it) },
+                    )
+                }
+                add(highlight = editable) {
+                    FloatingMenuRow(
+                        label = tr("canvas.hierarchy.maskClear"),
+                        onClick = { close(); viewModel.clearClipMasks(listOf(drawable.id.raw)) },
+                        enabled = editable,
+                        icon = { IconClose(Modifier.size(10.dp), it) },
+                    )
+                }
+            }
+            if (selectionCount > 1 && preview != null) {
+                val otherSelectedDrawables = state.selectedLayerIds.flatMap { selLayer ->
+                    preview.rig.layerIdByDrawableId.entries
+                        .filter { it.value == selLayer }
+                        .map { it.key }
+                }.distinct().filter { id ->
+                    id != drawable.id.raw && preview.rig.puppet.drawables.any { it.id.raw == id && it.mesh != null }
+                }
+                if (otherSelectedDrawables.isNotEmpty()) {
+                    add(highlight = editable) {
+                        FloatingMenuRow(
+                            label = tr("canvas.hierarchy.maskMenuClipOthersHere", otherSelectedDrawables.size),
+                            onClick = { close(); viewModel.applyClipMask(otherSelectedDrawables, drawable.id.raw, replace = false, invert = false) },
+                            enabled = editable,
+                            icon = { IconClipMask(Modifier.size(12.dp), it) },
+                        )
+                    }
+                    add(highlight = editable) {
+                        FloatingMenuRow(
+                            label = tr("canvas.hierarchy.maskMenuInvertOthersHere", otherSelectedDrawables.size),
+                            onClick = { close(); viewModel.applyClipMask(otherSelectedDrawables, drawable.id.raw, replace = false, invert = true) },
+                            enabled = editable,
+                            icon = { IconInvertMask(Modifier.size(12.dp), it) },
+                        )
+                    }
+                }
+                val allSelectedDrawables = (otherSelectedDrawables + drawable.id.raw).distinct()
+                val anyMasked = allSelectedDrawables.any { id ->
+                    val d = preview.rig.puppet.drawables.firstOrNull { it.id.raw == id }
+                    d != null && preview.rig.authoredMasksOf(d).maskedBy.isNotEmpty()
+                }
+                if (anyMasked) {
+                    add(highlight = editable) {
+                        FloatingMenuRow(
+                            label = tr("canvas.hierarchy.maskMenuClearSelected", allSelectedDrawables.size),
+                            onClick = { close(); viewModel.clearClipMasks(allSelectedDrawables) },
+                            enabled = editable,
+                            icon = { IconClose(Modifier.size(10.dp), it) },
+                        )
+                    }
+                }
+            }
             section("hitArea.menuSection")
             hitAreaMenuRows(drawable, state, viewModel, editable, close) { highlight, content -> add(highlight, content = content) }
         }

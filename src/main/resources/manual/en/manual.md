@@ -1045,8 +1045,13 @@ The duplication is one history step you can undo.
 *> What is copied is the mesh structure, not its deformation: the target's keyforms migrate by vertex position; the source's keyforms are not copied.
 
 @@ clipping-mask | Clipping Mask
-A clipping mask makes an ArtMesh show only within the area of another ArtMesh, for example a pupil showing only inside the eye white. The commonly used masks are already set automatically when the model is generated: a pupil is masked by the eye white on the same side, and inner-mouth parts such as teeth and tongue are masked by the mouth.
-## Setting manually
+A clipping mask is a containment relationship that makes an ArtMesh show only within the area of one or more other ArtMeshes—for example, a pupil showing only inside the eye white. It is independent of the deformer hierarchy and draw order, and works across deformers. Common masks are set automatically when the model is generated: pupils are masked by the eye white on the same side, and inner-mouth parts such as teeth and tongue are masked by the mouth.
+## Viewing and setting in the hierarchy
+- **Drag and drop**: Drag one or more selected ArtMeshes onto another ArtMesh in the hierarchy tree to clip them to it; hold `Alt` while dropping to set an inverted mask directly. If the dragged mesh already has masks, a prompt lets you choose **Append** or **Replace**.
+- **Inline popover**: Click a row's clipping icon or mask badge to toggle inside/outside mode, add or remove masks, or jump to a mask source; click a mask source's count badge to view and manage all meshes masked by it.
+- **Context menu**: Right-click a mesh to manage its masks, or with multiple meshes selected, batch-clip the other selected meshes to the clicked mesh.
+- **Hierarchy view switcher**: Use the **Hierarchy View** button in the toolbar to switch between **Native Tree** (Glues and depth splits shown in a separate drawer below), **Hybrid Tree** (inline relation badges and right-side link curves), and **Compact Grouped** (smart grouping by masks, depth splits, and Glues without changing the underlying rig).
+## Setting in the Inspector
 1. Select the ArtMesh to be masked.
 2. In **Clip ID** in the **Inspector** specify the mask: type the ID directly (separate several with commas), click the list button **Select clipping mask from list**, or click the crosshair button **Quick link mask from canvas** and then click the mask art mesh on the canvas.
 One ArtMesh can be limited by several masks at once. For the opposite effect, see [[reversed-mask]].
@@ -1055,8 +1060,8 @@ One ArtMesh can be limited by several masks at once. For the opposite effect, se
 @@ reversed-mask | Reversed mask
 A reversed mask makes an ArtMesh show only outside the mask area, the opposite of a [[clipping-mask]].
 ## Setting
-1. Select an ArtMesh that already has a **Clip ID**.
-2. Tick **Inverted mask** in the **Inspector**.
+- `Alt + click` a row's clipping icon in the hierarchy tree to toggle between normal clipping and inverted mask in one step, hold `Alt` while dragging onto a mask, or switch in the inline mask popover or context menu.
+- Alternatively, select an ArtMesh that already has a **Clip ID** and tick **Inverted mask** in the **Inspector**.
 The change is recorded as one history step and can be undone.
 
 @@ sketch | Placement of Guide Image

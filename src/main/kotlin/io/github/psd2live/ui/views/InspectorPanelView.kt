@@ -11,6 +11,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -86,6 +87,7 @@ import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.OrgChild
 import io.github.psd2live.rig.model.PartId
 import kotlin.math.roundToInt
+import io.github.psd2live.ui.components.IconClose
 import io.github.psd2live.ui.theme.handCursor
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -545,14 +547,69 @@ private fun ArtMeshInspector(
             }
         }
 
+        if (drawable.maskedBy.isNotEmpty()) {
+            val nameById = remember(allDrawables) { allDrawables.toMap() }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(bottom = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                for (maskId in drawable.maskedBy) {
+                    val chipTint = if (drawable.invertMask) colors.warning else colors.accent
+                    Row(
+                        modifier = Modifier
+                            .background(chipTint.copy(alpha = 0.14f), RoundedCornerShape(3.dp))
+                            .padding(horizontal = 5.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = nameById[maskId.raw] ?: maskId.raw,
+                            style = typography.caption.copy(fontSize = 10.sp),
+                            color = chipTint,
+                            maxLines = 1,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(12.dp)
+                                .handCursor()
+                                .clickable { viewModel.removeClipMask(drawable.id.raw, maskId.raw) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            IconClose(Modifier.size(8.dp), chipTint)
+                        }
+                    }
+                }
+            }
+        }
+
         // 6. 反转蒙版 (Invert Mask)
         InspectorFormRow(label = tr("inspector.invertMask")) {
-            CompactCheckbox(
-                checked = drawable.invertMask,
-                onCheckedChange = { inverted ->
-                    viewModel.applyRigStaticNow("mesh", drawable.id.raw, "invert_mask" to JsonPrimitive(inverted))
-                },
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                CompactCheckbox(
+                    checked = drawable.invertMask,
+                    onCheckedChange = { inverted ->
+                        viewModel.applyRigStaticNow("mesh", drawable.id.raw, "invert_mask" to JsonPrimitive(inverted))
+                    },
+                )
+                Text(
+                    text = tr(
+                        if (drawable.maskedBy.isEmpty()) "inspector.invertMaskHintEmpty"
+                        else if (drawable.invertMask) "canvas.hierarchy.maskModeInvert"
+                        else "canvas.hierarchy.maskModeNormal",
+                    ),
+                    style = typography.caption.copy(fontSize = 10.sp),
+                    color = if (drawable.maskedBy.isNotEmpty() && drawable.invertMask) colors.warning else colors.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
 
         // 7. 绘制顺序 (Draw Order)
