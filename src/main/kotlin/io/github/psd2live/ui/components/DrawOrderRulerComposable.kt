@@ -11,7 +11,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -22,6 +24,7 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
@@ -63,6 +66,7 @@ import org.jetbrains.skia.Canvas as SkiaCanvas
 import org.jetbrains.skia.Paint as SkiaPaint
 import org.jetbrains.skia.PaintMode as SkiaPaintMode
 import org.jetbrains.skia.PathBuilder as SkiaPathBuilder
+import org.jetbrains.skia.RRect as SkiaRRect
 import org.jetbrains.skia.Rect as SkiaRect
 
 data class DrawableOrderEntry(
@@ -155,13 +159,17 @@ fun DrawOrderRuler(
 	onRequestSetOrder: ((targetId: String, name: String, currentOrder: Float, defaultOrder: Float, isOverridden: Boolean) -> Unit)? = null,
 ) {
 	val colors = LocalToolColors.current
+	val localDensity = LocalDensity.current
+	val densityPx = localDensity.density
 	val textMeasurer = rememberTextMeasurer()
 	val windowGpu = rememberWindowGpu()
 	val composited = windowGpu != null && windowGpu.composited.value
 	val holeViewId = remember { "~draworder@${drawOrderRulerHoleSeq.incrementAndGet()}" }
 
-	val padTop = 18f
-	val padBottom = 18f
+	val padTop = 14f * densityPx
+	val padBottom = 14f * densityPx
+	val hitThresholdPx = 8f * densityPx
+	val overlapPx = OVERLAP_DP * densityPx
 
 	val drawables = model?.rig?.puppet?.drawables.orEmpty()
 
@@ -283,8 +291,9 @@ fun DrawOrderRuler(
 		}
 		val best = closest ?: return null
 		val sel = selectedHit ?: return best to closestY
-		val marksLeft = rulerTrackX(live.rulerWidthPx) - rulerMarkLength(live.rulerWidthPx)
-		val onSelected = pos.x < marksLeft || selectedDist <= closestDist + OVERLAP_PX
+		val usable = (h - padTop - padBottom).coerceAtLeast(1f)
+		val metrics = computeRulerMetrics(live.rulerWidthPx, densityPx, usable / live.viewSpan.coerceAtLeast(0.01f))
+		val onSelected = pos.x < metrics.markStartX || selectedDist <= closestDist + overlapPx
 		return if (onSelected) sel to selectedY else best to closestY
 	}
 
@@ -297,7 +306,7 @@ fun DrawOrderRuler(
 			val item = list[i]
 			if (item === hit) continue
 			val y = orderToY(item.effectiveOrder, h)
-			if (abs(y - hitY) <= OVERLAP_PX) {
+			if (abs(y - hitY) <= overlapPx) {
 				others.add(toOrderEntry(item, h))
 			}
 		}
@@ -311,6 +320,7 @@ fun DrawOrderRuler(
 	val resources = remember { DrawOrderRulerSkiaResources() }
 	val rulerBgArgb = compositeOverArgb(colors.panelElevated.copy(alpha = 0.5f).toSkiaArgb(), colors.panelBackground.toSkiaArgb())
 	val accentArgb = colors.accent.toSkiaArgb()
+	val accentGuideArgb = colors.accent.copy(alpha = 0.55f).toSkiaArgb()
 	val accentOffscreenArgb = colors.accent.copy(alpha = 0.85f).toSkiaArgb()
 
 	fun computeNiceStep(raw: Float): Float {
@@ -333,57 +343,89 @@ fun DrawOrderRuler(
 	) {
 		val w = size.width
 		val h = size.height
-		val trackX = rulerTrackX(w)
-		val usable = (h - padTop - padBottom).coerceAtLeast(1f)
+		val d = density
+		val localPadTop = 14f * d
+		val localPadBottom = 14f * d
+		val usable = (h - localPadTop - localPadBottom).coerceAtLeast(1f)
 		val safeSpan = viewSpan.coerceAtLeast(0.01f)
 		val visibleMin = viewCenter - safeSpan * 0.5f
 		val visibleMax = viewCenter + safeSpan * 0.5f
-		fun localOrderToY(order: Float): Float = h - padBottom - ((order - visibleMin) / safeSpan) * usable
+		val pixelsPerUnit = usable / safeSpan
+		val metrics = computeRulerMetrics(w, d, pixelsPerUnit)
+		val trackX = metrics.trackX
+		fun localOrderToY(order: Float): Float = h - localPadBottom - ((order - visibleMin) / safeSpan) * usable
 
 		drawLine(
 			color = colors.divider,
-			start = Offset(trackX, padTop),
-			end = Offset(trackX, h - padBottom),
-			strokeWidth = 1f,
+			start = Offset(trackX, localPadTop),
+			end = Offset(trackX, h - localPadBottom),
+			strokeWidth = metrics.trackStrokePx,
 		)
 
-		val pixelsPerUnit = usable / safeSpan
-		val idealUnitStep = (46f / pixelsPerUnit).coerceAtLeast(0.01f)
+		val labelColor = colors.textMuted.copy(alpha = 0.78f)
+		val minLabelSpacingPx = maxOf(34f * d, metrics.targetLabelFontSp * fontScale * d * 2.8f)
+		val idealUnitStep = (minLabelSpacingPx / pixelsPerUnit).coerceAtLeast(0.01f)
 		val majorStep = computeNiceStep(idealUnitStep).coerceAtLeast(1f)
 		val minorStep = (majorStep / 2f).coerceAtLeast(0.5f)
 		val firstMinor = kotlin.math.floor(visibleMin / minorStep).toInt()
 		val lastMinor = kotlin.math.ceil(visibleMax / minorStep).toInt()
 
-		val majorColor = colors.borderHover.copy(alpha = 0.6f)
-		val minorColor = colors.border.copy(alpha = 0.35f)
-		val labelStyle = TextStyle(
-			fontSize = 7.5.sp,
-			fontFamily = FontFamily.Monospace,
-			fontWeight = FontWeight.Normal,
-			color = colors.textMuted.copy(alpha = 0.55f),
-		)
+		// Fit label font size to the widest visible major tick label so numbers never clip or overlap marks.
+		val fittedLabelStyle: TextStyle? = if (metrics.labelAvailableWidthPx > 0f) {
+			val sampleText = listOf(
+				kotlin.math.floor(visibleMin / majorStep).toInt() * majorStep,
+				kotlin.math.ceil(visibleMax / majorStep).toInt() * majorStep,
+			).maxByOrNull { order ->
+				(if (majorStep >= 1f) order.roundToInt().toString() else "%.1f".format(order)).length
+			}?.let { order ->
+				if (majorStep >= 1f) order.roundToInt().toString() else "%.1f".format(order)
+			} ?: "1000"
+
+			val baseStyle = TextStyle(
+				fontSize = metrics.targetLabelFontSp.sp,
+				fontFamily = FontFamily.Monospace,
+				fontWeight = FontWeight.Medium,
+				color = labelColor,
+			)
+			val baseMeasured = textMeasurer.measure(text = sampleText, style = baseStyle)
+			if (baseMeasured.size.width <= metrics.labelAvailableWidthPx) {
+				baseStyle
+			} else if (baseMeasured.size.width > 0) {
+				val scaledSp = (metrics.targetLabelFontSp * (metrics.labelAvailableWidthPx / baseMeasured.size.width.toFloat()))
+					.coerceIn(6.5f, metrics.targetLabelFontSp)
+				val fitted = baseStyle.copy(fontSize = scaledSp.sp)
+				val fittedMeasured = textMeasurer.measure(text = sampleText, style = fitted)
+				if (fittedMeasured.size.width <= metrics.labelAvailableWidthPx + 0.5f) fitted else null
+			} else {
+				null
+			}
+		} else {
+			null
+		}
+
+		val majorColor = colors.borderHover.copy(alpha = 0.65f)
+		val minorColor = colors.border.copy(alpha = 0.38f)
 
 		for (i in firstMinor..lastMinor) {
 			val order = i * minorStep
 			val y = localOrderToY(order)
-			if (y < padTop - 2f || y > h - padBottom + 2f) continue
+			if (y < localPadTop - 2f * d || y > h - localPadBottom + 2f * d) continue
 
 			val mod = order % majorStep
 			val isMajor = abs(mod) < (minorStep * 0.1f) || abs(mod - majorStep) < (minorStep * 0.1f) || abs(mod + majorStep) < (minorStep * 0.1f)
 
 			if (isMajor) {
-				val tickLen = minOf(5f, w * 0.25f)
 				drawLine(
 					color = majorColor,
-					start = Offset((trackX - tickLen).coerceAtLeast(0f), y),
+					start = Offset((trackX - metrics.majorTickLen).coerceAtLeast(metrics.markStartX), y),
 					end = Offset(trackX, y),
-					strokeWidth = 1f,
+					strokeWidth = metrics.majorTickStrokePx,
 				)
-				if (w >= 30f) {
+				if (fittedLabelStyle != null) {
 					val label = if (majorStep >= 1f) order.roundToInt().toString() else "%.1f".format(order)
-					val textResult = textMeasurer.measure(text = label, style = labelStyle)
-					val textX = trackX - 6f - textResult.size.width
-					if (textX >= 1f) {
+					val textResult = textMeasurer.measure(text = label, style = fittedLabelStyle)
+					val textX = (metrics.labelRightX - textResult.size.width).coerceAtLeast(metrics.leftPad)
+					if (textX + textResult.size.width <= metrics.labelRightX + 0.5f) {
 						drawText(
 							textLayoutResult = textResult,
 							topLeft = Offset(textX, y - textResult.size.height * 0.5f),
@@ -391,29 +433,28 @@ fun DrawOrderRuler(
 					}
 				}
 			} else {
-				val tickLen = minOf(2.5f, w * 0.15f)
 				drawLine(
 					color = minorColor,
-					start = Offset((trackX - tickLen).coerceAtLeast(0f), y),
+					start = Offset((trackX - metrics.minorTickLen).coerceAtLeast(metrics.markStartX), y),
 					end = Offset(trackX, y),
-					strokeWidth = 1f,
+					strokeWidth = metrics.minorTickStrokePx,
 				)
 			}
 		}
 
-		val markLen = rulerMarkLength(w)
-		val markStartX = (trackX - markLen).coerceAtLeast(0f)
-		val markEndX = minOf(w, trackX + 2f)
+		val markWidth = (metrics.markEndX - metrics.markStartX).coerceAtLeast(2f * d)
+		val markThickness = metrics.markThicknessPx
+		val markCorner = CornerRadius(markThickness * 0.5f, markThickness * 0.5f)
 		for (i in list.indices) {
 			val entry = list[i]
 			if (entry.isSelected) continue
 			val y = localOrderToY(entry.effectiveOrder)
-			if (y < padTop - 2f || y > h - padBottom + 2f) continue
-			drawLine(
+			if (y < localPadTop - 2f * d || y > h - localPadBottom + 2f * d) continue
+			drawRoundRect(
 				color = entry.markColor,
-				start = Offset(markStartX, y),
-				end = Offset(markEndX, y),
-				strokeWidth = 1.6f,
+				topLeft = Offset(metrics.markStartX, y - markThickness * 0.5f),
+				size = Size(markWidth, markThickness),
+				cornerRadius = markCorner,
 			)
 		}
 	}
@@ -453,26 +494,48 @@ fun DrawOrderRuler(
 		} else {
 			sel.effectiveOrder
 		}
+		val localPadTop = 14f * d
+		val localPadBottom = 14f * d
 		val safeSpan = span.coerceAtLeast(0.01f)
 		val visibleMin = center - safeSpan * 0.5f
 		val visibleMax = center + safeSpan * 0.5f
-		val usable = (h - padTop - padBottom).coerceAtLeast(1f)
-		val selY = h - padBottom - ((selOrder - visibleMin) / safeSpan) * usable
-		val trackX = rulerTrackX(w)
-		val isWithinViewport = selY in (padTop - 2f)..(h - padBottom + 2f)
+		val usable = (h - localPadTop - localPadBottom).coerceAtLeast(1f)
+		val selY = h - localPadBottom - ((selOrder - visibleMin) / safeSpan) * usable
+		val metrics = computeRulerMetrics(w, d, usable / safeSpan)
+		val trackX = metrics.trackX
+		val isWithinViewport = selY in (localPadTop - 2f * d)..(h - localPadBottom + 2f * d)
 
 		if (isWithinViewport) {
-			resources.strokePaint.color = accentArgb
-			resources.strokePaint.strokeWidth = 2.2f
-			canvas.drawLine(1f, selY, w - 1f, selY, resources.strokePaint)
+			// Subtle horizontal guide across the label zone so numbers remain legible,
+			// paired with a bold adaptive accent bar across the mark zone.
+			if (metrics.markStartX > metrics.leftPad) {
+				resources.strokePaint.color = accentGuideArgb
+				resources.strokePaint.strokeWidth = metrics.selectedLineStrokePx
+				canvas.drawLine(metrics.leftPad, selY, metrics.markStartX, selY, resources.strokePaint)
+			}
 
-			val thumbW = minOf(4f, w * 0.22f)
+			val selBarH = metrics.selectedBarThicknessPx
+			val selBarW = (metrics.markEndX - metrics.markStartX).coerceAtLeast(2f * d)
+			resources.fillPaint.color = accentArgb
+			canvas.drawRRect(
+				SkiaRRect.makeXYWH(
+					metrics.markStartX,
+					selY - selBarH * 0.5f,
+					selBarW,
+					selBarH,
+					selBarH * 0.5f,
+					selBarH * 0.5f,
+				),
+				resources.fillPaint,
+			)
+
+			val thumbW = ((4f + metrics.widthFactor * 2f) * d).coerceAtMost(w * 0.25f)
+			val thumbHalfH = (3.4f + metrics.widthFactor * 1.1f) * d
 			resources.arrowBuilder.reset()
 			resources.arrowBuilder.moveTo(w, selY)
-			resources.arrowBuilder.lineTo(w - thumbW, selY - 3.5f)
-			resources.arrowBuilder.lineTo(w - thumbW, selY + 3.5f)
+			resources.arrowBuilder.lineTo(w - thumbW, selY - thumbHalfH)
+			resources.arrowBuilder.lineTo(w - thumbW, selY + thumbHalfH)
 			resources.arrowBuilder.closePath()
-			resources.fillPaint.color = accentArgb
 			val arrowPath = resources.arrowBuilder.detach()
 			try {
 				canvas.drawPath(arrowPath, resources.fillPaint)
@@ -480,18 +543,20 @@ fun DrawOrderRuler(
 				arrowPath.close()
 			}
 
-			if (w >= 20f) {
-				canvas.drawCircle(3f, selY, 2f, resources.fillPaint)
+			if (w / d >= 22f) {
+				val dotR = (1.6f + metrics.widthFactor * 0.7f) * d
+				canvas.drawCircle(metrics.leftPad + dotR * 0.5f, selY, dotR, resources.fillPaint)
 			}
 		} else {
 			val isAbove = selOrder > visibleMax
-			val arrowY = if (isAbove) padTop + 2f else h - padBottom - 2f
+			val arrowY = if (isAbove) localPadTop + 2f * d else h - localPadBottom - 2f * d
 			val arrowDir = if (isAbove) -1f else 1f
-			val arrowW = minOf(4f, trackX)
+			val arrowW = ((4f + metrics.widthFactor * 1.5f) * d).coerceAtMost(trackX)
+			val arrowH = (3.5f + metrics.widthFactor * 1.0f) * d
 			resources.arrowBuilder.reset()
 			resources.arrowBuilder.moveTo(trackX, arrowY)
-			resources.arrowBuilder.lineTo((trackX - arrowW).coerceAtLeast(0f), arrowY - 3.5f * arrowDir)
-			resources.arrowBuilder.lineTo(minOf(w, trackX + 1f), arrowY - 3.5f * arrowDir)
+			resources.arrowBuilder.lineTo((trackX - arrowW).coerceAtLeast(0f), arrowY - arrowH * arrowDir)
+			resources.arrowBuilder.lineTo(minOf(w, trackX + 1.5f * d), arrowY - arrowH * arrowDir)
 			resources.arrowBuilder.closePath()
 			resources.fillPaint.color = accentOffscreenArgb
 			val offscreenPath = resources.arrowBuilder.detach()
@@ -550,7 +615,7 @@ fun DrawOrderRuler(
 					val isDoubleClick = (now - live.lastClickTime) < 350L
 					live.lastClickTime = now
 
-					val picked = pickBaseEntry(pos, 8f)
+					val picked = pickBaseEntry(pos, hitThresholdPx)
 					val hit = picked?.first
 					val targetBase = hit ?: selectedBaseNow
 
@@ -619,7 +684,7 @@ fun DrawOrderRuler(
 						requestRulerRedraw()
 					}
 				} else if (!change.pressed) {
-					val picked = pickBaseEntry(pos, 8f)
+					val picked = pickBaseEntry(pos, hitThresholdPx)
 					val nextCursor = if (picked != null) 1 else 0
 					if (cursorMode != nextCursor) cursorMode = nextCursor
 					val currentCard = hoveredCard
@@ -647,7 +712,7 @@ fun DrawOrderRuler(
 					live.activeDragTargetId = null
 					live.activeDragOrder = Float.NaN
 					live.activeDragMoved = false
-					val nextCursor = if (pickBaseEntry(pos, 8f) != null) 1 else 0
+					val nextCursor = if (pickBaseEntry(pos, hitThresholdPx) != null) 1 else 0
 					if (cursorMode != nextCursor) cursorMode = nextCursor
 					if (shouldCommit && targetId != null) {
 						viewModel.beginEditorField("layer.draw_order.ruler")
@@ -659,10 +724,10 @@ fun DrawOrderRuler(
 					val press = live.rightPressPos
 					live.isRightDragging = false
 					live.rightPressPos = null
-					val nextCursor = if (pickBaseEntry(pos, 8f) != null) 1 else 0
+					val nextCursor = if (pickBaseEntry(pos, hitThresholdPx) != null) 1 else 0
 					if (cursorMode != nextCursor) cursorMode = nextCursor
-					if (press != null && (pos - press).getDistance() < 5f) {
-						val target = pickBaseEntry(pos, 12f)?.first ?: selectedBaseNow
+					if (press != null && (pos - press).getDistance() < 5f * densityPx) {
+						val target = pickBaseEntry(pos, 12f * densityPx)?.first ?: selectedBaseNow
 						if (target != null) {
 							onRequestSetOrderNow?.invoke(
 								target.layerId,
@@ -710,12 +775,85 @@ fun DrawOrderRuler(
 	}
 }
 
-private const val OVERLAP_PX = 2f
+private const val OVERLAP_DP = 2f
 private const val HOVER_CARD_MAX_CELLS = 16
 
-private fun rulerTrackX(width: Float): Float = (width - 4f).coerceAtLeast(3f)
+private data class RulerMetrics(
+	val trackX: Float,
+	val leftPad: Float,
+	val markStartX: Float,
+	val markEndX: Float,
+	val majorTickLen: Float,
+	val minorTickLen: Float,
+	val trackStrokePx: Float,
+	val majorTickStrokePx: Float,
+	val minorTickStrokePx: Float,
+	val markThicknessPx: Float,
+	val selectedBarThicknessPx: Float,
+	val selectedLineStrokePx: Float,
+	val labelRightX: Float,
+	val labelAvailableWidthPx: Float,
+	val targetLabelFontSp: Float,
+	val widthFactor: Float,
+)
 
-private fun rulerMarkLength(width: Float): Float = (width * 0.45f).coerceIn(4f, 12f)
+private fun computeRulerMetrics(widthPx: Float, density: Float, pixelsPerUnit: Float): RulerMetrics {
+	val d = density.coerceAtLeast(0.5f)
+	val wDp = widthPx / d
+	val widthFactor = ((wDp - 20f) / 60f).coerceIn(0f, 1f)
+	val ppuDp = (pixelsPerUnit / d).coerceAtLeast(0f)
+	val zoomFactor = ((ppuDp - 1.5f) / 24f).coerceIn(0f, 1f)
+
+	val trackRightInset = (3.5f * d).coerceAtMost(widthPx * 0.22f)
+	val trackX = (widthPx - trackRightInset).coerceAtLeast(2f * d)
+	val leftPad = (2.5f * d).coerceAtMost(widthPx * 0.12f)
+	val markEndX = minOf(widthPx - 1f * d, trackX + 1.5f * d).coerceAtLeast(trackX)
+	val targetLabelFontSp = 7.2f + ((wDp - 32f) / 52f).coerceIn(0f, 1f) * 3.3f
+
+	val markStartX: Float
+	val labelRightX: Float
+	val labelAvailableWidthPx: Float
+	if (wDp < 30f) {
+		markStartX = leftPad
+		labelRightX = leftPad
+		labelAvailableWidthPx = 0f
+	} else {
+		val labelGap = (3.5f + widthFactor * 2f) * d
+		val usableW = (trackX - leftPad - labelGap).coerceAtLeast(4f * d)
+		val markFrac = 0.34f + widthFactor * 0.14f
+		val markLen = (usableW * markFrac).coerceIn(6f * d, 44f * d)
+		markStartX = (trackX - markLen).coerceAtLeast(leftPad)
+		labelRightX = (markStartX - labelGap).coerceAtLeast(leftPad)
+		labelAvailableWidthPx = (labelRightX - leftPad).coerceAtLeast(0f)
+	}
+
+	val markZoneWidth = (trackX - markStartX).coerceAtLeast(3f * d)
+	val majorTickLen = (markZoneWidth * 0.72f).coerceIn(3.5f * d, 14f * d)
+	val minorTickLen = (majorTickLen * 0.5f).coerceAtLeast(2f * d)
+
+	val markThicknessPx = (1.4f + zoomFactor * 1.6f + widthFactor * 0.9f) * d
+	val selectedBarThicknessPx = (markThicknessPx + 0.9f * d).coerceIn(2.0f * d, 4.8f * d)
+	val selectedLineStrokePx = (1.3f + zoomFactor * 0.5f + widthFactor * 0.45f) * d
+
+	return RulerMetrics(
+		trackX = trackX,
+		leftPad = leftPad,
+		markStartX = markStartX,
+		markEndX = markEndX,
+		majorTickLen = majorTickLen,
+		minorTickLen = minorTickLen,
+		trackStrokePx = (1.0f + widthFactor * 0.35f) * d,
+		majorTickStrokePx = (1.0f + widthFactor * 0.35f) * d,
+		minorTickStrokePx = (0.75f + widthFactor * 0.25f) * d,
+		markThicknessPx = markThicknessPx,
+		selectedBarThicknessPx = selectedBarThicknessPx,
+		selectedLineStrokePx = selectedLineStrokePx,
+		labelRightX = labelRightX,
+		labelAvailableWidthPx = labelAvailableWidthPx,
+		targetLabelFontSp = targetLabelFontSp,
+		widthFactor = widthFactor,
+	)
+}
 
 @Composable
 private fun DrawOrderHoverCard(model: RigPreviewModel, group: List<DrawableOrderEntry>) {

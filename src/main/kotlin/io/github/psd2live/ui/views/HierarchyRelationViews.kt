@@ -29,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -738,6 +739,7 @@ internal fun HierarchyRelationGutter(
 		modifier = modifier
 			.width(38.dp)
 			.fillMaxHeight()
+			.clipToBounds()
 			.then(if (hoveredIndex >= 0) Modifier.handCursor() else Modifier)
 			.onPointerEvent(PointerEventType.Move) { event ->
 				val pos = event.changes.firstOrNull()?.position ?: return@onPointerEvent
@@ -780,6 +782,8 @@ internal fun HierarchyRelationGutter(
 
 		val edges = mutableListOf<GutterEdge>()
 
+		val offscreenMargin = 8.dp.toPx()
+
 		fun collect(
 			fromId: String,
 			toId: String,
@@ -793,8 +797,8 @@ internal fun HierarchyRelationGutter(
 			dashed: Boolean,
 			arrowToY2: Boolean,
 		) {
-			if (y1 < -20f && y2 < -20f) return
-			if (y1 > size.height + 20f && y2 > size.height + 20f) return
+			if (y1 < -offscreenMargin && y2 < -offscreenMargin) return
+			if (y1 > size.height + offscreenMargin && y2 > size.height + offscreenMargin) return
 			edges += GutterEdge(fromId, toId, kind, inverted, pairCount, active, y1, y2, color, dashed, arrowToY2)
 		}
 
@@ -841,10 +845,11 @@ internal fun HierarchyRelationGutter(
 		val arrowLen = 5.dp.toPx()
 		val arrowHalfH = 2.6.dp.toPx()
 
-		// Assign lanes first, then draw inactive edges underneath active/hovered edges
+		// Assign lanes first using visible-viewport span so offscreen-only overlaps don't crowd visible edges,
+		// then draw inactive edges underneath active/hovered edges
 		val assigned = edges.mapIndexed { idx, edge ->
-			val lo = minOf(edge.yFrom, edge.yTo) - 2.dp.toPx()
-			val hi = maxOf(edge.yFrom, edge.yTo) + 2.dp.toPx()
+			val lo = minOf(edge.yFrom, edge.yTo).coerceIn(0f, size.height) - 2.dp.toPx()
+			val hi = maxOf(edge.yFrom, edge.yTo).coerceIn(0f, size.height) + 2.dp.toPx()
 			var laneIdx = laneRanges.indexOfFirst { ranges -> ranges.none { (a, b) -> lo <= b && hi >= a } }
 			if (laneIdx < 0) {
 				laneIdx = laneRanges.size
