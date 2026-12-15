@@ -1,3 +1,12 @@
+## v3.14.1 · 2026-12-15
+
+### Fixes & Improvements
+
+- **Major Edit-Mode Canvas Rendering & Interaction Speedup.** Decoupled base artwork passes from the 4x MSAA overlay layer and added native nested layer-group and 8-bit mask FBO compositing in the OpenGL canvas renderer so grouped/clipped rigs stay on GPU compositing instead of falling back to software rendering. Removed redundant Compose recompositions during hover, pan, zoom, and parameter scrubbing, and added intra-frame hover/drag coalescing, mesh boundary caching, See-Through drawable reuse, and incremental deform evaluation for smooth dragging on complex rigs.
+- **Faster Cold Project Open/Save & Texture Pipeline.** Accelerated v3 `.psd2live` open and save I/O with lock-free ZIP index reads, streaming PNG decoding and SHA-256 verification, zero-copy `transferTo` saves, and memory-bounded parallel frame compression; parallelized raster resampling, alpha premultiplication, and atlas compositing while offloading heavy image conversions off the UI thread; fixed a workspace conflict race when opening projects with embedded plugins and added a decoding indicator in the image lightbox.
+- **Smoother Cubism Preview Loads, Bounded Modifier Evaluation & UI Polish.** Offloaded Cubism preview model preparation off the UI thread with chunked RGBA texture uploads, suspended GPU frame waiting cleanly when windows are hidden or disposed, switched modifier wave evaluation to a bounded worker pool with synchronized memo caches, and fixed hierarchy relationship arrow clipping and adaptive draw-order ruler layout across zoom levels.
+- **Broadened Device Startup Compatibility & Crash Auto-Recovery.** Switched packaged desktop JVM defaults from ZGC to universal G1GC (fixing pre-launch VM aborts on older Windows 10/LTSC builds, hooked memory APIs, and 64 GB+ Linux hosts hitting `vm.max_map_count` limits); added progressive graphics startup crash recovery that automatically degrades from 4x MSAA to safe single-sampled rendering and full software rendering after an interrupted GPU driver init; hardened `< OpenGL 3.3` capability checks, `noexec` `/tmp` native extraction fallbacks, wide-char Unicode Windows paths in `live2d_renderer.dll`, and `MACOSX_DEPLOYMENT_TARGET=13.0` for macOS Ventura/Sonoma.
+
 ## v3.14.0 · 2026-12-14
 
 ### New Features
