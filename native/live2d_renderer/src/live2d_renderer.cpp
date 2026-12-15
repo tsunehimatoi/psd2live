@@ -69,9 +69,9 @@ static std::string GetCurrentDllDirectory()
                 int utf8Len = WideCharToMultiByte(CP_UTF8, 0, widePath.data(), static_cast<int>(widePath.size()), nullptr, 0, nullptr, nullptr);
                 if (utf8Len > 0)
                 {
-                    std::string utf8Path(static_cast<size_t>(utf8Len), '\0');
-                    WideCharToMultiByte(CP_UTF8, 0, widePath.data(), static_cast<int>(widePath.size()), utf8Path.data(), utf8Len, nullptr, nullptr);
-                    return utf8Path;
+                    std::vector<char> utf8Buf(static_cast<size_t>(utf8Len));
+                    WideCharToMultiByte(CP_UTF8, 0, widePath.data(), static_cast<int>(widePath.size()), utf8Buf.data(), utf8Len, nullptr, nullptr);
+                    return std::string(utf8Buf.data(), static_cast<size_t>(utf8Len));
                 }
             }
         }
