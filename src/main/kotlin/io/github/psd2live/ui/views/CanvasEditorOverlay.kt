@@ -138,7 +138,7 @@ internal fun BoxScope.CanvasEditorOverlay(
     placementOriginState: androidx.compose.runtime.State<Offset> = androidx.compose.runtime.rememberUpdatedState(placementOrigin),
     liveVersion: () -> Long = {
         ((editor.viewModel.parameterScrubVersion * 31L + editor.viewModel.livePoseVersion) * 31L +
-            editor.liveDrawVersion) * 31L +
+            editor.overlayDrawVersion) * 31L +
             editor.simObstacleTool.liveVersion * 31L + editor.simTextureDirectionTool.liveVersion
     },
     observeFallback: () -> Unit = { editor.observeLiveDrawFallback() },
@@ -1244,14 +1244,14 @@ internal fun BoxScope.CanvasEditorOverlay(
                         val pos = it.changes.first().position
                         if (live.weightPointer != pos) {
                             live.weightPointer = pos
-                            editor.notifyLiveDraw()
+                            editor.notifyOverlayDraw()
                         }
                     }
                 }
                 .onPointerEvent(PointerEventType.Exit) {
                     if (live.weightPointer != null) {
                         live.weightPointer = null
-                        editor.notifyLiveDraw()
+                        editor.notifyOverlayDraw()
                     }
                 }
                 .onPointerEvent(PointerEventType.Press) { event ->
@@ -1300,7 +1300,7 @@ internal fun BoxScope.CanvasEditorOverlay(
                                     }
                                 }
                             }
-                            editor.notifyLiveDraw()
+                            editor.notifyOverlayDraw()
                         },
                         onDragEnd = {
                             val vp = liveViewport()
@@ -1321,12 +1321,12 @@ internal fun BoxScope.CanvasEditorOverlay(
                             } }
                             live.draggedJoint = null; live.draggedHandle = null; live.movingBones = false; live.weightStrokeActive = false; live.moveBefore = null; live.boxStart = null; live.boxEnd = null; finishCreation(vp)
                             editor.endSkeletonGesture(true)
-                            editor.notifyLiveDraw()
+                            editor.notifyOverlayDraw()
                         },
                         onDragCancel = {
                             editor.endSkeletonGesture(false)
                             live.draggedJoint = null; live.draggedHandle = null; live.movingBones = false; live.weightStrokeActive = false; live.moveBefore = null; live.boxStart = null; live.boxEnd = null; clearCreation()
-                            editor.notifyLiveDraw()
+                            editor.notifyOverlayDraw()
                         },
                     ) { change, amount ->
                         val vp = liveViewport()
@@ -1339,21 +1339,21 @@ internal fun BoxScope.CanvasEditorOverlay(
                                 val steps = kotlin.math.ceil(amount.getDistance() / spacing).toInt().coerceIn(1, 64)
                                 for (step in 1..steps) editor.paintSkeletonWeights(change.position - amount * (1f - step.toFloat() / steps), vp)
                             }
-                            editor.notifyLiveDraw()
+                            editor.notifyOverlayDraw()
                             change.consume()
                         } else if (live.draggedHandle != null) {
                             dragHandle(vp, live.draggedHandle!!, change.position)
                             change.consume()
                         } else if (live.creationHead != null) {
                             live.creationTail = change.position
-                            editor.notifyLiveDraw()
+                            editor.notifyOverlayDraw()
                             change.consume()
                         } else if (live.movingBones) {
                             editor.transformSelectedBones(dx = (amount.x / vp.scale).toFloat(), dy = (amount.y / vp.scale).toFloat())
                             change.consume()
                         } else if (live.boxStart != null) {
                             live.boxEnd = change.position
-                            editor.notifyLiveDraw()
+                            editor.notifyOverlayDraw()
                             change.consume()
                         } else live.draggedJoint?.let { (id, end) ->
                             editor.moveBoneJoint(id, end, vp.canvasX(change.position.x), vp.canvasY(change.position.y))
@@ -3074,7 +3074,7 @@ internal fun SkeletonPoseLayer(
     placementOriginState: androidx.compose.runtime.State<Offset> = androidx.compose.runtime.rememberUpdatedState(Offset.Zero),
     liveVersion: () -> Long = {
         ((editor.viewModel.parameterScrubVersion * 31L + editor.viewModel.livePoseVersion) * 31L +
-            editor.liveDrawVersion) * 31L +
+            editor.overlayDrawVersion) * 31L +
             editor.simObstacleTool.liveVersion * 31L + editor.simTextureDirectionTool.liveVersion
     },
     observeFallback: () -> Unit = { editor.observeLiveDrawFallback() },

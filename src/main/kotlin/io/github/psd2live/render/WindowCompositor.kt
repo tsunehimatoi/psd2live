@@ -39,6 +39,10 @@ class CompositedView(
 	 */
 	val layer: String? = null,
 	val stale: () -> Boolean = { true },
+	/** Optional pre-pass that updates cached recordings if stale and returns true when content changed. */
+	val prepare: (() -> Boolean)? = null,
+	/** True when the prepared view has zero draw operations and can be skipped without rasterizing an MSAA layer. */
+	val isEmpty: () -> Boolean = { false },
 	/** Draws the view at the origin on [canvas] with [frame], the view's latest texture (null before its first). */
 	val paint: (canvas: Canvas, frame: GpuFrame?) -> Unit,
 )
@@ -93,6 +97,12 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 
 	private class Layer(val surface: Surface, val width: Int, val height: Int) {
 		var image: Image? = null
+		var memberKeys: List<String> = emptyList()
+		fun invalidateImage() {
+			image?.close()
+			image = null
+			memberKeys = emptyList()
+		}
 		fun close() { image?.close(); surface.close() }
 	}
 
@@ -280,9 +290,10 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 			canvas.translate(dx + view.left, dy + view.top)
 			canvas.clipRect(Rect.makeWH(view.width, view.height))
 			try {
-				val image = layer?.let { layerImage(it, shown.subList(i, end), skia) }
-				if (image != null) canvas.drawImage(image, 0f, 0f)
-				else for (k in i until end) shown[k].value.paint(canvas, gpu.resources.frame(shown[k].key))
+				val paintedLayer = layer != null && paintLayer(layer, shown.subList(i, end), canvas, skia)
+				if (!paintedLayer) {
+					for (k in i until end) shown[k].value.paint(canvas, gpu.resources.frame(shown[k].key))
+				}
 			} finally {
 				canvas.restore()
 			}
@@ -335,19 +346,46 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 		runCatching { recorder.close() }
 	}
 
-	/** The [members] of a layer painted into its texture, again when one is stale; null without such a texture. */
-	private fun layerImage(name: String, members: List<Map.Entry<String, CompositedView>>, skia: DirectContext): Image? {
+	private fun sameMemberKeys(cached: List<String>, members: List<Map.Entry<String, CompositedView>>): Boolean {
+		if (cached.size != members.size) return false
+		for (idx in cached.indices) if (cached[idx] != members[idx].key) return false
+		return true
+	}
+
+	/**
+	 * Paints [members] of a shared multisampled [name] layer onto [canvas], re-rasterizing only when a member changed
+	 * or membership changed, and skipping the MSAA clear/resolve pass completely when all members recorded zero draw ops.
+	 * Returns false only when no GPU render target could be allocated (so the caller falls back to direct painting).
+	 */
+	private fun paintLayer(
+		name: String,
+		members: List<Map.Entry<String, CompositedView>>,
+		canvas: Canvas,
+		skia: DirectContext,
+	): Boolean {
+		var anyChanged = false
+		var hasNonEmpty = false
+		for ((_, view) in members) {
+			val prep = view.prepare
+			val changed = if (prep != null) prep() else view.stale()
+			if (changed) anyChanged = true
+			if (!view.isEmpty()) hasNonEmpty = true
+		}
+		if (!hasNonEmpty) {
+			layers[name]?.invalidateImage()
+			return true
+		}
 		val first = members.first().value
 		val w = kotlin.math.ceil(first.width).toInt().coerceAtLeast(1)
 		val h = kotlin.math.ceil(first.height).toInt().coerceAtLeast(1)
 		var layer = layers[name]
-		var redraw = layer?.image == null || members.any { it.value.stale() }
+		var redraw = layer?.image == null || anyChanged || !sameMemberKeys(layer.memberKeys, members)
 		if (layer == null || layer.width != w || layer.height != h) {
 			layers.remove(name)?.close()
 			val info = ImageInfo(w, h, ColorType.RGBA_8888, ColorAlphaType.PREMUL, ColorSpace.sRGB)
 			val props = SurfaceProps(pixelGeometry)
 			val surface = MultisampledWindow.target(skia, info, props)
-				?: runCatching { Surface.makeRenderTarget(skia, false, info, 0, props) }.getOrNull() ?: return null
+				?: runCatching { Surface.makeRenderTarget(skia, false, info, 0, props) }.getOrNull() ?: return false
 			layer = Layer(surface, w, h).also { layers[name] = it }
 			redraw = true
 		}
@@ -356,10 +394,14 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 			val target = layer.surface
 			target.notifyContentWillChange(org.jetbrains.skia.ContentChangeMode.DISCARD)
 			target.canvas.clear(0)
-			for ((viewId, view) in members) view.paint(target.canvas, gpu.resources.frame(viewId))
+			for ((viewId, view) in members) {
+				if (!view.isEmpty()) view.paint(target.canvas, gpu.resources.frame(viewId))
+			}
 			layer.image = target.makeImageSnapshot()
+			layer.memberKeys = members.map { it.key }
 		}
-		return layer.image
+		layer.image?.let { canvas.drawImage(it, 0f, 0f) }
+		return true
 	}
 
 	companion object {

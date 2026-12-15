@@ -151,8 +151,17 @@ internal class CompositedDraw(
 			val direction = layoutDirection
 			val holeSize = size
 			shown = true
-			val view = CompositedView(at.x, at.y, holeSize.width, holeSize.height, order, layer,
-				stale = { stale.get() || picture == null || liveVersion.value?.let { it() != lastLiveVersion } == true }) { target, _ ->
+			val view = CompositedView(
+				left = at.x,
+				top = at.y,
+				width = holeSize.width,
+				height = holeSize.height,
+				order = order,
+				layer = layer,
+				stale = { isStale() },
+				prepare = { prepare(drawDensity, direction, holeSize) },
+				isEmpty = { picture?.approximateOpCount == 0 },
+			) { target, _ ->
 				paint(target, drawDensity, direction, holeSize)
 			}
 			cachedView = view
@@ -166,30 +175,41 @@ internal class CompositedDraw(
 		}
 	}
 
-	internal fun paint(target: org.jetbrains.skia.Canvas, density: Density, direction: LayoutDirection, size: Size) {
-		if (disposed || gpu?.valid() == false || size.width <= 0f || size.height <= 0f) return
+	private fun isStale(): Boolean =
+		stale.get() || picture == null || liveVersion.value?.let { it() != lastLiveVersion } == true
+
+	internal fun prepare(density: Density, direction: LayoutDirection, size: Size): Boolean {
+		if (disposed || gpu?.valid() == false || size.width <= 0f || size.height <= 0f) return false
 		val versionProvider = liveVersion.value
 		val currentVersion = versionProvider?.invoke() ?: Long.MIN_VALUE
-		if (stale.getAndSet(false) || picture == null || (versionProvider != null && currentVersion != lastLiveVersion)) {
-			val recording = recorder.beginRecording(Rect.makeWH(size.width, size.height))
-			var succeeded = false
-			try {
-				observer.observeReads(this, onChanged) {
-					drawScope.draw(density, direction, recording.asComposeCanvas(), size) { draw.value(this) }
-				}
-				succeeded = true
-			} finally {
-				val finished = recorder.finishRecordingAsPicture()
-				if (succeeded) {
-					lastLiveVersion = currentVersion
-					picture?.close()
-					picture = finished
-				} else {
-					finished.close()
-					stale.set(true)
-				}
+		if (!stale.getAndSet(false) && picture != null && (versionProvider == null || currentVersion == lastLiveVersion)) {
+			return false
+		}
+		val recording = recorder.beginRecording(Rect.makeWH(size.width, size.height))
+		var succeeded = false
+		try {
+			observer.observeReads(this, onChanged) {
+				drawScope.draw(density, direction, recording.asComposeCanvas(), size) { draw.value(this) }
+			}
+			succeeded = true
+		} finally {
+			val finished = recorder.finishRecordingAsPicture()
+			if (succeeded) {
+				lastLiveVersion = currentVersion
+				picture?.close()
+				picture = finished
+			} else {
+				finished.close()
+				stale.set(true)
 			}
 		}
-		picture?.let(target::drawPicture)
+		return succeeded
+	}
+
+	internal fun paint(target: org.jetbrains.skia.Canvas, density: Density, direction: LayoutDirection, size: Size) {
+		if (disposed || gpu?.valid() == false || size.width <= 0f || size.height <= 0f) return
+		prepare(density, direction, size)
+		val recorded = picture ?: return
+		if (recorded.approximateOpCount > 0) target.drawPicture(recorded)
 	}
 }

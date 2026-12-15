@@ -502,7 +502,7 @@ fun CanvasViewportComposable(
 				viewModel.parameterScrubVersion,
 				viewModel.livePoseVersion,
 				viewModel.liveHoverVersion(),
-				if (mode == CanvasMode.EDIT) editor.liveDrawVersion else 0L,
+				if (mode == CanvasMode.EDIT) editor.artDrawVersion else 0L,
 			)
 		}
 	}
@@ -514,7 +514,7 @@ fun CanvasViewportComposable(
 				viewModel.livePoseVersion,
 				if (mode == CanvasMode.EDIT) {
 					combineLiveVersions(
-						editor.liveDrawVersion,
+						editor.overlayDrawVersion,
 						editor.simObstacleTool.liveVersion,
 						editor.simTextureDirectionTool.liveVersion,
 					)
@@ -1699,7 +1699,7 @@ fun CanvasViewportComposable(
 		// a dragged point then records this canvas and its overlay again, not the whole window.
 		if (mode == CanvasMode.EDIT && previewModel != null) {
 			CompositedCanvas(Modifier.fillMaxSize(), previewGpu, "$gpuKey/reference-background", editComposited, canvasOriginState,
-				order = -1, layer = gpuKey, liveVersion = cameraLiveVersion) {
+				order = -2, layer = null, liveVersion = cameraLiveVersion) {
 				if (!editComposited) observeLiveFallback()
 				when (background.kind) {
 					// One cached texture fill replaces thousands of per-frame checkerboard draw calls.
@@ -1715,7 +1715,7 @@ fun CanvasViewportComposable(
 			}
 		}
 		CompositedCanvas(Modifier.fillMaxSize(), previewGpu, "$gpuKey/art", editComposited, canvasOriginState,
-			clear = mode != CanvasMode.EDIT, layer = gpuKey,
+			order = -1, clear = mode != CanvasMode.EDIT || previewModel == null, layer = null,
 			liveVersion = if (mode == CanvasMode.EDIT) artLiveVersion else null) {
 			// Same placement read as the mesh overlay, so both pictures invalidate together.
 			canvasOrigin.x

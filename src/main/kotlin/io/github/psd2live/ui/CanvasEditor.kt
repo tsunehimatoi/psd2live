@@ -464,11 +464,21 @@ internal class CanvasEditor(
 		private set
 
     /**
-     * Monotonic version counter bumped on every live visual edit (drag preview, cursor, marquee, hover,
-     * skeleton edit) so [CompositedCanvas] redraws without invalidating Compose composition.
+     * Monotonic version counter bumped only when live artwork/puppet/hover-tint visuals change
+     * (e.g. [preview], [gesturePuppet], [hoveredLayerId], [hoveredDeformerId]), keeping cursor/overlay-only
+     * motion from re-recording the artwork pass.
      */
-    @Volatile var liveDrawVersion: Long = 0L
+    @Volatile var artDrawVersion: Long = 0L
         private set
+
+    /**
+     * Monotonic version counter bumped on every live overlay or artwork visual change (cursor, marquee,
+     * transform box drag bounds/angle, skeleton handles, plus every [artDrawVersion] bump).
+     */
+    @Volatile var overlayDrawVersion: Long = 0L
+        private set
+
+    val liveDrawVersion: Long get() = overlayDrawVersion
 
     /** True while the owning canvas viewport is actively rendering through [CompositedCanvas] on the GPU. */
     @Volatile internal var canvasComposited: Boolean = false
@@ -478,14 +488,26 @@ internal class CanvasEditor(
     /** Observed inside non-composited fallback draws so software/headless rendering tracks live edits. */
     internal fun observeLiveDrawFallback(): Int = liveDrawFallbackTick.intValue
 
-    internal fun notifyLiveDraw() {
-        liveDrawVersion++
+    private fun requestLiveRedraw() {
         if (canvasComposited && io.github.psd2live.render.SkiaGpu.hasActiveCompositor()) {
             io.github.psd2live.render.SkiaGpu.requestAllRedraws()
         } else {
             liveDrawFallbackTick.intValue++
         }
     }
+
+    internal fun notifyArtDraw() {
+        artDrawVersion++
+        overlayDrawVersion++
+        requestLiveRedraw()
+    }
+
+    internal fun notifyOverlayDraw() {
+        overlayDrawVersion++
+        requestLiveRedraw()
+    }
+
+    internal fun notifyLiveDraw() = notifyArtDraw()
 
     private var skeletonEditing by mutableStateOf(false)
     internal var skeletonGestureActive by mutableStateOf(false)
@@ -500,7 +522,7 @@ internal class CanvasEditor(
             if (gestureSpecBacking !== value) {
                 gestureSpecBacking = value
                 skeletonGestureSpecChannel.trySend(value)
-                notifyLiveDraw()
+                notifyOverlayDraw()
             }
         }
     @Volatile private var gesturePuppetBacking: PuppetModel? = null
@@ -509,7 +531,7 @@ internal class CanvasEditor(
         set(value) {
             if (gesturePuppetBacking !== value) {
                 gesturePuppetBacking = value
-                notifyLiveDraw()
+                notifyArtDraw()
             }
         }
     private var skeletonGestureState: String? = null
@@ -1132,7 +1154,7 @@ internal class CanvasEditor(
         var changed = false
         if (hoveredLayerId != layerId) { hoveredLayerId = layerId; changed = true }
         if (hoveredDeformerId != deformerId) { hoveredDeformerId = deformerId; changed = true }
-        if (changed) notifyLiveDraw()
+        if (changed) notifyArtDraw()
     }
     var viewport: CanvasViewport? = null
     var tool by mutableStateOf(CanvasTool.SELECT)
@@ -1663,7 +1685,7 @@ internal class CanvasEditor(
         set(value) {
             if (cursorBacking != value) {
                 cursorBacking = value
-                notifyLiveDraw()
+                notifyOverlayDraw()
             }
         }
     @Volatile private var marqueeBacking: List<Offset> = emptyList()
@@ -1676,7 +1698,7 @@ internal class CanvasEditor(
                 marqueeBacking = value
                 val nonEmpty = value.isNotEmpty()
                 if (hasMarquee != nonEmpty) hasMarquee = nonEmpty
-                notifyLiveDraw()
+                notifyOverlayDraw()
             }
         }
     @Volatile private var previewModelState: PuppetModel? = null
@@ -1691,7 +1713,7 @@ internal class CanvasEditor(
             val next = value?.let { io.github.psd2live.core.SeeThroughLayers.refresh(it, state.previewModel) }
             if (previewModelState !== next) {
                 previewModelState = next
-                notifyLiveDraw()
+                notifyArtDraw()
             }
         }
     var busy by mutableStateOf(false)
@@ -1954,7 +1976,7 @@ internal class CanvasEditor(
         set(value) {
             if (currentDragBoundsBacking != value) {
                 currentDragBoundsBacking = value
-                notifyLiveDraw()
+                notifyOverlayDraw()
             }
         }
 
@@ -1972,7 +1994,7 @@ internal class CanvasEditor(
         private set(value) {
             if (frameAngleBacking != value) {
                 frameAngleBacking = value
-                notifyLiveDraw()
+                notifyOverlayDraw()
             }
         }
 

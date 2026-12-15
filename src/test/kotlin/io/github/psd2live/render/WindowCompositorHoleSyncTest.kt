@@ -94,6 +94,53 @@ class WindowCompositorHoleSyncTest {
 	}
 
 	@Test
+	fun editCanvasBasePassesSortUnderOverlayLayerAndPopupsSortAbove() {
+		val compositor = newCompositor()
+		compositor.show("aaa:popup", CompositedView(0f, 0f, 10f, 10f, order = 10, layer = null) { _, _ -> })
+		compositor.show("zzz:canvas/overlay", CompositedView(0f, 0f, 10f, 10f, order = 1, layer = "zzz:canvas") { _, _ -> })
+		compositor.show("zzz:canvas/aids", CompositedView(0f, 0f, 10f, 10f, order = 3, layer = "zzz:canvas") { _, _ -> })
+		compositor.show("zzz:canvas/art", CompositedView(0f, 0f, 10f, 10f, order = -1, layer = null) { _, _ -> })
+		compositor.show("zzz:canvas/reference-background", CompositedView(0f, 0f, 10f, 10f, order = -2, layer = null) { _, _ -> })
+		compositor.show("bbb:pill", CompositedView(0f, 0f, 10f, 10f, order = 5, layer = null) { _, _ -> })
+
+		assertEquals(
+			listOf(
+				"zzz:canvas/reference-background",
+				"zzz:canvas/art",
+				"zzz:canvas/overlay",
+				"zzz:canvas/aids",
+				"bbb:pill",
+				"aaa:popup",
+			),
+			compositor.sortedViewIdsForTest(),
+		)
+	}
+
+	@Test
+	fun canvasEditorSeparatesOverlayOnlyDrawsFromArtworkVersion() {
+		val vm = io.github.psd2live.ui.state.PSD2LiveViewModel()
+		try {
+			val editor = io.github.psd2live.ui.CanvasEditor(vm)
+			val art0 = editor.artDrawVersion
+			val overlay0 = editor.overlayDrawVersion
+
+			editor.cursor = androidx.compose.ui.geometry.Offset(12f, 34f)
+			assertEquals(art0, editor.artDrawVersion, "Cursor motion must not invalidate artwork pass")
+			assertEquals(overlay0 + 1, editor.overlayDrawVersion)
+
+			editor.marquee = listOf(androidx.compose.ui.geometry.Offset(0f, 0f), androidx.compose.ui.geometry.Offset(20f, 20f))
+			assertEquals(art0, editor.artDrawVersion, "Marquee drag must not invalidate artwork pass")
+			assertEquals(overlay0 + 2, editor.overlayDrawVersion)
+
+			editor.notifyArtDraw()
+			assertEquals(art0 + 1, editor.artDrawVersion)
+			assertEquals(overlay0 + 3, editor.overlayDrawVersion)
+		} finally {
+			vm.close()
+		}
+	}
+
+	@Test
 	fun windowsColorRefSwapsRgbToBgrAndStripsAlpha() {
 		assertEquals(0x00221F1E, WindowsWindowChrome.toColorRef(0xFF1E1F22.toInt()))
 		assertEquals(0x00FFFFFF, WindowsWindowChrome.toColorRef(0x80FFFFFF.toInt()))
