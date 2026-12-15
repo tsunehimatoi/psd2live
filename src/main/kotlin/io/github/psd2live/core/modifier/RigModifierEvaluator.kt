@@ -6,10 +6,13 @@ import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.format.model.Deformer
 import io.github.psd2live.core.GeneratedOverrideIssue
 import io.github.psd2live.core.RigBuildProfile
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.runBlocking
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
@@ -367,54 +370,94 @@ internal class RigModifierEvaluator(
             checkpoint()
             val ownerThread = Thread.currentThread()
             val cancelled = AtomicBoolean(false)
-            val waveResults = runBlocking {
-                candidates.map { cand ->
-                    val task = RigBuildProfile.propagate<Pair<Int, WavePrecomputed>> {
-                        val taskCheckpoint: () -> Unit = {
-                            if (cancelled.get() || ownerThread.isInterrupted || Thread.currentThread().isInterrupted) {
-                                throw java.util.concurrent.CancellationException("Modifier wave evaluation cancelled")
-                            }
-                            checkpoint()
+            val tasks = candidates.map { cand ->
+                RigBuildProfile.propagate<Pair<Int, WavePrecomputed>> {
+                    val taskCheckpoint: () -> Unit = {
+                        if (cancelled.get() || ownerThread.isInterrupted || Thread.currentThread().isInterrupted) {
+                            throw java.util.concurrent.CancellationException("Modifier wave evaluation cancelled")
                         }
-                        try {
-                            taskCheckpoint()
-                            val outcome = when (val plugin = cand.definition.plugin) {
-                                is ReadingModifierAlgorithmPlugin -> {
-                                    val view = ModifierEvaluationInput(waveBase, cand.authorContext)
-                                    val changes = plugin.changes(view, cand.invocation, taskCheckpoint)
-                                    WavePrecomputed.Reading(waveBase, cand.instance, plugin, cand.authorContext, view.reads(), changes)
-                                }
-                                is ChangingModifierAlgorithmPlugin -> {
-                                    val changes = plugin.changes(waveBase, cand.invocation, cand.authorContext, taskCheckpoint)
-                                    WavePrecomputed.Changing(waveBase, changes)
-                                }
-                                is ContextualModifierAlgorithmPlugin -> {
-                                    val rawOut = plugin.evaluate(waveBase, cand.invocation, cand.authorContext, taskCheckpoint)
-                                    WavePrecomputed.Full(waveBase, rawOut)
-                                }
-                                else -> {
-                                    val rawOut = plugin.evaluate(waveBase, cand.invocation, taskCheckpoint)
-                                    WavePrecomputed.Full(waveBase, rawOut)
-                                }
-                            }
-                            cand.index to outcome
-                        } catch (cancellation: java.util.concurrent.CancellationException) {
-                            cancelled.set(true)
-                            throw cancellation
-                        } catch (interrupted: InterruptedException) {
-                            cancelled.set(true)
-                            Thread.currentThread().interrupt()
-                            throw java.util.concurrent.CancellationException("Modifier wave evaluation interrupted").apply {
-                                initCause(interrupted)
-                            }
-                        } catch (failure: Exception) {
-                            cand.index to WavePrecomputed.Failed(waveBase, failure)
-                        }
+                        checkpoint()
                     }
-                    async(Dispatchers.Default) { task() }
-                }.awaitAll()
+                    try {
+                        taskCheckpoint()
+                        val outcome = when (val plugin = cand.definition.plugin) {
+                            is ReadingModifierAlgorithmPlugin -> {
+                                val view = ModifierEvaluationInput(waveBase, cand.authorContext)
+                                val changes = plugin.changes(view, cand.invocation, taskCheckpoint)
+                                WavePrecomputed.Reading(waveBase, cand.instance, plugin, cand.authorContext, view.reads(), changes)
+                            }
+                            is ChangingModifierAlgorithmPlugin -> {
+                                val changes = plugin.changes(waveBase, cand.invocation, cand.authorContext, taskCheckpoint)
+                                WavePrecomputed.Changing(waveBase, changes)
+                            }
+                            is ContextualModifierAlgorithmPlugin -> {
+                                val rawOut = plugin.evaluate(waveBase, cand.invocation, cand.authorContext, taskCheckpoint)
+                                WavePrecomputed.Full(waveBase, rawOut)
+                            }
+                            else -> {
+                                val rawOut = plugin.evaluate(waveBase, cand.invocation, taskCheckpoint)
+                                WavePrecomputed.Full(waveBase, rawOut)
+                            }
+                        }
+                        cand.index to outcome
+                    } catch (cancellation: java.util.concurrent.CancellationException) {
+                        cancelled.set(true)
+                        throw cancellation
+                    } catch (interrupted: InterruptedException) {
+                        cancelled.set(true)
+                        Thread.currentThread().interrupt()
+                        throw java.util.concurrent.CancellationException("Modifier wave evaluation interrupted").apply {
+                            initCause(interrupted)
+                        }
+                    } catch (failure: Exception) {
+                        cand.index to WavePrecomputed.Failed(waveBase, failure)
+                    }
+                }
             }
-            for ((idx, precomputed) in waveResults) {
+            val results = arrayOfNulls<Pair<Int, WavePrecomputed>>(tasks.size)
+            val nextSlot = AtomicInteger(0)
+            val failureRef = AtomicReference<Throwable?>(null)
+            fun drainWave() {
+                while (!cancelled.get()) {
+                    val slot = nextSlot.getAndIncrement()
+                    if (slot >= tasks.size) break
+                    try {
+                        results[slot] = tasks[slot]()
+                    } catch (failure: Throwable) {
+                        cancelled.set(true)
+                        failureRef.compareAndSet(null, failure)
+                        break
+                    }
+                }
+            }
+            val helperCount = minOf(tasks.size - 1, WAVE_WORKERS)
+            val helpers = ArrayList<CompletableFuture<Void>>(helperCount)
+            for (h in 0 until helperCount) {
+                helpers += CompletableFuture.runAsync({ drainWave() }, waveWorkers)
+            }
+            try {
+                drainWave()
+                for (helper in helpers) {
+                    try {
+                        helper.get()
+                    } catch (failure: ExecutionException) {
+                        cancelled.set(true)
+                        failureRef.compareAndSet(null, failure.cause ?: failure)
+                    }
+                }
+            } catch (interrupted: InterruptedException) {
+                cancelled.set(true)
+                helpers.forEach { it.cancel(true) }
+                Thread.currentThread().interrupt()
+                throw java.util.concurrent.CancellationException("Modifier wave evaluation interrupted").apply {
+                    initCause(interrupted)
+                }
+            } finally {
+                if (cancelled.get()) helpers.forEach { it.cancel(true) }
+            }
+            failureRef.get()?.let { throw it }
+            for (entry in results) {
+                val (idx, precomputed) = requireNotNull(entry)
                 wavePrecomputed[idx] = precomputed
             }
         }
@@ -982,6 +1025,17 @@ internal class RigModifierEvaluator(
     }
 
     companion object {
+    private val WAVE_WORKERS: Int get() = (Runtime.getRuntime().availableProcessors() - 1).coerceIn(1, 12)
+    private val waveWorkers: ThreadPoolExecutor = ThreadPoolExecutor(
+        WAVE_WORKERS,
+        WAVE_WORKERS,
+        30L,
+        TimeUnit.SECONDS,
+        LinkedBlockingQueue(),
+    ) { task ->
+        Thread(task, "psd2live-modifier-wave").apply { isDaemon = true }
+    }.apply { allowCoreThreadTimeOut(true) }
+
     internal fun contributions(before: RigIR, after: RigIR): List<ModifierContribution> = buildList {
         fun <T> compareIndexed(kind: String, a: Map<String, T>, b: Map<String, T>) {
             for ((id, value) in b) when {

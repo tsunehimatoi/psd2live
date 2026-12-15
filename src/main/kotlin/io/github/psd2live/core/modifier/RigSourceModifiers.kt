@@ -73,6 +73,7 @@ internal class RigModifierSource(
     internal fun legacyBindingSource(instance: RigModifierInstance): RigModifierSource =
         if (instance.version >= 1 && instance.type in setOf("expression.cheek", "expression.gloom")) legacyMoodSource else this
 
+    private val sourceMemoLock = Any()
     private val parameterDefinitions = java.util.IdentityHashMap<PuppetModel, List<io.github.psd2live.format.model.Parameter>>()
     internal val primaryByLayer = layersByMesh.entries.sortedBy { it.key in copiedMeshes }.groupBy { it.value }.mapValues { it.value.first().key }
     // Captured source inputs are immutable; keep these indexes local to this capture.
@@ -1515,7 +1516,7 @@ internal class RigModifierSource(
             ).toJsonElement())
         })
 
-    fun scaffoldContext(instance: RigModifierInstance): ModifierAlgorithmContext = scaffoldContexts.getOrPut(instance) {
+    fun scaffoldContext(instance: RigModifierInstance): ModifierAlgorithmContext = synchronized(sourceMemoLock) { scaffoldContexts.getOrPut(instance) {
         val source = sourceScaffoldContext(instance)
         val pinned = instance.plugin?.takeIf { it.id.startsWith("builtin.") }
             ?.let { ModifierPluginVersion.parse(it.version, legacy = true) }
@@ -1531,9 +1532,9 @@ internal class RigModifierSource(
                 source.values.getValue("frames").jsonObject.takeIf { pinned >= ModifierPluginVersion.parse("1.0.38") },
                 source.values.getValue("branches").jsonObject.takeIf { pinned >= ModifierPluginVersion.parse("1.0.40") })
         }
-    }
+    } }
 
-    private fun sourceScaffoldContext(instance: RigModifierInstance): ModifierAlgorithmContext =
+    private fun sourceScaffoldContext(instance: RigModifierInstance): ModifierAlgorithmContext = synchronized(sourceMemoLock) {
         sourceScaffoldContexts.getOrPut(instance) {
             val organization = ScaffoldPartsContext.capture(analysis.layers.mapNotNull { layer ->
                 primaryByLayer[layer.source.id.raw]?.let { id ->
@@ -1559,6 +1560,7 @@ internal class RigModifierSource(
             ScaffoldAlgorithm.captureSource(RigIrMapper.toIr(materialBase), canonical, organization, structure.frames, structure.branches,
                 RigBuilder.scaffoldMeshInputs(analysis, atlas, native, meshCache, sources))
         }
+    }
 
     private fun templateKey(state: Map<String, RigModifierInstance>, scaffold: JsonObject): Map<String, JsonObject> {
         val key = state.mapValues { (_, instance) -> buildJsonObject {
@@ -1705,7 +1707,7 @@ internal class RigModifierSource(
 
     fun transition(instance: RigModifierInstance, target: ModifierTarget, checkpoint: () -> Unit): Pair<PuppetModel, PuppetModel> {
         checkpoint()
-        val (before, after) = transitions.getOrPut(instance.id to target) { transitionProjections(instance, target) }
+        val (before, after) = synchronized(sourceMemoLock) { transitions.getOrPut(instance.id to target) { transitionProjections(instance, target) } }
         checkpoint()
         return before.model to after.model
     }
@@ -1713,7 +1715,7 @@ internal class RigModifierSource(
     fun chains(instance: RigModifierInstance, checkpoint: () -> Unit = {}): List<RigModifierChains.Owned> =
         instance.targets.flatMap { target ->
             transition(instance, target, checkpoint)
-            transitions.getValue(instance.id to target).second.chains.filter { it.owner == instance.id }
+            synchronized(sourceMemoLock) { transitions.getValue(instance.id to target) }.second.chains.filter { it.owner == instance.id }
         }.distinctBy { it.binding.key }
 
     private fun relevantBefore(instance: RigModifierInstance, target: ModifierTarget): List<RigModifierInstance> {
@@ -1745,7 +1747,7 @@ internal class RigModifierSource(
     private val activePrefixes = HashMap<String, List<RigModifierInstance>>()
 
     /** Mirror ordered dependency eligibility, so a paused module cannot leak into a later source transition. */
-    internal fun activeBefore(instance: RigModifierInstance): List<RigModifierInstance> = activePrefixes.getOrPut(instance.id) {
+    internal fun activeBefore(instance: RigModifierInstance): List<RigModifierInstance> = synchronized(sourceMemoLock) { activePrefixes.getOrPut(instance.id) {
         val available = stack.appliedCapabilities.toMutableList()
         val active = stack.appliedCapabilities.filter { it.id != null }.mapTo(ArrayList()) {
             RigModifierInstance(requireNotNull(it.id), it.type, it.version, it.targets, config = it.config,
@@ -1763,7 +1765,7 @@ internal class RigModifierSource(
             available += previous.capability()
         }
         active
-    }
+    } }
 
     private val bindingComparison = io.github.psd2live.algorithms.binding.BindingComparison()
 
@@ -1774,7 +1776,7 @@ internal class RigModifierSource(
     private val deformerOrigins = HashMap<Pair<String, String>, Map<DeformerId, DeformerId>>()
 
     /** A native carrier is named by the first persisted instance that creates it, including applied providers. */
-    fun deformerIds(instance: RigModifierInstance, target: ModifierTarget, checkpoint: () -> Unit): Map<DeformerId, DeformerId> =
+    fun deformerIds(instance: RigModifierInstance, target: ModifierTarget, checkpoint: () -> Unit): Map<DeformerId, DeformerId> = synchronized(sourceMemoLock) {
         deformerOrigins.getOrPut(instance.id to target.id) {
             val provider = provider(instance)
             val relevant = (activeBefore(instance) + instance).filter { previous ->
@@ -1793,6 +1795,7 @@ internal class RigModifierSource(
             }
             ids
         }
+    }
 
     private val partOrigins = HashMap<Pair<String, String>, Map<PartId, PartId>>()
 
@@ -1801,11 +1804,11 @@ internal class RigModifierSource(
     private val partHierarchyIndexes = java.util.IdentityHashMap<PuppetModel, PartHierarchyIndex>()
 
     fun requiredParts(model: PuppetModel, target: ModifierTarget): Set<PartId> {
-        val hierarchy = partHierarchyIndexes.getOrPut(model) {
+        val hierarchy = synchronized(sourceMemoLock) { partHierarchyIndexes.getOrPut(model) {
             PartHierarchyIndex(
                 model.parts.flatMap { part -> part.children.filterIsInstance<OrgChild.Part>().map { it.id to part.id } }.toMap(),
                 model.deformers.associateBy { it.id })
-        }
+        } }
         val parents = hierarchy.parents
         val deformers = hierarchy.deformers
         val seeds = ArrayList<PartId>()
@@ -1826,7 +1829,7 @@ internal class RigModifierSource(
         }
     }
 
-    fun partIds(instance: RigModifierInstance, target: ModifierTarget, checkpoint: () -> Unit): Map<PartId, PartId> =
+    fun partIds(instance: RigModifierInstance, target: ModifierTarget, checkpoint: () -> Unit): Map<PartId, PartId> = synchronized(sourceMemoLock) {
         partOrigins.getOrPut(instance.id to target.id) {
             val provider = provider(instance)
             val relevant = (activeBefore(instance) + instance).filter { previous ->
@@ -1845,6 +1848,7 @@ internal class RigModifierSource(
             }
             ids
         }
+    }
 
     fun resolveParameter(instance: RigModifierInstance, before: io.github.psd2live.format.model.Parameter,
                          declared: io.github.psd2live.format.model.Parameter): io.github.psd2live.format.model.Parameter? {
@@ -1869,8 +1873,10 @@ internal class RigModifierSource(
     private val sourceScaffolds = HashMap<RigModifierInstance, PuppetModel>()
     private fun scaffold(instance: RigModifierInstance, checkpoint: () -> Unit): PuppetModel {
         checkpoint()
-        val result = sourceScaffolds.getOrPut(instance) {
-            RigIrMapper.fromIr(ScaffoldAlgorithm().buildSource(sourceScaffoldContext(instance), checkpoint))
+        val result = synchronized(sourceMemoLock) {
+            sourceScaffolds.getOrPut(instance) {
+                RigIrMapper.fromIr(ScaffoldAlgorithm().buildSource(sourceScaffoldContext(instance), checkpoint))
+            }
         }
         checkpoint()
         return result
@@ -1881,8 +1887,10 @@ internal class RigModifierSource(
     private fun forTarget(model: PuppetModel, target: ModifierTarget): PuppetModel {
         val canonical = primaryByLayer.getValue(layersByMesh.getValue(target.id))
         if (canonical == target.id) return model
-        return projections.getOrPut(model) { HashMap() }.getOrPut(target.id) {
-            RigModelIdRemap(drawables = mapOf(DrawableId(canonical) to DrawableId(target.id))).model(model)
+        return synchronized(sourceMemoLock) {
+            projections.getOrPut(model) { HashMap() }.getOrPut(target.id) {
+                RigModelIdRemap(drawables = mapOf(DrawableId(canonical) to DrawableId(target.id))).model(model)
+            }
         }
     }
 
