@@ -49,13 +49,23 @@ import org.lwjgl.opengl.GL
 import org.lwjgl.opengl.GL11
 import java.awt.image.BufferedImage
 import kotlin.math.abs
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class GlCanvasRenderGroupTest {
 	private fun <T> withHeadlessGl(block: (GlCanvasRenderer) -> T): T {
-		check(glfwInit()) { "GLFW initialization failed" }
+		val requireGl = System.getenv("PSD2LIVE_REQUIRE_GL_TEST") == "1"
+		val initialized = runCatching { glfwInit() }.getOrElse { failure ->
+			if (requireGl) throw failure
+			assumeTrue(false, "GLFW unavailable in this test environment: ${failure.message}")
+			false
+		}
+		if (!initialized) {
+			check(!requireGl) { "GLFW initialization failed" }
+			assumeTrue(false, "GLFW display unavailable in headless environment")
+		}
 		try {
 			glfwDefaultWindowHints()
 			glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE)
@@ -63,7 +73,10 @@ class GlCanvasRenderGroupTest {
 			glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3)
 			glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE)
 			val window = glfwCreateWindow(128, 128, "GlCanvasRenderGroupTest", 0L, 0L)
-			check(window != 0L) { "OpenGL 3.3 Core context unavailable" }
+			if (window == 0L) {
+				check(!requireGl) { "OpenGL 3.3 Core context unavailable" }
+				assumeTrue(false, "OpenGL 3.3 Core context unavailable in this environment")
+			}
 			try {
 				glfwMakeContextCurrent(window)
 				GL.createCapabilities()

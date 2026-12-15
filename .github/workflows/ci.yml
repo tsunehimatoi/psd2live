@@ -66,10 +66,17 @@ jobs:
         if: runner.arch == 'ARM64'
         uses: dtolnay/rust-toolchain@stable
 
-      # Skiko's linux-arm64 library links EGL/GL, which the x64 image has and the arm64 one lacks.
-      - name: Install EGL/GL (Linux arm64)
-        if: runner.os == 'Linux' && runner.arch == 'ARM64'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1 libgl1
+      # Skiko's linux-arm64 library links EGL/GL; Linux Xvfb OpenGL tests also need xvfb and Mesa software DRI (llvmpipe).
+      - name: Install EGL/GL and Xvfb (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          pkgs=()
+          if [[ "$RUNNER_ARCH" == ARM64 ]]; then pkgs+=(libegl1 libgl1); fi
+          command -v xvfb-run >/dev/null 2>&1 || pkgs+=(xvfb)
+          dpkg -s libgl1-mesa-dri >/dev/null 2>&1 || pkgs+=(libgl1-mesa-dri)
+          if [[ "${#pkgs[@]}" -gt 0 ]]; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends "${pkgs[@]}"
+          fi
 
       - uses: ./.github/actions/test-native
 
@@ -89,6 +96,17 @@ jobs:
           if [[ "$RUNNER_ARCH" == X64 ]]; then tasks+=(pluginBuildTest); fi
           if [[ "$RUNNER_OS" == Linux ]]; then tasks+=(packageDeb); else tasks+=(createDistributable); fi
           ./gradlew "${tasks[@]}" --no-daemon
+
+      - name: Test OpenGL RenderGroup compositing (Linux Xvfb)
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          PSD2LIVE_NATIVE_REQUIRED: '1'
+          PSD2LIVE_REQUIRE_GL_TEST: '1'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          xvfb-run -a -s "-screen 0 1280x800x24 +iglx" \
+            ./gradlew :test --rerun --tests 'io.github.psd2live.render.GlCanvasRenderGroupTest' --no-daemon
 
       - name: Verify packaged Windows worker
         if: runner.os == 'Windows'

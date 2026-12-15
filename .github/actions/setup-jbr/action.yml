@@ -41,6 +41,6 @@ runs:
       uses: actions/setup-java@v5
       with:
         distribution: jdkfile
-        jdkFile: ${{ steps.jbr.outputs.file }}
+        jdk-file: ${{ steps.jbr.outputs.file }}
         java-version: "25"
         architecture: ${{ steps.jbr.outputs.arch }}

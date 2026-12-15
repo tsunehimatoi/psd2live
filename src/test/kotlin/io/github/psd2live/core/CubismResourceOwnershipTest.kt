@@ -324,14 +324,14 @@ class CubismResourceOwnershipTest {
             // The initial GL turn may first defer for background RGBA decoding; wait for the turn that creates
             // the model with 1x1 stub PNGs (much smaller than the 32KB real PNGs). It yields before page 0.
             while (createBundleSize == 0 && System.nanoTime() < deadline) {
-                if (gpu.pendingCount() > 0) gpu.drain() else Thread.sleep(5)
+                if (gpu.pendingCount() > 0) gpu.drainTurnOnEdt() else Thread.sleep(5)
             }
             assertTrue(createBundleSize in 1 until 4_096, "Expected stubbed bundle (<4KB), got $createBundleSize bytes")
             assertEquals(0, uploadedPages.size, "Expected EDT yield between model creation and first texture page")
 
             // Turn 2: SwingUtilities.invokeLater schedules page 0 upload.
             SwingUtilities.invokeAndWait {}
-            gpu.drain()
+            gpu.drainTurnOnEdt()
             assertEquals(1, uploadedPages.size, "Expected exactly 1 texture page uploaded per EDT turn")
             assertEquals(0, uploadedPages[0].first)
             assertEquals(listOf(0x11.toByte(), 0x22.toByte(), 0x33.toByte(), 0x80.toByte(),
@@ -339,7 +339,7 @@ class CubismResourceOwnershipTest {
 
             // Turn 3: page 1 upload completes and marks session ready.
             SwingUtilities.invokeAndWait {}
-            gpu.drain()
+            gpu.drainTurnOnEdt()
             assertEquals(2, uploadedPages.size)
             assertEquals(1, uploadedPages[1].first)
             assertEquals(listOf(0x77.toByte(), 0x88.toByte(), 0x99.toByte(), 0xCC.toByte()), uploadedPages[1].third.toList())
@@ -347,7 +347,7 @@ class CubismResourceOwnershipTest {
             assertEquals("ready", statuses.lastOrNull())
         } finally {
             session.close()
-            gpu.drain()
+            gpu.drainTurnOnEdt()
         }
         assertEquals(listOf(1L), destroyed)
     }
@@ -386,7 +386,7 @@ class CubismResourceOwnershipTest {
         fun pump(condition: () -> Boolean) {
             val deadline = System.nanoTime() + 5_000_000_000L
             while (!condition() && System.nanoTime() < deadline) {
-                if (gpu.pendingCount() > 0) gpu.drain() else Thread.sleep(2)
+                if (gpu.pendingCount() > 0) gpu.drainTurnOnEdt() else Thread.sleep(2)
                 SwingUtilities.invokeAndWait {}
             }
             assertTrue(condition(), "Timed out waiting for the async Cubism preview")
@@ -423,6 +423,18 @@ class CubismResourceOwnershipTest {
         }
         fun drain() {
             while (tasks.isNotEmpty()) tasks.removeFirst()(RenderPreviewBridge.wrapResources(owner))
+        }
+        fun drainTurnOnEdt() {
+            val turn = Runnable {
+                val snapshotCount = tasks.size
+                val resources = RenderPreviewBridge.wrapResources(owner)
+                repeat(snapshotCount) {
+                    val next = tasks.pollFirst() ?: return@Runnable
+                    next(resources)
+                }
+            }
+            if (SwingUtilities.isEventDispatchThread()) turn.run()
+            else SwingUtilities.invokeAndWait(turn)
         }
         override fun close() { closed = true }
     }
