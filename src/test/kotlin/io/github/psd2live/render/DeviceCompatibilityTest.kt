@@ -108,7 +108,7 @@ class DeviceCompatibilityTest {
 			System.clearProperty(prop)
 			val normalMounts = """
 				/dev/sda1 / ext4 rw,relatime 0 0
-				tmpfs $tempTmp tmpfs rw,nosuid,nodev 0 0
+				tmpfs ${tempTmp.toString().replace('\\', '/')} tmpfs rw,nosuid,nodev 0 0
 			""".trimIndent()
 			assertFalse(NativeLibraryPaths.isMountNoExec(tempTmp, normalMounts))
 			assertNull(NativeLibraryPaths.configureBeforeGraphics(isLinux = true, mountsText = normalMounts, tmpDir = tempTmp, homeDir = tempHome))
@@ -116,7 +116,7 @@ class DeviceCompatibilityTest {
 
 			val noExecMounts = """
 				/dev/sda1 / ext4 rw,relatime 0 0
-				tmpfs ${tempTmp.toString().replace(" ", "\\040")} tmpfs rw,nosuid,nodev,noexec,relatime 0 0
+				tmpfs ${tempTmp.toString().replace('\\', '/').replace(" ", "\\040")} tmpfs rw,nosuid,nodev,noexec,relatime 0 0
 			""".trimIndent()
 			assertTrue(NativeLibraryPaths.isMountNoExec(tempTmp.resolve("lwjgl_user"), noExecMounts))
 			val fallback = NativeLibraryPaths.configureBeforeGraphics(isLinux = true, mountsText = noExecMounts, tmpDir = tempTmp, homeDir = tempHome)

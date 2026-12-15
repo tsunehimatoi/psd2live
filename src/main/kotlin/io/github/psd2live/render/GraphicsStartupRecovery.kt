@@ -129,7 +129,7 @@ internal object NativeLibraryPaths {
 	}
 
 	internal fun isMountNoExec(targetPath: Path, mountsContent: String): Boolean {
-		val normalized = targetPath.toAbsolutePath().normalize().toString()
+		val normalized = targetPath.toAbsolutePath().normalize().toString().replace('\\', '/').trimEnd('/').ifEmpty { "/" }
 		var bestMountLen = -1
 		var bestOptions = ""
 		for (rawLine in mountsContent.lineSequence()) {
@@ -137,7 +137,9 @@ internal object NativeLibraryPaths {
 			if (line.isEmpty() || line.startsWith("#")) continue
 			val parts = line.split(' ')
 			if (parts.size < 4) continue
-			val mountPoint = unescapeMountField(parts[1])
+			val mountPoint = unescapeMountField(parts[1]).replace('\\', '/').let {
+				if (it.length > 1) it.trimEnd('/') else it
+			}
 			val matches = if (mountPoint == "/") {
 				normalized.startsWith("/")
 			} else {

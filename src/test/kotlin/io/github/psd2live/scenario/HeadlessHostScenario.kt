@@ -40,11 +40,23 @@ class HeadlessHostScenario {
 	private class Agent(val backend: WorkspaceBackend, val server: Server)
 
 	private suspend fun Agent.call(operation: String, request: JsonObject): JsonObject {
-		val result = server.tools.getValue("workspace_call").handler.invoke(client,
-			CallToolRequest(CallToolRequestParams("workspace_call", buildJsonObject { put("operation", operation); put("request", request) })))
-		val content = result.structuredContent ?: error("No structured result from $operation")
-		if (content["ok"]?.jsonPrimitive?.boolean != true) fail("$operation failed: $content")
-		return content["data"]?.jsonObject?.let { it["result"]?.jsonObject ?: it } ?: fail("$operation gave no data: $content")
+		suspend fun invokeOnce(op: String, reqObj: JsonObject): JsonObject {
+			val result = server.tools.getValue("workspace_call").handler.invoke(client,
+				CallToolRequest(CallToolRequestParams("workspace_call", buildJsonObject { put("operation", op); put("request", reqObj) })))
+			val content = result.structuredContent ?: error("No structured result from $op")
+			if (content["ok"]?.jsonPrimitive?.boolean != true) fail("$op failed: $content")
+			return content["data"]?.jsonObject ?: fail("$op gave no data: $content")
+		}
+		var data = invokeOnce(operation, request)
+		var polls = 0
+		while (operation != "job_wait" && data["terminal"] == JsonPrimitive(false) && polls < 4) {
+			polls++
+			data = invokeOnce("job_wait", buildJsonObject { put("id", data.getValue("id")); put("timeout_ms", 30_000) })
+		}
+		if (data["status"]?.jsonPrimitive?.contentOrNull in setOf("failed", "cancelled")) {
+			fail("$operation job did not succeed: $data")
+		}
+		return data["result"]?.jsonObject ?: data
 	}
 
 	private suspend fun Agent.state(): String = call("workspace_inspect", req("scope" to "project")).getValue("state").jsonPrimitive.content
