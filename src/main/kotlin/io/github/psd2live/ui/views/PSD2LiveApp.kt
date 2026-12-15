@@ -225,9 +225,15 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 		window?.let(io.github.psd2live.render.SkiaGpu::capturePrimary)
 		val api = window?.let { runCatching { it.renderApi.name }.getOrNull() } ?: return@LaunchedEffect
 		viewModel.addLog(tr("log.renderer.window", api), level = if (api.startsWith("SOFTWARE")) LogLevel.WARNING else LogLevel.INFO, tag = "Render")
+		if (AppSettings.consumeGraphicsRecoveryNotice() != io.github.psd2live.render.GraphicsStartupRecovery.Step.NONE) {
+			viewModel.addLog(tr("log.renderer.recovery", tr(AppSettings.graphics.renderPath.labelKey)), level = LogLevel.WARNING, tag = "Render")
+		}
 		io.github.psd2live.render.GraphicsSettings.appliedEnvironment.takeIf { it.isNotEmpty() }?.let { environment ->
 			viewModel.addLog(tr("log.renderer.environment", environment.entries.joinToString(" ") { "${it.key}=${it.value}" }), tag = "Render")
 		}
+		androidx.compose.runtime.withFrameNanos { }
+		kotlinx.coroutines.delay(500L)
+		AppSettings.finishGraphicsStartupSession()
 	}
 	val canvasRenderer by io.github.psd2live.render.SkiaGpu.status.collectAsState()
 	LaunchedEffect(canvasRenderer) {

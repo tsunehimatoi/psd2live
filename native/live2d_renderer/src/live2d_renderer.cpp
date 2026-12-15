@@ -44,17 +44,36 @@ static void CoreLogHandler(const char* message)
 static std::string GetCurrentDllDirectory()
 {
 #ifdef _WIN32
-    char path[MAX_PATH];
     HMODULE hm = NULL;
-    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-        (LPCSTR)&Live2D_Init, &hm))
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+        reinterpret_cast<LPCWSTR>(&Live2D_Init), &hm))
     {
-        GetModuleFileNameA(hm, path, sizeof(path));
-        std::string p(path);
-        size_t lastSlash = p.find_last_of("\\/");
-        if (lastSlash != std::string::npos)
+        std::vector<wchar_t> buf(MAX_PATH);
+        DWORD len = 0;
+        while (true)
         {
-            return p.substr(0, lastSlash);
+            len = GetModuleFileNameW(hm, buf.data(), static_cast<DWORD>(buf.size()));
+            if (len == 0 || len < buf.size() - 1 || buf.size() >= 32768)
+            {
+                break;
+            }
+            buf.resize(buf.size() * 2);
+        }
+        if (len > 0)
+        {
+            std::wstring widePath(buf.data(), len);
+            size_t lastSlash = widePath.find_last_of(L"\\/");
+            if (lastSlash != std::wstring::npos)
+            {
+                widePath.resize(lastSlash);
+                int utf8Len = WideCharToMultiByte(CP_UTF8, 0, widePath.data(), static_cast<int>(widePath.size()), nullptr, 0, nullptr, nullptr);
+                if (utf8Len > 0)
+                {
+                    std::string utf8Path(static_cast<size_t>(utf8Len), '\0');
+                    WideCharToMultiByte(CP_UTF8, 0, widePath.data(), static_cast<int>(widePath.size()), utf8Path.data(), utf8Len, nullptr, nullptr);
+                    return utf8Path;
+                }
+            }
         }
     }
 #else

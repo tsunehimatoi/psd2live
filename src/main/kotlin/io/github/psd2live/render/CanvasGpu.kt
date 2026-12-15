@@ -22,13 +22,13 @@ internal object CanvasGpu {
 	private val _failed = androidx.compose.runtime.mutableStateOf(false)
 
 	/**
-	 * Whether a GPU draw failed (a driver that cannot make a target or compile a shader): canvases paint in software
-	 * from then on. Snapshot state, read where canvases decide, so they switch on their next composition.
+	 * Whether a GPU draw failed (a driver that cannot make a target or compile a shader, or missing native bindings):
+	 * canvases paint in software from then on. Snapshot state, read where canvases decide, so they switch on their next composition.
 	 */
 	val failed: Boolean get() = _failed.value
 
-	/** Whether canvases in [window] can draw on the GPU. */
-	fun available(window: Window?): Boolean = SkiaGpu.of(window) != null
+	/** Whether canvases in [window] can draw on the GPU (requires an OpenGL 3.3+ Skia context). */
+	fun available(window: Window?): Boolean = SkiaGpu.of(window)?.gl33Supported == true
 
 	/**
 	 * [viewId]'s frame for [key], rendering [scene] when the key changed; null when [window] has no GPU or is not
@@ -36,14 +36,14 @@ internal object CanvasGpu {
 	 */
 	fun draw(window: Window?, viewId: String, key: List<Any?>, scene: () -> GpuScene): GpuFrame? {
 		if (_failed.value) return null
-		val gpu = SkiaGpu.of(window) ?: return null
+		val gpu = SkiaGpu.of(window)?.takeIf { it.gl33Supported } ?: return null
 		val last = drawn[viewId]
 		// A change of antialiasing or texture filtering draws the scene again, as a change of the scene does.
 		val quality = TargetQuality.of(GraphicsSettings.current.canvasAntialiasing)
 		val filtering = GraphicsSettings.current.textureFiltering
 		if (last != null && last.window === gpu && last.key == key && last.quality == quality && last.filtering == filtering)
 			gpu.resources.frame(viewId)?.let { return it }
-		// Thrown out of the window's draw, a failure would end Skiko's frame loop and the window would stop drawing.
+		// Thrown out of the window's draw, a failure (including LWJGL LinkageError) would end Skiko's frame loop.
 		return try {
 			gpu.turn { resources ->
 				val built = scene()
@@ -54,7 +54,8 @@ internal object CanvasGpu {
 					framesDrawn.getOrPut(viewId) { AtomicInteger() }.incrementAndGet()
 				}
 			} ?: gpu.resources.frame(viewId)
-		} catch (failure: Exception) {
+		} catch (failure: Throwable) {
+			if (failure is VirtualMachineError) throw failure
 			System.err.println("GPU canvas failed, painting in software: $failure")
 			failure.printStackTrace()
 			// Never mutate Compose Snapshot state synchronously inside DrawScope.
@@ -74,7 +75,8 @@ internal object CanvasGpu {
 		}
 	}
 
-	private fun isFatalGpuFailure(failure: Exception): Boolean {
+	internal fun isFatalGpuFailure(failure: Throwable): Boolean {
+		if (failure is LinkageError) return true
 		val msg = failure.message.orEmpty()
 		// Shader compile/link or missing core GL support is permanent for the session; transient OOM/target errors can recover.
 		if (msg.contains("0x505", ignoreCase = true) || msg.contains("out of memory", ignoreCase = true)) return false

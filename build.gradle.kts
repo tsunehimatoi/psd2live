@@ -481,6 +481,11 @@ val buildRuntime = tasks.register<Exec>("buildRuntime") {
 	}
 	workingDir = runtimeDir
 	commandLine("cargo", "build", "--release", "--lib")
+	if (hostOs == "macos") {
+		val macosDeploymentTarget = System.getenv("MACOSX_DEPLOYMENT_TARGET")?.takeIf { it.isNotBlank() } ?: "13.0"
+		inputs.property("macosDeploymentTarget", macosDeploymentTarget)
+		environment("MACOSX_DEPLOYMENT_TARGET", macosDeploymentTarget)
+	}
 	// -Ppsd2live.fastRuntime=true trades the release profile's LTO and single codegen unit for a much quicker
 	// build, for iterating on runtime/; the library is slower, so packages should not use it.
 	val fastRuntime = findProperty("psd2live.fastRuntime")?.toString() == "true"
@@ -643,10 +648,9 @@ compose.desktop {
 		// Half the machine's memory rather than a fixed 8 GB: a fixed cap left no room for the canvas's native
 		// (GPU, Skia) memory on 8 and 16 GB machines, where the system killed the app instead of it running out of heap.
 		jvmArgs += listOf(
-			"-XX:+UseZGC",
+			"-XX:+UseG1GC",
+			"-XX:MaxGCPauseMillis=15",
 			"-XX:+UseCompactObjectHeaders",
-			"-XX:ConcGCThreads=2",
-			"-XX:ZAllocationSpikeTolerance=4",
 			"-XX:MaxRAMPercentage=50",
 			"--enable-native-access=ALL-UNNAMED",
 			"--sun-misc-unsafe-memory-access=allow",

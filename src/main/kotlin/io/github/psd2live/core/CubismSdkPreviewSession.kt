@@ -1420,10 +1420,34 @@ class CubismSdkPreviewSession internal constructor(
 				?: System.getenv("LIVE2D_SDK_PATH")?.ifBlank { null }
 			val customDir = customPathStr?.let { Path.of(it) }
 
-			val directory = Files.createTempDirectory("psd2live-cubism-5-r5-")
-			for (relative in runtimeFiles()) extract(directory, relative, customDir, platformDir)
-			val libraryPath = directory.resolve(libraryName)
-			val lookup = SymbolLookup.libraryLookup(libraryPath, Arena.global())
+			fun stageAndOpen(baseDir: Path?): SymbolLookup {
+				val directory = if (baseDir == null) {
+					Files.createTempDirectory("psd2live-cubism-5-r5-")
+				} else {
+					Files.createDirectories(baseDir)
+					Files.createTempDirectory(baseDir, "psd2live-cubism-5-r5-")
+				}
+				return try {
+					for (relative in runtimeFiles()) extract(directory, relative, customDir, platformDir)
+					SymbolLookup.libraryLookup(directory.resolve(libraryName), Arena.global())
+				} catch (failure: Throwable) {
+					runCatching { directory.toFile().deleteRecursively() }
+					throw failure
+				}
+			}
+			val lookup = try {
+				stageAndOpen(null)
+			} catch (primaryFailure: Throwable) {
+				val fallbackBase = runCatching {
+					System.getProperty("user.home")?.takeIf(String::isNotBlank)?.let { Path.of(it, ".psd2live", "cache", "cubism-5-r5") }
+				}.getOrNull() ?: throw primaryFailure
+				try {
+					stageAndOpen(fallbackBase)
+				} catch (fallbackFailure: Throwable) {
+					fallbackFailure.addSuppressed(primaryFailure)
+					throw fallbackFailure
+				}
+			}
 			validateCubismLookup(lookup)
 			fun exports(symbol: String) = lookup.find(symbol).isPresent
 			pendingCubismLookup = lookup

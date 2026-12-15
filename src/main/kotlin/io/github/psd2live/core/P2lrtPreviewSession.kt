@@ -78,12 +78,21 @@ class P2lrtPreviewSession(
 		}
 	}
 
-	/** One context's renderer and the rig generation its meshes and pages are uploaded for. */
-	private class ContextRenderer(val renderer: PreviewP2lrtRenderer) : AutoCloseable {
+	/**
+	 * One context's renderer (or cached initialization failure when the driver lacks `#version 150` / GL 3.2+)
+	 * and the rig generation its meshes and pages are uploaded for.
+	 */
+	private class ContextRenderer(
+		val renderer: PreviewP2lrtRenderer?,
+		val initFailure: String? = null,
+	) : AutoCloseable {
 		var generation = -1L
 		/** The generation whose upload failed (a page past the GPU's limit, or out of memory): not retried every frame. */
 		var failedGeneration = -1L
-		override fun close() = renderer.close()
+		var reportedInitFailure = false
+		override fun close() {
+			renderer?.close()
+		}
 	}
 
 	private val compiler = Executors.newSingleThreadExecutor { Thread(it, "p2lrt-preview-compile").apply { isDaemon = true } }
@@ -255,16 +264,32 @@ class P2lrtPreviewSession(
 				draw(view, current, resources, request)
 			}
 		} catch (failure: Throwable) {
+			if (failure is VirtualMachineError) throw failure
 			postStatus(failure.message ?: failure.javaClass.simpleName)
 		}
 	}
 
 	private fun draw(view: View, current: Loaded, resources: PreviewGpuResources, request: PreviewRenderRequest) {
-		val context = resources.service(serviceKey) { ContextRenderer(PreviewRenderHost.p2lrtRendererFactory()) }
+		val context = resources.service(serviceKey) {
+			try {
+				ContextRenderer(PreviewRenderHost.p2lrtRendererFactory())
+			} catch (failure: Throwable) {
+				if (failure is VirtualMachineError) throw failure
+				ContextRenderer(null, failure.message ?: failure.javaClass.simpleName)
+			}
+		}
+		val glRenderer = context.renderer
+		if (glRenderer == null) {
+			if (!context.reportedInitFailure) {
+				context.reportedInitFailure = true
+				postStatus(context.initFailure ?: "P2LRT OpenGL renderer unavailable")
+			}
+			return
+		}
 		if (context.generation != current.generation) {
 			if (context.failedGeneration == current.generation) return
 			context.failedGeneration = current.generation
-			context.renderer.setRig(view.rig, current.pages)
+			glRenderer.setRig(view.rig, current.pages)
 			context.generation = current.generation
 			context.failedGeneration = -1L
 		}
@@ -326,7 +351,7 @@ class P2lrtPreviewSession(
                 io.github.psd2live.util.PresentationCamera(request.width, request.height, request.scale, request.offsetX, request.offsetY) else null)
 		if (!resources.render(request.viewId, request.width, request.height, bottomUp = false, useCanvasAntialiasing = true, presentation = presentation) { framebuffer, s, samples ->
 			// Supersampled, the whole frame is in the larger target's pixels.
-			context.renderer.draw(rig, framebuffer, request.width * s, request.height * s, pixelsPerCanvas * s,
+			glRenderer.draw(rig, framebuffer, request.width * s, request.height * s, pixelsPerCanvas * s,
 				(centerX - canvasWidth * 0.5f * pixelsPerCanvas) * s, (centerY - canvasHeight * 0.5f * pixelsPerCanvas) * s, samples, view.evalStamp)
 		}) return
 		postFrame(PreviewFrame(

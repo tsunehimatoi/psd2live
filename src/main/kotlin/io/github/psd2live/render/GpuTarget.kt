@@ -5,6 +5,7 @@ import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.DirectContext
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.SurfaceOrigin
+import org.lwjgl.opengl.GL
 import org.lwjgl.opengl.GL11
 import org.lwjgl.opengl.GL12
 import org.lwjgl.opengl.GL13
@@ -16,6 +17,7 @@ import org.lwjgl.opengl.GL30
 import org.lwjgl.opengl.GL31
 import org.lwjgl.opengl.GL32
 import org.lwjgl.opengl.GL33
+import org.lwjgl.opengl.GLCapabilities
 
 /** What a view drew last: [image] holds it in its top-left [width] × [height] texels. */
 class GpuFrame internal constructor(val image: Image, val width: Int, val height: Int,
@@ -323,15 +325,19 @@ internal fun clearGlErrors() {
 }
 
 /** Unbinds the VAO and array buffer; clears VAO 0's state only where a compatibility profile permits it. */
-internal fun cleanDefaultVertexArray(coreProfile: Boolean) {
-	GL30.glBindVertexArray(0)
+internal fun cleanDefaultVertexArray(
+	coreProfile: Boolean,
+	caps: GLCapabilities? = runCatching { GL.getCapabilities() }.getOrNull(),
+) {
+	if (caps == null || caps.OpenGL30) GL30.glBindVertexArray(0)
 	GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0)
 	// VAO 0 has no editable element/attribute state in a core profile. Our core renderers bind their own VAOs.
 	if (coreProfile) return
 	GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, 0)
+	val hasDivisor = caps == null || caps.OpenGL33
 	for (attribute in 0 until 16) {
 		GL20.glDisableVertexAttribArray(attribute)
-		GL33.glVertexAttribDivisor(attribute, 0)
+		if (hasDivisor) GL33.glVertexAttribDivisor(attribute, 0)
 	}
 }
 
@@ -412,16 +418,21 @@ class GpuResources internal constructor(private val gpu: WindowGpu) {
 	/**
 	 * Puts the state Skia leaves behind back to GL's defaults: a turn starts from where Skia stopped (its stencil
 	 * clip test, sampler objects, pixel buffers, row lengths), and drawers such as Cubism's set only what they use.
-	 * Runs at the start of every turn (at its end Skia is told to assume everything changed), over the four texture
-	 * units the drawers use.
+	 * Runs at the start of every turn (at its end Skia is told to assume everything changed), over the texture
+	 * units the drawers use. Capability-guarded so legacy < GL 3.3 drivers cannot crash on null function pointers.
 	 */
 	internal fun restoreDefaults() {
-		cleanDefaultVertexArray(coreProfile)
+		val caps = runCatching { GL.getCapabilities() }.getOrNull()
+		val hasGl30 = caps == null || caps.OpenGL30
+		val hasGl31 = caps == null || caps.OpenGL31
+		val hasGl32 = caps == null || caps.OpenGL32
+		val hasGl33 = caps == null || caps.OpenGL33
+		cleanDefaultVertexArray(coreProfile, caps)
 		GL20.glUseProgram(0)
 		// Clear texture units 0..7 (covering GlFrameEncoder units 0..6 and Skia's sampler objects).
 		for (unit in 0 until 8) {
 			GL13.glActiveTexture(GL13.GL_TEXTURE0 + unit)
-			GL33.glBindSampler(unit, 0)
+			if (hasGl33) GL33.glBindSampler(unit, 0)
 			GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0)
 		}
 		GL13.glActiveTexture(GL13.GL_TEXTURE0)
@@ -430,12 +441,12 @@ class GpuResources internal constructor(private val gpu: WindowGpu) {
 		GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0)
 		GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 4)
 		GL11.glPixelStorei(GL12.GL_UNPACK_ROW_LENGTH, 0)
-		GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_ROWS, 0)
-		GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_PIXELS, 0)
+		GL11.glPixelStorei(GL12.GL_UNPACK_SKIP_ROWS, 0)
+		GL11.glPixelStorei(GL12.GL_UNPACK_SKIP_PIXELS, 0)
 		GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 4)
 		GL11.glPixelStorei(GL12.GL_PACK_ROW_LENGTH, 0)
-		GL11.glPixelStorei(GL11.GL_PACK_SKIP_ROWS, 0)
-		GL11.glPixelStorei(GL11.GL_PACK_SKIP_PIXELS, 0)
+		GL11.glPixelStorei(GL12.GL_PACK_SKIP_ROWS, 0)
+		GL11.glPixelStorei(GL12.GL_PACK_SKIP_PIXELS, 0)
 		GL11.glDisable(GL11.GL_BLEND)
 		GL14.glBlendColor(0f, 0f, 0f, 0f)
 		GL11.glDisable(GL11.GL_STENCIL_TEST)
@@ -444,20 +455,22 @@ class GpuResources internal constructor(private val gpu: WindowGpu) {
 		GL11.glDisable(GL11.GL_SCISSOR_TEST)
 		GL11.glDisable(GL11.GL_DITHER)
 		GL11.glDisable(GL11.GL_COLOR_LOGIC_OP)
-		GL11.glDisable(GL30.GL_FRAMEBUFFER_SRGB)
-		GL11.glDisable(GL30.GL_RASTERIZER_DISCARD)
-		GL11.glDisable(GL31.GL_PRIMITIVE_RESTART)
+		if (hasGl30) {
+			GL11.glDisable(GL30.GL_FRAMEBUFFER_SRGB)
+			GL11.glDisable(GL30.GL_RASTERIZER_DISCARD)
+		}
+		if (hasGl31) GL11.glDisable(GL31.GL_PRIMITIVE_RESTART)
 		// On by default, and what makes a multisampled target antialias; Skia turns it off for its own single-sampled draws.
 		GL11.glEnable(GL13.GL_MULTISAMPLE)
 		GL11.glDisable(GL13.GL_SAMPLE_ALPHA_TO_COVERAGE)
 		GL11.glDisable(GL13.GL_SAMPLE_COVERAGE)
-		GL11.glDisable(GL32.GL_SAMPLE_MASK)
+		if (hasGl32) GL11.glDisable(GL32.GL_SAMPLE_MASK)
 		GL11.glPolygonMode(GL11.GL_FRONT_AND_BACK, GL11.GL_FILL)
 		GL11.glFrontFace(GL11.GL_CCW)
 		GL14.glBlendEquation(GL14.GL_FUNC_ADD)
 		GL11.glColorMask(true, true, true, true)
 		GL11.glDepthMask(true)
 		GL11.glStencilMask(0xff)
-		GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0)
+		if (hasGl30) GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0)
 	}
 }

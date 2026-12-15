@@ -16,6 +16,9 @@ import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.coroutines.resume
 
+/** Whether the probed OpenGL context satisfies PSD2Live's `#version 330 core` / sampler / instancing renderers. */
+internal fun supportsGpuCanvasCapabilities(openGl33: Boolean): Boolean = openGl33
+
 /**
  * The application's one GPU renderer lives in Skia's own OpenGL context: every canvas (editing, preview, texture
  * atlas) draws on the thread that renders the window, while that window's context is current, into textures
@@ -62,7 +65,16 @@ object SkiaGpu {
 	}
 
 	internal fun refreshStatus(gpu: WindowGpu) {
-		if (gpu === primary) _status.value = Status.Ready(gpu.description)
+		if (gpu === primary) {
+			_status.value = if (gpu.gl33Supported) Status.Ready(gpu.description)
+			else Status.Unavailable(gpu.unsupportedReason ?: "OpenGL 3.3 required (${gpu.description})")
+		}
+	}
+
+	internal fun markUnsupported(gpu: WindowGpu, reason: String) {
+		if (gpu === primary || primary == null) {
+			_status.value = Status.Unavailable(reason)
+		}
 	}
 
 	private val primaryWaiters = ConcurrentLinkedQueue<(WindowGpu) -> Unit>()
@@ -83,7 +95,8 @@ object SkiaGpu {
 			if (gpu != null) {
 				gpu.install()
 				_primary.value = gpu
-				_status.value = Status.Ready(gpu.description)
+				_status.value = if (gpu.gl33Supported) Status.Ready(gpu.description)
+				else Status.Unavailable(gpu.unsupportedReason ?: "OpenGL 3.3 required (${gpu.description})")
 				while (true) { val next = primaryWaiters.poll() ?: break; next(gpu) }
 				return
 			}
@@ -281,7 +294,10 @@ object SkiaGpu {
 				val replacement = of(currentWindow)
 				if (primaryWindow.get() === currentWindow) {
 					_primary.value = replacement
-					_status.value = replacement?.let { Status.Ready(it.description) } ?: Status.Unavailable(failure(currentWindow))
+					_status.value = replacement?.let {
+						if (it.gl33Supported) Status.Ready(it.description)
+						else Status.Unavailable(it.unsupportedReason ?: "OpenGL 3.3 required (${it.description})")
+					} ?: Status.Unavailable(failure(currentWindow))
 					if (replacement != null) while (true) { val next = primaryWaiters.poll() ?: break; next(replacement) }
 				}
 				_contextChanges.value += 1
@@ -351,6 +367,12 @@ class WindowGpu internal constructor(
 	internal val contentScale: Float get() = runCatching { layer.contentScale }.getOrDefault(1f)
 	internal val isDisplayable: Boolean get() = runCatching { layer.isDisplayable }.getOrDefault(false)
 	private var capabilities: org.lwjgl.opengl.GLCapabilities? = null
+	@Volatile private var capabilitiesFailed = false
+	/** True while the context supports OpenGL 3.3+ (or until first capability probe proves otherwise). */
+	@Volatile var gl33Supported: Boolean = true
+		private set
+	@Volatile internal var unsupportedReason: String? = null
+		private set
 	/** What this context holds for the renderer; touched only during a turn. */
 	internal val resources = GpuResources(this)
 	/** Non-zero opaque ARGB color used to clear the window surface before compositing (0 leaves it transparent). */
@@ -424,7 +446,7 @@ class WindowGpu internal constructor(
 		val canReleaseGpu = redrawerAlive && liveContext != null &&
 			(isCurrent() || (onEdt && isDisplayable && makeCurrent()))
 		if (canReleaseGpu) {
-			capabilities?.let(GL::setCapabilities)
+			capabilities?.let { runCatching { GL.setCapabilities(it) } }
 			runCatching { liveContext.flush() }
 			// Drop cached SkPictures (CompositedCanvas and SkiaLayer's last frame) before closing GpuTargets so
 			// adopted GPU SkImage refcounts reach zero while DirectContext and HGLRC are still alive and current.
@@ -435,8 +457,13 @@ class WindowGpu internal constructor(
 			retiredCompositors.forEach { runCatching { it.close(releaseGpuResources = true) } }
 			retiredCompositors.clear()
 			multisampled.close(releaseGpuResources = true)
-			runTasks()
-			resources.close()
+			if (gl33Supported && !capabilitiesFailed) {
+				runTasks()
+				resources.close()
+			} else {
+				tasks.clear()
+				resources.closeWithoutContext()
+			}
 			runCatching { liveContext.flush() }
 			runCatching { liveContext.resetGLAll() }
 		} else {
@@ -486,6 +513,10 @@ class WindowGpu internal constructor(
 	 */
 	internal fun drainForShutdown(): Boolean {
 		if (!valid() || tasks.isEmpty()) return tasks.isEmpty()
+		if (!gl33Supported || capabilitiesFailed) {
+			tasks.clear()
+			return true
+		}
 		if (!javax.swing.SwingUtilities.isEventDispatchThread()) return false
 		if (!isCurrent() && !makeCurrent()) return false
 		drain()
@@ -503,20 +534,44 @@ class WindowGpu internal constructor(
 
 	/**
 	 * Runs [block] with the context current and hands Skia back a context whose state it must assume changed;
-	 * null when the calling thread is not rendering this window (the block does not run).
+	 * null when the calling thread is not rendering this window or the driver lacks OpenGL 3.3+ (the block does not run).
 	 */
 	fun <T> turn(block: (GpuResources) -> T): T? {
-		if (!valid()) return null
+		if (!valid() || capabilitiesFailed || !gl33Supported) return null
 		// Installed before the context check: the installed delegate is what makes the context current (Linux).
 		if (javax.swing.SwingUtilities.isEventDispatchThread()) ensureInstalled()
 		if (!isCurrent()) return null
 		val skia = directContext() ?: return null
 		if (capabilities == null) {
-			capabilities = GL.createCapabilities()
-			val profile = GL11.glGetInteger(0x9126) // GL_CONTEXT_PROFILE_MASK: 1 core, 2 compatibility, 0 legacy
+			val probed = try {
+				GL.createCapabilities()
+			} catch (failure: Throwable) {
+				if (failure is VirtualMachineError) throw failure
+				capabilitiesFailed = true
+				gl33Supported = false
+				val reason = "OpenGL native bindings unavailable (${failure.message ?: failure.javaClass.simpleName})"
+				unsupportedReason = reason
+				System.err.println(reason)
+				tasks.clear()
+				SkiaGpu.markUnsupported(this, reason)
+				return null
+			}
+			capabilities = probed
+			val rendererName = runCatching { GL11.glGetString(GL11.GL_RENDERER) }.getOrNull() ?: "Unknown GPU"
+			val versionName = runCatching { GL11.glGetString(GL11.GL_VERSION) }.getOrNull() ?: "Unknown version"
+			val profile = if (probed.OpenGL32) runCatching { GL11.glGetInteger(0x9126) }.getOrDefault(0) else 0 // GL_CONTEXT_PROFILE_MASK
 			coreProfile = profile and 1 != 0
-			description = "${GL11.glGetString(GL11.GL_RENDERER)} | ${GL11.glGetString(GL11.GL_VERSION)}${if (coreProfile) " core" else ""}"
+			description = "$rendererName | $versionName${if (coreProfile) " core" else ""}"
 			println("OpenGL: $description")
+			if (!supportsGpuCanvasCapabilities(probed.OpenGL33)) {
+				gl33Supported = false
+				val reason = "OpenGL 3.3 required ($description)"
+				unsupportedReason = reason
+				System.err.println("GPU canvas disabled: $reason")
+				tasks.clear()
+				SkiaGpu.markUnsupported(this, reason)
+				return null
+			}
 			if (this === SkiaGpu.primary) SkiaGpu.refreshStatus(this)
 		} else {
 			GL.setCapabilities(capabilities)
@@ -543,19 +598,20 @@ class WindowGpu internal constructor(
 
 	/**
 	 * Runs the posted tasks now if this thread is rendering the window. A task's own failure is caught in
-	 * [runTasks]; this also catches the turn's setup and state restores, which run inside the window's draw too.
+	 * [runTasks]; this also catches the turn's setup and state restores (including LWJGL LinkageError).
 	 */
 	fun drain() {
 		if (tasks.isNotEmpty()) try {
 			turn { }
-		} catch (failure: Exception) {
+		} catch (failure: Throwable) {
+			if (failure is VirtualMachineError) throw failure
 			System.err.println("GPU turn failed: $failure")
 		}
 	}
 
 	/** Queues [task] for the next turn and asks the window to render one; any thread. */
 	fun post(task: (GpuResources) -> Unit) {
-		if (disposed) return
+		if (disposed || capabilitiesFailed || !gl33Supported) return
 		tasks += task
 		javax.swing.SwingUtilities.invokeLater {
 			if (!valid()) return@invokeLater
@@ -570,6 +626,7 @@ class WindowGpu internal constructor(
 			try {
 				task(resources)
 			} catch (failure: Throwable) {
+				if (failure is VirtualMachineError) throw failure
 				System.err.println("GPU task failed: $failure")
 			}
 		}
@@ -876,7 +933,8 @@ internal class MultisampledWindow(private val gpu: WindowGpu) : AutoCloseable {
 			if (samples <= 1) return null
 			return try {
 				org.jetbrains.skia.Surface.makeRenderTarget(context, false, info, samples, org.jetbrains.skia.SurfaceOrigin.TOP_LEFT, props, false)
-			} catch (failure: Exception) {
+			} catch (failure: Throwable) {
+				if (failure is VirtualMachineError) throw failure
 				refusedFrom = minOf(refusedFrom, samples)
 				System.err.println("Multisampled window target unavailable at $samples samples, drawing without it: $failure")
 				null

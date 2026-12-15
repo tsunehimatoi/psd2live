@@ -391,6 +391,36 @@ object AppSettings {
 		}
 	}
 
+	private val graphicsStartupRecovery by lazy { io.github.psd2live.render.GraphicsStartupRecovery(preferences) }
+	@Volatile private var pendingGraphicsRecoveryNotice: io.github.psd2live.render.GraphicsStartupRecovery.Step = io.github.psd2live.render.GraphicsStartupRecovery.Step.NONE
+
+	fun beginGraphicsStartupSession(): io.github.psd2live.render.GraphicsOptions {
+		val current = graphicsState.value
+		val outcome = runCatching { graphicsStartupRecovery.begin() }.getOrElse {
+			io.github.psd2live.render.GraphicsStartupRecovery.Outcome(current, io.github.psd2live.render.GraphicsStartupRecovery.Step.NONE)
+		}
+		pendingGraphicsRecoveryNotice = outcome.step
+		if (outcome.options != current) {
+			graphicsState.value = outcome.options
+			softwareCanvasState.value = outcome.options.renderPath != io.github.psd2live.render.RenderPath.GPU
+			previewFrameRateState.value = outcome.options.frameRateLimit.fps
+		}
+		if (outcome.step != io.github.psd2live.render.GraphicsStartupRecovery.Step.NONE) {
+			System.err.println("Previous graphics startup did not complete; switched to safe mode (${outcome.step}: ${outcome.options.renderPath}).")
+		}
+		return outcome.options
+	}
+
+	fun consumeGraphicsRecoveryNotice(): io.github.psd2live.render.GraphicsStartupRecovery.Step {
+		val step = pendingGraphicsRecoveryNotice
+		pendingGraphicsRecoveryNotice = io.github.psd2live.render.GraphicsStartupRecovery.Step.NONE
+		return step
+	}
+
+	fun finishGraphicsStartupSession() {
+		runCatching { graphicsStartupRecovery.finish() }
+	}
+
 	private val canvasBackgroundRecovery by lazy { CanvasBackgroundRecovery(preferences) }
 
 	fun beginCanvasBackgroundSession() = canvasBackgroundRecovery.begin()

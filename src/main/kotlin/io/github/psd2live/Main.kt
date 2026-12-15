@@ -73,9 +73,13 @@ fun main(arguments: Array<String>) {
 	val command = commandArguments(arguments)
 	val filesToOpen = io.github.psd2live.ui.utils.MacShell.guiFiles(command)
 	if (filesToOpen != null) {
+		SessionLog.install(Path.of(System.getProperty("user.home"), ".psd2live", "logs"))
+		io.github.psd2live.render.NativeLibraryPaths.configureBeforeGraphics()
 		// Canvases draw on the GPU in Skia's own OpenGL context, so Skia must draw the window with OpenGL; the editor
-		// starts with the user's graphics settings (render path, card, vsync, driver threading), before its first window.
-		io.github.psd2live.render.GraphicsSettings.applyAtStartup(AppSettings.graphics)
+		// starts with the user's graphics settings (or progressive safe-mode fallback after an unfinished GPU startup),
+		// before its first window.
+		val startupGraphics = AppSettings.beginGraphicsStartupSession()
+		io.github.psd2live.render.GraphicsSettings.applyAtStartup(startupGraphics)
 		filesToOpen.forEach { io.github.psd2live.ui.utils.MacShell.enqueue(it) }
 		runGui()
 		return
@@ -97,7 +101,6 @@ private fun useAppIconInDock() {
 
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 private fun runGui() {
-	SessionLog.install(Path.of(System.getProperty("user.home"), ".psd2live", "logs"))
 	FreezeWatchdog().start()
 	val instanceId = io.github.psd2live.application.AppInstanceRegistry.newInstanceId()
 	val instanceLock = try {
@@ -328,6 +331,7 @@ private fun runGui() {
 	watchdog.arm()
 	shutdown()
 	if (status == 0 && quitByUser.get()) {
+		runCatching { AppSettings.finishGraphicsStartupSession() }.onFailure { it.printStackTrace() }
 		runCatching { AppSettings.finishCanvasBackgroundSession() }.onFailure { it.printStackTrace() }
 	}
 	runCatching { Runtime.getRuntime().removeShutdownHook(shutdownHook) }
