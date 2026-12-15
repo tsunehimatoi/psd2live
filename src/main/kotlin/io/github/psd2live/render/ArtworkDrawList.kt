@@ -6,6 +6,9 @@ import io.github.psd2live.rig.model.ColorRgb
 import io.github.psd2live.rig.model.Drawable
 import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.RigDeformedGeometry
+import io.github.psd2live.rig.model.RigRenderPlanComposite
+import io.github.psd2live.rig.model.RigRenderPlanDrawable
+import io.github.psd2live.rig.model.RigRenderPlanNode
 
 /**
  * One textured mesh of the artwork pass, as both painters draw it.
@@ -103,5 +106,102 @@ internal object ArtworkDrawList {
 				screen = geometry.screenColor[drawable.id] ?: ColorRgb.ScreenIdentity)
 		}
 		return out
+	}
+
+	/**
+	 * Converts [plan] into a hierarchical [ArtworkNode] tree filtered to [draws], resolving group composite states
+	 * and group mask textures once so [GlCanvasRenderer] and [io.github.psd2live.ui.SkiaRigPainter] agree 1-to-1.
+	 */
+	fun buildNodes(
+		plan: List<RigRenderPlanNode>?,
+		allDrawables: List<Drawable>,
+		pageByDrawableId: Map<String, Int>,
+		geometry: RigDeformedGeometry,
+		draws: List<ArtworkDraw>,
+	): List<ArtworkNode> {
+		if (plan == null || draws.isEmpty()) return emptyList()
+		val drawsById = draws.associateBy { it.drawableId }
+		val drawablesById = allDrawables.associateBy { it.id }
+		fun convert(nodes: List<RigRenderPlanNode>): List<ArtworkNode> {
+			val out = ArrayList<ArtworkNode>(nodes.size)
+			for (node in nodes) when (node) {
+				is RigRenderPlanDrawable -> drawsById[node.id]?.let { out += ArtworkNode.Leaf(it) }
+				is RigRenderPlanComposite -> {
+					val composite = node.composite
+					val state = geometry.partCompositeStates[node.partId]
+					val opacity = (state?.opacity ?: composite.opacity).coerceIn(0f, 1f)
+					if (opacity <= 0.001f) continue
+					val children = convert(node.children)
+					if (children.isEmpty()) continue
+					val multiply = state?.multiplyColor ?: composite.multiplyColor
+					val screen = state?.screenColor ?: composite.screenColor
+					val masks = if (composite.maskedBy.isEmpty()) emptyList()
+					else composite.maskedBy.filter { id ->
+						val source = drawablesById[id]
+						source != null && source.isVisible && source.mesh != null && id in geometry.worldPositions
+					}
+					val maskPages = IntArray(masks.size) {
+						pageByDrawableId[masks[it].raw] ?: drawablesById.getValue(masks[it]).texturePage
+					}
+					out += ArtworkNode.Group(
+						children = children,
+						opacity = opacity,
+						blendMode = composite.blendMode,
+						alphaBlend = composite.alphaBlendMode,
+						multiply = multiply,
+						screen = screen,
+						maskIds = masks,
+						maskPages = maskPages,
+						invertMask = masks.isNotEmpty() && composite.invertMask,
+					)
+				}
+			}
+			return out
+		}
+		return convert(plan)
+	}
+}
+
+/** Hierarchical render tree for models with [io.github.psd2live.rig.model.RenderGroup] subtrees. */
+internal sealed interface ArtworkNode {
+	class Leaf(val draw: ArtworkDraw) : ArtworkNode
+
+	class Group(
+		val children: List<ArtworkNode>,
+		val opacity: Float,
+		val blendMode: BlendMode = BlendMode.Normal,
+		val alphaBlend: AlphaBlendMode = AlphaBlendMode.Over,
+		val multiply: ColorRgb = ColorRgb.MultiplyIdentity,
+		val screen: ColorRgb = ColorRgb.ScreenIdentity,
+		val maskIds: List<DrawableId> = emptyList(),
+		val maskPages: IntArray = IntArray(0),
+		val invertMask: Boolean = false,
+	) : ArtworkNode {
+		/**
+		 * True when this group composites identically to drawing its children directly into the parent target
+		 * (unmasked source-over at full opacity with neutral colors over children that also composite as Normal/Over).
+		 */
+		val drawsInPlace: Boolean =
+			blendMode == BlendMode.Normal &&
+				alphaBlend == AlphaBlendMode.Over &&
+				maskIds.isEmpty() &&
+				opacity >= 0.9999f &&
+				multiply == ColorRgb.MultiplyIdentity &&
+				screen == ColorRgb.ScreenIdentity &&
+				children.all { child ->
+					when (child) {
+						is Leaf -> child.draw.blendMode == BlendMode.Normal && child.draw.alphaBlend == AlphaBlendMode.Over
+						is Group -> child.blendMode == BlendMode.Normal && child.alphaBlend == AlphaBlendMode.Over
+					}
+				}
+	}
+}
+
+internal class ArtworkPlan(
+	val draws: List<ArtworkDraw>,
+	val nodes: List<ArtworkNode>,
+) {
+	companion object {
+		val EMPTY = ArtworkPlan(emptyList(), emptyList())
 	}
 }

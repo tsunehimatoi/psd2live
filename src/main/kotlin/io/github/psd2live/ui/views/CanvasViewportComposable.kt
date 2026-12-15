@@ -3,6 +3,7 @@ package io.github.psd2live.ui.views
 import io.github.psd2live.core.finish
 import io.github.psd2live.ui.SELECTION_TOOLS
 import io.github.psd2live.ui.build
+import io.github.psd2live.ui.buildPlan
 import io.github.psd2live.ui.toRenderSnapshot
 
 import io.github.psd2live.core.RigInformationOverlay
@@ -11,6 +12,7 @@ import io.github.psd2live.ui.PanShift
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.drawText
 import io.github.psd2live.render.ArtworkDrawList
+import io.github.psd2live.render.ArtworkPlan
 import io.github.psd2live.render.ArtworkOptions
 import io.github.psd2live.render.CanvasGpu
 import io.github.psd2live.render.GpuFrame
@@ -487,9 +489,7 @@ fun CanvasViewportComposable(
 	// The GPU renderer draws this canvas's artwork in Skia's own context when the window renders with OpenGL;
 	// the Skia painter above stays the fallback.
 	val gpuAvailable = previewGpu != null
-	// The flat GPU edit pass cannot apply a part's composite once to its whole subtree.
-	val groupedArtwork = previewModel?.rig?.puppet?.let(RigCanvasSupport::hasRenderGroups) == true
-	val gpuReady = !softwareCanvas && !sourcePixels && !groupedArtwork && gpuAvailable && !CanvasGpu.failed
+	val gpuReady = !softwareCanvas && !sourcePixels && gpuAvailable && !CanvasGpu.failed
 	// The GPU edit canvas and its overlay are composited together: the overlay paints over the artwork's hole.
 	val editComposited = mode == CanvasMode.EDIT && gpuReady && previewModel != null
 	SideEffect { editor.canvasComposited = editComposited }
@@ -2053,13 +2053,15 @@ fun CanvasViewportComposable(
 								io.github.psd2live.render.PaintScene(session, session.docWidth, session.docHeight,
 									listOfNotNull(session.takeGpuUpload(full)), session.shownCorners)
 							}
+							val artworkPlan = if (showTexture) artworkDrawListMemo.build(model, geometry, options) else ArtworkPlan.EMPTY
 							CanvasScene(
 								w, h, viewport,
 								renderSnapshotMemo.snapshot(model),
 								geometry,
-								if (showTexture) artworkDrawListMemo.build(model, geometry, options) else emptyList(),
+								artworkPlan.draws,
 								OverlayScene(meshWireframeMemo.items(geometry, wireItems, wireKey, showTexture) + gpuRigGuides()),
 								paint,
+								nodes = artworkPlan.nodes,
 							)
 						}?.let { drawGpuFrame(it) }
 					} else if (showTexture && editingPainter != null) drawIntoCanvas { target ->
@@ -2336,7 +2338,7 @@ fun CanvasViewportComposable(
 					val tint = (if (before) aids.onionBeforeColor else aids.onionAfterColor).color(colors)
 					if (gpuReady) {
 						CanvasGpu.draw(awtWindow, "$onionKey$index", listOf(model.rig.puppet, model.atlas, ghostGeometry, viewport, w, h, options)) {
-							CanvasScene(w, h, viewport, model.toRenderSnapshot(), ghostGeometry, ArtworkDrawList.build(model, ghostGeometry, options))
+							ArtworkDrawList.buildPlan(model, ghostGeometry, options).let { plan -> CanvasScene(w, h, viewport, model.toRenderSnapshot(), ghostGeometry, plan.draws, nodes = plan.nodes) }
 						}?.let { drawGpuFrame(it, alpha = alpha, tint = tint) }
 					} else if (editingPainter != null) drawIntoCanvas { target ->
 						org.jetbrains.skia.Paint().use { fade ->
@@ -2363,7 +2365,7 @@ fun CanvasViewportComposable(
 					drawOrderOverrides = canvasState.drawOrderOverrides)
 				if (gpuReady) {
 					CanvasGpu.draw(awtWindow, simulationKey, listOf(model.rig.puppet, model.atlas, ghost, viewport, w, h, options)) {
-						CanvasScene(w, h, viewport, model.toRenderSnapshot(), ghost, ArtworkDrawList.build(model, ghost, options))
+						ArtworkDrawList.buildPlan(model, ghost, options).let { plan -> CanvasScene(w, h, viewport, model.toRenderSnapshot(), ghost, plan.draws, nodes = plan.nodes) }
 					}?.let { drawGpuFrame(it, alpha = SIMULATION_GHOST_ALPHA) }
 				} else if (editingPainter != null) drawIntoCanvas { target ->
 					org.jetbrains.skia.Paint().use { fade ->
@@ -2383,7 +2385,7 @@ fun CanvasViewportComposable(
 				// The GPU frame is already one flattened layer, so fading the whole of it is the ghost.
 				val options = ArtworkOptions(visibleLayerIds = targetVisibleLayerIds, drawOrderOverrides = canvasState.drawOrderOverrides)
 				CanvasGpu.draw(awtWindow, ghostKey, listOf(model.rig.puppet, model.atlas, snapshotGeometry, viewport, w, h, options)) {
-					CanvasScene(w, h, viewport, model.toRenderSnapshot(), snapshotGeometry, ArtworkDrawList.build(model, snapshotGeometry, options))
+					ArtworkDrawList.buildPlan(model, snapshotGeometry, options).let { plan -> CanvasScene(w, h, viewport, model.toRenderSnapshot(), snapshotGeometry, plan.draws, nodes = plan.nodes) }
 				}?.let { drawGpuFrame(it, alpha = 0.6f) }
 			} else if (snapshotGeometry != null && editingPainter != null) drawIntoCanvas { target ->
 				val key = listOf(editingPainter, model, snapshotGeometry, viewport, w, h,
@@ -3290,20 +3292,20 @@ private class RenderSnapshotMemo {
 	}
 }
 
-/** Caches [ArtworkDrawList.build] across pan/zoom frames. */
+/** Caches [ArtworkDrawList.buildPlan] across pan/zoom frames. */
 private class ArtworkDrawListMemo {
 	private var model: RigPreviewModel? = null
 	private var geometry: RigDeformedGeometry? = null
 	private var options: ArtworkOptions? = null
-	private var list: List<io.github.psd2live.render.ArtworkDraw> = emptyList()
+	private var plan: ArtworkPlan = ArtworkPlan.EMPTY
 
-	fun build(model: RigPreviewModel, geometry: RigDeformedGeometry, options: ArtworkOptions): List<io.github.psd2live.render.ArtworkDraw> {
-		if (this.model === model && this.geometry === geometry && this.options == options) return list
-		val next = ArtworkDrawList.build(model, geometry, options)
+	fun build(model: RigPreviewModel, geometry: RigDeformedGeometry, options: ArtworkOptions): ArtworkPlan {
+		if (this.model === model && this.geometry === geometry && this.options == options) return plan
+		val next = ArtworkDrawList.buildPlan(model, geometry, options)
 		this.model = model
 		this.geometry = geometry
 		this.options = options
-		this.list = next
+		this.plan = next
 		return next
 	}
 }

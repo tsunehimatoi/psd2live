@@ -41,12 +41,13 @@ internal class CanvasScene(
 	val draws: List<ArtworkDraw>,
 	val overlay: OverlayScene = OverlayScene.EMPTY,
 	val paint: PaintScene? = null,
+	val nodes: List<ArtworkNode> = emptyList(),
 ) : GpuScene {
 	/** This scene carrying the uploads of [earlier], a scene it replaces before the GL thread drew it. */
 	override fun after(earlier: GpuScene): GpuScene {
 		if (earlier !is CanvasScene) return this
 		val merged = paint?.after(earlier.paint) ?: return this
-		return if (merged === paint) this else CanvasScene(width, height, viewport, rig, geometry, draws, overlay, merged)
+		return if (merged === paint) this else CanvasScene(width, height, viewport, rig, geometry, draws, overlay, merged, nodes)
 	}
 }
 

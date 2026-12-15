@@ -5,6 +5,7 @@ import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.render.ArtworkDraw
 import io.github.psd2live.render.ArtworkDrawList
 import io.github.psd2live.render.ArtworkOptions
+import io.github.psd2live.render.ArtworkPlan
 import io.github.psd2live.render.RenderRigSnapshot
 import io.github.psd2live.rig.model.RigDeformedGeometry
 
@@ -24,3 +25,25 @@ internal fun ArtworkDrawList.build(
     geometry = geometry,
     options = options,
 )
+
+internal fun ArtworkDrawList.buildPlan(
+    model: RigPreviewModel,
+    geometry: RigDeformedGeometry,
+    options: ArtworkOptions,
+): ArtworkPlan {
+    val draws = build(model, geometry, options)
+    val puppet = model.rig.puppet
+    if (draws.isEmpty() || !RigCanvasSupport.hasRenderGroups(puppet)) {
+        return ArtworkPlan(draws, emptyList())
+    }
+    val order = if (options.drawOrderOverrides.isEmpty()) {
+        geometry.drawOrder
+    } else {
+        puppet.drawables.associate {
+            it.id to RigCanvasSupport.displayOrder(model, it, geometry, options.drawOrderOverrides)
+        }
+    }
+    val plan = RigCanvasSupport.groupedRenderPlan(puppet, geometry, order)
+    val nodes = buildNodes(plan, puppet.drawables, model.rig.pageByDrawableId, geometry, draws)
+    return ArtworkPlan(draws, nodes)
+}

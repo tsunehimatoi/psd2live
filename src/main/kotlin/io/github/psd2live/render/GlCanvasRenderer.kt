@@ -84,57 +84,114 @@ internal class GlCanvasRenderer(
 		var pages: List<BufferedImage> = emptyList()
 	}
 
+	private class LayerTarget(val texture: Int, val depthStencil: Int, val framebuffer: Int) {
+		fun delete() {
+			GL30.glDeleteFramebuffers(framebuffer)
+			GL11.glDeleteTextures(texture)
+			if (depthStencil != 0) GL30.glDeleteRenderbuffers(depthStencil)
+		}
+	}
+
 	/**
-	 * A layer a part draws into alone and a copy of the frame under it, for the blends fixed-function blending
-	 * cannot draw; grow-only, shared by every view.
+	 * Reusable offscreen FBO stack for non-fixed-function blends and nested [ArtworkNode.Group] subtrees,
+	 * plus a destination snapshot texture and an on-demand group mask coverage texture; grow-only across views.
 	 */
 	private class Layers(val width: Int, val height: Int) {
-		val layerTexture: Int
-		val layerDepthStencil: Int
-		val layerFramebuffer: Int
+		private val stack = ArrayList<LayerTarget>()
 		val snapshotTexture: Int
 		val snapshotFramebuffer: Int
+		var maskTexture: Int = 0
+			private set
+		var maskFramebuffer: Int = 0
+			private set
 
 		init {
 			clearGlErrors()
-			var lTex = 0
-			var lDs = 0
-			var lFb = 0
 			var sTex = 0
 			var sFb = 0
 			try {
-				lTex = colorTexture(width, height)
-				lDs = GL30.glGenRenderbuffers()
-				GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, lDs)
-				GL30.glRenderbufferStorage(GL30.GL_RENDERBUFFER, GL30.GL_DEPTH24_STENCIL8, width, height)
-				GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, 0)
-				lFb = framebuffer(lTex, lDs)
 				sTex = colorTexture(width, height)
 				sFb = framebuffer(sTex, 0)
+				stack += createLayerTarget(width, height)
 				val error = GL11.glGetError()
 				check(error == GL11.GL_NO_ERROR) { "Blend layer $width x $height failed: GL error 0x${Integer.toHexString(error)}" }
 			} catch (failure: Throwable) {
+				stack.forEach { it.delete() }
+				stack.clear()
 				if (sFb != 0) GL30.glDeleteFramebuffers(sFb)
 				if (sTex != 0) GL11.glDeleteTextures(sTex)
-				if (lFb != 0) GL30.glDeleteFramebuffers(lFb)
-				if (lDs != 0) GL30.glDeleteRenderbuffers(lDs)
-				if (lTex != 0) GL11.glDeleteTextures(lTex)
 				throw failure
 			}
-			layerTexture = lTex
-			layerDepthStencil = lDs
-			layerFramebuffer = lFb
 			snapshotTexture = sTex
 			snapshotFramebuffer = sFb
 		}
 
+		fun layerAt(depth: Int): LayerTarget {
+			while (stack.size <= depth) {
+				clearGlErrors()
+				val created = createLayerTarget(width, height)
+				val error = GL11.glGetError()
+				if (error != GL11.GL_NO_ERROR) {
+					created.delete()
+					error("Blend layer depth $depth ($width x $height) failed: GL error 0x${Integer.toHexString(error)}")
+				}
+				stack += created
+			}
+			return stack[depth]
+		}
+
+		fun ensureMask(): Int {
+			if (maskFramebuffer != 0) return maskFramebuffer
+			clearGlErrors()
+			var mTex = 0
+			var mFb = 0
+			try {
+				mTex = colorTexture(width, height)
+				mFb = framebuffer(mTex, 0)
+				val error = GL11.glGetError()
+				check(error == GL11.GL_NO_ERROR) { "Mask layer $width x $height failed: GL error 0x${Integer.toHexString(error)}" }
+			} catch (failure: Throwable) {
+				if (mFb != 0) GL30.glDeleteFramebuffers(mFb)
+				if (mTex != 0) GL11.glDeleteTextures(mTex)
+				throw failure
+			}
+			maskTexture = mTex
+			maskFramebuffer = mFb
+			return mFb
+		}
+
 		fun delete() {
-			GL30.glDeleteFramebuffers(layerFramebuffer); GL30.glDeleteFramebuffers(snapshotFramebuffer)
-			GL11.glDeleteTextures(layerTexture); GL11.glDeleteTextures(snapshotTexture)
-			GL30.glDeleteRenderbuffers(layerDepthStencil)
+			stack.forEach { it.delete() }
+			stack.clear()
+			GL30.glDeleteFramebuffers(snapshotFramebuffer)
+			GL11.glDeleteTextures(snapshotTexture)
+			if (maskFramebuffer != 0) GL30.glDeleteFramebuffers(maskFramebuffer)
+			if (maskTexture != 0) GL11.glDeleteTextures(maskTexture)
+			maskFramebuffer = 0
+			maskTexture = 0
 		}
 
 		private companion object {
+			fun createLayerTarget(width: Int, height: Int): LayerTarget {
+				var lTex = 0
+				var lDs = 0
+				var lFb = 0
+				try {
+					lTex = colorTexture(width, height)
+					lDs = GL30.glGenRenderbuffers()
+					GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, lDs)
+					GL30.glRenderbufferStorage(GL30.GL_RENDERBUFFER, GL30.GL_DEPTH24_STENCIL8, width, height)
+					GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, 0)
+					lFb = framebuffer(lTex, lDs)
+					return LayerTarget(lTex, lDs, lFb)
+				} catch (failure: Throwable) {
+					if (lFb != 0) GL30.glDeleteFramebuffers(lFb)
+					if (lDs != 0) GL30.glDeleteRenderbuffers(lDs)
+					if (lTex != 0) GL11.glDeleteTextures(lTex)
+					throw failure
+				}
+			}
+
 			fun colorTexture(width: Int, height: Int): Int = GL11.glGenTextures().also {
 				GL11.glBindTexture(GL11.GL_TEXTURE_2D, it)
 				GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, width, height, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, 0L)
@@ -431,8 +488,8 @@ internal class GlCanvasRenderer(
 		 * The part, its masks and its hover wash into the bound framebuffer, whose stencil holds nothing below [ref];
 		 * [multisampled] when that is the frame's own multisampled target, not a blend layer.
 		 */
-		fun drawPart(draw: ArtworkDraw, buffers: MeshBuffers, page: BufferedImage, ref: Int, multisampled: Boolean) {
-			val masked = draw.maskIds.isNotEmpty()
+		fun drawPart(draw: ArtworkDraw, buffers: MeshBuffers, page: BufferedImage, ref: Int, multisampled: Boolean, applyStencilMask: Boolean = true) {
+			val masked = applyStencilMask && draw.maskIds.isNotEmpty()
 			if (masked) {
 				// The stencil receives the mask without color. The part tests equality, or inequality for an inverted mask.
 				GL11.glEnable(GL11.GL_STENCIL_TEST)
@@ -477,66 +534,247 @@ internal class GlCanvasRenderer(
 			}
 			if (masked) GL11.glDisable(GL11.GL_STENCIL_TEST)
 		}
-		for (draw in scene.draws) {
-			val buffers = meshFor(draw.drawableId) ?: continue
-			if (buffers.indexCount == 0) continue
-			val page = pages.getOrNull(draw.page) ?: continue
+		val fbWidth = scene.width * this.target.scale
+		val fbHeight = scene.height * this.target.scale
+
+		fun applyScissor(region: IntArray?) {
+			if (region == null) {
+				GL11.glDisable(GL11.GL_SCISSOR_TEST)
+			} else {
+				GL11.glEnable(GL11.GL_SCISSOR_TEST)
+				GL11.glScissor(region[0], region[1], region[2], region[3])
+			}
+		}
+
+		fun unionRegion(a: IntArray?, b: IntArray?): IntArray? {
+			if (a == null) return b
+			if (b == null) return a
+			val x0 = minOf(a[0], b[0])
+			val y0 = minOf(a[1], b[1])
+			val x1 = maxOf(a[0] + a[2], b[0] + b[2])
+			val y1 = maxOf(a[1] + a[3], b[1] + b[3])
+			return intArrayOf(x0, y0, x1 - x0, y1 - y0)
+		}
+
+		fun intersectRegion(a: IntArray?, b: IntArray?): IntArray? {
+			if (a == null) return b
+			if (b == null) return a
+			val x0 = maxOf(a[0], b[0])
+			val y0 = maxOf(a[1], b[1])
+			val x1 = minOf(a[0] + a[2], b[0] + b[2])
+			val y1 = minOf(a[1] + a[3], b[1] + b[3])
+			return if (x1 <= x0 || y1 <= y0) null else intArrayOf(x0, y0, x1 - x0, y1 - y0)
+		}
+
+		fun nodeRegion(node: ArtworkNode): IntArray? = when (node) {
+			is ArtworkNode.Leaf -> scene.geometry.worldPositions[node.draw.drawableId]?.let { screenRegion(it, fbWidth, fbHeight) }
+			is ArtworkNode.Group -> {
+				var acc: IntArray? = null
+				for (child in node.children) acc = unionRegion(acc, nodeRegion(child))
+				acc
+			}
+		}
+
+		fun compositeToTarget(
+			currentFbo: Int,
+			layerTexture: Int,
+			maskTexture: Int,
+			invertMask: Boolean,
+			region: IntArray,
+			colorMode: Int,
+			alphaMode: Int,
+			layerOpacity: Float,
+			multR: Float,
+			multG: Float,
+			multB: Float,
+			scrR: Float,
+			scrG: Float,
+			scrB: Float,
+			layers: Layers,
+			activeScissor: IntArray?,
+		) {
+			applyScissor(region)
+			GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, currentFbo)
+			GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, layers.snapshotFramebuffer)
+			val x1 = region[0] + region[2]
+			val y1 = region[1] + region[3]
+			GL30.glBlitFramebuffer(region[0], region[1], x1, y1, region[0], region[1], x1, y1, GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST)
+			GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, currentFbo)
+			GL11.glDisable(GL11.GL_BLEND)
+			GL20.glUseProgram(composite.id)
+			GL20.glUniform2f(composite.uniform("screenTexSize"), layers.width.toFloat(), layers.height.toFloat())
+			GL20.glUniform1i(composite.uniform("colorMode"), colorMode)
+			GL20.glUniform1i(composite.uniform("alphaMode"), alphaMode)
+			GL20.glUniform1f(composite.uniform("opacity"), layerOpacity)
+			GL20.glUniform3f(composite.uniform("multiplyColor"), multR, multG, multB)
+			GL20.glUniform3f(composite.uniform("screenColor"), scrR, scrG, scrB)
+			val masked = maskTexture != 0
+			GL20.glUniform1i(composite.uniform("useMask"), if (masked) 1 else 0)
+			GL20.glUniform1i(composite.uniform("invertMask"), if (masked && invertMask) 1 else 0)
+			GL20.glUniform1i(composite.uniform("layerTexture"), 1)
+			GL20.glUniform1i(composite.uniform("destTexture"), 2)
+			GL20.glUniform1i(composite.uniform("maskTexture"), 3)
+			GL13.glActiveTexture(GL13.GL_TEXTURE1)
+			GL11.glBindTexture(GL11.GL_TEXTURE_2D, layerTexture)
+			GL13.glActiveTexture(GL13.GL_TEXTURE2)
+			GL11.glBindTexture(GL11.GL_TEXTURE_2D, layers.snapshotTexture)
+			if (masked) {
+				GL13.glActiveTexture(GL13.GL_TEXTURE3)
+				GL11.glBindTexture(GL11.GL_TEXTURE_2D, maskTexture)
+			}
+			GL30.glBindVertexArray(emptyVao)
+			GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3)
+			if (masked) {
+				GL13.glActiveTexture(GL13.GL_TEXTURE3)
+				GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0)
+			}
+			GL13.glActiveTexture(GL13.GL_TEXTURE2)
+			GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0)
+			GL13.glActiveTexture(GL13.GL_TEXTURE1)
+			GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0)
+			GL13.glActiveTexture(GL13.GL_TEXTURE0)
+			applyScissor(activeScissor)
+			GL11.glEnable(GL11.GL_BLEND)
+			GL11.glBlendFunc(GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA)
+			GL20.glUseProgram(artwork.id)
+		}
+
+		fun renderMaskCoverage(
+			maskIds: List<DrawableId>,
+			maskPages: IntArray,
+			fallbackPage: Int,
+			region: IntArray,
+			layers: Layers,
+		): Int {
+			if (maskIds.isEmpty()) return 0
+			val maskFbo = layers.ensureMask()
+			GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, maskFbo)
+			applyScissor(region)
+			GL11.glClear(GL11.GL_COLOR_BUFFER_BIT)
+			GL11.glEnable(GL11.GL_BLEND)
+			GL11.glBlendFunc(GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA)
+			GL20.glUseProgram(artwork.id)
+			GL13.glActiveTexture(GL13.GL_TEXTURE0)
+			GL20.glUniform4f(solid, 0f, 0f, 0f, MASK_COVERAGE)
+			maskIds.forEachIndexed { index, maskId ->
+				val mask = meshFor(maskId) ?: return@forEachIndexed
+				if (mask.indexCount == 0) return@forEachIndexed
+				val maskPage = pages.getOrNull(maskPages.getOrElse(index) { fallbackPage }) ?: return@forEachIndexed
+				GL11.glBindTexture(GL11.GL_TEXTURE_2D, texture(maskPage))
+				drawMesh(mask)
+			}
+			return layers.maskTexture
+		}
+
+		fun drawSingle(
+			draw: ArtworkDraw,
+			currentFbo: Int,
+			stencilRef: IntArray,
+			multisampled: Boolean,
+			activeScissor: IntArray?,
+			depth: Int,
+		) {
+			val buffers = meshFor(draw.drawableId) ?: return
+			if (buffers.indexCount == 0) return
+			val page = pages.getOrNull(draw.page) ?: return
 			if (draw.fixedFunction) {
 				var ref = 0
 				if (draw.maskIds.isNotEmpty()) {
-					if (view.stencilRef == 255) {
+					if (stencilRef[0] == 255) {
 						GL11.glClear(GL11.GL_STENCIL_BUFFER_BIT)
-						view.stencilRef = 0
+						stencilRef[0] = 0
 					}
-					ref = ++view.stencilRef
+					ref = ++stencilRef[0]
 				}
-				drawPart(draw, buffers, page, ref, target.samples > 1)
+				drawPart(draw, buffers, page, ref, multisampled)
 			} else {
-				// The other modes read what is under the part: it draws alone into a layer, which then composites onto
-				// a copy of the frame by the preview's own composite program.
-				val world = scene.geometry.worldPositions[draw.drawableId] ?: continue
-				val scale = this.target.scale
-				val region = screenRegion(world, scene.width * scale, scene.height * scale) ?: continue
-				val target = this.target.framebuffer
-				val layers = ensureLayers(scene.width * scale, scene.height * scale)
-				GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, layers.layerFramebuffer)
-				GL11.glEnable(GL11.GL_SCISSOR_TEST)
-				GL11.glScissor(region[0], region[1], region[2], region[3])
-				GL11.glClear(GL11.GL_COLOR_BUFFER_BIT or GL11.GL_STENCIL_BUFFER_BIT)
-				drawPart(draw, buffers, page, 1, multisampled = false)
-				GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, target)
-				GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, layers.snapshotFramebuffer)
-				val x1 = region[0] + region[2]; val y1 = region[1] + region[3]
-				GL30.glBlitFramebuffer(region[0], region[1], x1, y1, region[0], region[1], x1, y1, GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST)
-				GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, target)
-				GL11.glDisable(GL11.GL_BLEND)
-				GL20.glUseProgram(composite.id)
-				GL20.glUniform2f(composite.uniform("screenTexSize"), layers.width.toFloat(), layers.height.toFloat())
-				GL20.glUniform1i(composite.uniform("colorMode"), packedColorModeRig(draw.blendMode))
-				GL20.glUniform1i(composite.uniform("alphaMode"), packedAlphaModeRig(draw.alphaBlend))
-				GL20.glUniform1f(composite.uniform("opacity"), 1f)
-				GL20.glUniform3f(composite.uniform("multiplyColor"), 1f, 1f, 1f)
-				GL20.glUniform3f(composite.uniform("screenColor"), 0f, 0f, 0f)
-				GL20.glUniform1i(composite.uniform("useMask"), 0)
-				GL20.glUniform1i(composite.uniform("invertMask"), 0)
-				GL20.glUniform1i(composite.uniform("layerTexture"), 1)
-				GL20.glUniform1i(composite.uniform("destTexture"), 2)
-				GL20.glUniform1i(composite.uniform("maskTexture"), 3)
-				GL13.glActiveTexture(GL13.GL_TEXTURE1)
-				GL11.glBindTexture(GL11.GL_TEXTURE_2D, layers.layerTexture)
-				GL13.glActiveTexture(GL13.GL_TEXTURE2)
-				GL11.glBindTexture(GL11.GL_TEXTURE_2D, layers.snapshotTexture)
-				GL30.glBindVertexArray(emptyVao)
-				GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3)
-				GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0)
-				GL13.glActiveTexture(GL13.GL_TEXTURE1)
-				GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0)
-				GL13.glActiveTexture(GL13.GL_TEXTURE0)
-				GL11.glDisable(GL11.GL_SCISSOR_TEST)
-				GL11.glEnable(GL11.GL_BLEND)
-				GL20.glUseProgram(artwork.id)
+				val world = scene.geometry.worldPositions[draw.drawableId] ?: return
+				val region = intersectRegion(screenRegion(world, fbWidth, fbHeight), activeScissor) ?: return
+				val layers = ensureLayers(fbWidth, fbHeight)
+				val leafLayer = layers.layerAt(depth)
+				GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, leafLayer.framebuffer)
+				applyScissor(region)
+				GL11.glClear(GL11.GL_COLOR_BUFFER_BIT)
+				drawPart(draw, buffers, page, 0, multisampled = false, applyStencilMask = false)
+				val resolvedMaskTexture = renderMaskCoverage(draw.maskIds, draw.maskPages, draw.page, region, layers)
+				compositeToTarget(
+					currentFbo = currentFbo,
+					layerTexture = leafLayer.texture,
+					maskTexture = resolvedMaskTexture,
+					invertMask = draw.invertMask,
+					region = region,
+					colorMode = packedColorModeRig(draw.blendMode),
+					alphaMode = packedAlphaModeRig(draw.alphaBlend),
+					layerOpacity = 1f,
+					multR = 1f,
+					multG = 1f,
+					multB = 1f,
+					scrR = 0f,
+					scrG = 0f,
+					scrB = 0f,
+					layers = layers,
+					activeScissor = activeScissor,
+				)
 			}
 		}
+
+		fun drawNodes(
+			nodes: List<ArtworkNode>,
+			currentFbo: Int,
+			stencilRef: IntArray,
+			multisampled: Boolean,
+			activeScissor: IntArray?,
+			depth: Int,
+		) {
+			for (node in nodes) when (node) {
+				is ArtworkNode.Leaf -> drawSingle(node.draw, currentFbo, stencilRef, multisampled, activeScissor, depth)
+				is ArtworkNode.Group -> {
+					if (node.opacity <= 0.001f || node.children.isEmpty()) continue
+					if (node.drawsInPlace) {
+						drawNodes(node.children, currentFbo, stencilRef, multisampled, activeScissor, depth)
+						continue
+					}
+					val region = intersectRegion(nodeRegion(node), activeScissor) ?: continue
+					val layers = ensureLayers(fbWidth, fbHeight)
+					val groupLayer = layers.layerAt(depth)
+					GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, groupLayer.framebuffer)
+					applyScissor(region)
+					GL11.glClear(GL11.GL_COLOR_BUFFER_BIT or GL11.GL_STENCIL_BUFFER_BIT)
+					val childStencil = intArrayOf(0)
+					drawNodes(node.children, groupLayer.framebuffer, childStencil, multisampled = false, activeScissor = region, depth = depth + 1)
+					val resolvedMaskTexture = renderMaskCoverage(node.maskIds, node.maskPages, 0, region, layers)
+					compositeToTarget(
+						currentFbo = currentFbo,
+						layerTexture = groupLayer.texture,
+						maskTexture = resolvedMaskTexture,
+						invertMask = node.invertMask,
+						region = region,
+						colorMode = packedColorModeRig(node.blendMode),
+						alphaMode = packedAlphaModeRig(node.alphaBlend),
+						layerOpacity = node.opacity,
+						multR = node.multiply.red,
+						multG = node.multiply.green,
+						multB = node.multiply.blue,
+						scrR = node.screen.red,
+						scrG = node.screen.green,
+						scrB = node.screen.blue,
+						layers = layers,
+						activeScissor = activeScissor,
+					)
+				}
+			}
+		}
+
+		val rootStencil = intArrayOf(view.stencilRef)
+		if (scene.nodes.isNotEmpty()) {
+			drawNodes(scene.nodes, this.target.framebuffer, rootStencil, target.samples > 1, activeScissor = null, depth = 0)
+		} else {
+			for (draw in scene.draws) {
+				drawSingle(draw, this.target.framebuffer, rootStencil, target.samples > 1, activeScissor = null, depth = 0)
+			}
+		}
+		view.stencilRef = rootStencil[0]
+		applyScissor(null)
 		// The paint draft and textured quads share the program and draw untinted.
 		GL20.glUniform3f(multiply, 1f, 1f, 1f)
 		GL20.glUniform3f(screen, 0f, 0f, 0f)
