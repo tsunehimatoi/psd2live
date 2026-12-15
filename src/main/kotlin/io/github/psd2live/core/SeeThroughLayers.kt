@@ -149,10 +149,52 @@ object SeeThroughLayers {
 
     fun refresh(model: PuppetModel, shown: RigPreviewModel?): PuppetModel {
         if (shown == null || model === shown.rig.puppet) return model
+        val copies = shown.rig.seeThroughCopies
+        if (copies.isEmpty()) return model
+        val previousPuppet = shown.rig.puppet
+        val beforeById = previousPuppet.drawables.associateBy { it.id.raw }
+        val currentById = model.drawables.associateBy { it.id.raw }
+        val windows = shown.rig.seeThroughWindows
+        val candidateBangs = shown.rig.seeThrough.orEmpty().associate { it.original to it.bangs }
+        var needsRefresh = false
+        for ((copyId, originalId) in copies) {
+            val copyDrawable = currentById[copyId] ?: continue
+            if (copyDrawable !== beforeById[copyId]) continue
+            val original = currentById[originalId]
+            if (original == null) {
+                needsRefresh = true
+                break
+            }
+            if (originalId in windows) {
+                if (original !== beforeById[originalId]) {
+                    needsRefresh = true
+                    break
+                }
+            } else {
+                val near = candidateBangs[originalId] ?: copyDrawable.maskedBy.map { it.raw }
+                if (original !== beforeById[originalId] || near.any { currentById[it] !== beforeById[it] }) {
+                    needsRefresh = true
+                    break
+                }
+            }
+        }
+        if (!needsRefresh) return model
         val current = RigIrMapper.toIr(model)
-        val refreshed = kernel().refresh(current, RigIrMapper.toIr(shown.rig.puppet), shown.rig.seeThroughCopies,
-            shown.rig.seeThroughWindows, shown.rig.seeThrough.orEmpty().map { it.captured() }, Settings.of(shown.config).captured())
-        return if (refreshed === current) model else RigIrMapper.fromIr(refreshed)
+        val previous = RigIrMapper.toIr(previousPuppet)
+        val previousMeshes = previous.meshes.associateBy { it.id }
+        val alignedCurrent = current.copy(meshes = current.meshes.map { mesh ->
+            if (currentById[mesh.id] === beforeById[mesh.id]) previousMeshes[mesh.id] ?: mesh else mesh
+        })
+        val refreshed = kernel().refresh(alignedCurrent, previous, copies,
+            windows, shown.rig.seeThrough.orEmpty().map { it.captured() }, Settings.of(shown.config).captured())
+        if (refreshed === alignedCurrent) return model
+        val refreshedMeshes = refreshed.meshes.associateBy { it.id }
+        val alignedMeshes = alignedCurrent.meshes.associateBy { it.id }
+        val converted = RigIrMapper.fromIr(refreshed)
+        return converted.copy(drawables = converted.drawables.map { d ->
+            val id = d.id.raw
+            if (refreshedMeshes[id] === alignedMeshes[id]) currentById[id] ?: d else d
+        })
     }
 
 	/**

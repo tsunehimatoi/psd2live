@@ -364,15 +364,8 @@ fun CanvasViewportComposable(
     }
 	val paintSession = if (mode == CanvasMode.EDIT && editor.hierarchyMode == EditHierarchyMode.PAINT)
 		editor.paintSession else null
-	// The edit canvas follows the same pose the sliders show, at their rate while a motion plays. A preview canvas
-	// renders its own frames and does not recompose for this.
-	val livePose = if (mode == CanvasMode.EDIT) viewModel.livePoseShown.collectAsState().value else emptyMap()
-	val geometryPose = if (paintSession != null) emptyMap<io.github.psd2live.rig.model.ParameterId, Float>()
-		else viewModel.canvasPose(canvasState, livePose)
-	val editGeometry = remember(previewModel, geometryPose, mode) {
-		if (mode == CanvasMode.EDIT && previewModel != null) RigCanvasSupport.evaluate(previewModel, geometryPose)
-		else null
-	}
+	// Live pose is read directly inside CompositedCanvas draw passes (keyed by viewModel.livePoseVersion /
+	// parameterScrubVersion) so motion playback and live pose updates never trigger Compose recomposition.
 	val snapshotPreview = viewModel.parameterSnapshotPreviewFor(canvasId)
 	val snapshotGeometry = remember(previewModel, snapshotPreview) {
 		if (previewModel != null && snapshotPreview != null)
@@ -400,19 +393,21 @@ fun CanvasViewportComposable(
 				?: puppet.parameterKeyMarks()[onionParameter]?.allKeys).orEmpty()
 		}
 	}
+	val onionLivePose = if (onionOn) viewModel.livePoseShown.collectAsState().value else emptyMap()
+	val onionBasePose = if (onionOn) viewModel.canvasPose(canvasState, onionLivePose) else emptyMap()
 	val onionPoses: List<Pair<io.github.psd2live.ui.OnionGhost, Map<io.github.psd2live.rig.model.ParameterId, Float>>> = when {
-		previewModel == null -> emptyList()
+		!onionOn || previewModel == null -> emptyList()
 		onionClip != null -> io.github.psd2live.ui.OnionSkin.frameGhosts(viewModel.motionEditor.playhead, onionClip.fps,
 			aids.onionFrameStep, aids.onionBefore, aids.onionAfter, onionClip.duration, onionClip.loop).map { ghost ->
 			val motion = io.github.psd2live.core.MotionClips.sampleAll(onionClip, ghost.value.toDouble(), loop = false)
 				.filterKeys { it !in canvasState.lockedParameters }
-			ghost to io.github.psd2live.core.boundedPreviewPose(geometryPose + motion, previewModel.rig.puppet.parameters)
+			ghost to io.github.psd2live.core.boundedPreviewPose(onionBasePose + motion, previewModel.rig.puppet.parameters)
 		}
 		onionParameter != null -> {
-			val current = geometryPose[onionParameter]
+			val current = onionBasePose[onionParameter]
 				?: previewModel.rig.puppet.parameters.first { it.id == onionParameter }.default
 			io.github.psd2live.ui.OnionSkin.keyGhosts(onionKeys, current, aids.onionBefore, aids.onionAfter)
-				.map { ghost -> ghost to geometryPose + (onionParameter to ghost.value) }
+				.map { ghost -> ghost to onionBasePose + (onionParameter to ghost.value) }
 		}
 		else -> emptyList()
 	}
@@ -1868,9 +1863,11 @@ fun CanvasViewportComposable(
 			val warpIds = if (mode == CanvasMode.EDIT) editor.activeWarpIds(canvasState) else previewWarpIds
 			val rotationIds = if (mode == CanvasMode.EDIT) editor.activeRotationIds(canvasState) else previewRotationIds
 			val informationPose = informationPose(nativeFrame)
-			val activeEditPose = if (mode == CanvasMode.EDIT && paintSession == null && viewModel.hasActiveParameterScrub())
-				viewModel.canvasPose(canvasState, livePose) else geometryPose
-			val activeEditGeometry = if (activeEditPose === geometryPose && model === baseModel) editGeometry else null
+			val activeEditPose = if (mode == CanvasMode.EDIT && paintSession == null)
+				viewModel.canvasPose(canvasState, viewModel.livePose.value)
+			else emptyMap()
+			val activeEditGeometry: io.github.psd2live.rig.model.RigDeformedGeometry? = null
+			val isTransientEditModel = model !== baseModel
 			val activeGuidePose = if (mode == CanvasMode.PREVIEW) informationPose else activeEditPose
 			val warpEvalPose = if (mode == CanvasMode.PREVIEW) previewWarpPose else activeEditPose
 			val activeWarpPoints = warpPointsMemo.points(model.rig.puppet, warpEvalPose, warpIds)
@@ -1893,7 +1890,7 @@ fun CanvasViewportComposable(
 				// One geometry per (model, pose, simulation frame): every redraw (a GPU frame arriving, a hover) must
 				// see the same instance, or the passes keyed on it would draw again and again.
 				val geometry = drawnGeometry.geometry(model, activeEditGeometry,
-					if (mode == CanvasMode.EDIT) activeEditPose else informationPose, simulated)
+					if (mode == CanvasMode.EDIT) activeEditPose else informationPose, simulated, transient = isTransientEditModel)
 
 					val guideContentKey = listOf(
 						model, activeEditPose, activeEditGeometry, informationPose,
@@ -2365,7 +2362,7 @@ fun CanvasViewportComposable(
 			// where they overlap.
 			if (simulationOverlay != null && snapshotGeometry == null) {
 				val exported = drawnGeometry.geometry(model, activeEditGeometry,
-					if (mode == CanvasMode.EDIT) activeEditPose else informationPose, null)
+					if (mode == CanvasMode.EDIT) activeEditPose else informationPose, null, transient = isTransientEditModel)
 				val ghost = simulationGhost.geometry(exported, simulationOverlay)
 				val simulatedLayers = simulationOverlay.positions.keys.mapTo(HashSet()) { model.rig.layerIdByDrawableId[it.raw] ?: it.raw }
 				val options = ArtworkOptions(visibleLayerIds = targetVisibleLayerIds.filterTo(HashSet()) { it in simulatedLayers },
@@ -3390,11 +3387,12 @@ private class DrawnGeometryMemo {
         editGeometry: io.github.psd2live.rig.model.RigDeformedGeometry?,
         pose: Map<io.github.psd2live.rig.model.ParameterId, Float>,
         simulated: io.github.psd2live.core.sim.SimulatedFrame?,
+        transient: Boolean = false,
     ): io.github.psd2live.rig.model.RigDeformedGeometry {
         val cached = geometry
         if (cached != null && puppet === model.rig.puppet && edit === editGeometry && simulation === simulated &&
             (editGeometry != null || this.pose == pose)) return cached
-        val evaluated = editGeometry ?: RigCanvasSupport.evaluate(model, pose)
+        val evaluated = editGeometry ?: RigCanvasSupport.evaluate(model, pose, transient = transient)
         val next = if (simulated == null) evaluated else evaluated.withWorldPositions(
             evaluated.worldPositions + simulated.positions.filterKeys { it in evaluated.worldPositions },
         )

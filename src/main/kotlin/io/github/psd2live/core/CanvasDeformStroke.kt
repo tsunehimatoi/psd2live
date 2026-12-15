@@ -40,12 +40,26 @@ internal object CanvasDeformStroke {
         private val surfaces: List<Surface>
         private val initial: List<CanvasBrushSurface>
         private val initialWeights: List<FloatArray>
+        private class LiveEdit(
+            val mode: Mode,
+            val target: Target,
+            val pose: Map<String, Float>,
+            val points: FloatArray,
+            val preserveChildren: Boolean,
+        ) {
+            fun toJson(): JsonObject = command(mode, target, pose, points, preserveChildren)
+        }
         private var previous = press.point
-        private var pending = emptyList<JsonObject>()
+        private var pending: List<JsonObject>? = emptyList()
+        private var pendingLive = emptyList<LiveEdit>()
         private var cancelled = false
         var preview: PuppetModel = source
             private set
-        val commands: JsonArray get() = JsonArray(pending)
+        val commands: JsonArray
+            get() {
+                val resolved = pending ?: pendingLive.map { it.toJson() }.also { pending = it }
+                return JsonArray(resolved)
+            }
         val weights: Map<String, FloatArray> get() = surfaces.indices.filter { surfaces[it].target.handle in brushed }
             .associate { surfaces[it].target.handle to initialWeights[it].copyOf() }
 
@@ -141,7 +155,11 @@ internal object CanvasDeformStroke {
             return result
         }
 
-        fun step(input: Sample): PuppetModel {
+        fun step(input: Sample): PuppetModel = stepInternal(input, livePreviewOnly = false)
+
+        fun stepLive(input: Sample): PuppetModel = stepInternal(input, livePreviewOnly = true)
+
+        private fun stepInternal(input: Sample, livePreviewOnly: Boolean): PuppetModel {
             val sample = input.canonical()
             check(!cancelled) { "Stroke was cancelled" }
             require(samples.size < 4096) { "Use at most 4096 samples" }
@@ -180,25 +198,46 @@ internal object CanvasDeformStroke {
                 }
             }
             keepWeldsTogether(surfaces.map { it.target.id }, bases.map { it.size / 2 }, worlds, moved, source.glues)
-            val edits = surfaces.indices.filter { moved[it].isNotEmpty() }.map { at ->
+            val liveEdits = surfaces.indices.filter { moved[it].isNotEmpty() }.map { at ->
                 val target = surfaces[at]
                 val local = target.mapping.worldToLocal(worlds[at], bases[at], moved[at])
                 require(local.all(Float::isFinite)) { "Non-finite deformed geometry" }
-                command(request.mode, target.target, target.pose, local, sample.preserveChildren)
+                LiveEdit(request.mode, target.target, target.pose, local, sample.preserveChildren)
             }
-            val merged = if (deform) edits else {
-                val previousCommands = pending.associateByTo(LinkedHashMap()) { it.getValue("id").jsonPrimitive.content }
-                edits.forEach { previousCommands[it.getValue("id").jsonPrimitive.content] = it }
-                previousCommands.values.toList()
+            val mergedLive = if (deform) liveEdits else {
+                val byId = pendingLive.associateByTo(LinkedHashMap()) { it.target.id }
+                liveEdits.forEach { byId[it.target.id] = it }
+                byId.values.toList()
             }
+            if (livePreviewOnly) {
+                var next = source
+                for (edit in mergedLive) {
+                    val editMesh = edit.target.kind == "mesh" && edit.mode == Mode.EDIT
+                    val editWarp = edit.target.kind == "warp" && (edit.mode == Mode.EDIT || edit.preserveChildren)
+                    val key = if (edit.mode == Mode.EDIT) emptyMap() else edit.target.key
+                    next = CanvasEdits.applyGeometryDirect(
+                        model = next,
+                        kind = edit.target.kind,
+                        id = edit.target.id,
+                        key = key,
+                        explicitPose = edit.pose,
+                        points = edit.points,
+                        preserveImage = editMesh || editWarp,
+                        preserveChildren = editWarp,
+                    )
+                }
+                samples += sample; previous = sample.point; pendingLive = mergedLive; pending = null; preview = next
+                return next
+            }
+            val merged = mergedLive.map { it.toJson() }
             // The commit compiles these same commands, so the preview goes through compile too: a plain fold
             // would also apply the edits compile drops as no-ops and drift from the committed rig.
             val next = if (merged.isEmpty()) source else RigAuthoringJournal.compile(source, JsonArray(merged)).first
-            samples += sample; previous = sample.point; pending = merged; preview = next
+            samples += sample; previous = sample.point; pendingLive = mergedLive; pending = merged; preview = next
             return next
         }
 
-        fun cancel() { cancelled = true; pending = emptyList(); preview = source }
+        fun cancel() { cancelled = true; pending = emptyList(); pendingLive = emptyList(); preview = source }
         fun capturedSamples(): List<Sample> = samples.toList()
     }
 

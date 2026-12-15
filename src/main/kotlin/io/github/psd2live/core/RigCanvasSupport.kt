@@ -41,12 +41,135 @@ import kotlin.math.min
 internal object RigCanvasSupport {
 	private val evaluator = RigDeformationEvaluator()
 
-	/** The preview at [parameters]: through the Rust runtime once it has compiled the model, else the engine. */
-	fun evaluate(model: RigPreviewModel, parameters: Map<ParameterId, Float> = emptyMap()): RigDeformedGeometry {
+	private class IncrementalMemo(
+		val puppet: PuppetModel,
+		val parameters: Map<ParameterId, Float>,
+		val geometry: RigDeformedGeometry,
+		val drawablesById: Map<DrawableId, Drawable>,
+	)
+
+	@Volatile
+	private var lastIncrementalMemo: IncrementalMemo? = null
+
+	/**
+	 * The preview at [parameters]: through the Rust runtime once it has compiled the model, else the engine.
+	 * When [transient] is true (live drag preview), avoids scheduling throwaway background native compiles,
+	 * evaluates only dirty drawables (+ transitive glue partners) when deformers/parts/pose are unchanged,
+	 * and preserves [FloatArray] reference identity on unchanged meshes so [GlCanvasRenderer] skips redundant VBO uploads.
+	 */
+	fun evaluate(
+		model: RigPreviewModel,
+		parameters: Map<ParameterId, Float> = emptyMap(),
+		transient: Boolean = false,
+	): RigDeformedGeometry {
 		val puppet = model.rig.puppet
-		// The native geometry response has only per-mesh channels. A grouped painter also needs the part's pose.
-		return if (hasRenderGroups(puppet)) evaluator.evaluate(puppet, parameters)
-		else NativePreview.evaluate(model, parameters) ?: evaluator.evaluate(puppet, parameters)
+		val prev = lastIncrementalMemo
+		if (prev != null && puppet === prev.puppet && parameters == prev.parameters) {
+			return prev.geometry
+		}
+		val incremental = if (prev != null) tryEvaluateIncremental(puppet, parameters, prev) else null
+		val raw = incremental ?: if (hasRenderGroups(puppet)) {
+			evaluator.evaluate(puppet, parameters)
+		} else {
+			NativePreview.evaluate(model, parameters, allowSchedule = !transient) ?: evaluator.evaluate(puppet, parameters)
+		}
+		val deduped = if (prev != null && incremental == null) deduplicateWorldPositions(raw, prev.geometry.worldPositions) else raw
+		lastIncrementalMemo = IncrementalMemo(puppet, parameters, deduped, puppet.drawables.associateBy { it.id })
+		return deduped
+	}
+
+	private fun tryEvaluateIncremental(
+		puppet: PuppetModel,
+		parameters: Map<ParameterId, Float>,
+		prev: IncrementalMemo,
+	): RigDeformedGeometry? {
+		if (puppet.deformers !== prev.puppet.deformers ||
+			puppet.parameters !== prev.puppet.parameters ||
+			puppet.parts !== prev.puppet.parts ||
+			puppet.renderRoot !== prev.puppet.renderRoot ||
+			puppet.glues !== prev.puppet.glues ||
+			puppet.drawables.size != prev.drawablesById.size ||
+			parameters != prev.parameters
+		) {
+			return null
+		}
+		val dirtyIds = HashSet<DrawableId>()
+		for (d in puppet.drawables) {
+			val old = prev.drawablesById[d.id] ?: return null
+			if (d !== old) dirtyIds += d.id
+		}
+		if (dirtyIds.isEmpty()) return prev.geometry
+		if (puppet.glues.isNotEmpty()) {
+			var expanded = true
+			while (expanded) {
+				expanded = false
+				for (g in puppet.glues) {
+					val aIn = g.meshA in dirtyIds
+					val bIn = g.meshB in dirtyIds
+					if (aIn && !bIn) { dirtyIds += g.meshB; expanded = true }
+					else if (bIn && !aIn) { dirtyIds += g.meshA; expanded = true }
+				}
+			}
+		}
+		if (dirtyIds.size * 2 >= puppet.drawables.size) return null
+		val visibleIds = puppet.visibleDrawableIds()
+		val dirtyDrawables = puppet.drawables.filter { it.id in dirtyIds }
+		val subPuppet = puppet.copy(drawables = dirtyDrawables)
+		val subEval = evaluator.evaluate(subPuppet, parameters)
+		val prevGeom = prev.geometry
+		val worldPositions = HashMap<DrawableId, FloatArray>(prevGeom.worldPositions.size + dirtyIds.size)
+		worldPositions.putAll(prevGeom.worldPositions)
+		val drawOrder = HashMap<DrawableId, Float>(prevGeom.drawOrder.size + dirtyIds.size)
+		drawOrder.putAll(prevGeom.drawOrder)
+		val opacity = HashMap<DrawableId, Float>(prevGeom.opacity.size + dirtyIds.size)
+		opacity.putAll(prevGeom.opacity)
+		val multiply = HashMap<DrawableId, ColorRgb>(prevGeom.multiplyColor.size + dirtyIds.size)
+		multiply.putAll(prevGeom.multiplyColor)
+		val screen = HashMap<DrawableId, ColorRgb>(prevGeom.screenColor.size + dirtyIds.size)
+		screen.putAll(prevGeom.screenColor)
+		for (id in dirtyIds) {
+			worldPositions.remove(id)
+			drawOrder.remove(id)
+			opacity.remove(id)
+			multiply.remove(id)
+			screen.remove(id)
+			if (id !in visibleIds) continue
+			val newWorld = subEval.worldPositions[id] ?: continue
+			val oldWorld = prevGeom.worldPositions[id]
+			worldPositions[id] = if (oldWorld != null && oldWorld.contentEquals(newWorld)) oldWorld else newWorld
+			subEval.drawOrder[id]?.let { drawOrder[id] = it }
+			subEval.opacity[id]?.let { opacity[id] = it }
+			subEval.multiplyColor[id]?.let { multiply[id] = it }
+			subEval.screenColor[id]?.let { screen[id] = it }
+		}
+		return RigDeformedGeometry(
+			worldPositions = worldPositions,
+			drawOrder = drawOrder,
+			opacity = opacity,
+			multiplyColor = multiply,
+			screenColor = screen,
+			partDrawOrders = prevGeom.partDrawOrders,
+			partCompositeStates = prevGeom.partCompositeStates,
+		)
+	}
+
+	private fun deduplicateWorldPositions(
+		geometry: RigDeformedGeometry,
+		prevPositions: Map<DrawableId, FloatArray>,
+	): RigDeformedGeometry {
+		if (prevPositions.isEmpty()) return geometry
+		var reusedAny = false
+		val deduped = HashMap<DrawableId, FloatArray>(geometry.worldPositions.size * 2)
+		for ((id, world) in geometry.worldPositions) {
+			val old = prevPositions[id]
+			if (old != null && old.contentEquals(world)) {
+				deduped[id] = old
+				reusedAny = true
+			} else {
+				deduped[id] = world
+			}
+		}
+		return if (reusedAny) geometry.withWorldPositions(deduped) else geometry
 	}
 
 	fun hasRenderGroups(puppet: PuppetModel): Boolean = puppet.renderRoot.children.any { it is RenderGroup }

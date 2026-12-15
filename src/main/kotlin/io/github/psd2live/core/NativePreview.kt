@@ -42,11 +42,15 @@ internal object NativePreview {
 	private val compiler = Executors.newSingleThreadExecutor { Thread(it, "native-preview-compile").apply { isDaemon = true } }
 
 	/** The model at [parameters] through the runtime, or null when the engine should answer. */
-	fun evaluate(model: RigPreviewModel, parameters: Map<ParameterId, Float>): RigDeformedGeometry? {
+	fun evaluate(
+		model: RigPreviewModel,
+		parameters: Map<ParameterId, Float>,
+		allowSchedule: Boolean = true,
+	): RigDeformedGeometry? {
 		val runtime = runtime ?: return null
 		val puppet = model.rig.puppet
 		val session = last?.takeIf { it.first.get() === puppet }?.second ?: synchronized(sessions) {
-			if (puppet in sessions) sessions[puppet] else null.also { schedule(runtime, model) }
+			if (puppet in sessions) sessions[puppet] else null.also { if (allowSchedule) schedule(runtime, model) }
 		}?.also { last = WeakReference(puppet) to it } ?: return null
 		val pose = synchronized(session) {
 			runCatching { session.geometry.evaluate(parameters.mapKeys { it.key.raw }) }.getOrNull()

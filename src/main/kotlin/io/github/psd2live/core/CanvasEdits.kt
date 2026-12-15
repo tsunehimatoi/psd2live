@@ -84,6 +84,129 @@ internal fun layerSelectionRange(orderedLayerIds: List<String>, anchor: String?,
 }
 
 internal object CanvasEdits {
+    fun applyGeometryDirect(
+        model: PuppetModel,
+        kind: String,
+        id: String,
+        key: Map<String, Float>,
+        explicitPose: Map<String, Float>? = null,
+        points: FloatArray,
+        keepScale: Boolean = false,
+        preserveImage: Boolean? = null,
+        preserveChildren: Boolean = false,
+    ): PuppetModel = applyGeometryInternal(
+        model = model,
+        kind = kind,
+        id = id,
+        key = key,
+        explicitPose = explicitPose,
+        keepScale = keepScale,
+        preserveImage = preserveImage,
+        preserveChildren = preserveChildren,
+        pointsResolver = { points },
+    )
+
+    private fun applyGeometryInternal(
+        model: PuppetModel,
+        kind: String,
+        id: String,
+        key: Map<String, Float>,
+        explicitPose: Map<String, Float>?,
+        keepScale: Boolean,
+        preserveImage: Boolean?,
+        preserveChildren: Boolean,
+        pointsResolver: (FloatArray) -> FloatArray,
+    ): PuppetModel {
+        val pose = explicitPose ?: key
+        val geometry = RigGeometryTools.geometry(model, kind, id, if (pose.isEmpty()) key else pose)
+        val points = pointsResolver(geometry.points)
+        require(points.isNotEmpty() && points.size % 2 == 0 && points.all(Float::isFinite))
+        val blendEdit = model.parameters.any { parameter ->
+            parameter.kind == io.github.psd2live.document.ParameterKind.BLEND_SHAPE &&
+                abs((key[parameter.id.raw] ?: 0f)) >= io.github.psd2live.rig.model.EPS_KEY
+        }
+        require(points.size == geometry.points.size)
+        if (key.isNotEmpty()) require(geometry.axes.all { it.parameterId.raw in key }) { "Include every bound parameter axis" }
+        return if (kind == "rotation") {
+            val rotation = model.deformers.single { it.id.raw == id } as Deformer.Rotation
+            require(points.size == 4)
+            val length = RigGeometryTools.rotationHandleLength(model, rotation)
+            val dx = points[2] - points[0]; val dy = points[3] - points[1]
+            val prevLen = kotlin.math.hypot(
+                geometry.points[2] - geometry.points[0],
+                geometry.points[3] - geometry.points[1],
+            )
+            val prevScale = (prevLen / length).coerceAtLeast(1e-5f)
+            val scale = if (keepScale) prevScale
+            else (kotlin.math.hypot(dx, dy) / length).coerceAtLeast(1e-5f)
+            require(scale > 1e-5f) { "Rotation scale must be positive" }
+            val wrapped = kotlin.math.atan2(dy, dx) * 180f / kotlin.math.PI.toFloat() - rotation.baseAngle
+            val reference = geometry.rotationAngle ?: 0f
+            val angle = wrapped + 360f * kotlin.math.round((reference - wrapped) / 360f)
+            val blend = if (blendEdit) null else RigGeometryTools.rotationBlendOffset(model, id, pose)
+            val form = RotationPivotForm(
+                points[0] - (blend?.originX ?: 0f),
+                points[1] - (blend?.originY ?: 0f),
+                angle - (blend?.angle ?: 0f),
+                scale - (blend?.scale ?: 0f),
+            )
+            if (key.isEmpty()) model.copy(deformers = model.deformers.map { if (it.id == rotation.id) rotation.copy(geometryGrid = KeyformGrid(emptyList(), listOf(KeyformCell(intArrayOf(), form)))) else it })
+            else applyKeyformSet(model, RigKeyformSetEdit(RigTargetRef(RigTargetKind.ROTATION_DEFORMER, id), key, RigKeyformGeometryEdit(originX = form.originX, originY = form.originY, angle = form.angle, scale = form.scale)))
+        } else if (kind == "warp") {
+            val oldWarp = model.deformers.firstOrNull { it.id.raw == id } as? Deformer.Warp
+            val oldPoints = geometry.points
+            val warpPoints = if (blendEdit) points else {
+                val offset = RigGeometryTools.blendOffset(model, "warp", id, pose)
+                FloatArray(points.size) { index -> points[index] - offset.getOrElse(index) { 0f } }
+            }
+            val updated = if (key.isNotEmpty()) {
+                applyKeyformSet(model, RigKeyformSetEdit(RigTargetRef(RigTargetKind.WARP_DEFORMER, id), key, RigKeyformGeometryEdit(controlPoints = warpPoints.toList())), capturePose = pose)
+            } else {
+                val grid = oldWarp?.geometryGrid
+                val shift = FloatArray(points.size) { points[it] - oldPoints[it] }
+                val newGrid = if (grid != null) {
+                    KeyformGrid(grid.axes, grid.cells.map { cell ->
+                        val cp = cell.form.controlPoints
+                        KeyformCell(cell.coordinate, WarpLatticeForm(FloatArray(cp.size) { j -> cp[j] + shift[j] }))
+                    })
+                } else {
+                    KeyformGrid(emptyList(), listOf(KeyformCell(intArrayOf(), WarpLatticeForm(warpPoints))))
+                }
+                model.copy(deformers = model.deformers.map {
+                    if (it.id.raw == id && it is Deformer.Warp) it.copy(geometryGrid = newGrid,
+                        blendShapes = it.blendShapes.map { binding -> binding.copy(forms = binding.forms.map { form ->
+                            form?.let { value -> WarpForm(FloatArray(value.controlPoints.size) { j -> value.controlPoints[j] + shift[j] },
+                                value.opacity, value.multiplyColor, value.screenColor) }
+                        }) }) else it
+                })
+            }
+            val shouldPreserveChildren = preserveChildren || (preserveImage == true)
+            if (oldWarp != null && shouldPreserveChildren) {
+                preserveWarpChildren(updated, oldWarp, oldPoints, points, key)
+            } else {
+                updated
+            }
+        } else if (key.isNotEmpty()) {
+            val offset = if (blendEdit) FloatArray(0) else RigGeometryTools.blendOffset(model, "mesh", id, pose)
+            applyKeyformSet(model, RigKeyformSetEdit(RigTargetRef(RigTargetKind.fromString(kind), id), key,
+                RigKeyformGeometryEdit(positionDeltas = points.indices.map { points[it] - geometry.base[it] - offset.getOrElse(it) { 0f } })), capturePose = pose)
+        } else {
+            val meshPose = explicitPose.orEmpty()
+            val displayed = if (meshPose == pose) geometry.points else RigGeometryTools.geometry(model, "mesh", id, meshPose).points
+            val shift = FloatArray(points.size) { points[it] - displayed[it] }
+            model.copy(drawables = model.drawables.map {
+                if (it.id.raw != id) it else it.mesh?.let { mesh ->
+                    val keepImg = preserveImage ?: true
+                    val moved = if (keepImg) mesh.movedBy(shift) else DrawableMesh(
+                        FloatArray(mesh.positions.size) { j -> mesh.positions[j] + shift[j] },
+                        mesh.uvs, mesh.indices,
+                    )
+                    it.copy(mesh = moved, geometryGrid = it.geometryGrid)
+                } ?: it
+            })
+        }
+    }
+
     fun apply(model: PuppetModel, edit: JsonObject): PuppetModel {
         val id = edit.getValue("id").jsonPrimitive.content
         edit["mesh_baseline"]?.let { baseline ->
@@ -342,102 +465,18 @@ internal object CanvasEdits {
             "canvas_geometry" -> {
                 val kind = edit.getValue("kind").jsonPrimitive.content
                 val key = edit.getValue("key").jsonObject.mapValues { it.value.jsonPrimitive.float }
-                val pose = edit["pose"]?.jsonObject?.mapValues { it.value.jsonPrimitive.float } ?: key
-                val geometry = RigGeometryTools.geometry(model, kind, id, if (pose.isEmpty()) key else pose)
-                // Version 2 journal entries hold the change from this same geometry (CanvasGeometryJournal).
-                val points = CanvasGeometryJournal.points(edit, geometry.points)
-                require(points.isNotEmpty() && points.size % 2 == 0 && points.all(Float::isFinite))
-                val blendEdit = model.parameters.any { parameter ->
-                    parameter.kind == io.github.psd2live.document.ParameterKind.BLEND_SHAPE &&
-                        abs((key[parameter.id.raw] ?: 0f)) >= io.github.psd2live.rig.model.EPS_KEY
-                }
-                require(points.size == geometry.points.size)
-                if (key.isNotEmpty()) require(geometry.axes.all { it.parameterId.raw in key }) { "Include every bound parameter axis" }
-                if(kind == "rotation") {
-                    val rotation=model.deformers.single { it.id.raw==id } as Deformer.Rotation
-                    require(points.size==4)
-                    val length=RigGeometryTools.rotationHandleLength(model, rotation)
-                    val dx=points[2]-points[0]; val dy=points[3]-points[1]
-                    val prevLen=kotlin.math.hypot(
-                        geometry.points[2]-geometry.points[0],
-                        geometry.points[3]-geometry.points[1],
-                    )
-                    val prevScale=(prevLen/length).coerceAtLeast(1e-5f)
-                    // Tip rotate must not rewrite scale (that resizes every child). Alt-scale omits keep_scale.
-                    val scale=if(edit["keep_scale"]?.jsonPrimitive?.booleanOrNull==true) prevScale
-                    else (kotlin.math.hypot(dx,dy)/length).coerceAtLeast(1e-5f)
-                    require(scale>1e-5f) { "Rotation scale must be positive" }
-                    val wrapped=kotlin.math.atan2(dy,dx)*180f/kotlin.math.PI.toFloat()-rotation.baseAngle
-                    val reference = geometry.rotationAngle ?: 0f
-                    val angle = wrapped + 360f * kotlin.math.round((reference - wrapped) / 360f)
-                    val blend = if (blendEdit) null else RigGeometryTools.rotationBlendOffset(model, id, pose)
-                    val form=RotationPivotForm(
-                        points[0] - (blend?.originX ?: 0f),
-                        points[1] - (blend?.originY ?: 0f),
-                        angle - (blend?.angle ?: 0f),
-                        scale - (blend?.scale ?: 0f),
-                    )
-                    if(key.isEmpty())model.copy(deformers=model.deformers.map { if(it.id==rotation.id)rotation.copy(geometryGrid=KeyformGrid(emptyList(),listOf(KeyformCell(intArrayOf(),form)))) else it })
-                    else applyKeyformSet(model,RigKeyformSetEdit(RigTargetRef(RigTargetKind.ROTATION_DEFORMER,id),key,RigKeyformGeometryEdit(originX=form.originX,originY=form.originY,angle=form.angle,scale=form.scale)))
-                } else if (kind == "warp") {
-                    val oldWarp = model.deformers.firstOrNull { it.id.raw == id } as? Deformer.Warp
-                    val oldPoints = geometry.points
-                    val warpPoints = if (blendEdit) points else {
-                        val offset = RigGeometryTools.blendOffset(model, "warp", id, pose)
-                        FloatArray(points.size) { index -> points[index] - offset.getOrElse(index) { 0f } }
-                    }
-                    val updated = if (key.isNotEmpty()) {
-                        applyKeyformSet(model, RigKeyformSetEdit(RigTargetRef(RigTargetKind.WARP_DEFORMER, id), key, RigKeyformGeometryEdit(controlPoints = warpPoints.toList())), capturePose = pose)
-                    } else {
-                        val grid = oldWarp?.geometryGrid
-                        val shift = FloatArray(points.size) { points[it] - oldPoints[it] }
-                        val newGrid = if (grid != null) {
-                            KeyformGrid(grid.axes, grid.cells.map { cell ->
-                                val cp = cell.form.controlPoints
-                                KeyformCell(cell.coordinate, WarpLatticeForm(FloatArray(cp.size) { j -> cp[j] + shift[j] }))
-                            })
-                        } else {
-                            KeyformGrid(emptyList(), listOf(KeyformCell(intArrayOf(), WarpLatticeForm(warpPoints))))
-                        }
-                        model.copy(deformers = model.deformers.map {
-                            if (it.id.raw == id && it is Deformer.Warp) it.copy(geometryGrid = newGrid,
-                                blendShapes = it.blendShapes.map { binding -> binding.copy(forms = binding.forms.map { form ->
-                                    form?.let { value -> WarpForm(FloatArray(value.controlPoints.size) { j -> value.controlPoints[j] + shift[j] },
-                                        value.opacity, value.multiplyColor, value.screenColor) }
-                                }) }) else it
-                        })
-                    }
-                    val preserveChildren = edit["preserve_children"]?.jsonPrimitive?.booleanOrNull == true ||
-                        edit["preserve_image"]?.jsonPrimitive?.booleanOrNull == true
-                    if (oldWarp != null && preserveChildren) {
-                        preserveWarpChildren(updated, oldWarp, oldPoints, points, key)
-                    } else {
-                        updated
-                    }
-                } else if (key.isNotEmpty()) {
-                    val offset = if (blendEdit) FloatArray(0) else RigGeometryTools.blendOffset(model, "mesh", id, pose)
-                    applyKeyformSet(model, RigKeyformSetEdit(RigTargetRef(RigTargetKind.fromString(kind), id), key,
-                        RigKeyformGeometryEdit(positionDeltas = points.indices.map { points[it] - geometry.base[it] - offset.getOrElse(it) { 0f } })), capturePose = pose)
-                } else {
-                    // The mesh moves by how far its DISPLAYED geometry moved, not to the displayed points.
-                    // Assigning the displayed points to the rest mesh would apply a keyed default delta a
-                    // second time and make the geometry jump out from under the pointer; taking the shift
-                    // keeps the edit under the cursor whatever the drawable's default keyform holds.
-                    val pose = edit["pose"]?.jsonObject?.mapValues { it.value.jsonPrimitive.float }.orEmpty()
-                    val displayed = RigGeometryTools.geometry(model, "mesh", id, pose).points
-                    val shift = FloatArray(points.size) { points[it] - displayed[it] }
-                    model.copy(drawables = model.drawables.map {
-                        if (it.id.raw != id) it else it.mesh?.let { mesh ->
-                            // Missing intent preserves replay of journals written before modes were separated.
-                            val preserveImage = edit["preserve_image"]?.jsonPrimitive?.booleanOrNull ?: true
-                            val moved = if (preserveImage) mesh.movedBy(shift) else DrawableMesh(
-                                FloatArray(mesh.positions.size) { j -> mesh.positions[j] + shift[j] },
-                                mesh.uvs, mesh.indices,
-                            )
-                            it.copy(mesh = moved, geometryGrid = it.geometryGrid)
-                        } ?: it
-                    })
-                }
+                val explicitPose = edit["pose"]?.jsonObject?.mapValues { it.value.jsonPrimitive.float }
+                applyGeometryInternal(
+                    model = model,
+                    kind = kind,
+                    id = id,
+                    key = key,
+                    explicitPose = explicitPose,
+                    keepScale = edit["keep_scale"]?.jsonPrimitive?.booleanOrNull == true,
+                    preserveImage = edit["preserve_image"]?.jsonPrimitive?.booleanOrNull,
+                    preserveChildren = edit["preserve_children"]?.jsonPrimitive?.booleanOrNull == true,
+                    pointsResolver = { basePoints -> CanvasGeometryJournal.points(edit, basePoints) },
+                )
             }
             "canvas_topology" -> {
                 val drawable = model.drawables.single { it.id.raw == id }

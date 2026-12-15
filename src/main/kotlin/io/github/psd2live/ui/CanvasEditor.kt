@@ -72,6 +72,34 @@ internal fun canvasGeometryCommand(
     put("points", JsonArray(points.map(::JsonPrimitive)))
 }
 
+internal fun applyCanvasGeometryCommandDirect(
+    model: PuppetModel,
+    mode: EditHierarchyMode,
+    kind: String,
+    id: String,
+    coordinate: Map<String, Float>,
+    points: FloatArray,
+    ctrl: Boolean = false,
+    keepScale: Boolean = false,
+): PuppetModel {
+    val editMesh = kind == "mesh" && mode == EditHierarchyMode.EDIT
+    val editWarp = kind == "warp" && (mode == EditHierarchyMode.EDIT || ctrl)
+    val emptyKey = editMesh || (kind == "warp" && mode == EditHierarchyMode.EDIT) || (editWarp && coordinate.isEmpty())
+    val key = if (emptyKey) emptyMap() else coordinate
+    val explicitPose = if (editMesh || editWarp) coordinate else null
+    return io.github.psd2live.core.CanvasEdits.applyGeometryDirect(
+        model = model,
+        kind = kind,
+        id = id,
+        key = key,
+        explicitPose = explicitPose,
+        points = points,
+        keepScale = keepScale,
+        preserveImage = editMesh || editWarp,
+        preserveChildren = editWarp,
+    )
+}
+
 /**
  * A mode the user asked for while nothing was selected, and the tool that request came with.
  *
@@ -563,11 +591,69 @@ internal class CanvasEditor(
      * Called once per rendered frame before evaluating [artDrawVersion] / [overlayDrawVersion] so intra-frame
      * pointer hover samples coalesce to at most one hit-test per frame with zero 1-frame visual lag.
      */
+    @Volatile private var dragEvaluatedThisFrame = false
+    @Volatile private var hasPendingDragState = false
+    @Volatile private var pendingDragPos: Offset = Offset.Zero
+    @Volatile private var pendingDragViewport: CanvasViewport? = null
+    @Volatile private var pendingDragShift = false
+    @Volatile private var pendingDragAlt = false
+    @Volatile private var pendingDragCtrl = false
+    private var flushingDrag = false
+
+    private fun canCoalesceActiveDrag(shift: Boolean): Boolean {
+        if (!canvasComposited || !io.github.psd2live.render.SkiaGpu.hasActiveCompositor()) return false
+        if (!dragging || busy || !moved) return false
+        val stroke = meshStroke
+        if (stroke != null) {
+            return stroke.request.action == CanvasDeformStroke.Action.BRUSH && !shift
+        }
+        if (swingHandle != null || interiorTool.dragging || featureTool.dragging ||
+            simObstacleTool.dragging || simTextureDirectionTool.dragging ||
+            temporaryWarpHandle >= 0 || poseDrag != null || anchorDragging ||
+            tool == CanvasTool.ARTMESH_SPLIT || pointStroking || subdividing ||
+            glueStroking || weightStroking || isPainting || brushSelecting ||
+            marquee.isNotEmpty() || pathDragging ||
+            activeBezierAnchor != null || activeBezierHandle != null ||
+            placementHandle != PlacementHandle.NONE
+        ) {
+            return false
+        }
+        return boxDrag || tool == CanvasTool.SELECT
+    }
+
+    internal fun flushPendingDrag() {
+        if (!hasPendingDragState || flushingDrag) return
+        val vp = pendingDragViewport
+        val pos = pendingDragPos
+        val shift = pendingDragShift
+        val alt = pendingDragAlt
+        val ctrl = pendingDragCtrl
+        hasPendingDragState = false
+        pendingDragViewport = null
+        if (vp == null) return
+        flushingDrag = true
+        try {
+            move(pos, vp, shift, alt, ctrl)
+        } finally {
+            flushingDrag = false
+        }
+    }
+
+    private fun clearPendingDrag() {
+        hasPendingDragState = false
+        pendingDragViewport = null
+        dragEvaluatedThisFrame = false
+    }
+
     internal fun onFrameBegin() {
         hoverEvaluatedThisFrame = false
+        dragEvaluatedThisFrame = false
         if (hasPendingHoverState) {
             flushPendingHover(inFrameRender = true)
             onHoverFlushed?.invoke()
+        }
+        if (hasPendingDragState) {
+            flushPendingDrag()
         }
     }
 
@@ -1857,7 +1943,7 @@ internal class CanvasEditor(
     /** Static edit-stage puppet (non-live); safe for composition without per-drag recompositions. */
     internal val stagePuppet: PuppetModel? get() = if (effectiveEditStage != "auto") editSource else null
     /** The renderer and tools use the same selected stage, including while no gesture is active. */
-    val displayPuppet: PuppetModel? get() = gesturePuppet ?: preview ?: stagePuppet
+    val displayPuppet: PuppetModel? get() { flushPendingDrag(); return gesturePuppet ?: preview ?: stagePuppet }
     fun geometryEditStages(): List<String> = if (state.previewModel?.modifierEvaluation == null) listOf("auto") else
         listOf("auto", "base", "final") + state.previewModel!!.modifierEvaluation!!.entries
             .filter { it.status == io.github.psd2live.core.modifier.ModifierStatus.ACTIVE }.map { "modifier:${it.instance.id}" }
@@ -2171,14 +2257,22 @@ internal class CanvasEditor(
     /** Per target of a box drag, how far each point follows the picked ones under soft selection; null without it. */
     private var softWeightsAtPress = emptyList<FloatArray?>()
     private var objectTargets = emptyList<CanvasTarget>()
-    private var pendingObjects = emptyList<JsonObject>()
+    private var pendingObjectsBacking: List<JsonObject> = emptyList()
+    private var pendingObjectsSupplier: (() -> List<JsonObject>)? = null
+    private var pendingObjects: List<JsonObject>
+        get() = pendingObjectsSupplier?.invoke()?.also { pendingObjectsBacking = it; pendingObjectsSupplier = null } ?: pendingObjectsBacking
+        set(value) { pendingObjectsBacking = value; pendingObjectsSupplier = null }
     /** The rectangle an object-mode box drag moves a file-imported layer to, when the drag only moves and scales it. */
     private var start = Offset.Zero
     private var previous = Offset.Zero
     internal var targetAtPress: CanvasTarget? = null
     private var original: PuppetModel? = null
 
-    private var pending: JsonObject? = null
+    private var pendingBacking: JsonObject? = null
+    private var pendingSupplier: (() -> JsonObject)? = null
+    private var pending: JsonObject?
+        get() = pendingBacking ?: pendingSupplier?.invoke()?.also { pendingBacking = it; pendingSupplier = null }
+        set(value) { pendingBacking = value; pendingSupplier = null }
     /** Shared by geometry editing tools; retained until the document transaction commits or cancels. */
     internal var capturedEditPose: Map<ParameterId, Float>? by mutableStateOf<Map<ParameterId, Float>?>(null)
         private set
@@ -2567,6 +2661,23 @@ internal class CanvasEditor(
     /** Only structural mesh editing moves UVs; deformation writes the current pose. */
     private fun geometryCommand(t: CanvasTarget, points: FloatArray, ctrl: Boolean = false) =
         canvasGeometryCommand(hierarchyMode, t.kind, t.id, coordinate(t), points, ctrl)
+
+    private fun applyGeometryCommandDirect(
+        source: PuppetModel,
+        t: CanvasTarget,
+        points: FloatArray,
+        ctrl: Boolean = false,
+        keepScale: Boolean = false,
+    ): PuppetModel = applyCanvasGeometryCommandDirect(
+        model = source,
+        mode = hierarchyMode,
+        kind = t.kind,
+        id = t.id,
+        coordinate = coordinate(t),
+        points = points,
+        ctrl = ctrl,
+        keepScale = keepScale,
+    )
 
     fun targetLayerId(t: CanvasTarget? = target(deformerId = null)): String? {
         if (t == null) return state.selectedLayerId
@@ -3227,6 +3338,7 @@ internal class CanvasEditor(
     }
 
     fun cancel() {
+        clearPendingDrag()
         skeletonEntrySerial++
         if (busy) return
         endTemporaryWarp()
@@ -6238,7 +6350,7 @@ internal class CanvasEditor(
 
     private fun moveMeshStroke(pos: Offset, viewport: CanvasViewport, shift: Boolean, ctrl: Boolean) {
         val session = meshStroke ?: return
-        preview = session.step(CanvasDeformStroke.Sample(weightCanvasPoint(pos, viewport),
+        preview = session.stepLive(CanvasDeformStroke.Sample(weightCanvasPoint(pos, viewport),
             smooth = session.request.action == CanvasDeformStroke.Action.BRUSH && shift, preserveChildren = ctrl))
         previous = pos
     }
@@ -7343,6 +7455,22 @@ internal class CanvasEditor(
         if (simTextureDirectionTool.dragging) { simTextureDirectionTool.move(pos, viewport); previous = pos; return }
         moved = moved || (pos - start).getDistance() > 2f
         if (!moved) return
+        if (!flushingDrag && canCoalesceActiveDrag(shift)) {
+            if (dragEvaluatedThisFrame) {
+                pendingDragPos = pos
+                pendingDragViewport = viewport
+                pendingDragShift = shift
+                pendingDragAlt = alt
+                pendingDragCtrl = ctrl
+                hasPendingDragState = true
+                requestLiveRedraw()
+                return
+            }
+            dragEvaluatedThisFrame = true
+        } else if (!flushingDrag) {
+            hasPendingDragState = false
+            pendingDragViewport = null
+        }
 
         if (temporaryWarpHandle >= 0) {
             moveTemporaryWarp(pos, viewport)
@@ -7536,11 +7664,20 @@ internal class CanvasEditor(
                 }
                 // A glued point is one point: all of its members land on one spot, whatever the gesture.
                 if (editing) keepWeldsTogether(targets, worlds, movedSets)
-                pendingObjects = targets.mapIndexed { itemIndex, item ->
-                    geometryCommand(item, item.mapping.worldToLocalLinearized(worlds[itemIndex], item.geometry.points, item.geometry.points, movedSets[itemIndex]), effectiveCtrl)
+                val localPointsList = targets.mapIndexed { itemIndex, item ->
+                    item.mapping.worldToLocalLinearized(worlds[itemIndex], item.geometry.points, item.geometry.points, movedSets[itemIndex])
+                }
+                val frozenCtrl = effectiveCtrl
+                pendingObjectsBacking = emptyList()
+                pendingObjectsSupplier = {
+                    targets.mapIndexed { itemIndex, item -> geometryCommand(item, localPointsList[itemIndex], frozenCtrl) }
                 }
                 pendingLayers = if (objectMode && !editing) wholeLayerTransform(targets, worlds, movedSets) else null
-                preview = pendingObjects.fold(source) { m, command -> RigAuthoringJournal.apply(m, command) }
+                var nextPreview = source
+                for (itemIndex in targets.indices) {
+                    nextPreview = applyGeometryCommandDirect(nextPreview, targets[itemIndex], localPointsList[itemIndex], ctrl = frozenCtrl)
+                }
+                preview = nextPreview
                 return
             }
 
@@ -7580,8 +7717,9 @@ internal class CanvasEditor(
                 val dx = moved.first - base[0]
                 val dy = moved.second - base[1]
                 val pts = floatArrayOf(moved.first, moved.second, base[2] + dx, base[3] + dy)
-                val cmd = geometryCommand(t, pts)
-                preview = RigAuthoringJournal.apply(source, cmd); pending = cmd; previous = pos
+                pendingBacking = null
+                pendingSupplier = { geometryCommand(t, pts) }
+                preview = applyGeometryCommandDirect(source, t, pts); previous = pos
                 return
             }
 
@@ -7595,8 +7733,13 @@ internal class CanvasEditor(
                 } else CanvasGestureGeometry.direction(origin, pointer, (arm - origin).getDistance(), shift)
                 if ((endpoint - origin).getDistance() < 1e-5f) return
                 val pts = floatArrayOf(origin.x, origin.y, endpoint.x, endpoint.y)
-                val cmd = if (alt) geometryCommand(t, pts) else JsonObject(geometryCommand(t, pts) + ("keep_scale" to JsonPrimitive(true)))
-                preview = RigAuthoringJournal.apply(source, cmd); pending = cmd; previous = pos
+                val keepScale = !alt
+                pendingBacking = null
+                pendingSupplier = {
+                    if (!keepScale) geometryCommand(t, pts)
+                    else JsonObject(geometryCommand(t, pts) + ("keep_scale" to JsonPrimitive(true)))
+                }
+                preview = applyGeometryCommandDirect(source, t, pts, keepScale = keepScale); previous = pos
                 return
             }
 
@@ -7614,8 +7757,11 @@ internal class CanvasEditor(
                 world[i * 2] = ((destination.x - viewport.offsetX) / viewport.scale).toFloat()
                 world[i * 2 + 1] = -((destination.y - viewport.offsetY) / viewport.scale).toFloat()
             }
-            val cmd = geometryCommand(t, t.mapping.worldToLocal(world, base, affected), effectiveCtrl)
-            preview = RigAuthoringJournal.apply(source, cmd); pending = cmd; previous = pos
+            val localPts = t.mapping.worldToLocal(world, base, affected)
+            val frozenCtrl = effectiveCtrl
+            pendingBacking = null
+            pendingSupplier = { geometryCommand(t, localPts, frozenCtrl) }
+            preview = applyGeometryCommandDirect(source, t, localPts, ctrl = frozenCtrl); previous = pos
         } catch (e: Exception) { error = e.message }
     }
 
@@ -7625,6 +7771,8 @@ internal class CanvasEditor(
     }
 
     private fun releaseGesture() {
+        flushPendingDrag()
+        dragEvaluatedThisFrame = false
         if (!dragging) return
         if (anchorDragging) {
             anchorDragging = false
