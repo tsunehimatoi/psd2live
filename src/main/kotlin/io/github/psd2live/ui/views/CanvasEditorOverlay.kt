@@ -628,23 +628,67 @@ internal fun BoxScope.CanvasEditorOverlay(
                 if (item.kind == "mesh") {
                     val awt = ComponentPalette.strong(layerId)
                     val color = Color(awt.red, awt.green, awt.blue)
-                    val area = Path()
-                    val edges = mutableMapOf<Pair<Int, Int>, Int>()
-                    for (offset in item.indices.indices step 3) {
-                        val indices = (0..2).map { item.indices[offset + it] }
-                        if (indices.any { it !in points.indices }) continue
-                        area.moveTo(points[indices[0]].x, points[indices[0]].y)
-                        for (index in indices.drop(1)) area.lineTo(points[index].x, points[index].y)
-                        area.close()
-                        for (i in 0..2) {
-                            val a = indices[i]; val b = indices[(i + 1) % 3]
-                            val edge = minOf(a, b) to maxOf(a, b)
-                            edges[edge] = (edges[edge] ?: 0) + 1
+                    val boundary = cachedMeshBoundary(item.indices)
+                    val shortTris = boundary.shortTriangles
+                    if (shortTris != null && shortTris.isNotEmpty() && boundary.maxVertexIndex < points.size) {
+                        val positions = FloatArray(points.size * 2)
+                        for (i in points.indices) {
+                            val p = points[i]
+                            positions[i * 2] = p.x
+                            positions[i * 2 + 1] = p.y
                         }
+                        drawIntoCanvas { canvas ->
+                            val fill = SkiaPaint().apply {
+                                isAntiAlias = true
+                                this.color = color.copy(alpha = 0.08f).toArgb()
+                            }
+                            try {
+                                canvas.skiaCanvas.drawVertices(
+                                    SkiaVertexMode.TRIANGLES,
+                                    positions,
+                                    null,
+                                    null,
+                                    shortTris,
+                                    SkiaBlendMode.SRC_OVER,
+                                    fill,
+                                )
+                            } finally {
+                                fill.close()
+                            }
+                        }
+                    } else if (item.indices.size >= 3) {
+                        val area = Path()
+                        var offset = 0
+                        while (offset + 2 < item.indices.size) {
+                            val i0 = item.indices[offset]
+                            val i1 = item.indices[offset + 1]
+                            val i2 = item.indices[offset + 2]
+                            if (i0 in points.indices && i1 in points.indices && i2 in points.indices) {
+                                area.moveTo(points[i0].x, points[i0].y)
+                                area.lineTo(points[i1].x, points[i1].y)
+                                area.lineTo(points[i2].x, points[i2].y)
+                                area.close()
+                            }
+                            offset += 3
+                        }
+                        drawPath(area, color.copy(alpha = 0.08f))
                     }
-                    drawPath(area, color.copy(alpha = 0.08f))
-                    edges.filterValues { it == 1 }.keys.forEach { (a, b) ->
-                        drawLine(color, points[a], points[b], strokeWidth = 1.6f)
+                    val edgePairs = boundary.boundaryVertexPairs
+                    if (edgePairs.isNotEmpty()) {
+                        val linePoints = ArrayList<Offset>(edgePairs.size)
+                        var idx = 0
+                        while (idx + 1 < edgePairs.size) {
+                            val a = edgePairs[idx]
+                            val b = edgePairs[idx + 1]
+                            if (a in points.indices && b in points.indices) {
+                                linePoints.add(points[a])
+                                linePoints.add(points[b])
+                            }
+                            idx += 2
+                        }
+                        if (linePoints.isNotEmpty()) {
+                            drawPoints(linePoints, PointMode.Lines, color, strokeWidth = 1.6f)
+                        }
                     }
                     return@forEach
                 }
@@ -3305,7 +3349,59 @@ private fun DrawScope.drawPaintSelectionOverlays(editor: CanvasEditor, viewport:
 private val uniqueEdgeCache = java.util.WeakHashMap<IntArray, List<io.github.psd2live.rig.edit.MeshElement.Edge>>()
 
 private fun cachedUniqueEdges(indices: IntArray): List<io.github.psd2live.rig.edit.MeshElement.Edge> =
-    uniqueEdgeCache.getOrPut(indices) { MeshTopology.uniqueEdges(indices) }
+    synchronized(uniqueEdgeCache) { uniqueEdgeCache.getOrPut(indices) { MeshTopology.uniqueEdges(indices) } }
+
+private class MeshBoundaryCache(
+    val boundaryVertexPairs: IntArray,
+    val shortTriangles: ShortArray?,
+    val maxVertexIndex: Int,
+)
+
+private val meshBoundaryCache = java.util.WeakHashMap<IntArray, MeshBoundaryCache>()
+
+/** Caches exterior boundary edges (incidence == 1) and 16-bit triangle indices by [indices] array identity. */
+private fun cachedMeshBoundary(indices: IntArray): MeshBoundaryCache = synchronized(meshBoundaryCache) {
+    meshBoundaryCache.getOrPut(indices) {
+        val counts = HashMap<Long, Int>(indices.size)
+        var maxIdx = -1
+        var canUseShorts = true
+        val triCount = indices.size / 3 * 3
+        var offset = 0
+        while (offset + 2 < triCount) {
+            val i0 = indices[offset]
+            val i1 = indices[offset + 1]
+            val i2 = indices[offset + 2]
+            if (i0 < 0 || i1 < 0 || i2 < 0) {
+                offset += 3
+                continue
+            }
+            val localMax = maxOf(i0, i1, i2)
+            if (localMax > maxIdx) maxIdx = localMax
+            if (localMax > Short.MAX_VALUE.toInt()) canUseShorts = false
+            val e0 = (minOf(i0, i1).toLong() shl 32) or (maxOf(i0, i1).toLong() and 0xFFFFFFFFL)
+            val e1 = (minOf(i1, i2).toLong() shl 32) or (maxOf(i1, i2).toLong() and 0xFFFFFFFFL)
+            val e2 = (minOf(i2, i0).toLong() shl 32) or (maxOf(i2, i0).toLong() and 0xFFFFFFFFL)
+            counts[e0] = (counts[e0] ?: 0) + 1
+            counts[e1] = (counts[e1] ?: 0) + 1
+            counts[e2] = (counts[e2] ?: 0) + 1
+            offset += 3
+        }
+        var singleCount = 0
+        for ((_, c) in counts) if (c == 1) singleCount++
+        val pairs = IntArray(singleCount * 2)
+        var out = 0
+        for ((packed, c) in counts) {
+            if (c == 1) {
+                pairs[out++] = (packed ushr 32).toInt()
+                pairs[out++] = packed.toInt()
+            }
+        }
+        val shorts = if (canUseShorts && triCount > 0 && maxIdx >= 0) {
+            ShortArray(triCount) { indices[it].toShort() }
+        } else null
+        MeshBoundaryCache(pairs, shorts, maxIdx)
+    }
+}
 
 
 /** The Bezier level's curves and anchor rings, apart from the lattice's accent so the two never read as one. */

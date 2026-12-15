@@ -888,47 +888,45 @@ data class PSD2LiveState(
 		return deformerVisibility[deformerId] ?: defaultVisible
 	}
 
-	val effectiveVisibleLayerIds: Set<String>
-		get() {
-			val model = previewModel ?: return emptySet()
-			val hiddenDeformers = deformerVisibility.filterValues { !it }.keys
-			val layerHiddenByDeformer: (String) -> Boolean = if (hiddenDeformers.isEmpty()) {
-				{ false }
-			} else {
-				val drawableIdByLayerId = model.rig.ownLayerIdByDrawableId.entries.associate { it.value to it.key }
-				val drawableById = model.rig.puppet.drawables.associateBy { it.id.raw }
-				val deformerById = model.rig.puppet.deformers.associateBy { it.id.raw }
-				fun isHidden(layerId: String): Boolean {
-					val drawId = drawableIdByLayerId[layerId]
-					var parent: String? = drawId?.let { hierarchyParentOverrides[it] ?: drawableById[it]?.parentDeformerId?.raw }
-					val visited = mutableSetOf<String>()
-					while (parent != null && visited.add(parent)) {
-						if (parent in hiddenDeformers) {
-							return true
-						}
-						parent = hierarchyParentOverrides[parent] ?: deformerById[parent]?.parent?.raw
+	val effectiveVisibleLayerIds: Set<String> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+		val model = previewModel ?: return@lazy emptySet()
+		val hiddenDeformers = deformerVisibility.filterValues { !it }.keys
+		val layerHiddenByDeformer: (String) -> Boolean = if (hiddenDeformers.isEmpty()) {
+			{ false }
+		} else {
+			val drawableIdByLayerId = model.rig.ownLayerIdByDrawableId.entries.associate { it.value to it.key }
+			val drawableById = model.rig.puppet.drawables.associateBy { it.id.raw }
+			val deformerById = model.rig.puppet.deformers.associateBy { it.id.raw }
+			fun isHidden(layerId: String): Boolean {
+				val drawId = drawableIdByLayerId[layerId]
+				var parent: String? = drawId?.let { hierarchyParentOverrides[it] ?: drawableById[it]?.parentDeformerId?.raw }
+				val visited = mutableSetOf<String>()
+				while (parent != null && visited.add(parent)) {
+					if (parent in hiddenDeformers) {
+						return true
 					}
-					return false
+					parent = hierarchyParentOverrides[parent] ?: deformerById[parent]?.parent?.raw
 				}
-				::isHidden
+				return false
 			}
-
-			return model.analysis.layers
-				.asSequence()
-				.filter { isLayerVisible(it.source.id.raw, it.source.visible) && !layerHiddenByDeformer(it.source.id.raw) }
-				.mapTo(linkedSetOf()) { it.source.id.raw }
+			::isHidden
 		}
+
+		model.analysis.layers
+			.asSequence()
+			.filter { isLayerVisible(it.source.id.raw, it.source.visible) && !layerHiddenByDeformer(it.source.id.raw) }
+			.mapTo(linkedSetOf()) { it.source.id.raw }
+	}
 
 	/**
 	 * Reference layers pinned to another keyform than the edit pose ([io.github.psd2live.project.ReferencePins]): the
 	 * canvas neither draws nor picks them.
 	 */
-	val pinnedAwayReferenceIds: Set<String>
-		get() {
-			val parameters = previewModel?.rig?.puppet?.parameters ?: return emptySet()
-			return io.github.psd2live.project.ReferencePins.hidden(layout.referencePins, parameters) { id ->
-				parameterValues[io.github.psd2live.rig.model.ParameterId(id)] }
-		}
+	val pinnedAwayReferenceIds: Set<String> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+		val parameters = previewModel?.rig?.puppet?.parameters ?: return@lazy emptySet()
+		io.github.psd2live.project.ReferencePins.hidden(layout.referencePins, parameters) { id ->
+			parameterValues[io.github.psd2live.rig.model.ParameterId(id)] }
+	}
 
 	/** The layers whose mesh the user made rather than a generator: imported images, references in the model. */
 	val createdLayerIds: Set<String>

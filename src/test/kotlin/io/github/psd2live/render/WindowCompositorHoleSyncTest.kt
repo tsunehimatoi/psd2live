@@ -141,6 +141,38 @@ class WindowCompositorHoleSyncTest {
 	}
 
 	@Test
+	fun hoverUpdatesMutateZeroComposeSnapshotsAndFlushOnDemand() {
+		val vm = io.github.psd2live.ui.state.PSD2LiveViewModel()
+		try {
+			val editor = io.github.psd2live.ui.CanvasEditor(vm)
+			val vp = io.github.psd2live.document.CanvasViewport(1.0, 0.0, 0.0, 512f, 512f)
+			val dirtyObjects = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Any, Boolean>())
+			val observer = androidx.compose.runtime.snapshots.Snapshot.registerApplyObserver { changed, _ ->
+				synchronized(dirtyObjects) { dirtyObjects.addAll(changed) }
+			}
+			try {
+				editor.canvasComposited = true
+				for (step in 1..20) {
+					editor.updateHover(androidx.compose.ui.geometry.Offset(step * 5f, step * 3f), vp)
+				}
+				editor.onFrameBegin()
+				editor.hoveredVertex = 7
+				assertEquals(7, editor.hoveredVertex)
+				editor.hoveredHandle = io.github.psd2live.ui.BoundingHandle.TOP_LEFT
+				assertEquals(io.github.psd2live.ui.BoundingHandle.TOP_LEFT, editor.hoveredHandle)
+				editor.clearHover()
+				androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+				// Headless unit test has no active WindowCompositor, so only the single fallback redraw tick may change.
+				assertTrue(dirtyObjects.size <= 1, "Hover fields must not allocate/dirty SnapshotState objects: got ${dirtyObjects.size}")
+			} finally {
+				observer.dispose()
+			}
+		} finally {
+			vm.close()
+		}
+	}
+
+	@Test
 	fun windowsColorRefSwapsRgbToBgrAndStripsAlpha() {
 		assertEquals(0x00221F1E, WindowsWindowChrome.toColorRef(0xFF1E1F22.toInt()))
 		assertEquals(0x00FFFFFF, WindowsWindowChrome.toColorRef(0x80FFFFFF.toInt()))

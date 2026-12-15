@@ -497,6 +497,7 @@ fun CanvasViewportComposable(
 	val cameraLiveVersion: () -> Long = remember(camera) { { camera.version } }
 	val artLiveVersion: () -> Long = remember(viewModel, camera, editor, mode) {
 		{
+			if (mode == CanvasMode.EDIT) editor.onFrameBegin()
 			combineLiveVersions(
 				camera.version,
 				viewModel.parameterScrubVersion,
@@ -508,6 +509,7 @@ fun CanvasViewportComposable(
 	}
 	val overlayLiveVersion: () -> Long = remember(viewModel, camera, editor, mode) {
 		{
+			if (mode == CanvasMode.EDIT) editor.onFrameBegin()
 			combineLiveVersions(
 				camera.version,
 				viewModel.parameterScrubVersion,
@@ -1230,15 +1232,20 @@ fun CanvasViewportComposable(
 		else -> Cursor.getDefaultCursor()
 	}
 	fun syncCursor() {
+		if (mode == CanvasMode.EDIT && editor.hasCoalescedHover) return
 		val next = resolveCanvasCursor()
 		if (hoverCursorState.value !== next) hoverCursorState.value = next
+	}
+	DisposableEffect(editor, mode) {
+		if (mode == CanvasMode.EDIT) editor.onHoverFlushed = ::syncCursor
+		onDispose { if (editor.onHoverFlushed != null) editor.onHoverFlushed = null }
 	}
 	LaunchedEffect(
 		mode,
 		editor.tool,
 		editor.hierarchyMode,
 		editor.space,
-		editor.altHeld,
+		editor.altHeldVersion,
 		editor.inGesture,
 		canvasState.selectedReferenceId,
 		layoutReferences,

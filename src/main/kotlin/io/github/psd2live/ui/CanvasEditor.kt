@@ -484,11 +484,27 @@ internal class CanvasEditor(
     @Volatile internal var canvasComposited: Boolean = false
 
     private val liveDrawFallbackTick = mutableIntStateOf(0)
+    @Volatile private var suppressLiveRedrawRequest = false
+    @Volatile private var batchingOverlayDepth = 0
+    @Volatile private var batchedOverlayDirty = false
+    @Volatile private var batchedArtDirty = false
+
+    @Volatile private var hoverEvaluatedThisFrame = false
+    @Volatile private var hasPendingHoverState = false
+    @Volatile private var pendingHoverPos: Offset = Offset.Zero
+    @Volatile private var pendingHoverViewport: CanvasViewport? = null
+    @Volatile private var pendingHoverCtrl: Boolean = false
+    @Volatile private var pendingHoverShift: Boolean = false
+    @Volatile private var flushingHover = false
+
+    internal val hasCoalescedHover: Boolean get() = hasPendingHoverState
+    internal var onHoverFlushed: (() -> Unit)? = null
 
     /** Observed inside non-composited fallback draws so software/headless rendering tracks live edits. */
     internal fun observeLiveDrawFallback(): Int = liveDrawFallbackTick.intValue
 
     private fun requestLiveRedraw() {
+        if (suppressLiveRedrawRequest) return
         if (canvasComposited && io.github.psd2live.render.SkiaGpu.hasActiveCompositor()) {
             io.github.psd2live.render.SkiaGpu.requestAllRedraws()
         } else {
@@ -496,18 +512,81 @@ internal class CanvasEditor(
         }
     }
 
+    private inline fun batchLiveNotifications(inFrameRender: Boolean = false, block: () -> Unit) {
+        val prevSuppress = suppressLiveRedrawRequest
+        if (inFrameRender) suppressLiveRedrawRequest = true
+        batchingOverlayDepth++
+        try {
+            block()
+        } finally {
+            batchingOverlayDepth--
+            if (batchingOverlayDepth == 0) {
+                val artDirty = batchedArtDirty
+                val overlayDirty = batchedOverlayDirty
+                batchedArtDirty = false
+                batchedOverlayDirty = false
+                if (artDirty) {
+                    artDrawVersion++
+                    overlayDrawVersion++
+                    requestLiveRedraw()
+                } else if (overlayDirty) {
+                    overlayDrawVersion++
+                    requestLiveRedraw()
+                }
+            }
+            suppressLiveRedrawRequest = prevSuppress
+        }
+    }
+
     internal fun notifyArtDraw() {
+        if (batchingOverlayDepth > 0) {
+            batchedArtDirty = true
+            return
+        }
         artDrawVersion++
         overlayDrawVersion++
         requestLiveRedraw()
     }
 
     internal fun notifyOverlayDraw() {
+        if (batchingOverlayDepth > 0) {
+            batchedOverlayDirty = true
+            return
+        }
         overlayDrawVersion++
         requestLiveRedraw()
     }
 
     internal fun notifyLiveDraw() = notifyArtDraw()
+
+    /**
+     * Called once per rendered frame before evaluating [artDrawVersion] / [overlayDrawVersion] so intra-frame
+     * pointer hover samples coalesce to at most one hit-test per frame with zero 1-frame visual lag.
+     */
+    internal fun onFrameBegin() {
+        hoverEvaluatedThisFrame = false
+        if (hasPendingHoverState) {
+            flushPendingHover(inFrameRender = true)
+            onHoverFlushed?.invoke()
+        }
+    }
+
+    internal fun flushPendingHover(inFrameRender: Boolean = false) {
+        if (!hasPendingHoverState || flushingHover) return
+        val vp = pendingHoverViewport
+        val pos = pendingHoverPos
+        val ctrl = pendingHoverCtrl
+        val shift = pendingHoverShift
+        hasPendingHoverState = false
+        pendingHoverViewport = null
+        if (vp == null) return
+        flushingHover = true
+        try {
+            applyHoverNow(pos, vp, ctrl, shift, inFrameRender = inFrameRender)
+        } finally {
+            flushingHover = false
+        }
+    }
 
     private var skeletonEditing by mutableStateOf(false)
     internal var skeletonGestureActive by mutableStateOf(false)
@@ -965,7 +1044,10 @@ internal class CanvasEditor(
 		get() = (ikTargetPoseDraft ?: state.previewModel?.config?.rigEdits?.skeleton)?.takeIf { it.enabled }
 
 	/** Bone under the pointer while the pose tool is armed, and the bone being dragged. */
-	var poseHover by mutableStateOf<BoneHit?>(null)
+	@Volatile private var poseHoverBacking: BoneHit? = null
+	var poseHover: BoneHit?
+		get() { flushPendingHover(); return poseHoverBacking }
+		set(value) { if (poseHoverBacking != value) { poseHoverBacking = value; notifyOverlayDraw() } }
 	var poseDrag by mutableStateOf<BoneHit?>(null)
 	private var draggingIkTargetId: String? = null
 	private var ikTargetDragOrigin: io.github.psd2live.document.SkeletonSpec? = null
@@ -1145,15 +1227,19 @@ internal class CanvasEditor(
     }
     // Hover is an input-frame detail. Keeping it non-snapshot on this editor prevents a mouse move in one
     // canvas from emitting a document-wide state update or recomposing the viewport.
-    @Volatile var hoveredLayerId: String? = null
-        private set
-    @Volatile var hoveredDeformerId: String? = null
-        private set
+    @Volatile private var hoveredLayerIdBacking: String? = null
+    var hoveredLayerId: String?
+        get() { flushPendingHover(); return hoveredLayerIdBacking }
+        private set(value) { hoveredLayerIdBacking = value }
+    @Volatile private var hoveredDeformerIdBacking: String? = null
+    var hoveredDeformerId: String?
+        get() { flushPendingHover(); return hoveredDeformerIdBacking }
+        private set(value) { hoveredDeformerIdBacking = value }
 
     private fun setHoveredItem(layerId: String?, deformerId: String?) {
         var changed = false
-        if (hoveredLayerId != layerId) { hoveredLayerId = layerId; changed = true }
-        if (hoveredDeformerId != deformerId) { hoveredDeformerId = deformerId; changed = true }
+        if (hoveredLayerIdBacking != layerId) { hoveredLayerIdBacking = layerId; changed = true }
+        if (hoveredDeformerIdBacking != deformerId) { hoveredDeformerIdBacking = deformerId; changed = true }
         if (changed) notifyArtDraw()
     }
     var viewport: CanvasViewport? = null
@@ -1534,7 +1620,18 @@ internal class CanvasEditor(
      * to twitch would not be there when the artist looks for it. Pointer events then correct it, since a
      * release that lands outside the canvas never reaches the key handler.
      */
-    var altHeld by mutableStateOf(false)
+    internal var altHeldVersion by mutableIntStateOf(0)
+        private set
+    @Volatile private var altHeldBacking: Boolean = false
+    var altHeld: Boolean
+        get() = altHeldBacking
+        set(value) {
+            if (altHeldBacking != value) {
+                altHeldBacking = value
+                altHeldVersion++
+                notifyOverlayDraw()
+            }
+        }
     var paintStrokeStart by mutableStateOf<Offset?>(null)
     var paintStrokeCurrent by mutableStateOf<Offset?>(null)
 
@@ -1547,8 +1644,14 @@ internal class CanvasEditor(
     var activeBezierAnchor by mutableStateOf<Pair<Int, Int>?>(null)
     var activeBezierHandle by mutableStateOf<Triple<Int, Int, BezierHandleDir>?>(null)
     private var activeBezierHandleStart: Offset? = null
-    var hoveredBezierAnchor by mutableStateOf<Pair<Int, Int>?>(null)
-    var hoveredBezierHandle by mutableStateOf<Triple<Int, Int, BezierHandleDir>?>(null)
+    @Volatile private var hoveredBezierAnchorBacking: Pair<Int, Int>? = null
+    var hoveredBezierAnchor: Pair<Int, Int>?
+        get() { flushPendingHover(); return hoveredBezierAnchorBacking }
+        set(value) { if (hoveredBezierAnchorBacking != value) { hoveredBezierAnchorBacking = value; notifyOverlayDraw() } }
+    @Volatile private var hoveredBezierHandleBacking: Triple<Int, Int, BezierHandleDir>? = null
+    var hoveredBezierHandle: Triple<Int, Int, BezierHandleDir>?
+        get() { flushPendingHover(); return hoveredBezierHandleBacking }
+        set(value) { if (hoveredBezierHandleBacking != value) { hoveredBezierHandleBacking = value; notifyOverlayDraw() } }
 
     var warpCreateGridRows by mutableStateOf(5)
     var warpCreateGridCols by mutableStateOf(5)
@@ -1575,8 +1678,10 @@ internal class CanvasEditor(
     /** The box handle a [PlacementHandle.BOX] drag holds. */
     private var placementBoxHandle = BoundingHandle.NONE
     /** The ghost box handle under the pointer, or the one a drag holds. */
-    var placementHover by mutableStateOf(BoundingHandle.NONE)
-        private set
+    @Volatile private var placementHoverBacking: BoundingHandle = BoundingHandle.NONE
+    var placementHover: BoundingHandle
+        get() { flushPendingHover(); return placementHoverBacking }
+        private set(value) { if (placementHoverBacking != value) { placementHoverBacking = value; notifyOverlayDraw() } }
     private var placementDragStart: Offset? = null
     private var placementDragSnapshot: CreatePlacement? = null
     var glueDistance by mutableStateOf(6f)
@@ -1601,7 +1706,10 @@ internal class CanvasEditor(
     var weightStroke by mutableStateOf<Map<String, FloatArray>>(emptyMap())
         private set
     /** Alt as of the last pointer move, so the brush ring shows a subtracting stroke before it starts. */
-    private var weightAltHeld by mutableStateOf(false)
+    @Volatile private var weightAltHeldBacking: Boolean = false
+    private var weightAltHeld: Boolean
+        get() = weightAltHeldBacking
+        set(value) { if (weightAltHeldBacking != value) { weightAltHeldBacking = value; notifyOverlayDraw() } }
 
     /** The mode the stroke in hand runs in, or the one a press right now would start. */
     fun weightStrokeModeShown(): WeightPaintMode =
@@ -1659,7 +1767,10 @@ internal class CanvasEditor(
     /** Persistent direction toggle for the inflate brush; flipped by the options-bar chip and live Alt. */
     var inflateInvert by mutableStateOf(false)
     /** Live feedback only: the direction the next stroke would take right now. */
-    var shrinks by mutableStateOf(false)
+    @Volatile private var shrinksBacking: Boolean = false
+    var shrinks: Boolean
+        get() = shrinksBacking
+        set(value) { if (shrinksBacking != value) { shrinksBacking = value; notifyOverlayDraw() } }
     /** True while Alt + right-drag is retuning the brush; the overlay keys its HUD and feather fill off it. */
     var adjustingBrush by mutableStateOf(false)
         private set
@@ -1673,7 +1784,10 @@ internal class CanvasEditor(
     var activePath by mutableStateOf<String?>(null)
     var pathPoint by mutableStateOf(-1)
     /** Path-handle hover index; kept separate from [hoveredVertex] so mesh points are not lit by accident. */
-    var hoveredPathPoint by mutableStateOf<Int?>(null)
+    @Volatile private var hoveredPathPointBacking: Int? = null
+    var hoveredPathPoint: Int?
+        get() { flushPendingHover(); return hoveredPathPointBacking }
+        set(value) { if (hoveredPathPointBacking != value) { hoveredPathPointBacking = value; notifyOverlayDraw() } }
     /** True only while the current gesture began on a path control point — not while a path point is merely selected. */
     private var pathDragging = false
     var drawingPath by mutableStateOf(false)
@@ -1881,10 +1995,16 @@ internal class CanvasEditor(
     var knifeSnapRadius by mutableStateOf(10f)
 
     /** Where the next click would land: the snapped vertex or edge, or the pointer itself. */
-    var knifeHover by mutableStateOf<Offset?>(null)
+    @Volatile private var knifeHoverBacking: Offset? = null
+    var knifeHover: Offset?
+        get() { flushPendingHover(); return knifeHoverBacking }
+        set(value) { if (knifeHoverBacking != value) { knifeHoverBacking = value; notifyOverlayDraw() } }
 
     /** "vertex" or "edge" while [knifeHover] sits on a snap target, null while it is a free point. */
-    var knifeSnapKind by mutableStateOf<String?>(null)
+    @Volatile private var knifeSnapKindBacking: String? = null
+    var knifeSnapKind: String?
+        get() { flushPendingHover(); return knifeSnapKindBacking }
+        set(value) { if (knifeSnapKindBacking != value) { knifeSnapKindBacking = value; notifyOverlayDraw() } }
 
     /** Which face of the point tool is in hand. Its keys arm both the face and the tool. */
     var meshPointMode by mutableStateOf(MeshPointMode.POINT)
@@ -1923,8 +2043,14 @@ internal class CanvasEditor(
     /** PS-pen-style ArtMesh Bezier split session (active when using [CanvasTool.ARTMESH_SPLIT]). */
     var splitSession by mutableStateOf<ArtMeshSplitSession?>(null)
     internal var splitDragState by mutableStateOf<SplitPenDrag?>(null)
-    internal var splitHoverScreen by mutableStateOf<Offset?>(null)
-    internal var splitHoverTarget by mutableStateOf<SplitPenHit?>(null)
+    @Volatile private var splitHoverScreenBacking: Offset? = null
+    internal var splitHoverScreen: Offset?
+        get() { flushPendingHover(); return splitHoverScreenBacking }
+        set(value) { if (splitHoverScreenBacking != value) { splitHoverScreenBacking = value; notifyOverlayDraw() } }
+    @Volatile private var splitHoverTargetBacking: SplitPenHit? = null
+    internal var splitHoverTarget: SplitPenHit?
+        get() { flushPendingHover(); return splitHoverTargetBacking }
+        set(value) { if (splitHoverTargetBacking != value) { splitHoverTargetBacking = value; notifyOverlayDraw() } }
     internal var splitLastAltHeld = false
 
     /** Canvas pixels between the vertices one point-tool stroke lays; a click lays one. */
@@ -1934,7 +2060,10 @@ internal class CanvasEditor(
     var pointMirror by mutableStateOf(false)
 
     /** The vertices the subdivide brush is currently covering; the stroke's union, not the last radius. */
-    var subdivideEdges by mutableStateOf<Set<MeshElement.Edge>>(emptySet())
+    @Volatile private var subdivideEdgesBacking: Set<MeshElement.Edge> = emptySet()
+    var subdivideEdges: Set<MeshElement.Edge>
+        get() { flushPendingHover(); return subdivideEdgesBacking }
+        set(value) { if (subdivideEdgesBacking != value) { subdivideEdgesBacking = value; notifyOverlayDraw() } }
     private var subdividing = false
     val objectMode get() = hierarchyMode == EditHierarchyMode.SELECT
     var objects: Set<String>
@@ -1953,12 +2082,24 @@ internal class CanvasEditor(
         }
     var selectionStyle by mutableStateOf(SelectionStyle.BOX)
 
-    // Visual feedback & hover state
-    var hoveredVertex by mutableStateOf<Int?>(null)
-    var hoveredHandle by mutableStateOf(BoundingHandle.NONE)
-    var isHoveringObject by mutableStateOf(false)
+    // Visual feedback & hover state (non-snapshot: read directly by CompositedCanvas overlay & cursor resolver)
+    @Volatile private var hoveredVertexBacking: Int? = null
+    var hoveredVertex: Int?
+        get() { flushPendingHover(); return hoveredVertexBacking }
+        set(value) { if (hoveredVertexBacking != value) { hoveredVertexBacking = value; notifyOverlayDraw() } }
+    @Volatile private var hoveredHandleBacking: BoundingHandle = BoundingHandle.NONE
+    var hoveredHandle: BoundingHandle
+        get() { flushPendingHover(); return hoveredHandleBacking }
+        set(value) { if (hoveredHandleBacking != value) { hoveredHandleBacking = value; notifyOverlayDraw() } }
+    @Volatile private var isHoveringObjectBacking: Boolean = false
+    var isHoveringObject: Boolean
+        get() { flushPendingHover(); return isHoveringObjectBacking }
+        set(value) { isHoveringObjectBacking = value }
     /** What object mode would pick at the pointer right now; drives the colour annotation and its HUD. */
-    var hoveredPick by mutableStateOf<HierarchyPick?>(null)
+    @Volatile private var hoveredPickBacking: HierarchyPick? = null
+    var hoveredPick: HierarchyPick?
+        get() { flushPendingHover(); return hoveredPickBacking }
+        set(value) { if (hoveredPickBacking != value) { hoveredPickBacking = value; notifyOverlayDraw() } }
     var activeHandle by mutableStateOf(BoundingHandle.NONE)
     var dragStartPos by mutableStateOf(Offset.Zero)
     var initialBounds by mutableStateOf<BoundingBox?>(null)
@@ -2078,18 +2219,49 @@ internal class CanvasEditor(
     private var ctrlAtPress = false
 
     /** Active brush deformation vertex weights [0f..1f] for target points; non-null while a brush stroke is live. */
-    var activeBrushWeights by mutableStateOf<FloatArray?>(null)
+    @Volatile private var activeBrushWeightsBacking: FloatArray? = null
+    var activeBrushWeights: FloatArray?
+        get() = activeBrushWeightsBacking
+        set(value) { if (activeBrushWeightsBacking !== value) { activeBrushWeightsBacking = value; notifyOverlayDraw() } }
     /** Screen position where the active brush stroke was pressed. */
-    var activeBrushCenter by mutableStateOf<Offset?>(null)
+    @Volatile private var activeBrushCenterBacking: Offset? = null
+    var activeBrushCenter: Offset?
+        get() = activeBrushCenterBacking
+        set(value) { if (activeBrushCenterBacking != value) { activeBrushCenterBacking = value; notifyOverlayDraw() } }
 
     fun cycleBrushShape() {
         val entries = BrushShape.entries
         val next = (brushShape.ordinal + 1) % entries.size
         brushShape = entries[next]
     }
-    /** Deformer worlds and targets of one puppet at one pose. */
-    private class TargetCache(val source: PuppetModel, val pose: Map<ParameterId, Float>, val worlds: Map<DeformerId, DeformerWorld>) {
-        val targets = mutableMapOf<String, CanvasTarget>()
+    /** Deformer worlds, O(1) lookup indices, and targets of one puppet at one pose. */
+    private class TargetCache(
+        val source: PuppetModel,
+        val pose: Map<ParameterId, Float>,
+        val worlds: Map<DeformerId, DeformerWorld>,
+        val ownLayerIdMap: Map<String, String>,
+    ) {
+        val deformersById: Map<String, Deformer> = source.deformers.associateBy { it.id.raw }
+        val drawablesByOwnLayerId: Map<String, Drawable> = buildMap(source.drawables.size) {
+            for (d in source.drawables) {
+                val layer = ownLayerIdMap[d.id.raw] ?: continue
+                if (!containsKey(layer)) put(layer, d)
+            }
+        }
+        val sanitizedPoseMap: Map<String, Float> by lazy(LazyThreadSafetyMode.NONE) {
+            if (pose.isEmpty()) emptyMap()
+            else {
+                val byId = source.parameters.associateBy { it.id }
+                val out = LinkedHashMap<String, Float>(pose.size)
+                for ((id, value) in pose) {
+                    val parameter = byId[id] ?: continue
+                    val finite = if (value.isFinite()) value else parameter.default
+                    out[id.raw] = finite.coerceIn(parameter.min, parameter.max)
+                }
+                out
+            }
+        }
+        val targets = HashMap<String, CanvasTarget>()
     }
 
     /**
@@ -2098,11 +2270,23 @@ internal class CanvasEditor(
      */
     private val targetCaches = ArrayDeque<TargetCache>(2)
 
-    private fun targetCache(source: PuppetModel): TargetCache {
-        val pose = pose.mapKeys { ParameterId(it.key) }
-        targetCaches.firstOrNull { it.source === source && it.pose == pose }?.let { return it }
-        val defaults = source.parameters.associate { it.id to it.default }
-        val made = TargetCache(source, pose, buildRigDeformerWorlds(source.deformers, { p -> pose[p] ?: defaults[p] ?: 0f }, { defaults[it] ?: 0f }))
+    private fun samePose(a: Map<ParameterId, Float>, b: Map<ParameterId, Float>): Boolean =
+        a === b || a == b
+
+    private fun targetCache(source: PuppetModel, ownLayerIdMap: Map<String, String> = state.previewModel?.rig?.ownLayerIdByDrawableId.orEmpty()): TargetCache {
+        val rawPose = viewModel.canvasPose(state)
+        targetCaches.firstOrNull {
+            it.source === source && it.ownLayerIdMap === ownLayerIdMap && samePose(it.pose, rawPose)
+        }?.let { return it }
+        // Mesh-only drag previews share the exact `source.deformers` list reference, so reuse deformer world matrices.
+        val reusableWorlds = targetCaches.firstOrNull {
+            it.source.deformers === source.deformers && samePose(it.pose, rawPose)
+        }?.worlds
+        val worlds = reusableWorlds ?: run {
+            val defaults = source.parameters.associate { it.id to it.default }
+            buildRigDeformerWorlds(source.deformers, { p -> rawPose[p] ?: defaults[p] ?: 0f }, { defaults[it] ?: 0f })
+        }
+        val made = TargetCache(source, rawPose, worlds, ownLayerIdMap)
         targetCaches.removeAll { it.source === source }
         if (targetCaches.size >= 2) targetCaches.removeFirst()
         targetCaches.addLast(made)
@@ -2163,29 +2347,31 @@ internal class CanvasEditor(
     fun target(source: PuppetModel? = preview ?: editSource, layerId: String? = state.selectedLayerId, deformerId: String? = state.selectedDeformerId): CanvasTarget? {
         // Panels can be composed before a project is loaded or while it is closing.
         val resolvedSource = source ?: return null
-        val rig = state.previewModel?.rig ?: return null
-        val deformer = resolvedSource.deformers.firstOrNull { it.id.raw == deformerId }
-        val drawable = resolvedSource.drawables.firstOrNull { rig.ownLayerIdByDrawableId[it.id.raw] == layerId }
+        val currentState = state
+        val rig = currentState.previewModel?.rig ?: return null
+        if (deformerId == null && layerId == null) return null
+        val cache = targetCache(resolvedSource, rig.ownLayerIdByDrawableId)
+        val deformer = if (deformerId != null) cache.deformersById[deformerId] else null
+        val drawable = if (deformer == null && layerId != null) cache.drawablesByOwnLayerId[layerId] else null
         val kind: String; val id: String; val parent: DeformerId?; val indices: IntArray
         if (deformer is Deformer.Warp) {
-            if (!deformer.isSelectable || !deformer.isVisible || state.deformerVisibility[deformer.id.raw] == false) return null
+            if (!deformer.isSelectable || !deformer.isVisible || currentState.deformerVisibility[deformer.id.raw] == false) return null
             kind = "warp"; id = deformer.id.raw; parent = deformer.parent
             indices = IntArray(0)
         } else if (deformer is Deformer.Rotation) {
-            if (!deformer.isSelectable || !deformer.isVisible || state.deformerVisibility[deformer.id.raw] == false) return null
+            if (!deformer.isSelectable || !deformer.isVisible || currentState.deformerVisibility[deformer.id.raw] == false) return null
             kind = "rotation"; id = deformer.id.raw; parent = deformer.parent; indices = IntArray(0)
         } else if (drawable?.mesh != null) {
-            if (layerId !in state.effectiveVisibleLayerIds || !drawable.isSelectable) return null
-            kind = "mesh"; id = drawable.id.raw; parent = drawable.parentDeformerId; indices = drawable.mesh!!.indices
+            if (layerId !in currentState.effectiveVisibleLayerIds || !drawable.isSelectable) return null
+            kind = "mesh"; id = drawable.id.raw; parent = drawable.parentDeformerId; indices = drawable.mesh.indices
         } else return null
-        val cache = targetCache(resolvedSource)
         val worlds = cache.worlds
         if (parent != null && worlds[parent] == null) return null
         return try {
             cache.targets.getOrPut("$kind:$id") {
                 CanvasTarget(
                     kind, id,
-                    RigGeometryTools.geometry(resolvedSource, kind, id, sanitizedPose(resolvedSource)),
+                    RigGeometryTools.geometry(resolvedSource, kind, id, cache.sanitizedPoseMap),
                     DrawableSpaceMapping(parent?.let { worlds[it] }),
                     indices,
                 )
@@ -4094,25 +4280,29 @@ internal class CanvasEditor(
 	}
 
     fun clearHover() {
-        cursor = null
-        interiorTool.clearHover()
-        featureTool.clearHover()
-        simObstacleTool.clearHover()
-        simTextureDirectionTool.clearHover()
-        altHeld = false
-        hoveredVertex = null; hoveredMeshVertex = null
-        hoveredPathPoint = null
-        hoveredHandle = BoundingHandle.NONE
-        placementHover = BoundingHandle.NONE
-        hoveredBezierAnchor = null
-        hoveredBezierHandle = null
-        poseHover = null
-        isHoveringObject = false
-        // The hierarchy panel publishes the same pair from its own hover, so only retract a highlight
-        // this editor actually put up — a tool switch must not blink out the panel's.
-        if (hoveredPick != null) setHoveredItem(null, null)
-        hoveredPick = null
-        shrinks = inflateInvert
+        hasPendingHoverState = false
+        pendingHoverViewport = null
+        batchLiveNotifications {
+            cursor = null
+            interiorTool.clearHover()
+            featureTool.clearHover()
+            simObstacleTool.clearHover()
+            simTextureDirectionTool.clearHover()
+            altHeld = false
+            hoveredVertex = null; hoveredMeshVertex = null
+            hoveredPathPoint = null
+            hoveredHandle = BoundingHandle.NONE
+            placementHover = BoundingHandle.NONE
+            hoveredBezierAnchor = null
+            hoveredBezierHandle = null
+            poseHover = null
+            isHoveringObject = false
+            // The hierarchy panel publishes the same pair from its own hover, so only retract a highlight
+            // this editor actually put up — a tool switch must not blink out the panel's.
+            if (hoveredPickBacking != null) setHoveredItem(null, null)
+            hoveredPick = null
+            shrinks = inflateInvert
+        }
     }
 
     /**
@@ -4346,6 +4536,60 @@ internal class CanvasEditor(
 
     fun updateHover(pos: Offset, viewport: CanvasViewport, ctrl: Boolean = false, shift: Boolean = false) {
         cursor = pos
+        if (dragging) {
+            hasPendingHoverState = false
+            pendingHoverViewport = null
+            return
+        }
+        if (canvasComposited && hoverEvaluatedThisFrame && io.github.psd2live.render.SkiaGpu.hasActiveCompositor()) {
+            pendingHoverPos = pos
+            pendingHoverViewport = viewport
+            pendingHoverCtrl = ctrl
+            pendingHoverShift = shift
+            hasPendingHoverState = true
+            return
+        }
+        hasPendingHoverState = false
+        pendingHoverViewport = null
+        hoverEvaluatedThisFrame = true
+        applyHoverNow(pos, viewport, ctrl, shift, inFrameRender = false)
+    }
+
+    private fun applyHoverNow(
+        pos: Offset,
+        viewport: CanvasViewport,
+        ctrl: Boolean,
+        shift: Boolean,
+        inFrameRender: Boolean,
+    ) = batchLiveNotifications(inFrameRender = inFrameRender) {
+        val prevBezierAnchor = hoveredBezierAnchorBacking
+        val prevBezierHandle = hoveredBezierHandleBacking
+        val prevVertex = hoveredVertexBacking
+        val prevMeshVertex = hoveredMeshVertexBacking
+        val prevPathPoint = hoveredPathPointBacking
+        val prevHandle = hoveredHandleBacking
+        val prevPick = hoveredPickBacking
+        val prevSwing = swingHoverBacking
+        val prevPlacement = placementHoverBacking
+        try {
+            runHoverHitTests(pos, viewport, ctrl, shift)
+        } finally {
+            if (hoveredBezierAnchorBacking != prevBezierAnchor ||
+                hoveredBezierHandleBacking != prevBezierHandle ||
+                hoveredVertexBacking != prevVertex ||
+                hoveredMeshVertexBacking != prevMeshVertex ||
+                hoveredPathPointBacking != prevPathPoint ||
+                hoveredHandleBacking != prevHandle ||
+                hoveredPickBacking != prevPick ||
+                swingHoverBacking != prevSwing ||
+                placementHoverBacking != prevPlacement
+            ) {
+                notifyOverlayDraw()
+            }
+        }
+    }
+
+    private fun runHoverHitTests(pos: Offset, viewport: CanvasViewport, ctrl: Boolean, shift: Boolean) {
         if (knifing) {
             target()?.takeIf { it.kind == "mesh" }?.let { knifeAnchor(pos, it, viewport, shift) }
         }
@@ -4379,13 +4623,13 @@ internal class CanvasEditor(
             simTextureDirectionTool.hover(pos)
             return
         }
-        hoveredBezierAnchor = null
-        hoveredBezierHandle = null
-        hoveredVertex = null; hoveredMeshVertex = null
-        hoveredPathPoint = null
-        hoveredHandle = BoundingHandle.NONE
-        isHoveringObject = false
-        hoveredPick = null
+        hoveredBezierAnchorBacking = null
+        hoveredBezierHandleBacking = null
+        hoveredVertexBacking = null; hoveredMeshVertexBacking = null
+        hoveredPathPointBacking = null
+        hoveredHandleBacking = BoundingHandle.NONE
+        isHoveringObjectBacking = false
+        hoveredPickBacking = null
         // A swing session locks the canvas, so nothing under the cursor is advertised as pickable.
         val swing = viewModel.swingSession
         if (swing != null) {
@@ -4549,6 +4793,7 @@ internal class CanvasEditor(
 
     /** The pointer the canvas should show right now, derived from the tool and what is under it. */
     fun activeCursor(): java.awt.Cursor {
+        flushPendingHover()
         val arrow = java.awt.Cursor.getDefaultCursor()
         val hand = java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR)
         val cross = java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.CROSSHAIR_CURSOR)
@@ -5683,9 +5928,11 @@ internal class CanvasEditor(
     var swingHandle by mutableStateOf<io.github.psd2live.core.SwingGizmo.Handle?>(null)
         private set
 
-    /** The swing handle under the pointer; state, so the handle lights up and the cursor follows it. */
-    var swingHover by mutableStateOf<io.github.psd2live.core.SwingGizmo.Handle?>(null)
-        private set
+    /** The swing handle under the pointer; drives handle highlight and cursor without Compose Snapshot churn. */
+    @Volatile private var swingHoverBacking: io.github.psd2live.core.SwingGizmo.Handle? = null
+    var swingHover: io.github.psd2live.core.SwingGizmo.Handle?
+        get() { flushPendingHover(); return swingHoverBacking }
+        private set(value) { if (swingHoverBacking != value) { swingHoverBacking = value; notifyOverlayDraw() } }
 
     /** Whether a swing handle is being dragged; its preview updates must not read as the document changing. */
     val swingDragging: Boolean get() = swingHandle != null
@@ -5892,12 +6139,23 @@ internal class CanvasEditor(
     }
 
     /** The glued point [vertex] belongs to is hovered, picked and moved as one. */
-    var hoveredMeshVertex by mutableStateOf<MeshVertex?>(null)
+    @Volatile private var hoveredMeshVertexBacking: MeshVertex? = null
+    var hoveredMeshVertex: MeshVertex?
+        get() { flushPendingHover(); return hoveredMeshVertexBacking }
+        set(value) { if (hoveredMeshVertexBacking != value) { hoveredMeshVertexBacking = value; notifyOverlayDraw() } }
 
     private var meshStroke: CanvasDeformStroke.Session? = null
 
     /** Live deform-brush weights of each edited mesh, for the overlay's wash. */
-    var activeMeshBrushWeights by mutableStateOf<Map<String, FloatArray>>(emptyMap())
+    @Volatile private var activeMeshBrushWeightsBacking: Map<String, FloatArray> = emptyMap()
+    var activeMeshBrushWeights: Map<String, FloatArray>
+        get() = activeMeshBrushWeightsBacking
+        set(value) {
+            if (activeMeshBrushWeightsBacking !== value && !(activeMeshBrushWeightsBacking.isEmpty() && value.isEmpty())) {
+                activeMeshBrushWeightsBacking = value
+                notifyOverlayDraw()
+            }
+        }
 
     /** Transform selections also include the unselected members of their welded points. */
     private fun strokeTargets(source: PuppetModel?): List<CanvasTarget> {
@@ -6589,6 +6847,7 @@ internal class CanvasEditor(
     }
 
     fun press(pos: Offset, viewport: CanvasViewport, shift: Boolean, alt: Boolean, ctrl: Boolean = false): Boolean {
+        flushPendingHover()
         if (adjustingBrush) endBrushAdjust(cancel = false)
         if (!editable) return true
         if (space) return false
