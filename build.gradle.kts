@@ -368,13 +368,15 @@ val integrationTest = tasks.register<Test>("integrationTest") {
 	include(integrationTestPatterns)
 }
 
-// A managed plugin build starts its own Gradle processes. Keep this acceptance suite in check and CI.
+// A managed plugin build starts its own Gradle processes. Keep this acceptance suite in check and CI,
+// serialized after :test so TestWorker heaps do not stack concurrently with nested Gradle builds.
 val pluginBuildTest = tasks.register<Test>("pluginBuildTest") {
 	group = "verification"
 	testClassesDirs = sourceSets.test.get().output.classesDirs
 	classpath = sourceSets.test.get().runtimeClasspath
 	useJUnitPlatform { includeTags("plugin-build") }
 	maxParallelForks = 1
+	mustRunAfter(tasks.test, unitTest, integrationTest)
 }
 tasks.check { dependsOn(pluginBuildTest) }
 
@@ -628,6 +630,11 @@ fun org.jetbrains.compose.desktop.application.tasks.AbstractJLinkTask.retainWork
 }
 tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJLinkTask>().configureEach {
 	retainWorkerJavaLauncher()
+	mustRunAfter(tasks.test, unitTest, integrationTest, pluginBuildTest)
+}
+// Serialize jlink/jpackage + JDK 25 AOT training after JVM test suites so TestWorker heaps exit before packaging.
+tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>().configureEach {
+	mustRunAfter(tasks.test, unitTest, integrationTest, pluginBuildTest)
 }
 
 compose.desktop {

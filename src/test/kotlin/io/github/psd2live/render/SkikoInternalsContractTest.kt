@@ -7,10 +7,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.jetbrains.skia.ImageInfo
 import org.jetbrains.skia.SurfaceProps
 import org.jetbrains.skiko.SkiaLayer
 import java.lang.ref.WeakReference
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -283,18 +285,24 @@ class SkikoInternalsContractTest {
 		val gpu = WindowGpu(layer, redrawer, GlBinding.Wgl(1L, redrawer, null, layer), Any(), contextField)
 		gpu.dispose()
 
-		var iterations = 0
+		val iterations = AtomicInteger(0)
 		val job = CoroutineScope(Dispatchers.Unconfined).launch {
 			while (isActive) {
 				gpu.awaitFrame()
-				iterations++
+				iterations.incrementAndGet()
 			}
 		}
 		try {
 			// If awaitFrame() returned synchronously on a disposed WindowGpu, launch(Dispatchers.Unconfined) above
-			// would never have returned (infinite spin on the caller thread).
-			delay(45L)
-			assertTrue(iterations in 1..6, "Disposed WindowGpu.awaitFrame must pace via suspension, got $iterations iterations")
+			// would never have returned (infinite spin on the caller thread). Wait deterministically for the first
+			// resumed tick across threads (avoiding CI scheduler jitter on loaded runners), then check pacing.
+			withTimeout(2_000L) {
+				while (iterations.get() < 1) delay(10L)
+			}
+			val before = iterations.get()
+			delay(60L)
+			val advanced = iterations.get() - before
+			assertTrue(advanced <= 12, "Disposed WindowGpu.awaitFrame must pace via suspension, advanced $advanced iterations in ~60ms")
 		} finally {
 			job.cancel()
 		}

@@ -95,7 +95,11 @@ jobs:
           tasks=(test)
           if [[ "$RUNNER_ARCH" == X64 ]]; then tasks+=(pluginBuildTest); fi
           if [[ "$RUNNER_OS" == Linux ]]; then tasks+=(packageDeb); else tasks+=(createDistributable); fi
-          ./gradlew "${tasks[@]}" --no-daemon
+          extra_args=(--no-daemon)
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            extra_args+=(-Ppsd2live.testHeap=1536m)
+          fi
+          ./gradlew "${tasks[@]}" "${extra_args[@]}"
 
       - name: Test OpenGL RenderGroup compositing (Linux Xvfb)
         if: runner.os == 'Linux'
@@ -130,6 +134,8 @@ jobs:
           path: |
             **/build/reports/tests/
             **/build/test-results/
+            !runtime/**
+            !plugins/*/target/**
 
   macos:
     name: Test and package (${{ matrix.arch }})
@@ -169,3 +175,5 @@ jobs:
           path: |
             **/build/reports/tests/
             **/build/test-results/
+            !runtime/**
+            !plugins/*/target/**
