@@ -47,20 +47,26 @@ Outputs each mesh's canvas-pixel vertices (Y-down), opacity, multiply/screen col
 - **Advanced mode** (off by default, enabled via `p2l_set_advanced`; bit-identical to core evaluation when off; layouts in [P2LRT_V2.md](P2LRT_V2.md)):
   - Runtime skinning (`P2L_SKIN`): Two-bone linear blend plus between-key arc correction, exact at baked keys; supports virtual bones and `p2l_bone_*` queries;
   - Exact links (`P2L_EXACT_LINKS`): Circular-arc interpolation for co-circular pivots;
-  - Live simulation & collisions (`P2L_SIM` / `P2L_COLLISION`): Runs baked simulations live using the same XPBD solver as the editor, with circle and capsule colliders.
+  - Live simulation & collisions (`P2L_SIM` / `P2L_COLLISION`): Runs baked simulations live using the same XPBD solver as the editor with circles, tapered capsules, and ArtMesh CCD colliders across three modes (`Exclude` swept 2D CCD, `SideEnvelope` 2.5D layered cloth-over-body, and `OneWayFloor` support shelf). Mesh-bound collider endpoints support local offsets rotated with the mesh so colliders can extend outside incomplete meshes. Also supports interactive soft cloth grabbing (`p2l_sim_grab_*`) and auto-decaying external inertia (`p2l_inject_external_force`).
 - **Physics**: Compatible with Cubism `physics3.json` semantics (midpoint normalization, fixed-step interpolation, angle-only output scaling, reset after > 5 s), supporting vertical (Y) inputs/outputs (`PHYS` v2), wind (`p2l_physics_wind`), and stabilization (`p2l_physics_stabilize`).
 - **Motion clips**: Supports linear, restricted Bezier, stepped, and inverse-stepped curves; single-layer playback with cosine crossfades, and multi-layer playback up to `P2L_MAX_LAYERS` (16) with priority management.
-- **Procedural behaviors**: Eye blink (`EyeBlink`, `p2l_blink_settings`), breathing (`Breath`), gaze follow (`look_at`), and lip sync (`lip_sync` / `p2l_lip_sync_samples`). Update order: clips → expressions → procedural behaviors → physics → deformation.
+- **Procedural behaviors & logic graph**: Eye blink (`EyeBlink`, `p2l_blink_settings`, automatically inhibited when expressions close eyes), breathing (`Breath`), gaze follow (`look_at`, attenuated at large head turns), and lip sync (`lip_sync` / `p2l_lip_sync_samples`); optional AOT expression graph and anti-snap state machine VM (`GRPH`) running with zero heap allocations. Update order: clips → expressions → logic graph → procedural behaviors → physics → deformation & live sim.
 
-## C ABI (Current Version 1.4)
+## C ABI (Current Version 1.6)
 
-The header defines `P2L_ABI_VERSION_MAJOR = 1` and `P2L_ABI_VERSION_MINOR = 4`; hosts check compatibility via `P2L_ABI_COMPATIBLE(p2l_abi_version())` (129 exported C functions total):
+The header defines `P2L_ABI_VERSION_MAJOR = 1` and `P2L_ABI_VERSION_MINOR = 6`; hosts check compatibility via `P2L_ABI_COMPATIBLE(p2l_abi_version())` (176 exported C functions total):
 
 - **Core flow (1.0)**: `p2l_rig_load` / `p2l_rig_load_ex` → set pose (`p2l_parameter_values` / `p2l_set_parameter`) → `p2l_update(dt)` or `p2l_evaluate` → read vertices/colors/opacity/draw order and textures (`p2l_texture_png` / `p2l_texture_info`). Supports expressions (`p2l_expression`), hit testing (`p2l_hit_test`), user data (`p2l_mesh_user_data`), and mutually exclusive poses (`p2l_pose_show`).
 - **ABI 1.1**: Model/instance split (`p2l_model_load` read-only shared across threads + `p2l_rig_create` per-instance handle; individual handles are not thread-safe), staged updates (`p2l_update_stages`), host parameter overrides (`p2l_set_parameter_override`), part and isolated-group render commands (`p2l_render_commands` / `p2l_part_*`), and `PGUI` / `META` queries.
 - **ABI 1.2**: Multi-layer clips with priorities (`p2l_play_layer` / `p2l_set_layer_weight`), `CEXT` events and non-parameter curves (`p2l_event_*`), stacked expressions (`p2l_expression_add` / `remove`), model-wide opacity/color overrides, physics wind/stabilization, and behavior controls.
 - **ABI 1.3**: Built-in CPU software rendering (`p2l_render`, `p2l_render_texture`).
 - **ABI 1.4**: Per-mesh dynamic change flags (`p2l_mesh_changes`, matching Cubism dynamic flags), log callback (`p2l_set_log`), and custom host allocator (`p2l_set_allocator`, must be called single-threaded before first allocation, provided by default feature `host-allocator`).
+- **ABI 1.5–1.6** (opt-in zero-cost extensions, zero per-frame hot-path heap allocations):
+  - **Depth-ordered touch & alpha cutout**: `p2l_hit_test_ex` (draw-order pass-through, lazy 1-bit alpha masks, and `OCCLUDER` blocking), `p2l_set_mesh_touch_policy` / `p2l_mesh_touch_policy`, zero-readback occupied rect clusters (`p2l_occupied_rects`), and mesh bounds (`p2l_mesh_bounds`).
+  - **Logic graph & state machine VM**: `p2l_graph_*` inputs and `p2l_state_machine_*` queries/transitions matching the editor's dual-mode Logic Graph panel.
+  - **Interactive cloth physics & collisions**: Transient external inertia (`p2l_inject_external_force`), interactive soft grabbing (`p2l_sim_grab_begin` / `move` / `end` / `tension`), and ArtMesh CCD collider registration (`p2l_sim_add_mesh_collider` / `clear`).
+  - **Embedded dynamic surfaces & shaders**: Zero-copy external texture binding (`p2l_surface_bind_texture`), 3×3 planar homography (`p2l_surface_homography`), occlusion-aware screen/UV bridging (`p2l_surface_screen_to_uv` / `uv_to_screen`), and built-in OpenGL 3.3 Core / OpenGL ES 3.0 shaders (`p2l_gl_shader_source`).
+  - **Low-power residency telemetry**: `p2l_frame_telemetry` reports global settlement, milliseconds until next internal wakeup, and frame dirty bounds.
 - **Safety boundary**: All functions tolerate null handles; internal panics never unwind across FFI — instead the handle enters a failed state reported by `p2l_rig_failure` (except on WASM targets).
 
 ## Rendering Architecture, Software Rendering, and Platform Bindings
@@ -69,7 +75,7 @@ The header defines `P2L_ABI_VERSION_MAJOR = 1` and `P2L_ABI_VERSION_MINOR = 4`; 
 - **CPU software renderer (`p2l_render`)**: Rasterizes the latest evaluation into an RGBA8 buffer with built-in non-interlaced PNG decoding (KTX2 and external pages supplied via `p2l_render_texture`), ideal for hosts without a GPU renderer, thumbnails, or verification.
 - **Language and platform bindings** (see [`runtime/bindings/README.md`](../../../runtime/bindings/README.md)):
   - **C/C++**: Header and `runtime/examples/c/render_example.c`;
-  - **.NET / Unity**: `bindings/csharp/P2lNative.cs` (auto-generated with all 129 P/Invoke declarations), `P2l.cs`, and software-rendered `bindings/unity/P2LCharacter.cs`;
+  - **.NET / Unity**: `bindings/csharp/P2lNative.cs` (auto-generated with all 176 P/Invoke declarations), `P2l.cs`, and software-rendered `bindings/unity/P2LCharacter.cs`;
   - **Android**: `runtime/build_android.sh` builds `libp2l_runtime.so` for `arm64-v8a` / `armeabi-v7a` / `x86_64` via NDK (iOS requires macOS);
   - **Web**: Export target `web` emits `index.html`, `p2l.js` (ES module `P2LPlayer`), and `p2l_runtime.wasm` (rebuild via `./gradlew :targets:web:updateWasm` after runtime changes); WebGL implements all blend modes, masks, isolated groups, and advanced mode switching;
   - **Godot 4**: `runtime/godot/` provides `P2LCharacter`, implementing all blend modes, normal/inverted masks, and nested isolated groups via shaders and offscreen viewports.

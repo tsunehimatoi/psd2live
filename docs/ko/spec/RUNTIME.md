@@ -47,20 +47,26 @@
 - **고급 모드**(기본 꺼짐, `p2l_set_advanced`로 활성화; 꺼진 상태에서는 핵심 평가와 비트 단위로 일치하며 레이아웃은 [P2LRT_V2.md](P2LRT_V2.md) 참조):
   - 런타임 스키닝(`P2L_SKIN`): 2본 선형 혼합과 키 간 원호 보정으로 키 위에서는 베이크와 완전히 일치하며, 가상 본과 `p2l_bone_*` 조회를 지원합니다.
   - 정밀 링크(`P2L_EXACT_LINKS`): 공원(co-circular) 피벗을 원호 보간합니다.
-  - 실시간 시뮬레이션 및 충돌(`P2L_SIM` / `P2L_COLLISION`): 편집기와 동일한 XPBD 솔버로 베이크된 시뮬레이션을 실시간 실행하며, 원형과 캡슐 충돌체를 지원합니다.
+  - 실시간 시뮬레이션 및 충돌(`P2L_SIM` / `P2L_COLLISION`): 편집기와 동일한 XPBD 솔버로 베이크된 시뮬레이션을 실시간 실행합니다. 원형·테이퍼드 캡슐·ArtMesh CCD 충돌체와 3가지 충돌 모드(`Exclude` 스윕 2D 배척, `SideEnvelope` 2.5D 측면 포락선, `OneWayFloor` 단방향 바닥면)를 지원하며, 메시 추종 충돌체 끝점은 메시 회전에 연동되는 로컬 오프셋으로 불완전 메시 외부까지 연장할 수 있습니다. 대화형 천 잡기(`p2l_sim_grab_*`)와 자동 감쇠 외력 관성(`p2l_inject_external_force`)도 제공합니다.
 - **물리**: Cubism `physics3.json` 의미와 호환되며(중점 정규화, 고정 스텝 보간, 각도 출력만 스케일 적용, 5초 초과 시 초기화), 수직(Y) 입출력(`PHYS` v2), 바람(`p2l_physics_wind`), 안정화(`p2l_physics_stabilize`)를 지원합니다.
 - **모션 클립**: 선형, 제한 베지어, 계단, 역계단 곡선을 지원합니다. 단일 레이어 재생은 코사인 이징 크로스페이드를 지원하며, 다중 레이어 재생은 최대 `P2L_MAX_LAYERS`(16)개 레이어와 우선순위 관리를 지원합니다.
-- **절차적 동작**: 눈 깜빡임(`EyeBlink`, `p2l_blink_settings`), 호흡(`Breath`), 시선 추종(`look_at`), 립싱크(`lip_sync` / `p2l_lip_sync_samples`)를 지원하며, 갱신 순서는 **모션 클립 → 표정 → 절차적 동작 → 물리 → 변형**입니다.
+- **절차적 동작 및 로직 그래프**: 눈 깜빡임(`EyeBlink`, `p2l_blink_settings`, 표정으로 눈을 감을 때 자동 억제), 호흡(`Breath`), 시선 추종(`look_at`, 큰 고개 회전 시 자동 감쇠), 립싱크(`lip_sync` / `p2l_lip_sync_samples`) 및 0-할당 AOT 바이트코드·상태 머신 VM(`GRPH`)을 지원합니다. 갱신 순서는 **모션 클립 → 표정 → 로직 그래프 → 절차적 동작 → 물리 → 변형 및 실시간 시뮬레이션**입니다.
 
-## C ABI (현재 버전 1.4)
+## C ABI (현재 버전 1.6)
 
-헤더에 `P2L_ABI_VERSION_MAJOR = 1`, `P2L_ABI_VERSION_MINOR = 4`가 정의되어 있으며, 호스트는 `P2L_ABI_COMPATIBLE(p2l_abi_version())`으로 호환성을 확인합니다(총 129개 C 함수 내보내기).
+헤더에 `P2L_ABI_VERSION_MAJOR = 1`, `P2L_ABI_VERSION_MINOR = 6`이 정의되어 있으며, 호스트는 `P2L_ABI_COMPATIBLE(p2l_abi_version())`으로 호환성을 확인합니다(총 176개 C 함수 내보내기).
 
 - **기본 흐름(1.0)**: `p2l_rig_load` / `p2l_rig_load_ex` → 포즈 설정(`p2l_parameter_values` / `p2l_set_parameter`) → `p2l_update(dt)` 또는 `p2l_evaluate` → 정점/색상/불투명도/그리기 순서 및 텍스처 읽기(`p2l_texture_png` / `p2l_texture_info`). 표정(`p2l_expression`), 히트 테스트(`p2l_hit_test`), 사용자 데이터(`p2l_mesh_user_data`), 파츠 상호 배타 포즈(`p2l_pose_show`)를 지원합니다.
 - **ABI 1.1**: 모델과 인스턴스 분리(`p2l_model_load` 스레드 간 읽기 전용 공유 + `p2l_rig_create` 독립 핸들, 단일 핸들은 비스레드 안전), 단계별 갱신(`p2l_update_stages`), 호스트 파라미터 덮어쓰기 레이어(`p2l_set_parameter_override`), 파츠 및 격리 그룹 명령 스트림(`p2l_render_commands` / `p2l_part_*`), `PGUI` / `META` 조회.
 - **ABI 1.2**: 다중 모션 레이어 및 우선순위(`p2l_play_layer` / `p2l_set_layer_weight`), `CEXT` 이벤트 및 비-파라미터 곡선(`p2l_event_*`), 다중 표정 중첩(`p2l_expression_add` / `remove`), 전체 불투명도 및 색상 덮어쓰기, 물리 바람/안정화 및 동작 파라미터 제어.
 - **ABI 1.3**: 내장 CPU 소프트웨어 렌더링(`p2l_render`, `p2l_render_texture`).
 - **ABI 1.4**: 메시별 변경 플래그(`p2l_mesh_changes`, Cubism dynamic flags 대응), 로그 콜백(`p2l_set_log`), 사용자 정의 호스트 할당자(`p2l_set_allocator`, 첫 할당 전 단일 스레드에서 호출 필수, 기본 피처 `host-allocator` 제공).
+- **ABI 1.5–1.6**(선택 활성화·미사용 기능 0-오버헤드·핫패스 0-할당):
+  - **깊이 순 터치 및 알파 컷아웃**: `p2l_hit_test_ex`(그리기 순서 관통, 1-bit 지연 알파 마스크, `OCCLUDER` 차단), `p2l_set_mesh_touch_policy` / `p2l_mesh_touch_policy`, GPU 리드백 없는 점유 사각형 클러스터(`p2l_occupied_rects`), 메시 경계(`p2l_mesh_bounds`).
+  - **로직 그래프 및 상태 머신 VM**: `p2l_graph_*` 입력과 `p2l_state_machine_*` 상태 조회·전환(편집기 이중 모드 로직 그래프 패널과 연동).
+  - **대화형 천 물리 및 충돌**: 순간 외력 관성 주입(`p2l_inject_external_force`), 소프트 천 잡기(`p2l_sim_grab_begin` / `move` / `end` / `tension`), ArtMesh CCD 충돌체 등록(`p2l_sim_add_mesh_collider` / `clear`).
+  - **내장 동적 서피스 및 셰이더**: 제로카피 외부 텍스처 바인딩(`p2l_surface_bind_texture`), 3×3 평면 호모그래피(`p2l_surface_homography`), 가림 인식 화면/UV 양방향 투영(`p2l_surface_screen_to_uv` / `uv_to_screen`), 내장 OpenGL 3.3 Core / ES 3.0 셰이더(`p2l_gl_shader_source`).
+  - **상주 저전력 텔레메트리**: `p2l_frame_telemetry`로 전역 수렴 여부, 다음 내부 이벤트까지의 기상 밀리초, 더티 영역을 반환합니다.
 - **안전 경계**: 모든 함수는 null 핸들을 허용합니다. 내부 패닉은 FFI 경계를 넘어 전파되지 않으며, 핸들은 무효 상태로 전환되고 `p2l_rig_failure`로 원인을 보고합니다(WASM 대상 제외).
 
 ## 렌더링 아키텍처, 소프트웨어 렌더링 및 멀티 플랫폼 통합
@@ -69,7 +75,7 @@
 - **CPU 소프트웨어 렌더링(`p2l_render`)**: 가장 최근 평가 결과를 RGBA8 버퍼로 래스터화합니다. 비-인터레이스 PNG 디코더를 내장하며, KTX2 및 외부 텍스처 페이지는 `p2l_render_texture`로 제공합니다. 자체 GPU 렌더러가 없는 호스트나 썸네일/검증 용도에 적합합니다.
 - **언어 및 플랫폼 바인딩**(자세한 내용은 [`runtime/bindings/README.md`](../../../runtime/bindings/README.md) 참조):
   - **C/C++**: 헤더 파일 및 `runtime/examples/c/render_example.c`
-  - **.NET / Unity**: `bindings/csharp/P2lNative.cs`(129개 전체 P/Invoke 선언 자동 생성), `P2l.cs` 및 소프트웨어 렌더링 컴포넌트 `bindings/unity/P2LCharacter.cs`
+  - **.NET / Unity**: `bindings/csharp/P2lNative.cs`(176개 전체 P/Invoke 선언 자동 생성), `P2l.cs` 및 소프트웨어 렌더링 컴포넌트 `bindings/unity/P2LCharacter.cs`
   - **Android**: `runtime/build_android.sh`가 NDK로 `arm64-v8a` / `armeabi-v7a` / `x86_64`용 `libp2l_runtime.so`를 빌드합니다(iOS는 macOS에서 빌드 필요).
   - **Web**: 내보내기 대상 `web`이 `index.html`, `p2l.js`(ES 모듈 `P2LPlayer`), `p2l_runtime.wasm`(런타임 수정 후 `./gradlew :targets:web:updateWasm`으로 갱신)을 출력하며, WebGL에서 모든 혼합 모드, 마스크, 격리 그룹, 고급 모드 전환을 완전히 구현합니다.
   - **Godot 4**: `runtime/godot/`이 `P2LCharacter` 노드를 제공하며, 헤더 규칙에 따라 셰이더와 오프스크린 뷰포트로 모든 혼합 모드, 정·역 마스크, 중첩 격리 그룹을 구현합니다.

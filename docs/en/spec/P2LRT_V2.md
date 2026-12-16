@@ -328,21 +328,27 @@ This correction is identically zero at every baked key combination, so advanced 
 
 The writer emits `SKIN` for meshes whose parent is a rotation deformer with descendant rotation deformers (including virtual bones) keyed along mesh axes, up to 16 bones and 8 axes. Leg meshes attached to stance warps remain baked.
 
-## Extension Chunk `COLL` (Version 1)
+## Extension Chunk `COLL` (Version 1 / 2)
 
 ```
 Common header               feature 8, hooks H6
 u32 n × { sref id, u8 capsule, i32 deformer, i32 mesh, u32 vertexA, u32 vertexB,
-          f32 ax, ay, bx, by, radiusA, radiusB, friction }
+          f32 ax, ay, bx, by, radiusA, radiusB, friction [, u8 mode (v2)] }
 ```
 
 Each collider is a circle (`capsule == 0`, endpoint `a` only) or tapered capsule from `a` to `b` with radii `radiusA` to `radiusB` in canvas pixels. Positioning modes:
 
-- **Follow mesh vertices**: When `mesh != -1`, endpoints track `vertexA` / `vertexB` of that mesh in the current evaluation (used by all editor-exported colliders so editor and runtime match).
+- **Follow mesh vertices**: When `mesh != -1`, endpoints anchor at `vertexA` / `vertexB` of that mesh in the current evaluation; `(ax, ay)` and `(bx, by)` provide canvas-space local offsets (zero places endpoints directly on the vertices) rotated rigidly with the bound mesh's 2D orientation, allowing colliders on incomplete meshes (such as legs truncated inside a skirt) to extend cleanly outside the mesh. Editor and runtime share identical placement and solver math.
 - **Follow deformer**: When `deformer != -1` (may be a virtual bone), `(ax, ay)` and `(bx, by)` are in that deformer's local space.
 - **Fixed**: When both are `-1`, endpoints are fixed canvas coordinates.
 
-`friction` in `0..1` damps tangential slide on contact. Collisions apply only during simulation; each `SIMS` entry lists its active colliders.
+`friction` in `0..1` damps tangential slide on contact. Version 2 is emitted whenever any collider uses a non-default mode, appending `u8 mode` per record (version 1 defaults to `0`):
+
+- `0` (`Exclude`): full 2D solid exclusion with swept segment CCD for zero tunneling at any FPS;
+- `1` (`SideEnvelope`): 2.5D layered cloth-over-body envelope (e.g. skirt over legs), keeping interior cloth overlapping naturally while constraining left/right topological silhouette edges outside the combined horizontal body span;
+- `2` (`OneWayFloor`): top-contour support shelf for particles descending from above.
+
+Collisions apply only during simulation; each `SIMS` entry lists its active colliders.
 
 ## Extension Chunk `SIMS` (Version 1)
 
@@ -434,6 +440,44 @@ Clip extensions covering Cubism motion3 features beyond parameter curves; option
 - **Events** (motion3 `UserData`): Reported via `p2l_event_count` / `p2l_event` when playback crosses event time; looping clips fire once per loop; seeks (`p2l_clip_seek`) skip intermediate events.
 - **Non-parameter curves**: `target` 1 = part opacity (`part` index), 2 = model opacity, 3 = EyeBlink effect, 4 = LipSync effect (`part = -1` for 2–4). Segments match `CLIP`. Part and model opacities set directly (un-faded, matching Cubism) as multipliers; EyeBlink multiplies `EyeBlink`-role parameters and LipSync adds to `LipSync`-role parameters (on the clip curve if present, else weighted onto current value).
 - **Fades**: Negative values inherit clip fade times. `curve` is the emitted curve index in `CLIP` (counting only parameters present in the file). Per-curve weight multiplies its fade-in factor (curve or clip) by its fade-out factor (curve or clip), matching Cubism.
+
+### `TOCH` (Optional, Version 1)
+
+```
+u32 n × { ref mesh, u8 policy (0 PASSTHROUGH, 1 INTERACTIVE, 2 OCCLUDER) }
+```
+
+Sparse per-mesh touch policy overrides evaluated front-to-back in live draw order by `p2l_hit_test_ex`: `PASSTHROUGH` falls through to lower meshes, `INTERACTIVE` intercepts for its `HITA` area, and `OCCLUDER` blocks lower hits (paired with lazy 1-bit alpha masks for transparent cutout pass-through).
+
+### `GRPH` (Optional, Version 1)
+
+```
+u16 registerCount, u16 stateSlots
+u32 n × { sref name, f32 defaultValue }          Host-writable input slots
+u32 n × op                                       Flat AOT bytecode ops (math/trig/damping, param & state I/O)
+u32 n × { sref id, u16 initialState,
+          u32 s × { sref id, i32 clip, u8 layer, f32 fadeIn, u16 onFinish, i32 expression },
+          u32 t × { u16 from (0xFFFF any), u16 to, u16 condReg, u8 priority, f32 fadeTime } }
+```
+
+AOT bytecode expression graph and anti-snap state machine compiled from the editor's dual-mode Logic Graph panel. Models without `GRPH` skip the stage at zero cost; when present, hot-path execution runs with zero heap allocations over pre-sized register buffers.
+
+### `MCOL` (Optional, Version 1 / 2)
+
+```
+u32 n × { ref mesh, f32 friction, f32 margin
+          [, u8 mode, f32 extendTop, f32 extendBottom, f32 extendLeft, f32 extendRight (v2)] }
+```
+
+Registers an ArtMesh as a 2D CCD collider (boundary edges extracted at load time). Version 2 adds the same three collision modes as `COLL` plus directional canvas-pixel extensions for incomplete meshes.
+
+### `SURF` (Optional, Version 1)
+
+```
+u32 n × { sref id, ref mesh, f32 tlU, tlV, trU, trV, brU, brV, blU, blV }
+```
+
+Embedded dynamic surface descriptor (such as an in-rig screen or tablet). The four corner UVs are mesh-local normalized `0..1` coordinates automatically mapped into the mesh's packed atlas UV bounds at runtime to solve a 3×3 planar homography for `SHADER_SURFACE_FS` and occlusion-aware pointer/IME bridging.
 
 Common extension constraints:
 

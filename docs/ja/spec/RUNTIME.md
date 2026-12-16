@@ -47,20 +47,26 @@
 - **高度モード**（既定オフ、`p2l_set_advanced` で有効化。オフ時はコア評価とビット単位一致。レイアウトは [P2LRT_V2.md](P2LRT_V2.md) 参照）：
   - ランタイムスキニング（`P2L_SKIN`）：2 ボーン線形ブレンド＋キー間円弧補正で、キー上はベイクと完全一致。仮想ボーンと `p2l_bone_*` 照会に対応。
   - 精密リンク（`P2L_EXACT_LINKS`）：同一円周上のピボットを円弧補間。
-  - リアルタイムシミュレーションとコリジョン（`P2L_SIM` / `P2L_COLLISION`）：エディタと同一の XPBD ソルバでベイク済みシミュレーションをリアルタイム実行し、円・カプセルコリジョンに対応。
+  - リアルタイムシミュレーションとコリジョン（`P2L_SIM` / `P2L_COLLISION`）：エディタと同一の XPBD ソルバでベイク済みシミュレーションをリアルタイム実行します。円・テーパードカプセル・ArtMesh CCD コリジョンと 3 つのモード（`Exclude` スイープ 2D 排斥、`SideEnvelope` 2.5D 側面エンベロープ、`OneWayFloor` 片面サポート）に対応し、メッシュ追従コリジョン端点はメッシュ回転に連動するローカルオフセットで不完全メッシュ外側へ延長可能です。対話型ソフト掴み（`p2l_sim_grab_*`）と自動減衰外力慣性（`p2l_inject_external_force`）も備えます。
 - **物理**：Cubism `physics3.json` 意味論に準拠（中点正規化、固定ステップ補間、角度出力のみスケール適用、5 秒超でリセット）し、縦（Y）入出力（`PHYS` v2）、風（`p2l_physics_wind`）、安定化（`p2l_physics_stabilize`）に対応します。
 - **モーションクリップ**：線形、制限付きベジェ、ステップ、逆ステップカーブに対応します。単層再生ではコサインイージングのクロスフェード、多層再生では最大 `P2L_MAX_LAYERS`（16）層と優先度管理に対応します。
-- **プロシージャル動作**：瞬き（`EyeBlink`、`p2l_blink_settings`）、呼吸（`Breath`）、視線追従（`look_at`）、リップシンク（`lip_sync` / `p2l_lip_sync_samples`）に対応します。更新順はモーションクリップ → 表情 → プロシージャル動作 → 物理 → 変形です。
+- **プロシージャル動作とロジックグラフ**：瞬き（`EyeBlink`、`p2l_blink_settings`。表情閉眼時は自動抑制）、呼吸（`Breath`）、視線追従（`look_at`。大角度回転時は自動減衰）、リップシンク（`lip_sync` / `p2l_lip_sync_samples`）に加え、任意のロジックグラフ VM（`GRPH`）がゼロヒープ確保で AOT バイトコードと状態遷移を実行します。更新順はモーションクリップ → 表情 → ロジックグラフ → プロシージャル動作 → 物理 → 変形・リアルタイムシミュレーションです。
 
-## C ABI（現行バージョン 1.4）
+## C ABI（現行バージョン 1.6）
 
-ヘッダで `P2L_ABI_VERSION_MAJOR = 1`、`P2L_ABI_VERSION_MINOR = 4` を定義し、ホストは `P2L_ABI_COMPATIBLE(p2l_abi_version())` で互換性を確認します（計 129 個の C 関数をエクスポート）。
+ヘッダで `P2L_ABI_VERSION_MAJOR = 1`、`P2L_ABI_VERSION_MINOR = 6` を定義し、ホストは `P2L_ABI_COMPATIBLE(p2l_abi_version())` で互換性を確認します（計 176 個の C 関数をエクスポート）。
 
 - **基本フロー（1.0）**：`p2l_rig_load` / `p2l_rig_load_ex` → ポーズ設定（`p2l_parameter_values` / `p2l_set_parameter`）→ `p2l_update(dt)` または `p2l_evaluate` → 頂点・色・不透明度・描画順・テクスチャ（`p2l_texture_png` / `p2l_texture_info`）の取得。表情（`p2l_expression`）、ヒット判定（`p2l_hit_test`）、ユーザーデータ（`p2l_mesh_user_data`）、パーツ排他ポーズ（`p2l_pose_show`）に対応。
 - **ABI 1.1**：モデルとインスタンスの分離（スレッド間読み取り共有の `p2l_model_load` ＋ 独立ハンドルの `p2l_rig_create`、単一ハンドルは非スレッドセーフ）、段階更新（`p2l_update_stages`）、ホストパラメータ上書き層（`p2l_set_parameter_override`）、パーツ・隔離グループコマンド列（`p2l_render_commands` / `p2l_part_*`）、および `PGUI` / `META` 照会。
 - **ABI 1.2**：多層モーションと優先度（`p2l_play_layer` / `p2l_set_layer_weight`）、`CEXT` イベントと非パラメータカーブ（`p2l_event_*`）、複数表情の重ね合わせ（`p2l_expression_add` / `remove`）、全体不透明度・色上書き、物理風力/安定化、動作パラメータ制御。
 - **ABI 1.3**：組み込み CPU ソフトウェアレンダリング（`p2l_render`、`p2l_render_texture`）。
 - **ABI 1.4**：メッシュ別変更フラグ（`p2l_mesh_changes`、Cubism dynamic flags 相当）、ログコールバック（`p2l_set_log`）、およびカスタムホストアロケータ（`p2l_set_allocator`、初回確保前にシングルスレッドで呼び出し、既定 feature `host-allocator` で提供）。
+- **ABI 1.5–1.6**（任意有効化・未使用機能ゼロコスト・ホットパスゼロ確保）：
+  - **深度順ヒット判定と透過抜粋**：`p2l_hit_test_ex`（描画順透過、1-bit 遅延アルファマスク、`OCCLUDER` 遮蔽）、`p2l_set_mesh_touch_policy` / `p2l_mesh_touch_policy`、GPU リードバック不要の占有矩形クラスタ（`p2l_occupied_rects`）、メッシュ境界（`p2l_mesh_bounds`）。
+  - **ロジックグラフとステートマシン VM**：`p2l_graph_*` 入力と `p2l_state_machine_*` 状態照会・遷移（エディタの二モードロジックグラフパネルと対応）。
+  - **対話型クロス物理とコリジョン**：瞬間外力慣性（`p2l_inject_external_force`）、ソフト掴み（`p2l_sim_grab_begin` / `move` / `end` / `tension`）、ArtMesh CCD 登録（`p2l_sim_add_mesh_collider` / `clear`）。
+  - **埋め込み動的サーフェスとシェーダ**：ゼロコピー外部テクスチャ結合（`p2l_surface_bind_texture`）、3×3 平面ホモグラフィ（`p2l_surface_homography`）、遮蔽対応スクリーン/UV 双方向投影（`p2l_surface_screen_to_uv` / `uv_to_screen`）、OpenGL 3.3 Core / ES 3.0 組み込みシェーダ（`p2l_gl_shader_source`）。
+  - **常駐省電力テレメトリ**：`p2l_frame_telemetry` で収束状態、次回内部イベントまでの起床ミリ秒、ダーティ矩形を取得。
 - **安全境界**：全関数が null ハンドルを安全に受け付けます。内部 panic は FFI 境界を越えず、ハンドルを失効状態にして `p2l_rig_failure` で理由を返します（WASM ターゲット除く）。
 
 ## 描画設計・ソフトウェアレンダリング・各プラットフォーム統合
@@ -69,7 +75,7 @@
 - **CPU ソフトウェアレンダリング（`p2l_render`）**：直近の評価結果を RGBA8 バッファへラスタライズします。非インターレース PNG デコードを内蔵し、KTX2 や外部テクスチャページは `p2l_render_texture` で供給します。独自 GPU レンダラを持たないホストやサムネイル・検証用途に適します。
 - **言語・プラットフォームバインディング**（詳細は [`runtime/bindings/README.md`](../../../runtime/bindings/README.md) 参照）：
   - **C/C++**：ヘッダと `runtime/examples/c/render_example.c`。
-  - **.NET / Unity**：`bindings/csharp/P2lNative.cs`（全 129 個の P/Invoke 宣言を自動生成）、`P2l.cs`、ソフトウェア描画コンポーネント `bindings/unity/P2LCharacter.cs`。
+  - **.NET / Unity**：`bindings/csharp/P2lNative.cs`（全 176 個の P/Invoke 宣言を自動生成）、`P2l.cs`、ソフトウェア描画コンポーネント `bindings/unity/P2LCharacter.cs`。
   - **Android**：`runtime/build_android.sh` が NDK で `arm64-v8a` / `armeabi-v7a` / `x86_64` 向け `libp2l_runtime.so` をビルド（iOS は macOS 上でビルド）。
   - **Web**：書き出し先 `web` が `index.html`、`p2l.js`（ES モジュール `P2LPlayer`）、`p2l_runtime.wasm` を出力（ランタイム変更後は `./gradlew :targets:web:updateWasm` で更新）。WebGL が全ブレンドモード、マスク、隔離グループ、高度モード切替を完全実装。
   - **Godot 4**：`runtime/godot/` が `P2LCharacter` ノードを提供し、ヘッダ規則に沿ってシェーダとオフスクリーンビューポートで全ブレンドモード、通常/反転マスク、入れ子隔離グループを実装。

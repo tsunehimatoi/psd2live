@@ -328,21 +328,27 @@ u32 n × {
 
 写出器为父级是旋转变形器、并在其下方（经旋转变形器相连，可含虚拟骨骼）有按网格轴建键的旋转变形器的网格写出 `SKIN`，最多 16 根骨骼、8 条轴。腿部网格挂在站姿 Warp 上，保持烘焙。
 
-## 扩展块 `COLL`（版本 1）
+## 扩展块 `COLL`（版本 1 / 2）
 
 ```
 公共头                      feature 8，hooks H6
 u32 n × { sref id, u8 capsule, i32 deformer, i32 mesh, u32 vertexA, u32 vertexB,
-          f32 ax, ay, bx, by, radiusA, radiusB, friction }
+          f32 ax, ay, bx, by, radiusA, radiusB, friction [, u8 mode (v2)] }
 ```
 
 碰撞体是圆（capsule 为 0，只用 a 端）或从 a 到 b、半径从 radiusA 渐变到 radiusB 的胶囊，半径为画布像素。它的位置按以下方式之一确定：
 
-- **跟随网格顶点**：mesh 不为 -1 时，两端取该网格的 vertexA / vertexB 在本次求值中的位置。编辑器导出的碰撞体都是这种，所以编辑器与运行时看到的位置相同。
+- **跟随网格顶点**：mesh 不为 -1 时，两端以该网格的 vertexA / vertexB 当前求值位置为锚点；`(ax, ay)` 与 `(bx, by)` 为画布空间局部偏移（全零时直接落在顶点上），随该网格的 2D 刚体旋转联动，支持将不完整网格（如被裙摆遮挡的残缺腿部）的碰撞体平滑延申至网格外侧。编辑器与运行时使用完全一致的定位与求解逻辑。
 - **跟随变形器**：deformer 不为 -1（可为虚拟骨骼）时，(ax, ay)、(bx, by) 是该变形器局部空间中的点。
 - **固定**：两者都为 -1 时，两端是画布中的固定点。
 
-friction 取 0–1，表示接触时抵消的滑动比例。碰撞只在模拟中生效：`SIMS` 的每个模拟列出它要避开的碰撞体。
+friction 取 0–1，表示接触时抵消的滑动比例。当任意碰撞体使用非默认模式时写出版本 2，每条记录末尾附加 `u8 mode`（版本 1 全部默认为 0）：
+
+- `0`（`Exclude`）：全方向 2D 实体排斥，扫掠线段 CCD 防止高帧率/低帧率穿模；
+- `1`（`SideEnvelope`）：2.5D 侧边包络（如裙子覆盖腿部），正面内部粒子自然叠加显示，左右拓扑轮廓边界粒子约束在所有生效侧边包络的联合水平范围外侧；
+- `2`（`OneWayFloor`）：单向托举面，仅承托自上而下接触的粒子。
+
+碰撞只在模拟中生效：`SIMS` 的每个模拟列出它要避开的碰撞体。
 
 ## 扩展块 `SIMS`（版本 1）
 
@@ -434,6 +440,44 @@ u32 n × { ref clip,
 - **事件**（motion3 的 `UserData`）：片段时间经过事件时间时由 `p2l_event_count` / `p2l_event` 报给宿主；循环片段每圈触发一次，跳转（`p2l_clip_seek`）越过的事件不触发。
 - **非参数曲线**：`target` 1 部件透明度（`part` 为部件下标），2 整体透明度，3 眨眼效果，4 口型效果（后三者 `part` 写 -1）。曲线段编码同 `CLIP`。部件透明度与整体透明度按曲线值直接设置（不随淡入淡出，与 Cubism 相同），作为乘数作用在部件之下的网格与整个模型上；眨眼效果乘到 `EyeBlink` 角色参数上，口型效果加到 `LipSync` 角色参数上：片段有该参数曲线时作用于曲线值，没有时按片段权重作用于当前值。
 - **淡入淡出**：负数表示沿用片段的设置。`curve` 是该曲线在 `CLIP` 中写出的序号（只计入文件中存在的参数）。有自身淡入淡出的曲线按 Cubism 的规则取权重：淡入因子用曲线的淡入（或片段的），淡出因子用曲线的淡出（或片段的），两者相乘。
+
+### `TOCH`（非必需，版本 1）
+
+```
+u32 n × { ref mesh, u8 policy (0 PASSTHROUGH, 1 INTERACTIVE, 2 OCCLUDER) }
+```
+
+稀疏记录逐网格点击策略覆盖，供 `p2l_hit_test_ex` 按实时绘制顺序从前向后判定：`PASSTHROUGH` 穿透到下层网格，`INTERACTIVE` 拦截并命中所属 `HITA`，`OCCLUDER` 阻断下层区域（结合 1-bit Alpha 遮罩实现镂空穿透）。
+
+### `GRPH`（非必需，版本 1）
+
+```
+u16 registerCount, u16 stateSlots
+u32 n × { sref name, f32 defaultValue }          宿主可写入输入槽
+u32 n × op                                       扁平 AOT 字节码指令（常量、算术/三角/平滑、参数与状态读写）
+u32 n × { sref id, u16 initialState,
+          u32 s × { sref id, i32 clip, u8 layer, f32 fadeIn, u16 onFinish, i32 expression },
+          u32 t × { u16 from (0xFFFF 任意), u16 to, u16 condReg, u8 priority, f32 fadeTime } }
+```
+
+编辑器双模式逻辑图编译出的 AOT 字节码与防跳变状态机。不含 `GRPH` 的模型跳过该阶段（零开销）；包含时热路径在预分配寄存器数组上零堆分配求值。
+
+### `MCOL`（非必需，版本 1 / 2）
+
+```
+u32 n × { ref mesh, f32 friction, f32 margin
+          [, u8 mode, f32 extendTop, f32 extendBottom, f32 extendLeft, f32 extendRight (v2)] }
+```
+
+将指定 ArtMesh 注册为 2D CCD 碰撞轮廓（加载时提取网格外边界边）。版本 2 支持与 `COLL` 一致的 3 种碰撞模式及四方向外扩量（画布像素），用于不完整网格的轮廓延申。
+
+### `SURF`（非必需，版本 1）
+
+```
+u32 n × { sref id, ref mesh, f32 tlU, tlV, trU, trV, brU, brV, blU, blV }
+```
+
+内生动态表面描述（如角色手持屏幕/画板）。四角 UV 为该网格局部归一化坐标 `0..1`，运行时自动映射至该网格在图集中的实际 UV 范围并实时求解 3×3 平面单应性矩阵，供 `SHADER_SURFACE_FS` 与遮挡感知坐标桥接使用。
 
 扩展块的共同约束：
 
