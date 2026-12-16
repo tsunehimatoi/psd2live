@@ -1,3 +1,15 @@
+## v3.15.0 · 2026-12-16
+
+### New Features
+
+- **Unified `p2lrt` Editor Preview & One-Click Local External `.moc3` SDK Installer.** Editor preview and canvas evaluation are now unified on the built-in `p2lrt` runtime (including nested layer groups and isolated compositing). For 1:1 external SDK comparison previews, users can install and hot-activate an official SDK archive or directory directly from Settings, the preview canvas toolbar, or CLI (`psd2live cubism install`) without compiling.
+- **Unified `.moc3` Host Bridge for Native & WebAssembly Runtimes.** Desktop distributions and exported web players (`p2l.js` / `p2l_runtime.wasm`) now ship with an open-source clean-room host layer by default, loading both `.p2lrt` and external `.moc3` model bundles through one unified interface, including fallback handling for standalone `.moc3` files without textures in `P2LPlayer`.
+
+### Fixes & Improvements
+
+- **Runtime Evaluation & Rendering Performance.** Optimized `p2lrt` evaluation, partial OpenGL VBO uploads, and the WebAssembly player rendering path.
+- **Clean Distribution Packaging & Consolidated Notices.** Removed third-party SDK redistribution pathways from release packages and updated external runtime guides and `THIRD_PARTY_NOTICES.md`.
+
 ## v3.14.1 · 2026-12-15
 
 ### Fixes & Improvements

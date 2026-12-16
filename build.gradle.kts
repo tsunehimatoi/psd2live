@@ -22,7 +22,7 @@ plugins {
 }
 
 group = "io.github.psd2live"
-version = "3.14.1"
+version = "3.15.0"
 
 // Clean-room moc3/Cubism host layer in PSD2Live's embedded p2l_runtime (enabled by default so desktop users
 // can one-click install their own downloaded official SDK without compiling anything; pass
