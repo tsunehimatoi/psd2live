@@ -50,6 +50,9 @@ internal fun runHeadlessCli(command: List<String>) {
 	if (command.first() == "animation") {
 		exitProcess(AnimationCli.run(command))
 	}
+	if (command.first() == "cubism") {
+		exitProcess(CubismCli.run(command))
+	}
 	if (command.any { it == "--help" || it == "-h" }) {
 		printUsage()
 		return

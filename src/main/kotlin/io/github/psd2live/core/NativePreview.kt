@@ -1,25 +1,27 @@
 package io.github.psd2live.core
 
-import io.github.psd2live.format.compile.GeometrySession
-import io.github.psd2live.format.eval.NativeGeometryEvaluator
 import io.github.psd2live.format.eval.P2lRuntime
-import io.github.psd2live.rig.model.RigDeformedGeometry
 import io.github.psd2live.rig.model.ColorRgb
 import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.PartId
 import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.RigDeformedGeometry
+import io.github.psd2live.rig.model.RigPartRenderState
 import io.github.psd2live.rig.model.visibleDrawableIds
 import java.lang.ref.WeakReference
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
- * The software preview's deformation through the Rust runtime: one runtime session per preview model,
+ * The software preview's deformation through the Rust runtime (`p2lrt`): one runtime session per preview model,
  * compiled in the background the first time the model is evaluated (the engine answers meanwhile, so
  * transient drag previews never wait) and kept while the model lives. Results come back in the engine's
- * form (world y up, visible drawables only), pose for pose the engine's evaluation.
+ * form (world y up, visible drawables only, plus grouped part draw orders and isolated composite states),
+ * pose for pose matching the engine's evaluation.
  * Without the runtime library, or when a rig fails to compile, callers keep
  * the engine; `-Dpsd2live.preview.runtime=false` turns it off.
  */
@@ -29,7 +31,26 @@ internal object NativePreview {
 		else runCatching { P2lRuntime.load() }.getOrNull()
 	}
 
-	private class Session(val geometry: GeometrySession, val visible: Set<DrawableId>)
+	private class Session(
+		val rig: P2lRuntime.Rig,
+		visible: Set<DrawableId>,
+		isolatedGroupPartIds: Set<PartId>,
+	) : AutoCloseable {
+		val defaults: FloatArray = rig.defaults
+		val valuesScratch: FloatArray = defaults.copyOf()
+		val paramIndex: Map<ParameterId, Int> = rig.parameterIds.withIndex().associate { ParameterId(it.value) to it.index }
+		val visibleDrawables: Array<DrawableId?> = Array(rig.meshIds.size) { i ->
+			DrawableId(rig.meshIds[i]).takeIf { it in visible }
+		}
+		val partIds: Array<PartId> = Array(rig.partIds.size) { i -> PartId(rig.partIds[i]) }
+		val isolatedParts: BooleanArray = BooleanArray(rig.partIds.size) { i ->
+			rig.part(i).group == P2lRuntime.GROUP_ISOLATED || partIds[i] in isolatedGroupPartIds
+		}
+		val mulScratch = FloatArray(3)
+		val scrScratch = FloatArray(3)
+
+		override fun close() = rig.close()
+	}
 
 	/** Sessions by puppet; a failed compile is remembered as null so it is not retried. */
 	private val sessions: MutableMap<PuppetModel, Session?> = Collections.synchronizedMap(WeakHashMap())
@@ -38,6 +59,7 @@ internal object NativePreview {
 	 * which every frame of a drag would otherwise pay.
 	 */
 	@Volatile private var last: Pair<WeakReference<PuppetModel>, Session>? = null
+	private val pendingModel = AtomicReference<RigPreviewModel?>(null)
 	private val compiling = AtomicBoolean(false)
 	private val compiler = Executors.newSingleThreadExecutor { Thread(it, "native-preview-compile").apply { isDaemon = true } }
 
@@ -52,45 +74,128 @@ internal object NativePreview {
 		val session = last?.takeIf { it.first.get() === puppet }?.second ?: synchronized(sessions) {
 			if (puppet in sessions) sessions[puppet] else null.also { if (allowSchedule) schedule(runtime, model) }
 		}?.also { last = WeakReference(puppet) to it } ?: return null
-		val pose = synchronized(session) {
-			runCatching { session.geometry.evaluate(parameters.mapKeys { it.key.raw }) }.getOrNull()
-		} ?: return null
-		val positions = HashMap<DrawableId, FloatArray>()
-		val opacity = HashMap<DrawableId, Float>()
-		val drawOrder = HashMap<DrawableId, Float>()
-		val multiply = HashMap<DrawableId, ColorRgb>()
-		val screen = HashMap<DrawableId, ColorRgb>()
-		for ((id, points) in pose.positions) {
-			val drawable = DrawableId(id)
-			if (drawable !in session.visible) continue
-			// The engine's world space negates canvas y.
-			positions[drawable] = FloatArray(points.size) { if (it % 2 == 0) points[it] else -points[it] }
-			pose.opacity[id]?.let { opacity[drawable] = it }
-			pose.drawOrder[id]?.let { drawOrder[drawable] = it }
-			pose.multiplyColor[id]?.let { multiply[drawable] = ColorRgb(it[0], it[1], it[2]) }
-			pose.screenColor[id]?.let { screen[drawable] = ColorRgb(it[0], it[1], it[2]) }
+
+		return synchronized(session) {
+			runCatching { evaluateSession(session, parameters) }.getOrNull()
 		}
-		return RigDeformedGeometry(positions, drawOrder, opacity, multiply, screen)
 	}
 
-	/** Compiles [model] in the background unless a compile is already running. */
+	private fun evaluateSession(session: Session, parameters: Map<ParameterId, Float>): RigDeformedGeometry {
+		val rig = session.rig
+		val values = session.valuesScratch
+		System.arraycopy(session.defaults, 0, values, 0, session.defaults.size)
+		for ((id, value) in parameters) {
+			session.paramIndex[id]?.let { values[it] = value }
+		}
+		rig.values = values
+		rig.evaluate()
+
+		val visibleCount = session.visibleDrawables.size
+		val positions = HashMap<DrawableId, FloatArray>(visibleCount * 2)
+		val opacity = HashMap<DrawableId, Float>(visibleCount * 2)
+		val drawOrder = HashMap<DrawableId, Float>(visibleCount * 2)
+		val multiply = HashMap<DrawableId, ColorRgb>()
+		val screen = HashMap<DrawableId, ColorRgb>()
+		val mul = session.mulScratch
+		val scr = session.scrScratch
+
+		for (index in session.visibleDrawables.indices) {
+			val drawable = session.visibleDrawables[index] ?: continue
+			val pts = rig.vertices(index)
+			val flipped = FloatArray(pts.size)
+			var i = 0
+			while (i + 1 < pts.size) {
+				flipped[i] = pts[i]
+				flipped[i + 1] = -pts[i + 1]
+				i += 2
+			}
+			positions[drawable] = flipped
+			opacity[drawable] = rig.opacity(index)
+			drawOrder[drawable] = rig.drawOrder(index)
+			rig.colors(index, mul, scr)
+			if (mul[0] != 1f || mul[1] != 1f || mul[2] != 1f) {
+				multiply[drawable] = ColorRgb(mul[0], mul[1], mul[2])
+			}
+			if (scr[0] != 0f || scr[1] != 0f || scr[2] != 0f) {
+				screen[drawable] = ColorRgb(scr[0], scr[1], scr[2])
+			}
+		}
+
+		val partCount = session.partIds.size
+		val partDrawOrders = if (partCount > 0) HashMap<PartId, Float>(partCount * 2) else emptyMap()
+		val partComposites = if (partCount > 0) HashMap<PartId, RigPartRenderState>() else emptyMap()
+		if (partDrawOrders is HashMap && partComposites is HashMap) {
+			for (p in 0 until partCount) {
+				val partId = session.partIds[p]
+				val order = rig.partDrawOrder(p)
+				if (order.isFinite()) {
+					partDrawOrders[partId] = order
+				}
+				if (session.isolatedParts[p]) {
+					val partOpacity = rig.partComposite(p, mul, scr)
+					if (partOpacity.isFinite()) {
+						partComposites[partId] = RigPartRenderState(
+							opacity = partOpacity,
+							multiplyColor = ColorRgb(mul[0], mul[1], mul[2]),
+							screenColor = ColorRgb(scr[0], scr[1], scr[2]),
+						)
+					}
+				}
+			}
+		}
+
+		return RigDeformedGeometry(
+			worldPositions = positions,
+			drawOrder = drawOrder,
+			opacity = opacity,
+			multiplyColor = multiply,
+			screenColor = screen,
+			partDrawOrders = partDrawOrders,
+			partCompositeStates = partComposites,
+		)
+	}
+
+	/** Coalesces background compile requests so the latest [model] is never dropped while an earlier compile runs. */
 	private fun schedule(runtime: P2lRuntime, model: RigPreviewModel) {
+		pendingModel.set(model)
+		drainPending(runtime)
+	}
+
+	private fun drainPending(runtime: P2lRuntime) {
 		if (!compiling.compareAndSet(false, true)) return
 		compiler.execute {
 			try {
-				val puppet = model.rig.puppet
-				val session = runCatching {
-					Session(NativeGeometryEvaluator(runtime).open(RigIrCompiler.compile(model)), puppet.visibleDrawableIds())
-				}.getOrNull()
-				sessions[puppet] = session
+				while (true) {
+					val next = pendingModel.getAndSet(null) ?: break
+					val puppet = next.rig.puppet
+					if (synchronized(sessions) { puppet in sessions }) continue
+					val session = runCatching {
+						val rig = runtime.load(RigIrCompiler.compile(next)).also { it.behaviors(0) }
+						Session(rig, puppet.visibleDrawableIds(), collectIsolatedGroupParts(puppet.renderRoot))
+					}.getOrNull()
+					sessions[puppet] = session
+				}
 			} finally {
 				compiling.set(false)
+				if (pendingModel.get() != null) drainPending(runtime)
 			}
 		}
 	}
 
+	private fun collectIsolatedGroupParts(root: io.github.psd2live.rig.model.RenderGroup): Set<PartId> {
+		val out = HashSet<PartId>()
+		fun walk(group: io.github.psd2live.rig.model.RenderGroup) {
+			if (group.partId != null && group.composite != null) out += group.partId
+			for (child in group.children) {
+				if (child is io.github.psd2live.rig.model.RenderGroup) walk(child)
+			}
+		}
+		walk(root)
+		return out
+	}
+
 	/** Waits for a background compile, for tests. */
 	internal fun awaitIdle() {
-		while (compiling.get()) Thread.sleep(5)
+		while (compiling.get() || pendingModel.get() != null) Thread.sleep(5)
 	}
 }

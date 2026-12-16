@@ -171,11 +171,11 @@ object AppSettings {
 	val softwareCanvas: Boolean get() = softwareCanvasState.value
 
 	private val previewBackendState = kotlinx.coroutines.flow.MutableStateFlow(
-		runCatching { io.github.psd2live.core.PreviewBackend.valueOf(preferences.get("preview_backend", "CUBISM")) }
-			.getOrDefault(io.github.psd2live.core.PreviewBackend.CUBISM),
+		runCatching { io.github.psd2live.core.PreviewBackend.valueOf(preferences.get("preview_backend", "P2LRT")) }
+			.getOrDefault(io.github.psd2live.core.PreviewBackend.P2LRT),
 	)
 
-	/** The runtime the preview canvases draw with; Cubism by default, p2lrt when Cubism cannot start anyway. */
+	/** The runtime the preview canvases draw with; p2lrt by default, or Cubism when the official SDK is installed and chosen. */
 	var previewBackend: io.github.psd2live.core.PreviewBackend
 		get() = previewBackendState.value
 		set(value) {

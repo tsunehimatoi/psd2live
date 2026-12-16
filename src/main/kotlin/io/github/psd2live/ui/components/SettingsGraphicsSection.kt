@@ -1,14 +1,22 @@
 package io.github.psd2live.ui.components
 
-import io.github.psd2live.core.applyTo
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.github.psd2live.core.CubismSdkInstaller
+import io.github.psd2live.core.applyTo
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.render.BackgroundFrameRate
 import io.github.psd2live.render.CanvasAntialiasing
@@ -29,13 +37,18 @@ import io.github.psd2live.render.VsyncMode
 import io.github.psd2live.render.WindowAntialiasing
 import io.github.psd2live.ui.state.AppSettings
 import io.github.psd2live.ui.theme.LocalToolColors
+import io.github.psd2live.ui.utils.DesktopUtils
+import io.github.psd2live.ui.utils.NativeFilePicker
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.nio.file.Path
 
 /**
- * The graphics settings, laid out as a game's: a quality preset over the display, antialiasing and texture, and
- * advanced settings, each a labelled choice with what the chosen value does under it. What applies only at the
- * next start says so while it differs from what this process started with.
+ * The graphics settings, laid out as a game's: a quality preset over the display, antialiasing and texture, optional
+ * user-installed Live2D Cubism SDK comparison runtime, and advanced settings, each a labelled choice with what the
+ * chosen value does under it. What applies only at the next start says so while it differs from what this process
+ * started with.
  */
 @Composable
 internal fun SettingsGraphicsSection() {
@@ -141,6 +154,11 @@ internal fun SettingsGraphicsSection() {
 			tr("settings.graphics.texture.desc"), enabled = gpuCanvas) { filtering -> update { it.copy(textureFiltering = filtering) } }
 	}
 
+	val cubismStatus by CubismSdkInstaller.statusFlow.collectAsState()
+	if (cubismStatus.hostCompiled) {
+		SettingsCubismGroup()
+	}
+
 	SettingsGroup(tr("settings.graphics.advanced")) {
 		SettingsRow(tr("settings.graphics.windowCache"), description = tr("settings.graphics.windowCache.desc")) {
 			CompactCheckbox(checked = graphics.windowCache, onCheckedChange = { on -> update { it.copy(windowCache = on) } },
@@ -160,6 +178,76 @@ internal fun SettingsGraphicsSection() {
 
 	if (startup != null && graphics.needsRestartFrom(startup)) {
 		SettingsHint(tr("settings.graphics.restart"), color = colors.warning)
+	}
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SettingsCubismGroup() {
+	val colors = LocalToolColors.current
+	val status by CubismSdkInstaller.statusFlow.collectAsState()
+	val scope = rememberCoroutineScope()
+	var installing by remember { mutableStateOf(false) }
+	var errorMessage by remember { mutableStateOf<String?>(null) }
+
+	val statusSummary = when {
+		!status.hostCompiled -> tr("settings.graphics.cubism.hostDisabled")
+		status.installed -> tr(
+			"settings.graphics.cubism.installed",
+			status.versionText ?: "5.x",
+			status.libraryPath?.toString().orEmpty(),
+		)
+		else -> tr("settings.graphics.cubism.notInstalled")
+	}
+
+	SettingsGroup(tr("settings.graphics.cubism")) {
+		SettingsRow(
+			label = tr("settings.graphics.cubism.sdk"),
+			description = statusSummary + "\n" + tr("settings.graphics.cubism.desc"),
+		) {
+			FlowRow(
+				horizontalArrangement = Arrangement.spacedBy(6.dp),
+				verticalArrangement = Arrangement.spacedBy(6.dp),
+			) {
+				CompactButton(
+					text = tr(if (status.installed) "settings.graphics.cubism.reinstall" else "settings.graphics.cubism.install"),
+					isPrimary = !status.installed && status.hostCompiled,
+					enabled = status.hostCompiled && !installing,
+					onClick = {
+						scope.launch(Dispatchers.IO) {
+							val picked = NativeFilePicker.chooseCubismSdkSource() ?: return@launch
+							withContext(Dispatchers.Main) {
+								installing = true
+								errorMessage = null
+							}
+							val result = runCatching { CubismSdkInstaller.install(Path.of(picked)) }
+							withContext(Dispatchers.Main) {
+								installing = false
+								errorMessage = result.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }
+							}
+						}
+					},
+				)
+				CompactButton(
+					text = tr("settings.graphics.cubism.download"),
+					onClick = { DesktopUtils.openBrowser(CubismSdkInstaller.OFFICIAL_DOWNLOAD_URL) },
+				)
+				if (status.installed && status.sourceKind == "user") {
+					CompactButton(
+						text = tr("settings.graphics.cubism.remove"),
+						danger = true,
+						enabled = !installing,
+						onClick = {
+							errorMessage = null
+							CubismSdkInstaller.remove()
+						},
+					)
+				}
+			}
+		}
+		errorMessage?.let { msg ->
+			SettingsHint(tr("log.cubism.installFailed", msg), color = colors.error)
+		}
 	}
 }
 

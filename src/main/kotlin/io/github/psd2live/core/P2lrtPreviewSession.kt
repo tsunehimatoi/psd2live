@@ -1,8 +1,12 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.format.eval.P2lRuntime
-import io.github.psd2live.targets.runtime.P2lrt
 import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.targets.runtime.P2lrt
+import java.awt.image.BufferedImage
+import java.io.ByteArrayInputStream
+import java.security.MessageDigest
+import java.util.concurrent.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
@@ -10,29 +14,32 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import javax.imageio.ImageIO
 import javax.swing.SwingUtilities
 
 /**
- * Previews the rig as the exported `.p2lrt` plays: PSD2Live's own runtime (`runtime/`, through [P2lRuntime])
- * evaluates the pose and [P2lrtGlRenderer] draws it, as a task of the view's window ([WindowGpu.post]) with its
- * Skia context current, straight into the view's texture there. The rig compiles on a thread of its own.
+ * Unified `p2lrt`-backed preview session driving both [PreviewBackend.P2LRT] (compiled `.p2lrt` + advanced skinning/XPBD
+ * simulation) and [PreviewBackend.CUBISM] (exported `.moc3` + `.model3.json` bundle evaluated through `p2lrt`'s
+ * clean-room Cubism Host Layer against a user-installed `Live2DCubismCore`).
  *
- * Like the Cubism session, the workspace clock supplies the whole pose and the runtime only evaluates it. In
- * advanced mode each view's rig also steps its live simulation and skins along arcs (`p2l_set_advanced`); the
- * workspace's physics is kept as supplied, and the runtime's idle behaviors stay off. Skinning is fitted on the
- * compiler thread and shared by all views of the loaded model.
+ * Both backends share the exact same multi-window OpenGL 3.2+ Core Profile renderer ([PreviewP2lrtRenderer]),
+ * premultiplied-alpha mipmap textures, MSAA/SSAA antialiasing, and SHA-256 byte-digest reload coalescing so unchanged
+ * rigs or texture-only edits preserve live simulation, physics pendulums and playing motions without resetting.
  */
 class P2lrtPreviewSession(
 	private val onFrame: (PreviewFrame) -> Unit,
 	private val onStatus: (String?) -> Unit,
+	val backend: PreviewBackend = PreviewBackend.P2LRT,
 ) : AutoCloseable {
-	private class Loaded(
-		val generation: Long,
+
+	private class SharedModel(
+		val id: Long,
 		val model: P2lRuntime.Model,
-		val pages: List<java.awt.image.BufferedImage>,
-		val presentation: io.github.psd2live.util.PresentationToken?,
+		val digest: ByteArray,
+		val writtenParameterIds: Map<ParameterId, String> = emptyMap(),
+		val canonicalByWritten: Map<String, ParameterId> = emptyMap(),
+		val motionSlots: Map<String, Pair<String, Int>> = emptyMap(),
 	) {
-		/** Reference count (1 for [loaded] itself + 1 per live [View]) so [model] closes only after all rigs close. */
 		private val refs = AtomicInteger(1)
 
 		fun retain(): Boolean {
@@ -47,16 +54,52 @@ class P2lrtPreviewSession(
 			if (refs.decrementAndGet() == 0) runCatching { model.close() }
 		}
 	}
-	private class PendingModel(val generation: Long, val model: RigPreviewModel, val presentation: io.github.psd2live.util.PresentationToken?)
+
+	private class Loaded(
+		val generation: Long,
+		val shared: SharedModel,
+		val pages: List<BufferedImage>,
+		val presentation: io.github.psd2live.util.PresentationToken?,
+		val cubismFingerprint: CubismBundleFingerprint? = null,
+	) {
+		private val refs = AtomicInteger(1)
+
+		fun retain(): Boolean {
+			while (true) {
+				val current = refs.get()
+				if (current <= 0) return false
+				if (refs.compareAndSet(current, current + 1)) return true
+			}
+		}
+
+		fun release() {
+			if (refs.decrementAndGet() == 0) shared.release()
+		}
+	}
+
+	private class PendingModel(
+		val generation: Long,
+		val model: RigPreviewModel,
+		val presentation: io.github.psd2live.util.PresentationToken?,
+	)
+
 	private class Delivery(val generation: Long, val frame: PreviewFrame)
 
-	private class View(val rig: P2lRuntime.Rig, val owner: Loaded, val gpu: PreviewWindowGpu, val generation: Long) {
+	private class View(
+		val rig: P2lRuntime.Rig,
+		var owner: Loaded,
+		val gpu: PreviewWindowGpu,
+		var generation: Long,
+		val idleClipIndex: Int,
+	) {
 		/** Serializes this rig's native use with a close on another thread, preventing native UAF. */
 		val native = Any()
 		var nativeClosed = false
 		var advanced = -1
-		/** The frame time of the last step, for the simulation's own clock. */
+		var behaviorFlags = -1
+		/** The frame time of the last step, for the simulation's or Cubism scheduler's clock. */
 		var lastFrameNanos = 0L
+		var lastWasNativeClock = false
 		/** The rig's default values, reset per frame without allocating. */
 		var values = FloatArray(0)
 		var currentValues = FloatArray(0)
@@ -64,38 +107,55 @@ class P2lrtPreviewSession(
 		var parameterIndex: Map<String, Int>? = null
 		var parameterIdObjects: Array<ParameterId>? = null
 		var lastFeatures: Int = -1
+		var lastNativeClock: Boolean = false
+		var lastPointerX: Float = Float.NaN
+		var lastPointerY: Float = Float.NaN
+		var lastPointerTracking: Boolean = false
 		var lastPoseOverrides: Map<ParameterId, Float>? = null
 		var lastOutputParameters: Map<ParameterId, Float>? = null
 		var evalStamp: Long = 0L
 
+		fun rebindOwner(next: Loaded): Boolean {
+			if (!next.retain()) return false
+			val old = owner
+			owner = next
+			generation = next.generation
+			old.release()
+			return true
+		}
+
 		fun closeNative() {
+			val toRelease: Loaded
 			synchronized(native) {
 				if (nativeClosed) return
 				nativeClosed = true
+				toRelease = owner
 				runCatching { rig.close() }
 			}
-			owner.release()
+			toRelease.release()
 		}
 	}
 
 	/**
 	 * One context's renderer (or cached initialization failure when the driver lacks `#version 150` / GL 3.2+)
-	 * and the rig generation its meshes and pages are uploaded for.
+	 * and the shared model + page list its meshes and textures are uploaded for.
 	 */
 	private class ContextRenderer(
 		val renderer: PreviewP2lrtRenderer?,
 		val initFailure: String? = null,
 	) : AutoCloseable {
-		var generation = -1L
-		/** The generation whose upload failed (a page past the GPU's limit, or out of memory): not retried every frame. */
-		var failedGeneration = -1L
+		var sharedId = -1L
+		var pages: List<BufferedImage>? = null
+		/** The shared model id whose upload failed (a page past the GPU's limit, or out of memory): not retried every frame. */
+		var failedSharedId = -1L
 		var reportedInitFailure = false
 		override fun close() {
 			renderer?.close()
 		}
 	}
 
-	private val compiler = Executors.newSingleThreadExecutor { Thread(it, "p2lrt-preview-compile").apply { isDaemon = true } }
+	private val threadName = if (backend == PreviewBackend.CUBISM) "p2lrt-cubism-preview-compile" else "p2lrt-preview-compile"
+	private val compiler = Executors.newSingleThreadExecutor { Thread(it, threadName).apply { isDaemon = true } }
 	private val latestRender = CanvasLatestQueue<PreviewRenderRequest>()
 	private val renderScheduled = ConcurrentHashMap<PreviewWindowGpu, CanvasRenderWake>()
 	private val latestDelivery = CanvasLatestQueue<Delivery>()
@@ -104,6 +164,7 @@ class P2lrtPreviewSession(
 	private val compileScheduled = AtomicBoolean(false)
 	private val lock = Any()
 	private val generation = AtomicLong()
+	private val sharedIdSeq = AtomicLong()
 	@Volatile private var loaded: Loaded? = null
 	@Volatile private var closed = false
 	private var runtime: P2lRuntime? = null
@@ -114,7 +175,7 @@ class P2lrtPreviewSession(
 	/** How frames reach the window, for the log. */
 	val renderPath: String get() = "texture"
 
-	/** Compiles [model] to `.p2lrt` in the background and plays it; requests coalesce to the newest model. */
+	/** Compiles [model] in the background and plays it; requests coalesce to the newest model. */
 	fun load(model: RigPreviewModel, presentation: io.github.psd2live.util.PresentationToken? = null) {
 		if (closed) return
 		synchronized(lock) {
@@ -122,6 +183,32 @@ class P2lrtPreviewSession(
 			pendingModel.set(PendingModel(generation.incrementAndGet(), model, presentation))
 		}
 		scheduleCompile()
+	}
+
+	/** Starts a named Cubism motion (or group name) on [viewId] (or all views when empty) when running [PreviewBackend.CUBISM]. */
+	fun startMotion(name: String, priority: Int = 3, viewId: String = "") {
+		if (closed || backend != PreviewBackend.CUBISM) return
+		val targets = synchronized(lock) {
+			val current = loaded ?: return
+			val matched = if (viewId.isEmpty()) views.values.toList() else listOfNotNull(views[viewId])
+			matched.map { it to current }
+		}
+		for ((view, current) in targets) {
+			synchronized(view.native) {
+				if (view.nativeClosed) continue
+				val slot = current.shared.motionSlots[name.lowercase()]
+				val clipIndex = if (slot != null) {
+					view.rig.groupClip(slot.first, slot.second)
+				} else {
+					view.rig.groupClip(name, 0).takeIf { it >= 0 }
+						?: view.rig.clipIds.indexOfFirst { it.equals(name, ignoreCase = true) }
+				}
+				if (clipIndex >= 0) {
+					view.rig.playLayer(0, clipIndex, priority)
+					view.lastOutputParameters = null
+				}
+			}
+		}
 	}
 
 	private fun scheduleCompile() {
@@ -139,21 +226,27 @@ class P2lrtPreviewSession(
 				val pending = pendingModel.getAndSet(null) ?: break
 				val model = pending.model
 				val target = pending.generation
+				val previous = synchronized(lock) { loaded }
 				val result = runCatching {
 					val rt = synchronized(lock) {
 						runtime ?: (P2lRuntime.load() ?: error("The PSD2Live runtime library is not available")).also { runtime = it }
 					}
-					try {
-						compile(rt, model, target, pending.presentation, simulations = true)
-					} catch (failure: Throwable) {
-						// A simulation that cannot be prepared must not take the whole preview down: play the rig without it.
-						try { compile(rt, model, target, pending.presentation, simulations = false) }
-						catch (fallback: Throwable) { fallback.addSuppressed(failure); throw fallback }
+					if (backend == PreviewBackend.CUBISM) {
+						compileCubism(rt, model, target, pending.presentation, previous)
+					} else {
+						try {
+							compileP2lrt(rt, model, target, pending.presentation, previous, simulations = true)
+						} catch (failure: Throwable) {
+							// A simulation that cannot be prepared must not take the whole preview down: play the rig without it.
+							try { compileP2lrt(rt, model, target, pending.presentation, previous, simulations = false) }
+							catch (fallback: Throwable) { fallback.addSuppressed(failure); throw fallback }
+						}
 					}
 				}
 				result.onFailure {
 					// Keep the last model drawing: a failed build of a newer document must not blank the preview.
-					postStatus("compile p2lrt: ${it.message ?: it.javaClass.simpleName}", target)
+					val prefix = if (backend == PreviewBackend.CUBISM) "cubism host" else "compile p2lrt"
+					postStatus("$prefix: ${it.message ?: it.javaClass.simpleName}", target)
 				}
 				val next = result.getOrNull() ?: continue
 				var replaced: Loaded? = null
@@ -174,19 +267,96 @@ class P2lrtPreviewSession(
 		}
 	}
 
-	private fun compile(runtime: P2lRuntime, model: RigPreviewModel, target: Long, presentation: io.github.psd2live.util.PresentationToken?, simulations: Boolean): Loaded {
+	private fun compileP2lrt(
+		runtime: P2lRuntime,
+		model: RigPreviewModel,
+		target: Long,
+		presentation: io.github.psd2live.util.PresentationToken?,
+		previous: Loaded?,
+		simulations: Boolean,
+	): Loaded {
 		val bytes = P2lrt.write(RigIrCompiler.compile(model, simulations = simulations))
-		val shared = runtime.loadModel(bytes)
+		val digest = sha256Bytes(bytes)
+		val pages = model.atlas.pages.map { it.image }
+		val reused = previous?.shared?.takeIf { it.digest.contentEquals(digest) && it.retain() }
+		if (reused != null) {
+			return Loaded(target, reused, reuseUnchangedPages(previous.pages, pages), presentation)
+		}
+		val nativeModel = runtime.loadModel(bytes)
 		try {
-			shared.createRig().use { rig ->
+			nativeModel.createRig().use { rig ->
 				// Fitting is cached on the shared native model, including for future views and mode switches.
 				rig.setAdvanced(rig.advancedAvailable)
 			}
-			return Loaded(target, shared, model.atlas.pages.map { it.image }, presentation)
+			val shared = SharedModel(sharedIdSeq.incrementAndGet(), nativeModel, digest)
+			return Loaded(target, shared, reuseUnchangedPages(previous?.pages, pages), presentation)
 		} catch (failure: Throwable) {
-			shared.close()
+			nativeModel.close()
 			throw failure
 		}
+	}
+
+	private fun compileCubism(
+		runtime: P2lRuntime,
+		model: RigPreviewModel,
+		target: Long,
+		presentation: io.github.psd2live.util.PresentationToken?,
+		previous: Loaded?,
+	): Loaded {
+		CubismSdkInstaller.ensureActivated(runtime)
+		val bundle = model.runtimeBundle
+		val fingerprint = CubismBundleFingerprint.of(bundle, previous?.cubismFingerprint)
+		val textureSet = fingerprint.texturePaths.toSet()
+		val qdBytes = encodeCubismPreviewBundle(bundle, stubTextures = textureSet)
+		val digest = sha256Bytes(qdBytes)
+
+		val assetsByPath = bundle.assets.associateBy { it.path }
+		val atlasFallback = model.atlas.pages.map { it.image }
+		val pages = if (fingerprint.texturePaths.isEmpty()) {
+			reuseUnchangedPages(previous?.pages, atlasFallback)
+		} else {
+			fingerprint.texturePaths.mapIndexed { pageIndex, path ->
+				val prevFp = previous?.cubismFingerprint
+				val prevPages = previous?.pages
+				if (prevFp != null && prevPages != null && pageIndex < prevPages.size &&
+					prevFp.textureHash(pageIndex) == fingerprint.textureHash(pageIndex)
+				) {
+					prevPages[pageIndex]
+				} else {
+					val pngBytes = assetsByPath[path]?.bytes
+					val decoded = pngBytes?.let { bytes ->
+						runCatching { ImageIO.read(ByteArrayInputStream(bytes)) }.getOrNull()
+					}?.takeIf { it.width > 1 || it.height > 1 || atlasFallback.getOrNull(pageIndex) == null }
+					decoded ?: atlasFallback.getOrNull(pageIndex)
+						?: BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB)
+				}
+			}
+		}
+
+		val reused = previous?.shared?.takeIf { it.digest.contentEquals(digest) && it.retain() }
+		if (reused != null) {
+			return Loaded(target, reused, pages, presentation, cubismFingerprint = fingerprint)
+		}
+
+		val parameterIds = model.rig.puppet.parameters.map { it.id }
+		val written = runCatching { cubismWrittenParameterIds(bundle, parameterIds) }.getOrDefault(emptyMap())
+		val canonicalByWritten = buildMap<String, ParameterId>(parameterIds.size * 2) {
+			for (id in parameterIds) put(id.raw, id)
+			for ((canonical, short) in written) put(short, canonical)
+		}
+		val manifestText = assetsByPath[bundle.manifestPath]?.bytes?.decodeToString().orEmpty()
+		val slots = cubismMotionSlots(manifestText)
+
+		val nativeModel = runtime.loadModel(qdBytes)
+		val shared = SharedModel(
+			id = sharedIdSeq.incrementAndGet(),
+			model = nativeModel,
+			digest = digest,
+			writtenParameterIds = written,
+			canonicalByWritten = canonicalByWritten,
+			motionSlots = slots,
+		)
+		return Loaded(target, shared, pages, presentation, cubismFingerprint = fingerprint)
 	}
 
 	fun render(request: PreviewRenderRequest) {
@@ -237,30 +407,43 @@ class P2lrtPreviewSession(
 	}
 
 	private fun renderFrame(current: Loaded, resources: PreviewGpuResources, gpu: PreviewWindowGpu, request: PreviewRenderRequest) {
-		// The global lock only guards the maps and the loaded model: evaluation and drawing below run without it, so a
-		// slow frame cannot hold up the UI's next request or a finished compile.
 		var displaced: View? = null
+		var rebindToCurrent = false
 		val view = synchronized(lock) {
 			if (closed || loaded !== current || lastRequests[request.viewId]?.gpu !== gpu) return
 			var view = views[request.viewId]
-			if (view == null || view.generation != current.generation || view.gpu !== gpu) {
+			if (view != null && view.owner.shared === current.shared && view.gpu === gpu) {
+				if (view.generation != current.generation) rebindToCurrent = true
+			} else {
 				if (!current.retain()) return
 				displaced = view
 				val created = try {
-					current.model.createRig().also { it.behaviors(0) }
+					current.shared.model.createRig()
 				} catch (failure: Throwable) {
 					current.release()
 					throw failure
 				}
-				view = View(created, current, gpu, current.generation)
+				val idleIndex = if (backend == PreviewBackend.CUBISM) {
+					val idx = created.groupClip("Idle", 0)
+					if (idx >= 0) created.playLayer(0, idx, 1)
+					created.stabilizePhysics()
+					idx
+				} else {
+					created.behaviors(0)
+					-1
+				}
+				view = View(created, current, gpu, current.generation, idleIndex)
 				views[request.viewId] = view
 			}
-			view
+			checkNotNull(view)
 		}
 		displaced?.closeNative()
 		try {
 			synchronized(view.native) {
 				if (view.nativeClosed) return
+				if (rebindToCurrent && view.generation != current.generation) {
+					if (!view.rebindOwner(current)) return
+				}
 				draw(view, current, resources, request)
 			}
 		} catch (failure: Throwable) {
@@ -286,15 +469,84 @@ class P2lrtPreviewSession(
 			}
 			return
 		}
-		if (context.generation != current.generation) {
-			if (context.failedGeneration == current.generation) return
-			context.failedGeneration = current.generation
+		if (context.sharedId != current.shared.id || context.pages !== current.pages) {
+			if (context.failedSharedId == current.shared.id && context.pages === current.pages) return
+			context.failedSharedId = current.shared.id
 			glRenderer.setRig(view.rig, current.pages)
-			context.generation = current.generation
-			context.failedGeneration = -1L
+			context.sharedId = current.shared.id
+			context.pages = current.pages
+			context.failedSharedId = -1L
 		}
+
 		val rig = view.rig
-		// The physics switch decides whether the simulation runs; without it the baked swing shows, skinned.
+		val parameters: Map<ParameterId, Float>
+		val activeAdvanced: Boolean
+		if (backend == PreviewBackend.CUBISM) {
+			parameters = evaluateCubismRig(view, current.shared, rig, request)
+			activeAdvanced = false
+		} else {
+			val (pose, features) = evaluateP2lrtRig(view, rig, request)
+			parameters = pose
+			activeAdvanced = features != 0
+		}
+
+		// Cubism's camera (the canvas height fits the shorter side times scale, offsets in clip units) in view pixels.
+		val (canvasWidth, canvasHeight) = rig.canvas
+		val pixelsPerCanvas = request.scale * minOf(request.width, request.height) / canvasHeight.coerceAtLeast(1f)
+		val centerX = request.width * 0.5f * (1f + request.offsetX)
+		val centerY = request.height * 0.5f * (1f - request.offsetY)
+		val presentation = current.presentation?.frame(
+			request.viewId,
+			if (io.github.psd2live.util.PresentationMeasurements.onCompleted != null) {
+				io.github.psd2live.util.PresentationCamera(request.width, request.height, request.scale, request.offsetX, request.offsetY)
+			} else null,
+		)
+		if (!resources.render(
+				request.viewId,
+				request.width,
+				request.height,
+				bottomUp = false,
+				useCanvasAntialiasing = true,
+				presentation = presentation,
+			) { framebuffer, s, samples ->
+				glRenderer.draw(
+					rig,
+					framebuffer,
+					request.width * s,
+					request.height * s,
+					pixelsPerCanvas * s,
+					(centerX - canvasWidth * 0.5f * pixelsPerCanvas) * s,
+					(centerY - canvasHeight * 0.5f * pixelsPerCanvas) * s,
+					samples,
+					view.evalStamp,
+				)
+			}
+		) return
+
+		postFrame(
+			PreviewFrame(
+				width = request.width,
+				height = request.height,
+				parameters = parameters,
+				animationEnabled = request.animationEnabled,
+				viewId = request.viewId,
+				cameraScale = request.scale,
+				cameraOffsetX = request.offsetX,
+				cameraOffsetY = request.offsetY,
+				backend = backend,
+				advanced = activeAdvanced,
+				advancedAvailable = if (backend == PreviewBackend.P2LRT) rig.advancedAvailable else 0,
+				presentation = presentation,
+			),
+			current.generation,
+		)
+	}
+
+	private fun evaluateP2lrtRig(
+		view: View,
+		rig: P2lRuntime.Rig,
+		request: PreviewRenderRequest,
+	): Pair<Map<ParameterId, Float>, Int> {
 		val features = when {
 			!request.advanced -> 0
 			request.physics -> rig.advancedAvailable
@@ -312,54 +564,129 @@ class P2lrtPreviewSession(
 			view.lastFeatures == features &&
 			view.lastPoseOverrides == request.parameterOverrides &&
 			view.lastOutputParameters != null
-		val parameters: Map<ParameterId, Float>
 		if (reuseEvaluatedPose) {
-			parameters = checkNotNull(view.lastOutputParameters)
+			return checkNotNull(view.lastOutputParameters) to features
+		}
+		val defaults = rig.defaults
+		val values = if (view.values.size != defaults.size) defaults.copyOf().also { view.values = it }
+		else view.values.also { System.arraycopy(defaults, 0, it, 0, defaults.size) }
+		val index = view.parameterIndex ?: rig.parameterIds.withIndex().associate { it.value to it.index }.also { view.parameterIndex = it }
+		for ((id, value) in request.parameterOverrides) index[id.raw]?.let { values[it] = value }
+		rig.values = values
+		if (features and SIM != 0) {
+			val elapsed = if (view.lastFrameNanos == 0L) 0f else ((request.frameTimeNanos - view.lastFrameNanos) / 1e9f).coerceIn(0f, 0.1f)
+			view.lastFrameNanos = request.frameTimeNanos
+			rig.updateSimulation(elapsed)
 		} else {
-			// The pose is the whole pose: parameters it leaves out sit at their defaults.
+			rig.evaluate()
+		}
+		view.evalStamp++
+		val currentValues = if (view.currentValues.size != idObjects.size) FloatArray(idObjects.size).also { view.currentValues = it } else view.currentValues
+		rig.copyCurrentInto(currentValues)
+		val built = HashMap<ParameterId, Float>(idObjects.size * 2)
+		for (i in idObjects.indices) built[idObjects[i]] = currentValues[i]
+		view.lastFeatures = features
+		view.lastPoseOverrides = if (request.parameterOverrides.isEmpty()) emptyMap() else LinkedHashMap(request.parameterOverrides)
+		view.lastOutputParameters = built
+		return built to features
+	}
+
+	private fun evaluateCubismRig(
+		view: View,
+		shared: SharedModel,
+		rig: P2lRuntime.Rig,
+		request: PreviewRenderRequest,
+	): Map<ParameterId, Float> {
+		val idObjects = view.parameterIdObjects ?: Array(rig.parameterIds.size) { i ->
+			val raw = rig.parameterIds[i]
+			shared.canonicalByWritten[raw] ?: ParameterId(raw)
+		}.also { view.parameterIdObjects = it }
+		val index = view.parameterIndex ?: rig.parameterIds.withIndex().associate { it.value to it.index }.also { view.parameterIndex = it }
+
+		if (request.nativeClock) {
+			val dt = when {
+				!view.lastWasNativeClock || view.lastFrameNanos == 0L -> 0f
+				request.frameTimeNanos > view.lastFrameNanos -> ((request.frameTimeNanos - view.lastFrameNanos) / 1e9f).coerceIn(0f, 0.1f)
+				else -> request.deltaTime.coerceIn(0f, 0.1f)
+			}
+			view.lastWasNativeClock = true
+			view.lastFrameNanos = request.frameTimeNanos
+
+			val desiredBehaviors = P2lRuntime.BLINK or P2lRuntime.BREATH or P2lRuntime.LOOK
+			if (view.behaviorFlags != desiredBehaviors) {
+				rig.behaviors(desiredBehaviors)
+				view.behaviorFlags = desiredBehaviors
+			}
+			if (request.pointerTrackingEnabled) {
+				rig.lookAt(request.pointerX, request.pointerY)
+			} else {
+				rig.lookAt(0f, 0f)
+			}
+			rig.clearParameterOverrides()
+			for ((id, value) in request.parameterOverrides) {
+				val key = shared.writtenParameterIds[id] ?: id.raw
+				index[key]?.let { paramIdx -> rig.setParameterOverride(paramIdx, value, 1f) }
+			}
+			if (rig.clipFinished && view.idleClipIndex >= 0) {
+				rig.playLayer(0, view.idleClipIndex, 1)
+			}
+			val stages = if (request.physics) P2lRuntime.STAGE_ALL else (P2lRuntime.STAGE_ALL and P2lRuntime.STAGE_PHYSICS.inv())
+			rig.updateStages(dt, stages)
+			view.evalStamp++
+			view.lastNativeClock = true
+			view.lastPoseOverrides = null
+		} else {
+			view.lastWasNativeClock = false
+			view.lastFrameNanos = request.frameTimeNanos
+			val reuseStaticPose = view.evalStamp > 0L &&
+				!view.lastNativeClock &&
+				view.lastPointerX == request.pointerX &&
+				view.lastPointerY == request.pointerY &&
+				view.lastPointerTracking == request.pointerTrackingEnabled &&
+				view.lastPoseOverrides == request.parameterOverrides &&
+				view.lastOutputParameters != null
+			if (reuseStaticPose) {
+				return checkNotNull(view.lastOutputParameters)
+			}
+			rig.clearParameterOverrides()
 			val defaults = rig.defaults
 			val values = if (view.values.size != defaults.size) defaults.copyOf().also { view.values = it }
-				else view.values.also { System.arraycopy(defaults, 0, it, 0, defaults.size) }
-			val index = view.parameterIndex ?: rig.parameterIds.withIndex().associate { it.value to it.index }.also { view.parameterIndex = it }
-			for ((id, value) in request.parameterOverrides) index[id.raw]?.let { values[it] = value }
-			rig.values = values
-			if (features and SIM != 0) {
-				// Stepped by the frame clock, not playback: a paused preview with physics on keeps swinging.
-				val elapsed = if (view.lastFrameNanos == 0L) 0f else ((request.frameTimeNanos - view.lastFrameNanos) / 1e9f).coerceIn(0f, 0.1f)
-				view.lastFrameNanos = request.frameTimeNanos
-				rig.updateSimulation(elapsed)
+			else view.values.also { System.arraycopy(defaults, 0, it, 0, defaults.size) }
+			val posed = if (request.pointerTrackingEnabled && request.parameterDefinitions.isNotEmpty()) {
+				pointerPreviewPose(
+					request.parameterOverrides,
+					request.pointerX,
+					request.pointerY,
+					request.parameterDefinitions,
+					tracking = true,
+					locked = request.lockedParameters,
+				)
+			} else if (request.parameterDefinitions.isNotEmpty()) {
+				boundedPreviewPose(request.parameterOverrides, request.parameterDefinitions)
 			} else {
-				rig.evaluate()
+				request.parameterOverrides
 			}
+			for ((id, value) in posed) {
+				val key = shared.writtenParameterIds[id] ?: id.raw
+				index[key]?.let { values[it] = value }
+			}
+			rig.values = values
+			rig.evaluate()
 			view.evalStamp++
-			val currentValues = if (view.currentValues.size != idObjects.size) FloatArray(idObjects.size).also { view.currentValues = it } else view.currentValues
-			rig.copyCurrentInto(currentValues)
-			val built = HashMap<ParameterId, Float>(idObjects.size * 2)
-			for (i in idObjects.indices) built[idObjects[i]] = currentValues[i]
-			view.lastFeatures = features
+			view.lastNativeClock = false
+			view.lastPointerX = request.pointerX
+			view.lastPointerY = request.pointerY
+			view.lastPointerTracking = request.pointerTrackingEnabled
 			view.lastPoseOverrides = if (request.parameterOverrides.isEmpty()) emptyMap() else LinkedHashMap(request.parameterOverrides)
-			view.lastOutputParameters = built
-			parameters = built
 		}
 
-		// Cubism's camera (the canvas height fits the shorter side times scale, offsets in clip units) in view pixels.
-		val (canvasWidth, canvasHeight) = rig.canvas
-		val pixelsPerCanvas = request.scale * minOf(request.width, request.height) / canvasHeight.coerceAtLeast(1f)
-		val centerX = request.width * 0.5f * (1f + request.offsetX)
-		val centerY = request.height * 0.5f * (1f - request.offsetY)
-		val presentation = current.presentation?.frame(request.viewId, if (io.github.psd2live.util.PresentationMeasurements.onCompleted != null)
-                io.github.psd2live.util.PresentationCamera(request.width, request.height, request.scale, request.offsetX, request.offsetY) else null)
-		if (!resources.render(request.viewId, request.width, request.height, bottomUp = false, useCanvasAntialiasing = true, presentation = presentation) { framebuffer, s, samples ->
-			// Supersampled, the whole frame is in the larger target's pixels.
-			glRenderer.draw(rig, framebuffer, request.width * s, request.height * s, pixelsPerCanvas * s,
-				(centerX - canvasWidth * 0.5f * pixelsPerCanvas) * s, (centerY - canvasHeight * 0.5f * pixelsPerCanvas) * s, samples, view.evalStamp)
-		}) return
-		postFrame(PreviewFrame(
-			width = request.width, height = request.height, parameters = parameters, animationEnabled = request.animationEnabled,
-			viewId = request.viewId, cameraScale = request.scale, cameraOffsetX = request.offsetX, cameraOffsetY = request.offsetY,
-			backend = PreviewBackend.P2LRT, advanced = features != 0, advancedAvailable = rig.advancedAvailable,
-			presentation = presentation,
-		), current.generation)
+		val currentValues = if (view.currentValues.size != idObjects.size) FloatArray(idObjects.size).also { view.currentValues = it } else view.currentValues
+		rig.copyCurrentInto(currentValues)
+		val built = HashMap<ParameterId, Float>(idObjects.size * 2)
+		for (i in idObjects.indices) built[idObjects[i]] = currentValues[i]
+		val output = if (request.parameterDefinitions.isNotEmpty()) boundedPreviewPose(built, request.parameterDefinitions) else built
+		view.lastOutputParameters = output
+		return output
 	}
 
 	fun removeView(viewId: String) {
@@ -433,5 +760,77 @@ class P2lrtPreviewSession(
 
 		/** Whether the runtime library can be found; the p2lrt preview needs it. */
 		val runtimeAvailable: Boolean by lazy { P2lRuntime.locate() != null }
+
+		/** Whether `p2l_runtime` was built with the clean-room Cubism host layer enabled. */
+		val cubismHostAvailable: Boolean by lazy { runCatching { P2lRuntime.load()?.cubismHostEnabled == true }.getOrDefault(false) }
+
+		private fun sha256Bytes(bytes: ByteArray): ByteArray =
+			MessageDigest.getInstance("SHA-256").digest(bytes)
+
+		private fun reuseUnchangedPages(previous: List<BufferedImage>?, next: List<BufferedImage>): List<BufferedImage> {
+			if (previous != null && previous.size == next.size && previous.indices.all { previous[it] === next[it] }) {
+				return previous
+			}
+			return next
+		}
+
+		/**
+		 * Samples a Cubism runtime bundle's motion directly in memory through `p2lrt`'s Cubism Host Layer,
+		 * without requiring an OpenGL context, render thread, or temporary filesystem directory.
+		 */
+		fun sampleCubismMotion(
+			bundle: CubismRuntimeBundle,
+			parameters: List<ParameterId>,
+			group: String,
+			frames: Int,
+			fps: Int,
+			progress: (Float) -> Unit = {},
+			cancelled: () -> Boolean = { false },
+		): List<Map<ParameterId, Float>> {
+			require(frames in 1..1201 && fps in 15..120) { "Invalid motion sample range: frames=$frames, fps=$fps" }
+			fun checkpoint() {
+				if (cancelled()) throw CancellationException("Motion sampling cancelled")
+			}
+			checkpoint()
+			progress(0f)
+			val rt = P2lRuntime.load() ?: error("The PSD2Live native runtime (p2l_runtime) is not available")
+			CubismSdkInstaller.ensureActivated(rt)
+			checkpoint()
+
+			val manifestText = bundle.assets.firstOrNull { it.path == bundle.manifestPath }?.bytes?.decodeToString().orEmpty()
+			val stubTextures = cubismManifestTexturePaths(bundle.manifestPath, manifestText).toSet()
+			val qdBytes = encodeCubismPreviewBundle(bundle, stubTextures = stubTextures)
+			val written = runCatching { cubismWrittenParameterIds(bundle, parameters) }.getOrDefault(emptyMap())
+
+			return rt.load(qdBytes).use { rig ->
+				checkpoint()
+				val clipIndex = rig.groupClip(group, 0)
+				require(clipIndex >= 0 && rig.playLayer(0, clipIndex, 3)) { "Observation motion could not start" }
+				val nativeIndex = rig.parameterIds.withIndex().associate { it.value to it.index }
+				val mapped = parameters.map { id ->
+					val key = written[id] ?: id.raw
+					id to (nativeIndex[key] ?: -1)
+				}
+				val defaults = rig.defaults
+				val currentBuf = FloatArray(rig.parameterIds.size)
+				val samples = ArrayList<Map<ParameterId, Float>>(frames)
+				val dt = 1f / fps.toFloat()
+				repeat(frames) { frame ->
+					checkpoint()
+					rig.update(if (frame == 0) 0f else dt)
+					rig.copyCurrentInto(currentBuf)
+					val pose = LinkedHashMap<ParameterId, Float>(parameters.size * 2)
+					for ((id, idx) in mapped) {
+						pose[id] = if (idx in currentBuf.indices) currentBuf[idx]
+						else if (idx in defaults.indices) defaults[idx]
+						else 0f
+					}
+					samples += pose
+					progress((frame + 1).toFloat() / frames)
+				}
+				checkpoint()
+				samples
+			}
+		}
 	}
 }

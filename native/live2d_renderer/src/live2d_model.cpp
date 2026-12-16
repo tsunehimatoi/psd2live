@@ -443,14 +443,42 @@ void Live2DModel::SetupTextures()
         _textures[static_cast<size_t>(i)] = texId;
     }
 
-    GetRenderer<Rendering::CubismRenderer_OpenGLES2>()->IsPremultipliedAlpha(false);
+    GetRenderer<Rendering::CubismRenderer_OpenGLES2>()->IsPremultipliedAlpha(true);
 }
 
 void Live2DModel::UploadTexture(GLuint texId, const unsigned char* rgba, int width, int height)
 {
+    const size_t pixelCount = static_cast<size_t>(width) * static_cast<size_t>(height);
+    std::vector<unsigned char> premultiplied(pixelCount * 4);
+    for (size_t i = 0; i < pixelCount; ++i)
+    {
+        const size_t o = i * 4;
+        const unsigned int a = rgba[o + 3];
+        if (a == 0)
+        {
+            premultiplied[o] = 0;
+            premultiplied[o + 1] = 0;
+            premultiplied[o + 2] = 0;
+            premultiplied[o + 3] = 0;
+        }
+        else if (a == 255)
+        {
+            premultiplied[o] = rgba[o];
+            premultiplied[o + 1] = rgba[o + 1];
+            premultiplied[o + 2] = rgba[o + 2];
+            premultiplied[o + 3] = 255;
+        }
+        else
+        {
+            premultiplied[o] = static_cast<unsigned char>((rgba[o] * a + 127) / 255);
+            premultiplied[o + 1] = static_cast<unsigned char>((rgba[o + 1] * a + 127) / 255);
+            premultiplied[o + 2] = static_cast<unsigned char>((rgba[o + 2] * a + 127) / 255);
+            premultiplied[o + 3] = static_cast<unsigned char>(a);
+        }
+    }
     glBindTexture(GL_TEXTURE_2D, texId);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, premultiplied.data());
     glGenerateMipmap(GL_TEXTURE_2D);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);

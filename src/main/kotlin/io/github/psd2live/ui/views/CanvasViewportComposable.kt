@@ -1,5 +1,6 @@
 package io.github.psd2live.ui.views
 
+import kotlinx.coroutines.launch
 import io.github.psd2live.core.finish
 import io.github.psd2live.ui.SELECTION_TOOLS
 import io.github.psd2live.ui.build
@@ -2499,6 +2500,18 @@ fun CanvasViewportComposable(
 				observeFallback = { camera.observeFallback() },
 			)
 		}
+		val cubismInstallScope = androidx.compose.runtime.rememberCoroutineScope()
+		val installCubismAndSelect: () -> Unit = {
+			cubismInstallScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+				val picked = io.github.psd2live.ui.utils.NativeFilePicker.chooseCubismSdkSource() ?: return@launch
+				val result = viewModel.installCubismSdk(java.nio.file.Path.of(picked), activatePreview = true)
+				result.onFailure { err ->
+					kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+						editor.error = tr("log.cubism.installFailed", err.message ?: err.javaClass.simpleName)
+					}
+				}
+			}
+		}
 		if (mode == CanvasMode.PREVIEW && previewModel != null) {
 			io.github.psd2live.ui.views.simulation.SimulationPreviewObstaclesOverlay(
 				previewModel = previewModel,
@@ -2543,8 +2556,14 @@ fun CanvasViewportComposable(
 				onTogglePhysics = { viewModel.setGeneratePhysics(!canvasState.generatePhysics) },
 				onSelectFps = viewModel::setProjectFps,
 				onSelectRuntime = { backend, advanced ->
-					if (backend == io.github.psd2live.core.PreviewBackend.P2LRT) AppSettings.previewAdvanced = advanced
-					viewModel.selectPreviewBackend(backend)
+					if (backend == io.github.psd2live.core.PreviewBackend.P2LRT) {
+						AppSettings.previewAdvanced = advanced
+						viewModel.selectPreviewBackend(backend)
+					} else if (io.github.psd2live.core.CubismSdkInstaller.currentStatus.installed) {
+						viewModel.selectPreviewBackend(backend)
+					} else {
+						installCubismAndSelect()
+					}
 				},
 			)
 		}
@@ -2617,6 +2636,7 @@ fun CanvasViewportComposable(
 					composited = previewHoleActive.value,
 					previewBackend = previewBackend,
 					onSelectBackend = viewModel::selectPreviewBackend,
+					onInstallCubism = installCubismAndSelect,
 					previewAdvanced = previewAdvanced,
 					previewFrameRate = previewFrameRate,
 					modifier = Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 8.dp),
@@ -3094,6 +3114,7 @@ private fun PreviewStatsPill(
 	composited: Boolean,
 	previewBackend: io.github.psd2live.core.PreviewBackend,
 	onSelectBackend: (io.github.psd2live.core.PreviewBackend) -> Unit,
+	onInstallCubism: (() -> Unit)? = null,
 	previewAdvanced: Boolean,
 	previewFrameRate: Int,
 	modifier: Modifier = Modifier,
@@ -3202,7 +3223,7 @@ private fun PreviewStatsPill(
 			}
 		}
 		PreviewSettingsMenu(previewMenu, { previewMenu = false }, previewBackend, onSelectBackend,
-			previewAdvanced, previewFrameRate)
+			previewAdvanced, previewFrameRate, onInstallCubism = onInstallCubism)
 	}
 }
 

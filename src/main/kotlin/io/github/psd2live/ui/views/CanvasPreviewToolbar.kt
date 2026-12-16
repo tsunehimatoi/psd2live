@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import io.github.psd2live.ui.components.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -116,13 +117,19 @@ internal fun BoxScope.CanvasPreviewToolbar(
 		RailDivider()
 		// The three runtimes as rows of their own at the foot, the one drawing the preview lit: a choice of three is seen at a
 		// glance rather than behind a menu. Without the PSD2Live runtime library only Cubism can be picked.
+		val cubismStatus by io.github.psd2live.core.CubismSdkInstaller.statusFlow.collectAsState()
 		val p2lrtShown = runtime == PreviewBackend.P2LRT
-		for ((backend, mode) in listOf(PreviewBackend.CUBISM to false, PreviewBackend.P2LRT to false, PreviewBackend.P2LRT to true)) {
+		val runtimeItems = buildList {
+			add(PreviewBackend.P2LRT to false)
+			add(PreviewBackend.P2LRT to true)
+			if (cubismStatus.hostCompiled) add(PreviewBackend.CUBISM to false)
+		}
+		for ((backend, mode) in runtimeItems) {
 			val p2lrt = backend == PreviewBackend.P2LRT
 			RailItem(
 				label = runtimeLabel(backend, mode),
 				selected = if (p2lrt) p2lrtShown && advanced == mode else !p2lrtShown,
-				enabled = enabled && (!p2lrt || p2lrtAvailable),
+				enabled = enabled && (if (p2lrt) p2lrtAvailable else cubismStatus.hostCompiled),
 				onClick = { onSelectRuntime(backend, if (p2lrt) mode else advanced) },
 				icon = { tint ->
 					// C for Cubism, P for p2lrt, P+ in its advanced mode.

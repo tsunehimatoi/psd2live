@@ -68,11 +68,9 @@ internal object RigCanvasSupport {
 			return prev.geometry
 		}
 		val incremental = if (prev != null) tryEvaluateIncremental(puppet, parameters, prev) else null
-		val raw = incremental ?: if (hasRenderGroups(puppet)) {
-			evaluator.evaluate(puppet, parameters)
-		} else {
-			NativePreview.evaluate(model, parameters, allowSchedule = !transient) ?: evaluator.evaluate(puppet, parameters)
-		}
+		val raw = incremental
+			?: NativePreview.evaluate(model, parameters, allowSchedule = !transient)
+			?: evaluator.evaluate(puppet, parameters)
 		val deduped = if (prev != null && incremental == null) deduplicateWorldPositions(raw, prev.geometry.worldPositions) else raw
 		lastIncrementalMemo = IncrementalMemo(puppet, parameters, deduped, puppet.drawables.associateBy { it.id })
 		return deduped

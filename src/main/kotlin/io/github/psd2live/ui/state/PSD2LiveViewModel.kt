@@ -4165,8 +4165,8 @@ class PSD2LiveViewModel : AutoCloseable {
 		})
 	}
 
-	private val _previewBackend = MutableStateFlow(PreviewBackend.CUBISM)
-	/** The runtime that draws the preview canvases: the user's pick, or p2lrt when Cubism cannot start. */
+	private val _previewBackend = MutableStateFlow(PreviewBackend.P2LRT)
+	/** The runtime that draws the preview canvases: p2lrt by default, or Cubism comparison when selected and installed. */
 	val previewBackend: StateFlow<PreviewBackend> = _previewBackend.asStateFlow()
 
 	private val sdkSession: PreviewSessions = run {
@@ -4204,6 +4204,36 @@ class PSD2LiveViewModel : AutoCloseable {
 		AppSettings.previewBackend = backend
 		sdkSession.select(backend)
 		_previewBackend.value = sdkSession.active
+	}
+
+	/** Installs a user-downloaded Cubism SDK (`.zip`, directory or Core shared library) and optionally activates Cubism preview. */
+	fun installCubismSdk(source: Path, activatePreview: Boolean = true): Result<io.github.psd2live.core.CubismSdkInstaller.Status> =
+		runCatching {
+			val status = io.github.psd2live.core.CubismSdkInstaller.install(source)
+			addLog(
+				tr("log.cubism.installed", status.versionText ?: "unknown", status.libraryPath?.toString().orEmpty()),
+				level = LogLevel.INFO,
+				tag = "Cubism",
+			)
+			if (activatePreview || AppSettings.previewBackend == PreviewBackend.CUBISM) {
+				selectPreviewBackend(PreviewBackend.CUBISM)
+			}
+			status
+		}.onFailure { err ->
+			addLog(
+				tr("log.cubism.installFailed", err.message ?: err.javaClass.simpleName),
+				level = LogLevel.ERROR,
+				tag = "Cubism",
+			)
+		}
+
+	/** Removes the user-installed Cubism SDK from `~/.psd2live/cubism` and falls back to `p2lrt` if needed. */
+	fun removeCubismSdk(): io.github.psd2live.core.CubismSdkInstaller.Status {
+		val next = io.github.psd2live.core.CubismSdkInstaller.remove()
+		if (!next.installed && _previewBackend.value == PreviewBackend.CUBISM) {
+			selectPreviewBackend(PreviewBackend.P2LRT)
+		}
+		return next
 	}
 
 	fun setInputPath(path: String) {
@@ -10099,6 +10129,19 @@ class PSD2LiveViewModel : AutoCloseable {
 			}
 			parameterScrubPose(snapshot, if (!isAnim && snapshot.activeWorkspace.pose?.authoringPose != true && pausedPhysics.isNotEmpty()) framed + pausedPhysics else framed)
 		}
+		val useNativeCubismClock = sdkSession.active == PreviewBackend.CUBISM &&
+			isAnim &&
+			motionEditor.clipId == null &&
+			snapshot.activeWorkspace.pose?.authoringPose != true
+		val rawPointer = canvasPointers[viewId] ?: (if (pointerActive) pointerX to pointerY else null)
+		val cubismPointerActive = sdkSession.active == PreviewBackend.CUBISM && tracking && rawPointer != null
+		val reqPointerX = if (cubismPointerActive && rawPointer != null) rawPointer.first else 0f
+		val reqPointerY = if (cubismPointerActive && rawPointer != null) -rawPointer.second else 0f
+		val effectiveOverrides = if (useNativeCubismClock) {
+			presentation.parameterValues.filterKeys { it in presentation.lockedParameters }
+		} else {
+			previewValues
+		}
 		sdkSession.render(
 			PreviewRenderRequest(
 				width = width,
@@ -10107,15 +10150,13 @@ class PSD2LiveViewModel : AutoCloseable {
 				offsetX = offsetX,
 				offsetY = offsetY,
 				deltaTime = deltaTime,
-				// The workspace session is the only clock: idle, motions, tracking and physics arrive as the
-				// pose, so Cubism renders it without running its own motion, drag or physics update.
-				pointerX = 0f,
-				pointerY = 0f,
+				pointerX = reqPointerX,
+				pointerY = reqPointerY,
 				animationEnabled = isAnim,
-				nativeClock = false,
-				parameterOverrides = previewValues,
+				nativeClock = useNativeCubismClock,
+				parameterOverrides = effectiveOverrides,
 				parameterDefinitions = snapshot.previewModel?.rig?.puppet?.parameters.orEmpty(),
-				pointerTrackingEnabled = false,
+				pointerTrackingEnabled = cubismPointerActive,
 				lockedParameters = presentation.lockedParameters,
 				frameTimeNanos = frameTimeNanos,
                 viewId = viewId,
@@ -10131,7 +10172,10 @@ class PSD2LiveViewModel : AutoCloseable {
 	// After every field the motion loop reads: an earlier init would race property initializers
 	// that sit lower in this class (pausedPhysics, live pose, etc.).
 	init {
-		sdkSession.select(AppSettings.previewBackend)
+		val startupBackend = AppSettings.previewBackend.takeUnless {
+			it == PreviewBackend.CUBISM && !io.github.psd2live.core.CubismSdkInstaller.currentStatus.installed
+		} ?: PreviewBackend.P2LRT
+		sdkSession.select(startupBackend)
 		_previewBackend.value = sdkSession.active
 		startMotionLoop()
 		scope.launch {
@@ -10191,7 +10235,7 @@ class PSD2LiveViewModel : AutoCloseable {
 	/** Closes the canvas notice about stale regenerations until the checkpoints change. */
 	internal fun dismissStaleRegenerations() = updateState { it.copy(staleRegenerationsDismissed = true) }
 
-	internal suspend fun closeCubismBeforeWindowDisposal() = sdkSession.cubism.closeBeforeWindowDisposal()
+	internal suspend fun closeCubismBeforeWindowDisposal() = sdkSession.closeBeforeWindowDisposal()
 
 	internal suspend fun replacePreviewWindow(replace: () -> Boolean) {
 		closeCubismBeforeWindowDisposal()

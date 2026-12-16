@@ -2,11 +2,14 @@ package io.github.psd2live.application
 
 import io.github.psd2live.core.CubismRuntimeBundle
 import io.github.psd2live.core.CubismSdkPreviewSession
+import io.github.psd2live.core.P2lrtPreviewSession
 import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.project.WorkspaceAuxiliaryData
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.project.WorkspaceHistorySnapshot
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import io.github.psd2live.rig.model.ParameterId
@@ -34,7 +37,7 @@ internal class HeadlessPresentation(
     @Volatile private var saving = 0
     private var dirty: () -> Boolean = { false }
     private var instanceRegistry: AppInstanceRegistry? = null
-    private val sampler = lazy { CubismSdkPreviewSession.windowless() }
+    private val fallbackSampler = lazy { CubismSdkPreviewSession.windowless() }
 
     /** Reports the [host]'s unsaved changes as this presentation's, as an editor does. */
     fun attach(host: WorkspaceHost<View>, registry: AppInstanceRegistry? = null) {
@@ -124,9 +127,15 @@ internal class HeadlessPresentation(
 
     override suspend fun sampleMotion(bundle: CubismRuntimeBundle, parameters: List<ParameterId>, frames: Int, fps: Int,
                                       progress: (Float) -> Unit, cancelled: () -> Boolean): List<Map<ParameterId, Float>> =
-        sampler.value.sampleMotionAwait(bundle, parameters, "AgentObservation", frames, fps, progress, cancelled)
+        if (P2lrtPreviewSession.cubismHostAvailable) {
+            withContext(Dispatchers.Default) {
+                P2lrtPreviewSession.sampleCubismMotion(bundle, parameters, "AgentObservation", frames, fps, progress, cancelled)
+            }
+        } else {
+            fallbackSampler.value.sampleMotionAwait(bundle, parameters, "AgentObservation", frames, fps, progress, cancelled)
+        }
 
-    override fun close() { if (sampler.isInitialized()) sampler.value.close() }
+    override fun close() { if (fallbackSampler.isInitialized()) fallbackSampler.value.close() }
 
     companion object {
         const val WORKSPACE = "main"

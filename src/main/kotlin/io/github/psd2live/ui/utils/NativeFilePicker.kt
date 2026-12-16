@@ -574,6 +574,48 @@ object NativeFilePicker {
 	}
 
 	/**
+	 * Opens a picker for a user-downloaded official Live2D Cubism SDK source:
+	 * an unextracted `CubismSdkForNative-*.zip`, an extracted SDK directory, or a `Live2DCubismCore.{dll,so,dylib}` library.
+	 */
+	fun chooseCubismSdkSource(window: Window? = null): String? {
+		val exts = listOf("zip", "dll", "so", "dylib")
+		val title = tr("dialog.chooseCubismSdk")
+		val filter = tr("dialog.cubismSdkFilter")
+		if (isLinux) {
+			return chooseLinux(
+				window = window,
+				title = title,
+				extensions = exts,
+				filterLabel = filter,
+				selectionMode = JFileChooser.FILES_AND_DIRECTORIES,
+				multiple = false,
+			).singlePath()
+		}
+		if (!isPicking.compareAndSet(false, true)) {
+			focusOpenPicker()
+			return null
+		}
+		try {
+			try {
+				UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName())
+				val chooser = chooser().apply {
+					dialogTitle = title
+					fileSelectionMode = JFileChooser.FILES_AND_DIRECTORIES
+					fileFilter = FileNameExtensionFilter(filter, *exts.toTypedArray())
+					isAcceptAllFileFilterUsed = true
+				}
+				if (chooser.showOpenDialog(owner(window)) == JFileChooser.APPROVE_OPTION) {
+					return chooser.selectedFile?.toPath()?.toAbsolutePath()?.normalize()?.toString()
+				}
+			} catch (_: Throwable) {}
+			return null
+		} finally {
+			openPicker = null
+			isPicking.set(false)
+		}
+	}
+
+	/**
 	 * Opens a multi-select picker for material files and folders: images, PSD, CMO3, SVG and layout manifests
 	 * ([io.github.psd2live.application.WorkspaceMaterialFiles.fileExtensions]).
 	 */

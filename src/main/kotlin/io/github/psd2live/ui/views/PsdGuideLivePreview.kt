@@ -66,7 +66,7 @@ internal fun guideRigFrame(
 ): GuideRigFrame {
     val values = pointerPreviewPose(pose, pointer?.x ?: 0f, pointer?.y ?: 0f,
         preview.model.rig.puppet.parameters, tracking = pointer != null)
-    return GuideRigFrame(preview, RigCanvasSupport.evaluateExact(preview.model, values))
+    return GuideRigFrame(preview, RigCanvasSupport.evaluate(preview.model, values))
 }
 
 /** All tiles can share the artwork's original pixel textures and any identical atlas pages. */
@@ -180,7 +180,7 @@ internal fun LiveGuidePreview(preview: WorkspacePsdGuide.Preview?, modifier: Mod
                     val outputs = physicsLock.withLock { physicsClock.step(model, input, emptySet(), dt, idleOn) }
                     boundedPreviewPose(input + outputs, model.rig.puppet.parameters)
                 } else input
-                GuideRigFrame(preview, RigCanvasSupport.evaluateExact(model, pose))
+                GuideRigFrame(preview, RigCanvasSupport.evaluate(model, pose))
             }
             live.clock = requested
             if (composited && windowGpu != null) windowGpu.requestRedraw() else fallbackVersion++
