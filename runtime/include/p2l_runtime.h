@@ -155,7 +155,7 @@ float *p2l_parameter_values(P2lRig *rig);
 /* The values the last evaluation used, after every layer; read-only. */
 const float *p2l_parameter_current(const P2lRig *rig);
 void p2l_set_parameter(P2lRig *rig, uint32_t index, float value);
-/* The host's layer, for face tracking and the like: after clips and expressions, before behaviors and physics,
+/* The host's layer, for face tracking and the like: after clips, expressions and behaviors, before physics,
  * the parameter moves toward [value] by [weight] 0..1 (1 replaces). Weight 0 takes the layer off it. */
 bool p2l_set_parameter_override(P2lRig *rig, uint32_t index, float value, float weight);
 void p2l_clear_parameter_overrides(P2lRig *rig);

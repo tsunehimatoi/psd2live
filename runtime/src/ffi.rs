@@ -1033,14 +1033,14 @@ fn advance_stages(h: &mut Handle, dt: f32, stages: u32) {
     if h.external_spring.active {
         h.external_spring.step_and_apply(rig, dt, &mut h.current);
     }
+    if stages & STAGE_BEHAVIORS != 0 {
+        let blink_inhibited = clip_drives_blink || h.expressions.inhibits_eye_blink(rig, &h.model.blink_parameters);
+        h.behaviors.update_with_clip_blink(rig, dt, &mut h.current, blink_inhibited);
+    }
     for (value, &(target, weight)) in h.current.iter_mut().zip(&h.overrides) {
         if weight > 0.0 {
             *value += (target - *value) * weight;
         }
-    }
-    if stages & STAGE_BEHAVIORS != 0 {
-        let blink_inhibited = clip_drives_blink || h.expressions.inhibits_eye_blink(rig, &h.model.blink_parameters);
-        h.behaviors.update_with_clip_blink(rig, dt, &mut h.current, blink_inhibited);
     }
     if stages & STAGE_POSES != 0 {
         h.poses.update(rig, dt);
@@ -1244,7 +1244,7 @@ pub unsafe extern "C" fn p2l_set_parameter(handle: *mut Handle, index: u32, valu
     })
 }
 
-/// Sets the host's layer on parameter [index]: after clips and expressions, before behaviors and physics, the
+/// Sets the host's layer on parameter [index]: after clips, expressions and behaviors, before physics, the
 /// value moves toward [value] by [weight] 0..1. Weight 0 takes the layer off the parameter.
 #[no_mangle]
 pub unsafe extern "C" fn p2l_set_parameter_override(handle: *mut Handle, index: u32, value: f32, weight: f32) -> bool {

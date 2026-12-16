@@ -233,3 +233,116 @@ fn groups_sort_by_their_parts_blended_draw_order_and_orders_tie_within_one() {
     assert_eq!(render_order(&r, e.evaluate(&r, &[0.0])), vec![2, 0, 1], "Q (300) behind P (500)");
     assert_eq!(render_order(&r, e.evaluate(&r, &[1.0])), vec![0, 1, 2], "P keyed to 100 moves behind Q");
 }
+
+#[test]
+fn deformer_multiply_and_screen_colors_cascade_to_child_deformers_and_meshes() {
+    let mut parent = rotation("P", None, 0.0, single(pivot(0.0, 0.0, 0.0, 1.0)), false, false);
+    parent.multiply = [0.5, 0.8, 1.0];
+    parent.screen = [0.2, 0.0, 0.5];
+
+    let mut child = warp("W", Some(0), vec![0.0, 0.0, 100.0, 0.0, 0.0, 100.0, 100.0, 100.0]);
+    child.multiply = [0.6, 0.5, 0.4];
+    child.screen = [0.5, 0.25, 0.2];
+
+    let mut m = mesh("M", Some(1), vec![0.0, 0.0, 1.0, 0.0, 0.0, 1.0]);
+    m.multiply = [0.5, 1.0, 0.5];
+    m.screen = [0.0, 0.2, 0.5];
+
+    let r = rig(vec![], vec![parent, child], vec![m]);
+    let mut e = Evaluator::new();
+    let pose = e.evaluate(&r, &[]);
+    // Multiply: 0.5 * 0.6 * 0.5 = 0.15; 0.8 * 0.5 * 1.0 = 0.40; 1.0 * 0.4 * 0.5 = 0.20
+    close(&pose.multiply[0], &[0.15, 0.40, 0.20], 1e-5);
+    // Screen(a, b) = a + b - a*b:
+    // ch0: screen(0.0, screen(0.5, 0.2)) = screen(0.0, 0.6) = 0.6
+    // ch1: screen(0.2, screen(0.25, 0.0)) = screen(0.2, 0.25) = 0.4
+    // ch2: screen(0.5, screen(0.2, 0.5)) = screen(0.5, 0.6) = 0.8
+    close(&pose.screen[0], &[0.6, 0.4, 0.8], 1e-5);
+}
+
+#[test]
+fn multiple_blend_limits_take_minimum_instead_of_product() {
+    let mut m = mesh("M", None, vec![0.0; 6]);
+    m.shapes = vec![Binding {
+        parameter: 0,
+        keys: vec![0.0, 1.0],
+        neutral: 0,
+        shapes: vec![
+            None,
+            Some(MeshShape {
+                deltas: vec![100.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+                draw_order: 500.0,
+                opacity: 1.0,
+                multiply: WHITE,
+                screen: BLACK,
+            }),
+        ],
+        limits: vec![
+            Limit { parameter: 1, points: vec![(0.0, 1.0), (1.0, 0.5)] },
+            Limit { parameter: 2, points: vec![(0.0, 1.0), (1.0, 0.6)] },
+        ],
+    }];
+    let r = rig(
+        vec![
+            blend_parameter("S", 0.0, 1.0),
+            parameter("L1", 0.0, 1.0, 0.0),
+            parameter("L2", 0.0, 1.0, 0.0),
+        ],
+        vec![],
+        vec![m],
+    );
+    let mut e = Evaluator::new();
+    // min(0.5, 0.6) = 0.5 -> delta 50.0 (not 0.5 * 0.6 = 0.30 -> 30.0)
+    let pose = e.evaluate(&r, &[1.0, 1.0, 1.0]);
+    assert!((pose.vertices[0][0] - 50.0).abs() < 1e-4, "got {}", pose.vertices[0][0]);
+}
+
+#[test]
+fn hidden_parts_and_out_of_range_keyform_axes_omit_meshes_from_render_and_hit_tests() {
+    use crate::eval::{hit_area_at, render_commands, render_order};
+
+    // Mesh 0 is only authored on [0.5, 1.0] of parameter T in [0.0, 1.0].
+    // Mesh 1 sits under a hidden parent part P0 -> child part P1.
+    // Mesh 2 sits under a visible part P2.
+    let mut m0 = mesh("Toggle", None, vec![0.0, 0.0, 20.0, 0.0, 0.0, 20.0]);
+    m0.offsets = Some(grid(0, &[0.5, 1.0], vec![vec![0.0; 6], vec![10.0, 0.0, 10.0, 0.0, 10.0, 0.0]]));
+    let m1 = mesh("HiddenPartMesh", None, vec![0.0, 0.0, 20.0, 0.0, 0.0, 20.0]);
+    let m2 = mesh("ShownMesh", None, vec![50.0, 50.0, 70.0, 50.0, 50.0, 70.0]);
+
+    let comp = Composite {
+        blend: 0, alpha_blend: 0, masked_by: vec![], masked_by_parts: vec![], invert_mask: false, opacity: 1.0, multiply: WHITE, screen: BLACK,
+    };
+    let mut r = rig(vec![parameter("T", 0.0, 1.0, 0.0)], vec![], vec![m0, m1, m2]);
+    r.parts = vec![
+        Part { id: "P0".into(), name: "P0".into(), visible: false, sketch: false, group_mode: 0, draw_order: 500, children: vec![Child::Part(1)], channels: vec![], composite: comp.clone(), shapes: vec![] },
+        Part { id: "P1".into(), name: "P1".into(), visible: true, sketch: false, group_mode: 2, draw_order: 500, children: vec![Child::Mesh(1)], channels: vec![], composite: comp.clone(), shapes: vec![] },
+        Part { id: "P2".into(), name: "P2".into(), visible: true, sketch: false, group_mode: 0, draw_order: 500, children: vec![Child::Mesh(2)], channels: vec![], composite: comp.clone(), shapes: vec![] },
+    ];
+    r.render.children = vec![
+        RenderNode::Mesh(0),
+        RenderNode::Group(RenderGroup { part: Some(1), draw_order: 500, channels: vec![], composite: Some(comp), children: vec![RenderNode::Mesh(1)] }),
+        RenderNode::Mesh(2),
+    ];
+    r.hit_areas = vec![
+        ("ToggleArea".into(), "ToggleArea".into(), vec![0]),
+        ("HiddenArea".into(), "HiddenArea".into(), vec![1]),
+        ("ShownArea".into(), "ShownArea".into(), vec![2]),
+    ];
+
+    let mut e = Evaluator::new();
+    // At T = 0.0, Mesh 0 is out of [0.5, 1.0] and Mesh 1 is hidden by ancestor Part P0 -> only Mesh 2 draws!
+    let pose_off = e.evaluate(&r, &[0.0]);
+    assert_eq!(pose_off.opacity[0], 0.0);
+    assert_eq!(pose_off.vertices[0].len(), 6, "clamped vertices remain finite and sized for mask references");
+    assert_eq!(render_order(&r, pose_off), vec![2]);
+    assert_eq!(render_commands(&r, pose_off), vec![2]);
+    assert_eq!(hit_area_at(&r, pose_off, 5.0, 5.0), None);
+    assert_eq!(hit_area_at(&r, pose_off, 55.0, 55.0), Some(2));
+
+    // At T = 0.75, Mesh 0 enters its active key range [0.5, 1.0] -> draws and hits!
+    let pose_on = e.evaluate(&r, &[0.75]);
+    assert_eq!(pose_on.opacity[0], 1.0);
+    assert!((pose_on.vertices[0][0] - 5.0).abs() < 1e-4);
+    assert_eq!(render_order(&r, pose_on), vec![0, 2]);
+    assert_eq!(hit_area_at(&r, pose_on, 8.0, 5.0), Some(0));
+}

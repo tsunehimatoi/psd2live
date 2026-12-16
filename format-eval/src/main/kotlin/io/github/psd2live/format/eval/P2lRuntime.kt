@@ -982,9 +982,15 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		/** Starts a clip by index (`-1` stops). */
 		public fun playIndex(index: Int): Unit = native.play(h(), index)
 
-		/** Starts a clip by id, or stops with null. */
+		/** Starts a clip by id (falling back to the first clip of group [clip]), or stops with null. */
 		public fun play(clip: String?) {
-			native.play(h(), clip?.let { id -> clipIds.indexOf(id).also { require(it >= 0) { "Unknown clip: $id" } } } ?: -1)
+			val index = clip?.let { id ->
+				val exact = clipIds.indexOf(id)
+				val resolved = if (exact >= 0) exact else groupClip(id, 0)
+				require(resolved >= 0) { "Unknown clip: $id" }
+				resolved
+			} ?: -1
+			native.play(h(), index)
 		}
 
 		public fun playLayer(layer: Int, index: Int, priority: Int): Boolean =

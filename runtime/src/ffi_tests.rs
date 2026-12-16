@@ -714,3 +714,36 @@ fn many_key_axes_binary_search_and_active_corner_pruning_match_exact_interpolati
     assert!((pose2.vertices[0][0] - (80.0 + 2.5)).abs() < 1e-4);
     assert!((pose2.vertices[0][1] - (40.0 - 0.5)).abs() < 1e-4);
 }
+
+#[test]
+fn parameter_overrides_supersede_procedural_behaviors_while_driving_pendulum_physics() {
+    let mut r = pendulum();
+    r.parameters.push(parameter("Eye", 0.0, 1.0, 1.0));
+    r.roles = vec![
+        Role { role: "AngleX".into(), parameters: vec![0] },
+        Role { role: "EyeBlink".into(), parameters: vec![2] },
+    ];
+    let handle = rig_on(r);
+    unsafe {
+        // Turn on BLINK | BREATH | LOOK and aim gaze hard right (+1.0), which would push AngleX toward +10.0.
+        p2l_behaviors(handle, 1 | 2 | 4);
+        p2l_look_at(handle, 1.0, 0.0);
+        // Override AngleX (param 0) to -6.0 at weight 1.0, leaving Eye (param 2) to blink freely.
+        assert!(p2l_set_parameter_override(handle, 0, -6.0, 1.0));
+        for _ in 0..30 {
+            p2l_update(handle, 1.0 / 60.0);
+        }
+        let vals = std::slice::from_raw_parts(p2l_parameter_current(handle), 3);
+        assert!(
+            (vals[0] - (-6.0)).abs() < 1e-5,
+            "weight=1.0 override must hold AngleX at -6.0 without LOOK/BREATH adding on top, got {}",
+            vals[0]
+        );
+        assert!(
+            vals[1].abs() > 0.1,
+            "pendulum physics must still react to the overridden AngleX, got swing={}",
+            vals[1]
+        );
+        p2l_rig_free(handle);
+    }
+}
