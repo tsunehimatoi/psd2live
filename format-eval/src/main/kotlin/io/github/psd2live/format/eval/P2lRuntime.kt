@@ -131,6 +131,29 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		fun surfaceMesh(rig: MemorySegment, index: Int): Int
 		fun surfaceScreenToUv(rig: MemorySegment, index: Int, x: Float, y: Float, hitFlags: Int, u: MemorySegment, v: MemorySegment): Boolean
 		fun frameTelemetry(rig: MemorySegment, settled: MemorySegment, nextWakeupMs: MemorySegment, minX: MemorySegment, minY: MemorySegment, maxX: MemorySegment, maxY: MemorySegment): Boolean
+
+		// Optional ABI 1.7 native multi-platform GPU renderer (Metal, Direct3D 12, and reference software backend)
+		fun gpuSupported(): Boolean
+		fun gpuProbeSkikoMetal(metalDeviceObj: Long, outDevice: MemorySegment, outQueue: MemorySegment): Boolean
+		fun gpuProbeSkikoD3d12(directXDevicePtr: Long, expectedHwnd: Long, outDevice: MemorySegment, outQueue: MemorySegment): Boolean
+		fun gpuCreateMetal(mtlDevice: Long, mtlQueue: Long, error: MemorySegment, errorCapacity: Long): MemorySegment
+		fun gpuCreateD3d12(d3d12Device: Long, d3d12Queue: Long, error: MemorySegment, errorCapacity: Long): MemorySegment
+		fun gpuCreateSoftware(): MemorySegment
+		fun gpuDestroy(gpu: MemorySegment)
+		fun gpuBackend(gpu: MemorySegment): Int
+		fun gpuAdapterName(gpu: MemorySegment): String?
+		fun gpuUploadTexture(gpu: MemorySegment, pixels: MemorySegment, width: Int, height: Int, format: Int, mipmaps: Boolean, filtering: Int): Int
+		fun gpuUpdateTexture(gpu: MemorySegment, textureId: Int, x: Int, y: Int, width: Int, height: Int, pixels: MemorySegment, format: Int): Boolean
+		fun gpuSetTextureFiltering(gpu: MemorySegment, textureId: Int, filtering: Int): Boolean
+		fun gpuFreeTexture(gpu: MemorySegment, textureId: Int)
+		fun gpuSyncMesh(gpu: MemorySegment, meshId: Int, positions: MemorySegment, positionFloats: Int, uvs: MemorySegment, uvFloats: Int, indices: MemorySegment, indexCount: Int): Boolean
+		fun gpuFreeMesh(gpu: MemorySegment, meshId: Int)
+		fun gpuTargetCreate(gpu: MemorySegment): MemorySegment
+		fun gpuTargetEnsure(gpu: MemorySegment, target: MemorySegment, width: Int, height: Int, samples: Int, scale: Int, outNativeTex: MemorySegment, outCapW: MemorySegment, outCapH: MemorySegment, outFormat: MemorySegment): Boolean
+		fun gpuTargetReadPixels(gpu: MemorySegment, target: MemorySegment, width: Int, height: Int, outRgbaPremul: MemorySegment): Boolean
+		fun gpuTargetDestroy(gpu: MemorySegment, target: MemorySegment)
+		fun gpuDrawRig(gpu: MemorySegment, target: MemorySegment, rig: MemorySegment, pageTextures: MemorySegment, pageCount: Int, width: Int, height: Int, scale: Float, offsetX: Float, offsetY: Float): Boolean
+		fun gpuDrawCanvasScene(gpu: MemorySegment, target: MemorySegment, width: Int, height: Int, pixelTransform: MemorySegment, commands: MemorySegment, commandWords: Long): Boolean
 	}
 
 	/**
@@ -255,6 +278,26 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		private val p2lSurfaceMesh = optional("p2l_surface_mesh", FunctionDescriptor.of(INT, ADDRESS, INT), critical = true)
 		private val p2lSurfaceScreenToUv = optional("p2l_surface_screen_to_uv", FunctionDescriptor.of(BYTE, ADDRESS, INT, FLOAT, FLOAT, INT, ADDRESS, ADDRESS))
 		private val p2lFrameTelemetry = optional("p2l_frame_telemetry", FunctionDescriptor.of(BYTE, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS), critical = true)
+		private val p2lGpuProbeSkikoMetal = optional("p2l_gpu_probe_skiko_metal", FunctionDescriptor.of(BYTE, LONG, ADDRESS, ADDRESS))
+		private val p2lGpuProbeSkikoD3d12 = optional("p2l_gpu_probe_skiko_d3d12", FunctionDescriptor.of(BYTE, LONG, LONG, ADDRESS, ADDRESS))
+		private val p2lGpuCreateMetal = optional("p2l_gpu_create_metal", FunctionDescriptor.of(ADDRESS, LONG, LONG, ADDRESS, LONG))
+		private val p2lGpuCreateD3d12 = optional("p2l_gpu_create_d3d12", FunctionDescriptor.of(ADDRESS, LONG, LONG, ADDRESS, LONG))
+		private val p2lGpuCreateSoftware = optional("p2l_gpu_create_software", FunctionDescriptor.of(ADDRESS))
+		private val p2lGpuDestroy = optional("p2l_gpu_destroy", FunctionDescriptor.ofVoid(ADDRESS))
+		private val p2lGpuBackend = optional("p2l_gpu_backend", FunctionDescriptor.of(INT, ADDRESS), critical = true)
+		private val p2lGpuAdapterName = optional("p2l_gpu_adapter_name", FunctionDescriptor.of(ADDRESS, ADDRESS), critical = true)
+		private val p2lGpuUploadTexture = optional("p2l_gpu_upload_texture", FunctionDescriptor.of(INT, ADDRESS, ADDRESS, INT, INT, INT, BYTE, INT))
+		private val p2lGpuUpdateTexture = optional("p2l_gpu_update_texture", FunctionDescriptor.of(BYTE, ADDRESS, INT, INT, INT, INT, INT, ADDRESS, INT))
+		private val p2lGpuSetTextureFiltering = optional("p2l_gpu_set_texture_filtering", FunctionDescriptor.of(BYTE, ADDRESS, INT, INT), critical = true)
+		private val p2lGpuFreeTexture = optional("p2l_gpu_free_texture", FunctionDescriptor.ofVoid(ADDRESS, INT))
+		private val p2lGpuSyncMesh = optional("p2l_gpu_sync_mesh", FunctionDescriptor.of(BYTE, ADDRESS, INT, ADDRESS, INT, ADDRESS, INT, ADDRESS, INT))
+		private val p2lGpuFreeMesh = optional("p2l_gpu_free_mesh", FunctionDescriptor.ofVoid(ADDRESS, INT))
+		private val p2lGpuTargetCreate = optional("p2l_gpu_target_create", FunctionDescriptor.of(ADDRESS, ADDRESS))
+		private val p2lGpuTargetEnsure = optional("p2l_gpu_target_ensure", FunctionDescriptor.of(BYTE, ADDRESS, ADDRESS, INT, INT, INT, INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS))
+		private val p2lGpuTargetReadPixels = optional("p2l_gpu_target_read_pixels", FunctionDescriptor.of(BYTE, ADDRESS, ADDRESS, INT, INT, ADDRESS))
+		private val p2lGpuTargetDestroy = optional("p2l_gpu_target_destroy", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS))
+		private val p2lGpuDrawRig = optional("p2l_gpu_draw_rig", FunctionDescriptor.of(BYTE, ADDRESS, ADDRESS, ADDRESS, ADDRESS, INT, INT, INT, FLOAT, FLOAT, FLOAT))
+		private val p2lGpuDrawCanvasScene = optional("p2l_gpu_draw_canvas_scene", FunctionDescriptor.of(BYTE, ADDRESS, ADDRESS, INT, INT, ADDRESS, ADDRESS, LONG))
 
 		override fun rigLoad(bytes: MemorySegment, len: Long, error: MemorySegment, errorCapacity: Long): MemorySegment =
 			p2lRigLoad.invokeExact(bytes, len, error, errorCapacity) as MemorySegment
@@ -404,6 +447,42 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 			p2lSurfaceScreenToUv?.let { (it.invokeExact(rig, index, x, y, hitFlags, u, v) as Byte).toInt() != 0 } ?: false
 		override fun frameTelemetry(rig: MemorySegment, settled: MemorySegment, nextWakeupMs: MemorySegment, minX: MemorySegment, minY: MemorySegment, maxX: MemorySegment, maxY: MemorySegment): Boolean =
 			p2lFrameTelemetry?.let { (it.invokeExact(rig, settled, nextWakeupMs, minX, minY, maxX, maxY) as Byte).toInt() != 0 } ?: false
+		override fun gpuSupported(): Boolean = p2lGpuCreateSoftware != null && p2lGpuDrawRig != null && p2lGpuDrawCanvasScene != null
+		override fun gpuProbeSkikoMetal(metalDeviceObj: Long, outDevice: MemorySegment, outQueue: MemorySegment): Boolean =
+			p2lGpuProbeSkikoMetal?.let { (it.invokeExact(metalDeviceObj, outDevice, outQueue) as Byte).toInt() != 0 } ?: false
+		override fun gpuProbeSkikoD3d12(directXDevicePtr: Long, expectedHwnd: Long, outDevice: MemorySegment, outQueue: MemorySegment): Boolean =
+			p2lGpuProbeSkikoD3d12?.let { (it.invokeExact(directXDevicePtr, expectedHwnd, outDevice, outQueue) as Byte).toInt() != 0 } ?: false
+		override fun gpuCreateMetal(mtlDevice: Long, mtlQueue: Long, error: MemorySegment, errorCapacity: Long): MemorySegment =
+			p2lGpuCreateMetal?.let { it.invokeExact(mtlDevice, mtlQueue, error, errorCapacity) as MemorySegment } ?: MemorySegment.NULL
+		override fun gpuCreateD3d12(d3d12Device: Long, d3d12Queue: Long, error: MemorySegment, errorCapacity: Long): MemorySegment =
+			p2lGpuCreateD3d12?.let { it.invokeExact(d3d12Device, d3d12Queue, error, errorCapacity) as MemorySegment } ?: MemorySegment.NULL
+		override fun gpuCreateSoftware(): MemorySegment =
+			p2lGpuCreateSoftware?.let { it.invokeExact() as MemorySegment } ?: MemorySegment.NULL
+		override fun gpuDestroy(gpu: MemorySegment) { p2lGpuDestroy?.invokeExact(gpu) }
+		override fun gpuBackend(gpu: MemorySegment): Int = p2lGpuBackend?.let { it.invokeExact(gpu) as Int } ?: GPU_BACKEND_NONE
+		override fun gpuAdapterName(gpu: MemorySegment): String? =
+			p2lGpuAdapterName?.let { (it.invokeExact(gpu) as MemorySegment).readCStringOrNull() }
+		override fun gpuUploadTexture(gpu: MemorySegment, pixels: MemorySegment, width: Int, height: Int, format: Int, mipmaps: Boolean, filtering: Int): Int =
+			p2lGpuUploadTexture?.let { it.invokeExact(gpu, pixels, width, height, format, (if (mipmaps) 1 else 0).toByte(), filtering) as Int } ?: 0
+		override fun gpuUpdateTexture(gpu: MemorySegment, textureId: Int, x: Int, y: Int, width: Int, height: Int, pixels: MemorySegment, format: Int): Boolean =
+			p2lGpuUpdateTexture?.let { (it.invokeExact(gpu, textureId, x, y, width, height, pixels, format) as Byte).toInt() != 0 } ?: false
+		override fun gpuSetTextureFiltering(gpu: MemorySegment, textureId: Int, filtering: Int): Boolean =
+			p2lGpuSetTextureFiltering?.let { (it.invokeExact(gpu, textureId, filtering) as Byte).toInt() != 0 } ?: false
+		override fun gpuFreeTexture(gpu: MemorySegment, textureId: Int) { p2lGpuFreeTexture?.invokeExact(gpu, textureId) }
+		override fun gpuSyncMesh(gpu: MemorySegment, meshId: Int, positions: MemorySegment, positionFloats: Int, uvs: MemorySegment, uvFloats: Int, indices: MemorySegment, indexCount: Int): Boolean =
+			p2lGpuSyncMesh?.let { (it.invokeExact(gpu, meshId, positions, positionFloats, uvs, uvFloats, indices, indexCount) as Byte).toInt() != 0 } ?: false
+		override fun gpuFreeMesh(gpu: MemorySegment, meshId: Int) { p2lGpuFreeMesh?.invokeExact(gpu, meshId) }
+		override fun gpuTargetCreate(gpu: MemorySegment): MemorySegment =
+			p2lGpuTargetCreate?.let { it.invokeExact(gpu) as MemorySegment } ?: MemorySegment.NULL
+		override fun gpuTargetEnsure(gpu: MemorySegment, target: MemorySegment, width: Int, height: Int, samples: Int, scale: Int, outNativeTex: MemorySegment, outCapW: MemorySegment, outCapH: MemorySegment, outFormat: MemorySegment): Boolean =
+			p2lGpuTargetEnsure?.let { (it.invokeExact(gpu, target, width, height, samples, scale, outNativeTex, outCapW, outCapH, outFormat) as Byte).toInt() != 0 } ?: false
+		override fun gpuTargetReadPixels(gpu: MemorySegment, target: MemorySegment, width: Int, height: Int, outRgbaPremul: MemorySegment): Boolean =
+			p2lGpuTargetReadPixels?.let { (it.invokeExact(gpu, target, width, height, outRgbaPremul) as Byte).toInt() != 0 } ?: false
+		override fun gpuTargetDestroy(gpu: MemorySegment, target: MemorySegment) { p2lGpuTargetDestroy?.invokeExact(gpu, target) }
+		override fun gpuDrawRig(gpu: MemorySegment, target: MemorySegment, rig: MemorySegment, pageTextures: MemorySegment, pageCount: Int, width: Int, height: Int, scale: Float, offsetX: Float, offsetY: Float): Boolean =
+			p2lGpuDrawRig?.let { (it.invokeExact(gpu, target, rig, pageTextures, pageCount, width, height, scale, offsetX, offsetY) as Byte).toInt() != 0 } ?: false
+		override fun gpuDrawCanvasScene(gpu: MemorySegment, target: MemorySegment, width: Int, height: Int, pixelTransform: MemorySegment, commands: MemorySegment, commandWords: Long): Boolean =
+			p2lGpuDrawCanvasScene?.let { (it.invokeExact(gpu, target, width, height, pixelTransform, commands, commandWords) as Byte).toInt() != 0 } ?: false
 	}
 
 	private class InstanceBindings(private val lookup: SymbolLookup) : Bindings {
@@ -523,6 +602,26 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		private val p2lSurfaceMesh = optional("p2l_surface_mesh", FunctionDescriptor.of(INT, ADDRESS, INT), critical = true)
 		private val p2lSurfaceScreenToUv = optional("p2l_surface_screen_to_uv", FunctionDescriptor.of(BYTE, ADDRESS, INT, FLOAT, FLOAT, INT, ADDRESS, ADDRESS))
 		private val p2lFrameTelemetry = optional("p2l_frame_telemetry", FunctionDescriptor.of(BYTE, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS), critical = true)
+		private val p2lGpuProbeSkikoMetal = optional("p2l_gpu_probe_skiko_metal", FunctionDescriptor.of(BYTE, LONG, ADDRESS, ADDRESS))
+		private val p2lGpuProbeSkikoD3d12 = optional("p2l_gpu_probe_skiko_d3d12", FunctionDescriptor.of(BYTE, LONG, LONG, ADDRESS, ADDRESS))
+		private val p2lGpuCreateMetal = optional("p2l_gpu_create_metal", FunctionDescriptor.of(ADDRESS, LONG, LONG, ADDRESS, LONG))
+		private val p2lGpuCreateD3d12 = optional("p2l_gpu_create_d3d12", FunctionDescriptor.of(ADDRESS, LONG, LONG, ADDRESS, LONG))
+		private val p2lGpuCreateSoftware = optional("p2l_gpu_create_software", FunctionDescriptor.of(ADDRESS))
+		private val p2lGpuDestroy = optional("p2l_gpu_destroy", FunctionDescriptor.ofVoid(ADDRESS))
+		private val p2lGpuBackend = optional("p2l_gpu_backend", FunctionDescriptor.of(INT, ADDRESS), critical = true)
+		private val p2lGpuAdapterName = optional("p2l_gpu_adapter_name", FunctionDescriptor.of(ADDRESS, ADDRESS), critical = true)
+		private val p2lGpuUploadTexture = optional("p2l_gpu_upload_texture", FunctionDescriptor.of(INT, ADDRESS, ADDRESS, INT, INT, INT, BYTE, INT))
+		private val p2lGpuUpdateTexture = optional("p2l_gpu_update_texture", FunctionDescriptor.of(BYTE, ADDRESS, INT, INT, INT, INT, INT, ADDRESS, INT))
+		private val p2lGpuSetTextureFiltering = optional("p2l_gpu_set_texture_filtering", FunctionDescriptor.of(BYTE, ADDRESS, INT, INT), critical = true)
+		private val p2lGpuFreeTexture = optional("p2l_gpu_free_texture", FunctionDescriptor.ofVoid(ADDRESS, INT))
+		private val p2lGpuSyncMesh = optional("p2l_gpu_sync_mesh", FunctionDescriptor.of(BYTE, ADDRESS, INT, ADDRESS, INT, ADDRESS, INT, ADDRESS, INT))
+		private val p2lGpuFreeMesh = optional("p2l_gpu_free_mesh", FunctionDescriptor.ofVoid(ADDRESS, INT))
+		private val p2lGpuTargetCreate = optional("p2l_gpu_target_create", FunctionDescriptor.of(ADDRESS, ADDRESS))
+		private val p2lGpuTargetEnsure = optional("p2l_gpu_target_ensure", FunctionDescriptor.of(BYTE, ADDRESS, ADDRESS, INT, INT, INT, INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS))
+		private val p2lGpuTargetReadPixels = optional("p2l_gpu_target_read_pixels", FunctionDescriptor.of(BYTE, ADDRESS, ADDRESS, INT, INT, ADDRESS))
+		private val p2lGpuTargetDestroy = optional("p2l_gpu_target_destroy", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS))
+		private val p2lGpuDrawRig = optional("p2l_gpu_draw_rig", FunctionDescriptor.of(BYTE, ADDRESS, ADDRESS, ADDRESS, ADDRESS, INT, INT, INT, FLOAT, FLOAT, FLOAT))
+		private val p2lGpuDrawCanvasScene = optional("p2l_gpu_draw_canvas_scene", FunctionDescriptor.of(BYTE, ADDRESS, ADDRESS, INT, INT, ADDRESS, ADDRESS, LONG))
 
 		override fun rigLoad(bytes: MemorySegment, len: Long, error: MemorySegment, errorCapacity: Long): MemorySegment =
 			p2lRigLoad.invokeExact(bytes, len, error, errorCapacity) as MemorySegment
@@ -672,6 +771,42 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 			p2lSurfaceScreenToUv?.let { (it.invokeExact(rig, index, x, y, hitFlags, u, v) as Byte).toInt() != 0 } ?: false
 		override fun frameTelemetry(rig: MemorySegment, settled: MemorySegment, nextWakeupMs: MemorySegment, minX: MemorySegment, minY: MemorySegment, maxX: MemorySegment, maxY: MemorySegment): Boolean =
 			p2lFrameTelemetry?.let { (it.invokeExact(rig, settled, nextWakeupMs, minX, minY, maxX, maxY) as Byte).toInt() != 0 } ?: false
+		override fun gpuSupported(): Boolean = p2lGpuCreateSoftware != null && p2lGpuDrawRig != null && p2lGpuDrawCanvasScene != null
+		override fun gpuProbeSkikoMetal(metalDeviceObj: Long, outDevice: MemorySegment, outQueue: MemorySegment): Boolean =
+			p2lGpuProbeSkikoMetal?.let { (it.invokeExact(metalDeviceObj, outDevice, outQueue) as Byte).toInt() != 0 } ?: false
+		override fun gpuProbeSkikoD3d12(directXDevicePtr: Long, expectedHwnd: Long, outDevice: MemorySegment, outQueue: MemorySegment): Boolean =
+			p2lGpuProbeSkikoD3d12?.let { (it.invokeExact(directXDevicePtr, expectedHwnd, outDevice, outQueue) as Byte).toInt() != 0 } ?: false
+		override fun gpuCreateMetal(mtlDevice: Long, mtlQueue: Long, error: MemorySegment, errorCapacity: Long): MemorySegment =
+			p2lGpuCreateMetal?.let { it.invokeExact(mtlDevice, mtlQueue, error, errorCapacity) as MemorySegment } ?: MemorySegment.NULL
+		override fun gpuCreateD3d12(d3d12Device: Long, d3d12Queue: Long, error: MemorySegment, errorCapacity: Long): MemorySegment =
+			p2lGpuCreateD3d12?.let { it.invokeExact(d3d12Device, d3d12Queue, error, errorCapacity) as MemorySegment } ?: MemorySegment.NULL
+		override fun gpuCreateSoftware(): MemorySegment =
+			p2lGpuCreateSoftware?.let { it.invokeExact() as MemorySegment } ?: MemorySegment.NULL
+		override fun gpuDestroy(gpu: MemorySegment) { p2lGpuDestroy?.invokeExact(gpu) }
+		override fun gpuBackend(gpu: MemorySegment): Int = p2lGpuBackend?.let { it.invokeExact(gpu) as Int } ?: GPU_BACKEND_NONE
+		override fun gpuAdapterName(gpu: MemorySegment): String? =
+			p2lGpuAdapterName?.let { (it.invokeExact(gpu) as MemorySegment).readCStringOrNull() }
+		override fun gpuUploadTexture(gpu: MemorySegment, pixels: MemorySegment, width: Int, height: Int, format: Int, mipmaps: Boolean, filtering: Int): Int =
+			p2lGpuUploadTexture?.let { it.invokeExact(gpu, pixels, width, height, format, (if (mipmaps) 1 else 0).toByte(), filtering) as Int } ?: 0
+		override fun gpuUpdateTexture(gpu: MemorySegment, textureId: Int, x: Int, y: Int, width: Int, height: Int, pixels: MemorySegment, format: Int): Boolean =
+			p2lGpuUpdateTexture?.let { (it.invokeExact(gpu, textureId, x, y, width, height, pixels, format) as Byte).toInt() != 0 } ?: false
+		override fun gpuSetTextureFiltering(gpu: MemorySegment, textureId: Int, filtering: Int): Boolean =
+			p2lGpuSetTextureFiltering?.let { (it.invokeExact(gpu, textureId, filtering) as Byte).toInt() != 0 } ?: false
+		override fun gpuFreeTexture(gpu: MemorySegment, textureId: Int) { p2lGpuFreeTexture?.invokeExact(gpu, textureId) }
+		override fun gpuSyncMesh(gpu: MemorySegment, meshId: Int, positions: MemorySegment, positionFloats: Int, uvs: MemorySegment, uvFloats: Int, indices: MemorySegment, indexCount: Int): Boolean =
+			p2lGpuSyncMesh?.let { (it.invokeExact(gpu, meshId, positions, positionFloats, uvs, uvFloats, indices, indexCount) as Byte).toInt() != 0 } ?: false
+		override fun gpuFreeMesh(gpu: MemorySegment, meshId: Int) { p2lGpuFreeMesh?.invokeExact(gpu, meshId) }
+		override fun gpuTargetCreate(gpu: MemorySegment): MemorySegment =
+			p2lGpuTargetCreate?.let { it.invokeExact(gpu) as MemorySegment } ?: MemorySegment.NULL
+		override fun gpuTargetEnsure(gpu: MemorySegment, target: MemorySegment, width: Int, height: Int, samples: Int, scale: Int, outNativeTex: MemorySegment, outCapW: MemorySegment, outCapH: MemorySegment, outFormat: MemorySegment): Boolean =
+			p2lGpuTargetEnsure?.let { (it.invokeExact(gpu, target, width, height, samples, scale, outNativeTex, outCapW, outCapH, outFormat) as Byte).toInt() != 0 } ?: false
+		override fun gpuTargetReadPixels(gpu: MemorySegment, target: MemorySegment, width: Int, height: Int, outRgbaPremul: MemorySegment): Boolean =
+			p2lGpuTargetReadPixels?.let { (it.invokeExact(gpu, target, width, height, outRgbaPremul) as Byte).toInt() != 0 } ?: false
+		override fun gpuTargetDestroy(gpu: MemorySegment, target: MemorySegment) { p2lGpuTargetDestroy?.invokeExact(gpu, target) }
+		override fun gpuDrawRig(gpu: MemorySegment, target: MemorySegment, rig: MemorySegment, pageTextures: MemorySegment, pageCount: Int, width: Int, height: Int, scale: Float, offsetX: Float, offsetY: Float): Boolean =
+			p2lGpuDrawRig?.let { (it.invokeExact(gpu, target, rig, pageTextures, pageCount, width, height, scale, offsetX, offsetY) as Byte).toInt() != 0 } ?: false
+		override fun gpuDrawCanvasScene(gpu: MemorySegment, target: MemorySegment, width: Int, height: Int, pixelTransform: MemorySegment, commands: MemorySegment, commandWords: Long): Boolean =
+			p2lGpuDrawCanvasScene?.let { (it.invokeExact(gpu, target, width, height, pixelTransform, commands, commandWords) as Byte).toInt() != 0 } ?: false
 	}
 
 	/** The library's build version, `major.minor.patch`. */
@@ -780,6 +915,7 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 	/** One loaded rig (`.p2lrt` or Cubism `.moc3` / `.model3.json`). Not thread-safe; [close] frees it. */
 	public inner class Rig internal constructor(private var handle: MemorySegment?) : AutoCloseable {
 		private fun h(): MemorySegment = checkNotNull(handle) { "The rig is closed" }
+		internal fun nativeHandle(): MemorySegment = h()
 
 		public val parameterIds: List<String> = List(native.parameterCount(h())) { native.parameterId(h(), it)!! }
 		public val meshIds: List<String> = List(native.meshCount(h())) { native.meshId(h(), it)!! }
@@ -1305,6 +1441,575 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 
 	public data class Telemetry(val settled: Boolean, val nextWakeupMs: Long)
 
+	/** Whether this loaded `p2l_runtime` supports ABI 1.7 native GPU rendering (`p2l_gpu_*`). */
+	public val gpuSupported: Boolean get() = (abiVersion and 0xffff) >= 7 && native.gpuSupported()
+
+	/** Safely probes Skiko's macOS `MetalDevice` ObjC object for `(id<MTLDevice>, id<MTLCommandQueue>)`. */
+	public fun probeSkikoMetal(metalDeviceObj: Long): Pair<Long, Long>? {
+		if (metalDeviceObj == 0L || !gpuSupported) return null
+		return Arena.ofConfined().use { arena ->
+			val dev = arena.allocate(LONG)
+			val queue = arena.allocate(LONG)
+			if (native.gpuProbeSkikoMetal(metalDeviceObj, dev, queue)) {
+				val d = dev.get(LONG, 0L)
+				val q = queue.get(LONG, 0L)
+				if (d != 0L && q != 0L) d to q else null
+			} else null
+		}
+	}
+
+	/** Safely probes Skiko's Windows `DirectXDevice` struct for `(ID3D12Device*, ID3D12CommandQueue*)`. */
+	public fun probeSkikoD3d12(directXDevicePtr: Long, expectedHwnd: Long = 0L): Pair<Long, Long>? {
+		if (directXDevicePtr == 0L || !gpuSupported) return null
+		return Arena.ofConfined().use { arena ->
+			val dev = arena.allocate(LONG)
+			val queue = arena.allocate(LONG)
+			if (native.gpuProbeSkikoD3d12(directXDevicePtr, expectedHwnd, dev, queue)) {
+				val d = dev.get(LONG, 0L)
+				val q = queue.get(LONG, 0L)
+				if (d != 0L && q != 0L) d to q else null
+			} else null
+		}
+	}
+
+	public fun createMetalGpu(mtlDevice: Long, mtlCommandQueue: Long): GpuDevice = Arena.ofConfined().use { arena ->
+		val error = arena.allocate(512L)
+		val handle = native.gpuCreateMetal(mtlDevice, mtlCommandQueue, error, 512L)
+		if (handle == MemorySegment.NULL) {
+			val msg = error.getString(0, Charsets.UTF_8).ifBlank { "Metal GPU backend unavailable" }
+			throw IllegalStateException(msg)
+		}
+		GpuDevice(handle)
+	}
+
+	public fun createD3d12Gpu(d3d12Device: Long, d3d12CommandQueue: Long): GpuDevice = Arena.ofConfined().use { arena ->
+		val error = arena.allocate(512L)
+		val handle = native.gpuCreateD3d12(d3d12Device, d3d12CommandQueue, error, 512L)
+		if (handle == MemorySegment.NULL) {
+			val msg = error.getString(0, Charsets.UTF_8).ifBlank { "Direct3D 12 GPU backend unavailable" }
+			throw IllegalStateException(msg)
+		}
+		GpuDevice(handle)
+	}
+
+	public fun createSoftwareGpu(): GpuDevice {
+		val handle = native.gpuCreateSoftware()
+		if (handle == MemorySegment.NULL) throw IllegalStateException("ABI 1.7 software GPU backend unavailable")
+		return GpuDevice(handle)
+	}
+
+	public data class GpuTargetInfo(
+		public val nativeTexture: Long,
+		public val capacityWidth: Int,
+		public val capacityHeight: Int,
+		public val nativeFormat: Int,
+	)
+
+	/**
+	 * Native GPU render context sharing the host window's Metal / Direct3D 12 device & command queue
+	 * (or running the cross-platform reference software backend). Confined to the window's render thread.
+	 */
+	public inner class GpuDevice internal constructor(private var handle: MemorySegment?) : AutoCloseable {
+		private val scratchArena: Arena = Arena.ofShared()
+		private val fixedScratch: MemorySegment = scratchArena.allocate(64L) // outNativeTex(0), outCapW(8), outCapH(12), outFmt(16), pixelTransform(24..40)
+		private var pageIdsSeg: MemorySegment = MemorySegment.NULL
+		private var pageIdsCap: Int = 0
+		private var uploadArena: Arena = Arena.ofShared()
+		private var uploadSeg: MemorySegment = uploadArena.allocate(65_536L, 8L)
+		private var uploadCapBytes: Long = 65_536L
+
+		private fun h(): MemorySegment = checkNotNull(handle) { "GpuDevice is closed" }
+
+		private fun ensureUploadBytes(neededBytes: Long): MemorySegment {
+			if (neededBytes <= uploadCapBytes) return uploadSeg
+			var nextCap = uploadCapBytes
+			while (nextCap < neededBytes) nextCap = nextCap shl 1
+			val nextArena = Arena.ofShared()
+			val nextSeg = nextArena.allocate(nextCap, 8L)
+			val prev = uploadArena
+			uploadArena = nextArena
+			uploadSeg = nextSeg
+			uploadCapBytes = nextCap
+			prev.close()
+			return nextSeg
+		}
+
+		public val isClosed: Boolean get() = handle == null
+
+		public val backend: Int get() = native.gpuBackend(h())
+
+		public val adapterName: String get() = native.gpuAdapterName(h()).orEmpty()
+
+		public fun uploadTexture(
+			argbOrBgraInts: IntArray,
+			width: Int,
+			height: Int,
+			format: Int = GPU_PIXEL_BGRA8_PREMUL,
+			mipmaps: Boolean = true,
+			filtering: Int = GPU_FILTER_TRILINEAR,
+		): Int {
+			val count = width.toLong() * height.toLong()
+			require(width > 0 && height > 0 && count <= Int.MAX_VALUE / 4 && argbOrBgraInts.size >= count.toInt()) {
+				"Invalid int texture dimensions"
+			}
+			val seg = ensureUploadBytes(count * 4L)
+			MemorySegment.copy(argbOrBgraInts, 0, seg, INT, 0L, count.toInt())
+			return native.gpuUploadTexture(h(), seg, width, height, format, mipmaps, filtering)
+		}
+
+		public fun uploadTexture(
+			pixels: ByteArray?,
+			width: Int,
+			height: Int,
+			format: Int = GPU_PIXEL_RGBA8_PREMUL,
+			mipmaps: Boolean = true,
+			filtering: Int = GPU_FILTER_TRILINEAR,
+		): Int {
+			require(width > 0 && height > 0) { "Invalid texture dimensions" }
+			if (pixels == null) {
+				return native.gpuUploadTexture(h(), MemorySegment.NULL, width, height, format, mipmaps, filtering)
+			}
+			val byteLenLong = width.toLong() * height.toLong() * 4L
+			require(byteLenLong <= Int.MAX_VALUE && pixels.size >= byteLenLong.toInt()) { "Pixel buffer too small" }
+			val byteLen = byteLenLong.toInt()
+			val seg = ensureUploadBytes(byteLenLong)
+			MemorySegment.copy(pixels, 0, seg, BYTE, 0L, byteLen)
+			return native.gpuUploadTexture(h(), seg, width, height, format, mipmaps, filtering)
+		}
+
+		public fun updateTexture(
+			textureId: Int,
+			x: Int,
+			y: Int,
+			width: Int,
+			height: Int,
+			pixels: ByteArray,
+			format: Int = GPU_PIXEL_RGBA8_PREMUL,
+		): Boolean {
+			if (textureId == 0 || width <= 0 || height <= 0) return false
+			val byteLenLong = width.toLong() * height.toLong() * 4L
+			if (byteLenLong > Int.MAX_VALUE || pixels.size < byteLenLong.toInt()) return false
+			val seg = ensureUploadBytes(byteLenLong)
+			MemorySegment.copy(pixels, 0, seg, BYTE, 0L, byteLenLong.toInt())
+			return native.gpuUpdateTexture(h(), textureId, x, y, width, height, seg, format)
+		}
+
+		public fun setTextureFiltering(textureId: Int, filtering: Int): Boolean =
+			if (textureId == 0) false else native.gpuSetTextureFiltering(h(), textureId, filtering)
+
+		public fun freeTexture(textureId: Int) {
+			val ptr = handle ?: return
+			if (textureId != 0) native.gpuFreeTexture(ptr, textureId)
+		}
+
+		public fun syncMesh(
+			meshId: Int,
+			positions: FloatArray?,
+			uvs: FloatArray?,
+			indices: IntArray?,
+		): Boolean {
+			if (meshId == 0) return false
+			if (positions == null && uvs == null && indices == null) return true
+			val posBytes = (positions?.size?.toLong() ?: 0L) * 4L
+			val uvBytes = (uvs?.size?.toLong() ?: 0L) * 4L
+			val idxBytes = (indices?.size?.toLong() ?: 0L) * 4L
+			val totalBytes = (posBytes + uvBytes + idxBytes).coerceAtLeast(4L)
+			val scratch = ensureUploadBytes(totalBytes)
+			val posSeg = if (positions != null && posBytes > 0L) {
+				scratch.asSlice(0L, posBytes).also {
+					MemorySegment.copy(positions, 0, it, FLOAT, 0L, positions.size)
+				}
+			} else if (positions != null) scratch.asSlice(0L, 0L) else MemorySegment.NULL
+			val uvSeg = if (uvs != null && uvBytes > 0L) {
+				scratch.asSlice(posBytes, uvBytes).also {
+					MemorySegment.copy(uvs, 0, it, FLOAT, 0L, uvs.size)
+				}
+			} else if (uvs != null) scratch.asSlice(0L, 0L) else MemorySegment.NULL
+			val idxSeg = if (indices != null && idxBytes > 0L) {
+				scratch.asSlice(posBytes + uvBytes, idxBytes).also {
+					MemorySegment.copy(indices, 0, it, INT, 0L, indices.size)
+				}
+			} else if (indices != null) scratch.asSlice(0L, 0L) else MemorySegment.NULL
+			return native.gpuSyncMesh(
+				h(),
+				meshId,
+				posSeg,
+				positions?.size ?: 0,
+				uvSeg,
+				uvs?.size ?: 0,
+				idxSeg,
+				indices?.size ?: 0,
+			)
+		}
+
+		public fun freeMesh(meshId: Int) {
+			val ptr = handle ?: return
+			if (meshId != 0) native.gpuFreeMesh(ptr, meshId)
+		}
+
+		public fun createTarget(): GpuTarget {
+			val target = native.gpuTargetCreate(h())
+			if (target == MemorySegment.NULL) throw IllegalStateException("Failed to create P2lGpuTarget")
+			return GpuTarget(target)
+		}
+
+		public fun drawRig(
+			target: GpuTarget,
+			rig: Rig,
+			pageTextures: IntArray,
+			width: Int,
+			height: Int,
+			scale: Float,
+			offsetX: Float,
+			offsetY: Float,
+		): Boolean {
+			val pageSeg = if (pageTextures.isEmpty()) {
+				MemorySegment.NULL
+			} else {
+				if (pageIdsCap < pageTextures.size) {
+					val nextCap = maxOf(pageTextures.size, 16)
+					pageIdsSeg = scratchArena.allocate(INT, nextCap.toLong())
+					pageIdsCap = nextCap
+				}
+				MemorySegment.copy(pageTextures, 0, pageIdsSeg, INT, 0L, pageTextures.size)
+				pageIdsSeg
+			}
+			return native.gpuDrawRig(
+				h(),
+				target.targetHandle(),
+				rig.nativeHandle(),
+				pageSeg,
+				pageTextures.size,
+				width,
+				height,
+				scale,
+				offsetX,
+				offsetY,
+			)
+		}
+
+		public fun drawCanvasScene(
+			target: GpuTarget,
+			width: Int,
+			height: Int,
+			sx: Float,
+			tx: Float,
+			sy: Float,
+			ty: Float,
+			encoder: GpuSceneEncoder,
+		): Boolean {
+			val trSeg = fixedScratch.asSlice(24L, 16L)
+			trSeg.set(FLOAT, 0L, sx)
+			trSeg.set(FLOAT, 4L, tx)
+			trSeg.set(FLOAT, 8L, sy)
+			trSeg.set(FLOAT, 12L, ty)
+			val words = encoder.wordCount.toLong()
+			val cmdSeg = if (words == 0L) MemorySegment.NULL else encoder.bufferSegment()
+			return native.gpuDrawCanvasScene(h(), target.targetHandle(), width, height, trSeg, cmdSeg, words)
+		}
+
+		public inner class GpuTarget internal constructor(private var targetPtr: MemorySegment?) : AutoCloseable {
+			internal fun targetHandle(): MemorySegment = checkNotNull(targetPtr) { "GpuTarget is closed" }
+
+			public val isClosed: Boolean get() = targetPtr == null
+
+			public fun ensure(width: Int, height: Int, samples: Int = 0, scale: Int = 1): GpuTargetInfo? {
+				val devPtr = handle ?: return null
+				val tgtPtr = targetPtr ?: return null
+				val outTex = fixedScratch.asSlice(0L, 8L)
+				val outW = fixedScratch.asSlice(8L, 4L)
+				val outH = fixedScratch.asSlice(12L, 4L)
+				val outFmt = fixedScratch.asSlice(16L, 4L)
+				if (!native.gpuTargetEnsure(devPtr, tgtPtr, width, height, samples, scale, outTex, outW, outH, outFmt)) {
+					return null
+				}
+				return GpuTargetInfo(
+					nativeTexture = outTex.get(LONG, 0L),
+					capacityWidth = outW.get(INT, 0L),
+					capacityHeight = outH.get(INT, 0L),
+					nativeFormat = outFmt.get(INT, 0L),
+				)
+			}
+
+			/** Reads back top-left [width] × [height] premultiplied RGBA8 pixels directly into [destAddress] (`width * height * 4` bytes). */
+			public fun readPixelsToAddress(width: Int, height: Int, destAddress: Long): Boolean {
+				val devPtr = handle ?: return false
+				val tgtPtr = targetPtr ?: return false
+				if (destAddress == 0L || width <= 0 || height <= 0) return false
+				val byteLen = width.toLong() * height.toLong() * 4L
+				val destSeg = MemorySegment.ofAddress(destAddress).reinterpret(byteLen)
+				return native.gpuTargetReadPixels(devPtr, tgtPtr, width, height, destSeg)
+			}
+
+			public fun readPixelsInto(width: Int, height: Int, out: ByteArray): Boolean {
+				val devPtr = handle ?: return false
+				val tgtPtr = targetPtr ?: return false
+				if (width <= 0 || height <= 0) return false
+				val byteLenLong = width.toLong() * height.toLong() * 4L
+				if (byteLenLong > Int.MAX_VALUE || out.size < byteLenLong.toInt()) return false
+				val byteLen = byteLenLong.toInt()
+				val buf = ensureUploadBytes(byteLenLong)
+				if (!native.gpuTargetReadPixels(devPtr, tgtPtr, width, height, buf)) return false
+				MemorySegment.copy(buf, BYTE, 0L, out, 0, byteLen)
+				return true
+			}
+
+			public fun readPixels(width: Int, height: Int): ByteArray? {
+				if (width <= 0 || height <= 0) return null
+				val byteLenLong = width.toLong() * height.toLong() * 4L
+				if (byteLenLong > Int.MAX_VALUE) return null
+				val out = ByteArray(byteLenLong.toInt())
+				return if (readPixelsInto(width, height, out)) out else null
+			}
+
+			override fun close() {
+				val tgt = targetPtr ?: return
+				targetPtr = null
+				val dev = handle
+				if (dev != null) native.gpuTargetDestroy(dev, tgt)
+			}
+		}
+
+		override fun close() {
+			val ptr = handle ?: return
+			handle = null
+			runCatching { native.gpuDestroy(ptr) }
+			runCatching { uploadArena.close() }
+			runCatching { scratchArena.close() }
+		}
+	}
+
+	/**
+	 * Reusable zero-GC off-heap binary command encoder for `p2l_gpu_draw_canvas_scene` (ABI 1.7).
+	 * Every encoded word is 4-byte aligned in native byte order; array payloads copy via bulk [MemorySegment.copy].
+	 */
+	public class GpuSceneEncoder(initialWords: Int = 4096) : AutoCloseable {
+		private var arena: Arena = Arena.ofShared()
+		private var capacityWords: Int = initialWords.coerceAtLeast(256)
+		private var segment: MemorySegment = arena.allocate(INT, capacityWords.toLong())
+		public var wordCount: Int = 0
+			private set
+
+		internal fun bufferSegment(): MemorySegment = segment
+
+		public fun reset() {
+			wordCount = 0
+		}
+
+		private fun ensureExtra(words: Int) {
+			val needed = wordCount + words
+			if (needed <= capacityWords) return
+			var nextCap = capacityWords
+			while (nextCap < needed) nextCap = nextCap shl 1
+			val nextArena = Arena.ofShared()
+			val nextSeg = nextArena.allocate(INT, nextCap.toLong())
+			if (wordCount > 0) {
+				MemorySegment.copy(segment, 0L, nextSeg, 0L, wordCount.toLong() * 4L)
+			}
+			val oldArena = arena
+			arena = nextArena
+			segment = nextSeg
+			capacityWords = nextCap
+			oldArena.close()
+		}
+
+		private fun putInt(v: Int) {
+			segment.set(INT, wordCount.toLong() * 4L, v)
+			wordCount++
+		}
+
+		private fun putFloat(v: Float) {
+			segment.set(FLOAT, wordCount.toLong() * 4L, v)
+			wordCount++
+		}
+
+		private fun putFloats(values: FloatArray, count: Int = values.size) {
+			if (count <= 0) return
+			MemorySegment.copy(values, 0, segment, FLOAT, wordCount.toLong() * 4L, count)
+			wordCount += count
+		}
+
+		public fun drawLeaf(
+			meshId: Int,
+			textureId: Int,
+			blendMode: Int,
+			alphaMode: Int,
+			flags: Int,
+			opacity: Float,
+			multR: Float,
+			multG: Float,
+			multB: Float,
+			scrR: Float,
+			scrG: Float,
+			scrB: Float,
+			tintR: Float = 0f,
+			tintG: Float = 0f,
+			tintB: Float = 0f,
+			tintA: Float = 0f,
+			maskMeshIds: IntArray? = null,
+			maskTextureIds: IntArray? = null,
+			maskCount: Int = 0,
+		) {
+			val hasTint = (flags and GPU_LEAF_HAS_TINT) != 0
+			val mCount = if (maskMeshIds != null && maskTextureIds != null) maskCount.coerceAtLeast(0) else 0
+			ensureExtra(14 + (if (hasTint) 4 else 0) + mCount * 2)
+			putInt(GPU_CMD_DRAW_LEAF)
+			putInt(meshId)
+			putInt(textureId)
+			putInt(blendMode)
+			putInt(alphaMode)
+			putInt(flags)
+			putFloat(opacity)
+			putFloat(multR); putFloat(multG); putFloat(multB)
+			putFloat(scrR); putFloat(scrG); putFloat(scrB)
+			if (hasTint) {
+				putFloat(tintR); putFloat(tintG); putFloat(tintB); putFloat(tintA)
+			}
+			putInt(mCount)
+			for (i in 0 until mCount) {
+				putInt(maskMeshIds!![i])
+				putInt(maskTextureIds!![i])
+			}
+		}
+
+		public fun beginGroup(
+			blendMode: Int,
+			alphaMode: Int,
+			flags: Int,
+			opacity: Float,
+			multR: Float,
+			multG: Float,
+			multB: Float,
+			scrR: Float,
+			scrG: Float,
+			scrB: Float,
+			maskMeshIds: IntArray? = null,
+			maskTextureIds: IntArray? = null,
+			maskCount: Int = 0,
+		) {
+			val mCount = if (maskMeshIds != null && maskTextureIds != null) maskCount.coerceAtLeast(0) else 0
+			ensureExtra(12 + mCount * 2)
+			putInt(GPU_CMD_BEGIN_GROUP)
+			putInt(blendMode)
+			putInt(alphaMode)
+			putInt(flags)
+			putFloat(opacity)
+			putFloat(multR); putFloat(multG); putFloat(multB)
+			putFloat(scrR); putFloat(scrG); putFloat(scrB)
+			putInt(mCount)
+			for (i in 0 until mCount) {
+				putInt(maskMeshIds!![i])
+				putInt(maskTextureIds!![i])
+			}
+		}
+
+		public fun endGroup() {
+			ensureExtra(1)
+			putInt(GPU_CMD_END_GROUP)
+		}
+
+		public fun lineBatch(argb: Int, width: Float, segments: FloatArray) {
+			val segCount = segments.size / 4
+			if (segCount <= 0) return
+			val floats = segCount * 4
+			ensureExtra(4 + floats)
+			putInt(GPU_CMD_LINE_BATCH)
+			putInt(argb)
+			putFloat(width)
+			putInt(segCount)
+			putFloats(segments, floats)
+		}
+
+		public fun pointBatch(fillArgb: Int, strokeArgb: Int, radius: Float, ring: Float, centers: FloatArray) {
+			val ptCount = centers.size / 2
+			if (ptCount <= 0) return
+			val floats = ptCount * 2
+			ensureExtra(6 + floats)
+			putInt(GPU_CMD_POINT_BATCH)
+			putInt(fillArgb)
+			putInt(strokeArgb)
+			putFloat(radius)
+			putFloat(ring)
+			putInt(ptCount)
+			putFloats(centers, floats)
+		}
+
+		public fun polylineBatch(argb: Int, width: Float, closed: Boolean, points: FloatArray) {
+			val ptCount = points.size / 2
+			if (ptCount < 2) return
+			val floats = ptCount * 2
+			ensureExtra(5 + floats)
+			putInt(GPU_CMD_POLYLINE_BATCH)
+			putInt(argb)
+			putFloat(width)
+			putInt(if (closed) 1 else 0)
+			putInt(ptCount)
+			putFloats(points, floats)
+		}
+
+		public fun fillBatch(argb: Int, contours: List<FloatArray>) {
+			var validContours = 0
+			var totalWords = 3
+			for (c in contours) {
+				val v = c.size / 2
+				if (v >= 3) {
+					validContours++
+					totalWords += 1 + v * 2
+				}
+			}
+			if (validContours == 0) return
+			ensureExtra(totalWords)
+			putInt(GPU_CMD_FILL_BATCH)
+			putInt(argb)
+			putInt(validContours)
+			for (c in contours) {
+				val v = c.size / 2
+				if (v >= 3) {
+					putInt(v)
+					putFloats(c, v * 2)
+				}
+			}
+		}
+
+		public fun textureQuad(
+			textureId: Int,
+			nearest: Boolean,
+			alpha: Float,
+			c0x: Float, c0y: Float,
+			c1x: Float, c1y: Float,
+			c2x: Float, c2y: Float,
+			c3x: Float, c3y: Float,
+			u0: Float, v0: Float,
+			u1: Float, v1: Float,
+			clipRects: FloatArray? = null,
+		) {
+			val clipCount = (clipRects?.size ?: 0) / 4
+			val clipFloats = clipCount * 4
+			ensureExtra(21 + clipFloats)
+			putInt(GPU_CMD_TEXTURE_QUAD)
+			putInt(textureId)
+			putInt(if (nearest) GPU_QUAD_NEAREST_MAG else 0)
+			putFloat(alpha)
+			putFloat(c0x); putFloat(c0y)
+			putFloat(c1x); putFloat(c1y)
+			putFloat(c2x); putFloat(c2y)
+			putFloat(c3x); putFloat(c3y)
+			putFloat(u0); putFloat(v0)
+			putFloat(u1); putFloat(v0)
+			putFloat(u0); putFloat(v1)
+			putFloat(u1); putFloat(v1)
+			putInt(clipCount)
+			if (clipCount > 0 && clipRects != null) {
+				putFloats(clipRects, clipFloats)
+			}
+		}
+
+		override fun close() {
+			wordCount = 0
+			runCatching { arena.close() }
+		}
+	}
+
 	public companion object {
 		private val threadScratch = ThreadLocal.withInitial(::ThreadScratch)
 		private val ADDRESS = ValueLayout.ADDRESS
@@ -1356,6 +2061,40 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		public const val GROUP_PASS_THROUGH: Int = 0
 		public const val GROUP_SORTED: Int = 1
 		public const val GROUP_ISOLATED: Int = 2
+
+		public const val GPU_BACKEND_NONE: Int = 0
+		public const val GPU_BACKEND_SOFTWARE: Int = 1
+		public const val GPU_BACKEND_METAL: Int = 2
+		public const val GPU_BACKEND_D3D12: Int = 3
+
+		public const val GPU_PIXEL_BGRA8_PREMUL: Int = 0
+		public const val GPU_PIXEL_RGBA8_PREMUL: Int = 1
+		public const val GPU_PIXEL_RGBA8_STRAIGHT: Int = 2
+		public const val GPU_PIXEL_BGRA8_STRAIGHT: Int = 3
+
+		public const val GPU_FILTER_NEAREST: Int = 0
+		public const val GPU_FILTER_BILINEAR: Int = 1
+		public const val GPU_FILTER_TRILINEAR: Int = 2
+		public const val GPU_FILTER_ANISO_4X: Int = 4
+		public const val GPU_FILTER_ANISO_8X: Int = 8
+		public const val GPU_FILTER_ANISO_16X: Int = 16
+
+		public const val GPU_CMD_DRAW_LEAF: Int = 1
+		public const val GPU_CMD_BEGIN_GROUP: Int = 2
+		public const val GPU_CMD_END_GROUP: Int = 3
+		public const val GPU_CMD_LINE_BATCH: Int = 4
+		public const val GPU_CMD_POINT_BATCH: Int = 5
+		public const val GPU_CMD_POLYLINE_BATCH: Int = 6
+		public const val GPU_CMD_FILL_BATCH: Int = 7
+		public const val GPU_CMD_TEXTURE_QUAD: Int = 8
+
+		public const val GPU_LEAF_INVERT_MASK: Int = 1
+		public const val GPU_LEAF_CULL_BACKFACES: Int = 2
+		public const val GPU_LEAF_NEAREST_MAG: Int = 4
+		public const val GPU_LEAF_HAS_TINT: Int = 8
+
+		public const val GPU_GROUP_INVERT_MASK: Int = 1
+		public const val GPU_QUAD_NEAREST_MAG: Int = 1
 
 		/** The render command closing an isolated group ([Rig.renderCommands]). */
 		public const val END_GROUP: Int = -1
