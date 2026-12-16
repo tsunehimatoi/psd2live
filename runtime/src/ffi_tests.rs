@@ -647,3 +647,70 @@ fn a_host_allocator_comes_too_late_once_the_runtime_has_allocated() {
     assert!(!unsafe { p2l_set_allocator(Some(allocate), Some(free), ptr::null_mut()) });
     assert!(!unsafe { p2l_set_allocator(None, None, ptr::null_mut()) });
 }
+
+#[test]
+fn load_file_accepts_p2lrt_files_regardless_of_host_feature() {
+    let bytes = crate::format_tests::sample_v2_bytes();
+    let dir = std::env::temp_dir().join(format!("p2l_file_test_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let file = dir.join("character.p2lrt");
+    std::fs::write(&file, &bytes).unwrap();
+    let c_path = CString::new(file.to_str().unwrap()).unwrap();
+    let mut err = [0 as c_char; 256];
+    unsafe {
+        let model = p2l_model_load_file(c_path.as_ptr(), 0, err.as_mut_ptr(), err.len());
+        assert!(!model.is_null(), "err: {}", CStr::from_ptr(err.as_ptr()).to_string_lossy());
+        let rig = p2l_rig_create(model, err.as_mut_ptr(), err.len());
+        assert!(!rig.is_null());
+        assert_eq!(p2l_model_kind(rig), MODEL_P2LRT);
+        assert!(p2l_mesh_count(rig) > 0);
+        p2l_rig_free(rig);
+        p2l_model_free(model);
+
+        let direct = p2l_rig_load_file(c_path.as_ptr(), 0, err.as_mut_ptr(), err.len());
+        assert!(!direct.is_null());
+        assert_eq!(p2l_model_kind(direct), MODEL_P2LRT);
+        p2l_rig_free(direct);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn many_key_axes_binary_search_and_active_corner_pruning_match_exact_interpolation() {
+    // 12 keys (> 8 binary-search threshold) along axis 0, plus a 2nd axis pinned on a key.
+    let keys0: Vec<f32> = (0..12).map(|i| i as f32 * 10.0).collect();
+    let keys1 = vec![-1.0f32, 0.0, 1.0];
+    let mut cells = Vec::new();
+    for (i0, &k0) in keys0.iter().enumerate() {
+        for (i1, &k1) in keys1.iter().enumerate() {
+            cells.push((vec![i0 as u16, i1 as u16], vec![k0 + k1 * 5.0, k0 * 0.5 - k1]));
+        }
+    }
+    let grid = Grid::new(
+        vec![
+            Axis { parameter: 0, keys: keys0 },
+            Axis { parameter: 1, keys: keys1 },
+        ],
+        cells,
+    )
+    .unwrap();
+    let mut m = mesh("M", None, vec![0.0, 0.0]);
+    m.offsets = Some(grid);
+    let r = rig(
+        vec![
+            parameter("P0", 0.0, 110.0, 0.0),
+            parameter("P1", -1.0, 1.0, 0.0),
+        ],
+        vec![],
+        vec![m],
+    );
+    let mut ev = crate::eval::Evaluator::new();
+    // P0 = 75.0 (halfway between key 70 and 80), P1 = 0.0 (pinned on middle key -> only 1 active axis!)
+    let pose = ev.evaluate(&r, &[75.0, 0.0]);
+    assert!((pose.vertices[0][0] - 75.0).abs() < 1e-4);
+    assert!((pose.vertices[0][1] - 37.5).abs() < 1e-4);
+    // P0 = 80.0004 (within KEY_SNAP of 80.0), P1 = 0.5 (between 0 and 1)
+    let pose2 = ev.evaluate(&r, &[80.0004, 0.5]);
+    assert!((pose2.vertices[0][0] - (80.0 + 2.5)).abs() < 1e-4);
+    assert!((pose2.vertices[0][1] - (40.0 - 0.5)).abs() < 1e-4);
+}

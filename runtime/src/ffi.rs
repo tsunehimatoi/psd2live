@@ -1,21 +1,23 @@
-//! The C ABI. A model holds what one `.p2lrt` file defines, read-only and shared; each rig handle created
-//! from it holds one character's state: parameters, clip player, physics and the last pose. Strings and
-//! arrays returned stay valid until the handle is freed or, for pose data, until the next evaluation.
+//! The C ABI. A model holds what one `.p2lrt` file (or, with `cubism-host`, a Cubism `.moc3` / `.model3.json`
+//! bundle) defines, read-only and shared; each rig handle created from it holds one character's state:
+//! parameters, clip player, physics and the last pose. Strings and arrays returned stay valid until the
+//! handle is freed or, for pose data, until the next evaluation.
 //! Every function tolerates a null handle. A panic never unwinds into the host: the handle fails and acts
 //! as a null one from then on (`p2l_rig_failure`). See `include/p2l_runtime.h`.
 
 use crate::advanced::{Advanced, Affine};
 use crate::behavior::Behaviors;
 use crate::clip::{Effects, Player};
-use crate::eval::{render_commands, render_order, Evaluator};
+use crate::eval::Evaluator;
 use crate::expression::ExpressionPlayer;
-use crate::pose::PosePlayer;
 use crate::physics::Physics;
-use crate::rig::{Child, Composite, GuiLabel, RenderGroup, RenderNode, Rig, TextureKind};
+use crate::pose::PosePlayer;
+use crate::rig::{Child, Composite, CurveTarget, GuiLabel, RenderGroup, RenderNode, Rig, TextureKind};
 use std::any::Any;
 use std::cell::OnceCell;
 use std::ffi::{c_char, CStr, CString};
 use std::panic::{self, AssertUnwindSafe};
+use std::path::Path;
 use std::ptr;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
@@ -23,7 +25,12 @@ use std::sync::Arc;
 /// The ABI version, `p2l_abi_version`: the major changes when a function changes or goes, the minor when
 /// functions are added. Kept equal to `P2L_ABI_VERSION_MAJOR` / `_MINOR` in the header.
 pub const ABI_MAJOR: u32 = 1;
-pub const ABI_MINOR: u32 = 4;
+pub const ABI_MINOR: u32 = 5;
+
+/// `p2l_model_kind` values.
+pub const MODEL_NONE: i32 = 0;
+pub const MODEL_P2LRT: i32 = 1;
+pub const MODEL_CUBISM: i32 = 2;
 
 /// `p2l_update_stages` bits: the layers an update runs, in this order.
 pub const STAGE_CLIPS: u32 = 1;
@@ -70,6 +77,8 @@ struct Group {
 /// What every rig loaded from one file shares, read-only: the rig and the strings and indices handed out about it.
 pub struct Model {
     rig: Rig,
+    #[cfg(feature = "cubism-host")]
+    cubism: Option<crate::cubism::CubismModelData>,
     /// Fitted skinning for each SKIN/EXACT_LINKS combination, initialized by a host's preparation thread.
     skinning: [std::sync::OnceLock<Arc<crate::advanced::PreparedSkinning>>; 4],
     parameter_ids: Vec<CString>,
@@ -79,6 +88,7 @@ pub struct Model {
     clip_ids: Vec<CString>,
     clip_names: Vec<CString>,
     clip_groups: Vec<CString>,
+    clip_sounds: Vec<CString>,
     texture_uris: Vec<CString>,
     bone_ids: Vec<CString>,
     expression_ids: Vec<CString>,
@@ -93,6 +103,7 @@ pub struct Model {
     gui_presets: Vec<CString>,
     meta_keys: Vec<CString>,
     meta_values: Vec<CString>,
+    layout: Vec<(CString, f32)>,
     /// Per clip, the text of each of its events.
     event_values: Vec<Vec<CString>>,
     /// Each embedded PNG page decoded once, on the first render that needs it.
@@ -102,6 +113,7 @@ pub struct Model {
     /// Per part, the part holding it, or -1.
     part_parent: Vec<i32>,
     groups: Vec<Group>,
+    blink_parameters: Vec<usize>,
 }
 
 fn c_string(text: &str) -> CString {
@@ -114,6 +126,31 @@ fn c_strings<'a>(texts: impl Iterator<Item = &'a String>) -> Vec<CString> {
 
 impl Model {
     pub fn new(rig: Rig) -> Model {
+        #[cfg(feature = "cubism-host")]
+        return Self::with_cubism(rig, None);
+        #[cfg(not(feature = "cubism-host"))]
+        return Self::build(rig, Vec::new(), Vec::new());
+    }
+
+    #[cfg(feature = "cubism-host")]
+    pub fn with_cubism(rig: Rig, cubism: Option<crate::cubism::CubismModelData>) -> Model {
+        let clip_sounds = cubism
+            .as_ref()
+            .map(|c| c.clip_sounds.clone())
+            .unwrap_or_default();
+        let layout = cubism
+            .as_ref()
+            .map(|c| c.layout.clone())
+            .unwrap_or_default();
+        let mut model = Self::build(rig, clip_sounds, layout);
+        model.cubism = cubism;
+        model
+    }
+
+    fn build(rig: Rig, mut clip_sounds: Vec<CString>, layout: Vec<(CString, f32)>) -> Model {
+        while clip_sounds.len() < rig.clips.len() {
+            clip_sounds.push(c_string(""));
+        }
         let mut mesh_part = vec![-1; rig.meshes.len()];
         let mut part_parent = vec![-1; rig.parts.len()];
         for (p, part) in rig.parts.iter().enumerate() {
@@ -160,6 +197,8 @@ impl Model {
         let gui = rig.gui.as_ref();
         let gui_nodes = gui.map_or(&[][..], |g| &g.nodes[..]);
         Model {
+            #[cfg(feature = "cubism-host")]
+            cubism: None,
             skinning: std::array::from_fn(|_| std::sync::OnceLock::new()),
             parameter_ids: c_strings(rig.parameters.iter().map(|p| &p.id)),
             parameter_names: c_strings(rig.parameters.iter().map(|p| &p.name)),
@@ -168,6 +207,7 @@ impl Model {
             clip_ids: c_strings(rig.clips.iter().map(|c| &c.id)),
             clip_names: c_strings(rig.clips.iter().map(|c| &c.name)),
             clip_groups: c_strings(rig.clips.iter().map(|c| &c.group)),
+            clip_sounds,
             texture_uris: c_strings(rig.textures.iter().map(|t| &t.uri)),
             bone_ids: c_strings(rig.extensions.bones.iter().map(|(_, id)| id)),
             expression_ids: c_strings(rig.expressions.iter().map(|e| &e.id)),
@@ -182,8 +222,15 @@ impl Model {
             gui_presets: gui_nodes.iter().map(|n| c_string(if let GuiLabel::Preset(p) = &n.label { p } else { "" })).collect(),
             meta_keys: c_strings(rig.meta.iter().map(|(k, _)| k)),
             meta_values: c_strings(rig.meta.iter().map(|(_, v)| v)),
+            layout,
             event_values: rig.clips.iter().map(|c| c_strings(c.extras.events.iter().map(|(_, v)| v))).collect(),
             decoded: rig.textures.iter().map(|_| std::sync::OnceLock::new()).collect(),
+            blink_parameters: rig
+                .roles
+                .iter()
+                .filter(|r| r.role == "EyeBlink")
+                .flat_map(|r| r.parameters.iter().copied())
+                .collect(),
             mesh_part,
             part_parent,
             groups,
@@ -231,6 +278,8 @@ type Colors = ([f32; 3], [f32; 3]);
 
 pub struct Handle {
     model: Arc<Model>,
+    #[cfg(feature = "cubism-host")]
+    cubism: Option<crate::cubism::CubismInstance>,
     evaluator: Evaluator,
     /// Clip layers, applied in order; layer 0 is the one p2l_play drives.
     layers: Vec<Layer>,
@@ -242,6 +291,7 @@ pub struct Handle {
     /// Colors the host puts in place of a mesh's, or of every mesh under a part.
     mesh_colors: Vec<Option<Colors>>,
     part_colors: Vec<Option<Colors>>,
+    color_override_count: usize,
     /// Textures the host gave pages in place of the file's, for the software renderer.
     textures: Vec<Option<crate::png::Image>>,
     /// What each mesh showed at the evaluation before the last, and what changed since.
@@ -293,8 +343,21 @@ impl Handle {
         if instance > 0 {
             behaviors.seed(instance.wrapping_mul(0x9e37_79b9) ^ 0x2545_f491);
         }
+        #[cfg(feature = "cubism-host")]
+        let cubism = model
+            .cubism
+            .as_ref()
+            .map(|c| c.create_instance().unwrap_or_else(|e| panic!("{e}")));
+        #[allow(unused_mut)]
+        let mut physics = Physics::new(rig);
+        #[cfg(feature = "cubism-host")]
+        if let Some(c) = &model.cubism {
+            physics.wind = c.initial_wind;
+        }
         let mut handle = Handle {
-            physics: Physics::new(rig),
+            #[cfg(feature = "cubism-host")]
+            cubism,
+            physics,
             poses: PosePlayer::new(rig),
             overrides: vec![(0.0, 0.0); rig.parameters.len()],
             expressions: ExpressionPlayer::new(),
@@ -307,6 +370,7 @@ impl Handle {
             clip_opacity: 1.0,
             mesh_colors: vec![None; rig.meshes.len()],
             part_colors: vec![None; rig.parts.len()],
+            color_override_count: 0,
             textures: vec![None; rig.textures.len()],
             shown: Shown::default(),
             changes: Vec::new(),
@@ -333,11 +397,64 @@ impl Handle {
 /// Load flag: check the CRC of every chunk that carries one.
 pub const LOAD_VERIFY_CRC: u32 = 1;
 
+fn read_unified_bytes(data: &[u8], verify_crc: bool) -> Result<Arc<Model>, String> {
+    if data.len() >= 8 && &data[..8] == b"P2LRT\0\0\0" {
+        return Rig::read_with(data, verify_crc)
+            .map(|rig| Arc::new(Model::new(rig)))
+            .map_err(|e| e.0);
+    }
+    #[cfg(feature = "cubism-host")]
+    if crate::cubism::is_cubism_bytes(data) {
+        return crate::cubism::load_bytes(data, verify_crc)
+            .map(|(rig, cubism)| Arc::new(Model::with_cubism(rig, cubism)));
+    }
+    #[cfg(not(feature = "cubism-host"))]
+    if data.starts_with(b"MOC3") || data.starts_with(b"QDPREVIEW") || data.starts_with(b"PK\x03\x04") {
+        return Err("This p2lrt binary was built without cubism-host (default .p2lrt-only build); rebuild with --features cubism-host to load Cubism models".to_string());
+    }
+    Rig::read_with(data, verify_crc)
+        .map(|rig| Arc::new(Model::new(rig)))
+        .map_err(|e| e.0)
+}
+
+fn read_unified_file(path: &Path, verify_crc: bool) -> Result<Arc<Model>, String> {
+    if path.is_file() {
+        let mut header = [0u8; 8];
+        if let Ok(mut file) = std::fs::File::open(path) {
+            use std::io::Read;
+            if file.read_exact(&mut header).is_ok() && &header == b"P2LRT\0\0\0" {
+                let bytes = std::fs::read(path).map_err(|e| format!("Failed to read `{}`: {e}", path.display()))?;
+                return Rig::read_with(&bytes, verify_crc)
+                    .map(|rig| Arc::new(Model::new(rig)))
+                    .map_err(|e| e.0);
+            }
+        }
+    }
+    #[cfg(feature = "cubism-host")]
+    {
+        return crate::cubism::load_file(path, verify_crc)
+            .map(|(rig, cubism)| Arc::new(Model::with_cubism(rig, cubism)));
+    }
+    #[cfg(not(feature = "cubism-host"))]
+    {
+        if !path.is_file() {
+            return Err(format!("`{}` is not a .p2lrt file (this build was compiled without cubism-host)", path.display()));
+        }
+        let bytes = std::fs::read(path).map_err(|e| format!("Failed to read `{}`: {e}", path.display()))?;
+        read_unified_bytes(&bytes, verify_crc)
+    }
+}
+
 /// The model [read] gives; a message when it does not read or panics.
+#[cfg(test)]
 fn read_model(read: impl FnOnce() -> crate::rig::Result<Rig>) -> Result<Arc<Model>, String> {
-    let model = match panic::catch_unwind(AssertUnwindSafe(|| read().map(|rig| Arc::new(Model::new(rig))))) {
+    read_unified_model(|| read().map(|rig| Arc::new(Model::new(rig))).map_err(|e| e.0))
+}
+
+fn read_unified_model(read: impl FnOnce() -> Result<Arc<Model>, String>) -> Result<Arc<Model>, String> {
+    let model = match panic::catch_unwind(AssertUnwindSafe(read)) {
         Ok(Ok(model)) => Ok(model),
-        Ok(Err(e)) => Err(e.0),
+        Ok(Err(e)) => Err(e),
         Err(payload) => Err(format!("The rig could not be read: {}", panic_message(payload.as_ref()))),
     };
     model.inspect_err(|message| crate::host::log(crate::host::ERROR, message))
@@ -366,42 +483,70 @@ struct Shown {
     screen: Vec<crate::rig::Rgb>,
     /// Each mesh's place in the render order, -1 when it does not draw.
     place: Vec<i64>,
+    place_scratch: Vec<i64>,
+}
+
+#[inline]
+fn f32_slice_bits_differ(a: &[f32], b: &[f32]) -> bool {
+    if a.len() != b.len() {
+        return true;
+    }
+    if a.is_empty() {
+        return false;
+    }
+    let byte_len = a.len() * std::mem::size_of::<f32>();
+    let ab = unsafe { std::slice::from_raw_parts(a.as_ptr() as *const u8, byte_len) };
+    let bb = unsafe { std::slice::from_raw_parts(b.as_ptr() as *const u8, byte_len) };
+    ab != bb
 }
 
 /// Sets each mesh's MESH_* bits from the pose against the one shown before (everything changed the first time).
 fn track_changes(h: &mut Handle) {
     let pose = &h.evaluator.pose;
     let n = h.model.rig.meshes.len();
-    let mut place = vec![-1i64; n];
+    let shown = &mut h.shown;
+    shown.place_scratch.clear();
+    shown.place_scratch.resize(n, -1i64);
     for (k, &m) in h.render_order.iter().enumerate() {
-        if let Some(p) = place.get_mut(m as usize) {
+        if let Some(p) = shown.place_scratch.get_mut(m as usize) {
             *p = k as i64;
         }
     }
-    let first = h.shown.place.len() != n;
+    let first = shown.place.len() != n;
+    if first {
+        shown.vertices.resize(n, Vec::new());
+    }
     h.changes.clear();
+    h.changes.reserve(n);
     for m in 0..n {
         let opacity = pose.opacity.get(m).copied().unwrap_or(0.0);
-        let visible = place[m] >= 0 && opacity > 0.0;
+        let place_m = shown.place_scratch[m];
+        let visible = place_m >= 0 && opacity > 0.0;
         let mut bits = if visible { MESH_VISIBLE } else { 0 };
         if first {
             bits |= MESH_VISIBILITY_CHANGED | MESH_OPACITY_CHANGED | MESH_DRAW_ORDER_CHANGED | MESH_RENDER_ORDER_CHANGED | MESH_VERTICES_CHANGED | MESH_COLORS_CHANGED;
+            if let Some(v) = pose.vertices.get(m) {
+                shown.vertices[m].clone_from(v);
+            } else {
+                shown.vertices[m].clear();
+            }
         } else {
-            let was_visible = h.shown.place[m] >= 0 && h.shown.opacity[m] > 0.0;
+            let was_visible = shown.place[m] >= 0 && shown.opacity[m] > 0.0;
             let changed = |bit: u32, differs: bool| if differs { bit } else { 0 };
+            let cur_verts = pose.vertices.get(m).map_or(&[][..], |v| &v[..]);
+            let verts_differ = f32_slice_bits_differ(cur_verts, &shown.vertices[m]);
+            if verts_differ {
+                shown.vertices[m].clear();
+                shown.vertices[m].extend_from_slice(cur_verts);
+            }
             bits |= changed(MESH_VISIBILITY_CHANGED, visible != was_visible)
-                | changed(MESH_OPACITY_CHANGED, opacity.to_bits() != h.shown.opacity[m].to_bits())
-                | changed(MESH_DRAW_ORDER_CHANGED, pose.draw_order.get(m).map(|d| d.to_bits()) != Some(h.shown.draw_order[m].to_bits()))
-                | changed(MESH_RENDER_ORDER_CHANGED, place[m] != h.shown.place[m])
-                | changed(MESH_VERTICES_CHANGED, pose.vertices.get(m).map_or(&[][..], |v| &v[..]) != &h.shown.vertices[m][..])
-                | changed(MESH_COLORS_CHANGED, pose.multiply.get(m) != h.shown.multiply.get(m) || pose.screen.get(m) != h.shown.screen.get(m));
+                | changed(MESH_OPACITY_CHANGED, opacity.to_bits() != shown.opacity[m].to_bits())
+                | changed(MESH_DRAW_ORDER_CHANGED, pose.draw_order.get(m).map(|d| d.to_bits()) != Some(shown.draw_order[m].to_bits()))
+                | changed(MESH_RENDER_ORDER_CHANGED, place_m != shown.place[m])
+                | changed(MESH_VERTICES_CHANGED, verts_differ)
+                | changed(MESH_COLORS_CHANGED, pose.multiply.get(m) != shown.multiply.get(m) || pose.screen.get(m) != shown.screen.get(m));
         }
         h.changes.push(bits);
-    }
-    let shown = &mut h.shown;
-    shown.vertices.resize(n, Vec::new());
-    for (m, v) in pose.vertices.iter().enumerate().take(n) {
-        shown.vertices[m].clone_from(v);
     }
     shown.opacity.clone_from(&pose.opacity);
     shown.opacity.resize(n, 0.0);
@@ -409,13 +554,16 @@ fn track_changes(h: &mut Handle) {
     shown.draw_order.resize(n, 0.0);
     shown.multiply.clone_from(&pose.multiply);
     shown.screen.clone_from(&pose.screen);
-    shown.place = place;
+    std::mem::swap(&mut shown.place, &mut shown.place_scratch);
 }
 
-/// A rig handle on the rig [read] gives; null with a message in [error] when it does not read or panics,
-/// reading or in its first evaluation.
+#[cfg(test)]
 fn open(read: impl FnOnce() -> crate::rig::Result<Rig>, error: *mut c_char, error_capacity: usize) -> *mut Handle {
-    match read_model(read) {
+    open_unified(|| read().map(|rig| Arc::new(Model::new(rig))).map_err(|e| e.0), error, error_capacity)
+}
+
+fn open_unified(read: impl FnOnce() -> Result<Arc<Model>, String>, error: *mut c_char, error_capacity: usize) -> *mut Handle {
+    match read_unified_model(read) {
         Ok(model) => create(model, error, error_capacity),
         Err(message) => {
             write_error(&message, error, error_capacity);
@@ -424,7 +572,68 @@ fn open(read: impl FnOnce() -> crate::rig::Result<Rig>, error: *mut c_char, erro
     }
 }
 
-/// Loads a rig from [len] bytes; on failure returns null and writes a message into [error].
+/// Whether this runtime binary was compiled with the optional Cubism `.moc3` host layer (`--features cubism-host`; `false` by default).
+#[no_mangle]
+pub extern "C" fn p2l_cubism_host_enabled() -> bool {
+    cfg!(feature = "cubism-host")
+}
+
+/// Configures the user-installed `Live2DCubismCore` shared library or SDK root directory.
+#[no_mangle]
+pub unsafe extern "C" fn p2l_set_cubism_core(
+    library_path: *const c_char,
+    error: *mut c_char,
+    error_capacity: usize,
+) -> bool {
+    #[cfg(feature = "cubism-host")]
+    {
+        let path_str = if library_path.is_null() {
+            None
+        } else {
+            let s = CStr::from_ptr(library_path).to_string_lossy();
+            (!s.trim().is_empty()).then(|| s.into_owned())
+        };
+        match panic::catch_unwind(AssertUnwindSafe(|| {
+            crate::cubism::set_core_library(path_str.as_deref().map(Path::new))
+        })) {
+            Ok(Ok(_)) => true,
+            Ok(Err(msg)) => {
+                crate::host::log(crate::host::ERROR, &msg);
+                write_error(&msg, error, error_capacity);
+                false
+            }
+            Err(payload) => {
+                let msg = format!("Failed to load Live2DCubismCore: {}", panic_message(payload.as_ref()));
+                crate::host::log(crate::host::ERROR, &msg);
+                write_error(&msg, error, error_capacity);
+                false
+            }
+        }
+    }
+    #[cfg(not(feature = "cubism-host"))]
+    {
+        let _ = library_path;
+        let msg = "Cubism host layer is not compiled into this p2lrt build (rebuild with --features cubism-host)";
+        write_error(msg, error, error_capacity);
+        false
+    }
+}
+
+/// Returns `csmGetVersion()` of the active `Live2DCubismCore` library, or `0` when unavailable.
+#[no_mangle]
+pub extern "C" fn p2l_cubism_core_version() -> u32 {
+    #[cfg(feature = "cubism-host")]
+    {
+        panic::catch_unwind(crate::cubism::core_version).unwrap_or(0)
+    }
+    #[cfg(not(feature = "cubism-host"))]
+    {
+        0
+    }
+}
+
+/// Loads a rig from [len] bytes (`.p2lrt`, or `.moc3` / `QDPREVIEW` / `.zip` when `cubism-host` is active);
+/// on failure returns null and writes a message into [error].
 #[no_mangle]
 pub unsafe extern "C" fn p2l_rig_load(bytes: *const u8, len: usize, error: *mut c_char, error_capacity: usize) -> *mut Handle {
     p2l_rig_load_ex(bytes, len, 0, error, error_capacity)
@@ -438,7 +647,23 @@ pub unsafe extern "C" fn p2l_rig_load_ex(bytes: *const u8, len: usize, flags: u3
         return ptr::null_mut();
     }
     let data = std::slice::from_raw_parts(bytes, len);
-    open(|| Rig::read_with(data, flags & LOAD_VERIFY_CRC != 0), error, error_capacity)
+    open_unified(|| read_unified_bytes(data, flags & LOAD_VERIFY_CRC != 0), error, error_capacity)
+}
+
+/// Loads a rig from [file_path] (`.p2lrt`, `.model3.json`, `.moc3`, `.zip`, `QDPREVIEW`, or model directory).
+#[no_mangle]
+pub unsafe extern "C" fn p2l_rig_load_file(
+    file_path: *const c_char,
+    flags: u32,
+    error: *mut c_char,
+    error_capacity: usize,
+) -> *mut Handle {
+    if file_path.is_null() {
+        write_error("No file path", error, error_capacity);
+        return ptr::null_mut();
+    }
+    let path_str = CStr::from_ptr(file_path).to_string_lossy().into_owned();
+    open_unified(|| read_unified_file(Path::new(&path_str), flags & LOAD_VERIFY_CRC != 0), error, error_capacity)
 }
 
 /// Loads a model to create rigs from, with [flags] as [p2l_rig_load_ex]; on failure returns null and writes a
@@ -450,7 +675,29 @@ pub unsafe extern "C" fn p2l_model_load(bytes: *const u8, len: usize, flags: u32
         return ptr::null();
     }
     let data = std::slice::from_raw_parts(bytes, len);
-    match read_model(|| Rig::read_with(data, flags & LOAD_VERIFY_CRC != 0)) {
+    match read_unified_model(|| read_unified_bytes(data, flags & LOAD_VERIFY_CRC != 0)) {
+        Ok(model) => Arc::into_raw(model),
+        Err(message) => {
+            write_error(&message, error, error_capacity);
+            ptr::null()
+        }
+    }
+}
+
+/// Loads a model from [file_path] (`.p2lrt`, `.model3.json`, `.moc3`, `.zip`, `QDPREVIEW`, or model directory).
+#[no_mangle]
+pub unsafe extern "C" fn p2l_model_load_file(
+    file_path: *const c_char,
+    flags: u32,
+    error: *mut c_char,
+    error_capacity: usize,
+) -> *const Model {
+    if file_path.is_null() {
+        write_error("No file path", error, error_capacity);
+        return ptr::null();
+    }
+    let path_str = CStr::from_ptr(file_path).to_string_lossy().into_owned();
+    match read_unified_model(|| read_unified_file(Path::new(&path_str), flags & LOAD_VERIFY_CRC != 0)) {
         Ok(model) => Arc::into_raw(model),
         Err(message) => {
             write_error(&message, error, error_capacity);
@@ -524,17 +771,36 @@ pub unsafe extern "C" fn p2l_rig_failure(handle: *const Handle) -> *const c_char
 
 fn evaluate(handle: &mut Handle) {
     let rig = &handle.model.rig;
-    let advanced = if handle.advanced.enabled() != 0 { Some(&mut handle.advanced) } else { None };
-    let pose = handle.evaluator.evaluate_ext(rig, &handle.current, advanced);
-    handle.render_order = render_order(rig, pose);
-    handle.render_commands = render_commands(rig, pose);
-    handle.poses.apply(rig, &mut handle.evaluator.pose);
+    #[cfg(feature = "cubism-host")]
+    let evaluated_by_cubism = if let (Some(c_data), Some(c_inst)) = (&handle.model.cubism, &mut handle.cubism) {
+        c_inst.evaluate(
+            c_data,
+            rig,
+            &handle.current,
+            handle.poses.part_factors(),
+            &mut handle.evaluator.pose,
+            &mut handle.render_order,
+            &mut handle.render_commands,
+        );
+        true
+    } else {
+        false
+    };
+    #[cfg(not(feature = "cubism-host"))]
+    let evaluated_by_cubism = false;
+
+    if !evaluated_by_cubism {
+        let advanced = if handle.advanced.enabled() != 0 { Some(&mut handle.advanced) } else { None };
+        handle.evaluator.evaluate_ext(rig, &handle.current, advanced);
+        handle.evaluator.fill_render_lists(rig, &mut handle.render_commands, &mut handle.render_order);
+        handle.poses.apply(rig, &mut handle.evaluator.pose);
+    }
     let pose = &mut handle.evaluator.pose;
     let opacity = handle.opacity * handle.clip_opacity;
     if opacity != 1.0 {
         pose.opacity.iter_mut().for_each(|o| *o *= opacity);
     }
-    if handle.mesh_colors.iter().chain(&handle.part_colors).any(Option::is_some) {
+    if handle.color_override_count > 0 {
         let model = &handle.model;
         for m in 0..pose.multiply.len() {
             // The mesh's own colors, else those of the nearest part above it that has some.
@@ -554,11 +820,33 @@ fn evaluate(handle: &mut Handle) {
     }
 }
 
+fn active_clips_drive_blink(h: &Handle) -> bool {
+    let rig = &h.model.rig;
+    let blink_params = &h.model.blink_parameters;
+    if blink_params.is_empty() {
+        return false;
+    }
+    for layer in &h.layers {
+        let Some(c_idx) = layer.player.playing() else { continue };
+        if layer.player.finished(rig) || layer.weight <= 0.0 {
+            continue;
+        }
+        let clip = &rig.clips[c_idx];
+        if clip.extras.curves.iter().any(|tc| tc.target == CurveTarget::EyeBlink)
+            || clip.curves.iter().any(|c| blink_params.contains(&c.parameter))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// Runs the layers in [stages] over the host's pose by [dt] seconds, then evaluates.
 fn update(h: &mut Handle, dt: f32, stages: u32) {
     // Every layer starts from the host's pose afresh, so blinks, sways and added expressions never pile up.
     h.current.clone_from(&h.values);
     let rig = &h.model.rig;
+    let mut clip_drives_blink = false;
     if stages & STAGE_CLIPS != 0 {
         h.events.clear();
         let mut effects = Effects::default();
@@ -571,6 +859,7 @@ fn update(h: &mut Handle, dt: f32, stages: u32) {
         }
         h.poses.set_clip_opacities(&effects.part_opacity);
         h.clip_opacity = effects.model_opacity.map_or(1.0, |o| if o.is_finite() { o.clamp(0.0, 1.0) } else { 1.0 });
+        clip_drives_blink = active_clips_drive_blink(h);
     } else {
         // A frame that skips clips must not keep the opacity the previous clip frame applied.
         h.poses.set_clip_opacities(&[]);
@@ -585,7 +874,7 @@ fn update(h: &mut Handle, dt: f32, stages: u32) {
         }
     }
     if stages & STAGE_BEHAVIORS != 0 {
-        h.behaviors.update(rig, dt, &mut h.current);
+        h.behaviors.update_with_clip_blink(rig, dt, &mut h.current, clip_drives_blink);
     }
     if stages & STAGE_POSES != 0 {
         h.poses.update(rig, dt);
@@ -655,6 +944,32 @@ unsafe fn put<T>(out: *mut T, value: T) {
     if !out.is_null() {
         *out = value;
     }
+}
+
+/// `MODEL_P2LRT` (1), `MODEL_CUBISM` (2), or `MODEL_NONE` (0) for a null or failed handle.
+#[no_mangle]
+pub unsafe extern "C" fn p2l_model_kind(handle: *const Handle) -> i32 {
+    with!(handle, MODEL_NONE, |h| {
+        #[cfg(feature = "cubism-host")]
+        if h.model.cubism.is_some() {
+            return MODEL_CUBISM;
+        }
+        let _ = h;
+        MODEL_P2LRT
+    })
+}
+
+/// The `.moc3` format version (1..6) for a Cubism model, or 0 for a `.p2lrt` rig.
+#[no_mangle]
+pub unsafe extern "C" fn p2l_moc_version(handle: *const Handle) -> u32 {
+    with!(handle, 0, |h| {
+        #[cfg(feature = "cubism-host")]
+        if let Some(c) = &h.model.cubism {
+            return c.moc_version;
+        }
+        let _ = h;
+        0
+    })
 }
 
 #[no_mangle]
@@ -875,6 +1190,30 @@ pub unsafe extern "C" fn p2l_update_stages(handle: *mut Handle, dt: f32, stages:
     with_mut!(handle, (), |h| update(h, dt, stages))
 }
 
+/// Whether clips, expressions, procedural behaviors, part poses, pendulum physics and live simulations are
+/// all currently at rest (no active motion or un-damped swing).
+#[no_mangle]
+pub unsafe extern "C" fn p2l_settled(handle: *const Handle) -> bool {
+    with!(handle, true, |h| {
+        let rig = &h.model.rig;
+        let clips_done = h.layers.iter().all(|l| l.player.finished(rig));
+        if !clips_done {
+            return false;
+        }
+        if !h.behaviors.is_settled() || !h.poses.is_settled(rig) || !h.physics.is_settled() {
+            return false;
+        }
+        if h.advanced.enabled() & crate::advanced::SIM != 0 {
+            return false;
+        }
+        // Check that no mesh changed on the most recent evaluation.
+        let any_changed = h.changes.iter().any(|&bits| {
+            bits & (MESH_VISIBILITY_CHANGED | MESH_OPACITY_CHANGED | MESH_DRAW_ORDER_CHANGED | MESH_RENDER_ORDER_CHANGED | MESH_VERTICES_CHANGED | MESH_COLORS_CHANGED) != 0
+        });
+        !any_changed
+    })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn p2l_physics_reset(handle: *mut Handle) {
     with_mut!(handle, (), |h| {
@@ -922,24 +1261,36 @@ pub unsafe extern "C" fn p2l_opacity(handle: *const Handle) -> f32 {
 /// evaluation; both null gives the mesh its own back. False for no such mesh.
 #[no_mangle]
 pub unsafe extern "C" fn p2l_set_mesh_colors(handle: *mut Handle, index: u32, multiply: *const f32, screen: *const f32) -> bool {
-    with_mut!(handle, false, |h| match h.mesh_colors.get_mut(index as usize) {
-        Some(slot) => {
-            *slot = colors_from(multiply, screen);
-            true
+    with_mut!(handle, false, |h| {
+        let Some(slot) = h.mesh_colors.get_mut(index as usize) else { return false };
+        let was_some = slot.is_some();
+        let next = colors_from(multiply, screen);
+        let is_some = next.is_some();
+        *slot = next;
+        if !was_some && is_some {
+            h.color_override_count += 1;
+        } else if was_some && !is_some {
+            h.color_override_count = h.color_override_count.saturating_sub(1);
         }
-        None => false,
+        true
     })
 }
 
 /// [p2l_set_mesh_colors] for every mesh under the part that has no colors of its own set.
 #[no_mangle]
 pub unsafe extern "C" fn p2l_set_part_colors(handle: *mut Handle, index: u32, multiply: *const f32, screen: *const f32) -> bool {
-    with_mut!(handle, false, |h| match h.part_colors.get_mut(index as usize) {
-        Some(slot) => {
-            *slot = colors_from(multiply, screen);
-            true
+    with_mut!(handle, false, |h| {
+        let Some(slot) = h.part_colors.get_mut(index as usize) else { return false };
+        let was_some = slot.is_some();
+        let next = colors_from(multiply, screen);
+        let is_some = next.is_some();
+        *slot = next;
+        if !was_some && is_some {
+            h.color_override_count += 1;
+        } else if was_some && !is_some {
+            h.color_override_count = h.color_override_count.saturating_sub(1);
         }
-        None => false,
+        true
     })
 }
 
@@ -1040,6 +1391,40 @@ pub unsafe extern "C" fn p2l_clip_name(handle: *const Handle, index: u32) -> *co
 #[no_mangle]
 pub unsafe extern "C" fn p2l_clip_group(handle: *const Handle, index: u32) -> *const c_char {
     with!(handle, ptr::null(), |h| string_at(&h.model.clip_groups, index))
+}
+
+/// The optional sound path of clip [index] from `.model3.json`, empty when none.
+#[no_mangle]
+pub unsafe extern "C" fn p2l_clip_sound(handle: *const Handle, index: u32) -> *const c_char {
+    with!(handle, ptr::null(), |h| string_at(&h.model.clip_sounds, index))
+}
+
+/// How many clips belong to [group] (e.g. `"Idle"`, `"TapBody"`).
+#[no_mangle]
+pub unsafe extern "C" fn p2l_group_clip_count(handle: *const Handle, group: *const c_char) -> u32 {
+    if group.is_null() {
+        return 0;
+    }
+    let g = CStr::from_ptr(group);
+    with!(handle, 0, |h| h.model.clip_groups.iter().filter(|s| s.as_c_str() == g).count() as u32)
+}
+
+/// The clip index of the [entry]-th clip inside [group], or `-1`.
+#[no_mangle]
+pub unsafe extern "C" fn p2l_group_clip(handle: *const Handle, group: *const c_char, entry: u32) -> i32 {
+    if group.is_null() {
+        return -1;
+    }
+    let g = CStr::from_ptr(group);
+    with!(handle, -1, |h| {
+        h.model
+            .clip_groups
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.as_c_str() == g)
+            .nth(entry as usize)
+            .map_or(-1, |(idx, _)| idx as i32)
+    })
 }
 
 /// Clip [index]'s length in seconds, frame rate, whether it loops and its fade times (the 1 second default when
@@ -1399,6 +1784,12 @@ pub unsafe extern "C" fn p2l_part_composite(handle: *const Handle, index: u32, o
     })
 }
 
+/// The part's draw order at the last evaluation; NaN for no such part.
+#[no_mangle]
+pub unsafe extern "C" fn p2l_part_draw_order(handle: *const Handle, index: u32) -> f32 {
+    with!(handle, 0.0, |h| h.evaluator.pose.part_draw_order.get(index as usize).copied().unwrap_or(f32::NAN))
+}
+
 /// The opacity the host gave the part (1 unless set); NaN for no such part.
 #[no_mangle]
 pub unsafe extern "C" fn p2l_part_opacity(handle: *const Handle, index: u32) -> f32 {
@@ -1564,7 +1955,7 @@ pub extern "C" fn p2l_format_support() -> *const c_char {
         .as_ptr()
 }
 
-// --- expressions, hit areas, poses, user data and file information ---
+// --- expressions, hit areas, poses, user data, layout and file information ---
 
 #[no_mangle]
 pub unsafe extern "C" fn p2l_expression_count(handle: *const Handle) -> u32 {
@@ -1664,6 +2055,24 @@ pub unsafe extern "C" fn p2l_pose_shown(handle: *const Handle, group: u32) -> i3
 #[no_mangle]
 pub unsafe extern "C" fn p2l_mesh_user_data(handle: *const Handle, index: u32) -> *const c_char {
     with!(handle, ptr::null(), |h| string_at(&h.model.user_data, index))
+}
+
+/// How many `.model3.json` `Layout` entries the model defines.
+#[no_mangle]
+pub unsafe extern "C" fn p2l_layout_count(handle: *const Handle) -> u32 {
+    with!(handle, 0, |h| h.model.layout.len() as u32)
+}
+
+/// Layout entry [index]: returns the key (e.g. `"Width"`, `"CenterY"`) and writes its value into [value].
+#[no_mangle]
+pub unsafe extern "C" fn p2l_layout(handle: *const Handle, index: u32, value: *mut f32) -> *const c_char {
+    with!(handle, ptr::null(), |h| match h.model.layout.get(index as usize) {
+        Some((k, v)) => {
+            put(value, *v);
+            k.as_ptr()
+        }
+        None => ptr::null(),
+    })
 }
 
 /// How many key-value pairs the file's generator information holds.

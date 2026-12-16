@@ -225,6 +225,25 @@ impl Physics {
         Physics { strands: rig.physics.iter().map(Strand::new).collect(), input_caches: None, caches: Vec::new(), remain: 0.0, wind: (0.0, 0.0) }
     }
 
+    /// Whether every pendulum strand has come to rest (velocities and last step displacements negligible).
+    pub fn is_settled(&self) -> bool {
+        if self.strands.is_empty() {
+            return true;
+        }
+        if self.input_caches.is_none() {
+            return false;
+        }
+        self.strands.iter().all(|strand| {
+            strand.particles.iter().skip(1).all(|p| {
+                let dx = (p.position.x - p.last_position.x).abs();
+                let dy = (p.position.y - p.last_position.y).abs();
+                let vx = p.velocity.x.abs();
+                let vy = p.velocity.y.abs();
+                dx <= 1e-4 && dy <= 1e-4 && vx <= 1e-3 && vy <= 1e-3
+            }) && strand.current.iter().zip(&strand.previous).all(|(a, b)| (a - b).abs() <= 1e-4)
+        })
+    }
+
     /// Puts every strand at rest under the pose [values] (one per parameter) and writes its outputs into them,
     /// so physics starts from equilibrium instead of swinging into it.
     pub fn stabilize(&mut self, rig: &Rig, values: &mut [f32]) {

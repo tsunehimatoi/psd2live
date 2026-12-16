@@ -63,7 +63,7 @@ impl Parameter {
     /// The value the rig is evaluated at: wrapped into a repeating range, clamped otherwise.
     pub fn normalize(&self, value: f32) -> f32 {
         if !value.is_finite() {
-            return self.default;
+            return if self.default.is_finite() { self.default } else { 0.0 };
         }
         // A repeating range wraps values outside it; both ends stay as they are.
         if self.repeat && self.max > self.min && (value < self.min || value > self.max) {

@@ -24,11 +24,13 @@ plugins {
 group = "io.github.psd2live"
 version = "3.14.1"
 
-// Optional .p2lrt-only Rust runtime build (omits the moc3/Cubism host layer completely):
-//   -Ppsd2live.p2lrtOnly=true  or  PSD2LIVE_P2LRT_ONLY=true
-val p2lrtOnly: Boolean =
-	(findProperty("psd2live.p2lrtOnly")?.toString()?.equals("true", ignoreCase = true) == true) ||
-		(System.getenv("PSD2LIVE_P2LRT_ONLY")?.equals("true", ignoreCase = true) == true)
+// Clean-room moc3/Cubism host layer in PSD2Live's embedded p2l_runtime (enabled by default so desktop users
+// can one-click install their own downloaded official SDK without compiling anything; pass
+// -Ppsd2live.cubismHost=false or PSD2LIVE_CUBISM_HOST=false to omit it when manually building from source):
+val cubismHost: Boolean =
+	findProperty("psd2live.cubismHost")?.toString()?.let { !it.equals("false", ignoreCase = true) }
+		?: System.getenv("PSD2LIVE_CUBISM_HOST")?.let { !it.equals("false", ignoreCase = true) }
+		?: true
 
 // An ffmpeg shipped with the app for video and animated image export, opt-in: the directory
 // (ffmpeg executable plus its license) is copied to the app's resources/ffmpeg/. Enable with:
@@ -474,9 +476,9 @@ val buildRuntime = tasks.register<Exec>("buildRuntime") {
 		true
 	}
 	workingDir = runtimeDir
-	inputs.property("p2lrtOnly", p2lrtOnly)
-	if (p2lrtOnly) {
-		commandLine("cargo", "build", "--release", "--lib", "--no-default-features", "--features", "p2lrt-only")
+	inputs.property("cubismHost", cubismHost)
+	if (cubismHost) {
+		commandLine("cargo", "build", "--release", "--lib", "--features", "cubism-host")
 	} else {
 		commandLine("cargo", "build", "--release", "--lib")
 	}
@@ -536,7 +538,7 @@ val fetchPrebuiltRuntime = tasks.register("fetchPrebuiltRuntime") {
 	val libFile = runtimeLibrary
 	val stampFile = runtimeStamp
 	onlyIf {
-		if (prebuiltOptOut || p2lrtOnly || os != "linux") return@onlyIf false
+		if (prebuiltOptOut || !cubismHost || os != "linux") return@onlyIf false
 		val cargoOk = runCatching { ProcessBuilder("cargo", "--version").start().waitFor() == 0 }.getOrDefault(false)
 		if (!cargoOk) return@onlyIf true
 		val have = runCatching {

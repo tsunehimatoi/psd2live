@@ -471,3 +471,7 @@ fn physics_version_2_carries_vertical_travel() {
     v3.last_mut().unwrap().version = 3;
     assert!(error(&v3).contains("PHYS"));
 }
+
+pub(crate) fn sample_v2_bytes() -> Vec<u8> {
+    file(&core())
+}

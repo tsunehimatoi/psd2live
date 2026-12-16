@@ -26,6 +26,8 @@ pub struct PosePlayer {
     host: Vec<f32>,
     /// The opacity clips set each part to, 1 for parts no clip sets.
     clip: Vec<f32>,
+    /// Per part, `opacity * host * clip`.
+    part_factors: Vec<f32>,
     /// Per mesh, the product of its ancestor parts' pose opacities.
     factor: Vec<f32>,
     /// Per mesh, the parts above it.
@@ -61,8 +63,13 @@ impl PosePlayer {
             })
             .collect();
         let mut player = PosePlayer {
-            shown: vec![0; rig.poses.len()], opacity: vec![1.0; rig.parts.len()], host: vec![1.0; rig.parts.len()], clip: vec![1.0; rig.parts.len()],
-            factor: vec![1.0; rig.meshes.len()], ancestors,
+            shown: vec![0; rig.poses.len()],
+            opacity: vec![1.0; rig.parts.len()],
+            host: vec![1.0; rig.parts.len()],
+            clip: vec![1.0; rig.parts.len()],
+            part_factors: vec![1.0; rig.parts.len()],
+            factor: vec![1.0; rig.meshes.len()],
+            ancestors,
         };
         for group in &rig.poses {
             for (k, (part, links)) in group.entries.iter().enumerate() {
@@ -94,6 +101,25 @@ impl PosePlayer {
 
     pub fn part_opacity(&self, part: usize) -> f32 {
         self.opacity.get(part).copied().unwrap_or(1.0)
+    }
+
+    /// Combined `pose * host * clip` factor for each part (passed directly to `Live2DCubismCore` part opacities).
+    pub fn part_factors(&self) -> &[f32] {
+        &self.part_factors
+    }
+
+    /// Whether all pose cross-fades have completed.
+    pub fn is_settled(&self, rig: &Rig) -> bool {
+        for (g, group) in rig.poses.iter().enumerate() {
+            let shown = self.shown[g];
+            for (k, (part, _)) in group.entries.iter().enumerate() {
+                let target = if k == shown { 1.0 } else { 0.0 };
+                if (self.opacity[*part] - target).abs() > 1e-4 {
+                    return false;
+                }
+            }
+        }
+        true
     }
 
     /// The opacity the host gave [part], 1 unless it set one.
@@ -155,8 +181,11 @@ impl PosePlayer {
     }
 
     fn refresh(&mut self) {
+        for p in 0..self.part_factors.len() {
+            self.part_factors[p] = self.opacity[p] * self.host[p] * self.clip[p];
+        }
         for (m, chain) in self.ancestors.iter().enumerate() {
-            self.factor[m] = chain.iter().map(|p| self.opacity[*p] * self.host[*p] * self.clip[*p]).product();
+            self.factor[m] = chain.iter().map(|&p| self.part_factors[p]).product();
         }
     }
 

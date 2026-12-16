@@ -12,6 +12,7 @@ runs:
     - shell: bash
       run: |
         cargo test --locked --release --manifest-path runtime/Cargo.toml
-        cargo build --locked --release --lib --manifest-path runtime/Cargo.toml
+        cargo test --locked --release --manifest-path runtime/Cargo.toml --features cubism-host
+        cargo build --locked --release --lib --manifest-path runtime/Cargo.toml --features cubism-host
         cargo test --locked --release --manifest-path plugins/native-core/Cargo.toml
         cargo build --locked --release --manifest-path plugins/native-core/Cargo.toml

@@ -1,5 +1,7 @@
 /*
- * PSD2Live runtime: plays .p2lrt rigs compiled by PSD2Live. MIT License.
+ * PSD2Live runtime: plays .p2lrt rigs compiled by PSD2Live (and, when built with cubism-host and given a
+ * user-installed Live2DCubismCore library, Cubism .moc3 / .model3.json / .zip / QDPREVIEW models) through one
+ * unified C ABI. MIT License.
  *
  * One handle per loaded rig holds its parameters, clip player and physics. Set parameter values, call
  * p2l_update (clips, physics, deformation) or p2l_evaluate (deformation only), then read each mesh's
@@ -9,7 +11,8 @@
  * pointers, -1 for indices and modes, NaN for values and false for the functions that report success.
  *
  * Several rigs of one character share its file through a model: p2l_model_load once, p2l_rig_create per
- * character. p2l_rig_load is the two in one.
+ * character. p2l_rig_load is the two in one. Both functions auto-detect .p2lrt, .moc3, QDPREVIEW and .zip
+ * payloads; p2l_model_load_file and p2l_rig_load_file also accept .model3.json files and model directories.
  *
  * Threads: a model is read-only and may be shared by rigs on any threads. A rig must not be used from two
  * threads at once, reads included (p2l_bone_transform, for one, updates the rig); different rigs may run on
@@ -64,9 +67,11 @@ extern "C" {
  * host layer, parts and isolated groups, alpha blending and what the file says about parameters, clips and the
  * parameter panel. 1.2 adds clip layers with priorities, clip events, several expressions at once, the rig's
  * opacity, color overrides, physics wind and stabilization, behavior settings and lip sync from audio. 1.3 adds the
- * software renderer, p2l_render. 1.4 adds what changed per mesh, a log and a host allocator. */
+ * software renderer, p2l_render. 1.4 adds what changed per mesh, a log and a host allocator. 1.5 adds the unified
+ * Cubism .moc3 / .model3.json host layer (optional at build time), file/directory loaders, layout, clip sounds and
+ * group queries, and rig settled state. */
 #define P2L_ABI_VERSION_MAJOR 1
-#define P2L_ABI_VERSION_MINOR 4
+#define P2L_ABI_VERSION_MINOR 5
 #define P2L_ABI_VERSION ((P2L_ABI_VERSION_MAJOR << 16) | P2L_ABI_VERSION_MINOR)
 #define P2L_ABI_COMPATIBLE(v) (((v) >> 16) == P2L_ABI_VERSION_MAJOR && ((v) & 0xffffu) >= P2L_ABI_VERSION_MINOR)
 /* The ABI the library implements, major << 16 | minor. */
@@ -88,18 +93,38 @@ typedef void *(*P2lAllocate)(size_t size, size_t align, void *user);
 typedef void (*P2lFree)(void *pointer, size_t size, size_t align, void *user);
 bool p2l_set_allocator(P2lAllocate allocate, P2lFree free, void *user);
 
-/* Loads [len] bytes of a .p2lrt file (version 1 or 2); on failure returns NULL and writes a message into [error]. */
+/* Whether this binary was compiled with the optional Cubism .moc3 host layer (--features cubism-host; false by default). */
+bool p2l_cubism_host_enabled(void);
+/* Configures the user-downloaded Live2DCubismCore library from [library_path] (a shared library file, an extracted
+ * CubismSdkForNative folder, or NULL/empty to auto-discover from CUBISM_SDK_ROOT or ~/.psd2live/cubism). */
+bool p2l_set_cubism_core(const char *library_path, char *error, size_t error_capacity);
+/* The loaded Live2DCubismCore csmGetVersion() word (major << 24 | minor << 16 | patch), or 0 when unavailable. */
+uint32_t p2l_cubism_core_version(void);
+
+/* Loads [len] bytes of a .p2lrt file (version 1 or 2) or, when cubism-host is enabled, a .moc3, QDPREVIEW or .zip
+ * bundle (auto-detected); on failure returns NULL and writes a message into [error]. */
 P2lRig *p2l_rig_load(const uint8_t *bytes, size_t len, char *error, size_t error_capacity);
 /* p2l_rig_load with flags: P2L_LOAD_VERIFY_CRC checks every chunk that carries a CRC. */
 #define P2L_LOAD_VERIFY_CRC 1u
 P2lRig *p2l_rig_load_ex(const uint8_t *bytes, size_t len, uint32_t flags, char *error, size_t error_capacity);
+/* Loads a .p2lrt, .model3.json, .moc3, .zip, QDPREVIEW file or model directory from [file_path]. */
+P2lRig *p2l_rig_load_file(const char *file_path, uint32_t flags, char *error, size_t error_capacity);
 /* A model to create rigs from, read as p2l_rig_load_ex reads; NULL with a message in [error] on failure. */
 P2lModel *p2l_model_load(const uint8_t *bytes, size_t len, uint32_t flags, char *error, size_t error_capacity);
+/* A model loaded from [file_path] (.p2lrt, .model3.json, .moc3, .zip, QDPREVIEW or directory). */
+P2lModel *p2l_model_load_file(const char *file_path, uint32_t flags, char *error, size_t error_capacity);
 /* Lets go of the model; the rigs created from it keep it until they are freed. */
 void p2l_model_free(P2lModel *model);
 /* A rig on [model] at its defaults, sharing the model with every rig created from it; NULL with a message in
  * [error] when its first evaluation fails. */
 P2lRig *p2l_rig_create(const P2lModel *model, char *error, size_t error_capacity);
+/* The underlying format of [rig]: P2L_MODEL_P2LRT (1), P2L_MODEL_CUBISM (2), or P2L_MODEL_NONE (0) for NULL/failed. */
+#define P2L_MODEL_NONE 0
+#define P2L_MODEL_P2LRT 1
+#define P2L_MODEL_CUBISM 2
+int32_t p2l_model_kind(const P2lRig *rig);
+/* The Cubism .moc3 format version (1..6) for a Cubism model, or 0 for a .p2lrt rig. */
+uint32_t p2l_moc_version(const P2lRig *rig);
 /* The versions and chunks this runtime reads, e.g. "1,2 STRS/1 CANV/1 ...": major versions, then tag/newest version. */
 const char *p2l_format_support(void);
 void p2l_rig_free(P2lRig *rig);
@@ -161,6 +186,8 @@ void p2l_update(P2lRig *rig, float dt);
 #define P2L_STAGE_SIM 32u
 #define P2L_STAGE_ALL 63u
 void p2l_update_stages(P2lRig *rig, float dt, uint32_t stages);
+/* Whether clips, expressions, gaze, poses, pendulum physics and live simulations are all currently at rest. */
+bool p2l_settled(const P2lRig *rig);
 void p2l_physics_reset(P2lRig *rig);
 /* Wind on every pendulum besides gravity, in physics units (x right, y down), as Cubism's physics wind. */
 void p2l_physics_wind(P2lRig *rig, float x, float y);
@@ -204,6 +231,11 @@ const char *p2l_clip_id(const P2lRig *rig, uint32_t index);
 const char *p2l_clip_name(const P2lRig *rig, uint32_t index);
 /* The group a clip belongs to, such as "Idle"; empty when none. */
 const char *p2l_clip_group(const P2lRig *rig, uint32_t index);
+/* The optional sound file path referenced by a clip in .model3.json; empty when none. */
+const char *p2l_clip_sound(const P2lRig *rig, uint32_t index);
+/* How many clips belong to [group] (e.g. "Idle", "TapBody"), and the clip index of [entry] within [group] (-1 if none). */
+uint32_t p2l_group_clip_count(const P2lRig *rig, const char *group);
+int32_t p2l_group_clip(const P2lRig *rig, const char *group, uint32_t entry);
 /* Length in seconds, frame rate, whether it loops, and its fade times (1 second when the file names none). */
 bool p2l_clip_info(const P2lRig *rig, uint32_t index, float *duration, float *fps, bool *looping, float *fade_in,
                    float *fade_out);
@@ -311,6 +343,8 @@ int32_t p2l_part_group(const P2lRig *rig, uint32_t index, int32_t *blend, int32_
 uint32_t p2l_part_masks(const P2lRig *rig, uint32_t index, uint32_t *out, uint32_t capacity);
 /* The opacity and the multiply and screen colors (three floats each) of the group at the last evaluation. */
 bool p2l_part_composite(const P2lRig *rig, uint32_t index, float *opacity, float *multiply, float *screen);
+/* The part's draw order at the last evaluation; NaN for no such part. */
+float p2l_part_draw_order(const P2lRig *rig, uint32_t index);
 /* An opacity the host gives the part, 0..1 (1 until set), multiplying every mesh under it on top of part poses. */
 float p2l_part_opacity(const P2lRig *rig, uint32_t index);
 bool p2l_set_part_opacity(P2lRig *rig, uint32_t index, float opacity);
@@ -363,6 +397,9 @@ bool p2l_pose_show(P2lRig *rig, uint32_t group, uint32_t entry);
 int32_t p2l_pose_shown(const P2lRig *rig, uint32_t group);
 /* A mesh's user data, empty when it has none. */
 const char *p2l_mesh_user_data(const P2lRig *rig, uint32_t index);
+/* Cubism .model3.json Layout entries (e.g. "Width", "CenterX", "CenterY"); 0 for a rig without layout. */
+uint32_t p2l_layout_count(const P2lRig *rig);
+const char *p2l_layout(const P2lRig *rig, uint32_t index, float *value);
 /* The file's generator information as key-value pairs. */
 uint32_t p2l_meta_count(const P2lRig *rig);
 const char *p2l_meta_key(const P2lRig *rig, uint32_t index);

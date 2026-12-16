@@ -5,7 +5,7 @@ edition = "2021"
 # The oldest rustc the dependencies build with (ruzstd 0.8 needs 1.87). The app build skips the runtime below it.
 rust-version = "1.87"
 license = "MIT"
-description = "Plays .p2lrt rigs compiled by PSD2Live: deformation, physics and clips, with a C ABI."
+description = "Plays .p2lrt rigs compiled by PSD2Live (with an optional cubism-host layer for .moc3 / .model3.json via user-supplied Live2DCubismCore): deformation, physics and clips, with a unified C ABI."
 publish = false
 
 [lib]
@@ -13,13 +13,19 @@ name = "p2l_runtime"
 crate-type = ["rlib", "cdylib", "staticlib"]
 
 [features]
-# The runtime's allocator hands every allocation to a host's functions once p2l_set_allocator sets them. Crates
-# that use the runtime as a Rust library and bring their own allocator turn it off.
+# By default, p2l_runtime compiles as a pure .p2lrt runtime without the Cubism .moc3 host layer.
+# Opt in to the unified .moc3 / .model3.json host layer with `--features cubism-host` (or `--features cubism-sdk`).
 default = ["host-allocator"]
 host-allocator = []
+# Optional: enables auto-detecting and running .moc3 / .model3.json / .zip / QDPREVIEW models via user-provided Live2DCubismCore.
+cubism-host = []
+# Optional: links against a user-downloaded Live2DCubismCore static or shared library at compile time via CUBISM_SDK_ROOT.
+cubism-sdk = ["cubism-host"]
+# Backward-compatible alias for the default pure .p2lrt-only configuration.
+p2lrt-only = ["host-allocator"]
 
 [dependencies]
-# Chunk decompression for .p2lrt 2: zlib (deflate) and zstd, both pure Rust so the WebAssembly build keeps them.
+# Chunk decompression for .p2lrt 2 and .zip bundles: zlib (deflate) and zstd, both pure Rust so WebAssembly builds keep them.
 miniz_oxide = "0.8"
 ruzstd = "0.8"
 

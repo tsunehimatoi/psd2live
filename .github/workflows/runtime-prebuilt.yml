@@ -10,6 +10,7 @@ on:
     branches: [master, main]
     paths:
       - "runtime/src/**"
+      - "runtime/build.rs"
       - "runtime/Cargo.toml"
       - "runtime/Cargo.lock"
   workflow_dispatch:
@@ -84,7 +85,8 @@ jobs:
         working-directory: runtime
         run: |
           cargo test --release
-          cargo build --release --lib
+          cargo test --release --features cubism-host
+          cargo build --release --lib --features cubism-host
           NAME="${{ steps.asset.outputs.name }}"
           cp target/release/libp2l_runtime.so "$NAME"
           sha256sum "$NAME" > "$NAME.sha256"

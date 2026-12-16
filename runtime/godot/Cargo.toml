@@ -3,11 +3,16 @@ name = "p2l-godot"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "P2LCharacter, a Godot 4 node that plays .p2lrt rigs through the PSD2Live runtime."
+description = "P2LCharacter, a Godot 4 node that plays .p2lrt rigs (and optional Cubism .moc3 bundles) through the PSD2Live runtime."
 publish = false
 
 [lib]
 crate-type = ["cdylib"]
+
+[features]
+# Manual cargo builds omit the Cubism host layer by default; pass `--features cubism-host` to enable .moc3 loading.
+default = []
+cubism-host = ["p2l-runtime/cubism-host"]
 
 [dependencies]
 # The node lives in Godot's process with Godot's allocator; the runtime's host allocator stays out.

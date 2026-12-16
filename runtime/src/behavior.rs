@@ -10,17 +10,24 @@ pub const LOOK: u32 = 4;
 pub const LIP_SYNC: u32 = 8;
 
 /// A sway on one role: offset and peak as fractions of the range (half range for the angles), and the
-/// cycle in seconds.
+/// cycle in seconds, matching Cubism's standard `CubismBreath` (15/8/10/4 at 0.5 weight on ±30/±10 ranges).
 const SWAYS: [(&str, f32, f32, f32); 5] = [
-    ("AngleX", 0.0, 0.15, 6.5345),
-    ("AngleY", 0.0, 0.08, 3.5345),
-    ("AngleZ", 0.0, 0.10, 5.5345),
-    ("BodyAngleX", 0.0, 0.04, 15.5345),
+    ("AngleX", 0.0, 0.25, 6.5345),
+    ("AngleY", 0.0, 8.0 / 60.0, 3.5345),
+    ("AngleZ", 0.0, 10.0 / 60.0, 5.5345),
+    ("BodyAngleX", 0.0, 0.20, 15.5345),
     ("Breath", 0.5, 0.5, 3.2345),
 ];
 
-/// How far gaze turns each role, as a fraction of the parameter's half range; AngleZ follows x times y.
-const LOOKS: [(&str, f32, f32); 5] = [("AngleX", 1.0, 0.0), ("AngleY", 0.0, 1.0), ("BodyAngleX", 0.33, 0.0), ("EyeBallX", 1.0, 0.0), ("EyeBallY", 0.0, 1.0)];
+/// How far gaze turns each role, as a fraction of the parameter's half range (30 on AngleX/Y, 10 on
+/// BodyAngleX, 1 on EyeBallX/Y, matching Cubism's `LAppModel` look weights); AngleZ follows -x * y.
+const LOOKS: [(&str, f32, f32); 5] = [
+    ("AngleX", 1.0, 0.0),
+    ("AngleY", 0.0, 1.0),
+    ("BodyAngleX", 1.0, 0.0),
+    ("EyeBallX", 1.0, 0.0),
+    ("EyeBallY", 0.0, 1.0),
+];
 
 /// How the behaviors move: blink timing in seconds and how strongly breathing and gaze move the head.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -79,6 +86,23 @@ impl Behaviors {
         }
     }
 
+    /// Whether no continuous behavior is actively moving the pose right now.
+    pub fn is_settled(&self) -> bool {
+        if self.enabled & (BLINK | BREATH) != 0 {
+            return false;
+        }
+        if self.enabled & LOOK != 0 {
+            let dx = (self.target.0 - self.look.0).abs();
+            let dy = (self.target.1 - self.look.1).abs();
+            let vx = self.look_velocity.0.abs();
+            let vy = self.look_velocity.1.abs();
+            if dx > 1e-4 || dy > 1e-4 || vx > 1e-4 || vy > 1e-4 {
+                return false;
+            }
+        }
+        true
+    }
+
     /// When the next blink comes, from now.
     fn next_blink(&mut self) -> f32 {
         let (min, max) = self.settings.blink_interval;
@@ -135,12 +159,18 @@ impl Behaviors {
     }
 
     pub fn update(&mut self, rig: &Rig, dt: f32, values: &mut [f32]) {
+        self.update_with_clip_blink(rig, dt, values, false);
+    }
+
+    /// Advances procedural behaviors, skipping procedural eye-blinking while an active clip already drives
+    /// `EyeBlink` (matching Cubism's `CubismMotionManager` + `CubismEyeBlink` interaction).
+    pub fn update_with_clip_blink(&mut self, rig: &Rig, dt: f32, values: &mut [f32], clip_drives_blink: bool) {
         let dt = if dt.is_finite() { dt.clamp(0.0, 1.0) } else { 0.0 };
         self.time += dt;
         fn roles<'a>(rig: &'a Rig, name: &'a str) -> impl Iterator<Item = usize> + 'a {
             rig.roles.iter().filter(move |r| r.role == name).flat_map(|r| r.parameters.iter().copied())
         }
-        if self.enabled & BLINK != 0 {
+        if self.enabled & BLINK != 0 && !clip_drives_blink {
             let open = self.eyes();
             for p in roles(rig, "EyeBlink") {
                 values[p] *= open;
