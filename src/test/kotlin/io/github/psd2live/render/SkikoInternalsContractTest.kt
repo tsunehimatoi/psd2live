@@ -347,4 +347,36 @@ class SkikoInternalsContractTest {
 			assertEquals((expected ushr 24 and 0xff).toByte(), premulRgba[o + 3])
 		}
 	}
+
+	@Test fun metalAndDirect3D12WindowBackendsDoNotTouchOpenGlOnLifecycleAndDispose() {
+		val contextField = assertNotNull(SkikoInternals.contextHandlerContextField)
+		val layer = SkiaLayer()
+		val redrawer = Any()
+
+		val metalGpu = WindowGpu(layer, redrawer, WindowBackend.MetalBackend(layer, redrawer, Any()), Any(), contextField)
+		assertEquals(WindowBackend.GpuApi.METAL, metalGpu.api)
+		assertFalse(metalGpu.isOpenGl)
+		assertFalse(metalGpu.resources.compatibilityOpenGl)
+		assertEquals("Metal", metalGpu.description)
+		assertEquals(0L, metalGpu.glContext)
+		metalGpu.dispose()
+
+		val d3dGpu = WindowGpu(layer, redrawer, WindowBackend.Direct3D12Backend(layer, redrawer), Any(), contextField)
+		assertEquals(WindowBackend.GpuApi.DIRECT3D12, d3dGpu.api)
+		assertFalse(d3dGpu.isOpenGl)
+		assertFalse(d3dGpu.resources.compatibilityOpenGl)
+		assertEquals("Direct3D 12", d3dGpu.description)
+		assertEquals(0L, d3dGpu.glContext)
+
+		val wrappedD3d = RenderPreviewBridge.wrapResources(d3dGpu.resources)
+		assertFalse(wrappedD3d.compatibilityOpenGl)
+		assertFalse(wrappedD3d.coreProfile)
+		d3dGpu.dispose()
+
+		io.github.psd2live.format.eval.P2lRuntime.load()?.takeIf { it.gpuSupported }?.createSoftwareGpu()?.use { swDev ->
+			val nativeTarget = GpuTarget(coreProfile = false, nativeDevice = swDev)
+			nativeTarget.disposeWithoutContext()
+			nativeTarget.dispose()
+		}
+	}
 }

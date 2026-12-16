@@ -217,4 +217,31 @@ class GraphicsSettingsTest {
 			root.toFile().deleteRecursively()
 		}
 	}
+
+	@Test fun windowsDefaultsToDirect3D12AndOffersOpenGlOnlyOnX64() {
+		val defaults = GraphicsOptions()
+		assertEquals(WindowsGraphicsApi.DIRECT3D, defaults.windowsGraphicsApi)
+		assertEquals(listOf(WindowsGraphicsApi.DIRECT3D), WindowsGraphicsApi.offered(arm64 = true))
+		assertEquals(listOf(WindowsGraphicsApi.DIRECT3D, WindowsGraphicsApi.OPENGL), WindowsGraphicsApi.offered(arm64 = false))
+
+		// Persistence round-trip and restart detection for windowsGraphicsApi
+		val glOptions = defaults.copy(windowsGraphicsApi = WindowsGraphicsApi.OPENGL)
+		assertEquals(glOptions, GraphicsOptions.stored(glOptions.toStored()::get))
+		assertTrue(glOptions.needsRestartFrom(defaults))
+		assertFalse(glOptions.needsRestartFrom(glOptions))
+
+		// Platform skiko.renderApi routing
+		assertEquals("DIRECT3D", GraphicsSettings.resolveSkikoRenderApi(defaults, windows = true, windowsArm64 = false))
+		assertEquals("OPENGL", GraphicsSettings.resolveSkikoRenderApi(glOptions, windows = true, windowsArm64 = false))
+		assertEquals("DIRECT3D", GraphicsSettings.resolveSkikoRenderApi(glOptions, windows = true, windowsArm64 = true))
+		assertNull(GraphicsSettings.resolveSkikoRenderApi(defaults, windows = false, windowsArm64 = false))
+		assertEquals("SOFTWARE", GraphicsSettings.resolveSkikoRenderApi(defaults.copy(renderPath = RenderPath.SOFTWARE), windows = true, windowsArm64 = false))
+		assertEquals("SOFTWARE", GraphicsSettings.resolveSkikoRenderApi(defaults.copy(renderPath = RenderPath.SOFTWARE), windows = false, windowsArm64 = false))
+
+		// Skiko Metal & DirectX GPU priority mapping
+		assertEquals("discrete", GraphicsSettings.skikoGpuPriorityValue(GpuChoice.HighPerformance))
+		assertEquals("integrated", GraphicsSettings.skikoGpuPriorityValue(GpuChoice.PowerSaving))
+		assertNull(GraphicsSettings.skikoGpuPriorityValue(GpuChoice.Auto))
+		assertNull(GraphicsSettings.skikoGpuPriorityValue(GpuChoice.Device("10DE&0002&22222222")))
+	}
 }
