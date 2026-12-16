@@ -99,10 +99,24 @@ object RigHitAreas {
 		}.toMap()
 	}
 
-	/** [areaAt] on [model] evaluated to [geometry]; ([worldX], [worldY]) is a point in world space (canvas x, negated canvas y). */
+	/**
+	 * Depth-ordered [areaAt] on [model] evaluated to [geometry]: tests visible meshes that belong to [areas] from
+	 * topmost to bottommost draw order, so untagged meshes above pass through while higher tagged meshes intercept
+	 * lower ones (matching `p2l_hit_test`). ([worldX], [worldY]) is in world space (canvas x, negated canvas y).
+	 */
 	fun areaAt(areas: List<RigHitArea>, model: PuppetModel, geometry: RigDeformedGeometry, worldX: Float, worldY: Float): RigHitArea? {
 		if (areas.isEmpty()) return null
-		val drawn = drawn(areas, model, geometry)
-		return areaAt(areas, drawn.mapValues { it.value.first }, drawn.mapValues { it.value.second }, drawn.mapValues { 1f }, worldX, worldY)
+		val areaByMesh = HashMap<String, RigHitArea>()
+		for (area in areas) {
+			for (meshId in area.meshes) areaByMesh.putIfAbsent(meshId, area)
+		}
+		val candidates = model.drawables.filter { d ->
+			d.id.raw in areaByMesh && d.isVisible && d.mesh != null && (geometry.opacity[d.id] ?: d.opacity) > 0f
+		}.sortedByDescending { d -> geometry.drawOrder[d.id] ?: d.drawOrder }
+		for (d in candidates) {
+			val points = geometry.worldPositions[d.id] ?: continue
+			if (covers(points, d.mesh!!.indices, worldX, worldY)) return areaByMesh[d.id.raw]
+		}
+		return null
 	}
 }

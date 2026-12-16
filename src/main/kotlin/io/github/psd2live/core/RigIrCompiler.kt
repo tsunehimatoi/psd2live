@@ -130,6 +130,35 @@ internal object RigIrCompiler {
                 expressions = if (meshOnly || !includeExpressions) emptyList() else RuntimeExtras.expressions(config.rigEdits, parameterIds(rig)),
                 hitAreas = RuntimeExtras.hitAreas(puppet, analysis, rig.layerIdByDrawableId),
                 pose = if (meshOnly) null else RuntimeExtras.pose(config.rigEdits, puppet.parts.mapTo(HashSet()) { it.id.raw }),
+                touchPolicies = config.rigEdits.touchPolicies,
+                meshColliders = config.rigEdits.meshColliders.map {
+                    io.github.psd2live.format.model.MeshColliderIR(
+                        it.meshId, it.friction, it.margin, it.mode,
+                        it.extendTop, it.extendBottom, it.extendLeft, it.extendRight,
+                    )
+                },
+                dynamicSurfaces = config.rigEdits.dynamicSurfaces.map {
+                    io.github.psd2live.format.model.DynamicSurfaceIR(it.id, it.meshId, it.tlU, it.tlV, it.trU, it.trV, it.brU, it.brV, it.blU, it.blV)
+                },
+                logicGraph = if (meshOnly) null else config.rigEdits.logicGraph?.takeIf { !it.isEmpty }?.let { edit ->
+                    val machines = edit.machines.map { sm ->
+                        io.github.psd2live.format.model.StateMachineIR(
+                            id = sm.id,
+                            initialState = sm.initialState,
+                            states = sm.states.map { st ->
+                                io.github.psd2live.format.model.SmStateIR(
+                                    id = st.id,
+                                    clip = st.clipId,
+                                    layer = st.layer,
+                                    fadeIn = st.fadeIn,
+                                    onFinish = st.onFinish,
+                                    expression = st.expressionId,
+                                )
+                            },
+                        )
+                    }
+                    io.github.psd2live.core.graph.LogicGraphScript.compile(edit.script, machines).graph.takeIf { !it.isEmpty }
+                },
             ),
             hitAreas = RigHitAreas.toIr(config.rigEdits.hitAreas),
         )

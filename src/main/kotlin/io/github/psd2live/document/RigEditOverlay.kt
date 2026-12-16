@@ -188,6 +188,14 @@ data class RigEditOverlay(
     val pose: ModelPose? = null,
     /** Explicit ordered preset instances; absent on projects that still use the legacy generation settings. */
     val modifierStack: JsonObject? = null,
+    /** Sparse per-mesh touch policy overrides (`0=PASSTHROUGH`, `1=INTERACTIVE`, `2=OCCLUDER`). */
+    val touchPolicies: Map<String, Int> = emptyMap(),
+    /** ArtMeshes enabled as zero-tunneling 2D CCD cloth colliders (`MCOL` chunk). */
+    val meshColliders: List<RigMeshCollider> = emptyList(),
+    /** Embedded dynamic surfaces (phone/monitor video/UI screens, `SURF` chunk). */
+    val dynamicSurfaces: List<RigDynamicSurface> = emptyList(),
+    /** Authored dual-mode C/GLSL expression script & state machines (`GRPH` chunk). */
+    val logicGraph: RigLogicGraphEdit? = null,
 ) {
 	init {
         modifierStack?.let({ RigModifierHooks.validator?.invoke(it) })

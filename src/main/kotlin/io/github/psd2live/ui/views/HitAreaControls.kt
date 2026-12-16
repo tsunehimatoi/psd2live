@@ -67,37 +67,88 @@ internal fun HitAreaInspectorRows(drawable: Drawable, state: PSD2LiveState, view
 			height = 23.dp,
 		)
 	}
-	if (current == null) return
-	// Typed into locally and committed when the field is left or Enter ends the edit, so one rename is one history edit.
-	var name by remember(current.id, current.name) { mutableStateOf(current.name) }
-	InspectorFormRow(label = tr("inspector.hitAreaName")) {
-		CompactTextField(
-			value = name,
-			onValueChange = { name = it },
-			onEditEnd = { viewModel.renameHitArea(current.id, name) },
+	if (current != null) {
+		// Typed into locally and committed when the field is left or Enter ends the edit, so one rename is one history edit.
+		var name by remember(current.id, current.name) { mutableStateOf(current.name) }
+		InspectorFormRow(label = tr("inspector.hitAreaName")) {
+			CompactTextField(
+				value = name,
+				onValueChange = { name = it },
+				onEditEnd = { viewModel.renameHitArea(current.id, name) },
+				enabled = editable,
+				modifier = Modifier.fillMaxWidth(),
+				height = 23.dp,
+			)
+		}
+		var id by remember(current.id) { mutableStateOf(current.id) }
+		InspectorFormRow(label = tr("inspector.hitAreaId")) {
+			CompactTextField(
+				value = id,
+				onValueChange = { id = it },
+				onEditEnd = { viewModel.changeHitAreaId(current.id, id) },
+				enabled = editable,
+				isMono = true,
+				modifier = Modifier.fillMaxWidth(),
+				height = 23.dp,
+			)
+		}
+		// Meshes the area still names that the rig no longer has: export leaves them out and reports them.
+		val missing = present?.let { ids -> current.meshes.filterNot(ids::contains) }.orEmpty()
+		if (missing.isNotEmpty()) InspectorFormRow(label = tr("inspector.hitAreaMissing")) {
+			InspectorHint(missing.joinToString(", "), warning = true)
+		}
+		InspectorHint(tr("hitArea.rule"))
+	}
+	// Touch policy override (PASSTHROUGH / INTERACTIVE / OCCLUDER)
+	val touchPolicies = state.rigEdits.touchPolicies
+	val currentPolicy = touchPolicies[meshId]
+	InspectorFormRow(label = tr("inspector.touchPolicy")) {
+		val policyChoices = listOf<Int?>(null, 0, 1, 2)
+		CompactDropdown(
+			items = policyChoices,
+			selectedItem = currentPolicy,
+			onItemSelected = { viewModel.setMeshTouchPolicy(meshId, it) },
+			itemLabel = { p ->
+				when (p) {
+					null -> tr("touchPolicy.auto")
+					0 -> tr("touchPolicy.passthrough")
+					1 -> tr("touchPolicy.interactive")
+					else -> tr("touchPolicy.occluder")
+				}
+			},
 			enabled = editable,
 			modifier = Modifier.fillMaxWidth(),
 			height = 23.dp,
 		)
 	}
-	var id by remember(current.id) { mutableStateOf(current.id) }
-	InspectorFormRow(label = tr("inspector.hitAreaId")) {
-		CompactTextField(
-			value = id,
-			onValueChange = { id = it },
-			onEditEnd = { viewModel.changeHitAreaId(current.id, id) },
+	// ArtMesh CCD cloth collider & embedded dynamic surface (video/UI stream)
+	val isCollider = state.rigEdits.meshColliders.any { it.meshId == meshId }
+	InspectorFormRow(label = tr("inspector.meshCollider")) {
+		io.github.psd2live.ui.components.CompactCheckbox(
+			checked = isCollider,
+			onCheckedChange = { viewModel.toggleMeshCollider(meshId, it) },
+			label = tr("inspector.meshColliderEnable"),
 			enabled = editable,
-			isMono = true,
+		)
+	}
+	val isSurface = state.rigEdits.dynamicSurfaces.any { it.meshId == meshId }
+	InspectorFormRow(label = tr("inspector.dynamicSurface")) {
+		io.github.psd2live.ui.components.CompactCheckbox(
+			checked = isSurface,
+			onCheckedChange = { viewModel.toggleDynamicSurface(meshId, it) },
+			label = tr("inspector.dynamicSurfaceEnable"),
+			enabled = editable,
+		)
+	}
+	InspectorFormRow(label = tr("logicGraph.page.tab")) {
+		io.github.psd2live.ui.components.CompactButton(
+			text = tr("logicGraph.page.tab"),
+			onClick = { viewModel.openLogicGraph() },
+			enabled = editable,
 			modifier = Modifier.fillMaxWidth(),
 			height = 23.dp,
 		)
 	}
-	// Meshes the area still names that the rig no longer has: export leaves them out and reports them.
-	val missing = present?.let { ids -> current.meshes.filterNot(ids::contains) }.orEmpty()
-	if (missing.isNotEmpty()) InspectorFormRow(label = tr("inspector.hitAreaMissing")) {
-		InspectorHint(missing.joinToString(", "), warning = true)
-	}
-	InspectorHint(tr("hitArea.rule"))
 }
 
 /**

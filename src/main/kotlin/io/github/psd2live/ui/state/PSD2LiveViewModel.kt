@@ -8276,6 +8276,56 @@ class PSD2LiveViewModel : AutoCloseable {
         editHitAreas(listOf(hitAreaOperation(edits.PRESET, kotlinx.serialization.json.JsonObject(emptyMap()))))
     }
 
+    /** Sets or clears [meshId]'s touch policy override (`0=PASSTHROUGH`, `1=INTERACTIVE`, `2=OCCLUDER`, null=auto). */
+    fun setMeshTouchPolicy(meshId: String, policy: Int?) {
+        val current = _state.value.rigEdits.touchPolicies
+        val next = if (policy == null) current - meshId else current + (meshId to policy)
+        if (next == current) return
+        updateState { it.copy(rigEdits = it.rigEdits.copy(touchPolicies = next), projectDirty = true) }
+        editorChanged("Updated touch policy")
+    }
+
+    /** Enables or disables [meshId] as a zero-tunneling 2D CCD ArtMesh collider for live XPBD cloth. */
+    fun toggleMeshCollider(meshId: String, enabled: Boolean, friction: Float = 0.2f, margin: Float = 1.0f) {
+        val current = _state.value.rigEdits.meshColliders
+        val next = if (enabled) {
+            if (current.any { it.meshId == meshId }) current
+            else current + io.github.psd2live.document.RigMeshCollider(meshId, friction, margin)
+        } else {
+            current.filterNot { it.meshId == meshId }
+        }
+        if (next == current) return
+        updateState { it.copy(rigEdits = it.rigEdits.copy(meshColliders = next), projectDirty = true) }
+        editorChanged("Updated mesh collider")
+    }
+
+    /** Marks or unmarks [meshId] as an embedded dynamic surface (live video/screen/UI texture). */
+    fun toggleDynamicSurface(meshId: String, enabled: Boolean) {
+        val current = _state.value.rigEdits.dynamicSurfaces
+        val next = if (enabled) {
+            if (current.any { it.meshId == meshId }) current
+            else current + io.github.psd2live.document.RigDynamicSurface(id = "surface_${current.size + 1}", meshId = meshId)
+        } else {
+            current.filterNot { it.meshId == meshId }
+        }
+        if (next == current) return
+        updateState { it.copy(rigEdits = it.rigEdits.copy(dynamicSurfaces = next), projectDirty = true) }
+        editorChanged("Updated dynamic surface")
+    }
+
+    /** Opens the dockable Blender/UE-style dual-mode Logic Graph & State Machine workspace page. */
+    fun openLogicGraph() {
+        showPage(AppPage.LOGIC_GRAPH, LOGIC_GRAPH_CONTENT)
+    }
+
+    /** Commits the authored dual-mode C/GLSL expression script & state machine graph. */
+    fun updateLogicGraph(edit: io.github.psd2live.document.RigLogicGraphEdit?) {
+        val normalized = edit?.takeIf { !it.isEmpty }
+        if (normalized == _state.value.rigEdits.logicGraph) return
+        updateState { it.copy(rigEdits = it.rigEdits.copy(logicGraph = normalized), projectDirty = true) }
+        editorChanged("Updated logic graph")
+    }
+
     /**
      * A click on the preview at world point ([worldX], [worldY]) of [geometry]: the hit area there, as the runtime tests
      * it, also written to the log so a setup can be checked.

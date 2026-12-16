@@ -50,7 +50,22 @@ internal object SimExport {
 			}
 			val ids = edit.colliders.mapIndexed { k, c ->
 				val id = "${edit.id}#$k"
-				colliders += ColliderIR(id, capsule = c.b != c.a, mesh = c.mesh, vertexA = c.a, vertexB = c.b, radiusA = c.radius, radiusB = c.radiusB, friction = c.friction)
+				colliders += ColliderIR(
+					id = id,
+					capsule = c.isCapsule,
+					mesh = c.mesh,
+					vertexA = c.a,
+					vertexB = c.b,
+					// Canvas space is Y-down while SimCollider offsets are world space (Y-up).
+					ax = c.offsetAX,
+					ay = -c.offsetAY,
+					bx = c.offsetBX,
+					by = -c.offsetBY,
+					radiusA = c.radius,
+					radiusB = c.radiusB,
+					friction = c.friction,
+					mode = c.mode.code,
+				)
 				id
 			}
 			simulations += scene(edit, scene, bake, parameters, physicsGroups, ids)

@@ -207,6 +207,25 @@ internal fun SimulationObstaclesSection(
 			)
 		}
 
+		Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+			FieldLabel(tr("sim.obstacles.mode"), width = 52, tooltip = tr("sim.obstacles.modeTip"))
+			CompactDropdown(
+				items = io.github.psd2live.algorithms.simulation.SimColliderMode.entries,
+				selectedItem = selected.mode,
+				onItemSelected = { nextMode -> updateSelected(selected.copy(mode = nextMode)) },
+				modifier = Modifier.weight(1f),
+				itemLabel = { m ->
+					when (m) {
+						io.github.psd2live.algorithms.simulation.SimColliderMode.EXCLUDE -> tr("sim.obstacles.mode.exclude")
+						io.github.psd2live.algorithms.simulation.SimColliderMode.SIDE_ENVELOPE -> tr("sim.obstacles.mode.sideEnvelope")
+						io.github.psd2live.algorithms.simulation.SimColliderMode.ONE_WAY_FLOOR -> tr("sim.obstacles.mode.oneWayFloor")
+					}
+				},
+				enabled = !busy,
+				height = 20.dp,
+			)
+		}
+
 		Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
 			FieldLabel(tr("sim.obstacles.radiusA"), width = 52)
 			ObstacleDraftNumber(

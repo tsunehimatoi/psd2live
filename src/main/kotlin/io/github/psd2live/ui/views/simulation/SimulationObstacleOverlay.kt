@@ -41,6 +41,8 @@ import io.github.psd2live.ui.theme.ToolColors
 import io.github.psd2live.ui.views.LiveCompositedHole
 
 private val ObstacleBaseColor = Color(0xFFF09D38)
+private val ObstacleEnvelopeColor = Color(0xFF38B6E8)
+private val ObstacleFloorColor = Color(0xFF4CC38A)
 private val ObstacleHaloColor = Color(0xAA000000)
 private val ObstacleCandidateColor = Color(0xFF4CC38A)
 private val ObstacleDashEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 4f), 0f)
@@ -128,10 +130,22 @@ internal fun DrawScope.drawSimulationObstacles(
 	for (capsule in placed) {
 		val isSelected = capsule.index == selected
 		val isHot = lit?.index == capsule.index
+		val modeColor = when (capsule.collider.mode) {
+			io.github.psd2live.algorithms.simulation.SimColliderMode.SIDE_ENVELOPE -> ObstacleEnvelopeColor
+			io.github.psd2live.algorithms.simulation.SimColliderMode.ONE_WAY_FLOOR -> ObstacleFloorColor
+			else -> ObstacleBaseColor
+		}
 		val tone = when {
 			isSelected -> colors.accent
-			isHot -> ObstacleBaseColor
-			else -> ObstacleBaseColor.copy(alpha = 0.85f)
+			isHot -> modeColor
+			else -> modeColor.copy(alpha = 0.85f)
+		}
+		// Dashed anchor tethers when an endpoint extends outside its incomplete bound mesh.
+		if (capsule.isExtendedA) {
+			drawLine(tone.copy(alpha = 0.55f), capsule.screenAnchorA, capsule.screenA, strokeWidth = 1.2f, pathEffect = ObstacleDashEffect)
+		}
+		if (!capsule.isCircle && capsule.isExtendedB) {
+			drawLine(tone.copy(alpha = 0.55f), capsule.screenAnchorB, capsule.screenB, strokeWidth = 1.2f, pathEffect = ObstacleDashEffect)
 		}
 		drawPlacedCapsule(
 			capsule = capsule,

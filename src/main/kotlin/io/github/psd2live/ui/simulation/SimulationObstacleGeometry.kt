@@ -32,15 +32,21 @@ internal object SimulationObstacleGeometry {
 	data class PlacedScreenCapsule(
 		val index: Int,
 		val collider: SimCollider,
+		val anchorWorldA: Offset,
+		val anchorWorldB: Offset,
 		val worldA: Offset,
 		val worldB: Offset,
+		val screenAnchorA: Offset,
+		val screenAnchorB: Offset,
 		val screenA: Offset,
 		val screenB: Offset,
 		val screenRadiusA: Float,
 		val screenRadiusB: Float,
 	) {
 		val isCircle: Boolean
-			get() = collider.a == collider.b || hypot(worldB.x - worldA.x, worldB.y - worldA.y) <= 1e-3f
+			get() = !collider.isCapsule || hypot(worldB.x - worldA.x, worldB.y - worldA.y) <= 1e-3f
+		val isExtendedA: Boolean get() = collider.offsetAX != 0f || collider.offsetAY != 0f
+		val isExtendedB: Boolean get() = collider.offsetBX != 0f || collider.offsetBY != 0f
 	}
 
 	/** Exact outer boundary of a tapered capsule (two circles connected by common outer tangents). */
@@ -77,19 +83,34 @@ internal object SimulationObstacleGeometry {
 	fun roundRadius(radius: Float): Float =
 		(round(radius.coerceIn(MIN_RADIUS, MAX_RADIUS) * 2f) / 2f).coerceIn(MIN_RADIUS, MAX_RADIUS)
 
-	/** Projects [collider] using [geometry]'s evaluated world positions; null if its mesh or vertices are absent. */
-	fun place(index: Int, collider: SimCollider, geometry: RigDeformedGeometry, viewport: CanvasViewport): PlacedScreenCapsule? {
+	/** Projects [collider] using [geometry]'s evaluated world positions (including extended offsets); null if absent. */
+	fun place(index: Int, collider: SimCollider, geometry: RigDeformedGeometry, viewport: CanvasViewport, restPositions: FloatArray? = null): PlacedScreenCapsule? {
 		val positions = geometry.worldPositions[DrawableId(collider.mesh)] ?: return null
 		if (max(collider.a, collider.b) * 2 + 1 >= positions.size) return null
-		val ax = positions[collider.a * 2]
-		val ay = positions[collider.a * 2 + 1]
-		val bx = positions[collider.b * 2]
-		val by = positions[collider.b * 2 + 1]
+		val anchorAx = positions[collider.a * 2]
+		val anchorAy = positions[collider.a * 2 + 1]
+		val anchorBx = positions[collider.b * 2]
+		val anchorBy = positions[collider.b * 2 + 1]
+		var ax = anchorAx
+		var ay = anchorAy
+		var bx = anchorBx
+		var by = anchorBy
+		if (collider.offsetAX != 0f || collider.offsetAY != 0f || collider.offsetBX != 0f || collider.offsetBY != 0f) {
+			val (cosT, sinT) = io.github.psd2live.core.sim.SimScene.meshFrameRotation(restPositions, positions, collider.a, collider.b)
+			ax += collider.offsetAX * cosT - collider.offsetAY * sinT
+			ay += collider.offsetAX * sinT + collider.offsetAY * cosT
+			bx += collider.offsetBX * cosT - collider.offsetBY * sinT
+			by += collider.offsetBX * sinT + collider.offsetBY * cosT
+		}
 		return PlacedScreenCapsule(
 			index = index,
 			collider = collider,
+			anchorWorldA = Offset(anchorAx, anchorAy),
+			anchorWorldB = Offset(anchorBx, anchorBy),
 			worldA = Offset(ax, ay),
 			worldB = Offset(bx, by),
+			screenAnchorA = worldToScreen(anchorAx, anchorAy, viewport),
+			screenAnchorB = worldToScreen(anchorBx, anchorBy, viewport),
 			screenA = worldToScreen(ax, ay, viewport),
 			screenB = worldToScreen(bx, by, viewport),
 			screenRadiusA = screenRadius(collider.radius, viewport),

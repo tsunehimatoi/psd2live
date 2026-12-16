@@ -315,6 +315,7 @@ fun WorkspaceStrip(
 		}
 
 		if (hasOpenModel && activePage == null) {
+			TabStripButton(label = tr("logicGraph.page.tab")) { viewModel.openLogicGraph() }
 			Box {
 				TabStripButton(label = "${tr("workspace.windows")} \u25BE") { showWindowMenu = true }
 				TabStripDropdown(expanded = showWindowMenu, onDismissRequest = { showWindowMenu = false }) {
@@ -784,6 +785,15 @@ internal fun WindowModulesMenuContent(
 			onClick = { viewModel.setModuleVisible(module, !shown) },
 		)
 	}
+	AppMenuSeparator()
+	AppMenuItem(
+		text = tr("logicGraph.page.tab"),
+		isChecked = AppPage.LOGIC_GRAPH in viewModel.openPages,
+		onClick = {
+			onDismiss()
+			viewModel.openLogicGraph()
+		},
+	)
 	AppMenuSeparator()
 	AppMenuHeader(tr("dock.canvas"))
 	workspace.canvases.forEach { canvas ->

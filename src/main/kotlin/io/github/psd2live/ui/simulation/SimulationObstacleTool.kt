@@ -286,13 +286,12 @@ internal class SimulationObstacleTool(private val editor: CanvasEditor) {
 				return true
 			}
 			val orig = colliders.getOrNull(part.index) ?: return true
-			val positions = scene.geometry.worldPositions[DrawableId(orig.mesh)] ?: return true
-			if (maxOf(orig.a, orig.b) * 2 + 1 >= positions.size) return true
-			val origWorldA = Offset(positions[orig.a * 2], positions[orig.a * 2 + 1])
-			val origWorldB = Offset(positions[orig.b * 2], positions[orig.b * 2 + 1])
+			val placedOrig = SimulationObstacleGeometry.place(part.index, orig, scene.geometry, viewport) ?: return true
+			val origWorldA = placedOrig.worldA
+			val origWorldB = placedOrig.worldB
 			val prevSel = selectedIndex
 			selectedIndex = part.index
-			val splitCircle = part is Part.EndpointA && orig.a == orig.b && shift
+			val splitCircle = part is Part.EndpointA && !orig.isCapsule && shift
 			draftColliders = colliders
 			drag = Drag(
 				part = if (splitCircle) Part.EndpointB(part.index) else part,
@@ -367,34 +366,57 @@ internal class SimulationObstacleTool(private val editor: CanvasEditor) {
 		val positions = d.scene.geometry.worldPositions[DrawableId(current.mesh)] ?: return
 		val world = SimulationObstacleGeometry.screenToWorld(pos, viewport)
 
+		val mesh = d.scene.puppet.drawables.firstOrNull { it.id.raw == current.mesh }?.mesh
+		fun bindPoint(targetX: Float, targetY: Float, fallbackVertex: Int): Triple<Int, Float, Float> {
+			val (nearest, dist) = SimulationObstacleGeometry.nearestVertex(positions, targetX, targetY)
+				?: return Triple(fallbackVertex, 0f, 0f)
+			val inside = mesh != null && SimulationObstacleGeometry.pointInMesh(positions, mesh.indices, targetX, targetY)
+			// Inside the mesh (or within snap margin): snap cleanly to vertex with zero offset;
+			// dragged outside an incomplete mesh: anchor to nearest boundary vertex + preserve exact outside extension!
+			if (inside || dist <= 8f) return Triple(nearest, 0f, 0f)
+			val vx = positions[nearest * 2]
+			val vy = positions[nearest * 2 + 1]
+			return Triple(nearest, targetX - vx, targetY - vy)
+		}
+
 		val updated = when (d.part) {
 			is Part.EndpointA -> {
-				val nearest = SimulationObstacleGeometry.nearestVertex(positions, world.x, world.y)?.first ?: current.a
-				if (d.original.a == d.original.b && !shift) current.copy(a = nearest, b = nearest)
-				else current.copy(a = nearest)
+				val (vA, oxA, oyA) = bindPoint(world.x, world.y, current.a)
+				if (!d.original.isCapsule && !shift) {
+					current.copy(a = vA, b = vA, offsetAX = oxA, offsetAY = oyA, offsetBX = oxA, offsetBY = oyA)
+				} else {
+					current.copy(a = vA, offsetAX = oxA, offsetAY = oyA)
+				}
 			}
 			is Part.EndpointB -> {
-				val nearest = SimulationObstacleGeometry.nearestVertex(positions, world.x, world.y)?.first ?: current.b
-				current.copy(b = nearest)
+				val (vB, oxB, oyB) = bindPoint(world.x, world.y, current.b)
+				current.copy(b = vB, offsetBX = oxB, offsetBY = oyB)
 			}
 			is Part.Body -> {
 				val dx = world.x - d.grabWorld.x
 				val dy = world.y - d.grabWorld.y
-				val newA = SimulationObstacleGeometry.nearestVertex(positions, d.origWorldA.x + dx, d.origWorldA.y + dy)?.first ?: current.a
-				val newB = if (d.original.a == d.original.b) newA
-				else SimulationObstacleGeometry.nearestVertex(positions, d.origWorldB.x + dx, d.origWorldB.y + dy)?.first ?: current.b
-				current.copy(a = newA, b = newB)
+				val (vA, oxA, oyA) = bindPoint(d.origWorldA.x + dx, d.origWorldA.y + dy, current.a)
+				if (!d.original.isCapsule) {
+					current.copy(a = vA, b = vA, offsetAX = oxA, offsetAY = oyA, offsetBX = oxA, offsetBY = oyA)
+				} else {
+					val (vB, oxB, oyB) = bindPoint(d.origWorldB.x + dx, d.origWorldB.y + dy, current.b)
+					current.copy(a = vA, b = vB, offsetAX = oxA, offsetAY = oyA, offsetBX = oxB, offsetBY = oyB)
+				}
 			}
 			is Part.RadiusA -> {
-				val ax = positions[current.a * 2]; val ay = positions[current.a * 2 + 1]
+				val placed = SimulationObstacleGeometry.place(index, current, d.scene.geometry, viewport)
+				val ax = placed?.worldA?.x ?: positions[current.a * 2]
+				val ay = placed?.worldA?.y ?: positions[current.a * 2 + 1]
 				val r = SimulationObstacleGeometry.roundRadius(hypot(world.x - ax, world.y - ay))
-				if (shift || current.a == current.b) current.copy(radius = r, radiusB = r)
+				if (shift || !current.isCapsule) current.copy(radius = r, radiusB = r)
 				else current.copy(radius = r)
 			}
 			is Part.RadiusB -> {
-				val bx = positions[current.b * 2]; val by = positions[current.b * 2 + 1]
+				val placed = SimulationObstacleGeometry.place(index, current, d.scene.geometry, viewport)
+				val bx = placed?.worldB?.x ?: positions[current.b * 2]
+				val by = placed?.worldB?.y ?: positions[current.b * 2 + 1]
 				val r = SimulationObstacleGeometry.roundRadius(hypot(world.x - bx, world.y - by))
-				if (shift || current.a == current.b) current.copy(radius = r, radiusB = r)
+				if (shift || !current.isCapsule) current.copy(radius = r, radiusB = r)
 				else current.copy(radiusB = r)
 			}
 		}
