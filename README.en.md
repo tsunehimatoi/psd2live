@@ -13,7 +13,7 @@ exporting to Cubism, VTube Studio, the bundled runtime, web, game engines, or vi
 [![Release](https://img.shields.io/github/v/release/tsunehimatoi/psd2live?label=Download)](https://github.com/tsunehimatoi/psd2live/releases/latest)
 [![License](https://img.shields.io/badge/license-GPL--3.0%20%2F%20MIT-blue)](#license)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)](#download)
-[![Cubism](https://img.shields.io/badge/Cubism-3.0%20%E2%80%93%205.3-ff6b9d)](#export-and-playback)
+[![Formats](https://img.shields.io/badge/moc3%20%2F%20cmo3-3.0%20%E2%80%93%205.3-ff6b9d)](#export-and-playback)
 [![MCP](https://img.shields.io/badge/MCP-Local%20Server-8a63d2)](#connect-an-agent-mcp)
 
 [Download](https://github.com/tsunehimatoi/psd2live/releases/latest) · [Quick Start](#quick-start) · [Documentation](docs/en/README.md) · [Changelog](docs/en/CHANGELOG.md) · [Roadmap](docs/en/ROADMAP.md)
@@ -23,7 +23,7 @@ exporting to Cubism, VTube Studio, the bundled runtime, web, game engines, or vi
 **PSD2Live is a free and open-source 2D character rigging and animation suite.** It supports the entirety of the 2D character pipeline—assets and painting, meshing and deformation, rigging, simulation, animation, AI collaboration (MCP and plugins), and multi-target export. Start from a blank canvas by hand, generate a first pass from a layered PSD, or co-author the same project with AI; every edit is stored as a replayable operation in a branching history.
 
 > [!NOTE]
-> PSD2Live does not depend on Cubism Editor. Editing and export run on the built-in open-source evaluation engine, while most packaged builds also include an optional Cubism Native Preview to compare against official rendering and physics and verify export consistency. Features Cubism lacks—non-destructive modifiers, 2D simulation, world lighting and shadows—are baked on export into native deformers, parameters, keyforms, and pendulums. Delivered models do not depend on PSD2Live.
+> PSD2Live is a self-contained rigging and animation environment. Editing and live preview run on the built-in open-source `p2lrt` runtime; extended features—non-destructive modifiers, 2D simulation, world lighting and shadows—are baked on export into native deformers, parameters, keyforms, and pendulums. Delivered models do not depend on PSD2Live.
 
 ## Who It Is For
 
@@ -37,7 +37,7 @@ exporting to Cubism, VTube Studio, the bundled runtime, web, game engines, or vi
 
 ## Desktop Editor
 
-Even without auto-generation, PSD2Live works as a standalone 2D rigging and animation editor covering workflows beyond Cubism:
+Even without auto-generation, PSD2Live works as a standalone 2D rigging and animation editor covering the full day-to-day authoring workflow:
 
 - **Add assets and references anytime, like a paint app**: No need to re-import an entire PSD just to add a part. Start from a blank canvas or drag in new images as ArtMeshes directly into the hierarchy tree, and pin reference images to specific poses while sculpting.
 - **Paint directly inside the editor**: Built-in Paint mode (brush, eraser, selections, solid contour fill, edge stroke) lets you patch occluded areas or clean up edges without switching to external drawing software; applying paint beyond the original mesh bounds prompts to rebuild the mesh in place.
@@ -90,7 +90,7 @@ Body angles sweep up/down, left/right, and along an ellipse in sequence. Hair, s
 
 Importing produces a complete head and facial rig out of the box: face Warp, facial planes, hair, and body follow are all driven by the same generated deformer chain.
 
-I believe a format like Live2D should achieve its results through **deformation** wherever possible, so all built-in presets are driven by deforming the original artwork. In theory you can achieve expressions by swapping sprite variants (toggling different artwork layers), but I disagree with overusing sprite swaps—they should only be used when truly necessary.
+I believe 2D mesh rigging should achieve its results through **deformation** wherever possible, so all built-in presets are driven by deforming the original artwork. In theory you can achieve expressions by swapping sprite variants (toggling different artwork layers), but I disagree with overusing sprite swaps—they should only be used when truly necessary.
 
 ![Head parameter space: two example characters across nine combinations of AngleX ±30 and AngleY ±20, auto-generated with no manual edits](docs/imgs/readme/rig-head.webp)
 
@@ -123,7 +123,7 @@ The Rust runtime replays the editor's reference poses and trajectories; geometry
 
 ## Relationship with Cubism
 
-PSD2Live runs without Cubism Editor while staying compatible with Cubism formats (most packaged builds include an optional Cubism Native Preview to verify rendering and physics against the official runtime). Every feature falls into one of three tiers:
+PSD2Live runs without Cubism Editor while staying compatible with Cubism formats. Every feature falls into one of three tiers:
 
 | Tier | Meaning | Examples |
 | :---: | --- | --- |
@@ -140,8 +140,8 @@ Download the latest release from [Releases](https://github.com/tsunehimatoi/psd2
 | Platform | Packages | Notes |
 | --- | --- | --- |
 | Windows 10 / 11 x64 | Portable ZIP, EXE | Bundles a Java runtime with per-GPU selection—extract or install and run; `-ffmpeg` builds also bundle ffmpeg |
-| Windows 11 ARM64 | Portable ZIP, EXE | Bundles a Java runtime; does not include Cubism Native Preview (Live2D does not ship Cubism Core for ARM64), so preview uses the PSD2Live runtime |
-| Linux x86_64 / arm64 | Deb, tar.gz | Bundles runtime and Cubism Native Preview (arm64 experimental); supports X11 / GLX and optional native Wayland; for tar.gz, extract and run `PSD2Live/bin/PSD2Live` |
+| Windows 11 ARM64 | Portable ZIP, EXE | Bundles Java and the native `p2lrt` runtime—extract or install and run |
+| Linux x86_64 / arm64 | Deb, tar.gz | Bundles Java and the native `p2lrt` runtime; supports X11 / GLX and native Wayland; for tar.gz, extract and run `PSD2Live/bin/PSD2Live` |
 | macOS 13+ | DMG | Bundles a Java runtime; open and drag to Applications; for unnotarized downloads, right-click and choose Open in Finder |
 
 <details>
@@ -149,7 +149,6 @@ Download the latest release from [Releases](https://github.com/tsunehimatoi/psd2
 
 - **Upgrade**: install into the existing directory without re-picking the path; EXE / MSI installs from 3.1.x and earlier are automatically removed while reusing the original folder.
 - **Uninstall**: keeps settings and workspace data by default, with an option to remove PSD2Live data as well. Saved project files and user files placed inside the install folder are always preserved.
-- **Linux**: Native Preview does not support pure Wayland without XWayland or musl distros (such as Alpine); those environments fall back automatically to the built-in renderer. See [Cubism Native Preview](docs/en/guide/CUBISM_SDK_SETUP.md).
 
 </details>
 
@@ -158,7 +157,7 @@ Download the latest release from [Releases](https://github.com/tsunehimatoi/psd2
 1. **Prepare a layered PSD**. If you do not have your own artwork yet, [download the TML example ZIP](https://github.com/tsunehimatoi/psd2live-examples/releases/download/assets-v1/tml-1.0.0.zip), extract it, and use `tml/psd-input/tml.psd`.
 2. **Import and pick a preset**. On the Start screen, click **Open** (supports `.psd2live` / `.psd` / `.cmo3`) or drag the PSD straight into the window. The import wizard walks through mode selection (auto-generation vs. manual rigging), splitting, part/side assignment, presets, and face style. On your first try, keep **Stylized (Recommended)** and **Standard**, then click **Finish** on the Face Style page to create the project.
 3. **Test a motion and make one edit**. Switch to the **Preview** workspace and play **Nod** or **Blink**. Switch back to **Edit**, select a mesh, and drag its opacity slider in the **Inspector**.
-4. **Save, reopen, and export**. Press `Ctrl+S` to save a `.psd2live` project, then reopen it with **File → Open Project** (`Ctrl+O`) to verify your edit persisted. Press `Ctrl+G` to export Live2D. Open `.cmo3` in Cubism Editor, or load the exported folder from `.model3.json` in a Cubism player.
+4. **Save, reopen, and export**. Press `Ctrl+S` to save a `.psd2live` project, then reopen it with **File → Open Project** (`Ctrl+O`) to verify your edit persisted. Press `Ctrl+G` to export `.cmo3` (project) or `.model3.json` + `.moc3` (runtime bundle).
 
 Press `F1` in the app to open the interactive tutorial under **Help**. See the [User Guide](docs/en/guide/USER_GUIDE.md) for the full walkthrough and common pitfalls, then try [Algorithm Plugins](docs/en/guide/ALGORITHM_PLUGINS.md).
 
@@ -190,15 +189,13 @@ Press `Ctrl+G` to export Cubism formats (target version 3.0 – 5.3, default 5.0
 > [!IMPORTANT]
 > Always save a `.psd2live` project to continue working—it stores the original PSD, assets, settings, all edits, and history branches. The `.psd2live.json` file emitted alongside exports is only a diagnostic report. Verify final deliverables in the target editor and runtime; see [Export Targets](docs/en/spec/EXPORT_TARGETS.md) for supported scope.
 
-Built-in rendering requires no official SDK. [Cubism Native Preview](docs/en/guide/CUBISM_SDK_SETUP.md) is optional for comparing against the official runtime's rendering and physics.
-
 ## p2lrt Runtime
 
 [`runtime/`](runtime/) is an open-source (MIT) Rust runtime for playing exported `.p2lrt` models. The editor's software preview evaluates through the same library.
 
 | Area | Details |
 | --- | --- |
-| **Core Evaluation** | Cubism-equivalent Warp / Rotation deformation, blend shapes, Glue, parts and draw order, opacity, and color channels; matches editor evaluation pose-for-pose |
+| **Core Evaluation** | Warp / Rotation deformation, blend shapes, Glue, parts and draw order, opacity, and color channels; matches editor evaluation pose-for-pose |
 | **Physics & Motions** | Pendulum physics following `physics3.json` semantics with wind and stabilization; up to 16 motion layers stacked by priority with events and part/model opacity curves; multiple active expressions |
 | **Procedural Behavior** | Blink, breathing, eye gaze, and lip sync (optionally audio-driven); host code can layer external parameters on top of motions |
 | **Advanced Extensions** | Optional runtime joint skinning, exact links, and real-time XPBD cloth/hair with collision; turning them off matches core evaluation |
@@ -247,7 +244,7 @@ python tools/examples/fetch.py --case tml
 ./gradlew packageDistributionForCurrentOS
 ```
 
-Source builds use the built-in renderer by default; the official Cubism SDK must be obtained separately to build the native preview bridge. See [Development & CLI](docs/en/guide/DEVELOPMENT.md) for full CLI flags, packaging, and native preview builds.
+See [Development & CLI](docs/en/guide/DEVELOPMENT.md) for full CLI flags, module layout, and optional build flags.
 
 ## Documentation
 
@@ -281,4 +278,13 @@ You can also [submit to the examples repository](https://github.com/tsunehimatoi
 
 The application as a whole is released under GPL-3.0; see each module's `LICENSE` and [Export Targets](docs/en/spec/EXPORT_TARGETS.md) for details. Third-party notices are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), and sample artwork terms are documented alongside each asset.
 
-<sub>PSD2Live is an independent project and is not affiliated with or endorsed by Live2D Inc. This repository does not contain or distribute proprietary components of the Live2D Cubism SDK. Live2D and Cubism are trademarks of Live2D Inc.</sub>
+### Third-Party Format & Component Notice
+
+This project is an independent open-source tool and has no affiliation, sponsorship, or authorization relationship with Live2D Inc. Neither this repository nor any release package contains or distributes any Live2D Cubism SDK binaries, headers, or proprietary components. `Live2D`, `Cubism`, and related identifiers are trademarks of Live2D Inc., referenced solely to describe format interoperability.
+
+This project does not replace any third-party software or commercial distribution license. If you choose to load official runtime libraries (see [SDK Setup & Host Build Guide](docs/en/guide/EXTERNAL_SDK_SETUP.md)) or use `.moc3` and related formats, you must obtain any required components directly through official channels and ensure your use and distribution comply with Live2D Inc.'s applicable license agreements and copyright rules.
+
+Examples:
+- `PSD → PSD2Live → .p2lrt` (`p2lrt` runtime under MIT)
+- `PSD → PSD2Live → .moc3` (subject to applicable EULA)
+- `PSD → PSD2Live → .cmo3 → Live2D Cubism Editor → PSD2Live → .p2lrt` (subject to applicable EULA)

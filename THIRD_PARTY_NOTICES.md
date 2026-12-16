@@ -40,11 +40,30 @@ The model and its assets are licensed under Apache-2.0; the asset license is rep
 `tools/research/extract_mhr_joint_templates.py` records the sampling procedure. These small
 pose references guide local knee and elbow deformation; they do not constitute a biomechanical model.
 
-## Live2D Cubism
+## Third-Party Format & Component Notice (Live2D / Cubism)
 
-`Live2D`, `Cubism`, `.cmo3`, `.moc3`, and associated schema identifiers are trademarks or registered trademarks of Live2D Inc., used herein solely for format specification and interoperability purposes. This project is not affiliated with, endorsed by, or sponsored by Live2D Inc., and strictly complies with the Live2D Proprietary Software License: **it does not embed, include, or redistribute official proprietary Live2D Cubism SDK binaries, headers, or shader sources**.
+PSD2Live is an independent open-source project and has no affiliation, sponsorship, endorsement, or authorization relationship with Live2D Inc. Neither this repository nor any release package contains or distributes any Live2D Cubism SDK binaries, headers, or proprietary components. `Live2D`, `Cubism`, `.cmo3`, `.moc3`, and related identifiers are trademarks or registered trademarks of Live2D Inc., referenced solely to describe format interoperability.
 
-An optional open-source C++ wrapper under `native/live2d_renderer/` can produce a native renderer library (`live2d_renderer.dll` on Windows, `liblive2d_renderer.so` on Linux) when linked against a **user-provided** local Cubism SDK for Native install. The wrapper sources are part of this repository; the proprietary Core library, Framework, and shaders must be obtained directly from Live2D and are never committed here.
+This project does not replace any third-party software license or commercial publication/distribution agreement. PSD2Live distributions and precompiled `p2l_runtime.wasm` include the clean-room MIT Host layer (with zero proprietary SDK files bundled, so end users never need to compile anything to install their own downloaded SDK), whereas standalone manual `cargo build` of `runtime/` omits the Host layer by default (opt-in via `--features cubism-host`). If you choose to load an official runtime library or use `.moc3` / `.cmo3` and related formats, you must obtain any required official components directly through Live2D Inc.'s official channels and ensure that your use and distribution comply with Live2D Inc.'s applicable license agreements (EULA / SDK / Publication License) and copyright terms.
 
-For setup instructions, see:
-- [中文](docs/zh/guide/CUBISM_SDK_SETUP.md) · [English](docs/en/guide/CUBISM_SDK_SETUP.md) · [한국어](docs/ko/guide/CUBISM_SDK_SETUP.md) · [日本語](docs/ja/guide/CUBISM_SDK_SETUP.md)
+### Workflow & License Applicability Examples
+
+- `PSD → PSD2Live → .p2lrt` — Pure open-source runtime pipeline (`p2lrt` runtime and `.p2lrt` compiler modules are **MIT**-licensed; no third-party proprietary runtime involved).
+- `PSD → PSD2Live → .moc3` — Subject to applicable Live2D **EULA / SDK / Publication License** terms when using or distributing `.moc3` models and official runtime libraries.
+- `PSD → PSD2Live → .cmo3 → Live2D Cubism Editor → PSD2Live → .p2lrt` — Assets edited or processed through `Live2D Cubism Editor` remain subject to applicable Live2D **EULA** terms.
+
+---
+
+### 第三方格式与组件说明（Notice）
+
+本项目为独立开源工具，与 Live2D Inc. 无任何隶属、赞助或授权关系。本仓库及发行包不包含、亦不分发任何 Live2D Cubism SDK 二进制文件、头文件或专有组件。`Live2D`、`Cubism` 等相关名称与标识为 Live2D Inc. 的商标或注册商标，文中仅用于格式互通说明。
+
+本项目不替代任何第三方软件或商业发行许可。PSD2Live 发行包与预编译 `p2l_runtime.wasm` 默认包含开源净室 Host 层（不含任何专有 SDK，普通用户一键安装自有 SDK 无需编译），独立手动 `cargo build` 编译 `runtime/` 时则默认不编译 Host 层（可通过 `--features cubism-host` 可选开启）。如您选择自行加载官方运行库或使用 `.moc3` / `.cmo3` 等相关格式，请务必自行通过官方渠道获取组件，并确保您的使用及分发行为符合 Live2D Inc. 的适用许可协议及相关版权规定。
+
+示例：
+- `PSD → PSD2Live → .p2lrt`（`p2lrt` 运行时为 MIT 许可）
+- `PSD → PSD2Live → .moc3`（适用 Live2D 相关 EULA 及许可协议）
+- `PSD → PSD2Live → .cmo3 → Live2D Cubism Editor → PSD2Live → .p2lrt`（经由官方编辑器处理的资产适用 Live2D 相关 EULA）
+
+Optional Host build & local SDK setup guide:
+- [中文](docs/zh/guide/EXTERNAL_SDK_SETUP.md) · [English](docs/en/guide/EXTERNAL_SDK_SETUP.md) · [한국어](docs/ko/guide/EXTERNAL_SDK_SETUP.md) · [日本語](docs/ja/guide/EXTERNAL_SDK_SETUP.md)

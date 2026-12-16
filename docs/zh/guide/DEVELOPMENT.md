@@ -3,7 +3,7 @@
 
 # 开发与命令行
 
-[文档目录](../../README.md) · [操作速查](USER_GUIDE.md) · [导出目标](../spec/EXPORT_TARGETS.md) · [Cubism Native 预览](CUBISM_SDK_SETUP.md)
+[文档目录](../../README.md) · [操作速查](USER_GUIDE.md) · [导出目标](../spec/EXPORT_TARGETS.md) · [外部运行库与 Host 配置](EXTERNAL_SDK_SETUP.md)
 
 本页面向从源码运行、使用命令行或参与开发的读者。发布包已自带运行时，普通桌面使用无需阅读本页。
 
@@ -16,7 +16,7 @@
   - macOS 的 `packageDmg` 使用 Swift 外壳保留系统窗口框架，可用运行 Gradle 的任意 JDK 25 构建。
 - **Gradle**：使用仓库自带 Wrapper，Windows 执行 `.\gradlew.bat`，Linux / macOS 执行 `./gradlew`（下文统一写作 `./gradlew`）。
 - **可选组件**：
-  - **Cubism SDK**：非构建前提，默认使用内置渲染；原生预览配置见 [Cubism Native 预览](CUBISM_SDK_SETUP.md)。
+  - **`.moc3` 比对预览与 Host 层**：主程序构建默认开启净室 Host 层（本地配置见 [外部运行库与 Host 配置](EXTERNAL_SDK_SETUP.md)）；独立 `cargo build` 编译 `runtime/` 默认不带 Host 层。
   - **Rust 运行时（`runtime/`）**：本机装有满足版本要求的 `cargo` 时自动构建；Linux 无 `cargo` 时默认从 CI 预构建下载并校验 SHA-256（`-Ppsd2live.prebuiltRuntime=false` 关闭），离线或未找到时回退到内置求值器。迭代 `runtime/` 时可加 `-Ppsd2live.fastRuntime=true` 关闭 LTO 加速编译（勿用于打包）。
 
 ---
@@ -104,7 +104,7 @@ python tools/examples/fetch.py --case tml         # 下载固定示例素材
   "$JAVA_HOME/bin/java" "-Duser.home=$PWD/build/gui-check/home" "-Djava.util.prefs.userRoot=$PWD/build/gui-check/home/prefs" @build/run/jvm.args
   ```
 - **Git 插件分发测试**：需本机安装 Git 与 `git daemon`，设置 `PSD2LIVE_PLUGIN_GIT_TEST=1` 后运行 `./gradlew test --tests '*ModifierPluginTest.gitTagsAndCommitsInstallPrebuiltPinnedPackages'`。
-- **Cubism 资源**：`src/main/resources/cubism/` 默认不打包，仅 `-Ppsd2live.includeCubism=true` 或 `PSD2LIVE_INCLUDE_CUBISM=true` 时包含（详见 [CI 与发行](CUBISM_CI_RELEASE.md)）。
+- **Host 层编译开关**：主程序 Gradle 构建与预编译 WASM 默认开启 `cubism-host`（可通过 `-Ppsd2live.cubismHost=false` 关闭）；独立手动 `cargo build` 编译 `runtime/` 时默认不含 Host 层，添加 `--features cubism-host` 可选开启，详见 [外部运行库与 Host 配置](EXTERNAL_SDK_SETUP.md)。
 - **外部示例素材**：由 [psd2live-examples](https://github.com/tsunehimatoi/psd2live-examples) 与 `tools/examples/fixtures.lock.json` 固定版本与哈希，使用 `python tools/examples/fetch.py --case <id>`（或 `--all`）下载至 `examples/<id>/`。
 
 ---
@@ -158,7 +158,7 @@ psd2live/
 ├─ plugin-sdk/           # Python / Rust 插件 SDK 与打包脚本
 ├─ plugins/              # 原生插件（native-core）
 ├─ runtime/              # Rust 运行时（p2lrt）、Web / Godot 绑定
-├─ native/               # 可选 Cubism Native 预览桥接（C++ / CMake）
+├─ native/               # 可选原生参考诊断工具与打包脚本（C++ / CMake）
 └─ packaging/            # Windows / Linux / macOS 打包与冒烟脚本
 ```
 
@@ -186,4 +186,4 @@ flowchart LR
 
 ---
 
-相关：[贡献指南](../../../CONTRIBUTING.md) · [插件开发与热重载](PLUGIN_DEVELOPMENT.md) · [Cubism Native 预览](CUBISM_SDK_SETUP.md) · [CI 与发行](CUBISM_CI_RELEASE.md) · [`build.gradle.kts`](../../../build.gradle.kts)
+相关：[贡献指南](../../../CONTRIBUTING.md) · [插件开发与热重载](PLUGIN_DEVELOPMENT.md) · [外部运行库与 Host 配置](EXTERNAL_SDK_SETUP.md) · [CI 与发行](CI_RELEASE.md) · [`build.gradle.kts`](../../../build.gradle.kts)

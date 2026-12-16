@@ -24,7 +24,7 @@
 ### 모듈 경계
 
 - **MIT 계약 계층**: `:algorithm-api`는 `:format-model`과 `kotlinx-serialization-json`에만 의존하며 메인 앱, Compose, 프로젝트 또는 히스토리에 의존하지 않습니다. `:algorithm-worker`는 독립 상주 JVM 워커 진입점을 제공합니다.
-- **내장 알고리즘 모듈**: `binding`(공용 런타임), `physics`, `motion`, `swing`, `simulation`, `geometry`, `shadow`를 포함합니다. 각 모듈은 `:format-model`을 통해 IR을 공유하며 `:targets:cubism`이나 독점 Cubism SDK에 의존하지 않습니다.
+- **내장 알고리즘 모듈**: `binding`(공용 런타임), `physics`, `motion`, `swing`, `simulation`, `geometry`, `shadow`를 포함합니다. 각 모듈은 `:format-model`을 통해 IR을 공유하며 `:targets:cubism`이나 서드파티 독점 SDK에 의존하지 않습니다.
 
 ---
 

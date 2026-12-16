@@ -3,7 +3,7 @@
 
 # Development & CLI
 
-[Documentation](../README.md) · [User Guide](USER_GUIDE.md) · [Export Targets](../spec/EXPORT_TARGETS.md) · [Cubism Native Preview](CUBISM_SDK_SETUP.md)
+[Documentation](../README.md) · [User Guide](USER_GUIDE.md) · [Export Targets](../spec/EXPORT_TARGETS.md) · [External Runtime & Host Setup](EXTERNAL_SDK_SETUP.md)
 
 This page is for running from source, using the CLI, or contributing code. Release packages already bundle a runtime—regular desktop users do not need this page.
 
@@ -16,7 +16,7 @@ This page is for running from source, using the CLI, or contributing code. Relea
   - macOS `packageDmg` uses a Swift wrapper for native window framing and works with any JDK 25 running Gradle.
 - **Gradle**: Use the bundled wrapper—`.\gradlew.bat` on Windows, `./gradlew` on Linux/macOS (written `./gradlew` below).
 - **Optional Components**:
-  - **Cubism SDK**: Not required to build; built-in rendering is used by default. See [Cubism Native Preview](CUBISM_SDK_SETUP.md) for native preview setup.
+  - **`.moc3` Comparison & Host Layer**: Desktop Gradle builds enable the clean-room Host layer by default (see [External Runtime & Host Setup](EXTERNAL_SDK_SETUP.md)); standalone `cargo build` of `runtime/` omits it by default.
   - **Rust Runtime (`runtime/`)**: Built automatically when a compatible `cargo` is installed. On Linux without `cargo`, Gradle downloads a SHA-256-verified prebuilt library from CI (disable with `-Ppsd2live.prebuiltRuntime=false`), falling back to the built-in evaluator if offline or unavailable. When iterating on `runtime/`, pass `-Ppsd2live.fastRuntime=true` to skip LTO for faster builds (do not use for packaging).
 
 ---
@@ -104,7 +104,7 @@ Defaults match [`Main.kt`](../../../src/main/kotlin/io/github/psd2live/Main.kt) 
   "$JAVA_HOME/bin/java" "-Duser.home=$PWD/build/gui-check/home" "-Djava.util.prefs.userRoot=$PWD/build/gui-check/home/prefs" @build/run/jvm.args
   ```
 - **Git Plugin Distribution Test**: Requires local Git and `git daemon`. Set `PSD2LIVE_PLUGIN_GIT_TEST=1` and run `./gradlew test --tests '*ModifierPluginTest.gitTagsAndCommitsInstallPrebuiltPinnedPackages'`.
-- **Cubism Resources**: `src/main/resources/cubism/` is excluded from packaging by default; include it only with `-Ppsd2live.includeCubism=true` or `PSD2LIVE_INCLUDE_CUBISM=true` (see [CI & Release](CUBISM_CI_RELEASE.md)).
+- **Host Layer Build Flags**: Desktop Gradle builds and precompiled WASM enable `cubism-host` by default (pass `-Ppsd2live.cubismHost=false` to omit); standalone manual `cargo build` of `runtime/` omits the Host layer by default and opts in via `--features cubism-host`—see [External Runtime & Host Setup](EXTERNAL_SDK_SETUP.md).
 - **External Example Assets**: Pinned by version and hash in [psd2live-examples](https://github.com/tsunehimatoi/psd2live-examples) and `tools/examples/fixtures.lock.json`. Fetch into `examples/<id>/` with `python tools/examples/fetch.py --case <id>` (or `--all`).
 
 ---
@@ -158,7 +158,7 @@ psd2live/
 ├─ plugin-sdk/           # Python / Rust plugin SDKs & packaging scripts
 ├─ plugins/              # Native plugins (native-core)
 ├─ runtime/              # Rust runtime (p2lrt), Web / Godot bindings
-├─ native/               # Optional Cubism Native preview bridge (C++ / CMake)
+├─ native/               # Optional native reference harnesses & packaging helpers (C++ / CMake)
 └─ packaging/            # Windows / Linux / macOS packaging & smoke-test scripts
 ```
 
@@ -186,4 +186,4 @@ flowchart LR
 
 ---
 
-Related: [Contributing](../../../CONTRIBUTING.md) · [Plugin Development & Hot Reload](PLUGIN_DEVELOPMENT.md) · [Cubism Native Preview](CUBISM_SDK_SETUP.md) · [CI & Release](CUBISM_CI_RELEASE.md) · [`build.gradle.kts`](../../../build.gradle.kts)
+Related: [Contributing](../../../CONTRIBUTING.md) · [Plugin Development & Hot Reload](PLUGIN_DEVELOPMENT.md) · [External Runtime & Host Setup](EXTERNAL_SDK_SETUP.md) · [CI & Release](CI_RELEASE.md) · [`build.gradle.kts`](../../../build.gradle.kts)

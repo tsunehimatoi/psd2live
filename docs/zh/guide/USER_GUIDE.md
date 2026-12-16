@@ -212,6 +212,6 @@
 
 ---
 
-相关：[画布编辑](CANVAS_EDITOR.md) · [素材与分层导入](LAYOUT.md) · [骨骼与姿态](SKELETON.md) · [物理](PHYSICS.md) · [模拟与烘焙](SIMULATION.md) · [SDK 配置](CUBISM_SDK_SETUP.md) · [MCP 接口](../agent/MCP_AUTHORING.md) · [开发与 CLI](DEVELOPMENT.md)
+相关：[画布编辑](CANVAS_EDITOR.md) · [素材与分层导入](LAYOUT.md) · [骨骼与姿态](SKELETON.md) · [物理](PHYSICS.md) · [模拟与烘焙](SIMULATION.md) · [SDK 配置](EXTERNAL_SDK_SETUP.md) · [MCP 接口](../agent/MCP_AUTHORING.md) · [开发与 CLI](DEVELOPMENT.md)
 
 维护依据：[InteractiveTutorial.kt](../../../src/main/kotlin/io/github/psd2live/ui/tutorial/InteractiveTutorial.kt) · [ShortcutRegistry.kt](../../../src/main/kotlin/io/github/psd2live/ui/state/ShortcutRegistry.kt) · [Messages_zh_CN.properties](../../../src/main/resources/i18n/Messages_zh_CN.properties)

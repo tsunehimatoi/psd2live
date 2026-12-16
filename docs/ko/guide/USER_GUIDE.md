@@ -212,6 +212,6 @@ PSD를 열었을 때 바로 편집 화면으로 진입한다면 **설정 → 안
 
 ---
 
-관련 문서: [캔버스 편집](CANVAS_EDITOR.md) · [소재와 Layout](LAYOUT.md) · [스켈레톤과 포즈](SKELETON.md) · [물리](PHYSICS.md) · [시뮬레이션과 베이크](SIMULATION.md) · [SDK 설정](CUBISM_SDK_SETUP.md) · [MCP 인터페이스](../agent/MCP_AUTHORING.md) · [개발과 CLI](DEVELOPMENT.md)
+관련 문서: [캔버스 편집](CANVAS_EDITOR.md) · [소재와 Layout](LAYOUT.md) · [스켈레톤과 포즈](SKELETON.md) · [물리](PHYSICS.md) · [시뮬레이션과 베이크](SIMULATION.md) · [SDK 설정](EXTERNAL_SDK_SETUP.md) · [MCP 인터페이스](../agent/MCP_AUTHORING.md) · [개발과 CLI](DEVELOPMENT.md)
 
 유지 관리 근거: [InteractiveTutorial.kt](../../../src/main/kotlin/io/github/psd2live/ui/tutorial/InteractiveTutorial.kt) · [ShortcutRegistry.kt](../../../src/main/kotlin/io/github/psd2live/ui/state/ShortcutRegistry.kt) · [Messages_ko.properties](../../../src/main/resources/i18n/Messages_ko.properties)

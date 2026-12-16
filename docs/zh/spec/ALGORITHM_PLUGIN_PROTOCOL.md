@@ -24,7 +24,7 @@
 ### 模块边界
 
 - **MIT 契约层**：`:algorithm-api` 仅依赖 `:format-model` 与 `kotlinx-serialization-json`，不得依赖产品主模块、Compose、工程或历史。`:algorithm-worker` 提供独立常驻 JVM 工作进程入口。
-- **内置算法模块**：覆盖 `binding`（共享运行时）、`physics`、`motion`、`swing`、`simulation`、`geometry` 与 `shadow`。各模块通过 `:format-model` 共享 IR，不依赖 `:targets:cubism` 或专有 Cubism SDK。
+- **内置算法模块**：覆盖 `binding`（共享运行时）、`physics`、`motion`、`swing`、`simulation`、`geometry` 与 `shadow`。各模块通过 `:format-model` 共享 IR，不依赖 `:targets:cubism` 或第三方专有 SDK。
 
 ---
 

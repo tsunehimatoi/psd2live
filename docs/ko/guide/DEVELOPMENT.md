@@ -3,7 +3,7 @@
 
 # 개발 및 명령줄(CLI)
 
-[문서 목록](../README.md) · [사용 가이드](USER_GUIDE.md) · [내보내기 대상](../spec/EXPORT_TARGETS.md) · [Cubism Native 미리보기](CUBISM_SDK_SETUP.md)
+[문서 목록](../README.md) · [사용 가이드](USER_GUIDE.md) · [내보내기 대상](../spec/EXPORT_TARGETS.md) · [외부 런타임 및 Host 설정](EXTERNAL_SDK_SETUP.md)
 
 이 문서는 소스에서 직접 실행하거나 CLI를 사용하거나 개발에 참여하는 독자를 대상으로 합니다. 배포판에는 런타임이 포함되어 있으므로 일반 데스크톱 사용자는 읽지 않아도 됩니다.
 
@@ -16,7 +16,7 @@
   - macOS의 `packageDmg`는 Swift 래퍼로 시스템 창 프레임을 유지하며 Gradle을 실행하는 임의의 JDK 25로 빌드할 수 있습니다.
 - **Gradle**: 저장소 내장 Wrapper를 사용합니다. Windows는 `.\gradlew.bat`, Linux / macOS는 `./gradlew`(이하 `./gradlew`로 통일).
 - **선택 구성 요소**:
-  - **Cubism SDK**: 빌드 필수 조건이 아니며 기본으로 내장 렌더러를 사용합니다. 네이티브 미리보기 설정은 [Cubism Native 미리보기](CUBISM_SDK_SETUP.md)를 참고하세요.
+  - **`.moc3` 비교 미리보기 및 Host 계층**: 데스크톱 Gradle 빌드는 기본적으로 Host 계층을 활성화하며([외부 런타임 및 Host 설정](EXTERNAL_SDK_SETUP.md) 참고), `runtime/` 단독 `cargo build`는 기본적으로 Host 계층을 포함하지 않습니다.
   - **Rust 런타임(`runtime/`)**: 버전 조건을 만족하는 `cargo`가 설치되어 있으면 자동 빌드됩니다. Linux에 `cargo`가 없으면 기본적으로 CI 사전 빌드를 내려받아 SHA-256을 검증하며(`-Ppsd2live.prebuiltRuntime=false`로 비활성화), 오프라인이거나 찾지 못하면 내장 평가기로 폴백합니다. `runtime/`을 반복 개발할 때는 `-Ppsd2live.fastRuntime=true`로 LTO를 꺼서 컴파일을 빠르게 할 수 있습니다(패키징에는 사용 금지).
 
 ---
@@ -104,7 +104,7 @@ python tools/examples/fetch.py --case tml         # 고정 예제 소재 다운�
   "$JAVA_HOME/bin/java" "-Duser.home=$PWD/build/gui-check/home" "-Djava.util.prefs.userRoot=$PWD/build/gui-check/home/prefs" @build/run/jvm.args
   ```
 - **Git 플러그인 배포 테스트**: 로컬에 Git과 `git daemon`이 필요하며 `PSD2LIVE_PLUGIN_GIT_TEST=1`을 설정한 뒤 `./gradlew test --tests '*ModifierPluginTest.gitTagsAndCommitsInstallPrebuiltPinnedPackages'`를 실행합니다.
-- **Cubism 리소스**: `src/main/resources/cubism/`은 기본적으로 패키징되지 않으며 `-Ppsd2live.includeCubism=true` 또는 `PSD2LIVE_INCLUDE_CUBISM=true`일 때만 포함됩니다(자세한 내용은 [CI 및 릴리스](CUBISM_CI_RELEASE.md)).
+- **Host 계층 빌드 플래그**: 데스크톱 Gradle 빌드와 사전 컴파일 WASM은 기본적으로 `cubism-host`를 활성화하며(`-Ppsd2live.cubismHost=false`로 제외 가능), `runtime/` 단독 수동 `cargo build`는 기본적으로 Host 계층을 포함하지 않고 `--features cubism-host`로 선택 활성화합니다([외부 런타임 및 Host 설정](EXTERNAL_SDK_SETUP.md) 참고).
 - **외부 예제 소재**: [psd2live-examples](https://github.com/tsunehimatoi/psd2live-examples)와 `tools/examples/fixtures.lock.json`으로 버전과 해시가 고정되어 있으며 `python tools/examples/fetch.py --case <id>`(또는 `--all`)로 `examples/<id>/`에 내려받습니다.
 
 ---
@@ -158,7 +158,7 @@ psd2live/
 ├─ plugin-sdk/           # Python / Rust 플러그인 SDK 및 패키징 스크립트
 ├─ plugins/              # 네이티브 플러그인(native-core)
 ├─ runtime/              # Rust 런타임(p2lrt), Web / Godot 바인딩
-├─ native/               # 선택적 Cubism Native 미리보기 브리지(C++ / CMake)
+├─ native/               # 선택적 네이티브 참조 진단 도구 및 패키징 스크립트(C++ / CMake)
 └─ packaging/            # Windows / Linux / macOS 패키징 및 스모크 스크립트
 ```
 
@@ -186,4 +186,4 @@ flowchart LR
 
 ---
 
-관련 문서: [기여 가이드](../../../CONTRIBUTING.md) · [플러그인 개발 및 핫 리로드](PLUGIN_DEVELOPMENT.md) · [Cubism Native 미리보기](CUBISM_SDK_SETUP.md) · [CI 및 릴리스](CUBISM_CI_RELEASE.md) · [`build.gradle.kts`](../../../build.gradle.kts)
+관련 문서: [기여 가이드](../../../CONTRIBUTING.md) · [플러그인 개발 및 핫 리로드](PLUGIN_DEVELOPMENT.md) · [외부 런타임 및 Host 설정](EXTERNAL_SDK_SETUP.md) · [CI 및 릴리스](CI_RELEASE.md) · [`build.gradle.kts`](../../../build.gradle.kts)

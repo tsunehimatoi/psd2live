@@ -34,8 +34,8 @@ Use `./gradlew` on Linux/macOS and `.\gradlew.bat` on Windows (JDK 25 required).
 | Neutral IR & Compile | `:format-model`, `:format-compile`, `:format-eval` | MIT | Never depend on GPL modules (`:targets:cubism`, `:targets:psd`, root app) |
 | Open Export Targets | `:targets:runtime`, `:targets:web`, `:targets:raster`, `:targets:spine`, `:targets:dragonbones`, `:targets:gltf`, `:targets:unity` | MIT | Never depend on GPL modules |
 | Algorithm Contract | `:algorithm-api` | MIT | Depends only on `:format-model` and `kotlinx-serialization-json`; never depend on app, Compose, project, or history |
-| Algorithm Worker & Built-ins | `:algorithm-worker`, `:algorithms:{binding,geometry,motion,physics,shadow,simulation,swing}` | GPL-3.0 | Exchange IR via `:format-model`; never depend on `:targets:cubism` or proprietary Cubism SDK |
-| Cubism & PSD Targets | `:targets:cubism`, `:targets:psd` | GPL-3.0 | Never commit or redistribute proprietary Cubism SDK binaries |
+| Algorithm Worker & Built-ins | `:algorithm-worker`, `:algorithms:{binding,geometry,motion,physics,shadow,simulation,swing}` | GPL-3.0 | Exchange IR via `:format-model`; never depend on `:targets:cubism` or third-party proprietary SDKs |
+| Cubism & PSD Targets | `:targets:cubism`, `:targets:psd` | GPL-3.0 | Never commit or redistribute third-party proprietary binaries |
 | Root App (`src/main/kotlin/io/github/psd2live/`) | `document`, `core`, `project`, `application`, `history`, `agent`, `render`, `ui`, `i18n`, `util` | GPL-3.0 | Enforced by `LayerDependencyTest`: `document` has no `core`/`project`/`application`/`ui` deps; `project` has no `application`/Compose/MCP deps; `application` has no `ui`/Compose deps |
 
 ### Key Source Entry Points
@@ -62,7 +62,7 @@ Use `./gradlew` on Linux/macOS and `.\gradlew.bat` on Windows (JDK 25 required).
    - New UI strings must be added to all four `Messages{,_zh_CN,_ja,_ko}.properties` files (`CatalogContractsTest`).
    - New in-app manual pages must be added to `manual/index.txt` and all four `manual/{zh,en,ja,ko}/manual.md` files (`ManualTest`).
    - Formal docs under `docs/{zh,en,ja,ko}/` and `README{,.en,.ja,.ko}.md` stay synchronized (Chinese `docs/zh/` is the primary draft).
-5. **No Proprietary SDK Binaries**: Never commit Cubism SDK binaries under `src/main/resources/cubism/` or redistribute them in PRs.
+5. **No Proprietary Binaries**: Never commit third-party proprietary SDK binaries or redistribute them in PRs.
 6. **Parallel-Safe Tests**: Tests run in parallel JVMs (`-Ppsd2live.testForks`). Never rely on fixed temp paths, fixed ports, or real user settings in `~/.psd2live/`.
 
 ---

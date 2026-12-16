@@ -24,7 +24,7 @@ Legacy worker processes (`jvm-worker` and external process plugins without `runt
 ### Module Boundaries
 
 - **MIT contract layer**: `:algorithm-api` depends only on `:format-model` and `kotlinx-serialization-json`, never on the main app, Compose, project, or history modules. `:algorithm-worker` provides the standalone persistent JVM worker entry point.
-- **Built-in algorithm modules**: Cover `binding` (shared runtime), `physics`, `motion`, `swing`, `simulation`, `geometry`, and `shadow`. Modules exchange IR through `:format-model` without depending on `:targets:cubism` or the proprietary Cubism SDK.
+- **Built-in algorithm modules**: Cover `binding` (shared runtime), `physics`, `motion`, `swing`, `simulation`, `geometry`, and `shadow`. Modules exchange IR through `:format-model` without depending on `:targets:cubism` or third-party proprietary SDKs.
 
 ---
 

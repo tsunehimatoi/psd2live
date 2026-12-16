@@ -65,4 +65,4 @@ Outputs are in `build-manual/bin/`. Manual builds must deploy both the shared li
 
 Without usable native resources, PSD2Live falls back to its built-in renderer; model export does not require this native library.
 
-[中文](../../docs/zh/guide/CUBISM_SDK_SETUP.md) · [English](../../docs/en/guide/CUBISM_SDK_SETUP.md) · [한국어](../../docs/ko/guide/CUBISM_SDK_SETUP.md) · [日本語](../../docs/ja/guide/CUBISM_SDK_SETUP.md) · [CMake configuration](CMakeLists.txt)
+[中文](../../docs/zh/guide/EXTERNAL_SDK_SETUP.md) · [English](../../docs/en/guide/EXTERNAL_SDK_SETUP.md) · [한국어](../../docs/ko/guide/EXTERNAL_SDK_SETUP.md) · [日本語](../../docs/ja/guide/EXTERNAL_SDK_SETUP.md) · [CMake configuration](CMakeLists.txt)

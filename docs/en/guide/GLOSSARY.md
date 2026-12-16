@@ -4,7 +4,7 @@ This glossary defines the core concepts used across the PSD2Live UI, documentati
 
 ---
 
-## 1. Live2D & Rigging Fundamentals
+## 1. 2D Rigging Fundamentals
 
 | Term | Alias / Identifier | Meaning |
 | --- | --- | --- |

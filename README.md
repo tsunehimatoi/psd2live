@@ -13,7 +13,7 @@
 [![Release](https://img.shields.io/github/v/release/tsunehimatoi/psd2live?label=%E4%B8%8B%E8%BD%BD)](https://github.com/tsunehimatoi/psd2live/releases/latest)
 [![License](https://img.shields.io/badge/license-GPL--3.0%20%2F%20MIT-blue)](#许可)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)](#下载)
-[![Cubism](https://img.shields.io/badge/Cubism-3.0%20%E2%80%93%205.3-ff6b9d)](#导出与播放)
+[![Formats](https://img.shields.io/badge/moc3%20%2F%20cmo3-3.0%20%E2%80%93%205.3-ff6b9d)](#导出与播放)
 [![MCP](https://img.shields.io/badge/MCP-Local%20Server-8a63d2)](#连接-agentmcp)
 
 [下载](https://github.com/tsunehimatoi/psd2live/releases/latest) · [快速开始](#快速开始) · [文档](docs/README.md) · [更新日志](docs/zh/CHANGELOG.md) · [路线图](docs/zh/ROADMAP.md)
@@ -23,7 +23,7 @@
 **PSD2Live 是一款免费开源的 2D 角色绑定与动画套件。** 它覆盖完整的 2D 角色制作管线——素材与绘画、网格与变形、绑定、模拟、动画、AI 协作（MCP 与插件扩展）以及多目标编译导出。你可以从空画布手工制作，也可以从分层 PSD 自动生成初版，或与 AI 共同维护同一个工程；所有修改都以可重放的编辑和分支历史保存。
 
 > [!NOTE]
-> PSD2Live 不依赖 Cubism Editor。编辑与导出默认使用自带开源求值引擎；大部分发布包附带可选的 Cubism Native 预览器，用于在软件内直接对照官方渲染与物理、保证导出结果一致。非破坏性修改器、2D 模拟、世界光照阴影等 Cubism 没有的功能，在导出时烘焙为原生变形器、参数、关键形与摆锤；交付的模型不依赖 PSD2Live。
+> PSD2Live 是独立完整的绑定与动画环境，编辑与实时预览由内置开源运行时 `p2lrt` 驱动；非破坏性修改器、2D 模拟、世界光照阴影等扩展功能在导出时烘焙为原生变形器、参数、关键形与摆锤，交付的模型不依赖 PSD2Live。
 
 ## 适合谁
 
@@ -37,7 +37,7 @@
 
 ## 桌面编辑器
 
-即使不使用自动生成，PSD2Live 也可以作为独立的 2D 绑定与动画编辑器使用，覆盖不止于 Cubism 的日常工作流：
+即使不使用自动生成，PSD2Live 也可以作为独立的 2D 绑定与动画编辑器使用，覆盖完整的日常建模与精修工作流：
 
 - **像 PS 一样随时导入素材与参考图**：无需为了新增部件重新导入整份 PSD，可从空画布开始，或随时拖入新图片作为 ArtMesh 放进层级树，并添加参考图固定在指定姿态下对照修形。
 - **编辑器内直接绘画**：内置画笔、橡皮、选区、纯色轮廓填充与边缘描边，补画遮挡或修改边缘无需外部绘画软件参与；应用绘画超出原网格范围时可直接重建网格。
@@ -90,7 +90,7 @@
 
 导入即得完整的头部与五官绑定：面部 Warp、五官平面、头发与身体跟随由同一条生成的变形器链驱动。
 
-本人认为 Live2D 这种格式应该尽可能通过**变形**来实现效果，因此自带预设的效果都是从原图变形得来的。理论上可以用差分（切换不同图片显示）来实现表情变化，但我不认同差分的滥用，只在必要的时候使用差分。
+本人认为 2D 网格绑定应该尽可能通过**变形**来实现效果，因此自带预设的效果都是从原图变形得来的。理论上可以用差分（切换不同图片显示）来实现表情变化，但我不认同差分的滥用，只在必要的时候使用差分。
 
 ![头部参数空间：两个示例角色在 AngleX ±30、AngleY ±20 九个组合下的姿态，均为自动生成、未经手工修改](docs/imgs/readme/rig-head.webp)
 
@@ -123,7 +123,7 @@ Rust 运行时逐一重放编辑器的参考姿势与轨迹；几何、物理、
 
 ## 与 Cubism 的关系
 
-PSD2Live 不依赖 Cubism Editor 运行，同时与 Cubism 格式保持兼容（大部分发布包附带可选的 Cubism Native 预览器以对照官方渲染与物理）。每项能力按它能否进入 Cubism 分三档：
+PSD2Live 不依赖 Cubism Editor 运行，同时与 Cubism 格式保持兼容。每项能力按它能否进入 Cubism 分三档：
 
 | 档位 | 含义 | 例子 |
 | :---: | --- | --- |
@@ -140,8 +140,8 @@ PSD2Live 不依赖 Cubism Editor 运行，同时与 Cubism 格式保持兼容（
 | 平台 | 安装包 | 说明 |
 | --- | --- | --- |
 | Windows 10 / 11 x64 | 便携版 ZIP、EXE | 自带 Java 运行时，支持指定显卡选择，解压或安装后直接运行；另有内置 ffmpeg 的 `-ffmpeg` 版本 |
-| Windows 11 ARM64 | 便携版 ZIP、EXE | 自带 Java 运行时；不含 Cubism 原生预览（Live2D 未提供该平台的 Cubism Core），预览使用 PSD2Live 运行时 |
-| Linux x86_64 / arm64 | Deb、tar.gz | 自带运行时与 Cubism 原生预览（arm64 为实验性），支持 X11 / GLX 与可选原生 Wayland 窗口；tar.gz 解压后运行 `PSD2Live/bin/PSD2Live` |
+| Windows 11 ARM64 | 便携版 ZIP、EXE | 自带 Java 与 `p2lrt` 原生运行时，解压或安装后直接运行 |
+| Linux x86_64 / arm64 | Deb、tar.gz | 自带 Java 与 `p2lrt` 原生运行时，支持 X11 / GLX 与原生 Wayland 窗口；tar.gz 解压后运行 `PSD2Live/bin/PSD2Live` |
 | macOS 13 及以上 | DMG | 自带 Java 运行时，打开后拖进“应用程序”；未公证时从网络下载后在访达中右键打开 |
 
 <details>
@@ -149,7 +149,6 @@ PSD2Live 不依赖 Cubism Editor 运行，同时与 Cubism 格式保持兼容（
 
 - **升级**：安装到已安装的目录，无需再选路径；3.1.x 及更早的 EXE / MSI 安装会被自动移除并沿用原目录。
 - **卸载**：默认保留设置与工作区数据；卸载时可选择一并删除 PSD2Live 数据。已保存的工程文件和用户放在安装目录里的文件始终保留。
-- **Linux**：原生预览不支持无 XWayland 的纯 Wayland 和 musl（如 Alpine），这些环境会自动回退到内置渲染。详见 [Cubism Native 预览](docs/zh/guide/CUBISM_SDK_SETUP.md)。
 
 </details>
 
@@ -158,7 +157,7 @@ PSD2Live 不依赖 Cubism Editor 运行，同时与 Cubism 格式保持兼容（
 1. **准备分层 PSD**。没有自己的素材时，[下载 TML 示例 ZIP](https://github.com/tsunehimatoi/psd2live-examples/releases/download/assets-v1/tml-1.0.0.zip)，解压并使用 `tml/psd-input/tml.psd`。
 2. **导入并选预设**。在开始页点击 **打开**（支持 `.psd2live` / `.psd` / `.cmo3`），或把 PSD 直接拖进窗口。导入引导依次选择模式（算法自动生成 / 手动建模）、拆分、部位与左右归属、预设和脸部风格。第一次可保留「风格化（推荐）」和「标准」，在「脸部风格」页点「完成」建项目。
 3. **试动作、做一处修改**。切到「预览」工作区播放 **Nod**（点头）或 **Blink**（眨眼），再回到「编辑」，选一个网格，在「检视面板」拖动不透明度滑块。
-4. **保存、重开、导出**。按 `Ctrl+S` 保存 `.psd2live`，再用「文件 → 打开项目」（`Ctrl+O`）打开同一文件，核对刚才的修改。按 `Ctrl+G` 导出 Live2D。Cubism Editor 打开 `.cmo3`，Cubism 播放器从 `.model3.json` 加载整个目录。
+4. **保存、重开、导出**。按 `Ctrl+S` 保存 `.psd2live`，再用「文件 → 打开项目」（`Ctrl+O`）打开同一文件，核对刚才的修改。按 `Ctrl+G` 导出 `.cmo3`（工程）或 `.model3.json` + `.moc3`（运行时目录）。
 
 按 `F1` 可在程序「帮助」中打开交互教程。完整步骤和常见卡点见[操作速查](docs/zh/guide/USER_GUIDE.md)。完成后可试[算法插件](docs/zh/guide/ALGORITHM_PLUGINS.md)。
 
@@ -190,15 +189,13 @@ PSD2Live 不依赖 Cubism Editor 运行，同时与 Cubism 格式保持兼容（
 > [!IMPORTANT]
 > 继续工作请保存 `.psd2live` 工程，它包含原始 PSD、素材、设置、全部编辑与历史分支；导出时附带的 `.psd2live.json` 只是诊断报告。正式交付前请在目标编辑器和运行环境中检查，支持范围见[导出目标](docs/zh/spec/EXPORT_TARGETS.md)。
 
-内置渲染无需任何官方 SDK；[Cubism Native 预览](docs/zh/guide/CUBISM_SDK_SETUP.md)是可选项，用于对照官方运行时的渲染与物理。
-
 ## p2lrt 运行时
 
 [`runtime/`](runtime/) 是开源（MIT）的 Rust 运行时，播放导出的 `.p2lrt` 模型。编辑器的软件预览由同一个库求值。
 
 | 项目 | 说明 |
 | --- | --- |
-| **核心求值** | 与 Cubism 等价的 Warp / Rotation 变形、混合形、Glue、部件与绘制顺序、透明度与颜色通道；与编辑器求值逐姿势一致 |
+| **核心求值** | Warp / Rotation 变形、混合形、Glue、部件与绘制顺序、透明度与颜色通道；与编辑器求值逐姿势一致 |
 | **物理与动作** | 按 `physics3.json` 语义的摆锤物理，含风力与稳定；最多 16 层动作按优先级叠加，支持事件与部件 / 整体透明度曲线；多个表情可同时生效 |
 | **程序化行为** | 眨眼、呼吸、视线跟随、口型（可由音频驱动）；宿主层可在动作之上叠加外部参数 |
 | **高级扩展** | 可选开启：关节运行时蒙皮、精确链接、XPBD 实时布料与头发及碰撞；关闭时结果与核心求值一致 |
@@ -247,7 +244,7 @@ python tools/examples/fetch.py --case tml
 ./gradlew packageDistributionForCurrentOS
 ```
 
-源码构建默认使用内置渲染，官方 Cubism SDK 需自行取得并单独构建桥接库。完整 CLI 参数、打包方式与原生预览构建见[开发与命令行](docs/zh/guide/DEVELOPMENT.md)。
+完整 CLI 参数、模块结构与可选编译项见[开发与命令行](docs/zh/guide/DEVELOPMENT.md)。
 
 ## 文档
 
@@ -281,4 +278,13 @@ python tools/examples/fetch.py --case tml
 
 应用整体以 GPL-3.0 发布，各模块许可见其 `LICENSE` 与[导出目标](docs/zh/spec/EXPORT_TARGETS.md)。第三方组件见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，示例素材的使用条件见各自说明。
 
-<sub>PSD2Live 是独立项目，与 Live2D Inc. 无隶属或赞助关系。本仓库不包含、也不分发 Live2D Cubism SDK 的专有组件；Live2D 和 Cubism 是 Live2D Inc. 的商标。</sub>
+### 第三方格式与组件说明（Notice）
+
+本项目为独立开源工具，与 Live2D Inc. 无任何隶属、赞助或授权关系。本仓库及发行包不包含、亦不分发任何 Live2D Cubism SDK 二进制文件、头文件或专有组件。`Live2D`、`Cubism` 等相关名称与标识为 Live2D Inc. 的商标，文中仅用于格式互通说明。
+
+本项目不替代任何第三方软件或商业发行许可。如您选择自行加载官方运行库（详见 [SDK 安装与 Host 编译说明](docs/zh/guide/EXTERNAL_SDK_SETUP.md)）或使用 `.moc3` 等相关格式，请务必自行通过官方渠道获取组件，并确保您的使用及分发行为符合 Live2D Inc. 的适用许可协议及相关版权规定。
+
+示例：
+- `PSD → PSD2Live → .p2lrt`（`p2lrt` 运行时为 MIT 许可）
+- `PSD → PSD2Live → .moc3`（适用相关 EULA）
+- `PSD → PSD2Live → .cmo3 → Live2D Cubism Editor → PSD2Live → .p2lrt`（适用相关 EULA）

@@ -212,6 +212,6 @@ PSD を読み込んだときにガイド画面を経由せず直接編集画面�
 
 ---
 
-関連：[キャンバス編集](CANVAS_EDITOR.md) · [素材とレイヤー分割インポート](LAYOUT.md) · [スケルトンとポーズ](SKELETON.md) · [物理](PHYSICS.md) · [シミュレーションとベイク](SIMULATION.md) · [SDK 設定](CUBISM_SDK_SETUP.md) · [MCP インターフェース](../agent/MCP_AUTHORING.md) · [開発と CLI](DEVELOPMENT.md)
+関連：[キャンバス編集](CANVAS_EDITOR.md) · [素材とレイヤー分割インポート](LAYOUT.md) · [スケルトンとポーズ](SKELETON.md) · [物理](PHYSICS.md) · [シミュレーションとベイク](SIMULATION.md) · [SDK 設定](EXTERNAL_SDK_SETUP.md) · [MCP インターフェース](../agent/MCP_AUTHORING.md) · [開発と CLI](DEVELOPMENT.md)
 
 保守参照：[InteractiveTutorial.kt](../../../src/main/kotlin/io/github/psd2live/ui/tutorial/InteractiveTutorial.kt) · [ShortcutRegistry.kt](../../../src/main/kotlin/io/github/psd2live/ui/state/ShortcutRegistry.kt) · [Messages_ja.properties](../../../src/main/resources/i18n/Messages_ja.properties)

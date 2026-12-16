@@ -44,7 +44,7 @@ docs/
 | --- | --- |
 | [변경 이력](CHANGELOG.md) | 각 버전에서 사용자가 체감할 수 있는 변화 |
 | [워크플로 가이드](guide/WORKFLOWS.md) | 6가지 핵심 워크플로의 GUI / CLI / MCP 진입점 |
-| [용어집](guide/GLOSSARY.md) | Live2D·모디파이어 스택·MCP·플러그인 통합 용어 정의 |
+| [용어집](guide/GLOSSARY.md) | 2D 리깅·모디파이어 스택·MCP·플러그인 통합 용어 정의 |
 | [사용 빠른 안내](guide/USER_GUIDE.md) | 앱 내 튜토리얼에 대응하는 텍스트판, 주요 단축키, 작업 공간과 텍스처 작업 공간 |
 | [캔버스 편집](guide/CANVAS_EDITOR.md) | 모드 메뉴, 변형, 메시 토폴로지, Glue, 가중치, 페인팅 세션 |
 | [소재와 Layout](guide/LAYOUT.md) | 소재 라이브러리, 배치 후 생성, 재생성, 시맨틱 태그 |
@@ -67,8 +67,8 @@ docs/
 | [플러그인 개발 및 핫 리로드](guide/PLUGIN_DEVELOPMENT.md) | 런타임 선택, 다국어 개발, MCP/GUI 핫 리로드, 패키징 배포 |
 | [기여 가이드](../../CONTRIBUTING.md) | 브랜치/커밋 규칙, MIT/GPL 경계, PR 체크리스트, Coding Agent 지도 |
 | [보안 정책](../../SECURITY.md) | 취약점 제보, 로컬 MCP 인증 및 플러그인 신뢰 경계 |
-| [Cubism Native 미리보기](guide/CUBISM_SDK_SETUP.md) | 선택적 공식 SDK 미리보기 브리지 빌드와 배포 |
-| [CI와 릴리스](guide/CUBISM_CI_RELEASE.md) | GitHub Actions 테스트와 SDK 포함 릴리스 흐름 |
+| [외부 런타임 및 Host 설정](guide/EXTERNAL_SDK_SETUP.md) | 로컬 `.moc3` 런타임 설정 및 `p2lrt` Host 빌드 옵션 |
+| [CI와 릴리스](guide/CI_RELEASE.md) | GitHub Actions 지속적 통합 테스트와 멀티플랫폼 릴리스 절차 |
 
 ## 형식과 핵심 계약
 

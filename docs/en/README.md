@@ -44,7 +44,7 @@ docs/
 | --- | --- |
 | [Changelog](CHANGELOG.md) | User-visible changes across releases |
 | [Workflow Guides](./guide/WORKFLOWS.md) | 6 end-to-end workflows mapped across GUI, CLI, and MCP |
-| [Glossary](./guide/GLOSSARY.md) | Unified definitions for Live2D, Modifier Stack, MCP, and plugins |
+| [Glossary](./guide/GLOSSARY.md) | Unified definitions for 2D rigging, Modifier Stack, MCP, and plugins |
 | [User Guide](./guide/USER_GUIDE.md) | Written companion to the in-app tutorial, common shortcuts, workspaces, and texture workspace |
 | [Canvas Editor](./guide/CANVAS_EDITOR.md) | Mode menu, deformation, mesh topology, Glue, weights, and painting sessions |
 | [Assets & Layout](./guide/LAYOUT.md) | Asset library, place-before-generate workflow, regeneration, and semantic tags |
@@ -67,8 +67,8 @@ docs/
 | [Plugin Development & Hot Reload](./guide/PLUGIN_DEVELOPMENT.md) | Runtime modes, multi-language authoring, MCP/GUI hot-reload loop, and packaging |
 | [Contributing Guide](../../CONTRIBUTING.md) | Branch/commit conventions, MIT/GPL boundaries, PR checklist, and Coding Agent repo map |
 | [Security Policy](../../SECURITY.md) | Vulnerability reporting, local MCP auth, and plugin trust boundaries |
-| [Cubism Native Preview](./guide/CUBISM_SDK_SETUP.md) | Optional official SDK preview bridge build and deployment |
-| [CI & Release](./guide/CUBISM_CI_RELEASE.md) | GitHub Actions testing and SDK-enabled release pipeline |
+| [External Runtime & Host Setup](./guide/EXTERNAL_SDK_SETUP.md) | Local `.moc3` runtime setup and `p2lrt` Host build options |
+| [CI & Release](./guide/CI_RELEASE.md) | GitHub Actions continuous integration and multi-platform release pipeline |
 
 ## Formats & Core Contracts
 

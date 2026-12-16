@@ -44,7 +44,7 @@ docs/
 | --- | --- |
 | [更新履歴](CHANGELOG.md) | 各バージョンでユーザーが体感できる変更点 |
 | [ワークフローガイド](./guide/WORKFLOWS.md) | 主要 6 ワークフローの GUI / CLI / MCP 対応入口 |
-| [用語集](./guide/GLOSSARY.md) | Live2D・モディファイアスタック・MCP・プラグインの統一用語集 |
+| [用語集](./guide/GLOSSARY.md) | 2D リギング・モディファイアスタック・MCP・プラグインの統一用語集 |
 | [操作クイックガイド](./guide/USER_GUIDE.md) | アプリ内チュートリアル対応のテキスト版、主要ショートカット、ワークスペースとテクスチャワークスペース |
 | [キャンバス編集](./guide/CANVAS_EDITOR.md) | モードメニュー、変形、メッシュトポロジー、グルー、ウェイト、ペイントセッション |
 | [素材と Layout](./guide/LAYOUT.md) | 素材ライブラリ、配置してから生成、再生成、セマンティックタグ |
@@ -67,8 +67,8 @@ docs/
 | [プラグイン開発とホットリロード](./guide/PLUGIN_DEVELOPMENT.md) | ランタイム選定、多言語開発、MCP/GUI ホットリロード、配布 |
 | [コントリビューションガイド](../../CONTRIBUTING.md) | コミット規約、MIT/GPL 境界、PR チェックリスト、Coding Agent 向け地図 |
 | [セキュリティポリシー](../../SECURITY.md) | 脆弱性報告、ローカル MCP、プラグイン信頼境界 |
-| [Cubism Native プレビュー](./guide/CUBISM_SDK_SETUP.md) | 任意の公式 SDK プレビューブリッジのビルドと配置 |
-| [CI とリリース](./guide/CUBISM_CI_RELEASE.md) | GitHub Actions のテストと SDK 同梱リリース手順 |
+| [外部ランタイムと Host 設定](./guide/EXTERNAL_SDK_SETUP.md) | ローカル `.moc3` ランタイム設定と `p2lrt` Host ビルドオプション |
+| [CI とリリース](./guide/CI_RELEASE.md) | GitHub Actions CI テストとマルチプラットフォームリリース手順 |
 
 ## フォーマットとコア契約
 

@@ -24,7 +24,7 @@
 ### モジュール境界
 
 - **MIT 契約層**：`:algorithm-api` は `:format-model` と `kotlinx-serialization-json` のみに依存し、アプリ本体・Compose・プロジェクト・履歴に依存しません。`:algorithm-worker` は独立常駐 JVM ワーカーのエントリーポイントを提供します。
-- **組み込みアルゴリズムモジュール**：`binding`（共有ランタイム）、`physics`、`motion`、`swing`、`simulation`、`geometry`、`shadow` を網羅します。各モジュールは `:format-model` 経由で IR を共有し、`:targets:cubism` やプロプライエタリ Cubism SDK に依存しません。
+- **組み込みアルゴリズムモジュール**：`binding`（共有ランタイム）、`physics`、`motion`、`swing`、`simulation`、`geometry`、`shadow` を網羅します。各モジュールは `:format-model` 経由で IR を共有し、`:targets:cubism` やサードパーティの専有 SDK に依存しません。
 
 ---
 

@@ -13,7 +13,7 @@ Cubism, VTube Studio, 내장 런타임, 웹, 게임 엔진, 동영상으로 내�
 [![Release](https://img.shields.io/github/v/release/tsunehimatoi/psd2live?label=%EB%8B%A4%EC%9A%B4%EB%A1%9C%EB%93%9C)](https://github.com/tsunehimatoi/psd2live/releases/latest)
 [![License](https://img.shields.io/badge/license-GPL--3.0%20%2F%20MIT-blue)](#라이선스)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)](#다운로드)
-[![Cubism](https://img.shields.io/badge/Cubism-3.0%20%E2%80%93%205.3-ff6b9d)](#내보내기와-재생)
+[![Formats](https://img.shields.io/badge/moc3%20%2F%20cmo3-3.0%20%E2%80%93%205.3-ff6b9d)](#내보내기와-재생)
 [![MCP](https://img.shields.io/badge/MCP-Local%20Server-8a63d2)](#agent-연결mcp)
 
 [다운로드](https://github.com/tsunehimatoi/psd2live/releases/latest) · [빠른 시작](#빠른-시작) · [문서](docs/ko/README.md) · [변경 이력](docs/ko/CHANGELOG.md) · [로드맵](docs/ko/ROADMAP.md)
@@ -23,7 +23,7 @@ Cubism, VTube Studio, 내장 런타임, 웹, 게임 엔진, 동영상으로 내�
 **PSD2Live는 무료 오픈소스 2D 캐릭터 리깅 및 애니메이션 스위트입니다.** 소재와 페인팅, 메시와 변형, 리깅, 시뮬레이션, 애니메이션, AI 협업(MCP 및 플러그인 확장), 다중 대상 내보내기까지 2D 캐릭터 제작 파이프라인 전체를 지원합니다. 빈 캔버스에서 수동으로 제작하거나, 레이어 분리 PSD에서 초안을 자동 생성하거나, AI와 같은 프로젝트를 공동 편집할 수 있으며 모든 수정은 분기 히스토리와 재생 가능한 편집으로 저장됩니다.
 
 > [!NOTE]
-> PSD2Live는 Cubism Editor에 의존하지 않습니다. 편집과 내보내기는 내장 오픈소스 평가 엔진으로 동작하며, 대부분의 배포 패키지에는 공식 렌더링·물리와 대조해 내보내기 일관성을 확인할 수 있는 선택적 Cubism Native 미리보기도 포함됩니다. 비파괴 모디파이어, 2D 시뮬레이션, 월드 조명 그림자 등 Cubism에 없는 기능은 내보낼 때 네이티브 디포머, 파라미터, 키폼, 진자로 베이크되며 완성된 모델은 PSD2Live에 의존하지 않습니다.
+> PSD2Live는 독립적으로 완결된 리깅 및 애니메이션 환경입니다. 편집과 실시간 미리보기는 내장 오픈소스 `p2lrt` 런타임으로 동작하며, 비파괴 모디파이어, 2D 시뮬레이션, 월드 조명 그림자 등 확장 기능은 내보낼 때 네이티브 디포머, 파라미터, 키폼, 진자로 베이크되어 완성된 모델은 PSD2Live에 의존하지 않습니다.
 
 ## 이런 분께 맞습니다
 
@@ -37,7 +37,7 @@ Cubism, VTube Studio, 내장 런타임, 웹, 게임 엔진, 동영상으로 내�
 
 ## 데스크톱 편집기
 
-자동 생성을 쓰지 않고 독립적인 2D 리깅·애니메이션 편집기로만 사용해도 Cubism 이상의 일상 작업 흐름을 지원합니다.
+자동 생성을 쓰지 않고 독립적인 2D 리깅·애니메이션 편집기로만 사용해도 완결된 일상 제작 흐름을 지원합니다.
 
 - **포토샵처럼 수시로 소재와 참고 이미지 추가**: 파츠 하나를 추가하려고 PSD 전체를 다시 불러올 필요가 없습니다. 빈 캔버스에서 시작하거나 새 이미지를 ArtMesh로 계층 트리에 바로 끌어다 놓을 수 있으며, 특정 자세에 고정한 참고 이미지를 보며 형태를 다듬을 수 있습니다.
 - **편집기 안에서 직접 페인팅**: 브러시, 지우개, 선택 영역, 단색 윤곽 채우기, 외곽선 그리기를 내장해 가려진 부분 보정이나 가장자리 수정을 위해 외부 드로잉 프로그램을 오갈 필요가 없습니다. 기존 메시 범위를 넘겨 그리면 바로 메시를 재구축할 수 있습니다.
@@ -90,7 +90,7 @@ Cubism, VTube Studio, 내장 런타임, 웹, 게임 엔진, 동영상으로 내�
 
 불러오는 즉시 완전한 머리와 이목구비 리그가 만들어집니다. 얼굴 Warp, 이목구비 평면, 머리카락과 몸 추종이 생성된 하나의 디포머 체인으로 구동됩니다.
 
-개인적으로 Live2D 같은 형식은 가능한 한 **변형**으로 효과를 구현해야 한다고 생각하며, 기본 프리셋의 모든 효과는 원본 이미지를 변형해 만들어집니다. 이론적으로는 차분(다른 이미지로 표시 전환)으로 표정을 구현할 수도 있지만, 차분의 남용에는 동의하지 않으며 꼭 필요한 경우에만 사용해야 한다고 봅니다.
+개인적으로 2D 메시 리깅은 가능한 한 **변형**으로 효과를 구현해야 한다고 생각하며, 기본 프리셋의 모든 효과는 원본 이미지를 변형해 만들어집니다. 이론적으로는 차분(다른 이미지로 표시 전환)으로 표정을 구현할 수도 있지만, 차분의 남용에는 동의하지 않으며 꼭 필요한 경우에만 사용해야 한다고 봅니다.
 
 ![머리 파라미터 공간: 두 예제 캐릭터의 AngleX ±30, AngleY ±20 아홉 가지 조합 자세. 모두 수동 수정 없이 자동 생성됨](docs/imgs/readme/rig-head.webp)
 
@@ -123,7 +123,7 @@ Rust 런타임이 편집기의 기준 자세와 궤적을 하나씩 재생합니
 
 ## Cubism과의 관계
 
-PSD2Live는 Cubism Editor 없이 실행되며 Cubism 형식과 호환됩니다(대부분의 배포 패키지에는 공식 렌더링·물리와 대조할 수 있는 선택적 Cubism Native 미리보기가 포함됩니다). 각 기능은 Cubism 반영 가능 여부에 따라 세 등급으로 나뉩니다.
+PSD2Live는 Cubism Editor 없이 실행되며 Cubism 형식과 호환됩니다. 각 기능은 Cubism 반영 가능 여부에 따라 세 등급으로 나뉩니다.
 
 | 등급 | 의미 | 예시 |
 | :---: | --- | --- |
@@ -140,8 +140,8 @@ PSD2Live는 Cubism Editor 없이 실행되며 Cubism 형식과 호환됩니다(�
 | 플랫폼 | 패키지 | 설명 |
 | --- | --- | --- |
 | Windows 10 / 11 x64 | 포터블 ZIP, EXE | Java 런타임 포함 및 GPU 지정 선택 지원, 압축 해제 또는 설치 후 바로 실행. ffmpeg 내장 `-ffmpeg` 버전 별도 제공 |
-| Windows 11 ARM64 | 포터블 ZIP, EXE | Java 런타임 포함. Cubism 네이티브 미리보기 미포함(Live2D가 해당 플랫폼용 Cubism Core 미제공), 미리보기는 PSD2Live 런타임 사용 |
-| Linux x86_64 / arm64 | Deb, tar.gz | 런타임과 Cubism 네이티브 미리보기 포함(arm64는 실험적), X11 / GLX 및 선택적 네이티브 Wayland 지원. tar.gz 압축 해제 후 `PSD2Live/bin/PSD2Live` 실행 |
+| Windows 11 ARM64 | 포터블 ZIP, EXE | Java 및 네이티브 `p2lrt` 런타임 포함, 압축 해제 또는 설치 후 바로 실행 |
+| Linux x86_64 / arm64 | Deb, tar.gz | Java 및 네이티브 `p2lrt` 런타임 포함, X11 / GLX 및 네이티브 Wayland 지원. tar.gz 압축 해제 후 `PSD2Live/bin/PSD2Live` 실행 |
 | macOS 13 이상 | DMG | Java 런타임 포함, 열어서 "응용 프로그램"으로 드래그. 공증이 없으므로 인터넷에서 받은 뒤 Finder에서 오른쪽 클릭으로 실행 |
 
 <details>
@@ -149,7 +149,6 @@ PSD2Live는 Cubism Editor 없이 실행되며 Cubism 형식과 호환됩니다(�
 
 - **업그레이드**: 기존 설치 디렉터리에 그대로 설치하며 경로를 다시 고를 필요가 없습니다. 3.1.x 이하의 EXE / MSI 설치는 자동으로 제거되고 기존 경로를 이어받습니다.
 - **제거**: 기본적으로 설정과 작업 공간 데이터를 유지합니다. 제거 시 PSD2Live 데이터를 함께 삭제할지 선택할 수 있습니다. 저장된 프로젝트 파일과 사용자가 설치 디렉터리에 둔 파일은 항상 보존됩니다.
-- **Linux**: 네이티브 미리보기는 XWayland 없는 순수 Wayland와 musl(예: Alpine)을 지원하지 않으며, 해당 환경에서는 내장 렌더러로 자동 폴백합니다. 자세한 내용은 [Cubism Native 미리보기](docs/ko/guide/CUBISM_SDK_SETUP.md)를 참고하세요.
 
 </details>
 
@@ -158,7 +157,7 @@ PSD2Live는 Cubism Editor 없이 실행되며 Cubism 형식과 호환됩니다(�
 1. **레이어 분리 PSD 준비**. 직접 준비한 소재가 없다면 [TML 예제 ZIP 다운로드](https://github.com/tsunehimatoi/psd2live-examples/releases/download/assets-v1/tml-1.0.0.zip) 후 압축을 풀어 `tml/psd-input/tml.psd`를 사용합니다.
 2. **가져오기와 프리셋 선택**. 시작 페이지에서 **열기**(`.psd2live` / `.psd` / `.cmo3` 지원)를 누르거나 창에 PSD를 끌어다 놓습니다. 가져오기 마법사가 모드 선택(자동 생성 / 수동 리깅), 분할, 부위와 좌우 귀속, 프리셋, 얼굴 스타일을 순서대로 확인합니다. 처음에는 「스타일화(권장)」와 「표준」을 유지하고 「얼굴 스타일」 단계에서 「완료」를 눌러 프로젝트를 만듭니다.
 3. **모션 시험과 간단한 수정**. 「미리보기」 작업 공간으로 전환해 **Nod**(끄덕임)나 **Blink**(깜빡임)를 재생한 뒤, 「편집」으로 돌아와 메시 하나를 고르고 「인스펙터」에서 불투명도 슬라이더를 움직여 봅니다.
-4. **저장, 다시 열기, 내보내기**. `Ctrl+S`로 `.psd2live`를 저장하고 「파일 → 프로젝트 열기」(`Ctrl+O`)로 같은 파일을 열어 방금 한 수정을 확인합니다. `Ctrl+G`로 Live2D를 내보냅니다. Cubism Editor에서는 `.cmo3`를 열고, Cubism 플레이어는 `.model3.json`에서 전체 폴더를 불러옵니다.
+4. **저장, 다시 열기, 내보내기**. `Ctrl+S`로 `.psd2live`를 저장하고 「파일 → 프로젝트 열기」(`Ctrl+O`)로 같은 파일을 열어 방금 한 수정을 확인합니다. `Ctrl+G`로 `.cmo3`(편집용) 또는 `.model3.json` + `.moc3`(런타임 폴더)를 내보냅니다.
 
 `F1`을 누르면 프로그램 「도움말」에서 인터랙티브 튜토리얼을 열 수 있습니다. 전체 절차와 자주 막히는 부분은 [사용 빠른 안내](docs/ko/guide/USER_GUIDE.md)를 참고하세요. 익힌 뒤에는 [알고리즘 플러그인](docs/ko/guide/ALGORITHM_PLUGINS.md)도 시험해 볼 수 있습니다.
 
@@ -190,15 +189,13 @@ PSD2Live는 Cubism Editor 없이 실행되며 Cubism 형식과 호환됩니다(�
 > [!IMPORTANT]
 > 작업을 이어가려면 `.psd2live` 프로젝트를 저장하세요. 원본 PSD, 소재, 설정, 모든 편집과 히스토리 분기가 담겨 있습니다. 내보낼 때 함께 나오는 `.psd2live.json`은 진단 보고서일 뿐입니다. 정식 납품 전에는 대상 편집기와 실행 환경에서 확인해야 하며, 지원 범위는 [내보내기 대상](docs/ko/spec/EXPORT_TARGETS.md)을 참고하세요.
 
-내장 렌더링에는 공식 SDK가 필요 없습니다. [Cubism Native 미리보기](docs/ko/guide/CUBISM_SDK_SETUP.md)는 공식 런타임의 렌더링과 물리를 대조하기 위한 선택 사항입니다.
-
 ## p2lrt 런타임
 
 [`runtime/`](runtime/)은 내보낸 `.p2lrt` 모델을 재생하는 오픈소스(MIT) Rust 런타임입니다. 편집기의 소프트웨어 미리보기도 같은 라이브러리로 평가합니다.
 
 | 항목 | 설명 |
 | --- | --- |
-| **핵심 평가** | Cubism과 동등한 Warp / Rotation 변형, 블렌드 셰이프, Glue, 파츠 및 그리기 순서, 불투명도와 색상 채널. 편집기 평가와 자세별 일치 |
+| **핵심 평가** | Warp / Rotation 변형, 블렌드 셰이프, Glue, 파츠 및 그리기 순서, 불투명도와 색상 채널. 편집기 평가와 자세별 일치 |
 | **물리와 모션** | `physics3.json` 규격의 진자 물리(바람과 안정화 포함). 최대 16레이어 모션 우선순위 합성, 이벤트와 파츠 / 전체 불투명도 커브 지원. 여러 표정 동시 적용 |
 | **절차적 동작** | 깜빡임, 호흡, 시선 추적, 립싱크(오디오 구동 가능). 호스트 계층이 모션 위에 외부 파라미터 중첩 가능 |
 | **고급 확장** | 선택 활성화: 관절 런타임 스키닝, 정밀 링크, XPBD 실시간 천·머리카락 및 충돌. 끄면 핵심 평가와 동일한 결과 |
@@ -247,7 +244,7 @@ python tools/examples/fetch.py --case tml
 ./gradlew packageDistributionForCurrentOS
 ```
 
-소스 빌드는 기본적으로 내장 렌더링을 사용하며, 공식 Cubism SDK는 직접 확보해 브리지 라이브러리를 별도로 빌드해야 합니다. 전체 CLI 옵션, 패키징 방법, 네이티브 미리보기 빌드는 [개발과 명령줄](docs/ko/guide/DEVELOPMENT.md)을 참고하세요.
+전체 CLI 옵션, 모듈 구조 및 선택적 빌드 옵션은 [개발과 명령줄](docs/ko/guide/DEVELOPMENT.md)을 참고하세요.
 
 ## 문서
 
@@ -281,4 +278,13 @@ python tools/examples/fetch.py --case tml
 
 애플리케이션 전체는 GPL-3.0으로 배포되며, 각 모듈의 라이선스는 해당 `LICENSE`와 [내보내기 대상](docs/ko/spec/EXPORT_TARGETS.md)을 참고하세요. 서드파티 구성 요소는 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), 예제 소재의 사용 조건은 각 안내를 따릅니다.
 
-<sub>PSD2Live는 독립 프로젝트이며 Live2D Inc.와 제휴하거나 후원을 받지 않습니다. 본 저장소는 Live2D Cubism SDK의 독점 구성 요소를 포함하거나 배포하지 않습니다. Live2D와 Cubism은 Live2D Inc.의 상표입니다.</sub>
+### 서드파티 형식 및 구성 요소 고지 (Notice)
+
+본 프로젝트는 독립 오픈소스 도구이며 Live2D Inc.와 어떠한 제휴, 후원 또는 승인 관계도 없습니다. 본 저장소 및 배포 패키지는 어떠한 Live2D Cubism SDK 바이너리, 헤더 또는 독점 구성 요소도 포함하거나 배포하지 않습니다. `Live2D`, `Cubism` 등 관련 명칭과 표시는 Live2D Inc.의 상표이며 형식 호환성 설명을 위해서만 언급됩니다.
+
+본 프로젝트는 어떠한 서드파티 소프트웨어나 상업적 배포 라이선스도 대체하지 않습니다. 공식 런타임 라이브러리를 직접 로드하거나([SDK 설치 및 Host 빌드 안내](docs/ko/guide/EXTERNAL_SDK_SETUP.md) 참고) `.moc3` 등 관련 형식을 사용하는 경우 반드시 공식 경로를 통해 구성 요소를 직접 취득하고 사용 및 배포 행위가 Live2D Inc.의 적용 가능한 라이선스 계약 및 관련 저작권 규정을 준수하는지 확인하시기 바랍니다.
+
+예시:
+- `PSD → PSD2Live → .p2lrt` (`p2lrt` 런타임은 MIT 라이선스)
+- `PSD → PSD2Live → .moc3` (관련 EULA 적용)
+- `PSD → PSD2Live → .cmo3 → Live2D Cubism Editor → PSD2Live → .p2lrt` (관련 EULA 적용)

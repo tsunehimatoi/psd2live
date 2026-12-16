@@ -212,6 +212,6 @@ Switch to Blender / Cubism presets or customize bindings in **Settings** (suppor
 
 ---
 
-Related: [Canvas Editing](CANVAS_EDITOR.md) · [Materials and Layered Import](LAYOUT.md) · [Skeleton and Posing](SKELETON.md) · [Physics](PHYSICS.md) · [Simulation and Baking](SIMULATION.md) · [Cubism SDK Setup](CUBISM_SDK_SETUP.md) · [MCP Authoring](../agent/MCP_AUTHORING.md) · [Development and CLI](DEVELOPMENT.md)
+Related: [Canvas Editing](CANVAS_EDITOR.md) · [Materials and Layered Import](LAYOUT.md) · [Skeleton and Posing](SKELETON.md) · [Physics](PHYSICS.md) · [Simulation and Baking](SIMULATION.md) · [Cubism SDK Setup](EXTERNAL_SDK_SETUP.md) · [MCP Authoring](../agent/MCP_AUTHORING.md) · [Development and CLI](DEVELOPMENT.md)
 
 Maintained against: [InteractiveTutorial.kt](../../../src/main/kotlin/io/github/psd2live/ui/tutorial/InteractiveTutorial.kt) · [ShortcutRegistry.kt](../../../src/main/kotlin/io/github/psd2live/ui/state/ShortcutRegistry.kt) · [Messages.properties](../../../src/main/resources/i18n/Messages.properties)
