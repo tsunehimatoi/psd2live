@@ -7,7 +7,12 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 use std::ptr;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
+
+fn core_test_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(())).lock().unwrap()
+}
 
 fn mock_core_library() -> PathBuf {
     static LIB_PATH: OnceLock<PathBuf> = OnceLock::new();
@@ -332,6 +337,7 @@ fn build_qdpreview_bundle() -> Vec<u8> {
 
 #[test]
 fn unified_abi_loads_and_evaluates_cubism_moc3_and_bundles_with_full_capabilities() {
+    let _guard = core_test_lock();
     assert!(p2l_cubism_host_enabled());
     let lib = mock_core_library();
     let c_lib = CString::new(lib.to_str().unwrap()).unwrap();
@@ -417,5 +423,185 @@ fn unified_abi_loads_and_evaluates_cubism_moc3_and_bundles_with_full_capabilitie
         assert!(rgba.chunks_exact(4).any(|px| px[3] > 0), "rendered image should contain non-transparent pixels");
 
         p2l_rig_free(rig);
+    }
+}
+
+fn build_wasm_descriptor() -> Vec<u8> {
+    let mut out = Vec::new();
+    let push_u8 = |out: &mut Vec<u8>, v: u8| out.push(v);
+    let push_u16 = |out: &mut Vec<u8>, v: u16| out.extend_from_slice(&v.to_le_bytes());
+    let push_i32 = |out: &mut Vec<u8>, v: i32| out.extend_from_slice(&v.to_le_bytes());
+    let push_u32 = |out: &mut Vec<u8>, v: u32| out.extend_from_slice(&v.to_le_bytes());
+    let push_f32 = |out: &mut Vec<u8>, v: f32| out.extend_from_slice(&v.to_le_bytes());
+    let push_str = |out: &mut Vec<u8>, s: &str| {
+        push_u32(out, s.len() as u32);
+        out.extend_from_slice(s.as_bytes());
+    };
+
+    // Canvas: 200x400, origin (100, 200), ppu 100
+    for v in [200.0f32, 400.0, 100.0, 200.0, 100.0] {
+        push_f32(&mut out, v);
+    }
+    // 1 parameter: ParamAngleX [-30, 30, 0]
+    push_u32(&mut out, 1);
+    push_str(&mut out, "ParamAngleX");
+    push_i32(&mut out, 0);
+    push_f32(&mut out, -30.0);
+    push_f32(&mut out, 30.0);
+    push_f32(&mut out, 0.0);
+    push_i32(&mut out, 0);
+
+    // 2 parts: PartArmA, PartArmB (both default opacity 1.0 in moc, switched by pose3.json)
+    push_u32(&mut out, 2);
+    for pid in ["PartArmA", "PartArmB"] {
+        push_str(&mut out, pid);
+        push_f32(&mut out, 1.0);
+        push_i32(&mut out, -1);
+        push_i32(&mut out, -1);
+    }
+
+    // 2 drawables: MeshArmA (parent part 0), MeshArmB (parent part 1)
+    push_u32(&mut out, 2);
+    for (m, did) in ["MeshArmA", "MeshArmB"].iter().enumerate() {
+        push_str(&mut out, did);
+        push_u8(&mut out, 4); // double-sided
+        push_u8(&mut out, 1); // visible
+        push_i32(&mut out, 0); // texture 0
+        push_i32(&mut out, (m as i32 + 1) * 100);
+        push_f32(&mut out, 1.0);
+        push_i32(&mut out, m as i32); // parent part
+        push_i32(&mut out, 0); // Normal blend
+        for c in [1.0f32, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0] {
+            push_f32(&mut out, c);
+        }
+        push_u32(&mut out, 0); // 0 masks
+        push_u32(&mut out, 3); // 3 vertices
+        for uv in [0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0] {
+            push_f32(&mut out, uv);
+        }
+        push_u32(&mut out, 3); // 3 indices
+        for idx in [0u16, 1, 2] {
+            push_u16(&mut out, idx);
+        }
+    }
+    // Initial positions flat (2 * 3 * 2 = 12 floats)
+    for pos in [0.0f32, 0.0, 0.5, 0.0, 0.0, 0.5, 0.0, 0.0, 0.5, 0.0, 0.0, 0.5] {
+        push_f32(&mut out, pos);
+    }
+    // 0 offscreens
+    push_u32(&mut out, 0);
+    // render orders for 2 units
+    push_i32(&mut out, 0);
+    push_i32(&mut out, 1);
+    out
+}
+
+#[test]
+fn wasm_bridge_two_phase_update_preserves_animated_state_and_frees_failed_templates() {
+    use crate::cubism::wasm_core::*;
+    let _guard = core_test_lock();
+
+    let desc = build_wasm_descriptor();
+    unsafe {
+        // 1. Early failure before csm_revive_moc_in_place must release pending template cleanly.
+        let tid_fail = p2l_wasm_register_moc3(desc.as_ptr(), desc.len(), 0x0503_0000);
+        assert_ne!(tid_fail, 0);
+        assert_eq!(registry_counts().0, 1);
+        assert_eq!(registry_counts().2, Some(tid_fail));
+        let bad = b"PKcorrupt_zip_payload";
+        let mut err = [0i8; 256];
+        let failed = p2l_rig_load(bad.as_ptr(), bad.len(), err.as_mut_ptr() as *mut _, err.len());
+        assert!(failed.is_null());
+        p2l_wasm_free_template(tid_fail);
+        assert_eq!(registry_counts(), (0, 0, None));
+
+        // 2. Build a QDPREVIEW bundle with pose3.json (hiding PartArmB at frame 0) and a motion driving
+        //    both ParamAngleX -> 24.0 and Target:"Model" Id:"Opacity" -> 0.4.
+        let manifest = br#"{
+            "Version": 3,
+            "FileReferences": {
+                "Moc": "m.moc3",
+                "Pose": "m.pose3.json",
+                "Motions": {
+                    "Tap": [{"File": "tap.motion3.json", "FadeInTime": 0.0, "FadeOutTime": 0.0}]
+                }
+            }
+        }"#;
+        let pose3 = br#"{"Type": "Live2D Pose", "FadeInTime": 0.2, "Groups": [[{"Id": "PartArmA", "Link": []}, {"Id": "PartArmB", "Link": []}]]}"#;
+        let motion3 = br#"{
+            "Version": 3,
+            "Meta": {"Duration": 1.0, "Fps": 30.0, "Loop": true},
+            "Curves": [
+                {"Target": "Parameter", "Id": "ParamAngleX", "Segments": [0.0, 24.0, 0, 1.0, 24.0]},
+                {"Target": "Model", "Id": "Opacity", "Segments": [0.0, 0.4, 0, 1.0, 0.4]}
+            ]
+        }"#;
+        let moc = synthetic_moc3();
+        let assets: Vec<(&str, &[u8])> = vec![
+            ("m.model3.json", manifest),
+            ("m.moc3", &moc),
+            ("m.pose3.json", pose3),
+            ("tap.motion3.json", motion3),
+        ];
+        let mpath = b"m.model3.json";
+        let mut qd = Vec::new();
+        qd.extend_from_slice(b"QDPREVIEW");
+        qd.extend_from_slice(&1u32.to_le_bytes());
+        qd.extend_from_slice(&(mpath.len() as u32).to_le_bytes());
+        qd.extend_from_slice(&(assets.len() as u32).to_le_bytes());
+        qd.extend_from_slice(mpath);
+        for (p, b) in assets {
+            qd.extend_from_slice(&(p.len() as u32).to_le_bytes());
+            qd.extend_from_slice(&(b.len() as u64).to_le_bytes());
+            qd.extend_from_slice(p.as_bytes());
+            qd.extend_from_slice(b);
+        }
+
+        let tid = p2l_wasm_register_moc3(desc.as_ptr(), desc.len(), 0x0503_0000);
+        assert_ne!(tid, 0);
+        let rig = p2l_rig_load(qd.as_ptr(), qd.len(), err.as_mut_ptr() as *mut _, err.len());
+        assert!(!rig.is_null());
+        let iid = p2l_wasm_last_instance();
+        assert_ne!(iid, 0);
+        let mut ptrs = [0usize; 12];
+        assert_eq!(p2l_wasm_instance_buffers(iid, ptrs.as_mut_ptr()), 6);
+
+        // Simulate JS syncStep right after bindInstance: PosePlayer already zeroed PartArmB (part 1) at frame 0!
+        let part_ops = std::slice::from_raw_parts(ptrs[1] as *const f32, 2);
+        assert_eq!(part_ops[0], 1.0);
+        assert_eq!(part_ops[1], 0.0, "pose3.json second entry should be 0.0 at frame 0");
+        let draw_ops = std::slice::from_raw_parts_mut(ptrs[5] as *mut f32, 2);
+        let dyn_flags = std::slice::from_raw_parts_mut(ptrs[2] as *mut u8, 2);
+        draw_ops[0] = part_ops[0];
+        draw_ops[1] = part_ops[1];
+        dyn_flags[0] = if draw_ops[0] > 0.0 { 1 } else { 0 };
+        dyn_flags[1] = if draw_ops[1] > 0.0 { 1 } else { 0 };
+        p2l_wasm_commit(rig);
+        assert_eq!(p2l_mesh_opacity(rig, 0), 1.0);
+        assert_eq!(p2l_mesh_opacity(rig, 1), 0.0);
+
+        // Play Tap motion and run two-phase WASM update: animated current & Model Opacity must survive commit!
+        p2l_behaviors(rig, 0);
+        p2l_play(rig, 0);
+        p2l_wasm_prepare_update(rig, 0.25, STAGE_ALL);
+        let param_buf = std::slice::from_raw_parts(ptrs[0] as *const f32, 1);
+        assert!((param_buf[0] - 24.0).abs() < 1e-4, "expected ParamAngleX=24 in WASM buffer, got {}", param_buf[0]);
+        // Simulate Core updating vertex 0 x by param_buf[0] * 0.01 = 0.24 -> canvas 100 + 24 = 124
+        let pos_flat = std::slice::from_raw_parts_mut(ptrs[11] as *mut f32, 12);
+        pos_flat[0] = param_buf[0] * 0.01;
+        draw_ops[0] = 1.0;
+        dyn_flags[0] = 1;
+        p2l_wasm_commit(rig);
+
+        assert!((*p2l_parameter_current(rig) - 24.0).abs() < 1e-4, "p2l_wasm_commit must preserve animated parameter_current");
+        assert!((p2l_opacity(rig) - 0.4).abs() < 1e-4, "p2l_wasm_commit must preserve Model Opacity curve");
+        assert!((p2l_mesh_opacity(rig, 0) - 0.4).abs() < 1e-4, "mesh opacity must include Model Opacity curve");
+        let v0 = std::slice::from_raw_parts(p2l_mesh_vertices(rig, 0), 6);
+        assert!((v0[0] - 124.0).abs() < 1e-4);
+
+        p2l_rig_free(rig);
+        p2l_wasm_free_instance(iid);
+        p2l_wasm_free_template(tid);
+        assert_eq!(registry_counts(), (0, 0, None));
     }
 }

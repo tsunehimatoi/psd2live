@@ -499,6 +499,16 @@ const uint8_t *p2l_texture_png(const P2lRig *rig, uint32_t index, size_t *len, u
 const char *p2l_texture_info(const P2lRig *rig, uint32_t index, int32_t *kind, uint32_t *width, uint32_t *height,
                              const uint8_t **data, size_t *len);
 
+/* WebAssembly zero-import moc3 host bridge (exported on wasm32 builds with --features cubism-host for p2l.js):
+ * - uint8_t *p2l_wasm_extract_moc3(const uint8_t *bytes, size_t len, size_t *out_len);
+ * - uint32_t p2l_wasm_register_moc3(const uint8_t *desc, size_t desc_len, uint32_t core_version);
+ * - uint32_t p2l_wasm_last_instance(void);
+ * - size_t   p2l_wasm_instance_buffers(uint32_t instance_id, size_t *out_ptrs_12);
+ * - void     p2l_wasm_prepare_update(P2lRig *rig, float dt, uint32_t stages);
+ * - void     p2l_wasm_commit(P2lRig *rig);
+ * - void     p2l_wasm_free_instance(uint32_t instance_id);
+ * - void     p2l_wasm_free_template(uint32_t template_id); */
+
 #ifdef __cplusplus
 }
 #endif

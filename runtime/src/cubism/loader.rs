@@ -102,18 +102,14 @@ impl CubismModelData {
 }
 
 impl CubismInstance {
-    /// Evaluates the `csmModel` at `parameters` and `part_factors` (`pose * host * clip` per part), writing
-    /// deformed canvas-pixel vertices, colors, opacities, draw orders and render commands into `pose` and
-    /// `render_order` / `render_commands`.
-    pub fn evaluate(
+    /// Writes normalized `parameters` and `part_factors` (`pose * host * clip` per part) into the underlying
+    /// `csmModel` buffers ahead of `csmUpdateModel` (or `Live2DCubismCore.Model.update()` on WebAssembly).
+    pub fn prepare_inputs(
         &mut self,
         data: &CubismModelData,
         rig: &Rig,
         parameters: &[f32],
         part_factors: &[f32],
-        pose: &mut Pose,
-        render_order: &mut Vec<u32>,
-        render_commands: &mut Vec<i32>,
     ) {
         let _ = &self.model_buffer;
         let api = &data.api;
@@ -139,9 +135,24 @@ impl CubismInstance {
                     *slot = (base * factor).clamp(0.0, 1.0);
                 }
             }
+        }
+    }
 
-            (api.update_model)(model);
-
+    /// Reads deformed canvas-pixel vertices, colors, opacities, draw orders, offscreen composites and render
+    /// commands out of the updated `csmModel` buffers into `pose`, `render_order` and `render_commands`.
+    pub fn read_outputs(
+        &mut self,
+        data: &CubismModelData,
+        rig: &Rig,
+        pose: &mut Pose,
+        render_order: &mut Vec<u32>,
+        render_commands: &mut Vec<i32>,
+    ) {
+        let _ = &self.model_buffer;
+        let api = &data.api;
+        let model = self.model_ptr;
+        unsafe {
+            let part_count = (api.get_part_count)(model).max(0) as usize;
             let mesh_count = (api.get_drawable_count)(model).max(0) as usize;
             let dyn_flags = slice_or_empty((api.get_drawable_dynamic_flags)(model), mesh_count);
             let opacities = slice_or_empty((api.get_drawable_opacities)(model), mesh_count);
@@ -337,6 +348,26 @@ impl CubismInstance {
 
             (api.reset_drawable_dynamic_flags)(model);
         }
+    }
+
+    /// Evaluates the `csmModel` at `parameters` and `part_factors` (`pose * host * clip` per part), writing
+    /// deformed canvas-pixel vertices, colors, opacities, draw orders and render commands into `pose` and
+    /// `render_order` / `render_commands`.
+    pub fn evaluate(
+        &mut self,
+        data: &CubismModelData,
+        rig: &Rig,
+        parameters: &[f32],
+        part_factors: &[f32],
+        pose: &mut Pose,
+        render_order: &mut Vec<u32>,
+        render_commands: &mut Vec<i32>,
+    ) {
+        self.prepare_inputs(data, rig, parameters, part_factors);
+        unsafe {
+            (data.api.update_model)(self.model_ptr);
+        }
+        self.read_outputs(data, rig, pose, render_order, render_commands);
     }
 }
 

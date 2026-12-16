@@ -897,6 +897,32 @@ pub unsafe extern "C" fn p2l_rig_failure(handle: *const Handle) -> *const c_char
     }
 }
 
+fn apply_pose_overrides(handle: &mut Handle) {
+    let pose = &mut handle.evaluator.pose;
+    let opacity = handle.opacity * handle.clip_opacity;
+    if opacity != 1.0 {
+        pose.opacity.iter_mut().for_each(|o| *o *= opacity);
+    }
+    if handle.color_override_count > 0 {
+        let model = &handle.model;
+        for m in 0..pose.multiply.len() {
+            // The mesh's own colors, else those of the nearest part above it that has some.
+            let mut colors = handle.mesh_colors[m];
+            let mut part = model.mesh_part[m];
+            let mut steps = 0;
+            while colors.is_none() && part >= 0 && steps <= model.part_parent.len() {
+                colors = handle.part_colors[part as usize];
+                part = model.part_parent[part as usize];
+                steps += 1;
+            }
+            if let Some((multiply, screen)) = colors {
+                pose.multiply[m] = multiply;
+                pose.screen[m] = screen;
+            }
+        }
+    }
+}
+
 fn evaluate(handle: &mut Handle) {
     let rig = &handle.model.rig;
     #[cfg(feature = "cubism-host")]
@@ -923,29 +949,7 @@ fn evaluate(handle: &mut Handle) {
         handle.evaluator.fill_render_lists(rig, &mut handle.render_commands, &mut handle.render_order);
         handle.poses.apply(rig, &mut handle.evaluator.pose);
     }
-    let pose = &mut handle.evaluator.pose;
-    let opacity = handle.opacity * handle.clip_opacity;
-    if opacity != 1.0 {
-        pose.opacity.iter_mut().for_each(|o| *o *= opacity);
-    }
-    if handle.color_override_count > 0 {
-        let model = &handle.model;
-        for m in 0..pose.multiply.len() {
-            // The mesh's own colors, else those of the nearest part above it that has some.
-            let mut colors = handle.mesh_colors[m];
-            let mut part = model.mesh_part[m];
-            let mut steps = 0;
-            while colors.is_none() && part >= 0 && steps <= model.part_parent.len() {
-                colors = handle.part_colors[part as usize];
-                part = model.part_parent[part as usize];
-                steps += 1;
-            }
-            if let Some((multiply, screen)) = colors {
-                pose.multiply[m] = multiply;
-                pose.screen[m] = screen;
-            }
-        }
-    }
+    apply_pose_overrides(handle);
 }
 
 fn active_clips_drive_blink(h: &Handle) -> bool {
@@ -969,8 +973,8 @@ fn active_clips_drive_blink(h: &Handle) -> bool {
     false
 }
 
-/// Runs the layers in [stages] over the host's pose by [dt] seconds, then evaluates.
-fn update(h: &mut Handle, dt: f32, stages: u32) {
+/// Advances the layers in [stages] over the host's pose by [dt] seconds, updating `h.current`, `h.poses` and `h.clip_opacity`.
+fn advance_stages(h: &mut Handle, dt: f32, stages: u32) {
     // Every layer starts from the host's pose afresh, so blinks, sways and added expressions never pile up.
     h.current.clone_from(&h.values);
     let rig = &h.model.rig;
@@ -1045,6 +1049,10 @@ fn update(h: &mut Handle, dt: f32, stages: u32) {
         let skip = h.advanced.skipped_physics(rig);
         h.physics.step_skipping(rig, dt, &mut h.current, &skip);
     }
+}
+
+/// Evaluates deformed geometry for the current `h.current` / `h.poses` state, advances live simulations if requested, and tracks mesh changes.
+fn finish_update(h: &mut Handle, dt: f32, stages: u32) {
     evaluate(h);
     let rig = &h.model.rig;
     if stages & STAGE_SIM != 0 && h.advanced.enabled() & crate::advanced::SIM != 0 {
@@ -1054,6 +1062,12 @@ fn update(h: &mut Handle, dt: f32, stages: u32) {
         h.advanced.show_simulations(rig, &mut h.evaluator.pose);
     }
     track_changes(h);
+}
+
+/// Runs the layers in [stages] over the host's pose by [dt] seconds, then evaluates.
+fn update(h: &mut Handle, dt: f32, stages: u32) {
+    advance_stages(h, dt, stages);
+    finish_update(h, dt, stages);
 }
 
 /// Runs [body] on a working handle, [default] for a null or failed one. A panic in [body] fails the handle and
@@ -1350,6 +1364,44 @@ pub unsafe extern "C" fn p2l_update(handle: *mut Handle, dt: f32) {
 #[no_mangle]
 pub unsafe extern "C" fn p2l_update_stages(handle: *mut Handle, dt: f32, stages: u32) {
     with_mut!(handle, (), |h| update(h, dt, stages))
+}
+
+/// WebAssembly two-phase `cubism-host` update, phase 1: advances [stages] by [dt] seconds and writes normalized
+/// parameters and part opacities (`pose * host * clip`) into the bound `WasmInstance` input buffers without
+/// resetting animated state or copying stale deformed vertices.
+#[cfg(all(feature = "cubism-host", any(target_arch = "wasm32", test)))]
+pub(crate) unsafe fn wasm_prepare_update(handle: *mut Handle, dt: f32, stages: u32) {
+    with_mut!(handle, (), |h| {
+        advance_stages(h, dt, stages);
+        if let (Some(c_data), Some(c_inst)) = (&h.model.cubism, &mut h.cubism) {
+            c_inst.prepare_inputs(c_data, &h.model.rig, &h.current, h.poses.part_factors());
+        } else {
+            finish_update(h, dt, stages);
+        }
+    })
+}
+
+/// WebAssembly two-phase `cubism-host` update, phase 2: commits deformed drawables, offscreens and render order
+/// written by `Live2DCubismCore.Model.update()` into the rig pose while preserving animated `h.current`,
+/// `h.clip_opacity` (`Model` `Opacity` curves), and `h.poses` clip part opacities.
+#[cfg(all(feature = "cubism-host", any(target_arch = "wasm32", test)))]
+pub(crate) unsafe fn wasm_commit(handle: *mut Handle) {
+    with_mut!(handle, (), |h| {
+        if let (Some(c_data), Some(c_inst)) = (&h.model.cubism, &mut h.cubism) {
+            c_inst.read_outputs(
+                c_data,
+                &h.model.rig,
+                &mut h.evaluator.pose,
+                &mut h.render_order,
+                &mut h.render_commands,
+            );
+            apply_pose_overrides(h);
+        } else {
+            evaluate(h);
+        }
+        h.advanced.show_simulations(&h.model.rig, &mut h.evaluator.pose);
+        track_changes(h);
+    })
 }
 
 /// Whether clips, expressions, procedural behaviors, part poses, pendulum physics and live simulations are

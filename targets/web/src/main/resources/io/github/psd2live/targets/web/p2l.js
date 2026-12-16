@@ -247,8 +247,14 @@ export class P2LPlayer {
     if (pendingCubism && typeof runtime.p2l_wasm_last_instance === "function") {
       pendingCubism.bindInstance(runtime.p2l_wasm_last_instance());
       this.wasmCubism = pendingCubism;
+      // Sync frame-0 part factors (e.g. pose3.json hidden arms/parts) into Core before the first draw.
+      this.wasmCubism.syncStep(this.rig);
+      if (typeof runtime.p2l_wasm_commit === "function") {
+        runtime.p2l_wasm_commit(this.rig);
+      }
     }
-    runtime.p2l_behaviors(this.rig, BLINK | BREATH | LOOK);
+    this.behaviorFlags = BLINK | BREATH | LOOK;
+    runtime.p2l_behaviors(this.rig, this.behaviorFlags);
 
     const width = runtime.p2l_alloc(8);
     runtime.p2l_canvas(this.rig, width, width + 4);
@@ -256,8 +262,11 @@ export class P2LPlayer {
     runtime.p2l_dealloc(width, 8);
 
     this.clips = this.list(runtime.p2l_clip_count, runtime.p2l_clip_id);
+    this.clipNames = typeof runtime.p2l_clip_name === "function" ? this.list(runtime.p2l_clip_count, runtime.p2l_clip_name) : [];
+    this.clipGroups = typeof runtime.p2l_clip_group === "function" ? this.list(runtime.p2l_clip_count, runtime.p2l_clip_group) : [];
     this.parameters = this.list(runtime.p2l_parameter_count, runtime.p2l_parameter_id);
     this.expressions = this.list(runtime.p2l_expression_count, runtime.p2l_expression_id);
+    this.expressionNames = typeof runtime.p2l_expression_name === "function" ? this.list(runtime.p2l_expression_count, runtime.p2l_expression_name) : [];
     this.hitAreas = this.list(runtime.p2l_hit_area_count, runtime.p2l_hit_area_id);
     /** What advanced mode the file offers: 1 skinning, 2 exact links, 4 live simulation, 8 collision. */
     this.advancedFeatures = runtime.p2l_advanced_available(this.rig);
@@ -399,7 +408,8 @@ export class P2LPlayer {
 
   /** Behaviors: 1 blink, 2 breathing, 4 gaze, 8 lip sync. */
   behaviors(flags) {
-    this.rt.p2l_behaviors(this.rig, flags);
+    this.behaviorFlags = flags >>> 0;
+    this.rt.p2l_behaviors(this.rig, this.behaviorFlags);
   }
 
   /** The scale and offset that place the rig's canvas in the element (CSS pixels): x' = x * scale + left. */
@@ -611,14 +621,31 @@ export class P2LPlayer {
     rt.p2l_dealloc(out, 16);
   }
 
-  /** Plays a clip by id, cross-fading; null stops. */
+  /** Plays a clip by id (or group / display name fallback), cross-fading; null stops. */
   play(id) {
-    this.rt.p2l_play(this.rig, id == null ? -1 : this.clips.indexOf(id));
+    if (id == null) {
+      this.rt.p2l_play(this.rig, -1);
+      return;
+    }
+    let idx = this.clips.indexOf(id);
+    if (idx < 0 && this.clipGroups.length > 0) idx = this.clipGroups.indexOf(id);
+    if (idx < 0 && this.clipNames.length > 0) idx = this.clipNames.indexOf(id);
+    this.rt.p2l_play(this.rig, idx);
   }
 
-  /** Fades an expression in by id, the last one out; null fades it out to none. */
+  /** Fades an expression in by id (or display name / filename stem fallback), the last one out; null fades it out to none. */
   expression(id) {
-    this.rt.p2l_expression(this.rig, id == null ? -1 : this.expressions.indexOf(id));
+    if (id == null) {
+      this.rt.p2l_expression(this.rig, -1);
+      return;
+    }
+    let idx = this.expressions.indexOf(id);
+    if (idx < 0 && this.expressionNames.length > 0) idx = this.expressionNames.indexOf(id);
+    if (idx < 0 && typeof id === "string") {
+      const clean = id.replace(/^.*\//, "").replace(/\.exp3\.json$/i, "").replace(/\.json$/i, "");
+      idx = this.expressions.indexOf(clean);
+    }
+    this.rt.p2l_expression(this.rig, idx);
   }
 
   /** Turns advanced mode's [features] on (0 is the Cubism-equivalent rig); returns those now on. */
@@ -644,9 +671,12 @@ export class P2LPlayer {
     this.rt.p2l_look_at(this.rig, x, y);
   }
 
-  /** Mouth opening 0..1; switches lip sync on. */
+  /** Mouth opening 0..1; switches lip sync on without altering other behavior flags. */
   lipSync(level) {
-    this.rt.p2l_behaviors(this.rig, BLINK | BREATH | LOOK | LIP_SYNC);
+    if ((this.behaviorFlags & LIP_SYNC) === 0) {
+      this.behaviorFlags = (this.behaviorFlags | LIP_SYNC) >>> 0;
+      this.rt.p2l_behaviors(this.rig, this.behaviorFlags);
+    }
     this.rt.p2l_lip_sync(this.rig, level);
   }
 
@@ -677,11 +707,17 @@ export class P2LPlayer {
       this.rt.p2l_update(this.rig, dt);
       return;
     }
-    // Run motions, expressions, procedural behaviors, poses and pendulum physics in Rust WASM,
-    // then step Live2DCubismCore in JS and commit deformed drawables into the rig pose.
-    this.rt.p2l_update_stages(this.rig, dt, 0x3f);
-    this.wasmCubism.syncStep(this.rig);
-    this.rt.p2l_evaluate(this.rig);
+    // Phase 1: advance motions, graph, expressions, behaviors, poses and pendulum physics into WASM input buffers;
+    // Phase 2: step Live2DCubismCore in JS and commit deformed drawables without resetting animated state.
+    if (typeof this.rt.p2l_wasm_prepare_update === "function" && typeof this.rt.p2l_wasm_commit === "function") {
+      this.rt.p2l_wasm_prepare_update(this.rig, dt, 0x7f);
+      this.wasmCubism.syncStep(this.rig);
+      this.rt.p2l_wasm_commit(this.rig);
+    } else {
+      this.rt.p2l_update_stages(this.rig, dt, 0x7f);
+      this.wasmCubism.syncStep(this.rig);
+      this.rt.p2l_evaluate(this.rig);
+    }
   }
 
   static #prepareWasmCubism(rt, mocBytes) {
@@ -869,6 +905,9 @@ export class P2LPlayer {
           rt.p2l_wasm_free_instance(instanceId);
           instanceId = 0;
         }
+        if (tid && typeof rt.p2l_wasm_free_template === "function") {
+          rt.p2l_wasm_free_template(tid);
+        }
         if (typeof model.release === "function") model.release();
         if (typeof moc._release === "function") moc._release();
       },
@@ -879,7 +918,7 @@ export class P2LPlayer {
     const gl = this.gl;
     const rt = this.rt;
     const canvas = this.canvas;
-    const ratio = window.devicePixelRatio || 1;
+    const ratio = (typeof window !== "undefined" && window.devicePixelRatio) || globalThis.devicePixelRatio || 1;
     const w = Math.round(canvas.clientWidth * ratio), h = Math.round(canvas.clientHeight * ratio);
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;

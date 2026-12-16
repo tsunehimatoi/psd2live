@@ -9,7 +9,7 @@ pub mod archive;
 pub mod core;
 pub mod json;
 pub mod loader;
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", test))]
 pub mod wasm_core;
 
 pub use core::{core_version, set_core_library};

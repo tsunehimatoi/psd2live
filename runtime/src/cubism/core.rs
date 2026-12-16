@@ -404,7 +404,7 @@ impl CubismCoreApi {
         unsafe { (self.get_version)() }
     }
 
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", test))]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn custom(
         get_version: unsafe extern "system" fn() -> u32,
@@ -521,7 +521,7 @@ fn core_slot() -> &'static RwLock<Option<Arc<CubismCoreApi>>> {
     SLOT.get_or_init(|| RwLock::new(None))
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn install_core_api(api: Arc<CubismCoreApi>) {
     if let Ok(mut guard) = core_slot().write() {
         *guard = Some(api);

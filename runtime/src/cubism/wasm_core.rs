@@ -72,6 +72,7 @@ unsafe impl Send for WasmTemplate {}
 unsafe impl Sync for WasmTemplate {}
 
 struct WasmInstance {
+    template_id: u32,
     template: Arc<WasmTemplate>,
     param_values: Vec<f32>,
     part_opacities: Vec<f32>,
@@ -106,6 +107,12 @@ struct WasmRegistry {
 fn registry() -> &'static Mutex<WasmRegistry> {
     static REG: OnceLock<Mutex<WasmRegistry>> = OnceLock::new();
     REG.get_or_init(|| Mutex::new(WasmRegistry::default()))
+}
+
+#[cfg(test)]
+pub(crate) fn registry_counts() -> (usize, usize, Option<u32>) {
+    let reg = registry().lock().unwrap();
+    (reg.templates.len(), reg.instances.len(), reg.pending_template)
 }
 
 struct BinaryCursor<'a> {
@@ -177,7 +184,7 @@ fn extract_moc3_from_payload(bytes: &[u8]) -> Option<Vec<u8>> {
 
 /// Extracts `.moc3` bytes from a raw `.moc3`, `QDPREVIEW`, or `.zip` bundle into a `p2l_alloc` buffer.
 /// Returns null (and writes `0` to `out_len`) if `bytes` is a `.p2lrt` payload or invalid.
-#[no_mangle]
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub unsafe extern "C" fn p2l_wasm_extract_moc3(
     bytes_ptr: *const u8,
     bytes_len: usize,
@@ -206,7 +213,7 @@ pub unsafe extern "C" fn p2l_wasm_extract_moc3(
 
 /// Registers a parsed `Live2DCubismCore.Model` static + initial-pose descriptor serialized by `p2l.js`
 /// right before calling `p2l_rig_load` / `p2l_model_load`. Returns a non-zero template ID on success.
-#[no_mangle]
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub unsafe extern "C" fn p2l_wasm_register_moc3(
     desc_ptr: *const u8,
     desc_len: usize,
@@ -221,6 +228,14 @@ pub unsafe extern "C" fn p2l_wasm_register_moc3(
     };
     install_core_api(wasm_core_api());
     let mut reg = registry().lock().unwrap();
+    // Clean up any stale unclaimed template from an earlier aborted load so templates never leak.
+    if let Some(prev_tid) = reg.pending_template.take() {
+        if let Some(tpl_arc) = reg.templates.get(&prev_tid) {
+            if Arc::strong_count(tpl_arc) <= 1 {
+                reg.templates.remove(&prev_tid);
+            }
+        }
+    }
     if core_ver != 0 {
         reg.core_version = core_ver;
     } else if reg.core_version == 0 {
@@ -235,24 +250,26 @@ pub unsafe extern "C" fn p2l_wasm_register_moc3(
     id
 }
 
-/// Returns the live `WasmInstance` ID created for the most recent `p2l_rig_load` / `p2l_rig_create`,
+/// Claims and returns the live `WasmInstance` ID created for the most recent `p2l_rig_load` / `p2l_rig_create`,
 /// cleaning up the temporary prototype instance used during `build_from_moc_and_manifest`.
-#[no_mangle]
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn p2l_wasm_last_instance() -> u32 {
     let mut reg = registry().lock().unwrap();
+    let claimed = reg.last_instance;
+    reg.last_instance = 0;
     if let Some(proto) = reg.temp_proto_instance.take() {
-        if proto != reg.last_instance {
+        if proto != claimed {
             reg.instances.remove(&proto);
         }
     }
-    reg.last_instance
+    claimed
 }
 
 /// Writes 12 `u32` WASM memory pointers into `out_ptrs[0..12]` for direct zero-copy TypedArray sync in `p2l.js`:
 /// `[param_values, part_opacities, dyn_flags, draw_orders, render_orders, draw_opacities,
 ///   mul_colors, scr_colors, off_opacities, off_mul, off_scr, positions_flat]`
 /// and returns total vertex count across all drawables.
-#[no_mangle]
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub unsafe extern "C" fn p2l_wasm_instance_buffers(instance_id: u32, out_ptrs: *mut usize) -> usize {
     if out_ptrs.is_null() {
         return 0;
@@ -277,15 +294,71 @@ pub unsafe extern "C" fn p2l_wasm_instance_buffers(instance_id: u32, out_ptrs: *
     inst.positions_flat.len() / 2
 }
 
-/// Releases the WASM instance and template state associated with `instance_id`.
-#[no_mangle]
+/// Releases a registered WASM template (and any unclaimed prototype/pending instances created for it) when
+/// no active `WasmInstance` remains bound to it. Safe to call after a failed `p2l_rig_load` or after
+/// `p2l_wasm_free_instance`.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn p2l_wasm_free_template(template_id: u32) {
+    if template_id == 0 {
+        return;
+    }
+    let mut reg = registry().lock().unwrap();
+    if reg.pending_template == Some(template_id) {
+        reg.pending_template = None;
+    }
+    if let Some(proto) = reg.temp_proto_instance {
+        if reg.instances.get(&proto).is_some_and(|i| i.template_id == template_id) {
+            reg.instances.remove(&proto);
+            reg.temp_proto_instance = None;
+        }
+    }
+    let unclaimed = reg.last_instance;
+    if unclaimed != 0 && reg.instances.get(&unclaimed).is_some_and(|i| i.template_id == template_id) {
+        reg.instances.remove(&unclaimed);
+        reg.last_instance = 0;
+    }
+    if let Some(tpl) = reg.templates.get(&template_id) {
+        if Arc::strong_count(tpl) <= 1 {
+            reg.templates.remove(&template_id);
+        }
+    }
+}
+
+/// Releases the WASM instance and unused template state associated with `instance_id`.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn p2l_wasm_free_instance(instance_id: u32) {
+    if instance_id == 0 {
+        return;
+    }
     let mut reg = registry().lock().unwrap();
     if let Some(inst) = reg.instances.remove(&instance_id) {
+        let tid = inst.template_id;
         let tpl_ptr = Arc::as_ptr(&inst.template);
         drop(inst);
+        if reg.pending_template == Some(tid) {
+            reg.pending_template = None;
+        }
         reg.templates.retain(|_, arc| Arc::as_ptr(arc) != tpl_ptr || Arc::strong_count(arc) > 1);
     }
+}
+
+/// Phase 1 of the WebAssembly `cubism-host` frame loop: advances [stages] by [dt] seconds and writes
+/// animated parameters and part opacities (`pose * host * clip`) into the `WasmInstance` input buffers.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub unsafe extern "C" fn p2l_wasm_prepare_update(
+    handle: *mut crate::ffi::Handle,
+    dt: f32,
+    stages: u32,
+) {
+    crate::ffi::wasm_prepare_update(handle, dt, stages);
+}
+
+/// Phase 2 of the WebAssembly `cubism-host` frame loop: commits deformed drawables, offscreens and render
+/// commands produced by `Live2DCubismCore.Model.update()` into the rig pose without resetting animated
+/// `p2l_parameter_current`, `Model` `Opacity` curves (`clip_opacity`), or clip part opacities.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub unsafe extern "C" fn p2l_wasm_commit(handle: *mut crate::ffi::Handle) {
+    crate::ffi::wasm_commit(handle);
 }
 
 fn decode_template(bytes: &[u8]) -> Option<WasmTemplate> {
@@ -488,7 +561,7 @@ fn decode_template(bytes: &[u8]) -> Option<WasmTemplate> {
     })
 }
 
-fn build_instance(template: Arc<WasmTemplate>) -> Box<WasmInstance> {
+fn build_instance(template_id: u32, template: Arc<WasmTemplate>) -> Box<WasmInstance> {
     let mut positions_flat = template.init_positions_flat.clone();
     let mut position_ptrs = Vec::with_capacity(template.draw_vcounts.len());
     let mut cursor = 0usize;
@@ -503,6 +576,7 @@ fn build_instance(template: Arc<WasmTemplate>) -> Box<WasmInstance> {
         cursor += count;
     }
     Box::new(WasmInstance {
+        template_id,
         param_values: template.param_def.clone(),
         part_opacities: template.part_default_opacities.clone(),
         dyn_flags: template.init_dyn_flags.clone(),
@@ -571,7 +645,7 @@ unsafe extern "system" fn csm_initialize_model_in_place(
     };
     reg.next_id = reg.next_id.wrapping_add(1).max(1);
     let iid = reg.next_id;
-    reg.instances.insert(iid, build_instance(tpl));
+    reg.instances.insert(iid, build_instance(tid, tpl));
     if reg.temp_proto_instance.is_none() {
         reg.temp_proto_instance = Some(iid);
     }
