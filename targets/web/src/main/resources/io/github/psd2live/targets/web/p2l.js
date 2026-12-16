@@ -591,6 +591,11 @@ export class P2LPlayer {
     for (let i = 0; i < rt.p2l_texture_count(this.rig); i++) {
       const pointer = rt.p2l_texture_png(this.rig, i, out, out + 8, out + 12);
       const length = new Uint32Array(rt.memory.buffer, out, 1)[0];
+      if (!pointer || length === 0) {
+        // A standalone .moc3 has no textures beside it; its meshes stay undrawn until a bundle supplies them.
+        this.textures.push(null);
+        continue;
+      }
       const png = new Uint8Array(rt.memory.buffer, pointer, length).slice();
       const image = await createImageBitmap(new Blob([png], { type: "image/png" }), { premultiplyAlpha: "premultiply", colorSpaceConversion: "none" });
       const texture = gl.createTexture();
