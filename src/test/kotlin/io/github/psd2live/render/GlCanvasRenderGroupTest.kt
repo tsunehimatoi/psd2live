@@ -144,7 +144,7 @@ class GlCanvasRenderGroupTest {
 		bitmap.allocPixels(ImageInfo(width, height, ColorType.RGBA_8888, ColorAlphaType.PREMUL))
 		Canvas(bitmap).use { canvas ->
 			canvas.clear(0)
-			SkiaRigPainter(model.atlas).use { painter ->
+			SkiaRigPainter(model.atlas, mipmaps = false).use { painter ->
 				painter.paint(
 					canvas = canvas,
 					model = model,

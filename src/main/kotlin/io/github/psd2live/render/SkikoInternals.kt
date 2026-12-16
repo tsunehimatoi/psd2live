@@ -81,6 +81,10 @@ internal object SkikoInternals {
 		findDeclaredMethod(SkiaLayer::class.java, "getBackedLayer\$skiko")
 	}
 
+	val skiaLayerContentHandleGetter: Method? by lazy {
+		findDeclaredMethod(SkiaLayer::class.java, "getContentHandle")
+	}
+
 	val skiaLayerPictureField: Field? by lazy {
 		findField(SkiaLayer::class.java, "picture")
 	}
@@ -102,6 +106,9 @@ internal object SkikoInternals {
 
 	fun redrawerOf(layer: SkiaLayer): Any? =
 		runCatching { skiaLayerRedrawerGetter?.invoke(layer) }.getOrNull()
+
+	fun contentHandleOf(layer: SkiaLayer): Long =
+		runCatching { (skiaLayerContentHandleGetter?.invoke(layer) as? Number)?.toLong() ?: 0L }.getOrDefault(0L)
 
 	// --- ContextHandler ---
 
@@ -126,6 +133,64 @@ internal object SkikoInternals {
 		return runCatching { field.get(redrawer) }.getOrNull()
 	}
 
+	// --- Metal & Direct3D 12 native redrawer helpers ---
+
+	val metalRedrawerClass: Class<*>? by lazy {
+		findClass("org.jetbrains.skiko.redrawer.MetalRedrawer")
+	}
+
+	val metalContextHandlerClass: Class<*>? by lazy {
+		findClass("org.jetbrains.skiko.context.MetalContextHandler")
+	}
+
+	val metalContextHandlerDeviceField: Field? by lazy {
+		metalContextHandlerClass?.let { findField(it, "device") }
+	}
+
+	/** Extracts Skiko's `MetalDevice*` ObjC object pointer from [handler] or [redrawer], or 0L if not initialized. */
+	fun metalDeviceObjOf(redrawer: Any, handler: Any): Long {
+		val handlerField = metalContextHandlerDeviceField
+		if (handlerField != null && handlerField.declaringClass.isInstance(handler)) {
+			val ptr = runCatching { handlerField.getLong(handler) }.getOrDefault(0L)
+			if (ptr != 0L) return ptr
+		}
+		val rawField = findField(redrawer.javaClass, "_device") ?: return 0L
+		val value = runCatching { rawField.get(redrawer) }.getOrNull() ?: return 0L
+		if (value is Number) return value.toLong()
+		val ptrField = findField(value.javaClass, "ptr") ?: return 0L
+		return runCatching { ptrField.getLong(value) }.getOrDefault(0L)
+	}
+
+	val direct3DRedrawerClass: Class<*>? by lazy {
+		findClass("org.jetbrains.skiko.redrawer.Direct3DRedrawer")
+	}
+
+	val direct3DRedrawerDeviceField: Field? by lazy {
+		direct3DRedrawerClass?.let { findField(it, "device") }
+	}
+
+	val direct3DRedrawerAdapterNameGetter: Method? by lazy {
+		direct3DRedrawerClass?.let { findDeclaredMethod(it, "getAdapterName") }
+	}
+
+	/** Extracts Skiko's native `DirectXDevice*` pointer from [redrawer], or 0L before swapchain/device creation. */
+	fun direct3DDevicePtrOf(redrawer: Any): Long {
+		val field = direct3DRedrawerDeviceField
+		if (field != null && field.declaringClass.isInstance(redrawer)) {
+			return runCatching { field.getLong(redrawer) }.getOrDefault(0L)
+		}
+		val fallback = findField(redrawer.javaClass, "device") ?: return 0L
+		return runCatching { fallback.getLong(redrawer) }.getOrDefault(0L)
+	}
+
+	fun direct3DAdapterNameOf(redrawer: Any): String? {
+		val getter = direct3DRedrawerAdapterNameGetter
+		if (getter != null && getter.declaringClass.isInstance(redrawer)) {
+			return runCatching { getter.invoke(redrawer) as? String }.getOrNull()
+		}
+		return null
+	}
+
 	// --- Linux GLX redrawer helpers ---
 
 	val linuxDrawingSurfaceClass: Class<*>? by lazy {
@@ -146,7 +211,7 @@ internal object SkikoInternals {
 	}
 
 	/**
-	 * True when Skiko's [redrawer] has already been disposed (`wglDeleteContext` / `DirectContext.close` already ran).
+	 * True when Skiko's [redrawer] has already been disposed (`wglDeleteContext` / `disposeDevice` / `DirectContext.close` already ran).
 	 * Returns false if [redrawer] is alive or is not an `AWTRedrawer` (e.g., synthetic test double).
 	 */
 	fun isRedrawerDisposed(redrawer: Any): Boolean {
@@ -214,6 +279,7 @@ internal object SkikoInternals {
 		}
 		checkPresent("SkiaLayer.getRedrawer\$skiko", skiaLayerRedrawerGetter)
 		checkPresent("SkiaLayer.getBackedLayer\$skiko", skiaLayerBackedLayerGetter)
+		checkPresent("SkiaLayer.getContentHandle", skiaLayerContentHandleGetter)
 		checkPresent("SkiaLayer.picture", skiaLayerPictureField)
 		checkPresent("SkiaLayer.pictureLock", skiaLayerPictureLockField)
 		checkPresent("PictureHolder.getInstance", pictureHolderInstanceGetter)
@@ -221,7 +287,7 @@ internal object SkikoInternals {
 		checkPresent("ContextHandler.context", contextHandlerContextField)
 		checkPresent("ContextHandler.surface", contextHandlerSurfaceField)
 		checkPresent("ContextHandler.drawContent", contextHandlerDrawContentField)
-		// Redrawer classes
+		// Redrawer classes (OpenGL, Metal, Direct3D 12)
 		findClass("org.jetbrains.skiko.redrawer.WindowsOpenGLRedrawer")?.let { cls ->
 			checkPresent("WindowsOpenGLRedrawer.context", findField(cls, "context"))
 			checkPresent("WindowsOpenGLRedrawer.device", findField(cls, "device"))
@@ -231,6 +297,16 @@ internal object SkikoInternals {
 			checkPresent("LinuxOpenGLRedrawer.context", findField(cls, "context"))
 			checkPresent("LinuxOpenGLRedrawer.contextHandler", findField(cls, "contextHandler"))
 		} ?: missing.add("LinuxOpenGLRedrawer")
+		metalRedrawerClass?.let { cls ->
+			checkPresent("MetalRedrawer.contextHandler", findField(cls, "contextHandler"))
+			checkPresent("MetalRedrawer._device", findField(cls, "_device"))
+		} ?: missing.add("MetalRedrawer")
+		checkPresent("MetalContextHandler.device", metalContextHandlerDeviceField)
+		direct3DRedrawerClass?.let { cls ->
+			checkPresent("Direct3DRedrawer.device", direct3DRedrawerDeviceField)
+			checkPresent("Direct3DRedrawer.contextHandler", findField(cls, "contextHandler"))
+			checkPresent("Direct3DRedrawer.getAdapterName", direct3DRedrawerAdapterNameGetter)
+		} ?: missing.add("Direct3DRedrawer")
 		checkPresent("LinuxDrawingSurface", linuxDrawingSurfaceClass)
 		checkPresent("HardwareLayer", hardwareLayerClass)
 		checkPresent("AWTRedrawer.isDisposed", redrawerIsDisposedMethod ?: redrawerIsDisposedField)

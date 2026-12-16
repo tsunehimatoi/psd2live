@@ -35,6 +35,7 @@ import io.github.psd2live.render.TextureFiltering
 import io.github.psd2live.render.ThreadedGl
 import io.github.psd2live.render.VsyncMode
 import io.github.psd2live.render.WindowAntialiasing
+import io.github.psd2live.render.WindowsGraphicsApi
 import io.github.psd2live.ui.state.AppSettings
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.utils.DesktopUtils
@@ -82,6 +83,18 @@ internal fun SettingsGraphicsSection() {
 		}
 		GraphicsRow(tr("settings.graphics.path"), RenderPath.entries, graphics.renderPath,
 			tr(graphics.renderPath.descriptionKey) + "\n" + status) { path -> update { it.copy(renderPath = path) } }
+
+		if (GraphicsSettings.isWindows) {
+			val offeredApis = WindowsGraphicsApi.offered(GraphicsSettings.isWindowsArm64)
+			val selectedApi = graphics.windowsGraphicsApi.takeIf { it in offeredApis } ?: WindowsGraphicsApi.DIRECT3D
+			GraphicsRow(
+				tr("settings.graphics.windowsApi"),
+				offeredApis,
+				selectedApi,
+				tr(selectedApi.descriptionKey),
+				enabled = gpuWindow && offeredApis.size > 1,
+			) { api -> update { it.copy(windowsGraphicsApi = api) } }
+		}
 
 		// Listing the cards asks lspci, which may take a moment: off the UI thread, once.
 		val devices by produceState(emptyList<GpuDevice>()) { value = withContext(Dispatchers.IO) { GraphicsDevices.list() } }

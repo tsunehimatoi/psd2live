@@ -4,6 +4,85 @@ import org.jetbrains.skiko.SkiaLayer
 import java.lang.reflect.Field
 
 /**
+ * Multi-platform window GPU backend binding shared with Skia's own window redrawer:
+ * - [GlBinding] (`WindowsOpenGLRedrawer`, `LinuxOpenGLRedrawer`): thread-bound OpenGL 3.3 context (`WGL` / `GLX`).
+ * - [MetalBackend] (`MetalRedrawer`): macOS `id<MTLDevice>` + `id<MTLCommandQueue>` shared with Skia on EDT.
+ * - [Direct3D12Backend] (`Direct3DRedrawer`): Windows `ID3D12Device*` + `ID3D12CommandQueue*` shared with Skia on EDT.
+ */
+internal sealed interface WindowBackend {
+	enum class GpuApi {
+		OPENGL,
+		METAL,
+		DIRECT3D12,
+	}
+
+	val api: GpuApi
+
+	fun isCurrent(): Boolean
+
+	fun makeCurrent(): Boolean
+
+	/** macOS native Metal redrawer sharing Skia's `MetalDevice` (`id<MTLDevice>` & `id<MTLCommandQueue>`). */
+	class MetalBackend(
+		private val layer: SkiaLayer,
+		private val redrawer: Any,
+		private val handler: Any,
+	) : WindowBackend {
+		override val api: GpuApi get() = GpuApi.METAL
+
+		override fun isCurrent(): Boolean =
+			javax.swing.SwingUtilities.isEventDispatchThread() && runCatching { layer.isDisplayable }.getOrDefault(false)
+
+		override fun makeCurrent(): Boolean = isCurrent()
+
+		fun metalDeviceObj(): Long = SkikoInternals.metalDeviceObjOf(redrawer, handler)
+	}
+
+	/** Windows native Direct3D 12 redrawer sharing Skia's `DirectXDevice` (`ID3D12Device*` & `ID3D12CommandQueue*`). */
+	class Direct3D12Backend(
+		private val layer: SkiaLayer,
+		private val redrawer: Any,
+	) : WindowBackend {
+		override val api: GpuApi get() = GpuApi.DIRECT3D12
+
+		override fun isCurrent(): Boolean =
+			javax.swing.SwingUtilities.isEventDispatchThread() && runCatching { layer.isDisplayable }.getOrDefault(false)
+
+		override fun makeCurrent(): Boolean = isCurrent()
+
+		fun directXDevicePtr(): Long = SkikoInternals.direct3DDevicePtrOf(redrawer)
+
+		fun expectedHwnd(): Long = SkikoInternals.contentHandleOf(layer)
+
+		fun adapterName(): String? = SkikoInternals.direct3DAdapterNameOf(redrawer)
+	}
+
+	companion object {
+		val SUPPORTED_REDRAWER_NAMES: Set<String> = setOf(
+			"WindowsOpenGLRedrawer",
+			"LinuxOpenGLRedrawer",
+			"MetalRedrawer",
+			"Direct3DRedrawer",
+		)
+
+		fun of(layer: SkiaLayer, redrawer: Any, handler: Any): WindowBackend? {
+			GlBinding.of(layer, redrawer)?.let { return it }
+			return when (redrawer.javaClass.simpleName) {
+				"MetalRedrawer" -> {
+					if (SkikoInternals.metalDeviceObjOf(redrawer, handler) == 0L) null
+					else MetalBackend(layer, redrawer, handler)
+				}
+				"Direct3DRedrawer" -> {
+					if (SkikoInternals.direct3DDevicePtrOf(redrawer) == 0L) null
+					else Direct3D12Backend(layer, redrawer)
+				}
+				else -> null
+			}
+		}
+	}
+}
+
+/**
  * How one window's Skia OpenGL context is found current and made current on the calling thread.
  *
  * Skiko renders a frame in two steps: Compose records into a picture (`update`, where canvases draw on the GPU),
@@ -11,14 +90,16 @@ import java.lang.reflect.Field
  * is the one of the window Skiko drew last, which with several windows (floating panels) need not be this one, so
  * the GPU renderer makes the window's own context current itself before Compose renders ([makeCurrent]).
  */
-internal sealed class GlBinding {
+internal sealed class GlBinding : WindowBackend {
+	override val api: WindowBackend.GpuApi get() = WindowBackend.GpuApi.OPENGL
+
 	/** The `HGLRC` or `GLXContext` Skia draws with. */
 	abstract val context: Long
 
-	abstract fun isCurrent(): Boolean
+	abstract override fun isCurrent(): Boolean
 
 	/** Makes [context] current on the calling thread; true when it is afterwards. */
-	abstract fun makeCurrent(): Boolean
+	abstract override fun makeCurrent(): Boolean
 
 	/** WGL: the window's live `HDC` (read from the redrawer on demand) and its `HGLRC`, switched directly via LWJGL WGL. */
 	class Wgl(

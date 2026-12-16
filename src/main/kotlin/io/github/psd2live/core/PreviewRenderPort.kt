@@ -18,6 +18,7 @@ internal interface PreviewRenderTarget {
 /** Neutral context-bound GPU resource port consumed by `core` preview sessions. */
 interface PreviewGpuResources {
     val coreProfile: Boolean
+    val compatibilityOpenGl: Boolean get() = !coreProfile
     fun <T : AutoCloseable> service(key: Any, factory: () -> T): T
     fun closeService(key: Any)
     fun release(viewId: String)
@@ -44,7 +45,7 @@ interface PreviewWindowGpu {
     fun post(task: (PreviewGpuResources) -> Unit): Boolean
 }
 
-/** Neutral OpenGL renderer interface for `.p2lrt` preview sessions. */
+/** Neutral GPU renderer interface for `.p2lrt` and `cubism-host` preview sessions (OpenGL, Metal, Direct3D 12). */
 internal interface PreviewP2lrtRenderer : AutoCloseable {
     fun setRig(rig: P2lRuntime.Rig, pages: List<BufferedImage>)
     fun draw(

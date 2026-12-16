@@ -1,0 +1,634 @@
+package io.github.psd2live.render
+
+import io.github.psd2live.format.eval.P2lRuntime
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.packedAlphaModeRig
+import io.github.psd2live.rig.model.packedColorModeRig
+import org.jetbrains.skia.Bitmap
+import org.jetbrains.skia.ColorAlphaType
+import org.jetbrains.skia.ColorType
+import org.jetbrains.skia.ImageInfo
+import java.awt.image.BufferedImage
+import java.awt.image.DataBufferInt
+import java.nio.ByteOrder
+import java.util.IdentityHashMap
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Common GPU editing-canvas and atlas-page renderer contract implemented by [GlCanvasRenderer] (OpenGL 3.3)
+ * and [NativeCanvasRenderer] (macOS Metal, Windows Direct3D 12, and headless software conformance).
+ */
+internal interface CanvasRenderer : AutoCloseable {
+	val hasPendingPageHandoff: Boolean
+	val pageTextureCount: Int
+	fun draw(viewId: String, scene: GpuScene, target: DrawTarget)
+	fun render(viewId: String, scene: GpuScene): Bitmap
+	fun release(viewId: String, handoffInFrame: Boolean = false)
+	fun finishPageHandoff()
+}
+
+internal object NativePageTextures {
+	private const val PARALLEL_PREMULTIPLY_THRESHOLD = 262_144
+
+	fun TextureFiltering.toNativeFilter(mipmaps: Boolean): Int {
+		if (!mipmaps || !this.mipmaps) return P2lRuntime.GPU_FILTER_BILINEAR
+		return when (this.anisotropy) {
+			4 -> P2lRuntime.GPU_FILTER_ANISO_4X
+			8 -> P2lRuntime.GPU_FILTER_ANISO_8X
+			16 -> P2lRuntime.GPU_FILTER_ANISO_16X
+			else -> P2lRuntime.GPU_FILTER_TRILINEAR
+		}
+	}
+
+	fun upload(
+		device: P2lRuntime.GpuDevice,
+		image: BufferedImage,
+		mipmaps: Boolean,
+		filtering: TextureFiltering,
+	): Int {
+		val width = image.width
+		val height = image.height
+		val pixelCount = width * height
+		val filterCode = filtering.toNativeFilter(mipmaps)
+		val raster = (image.raster.dataBuffer as? DataBufferInt)?.data?.takeIf { it.size == pixelCount }
+		val littleEndian = ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN
+		val premultipliedInput = littleEndian && raster != null && image.type == BufferedImage.TYPE_INT_ARGB_PRE
+		val source = if (littleEndian && raster != null && (premultipliedInput || image.type == BufferedImage.TYPE_INT_ARGB)) {
+			raster
+		} else {
+			image.getRGB(0, 0, width, height, null, 0, width)
+		}
+		val id = when {
+			premultipliedInput -> device.uploadTexture(
+				source,
+				width,
+				height,
+				format = P2lRuntime.GPU_PIXEL_BGRA8_PREMUL,
+				mipmaps = mipmaps,
+				filtering = filterCode,
+			)
+			littleEndian && pixelCount >= PARALLEL_PREMULTIPLY_THRESHOLD -> {
+				val premul = PageTextures.premultiplyArgb(source, pixelCount)
+				device.uploadTexture(
+					premul,
+					width,
+					height,
+					format = P2lRuntime.GPU_PIXEL_BGRA8_PREMUL,
+					mipmaps = mipmaps,
+					filtering = filterCode,
+				)
+			}
+			littleEndian -> device.uploadTexture(
+				source,
+				width,
+				height,
+				format = P2lRuntime.GPU_PIXEL_BGRA8_STRAIGHT,
+				mipmaps = mipmaps,
+				filtering = filterCode,
+			)
+			else -> {
+				val rgba = ByteArray(pixelCount * 4)
+				for (i in 0 until pixelCount) {
+					val c = source[i]
+					val o = i * 4
+					rgba[o] = (c ushr 16).toByte()
+					rgba[o + 1] = (c ushr 8).toByte()
+					rgba[o + 2] = c.toByte()
+					rgba[o + 3] = (c ushr 24).toByte()
+				}
+				device.uploadTexture(
+					rgba,
+					width,
+					height,
+					format = P2lRuntime.GPU_PIXEL_RGBA8_STRAIGHT,
+					mipmaps = mipmaps,
+					filtering = filterCode,
+				)
+			}
+		}
+		if (id == 0) {
+			error("Texture $width x $height upload failed: out of memory")
+		}
+		return id
+	}
+}
+
+internal class NativeFilteringFollower(private val mipmaps: Boolean) {
+	var current: TextureFiltering = wanted()
+		private set
+
+	private fun wanted(): TextureFiltering =
+		if (mipmaps) GraphicsSettings.current.textureFiltering else TextureFiltering.BILINEAR
+
+	fun follow(device: P2lRuntime.GpuDevice, textures: () -> Sequence<Int>) {
+		val next = wanted()
+		if (next == current) return
+		current = next
+		val filterCode = with(NativePageTextures) { next.toNativeFilter(mipmaps) }
+		for (textureId in textures()) {
+			device.setTextureFiltering(textureId, filterCode)
+		}
+	}
+}
+
+/**
+ * Draws [CanvasScene] and [AtlasScene] frames through `p2l_gpu_draw_canvas_scene` (ABI 1.7) on Metal,
+ * Direct3D 12, or the cross-platform reference software backend.
+ *
+ * Preserves [GlCanvasRenderer]'s copy-on-write mesh identity caching (pan/zoom uploads zero vertices; deformation
+ * uploads only changed world-position arrays), incremental [PaintScene] sub-rectangle updates, atlas page handoff
+ * across multi-window transitions, 18×5 blend/alpha composite layers, smooth mask coverage unions, and all 5
+ * [OverlayItem] primitives in a single off-heap encoded command submission per frame.
+ */
+internal class NativeCanvasRenderer(
+	private val device: P2lRuntime.GpuDevice,
+	private val mipmaps: Boolean = true,
+) : CanvasRenderer {
+	private class CachedMesh(val id: Int) {
+		var validIndices: Boolean = false
+		var positionSource: FloatArray? = null
+		var uvSource: FloatArray? = null
+		var indexSource: IntArray? = null
+	}
+
+	private class View {
+		var headlessTarget: P2lRuntime.GpuDevice.GpuTarget? = null
+		val meshes = HashMap<DrawableId, CachedMesh>()
+		var paintTexture: Int = 0
+		var paintSession: Any? = null
+		var paintWidth: Int = 0
+		var paintHeight: Int = 0
+		val rasters = IdentityHashMap<ByteArray, Int>()
+		val rastersDrawn: MutableSet<ByteArray> = java.util.Collections.newSetFromMap(IdentityHashMap())
+		var pages: List<BufferedImage> = emptyList()
+	}
+
+	private val nextMeshId = AtomicInteger(1)
+	private val encoder = P2lRuntime.GpuSceneEncoder(initialWords = 8192)
+	private val textures = IdentityHashMap<BufferedImage, Int>()
+	private val views = HashMap<String, View>()
+	private val filtering = NativeFilteringFollower(mipmaps)
+	private var pageCollectionPending = false
+	private var leafMaskMeshes = IntArray(8)
+	private var leafMaskTextures = IntArray(8)
+
+	override val hasPendingPageHandoff: Boolean get() = pageCollectionPending
+
+	override val pageTextureCount: Int get() = textures.size
+
+	override fun draw(viewId: String, scene: GpuScene, target: DrawTarget) {
+		val nativeTarget = checkNotNull(target.nativeTarget) {
+			"NativeCanvasRenderer requires a DrawTarget backed by P2lRuntime.GpuDevice.GpuTarget"
+		}
+		val width = scene.width.coerceAtLeast(1)
+		val height = scene.height.coerceAtLeast(1)
+		val view = views.getOrPut(viewId) { View() }
+		filtering.follow(device) {
+			textures.values.asSequence() + views.values.asSequence().flatMap { it.rasters.values }
+		}
+		holdPages(view, scene)
+		encoder.reset()
+
+		when (scene) {
+			is CanvasScene -> {
+				encodeArtwork(view, scene)
+				encodeOverlay(view, scene.overlay)
+				encodePaint(view, scene.paint)
+			}
+			is AtlasScene -> {
+				view.rastersDrawn.clear()
+				encodeOverlay(view, scene.overlay)
+				if (view.rasters.size > view.rastersDrawn.size) {
+					val iterator = view.rasters.entries.iterator()
+					while (iterator.hasNext()) {
+						val (rgba, texId) = iterator.next()
+						if (rgba !in view.rastersDrawn) {
+							device.freeTexture(texId)
+							iterator.remove()
+						}
+					}
+				}
+			}
+		}
+
+		val sx = scene.viewport.scale.toFloat()
+		val tx = scene.viewport.offsetX.toFloat()
+		val sy = (-scene.viewport.scale).toFloat()
+		val ty = scene.viewport.offsetY.toFloat()
+		check(device.drawCanvasScene(nativeTarget, width, height, sx, tx, sy, ty, encoder)) {
+			"Native GPU canvas scene draw failed (${width}x$height)"
+		}
+	}
+
+	override fun render(viewId: String, scene: GpuScene): Bitmap {
+		val width = scene.width.coerceAtLeast(1)
+		val height = scene.height.coerceAtLeast(1)
+		val view = views.getOrPut(viewId) { View() }
+		val target = view.headlessTarget ?: device.createTarget().also { view.headlessTarget = it }
+		checkNotNull(target.ensure(width, height, samples = 0, scale = 1)) {
+			"Render target $width x $height failed: out of memory"
+		}
+		draw(viewId, scene, DrawTarget(0, 1, 0, target))
+
+		val bitmap = Bitmap()
+		bitmap.allocPixels(ImageInfo(width, height, ColorType.RGBA_8888, ColorAlphaType.PREMUL))
+		val pixmap = checkNotNull(bitmap.peekPixels()) { "Frame bitmap has no pixels" }
+		try {
+			val tightRowBytes = width * 4
+			if (pixmap.rowBytes == tightRowBytes && pixmap.addr != 0L) {
+				check(target.readPixelsToAddress(width, height, pixmap.addr)) {
+					"Native GPU target pixel readback failed"
+				}
+			} else {
+				val bytes = checkNotNull(target.readPixels(width, height)) {
+					"Native GPU target pixel readback failed"
+				}
+				bitmap.installPixels(bitmap.imageInfo, bytes, tightRowBytes)
+			}
+		} finally {
+			pixmap.close()
+		}
+		bitmap.notifyPixelsChanged()
+		bitmap.setImmutable()
+		return bitmap
+	}
+
+	fun release(viewId: String) = release(viewId, handoffInFrame = false)
+
+	override fun release(viewId: String, handoffInFrame: Boolean) {
+		val view = views.remove(viewId) ?: return
+		view.meshes.values.forEach { device.freeMesh(it.id) }
+		view.meshes.clear()
+		view.headlessTarget?.close()
+		view.headlessTarget = null
+		if (view.paintTexture != 0) {
+			device.freeTexture(view.paintTexture)
+			view.paintTexture = 0
+		}
+		view.paintSession = null
+		view.rasters.values.forEach(device::freeTexture)
+		view.rasters.clear()
+		view.rastersDrawn.clear()
+		if (view.pages.isNotEmpty()) {
+			if (handoffInFrame) pageCollectionPending = true else dropUnusedTextures()
+		}
+	}
+
+	override fun finishPageHandoff() {
+		if (pageCollectionPending) dropUnusedTextures()
+	}
+
+	override fun close() {
+		views.keys.toList().forEach { release(it, handoffInFrame = false) }
+		textures.values.forEach(device::freeTexture)
+		textures.clear()
+		encoder.close()
+	}
+
+	private fun holdPages(view: View, scene: GpuScene) {
+		val pages = ArrayList<BufferedImage>()
+		if (scene is CanvasScene) pages.addAll(scene.rig.atlasPages)
+		val overlay = when (scene) {
+			is CanvasScene -> scene.overlay
+			is AtlasScene -> scene.overlay
+		}
+		for (item in overlay.items) {
+			val image = ((item as? TextureQuad)?.texture as? ImageTexture)?.image ?: continue
+			if (pages.none { it === image }) pages += image
+		}
+		val changed = pages.size != view.pages.size || pages.indices.any { pages[it] !== view.pages[it] }
+		if (!changed) return
+		view.pages = pages
+		dropUnusedTextures()
+	}
+
+	private fun dropUnusedTextures() {
+		pageCollectionPending = false
+		if (textures.isEmpty()) return
+		val held = java.util.Collections.newSetFromMap(IdentityHashMap<BufferedImage, Boolean>())
+		for (view in views.values) held += view.pages
+		val iterator = textures.entries.iterator()
+		while (iterator.hasNext()) {
+			val (image, texId) = iterator.next()
+			if (image !in held) {
+				device.freeTexture(texId)
+				iterator.remove()
+			}
+		}
+	}
+
+	private fun texture(image: BufferedImage): Int =
+		textures.getOrPut(image) { NativePageTextures.upload(device, image, mipmaps, filtering.current) }
+
+	private fun syncMesh(
+		view: View,
+		id: DrawableId,
+		world: FloatArray,
+		uvs: FloatArray,
+		indices: IntArray,
+	): CachedMesh {
+		val mesh = view.meshes.getOrPut(id) { CachedMesh(nextMeshId.getAndIncrement()) }
+		val posChanged = mesh.positionSource !== world
+		val uvChanged = mesh.uvSource !== uvs
+		val idxChanged = mesh.indexSource !== indices
+		if (posChanged || uvChanged || idxChanged) {
+			if (idxChanged || posChanged || uvChanged) {
+				val vertexCount = minOf(world.size, uvs.size) / 2
+				mesh.validIndices = indices.size >= 3 && indices.size % 3 == 0 && indices.all { it in 0 until vertexCount }
+			}
+			val uploadIndices = if (idxChanged) {
+				if (mesh.validIndices) indices else IntArray(0)
+			} else if (!mesh.validIndices) {
+				IntArray(0)
+			} else null
+			check(
+				device.syncMesh(
+					mesh.id,
+					if (posChanged) world else null,
+					if (uvChanged) uvs else null,
+					uploadIndices,
+				),
+			) { "Native GPU mesh sync failed for ${id.raw}" }
+			mesh.positionSource = world
+			mesh.uvSource = uvs
+			mesh.indexSource = indices
+		}
+		return mesh
+	}
+
+	private fun encodeArtwork(view: View, scene: CanvasScene) {
+		val drawables = scene.rig.drawables.associateBy { it.id }
+		val pages = scene.rig.atlasPages
+		val used = HashSet<DrawableId>()
+
+		fun meshFor(id: DrawableId): CachedMesh? {
+			val drawable = drawables[id] ?: return null
+			val mesh = drawable.mesh ?: return null
+			val world = scene.geometry.worldPositions[id] ?: return null
+			used += id
+			return syncMesh(view, id, world, mesh.uvs, mesh.indices)
+		}
+
+		fun encodeLeaf(draw: ArtworkDraw) {
+			val mesh = meshFor(draw.drawableId) ?: return
+			if (!mesh.validIndices) return
+			val page = pages.getOrNull(draw.page) ?: return
+			val texId = texture(page)
+
+			var mCount = 0
+			if (draw.maskIds.isNotEmpty()) {
+				if (leafMaskMeshes.size < draw.maskIds.size) {
+					leafMaskMeshes = IntArray(draw.maskIds.size)
+					leafMaskTextures = IntArray(draw.maskIds.size)
+				}
+				draw.maskIds.forEachIndexed { idx, maskId ->
+					val maskMesh = meshFor(maskId) ?: return@forEachIndexed
+					if (!maskMesh.validIndices) return@forEachIndexed
+					val maskPage = pages.getOrNull(draw.maskPages.getOrElse(idx) { draw.page }) ?: return@forEachIndexed
+					leafMaskMeshes[mCount] = maskMesh.id
+					leafMaskTextures[mCount] = texture(maskPage)
+					mCount++
+				}
+			}
+
+			val hasTint = draw.tintColor != 0
+			val flags = (if (mCount > 0 && draw.invertMask) P2lRuntime.GPU_LEAF_INVERT_MASK else 0) or
+				(if (hasTint) P2lRuntime.GPU_LEAF_HAS_TINT else 0)
+			var tintR = 0f
+			var tintG = 0f
+			var tintB = 0f
+			var tintA = 0f
+			if (hasTint) {
+				val a = draw.tintAlpha.coerceIn(0f, 1f)
+				val c = draw.tintColor
+				tintR = (c ushr 16 and 0xff) / 255f * a
+				tintG = (c ushr 8 and 0xff) / 255f * a
+				tintB = (c and 0xff) / 255f * a
+				tintA = a
+			}
+
+			encoder.drawLeaf(
+				meshId = mesh.id,
+				textureId = texId,
+				blendMode = packedColorModeRig(draw.blendMode),
+				alphaMode = packedAlphaModeRig(draw.alphaBlend),
+				flags = flags,
+				opacity = draw.opacity,
+				multR = draw.multiply.red,
+				multG = draw.multiply.green,
+				multB = draw.multiply.blue,
+				scrR = draw.screen.red,
+				scrG = draw.screen.green,
+				scrB = draw.screen.blue,
+				tintR = tintR,
+				tintG = tintG,
+				tintB = tintB,
+				tintA = tintA,
+				maskMeshIds = if (mCount > 0) leafMaskMeshes else null,
+				maskTextureIds = if (mCount > 0) leafMaskTextures else null,
+				maskCount = mCount,
+			)
+		}
+
+		fun encodeNodes(nodes: List<ArtworkNode>) {
+			for (node in nodes) when (node) {
+				is ArtworkNode.Leaf -> encodeLeaf(node.draw)
+				is ArtworkNode.Group -> {
+					if (node.opacity <= 0.001f || node.children.isEmpty()) continue
+					if (node.drawsInPlace) {
+						encodeNodes(node.children)
+						continue
+					}
+					var mCount = 0
+					var groupMaskMeshes: IntArray? = null
+					var groupMaskTextures: IntArray? = null
+					if (node.maskIds.isNotEmpty()) {
+						groupMaskMeshes = IntArray(node.maskIds.size)
+						groupMaskTextures = IntArray(node.maskIds.size)
+						node.maskIds.forEachIndexed { idx, maskId ->
+							val maskMesh = meshFor(maskId) ?: return@forEachIndexed
+							if (!maskMesh.validIndices) return@forEachIndexed
+							val maskPage = pages.getOrNull(node.maskPages.getOrElse(idx) { 0 }) ?: return@forEachIndexed
+							groupMaskMeshes[mCount] = maskMesh.id
+							groupMaskTextures[mCount] = texture(maskPage)
+							mCount++
+						}
+					}
+					val flags = if (mCount > 0 && node.invertMask) P2lRuntime.GPU_GROUP_INVERT_MASK else 0
+					encoder.beginGroup(
+						blendMode = packedColorModeRig(node.blendMode),
+						alphaMode = packedAlphaModeRig(node.alphaBlend),
+						flags = flags,
+						opacity = node.opacity,
+						multR = node.multiply.red,
+						multG = node.multiply.green,
+						multB = node.multiply.blue,
+						scrR = node.screen.red,
+						scrG = node.screen.green,
+						scrB = node.screen.blue,
+						maskMeshIds = groupMaskMeshes,
+						maskTextureIds = groupMaskTextures,
+						maskCount = mCount,
+					)
+					encodeNodes(node.children)
+					encoder.endGroup()
+				}
+			}
+		}
+
+		if (scene.nodes.isNotEmpty()) {
+			encodeNodes(scene.nodes)
+		} else {
+			for (draw in scene.draws) encodeLeaf(draw)
+		}
+
+		if (view.meshes.size > used.size) {
+			val gone = view.meshes.keys.filter { it !in used }
+			for (id in gone) view.meshes.remove(id)?.let { device.freeMesh(it.id) }
+		}
+	}
+
+	private fun encodeOverlay(view: View, overlay: OverlayScene) {
+		if (overlay.items.isEmpty()) return
+		for (item in overlay.items) when (item) {
+			is LineBatch -> {
+				if (item.segments.size >= 4) {
+					encoder.lineBatch(item.argb, item.width, item.segments)
+				}
+			}
+			is PointBatch -> {
+				if (item.centers.size >= 2) {
+					encoder.pointBatch(item.fillArgb, item.strokeArgb, item.radius, item.ring, item.centers)
+				}
+			}
+			is PolylineBatch -> {
+				if (item.points.size >= 4) {
+					encoder.polylineBatch(item.argb, item.width, item.closed, item.points)
+				}
+			}
+			is FillBatch -> {
+				if (item.contours.isNotEmpty()) {
+					encoder.fillBatch(item.argb, item.contours)
+				}
+			}
+			is TextureQuad -> encodeQuad(view, item)
+		}
+	}
+
+	private fun encodeQuad(view: View, quad: TextureQuad) {
+		val clip = quad.clip
+		if (clip != null && clip.size < 4) return
+		val texId = when (val source = quad.texture) {
+			is ImageTexture -> texture(source.image)
+			is RasterTexture -> rasterTexture(view, source) ?: return
+		}
+		val c = quad.corners
+		if (c != null && c.size >= 8) {
+			encoder.textureQuad(
+				textureId = texId,
+				nearest = quad.nearest,
+				alpha = quad.alpha,
+				c0x = c[0], c0y = c[1],
+				c1x = c[2], c1y = c[3],
+				c2x = c[6], c2y = c[7],
+				c3x = c[4], c3y = c[5],
+				u0 = quad.u0, v0 = quad.v0,
+				u1 = quad.u1, v1 = quad.v1,
+				clipRects = clip,
+			)
+		} else {
+			encoder.textureQuad(
+				textureId = texId,
+				nearest = quad.nearest,
+				alpha = quad.alpha,
+				c0x = quad.x0, c0y = quad.y0,
+				c1x = quad.x1, c1y = quad.y0,
+				c2x = quad.x0, c2y = quad.y1,
+				c3x = quad.x1, c3y = quad.y1,
+				u0 = quad.u0, v0 = quad.v0,
+				u1 = quad.u1, v1 = quad.v1,
+				clipRects = clip,
+			)
+		}
+	}
+
+	private fun rasterTexture(view: View, raster: RasterTexture): Int? {
+		val width = raster.width
+		val height = raster.height
+		if (width <= 0 || height <= 0 || raster.rgba.size < width * height * 4) return null
+		view.rastersDrawn += raster.rgba
+		return view.rasters.getOrPut(raster.rgba) {
+			val filterCode = with(NativePageTextures) { filtering.current.toNativeFilter(mipmaps) }
+			val texId = device.uploadTexture(
+				raster.rgba,
+				width,
+				height,
+				format = P2lRuntime.GPU_PIXEL_RGBA8_STRAIGHT,
+				mipmaps = mipmaps,
+				filtering = filterCode,
+			)
+			if (texId == 0) error("Texture $width x $height upload failed: out of memory")
+			texId
+		}
+	}
+
+	private fun encodePaint(view: View, paint: PaintScene?) {
+		if (paint == null) {
+			if (view.paintTexture != 0) {
+				device.freeTexture(view.paintTexture)
+				view.paintTexture = 0
+			}
+			view.paintSession = null
+			return
+		}
+		if (view.paintTexture == 0 || view.paintSession !== paint.session ||
+			view.paintWidth != paint.width || view.paintHeight != paint.height
+		) {
+			if (view.paintTexture != 0) {
+				device.freeTexture(view.paintTexture)
+				view.paintTexture = 0
+			}
+			val created = device.uploadTexture(
+				pixels = null,
+				width = paint.width,
+				height = paint.height,
+				format = P2lRuntime.GPU_PIXEL_RGBA8_PREMUL,
+				mipmaps = false,
+				filtering = P2lRuntime.GPU_FILTER_BILINEAR,
+			)
+			if (created == 0) error("Texture ${paint.width} x ${paint.height} upload failed: out of memory")
+			view.paintTexture = created
+			view.paintSession = paint.session
+			view.paintWidth = paint.width
+			view.paintHeight = paint.height
+		}
+		for (upload in paint.uploads) {
+			if (upload.width <= 0 || upload.height <= 0 || upload.x < 0 || upload.y < 0 ||
+				upload.x + upload.width > paint.width || upload.y + upload.height > paint.height
+			) continue
+			device.updateTexture(
+				textureId = view.paintTexture,
+				x = upload.x,
+				y = upload.y,
+				width = upload.width,
+				height = upload.height,
+				pixels = upload.rgba,
+				format = P2lRuntime.GPU_PIXEL_RGBA8_PREMUL,
+			)
+		}
+		val c = paint.corners
+		if (c.size >= 8) {
+			encoder.textureQuad(
+				textureId = view.paintTexture,
+				nearest = false,
+				alpha = 1f,
+				c0x = c[0], c0y = -c[1],
+				c1x = c[2], c1y = -c[3],
+				c2x = c[4], c2y = -c[5],
+				c3x = c[6], c3y = -c[7],
+				u0 = 0f, v0 = 0f,
+				u1 = 1f, v1 = 1f,
+			)
+		}
+	}
+}

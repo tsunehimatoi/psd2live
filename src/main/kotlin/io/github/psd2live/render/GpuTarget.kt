@@ -1,9 +1,17 @@
 package io.github.psd2live.render
 
+import io.github.psd2live.format.eval.P2lRuntime
+import org.jetbrains.skia.BackendRenderTarget
 import org.jetbrains.skia.BackendTexture
+import org.jetbrains.skia.Bitmap
+import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
+import org.jetbrains.skia.ContentChangeMode
 import org.jetbrains.skia.DirectContext
 import org.jetbrains.skia.Image
+import org.jetbrains.skia.ImageInfo
+import org.jetbrains.skia.Surface
+import org.jetbrains.skia.SurfaceColorFormat
 import org.jetbrains.skia.SurfaceOrigin
 import org.lwjgl.opengl.GL
 import org.lwjgl.opengl.GL11
@@ -20,8 +28,12 @@ import org.lwjgl.opengl.GL33
 import org.lwjgl.opengl.GLCapabilities
 
 /** What a view drew last: [image] holds it in its top-left [width] × [height] texels. */
-class GpuFrame internal constructor(val image: Image, val width: Int, val height: Int,
-	val presentation: io.github.psd2live.util.PresentationFrame? = null)
+class GpuFrame internal constructor(
+	val image: Image,
+	val width: Int,
+	val height: Int,
+	val presentation: io.github.psd2live.util.PresentationFrame? = null,
+)
 
 /**
  * How a view's frame is antialiased ([CanvasAntialiasing]): drawn into a target of [samples] per pixel and resolved,
@@ -35,11 +47,16 @@ data class TargetQuality(val samples: Int = 0, val scale: Int = 1) {
 }
 
 /**
- * Where a drawer draws: [framebuffer] (bound), whose viewport is [scale] times the frame's size, with [samples] per
- * pixel (0 single-sampled). A drawer keeps its pixel sizes (line widths, point radii) in frame pixels; only what
- * addresses framebuffer pixels itself (scissors, blits, its own layers) multiplies by [scale].
+ * Where a drawer draws: [framebuffer] (bound on OpenGL), whose viewport is [scale] times the frame's size, with
+ * [samples] per pixel (0 single-sampled), or [nativeTarget] on Metal / Direct3D 12 (where MSAA/SSAA scaling is
+ * handled inside `p2l_gpu_target_ensure` + `p2l_gpu_draw_*`).
  */
-class DrawTarget internal constructor(val framebuffer: Int, val scale: Int, val samples: Int) {
+class DrawTarget internal constructor(
+	val framebuffer: Int,
+	val scale: Int,
+	val samples: Int,
+	internal val nativeTarget: P2lRuntime.GpuDevice.GpuTarget? = null,
+) {
 	companion object {
 		/** The framebuffer bound now, drawn at its own size: for tests and tools drawing into their own. */
 		fun bound(): DrawTarget = DrawTarget(GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING), 1, 0)
@@ -47,16 +64,16 @@ class DrawTarget internal constructor(val framebuffer: Int, val scale: Int, val 
 }
 
 /**
- * A view's render target in Skia's own context: one texture Skia owns and samples (top row first), a
- * depth-stencil buffer, and for drawers that render with GL's bottom-up rows (Cubism) a scene buffer that is
- * copied in turned upright. Each frame overwrites the same texture: Skia sampled the last one in an earlier frame
- * of the same context, so the GPU finishes that before this frame's draw lands. It only grows, so a dock drag
- * that resizes every frame allocates nothing.
- *
- * With a [TargetQuality] the drawer draws into a buffer of its own instead (multisampled, or [TargetQuality.scale]
- * times the size), which a blit resolves or averages into the texture; a GPU that cannot make it draws without.
+ * A view's render target in Skia's own context:
+ * - On OpenGL ([nativeDevice] == null): an adopted `GL_RGBA8` texture + FBO + depth-stencil renderbuffer.
+ * - On Metal / Direct3D 12 ([nativeDevice] != null): a native `P2lGpuTarget` whose single-sampled resolve texture
+ *   (`id<MTLTexture>` or `ID3D12Resource*`) is wrapped zero-readback via [BackendRenderTarget.makeMetal] /
+ *   [BackendRenderTarget.makeDirect3D] and snapshotted on the same GPU queue into a Skia [Image].
  */
-internal class GpuTarget(private val coreProfile: Boolean) {
+internal class GpuTarget(
+	private val coreProfile: Boolean,
+	private val nativeDevice: P2lRuntime.GpuDevice? = null,
+) {
 	private var texture = 0
 	private var depthStencil = 0
 	private var framebuffer = 0
@@ -68,12 +85,28 @@ internal class GpuTarget(private val coreProfile: Boolean) {
 	private var drawn: GpuFrame? = null
 	private var quality: QualityBuffer? = null
 
+	private var nativeTarget: P2lRuntime.GpuDevice.GpuTarget? = null
+	private var nativeBackendRenderTarget: BackendRenderTarget? = null
+	private var nativeSurface: Surface? = null
+	private var nativeTexturePtr: Long = 0L
+	private var nativeFormat: Int = 0
+
 	/**
-	 * Binds a cleared framebuffer of [width] × [height] for [draw]: the output itself, whose first row is the
-	 * frame's top (the drawer maps the top to clip y = -1), or with [bottomUp] the scene buffer, copied in flipped.
-	 * [draw] learns the framebuffer it draws into and how it is antialiased; [wanted] does not apply with [bottomUp].
+	 * Binds a cleared framebuffer (or native render target) of [width] × [height] for [draw]: the output itself, whose
+	 * first row is the frame's top, or with [bottomUp] (OpenGL only) the scene buffer, copied in flipped.
 	 */
-	fun render(skia: DirectContext, width: Int, height: Int, bottomUp: Boolean, wanted: TargetQuality = TargetQuality.NONE, presentation: io.github.psd2live.util.PresentationFrame? = null, draw: (DrawTarget) -> Unit): GpuFrame? {
+	fun render(
+		skia: DirectContext,
+		width: Int,
+		height: Int,
+		bottomUp: Boolean,
+		wanted: TargetQuality = TargetQuality.NONE,
+		presentation: io.github.psd2live.util.PresentationFrame? = null,
+		draw: (DrawTarget) -> Unit,
+	): GpuFrame? {
+		if (nativeDevice != null) {
+			return renderNative(nativeDevice, skia, width, height, bottomUp, wanted, presentation, draw)
+		}
 		val w = width.coerceAtLeast(1)
 		val h = height.coerceAtLeast(1)
 		drawn = null
@@ -118,12 +151,118 @@ internal class GpuTarget(private val coreProfile: Boolean) {
 		return GpuFrame(adopted, w, h, presentation).also { drawn = it }
 	}
 
+	private fun renderNative(
+		dev: P2lRuntime.GpuDevice,
+		skia: DirectContext,
+		width: Int,
+		height: Int,
+		bottomUp: Boolean,
+		wanted: TargetQuality,
+		presentation: io.github.psd2live.util.PresentationFrame?,
+		draw: (DrawTarget) -> Unit,
+	): GpuFrame {
+		check(!bottomUp) {
+			"Official Cubism SDK OpenGL renderer requires an OpenGL window (use p2lrt Cubism Host or switch Graphics API to OpenGL)"
+		}
+		val w = width.coerceAtLeast(1)
+		val h = height.coerceAtLeast(1)
+		drawn = null
+		val tgt = nativeTarget ?: dev.createTarget().also { nativeTarget = it }
+		val effective = refused.limit(wanted)
+		val info = tgt.ensure(w, h, effective.samples, effective.scale) ?: run {
+			if (effective != TargetQuality.NONE) {
+				refused.refuse(effective)
+				System.err.println("Canvas antialiasing (${effective.samples} samples, scale ${effective.scale}) unavailable, drawing without it")
+				tgt.ensure(w, h, 0, 1)
+			} else null
+		} ?: error("Render target $w x $h failed: out of memory")
+
+		// `tgt` encapsulates effective MSAA/SSAA internally inside `p2l_gpu_draw_*`, so callers draw in logical frame pixels (scale = 1).
+		draw(DrawTarget(0, 1, 0, tgt))
+
+		val snapshot: Image = if (dev.backend == P2lRuntime.GPU_BACKEND_SOFTWARE) {
+			image?.close()
+			image = null
+			val bitmap = Bitmap()
+			bitmap.allocPixels(ImageInfo(w, h, ColorType.RGBA_8888, ColorAlphaType.PREMUL))
+			val pixmap = checkNotNull(bitmap.peekPixels())
+			try {
+				if (pixmap.rowBytes == w * 4 && pixmap.addr != 0L) {
+					check(tgt.readPixelsToAddress(w, h, pixmap.addr)) { "Software GPU target readback failed" }
+				} else {
+					val bytes = checkNotNull(tgt.readPixels(w, h)) { "Software GPU target readback failed" }
+					bitmap.installPixels(bitmap.imageInfo, bytes, w * 4)
+				}
+			} finally {
+				pixmap.close()
+			}
+			bitmap.notifyPixelsChanged()
+			bitmap.setImmutable()
+			Image.makeFromBitmap(bitmap).also { bitmap.close(); image = it }
+		} else {
+			if (nativeSurface == null ||
+				info.nativeTexture != nativeTexturePtr ||
+				info.capacityWidth != capacityWidth ||
+				info.capacityHeight != capacityHeight ||
+				info.nativeFormat != nativeFormat
+			) {
+				image?.close(); image = null
+				nativeSurface?.close(); nativeSurface = null
+				nativeBackendRenderTarget?.close(); nativeBackendRenderTarget = null
+				val brt = when (dev.backend) {
+					P2lRuntime.GPU_BACKEND_METAL ->
+						BackendRenderTarget.makeMetal(info.capacityWidth, info.capacityHeight, info.nativeTexture)
+					P2lRuntime.GPU_BACKEND_D3D12 ->
+						BackendRenderTarget.makeDirect3D(info.capacityWidth, info.capacityHeight, info.nativeTexture, info.nativeFormat, 1, 1)
+					else -> error("Unsupported native GPU backend id: ${dev.backend}")
+				}
+				val colorFormat = if (dev.backend == P2lRuntime.GPU_BACKEND_METAL) {
+					SurfaceColorFormat.BGRA_8888
+				} else {
+					SurfaceColorFormat.RGBA_8888
+				}
+				val surf = Surface.makeFromBackendRenderTarget(
+					skia,
+					brt,
+					SurfaceOrigin.TOP_LEFT,
+					colorFormat,
+					null,
+					null,
+				) ?: run {
+					brt.close()
+					error("Render target ${info.capacityWidth} x ${info.capacityHeight} Skia wrap failed")
+				}
+				nativeBackendRenderTarget = brt
+				nativeSurface = surf
+				nativeTexturePtr = info.nativeTexture
+				capacityWidth = info.capacityWidth
+				capacityHeight = info.capacityHeight
+				nativeFormat = info.nativeFormat
+			}
+			image?.close()
+			image = null
+			val surf = checkNotNull(nativeSurface)
+			surf.notifyContentWillChange(ContentChangeMode.DISCARD)
+			val snap = checkNotNull(surf.makeImageSnapshot(0, 0, w, h)) {
+				"Render target $w x $h snapshot failed: out of memory"
+			}
+			image = snap
+			snap
+		}
+		return GpuFrame(snapshot, w, h, presentation).also { drawn = it }
+	}
+
 	/** The last frame drawn, while its texture stands. */
 	val last: GpuFrame? get() = drawn
 
 	/** The last frame's pixels, top row first, premultiplied RGBA; for the development tools only. */
 	fun pixels(): Triple<Int, Int, ByteArray>? {
 		val frame = drawn ?: return null
+		val nat = nativeTarget
+		if (nat != null) {
+			val out = nat.readPixels(frame.width, frame.height) ?: return null
+			return Triple(frame.width, frame.height, out)
+		}
 		val buffer = org.lwjgl.system.MemoryUtil.memAlloc(capacityWidth * capacityHeight * 4)
 		try {
 			GL11.glBindTexture(GL11.GL_TEXTURE_2D, texture)
@@ -258,6 +397,21 @@ internal class GpuTarget(private val coreProfile: Boolean) {
 	/** Frees everything; an adopted texture goes with its image (its context is current: this runs in a turn). */
 	fun dispose() {
 		drawn = null
+		if (nativeDevice != null) {
+			runCatching { image?.close() }
+			image = null
+			runCatching { nativeSurface?.close() }
+			nativeSurface = null
+			runCatching { nativeBackendRenderTarget?.close() }
+			nativeBackendRenderTarget = null
+			runCatching { nativeTarget?.close() }
+			nativeTarget = null
+			nativeTexturePtr = 0L
+			nativeFormat = 0
+			capacityWidth = 0
+			capacityHeight = 0
+			return
+		}
 		quality?.dispose()
 		quality = null
 		val adopted = image
@@ -271,12 +425,20 @@ internal class GpuTarget(private val coreProfile: Boolean) {
 		capacityWidth = 0; capacityHeight = 0
 	}
 
-	/** Drops managed references when the owning GL context is already gone (cannot call glDelete* or close adopted GPU images). */
+	/** Drops managed references when the owning Skia context is already gone (cannot call glDelete* or close GPU Skia wrappers). */
 	fun disposeWithoutContext() {
 		drawn = null
 		quality = null
 		DeadContextRetainer.retain(image)
 		image = null
+		DeadContextRetainer.retain(nativeSurface)
+		nativeSurface = null
+		DeadContextRetainer.retain(nativeBackendRenderTarget)
+		nativeBackendRenderTarget = null
+		runCatching { nativeTarget?.close() }
+		nativeTarget = null
+		nativeTexturePtr = 0L
+		nativeFormat = 0
 		texture = 0; scene = 0; framebuffer = 0; sceneFramebuffer = 0; depthStencil = 0
 		capacityWidth = 0; capacityHeight = 0
 	}
@@ -348,8 +510,12 @@ internal fun cleanDefaultVertexArray(
 class GpuResources internal constructor(private val gpu: WindowGpu) {
 	private val targets = HashMap<String, GpuTarget>()
 	private val services = HashMap<Any, AutoCloseable>()
-	private var canvas: GlCanvasRenderer? = null
+	private var canvas: CanvasRenderer? = null
 	private var recordingWindowFrame = false
+	internal var activeNativeTarget: P2lRuntime.GpuDevice.GpuTarget? = null
+		private set
+
+	internal val nativeGpu: P2lRuntime.GpuDevice? get() = gpu.nativeGpu
 
 	internal fun beginCanvasFrame() {
 		recordingWindowFrame = true
@@ -364,7 +530,7 @@ class GpuResources internal constructor(private val gpu: WindowGpu) {
 		canvas?.finishPageHandoff()
 	}
 
-	/** Frees all GL and Skia resources while this context is current. */
+	/** Frees all GPU and Skia resources while this context is active. */
 	internal fun close() {
 		targets.values.forEach { runCatching { it.dispose() } }
 		targets.clear()
@@ -374,10 +540,14 @@ class GpuResources internal constructor(private val gpu: WindowGpu) {
 		services.clear()
 	}
 
-	/** Drops references when the owning GL context is already destroyed and GL calls are unsafe. */
+	/** Drops references when the owning Skia context is already destroyed and GL/Skia GPU calls are unsafe. */
 	internal fun closeWithoutContext() {
 		targets.values.forEach { it.disposeWithoutContext() }
 		targets.clear()
+		if (!gpu.isOpenGl) {
+			runCatching { canvas?.close() }
+			services.values.forEach { runCatching { it.close() } }
+		}
 		canvas = null
 		services.clear()
 	}
@@ -387,9 +557,30 @@ class GpuResources internal constructor(private val gpu: WindowGpu) {
 	/** See [WindowGpu.coreProfile]. */
 	val coreProfile: Boolean get() = gpu.coreProfile
 
+	/** Whether this window renders with a compatibility OpenGL context (required by official Cubism SDK GL). */
+	val compatibilityOpenGl: Boolean get() = gpu.isOpenGl && !gpu.coreProfile
+
 	/** Draws [viewId]'s frame with [draw] (see [GpuTarget.render]). */
-	fun render(viewId: String, width: Int, height: Int, bottomUp: Boolean, quality: TargetQuality = TargetQuality.NONE, presentation: io.github.psd2live.util.PresentationFrame? = null, draw: (DrawTarget) -> Unit): GpuFrame? =
-		targets.getOrPut(viewId) { GpuTarget(coreProfile) }.render(skia, width, height, bottomUp, quality, presentation, draw)
+	fun render(
+		viewId: String,
+		width: Int,
+		height: Int,
+		bottomUp: Boolean,
+		quality: TargetQuality = TargetQuality.NONE,
+		presentation: io.github.psd2live.util.PresentationFrame? = null,
+		draw: (DrawTarget) -> Unit,
+	): GpuFrame? {
+		val target = targets.getOrPut(viewId) { GpuTarget(coreProfile, nativeGpu) }
+		return target.render(skia, width, height, bottomUp, quality, presentation) { drawTarget ->
+			val prev = activeNativeTarget
+			activeNativeTarget = drawTarget.nativeTarget
+			try {
+				draw(drawTarget)
+			} finally {
+				activeNativeTarget = prev
+			}
+		}
+	}
 
 	/** What [viewId] drew last. */
 	fun frame(viewId: String): GpuFrame? = targets[viewId]?.last
@@ -397,7 +588,8 @@ class GpuResources internal constructor(private val gpu: WindowGpu) {
 	/** [viewId]'s last frame as width, height and top-down premultiplied RGBA; for the development tools only. */
 	internal fun pixels(viewId: String): Triple<Int, Int, ByteArray>? = targets[viewId]?.pixels()
 
-	internal val canvasRenderer: GlCanvasRenderer get() = canvas ?: GlCanvasRenderer().also { canvas = it }
+	internal val canvasRenderer: CanvasRenderer
+		get() = canvas ?: (nativeGpu?.let { NativeCanvasRenderer(it) } ?: GlCanvasRenderer()).also { canvas = it }
 
 	/** This context's [key] object, made on first use and closed with the context's resources. */
 	@Suppress("UNCHECKED_CAST")
@@ -418,10 +610,11 @@ class GpuResources internal constructor(private val gpu: WindowGpu) {
 	/**
 	 * Puts the state Skia leaves behind back to GL's defaults: a turn starts from where Skia stopped (its stencil
 	 * clip test, sampler objects, pixel buffers, row lengths), and drawers such as Cubism's set only what they use.
-	 * Runs at the start of every turn (at its end Skia is told to assume everything changed), over the texture
+	 * Runs at the start of every OpenGL turn (at its end Skia is told to assume everything changed), over the texture
 	 * units the drawers use. Capability-guarded so legacy < GL 3.3 drivers cannot crash on null function pointers.
 	 */
 	internal fun restoreDefaults() {
+		if (!gpu.isOpenGl) return
 		val caps = runCatching { GL.getCapabilities() }.getOrNull()
 		val hasGl30 = caps == null || caps.OpenGL30
 		val hasGl31 = caps == null || caps.OpenGL31

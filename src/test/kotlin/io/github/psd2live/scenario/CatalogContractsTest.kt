@@ -22,7 +22,7 @@ class CatalogContractsTest {
 			io.github.psd2live.render.FrameRateLimit.entries, io.github.psd2live.render.BackgroundFrameRate.entries,
 			io.github.psd2live.render.WindowAntialiasing.entries, io.github.psd2live.render.CanvasAntialiasing.entries,
 			io.github.psd2live.render.TextureFiltering.entries, io.github.psd2live.render.GpuCacheSize.entries,
-			io.github.psd2live.render.ThreadedGl.entries, io.github.psd2live.render.QualityPreset.entries).flatten()
+			io.github.psd2live.render.ThreadedGl.entries, io.github.psd2live.render.WindowsGraphicsApi.entries, io.github.psd2live.render.QualityPreset.entries).flatten()
 
 	@Test fun everyLanguageHasEveryMessageAndEveryToolAndShortcutIsNamed() {
 		val bundles = MESSAGE_BUNDLES.associateWith(::messageBundle)

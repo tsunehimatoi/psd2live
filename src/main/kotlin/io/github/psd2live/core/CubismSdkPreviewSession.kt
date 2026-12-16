@@ -1113,7 +1113,10 @@ class CubismSdkPreviewSession internal constructor(
 			val presentation = loadedPresentation?.frame(request.viewId, if (io.github.psd2live.util.PresentationMeasurements.onCompleted != null)
                 io.github.psd2live.util.PresentationCamera(request.width, request.height, request.scale, request.offsetX, request.offsetY) else null)
 			// Cubism's renderer feeds vertices from client memory, which a core profile does not have.
-			check(target?.coreProfile != true) { "Cubism needs a compatibility OpenGL context; the window's is a core profile" }
+			check(target == null || target.compatibilityOpenGl) {
+				if (target?.coreProfile == true) "Cubism needs a compatibility OpenGL context; the window's is a core profile"
+				else "Official Cubism SDK renderer requires an OpenGL window (use p2lrt Cubism Host on Direct3D 12 / Metal, or switch Windows Graphics API to OpenGL)"
+			}
 			if (target != null) {
 				// Cubism draws GL's way up; the target turns it upright into the texture the canvas draws.
 				renderedViews += request.viewId
@@ -1203,7 +1206,11 @@ class CubismSdkPreviewSession internal constructor(
 	 * have none (tests).
 	 */
 	private fun initializeBinding(stage: (String) -> Unit): CubismNativeBinding {
-		check(resources?.coreProfile != true) { "Cubism needs a compatibility OpenGL context; the window's is a core profile" }
+		val activeResources = resources
+		check(activeResources == null || activeResources.compatibilityOpenGl) {
+			if (activeResources?.coreProfile == true) "Cubism needs a compatibility OpenGL context; the window's is a core profile"
+			else "Official Cubism SDK renderer requires an OpenGL window (use p2lrt Cubism Host on Direct3D 12 / Metal, or switch Windows Graphics API to OpenGL)"
+		}
 		stage("load native library")
 		val loaded = nativeLoader()
 		val native = loaded.api

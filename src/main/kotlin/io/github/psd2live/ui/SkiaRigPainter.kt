@@ -32,11 +32,17 @@ import io.github.psd2live.document.art.LayerRaster
  * then trims with DST_IN, instead of clipping to a path of every mask triangle.
  * The pages are converted on the first paint: a canvas the GPU draws makes one per atlas and never paints with it.
  */
-internal class SkiaRigPainter(private val atlas: PackedAtlas) : AutoCloseable {
+internal class SkiaRigPainter(
+    private val atlas: PackedAtlas,
+    private val mipmaps: Boolean = true,
+) : AutoCloseable {
     private class Pages(val images: List<Image>, val shaders: List<Shader>)
     private var pages: Pages? = null
+    private fun samplingMode(): SamplingMode =
+        if (mipmaps) FilterMipmap(FilterMode.LINEAR, MipmapMode.LINEAR) else SamplingMode.LINEAR
     private fun pages(): Pages = pages ?: atlas.pages.map { it.image.toSkiaImage() }.let { images ->
-        Pages(images, images.map { it.makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP, SamplingMode.LINEAR, null) })
+        val sampling = samplingMode()
+        Pages(images, images.map { it.makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP, sampling, null) })
     }.also { pages = it }
 
     fun paint(
@@ -298,7 +304,7 @@ internal class SourcePixelTextures : AutoCloseable {
     fun shader(raster: LayerRaster): Shader = textures.getOrPut(raster) {
         val image = Image.makeRaster(ImageInfo(raster.width, raster.height, ColorType.RGBA_8888, ColorAlphaType.UNPREMUL),
             raster.rgba, raster.width * 4)
-        Texture(image, image.makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP, SamplingMode.LINEAR, null))
+        Texture(image, image.makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP, FilterMipmap(FilterMode.LINEAR, MipmapMode.LINEAR), null))
     }.shader
 
     override fun close() {

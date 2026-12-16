@@ -43,7 +43,7 @@ internal class GlCanvasRenderer(
 	 * which samples the full page.
 	 */
 	private val mipmaps: Boolean = true,
-) : AutoCloseable {
+) : CanvasRenderer {
 	private class Program(val id: Int) {
 		private val locations = HashMap<String, Int>()
 		fun uniform(name: String): Int = locations.getOrPut(name) { GL20.glGetUniformLocation(id, name) }
@@ -303,7 +303,7 @@ internal class GlCanvasRenderer(
 	 * Draws [scene] for [viewId] into [target], whose first row is the frame's top: in the app a [GpuTarget] in
 	 * Skia's context, which Skia then samples as it is.
 	 */
-	fun draw(viewId: String, scene: GpuScene, target: DrawTarget) {
+	override fun draw(viewId: String, scene: GpuScene, target: DrawTarget) {
 		val width = scene.width.coerceAtLeast(1)
 		val height = scene.height.coerceAtLeast(1)
 		val view = views.getOrPut(viewId) { View() }
@@ -350,7 +350,7 @@ internal class GlCanvasRenderer(
 	 * Draws [scene] into [viewId]'s own framebuffer and reads it back as a premultiplied RGBA bitmap, top row first;
 	 * for tests and tools on a headless context, which compare it with the software painter. The app never reads back.
 	 */
-	fun render(viewId: String, scene: GpuScene): Bitmap {
+	override fun render(viewId: String, scene: GpuScene): Bitmap {
 		val width = scene.width.coerceAtLeast(1)
 		val height = scene.height.coerceAtLeast(1)
 		val view = views.getOrPut(viewId) { View() }
@@ -379,7 +379,7 @@ internal class GlCanvasRenderer(
 	/** Frees what [viewId] holds on the GPU; the next render for it starts over. */
 	fun release(viewId: String) = release(viewId, handoffInFrame = false)
 
-	internal fun release(viewId: String, handoffInFrame: Boolean) {
+	override fun release(viewId: String, handoffInFrame: Boolean) {
 		val view = views.remove(viewId) ?: return
 		view.meshes.values.forEach(::deleteMesh)
 		if (view.framebuffer != 0) GL30.glDeleteFramebuffers(view.framebuffer)
@@ -394,10 +394,10 @@ internal class GlCanvasRenderer(
 		}
 	}
 
-	internal val hasPendingPageHandoff: Boolean get() = pageCollectionPending
+	override val hasPendingPageHandoff: Boolean get() = pageCollectionPending
 
 	/** How many atlas page textures are on the GPU. */
-	internal val pageTextureCount: Int get() = textures.size
+	override val pageTextureCount: Int get() = textures.size
 
 	/**
 	 * Makes the page images [scene] may draw, its model's atlas and the atlas page's tiles, the ones [view] holds.
@@ -422,7 +422,7 @@ internal class GlCanvasRenderer(
 	}
 
 	/** Retire pages the frame's replacement views did not pick up. */
-	internal fun finishPageHandoff() {
+	override fun finishPageHandoff() {
 		if (pageCollectionPending) dropUnusedTextures()
 	}
 

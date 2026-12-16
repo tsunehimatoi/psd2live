@@ -12,12 +12,29 @@ interface GraphicsChoice {
 
 /** How the window and the canvases are drawn. */
 enum class RenderPath(override val labelKey: String, override val descriptionKey: String) : GraphicsChoice {
-	/** The window draws with OpenGL and the canvases on the GPU in its context. */
+	/** The window and canvases draw on the platform's native GPU backend (Direct3D 12, Metal, or OpenGL 3.3). */
 	GPU("settings.graphics.path.gpu", "settings.graphics.path.gpu.desc"),
-	/** The window keeps OpenGL; the editing canvas and atlas page paint in software. */
+	/** The window keeps its GPU backend; the editing canvas and atlas page paint in software. */
 	SOFTWARE_CANVAS("settings.graphics.path.softwareCanvas", "settings.graphics.path.softwareCanvas.desc"),
 	/** Everything in software: for drivers that cannot draw the window at all. */
 	SOFTWARE("settings.graphics.path.software", "settings.graphics.path.software.desc"),
+}
+
+/**
+ * Which graphics API draws windows and GPU canvases on Windows:
+ * - [DIRECT3D]: Native Direct3D 12 (`Direct3DRedrawer` + `p2l_gpu` D3D12), default on both Windows `amd64` and `arm64`.
+ * - [OPENGL]: OpenGL 3.3 (`WindowsOpenGLRedrawer`), selectable on Windows `amd64` as a fallback or for legacy OpenGL SDK comparison.
+ */
+enum class WindowsGraphicsApi : GraphicsChoice {
+	DIRECT3D,
+	OPENGL;
+
+	override val labelKey: String get() = "settings.graphics.windowsApi.${name.lowercase()}"
+	override val descriptionKey: String get() = "$labelKey.desc"
+
+	companion object {
+		fun offered(arm64: Boolean): List<WindowsGraphicsApi> = if (arm64) listOf(DIRECT3D) else entries
+	}
 }
 
 /** Which graphics card draws the window, where the system lets a program choose. */
@@ -28,7 +45,7 @@ sealed interface GpuChoice {
 	data object HighPerformance : GpuChoice
 	/** The integrated card of a laptop with two. */
 	data object PowerSaving : GpuChoice
-	/** One card by its [GpuDevice.id] (Linux). */
+	/** One card by its [GpuDevice.id] (Linux / Windows). */
 	data class Device(val id: String) : GpuChoice
 
 	val code: String get() = when (this) {
@@ -197,8 +214,8 @@ enum class QualityPreset(
 }
 
 /**
- * The graphics settings. [renderPath]'s software window, [gpu], [vsync] off and [threadedGl] are read once,
- * before the first window ([needsRestartFrom]); the others are followed from the next frame.
+ * The graphics settings. [renderPath]'s software window, [windowsGraphicsApi], [gpu], [vsync] off and [threadedGl]
+ * are read once, before the first window ([needsRestartFrom]); the others are followed from the next frame.
  */
 data class GraphicsOptions(
 	val renderPath: RenderPath = RenderPath.GPU,
@@ -217,11 +234,15 @@ data class GraphicsOptions(
 	val threadedGl: ThreadedGl = ThreadedGl.DEFAULT,
 	/** Whether the window shows its frame rate and frame times over everything ([PerformanceOverlay]). */
 	val performanceOverlay: Boolean = false,
+	/** Which GPU API Windows uses when [renderPath] is not [RenderPath.SOFTWARE] (`DIRECT3D` default; `OPENGL` on x64). */
+	val windowsGraphicsApi: WindowsGraphicsApi = WindowsGraphicsApi.DIRECT3D,
 ) {
 	/** Whether going from [startup] to these options waits for the next start. */
 	fun needsRestartFrom(startup: GraphicsOptions): Boolean =
 		softwareWindow != startup.softwareWindow || gpu != startup.gpu ||
-			(vsync == VsyncMode.OFF) != (startup.vsync == VsyncMode.OFF) || threadedGl != startup.threadedGl
+			(vsync == VsyncMode.OFF) != (startup.vsync == VsyncMode.OFF) ||
+			threadedGl != startup.threadedGl ||
+			windowsGraphicsApi != startup.windowsGraphicsApi
 
 	/** Whether the window draws in software: the part of [renderPath] fixed at start. */
 	val softwareWindow: Boolean get() = renderPath == RenderPath.SOFTWARE
@@ -254,6 +275,7 @@ data class GraphicsOptions(
 				gpuCache = choice("gpu_cache", GpuCacheSize.entries, defaults.gpuCache),
 				threadedGl = choice("threaded_gl", ThreadedGl.entries, defaults.threadedGl),
 				performanceOverlay = read("performance_overlay") == "true",
+				windowsGraphicsApi = choice("windows_graphics_api", WindowsGraphicsApi.entries, defaults.windowsGraphicsApi),
 			)
 		}
 	}
@@ -274,6 +296,7 @@ data class GraphicsOptions(
 		"gpu_cache" to gpuCache.name,
 		"threaded_gl" to threadedGl.name,
 		"performance_overlay" to performanceOverlay.toString(),
+		"windows_graphics_api" to windowsGraphicsApi.name,
 	)
 }
 
@@ -347,22 +370,39 @@ object GraphicsSettings {
 	@Volatile internal var windowsVsyncManagedByPacer: Boolean = false
 		private set
 
+	/**
+	 * Resolves the `skiko.renderApi` override for [options] on the target host platform (`null` keeps Skiko's native
+	 * default: `METAL` on macOS and `OPENGL` on Linux).
+	 */
+	internal fun resolveSkikoRenderApi(
+		options: GraphicsOptions,
+		windows: Boolean = isWindows,
+		windowsArm64: Boolean = isWindowsArm64,
+	): String? = when {
+		options.renderPath == RenderPath.SOFTWARE -> "SOFTWARE"
+		windows && windowsArm64 -> "DIRECT3D"
+		windows -> if (options.windowsGraphicsApi == WindowsGraphicsApi.OPENGL) "OPENGL" else "DIRECT3D"
+		else -> null
+	}
+
+	internal fun skikoGpuPriorityValue(choice: GpuChoice): String? = when (choice) {
+		GpuChoice.HighPerformance -> "discrete"
+		GpuChoice.PowerSaving -> "integrated"
+		else -> null
+	}
+
 	/** Applies [options] before any window exists. */
 	fun applyAtStartup(options: GraphicsOptions) {
 		startup = options
 		current = options
 		val explicitApi = System.getProperty("skiko.renderApi") != null || System.getenv("SKIKO_RENDER_API") != null
-		if (!explicitApi) when {
-			options.renderPath == RenderPath.SOFTWARE -> System.setProperty("skiko.renderApi", "SOFTWARE")
-			// Skiko would pick Direct3D on Windows; the canvases draw in an OpenGL context.
-			// Windows ARM64 Skiko does not support OpenGL, so keep its native default there.
-			isWindows && !isWindowsArm64 -> System.setProperty("skiko.renderApi", "OPENGL")
+		if (!explicitApi) {
+			resolveSkikoRenderApi(options)?.let { api -> System.setProperty("skiko.renderApi", api) }
 		}
 		val explicitVsync = System.getProperty("skiko.vsync.enabled") != null
 		if (isWindows && options.renderPath != RenderPath.SOFTWARE && !explicitVsync) {
-			// On Windows OpenGL, Skiko's vsync only toggles a post-swap DwmFlush(). Disabling Skiko's fixed
-			// vsync flag lets AdaptiveVsync pace DwmFlush() cleanly off-EDT without reflectively mutating
-			// Skiko's final SkiaLayerProperties.isVsyncEnabled field.
+			// On Windows (Direct3D 12 and OpenGL), disabling Skiko's fixed vsync flag lets AdaptiveVsync pace
+			// DwmFlush() cleanly off-EDT without reflectively mutating Skiko's final SkiaLayerProperties.isVsyncEnabled.
 			System.setProperty("skiko.vsync.enabled", "false")
 			windowsVsyncManagedByPacer = options.vsync != VsyncMode.OFF || adaptiveOverride
 		} else {
@@ -379,11 +419,13 @@ object GraphicsSettings {
 			wanted += threadingEnvironment(options.threadedGl)
 			appliedEnvironment = wanted.filter { (name, value) -> NativeEnvironment.set(name, value) }
 		}
-		// macOS draws with Metal, where Skiko picks the card itself.
-		if (isMac && System.getProperty("skiko.metal.gpu.priority") == null) when (options.gpu) {
-			GpuChoice.HighPerformance -> System.setProperty("skiko.metal.gpu.priority", "discrete")
-			GpuChoice.PowerSaving -> System.setProperty("skiko.metal.gpu.priority", "integrated")
-			else -> Unit
+		// Windows Direct3D 12 respects both Windows' UserGpuPreferences registry and Skiko's directx.gpu.priority.
+		if (isWindows && System.getProperty("skiko.directx.gpu.priority") == null) {
+			skikoGpuPriorityValue(options.gpu)?.let { System.setProperty("skiko.directx.gpu.priority", it) }
+		}
+		// macOS draws with Metal, where Skiko picks the card via skiko.metal.gpu.priority.
+		if (isMac && System.getProperty("skiko.metal.gpu.priority") == null) {
+			skikoGpuPriorityValue(options.gpu)?.let { System.setProperty("skiko.metal.gpu.priority", it) }
 		}
 	}
 
