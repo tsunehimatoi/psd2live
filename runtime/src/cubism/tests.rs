@@ -605,3 +605,234 @@ fn wasm_bridge_two_phase_update_preserves_animated_state_and_frees_failed_templa
         assert_eq!(registry_counts(), (0, 0, None));
     }
 }
+
+#[test]
+fn loader_normalizes_clip_expression_hit_area_ids_blend_fallbacks_and_dynamic_hit_tests() {
+    use crate::cubism::core::{CSM_BLEND_ADDITIVE, CSM_BLEND_MULTIPLICATIVE, CSM_IS_DOUBLE_SIDED};
+    use crate::cubism::loader::decode_blend_word;
+    use crate::cubism::wasm_core::*;
+    let _guard = core_test_lock();
+
+    // 1. decode_blend_word falls back to const_flags when packed <= 0
+    assert_eq!(decode_blend_word(0, CSM_BLEND_ADDITIVE), (1, 0));
+    assert_eq!(decode_blend_word(0, CSM_BLEND_MULTIPLICATIVE | CSM_IS_DOUBLE_SIDED), (2, 0));
+    assert_eq!(decode_blend_word(0, CSM_IS_DOUBLE_SIDED), (0, 0));
+    assert_eq!(decode_blend_word((1 << 8) | 10, CSM_BLEND_ADDITIVE), (10, 1));
+
+    // 2. Build descriptor where MeshArmB starts invisible at frame 0 (init_dyn_flags[1] = 0, opacity = 0)
+    //    and verify that once activated dynamically, p2l_hit_test hits it and returns logical HitArea Name!
+    let mut desc = Vec::new();
+    let push_u8 = |out: &mut Vec<u8>, v: u8| out.push(v);
+    let push_u16 = |out: &mut Vec<u8>, v: u16| out.extend_from_slice(&v.to_le_bytes());
+    let push_i32 = |out: &mut Vec<u8>, v: i32| out.extend_from_slice(&v.to_le_bytes());
+    let push_u32 = |out: &mut Vec<u8>, v: u32| out.extend_from_slice(&v.to_le_bytes());
+    let push_f32 = |out: &mut Vec<u8>, v: f32| out.extend_from_slice(&v.to_le_bytes());
+    let push_str = |out: &mut Vec<u8>, s: &str| {
+        push_u32(out, s.len() as u32);
+        out.extend_from_slice(s.as_bytes());
+    };
+    for v in [200.0f32, 400.0, 100.0, 200.0, 100.0] {
+        push_f32(&mut desc, v);
+    }
+    push_u32(&mut desc, 1);
+    push_str(&mut desc, "ParamAngleX");
+    push_i32(&mut desc, 0);
+    push_f32(&mut desc, -30.0);
+    push_f32(&mut desc, 30.0);
+    push_f32(&mut desc, 0.0);
+    push_i32(&mut desc, 0);
+
+    push_u32(&mut desc, 1);
+    push_str(&mut desc, "PartRoot");
+    push_f32(&mut desc, 1.0);
+    push_i32(&mut desc, -1);
+    push_i32(&mut desc, -1);
+
+    push_u32(&mut desc, 2);
+    for (m, (did, init_vis, init_op)) in [("ArtMeshBase", 1u8, 1.0f32), ("ArtMeshHiddenProp", 0u8, 0.0f32)].iter().enumerate() {
+        push_str(&mut desc, did);
+        push_u8(&mut desc, 4 | if m == 1 { CSM_BLEND_ADDITIVE } else { 0 });
+        push_u8(&mut desc, *init_vis);
+        push_i32(&mut desc, 0);
+        push_i32(&mut desc, (m as i32 + 1) * 100);
+        push_f32(&mut desc, *init_op);
+        push_i32(&mut desc, 0);
+        push_i32(&mut desc, 0); // packed == 0 -> m==1 must decode CSM_BLEND_ADDITIVE (1)!
+        for c in [1.0f32, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0] {
+            push_f32(&mut desc, c);
+        }
+        push_u32(&mut desc, 0);
+        push_u32(&mut desc, 3);
+        for uv in [0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0] {
+            push_f32(&mut desc, uv);
+        }
+        push_u32(&mut desc, 3);
+        for idx in [0u16, 1, 2] {
+            push_u16(&mut desc, idx);
+        }
+    }
+    // Mesh 0 covers [0..0.5, 0..0.5] -> canvas x in [100..150], y in [150..200]
+    // Mesh 1 covers [-0.5..0, -0.5..0] -> canvas x in [50..100], y in [200..250]
+    for pos in [
+        0.0f32, 0.0, 0.5, 0.0, 0.0, 0.5,
+        -0.5, 0.0, 0.0, 0.0, -0.5, -0.5,
+    ] {
+        push_f32(&mut desc, pos);
+    }
+    push_u32(&mut desc, 0);
+    push_i32(&mut desc, 0);
+    push_i32(&mut desc, 1);
+
+    let manifest = br#"{
+        "Version": 3,
+        "FileReferences": {
+            "Moc": "hero.moc3",
+            "Expressions": [
+                {"Name": "smile.exp3.json", "File": "expressions/smile.exp3.json"},
+                {"Name": "", "File": "expressions/hero.angry.exp3.json"}
+            ],
+            "Motions": {
+                "Idle": [{"File": "motions/idle.motion3.json"}],
+                "TapBody": [
+                    {"File": "motions/tap1.motion3.json"},
+                    {"File": "motions/tap2.motion3.json"}
+                ]
+            }
+        },
+        "HitAreas": [
+            {"Id": "ArtMeshBase", "Name": "Body"},
+            {"Id": "ArtMeshHiddenProp", "Name": "Prop"},
+            {"Id": "ArtMeshBase", "Name": "Body"}
+        ]
+    }"#;
+    let exp3 = br#"{"Type": "Live2D Expression", "FadeInTime": 0.0, "FadeOutTime": 0.0, "Parameters": [{"Id": "ParamAngleX", "Value": 10.0, "Blend": "Add"}]}"#;
+    let motion3 = br#"{"Version": 3, "Meta": {"Duration": 1.0, "Fps": 30.0, "Loop": true}, "Curves": []}"#;
+    let moc = synthetic_moc3();
+    let assets: Vec<(&str, &[u8])> = vec![
+        ("hero.model3.json", manifest),
+        ("hero.moc3", &moc),
+        ("expressions/smile.exp3.json", exp3),
+        ("expressions/hero.angry.exp3.json", exp3),
+        ("motions/idle.motion3.json", motion3),
+        ("motions/tap1.motion3.json", motion3),
+        ("motions/tap2.motion3.json", motion3),
+    ];
+    let mpath = b"hero.model3.json";
+    let mut qd = Vec::new();
+    qd.extend_from_slice(b"QDPREVIEW");
+    qd.extend_from_slice(&1u32.to_le_bytes());
+    qd.extend_from_slice(&(mpath.len() as u32).to_le_bytes());
+    qd.extend_from_slice(&(assets.len() as u32).to_le_bytes());
+    qd.extend_from_slice(mpath);
+    for (p, b) in assets {
+        qd.extend_from_slice(&(p.len() as u32).to_le_bytes());
+        qd.extend_from_slice(&(b.len() as u64).to_le_bytes());
+        qd.extend_from_slice(p.as_bytes());
+        qd.extend_from_slice(b);
+    }
+
+    unsafe {
+        let tid = p2l_wasm_register_moc3(desc.as_ptr(), desc.len(), 0x0503_0000);
+        let mut err = [0i8; 256];
+        let rig = p2l_rig_load(qd.as_ptr(), qd.len(), err.as_mut_ptr() as *mut _, err.len());
+        assert!(!rig.is_null());
+        let iid = p2l_wasm_last_instance();
+        let mut ptrs = [0usize; 12];
+        p2l_wasm_instance_buffers(iid, ptrs.as_mut_ptr());
+
+        // packed==0 + CSM_BLEND_ADDITIVE decoded as additive blend (1)
+        assert_eq!(p2l_mesh_blend(rig, 1, ptr::null_mut()), 1);
+
+        // Clean expression IDs ("smile", "angry") while keeping raw Name ("smile.exp3.json")
+        assert_eq!(p2l_expression_count(rig), 2);
+        assert_eq!(CStr::from_ptr(p2l_expression_id(rig, 0)).to_str().unwrap(), "smile");
+        assert_eq!(CStr::from_ptr(p2l_expression_name(rig, 0)).to_str().unwrap(), "smile.exp3.json");
+        assert_eq!(CStr::from_ptr(p2l_expression_id(rig, 1)).to_str().unwrap(), "angry");
+
+        // Single-entry group "Idle" -> "Idle"; multi-entry group "TapBody" -> "TapBody_0", "TapBody_1"
+        let clip_ids: Vec<String> = (0..p2l_clip_count(rig))
+            .map(|i| CStr::from_ptr(p2l_clip_id(rig, i)).to_str().unwrap().to_string())
+            .collect();
+        assert!(clip_ids.contains(&"Idle".to_string()), "got {:?}", clip_ids);
+        assert!(clip_ids.contains(&"TapBody_0".to_string()), "got {:?}", clip_ids);
+        assert!(clip_ids.contains(&"TapBody_1".to_string()), "got {:?}", clip_ids);
+
+        // HitAreas use logical Name ("Body", "Prop") and deduplicate merged entries
+        assert_eq!(p2l_hit_area_count(rig), 2);
+        assert_eq!(CStr::from_ptr(p2l_hit_area_id(rig, 0)).to_str().unwrap(), "Body");
+        assert_eq!(CStr::from_ptr(p2l_hit_area_id(rig, 1)).to_str().unwrap(), "Prop");
+
+        // At frame 0, Prop (mesh 1) is hidden -> hit_test at (85, 210) misses (-1)
+        assert_eq!(p2l_hit_test(rig, 85.0, 210.0), -1);
+        // Dynamically activate Prop (mesh 1) -> hit_test at (85, 210) now hits Prop (index 1)!
+        let dyn_flags = std::slice::from_raw_parts_mut(ptrs[2] as *mut u8, 2);
+        let draw_ops = std::slice::from_raw_parts_mut(ptrs[5] as *mut f32, 2);
+        dyn_flags[1] = 1;
+        draw_ops[1] = 1.0;
+        p2l_wasm_commit(rig);
+        assert_eq!(p2l_hit_test(rig, 85.0, 210.0), 1);
+
+        p2l_rig_free(rig);
+        p2l_wasm_free_instance(iid);
+        p2l_wasm_free_template(tid);
+    }
+}
+
+#[test]
+fn disk_bundle_resolves_nested_runtime_manifest_and_parent_relative_assets() {
+    let _guard = core_test_lock();
+    let lib = mock_core_library();
+    let c_lib = CString::new(lib.to_str().unwrap()).unwrap();
+    let mut err = [0i8; 512];
+
+    let root = std::env::temp_dir().join(format!("p2l_cubism_subdir_test_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("runtime")).unwrap();
+    fs::create_dir_all(root.join("moc")).unwrap();
+    fs::create_dir_all(root.join("textures")).unwrap();
+
+    let manifest = br#"{
+        "Version": 3,
+        "FileReferences": {
+            "Moc": "../moc/hero.moc3",
+            "Textures": ["../textures/page0.png"]
+        }
+    }"#;
+    let manifest_file = root.join("runtime/hero.model3.json");
+    fs::write(&manifest_file, manifest).unwrap();
+    fs::write(root.join("moc/hero.moc3"), synthetic_moc3()).unwrap();
+    fs::write(root.join("textures/page0.png"), tiny_png_2x2()).unwrap();
+
+    unsafe {
+        assert!(p2l_set_cubism_core(c_lib.as_ptr(), err.as_mut_ptr() as *mut _, err.len()));
+
+        // 1. Load from top-level model directory (must discover runtime/hero.model3.json recursively)
+        let c_dir = CString::new(root.to_str().unwrap()).unwrap();
+        let rig_dir = p2l_rig_load_file(c_dir.as_ptr(), 0, err.as_mut_ptr() as *mut _, err.len());
+        assert!(
+            !rig_dir.is_null(),
+            "dir load failed: {}",
+            CStr::from_ptr(err.as_ptr() as *const _).to_string_lossy()
+        );
+        assert_eq!(p2l_model_kind(rig_dir), MODEL_CUBISM);
+        let mut png_len = 0usize;
+        assert!(!p2l_texture_png(rig_dir, 0, &mut png_len, ptr::null_mut(), ptr::null_mut()).is_null());
+        assert!(png_len > 0);
+        p2l_rig_free(rig_dir);
+
+        // 2. Load directly from runtime/hero.model3.json file path (must infer ancestor package root for ../moc & ../textures)
+        let c_file = CString::new(manifest_file.to_str().unwrap()).unwrap();
+        let rig_file = p2l_rig_load_file(c_file.as_ptr(), 0, err.as_mut_ptr() as *mut _, err.len());
+        assert!(
+            !rig_file.is_null(),
+            "manifest file load failed: {}",
+            CStr::from_ptr(err.as_ptr() as *const _).to_string_lossy()
+        );
+        assert_eq!(p2l_model_kind(rig_file), MODEL_CUBISM);
+        png_len = 0;
+        assert!(!p2l_texture_png(rig_file, 0, &mut png_len, ptr::null_mut(), ptr::null_mut()).is_null());
+        assert!(png_len > 0);
+        p2l_rig_free(rig_file);
+    }
+    let _ = fs::remove_dir_all(&root);
+}

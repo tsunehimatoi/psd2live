@@ -493,8 +493,8 @@ fn load_bundle(bundle: &Bundle, verify_crc: bool) -> std::result::Result<(Rig, O
     Ok((rig, Some(data)))
 }
 
-fn decode_blend_word(packed: i32, const_flags: u8) -> (u8, u8) {
-    if packed >= 0 {
+pub(crate) fn decode_blend_word(packed: i32, const_flags: u8) -> (u8, u8) {
+    if packed > 0 {
         let color = (packed & 0xFF) as u8;
         let alpha = ((packed >> 8) & 0xFF) as u8;
         (color.min(17), alpha.min(4))
@@ -890,7 +890,11 @@ fn build_from_moc_and_manifest(
                 target_offscreens.push(None);
             }
 
-            let visible = dflags.get(m).copied().unwrap_or(CSM_IS_VISIBLE) & CSM_IS_VISIBLE != 0;
+            // Dynamic per-frame visibility is governed by live `csmGetDrawableDynamicFlags` (`CSM_IS_VISIBLE`)
+            // inside `CubismInstance::read_outputs`; keep static `Mesh.visible = true` so meshes inactive at
+            // the default pose become hit-testable as soon as motions, expressions or poses activate them.
+            let _ = &dflags;
+            let visible = true;
             meshes.push(Mesh {
                 id: id.clone(),
                 name: id,
@@ -1026,16 +1030,27 @@ fn build_from_moc_and_manifest(
                 }
             }
 
+            let moc_stem = refs
+                .str_field("Moc")
+                .map(|m| {
+                    let base = m.rsplit(['/', '\\']).next().unwrap_or(m);
+                    strip_case_insensitive_suffix(base, ".moc3").unwrap_or(base)
+                })
+                .unwrap_or("");
+
             // Expressions (.exp3.json)
             if let Some(exp_arr) = refs.get("Expressions").and_then(JsonValue::as_array) {
+                let mut used_exp_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
                 for (idx, entry) in exp_arr.iter().enumerate() {
                     let Some(file_rel) = entry.str_field("File") else { continue };
-                    let name = entry.str_field("Name").unwrap_or(file_rel);
+                    let raw_name = entry.str_field("Name").unwrap_or("");
                     if let Ok(path) = join_rel(base_dir, file_rel) {
                         if let Some(bytes) = bundle.read(&path) {
                             if let Ok(exp_json) = JsonValue::parse(&bytes) {
-                                let id = if name.is_empty() { format!("exp_{idx}") } else { name.to_string() };
-                                expressions.push(parse_exp3(&exp_json, &id, name, &param_by_id));
+                                let base_id = clean_expression_id(raw_name, file_rel, moc_stem, idx);
+                                let id = deduplicate_id(base_id, idx, &mut used_exp_ids);
+                                let display_name = if !raw_name.is_empty() { raw_name } else { &id };
+                                expressions.push(parse_exp3(&exp_json, &id, display_name, &param_by_id));
                             }
                         }
                     }
@@ -1044,29 +1059,35 @@ fn build_from_moc_and_manifest(
 
             // Motions (.motion3.json)
             if let Some(motions_obj) = refs.get("Motions").and_then(JsonValue::as_object) {
+                let mut used_clip_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
                 for (group_name, group_val) in motions_obj {
                     let Some(arr) = group_val.as_array() else { continue };
+                    let group_len = arr.len();
                     for (entry_idx, entry) in arr.iter().enumerate() {
                         let Some(file_rel) = entry.str_field("File") else { continue };
                         let Ok(path) = join_rel(base_dir, file_rel) else { continue };
                         let Some(bytes) = bundle.read(&path) else { continue };
                         let Ok(motion_json) = JsonValue::parse(&bytes) else { continue };
 
-                        let stem = file_rel
-                            .rsplit('/')
-                            .next()
-                            .unwrap_or(file_rel)
-                            .strip_suffix(".motion3.json")
-                            .or_else(|| file_rel.strip_suffix(".json"))
-                            .unwrap_or(file_rel);
-                        let explicit_name = entry.str_field("Name");
-                        let id = if let Some(n) = explicit_name.filter(|n| !n.is_empty()) {
-                            n.to_string()
+                        let file_base = file_rel.rsplit(['/', '\\']).next().unwrap_or(file_rel);
+                        let stem = strip_case_insensitive_suffix(file_base, ".motion3.json")
+                            .or_else(|| strip_case_insensitive_suffix(file_base, ".json"))
+                            .unwrap_or(file_base);
+                        let explicit_name = entry.str_field("Name").filter(|n| !n.is_empty());
+                        let base_id = if let Some(n) = explicit_name {
+                            let n_base = n.rsplit(['/', '\\']).next().unwrap_or(n);
+                            strip_case_insensitive_suffix(n_base, ".motion3.json")
+                                .or_else(|| strip_case_insensitive_suffix(n_base, ".json"))
+                                .unwrap_or(n)
+                                .to_string()
                         } else if group_name.is_empty() {
                             stem.to_string()
+                        } else if group_len == 1 {
+                            group_name.clone()
                         } else {
                             format!("{group_name}_{entry_idx}")
                         };
+                        let id = deduplicate_id(base_id, entry_idx, &mut used_clip_ids);
                         let display_name = explicit_name.unwrap_or(stem).to_string();
                         let fade_in_override = entry.f32_field("FadeInTime").filter(|&v| v >= 0.0);
                         let fade_out_override = entry.f32_field("FadeOutTime").filter(|&v| v >= 0.0);
@@ -1107,16 +1128,28 @@ fn build_from_moc_and_manifest(
             }
         }
 
-        // HitAreas
+        // HitAreas: `.model3.json` maps logical `Name` (e.g. "Head", "Body") to target ArtMesh `Id`.
         if let Some(hit_arr) = manifest.get("HitAreas").and_then(JsonValue::as_array) {
             for h in hit_arr {
-                let id = h.str_field("Id").unwrap_or("");
-                let name = h.str_field("Name").unwrap_or(id);
-                let mesh_idx = mesh_by_id.get(id).or_else(|| mesh_by_id.get(name)).copied();
+                let raw_id = h.str_field("Id").unwrap_or("");
+                let raw_name = h.str_field("Name").unwrap_or("");
+                let (mesh_idx, logical_name) = if let Some(&m) = mesh_by_id.get(raw_id) {
+                    let label = if !raw_name.is_empty() { raw_name } else { raw_id };
+                    (Some(m), label)
+                } else if let Some(&m) = mesh_by_id.get(raw_name) {
+                    let label = if !raw_id.is_empty() { raw_id } else { raw_name };
+                    (Some(m), label)
+                } else {
+                    (None, "")
+                };
                 if let Some(m) = mesh_idx {
-                    let hit_id = if id.is_empty() { name.to_string() } else { id.to_string() };
-                    let hit_name = if name.is_empty() { hit_id.clone() } else { name.to_string() };
-                    hit_areas.push((hit_id, hit_name, vec![m]));
+                    if let Some(existing) = hit_areas.iter_mut().find(|(aid, _, _)| aid == logical_name) {
+                        if !existing.2.contains(&m) {
+                            existing.2.push(m);
+                        }
+                    } else {
+                        hit_areas.push((logical_name.to_string(), logical_name.to_string(), vec![m]));
+                    }
                 }
             }
         }
@@ -1677,4 +1710,53 @@ fn parse_motion_segments(nums: &[f32]) -> Option<(f32, f32, Vec<Segment>)> {
         }
     }
     Some((start_time, start_value, segments))
+}
+
+fn strip_case_insensitive_suffix<'a>(s: &'a str, suffix: &str) -> Option<&'a str> {
+    if s.len() >= suffix.len() && s[s.len() - suffix.len()..].eq_ignore_ascii_case(suffix) {
+        Some(&s[..s.len() - suffix.len()])
+    } else {
+        None
+    }
+}
+
+fn clean_expression_id(raw_name: &str, file_rel: &str, moc_stem: &str, idx: usize) -> String {
+    if !raw_name.is_empty()
+        && !raw_name.contains('/')
+        && !raw_name.contains('\\')
+        && strip_case_insensitive_suffix(raw_name, ".json").is_none()
+    {
+        return raw_name.to_string();
+    }
+    let source = if !raw_name.is_empty() { raw_name } else { file_rel };
+    let base = source.rsplit(['/', '\\']).next().unwrap_or(source);
+    let mut stem = strip_case_insensitive_suffix(base, ".exp3.json")
+        .or_else(|| strip_case_insensitive_suffix(base, ".json"))
+        .unwrap_or(base);
+    if !moc_stem.is_empty()
+        && stem.len() > moc_stem.len() + 1
+        && stem[..moc_stem.len()].eq_ignore_ascii_case(moc_stem)
+        && stem.as_bytes()[moc_stem.len()] == b'.'
+    {
+        stem = &stem[moc_stem.len() + 1..];
+    }
+    if stem.is_empty() {
+        format!("exp_{idx}")
+    } else {
+        stem.to_string()
+    }
+}
+
+fn deduplicate_id(candidate: String, idx: usize, used: &mut std::collections::HashSet<String>) -> String {
+    if used.insert(candidate.clone()) {
+        return candidate;
+    }
+    let mut n = idx;
+    loop {
+        let alt = format!("{candidate}_{n}");
+        if used.insert(alt.clone()) {
+            return alt;
+        }
+        n += 1;
+    }
 }

@@ -1,14 +1,19 @@
 //! Bundle and filesystem asset resolution for Cubism models:
 //! - `QDPREVIEW` binary bundles (`b"QDPREVIEW"`, version 1)
 //! - `.zip` archives (`PK\x03\x04`, Stored and Deflate entries via `miniz_oxide`)
-//! - Disk `.model3.json`, `.moc3` or model directory trees.
+//! - Disk `.model3.json`, `.moc3` or model directory trees (including `runtime/*.model3.json` layouts
+//!   referencing sibling `../textures/` or `../motions/` directories).
 //! MIT License.
 
-use std::collections::HashMap;
+use crate::cubism::json::JsonValue;
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 const MAX_BUNDLE_BYTES: usize = 512 * 1024 * 1024;
+const MAX_DIR_SCAN_DEPTH: usize = 4;
+const MAX_DIR_SCAN_ENTRIES: usize = 4096;
+const MAX_PARENT_ASCENT: usize = 4;
 
 pub const QDPREVIEW_MAGIC: &[u8; 9] = b"QDPREVIEW";
 pub const ZIP_MAGIC: &[u8; 4] = b"PK\x03\x04";
@@ -221,15 +226,22 @@ impl Bundle {
             return Err(format!("File or directory does not exist: `{}`", path.display()));
         }
         if path.is_dir() {
-            let entry = find_entry_in_dir(path)?;
-            Ok(Bundle::Disk { root_dir: path.to_path_buf(), entry_file: entry })
+            let abs_dir = absolutize_path(path);
+            let entry = find_entry_in_dir(&abs_dir)?;
+            let root_dir = infer_manifest_package_root(&entry, &abs_dir);
+            Ok(Bundle::Disk { root_dir, entry_file: entry })
         } else {
-            let parent = path.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();
-            Ok(Bundle::Disk { root_dir: parent, entry_file: path.to_path_buf() })
+            let abs_entry = absolutize_path(path);
+            let initial_root = abs_entry
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| PathBuf::from("."));
+            let root_dir = infer_manifest_package_root(&abs_entry, &initial_root);
+            Ok(Bundle::Disk { root_dir, entry_file: abs_entry })
         }
     }
 
-    /// Finds the primary entry relative path inside a memory bundle (`.p2lrt`, `.model3.json`, or `.moc3`).
+    /// Finds the primary entry relative path inside a bundle (`.p2lrt`, `.model3.json`, or `.moc3`).
     pub fn primary_entry(&self) -> Result<(String, Vec<u8>), String> {
         match self {
             Bundle::Memory { manifest_path, files, lower_index } => {
@@ -285,19 +297,164 @@ impl Bundle {
     }
 }
 
+fn absolutize_path(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| {
+        if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            std::env::current_dir().map_or_else(|_| path.to_path_buf(), |cwd| cwd.join(path))
+        }
+    })
+}
+
+/// Computes how many parent directory levels (`..`) a relative asset path ascends above its starting base directory.
+fn required_parent_ascent(raw: &str) -> usize {
+    let mut depth: isize = 0;
+    let mut min_depth: isize = 0;
+    let normalized = raw.replace('\\', "/");
+    for seg in normalized.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                depth -= 1;
+                if depth < min_depth {
+                    min_depth = depth;
+                }
+            }
+            _ => depth += 1,
+        }
+    }
+    (-min_depth).max(0) as usize
+}
+
+/// If `entry_file` is a `.model3.json` stored inside a subfolder (such as `runtime/foo.model3.json`) that
+/// references sibling assets via `../textures/...` or `../motions/...`, widens `initial_root` upward by the
+/// minimum ancestor depth required to keep all `FileReferences` inside `root_dir` (capped at `MAX_PARENT_ASCENT`).
+fn infer_manifest_package_root(entry_file: &Path, initial_root: &Path) -> PathBuf {
+    let is_manifest = entry_file
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().to_ascii_lowercase().ends_with(".model3.json"));
+    if !is_manifest {
+        return initial_root.to_path_buf();
+    }
+    let Ok(bytes) = fs::read(entry_file) else {
+        return initial_root.to_path_buf();
+    };
+    let Ok(json) = JsonValue::parse(&bytes) else {
+        return initial_root.to_path_buf();
+    };
+    let Some(refs) = json.get("FileReferences") else {
+        return initial_root.to_path_buf();
+    };
+
+    let mut max_ascent_from_entry = 0usize;
+    let mut observe = |rel: &str| {
+        max_ascent_from_entry = max_ascent_from_entry.max(required_parent_ascent(rel));
+    };
+
+    for field in ["Moc", "DisplayInfo", "Physics", "Pose", "UserData"] {
+        if let Some(rel) = refs.str_field(field) {
+            observe(rel);
+        }
+    }
+    if let Some(arr) = refs.get("Textures").and_then(JsonValue::as_array) {
+        for item in arr {
+            if let Some(rel) = item.as_str() {
+                observe(rel);
+            }
+        }
+    }
+    if let Some(arr) = refs.get("Expressions").and_then(JsonValue::as_array) {
+        for item in arr {
+            if let Some(rel) = item.str_field("File") {
+                observe(rel);
+            }
+        }
+    }
+    if let Some(obj) = refs.get("Motions").and_then(JsonValue::as_object) {
+        for (_, group_val) in obj {
+            if let Some(arr) = group_val.as_array() {
+                for item in arr {
+                    if let Some(rel) = item.str_field("File") {
+                        observe(rel);
+                    }
+                }
+            }
+        }
+    }
+
+    let entry_dir = entry_file.parent().unwrap_or(initial_root);
+    let already_above = entry_dir
+        .strip_prefix(initial_root)
+        .ok()
+        .map_or(0, |rel| rel.components().count());
+    let extra_up = max_ascent_from_entry.saturating_sub(already_above).min(MAX_PARENT_ASCENT);
+    let mut root = initial_root.to_path_buf();
+    for _ in 0..extra_up {
+        if let Some(parent) = root.parent() {
+            if !parent.as_os_str().is_empty() {
+                root = parent.to_path_buf();
+            }
+        }
+    }
+    root
+}
+
 fn find_entry_in_dir(dir: &Path) -> Result<PathBuf, String> {
-    let mut entries: Vec<PathBuf> = fs::read_dir(dir)
-        .map_err(|e| format!("Failed to list `{}`: {e}", dir.display()))?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.is_file())
-        .collect();
-    entries.sort();
+    let mut queue: VecDeque<(PathBuf, usize)> = VecDeque::new();
+    queue.push_back((dir.to_path_buf(), 0));
+    let mut scanned = 0usize;
+    let mut candidates: Vec<(usize, String, PathBuf)> = Vec::new();
+
+    while let Some((current, depth)) = queue.pop_front() {
+        let entries = if depth == 0 {
+            fs::read_dir(&current).map_err(|e| format!("Failed to list `{}`: {e}", current.display()))?
+        } else {
+            let Ok(rd) = fs::read_dir(&current) else { continue };
+            rd
+        };
+        let mut subdirs = Vec::new();
+        for entry in entries.flatten() {
+            if scanned >= MAX_DIR_SCAN_ENTRIES {
+                break;
+            }
+            scanned += 1;
+            let path = entry.path();
+            let Some(name_os) = path.file_name() else { continue };
+            let name = name_os.to_string_lossy();
+            if name.starts_with('.') || name == "__MACOSX" || name == "node_modules" {
+                continue;
+            }
+            if path.is_file() {
+                let lower = name.to_ascii_lowercase();
+                if lower.ends_with(".model3.json") || lower.ends_with(".p2lrt") || lower.ends_with(".moc3") {
+                    let rel = path
+                        .strip_prefix(dir)
+                        .unwrap_or(&path)
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    candidates.push((depth, rel, path));
+                }
+            } else if depth < MAX_DIR_SCAN_DEPTH && path.is_dir() {
+                subdirs.push(path);
+            }
+        }
+        subdirs.sort();
+        for sub in subdirs {
+            queue.push_back((sub, depth + 1));
+        }
+        if scanned >= MAX_DIR_SCAN_ENTRIES {
+            break;
+        }
+    }
+
     for suffix in [".model3.json", ".p2lrt", ".moc3"] {
-        if let Some(found) = entries
+        if let Some((_, _, best)) = candidates
             .iter()
-            .find(|p| p.file_name().map_or(false, |n| n.to_string_lossy().to_ascii_lowercase().ends_with(suffix)))
+            .filter(|(_, rel, _)| rel.to_ascii_lowercase().ends_with(suffix))
+            .min_by(|(d1, r1, _), (d2, r2, _)| (d1, r1.len(), r1).cmp(&(d2, r2.len(), r2)))
         {
-            return Ok(found.clone());
+            return Ok(best.clone());
         }
     }
     Err(format!("No .model3.json, .p2lrt or .moc3 file found in `{}`", dir.display()))
