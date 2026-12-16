@@ -525,6 +525,9 @@ internal fun ToolDetailsView(
                 CanvasTool.SIM_OBSTACLE -> {
                     Text(editor.simObstacleTool.hint(), style = typography.caption.copy(fontSize = 10.5.sp), color = colors.textMuted)
                 }
+                CanvasTool.SIM_COLLISION_PAINT -> {
+                    Text(editor.simCollisionPaintTool.hint(), style = typography.caption.copy(fontSize = 10.5.sp), color = colors.textMuted)
+                }
                 CanvasTool.SIM_TEXTURE_DIRECTION -> {
                     Text(editor.simTextureDirectionTool.hint(), style = typography.caption.copy(fontSize = 10.5.sp), color = colors.textMuted)
                 }

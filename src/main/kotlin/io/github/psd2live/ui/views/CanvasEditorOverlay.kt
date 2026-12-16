@@ -117,6 +117,7 @@ import io.github.psd2live.rig.edit.MeshTopology
 import io.github.psd2live.ui.theme.Motion
 import io.github.psd2live.ui.theme.handCursor
 import io.github.psd2live.ui.views.simulation.drawSimulationObstacles
+import io.github.psd2live.ui.views.simulation.drawSimulationCollisionPaint
 import io.github.psd2live.ui.views.simulation.drawSimulationTextureDirections
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
@@ -139,7 +140,7 @@ internal fun BoxScope.CanvasEditorOverlay(
     liveVersion: () -> Long = {
         ((editor.viewModel.parameterScrubVersion * 31L + editor.viewModel.livePoseVersion) * 31L +
             editor.overlayDrawVersion) * 31L +
-            editor.simObstacleTool.liveVersion * 31L + editor.simTextureDirectionTool.liveVersion
+            editor.simObstacleTool.liveVersion * 31L + editor.simCollisionPaintTool.liveVersion * 17L + editor.simTextureDirectionTool.liveVersion
     },
     observeFallback: () -> Unit = { editor.observeLiveDrawFallback() },
     viewModel: PSD2LiveViewModel,
@@ -721,8 +722,10 @@ internal fun BoxScope.CanvasEditorOverlay(
         if (editor.tool == CanvasTool.INTERIOR) drawInteriorHandles(editor.interiorTool, viewport, colors)
         // The fitted features' handles.
         if (editor.tool == CanvasTool.FEATURE) drawFeatureHandles(editor.featureTool, editor.state.recipe, viewport, colors)
-        // Simulation capsule obstacles on non-target meshes.
+        // Simulation capsule obstacles, ArtMesh openings, and freehand walls.
         if (editor.tool == CanvasTool.SIM_OBSTACLE) drawSimulationObstacles(editor.simObstacleTool, viewport, colors)
+        // Simulation cloth per-vertex collision paint brush overlay.
+        if (editor.tool == CanvasTool.SIM_COLLISION_PAINT) drawSimulationCollisionPaint(editor.simCollisionPaintTool, viewport, colors)
         // Simulation cloth texture direction field overlay.
         if (editor.tool == CanvasTool.SIM_TEXTURE_DIRECTION) drawSimulationTextureDirections(editor.simTextureDirectionTool, viewport, colors)
 
@@ -3119,7 +3122,7 @@ internal fun SkeletonPoseLayer(
     liveVersion: () -> Long = {
         ((editor.viewModel.parameterScrubVersion * 31L + editor.viewModel.livePoseVersion) * 31L +
             editor.overlayDrawVersion) * 31L +
-            editor.simObstacleTool.liveVersion * 31L + editor.simTextureDirectionTool.liveVersion
+            editor.simObstacleTool.liveVersion * 31L + editor.simCollisionPaintTool.liveVersion * 17L + editor.simTextureDirectionTool.liveVersion
     },
     observeFallback: () -> Unit = { editor.observeLiveDrawFallback() },
 ) {

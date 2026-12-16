@@ -333,7 +333,8 @@ u32 n × {
 ```
 공용 헤더                    feature 8, hooks H6
 u32 n × { sref id, u8 capsule, i32 deformer, i32 mesh, u32 vertexA, u32 vertexB,
-          f32 ax, ay, bx, by, radiusA, radiusB, friction [, u8 mode (v2)] }
+          f32 ax, ay, bx, by, radiusA, radiusB, friction
+          [, u8 mode, f32 stiffness, f32 restitution, f32 normalAngle, f32 openArcStart, f32 openArcSweep, u8 inside (v2)] }
 ```
 
 충돌체는 원(capsule이 0, a 끝점만 사용) 또는 a에서 b까지 반지름이 radiusA에서 radiusB로 변하는 캡슐이며 반지름 단위는 캔버스 픽셀입니다. 위치는 아래 중 하나로 결정합니다.
@@ -342,11 +343,13 @@ u32 n × { sref id, u8 capsule, i32 deformer, i32 mesh, u32 vertexA, u32 vertexB
 - **디포머 추종**: deformer가 -1이 아니면(가상 본 가능) (ax, ay), (bx, by)는 해당 디포머 로컬 공간의 점입니다.
 - **고정**: 둘 다 -1이면 양 끝점은 캔버스 고정점입니다.
 
-friction은 0–1이며 접촉 시 상쇄하는 미끄러짐 비율입니다. 기본값이 아닌 모드를 사용하는 충돌체가 하나라도 있으면 버전 2로 기록해 레코드 끝에 `u8 mode`를 추가합니다(버전 1은 모두 0).
+friction은 0–1이며 접촉 시 상쇄하는 미끄러짐 비율입니다. 비기본 모드 사용 시 버전 2(`u8 mode`), 확장 모드나 연속 물리 파라미터(`stiffness`, `restitution`, `normalAngle`) 사용 시 버전 3으로 기록합니다.
 
 - `0`(`Exclude`): 전방향 2D 실체 배척(스윕 선분 CCD로 모든 프레임레이트에서 터널링 방지).
 - `1`(`SideEnvelope`): 2.5D 측면 포락선(치마-다리 등). 내부 천 파티클은 다리 앞을 자연스럽게 덮고, 좌우 토폴로지 외곽 파티클은 모든 활성 포락선의 합집합 수평 범위 바깥으로 구속합니다.
-- `2`(`OneWayFloor`): 위에서 내려오는 파티클만 받치는 단방향 바닥면.
+- `2`(`OneWayFloor`): `normalAngle`(기본 `90°` 위쪽 지지, 임의 각도 회전 가능) 방향의 단방향 배리어.
+- `3`(`Contain`): 내부 구속 경계(영역 밖으로 벗어난 파티클을 내부로 당겨 유지).
+- `4`(`ForceField`): 소프트 반발 쿠션 필드(부드럽게 밀어냄).
 
 충돌은 시뮬레이션에서만 작동하며 `SIMS`의 각 시뮬레이션이 피해야 할 충돌체를 나열합니다.
 
@@ -462,14 +465,26 @@ u32 n × { sref id, u16 initialState,
 
 편집기 이중 모드 로직 그래프에서 컴파일된 AOT 바이트코드와 상태 머신입니다. `GRPH`가 없는 모델은 0-비용으로 건너뛰며, 존재 시 사전 할당된 레지스터 버퍼에서 힙 할당 없이 실행합니다.
 
-### `MCOL`(비필수, 버전 1 / 2)
+### `MCOL`(비필수, 버전 1)
 
 ```
-u32 n × { ref mesh, f32 friction, f32 margin
-          [, u8 mode, f32 extendTop, f32 extendBottom, f32 extendLeft, f32 extendRight (v2)] }
+u32 n × { ref mesh, f32 friction, f32 margin, u8 mode,
+          f32 extendTop, f32 extendBottom, f32 extendLeft, f32 extendRight,
+          f32 stiffness, f32 restitution, f32 normalAngle, u32 simMask,
+          u8 inside, u32 openCount × u32 edgeIdx }
 ```
 
-지정 ArtMesh를 2D CCD 충돌 윤곽으로 등록합니다(로드 시 외곽 에지 추출). 버전 2는 `COLL`과 동일한 3가지 충돌 모드와 4방향 픽셀 연장량을 지원합니다.
+지정 ArtMesh를 2D CCD 충돌 윤곽으로 등록합니다(로드 시 결정론적으로 정렬된 외곽 에지 추출). 모드·4방향 연장·강성/반발/각도·`simMask`·내부 유지(`inside`) 및 개구부 에지 인덱스(`openEdges`)를 지원합니다.
+
+### `WALL`(비필수, 버전 1)
+
+```
+u32 n × { sref id, i32 mesh, u32 vertex, array<f32> points,
+          u32 openCount × u32 segIdx, u8 twoSided, u8 flipNormal,
+          f32 friction, f32 stiffness, f32 restitution, u32 simMask }
+```
+
+자유롭게 그린 열림/닫힘 꺾은선 장벽(고정 또는 메시 정점 추종)으로, 선분별 개구부와 단면/양면 법선을 지원합니다. `SIMS` 버전 2의 파티클별 페인트 충돌 맵(`collKind`, `collWeight`, `collDirX`, `collDirY`)과 결합해 자유 겹침, 실체 차단, 방향 회피 가장자리를 직접 정의합니다.
 
 ### `SURF`(비필수, 버전 1)
 

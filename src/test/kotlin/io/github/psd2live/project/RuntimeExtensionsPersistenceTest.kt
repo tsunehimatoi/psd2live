@@ -10,7 +10,19 @@ class RuntimeExtensionsPersistenceTest {
 
 	@Test
 	fun runtimeExtensionSpecsAndProjectFormatV2RoundTripLosslessly() {
-		val collider = RigMeshCollider("face", friction = 0.3f, margin = 1.5f)
+		val collider = RigMeshCollider(
+			meshId = "face",
+			friction = 0.3f,
+			margin = 1.5f,
+			mode = 0,
+			extendTop = 24f,
+			stiffness = 0.65f,
+			restitution = 0.25f,
+			normalAngle = 135f,
+			simIds = listOf("skirt"),
+			openEdges = listOf(0, 2),
+			inside = true,
+		)
 		val surface = RigDynamicSurface("phone", "phone_screen", 0.05f, 0.05f, 0.95f, 0.05f, 0.95f, 0.95f, 0.05f, 0.95f)
 		val graph = RigLogicGraphEdit(
 			script = "param.AngleZ += smooth_damp(input.stroke_speed * 10.0, 0.15);",
@@ -24,6 +36,11 @@ class RuntimeExtensionsPersistenceTest {
 					),
 				),
 			),
+			nodes = listOf(
+				RigLogicNode("n1", "input", x = 24f, y = 40f, config = mapOf("name" to "stroke_speed")),
+				RigLogicNode("n2", "write_param", x = 260f, y = 40f, muted = true, config = mapOf("param" to "AngleZ", "mode" to "add"), defaults = mapOf("value" to 0.5f)),
+			),
+			links = listOf(RigLogicLink("n1", "out", "n2", "value")),
 		)
 
 		assertEquals(collider, RuntimeExtensionSpecs.meshColliderFromJson(RuntimeExtensionSpecs.meshColliderToJson(collider)))

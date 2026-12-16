@@ -968,6 +968,53 @@ class PSD2LiveViewModel : AutoCloseable {
         }
     }
 
+    /** Updates painted cloth/hair collision map (`collision_paint`) of simulation [simId] as one history node via `simulation_put`. */
+    internal fun putSimulationCollisionPaint(simId: String, entries: List<io.github.psd2live.core.sim.SimMeshCollisionPaint>) {
+        val current = _state.value
+        val sim = io.github.psd2live.core.sim.SimulationCatalog.entries(current.rigEdits).firstOrNull { it.id == simId } ?: return
+        if (sim.collisionPaint == entries) return
+        val payload = kotlinx.serialization.json.buildJsonObject {
+            put("id", kotlinx.serialization.json.JsonPrimitive(sim.id))
+            put(io.github.psd2live.core.sim.SimCollisionPaint.FIELD, io.github.psd2live.core.sim.SimCollisionPaint.encode(entries))
+        }
+        if (current.rigEdits.modifierStack != null) {
+            editModifier("simulation_put", payload)
+            return
+        }
+        val autoBake = _simulationAutoBake.value
+        runSimulationMutation("Update simulation collision paint $simId", then = { if (autoBake) queueSimulationBakes(listOf(simId), fresh = false) }) { workspace, state ->
+            workspace.putSimulation(payload, state, null, autoBake = false).first
+        }
+    }
+
+    /** Updates freehand polyline barrier walls (`walls`) of simulation [simId] as one history node via `simulation_put`. */
+    internal fun putSimulationWalls(simId: String, walls: List<io.github.psd2live.algorithms.simulation.SimWallCollider>) {
+        val current = _state.value
+        val sim = io.github.psd2live.core.sim.SimulationCatalog.entries(current.rigEdits).firstOrNull { it.id == simId } ?: return
+        if (sim.walls == walls) return
+        val payload = kotlinx.serialization.json.buildJsonObject {
+            put("id", kotlinx.serialization.json.JsonPrimitive(sim.id))
+            put("walls", kotlinx.serialization.json.JsonArray(walls.map { it.toJson() }))
+        }
+        if (current.rigEdits.modifierStack != null) {
+            editModifier("simulation_put", payload)
+            return
+        }
+        val autoBake = _simulationAutoBake.value
+        runSimulationMutation("Update simulation walls $simId", then = { if (autoBake) queueSimulationBakes(listOf(simId), fresh = false) }) { workspace, state ->
+            workspace.putSimulation(payload, state, null, autoBake = false).first
+        }
+    }
+
+    /** Activates canvas cloth collision paint brush for simulation [simId]. */
+    internal fun beginSimulationCollisionPaint(simId: String) {
+        val current = _state.value
+        if (current.previewModel == null) return
+        selectedSimulationId = simId
+        setCanvasMode(current.activeCanvas.id, CanvasMode.EDIT)
+        canvasEditorFor(current.activeCanvas.id).activateTool(io.github.psd2live.ui.CanvasTool.SIM_COLLISION_PAINT)
+    }
+
     /** Activates canvas cloth texture-direction brush for simulation [simId]. */
     internal fun beginSimulationTextureDirectionEdit(simId: String) {
         val current = _state.value
@@ -4135,6 +4182,12 @@ class PSD2LiveViewModel : AutoCloseable {
 				lastSdkParameterCanvasId = frame.viewId
 				lastSdkParameterPublishNanos = nowNanos
 			}
+			frame.interactiveSnapshot?.let { snap ->
+				if (nowNanos - lastInteractiveHudNanos >= 50_000_000L || snap.eventLabel != interactiveSnapshot?.eventLabel) {
+					lastInteractiveHudNanos = nowNanos
+					interactiveSnapshot = snap
+				}
+			}
 			if (publishParameters || current.sdkStatus != "ready") {
 				updateState { latest ->
 					if (canvas == null || latest.activeWorkspace.id != current.activeWorkspace.id ||
@@ -4163,6 +4216,69 @@ class PSD2LiveViewModel : AutoCloseable {
 			}
 			else -> emptyMap()
 		})
+	}
+
+	/** Toggles Preview-only physics playback without mutating project presets or modifier stack. */
+	fun setPreviewPhysicsEnabled(enabled: Boolean) {
+		if (_state.value.previewPhysicsEnabled == enabled) return
+		updateState { it.copy(previewPhysicsEnabled = enabled) }
+		if (!enabled) {
+			pausedPhysics = emptyMap()
+			if (!(_state.value.animationEnabled || _state.value.mouseTrackingEnabled)) {
+				liveFramePose = emptyMap()
+				setLivePose(emptyMap())
+			}
+		}
+	}
+
+	/** Whether Interactive Preview sandbox mode is active on preview canvases. */
+	var previewInteractiveEnabled by mutableStateOf(false)
+		private set
+
+	/** Active interaction tool while Interactive Preview mode is enabled. */
+	var previewInteractiveTool by mutableStateOf(io.github.psd2live.core.PreviewInteractiveTool.SMART)
+
+	/** Grab brush radius in canvas pixels (`0f` = single nearest vertex by default). */
+	var previewInteractiveGrabRadius by mutableStateOf(0f)
+
+	/** Injects physical shake inertia when panning the preview canvas with the middle mouse button. */
+	var previewInteractiveShakeInertia by mutableStateOf(true)
+
+	/** Draws live runtime capsule & ArtMesh colliders on the Interactive Preview canvas. */
+	var previewInteractiveShowColliders by mutableStateOf(false)
+
+	/** Draws hovered touch-policy mesh highlight & zero-readback occupied rects on the Interactive Preview canvas. */
+	var previewInteractiveShowBounds by mutableStateOf(false)
+
+	/** Latest live interactive snapshot (hovered hit area, touch policy, grab tension, graph inputs, state machines). */
+	var interactiveSnapshot by mutableStateOf<io.github.psd2live.core.PreviewInteractiveSnapshot?>(null)
+		private set
+
+	private var lastInteractiveHudNanos: Long = 0L
+
+	fun setPreviewInteractive(enabled: Boolean) {
+		if (previewInteractiveEnabled == enabled) return
+		if (enabled && io.github.psd2live.core.P2lrtPreviewSession.runtimeAvailable) {
+			AppSettings.previewAdvanced = true
+			if (sdkSession.active != PreviewBackend.P2LRT) {
+				selectPreviewBackend(PreviewBackend.P2LRT)
+			}
+		}
+		previewInteractiveEnabled = enabled
+		if (!enabled) {
+			interactiveSnapshot = null
+		} else {
+			sdkSession.sendInteractive(
+				io.github.psd2live.core.PreviewInteractiveCommand.SetOverlayFlags(
+					previewInteractiveShowColliders,
+					previewInteractiveShowBounds,
+				),
+			)
+		}
+	}
+
+	fun sendInteractiveCommand(command: io.github.psd2live.core.PreviewInteractiveCommand, viewId: String = "") {
+		sdkSession.sendInteractive(command, viewId)
 	}
 
 	private val _previewBackend = MutableStateFlow(PreviewBackend.P2LRT)
@@ -5754,7 +5870,7 @@ class PSD2LiveViewModel : AutoCloseable {
 		processPointerActive = frame.pointerActive
 		val values = frame.values
 		processFrameValues = values
-		val composePhysics = current.previewLive && current.generatePhysics && !current.meshOnly &&
+		val composePhysics = current.previewLive && current.previewPhysicsActive &&
 			current.activeWorkspace.pose?.authoringPose != true
 		val preservePhysicsFrame = commandsSeen == null && composePhysics && !animation && !playing && liveFramePose.isNotEmpty()
 		// A control command restarts clocks from the newly authored pose; when physics is active and paused,
@@ -8285,6 +8401,9 @@ class PSD2LiveViewModel : AutoCloseable {
         editorChanged("Updated touch policy")
     }
 
+    /** Selected ArtMesh collider meshId in the unified Simulation Obstacles section. */
+    var selectedMeshColliderId by mutableStateOf<String?>(null)
+
     /** Enables or disables [meshId] as a zero-tunneling 2D CCD ArtMesh collider for live XPBD cloth. */
     fun toggleMeshCollider(meshId: String, enabled: Boolean, friction: Float = 0.2f, margin: Float = 1.0f) {
         val current = _state.value.rigEdits.meshColliders
@@ -8295,8 +8414,31 @@ class PSD2LiveViewModel : AutoCloseable {
             current.filterNot { it.meshId == meshId }
         }
         if (next == current) return
+        if (enabled) selectedMeshColliderId = meshId
+        else if (selectedMeshColliderId == meshId) selectedMeshColliderId = next.firstOrNull()?.meshId
         updateState { it.copy(rigEdits = it.rigEdits.copy(meshColliders = next), projectDirty = true) }
         editorChanged("Updated mesh collider")
+    }
+
+    /** Inserts or updates one [RigMeshCollider] configuration (mode, extensions, stiffness, bounce, target sims). */
+    fun updateMeshCollider(collider: io.github.psd2live.document.RigMeshCollider) {
+        val current = _state.value.rigEdits.meshColliders
+        val idx = current.indexOfFirst { it.meshId == collider.meshId }
+        val next = if (idx >= 0) current.mapIndexed { i, c -> if (i == idx) collider else c } else current + collider
+        if (next == current) return
+        selectedMeshColliderId = collider.meshId
+        updateState { it.copy(rigEdits = it.rigEdits.copy(meshColliders = next), projectDirty = true) }
+        editorChanged("Updated mesh collider")
+    }
+
+    /** Removes the ArtMesh collider bound to [meshId]. */
+    fun removeMeshCollider(meshId: String) = toggleMeshCollider(meshId, enabled = false)
+
+    /** Focuses the Simulation dock module and selects [meshId]'s ArtMesh collider for unified editing. */
+    fun openSimulationCollider(meshId: String) {
+        selectedMeshColliderId = meshId
+        setModuleVisible("simulation", true)
+        requestSelectDockModule("simulation")
     }
 
     /** Marks or unmarks [meshId] as an embedded dynamic surface (live video/screen/UI texture). */
@@ -8313,9 +8455,20 @@ class PSD2LiveViewModel : AutoCloseable {
         editorChanged("Updated dynamic surface")
     }
 
-    /** Opens the dockable Blender/UE-style dual-mode Logic Graph & State Machine workspace page. */
+    /** Updates an authored [RigDynamicSurface]'s ID or 4-corner UV calibration. */
+    fun updateDynamicSurface(surface: io.github.psd2live.document.RigDynamicSurface) {
+        val current = _state.value.rigEdits.dynamicSurfaces
+        val idx = current.indexOfFirst { it.meshId == surface.meshId }
+        if (idx < 0 || current[idx] == surface) return
+        val next = current.mapIndexed { i, s -> if (i == idx) surface else s }
+        updateState { it.copy(rigEdits = it.rigEdits.copy(dynamicSurfaces = next), projectDirty = true) }
+        editorChanged("Updated dynamic surface")
+    }
+
+    /** Reveals and focuses the dockable Logic Graph module in the active workspace. */
     fun openLogicGraph() {
-        showPage(AppPage.LOGIC_GRAPH, LOGIC_GRAPH_CONTENT)
+        setModuleVisible("logicGraph", true)
+        requestSelectDockModule("logicGraph")
     }
 
     /** Commits the authored dual-mode C/GLSL expression script & state machine graph. */
@@ -8986,7 +9139,7 @@ class PSD2LiveViewModel : AutoCloseable {
 		val current = _state.value
 		val parameters = current.previewModel?.rig?.puppet?.parameters ?: return null
 		val live = current.activeCanvas.mode == CanvasMode.PREVIEW && current.activeWorkspace.pose?.authoringPose != true && current.previewLive && (current.animationEnabled || current.mouseTrackingEnabled ||
-			(current.generatePhysics && !current.meshOnly))
+			current.previewPhysicsActive)
 		val pose = if (live) livePose.value else emptyMap()
 		return parameters.associate { it.id to (pose[it.id] ?: current.parameterValues[it.id] ?: it.default) }
 	}
@@ -9987,7 +10140,7 @@ class PSD2LiveViewModel : AutoCloseable {
 		val tracking = inPreview && current.mouseTrackingEnabled && !isMeshOnly && current.activeWorkspace.pose?.authoringPose != true
 
 		val model = current.previewModel
-		val pausedPhysicsOn = inPreview && !anim && current.generatePhysics && !isMeshOnly &&
+		val pausedPhysicsOn = inPreview && !anim && current.previewPhysicsActive &&
 			current.activeWorkspace.pose?.authoringPose != true
 		if (model != null && inPreview && (anim || tracking)) {
 			val liveParams = if (isMeshOnly) {
@@ -9995,7 +10148,7 @@ class PSD2LiveViewModel : AutoCloseable {
 			} else processFrameValues.let { inputs ->
 				// 4. Physics reads the posed inputs and writes its outputs over them, as Cubism evaluates it.
 				val boundedInputs = io.github.psd2live.core.boundedPreviewPose(inputs, model.rig.puppet.parameters)
-				if (anim) boundedInputs + stepSoftwarePhysics(true, current, model, boundedInputs, dt) else boundedInputs
+				if (anim && current.previewPhysicsActive) boundedInputs + stepSoftwarePhysics(true, current, model, boundedInputs, dt) else boundedInputs
 			}
 			val boundedLiveParams = io.github.psd2live.core.boundedPreviewPose(liveParams, model.rig.puppet.parameters)
 			latestLiveParameters = boundedLiveParams
@@ -10179,15 +10332,16 @@ class PSD2LiveViewModel : AutoCloseable {
 			}
 			parameterScrubPose(snapshot, if (!isAnim && snapshot.activeWorkspace.pose?.authoringPose != true && pausedPhysics.isNotEmpty()) framed + pausedPhysics else framed)
 		}
+		val useInteractiveP2lrt = previewInteractiveEnabled && sdkSession.active == PreviewBackend.P2LRT && !snapshot.meshOnly
 		val useNativeCubismClock = sdkSession.active == PreviewBackend.CUBISM &&
 			isAnim &&
 			motionEditor.clipId == null &&
 			snapshot.activeWorkspace.pose?.authoringPose != true
 		val rawPointer = canvasPointers[viewId] ?: (if (pointerActive) pointerX to pointerY else null)
-		val cubismPointerActive = sdkSession.active == PreviewBackend.CUBISM && tracking && rawPointer != null
-		val reqPointerX = if (cubismPointerActive && rawPointer != null) rawPointer.first else 0f
-		val reqPointerY = if (cubismPointerActive && rawPointer != null) -rawPointer.second else 0f
-		val effectiveOverrides = if (useNativeCubismClock) {
+		val nativePointerActive = (sdkSession.active == PreviewBackend.CUBISM || useInteractiveP2lrt) && tracking && rawPointer != null
+		val reqPointerX = if (nativePointerActive && rawPointer != null) rawPointer.first else 0f
+		val reqPointerY = if (nativePointerActive && rawPointer != null) -rawPointer.second else 0f
+		val effectiveOverrides = if (useNativeCubismClock || useInteractiveP2lrt) {
 			presentation.parameterValues.filterKeys { it in presentation.lockedParameters }
 		} else {
 			previewValues
@@ -10206,13 +10360,14 @@ class PSD2LiveViewModel : AutoCloseable {
 				nativeClock = useNativeCubismClock,
 				parameterOverrides = effectiveOverrides,
 				parameterDefinitions = snapshot.previewModel?.rig?.puppet?.parameters.orEmpty(),
-				pointerTrackingEnabled = cubismPointerActive,
+				pointerTrackingEnabled = nativePointerActive,
 				lockedParameters = presentation.lockedParameters,
 				frameTimeNanos = frameTimeNanos,
                 viewId = viewId,
 				gpu = io.github.psd2live.application.RenderPreviewBridge.wrapWindow(gpu),
-				advanced = AppSettings.previewAdvanced,
-				physics = snapshot.generatePhysics && !snapshot.meshOnly,
+				advanced = AppSettings.previewAdvanced || useInteractiveP2lrt,
+				physics = snapshot.previewPhysicsActive,
+				interactive = useInteractiveP2lrt,
 			),
 		)
 	}

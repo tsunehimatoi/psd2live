@@ -130,6 +130,11 @@ class PreviewSessions(
 		}
 	}
 
+	/** Sends an interactive sandbox command to `p2lrt` for [viewId]. */
+	fun sendInteractive(command: PreviewInteractiveCommand, viewId: String = "") {
+		p2lrtSession?.sendInteractive(command, viewId)
+	}
+
 	private fun activate(backend: PreviewBackend) {
 		if (active == backend) return
 		active = backend

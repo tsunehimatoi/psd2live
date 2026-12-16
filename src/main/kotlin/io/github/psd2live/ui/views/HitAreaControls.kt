@@ -121,33 +121,55 @@ internal fun HitAreaInspectorRows(drawable: Drawable, state: PSD2LiveState, view
 			height = 23.dp,
 		)
 	}
-	// ArtMesh CCD cloth collider & embedded dynamic surface (video/UI stream)
-	val isCollider = state.rigEdits.meshColliders.any { it.meshId == meshId }
+	// ArtMesh CCD cloth collider quick toggle (full properties live in Simulation -> Obstacles)
+	val meshCollider = state.rigEdits.meshColliders.firstOrNull { it.meshId == meshId }
 	InspectorFormRow(label = tr("inspector.meshCollider")) {
 		io.github.psd2live.ui.components.CompactCheckbox(
-			checked = isCollider,
+			checked = meshCollider != null,
 			onCheckedChange = { viewModel.toggleMeshCollider(meshId, it) },
 			label = tr("inspector.meshColliderEnable"),
 			enabled = editable,
 		)
 	}
-	val isSurface = state.rigEdits.dynamicSurfaces.any { it.meshId == meshId }
+	if (meshCollider != null) {
+		InspectorFormRow(label = "") {
+			io.github.psd2live.ui.components.CompactButton(
+				text = tr("inspector.meshColliderConfigure"),
+				onClick = { viewModel.openSimulationCollider(meshId) },
+				enabled = editable,
+				modifier = Modifier.fillMaxWidth(),
+				height = 22.dp,
+			)
+		}
+	}
+	// Embedded dynamic surface (live video / screen / UI texture with 4-corner UV calibration)
+	val surface = state.rigEdits.dynamicSurfaces.firstOrNull { it.meshId == meshId }
 	InspectorFormRow(label = tr("inspector.dynamicSurface")) {
 		io.github.psd2live.ui.components.CompactCheckbox(
-			checked = isSurface,
+			checked = surface != null,
 			onCheckedChange = { viewModel.toggleDynamicSurface(meshId, it) },
 			label = tr("inspector.dynamicSurfaceEnable"),
 			enabled = editable,
 		)
 	}
-	InspectorFormRow(label = tr("logicGraph.page.tab")) {
-		io.github.psd2live.ui.components.CompactButton(
-			text = tr("logicGraph.page.tab"),
-			onClick = { viewModel.openLogicGraph() },
-			enabled = editable,
-			modifier = Modifier.fillMaxWidth(),
-			height = 23.dp,
-		)
+	if (surface != null) {
+		var surfId by remember(surface.meshId, surface.id) { mutableStateOf(surface.id) }
+		InspectorFormRow(label = tr("inspector.dynamicSurfaceId")) {
+			CompactTextField(
+				value = surfId,
+				onValueChange = { surfId = it },
+				onEditEnd = {
+					val trimmed = surfId.trim()
+					if (trimmed.isNotEmpty() && trimmed != surface.id) {
+						viewModel.updateDynamicSurface(surface.copy(id = trimmed))
+					}
+				},
+				enabled = editable,
+				isMono = true,
+				modifier = Modifier.fillMaxWidth(),
+				height = 22.dp,
+			)
+		}
 	}
 }
 

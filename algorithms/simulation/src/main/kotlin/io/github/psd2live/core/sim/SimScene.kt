@@ -170,7 +170,32 @@ class SimScene private constructor(
                 bx += c.offsetBX * cosT - c.offsetBY * sinT
                 by += c.offsetBX * sinT + c.offsetBY * cosT
             }
-            PlacedCollider(ax, ay, bx, by, c.radius, c.radiusB, c.friction, c.mode.code)
+            PlacedCollider(
+                ax, ay, bx, by, c.radius, c.radiusB, c.friction, c.mode.code,
+                c.stiffness, c.restitution, c.normalAngle, c.openArcStart, c.openArcSweep, c.inside,
+            )
+        }
+        s.walls = edit.walls.mapNotNull { w ->
+            val pts = FloatArray(w.points.size)
+            if (w.mesh != null) {
+                val positions = world[w.mesh] ?: return@mapNotNull null
+                if (w.vertex * 2 + 1 >= positions.size) return@mapNotNull null
+                val anchorX = positions[w.vertex * 2]
+                val anchorY = positions[w.vertex * 2 + 1]
+                val (cosT, sinT) = meshFrameRotation(colliderMeshRest[w.mesh], positions, w.vertex, w.vertex)
+                var k = 0
+                while (k + 1 < w.points.size) {
+                    val lx = w.points[k]; val ly = w.points[k + 1]
+                    pts[k] = anchorX + lx * cosT - ly * sinT
+                    pts[k + 1] = anchorY + lx * sinT + ly * cosT
+                    k += 2
+                }
+            } else {
+                for (k in w.points.indices) pts[k] = w.points[k]
+            }
+            val openArr = BooleanArray(w.segmentCount)
+            for (seg in w.openSegments) if (seg in openArr.indices) openArr[seg] = true
+            PlacedWall(pts, openArr, w.twoSided, w.flipNormal, w.friction, w.stiffness, w.restitution)
         }
         for ((id, offset) in offsets) {
             val positions = world[id] ?: return false
@@ -542,10 +567,42 @@ class SimScene private constructor(
 
             state.reset(rest)
             classifySilhouetteSides(total, rest, ta, tb, tc, state.sideEdge)
+            if (edit.collisionPaint.isNotEmpty()) {
+                val paintedByMesh = edit.collisionPaint.associateBy { it.mesh }
+                for ((id, offset) in offsets) {
+                    val meshPaint = paintedByMesh[id] ?: continue
+                    val count = counts.getValue(id)
+                    state.hasPaintedCollision = true
+                    // Explicitly authored mesh: unpainted vertices default to NONE (free overlap/opening).
+                    for (v in 0 until count) {
+                        state.collKind[offset + v] = SimState.COLL_NONE
+                        state.collWeight[offset + v] = 0f
+                    }
+                    for (entry in meshPaint.vertices) {
+                        if (entry.vertex !in 0 until count) continue
+                        val norm = entry.normalized()
+                        val idx = offset + norm.vertex
+                        state.collKind[idx] = when (norm.kind) {
+                            CollisionVertexKind.NONE -> SimState.COLL_NONE
+                            CollisionVertexKind.SOLID -> SimState.COLL_SOLID
+                            CollisionVertexKind.DIRECTED -> SimState.COLL_DIRECTED
+                        }
+                        state.collWeight[idx] = norm.weight
+                        state.collDirX[idx] = norm.dirX
+                        state.collDirY[idx] = norm.dirY
+                    }
+                }
+            }
             val colliderMeshRest = HashMap<String, FloatArray>()
             for (c in edit.colliders) {
                 if (c.mesh !in colliderMeshRest) {
                     world[c.mesh]?.let { colliderMeshRest[c.mesh] = it.copyOf() }
+                }
+            }
+            for (w in edit.walls) {
+                val wm = w.mesh ?: continue
+                if (wm !in colliderMeshRest) {
+                    world[wm]?.let { colliderMeshRest[wm] = it.copyOf() }
                 }
             }
             val solver = XpbdSolver(

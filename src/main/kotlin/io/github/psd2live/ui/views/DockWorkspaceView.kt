@@ -1351,6 +1351,7 @@ private fun DockModuleContent(
 		"history" -> HistoryTreeView(poseless, vm, Modifier.fillMaxSize())
 		"log" -> BottomLogDock(poseless, vm, Modifier.fillMaxSize(), fillDock = true)
 		"animationEditor" -> AnimationEditorView(state, vm)
+		"logicGraph" -> LogicGraphPanel(state, vm)
 		"settings" -> {
             if (poseless.rigEdits.modifierStack != null) ModelPresetsSection(poseless, vm)
             else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {

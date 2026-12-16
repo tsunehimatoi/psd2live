@@ -27,10 +27,38 @@ class P2lrtExtensionsRoundTripTest {
 				Mesh(id = "face", name = "Face", parent = null, geometry = geomFace, offsets = null, drawOrder = 10f),
 				Mesh(id = "phone_screen", name = "PhoneScreen", parent = null, geometry = geomPhone, offsets = null, drawOrder = 20f),
 			),
+			renderRoot = RenderGroup(null, 0, listOf(RenderMesh("face"), RenderMesh("phone_screen"))),
 			advanced = AdvancedIR(
 				hitAreas = listOf(HitAreaIR("HitAreaFace", "Face", listOf("face"))),
 				touchPolicies = mapOf("phone_screen" to 2),
-				meshColliders = listOf(MeshColliderIR("face", friction = 0.25f, margin = 1.5f)),
+				meshColliders = listOf(
+					MeshColliderIR(
+						mesh = "face",
+						friction = 0.25f,
+						margin = 1.5f,
+						mode = 0,
+						extendTop = 18f,
+						stiffness = 0.7f,
+						restitution = 0.2f,
+						normalAngle = 120f,
+						simMask = 1,
+						openEdges = listOf(0),
+						inside = true,
+					),
+				),
+				wallColliders = listOf(
+					WallColliderIR(
+						id = "desk_edge",
+						mesh = "face",
+						vertex = 0,
+						points = Floats.of(floatArrayOf(0f, 0f, 80f, 0f, 120f, 20f)),
+						openSegments = listOf(1),
+						twoSided = true,
+						friction = 0.3f,
+						stiffness = 0.85f,
+						restitution = 0.1f,
+					),
+				),
 				dynamicSurfaces = listOf(DynamicSurfaceIR("phone", "phone_screen", 0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f)),
 				logicGraph = LogicGraphIR(
 					registerCount = 4,
@@ -61,7 +89,25 @@ class P2lrtExtensionsRoundTripTest {
 		assertTrue("TOCH" in tags, "Expected TOCH chunk, got $tags")
 		assertTrue("GRPH" in tags, "Expected GRPH chunk, got $tags")
 		assertTrue("MCOL" in tags, "Expected MCOL chunk, got $tags")
+		assertTrue("WALL" in tags, "Expected WALL chunk, got $tags")
 		assertTrue("SURF" in tags, "Expected SURF chunk, got $tags")
+
+		// Verify native p2lrt runtime loads MCOL, WALL, GRPH, TOCH, SURF and responds cleanly to ABI 1.6 FFM calls.
+		val runtime = io.github.psd2live.format.eval.P2lRuntime.load() ?: return
+		runtime.load(bytes).use { rig ->
+			rig.evaluate()
+			assertTrue(rig.graphInputNames == listOf("stroke_speed"))
+			assertTrue(rig.graphSetInput(0, 0.75f))
+			rig.updateStages(1f / 60f, io.github.psd2live.format.eval.P2lRuntime.STAGE_GRAPH or io.github.psd2live.format.eval.P2lRuntime.STAGE_ALL)
+			assertTrue(rig.stateMachineStates()["main"] == "happy")
+			val hit = rig.hitTestEx(30f, 30f, io.github.psd2live.format.eval.P2lRuntime.HIT_OCCLUDERS)
+			assertTrue(hit.occluded, "Expected phone_screen OCCLUDER to block face hit area at (30,30), got $hit")
+			val faceHit = rig.hitTestEx(80f, 30f, io.github.psd2live.format.eval.P2lRuntime.HIT_OCCLUDERS)
+			assertTrue(faceHit.hit && !faceHit.occluded && faceHit.hitAreaId == "HitAreaFace", "Expected HitAreaFace at (80,30), got $faceHit")
+			assertTrue(rig.surfaceCount == 1)
+			assertTrue(rig.occupiedRects(8).isNotEmpty())
+			rig.frameTelemetry()
+		}
 	}
 
 	private fun readChunkTags(bytes: ByteArray): Set<String> {

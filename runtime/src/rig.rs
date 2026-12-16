@@ -11,10 +11,10 @@ use std::fmt;
 /// The newest major version this reader understands; version 1 is read too.
 pub const VERSION: u32 = 2;
 /// The chunks this reader understands, with the newest version of each.
-pub const CHUNKS: [(&str, u16); 27] = [
+pub const CHUNKS: [(&str, u16); 28] = [
     ("STRS", 1), ("CANV", 1), ("PARM", 1), ("DEFM", 1), ("PART", 1), ("MESH", 1), ("GLUE", 1),
     ("DRAW", 1), ("TEXR", 1), ("PHYS", 2), ("CLIP", 1), ("ROLE", 1), ("PGUI", 1), ("META", 1),
-    ("BONE", 1), ("SKIN", 1), ("COLL", 2), ("MCOL", 2), ("SIMS", 1), ("EXPR", 1), ("HITA", 1), ("TOCH", 1), ("GRPH", 1), ("SURF", 1), ("UDAT", 1), ("POSE", 1),
+    ("BONE", 1), ("SKIN", 1), ("COLL", 2), ("MCOL", 1), ("WALL", 1), ("SIMS", 2), ("EXPR", 1), ("HITA", 1), ("TOCH", 1), ("GRPH", 1), ("SURF", 1), ("UDAT", 1), ("POSE", 1),
     ("CEXT", 1),
 ];
 
@@ -403,8 +403,31 @@ pub struct Collider {
     pub radius_a: f32,
     pub radius_b: f32,
     pub friction: f32,
-    /// `0` = Exclude (2D CCD solid), `1` = SideEnvelope (2.5D layered cloth-over-body), `2` = OneWayFloor.
+    /// `0` = Exclude, `1` = SideEnvelope, `2` = OneWayFloor, `3` = Contain, `4` = ForceField.
     pub mode: u8,
+    pub stiffness: f32,
+    pub restitution: f32,
+    pub normal_angle: f32,
+    pub open_arc_start: f32,
+    pub open_arc_sweep: f32,
+    pub inside: bool,
+}
+
+/// Freehand open/closed polyline barrier wall (`WALL` chunk).
+#[derive(Debug, Clone, PartialEq)]
+pub struct WallCollider {
+    pub id: String,
+    pub mesh: Option<usize>,
+    pub vertex: usize,
+    /// Canvas-space points (or local canvas offsets from `mesh[vertex]`), interleaved `[x0, y0, ...]`.
+    pub points: Vec<f32>,
+    pub open_segments: Vec<u32>,
+    pub two_sided: bool,
+    pub flip_normal: bool,
+    pub friction: f32,
+    pub stiffness: f32,
+    pub restitution: f32,
+    pub sim_mask: u32,
 }
 
 /// The runtime's advanced data: skeleton bones, exact links, skins, colliders and simulations.
@@ -432,6 +455,8 @@ pub struct Extensions {
     pub graph: crate::graph::GraphProgram,
     /// Optional ArtMesh-as-Collider CCD surfaces (`MCOL` chunk).
     pub mesh_colliders: Vec<crate::mesh_collider::MeshCollider>,
+    /// Optional freehand polyline barrier walls (`WALL` chunk).
+    pub wall_colliders: Vec<WallCollider>,
     /// Optional embedded dynamic surfaces (video/screen/UI ArtMeshes, `SURF` chunk).
     pub surfaces: Vec<crate::surface::DynamicSurface>,
 }
@@ -1173,17 +1198,29 @@ impl<'a> Reader<'a> {
             let a = [self.f32()?, self.f32()?];
             let b = [self.f32()?, self.f32()?];
             let (radius_a, radius_b, friction) = (self.f32()?, self.f32()?, self.f32()?);
-            let mode = if version >= 2 { self.u8()?.min(2) } else { 0 };
+            let (mode, stiffness, restitution, normal_angle, open_arc_start, open_arc_sweep, inside) = if version >= 2 {
+                (
+                    self.u8()?.min(4),
+                    self.f32()?.clamp(0.05, 1.0),
+                    self.f32()?.clamp(0.0, 1.0),
+                    self.f32()?,
+                    self.f32()?,
+                    self.f32()?.clamp(0.0, 360.0),
+                    self.bool()?,
+                )
+            } else {
+                (0, 1.0, 0.0, 90.0, 0.0, 0.0, false)
+            };
             if !(radius_a > 0.0 && radius_b > 0.0) || !(0.0..=1.0).contains(&friction) {
                 return err(format!("Collider {} has an invalid radius or friction", id));
             }
-            ext.colliders.push(Collider { id, capsule, deformer, mesh, vertex_a, vertex_b, a, b, radius_a, radius_b, friction, mode });
+            ext.colliders.push(Collider { id, capsule, deformer, mesh, vertex_a, vertex_b, a, b, radius_a, radius_b, friction, mode, stiffness, restitution, normal_angle, open_arc_start, open_arc_sweep, inside });
         }
         Ok(())
     }
 
     /// SIMS: the header, then each simulation's scene.
-    fn simulations(&mut self, ext: &mut Extensions, physics_groups: usize) -> Result<()> {
+    fn simulations(&mut self, ext: &mut Extensions, physics_groups: usize, version: u16) -> Result<()> {
         ext.simulation_header = Some(self.extension_header()?);
         let n = self.count(1)?;
         for _ in 0..n {
@@ -1276,6 +1313,19 @@ impl<'a> Reader<'a> {
             }
             let count = self.count(4)?;
             sim.colliders = (0..count).map(|_| self.index(ext.colliders.len(), "collider")).collect::<Result<Vec<_>>>()?;
+            if version >= 2 && self.bool()? {
+                let kinds = self.indices()?;
+                let weights = floats(self, particles)?;
+                let dir_x = floats(self, particles)?;
+                let dir_y = floats(self, particles)?;
+                if kinds.len() != particles {
+                    return err(format!("Simulation {} painted collision kinds do not match particles", id));
+                }
+                sim.coll_kind = kinds.into_iter().map(|k| k.min(3) as u8).collect();
+                sim.coll_weight = weights;
+                sim.coll_dir_x = dir_x;
+                sim.coll_dir_y = dir_y;
+            }
             ext.simulations.push(sim);
             ext.simulation_overrides.push((parameters, groups));
         }
@@ -1903,9 +1953,9 @@ fn read_chunks(bytes: &[u8], verify_crc: bool) -> Result<Rig> {
         r.colliders(&mut extensions, ver)?;
         r.end("COLL")?;
     }
-    if let Some(data) = chunk("SIMS") {
+    if let Some((ver, data)) = chunk_ver("SIMS") {
         let mut r = reader(data);
-        r.simulations(&mut extensions, physics.len())?;
+        r.simulations(&mut extensions, physics.len(), ver)?;
         r.end("SIMS")?;
     }
     let mut expressions = vec![];
@@ -1940,28 +1990,38 @@ fn read_chunks(bytes: &[u8], verify_crc: bool) -> Result<Rig> {
         extensions.graph = r.graph()?;
         r.end("GRPH")?;
     }
-    if let Some((ver, data)) = chunk_ver("MCOL") {
+    if let Some(data) = chunk("MCOL") {
         let mut r = reader(data);
-        let n = r.count(12)?;
+        let n = r.count(50)?;
         let mut specs = Vec::with_capacity(n);
         for _ in 0..n {
             let mesh_idx = r.index(meshes.len(), "mesh collider")?;
             let friction = r.f32()?;
             let margin = r.f32()?;
-            let (mode_code, ext_top, ext_bottom, ext_left, ext_right) = if ver >= 2 {
-                (r.u8()?, r.f32()?, r.f32()?, r.f32()?, r.f32()?)
-            } else {
-                (0u8, 0.0f32, 0.0f32, 0.0f32, 0.0f32)
-            };
-            specs.push((mesh_idx, friction, margin, mode_code, ext_top, ext_bottom, ext_left, ext_right));
+            let mode_code = r.u8()?;
+            let ext_top = r.f32()?;
+            let ext_bottom = r.f32()?;
+            let ext_left = r.f32()?;
+            let ext_right = r.f32()?;
+            let stiffness = r.f32()?.clamp(0.05, 1.0);
+            let restitution = r.f32()?.clamp(0.0, 1.0);
+            let normal_angle = r.f32()?;
+            let sim_mask = r.u32()?;
+            let inside = r.bool()?;
+            let open_n = r.count(4)?;
+            let mut open_edges = Vec::with_capacity(open_n);
+            for _ in 0..open_n { open_edges.push(r.u32()?); }
+            specs.push((mesh_idx, friction, margin, mode_code, ext_top, ext_bottom, ext_left, ext_right, stiffness, restitution, normal_angle, sim_mask, inside, open_edges));
         }
         r.end("MCOL")?;
         // Build boundary edges once the Rig's meshes are assembled below.
-        for (mesh_idx, friction, margin, mode_code, ext_top, ext_bottom, ext_left, ext_right) in specs {
+        for (mesh_idx, friction, margin, mode_code, ext_top, ext_bottom, ext_left, ext_right, stiffness, restitution, normal_angle, sim_mask, inside, open_edges) in specs {
             if let Some(g) = meshes.get(mesh_idx).and_then(|m| m.geometry.as_ref()) {
                 let mode = match mode_code {
                     1 => crate::mesh_collider::MeshColliderMode::SideEnvelope,
                     2 => crate::mesh_collider::MeshColliderMode::OneWayFloor,
+                    3 => crate::mesh_collider::MeshColliderMode::Contain,
+                    4 => crate::mesh_collider::MeshColliderMode::ForceField,
                     _ => crate::mesh_collider::MeshColliderMode::Exclude,
                 };
                 let mut tmp = crate::mesh_collider::MeshCollider {
@@ -1969,11 +2029,16 @@ fn read_chunks(bytes: &[u8], verify_crc: bool) -> Result<Rig> {
                     friction: friction.clamp(0.0, 1.0),
                     margin: margin.max(0.0),
                     mode,
-                    sim_mask: u32::MAX,
+                    sim_mask,
                     extend_top: ext_top.max(0.0),
                     extend_bottom: ext_bottom.max(0.0),
                     extend_left: ext_left.max(0.0),
                     extend_right: ext_right.max(0.0),
+                    stiffness,
+                    restitution,
+                    normal_angle,
+                    open_edges,
+                    inside,
                     boundary_edges: Vec::new(),
                 };
                 // Extract boundary edges directly from mesh geometry.
@@ -1999,11 +2064,37 @@ fn read_chunks(bytes: &[u8], verify_crc: bool) -> Result<Rig> {
                         tmp.boundary_edges.push(if flip { (v, u) } else { (u, v) });
                     }
                 }
+                tmp.boundary_edges.sort_unstable_by_key(|&(a, b)| (a.min(b), a.max(b)));
                 if !tmp.boundary_edges.is_empty() {
                     extensions.mesh_colliders.push(tmp);
                 }
             }
         }
+    }
+    if let Some(data) = chunk("WALL") {
+        let mut r = reader(data);
+        let n = r.count(24)?;
+        let mut walls = Vec::with_capacity(n);
+        for _ in 0..n {
+            let id = r.str()?;
+            let mesh = r.optional(meshes.len(), "wall mesh")?;
+            let vertex = r.u32()? as usize;
+            let points = r.floats()?;
+            let open_n = r.count(4)?;
+            let mut open_segments = Vec::with_capacity(open_n);
+            for _ in 0..open_n { open_segments.push(r.u32()?); }
+            let two_sided = r.bool()?;
+            let flip_normal = r.bool()?;
+            let friction = r.f32()?.clamp(0.0, 1.0);
+            let stiffness = r.f32()?.clamp(0.05, 1.0);
+            let restitution = r.f32()?.clamp(0.0, 1.0);
+            let sim_mask = r.u32()?;
+            if points.len() >= 4 && points.len() % 2 == 0 {
+                walls.push(WallCollider { id, mesh, vertex, points, open_segments, two_sided, flip_normal, friction, stiffness, restitution, sim_mask });
+            }
+        }
+        r.end("WALL")?;
+        extensions.wall_colliders = walls;
     }
     if let Some(data) = chunk("SURF") {
         let mut r = reader(data);

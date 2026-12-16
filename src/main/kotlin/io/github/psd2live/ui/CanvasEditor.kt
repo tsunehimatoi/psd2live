@@ -160,8 +160,10 @@ internal enum class CanvasTool(val action: ShortcutAction) {
     WEIGHT_PAINT(ShortcutAction.TOOL_WEIGHT_PAINT),
     /** Drags a linear gradient into the same vertex group the weight brush paints. */
     WEIGHT_GRADIENT(ShortcutAction.TOOL_WEIGHT_GRADIENT),
-    /** Edits capsule obstacles (`obstacles` / SimCollider) of a simulation body on the canvas. */
+    /** Edits capsule obstacles, ArtMesh openings, and freehand walls of a simulation body on the canvas. */
     SIM_OBSTACLE(ShortcutAction.TOOL_SIM_OBSTACLE),
+    /** Paints per-vertex cloth/hair collision areas (solid, directed edge, or free overlap/opening) on canvas. */
+    SIM_COLLISION_PAINT(ShortcutAction.TOOL_SIM_COLLISION_PAINT),
     /** Paints sparse per-triangle cloth grain texture directions (`texture_directions`) on the canvas. */
     SIM_TEXTURE_DIRECTION(ShortcutAction.TOOL_SIM_TEXTURE_DIRECTION),
     // Painting mode tools (L1)
@@ -369,7 +371,7 @@ internal val TOOLBAR_TOOL_ORDER = listOf(
     CanvasTool.SKELETON_POSE, CanvasTool.SKELETON_EDIT,
     CanvasTool.MESH_POINT, CanvasTool.SUBDIVIDE, CanvasTool.GLUE, CanvasTool.ARTMESH_SPLIT,
     CanvasTool.INTERIOR, CanvasTool.FEATURE,
-    CanvasTool.WEIGHT_PAINT, CanvasTool.WEIGHT_GRADIENT, CanvasTool.SIM_OBSTACLE, CanvasTool.SIM_TEXTURE_DIRECTION,
+    CanvasTool.WEIGHT_PAINT, CanvasTool.WEIGHT_GRADIENT, CanvasTool.SIM_OBSTACLE, CanvasTool.SIM_COLLISION_PAINT, CanvasTool.SIM_TEXTURE_DIRECTION,
     CanvasTool.PAINT_BRUSH, CanvasTool.PAINT_PENCIL, CanvasTool.PAINT_ERASER, CanvasTool.PAINT_BLUR,
     CanvasTool.PAINT_BUCKET, CanvasTool.PAINT_GRADIENT, CanvasTool.PAINT_EYEDROPPER,
     CanvasTool.PAINT_SHAPE, CanvasTool.PAINT_SELECT, CanvasTool.PAINT_TRANSFORM,
@@ -404,7 +406,7 @@ internal fun toolbarGroups(mode: EditHierarchyMode): List<List<CanvasTool>> = wh
         listOf(CanvasTool.ARTMESH_SPLIT),
     )
     EditHierarchyMode.SIMULATE -> listOf(
-        listOf(CanvasTool.WEIGHT_PAINT, CanvasTool.WEIGHT_GRADIENT, CanvasTool.SIM_OBSTACLE, CanvasTool.SIM_TEXTURE_DIRECTION),
+        listOf(CanvasTool.WEIGHT_PAINT, CanvasTool.WEIGHT_GRADIENT, CanvasTool.SIM_OBSTACLE, CanvasTool.SIM_COLLISION_PAINT, CanvasTool.SIM_TEXTURE_DIRECTION),
     )
     EditHierarchyMode.SKELETON -> listOf(
         listOf(CanvasTool.SKELETON_POSE, CanvasTool.SKELETON_EDIT),
@@ -608,7 +610,7 @@ internal class CanvasEditor(
             return stroke.request.action == CanvasDeformStroke.Action.BRUSH && !shift
         }
         if (swingHandle != null || interiorTool.dragging || featureTool.dragging ||
-            simObstacleTool.dragging || simTextureDirectionTool.dragging ||
+            simObstacleTool.dragging || simCollisionPaintTool.dragging || simTextureDirectionTool.dragging ||
             temporaryWarpHandle >= 0 || poseDrag != null || anchorDragging ||
             tool == CanvasTool.ARTMESH_SPLIT || pointStroking || subdividing ||
             glueStroking || weightStroking || isPainting || brushSelecting ||
@@ -1415,6 +1417,7 @@ internal class CanvasEditor(
             tool == CanvasTool.INTERIOR -> interiorTool.hint()
             tool == CanvasTool.FEATURE -> featureTool.hint()
             tool == CanvasTool.SIM_OBSTACLE -> simObstacleTool.hint()
+            tool == CanvasTool.SIM_COLLISION_PAINT -> simCollisionPaintTool.hint()
             tool == CanvasTool.SIM_TEXTURE_DIRECTION -> simTextureDirectionTool.hint()
             tool == CanvasTool.GLUE && glueCount == 2 -> tr("editor.glueReadyHint")
             tool == CanvasTool.GLUE -> tr("editor.glueNeedTwo", glueCount)
@@ -3359,6 +3362,7 @@ internal class CanvasEditor(
         interiorTool.cancel()
         featureTool.cancel()
         simObstacleTool.cancel()
+        simCollisionPaintTool.cancel()
         simTextureDirectionTool.cancel()
         knifeDraft = emptyList(); knifeDrawableId = null; subdividing = false; subdivideEdges = emptySet()
         knifeHover = null; knifeSnapKind = null
@@ -4231,7 +4235,7 @@ internal class CanvasEditor(
         tool == CanvasTool.TRANSFORM || tool == CanvasTool.INTERIOR || tool == CanvasTool.FEATURE -> EditHierarchyMode.SELECT
         tool in SKELETON_TOOLS -> EditHierarchyMode.SKELETON
         tool in PAINT_TOOLS -> EditHierarchyMode.PAINT
-        tool in WEIGHT_TOOLS || tool == CanvasTool.SIM_OBSTACLE || tool == CanvasTool.SIM_TEXTURE_DIRECTION -> EditHierarchyMode.SIMULATE
+        tool in WEIGHT_TOOLS || tool == CanvasTool.SIM_OBSTACLE || tool == CanvasTool.SIM_COLLISION_PAINT || tool == CanvasTool.SIM_TEXTURE_DIRECTION -> EditHierarchyMode.SIMULATE
         tool == CanvasTool.SUBDIVIDE || tool == CanvasTool.MESH_POINT || tool == CanvasTool.ARTMESH_SPLIT -> EditHierarchyMode.EDIT
         else -> EditHierarchyMode.DEFORM
     }
@@ -4399,6 +4403,7 @@ internal class CanvasEditor(
             interiorTool.clearHover()
             featureTool.clearHover()
             simObstacleTool.clearHover()
+            simCollisionPaintTool.clearHover()
             simTextureDirectionTool.clearHover()
             altHeld = false
             hoveredVertex = null; hoveredMeshVertex = null
@@ -4731,6 +4736,10 @@ internal class CanvasEditor(
             simObstacleTool.hover(pos, viewport)
             return
         }
+        if (tool == CanvasTool.SIM_COLLISION_PAINT) {
+            simCollisionPaintTool.hover(pos)
+            return
+        }
         if (tool == CanvasTool.SIM_TEXTURE_DIRECTION) {
             simTextureDirectionTool.hover(pos)
             return
@@ -4916,6 +4925,7 @@ internal class CanvasEditor(
         if (tool == CanvasTool.INTERIOR) return if (interiorTool.cursorHand()) hand else cross
         if (tool == CanvasTool.FEATURE) return if (featureTool.cursorHand()) hand else cross
         if (tool == CanvasTool.SIM_OBSTACLE) return if (simObstacleTool.cursorHand()) hand else cross
+        if (tool == CanvasTool.SIM_COLLISION_PAINT) return cross
         if (tool == CanvasTool.SIM_TEXTURE_DIRECTION) return cross
         if (eyedropperArmed) return CanvasCursors.eyedropper
         // The selection and the gradient are drawn point to point, so they aim with a cross.
@@ -6024,6 +6034,12 @@ internal class CanvasEditor(
     /** Esc with the simulation obstacle tool: cancels an in-progress drag without committing, or clears selection. */
     fun cancelSimObstacle(): Boolean = simObstacleTool.cancel().also { if (it) dragging = false }
 
+    /** Paints per-vertex cloth/hair collision behavior (solid, directed keep-out edge, or free overlap/opening). */
+    val simCollisionPaintTool = io.github.psd2live.ui.simulation.SimulationCollisionPaintTool(this)
+
+    /** Esc with the collision paint brush: cancels an active stroke without committing. */
+    fun cancelSimCollisionPaint(): Boolean = simCollisionPaintTool.cancel().also { if (it) dragging = false }
+
     /** The simulation texture-direction brush: paints cloth grain axes per triangle. */
     val simTextureDirectionTool = io.github.psd2live.ui.simulation.SimulationTextureDirectionTool(this)
 
@@ -7005,6 +7021,10 @@ internal class CanvasEditor(
             dragging = simObstacleTool.press(pos, viewport, shift, alt) && simObstacleTool.dragging
             return true
         }
+        if (tool == CanvasTool.SIM_COLLISION_PAINT) {
+            dragging = simCollisionPaintTool.press(pos, viewport, alt) && simCollisionPaintTool.dragging
+            return true
+        }
         if (tool == CanvasTool.SIM_TEXTURE_DIRECTION) {
             dragging = simTextureDirectionTool.press(pos, viewport, alt) && simTextureDirectionTool.dragging
             return true
@@ -7452,6 +7472,7 @@ internal class CanvasEditor(
         if (interiorTool.dragging) { interiorTool.move(pos, viewport); previous = pos; return }
         if (featureTool.dragging) { featureTool.move(pos, viewport); previous = pos; return }
         if (simObstacleTool.dragging) { simObstacleTool.move(pos, viewport, shift); previous = pos; return }
+        if (simCollisionPaintTool.dragging) { simCollisionPaintTool.move(pos, viewport); previous = pos; return }
         if (simTextureDirectionTool.dragging) { simTextureDirectionTool.move(pos, viewport); previous = pos; return }
         moved = moved || (pos - start).getDistance() > 2f
         if (!moved) return
@@ -7805,6 +7826,11 @@ internal class CanvasEditor(
             dragging = false
             return
         }
+        if (simCollisionPaintTool.dragging) {
+            simCollisionPaintTool.release()
+            dragging = false
+            return
+        }
         if (simTextureDirectionTool.dragging) {
             simTextureDirectionTool.release()
             dragging = false
@@ -7984,7 +8010,7 @@ internal class CanvasEditor(
         val painting = paintBrushActive
         if (!painting && tool != CanvasTool.BRUSH && tool != CanvasTool.SMOOTH && tool != CanvasTool.INFLATE &&
             tool != CanvasTool.SUBDIVIDE && tool != CanvasTool.BRUSH_SELECT && tool != CanvasTool.GLUE &&
-            tool != CanvasTool.WEIGHT_PAINT
+            tool != CanvasTool.WEIGHT_PAINT && tool != CanvasTool.SIM_COLLISION_PAINT && tool != CanvasTool.SIM_TEXTURE_DIRECTION
         ) return false
         adjustingBrush = true
         brushAxis = when {
@@ -7992,13 +8018,18 @@ internal class CanvasEditor(
             // which is the same pairing Photoshop uses for its Shift + right-drag.
             painting && shift -> BrushAdjustAxis.OPACITY
             painting -> null
-            tool == CanvasTool.SUBDIVIDE || tool == CanvasTool.BRUSH_SELECT || tool == CanvasTool.GLUE -> null
+            tool == CanvasTool.SUBDIVIDE || tool == CanvasTool.BRUSH_SELECT || tool == CanvasTool.GLUE ||
+                tool == CanvasTool.SIM_COLLISION_PAINT || tool == CanvasTool.SIM_TEXTURE_DIRECTION -> null
             shift && brushShape != BrushShape.CIRCLE -> BrushAdjustAxis.ANGLE
             else -> null
         }
         brushAnchor = pos
-        brushRadiusAtStart = radius
-        brushHardnessAtStart = hardness
+        brushRadiusAtStart = when (tool) {
+            CanvasTool.SIM_COLLISION_PAINT -> simCollisionPaintTool.brushRadius
+            CanvasTool.SIM_TEXTURE_DIRECTION -> simTextureDirectionTool.brushRadius
+            else -> radius
+        }
+        brushHardnessAtStart = if (tool == CanvasTool.SIM_COLLISION_PAINT) simCollisionPaintTool.brushStrength else hardness
         brushAngleAtStart = brushAngle
         paintSizeAtStart = paintSize
         paintHardnessAtStart = paintHardness
@@ -8043,6 +8074,26 @@ internal class CanvasEditor(
             }
             return
         }
+        if (tool == CanvasTool.SIM_COLLISION_PAINT) {
+            when (brushAxis) {
+                BrushAdjustAxis.RADIUS -> {
+                    simCollisionPaintTool.brushRadius = (brushRadiusAtStart * 1.2f.pow(dx / BRUSH_RADIUS_STEP_PX)).coerceIn(8f, 180f)
+                    simCollisionPaintTool.hover(cursor ?: brushAnchor)
+                }
+                BrushAdjustAxis.HARDNESS -> {
+                    simCollisionPaintTool.brushStrength = (brushHardnessAtStart + dy / BRUSH_HARDNESS_SPAN_PX).coerceIn(0.05f, 1f)
+                }
+                else -> Unit
+            }
+            return
+        }
+        if (tool == CanvasTool.SIM_TEXTURE_DIRECTION) {
+            if (brushAxis == BrushAdjustAxis.RADIUS) {
+                simTextureDirectionTool.brushRadius = (brushRadiusAtStart * 1.2f.pow(dx / BRUSH_RADIUS_STEP_PX)).coerceIn(8f, 180f)
+                simTextureDirectionTool.hover(cursor ?: brushAnchor)
+            }
+            return
+        }
         when (brushAxis) {
             BrushAdjustAxis.RADIUS -> radius = (brushRadiusAtStart * 1.2f.pow(dx / BRUSH_RADIUS_STEP_PX)).coerceIn(4f, brushSizeLimit)
             BrushAdjustAxis.HARDNESS -> hardness = (brushHardnessAtStart + dy / BRUSH_HARDNESS_SPAN_PX * 0.95f).coerceIn(0f, 0.95f)
@@ -8057,9 +8108,18 @@ internal class CanvasEditor(
         adjustingBrush = false
         brushAxis = null
         if (cancel) {
-            radius = brushRadiusAtStart
-            hardness = brushHardnessAtStart
-            brushAngle = brushAngleAtStart
+            when (tool) {
+                CanvasTool.SIM_COLLISION_PAINT -> {
+                    simCollisionPaintTool.brushRadius = brushRadiusAtStart
+                    simCollisionPaintTool.brushStrength = brushHardnessAtStart
+                }
+                CanvasTool.SIM_TEXTURE_DIRECTION -> simTextureDirectionTool.brushRadius = brushRadiusAtStart
+                else -> {
+                    radius = brushRadiusAtStart
+                    hardness = brushHardnessAtStart
+                    brushAngle = brushAngleAtStart
+                }
+            }
             paintSize = paintSizeAtStart
             paintHardness = paintHardnessAtStart
             paintOpacity = paintOpacityAtStart

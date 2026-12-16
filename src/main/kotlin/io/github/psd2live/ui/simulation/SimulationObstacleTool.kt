@@ -32,6 +32,15 @@ import kotlin.math.hypot
  * - Alt-click an obstacle or press Delete/Backspace to remove it.
  * - Esc during a drag cancels with zero document commit; releasing commits once via `simulation_put` (one history step).
  */
+internal enum class ObstacleEditSubMode {
+	/** Create & reshape capsule obstacles on canvas. */
+	SHAPE,
+	/** Click or brush ArtMesh boundary edges & wall segments to toggle Solid Wall <-> Opening. */
+	OPENINGS,
+	/** Drag on canvas to draw a freehand polyline barrier wall (desk edge, collar, pocket, shoulder). */
+	DRAW_WALL,
+}
+
 internal class SimulationObstacleTool(private val editor: CanvasEditor) {
 	sealed interface Part {
 		val index: Int
@@ -65,6 +74,30 @@ internal class SimulationObstacleTool(private val editor: CanvasEditor) {
 
 	/** Default friction (0..1) for newly created obstacles on the canvas. */
 	var defaultFriction by mutableStateOf(0f)
+
+	/** Default collision behavior mode for newly created obstacles on the canvas. */
+	var defaultMode by mutableStateOf(io.github.psd2live.algorithms.simulation.SimColliderMode.EXCLUDE)
+
+	/** Spatial editing sub-mode: reshape capsules, toggle Wall/Opening edges, or draw freehand barrier walls. */
+	var subMode by mutableStateOf(ObstacleEditSubMode.SHAPE)
+
+	/** Hovered ArtMesh boundary edge `(meshId, edgeIndex)` when in [ObstacleEditSubMode.OPENINGS]. */
+	@Volatile var hoverOpenMeshEdge: Pair<String, Int>? = null
+		private set
+
+	/** Hovered wall segment `(wallId, segmentIndex)` when in [ObstacleEditSubMode.OPENINGS]. */
+	@Volatile var hoverOpenWallSeg: Pair<String, Int>? = null
+		private set
+
+	/** Live draft wall points `[x0, y0, x1, y1, ...]` in world space while dragging in [ObstacleEditSubMode.DRAW_WALL]. */
+	@Volatile var draftWallWorldPoints: List<Offset>? = null
+		private set
+
+	private var draftWallAnchorMesh: String? = null
+	private var draftWallAnchorVertex: Int = 0
+	private var draftWallAnchorPos: Offset = Offset.Zero
+	private var openingDragState: Boolean? = null // true = opening, false = closing
+	private var openingToggledKeys = HashSet<String>()
 
 	/** Local draft during an active drag; null when idle so the overlay reads committed [RigSimEdit.colliders]. */
 	@Volatile var draftColliders: List<SimCollider>? = null
@@ -112,8 +145,8 @@ internal class SimulationObstacleTool(private val editor: CanvasEditor) {
 
 	private var drag: Drag? = null
 
-	val dragging: Boolean get() = drag != null
-	val creating: Boolean get() = drag?.creating == true
+	val dragging: Boolean get() = drag != null || draftWallWorldPoints != null || openingDragState != null
+	val creating: Boolean get() = drag?.creating == true || draftWallWorldPoints != null
 	val active: Part? get() = drag?.part
 
 	/** Resolves the simulation body currently targeted by the obstacle tool. */
@@ -168,6 +201,11 @@ internal class SimulationObstacleTool(private val editor: CanvasEditor) {
 
 	fun displayedColliders(scene: Scene): List<SimCollider> =
 		draftColliders?.takeIf { drag?.simId == scene.sim.id } ?: scene.sim.colliders
+
+	fun meshColliders(): List<io.github.psd2live.document.RigMeshCollider> {
+		val simId = activeSimulation()?.id
+		return editor.state.rigEdits.meshColliders.filter { it.simIds.isEmpty() || simId == null || simId in it.simIds }
+	}
 
 	fun placedColliders(scene: Scene, viewport: CanvasViewport): List<PlacedScreenCapsule> =
 		displayedColliders(scene).mapIndexedNotNull { index, collider ->
@@ -232,12 +270,39 @@ internal class SimulationObstacleTool(private val editor: CanvasEditor) {
 	}
 
 	fun hover(pos: Offset, viewport: CanvasViewport) {
-		if (drag != null) return
+		if (dragging) return
 		val scene = scene()
 		if (scene == null) {
-			if (hover != null || hoverCandidate != null) {
+			if (hover != null || hoverCandidate != null || hoverOpenMeshEdge != null || hoverOpenWallSeg != null) {
 				hover = null
 				hoverCandidate = null
+				hoverOpenMeshEdge = null
+				hoverOpenWallSeg = null
+				bumpLive()
+			}
+			return
+		}
+		if (subMode == ObstacleEditSubMode.OPENINGS) {
+			val meshHit = pickMeshColliderEdge(scene, pos, viewport)
+			val wallHit = if (meshHit == null) pickWallSegment(scene, pos, viewport) else null
+			if (meshHit != hoverOpenMeshEdge || wallHit != hoverOpenWallSeg || hover != null || hoverCandidate != null) {
+				hover = null
+				hoverCandidate = null
+				hoverOpenMeshEdge = meshHit
+				hoverOpenWallSeg = wallHit
+				bumpLive()
+			}
+			return
+		}
+		hoverOpenMeshEdge = null
+		hoverOpenWallSeg = null
+		if (subMode == ObstacleEditSubMode.DRAW_WALL) {
+			val world = SimulationObstacleGeometry.screenToWorld(pos, viewport)
+			val reachWorld = (CREATE_REACH_SCREEN / viewport.scale.toFloat()).coerceAtLeast(16f)
+			val cand = SimulationObstacleGeometry.pickCandidateVertex(scene.candidates, scene.geometry, world.x, world.y, reachWorld)
+			if (cand != hoverCandidate || hover != null) {
+				hover = null
+				hoverCandidate = cand
 				bumpLive()
 			}
 			return
@@ -256,9 +321,118 @@ internal class SimulationObstacleTool(private val editor: CanvasEditor) {
 	}
 
 	fun clearHover() {
-		if (hover != null || hoverCandidate != null) {
+		if (hover != null || hoverCandidate != null || hoverOpenMeshEdge != null || hoverOpenWallSeg != null) {
 			hover = null
 			hoverCandidate = null
+			hoverOpenMeshEdge = null
+			hoverOpenWallSeg = null
+			bumpLive()
+		}
+	}
+
+	private fun distToSegmentScreen(p: Offset, a: Offset, b: Offset): Float {
+		val ex = b.x - a.x; val ey = b.y - a.y
+		val len2 = ex * ex + ey * ey
+		val t = if (len2 > 1e-6f) (((p.x - a.x) * ex + (p.y - a.y) * ey) / len2).coerceIn(0f, 1f) else 0f
+		return hypot(p.x - (a.x + ex * t), p.y - (a.y + ey * t))
+	}
+
+	private fun pickMeshColliderEdge(scene: Scene, screenPos: Offset, viewport: CanvasViewport): Pair<String, Int>? {
+		var best: Pair<String, Int>? = null
+		var bestDist = 11f
+		for (mc in meshColliders()) {
+			val drawable = scene.puppet.drawables.firstOrNull { it.id.raw == mc.meshId } ?: continue
+			val mesh = drawable.mesh ?: continue
+			val positions = scene.geometry.worldPositions[drawable.id] ?: continue
+			val vCount = positions.size / 2
+			val boundary = io.github.psd2live.ui.views.simulation.meshBoundaryEdges(mesh.indices)
+			val edgeCount = boundary.size / 2
+			for (eIdx in 0 until edgeCount) {
+				val a = boundary[eIdx * 2]; val b = boundary[eIdx * 2 + 1]
+				if (a !in 0 until vCount || b !in 0 until vCount) continue
+				val sA = SimulationObstacleGeometry.worldToScreen(positions[a * 2], positions[a * 2 + 1], viewport)
+				val sB = SimulationObstacleGeometry.worldToScreen(positions[b * 2], positions[b * 2 + 1], viewport)
+				val d = distToSegmentScreen(screenPos, sA, sB)
+				if (d < bestDist) {
+					bestDist = d
+					best = mc.meshId to eIdx
+				}
+			}
+		}
+		return best
+	}
+
+	internal fun wallWorldPoints(scene: Scene, wall: io.github.psd2live.algorithms.simulation.SimWallCollider): List<Offset> {
+		val out = ArrayList<Offset>(wall.points.size / 2)
+		val wallMesh = wall.mesh
+		if (wallMesh != null) {
+			val positions = scene.geometry.worldPositions[DrawableId(wallMesh)] ?: return emptyList()
+			if (wall.vertex * 2 + 1 >= positions.size) return emptyList()
+			val ax = positions[wall.vertex * 2]; val ay = positions[wall.vertex * 2 + 1]
+			var k = 0
+			while (k + 1 < wall.points.size) {
+				out += Offset(ax + wall.points[k], ay + wall.points[k + 1])
+				k += 2
+			}
+		} else {
+			var k = 0
+			while (k + 1 < wall.points.size) {
+				out += Offset(wall.points[k], wall.points[k + 1])
+				k += 2
+			}
+		}
+		return out
+	}
+
+	private fun pickWallSegment(scene: Scene, screenPos: Offset, viewport: CanvasViewport): Pair<String, Int>? {
+		var best: Pair<String, Int>? = null
+		var bestDist = 11f
+		for (w in scene.sim.walls) {
+			val pts = wallWorldPoints(scene, w)
+			for (k in 0 until pts.size - 1) {
+				val sA = SimulationObstacleGeometry.worldToScreen(pts[k].x, pts[k].y, viewport)
+				val sB = SimulationObstacleGeometry.worldToScreen(pts[k + 1].x, pts[k + 1].y, viewport)
+				val d = distToSegmentScreen(screenPos, sA, sB)
+				if (d < bestDist) {
+					bestDist = d
+					best = w.id to k
+				}
+			}
+		}
+		return best
+	}
+
+	private fun applyOpeningToggleAt(scene: Scene, pos: Offset, viewport: CanvasViewport) {
+		val meshHit = pickMeshColliderEdge(scene, pos, viewport)
+		if (meshHit != null) {
+			val key = "m:${meshHit.first}:${meshHit.second}"
+			if (!openingToggledKeys.add(key)) return
+			val mc = meshColliders().firstOrNull { it.meshId == meshHit.first } ?: return
+			val isOpen = meshHit.second in mc.openEdges
+			val targetOpen = openingDragState ?: (!isOpen).also { openingDragState = it }
+			val nextOpen = if (targetOpen) (mc.openEdges + meshHit.second).distinct().sorted()
+			else mc.openEdges.filterNot { it == meshHit.second }
+			if (nextOpen != mc.openEdges) {
+				editor.viewModel.updateMeshCollider(mc.copy(openEdges = nextOpen))
+			}
+			hoverOpenMeshEdge = meshHit
+			bumpLive()
+			return
+		}
+		val wallHit = pickWallSegment(scene, pos, viewport)
+		if (wallHit != null) {
+			val key = "w:${wallHit.first}:${wallHit.second}"
+			if (!openingToggledKeys.add(key)) return
+			val w = scene.sim.walls.firstOrNull { it.id == wallHit.first } ?: return
+			val isOpen = wallHit.second in w.openSegments
+			val targetOpen = openingDragState ?: (!isOpen).also { openingDragState = it }
+			val nextOpen = if (targetOpen) (w.openSegments + wallHit.second).distinct().sorted()
+			else w.openSegments.filterNot { it == wallHit.second }
+			if (nextOpen != w.openSegments) {
+				val nextWalls = scene.sim.walls.map { if (it.id == w.id) it.copy(openSegments = nextOpen) else it }
+				editor.viewModel.putSimulationWalls(scene.sim.id, nextWalls)
+			}
+			hoverOpenWallSeg = wallHit
 			bumpLive()
 		}
 	}
@@ -272,9 +446,38 @@ internal class SimulationObstacleTool(private val editor: CanvasEditor) {
 		}
 		if (!editor.editable) return true
 		editor.viewModel.selectedSimulationId = scene.sim.id
+		val world = SimulationObstacleGeometry.screenToWorld(pos, viewport)
+
+		if (subMode == ObstacleEditSubMode.OPENINGS) {
+			openingDragState = null
+			openingToggledKeys.clear()
+			applyOpeningToggleAt(scene, pos, viewport)
+			if (openingDragState == null) openingDragState = true
+			return true
+		}
+
+		if (subMode == ObstacleEditSubMode.DRAW_WALL) {
+			val reachWorld = (CREATE_REACH_SCREEN / viewport.scale.toFloat()).coerceAtLeast(16f)
+			val candidate = SimulationObstacleGeometry.pickCandidateVertex(scene.candidates, scene.geometry, world.x, world.y, reachWorld)
+			if (candidate != null) {
+				val positions = scene.geometry.worldPositions[DrawableId(candidate.first)]
+				if (positions != null && candidate.second * 2 + 1 < positions.size) {
+					draftWallAnchorMesh = candidate.first
+					draftWallAnchorVertex = candidate.second
+					draftWallAnchorPos = Offset(positions[candidate.second * 2], positions[candidate.second * 2 + 1])
+				} else {
+					draftWallAnchorMesh = null
+				}
+			} else {
+				draftWallAnchorMesh = null
+			}
+			draftWallWorldPoints = listOf(world, world)
+			bumpLive()
+			return true
+		}
+
 		val colliders = scene.sim.colliders
 		val part = hit(scene, pos, viewport)
-		val world = SimulationObstacleGeometry.screenToWorld(pos, viewport)
 
 		if (part != null) {
 			if (alt) {
@@ -334,6 +537,7 @@ internal class SimulationObstacleTool(private val editor: CanvasEditor) {
 			radius = SimulationObstacleGeometry.roundRadius(defaultRadius),
 			radiusB = SimulationObstacleGeometry.roundRadius(defaultRadius),
 			friction = defaultFriction.coerceIn(0f, 1f),
+			mode = defaultMode,
 		)
 		val newIndex = colliders.size
 		val prevSel = selectedIndex
@@ -359,6 +563,29 @@ internal class SimulationObstacleTool(private val editor: CanvasEditor) {
 	}
 
 	fun move(pos: Offset, viewport: CanvasViewport, shift: Boolean) {
+		if (openingDragState != null) {
+			scene()?.let { applyOpeningToggleAt(it, pos, viewport) }
+			return
+		}
+		val wallPts = draftWallWorldPoints
+		if (wallPts != null) {
+			val world = SimulationObstacleGeometry.screenToWorld(pos, viewport)
+			val next = wallPts.toMutableList()
+			if (shift && next.size >= 2) {
+				val prevAnchor = next[next.size - 2]
+				if (hypot(world.x - prevAnchor.x, world.y - prevAnchor.y) >= 22f / viewport.scale.toFloat()) {
+					next[next.lastIndex] = world
+					next.add(world)
+				} else {
+					next[next.lastIndex] = world
+				}
+			} else {
+				next[next.lastIndex] = world
+			}
+			draftWallWorldPoints = next
+			bumpLive()
+			return
+		}
 		val d = drag ?: return
 		val currentList = draftColliders ?: return
 		val index = d.part.index
@@ -429,6 +656,50 @@ internal class SimulationObstacleTool(private val editor: CanvasEditor) {
 	}
 
 	fun release() {
+		if (openingDragState != null) {
+			openingDragState = null
+			openingToggledKeys.clear()
+			bumpLive()
+			return
+		}
+		val wallPts = draftWallWorldPoints
+		if (wallPts != null) {
+			draftWallWorldPoints = null
+			val anchorMesh = draftWallAnchorMesh
+			val anchorVertex = draftWallAnchorVertex
+			val anchorPos = draftWallAnchorPos
+			draftWallAnchorMesh = null
+			bumpLive()
+			val cleaned = ArrayList<Offset>()
+			for (pt in wallPts) {
+				if (cleaned.isEmpty() || hypot(pt.x - cleaned.last().x, pt.y - cleaned.last().y) >= 4f) {
+					cleaned += pt
+				}
+			}
+			val scene = scene()
+			if (scene != null && cleaned.size >= 2) {
+				val flat = ArrayList<Float>(cleaned.size * 2)
+				for (pt in cleaned) {
+					if (anchorMesh != null) {
+						flat += pt.x - anchorPos.x
+						flat += pt.y - anchorPos.y
+					} else {
+						flat += pt.x
+						flat += pt.y
+					}
+				}
+				val nextId = "wall_${scene.sim.walls.size + 1}"
+				val created = io.github.psd2live.algorithms.simulation.SimWallCollider(
+					id = nextId,
+					mesh = anchorMesh,
+					vertex = anchorVertex,
+					points = flat,
+					friction = defaultFriction.coerceIn(0f, 1f),
+				)
+				editor.viewModel.putSimulationWalls(scene.sim.id, scene.sim.walls + created)
+			}
+			return
+		}
 		val d = drag ?: return
 		val finalList = draftColliders
 		drag = null
@@ -441,6 +712,18 @@ internal class SimulationObstacleTool(private val editor: CanvasEditor) {
 
 	/** Esc: cancels an in-progress drag with zero commit, or clears the obstacle selection. */
 	fun cancel(): Boolean {
+		if (openingDragState != null) {
+			openingDragState = null
+			openingToggledKeys.clear()
+			bumpLive()
+			return true
+		}
+		if (draftWallWorldPoints != null) {
+			draftWallWorldPoints = null
+			draftWallAnchorMesh = null
+			bumpLive()
+			return true
+		}
 		val d = drag
 		if (d != null) {
 			drag = null
@@ -471,10 +754,12 @@ internal class SimulationObstacleTool(private val editor: CanvasEditor) {
 		return true
 	}
 
-	fun cursorHand(): Boolean = drag != null || hover != null
+	fun cursorHand(): Boolean = drag != null || hover != null || hoverOpenMeshEdge != null || hoverOpenWallSeg != null
 
 	fun hint(): String {
 		missing()?.let { return it }
+		if (subMode == ObstacleEditSubMode.OPENINGS) return tr("sim.obstacle.hintOpenings")
+		if (subMode == ObstacleEditSubMode.DRAW_WALL) return tr("sim.obstacle.hintDrawWall")
 		val scene = scene() ?: return tr("sim.obstacle.hint")
 		val colliders = displayedColliders(scene)
 		val part = drag?.part ?: hover

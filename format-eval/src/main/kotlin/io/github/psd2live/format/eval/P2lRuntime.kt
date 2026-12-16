@@ -100,6 +100,37 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		fun renderTexture(rig: MemorySegment, page: Int, rgba: MemorySegment, width: Int, height: Int): Boolean
 		fun textureCount(rig: MemorySegment): Int
 		fun texturePng(rig: MemorySegment, index: Int, len: MemorySegment, width: MemorySegment, height: MemorySegment): MemorySegment
+
+		// Optional ABI 1.6 interactive extensions (depth-ordered touch, soft cloth grab, wind/force, logic graph, surfaces, telemetry)
+		fun physicsWind(rig: MemorySegment, x: Float, y: Float)
+		fun simWind(rig: MemorySegment, x: Float, y: Float)
+		fun injectExternalForce(rig: MemorySegment, ax: Float, ay: Float, ix: Float, iy: Float)
+		fun simGrabBegin(rig: MemorySegment, x: Float, y: Float, radius: Float, compliance: Float, maxForce: Float): Int
+		fun simGrabMove(rig: MemorySegment, grabId: Int, x: Float, y: Float): Boolean
+		fun simGrabEnd(rig: MemorySegment, grabId: Int): Boolean
+		fun simGrabTension(rig: MemorySegment, grabId: Int): Float
+		fun simColliders(rig: MemorySegment, out: MemorySegment, capacity: Int): Int
+		fun hitAreaCount(rig: MemorySegment): Int
+		fun hitAreaId(rig: MemorySegment, index: Int): String?
+		fun hitAreaName(rig: MemorySegment, index: Int): String?
+		fun hitTestEx(rig: MemorySegment, x: Float, y: Float, flags: Int, hitArea: MemorySegment, mesh: MemorySegment, u: MemorySegment, v: MemorySegment, occluded: MemorySegment): Boolean
+		fun meshTouchPolicy(rig: MemorySegment, index: Int): Int
+		fun meshBounds(rig: MemorySegment, index: Int, minX: MemorySegment, minY: MemorySegment, maxX: MemorySegment, maxY: MemorySegment): Boolean
+		fun occupiedRects(rig: MemorySegment, out: MemorySegment, capacity: Int, maxRects: Int): Int
+		fun graphInputCount(rig: MemorySegment): Int
+		fun graphInputName(rig: MemorySegment, index: Int): String?
+		fun graphInputIndex(rig: MemorySegment, name: MemorySegment): Int
+		fun graphSetInput(rig: MemorySegment, index: Int, value: Float): Boolean
+		fun graphInput(rig: MemorySegment, index: Int): Float
+		fun stateMachineCount(rig: MemorySegment): Int
+		fun stateMachineId(rig: MemorySegment, index: Int): String?
+		fun stateMachineState(rig: MemorySegment, index: Int): Int
+		fun stateMachineStateId(rig: MemorySegment, sm: Int, state: Int): String?
+		fun surfaceCount(rig: MemorySegment): Int
+		fun surfaceId(rig: MemorySegment, index: Int): String?
+		fun surfaceMesh(rig: MemorySegment, index: Int): Int
+		fun surfaceScreenToUv(rig: MemorySegment, index: Int, x: Float, y: Float, hitFlags: Int, u: MemorySegment, v: MemorySegment): Boolean
+		fun frameTelemetry(rig: MemorySegment, settled: MemorySegment, nextWakeupMs: MemorySegment, minX: MemorySegment, minY: MemorySegment, maxX: MemorySegment, maxY: MemorySegment): Boolean
 	}
 
 	/**
@@ -195,6 +226,35 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		private val p2lRenderTexture = optional("p2l_render_texture", FunctionDescriptor.of(BYTE, ADDRESS, INT, ADDRESS, INT, INT))
 		private val p2lTextureCount = optional("p2l_texture_count", FunctionDescriptor.of(INT, ADDRESS), critical = true)
 		private val p2lTexturePng = optional("p2l_texture_png", FunctionDescriptor.of(ADDRESS, ADDRESS, INT, ADDRESS, ADDRESS, ADDRESS), critical = true)
+		private val p2lPhysicsWind = optional("p2l_physics_wind", FunctionDescriptor.ofVoid(ADDRESS, FLOAT, FLOAT), critical = true)
+		private val p2lSimWind = optional("p2l_sim_wind", FunctionDescriptor.ofVoid(ADDRESS, FLOAT, FLOAT), critical = true)
+		private val p2lInjectExternalForce = optional("p2l_inject_external_force", FunctionDescriptor.ofVoid(ADDRESS, FLOAT, FLOAT, FLOAT, FLOAT), critical = true)
+		private val p2lSimGrabBegin = optional("p2l_sim_grab_begin", FunctionDescriptor.of(INT, ADDRESS, FLOAT, FLOAT, FLOAT, FLOAT, FLOAT))
+		private val p2lSimGrabMove = optional("p2l_sim_grab_move", FunctionDescriptor.of(BYTE, ADDRESS, INT, FLOAT, FLOAT), critical = true)
+		private val p2lSimGrabEnd = optional("p2l_sim_grab_end", FunctionDescriptor.of(BYTE, ADDRESS, INT), critical = true)
+		private val p2lSimGrabTension = optional("p2l_sim_grab_tension", FunctionDescriptor.of(FLOAT, ADDRESS, INT), critical = true)
+		private val p2lSimColliders = optional("p2l_sim_colliders", FunctionDescriptor.of(INT, ADDRESS, ADDRESS, INT), critical = true)
+		private val p2lHitAreaCount = optional("p2l_hit_area_count", FunctionDescriptor.of(INT, ADDRESS), critical = true)
+		private val p2lHitAreaId = optional("p2l_hit_area_id", FunctionDescriptor.of(ADDRESS, ADDRESS, INT), critical = true)
+		private val p2lHitAreaName = optional("p2l_hit_area_name", FunctionDescriptor.of(ADDRESS, ADDRESS, INT), critical = true)
+		private val p2lHitTestEx = optional("p2l_hit_test_ex", FunctionDescriptor.of(BYTE, ADDRESS, FLOAT, FLOAT, INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS))
+		private val p2lMeshTouchPolicy = optional("p2l_mesh_touch_policy", FunctionDescriptor.of(INT, ADDRESS, INT), critical = true)
+		private val p2lMeshBounds = optional("p2l_mesh_bounds", FunctionDescriptor.of(BYTE, ADDRESS, INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS), critical = true)
+		private val p2lOccupiedRects = optional("p2l_occupied_rects", FunctionDescriptor.of(INT, ADDRESS, ADDRESS, INT, INT))
+		private val p2lGraphInputCount = optional("p2l_graph_input_count", FunctionDescriptor.of(INT, ADDRESS), critical = true)
+		private val p2lGraphInputName = optional("p2l_graph_input_name", FunctionDescriptor.of(ADDRESS, ADDRESS, INT), critical = true)
+		private val p2lGraphInputIndex = optional("p2l_graph_input_index", FunctionDescriptor.of(INT, ADDRESS, ADDRESS))
+		private val p2lGraphSetInput = optional("p2l_graph_set_input", FunctionDescriptor.of(BYTE, ADDRESS, INT, FLOAT), critical = true)
+		private val p2lGraphInput = optional("p2l_graph_input", FunctionDescriptor.of(FLOAT, ADDRESS, INT), critical = true)
+		private val p2lStateMachineCount = optional("p2l_state_machine_count", FunctionDescriptor.of(INT, ADDRESS), critical = true)
+		private val p2lStateMachineId = optional("p2l_state_machine_id", FunctionDescriptor.of(ADDRESS, ADDRESS, INT), critical = true)
+		private val p2lStateMachineState = optional("p2l_state_machine_state", FunctionDescriptor.of(INT, ADDRESS, INT), critical = true)
+		private val p2lStateMachineStateId = optional("p2l_state_machine_state_id", FunctionDescriptor.of(ADDRESS, ADDRESS, INT, INT), critical = true)
+		private val p2lSurfaceCount = optional("p2l_surface_count", FunctionDescriptor.of(INT, ADDRESS), critical = true)
+		private val p2lSurfaceId = optional("p2l_surface_id", FunctionDescriptor.of(ADDRESS, ADDRESS, INT), critical = true)
+		private val p2lSurfaceMesh = optional("p2l_surface_mesh", FunctionDescriptor.of(INT, ADDRESS, INT), critical = true)
+		private val p2lSurfaceScreenToUv = optional("p2l_surface_screen_to_uv", FunctionDescriptor.of(BYTE, ADDRESS, INT, FLOAT, FLOAT, INT, ADDRESS, ADDRESS))
+		private val p2lFrameTelemetry = optional("p2l_frame_telemetry", FunctionDescriptor.of(BYTE, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS), critical = true)
 
 		override fun rigLoad(bytes: MemorySegment, len: Long, error: MemorySegment, errorCapacity: Long): MemorySegment =
 			p2lRigLoad.invokeExact(bytes, len, error, errorCapacity) as MemorySegment
@@ -293,6 +353,57 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		override fun textureCount(rig: MemorySegment): Int = p2lTextureCount?.let { it.invokeExact(rig) as Int } ?: 0
 		override fun texturePng(rig: MemorySegment, index: Int, len: MemorySegment, width: MemorySegment, height: MemorySegment): MemorySegment =
 			p2lTexturePng?.let { it.invokeExact(rig, index, len, width, height) as MemorySegment } ?: MemorySegment.NULL
+		override fun physicsWind(rig: MemorySegment, x: Float, y: Float) { p2lPhysicsWind?.invokeExact(rig, x, y) }
+		override fun simWind(rig: MemorySegment, x: Float, y: Float) { p2lSimWind?.invokeExact(rig, x, y) }
+		override fun injectExternalForce(rig: MemorySegment, ax: Float, ay: Float, ix: Float, iy: Float) { p2lInjectExternalForce?.invokeExact(rig, ax, ay, ix, iy) }
+		override fun simGrabBegin(rig: MemorySegment, x: Float, y: Float, radius: Float, compliance: Float, maxForce: Float): Int =
+			p2lSimGrabBegin?.let { it.invokeExact(rig, x, y, radius, compliance, maxForce) as Int } ?: 0
+		override fun simGrabMove(rig: MemorySegment, grabId: Int, x: Float, y: Float): Boolean =
+			p2lSimGrabMove?.let { (it.invokeExact(rig, grabId, x, y) as Byte).toInt() != 0 } ?: false
+		override fun simGrabEnd(rig: MemorySegment, grabId: Int): Boolean =
+			p2lSimGrabEnd?.let { (it.invokeExact(rig, grabId) as Byte).toInt() != 0 } ?: false
+		override fun simGrabTension(rig: MemorySegment, grabId: Int): Float =
+			p2lSimGrabTension?.let { it.invokeExact(rig, grabId) as Float } ?: 0f
+		override fun simColliders(rig: MemorySegment, out: MemorySegment, capacity: Int): Int =
+			p2lSimColliders?.let { it.invokeExact(rig, out, capacity) as Int } ?: 0
+		override fun hitAreaCount(rig: MemorySegment): Int = p2lHitAreaCount?.let { it.invokeExact(rig) as Int } ?: 0
+		override fun hitAreaId(rig: MemorySegment, index: Int): String? =
+			p2lHitAreaId?.let { (it.invokeExact(rig, index) as MemorySegment).readCStringOrNull() }
+		override fun hitAreaName(rig: MemorySegment, index: Int): String? =
+			p2lHitAreaName?.let { (it.invokeExact(rig, index) as MemorySegment).readCStringOrNull() }
+		override fun hitTestEx(rig: MemorySegment, x: Float, y: Float, flags: Int, hitArea: MemorySegment, mesh: MemorySegment, u: MemorySegment, v: MemorySegment, occluded: MemorySegment): Boolean =
+			p2lHitTestEx?.let { (it.invokeExact(rig, x, y, flags, hitArea, mesh, u, v, occluded) as Byte).toInt() != 0 } ?: false
+		override fun meshTouchPolicy(rig: MemorySegment, index: Int): Int =
+			p2lMeshTouchPolicy?.let { it.invokeExact(rig, index) as Int } ?: 0
+		override fun meshBounds(rig: MemorySegment, index: Int, minX: MemorySegment, minY: MemorySegment, maxX: MemorySegment, maxY: MemorySegment): Boolean =
+			p2lMeshBounds?.let { (it.invokeExact(rig, index, minX, minY, maxX, maxY) as Byte).toInt() != 0 } ?: false
+		override fun occupiedRects(rig: MemorySegment, out: MemorySegment, capacity: Int, maxRects: Int): Int =
+			p2lOccupiedRects?.let { it.invokeExact(rig, out, capacity, maxRects) as Int } ?: 0
+		override fun graphInputCount(rig: MemorySegment): Int = p2lGraphInputCount?.let { it.invokeExact(rig) as Int } ?: 0
+		override fun graphInputName(rig: MemorySegment, index: Int): String? =
+			p2lGraphInputName?.let { (it.invokeExact(rig, index) as MemorySegment).readCStringOrNull() }
+		override fun graphInputIndex(rig: MemorySegment, name: MemorySegment): Int =
+			p2lGraphInputIndex?.let { it.invokeExact(rig, name) as Int } ?: -1
+		override fun graphSetInput(rig: MemorySegment, index: Int, value: Float): Boolean =
+			p2lGraphSetInput?.let { (it.invokeExact(rig, index, value) as Byte).toInt() != 0 } ?: false
+		override fun graphInput(rig: MemorySegment, index: Int): Float =
+			p2lGraphInput?.let { it.invokeExact(rig, index) as Float } ?: 0f
+		override fun stateMachineCount(rig: MemorySegment): Int = p2lStateMachineCount?.let { it.invokeExact(rig) as Int } ?: 0
+		override fun stateMachineId(rig: MemorySegment, index: Int): String? =
+			p2lStateMachineId?.let { (it.invokeExact(rig, index) as MemorySegment).readCStringOrNull() }
+		override fun stateMachineState(rig: MemorySegment, index: Int): Int =
+			p2lStateMachineState?.let { it.invokeExact(rig, index) as Int } ?: -1
+		override fun stateMachineStateId(rig: MemorySegment, sm: Int, state: Int): String? =
+			p2lStateMachineStateId?.let { (it.invokeExact(rig, sm, state) as MemorySegment).readCStringOrNull() }
+		override fun surfaceCount(rig: MemorySegment): Int = p2lSurfaceCount?.let { it.invokeExact(rig) as Int } ?: 0
+		override fun surfaceId(rig: MemorySegment, index: Int): String? =
+			p2lSurfaceId?.let { (it.invokeExact(rig, index) as MemorySegment).readCStringOrNull() }
+		override fun surfaceMesh(rig: MemorySegment, index: Int): Int =
+			p2lSurfaceMesh?.let { it.invokeExact(rig, index) as Int } ?: -1
+		override fun surfaceScreenToUv(rig: MemorySegment, index: Int, x: Float, y: Float, hitFlags: Int, u: MemorySegment, v: MemorySegment): Boolean =
+			p2lSurfaceScreenToUv?.let { (it.invokeExact(rig, index, x, y, hitFlags, u, v) as Byte).toInt() != 0 } ?: false
+		override fun frameTelemetry(rig: MemorySegment, settled: MemorySegment, nextWakeupMs: MemorySegment, minX: MemorySegment, minY: MemorySegment, maxX: MemorySegment, maxY: MemorySegment): Boolean =
+			p2lFrameTelemetry?.let { (it.invokeExact(rig, settled, nextWakeupMs, minX, minY, maxX, maxY) as Byte).toInt() != 0 } ?: false
 	}
 
 	private class InstanceBindings(private val lookup: SymbolLookup) : Bindings {
@@ -383,6 +494,35 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		private val p2lRenderTexture = optional("p2l_render_texture", FunctionDescriptor.of(BYTE, ADDRESS, INT, ADDRESS, INT, INT))
 		private val p2lTextureCount = optional("p2l_texture_count", FunctionDescriptor.of(INT, ADDRESS), critical = true)
 		private val p2lTexturePng = optional("p2l_texture_png", FunctionDescriptor.of(ADDRESS, ADDRESS, INT, ADDRESS, ADDRESS, ADDRESS), critical = true)
+		private val p2lPhysicsWind = optional("p2l_physics_wind", FunctionDescriptor.ofVoid(ADDRESS, FLOAT, FLOAT), critical = true)
+		private val p2lSimWind = optional("p2l_sim_wind", FunctionDescriptor.ofVoid(ADDRESS, FLOAT, FLOAT), critical = true)
+		private val p2lInjectExternalForce = optional("p2l_inject_external_force", FunctionDescriptor.ofVoid(ADDRESS, FLOAT, FLOAT, FLOAT, FLOAT), critical = true)
+		private val p2lSimGrabBegin = optional("p2l_sim_grab_begin", FunctionDescriptor.of(INT, ADDRESS, FLOAT, FLOAT, FLOAT, FLOAT, FLOAT))
+		private val p2lSimGrabMove = optional("p2l_sim_grab_move", FunctionDescriptor.of(BYTE, ADDRESS, INT, FLOAT, FLOAT), critical = true)
+		private val p2lSimGrabEnd = optional("p2l_sim_grab_end", FunctionDescriptor.of(BYTE, ADDRESS, INT), critical = true)
+		private val p2lSimGrabTension = optional("p2l_sim_grab_tension", FunctionDescriptor.of(FLOAT, ADDRESS, INT), critical = true)
+		private val p2lSimColliders = optional("p2l_sim_colliders", FunctionDescriptor.of(INT, ADDRESS, ADDRESS, INT), critical = true)
+		private val p2lHitAreaCount = optional("p2l_hit_area_count", FunctionDescriptor.of(INT, ADDRESS), critical = true)
+		private val p2lHitAreaId = optional("p2l_hit_area_id", FunctionDescriptor.of(ADDRESS, ADDRESS, INT), critical = true)
+		private val p2lHitAreaName = optional("p2l_hit_area_name", FunctionDescriptor.of(ADDRESS, ADDRESS, INT), critical = true)
+		private val p2lHitTestEx = optional("p2l_hit_test_ex", FunctionDescriptor.of(BYTE, ADDRESS, FLOAT, FLOAT, INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS))
+		private val p2lMeshTouchPolicy = optional("p2l_mesh_touch_policy", FunctionDescriptor.of(INT, ADDRESS, INT), critical = true)
+		private val p2lMeshBounds = optional("p2l_mesh_bounds", FunctionDescriptor.of(BYTE, ADDRESS, INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS), critical = true)
+		private val p2lOccupiedRects = optional("p2l_occupied_rects", FunctionDescriptor.of(INT, ADDRESS, ADDRESS, INT, INT))
+		private val p2lGraphInputCount = optional("p2l_graph_input_count", FunctionDescriptor.of(INT, ADDRESS), critical = true)
+		private val p2lGraphInputName = optional("p2l_graph_input_name", FunctionDescriptor.of(ADDRESS, ADDRESS, INT), critical = true)
+		private val p2lGraphInputIndex = optional("p2l_graph_input_index", FunctionDescriptor.of(INT, ADDRESS, ADDRESS))
+		private val p2lGraphSetInput = optional("p2l_graph_set_input", FunctionDescriptor.of(BYTE, ADDRESS, INT, FLOAT), critical = true)
+		private val p2lGraphInput = optional("p2l_graph_input", FunctionDescriptor.of(FLOAT, ADDRESS, INT), critical = true)
+		private val p2lStateMachineCount = optional("p2l_state_machine_count", FunctionDescriptor.of(INT, ADDRESS), critical = true)
+		private val p2lStateMachineId = optional("p2l_state_machine_id", FunctionDescriptor.of(ADDRESS, ADDRESS, INT), critical = true)
+		private val p2lStateMachineState = optional("p2l_state_machine_state", FunctionDescriptor.of(INT, ADDRESS, INT), critical = true)
+		private val p2lStateMachineStateId = optional("p2l_state_machine_state_id", FunctionDescriptor.of(ADDRESS, ADDRESS, INT, INT), critical = true)
+		private val p2lSurfaceCount = optional("p2l_surface_count", FunctionDescriptor.of(INT, ADDRESS), critical = true)
+		private val p2lSurfaceId = optional("p2l_surface_id", FunctionDescriptor.of(ADDRESS, ADDRESS, INT), critical = true)
+		private val p2lSurfaceMesh = optional("p2l_surface_mesh", FunctionDescriptor.of(INT, ADDRESS, INT), critical = true)
+		private val p2lSurfaceScreenToUv = optional("p2l_surface_screen_to_uv", FunctionDescriptor.of(BYTE, ADDRESS, INT, FLOAT, FLOAT, INT, ADDRESS, ADDRESS))
+		private val p2lFrameTelemetry = optional("p2l_frame_telemetry", FunctionDescriptor.of(BYTE, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS), critical = true)
 
 		override fun rigLoad(bytes: MemorySegment, len: Long, error: MemorySegment, errorCapacity: Long): MemorySegment =
 			p2lRigLoad.invokeExact(bytes, len, error, errorCapacity) as MemorySegment
@@ -481,6 +621,57 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		override fun textureCount(rig: MemorySegment): Int = p2lTextureCount?.let { it.invokeExact(rig) as Int } ?: 0
 		override fun texturePng(rig: MemorySegment, index: Int, len: MemorySegment, width: MemorySegment, height: MemorySegment): MemorySegment =
 			p2lTexturePng?.let { it.invokeExact(rig, index, len, width, height) as MemorySegment } ?: MemorySegment.NULL
+		override fun physicsWind(rig: MemorySegment, x: Float, y: Float) { p2lPhysicsWind?.invokeExact(rig, x, y) }
+		override fun simWind(rig: MemorySegment, x: Float, y: Float) { p2lSimWind?.invokeExact(rig, x, y) }
+		override fun injectExternalForce(rig: MemorySegment, ax: Float, ay: Float, ix: Float, iy: Float) { p2lInjectExternalForce?.invokeExact(rig, ax, ay, ix, iy) }
+		override fun simGrabBegin(rig: MemorySegment, x: Float, y: Float, radius: Float, compliance: Float, maxForce: Float): Int =
+			p2lSimGrabBegin?.let { it.invokeExact(rig, x, y, radius, compliance, maxForce) as Int } ?: 0
+		override fun simGrabMove(rig: MemorySegment, grabId: Int, x: Float, y: Float): Boolean =
+			p2lSimGrabMove?.let { (it.invokeExact(rig, grabId, x, y) as Byte).toInt() != 0 } ?: false
+		override fun simGrabEnd(rig: MemorySegment, grabId: Int): Boolean =
+			p2lSimGrabEnd?.let { (it.invokeExact(rig, grabId) as Byte).toInt() != 0 } ?: false
+		override fun simGrabTension(rig: MemorySegment, grabId: Int): Float =
+			p2lSimGrabTension?.let { it.invokeExact(rig, grabId) as Float } ?: 0f
+		override fun simColliders(rig: MemorySegment, out: MemorySegment, capacity: Int): Int =
+			p2lSimColliders?.let { it.invokeExact(rig, out, capacity) as Int } ?: 0
+		override fun hitAreaCount(rig: MemorySegment): Int = p2lHitAreaCount?.let { it.invokeExact(rig) as Int } ?: 0
+		override fun hitAreaId(rig: MemorySegment, index: Int): String? =
+			p2lHitAreaId?.let { (it.invokeExact(rig, index) as MemorySegment).readCStringOrNull() }
+		override fun hitAreaName(rig: MemorySegment, index: Int): String? =
+			p2lHitAreaName?.let { (it.invokeExact(rig, index) as MemorySegment).readCStringOrNull() }
+		override fun hitTestEx(rig: MemorySegment, x: Float, y: Float, flags: Int, hitArea: MemorySegment, mesh: MemorySegment, u: MemorySegment, v: MemorySegment, occluded: MemorySegment): Boolean =
+			p2lHitTestEx?.let { (it.invokeExact(rig, x, y, flags, hitArea, mesh, u, v, occluded) as Byte).toInt() != 0 } ?: false
+		override fun meshTouchPolicy(rig: MemorySegment, index: Int): Int =
+			p2lMeshTouchPolicy?.let { it.invokeExact(rig, index) as Int } ?: 0
+		override fun meshBounds(rig: MemorySegment, index: Int, minX: MemorySegment, minY: MemorySegment, maxX: MemorySegment, maxY: MemorySegment): Boolean =
+			p2lMeshBounds?.let { (it.invokeExact(rig, index, minX, minY, maxX, maxY) as Byte).toInt() != 0 } ?: false
+		override fun occupiedRects(rig: MemorySegment, out: MemorySegment, capacity: Int, maxRects: Int): Int =
+			p2lOccupiedRects?.let { it.invokeExact(rig, out, capacity, maxRects) as Int } ?: 0
+		override fun graphInputCount(rig: MemorySegment): Int = p2lGraphInputCount?.let { it.invokeExact(rig) as Int } ?: 0
+		override fun graphInputName(rig: MemorySegment, index: Int): String? =
+			p2lGraphInputName?.let { (it.invokeExact(rig, index) as MemorySegment).readCStringOrNull() }
+		override fun graphInputIndex(rig: MemorySegment, name: MemorySegment): Int =
+			p2lGraphInputIndex?.let { it.invokeExact(rig, name) as Int } ?: -1
+		override fun graphSetInput(rig: MemorySegment, index: Int, value: Float): Boolean =
+			p2lGraphSetInput?.let { (it.invokeExact(rig, index, value) as Byte).toInt() != 0 } ?: false
+		override fun graphInput(rig: MemorySegment, index: Int): Float =
+			p2lGraphInput?.let { it.invokeExact(rig, index) as Float } ?: 0f
+		override fun stateMachineCount(rig: MemorySegment): Int = p2lStateMachineCount?.let { it.invokeExact(rig) as Int } ?: 0
+		override fun stateMachineId(rig: MemorySegment, index: Int): String? =
+			p2lStateMachineId?.let { (it.invokeExact(rig, index) as MemorySegment).readCStringOrNull() }
+		override fun stateMachineState(rig: MemorySegment, index: Int): Int =
+			p2lStateMachineState?.let { it.invokeExact(rig, index) as Int } ?: -1
+		override fun stateMachineStateId(rig: MemorySegment, sm: Int, state: Int): String? =
+			p2lStateMachineStateId?.let { (it.invokeExact(rig, sm, state) as MemorySegment).readCStringOrNull() }
+		override fun surfaceCount(rig: MemorySegment): Int = p2lSurfaceCount?.let { it.invokeExact(rig) as Int } ?: 0
+		override fun surfaceId(rig: MemorySegment, index: Int): String? =
+			p2lSurfaceId?.let { (it.invokeExact(rig, index) as MemorySegment).readCStringOrNull() }
+		override fun surfaceMesh(rig: MemorySegment, index: Int): Int =
+			p2lSurfaceMesh?.let { it.invokeExact(rig, index) as Int } ?: -1
+		override fun surfaceScreenToUv(rig: MemorySegment, index: Int, x: Float, y: Float, hitFlags: Int, u: MemorySegment, v: MemorySegment): Boolean =
+			p2lSurfaceScreenToUv?.let { (it.invokeExact(rig, index, x, y, hitFlags, u, v) as Byte).toInt() != 0 } ?: false
+		override fun frameTelemetry(rig: MemorySegment, settled: MemorySegment, nextWakeupMs: MemorySegment, minX: MemorySegment, minY: MemorySegment, maxX: MemorySegment, maxY: MemorySegment): Boolean =
+			p2lFrameTelemetry?.let { (it.invokeExact(rig, settled, nextWakeupMs, minX, minY, maxX, maxY) as Byte).toInt() != 0 } ?: false
 	}
 
 	/** The library's build version, `major.minor.patch`. */
@@ -671,6 +862,118 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 
 		public fun resetPhysics(): Unit = native.physicsReset(h())
 		public fun stabilizePhysics(): Unit = native.physicsStabilize(h())
+		public fun physicsWind(x: Float, y: Float): Unit = native.physicsWind(h(), x, y)
+		public fun simWind(x: Float, y: Float): Unit = native.simWind(h(), x, y)
+		public fun injectExternalForce(accelX: Float, accelY: Float, impulseX: Float = 0f, impulseY: Float = 0f): Unit =
+			native.injectExternalForce(h(), accelX, accelY, impulseX, impulseY)
+
+		public fun simGrabBegin(x: Float, y: Float, radius: Float, compliance: Float = 0.00018f, maxForce: Float = 12000f): Int =
+			native.simGrabBegin(h(), x, y, radius, compliance, maxForce)
+		public fun simGrabMove(grabId: Int, x: Float, y: Float): Boolean = native.simGrabMove(h(), grabId, x, y)
+		public fun simGrabEnd(grabId: Int): Boolean = native.simGrabEnd(h(), grabId)
+		public fun simGrabTension(grabId: Int): Float = native.simGrabTension(h(), grabId)
+
+		public fun simColliders(maxCount: Int = 64): FloatArray = Arena.ofConfined().use { arena ->
+			val buf = arena.allocate(FLOAT, maxCount.toLong() * 6L)
+			val n = native.simColliders(h(), buf, maxCount).coerceIn(0, maxCount)
+			if (n == 0) FloatArray(0) else buf.asSlice(0L, n.toLong() * 24L).toArray(FLOAT)
+		}
+
+		public fun renderTexture(page: Int, rgba: ByteArray, width: Int, height: Int): Boolean = Arena.ofConfined().use { arena ->
+			val buf = arena.allocateFrom(BYTE, *rgba)
+			native.renderTexture(h(), page, buf, width, height)
+		}
+
+		public fun hitTestEx(x: Float, y: Float, flags: Int = HIT_ALPHA_MASK or HIT_OCCLUDERS): HitResult = Arena.ofConfined().use { arena ->
+			val area = arena.allocate(INT)
+			val mesh = arena.allocate(INT)
+			val u = arena.allocate(FLOAT)
+			val v = arena.allocate(FLOAT)
+			val occ = arena.allocate(BYTE)
+			val ok = native.hitTestEx(h(), x, y, flags, area, mesh, u, v, occ)
+			val areaIdx = area.get(INT, 0L)
+			val meshIdx = mesh.get(INT, 0L)
+			val occFlag = occ.get(BYTE, 0L).toInt() != 0
+			HitResult(
+				hit = ok,
+				hitAreaIndex = areaIdx,
+				hitAreaId = if (areaIdx >= 0) native.hitAreaId(h(), areaIdx) else null,
+				hitAreaName = if (areaIdx >= 0) native.hitAreaName(h(), areaIdx) else null,
+				meshIndex = meshIdx,
+				meshId = if (meshIdx in meshIds.indices) meshIds[meshIdx] else null,
+				u = u.get(FLOAT, 0L),
+				v = v.get(FLOAT, 0L),
+				occluded = occFlag,
+				touchPolicy = if (meshIdx >= 0) native.meshTouchPolicy(h(), meshIdx) else TOUCH_PASSTHROUGH,
+			)
+		}
+
+		public fun meshBounds(index: Int): FloatArray? = Arena.ofConfined().use { arena ->
+			val x0 = arena.allocate(FLOAT)
+			val y0 = arena.allocate(FLOAT)
+			val x1 = arena.allocate(FLOAT)
+			val y1 = arena.allocate(FLOAT)
+			if (!native.meshBounds(h(), index, x0, y0, x1, y1)) return null
+			floatArrayOf(x0.get(FLOAT, 0L), y0.get(FLOAT, 0L), x1.get(FLOAT, 0L), y1.get(FLOAT, 0L))
+		}
+
+		public fun occupiedRects(maxRects: Int = 12): FloatArray = Arena.ofConfined().use { arena ->
+			val cap = maxRects.coerceIn(1, 64)
+			val buf = arena.allocate(FLOAT, cap.toLong() * 4L)
+			val n = native.occupiedRects(h(), buf, cap, cap).coerceIn(0, cap)
+			if (n == 0) FloatArray(0) else buf.asSlice(0L, n.toLong() * 16L).toArray(FLOAT)
+		}
+
+		public val graphInputNames: List<String> get() {
+			val count = native.graphInputCount(h())
+			return List(count) { i -> native.graphInputName(h(), i) ?: "in$i" }
+		}
+
+		public fun graphInputIndex(name: String): Int = Arena.ofConfined().use { arena ->
+			native.graphInputIndex(h(), arena.allocateFrom(name))
+		}
+
+		public fun graphSetInput(index: Int, value: Float): Boolean = native.graphSetInput(h(), index, value)
+		public fun graphInput(index: Int): Float = native.graphInput(h(), index)
+
+		public fun stateMachineStates(): Map<String, String> {
+			val count = native.stateMachineCount(h())
+			if (count <= 0) return emptyMap()
+			val out = LinkedHashMap<String, String>(count)
+			for (i in 0 until count) {
+				val smId = native.stateMachineId(h(), i) ?: continue
+				val stIdx = native.stateMachineState(h(), i)
+				val stId = if (stIdx >= 0) native.stateMachineStateId(h(), i, stIdx) ?: "#$stIdx" else ""
+				out[smId] = stId
+			}
+			return out
+		}
+
+		public val surfaceCount: Int get() = native.surfaceCount(h())
+		public fun surfaceId(index: Int): String? = native.surfaceId(h(), index)
+		public fun surfaceMesh(index: Int): Int = native.surfaceMesh(h(), index)
+
+		public fun surfaceScreenToUv(index: Int, x: Float, y: Float, flags: Int = HIT_ALPHA_MASK or HIT_OCCLUDERS): Pair<Float, Float>? =
+			Arena.ofConfined().use { arena ->
+				val u = arena.allocate(FLOAT)
+				val v = arena.allocate(FLOAT)
+				if (!native.surfaceScreenToUv(h(), index, x, y, flags, u, v)) return null
+				u.get(FLOAT, 0L) to v.get(FLOAT, 0L)
+			}
+
+		public fun frameTelemetry(): Telemetry = Arena.ofConfined().use { arena ->
+			val settled = arena.allocate(BYTE)
+			val wakeup = arena.allocate(INT)
+			val x0 = arena.allocate(FLOAT)
+			val y0 = arena.allocate(FLOAT)
+			val x1 = arena.allocate(FLOAT)
+			val y1 = arena.allocate(FLOAT)
+			if (!native.frameTelemetry(h(), settled, wakeup, x0, y0, x1, y1)) return Telemetry(true, -1L)
+			Telemetry(
+				settled = settled.get(BYTE, 0L).toInt() != 0,
+				nextWakeupMs = wakeup.get(INT, 0L).toLong() and 0xFFFFFFFFL,
+			)
+		}
 
 		public fun lookAt(x: Float, y: Float): Unit = native.lookAt(h(), x, y)
 		public fun lipSync(level: Float): Unit = native.lipSync(h(), level)
@@ -981,6 +1284,21 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		public val masks: IntArray,
 	)
 
+	public data class HitResult(
+		val hit: Boolean,
+		val hitAreaIndex: Int,
+		val hitAreaId: String?,
+		val hitAreaName: String?,
+		val meshIndex: Int,
+		val meshId: String?,
+		val u: Float,
+		val v: Float,
+		val occluded: Boolean,
+		val touchPolicy: Int,
+	)
+
+	public data class Telemetry(val settled: Boolean, val nextWakeupMs: Long)
+
 	public companion object {
 		private val threadScratch = ThreadLocal.withInitial(::ThreadScratch)
 		private val ADDRESS = ValueLayout.ADDRESS
@@ -1002,7 +1320,15 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		public const val STAGE_POSES: Int = 8
 		public const val STAGE_PHYSICS: Int = 16
 		public const val STAGE_SIM: Int = 32
-		public const val STAGE_ALL: Int = 63
+		public const val STAGE_GRAPH: Int = 64
+		public const val STAGE_ALL: Int = 127
+
+		public const val HIT_ALPHA_MASK: Int = 1
+		public const val HIT_OCCLUDERS: Int = 2
+
+		public const val TOUCH_PASSTHROUGH: Int = 0
+		public const val TOUCH_INTERACTIVE: Int = 1
+		public const val TOUCH_OCCLUDER: Int = 2
 
 		public const val BLINK: Int = 1
 		public const val BREATH: Int = 2

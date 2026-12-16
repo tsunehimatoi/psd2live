@@ -125,7 +125,7 @@ internal fun reconcileDockModules(
 
 /** Repair the exact root-level split produced by the old module-ID auto-placement bug. */
 internal fun repairLegacyCanvasDocking(saved: DockNode): DockNode {
-    val withPanels = ensureInteriorDockTab(ensureSimulationDockTab(ensureAnimationEditorDockTab(ensureSkeletonDockTab(ensureMeshDockTab(saved)))))
+    val withPanels = ensureLogicGraphDockTab(ensureInteriorDockTab(ensureSimulationDockTab(ensureAnimationEditorDockTab(ensureSkeletonDockTab(ensureMeshDockTab(saved))))))
     val upgraded = ensureShadowDockTab(withPanels)
     val defaultShape = defaultDockLayout()
     fun sameDefaultShape(node: DockNode, expected: DockNode): Boolean =
@@ -216,10 +216,22 @@ internal fun ensureSimulationDockTab(root: DockNode): DockNode {
     }
 }
 
+/** Insert the logic graph tab beside the animation editor/log if an older saved layout is missing it. */
+internal fun ensureLogicGraphDockTab(root: DockNode): DockNode {
+    if (root.allModules().contains("logicGraph")) return root
+    val host = root.containing("animationEditor") ?: root.containing("log") ?: return root
+    return root.update(host.id) { node ->
+        val modules = node.modules.toMutableList()
+        val after = modules.indexOf("animationEditor").takeIf { it >= 0 } ?: modules.indexOf("log")
+        modules.add((after + 1).coerceIn(0, modules.size), "logicGraph")
+        node.copy(modules = modules)
+    }
+}
+
 internal fun defaultDockLayout(canvas: String = PRIMARY_CANVAS_ID): DockNode {
     val canvasAndLog = DockNode(horizontal = false, ratio = .72f,
         first = DockNode(modules = listOf(canvas)),
-        second = DockNode(modules = listOf("log", "animationEditor")))
+        second = DockNode(modules = listOf("log", "animationEditor", "logicGraph")))
     val workspace = DockNode(ratio = .28f, first = DockNode(modules = listOf("hierarchy", "skeleton")), second = canvasAndLog)
     return DockNode(ratio = .60f, first = workspace,
         second = DockNode(horizontal = false, ratio = .32f,
@@ -250,26 +262,26 @@ internal fun presetDockLayout(workspace: EditorWorkspace): DockNode {
     val layout = when (preset) {
         WorkspacePreset.EDIT, WorkspacePreset.BLANK -> defaultDockLayout(names[0])
         WorkspacePreset.MESH -> row(.22f, leaf("hierarchy", "layers", "skeleton"),
-            row(.72f, column(.78f, leaf(names[0]), leaf("log", "animationEditor")),
+            row(.72f, column(.78f, leaf(names[0]), leaf("log", "animationEditor", "logicGraph")),
                 column(.55f, leaf("mesh", "tools"), leaf("inspector", "parameters", "settings", "animation", "physics", "simulation", "interior"))))
         WorkspacePreset.RIG -> row(.20f, leaf("hierarchy", "skeleton"),
-            row(.75f, column(.76f, row(.5f, leaf(names[0]), leaf(names[1])), leaf("log", "animationEditor")),
+            row(.75f, column(.76f, row(.5f, leaf(names[0]), leaf(names[1])), leaf("log", "animationEditor", "logicGraph")),
                 column(.45f, leaf("parameters"), leaf("inspector", "tools", "mesh", "layers", "settings", "animation", "physics", "simulation", "interior"))))
         WorkspacePreset.ANIMATION -> row(.78f,
             column(.62f, row(.26f, leaf("animation", "physics", "simulation", "interior", "hierarchy", "skeleton"), leaf(names[0])),
-                leaf("animationEditor", "log")),
+                leaf("animationEditor", "logicGraph", "log")),
             leaf("parameters", "settings", "layers", "tools", "mesh", "inspector"))
         WorkspacePreset.PREVIEW -> row(.16f, leaf("hierarchy", "skeleton"),
-            row(.78f, column(.80f, leaf(names[0]), leaf("log", "animationEditor")),
+            row(.78f, column(.80f, leaf(names[0]), leaf("log", "animationEditor", "logicGraph")),
                 column(.50f, leaf("animation", "physics", "simulation", "interior", "settings", "layers", "tools", "mesh", "inspector"), leaf("parameters"))))
-        WorkspacePreset.PHYSICS -> row(.5f, column(.82f, leaf(names[0]), leaf("log", "animationEditor")),
+        WorkspacePreset.PHYSICS -> row(.5f, column(.82f, leaf(names[0]), leaf("log", "animationEditor", "logicGraph")),
             row(.5f, leaf("parameters", "hierarchy", "skeleton"),
                 leaf("physics", "simulation", "interior", "animation", "settings", "layers", "tools", "mesh", "inspector")))
         WorkspacePreset.TEXTURE -> row(.40f, leaf("atlas", "hierarchy", "skeleton"),
-            row(.64f, column(.80f, leaf(names[0]), leaf("log", "animationEditor")),
+            row(.64f, column(.80f, leaf(names[0]), leaf("log", "animationEditor", "logicGraph")),
                 column(.60f, leaf("texture"), leaf("layers", "inspector", "tools", "mesh", "parameters", "settings", "animation", "physics", "simulation", "interior"))))
         WorkspacePreset.LAYOUT -> row(.24f, leaf("materials"),
-            row(.70f, column(.82f, leaf(names[0]), leaf("log", "animationEditor")),
+            row(.70f, column(.82f, leaf(names[0]), leaf("log", "animationEditor", "logicGraph")),
                 column(.45f, leaf("hierarchy", "skeleton"), leaf("layers", "inspector", "tools", "mesh", "parameters", "settings", "animation", "physics", "simulation", "interior"))))
         WorkspacePreset.HISTORY -> row(.5f, leaf("history"), defaultDockLayout(names[0]))
     }
@@ -291,7 +303,6 @@ internal fun pageDockLayout(page: AppPage): DockNode = when (page) {
     AppPage.START -> row(.68f, leaf(START_MAIN), leaf(START_DETAILS))
     AppPage.PSD_GUIDE -> row(.66f, leaf(PSD_GUIDE_CONTENT), leaf(PSD_GUIDE_CONTROLS))
     AppPage.TEXTURE_ENHANCE -> leaf(TEXTURE_ENHANCE_CONTENT)
-    AppPage.LOGIC_GRAPH -> leaf(LOGIC_GRAPH_CONTENT)
 }
 
 /**

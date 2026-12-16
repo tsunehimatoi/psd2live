@@ -139,6 +139,12 @@ internal fun DrawScope.drawToolIcon(
         CanvasTool.WEIGHT_PAINT -> pen.weightPaint()
         CanvasTool.WEIGHT_GRADIENT -> pen.weightGradient()
         CanvasTool.SIM_OBSTACLE -> pen.simObstacle()
+        CanvasTool.SIM_COLLISION_PAINT -> {
+            // Collision contour with directional keep-out arrow (18-unit pen grid)
+            pen.ring(8.5f, 9f, 5.2f)
+            pen.line(4.5f, 9f, 13.5f, 9f, width = 1.6f)
+            pen.chevron(13.8f, 9f, 1f, 0f, 2.8f)
+        }
         CanvasTool.SIM_TEXTURE_DIRECTION -> pen.simTextureDirection()
         CanvasTool.PAINT_BRUSH -> pen.paintBrush()
         CanvasTool.PAINT_PENCIL -> pen.pencil()

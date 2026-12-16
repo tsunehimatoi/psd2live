@@ -288,6 +288,14 @@ private fun RailKeyLabel(keyLabel: String, keyCap: Boolean, selected: Boolean) {
  * not have to be opened mid-edit. A pinned toggle shows only while [content] has something for it to show; the View
  * menu carries every toggle and pins them. Nothing to show leaves the rail out.
  */
+/** Preview interactive display toggles anchored in the bottom-right view options rail. */
+internal class InteractiveOverlaysRail(
+	val showColliders: Boolean,
+	val onToggleColliders: () -> Unit,
+	val showBounds: Boolean,
+	val onToggleBounds: () -> Unit,
+)
+
 @Composable
 internal fun CanvasViewOptionsBar(
 	options: TabViewOptions,
@@ -299,6 +307,8 @@ internal fun CanvasViewOptionsBar(
 	onSkinWeightsChange: (Boolean) -> Unit = {},
 	/** The grid and guides' rows and settings: the edit canvas's; null leaves them out. */
 	aids: CanvasAidsRail? = null,
+	/** Preview interactive overlay toggles (colliders, touch & bounds) parked cleanly in the bottom-right rail. */
+	interactiveOverlays: InteractiveOverlaysRail? = null,
 	modifier: Modifier = Modifier,
 ) {
 	fun apply(updated: TabViewOptions) {
@@ -311,7 +321,7 @@ internal fun CanvasViewOptionsBar(
 	}
 	val display = CanvasRailEntry.entries.filter { it !in RAIL_FOCUS_AND_AIDS && shown(it) }
 	val focus = shown(CanvasRailEntry.SELECTED_ONLY)
-	if (display.isEmpty() && !focus && aids == null) return
+	if (display.isEmpty() && !focus && aids == null && interactiveOverlays == null) return
 	var aidsMenu by remember { mutableStateOf(false) }
 	// An open settings menu keeps the rail open under it.
 	CanvasOptionsRail(modifier.tutorialTarget(TutorialTargetId.VIEW_OPTIONS_BAR), pinned = aidsMenu) {
@@ -328,6 +338,21 @@ internal fun CanvasViewOptionsBar(
 			if (display.isNotEmpty()) RailDivider()
 			val toggle = canvasViewToggle(CanvasRailEntry.SELECTED_ONLY, options, skinWeights)
 			RailToggle(toggle.label, toggle.checked, toggle.icon) { apply(toggle.toggled()) }
+		}
+		if (interactiveOverlays != null) {
+			if (display.isNotEmpty() || focus) RailDivider()
+			RailToggle(
+				label = tr("preview.interactive.colliders"),
+				isChecked = interactiveOverlays.showColliders,
+				icon = { IconCollidersOverlay(it) },
+				onClick = interactiveOverlays.onToggleColliders,
+			)
+			RailToggle(
+				label = tr("preview.interactive.bounds"),
+				isChecked = interactiveOverlays.showBounds,
+				icon = { IconBoundsOverlay(it) },
+				onClick = interactiveOverlays.onToggleBounds,
+			)
 		}
 		if (aids != null) {
 			if (display.isNotEmpty() || focus) RailDivider()

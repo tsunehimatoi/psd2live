@@ -14,18 +14,30 @@ data class RigMeshCollider(
 	val meshId: String,
 	val friction: Float = 0.2f,
 	val margin: Float = 1.0f,
-	/** 0 = Exclude (full 2D solid), 1 = SideEnvelope (2.5D layered cloth-over-body), 2 = OneWayFloor. */
+	/** 0 = Exclude, 1 = SideEnvelope, 2 = OneWay barrier, 3 = Contain, 4 = ForceField cushion. */
 	val mode: Int = 0,
 	val extendTop: Float = 0f,
 	val extendBottom: Float = 0f,
 	val extendLeft: Float = 0f,
 	val extendRight: Float = 0f,
+	val stiffness: Float = 1f,
+	val restitution: Float = 0f,
+	val normalAngle: Float = 90f,
+	/** Optional list of simulation IDs this collider affects; empty affects all simulations. */
+	val simIds: List<String> = emptyList(),
+	/** Boundary edge indices marked as pass-through openings instead of solid walls. */
+	val openEdges: List<Int> = emptyList(),
+	/** When true, flips wall blocking normals inward (keeps particles inside while passing through openEdges). */
+	val inside: Boolean = false,
 ) {
 	init {
 		require(meshId.isNotBlank()) { "Mesh collider meshId must not be blank" }
 		require(friction.isFinite() && friction in 0f..1f) { "Mesh collider friction must be in 0..1" }
 		require(margin.isFinite() && margin >= 0f) { "Mesh collider margin must be >= 0" }
-		require(mode in 0..2) { "Mesh collider mode must be in 0..2" }
+		require(mode in 0..4) { "Mesh collider mode must be in 0..4" }
+		require(stiffness.isFinite() && stiffness in 0.05f..1f) { "Mesh collider stiffness must be in 0.05..1" }
+		require(restitution.isFinite() && restitution in 0f..1f) { "Mesh collider restitution must be in 0..1" }
+		require(normalAngle.isFinite()) { "Mesh collider normalAngle must be finite" }
 	}
 }
 
@@ -72,12 +84,39 @@ data class RigLogicMachine(
 	}
 }
 
-/** Authored dual-mode logic graph (C/GLSL expression script + state machines) persisted in [RigEditOverlay]. */
+/** One visual node in the Blender-style Logic Graph editor (persisted alongside compiled script). */
+data class RigLogicNode(
+	val id: String,
+	val kind: String,
+	val x: Float = 0f,
+	val y: Float = 0f,
+	val collapsed: Boolean = false,
+	val muted: Boolean = false,
+	val config: Map<String, String> = emptyMap(),
+	val defaults: Map<String, Float> = emptyMap(),
+) {
+	init {
+		require(id.isNotBlank()) { "Logic node id must not be blank" }
+		require(kind.isNotBlank()) { "Logic node kind must not be blank" }
+	}
+}
+
+/** One directed socket link between two visual logic nodes. */
+data class RigLogicLink(
+	val fromNode: String,
+	val fromSocket: String,
+	val toNode: String,
+	val toSocket: String,
+)
+
+/** Authored dual-mode logic graph (C/GLSL expression script + visual nodes + state machines) persisted in [RigEditOverlay]. */
 data class RigLogicGraphEdit(
 	val script: String = "",
 	val machines: List<RigLogicMachine> = emptyList(),
+	val nodes: List<RigLogicNode> = emptyList(),
+	val links: List<RigLogicLink> = emptyList(),
 ) {
-	val isEmpty: Boolean get() = script.isBlank() && machines.isEmpty()
+	val isEmpty: Boolean get() = script.isBlank() && machines.isEmpty() && nodes.isEmpty()
 }
 
 internal object RuntimeExtensionSpecs {
@@ -90,17 +129,29 @@ internal object RuntimeExtensionSpecs {
 		if (c.extendBottom != 0f) put("extendBottom", c.extendBottom)
 		if (c.extendLeft != 0f) put("extendLeft", c.extendLeft)
 		if (c.extendRight != 0f) put("extendRight", c.extendRight)
+		if (c.stiffness != 1f) put("stiffness", c.stiffness)
+		if (c.restitution != 0f) put("restitution", c.restitution)
+		if (c.normalAngle != 90f) put("normalAngle", c.normalAngle)
+		if (c.simIds.isNotEmpty()) putJsonArray("simIds") { c.simIds.forEach { add(it) } }
+		if (c.openEdges.isNotEmpty()) putJsonArray("openEdges") { c.openEdges.distinct().sorted().forEach { add(it) } }
+		if (c.inside) put("inside", true)
 	}
 
 	fun meshColliderFromJson(json: JsonObject): RigMeshCollider = RigMeshCollider(
 		meshId = json.getValue("meshId").jsonPrimitive.content,
 		friction = json["friction"]?.jsonPrimitive?.floatOrNull ?: 0.2f,
 		margin = json["margin"]?.jsonPrimitive?.floatOrNull ?: 1.0f,
-		mode = json["mode"]?.jsonPrimitive?.intOrNull?.coerceIn(0, 2) ?: 0,
+		mode = json["mode"]?.jsonPrimitive?.intOrNull?.coerceIn(0, 4) ?: 0,
 		extendTop = json["extendTop"]?.jsonPrimitive?.floatOrNull ?: 0f,
 		extendBottom = json["extendBottom"]?.jsonPrimitive?.floatOrNull ?: 0f,
 		extendLeft = json["extendLeft"]?.jsonPrimitive?.floatOrNull ?: 0f,
 		extendRight = json["extendRight"]?.jsonPrimitive?.floatOrNull ?: 0f,
+		stiffness = (json["stiffness"]?.jsonPrimitive?.floatOrNull ?: 1f).coerceIn(0.05f, 1f),
+		restitution = (json["restitution"]?.jsonPrimitive?.floatOrNull ?: 0f).coerceIn(0f, 1f),
+		normalAngle = json["normalAngle"]?.jsonPrimitive?.floatOrNull ?: 90f,
+		simIds = json["simIds"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty(),
+		openEdges = json["openEdges"]?.jsonArray?.mapNotNull { it.jsonPrimitive.intOrNull }.orEmpty(),
+		inside = json["inside"]?.jsonPrimitive?.booleanOrNull ?: false,
 	)
 
 	fun surfaceToJson(s: RigDynamicSurface): JsonObject = buildJsonObject {
@@ -151,6 +202,34 @@ internal object RuntimeExtensionSpecs {
 				}
 			}
 		}
+		if (g.nodes.isNotEmpty()) {
+			putJsonArray("nodes") {
+				for (n in g.nodes) {
+					add(buildJsonObject {
+						put("id", n.id)
+						put("kind", n.kind)
+						if (n.x != 0f) put("x", n.x)
+						if (n.y != 0f) put("y", n.y)
+						if (n.collapsed) put("collapsed", true)
+						if (n.muted) put("muted", true)
+						if (n.config.isNotEmpty()) putJsonObject("config") { n.config.forEach { (k, v) -> put(k, v) } }
+						if (n.defaults.isNotEmpty()) putJsonObject("defaults") { n.defaults.forEach { (k, v) -> put(k, v) } }
+					})
+				}
+			}
+		}
+		if (g.links.isNotEmpty()) {
+			putJsonArray("links") {
+				for (l in g.links) {
+					add(buildJsonObject {
+						put("fromNode", l.fromNode)
+						put("fromSocket", l.fromSocket)
+						put("toNode", l.toNode)
+						put("toSocket", l.toSocket)
+					})
+				}
+			}
+		}
 	}
 
 	fun logicGraphFromJson(json: JsonObject): RigLogicGraphEdit = RigLogicGraphEdit(
@@ -173,6 +252,28 @@ internal object RuntimeExtensionSpecs {
 						y = st["y"]?.jsonPrimitive?.floatOrNull ?: 0f,
 					)
 				},
+			)
+		}.orEmpty(),
+		nodes = json["nodes"]?.jsonArray?.map { nEl ->
+			val n = nEl.jsonObject
+			RigLogicNode(
+				id = n.getValue("id").jsonPrimitive.content,
+				kind = n.getValue("kind").jsonPrimitive.content,
+				x = n["x"]?.jsonPrimitive?.floatOrNull ?: 0f,
+				y = n["y"]?.jsonPrimitive?.floatOrNull ?: 0f,
+				collapsed = n["collapsed"]?.jsonPrimitive?.booleanOrNull ?: false,
+				muted = n["muted"]?.jsonPrimitive?.booleanOrNull ?: false,
+				config = n["config"]?.jsonObject?.mapValues { it.value.jsonPrimitive.contentOrNull.orEmpty() }.orEmpty(),
+				defaults = n["defaults"]?.jsonObject?.mapValues { it.value.jsonPrimitive.floatOrNull ?: 0f }.orEmpty(),
+			)
+		}.orEmpty(),
+		links = json["links"]?.jsonArray?.map { lEl ->
+			val l = lEl.jsonObject
+			RigLogicLink(
+				fromNode = l.getValue("fromNode").jsonPrimitive.content,
+				fromSocket = l.getValue("fromSocket").jsonPrimitive.content,
+				toNode = l.getValue("toNode").jsonPrimitive.content,
+				toSocket = l.getValue("toSocket").jsonPrimitive.content,
 			)
 		}.orEmpty(),
 	)

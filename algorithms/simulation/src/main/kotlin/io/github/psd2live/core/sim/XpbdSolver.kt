@@ -28,7 +28,8 @@ import kotlin.math.sqrt
 /**
  * A circle at [ax], [ay] of [radiusA], or a capsule from there to [bx], [by] whose radius runs to [radiusB], placed
  * in world space for one frame. [friction] 0..1 is the share of a touching particle's slide it takes away.
- * [mode]: `0` = solid 2D exclusion (swept CCD), `1` = 2.5D side-envelope (layered cloth over body), `2` = one-way floor.
+ * [mode]: `0` = solid 2D exclusion (swept CCD), `1` = 2.5D side-envelope (layered cloth over body),
+ * `2` = directional one-way barrier along [normalAngle], `3` = interior containment, `4` = soft cushion force field.
  */
 class PlacedCollider(
     val ax: Float,
@@ -39,16 +40,47 @@ class PlacedCollider(
     val radiusB: Float,
     val friction: Float,
     val mode: Int = MODE_EXCLUDE,
+    val stiffness: Float = 1f,
+    val restitution: Float = 0f,
+    val normalAngle: Float = 90f,
+    val openArcStart: Float = 0f,
+    val openArcSweep: Float = 0f,
+    val inside: Boolean = false,
 ) {
     fun lerp(to: PlacedCollider, t: Float): PlacedCollider {
         fun mix(a: Float, b: Float) = a + (b - a) * t
-        return PlacedCollider(mix(ax, to.ax), mix(ay, to.ay), mix(bx, to.bx), mix(by, to.by), to.radiusA, to.radiusB, to.friction, to.mode)
+        return PlacedCollider(
+            mix(ax, to.ax), mix(ay, to.ay), mix(bx, to.bx), mix(by, to.by),
+            to.radiusA, to.radiusB, to.friction, to.mode, to.stiffness, to.restitution, to.normalAngle,
+            to.openArcStart, to.openArcSweep, to.inside,
+        )
     }
 
     companion object {
         const val MODE_EXCLUDE = 0
         const val MODE_SIDE_ENVELOPE = 1
         const val MODE_ONE_WAY_FLOOR = 2
+        const val MODE_CONTAIN = 3
+        const val MODE_FORCE_FIELD = 4
+    }
+}
+
+/** A freehand polyline barrier wall placed in world space (Y-up) for one frame/substep. */
+class PlacedWall(
+    val points: FloatArray,
+    val openSegments: BooleanArray,
+    val twoSided: Boolean = false,
+    val flipNormal: Boolean = false,
+    val friction: Float = 0.2f,
+    val stiffness: Float = 1f,
+    val restitution: Float = 0f,
+) {
+    val segmentCount: Int get() = (points.size / 2 - 1).coerceAtLeast(0)
+
+    fun lerp(to: PlacedWall, t: Float): PlacedWall {
+        if (points.size != to.points.size) return to
+        val out = FloatArray(points.size) { k -> points[k] + (to.points[k] - points[k]) * t }
+        return PlacedWall(out, to.openSegments, to.twoSided, to.flipNormal, to.friction, to.stiffness, to.restitution)
     }
 }
 
@@ -99,11 +131,30 @@ class SimState(val count: Int) {
     var colliders: List<PlacedCollider> = emptyList()
     internal var lastColliders: List<PlacedCollider> = emptyList()
     internal var stepColliders: List<PlacedCollider> = emptyList()
+    var walls: List<PlacedWall> = emptyList()
+    internal var lastWalls: List<PlacedWall> = emptyList()
+    internal var stepWalls: List<PlacedWall> = emptyList()
     /**
      * Per-particle topological silhouette classification for 2.5D [PlacedCollider.MODE_SIDE_ENVELOPE]:
      * `-1` = left outer cloth silhouette edge, `+1` = right outer cloth silhouette edge, `0` = interior cloth.
      */
     val sideEdge = IntArray(count)
+    /**
+     * Optional artist-painted per-particle collision role:
+     * `0 = AUTO` (legacy), `1 = NONE` (free overlap/opening), `2 = SOLID`, `3 = DIRECTED (collDirX, collDirY)`.
+     */
+    val collKind = IntArray(count)
+    val collWeight = FloatArray(count) { 1f }
+    val collDirX = FloatArray(count)
+    val collDirY = FloatArray(count)
+    var hasPaintedCollision: Boolean = false
+
+    companion object {
+        const val COLL_AUTO = 0
+        const val COLL_NONE = 1
+        const val COLL_SOLID = 2
+        const val COLL_DIRECTED = 3
+    }
 
     /** Places every particle at [positions] at rest, with anchors and goals there too. */
     fun reset(positions: FloatArray) {
@@ -129,6 +180,7 @@ class SimState(val count: Int) {
         }
         lastFrameAngle = frameAngle
         lastColliders = colliders
+        lastWalls = walls
     }
 
     fun positions(): FloatArray = FloatArray(count * 2) { if (it % 2 == 0) x[it / 2] else y[it / 2] }
@@ -344,6 +396,7 @@ class XpbdSolver(
                 s.stepGoalY[i] = s.lastGoalY[i] + (s.goalY[i] - s.lastGoalY[i]) * t
             }
             s.stepColliders = s.colliders.mapIndexed { k, c -> s.lastColliders.getOrNull(k)?.lerp(c, t) ?: c }
+            s.stepWalls = s.walls.mapIndexed { k, w -> s.lastWalls.getOrNull(k)?.lerp(w, t) ?: w }
             val angle = s.lastFrameAngle + (s.frameAngle - s.lastFrameAngle) * t
             val reverse = sub % 2 == 0
             if (!hasHeldRest) {
@@ -366,7 +419,7 @@ class XpbdSolver(
             solveWelds(h, reverse)
             checkpoint()
             solveGoals(h, angle)
-            solveCollisions()
+            solveCollisions(angle)
             solveLongRange(reverse)
             // Goals and long-range limits pull particles after the edges are done: one more sweep the
             // other way puts the length back, which is what keeps hair from stretching under a hard drag.
@@ -623,9 +676,19 @@ class XpbdSolver(
      *   the combined horizontal envelope `[minLeft(y), maxRight(y)]` of all active side-envelope colliders.
      * - [PlacedCollider.MODE_ONE_WAY_FLOOR]: top-contour support shelf for particles descending from above.
      */
-    private fun solveCollisions() {
+    private fun inOpenArc(nx: Float, ny: Float, startDeg: Float, sweepDeg: Float): Boolean {
+        if (sweepDeg <= 0f) return false
+        if (sweepDeg >= 359.5f) return true
+        val deg = ((atan2(ny, nx) * (180.0 / kotlin.math.PI)).toFloat() % 360f + 360f) % 360f
+        val rel = ((deg - startDeg) % 360f + 360f) % 360f
+        return rel <= sweepDeg
+    }
+
+    private fun solveCollisions(frameAngle: Float) {
         val s = state
-        if (s.stepColliders.isEmpty()) return
+        if (s.stepColliders.isEmpty() && s.stepWalls.isEmpty()) return
+        val cosF = cos(frameAngle)
+        val sinF = sin(frameAngle)
         var hasSideEnvelope = false
         for (c in s.stepColliders) {
             if (c.mode == PlacedCollider.MODE_SIDE_ENVELOPE) {
@@ -635,15 +698,90 @@ class XpbdSolver(
         }
         for (i in 0 until n) {
             if (kinematic(i)) continue
+            val kind = s.collKind[i]
+            val pWeight = if (kind == SimState.COLL_AUTO) 1f else s.collWeight[i].coerceIn(0f, 1f)
+            if (kind == SimState.COLL_NONE || pWeight <= 1e-4f) continue
             val px0 = s.px[i]
             val py0 = s.py[i]
 
-            // 1. Unified multi-collider 2.5D SideEnvelope pass for left/right silhouette edges.
-            if (hasSideEnvelope && s.sideEdge[i] != 0) {
+            // ── Artist-painted DIRECTED keep-out edge (e.g. left/right skirt edge, slit edge, drape) ──
+            if (kind == SimState.COLL_DIRECTED) {
+                val rdx = s.collDirX[i]; val rdy = s.collDirY[i]
+                val nx = rdx * cosF - rdy * sinF
+                val ny = rdx * sinF + rdy * cosF
+                val nLen = sqrt(nx * nx + ny * ny)
+                if (nLen > 1e-5f) {
+                    val ux = nx / nLen; val uy = ny / nLen
+                    val tx = uy; val ty = -ux
+                    val u1 = s.x[i] * tx + s.y[i] * ty
+                    val v1 = s.x[i] * ux + s.y[i] * uy
+                    val u0 = px0 * tx + py0 * ty
+                    val v0 = px0 * ux + py0 * uy
+                    var maxV = Float.NEGATIVE_INFINITY
+                    var minV = Float.POSITIVE_INFINITY
+                    var maxFriction = 0f
+                    var maxStiff = 0f
+                    var maxRest = 0f
+                    var hitAny = false
+                    for (c in s.stepColliders) {
+                        if (inOpenArc(ux, uy, c.openArcStart, c.openArcSweep)) continue
+                        val rot = PlacedCollider(
+                            c.ax * tx + c.ay * ty, c.ax * ux + c.ay * uy,
+                            c.bx * tx + c.by * ty, c.bx * ux + c.by * uy,
+                            c.radiusA, c.radiusB, c.friction, c.mode, c.stiffness, c.restitution, 90f,
+                        )
+                        val topV = capsuleTopY(rot, u1) ?: continue
+                        val botV = capsuleBottomY(rot, u1) ?: topV
+                        if (topV > maxV) maxV = topV
+                        if (botV < minV) minV = botV
+                        if (c.friction > maxFriction) maxFriction = c.friction
+                        if (c.stiffness > maxStiff) maxStiff = c.stiffness
+                        if (c.restitution > maxRest) maxRest = c.restitution
+                        hitAny = true
+                    }
+                    for (w in s.stepWalls) {
+                        val segs = w.segmentCount
+                        for (k in 0 until segs) {
+                            if (k < w.openSegments.size && w.openSegments[k]) continue
+                            val ax = w.points[k * 2]; val ay = w.points[k * 2 + 1]
+                            val bx = w.points[(k + 1) * 2]; val by = w.points[(k + 1) * 2 + 1]
+                            val au = ax * tx + ay * ty; val av = ax * ux + ay * uy
+                            val bu = bx * tx + by * ty; val bv = bx * ux + by * uy
+                            if ((au <= u1 && bu >= u1) || (bu <= u1 && au >= u1)) {
+                                val du = bu - au
+                                val iv = if (abs(du) > 1e-6f) av + (u1 - au) * (bv - av) / du else maxOf(av, bv)
+                                if (iv > maxV) maxV = iv
+                                if (iv < minV) minV = iv
+                                if (w.friction > maxFriction) maxFriction = w.friction
+                                if (w.stiffness > maxStiff) maxStiff = w.stiffness
+                                if (w.restitution > maxRest) maxRest = w.restitution
+                                hitAny = true
+                            }
+                        }
+                    }
+                    if (hitAny && v1 < maxV) {
+                        val stiff = (maxStiff.coerceIn(0.05f, 1f) * pWeight).coerceIn(0.05f, 1f)
+                        val vn = v1 - v0
+                        val vNew = v1 + (maxV - v1) * stiff
+                        val uNew = if (maxFriction > 0f) u0 + (u1 - u0) * (1f - maxFriction) else u1
+                        s.x[i] = uNew * tx + vNew * ux
+                        s.y[i] = uNew * ty + vNew * uy
+                        if (maxRest > 0f && vn < 0f) {
+                            s.px[i] += ux * vn * maxRest
+                            s.py[i] += uy * vn * maxRest
+                        }
+                    }
+                }
+                continue
+            }
+
+            // 1. Legacy automatic 2.5D SideEnvelope pass (when particle has COLL_AUTO).
+            if (kind == SimState.COLL_AUTO && hasSideEnvelope && s.sideEdge[i] != 0) {
                 val py = s.y[i]
                 var envLeft = Float.POSITIVE_INFINITY
                 var envRight = Float.NEGATIVE_INFINITY
                 var maxFriction = 0f
+                var maxStiffness = 0f
                 var hitAny = false
                 for (c in s.stepColliders) {
                     if (c.mode != PlacedCollider.MODE_SIDE_ENVELOPE) continue
@@ -651,32 +789,112 @@ class XpbdSolver(
                     if (span.first < envLeft) envLeft = span.first
                     if (span.second > envRight) envRight = span.second
                     if (c.friction > maxFriction) maxFriction = c.friction
+                    if (c.stiffness > maxStiffness) maxStiffness = c.stiffness
                     hitAny = true
                 }
                 if (hitAny) {
+                    val stiff = maxStiffness.coerceIn(0.05f, 1f)
                     if (s.sideEdge[i] < 0) {
                         if (s.x[i] > envLeft) {
-                            s.x[i] = envLeft
+                            s.x[i] = s.x[i] + (envLeft - s.x[i]) * stiff
                             if (maxFriction > 0f) s.y[i] = py0 + (s.y[i] - py0) * (1f - maxFriction)
                         }
                     } else {
                         if (s.x[i] < envRight) {
-                            s.x[i] = envRight
+                            s.x[i] = s.x[i] + (envRight - s.x[i]) * stiff
                             if (maxFriction > 0f) s.y[i] = py0 + (s.y[i] - py0) * (1f - maxFriction)
                         }
                     }
                 }
             }
 
-            // 2. Per-collider Exclude (swept CCD) and OneWayFloor passes.
+            // 2. Per-collider Exclude / OneWay / Contain / ForceField passes (with painted weight & openArc/inside support).
             for (c in s.stepColliders) {
-                when (c.mode) {
+                val stiff = (c.stiffness.coerceIn(0.05f, 1f) * pWeight).coerceIn(0.05f, 1f)
+                val effectiveMode = when {
+                    c.inside -> PlacedCollider.MODE_CONTAIN
+                    kind == SimState.COLL_SOLID -> PlacedCollider.MODE_EXCLUDE
+                    else -> c.mode
+                }
+                when (effectiveMode) {
                     PlacedCollider.MODE_SIDE_ENVELOPE -> continue
                     PlacedCollider.MODE_ONE_WAY_FLOOR -> {
-                        val topY = capsuleTopY(c, s.x[i]) ?: continue
-                        if (py0 >= topY - 8f && s.y[i] < topY) {
-                            s.y[i] = topY
-                            if (c.friction > 0f) s.x[i] = px0 + (s.x[i] - px0) * (1f - c.friction)
+                        val rad = c.normalAngle * (kotlin.math.PI / 180.0)
+                        val nx = cos(rad).toFloat()
+                        val ny = sin(rad).toFloat()
+                        val tx = ny
+                        val ty = -nx
+                        val rot = if (abs(c.normalAngle - 90f) < 1e-3f) c else PlacedCollider(
+                            c.ax * tx + c.ay * ty, c.ax * nx + c.ay * ny,
+                            c.bx * tx + c.by * ty, c.bx * nx + c.by * ny,
+                            c.radiusA, c.radiusB, c.friction, c.mode, c.stiffness, c.restitution, 90f,
+                        )
+                        val u0 = px0 * tx + py0 * ty
+                        val v0 = px0 * nx + py0 * ny
+                        val u1 = s.x[i] * tx + s.y[i] * ty
+                        val v1 = s.x[i] * nx + s.y[i] * ny
+                        val topV = capsuleTopY(rot, u1) ?: continue
+                        if (v0 >= topV - 8f && v1 < topV) {
+                            val vn = v1 - v0
+                            val vNew = v1 + (topV - v1) * stiff
+                            val uNew = if (c.friction > 0f) u0 + (u1 - u0) * (1f - c.friction) else u1
+                            s.x[i] = uNew * tx + vNew * nx
+                            s.y[i] = uNew * ty + vNew * ny
+                            if (c.restitution > 0f && vn < 0f) {
+                                s.px[i] += nx * vn * c.restitution
+                                s.py[i] += ny * vn * c.restitution
+                            }
+                        }
+                    }
+                    PlacedCollider.MODE_CONTAIN -> {
+                        val ex = c.bx - c.ax; val ey = c.by - c.ay
+                        val length2 = ex * ex + ey * ey
+                        val tCap = if (length2 > 1e-12f) (((s.x[i] - c.ax) * ex + (s.y[i] - c.ay) * ey) / length2).coerceIn(0f, 1f) else 0f
+                        val cx = c.ax + ex * tCap; val cy = c.ay + ey * tCap
+                        val radius = c.radiusA + (c.radiusB - c.radiusA) * tCap
+                        val dx = s.x[i] - cx; val dy = s.y[i] - cy
+                        val distance = sqrt(dx * dx + dy * dy)
+                        if (distance <= radius || distance <= 1e-6f) continue
+                        val outNx = dx / distance; val outNy = dy / distance
+                        if (inOpenArc(outNx, outNy, c.openArcStart, c.openArcSweep)) continue
+                        val nx = -outNx; val ny = -outNy
+                        val vn = (s.x[i] - px0) * nx + (s.y[i] - py0) * ny
+                        val targetX = cx + outNx * radius
+                        val targetY = cy + outNy * radius
+                        s.x[i] = s.x[i] + (targetX - s.x[i]) * stiff
+                        s.y[i] = s.y[i] + (targetY - s.y[i]) * stiff
+                        if (c.friction > 0f) {
+                            val mx = s.x[i] - px0; val my = s.y[i] - py0
+                            val along = mx * -ny + my * nx
+                            s.x[i] -= -ny * along * c.friction; s.y[i] -= nx * along * c.friction
+                        }
+                        if (c.restitution > 0f && vn < 0f) {
+                            s.px[i] += nx * vn * c.restitution
+                            s.py[i] += ny * vn * c.restitution
+                        }
+                    }
+                    PlacedCollider.MODE_FORCE_FIELD -> {
+                        val ex = c.bx - c.ax; val ey = c.by - c.ay
+                        val length2 = ex * ex + ey * ey
+                        val tCap = if (length2 > 1e-12f) (((s.x[i] - c.ax) * ex + (s.y[i] - c.ay) * ey) / length2).coerceIn(0f, 1f) else 0f
+                        val cx = c.ax + ex * tCap; val cy = c.ay + ey * tCap
+                        val radius = c.radiusA + (c.radiusB - c.radiusA) * tCap
+                        val outerR = radius * 1.45f
+                        val dx = s.x[i] - cx; val dy = s.y[i] - cy
+                        val distance = sqrt(dx * dx + dy * dy)
+                        if (distance >= outerR) continue
+                        val nx = if (distance > 1e-6f) dx / distance else 0f
+                        val ny = if (distance > 1e-6f) dy / distance else 1f
+                        if (inOpenArc(nx, ny, c.openArcStart, c.openArcSweep)) continue
+                        val falloff = (1f - distance / outerR).coerceIn(0f, 1f)
+                        val push = (outerR - distance) * falloff * stiff * 0.45f
+                        s.x[i] += nx * push
+                        s.y[i] += ny * push
+                        if (c.friction > 0f) {
+                            val damp = c.friction * falloff * 0.5f
+                            val mx = s.x[i] - px0; val my = s.y[i] - py0
+                            val along = mx * -ny + my * nx
+                            s.x[i] -= -ny * along * damp; s.y[i] -= nx * along * damp
                         }
                     }
                     else -> {
@@ -692,15 +910,12 @@ class XpbdSolver(
                         var distance = sqrt(dx * dx + dy * dy)
                         var tunneled = false
                         if (distance >= radius && v2 > 1e-6f) {
-                            // Check closest approach along motion segment p0 -> p1 against capsule axis.
                             val sMid = if (length2 > 1e-12f) {
-                                // Closest approach of two segments via 2D projection.
                                 val wx = px0 - c.ax; val wy = py0 - c.ay
                                 val a = v2; val b = vx * ex + vy * ey; val e = length2
                                 val d = vx * wx + vy * wy; val f = ex * wx + ey * wy
                                 val denom = a * e - b * b
-                                val sParam = if (denom > 1e-9f) ((b * f - d * e) / denom).coerceIn(0f, 1f) else 0.5f
-                                sParam
+                                if (denom > 1e-9f) ((b * f - d * e) / denom).coerceIn(0f, 1f) else 0.5f
                             } else {
                                 (((c.ax - px0) * vx + (c.ay - py0) * vy) / v2).coerceIn(0f, 1f)
                             }
@@ -712,7 +927,6 @@ class XpbdSolver(
                             if (dmx * dmx + dmy * dmy < rc * rc) {
                                 tunneled = true
                                 tCap = tc; cx = qx; cy = qy; radius = rc
-                                // Push back onto entry side (towards px0) so it never pops to the far side.
                                 dx = px0 - cx; dy = py0 - cy
                                 distance = sqrt(dx * dx + dy * dy)
                             }
@@ -720,17 +934,106 @@ class XpbdSolver(
                         if (distance >= radius && !tunneled) continue
                         val nx = if (distance > 1e-6f) dx / distance else 0f
                         val ny = if (distance > 1e-6f) dy / distance else 1f
-                        s.x[i] = cx + nx * radius
-                        s.y[i] = cy + ny * radius
+                        if (inOpenArc(nx, ny, c.openArcStart, c.openArcSweep)) continue
+                        val vn = vx * nx + vy * ny
+                        val targetX = cx + nx * radius
+                        val targetY = cy + ny * radius
+                        s.x[i] = s.x[i] + (targetX - s.x[i]) * stiff
+                        s.y[i] = s.y[i] + (targetY - s.y[i]) * stiff
                         if (c.friction > 0f) {
                             val mx = s.x[i] - px0; val my = s.y[i] - py0
                             val along = mx * -ny + my * nx
                             s.x[i] -= -ny * along * c.friction; s.y[i] -= nx * along * c.friction
                         }
+                        if (c.restitution > 0f && vn < 0f) {
+                            s.px[i] += nx * vn * c.restitution
+                            s.py[i] += ny * vn * c.restitution
+                        }
+                    }
+                }
+            }
+
+            // 3. Freehand polyline barrier walls (active segments with one-sided or two-sided CCD).
+            for (w in s.stepWalls) {
+                val segs = w.segmentCount
+                val stiff = (w.stiffness.coerceIn(0.05f, 1f) * pWeight).coerceIn(0.05f, 1f)
+                val wallMargin = 1.5f
+                for (k in 0 until segs) {
+                    if (k < w.openSegments.size && w.openSegments[k]) continue
+                    val ax = w.points[k * 2]; val ay = w.points[k * 2 + 1]
+                    val bx = w.points[(k + 1) * 2]; val by = w.points[(k + 1) * 2 + 1]
+                    val ex = bx - ax; val ey = by - ay
+                    val len2 = ex * ex + ey * ey
+                    if (len2 <= 1e-8f) continue
+                    val invLen = 1f / sqrt(len2)
+                    // Left-hand normal (-ey, ex) in world Y-up; flipped when flipNormal is true
+                    var nx = -ey * invLen
+                    var ny = ex * invLen
+                    if (w.flipNormal) { nx = -nx; ny = -ny }
+
+                    val tProj = (((s.x[i] - ax) * ex + (s.y[i] - ay) * ey) / len2).coerceIn(0f, 1f)
+                    val cx = ax + ex * tProj; val cy = ay + ey * tProj
+                    val side0 = (px0 - ax) * nx + (py0 - ay) * ny
+                    val side1 = (s.x[i] - ax) * nx + (s.y[i] - ay) * ny
+                    val dx = s.x[i] - cx; val dy = s.y[i] - cy
+                    val dist = sqrt(dx * dx + dy * dy)
+                    val crossed = segmentsIntersect2d(px0, py0, s.x[i], s.y[i], ax, ay, bx, by)
+
+                    if (w.twoSided) {
+                        if (!crossed && dist >= wallMargin) continue
+                        val sign = if (side0 >= 0f) 1f else -1f
+                        val pushNx = nx * sign; val pushNy = ny * sign
+                        val vn = (s.x[i] - px0) * pushNx + (s.y[i] - py0) * pushNy
+                        val targetX = cx + pushNx * wallMargin
+                        val targetY = cy + pushNy * wallMargin
+                        s.x[i] = s.x[i] + (targetX - s.x[i]) * stiff
+                        s.y[i] = s.y[i] + (targetY - s.y[i]) * stiff
+                        if (w.friction > 0f) {
+                            val mx = s.x[i] - px0; val my = s.y[i] - py0
+                            val along = mx * -pushNy + my * pushNx
+                            s.x[i] -= -pushNy * along * w.friction; s.y[i] -= pushNx * along * w.friction
+                        }
+                        if (w.restitution > 0f && vn < 0f) {
+                            s.px[i] += pushNx * vn * w.restitution
+                            s.py[i] += pushNy * vn * w.restitution
+                        }
+                    } else {
+                        // One-sided wall: only catches particles approaching from the +normal side
+                        if (side0 < -6f || side1 >= wallMargin) continue
+                        if (!crossed && (tProj <= 0f || tProj >= 1f) && dist >= wallMargin) continue
+                        val vn = side1 - side0
+                        val targetX = cx + nx * wallMargin
+                        val targetY = cy + ny * wallMargin
+                        s.x[i] = s.x[i] + (targetX - s.x[i]) * stiff
+                        s.y[i] = s.y[i] + (targetY - s.y[i]) * stiff
+                        if (w.friction > 0f) {
+                            val mx = s.x[i] - px0; val my = s.y[i] - py0
+                            val along = mx * -ny + my * nx
+                            s.x[i] -= -ny * along * w.friction; s.y[i] -= nx * along * w.friction
+                        }
+                        if (w.restitution > 0f && vn < 0f) {
+                            s.px[i] += nx * vn * w.restitution
+                            s.py[i] += ny * vn * w.restitution
+                        }
                     }
                 }
             }
         }
+    }
+
+    private fun segmentsIntersect2d(ax: Float, ay: Float, bx: Float, by: Float, cx: Float, cy: Float, dx: Float, dy: Float): Boolean {
+        fun orient(px: Float, py: Float, qx: Float, qy: Float, rx: Float, ry: Float) =
+            (qx - px) * (ry - py) - (qy - py) * (rx - px)
+        val o1 = orient(ax, ay, bx, by, cx, cy)
+        val o2 = orient(ax, ay, bx, by, dx, dy)
+        val o3 = orient(cx, cy, dx, dy, ax, ay)
+        val o4 = orient(cx, cy, dx, dy, bx, by)
+        return (o1 * o2 < 0f) && (o3 * o4 < 0f)
+    }
+
+    private fun capsuleBottomY(c: PlacedCollider, px: Float): Float? {
+        val flipped = PlacedCollider(c.ax, -c.ay, c.bx, -c.by, c.radiusA, c.radiusB, c.friction, c.mode)
+        return capsuleTopY(flipped, px)?.let { -it }
     }
 
     /** Exact horizontal extent `(minX, maxX)` of tapered capsule [c] at scanline height [py], or null if disjoint. */

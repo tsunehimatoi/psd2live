@@ -114,6 +114,7 @@ class P2lrtPreviewSession(
 		var lastPoseOverrides: Map<ParameterId, Float>? = null
 		var lastOutputParameters: Map<ParameterId, Float>? = null
 		var evalStamp: Long = 0L
+		val interactive = PreviewInteractiveController()
 
 		fun rebindOwner(next: Loaded): Boolean {
 			if (!next.retain()) return false
@@ -183,6 +184,15 @@ class P2lrtPreviewSession(
 			pendingModel.set(PendingModel(generation.incrementAndGet(), model, presentation))
 		}
 		scheduleCompile()
+	}
+
+	/** Queues an interactive sandbox command for [viewId] (or all views when empty) on `p2lrt`. */
+	fun sendInteractive(command: PreviewInteractiveCommand, viewId: String = "") {
+		if (closed || backend != PreviewBackend.P2LRT) return
+		val targets = synchronized(lock) {
+			if (viewId.isEmpty()) views.values.toList() else listOfNotNull(views[viewId])
+		}
+		for (v in targets) v.interactive.queue.offer(command)
 	}
 
 	/** Starts a named Cubism motion (or group name) on [viewId] (or all views when empty) when running [PreviewBackend.CUBISM]. */
@@ -481,13 +491,16 @@ class P2lrtPreviewSession(
 		val rig = view.rig
 		val parameters: Map<ParameterId, Float>
 		val activeAdvanced: Boolean
+		val interactiveSnapshot: PreviewInteractiveSnapshot?
 		if (backend == PreviewBackend.CUBISM) {
 			parameters = evaluateCubismRig(view, current.shared, rig, request)
 			activeAdvanced = false
+			interactiveSnapshot = null
 		} else {
-			val (pose, features) = evaluateP2lrtRig(view, rig, request)
+			val (pose, features, snapshot) = evaluateP2lrtRig(view, current, rig, request)
 			parameters = pose
 			activeAdvanced = features != 0
+			interactiveSnapshot = snapshot
 		}
 
 		// Cubism's camera (the canvas height fits the shorter side times scale, offsets in clip units) in view pixels.
@@ -537,6 +550,7 @@ class P2lrtPreviewSession(
 				advanced = activeAdvanced,
 				advancedAvailable = if (backend == PreviewBackend.P2LRT) rig.advancedAvailable else 0,
 				presentation = presentation,
+				interactiveSnapshot = interactiveSnapshot,
 			),
 			current.generation,
 		)
@@ -544,11 +558,12 @@ class P2lrtPreviewSession(
 
 	private fun evaluateP2lrtRig(
 		view: View,
+		current: Loaded,
 		rig: P2lRuntime.Rig,
 		request: PreviewRenderRequest,
-	): Pair<Map<ParameterId, Float>, Int> {
+	): Triple<Map<ParameterId, Float>, Int, PreviewInteractiveSnapshot?> {
 		val features = when {
-			!request.advanced -> 0
+			!request.advanced && !request.interactive -> 0
 			request.physics -> rig.advancedAvailable
 			else -> rig.advancedAvailable and (SIM or COLLISION).inv()
 		}
@@ -559,13 +574,57 @@ class P2lrtPreviewSession(
 		}
 		val idObjects = view.parameterIdObjects
 			?: Array(rig.parameterIds.size) { i -> ParameterId(rig.parameterIds[i]) }.also { view.parameterIdObjects = it }
+
+		if (request.interactive) {
+			val elapsed = if (view.lastFrameNanos == 0L) 1f / 60f else ((request.frameTimeNanos - view.lastFrameNanos) / 1e9f).coerceIn(0.001f, 0.1f)
+			view.lastFrameNanos = request.frameTimeNanos
+			view.interactive.ensureAlphaTextures(rig, current.pages)
+			val desiredBehaviors = (if (request.animationEnabled) P2lRuntime.BLINK or P2lRuntime.BREATH else 0) or
+				(if (request.pointerTrackingEnabled) P2lRuntime.LOOK else 0)
+			if (view.behaviorFlags != desiredBehaviors) {
+				rig.behaviors(desiredBehaviors)
+				view.behaviorFlags = desiredBehaviors
+			}
+			if (request.pointerTrackingEnabled) {
+				rig.lookAt(request.pointerX, request.pointerY)
+			} else {
+				rig.lookAt(0f, 0f)
+			}
+			val defaults = rig.defaults
+			val values = if (view.values.size != defaults.size) defaults.copyOf().also { view.values = it }
+			else view.values.also { System.arraycopy(defaults, 0, it, 0, defaults.size) }
+			val index = view.parameterIndex ?: rig.parameterIds.withIndex().associate { it.value to it.index }.also { view.parameterIndex = it }
+			for ((id, value) in request.parameterOverrides) index[id.raw]?.let { values[it] = value }
+			rig.values = values
+			view.interactive.processCommands(rig, elapsed)
+			var stages = P2lRuntime.STAGE_GRAPH or P2lRuntime.STAGE_EXPRESSIONS or P2lRuntime.STAGE_BEHAVIORS or P2lRuntime.STAGE_POSES or P2lRuntime.STAGE_CLIPS
+			if (request.physics) {
+				stages = stages or P2lRuntime.STAGE_PHYSICS or (if ((features and SIM) != 0) P2lRuntime.STAGE_SIM else 0)
+			}
+			rig.updateStages(elapsed, stages)
+			view.evalStamp++
+			val currentValues = if (view.currentValues.size != idObjects.size) FloatArray(idObjects.size).also { view.currentValues = it } else view.currentValues
+			rig.copyCurrentInto(currentValues)
+			val built = HashMap<ParameterId, Float>(idObjects.size * 2)
+			for (i in idObjects.indices) built[idObjects[i]] = currentValues[i]
+			view.lastFeatures = features
+			view.lastPoseOverrides = null
+			view.lastOutputParameters = built
+			val snapshot = view.interactive.captureSnapshot(rig)
+			return Triple(built, features, snapshot)
+		}
+
+		if (view.behaviorFlags != 0) {
+			rig.behaviors(0)
+			view.behaviorFlags = 0
+		}
 		val reuseEvaluatedPose = (features and SIM) == 0 &&
 			view.evalStamp > 0L &&
 			view.lastFeatures == features &&
 			view.lastPoseOverrides == request.parameterOverrides &&
 			view.lastOutputParameters != null
 		if (reuseEvaluatedPose) {
-			return checkNotNull(view.lastOutputParameters) to features
+			return Triple(checkNotNull(view.lastOutputParameters), features, null)
 		}
 		val defaults = rig.defaults
 		val values = if (view.values.size != defaults.size) defaults.copyOf().also { view.values = it }
@@ -588,7 +647,7 @@ class P2lrtPreviewSession(
 		view.lastFeatures = features
 		view.lastPoseOverrides = if (request.parameterOverrides.isEmpty()) emptyMap() else LinkedHashMap(request.parameterOverrides)
 		view.lastOutputParameters = built
-		return built to features
+		return Triple(built, features, null)
 	}
 
 	private fun evaluateCubismRig(

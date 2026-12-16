@@ -149,7 +149,7 @@ impl Advanced {
         (if ext.skins.is_empty() { 0 } else { SKIN })
             | (if ext.arcs.is_empty() { 0 } else { EXACT_LINKS })
             | (if ext.simulations.is_empty() { 0 } else { SIM })
-            | (if ext.simulations.iter().any(|s| !s.colliders.is_empty()) || !ext.mesh_colliders.is_empty() { COLLISION } else { 0 })
+            | (if ext.simulations.iter().any(|s| !s.colliders.is_empty()) || !ext.mesh_colliders.is_empty() || !ext.wall_colliders.is_empty() { COLLISION } else { 0 })
     }
 
     pub fn enabled(&self) -> u32 {
@@ -244,15 +244,19 @@ impl Advanced {
     }
 
     /// Starts an MD-style soft cloth grab at canvas coordinates `(x, y)` within `radius`, returning a
-    /// non-zero grab handle ID or 0 if no simulated cloth particle lies within `radius`.
+    /// non-zero grab handle ID or 0 if no simulated cloth particle lies nearby.
+    /// When `radius <= 1.0`, grabs ONLY the single closest free particle (within a 56 px click tolerance).
     pub fn grab_begin(&mut self, rig: &Rig, x: f32, y: f32, radius: f32, compliance: f32, max_force: f32) -> u32 {
-        if self.enabled & SIM == 0 || !x.is_finite() || !y.is_finite() || !radius.is_finite() || radius <= 0.0 {
+        if self.enabled & SIM == 0 || !x.is_finite() || !y.is_finite() || !radius.is_finite() || radius < 0.0 {
             return 0;
         }
         let wx = x;
         let wy = -y;
-        let r2 = radius * radius;
+        let single_point = radius <= 1.0;
+        let pick_r = if single_point { 56.0f32 } else { radius.max(36.0) };
+        let pick_r2 = pick_r * pick_r;
         let mut best_sim = None;
+        let mut best_particle = 0usize;
         let mut best_dist2 = f32::INFINITY;
         for (k, run) in self.runs.iter().enumerate() {
             if !run.started {
@@ -266,9 +270,10 @@ impl Advanced {
                 let dx = run.state.x[i] - wx;
                 let dy = run.state.y[i] - wy;
                 let d2 = dx * dx + dy * dy;
-                if d2 <= r2 && d2 < best_dist2 {
+                if d2 <= pick_r2 && d2 < best_dist2 {
                     best_dist2 = d2;
                     best_sim = Some(k);
+                    best_particle = i;
                 }
             }
         }
@@ -276,32 +281,71 @@ impl Advanced {
         let run = &mut self.runs[sim_idx];
         let sim = &rig.extensions.simulations[sim_idx];
         let mut particles = Vec::new();
-        for i in 0..run.state.x.len() {
-            if sim.pin_weight[i] >= 0.999 || sim.inv_mass[i] == 0.0 {
-                continue;
-            }
-            let dx = run.state.x[i] - wx;
-            let dy = run.state.y[i] - wy;
-            let d2 = dx * dx + dy * dy;
-            if d2 <= r2 {
-                let u = 1.0 - d2 / r2;
-                let weight = u * u;
-                if weight > 1e-4 {
-                    particles.push((i, weight, dx, dy));
+        if single_point {
+            // Preserve exact click-time offset so clicking without dragging produces ZERO jump,
+            // and include immediate 1-ring stretch neighbors at gentle weight (0.35) to prevent
+            // single-vertex needle spikes and triangle-flip solver explosions.
+            particles.push((best_particle, 1.0, run.state.x[best_particle] - wx, run.state.y[best_particle] - wy));
+            for (&a, &b) in sim.stretch_a.iter().zip(&sim.stretch_b) {
+                let (au, bu) = (a as usize, b as usize);
+                let nb = if au == best_particle {
+                    bu
+                } else if bu == best_particle {
+                    au
+                } else {
+                    continue;
+                };
+                if nb >= run.state.x.len() || sim.pin_weight[nb] >= 0.999 || sim.inv_mass[nb] == 0.0 {
+                    continue;
+                }
+                if !particles.iter().any(|&(idx, _, _, _)| idx == nb) {
+                    particles.push((nb, 0.35, run.state.x[nb] - wx, run.state.y[nb] - wy));
                 }
             }
+        } else {
+            let r2 = radius * radius;
+            for i in 0..run.state.x.len() {
+                if sim.pin_weight[i] >= 0.999 || sim.inv_mass[i] == 0.0 {
+                    continue;
+                }
+                let dx = run.state.x[i] - wx;
+                let dy = run.state.y[i] - wy;
+                let d2 = dx * dx + dy * dy;
+                if d2 <= r2 {
+                    let u = 1.0 - d2 / r2;
+                    let weight = u * u;
+                    if weight > 1e-4 {
+                        particles.push((i, weight, dx, dy));
+                    }
+                }
+            }
+            if particles.is_empty() {
+                particles.push((best_particle, 1.0, run.state.x[best_particle] - wx, run.state.y[best_particle] - wy));
+            }
         }
-        if particles.is_empty() {
-            return 0;
-        }
+        // Mass-independent natural frequency ω (rad/s) derived from compliance (c = 1 / ω²).
+        let omega = if compliance > 0.0 && compliance.is_finite() {
+            (1.0 / compliance.sqrt()).clamp(6.0, 36.0)
+        } else {
+            30.0
+        };
+        let max_accel = if max_force > 0.0 && max_force.is_finite() {
+            max_force.clamp(2000.0, 28000.0)
+        } else {
+            18000.0
+        };
         self.next_grab_id = self.next_grab_id.wrapping_add(1).max(1);
         let id = self.next_grab_id;
         run.state.grabs.push(sim::GrabConstraint {
             id,
             target_x: wx,
             target_y: wy,
-            compliance: compliance.max(0.0),
-            max_force: max_force.max(0.0),
+            smooth_x: wx,
+            smooth_y: wy,
+            last_smooth_x: wx,
+            last_smooth_y: wy,
+            omega,
+            max_accel,
             particles,
             tension: 0.0,
         });
@@ -472,6 +516,49 @@ impl Advanced {
             } else if !run.state.mesh_colliders.is_empty() {
                 run.state.mesh_colliders.clear();
                 run.state.max_collider_disp = 0.0;
+            }
+            if collide && !rig.extensions.wall_colliders.is_empty() {
+                let sim_bit = if k < 32 { 1u32 << k } else { u32::MAX };
+                let mut placed_walls = Vec::new();
+                for w in &rig.extensions.wall_colliders {
+                    if (w.sim_mask & sim_bit) == 0 { continue; }
+                    let mut pts = Vec::with_capacity(w.points.len());
+                    if let Some(m) = w.mesh {
+                        let Some(v) = pose.vertices.get(m) else { continue };
+                        if w.vertex * 2 + 1 >= v.len() { continue; }
+                        let rest = self.collider_mesh_rest.entry(m).or_insert_with(|| v.clone());
+                        let (cos_t, sin_t) = mesh_frame_rotation_canvas(rest, v, w.vertex, w.vertex);
+                        let (ax, ay) = (v[w.vertex * 2], v[w.vertex * 2 + 1]);
+                        for pair in w.points.chunks_exact(2) {
+                            let cx = ax + pair[0] * cos_t - pair[1] * sin_t;
+                            let cy = ay + pair[0] * sin_t + pair[1] * cos_t;
+                            pts.push(cx);
+                            pts.push(-cy);
+                        }
+                    } else {
+                        for pair in w.points.chunks_exact(2) {
+                            pts.push(pair[0]);
+                            pts.push(-pair[1]);
+                        }
+                    }
+                    let seg_count = (pts.len() / 2).saturating_sub(1);
+                    let mut open_segments = vec![false; seg_count];
+                    for &s_idx in &w.open_segments {
+                        if let Some(slot) = open_segments.get_mut(s_idx as usize) { *slot = true; }
+                    }
+                    placed_walls.push(sim::PlacedWall {
+                        points: pts,
+                        open_segments,
+                        two_sided: w.two_sided,
+                        flip_normal: w.flip_normal,
+                        friction: w.friction,
+                        stiffness: w.stiffness,
+                        restitution: w.restitution,
+                    });
+                }
+                run.state.walls = placed_walls;
+            } else if !run.state.walls.is_empty() {
+                run.state.walls.clear();
             }
             if !run.started {
                 run.start(sim);

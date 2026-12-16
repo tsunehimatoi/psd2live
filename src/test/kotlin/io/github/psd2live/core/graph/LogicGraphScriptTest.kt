@@ -39,4 +39,45 @@ class LogicGraphScriptTest {
 		val recompiled = LogicGraphScript.compile(decompiled, listOf(baseSm))
 		assertTrue(recompiled.errors.isEmpty(), "Decompiled script failed: ${recompiled.errors}\n$decompiled")
 	}
+
+	@Test
+	fun visualNodeGraphSupportsWiringCycleGuardMuteDuplicateAndBidirectionalScriptSync() {
+		var doc = LogicGraphDocument()
+		val (d1, nIn) = doc.addNode(LogicNodeKind.INPUT, 20f, 40f, mapOf("name" to "stroke_speed"))
+		val (d2, nMul) = d1.addNode(LogicNodeKind.MATH, 260f, 40f, mapOf("op" to "mul"), mapOf("b" to 12f))
+		val (d3, nOut) = d2.addNode(LogicNodeKind.WRITE_PARAM, 500f, 40f, mapOf("param" to "ParamAngleZ", "mode" to "add"))
+		doc = d3
+			.connect(nIn.id, "out", nMul.id, "a")
+			.connect(nMul.id, "out", nOut.id, "value")
+
+		// Cycle prevention rejects back-edge from downstream to upstream
+		assertTrue(doc.wouldCreateCycle(nOut.id, nIn.id))
+		val cyclicAttempt = doc.connect(nOut.id, "out", nIn.id, "a")
+		assertEquals(doc.links, cyclicAttempt.links)
+
+		// Generated script compiles cleanly to valid LogicGraphIR
+		val script = doc.toScript()
+		val compiled = LogicGraphScript.compile(script)
+		assertTrue(compiled.errors.isEmpty(), "Generated script failed: ${compiled.errors}\n$script")
+		assertTrue(compiled.graph.ops.any { it is GraphOpIR.Mul })
+		assertTrue(compiled.graph.ops.any { it is GraphOpIR.WriteParam && it.param == "ParamAngleZ" })
+
+		// Muting the Multiply node bypasses it cleanly (passes input directly to output)
+		val mutedScript = doc.toggleMute(setOf(nMul.id)).toScript()
+		val mutedCompiled = LogicGraphScript.compile(mutedScript)
+		assertTrue(mutedCompiled.errors.isEmpty(), "Muted script failed: ${mutedCompiled.errors}\n$mutedScript")
+		assertTrue(mutedCompiled.graph.ops.none { it is GraphOpIR.Mul })
+
+		// Duplicate preserves internal links between duplicated nodes
+		val (dupDoc, dupIds) = doc.duplicateNodes(setOf(nIn.id, nMul.id))
+		assertEquals(2, dupIds.size)
+		assertEquals(doc.nodes.size + 2, dupDoc.nodes.size)
+		assertEquals(doc.links.size + 1, dupDoc.links.size)
+
+		// Round-trip script -> visual graph -> script
+		val lifted = LogicGraphModel.fromScript(script, emptyList())
+		assertTrue(lifted.nodes.size >= 3)
+		val reScript = lifted.toScript()
+		assertTrue(LogicGraphScript.compile(reScript).errors.isEmpty())
+	}
 }

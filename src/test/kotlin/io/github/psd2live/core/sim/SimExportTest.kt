@@ -44,4 +44,15 @@ class SimExportTest {
 		val result = SimExport.export(model, listOf(edit.copy(enabled = false), edit.copy(bake = null)), emptySet(), emptySet())
 		assertTrue(result.simulations.isEmpty())
 	}
+
+	@Test fun anEnabledUnbakedSimulationWithValidMeshExportsLiveToP2lrt() {
+		val mesh = Mesh("cloth", "Cloth", null, geometry = MeshGeometry(
+			Floats.values(0f, 0f, 20f, 0f, 0f, 20f), Floats.values(0f, 0f, 1f, 0f, 0f, 1f),
+			Ints.values(0, 1, 2)), offsets = null)
+		val validModel = RigIrMapper.fromIr(RigIR(Canvas(100f, 100f), emptyList(), meshes = listOf(mesh)))
+		val unbaked = RigSimEdit("live-cloth", "Cloth", SimKind.CLOTH, listOf(mesh.id), bake = null)
+		val exported = SimExport.export(validModel, listOf(unbaked), emptySet(), emptySet())
+		assertEquals(1, exported.simulations.size)
+		assertEquals("live-cloth", exported.simulations.single().id)
+	}
 }

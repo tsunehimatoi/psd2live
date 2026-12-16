@@ -45,7 +45,6 @@ internal fun PageModuleContent(id: String, state: PSD2LiveState, viewModel: PSD2
 		PSD_GUIDE_CONTENT -> PsdGuideContentPanel(viewModel)
 		PSD_GUIDE_CONTROLS -> PsdGuideControlsPanel(viewModel, actions)
 		TEXTURE_ENHANCE_CONTENT -> io.github.psd2live.ui.components.TextureEnhancePage(state, viewModel)
-		LOGIC_GRAPH_CONTENT -> LogicGraphPanel(state, viewModel)
 	}
 }
 
@@ -56,7 +55,6 @@ internal fun pageModuleTitle(id: String, viewModel: PSD2LiveViewModel): String =
 	PSD_GUIDE_CONTENT -> pageTitle(AppPage.PSD_GUIDE)
 	PSD_GUIDE_CONTROLS -> psdGuideControlsTitle(viewModel)
 	TEXTURE_ENHANCE_CONTENT -> pageTitle(AppPage.TEXTURE_ENHANCE)
-	LOGIC_GRAPH_CONTENT -> pageTitle(AppPage.LOGIC_GRAPH)
 	else -> moduleTitle(id)
 }
 
@@ -71,7 +69,6 @@ internal fun pageTitle(page: AppPage): String = tr(when (page) {
 	AppPage.START -> "start.page.tab"
 	AppPage.PSD_GUIDE -> "psdGuide.title"
 	AppPage.TEXTURE_ENHANCE -> "enhance.page.tab"
-	AppPage.LOGIC_GRAPH -> "logicGraph.page.tab"
 })
 
 /** A page's icon, for its tab and the links to it. */
@@ -80,23 +77,6 @@ internal fun PageIcon(page: AppPage, tint: Color, modifier: Modifier = Modifier.
 	when (page) {
 		AppPage.START, AppPage.PSD_GUIDE -> StartIcon(modifier, tint)
 		AppPage.TEXTURE_ENHANCE -> EnhancePageIcon(modifier, tint)
-		AppPage.LOGIC_GRAPH -> LogicGraphPageIcon(modifier, tint)
-	}
-}
-
-/** Connected node-graph icon on the 18-unit pen grid. */
-@Composable
-private fun LogicGraphPageIcon(modifier: Modifier, tint: Color) {
-	GridIcon(modifier, tint) {
-		val nodes = path {
-			m(4.25f, 2.5f); l(6.5f, 4.75f); l(4.25f, 7f); l(2f, 4.75f); z()
-			m(13.75f, 2.5f); l(16f, 4.75f); l(13.75f, 7f); l(11.5f, 4.75f); z()
-			m(9f, 11.5f); l(11.25f, 13.75f); l(9f, 16f); l(6.75f, 13.75f); z()
-		}
-		shape(nodes)
-		line(6.5f, 4.75f, 11.5f, 4.75f)
-		line(5.2f, 6.8f, 8.0f, 11.7f)
-		line(12.8f, 6.8f, 10.0f, 11.7f)
 	}
 }
 

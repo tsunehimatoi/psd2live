@@ -236,17 +236,41 @@ public object P2lrt {
 			}
 			val meshColliders = ir.advanced.meshColliders.filter { it.mesh in meshIndex }
 			if (meshColliders.isNotEmpty()) {
-				val mcolV2 = meshColliders.any { it.mode != 0 || it.extendTop != 0f || it.extendBottom != 0f || it.extendLeft != 0f || it.extendRight != 0f }
 				chunks += chunk("MCOL", required = false) {
 					out.u32(meshColliders.size)
 					for (mc in meshColliders) {
 						out.u32(mesh(mc.mesh)); out.f32(mc.friction); out.f32(mc.margin)
-						if (mcolV2) {
-							out.u8(mc.mode.coerceIn(0, 2))
-							out.f32(mc.extendTop); out.f32(mc.extendBottom); out.f32(mc.extendLeft); out.f32(mc.extendRight)
-						}
+						out.u8(mc.mode.coerceIn(0, 4))
+						out.f32(mc.extendTop); out.f32(mc.extendBottom); out.f32(mc.extendLeft); out.f32(mc.extendRight)
+						out.f32(mc.stiffness.coerceIn(0.05f, 1f))
+						out.f32(mc.restitution.coerceIn(0f, 1f))
+						out.f32(mc.normalAngle)
+						out.u32(mc.simMask)
+						out.bool(mc.inside)
+						out.u32(mc.openEdges.size)
+						for (e in mc.openEdges) out.u32(e)
 					}
-				}.let { Chunk(it.tag, it.required, it.data, it.compressible, if (mcolV2) 2 else 1) }
+				}
+			}
+			val wallColliders = ir.advanced.wallColliders.filter { it.mesh == null || it.mesh in meshIndex }
+			if (wallColliders.isNotEmpty()) {
+				chunks += chunk("WALL", required = false) {
+					out.u32(wallColliders.size)
+					for (w in wallColliders) {
+						out.str(w.id)
+						out.i32(w.mesh?.let(::mesh) ?: -1)
+						out.u32(w.vertex)
+						out.floats(w.points)
+						out.u32(w.openSegments.size)
+						for (seg in w.openSegments) out.u32(seg)
+						out.bool(w.twoSided)
+						out.bool(w.flipNormal)
+						out.f32(w.friction.coerceIn(0f, 1f))
+						out.f32(w.stiffness.coerceIn(0.05f, 1f))
+						out.f32(w.restitution.coerceIn(0f, 1f))
+						out.u32(w.simMask)
+					}
+				}
 			}
 			val surfaces = ir.advanced.dynamicSurfaces.filter { it.mesh in meshIndex }
 			if (surfaces.isNotEmpty()) chunks += chunk("SURF", required = false) {
@@ -419,7 +443,10 @@ public object P2lrt {
 					}
 				})
 				if (colliders.isNotEmpty()) {
-					val collV2 = colliders.any { it.mode != 0 }
+					val collV2 = colliders.any {
+						it.mode != 0 || it.stiffness != 1f || it.restitution != 0f || it.normalAngle != 90f ||
+							it.openArcSweep > 0f || it.inside
+					}
 					add(Triple("COLL", if (collV2) 2 else 1) {
 						extensionHeader(COLLISION, H6)
 						out.u32(colliders.size)
@@ -427,22 +454,33 @@ public object P2lrt {
 							out.str(c.id); out.bool(c.capsule); out.i32(c.deformer?.let(::bone) ?: -1); out.i32(c.mesh?.let(::mesh) ?: -1)
 							out.u32(c.vertexA); out.u32(c.vertexB)
 							out.f32(c.ax); out.f32(c.ay); out.f32(c.bx); out.f32(c.by); out.f32(c.radiusA); out.f32(c.radiusB); out.f32(c.friction)
-							if (collV2) out.u8(c.mode.coerceIn(0, 2))
+							if (collV2) {
+								out.u8(c.mode.coerceIn(0, 4))
+								out.f32(c.stiffness.coerceIn(0.05f, 1f))
+								out.f32(c.restitution.coerceIn(0f, 1f))
+								out.f32(c.normalAngle)
+								out.f32(c.openArcStart)
+								out.f32(c.openArcSweep.coerceIn(0f, 360f))
+								out.bool(c.inside)
+							}
 						}
 					})
 				}
-				if (sims.isNotEmpty()) add(Triple("SIMS", 1) {
-					val parameters = sims.flatMap { it.parameters }.filter { it in parameterIndex }.distinct()
-					val groups = sims.flatMap { it.physicsGroups }.mapNotNull(groupIndex::get).distinct()
-					extensionHeader(SIM, H1 or H4 or H6, parameters = parameters.map(::parameter), groups = groups)
-					out.u32(sims.size)
-					sims.forEach { simulation(it, ::mesh, groupIndex, colliderIndex) }
-				})
+				if (sims.isNotEmpty()) {
+					val simsV2 = sims.any { it.particles.collKind.size > 0 }
+					add(Triple("SIMS", if (simsV2) 2 else 1) {
+						val parameters = sims.flatMap { it.parameters }.filter { it in parameterIndex }.distinct()
+						val groups = sims.flatMap { it.physicsGroups }.mapNotNull(groupIndex::get).distinct()
+						extensionHeader(SIM, H1 or H4 or H6, parameters = parameters.map(::parameter), groups = groups)
+						out.u32(sims.size)
+						sims.forEach { simulation(it, ::mesh, groupIndex, colliderIndex, simsV2) }
+					})
+				}
 			}
 		}
 
 		/** One simulation's scene; an infinite compliance (no constraint) is written as -1. */
-		private fun simulation(sim: SimulationIR, mesh: (String) -> Int, groups: Map<String, Int>, colliders: Map<String, Int>) {
+		private fun simulation(sim: SimulationIR, mesh: (String) -> Int, groups: Map<String, Int>, colliders: Map<String, Int>, v2: Boolean) {
 			fun compliances(values: Floats) = out.floats(FloatArray(values.size) { values[it].takeIf(Float::isFinite) ?: -1f })
 			out.str(sim.id); out.f32(sim.fps); out.u32(sim.substeps)
 			out.f32(sim.gravityX); out.f32(sim.gravityY); out.f32(sim.windX); out.f32(sim.windY); out.f32(sim.pinCompliance)
@@ -469,6 +507,16 @@ public object P2lrt {
 			}
 			val used = sim.colliders.mapNotNull(colliders::get)
 			out.u32(used.size); used.forEach(out::u32)
+			if (v2) {
+				val hasPaint = sim.particles.collKind.size > 0
+				out.bool(hasPaint)
+				if (hasPaint) {
+					out.indices(sim.particles.collKind)
+					out.floats(sim.particles.collWeight)
+					out.floats(sim.particles.collDirX)
+					out.floats(sim.particles.collDirY)
+				}
+			}
 		}
 
 		/** An extension chunk's opening: its feature bit and hooks, then what it overrides. */

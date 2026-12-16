@@ -175,6 +175,8 @@ fn hanging() -> Rig {
     rig.extensions.colliders.push(Collider {
         id: "ball".into(), capsule: false, deformer: None, mesh: None, vertex_a: 0, vertex_b: 0,
         a: [4.0, 36.0], b: [4.0, 36.0], radius_a: 8.0, radius_b: 8.0, friction: 0.0, mode: 0,
+        stiffness: 1.0, restitution: 0.0, normal_angle: 90.0,
+        open_arc_start: 0.0, open_arc_sweep: 0.0, inside: false,
     });
     rig
 }
@@ -209,6 +211,60 @@ fn a_simulated_mesh_hangs_and_keeps_out_of_its_collider() {
     }
     let v = &evaluator.pose.vertices[0];
     assert!((v[4] - 10.0).abs() < 1.0, "{:?}", v);
+}
+
+#[test]
+fn cloth_grab_click_has_zero_jump_and_drag_is_critically_damped() {
+    use crate::advanced::SIM;
+    let rig = hanging();
+    let mut advanced = Advanced::new();
+    assert_eq!(advanced.set(&rig, SIM), SIM);
+    let mut evaluator = Evaluator::new();
+    // Let the hanging triangle settle to rest under gravity.
+    for frame in 0..180 {
+        evaluator.evaluate_ext(&rig, &[], Some(&mut advanced));
+        advanced.step_simulations(&rig, &[], if frame == 0 { 0.0 } else { 1.0 / 60.0 }, &mut evaluator.pose);
+    }
+    let rest_x = evaluator.pose.vertices[0][4];
+    let rest_y = evaluator.pose.vertices[0][5];
+
+    // 1. Click 30 px away from the free vertex with single-point mode (radius = 0) and DO NOT drag.
+    let grab_id = advanced.grab_begin(&rig, rest_x + 30.0, rest_y - 10.0, 0.0, 0.0012, 18000.0);
+    assert!(grab_id != 0, "Expected grab to pick the free vertex within tolerance");
+    for _ in 0..12 {
+        evaluator.evaluate_ext(&rig, &[], Some(&mut advanced));
+        advanced.step_simulations(&rig, &[], 1.0 / 60.0, &mut evaluator.pose);
+        let dx = evaluator.pose.vertices[0][4] - rest_x;
+        let dy = evaluator.pose.vertices[0][5] - rest_y;
+        assert!(dx.hypot(dy) < 0.75, "Click without drag jumped by ({}, {})", dx, dy);
+    }
+
+    // 2. Smoothly drag +18 px to the right: cloth must follow smoothly without overshooting or exploding.
+    let mut prev_x = evaluator.pose.vertices[0][4];
+    let mut max_frame_jump = 0.0f32;
+    for step in 1..=20 {
+        let target_x = rest_x + 30.0 + (step as f32 / 20.0) * 18.0;
+        assert!(advanced.grab_move(grab_id, target_x, rest_y - 10.0));
+        evaluator.evaluate_ext(&rig, &[], Some(&mut advanced));
+        advanced.step_simulations(&rig, &[], 1.0 / 60.0, &mut evaluator.pose);
+        let cur_x = evaluator.pose.vertices[0][4];
+        assert!(cur_x.is_finite() && evaluator.pose.vertices[0][5].is_finite());
+        max_frame_jump = max_frame_jump.max((cur_x - prev_x).abs());
+        prev_x = cur_x;
+    }
+    assert!(prev_x > rest_x + 5.0, "Cloth should follow drag smoothly, got x={} vs rest={}", prev_x, rest_x);
+    assert!(max_frame_jump < 2.0, "Per-frame displacement should stay smooth, got {}", max_frame_jump);
+
+    // 3. Sudden 400 px mouse fling past stretch limits must remain finite and well-damped.
+    assert!(advanced.grab_move(grab_id, rest_x + 430.0, rest_y - 10.0));
+    for _ in 0..30 {
+        evaluator.evaluate_ext(&rig, &[], Some(&mut advanced));
+        advanced.step_simulations(&rig, &[], 1.0 / 60.0, &mut evaluator.pose);
+        let v = &evaluator.pose.vertices[0];
+        assert!(v.iter().all(|c| c.is_finite()));
+        assert!((v[4] - 0.0).hypot(v[5]) < 35.0, "Taut stretch must stay bounded, got {:?}", &v[4..6]);
+    }
+    assert!(advanced.grab_end(grab_id));
 }
 
 #[test]

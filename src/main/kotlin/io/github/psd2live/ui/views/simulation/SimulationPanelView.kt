@@ -470,7 +470,7 @@ private fun SimulationEditor(
 		else OutputsEditor(viewModel, sim, bake)
 	}
 
-	PhysicsSection(tr("sim.obstacles"), section("obstacles"), { toggle("obstacles") }, count = sim.colliders.size, icon = icon(SimSectionIcon.OBSTACLES)) {
+	PhysicsSection(tr("sim.obstacles"), section("obstacles"), { toggle("obstacles") }, count = sim.colliders.size + state.rigEdits.meshColliders.size + sim.walls.size, icon = icon(SimSectionIcon.OBSTACLES)) {
 		SimulationObstaclesSection(viewModel, state, puppet, sim)
 	}
 

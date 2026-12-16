@@ -43,10 +43,20 @@ import io.github.psd2live.ui.views.LiveCompositedHole
 private val ObstacleBaseColor = Color(0xFFF09D38)
 private val ObstacleEnvelopeColor = Color(0xFF38B6E8)
 private val ObstacleFloorColor = Color(0xFF4CC38A)
+private val ObstacleContainColor = Color(0xFFA78BFA)
+private val ObstacleFieldColor = Color(0xFFF472B6)
 private val ObstacleHaloColor = Color(0xAA000000)
 private val ObstacleCandidateColor = Color(0xFF4CC38A)
 private val ObstacleDashEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 4f), 0f)
 private val CapsuleDashEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f), 0f)
+
+internal fun obstacleModeColor(modeCode: Int): Color = when (modeCode) {
+	1 -> ObstacleEnvelopeColor
+	2 -> ObstacleFloorColor
+	3 -> ObstacleContainColor
+	4 -> ObstacleFieldColor
+	else -> ObstacleBaseColor
+}
 
 private val boundaryEdgeCache = java.util.WeakHashMap<IntArray, IntArray>()
 
@@ -70,12 +80,10 @@ private fun computeMeshBoundaryEdges(indices: IntArray): IntArray {
 		incrementEdgeCount(edgeCounts, i2, i0)
 		t += 3
 	}
-	var count = 0
-	for (c in edgeCounts.values) if (c == 1) count++
-	val out = IntArray(count * 2)
+	val keys = edgeCounts.entries.filter { it.value == 1 }.map { it.key }.sorted()
+	val out = IntArray(keys.size * 2)
 	var k = 0
-	for ((key, c) in edgeCounts) {
-		if (c != 1) continue
+	for (key in keys) {
 		out[k++] = (key ushr 32).toInt()
 		out[k++] = (key and 0xFFFFFFFFL).toInt()
 	}
@@ -114,6 +122,43 @@ internal fun DrawScope.drawSimulationObstacles(
 		drawBoundMeshHint(scene.puppet, scene.geometry, highlightMeshId, viewport, ObstacleCandidateColor.copy(alpha = 0.45f))
 	}
 
+	// Render ArtMesh Contour Colliders (MCOL) with solid wall comb ticks vs dashed openings.
+	val meshColliders = meshCollidersForOverlay(tool)
+	for (mc in meshColliders) {
+		drawArtMeshColliderOverlay(
+			puppet = scene.puppet,
+			geometry = scene.geometry,
+			mc = mc,
+			viewport = viewport,
+			hoverEdgeIndex = tool.hoverOpenMeshEdge?.takeIf { it.first == mc.meshId }?.second,
+		)
+	}
+
+	// Render Freehand Polyline Barrier Walls (sim.walls) & live wall draft.
+	for (wall in scene.sim.walls) {
+		val pts = tool.wallWorldPoints(scene, wall)
+		drawWallColliderOverlay(
+			worldPoints = pts,
+			openSegments = wall.openSegments.toSet(),
+			twoSided = wall.twoSided,
+			flipNormal = wall.flipNormal,
+			viewport = viewport,
+			tone = ObstacleFloorColor,
+			hoverSegIndex = tool.hoverOpenWallSeg?.takeIf { it.first == wall.id }?.second,
+		)
+	}
+	tool.draftWallWorldPoints?.let { draftPts ->
+		drawWallColliderOverlay(
+			worldPoints = draftPts,
+			openSegments = emptySet(),
+			twoSided = false,
+			flipNormal = false,
+			viewport = viewport,
+			tone = colors.accent,
+			hoverSegIndex = null,
+		)
+	}
+
 	// Candidate attachment dot when hovering over a non-target mesh to add a new obstacle.
 	tool.hoverCandidate?.let { (meshId, vertex) ->
 		val positions = scene.geometry.worldPositions[DrawableId(meshId)]
@@ -130,11 +175,7 @@ internal fun DrawScope.drawSimulationObstacles(
 	for (capsule in placed) {
 		val isSelected = capsule.index == selected
 		val isHot = lit?.index == capsule.index
-		val modeColor = when (capsule.collider.mode) {
-			io.github.psd2live.algorithms.simulation.SimColliderMode.SIDE_ENVELOPE -> ObstacleEnvelopeColor
-			io.github.psd2live.algorithms.simulation.SimColliderMode.ONE_WAY_FLOOR -> ObstacleFloorColor
-			else -> ObstacleBaseColor
-		}
+		val modeColor = obstacleModeColor(capsule.collider.mode.code)
 		val tone = when {
 			isSelected -> colors.accent
 			isHot -> modeColor
@@ -146,6 +187,14 @@ internal fun DrawScope.drawSimulationObstacles(
 		}
 		if (!capsule.isCircle && capsule.isExtendedB) {
 			drawLine(tone.copy(alpha = 0.55f), capsule.screenAnchorB, capsule.screenB, strokeWidth = 1.2f, pathEffect = ObstacleDashEffect)
+		}
+		// Soft cushion outer falloff halo for FORCE_FIELD mode.
+		if (capsule.collider.mode == io.github.psd2live.algorithms.simulation.SimColliderMode.FORCE_FIELD) {
+			val haloCapsule = capsule.copy(
+				screenRadiusA = capsule.screenRadiusA * 1.45f,
+				screenRadiusB = capsule.screenRadiusB * 1.45f,
+			)
+			drawPlacedCapsule(haloCapsule, tone.copy(alpha = 0.5f), fillAlpha = 0.04f, strokeWidth = 1.1f, dashed = true, scratchPath = scratchPath)
 		}
 		drawPlacedCapsule(
 			capsule = capsule,
@@ -159,6 +208,11 @@ internal fun DrawScope.drawSimulationObstacles(
 			dashed = tool.creating && isSelected,
 			scratchPath = scratchPath,
 		)
+		// Directional support normal arrow for ONE_WAY_FLOOR mode.
+		if (capsule.collider.mode == io.github.psd2live.algorithms.simulation.SimColliderMode.ONE_WAY_FLOOR) {
+			val mid = Offset((capsule.screenA.x + capsule.screenB.x) * 0.5f, (capsule.screenA.y + capsule.screenB.y) * 0.5f)
+			drawNormalDirectionArrow(mid, capsule.collider.normalAngle, tone)
+		}
 
 		// Spine line A -- B.
 		if (!capsule.isCircle) {
@@ -293,7 +347,9 @@ internal fun SimulationPreviewObstaclesOverlay(
 ) {
 	val sim: RigSimEdit = remember(rigEdits, simulationId) {
 		val id = simulationId ?: return@remember null
-		SimulationCatalog.entries(rigEdits).firstOrNull { it.id == id && it.colliders.isNotEmpty() }
+		SimulationCatalog.entries(rigEdits).firstOrNull {
+			it.id == id && (it.colliders.isNotEmpty() || rigEdits.meshColliders.any { mc -> mc.simIds.isEmpty() || id in mc.simIds })
+		}
 	} ?: return
 
 	val liveState = remember { PreviewObstaclesLiveState() }
@@ -318,9 +374,9 @@ internal fun SimulationPreviewObstaclesOverlay(
 		val pose = currentPoseFor(frameFlow.value)
 		val geometry = liveState.geometry(model, pose)
 		val viewport = currentViewportFor()
-		val tone = ObstacleBaseColor.copy(alpha = 0.78f)
 		activeSim.colliders.forEachIndexed { index, collider ->
 			val placed = SimulationObstacleGeometry.place(index, collider, geometry, viewport) ?: return@forEachIndexed
+			val tone = obstacleModeColor(collider.mode.code).copy(alpha = 0.82f)
 			drawPlacedCapsule(
 				capsule = placed,
 				tone = tone,
@@ -329,6 +385,15 @@ internal fun SimulationPreviewObstaclesOverlay(
 				dashed = true,
 				scratchPath = liveState.scratchPath,
 			)
+			if (collider.mode == io.github.psd2live.algorithms.simulation.SimColliderMode.ONE_WAY_FLOOR) {
+				val mid = Offset((placed.screenA.x + placed.screenB.x) * 0.5f, (placed.screenA.y + placed.screenB.y) * 0.5f)
+				drawNormalDirectionArrow(mid, collider.normalAngle, tone)
+			}
+		}
+		for (mc in rigEdits.meshColliders) {
+			if (mc.simIds.isEmpty() || activeSim.id in mc.simIds) {
+				drawArtMeshColliderOverlay(model.rig.puppet, geometry, mc, viewport)
+			}
 		}
 	}
 
@@ -458,4 +523,158 @@ private fun DrawScope.drawObstacleHandle(
 		drawCircle(fill, r, center)
 		drawCircle(ring, r, center, style = Stroke(1.6f))
 	}
+}
+
+internal fun meshCollidersForOverlay(tool: SimulationObstacleTool): List<io.github.psd2live.document.RigMeshCollider> =
+	tool.meshColliders()
+
+internal fun DrawScope.drawArtMeshColliderOverlay(
+	puppet: PuppetModel,
+	geometry: RigDeformedGeometry,
+	mc: io.github.psd2live.document.RigMeshCollider,
+	viewport: CanvasViewport,
+	hoverEdgeIndex: Int? = null,
+) {
+	val drawable = puppet.drawables.firstOrNull { it.id.raw == mc.meshId } ?: return
+	val mesh = drawable.mesh ?: return
+	val positions = geometry.worldPositions[drawable.id] ?: return
+	val vertexCount = positions.size / 2
+	if (vertexCount <= 0) return
+	val tone = if (mc.inside) ObstacleContainColor else ObstacleEnvelopeColor
+	val openSet = if (mc.openEdges.isEmpty()) emptySet() else mc.openEdges.toSet()
+	val boundary = meshBoundaryEdges(mesh.indices)
+	var minX = Float.POSITIVE_INFINITY
+	var minY = Float.POSITIVE_INFINITY
+	var maxX = Float.NEGATIVE_INFINITY
+	var maxY = Float.NEGATIVE_INFINITY
+	var cx = 0f
+	var cy = 0f
+	for (v in 0 until vertexCount) {
+		val wx = positions[v * 2]
+		val wy = positions[v * 2 + 1]
+		if (wx < minX) minX = wx
+		if (wx > maxX) maxX = wx
+		if (wy < minY) minY = wy
+		if (wy > maxY) maxY = wy
+		cx += wx; cy += wy
+	}
+	cx /= vertexCount; cy /= vertexCount
+	val centerScreen = SimulationObstacleGeometry.worldToScreen(cx, cy, viewport)
+
+	val edgeCount = boundary.size / 2
+	for (eIdx in 0 until edgeCount) {
+		val a = boundary[eIdx * 2]
+		val b = boundary[eIdx * 2 + 1]
+		if (a !in 0 until vertexCount || b !in 0 until vertexCount) continue
+		val pA = SimulationObstacleGeometry.worldToScreen(positions[a * 2], positions[a * 2 + 1], viewport)
+		val pB = SimulationObstacleGeometry.worldToScreen(positions[b * 2], positions[b * 2 + 1], viewport)
+		val isOpen = eIdx in openSet
+		val isHover = hoverEdgeIndex == eIdx
+		if (isOpen) {
+			drawLine(
+				color = if (isHover) Color.White else tone.copy(alpha = 0.42f),
+				start = pA,
+				end = pB,
+				strokeWidth = if (isHover) 2.6f else 1.2f,
+				pathEffect = ObstacleDashEffect,
+			)
+		} else {
+			drawLine(ObstacleHaloColor, pA, pB, strokeWidth = if (isHover) 4.6f else 3.2f)
+			drawLine(if (isHover) Color.White else tone.copy(alpha = 0.92f), pA, pB, strokeWidth = if (isHover) 2.6f else 1.7f)
+			// Draw subtle blocking-side normal comb tick on solid wall segments so blocking side is unmistakable
+			val ex = pB.x - pA.x; val ey = pB.y - pA.y
+			val len = kotlin.math.hypot(ex, ey)
+			if (len >= 6f) {
+				val mid = Offset((pA.x + pB.x) * 0.5f, (pA.y + pB.y) * 0.5f)
+				var nx = ey / len; var ny = -ex / len
+				val toCenterDot = (centerScreen.x - mid.x) * nx + (centerScreen.y - mid.y) * ny
+				// Orient tick outward by default, or inward when inside==true
+				val wantInward = mc.inside
+				if ((wantInward && toCenterDot < 0f) || (!wantInward && toCenterDot > 0f)) {
+					nx = -nx; ny = -ny
+				}
+				val tickTip = Offset(mid.x + nx * 6.5f, mid.y + ny * 6.5f)
+				drawLine(if (isHover) Color.White else tone.copy(alpha = 0.78f), mid, tickTip, strokeWidth = 1.2f, cap = StrokeCap.Round)
+			}
+		}
+	}
+	// Draw extended envelope bounds when directional extensions or margin are set.
+	if (mc.extendTop > 0f || mc.extendBottom > 0f || mc.extendLeft > 0f || mc.extendRight > 0f || mc.margin > 1f) {
+		val pad = mc.margin
+		val tl = SimulationObstacleGeometry.worldToScreen(minX - pad - mc.extendLeft, maxY + pad + mc.extendTop, viewport)
+		val br = SimulationObstacleGeometry.worldToScreen(maxX + pad + mc.extendRight, minY - pad - mc.extendBottom, viewport)
+		drawRect(
+			color = tone.copy(alpha = 0.05f),
+			topLeft = Offset(minOf(tl.x, br.x), minOf(tl.y, br.y)),
+			size = Size(kotlin.math.abs(br.x - tl.x), kotlin.math.abs(br.y - tl.y)),
+		)
+		drawRect(
+			color = tone.copy(alpha = 0.65f),
+			topLeft = Offset(minOf(tl.x, br.x), minOf(tl.y, br.y)),
+			size = Size(kotlin.math.abs(br.x - tl.x), kotlin.math.abs(br.y - tl.y)),
+			style = Stroke(1.2f, pathEffect = ObstacleDashEffect),
+		)
+	}
+}
+
+internal fun DrawScope.drawWallColliderOverlay(
+	worldPoints: List<Offset>,
+	openSegments: Set<Int>,
+	twoSided: Boolean,
+	flipNormal: Boolean,
+	viewport: CanvasViewport,
+	tone: Color,
+	hoverSegIndex: Int?,
+) {
+	if (worldPoints.size < 2) return
+	val screenPts = worldPoints.map { SimulationObstacleGeometry.worldToScreen(it.x, it.y, viewport) }
+	for (k in 0 until screenPts.size - 1) {
+		val pA = screenPts[k]; val pB = screenPts[k + 1]
+		val isOpen = k in openSegments
+		val isHover = hoverSegIndex == k
+		if (isOpen) {
+			drawLine(if (isHover) Color.White else tone.copy(alpha = 0.42f), pA, pB, strokeWidth = if (isHover) 2.6f else 1.2f, pathEffect = ObstacleDashEffect)
+		} else {
+			drawLine(ObstacleHaloColor, pA, pB, strokeWidth = if (isHover) 4.6f else 3.4f, cap = StrokeCap.Round)
+			drawLine(if (isHover) Color.White else tone, pA, pB, strokeWidth = if (isHover) 2.6f else 1.8f, cap = StrokeCap.Round)
+			val ex = pB.x - pA.x; val ey = pB.y - pA.y
+			val len = kotlin.math.hypot(ex, ey)
+			if (len >= 8f) {
+				// World left normal (-ey_w, ex_w) -> in screen Y-down (ey_s, -ex_s)
+				var nx = ey / len; var ny = -ex / len
+				if (flipNormal) { nx = -nx; ny = -ny }
+				val ticks = (len / 22f).toInt().coerceIn(1, 8)
+				for (t in 1..ticks) {
+					val f = t.toFloat() / (ticks + 1)
+					val mid = Offset(pA.x + ex * f, pA.y + ey * f)
+					drawLine(tone.copy(alpha = 0.85f), mid, Offset(mid.x + nx * 7f, mid.y + ny * 7f), strokeWidth = 1.3f, cap = StrokeCap.Round)
+					if (twoSided) {
+						drawLine(tone.copy(alpha = 0.85f), mid, Offset(mid.x - nx * 7f, mid.y - ny * 7f), strokeWidth = 1.3f, cap = StrokeCap.Round)
+					}
+				}
+			}
+		}
+	}
+	for (p in screenPts) {
+		drawCircle(ObstacleHaloColor, 4.2f, p)
+		drawCircle(tone, 2.8f, p)
+	}
+}
+
+internal fun DrawScope.drawNormalDirectionArrow(origin: Offset, normalAngleDeg: Float, tone: Color) {
+	val rad = normalAngleDeg * (kotlin.math.PI / 180.0)
+	// World space is Y-up while screen space is Y-down.
+	val dx = kotlin.math.cos(rad).toFloat()
+	val dy = -kotlin.math.sin(rad).toFloat()
+	val len = 24f
+	val tip = Offset(origin.x + dx * len, origin.y + dy * len)
+	val headLen = 7f
+	val px = -dy
+	val py = dx
+	val wing1 = Offset(tip.x - dx * headLen + px * headLen * 0.55f, tip.y - dy * headLen + py * headLen * 0.55f)
+	val wing2 = Offset(tip.x - dx * headLen - px * headLen * 0.55f, tip.y - dy * headLen - py * headLen * 0.55f)
+	drawLine(ObstacleHaloColor, origin, tip, strokeWidth = 3.5f, cap = StrokeCap.Round)
+	drawLine(tone, origin, tip, strokeWidth = 1.8f, cap = StrokeCap.Round)
+	drawLine(tone, tip, wing1, strokeWidth = 1.8f, cap = StrokeCap.Round)
+	drawLine(tone, tip, wing2, strokeWidth = 1.8f, cap = StrokeCap.Round)
 }

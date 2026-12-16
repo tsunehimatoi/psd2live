@@ -39,6 +39,8 @@ internal class LiveCanvasCamera(
 		private set
 	@Volatile var fpsVersion: Long = 0L
 		private set
+	private val _fpsFlow = kotlinx.coroutines.flow.MutableStateFlow(0f)
+	val fpsFlow: kotlinx.coroutines.flow.StateFlow<Float> = _fpsFlow
 
 	/** Plain non-snapshot pointer session state — never read during Compose composition or draw. */
 	var lastDragPos: Offset = Offset.Zero
@@ -164,6 +166,7 @@ internal class LiveCanvasCamera(
 	fun setFps(nextFps: Float, gpu: WindowGpu?, compositedActive: Boolean = true) {
 		if (liveFps == nextFps) return
 		liveFps = nextFps
+		_fpsFlow.value = nextFps
 		fpsVersion++
 		if (compositedActive && gpu != null && gpu.composited.value) {
 			gpu.requestRedraw()

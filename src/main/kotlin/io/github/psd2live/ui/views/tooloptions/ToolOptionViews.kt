@@ -344,8 +344,7 @@ internal fun ToolOptionMenu(editor: CanvasEditor, onDismiss: () -> Unit, onActio
  */
 private fun rowHighlights(option: ToolOption?, editor: CanvasEditor): Boolean = when (option) {
     null -> true
-    is NoteOption, is SectionOption, is SliderOption, is ReferencePinsOption -> false
-    is ChoiceOption<*> -> !(option.inline || option.variant)
+    is NoteOption, is SectionOption, is SliderOption, is ReferencePinsOption, is ChoiceOption<*> -> false
     is ActionOption -> option.enabled(editor)
     is PinOption -> option.enabled(editor)
     else -> true
@@ -389,9 +388,16 @@ private fun MenuOption(editor: CanvasEditor, option: ToolOption, onDismiss: () -
             logarithmic = option.logarithmic,
         )
         is ChoiceOption<*> -> if (option.inline || option.variant) MenuChoiceRow(editor, option) else {
-            // A long choice the menu has room for: its name, then a row per choice.
-            FloatingMenuSection(tr(option.labelKey))
-            MenuChoiceRadios(editor, option)
+            // A long choice the menu has room for: stacked in a Column (never overlapped in GlidingColumn's Box)
+            // with its own MenuGlide so each radio item highlights cleanly on hover.
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                FloatingMenuSection(tr(option.labelKey))
+                MenuGlide(Modifier.fillMaxWidth()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        MenuChoiceRadios(editor, option)
+                    }
+                }
+            }
         }
         is ToggleOption -> FloatingMenuSwitch(tr(option.labelKey), option.get(editor), { option.set(editor, it) })
         is PinOption -> FloatingMenuPin(option.label(editor), option.value(editor), option.pinned(editor),
@@ -550,6 +556,32 @@ internal fun OptionIconView(icon: OptionIcon, tint: Color) {
         OptionIcon.KEYFORM_PASTE -> GridIcon(modifier, tint) { box(3.4f, 3.6f, 11.2f, 12.6f, 1.6f, ICON_FINE); fillBox(6.4f, 1.8f, 5.2f, 3.4f, 1f) }
         // The key between two others, hollow, on the line from one to the other.
         OptionIcon.INTERPOLATE -> GridIcon(modifier, tint) { line(4.6f, 9f, 13.4f, 9f, ICON_FINE); dot(3f, 9f, 1.8f); dot(15f, 9f, 1.8f); ring(9f, 9f, 2.4f, ICON_FINE) }
+        // Collision contour with outward arrow.
+        OptionIcon.COLLISION_PAINT -> GridIcon(modifier, tint) {
+            ring(8.5f, 9f, 5.2f)
+            line(4.5f, 9f, 13.5f, 9f)
+            chevron(13.8f, 9f, 1f, 0f, 2.6f)
+        }
+        // Two side edges pushing left & right with open center (auto skirt sides).
+        OptionIcon.COLLISION_SKIRT -> GridIcon(modifier, tint) {
+            line(6.5f, 3.5f, 6.5f, 14.5f)
+            line(11.5f, 3.5f, 11.5f, 14.5f)
+            line(6.5f, 9f, 2.5f, 9f); chevron(2.3f, 9f, -1f, 0f, 2.4f)
+            line(11.5f, 9f, 15.5f, 9f); chevron(15.7f, 9f, 1f, 0f, 2.4f)
+        }
+        // Hollow solid-block frame with inner crosshatch line (all solid).
+        OptionIcon.COLLISION_SOLID -> GridIcon(modifier, tint) {
+            box(3.2f, 3.2f, 11.6f, 11.6f, 2.2f)
+            line(5.8f, 12.2f, 12.2f, 5.8f, ICON_FINE)
+            line(5.8f, 8.6f, 8.6f, 5.8f, ICON_FINE)
+            line(9.4f, 12.2f, 12.2f, 9.4f, ICON_FINE)
+        }
+        // Supporting shelf line with upward arrow (top drape).
+        OptionIcon.COLLISION_TOP -> GridIcon(modifier, tint) {
+            line(2.8f, 13.5f, 15.2f, 13.5f)
+            line(9f, 11.2f, 9f, 4.2f)
+            chevron(9f, 4.0f, 0f, -1f, 2.8f)
+        }
     }
 }
 

@@ -668,6 +668,22 @@ private fun MutableList<ToolOption>.addSimulate(editor: CanvasEditor) {
     if (editor.tool == CanvasTool.SIM_OBSTACLE) {
         val tool = editor.simObstacleTool
         add(NoteOption("simObstacle.missing", { tool.missing() }, warning = { true }, place = OptionPlace.BAR))
+        add(ChoiceOption(
+            "simObstacle.subMode",
+            "sim.obstacle.subMode",
+            { io.github.psd2live.ui.simulation.ObstacleEditSubMode.entries },
+            { _, m ->
+                when (m) {
+                    io.github.psd2live.ui.simulation.ObstacleEditSubMode.SHAPE -> tr("sim.obstacle.subMode.shape")
+                    io.github.psd2live.ui.simulation.ObstacleEditSubMode.OPENINGS -> tr("sim.obstacle.subMode.openings")
+                    io.github.psd2live.ui.simulation.ObstacleEditSubMode.DRAW_WALL -> tr("sim.obstacle.subMode.drawWall")
+                }
+            },
+            { it.simObstacleTool.subMode },
+            { e, m -> e.simObstacleTool.subMode = m },
+            inline = false,
+            place = OptionPlace.BOTH,
+        ))
         add(SliderOption("simObstacle.radius", "sim.obstacle.defaultRadius", OptionUnit.PX, { 4f..160f },
             { it.simObstacleTool.defaultRadius }, { e, v -> e.simObstacleTool.defaultRadius = io.github.psd2live.ui.simulation.SimulationObstacleGeometry.roundRadius(v) },
             step = 1f, integer = true, role = OptionRole.SIZE))
@@ -676,8 +692,66 @@ private fun MutableList<ToolOption>.addSimulate(editor: CanvasEditor) {
             step = 0.05f, role = OptionRole.STRENGTH))
         if (tool.selectedIndex != null) {
             add(ActionOption("simObstacle.delete", "sim.obstacle.delete", { it.editable && tool.selectedIndex != null },
-                { tool.deleteSelection() }, OptionIcon.DELETE, danger = true))
+                { tool.deleteSelection() }, OptionIcon.DELETE, danger = true, place = OptionPlace.MENU))
         }
+        return
+    }
+    if (editor.tool == CanvasTool.SIM_COLLISION_PAINT) {
+        val tool = editor.simCollisionPaintTool
+        add(NoteOption("simCollisionPaint.missing", { tool.missing() }, warning = { true }, place = OptionPlace.BAR))
+        add(ChoiceOption(
+            "simCollisionPaint.mode",
+            "sim.collisionPaint.mode",
+            { io.github.psd2live.ui.simulation.CollisionBrushMode.entries },
+            { _, m ->
+                when (m) {
+                    io.github.psd2live.ui.simulation.CollisionBrushMode.DIRECTED -> tr("sim.collisionPaint.mode.directed")
+                    io.github.psd2live.ui.simulation.CollisionBrushMode.SOLID -> tr("sim.collisionPaint.mode.solid")
+                    io.github.psd2live.ui.simulation.CollisionBrushMode.ERASE -> tr("sim.collisionPaint.mode.erase")
+                }
+            },
+            { it.simCollisionPaintTool.brushMode },
+            { e, m -> e.simCollisionPaintTool.brushMode = m },
+            inline = false,
+            place = OptionPlace.BOTH,
+        ))
+        if (tool.brushMode == io.github.psd2live.ui.simulation.CollisionBrushMode.DIRECTED) {
+            add(ChoiceOption(
+                "simCollisionPaint.dir",
+                "sim.collisionPaint.dir",
+                { io.github.psd2live.ui.simulation.CollisionDirectionLock.entries },
+                { _, d ->
+                    when (d) {
+                        io.github.psd2live.ui.simulation.CollisionDirectionLock.LEFT -> tr("sim.collisionPaint.dir.left")
+                        io.github.psd2live.ui.simulation.CollisionDirectionLock.RIGHT -> tr("sim.collisionPaint.dir.right")
+                        io.github.psd2live.ui.simulation.CollisionDirectionLock.UP -> tr("sim.collisionPaint.dir.up")
+                        io.github.psd2live.ui.simulation.CollisionDirectionLock.DOWN -> tr("sim.collisionPaint.dir.down")
+                        io.github.psd2live.ui.simulation.CollisionDirectionLock.STROKE -> tr("sim.collisionPaint.dir.stroke")
+                    }
+                },
+                { it.simCollisionPaintTool.directionLock },
+                { e, d -> e.simCollisionPaintTool.directionLock = d },
+                inline = false,
+                place = OptionPlace.BOTH,
+            ))
+        }
+        add(SliderOption("simCollisionPaint.radius", "sim.collisionPaint.radius", OptionUnit.PX, { 8f..180f },
+            { it.simCollisionPaintTool.brushRadius }, { e, v -> e.simCollisionPaintTool.brushRadius = v },
+            step = 1f, integer = true, role = OptionRole.SIZE))
+        if (tool.brushMode != io.github.psd2live.ui.simulation.CollisionBrushMode.ERASE) {
+            add(SliderOption("simCollisionPaint.strength", "sim.collisionPaint.strength", OptionUnit.PERCENT, { 0.05f..1f },
+                { it.simCollisionPaintTool.brushStrength }, { e, v -> e.simCollisionPaintTool.brushStrength = v.coerceIn(0.05f, 1f) },
+                step = 0.05f, role = OptionRole.STRENGTH))
+        }
+        add(SectionOption("simCollisionPaint.presets", "sim.collisionPaint.header", OptionPlace.MENU, submenu = true, icon = OptionIcon.COLLISION_PAINT))
+        add(ActionOption("simCollisionPaint.skirt", "sim.collisionPaint.presetSkirt", { it.editable && tool.scene() != null },
+            { tool.applyPresetSkirtSides() }, OptionIcon.COLLISION_SKIRT, place = OptionPlace.MENU))
+        add(ActionOption("simCollisionPaint.solid", "sim.collisionPaint.presetSolid", { it.editable && tool.scene() != null },
+            { tool.applyPresetAllSolid() }, OptionIcon.COLLISION_SOLID, place = OptionPlace.MENU))
+        add(ActionOption("simCollisionPaint.top", "sim.collisionPaint.presetTop", { it.editable && tool.scene() != null },
+            { tool.applyPresetTopDrape() }, OptionIcon.COLLISION_TOP, place = OptionPlace.MENU))
+        add(ActionOption("simCollisionPaint.clear", "sim.collisionPaint.clear", { it.editable && tool.activeSimulation()?.collisionPaint?.isNotEmpty() == true },
+            { tool.clearAll() }, OptionIcon.ERASE, danger = true, place = OptionPlace.MENU))
         return
     }
     if (editor.tool == CanvasTool.SIM_TEXTURE_DIRECTION) {

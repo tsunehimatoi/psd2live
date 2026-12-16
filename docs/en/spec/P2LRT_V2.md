@@ -333,7 +333,8 @@ The writer emits `SKIN` for meshes whose parent is a rotation deformer with desc
 ```
 Common header               feature 8, hooks H6
 u32 n × { sref id, u8 capsule, i32 deformer, i32 mesh, u32 vertexA, u32 vertexB,
-          f32 ax, ay, bx, by, radiusA, radiusB, friction [, u8 mode (v2)] }
+          f32 ax, ay, bx, by, radiusA, radiusB, friction
+          [, u8 mode, f32 stiffness, f32 restitution, f32 normalAngle, f32 openArcStart, f32 openArcSweep, u8 inside (v2)] }
 ```
 
 Each collider is a circle (`capsule == 0`, endpoint `a` only) or tapered capsule from `a` to `b` with radii `radiusA` to `radiusB` in canvas pixels. Positioning modes:
@@ -342,11 +343,13 @@ Each collider is a circle (`capsule == 0`, endpoint `a` only) or tapered capsule
 - **Follow deformer**: When `deformer != -1` (may be a virtual bone), `(ax, ay)` and `(bx, by)` are in that deformer's local space.
 - **Fixed**: When both are `-1`, endpoints are fixed canvas coordinates.
 
-`friction` in `0..1` damps tangential slide on contact. Version 2 is emitted whenever any collider uses a non-default mode, appending `u8 mode` per record (version 1 defaults to `0`):
+`friction` in `0..1` damps tangential slide on contact. Version 2 appends `u8 mode` when non-default modes are used (version 1 defaults to `0`); version 3 appends `stiffness` (`0.05..1`), `restitution` (`0..1`), and `normalAngle` (degrees, default `90°` = +Y up) whenever extended modes or continuous physics parameters are non-default:
 
 - `0` (`Exclude`): full 2D solid exclusion with swept segment CCD for zero tunneling at any FPS;
 - `1` (`SideEnvelope`): 2.5D layered cloth-over-body envelope (e.g. skirt over legs), keeping interior cloth overlapping naturally while constraining left/right topological silhouette edges outside the combined horizontal body span;
-- `2` (`OneWayFloor`): top-contour support shelf for particles descending from above.
+- `2` (`OneWayFloor`): directional one-way barrier along `normalAngle` (default `90°` top support shelf; rotatable to any angle);
+- `3` (`Contain`): interior containment boundary pulling escaped particles back inside the collider;
+- `4` (`ForceField`): soft repulsion cushion field smoothly pushing particles away without hard surface snapping.
 
 Collisions apply only during simulation; each `SIMS` entry lists its active colliders.
 
@@ -462,14 +465,26 @@ u32 n × { sref id, u16 initialState,
 
 AOT bytecode expression graph and anti-snap state machine compiled from the editor's dual-mode Logic Graph panel. Models without `GRPH` skip the stage at zero cost; when present, hot-path execution runs with zero heap allocations over pre-sized register buffers.
 
-### `MCOL` (Optional, Version 1 / 2)
+### `MCOL` (Optional, Version 1)
 
 ```
-u32 n × { ref mesh, f32 friction, f32 margin
-          [, u8 mode, f32 extendTop, f32 extendBottom, f32 extendLeft, f32 extendRight (v2)] }
+u32 n × { ref mesh, f32 friction, f32 margin, u8 mode,
+          f32 extendTop, f32 extendBottom, f32 extendLeft, f32 extendRight,
+          f32 stiffness, f32 restitution, f32 normalAngle, u32 simMask,
+          u8 inside, u32 openCount × u32 edgeIdx }
 ```
 
-Registers an ArtMesh as a 2D CCD collider (boundary edges extracted at load time). Version 2 adds the same three collision modes as `COLL` plus directional canvas-pixel extensions for incomplete meshes.
+Registers an ArtMesh as a 2D CCD collider (deterministically sorted boundary edges extracted at load time) with collision mode, directional extensions, stiffness/restitution/normalAngle, `simMask`, inward blocking (`inside`), and pass-through opening edge indices (`openEdges`).
+
+### `WALL` (Optional, Version 1)
+
+```
+u32 n × { sref id, i32 mesh, u32 vertex, array<f32> points,
+          u32 openCount × u32 segIdx, u8 twoSided, u8 flipNormal,
+          f32 friction, f32 stiffness, f32 restitution, u32 simMask }
+```
+
+Freehand open/closed polyline barrier walls (fixed canvas coordinates or local offsets rotating rigidly with a bound mesh vertex), supporting per-segment openings and one/two-sided normals. Paired with `SIMS` version 2 optional per-particle painted collision maps (`collKind`, `collWeight`, `collDirX`, `collDirY`) for direct overlap, solid, and directed keep-out authoring.
 
 ### `SURF` (Optional, Version 1)
 

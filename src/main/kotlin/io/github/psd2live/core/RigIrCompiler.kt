@@ -126,40 +126,53 @@ internal object RigIrCompiler {
                     TileArt(tile.raw, raster.width, raster.height, Bytes.wrap(raster.rgba))
                 } else if (config.rigEdits.modifierStack != null) rig.modifierRasterAssets else emptyList(),
             ),
-            advanced = advanced(rig, config, base, simulations).copy(
-                expressions = if (meshOnly || !includeExpressions) emptyList() else RuntimeExtras.expressions(config.rigEdits, parameterIds(rig)),
-                hitAreas = RuntimeExtras.hitAreas(puppet, analysis, rig.layerIdByDrawableId),
-                pose = if (meshOnly) null else RuntimeExtras.pose(config.rigEdits, puppet.parts.mapTo(HashSet()) { it.id.raw }),
-                touchPolicies = config.rigEdits.touchPolicies,
-                meshColliders = config.rigEdits.meshColliders.map {
-                    io.github.psd2live.format.model.MeshColliderIR(
-                        it.meshId, it.friction, it.margin, it.mode,
-                        it.extendTop, it.extendBottom, it.extendLeft, it.extendRight,
-                    )
-                },
-                dynamicSurfaces = config.rigEdits.dynamicSurfaces.map {
-                    io.github.psd2live.format.model.DynamicSurfaceIR(it.id, it.meshId, it.tlU, it.tlV, it.trU, it.trV, it.brU, it.brV, it.blU, it.blV)
-                },
-                logicGraph = if (meshOnly) null else config.rigEdits.logicGraph?.takeIf { !it.isEmpty }?.let { edit ->
-                    val machines = edit.machines.map { sm ->
-                        io.github.psd2live.format.model.StateMachineIR(
-                            id = sm.id,
-                            initialState = sm.initialState,
-                            states = sm.states.map { st ->
-                                io.github.psd2live.format.model.SmStateIR(
-                                    id = st.id,
-                                    clip = st.clipId,
-                                    layer = st.layer,
-                                    fadeIn = st.fadeIn,
-                                    onFinish = st.onFinish,
-                                    expression = st.expressionId,
-                                )
-                            },
+            advanced = advanced(rig, config, base, simulations).let { baseAdv ->
+                val simIndexById = baseAdv.simulations.withIndex().associate { it.value.id to it.index }
+                baseAdv.copy(
+                    expressions = if (meshOnly || !includeExpressions) emptyList() else RuntimeExtras.expressions(config.rigEdits, parameterIds(rig)),
+                    hitAreas = RuntimeExtras.hitAreas(puppet, analysis, rig.layerIdByDrawableId),
+                    pose = if (meshOnly) null else RuntimeExtras.pose(config.rigEdits, puppet.parts.mapTo(HashSet()) { it.id.raw }),
+                    touchPolicies = config.rigEdits.touchPolicies,
+                    meshColliders = config.rigEdits.meshColliders.map {
+                        val mask = if (it.simIds.isEmpty()) -1 else {
+                            var bits = 0
+                            for (sid in it.simIds) {
+                                val idx = simIndexById[sid]
+                                if (idx != null && idx in 0..31) bits = bits or (1 shl idx)
+                            }
+                            bits
+                        }
+                        io.github.psd2live.format.model.MeshColliderIR(
+                            it.meshId, it.friction, it.margin, it.mode,
+                            it.extendTop, it.extendBottom, it.extendLeft, it.extendRight,
+                            it.stiffness, it.restitution, it.normalAngle, mask,
+                            it.openEdges, it.inside,
                         )
-                    }
-                    io.github.psd2live.core.graph.LogicGraphScript.compile(edit.script, machines).graph.takeIf { !it.isEmpty }
-                },
-            ),
+                    },
+                    dynamicSurfaces = config.rigEdits.dynamicSurfaces.map {
+                        io.github.psd2live.format.model.DynamicSurfaceIR(it.id, it.meshId, it.tlU, it.tlV, it.trU, it.trV, it.brU, it.brV, it.blU, it.blV)
+                    },
+                    logicGraph = if (meshOnly) null else config.rigEdits.logicGraph?.takeIf { !it.isEmpty }?.let { edit ->
+                        val machines = edit.machines.map { sm ->
+                            io.github.psd2live.format.model.StateMachineIR(
+                                id = sm.id,
+                                initialState = sm.initialState,
+                                states = sm.states.map { st ->
+                                    io.github.psd2live.format.model.SmStateIR(
+                                        id = st.id,
+                                        clip = st.clipId,
+                                        layer = st.layer,
+                                        fadeIn = st.fadeIn,
+                                        onFinish = st.onFinish,
+                                        expression = st.expressionId,
+                                    )
+                                },
+                            )
+                        }
+                        io.github.psd2live.core.graph.LogicGraphScript.compile(edit.script, machines).graph.takeIf { !it.isEmpty }
+                    },
+                )
+            },
             hitAreas = RigHitAreas.toIr(config.rigEdits.hitAreas),
         )
     }
@@ -171,17 +184,28 @@ internal object RigIrCompiler {
             .mapTo(HashSet()) { it.getValue("id").jsonPrimitive.content }
         val parameters = output.parameters.mapTo(HashSet()) { it.id }
         val groups = output.physics.groups.mapTo(HashSet()) { it.id }
-        val exported = stack.instances.filter { it.type == "simulation" && it.id in active }.map { instance ->
-            val source = RigSimEdit.fromJson(instance.config)
-            val edit = RigModifierAlgorithms.simulationOutputs(instance, source)
-            val aliases = requireNotNull(source.bake).pendulums.mapIndexedNotNull { index, pendulum ->
+        val exported = stack.instances.filter { it.type == "simulation" && it.enabled }.mapNotNull { instance ->
+            val source = runCatching { RigSimEdit.fromJson(instance.config) }.getOrNull() ?: return@mapNotNull null
+            if (!source.enabled) return@mapNotNull null
+            // Baked simulations run when active in the modifier report; unbaked simulations still export live to .p2lrt!
+            if (source.bake != null && instance.id !in active) return@mapNotNull null
+            val edit = if (source.bake != null) RigModifierAlgorithms.simulationOutputs(instance, source) else source
+            val aliases = source.bake?.pendulums.orEmpty().mapIndexedNotNull { index, pendulum ->
                 val outputId = instance.outputId("physics:$index")
                 if (outputId in groups) pendulum.id to outputId else null
             }.toMap()
             val scene = SimExport.export(rig.puppet, listOf(edit.copy(id = instance.outputId("simulation"))), parameters, aliases.keys)
-            scene.simulations.map { simulation -> simulation.copy(physicsGroups = simulation.physicsGroups.map(aliases::getValue)) } to scene.colliders
+            Triple(
+                scene.simulations.map { simulation -> simulation.copy(physicsGroups = simulation.physicsGroups.map(aliases::getValue)) },
+                scene.colliders,
+                scene.walls,
+            )
         }
-        return advanced.copy(simulations = exported.flatMap { it.first }, colliders = exported.flatMap { it.second })
+        return advanced.copy(
+            simulations = exported.flatMap { it.first },
+            colliders = exported.flatMap { it.second },
+            wallColliders = exported.flatMap { it.third },
+        )
     }
 
 	/**
@@ -199,6 +223,7 @@ internal object RigIrCompiler {
             },
 			simulations = sims?.simulations.orEmpty(),
 			colliders = sims?.colliders.orEmpty(),
+			wallColliders = sims?.walls.orEmpty(),
 		)
 	}
 

@@ -3,6 +3,8 @@ package io.github.psd2live.algorithms.simulation
 import io.github.psd2live.algorithms.physics.PhysicsInput
 import io.github.psd2live.algorithms.physics.PhysicsSourceType
 import io.github.psd2live.core.sim.SimGenerator
+import io.github.psd2live.core.sim.SimCollisionPaint
+import io.github.psd2live.core.sim.SimMeshCollisionPaint
 import io.github.psd2live.core.sim.SimMeshTextureDirections
 import io.github.psd2live.core.sim.SimTextureDirections
 import io.github.psd2live.format.model.Glue
@@ -207,15 +209,20 @@ data class SimOutput(val id: String? = null, val range: Float? = null, val gain:
  */
 /**
  * Collision behavior of a simulation obstacle collider:
- * - [EXCLUDE]: full 2D solid exterior exclusion (swept CCD keeps particles outside the capsule from every direction).
+ * - [EXCLUDE]: full 2D solid exterior exclusion (swept CCD keeps particles outside the collider from every direction).
  * - [SIDE_ENVELOPE]: 2.5D layered cloth-over-body (e.g. skirt over legs/hips): interior cloth hangs naturally in front,
  *   while left/right cloth silhouette edges glide cleanly outside the combined body envelope without popping or tearing.
- * - [ONE_WAY_FLOOR]: top-contour support shelf (e.g. shoulders, desk or dialog edge).
+ * - [ONE_WAY_FLOOR]: directional one-way barrier along [SimCollider.normalAngle] (default 90° = top support shelf;
+ *   can be rotated to any angle for shoulders, collars, walls or ceilings).
+ * - [CONTAIN]: interior containment boundary (keeps particles inside the collider volume/contour, e.g. pockets or hoods).
+ * - [FORCE_FIELD]: soft elastic repulsion cushion (smoothly pushes particles away without hard surface snapping).
  */
 enum class SimColliderMode(val code: Int, val jsonName: String) {
     EXCLUDE(0, "exclude"),
     SIDE_ENVELOPE(1, "side_envelope"),
-    ONE_WAY_FLOOR(2, "one_way_floor");
+    ONE_WAY_FLOOR(2, "one_way_floor"),
+    CONTAIN(3, "contain"),
+    FORCE_FIELD(4, "force_field");
 
     companion object {
         fun fromCode(code: Int): SimColliderMode = entries.firstOrNull { it.code == code } ?: EXCLUDE
@@ -232,6 +239,9 @@ enum class SimColliderMode(val code: Int, val jsonName: String) {
  * outside an incomplete mesh (e.g. extending a partial leg mesh upward inside a skirt to the hip) while still
  * translating and rotating rigidly with [mesh].
  * [radius] runs to [radiusB] at [b]; [friction] 0..1 is the share of a touching particle's slide taken away.
+ * [stiffness] 0.05..1 controls collision firmness (1 = rigid, lower = soft cushion).
+ * [restitution] 0..1 controls elastic bounce on contact.
+ * [normalAngle] in degrees (world space, 90° = up) sets the support direction for [SimColliderMode.ONE_WAY_FLOOR].
  */
 data class SimCollider(
     val mesh: String,
@@ -245,12 +255,25 @@ data class SimCollider(
     val offsetAY: Float = 0f,
     val offsetBX: Float = 0f,
     val offsetBY: Float = 0f,
+    val stiffness: Float = 1f,
+    val restitution: Float = 0f,
+    val normalAngle: Float = 90f,
+    /** Start angle (world degrees) of an open/pass-through arc window; active when [openArcSweep] > 0. */
+    val openArcStart: Float = 0f,
+    /** Angular span (0..360 deg) of the pass-through opening on this capsule's perimeter (0 = fully closed wall). */
+    val openArcSweep: Float = 0f,
+    /** When true, flips the blocking side inward so particles stay inside the capsule while passing through open arcs. */
+    val inside: Boolean = false,
 ) {
     init {
         require(mesh.isNotBlank() && a >= 0 && b >= 0) { "A collider needs a mesh and its vertices" }
         require(radius.isFinite() && radius > 0f && radiusB.isFinite() && radiusB > 0f) { "A collider radius must be positive" }
         require(friction in 0f..1f) { "Collider friction is within 0..1" }
         require(listOf(offsetAX, offsetAY, offsetBX, offsetBY).all(Float::isFinite)) { "Collider offsets must be finite" }
+        require(stiffness.isFinite() && stiffness in 0.05f..1f) { "Collider stiffness is within 0.05..1" }
+        require(restitution.isFinite() && restitution in 0f..1f) { "Collider restitution is within 0..1" }
+        require(normalAngle.isFinite()) { "Collider normalAngle must be finite" }
+        require(openArcStart.isFinite() && openArcSweep.isFinite() && openArcSweep in 0f..360f) { "Open arc must be finite and 0..360" }
     }
 
     val isCapsule: Boolean get() = b != a || offsetAX != offsetBX || offsetAY != offsetBY
@@ -264,6 +287,11 @@ data class SimCollider(
         if (offsetAY != 0f) put("offset_ay", offsetAY)
         if (offsetBX != 0f) put("offset_bx", offsetBX)
         if (offsetBY != 0f) put("offset_by", offsetBY)
+        if (stiffness != 1f) put("stiffness", stiffness)
+        if (restitution != 0f) put("restitution", restitution)
+        if (normalAngle != 90f) put("normal_angle", normalAngle)
+        if (openArcSweep > 0f) { put("open_arc_start", openArcStart); put("open_arc_sweep", openArcSweep) }
+        if (inside) put("inside", true)
     }
 
     companion object {
@@ -282,8 +310,69 @@ data class SimCollider(
                 offsetAY = o.number("offset_ay") ?: 0f,
                 offsetBX = o.number("offset_bx") ?: 0f,
                 offsetBY = o.number("offset_by") ?: 0f,
+                stiffness = (o.number("stiffness") ?: 1f).coerceIn(0.05f, 1f),
+                restitution = (o.number("restitution") ?: 0f).coerceIn(0f, 1f),
+                normalAngle = o.number("normal_angle") ?: 90f,
+                openArcStart = o.number("open_arc_start") ?: 0f,
+                openArcSweep = (o.number("open_arc_sweep") ?: 0f).coerceIn(0f, 360f),
+                inside = o["inside"]?.jsonPrimitive?.booleanOrNull ?: false,
             )
         }
+    }
+}
+
+/**
+ * A freehand open/closed polyline barrier wall (e.g. desk edge, collar rim, pocket outline, shoulder slope).
+ * Coordinates in [points] are `[x0, y0, x1, y1, ...]` in world space (Y-up); when [mesh] is non-null, they are
+ * local offsets relative to [mesh]'s vertex [vertex] and rotate rigidly with that mesh.
+ * Segments listed in [openSegments] act as pass-through doorways/openings.
+ */
+data class SimWallCollider(
+    val id: String,
+    val mesh: String? = null,
+    val vertex: Int = 0,
+    val points: List<Float>,
+    val openSegments: List<Int> = emptyList(),
+    val twoSided: Boolean = false,
+    val flipNormal: Boolean = false,
+    val friction: Float = 0.2f,
+    val stiffness: Float = 1f,
+    val restitution: Float = 0f,
+) {
+    init {
+        require(id.isNotBlank()) { "Wall collider needs an id" }
+        require(points.size >= 4 && points.size % 2 == 0 && points.all(Float::isFinite)) { "Wall needs at least 2 finite 2D points" }
+        require(vertex >= 0) { "Wall anchor vertex must be >= 0" }
+        require(friction in 0f..1f && stiffness in 0.05f..1f && restitution in 0f..1f) { "Wall physics values out of range" }
+    }
+
+    val segmentCount: Int get() = (points.size / 2 - 1).coerceAtLeast(0)
+
+    fun toJson() = buildJsonObject {
+        put("id", id)
+        mesh?.let { put("mesh", it); if (vertex != 0) put("vertex", vertex) }
+        putJsonArray("points") { points.forEach { add(it) } }
+        if (openSegments.isNotEmpty()) putJsonArray("open_segments") { openSegments.distinct().sorted().forEach { add(it) } }
+        if (twoSided) put("two_sided", true)
+        if (flipNormal) put("flip_normal", true)
+        if (friction != 0.2f) put("friction", friction)
+        if (stiffness != 1f) put("stiffness", stiffness)
+        if (restitution != 0f) put("restitution", restitution)
+    }
+
+    companion object {
+        fun fromJson(o: JsonObject): SimWallCollider = SimWallCollider(
+            id = requireNotNull(o.string("id")) { "Wall collider needs an id" },
+            mesh = o.string("mesh"),
+            vertex = o["vertex"]?.jsonPrimitive?.intOrNull ?: 0,
+            points = requireNotNull(o["points"]?.jsonArray).map { it.jsonPrimitive.float },
+            openSegments = o["open_segments"]?.jsonArray?.mapNotNull { it.jsonPrimitive.intOrNull }.orEmpty(),
+            twoSided = o["two_sided"]?.jsonPrimitive?.booleanOrNull ?: false,
+            flipNormal = o["flip_normal"]?.jsonPrimitive?.booleanOrNull ?: false,
+            friction = (o.number("friction") ?: 0.2f).coerceIn(0f, 1f),
+            stiffness = (o.number("stiffness") ?: 1f).coerceIn(0.05f, 1f),
+            restitution = (o.number("restitution") ?: 0f).coerceIn(0f, 1f),
+        )
     }
 }
 
@@ -347,6 +436,10 @@ data class RigSimEdit(
      */
     val trainingClips: Map<String, Float> = emptyMap(),
     val textureDirections: List<SimMeshTextureDirections> = emptyList(),
+    /** Painted per-vertex collision map (overlap/opening, solid, or directed keep-out edge). */
+    val collisionPaint: List<SimMeshCollisionPaint> = emptyList(),
+    /** Freehand polyline barrier walls (with per-segment openings and normal side). */
+    val walls: List<SimWallCollider> = emptyList(),
 ) {
     init {
         require(listOf(id, name).all { it.isNotBlank() && it.none(Char::isISOControl) }) { "Simulation ID and name are required" }
@@ -413,6 +506,9 @@ data class RigSimEdit(
         if (trainingClips.isNotEmpty()) putJsonObject("training_clips") { trainingClips.forEach { (k, v) -> put(k, v) } }
         val activeDirections = textureDirections.filter { it.mesh in targets && it.triangles.isNotEmpty() }
         if (activeDirections.isNotEmpty()) put(SimTextureDirections.FIELD, SimTextureDirections.encode(activeDirections))
+        val activeCollisionPaint = collisionPaint.filter { it.mesh in targets }
+        if (activeCollisionPaint.isNotEmpty()) put(SimCollisionPaint.FIELD, SimCollisionPaint.encode(activeCollisionPaint))
+        if (walls.isNotEmpty()) putJsonArray("walls") { walls.forEach { add(it.toJson()) } }
         bake?.let { put("bake", it.toJson()) }
     }
 
@@ -474,6 +570,8 @@ data class RigSimEdit(
                 .filter { forced -> nextInputs.any { it.parameter == forced } },
             trainingClips = o["training_clips"]?.jsonObject?.mapValues { (_, v) -> v.jsonPrimitive.float } ?: trainingClips,
             textureDirections = SimTextureDirections.patch(textureDirections, o[SimTextureDirections.FIELD], nextTargets),
+            collisionPaint = SimCollisionPaint.patch(collisionPaint, o[SimCollisionPaint.FIELD], nextTargets),
+            walls = o["walls"]?.jsonArray?.map { SimWallCollider.fromJson(it.jsonObject) } ?: walls,
         )
     }
 

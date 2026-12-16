@@ -333,7 +333,8 @@ u32 n × {
 ```
 公共头                      feature 8，hooks H6
 u32 n × { sref id, u8 capsule, i32 deformer, i32 mesh, u32 vertexA, u32 vertexB,
-          f32 ax, ay, bx, by, radiusA, radiusB, friction [, u8 mode (v2)] }
+          f32 ax, ay, bx, by, radiusA, radiusB, friction
+          [, u8 mode, f32 stiffness, f32 restitution, f32 normalAngle, f32 openArcStart, f32 openArcSweep, u8 inside (v2)] }
 ```
 
 碰撞体是圆（capsule 为 0，只用 a 端）或从 a 到 b、半径从 radiusA 渐变到 radiusB 的胶囊，半径为画布像素。它的位置按以下方式之一确定：
@@ -342,11 +343,15 @@ u32 n × { sref id, u8 capsule, i32 deformer, i32 mesh, u32 vertexA, u32 vertexB
 - **跟随变形器**：deformer 不为 -1（可为虚拟骨骼）时，(ax, ay)、(bx, by) 是该变形器局部空间中的点。
 - **固定**：两者都为 -1 时，两端是画布中的固定点。
 
-friction 取 0–1，表示接触时抵消的滑动比例。当任意碰撞体使用非默认模式时写出版本 2，每条记录末尾附加 `u8 mode`（版本 1 全部默认为 0）：
+friction 取 0–1，表示接触时抵消的滑动比例。当任意碰撞体使用非默认模式时写出版本 2，每条记录末尾附加 `u8 mode`（版本 1 全部默认为 0）；当使用扩展模式或非默认物理参数（`stiffness != 1`、`restitution != 0`、`normalAngle != 90`）时写出版本 3：
 
 - `0`（`Exclude`）：全方向 2D 实体排斥，扫掠线段 CCD 防止高帧率/低帧率穿模；
 - `1`（`SideEnvelope`）：2.5D 侧边包络（如裙子覆盖腿部），正面内部粒子自然叠加显示，左右拓扑轮廓边界粒子约束在所有生效侧边包络的联合水平范围外侧；
-- `2`（`OneWayFloor`）：单向托举面，仅承托自上而下接触的粒子。
+- `2`（`OneWayFloor`）：任意方向单向屏障，沿 `normalAngle`（世界角度，默认 `90°` 向上支撑）阻挡反向穿透；
+- `3`（`Contain`）：内部约束边界，将逸出粒子拉回碰撞体内部；
+- `4`（`ForceField`）：柔和排斥力场，在外延缓冲带内平滑推离粒子。
+
+`stiffness`（`0.05–1.0`）控制碰撞硬度，`restitution`（`0–1`）控制法向弹性回弹，`normalAngle`（度）控制单向屏障的支撑方向。
 
 碰撞只在模拟中生效：`SIMS` 的每个模拟列出它要避开的碰撞体。
 
@@ -462,14 +467,26 @@ u32 n × { sref id, u16 initialState,
 
 编辑器双模式逻辑图编译出的 AOT 字节码与防跳变状态机。不含 `GRPH` 的模型跳过该阶段（零开销）；包含时热路径在预分配寄存器数组上零堆分配求值。
 
-### `MCOL`（非必需，版本 1 / 2）
+### `MCOL`（非必需，版本 1）
 
 ```
-u32 n × { ref mesh, f32 friction, f32 margin
-          [, u8 mode, f32 extendTop, f32 extendBottom, f32 extendLeft, f32 extendRight (v2)] }
+u32 n × { ref mesh, f32 friction, f32 margin, u8 mode,
+          f32 extendTop, f32 extendBottom, f32 extendLeft, f32 extendRight,
+          f32 stiffness, f32 restitution, f32 normalAngle, u32 simMask,
+          u8 inside, u32 openCount × u32 edgeIdx }
 ```
 
-将指定 ArtMesh 注册为 2D CCD 碰撞轮廓（加载时提取网格外边界边）。版本 2 支持与 `COLL` 一致的 3 种碰撞模式及四方向外扩量（画布像素），用于不完整网格的轮廓延申。
+将指定 ArtMesh 注册为 2D CCD 碰撞轮廓（加载时提取按顶点对确定性排序的外边界边），支持模式、四方向外扩、刚度/回弹/方向、`simMask`、阻挡面内外翻转（`inside`）以及标记为开口穿透的边界边索引（`openEdges`）。
+
+### `WALL`（非必需，版本 1）
+
+```
+u32 n × { sref id, i32 mesh, u32 vertex, array<f32> points,
+          u32 openCount × u32 segIdx, u8 twoSided, u8 flipNormal,
+          f32 friction, f32 stiffness, f32 restitution, u32 simMask }
+```
+
+自由绘制的开放或闭合折线挡墙（画布坐标或相对绑定网格顶点的局部坐标），支持逐段标记开口、单双面阻挡与朝向翻转；同时 `SIMS` 版本 2 支持在每模拟体末尾附带手绘逐粒子碰撞映射（`collKind` / `collWeight` / `collDirX` / `collDirY`），直接定义布料上的自由覆盖区、实体区与定向避让边缘。
 
 ### `SURF`（非必需，版本 1）
 

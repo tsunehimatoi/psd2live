@@ -52,7 +52,7 @@ internal val INSPECTOR_DOCK_MODULES = setOf(
 
 /** Modules a fresh workspace layout already contains. History is added from the window menu. */
 internal val DEFAULT_DOCK_MODULES = setOf(
-	PRIMARY_CANVAS_ID, "hierarchy", "skeleton", "log", "animationEditor",
+	PRIMARY_CANVAS_ID, "hierarchy", "skeleton", "log", "animationEditor", "logicGraph",
 ) + INSPECTOR_DOCK_MODULES
 
 /** The texture workspace's atlas page view and per-layer texture panel; like history, not in every layout. */
@@ -558,6 +558,8 @@ data class PSD2LiveState(
 	val motionShake: Boolean = true,
 	val motionSkeleton: Boolean = true,
 	val generatePhysics: Boolean = true,
+	/** Preview-only physics playback toggle (does not edit project presets or modifier stack). */
+	val previewPhysicsEnabled: Boolean = true,
 	val physicsFrontHair: Boolean = true,
 	val physicsBackHair: Boolean = true,
 	val physicsEyeJelly: Boolean = true,
@@ -715,6 +717,10 @@ data class PSD2LiveState(
 		get() = activeWorkspace.canvases.any { canvas ->
 			canvas.mode == CanvasMode.PREVIEW && canvas.id !in activeWorkspace.hiddenModules
 		}
+
+	/** Whether Preview runs live physics/simulation right now (works for both modifier-stack and legacy projects). */
+	val previewPhysicsActive: Boolean
+		get() = previewPhysicsEnabled && (rigEdits.modifierStack != null || generatePhysics) && !meshOnly
 
 	/**
 	 * History is on screen, or the user just asked for it and the dock has not written the layout yet.

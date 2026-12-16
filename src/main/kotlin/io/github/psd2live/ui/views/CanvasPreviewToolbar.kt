@@ -1,6 +1,5 @@
 package io.github.psd2live.ui.views
 
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -8,16 +7,12 @@ import io.github.psd2live.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.psd2live.core.PreviewBackend
-import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.IconMouse
 import io.github.psd2live.ui.components.IconPause
@@ -26,8 +21,6 @@ import io.github.psd2live.ui.components.IconPlay
 import io.github.psd2live.ui.tutorial.TutorialTargetId
 import io.github.psd2live.ui.tutorial.tutorialTarget
 import io.github.psd2live.ui.views.texture.FloatingBar
-import io.github.psd2live.ui.views.texture.FloatingMenu
-import io.github.psd2live.ui.views.texture.FloatingMenuRadio
 
 /**
  * Preview-tab twin of the edit left toolbar: the runtime that draws the preview, play/pause, mouse tracking,
@@ -41,7 +34,8 @@ internal fun BoxScope.CanvasPreviewToolbar(
 	smoothMouseTracking: Boolean,
 	physicsEnabled: Boolean,
 	physicsAvailable: Boolean,
-	fps: Int,
+	interactiveEnabled: Boolean,
+	interactiveAvailable: Boolean,
 	/** The runtime drawing the preview, and whether p2lrt runs in its advanced mode. */
 	runtime: PreviewBackend,
 	advanced: Boolean,
@@ -52,18 +46,15 @@ internal fun BoxScope.CanvasPreviewToolbar(
 	onToggleMouseTracking: () -> Unit,
 	onToggleSmoothTracking: () -> Unit,
 	onTogglePhysics: () -> Unit,
-	onSelectFps: (Int) -> Unit,
+	onToggleInteractive: () -> Unit,
 	/** Picks the runtime; [advanced] only matters for p2lrt. */
 	onSelectRuntime: (backend: PreviewBackend, advanced: Boolean) -> Unit,
 	modifier: Modifier = Modifier,
 ) {
-	var fpsMenu by remember { mutableStateOf(false) }
-	// An open rate menu keeps the toolbar open under it.
 	CanvasOptionsRail(
 		modifier = modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 44.dp),
 		leading = true,
 		expandedWidth = 156.dp,
-		pinned = fpsMenu,
 	) {
 		RailItem(
 			label = tr(if (animationEnabled) "preview.idle.on" else "preview.idle.off"),
@@ -97,23 +88,14 @@ internal fun BoxScope.CanvasPreviewToolbar(
 			onClick = onTogglePhysics,
 			icon = { tint -> IconPhysics(active = physicsOn, modifier = Modifier.size(14.dp), tint = tint) },
 		)
-		Box {
-			RailItem(
-				label = tr("preview.fps", if (fps > 0) "$fps" else tr("preview.fps.unlimited")),
-				selected = false,
-				enabled = enabled,
-				onClick = { fpsMenu = true },
-				icon = { tint ->
-					Text(if (fps > 0) "$fps" else "∞", color = tint, fontSize = if (fps >= 100) 9.sp else 10.5.sp,
-						fontWeight = FontWeight.Medium, maxLines = 1)
-				},
-			)
-			FloatingMenu(expanded = fpsMenu, onDismiss = { fpsMenu = false }) {
-				for (choice in (RigEditOverlay.FPS_CHOICES + fps).distinct()) {
-					FloatingMenuRadio(fpsLabel(choice), selected = choice == fps, onSelect = { fpsMenu = false; onSelectFps(choice) })
-				}
-			}
-		}
+		val interactiveOn = interactiveEnabled && interactiveAvailable
+		RailItem(
+			label = tr(if (interactiveOn) "preview.interactive.on" else "preview.interactive.off"),
+			selected = interactiveOn,
+			enabled = enabled && interactiveAvailable,
+			onClick = onToggleInteractive,
+			icon = { tint -> IconInteractiveTouch(active = interactiveOn, tint = tint) },
+		)
 		RailDivider()
 		// The three runtimes as rows of their own at the foot, the one drawing the preview lit: a choice of three is seen at a
 		// glance rather than behind a menu. Without the PSD2Live runtime library only Cubism can be picked.
@@ -142,16 +124,22 @@ internal fun BoxScope.CanvasPreviewToolbar(
 }
 
 /**
- * Preview's mode bar: the canvas mode menu alone, where the edit canvas has it with its mode's extras.
- * It is the way back to editing, so it stays where the edit canvas keeps it.
+ * Preview's mode bar: one standard [FloatingBar] at top-left holding the mode menu, the live FPS
+ * and physics FPS chips, and—when Interactive mode reports live hit/occlusion/tension info—an
+ * animated status extension matching Edit mode's bar.
  */
 @Composable
-internal fun BoxScope.PreviewModeBar(editor: io.github.psd2live.ui.CanvasEditor, focus: () -> Unit) {
+internal fun PreviewModeBar(
+	editor: io.github.psd2live.ui.CanvasEditor,
+	statusContent: (@Composable () -> Unit)? = null,
+	infoText: String? = null,
+	infoWarning: Boolean = false,
+	modifier: Modifier = Modifier,
+	focus: () -> Unit,
+) {
+	val colors = io.github.psd2live.ui.theme.LocalToolColors.current
 	FloatingBar(
-		Modifier
-			.align(Alignment.TopStart)
-			.padding(start = 8.dp, top = 8.dp)
-			.tutorialTarget(TutorialTargetId.MODE_BAR),
+		modifier.tutorialTarget(TutorialTargetId.MODE_BAR),
 	) {
 		CanvasModeMenu(
 			keymap = editor.state.keymap,
@@ -164,11 +152,45 @@ internal fun BoxScope.PreviewModeBar(editor: io.github.psd2live.ui.CanvasEditor,
 				focus()
 			},
 		)
+		if (statusContent != null) {
+			io.github.psd2live.ui.views.texture.BarDivider()
+			statusContent()
+		}
+		androidx.compose.animation.AnimatedVisibility(
+			visible = !infoText.isNullOrBlank(),
+			enter = androidx.compose.animation.expandHorizontally(
+				animationSpec = androidx.compose.animation.core.tween(
+					durationMillis = io.github.psd2live.ui.theme.Motion.Expand,
+					easing = androidx.compose.animation.core.FastOutSlowInEasing,
+				),
+				expandFrom = Alignment.Start,
+			) + androidx.compose.animation.fadeIn(
+				animationSpec = androidx.compose.animation.core.tween(io.github.psd2live.ui.theme.Motion.Fold),
+			),
+			exit = androidx.compose.animation.shrinkHorizontally(
+				animationSpec = androidx.compose.animation.core.tween(
+					durationMillis = io.github.psd2live.ui.theme.Motion.Fold,
+					easing = androidx.compose.animation.core.FastOutLinearInEasing,
+				),
+				shrinkTowards = Alignment.Start,
+			) + androidx.compose.animation.fadeOut(
+				animationSpec = androidx.compose.animation.core.tween(io.github.psd2live.ui.theme.Motion.Instant),
+			),
+		) {
+			androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
+				io.github.psd2live.ui.views.texture.BarDivider()
+				Text(
+					text = infoText.orEmpty(),
+					fontSize = 11.sp,
+					color = if (infoWarning) colors.warning else colors.textMuted,
+					maxLines = 1,
+					overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+					modifier = Modifier.padding(horizontal = 5.dp),
+				)
+			}
+		}
 	}
 }
-
-@Composable
-private fun fpsLabel(fps: Int): String = if (fps > 0) "$fps FPS" else tr("preview.fps.unlimited")
 
 private fun runtimeLabel(runtime: PreviewBackend, advanced: Boolean): String = tr(when {
 	runtime == PreviewBackend.CUBISM -> "preview.runtime.cubism"

@@ -448,7 +448,7 @@ internal fun ParametersListView(
 	val physicsGroups = viewModel.physicsGroups(state)
 	val physicsOutputs = physicsGroups.flatMapTo(HashSet()) { it.setting.outputParameters }
 	// Physics drives these sliders whenever a preview runs it, whichever canvas has focus.
-	val physicsLive = state.previewLive && state.activeWorkspace.pose?.authoringPose != true && state.generatePhysics && !state.meshOnly
+	val physicsLive = state.previewLive && state.activeWorkspace.pose?.authoringPose != true && state.previewPhysicsActive
 	val physicsControlled = if (physicsLive) physicsGroups.filter { it.active }
 		.flatMapTo(HashSet()) { it.setting.outputParameters }
 		.minus(state.lockedParameters.map { it.raw }) else emptySet()

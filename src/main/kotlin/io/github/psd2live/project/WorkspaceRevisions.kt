@@ -54,7 +54,7 @@ internal object WorkspaceRevisions {
                 if (clip.fileStem == null) clipText.removeSuffix(", fileStem=null)") + ")" else clipText
             }
         }
-        if (rig.simEdits.any { it.textureDirections.isEmpty() }) {
+        if (rig.simEdits.any { it.textureDirections.isEmpty() || it.collisionPaint.isEmpty() || it.walls.isEmpty() }) {
             val sample = rig.simEdits.first()
             val marker = generateSequence {
                 val id = "psd2live-simulation-${UUID.randomUUID()}"
@@ -62,8 +62,11 @@ internal object WorkspaceRevisions {
             }.first { it.toString() !in original }
             marked = marked.copy(simEdits = listOf(marker))
             substitutions["[$marker]"] = rig.simEdits.joinToString(prefix = "[", postfix = "]") { edit ->
-                val value = edit.toString()
-                if (edit.textureDirections.isEmpty()) value.removeSuffix(", textureDirections=[])") + ")" else value
+                var value = edit.toString()
+                if (edit.walls.isEmpty()) value = value.removeSuffix(", walls=[])") + ")"
+                if (edit.collisionPaint.isEmpty()) value = value.removeSuffix(", collisionPaint=[])") + ")"
+                if (edit.textureDirections.isEmpty()) value = value.removeSuffix(", textureDirections=[])") + ")"
+                value
             }
         }
         var text = if (marked === rig) original else marked.toString()
@@ -78,6 +81,10 @@ internal object WorkspaceRevisions {
 		if (rig.pose == null) strip(", pose=null")
 		if (rig.modifierStack == null) strip(", modifierStack=null")
 		if (rig.expressions == null) strip(", expressions=null")
+		if (rig.touchPolicies.isEmpty()) strip(", touchPolicies={}")
+		if (rig.meshColliders.isEmpty()) strip(", meshColliders=[]")
+		if (rig.dynamicSurfaces.isEmpty()) strip(", dynamicSurfaces=[]")
+		if (rig.logicGraph == null) strip(", logicGraph=null")
 		// A motion clip without events reads as clips did before they had them.
 		if (rig.motionClips.any { it.events.isEmpty() }) text = text.replace(", events=[])", ")")
 		return text

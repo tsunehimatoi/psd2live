@@ -107,6 +107,7 @@ internal val WINDOW_MODULES = listOf(
 	"history",
 	"log",
 	"animationEditor",
+	"logicGraph",
 	"settings",
 	"layers",
 	"parameters",
@@ -315,7 +316,6 @@ fun WorkspaceStrip(
 		}
 
 		if (hasOpenModel && activePage == null) {
-			TabStripButton(label = tr("logicGraph.page.tab")) { viewModel.openLogicGraph() }
 			Box {
 				TabStripButton(label = "${tr("workspace.windows")} \u25BE") { showWindowMenu = true }
 				TabStripDropdown(expanded = showWindowMenu, onDismissRequest = { showWindowMenu = false }) {
@@ -786,15 +786,6 @@ internal fun WindowModulesMenuContent(
 		)
 	}
 	AppMenuSeparator()
-	AppMenuItem(
-		text = tr("logicGraph.page.tab"),
-		isChecked = AppPage.LOGIC_GRAPH in viewModel.openPages,
-		onClick = {
-			onDismiss()
-			viewModel.openLogicGraph()
-		},
-	)
-	AppMenuSeparator()
 	AppMenuHeader(tr("dock.canvas"))
 	workspace.canvases.forEach { canvas ->
 		val shown = canvas.id in layoutModules && canvas.id !in workspace.hiddenModules
@@ -865,6 +856,7 @@ internal fun moduleTitle(id: String): String = when {
 		"history" -> "dock.history"
 		"log" -> "dock.log"
 		"animationEditor" -> "dock.animationEditor"
+		"logicGraph" -> "logicGraph.page.tab"
 		"settings" -> "dock.settings"
 		"layers" -> "tab.layers"
 		"parameters" -> "tab.parameters"

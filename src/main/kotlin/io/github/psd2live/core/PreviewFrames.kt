@@ -25,6 +25,8 @@ data class PreviewFrame(
 	val advancedAvailable: Int = 0,
 	/** The exact loaded candidate and texture draw, shared with GpuFrame. */
 	val presentation: io.github.psd2live.util.PresentationFrame? = null,
+	/** Live ABI 1.6 interactive sandbox telemetry when Interactive Preview mode is enabled. */
+	val interactiveSnapshot: PreviewInteractiveSnapshot? = null,
 )
 
 /** One frame a preview canvas asks for. Camera values are Cubism's: [scale] fits the canvas height, offsets in clip units. */
@@ -56,4 +58,6 @@ data class PreviewRenderRequest(
 	 * already present in the workspace pose and is never evaluated a second time by the preview.
 	 */
 	val physics: Boolean = true,
+	/** Runs the native ABI 1.6 interactive sandbox (touch policies, cloth grab, wind/force, logic graph, surfaces). */
+	val interactive: Boolean = false,
 )

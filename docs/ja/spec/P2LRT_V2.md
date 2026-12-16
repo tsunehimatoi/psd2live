@@ -333,7 +333,8 @@ u32 n × {
 ```
 共通ヘッダ                   feature 8、hooks H6
 u32 n × { sref id, u8 capsule, i32 deformer, i32 mesh, u32 vertexA, u32 vertexB,
-          f32 ax, ay, bx, by, radiusA, radiusB, friction [, u8 mode (v2)] }
+          f32 ax, ay, bx, by, radiusA, radiusB, friction
+          [, u8 mode, f32 stiffness, f32 restitution, f32 normalAngle, f32 openArcStart, f32 openArcSweep, u8 inside (v2)] }
 ```
 
 コリジョン形状は円（capsule=0、a 端のみ使用）または a から b へ半径 radiusA〜radiusB に変化するカプセル（半径はキャンバスピクセル）です。位置は次のいずれかで決まります。
@@ -342,11 +343,13 @@ u32 n × { sref id, u8 capsule, i32 deformer, i32 mesh, u32 vertexA, u32 vertexB
 - **デフォーマ追従**：deformer ≠ -1（仮想ボーン可）のとき、(ax, ay)・(bx, by) はそのデフォーマのローカル座標点。
 - **固定**：両方 -1 のとき、キャンバス上の固定点。
 
-friction は 0–1 で接触時に打ち消す滑り割合です。非既定モードを使うコリジョンが 1 つでもある場合はバージョン 2 で書き出し、各レコード末尾に `u8 mode` を付与します（バージョン 1 はすべて 0 扱い）。
+friction は 0–1 で接触時に打ち消す滑り割合です。非既定モード使用時はバージョン 2（`u8 mode`）、拡張モードや連続物理パラメータ（`stiffness`・`restitution`・`normalAngle`）使用時はバージョン 3 を書き出します。
 
 - `0`（`Exclude`）：全方向 2D 排斥（スイープ線分 CCD によりフレームレート非依存で貫通防止）。
 - `1`（`SideEnvelope`）：2.5D 側面エンベロープ（スカートと脚など）。中央粒子を脚の前に重ねたまま、左右のトポロジー外周粒子を全有効エンベロープの結合水平範囲外に拘束します。
-- `2`（`OneWayFloor`）：上から接触する粒子のみを支える片面サポート。
+- `2`（`OneWayFloor`）：`normalAngle` 方向（既定 `90°`＝上面サポート、任意角度可）の一方向バリア。
+- `3`（`Contain`）：内部拘束境界（外側へ抜けた粒子を領域内へ引き戻します）。
+- `4`（`ForceField`）：ソフト反発クッション場（滑らかに押し返します）。
 
 コリジョンはシミュレーション内でのみ機能し、`SIMS` の各シミュレーションが回避対象コリジョンを列挙します。
 
@@ -462,14 +465,26 @@ u32 n × { sref id, u16 initialState,
 
 エディタの二モードロジックグラフからコンパイルされる AOT バイトコードと状態遷移マシンです。`GRPH` を持たないモデルではゼロコストでスキップされ、存在時は事前確保レジスタ上でゼロヒープ確保実行します。
 
-### `MCOL`（非必須、バージョン 1 / 2）
+### `MCOL`（非必須、バージョン 1）
 
 ```
-u32 n × { ref mesh, f32 friction, f32 margin
-          [, u8 mode, f32 extendTop, f32 extendBottom, f32 extendLeft, f32 extendRight (v2)] }
+u32 n × { ref mesh, f32 friction, f32 margin, u8 mode,
+          f32 extendTop, f32 extendBottom, f32 extendLeft, f32 extendRight,
+          f32 stiffness, f32 restitution, f32 normalAngle, u32 simMask,
+          u8 inside, u32 openCount × u32 edgeIdx }
 ```
 
-ArtMesh を 2D CCD コリジョン輪郭として登録します（読込時に外周エッジを抽出）。バージョン 2 では `COLL` と同じ 3 モードおよび 4 方向のピクセル延長量に対応します。
+ArtMesh を 2D CCD コリジョン輪郭として登録します（読込時に決定的ソート済み外周エッジを抽出）。モード・4 方向延長量・剛性/反発/角度・`simMask`・内側拘束（`inside`）・開口エッジ一覧（`openEdges`）を備えます。
+
+### `WALL`（非必須、バージョン 1）
+
+```
+u32 n × { sref id, i32 mesh, u32 vertex, array<f32> points,
+          u32 openCount × u32 segIdx, u8 twoSided, u8 flipNormal,
+          f32 friction, f32 stiffness, f32 restitution, u32 simMask }
+```
+
+自由描画の折れ線バリア壁（固定またはメッシュ頂点追従）です。セグメント単位の開口と片面/両面法線をサポートし、`SIMS` バージョン 2 の粒子別ペイント衝突マップ（`collKind` / `collWeight` / `collDirX` / `collDirY`）と組み合わせて自由重ね・実体・方向回避を直接定義できます。
 
 ### `SURF`（非必須、バージョン 1）
 

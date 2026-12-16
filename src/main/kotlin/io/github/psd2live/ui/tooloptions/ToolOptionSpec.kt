@@ -25,6 +25,8 @@ internal enum class OptionIcon {
     MESH, REFERENCE, REBUILD, MATERIAL, UNLINK, PIN, MIRROR,
     // Deform's keyform tools.
     KEYFORM, KEYFORM_PASTE, INTERPOLATE,
+    // Simulation cloth collision paint presets.
+    COLLISION_PAINT, COLLISION_SKIRT, COLLISION_SOLID, COLLISION_TOP,
 }
 
 /**

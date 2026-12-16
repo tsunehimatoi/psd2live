@@ -102,10 +102,12 @@ internal object WorkspaceSimulationEdits {
                     SimTextureDirections.validatePaint(RigIrMapper.toIr(input), requested, directionPatch)
                 }
                 val updated = stack.update(owner.id) {
-                    // Serialization omits empty texture directions and obstacle lists.
-                    val config = it.config - SimTextureDirections.FIELD
-                    val retained = if ("obstacles" in operation.request && requested.colliders.isEmpty())
-                        config - "obstacles" else config
+                    // Serialization omits empty texture directions, collision paint, walls and obstacle lists.
+                    var retained = it.config - SimTextureDirections.FIELD
+                    if ("obstacles" in operation.request && requested.colliders.isEmpty()) retained = retained - "obstacles"
+                    if (io.github.psd2live.core.sim.SimCollisionPaint.FIELD in operation.request && requested.collisionPaint.isEmpty())
+                        retained = retained - io.github.psd2live.core.sim.SimCollisionPaint.FIELD
+                    if ("walls" in operation.request && requested.walls.isEmpty()) retained = retained - "walls"
                     it.copy(enabled = requested.enabled,
                         targets = requested.targets.map { target -> ModifierTarget("mesh", target) },
                         config = JsonObject(retained + requested.copy(enabled = true, autoBake = true).toJson()))
