@@ -508,24 +508,24 @@ val buildRuntime = tasks.register<Exec>("buildRuntime") {
 // whose sources have no published library, or no network, falls back to the editor's evaluator as before.
 // Opt out with -Ppsd2live.prebuiltRuntime=false. `printRuntimeHash` is what CI names the asset with.
 val runtimeStamp = file("runtime/target/release/p2l_runtime.source-hash")
-fun runtimeSourceHash(): String {
-	val root = file("runtime")
-	val files = (fileTree(root.resolve("src")).files + listOfNotNull(root.resolve("build.rs").takeIf { it.isFile }) + root.resolve("Cargo.toml") + root.resolve("Cargo.lock"))
-		.sortedBy { it.relativeTo(root).invariantSeparatorsPath }
-	val digest = MessageDigest.getInstance("SHA-256")
-	for (file in files) {
-		digest.update(file.relativeTo(root).invariantSeparatorsPath.toByteArray())
-		digest.update(0.toByte())
-		// Line endings differ between checkouts; the hash must not.
-		digest.update(file.readBytes().filter { it != '\r'.code.toByte() }.toByteArray())
-		digest.update(0.toByte())
-	}
-	return digest.digest().joinToString("") { "%02x".format(it) }.take(16)
-}
 tasks.register("printRuntimeHash") {
 	group = "help"
 	description = "Prints the hash of the runtime sources that names their prebuilt library."
-	doLast { println(runtimeSourceHash()) }
+	val runtimeDir = file("runtime")
+	doLast {
+		val srcDir = runtimeDir.resolve("src")
+		val files = (srcDir.walkTopDown().filter { it.isFile }.toList() + listOfNotNull(runtimeDir.resolve("build.rs").takeIf { it.isFile }) + runtimeDir.resolve("Cargo.toml") + runtimeDir.resolve("Cargo.lock"))
+			.sortedBy { it.relativeTo(runtimeDir).invariantSeparatorsPath }
+		val digest = MessageDigest.getInstance("SHA-256")
+		for (file in files) {
+			digest.update(file.relativeTo(runtimeDir).invariantSeparatorsPath.toByteArray())
+			digest.update(0.toByte())
+			// Line endings differ between checkouts; the hash must not.
+			digest.update(file.readBytes().filter { it != '\r'.code.toByte() }.toByteArray())
+			digest.update(0.toByte())
+		}
+		println(digest.digest().joinToString("") { "%02x".format(it) }.take(16))
+	}
 }
 val fetchPrebuiltRuntime = tasks.register("fetchPrebuiltRuntime") {
 	group = "build"

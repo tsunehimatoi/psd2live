@@ -402,6 +402,8 @@ class PsdGuideTest {
     private suspend fun verifyTrackingOnCanvas(preview: io.github.psd2live.application.WorkspacePsdGuide.Preview,
                                                 axis: io.github.psd2live.rig.model.ParameterId, padValue: Float) {
         val pose = mapOf(axis to padValue)
+        io.github.psd2live.core.NativePreview.evaluate(preview.model, pose, allowSchedule = true)
+        io.github.psd2live.core.NativePreview.awaitIdle()
         var cursor by mutableStateOf<Offset?>(null)
         GuideRigRenderers().use { renderers ->
             val scene = ImageComposeScene(320, 220, density = Density(1f), coroutineContext = currentCoroutineContext()) {
