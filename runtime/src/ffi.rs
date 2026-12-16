@@ -26,7 +26,7 @@ use std::sync::Arc;
 /// The ABI version, `p2l_abi_version`: the major changes when a function changes or goes, the minor when
 /// functions are added. Kept equal to `P2L_ABI_VERSION_MAJOR` / `_MINOR` in the header.
 pub const ABI_MAJOR: u32 = 1;
-pub const ABI_MINOR: u32 = 6;
+pub const ABI_MINOR: u32 = 7;
 
 /// `p2l_model_kind` values.
 pub const MODEL_NONE: i32 = 0;
@@ -68,17 +68,17 @@ pub const PART_VISIBLE: u32 = 1;
 pub const PART_SKETCH: u32 = 2;
 
 /// How an isolated part's group composites, as the render tree (or else the part) gives it.
-struct Group {
-    blend: i32,
-    alpha_blend: i32,
-    invert_mask: bool,
+pub(crate) struct Group {
+    pub(crate) blend: i32,
+    pub(crate) alpha_blend: i32,
+    pub(crate) invert_mask: bool,
     /// The meshes masking the group, the masking parts' meshes included.
-    masks: Vec<u32>,
+    pub(crate) masks: Vec<u32>,
 }
 
 /// What every rig loaded from one file shares, read-only: the rig and the strings and indices handed out about it.
 pub struct Model {
-    rig: Rig,
+    pub(crate) rig: Rig,
     #[cfg(feature = "cubism-host")]
     cubism: Option<crate::cubism::CubismModelData>,
     /// Fitted skinning for each SKIN/EXACT_LINKS combination, initialized by a host's preparation thread.
@@ -114,9 +114,9 @@ pub struct Model {
     sm_state_ids: Vec<Vec<CString>>,
     /// Embedded dynamic surface IDs and O(1) mesh->surface index lookup (-1 for regular meshes).
     surface_ids: Vec<CString>,
-    mesh_surface: Vec<i32>,
+    pub(crate) mesh_surface: Vec<i32>,
     /// Each embedded PNG page decoded once, on the first render that needs it.
-    decoded: Vec<std::sync::OnceLock<Option<crate::png::Image>>>,
+    pub(crate) decoded: Vec<std::sync::OnceLock<Option<crate::png::Image>>>,
     /// Lazy 1-bit alpha masks extracted on demand for pixel-accurate hit testing and tight occupied rects.
     alpha_masks: Vec<std::sync::OnceLock<Option<AlphaMask>>>,
     /// Per mesh, the hit area it belongs to, or -1 (pass-through by default).
@@ -127,7 +127,7 @@ pub struct Model {
     mesh_part: Vec<i32>,
     /// Per part, the part holding it, or -1.
     part_parent: Vec<i32>,
-    groups: Vec<Group>,
+    pub(crate) groups: Vec<Group>,
     blink_parameters: Vec<usize>,
 }
 
@@ -389,10 +389,10 @@ impl ExternalSpring {
 }
 
 pub struct Handle {
-    model: Arc<Model>,
+    pub(crate) model: Arc<Model>,
     #[cfg(feature = "cubism-host")]
     cubism: Option<crate::cubism::CubismInstance>,
-    evaluator: Evaluator,
+    pub(crate) evaluator: Evaluator,
     /// Clip layers, applied in order; layer 0 is the one p2l_play drives.
     layers: Vec<Layer>,
     /// Events the last update's clips passed: layer, clip and event.
@@ -405,7 +405,7 @@ pub struct Handle {
     part_colors: Vec<Option<Colors>>,
     color_override_count: usize,
     /// Textures the host gave pages in place of the file's, for the software renderer.
-    textures: Vec<Option<crate::png::Image>>,
+    pub(crate) textures: Vec<Option<crate::png::Image>>,
     /// Lazy 1-bit alpha masks for host-provided texture pages.
     host_alpha_masks: Vec<Option<AlphaMask>>,
     /// Per-mesh touch policies (PASSTHROUGH / INTERACTIVE / OCCLUDER), initialized from Model defaults.
@@ -413,7 +413,7 @@ pub struct Handle {
     /// Reusable scratch buffer for `p2l_occupied_rects` (zero per-frame heap allocation).
     rect_scratch: Vec<[f32; 4]>,
     /// External GPU texture handles bound to embedded dynamic surfaces (e.g. live video/UI GLuint).
-    surface_bindings: Vec<crate::surface::SurfaceBinding>,
+    pub(crate) surface_bindings: Vec<crate::surface::SurfaceBinding>,
     /// What each mesh showed at the evaluation before the last, and what changed since.
     shown: Shown,
     changes: Vec<u32>,
@@ -431,7 +431,7 @@ pub struct Handle {
     external_spring: ExternalSpring,
     advanced: Advanced,
     render_order: Vec<u32>,
-    render_commands: Vec<i32>,
+    pub(crate) render_commands: Vec<i32>,
     /// Why a call on this handle panicked; once set, the handle acts as a null one.
     failure: OnceCell<CString>,
 }
@@ -2972,6 +2972,395 @@ pub extern "C" fn p2l_version() -> *const c_char {
 #[no_mangle]
 pub extern "C" fn p2l_abi_version() -> u32 {
     ABI_MAJOR << 16 | ABI_MINOR
+}
+
+// --- native multi-platform GPU renderer (ABI 1.7) ---
+
+#[no_mangle]
+pub unsafe extern "C" fn p2l_gpu_probe_skiko_metal(
+    metal_device_obj: u64,
+    out_mtl_device: *mut u64,
+    out_mtl_queue: *mut u64,
+) -> bool {
+    panic::catch_unwind(AssertUnwindSafe(|| {
+        let mut dev = 0u64;
+        let mut queue = 0u64;
+        if crate::gpu::probe_skiko_metal(metal_device_obj, &mut dev, &mut queue) {
+            put(out_mtl_device, dev);
+            put(out_mtl_queue, queue);
+            true
+        } else {
+            put(out_mtl_device, 0);
+            put(out_mtl_queue, 0);
+            false
+        }
+    }))
+    .unwrap_or(false)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn p2l_gpu_probe_skiko_d3d12(
+    directx_device_ptr: u64,
+    expected_hwnd: u64,
+    out_d3d12_device: *mut u64,
+    out_d3d12_queue: *mut u64,
+) -> bool {
+    panic::catch_unwind(AssertUnwindSafe(|| {
+        let mut dev = 0u64;
+        let mut queue = 0u64;
+        if crate::gpu::probe_skiko_d3d12(directx_device_ptr, expected_hwnd, &mut dev, &mut queue) {
+            put(out_d3d12_device, dev);
+            put(out_d3d12_queue, queue);
+            true
+        } else {
+            put(out_d3d12_device, 0);
+            put(out_d3d12_queue, 0);
+            false
+        }
+    }))
+    .unwrap_or(false)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn p2l_gpu_create_metal(
+    mtl_device: u64,
+    mtl_command_queue: u64,
+    error: *mut c_char,
+    error_capacity: usize,
+) -> *mut crate::gpu::GpuDevice {
+    match panic::catch_unwind(AssertUnwindSafe(|| {
+        crate::gpu::GpuDevice::new_metal(mtl_device, mtl_command_queue)
+    })) {
+        Ok(Ok(dev)) => Box::into_raw(Box::new(dev)),
+        Ok(Err(msg)) => {
+            write_error(&msg, error, error_capacity);
+            ptr::null_mut()
+        }
+        Err(payload) => {
+            write_error(&panic_message(payload.as_ref()), error, error_capacity);
+            ptr::null_mut()
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn p2l_gpu_create_d3d12(
+    d3d12_device: u64,
+    d3d12_command_queue: u64,
+    error: *mut c_char,
+    error_capacity: usize,
+) -> *mut crate::gpu::GpuDevice {
+    match panic::catch_unwind(AssertUnwindSafe(|| {
+        crate::gpu::GpuDevice::new_d3d12(d3d12_device, d3d12_command_queue)
+    })) {
+        Ok(Ok(dev)) => Box::into_raw(Box::new(dev)),
+        Ok(Err(msg)) => {
+            write_error(&msg, error, error_capacity);
+            ptr::null_mut()
+        }
+        Err(payload) => {
+            write_error(&panic_message(payload.as_ref()), error, error_capacity);
+            ptr::null_mut()
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn p2l_gpu_create_software() -> *mut crate::gpu::GpuDevice {
+    panic::catch_unwind(AssertUnwindSafe(|| {
+        Box::into_raw(Box::new(crate::gpu::GpuDevice::new_software()))
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn p2l_gpu_destroy(gpu: *mut crate::gpu::GpuDevice) {
+    if !gpu.is_null() {
+        let _ = panic::catch_unwind(AssertUnwindSafe(|| {
+            drop(Box::from_raw(gpu));
+        }));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn p2l_gpu_backend(gpu: *const crate::gpu::GpuDevice) -> i32 {
+    if gpu.is_null() {
+        return crate::gpu::BACKEND_NONE;
+    }
+    panic::catch_unwind(AssertUnwindSafe(|| (*gpu).backend_kind()))
+        .unwrap_or(crate::gpu::BACKEND_NONE)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn p2l_gpu_adapter_name(gpu: *const crate::gpu::GpuDevice) -> *const c_char {
+    if gpu.is_null() {
+        return ptr::null();
+    }
+    panic::catch_unwind(AssertUnwindSafe(|| (*gpu).adapter_name_cstr().as_ptr()))
+        .unwrap_or(ptr::null())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn p2l_gpu_upload_texture(
+    gpu: *mut crate::gpu::GpuDevice,
+    pixels: *const u8,
+    width: u32,
+    height: u32,
+    format: i32,
+    mipmaps: bool,
+    filtering: i32,
+) -> u32 {
+    if gpu.is_null() || width == 0 || height == 0 {
+        return 0;
+    }
+    panic::catch_unwind(AssertUnwindSafe(|| {
+        let byte_len = (width as usize).checked_mul(height as usize)?.checked_mul(4)?;
+        let slice = if pixels.is_null() {
+            None
+        } else {
+            Some(std::slice::from_raw_parts(pixels, byte_len))
+        };
+        (*gpu).upload_texture(slice, width, height, format, mipmaps, filtering)
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn p2l_gpu_update_texture(
+    gpu: *mut crate::gpu::GpuDevice,
+    texture_id: u32,
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+    pixels: *const u8,
+    format: i32,
+) -> bool {
+    if gpu.is_null() || pixels.is_null() || texture_id == 0 || width == 0 || height == 0 {
+        return false;
+    }
+    panic::catch_unwind(AssertUnwindSafe(|| {
+        let Some(byte_len) = (width as usize).checked_mul(height as usize).and_then(|n| n.checked_mul(4)) else {
+            return false;
+        };
+        let slice = std::slice::from_raw_parts(pixels, byte_len);
+        (*gpu).update_texture(texture_id, x, y, width, height, slice, format)
+    }))
+    .unwrap_or(false)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn p2l_gpu_set_texture_filtering(
+    gpu: *mut crate::gpu::GpuDevice,
+    texture_id: u32,
+    filtering: i32,
+) -> bool {
+    if gpu.is_null() || texture_id == 0 {
+        return false;
+    }
+    panic::catch_unwind(AssertUnwindSafe(|| {
+        (*gpu).set_texture_filtering(texture_id, filtering)
+    }))
+    .unwrap_or(false)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn p2l_gpu_free_texture(gpu: *mut crate::gpu::GpuDevice, texture_id: u32) {
+    if !gpu.is_null() && texture_id != 0 {
+        let _ = panic::catch_unwind(AssertUnwindSafe(|| {
+            (*gpu).free_texture(texture_id);
+        }));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn p2l_gpu_sync_mesh(
+    gpu: *mut crate::gpu::GpuDevice,
+    mesh_id: u32,
+    positions: *const f32,
+    position_floats: u32,
+    uvs: *const f32,
+    uv_floats: u32,
+    indices: *const u32,
+    index_count: u32,
+) -> bool {
+    if gpu.is_null() || mesh_id == 0 {
+        return false;
+    }
+    panic::catch_unwind(AssertUnwindSafe(|| {
+        let pos_slice = if positions.is_null() {
+            None
+        } else {
+            Some(std::slice::from_raw_parts(positions, position_floats as usize))
+        };
+        let uv_slice = if uvs.is_null() {
+            None
+        } else {
+            Some(std::slice::from_raw_parts(uvs, uv_floats as usize))
+        };
+        let idx_slice = if indices.is_null() {
+            None
+        } else {
+            Some(std::slice::from_raw_parts(indices, index_count as usize))
+        };
+        (*gpu).sync_mesh(mesh_id, pos_slice, uv_slice, idx_slice)
+    }))
+    .unwrap_or(false)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn p2l_gpu_free_mesh(gpu: *mut crate::gpu::GpuDevice, mesh_id: u32) {
+    if !gpu.is_null() && mesh_id != 0 {
+        let _ = panic::catch_unwind(AssertUnwindSafe(|| {
+            (*gpu).free_mesh(mesh_id);
+        }));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn p2l_gpu_target_create(
+    gpu: *mut crate::gpu::GpuDevice,
+) -> *mut crate::gpu::GpuRenderTarget {
+    if gpu.is_null() {
+        return ptr::null_mut();
+    }
+    panic::catch_unwind(AssertUnwindSafe(|| {
+        (*gpu)
+            .create_target()
+            .map_or(ptr::null_mut(), |t| Box::into_raw(Box::new(t)))
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn p2l_gpu_target_ensure(
+    gpu: *mut crate::gpu::GpuDevice,
+    target: *mut crate::gpu::GpuRenderTarget,
+    width: u32,
+    height: u32,
+    samples: u32,
+    scale: u32,
+    out_native_texture: *mut u64,
+    out_capacity_width: *mut u32,
+    out_capacity_height: *mut u32,
+    out_native_format: *mut i32,
+) -> bool {
+    if gpu.is_null() || target.is_null() {
+        return false;
+    }
+    panic::catch_unwind(AssertUnwindSafe(|| {
+        let Some(info) = (*gpu).ensure_target(&mut *target, width, height, samples, scale) else {
+            return false;
+        };
+        put(out_native_texture, info.native_texture);
+        put(out_capacity_width, info.capacity_width);
+        put(out_capacity_height, info.capacity_height);
+        put(out_native_format, info.native_format);
+        true
+    }))
+    .unwrap_or(false)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn p2l_gpu_target_read_pixels(
+    gpu: *mut crate::gpu::GpuDevice,
+    target: *mut crate::gpu::GpuRenderTarget,
+    width: u32,
+    height: u32,
+    out_rgba_premul: *mut u8,
+) -> bool {
+    if gpu.is_null() || target.is_null() || out_rgba_premul.is_null() || width == 0 || height == 0 {
+        return false;
+    }
+    panic::catch_unwind(AssertUnwindSafe(|| {
+        let Some(byte_len) = (width as usize).checked_mul(height as usize).and_then(|n| n.checked_mul(4)) else {
+            return false;
+        };
+        let out = std::slice::from_raw_parts_mut(out_rgba_premul, byte_len);
+        (*gpu).read_target_pixels(&mut *target, width, height, out)
+    }))
+    .unwrap_or(false)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn p2l_gpu_target_destroy(
+    gpu: *mut crate::gpu::GpuDevice,
+    target: *mut crate::gpu::GpuRenderTarget,
+) {
+    if !target.is_null() {
+        let _ = panic::catch_unwind(AssertUnwindSafe(|| {
+            let boxed = *Box::from_raw(target);
+            if !gpu.is_null() {
+                (*gpu).destroy_target(boxed);
+            }
+        }));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn p2l_gpu_draw_rig(
+    gpu: *mut crate::gpu::GpuDevice,
+    target: *mut crate::gpu::GpuRenderTarget,
+    rig: *const Handle,
+    page_textures: *const u32,
+    page_count: u32,
+    width: u32,
+    height: u32,
+    scale: f32,
+    offset_x: f32,
+    offset_y: f32,
+) -> bool {
+    if gpu.is_null() || target.is_null() || rig.is_null() || width == 0 || height == 0 {
+        return false;
+    }
+    if (*rig).failure.get().is_some() {
+        return false;
+    }
+    panic::catch_unwind(AssertUnwindSafe(|| {
+        let pages = if page_textures.is_null() || page_count == 0 {
+            &[][..]
+        } else {
+            std::slice::from_raw_parts(page_textures, page_count as usize)
+        };
+        (*gpu).draw_rig(&mut *target, &*rig, pages, width, height, scale, offset_x, offset_y)
+    }))
+    .unwrap_or(false)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn p2l_gpu_draw_canvas_scene(
+    gpu: *mut crate::gpu::GpuDevice,
+    target: *mut crate::gpu::GpuRenderTarget,
+    width: u32,
+    height: u32,
+    pixel_transform: *const f32,
+    commands: *const u32,
+    command_words: usize,
+) -> bool {
+    if gpu.is_null() || target.is_null() || width == 0 || height == 0 {
+        return false;
+    }
+    panic::catch_unwind(AssertUnwindSafe(|| {
+        let tr = if pixel_transform.is_null() {
+            [1.0, 0.0, 1.0, 0.0]
+        } else {
+            [
+                *pixel_transform,
+                *pixel_transform.add(1),
+                *pixel_transform.add(2),
+                *pixel_transform.add(3),
+            ]
+        };
+        let words = if commands.is_null() || command_words == 0 {
+            &[][..]
+        } else {
+            std::slice::from_raw_parts(commands, command_words)
+        };
+        (*gpu).draw_canvas_scene(&mut *target, width, height, tr, words)
+    }))
+    .unwrap_or(false)
 }
 
 #[cfg(test)]

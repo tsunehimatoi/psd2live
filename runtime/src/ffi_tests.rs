@@ -747,3 +747,138 @@ fn parameter_overrides_supersede_procedural_behaviors_while_driving_pendulum_phy
         p2l_rig_free(handle);
     }
 }
+
+#[test]
+fn p2l_gpu_draw_rig_matches_p2l_render_across_isolated_groups_masks_and_extended_blends() {
+    // Build a multi-mesh rig with backdrop, semi-transparent mask, and an isolated Screen group.
+    let quad_geom = |x0: f32, y0: f32, x1: f32, y1: f32| Geometry {
+        uvs: vec![0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        // Counter-clockwise in (+x right, +y down): (0,0) -> (0,1) -> (1,0) has negative area!
+        indices: vec![0, 2, 1, 1, 2, 3],
+        positions: vec![x0, y0, x1, y0, x0, y1, x1, y1],
+    };
+    let mut m_bg = mesh("bg", None, vec![]);
+    m_bg.page = 0;
+    m_bg.geometry = Some(quad_geom(0.0, 0.0, 32.0, 32.0));
+
+    let mut m_mask = mesh("mask", None, vec![]);
+    m_mask.page = 1;
+    m_mask.opacity = 0.0; // invisible on its own, used only as mask!
+    m_mask.geometry = Some(quad_geom(4.0, 4.0, 28.0, 28.0));
+
+    let mut m_fg = mesh("fg", None, vec![]);
+    m_fg.page = 2;
+    m_fg.culling = true;
+    m_fg.geometry = Some(quad_geom(2.0, 2.0, 30.0, 30.0));
+
+    let mut r = rig(vec![parameter("P", 0.0, 1.0, 0.5)], vec![], vec![m_bg, m_mask, m_fg]);
+    r.canvas.width = 32.0;
+    r.canvas.height = 32.0;
+    r.textures = vec![
+        Texture { kind: TextureKind::External, width: 4, height: 4, uri: "bg.png".into(), data: vec![] },
+        Texture { kind: TextureKind::External, width: 4, height: 4, uri: "mask.png".into(), data: vec![] },
+        Texture { kind: TextureKind::External, width: 4, height: 4, uri: "fg.png".into(), data: vec![] },
+    ];
+    let comp = Composite {
+        blend: 10, // Screen
+        alpha_blend: 0, // Over
+        masked_by: vec![1],
+        masked_by_parts: vec![],
+        invert_mask: false,
+        opacity: 0.85,
+        multiply: [0.9, 1.0, 0.8],
+        screen: [0.1, 0.0, 0.05],
+    };
+    r.parts = vec![Part {
+        id: "G".into(),
+        name: "Group".into(),
+        visible: true,
+        sketch: false,
+        group_mode: 2,
+        draw_order: 600,
+        children: vec![Child::Mesh(2)],
+        channels: vec![],
+        composite: comp.clone(),
+        shapes: vec![],
+    }];
+    r.render.children = vec![
+        RenderNode::Mesh(0),
+        RenderNode::Group(RenderGroup {
+            part: Some(0),
+            draw_order: 600,
+            channels: vec![],
+            composite: Some(comp),
+            children: vec![RenderNode::Mesh(2)],
+        }),
+    ];
+
+    let handle = rig_on(r);
+    let bg_rgba = [40u8, 90, 200, 255].repeat(16);
+    let mask_rgba = [255u8, 255, 255, 160].repeat(16);
+    let fg_rgba = [220u8, 80, 50, 255].repeat(16);
+
+    unsafe {
+        assert!(p2l_render_texture(handle, 0, bg_rgba.as_ptr(), 4, 4));
+        assert!(p2l_render_texture(handle, 1, mask_rgba.as_ptr(), 4, 4));
+        assert!(p2l_render_texture(handle, 2, fg_rgba.as_ptr(), 4, 4));
+
+        let mut sw_pixels = vec![0u8; 32 * 32 * 4];
+        let tr = [1.0f32, 0.0, 0.0, 1.0, 0.0, 0.0];
+        assert!(p2l_render(handle, sw_pixels.as_mut_ptr(), 32, 32, tr.as_ptr(), 0));
+
+        let gpu = p2l_gpu_create_software();
+        assert!(!gpu.is_null());
+        assert_eq!(p2l_gpu_backend(gpu), crate::gpu::BACKEND_SOFTWARE);
+        assert!(!p2l_gpu_adapter_name(gpu).is_null());
+
+        let t0 = p2l_gpu_upload_texture(gpu, bg_rgba.as_ptr(), 4, 4, crate::gpu::PIXEL_RGBA8_STRAIGHT, false, crate::gpu::FILTER_BILINEAR);
+        let t1 = p2l_gpu_upload_texture(gpu, mask_rgba.as_ptr(), 4, 4, crate::gpu::PIXEL_RGBA8_STRAIGHT, false, crate::gpu::FILTER_BILINEAR);
+        let t2 = p2l_gpu_upload_texture(gpu, fg_rgba.as_ptr(), 4, 4, crate::gpu::PIXEL_RGBA8_STRAIGHT, false, crate::gpu::FILTER_BILINEAR);
+        let page_ids = [t0, t1, t2];
+
+        let target = p2l_gpu_target_create(gpu);
+        assert!(!target.is_null());
+        let mut nat_tex = 0u64;
+        let mut cap_w = 0u32;
+        let mut cap_h = 0u32;
+        let mut nat_fmt = 0i32;
+        assert!(p2l_gpu_target_ensure(
+            gpu, target, 32, 32, 0, 1, &mut nat_tex, &mut cap_w, &mut cap_h, &mut nat_fmt
+        ));
+        assert!(nat_tex != 0 && cap_w >= 64 && cap_h >= 64);
+
+        assert!(p2l_gpu_draw_rig(
+            gpu,
+            target,
+            handle,
+            page_ids.as_ptr(),
+            3,
+            32,
+            32,
+            1.0,
+            0.0,
+            0.0
+        ));
+
+        let mut gpu_pixels = vec![0u8; 32 * 32 * 4];
+        assert!(p2l_gpu_target_read_pixels(gpu, target, 32, 32, gpu_pixels.as_mut_ptr()));
+
+        let max_diff = sw_pixels
+            .iter()
+            .zip(gpu_pixels.iter())
+            .map(|(&a, &b)| (a as i32 - b as i32).abs())
+            .max()
+            .unwrap_or(0);
+        assert!(
+            max_diff <= 1,
+            "p2l_gpu_draw_rig diverged from p2l_render by {max_diff} (max tolerance 1 LSB)"
+        );
+
+        p2l_gpu_target_destroy(gpu, target);
+        p2l_gpu_free_texture(gpu, t0);
+        p2l_gpu_free_texture(gpu, t1);
+        p2l_gpu_free_texture(gpu, t2);
+        p2l_gpu_destroy(gpu);
+        p2l_rig_free(handle);
+    }
+}

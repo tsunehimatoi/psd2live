@@ -15,6 +15,7 @@ pub mod eval;
 pub mod expression;
 pub mod ffi;
 pub mod gl_shader;
+pub mod gpu;
 pub mod graph;
 pub mod hit;
 pub mod host;

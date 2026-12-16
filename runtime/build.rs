@@ -16,12 +16,30 @@ fn main() {
     println!("cargo:rerun-if-env-changed=CUBISM_CORE_LIBRARY");
     println!("cargo:rerun-if-env-changed=CUBISM_SDK_LINK");
 
+    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let target_arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
+
+    // Native OS graphics libraries for `runtime/src/gpu/` (Metal on macOS, Direct3D 12 on Windows).
+    match target_os.as_str() {
+        "macos" => {
+            println!("cargo:rustc-link-lib=framework=Metal");
+            println!("cargo:rustc-link-lib=framework=Foundation");
+            println!("cargo:rustc-link-lib=framework=QuartzCore");
+            println!("cargo:rustc-link-lib=dylib=objc");
+        }
+        "windows" => {
+            println!("cargo:rustc-link-lib=dylib=d3d12");
+            println!("cargo:rustc-link-lib=dylib=dxgi");
+            println!("cargo:rustc-link-lib=dylib=user32");
+            println!("cargo:rustc-link-lib=dylib=kernel32");
+        }
+        _ => {}
+    }
+
     if env::var_os("CARGO_FEATURE_CUBISM_SDK").is_none() {
         return;
     }
 
-    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
-    let target_arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     let link_pref = env::var("CUBISM_SDK_LINK").unwrap_or_else(|_| "auto".to_string());
 
     if let Some(explicit) = env::var_os("CUBISM_CORE_LIBRARY").map(PathBuf::from) {

@@ -329,13 +329,20 @@ fn triangles(
             let row = y as usize * width;
             for x in x0..=x1 {
                 let px = x as f32 + 0.5;
-                // Barycentric weights; a top-left rule keeps shared edges from drawing twice.
-                let w0 = ((bx - px) * cy_py - by_py * (cx - px)) * inv;
-                let w1 = ((cx - px) * ay_py - cy_py * (ax - px)) * inv;
-                let w2 = 1.0 - w0 - w1;
-                if !inside(w0, dy0, dx0) || !inside(w1, dy1, dx1) || !inside(w2, dy2, dx2) {
+                // Exact edge cross-products (canonicalized by sign(area)) keep non-power-of-two shared diagonals water-tight.
+                let sign = if area < 0.0 { -1.0 } else { 1.0 };
+                let e0 = ((bx - px) * cy_py - by_py * (cx - px)) * sign;
+                let e1 = ((cx - px) * ay_py - cy_py * (ax - px)) * sign;
+                let e2 = ((ax - px) * by_py - ay_py * (bx - px)) * sign;
+                if !inside(e0, dy0 * -sign, dx0 * -sign)
+                    || !inside(e1, dy1 * -sign, dx1 * -sign)
+                    || !inside(e2, dy2 * -sign, dx2 * -sign)
+                {
                     continue;
                 }
+                let w0 = e0 * sign * inv;
+                let w1 = e1 * sign * inv;
+                let w2 = 1.0 - w0 - w1;
                 let u = w0 * ua + w1 * ub + w2 * uc;
                 let v = w0 * va + w1 * vb + w2 * vc;
                 fragment(row + x as usize, u, v);

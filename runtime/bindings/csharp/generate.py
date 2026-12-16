@@ -7,7 +7,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 HEADER = os.path.join(HERE, '..', '..', 'include', 'p2l_runtime.h')
 
 # Pointer parameters that carry several values (or text to pass in) rather than one result.
-ARRAYS = {'out', 'out_mat3', 'samples', 'transform', 'multiply', 'screen', 'rgba', 'bytes', 'error', 'id', 'role'}
+ARRAYS = {
+    'out', 'out_mat3', 'samples', 'transform', 'multiply', 'screen', 'rgba', 'bytes', 'error', 'id', 'role',
+    'page_textures', 'positions', 'uvs', 'indices', 'commands', 'pixels', 'out_rgba_premul', 'pixel_transform',
+}
 
 
 KEYWORDS = {'out', 'in', 'ref', 'params', 'base', 'object', 'string', 'event', 'fixed', 'lock', 'operator', 'checked'}
@@ -23,7 +26,7 @@ def parameter(declaration):
 def parameter_of(declaration, name):
     kind = re.sub(r'\s+', ' ', declaration[:-len(name)]).replace(' *', '*').strip()
     kind = kind.replace('const ', '')
-    if kind in ('P2lRig*', 'P2lModel*', 'void*'):
+    if kind in ('P2lRig*', 'P2lModel*', 'P2lGpu*', 'P2lGpuTarget*', 'void*'):
         return 'IntPtr ' + name
     if kind in ('P2lLog', 'P2lAllocate', 'P2lFree'):
         return kind + ' ' + name

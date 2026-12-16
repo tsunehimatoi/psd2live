@@ -70,9 +70,11 @@ extern "C" {
  * software renderer, p2l_render. 1.4 adds what changed per mesh, a log and a host allocator. 1.5 adds the unified
  * Cubism .moc3 / .model3.json host layer (optional at build time), file/directory loaders, layout, clip sounds and
  * group queries, and rig settled state. 1.6 adds depth-ordered pixel-accurate hit testing with pass-through
- * and occluder touch policies, mesh bounds, and zero-readback occupied rectangle clustering. */
+ * and occluder touch policies, mesh bounds, and zero-readback occupied rectangle clustering. 1.7 adds native
+ * same-device/same-queue Metal and Direct3D 12 GPU rendering (plus a reference software GPU backend) for zero-copy
+ * rig previews and binary canvas/atlas scene streams. */
 #define P2L_ABI_VERSION_MAJOR 1
-#define P2L_ABI_VERSION_MINOR 6
+#define P2L_ABI_VERSION_MINOR 7
 #define P2L_ABI_VERSION ((P2L_ABI_VERSION_MAJOR << 16) | P2L_ABI_VERSION_MINOR)
 #define P2L_ABI_COMPATIBLE(v) (((v) >> 16) == P2L_ABI_VERSION_MAJOR && ((v) & 0xffffu) >= P2L_ABI_VERSION_MINOR)
 /* The ABI the library implements, major << 16 | minor. */
@@ -80,6 +82,8 @@ uint32_t p2l_abi_version(void);
 
 typedef struct P2lRig P2lRig;
 typedef struct P2lModel P2lModel;
+typedef struct P2lGpu P2lGpu;
+typedef struct P2lGpuTarget P2lGpuTarget;
 
 /* What goes wrong (loads that fail, rigs that fail, pages the renderer cannot decode) goes to [log] with [user];
  * NULL for none. Any thread may set it; it is called from the thread the failing call runs on. */
@@ -508,6 +512,66 @@ const char *p2l_texture_info(const P2lRig *rig, uint32_t index, int32_t *kind, u
  * - void     p2l_wasm_commit(P2lRig *rig);
  * - void     p2l_wasm_free_instance(uint32_t instance_id);
  * - void     p2l_wasm_free_template(uint32_t template_id); */
+
+/* Native GPU renderer (ABI 1.7): shares the host window's Metal (id<MTLDevice> + id<MTLCommandQueue>) or Direct3D 12
+ * (ID3D12Device* + ID3D12CommandQueue*) context on the render thread without readback, or runs on the cross-platform
+ * reference software backend (P2L_GPU_BACKEND_SOFTWARE) for headless tests and driverless environments. */
+#define P2L_GPU_BACKEND_NONE 0
+#define P2L_GPU_BACKEND_SOFTWARE 1
+#define P2L_GPU_BACKEND_METAL 2
+#define P2L_GPU_BACKEND_D3D12 3
+
+#define P2L_GPU_PIXEL_BGRA8_PREMUL 0
+#define P2L_GPU_PIXEL_RGBA8_PREMUL 1
+#define P2L_GPU_PIXEL_RGBA8_STRAIGHT 2
+#define P2L_GPU_PIXEL_BGRA8_STRAIGHT 3
+
+#define P2L_GPU_FILTER_NEAREST 0
+#define P2L_GPU_FILTER_BILINEAR 1
+#define P2L_GPU_FILTER_TRILINEAR 2
+#define P2L_GPU_FILTER_ANISO_4X 4
+#define P2L_GPU_FILTER_ANISO_8X 8
+#define P2L_GPU_FILTER_ANISO_16X 16
+
+#define P2L_GPU_CMD_DRAW_LEAF 1u
+#define P2L_GPU_CMD_BEGIN_GROUP 2u
+#define P2L_GPU_CMD_END_GROUP 3u
+#define P2L_GPU_CMD_LINE_BATCH 4u
+#define P2L_GPU_CMD_POINT_BATCH 5u
+#define P2L_GPU_CMD_POLYLINE_BATCH 6u
+#define P2L_GPU_CMD_FILL_BATCH 7u
+#define P2L_GPU_CMD_TEXTURE_QUAD 8u
+
+bool p2l_gpu_probe_skiko_metal(uint64_t metal_device_obj, uint64_t *out_mtl_device, uint64_t *out_mtl_queue);
+bool p2l_gpu_probe_skiko_d3d12(uint64_t directx_device_ptr, uint64_t expected_hwnd, uint64_t *out_d3d12_device,
+                               uint64_t *out_d3d12_queue);
+P2lGpu *p2l_gpu_create_metal(uint64_t mtl_device, uint64_t mtl_command_queue, char *error, size_t error_capacity);
+P2lGpu *p2l_gpu_create_d3d12(uint64_t d3d12_device, uint64_t d3d12_command_queue, char *error, size_t error_capacity);
+P2lGpu *p2l_gpu_create_software(void);
+void p2l_gpu_destroy(P2lGpu *gpu);
+int32_t p2l_gpu_backend(const P2lGpu *gpu);
+const char *p2l_gpu_adapter_name(const P2lGpu *gpu);
+uint32_t p2l_gpu_upload_texture(P2lGpu *gpu, const uint8_t *pixels, uint32_t width, uint32_t height, int32_t format,
+                                bool mipmaps, int32_t filtering);
+bool p2l_gpu_update_texture(P2lGpu *gpu, uint32_t texture_id, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
+                            const uint8_t *pixels, int32_t format);
+bool p2l_gpu_set_texture_filtering(P2lGpu *gpu, uint32_t texture_id, int32_t filtering);
+void p2l_gpu_free_texture(P2lGpu *gpu, uint32_t texture_id);
+bool p2l_gpu_sync_mesh(P2lGpu *gpu, uint32_t mesh_id, const float *positions, uint32_t position_floats,
+                       const float *uvs, uint32_t uv_floats, const uint32_t *indices, uint32_t index_count);
+void p2l_gpu_free_mesh(P2lGpu *gpu, uint32_t mesh_id);
+P2lGpuTarget *p2l_gpu_target_create(P2lGpu *gpu);
+bool p2l_gpu_target_ensure(P2lGpu *gpu, P2lGpuTarget *target, uint32_t width, uint32_t height, uint32_t samples,
+                           uint32_t scale, uint64_t *out_native_texture, uint32_t *out_capacity_width,
+                           uint32_t *out_capacity_height, int32_t *out_native_format);
+bool p2l_gpu_target_read_pixels(P2lGpu *gpu, P2lGpuTarget *target, uint32_t width, uint32_t height,
+                                uint8_t *out_rgba_premul);
+void p2l_gpu_target_destroy(P2lGpu *gpu, P2lGpuTarget *target);
+bool p2l_gpu_draw_rig(P2lGpu *gpu, P2lGpuTarget *target, const P2lRig *rig, const uint32_t *page_textures,
+                      uint32_t page_count, uint32_t width, uint32_t height, float scale, float offset_x,
+                      float offset_y);
+bool p2l_gpu_draw_canvas_scene(P2lGpu *gpu, P2lGpuTarget *target, uint32_t width, uint32_t height,
+                               const float *pixel_transform, const uint32_t *commands, size_t command_words);
 
 #ifdef __cplusplus
 }
