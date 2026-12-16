@@ -531,6 +531,7 @@ val fetchPrebuiltRuntime = tasks.register("fetchPrebuiltRuntime") {
 	group = "build"
 	description = "Downloads the prebuilt Rust runtime library when cargo cannot build it (Linux only)."
 	val prebuiltOptOut = findProperty("psd2live.prebuiltRuntime")?.toString() == "false"
+	val withCubismHost = cubismHost
 	val os = hostOs
 	val arm = hostArm
 	val runtimeDir = file("runtime")
@@ -538,7 +539,7 @@ val fetchPrebuiltRuntime = tasks.register("fetchPrebuiltRuntime") {
 	val libFile = runtimeLibrary
 	val stampFile = runtimeStamp
 	onlyIf {
-		if (prebuiltOptOut || !cubismHost || os != "linux") return@onlyIf false
+		if (prebuiltOptOut || !withCubismHost || os != "linux") return@onlyIf false
 		val cargoOk = runCatching { ProcessBuilder("cargo", "--version").start().waitFor() == 0 }.getOrDefault(false)
 		if (!cargoOk) return@onlyIf true
 		val have = runCatching {
