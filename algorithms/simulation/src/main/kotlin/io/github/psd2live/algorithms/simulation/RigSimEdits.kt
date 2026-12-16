@@ -206,29 +206,83 @@ data class SimOutput(val id: String? = null, val range: Float? = null, val gain:
  * group of that kind, and none at all means the material value everywhere (no pins, for [VertexGroupKind.PIN]).
  */
 /**
- * A body the simulated particles keep out of: a circle on vertex [a] of [mesh] (not a target), or with [b] a
- * capsule along the two, following the mesh as the rig deforms it - an arm, a leg, the torso. [radius] runs to
- * [radiusB] at [b]; [friction] 0..1 is the share of a touching particle's slide taken away.
+ * Collision behavior of a simulation obstacle collider:
+ * - [EXCLUDE]: full 2D solid exterior exclusion (swept CCD keeps particles outside the capsule from every direction).
+ * - [SIDE_ENVELOPE]: 2.5D layered cloth-over-body (e.g. skirt over legs/hips): interior cloth hangs naturally in front,
+ *   while left/right cloth silhouette edges glide cleanly outside the combined body envelope without popping or tearing.
+ * - [ONE_WAY_FLOOR]: top-contour support shelf (e.g. shoulders, desk or dialog edge).
  */
-data class SimCollider(val mesh: String, val a: Int, val b: Int = a, val radius: Float, val radiusB: Float = radius, val friction: Float = 0f) {
+enum class SimColliderMode(val code: Int, val jsonName: String) {
+    EXCLUDE(0, "exclude"),
+    SIDE_ENVELOPE(1, "side_envelope"),
+    ONE_WAY_FLOOR(2, "one_way_floor");
+
+    companion object {
+        fun fromCode(code: Int): SimColliderMode = entries.firstOrNull { it.code == code } ?: EXCLUDE
+        fun parse(text: String?): SimColliderMode = entries.firstOrNull {
+            it.jsonName.equals(text, ignoreCase = true) || it.name.equals(text, ignoreCase = true)
+        } ?: EXCLUDE
+    }
+}
+
+/**
+ * A body the simulated particles interact with: a circle on vertex [a] of [mesh] (not a target), or with [b] a
+ * tapered capsule along the two, following [mesh] as the rig deforms it - an arm, a leg, the torso.
+ * Optional world-space offsets ([offsetAX], [offsetAY]) and ([offsetBX], [offsetBY]) let an endpoint extend
+ * outside an incomplete mesh (e.g. extending a partial leg mesh upward inside a skirt to the hip) while still
+ * translating and rotating rigidly with [mesh].
+ * [radius] runs to [radiusB] at [b]; [friction] 0..1 is the share of a touching particle's slide taken away.
+ */
+data class SimCollider(
+    val mesh: String,
+    val a: Int,
+    val b: Int = a,
+    val radius: Float,
+    val radiusB: Float = radius,
+    val friction: Float = 0f,
+    val mode: SimColliderMode = SimColliderMode.EXCLUDE,
+    val offsetAX: Float = 0f,
+    val offsetAY: Float = 0f,
+    val offsetBX: Float = 0f,
+    val offsetBY: Float = 0f,
+) {
     init {
         require(mesh.isNotBlank() && a >= 0 && b >= 0) { "A collider needs a mesh and its vertices" }
         require(radius.isFinite() && radius > 0f && radiusB.isFinite() && radiusB > 0f) { "A collider radius must be positive" }
         require(friction in 0f..1f) { "Collider friction is within 0..1" }
+        require(listOf(offsetAX, offsetAY, offsetBX, offsetBY).all(Float::isFinite)) { "Collider offsets must be finite" }
     }
+
+    val isCapsule: Boolean get() = b != a || offsetAX != offsetBX || offsetAY != offsetBY
 
     fun toJson() = buildJsonObject {
         put("mesh", mesh); put("a", a); if (b != a) put("b", b)
         put("radius", radius); if (radiusB != radius) put("radius_b", radiusB)
         if (friction != 0f) put("friction", friction)
+        if (mode != SimColliderMode.EXCLUDE) put("mode", mode.jsonName)
+        if (offsetAX != 0f) put("offset_ax", offsetAX)
+        if (offsetAY != 0f) put("offset_ay", offsetAY)
+        if (offsetBX != 0f) put("offset_bx", offsetBX)
+        if (offsetBY != 0f) put("offset_by", offsetBY)
     }
 
     companion object {
         fun fromJson(o: JsonObject): SimCollider {
             val a = requireNotNull(o["a"]?.jsonPrimitive?.intOrNull) { "A collider needs vertex a" }
             val radius = requireNotNull(o.number("radius")) { "A collider needs a radius" }
-            return SimCollider(requireNotNull(o.string("mesh")) { "A collider needs a mesh" }, a, o["b"]?.jsonPrimitive?.intOrNull ?: a,
-                radius, o.number("radius_b") ?: radius, o.number("friction") ?: 0f)
+            return SimCollider(
+                mesh = requireNotNull(o.string("mesh")) { "A collider needs a mesh" },
+                a = a,
+                b = o["b"]?.jsonPrimitive?.intOrNull ?: a,
+                radius = radius,
+                radiusB = o.number("radius_b") ?: radius,
+                friction = o.number("friction") ?: 0f,
+                mode = SimColliderMode.parse(o.string("mode")),
+                offsetAX = o.number("offset_ax") ?: 0f,
+                offsetAY = o.number("offset_ay") ?: 0f,
+                offsetBX = o.number("offset_bx") ?: 0f,
+                offsetBY = o.number("offset_by") ?: 0f,
+            )
         }
     }
 }

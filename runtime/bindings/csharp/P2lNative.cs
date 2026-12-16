@@ -20,7 +20,7 @@ namespace PSD2Live.Runtime
         // Keep a delegate given to the runtime alive (in a static field) for as long as the runtime may call it.
 
         public const uint ABI_VERSION_MAJOR = 1;
-        public const uint ABI_VERSION_MINOR = 5;
+        public const uint ABI_VERSION_MINOR = 6;
         public const uint LOG_ERROR = 0;
         public const uint LOG_WARNING = 1;
         public const uint LOAD_VERIFY_CRC = 1;
@@ -35,7 +35,8 @@ namespace PSD2Live.Runtime
         public const uint STAGE_POSES = 8;
         public const uint STAGE_PHYSICS = 16;
         public const uint STAGE_SIM = 32;
-        public const uint STAGE_ALL = 63;
+        public const uint STAGE_GRAPH = 64;
+        public const uint STAGE_ALL = 127;
         public const uint BLINK = 1;
         public const uint BREATH = 2;
         public const uint LOOK = 4;
@@ -80,6 +81,17 @@ namespace PSD2Live.Runtime
         public const uint EXACT_LINKS = 2;
         public const uint SIM = 4;
         public const uint COLLISION = 8;
+        public const uint HIT_ALPHA_MASK = 1;
+        public const uint HIT_OCCLUDERS = 2;
+        public const uint TOUCH_PASSTHROUGH = 0;
+        public const uint TOUCH_INTERACTIVE = 1;
+        public const uint TOUCH_OCCLUDER = 2;
+        public const uint GL_CORE_330 = 0;
+        public const uint GL_ES_300 = 1;
+        public const uint SHADER_MESH_VS = 0;
+        public const uint SHADER_MESH_FS = 1;
+        public const uint SHADER_SURFACE_FS = 2;
+        public const uint SHADER_MASK_FS = 3;
         public const uint RENDER_STRAIGHT = 1;
         public const uint RENDER_KEEP = 2;
 
@@ -322,6 +334,23 @@ namespace PSD2Live.Runtime
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern void p2l_sim_wind(IntPtr rig, float x, float y);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern void p2l_inject_external_force(IntPtr rig, float accel_x, float accel_y, float impulse_x, float impulse_y);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        public static extern bool p2l_sim_add_mesh_collider(IntPtr rig, uint mesh, float friction, float margin);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern void p2l_sim_clear_mesh_colliders(IntPtr rig);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern uint p2l_sim_grab_begin(IntPtr rig, float x, float y, float radius, float compliance, float max_force);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        public static extern bool p2l_sim_grab_move(IntPtr rig, uint grab_id, float x, float y);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        public static extern bool p2l_sim_grab_end(IntPtr rig, uint grab_id);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern float p2l_sim_grab_tension(IntPtr rig, uint grab_id);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern uint p2l_sim_colliders(IntPtr rig, float[] @out, uint capacity);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern uint p2l_bone_count(IntPtr rig);
@@ -355,6 +384,19 @@ namespace PSD2Live.Runtime
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern int p2l_hit_test(IntPtr rig, float x, float y);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        public static extern bool p2l_hit_test_ex(IntPtr rig, float x, float y, uint flags, out int hit_area, out int mesh, out float u, out float v, [MarshalAs(UnmanagedType.I1)] out bool occluded);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        public static extern bool p2l_set_mesh_touch_policy(IntPtr rig, uint index, int policy);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern int p2l_mesh_touch_policy(IntPtr rig, uint index);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern uint p2l_occupied_rects(IntPtr rig, float[] @out, uint capacity, uint max_rects);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        public static extern bool p2l_mesh_bounds(IntPtr rig, uint index, out float min_x, out float min_y, out float max_x, out float max_y);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern uint p2l_hit_area_meshes(IntPtr rig, uint index, uint[] @out, uint capacity);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern uint p2l_pose_group_count(IntPtr rig);
@@ -377,6 +419,56 @@ namespace PSD2Live.Runtime
         public static extern IntPtr p2l_meta_key(IntPtr rig, uint index);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern IntPtr p2l_meta_value(IntPtr rig, uint index);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern uint p2l_graph_input_count(IntPtr rig);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern IntPtr p2l_graph_input_name(IntPtr rig, uint index);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern int p2l_graph_input_index(IntPtr rig, byte[] name);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        public static extern bool p2l_graph_set_input(IntPtr rig, uint index, float value);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern float p2l_graph_input(IntPtr rig, uint index);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern uint p2l_state_machine_count(IntPtr rig);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern IntPtr p2l_state_machine_id(IntPtr rig, uint index);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern int p2l_state_machine_state(IntPtr rig, uint index);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern IntPtr p2l_state_machine_state_id(IntPtr rig, uint sm, uint state);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        public static extern bool p2l_state_machine_set_state(IntPtr rig, uint sm, uint state);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern uint p2l_surface_count(IntPtr rig);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern IntPtr p2l_surface_id(IntPtr rig, uint index);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern int p2l_surface_mesh(IntPtr rig, uint index);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern int p2l_mesh_surface(IntPtr rig, uint mesh);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        public static extern bool p2l_surface_bind_texture(IntPtr rig, uint index, ulong native_handle, uint width, uint height, [MarshalAs(UnmanagedType.I1)] bool flip_y);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        public static extern bool p2l_surface_texture(IntPtr rig, uint index, out ulong native_handle, out uint width, out uint height, [MarshalAs(UnmanagedType.I1)] out bool flip_y);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        public static extern bool p2l_surface_homography(IntPtr rig, uint index, [MarshalAs(UnmanagedType.I1)] bool inverse, float[] out_mat3);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        public static extern bool p2l_surface_screen_to_uv(IntPtr rig, uint index, float x, float y, uint hit_flags, out float u, out float v);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        public static extern bool p2l_surface_uv_to_screen(IntPtr rig, uint index, float u, float v, out float x, out float y);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern IntPtr p2l_gl_shader_source(int profile, int kind);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        public static extern bool p2l_frame_telemetry(IntPtr rig, [MarshalAs(UnmanagedType.I1)] out bool settled, out uint next_wakeup_ms, out float dirty_min_x, out float dirty_min_y, out float dirty_max_x, out float dirty_max_y);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern IntPtr p2l_alloc(UIntPtr len);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]

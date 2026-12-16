@@ -69,9 +69,10 @@ extern "C" {
  * opacity, color overrides, physics wind and stabilization, behavior settings and lip sync from audio. 1.3 adds the
  * software renderer, p2l_render. 1.4 adds what changed per mesh, a log and a host allocator. 1.5 adds the unified
  * Cubism .moc3 / .model3.json host layer (optional at build time), file/directory loaders, layout, clip sounds and
- * group queries, and rig settled state. */
+ * group queries, and rig settled state. 1.6 adds depth-ordered pixel-accurate hit testing with pass-through
+ * and occluder touch policies, mesh bounds, and zero-readback occupied rectangle clustering. */
 #define P2L_ABI_VERSION_MAJOR 1
-#define P2L_ABI_VERSION_MINOR 5
+#define P2L_ABI_VERSION_MINOR 6
 #define P2L_ABI_VERSION ((P2L_ABI_VERSION_MAJOR << 16) | P2L_ABI_VERSION_MINOR)
 #define P2L_ABI_COMPATIBLE(v) (((v) >> 16) == P2L_ABI_VERSION_MAJOR && ((v) & 0xffffu) >= P2L_ABI_VERSION_MINOR)
 /* The ABI the library implements, major << 16 | minor. */
@@ -184,7 +185,8 @@ void p2l_update(P2lRig *rig, float dt);
 #define P2L_STAGE_POSES 8u
 #define P2L_STAGE_PHYSICS 16u
 #define P2L_STAGE_SIM 32u
-#define P2L_STAGE_ALL 63u
+#define P2L_STAGE_GRAPH 64u
+#define P2L_STAGE_ALL 127u
 void p2l_update_stages(P2lRig *rig, float dt, uint32_t stages);
 /* Whether clips, expressions, gaze, poses, pendulum physics and live simulations are all currently at rest. */
 bool p2l_settled(const P2lRig *rig);
@@ -363,6 +365,17 @@ uint32_t p2l_set_advanced(P2lRig *rig, uint32_t features);
 void p2l_sim_reset(P2lRig *rig);
 /* Wind every simulation feels besides its own, canvas pixels per second squared (x right, y down). */
 void p2l_sim_wind(P2lRig *rig, float x, float y);
+/* Injects resolution-independent normalized acceleration (heights/s^2) and landing impulse (heights/s)
+ * into whole-body elastic springs, pendulum physics and live cloth simulations. */
+void p2l_inject_external_force(P2lRig *rig, float accel_x, float accel_y, float impulse_x, float impulse_y);
+/* Registers an ArtMesh as a zero-tunneling 2D CCD collider for live XPBD cloth simulations. */
+bool p2l_sim_add_mesh_collider(P2lRig *rig, uint32_t mesh, float friction, float margin);
+void p2l_sim_clear_mesh_colliders(P2lRig *rig);
+/* MD-style interactive soft cloth grabbing (`P2L_SIM` only): returns a non-zero grab ID, or 0 on miss. */
+uint32_t p2l_sim_grab_begin(P2lRig *rig, float x, float y, float radius, float compliance, float max_force);
+bool p2l_sim_grab_move(P2lRig *rig, uint32_t grab_id, float x, float y);
+bool p2l_sim_grab_end(P2lRig *rig, uint32_t grab_id);
+float p2l_sim_grab_tension(const P2lRig *rig, uint32_t grab_id);
 /* The colliders as the last update placed them: ax, ay, bx, by, radius a, radius b in canvas pixels, six floats
  * each, written into out up to capacity colliders; returns how many there are. */
 uint32_t p2l_sim_colliders(const P2lRig *rig, float *out, uint32_t capacity);
@@ -383,11 +396,29 @@ void p2l_expression(P2lRig *rig, int32_t index);
 bool p2l_expression_add(P2lRig *rig, uint32_t index);
 bool p2l_expression_remove(P2lRig *rig, uint32_t index);
 uint32_t p2l_expressions_playing(const P2lRig *rig, uint32_t *out, uint32_t capacity);
-/* Hit areas (e.g. "HitAreaHead", "HitAreaBody"): the first one whose visible meshes cover a canvas point. */
+/* Hit areas (e.g. "HitAreaHead", "HitAreaBody"): depth-ordered from topmost to bottommost visible mesh.
+ * Meshes without a touch binding pass through to interactive meshes beneath them. */
 uint32_t p2l_hit_area_count(const P2lRig *rig);
 const char *p2l_hit_area_id(const P2lRig *rig, uint32_t index);
 const char *p2l_hit_area_name(const P2lRig *rig, uint32_t index);
 int32_t p2l_hit_test(const P2lRig *rig, float x, float y);
+/* Extended depth-ordered hit test with optional 1-bit alpha mask and occluder short-circuiting.
+ * Any output pointer may be NULL. Returns true when an interactive or occluding mesh intercepted (x, y). */
+#define P2L_HIT_ALPHA_MASK 1u
+#define P2L_HIT_OCCLUDERS 2u
+bool p2l_hit_test_ex(const P2lRig *rig, float x, float y, uint32_t flags, int32_t *hit_area, int32_t *mesh,
+                     float *u, float *v, bool *occluded);
+/* Per-mesh touch policies: PASSTHROUGH skips the mesh, INTERACTIVE triggers its hit area, OCCLUDER blocks. */
+#define P2L_TOUCH_PASSTHROUGH 0
+#define P2L_TOUCH_INTERACTIVE 1
+#define P2L_TOUCH_OCCLUDER 2
+bool p2l_set_mesh_touch_policy(P2lRig *rig, uint32_t index, int32_t policy);
+int32_t p2l_mesh_touch_policy(const P2lRig *rig, uint32_t index);
+/* Compact cluster of canvas-space bounding rectangles [min_x, min_y, max_x, max_y] covering all visible
+ * opaque meshes without GPU readback; max_rects == 0 defaults to 16. */
+uint32_t p2l_occupied_rects(P2lRig *rig, float *out, uint32_t capacity, uint32_t max_rects);
+/* Deformed canvas-space bounding box of mesh [index]. */
+bool p2l_mesh_bounds(const P2lRig *rig, uint32_t index, float *min_x, float *min_y, float *max_x, float *max_y);
 /* The meshes a hit area covers, written into out up to capacity; returns how many there are. */
 uint32_t p2l_hit_area_meshes(const P2lRig *rig, uint32_t index, uint32_t *out, uint32_t capacity);
 /* Part poses (Cubism pose3): each group shows one of its parts, fading the others out as p2l_update steps. */
@@ -404,6 +435,46 @@ const char *p2l_layout(const P2lRig *rig, uint32_t index, float *value);
 uint32_t p2l_meta_count(const P2lRig *rig);
 const char *p2l_meta_key(const P2lRig *rig, uint32_t index);
 const char *p2l_meta_value(const P2lRig *rig, uint32_t index);
+
+/* Expression graph & anti-snap state machines (`GRPH` chunk). Models without a graph pay zero cost. */
+uint32_t p2l_graph_input_count(const P2lRig *rig);
+const char *p2l_graph_input_name(const P2lRig *rig, uint32_t index);
+int32_t p2l_graph_input_index(const P2lRig *rig, const char *name);
+bool p2l_graph_set_input(P2lRig *rig, uint32_t index, float value);
+float p2l_graph_input(const P2lRig *rig, uint32_t index);
+uint32_t p2l_state_machine_count(const P2lRig *rig);
+const char *p2l_state_machine_id(const P2lRig *rig, uint32_t index);
+int32_t p2l_state_machine_state(const P2lRig *rig, uint32_t index);
+const char *p2l_state_machine_state_id(const P2lRig *rig, uint32_t sm, uint32_t state);
+bool p2l_state_machine_set_state(P2lRig *rig, uint32_t sm, uint32_t state);
+
+/* Embedded dynamic surfaces (`SURF` chunk): zero-copy video/screen/UI texture binding, planar homography
+ * and occlusion-aware pointer/IME coordinate bridging. */
+uint32_t p2l_surface_count(const P2lRig *rig);
+const char *p2l_surface_id(const P2lRig *rig, uint32_t index);
+int32_t p2l_surface_mesh(const P2lRig *rig, uint32_t index);
+int32_t p2l_mesh_surface(const P2lRig *rig, uint32_t mesh);
+bool p2l_surface_bind_texture(P2lRig *rig, uint32_t index, uint64_t native_handle, uint32_t width, uint32_t height,
+                              bool flip_y);
+bool p2l_surface_texture(const P2lRig *rig, uint32_t index, uint64_t *native_handle, uint32_t *width, uint32_t *height,
+                         bool *flip_y);
+bool p2l_surface_homography(const P2lRig *rig, uint32_t index, bool inverse, float *out_mat3);
+bool p2l_surface_screen_to_uv(const P2lRig *rig, uint32_t index, float x, float y, uint32_t hit_flags, float *u,
+                              float *v);
+bool p2l_surface_uv_to_screen(const P2lRig *rig, uint32_t index, float u, float v, float *x, float *y);
+
+/* Portable OpenGL 3.3 Core & OpenGL ES 3.0 / ANGLE shader sources for zero-GC embedded rendering. */
+#define P2L_GL_CORE_330 0
+#define P2L_GL_ES_300 1
+#define P2L_SHADER_MESH_VS 0
+#define P2L_SHADER_MESH_FS 1
+#define P2L_SHADER_SURFACE_FS 2
+#define P2L_SHADER_MASK_FS 3
+const char *p2l_gl_shader_source(int32_t profile, int32_t kind);
+
+/* Low-power residency telemetry: convergence, next wakeup interval in ms (UINT32_MAX if idle), and dirty rect. */
+bool p2l_frame_telemetry(const P2lRig *rig, bool *settled, uint32_t *next_wakeup_ms, float *dirty_min_x,
+                         float *dirty_min_y, float *dirty_max_x, float *dirty_max_y);
 
 /* Memory for passing a rig in from a WebAssembly host: [len] zeroed bytes, freed with the same [len]. */
 uint8_t *p2l_alloc(size_t len);

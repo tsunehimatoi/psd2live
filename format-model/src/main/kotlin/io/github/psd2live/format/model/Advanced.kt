@@ -20,10 +20,43 @@ public data class AdvancedIR(
 	val hitAreas: List<HitAreaIR> = emptyList(),
 	/** Part poses: groups of parts of which one shows at a time. */
 	val pose: PoseIR? = null,
+	/** Sparse per-mesh touch policy overrides (`0 = PASSTHROUGH`, `1 = INTERACTIVE`, `2 = OCCLUDER`). */
+	val touchPolicies: Map<String, Int> = emptyMap(),
+	/** Optional AOT-compiled expression graph & state machines (`GRPH` chunk). */
+	val logicGraph: LogicGraphIR? = null,
+	/** Optional ArtMesh-as-Collider CCD surfaces (`MCOL` chunk). */
+	val meshColliders: List<MeshColliderIR> = emptyList(),
+	/** Optional embedded dynamic surfaces (video/screen/UI ArtMeshes, `SURF` chunk). */
+	val dynamicSurfaces: List<DynamicSurfaceIR> = emptyList(),
 ) {
 	val isEmpty: Boolean get() = virtualBones.isEmpty() && simulations.isEmpty() && colliders.isEmpty() && expressions.isEmpty() &&
-		hitAreas.isEmpty() && pose == null
+		hitAreas.isEmpty() && pose == null && touchPolicies.isEmpty() && (logicGraph == null || logicGraph.isEmpty) &&
+		meshColliders.isEmpty() && dynamicSurfaces.isEmpty()
 }
+
+/** An ArtMesh acting as a zero-tunneling 2D CCD collider for live XPBD cloth simulations (`MCOL` chunk). */
+public data class MeshColliderIR(
+	val mesh: String,
+	val friction: Float = 0.2f,
+	val margin: Float = 1.0f,
+	/** 0 = Exclude (full 2D solid), 1 = SideEnvelope (2.5D layered cloth-over-body), 2 = OneWayFloor. */
+	val mode: Int = 0,
+	/** Outward directional extension (canvas px) so incomplete meshes inside clothing still cover the full body. */
+	val extendTop: Float = 0f,
+	val extendBottom: Float = 0f,
+	val extendLeft: Float = 0f,
+	val extendRight: Float = 0f,
+)
+
+/** An embedded ArtMesh dynamic surface (phone/monitor screen) with 4-corner UV calibration (`SURF` chunk). */
+public data class DynamicSurfaceIR(
+	val id: String,
+	val mesh: String,
+	val tlU: Float = 0f, val tlV: Float = 0f,
+	val trU: Float = 1f, val trV: Float = 0f,
+	val brU: Float = 1f, val brV: Float = 1f,
+	val blU: Float = 0f, val blV: Float = 1f,
+)
 
 /** Cubism's pose3: per group the parts (by id) of which one shows, each with parts that follow it; [fadeIn] seconds to switch. */
 public data class PoseIR(val fadeIn: Float, val groups: List<List<PoseEntry>>)
@@ -100,7 +133,10 @@ public data class ColliderIR(
 	val deformer: String? = null,
 	val mesh: String? = null,
 	val vertexA: Int = 0, val vertexB: Int = 0,
+	/** Canvas-space endpoint coordinates (when unbound) or canvas-space local offsets from vertexA/vertexB (when bound to [mesh]). */
 	val ax: Float = 0f, val ay: Float = 0f, val bx: Float = 0f, val by: Float = 0f,
 	val radiusA: Float, val radiusB: Float = radiusA,
 	val friction: Float = 0f,
+	/** 0 = Exclude (full 2D solid), 1 = SideEnvelope (2.5D layered cloth-over-body), 2 = OneWayFloor (support shelf). */
+	val mode: Int = 0,
 )

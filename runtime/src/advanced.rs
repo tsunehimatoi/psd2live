@@ -122,8 +122,17 @@ pub struct Advanced {
     runs: Vec<SimRun>,
     /// Every simulation's colliders as the last step placed them, world space.
     placed: Vec<PlacedCollider>,
+    /// Rest canvas-space vertices of meshes carrying extended colliders, for rigid local-frame rotation.
+    collider_mesh_rest: std::collections::HashMap<usize, Vec<f32>>,
+    /// ArtMesh-as-Collider CCD specifications (from `MCOL` chunk or runtime API).
+    mesh_collider_specs: Vec<crate::mesh_collider::MeshCollider>,
+    /// Monotonic handle generator for interactive MD-style cloth grabs.
+    next_grab_id: u32,
     /// Wind the host adds to every simulation, world space (y up).
     wind: [f32; 2],
+    /// Transient external inertia (from desktop drag/fall acceleration), automatically cleared after each update
+    /// so cloth smoothly settles back to rest as soon as motion stops.
+    inertia: [f32; 2],
     enabled: u32,
     skinning: Arc<PreparedSkinning>,
     cells: Vec<(usize, f32)>,
@@ -140,7 +149,7 @@ impl Advanced {
         (if ext.skins.is_empty() { 0 } else { SKIN })
             | (if ext.arcs.is_empty() { 0 } else { EXACT_LINKS })
             | (if ext.simulations.is_empty() { 0 } else { SIM })
-            | (if ext.simulations.iter().any(|s| !s.colliders.is_empty()) { COLLISION } else { 0 })
+            | (if ext.simulations.iter().any(|s| !s.colliders.is_empty()) || !ext.mesh_colliders.is_empty() { COLLISION } else { 0 })
     }
 
     pub fn enabled(&self) -> u32 {
@@ -197,7 +206,171 @@ impl Advanced {
 
     /// Wind every simulation feels besides its own, canvas pixels per second² (y down).
     pub fn set_wind(&mut self, x: f32, y: f32) {
-        self.wind = [x, -y];
+        self.wind = [if x.is_finite() { x } else { 0.0 }, if y.is_finite() { -y } else { 0.0 }];
+    }
+
+    /// Transient external inertia acceleration (canvas pixels/s², y down) applied on the next simulation step
+    /// and automatically decayed/cleared so cloth always returns to rest when motion stops.
+    pub fn set_inertia(&mut self, x: f32, y: f32) {
+        self.inertia = [if x.is_finite() { x } else { 0.0 }, if y.is_finite() { -y } else { 0.0 }];
+    }
+
+    /// Registers an ArtMesh as a zero-tunneling 2D CCD collider for live simulations (`P2L_SIM` + `P2L_COLLISION`).
+    pub fn add_mesh_collider(&mut self, rig: &Rig, mesh: usize, friction: f32, margin: f32) -> bool {
+        let Some(spec) = crate::mesh_collider::MeshCollider::from_rig_mesh(rig, mesh, friction, margin) else {
+            return false;
+        };
+        if let Some(existing) = self.mesh_collider_specs.iter_mut().find(|c| c.mesh == mesh) {
+            *existing = spec;
+        } else {
+            self.mesh_collider_specs.push(spec);
+        }
+        for run in &mut self.runs {
+            run.state.mesh_colliders = self
+                .mesh_collider_specs
+                .iter()
+                .map(crate::mesh_collider::PlacedMeshCollider::from_spec)
+                .collect();
+        }
+        true
+    }
+
+    /// Clears all runtime-added ArtMesh colliders.
+    pub fn clear_mesh_colliders(&mut self) {
+        self.mesh_collider_specs.clear();
+        for run in &mut self.runs {
+            run.state.mesh_colliders.clear();
+        }
+    }
+
+    /// Starts an MD-style soft cloth grab at canvas coordinates `(x, y)` within `radius`, returning a
+    /// non-zero grab handle ID or 0 if no simulated cloth particle lies within `radius`.
+    pub fn grab_begin(&mut self, rig: &Rig, x: f32, y: f32, radius: f32, compliance: f32, max_force: f32) -> u32 {
+        if self.enabled & SIM == 0 || !x.is_finite() || !y.is_finite() || !radius.is_finite() || radius <= 0.0 {
+            return 0;
+        }
+        let wx = x;
+        let wy = -y;
+        let r2 = radius * radius;
+        let mut best_sim = None;
+        let mut best_dist2 = f32::INFINITY;
+        for (k, run) in self.runs.iter().enumerate() {
+            if !run.started {
+                continue;
+            }
+            let sim = &rig.extensions.simulations[k];
+            for i in 0..run.state.x.len() {
+                if sim.pin_weight[i] >= 0.999 || sim.inv_mass[i] == 0.0 {
+                    continue;
+                }
+                let dx = run.state.x[i] - wx;
+                let dy = run.state.y[i] - wy;
+                let d2 = dx * dx + dy * dy;
+                if d2 <= r2 && d2 < best_dist2 {
+                    best_dist2 = d2;
+                    best_sim = Some(k);
+                }
+            }
+        }
+        let Some(sim_idx) = best_sim else { return 0 };
+        let run = &mut self.runs[sim_idx];
+        let sim = &rig.extensions.simulations[sim_idx];
+        let mut particles = Vec::new();
+        for i in 0..run.state.x.len() {
+            if sim.pin_weight[i] >= 0.999 || sim.inv_mass[i] == 0.0 {
+                continue;
+            }
+            let dx = run.state.x[i] - wx;
+            let dy = run.state.y[i] - wy;
+            let d2 = dx * dx + dy * dy;
+            if d2 <= r2 {
+                let u = 1.0 - d2 / r2;
+                let weight = u * u;
+                if weight > 1e-4 {
+                    particles.push((i, weight, dx, dy));
+                }
+            }
+        }
+        if particles.is_empty() {
+            return 0;
+        }
+        self.next_grab_id = self.next_grab_id.wrapping_add(1).max(1);
+        let id = self.next_grab_id;
+        run.state.grabs.push(sim::GrabConstraint {
+            id,
+            target_x: wx,
+            target_y: wy,
+            compliance: compliance.max(0.0),
+            max_force: max_force.max(0.0),
+            particles,
+            tension: 0.0,
+        });
+        id
+    }
+
+    /// Moves an active cloth grab to canvas coordinates `(x, y)`.
+    pub fn grab_move(&mut self, id: u32, x: f32, y: f32) -> bool {
+        if id == 0 || !x.is_finite() || !y.is_finite() {
+            return false;
+        }
+        for run in &mut self.runs {
+            if let Some(g) = run.state.grabs.iter_mut().find(|g| g.id == id) {
+                g.target_x = x;
+                g.target_y = -y;
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Releases an active cloth grab so the cloth rebounds naturally.
+    pub fn grab_end(&mut self, id: u32) -> bool {
+        if id == 0 {
+            return false;
+        }
+        for run in &mut self.runs {
+            if let Some(pos) = run.state.grabs.iter().position(|g| g.id == id) {
+                run.state.grabs.swap_remove(pos);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Returns the last-step pull tension of grab [id] (0 when inactive).
+    pub fn grab_tension(&self, id: u32) -> f32 {
+        if id == 0 {
+            return 0.0;
+        }
+        for run in &self.runs {
+            if let Some(g) = run.state.grabs.iter().find(|g| g.id == id) {
+                return g.tension;
+            }
+        }
+        0.0
+    }
+
+    /// True when no live simulation is enabled or all simulated particles have converged to rest with no active grabs.
+    pub fn simulations_settled(&self) -> bool {
+        if self.enabled & SIM == 0 {
+            return true;
+        }
+        for run in &self.runs {
+            if !run.started || !run.state.grabs.is_empty() {
+                return false;
+            }
+            let max_v2 = run
+                .state
+                .vx
+                .iter()
+                .zip(&run.state.vy)
+                .map(|(vx, vy)| vx * vx + vy * vy)
+                .fold(0.0f32, f32::max);
+            if max_v2 > 1e-2 {
+                return false;
+            }
+        }
+        true
     }
 
     /// H1: the baked mode parameters, held at their defaults while the simulations run.
@@ -273,6 +446,33 @@ impl Advanced {
             self.placed.extend_from_slice(&colliders);
             let run = &mut self.runs[k];
             run.state.colliders = colliders;
+            // Sync ArtMesh CCD colliders when COLLISION is enabled and specs exist (zero cost otherwise).
+            let active_specs = if !self.mesh_collider_specs.is_empty() {
+                &self.mesh_collider_specs
+            } else {
+                &rig.extensions.mesh_colliders
+            };
+            if collide && !active_specs.is_empty() {
+                let sim_bit = if k < 32 { 1u32 << k } else { u32::MAX };
+                let matching_count = active_specs.iter().filter(|s| (s.sim_mask & sim_bit) != 0).count();
+                if run.state.mesh_colliders.len() != matching_count {
+                    run.state.mesh_colliders = active_specs
+                        .iter()
+                        .filter(|s| (s.sim_mask & sim_bit) != 0)
+                        .map(crate::mesh_collider::PlacedMeshCollider::from_spec)
+                        .collect();
+                }
+                let mut max_disp = 0.0f32;
+                for (spec, placed) in active_specs.iter().filter(|s| (s.sim_mask & sim_bit) != 0).zip(run.state.mesh_colliders.iter_mut()) {
+                    if let Some(verts) = pose.vertices.get(spec.mesh) {
+                        max_disp = max_disp.max(placed.update_pose(verts));
+                    }
+                }
+                run.state.max_collider_disp = max_disp;
+            } else if !run.state.mesh_colliders.is_empty() {
+                run.state.mesh_colliders.clear();
+                run.state.max_collider_disp = 0.0;
+            }
             if !run.started {
                 run.start(sim);
             } else if dt > 0.0 {
@@ -281,7 +481,10 @@ impl Advanced {
                 run.remain = (run.remain + dt).min(h * MAX_SIM_STEPS);
                 while run.remain >= h {
                     std::mem::swap(&mut run.previous, &mut run.current);
-                    let wind = [sim.wind[0] + self.wind[0], sim.wind[1] + self.wind[1]];
+                    let wind = [
+                        sim.wind[0] + self.wind[0] + self.inertia[0],
+                        sim.wind[1] + self.wind[1] + self.inertia[1],
+                    ];
                     Solver { sim, state: &mut run.state, wind }.step(h);
                     run.capture();
                     run.remain -= h;
@@ -289,6 +492,12 @@ impl Advanced {
             }
             run.draw(sim, pose, sim.fps);
         }
+        // Decay transient inertia automatically every frame so cloth settles cleanly when velocity/accel is 0.
+        let decay = (-18.0 * dt.max(0.0)).exp();
+        self.inertia[0] *= decay;
+        self.inertia[1] *= decay;
+        if self.inertia[0].abs() < 1e-2 { self.inertia[0] = 0.0; }
+        if self.inertia[1].abs() < 1e-2 { self.inertia[1] = 0.0; }
     }
 
     /// Draws the simulations' last state over [pose] without stepping, as an evaluation without time does.
@@ -321,7 +530,21 @@ impl Advanced {
             let (a, b) = match (c.mesh, c.deformer) {
                 (Some(m), _) => {
                     let v = &pose.vertices[m];
-                    ([v[c.vertex_a * 2], v[c.vertex_a * 2 + 1]], [v[c.vertex_b * 2], v[c.vertex_b * 2 + 1]])
+                    if c.vertex_a * 2 + 1 >= v.len() || c.vertex_b * 2 + 1 >= v.len() {
+                        return None;
+                    }
+                    let mut pa = [v[c.vertex_a * 2], v[c.vertex_a * 2 + 1]];
+                    let mut pb = [v[c.vertex_b * 2], v[c.vertex_b * 2 + 1]];
+                    if c.a[0] != 0.0 || c.a[1] != 0.0 || c.b[0] != 0.0 || c.b[1] != 0.0 {
+                        // Rotate extended local offsets with the bound mesh's live 2D orientation (matches SimScene.kt).
+                        let rest = self.collider_mesh_rest.entry(m).or_insert_with(|| v.clone());
+                        let (cos_t, sin_t) = mesh_frame_rotation_canvas(rest, v, c.vertex_a, c.vertex_b);
+                        pa[0] += c.a[0] * cos_t - c.a[1] * sin_t;
+                        pa[1] += c.a[0] * sin_t + c.a[1] * cos_t;
+                        pb[0] += c.b[0] * cos_t - c.b[1] * sin_t;
+                        pb[1] += c.b[0] * sin_t + c.b[1] * cos_t;
+                    }
+                    (pa, pb)
                 }
                 (None, Some(d)) if d < pose.deformers.len() => (pose.deformers[d].apply(c.a[0], c.a[1]), pose.deformers[d].apply(c.b[0], c.b[1])),
                 (None, Some(d)) => {
@@ -578,11 +801,12 @@ impl SimRun {
     }
 
     /// At rest on the goals, the anchors' rest kept for the body's turn, as the editor's scene resets.
-    fn start(&mut self, _sim: &sim::Simulation) {
+    fn start(&mut self, sim: &sim::Simulation) {
         let positions: Vec<f32> = self.state.goal_x.iter().zip(&self.state.goal_y).flat_map(|(x, y)| [*x, *y]).collect();
         let (anchor_x, anchor_y) = (self.state.anchor_x.clone(), self.state.anchor_y.clone());
         let colliders = std::mem::take(&mut self.state.colliders);
         self.state.reset(&positions);
+        self.state.classify_silhouette_sides(sim);
         self.state.anchor_x = anchor_x;
         self.state.anchor_y = anchor_y;
         self.state.colliders = colliders;
@@ -615,4 +839,37 @@ impl SimRun {
             }
         }
     }
+}
+
+/// Computes 2D rigid rotation `(cos, sin)` of a collider's bound mesh between rest and live canvas pose.
+fn mesh_frame_rotation_canvas(rest: &[f32], live: &[f32], a: usize, b: usize) -> (f32, f32) {
+    if rest.len() != live.len() || live.len() < 4 {
+        return (1.0, 0.0);
+    }
+    let count = live.len() / 2;
+    let r0 = a.min(count - 1);
+    let r1 = if b != a && b < count {
+        b
+    } else {
+        let (mut best, mut best_d2) = (r0, 0.0f32);
+        let (x0, y0) = (rest[r0 * 2], rest[r0 * 2 + 1]);
+        for i in 0..count {
+            let (dx, dy) = (rest[i * 2] - x0, rest[i * 2 + 1] - y0);
+            let d2 = dx * dx + dy * dy;
+            if d2 > best_d2 {
+                best_d2 = d2;
+                best = i;
+            }
+        }
+        best
+    };
+    if r0 == r1 {
+        return (1.0, 0.0);
+    }
+    let (rx, ry) = (rest[r1 * 2] - rest[r0 * 2], rest[r1 * 2 + 1] - rest[r0 * 2 + 1]);
+    let (lx, ly) = (live[r1 * 2] - live[r0 * 2], live[r1 * 2 + 1] - live[r0 * 2 + 1]);
+    let dot = rx * lx + ry * ly;
+    let cross = rx * ly - ry * lx;
+    let norm = (dot * dot + cross * cross).sqrt();
+    if norm > 1e-4 { (dot / norm, cross / norm) } else { (1.0, 0.0) }
 }

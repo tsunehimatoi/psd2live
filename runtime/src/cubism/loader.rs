@@ -1120,6 +1120,11 @@ fn build_from_moc_and_manifest(
     // whenever not already declared by .model3.json Groups, matching official Cubism LAppModel defaults.
     populate_standard_cubism_roles(&mut roles, &param_by_id);
 
+    // Fallback semantic hit-area clustering for legacy .moc3 models that declare no HitAreas.
+    if hit_areas.is_empty() {
+        populate_fallback_hit_areas(&mut hit_areas, &meshes, &parts);
+    }
+
     let rig = Rig {
         canvas,
         parameters,
@@ -1199,6 +1204,60 @@ fn populate_standard_cubism_roles(roles: &mut Vec<Role>, param_by_id: &HashMap<S
         if !found.is_empty() {
             roles.push(Role { role: role_name.to_string(), parameters: found });
         }
+    }
+}
+
+/// Clusters visible meshes into basic Head / Body / Hand hit areas when a legacy Cubism model defines none.
+fn populate_fallback_hit_areas(
+    hit_areas: &mut Vec<(String, String, Vec<usize>)>,
+    meshes: &[Mesh],
+    parts: &[Part],
+) {
+    let mut part_for_mesh: Vec<Option<&str>> = vec![None; meshes.len()];
+    for part in parts {
+        let label = if !part.name.is_empty() { part.name.as_str() } else { part.id.as_str() };
+        for child in &part.children {
+            if let Child::Mesh(m) = *child {
+                if m < part_for_mesh.len() {
+                    part_for_mesh[m] = Some(label);
+                }
+            }
+        }
+    }
+    let mut head = Vec::new();
+    let mut body = Vec::new();
+    let mut hand = Vec::new();
+    for (m, mesh) in meshes.iter().enumerate() {
+        if !mesh.visible {
+            continue;
+        }
+        let hay = format!(
+            "{} {} {}",
+            mesh.id.to_ascii_lowercase(),
+            mesh.name.to_ascii_lowercase(),
+            part_for_mesh[m].unwrap_or("").to_ascii_lowercase()
+        );
+        if hay.contains("hand") || hay.contains("arm") || hay.contains("finger") || hay.contains("手") || hay.contains("腕") {
+            hand.push(m);
+        } else if hay.contains("head") || hay.contains("face") || hay.contains("hair") || hay.contains("eye")
+            || hay.contains("cheek") || hay.contains("ear") || hay.contains("顔") || hay.contains("頭") || hay.contains("髪")
+        {
+            head.push(m);
+        } else if hay.contains("body") || hay.contains("chest") || hay.contains("bust") || hay.contains("cloth")
+            || hay.contains("shirt") || hay.contains("skirt") || hay.contains("neck") || hay.contains("torso")
+            || hay.contains("体") || hay.contains("服") || hay.contains("胸")
+        {
+            body.push(m);
+        }
+    }
+    if !head.is_empty() {
+        hit_areas.push(("HitAreaHead".to_string(), "Head".to_string(), head));
+    }
+    if !body.is_empty() {
+        hit_areas.push(("HitAreaBody".to_string(), "Body".to_string(), body));
+    }
+    if !hand.is_empty() {
+        hit_areas.push(("HitAreaHand".to_string(), "Hand".to_string(), hand));
     }
 }
 

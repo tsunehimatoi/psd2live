@@ -174,7 +174,7 @@ fn hanging() -> Rig {
     // A circle of radius 8 just left of where the free corner hangs, in canvas pixels (y down).
     rig.extensions.colliders.push(Collider {
         id: "ball".into(), capsule: false, deformer: None, mesh: None, vertex_a: 0, vertex_b: 0,
-        a: [4.0, 36.0], b: [4.0, 36.0], radius_a: 8.0, radius_b: 8.0, friction: 0.0,
+        a: [4.0, 36.0], b: [4.0, 36.0], radius_a: 8.0, radius_b: 8.0, friction: 0.0, mode: 0,
     });
     rig
 }

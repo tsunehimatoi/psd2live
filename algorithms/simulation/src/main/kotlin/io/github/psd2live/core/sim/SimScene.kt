@@ -34,6 +34,8 @@ class SimScene private constructor(
     val notes: List<String>,
     /** Per stretch edge, how much it runs along the grain, 0..1: for measuring how the body bunches up. */
     val edgeAlong: FloatArray,
+    /** Rest world positions of meshes carrying extended colliders, for rotating local offsets with the mesh. */
+    private val colliderMeshRest: Map<String, FloatArray>,
 ) {
     private var posedModel: RigIR? = null
     private var posedParameters: Map<String, Float> = emptyMap()
@@ -156,7 +158,19 @@ class SimScene private constructor(
         s.colliders = edit.colliders.mapNotNull { c ->
             val positions = world[c.mesh] ?: return@mapNotNull null
             if (maxOf(c.a, c.b) * 2 + 1 >= positions.size) return@mapNotNull null
-            PlacedCollider(positions[c.a * 2], positions[c.a * 2 + 1], positions[c.b * 2], positions[c.b * 2 + 1], c.radius, c.radiusB, c.friction)
+            val hasOffset = c.offsetAX != 0f || c.offsetAY != 0f || c.offsetBX != 0f || c.offsetBY != 0f
+            var ax = positions[c.a * 2]
+            var ay = positions[c.a * 2 + 1]
+            var bx = positions[c.b * 2]
+            var by = positions[c.b * 2 + 1]
+            if (hasOffset) {
+                val (cosT, sinT) = meshFrameRotation(colliderMeshRest[c.mesh], positions, c.a, c.b)
+                ax += c.offsetAX * cosT - c.offsetAY * sinT
+                ay += c.offsetAX * sinT + c.offsetAY * cosT
+                bx += c.offsetBX * cosT - c.offsetBY * sinT
+                by += c.offsetBX * sinT + c.offsetBY * cosT
+            }
+            PlacedCollider(ax, ay, bx, by, c.radius, c.radiusB, c.friction, c.mode.code)
         }
         for ((id, offset) in offsets) {
             val positions = world[id] ?: return false
@@ -527,6 +541,13 @@ class SimScene private constructor(
             val goal = FloatArray(total) { goalCompliance(m.goal * goalWeight[it]) * state.invMass[it] }
 
             state.reset(rest)
+            classifySilhouetteSides(total, rest, ta, tb, tc, state.sideEdge)
+            val colliderMeshRest = HashMap<String, FloatArray>()
+            for (c in edit.colliders) {
+                if (c.mesh !in colliderMeshRest) {
+                    world[c.mesh]?.let { colliderMeshRest[c.mesh] = it.copyOf() }
+                }
+            }
             val solver = XpbdSolver(
                 state,
                 stretch = DistanceConstraints(edgeA.toIntArray(), edgeB.toIntArray(), sr.toFloatArray(), sc.toFloatArray(), sq.toFloatArray()),
@@ -539,7 +560,85 @@ class SimScene private constructor(
                 settings = settings,
             )
             checkpoint()
-            return SimScene(edit, solver, offsets, counts, anchors, notes, edgeAlong)
+            return SimScene(edit, solver, offsets, counts, anchors, notes, edgeAlong, colliderMeshRest)
+        }
+
+        /** Computes 2D rigid rotation `(cos, sin)` of a collider's bound mesh between rest and live pose. */
+        fun meshFrameRotation(rest: FloatArray?, live: FloatArray, a: Int, b: Int): Pair<Float, Float> {
+            if (rest == null || rest.size != live.size || live.size < 4) return 1f to 0f
+            val count = live.size / 2
+            val r0 = a.coerceIn(0, count - 1)
+            val r1 = if (b != a && b in 0 until count) b else {
+                var best = r0
+                var bestD2 = 0f
+                val x0 = rest[r0 * 2]; val y0 = rest[r0 * 2 + 1]
+                for (i in 0 until count) {
+                    val dx = rest[i * 2] - x0; val dy = rest[i * 2 + 1] - y0
+                    val d2 = dx * dx + dy * dy
+                    if (d2 > bestD2) { bestD2 = d2; best = i }
+                }
+                best
+            }
+            if (r0 == r1) return 1f to 0f
+            val rx = rest[r1 * 2] - rest[r0 * 2]; val ry = rest[r1 * 2 + 1] - rest[r0 * 2 + 1]
+            val lx = live[r1 * 2] - live[r0 * 2]; val ly = live[r1 * 2 + 1] - live[r0 * 2 + 1]
+            val dot = rx * lx + ry * ly
+            val cross = rx * ly - ry * lx
+            val norm = hypot(dot, cross)
+            return if (norm > 1e-4f) (dot / norm) to (cross / norm) else 1f to 0f
+        }
+
+        /**
+         * Classifies each vertex of simulated cloth into left outer silhouette (`-1`), right outer silhouette (`+1`),
+         * or interior/top/bottom (`0`) using topological boundary edges and outward normals.
+         */
+        internal fun classifySilhouetteSides(total: Int, rest: FloatArray, ta: List<Int>, tb: List<Int>, tc: List<Int>, out: IntArray) {
+            out.fill(0)
+            if (total < 3 || ta.isEmpty()) return
+            // Directed edges belonging to only 1 triangle are true boundary edges.
+            val edgeCounts = HashMap<Long, Int>(ta.size * 3)
+            val edgeInfo = HashMap<Long, IntArray>(ta.size * 3) // [u, v, opp]
+            for (t in ta.indices) {
+                val i0 = ta[t]; val i1 = tb[t]; val i2 = tc[t]
+                val pairs = arrayOf(intArrayOf(i0, i1, i2), intArrayOf(i1, i2, i0), intArrayOf(i2, i0, i1))
+                for (p in pairs) {
+                    val lo = minOf(p[0], p[1]); val hi = maxOf(p[0], p[1])
+                    val key = (lo.toLong() shl 32) or (hi.toLong() and 0xFFFFFFFFL)
+                    edgeCounts[key] = (edgeCounts[key] ?: 0) + 1
+                    edgeInfo.putIfAbsent(key, p)
+                }
+            }
+            val sumNx = FloatArray(total)
+            val sumNy = FloatArray(total)
+            val isBoundary = BooleanArray(total)
+            for ((key, count) in edgeCounts) {
+                if (count != 1) continue
+                val p = edgeInfo[key] ?: continue
+                val u = p[0]; val v = p[1]; val opp = p[2]
+                val ux = rest[u * 2]; val uy = rest[u * 2 + 1]
+                val vx = rest[v * 2]; val vy = rest[v * 2 + 1]
+                val ox = rest[opp * 2]; val oy = rest[opp * 2 + 1]
+                val ex = vx - ux; val ey = vy - uy
+                val len = hypot(ex, ey)
+                if (len < 1e-5f) continue
+                // Pick normal pointing away from the opposite interior vertex `opp`.
+                var nx = ey / len
+                var ny = -ex / len
+                if ((ox - ux) * nx + (oy - uy) * ny > 0f) {
+                    nx = -nx; ny = -ny
+                }
+                sumNx[u] += nx * len; sumNy[u] += ny * len
+                sumNx[v] += nx * len; sumNy[v] += ny * len
+                isBoundary[u] = true; isBoundary[v] = true
+            }
+            for (i in 0 until total) {
+                if (!isBoundary[i]) continue
+                val nLen = hypot(sumNx[i], sumNy[i])
+                if (nLen < 1e-5f) continue
+                val nx = sumNx[i] / nLen
+                if (nx < -0.35f) out[i] = -1
+                else if (nx > 0.35f) out[i] = 1
+            }
         }
     }
 }

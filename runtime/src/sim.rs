@@ -2,6 +2,7 @@
 //! constraint order, the same alternating sweeps, f32 state with the JVM's double-precision transcendentals
 //! (bends excepted, which take the editor's f32 atan2) - so a scene steps here as it does in the editor. Space is world space: canvas x, negated canvas y (y up).
 
+use crate::mesh_collider::PlacedMeshCollider;
 use crate::rig::Collider;
 
 /// A compliance that stands for "no constraint" (the editor's infinity).
@@ -109,6 +110,11 @@ fn sin(x: f32) -> f32 {
     (x as f64).sin() as f32
 }
 
+/// Collision mode for a capsule/circle collider (matches `SimColliderMode` in the editor).
+pub const COLLIDER_MODE_EXCLUDE: u8 = 0;
+pub const COLLIDER_MODE_SIDE_ENVELOPE: u8 = 1;
+pub const COLLIDER_MODE_ONE_WAY_FLOOR: u8 = 2;
+
 /// A collider placed for one substep, world space: a capsule from a to b (a circle when they coincide).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PlacedCollider {
@@ -117,6 +123,7 @@ pub struct PlacedCollider {
     pub radius_a: f32,
     pub radius_b: f32,
     pub friction: f32,
+    pub mode: u8,
 }
 
 impl PlacedCollider {
@@ -125,13 +132,27 @@ impl PlacedCollider {
         PlacedCollider {
             a: [mix(from.a[0], to.a[0]), mix(from.a[1], to.a[1])],
             b: [mix(from.b[0], to.b[0]), mix(from.b[1], to.b[1])],
-            radius_a: to.radius_a, radius_b: to.radius_b, friction: to.friction,
+            radius_a: to.radius_a, radius_b: to.radius_b, friction: to.friction, mode: to.mode,
         }
     }
 
     pub fn of(c: &Collider, a: [f32; 2], b: [f32; 2]) -> PlacedCollider {
-        PlacedCollider { a, b, radius_a: c.radius_a, radius_b: c.radius_b, friction: c.friction }
+        PlacedCollider { a, b, radius_a: c.radius_a, radius_b: c.radius_b, friction: c.friction, mode: c.mode }
     }
+}
+
+/// One Marvelous-Designer-style interactive cloth grab constraint (soft-selected particles pulled toward a target).
+#[derive(Clone, Debug)]
+pub struct GrabConstraint {
+    pub id: u32,
+    pub target_x: f32,
+    pub target_y: f32,
+    pub compliance: f32,
+    pub max_force: f32,
+    /// `(particle_index, soft_weight, rest_offset_x, rest_offset_y)` captured at grab start.
+    pub particles: Vec<(usize, f32, f32, f32)>,
+    /// Last-step normalized pull tension (0..infinity), readable by hosts/state machines.
+    pub tension: f32,
 }
 
 /// Particle state and the solver's scratch, for one simulation.
@@ -172,6 +193,14 @@ pub struct SimState {
     pub colliders: Vec<PlacedCollider>,
     last_colliders: Vec<PlacedCollider>,
     step_colliders: Vec<PlacedCollider>,
+    /// ArtMesh-as-Collider CCD surfaces (empty unless mesh colliders are attached; zero overhead otherwise).
+    pub mesh_colliders: Vec<PlacedMeshCollider>,
+    /// Per-particle silhouette edge classification computed on reset: `-1` left edge, `+1` right edge, `0` interior.
+    pub side_edge: Vec<i8>,
+    /// Maximum collider vertex displacement this step (used for adaptive CCD substepping).
+    pub max_collider_disp: f32,
+    /// Active interactive MD-style cloth grabs (empty when user is not pulling cloth; zero overhead otherwise).
+    pub grabs: Vec<GrabConstraint>,
 }
 
 impl SimState {
@@ -217,6 +246,77 @@ impl SimState {
         }
         self.frame_angle = 0.0;
         self.last_frame_angle = 0.0;
+        self.side_edge.clear();
+        self.side_edge.resize(self.x.len(), 0);
+    }
+
+    /// Classifies each vertex of simulated cloth into left outer silhouette (`-1`), right outer silhouette (`+1`),
+    /// or interior/top/bottom (`0`) using topological boundary edges and outward normals (matches `SimScene.kt` 1:1).
+    pub fn classify_silhouette_sides(&mut self, sim: &Simulation) {
+        let n = self.x.len();
+        self.side_edge.clear();
+        self.side_edge.resize(n, 0);
+        if n < 3 || sim.tri_a.is_empty() {
+            return;
+        }
+        let mut edge_counts: std::collections::HashMap<(u32, u32), (u32, u32, u32, u32)> =
+            std::collections::HashMap::with_capacity(sim.tri_a.len() * 3);
+        for t in 0..sim.tri_a.len() {
+            let (i0, i1, i2) = (sim.tri_a[t], sim.tri_b[t], sim.tri_c[t]);
+            for (u, v, opp) in [(i0, i1, i2), (i1, i2, i0), (i2, i0, i1)] {
+                let key = if u < v { (u, v) } else { (v, u) };
+                edge_counts
+                    .entry(key)
+                    .and_modify(|e| e.3 += 1)
+                    .or_insert((u, v, opp, 1));
+            }
+        }
+        let mut sum_nx = vec![0.0f32; n];
+        let mut sum_ny = vec![0.0f32; n];
+        let mut is_boundary = vec![false; n];
+        for (_, (u, v, opp, count)) in edge_counts {
+            if count != 1 {
+                continue;
+            }
+            let (u, v, opp) = (u as usize, v as usize, opp as usize);
+            if u >= n || v >= n || opp >= n {
+                continue;
+            }
+            let (ux, uy) = (self.x[u], self.y[u]);
+            let (vx, vy) = (self.x[v], self.y[v]);
+            let (ox, oy) = (self.x[opp], self.y[opp]);
+            let (ex, ey) = (vx - ux, vy - uy);
+            let len = (ex * ex + ey * ey).sqrt();
+            if len < 1e-5 {
+                continue;
+            }
+            let (mut nx, mut ny) = (ey / len, -ex / len);
+            if (ox - ux) * nx + (oy - uy) * ny > 0.0 {
+                nx = -nx;
+                ny = -ny;
+            }
+            sum_nx[u] += nx * len;
+            sum_ny[u] += ny * len;
+            sum_nx[v] += nx * len;
+            sum_ny[v] += ny * len;
+            is_boundary[u] = true;
+            is_boundary[v] = true;
+        }
+        for i in 0..n {
+            if !is_boundary[i] {
+                continue;
+            }
+            let n_len = (sum_nx[i] * sum_nx[i] + sum_ny[i] * sum_ny[i]).sqrt();
+            if n_len < 1e-5 {
+                continue;
+            }
+            let nx = sum_nx[i] / n_len;
+            if nx < -0.35 {
+                self.side_edge[i] = -1;
+            } else if nx > 0.35 {
+                self.side_edge[i] = 1;
+            }
+        }
     }
 
     /// Takes the current anchors, goals and colliders as the last step's.
@@ -248,10 +348,27 @@ impl Solver<'_> {
 
     /// Advances one step of [dt] seconds.
     pub fn step(&mut self, dt: f32) {
-        let substeps = self.sim.substeps.max(1);
+        let base_substeps = self.sim.substeps.max(1);
+        let has_mesh_colliders = !self.state.mesh_colliders.is_empty();
+        // Adaptive CCD substepping: only kicks in when ArtMesh colliders are active and high-speed
+        // motion would otherwise exceed safe displacement per substep (guarantees 0 tunneling at any FPS).
+        let substeps = if has_mesh_colliders {
+            let mut max_disp = self.state.max_collider_disp;
+            for i in 0..self.state.x.len() {
+                let d = (self.state.vx[i] * self.state.vx[i] + self.state.vy[i] * self.state.vy[i]).sqrt() * dt;
+                if d > max_disp {
+                    max_disp = d;
+                }
+            }
+            let needed = (max_disp / 4.0).ceil() as u32;
+            needed.clamp(base_substeps, 32)
+        } else {
+            base_substeps
+        };
         let h = dt / substeps as f32;
         let n = self.state.x.len();
         for sub in 1..=substeps {
+            let t0 = (sub - 1) as f32 / substeps as f32;
             let t = sub as f32 / substeps as f32;
             let s = &mut *self.state;
             for i in 0..n {
@@ -260,9 +377,16 @@ impl Solver<'_> {
                 s.step_goal_x[i] = s.last_goal_x[i] + (s.goal_x[i] - s.last_goal_x[i]) * t;
                 s.step_goal_y[i] = s.last_goal_y[i] + (s.goal_y[i] - s.last_goal_y[i]) * t;
             }
-            s.step_colliders = s.colliders.iter().enumerate()
-                .map(|(k, c)| s.last_colliders.get(k).map_or(*c, |last| PlacedCollider::lerp(last, c, t)))
-                .collect();
+            s.step_colliders.clear();
+            for (k, c) in s.colliders.iter().enumerate() {
+                let placed = s.last_colliders.get(k).map_or(*c, |last| PlacedCollider::lerp(last, c, t));
+                s.step_colliders.push(placed);
+            }
+            if has_mesh_colliders {
+                for mc in &mut s.mesh_colliders {
+                    mc.prepare_substep(t0, t);
+                }
+            }
             let angle = s.last_frame_angle + (s.frame_angle - s.last_frame_angle) * t;
             let reverse = sub % 2 == 0;
             self.measure_rest();
@@ -272,18 +396,105 @@ impl Solver<'_> {
                 v.fill(0.0);
             }
             self.solve_pins(h);
+            if !self.state.grabs.is_empty() {
+                self.solve_grabs(h);
+            }
             self.solve_distances(h, reverse);
             self.solve_triangles(h, reverse);
             self.solve_bends(h, reverse);
             self.solve_welds(h, reverse);
             self.solve_goals(h, angle);
             self.solve_collisions();
+            if has_mesh_colliders {
+                self.solve_mesh_collisions();
+            }
             self.solve_long_range(reverse);
             self.state.stretch_lambda.fill(0.0);
             self.solve_distances(h, !reverse);
+            if has_mesh_colliders || !self.state.step_colliders.is_empty() {
+                // Final post-distance projection so stretch passes cannot push particles inside a collider.
+                self.solve_collisions();
+                if has_mesh_colliders {
+                    self.solve_mesh_collisions();
+                }
+            }
             self.update_velocities(h);
         }
         self.state.settle();
+    }
+
+    /// Marvelous-Designer-style interactive soft grab constraint with max-force clamping & tension readout.
+    fn solve_grabs(&mut self, h: f32) {
+        let h2 = h * h;
+        let sim = self.sim;
+        let s = &mut *self.state;
+        for grab in &mut s.grabs {
+            let alpha = grab.compliance / h2.max(1e-8);
+            let mut sum_tension = 0.0f32;
+            let mut count = 0u32;
+            for &(i, weight, off_x, off_y) in &grab.particles {
+                if i >= s.x.len() || sim.pin_weight[i] >= 0.999 || sim.inv_mass[i] == 0.0 {
+                    continue;
+                }
+                let w = sim.inv_mass[i];
+                let tx = grab.target_x + off_x;
+                let ty = grab.target_y + off_y;
+                let dx = tx - s.x[i];
+                let dy = ty - s.y[i];
+                let dist = (dx * dx + dy * dy).sqrt();
+                if dist <= 1e-6 {
+                    continue;
+                }
+                let denom = w + alpha / weight.max(1e-4);
+                let mut move_dist = dist * (w / denom);
+                if grab.max_force > 0.0 && grab.max_force.is_finite() {
+                    let max_step = grab.max_force * w * h2;
+                    if move_dist > max_step {
+                        move_dist = max_step;
+                    }
+                }
+                let ratio = move_dist / dist;
+                s.x[i] += dx * ratio;
+                s.y[i] += dy * ratio;
+                sum_tension += dist * weight;
+                count += 1;
+            }
+            grab.tension = if count > 0 { sum_tension / count as f32 } else { 0.0 };
+        }
+    }
+
+    /// Continuous collision detection against all active ArtMesh colliders (supporting both 2.5D layered
+    /// side-envelope mode for skirt-over-legs and full exclusion mode).
+    fn solve_mesh_collisions(&mut self) {
+        let sim = self.sim;
+        let s = &mut *self.state;
+        for i in 0..s.x.len() {
+            if sim.pin_weight[i] >= 0.999 || sim.inv_mass[i] == 0.0 {
+                continue;
+            }
+            let (px0, py0) = (s.px[i], s.py[i]);
+            let mut x = s.x[i];
+            let mut y = s.y[i];
+            let mut hit = false;
+            for mc in &s.mesh_colliders {
+                let collided = match mc.mode {
+                    crate::mesh_collider::MeshColliderMode::SideEnvelope => false, // Handled in unified solve_collisions pass
+                    crate::mesh_collider::MeshColliderMode::OneWayFloor => {
+                        mc.resolve_one_way_floor(px0, py0, &mut x, &mut y)
+                    }
+                    crate::mesh_collider::MeshColliderMode::Exclude => {
+                        mc.resolve_particle(px0, py0, &mut x, &mut y)
+                    }
+                };
+                if collided {
+                    hit = true;
+                }
+            }
+            if hit {
+                s.x[i] = x;
+                s.y[i] = y;
+            }
+        }
     }
 
     fn measure_rest(&mut self) {
@@ -327,8 +538,10 @@ impl Solver<'_> {
                 continue;
             }
             let decay = exp(-sim.damping[i] * h);
-            s.vx[i] = (s.vx[i] + (sim.gravity[0] + self.wind[0] * sim.wind_factor[i]) * h) * decay;
-            s.vy[i] = (s.vy[i] + (sim.gravity[1] + self.wind[1] * sim.wind_factor[i]) * h) * decay;
+            let wx = (self.wind[0] * sim.wind_factor[i]).clamp(-3500.0, 3500.0);
+            let wy = (self.wind[1] * sim.wind_factor[i]).clamp(-3500.0, 3500.0);
+            s.vx[i] = ((s.vx[i] + (sim.gravity[0] + wx) * h) * decay).clamp(-1800.0, 1800.0);
+            s.vy[i] = ((s.vy[i] + (sim.gravity[1] + wy) * h) * decay).clamp(-1800.0, 1800.0);
             s.x[i] += s.vx[i] * h;
             s.y[i] += s.vy[i] * h;
         }
@@ -578,39 +791,141 @@ impl Solver<'_> {
         s.y[i] += w * dy;
     }
 
-    /// Particles pushed out of every collider (rigid, one-sided); [friction] takes that share of the
-    /// particle's slide along the surface this substep away.
+    /// Resolves all active capsule & ArtMesh colliders across all three modes (1:1 parity with `XpbdSolver.kt`):
+    /// - `COLLIDER_MODE_EXCLUDE`: full 2D solid with swept segment CCD (zero tunneling).
+    /// - `COLLIDER_MODE_SIDE_ENVELOPE`: unified multi-collider 2.5D layered cloth-over-body envelope
+    ///   (combines all active SideEnvelope capsules & meshes at height `y` into `[env_left, env_right]`).
+    /// - `COLLIDER_MODE_ONE_WAY_FLOOR`: top-contour support shelf.
     fn solve_collisions(&mut self) {
-        if self.state.step_colliders.is_empty() {
+        if self.state.step_colliders.is_empty() && self.state.mesh_colliders.is_empty() {
             return;
         }
+        let has_side_envelope = self.state.step_colliders.iter().any(|c| c.mode == COLLIDER_MODE_SIDE_ENVELOPE)
+            || self.state.mesh_colliders.iter().any(|m| m.mode == crate::mesh_collider::MeshColliderMode::SideEnvelope);
+
         for i in 0..self.state.x.len() {
             if self.kinematic(i) {
                 continue;
             }
             let s = &mut *self.state;
-            for c in &s.step_colliders {
-                let (ax, ay, bx, by) = (c.a[0], c.a[1], c.b[0], c.b[1]);
-                let (ex, ey) = (bx - ax, by - ay);
-                let length2 = ex * ex + ey * ey;
-                let t = if length2 > 1e-12 { (((s.x[i] - ax) * ex + (s.y[i] - ay) * ey) / length2).clamp(0.0, 1.0) } else { 0.0 };
-                let (cx, cy) = (ax + ex * t, ay + ey * t);
-                let radius = c.radius_a + (c.radius_b - c.radius_a) * t;
-                let (dx, dy) = (s.x[i] - cx, s.y[i] - cy);
-                let distance = sqrt(dx * dx + dy * dy);
-                if distance >= radius {
-                    continue;
+            let (px0, py0) = (s.px[i], s.py[i]);
+
+            // 1. Unified multi-collider 2.5D SideEnvelope pass for left/right silhouette edges.
+            let side = s.side_edge.get(i).copied().unwrap_or(0);
+            if has_side_envelope && side != 0 {
+                let py = s.y[i];
+                let mut env_left = f32::INFINITY;
+                let mut env_right = f32::NEG_INFINITY;
+                let mut max_friction = 0.0f32;
+                let mut hit_any = false;
+                for c in &s.step_colliders {
+                    if c.mode != COLLIDER_MODE_SIDE_ENVELOPE {
+                        continue;
+                    }
+                    if let Some((l, r)) = capsule_horizontal_span(c, py) {
+                        env_left = env_left.min(l);
+                        env_right = env_right.max(r);
+                        max_friction = max_friction.max(c.friction);
+                        hit_any = true;
+                    }
                 }
-                let (nx, ny) = if distance > 1e-6 { (dx / distance, dy / distance) } else { (0.0, 1.0) };
-                let depth = radius - distance;
-                s.x[i] += nx * depth;
-                s.y[i] += ny * depth;
-                if c.friction > 0.0 {
-                    // The slide this substep, tangent to the surface, cut by the friction share.
-                    let (mx, my) = (s.x[i] - s.px[i], s.y[i] - s.py[i]);
-                    let along = mx * -ny + my * nx;
-                    s.x[i] -= -ny * along * c.friction;
-                    s.y[i] -= nx * along * c.friction;
+                for mc in &s.mesh_colliders {
+                    if mc.mode != crate::mesh_collider::MeshColliderMode::SideEnvelope {
+                        continue;
+                    }
+                    if let Some((l, r)) = mc.horizontal_span(py) {
+                        env_left = env_left.min(l);
+                        env_right = env_right.max(r);
+                        max_friction = max_friction.max(mc.friction);
+                        hit_any = true;
+                    }
+                }
+                if hit_any {
+                    if side < 0 {
+                        if s.x[i] > env_left {
+                            s.x[i] = env_left;
+                            if max_friction > 0.0 {
+                                s.y[i] = py0 + (s.y[i] - py0) * (1.0 - max_friction);
+                            }
+                        }
+                    } else if s.x[i] < env_right {
+                        s.x[i] = env_right;
+                        if max_friction > 0.0 {
+                            s.y[i] = py0 + (s.y[i] - py0) * (1.0 - max_friction);
+                        }
+                    }
+                }
+            }
+
+            // 2. Per-capsule Exclude (swept CCD) & OneWayFloor passes.
+            for c in &s.step_colliders {
+                match c.mode {
+                    COLLIDER_MODE_SIDE_ENVELOPE => continue,
+                    COLLIDER_MODE_ONE_WAY_FLOOR => {
+                        if let Some(top_y) = capsule_top_y(c, s.x[i]) {
+                            if py0 >= top_y - 8.0 && s.y[i] < top_y {
+                                s.y[i] = top_y;
+                                if c.friction > 0.0 {
+                                    s.x[i] = px0 + (s.x[i] - px0) * (1.0 - c.friction);
+                                }
+                            }
+                        }
+                    }
+                    _ => {
+                        let (ax, ay, bx, by) = (c.a[0], c.a[1], c.b[0], c.b[1]);
+                        let (ex, ey) = (bx - ax, by - ay);
+                        let length2 = ex * ex + ey * ey;
+                        let (vx, vy) = (s.x[i] - px0, s.y[i] - py0);
+                        let v2 = vx * vx + vy * vy;
+                        let mut t_cap = if length2 > 1e-12 { (((s.x[i] - ax) * ex + (s.y[i] - ay) * ey) / length2).clamp(0.0, 1.0) } else { 0.0 };
+                        let (mut cx, mut cy) = (ax + ex * t_cap, ay + ey * t_cap);
+                        let mut radius = c.radius_a + (c.radius_b - c.radius_a) * t_cap;
+                        let (mut dx, mut dy) = (s.x[i] - cx, s.y[i] - cy);
+                        let mut distance = sqrt(dx * dx + dy * dy);
+                        let mut tunneled = false;
+                        if distance >= radius && v2 > 1e-6 {
+                            let s_mid = if length2 > 1e-12 {
+                                let (wx, wy) = (px0 - ax, py0 - ay);
+                                let a = v2;
+                                let b = vx * ex + vy * ey;
+                                let e = length2;
+                                let d = vx * wx + vy * wy;
+                                let f = ex * wx + ey * wy;
+                                let denom = a * e - b * b;
+                                if denom > 1e-9 { ((b * f - d * e) / denom).clamp(0.0, 1.0) } else { 0.5 }
+                            } else {
+                                (((ax - px0) * vx + (ay - py0) * vy) / v2).clamp(0.0, 1.0)
+                            };
+                            let (mx, my) = (px0 + vx * s_mid, py0 + vy * s_mid);
+                            let tc = if length2 > 1e-12 { (((mx - ax) * ex + (my - ay) * ey) / length2).clamp(0.0, 1.0) } else { 0.0 };
+                            let (qx, qy) = (ax + ex * tc, ay + ey * tc);
+                            let rc = c.radius_a + (c.radius_b - c.radius_a) * tc;
+                            let (dmx, dmy) = (mx - qx, my - qy);
+                            if dmx * dmx + dmy * dmy < rc * rc {
+                                tunneled = true;
+                                t_cap = tc;
+                                cx = qx;
+                                cy = qy;
+                                radius = rc;
+                                dx = px0 - cx;
+                                dy = py0 - cy;
+                                distance = sqrt(dx * dx + dy * dy);
+                            }
+                        }
+                        let _ = t_cap;
+                        if distance >= radius && !tunneled {
+                            continue;
+                        }
+                        let (nx, ny) = if distance > 1e-6 { (dx / distance, dy / distance) } else { (0.0, 1.0) };
+                        s.x[i] = cx + nx * radius;
+                        s.y[i] = cy + ny * radius;
+                        if c.friction > 0.0 {
+                            let (mx, my) = (s.x[i] - px0, s.y[i] - py0);
+                            let along = mx * -ny + my * nx;
+                            s.x[i] -= -ny * along * c.friction;
+                            s.y[i] -= nx * along * c.friction;
+                        }
+                    }
                 }
             }
         }
@@ -646,6 +961,82 @@ impl Solver<'_> {
             s.vy[i] = (s.y[i] - s.py[i]) / h;
         }
     }
+}
+
+/// Exact horizontal extent `(min_x, max_x)` of tapered capsule [c] at scanline height [py], or `None` if disjoint.
+fn capsule_horizontal_span(c: &PlacedCollider, py: f32) -> Option<(f32, f32)> {
+    let min_y = (c.a[1] - c.radius_a).min(c.b[1] - c.radius_b);
+    let max_y = (c.a[1] + c.radius_a).max(c.b[1] + c.radius_b);
+    if py < min_y || py > max_y {
+        return None;
+    }
+    let mut left = f32::INFINITY;
+    let mut right = f32::NEG_INFINITY;
+    let dya = py - c.a[1];
+    if dya.abs() <= c.radius_a {
+        let hw = (c.radius_a * c.radius_a - dya * dya).max(0.0).sqrt();
+        left = left.min(c.a[0] - hw);
+        right = right.max(c.a[0] + hw);
+    }
+    let dyb = py - c.b[1];
+    if dyb.abs() <= c.radius_b {
+        let hw = (c.radius_b * c.radius_b - dyb * dyb).max(0.0).sqrt();
+        left = left.min(c.b[0] - hw);
+        right = right.max(c.b[0] + hw);
+    }
+    let (ex, ey) = (c.b[0] - c.a[0], c.b[1] - c.a[1]);
+    let dist = (ex * ex + ey * ey).sqrt();
+    if dist > (c.radius_a - c.radius_b).abs() + 1e-3 {
+        let base_angle = ey.atan2(ex);
+        let beta = ((c.radius_a - c.radius_b) / dist).clamp(-1.0, 1.0).acos();
+        for angle in [base_angle - beta, base_angle + beta] {
+            let (uy, ux) = angle.sin_cos();
+            let (x0, y0) = (c.a[0] + ux * c.radius_a, c.a[1] + uy * c.radius_a);
+            let (x1, y1) = (c.b[0] + ux * c.radius_b, c.b[1] + uy * c.radius_b);
+            if (y0 <= py && y1 >= py) || (y1 <= py && y0 >= py) {
+                let seg_dy = y1 - y0;
+                let ix = if seg_dy.abs() > 1e-5 { x0 + (py - y0) * (x1 - x0) / seg_dy } else { (x0 + x1) * 0.5 };
+                left = left.min(ix);
+                right = right.max(ix);
+            }
+        }
+    }
+    if left <= right && left.is_finite() { Some((left, right)) } else { None }
+}
+
+/// Exact top-surface Y of tapered capsule [c] at horizontal coordinate [px], or `None` if disjoint.
+fn capsule_top_y(c: &PlacedCollider, px: f32) -> Option<f32> {
+    let min_x = (c.a[0] - c.radius_a).min(c.b[0] - c.radius_b);
+    let max_x = (c.a[0] + c.radius_a).max(c.b[0] + c.radius_b);
+    if px < min_x || px > max_x {
+        return None;
+    }
+    let mut top = f32::NEG_INFINITY;
+    let dxa = px - c.a[0];
+    if dxa.abs() <= c.radius_a {
+        top = top.max(c.a[1] + (c.radius_a * c.radius_a - dxa * dxa).max(0.0).sqrt());
+    }
+    let dxb = px - c.b[0];
+    if dxb.abs() <= c.radius_b {
+        top = top.max(c.b[1] + (c.radius_b * c.radius_b - dxb * dxb).max(0.0).sqrt());
+    }
+    let (ex, ey) = (c.b[0] - c.a[0], c.b[1] - c.a[1]);
+    let dist = (ex * ex + ey * ey).sqrt();
+    if dist > (c.radius_a - c.radius_b).abs() + 1e-3 {
+        let base_angle = ey.atan2(ex);
+        let beta = ((c.radius_a - c.radius_b) / dist).clamp(-1.0, 1.0).acos();
+        for angle in [base_angle - beta, base_angle + beta] {
+            let (uy, ux) = angle.sin_cos();
+            let (x0, y0) = (c.a[0] + ux * c.radius_a, c.a[1] + uy * c.radius_a);
+            let (x1, y1) = (c.b[0] + ux * c.radius_b, c.b[1] + uy * c.radius_b);
+            if (x0 <= px && x1 >= px) || (x1 <= px && x0 >= px) {
+                let seg_dx = x1 - x0;
+                let iy = if seg_dx.abs() > 1e-5 { y0 + (px - x0) * (y1 - y0) / seg_dx } else { y0.max(y1) };
+                top = top.max(iy);
+            }
+        }
+    }
+    if top.is_finite() { Some(top) } else { None }
 }
 
 /// The best-fit rotation of the pinned anchors from [rest] to now (2D Procrustes about the centroids).

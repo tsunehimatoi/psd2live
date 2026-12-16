@@ -162,15 +162,26 @@ impl Behaviors {
         self.update_with_clip_blink(rig, dt, values, false);
     }
 
-    /// Advances procedural behaviors, skipping procedural eye-blinking while an active clip already drives
-    /// `EyeBlink` (matching Cubism's `CubismMotionManager` + `CubismEyeBlink` interaction).
-    pub fn update_with_clip_blink(&mut self, rig: &Rig, dt: f32, values: &mut [f32], clip_drives_blink: bool) {
+    /// Seconds until the next scheduled procedural blink event, or `None` when blinking is off or inhibited.
+    pub fn next_blink_in(&self, blink_inhibited: bool) -> Option<f32> {
+        if self.enabled & BLINK == 0 || blink_inhibited {
+            return None;
+        }
+        if self.blink_start.is_some() {
+            return Some(0.0);
+        }
+        Some((self.blink_at - self.time).max(0.0))
+    }
+
+    /// Advances procedural behaviors, skipping procedural eye-blinking while an active clip or expression
+    /// inhibits `EyeBlink`, and attenuating head gaze when base motion already rotates the head strongly.
+    pub fn update_with_clip_blink(&mut self, rig: &Rig, dt: f32, values: &mut [f32], blink_inhibited: bool) {
         let dt = if dt.is_finite() { dt.clamp(0.0, 1.0) } else { 0.0 };
         self.time += dt;
         fn roles<'a>(rig: &'a Rig, name: &'a str) -> impl Iterator<Item = usize> + 'a {
             rig.roles.iter().filter(move |r| r.role == name).flat_map(|r| r.parameters.iter().copied())
         }
-        if self.enabled & BLINK != 0 && !clip_drives_blink {
+        if self.enabled & BLINK != 0 && !blink_inhibited {
             let open = self.eyes();
             for p in roles(rig, "EyeBlink") {
                 values[p] *= open;
@@ -204,14 +215,31 @@ impl Behaviors {
                     remaining -= h;
                 }
             }
+            // Attenuate head gaze addition when base motion already rotates the head near its limits.
+            let mut head_turn = 0.0f32;
+            for role in ["AngleX", "AngleY"] {
+                for p in roles(rig, role) {
+                    let param = &rig.parameters[p];
+                    let half = (param.max - param.min) * 0.5;
+                    if half > 1e-4 {
+                        head_turn = head_turn.max(((values[p] - param.default).abs() / half).clamp(0.0, 1.0));
+                    }
+                }
+            }
+            let head_gaze_scale = 1.0 - 0.75 * ((head_turn - 0.5).max(0.0) * 2.0).clamp(0.0, 1.0);
             let (x, y) = (self.look.0 * self.settings.look, self.look.1 * self.settings.look);
             for (role, gx, gy) in LOOKS {
+                let scale = if role == "AngleX" || role == "AngleY" || role == "BodyAngleX" {
+                    head_gaze_scale
+                } else {
+                    1.0
+                };
                 for p in roles(rig, role) {
-                    values[p] += half_range(rig, p, gx * x + gy * y);
+                    values[p] += half_range(rig, p, (gx * x + gy * y) * scale);
                 }
             }
             for p in roles(rig, "AngleZ") {
-                values[p] += half_range(rig, p, -x * y);
+                values[p] += half_range(rig, p, -x * y * head_gaze_scale);
             }
         }
         if self.enabled & LIP_SYNC != 0 {

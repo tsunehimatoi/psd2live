@@ -11,10 +11,10 @@ use std::fmt;
 /// The newest major version this reader understands; version 1 is read too.
 pub const VERSION: u32 = 2;
 /// The chunks this reader understands, with the newest version of each.
-pub const CHUNKS: [(&str, u16); 23] = [
+pub const CHUNKS: [(&str, u16); 27] = [
     ("STRS", 1), ("CANV", 1), ("PARM", 1), ("DEFM", 1), ("PART", 1), ("MESH", 1), ("GLUE", 1),
     ("DRAW", 1), ("TEXR", 1), ("PHYS", 2), ("CLIP", 1), ("ROLE", 1), ("PGUI", 1), ("META", 1),
-    ("BONE", 1), ("SKIN", 1), ("COLL", 1), ("SIMS", 1), ("EXPR", 1), ("HITA", 1), ("UDAT", 1), ("POSE", 1),
+    ("BONE", 1), ("SKIN", 1), ("COLL", 2), ("MCOL", 2), ("SIMS", 1), ("EXPR", 1), ("HITA", 1), ("TOCH", 1), ("GRPH", 1), ("SURF", 1), ("UDAT", 1), ("POSE", 1),
     ("CEXT", 1),
 ];
 
@@ -90,7 +90,7 @@ pub struct Grid<F> {
 }
 
 impl<F> Grid<F> {
-    pub(crate) fn new(axes: Vec<Axis>, cells: Vec<(Vec<u16>, F)>) -> Result<Self> {
+    pub fn new(axes: Vec<Axis>, cells: Vec<(Vec<u16>, F)>) -> Result<Self> {
         let mut strides = Vec::with_capacity(axes.len());
         let mut size = 1usize;
         for axis in &axes {
@@ -403,6 +403,8 @@ pub struct Collider {
     pub radius_a: f32,
     pub radius_b: f32,
     pub friction: f32,
+    /// `0` = Exclude (2D CCD solid), `1` = SideEnvelope (2.5D layered cloth-over-body), `2` = OneWayFloor.
+    pub mode: u8,
 }
 
 /// The runtime's advanced data: skeleton bones, exact links, skins, colliders and simulations.
@@ -423,6 +425,15 @@ pub struct Extensions {
     pub simulations: Vec<Simulation>,
     /// Per simulation, the parameters it holds at their defaults and the physics groups it skips.
     pub simulation_overrides: Vec<(Vec<usize>, Vec<usize>)>,
+    /// Sparse per-mesh touch policy overrides (`TOCH` chunk): `(mesh_index, policy)` where policy is
+    /// `0 = PASSTHROUGH`, `1 = INTERACTIVE`, `2 = OCCLUDER`.
+    pub touch_policies: Vec<(usize, u8)>,
+    /// Optional AOT-compiled expression graph & state machine (`GRPH` chunk).
+    pub graph: crate::graph::GraphProgram,
+    /// Optional ArtMesh-as-Collider CCD surfaces (`MCOL` chunk).
+    pub mesh_colliders: Vec<crate::mesh_collider::MeshCollider>,
+    /// Optional embedded dynamic surfaces (video/screen/UI ArtMeshes, `SURF` chunk).
+    pub surfaces: Vec<crate::surface::DynamicSurface>,
 }
 
 /// How a parameter panel groups and shows the parameters; it does not affect evaluation.
@@ -1150,7 +1161,7 @@ impl<'a> Reader<'a> {
     }
 
     /// COLL: the header, then the colliders.
-    fn colliders(&mut self, ext: &mut Extensions) -> Result<()> {
+    fn colliders(&mut self, ext: &mut Extensions, version: u16) -> Result<()> {
         ext.collider_header = Some(self.extension_header()?);
         let n = self.count(45)?;
         for _ in 0..n {
@@ -1162,10 +1173,11 @@ impl<'a> Reader<'a> {
             let a = [self.f32()?, self.f32()?];
             let b = [self.f32()?, self.f32()?];
             let (radius_a, radius_b, friction) = (self.f32()?, self.f32()?, self.f32()?);
+            let mode = if version >= 2 { self.u8()?.min(2) } else { 0 };
             if !(radius_a > 0.0 && radius_b > 0.0) || !(0.0..=1.0).contains(&friction) {
                 return err(format!("Collider {} has an invalid radius or friction", id));
             }
-            ext.colliders.push(Collider { id, capsule, deformer, mesh, vertex_a, vertex_b, a, b, radius_a, radius_b, friction });
+            ext.colliders.push(Collider { id, capsule, deformer, mesh, vertex_a, vertex_b, a, b, radius_a, radius_b, friction, mode });
         }
         Ok(())
     }
@@ -1301,6 +1313,88 @@ impl<'a> Reader<'a> {
                 Ok((id, name, (0..count).map(|_| self.index(self.meshes, "mesh")).collect::<Result<Vec<_>>>()?))
             })
             .collect()
+    }
+
+    fn graph(&mut self) -> Result<crate::graph::GraphProgram> {
+        use crate::graph::{GraphOp, GraphProgram, SmState, SmTransition, StateMachine};
+        let register_count = self.u16()?;
+        let state_slots = self.u16()?;
+        let input_count = self.count(8)?;
+        let mut inputs = Vec::with_capacity(input_count);
+        for _ in 0..input_count {
+            inputs.push((self.str()?, self.f32()?));
+        }
+        let op_count = self.count(1)?;
+        let mut ops = Vec::with_capacity(op_count);
+        for _ in 0..op_count {
+            let code = self.u8()?;
+            let op = match code {
+                0 => GraphOp::Const { dst: self.u16()?, value: self.f32()? },
+                1 => GraphOp::ReadTime { dst: self.u16()? },
+                2 => GraphOp::ReadDt { dst: self.u16()? },
+                3 => GraphOp::ReadInput { slot: self.u16()?, dst: self.u16()? },
+                4 => GraphOp::ReadParam { param: self.u16()?, dst: self.u16()? },
+                5 => GraphOp::ReadState { sm: self.u16()?, state: self.u16()?, dst: self.u16()? },
+                6 => GraphOp::ReadStateTime { sm: self.u16()?, dst: self.u16()? },
+                10 => GraphOp::Add { a: self.u16()?, b: self.u16()?, dst: self.u16()? },
+                11 => GraphOp::Sub { a: self.u16()?, b: self.u16()?, dst: self.u16()? },
+                12 => GraphOp::Mul { a: self.u16()?, b: self.u16()?, dst: self.u16()? },
+                13 => GraphOp::Div { a: self.u16()?, b: self.u16()?, dst: self.u16()? },
+                14 => GraphOp::Neg { a: self.u16()?, dst: self.u16()? },
+                15 => GraphOp::Abs { a: self.u16()?, dst: self.u16()? },
+                16 => GraphOp::Min { a: self.u16()?, b: self.u16()?, dst: self.u16()? },
+                17 => GraphOp::Max { a: self.u16()?, b: self.u16()?, dst: self.u16()? },
+                18 => GraphOp::Clamp { x: self.u16()?, lo: self.u16()?, hi: self.u16()?, dst: self.u16()? },
+                19 => GraphOp::Mix { a: self.u16()?, b: self.u16()?, t: self.u16()?, dst: self.u16()? },
+                20 => GraphOp::Smoothstep { edge0: self.u16()?, edge1: self.u16()?, x: self.u16()?, dst: self.u16()? },
+                21 => GraphOp::Sin { a: self.u16()?, dst: self.u16()? },
+                22 => GraphOp::Cos { a: self.u16()?, dst: self.u16()? },
+                23 => GraphOp::Sqrt { a: self.u16()?, dst: self.u16()? },
+                30 => GraphOp::Lt { a: self.u16()?, b: self.u16()?, dst: self.u16()? },
+                31 => GraphOp::Le { a: self.u16()?, b: self.u16()?, dst: self.u16()? },
+                32 => GraphOp::Gt { a: self.u16()?, b: self.u16()?, dst: self.u16()? },
+                33 => GraphOp::Ge { a: self.u16()?, b: self.u16()?, dst: self.u16()? },
+                34 => GraphOp::And { a: self.u16()?, b: self.u16()?, dst: self.u16()? },
+                35 => GraphOp::Or { a: self.u16()?, b: self.u16()?, dst: self.u16()? },
+                36 => GraphOp::Not { a: self.u16()?, dst: self.u16()? },
+                37 => GraphOp::Select { cond: self.u16()?, t_val: self.u16()?, f_val: self.u16()?, dst: self.u16()? },
+                40 => GraphOp::SmoothDamp { target: self.u16()?, smooth_time: self.u16()?, state_slot: self.u16()?, dst: self.u16()? },
+                41 => GraphOp::Spring { target: self.u16()?, stiffness: self.u16()?, damping: self.u16()?, state_slot: self.u16()?, dst: self.u16()? },
+                50 => GraphOp::WriteParam { param: self.u16()?, src: self.u16()?, weight: self.u16()?, mode: self.u8()? },
+                51 => GraphOp::SetExpression { expr: self.u16()?, active: self.u16()? },
+                _ => return err(format!("Unknown graph opcode {}", code)),
+            };
+            ops.push(op);
+        }
+        let sm_count = self.count(8)?;
+        let mut machines = Vec::with_capacity(sm_count);
+        for _ in 0..sm_count {
+            let id = self.str()?;
+            let initial_state = self.u16()?;
+            let st_count = self.count(16)?;
+            let mut states = Vec::with_capacity(st_count);
+            for _ in 0..st_count {
+                let st_id = self.str()?;
+                let clip = self.i32()?;
+                let layer = self.u8()?;
+                let fade_in = self.f32()?;
+                let on_finish = self.u16()?;
+                let expression = self.i32()?;
+                states.push(SmState { id: st_id, clip, layer, fade_in, on_finish, expression });
+            }
+            let tr_count = self.count(11)?;
+            let mut transitions = Vec::with_capacity(tr_count);
+            for _ in 0..tr_count {
+                let from = self.u16()?;
+                let to = self.u16()?;
+                let cond_reg = self.u16()?;
+                let priority = self.u8()?;
+                let fade_time = self.f32()?;
+                transitions.push(SmTransition { from, to, cond_reg, priority, fade_time });
+            }
+            machines.push(StateMachine { id, initial_state, states, transitions });
+        }
+        Ok(GraphProgram { register_count, state_slots, inputs, ops, machines })
     }
 
     /// POSE: the fade-in time, then per group its parts, each with the parts linked to it.
@@ -1714,6 +1808,7 @@ fn read_chunks(bytes: &[u8], verify_crc: bool) -> Result<Rig> {
         }
     }
     let chunk = |tag: &str| known[CHUNKS.iter().position(|(t, _)| *t == tag).unwrap()].map(|c| &c.data[..]);
+    let chunk_ver = |tag: &str| known[CHUNKS.iter().position(|(t, _)| *t == tag).unwrap()].map(|c| (c.version, &c.data[..]));
     let need = |tag: &str| chunk(tag).ok_or(Error(format!("Missing chunk {}", tag)));
 
     let strings = read_strings(need("STRS")?)?;
@@ -1802,10 +1897,10 @@ fn read_chunks(bytes: &[u8], verify_crc: bool) -> Result<Rig> {
         r.skins(&mut extensions)?;
         r.end("SKIN")?;
     }
-    if let Some(data) = chunk("COLL") {
+    if let Some((ver, data)) = chunk_ver("COLL") {
         let mut r = reader(data);
         r.deformers += extensions.virtual_bones.len();
-        r.colliders(&mut extensions)?;
+        r.colliders(&mut extensions, ver)?;
         r.end("COLL")?;
     }
     if let Some(data) = chunk("SIMS") {
@@ -1824,6 +1919,109 @@ fn read_chunks(bytes: &[u8], verify_crc: bool) -> Result<Rig> {
         let mut r = reader(data);
         hit_areas = r.hit_areas()?;
         r.end("HITA")?;
+    }
+    if let Some(data) = chunk("TOCH") {
+        let mut r = reader(data);
+        let n = r.count(5)?;
+        let mut policies = Vec::with_capacity(n);
+        for _ in 0..n {
+            let m = r.index(meshes.len(), "touch policy mesh")?;
+            let policy = r.u8()?;
+            if policy > 2 {
+                return err(format!("Unknown touch policy {}", policy));
+            }
+            policies.push((m, policy));
+        }
+        r.end("TOCH")?;
+        extensions.touch_policies = policies;
+    }
+    if let Some(data) = chunk("GRPH") {
+        let mut r = reader(data);
+        extensions.graph = r.graph()?;
+        r.end("GRPH")?;
+    }
+    if let Some((ver, data)) = chunk_ver("MCOL") {
+        let mut r = reader(data);
+        let n = r.count(12)?;
+        let mut specs = Vec::with_capacity(n);
+        for _ in 0..n {
+            let mesh_idx = r.index(meshes.len(), "mesh collider")?;
+            let friction = r.f32()?;
+            let margin = r.f32()?;
+            let (mode_code, ext_top, ext_bottom, ext_left, ext_right) = if ver >= 2 {
+                (r.u8()?, r.f32()?, r.f32()?, r.f32()?, r.f32()?)
+            } else {
+                (0u8, 0.0f32, 0.0f32, 0.0f32, 0.0f32)
+            };
+            specs.push((mesh_idx, friction, margin, mode_code, ext_top, ext_bottom, ext_left, ext_right));
+        }
+        r.end("MCOL")?;
+        // Build boundary edges once the Rig's meshes are assembled below.
+        for (mesh_idx, friction, margin, mode_code, ext_top, ext_bottom, ext_left, ext_right) in specs {
+            if let Some(g) = meshes.get(mesh_idx).and_then(|m| m.geometry.as_ref()) {
+                let mode = match mode_code {
+                    1 => crate::mesh_collider::MeshColliderMode::SideEnvelope,
+                    2 => crate::mesh_collider::MeshColliderMode::OneWayFloor,
+                    _ => crate::mesh_collider::MeshColliderMode::Exclude,
+                };
+                let mut tmp = crate::mesh_collider::MeshCollider {
+                    mesh: mesh_idx,
+                    friction: friction.clamp(0.0, 1.0),
+                    margin: margin.max(0.0),
+                    mode,
+                    sim_mask: u32::MAX,
+                    extend_top: ext_top.max(0.0),
+                    extend_bottom: ext_bottom.max(0.0),
+                    extend_left: ext_left.max(0.0),
+                    extend_right: ext_right.max(0.0),
+                    boundary_edges: Vec::new(),
+                };
+                // Extract boundary edges directly from mesh geometry.
+                let mut area2 = 0.0f64;
+                let mut edge_counts: std::collections::HashMap<(u32, u32), (u32, u32, u32)> =
+                    std::collections::HashMap::with_capacity(g.indices.len());
+                for tri in g.indices.chunks_exact(3) {
+                    let (i0, i1, i2) = (tri[0], tri[1], tri[2]);
+                    let p = |i: u32| -> (f64, f64) {
+                        let idx = i as usize * 2;
+                        if idx + 1 < g.positions.len() { (g.positions[idx] as f64, -(g.positions[idx + 1] as f64)) } else { (0.0, 0.0) }
+                    };
+                    let (a, b, c) = (p(i0), p(i1), p(i2));
+                    area2 += (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
+                    for (u, v) in [(i0, i1), (i1, i2), (i2, i0)] {
+                        let key = if u < v { (u, v) } else { (v, u) };
+                        edge_counts.entry(key).and_modify(|e| e.2 += 1).or_insert((u, v, 1));
+                    }
+                }
+                let flip = area2 < 0.0;
+                for (_, (u, v, count)) in edge_counts {
+                    if count == 1 {
+                        tmp.boundary_edges.push(if flip { (v, u) } else { (u, v) });
+                    }
+                }
+                if !tmp.boundary_edges.is_empty() {
+                    extensions.mesh_colliders.push(tmp);
+                }
+            }
+        }
+    }
+    if let Some(data) = chunk("SURF") {
+        let mut r = reader(data);
+        let n = r.count(40)?;
+        let mut surfaces = Vec::with_capacity(n);
+        for _ in 0..n {
+            let id = r.str()?;
+            let mesh = r.index(meshes.len(), "surface mesh")?;
+            let corners_uv = [
+                [r.f32()?, r.f32()?],
+                [r.f32()?, r.f32()?],
+                [r.f32()?, r.f32()?],
+                [r.f32()?, r.f32()?],
+            ];
+            surfaces.push(crate::surface::DynamicSurface { id, mesh, corners_uv });
+        }
+        r.end("SURF")?;
+        extensions.surfaces = surfaces;
     }
     let mut user_data = vec![];
     if let Some(data) = chunk("UDAT") {

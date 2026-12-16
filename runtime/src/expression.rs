@@ -110,6 +110,34 @@ impl ExpressionPlayer {
         self.entries.iter().filter(|e| e.fading.is_none()).map(|e| e.index)
     }
 
+    /// True when any active or still-weighted expression explicitly closes or holds an `EyeBlink` parameter
+    /// (preventing procedural auto-blink from fighting closed-eye / happy-squint expressions).
+    pub fn inhibits_eye_blink(&self, rig: &Rig, blink_params: &[usize]) -> bool {
+        if blink_params.is_empty() || self.entries.is_empty() {
+            return false;
+        }
+        for e in &self.entries {
+            if Self::weight(rig, e) <= 0.05 {
+                continue;
+            }
+            let expr = &rig.expressions[e.index];
+            for &(p, blend, v) in &expr.parameters {
+                if !blink_params.contains(&p) {
+                    continue;
+                }
+                let closes = match blend {
+                    Blend::Overwrite => v < 0.75,
+                    Blend::Multiply => v < 0.75,
+                    Blend::Add => v < -0.25,
+                };
+                if closes {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     /// The newest expression playing.
     pub fn playing(&self) -> Option<usize> {
         self.active().last()

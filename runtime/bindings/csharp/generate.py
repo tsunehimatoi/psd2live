@@ -7,7 +7,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 HEADER = os.path.join(HERE, '..', '..', 'include', 'p2l_runtime.h')
 
 # Pointer parameters that carry several values (or text to pass in) rather than one result.
-ARRAYS = {'out', 'samples', 'transform', 'multiply', 'screen', 'rgba', 'bytes', 'error', 'id', 'role'}
+ARRAYS = {'out', 'out_mat3', 'samples', 'transform', 'multiply', 'screen', 'rgba', 'bytes', 'error', 'id', 'role'}
 
 
 KEYWORDS = {'out', 'in', 'ref', 'params', 'base', 'object', 'string', 'event', 'fixed', 'lock', 'operator', 'checked'}
@@ -33,7 +33,7 @@ def parameter_of(declaration, name):
         return ('byte[] ' if name != 'pointer' else 'IntPtr ') + name
     if kind == 'char*':
         return 'byte[] ' + name
-    scalar = {'uint32_t': 'uint', 'int32_t': 'int', 'float': 'float', 'size_t': 'UIntPtr', 'bool': 'bool'}
+    scalar = {'uint64_t': 'ulong', 'uint32_t': 'uint', 'int32_t': 'int', 'float': 'float', 'size_t': 'UIntPtr', 'bool': 'bool'}
     if kind.endswith('*'):
         base = scalar[kind[:-1]]
         if name in ARRAYS:

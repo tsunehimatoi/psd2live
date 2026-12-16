@@ -14,13 +14,18 @@ pub mod cubism;
 pub mod eval;
 pub mod expression;
 pub mod ffi;
+pub mod gl_shader;
+pub mod graph;
+pub mod hit;
 pub mod host;
+pub mod mesh_collider;
 pub mod physics;
 pub mod png;
 pub mod pose;
 pub mod render;
 pub mod rig;
 pub mod sim;
+pub mod surface;
 pub mod warp;
 
 pub use eval::{render_order, Evaluator, Pose, Transform};

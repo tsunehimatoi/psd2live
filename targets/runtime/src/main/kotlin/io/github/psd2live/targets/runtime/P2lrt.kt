@@ -216,7 +216,9 @@ public object P2lrt {
 				for ((i, c) in extended) clipExtras(i, c)
 			}
 			if (ir.parameterRoles.isNotEmpty()) chunks += chunk("ROLE") { roles() }
-			if (options.advanced) advanced().forEach { chunks += chunk(it.first, required = false) { it.second() } }
+			if (options.advanced) advanced().forEach { (tag, version, body) ->
+				chunks += chunk(tag, required = false) { body() }.let { Chunk(it.tag, it.required, it.data, it.compressible, version) }
+			}
 			// What a host builds interaction on: expressions, hit areas and the meshes' user data.
 			val expressions = ir.advanced.expressions.map { e -> e to e.parameters.filter { it.parameter in parameterIndex } }.filter { it.second.isNotEmpty() }
 			if (expressions.isNotEmpty()) chunks += chunk("EXPR", required = false) {
@@ -231,6 +233,115 @@ public object P2lrt {
 			if (hitAreas.isNotEmpty()) chunks += chunk("HITA", required = false) {
 				out.u32(hitAreas.size)
 				for ((h, meshes) in hitAreas) { out.str(h.id); name(h.name); out.u32(meshes.size); meshes.forEach { out.u32(mesh(it)) } }
+			}
+			val meshColliders = ir.advanced.meshColliders.filter { it.mesh in meshIndex }
+			if (meshColliders.isNotEmpty()) {
+				val mcolV2 = meshColliders.any { it.mode != 0 || it.extendTop != 0f || it.extendBottom != 0f || it.extendLeft != 0f || it.extendRight != 0f }
+				chunks += chunk("MCOL", required = false) {
+					out.u32(meshColliders.size)
+					for (mc in meshColliders) {
+						out.u32(mesh(mc.mesh)); out.f32(mc.friction); out.f32(mc.margin)
+						if (mcolV2) {
+							out.u8(mc.mode.coerceIn(0, 2))
+							out.f32(mc.extendTop); out.f32(mc.extendBottom); out.f32(mc.extendLeft); out.f32(mc.extendRight)
+						}
+					}
+				}.let { Chunk(it.tag, it.required, it.data, it.compressible, if (mcolV2) 2 else 1) }
+			}
+			val surfaces = ir.advanced.dynamicSurfaces.filter { it.mesh in meshIndex }
+			if (surfaces.isNotEmpty()) chunks += chunk("SURF", required = false) {
+				out.u32(surfaces.size)
+				for (s in surfaces) {
+					out.str(s.id); out.u32(mesh(s.mesh))
+					out.f32(s.tlU); out.f32(s.tlV); out.f32(s.trU); out.f32(s.trV)
+					out.f32(s.brU); out.f32(s.brV); out.f32(s.blU); out.f32(s.blV)
+				}
+			}
+			val touchPolicies = ir.advanced.touchPolicies.entries.filter { it.key in meshIndex && it.value in 0..2 }
+			if (touchPolicies.isNotEmpty()) chunks += chunk("TOCH", required = false) {
+				out.u32(touchPolicies.size)
+				for ((meshId, policy) in touchPolicies) { out.u32(mesh(meshId)); out.u8(policy) }
+			}
+			val logicGraph = ir.advanced.logicGraph
+			if (logicGraph != null && !logicGraph.isEmpty) {
+				val clipIndex = ir.clips.withIndex().associate { it.value.id to it.index }
+				val exprIndex = expressions.withIndex().associate { it.value.first.id to it.index }
+				val validOps = logicGraph.ops.filter { op ->
+					when (op) {
+						is GraphOpIR.ReadParam -> op.param in parameterIndex
+						is GraphOpIR.WriteParam -> op.param in parameterIndex
+						is GraphOpIR.SetExpression -> op.expression in exprIndex
+						else -> true
+					}
+				}
+				chunks += chunk("GRPH", required = false) {
+					out.u16(logicGraph.registerCount)
+					out.u16(logicGraph.stateSlots)
+					out.u32(logicGraph.inputs.size)
+					for (inp in logicGraph.inputs) { out.str(inp.name); out.f32(inp.defaultValue) }
+					out.u32(validOps.size)
+					for (op in validOps) {
+						when (op) {
+							is GraphOpIR.Const -> { out.u8(0); out.u16(op.dst); out.f32(op.value) }
+							is GraphOpIR.ReadTime -> { out.u8(1); out.u16(op.dst) }
+							is GraphOpIR.ReadDt -> { out.u8(2); out.u16(op.dst) }
+							is GraphOpIR.ReadInput -> { out.u8(3); out.u16(op.slot); out.u16(op.dst) }
+							is GraphOpIR.ReadParam -> { out.u8(4); out.u16(parameter(op.param)); out.u16(op.dst) }
+							is GraphOpIR.ReadState -> { out.u8(5); out.u16(op.sm); out.u16(op.state); out.u16(op.dst) }
+							is GraphOpIR.ReadStateTime -> { out.u8(6); out.u16(op.sm); out.u16(op.dst) }
+							is GraphOpIR.Add -> { out.u8(10); out.u16(op.a); out.u16(op.b); out.u16(op.dst) }
+							is GraphOpIR.Sub -> { out.u8(11); out.u16(op.a); out.u16(op.b); out.u16(op.dst) }
+							is GraphOpIR.Mul -> { out.u8(12); out.u16(op.a); out.u16(op.b); out.u16(op.dst) }
+							is GraphOpIR.Div -> { out.u8(13); out.u16(op.a); out.u16(op.b); out.u16(op.dst) }
+							is GraphOpIR.Neg -> { out.u8(14); out.u16(op.a); out.u16(op.dst) }
+							is GraphOpIR.Abs -> { out.u8(15); out.u16(op.a); out.u16(op.dst) }
+							is GraphOpIR.Min -> { out.u8(16); out.u16(op.a); out.u16(op.b); out.u16(op.dst) }
+							is GraphOpIR.Max -> { out.u8(17); out.u16(op.a); out.u16(op.b); out.u16(op.dst) }
+							is GraphOpIR.Clamp -> { out.u8(18); out.u16(op.x); out.u16(op.lo); out.u16(op.hi); out.u16(op.dst) }
+							is GraphOpIR.Mix -> { out.u8(19); out.u16(op.a); out.u16(op.b); out.u16(op.t); out.u16(op.dst) }
+							is GraphOpIR.Smoothstep -> { out.u8(20); out.u16(op.edge0); out.u16(op.edge1); out.u16(op.x); out.u16(op.dst) }
+							is GraphOpIR.Sin -> { out.u8(21); out.u16(op.a); out.u16(op.dst) }
+							is GraphOpIR.Cos -> { out.u8(22); out.u16(op.a); out.u16(op.dst) }
+							is GraphOpIR.Sqrt -> { out.u8(23); out.u16(op.a); out.u16(op.dst) }
+							is GraphOpIR.Lt -> { out.u8(30); out.u16(op.a); out.u16(op.b); out.u16(op.dst) }
+							is GraphOpIR.Le -> { out.u8(31); out.u16(op.a); out.u16(op.b); out.u16(op.dst) }
+							is GraphOpIR.Gt -> { out.u8(32); out.u16(op.a); out.u16(op.b); out.u16(op.dst) }
+							is GraphOpIR.Ge -> { out.u8(33); out.u16(op.a); out.u16(op.b); out.u16(op.dst) }
+							is GraphOpIR.And -> { out.u8(34); out.u16(op.a); out.u16(op.b); out.u16(op.dst) }
+							is GraphOpIR.Or -> { out.u8(35); out.u16(op.a); out.u16(op.b); out.u16(op.dst) }
+							is GraphOpIR.Not -> { out.u8(36); out.u16(op.a); out.u16(op.dst) }
+							is GraphOpIR.Select -> { out.u8(37); out.u16(op.cond); out.u16(op.tVal); out.u16(op.fVal); out.u16(op.dst) }
+							is GraphOpIR.SmoothDamp -> { out.u8(40); out.u16(op.target); out.u16(op.smoothTime); out.u16(op.stateSlot); out.u16(op.dst) }
+							is GraphOpIR.Spring -> { out.u8(41); out.u16(op.target); out.u16(op.stiffness); out.u16(op.damping); out.u16(op.stateSlot); out.u16(op.dst) }
+							is GraphOpIR.WriteParam -> { out.u8(50); out.u16(parameter(op.param)); out.u16(op.src); out.u16(op.weight); out.u8(op.mode.code) }
+							is GraphOpIR.SetExpression -> { out.u8(51); out.u16(exprIndex.getValue(op.expression)); out.u16(op.active) }
+						}
+					}
+					out.u32(logicGraph.machines.size)
+					for (sm in logicGraph.machines) {
+						val stateIdx = sm.states.withIndex().associate { it.value.id to it.index }
+						out.str(sm.id)
+						out.u16(stateIdx[sm.initialState] ?: 0)
+						out.u32(sm.states.size)
+						for (st in sm.states) {
+							out.str(st.id)
+							out.i32(st.clip?.let { clipIndex[it] } ?: -1)
+							out.u8(st.layer.coerceIn(0, 15))
+							out.f32(st.fadeIn)
+							out.u16(st.onFinish?.let { stateIdx[it] } ?: 0xFFFF)
+							out.i32(st.expression?.let { exprIndex[it] } ?: -1)
+						}
+						val validTr = sm.transitions.filter { (it.from == null || it.from in stateIdx) && it.to in stateIdx }
+						out.u32(validTr.size)
+						for (tr in validTr) {
+							out.u16(tr.from?.let { stateIdx[it] } ?: 0xFFFF)
+							out.u16(stateIdx.getValue(tr.to))
+							out.u16(tr.condReg)
+							out.u8(tr.priority.coerceIn(0, 255))
+							out.f32(tr.fadeTime)
+						}
+					}
+				}
 			}
 			// Pose groups of parts the file has; a group left with one part has nothing to switch.
 			val poseGroups = ir.advanced.pose?.groups.orEmpty().map { g -> g.filter { it.part in partIndex } }.filter { it.size > 1 }
@@ -264,8 +375,8 @@ public object P2lrt {
 			return container(chunks, options)
 		}
 
-		/** The advanced chunks the rig offers, each a tag and its body: BONE (bones and arcs), SKIN, COLL, SIMS. */
-		private fun advanced(): List<Pair<String, () -> Unit>> {
+		/** The advanced chunks the rig offers, each a `(tag, version, body)` triple: BONE, SKIN, COLL, SIMS. */
+		private fun advanced(): List<Triple<String, Int, () -> Unit>> {
 			val arcs = AdvancedData.arcs(ir)
 			val skins = AdvancedData.skins(ir)
 			val bones = (skins.flatMap { it.bones } + arcs.map { it.deformer }).distinct()
@@ -288,14 +399,14 @@ public object P2lrt {
 			val colliderIndex = colliders.withIndex().associate { it.value.id to it.index }
 			val groupIndex = ir.physics.groups.withIndex().associate { it.value.id to it.index }
 			return buildList {
-				if (bones.isNotEmpty()) add("BONE" to {
+				if (bones.isNotEmpty()) add(Triple("BONE", 1) {
 					extensionHeader(EXACT_LINKS, H2 or H3, arcs.map { bone(it.deformer) })
 					out.u32(virtual.size); virtual.forEach { deformer(it, bone(it.parent)) }
 					out.u32(bones.size); bones.forEach { out.u32(bone(it)); out.str(it) }
 					out.u32(arcs.size)
 					for (a in arcs) { out.u32(bone(a.deformer)); out.u32(parameter(a.parameter)); out.f32(a.centerX); out.f32(a.centerY) }
 				})
-				if (skins.isNotEmpty()) add("SKIN" to {
+				if (skins.isNotEmpty()) add(Triple("SKIN", 1) {
 					extensionHeader(SKIN, H4)
 					out.u32(skins.size)
 					for (s in skins) {
@@ -307,16 +418,20 @@ public object P2lrt {
                         out.floats(s.weights?.amount ?: Floats.Empty)
 					}
 				})
-				if (colliders.isNotEmpty()) add("COLL" to {
-					extensionHeader(COLLISION, H6)
-					out.u32(colliders.size)
-					for (c in colliders) {
-						out.str(c.id); out.bool(c.capsule); out.i32(c.deformer?.let(::bone) ?: -1); out.i32(c.mesh?.let(::mesh) ?: -1)
-						out.u32(c.vertexA); out.u32(c.vertexB)
-						out.f32(c.ax); out.f32(c.ay); out.f32(c.bx); out.f32(c.by); out.f32(c.radiusA); out.f32(c.radiusB); out.f32(c.friction)
-					}
-				})
-				if (sims.isNotEmpty()) add("SIMS" to {
+				if (colliders.isNotEmpty()) {
+					val collV2 = colliders.any { it.mode != 0 }
+					add(Triple("COLL", if (collV2) 2 else 1) {
+						extensionHeader(COLLISION, H6)
+						out.u32(colliders.size)
+						for (c in colliders) {
+							out.str(c.id); out.bool(c.capsule); out.i32(c.deformer?.let(::bone) ?: -1); out.i32(c.mesh?.let(::mesh) ?: -1)
+							out.u32(c.vertexA); out.u32(c.vertexB)
+							out.f32(c.ax); out.f32(c.ay); out.f32(c.bx); out.f32(c.by); out.f32(c.radiusA); out.f32(c.radiusB); out.f32(c.friction)
+							if (collV2) out.u8(c.mode.coerceIn(0, 2))
+						}
+					})
+				}
+				if (sims.isNotEmpty()) add(Triple("SIMS", 1) {
 					val parameters = sims.flatMap { it.parameters }.filter { it in parameterIndex }.distinct()
 					val groups = sims.flatMap { it.physicsGroups }.mapNotNull(groupIndex::get).distinct()
 					extensionHeader(SIM, H1 or H4 or H6, parameters = parameters.map(::parameter), groups = groups)

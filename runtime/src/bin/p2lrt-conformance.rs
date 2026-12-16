@@ -358,7 +358,7 @@ fn compare_sim(dir: &Path) -> Result<(f32, String), String> {
         let colliders = word();
         state.colliders = (0..colliders).map(|_| {
             let v: Vec<f32> = (0..7).map(|_| f(word())).collect();
-            PlacedCollider { a: [v[0], v[1]], b: [v[2], v[3]], radius_a: v[4], radius_b: v[5], friction: v[6] }
+            PlacedCollider { a: [v[0], v[1]], b: [v[2], v[3]], radius_a: v[4], radius_b: v[5], friction: v[6], mode: 0 }
         }).collect();
         let wind = sim.wind;
         Solver { sim: &sim, state: &mut state, wind }.step(dt);
