@@ -23,4 +23,4 @@
 - [ ] **Module & license boundaries**: MIT modules do not depend on GPL modules; `application` does not depend on `ui`/Compose (`LayerDependencyTest`)
 - [ ] **Replayable & deterministic**: New edits serialize into `RigEditOverlay` / `authoringJournal`; no random UUIDs in model/export IDs
 - [ ] **4-language parity**: Updated `zh`, `en`, `ja`, `ko` for any new UI strings (`Messages*.properties`), in-app manual (`manual/`), or formal docs (`docs/`)
-- [ ] **No proprietary or local files**: No Cubism SDK binaries or private local files committed
+- [ ] **No proprietary or local files**: No third-party proprietary binaries or private local files committed

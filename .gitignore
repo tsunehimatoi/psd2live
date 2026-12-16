@@ -14,11 +14,14 @@ native/**/CMakeCache.txt
 # The project does NOT distribute official proprietary Live2D SDK files.
 src/main/resources/cubism/
 cubism/
-# The Cubism export module is our own code, not the SDK.
+# Our own clean-room source modules are tracked, never proprietary SDK archives or binaries.
 !/targets/cubism/
 !/targets/cubism/src/**/
+!/runtime/src/cubism/
+!/runtime/src/cubism/**
 *CubismSdk*
 CubismSdk*/
+!src/**/*.kt
 *.dll
 *.so
 *.dylib
@@ -54,3 +57,6 @@ examples/star_lan/webp-output/
 
 # Agent paste dumps
 /pastes/
+
+# User-installed Live2D Cubism SDK for local p2lrt compilation/testing (never redistributed)
+runtime/.cubism-sdk/

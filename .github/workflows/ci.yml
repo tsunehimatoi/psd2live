@@ -1,5 +1,3 @@
-# Public CI — no Cubism SDK download or packaging.
-# Does not set PSD2LIVE_INCLUDE_CUBISM / -Ppsd2live.includeCubism.
 name: CI
 
 on:

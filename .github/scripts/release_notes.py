@@ -164,8 +164,8 @@ def downloads(tag, repo, assets):
 		notes.append(("EXE / MSI 覆盖安装到原目录。", "EXE / MSI install over the existing folder."))
 	if any(is_arm64(a[0]) for a in win + linux):
 		# Until the arm64 packages have been tried on real hardware.
-		notes.append(("ARM64 包未经实机测试，Windows ARM64 无 Cubism 预览和 ffmpeg 版本；问题请提交 Issue。",
-		              "ARM64 packages are untested on real hardware; Windows ARM64 has no Cubism preview or ffmpeg build. Please report problems as issues."))
+		notes.append(("ARM64 包未经实机测试，Windows ARM64 无内置 ffmpeg 版本；问题请提交 Issue。",
+		              "ARM64 packages are untested on real hardware; Windows ARM64 has no bundled-ffmpeg build. Please report problems as issues."))
 	linux_desktop_tarballs = [a for a in linux if kind(a[0]) == "tarball" and not is_headless(a[0])]
 	linux_debs = [a for a in linux if kind(a[0]) == "deb"]
 	if linux_desktop_tarballs:

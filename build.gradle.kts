@@ -24,15 +24,13 @@ plugins {
 group = "io.github.psd2live"
 version = "3.14.1"
 
-// Cubism proprietary binaries under src/main/resources/cubism/ are opt-in only.
-// Default jars/distributions must NOT embed them. Enable with:
-//   -Ppsd2live.includeCubism=true
-// or env PSD2LIVE_INCLUDE_CUBISM=true
-val includeCubism: Boolean =
-	(findProperty("psd2live.includeCubism")?.toString()?.equals("true", ignoreCase = true) == true) ||
-		(System.getenv("PSD2LIVE_INCLUDE_CUBISM")?.equals("true", ignoreCase = true) == true)
+// Optional .p2lrt-only Rust runtime build (omits the moc3/Cubism host layer completely):
+//   -Ppsd2live.p2lrtOnly=true  or  PSD2LIVE_P2LRT_ONLY=true
+val p2lrtOnly: Boolean =
+	(findProperty("psd2live.p2lrtOnly")?.toString()?.equals("true", ignoreCase = true) == true) ||
+		(System.getenv("PSD2LIVE_P2LRT_ONLY")?.equals("true", ignoreCase = true) == true)
 
-// An ffmpeg shipped with the app for video and animated image export, opt-in like Cubism: the directory
+// An ffmpeg shipped with the app for video and animated image export, opt-in: the directory
 // (ffmpeg executable plus its license) is copied to the app's resources/ffmpeg/. Enable with:
 //   -Ppsd2live.ffmpegDir=<dir>
 // or env PSD2LIVE_FFMPEG_DIR=<dir>
@@ -380,7 +378,7 @@ val pluginBuildTest = tasks.register<Test>("pluginBuildTest") {
 }
 tasks.check { dependsOn(pluginBuildTest) }
 
-// Keep Cubism out of classpath resources unless explicitly opted in.
+// Never embed proprietary Cubism binaries in classpath resources.
 tasks.processResources {
     dependsOn(":algorithms:binding:pluginPackages")
     val bindingPackagesDir = project(":algorithms:binding").layout.buildDirectory.dir("plugin-packages")
@@ -424,9 +422,7 @@ tasks.processResources {
         bundle.resolve("index.txt").writeText(packageNames.joinToString("\n", postfix = "\n"), Charsets.UTF_8)
     }
 
-	if (!includeCubism) {
-		exclude("cubism/**")
-	}
+	exclude("cubism/**")
 	// The app reads its own version from here (AppVersion), so the about page cannot disagree with the build.
 	val appVersion = project.version.toString()
 	inputs.property("appVersion", appVersion)
@@ -434,9 +430,7 @@ tasks.processResources {
 }
 
 tasks.named<Jar>("jar") {
-	if (!includeCubism) {
-		exclude("cubism/**")
-	}
+	exclude("cubism/**")
 }
 
 // The Rust runtime (runtime/), built when cargo is available: exports bake through it and packages ship
@@ -480,7 +474,12 @@ val buildRuntime = tasks.register<Exec>("buildRuntime") {
 		true
 	}
 	workingDir = runtimeDir
-	commandLine("cargo", "build", "--release", "--lib")
+	inputs.property("p2lrtOnly", p2lrtOnly)
+	if (p2lrtOnly) {
+		commandLine("cargo", "build", "--release", "--lib", "--no-default-features", "--features", "p2lrt-only")
+	} else {
+		commandLine("cargo", "build", "--release", "--lib")
+	}
 	if (hostOs == "macos") {
 		val macosDeploymentTarget = System.getenv("MACOSX_DEPLOYMENT_TARGET")?.takeIf { it.isNotBlank() } ?: "13.0"
 		inputs.property("macosDeploymentTarget", macosDeploymentTarget)
@@ -495,6 +494,7 @@ val buildRuntime = tasks.register<Exec>("buildRuntime") {
 		environment("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "16")
 	}
 	inputs.dir("runtime/src")
+	inputs.files(fileTree("runtime") { include("build.rs") })
 	inputs.file("runtime/Cargo.toml")
 	inputs.file("runtime/Cargo.lock")
 	outputs.file(runtimeLibrary)
@@ -508,7 +508,7 @@ val buildRuntime = tasks.register<Exec>("buildRuntime") {
 val runtimeStamp = file("runtime/target/release/p2l_runtime.source-hash")
 fun runtimeSourceHash(): String {
 	val root = file("runtime")
-	val files = (fileTree(root.resolve("src")).files + root.resolve("Cargo.toml") + root.resolve("Cargo.lock"))
+	val files = (fileTree(root.resolve("src")).files + listOfNotNull(root.resolve("build.rs").takeIf { it.isFile }) + root.resolve("Cargo.toml") + root.resolve("Cargo.lock"))
 		.sortedBy { it.relativeTo(root).invariantSeparatorsPath }
 	val digest = MessageDigest.getInstance("SHA-256")
 	for (file in files) {
@@ -536,7 +536,7 @@ val fetchPrebuiltRuntime = tasks.register("fetchPrebuiltRuntime") {
 	val libFile = runtimeLibrary
 	val stampFile = runtimeStamp
 	onlyIf {
-		if (prebuiltOptOut || os != "linux") return@onlyIf false
+		if (prebuiltOptOut || p2lrtOnly || os != "linux") return@onlyIf false
 		val cargoOk = runCatching { ProcessBuilder("cargo", "--version").start().waitFor() == 0 }.getOrDefault(false)
 		if (!cargoOk) return@onlyIf true
 		val have = runCatching {
@@ -556,7 +556,7 @@ val fetchPrebuiltRuntime = tasks.register("fetchPrebuiltRuntime") {
 	}
 	doLast {
 		val srcDir = runtimeDir.resolve("src")
-		val files = (srcDir.walkTopDown().filter { it.isFile }.toList() + runtimeDir.resolve("Cargo.toml") + runtimeDir.resolve("Cargo.lock"))
+		val files = (srcDir.walkTopDown().filter { it.isFile }.toList() + listOfNotNull(runtimeDir.resolve("build.rs").takeIf { it.isFile }) + runtimeDir.resolve("Cargo.toml") + runtimeDir.resolve("Cargo.lock"))
 			.sortedBy { it.relativeTo(runtimeDir).invariantSeparatorsPath }
 		val digest = MessageDigest.getInstance("SHA-256")
 		for (file in files) {

@@ -1,5 +1,5 @@
 name: Package macOS
-description: Build and verify a public DMG with its bundled runtime and no Cubism SDK.
+description: Build and verify a macOS DMG with its bundled runtime.
 inputs:
   architecture:
     description: Expected build architecture (arm64 or x86_64).
