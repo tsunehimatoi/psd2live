@@ -1,4 +1,5 @@
-// PSD2Live web player: plays a .p2lrt rig with the PSD2Live runtime (WebAssembly) on a WebGL canvas.
+// PSD2Live web player: plays a .p2lrt rig (or a Cubism .moc3 / .zip bundle when official
+// live2dcubismcore.min.js is loaded on the page) with the PSD2Live runtime (WebAssembly) on a WebGL canvas.
 // MIT License.
 //
 //   import { P2LPlayer } from "./p2l.js";
@@ -218,17 +219,35 @@ export class P2LPlayer {
   constructor(canvas, runtime, bytes) {
     this.canvas = canvas;
     this.rt = runtime;
+    this.wasmCubism = null;
     const at = runtime.p2l_alloc(bytes.length);
     new Uint8Array(runtime.memory.buffer, at, bytes.length).set(bytes);
+    let pendingCubism = null;
+    if (typeof runtime.p2l_wasm_extract_moc3 === "function") {
+      const lenPtr = runtime.p2l_alloc(4);
+      const mocPtr = runtime.p2l_wasm_extract_moc3(at, bytes.length, lenPtr);
+      const mocLen = new Uint32Array(runtime.memory.buffer, lenPtr, 1)[0];
+      runtime.p2l_dealloc(lenPtr, 4);
+      if (mocPtr && mocLen > 0) {
+        const mocSlice = new Uint8Array(runtime.memory.buffer, mocPtr, mocLen).slice();
+        runtime.p2l_dealloc(mocPtr, mocLen);
+        pendingCubism = P2LPlayer.#prepareWasmCubism(runtime, mocSlice);
+      }
+    }
     const error = runtime.p2l_alloc(512);
     this.rig = runtime.p2l_rig_load(at, bytes.length, error, 512);
     runtime.p2l_dealloc(at, bytes.length);
     if (!this.rig) {
+      if (pendingCubism) pendingCubism.release();
       const message = this.string(error);
       runtime.p2l_dealloc(error, 512);
       throw new Error("The rig could not be loaded: " + message);
     }
     runtime.p2l_dealloc(error, 512);
+    if (pendingCubism && typeof runtime.p2l_wasm_last_instance === "function") {
+      pendingCubism.bindInstance(runtime.p2l_wasm_last_instance());
+      this.wasmCubism = pendingCubism;
+    }
     runtime.p2l_behaviors(this.rig, BLINK | BREATH | LOOK);
 
     const width = runtime.p2l_alloc(8);
@@ -409,6 +428,10 @@ export class P2LPlayer {
     this.rt.p2l_dealloc(this.colors, 28);
     this.rt.p2l_rig_free(this.rig);
     this.rig = 0;
+    if (this.wasmCubism) {
+      this.wasmCubism.release();
+      this.wasmCubism = null;
+    }
   }
 
   string(pointer) {
@@ -645,7 +668,206 @@ export class P2LPlayer {
   }
 
   update(dt) {
-    this.rt.p2l_update(this.rig, dt);
+    if (!this.wasmCubism) {
+      this.rt.p2l_update(this.rig, dt);
+      return;
+    }
+    // Run motions, expressions, procedural behaviors, poses and pendulum physics in Rust WASM,
+    // then step Live2DCubismCore in JS and commit deformed drawables into the rig pose.
+    this.rt.p2l_update_stages(this.rig, dt, 0x3f);
+    this.wasmCubism.syncStep(this.rig);
+    this.rt.p2l_evaluate(this.rig);
+  }
+
+  static #prepareWasmCubism(rt, mocBytes) {
+    const Core = globalThis.Live2DCubismCore;
+    if (!Core || !Core.Moc || !Core.Model) {
+      throw new Error(
+        "Live2DCubismCore is not loaded on this page. To load .moc3 or .zip Cubism bundles in the browser, include your own official live2dcubismcore.min.js before creating P2LPlayer."
+      );
+    }
+    const mocBuf = mocBytes.buffer.slice(mocBytes.byteOffset, mocBytes.byteOffset + mocBytes.byteLength);
+    const moc = Core.Moc.fromArrayBuffer(mocBuf);
+    if (!moc) throw new Error("Live2DCubismCore.Moc.fromArrayBuffer rejected .moc3 payload");
+    const model = Core.Model.fromMoc(moc);
+    if (!model) {
+      if (typeof moc._release === "function") moc._release();
+      throw new Error("Live2DCubismCore.Model.fromMoc failed");
+    }
+    model.update();
+
+    const enc = new TextEncoder();
+    const chunks = [];
+    let totalBytes = 0;
+    const pushBytes = (u8) => { chunks.push(u8); totalBytes += u8.byteLength; };
+    const pushU8 = (v) => pushBytes(Uint8Array.of(v & 0xff));
+    const pushU16 = (v) => { const b = new Uint8Array(2); new DataView(b.buffer).setUint16(0, v, true); pushBytes(b); };
+    const pushI32 = (v) => { const b = new Uint8Array(4); new DataView(b.buffer).setInt32(0, v | 0, true); pushBytes(b); };
+    const pushU32 = (v) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, v >>> 0, true); pushBytes(b); };
+    const pushF32 = (v) => { const b = new Uint8Array(4); new DataView(b.buffer).setFloat32(0, v, true); pushBytes(b); };
+    const pushStr = (s) => { const b = enc.encode(s || ""); pushU32(b.byteLength); pushBytes(b); };
+
+    const ci = model.canvasinfo || {};
+    const ppu = ci.PixelsPerUnit > 0 ? ci.PixelsPerUnit : 1.0;
+    pushF32(ci.CanvasWidth || ppu * 2);
+    pushF32(ci.CanvasHeight || ppu * 2);
+    pushF32(ci.CanvasOriginX || 0);
+    pushF32(ci.CanvasOriginY || 0);
+    pushF32(ppu);
+
+    const params = model.parameters;
+    const nParams = params ? params.count : 0;
+    pushU32(nParams);
+    for (let i = 0; i < nParams; i++) {
+      pushStr(params.ids[i]);
+      pushI32(params.types ? params.types[i] : 0);
+      pushF32(params.minimumValues[i]);
+      pushF32(params.maximumValues[i]);
+      pushF32(params.defaultValues[i]);
+      pushI32(params.repeats ? params.repeats[i] : 0);
+    }
+
+    const parts = model.parts;
+    const nParts = parts ? parts.count : 0;
+    const defaultPartOpacities = new Float32Array(nParts);
+    pushU32(nParts);
+    for (let i = 0; i < nParts; i++) {
+      const op = parts.opacities ? parts.opacities[i] : 1.0;
+      defaultPartOpacities[i] = op;
+      pushStr(parts.ids[i]);
+      pushF32(op);
+      pushI32(parts.parentPartIndices ? parts.parentPartIndices[i] : -1);
+      pushI32(parts.offscreenIndices ? parts.offscreenIndices[i] : -1);
+    }
+
+    const draw = model.drawables;
+    const nDraw = draw ? draw.count : 0;
+    pushU32(nDraw);
+    for (let m = 0; m < nDraw; m++) {
+      pushStr(draw.ids[m]);
+      pushU8(draw.constantFlags[m]);
+      pushU8(draw.dynamicFlags[m]);
+      pushI32(draw.textureIndices[m]);
+      pushI32(draw.drawOrders[m]);
+      pushF32(draw.opacities[m]);
+      pushI32(draw.parentPartIndices ? draw.parentPartIndices[m] : -1);
+      pushI32(draw.blendModes ? draw.blendModes[m] : -1);
+      const mul = draw.multiplyColors;
+      pushF32(mul ? mul[m * 4] : 1); pushF32(mul ? mul[m * 4 + 1] : 1); pushF32(mul ? mul[m * 4 + 2] : 1); pushF32(mul ? mul[m * 4 + 3] : 1);
+      const scr = draw.screenColors;
+      pushF32(scr ? scr[m * 4] : 0); pushF32(scr ? scr[m * 4 + 1] : 0); pushF32(scr ? scr[m * 4 + 2] : 0); pushF32(scr ? scr[m * 4 + 3] : 0);
+      const mc = draw.maskCounts[m] | 0;
+      pushU32(mc);
+      const maskArr = draw.masks[m];
+      for (let k = 0; k < mc; k++) pushI32(maskArr[k]);
+      const vc = draw.vertexCounts[m] | 0;
+      pushU32(vc);
+      const uvArr = draw.vertexUvs[m];
+      for (let k = 0; k < vc * 2; k++) pushF32(uvArr[k]);
+      const ic = draw.indexCounts[m] | 0;
+      pushU32(ic);
+      const idxArr = draw.indices[m];
+      for (let k = 0; k < ic; k++) pushU16(idxArr[k]);
+    }
+    for (let m = 0; m < nDraw; m++) {
+      const vc = draw.vertexCounts[m] | 0;
+      const posArr = draw.vertexPositions[m];
+      for (let k = 0; k < vc * 2; k++) pushF32(posArr[k]);
+    }
+
+    const off = model.offscreens;
+    const nOff = off ? off.count : 0;
+    pushU32(nOff);
+    for (let o = 0; o < nOff; o++) {
+      pushI32(off.ownerIndices[o]);
+      pushU8(off.constantFlags[o]);
+      pushI32(off.blendModes ? off.blendModes[o] : -1);
+      pushF32(off.opacities ? off.opacities[o] : 1);
+      const mul = off.multiplyColors;
+      pushF32(mul ? mul[o * 4] : 1); pushF32(mul ? mul[o * 4 + 1] : 1); pushF32(mul ? mul[o * 4 + 2] : 1); pushF32(mul ? mul[o * 4 + 3] : 1);
+      const scr = off.screenColors;
+      pushF32(scr ? scr[o * 4] : 0); pushF32(scr ? scr[o * 4 + 1] : 0); pushF32(scr ? scr[o * 4 + 2] : 0); pushF32(scr ? scr[o * 4 + 3] : 0);
+      const mc = off.maskCounts[o] | 0;
+      pushU32(mc);
+      const maskArr = off.masks[o];
+      for (let k = 0; k < mc; k++) pushI32(maskArr[k]);
+    }
+
+    const totalUnits = nDraw + nOff;
+    const rOrders = draw && draw.renderOrders ? draw.renderOrders : null;
+    for (let u = 0; u < totalUnits; u++) {
+      pushI32(rOrders && u < rOrders.length ? rOrders[u] : u);
+    }
+
+    const descPtr = rt.p2l_alloc(totalBytes);
+    let offset = 0;
+    const mem = new Uint8Array(rt.memory.buffer, descPtr, totalBytes);
+    for (const chunk of chunks) {
+      mem.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    const ver = Core.Version && typeof Core.Version.csmGetVersion === "function" ? Core.Version.csmGetVersion() : 0x05000000;
+    const tid = rt.p2l_wasm_register_moc3(descPtr, totalBytes, ver);
+    rt.p2l_dealloc(descPtr, totalBytes);
+    if (!tid) {
+      if (typeof model.release === "function") model.release();
+      if (typeof moc._release === "function") moc._release();
+      throw new Error("Failed to register Cubism model template in WebAssembly host");
+    }
+
+    let instanceId = 0;
+    let ptrs = null;
+    return {
+      bindInstance(iid) {
+        instanceId = iid;
+        const out = rt.p2l_alloc(48);
+        rt.p2l_wasm_instance_buffers(iid, out);
+        ptrs = Array.from(new Uint32Array(rt.memory.buffer, out, 12));
+        rt.p2l_dealloc(out, 48);
+      },
+      syncStep(rig) {
+        if (!instanceId || !ptrs) return;
+        const buf = rt.memory.buffer;
+        if (nParams > 0) {
+          params.values.set(new Float32Array(buf, ptrs[0], nParams));
+        }
+        if (nParts > 0) {
+          parts.opacities.set(new Float32Array(buf, ptrs[1], nParts));
+        }
+        if (typeof draw.resetDynamicFlags === "function") draw.resetDynamicFlags();
+        model.update();
+        if (nDraw > 0) {
+          new Uint8Array(buf, ptrs[2], nDraw).set(draw.dynamicFlags.subarray(0, nDraw));
+          new Int32Array(buf, ptrs[3], nDraw).set(draw.drawOrders.subarray(0, nDraw));
+          const ro = draw.renderOrders;
+          if (ro) new Int32Array(buf, ptrs[4], Math.min(totalUnits, ro.length)).set(ro.subarray(0, Math.min(totalUnits, ro.length)));
+          new Float32Array(buf, ptrs[5], nDraw).set(draw.opacities.subarray(0, nDraw));
+          if (draw.multiplyColors) new Float32Array(buf, ptrs[6], nDraw * 4).set(draw.multiplyColors.subarray(0, nDraw * 4));
+          if (draw.screenColors) new Float32Array(buf, ptrs[7], nDraw * 4).set(draw.screenColors.subarray(0, nDraw * 4));
+          let vOff = 0;
+          for (let m = 0; m < nDraw; m++) {
+            const vc2 = (draw.vertexCounts[m] | 0) * 2;
+            if (vc2 > 0) {
+              new Float32Array(buf, ptrs[11] + vOff * 4, vc2).set(draw.vertexPositions[m].subarray(0, vc2));
+              vOff += vc2;
+            }
+          }
+        }
+        if (nOff > 0 && off) {
+          if (off.opacities) new Float32Array(buf, ptrs[8], nOff).set(off.opacities.subarray(0, nOff));
+          if (off.multiplyColors) new Float32Array(buf, ptrs[9], nOff * 4).set(off.multiplyColors.subarray(0, nOff * 4));
+          if (off.screenColors) new Float32Array(buf, ptrs[10], nOff * 4).set(off.screenColors.subarray(0, nOff * 4));
+        }
+      },
+      release() {
+        if (instanceId && typeof rt.p2l_wasm_free_instance === "function") {
+          rt.p2l_wasm_free_instance(instanceId);
+          instanceId = 0;
+        }
+        if (typeof model.release === "function") model.release();
+        if (typeof moc._release === "function") moc._release();
+      },
+    };
   }
 
   draw() {

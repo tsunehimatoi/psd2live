@@ -16,13 +16,51 @@ pub(crate) struct Span {
 /// Keyform grids take a key exactly when the value is this close to it; blend shapes do not snap.
 const KEY_SNAP: f32 = 0.001;
 
+#[inline]
 pub(crate) fn span(keys: &[f32], value: f32) -> Span {
-    match keys.iter().find(|k| (value - **k).abs() < KEY_SNAP) {
-        Some(k) => span_exact(keys, *k),
-        None => span_exact(keys, value),
+    let last = keys.len() - 1;
+    if last == 0 {
+        return Span { lo: 0, hi: 0, t: 0.0 };
+    }
+    if value <= keys[0] {
+        return Span { lo: 0, hi: 0, t: 0.0 };
+    }
+    if value >= keys[last] {
+        if (value - keys[last]).abs() < KEY_SNAP {
+            return span_exact(keys, keys[last]);
+        }
+        return Span { lo: last, hi: last, t: 0.0 };
+    }
+    let j = bracket_index(keys, value);
+    // Check lower key first to preserve left-to-right tie-breaking if two keys sit within 2 * KEY_SNAP.
+    if (value - keys[j]).abs() < KEY_SNAP {
+        return span_exact(keys, keys[j]);
+    }
+    if (value - keys[j + 1]).abs() < KEY_SNAP {
+        return span_exact(keys, keys[j + 1]);
+    }
+    let width = keys[j + 1] - keys[j];
+    let t = if width > 0.0 { (value - keys[j]) / width } else { 0.0 };
+    Span { lo: j, hi: j + 1, t }
+}
+
+#[inline]
+fn bracket_index(keys: &[f32], value: f32) -> usize {
+    let last = keys.len() - 1;
+    if keys.len() <= 8 {
+        let mut j = 0;
+        while j + 1 < last && keys[j + 1] <= value {
+            j += 1;
+        }
+        j
+    } else {
+        // Binary search: largest j in 0..last with keys[j] <= value.
+        let pos = keys.partition_point(|&k| k <= value);
+        pos.saturating_sub(1).min(last - 1)
     }
 }
 
+#[inline]
 fn span_exact(keys: &[f32], value: f32) -> Span {
     let last = keys.len() - 1;
     if last == 0 || value <= keys[0] {
@@ -31,10 +69,7 @@ fn span_exact(keys: &[f32], value: f32) -> Span {
     if value >= keys[last] {
         return Span { lo: last, hi: last, t: 0.0 };
     }
-    let mut j = 0;
-    while j + 1 < last && keys[j + 1] <= value {
-        j += 1;
-    }
+    let j = bracket_index(keys, value);
     let width = keys[j + 1] - keys[j];
     let t = if width > 0.0 { (value - keys[j]) / width } else { 0.0 };
     Span { lo: j, hi: j + 1, t }
@@ -42,28 +77,52 @@ fn span_exact(keys: &[f32], value: f32) -> Span {
 
 /// The cells of [grid] that contribute at [values] and their weights. A missing cell of a sparse grid
 /// contributes a zero form: no offset for a mesh, the origin for a deformer's absolute forms.
+///
+/// Axes sitting directly on a key (`lo == hi`, `t == 0`, or `t == 1`) are folded into `base_index` up front,
+/// so only strictly interpolated axes (`0 < t < 1`) expand corners (`2^k` instead of `2^n`).
 fn weights<F>(grid: &Grid<F>, values: &[f32], out: &mut Vec<(usize, f32)>) {
     out.clear();
     if grid.axes.is_empty() {
         out.push((0, 1.0));
         return;
     }
-    let mut spans = [Span { lo: 0, hi: 0, t: 0.0 }; 16];
     let n = grid.axes.len().min(16);
+    let mut base_index = 0usize;
+    let mut active_deltas = [(0usize, 0.0f32); 16];
+    let mut active_count = 0usize;
+
     for (i, axis) in grid.axes.iter().take(n).enumerate() {
-        spans[i] = span(&axis.keys, values[axis.parameter]);
+        let s = span(&axis.keys, values[axis.parameter]);
+        let stride = grid.strides[i];
+        if s.lo == s.hi || s.t <= 0.0 {
+            base_index += s.lo * stride;
+        } else if s.t >= 1.0 {
+            base_index += s.hi * stride;
+        } else {
+            base_index += s.lo * stride;
+            active_deltas[active_count] = ((s.hi - s.lo) * stride, s.t);
+            active_count += 1;
+        }
     }
-    for corner in 0..(1usize << n) {
+
+    if active_count == 0 {
+        let cell = grid.dense[base_index];
+        if cell != u32::MAX {
+            out.push((cell as usize, 1.0));
+        }
+        return;
+    }
+
+    for corner in 0..(1usize << active_count) {
         let mut weight = 1.0f32;
-        let mut index = 0;
-        for (i, s) in spans.iter().take(n).enumerate() {
-            let upper = corner >> i & 1 == 1;
-            if upper && s.hi == s.lo {
-                weight = 0.0;
-                break;
+        let mut index = base_index;
+        for (i, &(delta_stride, t)) in active_deltas[..active_count].iter().enumerate() {
+            if (corner >> i) & 1 == 1 {
+                weight *= t;
+                index += delta_stride;
+            } else {
+                weight *= 1.0 - t;
             }
-            weight *= if upper { s.t } else { 1.0 - s.t };
-            index += if upper { s.hi } else { s.lo } * grid.strides[i];
         }
         if weight <= 0.0 {
             continue;
@@ -174,26 +233,31 @@ fn piecewise(points: &[(f32, f32)], x: f32) -> f32 {
     }
 }
 
-/// The shapes a binding mixes at [values] with their weights, its limits applied.
+/// The shapes a binding mixes at [values] with their weights (at most 2: lower and upper key), its limits applied.
 /// Keys without a shape, and the neutral key, add nothing.
-fn blend<'a, S>(binding: &'a Binding<S>, values: &[f32], out: &mut Vec<(&'a S, f32)>) {
-    out.clear();
+#[inline]
+fn blend<'a, S>(binding: &'a Binding<S>, values: &[f32]) -> ([Option<(&'a S, f32)>; 2], usize) {
     let s = span_exact(&binding.keys, values[binding.parameter]);
     let limit: f32 = binding.limits.iter().map(|l| piecewise(&l.points, values[l.parameter])).product();
     if limit == 0.0 {
-        return;
+        return ([None, None], 0);
     }
+    let mut out = [None, None];
+    let mut count = 0;
     for (i, (key, weight)) in [(s.lo, 1.0 - s.t), (s.hi, s.t)].into_iter().enumerate() {
         if weight <= 0.0 || key == binding.neutral || (i == 1 && s.hi == s.lo) {
             continue;
         }
         if let Some(shape) = &binding.shapes[key] {
-            out.push((shape, weight * limit));
+            out[count] = Some((shape, weight * limit));
+            count += 1;
         }
     }
+    (out, count)
 }
 
 /// A draw order as the sort key: plus a thousandth, truncated, so nearly tied blended orders tie.
+#[inline]
 fn order_key(value: f32) -> i64 {
     (value + 0.001).floor() as i64
 }
@@ -203,7 +267,8 @@ fn order_key(value: f32) -> i64 {
 /// Hidden meshes are left out.
 pub fn render_order(rig: &Rig, pose: &Pose) -> Vec<u32> {
     let mut out = Vec::with_capacity(rig.meshes.len());
-    walk_render(rig, pose, &mut |c| if c >= 0 { out.push(c as u32) });
+    let mut scratch = Vec::new();
+    walk_render_with_scratch(rig, pose, &mut scratch, &mut |c| if c >= 0 { out.push(c as u32) });
     out
 }
 
@@ -219,7 +284,8 @@ pub fn render_group_part(command: i32) -> Option<usize> {
 /// (a group with a part and a composite) and [RENDER_END_GROUP] closing it. Groups that draw nothing are left out.
 pub fn render_commands(rig: &Rig, pose: &Pose) -> Vec<i32> {
     let mut out: Vec<i32> = Vec::with_capacity(rig.meshes.len());
-    walk_render(rig, pose, &mut |c| {
+    let mut scratch = Vec::new();
+    walk_render_with_scratch(rig, pose, &mut scratch, &mut |c| {
         if c == RENDER_END_GROUP && out.last().is_some_and(|l| render_group_part(*l).is_some()) {
             out.pop();
         } else {
@@ -229,23 +295,27 @@ pub fn render_commands(rig: &Rig, pose: &Pose) -> Vec<i32> {
     out
 }
 
-/// Visits the render tree back to front: visible meshes by index, isolated groups as their open and close commands.
-fn walk_render(rig: &Rig, pose: &Pose, visit: &mut impl FnMut(i32)) {
-    fn group(rig: &Rig, pose: &Pose, g: &RenderGroup, visit: &mut impl FnMut(i32)) {
-        let mut children: Vec<(i64, &RenderNode)> = g
-            .children
-            .iter()
-            .map(|c| match c {
-                RenderNode::Mesh(m) => (order_key(pose.draw_order[*m]), c),
+/// Visits the render tree back to front using a reusable `(sort_key, child_index)` stack buffer so nested groups
+/// allocate zero temporary vectors on steady-state frames.
+fn walk_render_with_scratch(rig: &Rig, pose: &Pose, scratch: &mut Vec<(i64, usize)>, visit: &mut impl FnMut(i32)) {
+    fn group(rig: &Rig, pose: &Pose, g: &RenderGroup, scratch: &mut Vec<(i64, usize)>, visit: &mut impl FnMut(i32)) {
+        let start = scratch.len();
+        scratch.reserve(g.children.len());
+        for (idx, c) in g.children.iter().enumerate() {
+            let key = match c {
+                RenderNode::Mesh(m) => order_key(pose.draw_order[*m]),
                 RenderNode::Group(child) => {
                     let order = child.part.and_then(|p| pose.part_draw_order.get(p).copied()).unwrap_or(child.draw_order as f32);
-                    (order_key(order), c)
+                    order_key(order)
                 }
-            })
-            .collect();
-        children.sort_by_key(|c| c.0);
-        for (_, c) in children {
-            match c {
+            };
+            scratch.push((key, idx));
+        }
+        let end = scratch.len();
+        scratch[start..end].sort_by_key(|c| c.0);
+        for pos in start..end {
+            let child_idx = scratch[pos].1;
+            match &g.children[child_idx] {
                 RenderNode::Mesh(m) => {
                     if rig.meshes[*m].visible {
                         visit(*m as i32)
@@ -254,15 +324,17 @@ fn walk_render(rig: &Rig, pose: &Pose, visit: &mut impl FnMut(i32)) {
                 RenderNode::Group(child) => match (child.part, &child.composite) {
                     (Some(p), Some(_)) => {
                         visit(-2 - p as i32);
-                        group(rig, pose, child, visit);
+                        group(rig, pose, child, scratch, visit);
                         visit(RENDER_END_GROUP);
                     }
-                    _ => group(rig, pose, child, visit),
+                    _ => group(rig, pose, child, scratch, visit),
                 },
             }
         }
+        scratch.truncate(start);
     }
-    group(rig, pose, &rig.render, visit);
+    scratch.clear();
+    group(rig, pose, &rig.render, scratch, visit);
 }
 
 /// The first hit area (in file order) one of whose visible meshes covers canvas point ([x], [y]) in [pose].
@@ -303,6 +375,29 @@ impl Transform {
             }
         }
     }
+
+    /// Maps an interleaved `(x, y)` slice in place, precomputing rotation trigonometry or warp constants once.
+    pub fn apply_slice(&self, coords: &mut [f32]) {
+        match self {
+            Transform::Warp { points, columns, rows, bilinear, .. } => {
+                Lattice { points, columns: *columns, rows: *rows, bilinear: *bilinear }.map_slice(coords);
+            }
+            Transform::Rotation { origin, angle, scale, flip_x, flip_y } => {
+                let (sin, cos) = angle.to_radians().sin_cos();
+                let sx = if *flip_x { -1.0f32 } else { 1.0f32 };
+                let sy = if *flip_y { -1.0f32 } else { 1.0f32 };
+                let s = *scale;
+                let ox = origin[0];
+                let oy = origin[1];
+                for pair in coords.chunks_exact_mut(2) {
+                    let x = (pair[0] * sx) * s;
+                    let y = (pair[1] * sy) * s;
+                    pair[0] = ox + x * cos - y * sin;
+                    pair[1] = oy + x * sin + y * cos;
+                }
+            }
+        }
+    }
 }
 
 /// The evaluated pose: per mesh in rig order.
@@ -332,12 +427,33 @@ pub struct Evaluator {
     values: Vec<f32>,
     defaults: Vec<f32>,
     cells: Vec<(usize, f32)>,
+    scratch_base: Vec<f32>,
+    render_sort_scratch: Vec<(i64, usize)>,
     pub pose: Pose,
 }
 
 impl Evaluator {
     pub fn new() -> Evaluator {
         Evaluator::default()
+    }
+
+    /// Populates both [commands] (`p2l_render_commands`) and [order] (`p2l_render_order`) in a single
+    /// allocation-free walk over [rig]'s render tree.
+    pub fn fill_render_lists(&mut self, rig: &Rig, commands: &mut Vec<i32>, order: &mut Vec<u32>) {
+        commands.clear();
+        order.clear();
+        commands.reserve(rig.meshes.len());
+        order.reserve(rig.meshes.len());
+        walk_render_with_scratch(rig, &self.pose, &mut self.render_sort_scratch, &mut |c| {
+            if c >= 0 {
+                order.push(c as u32);
+                commands.push(c);
+            } else if c == RENDER_END_GROUP && commands.last().is_some_and(|l| render_group_part(*l).is_some()) {
+                commands.pop();
+            } else {
+                commands.push(c);
+            }
+        });
     }
 
     /// Evaluates [rig] at [parameters], one value per rig parameter; missing values take defaults.
@@ -352,6 +468,8 @@ impl Evaluator {
     pub fn evaluate_ext(&mut self, rig: &Rig, parameters: &[f32], mut advanced: Option<&mut Advanced>) -> &Pose {
         self.values.clear();
         self.defaults.clear();
+        self.values.reserve(rig.parameters.len());
+        self.defaults.reserve(rig.parameters.len());
         for (i, p) in rig.parameters.iter().enumerate() {
             self.values.push(p.normalize(parameters.get(i).copied().unwrap_or(p.default)));
             self.defaults.push(p.normalize(p.default));
@@ -359,38 +477,51 @@ impl Evaluator {
         if let Some(a) = advanced.as_deref_mut() {
             a.override_parameters(rig, &mut self.values, &self.defaults);
         }
-        let (values, defaults, cells) = (&self.values, &self.defaults, &mut self.cells);
+        let (values, defaults, cells, scratch_base) = (&self.values, &self.defaults, &mut self.cells, &mut self.scratch_base);
         let pose = &mut self.pose;
-        pose.deformers.clear();
+
+        // Reuse existing Transform::Warp lattice allocations across frames instead of dropping and reallocating.
+        let deformer_count = rig.deformers.len();
+        if pose.deformers.len() > deformer_count {
+            pose.deformers.truncate(deformer_count);
+        }
         pose.deformer_opacity.clear();
+        pose.deformer_opacity.reserve(deformer_count);
         for (i, d) in rig.deformers.iter().enumerate() {
-            let parent = d.parent.map(|p| &pose.deformers[p]);
             let arc = advanced.as_deref().and_then(|a| a.arc(rig, i));
-            let (transform, state) = deformer_frame(d, parent, values, defaults, cells, arc);
+            let state = if i < pose.deformers.len() {
+                let (head, tail) = pose.deformers.split_at_mut(i);
+                let parent = d.parent.map(|p| &head[p]);
+                deformer_frame_in_place(d, parent, values, defaults, cells, scratch_base, arc, &mut tail[0])
+            } else {
+                let parent = d.parent.map(|p| &pose.deformers[p]);
+                let (transform, st) = deformer_frame(d, parent, values, defaults, cells, arc);
+                pose.deformers.push(transform);
+                st
+            };
             let inherited = d.parent.map_or(1.0, |p| pose.deformer_opacity[p]);
             // Each stage clamps, so blend shapes cannot carry an object below transparent.
             pose.deformer_opacity.push(state.opacity.clamp(0.0, 1.0) * inherited);
-            pose.deformers.push(transform);
         }
 
-        pose.vertices.resize(rig.meshes.len(), Vec::new());
+        let mesh_count = rig.meshes.len();
+        pose.vertices.resize(mesh_count, Vec::new());
         pose.opacity.clear();
         pose.draw_order.clear();
         pose.multiply.clear();
         pose.screen.clear();
+        pose.opacity.reserve(mesh_count);
+        pose.draw_order.reserve(mesh_count);
+        pose.multiply.reserve(mesh_count);
+        pose.screen.reserve(mesh_count);
         for (m, mesh) in rig.meshes.iter().enumerate() {
             let out = &mut pose.vertices[m];
-            let state = mesh_local(mesh, values, defaults, cells, out);
+            let state = mesh_local_with_scratch(mesh, values, defaults, cells, scratch_base, out);
             if let Some(a) = advanced.as_deref_mut() {
                 a.correct_mesh(rig, m, values, defaults, out);
             }
             if let Some(parent) = mesh.parent {
-                let transform = &pose.deformers[parent];
-                for p in out.chunks_exact_mut(2) {
-                    let q = transform.apply(p[0], p[1]);
-                    p[0] = q[0];
-                    p[1] = q[1];
-                }
+                pose.deformers[parent].apply_slice(out);
             }
             let inherited = mesh.parent.map_or(1.0, |p| pose.deformer_opacity[p]);
             pose.opacity.push(state.opacity.clamp(0.0, 1.0) * inherited);
@@ -400,15 +531,15 @@ impl Evaluator {
         }
 
         pose.part_draw_order.clear();
-        let mut shapes_part: Vec<(&PartShape, f32)> = Vec::new();
+        pose.part_draw_order.reserve(rig.parts.len());
         for part in &rig.parts {
             let mut state = part_state(part, values, cells);
             if !part.shapes.is_empty() {
                 let base = part_state(part, defaults, cells);
                 for binding in &part.shapes {
-                    blend(binding, values, &mut shapes_part);
-                    for (s, w) in shapes_part.drain(..) {
-                        toward(&mut state, &base, s.opacity, Some(s.draw_order), s.multiply, s.screen, w);
+                    let (blended, count) = blend(binding, values);
+                    for (s, w) in blended[..count].iter().flatten() {
+                        toward(&mut state, &base, s.opacity, Some(s.draw_order), s.multiply, s.screen, *w);
                     }
                 }
             }
@@ -417,6 +548,9 @@ impl Evaluator {
         pose.part_opacity.clear();
         pose.part_multiply.clear();
         pose.part_screen.clear();
+        pose.part_opacity.reserve(rig.parts.len());
+        pose.part_multiply.reserve(rig.parts.len());
+        pose.part_screen.reserve(rig.parts.len());
         for part in &rig.parts {
             pose.part_opacity.push(part.composite.opacity.clamp(0.0, 1.0));
             pose.part_multiply.push(part.composite.multiply);
@@ -462,67 +596,86 @@ impl Evaluator {
     }
 }
 
-/// A deformer's frame and channel state at [values], under its parent's frame. With an [arc], its keyed pivot
-/// positions are interpolated along that circle.
-pub(crate) fn deformer_frame(
-    d: &Deformer, parent: Option<&Transform>, values: &[f32], defaults: &[f32], cells: &mut Vec<(usize, f32)>, arc: Option<&Arc>,
-) -> (Transform, ChannelState) {
+/// Evaluates [d] directly into an existing [slot], reusing `Transform::Warp`'s `Vec<f32>` buffer across frames.
+fn deformer_frame_in_place(
+    d: &Deformer,
+    parent: Option<&Transform>,
+    values: &[f32],
+    defaults: &[f32],
+    cells: &mut Vec<(usize, f32)>,
+    scratch_base: &mut Vec<f32>,
+    arc: Option<&Arc>,
+    slot: &mut Transform,
+) -> ChannelState {
     let mut state = deformer_state(d, values, cells);
-    let transform = match &d.kind {
+    match &d.kind {
         DeformerKind::Warp { columns, rows, bilinear, lattice, shapes } => {
             let len = (columns + 1) * (rows + 1) * 2;
-            let mut points = lattice_points(lattice.as_ref(), len, values, cells);
-            if !shapes.is_empty() {
-                let base = deformer_state(d, defaults, cells);
-                let base_points = lattice_points(lattice.as_ref(), len, defaults, cells);
-                let mut blended: Vec<(&LatticeShape, f32)> = Vec::new();
-                for binding in shapes {
-                    blend(binding, values, &mut blended);
-                    for (s, w) in blended.drain(..) {
-                        for ((o, v), b) in points.iter_mut().zip(&s.points).zip(&base_points) {
-                            *o += (v - b) * w;
-                        }
-                        toward(&mut state, &base, s.opacity, None, s.multiply, s.screen, w);
-                    }
-                }
-            }
-            if let Some(parent) = parent {
-                for p in points.chunks_exact_mut(2) {
-                    let q = parent.apply(p[0], p[1]);
-                    p[0] = q[0];
-                    p[1] = q[1];
-                }
-            }
-            let scale = match parent {
+            let parent_scale = match parent {
                 Some(Transform::Warp { scale, .. }) | Some(Transform::Rotation { scale, .. }) => *scale,
                 None => 1.0,
             };
-            Transform::Warp { points, columns: *columns, rows: *rows, bilinear: *bilinear, scale }
+            if !matches!(slot, Transform::Warp { .. }) {
+                *slot = Transform::Warp { points: Vec::with_capacity(len), columns: *columns, rows: *rows, bilinear: *bilinear, scale: parent_scale };
+            }
+            if let Transform::Warp { points, columns: sc, rows: sr, bilinear: sb, scale: ss } = slot {
+                *sc = *columns;
+                *sr = *rows;
+                *sb = *bilinear;
+                *ss = parent_scale;
+                lattice_points_into(lattice.as_ref(), len, values, cells, points);
+                if !shapes.is_empty() {
+                    let base = deformer_state(d, defaults, cells);
+                    lattice_points_into(lattice.as_ref(), len, defaults, cells, scratch_base);
+                    for binding in shapes {
+                        let (blended, count) = blend(binding, values);
+                        for (s, w) in blended[..count].iter().flatten() {
+                            for ((o, v), b) in points.iter_mut().zip(&s.points).zip(&*scratch_base) {
+                                *o += (v - b) * *w;
+                            }
+                            toward(&mut state, &base, s.opacity, None, s.multiply, s.screen, *w);
+                        }
+                    }
+                }
+                if let Some(parent) = parent {
+                    parent.apply_slice(points);
+                }
+            }
         }
         DeformerKind::Rotation { base_angle, pivot, shapes, .. } => {
             let mut p = pivot_at(pivot.as_ref(), values, cells);
             if !shapes.is_empty() {
                 let base = deformer_state(d, defaults, cells);
                 let b = pivot_at(pivot.as_ref(), defaults, cells);
-                let mut blended: Vec<(&PivotShape, f32)> = Vec::new();
                 for binding in shapes {
-                    blend(binding, values, &mut blended);
-                    for (s, w) in blended.drain(..) {
-                        p.x += (s.pivot.x - b.x) * w;
-                        p.y += (s.pivot.y - b.y) * w;
-                        p.angle += (s.pivot.angle - b.angle) * w;
-                        p.scale += (s.pivot.scale - b.scale) * w;
-                        toward(&mut state, &base, s.opacity, None, s.multiply, s.screen, w);
+                    let (blended, count) = blend(binding, values);
+                    for (s, w) in blended[..count].iter().flatten() {
+                        p.x += (s.pivot.x - b.x) * *w;
+                        p.y += (s.pivot.y - b.y) * *w;
+                        p.angle += (s.pivot.angle - b.angle) * *w;
+                        p.scale += (s.pivot.scale - b.scale) * *w;
+                        toward(&mut state, &base, s.opacity, None, s.multiply, s.screen, *w);
                     }
                 }
             }
             if let (Some(arc), Some(grid)) = (arc, pivot) {
                 along_arc(grid, arc, values, &mut p);
             }
-            rotation_frame(parent, p, *base_angle, state.flip_x, state.flip_y)
+            *slot = rotation_frame(parent, p, *base_angle, state.flip_x, state.flip_y);
         }
-    };
-    (transform, state)
+    }
+    state
+}
+
+/// A deformer's frame and channel state at [values], under its parent's frame. With an [arc], its keyed pivot
+/// positions are interpolated along that circle.
+pub(crate) fn deformer_frame(
+    d: &Deformer, parent: Option<&Transform>, values: &[f32], defaults: &[f32], cells: &mut Vec<(usize, f32)>, arc: Option<&Arc>,
+) -> (Transform, ChannelState) {
+    let mut slot = Transform::Rotation { origin: [0.0, 0.0], angle: 0.0, scale: 1.0, flip_x: false, flip_y: false };
+    let mut scratch_base = Vec::new();
+    let state = deformer_frame_in_place(d, parent, values, defaults, cells, &mut scratch_base, arc, &mut slot);
+    (slot, state)
 }
 
 /// Moves a pivot from the chord between its two bracketing keys onto the circle about [arc]'s center,
@@ -551,7 +704,20 @@ fn along_arc(grid: &Grid<Pivot>, arc: &Arc, values: &[f32], p: &mut Pivot) {
 
 /// A mesh's vertices in its parent's space at [values] - rest positions, keyform offsets and blend shapes - and
 /// its channel state.
+#[allow(dead_code)]
 pub(crate) fn mesh_local(mesh: &Mesh, values: &[f32], defaults: &[f32], cells: &mut Vec<(usize, f32)>, out: &mut Vec<f32>) -> ChannelState {
+    let mut scratch_base = Vec::new();
+    mesh_local_with_scratch(mesh, values, defaults, cells, &mut scratch_base, out)
+}
+
+fn mesh_local_with_scratch(
+    mesh: &Mesh,
+    values: &[f32],
+    defaults: &[f32],
+    cells: &mut Vec<(usize, f32)>,
+    base_offsets: &mut Vec<f32>,
+    out: &mut Vec<f32>,
+) -> ChannelState {
     let mut state = mesh_state(mesh, values, cells);
     out.clear();
     if let Some(geometry) = &mesh.geometry {
@@ -568,7 +734,8 @@ pub(crate) fn mesh_local(mesh: &Mesh, values: &[f32], defaults: &[f32], cells: &
     if !mesh.shapes.is_empty() {
         let base = mesh_state(mesh, defaults, cells);
         // Shape deltas are target offsets: they replace the offsets the default pose has.
-        let mut base_offsets = vec![0.0f32; out.len()];
+        base_offsets.clear();
+        base_offsets.resize(out.len(), 0.0);
         if let Some(grid) = &mesh.offsets {
             weights(grid, defaults, cells);
             for &(cell, w) in cells.iter() {
@@ -577,14 +744,13 @@ pub(crate) fn mesh_local(mesh: &Mesh, values: &[f32], defaults: &[f32], cells: &
                 }
             }
         }
-        let mut blended: Vec<(&MeshShape, f32)> = Vec::new();
         for binding in &mesh.shapes {
-            blend(binding, values, &mut blended);
-            for (s, w) in blended.drain(..) {
-                for ((o, d), b) in out.iter_mut().zip(&s.deltas).zip(&base_offsets) {
-                    *o += (d - b) * w;
+            let (blended, count) = blend(binding, values);
+            for (s, w) in blended[..count].iter().flatten() {
+                for ((o, d), b) in out.iter_mut().zip(&s.deltas).zip(&*base_offsets) {
+                    *o += (d - b) * *w;
                 }
-                toward(&mut state, &base, s.opacity, Some(s.draw_order), s.multiply, s.screen, w);
+                toward(&mut state, &base, s.opacity, Some(s.draw_order), s.multiply, s.screen, *w);
             }
         }
     }
@@ -637,9 +803,10 @@ fn mesh_state(mesh: &Mesh, values: &[f32], cells: &mut Vec<(usize, f32)>) -> Cha
     state
 }
 
-/// A lattice's control points at [values]; without keyforms, all at the origin.
-fn lattice_points(grid: Option<&Grid<Vec<f32>>>, len: usize, values: &[f32], cells: &mut Vec<(usize, f32)>) -> Vec<f32> {
-    let mut points = vec![0.0; len];
+/// A lattice's control points at [values] written into [points] without reallocating; without keyforms, all at the origin.
+fn lattice_points_into(grid: Option<&Grid<Vec<f32>>>, len: usize, values: &[f32], cells: &mut Vec<(usize, f32)>, points: &mut Vec<f32>) {
+    points.clear();
+    points.resize(len, 0.0);
     if let Some(grid) = grid {
         weights(grid, values, cells);
         for &(cell, w) in cells.iter() {
@@ -648,7 +815,6 @@ fn lattice_points(grid: Option<&Grid<Vec<f32>>>, len: usize, values: &[f32], cel
             }
         }
     }
-    points
 }
 
 /// A rotation's pivot at [values]; without keyforms, the identity at the origin.

@@ -15,16 +15,18 @@ dependencies {
 	testImplementation(kotlin("test"))
 }
 
-// The player ships the runtime built for WebAssembly as a resource, so building PSD2Live needs no Rust
-// toolchain; after changing runtime/, refresh it (needs `rustup target add wasm32-unknown-unknown`).
+// The player ships the runtime built for WebAssembly (with the clean-room cubism-host layer enabled) as a
+// resource, so building PSD2Live needs no Rust toolchain; after changing runtime/, refresh it
+// (needs `rustup target add wasm32-unknown-unknown`).
 tasks.register<Exec>("updateWasm") {
 	group = "build"
 	description = "Rebuilds the runtime for WebAssembly into the web player's resources."
-	val runtime = rootProject.file("runtime")
-	workingDir = runtime
-	commandLine("cargo", "build", "--release", "--target", "wasm32-unknown-unknown", "--lib")
+	val runtimeDir = rootProject.layout.projectDirectory.dir("runtime").asFile
+	val builtWasm = runtimeDir.resolve("target/wasm32-unknown-unknown/release/p2l_runtime.wasm")
+	val bundledWasm = layout.projectDirectory.file("src/main/resources/io/github/psd2live/targets/web/p2l_runtime.wasm").asFile
+	workingDir = runtimeDir
+	commandLine("cargo", "build", "--release", "--target", "wasm32-unknown-unknown", "--lib", "--features", "cubism-host")
 	doLast {
-		runtime.resolve("target/wasm32-unknown-unknown/release/p2l_runtime.wasm")
-			.copyTo(file("src/main/resources/io/github/psd2live/targets/web/p2l_runtime.wasm"), overwrite = true)
+		builtWasm.copyTo(bundledWasm, overwrite = true)
 	}
 }

@@ -63,30 +63,71 @@ pub struct Affine {
 }
 
 impl Affine {
+    #[inline]
     fn apply(&self, x: f32, y: f32) -> (f32, f32) {
         (self.a * x + self.b * y + self.tx, self.c * x + self.d * y + self.ty)
     }
 }
 
-/// A premultiplied float image, four channels a pixel.
+/// A premultiplied float image, four channels a pixel, tracking the dirty bounding rectangle touched by draws.
 struct Target {
     width: usize,
     height: usize,
     pixels: Vec<f32>,
+    min_x: usize,
+    min_y: usize,
+    max_x: usize,
+    max_y: usize,
+    touched: bool,
 }
 
 impl Target {
     fn new(width: usize, height: usize) -> Target {
-        Target { width, height, pixels: vec![0.0; width * height * 4] }
+        Target {
+            width,
+            height,
+            pixels: vec![0.0; width * height * 4],
+            min_x: width,
+            min_y: height,
+            max_x: 0,
+            max_y: 0,
+            touched: false,
+        }
+    }
+
+    #[inline]
+    fn include_bounds(&mut self, x0: usize, y0: usize, x1: usize, y1: usize) {
+        if !self.touched {
+            self.min_x = x0;
+            self.min_y = y0;
+            self.max_x = x1;
+            self.max_y = y1;
+            self.touched = true;
+        } else {
+            self.min_x = self.min_x.min(x0);
+            self.min_y = self.min_y.min(y0);
+            self.max_x = self.max_x.max(x1);
+            self.max_y = self.max_y.max(y1);
+        }
     }
 }
 
 /// Draws [scene] through [transform] into [out]: on what it holds when [keep], else on transparent.
 pub fn render(scene: &Scene, transform: Affine, width: usize, height: usize, out: &mut [f32], keep: bool) {
-    let mut target = Target { width, height, pixels: if keep { out.to_vec() } else { vec![0.0; width * height * 4] } };
+    let mut target = Target {
+        width,
+        height,
+        pixels: if keep { out.to_vec() } else { vec![0.0; width * height * 4] },
+        min_x: if keep && width > 0 { 0 } else { width },
+        min_y: if keep && height > 0 { 0 } else { height },
+        max_x: width.saturating_sub(1),
+        max_y: height.saturating_sub(1),
+        touched: keep && width > 0 && height > 0,
+    };
     let mut masks: Vec<(Vec<u32>, Vec<f32>)> = Vec::new();
     // A stack of layers for the isolated groups open; the bottom one is the image.
     let mut layers: Vec<(usize, Target)> = Vec::new();
+    let mut mask_id_scratch: Vec<u32> = Vec::new();
     for &command in scene.commands {
         if let Some(part) = render_group_part(command) {
             layers.push((part, Target::new(width, height)));
@@ -110,8 +151,9 @@ pub fn render(scene: &Scene, transform: Affine, width: usize, height: usize, out
         let coverage = if mesh.masked_by.is_empty() {
             None
         } else {
-            let ids: Vec<u32> = mesh.masked_by.iter().map(|i| *i as u32).collect();
-            Some(mask(scene, &ids, transform, width, height, &mut masks))
+            mask_id_scratch.clear();
+            mask_id_scratch.extend(mesh.masked_by.iter().map(|&i| i as u32));
+            Some(mask(scene, &mask_id_scratch, transform, width, height, &mut masks))
         };
         let destination = match layers.last_mut() {
             Some((_, t)) => t,
@@ -124,7 +166,7 @@ pub fn render(scene: &Scene, transform: Affine, width: usize, height: usize, out
 
 /// The source-over union of the mask textures' alpha, cached per mask set.
 fn mask<'a>(scene: &Scene, ids: &[u32], transform: Affine, width: usize, height: usize, cache: &'a mut Vec<(Vec<u32>, Vec<f32>)>) -> &'a [f32] {
-    if let Some(index) = cache.iter().position(|(k, _)| k == ids) {
+    if let Some(index) = cache.iter().position(|(k, _)| k.as_slice() == ids) {
         return &cache[index].1;
     }
     let mut coverage = vec![0.0f32; width * height];
@@ -132,7 +174,8 @@ fn mask<'a>(scene: &Scene, ids: &[u32], transform: Affine, width: usize, height:
         let m = id as usize;
         let Some(mesh) = scene.rig.meshes.get(m) else { continue };
         let Some(texture) = texture(scene, mesh) else { continue };
-        triangles(scene, m, mesh, transform, width, height, mesh.culling, |pixel, u, v| {
+        let mut _bounds = None;
+        triangles(scene, m, mesh, transform, width, height, mesh.culling, &mut _bounds, |pixel, u, v| {
             let alpha = sample(texture, u, v)[3];
             coverage[pixel] += alpha * (1.0 - coverage[pixel]);
         });
@@ -153,30 +196,40 @@ fn draw_mesh(scene: &Scene, m: usize, mesh: &Mesh, transform: Affine, target: &m
     let screen: Rgb = scene.pose.screen.get(m).copied().unwrap_or(crate::rig::BLACK);
     let (width, height) = (target.width, target.height);
     let (blend, alpha) = (mesh.blend, mesh.alpha_blend);
-    let pixels = &mut target.pixels;
-    triangles(scene, m, mesh, transform, width, height, mesh.culling, |pixel, u, v| {
-        let s = sample(texture, u, v);
-        let a = s[3];
-        if a <= 0.0 {
-            return;
-        }
-        // Multiply, then screen, on premultiplied color: c' = c m, then c' + s a - c' s.
-        let mut c = [s[0] * multiply[0], s[1] * multiply[1], s[2] * multiply[2]];
-        for k in 0..3 {
-            c[k] += screen[k] * a - c[k] * screen[k];
-        }
-        let mut k = opacity;
-        if let Some(coverage) = coverage {
-            k *= if invert { 1.0 - coverage[pixel] } else { coverage[pixel] };
-        }
-        if k <= 0.0 {
-            return;
-        }
-        composite(blend, alpha, &mut pixels[pixel * 4..pixel * 4 + 4], [c[0] * k, c[1] * k, c[2] * k, a * k]);
-    });
+    let mut bounds: Option<(usize, usize, usize, usize)> = None;
+    {
+        let pixels = &mut target.pixels;
+        triangles(scene, m, mesh, transform, width, height, mesh.culling, &mut bounds, |pixel, u, v| {
+            let s = sample(texture, u, v);
+            let a = s[3];
+            if a <= 0.0 {
+                return;
+            }
+            // Multiply, then screen, on premultiplied color: c' = c m, then c' + s a - c' s.
+            let mut c = [s[0] * multiply[0], s[1] * multiply[1], s[2] * multiply[2]];
+            for k in 0..3 {
+                c[k] += screen[k] * a - c[k] * screen[k];
+            }
+            let mut k = opacity;
+            if let Some(coverage) = coverage {
+                k *= if invert { 1.0 - coverage[pixel] } else { coverage[pixel] };
+            }
+            if k <= 0.0 {
+                return;
+            }
+            composite(blend, alpha, &mut pixels[pixel * 4..pixel * 4 + 4], [c[0] * k, c[1] * k, c[2] * k, a * k]);
+        });
+    }
+    if let Some((x0, y0, x1, y1)) = bounds {
+        target.include_bounds(x0, y0, x1, y1);
+    }
 }
 
 fn draw_layer(scene: &Scene, part: usize, layer: &Target, target: &mut Target, transform: Affine, masks: &mut Vec<(Vec<u32>, Vec<f32>)>) {
+    if !layer.touched {
+        // Note: OUT alpha blend only erases where source alpha > 0, and every non-zero alpha pixel is inside layer's touched bounds.
+        return;
+    }
     let pose = scene.pose;
     let opacity = pose.part_opacity.get(part).copied().unwrap_or(1.0);
     if opacity <= 0.0 {
@@ -186,33 +239,50 @@ fn draw_layer(scene: &Scene, part: usize, layer: &Target, target: &mut Target, t
     let multiply = pose.part_multiply.get(part).copied().unwrap_or(crate::rig::WHITE);
     let screen = pose.part_screen.get(part).copied().unwrap_or(crate::rig::BLACK);
     let coverage = if style.masks.is_empty() { None } else { Some(mask(scene, style.masks, transform, target.width, target.height, masks)) };
-    for pixel in 0..layer.width * layer.height {
-        let at = pixel * 4;
-        let la = layer.pixels[at + 3];
-        if la <= 0.0 {
-            continue;
+    let width = layer.width;
+    for y in layer.min_y..=layer.max_y {
+        let row_start = y * width;
+        for x in layer.min_x..=layer.max_x {
+            let pixel = row_start + x;
+            let at = pixel * 4;
+            let la = layer.pixels[at + 3];
+            if la <= 0.0 {
+                continue;
+            }
+            let mut k = opacity;
+            if let Some(coverage) = &coverage {
+                k *= if style.invert_mask { 1.0 - coverage[pixel] } else { coverage[pixel] };
+            }
+            let a = la * k;
+            if a <= 0.0 {
+                continue;
+            }
+            let inv_la = 1.0 / la;
+            let mut c = [0.0f32; 3];
+            for i in 0..3 {
+                c[i] = (layer.pixels[at + i] * inv_la).clamp(0.0, 1.0) * multiply[i];
+                c[i] += screen[i] - c[i] * screen[i];
+            }
+            composite(style.blend, style.alpha_blend, &mut target.pixels[at..at + 4], [c[0] * a, c[1] * a, c[2] * a, a]);
         }
-        let mut k = opacity;
-        if let Some(coverage) = &coverage {
-            k *= if style.invert_mask { 1.0 - coverage[pixel] } else { coverage[pixel] };
-        }
-        let a = la * k;
-        if a <= 0.0 {
-            continue;
-        }
-        let mut c = [0.0f32; 3];
-        for i in 0..3 {
-            c[i] = (layer.pixels[at + i] / la).clamp(0.0, 1.0) * multiply[i];
-            c[i] += screen[i] - c[i] * screen[i];
-        }
-        composite(style.blend, style.alpha_blend, &mut target.pixels[at..at + 4], [c[0] * a, c[1] * a, c[2] * a, a]);
     }
+    target.include_bounds(layer.min_x, layer.min_y, layer.max_x, layer.max_y);
 }
 
 /// Calls [fragment] for every image pixel center inside mesh [m]'s triangles with its texture coordinates; with
 /// [cull], only for Cubism's front faces, those with a negative area in canvas coordinates.
 #[allow(clippy::too_many_arguments)]
-fn triangles(scene: &Scene, m: usize, mesh: &Mesh, transform: Affine, width: usize, height: usize, cull: bool, mut fragment: impl FnMut(usize, f32, f32)) {
+fn triangles(
+    scene: &Scene,
+    m: usize,
+    mesh: &Mesh,
+    transform: Affine,
+    width: usize,
+    height: usize,
+    cull: bool,
+    touched_bounds: &mut Option<(usize, usize, usize, usize)>,
+    mut fragment: impl FnMut(usize, f32, f32),
+) {
     let (Some(g), Some(p)) = (&mesh.geometry, scene.pose.vertices.get(m)) else { return };
     // A mirroring transform turns every face over.
     let mirrored = transform.a * transform.d - transform.b * transform.c < 0.0;
@@ -235,32 +305,53 @@ fn triangles(scene: &Scene, m: usize, mesh: &Mesh, transform: Affine, width: usi
         if x0 > x1 || y0 > y1 {
             continue;
         }
+        match touched_bounds {
+            None => *touched_bounds = Some((x0 as usize, y0 as usize, x1 as usize, y1 as usize)),
+            Some((bx0, by0, bx1, by1)) => {
+                *bx0 = (*bx0).min(x0 as usize);
+                *by0 = (*by0).min(y0 as usize);
+                *bx1 = (*bx1).max(x1 as usize);
+                *by1 = (*by1).max(y1 as usize);
+            }
+        }
         let inv = 1.0 / area;
+        let (dy0, dx0) = (by - cy, cx - bx);
+        let (dy1, dx1) = (cy - ay, ax - cx);
+        let (dy2, dx2) = (ay - by, bx - ax);
+        let (ua, va) = (g.uvs[ia * 2], g.uvs[ia * 2 + 1]);
+        let (ub, vb) = (g.uvs[ib * 2], g.uvs[ib * 2 + 1]);
+        let (uc, vc) = (g.uvs[ic * 2], g.uvs[ic * 2 + 1]);
         for y in y0..=y1 {
             let py = y as f32 + 0.5;
+            let cy_py = cy - py;
+            let by_py = by - py;
+            let ay_py = ay - py;
+            let row = y as usize * width;
             for x in x0..=x1 {
                 let px = x as f32 + 0.5;
                 // Barycentric weights; a top-left rule keeps shared edges from drawing twice.
-                let w0 = ((bx - px) * (cy - py) - (by - py) * (cx - px)) * inv;
-                let w1 = ((cx - px) * (ay - py) - (cy - py) * (ax - px)) * inv;
+                let w0 = ((bx - px) * cy_py - by_py * (cx - px)) * inv;
+                let w1 = ((cx - px) * ay_py - cy_py * (ax - px)) * inv;
                 let w2 = 1.0 - w0 - w1;
-                if !inside(w0, by - cy, cx - bx) || !inside(w1, cy - ay, ax - cx) || !inside(w2, ay - by, bx - ax) {
+                if !inside(w0, dy0, dx0) || !inside(w1, dy1, dx1) || !inside(w2, dy2, dx2) {
                     continue;
                 }
-                let u = w0 * g.uvs[ia * 2] + w1 * g.uvs[ib * 2] + w2 * g.uvs[ic * 2];
-                let v = w0 * g.uvs[ia * 2 + 1] + w1 * g.uvs[ib * 2 + 1] + w2 * g.uvs[ic * 2 + 1];
-                fragment(y as usize * width + x as usize, u, v);
+                let u = w0 * ua + w1 * ub + w2 * uc;
+                let v = w0 * va + w1 * vb + w2 * vc;
+                fragment(row + x as usize, u, v);
             }
         }
     }
 }
 
 /// Inside the edge with weight [w]: positive, or zero on a top or left edge (by the edge's direction).
+#[inline(always)]
 fn inside(w: f32, dy: f32, dx: f32) -> bool {
     w > 0.0 || (w == 0.0 && (dy > 0.0 || (dy == 0.0 && dx < 0.0)))
 }
 
 /// The texture bilinearly at ([u], [v]), premultiplied, 0..1.
+#[inline]
 fn sample(t: &Image, u: f32, v: f32) -> [f32; 4] {
     let (w, h) = (t.width as usize, t.height as usize);
     let fx = (u * w as f32 - 0.5).clamp(0.0, (w - 1) as f32);
@@ -268,21 +359,26 @@ fn sample(t: &Image, u: f32, v: f32) -> [f32; 4] {
     let (x0, y0) = (fx as usize, fy as usize);
     let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
     let (tx, ty) = (fx - x0 as f32, fy - y0 as f32);
+    let inv_255 = 1.0f32 / 255.0f32;
     let texel = |x: usize, y: usize| -> [f32; 4] {
-        let p = &t.rgba[(y * w + x) * 4..(y * w + x) * 4 + 4];
-        let a = p[3] as f32 / 255.0;
-        [p[0] as f32 / 255.0 * a, p[1] as f32 / 255.0 * a, p[2] as f32 / 255.0 * a, a]
+        let off = (y * w + x) * 4;
+        let p = &t.rgba[off..off + 4];
+        let a = p[3] as f32 * inv_255;
+        let k = inv_255 * a;
+        [p[0] as f32 * k, p[1] as f32 * k, p[2] as f32 * k, a]
     };
     let (pa, pb, pd, pe) = (texel(x0, y0), texel(x1, y0), texel(x0, y1), texel(x1, y1));
+    let one_minus_ty = 1.0 - ty;
     let mut out = [0.0; 4];
     for c in 0..4 {
-        out[c] = (pa[c] + (pb[c] - pa[c]) * tx) * (1.0 - ty) + (pd[c] + (pe[c] - pd[c]) * tx) * ty;
+        out[c] = (pa[c] + (pb[c] - pa[c]) * tx) * one_minus_ty + (pd[c] + (pe[c] - pd[c]) * tx) * ty;
     }
     out
 }
 
 /// The premultiplied source [s] composited into [d] by the color blend [mode] and the [alpha] blend mode, everything
 /// clamped to 0..1, as the header states.
+#[inline]
 pub fn composite(mode: u8, alpha: u8, d: &mut [f32], s: [f32; 4]) {
     let [sr, sg, sb, sa] = s;
     let (dr, dg, db, da) = (d[0], d[1], d[2], d[3]);
@@ -294,15 +390,17 @@ pub fn composite(mode: u8, alpha: u8, d: &mut [f32], s: [f32; 4]) {
             d[2] = (sb + db).clamp(0.0, 1.0);
         }
         CUBISM_MULTIPLY => {
-            d[0] = (sr * dr + dr * (1.0 - sa)).clamp(0.0, 1.0);
-            d[1] = (sg * dg + dg * (1.0 - sa)).clamp(0.0, 1.0);
-            d[2] = (sb * db + db * (1.0 - sa)).clamp(0.0, 1.0);
+            let inv_sa = 1.0 - sa;
+            d[0] = (sr * dr + dr * inv_sa).clamp(0.0, 1.0);
+            d[1] = (sg * dg + dg * inv_sa).clamp(0.0, 1.0);
+            d[2] = (sb * db + db * inv_sa).clamp(0.0, 1.0);
         }
         NORMAL if alpha == OVER => {
-            d[0] = (sr + dr * (1.0 - sa)).clamp(0.0, 1.0);
-            d[1] = (sg + dg * (1.0 - sa)).clamp(0.0, 1.0);
-            d[2] = (sb + db * (1.0 - sa)).clamp(0.0, 1.0);
-            d[3] = (sa + da * (1.0 - sa)).clamp(0.0, 1.0);
+            let inv_sa = 1.0 - sa;
+            d[0] = (sr + dr * inv_sa).clamp(0.0, 1.0);
+            d[1] = (sg + dg * inv_sa).clamp(0.0, 1.0);
+            d[2] = (sb + db * inv_sa).clamp(0.0, 1.0);
+            d[3] = (sa + da * inv_sa).clamp(0.0, 1.0);
         }
         _ => {
             let unpremultiply = |r: f32, g: f32, b: f32, a: f32| if a > 0.0 { [(r / a).clamp(0.0, 1.0), (g / a).clamp(0.0, 1.0), (b / a).clamp(0.0, 1.0)] } else { [0.0; 3] };
@@ -431,23 +529,38 @@ fn set_sat(c: [f32; 3], s: f32) -> [f32; 3] {
 
 /// [pixels] (premultiplied floats) as RGBA8, premultiplied or straight, rounded as the reference rasterizer does.
 pub fn to_rgba8(pixels: &[f32], straight: bool, out: &mut [u8]) {
-    for (p, o) in pixels.chunks_exact(4).zip(out.chunks_exact_mut(4)) {
-        let a = p[3].clamp(0.0, 1.0);
-        if a <= 0.0 {
-            o.copy_from_slice(&[0, 0, 0, 0]);
-            continue;
+    let inv = 255.0f32;
+    if straight {
+        for (p, o) in pixels.chunks_exact(4).zip(out.chunks_exact_mut(4)) {
+            let a = p[3].clamp(0.0, 1.0);
+            if a <= 0.0 {
+                o.copy_from_slice(&[0, 0, 0, 0]);
+                continue;
+            }
+            let inv_a = 1.0 / a;
+            let channel = |v: f32| ((v * inv_a).clamp(0.0, 1.0) * inv + 0.5) as u8;
+            o.copy_from_slice(&[channel(p[0]), channel(p[1]), channel(p[2]), (a * inv + 0.5) as u8]);
         }
-        let channel = |v: f32| ((if straight { v / a } else { v }).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-        o.copy_from_slice(&[channel(p[0]), channel(p[1]), channel(p[2]), (a * 255.0 + 0.5) as u8]);
+    } else {
+        for (p, o) in pixels.chunks_exact(4).zip(out.chunks_exact_mut(4)) {
+            let a = p[3].clamp(0.0, 1.0);
+            if a <= 0.0 {
+                o.copy_from_slice(&[0, 0, 0, 0]);
+                continue;
+            }
+            let channel = |v: f32| (v.clamp(0.0, 1.0) * inv + 0.5) as u8;
+            o.copy_from_slice(&[channel(p[0]), channel(p[1]), channel(p[2]), (a * inv + 0.5) as u8]);
+        }
     }
 }
 
 /// RGBA8 [pixels], premultiplied or straight, as premultiplied floats.
 pub fn from_rgba8(pixels: &[u8], straight: bool, out: &mut [f32]) {
+    let inv_255 = 1.0f32 / 255.0f32;
     for (p, o) in pixels.chunks_exact(4).zip(out.chunks_exact_mut(4)) {
-        let a = p[3] as f32 / 255.0;
-        let k = if straight { a } else { 1.0 };
-        o.copy_from_slice(&[p[0] as f32 / 255.0 * k, p[1] as f32 / 255.0 * k, p[2] as f32 / 255.0 * k, a]);
+        let a = p[3] as f32 * inv_255;
+        let k = if straight { inv_255 * a } else { inv_255 };
+        o.copy_from_slice(&[p[0] as f32 * k, p[1] as f32 * k, p[2] as f32 * k, a]);
     }
 }
 

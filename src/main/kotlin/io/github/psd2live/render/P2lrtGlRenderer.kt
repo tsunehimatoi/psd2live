@@ -63,6 +63,10 @@ internal class P2lrtGlRenderer : AutoCloseable {
 	private var totalPositionBytes: Long = 0L
 	private var stagingPositions: ByteBuffer? = null
 	private var lastUploadedEvalStamp: Long = Long.MIN_VALUE
+	private var lastUploadedRig: P2lRuntime.Rig? = null
+	private var vboInitialized: Boolean = false
+	private var dirtySpanStarts = LongArray(16)
+	private var dirtySpanSizes = LongArray(16)
 	private var meshes: List<MeshBuffers> = emptyList()
 	private var parts: List<P2lRuntime.Part> = emptyList()
 	/** Page textures by the atlas page image they were made from, so a reload with unchanged pages uploads nothing. */
@@ -146,6 +150,8 @@ internal class P2lrtGlRenderer : AutoCloseable {
 		}
 		totalPositionBytes = offsetBytes
 		lastUploadedEvalStamp = Long.MIN_VALUE
+		lastUploadedRig = null
+		vboInitialized = false
 		stagingPositions = if (totalPositionBytes in 1L..Int.MAX_VALUE.toLong()) {
 			MemoryUtil.memAlloc(totalPositionBytes.toInt())
 		} else null
@@ -251,8 +257,77 @@ internal class P2lrtGlRenderer : AutoCloseable {
 	private fun uploadVerticesIfNeeded(rig: P2lRuntime.Rig, evalStamp: Long) {
 		val vbo = sharedPositionsVbo
 		if (vbo == 0 || totalPositionBytes <= 0L) return
-		if (evalStamp >= 0L && evalStamp == lastUploadedEvalStamp) return
+		if (vboInitialized && rig === lastUploadedRig && evalStamp >= 0L && evalStamp == lastUploadedEvalStamp) return
 		val staging = stagingPositions
+		val incremental = staging != null &&
+			vboInitialized &&
+			rig === lastUploadedRig &&
+			evalStamp >= 0L &&
+			evalStamp == lastUploadedEvalStamp + 1L
+
+		if (incremental) {
+			val baseAddr = MemoryUtil.memAddress(staging)
+			var dirtyBytes = 0L
+			var spanCount = 0
+			var curStart = -1L
+			var curEnd = -1L
+			for (index in meshes.indices) {
+				val buffers = meshes[index]
+				val bytes = buffers.positionByteSize
+				if (bytes <= 0L) continue
+				if ((rig.meshChanges(index) and P2lRuntime.MESH_VERTICES_CHANGED) == 0) continue
+				val srcAddr = rig.verticesAddress(index)
+				if (srcAddr == 0L) continue
+				val off = buffers.positionByteOffset
+				MemoryUtil.memCopy(srcAddr, baseAddr + off, bytes)
+				dirtyBytes += bytes
+				if (curStart < 0L) {
+					curStart = off
+					curEnd = off + bytes
+				} else if (off - curEnd <= 256L) {
+					curEnd = off + bytes
+				} else {
+					if (spanCount < dirtySpanStarts.size) {
+						dirtySpanStarts[spanCount] = curStart
+						dirtySpanSizes[spanCount] = curEnd - curStart
+					}
+					spanCount++
+					curStart = off
+					curEnd = off + bytes
+				}
+			}
+			if (curStart >= 0L) {
+				if (spanCount < dirtySpanStarts.size) {
+					dirtySpanStarts[spanCount] = curStart
+					dirtySpanSizes[spanCount] = curEnd - curStart
+				}
+				spanCount++
+			}
+			if (dirtyBytes == 0L) {
+				lastUploadedEvalStamp = evalStamp
+				return
+			}
+			GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo)
+			if (dirtyBytes * 2L < totalPositionBytes && spanCount <= dirtySpanStarts.size) {
+				for (s in 0 until spanCount) {
+					val start = dirtySpanStarts[s].toInt()
+					val size = dirtySpanSizes[s].toInt()
+					staging.limit(start + size)
+					staging.position(start)
+					GL15.glBufferSubData(GL15.GL_ARRAY_BUFFER, start.toLong(), staging)
+				}
+				staging.position(0)
+				staging.limit(totalPositionBytes.toInt())
+			} else {
+				staging.position(0)
+				staging.limit(totalPositionBytes.toInt())
+				GL15.glBufferData(GL15.GL_ARRAY_BUFFER, staging, GL15.GL_STREAM_DRAW)
+			}
+			GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0)
+			lastUploadedEvalStamp = evalStamp
+			return
+		}
+
 		GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo)
 		if (staging != null) {
 			val baseAddr = MemoryUtil.memAddress(staging)
@@ -279,6 +354,8 @@ internal class P2lrtGlRenderer : AutoCloseable {
 			}
 		}
 		GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0)
+		vboInitialized = true
+		lastUploadedRig = rig
 		lastUploadedEvalStamp = evalStamp
 	}
 
