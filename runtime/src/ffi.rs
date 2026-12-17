@@ -3264,6 +3264,20 @@ pub unsafe extern "C" fn p2l_gpu_target_ensure(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn p2l_gpu_target_notify_state(
+    gpu: *mut crate::gpu::GpuDevice,
+    target: *mut crate::gpu::GpuRenderTarget,
+    native_state: u32,
+) {
+    if gpu.is_null() || target.is_null() {
+        return;
+    }
+    let _ = panic::catch_unwind(AssertUnwindSafe(|| {
+        (*gpu).notify_target_state(&mut *target, native_state);
+    }));
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn p2l_gpu_target_read_pixels(
     gpu: *mut crate::gpu::GpuDevice,
     target: *mut crate::gpu::GpuRenderTarget,

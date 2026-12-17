@@ -34,9 +34,21 @@ import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Canvas
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
+import org.jetbrains.skia.DirectContext
 import org.jetbrains.skia.ImageInfo
+import org.jetbrains.skia.Paint
+import org.jetbrains.skia.RRect
+import org.jetbrains.skia.Rect
+import org.jetbrains.skia.Surface
+import org.jetbrains.skiko.Library
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.awt.image.BufferedImage
+import java.lang.foreign.Arena
+import java.lang.foreign.FunctionDescriptor
+import java.lang.foreign.Linker
+import java.lang.foreign.MemorySegment
+import java.lang.foreign.SymbolLookup
+import java.lang.foreign.ValueLayout
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -560,6 +572,241 @@ class NativeGpuRendererConformanceTest {
 						refBitmap.close()
 					}
 				}
+			}
+		}
+	}
+
+	@Test
+	fun windowsDirect3D12SharedSkiaContextMultiFrameCompositingAndQualityTransitions() = runBlocking {
+		assumeTrue(System.getProperty("os.name").orEmpty().lowercase().contains("win"), "Windows Direct3D 12 test")
+		val runtime = loadRuntimeOrSkip()
+		Library.load()
+
+		val linker = Linker.nativeLinker()
+		fun guid(arena: Arena, d1: Int, d2: Int, d3: Int, vararg d4: Int): MemorySegment {
+			val g = arena.allocate(16)
+			g.set(ValueLayout.JAVA_INT, 0, d1)
+			g.set(ValueLayout.JAVA_SHORT, 4, d2.toShort())
+			g.set(ValueLayout.JAVA_SHORT, 6, d3.toShort())
+			for (i in 0 until 8) g.set(ValueLayout.JAVA_BYTE, (8 + i).toLong(), d4[i].toByte())
+			return g
+		}
+		fun vtblSlot(comPtr: Long, slot: Int): MemorySegment {
+			val obj = MemorySegment.ofAddress(comPtr).reinterpret(8)
+			val vtbl = obj.get(ValueLayout.ADDRESS, 0).reinterpret((slot + 1L) * 8L)
+			return vtbl.get(ValueLayout.ADDRESS, slot * 8L)
+		}
+		fun comRelease(comPtr: Long) {
+			if (comPtr == 0L) return
+			val rel = linker.downcallHandle(vtblSlot(comPtr, 2), FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS))
+			rel.invokeExact(MemorySegment.ofAddress(comPtr)) as Int
+		}
+		fun deviceRemovedReason(d3dDev: Long): Int {
+			val fn = linker.downcallHandle(vtblSlot(d3dDev, 37), FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS))
+			return fn.invokeExact(MemorySegment.ofAddress(d3dDev)) as Int
+		}
+
+		Arena.ofConfined().use { arena ->
+			val dxgi = SymbolLookup.libraryLookup("dxgi", arena)
+			val d3d12 = SymbolLookup.libraryLookup("d3d12", arena)
+			val createFactory = linker.downcallHandle(
+				dxgi.find("CreateDXGIFactory1").orElseThrow(),
+				FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
+			)
+			val ppFactory = arena.allocate(ValueLayout.ADDRESS)
+			val hrFactory = createFactory.invokeExact(
+				guid(arena, 0x1bc6ea02, 0xef36, 0x464f, 0xbf, 0x0c, 0x21, 0xca, 0x39, 0xe5, 0x16, 0x8a),
+				ppFactory,
+			) as Int
+			assumeTrue(hrFactory == 0, "DXGI factory unavailable")
+			val factoryPtr = ppFactory.get(ValueLayout.ADDRESS, 0).address()
+			var adapterPtr = 0L
+			var devicePtr = 0L
+			var queuePtr = 0L
+			try {
+				val enumAdapters1 = linker.downcallHandle(
+					vtblSlot(factoryPtr, 12),
+					FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
+				)
+				val createDev = linker.downcallHandle(
+					d3d12.find("D3D12CreateDevice").orElseThrow(),
+					FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
+				)
+				val iidDev = guid(arena, 0x189819f1, 0x1db6, 0x4b57, 0xbe, 0x54, 0x18, 0x21, 0x33, 0x9b, 0x85, 0xf7)
+				val ppAdapter = arena.allocate(ValueLayout.ADDRESS)
+				val ppDev = arena.allocate(ValueLayout.ADDRESS)
+				for (idx in 0 until 8) {
+					val hrAd = enumAdapters1.invokeExact(MemorySegment.ofAddress(factoryPtr), idx, ppAdapter) as Int
+					if (hrAd != 0) break
+					val cand = ppAdapter.get(ValueLayout.ADDRESS, 0).address()
+					val hrDev = createDev.invokeExact(MemorySegment.ofAddress(cand), 0xb000, iidDev, ppDev) as Int
+					if (hrDev == 0 && ppDev.get(ValueLayout.ADDRESS, 0).address() != 0L) {
+						adapterPtr = cand
+						devicePtr = ppDev.get(ValueLayout.ADDRESS, 0).address()
+						break
+					}
+					comRelease(cand)
+				}
+				assumeTrue(devicePtr != 0L, "No Direct3D 12 adapter available")
+
+				val createQueue = linker.downcallHandle(
+					vtblSlot(devicePtr, 8),
+					FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
+				)
+				val qDesc = arena.allocate(16)
+				val ppQueue = arena.allocate(ValueLayout.ADDRESS)
+				val hrQ = createQueue.invokeExact(
+					MemorySegment.ofAddress(devicePtr),
+					qDesc,
+					guid(arena, 0x0ec870a6, 0x5d7e, 0x4c22, 0x8c, 0xfc, 0x5b, 0xaa, 0xe0, 0x76, 0x16, 0xed),
+					ppQueue,
+				) as Int
+				assertEquals(0, hrQ, "CreateCommandQueue failed")
+				queuePtr = ppQueue.get(ValueLayout.ADDRESS, 0).address()
+				assertEquals(0, deviceRemovedReason(devicePtr), "Device must be healthy before Skia/p2l_gpu init")
+
+				val model = WorkspacePreviewBuilder().build(shadowPortrait())
+				val baseGeometry = RigCanvasSupport.evaluateExact(model)
+				val basePlan = ArtworkDrawList.buildPlan(model, baseGeometry, ArtworkOptions())
+				val snapshot = model.toRenderSnapshot()
+				val p2lrtBytes = P2lrt.write(RigIrCompiler.compile(model, simulations = false))
+				val pages = model.atlas.pages.map { it.image }
+
+				DirectContext.makeDirect3D(adapterPtr, devicePtr, queuePtr).use { skia ->
+					runtime.createD3d12Gpu(devicePtr, queuePtr).use { d3dGpu ->
+						assertEquals(0, deviceRemovedReason(devicePtr), "Device must remain healthy after createD3d12Gpu")
+						assertTrue(d3dGpu.adapterName.isNotBlank(), "Expected non-blank D3D12 adapter name")
+
+						val winInfo = ImageInfo(280, 200, ColorType.RGBA_8888, ColorAlphaType.PREMUL)
+						val windowSurface = checkNotNull(Surface.makeRenderTarget(skia, false, winInfo)) {
+							"Failed to create shared Skia D3D12 window surface"
+						}
+						val editTarget = GpuTarget(coreProfile = false, nativeDevice = d3dGpu)
+						val previewTarget = GpuTarget(coreProfile = false, nativeDevice = d3dGpu)
+						try {
+							NativeCanvasRenderer(d3dGpu, mipmaps = true).use { canvasRenderer ->
+								NativeP2lrtRenderer(d3dGpu).use { p2lrtRenderer ->
+									runtime.load(p2lrtBytes).use { rig ->
+										rig.behaviors(1)
+										p2lrtRenderer.setRig(rig, pages)
+										val (_, rigCanvasH) = rig.canvas
+										val uiPaint = Paint().apply { color = 0xFF2B3442.toInt(); isAntiAlias = true }
+
+										for (frame in 0 until 120) {
+											val quality = when ((frame / 30) % 4) {
+												0 -> TargetQuality.NONE
+												1 -> TargetQuality(samples = 4, scale = 1)
+												2 -> TargetQuality(samples = 0, scale = 2)
+												else -> TargetQuality.NONE
+											}
+											val editW = if (frame >= 90) 140 else 120
+											val editH = if (frame >= 90) 176 else 150
+											val shift = (frame % 7) * 0.5f
+											val shiftedPositions = baseGeometry.worldPositions.mapValues { (_, arr) ->
+												FloatArray(arr.size) { i -> if (i % 2 == 0) arr[i] + shift else arr[i] }
+											}
+											val geom = DeformedGeometry(
+												worldPositions = shiftedPositions,
+												drawOrder = baseGeometry.drawOrder,
+												opacity = baseGeometry.opacity,
+												multiplyColor = baseGeometry.multiplyColor,
+												screenColor = baseGeometry.screenColor,
+												partDrawOrders = baseGeometry.partDrawOrders,
+											)
+											val vp = CanvasViewport(
+												scale = 0.5,
+												offsetX = 4.0,
+												offsetY = 4.0,
+												canvasWidth = model.rig.puppet.canvasWidth,
+												canvasHeight = model.rig.puppet.canvasHeight,
+											)
+											val scene = CanvasScene(
+												width = editW,
+												height = editH,
+												viewport = vp,
+												rig = snapshot,
+												geometry = geom,
+												draws = basePlan.draws,
+												nodes = basePlan.nodes,
+												overlay = OverlayScene(listOf(LineBatch(0x80FFFFFF.toInt(), 1.5f, floatArrayOf(0f, 0f, 80f, -80f)))),
+											)
+											val editFrame = checkNotNull(
+												editTarget.render(skia, editW, editH, bottomUp = false, wanted = quality) { dt ->
+													canvasRenderer.draw("d3d12-edit", scene, dt)
+												},
+											)
+
+											rig.update(1f / 60f)
+											val rigScale = 0.85f * 120f / rigCanvasH.coerceAtLeast(1f)
+											val previewFrame = checkNotNull(
+												previewTarget.render(skia, 120, 150, bottomUp = false, wanted = quality) { dt ->
+													p2lrtRenderer.draw(rig, 120, 150, rigScale, 8f, 8f, dt.nativeTarget)
+												},
+											)
+
+											// Composite onto Skia's D3D12 window surface alongside vector UI shapes (GrVertexChunk).
+											val c = windowSurface.canvas
+											c.clear(0xFF161A22.toInt())
+											c.drawRRect(RRect.makeXYWH(4f, 4f, 272f, 192f, 10f), uiPaint)
+											c.drawCircle(140f, 18f, 6f, uiPaint)
+											c.drawImageRect(
+												editFrame.image,
+												Rect.makeWH(editFrame.width.toFloat(), editFrame.height.toFloat()),
+												Rect.makeXYWH(8f, 12f, 120f, 160f),
+											)
+											c.drawImageRect(
+												previewFrame.image,
+												Rect.makeWH(previewFrame.width.toFloat(), previewFrame.height.toFloat()),
+												Rect.makeXYWH(148f, 12f, 120f, 160f),
+											)
+											skia.flush()
+											skia.submit(frame == 119)
+											assertEquals(
+												0,
+												deviceRemovedReason(devicePtr),
+												"D3D12 device removed on frame $frame (quality=$quality)",
+											)
+										}
+										uiPaint.close()
+
+										val (pw, ph, editPx) = checkNotNull(editTarget.pixels()) { "D3D12 GpuTarget.pixels() failed" }
+										assertEquals(140, pw)
+										assertEquals(176, ph)
+										val nonZeroEdit = (0 until pw * ph).count { editPx[it * 4 + 3] != 0.toByte() }
+										assertTrue(nonZeroEdit > 500, "Expected D3D12 editTarget readback to have rendered pixels ($nonZeroEdit)")
+
+										val compBmp = Bitmap().apply { allocPixels(winInfo) }
+										try {
+											assertTrue(windowSurface.readPixels(compBmp, 0, 0), "Skia D3D12 windowSurface.readPixels failed")
+											val variedPixels = (0 until 200).sumOf { y ->
+												(0 until 280).count { x ->
+													val c = compBmp.getColor(x, y)
+													c != 0xFF161A22.toInt() && c != 0xFF2B3442.toInt()
+												}
+											}
+											assertTrue(variedPixels > 1000, "Expected composited Skia D3D12 surface to contain character pixels ($variedPixels)")
+										} finally {
+											compBmp.close()
+										}
+									}
+								}
+							}
+						} finally {
+							editTarget.dispose()
+							previewTarget.dispose()
+							windowSurface.close()
+							skia.flush()
+							skia.submit(true)
+						}
+						assertEquals(0, deviceRemovedReason(devicePtr), "Device must remain healthy after target/renderer disposal")
+					}
+				}
+				assertEquals(0, deviceRemovedReason(devicePtr), "Device must remain healthy after DirectContext/d3dGpu close")
+			} finally {
+				comRelease(queuePtr)
+				comRelease(devicePtr)
+				comRelease(adapterPtr)
+				comRelease(factoryPtr)
 			}
 		}
 	}

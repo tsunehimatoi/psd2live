@@ -546,6 +546,8 @@ namespace PSD2Live.Runtime
         [return: MarshalAs(UnmanagedType.I1)]
         public static extern bool p2l_gpu_target_ensure(IntPtr gpu, IntPtr target, uint width, uint height, uint samples, uint scale, out ulong out_native_texture, out uint out_capacity_width, out uint out_capacity_height, out int out_native_format);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern void p2l_gpu_target_notify_state(IntPtr gpu, IntPtr target, uint native_state);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         [return: MarshalAs(UnmanagedType.I1)]
         public static extern bool p2l_gpu_target_read_pixels(IntPtr gpu, IntPtr target, uint width, uint height, byte[] out_rgba_premul);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]

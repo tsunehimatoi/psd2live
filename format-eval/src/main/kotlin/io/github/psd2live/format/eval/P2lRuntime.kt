@@ -150,6 +150,7 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		fun gpuFreeMesh(gpu: MemorySegment, meshId: Int)
 		fun gpuTargetCreate(gpu: MemorySegment): MemorySegment
 		fun gpuTargetEnsure(gpu: MemorySegment, target: MemorySegment, width: Int, height: Int, samples: Int, scale: Int, outNativeTex: MemorySegment, outCapW: MemorySegment, outCapH: MemorySegment, outFormat: MemorySegment): Boolean
+		fun gpuTargetNotifyState(gpu: MemorySegment, target: MemorySegment, nativeState: Int)
 		fun gpuTargetReadPixels(gpu: MemorySegment, target: MemorySegment, width: Int, height: Int, outRgbaPremul: MemorySegment): Boolean
 		fun gpuTargetDestroy(gpu: MemorySegment, target: MemorySegment)
 		fun gpuDrawRig(gpu: MemorySegment, target: MemorySegment, rig: MemorySegment, pageTextures: MemorySegment, pageCount: Int, width: Int, height: Int, scale: Float, offsetX: Float, offsetY: Float): Boolean
@@ -294,6 +295,7 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		private val p2lGpuFreeMesh = optional("p2l_gpu_free_mesh", FunctionDescriptor.ofVoid(ADDRESS, INT))
 		private val p2lGpuTargetCreate = optional("p2l_gpu_target_create", FunctionDescriptor.of(ADDRESS, ADDRESS))
 		private val p2lGpuTargetEnsure = optional("p2l_gpu_target_ensure", FunctionDescriptor.of(BYTE, ADDRESS, ADDRESS, INT, INT, INT, INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS))
+		private val p2lGpuTargetNotifyState = optional("p2l_gpu_target_notify_state", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, INT), critical = true)
 		private val p2lGpuTargetReadPixels = optional("p2l_gpu_target_read_pixels", FunctionDescriptor.of(BYTE, ADDRESS, ADDRESS, INT, INT, ADDRESS))
 		private val p2lGpuTargetDestroy = optional("p2l_gpu_target_destroy", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS))
 		private val p2lGpuDrawRig = optional("p2l_gpu_draw_rig", FunctionDescriptor.of(BYTE, ADDRESS, ADDRESS, ADDRESS, ADDRESS, INT, INT, INT, FLOAT, FLOAT, FLOAT))
@@ -476,6 +478,7 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 			p2lGpuTargetCreate?.let { it.invokeExact(gpu) as MemorySegment } ?: MemorySegment.NULL
 		override fun gpuTargetEnsure(gpu: MemorySegment, target: MemorySegment, width: Int, height: Int, samples: Int, scale: Int, outNativeTex: MemorySegment, outCapW: MemorySegment, outCapH: MemorySegment, outFormat: MemorySegment): Boolean =
 			p2lGpuTargetEnsure?.let { (it.invokeExact(gpu, target, width, height, samples, scale, outNativeTex, outCapW, outCapH, outFormat) as Byte).toInt() != 0 } ?: false
+		override fun gpuTargetNotifyState(gpu: MemorySegment, target: MemorySegment, nativeState: Int) { p2lGpuTargetNotifyState?.invokeExact(gpu, target, nativeState) }
 		override fun gpuTargetReadPixels(gpu: MemorySegment, target: MemorySegment, width: Int, height: Int, outRgbaPremul: MemorySegment): Boolean =
 			p2lGpuTargetReadPixels?.let { (it.invokeExact(gpu, target, width, height, outRgbaPremul) as Byte).toInt() != 0 } ?: false
 		override fun gpuTargetDestroy(gpu: MemorySegment, target: MemorySegment) { p2lGpuTargetDestroy?.invokeExact(gpu, target) }
@@ -618,6 +621,7 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		private val p2lGpuFreeMesh = optional("p2l_gpu_free_mesh", FunctionDescriptor.ofVoid(ADDRESS, INT))
 		private val p2lGpuTargetCreate = optional("p2l_gpu_target_create", FunctionDescriptor.of(ADDRESS, ADDRESS))
 		private val p2lGpuTargetEnsure = optional("p2l_gpu_target_ensure", FunctionDescriptor.of(BYTE, ADDRESS, ADDRESS, INT, INT, INT, INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS))
+		private val p2lGpuTargetNotifyState = optional("p2l_gpu_target_notify_state", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, INT), critical = true)
 		private val p2lGpuTargetReadPixels = optional("p2l_gpu_target_read_pixels", FunctionDescriptor.of(BYTE, ADDRESS, ADDRESS, INT, INT, ADDRESS))
 		private val p2lGpuTargetDestroy = optional("p2l_gpu_target_destroy", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS))
 		private val p2lGpuDrawRig = optional("p2l_gpu_draw_rig", FunctionDescriptor.of(BYTE, ADDRESS, ADDRESS, ADDRESS, ADDRESS, INT, INT, INT, FLOAT, FLOAT, FLOAT))
@@ -800,6 +804,7 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 			p2lGpuTargetCreate?.let { it.invokeExact(gpu) as MemorySegment } ?: MemorySegment.NULL
 		override fun gpuTargetEnsure(gpu: MemorySegment, target: MemorySegment, width: Int, height: Int, samples: Int, scale: Int, outNativeTex: MemorySegment, outCapW: MemorySegment, outCapH: MemorySegment, outFormat: MemorySegment): Boolean =
 			p2lGpuTargetEnsure?.let { (it.invokeExact(gpu, target, width, height, samples, scale, outNativeTex, outCapW, outCapH, outFormat) as Byte).toInt() != 0 } ?: false
+		override fun gpuTargetNotifyState(gpu: MemorySegment, target: MemorySegment, nativeState: Int) { p2lGpuTargetNotifyState?.invokeExact(gpu, target, nativeState) }
 		override fun gpuTargetReadPixels(gpu: MemorySegment, target: MemorySegment, width: Int, height: Int, outRgbaPremul: MemorySegment): Boolean =
 			p2lGpuTargetReadPixels?.let { (it.invokeExact(gpu, target, width, height, outRgbaPremul) as Byte).toInt() != 0 } ?: false
 		override fun gpuTargetDestroy(gpu: MemorySegment, target: MemorySegment) { p2lGpuTargetDestroy?.invokeExact(gpu, target) }
@@ -1729,6 +1734,13 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 					capacityHeight = outH.get(INT, 0L),
 					nativeFormat = outFmt.get(INT, 0L),
 				)
+			}
+
+			/** Updates the external resource state left on this target's resolve texture by the host graphics engine (e.g. Skia D3D12 `COPY_SOURCE`). */
+			public fun notifyNativeState(nativeState: Int) {
+				val devPtr = handle ?: return
+				val tgtPtr = targetPtr ?: return
+				native.gpuTargetNotifyState(devPtr, tgtPtr, nativeState)
 			}
 
 			/** Reads back top-left [width] × [height] premultiplied RGBA8 pixels directly into [destAddress] (`width * height * 4` bytes). */

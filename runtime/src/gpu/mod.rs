@@ -250,6 +250,7 @@ pub(crate) trait GpuBackend {
         samples: u32,
         scale: u32,
     ) -> Option<TargetInfo>;
+    fn notify_target_state(&mut self, _target: &mut Self::Target, _native_state: u32) {}
     fn read_target_pixels(
         &mut self,
         target: &mut Self::Target,
@@ -2439,6 +2440,24 @@ impl GpuDevice {
             }
             #[allow(unreachable_patterns)]
             _ => None,
+        }
+    }
+
+    pub fn notify_target_state(&mut self, target: &mut GpuRenderTarget, native_state: u32) {
+        match (&mut self.engine, &mut target.target) {
+            (EngineVariant::Software(e), TargetVariant::Software { inner, .. }) => {
+                e.backend.notify_target_state(inner, native_state);
+            }
+            #[cfg(target_os = "macos")]
+            (EngineVariant::Metal(e), TargetVariant::Metal { inner, .. }) => {
+                e.backend.notify_target_state(inner, native_state);
+            }
+            #[cfg(target_os = "windows")]
+            (EngineVariant::D3d12(e), TargetVariant::D3d12 { inner, .. }) => {
+                e.backend.notify_target_state(inner, native_state);
+            }
+            #[allow(unreachable_patterns)]
+            _ => {}
         }
     }
 

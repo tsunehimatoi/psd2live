@@ -90,6 +90,8 @@ internal class GpuTarget(
 	private var nativeSurface: Surface? = null
 	private var nativeTexturePtr: Long = 0L
 	private var nativeFormat: Int = 0
+	private var d3d12SkiaReadPending: Boolean = false
+	private var lastSkia: DirectContext? = null
 
 	/**
 	 * Binds a cleared framebuffer (or native render target) of [width] × [height] for [draw]: the output itself, whose
@@ -167,6 +169,13 @@ internal class GpuTarget(
 		val w = width.coerceAtLeast(1)
 		val h = height.coerceAtLeast(1)
 		drawn = null
+		if (dev.backend == P2lRuntime.GPU_BACKEND_D3D12 && d3d12SkiaReadPending) {
+			// Flush and submit Skia's recorded CopyTextureRegion on the shared ID3D12CommandQueue before p2l_gpu
+			// records/submits a new render pass or retires `resolve_res` on resize.
+			skia.flush()
+			skia.submit(false)
+			d3d12SkiaReadPending = false
+		}
 		val tgt = nativeTarget ?: dev.createTarget().also { nativeTarget = it }
 		val effective = refused.limit(wanted)
 		val info = tgt.ensure(w, h, effective.samples, effective.scale) ?: run {
@@ -246,6 +255,13 @@ internal class GpuTarget(
 			val snap = checkNotNull(surf.makeImageSnapshot(0, 0, w, h)) {
 				"Render target $w x $h snapshot failed: out of memory"
 			}
+			if (dev.backend == P2lRuntime.GPU_BACKEND_D3D12) {
+				// Skia's `makeImageSnapshot` transitions wrapped D3D12 render targets explicitly to `COPY_SOURCE` (0x800)
+				// and keeps `GrD3DResourceState` in `COPY_SOURCE` across subsequent snapshots.
+				tgt.notifyNativeState(D3D12_RESOURCE_STATE_COPY_SOURCE)
+				d3d12SkiaReadPending = true
+				lastSkia = skia
+			}
 			image = snap
 			snap
 		}
@@ -260,6 +276,15 @@ internal class GpuTarget(
 		val frame = drawn ?: return null
 		val nat = nativeTarget
 		if (nat != null) {
+			if (nativeDevice?.backend == P2lRuntime.GPU_BACKEND_D3D12 && d3d12SkiaReadPending) {
+				runCatching {
+					lastSkia?.takeIf { !it.isClosed }?.let {
+						it.flush()
+						it.submit(false)
+					}
+				}
+				d3d12SkiaReadPending = false
+			}
 			val out = nat.readPixels(frame.width, frame.height) ?: return null
 			return Triple(frame.width, frame.height, out)
 		}
@@ -398,6 +423,16 @@ internal class GpuTarget(
 	fun dispose() {
 		drawn = null
 		if (nativeDevice != null) {
+			if (nativeDevice.backend == P2lRuntime.GPU_BACKEND_D3D12 && d3d12SkiaReadPending) {
+				runCatching {
+					lastSkia?.takeIf { !it.isClosed }?.let {
+						it.flush()
+						it.submit(false)
+					}
+				}
+			}
+			d3d12SkiaReadPending = false
+			lastSkia = null
 			runCatching { image?.close() }
 			image = null
 			runCatching { nativeSurface?.close() }
@@ -429,6 +464,8 @@ internal class GpuTarget(
 	fun disposeWithoutContext() {
 		drawn = null
 		quality = null
+		d3d12SkiaReadPending = false
+		lastSkia = null
 		DeadContextRetainer.retain(image)
 		image = null
 		DeadContextRetainer.retain(nativeSurface)
@@ -446,6 +483,8 @@ internal class GpuTarget(
 	private fun roundUp(value: Int) = ((value.coerceAtLeast(1) + 63) / 64) * 64
 
 	private companion object {
+		const val D3D12_RESOURCE_STATE_COPY_SOURCE: Int = 0x800
+
 		/** What this GPU could not make, shared by every target: tried once, not again every frame. */
 		val refused = RefusedQuality()
 	}

@@ -390,6 +390,7 @@ class WindowGpu internal constructor(
 	internal val isDisplayable: Boolean get() = runCatching { layer.isDisplayable }.getOrDefault(false)
 	private var capabilities: org.lwjgl.opengl.GLCapabilities? = null
 	@Volatile private var capabilitiesFailed = false
+	private var consecutiveNativeTurnFailures = 0
 	/**
 	 * True while the window's GPU backend supports PSD2Live's GPU canvases and `p2lrt` previews
 	 * (OpenGL 3.3+, Metal, or Direct3D 12; kept under its historical property name for callers).
@@ -642,7 +643,14 @@ class WindowGpu internal constructor(
 			inTurn = true
 			return try {
 				runTasks()
-				block(resources)
+				block(resources).also { consecutiveNativeTurnFailures = 0 }
+			} catch (failure: Throwable) {
+				if (failure is VirtualMachineError) throw failure
+				consecutiveNativeTurnFailures += 1
+				if (consecutiveNativeTurnFailures >= 3) {
+					failCapabilities("${backend.api} native rendering lost (${failure.message ?: failure.javaClass.simpleName})")
+				}
+				throw failure
 			} finally {
 				inTurn = false
 			}

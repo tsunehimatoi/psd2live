@@ -9,7 +9,7 @@ use super::{
     PassTarget, StencilMode, TargetInfo, TriSource, BACKEND_D3D12, FILTER_ANISO_16X,
     FILTER_ANISO_4X, FILTER_ANISO_8X, FILTER_NEAREST, FILTER_TRILINEAR,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::ptr;
 
@@ -602,11 +602,19 @@ struct D3D12_TEX2D_SRV {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+union D3D12_SHADER_RESOURCE_VIEW_DESC_UNION {
+    Tex2D: D3D12_TEX2D_SRV,
+    // Matches C++ union alignment (8 bytes from D3D12_BUFFER_SRV::FirstElement) and size (24 bytes).
+    _pad_align8_size24: [u64; 3],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 struct D3D12_SHADER_RESOURCE_VIEW_DESC {
     Format: u32,
     ViewDimension: u32, // 4 = TEXTURE2D
     Shader4ComponentMapping: u32, // 5768 = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING
-    Tex2D: D3D12_TEX2D_SRV,
+    u: D3D12_SHADER_RESOURCE_VIEW_DESC_UNION,
 }
 
 #[repr(C)]
@@ -745,6 +753,19 @@ struct D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS {
     Flags: u32,
     NumQualityLevels: u32,
 }
+
+// Compile-time ABI layout verification against Windows SDK `d3d12.h` (64-bit x86_64 / aarch64).
+const _: () = {
+    assert!(std::mem::size_of::<D3D12_RESOURCE_DESC>() == 56);
+    assert!(std::mem::size_of::<D3D12_CLEAR_VALUE>() == 20);
+    assert!(std::mem::size_of::<D3D12_RESOURCE_BARRIER>() == 32);
+    assert!(std::mem::size_of::<D3D12_TEXTURE_COPY_LOCATION>() == 48);
+    assert!(std::mem::size_of::<D3D12_ROOT_PARAMETER>() == 32);
+    assert!(std::mem::size_of::<D3D12_SAMPLER_DESC>() == 52);
+    assert!(std::mem::size_of::<D3D12_SHADER_RESOURCE_VIEW_DESC>() == 40);
+    assert!(std::mem::offset_of!(D3D12_SHADER_RESOURCE_VIEW_DESC, u) == 16);
+    assert!(std::mem::size_of::<D3D12_GRAPHICS_PIPELINE_STATE_DESC>() == 656);
+};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -1141,18 +1162,79 @@ struct D3dTextureEntry {
     filtering: i32,
 }
 
+const MESH_SLAB_PAGE_BYTES: usize = 4 * 1024 * 1024;
+const MESH_MIN_BUCKET_SHIFT: u32 = 6; // 64 B
+const MESH_MAX_BUCKET_SHIFT: u32 = 20; // 1 MiB
+const MESH_BUCKET_COUNT: usize = (MESH_MAX_BUCKET_SHIFT - MESH_MIN_BUCKET_SHIFT + 1) as usize;
+
+struct MeshSlabPage {
+    resource: *mut c_void,
+    cpu_ptr: *mut u8,
+    gpu_va: u64,
+    cap: usize,
+    used: usize,
+}
+
+#[derive(Clone, Copy, Default)]
+enum MeshAlloc {
+    #[default]
+    None,
+    Slab {
+        bucket: u8,
+        cpu_ptr: *mut u8,
+        gpu_va: u64,
+        cap: u32,
+    },
+    Dedicated {
+        resource: *mut c_void,
+        cpu_ptr: *mut u8,
+        gpu_va: u64,
+        cap: u32,
+    },
+}
+
+impl MeshAlloc {
+    #[inline]
+    fn is_some(&self) -> bool {
+        !matches!(self, MeshAlloc::None)
+    }
+
+    #[inline]
+    fn gpu_va(&self) -> u64 {
+        match *self {
+            MeshAlloc::None => 0,
+            MeshAlloc::Slab { gpu_va, .. } | MeshAlloc::Dedicated { gpu_va, .. } => gpu_va,
+        }
+    }
+
+    #[inline]
+    fn try_write_in_place(&self, bytes: &[u8]) -> bool {
+        match *self {
+            MeshAlloc::None => false,
+            MeshAlloc::Slab { cpu_ptr, cap, .. } | MeshAlloc::Dedicated { cpu_ptr, cap, .. } => {
+                if bytes.len() <= cap as usize {
+                    if !bytes.is_empty() {
+                        unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), cpu_ptr, bytes.len()) };
+                    }
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 struct D3dMesh {
-    pos_res: *mut c_void,
-    pos_va: u64,
+    pos: MeshAlloc,
     pos_bytes: u32,
-    uv_res: *mut c_void,
-    uv_va: u64,
+    uv: MeshAlloc,
     uv_bytes: u32,
-    idx_res: *mut c_void,
-    idx_va: u64,
+    idx: MeshAlloc,
     idx_bytes: u32,
     idx_count: u32,
+    last_draw_fence: u64,
 }
 
 struct D3dOffscreen {
@@ -1173,6 +1255,7 @@ pub struct D3d12Target {
     effective_scale: u32,
     resolve_res: *mut c_void,
     resolve_rtv_slot: Option<u32>,
+    external_state: u32,
     msaa_res: *mut c_void,
     msaa_rtv_slot: Option<u32>,
     ssaa_res: *mut c_void,
@@ -1202,10 +1285,12 @@ struct PsoKey {
     color_write: bool,
 }
 
-const MAX_CPU_SRVS: u32 = 8192;
-const RING_SRV_COUNT: u32 = 16384;
-const MAX_RTVS: u32 = 256;
-const MAX_DSVS: u32 = 128;
+const MAX_CPU_SRVS: u32 = 32768;
+const RING_SRV_COUNT: u32 = 65536;
+const RING_USABLE_SRVS: u32 = (RING_SRV_COUNT / 3) * 3;
+const MAX_RTVS: u32 = 512;
+const MAX_DSVS: u32 = 256;
+const MAX_FRAMES_IN_FLIGHT: usize = 3;
 
 pub struct D3d12Backend {
     device: *mut c_void,
@@ -1214,8 +1299,10 @@ pub struct D3d12Backend {
     fence: *mut c_void,
     fence_event: *mut c_void,
     next_fence_val: u64,
+    recording_cmd_list: bool,
     cmd_list: *mut c_void,
     allocators: Vec<(u64, *mut c_void)>,
+    frame_fences: VecDeque<u64>,
     root_sig: *mut c_void,
     vs_mesh: Vec<u8>,
     ps_mesh: Vec<u8>,
@@ -1238,6 +1325,9 @@ pub struct D3d12Backend {
     rtv_inc: usize,
     dsv_inc: usize,
     ring_srv_cursor: u32,
+    current_cmd_srv_used: u32,
+    ring_in_flight: VecDeque<(u64, u32)>,
+    ring_in_flight_slots: u32,
     free_cpu_srvs: Vec<u32>,
     next_cpu_srv: u32,
     free_rtvs: Vec<u32>,
@@ -1249,6 +1339,9 @@ pub struct D3d12Backend {
     next_tex_id: u32,
     textures: HashMap<u32, D3dTextureEntry>,
     meshes: HashMap<u32, D3dMesh>,
+    mesh_slabs: Vec<MeshSlabPage>,
+    free_mesh_buckets: [Vec<MeshAlloc>; MESH_BUCKET_COUNT],
+    retired_mesh_allocs: Vec<(u64, MeshAlloc)>,
     layers: Vec<D3dOffscreen>,
     mask_offscreen: Option<D3dOffscreen>,
     snapshot_res: *mut c_void,
@@ -1259,6 +1352,9 @@ pub struct D3d12Backend {
     upload_pages: Vec<UploadPage>,
     active_upload: Option<usize>,
     retired: Vec<(u64, *mut c_void)>,
+    retired_cpu_srvs: Vec<(u64, u32)>,
+    retired_rtvs: Vec<(u64, u32)>,
+    retired_dsvs: Vec<(u64, u32)>,
 }
 
 impl Drop for D3d12Backend {
@@ -1268,13 +1364,26 @@ impl Drop for D3d12Backend {
             for (_, res) in self.retired.drain(..) {
                 com_release(res);
             }
-            for (_, t) in self.textures.drain() {
-                com_release(t.resource);
+            for (_, alloc) in self.retired_mesh_allocs.drain(..) {
+                if let MeshAlloc::Dedicated { resource, .. } = alloc {
+                    res_unmap(resource);
+                    com_release(resource);
+                }
             }
             for (_, m) in self.meshes.drain() {
-                com_release(m.pos_res);
-                com_release(m.uv_res);
-                com_release(m.idx_res);
+                for alloc in [m.pos, m.uv, m.idx] {
+                    if let MeshAlloc::Dedicated { resource, .. } = alloc {
+                        res_unmap(resource);
+                        com_release(resource);
+                    }
+                }
+            }
+            for slab in self.mesh_slabs.drain(..) {
+                res_unmap(slab.resource);
+                com_release(slab.resource);
+            }
+            for (_, t) in self.textures.drain() {
+                com_release(t.resource);
             }
             for l in self.layers.drain(..) {
                 com_release(l.color_res);
@@ -1672,8 +1781,10 @@ impl D3d12Backend {
                 fence,
                 fence_event,
                 next_fence_val: 1,
+                recording_cmd_list: false,
                 cmd_list,
                 allocators: vec![(0, alloc0)],
+                frame_fences: VecDeque::new(),
                 root_sig,
                 vs_mesh,
                 ps_mesh,
@@ -1695,6 +1806,9 @@ impl D3d12Backend {
                 rtv_inc,
                 dsv_inc,
                 ring_srv_cursor: 0,
+                current_cmd_srv_used: 0,
+                ring_in_flight: VecDeque::new(),
+                ring_in_flight_slots: 0,
                 free_cpu_srvs: Vec::new(),
                 next_cpu_srv: 0,
                 free_rtvs: Vec::new(),
@@ -1706,6 +1820,9 @@ impl D3d12Backend {
                 next_tex_id: 1,
                 textures: HashMap::new(),
                 meshes: HashMap::new(),
+                mesh_slabs: Vec::new(),
+                free_mesh_buckets: std::array::from_fn(|_| Vec::new()),
+                retired_mesh_allocs: Vec::new(),
                 layers: Vec::new(),
                 mask_offscreen: None,
                 snapshot_res: ptr::null_mut(),
@@ -1716,9 +1833,12 @@ impl D3d12Backend {
                 upload_pages: Vec::new(),
                 active_upload: None,
                 retired: Vec::new(),
+                retired_cpu_srvs: Vec::new(),
+                retired_rtvs: Vec::new(),
+                retired_dsvs: Vec::new(),
             };
 
-            // Allocate dummy 1x1 SRV texture in PIXEL_SHADER_RESOURCE state.
+            // Allocate and zero-initialize dummy 1x1 SRV texture in PIXEL_SHADER_RESOURCE state.
             let dummy = backend
                 .create_committed_tex2d(
                     1,
@@ -1727,13 +1847,65 @@ impl D3d12Backend {
                     1,
                     DXGI_FORMAT_B8G8R8A8_UNORM,
                     D3D12_RESOURCE_FLAG_NONE,
-                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    D3D12_RESOURCE_STATE_COPY_DEST,
                     None,
                 )
                 .ok_or_else(|| "Failed to create dummy D3D12 texture".to_string())?;
+            if let (Some((up_res, up_ptr, _, up_off)), Some(init_alloc)) =
+                (backend.alloc_upload_raw(256, 512), backend.begin_cmd_list())
+            {
+                ptr::write_bytes(up_ptr, 0, 256);
+                let copy_tex: unsafe extern "system" fn(
+                    *mut c_void,
+                    *const D3D12_TEXTURE_COPY_LOCATION,
+                    u32,
+                    u32,
+                    u32,
+                    *const D3D12_TEXTURE_COPY_LOCATION,
+                    *const D3D12_BOX,
+                ) = std::mem::transmute(vtable_slot(backend.cmd_list, 16));
+                let dst_loc = D3D12_TEXTURE_COPY_LOCATION {
+                    pResource: dummy,
+                    Type: 0,
+                    u: D3D12_TEXTURE_COPY_LOCATION_UNION {
+                        SubresourceIndex: 0,
+                    },
+                };
+                let src_loc = D3D12_TEXTURE_COPY_LOCATION {
+                    pResource: up_res,
+                    Type: 1,
+                    u: D3D12_TEXTURE_COPY_LOCATION_UNION {
+                        PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+                            Offset: up_off as u64,
+                            Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
+                                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                                Width: 1,
+                                Height: 1,
+                                Depth: 1,
+                                RowPitch: 256,
+                            },
+                        },
+                    },
+                };
+                copy_tex(backend.cmd_list, &dst_loc, 0, 0, 0, &src_loc, ptr::null());
+                backend.emit_barrier(
+                    dummy,
+                    D3D12_RESOURCE_STATE_COPY_DEST,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                );
+                let _ = backend.submit_cmd_list(init_alloc);
+            }
             let dummy_slot = backend.alloc_cpu_srv(dummy, DXGI_FORMAT_B8G8R8A8_UNORM, 1);
             backend.dummy_tex = dummy;
             backend.dummy_srv_slot = dummy_slot;
+
+            let removed = backend.device_removed_reason();
+            if removed != 0 {
+                return Err(format!(
+                    "D3D12 device removed during initialization: 0x{:08x}",
+                    removed as u32
+                ));
+            }
 
             Ok(backend)
         }
@@ -1787,6 +1959,18 @@ impl D3d12Backend {
         CString::new("Direct3D 12 GPU").unwrap()
     }
 
+    #[inline]
+    unsafe fn device_removed_reason(&self) -> HRESULT {
+        let f: unsafe extern "system" fn(*mut c_void) -> HRESULT =
+            std::mem::transmute(vtable_slot(self.device, 37));
+        f(self.device)
+    }
+
+    #[inline]
+    unsafe fn is_device_removed(&self) -> bool {
+        self.device_removed_reason() != 0
+    }
+
     unsafe fn fence_completed(&self) -> u64 {
         let f: unsafe extern "system" fn(*mut c_void) -> u64 =
             std::mem::transmute(vtable_slot(self.fence, 8));
@@ -1798,28 +1982,50 @@ impl D3d12Backend {
         self.next_fence_val += 1;
         let sig: unsafe extern "system" fn(*mut c_void, *mut c_void, u64) -> HRESULT =
             std::mem::transmute(vtable_slot(self.queue, 14));
-        let _ = sig(self.queue, self.fence, val);
+        if sig(self.queue, self.fence, val) < 0 {
+            return self.fence_completed();
+        }
         val
     }
 
     unsafe fn wait_fence(&self, val: u64) {
-        if self.fence_completed() >= val {
+        if val == 0 || self.is_device_removed() {
+            return;
+        }
+        let completed = self.fence_completed();
+        if completed == u64::MAX || completed >= val {
             return;
         }
         let set_ev: unsafe extern "system" fn(*mut c_void, u64, *mut c_void) -> HRESULT =
             std::mem::transmute(vtable_slot(self.fence, 9));
         if set_ev(self.fence, val, self.fence_event) == 0 && !self.fence_event.is_null() {
-            WaitForSingleObject(self.fence_event, 5000);
+            WaitForSingleObject(self.fence_event, 500);
         }
     }
 
     unsafe fn wait_idle(&mut self) {
+        if self.is_device_removed() {
+            return;
+        }
         let v = self.signal_queue();
         self.wait_fence(v);
     }
 
+    #[inline]
+    fn pending_retire_fence(&self) -> u64 {
+        if self.recording_cmd_list {
+            self.next_fence_val
+        } else {
+            self.next_fence_val.saturating_sub(1)
+        }
+    }
+
     unsafe fn reclaim_completed(&mut self) {
-        let done = self.fence_completed();
+        let done = if self.is_device_removed() {
+            u64::MAX
+        } else {
+            self.fence_completed()
+        };
         let mut i = 0;
         while i < self.retired.len() {
             if self.retired[i].0 <= done {
@@ -1829,19 +2035,163 @@ impl D3d12Backend {
                 i += 1;
             }
         }
+        let mut mi = 0;
+        while mi < self.retired_mesh_allocs.len() {
+            if self.retired_mesh_allocs[mi].0 <= done {
+                let (_, alloc) = self.retired_mesh_allocs.swap_remove(mi);
+                match alloc {
+                    MeshAlloc::None => {}
+                    MeshAlloc::Slab { bucket, .. } => {
+                        if (bucket as usize) < MESH_BUCKET_COUNT {
+                            self.free_mesh_buckets[bucket as usize].push(alloc);
+                        }
+                    }
+                    MeshAlloc::Dedicated { resource, .. } => {
+                        res_unmap(resource);
+                        com_release(resource);
+                    }
+                }
+            } else {
+                mi += 1;
+            }
+        }
+        let mut si = 0;
+        while si < self.retired_cpu_srvs.len() {
+            if self.retired_cpu_srvs[si].0 <= done {
+                let (_, slot) = self.retired_cpu_srvs.swap_remove(si);
+                self.free_cpu_srvs.push(slot);
+            } else {
+                si += 1;
+            }
+        }
+        let mut ri = 0;
+        while ri < self.retired_rtvs.len() {
+            if self.retired_rtvs[ri].0 <= done {
+                let (_, slot) = self.retired_rtvs.swap_remove(ri);
+                self.free_rtvs.push(slot);
+            } else {
+                ri += 1;
+            }
+        }
+        let mut di = 0;
+        while di < self.retired_dsvs.len() {
+            if self.retired_dsvs[di].0 <= done {
+                let (_, slot) = self.retired_dsvs.swap_remove(di);
+                self.free_dsvs.push(slot);
+            } else {
+                di += 1;
+            }
+        }
+        while let Some(&(fv, count)) = self.ring_in_flight.front() {
+            if fv <= done {
+                self.ring_in_flight.pop_front();
+                self.ring_in_flight_slots = self.ring_in_flight_slots.saturating_sub(count);
+            } else {
+                break;
+            }
+        }
+        while let Some(&fv) = self.frame_fences.front() {
+            if fv <= done {
+                self.frame_fences.pop_front();
+            } else {
+                break;
+            }
+        }
         for page in &mut self.upload_pages {
-            if page.fence_val <= done {
+            if page.fence_val != 0 && page.fence_val <= done {
                 page.used = 0;
                 page.fence_val = 0;
             }
         }
-        self.active_upload = None;
+        if !self.recording_cmd_list {
+            self.active_upload = None;
+        }
     }
 
-    unsafe fn retire_resource(&mut self, res: *mut c_void) {
+    #[inline]
+    unsafe fn retire_resource_at(&mut self, res: *mut c_void, fv: u64) {
         if !res.is_null() {
-            self.retired
-                .push((self.next_fence_val.saturating_sub(1), res));
+            self.retired.push((fv, res));
+        }
+    }
+
+    #[inline]
+    fn retire_cpu_srv_at(&mut self, slot: u32, fv: u64) {
+        self.retired_cpu_srvs.push((fv, slot));
+    }
+
+    #[inline]
+    fn retire_rtv_at(&mut self, slot: u32, fv: u64) {
+        self.retired_rtvs.push((fv, slot));
+    }
+
+    #[inline]
+    fn retire_dsv_at(&mut self, slot: u32, fv: u64) {
+        self.retired_dsvs.push((fv, slot));
+    }
+
+    unsafe fn alloc_mesh_slice(&mut self, byte_len: usize) -> Option<MeshAlloc> {
+        let needed = byte_len.max(1 << MESH_MIN_BUCKET_SHIFT);
+        if needed <= (1usize << MESH_MAX_BUCKET_SHIFT) {
+            let cap = needed.next_power_of_two();
+            let bucket = (cap.trailing_zeros() - MESH_MIN_BUCKET_SHIFT) as usize;
+            if let Some(reused) = self.free_mesh_buckets[bucket].pop() {
+                return Some(reused);
+            }
+            for slab in &mut self.mesh_slabs {
+                let aligned = (slab.used + 63) & !63;
+                if aligned + cap <= slab.cap {
+                    slab.used = aligned + cap;
+                    return Some(MeshAlloc::Slab {
+                        bucket: bucket as u8,
+                        cpu_ptr: slab.cpu_ptr.add(aligned),
+                        gpu_va: slab.gpu_va + aligned as u64,
+                        cap: cap as u32,
+                    });
+                }
+            }
+            let page_cap = MESH_SLAB_PAGE_BYTES.max(cap);
+            let res = self.create_committed_buffer(page_cap as u64, D3D12_HEAP_TYPE_UPLOAD)?;
+            let Some(cpu_ptr) = res_map(res) else {
+                com_release(res);
+                return None;
+            };
+            let gpu_va = res_gpu_va(res);
+            self.mesh_slabs.push(MeshSlabPage {
+                resource: res,
+                cpu_ptr,
+                gpu_va,
+                cap: page_cap,
+                used: cap,
+            });
+            Some(MeshAlloc::Slab {
+                bucket: bucket as u8,
+                cpu_ptr,
+                gpu_va,
+                cap: cap as u32,
+            })
+        } else {
+            let cap = (needed + 255) & !255;
+            let res = self.create_committed_buffer(cap as u64, D3D12_HEAP_TYPE_UPLOAD)?;
+            let Some(cpu_ptr) = res_map(res) else {
+                com_release(res);
+                return None;
+            };
+            let gpu_va = res_gpu_va(res);
+            Some(MeshAlloc::Dedicated {
+                resource: res,
+                cpu_ptr,
+                gpu_va,
+                cap: cap as u32,
+            })
+        }
+    }
+
+    #[inline]
+    fn retire_mesh_alloc(&mut self, alloc: MeshAlloc, last_draw_fence: u64) {
+        if alloc.is_some() {
+            let fv = self.pending_retire_fence().max(last_draw_fence);
+            self.retired_mesh_allocs.push((fv, alloc));
         }
     }
 
@@ -1879,6 +2229,9 @@ impl D3d12Backend {
     }
 
     unsafe fn begin_cmd_list(&mut self) -> Option<usize> {
+        if self.is_device_removed() {
+            return None;
+        }
         let (idx, alloc) = self.acquire_allocator()?;
         let reset_cl: unsafe extern "system" fn(
             *mut c_void,
@@ -1888,10 +2241,13 @@ impl D3d12Backend {
         if reset_cl(self.cmd_list, alloc, ptr::null_mut()) < 0 {
             return None;
         }
+        self.recording_cmd_list = true;
+        self.current_cmd_srv_used = 0;
         Some(idx)
     }
 
     unsafe fn submit_cmd_list(&mut self, alloc_idx: usize) -> u64 {
+        self.recording_cmd_list = false;
         let close_cl: unsafe extern "system" fn(*mut c_void) -> HRESULT =
             std::mem::transmute(vtable_slot(self.cmd_list, 9));
         let _ = close_cl(self.cmd_list);
@@ -1901,6 +2257,11 @@ impl D3d12Backend {
         exec_f(self.queue, 1, lists.as_ptr());
         let fv = self.signal_queue();
         self.allocators[alloc_idx].0 = fv;
+        if self.current_cmd_srv_used > 0 {
+            self.ring_in_flight.push_back((fv, self.current_cmd_srv_used));
+            self.ring_in_flight_slots += self.current_cmd_srv_used;
+            self.current_cmd_srv_used = 0;
+        }
         for p in &mut self.upload_pages {
             if p.used > 0 && p.fence_val == 0 {
                 p.fence_val = fv;
@@ -2138,11 +2499,13 @@ impl D3d12Backend {
             Format: format,
             ViewDimension: 4, // TEXTURE2D
             Shader4ComponentMapping: 5768,
-            Tex2D: D3D12_TEX2D_SRV {
-                MostDetailedMip: 0,
-                MipLevels: mips,
-                PlaneSlice: 0,
-                ResourceMinLODClamp: 0.0,
+            u: D3D12_SHADER_RESOURCE_VIEW_DESC_UNION {
+                Tex2D: D3D12_TEX2D_SRV {
+                    MostDetailedMip: 0,
+                    MipLevels: mips.max(1),
+                    PlaneSlice: 0,
+                    ResourceMinLODClamp: 0.0,
+                },
             },
         };
         let base = heap_cpu_start(self.cpu_srv_heap);
@@ -2220,11 +2583,21 @@ impl D3d12Backend {
     }
 
     unsafe fn stage_srv_triple(&mut self, s0: u32, s1: u32, s2: u32) -> D3D12_GPU_DESCRIPTOR_HANDLE {
-        if self.ring_srv_cursor + 3 > RING_SRV_COUNT {
+        // Ensure we never overwrite shader-visible SRV descriptors still referenced by in-flight GPU command lists.
+        while self.ring_in_flight_slots + self.current_cmd_srv_used + 3 > RING_USABLE_SRVS {
+            if let Some((oldest_fv, count)) = self.ring_in_flight.pop_front() {
+                self.wait_fence(oldest_fv);
+                self.ring_in_flight_slots = self.ring_in_flight_slots.saturating_sub(count);
+            } else {
+                break;
+            }
+        }
+        if self.ring_srv_cursor + 3 > RING_USABLE_SRVS {
             self.ring_srv_cursor = 0;
         }
         let dst_idx = self.ring_srv_cursor;
         self.ring_srv_cursor += 3;
+        self.current_cmd_srv_used += 3;
         let cpu_src_base = heap_cpu_start(self.cpu_srv_heap);
         let cpu_dst_base = heap_cpu_start(self.gpu_srv_heap);
         let gpu_dst_base = heap_gpu_start(self.gpu_srv_heap);
@@ -2618,13 +2991,14 @@ impl D3d12Backend {
             }
             let nw = w.max(existing.width).max(64);
             let nh = h.max(existing.height).max(64);
-            self.free_rtvs.push(existing.rtv_slot);
-            self.free_cpu_srvs.push(existing.srv_slot);
+            let fv = self.pending_retire_fence();
+            self.retire_rtv_at(existing.rtv_slot, fv);
+            self.retire_cpu_srv_at(existing.srv_slot, fv);
             if let Some(ds_s) = existing.dsv_slot {
-                self.free_dsvs.push(ds_s);
+                self.retire_dsv_at(ds_s, fv);
             }
-            self.retire_resource(existing.color_res);
-            self.retire_resource(existing.ds_res);
+            self.retire_resource_at(existing.color_res, fv);
+            self.retire_resource_at(existing.ds_res, fv);
             return self.make_new_offscreen(nw, nh, with_stencil);
         }
         self.make_new_offscreen(w.max(64), h.max(64), with_stencil)
@@ -2698,12 +3072,13 @@ impl D3d12Backend {
         }
         let nw = w.max(self.snapshot_w).max(64);
         let nh = h.max(self.snapshot_h).max(64);
+        let fv = self.pending_retire_fence();
         if let Some(s) = self.snapshot_srv_slot.take() {
-            self.free_cpu_srvs.push(s);
+            self.retire_cpu_srv_at(s, fv);
         }
         let old = self.snapshot_res;
         self.snapshot_res = ptr::null_mut();
-        self.retire_resource(old);
+        self.retire_resource_at(old, fv);
         let res = self.create_committed_tex2d(
             nw,
             nh,
@@ -2724,29 +3099,45 @@ impl D3d12Backend {
     }
 
     unsafe fn release_target_resources(&mut self, target: &mut D3d12Target) {
+        let has_any = !target.resolve_res.is_null()
+            || !target.msaa_res.is_null()
+            || !target.ssaa_res.is_null()
+            || !target.ds_res.is_null();
+        if !has_any {
+            target.external_state = D3D12_RESOURCE_STATE_COMMON;
+            return;
+        }
+        let fv = if self.recording_cmd_list {
+            self.next_fence_val
+        } else if !self.is_device_removed() {
+            self.signal_queue()
+        } else {
+            self.next_fence_val.saturating_sub(1)
+        };
         if let Some(s) = target.resolve_rtv_slot.take() {
-            self.free_rtvs.push(s);
+            self.retire_rtv_at(s, fv);
         }
         if let Some(s) = target.msaa_rtv_slot.take() {
-            self.free_rtvs.push(s);
+            self.retire_rtv_at(s, fv);
         }
         if let Some(s) = target.ssaa_rtv_slot.take() {
-            self.free_rtvs.push(s);
+            self.retire_rtv_at(s, fv);
         }
         if let Some(s) = target.ssaa_srv_slot.take() {
-            self.free_cpu_srvs.push(s);
+            self.retire_cpu_srv_at(s, fv);
         }
         if let Some(s) = target.dsv_slot.take() {
-            self.free_dsvs.push(s);
+            self.retire_dsv_at(s, fv);
         }
-        self.retire_resource(target.resolve_res);
-        self.retire_resource(target.msaa_res);
-        self.retire_resource(target.ssaa_res);
-        self.retire_resource(target.ds_res);
+        self.retire_resource_at(target.resolve_res, fv);
+        self.retire_resource_at(target.msaa_res, fv);
+        self.retire_resource_at(target.ssaa_res, fv);
+        self.retire_resource_at(target.ds_res, fv);
         target.resolve_res = ptr::null_mut();
         target.msaa_res = ptr::null_mut();
         target.ssaa_res = ptr::null_mut();
         target.ds_res = ptr::null_mut();
+        target.external_state = D3D12_RESOURCE_STATE_COMMON;
     }
 }
 
@@ -2955,8 +3346,9 @@ impl GpuBackend for D3d12Backend {
 
     fn free_texture(&mut self, tex_id: u32) {
         if let Some(entry) = self.textures.remove(&tex_id) {
-            self.free_cpu_srvs.push(entry.srv_slot);
-            unsafe { self.retire_resource(entry.resource) };
+            let fv = self.pending_retire_fence();
+            self.retire_cpu_srv_at(entry.srv_slot, fv);
+            unsafe { self.retire_resource_at(entry.resource, fv) };
         }
     }
 
@@ -2971,79 +3363,119 @@ impl GpuBackend for D3d12Backend {
             return false;
         }
         unsafe {
-            let mut old_to_retire: Vec<*mut c_void> = Vec::new();
-            let make_buf = |bytes: &[u8]| -> Option<(*mut c_void, u64, u32)> {
-                let len = bytes.len().max(16);
-                let res = self.create_committed_buffer(len as u64, D3D12_HEAP_TYPE_UPLOAD)?;
-                let Some(dst) = res_map(res) else {
-                    com_release(res);
-                    return None;
-                };
-                if !bytes.is_empty() {
-                    ptr::copy_nonoverlapping(bytes.as_ptr(), dst, bytes.len());
-                }
-                res_unmap(res);
-                let va = res_gpu_va(res);
-                Some((res, va, bytes.len() as u32))
-            };
+            if self.is_device_removed() {
+                return false;
+            }
+            self.reclaim_completed();
+            let done = self.fence_completed();
+            let existing_idle = self
+                .meshes
+                .get(&mesh_id)
+                .is_some_and(|m| m.last_draw_fence <= done);
 
-            let new_pos = if let Some(p) = positions {
+            let mut new_pos: Option<(MeshAlloc, u32)> = None;
+            let mut pos_in_place: Option<u32> = None;
+            if let Some(p) = positions {
                 let bytes = std::slice::from_raw_parts(p.as_ptr() as *const u8, p.len() * 4);
-                let Some(b) = make_buf(bytes) else { return false };
-                Some(b)
-            } else {
-                None
-            };
-            let new_uv = if let Some(u) = uvs {
-                let bytes = std::slice::from_raw_parts(u.as_ptr() as *const u8, u.len() * 4);
-                let Some(b) = make_buf(bytes) else {
-                    if let Some((r, _, _)) = new_pos { com_release(r); }
-                    return false;
-                };
-                Some(b)
-            } else {
-                None
-            };
-            let new_idx = if let Some(idx) = indices {
-                let bytes = std::slice::from_raw_parts(idx.as_ptr() as *const u8, idx.len() * 4);
-                let Some(b) = make_buf(bytes) else {
-                    if let Some((r, _, _)) = new_pos { com_release(r); }
-                    if let Some((r, _, _)) = new_uv { com_release(r); }
-                    return false;
-                };
-                Some((b, idx.len() as u32))
-            } else {
-                None
-            };
-
-            let entry = self.meshes.entry(mesh_id).or_default();
-            if let Some((r, va, nb)) = new_pos {
-                if !entry.pos_res.is_null() {
-                    old_to_retire.push(entry.pos_res);
+                let wrote_existing = existing_idle
+                    && self
+                        .meshes
+                        .get(&mesh_id)
+                        .is_some_and(|m| m.pos.try_write_in_place(bytes));
+                if wrote_existing {
+                    pos_in_place = Some(bytes.len() as u32);
+                } else {
+                    let Some(alloc) = self.alloc_mesh_slice(bytes.len()) else {
+                        return false;
+                    };
+                    let _ = alloc.try_write_in_place(bytes);
+                    new_pos = Some((alloc, bytes.len() as u32));
                 }
-                entry.pos_res = r;
-                entry.pos_va = va;
+            }
+
+            let mut new_uv: Option<(MeshAlloc, u32)> = None;
+            let mut uv_in_place: Option<u32> = None;
+            if let Some(u) = uvs {
+                let bytes = std::slice::from_raw_parts(u.as_ptr() as *const u8, u.len() * 4);
+                let wrote_existing = existing_idle
+                    && self
+                        .meshes
+                        .get(&mesh_id)
+                        .is_some_and(|m| m.uv.try_write_in_place(bytes));
+                if wrote_existing {
+                    uv_in_place = Some(bytes.len() as u32);
+                } else {
+                    let Some(alloc) = self.alloc_mesh_slice(bytes.len()) else {
+                        if let Some((a, _)) = new_pos {
+                            self.retire_mesh_alloc(a, 0);
+                        }
+                        return false;
+                    };
+                    let _ = alloc.try_write_in_place(bytes);
+                    new_uv = Some((alloc, bytes.len() as u32));
+                }
+            }
+
+            let mut new_idx: Option<(MeshAlloc, u32, u32)> = None;
+            let mut idx_in_place: Option<(u32, u32)> = None;
+            if let Some(idx) = indices {
+                let bytes = std::slice::from_raw_parts(idx.as_ptr() as *const u8, idx.len() * 4);
+                let wrote_existing = existing_idle
+                    && self
+                        .meshes
+                        .get(&mesh_id)
+                        .is_some_and(|m| m.idx.try_write_in_place(bytes));
+                if wrote_existing {
+                    idx_in_place = Some((bytes.len() as u32, idx.len() as u32));
+                } else {
+                    let Some(alloc) = self.alloc_mesh_slice(bytes.len()) else {
+                        if let Some((a, _)) = new_pos {
+                            self.retire_mesh_alloc(a, 0);
+                        }
+                        if let Some((a, _)) = new_uv {
+                            self.retire_mesh_alloc(a, 0);
+                        }
+                        return false;
+                    };
+                    let _ = alloc.try_write_in_place(bytes);
+                    new_idx = Some((alloc, bytes.len() as u32, idx.len() as u32));
+                }
+            }
+
+            let mut to_retire: Vec<(MeshAlloc, u64)> = Vec::new();
+            let entry = self.meshes.entry(mesh_id).or_default();
+            let last_fv = entry.last_draw_fence;
+            if let Some(nb) = pos_in_place {
+                entry.pos_bytes = nb;
+            } else if let Some((alloc, nb)) = new_pos {
+                if entry.pos.is_some() {
+                    to_retire.push((entry.pos, last_fv));
+                }
+                entry.pos = alloc;
                 entry.pos_bytes = nb;
             }
-            if let Some((r, va, nb)) = new_uv {
-                if !entry.uv_res.is_null() {
-                    old_to_retire.push(entry.uv_res);
+            if let Some(nb) = uv_in_place {
+                entry.uv_bytes = nb;
+            } else if let Some((alloc, nb)) = new_uv {
+                if entry.uv.is_some() {
+                    to_retire.push((entry.uv, last_fv));
                 }
-                entry.uv_res = r;
-                entry.uv_va = va;
+                entry.uv = alloc;
                 entry.uv_bytes = nb;
             }
-            if let Some(((r, va, nb), count)) = new_idx {
-                if !entry.idx_res.is_null() {
-                    old_to_retire.push(entry.idx_res);
+            if let Some((nb, count)) = idx_in_place {
+                entry.idx_bytes = nb;
+                entry.idx_count = count;
+            } else if let Some((alloc, nb, count)) = new_idx {
+                if entry.idx.is_some() {
+                    to_retire.push((entry.idx, last_fv));
                 }
-                entry.idx_res = r;
-                entry.idx_va = va;
+                entry.idx = alloc;
                 entry.idx_bytes = nb;
                 entry.idx_count = count;
             }
-            for old in old_to_retire {
-                self.retire_resource(old);
+            for (old, fv) in to_retire {
+                self.retire_mesh_alloc(old, fv);
             }
         }
         true
@@ -3051,11 +3483,9 @@ impl GpuBackend for D3d12Backend {
 
     fn free_mesh(&mut self, mesh_id: u32) {
         if let Some(m) = self.meshes.remove(&mesh_id) {
-            unsafe {
-                self.retire_resource(m.pos_res);
-                self.retire_resource(m.uv_res);
-                self.retire_resource(m.idx_res);
-            }
+            self.retire_mesh_alloc(m.pos, m.last_draw_fence);
+            self.retire_mesh_alloc(m.uv, m.last_draw_fence);
+            self.retire_mesh_alloc(m.idx, m.last_draw_fence);
         }
     }
 
@@ -3067,6 +3497,7 @@ impl GpuBackend for D3d12Backend {
             effective_scale: 1,
             resolve_res: ptr::null_mut(),
             resolve_rtv_slot: None,
+            external_state: D3D12_RESOURCE_STATE_COMMON,
             msaa_res: ptr::null_mut(),
             msaa_rtv_slot: None,
             ssaa_res: ptr::null_mut(),
@@ -3085,6 +3516,9 @@ impl GpuBackend for D3d12Backend {
         samples: u32,
         scale: u32,
     ) -> Option<TargetInfo> {
+        if unsafe { self.is_device_removed() } {
+            return None;
+        }
         let w = width.max(1);
         let h = height.max(1);
         let cap_w = ((w.max(target.capacity_width) + 63) / 64) * 64;
@@ -3117,12 +3551,12 @@ impl GpuBackend for D3d12Backend {
 
         if needs_rebuild {
             unsafe {
+                self.reclaim_completed();
                 self.release_target_resources(target);
                 let col_clear = D3D12_CLEAR_VALUE {
                     Format: DXGI_FORMAT_R8G8B8A8_UNORM,
                     Value: D3D12_CLEAR_VALUE_UNION { Color: [0.0; 4] },
                 };
-                // ALLOW_RENDER_TARGET | ALLOW_SIMULTANEOUS_ACCESS in COMMON state for zero-hazard Skia interop!
                 let resolve_res = self.create_committed_tex2d(
                     cap_w,
                     cap_h,
@@ -3136,6 +3570,7 @@ impl GpuBackend for D3d12Backend {
                 )?;
                 target.resolve_res = resolve_res;
                 target.resolve_rtv_slot = Some(self.alloc_rtv(resolve_res));
+                target.external_state = D3D12_RESOURCE_STATE_COMMON;
 
                 let draw_w = cap_w * eff_scale;
                 let draw_h = cap_h * eff_scale;
@@ -3216,6 +3651,10 @@ impl GpuBackend for D3d12Backend {
         })
     }
 
+    fn notify_target_state(&mut self, target: &mut Self::Target, native_state: u32) {
+        target.external_state = native_state;
+    }
+
     fn read_target_pixels(
         &mut self,
         target: &mut Self::Target,
@@ -3235,6 +3674,10 @@ impl GpuBackend for D3d12Backend {
             return false;
         }
         unsafe {
+            if self.is_device_removed() {
+                return false;
+            }
+            let ext_state = target.external_state;
             let row_bytes = w * 4;
             let row_pitch = (row_bytes + 255) & !255;
             let total = row_pitch * h;
@@ -3248,7 +3691,7 @@ impl GpuBackend for D3d12Backend {
             };
             self.emit_barrier(
                 target.resolve_res,
-                D3D12_RESOURCE_STATE_COMMON,
+                ext_state,
                 D3D12_RESOURCE_STATE_COPY_SOURCE,
             );
             let copy_tex: unsafe extern "system" fn(
@@ -3295,20 +3738,24 @@ impl GpuBackend for D3d12Backend {
             self.emit_barrier(
                 target.resolve_res,
                 D3D12_RESOURCE_STATE_COPY_SOURCE,
-                D3D12_RESOURCE_STATE_COMMON,
+                ext_state,
             );
             let fv = self.submit_cmd_list(alloc_idx);
             self.wait_fence(fv);
-            let ok = if let Some(ptr_rb) = res_map(rb_buf) {
-                for r in 0..h {
-                    ptr::copy_nonoverlapping(
-                        ptr_rb.add(r * row_pitch),
-                        out_rgba_premul.as_mut_ptr().add(r * row_bytes),
-                        row_bytes,
-                    );
+            let ok = if !self.is_device_removed() {
+                if let Some(ptr_rb) = res_map(rb_buf) {
+                    for r in 0..h {
+                        ptr::copy_nonoverlapping(
+                            ptr_rb.add(r * row_pitch),
+                            out_rgba_premul.as_mut_ptr().add(r * row_bytes),
+                            row_bytes,
+                        );
+                    }
+                    res_unmap(rb_buf);
+                    true
+                } else {
+                    false
                 }
-                res_unmap(rb_buf);
-                true
             } else {
                 false
             };
@@ -3337,7 +3784,22 @@ impl GpuBackend for D3d12Backend {
         let draw_h = height.max(1) * scale;
 
         unsafe {
+            if self.is_device_removed() {
+                return false;
+            }
             self.reclaim_completed();
+            while self.frame_fences.len() >= MAX_FRAMES_IN_FLIGHT {
+                if let Some(oldest) = self.frame_fences.pop_front() {
+                    self.wait_fence(oldest);
+                } else {
+                    break;
+                }
+                if self.is_device_removed() {
+                    return false;
+                }
+            }
+            self.reclaim_completed();
+            let upcoming_fence = self.next_fence_val;
             let Some(alloc_idx) = self.begin_cmd_list() else { return false };
 
             // Function pointers on `ID3D12GraphicsCommandList`
@@ -3419,11 +3881,12 @@ impl GpuBackend for D3d12Backend {
             set_heaps(self.cmd_list, 2, heaps.as_ptr());
             set_root_sig(self.cmd_list, self.root_sig);
 
-            let mut resolve_state = D3D12_RESOURCE_STATE_COMMON;
+            let ext_state = target.external_state;
+            let mut resolve_state = ext_state;
             if target.effective_samples <= 1 && target.effective_scale == 1 {
                 self.emit_barrier(
                     target.resolve_res,
-                    D3D12_RESOURCE_STATE_COMMON,
+                    ext_state,
                     D3D12_RESOURCE_STATE_RENDER_TARGET,
                 );
                 resolve_state = D3D12_RESOURCE_STATE_RENDER_TARGET;
@@ -3597,27 +4060,28 @@ impl GpuBackend for D3d12Backend {
                     } => {
                         let (pos_vbv, uv_vbv, ibv, idx_count) = match source {
                             TriSource::CachedMesh(id) => {
-                                let Some(m) = self.meshes.get(&id) else { continue };
+                                let Some(m) = self.meshes.get_mut(&id) else { continue };
                                 if m.idx_count == 0
-                                    || m.pos_res.is_null()
-                                    || m.uv_res.is_null()
-                                    || m.idx_res.is_null()
+                                    || !m.pos.is_some()
+                                    || !m.uv.is_some()
+                                    || !m.idx.is_some()
                                 {
                                     continue;
                                 }
+                                m.last_draw_fence = upcoming_fence;
                                 (
                                     D3D12_VERTEX_BUFFER_VIEW {
-                                        BufferLocation: m.pos_va,
+                                        BufferLocation: m.pos.gpu_va(),
                                         SizeInBytes: m.pos_bytes,
                                         StrideInBytes: 8,
                                     },
                                     D3D12_VERTEX_BUFFER_VIEW {
-                                        BufferLocation: m.uv_va,
+                                        BufferLocation: m.uv.gpu_va(),
                                         SizeInBytes: m.uv_bytes,
                                         StrideInBytes: 8,
                                     },
                                     D3D12_INDEX_BUFFER_VIEW {
-                                        BufferLocation: m.idx_va,
+                                        BufferLocation: m.idx.gpu_va(),
                                         SizeInBytes: m.idx_bytes,
                                         Format: DXGI_FORMAT_R32_UINT,
                                     },
@@ -3862,7 +4326,10 @@ impl GpuBackend for D3d12Backend {
                         screen,
                         mask,
                     } => {
-                        if src_depth as usize >= self.layers.len() {
+                        if src_depth as usize >= self.layers.len()
+                            || scissor[2] == 0
+                            || scissor[3] == 0
+                        {
                             continue;
                         }
                         let Some(snap_srv_slot) = self.ensure_snapshot_d3d(draw_w, draw_h) else {
@@ -4248,7 +4715,7 @@ impl GpuBackend for D3d12Backend {
 
             let _ = active_pass;
 
-            // Final MSAA or 2x SSAA resolve into `target.resolve_res`, ending in `D3D12_RESOURCE_STATE_COMMON`!
+            // Final MSAA or 2x SSAA resolve into `target.resolve_res`, restoring `target.external_state`.
             if target.effective_samples > 1 && !target.msaa_res.is_null() {
                 self.emit_barrier(
                     target.msaa_res,
@@ -4276,7 +4743,7 @@ impl GpuBackend for D3d12Backend {
                 self.emit_barrier(
                     target.resolve_res,
                     D3D12_RESOURCE_STATE_RESOLVE_DEST,
-                    D3D12_RESOURCE_STATE_COMMON,
+                    ext_state,
                 );
             } else if scale == 2
                 && !target.ssaa_res.is_null()
@@ -4352,18 +4819,295 @@ impl GpuBackend for D3d12Backend {
                 self.emit_barrier(
                     target.resolve_res,
                     D3D12_RESOURCE_STATE_RENDER_TARGET,
-                    D3D12_RESOURCE_STATE_COMMON,
+                    ext_state,
                 );
             } else {
                 self.emit_barrier(
                     target.resolve_res,
                     resolve_state,
-                    D3D12_RESOURCE_STATE_COMMON,
+                    ext_state,
                 );
             }
 
-            let _ = self.submit_cmd_list(alloc_idx);
+            let fv = self.submit_cmd_list(alloc_idx);
+            self.frame_fences.push_back(fv);
+            !self.is_device_removed()
         }
-        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gpu::{
+        software::SoftwareBackend, GpuEngine, CMD_BEGIN_GROUP, CMD_DRAW_LEAF, CMD_END_GROUP,
+        CMD_LINE_BATCH, PIXEL_RGBA8_STRAIGHT,
+    };
+
+    #[repr(C)]
+    struct D3D12_COMMAND_QUEUE_DESC {
+        Type: u32,
+        Priority: i32,
+        Flags: u32,
+        NodeMask: u32,
+    }
+
+    #[link(name = "d3d12", kind = "dylib")]
+    extern "system" {
+        fn D3D12CreateDevice(
+            pAdapter: *mut c_void,
+            MinimumFeatureLevel: u32,
+            riid: *const GUID,
+            ppDevice: *mut *mut c_void,
+        ) -> HRESULT;
+    }
+
+    unsafe fn create_hw_device_and_queue() -> Option<(*mut c_void, *mut c_void)> {
+        let mut device: *mut c_void = ptr::null_mut();
+        if D3D12CreateDevice(ptr::null_mut(), 0xb000, &IID_ID3D12_DEVICE, &mut device) < 0
+            || device.is_null()
+        {
+            return None;
+        }
+        let create_queue: unsafe extern "system" fn(
+            *mut c_void,
+            *const D3D12_COMMAND_QUEUE_DESC,
+            *const GUID,
+            *mut *mut c_void,
+        ) -> HRESULT = std::mem::transmute(vtable_slot(device, 8));
+        let qd = D3D12_COMMAND_QUEUE_DESC {
+            Type: D3D12_COMMAND_LIST_TYPE_DIRECT,
+            Priority: 0,
+            Flags: 0,
+            NodeMask: 0,
+        };
+        let mut queue: *mut c_void = ptr::null_mut();
+        if create_queue(device, &qd, &IID_ID3D12_COMMAND_QUEUE, &mut queue) < 0 || queue.is_null() {
+            com_release(device);
+            return None;
+        }
+        Some((device, queue))
+    }
+
+    fn push_leaf(
+        words: &mut Vec<u32>,
+        mesh_id: u32,
+        texture_id: u32,
+        blend_mode: u32,
+        opacity: f32,
+        masks: &[(u32, u32)],
+    ) {
+        words.push(CMD_DRAW_LEAF);
+        words.push(mesh_id);
+        words.push(texture_id);
+        words.push(blend_mode);
+        words.push(0);
+        words.push(0);
+        words.push(opacity.to_bits());
+        words.extend_from_slice(&[1.0f32.to_bits(); 3]);
+        words.extend_from_slice(&[0.0f32.to_bits(); 3]);
+        words.push(masks.len() as u32);
+        for &(mm, mt) in masks {
+            words.push(mm);
+            words.push(mt);
+        }
+    }
+
+    #[test]
+    fn d3d12_hardware_multi_frame_skia_handoff_msaa_ssaa_and_software_parity() {
+        unsafe {
+            let Some((device, queue)) = create_hw_device_and_queue() else {
+                return;
+            };
+            let backend = D3d12Backend::new(device as u64, queue as u64)
+                .expect("D3d12Backend::new must succeed without removing shared ID3D12Device");
+            assert_eq!(backend.device_removed_reason(), 0);
+            let mut d3d = GpuEngine::new(backend);
+            let mut sw = GpuEngine::new(SoftwareBackend::new());
+
+            // Upload 16x16 solid opaque red, 16x16 mipmapped blue, and 16x16 half-alpha mask.
+            let mut red = vec![0u8; 16 * 16 * 4];
+            let mut blue = vec![0u8; 16 * 16 * 4];
+            let mut mask = vec![0u8; 16 * 16 * 4];
+            for i in 0..(16 * 16) {
+                red[i * 4] = 220;
+                red[i * 4 + 1] = 40;
+                red[i * 4 + 2] = 60;
+                red[i * 4 + 3] = 255;
+                blue[i * 4] = 40;
+                blue[i * 4 + 1] = 120;
+                blue[i * 4 + 2] = 240;
+                blue[i * 4 + 3] = 255;
+                let x = i % 16;
+                let a = if x < 8 { 255 } else { 0 };
+                mask[i * 4] = 255;
+                mask[i * 4 + 1] = 255;
+                mask[i * 4 + 2] = 255;
+                mask[i * 4 + 3] = a;
+            }
+
+            let d3d_red = d3d
+                .upload_texture(Some(&red), 16, 16, PIXEL_RGBA8_STRAIGHT, true, FILTER_TRILINEAR)
+                .unwrap();
+            let d3d_blue = d3d
+                .upload_texture(Some(&blue), 16, 16, PIXEL_RGBA8_STRAIGHT, true, FILTER_TRILINEAR)
+                .unwrap();
+            let d3d_mask = d3d
+                .upload_texture(Some(&mask), 16, 16, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST)
+                .unwrap();
+            let sw_red = sw
+                .upload_texture(Some(&red), 16, 16, PIXEL_RGBA8_STRAIGHT, true, FILTER_TRILINEAR)
+                .unwrap();
+            let sw_blue = sw
+                .upload_texture(Some(&blue), 16, 16, PIXEL_RGBA8_STRAIGHT, true, FILTER_TRILINEAR)
+                .unwrap();
+            let sw_mask = sw
+                .upload_texture(Some(&mask), 16, 16, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST)
+                .unwrap();
+
+            // Exercise sub-rect update_texture on red's top-left 4x4.
+            let mut patch = vec![0u8; 4 * 4 * 4];
+            for p in patch.chunks_exact_mut(4) {
+                p.copy_from_slice(&[220, 40, 60, 255]);
+            }
+            assert!(d3d.update_texture(d3d_red, 0, 0, 4, 4, &patch, PIXEL_RGBA8_STRAIGHT));
+            assert!(sw.update_texture(sw_red, 0, 0, 4, 4, &patch, PIXEL_RGBA8_STRAIGHT));
+
+            let uvs = [0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+            let idx = [0u32, 2, 1, 1, 2, 3];
+            let full_pos = [0.0f32, 0.0, 64.0, 0.0, 0.0, 64.0, 64.0, 64.0];
+            assert!(d3d.sync_mesh(1, Some(&full_pos), Some(&uvs), Some(&idx)));
+            assert!(d3d.sync_mesh(2, Some(&full_pos), Some(&uvs), Some(&idx)));
+            assert!(sw.sync_mesh(1, Some(&full_pos), Some(&uvs), Some(&idx)));
+            assert!(sw.sync_mesh(2, Some(&full_pos), Some(&uvs), Some(&idx)));
+
+            let mut d3d_tgt = d3d.backend.create_target().unwrap();
+            let mut sw_tgt = sw.backend.create_target().unwrap();
+
+            // Run 96 consecutive un-waited frames with dynamic mesh deformation + Skia COPY_SOURCE state handoff
+            // across single-sampled, 4x MSAA, 2x SSAA, and dynamic target resize.
+            for frame in 0..96u32 {
+                let (w, h, samples, scale) = match frame / 24 {
+                    0 => (64, 64, 0, 1),
+                    1 => (64, 64, 4, 1),
+                    2 => (64, 64, 0, 2),
+                    _ => (96, 80, 0, 1),
+                };
+                let dx = (frame % 8) as f32;
+                let moving_pos = [
+                    8.0 + dx,
+                    8.0,
+                    48.0 + dx,
+                    8.0,
+                    8.0 + dx,
+                    48.0,
+                    48.0 + dx,
+                    48.0,
+                ];
+                assert!(d3d.sync_mesh(2, Some(&moving_pos), None, None));
+                assert!(sw.sync_mesh(2, Some(&moving_pos), None, None));
+
+                let info = d3d
+                    .backend
+                    .ensure_target(&mut d3d_tgt, w, h, samples, scale)
+                    .expect("ensure_target failed");
+                let _ = sw.backend.ensure_target(&mut sw_tgt, w, h, 0, info.effective_scale);
+
+                let mut cmds = Vec::new();
+                push_leaf(&mut cmds, 1, d3d_red, 0, 1.0, &[]);
+                cmds.push(CMD_BEGIN_GROUP);
+                cmds.push(3); // Screen blend (isolated offscreen composite pass)
+                cmds.push(0);
+                cmds.push(0);
+                cmds.push(0.85f32.to_bits());
+                cmds.extend_from_slice(&[1.0f32.to_bits(); 3]);
+                cmds.extend_from_slice(&[0.0f32.to_bits(); 3]);
+                cmds.push(1);
+                cmds.push(1);
+                cmds.push(d3d_mask);
+                push_leaf(&mut cmds, 2, d3d_blue, 0, 1.0, &[]);
+                cmds.push(CMD_END_GROUP);
+                cmds.push(CMD_LINE_BATCH);
+                cmds.push(0xFFFF_FFFF);
+                cmds.push(2.0f32.to_bits());
+                cmds.push(1);
+                for f in [4.0f32, 60.0, 60.0, 60.0] {
+                    cmds.push(f.to_bits());
+                }
+
+                assert!(d3d.draw_canvas_scene(
+                    &mut d3d_tgt,
+                    info.effective_scale,
+                    w,
+                    h,
+                    [1.0, 0.0, 1.0, 0.0],
+                    &cmds,
+                ));
+                assert_eq!(d3d.backend.device_removed_reason(), 0);
+
+                // Simulate Skia wrapping `resolve_res` and transitioning it to COPY_SOURCE on makeImageSnapshot.
+                d3d.backend
+                    .notify_target_state(&mut d3d_tgt, D3D12_RESOURCE_STATE_COPY_SOURCE);
+
+                if frame == 23 || frame == 95 {
+                    let mut sw_cmds = Vec::new();
+                    push_leaf(&mut sw_cmds, 1, sw_red, 0, 1.0, &[]);
+                    sw_cmds.push(CMD_BEGIN_GROUP);
+                    sw_cmds.push(3);
+                    sw_cmds.push(0);
+                    sw_cmds.push(0);
+                    sw_cmds.push(0.85f32.to_bits());
+                    sw_cmds.extend_from_slice(&[1.0f32.to_bits(); 3]);
+                    sw_cmds.extend_from_slice(&[0.0f32.to_bits(); 3]);
+                    sw_cmds.push(1);
+                    sw_cmds.push(1);
+                    sw_cmds.push(sw_mask);
+                    push_leaf(&mut sw_cmds, 2, sw_blue, 0, 1.0, &[]);
+                    sw_cmds.push(CMD_END_GROUP);
+                    sw_cmds.push(CMD_LINE_BATCH);
+                    sw_cmds.push(0xFFFF_FFFF);
+                    sw_cmds.push(2.0f32.to_bits());
+                    sw_cmds.push(1);
+                    for f in [4.0f32, 60.0, 60.0, 60.0] {
+                        sw_cmds.push(f.to_bits());
+                    }
+                    assert!(sw.draw_canvas_scene(
+                        &mut sw_tgt,
+                        info.effective_scale,
+                        w,
+                        h,
+                        [1.0, 0.0, 1.0, 0.0],
+                        &sw_cmds,
+                    ));
+
+                    let mut d3d_px = vec![0u8; (w * h * 4) as usize];
+                    let mut sw_px = vec![0u8; (w * h * 4) as usize];
+                    assert!(d3d.backend.read_target_pixels(&mut d3d_tgt, w, h, &mut d3d_px));
+                    assert!(sw.backend.read_target_pixels(&mut sw_tgt, w, h, &mut sw_px));
+
+                    // Verify masked inside-left pixel (20, 20) and masked-out right pixel (44, 20) match software within 3 LSB.
+                    for &(px, py) in &[(20usize, 20usize), (44, 20), (2, 2)] {
+                        let off = (py * (w as usize) + px) * 4;
+                        for c in 0..4 {
+                            let diff = (d3d_px[off + c] as i32 - sw_px[off + c] as i32).abs();
+                            assert!(
+                                diff <= 3,
+                                "frame {frame} pixel ({px},{py}) ch {c} mismatch: d3d={} sw={}",
+                                d3d_px[off + c],
+                                sw_px[off + c]
+                            );
+                        }
+                    }
+                }
+            }
+
+            assert!(d3d.backend.mesh_slabs.len() <= 2, "Mesh slab sub-allocator should reuse slabs");
+            d3d.backend.destroy_target(d3d_tgt);
+            sw.backend.destroy_target(sw_tgt);
+            assert_eq!(d3d.backend.device_removed_reason(), 0);
+            drop(d3d);
+            com_release(queue);
+            com_release(device);
+        }
     }
 }

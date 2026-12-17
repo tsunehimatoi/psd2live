@@ -564,6 +564,7 @@ P2lGpuTarget *p2l_gpu_target_create(P2lGpu *gpu);
 bool p2l_gpu_target_ensure(P2lGpu *gpu, P2lGpuTarget *target, uint32_t width, uint32_t height, uint32_t samples,
                            uint32_t scale, uint64_t *out_native_texture, uint32_t *out_capacity_width,
                            uint32_t *out_capacity_height, int32_t *out_native_format);
+void p2l_gpu_target_notify_state(P2lGpu *gpu, P2lGpuTarget *target, uint32_t native_state);
 bool p2l_gpu_target_read_pixels(P2lGpu *gpu, P2lGpuTarget *target, uint32_t width, uint32_t height,
                                 uint8_t *out_rgba_premul);
 void p2l_gpu_target_destroy(P2lGpu *gpu, P2lGpuTarget *target);
