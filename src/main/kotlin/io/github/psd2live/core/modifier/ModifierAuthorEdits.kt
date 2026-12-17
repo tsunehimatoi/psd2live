@@ -17,4 +17,26 @@ internal object ModifierAuthorEdits {
             setOf("mesh", "deformer", "part", "parameter", "hierarchy", "relations"), null, reads = emptyList())
         return next.copy(appliedNodes = next.appliedNodes + (instance.id to node))
     }
+
+    /** Reuse or extend the terminal non-baseline author adjustment stage so consecutive post-modifier edits coalesce cleanly. */
+    fun ensureTerminal(stack: RigModifierStack, targets: List<ModifierTarget>): Pair<RigModifierStack, String> {
+        val normalized = targets.distinct()
+        val last = stack.instances.lastOrNull()
+        if (last != null && last.type == TYPE && last.enabled && last.id in stack.appliedNodes &&
+            stack.overrides[last.id].orEmpty().none { "mesh_baseline" in it }) {
+            if (last.targets.containsAll(normalized)) return stack to last.id
+            val merged = (last.targets + normalized).distinct()
+            val updatedInstance = last.copy(targets = merged)
+            val updatedNode = stack.appliedNodes.getValue(last.id).let { node ->
+                node.copy(capability = node.capability.copy(targets = merged))
+            }
+            val next = stack.copy(
+                instances = stack.instances.dropLast(1) + updatedInstance,
+                appliedNodes = stack.appliedNodes + (last.id to updatedNode),
+            )
+            return next to last.id
+        }
+        val appended = append(stack, normalized)
+        return appended to appended.instances.last().id
+    }
 }

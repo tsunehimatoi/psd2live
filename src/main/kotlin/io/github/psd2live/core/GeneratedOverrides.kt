@@ -130,7 +130,11 @@ internal object GeneratedOverrides {
             val preserveChildren = command["preserve_children"]?.jsonPrimitive?.booleanOrNull == true
             if (preserveChildren && !generator.startsWith("modifier:")) return@map command
             require(!preserveChildren || kind == "warp") { "Keeping children requires a warp target" }
-            if (kind == "rotation") return@map RotationCorrections.capture(model, id, key, command, generator, absolute = GeometryEditIntent.mode(command) == "absolute")
+            if (kind == "rotation") {
+                val rotationAxes = (model.deformers.firstOrNull { it.id.raw == id } as? Deformer.Rotation)?.geometryGrid?.axes.orEmpty()
+                if (key.isEmpty() && rotationAxes.isNotEmpty()) return@map command
+                return@map RotationCorrections.capture(model, id, key, command, generator, absolute = GeometryEditIntent.mode(command) == "absolute")
+            }
 			val blendTargets = model.blendParametersIn(key)
 			if (blendTargets.size == 1 && generator.startsWith("modifier:") && (kind == "mesh" || kind == "warp")) {
 				captureBlendOverride(model, kind, id, key, command, generator, blendTargets.single())?.let { return@map it }
@@ -275,7 +279,7 @@ internal object GeneratedOverrides {
 					if (command["preserve_children"]?.jsonPrimitive?.booleanOrNull != true) return@flatMap listOf(command)
 					val kind = kindOf(command) ?: return@flatMap listOf(command)
 					val generator = generatorOverride ?: owner(graph, shown, kind, command.getValue("id").jsonPrimitive.content, key(command, "key"), skins)
-					require(generator == null) { keepingChildren(generator!!) }
+					require(generator == null || generator.startsWith("modifier:")) { keepingChildren(generator!!) }
 					listOf(command)
 				}
 				RigBezierJournal.OP -> {
@@ -522,7 +526,7 @@ internal object GeneratedOverrides {
         return result
     }
 
-    private fun childrenBinding(model: PuppetModel, id: String): JsonObject = buildJsonObject {
+    internal fun childrenBinding(model: PuppetModel, id: String): JsonObject = buildJsonObject {
         model.drawables.filter { it.parentDeformerId?.raw == id }.sortedBy { it.id.raw }.forEach {
             put("mesh:${it.id.raw}", geometryBinding(model, "mesh", it.id.raw))
         }
@@ -530,6 +534,35 @@ internal object GeneratedOverrides {
             val kind = if (it is Deformer.Warp) "warp" else "rotation"
             put("$kind:${it.id.raw}", geometryBinding(model, kind, it.id.raw))
         }
+    }
+
+    /** True when [stagePuppet] already matches the binding, parameter set, and rest geometry [command] was captured on. */
+    internal fun stageMatchesOverride(
+        stagePuppet: PuppetModel,
+        stageIr: io.github.psd2live.format.model.RigIR,
+        finalIr: io.github.psd2live.format.model.RigIR,
+        command: JsonObject,
+    ): Boolean {
+        if (!isOverride(command) || command["channel"] != null) return true
+        val target = command["target"]?.jsonPrimitive?.contentOrNull ?: return true
+        val kind = target.substringBefore(':', "")
+        val id = target.substringAfter(':', "")
+        if (kind.isEmpty() || id.isEmpty()) return true
+        val expectedBinding = command["geometry_binding"]?.jsonPrimitive?.contentOrNull
+        if (expectedBinding != null && geometryBinding(stagePuppet, kind, id) != expectedBinding) return false
+        if (command["preserve_children"]?.jsonPrimitive?.booleanOrNull == true &&
+            command["children_binding"] != childrenBinding(stagePuppet, id)) return false
+        val stageParams = stagePuppet.parameters.mapTo(HashSet()) { it.id.raw }
+        val key = command["key"]?.jsonObject.orEmpty()
+        if (key.keys.any { it !in stageParams }) return false
+        val blendParam = command["blend_parameter"]?.jsonPrimitive?.contentOrNull
+        if (blendParam != null && stagePuppet.parameters.none { it.id.raw == blendParam && it.kind == ParameterKind.BLEND_SHAPE }) return false
+        if (kind == "mesh") {
+            val stageGeom = stageIr.meshes.firstOrNull { it.id == id }?.geometry
+            val finalGeom = finalIr.meshes.firstOrNull { it.id == id }?.geometry
+            if (stageGeom != finalGeom) return false
+        }
+        return true
     }
 
     /** Conservative vertex identity and local-space contract; never reapply offsets to an equal-sized remesh. */

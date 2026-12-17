@@ -49,6 +49,18 @@ internal object ModifierApplyPlan {
                     command["target"]?.jsonPrimitive?.contentOrNull?.takeIf { ':' in it }?.let { target ->
                         val kind = target.substringBefore(':').let { if (it in setOf("warp", "rotation")) "deformer" else it }
                         authoringInput(kind, target.substringAfter(':'))
+                    } ?: run {
+                        val op = command["op"]?.jsonPrimitive?.contentOrNull
+                        val id = command["id"]?.jsonPrimitive?.contentOrNull
+                        val rawKind = if (op == io.github.psd2live.core.RigBezierJournal.OP) "deformer"
+                        else command["kind"]?.jsonPrimitive?.contentOrNull?.let {
+                            when (it) {
+                                "warp", "rotation", "deformer" -> "deformer"
+                                "mesh", "art_mesh", "ART_MESH" -> "mesh"
+                                else -> null
+                            }
+                        }
+                        if (rawKind != null && id != null) authoringInput(rawKind, id)
                     }
                 }
                 stack.appliedNodes[consumer.id]?.patchInputs.orEmpty().forEach { authoringInput(it.kind, it.id) }
