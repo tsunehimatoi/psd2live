@@ -52,7 +52,7 @@ internal object WorkspaceInspectionResultSchemas {
     private val group = s.obj(mapOf("target" to s.handle(), "name" to s.string(),
         "kind" to s.choices(*VertexGroupKind.entries.map { it.jsonName }.toTypedArray()), "vertices" to s.integer(0), "weighted" to s.integer(0), "max" to s.number()))
     private fun page(scope: String, item: JsonObject) = scoped(scope,
-        mapOf("items" to s.array(item, 0, 64), "total" to s.integer(0), "next" to s.integer(1)), setOf("items", "total"))
+        mapOf("items" to s.array(item), "total" to s.integer(0), "next" to s.integer(1)), setOf("items", "total"))
     private val inspect = s.union(listOf(
         scoped("object", objectFields, setOf("target", "name", "visible", "channels", "inherited")),
         scoped("project", projectFields, setOf("loaded", "busy", "canvas", "layers", "parameters")),

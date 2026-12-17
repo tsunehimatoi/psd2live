@@ -55,7 +55,7 @@ internal fun registerAuxiliaryOperations(registry: WorkspaceOperationRegistry, w
         JsonObject(captured.result() + ("snapshot" to snapshot(captured, request.text("id")).json()))
     }
     register("snapshot_list", "List saved parameter snapshots in assigned order. offset and limit page one captured project state; summaries omit values, which snapshot_get returns.",
-        mapOf("offset" to number(0, Int.MAX_VALUE), "limit" to number(1, 64)), kind = WorkspaceOperationKind.QUERY) { request ->
+        mapOf("offset" to number(0, Int.MAX_VALUE), "limit" to number(1, Int.MAX_VALUE)), kind = WorkspaceOperationKind.QUERY) { request ->
         val captured = port.savedProjectData()
         val offset = request["offset"]?.jsonPrimitive?.int ?: 0
         val limit = request["limit"]?.jsonPrimitive?.int ?: 24

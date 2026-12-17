@@ -152,7 +152,7 @@ internal fun WorkspaceQueries.inspect(a: JsonObject): JsonObject {
                     else -> error("Unknown inspect scope")
                 }.filter { a["query"]?.jsonPrimitive?.content?.let { query -> it.toString().contains(query, ignoreCase = true) } ?: true }
                 val offset = a["offset"]?.jsonPrimitive?.int ?: 0; val limit = a["limit"]?.jsonPrimitive?.int ?: 24
-                require(offset >= 0 && limit in 1..64)
+                require(offset >= 0 && limit >= 1)
                 put("items", JsonArray(items.drop(offset).take(limit)))
                 put("total", items.size)
                 if (offset.toLong() + limit < items.size) put("next", offset + limit)

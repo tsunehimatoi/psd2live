@@ -141,7 +141,12 @@ internal fun registerIntentOperations(registry: WorkspaceOperationRegistry, port
             "motion clips, each list capped at limit (default 200) with its total. Use it to plan; inspect one object with workspace_inspect.",
         buildJsonObject {
             put("type", "object"); put("additionalProperties", false)
-            putJsonObject("properties") { putJsonObject("limit") { put("type", "integer"); put("minimum", 1); put("maximum", 500) } }
+            putJsonObject("properties") {
+                putJsonObject("limit") {
+                    put("type", "integer"); put("minimum", 1)
+                    put("description", "Maximum items per list (minimum 1, default 200, unbounded).")
+                }
+            }
             put("required", JsonArray(emptyList()))
         }, WorkspaceOperationKind.QUERY, resultSchema = overviewSchema)) { request, _ ->
         WorkspaceOperationOutput(reads.captureQueries().overview(request["limit"]?.jsonPrimitive?.int ?: 200))

@@ -142,6 +142,38 @@ internal class WorkspaceExportSession(
         runCatching { Files.walk(stage).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) } }
         Unit
     }
+
+    companion object {
+        private val OWNED_SOURCE_HASH_REGEX = Regex("^[0-9a-fA-F]{64}(?:\\.[A-Za-z0-9]+)?$")
+
+        fun isPlaceholderOrHashSourceName(name: String?): Boolean {
+            if (name.isNullOrBlank()) return true
+            val trimmed = name.trim()
+            if (trimmed.equals("Generated artwork", ignoreCase = true)) return true
+            val fileName = trimmed.substringAfterLast('/').substringAfterLast('\\')
+            if (OWNED_SOURCE_HASH_REGEX.matches(fileName)) return true
+            val stem = if (fileName.contains('.')) fileName.substringBeforeLast('.') else fileName
+            return stem.length == 64 && stem.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+        }
+
+        fun archiveSourceName(path: Path): String? {
+            val fileName = path.fileName?.toString()?.takeIf(String::isNotBlank) ?: return null
+            val stem = when {
+                fileName.endsWith(".psd2live", ignoreCase = true) -> fileName.dropLast(".psd2live".length)
+                fileName.contains('.') -> fileName.substringBeforeLast('.')
+                else -> fileName
+            }.trim()
+            if (stem.isEmpty() || isPlaceholderOrHashSourceName(stem)) return null
+            return "$stem.psd"
+        }
+
+        fun resolveSourceName(facts: WorkspaceHostFacts): String {
+            val fromArchive = facts.projectFile?.takeIf(String::isNotBlank)
+                ?.let { runCatching { archiveSourceName(Path.of(it)) }.getOrNull() }
+            val fromSource = facts.sourceName?.takeUnless(::isPlaceholderOrHashSourceName)
+            return fromArchive ?: fromSource ?: "model.psd"
+        }
+    }
 }
 
 /** Restore overwritten files if publishing a file family fails partway through. */

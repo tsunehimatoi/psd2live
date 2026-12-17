@@ -319,10 +319,15 @@ internal class DesktopPresentation(private val viewModel: PSD2LiveViewModel) : W
 
     override fun projectInstalled(view: PSD2LiveState, expected: PSD2LiveState, projectId: String, file: Path?, source: Path,
                                   document: WorkspaceDocument, preview: RigPreviewModel, dirty: Boolean) {
-        // Archives saved without a desktop can omit the document's settings from their UI presentation.
-        viewModel.installProjectState(withDocument(view, document).copy(
+        // Archives saved without a desktop can omit the document's settings or projectSourceName from their UI presentation.
+        val decoded = withDocument(view, document)
+        val cleanSourceName = decoded.projectSourceName?.takeUnless(io.github.psd2live.application.WorkspaceExportSession::isPlaceholderOrHashSourceName)
+            ?: file?.let(io.github.psd2live.application.WorkspaceExportSession::archiveSourceName)
+            ?: source.fileName?.toString()?.takeUnless(io.github.psd2live.application.WorkspaceExportSession::isPlaceholderOrHashSourceName)
+        viewModel.installProjectState(decoded.copy(
             atlasArrangement = AtlasArrangementCodec.decode(document.settings),
-            projectId = projectId, projectFile = file?.toString(), inputPath = source.toString(), loadedInputPath = source.toString(),
+            projectId = projectId, projectFile = file?.toString(), projectSourceName = cleanSourceName,
+            inputPath = source.toString(), loadedInputPath = source.toString(),
             analysis = preview.analysis, previewModel = preview,
         ), expected, dirty = dirty, document = document)
     }

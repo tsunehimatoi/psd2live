@@ -107,7 +107,11 @@ internal class HeadlessPresentation(
 
     override fun projectInstalled(view: View, expected: View, projectId: String, file: Path?, source: Path, document: WorkspaceDocument,
                                   preview: RigPreviewModel, dirty: Boolean) {
-        val name = (view.presentation["projectSourceName"] as? JsonPrimitive)?.content ?: source.fileName?.toString()
+        val savedName = (view.presentation["projectSourceName"] as? JsonPrimitive)?.content
+            ?.takeUnless(WorkspaceExportSession::isPlaceholderOrHashSourceName)
+        val archiveName = file?.let(WorkspaceExportSession::archiveSourceName)
+        val rawSourceName = source.fileName?.toString()?.takeUnless(WorkspaceExportSession::isPlaceholderOrHashSourceName)
+        val name = savedName ?: archiveName ?: rawSourceName
         this.view = view.copy(projectId = projectId, projectFile = file?.toString(), inputPath = source.toString(), sourceName = name)
         syncRegistry()
     }
@@ -118,7 +122,14 @@ internal class HeadlessPresentation(
     override fun projectProgressCleared() = Unit
     override fun saveStarted() { synchronized(this) { saving++ } }
     override fun saveFinished(path: Path, head: String, baseline: View, runtimeState: String, runtimeSaved: Boolean) {
-        synchronized(this) { saving--; if (view.projectId == baseline.projectId) view = view.copy(projectFile = path.toString()) }
+        synchronized(this) {
+            saving--
+            if (view.projectId == baseline.projectId) {
+                val archiveName = WorkspaceExportSession.archiveSourceName(path)
+                val nextSourceName = archiveName ?: view.sourceName?.takeUnless(WorkspaceExportSession::isPlaceholderOrHashSourceName)
+                view = view.copy(projectFile = path.toString(), sourceName = nextSourceName)
+            }
+        }
         syncRegistry()
     }
     override fun saveFailed(failure: Throwable, view: View) { synchronized(this) { saving-- } }

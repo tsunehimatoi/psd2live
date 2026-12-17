@@ -405,7 +405,7 @@ internal fun registerLayoutOperations(registry: WorkspaceOperationRegistry, port
             "kind" to buildJsonObject { put("type", "string"); put("enum", JsonArray(MaterialKind.entries.map { JsonPrimitive(it.name.lowercase()) })) },
             "unused" to buildJsonObject { put("type", "boolean") },
             "offset" to buildJsonObject { put("type", "integer"); put("minimum", 0) },
-            "limit" to buildJsonObject { put("type", "integer"); put("minimum", 1); put("maximum", 256) }), emptyList()),
+            "limit" to buildJsonObject { put("type", "integer"); put("minimum", 1); put("description", "Maximum items per page (minimum 1, default 64, unbounded).") }), emptyList()),
         WorkspaceOperationKind.QUERY, resultSchema = WorkspaceLayoutOperations.listSchema)) { request, _ ->
         val state = reads.captureQueries().layoutState() ?: throw IllegalStateException("No workspace is loaded")
         WorkspaceOperationOutput(WorkspaceMaterialQueries.list(state, request))

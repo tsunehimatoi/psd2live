@@ -44,7 +44,7 @@ internal object WorkspaceObjectSchemas {
 		"renames" to s.array(s.obj(mapOf("target" to describe(s.handle(), "kind:id: parameter, param_group, mesh, warp, rotation or part."),
 			"id" to describe(s.handle(), "The new ID: 1-64 ASCII letters, digits or underscores, starting with a letter."))), 1, 4096),
 	), listOf("renames"))
-	val find = s.obj(findFields + mapOf("offset" to s.integer(0), "limit" to s.integer(1, 256)), emptySet())
+	val find = s.obj(findFields + mapOf("offset" to s.integer(0), "limit" to s.integer(1)), emptySet())
 
 	private val changed = s.array(s.handle(), 1, Int.MAX_VALUE)
 	private fun result(fields: Map<String, JsonObject>) =

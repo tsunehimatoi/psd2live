@@ -47,14 +47,14 @@ internal fun registerWarpControlOperations(registry: WorkspaceOperationRegistry,
             if(kind == "handle") mapOf("direction" to s.choices("left", "right", "top", "bottom")) else emptyMap())
     })
     registry.register(WorkspaceOperationDefinition("warp_get_controls",
-        "Read Bezier divisions and editor controls from one committed capture. summary omits controls; points pages anchors then handles up to 256. Positions are parent-local; persisted=false means controls were reconstructed from the sampled lattice. CMO3 stores sampled geometry and division metadata, without these editor handles.",
+        "Read Bezier divisions and editor controls from one committed capture. summary omits controls; points pages anchors then handles (default limit 64). Positions are parent-local; persisted=false means controls were reconstructed from the sampled lattice. CMO3 stores sampled geometry and division metadata, without these editor handles.",
         s.obj(mapOf("target" to s.handle(), "coordinate" to s.dictionary(s.number()), "detail" to s.choices("summary", "points"),
-            "offset" to s.integer(0), "limit" to s.integer(1, 256)), setOf("target")), WorkspaceOperationKind.QUERY,
+            "offset" to s.integer(0), "limit" to s.integer(1)), setOf("target")), WorkspaceOperationKind.QUERY,
         resultSchema = s.obj(mapOf("state" to s.handle(), "revisionId" to s.handle(), "target" to s.handle(),
             "persisted" to s.boolean(), "representation" to s.constant("journal_controls_with_sampled_residual"),
             "rows" to s.integer(1, 16), "columns" to s.integer(1, 16), "coordinateSpace" to s.constant("parent_local_x_right_y_down"),
             "anchorCount" to s.integer(4), "handleCount" to s.integer(8), "cmo3_has_handles" to s.constant(false),
-            "controls" to s.array(control, 0, 256), "nextOffset" to s.integer(0)),
+            "controls" to s.array(control), "nextOffset" to s.integer(0)),
             setOf("state", "revisionId", "target", "persisted", "representation", "rows", "columns", "coordinateSpace", "anchorCount", "handleCount", "cmo3_has_handles")))) { request, _ ->
         val target = request.getValue("target").jsonPrimitive.content
         require(target.startsWith("warp:") && target.substringAfter(':').isNotBlank()) { "Use a warp:id handle" }

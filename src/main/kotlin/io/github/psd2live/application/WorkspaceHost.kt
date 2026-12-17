@@ -464,7 +464,7 @@ internal class WorkspaceHost<V>(
             requireExpected(state, captured)
             val current = presentation.current()
             if (current.facts().analyzing || current.facts().generating && mutationAuthor(MutationAuthor.AGENT) != MutationAuthor.USER) throw WorkspaceBusy()
-            WorkspaceExportSession(captured, current.facts().sourceName ?: "model.psd")
+            WorkspaceExportSession(captured, WorkspaceExportSession.resolveSourceName(current.facts()))
         }
         return session.psd(Path.of(path), scale, includeGeneratedLayers)
     }
@@ -474,7 +474,7 @@ internal class WorkspaceHost<V>(
             requireExpected(state, captured)
             val current = presentation.current()
             if (current.facts().analyzing || current.facts().generating && mutationAuthor(MutationAuthor.AGENT) != MutationAuthor.USER) throw WorkspaceBusy()
-            WorkspaceExportSession(captured, current.facts().sourceName ?: "model.psd")
+            WorkspaceExportSession(captured, WorkspaceExportSession.resolveSourceName(current.facts()))
         }
         return session.model(Path.of(outputDirectory))
     }
@@ -485,7 +485,7 @@ internal class WorkspaceHost<V>(
             requireExpected(state, captured)
             val current = presentation.current()
             if (current.facts().analyzing || current.facts().generating && mutationAuthor(MutationAuthor.AGENT) != MutationAuthor.USER) throw WorkspaceBusy()
-            WorkspaceExportSession(captured, current.facts().sourceName ?: "model.psd")
+            WorkspaceExportSession(captured, WorkspaceExportSession.resolveSourceName(current.facts()))
         }
         return session.target(targetId, Path.of(outputDirectory), settings)
     }

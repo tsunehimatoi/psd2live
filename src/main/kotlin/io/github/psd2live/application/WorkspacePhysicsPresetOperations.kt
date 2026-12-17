@@ -28,7 +28,7 @@ internal fun registerPhysicsPresetLibraryOperations(registry: WorkspaceOperation
             workspaceBound = false, resultSchema = output)) { request, _ -> WorkspaceOperationOutput(execute(request)) }
     }
     register("physics_preset_list", "List built-in and user input/pendulum presets shared by all projects. library_state is an opaque token for saving, renaming or deleting reusable presets; model state and history do not change. Apply the returned preset with physics_apply_preset to a target group.",
-        obj(mapOf("kind" to choice("input", "pendulum"), "offset" to integer(0, Int.MAX_VALUE), "limit" to integer(1, 64)), emptyList()),
+        obj(mapOf("kind" to choice("input", "pendulum"), "offset" to integer(0, Int.MAX_VALUE), "limit" to integer(1, Int.MAX_VALUE)), emptyList()),
         obj(mapOf("library_state" to text(), "items" to array(entry), "total" to integer(0, Int.MAX_VALUE), "next" to integer(0, Int.MAX_VALUE)), listOf("library_state", "items", "total")), query = true) { request ->
         val capture = library.snapshot()
         val filter = request["kind"]?.jsonPrimitive?.content

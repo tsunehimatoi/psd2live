@@ -54,7 +54,7 @@ internal object WorkspaceMaterialQueries {
             (kind == null || it.kind.name.equals(kind, ignoreCase = true)) && (!unused || references[it.id].isNullOrEmpty()) }
         val offset = request["offset"]?.jsonPrimitive?.int ?: 0
         val limit = request["limit"]?.jsonPrimitive?.int ?: 64
-        require(offset >= 0 && limit in 1..256) { "offset must be at least 0 and limit 1..256" }
+        require(offset >= 0 && limit >= 1) { "offset must be at least 0 and limit at least 1" }
         val rows = folders.map { folder(it, library) } + items.map { item(it, references[it.id].orEmpty().size) }
         return buildJsonObject {
             folderId?.let { put("folder_id", it) }

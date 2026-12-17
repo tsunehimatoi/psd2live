@@ -28,7 +28,7 @@ internal object WorkspaceRigGeometry {
         val limit=a["limit"]?.jsonPrimitive?.int ?: 64
         val controls = if(kind == "warp" && preview == null) RigBezierJournal.read(model, overlay, id, pose) else null
         val controlCount = controls?.let { it.state.anchors.size + it.state.handles.size } ?: 0
-        require(offset in 0..maxOf(g.points.size/2, controlCount) && limit in 1..256)
+        require(offset in 0..maxOf(g.points.size/2, controlCount) && limit >= 1)
         val space=a["space"]?.jsonPrimitive?.content ?: "local"
         require(space in setOf("local","canvas"))
         require(preview==null || space=="local") { "Preview points are parent-local" }

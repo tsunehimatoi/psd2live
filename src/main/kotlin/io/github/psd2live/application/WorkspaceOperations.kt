@@ -126,7 +126,7 @@ internal class WorkspaceOperations(private val workspace: WorkspaceBackend,
             }, "query" to buildJsonObject {
                 put("type", "string"); put("minLength", 1)
                 put("description", "Words that must all occur in the operation ID or description, ignoring case.")
-            }, "offset" to integer(0, Int.MAX_VALUE), "limit" to integer(1, 64))), WorkspaceOperationKind.QUERY) { request ->
+            }, "offset" to integer(0, Int.MAX_VALUE), "limit" to integer(1, Int.MAX_VALUE))), WorkspaceOperationKind.QUERY) { request ->
             val domain = request["domain"]?.jsonPrimitive?.content
             val kind = request["kind"]?.jsonPrimitive?.content
             val words = request["query"]?.jsonPrimitive?.content?.lowercase()?.split(Regex("[\\s_]+"))?.filter(String::isNotEmpty).orEmpty()
@@ -220,7 +220,7 @@ internal class WorkspaceOperations(private val workspace: WorkspaceBackend,
             output(jobs.cancel(request.text("id")))
         }
         register("job_list", "List process-local jobs, optionally filtered by project ID. Results are paged in creation order.",
-            schema(mapOf("project_id" to string(), "offset" to integer(0, Int.MAX_VALUE), "limit" to integer(1, 64))),
+            schema(mapOf("project_id" to string(), "offset" to integer(0, Int.MAX_VALUE), "limit" to integer(1, Int.MAX_VALUE))),
             WorkspaceOperationKind.QUERY) { request ->
             val matching = jobs.list(request["project_id"]?.jsonPrimitive?.content)
             val offset = request["offset"]?.jsonPrimitive?.int ?: 0
