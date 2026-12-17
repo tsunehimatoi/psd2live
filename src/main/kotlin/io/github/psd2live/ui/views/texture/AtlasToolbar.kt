@@ -1029,7 +1029,10 @@ internal fun <T> GlidingSegments(
 				// Measured outside the tooltip, whose own box would make every segment sit at its origin.
 				Box(
 					Modifier
-						.onGloballyPositioned { bounds[i] = it.positionInParent().x to it.size.width.toFloat() }
+						.onGloballyPositioned {
+							val next = it.positionInParent().x to it.size.width.toFloat()
+							if (bounds[i] != next) bounds[i] = next
+						}
 						.onPointerEvent(PointerEventType.Enter) { hovered = i },
 				) {
 				BarTooltip(tooltip(choice)) {

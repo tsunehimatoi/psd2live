@@ -19,6 +19,7 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -343,39 +344,44 @@ private fun OverflowFilterTabs(
 	val typography = LocalToolTypography.current
 	val textMeasurer = rememberTextMeasurer()
 	val measureStyle = typography.caption.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-
-	BoxWithConstraints(modifier) {
-		val maxPx = constraints.maxWidth
-		val horizontalPadPx = with(density) { 16.dp.roundToPx() }
-		val badgeExtraPx = with(density) { 14.dp.roundToPx() }
-		val ellipsisWidthPx = with(density) { 28.dp.roundToPx() }
-		val widths = items.map { item ->
+	val horizontalPadPx = with(density) { 16.dp.roundToPx() }
+	val badgeExtraPx = with(density) { 14.dp.roundToPx() }
+	val ellipsisWidthPx = with(density) { 28.dp.roundToPx() }
+	val widths = remember(items, measureStyle, horizontalPadPx, badgeExtraPx) {
+		items.map { item ->
 			textMeasurer.measure(text = item.label, style = measureStyle).size.width +
 				horizontalPadPx +
 				if (item.badge != null) badgeExtraPx else 0
 		}
-		val selectedIndex = items.indexOfFirst { it.filter == selected }.coerceAtLeast(0)
-		val (visible, overflow) = remember(items, widths, maxPx, selectedIndex) {
-			pickVisibleFilterTabs(items, widths, maxPx, ellipsisWidthPx, selectedIndex)
-		}
+	}
+	var maxPx by remember { mutableIntStateOf(0) }
+	val effectiveMaxPx = if (maxPx > 0) maxPx else Int.MAX_VALUE
+	val selectedIndex = items.indexOfFirst { it.filter == selected }.coerceAtLeast(0)
+	val (visible, overflow) = remember(items, widths, effectiveMaxPx, ellipsisWidthPx, selectedIndex) {
+		pickVisibleFilterTabs(items, widths, effectiveMaxPx, ellipsisWidthPx, selectedIndex)
+	}
 
-		Row(modifier = Modifier.fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
-			for (item in visible) {
-				LogFilterTab(
-					text = item.label,
-					badge = item.badge,
-					selected = item.filter == selected,
-					onClick = { onSelect(item.filter) },
-				)
-			}
-			if (overflow.isNotEmpty()) {
-				OverflowEllipsis(
-					highlighted = overflow.any { it.filter == selected },
-					items = overflow,
-					selected = selected,
-					onSelect = onSelect,
-				)
-			}
+	Row(
+		modifier = modifier
+			.fillMaxHeight()
+			.onSizeChanged { if (maxPx != it.width) maxPx = it.width },
+		verticalAlignment = Alignment.CenterVertically,
+	) {
+		for (item in visible) {
+			LogFilterTab(
+				text = item.label,
+				badge = item.badge,
+				selected = item.filter == selected,
+				onClick = { onSelect(item.filter) },
+			)
+		}
+		if (overflow.isNotEmpty()) {
+			OverflowEllipsis(
+				highlighted = overflow.any { it.filter == selected },
+				items = overflow,
+				selected = selected,
+				onSelect = onSelect,
+			)
 		}
 	}
 }

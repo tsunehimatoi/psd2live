@@ -65,6 +65,12 @@ internal class LiveCanvasCamera(
 	/** Read inside non-composited Preview stats pill fallback so software/headless builds update FPS/zoom text. */
 	fun observeFpsFallback(): Int = fpsFallbackTickState.intValue
 
+	/** Wakes paused/settled Preview frame pumps on viewport resize without restarting their coroutine. */
+	fun notifyViewportSizeChanged() {
+		version++
+		cameraActivity.trySend(Unit)
+	}
+
 	/**
 	 * Applies document camera state when no local drag or unsettled wheel zoom owns the camera.
 	 * Returns true if the camera changed.

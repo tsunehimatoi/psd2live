@@ -257,7 +257,10 @@ internal fun WorkspaceTabRail(
 							onDrag = { dragItem(item.id, it) },
 							onDragEnd = { endDrag(item.id) },
 							modifier = Modifier
-								.onGloballyPositioned { itemBounds[item.id] = it.positionInParent().y to it.size.height.toFloat() }
+								.onGloballyPositioned {
+									val next = it.positionInParent().y to it.size.height.toFloat()
+									if (itemBounds[item.id] != next) itemBounds[item.id] = next
+								}
 								.zIndex(if (dragging || settlingId == item.id) 1f else 0f)
 								.graphicsLayer {
 									translationY = if (dragging) dragTop - (itemBounds[item.id]?.first ?: dragTop) else slide(item.id).value

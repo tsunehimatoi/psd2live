@@ -25,7 +25,6 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -44,11 +43,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import io.github.psd2live.ui.components.Divider
 import io.github.psd2live.ui.components.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
@@ -144,11 +149,52 @@ internal fun PanelToolbar(
 ) {
 	val colors = LocalToolColors.current
 	val typography = LocalToolTypography.current
+	val density = LocalDensity.current
 	val textMeasurer = rememberTextMeasurer()
 	val fitText = search?.takeIf { it.fitContent }?.let { it.query.ifEmpty { it.placeholder } }
-	val fitTextWidth = if (fitText == null) 0.dp else with(LocalDensity.current) {
+	val fitTextWidth = if (fitText == null) 0.dp else with(density) {
 		remember(fitText, typography.body) { textMeasurer.measure(fitText, typography.body).size.width }.toDp()
 	}
+	var barWidthPx by remember { mutableIntStateOf(0) }
+	var opened by remember { mutableStateOf(false) }
+	fun computeFieldWidthDp(maxWidth: Dp): Dp = if (fitText != null) {
+		(fitTextWidth + PanelSearchChrome).coerceIn(PanelSearchFitMin, (maxWidth * PanelSearchFitShare).coerceAtLeast(PanelSearchFitMin))
+	} else {
+		(maxWidth * PanelSearchFieldShare).coerceIn(PanelSearchFieldWidths.start, PanelSearchFieldWidths.endInclusive)
+	}
+	val hasSearch = search != null
+	// Derive discrete toolbar breakpoints (docked: Boolean, labelsShown: Int) so continuous 1px panel width resizing
+	// neither invokes SubcomposeLayout (BoxWithConstraints) nor recomposes toolbar items until a breakpoint flips.
+	val docked by remember(hasSearch, density) {
+		derivedStateOf {
+			val maxW = if (barWidthPx > 0) with(density) { barWidthPx.toDp() } else 360.dp
+			hasSearch && maxW >= PanelSearchDockWidth
+		}
+	}
+	val labelStyle = typography.caption.copy(fontSize = 10.5.sp)
+	val labelWidths = remember(labels, labelStyle, density) {
+		if (labels.isEmpty()) emptyList()
+		else labels.map { label ->
+			with(density) { textMeasurer.measure(label, labelStyle).size.width.toDp() } + PanelToolLabelGap
+		}
+	}
+	val labelsShown by remember(labelWidths, iconCount, reservedWidth, hasSearch, fitText, fitTextWidth, density) {
+		derivedStateOf {
+			if (labelWidths.isEmpty()) 0 else {
+				val maxW = if (barWidthPx > 0) with(density) { barWidthPx.toDp() } else 360.dp
+				val isDocked = hasSearch && maxW >= PanelSearchDockWidth
+				val fieldW = computeFieldWidthDp(maxW)
+				val room = maxW - reservedWidth
+				val labelRoom = when {
+					!hasSearch -> room
+					isDocked -> room - fieldW - 3.dp
+					else -> room - PanelToolHeight - 3.dp
+				}
+				countFittingToolLabels(labelWidths, iconCount, labelRoom)
+			}
+		}
+	}
+	val expanded = search != null && !docked && (opened || search.query.isNotEmpty())
 	Column(Modifier.fillMaxWidth()) {
 		Column(
 			modifier = modifier
@@ -157,55 +203,50 @@ internal fun PanelToolbar(
 				.padding(horizontal = 4.dp, vertical = 3.dp),
 			verticalArrangement = Arrangement.spacedBy(3.dp),
 		) {
-			BoxWithConstraints(Modifier.fillMaxWidth().height(PanelToolHeight)) {
-				val docked = search != null && maxWidth >= PanelSearchDockWidth
-				var opened by remember { mutableStateOf(false) }
-				val expanded = search != null && !docked && (opened || search.query.isNotEmpty())
-				val fieldWidth = if (fitText != null) {
-					(fitTextWidth + PanelSearchChrome).coerceIn(PanelSearchFitMin, (maxWidth * PanelSearchFitShare).coerceAtLeast(PanelSearchFitMin))
-				} else {
-					(maxWidth * PanelSearchFieldShare).coerceIn(PanelSearchFieldWidths.start, PanelSearchFieldWidths.endInclusive)
-				}
-				val room = maxWidth - reservedWidth
-				val labelRoom = when {
-					search == null -> room
-					docked -> room - fieldWidth - 3.dp
-					else -> room - PanelToolHeight - 3.dp
-				}
-				val labelsShown = shownToolLabels(labels, iconCount, labelRoom)
-				Row(
-					modifier = Modifier.fillMaxSize(),
-					verticalAlignment = Alignment.CenterVertically,
-					horizontalArrangement = Arrangement.spacedBy(3.dp),
-				) {
-					when {
-						search == null -> content(labelsShown)
-						docked -> {
-							PanelSearchField(
-								search = search,
-								focusOnShow = false,
-								showClose = search.query.isNotEmpty(),
-								onClose = { search.onQueryChange("") },
-								modifier = Modifier.width(fieldWidth),
-							)
-							content(labelsShown)
-						}
-						expanded -> PanelSearchField(
+			Row(
+				modifier = Modifier
+					.fillMaxWidth()
+					.height(PanelToolHeight)
+					.onSizeChanged { if (barWidthPx != it.width) barWidthPx = it.width },
+				verticalAlignment = Alignment.CenterVertically,
+				horizontalArrangement = Arrangement.spacedBy(3.dp),
+			) {
+				when {
+					search == null -> content(labelsShown)
+					docked -> {
+						PanelSearchField(
 							search = search,
-							focusOnShow = opened,
-							showClose = true,
-							onClose = {
-								search.onQueryChange("")
-								opened = false
+							focusOnShow = false,
+							showClose = search.query.isNotEmpty(),
+							onClose = { search.onQueryChange("") },
+							modifier = Modifier.layout { measurable, constraints ->
+								val parentW = if (barWidthPx > 0) barWidthPx.toDp() else constraints.maxWidth.toDp()
+								val targetPx = computeFieldWidthDp(parentW).roundToPx()
+									.coerceIn(constraints.minWidth, constraints.maxWidth)
+								val placeable = measurable.measure(Constraints.fixedWidth(targetPx).copy(
+									minHeight = constraints.minHeight,
+									maxHeight = constraints.maxHeight,
+								))
+								layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
 							},
-							modifier = Modifier.weight(1f),
 						)
-						else -> {
-							PanelIconButton(onClick = { opened = true }, tooltip = search.placeholder) {
-								IconSearch(tint = colors.textMuted)
-							}
-							content(labelsShown)
+						content(labelsShown)
+					}
+					expanded -> PanelSearchField(
+						search = search,
+						focusOnShow = opened,
+						showClose = true,
+						onClose = {
+							search.onQueryChange("")
+							opened = false
+						},
+						modifier = Modifier.weight(1f),
+					)
+					else -> {
+						PanelIconButton(onClick = { opened = true }, tooltip = search.placeholder) {
+							IconSearch(tint = colors.textMuted)
 						}
+						content(labelsShown)
 					}
 				}
 			}
@@ -326,6 +367,17 @@ internal fun PanelToolbarTitle(text: String, modifier: Modifier = Modifier) {
 	)
 }
 
+private fun countFittingToolLabels(labelWidths: List<Dp>, iconCount: Int, maxWidth: Dp): Int {
+	var used = 22.dp * iconCount + 3.dp * (iconCount + 1) + 5.dp + 8.dp
+	var shown = 0
+	for (width in labelWidths) {
+		if (used + width > maxWidth) break
+		used += width
+		shown++
+	}
+	return shown
+}
+
 /**
  * How many of a toolbar's [labels] fit beside its [iconCount] 22dp buttons in [maxWidth]: labels appear in
  * order as the panel widens, each only once everything before it fits.
@@ -335,15 +387,10 @@ internal fun shownToolLabels(labels: List<String>, iconCount: Int, maxWidth: Dp)
 	val labelStyle = LocalToolTypography.current.caption.copy(fontSize = 10.5.sp)
 	val measurer = rememberTextMeasurer()
 	val density = LocalDensity.current
-	var used = 22.dp * iconCount + 3.dp * (iconCount + 1) + 5.dp + 8.dp
-	var shown = 0
-	for (label in labels) {
-		val width = with(density) { measurer.measure(label, labelStyle).size.width.toDp() } + PanelToolLabelGap
-		if (used + width > maxWidth) break
-		used += width
-		shown++
+	val widths = remember(labels, labelStyle, density) {
+		labels.map { label -> with(density) { measurer.measure(label, labelStyle).size.width.toDp() } + PanelToolLabelGap }
 	}
-	return shown
+	return countFittingToolLabels(widths, iconCount, maxWidth)
 }
 
 /** Icon button that slides its text label in beside the icon when the toolbar has room. */
@@ -547,6 +594,10 @@ internal fun Modifier.panelDivider(horizontal: Boolean, highlighted: Boolean = f
     val hovered by interaction.collectIsHoveredAsState()
     var resizing by remember { mutableStateOf(false) }
     val resize by androidx.compose.runtime.rememberUpdatedState(onResize)
+    val batchKey = remember { Any() }
+    DisposableEffect(batchKey) {
+        onDispose { io.github.psd2live.render.FrameInputBatcher.cancelKey(batchKey) }
+    }
     return background(colors.windowBackground).hoverable(interaction)
         .pointerHoverIcon(androidx.compose.ui.input.pointer.PointerIcon(java.awt.Cursor.getPredefinedCursor(
             if (horizontal) java.awt.Cursor.E_RESIZE_CURSOR else java.awt.Cursor.N_RESIZE_CURSOR)))
@@ -557,10 +608,22 @@ internal fun Modifier.panelDivider(horizontal: Boolean, highlighted: Boolean = f
             else drawLine(color, androidx.compose.ui.geometry.Offset(0f, size.height / 2),
                 androidx.compose.ui.geometry.Offset(size.width, size.height / 2), 1.dp.toPx())
         }.pointerInput(horizontal) {
-            detectDragGestures(onDragStart = { resizing = true }, onDragEnd = { resizing = false },
-                onDragCancel = { resizing = false }) { change, delta ->
+            detectDragGestures(
+                onDragStart = { resizing = true },
+                onDragEnd = {
+                    io.github.psd2live.render.FrameInputBatcher.flushKey(batchKey)
+                    resizing = false
+                },
+                onDragCancel = {
+                    io.github.psd2live.render.FrameInputBatcher.flushKey(batchKey)
+                    resizing = false
+                },
+            ) { change, delta ->
                 change.consume()
-                resize(if (horizontal) delta.x else delta.y)
+                val d = if (horizontal) delta.x else delta.y
+                io.github.psd2live.render.FrameInputBatcher.accumulateDelta(batchKey, d) { total ->
+                    resize(total)
+                }
             }
         }
 }

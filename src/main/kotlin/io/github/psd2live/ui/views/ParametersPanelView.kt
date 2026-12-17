@@ -105,6 +105,7 @@ import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
@@ -605,6 +606,10 @@ internal fun ParametersListView(
 	val dividerHalfWidth = with(density) { (ParamRowDividerWidth / 2).toPx() }
 	var dividerHovered by remember { mutableStateOf(false) }
 	var dividerDrag by remember { mutableStateOf<Pair<Float, Dp>?>(null) }
+	val nameDividerBatchKey = remember { Any() }
+	DisposableEffect(nameDividerBatchKey) {
+		onDispose { io.github.psd2live.render.FrameInputBatcher.cancelKey(nameDividerBatchKey) }
+	}
 	CompositionLocalProvider(
 		LocalParameterNameWidth provides shownNameWidth,
 		LocalInlineEditorRegions provides renameEditorRegions,
@@ -715,8 +720,11 @@ internal fun ParametersListView(
 							val change = event.changes.firstOrNull() ?: return@onPointerEvent
 							val drag = dividerDrag
 							if (drag != null) {
-								val next = drag.second + with(density) { (change.position.x - drag.first).toDp() }
-								nameWidth = next.coerceIn(nameWidthRange.start, nameWidthRange.endInclusive)
+								val next = (drag.second + with(density) { (change.position.x - drag.first).toDp() })
+									.coerceIn(nameWidthRange.start, nameWidthRange.endInclusive)
+								io.github.psd2live.render.FrameInputBatcher.setLatest(nameDividerBatchKey) {
+									if (nameWidth != next) nameWidth = next
+								}
 								change.consume()
 							} else if (change.pressed || dragState.isPressed) {
 								if (dividerHovered) dividerHovered = false
@@ -742,6 +750,7 @@ internal fun ParametersListView(
 						}
 						.onPointerEvent(PointerEventType.Release, pass = PointerEventPass.Initial) { event ->
 							if (dividerDrag != null) {
+								io.github.psd2live.render.FrameInputBatcher.flushKey(nameDividerBatchKey)
 								dividerDrag = null
 								AppSettings.parameterNameWidth = nameWidth.value
 								event.changes.forEach { it.consume() }
@@ -1751,6 +1760,22 @@ internal fun ParameterTrack(
 			}
 		}
 
+	val preparedLabels = remember(marks, highlightedKeys, hoverKey, colors.textMuted, colors.accent, labelMeasurer) {
+		val baseStyle = TextStyle(color = colors.textMuted, fontSize = 8.sp, fontFamily = FontFamily.Monospace)
+		val hiStyle = baseStyle.copy(color = colors.accent, fontWeight = FontWeight.SemiBold)
+		marks.map { mark ->
+			val hovered = hoverKey != null && abs(hoverKey!! - mark.value) < 1e-4f
+			val highlighted = highlightedKeys.any { abs(it - mark.value) < EPS_KEY }
+			val priority = when {
+				hovered -> 2
+				highlighted -> 1
+				else -> 0
+			}
+			val style = if (highlighted || hovered) hiStyle else baseStyle
+			PreparedAxisMark(mark.value, hovered, priority, labelMeasurer.measure(formatAxisValue(mark.value), style))
+		}.sortedWith(compareByDescending<PreparedAxisMark> { it.priority }.thenBy { it.value })
+	}
+
 	if (holeGpu != null && holeViewId != null && holeGpu.composited.value) {
 		val resources = remember { TrackSkiaResources() }
 		val staticKey = TrackStaticKey(valueRange.start, valueRange.endInclusive, marks, highlightedKeys, hoverKey, colors)
@@ -1811,31 +1836,14 @@ internal fun ParameterTrack(
 					}
 				}
 			}
-			val labelStyle = TextStyle(color = colors.textMuted, fontSize = 8.sp, fontFamily = FontFamily.Monospace)
-			val highlightedLabelStyle = labelStyle.copy(color = colors.accent, fontWeight = FontWeight.SemiBold)
 			val minLabelGap = 1.dp.toPx()
-			val placedLabelSpans = ArrayList<ClosedFloatingPointRange<Float>>(marks.size)
-			val sortedMarks = marks.sortedWith(
-				compareByDescending<SliderKeyMark> { mark ->
-					val hovered = hoverKey != null && abs(hoverKey!! - mark.value) < 1e-4f
-					val highlighted = highlightedKeys.any { abs(it - mark.value) < EPS_KEY }
-					when {
-						hovered -> 2
-						highlighted -> 1
-						else -> 0
-					}
-				}.thenBy { it.value },
-			)
-			for (mark in sortedMarks) {
-				val hovered = hoverKey != null && abs(hoverKey!! - mark.value) < 1e-4f
-				val highlighted = highlightedKeys.any { abs(it - mark.value) < EPS_KEY }
-				val style = if (highlighted || hovered) highlightedLabelStyle else labelStyle
-				val label = formatAxisValue(mark.value)
-				val layout = labelMeasurer.measure(label, style)
-				val x = xOf(size.width, mark.value, inset) - layout.size.width / 2f
-				val end = x + layout.size.width
-				if (!hovered && placedLabelSpans.any { x < it.endInclusive + minLabelGap && end + minLabelGap > it.start }) continue
-				drawText(labelMeasurer, label, topLeft = Offset(x, 0f), style = style)
+			val placedLabelSpans = ArrayList<ClosedFloatingPointRange<Float>>(preparedLabels.size)
+			for (item in preparedLabels) {
+				val w = item.layout.size.width.toFloat()
+				val x = xOf(size.width, item.value, inset) - w * 0.5f
+				val end = x + w
+				if (!item.hovered && placedLabelSpans.any { x < it.endInclusive + minLabelGap && end + minLabelGap > it.start }) continue
+				drawText(textLayoutResult = item.layout, topLeft = Offset(x, 0f))
 				placedLabelSpans += x..end
 			}
 		}
@@ -1970,31 +1978,14 @@ internal fun ParameterTrack(
 				}
 			}
 		}
-		val labelStyle = TextStyle(color = colors.textMuted, fontSize = 8.sp, fontFamily = FontFamily.Monospace)
-		val highlightedLabelStyle = labelStyle.copy(color = colors.accent, fontWeight = FontWeight.SemiBold)
 		val minLabelGap = 1.dp.toPx()
-		val placedLabelSpans = ArrayList<ClosedFloatingPointRange<Float>>(marks.size)
-		val sortedMarks = marks.sortedWith(
-			compareByDescending<SliderKeyMark> { mark ->
-				val hovered = hoverKey != null && abs(hoverKey!! - mark.value) < 1e-4f
-				val highlighted = highlightedKeys.any { abs(it - mark.value) < EPS_KEY }
-				when {
-					hovered -> 2
-					highlighted -> 1
-					else -> 0
-				}
-			}.thenBy { it.value },
-		)
-		for (mark in sortedMarks) {
-			val hovered = hoverKey != null && abs(hoverKey!! - mark.value) < 1e-4f
-			val highlighted = highlightedKeys.any { abs(it - mark.value) < EPS_KEY }
-			val style = if (highlighted || hovered) highlightedLabelStyle else labelStyle
-			val label = formatAxisValue(mark.value)
-			val layout = labelMeasurer.measure(label, style)
-			val x = xOf(size.width, mark.value, inset) - layout.size.width / 2f
-			val end = x + layout.size.width
-			if (!hovered && placedLabelSpans.any { x < it.endInclusive + minLabelGap && end + minLabelGap > it.start }) continue
-			drawText(labelMeasurer, label, topLeft = Offset(x, 0f), style = style)
+		val placedLabelSpans = ArrayList<ClosedFloatingPointRange<Float>>(preparedLabels.size)
+		for (item in preparedLabels) {
+			val w = item.layout.size.width.toFloat()
+			val x = xOf(size.width, item.value, inset) - w * 0.5f
+			val end = x + w
+			if (!item.hovered && placedLabelSpans.any { x < it.endInclusive + minLabelGap && end + minLabelGap > it.start }) continue
+			drawText(textLayoutResult = item.layout, topLeft = Offset(x, 0f))
 			placedLabelSpans += x..end
 		}
 
@@ -2418,6 +2409,7 @@ private fun PadHeightHandle(
 						val startHeight = currentPadHeight
 						var latestHeight = startHeight
 						var changed = false
+						val padBatchKey = Any()
 						down.consume()
 						resizing = true
 						try {
@@ -2433,11 +2425,14 @@ private fun PadHeightHandle(
 									if (nextHeight != latestHeight) {
 										latestHeight = nextHeight
 										changed = true
-										changePadHeight(nextHeight)
+										io.github.psd2live.render.FrameInputBatcher.setLatest(padBatchKey) {
+											changePadHeight(nextHeight)
+										}
 									}
 								}
 							}
 						} finally {
+							io.github.psd2live.render.FrameInputBatcher.flushKey(padBatchKey)
 							resizing = false
 							if (changed) finishPadHeight?.invoke(latestHeight)
 						}
@@ -2739,6 +2734,22 @@ internal fun ParameterPad2D(
 			}
 		}
 
+	val preparedPadLabels = remember(xKeyList, yKeyList, highlightedX, highlightedY, hoverKey, colors.textMuted, colors.accent, labelMeasurer) {
+		val baseStyle = TextStyle(color = colors.textMuted, fontSize = 8.sp, fontFamily = FontFamily.Monospace)
+		val hiStyle = baseStyle.copy(color = colors.accent, fontWeight = FontWeight.SemiBold)
+		val xPrepared = xKeyList.map { kx ->
+			val hi = highlightedX.any { abs(it - kx) < EPS_KEY } || (hoverKey != null && abs(hoverKey!!.first - kx) < 1e-4f)
+			PreparedAxisMark(kx, hi, 0, labelMeasurer.measure(formatAxisValue(kx), if (hi) hiStyle else baseStyle))
+		}
+		val yPrepared = yKeyList.map { ky ->
+			val hi = highlightedY.any { abs(it - ky) < EPS_KEY } || (hoverKey != null && abs(hoverKey!!.second - ky) < 1e-4f)
+			PreparedAxisMark(ky, hi, 0, labelMeasurer.measure(formatAxisValue(ky), if (hi) hiStyle else baseStyle))
+		}
+		xPrepared to yPrepared
+	}
+	val neutralX = remember(xKeyList, horizontal.default) { xKeyList.minByOrNull { abs(it - horizontal.default) } }
+	val neutralY = remember(yKeyList, vertical.default) { yKeyList.minByOrNull { abs(it - vertical.default) } }
+
 	if (holeGpu != null && holeViewId != null && holeGpu.composited.value) {
 		val resources = remember { PadSkiaResources() }
 		val staticKey = PadStaticKey(
@@ -2783,29 +2794,17 @@ internal fun ParameterPad2D(
 				}
 			}
 
-			val labelStyle = TextStyle(color = colors.textMuted, fontSize = 8.sp, fontFamily = FontFamily.Monospace)
-			val highlightedLabelStyle = labelStyle.copy(color = colors.accent, fontWeight = FontWeight.SemiBold)
-			for (kx in xKeyList) {
-				val highlighted = highlightedX.any { abs(it - kx) < EPS_KEY } ||
-					(hoverKey != null && abs(hoverKey!!.first - kx) < 1e-4f)
-				val style = if (highlighted) highlightedLabelStyle else labelStyle
-				val label = formatAxisValue(kx)
-				val layout = labelMeasurer.measure(label, style)
-				drawText(labelMeasurer, label, topLeft = Offset(xPx(kx) - layout.size.width / 2f, 1.dp.toPx()), style = style)
+			val topY = 1.dp.toPx()
+			for (item in preparedPadLabels.first) {
+				drawText(textLayoutResult = item.layout, topLeft = Offset(xPx(item.value) - item.layout.size.width * 0.5f, topY))
 			}
-			for (ky in yKeyList) {
-				val highlighted = highlightedY.any { abs(it - ky) < EPS_KEY } ||
-					(hoverKey != null && abs(hoverKey!!.second - ky) < 1e-4f)
-				val style = if (highlighted) highlightedLabelStyle else labelStyle
-				val label = formatAxisValue(ky)
-				val layout = labelMeasurer.measure(label, style)
-				drawText(labelMeasurer, label, topLeft = Offset(insetX + ParamKeyRadius.toPx() + 2.dp.toPx(), yPx(ky) - layout.size.height / 2f), style = style)
+			val leftX = insetX + ParamKeyRadius.toPx() + 2.dp.toPx()
+			for (item in preparedPadLabels.second) {
+				drawText(textLayoutResult = item.layout, topLeft = Offset(leftX, yPx(item.value) - item.layout.size.height * 0.5f))
 			}
 
 			val keyStroke = colors.textMuted.copy(alpha = 0.85f)
 			val keyR = keyRadiusDp.toPx()
-			val neutralX = xKeyList.minByOrNull { abs(it - horizontal.default) }
-			val neutralY = yKeyList.minByOrNull { abs(it - vertical.default) }
 
 			for (kx in xKeyList) {
 				val isBlendX = kx in blendX
@@ -2955,23 +2954,13 @@ internal fun ParameterPad2D(
 			}
 		}
 
-		val labelStyle = TextStyle(color = colors.textMuted, fontSize = 8.sp, fontFamily = FontFamily.Monospace)
-		val highlightedLabelStyle = labelStyle.copy(color = colors.accent, fontWeight = FontWeight.SemiBold)
-		for (kx in xKeyList) {
-			val highlighted = highlightedX.any { abs(it - kx) < EPS_KEY } ||
-				(hoverKey != null && abs(hoverKey!!.first - kx) < 1e-4f)
-			val style = if (highlighted) highlightedLabelStyle else labelStyle
-			val label = formatAxisValue(kx)
-			val layout = labelMeasurer.measure(label, style)
-			drawText(labelMeasurer, label, topLeft = Offset(xPx(kx) - layout.size.width / 2f, 1.dp.toPx()), style = style)
+		val topY = 1.dp.toPx()
+		for (item in preparedPadLabels.first) {
+			drawText(textLayoutResult = item.layout, topLeft = Offset(xPx(item.value) - item.layout.size.width * 0.5f, topY))
 		}
-		for (ky in yKeyList) {
-			val highlighted = highlightedY.any { abs(it - ky) < EPS_KEY } ||
-				(hoverKey != null && abs(hoverKey!!.second - ky) < 1e-4f)
-			val style = if (highlighted) highlightedLabelStyle else labelStyle
-			val label = formatAxisValue(ky)
-			val layout = labelMeasurer.measure(label, style)
-			drawText(labelMeasurer, label, topLeft = Offset(insetX + ParamKeyRadius.toPx() + 2.dp.toPx(), yPx(ky) - layout.size.height / 2f), style = style)
+		val leftX = insetX + ParamKeyRadius.toPx() + 2.dp.toPx()
+		for (item in preparedPadLabels.second) {
+			drawText(textLayoutResult = item.layout, topLeft = Offset(leftX, yPx(item.value) - item.layout.size.height * 0.5f))
 		}
 
 		val xValue = xValue()
@@ -2983,8 +2972,6 @@ internal fun ParameterPad2D(
 		val thumbR = thumbRadiusDp.toPx()
 		val onKey = xKeyList.any { abs(it - xValue) < EPS_KEY } &&
 			yKeyList.any { abs(it - yValue) < EPS_KEY }
-		val neutralX = xKeyList.minByOrNull { abs(it - horizontal.default) }
-		val neutralY = yKeyList.minByOrNull { abs(it - vertical.default) }
 
 		// Draw key dots at all intersections (filled accent for the selected component's keyforms, hollow otherwise)
 		for (kx in xKeyList) {
@@ -3450,6 +3437,13 @@ private class ParameterValueSkiaResources : AutoCloseable {
 		bgPaint.close()
 	}
 }
+
+private class PreparedAxisMark(
+	val value: Float,
+	val hovered: Boolean,
+	val priority: Int,
+	val layout: TextLayoutResult,
+)
 
 private data class TrackStaticKey(
 	val min: Float,

@@ -875,12 +875,21 @@ class WindowGpu internal constructor(
 			}
 			synchronized(frameWaiters) { frameWaiters += waiter }
 			waiter.invokeOnCancellation { synchronized(frameWaiters) { frameWaiters -= waiter } }
-			javax.swing.SwingUtilities.invokeLater {
+			if (javax.swing.SwingUtilities.isEventDispatchThread()) {
 				if (!valid() || !isDisplayable) {
 					resumeFrameWaiters(System.nanoTime())
 				} else {
 					ensureInstalled()
 					requestRedraw()
+				}
+			} else {
+				javax.swing.SwingUtilities.invokeLater {
+					if (!valid() || !isDisplayable) {
+						resumeFrameWaiters(System.nanoTime())
+					} else {
+						ensureInstalled()
+						requestRedraw()
+					}
 				}
 			}
 		}
@@ -964,6 +973,7 @@ class WindowGpu internal constructor(
 						val started = System.nanoTime()
 						pacing.frame(started, active = windowActive())
 						resumeFrameWaiters(nanoTime)
+						FrameInputBatcher.flushAll()
 						// Compose records before Skiko makes the context current (on Linux another window's may be): the
 						// canvases drawing in this render need the window's own.
 						val current = makeCurrent()
@@ -1067,7 +1077,10 @@ internal class CacheBudget {
  * one image instead of the whole window.
  */
 internal class MultisampledWindow(private val gpu: WindowGpu) : AutoCloseable {
-	private var surface: org.jetbrains.skia.Surface? = null
+	private val surfaces = arrayOfNulls<org.jetbrains.skia.Surface>(WindowCompositor.RING_SLOTS)
+	private var nextSlot = 0
+	private var surfaceWidth = 0
+	private var surfaceHeight = 0
 	private var surfaceSamples = 0
 	private var surfaceGeometry: org.jetbrains.skia.PixelGeometry = org.jetbrains.skia.PixelGeometry.UNKNOWN
 
@@ -1081,23 +1094,35 @@ internal class MultisampledWindow(private val gpu: WindowGpu) : AutoCloseable {
 		if (!gpu.isCurrentContext()) return false
 		val context = gpu.directContext() ?: return false
 		val geometry = gpu.pixelGeometry ?: org.jetbrains.skia.PixelGeometry.UNKNOWN
-		var surface = surface
-		if (surface == null || surface.width != width || surface.height != height || surfaceSamples != samples || surfaceGeometry != geometry) {
-			surface?.close()
-			surface = target(context, org.jetbrains.skia.ImageInfo.makeN32Premul(width, height),
-				org.jetbrains.skia.SurfaceProps(pixelGeometry = geometry))
-			this.surface = surface
+		if (surfaces[0] == null || surfaceWidth != width || surfaceHeight != height || surfaceSamples != samples || surfaceGeometry != geometry) {
+			close(releaseGpuResources = true)
+			val first = target(context, org.jetbrains.skia.ImageInfo.makeN32Premul(width, height),
+				org.jetbrains.skia.SurfaceProps(pixelGeometry = geometry)) ?: return false
+			surfaces[0] = first
+			nextSlot = 0
+			surfaceWidth = width
+			surfaceHeight = height
 			surfaceSamples = samples
 			surfaceGeometry = geometry
-			if (surface == null) return false
+		}
+		val slot = nextSlot
+		nextSlot = (nextSlot + 1) % WindowCompositor.RING_SLOTS
+		var surface = surfaces[slot]
+		if (surface == null) {
+			surface = target(context, org.jetbrains.skia.ImageInfo.makeN32Premul(width, height),
+				org.jetbrains.skia.SurfaceProps(pixelGeometry = geometry))
+			if (surface != null) {
+				surfaces[slot] = surface
+			} else {
+				surface = surfaces[0] ?: return false
+				surface.notifyContentWillChange(org.jetbrains.skia.ContentChangeMode.DISCARD)
+			}
 		}
 		val picture = org.jetbrains.skia.PictureRecorder().use { recorder ->
 			draw(recorder.beginRecording(org.jetbrains.skia.Rect.makeWH(width.toFloat(), height.toFloat())))
 			recorder.finishRecordingAsPicture()
 		}
 		try {
-			// Last frame's image may still be held by Skiko's last picture: give the surface new pixels rather than copy them.
-			surface.notifyContentWillChange(org.jetbrains.skia.ContentChangeMode.DISCARD)
 			surface.canvas.clear(0)
 			surface.canvas.drawPicture(picture)
 			surface.makeImageSnapshot().use { canvas.drawImage(it, 0f, 0f) }
@@ -1110,12 +1135,17 @@ internal class MultisampledWindow(private val gpu: WindowGpu) : AutoCloseable {
 	override fun close() = close(releaseGpuResources = true)
 
 	fun close(releaseGpuResources: Boolean) {
-		if (releaseGpuResources) {
-			runCatching { surface?.close() }
-		} else {
-			DeadContextRetainer.retain(surface)
+		for (i in 0 until WindowCompositor.RING_SLOTS) {
+			if (releaseGpuResources) {
+				runCatching { surfaces[i]?.close() }
+			} else {
+				DeadContextRetainer.retain(surfaces[i])
+			}
+			surfaces[i] = null
 		}
-		surface = null
+		nextSlot = 0
+		surfaceWidth = 0
+		surfaceHeight = 0
 		surfaceSamples = 0
 		surfaceGeometry = org.jetbrains.skia.PixelGeometry.UNKNOWN
 	}

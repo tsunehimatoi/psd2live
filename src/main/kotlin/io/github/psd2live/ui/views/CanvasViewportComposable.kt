@@ -780,14 +780,20 @@ fun CanvasViewportComposable(
 	val runtimeSimulates = previewBackend == io.github.psd2live.core.PreviewBackend.P2LRT && (previewAdvanced || interactiveActive) &&
 		canvasState.previewPhysicsActive
 	val scrubNeedsPump = parameterScrubActive && !physicsLive && !canvasState.animationEnabled
-	LaunchedEffect(renderKey, mode, previewModel, canvasState.animationEnabled, canvasState.mouseTrackingEnabled, viewSize, pausedPoseKey, pumpInterval, physicsLive, scrubNeedsPump, previewBackend, previewAdvanced, previewGpu, runtimeSimulates, interactiveActive) {
-		if (previewModel != null && viewSize.width > 0 && viewSize.height > 0) {
+	val currentViewSize by rememberUpdatedState(viewSize)
+	val hasViewSize = viewSize.width > 0 && viewSize.height > 0
+	// Keep `viewSize` out of LaunchedEffect keys: dragging any dock splitter updates `viewSize` on every pixel, which
+	// would cancel in-flight `awaitFrame()` calls and collapse Preview FPS during panel resizing.
+	LaunchedEffect(renderKey, mode, previewModel, canvasState.animationEnabled, canvasState.mouseTrackingEnabled, hasViewSize, pausedPoseKey, pumpInterval, physicsLive, scrubNeedsPump, previewBackend, previewAdvanced, previewGpu, runtimeSimulates, interactiveActive) {
+		if (previewModel != null && hasViewSize) {
 			if (mode == CanvasMode.PREVIEW) {
 				fun requestFrame(deltaTime: Float, frameNanos: Long) {
-					val sdkVp = camera.cubismViewport(previewModel, viewSize.width, viewSize.height)
+					val sz = currentViewSize
+					if (sz.width <= 0 || sz.height <= 0) return
+					val sdkVp = camera.cubismViewport(previewModel, sz.width, sz.height)
 					viewModel.requestSdkFrame(
-						viewSize.width,
-						viewSize.height,
+						sz.width,
+						sz.height,
 						sdkVp.scale,
 						sdkVp.offsetX,
 						sdkVp.offsetY,
@@ -1300,7 +1306,12 @@ fun CanvasViewportComposable(
                 }
             }
 			.focusable()
-			.onSizeChanged { viewSize = it }
+			.onSizeChanged { nextSize ->
+				if (viewSize != nextSize) {
+					viewSize = nextSize
+					camera.notifyViewportSizeChanged()
+				}
+			}
 			.onGloballyPositioned { coordinates ->
 				val origin = coordinates.positionInRoot()
 				if (origin != canvasOrigin) canvasOrigin = origin

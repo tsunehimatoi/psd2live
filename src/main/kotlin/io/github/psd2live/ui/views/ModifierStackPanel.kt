@@ -22,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -188,8 +189,9 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                 )
             }
         }
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-            val extent = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+        var splitWidthPx by remember { mutableIntStateOf(0) }
+        Box(Modifier.weight(1f).fillMaxWidth().onSizeChanged { if (splitWidthPx != it.width) splitWidthPx = it.width }) {
+            val extent = if (splitWidthPx > 0) splitWidthPx.toFloat() else with(density) { 640.dp.toPx() }
             val minimum = (with(density) { 120.dp.toPx() } / extent).coerceAtMost(0.4f)
             val maximum = 1f - (with(density) { 180.dp.toPx() } / extent).coerceAtMost(0.4f)
             Row(Modifier.fillMaxSize()) {

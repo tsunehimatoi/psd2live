@@ -432,4 +432,91 @@ class WindowCompositorHoleSyncTest {
 			compositor.close()
 		}
 	}
+
+	@Test
+	fun frameInputBatcherCoalescesHighFrequencyDragBurstsIntoSingleFlush() {
+		var scheduledCount = 0
+		FrameInputBatcher.scheduleHookForTest = { scheduledCount++ }
+		val dividerKey = Any()
+		val junctionKey = Any()
+		val columnKey = Any()
+		try {
+			var dividerCalls = 0
+			var dividerSum = 0f
+			repeat(16) { idx ->
+				FrameInputBatcher.accumulateDelta(dividerKey, 1.5f + idx * 0.25f) { total ->
+					dividerCalls++
+					dividerSum = total
+				}
+			}
+
+			var junctionCalls = 0
+			var junctionTotals: Map<String, Float> = emptyMap()
+			repeat(12) {
+				FrameInputBatcher.accumulateMapDelta(junctionKey, mapOf("split_h" to 2f, "split_v" to -1.25f)) { map ->
+					junctionCalls++
+					junctionTotals = map
+				}
+			}
+
+			var columnCalls = 0
+			var latestWidth = 0f
+			for (w in listOf(102f, 108f, 117f, 124.5f)) {
+				FrameInputBatcher.setLatest(columnKey) {
+					columnCalls++
+					latestWidth = w
+				}
+			}
+
+			assertEquals(0, dividerCalls, "No layout callback may run before frame flush")
+			assertEquals(0, junctionCalls)
+			assertEquals(0, columnCalls)
+			assertEquals(1, scheduledCount, "A burst of drag events must schedule at most one fallback redraw")
+
+			FrameInputBatcher.flushAll()
+			assertEquals(1, dividerCalls, "16 raw mouse deltas must coalesce into 1 layout callback")
+			assertEquals(54f, dividerSum, 1e-4f)
+			assertEquals(1, junctionCalls, "12 junction drag deltas must coalesce into 1 layout callback")
+			assertEquals(24f, junctionTotals.getValue("split_h"), 1e-4f)
+			assertEquals(-15f, junctionTotals.getValue("split_v"), 1e-4f)
+			assertEquals(1, columnCalls, "Repeated column width drags must apply only the latest width once")
+			assertEquals(124.5f, latestWidth, 1e-4f)
+
+			// Subsequent flushAll with no new events is a no-op.
+			FrameInputBatcher.flushAll()
+			assertEquals(1, dividerCalls)
+			assertEquals(1, junctionCalls)
+			assertEquals(1, columnCalls)
+		} finally {
+			FrameInputBatcher.cancelKey(dividerKey)
+			FrameInputBatcher.cancelKey(junctionKey)
+			FrameInputBatcher.cancelKey(columnKey)
+			FrameInputBatcher.scheduleHookForTest = null
+		}
+	}
+
+	@Test
+	fun compositorThreeSlotRingAndResizeSignalingContracts() {
+		assertEquals(3, WindowCompositor.RING_SLOTS, "WindowCompositor must keep 3 surface slots to avoid SkiaLayer.picture D3D12 COW")
+		val compositor = newCompositor()
+		try {
+			assertEquals(-1, compositor.activeSlotForTest())
+			assertEquals(0, compositor.allocatedSurfaceCountForTest(), "Ring surfaces must allocate lazily")
+		} finally {
+			compositor.close()
+			assertEquals(-1, compositor.activeSlotForTest())
+			assertEquals(0, compositor.allocatedSurfaceCountForTest())
+		}
+
+		val tutorialRegistry = io.github.psd2live.ui.tutorial.TutorialTargetRegistry()
+		assertFalse(tutorialRegistry.active, "Tutorial target tracking must default to inactive during normal editing")
+
+		val camera = io.github.psd2live.ui.state.LiveCanvasCamera()
+		val initialVersion = camera.version
+		val initialFallback = camera.observeFallback()
+		camera.notifyViewportSizeChanged()
+		assertEquals(initialVersion + 1, camera.version, "Viewport resize must bump camera version to wake settled preview pumps")
+		assertTrue(camera.cameraActivity.tryReceive().isSuccess, "Viewport resize must signal cameraActivity channel")
+		assertEquals(initialFallback, camera.observeFallback(), "Viewport resize notification must not dirty Compose fallback SnapshotState")
+	}
 }

@@ -82,12 +82,13 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 	private var offsetX = 0f
 	private var offsetY = 0f
 	private val recorder = PictureRecorder()
-	private var surface: Surface? = null
-	private var image: Image? = null
+	private val surfaces = arrayOfNulls<Surface>(RING_SLOTS)
+	private val images = arrayOfNulls<Image>(RING_SLOTS)
+	private var activeSlot = -1
 	private var width = 0
 	private var height = 0
 	private var windowRect: Rect = Rect.makeWH(0f, 0f)
-	/** The antialiasing samples and subpixel geometry [surface] and the layers were made with; changes rebuild them. */
+	/** The antialiasing samples and subpixel geometry [surfaces] and the layers were made with; changes rebuild them. */
 	private var samples = 0
 	private var layerSamples = 0
 	private var pixelGeometry: PixelGeometry = PixelGeometry.UNKNOWN
@@ -99,15 +100,39 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 		{ it.value.order },
 	)
 
-	private class Layer(val surface: Surface, val width: Int, val height: Int) {
-		var image: Image? = null
+	private val currentImage: Image?
+		get() = if (activeSlot in 0 until RING_SLOTS) images[activeSlot] else null
+
+	private class Layer(firstSurface: Surface, val width: Int, val height: Int) {
+		val surfaces = arrayOfNulls<Surface>(RING_SLOTS).also { it[0] = firstSurface }
+		val images = arrayOfNulls<Image>(RING_SLOTS)
+		var activeSlot = 0
 		var memberKeys: List<String> = emptyList()
+
+		val currentImage: Image?
+			get() = if (activeSlot in 0 until RING_SLOTS) images[activeSlot] else null
+
 		fun invalidateImage() {
-			image?.close()
-			image = null
+			for (i in 0 until RING_SLOTS) {
+				images[i]?.close()
+				images[i] = null
+			}
 			memberKeys = emptyList()
 		}
-		fun close() { image?.close(); surface.close() }
+
+		fun close(releaseGpuResources: Boolean = true) {
+			for (i in 0 until RING_SLOTS) {
+				if (releaseGpuResources) {
+					runCatching { images[i]?.close() }
+					runCatching { surfaces[i]?.close() }
+				} else {
+					DeadContextRetainer.retain(images[i])
+					DeadContextRetainer.retain(surfaces[i])
+				}
+				images[i] = null
+				surfaces[i] = null
+			}
+		}
 	}
 
 	/**
@@ -209,6 +234,33 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 	/** Draws the next frame of the picture as the window did (no holes, no cache). */
 	fun invalidate() = invalidated.set(true)
 
+	internal fun activeSlotForTest(): Int = activeSlot
+
+	internal fun allocatedSurfaceCountForTest(): Int = surfaces.count { it != null }
+
+	private fun allocateRingSurface(skia: DirectContext, w: Int, h: Int, targetSamples: Int, geom: PixelGeometry): Surface? {
+		val info = ImageInfo(w, h, ColorType.RGBA_8888, ColorAlphaType.PREMUL, ColorSpace.sRGB)
+		val props = SurfaceProps(geom)
+		// Skiko throws, rather than returning null, when the GPU cannot make the target.
+		return MultisampledWindow.target(skia, info, props, targetSamples)
+			?: runCatching { Surface.makeRenderTarget(skia, false, info, 0, props) }.getOrNull()
+	}
+
+	private fun clearSurfaceRing(releaseGpuResources: Boolean) {
+		for (i in 0 until RING_SLOTS) {
+			if (releaseGpuResources) {
+				runCatching { images[i]?.close() }
+				runCatching { surfaces[i]?.close() }
+			} else {
+				DeadContextRetainer.retain(images[i])
+				DeadContextRetainer.retain(surfaces[i])
+			}
+			images[i] = null
+			surfaces[i] = null
+		}
+		activeSlot = -1
+	}
+
 	/** Renders a frame onto [canvas]; false when the window must draw as before (Compose straight onto it). */
 	fun render(canvas: Canvas, width: Int, height: Int, nanoTime: Long, skia: DirectContext): Boolean {
 		if (closed || width <= 0 || height <= 0) return false
@@ -226,16 +278,12 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 			layers.clear()
 			this.layerSamples = layerSamplesNow
 		}
-		if (sizeChanged || surface == null || samplesChanged || geometryChanged) {
-			image?.close(); image = null
+		if (sizeChanged || surfaces[0] == null || samplesChanged || geometryChanged) {
 			// Cleared before the new one is made: a failed allocation must not leave a closed surface to draw into.
-			surface?.close(); surface = null
-			// Multisampled like the window's own target ([MultisampledWindow]): the GPU rasterizes antialiased shapes.
-			val info = ImageInfo(width, height, ColorType.RGBA_8888, ColorAlphaType.PREMUL, ColorSpace.sRGB)
-			val props = SurfaceProps(geometryNow)
-			// Skiko throws, rather than returning null, when the GPU cannot make the target.
-			surface = MultisampledWindow.target(skia, info, props, samplesNow)
-				?: runCatching { Surface.makeRenderTarget(skia, false, info, 0, props) }.getOrNull() ?: return false
+			clearSurfaceRing(releaseGpuResources = true)
+			val first = allocateRingSurface(skia, width, height, samplesNow, geometryNow) ?: return false
+			surfaces[0] = first
+			activeSlot = 0
 			this.width = width
 			this.height = height
 			this.windowRect = Rect.makeWH(width.toFloat(), height.toFloat())
@@ -244,7 +292,7 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 			this.pixelGeometry = geometryNow
 			invalidated.set(true)
 		}
-		val target = surface ?: return false
+		if (surfaces[0] == null) return false
 		if (composeNeedsRender(sizeChanged || samplesChanged || geometryChanged)) {
 			val picture: Picture = try {
 				active = true
@@ -262,15 +310,38 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 				// Requests made while Compose rendered (the snapshot changes it applied first) are this frame's.
 				// Only replay the cached MSAA picture when SnapshotInvalidationTracker (or a forced rebuild) invalidated it,
 				// not on non-drawing pointer-event scene invalidations.
-				val shouldReplay = invalidated.getAndSet(false) || image == null
+				val shouldReplay = invalidated.getAndSet(false) || currentImage == null
 				if (shouldReplay) {
 					pictureFrames.incrementAndGet()
-					image?.close(); image = null
-					// Skiko's last frame may still hold the old image: new pixels rather than a copy of them.
-					target.notifyContentWillChange(org.jetbrains.skia.ContentChangeMode.DISCARD)
+					// Advance across a 3-slot surface ring whenever a snapshot is already live: `SkiaLayer.picture` holds the
+					// previous frame's SkImage until AFTER `onRender` returns, and rotating across 3 slots guarantees the
+					// reused slot's snapshot was released two frames ago (`fSurface->unique() == true`), eliminating full-window
+					// D3D12 `CreateCommittedResource` Copy-On-Write allocations on every scroll/resize frame.
+					val nextSlot = if (currentImage == null && activeSlot in 0 until RING_SLOTS) {
+						activeSlot
+					} else {
+						((if (activeSlot < 0) 0 else activeSlot) + 1) % RING_SLOTS
+					}
+					images[nextSlot]?.close()
+					images[nextSlot] = null
+					var slotToDraw = nextSlot
+					var target = surfaces[slotToDraw]
+					if (target == null) {
+						target = allocateRingSurface(skia, width, height, samples, pixelGeometry)
+						if (target != null) {
+							surfaces[slotToDraw] = target
+						} else {
+							slotToDraw = activeSlot.coerceAtLeast(0)
+							images[slotToDraw]?.close()
+							images[slotToDraw] = null
+							target = surfaces[slotToDraw] ?: return false
+							target.notifyContentWillChange(org.jetbrains.skia.ContentChangeMode.DISCARD)
+						}
+					}
 					target.canvas.clear(0)
 					target.canvas.drawPicture(picture)
-					image = target.makeImageSnapshot()
+					images[slotToDraw] = target.makeImageSnapshot()
+					activeSlot = slotToDraw
 				}
 			} finally {
 				picture.close()
@@ -331,7 +402,7 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 		} else {
 			layersDirty = false
 		}
-		image?.let { canvas.drawImage(it, 0f, 0f) }
+		currentImage?.let { canvas.drawImage(it, 0f, 0f) }
 		if (firstAbove < shown.size) paintRange(firstAbove, above = true)
 		return true
 	}
@@ -354,21 +425,9 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 		updateSceneOffset = null
 		views.clear()
 		painted = emptyList()
-		if (releaseGpuResources) {
-			layers.values.forEach { runCatching { it.close() } }
-			runCatching { image?.close() }
-			runCatching { surface?.close() }
-		} else {
-			layers.values.forEach { layer ->
-				DeadContextRetainer.retain(layer.image)
-				DeadContextRetainer.retain(layer.surface)
-			}
-			DeadContextRetainer.retain(image)
-			DeadContextRetainer.retain(surface)
-		}
+		layers.values.forEach { it.close(releaseGpuResources) }
 		layers.clear()
-		image = null
-		surface = null
+		clearSurfaceRing(releaseGpuResources)
 		runCatching { recorder.close() }
 	}
 
@@ -405,32 +464,50 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 		val w = kotlin.math.ceil(first.width).toInt().coerceAtLeast(1)
 		val h = kotlin.math.ceil(first.height).toInt().coerceAtLeast(1)
 		var layer = layers[name]
-		var redraw = layer?.image == null || anyChanged || !sameMemberKeys(layer.memberKeys, members)
+		var redraw = layer?.currentImage == null || anyChanged || !sameMemberKeys(layer.memberKeys, members)
 		if (layer == null || layer.width != w || layer.height != h) {
 			layers.remove(name)?.close()
-			val info = ImageInfo(w, h, ColorType.RGBA_8888, ColorAlphaType.PREMUL, ColorSpace.sRGB)
-			val props = SurfaceProps(pixelGeometry)
-			val surface = MultisampledWindow.target(skia, info, props, layerSamples)
-				?: runCatching { Surface.makeRenderTarget(skia, false, info, 0, props) }.getOrNull() ?: return false
+			val surface = allocateRingSurface(skia, w, h, layerSamples, pixelGeometry) ?: return false
 			layer = Layer(surface, w, h).also { layers[name] = it }
 			redraw = true
 		}
 		if (redraw) {
-			layer.image?.close(); layer.image = null
-			val target = layer.surface
-			target.notifyContentWillChange(org.jetbrains.skia.ContentChangeMode.DISCARD)
+			val nextSlot = if (layer.currentImage == null) {
+				layer.activeSlot
+			} else {
+				(layer.activeSlot + 1) % RING_SLOTS
+			}
+			layer.images[nextSlot]?.close()
+			layer.images[nextSlot] = null
+			var slotToDraw = nextSlot
+			var target = layer.surfaces[slotToDraw]
+			if (target == null) {
+				target = allocateRingSurface(skia, w, h, layerSamples, pixelGeometry)
+				if (target != null) {
+					layer.surfaces[slotToDraw] = target
+				} else {
+					slotToDraw = layer.activeSlot
+					layer.images[slotToDraw]?.close()
+					layer.images[slotToDraw] = null
+					target = layer.surfaces[slotToDraw] ?: return false
+					target.notifyContentWillChange(org.jetbrains.skia.ContentChangeMode.DISCARD)
+				}
+			}
 			target.canvas.clear(0)
 			for ((viewId, view) in members) {
 				if (!view.isEmpty()) view.paint(target.canvas, gpu.resources.frame(viewId))
 			}
-			layer.image = target.makeImageSnapshot()
+			layer.images[slotToDraw] = target.makeImageSnapshot()
+			layer.activeSlot = slotToDraw
 			layer.memberKeys = members.map { it.key }
 		}
-		layer.image?.let { canvas.drawImage(it, 0f, 0f) }
+		layer.currentImage?.let { canvas.drawImage(it, 0f, 0f) }
 		return true
 	}
 
 	companion object {
+		internal const val RING_SLOTS = 3
+
 		/** Called on every draw or layout request the compositor sees; for the development tools. */
 		@Volatile var onInvalidate: (() -> Unit)? = null
 	}
@@ -441,7 +518,7 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 			invalidated.set(true)
 			return true
 		}
-		if (invalidated.get() || image == null) return true
+		if (invalidated.get() || currentImage == null) return true
 		val scene = hookedScene ?: return true
 		val hasInvalidations = sceneHasInvalidationsMethod ?: return true
 		val clock = frameClock ?: return true

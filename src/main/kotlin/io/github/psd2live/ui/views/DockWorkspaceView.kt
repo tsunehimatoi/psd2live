@@ -28,11 +28,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.addOutline
-import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.skiaCanvas
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
@@ -423,7 +429,7 @@ internal fun DockWorkspaceView(
                     onToggleExpanded = { AppSettings.workspaceTabRailExpanded = !railExpanded },
                     onExpand = { AppSettings.workspaceTabRailExpanded = true },
                     onResetLayout = onResetLayout,
-                    modifier = Modifier.width(railWidth).fillMaxHeight().tutorialTarget(TutorialTargetId.WORKSPACE_STRIP),
+                    modifier = Modifier.width(railWidth).fillMaxHeight().graphicsLayer().tutorialTarget(TutorialTargetId.WORKSPACE_STRIP),
                 )
                 Spacer(Modifier.width(Spacing.Margin))
                 workspaceBody(Modifier.weight(1f).fillMaxHeight())
@@ -431,7 +437,7 @@ internal fun DockWorkspaceView(
         } else {
             Column(Modifier.fillMaxSize().background(colors.windowBackground)) {
                 Row(
-                    Modifier.fillMaxWidth().height(26.dp).tutorialTarget(TutorialTargetId.WORKSPACE_STRIP),
+                    Modifier.fillMaxWidth().height(26.dp).graphicsLayer().tutorialTarget(TutorialTargetId.WORKSPACE_STRIP),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     // The strip shows no pose; its chips' positioning callbacks would ask for the whole window on each.
@@ -657,7 +663,9 @@ private fun DockTree(node: DockNode, session: DockSession, modifier: Modifier, w
     val colors = LocalToolColors.current
     val density = LocalDensity.current
     if (node.first != null && node.second != null) {
-        BoxWithConstraints(modifier) {
+        // Plain Box instead of BoxWithConstraints: split nodes do not read constraints, and 4 nested levels of
+        // SubcomposeLayout inside DockTree previously re-subcomposed every dock leaf on every 1px splitter drag.
+        Box(modifier) {
             val splitter = Modifier.panelDivider(node.horizontal, node.id in session.junctionHighlights) { movement ->
                 session.resizeDividers(mapOf(node.id to movement), window, with(density) { Spacing.Gap.toPx() })
             }
@@ -702,9 +710,13 @@ private fun DockTree(node: DockNode, session: DockSession, modifier: Modifier, w
             }
         }
     }) {
-        Column(Modifier.fillMaxSize().clipWithoutLayer(RoundedCornerShape(Corners.Panel))
-            .background(colors.panelBackground)
-            .border(1.dp, colors.divider, RoundedCornerShape(Corners.Panel))) {
+        val cornerMaskColor = if (state.canvasBackground.windowTransparent) Color.Transparent else colors.windowBackground
+        Column(Modifier.fillMaxSize().panelCardWithoutLayer(
+            cornerRadius = Corners.Panel,
+            panelBackground = colors.panelBackground,
+            maskBackground = cornerMaskColor,
+            borderColor = colors.divider,
+        )) {
             val single = node.modules.size == 1
             if (single) {
                 DockHeader(node.selected, session, Modifier.fillMaxWidth(), state, viewModel, standalone = true)
@@ -966,15 +978,19 @@ private fun dockJunctions(root: DockNode, width: Float, height: Float, gap: Floa
 private fun DockJunctionOverlay(root: DockNode, session: DockSession, window: java.awt.Window?) {
     val density = LocalDensity.current
     val colors = LocalToolColors.current
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    var overlaySize by remember { mutableStateOf(IntSize.Zero) }
+    Box(Modifier.fillMaxSize().onSizeChanged { if (overlaySize != it) overlaySize = it }) {
+        if (overlaySize.width <= 0 || overlaySize.height <= 0) return@Box
         val gap = with(density) { Spacing.Gap.roundToPx().toFloat() }
         val handle = 12.dp
         val halfHandle = with(density) { handle.toPx() / 2 }
-        val junctions = dockJunctions(root, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat(), gap)
+        val junctions = dockJunctions(root, overlaySize.width.toFloat(), overlaySize.height.toFloat(), gap)
         junctions.forEach { junction ->
             val ids = junction.dividers.map { it.id }.toSet()
-            key(ids.sorted().joinToString()) {
+            val junctionKey = ids.sorted().joinToString()
+            key(junctionKey) {
                 val currentJunction by rememberUpdatedState(junction)
+                val batchKey = remember(session, junctionKey) { Any() }
                 val interaction = remember { MutableInteractionSource() }
                 val hovered by interaction.collectIsHoveredAsState()
                 var dragging by remember { mutableStateOf(false) }
@@ -982,8 +998,11 @@ private fun DockJunctionOverlay(root: DockNode, session: DockSession, window: ja
                     if (hovered || dragging) session.junctionHighlights = ids
                     else if (session.junctionHighlights == ids) session.junctionHighlights = emptySet()
                 }
-                DisposableEffect(Unit) {
-                    onDispose { if (session.junctionHighlights == ids) session.junctionHighlights = emptySet() }
+                DisposableEffect(batchKey) {
+                    onDispose {
+                        io.github.psd2live.render.FrameInputBatcher.cancelKey(batchKey)
+                        if (session.junctionHighlights == ids) session.junctionHighlights = emptySet()
+                    }
                 }
                 Box(Modifier.offset {
                     IntOffset((junction.center.x - halfHandle).roundToInt(), (junction.center.y - halfHandle).roundToInt())
@@ -1012,17 +1031,26 @@ private fun DockJunctionOverlay(root: DockNode, session: DockSession, window: ja
                                 scaleY = window?.graphicsConfiguration?.defaultTransform?.scaleY?.toFloat() ?: 1f
                                 dragging = true
                             },
-                            onDragEnd = { dragging = false },
-                            onDragCancel = { dragging = false },
+                            onDragEnd = {
+                                io.github.psd2live.render.FrameInputBatcher.flushKey(batchKey)
+                                dragging = false
+                            },
+                            onDragCancel = {
+                                io.github.psd2live.render.FrameInputBatcher.flushKey(batchKey)
+                                dragging = false
+                            },
                         ) { change, _ ->
                             change.consume()
                             val origin = start
                             val pointer = MouseInfo.getPointerInfo()?.location
-                            if (origin != null && pointer != null) {
-                                session.resizeDividers(axes.associate { divider ->
+                            if (origin != null && pointer != null && (pointer.x != origin.x || pointer.y != origin.y)) {
+                                val deltas = axes.associate { divider ->
                                     divider.id to if (divider.vertical) (pointer.x - origin.x) * scaleX else (pointer.y - origin.y) * scaleY
-                                }, window, gap)
+                                }
                                 start = pointer
+                                io.github.psd2live.render.FrameInputBatcher.accumulateMapDelta(batchKey, deltas) { batched ->
+                                    session.resizeDividers(batched, window, gap)
+                                }
                             }
                         }
                     })
@@ -1348,18 +1376,18 @@ private fun DockModuleContent(
 				vm.editorForFocusedCanvas().beginTreeCreate(kind, relation, isDeformer, target)
 			},
 		)
-		"skeleton" -> SkeletonTreeView(poseless, vm)
-		"history" -> HistoryTreeView(poseless, vm, Modifier.fillMaxSize())
-		"log" -> BottomLogDock(poseless, vm, Modifier.fillMaxSize(), fillDock = true)
+		"skeleton" -> Box(Modifier.fillMaxSize().graphicsLayer()) { SkeletonTreeView(poseless, vm) }
+		"history" -> HistoryTreeView(poseless, vm, Modifier.fillMaxSize().graphicsLayer())
+		"log" -> BottomLogDock(poseless, vm, Modifier.fillMaxSize().graphicsLayer(), fillDock = true)
 		"animationEditor" -> AnimationEditorView(state, vm)
 		"logicGraph" -> LogicGraphPanel(state, vm)
-		"settings" -> {
+		"settings" -> Box(Modifier.fillMaxSize().graphicsLayer()) {
             if (poseless.rigEdits.modifierStack != null) ModelPresetsSection(poseless, vm)
             else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                 ModelPresetsSection(poseless, vm)
             }
 		}
-		"layers" -> LayersTableView(poseless, vm)
+		"layers" -> Box(Modifier.fillMaxSize().graphicsLayer()) { LayersTableView(poseless, vm) }
 		"parameters" -> ParametersListView(state, vm)
 		"tools" -> ToolDetailsView(vm.canvasEditorFor(state.activeCanvas.id), vm, state)
 		"mesh" -> MeshPanelView(state, vm)
@@ -1371,19 +1399,125 @@ private fun DockModuleContent(
 		"shadow" -> io.github.psd2live.ui.views.shadow.ShadowPanelView(vm, state)
 		"atlas" -> io.github.psd2live.ui.views.texture.AtlasPageView(state, vm)
 		"texture" -> io.github.psd2live.ui.views.texture.TextureInspectorPanel(state, vm)
-		"materials" -> MaterialsPanel(state, vm)
+		"materials" -> Box(Modifier.fillMaxSize().graphicsLayer()) { MaterialsPanel(state, vm) }
+	}
+}
+
+private class PanelCornerSpandrels {
+	val tl = Path()
+	val tr = Path()
+	val br = Path()
+	val bl = Path()
+	var cachedW = -1f
+	var cachedH = -1f
+	var cachedR = -1f
+
+	fun ensure(w: Float, h: Float, r: Float) {
+		if (w == cachedW && h == cachedH && r == cachedR) return
+		cachedW = w
+		cachedH = h
+		cachedR = r
+		val d = r * 2f
+
+		tl.reset()
+		tl.fillType = PathFillType.EvenOdd
+		tl.addRect(Rect(0f, 0f, r, r))
+		tl.moveTo(0f, r)
+		tl.arcTo(Rect(0f, 0f, d, d), 180f, 90f, false)
+		tl.lineTo(r, r)
+		tl.close()
+
+		tr.reset()
+		tr.fillType = PathFillType.EvenOdd
+		tr.addRect(Rect(w - r, 0f, w, r))
+		tr.moveTo(w - r, 0f)
+		tr.arcTo(Rect(w - d, 0f, w, d), 270f, 90f, false)
+		tr.lineTo(w - r, r)
+		tr.close()
+
+		br.reset()
+		br.fillType = PathFillType.EvenOdd
+		br.addRect(Rect(w - r, h - r, w, h))
+		br.moveTo(w, h - r)
+		br.arcTo(Rect(w - d, h - d, w, h), 0f, 90f, false)
+		br.lineTo(w - r, h - r)
+		br.close()
+
+		bl.reset()
+		bl.fillType = PathFillType.EvenOdd
+		bl.addRect(Rect(0f, h - r, r, h))
+		bl.moveTo(r, h)
+		bl.arcTo(Rect(0f, h - d, d, h), 90f, 90f, false)
+		bl.lineTo(r, h - r)
+		bl.close()
 	}
 }
 
 /**
- * Rounded clip without a graphics layer. [Modifier.clip] promotes a RenderNode whose window
- * position is not updated when a sibling dock is collapsed, which leaves the canvas picture
- * — mesh points in particular — at the previous layout position.
+ * Rounded dock card without promoting a RenderNode ([Modifier.clip] leaves child [LiveCompositedHole] coordinates
+ * stale when a sibling dock collapses) AND without `SkCanvas.clipPath` (`clipPath` on `samples = 0` rasterizes and
+ * uploads a full-panel CPU software alpha clip mask on every frame). Uses hardware-scissor `clipRect`, four cached
+ * tiny `r × r` corner spandrel masks when the window backdrop is opaque (or analytic `SkCanvas.clipRRect` when
+ * transparent), and draws the 1dp rounded border in one pass.
  */
-private fun Modifier.clipWithoutLayer(shape: Shape): Modifier = drawWithContent {
-	val outline = shape.createOutline(size, layoutDirection, this)
-	clipPath(Path().apply { addOutline(outline) }) {
-		this@drawWithContent.drawContent()
+@Composable
+private fun Modifier.panelCardWithoutLayer(
+	cornerRadius: Dp,
+	panelBackground: Color,
+	maskBackground: Color,
+	borderColor: Color,
+): Modifier {
+	val spandrels = remember { PanelCornerSpandrels() }
+	return drawWithContent {
+		val w = size.width
+		val h = size.height
+		if (w <= 0f || h <= 0f) return@drawWithContent
+		val r = cornerRadius.toPx().coerceAtMost(minOf(w, h) * 0.5f)
+		val stroke = 1.dp.toPx()
+		val halfStroke = stroke * 0.5f
+		if (maskBackground.alpha >= 0.999f) {
+			clipRect(0f, 0f, w, h) {
+				drawRect(panelBackground)
+				this@drawWithContent.drawContent()
+				if (r > 0.5f) {
+					spandrels.ensure(w, h, r)
+					drawPath(spandrels.tl, maskBackground)
+					drawPath(spandrels.tr, maskBackground)
+					drawPath(spandrels.br, maskBackground)
+					drawPath(spandrels.bl, maskBackground)
+				}
+				if (w > stroke && h > stroke) {
+					val borderRadius = (r - halfStroke).coerceAtLeast(0f)
+					drawRoundRect(
+						color = borderColor,
+						topLeft = Offset(halfStroke, halfStroke),
+						size = Size(w - stroke, h - stroke),
+						cornerRadius = CornerRadius(borderRadius, borderRadius),
+						style = Stroke(width = stroke),
+					)
+				}
+			}
+		} else {
+			val skCanvas = drawContext.canvas.skiaCanvas
+			val saved = skCanvas.save()
+			try {
+				skCanvas.clipRRect(org.jetbrains.skia.RRect.makeXYWH(0f, 0f, w, h, r), org.jetbrains.skia.ClipMode.INTERSECT, true)
+				drawRect(panelBackground)
+				this@drawWithContent.drawContent()
+			} finally {
+				skCanvas.restoreToCount(saved)
+			}
+			if (w > stroke && h > stroke) {
+				val borderRadius = (r - halfStroke).coerceAtLeast(0f)
+				drawRoundRect(
+					color = borderColor,
+					topLeft = Offset(halfStroke, halfStroke),
+					size = Size(w - stroke, h - stroke),
+					cornerRadius = CornerRadius(borderRadius, borderRadius),
+					style = Stroke(width = stroke),
+				)
+			}
+		}
 	}
 }
 

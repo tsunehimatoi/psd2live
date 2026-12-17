@@ -3,8 +3,11 @@ package io.github.psd2live.ui.tutorial
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Rect
@@ -51,6 +54,8 @@ enum class TutorialTargetId {
 }
 
 class TutorialTargetRegistry {
+	/** When false (normal editing), [tutorialTarget] attaches zero layout/window-bounds listeners. */
+	var active by mutableStateOf(false)
 	private val bounds = mutableStateMapOf<TutorialTargetId, Rect>()
 	private val owners = mutableMapOf<TutorialTargetId, Any>()
 
@@ -88,7 +93,7 @@ fun rememberTutorialTargetRegistry(): TutorialTargetRegistry = remember { Tutori
 
 fun Modifier.tutorialTarget(id: TutorialTargetId): Modifier = composed {
 	val registry = LocalTutorialTargets.current
-	if (registry == null) return@composed this
+	if (registry == null || !registry.active) return@composed this
 	val owner = remember(id, registry) { Any() }
 	DisposableEffect(id, registry, owner) {
 		onDispose { registry.clearOwned(id, owner) }

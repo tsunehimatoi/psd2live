@@ -271,7 +271,10 @@ fun WorkspaceStrip(
 							onDrag = { dragChip(item.id, it) },
 							onDragEnd = { endDrag(item.id) },
 							modifier = Modifier
-								.onGloballyPositioned { chipBounds[item.id] = it.positionInParent().x to it.size.width.toFloat() }
+								.onGloballyPositioned {
+									val next = it.positionInParent().x to it.size.width.toFloat()
+									if (chipBounds[item.id] != next) chipBounds[item.id] = next
+								}
 								.zIndex(if (dragging || settlingId == item.id) 1f else 0f)
 								.graphicsLayer {
 									translationX = if (dragging) dragLeft - (chipBounds[item.id]?.first ?: dragLeft) else slide(item.id).value
