@@ -721,6 +721,7 @@ internal fun HierarchyRelationGutter(
 	relations: HierarchyRelationIndex,
 	rowMidYByDrawableId: Map<String, Float>,
 	focalDrawableIds: Set<String>,
+	scrollOffset: () -> Int = { 0 },
 	onMaskEdgeClick: (targetDrawableId: String, inverted: Boolean, altPressed: Boolean, clickOffset: Offset) -> Unit = { _, _, _, _ -> },
 	onPairEdgeClick: (idA: String, idB: String) -> Unit = { _, _ -> },
 	onHoverEdgeChange: (GutterHoverPreview?) -> Unit = {},
@@ -775,6 +776,8 @@ internal fun HierarchyRelationGutter(
 				}
 			},
 	) {
+		@Suppress("UNUSED_VARIABLE")
+		val observedScroll = scrollOffset()
 		laidOut.clear()
 		if (rowMidYByDrawableId.isEmpty()) return@Canvas
 		val xEdge = 3.dp.toPx()

@@ -799,7 +799,8 @@ private fun DockTabStrip(node: DockNode, session: DockSession, window: java.awt.
                 DockHeader(id, session,
                     Modifier
                         .onGloballyPositioned { coordinates ->
-                            offsets[id] = coordinates.positionInParent().x.roundToInt() to coordinates.size.width
+                            val nextOffset = coordinates.positionInParent().x.roundToInt() to coordinates.size.width
+                            if (offsets[id] != nextOffset) offsets[id] = nextOffset
                             session.tabs[node.id to id] = { screenBounds(coordinates, window) }
                         }
                         .graphicsLayer { alpha = if (session.dragging == id || groupDragged) .4f else 1f }

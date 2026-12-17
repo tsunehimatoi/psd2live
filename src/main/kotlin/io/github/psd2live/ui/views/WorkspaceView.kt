@@ -736,7 +736,9 @@ private fun HierarchyTreeList(
 	var gutterPopoverTarget by remember { mutableStateOf<Pair<String, Offset>?>(null) }
 	var gutterCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 	val hoverPreviewHost = LocalHierarchyHoverPreview.current
-	val rowMidYByDrawableId = remember(model) { mutableStateMapOf<String, Float>() }
+	// Plain HashMap rather than SnapshotStateMap: scrolling updates 100-300 mesh row midpoints per frame and must
+	// never fire SnapshotState invalidations on every row.
+	val rowMidYByDrawableId = remember(model) { HashMap<String, Float>() }
 
 	val relations = remember(model) { HierarchyRelationIndex.build(model) }
 
@@ -1339,11 +1341,13 @@ private fun HierarchyTreeList(
 
 				// Right-side clickable relation traces gutter (toggled by toolbar button)
 				if (showRelations && relations.hasAnyRelations) {
+					val expandedHash = expandedMap.entries.fold(0) { acc, (k, v) -> acc xor (k.hashCode() * 31 + v.hashCode()) }
 					Box(Modifier.fillMaxHeight().onGloballyPositioned { gutterCoords = it }) {
 						HierarchyRelationGutter(
 							relations = relations,
 							rowMidYByDrawableId = rowMidYByDrawableId,
 							focalDrawableIds = focalDrawableIds,
+							scrollOffset = { scrollState.value xor expandedHash },
 							onMaskEdgeClick = { targetDrawableId, inverted, altPressed, clickPos ->
 								hoverPreviewHost?.value = null
 								val editableNow = !state.isBusy && !state.workspaceEditBusy && !state.editorDraftBusy

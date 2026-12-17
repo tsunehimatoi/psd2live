@@ -68,8 +68,8 @@ class TutorialTargetRegistry {
 
 	fun update(id: TutorialTargetId, rect: Rect?) {
 		if (rect == null || rect.width <= 0f || rect.height <= 0f) {
-			bounds.remove(id)
-		} else {
+			if (bounds.containsKey(id)) bounds.remove(id)
+		} else if (bounds[id] != rect) {
 			bounds[id] = rect
 		}
 	}

@@ -1,5 +1,6 @@
 package io.github.psd2live.render
 
+import androidx.compose.ui.graphics.asComposeCanvas
 import io.github.psd2live.ui.utils.WindowsWindowChrome
 import org.jetbrains.skiko.SkiaLayer
 import org.jetbrains.skiko.SkikoRenderDelegate
@@ -232,5 +233,203 @@ class WindowCompositorHoleSyncTest {
 		val comp2 = WindowCompositor(gpu2, SkikoRenderDelegate { _, _, _, _ -> })
 		for ((id, v) in mapOf("preview:main" to view)) comp2.show(id, v)
 		assertSame(view, comp2.viewForTest("preview:main"))
+	}
+
+	private fun activateTestCompositing(layer: SkiaLayer, gpu: WindowGpu, compositor: WindowCompositor, redrawer: Any) {
+		val managerField = layer.javaClass.declaredFields.firstOrNull { it.type.simpleName.contains("RedrawerManager") }
+		if (managerField != null) {
+			managerField.isAccessible = true
+			val manager = managerField.get(layer)
+			if (manager != null) {
+				manager.javaClass.getDeclaredField("redrawer").apply {
+					isAccessible = true
+					set(manager, redrawer)
+				}
+			}
+		}
+		assertTrue(gpu.valid(), "Test WindowGpu must resolve injected redrawer via SkiaLayer.redrawerManager")
+		val activeField = WindowCompositor::class.java.getDeclaredField("active").apply { isAccessible = true }
+		val compositorField = WindowGpu::class.java.getDeclaredField("compositor").apply { isAccessible = true }
+		val compositedField = WindowGpu::class.java.getDeclaredField("_composited").apply { isAccessible = true }
+		compositorField.set(gpu, compositor)
+		@Suppress("UNCHECKED_CAST")
+		(compositedField.get(gpu) as androidx.compose.runtime.MutableState<Boolean>).value = true
+		activeField.setBoolean(compositor, true)
+	}
+
+	private fun dummyRedrawer(): Any {
+		val redrawerItf = Class.forName("org.jetbrains.skiko.redrawer.Redrawer")
+		return java.lang.reflect.Proxy.newProxyInstance(
+			redrawerItf.classLoader,
+			arrayOf(redrawerItf),
+		) { _, method, _ ->
+			when (method.returnType) {
+				java.lang.Boolean.TYPE -> false
+				java.lang.Long.TYPE -> 0L
+				java.lang.Integer.TYPE -> 0
+				else -> ""
+			}
+		}
+	}
+
+	@Test
+	fun liveHoleScrollUpdatesMutateZeroComposeSnapshotsAfterActivation() {
+		val contextField = assertNotNull(SkikoInternals.contextHandlerContextField)
+		val layer = SkiaLayer()
+		val redrawer = dummyRedrawer()
+		val gpu = WindowGpu(layer, redrawer, GlBinding.Wgl(1L, redrawer, null, layer), Any(), contextField)
+		val compositor = WindowCompositor(gpu, SkikoRenderDelegate { _, _, _, _ -> })
+		val enabled = androidx.compose.runtime.mutableStateOf(true)
+		val fallback = androidx.compose.runtime.mutableStateOf<androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit>({})
+		val skiaDraw = androidx.compose.runtime.mutableStateOf<(org.jetbrains.skia.Canvas, Float, Float, Float, Float) -> Unit>({ _, _, _, _, _ -> })
+		val holders = List(32) { idx ->
+			io.github.psd2live.ui.views.LiveHoleHolder(
+				gpu = gpu,
+				viewId = "params:track:$idx",
+				order = 0,
+				clear = true,
+				abovePicture = false,
+				enabled = enabled,
+				onFallbackDraw = fallback,
+				onSkiaDraw = skiaDraw,
+			)
+		}
+		val drawScope = androidx.compose.ui.graphics.drawscope.CanvasDrawScope()
+		val recorder = org.jetbrains.skia.PictureRecorder()
+		try {
+			activateTestCompositing(layer, gpu, compositor, redrawer)
+
+			holders.forEachIndexed { idx, holder ->
+				val y = idx * 32f
+				holder.updatePositionedBounds(true, 16f, y, 16f, y, 180f, 28f, 180f, 28f)
+				val rec = recorder.beginRecording(org.jetbrains.skia.Rect.makeWH(200f, 40f))
+				drawScope.draw(
+					androidx.compose.ui.unit.Density(1.5f, 1f),
+					androidx.compose.ui.unit.LayoutDirection.Ltr,
+					rec.asComposeCanvas(),
+					androidx.compose.ui.geometry.Size(180f, 28f),
+					holder.composeDraw,
+				)
+				recorder.finishRecordingAsPicture().close()
+			}
+			androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+
+			val dirtyObjects = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Any, Boolean>())
+			val observer = androidx.compose.runtime.snapshots.Snapshot.registerApplyObserver { changed, _ ->
+				synchronized(dirtyObjects) { dirtyObjects.addAll(changed) }
+			}
+			try {
+				// Simulate 60 high-FPS scroll frames across all 32 visible parameter holes.
+				for (frame in 1..60) {
+					val scrollDy = frame * 3f
+					holders.forEachIndexed { idx, holder ->
+						val unclippedY = idx * 32f - scrollDy
+						val clippedTop = unclippedY.coerceAtLeast(0f)
+						val clippedBottom = (unclippedY + 28f).coerceAtLeast(clippedTop)
+						val clippedHeight = (clippedBottom - clippedTop).coerceAtLeast(2f)
+						holder.updatePositionedBounds(
+							isAttached = true,
+							posX = 16f,
+							posY = unclippedY,
+							boundsLeft = 16f,
+							boundsTop = clippedTop,
+							boundsWidth = 180f,
+							boundsHeight = clippedHeight,
+							nodeWidth = 180f,
+							nodeHeight = 28f,
+						)
+					}
+					androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+				}
+				assertEquals(
+					0,
+					dirtyObjects.size,
+					"Scrolling active LiveCompositedHoles must mutate zero Compose SnapshotState objects: got ${dirtyObjects.size}",
+				)
+				val updated = assertNotNull(compositor.viewForTest("params:track:10"))
+				assertEquals(10 * 32f - 60 * 3f, updated.top, 0.01f)
+			} finally {
+				observer.dispose()
+			}
+		} finally {
+			holders.forEach { it.dispose() }
+			recorder.close()
+			compositor.close()
+		}
+	}
+
+	@Test
+	fun compositedDrawReusesCachedPictureAcrossUnchangedWindowRedraws() {
+		val contextField = assertNotNull(SkikoInternals.contextHandlerContextField)
+		val layer = SkiaLayer()
+		val redrawer = dummyRedrawer()
+		val gpu = WindowGpu(layer, redrawer, GlBinding.Wgl(1L, redrawer, null, layer), Any(), contextField)
+		val compositor = WindowCompositor(gpu, SkikoRenderDelegate { _, _, _, _ -> })
+		var recordCount = 0
+		val drawLambda = androidx.compose.runtime.mutableStateOf<androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit>({
+			recordCount++
+			drawRect(androidx.compose.ui.graphics.Color.Red)
+		})
+		val enabled = androidx.compose.runtime.mutableStateOf(true)
+		val origin = androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Offset(40f, 60f))
+		val liveVersion = androidx.compose.runtime.mutableStateOf<(() -> Long)?>(null)
+		val compositedDraw = io.github.psd2live.ui.views.CompositedDraw(
+			gpu = gpu,
+			viewId = "canvas/overlay",
+			order = 1,
+			clear = false,
+			layer = "canvas",
+			draw = drawLambda,
+			enabled = enabled,
+			origin = origin,
+			liveVersion = liveVersion,
+		)
+		val drawScope = androidx.compose.ui.graphics.drawscope.CanvasDrawScope()
+		val recorder = org.jetbrains.skia.PictureRecorder()
+		try {
+			activateTestCompositing(layer, gpu, compositor, redrawer)
+			compositedDraw.start()
+
+			fun runWindowComposeDraw(size: androidx.compose.ui.geometry.Size, density: Float = 1.5f) {
+				val rec = recorder.beginRecording(org.jetbrains.skia.Rect.makeWH(size.width, size.height))
+				drawScope.draw(
+					androidx.compose.ui.unit.Density(density, 1f),
+					androidx.compose.ui.unit.LayoutDirection.Ltr,
+					rec.asComposeCanvas(),
+					size,
+					compositedDraw.composeDraw,
+				)
+				recorder.finishRecordingAsPicture().close()
+			}
+
+			val canvasSize = androidx.compose.ui.geometry.Size(1280f, 720f)
+			runWindowComposeDraw(canvasSize)
+			assertTrue(compositedDraw.isStale(), "Initial registration must start stale")
+			assertTrue(compositedDraw.prepare(androidx.compose.ui.unit.Density(1.5f, 1f), androidx.compose.ui.unit.LayoutDirection.Ltr, canvasSize))
+			assertEquals(1, recordCount)
+			assertFalse(compositedDraw.isStale())
+
+			val firstView = assertNotNull(compositor.viewForTest("canvas/overlay"))
+
+			// Simulate 20 window redraws caused by scrolling a side panel while the editing canvas is untouched.
+			repeat(20) {
+				runWindowComposeDraw(canvasSize)
+				assertFalse(compositedDraw.isStale(), "Unchanged canvas bounds/density must not mark cached picture stale")
+				assertFalse(compositedDraw.prepare(androidx.compose.ui.unit.Density(1.5f, 1f), androidx.compose.ui.unit.LayoutDirection.Ltr, canvasSize))
+			}
+			assertEquals(1, recordCount, "Unchanged editing canvas overlay must not re-record during side-panel scrolling")
+			assertSame(firstView, compositor.viewForTest("canvas/overlay"), "Unchanged bounds must reuse CompositedView instance")
+
+			// Resizing the canvas must invalidate and re-record once.
+			val resized = androidx.compose.ui.geometry.Size(1400f, 800f)
+			runWindowComposeDraw(resized)
+			assertTrue(compositedDraw.isStale())
+			assertTrue(compositedDraw.prepare(androidx.compose.ui.unit.Density(1.5f, 1f), androidx.compose.ui.unit.LayoutDirection.Ltr, resized))
+			assertEquals(2, recordCount)
+		} finally {
+			compositedDraw.dispose()
+			recorder.close()
+			compositor.close()
+		}
 	}
 }

@@ -4,6 +4,9 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -36,6 +39,16 @@ import io.github.psd2live.ui.views.tooloptions.GlidingColumn
 import io.github.psd2live.rig.model.ParameterGroupId
 import io.github.psd2live.rig.model.ParameterNode
 
+private data class ModifierStackRowEntry(
+    val node: ModifierPanelNode,
+    val depth: Int,
+    val instance: RigModifierInstance?,
+    val orderNumber: Int,
+    val name: String,
+    val descendants: Set<String>,
+    val layout: ParamItemLayout,
+)
+
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, JsonObject>, vm: PSD2LiveViewModel,
@@ -52,10 +65,11 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
     var renameDraft by remember { mutableStateOf("") }
     var menu by remember { mutableStateOf<String?>(null) }
     var menuOffset by remember { mutableStateOf(Offset.Zero) }
-    val bounds = remember { mutableStateMapOf<String, ParamItemLayout>() }
+    // Plain HashMap so scrolling does not dirty SnapshotState on every row pixel movement.
+    val bounds = remember { HashMap<String, ParamItemLayout>() }
     val drag = remember { ParameterDragState() }
     val preview = rememberGraphicsLayer()
-    val scroll = rememberScrollState()
+    val listState = rememberLazyListState()
     var container by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var expected by remember { mutableStateOf<String?>(null) }
     val folderIds = remember(nodes) { nodes.filter { it.name != null }.map { it.id } }
@@ -76,24 +90,77 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
     fun startDrag(layout: ParamItemLayout, position: Offset, row: LayoutCoordinates) {
         val parent = container ?: return
         if (!enabled || !parent.isAttached || !row.isAttached) return
-        val measured = bounds[layout.key] ?: return
+        val top = parent.localPositionOf(row, Offset.Zero).y
+        val measured = bounds[layout.key] ?: layout.copy(top = top, bottom = top + row.size.height)
         expected = vm.modifierEditState()
         drag.onPress(measured, parent.localPositionOf(row, position))
     }
-    val visible = mutableListOf<Pair<ModifierPanelNode, Int>>()
-    if (ordering) stack.instances.forEach { visible += ModifierPanelNode(it.id) to 0 }
-    else {
-        val visited = hashSetOf<String>()
-        fun visit(parent: String?, depth: Int) {
-            nodes.filter { it.parent == parent }.forEach { node ->
-                if (visited.add(node.id)) {
-                    visible += node to depth
-                    if (node.name != null && collapsed[node.id] != true) visit(node.id, depth + 1)
-                }
+
+    val instanceById = remember(stack) { stack.instances.associateBy { it.id } }
+    val orderById = remember(stack) {
+        HashMap<String, Int>(stack.instances.size).apply {
+            stack.instances.forEachIndexed { idx, inst -> put(inst.id, idx + 1) }
+        }
+    }
+    val childrenByParent = remember(nodes) { nodes.groupBy { it.parent } }
+    val descendantsByFolder = remember(nodes) {
+        HashMap<String, Set<String>>().apply {
+            for (node in nodes) {
+                if (node.name != null) put(node.id, RigModifierOrganization.descendants(nodes, node.id))
             }
         }
-        visit(null, 0)
     }
+    val collapsedSnapshot = collapsed.toMap()
+    val visible = remember(stack, nodes, ordering, collapsedSnapshot, instanceById, orderById, childrenByParent, descendantsByFolder) {
+        val result = ArrayList<ModifierStackRowEntry>(nodes.size)
+        fun appendEntry(node: ModifierPanelNode, depth: Int) {
+            val instance = instanceById[node.id]
+            if (node.name == null && instance == null) return
+            val isFolder = node.name != null
+            val name = if (isFolder) {
+                folderName(node)
+            } else {
+                instance?.config?.get("name")?.jsonPrimitive?.contentOrNull ?: modifierName(requireNotNull(instance).type)
+            }
+            val descendants = if (isFolder) descendantsByFolder[node.id].orEmpty() else emptySet()
+            val layout = ParamItemLayout(
+                key = node.id,
+                id = node.id,
+                kind = if (isFolder) "folder" else "modifier",
+                name = name,
+                parentGroupId = node.parent,
+                isFolder = isFolder,
+                descendantGroupIds = descendants,
+                top = 0f,
+                bottom = 0f,
+            )
+            result += ModifierStackRowEntry(
+                node = node,
+                depth = depth,
+                instance = instance,
+                orderNumber = orderById[node.id] ?: 0,
+                name = name,
+                descendants = descendants,
+                layout = layout,
+            )
+        }
+        if (ordering) {
+            for (inst in stack.instances) appendEntry(ModifierPanelNode(inst.id), 0)
+        } else {
+            val visited = HashSet<String>(nodes.size)
+            fun visit(parent: String?, depth: Int) {
+                for (node in childrenByParent[parent].orEmpty()) {
+                    if (visited.add(node.id)) {
+                        appendEntry(node, depth)
+                        if (node.name != null && collapsedSnapshot[node.id] != true) visit(node.id, depth + 1)
+                    }
+                }
+            }
+            visit(null, 0)
+        }
+        result
+    }
+
     Column(Modifier.fillMaxSize()) {
         if (!ordering) {
             PanelToolbar(labels = listOf(tr("parameters.newFolderShort")), iconCount = 3) { labels ->
@@ -131,7 +198,9 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
             modifier = Modifier.padding(Spacing.Margin),
         )
         Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { container = it }
-            .onPointerEvent(PointerEventType.Move) { event -> event.changes.firstOrNull()?.let { drag.onMove(it.position, bounds.values) } }
+            .onPointerEvent(PointerEventType.Move) { event ->
+                if (drag.isPressed) event.changes.firstOrNull()?.let { drag.onMove(it.position, bounds.values) }
+            }
             .onPointerEvent(PointerEventType.Release) { event ->
                 if (event.button == PointerButton.Primary && drag.isPressed) drag.onRelease { item, target ->
                     if (ordering) {
@@ -155,12 +224,21 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                     }
                 }
             }) {
-            Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(end = Spacing.Margin)) {
-                for ((node, depth) in visible) key(node.id) {
-                    val instance = stack.instances.firstOrNull { it.id == node.id }
-                    val name = if (node.name != null) folderName(node) else instance?.config?.get("name")?.jsonPrimitive?.contentOrNull ?: modifierName(requireNotNull(instance).type)
-                    val descendants = if (node.name == null) emptySet() else RigModifierOrganization.descendants(nodes, node.id)
-                    val layout = ParamItemLayout(node.id, node.id, if (node.name != null) "folder" else "modifier", name, node.parent, node.name != null, descendants, 0f, 0f)
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize().padding(end = Spacing.Margin),
+            ) {
+                items(
+                    items = visible,
+                    key = { it.node.id },
+                    contentType = { if (it.node.name != null) "folder" else "modifier" },
+                ) { entry ->
+                    val node = entry.node
+                    val depth = entry.depth
+                    val instance = entry.instance
+                    val name = entry.name
+                    val descendants = entry.descendants
+                    val layout = entry.layout
                     var rowCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
                     DisposableEffect(node.id, ordering) { onDispose { bounds.remove(node.id) } }
                     Box(Modifier.fillMaxWidth().parameterDragRow(layout, drag, bounds.values, preview)
@@ -235,7 +313,7 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                             ) {
                                 if (ordering) {
                                     Text(
-                                        text = "${stack.index(instance.id) + 1}",
+                                        text = "${entry.orderNumber}",
                                         style = typography.caption.copy(fontSize = 9.5.sp),
                                         color = colors.textMuted,
                                         modifier = Modifier.widthIn(min = 14.dp),
@@ -409,7 +487,7 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                     }
                 }
             }
-            VerticalScrollbar(rememberScrollbarAdapter(scroll), Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(6.dp))
+            VerticalScrollbar(rememberScrollbarAdapter(listState), Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(6.dp))
             ParameterDragPreview(drag, preview)
         }
     }

@@ -79,7 +79,7 @@ internal fun ModifierNativeValues(type: String, config: JsonObject, state: PSD2L
     if (quickOnly) {
         when (type) {
             "swing" -> {
-                val edit = RigSwingEdit.fromJson(config)
+                val edit = remember(config) { RigSwingEdit.fromJson(config) }
                 choice("swing.preset", SwingPreset.entries, edit.preset, { tr("swing.preset.${it.name.lowercase()}") }) { preset ->
                     edit.copy(preset = preset, motions = edit.motions.map { it.copy(shape = SwingPresets.shape(preset, it.kind)) }).toJson()
                 }
@@ -89,7 +89,7 @@ internal fun ModifierNativeValues(type: String, config: JsonObject, state: PSD2L
                 }
             }
             "simulation" -> {
-                val edit = RigSimEdit.fromJson(config)
+                val edit = remember(config) { RigSimEdit.fromJson(config) }
                 choice("sim.material", listOf<SimMaterialPreset?>(null) + SimMaterialPreset.of(edit.kind), SimMaterialPreset.matching(edit.material),
                     { if (it == null) tr("sim.preset.custom") else tr("sim.preset.${it.jsonName}") }) {
                     edit.copy(material = it?.material ?: edit.material).toJson()
@@ -97,12 +97,12 @@ internal fun ModifierNativeValues(type: String, config: JsonObject, state: PSD2L
                 number("sim.exaggeration", edit.exaggeration, RigSimEdit.EXAGGERATIONS) { edit.copy(exaggeration = it).toJson() }
             }
             "motion" -> {
-                val clip = MotionClips.fromJson(config)
+                val clip = remember(config) { MotionClips.fromJson(config) }
                 number("animation.duration", clip.duration, .01f..120f) { MotionClips.toJson(MotionKeyEdits.withDuration(clip, it)) }
                 toggle("animation.loop", clip.loop) { MotionClips.toJson(clip.copy(loop = it)) }
             }
             "physics" -> {
-                val edit = RigPhysicsEdit.fromJson(config)
+                val edit = remember(config) { RigPhysicsEdit.fromJson(config) }
                 edit.outputs.singleOrNull()?.let { output ->
                     number("physics.outputScale", output.scale, -100f..100f) { edit.copy(outputs = listOf(output.copy(scale = it))).toJson() }
                 }
@@ -111,14 +111,15 @@ internal fun ModifierNativeValues(type: String, config: JsonObject, state: PSD2L
         return
     }
     val parameters = state.previewModel?.rig?.puppet?.parameters.orEmpty()
-    val parameterIds = parameters.map { it.id.raw }
-    fun parameterName(id: String) = parameters.firstOrNull { it.id.raw == id }?.name ?: id
+    val parameterIds = remember(parameters) { parameters.map { it.id.raw } }
+    val parameterNameById = remember(parameters) { parameters.associate { it.id.raw to it.name } }
+    fun parameterName(id: String) = parameterNameById[id] ?: id
     val keyPrefix = instanceId ?: type
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.Margin)) {
         when (type) {
             "swing" -> {
-                val edit = RigSwingEdit.fromJson(config)
+                val edit = remember(config) { RigSwingEdit.fromJson(config) }
                 RememberedModifierSection(
                     stateKey = "$keyPrefix:swing:general",
                     title = tr("modifier.section.general"),
@@ -187,7 +188,7 @@ internal fun ModifierNativeValues(type: String, config: JsonObject, state: PSD2L
                 else CompactButton(tr("modifier.swing.removeAxis"), { change(edit.copy(motions = edit.motions.take(1)).toJson()) }, enabled = enabled, height = 22.dp, modifier = Modifier.fillMaxWidth())
             }
             "physics" -> {
-                val edit = RigPhysicsEdit.fromJson(config)
+                val edit = remember(config) { RigPhysicsEdit.fromJson(config) }
                 if (editName) {
                     nameField()
                 }
@@ -274,13 +275,17 @@ internal fun ModifierNativeValues(type: String, config: JsonObject, state: PSD2L
                 }
             }
             "simulation" -> {
-                val edit = RigSimEdit.fromJson(config)
-                val stack = state.rigEdits.modifierStack?.let(io.github.psd2live.core.modifier.RigModifierStack::fromJson)
-                val preceding = stack?.instances.orEmpty().takeWhile { it.id != instanceId }
-                val motionIds = state.rigEdits.motionClips.filter { it.enabled }.map { it.id } +
-                    preceding.filter { it.enabled && it.type == "motion" }.map { it.outputId("motion") }
-                val motions = state.previewModel?.rig?.modifierOutput?.clips.orEmpty()
-                    .filter { it.id in motionIds }.associate { it.id to it.name }
+                val edit = remember(config) { RigSimEdit.fromJson(config) }
+                val stack = remember(state.rigEdits.modifierStack) {
+                    state.rigEdits.modifierStack?.let(io.github.psd2live.core.modifier.RigModifierStack::fromJson)
+                }
+                val motions = remember(stack, instanceId, state.rigEdits.motionClips, state.previewModel?.rig?.modifierOutput?.clips) {
+                    val preceding = stack?.instances.orEmpty().takeWhile { it.id != instanceId }
+                    val motionIds = (state.rigEdits.motionClips.filter { it.enabled }.map { it.id } +
+                        preceding.filter { it.enabled && it.type == "motion" }.map { it.outputId("motion") }).toHashSet()
+                    state.previewModel?.rig?.modifierOutput?.clips.orEmpty()
+                        .filter { it.id in motionIds }.associate { it.id to it.name }
+                }
                 val presets = SimMaterialPreset.of(edit.kind)
                 val matchedPreset = SimMaterialPreset.matching(edit.material)
 
@@ -413,10 +418,13 @@ internal fun ModifierNativeValues(type: String, config: JsonObject, state: PSD2L
                     }
                 }
 
-                val obstacleMeshes = state.previewModel?.rig?.puppet?.drawables.orEmpty()
-                    .filter { it.id.raw !in edit.targets && (it.mesh?.vertexCount ?: 0) > 0 }
-                val obstacleIds = obstacleMeshes.map { it.id.raw }
-                fun obstacleName(id: String) = obstacleMeshes.firstOrNull { it.id.raw == id }?.name ?: id
+                val allDrawables = state.previewModel?.rig?.puppet?.drawables.orEmpty()
+                val obstacleMeshes = remember(allDrawables, edit.targets) {
+                    allDrawables.filter { it.id.raw !in edit.targets && (it.mesh?.vertexCount ?: 0) > 0 }
+                }
+                val obstacleIds = remember(obstacleMeshes) { obstacleMeshes.map { it.id.raw } }
+                val obstacleById = remember(obstacleMeshes) { obstacleMeshes.associateBy { it.id.raw } }
+                fun obstacleName(id: String) = obstacleById[id]?.name ?: id
                 if (edit.colliders.isNotEmpty() || obstacleIds.isNotEmpty()) {
                     RememberedModifierSection(
                         stateKey = "$keyPrefix:sim:colliders",
@@ -437,7 +445,7 @@ internal fun ModifierNativeValues(type: String, config: JsonObject, state: PSD2L
                                 choice("modifier.simulation.collider", (obstacleIds + collider.mesh).distinct(), collider.mesh, ::obstacleName) { mesh ->
                                     if (mesh == collider.mesh) config else updated(collider.copy(mesh = mesh, a = 0, b = 0))
                                 }
-                                val vertices = obstacleMeshes.firstOrNull { it.id.raw == collider.mesh }?.mesh?.vertexCount ?: 0
+                                val vertices = obstacleById[collider.mesh]?.mesh?.vertexCount ?: 0
                                 if (vertices > 0) {
                                     ModifierNumber(tr("modifier.simulation.vertexA"), collider.a.toFloat(), 0f..(vertices - 1).toFloat(), "", enabled, vm, integer = true) { value, expected, done ->
                                         commit(updated(collider.copy(a = value.toInt())), expected, done)
@@ -464,7 +472,7 @@ internal fun ModifierNativeValues(type: String, config: JsonObject, state: PSD2L
                 }
             }
             "motion" -> {
-                val clip = MotionClips.fromJson(config)
+                val clip = remember(config) { MotionClips.fromJson(config) }
                 RememberedModifierSection(
                     stateKey = "$keyPrefix:motion:general",
                     title = tr("modifier.section.general"),

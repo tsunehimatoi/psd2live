@@ -90,6 +90,13 @@ internal class CompositedDraw(
 	private var disposed = false
 	private var picture: Picture? = null
 	private var cachedView: CompositedView? = null
+	private var lastLeft = Float.NaN
+	private var lastTop = Float.NaN
+	private var lastWidth = -1f
+	private var lastHeight = -1f
+	private var lastDensity = -1f
+	private var lastFontScale = -1f
+	private var lastDirection: LayoutDirection? = null
 	private var unregisterGpuHolder: (() -> Unit)? = null
 
 	fun start() {
@@ -141,33 +148,61 @@ internal class CompositedDraw(
 		}
 		shown = false
 		cachedView = null
+		lastLeft = Float.NaN
+		lastTop = Float.NaN
+		lastWidth = -1f
+		lastHeight = -1f
 	}
 
 	val composeDraw: DrawScope.() -> Unit = {
 		val gpu = gpu
 		if (gpu != null && enabled.value && gpu.composited.value && gpu.compositing) {
 			val at = origin.value
-			val drawDensity = Density(density, fontScale)
+			val d = density
+			val fs = fontScale
+			val drawDensity = Density(d, fs)
 			val direction = layoutDirection
 			val holeSize = size
+			val wasShown = shown
 			shown = true
-			val view = CompositedView(
-				left = at.x,
-				top = at.y,
-				width = holeSize.width,
-				height = holeSize.height,
-				order = order,
-				layer = layer,
-				stale = { isStale() },
-				prepare = { prepare(drawDensity, direction, holeSize) },
-				isEmpty = { picture?.approximateOpCount == 0 },
-			) { target, _ ->
-				paint(target, drawDensity, direction, holeSize)
+			val recordFormatChanged = !wasShown ||
+				holeSize.width != lastWidth ||
+				holeSize.height != lastHeight ||
+				d != lastDensity ||
+				fs != lastFontScale ||
+				direction != lastDirection
+			val viewBoundsChanged = cachedView == null ||
+				recordFormatChanged ||
+				at.x != lastLeft ||
+				at.y != lastTop
+			val view = if (viewBoundsChanged) {
+				lastLeft = at.x
+				lastTop = at.y
+				lastWidth = holeSize.width
+				lastHeight = holeSize.height
+				lastDensity = d
+				lastFontScale = fs
+				lastDirection = direction
+				CompositedView(
+					left = at.x,
+					top = at.y,
+					width = holeSize.width,
+					height = holeSize.height,
+					order = order,
+					layer = layer,
+					stale = { isStale() },
+					prepare = { prepare(drawDensity, direction, holeSize) },
+					isEmpty = { picture?.approximateOpCount == 0 },
+				) { target, _ ->
+					paint(target, drawDensity, direction, holeSize)
+				}.also { cachedView = it }
+			} else {
+				cachedView!!
 			}
-			cachedView = view
 			gpu.showView(viewId, view)
-			// The view is new: its size or density may differ from the one recorded.
-			stale.set(true)
+			// Only invalidate the recorded picture when size, density, or layout direction actually changed,
+			// keeping unchanged edit-canvas MSAA overlay layers cached while unrelated panels scroll.
+			if (recordFormatChanged) stale.set(true)
 			if (clear) drawRect(Color.Transparent, blendMode = BlendMode.Clear)
 		} else {
 			hide()
@@ -175,7 +210,7 @@ internal class CompositedDraw(
 		}
 	}
 
-	private fun isStale(): Boolean =
+	internal fun isStale(): Boolean =
 		stale.get() || picture == null || liveVersion.value?.let { it() != lastLiveVersion } == true
 
 	internal fun prepare(density: Density, direction: LayoutDirection, size: Size): Boolean {

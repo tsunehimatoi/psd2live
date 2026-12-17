@@ -288,7 +288,8 @@ internal fun MaterialsPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
 	val editable = loaded && !state.isBusy && !state.workspaceEditBusy && !state.editorDraftBusy
 
 	// Where each folder target sits in the window, by slot ("tile:", "tree:", "crumb:" and the folder id, ROOT for the top).
-	val targets = remember { mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>() }
+	// Plain HashMap so scrolling tiles/folders does not mutate SnapshotState on every pixel.
+	val targets = remember { HashMap<String, androidx.compose.ui.geometry.Rect>() }
 	fun targetAt(at: Offset): String? = targets.entries.firstOrNull { at in it.value }?.key?.substringAfter(':')
 	var panelCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
 	// A folder cannot move into itself or below itself.

@@ -445,13 +445,24 @@ internal fun ParametersListView(
 	val model = state.previewModel
 	val puppet = model?.rig?.puppet
 	val allParameters = puppet?.parameters.orEmpty()
-	val physicsGroups = viewModel.physicsGroups(state)
-	val physicsOutputs = physicsGroups.flatMapTo(HashSet()) { it.setting.outputParameters }
+	val physicsGroups = remember(
+		state.previewModel,
+		state.rigEdits,
+		state.physicsFrontHair,
+		state.physicsBackHair,
+		state.physicsEyeJelly,
+		state.hairSimulationFront,
+		state.hairSimulationBack,
+	) { viewModel.physicsGroups(state) }
+	val physicsOutputs = remember(physicsGroups) { physicsGroups.flatMapTo(HashSet()) { it.setting.outputParameters } }
 	// Physics drives these sliders whenever a preview runs it, whichever canvas has focus.
 	val physicsLive = state.previewLive && state.activeWorkspace.pose?.authoringPose != true && state.previewPhysicsActive
-	val physicsControlled = if (physicsLive) physicsGroups.filter { it.active }
-		.flatMapTo(HashSet()) { it.setting.outputParameters }
-		.minus(state.lockedParameters.map { it.raw }) else emptySet()
+	val physicsControlled = remember(physicsLive, physicsGroups, state.lockedParameters) {
+		if (physicsLive) physicsGroups.filter { it.active }
+			.flatMapTo(HashSet()) { it.setting.outputParameters }
+			.minus(state.lockedParameters.map { it.raw }) else emptySet()
+	}
+	val physicsStatus = remember(physicsOutputs, physicsControlled) { ParameterPhysicsStatus(physicsOutputs, physicsControlled) }
     var creatingParameter by remember { mutableStateOf(false) }
 	var creatingUnderGroupId by remember { mutableStateOf<String?>(null) }
     if (creatingParameter && puppet != null) {
@@ -525,7 +536,9 @@ internal fun ParametersListView(
 
 	val dragState = remember { ParameterDragState() }
 	val dragPreview = rememberGraphicsLayer()
-	val itemBoundsMap = remember { mutableStateMapOf<String, ParamItemLayout>() }
+	// Plain HashMap rather than SnapshotStateMap: scrolling updates row Y bounds on every frame, and must never
+	// invalidate composition scopes while not dragging.
+	val itemBoundsMap = remember { HashMap<String, ParamItemLayout>() }
 	var containerCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
 	var keyOwnersHover by remember { mutableStateOf<ParameterKeyOwnersHover?>(null) }
 	var keyOwnersPopupHovered by remember { mutableStateOf(false) }
@@ -574,13 +587,15 @@ internal fun ParametersListView(
 
 	var nameWidth by remember { mutableStateOf(AppSettings.parameterNameWidth.dp) }
 	// The divider sits at one x for every row: deeper rows give their indent back out of the name column.
-	val maxDepth = rows.maxOfOrNull {
-		when (it) {
-			is ParameterPanelRow.Single -> it.depth
-			is ParameterPanelRow.Linked -> it.depth
-			is ParameterPanelRow.Folder -> 0
-		}
-	} ?: 0
+	val maxDepth = remember(rows) {
+		rows.maxOfOrNull {
+			when (it) {
+				is ParameterPanelRow.Single -> it.depth
+				is ParameterPanelRow.Linked -> it.depth
+				is ParameterPanelRow.Folder -> 0
+			}
+		} ?: 0
+	}
 	val nameWidthRange = (ParamRowNameWidthRange.start + (maxDepth * ParamRowDepthIndent).dp).let { min ->
 		min..maxOf(min, ParamRowNameWidthRange.endInclusive)
 	}
@@ -593,7 +608,7 @@ internal fun ParametersListView(
 	CompositionLocalProvider(
 		LocalParameterNameWidth provides shownNameWidth,
 		LocalInlineEditorRegions provides renameEditorRegions,
-		LocalParameterPhysicsStatus provides ParameterPhysicsStatus(physicsOutputs, physicsControlled),
+		LocalParameterPhysicsStatus provides physicsStatus,
 		LocalParameterPanelFocus provides restorePanelFocus,
 	) {
 	Column(
@@ -708,11 +723,13 @@ internal fun ParametersListView(
 							} else if (abs(change.position.x - dividerCenter) > dividerHalfWidth) {
 								if (dividerHovered) dividerHovered = false
 							} else {
+								val visibleItems = listState.layoutInfo.visibleItemsInfo
 								var rowsBottom = 0f
-								for (bounds in itemBoundsMap.values) {
-									if (bounds.bottom > rowsBottom) rowsBottom = bounds.bottom
+								for (i in visibleItems.indices) {
+									val bottom = (visibleItems[i].offset + visibleItems[i].size).toFloat()
+									if (bottom > rowsBottom) rowsBottom = bottom
 								}
-								val nextHovered = change.position.y <= rowsBottom
+								val nextHovered = rowsBottom > 0f && change.position.y <= rowsBottom
 								if (dividerHovered != nextHovered) dividerHovered = nextHovered
 							}
 						}
@@ -755,9 +772,19 @@ internal fun ParametersListView(
 						),
 				) {
 				LazyColumn(state = listState, modifier = Modifier.fillMaxSize().padding(end = 6.dp)) {
-					items(rows, key = { row -> rowKey(row) }) { row ->
+					items(
+						items = rows,
+						key = { row -> rowKey(row) },
+						contentType = { row ->
+							when (row) {
+								is ParameterPanelRow.Folder -> "folder"
+								is ParameterPanelRow.Single -> "single"
+								is ParameterPanelRow.Linked -> "linked"
+							}
+						},
+					) { row ->
 						val key = rowKey(row)
-						val layout = rowToLayout(row)
+						val layout = remember(row) { rowToLayout(row) }
 						val folderTint = when (row) {
 							is ParameterPanelRow.Single -> row.folderLabelColor.displayArgb()
 							is ParameterPanelRow.Linked -> row.folderLabelColor.displayArgb()
@@ -953,17 +980,33 @@ internal fun ParametersListView(
 				}
 
 				// A faint line at rest shows the name column can be dragged wider; the accent while hovered or dragged.
-				if (!dragState.isDragging && itemBoundsMap.isNotEmpty()) {
+				// Read `listState.layoutInfo` strictly inside DrawScope so scrolling updates the divider span at draw time
+				// with zero recompositions.
+				if (!dragState.isDragging) {
 					val active = dividerHovered || dividerDrag != null
-					val rowsTop = itemBoundsMap.values.minOfOrNull { it.top }?.coerceAtLeast(0f) ?: 0f
-					val rowsBottom = itemBoundsMap.values.maxOfOrNull { it.bottom } ?: 0f
+					val lineColor = if (active) colors.accent else colors.divider.copy(alpha = 0.6f)
 					Canvas(Modifier.fillMaxSize()) {
-						drawLine(
-							if (active) colors.accent else colors.divider.copy(alpha = 0.6f),
-							Offset(dividerCenter, rowsTop),
-							Offset(dividerCenter, rowsBottom.coerceAtMost(size.height)),
-							strokeWidth = (if (active) 1.5.dp else 1.dp).toPx(),
-						)
+						val visibleItems = listState.layoutInfo.visibleItemsInfo
+						if (visibleItems.isEmpty()) return@Canvas
+						var minTop = Float.POSITIVE_INFINITY
+						var maxBottom = 0f
+						for (i in visibleItems.indices) {
+							val item = visibleItems[i]
+							val top = item.offset.toFloat()
+							val bottom = (item.offset + item.size).toFloat()
+							if (top < minTop) minTop = top
+							if (bottom > maxBottom) maxBottom = bottom
+						}
+						val rowsTop = minTop.coerceAtLeast(0f)
+						val rowsBottom = maxBottom.coerceAtMost(size.height)
+						if (rowsBottom > rowsTop) {
+							drawLine(
+								lineColor,
+								Offset(dividerCenter, rowsTop),
+								Offset(dividerCenter, rowsBottom),
+								strokeWidth = (if (active) 1.5.dp else 1.dp).toPx(),
+							)
+						}
 					}
 				}
 
@@ -3362,10 +3405,16 @@ internal fun Modifier.parameterDragRow(
     related: Boolean = false,
 ): Modifier {
     val colors = LocalToolColors.current
-    val isDragged = drag.isDragging && drag.draggedKey == layout.key
+    if (!drag.isDragging) {
+        return if (!related) this else drawWithContent {
+            drawContent()
+            drawRect(colors.accent, size = Size(2.dp.toPx(), size.height))
+        }
+    }
+    val isDragged = drag.draggedKey == layout.key
     val shift by animateFloatAsState(
-        targetValue = if (drag.isDragging) parameterDragShift(layout, drag, bounds) else 0f,
-        animationSpec = tween(if (drag.isDragging) Motion.Fade else 0),
+        targetValue = parameterDragShift(layout, drag, bounds),
+        animationSpec = tween(Motion.Fade),
     )
     return drawWithContent {
         if (isDragged) {

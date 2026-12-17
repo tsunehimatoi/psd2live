@@ -79,6 +79,34 @@ private fun modifierDescription(type: String, preset: String? = null): String? =
     else -> null
 }
 
+internal class ModifierContentNameIndex(puppet: io.github.psd2live.rig.model.PuppetModel?) {
+    private val meshNames = puppet?.drawables?.associate { it.id.raw to it.name }.orEmpty()
+    private val deformerNames = puppet?.deformers?.associate { it.id.raw to it.name }.orEmpty()
+    private val partNames = puppet?.parts?.associate { it.id.raw to it.name }.orEmpty()
+    private val parameterNames = puppet?.parameters?.associate { it.id.raw to it.name }.orEmpty()
+
+    fun nameOf(kind: String, id: String): String = when (kind) {
+        "mesh" -> meshNames[id]
+        "warp", "deformer" -> deformerNames[id]
+        "part" -> partNames[id]
+        "parameter" -> parameterNames[id]
+        else -> null
+    } ?: when {
+        kind == "hierarchy" && id in setOf("root", "parameters") -> tr("modifier.hierarchy.$id")
+        kind == "relations" && id == "parameter-links" -> tr("modifier.relation.parameters")
+        kind == "relations" && id == "parameter-roles" -> tr("modifier.relation.roles")
+        else -> id
+    }
+
+    fun exists(kind: String, id: String): Boolean = when (kind) {
+        "mesh" -> id in meshNames
+        "warp", "deformer" -> id in deformerNames
+        "part" -> id in partNames
+        "parameter" -> id in parameterNames
+        else -> false
+    }
+}
+
 internal fun contentName(state: PSD2LiveState, kind: String, id: String): String {
     val puppet = state.previewModel?.rig?.puppet
     return when (kind) {
@@ -102,15 +130,23 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
     val pluginRevision by ModifierPluginStore.shared.revision.collectAsState()
     val upgrades = remember(stack, pluginRevision) { WorkspaceModifierUpgrade.detect(stack) }
     val upgradesById = remember(upgrades) { upgrades.associateBy { it.instanceId } }
-    val reports = state.previewModel?.rig?.modifierReport?.get("entries")?.jsonArray.orEmpty()
-        .associate { it.jsonObject.getValue("id").jsonPrimitive.content to it.jsonObject }
+    val rawModifierReport = state.previewModel?.rig?.modifierReport
+    val reports = remember(rawModifierReport) {
+        rawModifierReport?.get("entries")?.jsonArray.orEmpty()
+            .associate { it.jsonObject.getValue("id").jsonPrimitive.content to it.jsonObject }
+    }
+    val contentNames = remember(state.previewModel?.rig?.puppet) {
+        ModifierContentNameIndex(state.previewModel?.rig?.puppet)
+    }
     val colors = LocalToolColors.current
     var selectedId by remember { mutableStateOf<String?>(null) }
     var page by remember { mutableIntStateOf(0) }
     var editOrder by rememberSaveable { mutableStateOf(false) }
     var updatingCodeFor by remember { mutableStateOf<RigModifierInstance?>(null) }
     var applyingTargetId by remember { mutableStateOf<String?>(null) }
-    val selected = stack.instances.firstOrNull { it.id == selectedId } ?: stack.instances.firstOrNull()
+    val selected = remember(stack, selectedId) {
+        stack.instances.firstOrNull { it.id == selectedId } ?: stack.instances.firstOrNull()
+    }
     val enabled = !state.isBusy && !state.workspaceEditBusy && !state.editorDraftBusy
     var listRatio by rememberSaveable { mutableFloatStateOf(0.38f) }
     val density = LocalDensity.current
@@ -318,7 +354,8 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                                             Text(tr("modifier.targets.empty"), style = LocalToolTypography.current.caption, color = colors.textMuted)
                                         }
                                     } else {
-                                        for ((kind, targets) in selected.targets.groupBy { it.kind }) {
+                                        val groupedTargets = remember(selected.targets) { selected.targets.groupBy { it.kind } }
+                                        for ((kind, targets) in groupedTargets) {
                                             RememberedModifierSection(
                                                 stateKey = "${selected.id}:targets:$kind",
                                                 title = tr("modifier.kind.$kind"),
@@ -328,26 +365,28 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                                                 MenuGlide(Modifier.fillMaxWidth()) {
                                                     Column(Modifier.fillMaxWidth()) {
                                                         targets.forEach { target ->
-                                                            Row(
-                                                                modifier = Modifier
-                                                                    .fillMaxWidth()
-                                                                    .height(24.dp)
-                                                                    .glideItem(enabled = true, spanWidth = true)
-                                                                    .handCursor()
-                                                                    .clickable(
-                                                                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                                                                        indication = null,
-                                                                    ) { vm.locateModifierContent(target.kind, target.id) }
-                                                                    .padding(horizontal = 6.dp),
-                                                                verticalAlignment = Alignment.CenterVertically,
-                                                            ) {
-                                                                Text(
-                                                                    text = contentName(state, target.kind, target.id),
-                                                                    style = LocalToolTypography.current.caption,
-                                                                    color = colors.textPrimary,
-                                                                    maxLines = 1,
-                                                                    overflow = TextOverflow.Ellipsis,
-                                                                )
+                                                            key(target.kind, target.id) {
+                                                                Row(
+                                                                    modifier = Modifier
+                                                                        .fillMaxWidth()
+                                                                        .height(24.dp)
+                                                                        .glideItem(enabled = true, spanWidth = true)
+                                                                        .handCursor()
+                                                                        .clickable(
+                                                                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                                                            indication = null,
+                                                                        ) { vm.locateModifierContent(target.kind, target.id) }
+                                                                        .padding(horizontal = 6.dp),
+                                                                    verticalAlignment = Alignment.CenterVertically,
+                                                                ) {
+                                                                    Text(
+                                                                        text = contentNames.nameOf(target.kind, target.id),
+                                                                        style = LocalToolTypography.current.caption,
+                                                                        color = colors.textPrimary,
+                                                                        maxLines = 1,
+                                                                        overflow = TextOverflow.Ellipsis,
+                                                                    )
+                                                                }
                                                             }
                                                         }
                                                     }
@@ -963,8 +1002,14 @@ internal fun ModifierNumber(label: String, value: Float, range: ClosedFloatingPo
 internal fun ModifierContributions(report: JsonObject, state: PSD2LiveState, vm: PSD2LiveViewModel) {
     val colors = LocalToolColors.current
     val reportId = report.getValue("id").jsonPrimitive.content
-    val contributions = report.getValue("contributions").jsonArray.map { it.jsonObject }
-    for ((kind, items) in contributions.groupBy { it.getValue("kind").jsonPrimitive.content }) {
+    val contentNames = remember(state.previewModel?.rig?.puppet) {
+        ModifierContentNameIndex(state.previewModel?.rig?.puppet)
+    }
+    val groupedContributions = remember(report) {
+        report.getValue("contributions").jsonArray.map { it.jsonObject }
+            .groupBy { it.getValue("kind").jsonPrimitive.content }
+    }
+    for ((kind, items) in groupedContributions) {
         RememberedModifierSection(
             stateKey = "$reportId:contrib:$kind",
             title = tr("modifier.kind.$kind"),
@@ -975,16 +1020,10 @@ internal fun ModifierContributions(report: JsonObject, state: PSD2LiveState, vm:
                 val id = item.getValue("id").jsonPrimitive.content
                 val mask = item["mask"]?.jsonObject
                 val target = mask?.getValue("target")?.jsonPrimitive?.content
-                val label = if (mask != null) tr("modifier.relation.mask", item["name"]?.jsonPrimitive?.content ?: contentName(state, "mesh", target!!))
-                    else item["name"]?.jsonPrimitive?.content ?: contentName(state, kind, id)
-                val present = if (mask != null) state.previewModel?.rig?.puppet?.drawables?.any { it.id.raw == target } == true
-                    else if (kind == "mesh") state.previewModel?.rig?.puppet?.drawables?.any { it.id.raw == id } == true
-                    else when (kind) {
-                        "deformer" -> state.previewModel?.rig?.puppet?.deformers?.any { it.id.raw == id } == true
-                        "part" -> state.previewModel?.rig?.puppet?.parts?.any { it.id.raw == id } == true
-                        "parameter" -> state.previewModel?.rig?.puppet?.parameters?.any { it.id.raw == id } == true
-                        else -> false
-                    }
+                val label = if (mask != null) tr("modifier.relation.mask", item["name"]?.jsonPrimitive?.content ?: contentNames.nameOf("mesh", target!!))
+                    else item["name"]?.jsonPrimitive?.content ?: contentNames.nameOf(kind, id)
+                val present = if (mask != null) contentNames.exists("mesh", target!!)
+                    else contentNames.exists(kind, id)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.Gap)) {
                     Text(tr("modifier.change.${item.getValue("change").jsonPrimitive.content}"), color = colors.textMuted, style = LocalToolTypography.current.caption)
                     if (present) CompactButton(label, { vm.locateModifierContent(if (mask != null) "mesh" else kind, target ?: id) }, height = 20.dp, modifier = Modifier.weight(1f))

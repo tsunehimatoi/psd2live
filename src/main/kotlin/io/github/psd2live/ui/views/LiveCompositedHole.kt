@@ -139,7 +139,7 @@ internal fun LiveCompositedHole(
 	)
 }
 
-private class LiveHoleHolder(
+internal class LiveHoleHolder(
 	private val gpu: WindowGpu?,
 	private val viewId: String,
 	private val order: Int,
@@ -190,73 +190,115 @@ private class LiveHoleHolder(
 		}
 	}
 
+	internal fun updatePositionedBounds(
+		isAttached: Boolean,
+		posX: Float,
+		posY: Float,
+		boundsLeft: Float,
+		boundsTop: Float,
+		boundsWidth: Float,
+		boundsHeight: Float,
+		nodeWidth: Float,
+		nodeHeight: Float,
+	) {
+		if (disposed) return
+		val windowGpu = gpu
+		if (isAttached) {
+			attached = true
+			unclippedX = posX
+			unclippedY = posY
+			clipLeft = boundsLeft
+			clipTop = boundsTop
+			clipWidth = boundsWidth
+			clipHeight = boundsHeight
+			fullWidth = nodeWidth
+			fullHeight = nodeHeight
+			val validBounds = clipWidth > 0.5f && clipHeight > 0.5f && fullWidth > 0.5f && fullHeight > 0.5f
+			if (shown) {
+				if (!validBounds) {
+					hide()
+					needsDrawSync = true
+					drawTrigger++
+					if (windowGpu != null && !windowGpu.compositing) windowGpu.requestRedraw()
+				} else if (clipLeft != lastClipLeft ||
+					clipTop != lastClipTop ||
+					clipWidth != lastClipWidth ||
+					clipHeight != lastClipHeight
+				) {
+					lastUnclippedX = unclippedX
+					lastUnclippedY = unclippedY
+					lastClipLeft = clipLeft
+					lastClipTop = clipTop
+					lastClipWidth = clipWidth
+					lastClipHeight = clipHeight
+					val view = CompositedView(
+						left = clipLeft,
+						top = clipTop,
+						width = clipWidth,
+						height = clipHeight,
+						order = order,
+						layer = null,
+						abovePicture = abovePicture,
+						paint = paintCallback,
+					)
+					cachedView = view
+					windowGpu?.showView(viewId, view)
+					// Do NOT mutate `drawTrigger` (`SnapshotState`) here: the node's local `BlendMode.Clear`
+					// command in `0..size` is unchanged while a parent scroll container translates/clips its layer,
+					// and `showView` already marks `WindowCompositor` invalidated for the current render pass.
+					if (windowGpu != null && !windowGpu.compositing) windowGpu.requestRedraw()
+				} else if (unclippedX != lastUnclippedX || unclippedY != lastUnclippedY) {
+					// Clipped scroll containers can keep clipTop/clipHeight fixed while unclipped origin moves.
+					lastUnclippedX = unclippedX
+					lastUnclippedY = unclippedY
+					if (windowGpu != null && !windowGpu.compositing) windowGpu.requestRedraw()
+				}
+			} else if (validBounds && needsDrawSync && enabled.value && windowGpu?.composited?.value == true) {
+				needsDrawSync = false
+				drawTrigger++
+				if (!windowGpu.compositing) windowGpu.requestRedraw()
+			}
+		} else {
+			attached = false
+			clipWidth = 0f
+			clipHeight = 0f
+			needsDrawSync = true
+			if (shown) {
+				hide()
+				drawTrigger++
+				if (windowGpu != null && !windowGpu.compositing) windowGpu.requestRedraw()
+			}
+		}
+	}
+
 	val onPositioned: (androidx.compose.ui.layout.LayoutCoordinates) -> Unit = { coords ->
 		if (!disposed) {
 			if (coords.isAttached) {
 				val pos = coords.positionInWindow()
 				val bounds = coords.boundsInWindow()
-				attached = true
-				unclippedX = pos.x
-				unclippedY = pos.y
-				clipLeft = bounds.left
-				clipTop = bounds.top
-				clipWidth = bounds.width
-				clipHeight = bounds.height
-				fullWidth = coords.size.width.toFloat()
-				fullHeight = coords.size.height.toFloat()
-				val validBounds = clipWidth > 0.5f && clipHeight > 0.5f && fullWidth > 0.5f && fullHeight > 0.5f
-				if (shown) {
-					if (!validBounds) {
-						hide()
-						needsDrawSync = true
-						drawTrigger++
-						gpu?.requestRedraw()
-					} else if (clipLeft != lastClipLeft ||
-						clipTop != lastClipTop ||
-						clipWidth != lastClipWidth ||
-						clipHeight != lastClipHeight
-					) {
-						lastUnclippedX = unclippedX
-						lastUnclippedY = unclippedY
-						lastClipLeft = clipLeft
-						lastClipTop = clipTop
-						lastClipWidth = clipWidth
-						lastClipHeight = clipHeight
-						val view = CompositedView(
-							left = clipLeft,
-							top = clipTop,
-							width = clipWidth,
-							height = clipHeight,
-							order = order,
-							layer = null,
-							abovePicture = abovePicture,
-							paint = paintCallback,
-						)
-						cachedView = view
-						gpu?.showView(viewId, view)
-						drawTrigger++
-						gpu?.requestRedraw()
-					} else if (unclippedX != lastUnclippedX || unclippedY != lastUnclippedY) {
-						// Clipped scroll containers can keep clipTop/clipHeight fixed while unclipped origin moves.
-						lastUnclippedX = unclippedX
-						lastUnclippedY = unclippedY
-						gpu?.requestRedraw()
-					}
-				} else if (validBounds && needsDrawSync && enabled.value && gpu?.composited?.value == true) {
-					needsDrawSync = false
-					drawTrigger++
-					gpu.requestRedraw()
-				}
+				updatePositionedBounds(
+					isAttached = true,
+					posX = pos.x,
+					posY = pos.y,
+					boundsLeft = bounds.left,
+					boundsTop = bounds.top,
+					boundsWidth = bounds.width,
+					boundsHeight = bounds.height,
+					nodeWidth = coords.size.width.toFloat(),
+					nodeHeight = coords.size.height.toFloat(),
+				)
 			} else {
-				attached = false
-				clipWidth = 0f
-				clipHeight = 0f
-				needsDrawSync = true
-				if (shown) {
-					hide()
-					drawTrigger++
-					gpu?.requestRedraw()
-				}
+				updatePositionedBounds(
+					isAttached = false,
+					posX = 0f,
+					posY = 0f,
+					boundsLeft = 0f,
+					boundsTop = 0f,
+					boundsWidth = 0f,
+					boundsHeight = 0f,
+					nodeWidth = 0f,
+					nodeHeight = 0f,
+				)
 			}
 		}
 	}
@@ -324,6 +366,10 @@ private class LiveHoleHolder(
 			if (current != null) gpu?.hideView(viewId, current) else gpu?.hideView(viewId)
 			shown = false
 			cachedView = null
+			lastClipLeft = Float.NaN
+			lastClipTop = Float.NaN
+			lastClipWidth = Float.NaN
+			lastClipHeight = Float.NaN
 		}
 	}
 

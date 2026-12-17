@@ -734,7 +734,7 @@ private fun LogColumnHeader(
 						modifier = Modifier
 							.then(if (isMessage) Modifier.weight(1f) else Modifier.width(layout.cellWidth(column)))
 							.fillMaxHeight()
-							.onGloballyPositioned { cellWidths[column] = it.size.width }
+							.onGloballyPositioned { if (cellWidths[column] != it.size.width) cellWidths[column] = it.size.width }
 							.zIndex(if (active) 1f else 0f)
 							.graphicsLayer { translationX = if (active) dragOffset else 0f },
 						contentAlignment = Alignment.CenterStart,
