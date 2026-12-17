@@ -514,6 +514,9 @@ namespace PSD2Live.Runtime
         [return: MarshalAs(UnmanagedType.I1)]
         public static extern bool p2l_gpu_probe_skiko_d3d12(ulong directx_device_ptr, ulong expected_hwnd, out ulong out_d3d12_device, out ulong out_d3d12_queue);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        public static extern bool p2l_gpu_enable_skiko_d3d12_tearing(ulong directx_device_ptr, ulong expected_hwnd);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern IntPtr p2l_gpu_create_metal(ulong mtl_device, ulong mtl_command_queue, byte[] error, UIntPtr error_capacity);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern IntPtr p2l_gpu_create_d3d12(ulong d3d12_device, ulong d3d12_command_queue, byte[] error, UIntPtr error_capacity);

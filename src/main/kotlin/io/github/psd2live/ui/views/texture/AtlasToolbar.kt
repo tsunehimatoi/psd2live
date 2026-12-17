@@ -135,10 +135,16 @@ internal fun FloatingBar(modifier: Modifier = Modifier, content: @Composable Row
 	)
 }
 
+/** Exact integer physical-pixel hairline (1 px at 100%-150% DPI, 2 px at 200%+) so borders never smear across fractional pixels. */
+@Composable
+internal fun hairlineDp(): Dp = with(LocalDensity.current) {
+	maxOf(1, (0.65f * density).roundToInt()).toDp()
+}
+
 /** A short vertical rule between groups of a [FloatingBar]. */
 @Composable
 internal fun BarDivider() {
-	Box(Modifier.padding(horizontal = 2.dp).height(14.dp).width(1.dp).background(LocalToolColors.current.border.copy(alpha = 0.45f)))
+	Box(Modifier.padding(horizontal = 2.dp).height(14.dp).width(hairlineDp()).background(LocalToolColors.current.border.copy(alpha = 0.45f)))
 }
 
 /** A hover tooltip in the canvas bars' style. */
@@ -162,7 +168,7 @@ internal fun BarTooltip(text: String?, content: @Composable () -> Unit) {
 @Composable
 internal fun BarTooltipPanel(content: @Composable () -> Unit) {
 	val colors = LocalToolColors.current
-	Surface(color = colors.panelElevated, shape = RoundedCornerShape(4.dp), border = BorderStroke(0.5.dp, colors.border), elevation = 4.dp) {
+	Surface(color = colors.panelElevated, shape = RoundedCornerShape(4.dp), border = BorderStroke(hairlineDp(), colors.border), elevation = 4.dp) {
 		content()
 	}
 }
@@ -181,6 +187,7 @@ internal fun BarChip(
 	chevron: Boolean = false,
 	open: Boolean = false,
 	icon: (@Composable (Color) -> Unit)? = null,
+	labelSlot: (@Composable (Color) -> Unit)? = null,
 ) {
 	val colors = LocalToolColors.current
 	val interactionSource = remember { MutableInteractionSource() }
@@ -196,25 +203,31 @@ internal fun BarChip(
 		hovered || open -> colors.textPrimary
 		else -> colors.textMuted
 	}, tween(Motion.Instant))
+	val hasLabel = label != null || labelSlot != null
 	BarTooltip(tooltip) {
+		val hairline = hairlineDp()
 		Row(
 			Modifier
 				.height(24.dp)
 				.defaultMinSize(minWidth = 24.dp)
 				.clip(RoundedCornerShape(4.dp))
 				.background(background)
-				.border(0.5.dp, if (selected) colors.accent.copy(alpha = 0.5f) else Color.Transparent, RoundedCornerShape(4.dp))
+				.border(hairline, if (selected) colors.accent.copy(alpha = 0.5f) else Color.Transparent, RoundedCornerShape(4.dp))
 				.hoverable(interactionSource)
 				.clickable(interactionSource = interactionSource, indication = null, enabled = enabled, onClick = onClick)
 				.semantics { contentDescription = label ?: tooltip ?: "" }
-				.padding(horizontal = if (label == null && !chevron) 5.dp else 7.dp),
+				.padding(horizontal = if (!hasLabel && !chevron) 5.dp else 7.dp),
 			verticalAlignment = Alignment.CenterVertically,
 			horizontalArrangement = Arrangement.Center,
 		) {
 			if (icon != null) icon(tint)
-			if (icon != null && label != null) Spacer(Modifier.width(5.dp))
-			if (label != null) Text(label, color = tint, fontSize = 11.sp, maxLines = 1,
-				fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
+			if (icon != null && hasLabel) Spacer(Modifier.width(5.dp))
+			if (labelSlot != null) {
+				labelSlot(tint)
+			} else if (label != null) {
+				Text(label, color = tint, fontSize = 11.sp, maxLines = 1,
+					fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
+			}
 			if (chevron) { Spacer(Modifier.width(4.dp)); Chevron(tint, open) }
 		}
 	}
@@ -263,11 +276,12 @@ internal fun AccentSplitButton(
 	}
 	val bodyFill by animateColorAsState(fill(bodyHovered, false), tween(Motion.Instant))
 	val menuFill by animateColorAsState(fill(menuHovered, open), tween(Motion.Instant))
+	val hairline = hairlineDp()
 	Row(
 		Modifier
 			.height(height)
 			.clip(RoundedCornerShape(4.dp))
-			.border(0.5.dp, colors.accent.copy(alpha = if (open) 0.75f + lift else if (enabled) 0.5f + lift * 2 else 0.2f), RoundedCornerShape(4.dp)),
+			.border(hairline, colors.accent.copy(alpha = if (open) 0.75f + lift else if (enabled) 0.5f + lift * 2 else 0.2f), RoundedCornerShape(4.dp)),
 		verticalAlignment = Alignment.CenterVertically,
 	) {
 		BarTooltip(tooltip) {
@@ -288,7 +302,7 @@ internal fun AccentSplitButton(
 				}
 			}
 		}
-		Box(Modifier.width(0.5.dp).height(height).background(colors.accent.copy(alpha = if (enabled) 0.4f else 0.15f)))
+		Box(Modifier.width(hairline).height(height).background(colors.accent.copy(alpha = if (enabled) 0.4f else 0.15f)))
 		BarTooltip(menuTooltip) {
 			Box(
 				Modifier
@@ -320,6 +334,7 @@ internal fun AccentButton(label: String?, onClick: () -> Unit, enabled: Boolean 
 		hovered -> colors.accent.copy(alpha = if (emphasis) 0.36f else 0.3f)
 		else -> colors.accent.copy(alpha = if (emphasis) 0.26f else 0.2f)
 	}, tween(Motion.Instant))
+	val hairline = hairlineDp()
 	BarTooltip(tooltip) {
 		Row(
 			Modifier
@@ -327,7 +342,7 @@ internal fun AccentButton(label: String?, onClick: () -> Unit, enabled: Boolean 
 				.defaultMinSize(minWidth = 24.dp)
 				.clip(RoundedCornerShape(4.dp))
 				.background(fill)
-				.border(0.5.dp, colors.accent.copy(alpha = if (enabled) (if (emphasis) 0.7f else 0.55f) else 0.2f), RoundedCornerShape(4.dp))
+				.border(hairline, colors.accent.copy(alpha = if (enabled) (if (emphasis) 0.7f else 0.55f) else 0.2f), RoundedCornerShape(4.dp))
 				.hoverable(interaction)
 				.clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick)
 				.semantics { contentDescription = label ?: tooltip ?: "" }
@@ -494,9 +509,14 @@ internal fun Modifier.menuAppearance(visibility: MutableTransitionState<Boolean>
 		if (false isTransitioningTo true) spring(dampingRatio = 0.68f, stiffness = 2400f)
 		else spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 3200f)
 	}, "scale") { if (it) 1f else 0.94f }
-	return graphicsLayer {
-		this.alpha = alpha; scaleX = scale; scaleY = scale
-		transformOrigin = origin
+	// Drop offscreen layer compositing once settled so open menus render directly with ClearType LCD subpixel AA.
+	return if (alpha >= 0.999f && kotlin.math.abs(scale - 1f) <= 0.001f) {
+		this
+	} else {
+		graphicsLayer {
+			this.alpha = alpha; scaleX = scale; scaleY = scale
+			transformOrigin = origin
+		}
 	}
 }
 
@@ -508,7 +528,7 @@ internal fun Modifier.menuPanel(): Modifier {
 	return this
 		.clip(shape)
 		.background(colors.panelElevated, shape)
-		.border(1.dp, colors.border, shape)
+		.border(hairlineDp(), colors.border, shape)
 }
 
 /** A menu row arriving with a crisp fade-in, without sliding movement. */
@@ -520,9 +540,8 @@ internal fun Modifier.menuArrival(index: Int): Modifier {
 		if (index > 0) kotlinx.coroutines.delay((index * 8L).coerceAtMost(40L))
 		arrival.animateTo(1f, spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 2400f))
 	}
-	return graphicsLayer {
-		alpha = arrival.value
-	}
+	val a = arrival.value
+	return if (a >= 0.999f) this else graphicsLayer { alpha = a }
 }
 
 /**

@@ -38,7 +38,7 @@ class DeviceCompatibilityTest {
 		val outcome1 = first.begin()
 		assertEquals(GraphicsStartupRecovery.Step.NONE, outcome1.step)
 		assertEquals(RenderPath.GPU, outcome1.options.renderPath)
-		assertEquals(WindowAntialiasing.MSAA_4, outcome1.options.windowAntialiasing)
+		assertEquals(WindowAntialiasing.COVERAGE, outcome1.options.windowAntialiasing)
 		assertTrue(preferences.getBoolean(GraphicsStartupRecovery.KEY_PENDING, false))
 		first.finish()
 		assertFalse(preferences.getBoolean(GraphicsStartupRecovery.KEY_PENDING, true))
@@ -48,7 +48,7 @@ class DeviceCompatibilityTest {
 		val outcome2 = second.begin()
 		assertEquals(GraphicsStartupRecovery.Step.NONE, outcome2.step)
 		assertEquals(RenderPath.GPU, outcome2.options.renderPath)
-		assertEquals(WindowAntialiasing.MSAA_4, outcome2.options.windowAntialiasing)
+		assertEquals(WindowAntialiasing.COVERAGE, outcome2.options.windowAntialiasing)
 		second.finish()
 	}
 

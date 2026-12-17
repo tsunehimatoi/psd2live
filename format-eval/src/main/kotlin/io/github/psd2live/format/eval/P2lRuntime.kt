@@ -136,6 +136,7 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		fun gpuSupported(): Boolean
 		fun gpuProbeSkikoMetal(metalDeviceObj: Long, outDevice: MemorySegment, outQueue: MemorySegment): Boolean
 		fun gpuProbeSkikoD3d12(directXDevicePtr: Long, expectedHwnd: Long, outDevice: MemorySegment, outQueue: MemorySegment): Boolean
+		fun gpuEnableSkikoD3d12Tearing(directXDevicePtr: Long, expectedHwnd: Long): Boolean
 		fun gpuCreateMetal(mtlDevice: Long, mtlQueue: Long, error: MemorySegment, errorCapacity: Long): MemorySegment
 		fun gpuCreateD3d12(d3d12Device: Long, d3d12Queue: Long, error: MemorySegment, errorCapacity: Long): MemorySegment
 		fun gpuCreateSoftware(): MemorySegment
@@ -281,6 +282,7 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		private val p2lFrameTelemetry = optional("p2l_frame_telemetry", FunctionDescriptor.of(BYTE, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS), critical = true)
 		private val p2lGpuProbeSkikoMetal = optional("p2l_gpu_probe_skiko_metal", FunctionDescriptor.of(BYTE, LONG, ADDRESS, ADDRESS))
 		private val p2lGpuProbeSkikoD3d12 = optional("p2l_gpu_probe_skiko_d3d12", FunctionDescriptor.of(BYTE, LONG, LONG, ADDRESS, ADDRESS))
+		private val p2lGpuEnableSkikoD3d12Tearing = optional("p2l_gpu_enable_skiko_d3d12_tearing", FunctionDescriptor.of(BYTE, LONG, LONG))
 		private val p2lGpuCreateMetal = optional("p2l_gpu_create_metal", FunctionDescriptor.of(ADDRESS, LONG, LONG, ADDRESS, LONG))
 		private val p2lGpuCreateD3d12 = optional("p2l_gpu_create_d3d12", FunctionDescriptor.of(ADDRESS, LONG, LONG, ADDRESS, LONG))
 		private val p2lGpuCreateSoftware = optional("p2l_gpu_create_software", FunctionDescriptor.of(ADDRESS))
@@ -454,6 +456,8 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 			p2lGpuProbeSkikoMetal?.let { (it.invokeExact(metalDeviceObj, outDevice, outQueue) as Byte).toInt() != 0 } ?: false
 		override fun gpuProbeSkikoD3d12(directXDevicePtr: Long, expectedHwnd: Long, outDevice: MemorySegment, outQueue: MemorySegment): Boolean =
 			p2lGpuProbeSkikoD3d12?.let { (it.invokeExact(directXDevicePtr, expectedHwnd, outDevice, outQueue) as Byte).toInt() != 0 } ?: false
+		override fun gpuEnableSkikoD3d12Tearing(directXDevicePtr: Long, expectedHwnd: Long): Boolean =
+			p2lGpuEnableSkikoD3d12Tearing?.let { (it.invokeExact(directXDevicePtr, expectedHwnd) as Byte).toInt() != 0 } ?: false
 		override fun gpuCreateMetal(mtlDevice: Long, mtlQueue: Long, error: MemorySegment, errorCapacity: Long): MemorySegment =
 			p2lGpuCreateMetal?.let { it.invokeExact(mtlDevice, mtlQueue, error, errorCapacity) as MemorySegment } ?: MemorySegment.NULL
 		override fun gpuCreateD3d12(d3d12Device: Long, d3d12Queue: Long, error: MemorySegment, errorCapacity: Long): MemorySegment =
@@ -607,6 +611,7 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		private val p2lFrameTelemetry = optional("p2l_frame_telemetry", FunctionDescriptor.of(BYTE, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS), critical = true)
 		private val p2lGpuProbeSkikoMetal = optional("p2l_gpu_probe_skiko_metal", FunctionDescriptor.of(BYTE, LONG, ADDRESS, ADDRESS))
 		private val p2lGpuProbeSkikoD3d12 = optional("p2l_gpu_probe_skiko_d3d12", FunctionDescriptor.of(BYTE, LONG, LONG, ADDRESS, ADDRESS))
+		private val p2lGpuEnableSkikoD3d12Tearing = optional("p2l_gpu_enable_skiko_d3d12_tearing", FunctionDescriptor.of(BYTE, LONG, LONG))
 		private val p2lGpuCreateMetal = optional("p2l_gpu_create_metal", FunctionDescriptor.of(ADDRESS, LONG, LONG, ADDRESS, LONG))
 		private val p2lGpuCreateD3d12 = optional("p2l_gpu_create_d3d12", FunctionDescriptor.of(ADDRESS, LONG, LONG, ADDRESS, LONG))
 		private val p2lGpuCreateSoftware = optional("p2l_gpu_create_software", FunctionDescriptor.of(ADDRESS))
@@ -780,6 +785,8 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 			p2lGpuProbeSkikoMetal?.let { (it.invokeExact(metalDeviceObj, outDevice, outQueue) as Byte).toInt() != 0 } ?: false
 		override fun gpuProbeSkikoD3d12(directXDevicePtr: Long, expectedHwnd: Long, outDevice: MemorySegment, outQueue: MemorySegment): Boolean =
 			p2lGpuProbeSkikoD3d12?.let { (it.invokeExact(directXDevicePtr, expectedHwnd, outDevice, outQueue) as Byte).toInt() != 0 } ?: false
+		override fun gpuEnableSkikoD3d12Tearing(directXDevicePtr: Long, expectedHwnd: Long): Boolean =
+			p2lGpuEnableSkikoD3d12Tearing?.let { (it.invokeExact(directXDevicePtr, expectedHwnd) as Byte).toInt() != 0 } ?: false
 		override fun gpuCreateMetal(mtlDevice: Long, mtlQueue: Long, error: MemorySegment, errorCapacity: Long): MemorySegment =
 			p2lGpuCreateMetal?.let { it.invokeExact(mtlDevice, mtlQueue, error, errorCapacity) as MemorySegment } ?: MemorySegment.NULL
 		override fun gpuCreateD3d12(d3d12Device: Long, d3d12Queue: Long, error: MemorySegment, errorCapacity: Long): MemorySegment =
@@ -1476,6 +1483,10 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 			} else null
 		}
 	}
+
+	/** Upgrades Skiko's Windows D3D12 HWND swapchain to `DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING` + `DXGI_SCALING_NONE`. */
+	public fun enableSkikoD3d12Tearing(directXDevicePtr: Long, expectedHwnd: Long = 0L): Boolean =
+		directXDevicePtr != 0L && gpuSupported && native.gpuEnableSkikoD3d12Tearing(directXDevicePtr, expectedHwnd)
 
 	public fun createMetalGpu(mtlDevice: Long, mtlCommandQueue: Long): GpuDevice = Arena.ofConfined().use { arena ->
 		val error = arena.allocate(512L)

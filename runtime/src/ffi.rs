@@ -3022,6 +3022,17 @@ pub unsafe extern "C" fn p2l_gpu_probe_skiko_d3d12(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn p2l_gpu_enable_skiko_d3d12_tearing(
+    directx_device_ptr: u64,
+    expected_hwnd: u64,
+) -> bool {
+    panic::catch_unwind(AssertUnwindSafe(|| {
+        crate::gpu::enable_skiko_d3d12_tearing(directx_device_ptr, expected_hwnd)
+    }))
+    .unwrap_or(false)
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn p2l_gpu_create_metal(
     mtl_device: u64,
     mtl_command_queue: u64,

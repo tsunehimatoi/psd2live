@@ -4185,7 +4185,28 @@ class PSD2LiveViewModel : AutoCloseable {
 			frame.interactiveSnapshot?.let { snap ->
 				if (nowNanos - lastInteractiveHudNanos >= 50_000_000L || snap.eventLabel != interactiveSnapshot?.eventLabel) {
 					lastInteractiveHudNanos = nowNanos
-					interactiveSnapshot = snap
+					val prev = interactiveSnapshot
+					val hudChanged = prev == null ||
+						prev.hoveredHitAreaId != snap.hoveredHitAreaId ||
+						prev.hoveredHitAreaName != snap.hoveredHitAreaName ||
+						prev.hoveredMeshId != snap.hoveredMeshId ||
+						prev.hoveredTouchPolicy != snap.hoveredTouchPolicy ||
+						prev.hoveredOccluded != snap.hoveredOccluded ||
+						prev.grabActive != snap.grabActive ||
+						(snap.grabActive && kotlin.math.abs(prev.grabTension - snap.grabTension) >= 0.005f) ||
+						prev.surfaceId != snap.surfaceId ||
+						prev.surfaceOccluded != snap.surfaceOccluded ||
+						prev.surfaceClicks != snap.surfaceClicks ||
+						(snap.surfaceId != null && (
+							kotlin.math.abs(prev.surfaceUvX - snap.surfaceUvX) >= 0.005f ||
+								kotlin.math.abs(prev.surfaceUvY - snap.surfaceUvY) >= 0.005f
+							)) ||
+						prev.eventLabel != snap.eventLabel ||
+						prev.graphInputs != snap.graphInputs ||
+						prev.stateMachines != snap.stateMachines
+					if (hudChanged) {
+						interactiveSnapshot = snap
+					}
 				}
 			}
 			if (publishParameters || current.sdkStatus != "ready") {

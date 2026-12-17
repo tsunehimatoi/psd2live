@@ -545,6 +545,7 @@ const char *p2l_texture_info(const P2lRig *rig, uint32_t index, int32_t *kind, u
 bool p2l_gpu_probe_skiko_metal(uint64_t metal_device_obj, uint64_t *out_mtl_device, uint64_t *out_mtl_queue);
 bool p2l_gpu_probe_skiko_d3d12(uint64_t directx_device_ptr, uint64_t expected_hwnd, uint64_t *out_d3d12_device,
                                uint64_t *out_d3d12_queue);
+bool p2l_gpu_enable_skiko_d3d12_tearing(uint64_t directx_device_ptr, uint64_t expected_hwnd);
 P2lGpu *p2l_gpu_create_metal(uint64_t mtl_device, uint64_t mtl_command_queue, char *error, size_t error_capacity);
 P2lGpu *p2l_gpu_create_d3d12(uint64_t d3d12_device, uint64_t d3d12_command_queue, char *error, size_t error_capacity);
 P2lGpu *p2l_gpu_create_software(void);

@@ -45,6 +45,8 @@ internal sealed interface WindowBackend {
 	) : WindowBackend {
 		override val api: GpuApi get() = GpuApi.DIRECT3D12
 
+		val drawLock: Any? = SkikoInternals.direct3DDrawLockOf(redrawer)
+
 		override fun isCurrent(): Boolean =
 			javax.swing.SwingUtilities.isEventDispatchThread() && runCatching { layer.isDisplayable }.getOrDefault(false)
 

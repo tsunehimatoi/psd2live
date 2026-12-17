@@ -141,7 +141,22 @@ object AppSettings {
 			runCatching { preferences.putFloat("parameter_name_width", clamped) }
 		}
 
+	private const val KEY_CLEARTYPE_WINDOW_AA_MIGRATED = "window_aa_cleartype_v1"
+
+	private fun migrateLegacyWindowAntialiasingOnce(prefs: Preferences) {
+		runCatching {
+			if (!prefs.getBoolean(KEY_CLEARTYPE_WINDOW_AA_MIGRATED, false)) {
+				prefs.putBoolean(KEY_CLEARTYPE_WINDOW_AA_MIGRATED, true)
+				if (prefs.get("antialiasing_samples", null) == "4") {
+					prefs.put("antialiasing_samples", "0")
+				}
+				prefs.flush()
+			}
+		}
+	}
+
 	private val graphicsState = kotlinx.coroutines.flow.MutableStateFlow(runCatching {
+		migrateLegacyWindowAntialiasingOnce(preferences)
 		io.github.psd2live.render.GraphicsOptions.stored { key -> preferences.get(key, null) }
 	}.getOrDefault(io.github.psd2live.render.GraphicsOptions()))
 

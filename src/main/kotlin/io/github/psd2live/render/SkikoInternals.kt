@@ -104,8 +104,23 @@ internal object SkikoInternals {
 	fun pictureOf(holder: Any?): org.jetbrains.skia.Picture? =
 		holder?.let { runCatching { pictureHolderInstanceGetter?.invoke(it) as? org.jetbrains.skia.Picture }.getOrNull() }
 
+	val skiaLayerPixelGeometryField: Field? by lazy {
+		findField(SkiaLayer::class.java, "pixelGeometry")
+	}
+
 	fun redrawerOf(layer: SkiaLayer): Any? =
 		runCatching { skiaLayerRedrawerGetter?.invoke(layer) }.getOrNull()
+
+	fun backedLayerOf(layer: SkiaLayer): java.awt.Component? =
+		runCatching { skiaLayerBackedLayerGetter?.invoke(layer) as? java.awt.Component }.getOrNull()
+
+	fun ensureLayerPixelGeometry(layer: SkiaLayer, wanted: org.jetbrains.skia.PixelGeometry) {
+		runCatching {
+			if (layer.pixelGeometry == org.jetbrains.skia.PixelGeometry.UNKNOWN) {
+				skiaLayerPixelGeometryField?.set(layer, wanted)
+			}
+		}
+	}
 
 	fun contentHandleOf(layer: SkiaLayer): Long =
 		runCatching { (skiaLayerContentHandleGetter?.invoke(layer) as? Number)?.toLong() ?: 0L }.getOrDefault(0L)
@@ -132,6 +147,30 @@ internal object SkikoInternals {
 		val field = findField(redrawer.javaClass, "contextHandler") ?: return null
 		return runCatching { field.get(redrawer) }.getOrNull()
 	}
+
+	/**
+	 * Disposes Skiko's cached backbuffer `Surface` wrappers on [handler] (`Direct3DContextHandler`) and nulls out
+	 * every slot of `surfaces` (plus `ContextHandler.surface` / `canvas`) so `Direct3DContextHandler.isSurfacesNull()`
+	 * triggers a clean `changeSize` + `makeSurface` rebuild on the next frame without double-closing any `Surface`.
+	 */
+	fun disposeContextHandlerCanvas(handler: Any): Boolean = runCatching {
+		val surfacesField = findField(handler.javaClass, "surfaces") ?: return@runCatching false
+		@Suppress("UNCHECKED_CAST")
+		val surfaces = surfacesField.get(handler) as? Array<Any?> ?: return@runCatching false
+		contextHandlerSurfaceField?.set(handler, null)
+		contextHandlerClass?.let { findField(it, "canvas") }?.set(handler, null)
+		for (i in surfaces.indices) {
+			val s = surfaces[i] as? AutoCloseable
+			surfaces[i] = null
+			runCatching { s?.close() }
+		}
+		contextHandlerClass?.let { findField(it, "renderTarget") }?.let { rtField ->
+			val rt = rtField.get(handler) as? AutoCloseable
+			rtField.set(handler, null)
+			runCatching { rt?.close() }
+		}
+		true
+	}.getOrDefault(false)
 
 	// --- Metal & Direct3D 12 native redrawer helpers ---
 
@@ -169,8 +208,25 @@ internal object SkikoInternals {
 		direct3DRedrawerClass?.let { findField(it, "device") }
 	}
 
+	val direct3DRedrawerDrawLockField: Field? by lazy {
+		direct3DRedrawerClass?.let { findField(it, "drawLock") }
+	}
+
 	val direct3DRedrawerAdapterNameGetter: Method? by lazy {
 		direct3DRedrawerClass?.let { findDeclaredMethod(it, "getAdapterName") }
+	}
+
+	val direct3DContextHandlerClass: Class<*>? by lazy {
+		findClass("org.jetbrains.skiko.context.Direct3DContextHandler")
+	}
+
+	/** Extracts Skiko's `Direct3DRedrawer.drawLock` monitor object, or null for synthetic test doubles. */
+	fun direct3DDrawLockOf(redrawer: Any): Any? {
+		val field = direct3DRedrawerDrawLockField
+		if (field != null && field.declaringClass.isInstance(redrawer)) {
+			return runCatching { field.get(redrawer) }.getOrNull()
+		}
+		return null
 	}
 
 	/** Extracts Skiko's native `DirectXDevice*` pointer from [redrawer], or 0L before swapchain/device creation. */
@@ -304,9 +360,13 @@ internal object SkikoInternals {
 		checkPresent("MetalContextHandler.device", metalContextHandlerDeviceField)
 		direct3DRedrawerClass?.let { cls ->
 			checkPresent("Direct3DRedrawer.device", direct3DRedrawerDeviceField)
+			checkPresent("Direct3DRedrawer.drawLock", direct3DRedrawerDrawLockField)
 			checkPresent("Direct3DRedrawer.contextHandler", findField(cls, "contextHandler"))
 			checkPresent("Direct3DRedrawer.getAdapterName", direct3DRedrawerAdapterNameGetter)
 		} ?: missing.add("Direct3DRedrawer")
+		direct3DContextHandlerClass?.let { cls ->
+			checkPresent("Direct3DContextHandler.surfaces", findField(cls, "surfaces"))
+		} ?: missing.add("Direct3DContextHandler")
 		checkPresent("LinuxDrawingSurface", linuxDrawingSurfaceClass)
 		checkPresent("HardwareLayer", hardwareLayerClass)
 		checkPresent("AWTRedrawer.isDisposed", redrawerIsDisposedMethod ?: redrawerIsDisposedField)

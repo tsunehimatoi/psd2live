@@ -546,7 +546,7 @@ class PreviewFpsTool {
 		fun replay(): String {
 			val request = java.util.concurrent.CompletableFuture<String>()
 			replayRequest = request
-			SwingUtilities.invokeLater { layer?.needRedraw() }
+			SwingUtilities.invokeLater { layer?.needRender() }
 			return request.get(60, java.util.concurrent.TimeUnit.SECONDS)
 		}
 

@@ -379,4 +379,34 @@ class SkikoInternalsContractTest {
 			nativeTarget.dispose()
 		}
 	}
+
+	@Test fun disposeContextHandlerCanvasClearsSurfaceSlotsPreventingDoubleCloseOnInitCanvas() {
+		val d3dHandlerCls = assertNotNull(SkikoInternals.direct3DContextHandlerClass)
+		val ctor = d3dHandlerCls.getDeclaredConstructor(SkiaLayer::class.java).apply { isAccessible = true }
+		val handler = ctor.newInstance(SkiaLayer())
+		val surfacesField = assertNotNull(SkikoInternals.findField(d3dHandlerCls, "surfaces"))
+		val surfaceField = assertNotNull(SkikoInternals.contextHandlerSurfaceField)
+		val canvasField = assertNotNull(SkikoInternals.contextHandlerClass?.let { SkikoInternals.findField(it, "canvas") })
+		val disposeMethod = assertNotNull(SkikoInternals.findDeclaredMethod(d3dHandlerCls, "disposeCanvas"))
+
+		@Suppress("UNCHECKED_CAST")
+		val surfaces = surfacesField.get(handler) as Array<Any?>
+		val s0 = org.jetbrains.skia.Surface.makeRasterN32Premul(16, 16)
+		val s1 = org.jetbrains.skia.Surface.makeRasterN32Premul(16, 16)
+		surfaces[0] = s0
+		surfaces[1] = s1
+		surfaceField.set(handler, s0)
+		canvasField.set(handler, s0.canvas)
+
+		assertTrue(SkikoInternals.disposeContextHandlerCanvas(handler))
+		assertTrue(s0.isClosed)
+		assertTrue(s1.isClosed)
+		assertEquals(null, surfaces[0])
+		assertEquals(null, surfaces[1])
+		assertEquals(null, surfaceField.get(handler))
+		assertEquals(null, canvasField.get(handler))
+
+		// Subsequent Skiko `Direct3DContextHandler.initCanvas` -> `disposeCanvas()` must NOT double-close!
+		disposeMethod.invoke(handler)
+	}
 }

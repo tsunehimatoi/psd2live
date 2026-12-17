@@ -73,6 +73,7 @@ class DrawTarget internal constructor(
 internal class GpuTarget(
 	private val coreProfile: Boolean,
 	private val nativeDevice: P2lRuntime.GpuDevice? = null,
+	private val ownerResources: GpuResources? = null,
 ) {
 	private var texture = 0
 	private var depthStencil = 0
@@ -169,12 +170,15 @@ internal class GpuTarget(
 		val w = width.coerceAtLeast(1)
 		val h = height.coerceAtLeast(1)
 		drawn = null
-		if (dev.backend == P2lRuntime.GPU_BACKEND_D3D12 && d3d12SkiaReadPending) {
-			// Flush and submit Skia's recorded CopyTextureRegion on the shared ID3D12CommandQueue before p2l_gpu
-			// records/submits a new render pass or retires `resolve_res` on resize.
-			skia.flush()
-			skia.submit(false)
-			d3d12SkiaReadPending = false
+		if (dev.backend == P2lRuntime.GPU_BACKEND_D3D12) {
+			// Flush and submit any recorded Skia CopyTextureRegion across all targets on the shared ID3D12CommandQueue
+			// before p2l_gpu records/submits a new render pass or retires `resolve_res` on resize.
+			ownerResources?.flushPendingD3d12SkiaReads()
+			if (d3d12SkiaReadPending) {
+				skia.flush()
+				skia.submit(false)
+				d3d12SkiaReadPending = false
+			}
 		}
 		val tgt = nativeTarget ?: dev.createTarget().also { nativeTarget = it }
 		val effective = refused.limit(wanted)
@@ -259,7 +263,11 @@ internal class GpuTarget(
 				// Skia's `makeImageSnapshot` transitions wrapped D3D12 render targets explicitly to `COPY_SOURCE` (0x800)
 				// and keeps `GrD3DResourceState` in `COPY_SOURCE` across subsequent snapshots.
 				tgt.notifyNativeState(D3D12_RESOURCE_STATE_COPY_SOURCE)
-				d3d12SkiaReadPending = true
+				if (ownerResources != null) {
+					ownerResources.markD3d12SkiaReadPending()
+				} else {
+					d3d12SkiaReadPending = true
+				}
 				lastSkia = skia
 			}
 			image = snap
@@ -276,14 +284,17 @@ internal class GpuTarget(
 		val frame = drawn ?: return null
 		val nat = nativeTarget
 		if (nat != null) {
-			if (nativeDevice?.backend == P2lRuntime.GPU_BACKEND_D3D12 && d3d12SkiaReadPending) {
-				runCatching {
-					lastSkia?.takeIf { !it.isClosed }?.let {
-						it.flush()
-						it.submit(false)
+			if (nativeDevice?.backend == P2lRuntime.GPU_BACKEND_D3D12) {
+				ownerResources?.flushPendingD3d12SkiaReads()
+				if (d3d12SkiaReadPending) {
+					runCatching {
+						lastSkia?.takeIf { !it.isClosed }?.let {
+							it.flush()
+							it.submit(false)
+						}
 					}
+					d3d12SkiaReadPending = false
 				}
-				d3d12SkiaReadPending = false
 			}
 			val out = nat.readPixels(frame.width, frame.height) ?: return null
 			return Triple(frame.width, frame.height, out)
@@ -423,11 +434,14 @@ internal class GpuTarget(
 	fun dispose() {
 		drawn = null
 		if (nativeDevice != null) {
-			if (nativeDevice.backend == P2lRuntime.GPU_BACKEND_D3D12 && d3d12SkiaReadPending) {
-				runCatching {
-					lastSkia?.takeIf { !it.isClosed }?.let {
-						it.flush()
-						it.submit(false)
+			if (nativeDevice.backend == P2lRuntime.GPU_BACKEND_D3D12) {
+				ownerResources?.flushPendingD3d12SkiaReads()
+				if (d3d12SkiaReadPending) {
+					runCatching {
+						lastSkia?.takeIf { !it.isClosed }?.let {
+							it.flush()
+							it.submit(false)
+						}
 					}
 				}
 			}
@@ -553,8 +567,26 @@ class GpuResources internal constructor(private val gpu: WindowGpu) {
 	private var recordingWindowFrame = false
 	internal var activeNativeTarget: P2lRuntime.GpuDevice.GpuTarget? = null
 		private set
+	private var d3d12SkiaReadPending = false
 
 	internal val nativeGpu: P2lRuntime.GpuDevice? get() = gpu.nativeGpu
+
+	internal fun markD3d12SkiaReadPending() {
+		d3d12SkiaReadPending = true
+	}
+
+	internal fun flushPendingD3d12SkiaReads() {
+		if (!d3d12SkiaReadPending) return
+		d3d12SkiaReadPending = false
+		if (nativeGpu?.backend == P2lRuntime.GPU_BACKEND_D3D12) {
+			runCatching {
+				gpu.directContext()?.takeIf { !it.isClosed }?.let { ctx ->
+					ctx.flush()
+					ctx.submit(false)
+				}
+			}
+		}
+	}
 
 	internal fun beginCanvasFrame() {
 		recordingWindowFrame = true
@@ -566,11 +598,13 @@ class GpuResources internal constructor(private val gpu: WindowGpu) {
 	}
 
 	internal fun finishPageHandoff() {
+		flushPendingD3d12SkiaReads()
 		canvas?.finishPageHandoff()
 	}
 
 	/** Frees all GPU and Skia resources while this context is active. */
 	internal fun close() {
+		flushPendingD3d12SkiaReads()
 		targets.values.forEach { runCatching { it.dispose() } }
 		targets.clear()
 		runCatching { canvas?.close() }
@@ -581,6 +615,7 @@ class GpuResources internal constructor(private val gpu: WindowGpu) {
 
 	/** Drops references when the owning Skia context is already destroyed and GL/Skia GPU calls are unsafe. */
 	internal fun closeWithoutContext() {
+		d3d12SkiaReadPending = false
 		targets.values.forEach { it.disposeWithoutContext() }
 		targets.clear()
 		if (!gpu.isOpenGl) {
@@ -609,7 +644,7 @@ class GpuResources internal constructor(private val gpu: WindowGpu) {
 		presentation: io.github.psd2live.util.PresentationFrame? = null,
 		draw: (DrawTarget) -> Unit,
 	): GpuFrame? {
-		val target = targets.getOrPut(viewId) { GpuTarget(coreProfile, nativeGpu) }
+		val target = targets.getOrPut(viewId) { GpuTarget(coreProfile, nativeGpu, this) }
 		return target.render(skia, width, height, bottomUp, quality, presentation) { drawTarget ->
 			val prev = activeNativeTarget
 			activeNativeTarget = drawTarget.nativeTarget
@@ -642,6 +677,7 @@ class GpuResources internal constructor(private val gpu: WindowGpu) {
 
 	/** Frees [viewId]'s target and what the editing renderer keeps for it. */
 	fun release(viewId: String) {
+		flushPendingD3d12SkiaReads()
 		targets.remove(viewId)?.dispose()
 		canvas?.release(viewId, handoffInFrame = recordingWindowFrame)
 	}

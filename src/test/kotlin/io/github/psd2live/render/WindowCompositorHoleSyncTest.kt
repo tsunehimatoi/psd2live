@@ -178,4 +178,59 @@ class WindowCompositorHoleSyncTest {
 		assertEquals(0x00FFFFFF, WindowsWindowChrome.toColorRef(0x80FFFFFF.toInt()))
 		assertEquals(0x00332211, WindowsWindowChrome.toColorRef(0xFF112233.toInt()))
 	}
+
+	@Test
+	fun abovePictureViewsSortAfterAllUnderPictureViewsAndPopups() {
+		val compositor = newCompositor()
+		compositor.show("hud:fps", CompositedView(12.5f, 8.5f, 62f, 24f, order = 20, abovePicture = true) { _, _ -> })
+		compositor.show("aaa:popup", CompositedView(0f, 0f, 10f, 10f, order = 10, layer = null) { _, _ -> })
+		compositor.show("canvas/overlay", CompositedView(0.4f, 0.6f, 100f, 100f, order = 1, layer = "canvas") { _, _ -> })
+		compositor.show("canvas/art", CompositedView(0.4f, 0.6f, 100f, 100f, order = 0, layer = "canvas") { _, _ -> })
+		compositor.show("hud:early", CompositedView(4f, 8f, 30f, 20f, order = 1, abovePicture = true) { _, _ -> })
+
+		assertEquals(
+			listOf("canvas/art", "canvas/overlay", "aaa:popup", "hud:early", "hud:fps"),
+			compositor.sortedViewIdsForTest(),
+		)
+	}
+
+	@Test
+	fun exactLayerHiDpiSyncSnapsBackedLayerOvershootAndSetsClearTypeGeometry() {
+		val layer = SkiaLayer()
+		layer.setBounds(0, 0, 1281, 821)
+		val backed = SkikoInternals.backedLayerOf(layer)
+		if (backed != null && !GraphicsSettings.isMac) {
+			// Simulate Skiko 0.144.6 `adjustSizeToContentScale(1.5f, 1281)` -> 1282 overshoot.
+			backed.setBounds(0, 0, 1282, 822)
+			SkiaGpu.ensureExactLayerHiDpiSync(layer)
+			assertEquals(1281, backed.width, "backedLayer width must match SkiaLayer width to prevent DXGI stretch blur")
+			assertEquals(821, backed.height, "backedLayer height must match SkiaLayer height to prevent DXGI stretch blur")
+			assertEquals(org.jetbrains.skia.PixelGeometry.RGB_H, layer.pixelGeometry)
+
+			// Subsequent SkiaLayer.doLayout() overshoot must auto-snap back via ComponentListener.
+			backed.setBounds(0, 0, 1282, 822)
+			for (listener in backed.componentListeners) {
+				listener.componentResized(java.awt.event.ComponentEvent(backed, java.awt.event.ComponentEvent.COMPONENT_RESIZED))
+			}
+			assertEquals(1281, backed.width)
+			assertEquals(821, backed.height)
+		}
+	}
+
+	@Test
+	fun replacingWindowGpuPreservesCarriedCompositedViews() {
+		val contextField = assertNotNull(SkikoInternals.contextHandlerContextField)
+		val layer = SkiaLayer()
+		val r1 = Any()
+		val r2 = Any()
+		val gpu1 = WindowGpu(layer, r1, GlBinding.Wgl(1L, r1, null, layer), Any(), contextField)
+		val view = CompositedView(16f, 24f, 200f, 120f) { _, _ -> }
+		gpu1.showView("preview:main", view)
+
+		val gpu2 = WindowGpu(layer, r2, GlBinding.Wgl(2L, r2, null, layer), Any(), contextField)
+		gpu2.importCompositedViews(gpu1.exportCompositedViews().ifEmpty { mapOf("preview:main" to view) })
+		val comp2 = WindowCompositor(gpu2, SkikoRenderDelegate { _, _, _, _ -> })
+		for ((id, v) in mapOf("preview:main" to view)) comp2.show(id, v)
+		assertSame(view, comp2.viewForTest("preview:main"))
+	}
 }

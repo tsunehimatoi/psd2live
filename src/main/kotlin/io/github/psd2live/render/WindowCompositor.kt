@@ -43,6 +43,8 @@ class CompositedView(
 	val prepare: (() -> Boolean)? = null,
 	/** True when the prepared view has zero draw operations and can be skipped without rasterizing an MSAA layer. */
 	val isEmpty: () -> Boolean = { false },
+	/** When true, paints over the cached Compose picture rather than under a cleared hole (e.g. live HUD text on translucent bars). */
+	val abovePicture: Boolean = false,
 	/** Draws the view at the origin on [canvas] with [frame], the view's latest texture (null before its first). */
 	val paint: (canvas: Canvas, frame: GpuFrame?) -> Unit,
 )
@@ -87,9 +89,11 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 	private var windowRect: Rect = Rect.makeWH(0f, 0f)
 	/** The antialiasing samples and subpixel geometry [surface] and the layers were made with; changes rebuild them. */
 	private var samples = 0
+	private var layerSamples = 0
 	private var pixelGeometry: PixelGeometry = PixelGeometry.UNKNOWN
 	private val layers = HashMap<String, Layer>()
 	private val viewComparator = compareBy<Map.Entry<String, CompositedView>>(
+		{ if (it.value.abovePicture) 1 else 0 },
 		{ if (it.value.layer != null) 0 else it.value.order },
 		{ it.value.layer ?: it.key },
 		{ it.value.order },
@@ -174,6 +178,9 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 		}
 	}
 
+	internal fun snapshotViews(): Map<String, CompositedView> =
+		if (views.isEmpty()) emptyMap() else HashMap(views)
+
 	internal fun copyViewsFrom(previous: WindowCompositor) {
 		if (previous.views.isEmpty()) return
 		views.putAll(previous.views)
@@ -209,12 +216,15 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 		frames.incrementAndGet()
 		val sizeChanged = width != this.width || height != this.height
 		val samplesNow = MultisampledWindow.effectiveSamples()
+		val layerSamplesNow = MultisampledWindow.clampSamples(maxOf(samplesNow, GraphicsSettings.current.canvasAntialiasing.samples))
 		val geometryNow = gpu.pixelGeometry ?: PixelGeometry.UNKNOWN
 		val samplesChanged = samplesNow != samples
+		val layerSamplesChanged = layerSamplesNow != layerSamples
 		val geometryChanged = geometryNow != pixelGeometry
-		if (samplesChanged || geometryChanged) {
+		if (layerSamplesChanged || geometryChanged) {
 			layers.values.forEach { it.close() }
 			layers.clear()
+			this.layerSamples = layerSamplesNow
 		}
 		if (sizeChanged || surface == null || samplesChanged || geometryChanged) {
 			image?.close(); image = null
@@ -224,12 +234,13 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 			val info = ImageInfo(width, height, ColorType.RGBA_8888, ColorAlphaType.PREMUL, ColorSpace.sRGB)
 			val props = SurfaceProps(geometryNow)
 			// Skiko throws, rather than returning null, when the GPU cannot make the target.
-			surface = MultisampledWindow.target(skia, info, props)
+			surface = MultisampledWindow.target(skia, info, props, samplesNow)
 				?: runCatching { Surface.makeRenderTarget(skia, false, info, 0, props) }.getOrNull() ?: return false
 			this.width = width
 			this.height = height
 			this.windowRect = Rect.makeWH(width.toFloat(), height.toFloat())
 			this.samples = samplesNow
+			this.layerSamples = layerSamplesNow
 			this.pixelGeometry = geometryNow
 			invalidated.set(true)
 		}
@@ -280,25 +291,39 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 		val backdrop = gpu.backdropArgb
 		if (backdrop != 0) canvas.clear(backdrop)
 		val shown = sortViewsIfNeeded()
-		var i = 0
-		while (i < shown.size) {
-			val view = shown[i].value
-			val layer = view.layer
-			var end = i + 1
-			if (layer != null) while (end < shown.size && shown[end].value.layer == layer) end++
-			canvas.save()
-			canvas.translate(dx + view.left, dy + view.top)
-			canvas.clipRect(Rect.makeWH(view.width, view.height))
-			try {
-				val paintedLayer = layer != null && paintLayer(layer, shown.subList(i, end), canvas, skia)
-				if (!paintedLayer) {
-					for (k in i until end) shown[k].value.paint(canvas, gpu.resources.frame(shown[k].key))
+		fun paintRange(startIdx: Int, above: Boolean): Int {
+			var i = startIdx
+			while (i < shown.size && shown[i].value.abovePicture == above) {
+				val view = shown[i].value
+				val layer = view.layer
+				var end = i + 1
+				if (layer != null) {
+					while (end < shown.size && shown[end].value.abovePicture == above && shown[end].value.layer == layer) end++
 				}
-			} finally {
-				canvas.restore()
+				// Snap view translation to physical device pixels so 1:1 textures (GpuFrame, cached overlay layers,
+				// checkerboard shaders) never resample across fractional HiDPI subpixel boundaries.
+				val rawLeft = dx + view.left
+				val rawTop = dy + view.top
+				val snappedLeft = kotlin.math.round(rawLeft)
+				val snappedTop = kotlin.math.round(rawTop)
+				val clipX = rawLeft - snappedLeft
+				val clipY = rawTop - snappedTop
+				canvas.save()
+				canvas.translate(snappedLeft, snappedTop)
+				canvas.clipRect(Rect.makeLTRB(clipX, clipY, clipX + view.width, clipY + view.height))
+				try {
+					val paintedLayer = layer != null && paintLayer(layer, shown.subList(i, end), canvas, skia)
+					if (!paintedLayer) {
+						for (k in i until end) shown[k].value.paint(canvas, gpu.resources.frame(shown[k].key))
+					}
+				} finally {
+					canvas.restore()
+				}
+				i = end
 			}
-			i = end
+			return i
 		}
+		val firstAbove = paintRange(0, above = false)
 		if (layersDirty && layers.isNotEmpty()) {
 			layersDirty = false
 			val kept = shown.mapNotNullTo(HashSet()) { it.value.layer }
@@ -307,6 +332,7 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 			layersDirty = false
 		}
 		image?.let { canvas.drawImage(it, 0f, 0f) }
+		if (firstAbove < shown.size) paintRange(firstAbove, above = true)
 		return true
 	}
 
@@ -384,7 +410,7 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 			layers.remove(name)?.close()
 			val info = ImageInfo(w, h, ColorType.RGBA_8888, ColorAlphaType.PREMUL, ColorSpace.sRGB)
 			val props = SurfaceProps(pixelGeometry)
-			val surface = MultisampledWindow.target(skia, info, props)
+			val surface = MultisampledWindow.target(skia, info, props, layerSamples)
 				?: runCatching { Surface.makeRenderTarget(skia, false, info, 0, props) }.getOrNull() ?: return false
 			layer = Layer(surface, w, h).also { layers[name] = it }
 			redraw = true

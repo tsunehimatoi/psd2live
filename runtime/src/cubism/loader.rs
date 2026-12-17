@@ -1713,14 +1713,15 @@ fn parse_motion_segments(nums: &[f32]) -> Option<(f32, f32, Vec<Segment>)> {
 }
 
 fn strip_case_insensitive_suffix<'a>(s: &'a str, suffix: &str) -> Option<&'a str> {
-    if s.len() >= suffix.len() && s[s.len() - suffix.len()..].eq_ignore_ascii_case(suffix) {
-        Some(&s[..s.len() - suffix.len()])
+    let split = s.len().checked_sub(suffix.len())?;
+    if s.as_bytes()[split..].eq_ignore_ascii_case(suffix.as_bytes()) {
+        s.get(..split)
     } else {
         None
     }
 }
 
-fn clean_expression_id(raw_name: &str, file_rel: &str, moc_stem: &str, idx: usize) -> String {
+pub(super) fn clean_expression_id(raw_name: &str, file_rel: &str, moc_stem: &str, idx: usize) -> String {
     if !raw_name.is_empty()
         && !raw_name.contains('/')
         && !raw_name.contains('\\')
@@ -1735,10 +1736,12 @@ fn clean_expression_id(raw_name: &str, file_rel: &str, moc_stem: &str, idx: usiz
         .unwrap_or(base);
     if !moc_stem.is_empty()
         && stem.len() > moc_stem.len() + 1
-        && stem[..moc_stem.len()].eq_ignore_ascii_case(moc_stem)
+        && stem.as_bytes()[..moc_stem.len()].eq_ignore_ascii_case(moc_stem.as_bytes())
         && stem.as_bytes()[moc_stem.len()] == b'.'
     {
-        stem = &stem[moc_stem.len() + 1..];
+        if let Some(rest) = stem.get(moc_stem.len() + 1..) {
+            stem = rest;
+        }
     }
     if stem.is_empty() {
         format!("exp_{idx}")

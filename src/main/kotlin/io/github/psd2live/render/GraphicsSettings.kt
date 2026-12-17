@@ -196,8 +196,8 @@ enum class QualityPreset(
 	val cache: GpuCacheSize?,
 ) : GraphicsChoice {
 	LOW(WindowAntialiasing.COVERAGE, CanvasAntialiasing.OFF, TextureFiltering.BILINEAR, GpuCacheSize.MB_256),
-	MEDIUM(WindowAntialiasing.MSAA_2, CanvasAntialiasing.OFF, TextureFiltering.TRILINEAR, GpuCacheSize.AUTO),
-	HIGH(WindowAntialiasing.MSAA_4, CanvasAntialiasing.MSAA_4, TextureFiltering.TRILINEAR, GpuCacheSize.AUTO),
+	MEDIUM(WindowAntialiasing.COVERAGE, CanvasAntialiasing.OFF, TextureFiltering.TRILINEAR, GpuCacheSize.AUTO),
+	HIGH(WindowAntialiasing.COVERAGE, CanvasAntialiasing.MSAA_4, TextureFiltering.TRILINEAR, GpuCacheSize.AUTO),
 	ULTRA(WindowAntialiasing.MSAA_8, CanvasAntialiasing.SSAA_2X, TextureFiltering.ANISOTROPIC_16X, GpuCacheSize.GB_1),
 	CUSTOM(null, null, null, null);
 
@@ -225,7 +225,7 @@ data class GraphicsOptions(
 	val backgroundFrameRate: BackgroundFrameRate = BackgroundFrameRate.SAME,
 	val powerSavingMode: Boolean = false,
 	val pauseInBackground: Boolean = false,
-	val windowAntialiasing: WindowAntialiasing = WindowAntialiasing.MSAA_4,
+	val windowAntialiasing: WindowAntialiasing = WindowAntialiasing.COVERAGE,
 	val canvasAntialiasing: CanvasAntialiasing = CanvasAntialiasing.MSAA_4,
 	val textureFiltering: TextureFiltering = TextureFiltering.TRILINEAR,
 	/** Whether the window keeps its Compose picture on the GPU while only previews change ([WindowCompositor]). */

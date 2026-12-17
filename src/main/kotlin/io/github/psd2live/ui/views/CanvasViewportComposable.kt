@@ -1939,13 +1939,8 @@ fun CanvasViewportComposable(
 				viewport.offsetX, viewport.offsetY, panning,
 			)
 
-			// 2. Draw canvas boundary
-			drawRect(
-				color = Color(198, 205, 216, 105),
-				topLeft = Offset(viewport.offsetX.toFloat(), viewport.offsetY.toFloat()),
-				size = Size((viewport.canvasWidth * viewport.scale).toFloat(), (viewport.canvasHeight * viewport.scale).toFloat()),
-				style = Stroke(width = 1f),
-			)
+			// 2. Draw physical-pixel-snapped 1px canvas boundary
+			drawCrispCanvasBoundary(viewport)
 
 			// 3. Multi-channel Rendering: Texture, Mesh, Warp
 			// Reference layers pinned to another keyform stay off the canvas at this pose.
@@ -2667,6 +2662,9 @@ fun CanvasViewportComposable(
 					PreviewFpsChip(
 						camera = camera,
 						previewFrameRate = previewFrameRate,
+						gpu = if (snapshotGeometry == null) previewGpu else null,
+						viewId = "$renderKey/fps-chip",
+						holeEnabled = previewHoleActive.value,
 						onMenuDismiss = { focusRequester.requestFocus() },
 					)
 					io.github.psd2live.ui.views.texture.BarDivider()
@@ -2908,20 +2906,13 @@ private class PreviewHoleHolder {
 		val origin = presentationOrigin
 		if (cam != null && m != null && sz.width > 0f && sz.height > 0f) {
 			val vp = cam.viewport(m, IntSize(sz.width.toInt().coerceAtLeast(1), sz.height.toInt().coerceAtLeast(1)))
-			val boundaryOffset = Offset(vp.offsetX.toFloat(), vp.offsetY.toFloat())
-			val boundarySize = Size((vp.canvasWidth * vp.scale).toFloat(), (vp.canvasHeight * vp.scale).toFloat())
 			drawScope.draw(drawDensity, drawDirection, target.asComposeCanvas(), sz) {
 				when (backgroundKind) {
 					CanvasBackgroundKind.CHECKER -> checkerboardBrush?.let { drawRect(brush = it) }
 					CanvasBackgroundKind.SOLID -> drawRect(color = solidBackground)
 					CanvasBackgroundKind.TRANSPARENT -> drawRect(color = TransparentCanvasFill, blendMode = BlendMode.Src)
 				}
-				drawRect(
-					color = Color(198, 205, 216, 105),
-					topLeft = boundaryOffset,
-					size = boundarySize,
-					style = Stroke(width = 1f),
-				)
+				drawCrispCanvasBoundary(vp)
 				frame?.let { drawGpuFrame(it, presentationOrigin = origin) }
 			}
 		}
@@ -2983,26 +2974,86 @@ private class PreviewHoleHolder {
 	}
 }
 
+/** Draws a 1-physical-pixel canvas boundary aligned to `+0.5f` pixel centers so HiDPI scaling never smears it across 2-3 rows. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCrispCanvasBoundary(vp: CanvasViewport) {
+	val x0 = kotlin.math.round(vp.offsetX).toFloat()
+	val y0 = kotlin.math.round(vp.offsetY).toFloat()
+	val x1 = kotlin.math.round(vp.offsetX + vp.canvasWidth * vp.scale).toFloat()
+	val y1 = kotlin.math.round(vp.offsetY + vp.canvasHeight * vp.scale).toFloat()
+	drawRect(
+		color = Color(198, 205, 216, 105),
+		topLeft = Offset(x0 + 0.5f, y0 + 0.5f),
+		size = Size((x1 - x0 - 1f).coerceAtLeast(1f), (y1 - y0 - 1f).coerceAtLeast(1f)),
+		style = Stroke(width = 1f),
+	)
+}
+
 /**
  * Standard [BarChip] showing live real-time Preview FPS inside [PreviewModeBar]'s single [FloatingBar];
- * clicking opens the Frame Rate Cap dropdown menu.
+ * uses a fixed-width [LiveCompositedHole] (`abovePicture = true, clear = false`) so 4 Hz FPS updates neither
+ * invalidate Compose's cached window picture nor trigger `FloatingBar.animateContentSize` layout passes.
  */
 @Composable
 private fun PreviewFpsChip(
 	camera: LiveCanvasCamera,
 	previewFrameRate: Int,
+	gpu: io.github.psd2live.render.WindowGpu?,
+	viewId: String,
+	holeEnabled: Boolean,
 	onMenuDismiss: () -> Unit,
 ) {
 	var fpsMenu by remember { mutableStateOf(false) }
-	val liveFps by camera.fpsFlow.collectAsState()
-	val fpsText = if (liveFps > 0.05f) "%.1f FPS".format(java.util.Locale.US, liveFps) else "-- FPS"
+	val painter = remember { PreviewFpsLabelPainter() }
+	val useLiveHole = gpu != null && holeEnabled && !fpsMenu
 	Box {
 		io.github.psd2live.ui.views.texture.BarChip(
-			label = fpsText,
+			label = null,
 			selected = false,
 			open = fpsMenu,
 			chevron = true,
 			onClick = { fpsMenu = !fpsMenu },
+			labelSlot = { tint ->
+				val tintArgb = tint.toArgb()
+				val currentTintArgb by rememberUpdatedState(tintArgb)
+				SideEffect {
+					if (useLiveHole && gpu?.composited?.value == true) gpu.requestRedraw()
+				}
+				LiveCompositedHole(
+					modifier = Modifier.size(width = 62.dp, height = 24.dp),
+					gpu = gpu,
+					viewId = viewId,
+					enabled = useLiveHole,
+					order = 20,
+					clear = false,
+					abovePicture = true,
+					closeables = painter,
+					onFallbackDraw = {
+						camera.observeFpsFallback()
+						drawIntoCanvas { canvas ->
+							painter.draw(
+								canvas = canvas.skiaCanvas,
+								fps = camera.liveFps,
+								colorArgb = currentTintArgb,
+								widthPx = size.width,
+								heightPx = size.height,
+								density = density,
+								fontScale = fontScale,
+							)
+						}
+					},
+					onSkiaDraw = { skiaCanvas, widthPx, heightPx, density, fontScale ->
+						painter.draw(
+							canvas = skiaCanvas,
+							fps = camera.liveFps,
+							colorArgb = currentTintArgb,
+							widthPx = widthPx,
+							heightPx = heightPx,
+							density = density,
+							fontScale = fontScale,
+						)
+					},
+				)
+			},
 		)
 		io.github.psd2live.ui.views.texture.FloatingMenu(
 			expanded = fpsMenu,
@@ -3024,6 +3075,83 @@ private fun PreviewFpsChip(
 				)
 			}
 		}
+	}
+}
+
+/**
+ * Zero-allocation cached ClearType Skia painter for [PreviewFpsChip] (`"1111.8 FPS"` / `"-- FPS"`).
+ */
+private class PreviewFpsLabelPainter : AutoCloseable {
+	private val paint = org.jetbrains.skia.Paint().apply { isAntiAlias = true }
+	private var font: org.jetbrains.skia.Font? = null
+	private var fontSizePx = -1f
+	private var baselineOffset = 0f
+	private var textLine: org.jetbrains.skia.TextLine? = null
+	private var textWidth = 0f
+	private var lastTenths = Int.MIN_VALUE
+	private var lastColorArgb = 0
+
+	fun draw(
+		canvas: org.jetbrains.skia.Canvas,
+		fps: Float,
+		colorArgb: Int,
+		widthPx: Float,
+		heightPx: Float,
+		density: Float,
+		fontScale: Float,
+	) {
+		val f = ensureFont(11f * density * fontScale)
+		val tenths = if (fps.isFinite() && fps > 0.05f) (fps * 10f).roundToInt() else -1
+		if (textLine == null || tenths != lastTenths) {
+			textLine?.close()
+			val label = if (tenths >= 0) {
+				"${tenths / 10}.${tenths % 10} FPS"
+			} else {
+				"-- FPS"
+			}
+			val shaped = org.jetbrains.skia.TextLine.make(label, f)
+			textLine = shaped
+			textWidth = shaped.width
+			lastTenths = tenths
+		}
+		if (colorArgb != lastColorArgb) {
+			paint.color = colorArgb
+			lastColorArgb = colorArgb
+		}
+		val line = textLine ?: return
+		val drawX = kotlin.math.round(((widthPx - textWidth) * 0.5f).coerceAtLeast(0f))
+		val baselineY = kotlin.math.round(heightPx * 0.5f + baselineOffset)
+		canvas.drawTextLine(line, drawX, baselineY, paint)
+	}
+
+	private fun ensureFont(sizePx: Float): org.jetbrains.skia.Font {
+		val existing = font
+		if (existing != null && kotlin.math.abs(sizePx - fontSizePx) < 0.05f) return existing
+		existing?.close()
+		val mediumStyle = org.jetbrains.skia.FontStyle(500, org.jetbrains.skia.FontWidth.NORMAL, org.jetbrains.skia.FontSlant.UPRIGHT)
+		val typeface = org.jetbrains.skia.FontMgr.default.matchFamilyStyle("Microsoft YaHei UI", mediumStyle)
+			?: org.jetbrains.skia.FontMgr.default.matchFamilyStyle("Segoe UI", mediumStyle)
+			?: LiveSkiaFonts.uiTypeface
+		val created = org.jetbrains.skia.Font(typeface, sizePx).apply {
+			edging = org.jetbrains.skia.FontEdging.SUBPIXEL_ANTI_ALIAS
+			isSubpixel = true
+		}
+		val metrics = created.metrics
+		baselineOffset = -(metrics.ascent + metrics.descent) * 0.5f
+		font = created
+		fontSizePx = sizePx
+		textLine?.close()
+		textLine = null
+		lastTenths = Int.MIN_VALUE
+		return created
+	}
+
+	override fun close() {
+		textLine?.close()
+		textLine = null
+		font?.close()
+		font = null
+		paint.close()
 	}
 }
 

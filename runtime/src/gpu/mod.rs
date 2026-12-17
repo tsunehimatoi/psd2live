@@ -2591,6 +2591,18 @@ pub fn probe_skiko_d3d12(
     }
 }
 
+pub fn enable_skiko_d3d12_tearing(directx_device_ptr: u64, expected_hwnd: u64) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        d3d12::enable_skiko_d3d12_tearing(directx_device_ptr, expected_hwnd)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (directx_device_ptr, expected_hwnd);
+        false
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

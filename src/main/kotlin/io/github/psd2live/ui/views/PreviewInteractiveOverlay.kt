@@ -307,6 +307,7 @@ internal fun PreviewInteractiveCanvasOverlay(
 	val drawScope = remember { CanvasDrawScope() }
 	val scratchPath = remember { Path() }
 	val fallbackTick = remember { mutableStateOf(0L) }
+	val geometryMemo = remember { InteractiveColliderGeometryMemo() }
 	val currentModel by rememberUpdatedState(previewModel)
 	val currentEdits by rememberUpdatedState(rigEdits)
 	val currentShowColliders by rememberUpdatedState(showColliders)
@@ -372,7 +373,7 @@ internal fun PreviewInteractiveCanvasOverlay(
 				i += 6
 			}
 			if (currentEdits.meshColliders.isNotEmpty() || currentEdits.simEdits.any { it.walls.isNotEmpty() }) {
-				val geom = RigCanvasSupport.evaluate(currentModel, currentPoseFor(frame))
+				val geom = geometryMemo.evaluate(currentModel, currentPoseFor(frame))
 				for (mc in currentEdits.meshColliders) {
 					drawArtMeshColliderOverlay(currentModel.rig.puppet, geom, mc, vp)
 				}
@@ -542,5 +543,27 @@ internal fun IconBoundsOverlay(tint: Color, modifier: Modifier = Modifier.size(1
 		line(3.5f, 11.5f, 3.5f, 14.5f); line(3.5f, 14.5f, 6.5f, 14.5f)
 		line(11.5f, 14.5f, 14.5f, 14.5f); line(14.5f, 14.5f, 14.5f, 11.5f)
 		dot(9f, 9f, 1.8f)
+	}
+}
+
+/**
+ * Caches [RigCanvasSupport.evaluate] across overlay redraws (such as hover cursor motion or camera pan/zoom)
+ * when the underlying [RigPreviewModel] and evaluated parameter pose are unchanged.
+ */
+private class InteractiveColliderGeometryMemo {
+	private var cachedModel: RigPreviewModel? = null
+	private var cachedPose: Map<ParameterId, Float>? = null
+	private var cachedGeometry: io.github.psd2live.rig.model.RigDeformedGeometry? = null
+
+	fun evaluate(model: RigPreviewModel, pose: Map<ParameterId, Float>): io.github.psd2live.rig.model.RigDeformedGeometry {
+		val existing = cachedGeometry
+		if (existing != null && cachedModel === model && (cachedPose === pose || cachedPose == pose)) {
+			return existing
+		}
+		val computed = RigCanvasSupport.evaluate(model, pose)
+		cachedModel = model
+		cachedPose = if (pose.isEmpty()) emptyMap() else LinkedHashMap(pose)
+		cachedGeometry = computed
+		return computed
 	}
 }

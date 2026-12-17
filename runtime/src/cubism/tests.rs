@@ -836,3 +836,17 @@ fn disk_bundle_resolves_nested_runtime_manifest_and_parent_relative_assets() {
     }
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn cjk_utf8_expression_and_motion_names_never_panic_on_char_boundaries() {
+    use super::loader::clean_expression_id;
+
+    // "微笑" is 6 UTF-8 bytes ('微' = 0..3, '笑' = 3..6); 6 - ".json".len() == 1 (inside '微').
+    assert_eq!(clean_expression_id("微笑", "expressions/smile.exp3.json", "hero", 0), "微笑");
+    assert_eq!(clean_expression_id("微笑.json", "", "hero", 0), "微笑");
+    assert_eq!(clean_expression_id("微笑.EXP3.JSON", "", "hero", 0), "微笑");
+    // Prefix length 5 ("hero1") lands inside a 2-char CJK stem ("微笑开心" = 12 bytes, index 5 is inside '笑').
+    assert_eq!(clean_expression_id("", "expressions/微笑开心.exp3.json", "hero1", 1), "微笑开心");
+    assert_eq!(clean_expression_id("", "expressions/角色.微笑.exp3.json", "角色", 2), "微笑");
+    assert_eq!(clean_expression_id("微", "", "ab", 3), "微");
+}

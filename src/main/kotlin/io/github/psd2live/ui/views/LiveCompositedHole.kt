@@ -115,6 +115,7 @@ internal fun LiveCompositedHole(
 	enabled: Boolean = true,
 	order: Int = 0,
 	clear: Boolean = true,
+	abovePicture: Boolean = false,
 	closeables: AutoCloseable? = null,
 	onFallbackDraw: DrawScope.() -> Unit,
 	onSkiaDraw: (canvas: Canvas, width: Float, height: Float, density: Float, fontScale: Float) -> Unit,
@@ -122,8 +123,8 @@ internal fun LiveCompositedHole(
 	val fallbackState = rememberUpdatedState(onFallbackDraw)
 	val skiaDrawState = rememberUpdatedState(onSkiaDraw)
 	val enabledState = rememberUpdatedState(enabled)
-	val holder = remember(gpu, viewId, order, clear) {
-		LiveHoleHolder(gpu, viewId, order, clear, enabledState, fallbackState, skiaDrawState)
+	val holder = remember(gpu, viewId, order, clear, abovePicture) {
+		LiveHoleHolder(gpu, viewId, order, clear, abovePicture, enabledState, fallbackState, skiaDrawState)
 	}
 	DisposableEffect(closeables) {
 		onDispose { runCatching { closeables?.close() } }
@@ -143,6 +144,7 @@ private class LiveHoleHolder(
 	private val viewId: String,
 	private val order: Int,
 	private val clear: Boolean,
+	private val abovePicture: Boolean,
 	private val enabled: androidx.compose.runtime.State<Boolean>,
 	private val onFallbackDraw: androidx.compose.runtime.State<DrawScope.() -> Unit>,
 	private val onSkiaDraw: androidx.compose.runtime.State<(Canvas, Float, Float, Float, Float) -> Unit>,
@@ -227,6 +229,7 @@ private class LiveHoleHolder(
 							height = clipHeight,
 							order = order,
 							layer = null,
+							abovePicture = abovePicture,
 							paint = paintCallback,
 						)
 						cachedView = view
@@ -295,6 +298,7 @@ private class LiveHoleHolder(
 						height = clipHeight,
 						order = order,
 						layer = null,
+						abovePicture = abovePicture,
 						paint = paintCallback,
 					)
 					cachedView = view
