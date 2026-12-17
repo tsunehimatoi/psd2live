@@ -220,6 +220,21 @@ internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<R
             WorkspaceAssetLayerEdits.validate(prepared.before.document, prepared.draft.document, prepared.model)
             try {
                 WorkspaceModifierEdits.validateAppliedContent(prepared.before.model, prepared.model)
+                val strokeOp = edits.singleOrNull()?.takeIf { it.operation in WorkspaceCanvasDeformEdits.supported }
+                if (strokeOp != null) {
+                    val stage = strokeOp.request[io.github.psd2live.core.GeometryEditStages.FIELD]?.jsonPrimitive?.contentOrNull ?: "auto"
+                    val targets = strokeOp.request["stroke"]?.jsonObject?.get("targets")?.jsonArray.orEmpty().mapNotNull { raw ->
+                        val handle = raw.jsonObject["target"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                        val kind = handle.substringBefore(':', "")
+                        val id = handle.substringAfter(':', "")
+                        if (kind.isEmpty() || id.isEmpty()) null else buildJsonObject {
+                            put("op", "canvas_geometry"); put("kind", kind); put("id", id)
+                            put(io.github.psd2live.core.GeometryEditStages.FIELD, stage)
+                        }
+                    }
+                    WorkspaceModifierEdits.validateDeformCommit(prepared.before.document, prepared.before.model,
+                        prepared.draft.document, prepared.model, JsonArray(targets))
+                }
             } catch (failure: IllegalArgumentException) {
                 val index = edits.lastIndex
                 throw WorkspaceBatchEditException(index, edits[index].operation, failure)
@@ -258,7 +273,11 @@ internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<R
                                author: MutationAuthor,
                                beforeCommit: (WorkspaceCapture<RigPreviewModel>, WorkspaceDocument, RigPreviewModel) -> Unit = { _, _, _ -> }): WorkspaceCommit<RigPreviewModel> =
         executeCandidate(projectId, state, summary, author,
-            mutation = { document, model -> WorkspaceDocumentEdits.journal(document, model, edits) }, beforeCommit = beforeCommit)
+            mutation = { document, model -> WorkspaceDocumentEdits.journal(document, model, edits) },
+            beforeCommit = beforeCommit,
+            validate = { beforeDoc, beforeModel, afterDoc, afterModel ->
+                WorkspaceModifierEdits.validateDeformCommit(beforeDoc, beforeModel, afterDoc, afterModel, edits)
+            })
 
     /** Internal typed commands also use the same candidate/rebuild/CAS boundary as public batches. */
     suspend fun executeCandidate(projectId: String, state: String, summary: String, author: MutationAuthor,

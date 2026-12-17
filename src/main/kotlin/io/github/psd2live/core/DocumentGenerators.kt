@@ -65,6 +65,7 @@ internal object DocumentGenerators {
     fun keyformCell(kind: String, target: String, key: Map<String, Float>, channel: String? = null) =
         "keyform-cell:$kind:$target:${channel.orEmpty()}:" + JsonObject(key.toSortedMap().mapValues { JsonPrimitive(it.value) })
     fun channelKeyform(kind: String, target: String, parameter: String, channel: String) = "channel-keyform:$kind:$target@$channel:$parameter"
+    fun modifiedGeometry(kind: String, target: String) = "modified-geometry:$kind:$target"
     fun writesParameterKey(write: String, parameter: String): Boolean = when {
         write.startsWith("keyform:") -> write.substringAfterLast('@') == parameter
         write.startsWith("channel-keyform:") -> write.endsWith(":$parameter")
@@ -183,7 +184,20 @@ internal object DocumentGenerators {
                 it["channel"]?.jsonPrimitive?.content?.let { channel -> channelKeyform(kind, target, parameter, channel) }
                     ?: keyform(kind, target, parameter)
             } }
-            val objects = entry.getValue("contributions").jsonArray.mapNotNull { contribution -> contribution.jsonObject.let {
+            val isAuthorStage = entry["type"]?.jsonPrimitive?.contentOrNull == io.github.psd2live.core.modifier.ModifierAuthorEdits.TYPE
+            val rawOwnedKeyforms = entry.getValue("owned_keyforms").jsonArray.map { it.jsonObject }
+            val hasGeometryKeyforms = rawOwnedKeyforms
+                .filter { it["channel"] == null }
+                .mapTo(HashSet()) { it.getValue("kind").jsonPrimitive.content to it.getValue("id").jsonPrimitive.content }
+            val channelOnlyTargets = rawOwnedKeyforms
+                .groupBy { it.getValue("kind").jsonPrimitive.content to it.getValue("id").jsonPrimitive.content }
+                .filterValues { list -> list.isNotEmpty() && list.all { it["channel"] != null } }
+                .keys
+            val contributions = entry.getValue("contributions").jsonArray
+            val maskedMeshes = contributions.mapNotNull { raw ->
+                raw.jsonObject["mask"]?.jsonObject?.get("target")?.jsonPrimitive?.contentOrNull
+            }.toSet()
+            val objects = contributions.mapNotNull { contribution -> contribution.jsonObject.let {
                 if (it.getValue("change").jsonPrimitive.content != "added") return@let null
                 val kinds = when (it.getValue("kind").jsonPrimitive.content) {
                     "deformer" -> listOf("warp", "rotation")
@@ -194,14 +208,28 @@ internal object DocumentGenerators {
                 }
                 kinds.map { kind -> "object:$kind:" + it.getValue("id").jsonPrimitive.content }
             } }.flatten()
-            // A later writer owns the same cell/channel; object creation alone does not move edits upstream.
-            val rewritten = forms.toSet()
+            val modifiedGeometries = if (isAuthorStage) emptyList() else contributions.flatMap { contribution -> contribution.jsonObject.let {
+                val change = it.getValue("change").jsonPrimitive.content
+                if (change !in setOf("added", "modified")) return@let emptyList()
+                val targetId = it.getValue("id").jsonPrimitive.content
+                when (it.getValue("kind").jsonPrimitive.content) {
+                    "deformer" -> listOf("warp", "rotation")
+                        .filterNot { kind -> (kind to targetId) in channelOnlyTargets }
+                        .map { kind -> modifiedGeometry(kind, targetId) }
+                    "mesh" -> if (("mesh" to targetId) in channelOnlyTargets ||
+                        (change == "modified" && targetId in maskedMeshes && ("mesh" to targetId) !in hasGeometryKeyforms)) emptyList()
+                        else listOf(modifiedGeometry("mesh", targetId))
+                    else -> emptyList()
+                }
+            } }
+            // A later writer owns the same cell/channel/geometry; object creation alone does not move edits upstream.
+            val rewritten = (forms + modifiedGeometries).toSet()
             for (index in nodes.indices) {
                 val node = nodes[index]
                 if (node.writes.any { it in rewritten }) nodes[index] = node.copy(writes = node.writes - rewritten)
             }
             owned.removeAll(rewritten)
-            val writes = claim(forms + objects + "rig:$id")
+            val writes = claim(forms + modifiedGeometries + objects + "rig:$id")
             nodes += GeneratorNode(id, setOf(preceding, "document:$id"), writes)
             preceding = "rig:$id"
             keyforms += writes.filter { it.startsWith("keyform:") }

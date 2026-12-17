@@ -961,22 +961,32 @@ internal class RigModifierEvaluator(
                       next: io.github.psd2live.format.model.KeyGrid<F>?, channel: String? = null) {
             if (next == null || previous == next) return
             val oldAxes = previous?.axes.orEmpty().associateBy { it.parameter }
-            if (oldAxes.keys != next.axes.mapTo(HashSet()) { it.parameter }) {
-                val addedAxes = next.axes.filter { it.parameter !in oldAxes }
-                addedAxes.forEach { add(ModifierKeyform(kind, id, it.parameter, channel)) }
-                if (addedAxes.isNotEmpty()) return
-            }
+            val addedAxes = if (oldAxes.keys != next.axes.mapTo(HashSet()) { it.parameter }) {
+                next.axes.filter { it.parameter !in oldAxes }.also { added ->
+                    added.forEach { add(ModifierKeyform(kind, id, it.parameter, channel)) }
+                }
+            } else emptyList()
+            if (addedAxes.isNotEmpty() && oldAxes.isEmpty()) return
+            val addedAxisIds = if (addedAxes.isEmpty()) emptySet() else addedAxes.mapTo(HashSet()) { it.parameter }
+            val addedDefaults = if (addedAxisIds.isEmpty()) emptyMap()
+                else after.parameters.filter { it.id in addedAxisIds }.associate { it.id to it.default }
             // Ownership follows every actual write, including changes on an existing axis or rest cell.
             fun coordinate(axes: List<io.github.psd2live.format.model.KeyAxis>, cell: io.github.psd2live.format.model.KeyCell<F>) =
                 axes.mapIndexed { index, axis -> axis.parameter to axis.keys[cell.coordinate[index]] }.toMap()
             val previousCells = previous?.cells.orEmpty().associateBy { coordinate(previous!!.axes, it) }
             for (cell in next.cells) {
                 val key = coordinate(next.axes, cell)
-                if (previousCells[key]?.form == cell.form) continue
+                if (addedAxisIds.any { param ->
+                        val defaultValue = addedDefaults[param] ?: return@any true
+                        kotlin.math.abs((key[param] ?: defaultValue) - defaultValue) > io.github.psd2live.rig.model.EPS_KEY
+                    }) continue
+                val projectedKey = if (addedAxisIds.isEmpty()) key else key - addedAxisIds
+                if (previousCells[projectedKey]?.form == cell.form) continue
                 val changedAxis = next.axes.firstOrNull { axis ->
-                    val old = oldAxes[axis.parameter]?.keys
-                    old == null || (0 until old.size).none { old[it] == key[axis.parameter] }
-                } ?: next.axes.firstOrNull()
+                    axis.parameter !in addedAxisIds && (oldAxes[axis.parameter]?.keys.let { old ->
+                        old == null || (0 until old.size).none { old[it] == key[axis.parameter] }
+                    })
+                } ?: next.axes.firstOrNull { it.parameter !in addedAxisIds } ?: next.axes.firstOrNull()
                 add(ModifierKeyform(kind, id, changedAxis?.parameter.orEmpty(), channel, key))
             }
         }

@@ -85,15 +85,23 @@ internal object GeneratedOverrides {
     }
 
     private fun owner(graph: io.github.psd2live.format.compile.document.GeneratorGraph, model: PuppetModel, kind: String, id: String,
-                      key: Map<String, Float>, skins: PrimitiveSkins = PrimitiveSkins.None): String? {
-        DocumentGenerators.owner(graph, DocumentGenerators.keyformCell(kind, id, cellKey(model, kind, id, key)))?.let { return it.id }
+                      key: Map<String, Float>, skins: PrimitiveSkins = PrimitiveSkins.None, includeModifiedGeometry: Boolean = true): String? {
+        val explicitCell = DocumentGenerators.owner(graph, DocumentGenerators.keyformCell(kind, id, cellKey(model, kind, id, key)))?.id
         val owners = key.mapNotNull { (parameterId, value) ->
             val parameter = model.parameters.firstOrNull { it.id.raw == parameterId } ?: return@mapNotNull null
             val candidate = (if (kind == "mesh") skins.owner(DrawableId(id), parameter.id) else null)
                 ?: DocumentGenerators.owner(graph, DocumentGenerators.keyform(kind, id, parameterId))?.id
             candidate?.takeIf { it.startsWith("modifier:") || abs(value - parameter.default) > io.github.psd2live.rig.model.EPS_KEY }
         }
-        return latest(graph, owners) ?: DocumentGenerators.owner(graph, "object:$kind:$id")?.id
+        val candidates = buildList {
+            if (explicitCell != null) add(explicitCell)
+            addAll(owners)
+            if (includeModifiedGeometry) {
+                DocumentGenerators.owner(graph, DocumentGenerators.modifiedGeometry(kind, id))?.id?.let(::add)
+            }
+            DocumentGenerators.owner(graph, "object:$kind:$id")?.id?.let(::add)
+        }
+        return latest(graph, candidates)
     }
 
 	/** The edited target's kind as the graph names it: `warp` or `mesh`; null for anything else. */
@@ -328,7 +336,7 @@ internal object GeneratedOverrides {
 						val kind = targetKind(target) ?: continue
 						val id = target.substringAfter(':')
 						val geometry = listed == null || listed.any { it.equals("geometry", ignoreCase = true) }
-						val generator = (if (geometry) owner(graph, shown, kind, id, key(command, field), skins) else null)
+						val generator = (if (geometry) owner(graph, shown, kind, id, key(command, field), skins, includeModifiedGeometry = false) else null)
 							?: (listed?.mapNotNull(::overridable) ?: OVERRIDABLE)
 								.firstNotNullOfOrNull { channelOwner(kind, id, it, key(command, field)) }
 						require(generator == null) { "Keyforms $generator generates cannot be copied to or from; edit them on the canvas" }

@@ -23,6 +23,88 @@ internal object WorkspaceModifierEdits {
         require(invalid == null) { "Applied content ${invalid?.instance?.id} cannot preserve this upstream edit: ${invalid?.error ?: invalid?.missingDependencies}" }
     }
 
+    /** Reject deform commits whose newly recorded override immediately orphans or whose upstream edit is overwritten by an active downstream modifier. */
+    fun validateDeformCommit(beforeDocument: WorkspaceDocument, before: RigPreviewModel,
+                             afterDocument: WorkspaceDocument, after: RigPreviewModel, edits: JsonArray? = null) {
+        if (beforeDocument.rigEdits == afterDocument.rigEdits) return
+        val afterStack = afterDocument.rigEdits.modifierStack?.let(RigModifierStack::fromJson) ?: return
+        val beforeStack = beforeDocument.rigEdits.modifierStack?.let(RigModifierStack::fromJson)
+        val previousEntries = before.modifierEvaluation?.entries.orEmpty().associateBy { it.instance.id }
+        for (entry in after.modifierEvaluation?.entries.orEmpty()) {
+            if (entry.status != ModifierStatus.ACTIVE) continue
+            val oldCount = beforeStack?.overrides?.get(entry.instance.id).orEmpty().size
+            val newCount = afterStack.overrides[entry.instance.id].orEmpty().size
+            if (newCount <= oldCount) continue
+            val oldOrphans = previousEntries[entry.instance.id]?.overrideIssues.orEmpty()
+                .count { it.kind == GeneratedOverrideIssueKind.ORPHANED }
+            val currentOrphans = entry.overrideIssues.filter { it.kind == GeneratedOverrideIssueKind.ORPHANED }
+            require(currentOrphans.size <= oldOrphans) {
+                val issue = currentOrphans.last()
+                "Deformation on ${issue.target} conflicts with modifier ${entry.instance.id} (${entry.instance.type}: ${issue.reason?.wire ?: "orphaned"}); switch edit stage to auto or final"
+            }
+        }
+        if (edits == null || edits.isEmpty()) return
+        val beforeIr = before.rig.modifierOutput ?: return
+        val afterIr = after.rig.modifierOutput ?: return
+        val geometryTargets = LinkedHashSet<Pair<String, String>>()
+        for (element in edits) {
+            val edit = element.jsonObject
+            when (edit["op"]?.jsonPrimitive?.contentOrNull) {
+                "canvas_geometry" -> {
+                    val rawKind = edit["kind"]?.jsonPrimitive?.contentOrNull ?: return
+                    val id = edit["id"]?.jsonPrimitive?.contentOrNull ?: return
+                    val irKind = when (rawKind) {
+                        "warp", "rotation" -> "deformer"
+                        "mesh", "art_mesh", "ART_MESH" -> "mesh"
+                        else -> return
+                    }
+                    geometryTargets += irKind to id
+                }
+                RigBezierJournal.OP -> {
+                    val id = edit["id"]?.jsonPrimitive?.contentOrNull ?: return
+                    geometryTargets += "deformer" to id
+                }
+                "set" -> {
+                    if ("geometry" !in edit || "channels" in edit) return
+                    val target = edit["target"]?.jsonPrimitive?.contentOrNull ?: return
+                    val prefix = target.substringBefore(':')
+                    val id = target.substringAfter(':', "")
+                    if (id.isEmpty()) return
+                    val irKind = when (prefix) {
+                        "warp", "rotation", "warp_deformer", "rotation_deformer" -> "deformer"
+                        "mesh", "art_mesh" -> "mesh"
+                        else -> return
+                    }
+                    geometryTargets += irKind to id
+                }
+                else -> return
+            }
+        }
+        if (geometryTargets.isEmpty()) return
+        val allUnchanged = geometryTargets.all { (irKind, id) ->
+            if (irKind == "mesh") beforeIr.meshes.firstOrNull { it.id == id } == afterIr.meshes.firstOrNull { it.id == id }
+            else beforeIr.deformers.firstOrNull { it.id == id } == afterIr.deformers.firstOrNull { it.id == id }
+        }
+        if (!allUnchanged) return
+        val stage = runCatching { GeometryEditStages.stage(edits) }.getOrDefault("auto")
+        val afterStageIndex = when {
+            stage == "base" -> -1
+            stage.startsWith("modifier:") -> afterStack.instances.indexOfFirst { it.id == stage.removePrefix("modifier:") }
+            else -> -1
+        }
+        val overwriter = after.modifierEvaluation?.entries.orEmpty()
+            .drop((afterStageIndex + 1).coerceAtLeast(0))
+            .lastOrNull { entry ->
+                entry.status == ModifierStatus.ACTIVE && entry.contributions.any { c ->
+                    c.change in setOf(ModifierChange.ADDED, ModifierChange.MODIFIED) && (c.kind to c.id) in geometryTargets
+                }
+            }
+        require(overwriter == null) {
+            val (irKind, id) = geometryTargets.first()
+            "Deformation on $irKind:$id at stage '$stage' is overwritten by active modifier ${overwriter!!.instance.id} (${overwriter.instance.type}); switch edit stage to auto/final or apply/disable the modifier"
+        }
+    }
+
     val supported = setOf("modifier_add", "modifier_add_group", "modifier_update", "modifier_enable",
         "modifier_remove", "modifier_move", "modifier_organize", "modifier_apply", "modifier_convert", "modifier_switch", "modifier_initialize",
         WorkspaceModifierUpgrade.OPERATION, WorkspaceMouthArtwork.USE_OPENING)
