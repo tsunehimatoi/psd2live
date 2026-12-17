@@ -196,7 +196,9 @@ internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<R
                 val paintOnly = operation.operation == "vertex_group_paint" && operation.request["auto_bake"]?.jsonPrimitive?.boolean != true
                 val bonePaint = paintOnly && document.rigEdits.skeleton != candidate.rigEdits.skeleton
                 val skipSimulationBake = (paintOnly && !bonePaint) || operation.operation in WorkspaceModifierEdits.supported ||
-                    operation.operation == "modifier_rebind" || (!bonePaint && WorkspaceMeshPointEdits.simulationInputsUnchanged(document, candidate))
+                    operation.operation == "modifier_rebind" ||
+                    (!bonePaint && (WorkspaceMeshPointEdits.simulationInputsUnchanged(document, candidate) ||
+                        WorkspaceModifierSimulation.inputsUnchanged(document, candidate)))
                 draft.copy(document = if (skipSimulationBake) previews.normalizeMeshEdits(candidate, model)
                     else normalizeCandidate(candidate, model, retainPaintBake = bonePaint))
             }
@@ -253,9 +255,8 @@ internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<R
         val draft = currentCoroutineContext()[WorkspaceModifierDraftInputs]
         val normalized = previews.normalizeMeshEdits(document, model)
         return runInterruptible(Dispatchers.Default) {
-            // Recheck the actual simulation prefix. A bone edit retains the source and can reuse
-            // the immutable mesh/limb cache that the subsequent full-stack build also consults.
-            val previous = model.takeIf { normalized.source == it.analysis.source && normalized.rigEdits.skeleton != it.config.rigEdits.skeleton }
+            // Reuse the captured source and modifier prefix caches whenever the source artwork is unchanged.
+            val previous = model.takeIf { normalized.source == it.analysis.source }
             WorkspaceModifierSimulation.prepare(normalized, work, evaluated = previous, draft = draft, retainPaintBake = retainPaintBake)
         }
     }
@@ -285,11 +286,17 @@ internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<R
                                  mutation: (WorkspaceDocument, RigPreviewModel) -> WorkspaceDocument,
                                  beforeCommit: (WorkspaceCapture<RigPreviewModel>, WorkspaceDocument, RigPreviewModel) -> Unit = { _, _, _ -> },
                                  validate: (WorkspaceDocument, RigPreviewModel, WorkspaceDocument, RigPreviewModel) -> Unit = { _, _, _, _ -> }): WorkspaceCommit<RigPreviewModel> = WorkspaceEditObservation.observe(state, summary, taskId) {
-        val prepared = runtime.prepareDraft(projectId, state, listOf(WorkspaceDraftEdit { draft, model ->
-            val candidate = runInterruptible(Dispatchers.Default) { mutation(draft.document, model) }
-            draft.copy(document = if (WorkspaceMeshPointEdits.simulationInputsUnchanged(draft.document, candidate))
-                previews.normalizeMeshEdits(candidate, model) else normalizeCandidate(candidate, model))
-        }))
+        val draftInputs = WorkspaceModifierDraftInputs()
+        val prepared = withContext(draftInputs) {
+            runtime.prepareDraft(projectId, state, listOf(WorkspaceDraftEdit { draft, model ->
+                draftInputs.pipeline = null
+                val candidate = runInterruptible(Dispatchers.Default) { mutation(draft.document, model) }
+                val skipSim = WorkspaceMeshPointEdits.simulationInputsUnchanged(draft.document, candidate) ||
+                    WorkspaceModifierSimulation.inputsUnchanged(draft.document, candidate)
+                draft.copy(document = if (skipSim) previews.normalizeMeshEdits(candidate, model)
+                    else normalizeCandidate(candidate, model))
+            }))
+        }
         // The candidate's own build, checked before anything is published.
         WorkspaceModifierEdits.validateAppliedContent(prepared.before.model, prepared.model)
         runInterruptible(Dispatchers.Default) { validate(prepared.before.document, prepared.before.model, prepared.draft.document, prepared.model) }

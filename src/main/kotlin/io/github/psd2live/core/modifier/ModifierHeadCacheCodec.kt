@@ -381,6 +381,10 @@ internal object ModifierHeadCacheCodec {
 			plugins = ModifierPluginStore.shared.revision.value,
 			buildInputs = buildInputs,
 			capabilities = decoded.capabilities,
+			generatedOutputs = decoded.stageOutputs.mapIndexed { idx, out ->
+				val instId = stack.instances.getOrNull(idx)?.id
+				out.takeIf { instId != null && stack.overrides[instId].isNullOrEmpty() }
+			},
 		)
 
 		val sources = PreviewRigSources.materialized(ordinary.rigEdits, reboundBase, inputs.bindingKey) {

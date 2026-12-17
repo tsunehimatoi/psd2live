@@ -163,7 +163,9 @@ internal class RigModifierEvaluationCache {
                         /** Immutable caller provenance; never part of the evaluator's semantic cache key. */
                         val buildInputs: Any? = null,
                         val capabilities: Map<String, ModifierCapability> = emptyMap(),
-                        val simulationBakes: Map<String, BakedSimulationReplay> = emptyMap())
+                        val simulationBakes: Map<String, BakedSimulationReplay> = emptyMap(),
+                        /** Pre-override normalized output per stage, enabling O(1) override edits without re-running algorithms. */
+                        val generatedOutputs: List<RigIR?> = emptyList())
     @Volatile var snapshot: Snapshot? = null
 }
 
@@ -280,6 +282,7 @@ internal class RigModifierEvaluator(
                 ((reuseCapturedAuthorInputs && b.type != SkeletonSkinModifier.TYPE) || sameAuthorContext(b))
         }?.size ?: 0
         val outputs = ArrayList<RigIR>()
+        val generatedOutputs = ArrayList<RigIR?>()
         val instanceIds = stack.instances.mapTo(HashSet()) { it.id }
         val simulationBakes = saved?.simulationBakes.orEmpty().filterKeys { it in instanceIds }.toMutableMap()
         val algorithmCache = saved?.algorithms.orEmpty().filterKeys { it in instanceIds }.toMutableMap()
@@ -470,12 +473,14 @@ internal class RigModifierEvaluator(
             if (definition == null) {
                 entries += ModifierEvaluation(instance, if (instance.enabled) ModifierStatus.MISSING_PLUGIN else ModifierStatus.DISABLED)
                 if (instance.enabled && !isolateFailures) unavailableUpstream = instance.id
+                generatedOutputs += null
                 outputs += current
                 continue
             }
             if (unavailableUpstream != null) {
                 entries += ModifierEvaluation(instance, if (instance.enabled) ModifierStatus.MISSING_DEPENDENCY else ModifierStatus.DISABLED,
                     missingDependencies = if (instance.enabled) setOf("plugin:$unavailableUpstream") else emptySet())
+                generatedOutputs += null
                 outputs += current
                 continue
             }
@@ -488,6 +493,7 @@ internal class RigModifierEvaluator(
                 }
                 current = saved.outputs[index]
                 entries += entry
+                generatedOutputs += saved.generatedOutputs.getOrNull(index)
                 outputs += current
                 if (entry.status == ModifierStatus.ACTIVE) {
                     definition.exclusiveFamily?.let { family -> instance.targets.forEach { exclusive[family to it] = instance.id to instance.type } }
@@ -503,6 +509,7 @@ internal class RigModifierEvaluator(
                 val failure = stack.initializationFailures[instance.id]
                 entries += ModifierEvaluation(instance, if (failure == null) ModifierStatus.DISABLED else ModifierStatus.FAILED,
                     error = failure)
+                generatedOutputs += null
                 outputs += current
                 continue
             }
@@ -528,6 +535,7 @@ internal class RigModifierEvaluator(
                     .forEach { missing += "motion:$it" }
                 if (missing.isNotEmpty()) {
                     entries += ModifierEvaluation(instance, ModifierStatus.MISSING_DEPENDENCY, missing)
+                    generatedOutputs += null
                     outputs += current
                     continue
                 }
@@ -549,7 +557,6 @@ internal class RigModifierEvaluator(
                     require(desired != null && desired.id == parameter.id) { "${instance.id}: incompatible parameter ${parameter.id}" }
                     parameter.id to desired
                 }
-                io.github.psd2live.core.RigBuildProfile.count("modifier cache misses")
                 val bakedWeights = stack.pendingWeightEdits[instance.id].orEmpty().takeIf {
                     instance.type == "simulation" && instance.id !in stack.appliedNodes
                 }.orEmpty()
@@ -558,6 +565,27 @@ internal class RigModifierEvaluator(
                         "Simulation inputs changed; use Bake to update the saved simulation"
                     }
                 }
+                val savedGenerated = if (index == reuse && saved != null && index < saved.stack.instances.size) {
+                    val prevInstance = saved.stack.instances[index]
+                    saved.generatedOutputs.getOrNull(index)?.takeIf {
+                        prevInstance == instance &&
+                            saved.stack.pendingWeightEdits[prevInstance.id] == stack.pendingWeightEdits[instance.id] &&
+                            saved.stack.appliedNodes[prevInstance.id] == stack.appliedNodes[instance.id] &&
+                            saved.stack.retryRevisions[prevInstance.id] == stack.retryRevisions[instance.id] &&
+                            saved.stack.initializationFailures[prevInstance.id] == stack.initializationFailures[instance.id] &&
+                            ((reuseCapturedAuthorInputs && instance.type != SkeletonSkinModifier.TYPE) || sameAuthorContext(instance))
+                    }
+                } else null
+                val generated: RigIR = if (savedGenerated != null) {
+                    wavePrecomputed.remove(index)
+                    io.github.psd2live.core.RigBuildProfile.count("modifier cache hits")
+                    if (reuseCapturedAuthorInputs) saved!!.authorContexts[instance.id]?.let {
+                        authorContexts[instance.id] = it
+                        if (it != ModifierAlgorithmContext.Empty) RigBuildProfile.count("modifier author context cache hits")
+                    }
+                    savedGenerated
+                } else run {
+                    io.github.psd2live.core.RigBuildProfile.count("modifier cache misses")
                 val capturedContext = RigBuildProfile.modifierStage("input", instance.type) { capture(instance) }
                 val authorContext = if (definition.upstreamInputs || definition.plugin is ReadingModifierAlgorithmPlugin) {
                     val providers = definition.providers(instance)
@@ -697,13 +725,15 @@ internal class RigModifierEvaluator(
                     raw.copy(authoring = raw.authoring.copy(vertexGroups = live + raw.authoring.vertexGroups.filterNot { (it.mesh to it.name) in keys }))
                 }
                 // Applied nodes already include the host customization.
-                val generated = normalizeResult(if (instance.id in stack.appliedNodes) visible else customizeGenerated(before, visible, instance))
+                val generatedResult = normalizeResult(if (instance.id in stack.appliedNodes) visible else customizeGenerated(before, visible, instance))
                 if (inputKey != null && cached == null) algorithmCache[instance.id] = ModifierInputCache.Entry(instance, inputKey, ModifierInputCache.Patch(before, raw))
                 checkpoint()
-                validateParameters(before, generated, instance, resolved)
+                validateParameters(before, generatedResult, instance, resolved)
                 declared.forEach { parameter ->
-                    val actual = generated.parameters.singleOrNull { it.id == parameter.id }
+                    val actual = generatedResult.parameters.singleOrNull { it.id == parameter.id }
                     require(actual != null && compatible(actual, resolved.getValue(parameter.id))) { "${instance.id} did not produce parameter ${parameter.id}" }
+                }
+                generatedResult
                 }
                 val overrides = stack.overrides[instance.id].orEmpty()
                 val overridden = if (overrides.isEmpty()) ModifierOverrideResult(generated) else
@@ -740,6 +770,7 @@ internal class RigModifierEvaluator(
                 entries += ModifierEvaluation(instance, ModifierStatus.ACTIVE, contributions = contributions,
                     ownedKeyforms = keyforms, overrideIssues = overridden.issues, algorithmWrites = algorithmWrites)
                 available += capability
+                generatedOutputs += generated
                 outputs += current
             } catch (failure: Exception) {
                 if (failure is java.util.concurrent.CancellationException || failure is InterruptedException ||
@@ -757,6 +788,7 @@ internal class RigModifierEvaluator(
                 entries += ModifierEvaluation(instance, ModifierStatus.FAILED,
                     error = failure.message?.takeIf { it.isNotBlank() } ?: failure.javaClass.simpleName,
                     errorDetails = failure.stackTraceToString())
+                generatedOutputs += null
                 outputs += current
             }
         }
@@ -764,7 +796,7 @@ internal class RigModifierEvaluator(
         require(pluginRevision == ModifierPluginStore.shared.revision.value) { "Algorithm plugins changed during evaluation; retry the edit" }
         cache?.snapshot = RigModifierEvaluationCache.Snapshot(context, authored, stack, entries, outputs, pluginRevision, algorithmCache, authorContexts, readCache,
             capabilities = available.mapNotNull { capability -> capability.id?.let { it to capability } }.toMap(),
-            simulationBakes = simulationBakes)
+            simulationBakes = simulationBakes, generatedOutputs = generatedOutputs)
         return RigModifierResult(current, entries)
     }
 

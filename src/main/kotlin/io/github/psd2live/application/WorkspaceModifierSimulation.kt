@@ -54,7 +54,11 @@ internal object WorkspaceModifierSimulation {
             draft?.pipeline = pipeline
             return document
         }
-        val next = prepare(document, stack, work, pipeline = pipeline, evaluated = evaluated)
+        val validatedPrefix = if (evaluated != null && document.source == evaluated.analysis.source &&
+            RigModifierPipeline.ordinaryConfig(document.config()) == RigModifierPipeline.ordinaryConfig(evaluated.config)) {
+            evaluated.config.rigEdits.modifierStack?.let(RigModifierStack::fromJson)?.let { old -> unchangedPrefix(old, stack) } ?: 0
+        } else 0
+        val next = prepare(document, stack, work, validatedPrefix = validatedPrefix, pipeline = pipeline, evaluated = evaluated)
         draft?.pipeline = pipeline
         return if (next == stack) document else document.copy(rigEdits = document.rigEdits.copy(modifierStack = next.toJson()))
     }
@@ -181,5 +185,29 @@ internal object WorkspaceModifierSimulation {
                 before.appliedNodes[a.id] == after.appliedNodes[b.id] &&
                 before.retryRevisions[a.id] == after.retryRevisions[b.id]
         }.size
+    }
+
+    /** True when every active unapplied simulation's upstream prefix and own configuration are unchanged. */
+    fun inputsUnchanged(before: WorkspaceDocument, after: WorkspaceDocument): Boolean {
+        val oldRaw = before.rigEdits.modifierStack ?: return true
+        val nextRaw = after.rigEdits.modifierStack ?: return true
+        if (before.copy(rigEdits = after.rigEdits) != after ||
+            before.rigEdits.copy(modifierStack = after.rigEdits.modifierStack) != after.rigEdits) return false
+        val old = RigModifierStack.fromJson(oldRaw)
+        val next = RigModifierStack.fromJson(nextRaw)
+        if (old.appliedCapabilities != next.appliedCapabilities) return false
+        val lastSim = next.instances.indexOfLast { it.enabled && it.type == "simulation" && it.id !in next.appliedNodes }
+        if (lastSim < 0) return true
+        val prefix = unchangedPrefix(old, next)
+        if (prefix > lastSim) return true
+        if (prefix == lastSim && lastSim < old.instances.size) {
+            val prevSim = old.instances[lastSim]
+            val currSim = next.instances[lastSim]
+            return prevSim == currSim &&
+                old.pendingWeightEdits[prevSim.id] == next.pendingWeightEdits[currSim.id] &&
+                old.appliedNodes[prevSim.id] == next.appliedNodes[currSim.id] &&
+                old.retryRevisions[prevSim.id] == next.retryRevisions[currSim.id]
+        }
+        return false
     }
 }
