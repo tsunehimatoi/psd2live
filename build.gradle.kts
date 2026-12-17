@@ -1112,12 +1112,61 @@ abstract class BuildHeadlessFatJar : DefaultTask() {
 		)
 		val services = LinkedHashMap<String, LinkedHashSet<String>>()
 		val written = HashSet<String>()
-		val allJars = listOf(appJar.get().asFile) + dependencyJars.files.sortedBy { it.name }
+		val appJarFile = appJar.get().asFile
+		val depJarFiles = dependencyJars.files.filter { it.isFile && it.name.endsWith(".jar") }.sortedBy { it.name }
+		val allJars = listOf(appJarFile) + depJarFiles
+
+		// Map dependency JARs by SHA-256 so every bundled algorithm-plugins/*/plugin.json payload
+		// (whose standalone thin JAR disappears once merged into a single fat JAR) is embedded once
+		// under algorithm-plugins/blobs/<sha256> and verified at build time.
+		val hex = java.util.HexFormat.of()
+		val jarsBySha256 = LinkedHashMap<String, File>(depJarFiles.size)
+		for (depJar in depJarFiles) {
+			val digest = hex.formatHex(MessageDigest.getInstance("SHA-256").digest(depJar.readBytes()))
+			jarsBySha256.putIfAbsent(digest, depJar)
+		}
+		val requiredPluginBlobs = LinkedHashMap<String, File>()
+		ZipFile(appJarFile).use { appZip ->
+			val indexEntry = appZip.getEntry("algorithm-plugins/index.txt")
+				?: throw GradleException("Missing algorithm-plugins/index.txt in ${appJarFile.name}")
+			val slugs = appZip.getInputStream(indexEntry).bufferedReader(Charsets.UTF_8).readLines()
+				.map { it.trim() }.filter { it.isNotEmpty() }
+			if (slugs.isEmpty()) {
+				throw GradleException("Empty algorithm-plugins/index.txt in ${appJarFile.name}")
+			}
+			val slurper = groovy.json.JsonSlurper()
+			for (slug in slugs) {
+				val manifestPath = "algorithm-plugins/$slug/plugin.json"
+				val manifestEntry = appZip.getEntry(manifestPath)
+					?: throw GradleException("Missing bundled plugin manifest $manifestPath in ${appJarFile.name}")
+				val manifestJson = appZip.getInputStream(manifestEntry).bufferedReader(Charsets.UTF_8).use { it.readText() }
+				val parsed = slurper.parseText(manifestJson) as? Map<*, *>
+					?: throw GradleException("Invalid JSON object in $manifestPath")
+				val files = (parsed["files"] as? Map<*, *>).orEmpty()
+				if (files.isEmpty()) {
+					throw GradleException("Bundled plugin manifest $manifestPath declares no files")
+				}
+				for ((rawName, rawDigest) in files) {
+					val relName = rawName.toString()
+					val expectedDigest = rawDigest.toString().lowercase()
+					val embeddedDirectly = appZip.getEntry("algorithm-plugins/$slug/$relName") != null ||
+						appZip.getEntry("algorithm-plugins/shared/$relName") != null
+					if (!embeddedDirectly) {
+						val sourceJar = jarsBySha256[expectedDigest]
+							?: throw GradleException(
+								"Bundled algorithm plugin '$slug' references '$relName' (sha256=$expectedDigest), " +
+									"which is absent from both app resources and headless dependencyJars"
+							)
+						requiredPluginBlobs[expectedDigest] = sourceJar
+					}
+				}
+			}
+		}
 
 		JarOutputStream(outFile.outputStream().buffered(), manifest).use { jos ->
 			for (jarFile in allJars) {
 				if (!jarFile.isFile || !jarFile.name.endsWith(".jar")) continue
-				val isApp = jarFile == appJar.get().asFile
+				val isApp = jarFile == appJarFile
 				val isZstd = jarFile.name.startsWith("zstd-jni-")
 				ZipFile(jarFile).use { zip ->
 					val entries = zip.entries()
@@ -1144,6 +1193,14 @@ abstract class BuildHeadlessFatJar : DefaultTask() {
 						jos.closeEntry()
 					}
 				}
+			}
+			for ((digest, blobJar) in requiredPluginBlobs.toSortedMap()) {
+				val blobEntryName = "algorithm-plugins/blobs/$digest"
+				if (!written.add(blobEntryName)) continue
+				val outEntry = JarEntry(blobEntryName).apply { time = 0L }
+				jos.putNextEntry(outEntry)
+				blobJar.inputStream().buffered().use { it.copyTo(jos) }
+				jos.closeEntry()
 			}
 			for ((serviceName, providers) in services.toSortedMap()) {
 				val outEntry = JarEntry(serviceName).apply { time = 0L }

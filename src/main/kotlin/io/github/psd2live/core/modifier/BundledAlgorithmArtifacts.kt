@@ -64,28 +64,53 @@ internal object BundledAlgorithmArtifacts {
         return Files.newInputStream(matched)
     }
 
-    data class Artifact(val resource: String, val bytes: ByteArray, val manifest: ModifierPluginManifest) {
+    data class Artifact(
+        val resource: String,
+        val bytes: ByteArray,
+        val manifest: ModifierPluginManifest,
+        private val resourceOpener: (String) -> InputStream? = BundledAlgorithmArtifacts::class.java::getResourceAsStream,
+        private val allowClasspathFallback: Boolean = true,
+    ) {
         val reference = ModifierPluginReference(manifest.id, manifest.version, ModifierPluginStore.hash(
             buildString {
                 append(ModifierPluginStore.hash(bytes))
                 manifest.files.toSortedMap().forEach { (path, hash) -> append('\n').append(path).append(':').append(hash) }
             }.encodeToByteArray()))
-        /** Opens one bundled package file from embedded resources or the matching runtime classpath JAR. */
-        fun open(name: String): InputStream? = javaClass.getResourceAsStream(resource + name)
-            ?: javaClass.getResourceAsStream("/algorithm-plugins/shared/$name")
-            ?: openFromClasspath(manifest.entrypointClass, manifest.files[name])
-    }
-    val artifacts: List<Artifact> by lazy {
-        val index = requireNotNull(javaClass.getResourceAsStream("/algorithm-plugins/index.txt")) {
-            "Missing bundled algorithm index"
-        }.bufferedReader(Charsets.UTF_8).use { it.readLines() }
-        require(index.isNotEmpty() && index.distinct() == index) { "Invalid bundled algorithm index" }
-        index.map { name ->
-            val resource = "/algorithm-plugins/$name/"
-            val bytes = requireNotNull(javaClass.getResourceAsStream(resource + "plugin.json")) { "Missing bundled algorithm: $name" }.use { it.readAllBytes() }
-            Artifact(resource, bytes, Json.decodeFromString(ModifierPluginManifest.serializer(), bytes.decodeToString()))
+
+        internal fun openDirect(name: String): InputStream? = resourceOpener(resource + name)
+
+        /** Opens one bundled package file from embedded resources, content-addressed fat-JAR blobs, or the matching runtime classpath JAR. */
+        fun open(name: String): InputStream? {
+            val expectedDigest = manifest.files[name]?.lowercase()
+            return resourceOpener(resource + name)
+                ?: resourceOpener("/algorithm-plugins/shared/$name")
+                ?: expectedDigest?.let { resourceOpener("/algorithm-plugins/blobs/$it") }
+                ?: if (allowClasspathFallback) openFromClasspath(manifest.entrypointClass, expectedDigest) else null
         }
     }
+
+    internal fun loadArtifacts(
+        resourceOpener: (String) -> InputStream? = BundledAlgorithmArtifacts::class.java::getResourceAsStream,
+        allowClasspathFallback: Boolean = true,
+    ): List<Artifact> {
+        val index = requireNotNull(resourceOpener("/algorithm-plugins/index.txt")) {
+            "Missing bundled algorithm index"
+        }.bufferedReader(Charsets.UTF_8).use { it.readLines() }.filter { it.isNotBlank() }
+        require(index.isNotEmpty() && index.distinct() == index) { "Invalid bundled algorithm index" }
+        return index.map { name ->
+            val resource = "/algorithm-plugins/$name/"
+            val bytes = requireNotNull(resourceOpener(resource + "plugin.json")) { "Missing bundled algorithm: $name" }.use { it.readAllBytes() }
+            Artifact(
+                resource = resource,
+                bytes = bytes,
+                manifest = Json.decodeFromString(ModifierPluginManifest.serializer(), bytes.decodeToString()),
+                resourceOpener = resourceOpener,
+                allowClasspathFallback = allowClasspathFallback,
+            )
+        }
+    }
+
+    val artifacts: List<Artifact> by lazy { loadArtifacts() }
     fun find(type: String, version: Int): Artifact? = artifacts.singleOrNull { artifact ->
         artifact.manifest.algorithms.any { it.version == version && type in it.aliases }
     }
@@ -103,7 +128,7 @@ internal object BundledAlgorithmArtifacts {
                     for ((name, digest) in artifact.manifest.files) {
                         val path = ModifierPluginStore.inside(staging, name)
                         Files.createDirectories(path.parent)
-                        val local = javaClass.getResourceAsStream(artifact.resource + name)
+                        val local = artifact.openDirect(name)
                         if (local != null) {
                             local.use { Files.copy(it, path) }
                         } else {
