@@ -144,11 +144,12 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
     var page by remember { mutableIntStateOf(0) }
     var editOrder by rememberSaveable { mutableStateOf(false) }
     var updatingCodeFor by remember { mutableStateOf<RigModifierInstance?>(null) }
-    var applyingTargetId by remember { mutableStateOf<String?>(null) }
+    var applyingRequest by remember { mutableStateOf<ModifierApplyRequest?>(null) }
     val selected = remember(stack, selectedId) {
         stack.instances.firstOrNull { it.id == selectedId } ?: stack.instances.firstOrNull()
     }
     val enabled = !state.isBusy && !state.workspaceEditBusy && !state.editorDraftBusy
+    val canApplyAll = enabled && stack.instances.isNotEmpty()
     var listRatio by rememberSaveable { mutableFloatStateOf(0.38f) }
     val density = LocalDensity.current
     fun executeApply(targetId: String, scope: String) {
@@ -157,20 +158,24 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
             put("scope", scope)
         })
     }
-    fun requestApply(targetId: String) {
+    fun requestApply(targetId: String, all: Boolean = false) {
         val index = stack.instances.indexOfFirst { it.id == targetId }
         if (index < 0) return
         val plan = runCatching { ModifierApplyPlan.prepare(stack, targetId, reports, scope = "prefix") }.getOrNull()
-        val canDirectApply = index == 0 &&
+        val canDirectApply = !all && index == 0 &&
             plan != null &&
             plan.getValue("can_apply").jsonPrimitive.boolean &&
             plan.getValue("fixed_conflicts").jsonPrimitive.int == 0 &&
             plan.getValue("disabled").jsonArray.isEmpty()
-        if (canDirectApply) executeApply(targetId, "prefix") else applyingTargetId = targetId
+        if (canDirectApply) executeApply(targetId, "prefix") else applyingRequest = ModifierApplyRequest(targetId, all)
+    }
+    fun requestApplyAll() {
+        val last = stack.instances.lastOrNull() ?: return
+        requestApply(last.id, all = true)
     }
     Column(Modifier.fillMaxSize()) {
-        val labels = listOf(tr("modifier.add"), tr("modifier.switch"))
-        PanelToolbar(labels = labels, iconCount = 2) { labelsShown ->
+        val labels = listOf(tr("modifier.add"), tr("modifier.switch"), tr("modifier.apply.all"))
+        PanelToolbar(labels = labels, iconCount = 3) { labelsShown ->
             Box {
                 PanelToolButton(labels[0], labelsShown > 0, { vm.openModifierAddition() }, enabled, labels[0]) { IconAdd() }
                 if (vm.modifierAddition?.group == null && vm.modifierAddition != null) ModifierAdditionMenu(state, vm)
@@ -178,6 +183,15 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
             Box {
                 PanelToolButton(labels[1], labelsShown > 1, { vm.openModifierAddition(group = true) }, enabled, labels[1]) { IconFolder() }
                 if (vm.modifierAddition?.group != null) ModifierAdditionMenu(state, vm)
+            }
+            PanelToolButton(
+                label = labels[2],
+                showLabel = labelsShown > 2,
+                onClick = { requestApplyAll() },
+                enabled = canApplyAll,
+                tooltip = tr("modifier.apply.all.tooltip"),
+            ) {
+                IconCheck(tint = if (canApplyAll) colors.textPrimary else colors.textDisabled)
             }
             if (upgrades.isNotEmpty()) {
                 Spacer(Modifier.weight(1f))
@@ -226,57 +240,8 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                     val report = reports[selected.id]
                     val status = report?.get("status")?.jsonPrimitive?.content ?: "loading"
                     val isAppliedNode = selected.id in stack.appliedNodes
-                    val selectedName = selected.config["name"]?.jsonPrimitive?.contentOrNull ?: modifierName(selected.type)
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(28.dp)
-                            .background(colors.panelElevated)
-                            .padding(horizontal = Spacing.Margin),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(Spacing.Gap),
-                    ) {
-                        Text(
-                            text = if (isAppliedNode) tr("modifier.applied.name", selectedName) else selectedName,
-                            style = LocalToolTypography.current.body.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (status != "active") {
-                            ModifierStatusBadge(status)
-                        }
-                        val applyLabel = tr(if (isAppliedNode) "modifier.apply.mergeToBase" else "modifier.apply.action")
-                        val applyTooltip = tr(if (isAppliedNode) "modifier.apply.mergeToBase.tooltip" else "modifier.apply.tooltip")
-                        TooltipArea(
-                            tooltip = {
-                                Surface(
-                                    color = colors.panelElevated,
-                                    shape = RoundedCornerShape(Corners.Control),
-                                    border = BorderStroke(1.dp, colors.border),
-                                    elevation = 4.dp,
-                                ) {
-                                    Text(
-                                        text = applyTooltip,
-                                        style = LocalToolTypography.current.caption,
-                                        color = colors.textPrimary,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-                                    )
-                                }
-                            },
-                            delayMillis = Motion.TooltipDelay,
-                        ) {
-                            CompactButton(
-                                text = applyLabel,
-                                onClick = { requestApply(selected.id) },
-                                enabled = enabled && (isAppliedNode || selected.enabled),
-                                height = 20.dp,
-                            )
-                        }
-                    }
-                    Divider(color = colors.divider, thickness = 1.dp)
+                    val applyLabel = tr(if (isAppliedNode) "modifier.apply.mergeToBase" else "modifier.apply.action")
+                    val applyTooltip = tr(if (isAppliedNode) "modifier.apply.mergeToBase.tooltip" else "modifier.apply.tooltip")
 
                     Row(
                         modifier = Modifier.fillMaxWidth().background(colors.panelElevated),
@@ -293,12 +258,43 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                             { page = it },
                             modifier = Modifier.weight(1f),
                         )
-                        if (page != 1) {
-                            Row(Modifier.padding(end = Spacing.Gap), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                PanelExpandCollapseButtons(
-                                    onExpandAll = { foldController.expandAll() },
-                                    onCollapseAll = { foldController.collapseAll() },
+                        Row(
+                            modifier = Modifier.padding(start = Spacing.Gap, end = Spacing.Gap),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(Spacing.Gap),
+                        ) {
+                            TooltipArea(
+                                tooltip = {
+                                    Surface(
+                                        color = colors.panelElevated,
+                                        shape = RoundedCornerShape(Corners.Control),
+                                        border = BorderStroke(1.dp, colors.border),
+                                        elevation = 4.dp,
+                                    ) {
+                                        Text(
+                                            text = applyTooltip,
+                                            style = LocalToolTypography.current.caption,
+                                            color = colors.textPrimary,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                                        )
+                                    }
+                                },
+                                delayMillis = Motion.TooltipDelay,
+                            ) {
+                                CompactButton(
+                                    text = applyLabel,
+                                    onClick = { requestApply(selected.id) },
+                                    enabled = enabled && (isAppliedNode || selected.enabled),
+                                    height = 22.dp,
                                 )
+                            }
+                            if (page != 1) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    PanelExpandCollapseButtons(
+                                        onExpandAll = { foldController.expandAll() },
+                                        onCollapseAll = { foldController.collapseAll() },
+                                    )
+                                }
                             }
                         }
                     }
@@ -429,31 +425,34 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
     updatingCodeFor?.let { target ->
         ModifierCodeUpdateDialog(target, stack, state, vm) { updatingCodeFor = null }
     }
-    applyingTargetId?.let { targetId ->
-        val target = stack.instances.firstOrNull { it.id == targetId }
+    applyingRequest?.let { req ->
+        val target = stack.instances.firstOrNull { it.id == req.targetId }
         if (target == null) {
-            applyingTargetId = null
+            applyingRequest = null
         } else {
             ModifierApplyDialog(
                 target = target,
                 stack = stack,
                 reports = reports,
                 enabled = enabled,
+                applyAll = req.all,
                 onInspectBlocker = { blockedId ->
-                    applyingTargetId = null
+                    applyingRequest = null
                     selectedId = blockedId
                     page = 0
                 },
                 onApply = { scope ->
-                    applyingTargetId = null
+                    applyingRequest = null
                     executeApply(target.id, scope)
                 },
-                onDismiss = { applyingTargetId = null },
+                onDismiss = { applyingRequest = null },
             )
         }
     }
 }
 }
+
+private data class ModifierApplyRequest(val targetId: String, val all: Boolean = false)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -462,6 +461,7 @@ private fun ModifierApplyDialog(
     stack: RigModifierStack,
     reports: Map<String, JsonObject>,
     enabled: Boolean,
+    applyAll: Boolean = false,
     onInspectBlocker: (String) -> Unit,
     onApply: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -477,7 +477,7 @@ private fun ModifierApplyDialog(
     val prefixPlan = remember(stack, target.id, reports) {
         runCatching { ModifierApplyPlan.prepare(stack, target.id, reports, scope = "prefix") }.getOrNull()
     }
-    val canOfferFreezeOnly = index > 0 && target.id !in stack.appliedNodes && target.enabled
+    val canOfferFreezeOnly = !applyAll && index > 0 && target.id !in stack.appliedNodes && target.enabled
     val selectedPlan = remember(stack, target.id, reports, canOfferFreezeOnly) {
         if (!canOfferFreezeOnly) null
         else runCatching { ModifierApplyPlan.prepare(stack, target.id, reports, scope = "selected") }.getOrNull()
@@ -499,8 +499,8 @@ private fun ModifierApplyDialog(
     Dialog(onDismissRequest = onDismiss) {
         ModalPanel(
             modifier = Modifier.width(420.dp),
-            title = tr("modifier.apply.dialog.title"),
-            subtitle = targetName,
+            title = tr(if (applyAll) "modifier.apply.all" else "modifier.apply.dialog.title"),
+            subtitle = if (applyAll) null else targetName,
             onDismiss = onDismiss,
             tone = if (!canApplyPrefix) ModalTone.WARNING else ModalTone.NONE,
             onConfirm = if (enabled && canApplyPrefix) {
@@ -548,8 +548,11 @@ private fun ModifierApplyDialog(
             },
         ) {
             Text(
-                text = if (index > 0) tr("modifier.apply.dialog.descPrefix", targetName, index)
-                else tr("modifier.apply.dialog.descSingle", targetName),
+                text = when {
+                    applyAll -> tr("modifier.apply.dialog.descAll", stack.instances.size)
+                    index > 0 -> tr("modifier.apply.dialog.descPrefix", targetName, index)
+                    else -> tr("modifier.apply.dialog.descSingle", targetName)
+                },
                 style = typography.caption,
                 color = colors.textPrimary,
             )
