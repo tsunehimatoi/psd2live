@@ -252,7 +252,13 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                                 val top = parent.localPositionOf(row, Offset.Zero).y
                                 val bottom = top + row.size.height
                                 val prev = bounds[node.id]
-                                if (prev == null || kotlin.math.abs(prev.top - top) > 0.05f || kotlin.math.abs(prev.bottom - bottom) > 0.05f) {
+                                if (prev == null ||
+                                    kotlin.math.abs(prev.top - top) > 0.05f ||
+                                    kotlin.math.abs(prev.bottom - bottom) > 0.05f ||
+                                    prev.name != layout.name ||
+                                    prev.parentGroupId != layout.parentGroupId ||
+                                    prev.descendantGroupIds != layout.descendantGroupIds
+                                ) {
                                     bounds[node.id] = layout.copy(top = top, bottom = bottom)
                                 }
                             }

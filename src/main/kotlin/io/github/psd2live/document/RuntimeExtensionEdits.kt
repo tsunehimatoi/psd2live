@@ -73,6 +73,7 @@ data class RigCollider(
 ) {
 	init {
 		require(id.isNotBlank()) { "Collider id must not be blank" }
+		require('#' !in id) { "Standalone collider id must not contain '#'" }
 		require(deformerId == null || deformerId.isNotBlank()) { "Collider deformerId must not be blank" }
 		require(meshId == null || meshId.isNotBlank()) { "Collider meshId must not be blank" }
 		require(deformerId == null || meshId == null) { "Collider cannot bind to both deformerId and meshId" }

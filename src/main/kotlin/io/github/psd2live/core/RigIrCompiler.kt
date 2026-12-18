@@ -48,8 +48,8 @@ internal object RigIrCompiler {
             val roles = orderedParameterRoles(authoredRoles(rig, config, parameterIds(rig)) + output.parameterRoles)
             val evaluated = RigIrMapper.toIr(rig.puppet, physics = output.physics, clips = output.clips, parameterRoles = roles)
                 .copy(restPose = output.restPose)
-            val assembled = assemble(analysis, atlas, rig, config, evaluated, authoredMeshOnly(config), tileArt, simulations = false)
-            return if (simulations) assembled.copy(advanced = modifierSimulations(rig, config, output, assembled.advanced)) else assembled
+            val assembled = assemble(analysis, atlas, rig, config, evaluated, authoredMeshOnly(config), tileArt, simulations = false, applyExtensions = !simulations)
+            return if (simulations) assembled.copy(advanced = modifierSimulations(rig, config, output, assembled, assembled.advanced)) else assembled
         }
         val physicsGroups = PhysicsCatalog.active(analysis, config, rig.puppet.parameters.mapTo(linkedSetOf()) { it.id.raw }, rig.puppet)
         val puppet = io.github.psd2live.core.interior.InteriorLifecycle.exportModel(rig.puppet, config.rigEdits, physicsGroups)
@@ -116,8 +116,13 @@ internal object RigIrCompiler {
 
     private fun assemble(analysis: PipelineAnalysis, atlas: PackedAtlas, rig: BuiltRig, config: PipelineConfig,
                          base: RigIR, meshOnly: Boolean, tileArt: Boolean, simulations: Boolean,
-                         includeExpressions: Boolean = true): RigIR {
+                         includeExpressions: Boolean = true, applyExtensions: Boolean = true): RigIR {
         val puppet = rig.puppet
+        val baseAdvanced = advanced(rig, config, base, simulations).copy(
+            expressions = if (meshOnly || !includeExpressions) emptyList() else RuntimeExtras.expressions(config.rigEdits, parameterIds(rig)),
+            hitAreas = RuntimeExtras.hitAreas(puppet, analysis, rig.layerIdByDrawableId),
+            pose = if (meshOnly) null else RuntimeExtras.pose(config.rigEdits, puppet.parts.mapTo(HashSet()) { it.id.raw }),
+        )
         return base.copy(
             textures = base.textures.copy(
                 pages = atlas.pages.parallelStream().map { TexturePage(it.image.width, it.image.height, Bytes.wrap(it.png)) }.toList(),
@@ -126,16 +131,7 @@ internal object RigIrCompiler {
                     TileArt(tile.raw, raster.width, raster.height, Bytes.wrap(raster.rgba))
                 } else if (config.rigEdits.modifierStack != null) rig.modifierRasterAssets else emptyList(),
             ),
-            advanced = applyRuntimeExtensions(
-                base = base,
-                config = config,
-                meshOnly = meshOnly,
-                advanced = advanced(rig, config, base, simulations).copy(
-                    expressions = if (meshOnly || !includeExpressions) emptyList() else RuntimeExtras.expressions(config.rigEdits, parameterIds(rig)),
-                    hitAreas = RuntimeExtras.hitAreas(puppet, analysis, rig.layerIdByDrawableId),
-                    pose = if (meshOnly) null else RuntimeExtras.pose(config.rigEdits, puppet.parts.mapTo(HashSet()) { it.id.raw }),
-                ),
-            ),
+            advanced = if (applyExtensions) applyRuntimeExtensions(base = base, config = config, meshOnly = meshOnly, advanced = baseAdvanced) else baseAdvanced,
             hitAreas = RigHitAreas.toIr(config.rigEdits.hitAreas),
         )
     }
@@ -238,7 +234,7 @@ internal object RigIrCompiler {
         )
     }
 
-    private fun modifierSimulations(rig: BuiltRig, config: PipelineConfig, output: RigIR, advanced: AdvancedIR): AdvancedIR {
+    private fun modifierSimulations(rig: BuiltRig, config: PipelineConfig, output: RigIR, assembled: RigIR, advanced: AdvancedIR): AdvancedIR {
         val stack = RigModifierStack.fromJson(requireNotNull(config.rigEdits.modifierStack))
         val active = rig.modifierReport?.get("entries")?.jsonArray.orEmpty().map { it.jsonObject }
             .filter { it.getValue("status").jsonPrimitive.content == "active" }
@@ -270,7 +266,7 @@ internal object RigIrCompiler {
             colliders = exported.flatMap { it.second },
             wallColliders = exported.flatMap { it.third },
         )
-        return applyRuntimeExtensions(output, config, authoredMeshOnly(config), withSims, simAliases)
+        return applyRuntimeExtensions(assembled, config, authoredMeshOnly(config), withSims, simAliases)
     }
 
 	/**

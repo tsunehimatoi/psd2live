@@ -568,7 +568,8 @@ internal class RigModifierEvaluator(
                 val savedGenerated = if (index == reuse && saved != null && index < saved.stack.instances.size) {
                     val prevInstance = saved.stack.instances[index]
                     saved.generatedOutputs.getOrNull(index)?.takeIf {
-                        prevInstance == instance &&
+                        saved.entries.getOrNull(index)?.status == ModifierStatus.ACTIVE &&
+                            prevInstance == instance &&
                             saved.stack.pendingWeightEdits[prevInstance.id] == stack.pendingWeightEdits[instance.id] &&
                             saved.stack.appliedNodes[prevInstance.id] == stack.appliedNodes[instance.id] &&
                             saved.stack.retryRevisions[prevInstance.id] == stack.retryRevisions[instance.id] &&

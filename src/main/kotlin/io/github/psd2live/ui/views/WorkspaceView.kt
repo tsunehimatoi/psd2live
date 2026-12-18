@@ -1638,17 +1638,20 @@ private fun HierarchyTreeList(
 								val firstIdx = listState.firstVisibleItemIndex
 								val firstOff = listState.firstVisibleItemScrollOffset
 								gutterRowMidYByDrawableId.clear()
-								gutterRowMidYByDrawableId.putAll(rowMidYByDrawableId)
-								val anchor = listState.layoutInfo.visibleItemsInfo.firstOrNull {
+								val visibleItems = listState.layoutInfo.visibleItemsInfo
+								val firstVisible = visibleItems.firstOrNull()?.index ?: Int.MAX_VALUE
+								val lastVisible = visibleItems.lastOrNull()?.index ?: Int.MIN_VALUE
+								val anchor = visibleItems.firstOrNull {
 									it.index >= flatRowsStartIdx && it.index < flatRowsEndIdx
 								}
-								if (anchor != null) {
-									val anchorCenterY = topPadPx + anchor.offset + rowHeightPx * 0.5f
-									for ((drawableId, flatIdx) in flatHierarchy.drawableFlatIndexById) {
-										if (!gutterRowMidYByDrawableId.containsKey(drawableId)) {
-											val lazyIdx = flatRowsStartIdx + flatIdx
-											gutterRowMidYByDrawableId[drawableId] = anchorCenterY + (lazyIdx - anchor.index) * rowHeightPx
-										}
+								val anchorCenterY = if (anchor != null) topPadPx + anchor.offset + rowHeightPx * 0.5f else 0f
+								for ((drawableId, flatIdx) in flatHierarchy.drawableFlatIndexById) {
+									val lazyIdx = flatRowsStartIdx + flatIdx
+									val measured = if (lazyIdx in firstVisible..lastVisible) rowMidYByDrawableId[drawableId] else null
+									if (measured != null) {
+										gutterRowMidYByDrawableId[drawableId] = measured
+									} else if (anchor != null) {
+										gutterRowMidYByDrawableId[drawableId] = anchorCenterY + (lazyIdx - anchor.index) * rowHeightPx
 									}
 								}
 								(firstIdx * 4099 + firstOff) xor flatHierarchy.layoutStamp

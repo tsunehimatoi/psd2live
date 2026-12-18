@@ -13,7 +13,7 @@ import io.github.psd2live.document.RigParameterEdit
 import io.github.psd2live.format.model.*
 import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.project.SyntheticProject
-import io.github.psd2live.project.WorkspaceSettingsCodec
+import io.github.psd2live.document.WorkspaceSettingsCodec
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
@@ -79,7 +79,11 @@ class ModifierDeformConflictTest {
         val geomWriter = RigModifierDefinition("geom", 1, composableKinds = setOf("mesh"),
             plugin = ModifierAlgorithmPlugin { rig, _, _ ->
                 rig.copy(meshes = rig.meshes.map { m ->
-                    if (m.id != "mesh") m else m.copy(geometry = m.geometry!!.copy(positions = Floats.values(0.5f, 0f, 1.5f, 0f, 0.5f, 1f)))
+                    if (m.id != "mesh") m else {
+                        val src = m.geometry!!.positions
+                        val pts = FloatArray(src.size) { i -> src[i] + if (i % 2 == 0) 0.5f else 0f }
+                        m.copy(geometry = m.geometry!!.copy(positions = Floats.values(*pts)))
+                    }
                 })
             })
         val opacityWriter = RigModifierDefinition("fade", 1, composableKinds = setOf("mesh"),

@@ -110,12 +110,32 @@ internal object WorkspaceRuntimeExtensionEdits {
             GRAPH_PUT -> edits.copy(logicGraph = putLogicGraph(edits.logicGraph, request).takeUnless { it.isEmpty })
             GRAPH_MACHINE_PUT -> edits.copy(logicGraph = putLogicMachine(edits.logicGraph, request).takeUnless { it.isEmpty })
             GRAPH_MACHINE_DELETE -> {
-                val id = request.getValue("id").jsonPrimitive.content
+                val id = request.getValue("id").jsonPrimitive.content.trim()
                 val current = edits.logicGraph
                 RigRefusal.found(current != null && current.machines.any { it.id == id }, "state_machine:$id") {
                     "State machine not found: $id"
                 }
-                val updated = current!!.copy(machines = current.machines.filterNot { it.id == id })
+                val remaining = current!!.machines.filterNot { it.id == id }
+                val targetPattern = Regex("""\bstate\.${Regex.escape(id)}\s*=""")
+                val cleanedScript = current.script.lines().filterNot { line ->
+                    val trimmed = line.trim()
+                    trimmed.startsWith("if") && targetPattern.containsMatchIn(trimmed)
+                }.filter { it.isNotBlank() }.joinToString("\n")
+                val compiled = LogicGraphScript.compile(cleanedScript, toIrMachines(remaining))
+                require(compiled.errors.isEmpty()) {
+                    "Cannot delete state machine '$id' while script still references it: ${compiled.errors.joinToString("; ")}"
+                }
+                val lifted = if (cleanedScript.isBlank()) {
+                    LogicGraphDocument(emptyList(), emptyList(), remaining)
+                } else {
+                    LogicGraphModel.fromIr(compiled.graph, remaining, current.nodes)
+                }
+                val updated = RigLogicGraphEdit(
+                    script = cleanedScript,
+                    machines = remaining,
+                    nodes = if (cleanedScript != current.script) lifted.nodes else current.nodes,
+                    links = if (cleanedScript != current.script) lifted.links else current.links,
+                )
                 edits.copy(logicGraph = updated.takeUnless { it.isEmpty })
             }
             GRAPH_CLEAR -> edits.copy(logicGraph = null)
@@ -281,12 +301,13 @@ internal object WorkspaceRuntimeExtensionEdits {
         )
     }
 
-    private fun parseLogicLink(obj: JsonObject): RigLogicLink = RigLogicLink(
-        fromNode = (obj["from_node"] ?: obj["fromNode"])!!.jsonPrimitive.content.trim(),
-        fromSocket = (obj["from_socket"] ?: obj["fromSocket"])!!.jsonPrimitive.content.trim(),
-        toNode = (obj["to_node"] ?: obj["toNode"])!!.jsonPrimitive.content.trim(),
-        toSocket = (obj["to_socket"] ?: obj["toSocket"])!!.jsonPrimitive.content.trim(),
-    )
+    private fun parseLogicLink(obj: JsonObject): RigLogicLink {
+        val fromNode = requireNotNull(obj["from_node"] ?: obj["fromNode"]) { "Logic link requires 'from_node'" }.jsonPrimitive.content.trim()
+        val fromSocket = requireNotNull(obj["from_socket"] ?: obj["fromSocket"]) { "Logic link requires 'from_socket'" }.jsonPrimitive.content.trim()
+        val toNode = requireNotNull(obj["to_node"] ?: obj["toNode"]) { "Logic link requires 'to_node'" }.jsonPrimitive.content.trim()
+        val toSocket = requireNotNull(obj["to_socket"] ?: obj["toSocket"]) { "Logic link requires 'to_socket'" }.jsonPrimitive.content.trim()
+        return RigLogicLink(fromNode = fromNode, fromSocket = fromSocket, toNode = toNode, toSocket = toSocket)
+    }
 
     private fun toIrMachines(machines: List<RigLogicMachine>): List<StateMachineIR> = machines.map { sm ->
         StateMachineIR(
@@ -403,16 +424,14 @@ internal object WorkspaceRuntimeExtensionEdits {
         }
         var script = current.script
         if (transitions != null) {
-            val smIdx = nextMachines.indexOfFirst { it.id == machine.id }
-            val stateIdxMap = machine.states.withIndex().associate { it.value.id to it.index }
             // Strip previous `state.<machine.id> =` transition lines before appending the updated set.
-            val targetToken = "state.${machine.id}"
+            val targetPattern = Regex("""\bstate\.${Regex.escape(machine.id)}\s*=""")
             val keptLines = script.lines().filterNot { line ->
                 val trimmed = line.trim()
-                trimmed.startsWith("if") && trimmed.contains(targetToken)
+                trimmed.startsWith("if") && targetPattern.containsMatchIn(trimmed)
             }.filter { it.isNotBlank() }
             val trLines = transitions.map { (from, to, cond) ->
-                val fullCond = if (from == null) cond else "(state_is($smIdx, ${stateIdxMap.getValue(from)}) && ($cond))"
+                val fullCond = if (from == null) cond else "(state_is(\"${machine.id}\", \"$from\") && ($cond))"
                 "if ($fullCond) { state.${machine.id} = \"$to\"; }"
             }
             script = (keptLines + trLines).joinToString("\n")
@@ -470,17 +489,16 @@ internal object WorkspaceRuntimeExtensionEdits {
 
         var meshId: String? = existing?.meshId
         var deformerId: String? = existing?.deformerId
-        when {
-            unbind -> {
-                meshId = null
-                deformerId = null
-            }
-            hasMesh -> {
+        if (unbind) {
+            meshId = null
+            deformerId = null
+        } else {
+            if (hasMesh) {
                 val raw = request["mesh"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.contentOrNull
                 meshId = raw?.let(::stripMeshPrefix)
                 if (meshId != null) deformerId = null
             }
-            hasDeformer -> {
+            if (hasDeformer) {
                 val raw = request["deformer"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.contentOrNull
                 deformerId = raw?.let(::stripDeformerPrefix)
                 if (deformerId != null) meshId = null
@@ -512,7 +530,11 @@ internal object WorkspaceRuntimeExtensionEdits {
             ?: existing?.radiusA
             ?: throw IllegalArgumentException("A new collider requires 'radius_a' (or 'radius')")
         val radiusB = request["radius_b"]?.jsonPrimitive?.floatOrNull
-            ?: (if (("radius_a" in request || "radius" in request) && existing == null) radiusA else existing?.radiusB ?: radiusA)
+            ?: when {
+                "radius" in request && "radius_a" !in request -> radiusA
+                ("radius_a" in request || "radius" in request) && existing == null -> radiusA
+                else -> existing?.radiusB ?: radiusA
+            }
 
         val defaultCapsule = (meshId != null && vertexA != vertexB) || ax != bx || ay != by || radiusA != radiusB
         val capsule = request["capsule"]?.jsonPrimitive?.booleanOrNull ?: existing?.capsule ?: defaultCapsule
@@ -1269,23 +1291,23 @@ internal fun registerRuntimeExtensionOperations(
             ).compact()
             val changed = when (operation) {
                 WorkspaceRuntimeExtensionEdits.SURFACE_PUT, WorkspaceRuntimeExtensionEdits.SURFACE_DELETE ->
-                    listOfNotNull(business["id"]?.jsonPrimitive?.contentOrNull, business["new_id"]?.jsonPrimitive?.contentOrNull)
+                    listOfNotNull(business["id"]?.jsonPrimitive?.contentOrNull?.trim(), business["new_id"]?.jsonPrimitive?.contentOrNull?.trim())
                         .distinct().map { "surface:$it" }
                 WorkspaceRuntimeExtensionEdits.TOUCH_PUT, WorkspaceRuntimeExtensionEdits.TOUCH_DELETE -> {
                     val targets = LinkedHashSet<String>()
-                    business["mesh"]?.jsonPrimitive?.contentOrNull?.let { targets += "mesh:${it.removePrefix("mesh:")}" }
-                    business["meshes"]?.jsonArray?.forEach { targets += "mesh:${it.jsonPrimitive.content.removePrefix("mesh:")}" }
-                    business["policies"]?.jsonObject?.keys?.forEach { targets += "mesh:${it.removePrefix("mesh:")}" }
+                    business["mesh"]?.jsonPrimitive?.contentOrNull?.trim()?.let { targets += "mesh:${it.removePrefix("mesh:")}" }
+                    business["meshes"]?.jsonArray?.forEach { targets += "mesh:${it.jsonPrimitive.content.trim().removePrefix("mesh:")}" }
+                    business["policies"]?.jsonObject?.keys?.forEach { targets += "mesh:${it.trim().removePrefix("mesh:")}" }
                     if (targets.isEmpty()) listOf("touch_policy:*") else targets.toList()
                 }
                 WorkspaceRuntimeExtensionEdits.GRAPH_PUT, WorkspaceRuntimeExtensionEdits.GRAPH_CLEAR -> listOf("logic_graph")
                 WorkspaceRuntimeExtensionEdits.GRAPH_MACHINE_PUT, WorkspaceRuntimeExtensionEdits.GRAPH_MACHINE_DELETE ->
-                    listOf("state_machine:${business.getValue("id").jsonPrimitive.content}")
+                    listOf("state_machine:${business.getValue("id").jsonPrimitive.content.trim()}")
                 WorkspaceRuntimeExtensionEdits.COLLIDER_PUT, WorkspaceRuntimeExtensionEdits.COLLIDER_DELETE ->
-                    listOfNotNull(business["id"]?.jsonPrimitive?.contentOrNull, business["new_id"]?.jsonPrimitive?.contentOrNull)
+                    listOfNotNull(business["id"]?.jsonPrimitive?.contentOrNull?.trim(), business["new_id"]?.jsonPrimitive?.contentOrNull?.trim())
                         .distinct().map { "collider:$it" }
                 WorkspaceRuntimeExtensionEdits.COLLIDER_MESH_PUT, WorkspaceRuntimeExtensionEdits.COLLIDER_MESH_DELETE ->
-                    listOf("mesh_collider:${business.getValue("mesh").jsonPrimitive.content.removePrefix("mesh:")}")
+                    listOf("mesh_collider:${business.getValue("mesh").jsonPrimitive.content.trim().removePrefix("mesh:")}")
                 else -> emptyList()
             }
             WorkspaceOperationOutput(

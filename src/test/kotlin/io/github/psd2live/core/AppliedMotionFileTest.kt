@@ -62,6 +62,8 @@ class AppliedMotionFileTest {
         val oldOverlay = overlay.toString().replace("[${clip}]", "[$oldClip]")
             .replace(", motionSources={}", "").replace(", hitAreas=[]", "").replace(", interiorEffects=[]", "")
             .replace(", pose=null", "").replace(", modifierStack=null", "").replace(", expressions=null", "")
+            .replace(", touchPolicies={}", "").replace(", meshColliders=[]", "").replace(", colliders=[]", "")
+            .replace(", dynamicSurfaces=[]", "").replace(", logicGraph=null", "")
         val expected = "revision-" + WorkspaceRevisions.sha256(("|settings:{}|rig:$oldOverlay|canvas:1x1").encodeToByteArray())
         val document = WorkspaceDocument(WorkspaceSourceArt(1, 1, emptyList(), emptyList()),
             emptyMap(), emptySet(), emptyMap(), emptyMap(), overlay)

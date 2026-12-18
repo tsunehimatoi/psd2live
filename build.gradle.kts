@@ -6,6 +6,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.time.Duration
+import java.util.HexFormat
 import java.util.jar.Attributes
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
@@ -1119,7 +1120,7 @@ abstract class BuildHeadlessFatJar : DefaultTask() {
 		// Map dependency JARs by SHA-256 so every bundled algorithm-plugins/*/plugin.json payload
 		// (whose standalone thin JAR disappears once merged into a single fat JAR) is embedded once
 		// under algorithm-plugins/blobs/<sha256> and verified at build time.
-		val hex = java.util.HexFormat.of()
+		val hex = HexFormat.of()
 		val jarsBySha256 = LinkedHashMap<String, File>(depJarFiles.size)
 		for (depJar in depJarFiles) {
 			val digest = hex.formatHex(MessageDigest.getInstance("SHA-256").digest(depJar.readBytes()))

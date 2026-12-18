@@ -383,7 +383,11 @@ internal object ModifierHeadCacheCodec {
 			capabilities = decoded.capabilities,
 			generatedOutputs = decoded.stageOutputs.mapIndexed { idx, out ->
 				val instId = stack.instances.getOrNull(idx)?.id
-				out.takeIf { instId != null && stack.overrides[instId].isNullOrEmpty() }
+				out.takeIf {
+					instId != null &&
+						decoded.entries.getOrNull(idx)?.status == ModifierStatus.ACTIVE &&
+						stack.overrides[instId].isNullOrEmpty()
+				}
 			},
 		)
 

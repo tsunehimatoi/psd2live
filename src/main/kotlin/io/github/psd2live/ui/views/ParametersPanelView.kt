@@ -817,7 +817,13 @@ internal fun ParametersListView(
 											val top = topLeft.y
 											val bottom = top + coords.size.height
 											val prev = itemBoundsMap[key]
-											if (prev == null || abs(prev.top - top) > 0.05f || abs(prev.bottom - bottom) > 0.05f) {
+											if (prev == null ||
+												abs(prev.top - top) > 0.05f ||
+												abs(prev.bottom - bottom) > 0.05f ||
+												prev.name != layout.name ||
+												prev.parentGroupId != layout.parentGroupId ||
+												prev.descendantGroupIds != layout.descendantGroupIds
+											) {
 												itemBoundsMap[key] = layout.copy(top = top, bottom = bottom)
 											}
 										}

@@ -202,7 +202,11 @@ object LogicGraphScript {
 							expect(Kind.EQ, "'='")
 							val targetState = next().text
 							expect(Kind.SEMI, "';'")
-							addStateTransition(smId, targetState, cond)
+							if (smId.isBlank() || targetState.isBlank()) {
+								errors += "Line ${t.line}: state transition requires non-empty machine and target state names"
+							} else {
+								addStateTransition(smId, targetState, cond)
+							}
 						} else {
 							errors += "Line ${peek().line}: only state.<sm> = \"<state>\"; is supported inside if-blocks"
 							next()

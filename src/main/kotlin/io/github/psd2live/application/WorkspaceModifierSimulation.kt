@@ -189,8 +189,8 @@ internal object WorkspaceModifierSimulation {
 
     /** True when every active unapplied simulation's upstream prefix and own configuration are unchanged. */
     fun inputsUnchanged(before: WorkspaceDocument, after: WorkspaceDocument): Boolean {
-        val oldRaw = before.rigEdits.modifierStack ?: return true
         val nextRaw = after.rigEdits.modifierStack ?: return true
+        val oldRaw = before.rigEdits.modifierStack ?: return false
         if (before.copy(rigEdits = after.rigEdits) != after ||
             before.rigEdits.copy(modifierStack = after.rigEdits.modifierStack) != after.rigEdits) return false
         val old = RigModifierStack.fromJson(oldRaw)

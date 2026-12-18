@@ -87,10 +87,15 @@ internal object WorkspaceModifierEdits {
         }
         if (!allUnchanged) return
         val stage = runCatching { GeometryEditStages.stage(edits) }.getOrDefault("auto")
+        if (stage == "final" || stage == "auto") return
         val afterStageIndex = when {
             stage == "base" -> -1
-            stage.startsWith("modifier:") -> afterStack.instances.indexOfFirst { it.id == stage.removePrefix("modifier:") }
-            else -> -1
+            stage.startsWith("modifier:") -> {
+                val idx = afterStack.instances.indexOfFirst { it.id == stage.removePrefix("modifier:") }
+                if (idx < 0) return
+                idx
+            }
+            else -> return
         }
         val overwriter = after.modifierEvaluation?.entries.orEmpty()
             .drop((afterStageIndex + 1).coerceAtLeast(0))
