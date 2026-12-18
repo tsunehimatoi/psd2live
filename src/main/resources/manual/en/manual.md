@@ -161,6 +161,12 @@ PSD2Live mostly uses Live2D's common terms; a few are named differently in the i
 
 @@ shortcut | List of shortcut keys
 The table below lists every shortcut and your current binding. The default is Photoshop style; under **Settings → Shortcuts** the "Preset" can be switched to Blender style or Live2D Cubism style, and you can also rebind individual keys. The Cubism style adds the commonly used Cubism Editor keys to the Photoshop layout, so it feels closer when you come from Cubism.
+## Canvas focus, exit chain, and spring-loaded tools
+| Shortcut | Behavior |
+|---|---|
+| {kbd:Tab} | Toggle between **Object Focus** (whole-object transform) and **Element Focus** (in-place vertex/handle editing for keyforms) |
+| {key:CANCEL} | 5-stage safe exit: 1) cancel active drag/tool action → 2) clear vertex selection in Element Focus → 3) exit Element Focus to Object Focus → 4) return from Edit / Simulate / Skeleton / Paint to Deform mode → 5) clear object selection |
+| {key:TOOL_BRUSH} / {key:TOOL_LASSO_SELECT} / {key:TOOL_BRUSH_SELECT} | Spring-loaded tools: short tap switches permanently; hold activates temporarily and returns to the previous tool when released |
 ## Rebinding keys
 1. Press {key:OPEN_SETTINGS} to open Settings and choose **Shortcuts**.
 2. Click a key cell and press the new combination; scrolling the wheel over the cell or pressing a mouse button also records. {kbd:Esc} cancels recording.
@@ -334,6 +340,7 @@ The canvas is where you view and edit the model. PSD2Live has editing canvases a
 | Position | Contents |
 |---|---|
 | Upper left | The canvas mode menu and the mode bar (confirm, cancel and so on), with the toolbar of the current mode below (see [[canvas-modes]], [[toolbar]]) |
+| Top center | Clickable **Parent Breadcrumb** in Object Focus (click any ancestor to select that parent Warp or Rotation deformer in one click), or the **Element Focus** badge showing selected vertices and whether you are editing Keyform or Rest Topology |
 | Lower left | The tool options bar: the current tool's radius, strength and other values |
 | Lower right | The display bar: toggles for texture, mesh wireframe, deformers, rotation deformers, deform paths, skeleton, texture density, source pixels, reference images and so on; hover to expand |
 | Title bar | "View ▾": the canvas background (checkerboard / solid / transparent) and more, plus resetting this canvas's view options |
@@ -361,12 +368,16 @@ The canvas mode decides what you change on the canvas: shapes, meshes, skeleton 
 | Preview | Changes nothing; plays and checks | {key:MODE_PREVIEW} |
 Deform changes shape and Edit changes mesh structure; this is the pair most easily confused. Painting changes pixels, runs in its own session that can be undone independently, and is applied or discarded on the mode bar at the end.
 {tutorial=HIERARCHY}
-## Selecting in Object mode
-1. Choose **Object** in the mode menu, or press {key:TOOL_SELECT} to activate the click-select tool; switch to lasso {key:TOOL_LASSO_SELECT} or brush select {key:TOOL_BRUSH_SELECT} when needed.
-2. Click to select; {kbd:Shift} adds, {kbd:Alt} subtracts, {kbd:Ctrl} + click cycles the hierarchy level among overlapping hit objects, drag for a box selection, {key:SELECT_ALL} selects all.
-3. The selection stays in sync with the hierarchy tree; press {key:FRAME_VIEW} to bring the selected objects to the center of the view.
-4. After choosing a target, switch to the mode you need. With no target selected, the mode tells you to select one first.
-In other modes, hold {key:TEMPORARY_SELECT} to switch to selection temporarily and release to return. {key:TOGGLE_OBJECT_MODE} switches between Object mode and the mode last used (Deform by default). Multi-step operations such as placing or drawing a mesh-points line are finished with "Confirm" on the mode bar or {kbd:Enter}, and cancelled with {key:CANCEL}.
+## Object Focus vs. Element Focus
+Deform mode separates **what level you operate on** from the canvas mode itself:
+- **Object Focus (default)**: shows a solid transform box around the selected ArtMesh or deformer; dragging inside it always moves or transforms the whole object. Click any ancestor in the **Parent Breadcrumb** at the top of the canvas to select its parent Warp or Rotation deformer immediately.
+- **Element Focus**: double-click an ArtMesh or Warp (or press {kbd:Tab}) to edit its vertices, handles, or paths in-place for the current keyform — without switching to Edit mode (rest topology). Clicking empty canvas only clears the vertex selection; double-click empty canvas or press {kbd:Tab} / {key:CANCEL} to return to Object Focus.
+## Selecting and gestures on the canvas
+1. Single-click selects the hovered object (in Object Focus) or vertex/handle (in Element Focus); {kbd:Shift} + click or drag adds/toggles selection, drag on empty space box-selects, and {key:SELECT_ALL} selects all.
+2. For overlapping layers, {kbd:Alt} + click opens a floating **Pick Menu** in draw order (hover to preview outlines live, click to select); {kbd:Ctrl} + click penetrates directly to overlapping layers and steps through them on repeated clicks.
+3. The selection stays in sync with the hierarchy tree; press {key:FRAME_VIEW} to frame the selected objects.
+4. Press {key:CANCEL} repeatedly to step cleanly through the 5-stage safe exit chain: cancel active drag/tool → clear vertex selection → exit Element Focus → return to Deform mode → clear object selection.
+In other modes, hold {key:TEMPORARY_SELECT} to switch to selection temporarily and release to return. {key:TOOL_BRUSH}, {key:TOOL_LASSO_SELECT}, and {key:TOOL_BRUSH_SELECT} are spring-loaded: tap to switch permanently, or hold for temporary use and release to return. {key:TOGGLE_OBJECT_MODE} switches between Object mode and the mode last used (Deform by default). Multi-step operations such as placing or drawing a mesh-points line are finished with "Confirm" on the mode bar or {kbd:Enter}, and cancelled with {key:CANCEL}.
 {tutorial=SELECT_MODE}
 *> Simulate, Skeleton and Paint are modes Cubism does not have; their results are baked into parameters, keyforms and pendulums on export, or written straight into the textures.
 
@@ -1360,28 +1371,38 @@ A pose set up in Skeleton mode can also be saved by name in **Tool Details** and
 @@ motion-sync | Motion-sync
 @@ keyform | Key form editing
 @@ how-to-choose | How to make selections
-Choose the right thing before editing a shape: select the object to edit in Object mode, then select the points to move in Deform or Edit mode. The selection always stays in sync with the Hierarchy.
-*> PSD2Live uses the canvas mode to tell the two kinds of selection apart: Object mode selects only objects, while Deform / Edit mode selects points. Edit mode can edit several selected meshes at once.
-## Select objects (Object mode)
-- Click to select, Shift to add, Alt to subtract; Ctrl + click cycles among overlapping objects.
-- Drag to box-select; {key:SELECT_ALL} selects all, {key:CANCEL} deselects.
-- Selection in the Hierarchy stays in sync with the canvas; in the tree, Shift selects a range and Ctrl toggles. {key:FRAME_VIEW} brings the selection into view.
+Selection on the canvas uses two focus levels that stay independent of Rest topology editing: **Object Focus** selects and transforms whole objects, while **Element Focus** selects and edits vertices or handles in-place for the current keyform. The selection always stays in sync with the Hierarchy.
+*> In **Object Focus**, a solid bounding box frames the object and a clickable **Parent Breadcrumb** appears at the top of the canvas so you can jump straight to a parent Warp or Rotation deformer. In **Element Focus**, unselected vertices appear hollow, selected vertices appear solid, and clicking empty canvas only clears vertex selection without jumping to another object.
+## Mouse gestures
+| Gesture | Action |
+|---|---|
+| Single-click | Select the hovered object (Object Focus) or vertex/handle (Element Focus) |
+| Double-click on object | Enter **Element Focus** in-place for keyform editing (stays in Deform mode; does not switch to Edit rest-topology mode) |
+| Double-click empty space | Exit **Element Focus** back to **Object Focus** |
+| {kbd:Alt} + click | Open the overlapping layer **Pick Menu** (hover items for live outline preview, click to select) |
+| {kbd:Ctrl} + click | Penetrate bounding boxes/parents and step through overlapping layers on repeated clicks |
+| {kbd:Shift} + click / drag | Add to or toggle the current selection |
+| Drag on empty space | Box-select objects (Object Focus) or vertices (Element Focus) |
+- Selection in the Hierarchy stays in sync with the canvas; in the tree, {kbd:Shift} selects a range and {kbd:Ctrl} toggles. {key:FRAME_VIEW} brings the selection into view.
+- Press {kbd:Tab} to toggle **Object Focus** ↔ **Element Focus** on the selected object.
+- Press {key:CANCEL} to step through the 5-stage safe exit chain: cancel active drag/tool → clear vertex selection → exit Element Focus → return to Deform mode → clear object selection.
 {tutorial=SELECT_MODE}
-## Select points (Deform / Edit mode)
+## Vertex and handle selection tools
 | Tool | Shortcut | Use |
 |---|---|---|
 | Select | {key:TOOL_SELECT} | Click or box-select |
-| Lasso Select | {key:TOOL_LASSO_SELECT} | Free-form lasso |
-| Brush Select | {key:TOOL_BRUSH_SELECT} | Select by painting like a brush |
+| Lasso Select | {key:TOOL_LASSO_SELECT} | Free-form lasso (tap to switch, hold for temporary tool) |
+| Brush Select | {key:TOOL_BRUSH_SELECT} | Select by painting like a brush (tap to switch, hold for temporary tool) |
 | Temporary Select | Hold {key:TEMPORARY_SELECT} | Release to return to the previous tool |
-A mesh can be selected by point / edge / face; switch on the mode bar or press {key:PICK_OPTION_1}–{key:PICK_OPTION_3}. {key:INVERT_SELECTION} inverts the selection, {key:SELECT_LINKED} selects the connected part, and {key:SELECTION_STYLE_BOX} / {key:SELECTION_STYLE_LASSO} switch the selection style.
+A mesh can be selected by point / edge / face; switch on the mode bar or press {key:PICK_OPTION_1}–{key:PICK_OPTION_3}. {key:SELECT_ALL} selects all, {key:INVERT_SELECTION} inverts the selection, {key:SELECT_LINKED} selects the connected part, and {key:SELECTION_STYLE_BOX} / {key:SELECTION_STYLE_LASSO} switch the selection style.
 
 @@ how-to-edit | How to edit
 All keyforms are made in Deform mode: set a parameter to a key, then change the object's shape. If the object is not bound to a parameter yet, you change its base shape; if it is bound, you change the keyform at the current parameter combination.
 ## Basic flow
-1. Select the object and switch to Deform mode ({key:MODE_DEFORM}).
+1. Select the object in Deform mode ({key:MODE_DEFORM}). In **Object Focus**, drag the solid transform box to move, scale, or rotate the whole object, or click a parent in the top **Parent Breadcrumb** to switch to its parent Warp or Rotation deformer.
 2. In the Parameters panel, set the parameter to the target key.
-3. Change the shape with the tools in the table below; releasing the mouse enters it into the history, {key:UNDO} undoes and {key:REDO} redoes.
+3. To sculpt individual vertices or Warp handles for the keyform, double-click the object or press {kbd:Tab} to enter **Element Focus** in-place (without entering Edit rest-topology mode). Double-click empty space or press {kbd:Tab} / {key:CANCEL} to return to Object Focus.
+4. Change the shape with the tools in the table below; releasing the mouse enters it into the history, {key:UNDO} undoes and {key:REDO} redoes. {key:TOOL_BRUSH}, {key:TOOL_LASSO_SELECT}, and {key:TOOL_BRUSH_SELECT} are spring-loaded: tap to switch permanently, or hold for temporary use and release to return.
 {tutorial=DEFORM_MODE}
 | Tool | Shortcut | Effect |
 |---|---|---|
