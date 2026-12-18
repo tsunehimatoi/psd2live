@@ -33,10 +33,10 @@ internal object ServerCli {
 	internal const val USAGE = """Usage:
   psd2live server start [--daemon] [--port N] [--store DIR] [--profile core|full] [--shape minimal|grouped|flat]
                         [--scope cubism|p2lrt|all] [--strict-scope] [--idle-timeout SEC] [--capture-dir DIR]
-                        [--open FILE] [--instances-dir DIR] [--token T] [--locale TAG] [--json]
-  psd2live server list [--instances-dir DIR] [--json]
-  psd2live server status [--instance ID | --project PATH | --endpoint URL] [--token T] [--instances-dir DIR] [--json]
-  psd2live server stop [--instance ID | --all] [--instances-dir DIR] [--force] [--json]
+                        [--open FILE] [--instances-dir DIR] [--token T] [--locale TAG] [--output text|json]
+  psd2live server list [--instances-dir DIR] [--output text|json]
+  psd2live server status [--instance ID | --project PATH | --endpoint URL] [--token T] [--instances-dir DIR] [--output text|json]
+  psd2live server stop [--instance ID | --all] [--instances-dir DIR] [--force] [--output text|json]
 
 Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or auth failure."""
 
@@ -95,9 +95,11 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 		val store: String,
 		val logFile: Path,
 		val openedFile: String? = null,
+		val detachedFromJob: Boolean = true,
+		val warning: String? = null,
 	)
 
-	internal fun parseStartOptions(args: List<String>): StartOptions? {
+	internal fun parseStartOptions(args: List<String>, defaultJson: Boolean = false): StartOptions? {
 		if (args.any { it == "--help" || it == "-h" }) return null
 		var daemon = false
 		var port = DEFAULT_MCP_PORT
@@ -112,7 +114,7 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 		var instancesDir: Path? = null
 		var token: String? = null
 		var locale: String? = null
-		var json = false
+		var json = defaultJson
 
 		var i = 0
 		fun nextVal(flag: String): String {
@@ -120,29 +122,32 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 			return args[++i]
 		}
 		while (i < args.size) {
-			when (val arg = args[i]) {
-				"--daemon" -> daemon = true
-				"--port" -> {
+			val arg = args[i]
+			when {
+				arg == "--daemon" -> daemon = true
+				arg == "--port" -> {
 					val raw = nextVal(arg)
 					port = raw.toIntOrNull()?.takeIf { it in 0..65535 }
 						?: throw CliUsageException("Invalid port: $raw")
 				}
-				"--store" -> store = Path.of(nextVal(arg)).toAbsolutePath()
-				"--profile" -> rawProfile = nextVal(arg)
-				"--shape" -> rawShape = nextVal(arg)
-				"--scope" -> scope = HeadlessMcp.normalizeScope(nextVal(arg))
-				"--strict-scope" -> strictScope = true
-				"--idle-timeout" -> {
+				arg == "--store" -> store = Path.of(nextVal(arg)).toAbsolutePath()
+				arg == "--profile" -> rawProfile = nextVal(arg)
+				arg == "--shape" -> rawShape = nextVal(arg)
+				arg == "--scope" -> scope = HeadlessMcp.normalizeScope(nextVal(arg))
+				arg == "--strict-scope" -> strictScope = true
+				arg == "--idle-timeout" -> {
 					val raw = nextVal(arg)
 					idleTimeoutSeconds = raw.toLongOrNull()?.takeIf { it > 0 }
 						?: throw CliUsageException("Invalid idle timeout: $raw")
 				}
-				"--capture-dir" -> captureDir = Path.of(nextVal(arg)).toAbsolutePath()
-				"--open" -> openFile = Path.of(nextVal(arg)).toAbsolutePath()
-				"--instances-dir" -> instancesDir = Path.of(nextVal(arg)).toAbsolutePath()
-				"--token" -> token = nextVal(arg)
-				"--locale" -> locale = nextVal(arg)
-				"--json" -> json = true
+				arg == "--capture-dir" -> captureDir = Path.of(nextVal(arg)).toAbsolutePath()
+				arg == "--open" -> openFile = Path.of(nextVal(arg)).toAbsolutePath()
+				arg == "--instances-dir" -> instancesDir = Path.of(nextVal(arg)).toAbsolutePath()
+				arg == "--token" -> token = nextVal(arg)
+				arg == "--locale" -> locale = nextVal(arg)
+				arg == "--json" -> json = true
+				arg == "--output" -> json = parseOutputFormatValue(nextVal(arg)) == "json"
+				arg.startsWith("--output=") -> json = parseOutputFormatValue(arg.substringAfter('=')) == "json"
 				else -> throw CliUsageException("Unknown option for `server start`: $arg")
 			}
 			i++
@@ -170,18 +175,24 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 		)
 	}
 
-	internal fun parseListOptions(args: List<String>): ListOptions? {
+	internal fun parseListOptions(args: List<String>, defaultJson: Boolean = false): ListOptions? {
 		if (args.any { it == "--help" || it == "-h" }) return null
 		var instancesDir: Path? = null
-		var json = false
+		var json = defaultJson
 		var i = 0
 		while (i < args.size) {
-			when (val arg = args[i]) {
-				"--instances-dir" -> {
+			val arg = args[i]
+			when {
+				arg == "--instances-dir" -> {
 					if (i + 1 >= args.size) throw CliUsageException("$arg requires a value")
 					instancesDir = Path.of(args[++i]).toAbsolutePath()
 				}
-				"--json" -> json = true
+				arg == "--json" -> json = true
+				arg == "--output" -> {
+					if (i + 1 >= args.size) throw CliUsageException("$arg requires a value (text or json)")
+					json = parseOutputFormatValue(args[++i]) == "json"
+				}
+				arg.startsWith("--output=") -> json = parseOutputFormatValue(arg.substringAfter('=')) == "json"
 				else -> throw CliUsageException("Unknown option for `server list`: $arg")
 			}
 			i++
@@ -189,27 +200,30 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 		return ListOptions(instancesDir = instancesDir, json = json)
 	}
 
-	internal fun parseStatusOptions(args: List<String>): StatusOptions? {
+	internal fun parseStatusOptions(args: List<String>, defaultJson: Boolean = false): StatusOptions? {
 		if (args.any { it == "--help" || it == "-h" }) return null
 		var instance: String? = null
 		var project: String? = null
 		var endpoint: String? = null
 		var token: String? = null
 		var instancesDir: Path? = null
-		var json = false
+		var json = defaultJson
 		var i = 0
 		fun nextVal(flag: String): String {
 			if (i + 1 >= args.size) throw CliUsageException("$flag requires a value")
 			return args[++i]
 		}
 		while (i < args.size) {
-			when (val arg = args[i]) {
-				"--instance" -> instance = nextVal(arg)
-				"--project" -> project = nextVal(arg)
-				"--endpoint" -> endpoint = nextVal(arg)
-				"--token" -> token = nextVal(arg)
-				"--instances-dir" -> instancesDir = Path.of(nextVal(arg)).toAbsolutePath()
-				"--json" -> json = true
+			val arg = args[i]
+			when {
+				arg == "--instance" -> instance = nextVal(arg)
+				arg == "--project" -> project = nextVal(arg)
+				arg == "--endpoint" -> endpoint = nextVal(arg)
+				arg == "--token" -> token = nextVal(arg)
+				arg == "--instances-dir" -> instancesDir = Path.of(nextVal(arg)).toAbsolutePath()
+				arg == "--json" -> json = true
+				arg == "--output" -> json = parseOutputFormatValue(nextVal(arg)) == "json"
+				arg.startsWith("--output=") -> json = parseOutputFormatValue(arg.substringAfter('=')) == "json"
 				else -> throw CliUsageException("Unknown option for `server status`: $arg")
 			}
 			i++
@@ -224,27 +238,33 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 		)
 	}
 
-	internal fun parseStopOptions(args: List<String>): StopOptions? {
+	internal fun parseStopOptions(args: List<String>, defaultJson: Boolean = false): StopOptions? {
 		if (args.any { it == "--help" || it == "-h" }) return null
 		var instance: String? = null
 		var all = false
 		var force = false
 		var instancesDir: Path? = null
-		var json = false
+		var json = defaultJson
 		var i = 0
 		while (i < args.size) {
-			when (val arg = args[i]) {
-				"--instance" -> {
+			val arg = args[i]
+			when {
+				arg == "--instance" -> {
 					if (i + 1 >= args.size) throw CliUsageException("$arg requires a value")
 					instance = args[++i]
 				}
-				"--all" -> all = true
-				"--force" -> force = true
-				"--instances-dir" -> {
+				arg == "--all" -> all = true
+				arg == "--force" -> force = true
+				arg == "--instances-dir" -> {
 					if (i + 1 >= args.size) throw CliUsageException("$arg requires a value")
 					instancesDir = Path.of(args[++i]).toAbsolutePath()
 				}
-				"--json" -> json = true
+				arg == "--json" -> json = true
+				arg == "--output" -> {
+					if (i + 1 >= args.size) throw CliUsageException("$arg requires a value (text or json)")
+					json = parseOutputFormatValue(args[++i]) == "json"
+				}
+				arg.startsWith("--output=") -> json = parseOutputFormatValue(arg.substringAfter('=')) == "json"
 				else -> throw CliUsageException("Unknown option for `server stop`: $arg")
 			}
 			i++
@@ -270,6 +290,7 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 		arguments: List<String>,
 		stdout: PrintStream = System.out,
 		stderr: PrintStream = System.err,
+		defaultJson: Boolean = false,
 	): Int {
 		val rest = arguments.drop(1)
 		if (rest.isEmpty() || rest.first() == "--help" || rest.first() == "-h") {
@@ -280,10 +301,10 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 		val subArgs = rest.drop(1)
 		return try {
 			when (sub) {
-				"start" -> runStart(subArgs, stdout, stderr)
-				"list" -> runList(subArgs, stdout)
-				"status" -> runStatus(subArgs, stdout, stderr)
-				"stop" -> runStop(subArgs, stdout, stderr)
+				"start" -> runStart(subArgs, stdout, stderr, defaultJson)
+				"list" -> runList(subArgs, stdout, defaultJson)
+				"status" -> runStatus(subArgs, stdout, stderr, defaultJson)
+				"stop" -> runStop(subArgs, stdout, stderr, defaultJson)
 				else -> {
 					stderr.println("Unknown server subcommand: $sub\n$USAGE")
 					CLI_EXIT_USAGE_ERROR
@@ -301,8 +322,8 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 		}
 	}
 
-	private fun runStart(args: List<String>, stdout: PrintStream, stderr: PrintStream): Int {
-		val options = parseStartOptions(args) ?: run {
+	private fun runStart(args: List<String>, stdout: PrintStream, stderr: PrintStream, defaultJson: Boolean): Int {
+		val options = parseStartOptions(args, defaultJson = defaultJson) ?: run {
 			stdout.println(USAGE)
 			return CLI_EXIT_OK
 		}
@@ -320,7 +341,9 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 				put("scope", started.scope)
 				put("store", started.store)
 				put("log_file", started.logFile.toAbsolutePath().toString())
+				put("detached_from_job", started.detachedFromJob)
 				started.openedFile?.let { put("opened", it) }
+				started.warning?.let { put("warning", it) }
 			}))
 		} else {
 			stdout.println("instance ${started.instanceId}")
@@ -331,9 +354,19 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 			stdout.println("store ${started.store}")
 			stdout.println("log ${started.logFile.toAbsolutePath()}")
 			started.openedFile?.let { stdout.println("opened $it") }
+			started.warning?.let { stderr.println("Warning: $it") }
 		}
 		return CLI_EXIT_OK
 	}
+
+	private data class SpawnedDaemon(
+		val pid: Long,
+		val isAlive: () -> Boolean,
+		val exitCode: () -> Int?,
+		val destroy: () -> Unit,
+		val detachedFromJob: Boolean,
+		val warning: String? = null,
+	)
 
 	internal fun startDaemon(options: StartOptions): StartedDaemonInfo {
 		val logsDir = Path.of(System.getProperty("user.home"), ".psd2live", "logs")
@@ -342,13 +375,10 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 		Files.createFile(logFile)
 		AppInstanceRegistry.restrictPermissions(logFile)
 		val command = buildDaemonCommand(buildMcpArgs(options, includeTokenArg = false))
-		val pb = ProcessBuilder(command)
-			.redirectInput(ProcessBuilder.Redirect.PIPE)
-			.redirectOutput(ProcessBuilder.Redirect.appendTo(logFile.toFile()))
-			.redirectErrorStream(true)
-		options.token?.let { pb.environment()[HeadlessMcp.ENV_TOKEN] = it }
-		val process = pb.start()
-		runCatching { process.outputStream.close() }
+		val extraEnv = buildMap {
+			options.token?.let { put(HeadlessMcp.ENV_TOKEN, it) }
+		}
+		val spawned = spawnDaemonProcess(command, logFile, extraEnv)
 
 		val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(DAEMON_STARTUP_TIMEOUT_MS)
 		var endpoint: String? = null
@@ -374,9 +404,10 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 						break
 					}
 				}
-				if (!process.isAlive) {
+				if (!spawned.isAlive()) {
 					val tail = runCatching { Files.readString(logFile, Charsets.UTF_8).trim().takeLast(500) }.getOrDefault("")
-					throw IllegalStateException("Headless server exited prematurely (code=${process.exitValue()}). Log ($logFile):\n$tail")
+					val codeSuffix = spawned.exitCode()?.let { " (code=$it)" }.orEmpty()
+					throw IllegalStateException("Headless server exited prematurely$codeSuffix. Log ($logFile):\n$tail")
 				}
 				Thread.sleep(100L)
 			}
@@ -397,9 +428,23 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 					val lower = fileToOpen.fileName.toString().lowercase(Locale.ROOT)
 					val op = if (lower.endsWith(".psd")) "project_import_psd" else "project_open"
 					val tools = client.listTools()
+					val inspectOut = if ("workspace_inspect" in tools) {
+						client.callTool("workspace_inspect", buildJsonObject { putJsonObject("request") { put("scope", "project") } })
+					} else {
+						client.callTool("workspace_call", buildJsonObject {
+							put("operation", "workspace_inspect")
+							putJsonObject("request") { put("scope", "project") }
+						})
+					}
+					val inspectData = inspectOut.structured["data"] as? JsonObject
+					val state = inspectData?.get("state")?.jsonPrimitive?.contentOrNull
+					val projectId = inspectData?.get("project_id")?.jsonPrimitive?.contentOrNull
 					val req = buildJsonObject {
 						put("path", fileToOpen.toAbsolutePath().toString())
 						put("discard_unsaved", true)
+						put("request_id", "server-open-${java.util.UUID.randomUUID().toString().replace("-", "")}")
+						if (projectId != null) put("project_id", projectId) else put("project_id", kotlinx.serialization.json.JsonNull)
+						if (state != null) put("state", state)
 					}
 					val outcome = if (op in tools) {
 						client.callTool(op, buildJsonObject { put("request", req) })
@@ -418,7 +463,7 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 
 			return StartedDaemonInfo(
 				instanceId = readyInstanceId,
-				pid = process.pid(),
+				pid = spawned.pid,
 				endpoint = readyEndpoint,
 				token = readyToken,
 				profile = profile ?: options.profile.key,
@@ -427,11 +472,55 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 				store = store ?: (options.store?.toString() ?: Path.of(System.getProperty("user.home"), "psd2live-mcp").toAbsolutePath().toString()),
 				logFile = logFile,
 				openedFile = openedFile,
+				detachedFromJob = spawned.detachedFromJob,
+				warning = spawned.warning,
 			)
 		} catch (t: Throwable) {
-			runCatching { if (process.isAlive) process.destroy() }
+			runCatching { if (spawned.isAlive()) spawned.destroy() }
 			throw t
 		}
+	}
+
+	private fun spawnDaemonProcess(
+		command: List<String>,
+		logFile: Path,
+		extraEnv: Map<String, String>,
+	): SpawnedDaemon {
+		if (isWindows()) {
+			val launched = WindowsDetachedProcess.launch(command, logFile, extraEnv)
+			if (launched != null) {
+				val handle = ProcessHandle.of(launched.pid).orElse(null)
+				val warning = if (launched.breakawayDenied) {
+					"Windows Job Object disallowed CREATE_BREAKAWAY_FROM_JOB; if your terminal reaps child processes on exit, run foreground `psd2live mcp` instead."
+				} else {
+					null
+				}
+				return SpawnedDaemon(
+					pid = launched.pid,
+					isAlive = { handle?.isAlive ?: ProcessHandle.of(launched.pid).map { it.isAlive }.orElse(false) },
+					exitCode = { null },
+					destroy = {
+						(handle ?: ProcessHandle.of(launched.pid).orElse(null))?.destroy()
+					},
+					detachedFromJob = launched.detachedFromJob,
+					warning = warning,
+				)
+			}
+		}
+		val pb = ProcessBuilder(command)
+			.redirectInput(ProcessBuilder.Redirect.PIPE)
+			.redirectOutput(ProcessBuilder.Redirect.appendTo(logFile.toFile()))
+			.redirectErrorStream(true)
+		extraEnv.forEach { (k, v) -> pb.environment()[k] = v }
+		val process = pb.start()
+		runCatching { process.outputStream.close() }
+		return SpawnedDaemon(
+			pid = process.pid(),
+			isAlive = { process.isAlive },
+			exitCode = { runCatching { process.exitValue() }.getOrNull() },
+			destroy = { process.destroy() },
+			detachedFromJob = !isWindows(),
+		)
 	}
 
 	private fun buildDaemonCommand(mcpArgs: List<String>): List<String> {
@@ -442,6 +531,7 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 		return buildList {
 			add(javaBin)
 			add("-Djava.awt.headless=true")
+			add("--enable-native-access=ALL-UNNAMED")
 			if (classpath.isNotBlank()) {
 				add("-cp")
 				add(classpath)
@@ -451,8 +541,8 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 		}
 	}
 
-	private fun runList(args: List<String>, stdout: PrintStream): Int {
-		val options = parseListOptions(args) ?: run {
+	private fun runList(args: List<String>, stdout: PrintStream, defaultJson: Boolean): Int {
+		val options = parseListOptions(args, defaultJson = defaultJson) ?: run {
 			stdout.println(USAGE)
 			return CLI_EXIT_OK
 		}
@@ -502,8 +592,8 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 		return CLI_EXIT_OK
 	}
 
-	private fun runStatus(args: List<String>, stdout: PrintStream, stderr: PrintStream): Int {
-		val options = parseStatusOptions(args) ?: run {
+	private fun runStatus(args: List<String>, stdout: PrintStream, stderr: PrintStream, defaultJson: Boolean): Int {
+		val options = parseStatusOptions(args, defaultJson = defaultJson) ?: run {
 			stdout.println(USAGE)
 			return CLI_EXIT_OK
 		}
@@ -593,8 +683,8 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 		}
 	}
 
-	private fun runStop(args: List<String>, stdout: PrintStream, stderr: PrintStream): Int {
-		val options = parseStopOptions(args) ?: run {
+	private fun runStop(args: List<String>, stdout: PrintStream, stderr: PrintStream, defaultJson: Boolean): Int {
+		val options = parseStopOptions(args, defaultJson = defaultJson) ?: run {
 			stdout.println(USAGE)
 			return CLI_EXIT_OK
 		}

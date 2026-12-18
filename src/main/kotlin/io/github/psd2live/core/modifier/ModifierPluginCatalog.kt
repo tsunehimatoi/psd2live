@@ -171,8 +171,11 @@ internal object ModifierPluginCatalog {
         provider: EmbeddedPluginProvider? = null,
     ): EmbeddedPluginResolution? = store.resolveEmbeddedPlugin(reference, provider)
 
+    fun missingInstances(stack: RigModifierStack, store: ModifierPluginStore = ModifierPluginStore.shared): List<RigModifierInstance> =
+        stack.instances.filter { it.enabled && it.id !in stack.appliedNodes && !available(it, store) }
+
     fun requireAvailable(stack: RigModifierStack) {
-        val missing = stack.instances.filter { it.enabled && it.id !in stack.appliedNodes && !available(it) }
+        val missing = missingInstances(stack)
         require(missing.isEmpty()) { "Missing or disabled algorithm plugins: ${missing.joinToString { "${it.id} (${it.type}@${it.version})" }}" }
     }
 }

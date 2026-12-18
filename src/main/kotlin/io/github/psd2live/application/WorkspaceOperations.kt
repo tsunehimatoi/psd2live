@@ -175,10 +175,19 @@ internal class WorkspaceOperations(private val workspace: WorkspaceBackend,
             })
         }
         register("project_export_model", "Export the model file family to an absolute output directory. Returns a job handle; use job_wait or job_get for the written files and warnings.",
-            schema(mapOf("request_id" to string(), "state" to string(), "output_directory" to string()), listOf("request_id", "state", "output_directory")),
+            schema(mapOf(
+                "request_id" to string(),
+                "state" to string(),
+                "output_directory" to string(),
+                "allow_missing_plugins" to buildJsonObject {
+                    put("type", "boolean")
+                    put("description", "Allow read-only re-export when external algorithm plugins in the modifier stack are not installed, keeping existing baked/cached modifier results and updating textures/atlas only.")
+                },
+            ), listOf("request_id", "state", "output_directory")),
             WorkspaceOperationKind.OUTPUT, jobBacked = true) { request ->
+            val allowMissingPlugins = request["allow_missing_plugins"]?.jsonPrimitive?.boolean ?: false
             start("project_export_model") {
-                workspace.exportModel(request.text("state"), request.text("output_directory"))
+                workspace.exportModel(request.text("state"), request.text("output_directory"), allowMissingPlugins = allowMissingPlugins)
             }
         }
         val exportTargets = io.github.psd2live.core.ExportService.registry(io.github.psd2live.document.PipelineConfig()).targets
@@ -196,12 +205,21 @@ internal class WorkspaceOperations(private val workspace: WorkspaceBackend,
             }, "output_directory" to string(), "settings" to buildJsonObject {
                 put("type", "object"); put("additionalProperties", string())
                 put("description", "Values are strings. Keys per target: $targetSettings")
+            }, "allow_missing_plugins" to buildJsonObject {
+                put("type", "boolean")
+                put("description", "Allow read-only re-export when external algorithm plugins in the modifier stack are not installed, keeping existing baked/cached modifier results and updating textures/atlas only. Missing plugins are recorded in losses.")
             }), listOf("request_id", "state", "target", "output_directory")),
             WorkspaceOperationKind.OUTPUT, jobBacked = true) { request ->
             val directory = absolutePath(request.text("output_directory"))
+            val allowMissingPlugins = request["allow_missing_plugins"]?.jsonPrimitive?.boolean ?: false
             start("project_export_target") {
-                workspace.exportTarget(request.text("state"), request.text("target"), directory.toString(),
-                    request["settings"]?.jsonObject?.mapValues { it.value.jsonPrimitive.content }.orEmpty())
+                workspace.exportTarget(
+                    request.text("state"),
+                    request.text("target"),
+                    directory.toString(),
+                    request["settings"]?.jsonObject?.mapValues { it.value.jsonPrimitive.content }.orEmpty(),
+                    allowMissingPlugins = allowMissingPlugins,
+                )
             }
         }
         register("project_export_psd", "Export editable source layers to an absolute PSD path. Returns a job handle. Scale 1, 2, or 4 exports the canvas at that multiplier.",

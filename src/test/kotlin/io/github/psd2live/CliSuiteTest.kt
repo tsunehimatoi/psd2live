@@ -430,4 +430,137 @@ class CliSuiteTest {
 		assertEquals("workflow", guideJson["id"]!!.jsonPrimitive.content)
 		assertTrue(guideJson["markdown"]!!.jsonPrimitive.content.isNotBlank())
 	}
+
+	@Test
+	fun `global output flag and call body-json avoid --json position conflicts`() {
+		// Global --output json before subcommand
+		val g1 = extractGlobalCliOptions(listOf("--output", "json", "call", "workspace_overview"))
+		assertEquals(listOf("call", "workspace_overview"), g1.command)
+		assertTrue(g1.jsonOutput)
+
+		val g2 = extractGlobalCliOptions(listOf("--output=json", "server", "list"))
+		assertEquals(listOf("server", "list"), g2.command)
+		assertTrue(g2.jsonOutput)
+
+		// Legacy --json before subcommand also accepted as global JSON output
+		val g3 = extractGlobalCliOptions(listOf("--json", "help", "domains"))
+		assertEquals(listOf("help", "domains"), g3.command)
+		assertTrue(g3.jsonOutput)
+
+		// Legacy one-shot PSD mode preserves --output <dir>
+		val legacy = extractGlobalCliOptions(listOf("--input", "char.psd", "--output", "dist/out"))
+		assertEquals(listOf("--input", "char.psd", "--output", "dist/out"), legacy.command)
+		assertNull(legacy.outputFormat)
+
+		// Invalid --output before subcommand fails with usage error
+		assertFailsWith<CliUsageException> {
+			extractGlobalCliOptions(listOf("--output", "yaml", "help", "domains"))
+		}
+
+		// CallCli supports --body-json, --output json, and bare --json without "requires a value"
+		val bodyOpts = requireNotNull(
+			CallCli.parseOptions(listOf("call", "workspace_inspect", "--body-json", """{"scope":"layers"}""", "--output", "json")),
+		)
+		assertEquals("""{"scope":"layers"}""", bodyOpts.jsonArg)
+
+		val bareJsonOpts = requireNotNull(
+			CallCli.parseOptions(listOf("call", "project_open", "--path", "C:/a.psd2live", "--json")),
+		)
+		assertNull(bareJsonOpts.jsonArg)
+		assertEquals("C:/a.psd2live", bareJsonOpts.flatFlags["path"])
+
+		// ServerCli and HelpCli accept --output json
+		assertTrue(requireNotNull(ServerCli.parseListOptions(listOf("--output", "json"))).json)
+		assertTrue(requireNotNull(ServerCli.parseStartOptions(listOf("--output=json"))).json)
+		assertTrue(HelpCli.parseOptions(listOf("help", "domains", "--output", "json")).json)
+	}
+
+	@Test
+	fun `call cli auto-fills required state project_id and request_id via workspace_get_operation and workspace_inspect`() {
+		val token = "autofill-bearer-token-1234567890"
+		val capturedOpenRequest = AtomicReference<JsonObject?>(null)
+		val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+		server.createContext("/mcp") { exchange ->
+			if (exchange.requestMethod == "DELETE") {
+				exchange.sendResponseHeaders(204, -1)
+				exchange.close()
+				return@createContext
+			}
+			val body = exchange.requestBody.readBytes().decodeToString()
+			val msg = Json.parseToJsonElement(body).jsonObject
+			val method = msg["method"]?.jsonPrimitive?.content
+			val id = msg["id"]
+			val reply: String = when (method) {
+				"initialize" -> """{"jsonrpc":"2.0","id":$id,"result":{"protocolVersion":"2025-03-26","serverInfo":{"name":"test","version":"1"}}}"""
+				"notifications/initialized" -> ""
+				"tools/list" -> """{"jsonrpc":"2.0","id":$id,"result":{"tools":[
+					{"name":"workspace_call","inputSchema":{"type":"object","properties":{"operation":{"type":"string"},"request":{"type":"object"}}}},
+					{"name":"workspace_get_operation","inputSchema":{"type":"object","properties":{"request":{"type":"object"}}}},
+					{"name":"workspace_inspect","inputSchema":{"type":"object","properties":{"request":{"type":"object"}}}}
+				]}}"""
+				"tools/call" -> {
+					val params = msg["params"]!!.jsonObject
+					val toolName = params["name"]!!.jsonPrimitive.content
+					val args = params["arguments"]!!.jsonObject
+					when (toolName) {
+						"workspace_get_operation" -> """{"jsonrpc":"2.0","id":$id,"result":{"isError":false,"structuredContent":{"ok":true,"data":{"id":"project_open","request_schema":{"type":"object","properties":{"path":{"type":"string"},"discard_unsaved":{"type":"boolean"},"request_id":{"type":"string"},"project_id":{"type":["string","null"]},"state":{"type":"string"}},"required":["path","request_id","project_id","state"]}}},"content":[]}}"""
+						"workspace_inspect" -> """{"jsonrpc":"2.0","id":$id,"result":{"isError":false,"structuredContent":{"ok":true,"data":{"scope":"project","project_id":"proj-1","state":"st-42"}},"content":[]}}"""
+						"workspace_call" -> {
+							val req = args["request"]!!.jsonObject
+							capturedOpenRequest.set(req)
+							"""{"jsonrpc":"2.0","id":$id,"result":{"isError":false,"structuredContent":{"ok":true,"operation":"project_open","data":{"state":"st-43","project_id":"proj-2"}},"content":[]}}"""
+						}
+						else -> """{"jsonrpc":"2.0","id":$id,"result":{"isError":false,"structuredContent":{"ok":true,"data":{}},"content":[]}}"""
+					}
+				}
+				else -> """{"jsonrpc":"2.0","id":$id,"result":{}}"""
+			}
+			exchange.responseHeaders.add("Mcp-Session-Id", "sess-autofill-1")
+			if (reply.isEmpty()) {
+				exchange.sendResponseHeaders(202, -1)
+			} else {
+				val bytes = reply.toByteArray(Charsets.UTF_8)
+				exchange.responseHeaders.add("Content-Type", "application/json")
+				exchange.sendResponseHeaders(200, bytes.size.toLong())
+				exchange.responseBody.write(bytes)
+			}
+			exchange.close()
+		}
+		server.start()
+		try {
+			val endpoint = "http://127.0.0.1:${server.address.port}/mcp"
+			val out = ByteArrayOutputStream()
+			val err = ByteArrayOutputStream()
+			val exit = CallCli.run(
+				listOf("call", "project_open", "--endpoint", endpoint, "--token", token, "--path", "C:/models/hero.psd2live"),
+				stdout = PrintStream(out, true, Charsets.UTF_8),
+				stderr = PrintStream(err, true, Charsets.UTF_8),
+			)
+			assertEquals(CLI_EXIT_OK, exit, "stderr=${err.toString(Charsets.UTF_8)}")
+			val sent = requireNotNull(capturedOpenRequest.get())
+			assertEquals("C:/models/hero.psd2live", sent["path"]!!.jsonPrimitive.content)
+			assertEquals("st-42", sent["state"]!!.jsonPrimitive.content)
+			assertEquals("proj-1", sent["project_id"]!!.jsonPrimitive.content)
+			assertTrue(sent["request_id"]!!.jsonPrimitive.content.startsWith("cli-"))
+		} finally {
+			server.stop(0)
+		}
+	}
+
+	@Test
+	fun `windows detached process quoting and environment block formatting`() {
+		assertEquals("simple", WindowsDetachedProcess.quoteArgument("simple"))
+		assertEquals("\"has space\"", WindowsDetachedProcess.quoteArgument("has space"))
+		assertEquals("\"a\\\"b\"", WindowsDetachedProcess.quoteArgument("a\"b"))
+		assertEquals("\"C:\\Program Files\\Java\\\\\"", WindowsDetachedProcess.quoteArgument("C:\\Program Files\\Java\\"))
+
+		val envBytes = WindowsDetachedProcess.buildUnicodeEnvironmentBlock(
+			mapOf("B_KEY" to "2", "a_key" to "1"),
+			mapOf("PSD2LIVE_MCP_TOKEN" to "secret"),
+		)
+		val decoded = String(envBytes, Charsets.UTF_16LE)
+		assertTrue(decoded.endsWith("\u0000\u0000"))
+		val entries = decoded.dropLast(2).split('\u0000')
+		assertEquals(listOf("a_key=1", "B_KEY=2", "PSD2LIVE_MCP_TOKEN=secret"), entries)
+	}
 }

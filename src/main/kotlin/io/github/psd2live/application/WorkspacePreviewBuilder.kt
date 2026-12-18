@@ -293,13 +293,14 @@ internal class WorkspacePreviewBuilder(
                     }
                 }
                 if (current == null && modifierCachesEnabled && headRevision != null && headFingerprint != null && prepared == null) {
-                    ProjectHeadCache.lookupModifierHead(headRevision, headFingerprint)?.let { cachedBytes ->
+                    val exactBytes = ProjectHeadCache.lookupModifierHead(headRevision, headFingerprint)
+                    if (exactBytes != null) {
                         val restored = io.github.psd2live.core.modifier.ModifierHeadCacheCodec.tryRestore(
                             pipeline = pipeline,
                             artwork = document.source,
                             config = config,
                             expectedFingerprint = headFingerprint,
-                            bytes = cachedBytes,
+                            bytes = exactBytes,
                             progress = progress,
                             previousAtlas = null,
                             buildInputs = inputs,
@@ -307,6 +308,39 @@ internal class WorkspacePreviewBuilder(
                         if (restored != null) {
                             return@runInterruptible restored
                         }
+                    } else if (after != null && io.github.psd2live.core.modifier.ModifierPluginCatalog.missingInstances(
+                            io.github.psd2live.core.modifier.RigModifierStack.fromJson(after),
+                        ).isNotEmpty()
+                    ) {
+                        ProjectHeadCache.lookupModifierHeadForMissingPlugins(headRevision)?.let { cachedBytes ->
+                            val restored = io.github.psd2live.core.modifier.ModifierHeadCacheCodec.tryRestore(
+                                pipeline = pipeline,
+                                artwork = document.source,
+                                config = config,
+                                expectedFingerprint = null,
+                                bytes = cachedBytes,
+                                progress = progress,
+                                previousAtlas = null,
+                                buildInputs = inputs,
+                                requireActiveForMissingPlugins = true,
+                            )
+                            if (restored != null) {
+                                return@runInterruptible restored
+                            }
+                        }
+                    }
+                }
+                if (current != null && after != null && before == after && current.analysis.source != document.source) {
+                    io.github.psd2live.core.modifier.RigModifierPipeline.tryRebindBakedTextures(
+                        pipeline = pipeline,
+                        current = current,
+                        artwork = document.source,
+                        config = config,
+                        progress = progress,
+                    )?.let { rebound ->
+                        return@runInterruptible rememberModifierHead(rebound.also {
+                            it.modifierEvaluation = it.modifierEvaluation?.copy(buildInputs = inputs)
+                        })
                     }
                 }
                 if (plan.route == WorkspaceBuildRoute.EXISTING_PIPELINE) {

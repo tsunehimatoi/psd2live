@@ -69,6 +69,7 @@ fun main(arguments: Array<String>) {
 		System.setProperty("apple.laf.useScreenMenuBar", "true")
 		System.setProperty("apple.awt.application.appearance", "system")
 	}
+	installUtf8StdStreams()
 	configureLanguage(arguments)
 	val command = commandArguments(arguments)
 	val filesToOpen = io.github.psd2live.ui.utils.MacShell.guiFiles(command)

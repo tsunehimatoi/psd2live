@@ -64,8 +64,8 @@ Quickstart Workflow:
 
 Global Options:
   --lang <en|zh-CN|ja|ko>                  Override output language
+  --output <text|json>                     Select CLI output format (supported before or after subcommands)
   --scope <cubism|p2lrt|all>               Filter operations by capability scope (default: all)
-  --json                                   Emit machine-readable JSON to stdout
 
 Exit Codes:
   0  Success
@@ -104,20 +104,28 @@ Exit Codes:
 
 	internal enum class Mode { OVERVIEW, DOMAINS, TOPIC, SEARCH, GUIDE }
 
-	internal fun parseOptions(arguments: List<String>): Options {
+	internal fun parseOptions(arguments: List<String>, defaultJson: Boolean = false): Options {
 		val rest = arguments.drop(1)
 		val positional = ArrayList<String>()
 		var scope = "all"
-		var json = false
+		var json = defaultJson
 		var i = 0
 		while (i < rest.size) {
-			when (val arg = rest[i]) {
-				"--json" -> json = true
-				"--scope" -> {
+			val arg = rest[i]
+			when {
+				arg == "--json" -> json = true
+				arg == "--output" -> {
+					if (i + 1 >= rest.size) throw CliUsageException("--output requires a value (text or json)")
+					json = parseOutputFormatValue(rest[++i]) == "json"
+				}
+				arg.startsWith("--output=") -> {
+					json = parseOutputFormatValue(arg.substringAfter('=')) == "json"
+				}
+				arg == "--scope" -> {
 					if (i + 1 >= rest.size) throw CliUsageException("--scope requires a value")
 					scope = HeadlessMcp.normalizeScope(rest[++i])
 				}
-				"--help", "-h" -> return Options(mode = Mode.OVERVIEW, scope = scope, json = json)
+				arg == "--help" || arg == "-h" -> return Options(mode = Mode.OVERVIEW, scope = scope, json = json)
 				else -> {
 					if (arg.startsWith("--")) throw CliUsageException("Unknown option for `help`: $arg")
 					positional += arg
@@ -130,7 +138,7 @@ Exit Codes:
 			"domains" -> Options(mode = Mode.DOMAINS, scope = scope, json = json)
 			"search" -> {
 				val kws = positional.drop(1)
-				if (kws.isEmpty()) throw CliUsageException("Usage: psd2live help search <keywords...> [--scope ...] [--json]")
+				if (kws.isEmpty()) throw CliUsageException("Usage: psd2live help search <keywords...> [--scope ...] [--output json]")
 				Options(mode = Mode.SEARCH, keywords = kws, scope = scope, json = json)
 			}
 			"guide", "page" -> Options(
@@ -176,9 +184,10 @@ Exit Codes:
 		stdout: PrintStream = System.out,
 		stderr: PrintStream = System.err,
 		snapshotProvider: () -> HelpSnapshot = ::loadOfflineSnapshot,
+		defaultJson: Boolean = false,
 	): Int {
 		val options = try {
-			parseOptions(arguments)
+			parseOptions(arguments, defaultJson = defaultJson)
 		} catch (usage: CliUsageException) {
 			stderr.println(usage.message)
 			return CLI_EXIT_USAGE_ERROR

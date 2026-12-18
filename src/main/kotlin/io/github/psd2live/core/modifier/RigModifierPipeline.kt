@@ -109,6 +109,56 @@ internal object RigModifierPipeline {
             }
     }
 
+    /**
+     * Preserves an already-evaluated baked modifier rig when external plugins in the modifier stack
+     * are not installed locally and only source textures/atlas changed. Re-packs the updated textures
+     * and rebinds existing meshes/UVs onto the fresh atlas without re-evaluating missing plugins.
+     */
+    fun tryRebindBakedTextures(
+        pipeline: PSD2LivePipeline,
+        current: RigPreviewModel,
+        artwork: SourceArt,
+        config: PipelineConfig,
+        progress: ProgressListener,
+    ): RigPreviewModel? {
+        val stackJson = config.rigEdits.modifierStack ?: return null
+        if (current.rig.modifierOutput == null) return null
+        if (current.config.rigEdits != config.rigEdits) return null
+        val stack = RigModifierStack.fromJson(stackJson)
+        if (ModifierPluginCatalog.missingInstances(stack).isEmpty()) return null
+        val ordinary = ordinaryConfig(config)
+        if (!pipeline.materializable(ordinary) || RigLayerDeletion.deferred(ordinary)) return null
+        val ordinaryMeshConfig = ordinary.copy(meshOnly = true)
+        val inputs = pipeline.ordinaryGenerationInputs(
+            artwork,
+            ordinaryMeshConfig,
+            ProgressListener { message, fraction -> progress.update(message, fraction * 0.7) },
+            current.atlas,
+        )
+        val extra = RigModifierRasterAssets.layers(current.rig, config)
+            .filterNot { it.source.id.raw in inputs.atlas.placementByLayerId }
+        val appended = RigModifierRasterAssets.append(inputs.atlas, extra, config)
+        val arranged = RigModifierRasterAssets.arranged(extra, config)
+        val composed = when {
+            extra.isEmpty() -> inputs.visible
+            arranged -> inputs.visible.copy(layers = RigModifierRasterAssets.sourceOrder(inputs.visible.layers, extra))
+            else -> inputs.visible.copy(layers = inputs.visible.layers + extra)
+        }
+        val atlas = if (arranged) AtlasLayout.pack(composed.layers, config, previous = current.atlas) else appended
+        val rebound = RigLayerDeletion.rebind(current.rig, current.analysis, current.atlas, composed, atlas) ?: return null
+        progress.update("Compiling re-textured rig", 0.9)
+        val bundle = pipeline.previewBundle(composed, atlas, rebound, config)
+        return current.copy(
+            analysis = composed,
+            atlas = atlas,
+            rig = rebound,
+            config = config,
+            runtimeBundle = bundle,
+            modifierAuthorAtlas = inputs.atlas,
+            modifierAuthorAnalysis = inputs.visible,
+        ).retainModifierCachesFrom(current)
+    }
+
     /** A texture-only edit freezes the geometry that produced the authored mesh. The scaffold and
      * fitted modifiers reconstruct that same mesh from pixels, then bind its offsets to today's tile. */
     internal fun bindingAnalysis(textures: PipelineAnalysis, config: PipelineConfig): PipelineAnalysis {

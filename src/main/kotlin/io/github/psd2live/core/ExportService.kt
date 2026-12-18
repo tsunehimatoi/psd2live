@@ -58,12 +58,18 @@ internal object ExportService {
 	 * Exports [preview] with [target] into [directory] and writes the loss report beside the files as
 	 * `<baseName>.<target>.report.json`. Files are staged and moved in only after the export succeeds.
 	 */
-	fun export(preview: RigPreviewModel, target: ExportTarget, options: ExportOptions, directory: Path): ExportReport {
+	fun export(
+		preview: RigPreviewModel,
+		target: ExportTarget,
+		options: ExportOptions,
+		directory: Path,
+		allowMissingPlugins: Boolean = false,
+	): ExportReport {
 		val root = directory.toAbsolutePath().normalize()
 		Files.createDirectories(root)
 		val stage = Files.createTempDirectory(root, ".export-")
 		try {
-			val report = writeStaged(preview, target, options, stage)
+			val report = writeStaged(preview, target, options, stage, allowMissingPlugins = allowMissingPlugins)
 			ExportPublication.commit(root, stage, report.files, reportName(options, target), report.toJson())
 			return report
 		} finally {
@@ -72,12 +78,23 @@ internal object ExportService {
 	}
 
 	/** Writes [target]'s files into [stage] and returns the report. The caller publishes them. */
-	internal fun writeStaged(preview: RigPreviewModel, target: ExportTarget, options: ExportOptions, stage: Path): ExportReport {
+	internal fun writeStaged(
+		preview: RigPreviewModel,
+		target: ExportTarget,
+		options: ExportOptions,
+		stage: Path,
+		allowMissingPlugins: Boolean = false,
+	): ExportReport {
 		// Objects sharing an ID cannot be told apart in any target; the alphabet only matters to Cubism's own formats.
 		val exported = RigIdCheck.exported(preview)
 		RigIdCheck.checked(target.id, exported)
 		val advanced = target.id == "p2lrt" || target.id == "web"
-		val ir = RigIrCompiler.compile(preview, tileArt = target.id == "cmo3", simulations = advanced)
+		val ir = RigIrCompiler.compile(
+			preview,
+			tileArt = target.id == "cmo3",
+			simulations = advanced,
+			allowMissingPlugins = allowMissingPlugins,
+		)
 		// The runtime's advanced mode adds virtual bones, simulations and colliders: only its targets carry them.
 		if (advanced) RigIdCheck.checked(target.id, exported, ir.advanced)
 		val root = stage.toAbsolutePath().normalize()
@@ -87,7 +104,42 @@ internal object ExportService {
 			Files.createDirectories(file.parent)
 			Files.write(file, bytes)
 		}
-		return report.copy(losses = report.losses + io.github.psd2live.core.interior.InteriorLifecycle.losses(preview.rig.puppet, preview.config.rigEdits))
+		val pluginLosses = if (allowMissingPlugins) missingPluginLosses(preview) else emptyList()
+		return report.copy(
+			losses = report.losses +
+				io.github.psd2live.core.interior.InteriorLifecycle.losses(preview.rig.puppet, preview.config.rigEdits) +
+				pluginLosses,
+		)
+	}
+
+	private fun missingPluginLosses(preview: RigPreviewModel): List<io.github.psd2live.format.compile.LossEntry> {
+		val stackJson = preview.config.rigEdits.modifierStack ?: return emptyList()
+		val stack = io.github.psd2live.core.modifier.RigModifierStack.fromJson(stackJson)
+		val missing = io.github.psd2live.core.modifier.ModifierPluginCatalog.missingInstances(stack)
+		if (missing.isEmpty()) return emptyList()
+		val statusById = preview.rig.modifierReport?.get("entries")
+			?.let { it as? kotlinx.serialization.json.JsonArray }
+			?.mapNotNull { el ->
+				val obj = el as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
+				val id = (obj["id"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: return@mapNotNull null
+				val status = (obj["status"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: return@mapNotNull null
+				id to status
+			}
+			?.toMap()
+			.orEmpty()
+		return missing.map { instance ->
+			val preservedBaked = statusById[instance.id] == "active"
+			io.github.psd2live.format.compile.LossEntry(
+				objectId = instance.id,
+				feature = io.github.psd2live.format.compile.Feature.STRUCTURE,
+				handling = if (preservedBaked) io.github.psd2live.format.compile.Handling.BAKED else io.github.psd2live.format.compile.Handling.DROPPED,
+				note = if (preservedBaked) {
+					"Missing algorithm plugin ${instance.type}@${instance.version}; exported using preserved baked modifier result (read-only re-export)"
+				} else {
+					"Missing algorithm plugin ${instance.type}@${instance.version}; exported without re-evaluating modifier"
+				},
+			)
+		}
 	}
 
 	internal fun reportName(options: ExportOptions, target: ExportTarget) = "${options.baseName}.${target.id}.report.json"

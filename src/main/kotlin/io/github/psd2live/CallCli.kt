@@ -469,11 +469,12 @@ Target Options:
   --timeout SEC          HTTP request timeout in seconds (default: 60)
 
 Payload Options:
-  --json JSON|@FILE      Request payload as JSON object string, @path/to/file.json, or @- for stdin
+  --body-json JSON|@FILE Request payload as JSON object string, @path/to/file.json, or @- for stdin
   --stdin                Read request payload JSON object from stdin
   --<key> <value>        Flat flag sugar merged into the request object (e.g. --scope layers --limit 20)
 
 Output & Execution Options:
+  --output json|text     CLI output format (call emits JSON to stdout)
   --out-dir DIR          Directory to save returned PNG images (default: current directory)
   --inline-images        Keep raw Base64 images in stdout JSON instead of saving files
   --no-wait              For background [job] operations, return the job handle immediately
@@ -574,7 +575,17 @@ Exit codes: 0 success, 1 operation error, 2 CLI/JSON usage error, 3 server unrea
 					timeoutSeconds = rawTimeout.toLongOrNull()?.takeIf { it > 0 }
 						?: throw CliUsageException("Invalid --timeout: $rawTimeout")
 				}
-				"--json" -> jsonArg = takeVal()
+				"--body-json" -> jsonArg = takeVal()
+				"--json" -> {
+					// Backward-compatible alias: treat `--json <payload>` / `--json=<payload>` as `--body-json`,
+					// while bare `--json` (e.g. at the end or before another `--flag`) is accepted as `--output json`.
+					if (inlineVal != null) {
+						jsonArg = inlineVal
+					} else if (index + 1 < rest.size && !looksLikeFlag(rest[index + 1])) {
+						jsonArg = rest[++index]
+					}
+				}
+				"--output" -> parseOutputFormatValue(takeVal())
 				"--stdin" -> readStdin = true
 				"--out-dir" -> outDir = Path.of(takeVal()).toAbsolutePath().normalize()
 				"--inline-images" -> inlineImages = true
@@ -820,20 +831,45 @@ Exit codes: 0 success, 1 operation error, 2 CLI/JSON usage error, 3 server unrea
 				client.initialize()
 				val tools = client.listTools()
 				val directTool = tools[options.operation]
-				val directProps = directTool
-					?.get("inputSchema")?.jsonObject
-					?.get("properties")?.jsonObject
-					?.get("request")?.jsonObject
+				val hasWorkspaceCall = "workspace_call" in tools
+				val operationSchema: JsonObject? = if (directTool != null) {
+					directTool["inputSchema"]?.jsonObject
+						?.get("properties")?.jsonObject
+						?.get("request")?.jsonObject
+				} else if (options.operation != "workspace_get_operation" && ("workspace_get_operation" in tools || hasWorkspaceCall)) {
+					runCatching {
+						val getReq = buildJsonObject { put("operation", options.operation) }
+						val out = if ("workspace_get_operation" in tools) {
+							client.callTool("workspace_get_operation", buildJsonObject { put("request", getReq) })
+						} else {
+							client.callTool("workspace_call", buildJsonObject {
+								put("operation", "workspace_get_operation")
+								put("request", getReq)
+							})
+						}
+						out.takeUnless { it.isError }
+							?.structured?.get("data")?.jsonObject
+							?.get("request_schema")?.jsonObject
+					}.getOrNull()
+				} else {
+					null
+				}
+				val opProps = operationSchema
 					?.get("properties")?.jsonObject
 					?.mapValues { (_, v) -> v.jsonObject }
 					.orEmpty()
+				val opRequired = operationSchema
+					?.get("required")?.jsonArray
+					?.mapNotNull { it.jsonPrimitive.contentOrNull }
+					.orEmpty()
+					.toSet()
 
 				val requestObj = try {
 					buildRequestPayload(
 						jsonArg = options.jsonArg,
 						readStdin = options.readStdin,
 						flatFlags = options.flatFlags,
-						propertySchemas = directProps,
+						propertySchemas = opProps,
 						stdin = stdin,
 					)
 				} catch (usage: CliUsageException) {
@@ -842,19 +878,34 @@ Exit codes: 0 success, 1 operation error, 2 CLI/JSON usage error, 3 server unrea
 				}
 
 				val finalRequest = LinkedHashMap<String, JsonElement>(requestObj)
-				val hasWorkspaceCall = "workspace_call" in tools
-				if (directTool != null && !hasWorkspaceCall) {
-					// Flat/full mode requires request_id and project_id when declared on the tool schema.
-					if ("request_id" in directProps && "request_id" !in finalRequest) {
-						finalRequest["request_id"] = JsonPrimitive("cli-${UUID.randomUUID().toString().replace("-", "")}")
+				val needRequestId = ("request_id" in opRequired || (directTool != null && !hasWorkspaceCall && "request_id" in opProps)) &&
+					"request_id" !in finalRequest
+				val needProjectId = ("project_id" in opRequired || (directTool != null && !hasWorkspaceCall && "project_id" in opProps)) &&
+					"project_id" !in finalRequest
+				val needState = ("state" in opRequired) && "state" !in finalRequest
+
+				if (needRequestId) {
+					finalRequest["request_id"] = JsonPrimitive("cli-${UUID.randomUUID().toString().replace("-", "")}")
+				}
+				if ((needProjectId || needState) && options.operation != "workspace_inspect" && ("workspace_inspect" in tools || hasWorkspaceCall)) {
+					val inspectReq = buildJsonObject { put("scope", "project") }
+					val inspectOut = if ("workspace_inspect" in tools) {
+						client.callTool("workspace_inspect", buildJsonObject { put("request", inspectReq) })
+					} else {
+						client.callTool("workspace_call", buildJsonObject {
+							put("operation", "workspace_inspect")
+							put("request", inspectReq)
+						})
 					}
-					if ("project_id" in directProps && "project_id" !in finalRequest) {
-						val inspectOut = client.callTool(
-							"workspace_inspect",
-							buildJsonObject { putJsonObject("request") { put("scope", "project") } },
-						)
-						val pid = inspectOut.structured["data"]?.jsonObject?.get("project_id")?.jsonPrimitive?.contentOrNull
+					val inspectData = inspectOut.takeUnless { it.isError }?.structured?.get("data") as? JsonObject
+					if (needProjectId) {
+						val pid = inspectData?.get("project_id")?.jsonPrimitive?.contentOrNull
 						finalRequest["project_id"] = if (pid != null) JsonPrimitive(pid) else JsonNull
+					}
+					if (needState) {
+						inspectData?.get("state")?.jsonPrimitive?.contentOrNull?.let { st ->
+							finalRequest["state"] = JsonPrimitive(st)
+						}
 					}
 				}
 

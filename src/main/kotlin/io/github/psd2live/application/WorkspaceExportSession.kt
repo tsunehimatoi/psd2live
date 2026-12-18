@@ -20,7 +20,7 @@ internal class WorkspaceExportSession(
         return captured.model
     }
 
-    suspend fun model(outputDirectory: Path): JsonObject {
+    suspend fun model(outputDirectory: Path, allowMissingPlugins: Boolean = false): JsonObject {
         require(outputDirectory.isAbsolute && !Files.isRegularFile(outputDirectory)) { "Provide an absolute output directory" }
         val config = generated.config
         require(config.exportCmo3 || config.exportMoc3) { "Enable at least one model export format in settings" }
@@ -30,7 +30,7 @@ internal class WorkspaceExportSession(
         val stage = staging(target.parent ?: target)
         try {
             val result = runInterruptible(Dispatchers.Default) {
-                pipeline.export(generated, sourceName, stage, progress(context, 0f, 0.9f))
+                pipeline.export(generated, sourceName, stage, progress(context, 0f, 0.9f), allowMissingPlugins = allowMissingPlugins)
             }
             val files = result.exportedFiles.map { file ->
                 val relative = stage.relativize(file.path.toAbsolutePath().normalize())
@@ -50,7 +50,12 @@ internal class WorkspaceExportSession(
     }
 
     /** Exports the captured rig through [targetId]; the files and the loss report land in [outputDirectory]. */
-    suspend fun target(targetId: String, outputDirectory: Path, settings: Map<String, String>): JsonObject {
+    suspend fun target(
+        targetId: String,
+        outputDirectory: Path,
+        settings: Map<String, String>,
+        allowMissingPlugins: Boolean = false,
+    ): JsonObject {
         require(outputDirectory.isAbsolute && !Files.isRegularFile(outputDirectory)) { "Provide an absolute output directory" }
         val config = generated.config
         val target = ExportService.registry(config)[targetId]
@@ -62,7 +67,7 @@ internal class WorkspaceExportSession(
         try {
             val options = ExportService.options(target, baseName, config, settings)
             val report = runInterruptible(Dispatchers.Default) {
-                ExportService.writeStaged(generated, target, options, stage)
+                ExportService.writeStaged(generated, target, options, stage, allowMissingPlugins = allowMissingPlugins)
             }
             val output = buildJsonObject {
                 put("state", captured.state); put("revision", captured.revision); put("target", report.target); put("compiler", report.compiler)

@@ -473,7 +473,11 @@ internal class WorkspaceHost<V>(
         }
         return session.psd(Path.of(path), scale, includeGeneratedLayers)
     }
-    override suspend fun exportModel(state: String, outputDirectory: String): kotlinx.serialization.json.JsonObject {
+    override suspend fun exportModel(
+        state: String,
+        outputDirectory: String,
+        allowMissingPlugins: Boolean,
+    ): kotlinx.serialization.json.JsonObject {
         val session = editMutex.withLock {
             val captured = captureForMutation()
             requireExpected(state, captured)
@@ -481,10 +485,15 @@ internal class WorkspaceHost<V>(
             if (current.facts().analyzing || current.facts().generating && mutationAuthor(MutationAuthor.AGENT) != MutationAuthor.USER) throw WorkspaceBusy()
             WorkspaceExportSession(captured, WorkspaceExportSession.resolveSourceName(current.facts()))
         }
-        return session.model(Path.of(outputDirectory))
+        return session.model(Path.of(outputDirectory), allowMissingPlugins = allowMissingPlugins)
     }
-    override suspend fun exportTarget(state: String, targetId: String, outputDirectory: String,
-                                      settings: Map<String, String>): kotlinx.serialization.json.JsonObject {
+    override suspend fun exportTarget(
+        state: String,
+        targetId: String,
+        outputDirectory: String,
+        settings: Map<String, String>,
+        allowMissingPlugins: Boolean,
+    ): kotlinx.serialization.json.JsonObject {
         val session = editMutex.withLock {
             val captured = captureForMutation()
             requireExpected(state, captured)
@@ -492,7 +501,7 @@ internal class WorkspaceHost<V>(
             if (current.facts().analyzing || current.facts().generating && mutationAuthor(MutationAuthor.AGENT) != MutationAuthor.USER) throw WorkspaceBusy()
             WorkspaceExportSession(captured, WorkspaceExportSession.resolveSourceName(current.facts()))
         }
-        return session.target(targetId, Path.of(outputDirectory), settings)
+        return session.target(targetId, Path.of(outputDirectory), settings, allowMissingPlugins = allowMissingPlugins)
     }
     override fun projectSettings(): kotlinx.serialization.json.JsonObject = captureQueries().projectSettings()
 

@@ -15,7 +15,7 @@ import java.nio.file.Path
  */
 internal object ExportCli {
 	private const val USAGE = """Usage:
-  psd2live export <input.psd2live|input.psd> --target <id> [--output <dir>] [--name <base>] [--set key=value]...
+  psd2live export <input.psd2live|input.psd> --target <id> [--output <dir>] [--name <base>] [--set key=value]... [--allow-missing-plugins]
   psd2live targets
 
 Defaults:
@@ -52,6 +52,7 @@ Exit codes: 0 success, 1 export failure, 2 usage error."""
 		var targetId: String? = null
 		var output: Path? = null
 		var name: String? = null
+		var allowMissingPlugins = false
 		val settings = LinkedHashMap<String, String>()
 		var index = 0
 		fun value(flag: String): String = rest.getOrNull(++index) ?: throw IllegalArgumentException("$flag needs a value")
@@ -61,6 +62,7 @@ Exit codes: 0 success, 1 export failure, 2 usage error."""
 					"--target" -> targetId = value(argument)
 					"--output" -> output = Path.of(value(argument))
 					"--name" -> name = value(argument)
+					"--allow-missing-plugins" -> allowMissingPlugins = true
 					"--set" -> value(argument).let { pair ->
 						val key = pair.substringBefore('=', "")
 						require(key.isNotBlank() && '=' in pair) { "--set expects key=value: $pair" }
@@ -86,7 +88,13 @@ Exit codes: 0 success, 1 export failure, 2 usage error."""
 				val target = ExportService.registry(preview.config)[targetId!!]
 				val baseName = name ?: source.fileName.toString().substringBeforeLast('.').ifBlank { "model" }
 				val directory = output ?: source.parent.resolve("${baseName}-${target.id}")
-				val report = ExportService.export(preview, target, ExportService.options(target, baseName, preview.config, settings), directory)
+				val report = ExportService.export(
+					preview,
+					target,
+					ExportService.options(target, baseName, preview.config, settings),
+					directory,
+					allowMissingPlugins = allowMissingPlugins,
+				)
 				println("Exported ${report.files.size} files to ${directory.toAbsolutePath()} (compiler ${report.compiler})")
 				report.files.forEach { println("  $it") }
 				if (report.losses.isNotEmpty()) {

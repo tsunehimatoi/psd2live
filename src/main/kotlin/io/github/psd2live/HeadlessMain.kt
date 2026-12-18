@@ -17,6 +17,7 @@ import kotlin.system.exitProcess
  */
 fun main(arguments: Array<String>) {
 	System.setProperty("java.awt.headless", "true")
+	installUtf8StdStreams()
 	configureLanguage(arguments)
 	val command = commandArguments(arguments)
 	if (command.isEmpty()) {
@@ -26,8 +27,84 @@ fun main(arguments: Array<String>) {
 	runHeadlessCli(command)
 }
 
-internal fun runHeadlessCli(command: List<String>) {
+internal fun installUtf8StdStreams() {
+	System.setOut(java.io.PrintStream(java.io.FileOutputStream(java.io.FileDescriptor.out), true, Charsets.UTF_8))
+	System.setErr(java.io.PrintStream(java.io.FileOutputStream(java.io.FileDescriptor.err), true, Charsets.UTF_8))
+}
+
+internal data class GlobalCliOptions(
+	val command: List<String>,
+	val outputFormat: String? = null,
+) {
+	val jsonOutput: Boolean get() = outputFormat == "json"
+}
+
+private val CLI_SUBCOMMANDS = setOf("mcp", "server", "call", "help", "export", "targets", "animation", "cubism")
+
+internal fun parseOutputFormatValue(raw: String): String = when (raw.trim().lowercase(java.util.Locale.ROOT)) {
+	"json" -> "json"
+	"text" -> "text"
+	else -> throw CliUsageException("Invalid --output format: $raw (expected text or json)")
+}
+
+/**
+ * Extracts global CLI output flags (`--output <text|json>`, `--output=<text|json>`, or legacy `--json`)
+ * when they appear before a recognized subcommand, without interfering with legacy `--input ... --output <dir>`.
+ */
+internal fun extractGlobalCliOptions(arguments: List<String>): GlobalCliOptions {
+	if (arguments.isEmpty()) return GlobalCliOptions(arguments)
+	var probe = 0
+	while (probe < arguments.size) {
+		val token = arguments[probe]
+		when {
+			token == "--json" -> probe++
+			token == "--output" -> probe += 2
+			token.startsWith("--output=") -> probe++
+			else -> break
+		}
+	}
+	val subcommand = arguments.getOrNull(probe)
+	if (subcommand == null || subcommand !in CLI_SUBCOMMANDS) {
+		return GlobalCliOptions(arguments)
+	}
+	var outputFormat: String? = null
+	var i = 0
+	while (i < probe) {
+		val token = arguments[i]
+		when {
+			token == "--json" -> {
+				outputFormat = "json"
+				i++
+			}
+			token == "--output" -> {
+				val value = arguments.getOrNull(i + 1)
+					?: throw CliUsageException("--output requires a value (text or json)")
+				outputFormat = parseOutputFormatValue(value)
+				i += 2
+			}
+			token.startsWith("--output=") -> {
+				outputFormat = parseOutputFormatValue(token.substringAfter('='))
+				i++
+			}
+			else -> i++
+		}
+	}
+	return GlobalCliOptions(arguments.drop(probe), outputFormat)
+}
+
+internal fun runHeadlessCli(rawCommand: List<String>) {
 	System.setProperty("java.awt.headless", "true")
+	val global = try {
+		extractGlobalCliOptions(rawCommand)
+	} catch (usage: CliUsageException) {
+		System.err.println(usage.message)
+		exitProcess(CLI_EXIT_USAGE_ERROR)
+	}
+	val command = global.command
+	if (command.isEmpty()) {
+		printUsage()
+		return
+	}
 	if (command.first() == "--aot-train") {
 		runAotTraining()
 		return
@@ -48,13 +125,13 @@ internal fun runHeadlessCli(command: List<String>) {
 		})
 	}
 	if (command.first() == "server") {
-		exitProcess(ServerCli.run(command))
+		exitProcess(ServerCli.run(command, defaultJson = global.jsonOutput))
 	}
 	if (command.first() == "call") {
 		exitProcess(CallCli.run(command))
 	}
 	if (command.first() == "help") {
-		exitProcess(HelpCli.run(command))
+		exitProcess(HelpCli.run(command, defaultJson = global.jsonOutput))
 	}
 	if (command.first() == "export" || command.first() == "targets") {
 		exitProcess(ExportCli.run(command))

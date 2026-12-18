@@ -249,16 +249,22 @@ internal object ModifierHeadCacheCodec {
 		pipeline: PSD2LivePipeline,
 		artwork: SourceArt,
 		config: PipelineConfig,
-		expectedFingerprint: String,
+		expectedFingerprint: String?,
 		bytes: ByteArray,
 		progress: ProgressListener,
 		previousAtlas: PackedAtlas?,
 		buildInputs: Any?,
+		requireActiveForMissingPlugins: Boolean = false,
 	): RigPreviewModel? {
 		val stackJson = config.rigEdits.modifierStack ?: return null
 		val stack = RigModifierStack.fromJson(stackJson)
 		val ordinary = RigModifierPipeline.ordinaryConfig(config)
 		if (!pipeline.materializable(ordinary) || RigLayerDeletion.deferred(ordinary)) return null
+		val missingIds = if (requireActiveForMissingPlugins) {
+			ModifierPluginCatalog.missingInstances(stack).mapTo(HashSet()) { it.id }
+		} else {
+			emptySet()
+		}
 
 		// Overlap CPU-heavy modifier cache payload + base rig decoding with analyze + atlas packing.
 		val decodeFuture = java.util.concurrent.CompletableFuture.supplyAsync {
@@ -267,6 +273,10 @@ internal object ModifierHeadCacheCodec {
 			} catch (_: Exception) {
 				null
 			} ?: return@supplyAsync null
+			if (missingIds.isNotEmpty()) {
+				val entryById = payload.entries.associateBy { it.instance.id }
+				if (missingIds.none { entryById[it]?.status == ModifierStatus.ACTIVE }) return@supplyAsync null
+			}
 			val base = try {
 				MaterializedRigCodec.decode(payload.baseRigHeader, payload.baseRigObjects)
 			} catch (_: Exception) {
@@ -490,7 +500,7 @@ internal object ModifierHeadCacheCodec {
 		val bundleNonPngAssets: List<CubismRuntimeAsset>?,
 	)
 
-	private fun decodePayload(bytes: ByteArray, expectedFingerprint: String, stack: RigModifierStack): DecodedPayload? {
+	private fun decodePayload(bytes: ByteArray, expectedFingerprint: String?, stack: RigModifierStack): DecodedPayload? {
 		InflaterInputStream(ByteArrayInputStream(bytes)).use { inflate ->
 			DataInputStream(inflate).use { input ->
 				if (input.readInt() != MAGIC) throw IOException("Invalid modifier head cache magic")
@@ -502,7 +512,7 @@ internal object ModifierHeadCacheCodec {
 				if (header["format"]?.jsonPrimitive?.contentOrNull != FORMAT) return null
 				if (header["version"]?.jsonPrimitive?.intOrNull != VERSION) return null
 				if (header["build"]?.jsonPrimitive?.contentOrNull != Compiler.version) return null
-				if (header["fingerprint"]?.jsonPrimitive?.contentOrNull != expectedFingerprint) return null
+				if (expectedFingerprint != null && header["fingerprint"]?.jsonPrimitive?.contentOrNull != expectedFingerprint) return null
 
 				val poolSize = input.readInt()
 				if (poolSize < 0 || poolSize > 500_000) throw IOException("Invalid pool size")

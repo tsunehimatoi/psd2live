@@ -92,6 +92,17 @@ internal object ProjectHeadCache {
 		}
 	}
 
+	/**
+	 * Returns the archive-seeded modifier-stack HEAD bytes for [revision] regardless of plugin availability
+	 * in the fingerprint, for read-only restoration when external plugins in the stack are not installed locally.
+	 */
+	fun lookupModifierHeadForMissingPlugins(revision: String): ByteArray? {
+		if (!enabled) return null
+		return synchronized(seededModifierHeads) {
+			seededModifierHeads[revision]?.bytes
+		}
+	}
+
 	/** Clears all in-memory modifier head cache entries (for tests simulating a cold process). */
 	fun clearModifierHeads() {
 		synchronized(liveModifierHeads) { liveModifierHeads.clear() }

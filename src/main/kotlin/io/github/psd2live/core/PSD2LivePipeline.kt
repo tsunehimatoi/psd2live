@@ -723,8 +723,11 @@ class PSD2LivePipeline {
 	 * checked. The workspace exports its committed model this way, so the files are the preview, never a rebuild.
 	 */
 	fun export(model: RigPreviewModel, sourceName: String, outputDirectory: Path,
-	           progress: ProgressListener = ProgressListener { _, _ -> }): PipelineResult {
-		model.config.rigEdits.modifierStack?.let { io.github.psd2live.core.modifier.ModifierPluginCatalog.requireAvailable(io.github.psd2live.core.modifier.RigModifierStack.fromJson(it)) }
+	           progress: ProgressListener = ProgressListener { _, _ -> },
+	           allowMissingPlugins: Boolean = false): PipelineResult {
+		if (!allowMissingPlugins) {
+			model.config.rigEdits.modifierStack?.let { io.github.psd2live.core.modifier.ModifierPluginCatalog.requireAvailable(io.github.psd2live.core.modifier.RigModifierStack.fromJson(it)) }
+		}
 		val (analysis, atlas, rig, config) = model
 		val baseName = safeBaseName(sourceName.substringBeforeLast('.'))
 		val imported = config.rigEdits.importedCmo3 != null
