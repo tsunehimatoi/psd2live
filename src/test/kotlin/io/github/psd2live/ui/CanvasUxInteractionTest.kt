@@ -494,4 +494,159 @@ class CanvasUxInteractionTest {
             assertEquals(layerA, editor.state.selectedLayerId)
         }
     }
+
+    @Test
+    fun editModeDragOverOtherArtMeshPerformsVertexMarqueeWhileClickSwitchesCleanly() = runBlocking {
+        withHeadEditor { vm, editor, viewport ->
+            val preview = requireNotNull(editor.state.previewModel)
+            vm.setCanvasViewOptions(
+                vm.state.value.activeCanvas.id,
+                editor.state.activeTabView.copy(showWarp = false, showRotation = false),
+                io.github.psd2live.ui.state.CanvasMode.EDIT,
+            )
+            val zoomedViewport = viewport.copy(scale = 2.5)
+            editor.viewport = zoomedViewport
+
+            val meshLayers = editor.state.effectiveVisibleLayerIds.filter { id ->
+                editor.target(preview.rig.puppet, id, null)?.kind == "mesh"
+            }
+            var pair: Pair<Pair<String, Offset>, Pair<String, Offset>>? = null
+            outer@ for (a in meshLayers) {
+                for (b in meshLayers) {
+                    if (a == b) continue
+                    val probeA = findNonVertexProbeOnLayer(editor, zoomedViewport, a, setOf(a, b)) ?: continue
+                    val probeB = findNonVertexProbeOnLayer(editor, zoomedViewport, b, setOf(a, b)) ?: continue
+                    pair = (a to probeA) to (b to probeB)
+                    break@outer
+                }
+            }
+            assertNotNull(pair, "Expected two distinct ArtMeshes with non-vertex interior probes")
+            val (layerA, _) = pair.first
+            val (layerB, posB) = pair.second
+
+            val targetA = requireNotNull(editor.target(preview.rig.puppet, layerA, null))
+            val ptsA = editor.screen(targetA.geometry.points, targetA, zoomedViewport)
+            assertTrue(ptsA.isNotEmpty())
+            // Drag endpoint that spans from posB across all vertices of layerA (guaranteed > 5px drag).
+            val farCorner = Offset(
+                if (posB.x <= ptsA.maxOf { it.x }) ptsA.maxOf { it.x } + 40f else ptsA.minOf { it.x } - 40f,
+                if (posB.y <= ptsA.maxOf { it.y }) ptsA.maxOf { it.y } + 40f else ptsA.minOf { it.y } - 40f,
+            )
+
+            // 1. Element Focus (DEFORM + ELEMENT):
+            editor.objects = setOf(layerA)
+            assertTrue(editor.enterElementFocus())
+            editor.tool = CanvasTool.SELECT
+            editor.selectionStyle = SelectionStyle.BOX
+            editor.vertices = emptySet()
+
+            // Press over layerB and drag > 5px -> MUST stay on layerA and marquee layerA's vertices!
+            editor.press(posB, zoomedViewport, shift = false, alt = false, ctrl = false)
+            assertEquals(setOf(layerA), editor.objects, "Pressing over another ArtMesh must NOT switch immediately")
+            editor.move(farCorner, zoomedViewport, shift = false, alt = false, ctrl = false)
+            editor.release()
+            editor.finishSelection(zoomedViewport)
+            assertTrue(editor.inElementFocus)
+            assertEquals(setOf(layerA), editor.objects, "Dragging over another ArtMesh must NOT switch edited object")
+            assertEquals(layerA, editor.state.selectedLayerId)
+            assertTrue(editor.vertices.isNotEmpty(), "Drag marquee starting over another ArtMesh should select vertices of active mesh")
+
+            // Shift+Drag starting over layerB (> 5px) must NOT add layerB to objects.
+            editor.press(posB, zoomedViewport, shift = true, alt = false, ctrl = false)
+            editor.move(farCorner, zoomedViewport, shift = true, alt = false, ctrl = false)
+            editor.release()
+            editor.finishSelection(zoomedViewport)
+            assertEquals(setOf(layerA), editor.objects, "Shift+Drag starting over another ArtMesh must NOT add it to objects")
+
+            // Genuine Click (press + small <= 5px jitter + release) over layerB -> switches cleanly to layerB!
+            editor.press(posB, zoomedViewport, shift = false, alt = false, ctrl = false)
+            editor.move(posB + Offset(3f, 2f), zoomedViewport, shift = false, alt = false, ctrl = false)
+            editor.release()
+            editor.finishSelection(zoomedViewport)
+            assertTrue(editor.inElementFocus)
+            assertEquals(setOf(layerB), editor.objects, "Genuine click on another ArtMesh should switch to it in-place")
+            assertEquals(layerB, editor.state.selectedLayerId)
+
+            // 2. EDIT (Mesh Topology) mode:
+            editor.objects = setOf(layerA)
+            editor.setHierarchyMode(EditHierarchyMode.EDIT)
+            editor.tool = CanvasTool.SELECT
+            editor.selectionStyle = SelectionStyle.BOX
+            editor.vertices = emptySet()
+
+            // Press over layerB and drag > 5px in EDIT mode -> vertex marquee on layerA, NO switch to layerB!
+            editor.press(posB, zoomedViewport, shift = false, alt = false, ctrl = false)
+            assertEquals(setOf(layerA), editor.objects)
+            editor.move(farCorner, zoomedViewport, shift = false, alt = false, ctrl = false)
+            editor.release()
+            editor.finishSelection(zoomedViewport)
+            assertEquals(EditHierarchyMode.EDIT, editor.hierarchyMode)
+            assertEquals(setOf(layerA), editor.objects, "Drag in EDIT mode over another ArtMesh must NOT switch object")
+            assertTrue(editor.vertices.isNotEmpty(), "Drag marquee in EDIT mode should select vertices on active mesh")
+
+            // Genuine Shift+Click on layerB adds layerB in-place, and Alt+Click removes it in-place.
+            editor.press(posB, zoomedViewport, shift = true, alt = false, ctrl = false)
+            editor.release()
+            editor.finishSelection(zoomedViewport)
+            assertEquals(setOf(layerA, layerB), editor.objects)
+
+            editor.press(posB, zoomedViewport, shift = false, alt = true, ctrl = false)
+            editor.release()
+            editor.finishSelection(zoomedViewport)
+            assertEquals(setOf(layerA), editor.objects)
+        }
+    }
+
+    @Test
+    fun previewMeshDefaultOffPreventsReferenceWireframePopupWhileEditMeshIsOn() {
+        val defaults = io.github.psd2live.ui.state.TabViewOptions.Default
+        assertFalse(defaults.showPreviewMesh, "Preview Mesh must default to OFF")
+        assertTrue(defaults.showEditMesh, "Edit Mesh must default to ON")
+
+        // In Element Focus / EDIT mode with default toggles:
+        // Preview Mesh (read-only reference wireframes for other/hovered parts) is OFF,
+        // while Edit Mesh (active mesh vertices & wireframe) is ON.
+        assertFalse(
+            io.github.psd2live.ui.views.shouldRenderPreviewMeshWireframe(
+                EditHierarchyMode.DEFORM,
+                defaults.showPreviewMesh,
+                defaults.meshWireframeScope,
+            ),
+        )
+        assertFalse(
+            io.github.psd2live.ui.views.shouldRenderPreviewMeshWireframe(
+                EditHierarchyMode.EDIT,
+                defaults.showPreviewMesh,
+                defaults.meshWireframeScope,
+            ),
+        )
+        assertTrue(
+            io.github.psd2live.ui.views.shouldRenderEditMeshWireframe(
+                EditHierarchyMode.DEFORM,
+                CanvasFocusLevel.ELEMENT,
+                defaults.showEditMesh,
+                defaults.meshWireframeScope,
+            ),
+        )
+        assertTrue(
+            io.github.psd2live.ui.views.shouldRenderEditMeshWireframe(
+                EditHierarchyMode.EDIT,
+                CanvasFocusLevel.OBJECT,
+                defaults.showEditMesh,
+                defaults.meshWireframeScope,
+            ),
+        )
+
+        // Turning Edit Mesh OFF hides editable wireframe cleanly without affecting Preview Mesh.
+        val editOff = defaults.copy(showEditMesh = false)
+        assertFalse(editOff.showPreviewMesh)
+        assertFalse(
+            io.github.psd2live.ui.views.shouldRenderEditMeshWireframe(
+                EditHierarchyMode.EDIT,
+                CanvasFocusLevel.OBJECT,
+                editOff.showEditMesh,
+                editOff.meshWireframeScope,
+            ),
+        )
+    }
 }

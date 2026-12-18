@@ -155,10 +155,10 @@ enum class MeshWireframeScope(val jsonName: String) {
 data class TabViewOptions(
 	val showTexture: Boolean = true,
 	val showMesh: Boolean = false,
-	/** Whether mesh wireframe is shown in Object / Select mode (default OFF). */
-	val showMeshInObjectMode: Boolean = false,
-	/** Whether mesh wireframe is shown in Edit / Element Focus mode (default ON). */
-	val showMeshInEditMode: Boolean = true,
+	/** Preview Mesh (read-only reference wireframe for non-edited / object-level / hovered meshes; default OFF). */
+	val showPreviewMesh: Boolean = false,
+	/** Edit Mesh (editable wireframe & vertices for actively focused meshes in Element Focus / EDIT / SIMULATE; default ON). */
+	val showEditMesh: Boolean = true,
 	val showWarp: Boolean = false,
 	val showRotation: Boolean = false,
 	val showDeformPaths: Boolean = true,
@@ -198,14 +198,14 @@ data class TabViewOptions(
 	/** Whether the canvas hierarchy navigation breadcrumb bar is shown (hidden by default). */
 	val showBreadcrumb: Boolean = false,
 ) {
-	/** Resolves whether mesh wireframe is enabled for the active mode (Edit/Element vs Object/Select). */
+	/** Resolves the active mesh toggle for quick-bar/pie display (Edit Mesh in edit mode, Preview Mesh in object mode). */
 	fun effectiveShowMesh(inEditMode: Boolean): Boolean =
-		if (inEditMode) showMeshInEditMode else showMeshInObjectMode
+		if (inEditMode) showEditMesh else showPreviewMesh
 
-	/** Returns a copy with the mesh wireframe toggle updated for the active mode only. */
+	/** Returns a copy with the relevant purpose-based mesh toggle updated (Edit Mesh in edit mode, Preview Mesh otherwise). */
 	fun withShowMeshForMode(inEditMode: Boolean, on: Boolean): TabViewOptions =
-		if (inEditMode) copy(showMeshInEditMode = on, showMesh = on)
-		else copy(showMeshInObjectMode = on, showMesh = on)
+		if (inEditMode) copy(showEditMesh = on, showMesh = on)
+		else copy(showPreviewMesh = on, showMesh = on)
 
 	/** Resolved focus mode keeping legacy [dimUnselected] / [filterSelectedOnly] callers in sync. */
 	val effectiveFocusMode: CanvasFocusMode
@@ -294,12 +294,12 @@ data class CanvasModeSession(
 		val normalized = if (next == EditHierarchyMode.SELECT) EditHierarchyMode.DEFORM else next
 		val from = viewMode ?: return copy(viewMode = EditHierarchyMode.DEFORM).withHierarchyView(normalized)
 		if (from == normalized) return this
-		// The canvas aids and per-mode mesh toggles belong to the canvas, not one hierarchy preset.
+		// The canvas aids and purpose-based mesh toggles belong to the canvas, not one hierarchy preset.
 		return copy(
 			view = (modeViews[normalized] ?: hierarchyModeViewPreset(normalized, view)).copy(
 				aids = view.aids,
-				showMeshInObjectMode = view.showMeshInObjectMode,
-				showMeshInEditMode = view.showMeshInEditMode,
+				showPreviewMesh = view.showPreviewMesh,
+				showEditMesh = view.showEditMesh,
 			),
 			viewMode = normalized,
 			modeViews = modeViews - normalized + (from to view),
@@ -838,8 +838,8 @@ data class PSD2LiveState(
 	val showRotation: Boolean get() = activeTabView.showRotation
 	val showDeformPaths: Boolean get() = activeTabView.showDeformPaths
 	val showMesh: Boolean get() = activeTabView.showMesh
-	val showMeshInObjectMode: Boolean get() = activeTabView.showMeshInObjectMode
-	val showMeshInEditMode: Boolean get() = activeTabView.showMeshInEditMode
+	val showPreviewMesh: Boolean get() = activeTabView.showPreviewMesh
+	val showEditMesh: Boolean get() = activeTabView.showEditMesh
 	val showSkeleton: Boolean get() = activeTabView.showSkeleton
 	val showTexture: Boolean get() = activeTabView.showTexture
 	val warpShowNames: Boolean get() = activeTabView.warpShowNames

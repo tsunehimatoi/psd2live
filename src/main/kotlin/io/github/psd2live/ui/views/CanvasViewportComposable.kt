@@ -243,15 +243,12 @@ fun CanvasViewportComposable(
 			editor.hierarchyMode == EditHierarchyMode.SIMULATE ||
 			editor.inElementFocus
 		)
+	val showPreviewMesh = if (mode == CanvasMode.EDIT) viewOptions.showPreviewMesh else viewOptions.showMesh
+	val showEditMesh = viewOptions.showEditMesh
 	val showMesh = if (mode == CanvasMode.EDIT) {
 		viewOptions.effectiveShowMesh(inEditMode)
 	} else {
 		viewOptions.showMesh
-	}
-	val effectiveMeshWireframeScope = if (mode == CanvasMode.EDIT && !inEditMode && viewOptions.showMeshInObjectMode) {
-		MeshWireframeScope.ALWAYS
-	} else {
-		viewOptions.meshWireframeScope
 	}
 	val showTexture = viewOptions.showTexture
 	val showRotation = viewOptions.showRotation
@@ -2360,15 +2357,18 @@ fun CanvasViewportComposable(
 					}
 
 					// 3b's choice of meshes. The GPU draws them in its frame; the Java2D guide pass draws them in software.
-					// In Rest Mesh EDIT mode, ArtMesh wireframes ALWAYS render automatically even when showMesh is OFF.
-					// Other modes follow viewOptions.meshWireframeScope and showMesh.
-					val allowEditWireframe = shouldRenderMeshWireframe(
-						editor.hierarchyMode,
-						editor.focusLevel,
-						showMesh,
-						effectiveMeshWireframeScope,
-					)
-					val wireItems: List<WireItem> = if (if (mode == CanvasMode.EDIT) !allowEditWireframe else !showMesh) emptyList() else buildList {
+					// Preview Mesh (read-only wireframe for non-edited / object-level / hovered meshes) ONLY renders
+					// when showPreviewMesh is explicitly ON, so editing or hovering other parts never pops up yellow wireframes.
+					val allowPreviewWireframe = if (mode == CanvasMode.EDIT) {
+						shouldRenderPreviewMeshWireframe(
+							editor.hierarchyMode,
+							showPreviewMesh,
+							viewOptions.meshWireframeScope,
+						)
+					} else {
+						showPreviewMesh
+					}
+					val wireItems: List<WireItem> = if (!allowPreviewWireframe) emptyList() else buildList {
 						fun wire(drawable: io.github.psd2live.rig.model.Drawable, selected: Boolean, dimmed: Boolean, hovered: Boolean = false) {
 							if (drawable.mesh == null || drawable.id !in geometry.worldPositions) return
 							val layerId = model.rig.layerIdByDrawableId[drawable.id.raw] ?: return
@@ -2864,8 +2864,8 @@ fun CanvasViewportComposable(
                 selectedLayerId = canvasState.selectedLayerId,
                 selectedLayerIds = canvasState.selectedLayerIds,
                 selectedDeformerId = canvasState.selectedDeformerId,
-                showMesh = showMesh,
-                meshWireframeScope = effectiveMeshWireframeScope,
+                showEditMesh = showEditMesh,
+                meshWireframeScope = viewOptions.meshWireframeScope,
                 showRotation = showRotation,
                 showGuides = aids.showGuides,
                 showBreadcrumb = viewOptions.showBreadcrumb,
@@ -4016,32 +4016,57 @@ private fun sanitizeDeformerLabel(name: String, maxChars: Int = 24): String {
 }
 
 /**
- * Controls whether ArtMesh wireframe triangles and mesh vertices render on the edit canvas:
- * - Rest Mesh [EditHierarchyMode.EDIT] ALWAYS shows the mesh wireframe automatically even when
- *   [showMesh] is false or [scope] is [MeshWireframeScope.OFF].
- * - Outside [EditHierarchyMode.EDIT], requires [showMesh] and [scope] != [MeshWireframeScope.OFF]:
- *   - [MeshWireframeScope.ELEMENT_AND_EDIT] (default): hidden in Object Focus and SELECT, shown in Element Focus and SIMULATE.
- *   - [MeshWireframeScope.ALWAYS]: shown in Object Focus and SELECT as well as Element Focus and SIMULATE.
+ * Controls whether read-only Preview Mesh wireframes (for non-edited / object-level / hovered meshes)
+ * render on the edit canvas. Requires [showPreviewMesh] == true (default OFF) and [scope] != OFF.
+ */
+internal fun shouldRenderPreviewMeshWireframe(
+	hierarchyMode: EditHierarchyMode,
+	showPreviewMesh: Boolean,
+	scope: MeshWireframeScope = MeshWireframeScope.ELEMENT_AND_EDIT,
+): Boolean {
+	if (!showPreviewMesh || scope == MeshWireframeScope.OFF) return false
+	return when (hierarchyMode) {
+		EditHierarchyMode.DEFORM,
+		EditHierarchyMode.SELECT,
+		EditHierarchyMode.EDIT,
+		EditHierarchyMode.SIMULATE -> true
+		else -> false
+	}
+}
+
+/**
+ * Controls whether editable ArtMesh wireframes & vertices render in [CanvasEditorOverlay] for the
+ * actively focused mesh(es) in Element Focus, Rest Mesh EDIT, or SIMULATE mode.
+ * Respects [showEditMesh] (default ON, toggleable OFF when the user wants a clean view while editing).
+ */
+internal fun shouldRenderEditMeshWireframe(
+	hierarchyMode: EditHierarchyMode,
+	focusLevel: CanvasFocusLevel,
+	showEditMesh: Boolean,
+	scope: MeshWireframeScope = MeshWireframeScope.ELEMENT_AND_EDIT,
+): Boolean {
+	if (!showEditMesh) return false
+	if (hierarchyMode == EditHierarchyMode.EDIT) return true
+	if (scope == MeshWireframeScope.OFF) return false
+	return when (hierarchyMode) {
+		EditHierarchyMode.SIMULATE -> true
+		EditHierarchyMode.DEFORM -> focusLevel == CanvasFocusLevel.ELEMENT
+		else -> false
+	}
+}
+
+/**
+ * Resolves whether any ArtMesh wireframe renders for the active mode given both purpose-based toggles
+ * ([showPreviewMesh] for read-only reference wireframes, [showEditMesh] for actively edited meshes).
  */
 internal fun shouldRenderMeshWireframe(
 	hierarchyMode: EditHierarchyMode,
 	focusLevel: CanvasFocusLevel,
-	showMesh: Boolean,
+	showPreviewMesh: Boolean,
+	showEditMesh: Boolean,
 	scope: MeshWireframeScope = MeshWireframeScope.ELEMENT_AND_EDIT,
-): Boolean {
-	if (hierarchyMode == EditHierarchyMode.EDIT) return true
-	if (!showMesh || scope == MeshWireframeScope.OFF) return false
-	return when (hierarchyMode) {
-		EditHierarchyMode.SIMULATE -> true
-		EditHierarchyMode.DEFORM -> when (scope) {
-			MeshWireframeScope.ALWAYS -> true
-			MeshWireframeScope.ELEMENT_AND_EDIT -> focusLevel == CanvasFocusLevel.ELEMENT
-			MeshWireframeScope.OFF -> false
-		}
-		EditHierarchyMode.SELECT -> scope == MeshWireframeScope.ALWAYS
-		else -> false
-	}
-}
+): Boolean = shouldRenderPreviewMeshWireframe(hierarchyMode, showPreviewMesh, scope) ||
+	shouldRenderEditMeshWireframe(hierarchyMode, focusLevel, showEditMesh, scope)
 
 /**
  * Resolves the complete set of selected layer IDs for highlight/solo/dim/bounds feedback so

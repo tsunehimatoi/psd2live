@@ -2652,6 +2652,18 @@ internal class CanvasEditor(
      */
     private var pressedObject: String? = null
     private var objectMarquee = false
+    /**
+     * Deferred in-edit ArtMesh pick when a press in Element Focus / EDIT mode misses edited mesh
+     * vertices/edges/faces and lands on another ArtMesh. Cleared if the pointer drags past the
+     * drag threshold (becoming a pure vertex marquee); executed on release if it was a genuine click.
+     */
+    private data class PendingEditObjectPick(
+        val layerId: String,
+        val shift: Boolean,
+        val alt: Boolean,
+        val startPos: Offset,
+    )
+    private var pendingEditObjectPick: PendingEditObjectPick? = null
     private var initialScreenPoints = emptyList<List<Offset>>()
 
     /** Per target of a box drag, how far each point follows the picked ones under soft selection; null without it. */
@@ -3841,7 +3853,7 @@ internal class CanvasEditor(
         poseDrag = null
         activeBezierAnchor = null; activeBezierHandle = null; activeBezierHandleStart = null
         activeBrushWeights = null; activeBrushCenter = null; endMeshStroke()
-        marquee = emptyList(); draft = emptyList(); draftPathId = null; drawingPath = false
+        marquee = emptyList(); pendingEditObjectPick = null; draft = emptyList(); draftPathId = null; drawingPath = false
         pathDragging = false
         axis = null; gestureState = null; objectTargets = emptyList(); pendingObjects = emptyList()
         activeHandle = BoundingHandle.NONE
@@ -6908,89 +6920,101 @@ internal class CanvasEditor(
     }
 
     /**
-     * Cubism-style in-edit ArtMesh pick when no vertex/edge/face of an edited mesh was hit:
-     * - Shift + Left Click on a non-edited ArtMesh adds it to the active edit set in-place.
-     * - Alt + Left Click on an already-edited ArtMesh (when >1 mesh is edited) removes it in-place.
-     * - Plain Single Left Click on a non-edited ArtMesh switches the active edited target in-place
-     *   without exiting Element Focus or EDIT mode.
+     * Resolves whether a press in Element Focus or EDIT mode (that missed vertices/edges/faces of
+     * the currently edited mesh(es)) landed on another ArtMesh (or an already-edited ArtMesh under
+     * Alt when >1 mesh is edited).
+     *
+     * Does NOT mutate selection on pointer-down: the pick is deferred until pointer-release if the
+     * user does not drag past [EDIT_OBJECT_PICK_DRAG_THRESHOLD_PX], so dragging always performs a
+     * vertex marquee on the currently edited mesh(es) without switching to background parts.
      */
-    private fun tryInEditArtMeshPick(
+    private fun resolvePendingInEditArtMeshPick(
         pos: Offset,
         viewport: CanvasViewport,
         shift: Boolean,
         alt: Boolean,
         ctrl: Boolean,
-    ): Boolean {
-        if (ctrl || (!inElementFocus && hierarchyMode != EditHierarchyMode.EDIT)) return false
-        if (tool != CanvasTool.SELECT && tool != CanvasTool.TRANSFORM) return false
+    ): PendingEditObjectPick? {
+        if (ctrl || (!inElementFocus && hierarchyMode != EditHierarchyMode.EDIT)) return null
+        if (tool != CanvasTool.SELECT && tool != CanvasTool.TRANSFORM) return null
         val editedLayers = activeEditMeshLayerIds()
-        if (editedLayers.isEmpty() || target()?.kind != "mesh") return false
+        if (editedLayers.isEmpty() || target()?.kind != "mesh") return null
         val candidates = layerCandidates(pos, viewport)
-        if (candidates.isEmpty()) return false
+        if (candidates.isEmpty()) return null
         val topLayer = candidates.first()
         val topIsMesh = target(model, topLayer, null)?.kind == "mesh"
 
-        // Shift + Left Click: add another ArtMesh to the active edited mesh set in-place.
+        // Shift + Click: add another ArtMesh to the active edited mesh set in-place.
         if (shift && !alt) {
-            if (topLayer !in editedLayers && topIsMesh) {
-                objects = editedLayers + topLayer
-                dragging = false
-                targetAtPress = null
-                original = null
-                hoveredPick = null
-                notifyOverlayDraw()
-                return true
-            }
-            return false
+            return if (topLayer !in editedLayers && topIsMesh) {
+                PendingEditObjectPick(topLayer, shift = true, alt = false, startPos = pos)
+            } else null
         }
 
-        // Alt + Left Click: remove an already-edited ArtMesh when >1 mesh is in the edit set.
+        // Alt + Click: remove an already-edited ArtMesh when >1 mesh is in the edit set.
         if (alt && !shift) {
             if (editedLayers.size > 1) {
                 val toRemove = candidates.firstOrNull { it in editedLayers }
                 if (toRemove != null) {
-                    val removedDrawableId = target(model, toRemove, null)?.id
+                    return PendingEditObjectPick(toRemove, shift = false, alt = true, startPos = pos)
+                }
+            }
+            return null
+        }
+
+        // Plain Click: switch to a non-edited ArtMesh in-place without exiting edit mode.
+        if (!shift && !alt && topLayer !in editedLayers && topIsMesh) {
+            return PendingEditObjectPick(topLayer, shift = false, alt = false, startPos = pos)
+        }
+        return null
+    }
+
+    /** Executes a deferred in-edit ArtMesh click action on pointer release when no drag occurred. */
+    private fun applyPendingInEditArtMeshPick(pending: PendingEditObjectPick) {
+        val editedLayers = activeEditMeshLayerIds()
+        if (editedLayers.isEmpty() || target()?.kind != "mesh") return
+        when {
+            pending.shift && !pending.alt -> {
+                if (pending.layerId !in editedLayers) {
+                    objects = editedLayers + pending.layerId
+                    hoveredPick = null
+                    notifyOverlayDraw()
+                }
+            }
+            pending.alt && !pending.shift -> {
+                if (editedLayers.size > 1 && pending.layerId in editedLayers) {
+                    val removedDrawableId = target(model, pending.layerId, null)?.id
                     if (removedDrawableId != null && removedDrawableId in selection) {
                         selection = selection - removedDrawableId
                     }
-                    if (state.selectedLayerId == toRemove) {
+                    if (state.selectedLayerId == pending.layerId) {
                         selectedEdges = emptySet()
                         selectedFaces = emptySet()
                         activePath = null
                         pathPoint = -1
                         pathDragging = false
                     }
-                    objects = editedLayers - toRemove
-                    dragging = false
-                    targetAtPress = null
-                    original = null
+                    objects = editedLayers - pending.layerId
                     hoveredPick = null
                     notifyOverlayDraw()
-                    return true
                 }
             }
-            return false
+            !pending.shift && !pending.alt -> {
+                if (pending.layerId !in editedLayers) {
+                    selection = emptyMap()
+                    selectedEdges = emptySet()
+                    selectedFaces = emptySet()
+                    activePath = null
+                    pathPoint = -1
+                    pathDragging = false
+                    frameAngle = 0f
+                    transformAnchor = null
+                    objects = setOf(pending.layerId)
+                    hoveredPick = null
+                    notifyOverlayDraw()
+                }
+            }
         }
-
-        // Plain Single Left Click: switch to a non-edited ArtMesh in-place without exiting edit mode.
-        if (!shift && !alt && topLayer !in editedLayers && topIsMesh) {
-            selection = emptyMap()
-            selectedEdges = emptySet()
-            selectedFaces = emptySet()
-            activePath = null
-            pathPoint = -1
-            pathDragging = false
-            frameAngle = 0f
-            transformAnchor = null
-            objects = setOf(topLayer)
-            dragging = false
-            targetAtPress = null
-            original = null
-            hoveredPick = null
-            notifyOverlayDraw()
-            return true
-        }
-        return false
     }
 
     /**
@@ -8241,7 +8265,7 @@ internal class CanvasEditor(
         if (viewModel.isSnappingParameters) return true
         this.viewport = viewport
         error = null; gestureState = viewModel.currentWorkspaceState(); start = pos; previous = pos; dragStartPos = pos; snapAnchor = null
-        moved = false; additive = shift; subtractive = alt; pressedObject = null; objectMarquee = false
+        moved = false; additive = shift; subtractive = alt; pressedObject = null; objectMarquee = false; pendingEditObjectPick = null
         ctrlAtPress = ctrl
 
         // Place-then-confirm sessions own the canvas until Confirm/Esc (Warp / Rotation / Layer).
@@ -8736,9 +8760,12 @@ internal class CanvasEditor(
                 }
             }
         } else {
-            if (tryInEditArtMeshPick(pos, viewport, shift, alt, ctrl)) return true
+            val pendingPick = resolvePendingInEditArtMeshPick(pos, viewport, shift, alt, ctrl)
+            pendingEditObjectPick = pendingPick
             marquee = listOf(pos, pos)
-            if (!shift && !alt) { selection = emptyMap(); selectedEdges = emptySet(); selectedFaces = emptySet() }
+            if (pendingPick == null && !shift && !alt) {
+                selection = emptyMap(); selectedEdges = emptySet(); selectedFaces = emptySet()
+            }
         }
         if (editTarget.kind == "rotation") vertices = if (picked == setOf(1)) setOf(1) else setOf(0, 1)
         if ((alt || toggledOff) && picked.isNotEmpty() && editTarget.kind != "rotation") dragging = false
@@ -8785,9 +8812,10 @@ internal class CanvasEditor(
             return true
         }
         if (picked == null) {
-            if (tryInEditArtMeshPick(pos, viewport, shift, alt, ctrl)) return true
+            val pendingPick = resolvePendingInEditArtMeshPick(pos, viewport, shift, alt, ctrl)
+            pendingEditObjectPick = pendingPick
             marquee = listOf(pos, pos)
-            if (!shift && !alt) selection = emptyMap()
+            if (pendingPick == null && !shift && !alt) selection = emptyMap()
             original = model
             dragging = true
             return true
@@ -8819,6 +8847,17 @@ internal class CanvasEditor(
         if (simObstacleTool.dragging) { simObstacleTool.move(pos, viewport, shift); previous = pos; return }
         if (simCollisionPaintTool.dragging) { simCollisionPaintTool.move(pos, viewport); previous = pos; return }
         if (simTextureDirectionTool.dragging) { simTextureDirectionTool.move(pos, viewport); previous = pos; return }
+        val pendingPick = pendingEditObjectPick
+        if (pendingPick != null) {
+            if ((pos - pendingPick.startPos).getDistance() <= EDIT_OBJECT_PICK_DRAG_THRESHOLD_PX) {
+                return
+            }
+            // Dragging past threshold commits to a pure vertex marquee on the currently edited mesh(es).
+            pendingEditObjectPick = null
+            if (!additive && !subtractive) {
+                selection = emptyMap(); selectedEdges = emptySet(); selectedFaces = emptySet()
+            }
+        }
         moved = moved || (pos - start).getDistance() > 2f
         if (!moved) return
         if (!flushingDrag && canCoalesceActiveDrag(shift)) {
@@ -9351,6 +9390,20 @@ internal class CanvasEditor(
             return
         }
 
+        val pendingPick = pendingEditObjectPick
+        if (pendingPick != null) {
+            pendingEditObjectPick = null
+            marquee = emptyList()
+            targetAtPress = null
+            original = null
+            gestureState = null
+            if (!moved) {
+                applyPendingInEditArtMeshPick(pendingPick)
+            }
+            endTransformBox()
+            return
+        }
+
         if (marquee.isNotEmpty()) { endTransformBox(); return }
 
         val cmd = pending
@@ -9578,6 +9631,16 @@ internal class CanvasEditor(
     }
 
     fun finishSelection(viewport: CanvasViewport) {
+        val pendingPick = pendingEditObjectPick
+        if (pendingPick != null) {
+            pendingEditObjectPick = null
+            marquee = emptyList()
+            targetAtPress = null
+            original = null
+            gestureState = null
+            if (!moved) applyPendingInEditArtMeshPick(pendingPick)
+            return
+        }
         if (marquee.isEmpty()) return
         // Object marquee picks on press, so a marquee that never moved — a click, jitter included — is
         // already resolved and must not be re-derived here. Re-deriving it from a zero-area polygon
@@ -9752,3 +9815,6 @@ internal fun meshIntersectsMarquee(points: List<Offset>, polygon: List<Offset>, 
     val center = Offset((meshMinX + meshMaxX) * 0.5f, (meshMinY + meshMaxY) * 0.5f)
     return insidePolygon(center, polygon)
 }
+
+/** Drag distance in pixels beyond which a press over another ArtMesh in edit mode becomes a vertex marquee. */
+internal const val EDIT_OBJECT_PICK_DRAG_THRESHOLD_PX = 5f

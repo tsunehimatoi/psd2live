@@ -14,7 +14,9 @@ import io.github.psd2live.render.RigGuides
 import io.github.psd2live.rig.model.RigDeformedGeometry
 import io.github.psd2live.ui.state.CanvasMode
 import io.github.psd2live.ui.views.effectiveSelectedLayerIds
+import io.github.psd2live.ui.views.shouldRenderEditMeshWireframe
 import io.github.psd2live.ui.views.shouldRenderMeshWireframe
+import io.github.psd2live.ui.views.shouldRenderPreviewMeshWireframe
 import io.github.psd2live.rig.model.BlendMode
 import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.rig.model.DeformerId
@@ -207,35 +209,47 @@ class CanvasFocusVisualsTest {
 	}
 
 	@Test
-	fun objectFocusAndSelectNeverRenderMeshWireframeEvenWhenShowMeshIsOn() {
-		// Object Focus & SELECT must NEVER show mesh wireframe even when showMesh == true.
-		assertFalse(shouldRenderMeshWireframe(EditHierarchyMode.DEFORM, CanvasFocusLevel.OBJECT, showMesh = true))
-		assertFalse(shouldRenderMeshWireframe(EditHierarchyMode.SELECT, CanvasFocusLevel.OBJECT, showMesh = true))
-		assertFalse(shouldRenderMeshWireframe(EditHierarchyMode.SELECT, CanvasFocusLevel.ELEMENT, showMesh = true))
-		assertFalse(shouldRenderMeshWireframe(EditHierarchyMode.PAINT, CanvasFocusLevel.OBJECT, showMesh = true))
-		assertFalse(shouldRenderMeshWireframe(EditHierarchyMode.SKELETON, CanvasFocusLevel.OBJECT, showMesh = true))
+	fun previewMeshAndEditMeshWireframesAreControlledIndependentlyByPurpose() {
+		// Default (showPreviewMesh = false, showEditMesh = true):
+		// Preview Mesh (read-only reference wireframe) stays OFF everywhere — never pops up on hover/other parts!
+		assertFalse(shouldRenderPreviewMeshWireframe(EditHierarchyMode.DEFORM, showPreviewMesh = false))
+		assertFalse(shouldRenderPreviewMeshWireframe(EditHierarchyMode.SELECT, showPreviewMesh = false))
+		assertFalse(shouldRenderPreviewMeshWireframe(EditHierarchyMode.EDIT, showPreviewMesh = false))
+		assertFalse(shouldRenderPreviewMeshWireframe(EditHierarchyMode.SIMULATE, showPreviewMesh = false))
+		assertFalse(shouldRenderPreviewMeshWireframe(EditHierarchyMode.PAINT, showPreviewMesh = true))
+		assertFalse(shouldRenderPreviewMeshWireframe(EditHierarchyMode.SKELETON, showPreviewMesh = true))
 
-		// Rest Mesh EDIT mode ALWAYS auto-shows mesh wireframe even when showMesh == false.
-		assertTrue(shouldRenderMeshWireframe(EditHierarchyMode.EDIT, CanvasFocusLevel.OBJECT, showMesh = true))
-		assertTrue(shouldRenderMeshWireframe(EditHierarchyMode.EDIT, CanvasFocusLevel.OBJECT, showMesh = false))
-		assertTrue(shouldRenderMeshWireframe(EditHierarchyMode.EDIT, CanvasFocusLevel.ELEMENT, showMesh = false))
+		// Turning Preview Mesh ON renders read-only wireframes in DEFORM/SELECT/EDIT/SIMULATE (unless scope == OFF).
+		assertTrue(shouldRenderPreviewMeshWireframe(EditHierarchyMode.DEFORM, showPreviewMesh = true))
+		assertTrue(shouldRenderPreviewMeshWireframe(EditHierarchyMode.SELECT, showPreviewMesh = true))
+		assertTrue(shouldRenderPreviewMeshWireframe(EditHierarchyMode.EDIT, showPreviewMesh = true))
+		assertTrue(shouldRenderPreviewMeshWireframe(EditHierarchyMode.SIMULATE, showPreviewMesh = true))
+		assertFalse(shouldRenderPreviewMeshWireframe(EditHierarchyMode.DEFORM, showPreviewMesh = true, MeshWireframeScope.OFF))
 
-		// Element Focus and SIMULATE respect showMesh under default ELEMENT_AND_EDIT scope.
-		assertTrue(shouldRenderMeshWireframe(EditHierarchyMode.DEFORM, CanvasFocusLevel.ELEMENT, showMesh = true))
-		assertFalse(shouldRenderMeshWireframe(EditHierarchyMode.DEFORM, CanvasFocusLevel.ELEMENT, showMesh = false))
-		assertTrue(shouldRenderMeshWireframe(EditHierarchyMode.SIMULATE, CanvasFocusLevel.OBJECT, showMesh = true))
-		assertFalse(shouldRenderMeshWireframe(EditHierarchyMode.SIMULATE, CanvasFocusLevel.OBJECT, showMesh = false))
+		// Edit Mesh renders ONLY in Element Focus, Rest Mesh EDIT, and SIMULATE — and respects showEditMesh toggle!
+		assertFalse(shouldRenderEditMeshWireframe(EditHierarchyMode.DEFORM, CanvasFocusLevel.OBJECT, showEditMesh = true))
+		assertFalse(shouldRenderEditMeshWireframe(EditHierarchyMode.SELECT, CanvasFocusLevel.OBJECT, showEditMesh = true))
+		assertFalse(shouldRenderEditMeshWireframe(EditHierarchyMode.PAINT, CanvasFocusLevel.OBJECT, showEditMesh = true))
+		assertFalse(shouldRenderEditMeshWireframe(EditHierarchyMode.SKELETON, CanvasFocusLevel.OBJECT, showEditMesh = true))
 
-		// ALWAYS scope shows mesh wireframe in Object Focus and SELECT when showMesh == true.
-		assertTrue(shouldRenderMeshWireframe(EditHierarchyMode.DEFORM, CanvasFocusLevel.OBJECT, showMesh = true, MeshWireframeScope.ALWAYS))
-		assertTrue(shouldRenderMeshWireframe(EditHierarchyMode.SELECT, CanvasFocusLevel.OBJECT, showMesh = true, MeshWireframeScope.ALWAYS))
-		assertFalse(shouldRenderMeshWireframe(EditHierarchyMode.DEFORM, CanvasFocusLevel.OBJECT, showMesh = false, MeshWireframeScope.ALWAYS))
+		assertTrue(shouldRenderEditMeshWireframe(EditHierarchyMode.DEFORM, CanvasFocusLevel.ELEMENT, showEditMesh = true))
+		assertFalse(shouldRenderEditMeshWireframe(EditHierarchyMode.DEFORM, CanvasFocusLevel.ELEMENT, showEditMesh = false))
+		assertTrue(shouldRenderEditMeshWireframe(EditHierarchyMode.EDIT, CanvasFocusLevel.OBJECT, showEditMesh = true))
+		assertFalse(shouldRenderEditMeshWireframe(EditHierarchyMode.EDIT, CanvasFocusLevel.OBJECT, showEditMesh = false))
+		assertTrue(shouldRenderEditMeshWireframe(EditHierarchyMode.SIMULATE, CanvasFocusLevel.OBJECT, showEditMesh = true))
+		assertFalse(shouldRenderEditMeshWireframe(EditHierarchyMode.SIMULATE, CanvasFocusLevel.OBJECT, showEditMesh = false))
 
-		// OFF scope hides mesh wireframe in Element Focus and SIMULATE, while EDIT still auto-shows.
-		assertFalse(shouldRenderMeshWireframe(EditHierarchyMode.DEFORM, CanvasFocusLevel.ELEMENT, showMesh = true, MeshWireframeScope.OFF))
-		assertFalse(shouldRenderMeshWireframe(EditHierarchyMode.SIMULATE, CanvasFocusLevel.OBJECT, showMesh = true, MeshWireframeScope.OFF))
-		assertTrue(shouldRenderMeshWireframe(EditHierarchyMode.EDIT, CanvasFocusLevel.OBJECT, showMesh = true, MeshWireframeScope.OFF))
-		assertTrue(shouldRenderMeshWireframe(EditHierarchyMode.EDIT, CanvasFocusLevel.OBJECT, showMesh = false, MeshWireframeScope.OFF))
+		// OFF scope hides Element Focus and SIMULATE edit wireframe, while EDIT still follows showEditMesh.
+		assertFalse(shouldRenderEditMeshWireframe(EditHierarchyMode.DEFORM, CanvasFocusLevel.ELEMENT, showEditMesh = true, MeshWireframeScope.OFF))
+		assertFalse(shouldRenderEditMeshWireframe(EditHierarchyMode.SIMULATE, CanvasFocusLevel.OBJECT, showEditMesh = true, MeshWireframeScope.OFF))
+		assertTrue(shouldRenderEditMeshWireframe(EditHierarchyMode.EDIT, CanvasFocusLevel.OBJECT, showEditMesh = true, MeshWireframeScope.OFF))
+		assertFalse(shouldRenderEditMeshWireframe(EditHierarchyMode.EDIT, CanvasFocusLevel.OBJECT, showEditMesh = false, MeshWireframeScope.OFF))
+
+		// Combined helper reflects both purpose-based toggles.
+		assertFalse(shouldRenderMeshWireframe(EditHierarchyMode.DEFORM, CanvasFocusLevel.OBJECT, showPreviewMesh = false, showEditMesh = true))
+		assertTrue(shouldRenderMeshWireframe(EditHierarchyMode.DEFORM, CanvasFocusLevel.OBJECT, showPreviewMesh = true, showEditMesh = false))
+		assertTrue(shouldRenderMeshWireframe(EditHierarchyMode.DEFORM, CanvasFocusLevel.ELEMENT, showPreviewMesh = false, showEditMesh = true))
+		assertFalse(shouldRenderMeshWireframe(EditHierarchyMode.DEFORM, CanvasFocusLevel.ELEMENT, showPreviewMesh = false, showEditMesh = false))
 	}
 
 	@Test
@@ -320,61 +334,61 @@ class CanvasFocusVisualsTest {
 	}
 
 	@Test
-	fun perModeMeshTogglesDefaultAndStayIndependentAcrossModes() {
+	fun purposeBasedMeshTogglesDefaultAndStayIndependentAcrossModes() {
 		val defaults = TabViewOptions.Default
-		assertFalse(defaults.showMeshInObjectMode)
-		assertTrue(defaults.showMeshInEditMode)
+		assertFalse(defaults.showPreviewMesh)
+		assertTrue(defaults.showEditMesh)
 		assertFalse(defaults.effectiveShowMesh(inEditMode = false))
 		assertTrue(defaults.effectiveShowMesh(inEditMode = true))
 
-		// Toggling in Object/Select mode leaves Edit mode untouched.
-		val objOn = defaults.withShowMeshForMode(inEditMode = false, on = true)
-		assertTrue(objOn.showMeshInObjectMode)
-		assertTrue(objOn.showMeshInEditMode)
-		assertTrue(objOn.effectiveShowMesh(inEditMode = false))
-		assertTrue(objOn.effectiveShowMesh(inEditMode = true))
+		// Toggling Preview Mesh leaves Edit Mesh untouched.
+		val previewOn = defaults.withShowMeshForMode(inEditMode = false, on = true)
+		assertTrue(previewOn.showPreviewMesh)
+		assertTrue(previewOn.showEditMesh)
+		assertTrue(previewOn.effectiveShowMesh(inEditMode = false))
+		assertTrue(previewOn.effectiveShowMesh(inEditMode = true))
 
-		// Toggling in Edit mode leaves Object/Select mode untouched.
-		val editOff = objOn.withShowMeshForMode(inEditMode = true, on = false)
-		assertTrue(editOff.showMeshInObjectMode)
-		assertFalse(editOff.showMeshInEditMode)
+		// Toggling Edit Mesh leaves Preview Mesh untouched.
+		val editOff = previewOn.withShowMeshForMode(inEditMode = true, on = false)
+		assertTrue(editOff.showPreviewMesh)
+		assertFalse(editOff.showEditMesh)
 		assertTrue(editOff.effectiveShowMesh(inEditMode = false))
 		assertFalse(editOff.effectiveShowMesh(inEditMode = true))
 
-		// Switching hierarchy modes preserves both per-mode mesh toggles on CanvasModeSession.
+		// Switching hierarchy modes preserves both purpose-based mesh toggles on CanvasModeSession.
 		val session = CanvasModeSession(view = editOff)
 		val inEdit = session.withHierarchyView(EditHierarchyMode.EDIT)
-		assertTrue(inEdit.view.showMeshInObjectMode)
-		assertFalse(inEdit.view.showMeshInEditMode)
+		assertTrue(inEdit.view.showPreviewMesh)
+		assertFalse(inEdit.view.showEditMesh)
 		val backToRig = inEdit.withHierarchyView(EditHierarchyMode.DEFORM)
-		assertTrue(backToRig.view.showMeshInObjectMode)
-		assertFalse(backToRig.view.showMeshInEditMode)
+		assertTrue(backToRig.view.showPreviewMesh)
+		assertFalse(backToRig.view.showEditMesh)
 	}
 
 	@Test
-	fun perModeMeshTogglesRoundTripThroughWorkspaceStateCodecWithBackwardCompatDefaults() {
+	fun purposeBasedMeshTogglesRoundTripThroughWorkspaceStateCodecWithBackwardCompatDefaults() {
 		val defaults = TabViewOptions.Default
 		val defaultEncoded = WorkspaceStateCodec.encode(PSD2LiveState())
 		val defaultEditView = defaultEncoded["workspaces"]!!.jsonArray[0].jsonObject["canvases"]!!
 			.jsonArray[0].jsonObject["editSession"]!!.jsonObject["view"]!!.jsonObject
 		// Default values are omitted so older workspaces keep backward-compatible bytes.
-		assertFalse("showMeshInObjectMode" in defaultEditView)
-		assertFalse("showMeshInEditMode" in defaultEditView)
+		assertFalse("showPreviewMesh" in defaultEditView)
+		assertFalse("showEditMesh" in defaultEditView)
 
-		// Legacy workspace without the new keys decodes to Object=OFF, Edit=ON.
+		// Legacy workspace without the new keys decodes to Preview=OFF, Edit=ON.
 		val decodedLegacy = WorkspaceStateCodec.decode(defaultEncoded)
-		assertFalse(decodedLegacy.activeTabView.showMeshInObjectMode)
-		assertTrue(decodedLegacy.activeTabView.showMeshInEditMode)
+		assertFalse(decodedLegacy.activeTabView.showPreviewMesh)
+		assertTrue(decodedLegacy.activeTabView.showEditMesh)
 
-		// Non-default values (Object=ON, Edit=OFF) round-trip cleanly.
-		val customView = defaults.copy(showMeshInObjectMode = true, showMeshInEditMode = false)
+		// Non-default values (Preview=ON, Edit=OFF) round-trip cleanly.
+		val customView = defaults.copy(showPreviewMesh = true, showEditMesh = false)
 		val base = PSD2LiveState()
 		val customState = base.updateCanvas(base.activeCanvas.id) { canvas ->
 			canvas.updateSession(CanvasMode.EDIT) { it.copy(view = customView) }
 		}
 		val customEncoded = WorkspaceStateCodec.encode(customState)
 		val decodedCustom = WorkspaceStateCodec.decode(customEncoded)
-		assertTrue(decodedCustom.activeTabView.showMeshInObjectMode)
-		assertFalse(decodedCustom.activeTabView.showMeshInEditMode)
+		assertTrue(decodedCustom.activeTabView.showPreviewMesh)
+		assertFalse(decodedCustom.activeTabView.showEditMesh)
 	}
 }

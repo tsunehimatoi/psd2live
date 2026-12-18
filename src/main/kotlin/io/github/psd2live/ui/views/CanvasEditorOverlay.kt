@@ -153,7 +153,7 @@ internal fun BoxScope.CanvasEditorOverlay(
     selectedLayerId: String? = null,
     selectedLayerIds: Set<String> = emptySet(),
     selectedDeformerId: String? = null,
-    showMesh: Boolean = true,
+    showEditMesh: Boolean = true,
     meshWireframeScope: MeshWireframeScope = MeshWireframeScope.ELEMENT_AND_EDIT,
     showRotation: Boolean = true,
     showGuides: Boolean = false,
@@ -208,7 +208,7 @@ internal fun BoxScope.CanvasEditorOverlay(
         // weights are what the mode is about, so they do not wait for the mesh toggle.
         val simulating = editor.hierarchyMode == EditHierarchyMode.SIMULATE
         val meshTargets = (if (editing || simulating || editor.inElementFocus) editor.editMeshTargets() else emptyList()).ifEmpty { listOfNotNull(primaryMesh) }
-        val allowMeshWireframe = shouldRenderMeshWireframe(editor.hierarchyMode, editor.focusLevel, showMesh, meshWireframeScope)
+        val allowMeshWireframe = shouldRenderEditMeshWireframe(editor.hierarchyMode, editor.focusLevel, showEditMesh, meshWireframeScope)
         if ((allowMeshWireframe || simulating) && meshTargets.isNotEmpty()) {
             val screens = meshTargets.associate { it.id to editor.screen(it.geometry.points, it, viewport) }
             val selection = editor.selection

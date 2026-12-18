@@ -432,7 +432,7 @@ internal fun canvasViewToggle(
 	entry: CanvasRailEntry,
 	options: TabViewOptions,
 	skinWeights: Boolean,
-	inEditMode: Boolean = false,
+	inEditMode: Boolean? = null,
 	isEditCanvas: Boolean = true,
 ): CanvasViewToggle {
 	val o = options
@@ -449,13 +449,19 @@ internal fun canvasViewToggle(
 		CanvasRailEntry.DENSITY -> CanvasViewToggle(tr("canvas.visibility.density"), o.densityHeatmap,
 			{ io.github.psd2live.ui.views.texture.IconHeatmap() }) { o.copy(densityHeatmap = !o.densityHeatmap) }
 		CanvasRailEntry.MESH -> {
-			val checked = if (isEditCanvas) o.effectiveShowMesh(inEditMode) else o.showMesh
+			val editMode = inEditMode == true
+			val checked = if (isEditCanvas) o.effectiveShowMesh(editMode) else o.showMesh
+			val label = if (isEditCanvas && inEditMode != null) {
+				tr(if (editMode) "view.editMesh" else "view.previewMesh")
+			} else {
+				tr("canvas.visibility.mesh")
+			}
 			CanvasViewToggle(
-				label = tr("canvas.visibility.mesh"),
+				label = label,
 				checked = checked,
 				icon = { IconMeshWireframe(tint = it, modifier = Modifier.size(14.dp)) },
 			) {
-				if (isEditCanvas) o.withShowMeshForMode(inEditMode, !checked)
+				if (isEditCanvas) o.withShowMeshForMode(editMode, !checked)
 				else o.copy(showMesh = !o.showMesh)
 			}
 		}
@@ -550,19 +556,19 @@ internal fun CanvasViewMenuItems(
 	Entry(CanvasRailEntry.MESH)
 	if (edit) {
 		AppMenuItem(
-			text = tr("view.meshObjectMode"),
+			text = tr("view.previewMesh"),
 			icon = { IconMeshWireframe(tint = it, modifier = Modifier.size(14.dp)) },
-			isChecked = options.showMeshInObjectMode,
+			isChecked = options.showPreviewMesh,
 			isChild = true,
-			onClick = { onOptionsChange(options.copy(showMeshInObjectMode = !options.showMeshInObjectMode).normalized()) },
+			onClick = { onOptionsChange(options.copy(showPreviewMesh = !options.showPreviewMesh).normalized()) },
 		)
 		AppMenuItem(
-			text = tr("view.meshEditMode"),
+			text = tr("view.editMesh"),
 			icon = { IconMeshWireframe(tint = it, modifier = Modifier.size(14.dp)) },
-			isChecked = options.showMeshInEditMode,
+			isChecked = options.showEditMesh,
 			isChild = true,
 			isLastChild = true,
-			onClick = { onOptionsChange(options.copy(showMeshInEditMode = !options.showMeshInEditMode).normalized()) },
+			onClick = { onOptionsChange(options.copy(showEditMesh = !options.showEditMesh).normalized()) },
 		)
 		CanvasViewMenuMeshScopeControls(
 			options = options,

@@ -71,11 +71,21 @@ internal object WorkspaceStateCodec {
         }
         val dimUnselectedOpacity = (obj["dimUnselectedOpacity"]?.jsonPrimitive?.floatOrNull ?: defaults.dimUnselectedOpacity)
             .coerceIn(TabViewOptions.MIN_DIM_UNSELECTED_OPACITY, TabViewOptions.MAX_DIM_UNSELECTED_OPACITY)
+        val showPreviewMesh = when {
+            "showPreviewMesh" in obj -> booleanOr(obj, "showPreviewMesh", defaults.showPreviewMesh)
+            "showMeshInObjectMode" in obj -> booleanOr(obj, "showMeshInObjectMode", defaults.showPreviewMesh)
+            else -> defaults.showPreviewMesh
+        }
+        val showEditMesh = when {
+            "showEditMesh" in obj -> booleanOr(obj, "showEditMesh", defaults.showEditMesh)
+            "showMeshInEditMode" in obj -> booleanOr(obj, "showMeshInEditMode", defaults.showEditMesh)
+            else -> defaults.showEditMesh
+        }
         return TabViewOptions(
             showTexture = booleanOr(obj, "showTexture", defaults.showTexture),
             showMesh = booleanOr(obj, "showMesh", defaults.showMesh),
-            showMeshInObjectMode = booleanOr(obj, "showMeshInObjectMode", defaults.showMeshInObjectMode),
-            showMeshInEditMode = booleanOr(obj, "showMeshInEditMode", defaults.showMeshInEditMode),
+            showPreviewMesh = showPreviewMesh,
+            showEditMesh = showEditMesh,
             showWarp = booleanOr(obj, "showWarp", defaults.showWarp),
             showRotation = booleanOr(obj, "showRotation", defaults.showRotation),
             showDeformPaths = booleanOr(obj, "showDeformPaths", defaults.showDeformPaths),
@@ -163,8 +173,8 @@ internal object WorkspaceStateCodec {
     private fun encodeViewOptions(options: TabViewOptions): JsonObject = buildJsonObject {
         put("showTexture", options.showTexture)
         put("showMesh", options.showMesh)
-        if (options.showMeshInObjectMode) put("showMeshInObjectMode", true)
-        if (!options.showMeshInEditMode) put("showMeshInEditMode", false)
+        if (options.showPreviewMesh) put("showPreviewMesh", true)
+        if (!options.showEditMesh) put("showEditMesh", false)
         put("showWarp", options.showWarp)
         put("showRotation", options.showRotation)
         put("showDeformPaths", options.showDeformPaths)
