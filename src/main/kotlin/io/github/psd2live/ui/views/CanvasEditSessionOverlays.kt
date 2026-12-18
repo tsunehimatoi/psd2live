@@ -74,13 +74,13 @@ internal fun DrawScope.drawArtMeshSplitOverlay(
     val soloIdx = session.soloRegionIndex
     if (soloIdx != null) {
         // Dim the underlying full artwork so the isolated feathered/overlapped piece stands out clearly.
-        drawRect(Color.Black.copy(alpha = 0.52f), topLeft = tl, size = Size(dstSize.width.toFloat(), dstSize.height.toFloat()))
+        drawRect(Color.Black.copy(alpha = 0.30f), topLeft = tl, size = Size(dstSize.width.toFloat(), dstSize.height.toFloat()))
         session.soloPieceImage?.let { img ->
             drawImage(image = img, dstOffset = dstOffset, dstSize = dstSize, alpha = 1f)
         }
     } else if (session.showRegionColors) {
         session.regionColorOverlay?.let { overlay ->
-            drawImage(image = overlay, dstOffset = dstOffset, dstSize = dstSize, alpha = 0.85f)
+            drawImage(image = overlay, dstOffset = dstOffset, dstSize = dstSize, alpha = 0.45f)
         }
     }
 

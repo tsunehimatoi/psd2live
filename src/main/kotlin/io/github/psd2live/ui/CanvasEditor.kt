@@ -391,16 +391,13 @@ internal fun toolbarRows(mode: EditHierarchyMode): List<List<CanvasTool>> =
  * Skeleton poses or reshapes the armature, and Paint replaces layer pixels.
  */
 internal fun toolbarGroups(mode: EditHierarchyMode): List<List<CanvasTool>> = when (mode) {
-    EditHierarchyMode.SELECT -> listOf(
-        listOf(CanvasTool.SELECT, CanvasTool.TRANSFORM, CanvasTool.LASSO_SELECT),
+    EditHierarchyMode.SELECT, EditHierarchyMode.DEFORM -> listOf(
+        listOf(CanvasTool.SELECT, CanvasTool.LASSO_SELECT, CanvasTool.BRUSH_SELECT),
+        listOf(CanvasTool.BRUSH, CanvasTool.SMOOTH, CanvasTool.INFLATE),
         listOf(CanvasTool.INTERIOR, CanvasTool.FEATURE),
     )
-    EditHierarchyMode.DEFORM -> listOf(
-        listOf(CanvasTool.SELECT, CanvasTool.TRANSFORM, CanvasTool.LASSO_SELECT, CanvasTool.BRUSH_SELECT),
-        listOf(CanvasTool.BRUSH, CanvasTool.SMOOTH, CanvasTool.INFLATE),
-    )
     EditHierarchyMode.EDIT -> listOf(
-        listOf(CanvasTool.SELECT, CanvasTool.TRANSFORM, CanvasTool.LASSO_SELECT, CanvasTool.BRUSH_SELECT),
+        listOf(CanvasTool.SELECT, CanvasTool.LASSO_SELECT, CanvasTool.BRUSH_SELECT),
         listOf(CanvasTool.BRUSH, CanvasTool.SMOOTH, CanvasTool.INFLATE),
         listOf(CanvasTool.MESH_POINT, CanvasTool.SUBDIVIDE, CanvasTool.GLUE),
         listOf(CanvasTool.ARTMESH_SPLIT),
@@ -421,8 +418,9 @@ internal fun toolbarGroups(mode: EditHierarchyMode): List<List<CanvasTool>> = wh
 /** The toolbar's creation tools: each arms place-then-confirm on the part in hand, as the tree's Add menu does. */
 internal val CREATE_GROUP_TOOLS = listOf(CanvasTool.CREATE_WARP, CanvasTool.CREATE_ROTATION, CanvasTool.CREATE_DEFORM_PATH)
 
-/** The modes whose toolbar offers the Create group: object mode, where parts are picked whole. */
-internal fun createGroupOffered(mode: EditHierarchyMode): Boolean = mode == EditHierarchyMode.SELECT
+/** The modes whose toolbar offers the Create group: unified Rig mode (DEFORM / legacy SELECT). */
+internal fun createGroupOffered(mode: EditHierarchyMode): Boolean =
+    mode == EditHierarchyMode.DEFORM || mode == EditHierarchyMode.SELECT
 
 /** The simulation weight tools: both write the mesh's vertex group of the kind picked in the toolbar. */
 internal val WEIGHT_TOOLS = setOf(CanvasTool.WEIGHT_PAINT, CanvasTool.WEIGHT_GRADIENT)
@@ -1203,8 +1201,7 @@ internal class CanvasEditor(
 	fun posing(): Boolean = tool == CanvasTool.SKELETON_POSE && skeletonSelected &&
 		hierarchyMode == EditHierarchyMode.SKELETON && bakedSkeleton != null
 
-    fun inlinePoseAvailable(): Boolean = state.showSkeleton && bakedSkeleton != null &&
-        (hierarchyMode == EditHierarchyMode.DEFORM || hierarchyMode == EditHierarchyMode.SELECT && viewModel.motionEditor.clipId != null)
+    fun inlinePoseAvailable(): Boolean = state.showSkeleton && bakedSkeleton != null && isRigMode
 
 	fun hoverPose(pos: Offset, viewport: CanvasViewport) {
 		poseHover = SkeletonPoseTool.hit(posedBones(), pos, viewport)
@@ -1334,31 +1331,39 @@ internal class CanvasEditor(
     var tool by mutableStateOf(CanvasTool.SELECT)
 
     // Top-right Hierarchy & Level state
-    private var hierarchyModeState by mutableStateOf(EditHierarchyMode.SELECT)
+    private var hierarchyModeState by mutableStateOf(EditHierarchyMode.DEFORM)
+
+    /** True when the canvas is in the unified Rig workspace (DEFORM, or legacy SELECT alias). */
+    val isRigMode: Boolean
+        get() = hierarchyModeState == EditHierarchyMode.DEFORM || hierarchyModeState == EditHierarchyMode.SELECT
 
     /** Every mode change, whichever path makes it, brings up that mode's own display toggles. */
     var hierarchyMode: EditHierarchyMode
         get() = hierarchyModeState
         set(value) {
-            if (value == hierarchyModeState) return
-            hierarchyModeState = value
-            if (value != EditHierarchyMode.SELECT) lastWorkMode = value
-            viewModel.switchHierarchyModeView(value, canvasId, workspaceId)
+            val normalized = if (value == EditHierarchyMode.SELECT) EditHierarchyMode.DEFORM else value
+            if (normalized == hierarchyModeState) return
+            hierarchyModeState = normalized
+            if (normalized != EditHierarchyMode.DEFORM) lastWorkMode = normalized
+            viewModel.switchHierarchyModeView(normalized, canvasId, workspaceId)
         }
     /** A warp's deform levels switched on, at least one: 1 its lattice points, 2 its Bezier anchors and handles over them. */
     var editLevels by mutableStateOf(setOf(2))
         private set
 
-    /** The mode Tab returns to from object mode: the last mode other than Select the canvas was in or asked for. */
-    private var lastWorkMode = EditHierarchyMode.DEFORM
+    /** The mode Tab returns to from Rig mode: the last non-Rig mode the canvas was in or asked for. */
+    private var lastWorkMode = EditHierarchyMode.EDIT
 
     /**
-     * Where Tab goes: object mode from any other mode, and back to [lastWorkMode] from object mode.
+     * Where Tab goes: Rig mode from any other mode, and back to [lastWorkMode] from Rig mode.
      * A request still waiting for its pick counts as being in the mode it asked for.
      */
     internal val objectModeToggleTarget: EditHierarchyMode
-        get() = if (hierarchyMode == EditHierarchyMode.SELECT && (deferredMode?.mode ?: EditHierarchyMode.SELECT) == EditHierarchyMode.SELECT)
-            lastWorkMode else EditHierarchyMode.SELECT
+        get() {
+            val pending = deferredMode?.mode
+            val inRig = isRigMode && (pending == null || pending == EditHierarchyMode.DEFORM || pending == EditHierarchyMode.SELECT)
+            return if (inRig) lastWorkMode else EditHierarchyMode.DEFORM
+        }
 
     /**
      * The mode the user asked for that has no part to work on yet, waiting for the pick that gives it
@@ -2154,7 +2159,8 @@ internal class CanvasEditor(
         get() { flushPendingHover(); return subdivideEdgesBacking }
         set(value) { if (subdivideEdgesBacking != value) { subdivideEdgesBacking = value; notifyOverlayDraw() } }
     private var subdividing = false
-    val objectMode get() = hierarchyMode == EditHierarchyMode.SELECT
+    /** True when operating on whole selected objects rather than a vertex subset. */
+    val objectMode get() = isRigMode && selection.isEmpty()
     var objects: Set<String>
         get() = state.selectedLayerIds.ifEmpty { setOfNotNull(state.selectedLayerId) }
         set(value) {
@@ -2255,6 +2261,7 @@ internal class CanvasEditor(
      * set — a plain click jitters a few raw pixels, which is enough to count as a drag.
      */
     private var pressedObject: String? = null
+    private var objectMarquee = false
     private var initialScreenPoints = emptyList<List<Offset>>()
 
     /** Per target of a box drag, how far each point follows the picked ones under soft selection; null without it. */
@@ -2394,9 +2401,11 @@ internal class CanvasEditor(
     val model get() = preview ?: requireNotNull(editSource)
     val pose get() = viewModel.canvasPose(state).mapKeys { it.key.raw }
 
-    /** Only the transform tool owns the box and its handles. */
+    /** Unified Arrow tool (and legacy TRANSFORM alias) owns the TransformBox whenever objects or >=2 vertices are selected. */
     val drawsTransformBox get() =
-        tool == CanvasTool.TRANSFORM && (objectMode || selectionHasExtent)
+        (tool == CanvasTool.SELECT || tool == CanvasTool.TRANSFORM) &&
+            (hierarchyMode == EditHierarchyMode.DEFORM || hierarchyMode == EditHierarchyMode.SELECT || hierarchyMode == EditHierarchyMode.EDIT) &&
+            selectionHasExtent
 
     /**
      * Whether the selection spans enough to be scaled or turned, which is what both the transform box and
@@ -2409,8 +2418,28 @@ internal class CanvasEditor(
      */
     val selectionHasExtent: Boolean
         get() {
-            if (objectMode) return transformTargets(model).isNotEmpty()
+            if (objectMode) {
+                val targets = transformTargets(model)
+                if (targets.isEmpty()) return false
+                // A lone rotation deformer uses its pivot/tip arrow rather than a rectangular box.
+                if (targets.size == 1 && targets[0].kind == "rotation") return false
+                return true
+            }
             if (hierarchyMode !in setOf(EditHierarchyMode.DEFORM, EditHierarchyMode.EDIT)) return false
+            if (editsMeshes()) {
+                var firstX = Float.NaN
+                var firstY = Float.NaN
+                for (t in editMeshTargets()) {
+                    val pts = t.geometry.points
+                    for (idx in selection[t.id].orEmpty()) {
+                        if (idx !in 0 until t.count) continue
+                        val x = pts[idx * 2]; val y = pts[idx * 2 + 1]
+                        if (firstX.isNaN()) { firstX = x; firstY = y }
+                        else if (x != firstX || y != firstY) return true
+                    }
+                }
+                return false
+            }
             val t = target() ?: return false
             if (t.kind == "rotation") return true
             if (t.kind !in POINT_BOX_KINDS) return false
@@ -2427,6 +2456,7 @@ internal class CanvasEditor(
         get() {
             if (objectMode) return transformTargets(model).isNotEmpty()
             if (hierarchyMode !in setOf(EditHierarchyMode.DEFORM, EditHierarchyMode.EDIT)) return false
+            if (editsMeshes()) return selection.values.any { it.isNotEmpty() }
             val t = target() ?: return false
             return t.kind == "rotation" || vertices.any { it in 0 until t.count }
         }
@@ -2718,6 +2748,14 @@ internal class CanvasEditor(
             return currentSession
         }
         if (currentSession != null) {
+            if (!forceReload && currentSession.layerId != targetLid && currentSession.isDirty) {
+                finishPaintSession {
+                    if (hierarchyMode == EditHierarchyMode.PAINT) {
+                        startPaintSession(targetLid, forceReload = true)
+                    }
+                }
+                return null
+            }
             closePaintSession()
         }
         // The session paints in the layer's own frame; the canvas shows it where the layer was moved, scaled or turned to.
@@ -2786,7 +2824,7 @@ internal class CanvasEditor(
         paintSession = startPaintSession(layerId, forceReload = true)
     }
 
-    /** Drops the session's strokes and closes it, for a switch to another target or out of painting. */
+    /** Drops the session's strokes and closes it, for explicit Discard or when already clean. */
     fun closePaintSession() {
         if (paintSession == null) return
         retirePaintSession { it.discard() }
@@ -2797,6 +2835,33 @@ internal class CanvasEditor(
         paintStrokeCurrent = null
         paintLastEnd = null
         paintSelectDraft = emptyList(); paintQuickStroke = mutableListOf()
+    }
+
+    /**
+     * Auto-applies any uncommitted paint strokes into undo history before closing the session
+     * (matching MaterialEditorWindow), or cleanly closes when no strokes were drawn.
+     */
+    fun finishPaintSession(onCommitted: (() -> Unit)? = null) {
+        if (paintTransform != null) cancelPaintTransform(now = true)
+        val session = paintSession ?: run { onCommitted?.invoke(); return }
+        if (!session.isDirty) {
+            closePaintSession()
+            onCommitted?.invoke()
+            return
+        }
+        val rebuild = canRebuildPaintMesh
+        val summary = tr("editor.paint.commitSummary", session.layerName)
+        retirePaintSession { it.dismiss() }
+        paintSession = null
+        dropPaintTransformState()
+        isPainting = false
+        paintStrokeStart = null
+        paintStrokeCurrent = null
+        paintLastEnd = null
+        paintSelectDraft = emptyList(); paintQuickStroke = mutableListOf()
+        viewModel.savePaintSession(session.handle, rebuild, false, summary) {
+            onCommitted?.invoke()
+        }
     }
 
     fun clearCurrentLayerPaint() {
@@ -3410,33 +3475,42 @@ internal class CanvasEditor(
      */
     fun activateTool(next: CanvasTool) {
         if (busy) return
+        val resolved = if (next == CanvasTool.TRANSFORM) {
+            if (hierarchyMode == EditHierarchyMode.PAINT) CanvasTool.PAINT_TRANSFORM else CanvasTool.SELECT
+        } else next
         skeletonEntrySerial++
         endTemporarySelection()
-        if (next in CREATION_TOOLS) {
-            activateCreationTool(next)
+        if (resolved in CREATION_TOOLS) {
+            activateCreationTool(resolved)
             return
         }
         createSessionReturnMode = null
-        if (next in SKELETON_TOOLS) {
+        if (resolved in SKELETON_TOOLS) {
             // The skeleton tools are how the skeleton is reached, so arming one enters Skeleton mode on it.
-            if (next == CanvasTool.SKELETON_EDIT) beginSkeletonEdit() else beginSkeletonPose()
+            if (resolved == CanvasTool.SKELETON_EDIT) beginSkeletonEdit() else beginSkeletonPose()
             return
         }
-        if (next !in palette()) {
-            val mode = modeForTool(next)
+        if (resolved !in palette()) {
+            val mode = modeForTool(resolved)
             if (skeletonSelected) deselectSkeleton()
-            if (!hasPartFor(mode)) { deferMode(mode, next); return }
+            if (!hasPartFor(mode)) { deferMode(mode, resolved); return }
             enterMode(mode)
         }
         // Another tool puts a free transform in hand down where it is, as Photoshop's Apply does.
-        if (next != CanvasTool.PAINT_TRANSFORM) applyPaintTransform()
+        if (resolved != CanvasTool.PAINT_TRANSFORM) applyPaintTransform()
         cancel()
-        tool = next
+        tool = resolved
         error = null
-        if (next == CanvasTool.PAINT_TRANSFORM && hierarchyMode == EditHierarchyMode.PAINT) beginPaintTransform()
-        if (next == CanvasTool.LASSO_SELECT) selectionStyle = SelectionStyle.LASSO
-        else if (next == CanvasTool.SELECT) selectionStyle = SelectionStyle.BOX
-        if (next == CanvasTool.SELECT && objectMode) selection = emptyMap()
+        // Warp Level 2 + Level 1 coexistence: activating a deform brush or vertex marquee on a Level-2-only Warp
+        // automatically enables Level 1 so the user can sculpt/select lattice vertices immediately.
+        if (isRigMode && target()?.kind == "warp" && 1 !in editLevels &&
+            (resolved in DEFORM_BRUSH_TOOLS || resolved == CanvasTool.LASSO_SELECT || resolved == CanvasTool.BRUSH_SELECT)
+        ) {
+            switchEditLevels(editLevels + 1)
+        }
+        if (resolved == CanvasTool.PAINT_TRANSFORM && hierarchyMode == EditHierarchyMode.PAINT) beginPaintTransform()
+        if (resolved == CanvasTool.LASSO_SELECT) selectionStyle = SelectionStyle.LASSO
+        else if (resolved == CanvasTool.SELECT) selectionStyle = SelectionStyle.BOX
         clearHover()
     }
 
@@ -3548,8 +3622,8 @@ internal class CanvasEditor(
     fun selectImportedLayer(layerId: String) {
         cancel()
         deferredMode = null
-        hierarchyMode = EditHierarchyMode.SELECT
-        tool = CanvasTool.TRANSFORM
+        hierarchyMode = EditHierarchyMode.DEFORM
+        tool = CanvasTool.SELECT
         selectLayer(layerId)
         error = null
         clearHover()
@@ -4069,23 +4143,23 @@ internal class CanvasEditor(
         )
     }
 
-    /** Exit paint into Select so a creation tool can be armed without a paint session open. */
+    /** Exit paint into Rig mode so a creation tool can be armed without losing uncommitted strokes. */
     private fun leavePaintForCreation() {
         deferredMode = null
         cancel()
-        closePaintSession()
-        hierarchyMode = EditHierarchyMode.SELECT
+        finishPaintSession()
+        hierarchyMode = EditHierarchyMode.DEFORM
         selection = emptyMap()
         clearHover()
     }
 
-    /** Wait in Select for a mesh pick, then re-arm [tool]. */
+    /** Wait in Rig mode for a mesh pick, then re-arm [tool]. */
     private fun deferCreation(tool: CanvasTool) {
-        val request = DeferredMode(EditHierarchyMode.SELECT, tool)
-        if (hierarchyMode != EditHierarchyMode.SELECT) {
+        val request = DeferredMode(EditHierarchyMode.DEFORM, tool)
+        if (!isRigMode) {
             deferredMode = null
             cancel()
-            hierarchyMode = EditHierarchyMode.SELECT
+            hierarchyMode = EditHierarchyMode.DEFORM
             selection = emptyMap()
             clearHover()
         } else {
@@ -4097,24 +4171,25 @@ internal class CanvasEditor(
 
     /**
      * A mode nothing is selected for is asked for, not entered: the request is remembered and the canvas
-     * stays in object mode, which is the mode that can answer the prompt it raises.
+     * stays in Rig mode, which is the mode that can answer the prompt it raises.
      */
     @JvmName("changeHierarchyMode")
     fun setHierarchyMode(next: EditHierarchyMode) {
         if (busy) return
-        if (next != EditHierarchyMode.SELECT) lastWorkMode = next
-        if (next != EditHierarchyMode.DEFORM) endTemporaryWarp()
-        if (next != EditHierarchyMode.SKELETON) skeletonEntrySerial++
+        val normalized = if (next == EditHierarchyMode.SELECT) EditHierarchyMode.DEFORM else next
+        if (normalized != EditHierarchyMode.DEFORM) lastWorkMode = normalized
+        if (normalized != EditHierarchyMode.DEFORM) endTemporaryWarp()
+        if (normalized != EditHierarchyMode.SKELETON) skeletonEntrySerial++
         endTemporarySelection()
-        if (next == EditHierarchyMode.SKELETON) {
+        if (normalized == EditHierarchyMode.SKELETON) {
             if (hierarchyMode == EditHierarchyMode.SKELETON) return
             if (placement != null) cancelPlacement()
             // Without an armature the mode waits on the canvas's create button rather than proposing one.
             enterSkeletonMode(if (committedSkeleton?.enabled == true) CanvasTool.SKELETON_POSE else CanvasTool.SKELETON_EDIT)
             return
         }
-        if (!hasPartFor(next)) { deferMode(next, null); return }
-        enterMode(next)
+        if (!hasPartFor(normalized)) { deferMode(normalized, null); return }
+        enterMode(normalized)
     }
 
     private data class TemporarySelection(
@@ -4138,7 +4213,7 @@ internal class CanvasEditor(
         temporarySelection = TemporarySelection(hierarchyMode, tool, selection, objects,
             state.selectedLayerId, state.selectedDeformerId, skeletonSelected, deferredMode)
         deferredMode = null
-        hierarchyMode = EditHierarchyMode.SELECT
+        hierarchyMode = EditHierarchyMode.DEFORM
         tool = CanvasTool.SELECT
         selection = emptyMap()
         clearHover()
@@ -4158,7 +4233,7 @@ internal class CanvasEditor(
         deferredMode = previous.deferred
         if (previous.mode == EditHierarchyMode.SKELETON && !skeletonSelected) {
             if (takeSkeleton(allowEmpty = true)) switchSkeletonTool(previous.tool)
-            else hierarchyMode = EditHierarchyMode.SELECT
+            else hierarchyMode = EditHierarchyMode.DEFORM
         }
         if (previous.deferred != null) {
             resolveDeferredMode()
@@ -4194,8 +4269,8 @@ internal class CanvasEditor(
     private fun settleModeOnTarget() {
         if (busy) return
         // Skeleton mode is the skeleton as the target; once something else is picked, it has nothing left to do.
-        if (hierarchyMode == EditHierarchyMode.SKELETON && !skeletonSelected) { enterMode(EditHierarchyMode.SELECT); return }
-        if (!hasPartFor(hierarchyMode)) { enterMode(EditHierarchyMode.SELECT); return }
+        if (hierarchyMode == EditHierarchyMode.SKELETON && !skeletonSelected) { enterMode(EditHierarchyMode.DEFORM); return }
+        if (!hasPartFor(hierarchyMode)) { enterMode(EditHierarchyMode.DEFORM); return }
         if (tool !in palette()) {
             cancel()
             tool = palette().first()
@@ -4205,13 +4280,11 @@ internal class CanvasEditor(
     /**
      * Whether [mode] has the part it works on.
      *
-     * Object mode is the one that needs nothing — it is what the canvas does without a selection. The
-     * other three each work on a part, and asking [target] is what keeps this the same test the canvas
-     * picks with: a layer that is hidden, locked or carries no mesh is not something they could act on,
-     * so they wait for one that is.
+     * Unified Rig mode (DEFORM / legacy SELECT) works with or without a selection — it never bounces to a deferred
+     * mode. Other specialized modes wait for a compatible part.
      */
     private fun hasPartFor(mode: EditHierarchyMode): Boolean = when {
-        mode == EditHierarchyMode.SELECT -> true
+        mode == EditHierarchyMode.SELECT || mode == EditHierarchyMode.DEFORM -> true
         // Skeleton mode brings its own target, offering to create an armature when there is none.
         mode == EditHierarchyMode.SKELETON -> state.previewModel != null
         // With the skeleton picked there is no drawable for the other modes to work on.
@@ -4232,7 +4305,7 @@ internal class CanvasEditor(
      * Creation tools are handled separately and never force Edit.
      */
     internal fun modeForTool(tool: CanvasTool): EditHierarchyMode = when {
-        tool == CanvasTool.TRANSFORM || tool == CanvasTool.INTERIOR || tool == CanvasTool.FEATURE -> EditHierarchyMode.SELECT
+        tool == CanvasTool.TRANSFORM || tool == CanvasTool.INTERIOR || tool == CanvasTool.FEATURE -> EditHierarchyMode.DEFORM
         tool in SKELETON_TOOLS -> EditHierarchyMode.SKELETON
         tool in PAINT_TOOLS -> EditHierarchyMode.PAINT
         tool in WEIGHT_TOOLS || tool == CanvasTool.SIM_OBSTACLE || tool == CanvasTool.SIM_COLLISION_PAINT || tool == CanvasTool.SIM_TEXTURE_DIRECTION -> EditHierarchyMode.SIMULATE
@@ -4241,12 +4314,12 @@ internal class CanvasEditor(
     }
 
     /**
-     * Remembers [next] for the first part the user selects, and puts object mode in force to make that
-     * selection: object mode is the one that picks, so the request waits in the mode that answers it.
+     * Remembers [next] for the first part the user selects, and puts Rig mode in force to make that
+     * selection: Rig mode is the one that picks, so the request waits in the mode that answers it.
      */
     private fun deferMode(next: EditHierarchyMode, tool: CanvasTool?) {
         val request = DeferredMode(next, tool)
-        enterMode(EditHierarchyMode.SELECT)
+        enterMode(EditHierarchyMode.DEFORM)
         deferredMode = request
     }
 
@@ -4284,36 +4357,36 @@ internal class CanvasEditor(
      */
     private fun enterMode(next: EditHierarchyMode) {
         if (busy) return
+        val normalized = if (next == EditHierarchyMode.SELECT) EditHierarchyMode.DEFORM else next
         deferredMode = null
         createSessionReturnMode = null
         cancel()
         val prev = hierarchyMode
         // Leaving Skeleton mode keeps an open edit, and gives the skeleton up as the target unless the mode
-        // gone to is Object mode, which can hold it - when there is one. Entering it takes the skeleton.
-        if (next != EditHierarchyMode.SKELETON) {
+        // gone to is Rig mode, which can hold it - when there is one. Entering it takes the skeleton.
+        if (normalized != EditHierarchyMode.SKELETON) {
             commitSkeletonDraft()
-            if (skeletonSelected && (next != EditHierarchyMode.SELECT || committedSkeleton == null)) skeletonSelected = false
+            if (skeletonSelected && (normalized != EditHierarchyMode.DEFORM || committedSkeleton == null)) skeletonSelected = false
         } else if (!takeSkeleton(allowEmpty = true)) {
             return
         }
-        hierarchyMode = next
-        // Only Edit edits several meshes; any other mode keeps the primary's slice alone.
-        if (next != EditHierarchyMode.EDIT) selection = target()?.id?.let { id -> selection.filterKeys { it == id } }.orEmpty()
-        if (prev == EditHierarchyMode.PAINT && next != EditHierarchyMode.PAINT) {
-            closePaintSession()
+        hierarchyMode = normalized
+        // Edit and Rig (DEFORM) modes both support multi-mesh selections; other modes keep the primary's slice alone.
+        if (normalized != EditHierarchyMode.EDIT && normalized != EditHierarchyMode.DEFORM) {
+            selection = target()?.id?.let { id -> selection.filterKeys { it == id } }.orEmpty()
         }
-        if (next == EditHierarchyMode.PAINT) {
+        if (prev == EditHierarchyMode.PAINT && normalized != EditHierarchyMode.PAINT) {
+            finishPaintSession()
+        }
+        if (normalized == EditHierarchyMode.PAINT) {
             startPaintSession(forceReload = true)
-        } else if (next == EditHierarchyMode.SELECT) {
-            selection = emptyMap()
-        } else if (next == EditHierarchyMode.DEFORM) {
+        } else if (normalized == EditHierarchyMode.DEFORM) {
             if (2 in editLevels) ensureBezierState()
         }
         if (tool !in palette()) {
-            tool = if (next == EditHierarchyMode.SKELETON && committedSkeleton?.enabled != true) CanvasTool.SKELETON_EDIT else palette().first()
-            if (objectMode) selection = emptyMap()
+            tool = if (normalized == EditHierarchyMode.SKELETON && committedSkeleton?.enabled != true) CanvasTool.SKELETON_EDIT else palette().first()
         }
-        if (next == EditHierarchyMode.SKELETON && tool == CanvasTool.SKELETON_EDIT && skeletonDraft == null) openSkeletonDraft()
+        if (normalized == EditHierarchyMode.SKELETON && tool == CanvasTool.SKELETON_EDIT && skeletonDraft == null) openSkeletonDraft()
         clearHover()
     }
 
@@ -4459,21 +4532,24 @@ internal class CanvasEditor(
      * produced resolves. See endTransformBox.
      */
     fun transformFrame(viewport: CanvasViewport): TransformFrame? {
-        if (tool != CanvasTool.TRANSFORM) return null
+        if (tool != CanvasTool.SELECT && tool != CanvasTool.TRANSFORM) return null
+        if (hierarchyMode !in setOf(EditHierarchyMode.DEFORM, EditHierarchyMode.SELECT, EditHierarchyMode.EDIT)) return null
         val bounds = currentDragBounds
         if (bounds != null) return TransformFrame(bounds, framePivotAtPress, frameAngle).withAnchor(anchorUvAtPress)
         return selectionFrame(viewport)?.withAnchor(currentAnchor())
     }
 
     /**
-     * The frame the selected points make, in the tool's own frame orientation.
+     * The frame the selected points (or whole selected objects in Rig mode) make, in the tool's own frame orientation.
      *
      * The frame hugs exactly the selected vertices rather than the whole mesh they belong to, which is
      * what lets a box around three points of a cheek read as those three points.
      */
     private fun selectionFrame(viewport: CanvasViewport): TransformFrame? {
         if (objectMode) {
-            val points = transformTargets(model).flatMap { screen(it.geometry.points, it, viewport) }
+            val targets = transformTargets(model)
+            if (targets.isEmpty() || (targets.size == 1 && targets[0].kind == "rotation")) return null
+            val points = targets.flatMap { screen(it.geometry.points, it, viewport) }
             return frameOf(points, points.indices.toSet(), frameAngle)
         }
         if (editsMeshes()) {
@@ -4785,16 +4861,64 @@ internal class CanvasEditor(
             return
         }
 
-        // Resolve object hover through the same mesh hit test as a press.
-        if (hierarchyMode == EditHierarchyMode.SELECT) {
-            if (tool == CanvasTool.SELECT) {
-                val bone = objectModeBoneHit(pos, viewport)
-                if (poseHover?.boneId != bone?.boneId || poseHover?.tip != bone?.tip) poseHover = bone
-                if (bone != null) {
-                    isHoveringObject = true
-                    setHoveredItem(null, null)
+        // Unified Rig mode (DEFORM / legacy SELECT): Bezier -> Path (non-brush) -> TransformBox -> Object pick.
+        // Skeleton bones never steal normal hover/clicks in Rig mode (Alt+Left-drag inline pose handles bones).
+        if (isRigMode) {
+            val t = target()
+            if (t != null && t.kind == "warp") {
+                if (2 in editLevels) {
+                    val (bestHandle, bestAnchor) = hitTestBezier(pos, t, viewport)
+                    if (bestHandle != null) {
+                        hoveredBezierHandle = bestHandle
+                        return
+                    }
+                    if (bestAnchor != null) {
+                        hoveredBezierAnchor = bestAnchor
+                        return
+                    }
+                }
+                if (tool == CanvasTool.SELECT) {
+                    val frame = transformFrame(viewport)
+                    val handle = frame?.let { transformHandleAt(pos, it) } ?: BoundingHandle.NONE
+                    if (handle != BoundingHandle.NONE) {
+                        if (1 in editLevels && handle == BoundingHandle.BODY) {
+                            updatePointHover(pos, viewport, t)
+                            if (hoveredVertex != null) return
+                        }
+                        hoveredHandle = handle
+                        return
+                    }
+                }
+                if (1 in editLevels) {
+                    updatePointHover(pos, viewport, t)
+                    if (hoveredVertex != null) return
+                }
+            } else if (t != null && t.kind == "mesh") {
+                if (tool !in DEFORM_BRUSH_TOOLS && paths().isNotEmpty()) {
+                    val hit = pathControlHit(pos, t, viewport, onlyActive = activePath != null)
+                        ?: pathControlHit(pos, t, viewport, onlyActive = false)
+                    if (hit != null) {
+                        hoveredPathPoint = hit.second
+                        return
+                    }
+                }
+                if (tool == CanvasTool.SELECT) {
+                    val frame = transformFrame(viewport)
+                    val handle = frame?.let { transformHandleAt(pos, it) } ?: BoundingHandle.NONE
+                    if (handle != BoundingHandle.NONE) {
+                        hoveredHandle = handle
+                        return
+                    }
+                } else {
+                    updatePointHover(pos, viewport, t)
                     return
                 }
+            } else if (t != null && t.kind == "rotation") {
+                updatePointHover(pos, viewport, t)
+                if (hoveredVertex != null) return
+            }
+
+            if (tool == CanvasTool.SELECT) {
                 val pick = objectPick(pos, viewport, ctrl)
                 hoveredPick = pick
                 isHoveringObject = pick != null
@@ -4809,72 +4933,8 @@ internal class CanvasEditor(
 
         val t = target() ?: return
 
-        if (hierarchyMode == EditHierarchyMode.DEFORM) {
-            if (t.kind == "warp") {
-                if (2 in editLevels) {
-                    ensureBezierState()
-                    val bState = bezierState
-                    if (bState != null) {
-                        var bestHandleDist = Float.MAX_VALUE
-                        var bestHandle: Triple<Int, Int, BezierHandleDir>? = null
-                        bState.handles.forEach { (key, handle) ->
-                            val sp = screen(floatArrayOf(handle.x, handle.y), t, viewport).firstOrNull() ?: return@forEach
-                            val dist = (sp - pos).getDistance()
-                            if (dist <= 8f && dist < bestHandleDist) {
-                                bestHandleDist = dist
-                                bestHandle = key
-                            }
-                        }
-                        if (bestHandle != null) {
-                            hoveredBezierHandle = bestHandle
-                            return
-                        }
-
-                        var bestAnchorDist = Float.MAX_VALUE
-                        var bestAnchor: Pair<Int, Int>? = null
-                        bState.anchors.forEach { (key, anchor) ->
-                            val sp = screen(floatArrayOf(anchor.x, anchor.y), t, viewport).firstOrNull() ?: return@forEach
-                            val dist = (sp - pos).getDistance()
-                            if (dist <= 9f && dist < bestAnchorDist) {
-                                bestAnchorDist = dist
-                                bestAnchor = key
-                            }
-                        }
-                        if (bestAnchor != null) {
-                            hoveredBezierAnchor = bestAnchor
-                            return
-                        }
-                    }
-                    // Under the anchors and handles, the lattice points when the vertex level is on too.
-                    if (1 in editLevels) updatePointHover(pos, viewport, t)
-                    else if (tool == CanvasTool.SELECT) {
-                        val frame = transformFrame(viewport)
-                        hoveredHandle = if (frame != null) transformHandleAt(pos, frame) else BoundingHandle.NONE
-                    }
-                    return
-                } else {
-                    updatePointHover(pos, viewport, t)
-                    return
-                }
-            } else if (t.kind == "mesh") {
-                if (paths().isNotEmpty()) {
-                    val hit = pathControlHit(pos, t, viewport, onlyActive = activePath != null)
-                        ?: pathControlHit(pos, t, viewport, onlyActive = false)
-                    if (hit != null) {
-                        hoveredPathPoint = hit.second
-                        return
-                    }
-                }
-                updatePointHover(pos, viewport, t)
-                return
-            } else if (t.kind == "rotation") {
-                updatePointHover(pos, viewport, t)
-                return
-            }
-        }
-
         if (hierarchyMode == EditHierarchyMode.EDIT) {
-            if (t.kind == "mesh" && paths().isNotEmpty()) {
+            if (t.kind == "mesh" && tool !in DEFORM_BRUSH_TOOLS && paths().isNotEmpty()) {
                 val hit = pathControlHit(pos, t, viewport, onlyActive = activePath != null)
                     ?: pathControlHit(pos, t, viewport, onlyActive = false)
                 if (hit != null) {
@@ -4884,6 +4944,39 @@ internal class CanvasEditor(
             }
             updatePointHover(pos, viewport, t)
         }
+    }
+
+    /** Fresh hit-test for Level-2 Warp Bezier handles and anchors at [pos]. */
+    private fun hitTestBezier(
+        pos: Offset,
+        t: CanvasTarget,
+        viewport: CanvasViewport,
+    ): Pair<Triple<Int, Int, BezierHandleDir>?, Pair<Int, Int>?> {
+        ensureBezierState()
+        val bState = bezierState ?: return null to null
+        var bestHandleDist = Float.MAX_VALUE
+        var bestHandle: Triple<Int, Int, BezierHandleDir>? = null
+        bState.handles.forEach { (key, handle) ->
+            val sp = screen(floatArrayOf(handle.x, handle.y), t, viewport).firstOrNull() ?: return@forEach
+            val dist = (sp - pos).getDistance()
+            if (dist <= 8f && dist < bestHandleDist) {
+                bestHandleDist = dist
+                bestHandle = key
+            }
+        }
+        if (bestHandle != null) return bestHandle to null
+
+        var bestAnchorDist = Float.MAX_VALUE
+        var bestAnchor: Pair<Int, Int>? = null
+        bState.anchors.forEach { (key, anchor) ->
+            val sp = screen(floatArrayOf(anchor.x, anchor.y), t, viewport).firstOrNull() ?: return@forEach
+            val dist = (sp - pos).getDistance()
+            if (dist <= 9f && dist < bestAnchorDist) {
+                bestAnchorDist = dist
+                bestAnchor = key
+            }
+        }
+        return null to bestAnchor
     }
 
     /**
@@ -4953,7 +5046,7 @@ internal class CanvasEditor(
         if (hoveredHandle != BoundingHandle.NONE) return CanvasCursors.transform(hoveredHandle, frameAngle)
         if (hoveredVertex != null || hoveredMeshVertex != null || hoveredPathPoint != null) return hand
 
-        if (hierarchyMode == EditHierarchyMode.SELECT) {
+        if (isRigMode) {
             if (tool == CanvasTool.SELECT) return if (isHoveringObject) hand else arrow
         } else {
             if (tool == CanvasTool.SELECT) return arrow
@@ -5445,37 +5538,61 @@ internal class CanvasEditor(
      * Deform ends it. [uv] is each carried point's place in the box the lattice was laid as.
      */
     internal data class TemporaryWarp(
-        val targetId: String,
-        val key: Map<String, Float>,
+        val targetIds: Set<String>,
+        val keys: Map<String, Map<String, Float>>,
         val state: String?,
         val rows: Int,
         val columns: Int,
         val lattice: FloatArray,
-        val uv: Map<Int, Pair<Float, Float>>,
+        val uvByTarget: Map<String, Map<Int, Pair<Float, Float>>>,
     )
 
     var temporaryWarp by mutableStateOf<TemporaryWarp?>(null)
 
-    /** [temporaryWarp] while it still applies: in Deform, on the object it was laid over. */
-    fun activeTemporaryWarp(): TemporaryWarp? = temporaryWarp?.takeIf { hierarchyMode == EditHierarchyMode.DEFORM && target()?.id == it.targetId }
+    private fun temporaryWarpTargets(source: PuppetModel? = editSource ?: preview): List<CanvasTarget> {
+        if (!isRigMode) return emptyList()
+        if (state.selectedDeformerId != null) {
+            return listOfNotNull(target(source)?.takeIf { it.kind == "warp" && 1 in editLevels })
+        }
+        val meshes = objects.mapNotNull { target(source, it, null)?.takeIf { t -> t.kind == "mesh" } }.distinctBy { it.id }
+        if (meshes.isNotEmpty()) return meshes
+        return listOfNotNull(target(source)?.takeIf { it.kind == "mesh" || (it.kind == "warp" && 1 in editLevels) })
+    }
+
+    /** [temporaryWarp] while it still applies: in Rig/Deform, on the target(s) it was laid over. */
+    fun activeTemporaryWarp(): TemporaryWarp? = temporaryWarp?.takeIf { warp ->
+        isRigMode && temporaryWarpTargets().mapTo(HashSet()) { it.id } == warp.targetIds
+    }
 
     /** The lattice's rows and columns when a temporary warp begins. */
     var temporaryWarpDivisions by mutableStateOf(2)
     private var temporaryWarpHandle = -1
     private var temporaryWarpPressLattice: FloatArray? = null
-    private var temporaryWarpPressWorld: FloatArray? = null
+    private var temporaryWarpPressWorlds: Map<String, FloatArray> = emptyMap()
+    private var temporaryWarpTargetsAtPress: List<CanvasTarget> = emptyList()
 
-    fun canBeginTemporaryWarp(): Boolean = hierarchyMode == EditHierarchyMode.DEFORM &&
-        target()?.let { it.kind == "mesh" || (it.kind == "warp" && 1 in editLevels) } == true
+    fun canBeginTemporaryWarp(): Boolean = isRigMode && temporaryWarpTargets().isNotEmpty()
 
-    /** Lays a [temporaryWarpDivisions] lattice over [carried] points of the target in hand (default the picked ones, or all). */
-    fun beginTemporaryWarp(carried: Collection<Int>? = null) {
+    /** Lays a [temporaryWarpDivisions] lattice over [carried] points of the selected target(s) (default picked ones, or all). */
+    fun beginTemporaryWarp(carried: Map<String, Collection<Int>>? = null) {
         if (!canBeginTemporaryWarp()) return
-        val t = target() ?: return
         val source = editSource ?: return
-        val world = t.mapping.localToWorld(t.geometry.points)
-        val points = (carried ?: vertices).filter { it < t.count }.ifEmpty { (0 until t.count).toList() }
-        val xs = points.map { world[it * 2] }; val ys = points.map { world[it * 2 + 1] }
+        val targets = temporaryWarpTargets(source)
+        if (targets.isEmpty()) return
+        val worldsByTarget = targets.associate { it.id to it.mapping.localToWorld(it.geometry.points) }
+        val pointsByTarget = targets.associate { t ->
+            val picked = (carried?.get(t.id) ?: selection[t.id]).orEmpty().filter { it in 0 until t.count }
+            t.id to picked.ifEmpty { (0 until t.count).toList() }
+        }
+        val xs = ArrayList<Float>()
+        val ys = ArrayList<Float>()
+        for (t in targets) {
+            val world = worldsByTarget[t.id] ?: continue
+            for (idx in pointsByTarget[t.id].orEmpty()) {
+                xs += world[idx * 2]; ys += world[idx * 2 + 1]
+            }
+        }
+        if (xs.isEmpty()) return
         val padX = max((xs.max() - xs.min()) * 0.05f, 1f); val padY = max((ys.max() - ys.min()) * 0.05f, 1f)
         val x0 = xs.min() - padX; val x1 = xs.max() + padX; val y0 = ys.min() - padY; val y1 = ys.max() + padY
         val n = temporaryWarpDivisions.coerceIn(1, 8)
@@ -5484,19 +5601,35 @@ internal class CanvasEditor(
             val i = (r * (n + 1) + c) * 2
             lattice[i] = x0 + (x1 - x0) * c / n; lattice[i + 1] = y0 + (y1 - y0) * r / n
         }
-        temporaryWarp = TemporaryWarp(t.id, canvasDeformationCoordinate(source, t.geometry.axes, pose, deformationParameters),
-            viewModel.currentWorkspaceState(), n, n, lattice,
-            points.associateWith { ((world[it * 2] - x0) / (x1 - x0)) to ((world[it * 2 + 1] - y0) / (y1 - y0)) })
+        val uvByTarget = targets.associate { t ->
+            val world = worldsByTarget[t.id]!!
+            t.id to pointsByTarget[t.id].orEmpty().associateWith { idx ->
+                ((world[idx * 2] - x0) / (x1 - x0)) to ((world[idx * 2 + 1] - y0) / (y1 - y0))
+            }
+        }
+        val keys = targets.associate { t ->
+            t.id to canvasDeformationCoordinate(source, t.geometry.axes, pose, deformationParameters)
+        }
+        temporaryWarp = TemporaryWarp(
+            targetIds = targets.mapTo(HashSet()) { it.id },
+            keys = keys,
+            state = viewModel.currentWorkspaceState(),
+            rows = n,
+            columns = n,
+            lattice = lattice,
+            uvByTarget = uvByTarget,
+        )
     }
 
     fun endTemporaryWarp() {
-        temporaryWarp = null; temporaryWarpHandle = -1; temporaryWarpPressLattice = null; temporaryWarpPressWorld = null
+        temporaryWarp = null; temporaryWarpHandle = -1; temporaryWarpPressLattice = null
+        temporaryWarpPressWorlds = emptyMap(); temporaryWarpTargetsAtPress = emptyList()
     }
 
     /** A new lattice size: an active temporary warp starts again over what the canvas now shows. */
     fun changeTemporaryWarpDivisions(n: Int) {
         temporaryWarpDivisions = n
-        temporaryWarp?.let { warp -> endTemporaryWarp(); beginTemporaryWarp(warp.uv.keys) }
+        temporaryWarp?.let { warp -> endTemporaryWarp(); beginTemporaryWarp(warp.uvByTarget.mapValues { it.value.keys }) }
     }
 
     /** The lattice's points on screen, row by row. */
@@ -5516,7 +5649,7 @@ internal class CanvasEditor(
 
     /**
      * Takes the press while a temporary warp is in hand: off the lattice it does nothing; on a lattice point it first
-     * brings the pose onto the target's keys, as any deform drag does, and lays the lattice again when the key or the
+     * brings the pose onto the target(s)' keys, as any deform drag does, and lays the lattice again when the key or the
      * workspace changed since it was laid; then the drag starts from what the canvas shows now.
      */
     private fun pressTemporaryWarp(pos: Offset, viewport: CanvasViewport, shift: Boolean, alt: Boolean, ctrl: Boolean): Boolean {
@@ -5524,18 +5657,20 @@ internal class CanvasEditor(
         if (activeTemporaryWarp() == null) { endTemporaryWarp(); return false }
         val points = temporaryWarpScreen(viewport)
         val hit = points.indices.minByOrNull { (points[it] - pos).getDistance() }?.takeIf { (points[it] - pos).getDistance() <= 10f } ?: return true
-        val t = target() ?: return true
-        if (snapDeformationToKeys && snapEditToNearestKeys(t.kind, t.id) { press(pos, viewport, shift, alt, ctrl) }) return true
+        val targets = temporaryWarpTargets()
+        if (targets.isEmpty()) return true
+        if (snapDeformationToKeys && snapEditTargetsToNearestKeys(targets.map { it.kind to it.id }) { press(pos, viewport, shift, alt, ctrl) }) return true
         val source = editSource ?: return true
-        val key = canvasDeformationCoordinate(source, t.geometry.axes, pose, deformationParameters)
-        if (key != warp.key || viewModel.currentWorkspaceState() != warp.state) {
-            beginTemporaryWarp(warp.uv.keys)
+        val currentKeys = targets.associate { t -> t.id to canvasDeformationCoordinate(source, t.geometry.axes, pose, deformationParameters) }
+        if (currentKeys != warp.keys || viewModel.currentWorkspaceState() != warp.state) {
+            beginTemporaryWarp(warp.uvByTarget.mapValues { it.value.keys })
             return true
         }
         temporaryWarpHandle = hit
         temporaryWarpPressLattice = warp.lattice.copyOf()
-        temporaryWarpPressWorld = t.mapping.localToWorld(t.geometry.points)
-        targetAtPress = t
+        temporaryWarpTargetsAtPress = targets
+        temporaryWarpPressWorlds = targets.associate { it.id to it.mapping.localToWorld(it.geometry.points) }
+        targetAtPress = targets.firstOrNull()
         original = source
         dragging = true
         return true
@@ -5543,33 +5678,44 @@ internal class CanvasEditor(
 
     private fun moveTemporaryWarp(pos: Offset, viewport: CanvasViewport) {
         val warp = temporaryWarp ?: return
-        val t = targetAtPress ?: return; val source = original ?: return
-        val pressLattice = temporaryWarpPressLattice ?: return; val pressWorld = temporaryWarpPressWorld ?: return
+        val targets = temporaryWarpTargetsAtPress
+        val source = original ?: return
+        val pressLattice = temporaryWarpPressLattice ?: return
+        if (targets.isEmpty()) return
         val lattice = warp.lattice.copyOf()
         lattice[temporaryWarpHandle * 2] = ((pos.x - viewport.offsetX) / viewport.scale).toFloat()
         lattice[temporaryWarpHandle * 2 + 1] = -((pos.y - viewport.offsetY) / viewport.scale).toFloat()
         temporaryWarp = warp.copy(lattice = lattice)
         // Each carried point moves from where it shows now by the lattice's move at its place.
-        val world = pressWorld.copyOf()
-        for ((i, place) in warp.uv) {
-            val (nx, ny) = latticePoint(lattice, warp.rows, warp.columns, place)
-            val (px, py) = latticePoint(pressLattice, warp.rows, warp.columns, place)
-            world[i * 2] += nx - px; world[i * 2 + 1] += ny - py
+        val cmds = ArrayList<JsonObject>(targets.size)
+        var nextPreview = source
+        for (t in targets) {
+            val pressWorld = temporaryWarpPressWorlds[t.id] ?: continue
+            val uvMap = warp.uvByTarget[t.id] ?: continue
+            val world = pressWorld.copyOf()
+            for ((i, place) in uvMap) {
+                val (nx, ny) = latticePoint(lattice, warp.rows, warp.columns, place)
+                val (px, py) = latticePoint(pressLattice, warp.rows, warp.columns, place)
+                world[i * 2] += nx - px; world[i * 2 + 1] += ny - py
+            }
+            val cmd = geometryCommand(t, t.mapping.worldToLocal(world, t.geometry.points, uvMap.keys))
+            cmds += cmd
+            nextPreview = RigAuthoringJournal.apply(nextPreview, cmd)
         }
-        // Glued points are not merged here: in Deform, as for every keyed drag, the glue pulls them together when the
-        // model is evaluated.
-        val moved = warp.uv.keys
-        val cmd = geometryCommand(t, t.mapping.worldToLocal(world, t.geometry.points, moved))
-        preview = RigAuthoringJournal.apply(source, cmd); pending = cmd
+        preview = nextPreview
+        pendingObjects = cmds
+        pending = cmds.singleOrNull()
     }
 
     private fun releaseTemporaryWarp() {
-        temporaryWarpHandle = -1; temporaryWarpPressLattice = null; temporaryWarpPressWorld = null
+        temporaryWarpHandle = -1; temporaryWarpPressLattice = null
+        temporaryWarpPressWorlds = emptyMap(); temporaryWarpTargetsAtPress = emptyList()
         dragging = false
         targetAtPress = null; original = null
-        val cmd = pending
-        if (cmd == null) { preview = null; return }
-        val committed = commitBatch(listOf(cmd)) {
+        val cmds = pendingObjects.ifEmpty { listOfNotNull(pending) }
+        pending = null; pendingObjects = emptyList()
+        if (cmds.isEmpty()) { preview = null; return }
+        val committed = commitBatch(cmds) {
             // The lattice now matches what the workspace holds.
             temporaryWarp = temporaryWarp?.copy(state = viewModel.currentWorkspaceState())
         }
@@ -6354,8 +6500,8 @@ internal class CanvasEditor(
         val session = CanvasDeformStroke.begin(source, deformStrokeRequest(source, targets, editedSet),
             CanvasDeformStroke.Sample(weightCanvasPoint(pos, viewport)))
         meshStroke = session
-        activeMeshBrushWeights = if (editedSet && tool == CanvasTool.BRUSH) session.weights.mapKeys { it.key.substringAfter(':') } else emptyMap()
-        activeBrushWeights = if (!editedSet && tool == CanvasTool.BRUSH) session.weights[targets.single().let { "${it.kind}:${it.id}" }] else null
+        activeMeshBrushWeights = if ((editedSet || targets.size > 1) && tool == CanvasTool.BRUSH) session.weights.mapKeys { it.key.substringAfter(':') } else emptyMap()
+        activeBrushWeights = if (!editedSet && targets.size == 1 && tool == CanvasTool.BRUSH) session.weights[targets.first().let { "${it.kind}:${it.id}" }] else null
         activeBrushCenter = pos
         original = source
         dragging = true
@@ -6938,7 +7084,7 @@ internal class CanvasEditor(
     private fun transformTargets(source: PuppetModel): List<CanvasTarget> {
         if (objectMode) {
             if (state.selectedDeformerId != null) return listOfNotNull(target(source))
-            return objects.mapNotNull { target(source, it, null) }.ifEmpty { listOfNotNull(target(source)) }
+            return objects.mapNotNull { target(source, it, null) }.distinctBy { it.id }.ifEmpty { listOfNotNull(target(source)) }
         }
         if (!editsMeshGeometry()) return listOfNotNull(target(source))
         // A gesture starts here, so this is where a selection made in edge or face mode - which only
@@ -6982,7 +7128,7 @@ internal class CanvasEditor(
         if (viewModel.isSnappingParameters) return true
         this.viewport = viewport
         error = null; gestureState = viewModel.currentWorkspaceState(); start = pos; previous = pos; dragStartPos = pos; snapAnchor = null
-        moved = false; additive = shift; subtractive = alt; pressedObject = null
+        moved = false; additive = shift; subtractive = alt; pressedObject = null; objectMarquee = false
         ctrlAtPress = ctrl
 
         // Place-then-confirm sessions own the canvas until Confirm/Esc (Warp / Rotation / Layer).
@@ -7014,7 +7160,15 @@ internal class CanvasEditor(
         // line. A press on another object picks it, as object mode does, so the handles move to it.
         // The feature tool's handles own their presses; a press elsewhere does nothing.
         if (tool == CanvasTool.FEATURE) {
-            dragging = featureTool.press(pos, viewport, alt) && featureTool.dragging
+            if (featureTool.press(pos, viewport, alt)) {
+                dragging = featureTool.dragging
+                return true
+            }
+            val pick = objectPick(pos, viewport, ctrl = false)
+            if (pick != null) {
+                deselectSkeleton()
+                applyObjectPick(pick, null)
+            }
             return true
         }
         if (tool == CanvasTool.SIM_OBSTACLE) {
@@ -7127,6 +7281,16 @@ internal class CanvasEditor(
         }
         if (tool in WEIGHT_TOOLS) return beginWeightTool(pos, viewport, alt)
         if (tool == CanvasTool.GLUE) {
+            if (shift && glueMeshCount() < 2) {
+                val hit = pickLayer(pos, viewport)
+                if (hit != null && target(model, hit, null)?.kind == "mesh") {
+                    val current = objects.ifEmpty { setOfNotNull(state.selectedLayerId) }
+                    objects = current + hit
+                    selectLayer(hit)
+                    error = null
+                    return true
+                }
+            }
             if (glueMeshPair() == null) {
                 error = tr("editor.glueNeedTwo", glueMeshCount())
                 return true
@@ -7200,55 +7364,49 @@ internal class CanvasEditor(
             return true
         }
 
-        // 2. Level 2 Bezier Deformer in DEFORM mode
-        if (hierarchyMode == EditHierarchyMode.DEFORM && 2 in editLevels) {
+        // 2. Level 2 Bezier Deformer in Rig/DEFORM mode — fresh hit-test at press position.
+        if (isRigMode && 2 in editLevels) {
             val t = target()
             if (t != null && t.kind == "warp") {
-                if (hoveredBezierHandle != null || hoveredBezierAnchor != null) {
+                val (hitHandle, hitAnchor) = hitTestBezier(pos, t, viewport)
+                if (hitHandle != null || hitAnchor != null) {
+                    hoveredBezierHandle = hitHandle
+                    hoveredBezierAnchor = hitAnchor
                     if (snapDeformationToKeys && snapEditToNearestKeys(t.kind, t.id) { press(pos, viewport, shift, alt, ctrl) }) return true
-                }
-                if (hoveredBezierHandle != null) {
-                    activeBezierHandle = hoveredBezierHandle
-                    activeBezierHandleStart = bezierState?.handles?.get(hoveredBezierHandle)?.let { screen(floatArrayOf(it.x, it.y), t, viewport)[0] }
-                    targetAtPress = t
-                    original = model
-                    dragging = true
-                    return true
-                }
-                if (hoveredBezierAnchor != null) {
-                    activeBezierAnchor = hoveredBezierAnchor
-                    targetAtPress = t
-                    original = model
-                    dragging = true
-                    return true
+                    if (hitHandle != null) {
+                        activeBezierHandle = hitHandle
+                        activeBezierHandleStart = bezierState?.handles?.get(hitHandle)?.let { screen(floatArrayOf(it.x, it.y), t, viewport)[0] }
+                        targetAtPress = t
+                        original = model
+                        dragging = true
+                        return true
+                    }
+                    if (hitAnchor != null) {
+                        activeBezierAnchor = hitAnchor
+                        targetAtPress = t
+                        original = model
+                        dragging = true
+                        return true
+                    }
                 }
             }
         }
-        // Without the vertex level a warp is edited through its anchors and handles alone; the lattice under them is
-        // shown for reference and takes no edits.
-        val bezierOnly = hierarchyMode == EditHierarchyMode.DEFORM && 1 !in editLevels && target()?.kind == "warp" &&
-            tool !in CREATION_TOOLS
+        // Warp Level 2 + Level 1 coexistence: activating/using deform brushes or vertex marquee on a Level-2-only
+        // Warp automatically enables Level 1 instead of silently no-oping.
+        if (isRigMode && target()?.kind == "warp" && 1 !in editLevels &&
+            (tool in DEFORM_BRUSH_TOOLS || tool == CanvasTool.LASSO_SELECT || tool == CanvasTool.BRUSH_SELECT)
+        ) {
+            switchEditLevels(editLevels + 1)
+        }
 
         // 2b. A corner badge picks the deformer it belongs to, in every mode.
-        //
-        // Object and point selection are different operations rather than two candidates for one click:
-        // the badge names *which* deformer is being worked on, and a click that is not on one falls
-        // through to the points exactly as before. So the two never contend — the mark is small, it is
-        // only on the corner, and pointing at it is a deliberate act.
-        //
-        // Behind the creation tools and behind the Bezier handles on purpose: those are clicks that mean
-        // something already, and the handles in particular sit on the very corner a badge does. Ctrl is
-        // left to object mode's own pick, where it means "step to the next node" and has to keep meaning
-        // that wherever it is pressed.
-        // Not while Edit holds several meshes: picking a deformer there would drop the whole edit set for
-        // a click that was almost always meant for a vertex near the badge.
-        if (tool in SELECTION_TOOLS && !(ctrl && hierarchyMode == EditHierarchyMode.SELECT) && editMeshTargets().size < 2) {
+        if (tool in SELECTION_TOOLS && !(ctrl && isRigMode) && editMeshTargets().size < 2) {
             badgeAt(pos, viewport)?.let { id ->
+                selection = emptyMap(); selectedEdges = emptySet(); selectedFaces = emptySet()
                 applyObjectPick(HierarchyPick(deformerId = id), null)
                 return true
             }
         }
-        if (bezierOnly) return true
 
         // 2c. The subdivide brush. It takes every edge whose two ends fall inside the radius, which is
         //     the same rule the panel button uses, so the two entry points cannot disagree. The mesh is
@@ -7288,65 +7446,80 @@ internal class CanvasEditor(
             return true
         }
 
-        // With nothing selected the transform tool has no box to hold, so it picks the way the select tool does:
-        // a click takes what is under it, a drag frames a selection - and the box appears on it.
-        val transformPicks = tool == CanvasTool.TRANSFORM && transformFrame(viewport) == null
-        val selects = tool == CanvasTool.SELECT || transformPicks
-        if (tool == CanvasTool.TRANSFORM && !transformPicks) {
-            val frame = transformFrame(viewport) ?: return true
-            val handle = transformHandleAt(pos, frame)
-            if (handle == BoundingHandle.NONE) return true
-            // The anchor moves on its own: nothing is edited, so nothing is snapped or frozen.
-            if (handle == BoundingHandle.ANCHOR) {
-                activeHandle = handle
-                anchorDragging = true
-                dragging = true
-                return true
-            }
-            val source = editSource ?: return true
-            val targets = transformTargets(source)
-            if (!objectMode && hierarchyMode == EditHierarchyMode.DEFORM && snapDeformationToKeys &&
-                snapEditTargetsToNearestKeys(targets.map { it.kind to it.id }) {
-                    press(pos, viewport, shift, alt, ctrl)
-                }) return true
-            beginTransformDrag(source, targets, handle, frame, viewport)
-            return true
-        }
-
-        // Select picks objects or starts a marquee; only Transform drags the object box.
-        if (hierarchyMode == EditHierarchyMode.SELECT && selects) {
-            // A bone sits over the art it moves, so it is tried first: clicking one picks the skeleton.
-            objectModeBoneHit(pos, viewport)?.let { hit ->
-                selectSkeleton(hit.boneId)
-                return true
-            }
-            val pick = objectPick(pos, viewport, ctrl)
-            pressedObject = pick?.layerId
-            if (pick != null || (!shift && !alt)) deselectSkeleton()
-            if (pick != null) {
-                applyObjectPick(pick, when { alt -> false; shift -> true; else -> null })
-            } else if (!shift && !alt) {
-                // Empty canvas clears the lot. Both calls are needed: each one only drops the other
-                // half when it is given a non-null id, so neither alone clears a deformer selection.
-                objects = emptySet()
-                selectLayer(null)
-                selectDeformer(null)
-            }
-            marquee = listOf(pos, pos)
-            dragging = true
-            return true
-        }
-
-        // Path handles: EDIT rebinds, DEFORM deforms — always before mesh vertex picks.
-        if (hierarchyMode == EditHierarchyMode.DEFORM || hierarchyMode == EditHierarchyMode.EDIT) {
+        // Path handles: EDIT rebinds, DEFORM deforms — skipped for deform brushes so brushes never drag paths.
+        if ((isRigMode || hierarchyMode == EditHierarchyMode.EDIT) && tool !in DEFORM_BRUSH_TOOLS) {
             val pathTarget = target()?.takeIf { it.kind == "mesh" && paths().isNotEmpty() }
             if (pathTarget != null) {
-                if (hierarchyMode == EditHierarchyMode.DEFORM && snapDeformationToKeys) {
+                if (isRigMode && snapDeformationToKeys) {
                     if (snapEditToNearestKeys(pathTarget.kind, pathTarget.id) {
                         press(pos, viewport, shift, alt, ctrl)
                     }) return true
                 }
                 if (beginPathInteraction(pos, pathTarget, viewport, ctrl)) return true
+            }
+        }
+
+        // Unified Arrow / Transform tool: whenever TransformBox is visible, its handles and body are directly
+        // draggable; clicking outside TransformBox immediately falls through to pick the clicked object/vertex
+        // or start a marquee / deselect on empty space.
+        val selects = tool == CanvasTool.SELECT || tool == CanvasTool.TRANSFORM
+        if (selects) {
+            val frame = transformFrame(viewport)
+            val handle = frame?.let { transformHandleAt(pos, it) } ?: BoundingHandle.NONE
+            if (handle != BoundingHandle.NONE) {
+                if (handle == BoundingHandle.ANCHOR) {
+                    activeHandle = handle
+                    anchorDragging = true
+                    dragging = true
+                    return true
+                }
+                val bodyPassThrough = handle == BoundingHandle.BODY && (shift || alt || ctrl)
+                val warpVertexPassThrough = handle == BoundingHandle.BODY && isRigMode && 1 in editLevels &&
+                    target()?.takeIf { it.kind == "warp" }?.let { t ->
+                        screen(t.geometry.points, t, viewport).any { (it - pos).getDistance() < 10f }
+                    } == true
+                if (!bodyPassThrough && !warpVertexPassThrough) {
+                    val source = editSource ?: return true
+                    val targets = transformTargets(source)
+                    if (targets.isNotEmpty()) {
+                        if (isRigMode && snapDeformationToKeys &&
+                            snapEditTargetsToNearestKeys(targets.map { it.kind to it.id }) {
+                                press(pos, viewport, shift, alt, ctrl)
+                            }) return true
+                        beginTransformDrag(source, targets, handle, frame, viewport)
+                        return true
+                    }
+                }
+            }
+        }
+
+        // Unified Rig mode object pick & marquee: clicks outside TransformBox (or Shift/Alt/Ctrl on body)
+        // pick whatever object/deformer is under the cursor in 1 click, or deselect/marquee on empty space.
+        // Skeleton bones do NOT steal normal left-clicks in Rig mode (Alt+Left-drag inline pose handles bones).
+        if (isRigMode && selects) {
+            val activeTarget = target()
+            val hitsDirectPoint = when {
+                activeTarget?.kind == "rotation" -> screen(activeTarget.geometry.points, activeTarget, viewport).any { (it - pos).getDistance() < 10f }
+                activeTarget?.kind == "warp" && 1 in editLevels -> screen(activeTarget.geometry.points, activeTarget, viewport).any { (it - pos).getDistance() < 10f }
+                else -> false
+            }
+            if (!hitsDirectPoint) {
+                val pick = objectPick(pos, viewport, ctrl)
+                pressedObject = pick?.layerId
+                if (pick != null || (!shift && !alt)) deselectSkeleton()
+                if (pick != null) {
+                    selection = emptyMap(); selectedEdges = emptySet(); selectedFaces = emptySet()
+                    applyObjectPick(pick, when { alt -> false; shift -> true; else -> null })
+                } else if (!shift && !alt) {
+                    selection = emptyMap(); selectedEdges = emptySet(); selectedFaces = emptySet()
+                    objects = emptySet()
+                    selectLayer(null)
+                    selectDeformer(null)
+                }
+                objectMarquee = true
+                marquee = listOf(pos, pos)
+                dragging = true
+                return true
             }
         }
 
@@ -7359,24 +7532,35 @@ internal class CanvasEditor(
         // Mesh / topology gestures are separate from path handles — drop any lingering path-point grab.
         clearPathPointSelection()
         val brush = tool in DEFORM_BRUSH_TOOLS
-        if (hierarchyMode == EditHierarchyMode.DEFORM && (selects || brush) && snapDeformationToKeys) {
-            if (snapEditToNearestKeys(editTarget.kind, editTarget.id) {
-                press(pos, viewport, shift, alt, ctrl)
-            }) return true
-        }
-        targetAtPress = editTarget; original = model; dragging = true
-        val points = screen(editTarget.geometry.points, editTarget, viewport)
-
         if (brush) {
+            val brushTargets = if (isRigMode && state.selectedDeformerId == null && objects.size > 1) {
+                objects.mapNotNull { target(model, it, null)?.takeIf { t -> t.kind == "mesh" } }.distinctBy { it.id }
+                    .ifEmpty { listOf(editTarget) }
+            } else listOf(editTarget)
+            if (isRigMode && snapDeformationToKeys) {
+                if (snapEditTargetsToNearestKeys(brushTargets.map { it.kind to it.id }) {
+                    press(pos, viewport, shift, alt, ctrl)
+                }) return true
+            }
+            targetAtPress = brushTargets.first(); original = model; dragging = true
             shrinkAtPress = inflateInvert xor alt
-            if (editTarget.kind == "rotation") { dragging = false; error = io.github.psd2live.i18n.tr("editor.rotationBrush"); return true }
-            try { beginDeformStroke(pos, viewport, model, listOf(editTarget), false) }
+            if (brushTargets.size == 1 && brushTargets[0].kind == "rotation") {
+                dragging = false; error = io.github.psd2live.i18n.tr("editor.rotationBrush"); return true
+            }
+            try { beginDeformStroke(pos, viewport, model, brushTargets, brushTargets.size > 1) }
             catch (failure: Exception) {
                 endMeshStroke(); dragging = false; preview = null; gestureState = null
                 targetAtPress = null; original = null; error = failure.message
             }
             return true
         }
+        if (isRigMode && selects && snapDeformationToKeys) {
+            if (snapEditToNearestKeys(editTarget.kind, editTarget.id) {
+                press(pos, viewport, shift, alt, ctrl)
+            }) return true
+        }
+        targetAtPress = editTarget; original = model; dragging = true
+        val points = screen(editTarget.geometry.points, editTarget, viewport)
 
         var picked = points.indices.filter { (points[it] - pos).getDistance() < 10f }.minByOrNull { (points[it] - pos).getDistance() }?.let { setOf(it) }.orEmpty()
         var pickedEdge: MeshElement.Edge? = null
@@ -8126,13 +8310,70 @@ internal class CanvasEditor(
         }
     }
 
+    /**
+     * Zero-friction double-click handler on the main canvas:
+     * - Rig (DEFORM/SELECT) with Arrow tool + ArtMesh -> enter EDIT (Mesh) mode on that ArtMesh.
+     * - Brush/Sculpt (BRUSH/SMOOTH/INFLATE), EDIT, SIMULATE, or PAINT + another ArtMesh -> switch target in-place.
+     * - EDIT, SKELETON, or PAINT + empty canvas -> return to Rig (DEFORM) mode.
+     */
+    fun doubleClick(pos: Offset, viewport: CanvasViewport): Boolean {
+        if (!editable || busy || space || viewModel.isSnappingParameters) return false
+        if (placement != null || viewModel.swingSession != null || temporaryWarp != null) return false
+        if (drawingPath || knifing || tool == CanvasTool.ARTMESH_SPLIT || tool == CanvasTool.MESH_POINT) return false
+        if (tool in CREATION_TOOLS && tool != CanvasTool.GLUE) return false
+        this.viewport = viewport
+
+        val hitLayerId = pickLayer(pos, viewport)?.takeIf { target(model, it, null)?.kind == "mesh" }
+        if (isRigMode && (tool == CanvasTool.SELECT || tool == CanvasTool.TRANSFORM)) {
+            if (hitLayerId != null) {
+                deselectSkeleton()
+                selection = emptyMap(); selectedEdges = emptySet(); selectedFaces = emptySet()
+                objects = setOf(hitLayerId)
+                selectLayer(hitLayerId)
+                setHierarchyMode(EditHierarchyMode.EDIT)
+                return true
+            }
+            return false
+        }
+
+        val inInPlaceSwitchMode = (isRigMode && tool in DEFORM_BRUSH_TOOLS) ||
+            hierarchyMode == EditHierarchyMode.EDIT ||
+            hierarchyMode == EditHierarchyMode.SIMULATE ||
+            hierarchyMode == EditHierarchyMode.PAINT
+
+        if (inInPlaceSwitchMode && hitLayerId != null) {
+            val isDifferentTarget = hitLayerId != state.selectedLayerId || state.selectedDeformerId != null
+            if (isDifferentTarget) {
+                deselectSkeleton()
+                selection = emptyMap(); selectedEdges = emptySet(); selectedFaces = emptySet()
+                objects = setOf(hitLayerId)
+                selectLayer(hitLayerId)
+                if (hierarchyMode == EditHierarchyMode.PAINT) {
+                    ensurePaintSession(hitLayerId)
+                }
+                return true
+            }
+            return false
+        }
+
+        if (hitLayerId == null && (hierarchyMode == EditHierarchyMode.EDIT || hierarchyMode == EditHierarchyMode.PAINT || hierarchyMode == EditHierarchyMode.SKELETON)) {
+            if (hierarchyMode == EditHierarchyMode.SKELETON && objectModeBoneHit(pos, viewport) != null) {
+                return false
+            }
+            setHierarchyMode(EditHierarchyMode.DEFORM)
+            return true
+        }
+        return false
+    }
+
     fun finishSelection(viewport: CanvasViewport) {
         if (marquee.isEmpty()) return
-        // Object mode picks on press, so a marquee that never moved — a click, jitter included — is
+        // Object marquee picks on press, so a marquee that never moved — a click, jitter included — is
         // already resolved and must not be re-derived here. Re-deriving it from a zero-area polygon
         // finds nothing and would blank the very selection the press just made, deformers especially,
         // which the marquee has no way to express at all.
-        val pickingObjects = hierarchyMode == EditHierarchyMode.SELECT
+        val pickingObjects = objectMarquee
+        objectMarquee = false
         if (pickingObjects && !moved) {
             pressedObject = null; marquee = emptyList(); original = null; gestureState = null; return
         }
@@ -8154,7 +8395,9 @@ internal class CanvasEditor(
             pressedObject = null; marquee = emptyList(); targetAtPress = null; original = null; gestureState = null
             return
         }
-        val t = targetAtPress ?: target() ?: return
+        val t = targetAtPress ?: target() ?: run {
+            pressedObject = null; marquee = emptyList(); targetAtPress = null; original = null; gestureState = null; return
+        }
         val found = screen(t.geometry.points, t, viewport).mapIndexedNotNull { i, p -> if (insidePolygon(p, polygon)) i else null }.toSet()
         vertices = when { subtractive -> vertices - found; additive -> vertices + found; else -> found }
         selectedEdges = if (elementMode == 1) MeshTopology.edgesWithBothEndpointsSelected(t.indices, vertices) else emptySet()

@@ -604,10 +604,8 @@ internal fun BoxScope.CanvasEditorOverlay(
             }
         }
 
-        // 3b. Object mode: the selection, outlined in the colour of the part it is. Object mode has no
-        //     transform box, so this outline is the whole of the selection feedback — it is what tells a
-        //     picked layer apart from the ones merely drawn, and it carries across a multi-select.
-        if (editor.hierarchyMode == EditHierarchyMode.SELECT && editor.tool == CanvasTool.SELECT) {
+        // 3b. Rig mode selection outline when TransformBox is not framing the selection (e.g. lone Rotation arrow).
+        if (editor.isRigMode && editor.tool == CanvasTool.SELECT && !editor.drawsTransformBox) {
             editor.objects.forEach { layerId ->
                 val item = editor.target(editor.model, layerId, null) ?: return@forEach
                 // Rotation is an arrow, not a mesh AABB — a box around the two axis points stretches
@@ -1600,7 +1598,7 @@ internal fun BoxScope.CanvasEditorOverlay(
             liveVersion = liveVersion,
             observeFallback = observeFallback,
         )
-    } else if (skeleton == null && (editor.hierarchyMode == EditHierarchyMode.SELECT || editor.inlinePoseAvailable()) && editor.bakedSkeleton != null &&
+    } else if (skeleton == null && (editor.isRigMode || editor.inlinePoseAvailable()) && editor.bakedSkeleton != null &&
         editor.state.showSkeleton) {
         // Object mode shows the bones faintly so they can be clicked, which is how the skeleton is picked.
         SkeletonPoseLayer(
@@ -1647,6 +1645,15 @@ internal fun BoxScope.CanvasEditorOverlay(
     PaintSessionBar(editor, modeBarWidth, generationBarWidth, focus)
     ArtMeshSplitSessionBar(editor, modeBarWidth, generationBarWidth, focus)
     ArtMeshSplitRegionStrip(editor, focus)
+    CanvasBreadcrumbBarOverlay(
+        editor = editor,
+        selectedLayerId = selectedLayerId,
+        selectedLayerIds = selectedLayerIds,
+        selectedDeformerId = selectedDeformerId,
+        modeBarWidth = modeBarWidth,
+        endBarWidth = generationBarWidth,
+        focus = focus,
+    )
 
     // Top right: what waits for generation, and the button that generates the rig; only the button where the
     // canvas leaves little room beside the mode bar.
@@ -2404,6 +2411,7 @@ private fun BoxScope.HierarchyModeBar(
                 editor.chooseCanvasMode(choice)
                 focus()
             },
+            onMenuClosed = focus,
         )
 
         // 1 2 3 deformation level expansion animation
@@ -2558,10 +2566,15 @@ private fun BoxScope.HierarchyModeBar(
             ModeBarToolOptions(editor, focus)
         }
 
-        // Current edit target badge — shown whenever a mesh/deformer is selected so the label
-        // tracks the pick in every hierarchy mode, not only after hovering the toolbar.
+        // Current edit target badge — shown when multi-mesh edit needs per-mesh color tags or
+        // when the top-center hierarchy breadcrumb is hidden (e.g. session bar active or unmeshed target).
+        val editMeshes = editor.editMeshTargets()
+        val meshColors = editor.editMeshColors()
+        val showMultiMeshBadge = editMeshes.size > 1 && meshColors.isNotEmpty()
+        val showFallbackTargetBadge = targetLabel != null &&
+            (showMultiMeshBadge || !hasCanvasBreadcrumb(editor, selectedLayerId, selectedDeformerId))
         AnimatedVisibility(
-            visible = targetLabel != null,
+            visible = showFallbackTargetBadge,
             enter = expandHorizontally(
                 animationSpec = tween(durationMillis = Motion.Expand, easing = FastOutSlowInEasing),
                 expandFrom = Alignment.Start,
@@ -2578,9 +2591,7 @@ private fun BoxScope.HierarchyModeBar(
                 BarDivider()
                 // Edit holding several meshes names each one in the colour it is drawn in on the canvas;
                 // with two, that is glue side A then B.
-                val editMeshes = editor.editMeshTargets()
-                val meshColors = editor.editMeshColors()
-                if (editMeshes.size > 1 && meshColors.isNotEmpty()) {
+                if (showMultiMeshBadge) {
                     editMeshes.forEach { mesh ->
                         val color = meshColors[mesh.id] ?: colors.textMuted
                         Row(

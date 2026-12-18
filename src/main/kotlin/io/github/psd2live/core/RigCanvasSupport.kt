@@ -193,7 +193,7 @@ internal object RigCanvasSupport {
 		drawOrderOverrides: Map<String, Float> = emptyMap(),
 		dimUnselected: Boolean = false,
 		highlightedLayerIds: Set<String>? = null,
-		dimmedAlphaMultiplier: Float = 0.22f,
+		dimmedAlphaMultiplier: Float = 0.55f,
 	) {
 		paintScene(g, model.rig.puppet, geometry, viewport,
 			drawOrder = { displayOrder(model, it, geometry, drawOrderOverrides) },
@@ -492,6 +492,9 @@ internal object RigCanvasSupport {
 	 */
 	private const val DEFORMER_CORNER_NEST = 0.7f
 
+	/** Screen-pixel offset placing Warp corner badges slightly outside the top-left corner handle. */
+	private const val DEFORMER_CORNER_OFFSET_PX = -12
+
 	/**
 	 * A warp's outline for its corner mark: where its lattice actually is, how many cells across it is,
 	 * and how far down the deformer chain it sits.
@@ -584,12 +587,18 @@ internal object RigCanvasSupport {
 		if (alongLength < 1e-4f || downLength < 1e-4f) return null
 		val legAlongX = alongX / alongLength * leg; val legAlongY = alongY / alongLength * leg
 		val legDownX = downX / downLength * leg; val legDownY = downY / downLength * leg
+		val ox = DEFORMER_CORNER_OFFSET_PX
+		val oy = DEFORMER_CORNER_OFFSET_PX
 		return java.awt.Polygon(
-			intArrayOf(viewport.x(x0).toInt(), viewport.x(x0 + legAlongX).toInt(), viewport.x(x0 + legDownX).toInt()),
 			intArrayOf(
-				viewport.yFromWorld(y0).toInt(),
-				viewport.yFromWorld(y0 + legAlongY).toInt(),
-				viewport.yFromWorld(y0 + legDownY).toInt(),
+				viewport.x(x0).toInt() + ox,
+				viewport.x(x0 + legAlongX).toInt() + ox,
+				viewport.x(x0 + legDownX).toInt() + ox,
+			),
+			intArrayOf(
+				viewport.yFromWorld(y0).toInt() + oy,
+				viewport.yFromWorld(y0 + legAlongY).toInt() + oy,
+				viewport.yFromWorld(y0 + legDownY).toInt() + oy,
 			),
 			3,
 		)

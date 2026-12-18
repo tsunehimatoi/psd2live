@@ -68,15 +68,25 @@ import io.github.psd2live.ui.components.IconTextureView
 import io.github.psd2live.ui.components.IconWarpDeformer
 import io.github.psd2live.ui.components.GridIcon
 import io.github.psd2live.ui.components.ICON_FINE
+import io.github.psd2live.ui.state.CanvasFocusMode
 import io.github.psd2live.ui.state.CanvasRailEntry
 import io.github.psd2live.ui.state.CanvasViewContent
 import io.github.psd2live.ui.state.ShortcutAction
 import io.github.psd2live.ui.state.TabViewOptions
 import io.github.psd2live.ui.theme.LocalToolColors
+import io.github.psd2live.ui.theme.LocalToolTypography
+import io.github.psd2live.ui.theme.Spacing
 import io.github.psd2live.ui.theme.frostedGlass
+import io.github.psd2live.ui.theme.handCursor
+import io.github.psd2live.ui.views.texture.BarChip
 import io.github.psd2live.ui.views.texture.BarTooltip
 import io.github.psd2live.ui.views.texture.FloatingMenu
+import io.github.psd2live.ui.views.texture.FloatingMenuDivider
+import io.github.psd2live.ui.views.texture.FloatingMenuRadio
+import io.github.psd2live.ui.views.texture.FloatingMenuSection
+import io.github.psd2live.ui.views.texture.FloatingMenuSlider
 import io.github.psd2live.ui.views.texture.canvasChrome
+import kotlin.math.roundToInt
 import io.github.psd2live.ui.tutorial.TutorialTargetId
 import io.github.psd2live.ui.tutorial.tutorialTarget
 import io.github.psd2live.ui.theme.Motion
@@ -216,6 +226,7 @@ internal fun CanvasRailScope.RailItem(
 				.background(bg)
 				.semantics { contentDescription = if (keyLabel.isEmpty()) label else "$label  $keyLabel" }
 				.hoverable(itemInteractionSource)
+				.handCursor(enabled)
 				.clickable(
 					interactionSource = itemInteractionSource,
 					indication = null,
@@ -323,8 +334,9 @@ internal fun CanvasViewOptionsBar(
 	val focus = shown(CanvasRailEntry.SELECTED_ONLY)
 	if (display.isEmpty() && !focus && aids == null && interactiveOverlays == null) return
 	var aidsMenu by remember { mutableStateOf(false) }
+	var focusMenu by remember { mutableStateOf(false) }
 	// An open settings menu keeps the rail open under it.
-	CanvasOptionsRail(modifier.tutorialTarget(TutorialTargetId.VIEW_OPTIONS_BAR), pinned = aidsMenu) {
+	CanvasOptionsRail(modifier.tutorialTarget(TutorialTargetId.VIEW_OPTIONS_BAR), pinned = aidsMenu || focusMenu) {
 		for (entry in display) {
 			val toggle = canvasViewToggle(entry, options, skinWeights)
 			RailToggle(
@@ -336,8 +348,29 @@ internal fun CanvasViewOptionsBar(
 		}
 		if (focus) {
 			if (display.isNotEmpty()) RailDivider()
-			val toggle = canvasViewToggle(CanvasRailEntry.SELECTED_ONLY, options, skinWeights)
-			RailToggle(toggle.label, toggle.checked, toggle.icon) { apply(toggle.toggled()) }
+			val mode = options.effectiveFocusMode
+			Box {
+				RailItem(
+					label = focusModeLabel(mode),
+					selected = focusMenu || mode != CanvasFocusMode.NORMAL,
+					keyLabel = aids?.keyLabel(ShortcutAction.FOCUS_MODE_CYCLE).orEmpty(),
+					icon = { focusModeIcon(mode, it) },
+					onClick = { focusMenu = !focusMenu },
+				)
+				FloatingMenu(
+					expanded = focusMenu,
+					onDismiss = { focusMenu = false; aids?.onMenuClosed() },
+					width = 248.dp,
+					alignment = Alignment.BottomEnd,
+					rise = true,
+				) {
+					CanvasFocusMenuContent(
+						options = options,
+						onOptionsChange = ::apply,
+						keyLabel = aids?.keyLabel(ShortcutAction.FOCUS_MODE_CYCLE),
+					)
+				}
+			}
 		}
 		if (interactiveOverlays != null) {
 			if (display.isNotEmpty() || focus) RailDivider()
@@ -420,8 +453,14 @@ internal fun canvasViewToggle(entry: CanvasRailEntry, options: TabViewOptions, s
 		CanvasRailEntry.SKELETON -> CanvasViewToggle(tr("canvas.visibility.skeleton"), o.showSkeleton,
 			{ IconSkeleton(tint = it, modifier = Modifier.size(14.dp)) }) { o.copy(showSkeleton = !o.showSkeleton) }
 		CanvasRailEntry.SKIN_WEIGHTS -> CanvasViewToggle(tr("skeleton.pose.weights"), skinWeights, { IconSkinWeights(tint = it) }) { o }
-		CanvasRailEntry.SELECTED_ONLY -> CanvasViewToggle(tr("canvas.information.selectedOnly"), o.filterSelectedOnly,
-			{ IconSelectedOnly(tint = it, modifier = Modifier.size(14.dp)) }) { o.copy(filterSelectedOnly = !o.filterSelectedOnly) }
+		CanvasRailEntry.SELECTED_ONLY -> {
+			val mode = o.effectiveFocusMode
+			CanvasViewToggle(
+				label = focusModeLabel(mode),
+				checked = mode != CanvasFocusMode.NORMAL,
+				icon = { focusModeIcon(mode, it) },
+			) { o.cycleFocusMode() }
+		}
 		CanvasRailEntry.GRID -> CanvasViewToggle(tr("canvas.aids.grid"), a.showGrid, { IconCanvasGrid(it) }) {
 			o.copy(aids = a.copy(showGrid = !a.showGrid))
 		}
@@ -509,10 +548,18 @@ internal fun CanvasViewMenuItems(
 		Plain(tr("canvas.information.contextualWarp"), options.contextualWarp, { IconContextualWarp(tint = it) }) {
 			options.copy(contextualWarp = !options.contextualWarp)
 		}
-		Entry(CanvasRailEntry.SELECTED_ONLY)
-		Plain(tr("canvas.visibility.dimUnselected"), options.dimUnselected, { IconDimUnselected(tint = it) }) {
-			options.copy(dimUnselected = !options.dimUnselected)
+		Plain(tr("canvas.visibility.showAllDeformers"), options.showAllDeformers, { IconWarpDeformer(tint = it, modifier = Modifier.size(14.dp)) }) {
+			options.copy(showAllDeformers = !options.showAllDeformers)
 		}
+		CanvasViewMenuFocusControls(
+			options = options,
+			onOptionsChange = { onOptionsChange(it.normalized()) },
+			pinned = CanvasRailEntry.SELECTED_ONLY in pins,
+			onTogglePin = {
+				val entry = CanvasRailEntry.SELECTED_ONLY
+				onPinsChange(if (entry in pins) pins - entry else pins + entry)
+			},
+		)
 	}
 
 	AppMenuSeparator()
@@ -541,6 +588,123 @@ internal fun CanvasViewMenuItems(
 		enabled = pins != CanvasRailEntry.Defaults,
 		onClick = { onPinsChange(CanvasRailEntry.Defaults) },
 	)
+}
+
+@Composable
+private fun focusModeLabel(mode: CanvasFocusMode): String = when (mode) {
+	CanvasFocusMode.NORMAL -> tr("canvas.focus.normal")
+	CanvasFocusMode.DIM -> tr("canvas.focus.dim")
+	CanvasFocusMode.SOLO -> tr("canvas.focus.solo")
+}
+
+@Composable
+private fun focusModeIcon(mode: CanvasFocusMode, tint: Color) {
+	when (mode) {
+		CanvasFocusMode.DIM -> IconDimUnselected(tint = tint)
+		CanvasFocusMode.NORMAL, CanvasFocusMode.SOLO -> IconSelectedOnly(tint = tint, modifier = Modifier.size(14.dp))
+	}
+}
+
+/**
+ * Focus Mode popover for the bottom-right display rail: chooses between Normal (100% opacity),
+ * Dim (adjustable unselected opacity), and Solo (selected only).
+ */
+@Composable
+internal fun CanvasFocusMenuContent(
+	options: TabViewOptions,
+	onOptionsChange: (TabViewOptions) -> Unit,
+	keyLabel: String? = null,
+) {
+	val mode = options.effectiveFocusMode
+	val sectionTitle = if (keyLabel.isNullOrEmpty()) tr("canvas.focus.title")
+		else "${tr("canvas.focus.title")} ($keyLabel)"
+	FloatingMenuSection(sectionTitle)
+	FloatingMenuRadio(
+		label = tr("canvas.focus.normal"),
+		selected = mode == CanvasFocusMode.NORMAL,
+		onSelect = { onOptionsChange(options.withFocusMode(CanvasFocusMode.NORMAL)) },
+		hint = tr("canvas.focus.normal.hint"),
+	)
+	FloatingMenuRadio(
+		label = tr("canvas.focus.dim"),
+		selected = mode == CanvasFocusMode.DIM,
+		onSelect = { onOptionsChange(options.withFocusMode(CanvasFocusMode.DIM)) },
+		hint = tr("canvas.focus.dim.hint"),
+	)
+	FloatingMenuRadio(
+		label = tr("canvas.focus.solo"),
+		selected = mode == CanvasFocusMode.SOLO,
+		onSelect = { onOptionsChange(options.withFocusMode(CanvasFocusMode.SOLO)) },
+		hint = tr("canvas.focus.solo.hint"),
+	)
+	FloatingMenuDivider()
+	FloatingMenuSlider(
+		label = tr("canvas.focus.dimOpacity"),
+		value = options.dimUnselectedOpacity,
+		onValueChange = { onOptionsChange(options.copy(dimUnselectedOpacity = it)) },
+		valueRange = TabViewOptions.MIN_DIM_UNSELECTED_OPACITY..TabViewOptions.MAX_DIM_UNSELECTED_OPACITY,
+		display = "${(options.dimUnselectedOpacity * 100).roundToInt()}%",
+	)
+}
+
+/**
+ * Compact 3-state Focus Mode selector + Dim opacity slider embedded inside the View dropdown menu.
+ */
+@Composable
+private fun CanvasViewMenuFocusControls(
+	options: TabViewOptions,
+	onOptionsChange: (TabViewOptions) -> Unit,
+	pinned: Boolean,
+	onTogglePin: () -> Unit,
+) {
+	val colors = LocalToolColors.current
+	val typography = LocalToolTypography.current
+	val mode = options.effectiveFocusMode
+	Column(
+		modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.Margin, vertical = Spacing.Gap),
+		verticalArrangement = Arrangement.spacedBy(Spacing.Gap),
+	) {
+		Row(
+			modifier = Modifier.fillMaxWidth(),
+			verticalAlignment = Alignment.CenterVertically,
+			horizontalArrangement = Arrangement.SpaceBetween,
+		) {
+			Text(
+				text = tr("canvas.focus.title"),
+				style = typography.caption,
+				color = colors.textMuted,
+				maxLines = 1,
+				overflow = TextOverflow.Ellipsis,
+			)
+			CompactIconButton(
+				onClick = onTogglePin,
+				tooltip = tr(if (pinned) "canvas.rail.unpin" else "canvas.rail.pin"),
+				size = 18.dp,
+			) {
+				IconPin(pinned, tint = if (pinned) colors.accent else colors.textDisabled)
+			}
+		}
+		Row(
+			modifier = Modifier.fillMaxWidth(),
+			horizontalArrangement = Arrangement.spacedBy(Spacing.Gap),
+			verticalAlignment = Alignment.CenterVertically,
+		) {
+			for (choice in CanvasFocusMode.entries) {
+				BarChip(
+					label = focusModeLabel(choice),
+					selected = mode == choice,
+					onClick = { onOptionsChange(options.withFocusMode(choice)) },
+				)
+			}
+		}
+		FloatingMenuSlider(
+			label = tr("canvas.focus.dimOpacity"),
+			value = options.dimUnselectedOpacity,
+			onValueChange = { onOptionsChange(options.copy(dimUnselectedOpacity = it)) },
+			valueRange = TabViewOptions.MIN_DIM_UNSELECTED_OPACITY..TabViewOptions.MAX_DIM_UNSELECTED_OPACITY,
+			display = "${(options.dimUnselectedOpacity * 100).roundToInt()}%",
+		)
+	}
 }
 
 /** What the display rail's grid and guide rows need beyond the view options. */

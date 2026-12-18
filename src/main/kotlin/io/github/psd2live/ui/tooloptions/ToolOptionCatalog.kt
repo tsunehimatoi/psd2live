@@ -248,8 +248,11 @@ internal fun toolOptions(editor: CanvasEditor): List<ToolOption> = buildList {
         else -> Unit
     }
     when (editor.hierarchyMode) {
-        EditHierarchyMode.SELECT -> addObjectMode(editor)
-        EditHierarchyMode.DEFORM, EditHierarchyMode.EDIT -> addPointModes(editor)
+        EditHierarchyMode.SELECT, EditHierarchyMode.DEFORM -> {
+            addPointModes(editor)
+            addRigMenuActions(editor)
+        }
+        EditHierarchyMode.EDIT -> addPointModes(editor)
         EditHierarchyMode.SIMULATE -> addSimulate(editor)
         EditHierarchyMode.SKELETON -> addSkeleton(editor)
         EditHierarchyMode.PAINT -> addPaint(editor)
@@ -394,6 +397,25 @@ private fun MutableList<ToolOption>.addGlue(editor: CanvasEditor) {
  * Object mode: the layer in hand's mesh and material submenus, everything that can be built on it in one Create
  * submenu, then the selection.
  */
+/** Unified Rig mode context-menu actions for the selected layer or deformer (layer ops + Create submenu). */
+private fun MutableList<ToolOption>.addRigMenuActions(editor: CanvasEditor) {
+    val target = editor.selectionTarget()
+    if (target?.kind == "mesh") addLayerActions(editor, editor.targetLayerId(target), target.id)
+    if (target?.kind == "mesh" || target?.kind == "warp") {
+        add(SectionOption("object.create", "editor.toolbar.create", OptionPlace.MENU, submenu = true, icon = OptionIcon.CREATE, alwaysFolds = true))
+        if (target.kind == "mesh") {
+            add(createAction("object.createWarp", "editor.createWarp", OptionIcon.WARP, CreatePlacementKind.WARP, CreateRelation.AS_PARENT))
+            add(createAction("object.createRotation", "editor.createRotation", OptionIcon.ROTATION, CreatePlacementKind.ROTATION, CreateRelation.AS_PARENT))
+            add(createAction("object.createPath", "editor.treeAddPath", OptionIcon.PATH, CreatePlacementKind.PATH, CreateRelation.AS_CHILD))
+            add(ActionOption("object.skeleton", if (editor.committedSkeleton == null) "skeleton.tree.create" else "skeleton.tree.edit",
+                { it.editable }, { if (it.committedSkeleton == null) it.createSkeleton() else it.beginSkeletonEdit() },
+                OptionIcon.SKELETON, place = OptionPlace.MENU))
+        }
+        add(ActionOption("object.swing", "swing.menu", { it.editable }, { it.viewModel.beginSwing(it.swingTargets()) },
+            OptionIcon.SWING, place = OptionPlace.MENU))
+    }
+}
+
 private fun MutableList<ToolOption>.addObjectMode(editor: CanvasEditor) {
     val target = editor.selectionTarget()
     if (target?.kind == "mesh") addLayerActions(editor, editor.targetLayerId(target), target.id)
@@ -503,8 +525,8 @@ private fun MutableList<ToolOption>.addSelectionActions(objectMode: Boolean, mes
 /** Deform and Edit: the pose a deformation keys, the brush or edit tool in hand, then topology and the selection. */
 private fun MutableList<ToolOption>.addPointModes(editor: CanvasEditor) {
     val editing = editor.hierarchyMode == EditHierarchyMode.EDIT
-    if (!editing) { add(GEOMETRY_EDIT_STAGE); add(DEFORMATION_KEY_POLICY); add(GEOMETRY_CORRECTION_MODE) }
     val target = editor.selectionTarget()
+    if (!editing && target != null) { add(GEOMETRY_EDIT_STAGE); add(DEFORMATION_KEY_POLICY); add(GEOMETRY_CORRECTION_MODE) }
     val mesh = target?.kind == "mesh"
     if (mesh && (editor.tool in SELECTION_TOOLS || editor.tool == CanvasTool.TRANSFORM)) add(ELEMENT_MODE)
     when (editor.tool) {
@@ -518,6 +540,7 @@ private fun MutableList<ToolOption>.addPointModes(editor: CanvasEditor) {
             add(BRUSH_FALLOFF)
             add(BRUSH_CONNECTED)
             if (editor.tool == CanvasTool.INFLATE) add(INFLATE_DIRECTION)
+            if (!editing) add(NoteOption("brush.switchHint", { tr("editor.brush.switchTargetHint") }, place = OptionPlace.BAR))
         }
         CanvasTool.SUBDIVIDE -> {
             add(BRUSH_RADIUS)
@@ -567,7 +590,7 @@ private fun MutableList<ToolOption>.addPointModes(editor: CanvasEditor) {
         else -> Unit
     }
     // Deform's soft selection: the points around the picked ones follow a drag of them.
-    if (!editing && target?.kind != "rotation" && (editor.tool in SELECTION_TOOLS || editor.tool == CanvasTool.TRANSFORM)) {
+    if (!editing && target != null && target.kind != "rotation" && (editor.tool in SELECTION_TOOLS || editor.tool == CanvasTool.TRANSFORM)) {
         add(SOFT_SELECTION)
         if (editor.softSelection) {
             add(SOFT_RADIUS)

@@ -79,9 +79,8 @@ fun CanvasMode.defaultViewOptions(): TabViewOptions = when (this) {
  * [CanvasModeSession.withHierarchyView]), so a preset never overrides what the user set there.
  */
 fun hierarchyModeViewPreset(mode: EditHierarchyMode, current: TabViewOptions): TabViewOptions = when (mode) {
-	EditHierarchyMode.SELECT -> current.copy(showMesh = false)
-	EditHierarchyMode.DEFORM -> current.copy(
-		showMesh = true,
+	EditHierarchyMode.SELECT, EditHierarchyMode.DEFORM -> current.copy(
+		showMesh = false,
 		showWarp = true,
 		showDeformPaths = true,
 	)
@@ -110,6 +109,28 @@ fun hierarchyModeViewPreset(mode: EditHierarchyMode, current: TabViewOptions): T
 }
 
 /**
+ * How the edit canvas treats unselected parts while a layer or deformer is selected:
+ * [NORMAL] renders the entire model at 100% opacity, [DIM] fades unselected parts to
+ * [TabViewOptions.dimUnselectedOpacity], and [SOLO] hides unselected parts completely.
+ */
+enum class CanvasFocusMode(val jsonName: String) {
+	NORMAL("normal"),
+	DIM("dim"),
+	SOLO("solo");
+
+	fun next(): CanvasFocusMode = when (this) {
+		NORMAL -> DIM
+		DIM -> SOLO
+		SOLO -> NORMAL
+	}
+
+	companion object {
+		fun parse(text: String): CanvasFocusMode? =
+			entries.firstOrNull { it.jsonName.equals(text, ignoreCase = true) || it.name.equals(text, ignoreCase = true) }
+	}
+}
+
+/**
  * Per-tab canvas display options. Mirrors the View menu's canvas and annotation toggles so two
  * tabs can be inspected with different overlays at the same time.
  */
@@ -127,7 +148,7 @@ data class TabViewOptions(
 	val pathShowWidth: Boolean = false,
 	val pathShowHardness: Boolean = false,
 	val filterSelectedOnly: Boolean = false,
-	val dimUnselected: Boolean = true,
+	val dimUnselected: Boolean = false,
 	val contextualWarp: Boolean = true,
 	val showSelectionBounds: Boolean = false,
 	/**
@@ -145,11 +166,49 @@ data class TabViewOptions(
 	val simulationView: SimulationView = SimulationView.REFERENCE,
 	/** Edit canvases' grid, guides and onion skin. */
 	val aids: io.github.psd2live.ui.CanvasAidOptions = io.github.psd2live.ui.CanvasAidOptions(),
+	/** 3-state selection focus mode: Normal (100% opacity), Dim unselected, or Solo selected. */
+	val focusMode: CanvasFocusMode = CanvasFocusMode.NORMAL,
+	/** Opacity multiplier applied to unselected parts when [focusMode] is [CanvasFocusMode.DIM]. */
+	val dimUnselectedOpacity: Float = DEFAULT_DIM_UNSELECTED_OPACITY,
+	/** When false (default), deformer guides show only the active hierarchy chain; when true, all deformers show. */
+	val showAllDeformers: Boolean = false,
 ) {
+	/** Resolved focus mode keeping legacy [dimUnselected] / [filterSelectedOnly] callers in sync. */
+	val effectiveFocusMode: CanvasFocusMode
+		get() = when {
+			focusMode != CanvasFocusMode.NORMAL -> focusMode
+			filterSelectedOnly -> CanvasFocusMode.SOLO
+			dimUnselected -> CanvasFocusMode.DIM
+			else -> CanvasFocusMode.NORMAL
+		}
+
+	/** Switches [focusMode] and keeps legacy [dimUnselected] and [filterSelectedOnly] flags in sync. */
+	fun withFocusMode(mode: CanvasFocusMode): TabViewOptions = copy(
+		focusMode = mode,
+		dimUnselected = mode == CanvasFocusMode.DIM,
+		filterSelectedOnly = mode == CanvasFocusMode.SOLO,
+	)
+
+	/** Cycles `NORMAL -> DIM -> SOLO -> NORMAL`. */
+	fun cycleFocusMode(): TabViewOptions = withFocusMode(effectiveFocusMode.next())
+
 	/** Point indices are only painted together with the warp overlay they annotate. */
-	fun normalized(): TabViewOptions = copy(showWarp = showWarp || warpShowIndices, aids = aids.normalized())
+	fun normalized(): TabViewOptions {
+		val resolved = effectiveFocusMode
+		return copy(
+			showWarp = showWarp || warpShowIndices,
+			focusMode = resolved,
+			dimUnselected = resolved == CanvasFocusMode.DIM,
+			filterSelectedOnly = resolved == CanvasFocusMode.SOLO,
+			dimUnselectedOpacity = dimUnselectedOpacity.coerceIn(MIN_DIM_UNSELECTED_OPACITY, MAX_DIM_UNSELECTED_OPACITY),
+			aids = aids.normalized(),
+		)
+	}
 
 	companion object {
+		const val MIN_DIM_UNSELECTED_OPACITY = 0.15f
+		const val MAX_DIM_UNSELECTED_OPACITY = 0.85f
+		const val DEFAULT_DIM_UNSELECTED_OPACITY = 0.55f
 		val Default = TabViewOptions()
 	}
 }
@@ -198,13 +257,14 @@ data class CanvasModeSession(
 	 * A canvas opens in object mode, so the view it shows before any switch is object mode's as is.
 	 */
 	fun withHierarchyView(next: EditHierarchyMode): CanvasModeSession {
-		val from = viewMode ?: return copy(viewMode = EditHierarchyMode.SELECT).withHierarchyView(next)
-		if (from == next) return this
+		val normalized = if (next == EditHierarchyMode.SELECT) EditHierarchyMode.DEFORM else next
+		val from = viewMode ?: return copy(viewMode = EditHierarchyMode.DEFORM).withHierarchyView(normalized)
+		if (from == normalized) return this
 		// The canvas aids are the canvas's, not the mode's: the grid and the guides stay as they are across modes.
 		return copy(
-			view = (modeViews[next] ?: hierarchyModeViewPreset(next, view)).copy(aids = view.aids),
-			viewMode = next,
-			modeViews = modeViews - next + (from to view),
+			view = (modeViews[normalized] ?: hierarchyModeViewPreset(normalized, view)).copy(aids = view.aids),
+			viewMode = normalized,
+			modeViews = modeViews - normalized + (from to view),
 		)
 	}
 }
@@ -746,8 +806,11 @@ data class PSD2LiveState(
 	val warpShowIndices: Boolean get() = activeTabView.warpShowIndices
 	val pathShowWidth: Boolean get() = activeTabView.pathShowWidth
 	val pathShowHardness: Boolean get() = activeTabView.pathShowHardness
-	val filterSelectedOnly: Boolean get() = activeTabView.filterSelectedOnly
-	val dimUnselected: Boolean get() = activeTabView.dimUnselected
+	val focusMode: CanvasFocusMode get() = activeTabView.effectiveFocusMode
+	val dimUnselectedOpacity: Float get() = activeTabView.dimUnselectedOpacity
+	val filterSelectedOnly: Boolean get() = focusMode == CanvasFocusMode.SOLO
+	val dimUnselected: Boolean get() = focusMode == CanvasFocusMode.DIM
+	val showAllDeformers: Boolean get() = activeTabView.showAllDeformers
 	val contextualWarp: Boolean get() = activeTabView.contextualWarp
 	val showSelectionBounds: Boolean get() = activeTabView.showSelectionBounds
 

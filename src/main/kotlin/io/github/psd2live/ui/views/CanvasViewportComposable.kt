@@ -158,6 +158,7 @@ import io.github.psd2live.ui.tooloptions.stepOption
 import io.github.psd2live.ui.state.MouseInput
 import io.github.psd2live.ui.state.buttonBindingOf
 import io.github.psd2live.ui.state.wheelBindingOf
+import io.github.psd2live.ui.state.CanvasFocusMode
 import io.github.psd2live.ui.state.TabViewOptions
 import io.github.psd2live.ui.state.TabCamera
 import io.github.psd2live.ui.state.LiveCanvasCamera
@@ -236,9 +237,16 @@ fun CanvasViewportComposable(
 	val allowSelectionChrome = mode == CanvasMode.EDIT
 	val showSelectionBounds = allowSelectionChrome && viewOptions.showSelectionBounds &&
         !(editor.objectMode && editor.tool in SELECTION_TOOLS)
-	val dimUnselected = allowSelectionChrome && viewOptions.dimUnselected
-	val filterSelectedOnly = allowSelectionChrome && viewOptions.filterSelectedOnly
+	val focusMode = if (allowSelectionChrome) viewOptions.effectiveFocusMode else CanvasFocusMode.NORMAL
+	val dimUnselected = focusMode == CanvasFocusMode.DIM
+	val filterSelectedOnly = focusMode == CanvasFocusMode.SOLO
+	val dimUnselectedOpacity = viewOptions.dimUnselectedOpacity.coerceIn(
+		TabViewOptions.MIN_DIM_UNSELECTED_OPACITY,
+		TabViewOptions.MAX_DIM_UNSELECTED_OPACITY,
+	)
 	val camera = remember { LiveCanvasCamera(cameraZoom.toDouble(), cameraPanX.toDouble(), cameraPanY.toDouble()) }
+	val lastPrimaryClickTimeMs = remember { LongArray(1) }
+	val lastPrimaryClickPos = remember { arrayOf(Offset.Zero) }
 	val hoverCursorState = remember { mutableStateOf(Cursor.getDefaultCursor()) }
 	var showContextMenu by remember { mutableStateOf(false) }
 	var contextMenuOffset by remember { mutableStateOf(Offset.Zero) }
@@ -310,9 +318,9 @@ fun CanvasViewportComposable(
     LaunchedEffect(mode, canvasState.selectedLayerId, canvasState.selectedLayerIds, canvasState.selectedDeformerId) {
         if (mode == CanvasMode.EDIT && !editor.inGesture && !editor.busy) {
             val selectedObjects = canvasState.selectedLayerIds.ifEmpty { setOfNotNull(canvasState.selectedLayerId) }
-            // Edit mode edits the whole set at once, and picking a vertex on another mesh of the set only
-            // moves the primary. That must not throw away the vertex selection the pick just made.
-            val sameEditSet = editor.hierarchyMode == EditHierarchyMode.EDIT &&
+            // Edit and Rig (DEFORM) modes both support multi-mesh selections; picking a vertex on another mesh
+            // of the set only moves the primary and must not drop the selection.
+            val sameEditSet = (editor.hierarchyMode == EditHierarchyMode.EDIT || editor.isRigMode) &&
                 canvasState.selectedDeformerId == null && editor.objects == selectedObjects
             if (!sameEditSet) editor.resetSelection()
             if (editor.objects != selectedObjects) editor.objects = selectedObjects
@@ -967,7 +975,11 @@ fun CanvasViewportComposable(
 
 	fun runCanvasCommand(action: ShortcutAction, shift: Boolean, wheel: Boolean): Boolean {
 		if (action == ShortcutAction.QUICK_PREVIEW) {
-			if (previewModel != null && !canvasState.workspaceEditBusy) editor.toggleQuickPreview()
+			if (previewModel != null && !canvasState.workspaceEditBusy) {
+				notePendingCamera()
+				persistCamera()
+				editor.toggleQuickPreview()
+			}
 			return true
 		}
 		// Camera commands sit outside the mode and busy gates, as they always have: a
@@ -999,6 +1011,11 @@ fun CanvasViewportComposable(
 				viewModel.setCanvasViewOptions(canvasId, viewOptions.copy(aids = next), mode)
 				return true
 			}
+			ShortcutAction.FOCUS_MODE_CYCLE -> {
+				if (mode != CanvasMode.EDIT || previewModel == null) return false
+				viewModel.setCanvasViewOptions(canvasId, viewOptions.cycleFocusMode(), mode)
+				return true
+			}
 			ShortcutAction.RANDOM_POSE -> {
 				if (previewModel == null) return false
 				viewModel.applyRandomPose(canvasId)
@@ -1028,9 +1045,9 @@ fun CanvasViewportComposable(
 			ShortcutAction.SELECT_ALL -> { editor.selectAll(); true }
 			ShortcutAction.INVERT_SELECTION -> { editor.selectAll(true); true }
 			ShortcutAction.TOOL_SELECT -> { editor.activateTool(CanvasTool.SELECT); true }
-			// Paint has no objects to transform: there T is the free transform of the layer's pixels.
+			// Transform is merged into the unified Arrow (SELECT) tool in Rig/Mesh modes; Paint keeps PAINT_TRANSFORM.
 			ShortcutAction.TOOL_TRANSFORM -> {
-				editor.activateTool(if (editor.hierarchyMode == EditHierarchyMode.PAINT) CanvasTool.PAINT_TRANSFORM else CanvasTool.TRANSFORM); true
+				editor.activateTool(if (editor.hierarchyMode == EditHierarchyMode.PAINT) CanvasTool.PAINT_TRANSFORM else CanvasTool.SELECT); true
 			}
 			ShortcutAction.TOOL_LASSO_SELECT -> { editor.activateTool(CanvasTool.LASSO_SELECT); true }
 			ShortcutAction.TOOL_BRUSH_SELECT -> { editor.activateTool(CanvasTool.BRUSH_SELECT); true }
@@ -1126,9 +1143,9 @@ fun CanvasViewportComposable(
 					else -> false
 				}
 			}
-			// Select mode copies and pastes objects; the other modes leave the chords to what they hold.
-			ShortcutAction.COPY -> editor.hierarchyMode == EditHierarchyMode.SELECT && viewModel.copyObjects()
-			ShortcutAction.PASTE -> editor.hierarchyMode == EditHierarchyMode.SELECT && editor.editable && viewModel.pasteObjects()
+			// Rig mode copies and pastes objects; the other modes leave the chords to what they hold.
+			ShortcutAction.COPY -> editor.isRigMode && viewModel.copyObjects()
+			ShortcutAction.PASTE -> editor.isRigMode && editor.editable && viewModel.pasteObjects()
 			ShortcutAction.DELETE_SELECTION -> {
 				if (selectedReference() != null) { referenceInteraction.cancel(); viewModel.removeReference(requireNotNull(selectedReference()).id) }
 				else if (editor.tool == CanvasTool.ARTMESH_SPLIT && editor.splitSession != null) editor.splitSession?.deleteSelectedCurve()
@@ -1506,6 +1523,25 @@ fun CanvasViewportComposable(
                         if (selected != null) viewModel.selectReference(null, canvasId, canvasState.activeWorkspace.id)
                     }
                     var handled = false
+                    val noMods = !event.keyboardModifiers.isShiftPressed && !event.keyboardModifiers.isAltPressed && !event.keyboardModifiers.isPrimaryPressed
+                    val nowMs = System.currentTimeMillis()
+                    val isDoubleClick = noMods && !editor.space &&
+                        nowMs - lastPrimaryClickTimeMs[0] in 1L..350L &&
+                        (change.position - lastPrimaryClickPos[0]).getDistance() <= 8f * density
+                    if (isDoubleClick) {
+                        lastPrimaryClickTimeMs[0] = 0L
+                        editorGuard {
+                            handled = editor.doubleClick(change.position, computeViewport(previewModel, viewSize.width, viewSize.height))
+                        }
+                        if (handled) {
+                            change.consume(); return@onPointerEvent
+                        }
+                    } else if (noMods && !editor.space) {
+                        lastPrimaryClickTimeMs[0] = nowMs
+                        lastPrimaryClickPos[0] = change.position
+                    } else {
+                        lastPrimaryClickTimeMs[0] = 0L
+                    }
                     editorGuard {
                         handled = editor.press(change.position,computeViewport(previewModel,viewSize.width,viewSize.height),event.keyboardModifiers.isShiftPressed,event.keyboardModifiers.isAltPressed,event.keyboardModifiers.isPrimaryPressed)
                     }
@@ -2034,9 +2070,26 @@ fun CanvasViewportComposable(
 					val transformBoxOwnsSelection = mode == CanvasMode.EDIT && editor.drawsTransformBox
 					// Selection boxes are the only readers of these bounds; preview frames and unselected edits skip the
 					// full vertex scan. Memoized across pan/zoom.
+					val hoveredDrawables: List<io.github.psd2live.rig.model.Drawable> =
+						if (allowSelectionChrome && hoveredLayerId != null && hoveredLayerId != selectedLayerId) {
+							model.rig.puppet.drawables.filter { d ->
+								if (d.mesh == null || d.id !in geometry.worldPositions) return@filter false
+								val ownLayerId = model.rig.ownLayerIdByDrawableId[d.id.raw] ?: model.rig.layerIdByDrawableId[d.id.raw]
+								val texLayerId = model.rig.layerIdByDrawableId[d.id.raw]
+								ownLayerId == hoveredLayerId && (texLayerId == null || texLayerId in targetVisibleLayerIds)
+							}
+						} else emptyList()
+					val hoveredNonWarpDeformerId = hoveredDeformerId?.takeIf { defId ->
+						allowSelectionChrome && defId != selectedDeformerId &&
+							model.rig.puppet.deformers.firstOrNull { it.id.raw == defId } !is io.github.psd2live.rig.model.Deformer.Warp
+					}
 					val selectionBounds = showSelectionBounds && !transformBoxOwnsSelection &&
 						(selectedLayerId != null || (mode == CanvasMode.EDIT && selectedDeformerId != null))
-					val (drawableBounds, deformerBounds) = if (selectionBounds) selectionBoundsMemo.bounds(model, geometry) else emptyMap<String, Bounds>() to emptyMap()
+					val (drawableBounds, deformerBounds) = if (selectionBounds || hoveredNonWarpDeformerId != null) {
+						selectionBoundsMemo.bounds(model, geometry)
+					} else {
+						emptyMap<String, Bounds>() to emptyMap()
+					}
 					val deformEditTarget = selectedDeformerId?.takeIf {
 						mode == CanvasMode.EDIT && showRotation && (
 							editor.hierarchyMode == EditHierarchyMode.DEFORM ||
@@ -2092,6 +2145,11 @@ fun CanvasViewportComposable(
 									}
 								}
 							}
+							if (gpuBoxGuides && hoveredNonWarpDeformerId != null) {
+								deformerBounds[hoveredNonWarpDeformerId]?.let {
+									guides.selectionBox(it, ComponentPalette.strong(hoveredNonWarpDeformerId), stroke = 1.4f, cornerBracketLength = 6)
+								}
+							}
 							if (gpuWarpGuides && warpIds.isNotEmpty()) {
 								val corners = RigCanvasSupport.deformerCorners(RigCanvasSupport.deformerOutlines(model.rig.puppet, activeWarpPoints), scaleViewport)
 								guides.warps(io.github.psd2live.core.RigInformationOverlay.warpLayers(model.rig.puppet, activeWarpPoints, warpIds,
@@ -2107,47 +2165,40 @@ fun CanvasViewportComposable(
 					}
 
 					// 3b's choice of meshes. The GPU draws them in its frame; the Java2D guide pass draws them in software.
-					// Outside SELECT mode, mesh wires are focus chrome for the active artmesh only - every other part
-					// stays texture-only so the canvas stays readable while editing. In SELECT (object) mode every mesh
-					// is drawn faded; only the selection is crisp.
+					// In Edit mode, unselected meshes are never unconditionally dumped onto the canvas: only the active
+					// selection (when not already drawn by the editor overlay) and the hovered mesh show wireframes.
 					val wireItems: List<WireItem> = if (!showMesh) emptyList() else buildList {
-						fun wire(drawable: io.github.psd2live.rig.model.Drawable, selected: Boolean, dimmed: Boolean) {
+						fun wire(drawable: io.github.psd2live.rig.model.Drawable, selected: Boolean, dimmed: Boolean, hovered: Boolean = false) {
 							if (drawable.mesh == null || drawable.id !in geometry.worldPositions) return
 							val layerId = model.rig.layerIdByDrawableId[drawable.id.raw] ?: return
 							if (layerId !in targetVisibleLayerIds) return
-							add(WireItem(drawable, layerId, selected, dimmed))
+							add(WireItem(drawable, layerId, selected, dimmed, hovered))
 						}
-						val selectedId = selectedLayerId
-						val meshFocusOnly = mode == CanvasMode.EDIT && !editor.objectMode
-						if (meshFocusOnly) {
-							// Edit mode draws its meshes on the editor overlay - every edited mesh in one style,
-							// glued points merged - so the guide adds nothing there. Deform keeps the active mesh.
-							// Deform and Simulate draw a mesh target on the overlay too. A second copy from the GPU frame
-							// trails it by a frame during a drag, and shows as bright wires that fade as the pointer slows.
+						if (mode == CanvasMode.EDIT) {
 							val overlayDrawsMesh = editor.hierarchyMode == EditHierarchyMode.EDIT ||
 								((editor.hierarchyMode == EditHierarchyMode.DEFORM || editor.hierarchyMode == EditHierarchyMode.SIMULATE) &&
 									editor.target()?.kind == "mesh")
-							if (selectedId != null && !overlayDrawsMesh) {
+							val selectedSet = buildSet {
+								selectedLayerId?.let { add(it) }
+								if (editor.objectMode || editor.hierarchyMode == EditHierarchyMode.DEFORM) {
+									addAll(editor.objects)
+								}
+							}
+							if (!overlayDrawsMesh && selectedSet.isNotEmpty()) {
 								for (drawable in model.rig.puppet.drawables) {
-									if (model.rig.ownLayerIdByDrawableId[drawable.id.raw] == selectedId) wire(drawable, selected = true, dimmed = false)
+									val ownId = model.rig.ownLayerIdByDrawableId[drawable.id.raw] ?: model.rig.layerIdByDrawableId[drawable.id.raw]
+									if (ownId in selectedSet) wire(drawable, selected = true, dimmed = false)
+								}
+							}
+							if (hoveredLayerId != null && hoveredLayerId !in selectedSet) {
+								for (drawable in model.rig.puppet.drawables) {
+									val ownId = model.rig.ownLayerIdByDrawableId[drawable.id.raw] ?: model.rig.layerIdByDrawableId[drawable.id.raw]
+									if (ownId == hoveredLayerId) wire(drawable, selected = false, dimmed = false, hovered = true)
 								}
 							}
 						} else {
-							// Object mode: every mesh stays faded until it is in the selection;
-							// selected wires (and vertex dots for the primary) draw at full strength.
-							val objectModeMeshes = mode == CanvasMode.EDIT && editor.objectMode
 							for (drawable in model.rig.puppet.drawables) {
-								val layerId = model.rig.layerIdByDrawableId[drawable.id.raw]
-								if (layerId != selectedId) {
-									val inFocus = highlightedLayerIds != null && layerId != null && layerId in highlightedLayerIds
-									val isDimmed = if (objectModeMeshes) !inFocus else isDimmingActive && !inFocus
-									wire(drawable, selected = false, dimmed = isDimmed)
-								}
-							}
-							if (selectedId != null) {
-								for (drawable in model.rig.puppet.drawables) {
-									if (model.rig.ownLayerIdByDrawableId[drawable.id.raw] == selectedId) wire(drawable, selected = true, dimmed = false)
-								}
+								wire(drawable, selected = false, dimmed = false)
 							}
 						}
 					}
@@ -2173,10 +2224,12 @@ fun CanvasViewportComposable(
 							drawOrderOverrides = canvasState.drawOrderOverrides,
 							dimUnselected = dimUnselected,
 							highlightedLayerIds = highlightedLayerIds,
+							dimmedAlphaMultiplier = dimUnselectedOpacity,
 							tintLayerIds = hoverTintLayerIds,
 							tintColor = hoverTintColor,
 						)
-						val wireKey = wireItems.map { Triple(it.drawable.id, it.selected, it.dimmed) }
+						val wireKey = wireItems.map { listOf(it.drawable.id, it.selected, it.dimmed, it.hovered) }
+						val hoverSilhouetteItems = MeshWireframe.hoverSilhouette(geometry, hoveredDrawables, hoverTintColor)
 						val gpuPaint = paintSession?.takeIf { showTexture && it.gpuPreview }
 						CanvasGpu.draw(awtWindow, gpuKey, listOf(model.rig.puppet, model.atlas, geometry, viewport, w, h, options, showTexture, wireKey,
 							guideKey, pathIds, canvasState.pathShowWidth, canvasState.pathShowHardness, gpuPaint, gpuPaint?.gpuVersion)) {
@@ -2192,7 +2245,7 @@ fun CanvasViewportComposable(
 								renderSnapshotMemo.snapshot(model),
 								geometry,
 								artworkPlan.draws,
-								OverlayScene(meshWireframeMemo.items(geometry, wireItems, wireKey, showTexture) + gpuRigGuides()),
+								OverlayScene(meshWireframeMemo.items(geometry, wireItems, wireKey, showTexture) + hoverSilhouetteItems + gpuRigGuides()),
 								paint,
 								nodes = artworkPlan.nodes,
 							)
@@ -2200,7 +2253,7 @@ fun CanvasViewportComposable(
 					} else if (showTexture && editingPainter != null) drawIntoCanvas { target ->
 						val key = listOf(
 							editingPainter, model.rig.puppet, geometry, viewport, w, h,
-							effectiveVisible, canvasState.drawOrderOverrides, dimUnselected,
+							effectiveVisible, canvasState.drawOrderOverrides, dimUnselected, dimUnselectedOpacity,
 							highlightedLayerIds, hoverTintLayerIds, hoverTintColor, sourceImages,
 						)
 						artworkCache.draw(target.skiaCanvas, key, w, h, panShift(key)) { recording ->
@@ -2210,7 +2263,7 @@ fun CanvasViewportComposable(
 								drawOrderOverrides = canvasState.drawOrderOverrides,
 								dimUnselected = dimUnselected,
 								highlightedLayerIds = highlightedLayerIds,
-								dimmedAlphaMultiplier = 0.22f,
+								dimmedAlphaMultiplier = dimUnselectedOpacity,
 								tintLayerIds = hoverTintLayerIds,
 								tintColor = hoverTintColor,
 								sources = sourceImages,
@@ -2265,6 +2318,7 @@ fun CanvasViewportComposable(
 								for (e in edges.indices step 2) {
 									val a = edges[e]
 									val b = edges[e + 1]
+									if (a * 2 + 1 >= positions.size || b * 2 + 1 >= positions.size) continue
 									g.drawLine(
 										viewport.x(positions[a * 2]).toInt(),
 										viewport.yFromWorld(positions[a * 2 + 1]).toInt(),
@@ -2325,10 +2379,41 @@ fun CanvasViewportComposable(
 						}
 					}
 
-					// Hover has no box here on purpose. It is a wash over the part's own texture (see
-					// hoverTintLayerIds above), which reads as the part lighting up instead of a
-					// rectangle laid over the rig — and for a deformer, its bounds are the union of
-					// everything beneath it, which would box far more than the pointer is on.
+					// Crisp hover silhouette / bounds highlight in software path (matching GPU path).
+					if (!gpuReady && hoveredDrawables.isNotEmpty() && hoverTintColor != 0) {
+						painted = true
+						val hoverColor = java.awt.Color(hoverTintColor, true)
+						for (drawable in hoveredDrawables) {
+							val mesh = drawable.mesh ?: continue
+							val positions = geometry.worldPositions[drawable.id] ?: continue
+							val edges = MeshWireframe.boundaryEdges(mesh.indices)
+							fun drawBoundary(color: java.awt.Color, width: Float) {
+								g.color = color
+								g.stroke = BasicStroke(width)
+								for (e in edges.indices step 2) {
+									val a = edges[e]; val b = edges[e + 1]
+									if (a * 2 + 1 >= positions.size || b * 2 + 1 >= positions.size) continue
+									g.drawLine(
+										viewport.x(positions[a * 2]).toInt(),
+										viewport.yFromWorld(positions[a * 2 + 1]).toInt(),
+										viewport.x(positions[b * 2]).toInt(),
+										viewport.yFromWorld(positions[b * 2 + 1]).toInt(),
+									)
+								}
+							}
+							drawBoundary(java.awt.Color(12, 13, 16, 140), 3.0f)
+							drawBoundary(hoverColor, 1.5f)
+						}
+					}
+					if (!gpuBoxGuides && hoveredNonWarpDeformerId != null) {
+						deformerBounds[hoveredNonWarpDeformerId]?.let { bounds ->
+							painted = true
+							RigCanvasSupport.paintSelectionBounds(
+								g, bounds, viewport, ComponentPalette.strong(hoveredNonWarpDeformerId),
+								stroke = 1.4f, isDashed = true,
+							)
+						}
+					}
 
 					// 3d. Warp Channel (RigInformationOverlay). Which warps show is the editor's answer,
 					// not this file's: the editor is what picks their corner marks, and were the two to

@@ -63,7 +63,7 @@ class InteriorHandlesScenario {
 				val nodes = assertNotNull(vm.state.value.historySnapshot).nodes.size
 				val viewport = CanvasViewport(1.0, 0.0, 0.0, puppet.canvasWidth, puppet.canvasHeight)
 				withContext(Dispatchers.Main) {
-					assertEquals(EditHierarchyMode.SELECT, canvas.hierarchyMode, "the tool belongs to object mode")
+					assertEquals(EditHierarchyMode.DEFORM, canvas.hierarchyMode, "the tool belongs to rig mode")
 					assertEquals(CanvasTool.INTERIOR, canvas.tool)
 					assertNull(canvas.interiorTool.missing())
 					val scene = assertNotNull(canvas.interiorTool.scene())
@@ -99,7 +99,7 @@ class InteriorHandlesScenario {
 					canvas.release()
 					assertTrue(canvas.interiorTool.drawing.isEmpty(), "a press on another object started a fold line")
 					assertEquals(CanvasTool.INTERIOR, canvas.tool, "picking keeps the tool in hand")
-					assertEquals(EditHierarchyMode.SELECT, canvas.hierarchyMode)
+					assertEquals(EditHierarchyMode.DEFORM, canvas.hierarchyMode)
 					picked
 				}
 				settle()

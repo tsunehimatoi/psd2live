@@ -48,8 +48,11 @@ internal class ArtworkDraw(
 	val tinted: Boolean get() = multiply != ColorRgb.MultiplyIdentity || screen != ColorRgb.ScreenIdentity
 }
 
-/** How strongly a hovered part is washed with its component colour. */
-const val HOVER_TINT_STRENGTH = 0.35f
+/** Subtle hover tint strength over hovered triangles; paired with a crisp silhouette highlight. */
+const val HOVER_TINT_STRENGTH = 0.06f
+
+/** Default opacity multiplier for unselected parts in Dim focus mode. */
+const val DEFAULT_DIM_UNSELECTED_OPACITY = 0.55f
 
 /** What the artwork pass shows, decided once for both the Skia painter and the GPU renderer. */
 data class ArtworkOptions(
@@ -58,7 +61,7 @@ data class ArtworkOptions(
 	val drawOrderOverrides: Map<String, Float> = emptyMap(),
 	val dimUnselected: Boolean = false,
 	val highlightedLayerIds: Set<String>? = null,
-	val dimmedAlphaMultiplier: Float = 0.22f,
+	val dimmedAlphaMultiplier: Float = DEFAULT_DIM_UNSELECTED_OPACITY,
 	val tintLayerIds: Set<String>? = null,
 	val tintColor: Int = 0,
 	val tintAlpha: Float = HOVER_TINT_STRENGTH,

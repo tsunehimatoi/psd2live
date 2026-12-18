@@ -60,7 +60,17 @@ internal object WorkspaceStateCodec {
         defaults: TabViewOptions = TabViewOptions.Default,
         legacySelectionBounds: Boolean = false,
     ): TabViewOptions {
-        val obj = value?.jsonObject ?: return defaults
+        val obj = value as? JsonObject ?: return defaults
+        val filterSelectedOnly = booleanOr(obj, "filterSelectedOnly", defaults.filterSelectedOnly)
+        val dimUnselected = booleanOr(obj, "dimUnselected", defaults.dimUnselected)
+        val focusMode = obj["focusMode"]?.jsonPrimitive?.contentOrNull?.let(CanvasFocusMode::parse) ?: when {
+            filterSelectedOnly -> CanvasFocusMode.SOLO
+            dimUnselected -> CanvasFocusMode.DIM
+            "filterSelectedOnly" in obj || "dimUnselected" in obj -> CanvasFocusMode.NORMAL
+            else -> defaults.effectiveFocusMode
+        }
+        val dimUnselectedOpacity = (obj["dimUnselectedOpacity"]?.jsonPrimitive?.floatOrNull ?: defaults.dimUnselectedOpacity)
+            .coerceIn(TabViewOptions.MIN_DIM_UNSELECTED_OPACITY, TabViewOptions.MAX_DIM_UNSELECTED_OPACITY)
         return TabViewOptions(
             showTexture = booleanOr(obj, "showTexture", defaults.showTexture),
             showMesh = booleanOr(obj, "showMesh", defaults.showMesh),
@@ -72,8 +82,8 @@ internal object WorkspaceStateCodec {
             warpShowIndices = booleanOr(obj, "warpShowIndices", defaults.warpShowIndices),
             pathShowWidth = booleanOr(obj, "pathShowWidth", defaults.pathShowWidth),
             pathShowHardness = booleanOr(obj, "pathShowHardness", defaults.pathShowHardness),
-            filterSelectedOnly = booleanOr(obj, "filterSelectedOnly", defaults.filterSelectedOnly),
-            dimUnselected = booleanOr(obj, "dimUnselected", defaults.dimUnselected),
+            filterSelectedOnly = focusMode == CanvasFocusMode.SOLO,
+            dimUnselected = focusMode == CanvasFocusMode.DIM,
             contextualWarp = booleanOr(obj, "contextualWarp", defaults.contextualWarp),
             showSelectionBounds = if (legacySelectionBounds) defaults.showSelectionBounds
                                   else booleanOr(obj, "showSelectionBounds", defaults.showSelectionBounds),
@@ -83,6 +93,9 @@ internal object WorkspaceStateCodec {
             densityHeatmap = booleanOr(obj, "densityHeatmap", defaults.densityHeatmap),
             simulationView = obj["simulationView"]?.jsonPrimitive?.contentOrNull?.let(SimulationView::parse) ?: defaults.simulationView,
             aids = decodeAids(obj["aids"] as? JsonObject, defaults.aids),
+            focusMode = focusMode,
+            dimUnselectedOpacity = dimUnselectedOpacity,
+            showAllDeformers = booleanOr(obj, "showAllDeformers", defaults.showAllDeformers),
         )
     }
 
@@ -134,7 +147,7 @@ internal object WorkspaceStateCodec {
     }
 
     private fun decodeCamera(value: JsonElement?): TabCamera {
-        val obj = value?.jsonObject ?: return TabCamera()
+        val obj = value as? JsonObject ?: return TabCamera()
         return TabCamera(
             zoom = obj["zoom"]?.jsonPrimitive?.floatOrNull ?: 1f,
             panX = obj["panX"]?.jsonPrimitive?.floatOrNull ?: 0f,
@@ -153,8 +166,14 @@ internal object WorkspaceStateCodec {
         put("warpShowIndices", options.warpShowIndices)
         put("pathShowWidth", options.pathShowWidth)
         put("pathShowHardness", options.pathShowHardness)
-        put("filterSelectedOnly", options.filterSelectedOnly)
-        put("dimUnselected", options.dimUnselected)
+        val resolvedFocus = options.effectiveFocusMode
+        put("filterSelectedOnly", resolvedFocus == CanvasFocusMode.SOLO)
+        put("dimUnselected", resolvedFocus == CanvasFocusMode.DIM)
+        if (resolvedFocus != CanvasFocusMode.NORMAL) put("focusMode", resolvedFocus.jsonName)
+        if (options.dimUnselectedOpacity != TabViewOptions.DEFAULT_DIM_UNSELECTED_OPACITY) {
+            put("dimUnselectedOpacity", options.dimUnselectedOpacity)
+        }
+        if (options.showAllDeformers) put("showAllDeformers", true)
         put("contextualWarp", options.contextualWarp)
         put("showSelectionBounds", options.showSelectionBounds)
         // Written only when on, so workspaces saved before the option keep their bytes.
@@ -224,8 +243,8 @@ internal object WorkspaceStateCodec {
                     ?.let { it to decodeViewOptions(view, defaults, legacyViewOptions) }
             }.toMap(),
         )
-        // A reopened canvas starts in Object mode, so its toggles come up as the active set.
-        return if (session.viewMode == null) session else session.withHierarchyView(EditHierarchyMode.SELECT)
+        // A reopened canvas starts in unified Rig (DEFORM) mode, so its toggles come up as the active set.
+        return if (session.viewMode == null) session else session.withHierarchyView(EditHierarchyMode.DEFORM)
     }
 
     private fun encodeSession(session: CanvasModeSession, presentation: CanvasPresentation = session.presentation,

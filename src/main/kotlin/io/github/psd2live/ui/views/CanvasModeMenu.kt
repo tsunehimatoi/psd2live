@@ -70,7 +70,6 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.EditHierarchyMode
-import io.github.psd2live.ui.modeLabel
 import io.github.psd2live.ui.state.Keymap
 import io.github.psd2live.ui.state.ShortcutAction
 import androidx.compose.ui.input.key.isAltPressed
@@ -78,8 +77,10 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import io.github.psd2live.ui.state.CanvasMode
+import io.github.psd2live.ui.theme.Corners
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
+import io.github.psd2live.ui.theme.handCursor
 import io.github.psd2live.ui.views.texture.MenuItemSideTip
 import io.github.psd2live.ui.views.texture.menuAppearance
 import io.github.psd2live.ui.views.texture.menuArrival
@@ -87,31 +88,44 @@ import io.github.psd2live.ui.views.texture.menuPanel
 import io.github.psd2live.ui.theme.Motion
 
 /**
- * One row of the canvas mode menu: the six editing modes, then Preview. Preview is the canvas's preview
- * mode rather than a hierarchy mode, but it is picked from the same list, the way Blender lists every
- * interaction mode of the object in one menu.
+ * One row of the canvas mode menu: the five editing modes (Rig, Mesh, Simulate, Skeleton, Paint),
+ * then Preview. Preview is the canvas's preview mode rather than a hierarchy mode, but it is picked
+ * from the same list, the way Blender lists every interaction mode of the object in one menu.
  */
-internal enum class CanvasModeChoice(val mode: EditHierarchyMode?) {
-    SELECT(EditHierarchyMode.SELECT),
-    DEFORM(EditHierarchyMode.DEFORM),
-    EDIT(EditHierarchyMode.EDIT),
-    SIMULATE(EditHierarchyMode.SIMULATE),
-    SKELETON(EditHierarchyMode.SKELETON),
-    PAINT(EditHierarchyMode.PAINT),
-    PREVIEW(null),
+internal enum class CanvasModeChoice(
+    val mode: EditHierarchyMode?,
+    val shortcut: ShortcutAction,
+    private val labelKey: String,
+    private val descriptionKey: String,
+) {
+    RIG(EditHierarchyMode.DEFORM, ShortcutAction.MODE_DEFORM, "editor.mode.rig", "editor.mode.rig.desc"),
+    MESH(EditHierarchyMode.EDIT, ShortcutAction.MODE_EDIT, "editor.mode.mesh", "editor.mode.mesh.desc"),
+    SIMULATE(EditHierarchyMode.SIMULATE, ShortcutAction.MODE_SIMULATE, "editor.mode.simulate", "editor.mode.simulate.desc"),
+    SKELETON(EditHierarchyMode.SKELETON, ShortcutAction.MODE_SKELETON, "editor.mode.skeleton", "editor.mode.skeleton.desc"),
+    PAINT(EditHierarchyMode.PAINT, ShortcutAction.MODE_PAINT, "editor.mode.paint", "editor.mode.paint.desc"),
+    PREVIEW(null, ShortcutAction.MODE_PREVIEW, "editor.mode.preview", "editor.mode.preview.desc"),
     ;
 
-    val shortcut: ShortcutAction get() = ShortcutAction.valueOf("MODE_$name")
+    val label: String get() = tr(labelKey)
 
-    val label: String get() = mode?.let(::modeLabel) ?: tr("editor.mode.preview")
-
-    val description: String get() = tr("editor.mode.${name.lowercase()}.desc")
+    val description: String get() = tr(descriptionKey)
 
     companion object {
         fun of(canvasMode: CanvasMode, mode: EditHierarchyMode): CanvasModeChoice =
-            if (canvasMode == CanvasMode.PREVIEW) PREVIEW else entries.first { it.mode == mode }
+            if (canvasMode == CanvasMode.PREVIEW) PREVIEW else of(mode)
 
-        fun of(mode: EditHierarchyMode): CanvasModeChoice = entries.first { it.mode == mode }
+        fun of(mode: EditHierarchyMode): CanvasModeChoice = when (mode) {
+            EditHierarchyMode.SELECT, EditHierarchyMode.DEFORM -> RIG
+            EditHierarchyMode.EDIT -> MESH
+            EditHierarchyMode.SIMULATE -> SIMULATE
+            EditHierarchyMode.SKELETON -> SKELETON
+            EditHierarchyMode.PAINT -> PAINT
+        }
+
+        fun forShortcut(action: ShortcutAction?): CanvasModeChoice? = when (action) {
+            ShortcutAction.MODE_SELECT, ShortcutAction.MODE_DEFORM -> RIG
+            else -> entries.firstOrNull { it.shortcut == action }
+        }
     }
 }
 
@@ -143,7 +157,7 @@ private fun menuRowTop(index: Int): Dp = (MenuItemHeight + MenuItemGap) * index
 /**
  * The canvas mode menu, Blender's mode dropdown: the button shows the mode in force and opens a list of
  * every mode. The list scales in from the button, its rows slide in one after another, and the highlight
- * that marks the current mode glides to the row under the pointer's choice. 1-7 pick a row while it is
+ * that marks the current mode glides to the row under the pointer's choice. 1-6 pick a row while it is
  * open, the arrows walk it, Home/End jump to the ends, Enter takes the row and Esc closes it.
  * The registered mode shortcuts also work while the canvas has focus.
  */
@@ -155,6 +169,7 @@ internal fun CanvasModeMenu(
     waiting: CanvasModeChoice? = null,
     enabled: Boolean = true,
     keymap: Keymap = Keymap.DEFAULT,
+    onMenuClosed: () -> Unit = {},
 ) {
     val colors = LocalToolColors.current
     var open by remember { mutableStateOf(false) }
@@ -178,10 +193,11 @@ internal fun CanvasModeMenu(
         Row(
             modifier = Modifier
                 .height(24.dp)
-                .clip(RoundedCornerShape(4.dp))
+                .clip(RoundedCornerShape(Corners.Control))
                 .background(background)
-                .border(0.5.dp, colors.accent.copy(alpha = if (open) 0.75f else 0.5f), RoundedCornerShape(4.dp))
+                .border(0.5.dp, colors.accent.copy(alpha = if (open) 0.75f else 0.5f), RoundedCornerShape(Corners.Control))
                 .hoverable(interactionSource)
+                .handCursor(enabled)
                 .clickable(interactionSource = interactionSource, indication = null, enabled = enabled) { open = !open }
                 .semantics { contentDescription = tr("editor.mode.menu") }
                 .padding(start = 6.dp, end = 4.dp),
@@ -195,8 +211,8 @@ internal fun CanvasModeMenu(
                     val down = targetState.ordinal > initialState.ordinal
                     (slideInVertically(tween(Motion.Quick, easing = FastOutSlowInEasing)) { h -> if (down) h / 2 else -h / 2 } +
                         fadeIn(tween(Motion.Instant))) togetherWith
-                        (slideOutVertically(tween(Motion.Quick, easing = FastOutLinearInEasing)) { h -> if (down) -h / 2 else h / 2 } +
-                            fadeOut(tween(Motion.Quick)))
+                        (slideOutVertically(tween(Motion.Instant, easing = FastOutLinearInEasing)) { h -> if (down) -h / 2 else h / 2 } +
+                            fadeOut(tween(Motion.Instant, easing = FastOutLinearInEasing)))
                 },
             ) { choice ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -224,10 +240,13 @@ internal fun CanvasModeMenu(
             expanded = open,
             current = current,
             waiting = waiting,
-            onDismiss = { open = false },
+            onDismiss = {
+                open = false
+                onMenuClosed()
+            },
             onSelect = { choice ->
                 open = false
-                if (choice != current) onSelect(choice)
+                if (choice != current) onSelect(choice) else onMenuClosed()
             },
         )
     }
@@ -308,7 +327,7 @@ private fun CanvasModeMenuPopup(
                         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         if (!expanded) return@onPreviewKeyEvent true
                         val action = keymap.match(event, io.github.psd2live.ui.state.ShortcutScope.CANVAS)
-                        CanvasModeChoice.entries.firstOrNull { it.shortcut == action }?.let {
+                        CanvasModeChoice.forShortcut(action)?.let {
                             onSelect(it)
                             return@onPreviewKeyEvent true
                         }
@@ -321,11 +340,10 @@ private fun CanvasModeMenuPopup(
                             Key.Four, Key.NumPad4 -> 3
                             Key.Five, Key.NumPad5 -> 4
                             Key.Six, Key.NumPad6 -> 5
-                            Key.Seven, Key.NumPad7 -> 6
                             else -> null
                         }
                         when {
-                            digit != null -> { onSelect(choices[digit]); true }
+                            digit != null && digit in choices.indices -> { onSelect(choices[digit]); true }
                             event.key == Key.DirectionDown -> { focused = (focused + 1) % choices.size; true }
                             event.key == Key.MoveHome -> { focused = 0; true }
                             event.key == Key.MoveEnd -> { focused = choices.lastIndex; true }
@@ -399,6 +417,7 @@ private fun ModeMenuRow(
             .menuArrival(index)
             .clip(RoundedCornerShape(5.dp))
             .hoverable(interactionSource)
+            .handCursor()
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .semantics { contentDescription = choice.label }
             .padding(horizontal = 6.dp),

@@ -1,37 +1,53 @@
 package io.github.psd2live.ui
 
+import io.github.psd2live.core.RigInformationOverlay
 import io.github.psd2live.core.RigPreviewModel
-import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.rig.model.Deformer
+import io.github.psd2live.ui.state.PSD2LiveState
 
-/** Guide visibility is derived from the receiving mode's session, never from an editor instance. */
+/**
+ * Guide visibility is derived from the receiving mode's session, never from an editor instance.
+ * By default (`showAllDeformers == false`), only the active hierarchy chain (selected part/deformer + its
+ * ancestor deformers) is shown so the canvas stays uncluttered; toggling "Show all deformers" restores all guides.
+ */
 internal fun visibleCanvasGuideIds(preview: RigPreviewModel, state: PSD2LiveState, warp: Boolean): Set<String> {
-    val deformers = preview.rig.puppet.deformers
+    val puppet = preview.rig.puppet
+    val deformers = puppet.deformers
     val ids = deformers.filter {
         if (warp) it is Deformer.Warp else it is Deformer.Rotation
     }.map { it.id.raw }.toSet()
-    if (ids.isEmpty() || !(if (warp) state.showWarp else state.showRotation) || state.selectedLayerId != null) {
+    if (ids.isEmpty() || !(if (warp) state.showWarp else state.showRotation)) {
         return emptySet()
     }
 
-    val selected = state.selectedDeformerId
-    val base = if (selected == null) {
-        if (state.filterSelectedOnly) emptySet() else ids
-    } else {
-        val under = mutableSetOf(selected)
-        var grew = true
-        while (grew) {
-            grew = false
-            for (deformer in deformers) {
-                if (deformer.id.raw in under) continue
-                val parent = state.hierarchyParentOverrides[deformer.id.raw] ?: deformer.parent?.raw
-                if (parent in under) {
-                    under.add(deformer.id.raw)
-                    grew = true
+    val selectedDeformer = state.selectedDeformerId
+    val selectedLayers = when {
+        state.selectedLayerIds.isNotEmpty() -> state.selectedLayerIds
+        state.selectedLayerId != null -> setOf(state.selectedLayerId)
+        else -> emptySet()
+    }
+
+    val base: Set<String> = when {
+        state.showAllDeformers && !state.filterSelectedOnly -> ids
+        selectedDeformer != null || selectedLayers.isNotEmpty() -> {
+            val selectedDrawableIds = if (selectedLayers.isEmpty()) emptySet() else {
+                puppet.drawables.mapNotNullTo(HashSet()) { d ->
+                    val layerId = preview.rig.ownLayerIdByDrawableId[d.id.raw]
+                        ?: preview.rig.layerIdByDrawableId[d.id.raw]
+                        ?: d.id.raw
+                    if (layerId in selectedLayers) d.id.raw else null
                 }
             }
+            val chain = RigInformationOverlay.activeHierarchyDeformerIds(
+                model = puppet,
+                selectedDeformerId = selectedDeformer,
+                selectedDrawableIds = selectedDrawableIds,
+                parentOverrides = state.hierarchyParentOverrides,
+                layerParentDeformers = selectedLayers.mapNotNull { state.hierarchyParentOverrides[it] }.toSet(),
+            )
+            chain.filterTo(mutableSetOf()) { it in ids }
         }
-        under.filterTo(mutableSetOf()) { it in ids }
+        else -> emptySet()
     }
     val hovered = state.hoveredDeformerId?.takeIf { it in ids }
     return (if (hovered != null) base + hovered else base)

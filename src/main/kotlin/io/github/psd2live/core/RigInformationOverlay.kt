@@ -23,6 +23,47 @@ import kotlin.math.sin
 
 /** Probe the actual parent cascade, rather than drawing undeformed rectangles. */
 internal object RigInformationOverlay {
+    /**
+     * Active deformer hierarchy chain for the current selection: the selected deformer (if any),
+     * the parent deformer(s) of any selected drawables, and all of their ancestor deformers up to root.
+     */
+    fun activeHierarchyDeformerIds(
+        model: PuppetModel,
+        selectedDeformerId: String?,
+        selectedDrawableIds: Set<String> = emptySet(),
+        parentOverrides: Map<String, String?> = emptyMap(),
+        layerParentDeformers: Set<String> = emptySet(),
+    ): Set<String> {
+        if (selectedDeformerId == null && selectedDrawableIds.isEmpty() && layerParentDeformers.isEmpty()) {
+            return emptySet()
+        }
+        val deformerParentById = model.deformers.associate { d ->
+            val parent = if (d.id.raw in parentOverrides) parentOverrides[d.id.raw] else d.parent?.raw
+            d.id.raw to parent
+        }
+        val result = LinkedHashSet<String>()
+        fun addAncestors(startId: String) {
+            var cur: String? = startId
+            while (cur != null && cur in deformerParentById && result.add(cur)) {
+                cur = deformerParentById[cur]
+            }
+        }
+        if (selectedDeformerId != null) addAncestors(selectedDeformerId)
+        for (parentId in layerParentDeformers) addAncestors(parentId)
+        if (selectedDrawableIds.isNotEmpty()) {
+            val drawablesById = model.drawables.associateBy { it.id.raw }
+            for (drawableId in selectedDrawableIds) {
+                val parent = if (drawableId in parentOverrides) {
+                    parentOverrides[drawableId]
+                } else {
+                    drawablesById[drawableId]?.parentDeformerId?.raw
+                }
+                if (parent != null) addAncestors(parent)
+            }
+        }
+        return result
+    }
+
     fun warpPoints(model: PuppetModel, parameters: Map<ParameterId, Float>, ids: Set<String>): Map<String, FloatArray> {
         val warps = model.deformers.filterIsInstance<Deformer.Warp>().filter { it.id.raw in ids }
         if (warps.isEmpty()) return emptyMap()

@@ -16,6 +16,7 @@ import io.github.psd2live.rig.model.RigRenderPlanNode
 import io.github.psd2live.render.ArtworkDraw
 import io.github.psd2live.render.ArtworkDrawList
 import io.github.psd2live.render.ArtworkOptions
+import io.github.psd2live.render.DEFAULT_DIM_UNSELECTED_OPACITY
 import io.github.psd2live.render.HOVER_TINT_STRENGTH
 import io.github.psd2live.render.glsl.skslCompositeBlender
 import io.github.psd2live.rig.model.packedAlphaModeRig
@@ -55,7 +56,7 @@ internal class SkiaRigPainter(
         drawOrderOverrides: Map<String, Float> = emptyMap(),
         dimUnselected: Boolean = false,
         highlightedLayerIds: Set<String>? = null,
-        dimmedAlphaMultiplier: Float = 0.22f,
+        dimmedAlphaMultiplier: Float = DEFAULT_DIM_UNSELECTED_OPACITY,
         tintLayerIds: Set<String>? = null,
         tintColor: Int = 0,
         tintAlpha: Float = HOVER_TINT_STRENGTH,

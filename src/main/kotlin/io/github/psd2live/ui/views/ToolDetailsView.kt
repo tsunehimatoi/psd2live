@@ -144,7 +144,7 @@ internal fun ToolDetailsView(
             }
 
             when (editor.tool) {
-                CanvasTool.TRANSFORM -> if (editor.hasTransformSelection && target?.kind != "rotation") PreciseTransformColumn(editor)
+                CanvasTool.SELECT, CanvasTool.TRANSFORM -> if (editor.hasTransformSelection && target?.kind != "rotation") PreciseTransformColumn(editor)
 
                 CanvasTool.CREATE_WARP -> {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

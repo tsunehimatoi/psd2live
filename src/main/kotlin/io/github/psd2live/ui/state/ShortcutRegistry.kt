@@ -206,6 +206,7 @@ enum class ShortcutAction(
     LOCK_GUIDES(ShortcutCategory.CANVAS_EDIT, "shortcut.lockGuides"),
     TOGGLE_SNAP(ShortcutCategory.CANVAS_EDIT, "shortcut.toggleSnap"),
     TOGGLE_ONION_SKIN(ShortcutCategory.CANVAS_EDIT, "shortcut.toggleOnionSkin"),
+    FOCUS_MODE_CYCLE(ShortcutCategory.CANVAS_EDIT, "shortcut.focusModeCycle"),
     RANDOM_POSE(ShortcutCategory.CANVAS_EDIT, "shortcut.randomPose"),
     RESTORE_RANDOM_POSE(ShortcutCategory.CANVAS_EDIT, "shortcut.restoreRandomPose"),
 
@@ -439,6 +440,7 @@ private val PS_DEFAULTS: Map<ShortcutAction, List<KeyBinding>> = mapOf(
     ShortcutAction.LOCK_GUIDES to keys("Ctrl+Alt+;"),
     ShortcutAction.TOGGLE_SNAP to keys("Ctrl+Shift+;"),
     ShortcutAction.TOGGLE_ONION_SKIN to keys("Alt+O"),
+    ShortcutAction.FOCUS_MODE_CYCLE to keys("Alt+H"),
     ShortcutAction.RANDOM_POSE to keys("Alt+P"),
     ShortcutAction.RESTORE_RANDOM_POSE to keys("Alt+Shift+P"),
 
