@@ -48,8 +48,8 @@ internal fun DrawScope.drawTransformBox(
         if (outline) {
             val topLeft = Offset(bounds.minX, bounds.minY)
             val size = Size(bounds.width, bounds.height)
-            drawRect(HALO, topLeft, size, style = Stroke(2.8f * u))
-            drawRect(colors.accent, topLeft, size, style = Stroke(1.3f * u))
+            drawRect(HALO, topLeft, size, style = Stroke(2.0f * u, join = StrokeJoin.Round))
+            drawRect(colors.accent, topLeft, size, style = Stroke(1.1f * u, join = StrokeJoin.Round))
         }
 
         if (handles.rotates) {
@@ -58,34 +58,33 @@ internal fun DrawScope.drawTransformBox(
             val lit = hovered == BoundingHandle.ROTATE && turnCorner == null
             val alpha = alphaOf(BoundingHandle.ROTATE, lit)
             val stemFrom = Offset(bounds.centerX, bounds.minY)
-            val stemTo = grip + Offset(0f, 6f * u)
-            drawLine(HALO.copy(alpha = HALO.alpha * alpha), stemFrom, stemTo, 3f * u, StrokeCap.Round)
-            drawLine(colors.accent.copy(alpha = alpha), stemFrom, stemTo, 1.3f * u, StrokeCap.Round)
+            val stemTo = grip + Offset(0f, 5.5f * u)
+            drawLine(HALO.copy(alpha = HALO.alpha * alpha), stemFrom, stemTo, 2.2f * u, StrokeCap.Round)
+            drawLine(colors.accent.copy(alpha = alpha), stemFrom, stemTo, 1.1f * u, StrokeCap.Round)
             drawRotateGrip(grip, lit, alpha, u, colors)
         }
 
         bounds.handlePoints().forEach { (handle, pt) ->
             if (!handle.isCorner && !handles.showsEdge(bounds, handle)) return@forEach
             val lit = hovered == handle
-            val grow = if (lit) 1.25f else 1f
-            // Corners are rounded squares; edges are capsules lying along their edge.
+            val grow = if (lit) 1.2f else 1f
+            // Sleek DCC handles: refined 5.8dp corners and slim edge capsules.
             val extent = when (handle) {
-                BoundingHandle.TOP, BoundingHandle.BOTTOM -> Size(14f * u, 5.5f * u)
-                BoundingHandle.LEFT, BoundingHandle.RIGHT -> Size(5.5f * u, 14f * u)
-                else -> Size(8.5f * u, 8.5f * u)
+                BoundingHandle.TOP, BoundingHandle.BOTTOM -> Size(10f * u, 3.8f * u)
+                BoundingHandle.LEFT, BoundingHandle.RIGHT -> Size(3.8f * u, 10f * u)
+                else -> Size(5.8f * u, 5.8f * u)
             } * grow
-            val radius = if (handle.isCorner) 2.2f * u * grow else minOf(extent.width, extent.height) / 2f
+            val radius = if (handle.isCorner) 1.6f * u * grow else minOf(extent.width, extent.height) / 2f
             drawHandleShape(pt, extent, radius, lit, alphaOf(handle, lit), u, colors)
         }
 
         turnCorner?.let { drawTurnHint(it, Offset(bounds.centerX, bounds.centerY), u, colors) }
     }
 
-    // A turn in progress: a dashed spoke from the anchor out to the pointer, the line the box turns with.
+    // A turn in progress: a sleek solid spoke from the anchor out to the pointer, the line the box turns with.
     if (active && hovered == BoundingHandle.ROTATE && pointer != null) {
-        val dash = PathEffect.dashPathEffect(floatArrayOf(5f * u, 4f * u))
-        drawLine(HALO, frame.anchor, pointer, 2.8f * u, pathEffect = dash)
-        drawLine(colors.accent, frame.anchor, pointer, 1.2f * u, pathEffect = dash)
+        drawLine(HALO, frame.anchor, pointer, 2.2f * u, cap = StrokeCap.Round)
+        drawLine(colors.accent.copy(alpha = 0.82f), frame.anchor, pointer, 1.1f * u, cap = StrokeCap.Round)
     }
 
     // The anchor: a ring with a cross through it, upright whatever the box is turned to. A box too small to grab it
@@ -98,50 +97,49 @@ internal fun DrawScope.drawTransformBox(
 }
 
 /** The dark band every part of the box sits on. */
-private val HALO = Color.Black.copy(alpha = 0.3f)
+private val HALO = Color.Black.copy(alpha = 0.24f)
 
 /**
- * One scale handle at [at]: a soft shadow, then a white body with an accent border - or, [lit], an accent body with a
- * white border - faded to [alpha].
+ * One scale handle at [at]: a subtle halo, then a crisp white body with an accent border - or, [lit], an accent body
+ * with a white border - faded to [alpha].
  */
 private fun DrawScope.drawHandleShape(at: Offset, extent: Size, radius: Float, lit: Boolean, alpha: Float, u: Float, colors: ToolColors) {
     val topLeft = at - Offset(extent.width / 2f, extent.height / 2f)
-    val shadow = 1.6f * u
-    drawRoundRect(Color.Black.copy(alpha = 0.35f * alpha), topLeft - Offset(shadow, shadow - 0.8f * u),
+    val shadow = 1.0f * u
+    drawRoundRect(Color.Black.copy(alpha = 0.26f * alpha), topLeft - Offset(shadow, shadow - 0.5f * u),
         Size(extent.width + shadow * 2f, extent.height + shadow * 2f), CornerRadius(radius + shadow))
     drawRoundRect((if (lit) colors.accent else Color.White).copy(alpha = alpha), topLeft, extent, CornerRadius(radius))
-    drawRoundRect((if (lit) Color.White else colors.accent).copy(alpha = alpha), topLeft, extent, CornerRadius(radius), style = Stroke(1.4f * u))
+    drawRoundRect((if (lit) Color.White else colors.accent).copy(alpha = alpha), topLeft, extent, CornerRadius(radius), style = Stroke(1.2f * u))
 }
 
-/** The rotate grip: a round button holding a small turning arrow; lit, it fills with the accent and the arrow turns white. */
+/** The rotate grip: a sleek round button holding a fine turning arrow; lit, it fills with the accent. */
 private fun DrawScope.drawRotateGrip(at: Offset, lit: Boolean, alpha: Float, u: Float, colors: ToolColors) {
-    val r = (if (lit) 7.5f else 6.5f) * u
-    drawCircle(Color.Black.copy(alpha = 0.35f * alpha), r + 1.6f * u, at + Offset(0f, 0.8f * u))
+    val r = (if (lit) 6.5f else 5.5f) * u
+    drawCircle(Color.Black.copy(alpha = 0.26f * alpha), r + 1.0f * u, at + Offset(0f, 0.5f * u))
     drawCircle((if (lit) colors.accent else Color.White).copy(alpha = alpha), r, at)
-    drawCircle((if (lit) Color.White else colors.accent).copy(alpha = alpha), r, at, style = Stroke(1.4f * u))
+    drawCircle((if (lit) Color.White else colors.accent).copy(alpha = alpha), r, at, style = Stroke(1.15f * u))
     // Three quarters of a circle, clockwise from the top right, with an arrowhead where it ends.
     val glyph = (if (lit) Color.White else colors.accent).copy(alpha = alpha)
     val g = r * 0.48f
-    drawArc(glyph, -60f, 270f, false, at - Offset(g, g), Size(g * 2f, g * 2f), style = Stroke(1.3f * u, cap = StrokeCap.Round))
+    drawArc(glyph, -60f, 270f, false, at - Offset(g, g), Size(g * 2f, g * 2f), style = Stroke(1.1f * u, cap = StrokeCap.Round))
     val end = (210f * PI / 180f).toFloat()
     val out = Offset(cos(end), sin(end))
     val along = Offset(-sin(end), cos(end))
     val tip = at + out * g
     drawPath(Path().apply {
-        (tip + along * (2.6f * u)).let { moveTo(it.x, it.y) }
-        (tip - along * (0.6f * u) + out * (2.2f * u)).let { lineTo(it.x, it.y) }
-        (tip - along * (0.6f * u) - out * (2.2f * u)).let { lineTo(it.x, it.y) }
+        (tip + along * (2.2f * u)).let { moveTo(it.x, it.y) }
+        (tip - along * (0.5f * u) + out * (1.8f * u)).let { lineTo(it.x, it.y) }
+        (tip - along * (0.5f * u) - out * (1.8f * u)).let { lineTo(it.x, it.y) }
         close()
     }, glyph)
 }
 
 /**
- * The anchor: a ring with a cross through it, in three layers - a dark halo, a white outline and the accent core.
- * Hovered, it grows and its centre swells.
+ * Clean minimal DCC pivot: a refined ring with short alignment ticks and a fine centre dot.
  */
 private fun DrawScope.drawAnchor(at: Offset, hovered: Boolean, u: Float, colors: ToolColors) {
-    val ring = (if (hovered) 8f else 7f) * u
-    val arm = ring + 5f * u
+    val ring = (if (hovered) 5.2f else 4.2f) * u
+    val arm = ring + 2.4f * u
     fun layer(color: Color, width: Float) {
         drawCircle(color, ring, at, style = Stroke(width))
         drawLine(color, at - Offset(arm, 0f), at - Offset(ring, 0f), width, StrokeCap.Round)
@@ -149,12 +147,12 @@ private fun DrawScope.drawAnchor(at: Offset, hovered: Boolean, u: Float, colors:
         drawLine(color, at - Offset(0f, arm), at - Offset(0f, ring), width, StrokeCap.Round)
         drawLine(color, at + Offset(0f, ring), at + Offset(0f, arm), width, StrokeCap.Round)
     }
-    drawCircle(colors.windowBackground.copy(alpha = 0.35f), ring, at)
-    layer(Color.Black.copy(alpha = 0.5f), 5.5f * u)
-    layer(Color.White, 3.4f * u)
-    layer(colors.accent, 1.6f * u)
-    val dot = (if (hovered) 3.2f else 2.2f) * u
-    drawCircle(Color.White, dot + 1.2f * u, at)
+    drawCircle(colors.windowBackground.copy(alpha = 0.25f), ring, at)
+    layer(Color.Black.copy(alpha = 0.36f), 2.6f * u)
+    layer(Color.White.copy(alpha = 0.9f), 1.8f * u)
+    layer(colors.accent, 1.15f * u)
+    val dot = (if (hovered) 2.2f else 1.5f) * u
+    drawCircle(Color.White, dot + 0.8f * u, at)
     drawCircle(colors.accent, dot, at)
 }
 

@@ -29,27 +29,49 @@ internal class RigGuides(private val viewport: CanvasViewport) {
 	private fun wx(sx: Float) = ((sx - viewport.offsetX) / viewport.scale).toFloat()
 	private fun wy(sy: Float) = ((viewport.offsetY - sy) / viewport.scale).toFloat()
 
-	/** Every lattice with its points, then its corner mark, one warp after another as the Java2D pass paints. */
-	fun warps(layers: List<WarpLayer>, corners: Map<String, Area>) {
+	/**
+	 * Every visible warp draws a subtle solid inner grid + refined solid outer border so overlapping warps
+	 * stay cleanly readable. Corner triangle wedges are omitted in favour of clean top-left pill tags.
+	 */
+	fun warps(layers: List<WarpLayer>, corners: Map<String, Area> = emptyMap()) {
 		for (layer in layers) {
 			val warp = layer.warp
 			val p = layer.points
 			val columns = warp.columns
-			val segments = ArrayList<Float>()
-			for (r in 0..warp.rows) for (c in 0..columns) {
-				val i = r * (columns + 1) + c
-				if (i * 2 + 1 >= p.size) continue
-				if (c < columns && (i + 1) * 2 + 1 < p.size) segments += listOf(p[i * 2], p[i * 2 + 1], p[(i + 1) * 2], p[(i + 1) * 2 + 1])
-				val below = i + columns + 1
-				if (r < warp.rows && below * 2 + 1 < p.size) segments += listOf(p[i * 2], p[i * 2 + 1], p[below * 2], p[below * 2 + 1])
+			val stride = columns + 1
+			val innerSegments = ArrayList<Float>()
+			val outerSegments = ArrayList<Float>()
+			for (r in 1 until warp.rows) for (c in 0 until columns) {
+				val i = r * stride + c
+				if ((i + 1) * 2 + 1 < p.size) innerSegments += listOf(p[i * 2], p[i * 2 + 1], p[(i + 1) * 2], p[(i + 1) * 2 + 1])
+			}
+			for (c in 1 until columns) for (r in 0 until warp.rows) {
+				val i = r * stride + c
+				val below = i + stride
+				if (below * 2 + 1 < p.size) innerSegments += listOf(p[i * 2], p[i * 2 + 1], p[below * 2], p[below * 2 + 1])
+			}
+			for (c in 0 until columns) {
+				val top = c
+				val bot = warp.rows * stride + c
+				if ((top + 1) * 2 + 1 < p.size) outerSegments += listOf(p[top * 2], p[top * 2 + 1], p[(top + 1) * 2], p[(top + 1) * 2 + 1])
+				if ((bot + 1) * 2 + 1 < p.size) outerSegments += listOf(p[bot * 2], p[bot * 2 + 1], p[(bot + 1) * 2], p[(bot + 1) * 2 + 1])
+			}
+			for (r in 0 until warp.rows) {
+				val left = r * stride
+				val right = r * stride + columns
+				if ((left + stride) * 2 + 1 < p.size) outerSegments += listOf(p[left * 2], p[left * 2 + 1], p[(left + stride) * 2], p[(left + stride) * 2 + 1])
+				if ((right + stride) * 2 + 1 < p.size) outerSegments += listOf(p[right * 2], p[right * 2 + 1], p[(right + stride) * 2], p[(right + stride) * 2 + 1])
+			}
+			if (innerSegments.isNotEmpty()) {
+				items += LineBatch(layer.innerWireColor.rgb, layer.innerStrokeWidth, innerSegments.toFloatArray())
 			}
 			val color = layer.wireColor.rgb
-			items += LineBatch(color, layer.strokeWidth, segments.toFloatArray())
-			// Java2D's fillOval(x - r, y - r, 2r, 2r) is a disc of radius r.
-			items += PointBatch(color, color, layer.pointRadius.toFloat(), 0f, p.copyOf(min(p.size, (warp.rows + 1) * (columns + 1) * 2)))
-			corners[warp.id.raw]?.let { area ->
-				val accent = layer.accent()
-				items += FillBatch(Color(accent.red, accent.green, accent.blue, if (layer.isDimmed) 120 else 200).rgb, contours(area))
+			if (outerSegments.isNotEmpty()) {
+				items += LineBatch(color, layer.strokeWidth, outerSegments.toFloatArray())
+			}
+			if (layer.isSelected && layer.pointRadius > 0) {
+				// Java2D's fillOval(x - r, y - r, 2r, 2r) is a disc of radius r.
+				items += PointBatch(color, color, layer.pointRadius.toFloat(), 0f, p.copyOf(min(p.size, (warp.rows + 1) * stride * 2)))
 			}
 		}
 	}

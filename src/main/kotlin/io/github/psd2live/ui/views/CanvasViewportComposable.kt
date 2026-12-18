@@ -41,6 +41,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import io.github.psd2live.ui.components.CanvasPieMenuKind
+import io.github.psd2live.ui.components.CanvasPieMenuOverlay
+import io.github.psd2live.ui.components.PieMenuController
+import io.github.psd2live.ui.components.PieMenuSlice
 import io.github.psd2live.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -79,6 +83,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.key.*
 import io.github.psd2live.ui.CanvasEditor
+import io.github.psd2live.ui.CanvasFocusLevel
 import io.github.psd2live.ui.drawTransformBox
 import io.github.psd2live.ui.CanvasTool
 import io.github.psd2live.ui.CreatePlacementKind
@@ -123,7 +128,6 @@ import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import io.github.psd2live.document.CanvasViewport
-import io.github.psd2live.document.ComponentPalette
 import io.github.psd2live.document.CubismViewport
 import io.github.psd2live.core.RigCanvasSupport
 import io.github.psd2live.ui.parameterKeyMarks
@@ -159,6 +163,7 @@ import io.github.psd2live.ui.state.MouseInput
 import io.github.psd2live.ui.state.buttonBindingOf
 import io.github.psd2live.ui.state.wheelBindingOf
 import io.github.psd2live.ui.state.CanvasFocusMode
+import io.github.psd2live.ui.state.MeshWireframeScope
 import io.github.psd2live.ui.state.TabViewOptions
 import io.github.psd2live.ui.state.TabCamera
 import io.github.psd2live.ui.state.LiveCanvasCamera
@@ -211,6 +216,10 @@ fun CanvasViewportComposable(
     val editor = viewModel.canvasEditorFor(canvasId)
     val ownerState = state.forCanvas(canvasId)
     var temporarySelectKey by remember(canvasId, ownerState.activeWorkspace.id) { mutableStateOf<Key?>(null) }
+    var springLoadedKey by remember(canvasId, ownerState.activeWorkspace.id) { mutableStateOf<Key?>(null) }
+    var springLoadedAction by remember(canvasId, ownerState.activeWorkspace.id) { mutableStateOf<ShortcutAction?>(null) }
+    val pieMenuController = remember(canvasId, ownerState.activeWorkspace.id) { PieMenuController() }
+    var pieTriggerKey by remember(canvasId, ownerState.activeWorkspace.id) { mutableStateOf<Key?>(null) }
     // Not keyed on [mode]: a switch between editing and preview keeps this viewport, its measured size, camera,
     // painter and caches, and the state below follows the mode instead of being built again.
     key(ownerState.projectOpenGeneration, ownerState.activeWorkspace.id, canvasId) {
@@ -229,7 +238,21 @@ fun CanvasViewportComposable(
 	// the mesh overlay has to redraw on that move or its picture stays at the old place.
 	val canvasOriginState = remember { mutableStateOf(Offset.Zero) }
 	var canvasOrigin by canvasOriginState
-	val showMesh = viewOptions.showMesh
+	val inEditMode = mode == CanvasMode.EDIT && (
+		editor.hierarchyMode == EditHierarchyMode.EDIT ||
+			editor.hierarchyMode == EditHierarchyMode.SIMULATE ||
+			editor.inElementFocus
+		)
+	val showMesh = if (mode == CanvasMode.EDIT) {
+		viewOptions.effectiveShowMesh(inEditMode)
+	} else {
+		viewOptions.showMesh
+	}
+	val effectiveMeshWireframeScope = if (mode == CanvasMode.EDIT && !inEditMode && viewOptions.showMeshInObjectMode) {
+		MeshWireframeScope.ALWAYS
+	} else {
+		viewOptions.meshWireframeScope
+	}
 	val showTexture = viewOptions.showTexture
 	val showRotation = viewOptions.showRotation
 	val showDeformPaths = viewOptions.showDeformPaths
@@ -290,6 +313,12 @@ fun CanvasViewportComposable(
             if (mode == CanvasMode.EDIT) {
                 editor.endTemporarySelection()
                 temporarySelectKey = null
+                editor.clearSpringLatch()
+                springLoadedKey = null
+                springLoadedAction = null
+                pieMenuController.dismiss()
+                pieTriggerKey = null
+                editor.dismissPickMenu()
                 editor.space = false
                 editor.altHeld = false
                 if (editor.inGesture) editor.cancel()
@@ -307,6 +336,11 @@ fun CanvasViewportComposable(
         if (canvasState.keyCapture != null || canvasState.showExportDialog) {
             editor.endTemporarySelection()
             temporarySelectKey = null
+            editor.clearSpringLatch()
+            springLoadedKey = null
+            springLoadedAction = null
+            pieMenuController.dismiss()
+            pieTriggerKey = null
         }
 	}
 
@@ -329,6 +363,7 @@ fun CanvasViewportComposable(
             // box — which is computed from objectMode — then framed a different set than the one a drag
             // actually moved.
             if(canvasState.selectedDeformerId!=null && editor.tool in VERTEX_TOOLS) { editor.objects=emptySet() }
+            editor.ensureValidElementFocus()
         }
     }
     // A mode asked for without a selection waits for one, and this is where the wait ends: a selection
@@ -1029,8 +1064,9 @@ fun CanvasViewportComposable(
 		}
 		if (action == ShortcutAction.TOGGLE_OBJECT_MODE) {
 			if (previewModel == null) return false
-			if (!editor.busy && !canvasState.workspaceEditBusy)
-				editor.chooseCanvasMode(CanvasModeChoice.of(editor.objectModeToggleTarget))
+			if (!editor.busy && !canvasState.workspaceEditBusy) {
+				editor.toggleFocusLevel()
+			}
 			return true
 		}
 		CanvasModeChoice.entries.firstOrNull { it.shortcut == action }?.let { choice ->
@@ -1100,26 +1136,28 @@ fun CanvasViewportComposable(
 			ShortcutAction.PICK_OPTION_1, ShortcutAction.PICK_OPTION_2, ShortcutAction.PICK_OPTION_3,
 			ShortcutAction.PICK_OPTION_4, ShortcutAction.PICK_OPTION_5 -> editor.pickVariant(action.pickIndex!!)
 			ShortcutAction.CANCEL -> {
-				if (showContextMenu) {
+				if (pieMenuController.active != null) {
+					pieMenuController.dismiss()
+					pieTriggerKey = null
+					true
+				} else if (showContextMenu) {
 					showContextMenu = false
 					true
+				} else if (referenceInteraction.active) {
+					referenceInteraction.cancel()
+					true
+				} else if (selectedReference() != null) {
+					viewModel.selectReference(null, canvasId, canvasState.activeWorkspace.id)
+					true
 				} else {
-					if (referenceInteraction.active) referenceInteraction.cancel()
-					else if (selectedReference() != null) viewModel.selectReference(null, canvasId, canvasState.activeWorkspace.id)
-					else if (viewModel.swingSession != null) viewModel.endSwing()
-					// The interior tool steps back its own gesture first, leaving the audition running.
-					else if (editor.tool == CanvasTool.INTERIOR && editor.cancelInterior()) Unit
-					else if (editor.tool == CanvasTool.FEATURE && editor.cancelFeature()) Unit
-					else if (editor.tool == CanvasTool.SIM_OBSTACLE && editor.cancelSimObstacle()) Unit
-					else if (editor.tool == CanvasTool.SIM_COLLISION_PAINT && editor.cancelSimCollisionPaint()) Unit
-					else if (editor.tool == CanvasTool.SIM_TEXTURE_DIRECTION && editor.cancelSimTextureDirection()) Unit
-					else if (editor.placement != null) editor.cancelPlacement() else editor.cancel()
+					editor.handleEscape()
 					true
 				}
 			}
 			ShortcutAction.FINISH_PATH -> {
 				when {
 					editor.activeTemporaryWarp() != null -> { editor.endTemporaryWarp(); true }
+					editor.hasActiveInflatePin -> { editor.confirmInflatePin(); true }
 					viewModel.swingSession != null -> { viewModel.commitSwing(); true }
 					editor.hierarchyMode == EditHierarchyMode.PAINT && editor.paintTransform != null -> { editor.applyPaintTransform(); true }
 					editor.hierarchyMode == EditHierarchyMode.PAINT && editor.paintSelectDraft.isNotEmpty() -> editor.finishPaintPolygon()
@@ -1249,6 +1287,108 @@ fun CanvasViewportComposable(
 		}
 	}
 
+	fun pieSlicesFor(kind: CanvasPieMenuKind): List<PieMenuSlice> = when (kind) {
+		CanvasPieMenuKind.MODE_FOCUS -> {
+			val canElementFocus = editor.inElementFocus || editor.target()?.kind in setOf("mesh", "warp")
+			listOf(
+				PieMenuSlice(
+					id = "mode.deform",
+					label = tr("pie.mode.deform"),
+					active = editor.inObjectFocus,
+					onSelect = {
+						if (!editor.isRigMode) editor.setHierarchyMode(EditHierarchyMode.DEFORM)
+						editor.exitElementFocus()
+					},
+				),
+				PieMenuSlice(
+					id = "mode.elementFocus",
+					label = tr("pie.mode.elementFocus"),
+					active = editor.inElementFocus,
+					enabled = canElementFocus,
+					onSelect = {
+						if (!editor.isRigMode) editor.setHierarchyMode(EditHierarchyMode.DEFORM)
+						editor.enterElementFocus()
+					},
+				),
+				PieMenuSlice(
+					id = "mode.mesh",
+					label = tr("pie.mode.mesh"),
+					active = editor.hierarchyMode == EditHierarchyMode.EDIT,
+					onSelect = { editor.setHierarchyMode(EditHierarchyMode.EDIT) },
+				),
+				PieMenuSlice(
+					id = "mode.simulate",
+					label = tr("pie.mode.simulate"),
+					active = editor.hierarchyMode == EditHierarchyMode.SIMULATE,
+					onSelect = { editor.setHierarchyMode(EditHierarchyMode.SIMULATE) },
+				),
+				PieMenuSlice(
+					id = "mode.skeleton",
+					label = tr("pie.mode.skeleton"),
+					active = editor.hierarchyMode == EditHierarchyMode.SKELETON,
+					onSelect = { editor.setHierarchyMode(EditHierarchyMode.SKELETON) },
+				),
+				PieMenuSlice(
+					id = "mode.paint",
+					label = tr("pie.mode.paint"),
+					active = editor.hierarchyMode == EditHierarchyMode.PAINT,
+					onSelect = { editor.setHierarchyMode(EditHierarchyMode.PAINT) },
+				),
+			)
+		}
+		CanvasPieMenuKind.VIEW_OVERLAY -> {
+			val deformersOn = viewOptions.showWarp || viewOptions.showRotation
+			listOf(
+				PieMenuSlice(
+					id = "view.mesh",
+					label = tr("pie.view.mesh"),
+					active = showMesh,
+					onSelect = {
+						val updated = if (mode == CanvasMode.EDIT) {
+							viewOptions.withShowMeshForMode(inEditMode, !showMesh)
+						} else {
+							viewOptions.copy(showMesh = !viewOptions.showMesh)
+						}
+						viewModel.setCanvasViewOptions(canvasId, updated, mode)
+					},
+				),
+				PieMenuSlice(
+					id = "view.deformers",
+					label = tr("pie.view.deformers"),
+					active = deformersOn,
+					onSelect = {
+						val next = !deformersOn
+						viewModel.setCanvasViewOptions(canvasId, viewOptions.copy(showWarp = next, showRotation = next), mode)
+					},
+				),
+				PieMenuSlice(
+					id = "view.skeleton",
+					label = tr("pie.view.skeleton"),
+					active = viewOptions.showSkeleton,
+					onSelect = { viewModel.setCanvasViewOptions(canvasId, viewOptions.copy(showSkeleton = !viewOptions.showSkeleton), mode) },
+				),
+				PieMenuSlice(
+					id = "view.reference",
+					label = tr("pie.view.reference"),
+					active = viewOptions.showReference,
+					onSelect = { viewModel.setCanvasViewOptions(canvasId, viewOptions.copy(showReference = !viewOptions.showReference), mode) },
+				),
+				PieMenuSlice(
+					id = "view.focus",
+					label = tr("pie.view.focus"),
+					active = viewOptions.effectiveFocusMode != CanvasFocusMode.NORMAL,
+					onSelect = { viewModel.setCanvasViewOptions(canvasId, viewOptions.cycleFocusMode(), mode) },
+				),
+				PieMenuSlice(
+					id = "view.resetView",
+					label = tr("pie.view.resetView"),
+					active = false,
+					onSelect = { resetCamera() },
+				),
+			)
+		}
+	}
+
 	fun resolveCanvasCursor(): Cursor = when {
 		(guideDrag.draft ?: guideDrag.hovered) != null -> Cursor.getPredefinedCursor(
 			if ((guideDrag.draft ?: guideDrag.hovered)!!.vertical) Cursor.E_RESIZE_CURSOR else Cursor.N_RESIZE_CURSOR,
@@ -1303,6 +1443,11 @@ fun CanvasViewportComposable(
                 else {
                     editor.endTemporarySelection()
                     temporarySelectKey = null
+                    editor.clearSpringLatch()
+                    springLoadedKey = null
+                    springLoadedAction = null
+                    pieMenuController.dismiss()
+                    pieTriggerKey = null
                     camera.temporarySelectButton = null
                     camera.brushAdjustButton = null
                     if (interactiveMiddlePanning) {
@@ -1336,9 +1481,27 @@ fun CanvasViewportComposable(
 			.onKeyEvent { event ->
                 try {
                 // Match release by the physical key even if modifiers changed while it was held.
+                if (event.type == KeyEventType.KeyUp && event.key == pieTriggerKey) {
+                    pieTriggerKey = null
+                    val openKind = pieMenuController.active?.kind
+                    val chosen = pieMenuController.onTriggerKeyUp()
+                    if (openKind != null && chosen != null) {
+                        pieSlicesFor(openKind).getOrNull(chosen)?.takeIf { it.enabled }?.onSelect?.invoke()
+                    }
+                    return@onKeyEvent true
+                }
                 if (event.type == KeyEventType.KeyUp && event.key == temporarySelectKey) {
                     temporarySelectKey = null
                     editor.endTemporarySelection()
+                    return@onKeyEvent true
+                }
+                if (event.type == KeyEventType.KeyUp && event.key == springLoadedKey) {
+                    val latchedAction = springLoadedAction
+                    springLoadedKey = null
+                    springLoadedAction = null
+                    if (latchedAction != null) {
+                        editor.onSpringLoadedKeyUp(latchedAction)
+                    }
                     return@onKeyEvent true
                 }
 
@@ -1364,9 +1527,32 @@ fun CanvasViewportComposable(
 				}
 				val action = canvasState.keymap.match(event, ShortcutScope.CANVAS)
 					?: return@onKeyEvent false
+                if (action == ShortcutAction.PIE_MODE_MENU || action == ShortcutAction.PIE_VIEW_MENU) {
+                    if (event.type == KeyEventType.KeyDown && mode == CanvasMode.EDIT && previewModel != null &&
+                        !canvasState.workspaceEditBusy && !editor.busy
+                    ) {
+                        showContextMenu = false
+                        editor.dismissPickMenu()
+                        val kind = if (action == ShortcutAction.PIE_MODE_MENU) CanvasPieMenuKind.MODE_FOCUS else CanvasPieMenuKind.VIEW_OVERLAY
+                        val center = editor.cursor ?: Offset(viewSize.width * 0.5f, viewSize.height * 0.5f)
+                        if (pieMenuController.onTriggerKeyDown(kind, center)) {
+                            pieTriggerKey = if (pieMenuController.active != null) event.key else null
+                        }
+                    }
+                    return@onKeyEvent true
+                }
                 if (action == ShortcutAction.TEMPORARY_SELECT) {
                     if (event.type == KeyEventType.KeyDown && mode == CanvasMode.EDIT &&
                         !canvasState.workspaceEditBusy && editor.beginTemporarySelection()) temporarySelectKey = event.key
+                    return@onKeyEvent true
+                }
+                if (action in io.github.psd2live.ui.SPRING_LOADED_ACTIONS && mode == CanvasMode.EDIT && previewModel != null) {
+                    if (event.type == KeyEventType.KeyDown && !canvasState.workspaceEditBusy && !editor.busy) {
+                        if (editor.onSpringLoadedKeyDown(action)) {
+                            springLoadedKey = event.key
+                            springLoadedAction = action
+                        }
+                    }
                     return@onKeyEvent true
                 }
                 if (action == ShortcutAction.QUICK_PREVIEW) {
@@ -1531,11 +1717,11 @@ fun CanvasViewportComposable(
                     if (isDoubleClick) {
                         lastPrimaryClickTimeMs[0] = 0L
                         editorGuard {
-                            handled = editor.doubleClick(change.position, computeViewport(previewModel, viewSize.width, viewSize.height))
+                            editor.doubleClick(change.position, computeViewport(previewModel, viewSize.width, viewSize.height))
                         }
-                        if (handled) {
-                            change.consume(); return@onPointerEvent
-                        }
+                        // Unambiguous double-click: ALWAYS consume after doubleClick(), never fall through to press().
+                        change.consume()
+                        return@onPointerEvent
                     } else if (noMods && !editor.space) {
                         lastPrimaryClickTimeMs[0] = nowMs
                         lastPrimaryClickPos[0] = change.position
@@ -1912,7 +2098,15 @@ fun CanvasViewportComposable(
 			val informationSelectedOnly = filterSelectedOnly
 			val selectedLayerId = if (allowSelectionChrome) canvasState.selectedLayerId else null
 			val selectedDeformerId = if (allowSelectionChrome) canvasState.selectedDeformerId else null
-			val hasActiveSelection = selectedLayerId != null || selectedDeformerId != null
+			val effectiveSelectedLayerIds = effectiveSelectedLayerIds(
+				allowSelectionChrome = allowSelectionChrome,
+				mode = mode,
+				editorObjectMode = editor.objectMode,
+				editorObjects = editor.objects,
+				selectedLayerId = selectedLayerId,
+				selectedLayerIds = canvasState.selectedLayerIds,
+			)
+			val hasActiveSelection = effectiveSelectedLayerIds.isNotEmpty() || selectedDeformerId != null
 			val isDimmingActive = dimUnselected && hasActiveSelection
 
 			// Hover annotation: a wash over the artwork in the component's own colour, not a box around
@@ -1998,32 +2192,24 @@ fun CanvasViewportComposable(
 			} else emptySet()
 			val targetVisibleLayerIds: Set<String> = when {
 				!informationSelectedOnly -> shownLayerIds
-				selectedLayerId != null -> {
-					val keep = if (mode == CanvasMode.EDIT && editor.hierarchyMode == EditHierarchyMode.EDIT && editor.objects.size > 1) {
-						editor.objects
-					} else {
-						setOf(selectedLayerId)
-					}
-					shownLayerIds.filter { it in keep }.toSet()
-				}
+				effectiveSelectedLayerIds.isNotEmpty() -> shownLayerIds.filter { it in effectiveSelectedLayerIds }.toSet()
 				selectedDeformerId != null -> shownLayerIds.filter { it in selectedDeformerDescendants }.toSet()
 				else -> shownLayerIds
 			}
 
 			val highlightedLayerIds: Set<String>? = when {
-				mode == CanvasMode.EDIT && editor.objectMode && editor.objects.isNotEmpty() -> editor.objects
-				mode == CanvasMode.EDIT && editor.hierarchyMode == EditHierarchyMode.EDIT && editor.objects.size > 1 -> editor.objects
-				selectedLayerId != null -> setOf(selectedLayerId)
+				effectiveSelectedLayerIds.isNotEmpty() -> effectiveSelectedLayerIds
 				selectedDeformerId != null -> selectedDeformerDescendants
 				else -> null
 			}
 
+			val accentArgb = colors.accent.toArgb()
 			val hoverTintLayerIds = when {
 				hoveredLayerId != null -> setOf(hoveredLayerId)
 				hoveredDeformerId != null -> descendantLayersMemo.get(model, hoveredDeformerId, canvasState.hierarchyParentOverrides)
 				else -> null
 			}
-			val hoverTintColor = (hoveredLayerId ?: hoveredDeformerId)?.let { ComponentPalette.strong(it).rgb } ?: 0
+			val hoverTintColor = if (hoveredLayerId != null || hoveredDeformerId != null) accentArgb else 0
 
 			val warpIds = if (mode == CanvasMode.EDIT) editor.activeWarpIds(canvasState) else previewWarpIds
 			val rotationIds = if (mode == CanvasMode.EDIT) editor.activeRotationIds(canvasState) else previewRotationIds
@@ -2060,9 +2246,9 @@ fun CanvasViewportComposable(
 					val guideContentKey = listOf(
 						model, activeEditPose, activeEditGeometry, informationPose,
 						viewOptions, warpIds, rotationIds, activeWarpPoints, targetVisibleLayerIds,
-						selectedLayerId, selectedDeformerId,
-						hoveredLayerId, hoveredDeformerId,
-						canvasState.hierarchyParentOverrides, editor.hierarchyMode, editor.objects,
+						selectedLayerId, effectiveSelectedLayerIds, selectedDeformerId,
+						hoveredLayerId, hoveredDeformerId, accentArgb,
+						canvasState.hierarchyParentOverrides, editor.hierarchyMode, editor.focusLevel, editor.objects,
 						editor.glueSwapped, editor.drawsTransformBox,
 						canvasState.pathShowWidth, canvasState.pathShowHardness,
 					)
@@ -2070,8 +2256,11 @@ fun CanvasViewportComposable(
 					val transformBoxOwnsSelection = mode == CanvasMode.EDIT && editor.drawsTransformBox
 					// Selection boxes are the only readers of these bounds; preview frames and unselected edits skip the
 					// full vertex scan. Memoized across pan/zoom.
+					// In Object Focus, CanvasEditorOverlay draws the crisp smooth hover silhouette directly, so avoid
+					// stacking a second GPU hover silhouette on top of it.
+					val overlayOwnsHoverSilhouette = mode == CanvasMode.EDIT && editor.inObjectFocus
 					val hoveredDrawables: List<io.github.psd2live.rig.model.Drawable> =
-						if (allowSelectionChrome && hoveredLayerId != null && hoveredLayerId != selectedLayerId) {
+						if (allowSelectionChrome && !overlayOwnsHoverSilhouette && hoveredLayerId != null && hoveredLayerId !in effectiveSelectedLayerIds) {
 							model.rig.puppet.drawables.filter { d ->
 								if (d.mesh == null || d.id !in geometry.worldPositions) return@filter false
 								val ownLayerId = model.rig.ownLayerIdByDrawableId[d.id.raw] ?: model.rig.layerIdByDrawableId[d.id.raw]
@@ -2084,7 +2273,7 @@ fun CanvasViewportComposable(
 							model.rig.puppet.deformers.firstOrNull { it.id.raw == defId } !is io.github.psd2live.rig.model.Deformer.Warp
 					}
 					val selectionBounds = showSelectionBounds && !transformBoxOwnsSelection &&
-						(selectedLayerId != null || (mode == CanvasMode.EDIT && selectedDeformerId != null))
+						(effectiveSelectedLayerIds.isNotEmpty() || (mode == CanvasMode.EDIT && selectedDeformerId != null))
 					val (drawableBounds, deformerBounds) = if (selectionBounds || hoveredNonWarpDeformerId != null) {
 						selectionBoundsMemo.bounds(model, geometry)
 					} else {
@@ -2134,26 +2323,32 @@ fun CanvasViewportComposable(
 									scaleViewport, globalRotationIds, selectedDeformerId, hoveredDeformerId, dimUnselected))
 							}
 							if (gpuBoxGuides && showSelectionBounds && !transformBoxOwnsSelection) {
-								selectedLayerId?.let { layerId ->
+								val primaryTone = java.awt.Color(accentArgb, true)
+								val secondaryTone = java.awt.Color(colors.accent.copy(alpha = 0.60f).toArgb(), true)
+								for (layerId in effectiveSelectedLayerIds) {
 									val drawableId = model.rig.ownLayerIdByDrawableId.entries.firstOrNull { it.value == layerId }?.key
-									drawableId?.let(drawableBounds::get)?.let { guides.selectionBox(it, ComponentPalette.strong(layerId).brighter()) }
+									val isPrimary = layerId == selectedLayerId || effectiveSelectedLayerIds.size == 1
+									val tone = if (isPrimary) primaryTone else secondaryTone
+									drawableId?.let(drawableBounds::get)?.let {
+										guides.selectionBox(it, tone, stroke = if (isPrimary) 1.5f else 1.25f, cornerBracketLength = if (isPrimary) 8 else 5)
+									}
 								}
 								if (mode == CanvasMode.EDIT) selectedDeformerId?.let { defId ->
 									val def = model.rig.puppet.deformers.firstOrNull { it.id.raw == defId }
 									if (def !is io.github.psd2live.rig.model.Deformer.Warp) {
-										deformerBounds[defId]?.let { guides.selectionBox(it, ComponentPalette.strong(defId).brighter()) }
+										deformerBounds[defId]?.let { guides.selectionBox(it, primaryTone, stroke = 1.5f, cornerBracketLength = 8) }
 									}
 								}
 							}
 							if (gpuBoxGuides && hoveredNonWarpDeformerId != null) {
+								val hoverTone = java.awt.Color(colors.accent.copy(alpha = 0.68f).toArgb(), true)
 								deformerBounds[hoveredNonWarpDeformerId]?.let {
-									guides.selectionBox(it, ComponentPalette.strong(hoveredNonWarpDeformerId), stroke = 1.4f, cornerBracketLength = 6)
+									guides.selectionBox(it, hoverTone, stroke = 1.25f, cornerBracketLength = 5)
 								}
 							}
 							if (gpuWarpGuides && warpIds.isNotEmpty()) {
-								val corners = RigCanvasSupport.deformerCorners(RigCanvasSupport.deformerOutlines(model.rig.puppet, activeWarpPoints), scaleViewport)
 								guides.warps(io.github.psd2live.core.RigInformationOverlay.warpLayers(model.rig.puppet, activeWarpPoints, warpIds,
-									selectedDeformerId, hoveredDeformerId, dimUnselected), corners)
+									selectedDeformerId, hoveredDeformerId, dimUnselected))
 							}
 							if (pathIds.isNotEmpty()) {
 								guides.paths(io.github.psd2live.core.RigInformationOverlay.deformPathLooks(model.rig.puppet, geometry, scaleViewport,
@@ -2165,9 +2360,15 @@ fun CanvasViewportComposable(
 					}
 
 					// 3b's choice of meshes. The GPU draws them in its frame; the Java2D guide pass draws them in software.
-					// In Edit mode, unselected meshes are never unconditionally dumped onto the canvas: only the active
-					// selection (when not already drawn by the editor overlay) and the hovered mesh show wireframes.
-					val wireItems: List<WireItem> = if (!showMesh) emptyList() else buildList {
+					// In Rest Mesh EDIT mode, ArtMesh wireframes ALWAYS render automatically even when showMesh is OFF.
+					// Other modes follow viewOptions.meshWireframeScope and showMesh.
+					val allowEditWireframe = shouldRenderMeshWireframe(
+						editor.hierarchyMode,
+						editor.focusLevel,
+						showMesh,
+						effectiveMeshWireframeScope,
+					)
+					val wireItems: List<WireItem> = if (if (mode == CanvasMode.EDIT) !allowEditWireframe else !showMesh) emptyList() else buildList {
 						fun wire(drawable: io.github.psd2live.rig.model.Drawable, selected: Boolean, dimmed: Boolean, hovered: Boolean = false) {
 							if (drawable.mesh == null || drawable.id !in geometry.worldPositions) return
 							val layerId = model.rig.layerIdByDrawableId[drawable.id.raw] ?: return
@@ -2178,19 +2379,13 @@ fun CanvasViewportComposable(
 							val overlayDrawsMesh = editor.hierarchyMode == EditHierarchyMode.EDIT ||
 								((editor.hierarchyMode == EditHierarchyMode.DEFORM || editor.hierarchyMode == EditHierarchyMode.SIMULATE) &&
 									editor.target()?.kind == "mesh")
-							val selectedSet = buildSet {
-								selectedLayerId?.let { add(it) }
-								if (editor.objectMode || editor.hierarchyMode == EditHierarchyMode.DEFORM) {
-									addAll(editor.objects)
-								}
-							}
-							if (!overlayDrawsMesh && selectedSet.isNotEmpty()) {
+							if (!overlayDrawsMesh && effectiveSelectedLayerIds.isNotEmpty()) {
 								for (drawable in model.rig.puppet.drawables) {
 									val ownId = model.rig.ownLayerIdByDrawableId[drawable.id.raw] ?: model.rig.layerIdByDrawableId[drawable.id.raw]
-									if (ownId in selectedSet) wire(drawable, selected = true, dimmed = false)
+									if (ownId in effectiveSelectedLayerIds) wire(drawable, selected = true, dimmed = false)
 								}
 							}
-							if (hoveredLayerId != null && hoveredLayerId !in selectedSet) {
+							if (hoveredLayerId != null && hoveredLayerId !in effectiveSelectedLayerIds) {
 								for (drawable in model.rig.puppet.drawables) {
 									val ownId = model.rig.ownLayerIdByDrawableId[drawable.id.raw] ?: model.rig.layerIdByDrawableId[drawable.id.raw]
 									if (ownId == hoveredLayerId) wire(drawable, selected = false, dimmed = false, hovered = true)
@@ -2355,13 +2550,21 @@ fun CanvasViewportComposable(
 					// rectangles over the same artwork. The transform box wins: it is the one that is
 					// dragged. Every other tool leaves this as the only selection feedback.
 					if (!gpuBoxGuides && showSelectionBounds && !transformBoxOwnsSelection) {
-						selectedLayerId?.let { layerId ->
+						val primaryTone = java.awt.Color(accentArgb, true)
+						val secondaryTone = java.awt.Color(colors.accent.copy(alpha = 0.60f).toArgb(), true)
+						for (layerId in effectiveSelectedLayerIds) {
 							val drawableId = model.rig.ownLayerIdByDrawableId.entries.firstOrNull { it.value == layerId }?.key
 							val bounds = drawableId?.let(drawableBounds::get)
 							if (bounds != null) {
 								painted = true
-								val selColor = ComponentPalette.strong(layerId).brighter()
-								RigCanvasSupport.paintSelectionBounds(g, bounds, viewport, selColor, stroke = 2.0f, isDashed = false)
+								val isPrimary = layerId == selectedLayerId || effectiveSelectedLayerIds.size == 1
+								val selColor = if (isPrimary) primaryTone else secondaryTone
+								RigCanvasSupport.paintSelectionBounds(
+									g, bounds, viewport, selColor,
+									stroke = if (isPrimary) 1.5f else 1.25f,
+									isDashed = false,
+									cornerBracketLength = if (isPrimary) 8 else 5,
+								)
 							}
 						}
 						if (mode == CanvasMode.EDIT) {
@@ -2371,46 +2574,48 @@ fun CanvasViewportComposable(
 									val bounds = deformerBounds[defId]
 									if (bounds != null) {
 										painted = true
-										val selColor = ComponentPalette.strong(defId).brighter()
-										RigCanvasSupport.paintSelectionBounds(g, bounds, viewport, selColor, stroke = 2.0f, isDashed = false)
+										RigCanvasSupport.paintSelectionBounds(g, bounds, viewport, primaryTone, stroke = 1.5f, isDashed = false, cornerBracketLength = 8)
 									}
 								}
 							}
 						}
 					}
 
-					// Crisp hover silhouette / bounds highlight in software path (matching GPU path).
+					// Smooth hover silhouette in software path (chained boundary paths with round joins).
 					if (!gpuReady && hoveredDrawables.isNotEmpty() && hoverTintColor != 0) {
 						painted = true
 						val hoverColor = java.awt.Color(hoverTintColor, true)
 						for (drawable in hoveredDrawables) {
 							val mesh = drawable.mesh ?: continue
 							val positions = geometry.worldPositions[drawable.id] ?: continue
-							val edges = MeshWireframe.boundaryEdges(mesh.indices)
-							fun drawBoundary(color: java.awt.Color, width: Float) {
-								g.color = color
-								g.stroke = BasicStroke(width)
-								for (e in edges.indices step 2) {
-									val a = edges[e]; val b = edges[e + 1]
-									if (a * 2 + 1 >= positions.size || b * 2 + 1 >= positions.size) continue
-									g.drawLine(
-										viewport.x(positions[a * 2]).toInt(),
-										viewport.yFromWorld(positions[a * 2 + 1]).toInt(),
-										viewport.x(positions[b * 2]).toInt(),
-										viewport.yFromWorld(positions[b * 2 + 1]).toInt(),
-									)
+							val vertexCount = positions.size / 2
+							val chains = MeshWireframe.boundaryChains(mesh.indices)
+							val path = java.awt.geom.Path2D.Float()
+							for (chain in chains) {
+								var moved = false
+								for (v in chain.vertices) {
+									if (v !in 0 until vertexCount) continue
+									val sx = viewport.x(positions[v * 2]).toFloat()
+									val sy = viewport.yFromWorld(positions[v * 2 + 1]).toFloat()
+									if (!moved) { path.moveTo(sx, sy); moved = true } else path.lineTo(sx, sy)
 								}
+								if (moved && chain.closed) path.closePath()
 							}
-							drawBoundary(java.awt.Color(12, 13, 16, 140), 3.0f)
-							drawBoundary(hoverColor, 1.5f)
+							g.color = java.awt.Color(12, 13, 16, 76)
+							g.stroke = BasicStroke(2.3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+							g.draw(path)
+							g.color = hoverColor
+							g.stroke = BasicStroke(1.3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+							g.draw(path)
 						}
 					}
 					if (!gpuBoxGuides && hoveredNonWarpDeformerId != null) {
 						deformerBounds[hoveredNonWarpDeformerId]?.let { bounds ->
 							painted = true
+							val hoverTone = java.awt.Color(colors.accent.copy(alpha = 0.68f).toArgb(), true)
 							RigCanvasSupport.paintSelectionBounds(
-								g, bounds, viewport, ComponentPalette.strong(hoveredNonWarpDeformerId),
-								stroke = 1.4f, isDashed = true,
+								g, bounds, viewport, hoverTone,
+								stroke = 1.25f, isDashed = false, cornerBracketLength = 5,
 							)
 						}
 					}
@@ -2470,7 +2675,7 @@ fun CanvasViewportComposable(
 									add(GuideLabel(i.toString(), viewport.x(p[i * 2]).toFloat() + 3f,
 										viewport.yFromWorld(p[i * 2 + 1]).toFloat() - 3f, layer.wireColor.rgb, plate = false))
 								}
-								if (informationNames && p.size >= 2) add(GuideLabel("${w.name} [${w.id.raw}] ${w.columns}×${w.rows}",
+								if (informationNames && layer.isActive && p.size >= 2) add(GuideLabel(sanitizeDeformerLabel(w.name),
 									viewport.x(p[0]).toFloat().coerceAtLeast(0f) + 3f, viewport.yFromWorld(p[1]).toFloat().coerceAtLeast(16f),
 									layer.wireColor.rgb, plate = true))
 							}
@@ -2486,18 +2691,24 @@ fun CanvasViewportComposable(
 							if (informationNames) for (needle in io.github.psd2live.core.RigInformationOverlay.rotationNeedles(model.rig.puppet,
 									guidePose, viewport, globalRotationIds, selectedDeformerId, hoveredDeformerId, dimUnselected)) {
 								if (needle.dimmed) continue
-								add(GuideLabel("${needle.rotation.name} [${needle.rotation.id.raw}]", needle.pivot.x.coerceAtLeast(0f) + 3f,
+								add(GuideLabel(sanitizeDeformerLabel(needle.rotation.name), needle.pivot.x.coerceAtLeast(0f) + 3f,
 									(needle.pivot.y - 10f).coerceAtLeast(16f), needle.color.rgb, plate = true))
 							}
 						}
 					}
 					for (label in labels) {
-						val layout = guideLabelMeasurer.measure(label.text, typography.body)
+						val layout = guideLabelMeasurer.measure(label.text, typography.caption)
 						val top = label.baseline - layout.firstBaseline
-						// The plate wraps the laid-out text, so a larger font or UI scale keeps it covered.
-						if (label.plate) drawRect(Color(20, 20, 24, 220), Offset(label.x - 3f, top - 1f),
-							Size(layout.size.width + 6f, layout.size.height + 2f))
-						drawText(layout, color = Color(label.argb), topLeft = Offset(label.x, top))
+						if (label.plate) {
+							val padX = 6f
+							val padY = 2f
+							val origin = Offset(label.x - padX, top - padY)
+							val extent = Size(layout.size.width + padX * 2f, layout.size.height + padY * 2f)
+							val radius = androidx.compose.ui.geometry.CornerRadius(4f, 4f)
+							drawRoundRect(colors.panelElevated.copy(alpha = 0.92f), origin, extent, radius)
+							drawRoundRect(colors.divider, origin, extent, radius, style = Stroke(1f))
+						}
+						drawText(layout, color = if (label.plate) colors.textPrimary else Color(label.argb), topLeft = Offset(label.x, top))
 					}
 				}
 				// Session tiles sit above the mesh overlays and never write into RigPreviewModel —
@@ -2654,7 +2865,10 @@ fun CanvasViewportComposable(
                 selectedLayerIds = canvasState.selectedLayerIds,
                 selectedDeformerId = canvasState.selectedDeformerId,
                 showMesh = showMesh,
+                meshWireframeScope = effectiveMeshWireframeScope,
                 showRotation = showRotation,
+                showGuides = aids.showGuides,
+                showBreadcrumb = viewOptions.showBreadcrumb,
             ) { focusRequester.requestFocus() }
             CanvasContextMenu(
                 editor = editor,
@@ -2663,6 +2877,33 @@ fun CanvasViewportComposable(
                 onDismissRequest = { showContextMenu = false },
                 onAction = { focusRequester.requestFocus() },
             )
+            val activePie = pieMenuController.active
+            if (activePie != null) {
+                val pieSlices = pieSlicesFor(activePie.kind)
+                val pieTitle = tr(if (activePie.kind == CanvasPieMenuKind.MODE_FOCUS) "pie.title.mode" else "pie.title.view")
+                CanvasPieMenuOverlay(
+                    menu = activePie,
+                    title = pieTitle,
+                    slices = pieSlices,
+                    viewportSize = viewSize,
+                    onPointerMove = { pos, deadzone ->
+                        pieMenuController.onPointerMove(pos, pieSlices.size, deadzone)
+                    },
+                    onPrimaryClick = { pos, deadzone ->
+                        val chosen = pieMenuController.onPrimaryClick(pos, pieSlices.size, deadzone)
+                        pieTriggerKey = null
+                        if (chosen != null) {
+                            pieSlices.getOrNull(chosen)?.takeIf { it.enabled }?.onSelect?.invoke()
+                        }
+                        focusRequester.requestFocus()
+                    },
+                    onDismiss = {
+                        pieMenuController.dismiss()
+                        pieTriggerKey = null
+                        focusRequester.requestFocus()
+                    },
+                )
+            }
         }
 		if (mode == CanvasMode.EDIT && referencesShown) {
 			CompositedCanvas(Modifier.fillMaxSize(), previewGpu, "$gpuKey/references", editComposited, canvasOriginState,
@@ -2935,6 +3176,7 @@ fun CanvasViewportComposable(
 				content = io.github.psd2live.ui.state.CanvasViewContent.of(canvasState, mode,
 					skeleton = mode == CanvasMode.EDIT && editor.committedSkeleton != null),
 				pins = railPins,
+				inEditMode = inEditMode,
 				skinWeights = editor.showSkeletonWeights,
 				onSkinWeightsChange = { editor.showSkeletonWeights = it },
 				aids = if (mode != CanvasMode.EDIT) null else CanvasAidsRail(
@@ -3765,3 +4007,57 @@ private fun combineLiveVersions(a: Long, b: Long, c: Long, d: Long): Long =
 
 private fun combineLiveVersions(a: Long, b: Long, c: Long, d: Long, e: Long): Long =
 	(((a * 31L + b) * 31L + c) * 31L + d) * 31L + e
+
+private val MODIFIER_ID_SUFFIX_REGEX = Regex("\\s*\\[modifier:[^\\]]*]\\s*")
+
+private fun sanitizeDeformerLabel(name: String, maxChars: Int = 24): String {
+	val cleaned = MODIFIER_ID_SUFFIX_REGEX.replace(name, " ").trim().ifEmpty { name.trim() }
+	return if (cleaned.length <= maxChars) cleaned else cleaned.take((maxChars - 1).coerceAtLeast(1)).trimEnd() + "…"
+}
+
+/**
+ * Controls whether ArtMesh wireframe triangles and mesh vertices render on the edit canvas:
+ * - Rest Mesh [EditHierarchyMode.EDIT] ALWAYS shows the mesh wireframe automatically even when
+ *   [showMesh] is false or [scope] is [MeshWireframeScope.OFF].
+ * - Outside [EditHierarchyMode.EDIT], requires [showMesh] and [scope] != [MeshWireframeScope.OFF]:
+ *   - [MeshWireframeScope.ELEMENT_AND_EDIT] (default): hidden in Object Focus and SELECT, shown in Element Focus and SIMULATE.
+ *   - [MeshWireframeScope.ALWAYS]: shown in Object Focus and SELECT as well as Element Focus and SIMULATE.
+ */
+internal fun shouldRenderMeshWireframe(
+	hierarchyMode: EditHierarchyMode,
+	focusLevel: CanvasFocusLevel,
+	showMesh: Boolean,
+	scope: MeshWireframeScope = MeshWireframeScope.ELEMENT_AND_EDIT,
+): Boolean {
+	if (hierarchyMode == EditHierarchyMode.EDIT) return true
+	if (!showMesh || scope == MeshWireframeScope.OFF) return false
+	return when (hierarchyMode) {
+		EditHierarchyMode.SIMULATE -> true
+		EditHierarchyMode.DEFORM -> when (scope) {
+			MeshWireframeScope.ALWAYS -> true
+			MeshWireframeScope.ELEMENT_AND_EDIT -> focusLevel == CanvasFocusLevel.ELEMENT
+			MeshWireframeScope.OFF -> false
+		}
+		EditHierarchyMode.SELECT -> scope == MeshWireframeScope.ALWAYS
+		else -> false
+	}
+}
+
+/**
+ * Resolves the complete set of selected layer IDs for highlight/solo/dim/bounds feedback so
+ * multi-selection always highlights EVERY selected object instead of only the primary [selectedLayerId].
+ */
+internal fun effectiveSelectedLayerIds(
+	allowSelectionChrome: Boolean,
+	mode: CanvasMode,
+	editorObjectMode: Boolean,
+	editorObjects: Set<String>,
+	selectedLayerId: String?,
+	selectedLayerIds: Set<String>,
+): Set<String> {
+	if (!allowSelectionChrome) return emptySet()
+	if (mode == CanvasMode.EDIT && editorObjectMode && editorObjects.isNotEmpty()) return editorObjects
+	if (selectedLayerIds.isNotEmpty()) return selectedLayerIds
+	if (selectedLayerId != null) return setOf(selectedLayerId)
+	return emptySet()
+}

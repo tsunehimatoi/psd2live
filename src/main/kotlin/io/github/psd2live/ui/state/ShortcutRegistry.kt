@@ -101,6 +101,8 @@ enum class ShortcutAction(
     TEMPORARY_SELECT(ShortcutCategory.CANVAS_TOOLS, "shortcut.temporarySelect", ShortcutKind.HOLD),
     QUICK_PREVIEW(ShortcutCategory.CANVAS_TOOLS, "shortcut.quickPreview"),
     TOGGLE_OBJECT_MODE(ShortcutCategory.CANVAS_TOOLS, "shortcut.toggleObjectMode"),
+    PIE_MODE_MENU(ShortcutCategory.CANVAS_TOOLS, "shortcut.pieModeMenu"),
+    PIE_VIEW_MENU(ShortcutCategory.CANVAS_TOOLS, "shortcut.pieViewMenu"),
 
     MODE_SELECT(ShortcutCategory.CANVAS_TOOLS, "editor.mode.select"),
     MODE_DEFORM(ShortcutCategory.CANVAS_TOOLS, "editor.mode.deform"),
@@ -305,8 +307,8 @@ private val PS_DEFAULTS: Map<ShortcutAction, List<KeyBinding>> = mapOf(
     ShortcutAction.OPEN_HISTORY_TAB to keys("Ctrl+H", "Ctrl+Shift+H"),
     ShortcutAction.DUPLICATE_TAB to keys("Ctrl+Shift+D"),
     ShortcutAction.CLOSE_TAB to keys("Ctrl+W", "Ctrl+Shift+W"),
-    ShortcutAction.NEXT_TAB to keys("Ctrl+Tab"),
-    ShortcutAction.PREV_TAB to keys("Ctrl+Shift+Tab"),
+    ShortcutAction.NEXT_TAB to keys("Ctrl+PageDown"),
+    ShortcutAction.PREV_TAB to keys("Ctrl+PageUp"),
     ShortcutAction.JUMP_TAB_1 to keys("Ctrl+1", "Ctrl+NumPad1"),
     ShortcutAction.JUMP_TAB_2 to keys("Ctrl+2", "Ctrl+NumPad2"),
     ShortcutAction.JUMP_TAB_3 to keys("Ctrl+3", "Ctrl+NumPad3"),
@@ -327,6 +329,8 @@ private val PS_DEFAULTS: Map<ShortcutAction, List<KeyBinding>> = mapOf(
     ShortcutAction.TEMPORARY_SELECT to keys("Z"),
     ShortcutAction.QUICK_PREVIEW to keys("`"),
     ShortcutAction.TOGGLE_OBJECT_MODE to keys("Tab"),
+    ShortcutAction.PIE_MODE_MENU to keys("Ctrl+Tab"),
+    ShortcutAction.PIE_VIEW_MENU to keys("Shift+Z"),
 
     ShortcutAction.MODE_SELECT to keys("Alt+1", "Alt+NumPad1"),
     ShortcutAction.MODE_DEFORM to keys("Alt+2", "Alt+NumPad2"),

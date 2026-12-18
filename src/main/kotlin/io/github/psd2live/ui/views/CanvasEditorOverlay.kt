@@ -1,7 +1,6 @@
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.document.*
-import io.github.psd2live.document.ComponentPalette
 
 import io.github.psd2live.core.RigCanvasSupport
 
@@ -13,6 +12,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.runInterruptible
 import androidx.compose.foundation.layout.*
@@ -88,6 +88,7 @@ import io.github.psd2live.core.SkeletonWeights
 import io.github.psd2live.ui.*
 import io.github.psd2live.ui.components.*
 import io.github.psd2live.ui.state.Keymap
+import io.github.psd2live.ui.state.MeshWireframeScope
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.state.ShortcutAction
 import io.github.psd2live.ui.theme.LocalToolColors
@@ -116,6 +117,7 @@ import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.edit.MeshTopology
 import io.github.psd2live.ui.theme.Motion
 import io.github.psd2live.ui.theme.handCursor
+import io.github.psd2live.ui.views.texture.canvasChrome
 import io.github.psd2live.ui.views.simulation.drawSimulationObstacles
 import io.github.psd2live.ui.views.simulation.drawSimulationCollisionPaint
 import io.github.psd2live.ui.views.simulation.drawSimulationTextureDirections
@@ -152,7 +154,10 @@ internal fun BoxScope.CanvasEditorOverlay(
     selectedLayerIds: Set<String> = emptySet(),
     selectedDeformerId: String? = null,
     showMesh: Boolean = true,
+    meshWireframeScope: MeshWireframeScope = MeshWireframeScope.ELEMENT_AND_EDIT,
     showRotation: Boolean = true,
+    showGuides: Boolean = false,
+    showBreadcrumb: Boolean = false,
     focus: () -> Unit
 ) {
     val colors = LocalToolColors.current
@@ -202,8 +207,9 @@ internal fun BoxScope.CanvasEditorOverlay(
         // Simulate holds several meshes like Edit does, and always shows the painted group on them: the
         // weights are what the mode is about, so they do not wait for the mesh toggle.
         val simulating = editor.hierarchyMode == EditHierarchyMode.SIMULATE
-        val meshTargets = (if (editing || simulating) editor.editMeshTargets() else emptyList()).ifEmpty { listOfNotNull(primaryMesh) }
-        if ((showMesh || simulating) && (editor.hierarchyMode == EditHierarchyMode.DEFORM || editing || simulating) && meshTargets.isNotEmpty()) {
+        val meshTargets = (if (editing || simulating || editor.inElementFocus) editor.editMeshTargets() else emptyList()).ifEmpty { listOfNotNull(primaryMesh) }
+        val allowMeshWireframe = shouldRenderMeshWireframe(editor.hierarchyMode, editor.focusLevel, showMesh, meshWireframeScope)
+        if ((allowMeshWireframe || simulating) && meshTargets.isNotEmpty()) {
             val screens = meshTargets.associate { it.id to editor.screen(it.geometry.points, it, viewport) }
             val selection = editor.selection
             val gluePair = if (editor.tool == CanvasTool.GLUE) editor.glueMeshPair() else null
@@ -340,7 +346,7 @@ internal fun BoxScope.CanvasEditorOverlay(
 
             // 1c. Edges. Every edited mesh is drawn alike, each in its own colour when there are several.
             for (t in meshTargets) {
-                if (simulating && !showMesh) continue
+                if (simulating && !allowMeshWireframe) continue
                 val pts = screens.getValue(t.id)
                 val meshColor = meshColors[t.id] ?: MeshLook.Structure
                 val primary = t.id == primaryMesh?.id
@@ -387,7 +393,7 @@ internal fun BoxScope.CanvasEditorOverlay(
                     val weights = groupWeights[t.id]
                     val weightReachHere = weightReach[t.id]
                     pts.forEachIndexed { i, p ->
-                        if (showMesh) {
+                        if (allowMeshWireframe) {
                             drawCircle(MeshLook.Halo, MeshLook.POINT + MeshLook.HALO_RIM, p)
                             drawCircle(weightHeatColor(weights?.getOrNull(i) ?: 0f), MeshLook.POINT, p)
                         }
@@ -399,7 +405,12 @@ internal fun BoxScope.CanvasEditorOverlay(
                     val vertex = io.github.psd2live.core.MeshVertex(t.id, i)
                     if (editing && welds.isWelded(vertex) && welds.members(vertex).any { it.mesh in screens }) return@forEachIndexed
                     val isHovered = vertex == hovered || (primary && hovered == null && i == editor.hoveredVertex)
-                    drawMeshHandle(p, meshColor, colors.accent, selected = i in selected || i in stroked, hovered = isHovered)
+                    val isSelected = i in selected || i in stroked
+                    if (editor.inElementFocus || editing) {
+                        drawElementVertexHandle(p, meshColor, colors.accent, selected = isSelected, hovered = isHovered)
+                    } else {
+                        drawMeshHandle(p, meshColor, colors.accent, selected = isSelected, hovered = isHovered)
+                    }
                     reach?.getOrNull(i)?.let { w -> drawReachRing(p, editor.reachShown(w), MeshLook.Reach) }
                     if (i !in selected) softReach[t.id]?.getOrNull(i)?.let { w -> drawReachRing(p, w, MeshLook.Reach) }
                     selectReach?.let { (center, r) -> if ((p - center).getDistance() <= r) drawReachRing(p, 1f, colors.accent) }
@@ -464,19 +475,39 @@ internal fun BoxScope.CanvasEditorOverlay(
         // Rotation interactive guide uses the same showRotation toggle as the global channel.
         if ((editor.hierarchyMode == EditHierarchyMode.DEFORM || editor.hierarchyMode == EditHierarchyMode.EDIT) && target != null && (target.kind == "warp" || target.kind == "rotation")) {
             val pts = editor.screen(target.geometry.points, target, viewport)
-            // The warp's lattice in the mesh's look, its control points square: alone at level 1, under the curves with both on.
+            // The warp's lattice: refined solid outer border + subtle low-alpha inner grid, with crisp small square handles.
             fun drawLattice() {
                 val columns = target.geometry.columns!! + 1
-                val wires = ArrayList<Offset>()
-                pts.indices.forEach { i ->
-                    if (i % columns < columns - 1) { wires += pts[i]; wires += pts[i + 1] }
-                    if (i + columns < pts.size) { wires += pts[i]; wires += pts[i + columns] }
+                val rows = if (columns > 0) pts.size / columns else 0
+                if (columns >= 2 && rows >= 2) {
+                    val innerPath = Path()
+                    for (r in 1 until rows - 1) {
+                        for (c in 0 until columns - 1) {
+                            val a = pts[r * columns + c]
+                            val b = pts[r * columns + c + 1]
+                            innerPath.moveTo(a.x, a.y); innerPath.lineTo(b.x, b.y)
+                        }
+                    }
+                    for (c in 1 until columns - 1) {
+                        for (r in 0 until rows - 1) {
+                            val a = pts[r * columns + c]
+                            val b = pts[(r + 1) * columns + c]
+                            innerPath.moveTo(a.x, a.y); innerPath.lineTo(b.x, b.y)
+                        }
+                    }
+                    drawPath(innerPath, colors.accent.copy(alpha = 0.34f), style = Stroke(0.75f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                    val outerPath = buildWarpPerimeterPath(pts, columns, rows)
+                    drawSmoothContourPath(outerPath, colors.accent.copy(alpha = 0.90f), strokeWidth = 1.2f, haloAlpha = 0.26f)
                 }
-                drawMeshWires(wires, MeshLook.Structure)
                 val reach = editor.activeBrushWeights ?: editor.brushHoverReach(viewport)[target.id]
                 pts.forEachIndexed { i, p ->
-                    drawMeshHandle(p, MeshLook.Structure, colors.accent, selected = i in editor.vertices,
-                        hovered = i == editor.hoveredVertex, shape = HandleShape.SQUARE)
+                    if (editor.inElementFocus || editing) {
+                        drawElementVertexHandle(p, MeshLook.Structure, colors.accent, selected = i in editor.vertices,
+                            hovered = i == editor.hoveredVertex, shape = HandleShape.SQUARE)
+                    } else {
+                        drawMeshHandle(p, MeshLook.Structure, colors.accent, selected = i in editor.vertices,
+                            hovered = i == editor.hoveredVertex, shape = HandleShape.SQUARE)
+                    }
                     reach?.getOrNull(i)?.let { w -> drawReachRing(p, editor.reachShown(w), MeshLook.Reach) }
                     if (i !in editor.vertices) editor.softSelectionReach(viewport)[target.id]?.getOrNull(i)?.let { w -> drawReachRing(p, w, MeshLook.Reach) }
                 }
@@ -488,7 +519,7 @@ internal fun BoxScope.CanvasEditorOverlay(
                         pivot = guide[0],
                         tip = guide[1],
                         color = colors.accent,
-                        tipColor = Color(0xFF7BBB99),
+                        tipColor = colors.success,
                         hoveredTip = editor.hoveredVertex == 1 || (editor.inGesture && editor.vertices == setOf(1)),
                         hoveredPivot = editor.hoveredVertex == 0 || (editor.inGesture && editor.vertices.contains(0)),
                         isAltHeld = editor.altHeld,
@@ -503,23 +534,29 @@ internal fun BoxScope.CanvasEditorOverlay(
                         // The lattice the curves bend, its points picked and moved as at level 1.
                         drawLattice()
                     } else {
-                        // The lattice the curves bend, faint and neutral: it is there for reference and takes no edits.
+                        // Subtle solid inner reference lattice: readable without cluttering the Bezier frame.
                         val columns = target.geometry.columns!! + 1
-                        val lattice = colors.textMuted.copy(alpha = 0.28f)
-                        pts.indices.flatMap { i ->
-                            listOfNotNull(
-                                if (i % columns < columns - 1) i to i + 1 else null,
-                                if (i + columns < pts.size) i to i + columns else null
-                            )
-                        }.forEach { (a, b) -> drawLine(lattice, pts[a], pts[b], 0.8f) }
+                        val lattice = colors.accent.copy(alpha = 0.28f)
+                        val innerPath = Path()
+                        pts.indices.forEach { i ->
+                            if (i % columns < columns - 1) {
+                                innerPath.moveTo(pts[i].x, pts[i].y); innerPath.lineTo(pts[i + 1].x, pts[i + 1].y)
+                            }
+                            if (i + columns < pts.size) {
+                                innerPath.moveTo(pts[i].x, pts[i].y); innerPath.lineTo(pts[i + columns].x, pts[i + columns].y)
+                            }
+                        }
+                        drawPath(innerPath, lattice, style = Stroke(0.75f, cap = StrokeCap.Round, join = StrokeJoin.Round))
                     }
 
                     fun screenOf(x: Float, y: Float) = editor.screen(floatArrayOf(x, y), target, viewport)[0]
-                    // Each curve over a dark halo, so it reads on light and dark art alike.
+                    val bezierCurveColor = colors.accent.copy(alpha = 0.88f)
+                    val bezierStemColor = colors.textMuted
+                    // Smooth anti-aliased Bezier curves over a subtle dark halo.
                     fun curve(p0: Offset, c0: Offset, c1: Offset, p1: Offset) {
                         val path = Path().apply { moveTo(p0.x, p0.y); cubicTo(c0.x, c0.y, c1.x, c1.y, p1.x, p1.y) }
-                        drawPath(path, Color.Black.copy(alpha = 0.45f), style = Stroke(3.6f))
-                        drawPath(path, BezierCurveColor, style = Stroke(1.6f))
+                        drawPath(path, MeshLook.Halo.copy(alpha = 0.26f), style = Stroke(2.2f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                        drawPath(path, bezierCurveColor, style = Stroke(1.25f, cap = StrokeCap.Round, join = StrokeJoin.Round))
                     }
                     for (r in 0..bState.bezierRows) {
                         for (c in 0 until bState.bezierCols) {
@@ -544,26 +581,48 @@ internal fun BoxScope.CanvasEditorOverlay(
                         }
                     }
 
-                    // Tangent handles: amber stems ending in small hollow rings, lit when hovered or held.
-                    bState.handles.forEach { (key, handle) ->
-                        val anchor = bState.anchors[key.first to key.second] ?: return@forEach
-                        val ap = screenOf(anchor.x, anchor.y)
-                        val hp = screenOf(handle.x, handle.y)
-                        val lit = editor.hoveredBezierHandle == key || editor.activeBezierHandle == key
-                        drawLine(BezierHandleColor.copy(alpha = if (lit) 1f else 0.7f), ap, hp, 1.1f)
-                        drawCircle(Color.Black.copy(alpha = 0.55f), if (lit) 6f else 4.6f, hp)
-                        if (lit) drawCircle(BezierHandleColor, 4.4f, hp)
-                        else drawCircle(BezierHandleColor, 3f, hp, style = Stroke(1.4f))
+                    // Show Bezier tangent handles ONLY for the currently active or hovered anchor so the Warp
+                    // border stays clean and uncluttered (Figma / Blender / Spine style).
+                    val focusedAnchor = editor.activeBezierAnchor
+                        ?: editor.activeBezierHandle?.let { it.first to it.second }
+                        ?: editor.hoveredBezierAnchor
+                        ?: editor.hoveredBezierHandle?.let { it.first to it.second }
+                    if (focusedAnchor != null) {
+                        bState.handles.forEach { (key, handle) ->
+                            if (key.first != focusedAnchor.first || key.second != focusedAnchor.second) return@forEach
+                            val anchor = bState.anchors[focusedAnchor] ?: return@forEach
+                            val ap = screenOf(anchor.x, anchor.y)
+                            val hp = screenOf(handle.x, handle.y)
+                            val lit = editor.hoveredBezierHandle == key || editor.activeBezierHandle == key
+                            drawLine(
+                                color = if (lit) colors.accent.copy(alpha = 0.90f) else bezierStemColor.copy(alpha = 0.65f),
+                                start = ap,
+                                end = hp,
+                                strokeWidth = 1.0f,
+                                cap = StrokeCap.Round,
+                            )
+                            val r = if (lit) 4.0f else 3.4f
+                            val diamond = Path().apply {
+                                moveTo(hp.x, hp.y - r)
+                                lineTo(hp.x + r, hp.y)
+                                lineTo(hp.x, hp.y + r)
+                                lineTo(hp.x - r, hp.y)
+                                close()
+                            }
+                            drawPath(diamond, MeshLook.Halo.copy(alpha = 0.35f), style = Stroke(2.0f, join = StrokeJoin.Round))
+                            drawPath(diamond, if (lit) colors.accent else colors.panelElevated)
+                            drawPath(diamond, if (lit) colors.textPrimary else colors.accent, style = Stroke(1.05f, join = StrokeJoin.Round))
+                        }
                     }
 
-                    // Anchors: white with the curve's colour round them, larger when hovered or held.
+                    // Anchors: crisp minimal 4.2-5dp circles with subtle 1.1dp stroke.
                     bState.anchors.forEach { (key, anchor) ->
                         val ap = screenOf(anchor.x, anchor.y)
                         val lit = editor.hoveredBezierAnchor == key || editor.activeBezierAnchor == key
-                        val r = if (lit) 5.6f else 4.2f
-                        drawCircle(Color.Black.copy(alpha = 0.55f), r + 1.8f, ap)
-                        drawCircle(if (lit) BezierCurveColor else Color.White, r, ap)
-                        drawCircle(if (lit) Color.White else BezierCurveColor, r, ap, style = Stroke(1.5f))
+                        val r = if (lit) 5.0f else 4.2f
+                        drawCircle(MeshLook.Halo.copy(alpha = 0.32f), r + 0.9f, ap)
+                        drawCircle(if (lit) colors.accent else colors.panelElevated, r, ap)
+                        drawCircle(if (lit) colors.textPrimary else colors.accent, r, ap, style = Stroke(1.1f))
                     }
                 }
             } else {
@@ -584,11 +643,28 @@ internal fun BoxScope.CanvasEditorOverlay(
             pts.forEach { p -> drawMeshHandle(p, MeshLook.Structure, colors.accent, selected = false, hovered = false, shape = HandleShape.SQUARE) }
         }
 
-        // 3. Transform box (shared by TRANSFORM tool and points)
+        // 3. Transform box: solid primary box in Object Focus; sleek thinner solid local box when >=2 vertices selected in Element Focus / Edit.
         if (editor.drawsTransformBox) {
             editor.transformFrame(viewport)?.let { frame ->
-                drawTransformBox(frame, editor.hoveredHandle, colors, axis = editor.axis.takeIf { editor.inGesture }, pointer = editor.cursor,
-                    active = editor.inGesture)
+                val localVertexBox = editor.inElementFocus || editor.hierarchyMode == EditHierarchyMode.EDIT
+                if (localVertexBox) {
+                    val b = frame.bounds
+                    rotate(frame.angleDeg, frame.pivot) {
+                        val tl = Offset(b.minX, b.minY)
+                        val sz = Size(b.width, b.height)
+                        drawRect(MeshLook.Halo.copy(alpha = 0.24f), tl, sz, style = Stroke(2.0f, join = StrokeJoin.Round))
+                        drawRect(colors.accent.copy(alpha = 0.72f), tl, sz, style = Stroke(1.1f, join = StrokeJoin.Round))
+                    }
+                }
+                drawTransformBox(
+                    frame,
+                    editor.hoveredHandle,
+                    colors,
+                    axis = editor.axis.takeIf { editor.inGesture },
+                    pointer = editor.cursor,
+                    outline = !localVertexBox,
+                    active = editor.inGesture,
+                )
                 // The drag's numbers beside the pointer, in the brush readout's pill.
                 val readout = editor.transformReadout(viewport)
                 val cur = editor.cursor
@@ -604,104 +680,160 @@ internal fun BoxScope.CanvasEditorOverlay(
             }
         }
 
-        // 3b. Rig mode selection outline when TransformBox is not framing the selection (e.g. lone Rotation arrow).
-        if (editor.isRigMode && editor.tool == CanvasTool.SELECT && !editor.drawsTransformBox) {
-            editor.objects.forEach { layerId ->
-                val item = editor.target(editor.model, layerId, null) ?: return@forEach
-                // Rotation is an arrow, not a mesh AABB — a box around the two axis points stretches
-                // as the arm turns and reads as a broken length.
+        // 3a. Object Focus & SELECT mode: smooth, crisp selection silhouette for EVERY selected object
+        // (both single-select and multi-select, with primary slightly more prominent than secondary items).
+        val selectedObjIds = effectiveSelectedLayerIds(
+            allowSelectionChrome = true,
+            mode = io.github.psd2live.ui.state.CanvasMode.EDIT,
+            editorObjectMode = editor.objectMode,
+            editorObjects = editor.objects,
+            selectedLayerId = selectedLayerId,
+            selectedLayerIds = selectedLayerIds,
+        )
+        if ((editor.inObjectFocus || editor.hierarchyMode == EditHierarchyMode.SELECT) && selectedObjIds.isNotEmpty()) {
+            val orderedSelection = selectedObjIds.sortedBy { id -> if (id == selectedLayerId) 1 else 0 }
+            for (layerId in orderedSelection) {
+                val item = editor.target(editor.model, layerId, null) ?: continue
+                val isPrimary = layerId == selectedLayerId || (selectedLayerId == null && selectedObjIds.size == 1)
                 if (item.kind == "rotation") {
-                    val guide = editor.rotationGuideScreen(item, viewport)
-                    if (guide.size >= 2) {
-                        val awt = ComponentPalette.strong(layerId)
-                        drawRotationArrow(
-                            pivot = guide[0],
-                            tip = guide[1],
-                            color = Color(awt.red, awt.green, awt.blue),
-                            tipColor = Color(0xFF7BBB99),
-                        )
+                    if (!editor.drawsTransformBox) {
+                        val guide = editor.rotationGuideScreen(item, viewport)
+                        if (guide.size >= 2) {
+                            drawRotationArrow(
+                                pivot = guide[0],
+                                tip = guide[1],
+                                color = if (isPrimary) colors.accent else colors.accent.copy(alpha = 0.60f),
+                                tipColor = colors.success,
+                            )
+                        }
                     }
-                    return@forEach
+                    continue
                 }
                 val points = editor.screen(item.geometry.points, item, viewport)
-                if (item.kind == "mesh") {
-                    val awt = ComponentPalette.strong(layerId)
-                    val color = Color(awt.red, awt.green, awt.blue)
-                    val boundary = cachedMeshBoundary(item.indices)
-                    val shortTris = boundary.shortTriangles
-                    if (shortTris != null && shortTris.isNotEmpty() && boundary.maxVertexIndex < points.size) {
-                        val positions = FloatArray(points.size * 2)
-                        for (i in points.indices) {
-                            val p = points[i]
-                            positions[i * 2] = p.x
-                            positions[i * 2 + 1] = p.y
-                        }
-                        drawIntoCanvas { canvas ->
-                            val fill = SkiaPaint().apply {
-                                isAntiAlias = true
-                                this.color = color.copy(alpha = 0.08f).toArgb()
-                            }
-                            try {
-                                canvas.skiaCanvas.drawVertices(
-                                    SkiaVertexMode.TRIANGLES,
-                                    positions,
-                                    null,
-                                    null,
-                                    shortTris,
-                                    SkiaBlendMode.SRC_OVER,
-                                    fill,
-                                )
-                            } finally {
-                                fill.close()
-                            }
-                        }
-                    } else if (item.indices.size >= 3) {
-                        val area = Path()
-                        var offset = 0
-                        while (offset + 2 < item.indices.size) {
-                            val i0 = item.indices[offset]
-                            val i1 = item.indices[offset + 1]
-                            val i2 = item.indices[offset + 2]
-                            if (i0 in points.indices && i1 in points.indices && i2 in points.indices) {
-                                area.moveTo(points[i0].x, points[i0].y)
-                                area.lineTo(points[i1].x, points[i1].y)
-                                area.lineTo(points[i2].x, points[i2].y)
-                                area.close()
-                            }
-                            offset += 3
-                        }
-                        drawPath(area, color.copy(alpha = 0.08f))
+                if (points.isEmpty()) continue
+                val strokeTone = if (isPrimary) colors.accent else colors.accent.copy(alpha = 0.60f)
+                val fillTone = if (isPrimary) colors.accent.copy(alpha = 0.05f) else colors.accent.copy(alpha = 0.03f)
+                val strokeW = if (isPrimary) 1.5f else 1.25f
+                val haloA = if (isPrimary) 0.26f else 0.18f
+                val glowA = if (isPrimary) 0.18f else 0.10f
+                when (item.kind) {
+                    "mesh" -> {
+                        val contour = buildMeshBoundaryPath(item.indices, points)
+                        contour.fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd
+                        drawPath(contour, fillTone)
+                        drawSmoothContourPath(contour, strokeTone, strokeWidth = strokeW, haloAlpha = haloA, glowAlpha = glowA)
                     }
-                    val edgePairs = boundary.boundaryVertexPairs
-                    if (edgePairs.isNotEmpty()) {
-                        val linePoints = ArrayList<Offset>(edgePairs.size)
-                        var idx = 0
-                        while (idx + 1 < edgePairs.size) {
-                            val a = edgePairs[idx]
-                            val b = edgePairs[idx + 1]
-                            if (a in points.indices && b in points.indices) {
-                                linePoints.add(points[a])
-                                linePoints.add(points[b])
-                            }
-                            idx += 2
-                        }
-                        if (linePoints.isNotEmpty()) {
-                            drawPoints(linePoints, PointMode.Lines, color, strokeWidth = 1.6f)
+                    "warp" -> {
+                        val cols = (item.geometry.columns ?: 1) + 1
+                        val rows = if (cols > 0) points.size / cols else 0
+                        if (cols >= 2 && rows >= 2) {
+                            val contour = buildWarpPerimeterPath(points, cols, rows)
+                            drawPath(contour, fillTone)
+                            drawSmoothContourPath(contour, strokeTone, strokeWidth = strokeW, haloAlpha = haloA, glowAlpha = glowA)
                         }
                     }
-                    return@forEach
-                }
-                if (points.isNotEmpty()) {
-                    val left = points.minOf { it.x }; val top = points.minOf { it.y }
-                    val origin = Offset(left, top)
-                    val extent = Size(points.maxOf { it.x } - left, points.maxOf { it.y } - top)
-                    val awt = ComponentPalette.strong(layerId)
-                    val color = Color(awt.red, awt.green, awt.blue)
-                    drawRect(color.copy(alpha = 0.08f), origin, extent)
-                    drawRect(color, origin, extent, style = Stroke(1.6f))
+                    else -> {
+                        val left = points.minOf { it.x }; val top = points.minOf { it.y }
+                        val right = points.maxOf { it.x }; val bottom = points.maxOf { it.y }
+                        val rectPath = Path().apply {
+                            moveTo(left, top); lineTo(right, top); lineTo(right, bottom); lineTo(left, bottom); close()
+                        }
+                        drawPath(rectPath, fillTone)
+                        drawSmoothContourPath(rectPath, strokeTone, strokeWidth = strokeW, haloAlpha = haloA, glowAlpha = glowA)
+                    }
                 }
             }
         }
+
+        // 3a'. Object Focus hover preview & live Pick Menu candidate outline (clean solid smooth contours, never dashed).
+        if (editor.inObjectFocus && !editor.inGesture) {
+            val previewPick = editor.pickMenuHovered ?: editor.hoveredPick
+            if (previewPick != null) {
+                val fromMenu = editor.pickMenuHovered != null
+                val alreadySelected = !fromMenu && previewPick.layerId != null && previewPick.layerId in selectedObjIds
+                val previewTarget = if (alreadySelected) null else editor.target(editor.model, previewPick.layerId, previewPick.deformerId)
+                if (previewTarget != null) {
+                    val pts = editor.screen(previewTarget.geometry.points, previewTarget, viewport)
+                    val tone = if (fromMenu) colors.accent.copy(alpha = 0.90f) else colors.accent.copy(alpha = 0.72f)
+                    val hoverFill = if (fromMenu) colors.accent.copy(alpha = 0.05f) else Color.Transparent
+                    val strokeW = if (fromMenu) 1.5f else 1.25f
+                    when (previewTarget.kind) {
+                        "mesh" -> {
+                            val contour = buildMeshBoundaryPath(previewTarget.indices, pts)
+                            if (fromMenu) {
+                                contour.fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd
+                                drawPath(contour, hoverFill)
+                            }
+                            drawSmoothContourPath(contour, tone, strokeWidth = strokeW, haloAlpha = 0.24f, glowAlpha = if (fromMenu) 0.16f else 0f)
+                        }
+                        "warp" -> {
+                            val cols = (previewTarget.geometry.columns ?: 1) + 1
+                            val rows = if (cols > 0) pts.size / cols else 0
+                            if (cols >= 2 && rows >= 2) {
+                                val contour = buildWarpPerimeterPath(pts, cols, rows)
+                                if (fromMenu) drawPath(contour, hoverFill)
+                                drawSmoothContourPath(contour, tone, strokeWidth = strokeW, haloAlpha = 0.24f, glowAlpha = if (fromMenu) 0.16f else 0f)
+                            }
+                        }
+                        "rotation" -> {
+                            val guide = editor.rotationGuideScreen(previewTarget, viewport)
+                            if (guide.size >= 2) {
+                                val linePath = Path().apply { moveTo(guide[0].x, guide[0].y); lineTo(guide[1].x, guide[1].y) }
+                                drawSmoothContourPath(linePath, tone, strokeWidth = strokeW, haloAlpha = 0.24f)
+                            }
+                        }
+                    }
+                }
+                val cur = editor.cursor
+                val hoverInfo = if (!fromMenu && editor.pickMenu == null) editor.hoveredObjectInfo() else null
+                if (cur != null && hoverInfo != null) {
+                    val (objName, objKind) = hoverInfo
+                    val kindLabel = when (objKind) {
+                        PickCandidateKind.MESH -> tr("editor.pickKind.mesh")
+                        PickCandidateKind.WARP -> tr("editor.pickKind.warp")
+                        PickCandidateKind.ROTATION -> tr("editor.pickKind.rotation")
+                    }
+                    val label = "$objName · $kindLabel"
+                    val layout = textMeasurer.measure(
+                        label,
+                        TextStyle(color = colors.textPrimary, fontSize = 10.5.sp),
+                    )
+                    val padX = 7f
+                    val padY = 3f
+                    val extent = Size(layout.size.width + padX * 2f, layout.size.height + padY * 2f)
+                    val ox = (cur.x + 14f).coerceIn(8f, (size.width - extent.width - 8f).coerceAtLeast(8f))
+                    val oy = (cur.y - extent.height - 10f).coerceIn(8f, (size.height - extent.height - 8f).coerceAtLeast(8f))
+                    val origin = Offset(ox, oy)
+                    drawRoundRect(Color.Black.copy(alpha = 0.25f), origin + Offset(0f, 1f), extent, CornerRadius(4f))
+                    drawRoundRect(colors.panelElevated.copy(alpha = 0.92f), origin, extent, CornerRadius(4f))
+                    drawRoundRect(colors.divider, origin, extent, CornerRadius(4f), style = Stroke(1f))
+                    drawText(layout, topLeft = Offset(origin.x + padX, origin.y + padY))
+                }
+            }
+        }
+
+        // 3a''. In-edit ArtMesh hover preview (Element Focus & EDIT): smooth solid contour of another ArtMesh
+        //       so the user sees it is directly interactive (click to switch, Shift+click to add) without leaving edit mode.
+        if ((editor.inElementFocus || editor.hierarchyMode == EditHierarchyMode.EDIT) && !editor.inGesture) {
+            val hoverLayerId = editor.hoveredPick?.layerId
+            if (hoverLayerId != null && hoverLayerId !in editor.activeEditMeshLayerIds()) {
+                val previewTarget = editor.target(editor.model, hoverLayerId, null)?.takeIf { it.kind == "mesh" }
+                if (previewTarget != null) {
+                    val pts = editor.screen(previewTarget.geometry.points, previewTarget, viewport)
+                    if (pts.isNotEmpty() && previewTarget.indices.isNotEmpty()) {
+                        val contour = buildMeshBoundaryPath(previewTarget.indices, pts)
+                        drawSmoothContourPath(
+                            contour,
+                            colors.accent.copy(alpha = 0.72f),
+                            strokeWidth = 1.25f,
+                            haloAlpha = 0.24f,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Selection silhouettes in Object Focus / SELECT are rendered in 3a above for all selected objects.
 
         // Where Create glue would weld: each mark is one point both meshes will share.
         if (editor.tool == CanvasTool.GLUE) {
@@ -749,24 +881,17 @@ internal fun BoxScope.CanvasEditorOverlay(
                                 val x = r.left + r.width * (col.toFloat() / cols)
                                 drawLine(colors.accent.copy(alpha = 0.55f), Offset(x, r.top), Offset(x, r.bottom), 1.2f)
                             }
-                            // Bezier edit subdivision (dashed) when it differs from conversion
+                            // Bezier edit subdivision (fine low-alpha solid lines) when it differs from conversion
                             val bRows = place.bezierRows.coerceAtLeast(1)
                             val bCols = place.bezierCols.coerceAtLeast(1)
                             if (bRows != rows || bCols != cols) {
-                                val dash = PathEffect.dashPathEffect(floatArrayOf(4f, 4f), 0f)
                                 for (row in 1 until bRows) {
                                     val y = r.top + r.height * (row.toFloat() / bRows)
-                                    drawLine(
-                                        colors.accent.copy(alpha = 0.28f), Offset(r.left, y), Offset(r.right, y), 1f,
-                                        pathEffect = dash,
-                                    )
+                                    drawLine(colors.accent.copy(alpha = 0.26f), Offset(r.left, y), Offset(r.right, y), 0.75f, cap = StrokeCap.Round)
                                 }
                                 for (col in 1 until bCols) {
                                     val x = r.left + r.width * (col.toFloat() / bCols)
-                                    drawLine(
-                                        colors.accent.copy(alpha = 0.28f), Offset(x, r.top), Offset(x, r.bottom), 1f,
-                                        pathEffect = dash,
-                                    )
+                                    drawLine(colors.accent.copy(alpha = 0.26f), Offset(x, r.top), Offset(x, r.bottom), 0.75f, cap = StrokeCap.Round)
                                 }
                             }
                         }
@@ -778,7 +903,7 @@ internal fun BoxScope.CanvasEditorOverlay(
                 }
                 CreatePlacementKind.ROTATION -> {
                     editor.placementPivotScreen(viewport)?.let { (pivot, tip) ->
-                        drawRotationArrow(pivot, tip, colors.accent, Color(0xFF7BBB99))
+                        drawRotationArrow(pivot, tip, colors.accent, colors.success)
                     }
                 }
                 else -> {}
@@ -950,8 +1075,55 @@ internal fun BoxScope.CanvasEditorOverlay(
             }
         }
 
-        // 4. BRUSH / SMOOTH / INFLATE / weight brush: Shape-aware brush outline following cursor
-        if (editor.tool in listOf(CanvasTool.BRUSH, CanvasTool.SMOOTH, CanvasTool.INFLATE, CanvasTool.WEIGHT_PAINT)) {
+        // 4. BRUSH / SMOOTH / INFLATE / weight brush: Shape-aware brush outline following cursor,
+        //    or clean solid fixed-point radial gizmo when INFLATE is in PIN mode.
+        if (editor.tool == CanvasTool.INFLATE && editor.inflateMode == InflateMode.PIN) {
+            val pinCenter = editor.inflatePinScreenCenter(viewport)
+            if (pinCenter != null) {
+                val sr = (editor.inflatePinRadius * viewport.scale).toFloat().coerceAtLeast(4f)
+                val pinTone = if (editor.inflatePinStrength < 0f) colors.warning else colors.accent
+                val ringHover = editor.hoveredInflatePinHandle == InflatePinHandle.RADIUS_RING ||
+                    editor.inflatePinDragHandle == InflatePinHandle.RADIUS_RING
+                val centerHover = editor.hoveredInflatePinHandle == InflatePinHandle.CENTER ||
+                    editor.inflatePinDragHandle == InflatePinHandle.CENTER
+                val strengthHover = editor.hoveredInflatePinHandle == InflatePinHandle.STRENGTH_HANDLE ||
+                    editor.inflatePinDragHandle == InflatePinHandle.STRENGTH_HANDLE
+
+                // Outer solid radius ring with subtle halo for contrast over any artwork.
+                drawCircle(MeshLook.Halo, sr, pinCenter, style = Stroke(if (ringHover) 3.4f else 2.6f))
+                drawCircle(pinTone.copy(alpha = if (ringHover) 0.95f else 0.78f), sr, pinCenter, style = Stroke(if (ringHover) 1.8f else 1.25f))
+
+                // Subtle inner strength magnitude ring.
+                val strengthFraction = abs(editor.inflatePinStrength).coerceIn(0f, 1f)
+                if (strengthFraction > 0.02f) {
+                    drawCircle(pinTone.copy(alpha = 0.35f), sr * strengthFraction, pinCenter, style = Stroke(1f))
+                }
+
+                // Fixed center pin point.
+                val centerR = if (centerHover) 5.5f else 4.2f
+                drawCircle(MeshLook.Halo, centerR + MeshLook.HALO_RIM, pinCenter)
+                drawCircle(pinTone, centerR, pinCenter)
+
+                // Top strength drag handle on the radius ring.
+                val strengthHandle = editor.inflatePinStrengthHandleScreen(viewport)
+                if (strengthHandle != null) {
+                    val handleR = if (strengthHover) 6f else 4.8f
+                    drawCircle(MeshLook.Halo, handleR + MeshLook.HALO_RIM, strengthHandle)
+                    drawCircle(colors.panelElevated, handleR, strengthHandle)
+                    drawCircle(pinTone, handleR, strengthHandle, style = Stroke(1.6f))
+                }
+            } else {
+                // Unplanted PIN mode preview ring at cursor.
+                editor.cursor?.let { cur ->
+                    val sr = (editor.inflatePinRadius * viewport.scale).toFloat().coerceAtLeast(4f)
+                    val tone = if (editor.shrinks) colors.warning else colors.accent
+                    drawCircle(MeshLook.Halo, sr, cur, style = Stroke(2.4f))
+                    drawCircle(tone.copy(alpha = 0.72f), sr, cur, style = Stroke(1.2f))
+                    drawCircle(MeshLook.Halo, 3.8f, cur)
+                    drawCircle(tone, 2.6f, cur)
+                }
+            }
+        } else if (editor.tool in listOf(CanvasTool.BRUSH, CanvasTool.SMOOTH, CanvasTool.INFLATE, CanvasTool.WEIGHT_PAINT)) {
             val center = editor.cursor ?: editor.activeBrushCenter
             center?.let { center ->
                 val r = (editor.radius * viewport.scale).toFloat()
@@ -1623,44 +1795,53 @@ internal fun BoxScope.CanvasEditorOverlay(
         if (editor.hierarchyMode == EditHierarchyMode.EDIT && editor.tool == CanvasTool.ARTMESH_SPLIT) editor.ensureSplitSession()
     }
 
-    // The values that tune the tool in hand, at the bottom left.
-    ToolOptionsBar(editor, focus)
+    // Inset all floating canvas bars cleanly past the top & left ruler strips whenever rulers/guides are visible
+    // so dragging guides from the rulers is 100% unobstructed.
+    val rulerInset = if (showGuides) CANVAS_RULER_WIDTH else 0.dp
+    Box(Modifier.matchParentSize().padding(start = rulerInset, top = rulerInset)) {
+        // The values that tune the tool in hand, at the bottom left.
+        ToolOptionsBar(editor, focus)
 
-    // Left Animated Hover Toolbar (edit / deform / paint tools)
-    CanvasToolBar(editor = editor, keymap = keymap, focus = focus)
+        // Left Animated Hover Toolbar (edit / deform / paint tools)
+        CanvasToolBar(editor = editor, keymap = keymap, focus = focus)
 
-    // Top Left Hierarchy / Layer Mode Toolbar
-    var modeBarWidth by remember { mutableStateOf(0) }
-    HierarchyModeBar(
-        editor = editor,
-        selectedLayerId = selectedLayerId,
-        selectedDeformerId = selectedDeformerId,
-        focus = focus,
-        onWidth = { modeBarWidth = it },
-    )
+        // Top Left Hierarchy / Layer Mode Toolbar
+        var modeBarWidth by remember { mutableStateOf(0) }
+        HierarchyModeBar(
+            editor = editor,
+            selectedLayerId = selectedLayerId,
+            selectedDeformerId = selectedDeformerId,
+            showBreadcrumb = showBreadcrumb,
+            focus = focus,
+            onWidth = { modeBarWidth = it },
+        )
 
-    // Top centre: the paint session, in the bar the atlas's edit session shows, between the mode bar and the
-    // generation bar.
-    var generationBarWidth by remember { mutableStateOf(0) }
-    PaintSessionBar(editor, modeBarWidth, generationBarWidth, focus)
-    ArtMeshSplitSessionBar(editor, modeBarWidth, generationBarWidth, focus)
-    ArtMeshSplitRegionStrip(editor, focus)
-    CanvasBreadcrumbBarOverlay(
-        editor = editor,
-        selectedLayerId = selectedLayerId,
-        selectedLayerIds = selectedLayerIds,
-        selectedDeformerId = selectedDeformerId,
-        modeBarWidth = modeBarWidth,
-        endBarWidth = generationBarWidth,
-        focus = focus,
-    )
+        // Top centre: the paint session, in the bar the atlas's edit session shows, between the mode bar and the
+        // generation bar.
+        var generationBarWidth by remember { mutableStateOf(0) }
+        PaintSessionBar(editor, modeBarWidth, generationBarWidth, focus)
+        ArtMeshSplitSessionBar(editor, modeBarWidth, generationBarWidth, focus)
+        ArtMeshSplitRegionStrip(editor, focus)
+        CanvasBreadcrumbBarOverlay(
+            editor = editor,
+            selectedLayerId = selectedLayerId,
+            selectedLayerIds = selectedLayerIds,
+            selectedDeformerId = selectedDeformerId,
+            modeBarWidth = modeBarWidth,
+            endBarWidth = generationBarWidth,
+            showBreadcrumb = showBreadcrumb,
+            focus = focus,
+        )
+        CanvasTransientFeedbackPill(editor = editor)
 
-    // Top right: what waits for generation, and the button that generates the rig; only the button where the
-    // canvas leaves little room beside the mode bar.
-    BoxWithConstraints(Modifier.matchParentSize()) {
-        val room = maxWidth - with(LocalDensity.current) { modeBarWidth.toDp() }
-        LayoutGenerationBar(viewModel, focus, compact = room < 440.dp, onWidth = { generationBarWidth = it })
+        // Top right: what waits for generation, and the button that generates the rig; only the button where the
+        // canvas leaves little room beside the mode bar.
+        BoxWithConstraints(Modifier.matchParentSize()) {
+            val room = maxWidth - with(LocalDensity.current) { modeBarWidth.toDp() }
+            LayoutGenerationBar(viewModel, focus, compact = room < 440.dp, onWidth = { generationBarWidth = it })
+        }
     }
+    CanvasPickMenuOverlay(editor = editor, focus = focus)
 }
 
 /**
@@ -2380,6 +2561,7 @@ private fun BoxScope.HierarchyModeBar(
     editor: CanvasEditor,
     selectedLayerId: String?,
     selectedDeformerId: String?,
+    showBreadcrumb: Boolean = false,
     focus: () -> Unit,
     onWidth: (Int) -> Unit = {},
 ) {
@@ -2572,7 +2754,7 @@ private fun BoxScope.HierarchyModeBar(
         val meshColors = editor.editMeshColors()
         val showMultiMeshBadge = editMeshes.size > 1 && meshColors.isNotEmpty()
         val showFallbackTargetBadge = targetLabel != null &&
-            (showMultiMeshBadge || !hasCanvasBreadcrumb(editor, selectedLayerId, selectedDeformerId))
+            (showMultiMeshBadge || !hasCanvasBreadcrumb(editor, selectedLayerId, selectedDeformerId, showBreadcrumb))
         AnimatedVisibility(
             visible = showFallbackTargetBadge,
             enter = expandHorizontally(
@@ -2851,9 +3033,9 @@ private fun DrawScope.drawRotationArrow(
     val length = delta.getDistance().coerceAtLeast(1e-3f)
     val dir = delta / length
 
-    // Dimensions: larger root at pivot, tapering to a rounded tip
-    val rootR = minOf(11f, maxOf(8.5f, length * 0.10f))
-    val tipR = minOf(4.5f, maxOf(3.2f, rootR * 0.45f))
+    // Refined DCC needle dimensions: sleek root at pivot, tapering to a clean rounded tip
+    val rootR = minOf(8.5f, maxOf(6.5f, length * 0.08f))
+    val tipR = minOf(3.5f, maxOf(2.6f, rootR * 0.42f))
     val angleDeg = Math.toDegrees(atan2(delta.y.toDouble(), delta.x.toDouble())).toFloat()
 
     // 1. Tapered needle with rounded ends at both sides (no arrow wings)
@@ -3418,12 +3600,6 @@ private fun cachedMeshBoundary(indices: IntArray): MeshBoundaryCache = synchroni
 }
 
 
-/** The Bezier level's curves and anchor rings, apart from the lattice's accent so the two never read as one. */
-private val BezierCurveColor = Color(0xFF5CC8F0)
-
-/** The Bezier level's tangent handles and their stems. */
-private val BezierHandleColor = Color(0xFFF2B84B)
-
 /**
  * What Paint mode draws over the canvas: the shape being dragged out, the tip under the pointer (ring, core and, while
  * it is retuned, its falloff), the colour-pick ring and the value Alt + right drag is moving. The canvas and the
@@ -3590,4 +3766,351 @@ internal fun DrawScope.drawPaintOverlays(editor: CanvasEditor, viewport: CanvasV
             drawText(layout, topLeft = Offset(origin.x + 6f, origin.y + 3f))
         }
     }
+}
+
+/**
+ * Element Focus & Rest Topology vertex handle:
+ * - Unselected: crisp hollow ring/square over a dark halo so artwork remains unobstructed.
+ * - Selected: solid high-contrast accent core cased in white over a dark halo.
+ * - Hovered: crisp white outer ring around the handle.
+ */
+private fun DrawScope.drawElementVertexHandle(
+    center: Offset,
+    tone: Color,
+    accent: Color,
+    selected: Boolean,
+    hovered: Boolean,
+    shape: HandleShape = HandleShape.ROUND,
+) {
+    if (hovered) {
+        drawCircle(MeshLook.Halo, MeshLook.HOVER_RING, center, style = Stroke(3.2f))
+        drawCircle(Color.White, MeshLook.HOVER_RING, center, style = Stroke(1.5f))
+    }
+    if (selected) {
+        val r = MeshLook.POINT_SELECTED
+        val outerR = r + MeshLook.CASING + MeshLook.HALO_RIM
+        val casingR = r + MeshLook.CASING
+        when (shape) {
+            HandleShape.ROUND -> {
+                drawCircle(MeshLook.Halo.copy(alpha = 0.85f), outerR, center)
+                drawCircle(Color.White, casingR, center)
+                drawCircle(accent, r, center)
+            }
+            HandleShape.SQUARE -> {
+                drawRect(MeshLook.Halo.copy(alpha = 0.85f), Offset(center.x - outerR, center.y - outerR), Size(outerR * 2f, outerR * 2f))
+                drawRect(Color.White, Offset(center.x - casingR, center.y - casingR), Size(casingR * 2f, casingR * 2f))
+                drawRect(accent, Offset(center.x - r, center.y - r), Size(r * 2f, r * 2f))
+            }
+        }
+    } else {
+        val r = if (hovered) MeshLook.POINT_HOVERED else MeshLook.POINT + 0.6f
+        val strokeTone = if (hovered) Color.White else tone
+        when (shape) {
+            HandleShape.ROUND -> {
+                drawCircle(MeshLook.Halo.copy(alpha = 0.72f), r, center, style = Stroke(3.0f))
+                drawCircle(strokeTone, r, center, style = Stroke(1.4f))
+            }
+            HandleShape.SQUARE -> {
+                val tl = Offset(center.x - r, center.y - r)
+                val sz = Size(r * 2f, r * 2f)
+                drawRect(MeshLook.Halo.copy(alpha = 0.72f), tl, sz, style = Stroke(3.0f))
+                drawRect(strokeTone, tl, sz, style = Stroke(1.4f))
+            }
+        }
+    }
+}
+
+/**
+ * Transient pill feedback on canvas (e.g. Ctrl+Click penetration step `2/4: FrontHair`).
+ */
+@Composable
+private fun BoxScope.CanvasTransientFeedbackPill(
+    editor: CanvasEditor,
+) {
+    val feedback = editor.transientFeedback
+    LaunchedEffect(feedback?.timestampMs) {
+        if (feedback != null) {
+            delay(1600L)
+            editor.clearTransientFeedback()
+        }
+    }
+    val colors = LocalToolColors.current
+    val typography = LocalToolTypography.current
+    val shape = RoundedCornerShape(6.dp)
+
+    AnimatedVisibility(
+        visible = feedback != null,
+        modifier = Modifier
+            .align(Alignment.TopCenter)
+            .padding(top = 44.dp),
+        enter = fadeIn(tween(Motion.Fade)),
+        exit = fadeOut(tween(Motion.Quick)),
+    ) {
+        val text = feedback?.text ?: return@AnimatedVisibility
+        Box(
+            modifier = Modifier
+                .clip(shape)
+                .background(colors.panelElevated.copy(alpha = 0.94f), shape)
+                .border(1.dp, colors.divider, shape)
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+        ) {
+            Text(
+                text = text,
+                style = typography.caption,
+                color = colors.textPrimary,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * Lightweight floating Alt+Click Pick Menu listing overlapping ArtMeshes & their parent Warps/Rotations
+ * in draw order; hovering an item highlights its outline live on the canvas.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun CanvasPickMenuOverlay(
+    editor: CanvasEditor,
+    focus: () -> Unit,
+) {
+    val menu = editor.pickMenu ?: return
+    val colors = LocalToolColors.current
+    val typography = LocalToolTypography.current
+    val model = editor.state.previewModel
+    val itemShape = RoundedCornerShape(4.dp)
+    val thumbShape = RoundedCornerShape(4.dp)
+
+    PressMenu(
+        expanded = true,
+        press = menu.screenPos,
+        onDismissRequest = {
+            editor.dismissPickMenu()
+            focus()
+        },
+        width = 236.dp,
+    ) {
+        Text(
+            text = tr("editor.pickMenu.title"),
+            style = typography.caption,
+            color = colors.textMuted,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+        )
+        menu.candidates.forEach { candidate ->
+            val interactionSource = remember(candidate.pick) { MutableInteractionSource() }
+            val hovered by interactionSource.collectIsHoveredAsState()
+            val isSelected = (candidate.pick.layerId != null && candidate.pick.layerId == editor.state.selectedLayerId && editor.state.selectedDeformerId == null) ||
+                (candidate.pick.deformerId != null && candidate.pick.deformerId == editor.state.selectedDeformerId)
+            val iconTint = if (isSelected) colors.accent else colors.textMuted
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(itemShape)
+                    .background(
+                        when {
+                            hovered -> colors.controlHover
+                            isSelected -> colors.accent.copy(alpha = 0.14f)
+                            else -> Color.Transparent
+                        },
+                        itemShape,
+                    )
+                    .hoverable(interactionSource)
+                    .onPointerEvent(PointerEventType.Enter) {
+                        editor.pickMenuHovered = candidate.pick
+                    }
+                    .onPointerEvent(PointerEventType.Exit) {
+                        if (editor.pickMenuHovered == candidate.pick) {
+                            editor.pickMenuHovered = null
+                        }
+                    }
+                    .clickable {
+                        editor.selectPickCandidate(candidate)
+                        focus()
+                    }
+                    .handCursor()
+                    .padding(
+                        start = (8 + (candidate.depth.coerceAtMost(4) * 12)).dp,
+                        end = 8.dp,
+                        top = 4.dp,
+                        bottom = 4.dp,
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                when (candidate.kind) {
+                    PickCandidateKind.MESH -> {
+                        val drawable = remember(model, candidate.pick.layerId, candidate.id) {
+                            model?.let { m ->
+                                val layerId = candidate.pick.layerId
+                                val drawableId = layerId?.let { lid ->
+                                    m.rig.ownLayerIdByDrawableId.entries.firstOrNull { it.value == lid }?.key
+                                        ?: m.rig.layerIdByDrawableId.entries.firstOrNull { it.value == lid }?.key
+                                } ?: candidate.id
+                                m.rig.puppet.drawables.firstOrNull { it.id.raw == drawableId }
+                            }
+                        }
+                        val thumbnail = if (model != null && drawable != null) rememberMeshThumbnail(model, drawable) else null
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(thumbShape)
+                                .border(
+                                    0.5.dp,
+                                    if (isSelected) colors.accent.copy(alpha = 0.65f) else colors.border.copy(alpha = 0.55f),
+                                    thumbShape,
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (thumbnail != null) {
+                                Canvas(Modifier.fillMaxSize()) {
+                                    // Subtle checkerboard backing for transparent ArtMesh rasters.
+                                    val cell = (size.minDimension / 4f).coerceAtLeast(3f)
+                                    val cols = ceil(size.width / cell).toInt()
+                                    val rows = ceil(size.height / cell).toInt()
+                                    for (r in 0 until rows) {
+                                        for (c in 0 until cols) {
+                                            drawRect(
+                                                color = if ((r + c) % 2 == 0) colors.checkerLight else colors.checkerDark,
+                                                topLeft = Offset(c * cell, r * cell),
+                                                size = Size(cell, cell),
+                                            )
+                                        }
+                                    }
+                                    val pad = 1.dp.toPx()
+                                    val avail = (size.minDimension - pad * 2f).coerceAtLeast(1f)
+                                    val scale = avail / maxOf(thumbnail.width, thumbnail.height).coerceAtLeast(1)
+                                    val dstW = (thumbnail.width * scale).roundToInt().coerceAtLeast(1)
+                                    val dstH = (thumbnail.height * scale).roundToInt().coerceAtLeast(1)
+                                    drawImage(
+                                        image = thumbnail,
+                                        dstOffset = IntOffset(
+                                            ((size.width - dstW) / 2f).roundToInt(),
+                                            ((size.height - dstH) / 2f).roundToInt(),
+                                        ),
+                                        dstSize = IntSize(dstW, dstH),
+                                    )
+                                }
+                            } else {
+                                Box(
+                                    modifier = Modifier.fillMaxSize().background(colors.panelElevated),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    IconMeshWireframe(modifier = Modifier.size(13.dp), tint = iconTint)
+                                }
+                            }
+                        }
+                    }
+                    PickCandidateKind.WARP -> {
+                        Box(
+                            modifier = Modifier.size(22.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            IconWarpDeformer(modifier = Modifier.size(14.dp), tint = iconTint)
+                        }
+                    }
+                    PickCandidateKind.ROTATION -> {
+                        Box(
+                            modifier = Modifier.size(22.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            IconRotationDeformer(modifier = Modifier.size(14.dp), tint = iconTint)
+                        }
+                    }
+                }
+                Text(
+                    text = candidate.name,
+                    style = typography.body,
+                    color = if (isSelected) colors.accent else colors.textPrimary,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Builds continuous closed [Path] contours from a mesh's boundary edges so Compose strokes
+ * smooth, anti-aliased silhouettes with round joins instead of jagged disconnected segments.
+ */
+private fun buildMeshBoundaryPath(indices: IntArray, pts: List<Offset>): Path {
+    val path = Path()
+    if (pts.isEmpty() || indices.isEmpty()) return path
+    val chains = io.github.psd2live.render.MeshWireframe.boundaryChains(indices)
+    for (chain in chains) {
+        var moved = false
+        for (v in chain.vertices) {
+            val p = pts.getOrNull(v) ?: continue
+            if (!moved) {
+                path.moveTo(p.x, p.y)
+                moved = true
+            } else {
+                path.lineTo(p.x, p.y)
+            }
+        }
+        if (moved && chain.closed) path.close()
+    }
+    return path
+}
+
+/** Builds a continuous closed perimeter [Path] around a [rows] × [cols] Warp lattice. */
+private fun buildWarpPerimeterPath(pts: List<Offset>, cols: Int, rows: Int): Path {
+    val path = Path()
+    if (cols < 2 || rows < 2 || pts.size < cols * rows) return path
+    path.moveTo(pts[0].x, pts[0].y)
+    for (c in 1 until cols) {
+        val p = pts[c]
+        path.lineTo(p.x, p.y)
+    }
+    for (r in 1 until rows) {
+        val p = pts[r * cols + (cols - 1)]
+        path.lineTo(p.x, p.y)
+    }
+    for (c in cols - 2 downTo 0) {
+        val p = pts[(rows - 1) * cols + c]
+        path.lineTo(p.x, p.y)
+    }
+    for (r in rows - 2 downTo 1) {
+        val p = pts[r * cols]
+        path.lineTo(p.x, p.y)
+    }
+    path.close()
+    return path
+}
+
+/**
+ * Strokes [path] as a smooth anti-aliased solid outline with round caps/joins, optional soft outer glow,
+ * and a subtle contrast halo so edges stay crisp on both light and dark artwork.
+ */
+private fun DrawScope.drawSmoothContourPath(
+    path: Path,
+    color: Color,
+    strokeWidth: Float,
+    haloAlpha: Float = 0.24f,
+    glowAlpha: Float = 0f,
+) {
+    if (glowAlpha > 0f) {
+        drawPath(
+            path,
+            color.copy(alpha = glowAlpha),
+            style = Stroke(width = strokeWidth + 2.2f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+    }
+    if (haloAlpha > 0f) {
+        drawPath(
+            path,
+            MeshLook.Halo.copy(alpha = haloAlpha),
+            style = Stroke(width = strokeWidth + 1.0f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+    }
+    drawPath(
+        path,
+        color,
+        style = Stroke(width = strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round),
+    )
 }

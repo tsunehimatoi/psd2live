@@ -47,6 +47,20 @@ internal fun visibleCanvasGuideIds(preview: RigPreviewModel, state: PSD2LiveStat
             )
             chain.filterTo(mutableSetOf()) { it in ids }
         }
+        !state.filterSelectedOnly -> {
+            // Nothing selected: expose top-level/selectable deformers as subtle outer outlines
+            // so users can see and click deformers directly without picking an ArtMesh first.
+            val topLevel = deformers.mapNotNullTo(LinkedHashSet()) { d ->
+                if (d.id.raw !in ids) return@mapNotNullTo null
+                val parent = if (d.id.raw in state.hierarchyParentOverrides) {
+                    state.hierarchyParentOverrides[d.id.raw]
+                } else {
+                    d.parent?.raw
+                }
+                if (parent == null || parent !in ids) d.id.raw else null
+            }
+            topLevel.ifEmpty { ids }
+        }
         else -> emptySet()
     }
     val hovered = state.hoveredDeformerId?.takeIf { it in ids }

@@ -50,6 +50,7 @@ import io.github.psd2live.ui.components.AppMenuHeader
 import io.github.psd2live.ui.components.AppMenuItem
 import io.github.psd2live.ui.components.AppMenuSeparator
 import io.github.psd2live.ui.components.CompactIconButton
+import io.github.psd2live.ui.components.IconBreadcrumb
 import io.github.psd2live.ui.components.IconContextualWarp
 import io.github.psd2live.ui.components.IconDimUnselected
 import io.github.psd2live.ui.components.IconPin
@@ -71,6 +72,7 @@ import io.github.psd2live.ui.components.ICON_FINE
 import io.github.psd2live.ui.state.CanvasFocusMode
 import io.github.psd2live.ui.state.CanvasRailEntry
 import io.github.psd2live.ui.state.CanvasViewContent
+import io.github.psd2live.ui.state.MeshWireframeScope
 import io.github.psd2live.ui.state.ShortcutAction
 import io.github.psd2live.ui.state.TabViewOptions
 import io.github.psd2live.ui.theme.LocalToolColors
@@ -313,6 +315,8 @@ internal fun CanvasViewOptionsBar(
 	onOptionsChange: (TabViewOptions) -> Unit,
 	content: CanvasViewContent,
 	pins: Set<CanvasRailEntry>,
+	/** Whether the active edit canvas is in Edit / Simulate / Element Focus mode (vs Object / Select mode). */
+	inEditMode: Boolean = false,
 	/** The skin weight wash over the skeleton's meshes. */
 	skinWeights: Boolean = false,
 	onSkinWeightsChange: (Boolean) -> Unit = {},
@@ -338,7 +342,7 @@ internal fun CanvasViewOptionsBar(
 	// An open settings menu keeps the rail open under it.
 	CanvasOptionsRail(modifier.tutorialTarget(TutorialTargetId.VIEW_OPTIONS_BAR), pinned = aidsMenu || focusMenu) {
 		for (entry in display) {
-			val toggle = canvasViewToggle(entry, options, skinWeights)
+			val toggle = canvasViewToggle(entry, options, skinWeights, inEditMode = inEditMode, isEditCanvas = content.edit)
 			RailToggle(
 				label = toggle.label,
 				isChecked = toggle.checked,
@@ -424,7 +428,13 @@ internal class CanvasViewToggle(
  * [CanvasViewToggle.toggled] leaves the options as they are.
  */
 @Composable
-internal fun canvasViewToggle(entry: CanvasRailEntry, options: TabViewOptions, skinWeights: Boolean): CanvasViewToggle {
+internal fun canvasViewToggle(
+	entry: CanvasRailEntry,
+	options: TabViewOptions,
+	skinWeights: Boolean,
+	inEditMode: Boolean = false,
+	isEditCanvas: Boolean = true,
+): CanvasViewToggle {
 	val o = options
 	val a = o.aids
 	return when (entry) {
@@ -438,8 +448,17 @@ internal fun canvasViewToggle(entry: CanvasRailEntry, options: TabViewOptions, s
 			{ IconReferenceImage(tint = it) }) { o.copy(referenceLayersOver = !o.referenceLayersOver) }
 		CanvasRailEntry.DENSITY -> CanvasViewToggle(tr("canvas.visibility.density"), o.densityHeatmap,
 			{ io.github.psd2live.ui.views.texture.IconHeatmap() }) { o.copy(densityHeatmap = !o.densityHeatmap) }
-		CanvasRailEntry.MESH -> CanvasViewToggle(tr("canvas.visibility.mesh"), o.showMesh,
-			{ IconMeshWireframe(tint = it, modifier = Modifier.size(14.dp)) }) { o.copy(showMesh = !o.showMesh) }
+		CanvasRailEntry.MESH -> {
+			val checked = if (isEditCanvas) o.effectiveShowMesh(inEditMode) else o.showMesh
+			CanvasViewToggle(
+				label = tr("canvas.visibility.mesh"),
+				checked = checked,
+				icon = { IconMeshWireframe(tint = it, modifier = Modifier.size(14.dp)) },
+			) {
+				if (isEditCanvas) o.withShowMeshForMode(inEditMode, !checked)
+				else o.copy(showMesh = !o.showMesh)
+			}
+		}
 		CanvasRailEntry.WARP -> CanvasViewToggle(tr("canvas.visibility.warp"), o.showWarp,
 			{ IconWarpDeformer(tint = it, modifier = Modifier.size(14.dp)) }) { o.copy(showWarp = !o.showWarp) }
 		CanvasRailEntry.ROTATION -> CanvasViewToggle(tr("canvas.visibility.rotation"), o.showRotation,
@@ -497,7 +516,7 @@ internal fun CanvasViewMenuItems(
 	}
 	@Composable
 	fun Entry(entry: CanvasRailEntry, enabled: Boolean = true, isChild: Boolean = false, isLastChild: Boolean = false) {
-		val toggle = canvasViewToggle(entry, options, skinWeights)
+		val toggle = canvasViewToggle(entry, options, skinWeights, isEditCanvas = edit)
 		val pinned = entry in pins
 		AppMenuItem(
 			text = toggle.label,
@@ -529,6 +548,27 @@ internal fun CanvasViewMenuItems(
 	if (edit && content.referenceLayers) Entry(CanvasRailEntry.REFERENCE_LAYERS_OVER)
 	if (edit) Entry(CanvasRailEntry.DENSITY)
 	Entry(CanvasRailEntry.MESH)
+	if (edit) {
+		AppMenuItem(
+			text = tr("view.meshObjectMode"),
+			icon = { IconMeshWireframe(tint = it, modifier = Modifier.size(14.dp)) },
+			isChecked = options.showMeshInObjectMode,
+			isChild = true,
+			onClick = { onOptionsChange(options.copy(showMeshInObjectMode = !options.showMeshInObjectMode).normalized()) },
+		)
+		AppMenuItem(
+			text = tr("view.meshEditMode"),
+			icon = { IconMeshWireframe(tint = it, modifier = Modifier.size(14.dp)) },
+			isChecked = options.showMeshInEditMode,
+			isChild = true,
+			isLastChild = true,
+			onClick = { onOptionsChange(options.copy(showMeshInEditMode = !options.showMeshInEditMode).normalized()) },
+		)
+		CanvasViewMenuMeshScopeControls(
+			options = options,
+			onOptionsChange = { onOptionsChange(it.normalized()) },
+		)
+	}
 	Entry(CanvasRailEntry.WARP)
 	Entry(CanvasRailEntry.ROTATION)
 	if (edit) {
@@ -571,6 +611,9 @@ internal fun CanvasViewMenuItems(
 		options.copy(warpShowIndices = !options.warpShowIndices)
 	}
 	if (edit) {
+		Plain(tr("canvas.information.breadcrumb"), options.showBreadcrumb, { IconBreadcrumb(tint = it) }) {
+			options.copy(showBreadcrumb = !options.showBreadcrumb)
+		}
 		Entry(CanvasRailEntry.GRID)
 		Entry(CanvasRailEntry.GUIDES)
 	}
@@ -588,6 +631,50 @@ internal fun CanvasViewMenuItems(
 		enabled = pins != CanvasRailEntry.Defaults,
 		onClick = { onPinsChange(CanvasRailEntry.Defaults) },
 	)
+}
+
+@Composable
+private fun meshWireframeScopeLabel(scope: MeshWireframeScope): String = when (scope) {
+	MeshWireframeScope.ELEMENT_AND_EDIT -> tr("canvas.meshScope.elementAndEdit")
+	MeshWireframeScope.ALWAYS -> tr("canvas.meshScope.always")
+	MeshWireframeScope.OFF -> tr("canvas.meshScope.off")
+}
+
+/**
+ * Compact 3-state Mesh Wireframe Scope selector embedded under the Mesh Wireframe toggle in the View dropdown menu.
+ */
+@Composable
+private fun CanvasViewMenuMeshScopeControls(
+	options: TabViewOptions,
+	onOptionsChange: (TabViewOptions) -> Unit,
+) {
+	val colors = LocalToolColors.current
+	val typography = LocalToolTypography.current
+	Column(
+		modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = Spacing.Margin, top = 2.dp, bottom = Spacing.Gap),
+		verticalArrangement = Arrangement.spacedBy(Spacing.Gap),
+	) {
+		Text(
+			text = tr("canvas.meshScope.title"),
+			style = typography.caption,
+			color = colors.textMuted,
+			maxLines = 1,
+			overflow = TextOverflow.Ellipsis,
+		)
+		Row(
+			modifier = Modifier.fillMaxWidth(),
+			horizontalArrangement = Arrangement.spacedBy(Spacing.Gap),
+			verticalAlignment = Alignment.CenterVertically,
+		) {
+			for (choice in MeshWireframeScope.entries) {
+				BarChip(
+					label = meshWireframeScopeLabel(choice),
+					selected = options.meshWireframeScope == choice,
+					onClick = { onOptionsChange(options.copy(meshWireframeScope = choice)) },
+				)
+			}
+		}
+	}
 }
 
 @Composable

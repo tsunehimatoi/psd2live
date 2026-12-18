@@ -74,6 +74,8 @@ internal object WorkspaceStateCodec {
         return TabViewOptions(
             showTexture = booleanOr(obj, "showTexture", defaults.showTexture),
             showMesh = booleanOr(obj, "showMesh", defaults.showMesh),
+            showMeshInObjectMode = booleanOr(obj, "showMeshInObjectMode", defaults.showMeshInObjectMode),
+            showMeshInEditMode = booleanOr(obj, "showMeshInEditMode", defaults.showMeshInEditMode),
             showWarp = booleanOr(obj, "showWarp", defaults.showWarp),
             showRotation = booleanOr(obj, "showRotation", defaults.showRotation),
             showDeformPaths = booleanOr(obj, "showDeformPaths", defaults.showDeformPaths),
@@ -96,6 +98,9 @@ internal object WorkspaceStateCodec {
             focusMode = focusMode,
             dimUnselectedOpacity = dimUnselectedOpacity,
             showAllDeformers = booleanOr(obj, "showAllDeformers", defaults.showAllDeformers),
+            meshWireframeScope = obj["meshWireframeScope"]?.jsonPrimitive?.contentOrNull?.let(MeshWireframeScope::parse)
+                ?: defaults.meshWireframeScope,
+            showBreadcrumb = booleanOr(obj, "showBreadcrumb", defaults.showBreadcrumb),
         )
     }
 
@@ -158,6 +163,8 @@ internal object WorkspaceStateCodec {
     private fun encodeViewOptions(options: TabViewOptions): JsonObject = buildJsonObject {
         put("showTexture", options.showTexture)
         put("showMesh", options.showMesh)
+        if (options.showMeshInObjectMode) put("showMeshInObjectMode", true)
+        if (!options.showMeshInEditMode) put("showMeshInEditMode", false)
         put("showWarp", options.showWarp)
         put("showRotation", options.showRotation)
         put("showDeformPaths", options.showDeformPaths)
@@ -174,6 +181,10 @@ internal object WorkspaceStateCodec {
             put("dimUnselectedOpacity", options.dimUnselectedOpacity)
         }
         if (options.showAllDeformers) put("showAllDeformers", true)
+        if (options.meshWireframeScope != MeshWireframeScope.ELEMENT_AND_EDIT) {
+            put("meshWireframeScope", options.meshWireframeScope.jsonName)
+        }
+        if (options.showBreadcrumb) put("showBreadcrumb", true)
         put("contextualWarp", options.contextualWarp)
         put("showSelectionBounds", options.showSelectionBounds)
         // Written only when on, so workspaces saved before the option keep their bytes.

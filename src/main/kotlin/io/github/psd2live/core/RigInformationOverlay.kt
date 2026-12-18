@@ -23,6 +23,31 @@ import kotlin.math.sin
 
 /** Probe the actual parent cascade, rather than drawing undeformed rectangles. */
 internal object RigInformationOverlay {
+    internal const val MAX_DEFORMER_LABEL_CHARS = 24
+    private val MODIFIER_TAG_REGEX = Regex("\\s*\\[modifier:[^\\]]*\\]")
+    private val DEFORMER_ACCENT_COLOR = Color(92, 168, 255)
+    private val DEFORMER_HOVER_COLOR = Color(224, 236, 250, 215)
+    private val DEFORMER_OUTLINE_COLOR = Color(186, 198, 214, 142)
+    private val DEFORMER_OUTLINE_DIMMED = Color(186, 198, 214, 76)
+
+    /** Calm desaturated per-warp tint so overlapping warps stay distinct without neon clutter. */
+    private fun calmWarpTone(id: String): Color {
+        val strong = ComponentPalette.strong(id)
+        val r = (186 * 0.68f + strong.red * 0.32f).toInt().coerceIn(0, 255)
+        val g = (198 * 0.68f + strong.green * 0.32f).toInt().coerceIn(0, 255)
+        val b = (214 * 0.68f + strong.blue * 0.32f).toInt().coerceIn(0, 255)
+        return Color(r, g, b)
+    }
+
+    /**
+     * Clean human-readable canvas label for a deformer: strips any internal `[modifier:...]` tag
+     * and truncates with `…` if longer than [maxChars]. Never appends raw internal IDs.
+     */
+    fun cleanDeformerLabel(name: String, maxChars: Int = MAX_DEFORMER_LABEL_CHARS): String {
+        val cleaned = MODIFIER_TAG_REGEX.replace(name, "").trim()
+        if (cleaned.isEmpty()) return ""
+        return if (cleaned.length <= maxChars) cleaned else cleaned.take((maxChars - 1).coerceAtLeast(1)).trimEnd() + "…"
+    }
     /**
      * Active deformer hierarchy chain for the current selection: the selected deformer (if any),
      * the parent deformer(s) of any selected drawables, and all of their ancestor deformers up to root.
@@ -90,32 +115,37 @@ internal object RigInformationOverlay {
             val p = points[w.id.raw] ?: return@mapNotNull null
             val isSelected = selectedDeformerId != null && w.id.raw == selectedDeformerId
             val isHovered = hoveredDeformerId != null && w.id.raw == hoveredDeformerId && !isSelected
-            // Nothing selected means every warp is "unselected", so the whole rig guide fades to a
-            // background hint instead of covering the artwork.
             val isDimmed = dimUnselected && !isSelected && !isHovered
-            val baseColor = ComponentPalette.strong(w.id.raw)
+            val baseColor = if (isSelected) DEFORMER_ACCENT_COLOR else calmWarpTone(w.id.raw)
+            val wireColor = when {
+                isSelected -> Color(DEFORMER_ACCENT_COLOR.red, DEFORMER_ACCENT_COLOR.green, DEFORMER_ACCENT_COLOR.blue, 232)
+                isHovered -> DEFORMER_HOVER_COLOR
+                isDimmed -> Color(baseColor.red, baseColor.green, baseColor.blue, 76)
+                else -> Color(baseColor.red, baseColor.green, baseColor.blue, 142)
+            }
+            val innerWireColor = when {
+                isSelected -> Color(DEFORMER_ACCENT_COLOR.red, DEFORMER_ACCENT_COLOR.green, DEFORMER_ACCENT_COLOR.blue, 88)
+                isHovered -> Color(210, 224, 242, 68)
+                isDimmed -> Color(baseColor.red, baseColor.green, baseColor.blue, 28)
+                else -> Color(baseColor.red, baseColor.green, baseColor.blue, 56)
+            }
             WarpLayer(
                 warp = w,
                 points = p,
                 baseColor = baseColor,
-                wireColor = when {
-                    isSelected -> baseColor.brighter()
-                    // Hover is white across the canvas: the thing a click would take.
-                    isHovered -> Color(255, 255, 255, 235)
-                    // The faded guide was faint enough to read as absent, which made an unselected rig
-                    // look like it had no deformers at all. It stays a background hint, just a legible one.
-                    isDimmed -> Color(baseColor.red, baseColor.green, baseColor.blue, 90)
-                    else -> baseColor
-                },
+                wireColor = wireColor,
                 strokeWidth = when {
-                    isSelected -> 2.2f
-                    isHovered -> 1.8f
-                    isDimmed -> 0.7f
-                    else -> 1.3f
+                    isSelected -> 1.25f
+                    isHovered -> 1.25f
+                    else -> 1.0f
                 },
-                pointRadius = if (isSelected || isHovered) 3 else if (isDimmed) 1 else 2,
+                pointRadius = if (isSelected) 2 else 0,
                 isActive = isSelected || isHovered,
                 isDimmed = isDimmed,
+                isSelected = isSelected,
+                isHovered = isHovered,
+                innerWireColor = innerWireColor,
+                innerStrokeWidth = if (isSelected || isHovered) 0.75f else 0.7f,
             )
         }
     }
@@ -139,57 +169,83 @@ internal object RigInformationOverlay {
         val corners = RigCanvasSupport.deformerCorners(RigCanvasSupport.deformerOutlines(model, points), viewport)
         val layers = warpLayers(model, points, ids, selectedDeformerId, hoveredDeformerId, dimUnselected)
 
-        // Pass 1: the rig itself - every lattice, every control point, every corner mark.
+        // Pass 1: every visible warp renders a subtle solid inner lattice + refined solid outer border so
+        // overlapping warps stay cleanly readable without neon clutter or triangular corner wedges.
         for (layer in layers) {
             val w = layer.warp
             val p = layer.points
+            val stride = w.columns + 1
             fun x(i: Int) = viewport.x(p[i * 2]).toInt()
             fun y(i: Int) = viewport.yFromWorld(p[i * 2 + 1]).toInt()
-            g.color = layer.wireColor
-            g.stroke = BasicStroke(layer.strokeWidth)
-            for (r in 0..w.rows) for (c in 0..w.columns) {
-                val i = r * (w.columns + 1) + c
-                if (c < w.columns) g.drawLine(x(i), y(i), x(i + 1), y(i + 1))
-                if (r < w.rows) g.drawLine(x(i), y(i), x(i + w.columns + 1), y(i + w.columns + 1))
-                g.fillOval(x(i) - layer.pointRadius, y(i) - layer.pointRadius, layer.pointRadius * 2, layer.pointRadius * 2)
+
+            // 1a. Subtle inner grid lines
+            g.color = layer.innerWireColor
+            g.stroke = BasicStroke(layer.innerStrokeWidth, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+            for (r in 1 until w.rows) for (c in 0 until w.columns) {
+                val i = r * stride + c
+                g.drawLine(x(i), y(i), x(i + 1), y(i + 1))
+            }
+            for (c in 1 until w.columns) for (r in 0 until w.rows) {
+                val i = r * stride + c
+                g.drawLine(x(i), y(i), x(i + stride), y(i + stride))
             }
 
-            // The deformer's own corner mark, drawn here — in the same pass, off the same points, under
-            // the same colour and the same dimming as the lattice above. That is the whole of what makes
-            // it part of the deformer rather than a layer sitting on top of it: it has no lifecycle of its
-            // own to fall out of step, so it cannot outlive the deformer it belongs to or stay bright
-            // while the deformer it belongs to fades.
-            corners[w.id.raw]?.let {
-                RigCanvasSupport.paintDeformerCorner(g, it, layer.accent(), layer.isDimmed)
+            // 1b. Refined solid outer border
+            g.color = layer.wireColor
+            g.stroke = BasicStroke(layer.strokeWidth, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+            for (c in 0 until w.columns) {
+                val top = c
+                val bot = w.rows * stride + c
+                g.drawLine(x(top), y(top), x(top + 1), y(top + 1))
+                g.drawLine(x(bot), y(bot), x(bot + 1), y(bot + 1))
+            }
+            for (r in 0 until w.rows) {
+                val left = r * stride
+                val right = r * stride + w.columns
+                g.drawLine(x(left), y(left), x(left + stride), y(left + stride))
+                g.drawLine(x(right), y(right), x(right + stride), y(right + stride))
+            }
+
+            // 1c. Control points for selected warp only
+            if (layer.isSelected && layer.pointRadius > 0) {
+                for (r in 0..w.rows) for (c in 0..w.columns) {
+                    val i = r * stride + c
+                    g.fillOval(x(i) - layer.pointRadius, y(i) - layer.pointRadius, layer.pointRadius * 2, layer.pointRadius * 2)
+                }
             }
         }
 
-        // Pass 2: all of the text, after all of the rig. Drawn inside the loop above - which is where it
-        // used to be - a label is covered by the NEXT deformer's lattice, so a deformer's own name could
-        // sit under the very lines it names and a rig with labels switched on would still read as
-        // unlabelled. Text is a tier above the geometry, not a part of it.
+        // Pass 2: labels, after all geometry, only for active (selected/hovered) deformers with clean rounded pill.
         for (layer in layers) {
-            if (layer.isDimmed) continue
+            if (!layer.isActive) continue
             val w = layer.warp
             val p = layer.points
             fun x(i: Int) = viewport.x(p[i * 2]).toInt()
             fun y(i: Int) = viewport.yFromWorld(p[i * 2 + 1]).toInt()
 
             g.color = layer.wireColor
-            if (pointIndices) {
+            if (pointIndices && layer.isSelected) {
                 for (r in 0..w.rows) for (c in 0..w.columns) {
                     val i = r * (w.columns + 1) + c
                     g.drawString(i.toString(), x(i) + 3, y(i) - 3)
                 }
             }
             if (labels) {
-                val label = "${w.name} [${w.id.raw}] ${w.columns}×${w.rows}"
-                val left = x(0).coerceAtLeast(0)
-                val baseline = y(0).coerceAtLeast(16)
-                g.color = Color(20, 20, 24, 220)
-                g.fillRect(left, baseline - 14, g.fontMetrics.stringWidth(label) + 6, 17)
-                g.color = layer.wireColor
-                g.drawString(label, left + 3, baseline)
+                val label = cleanDeformerLabel(w.name)
+                if (label.isNotEmpty()) {
+                    val left = x(0).coerceAtLeast(0)
+                    val baseline = y(0).coerceAtLeast(16)
+                    val pillW = g.fontMetrics.stringWidth(label) + 10
+                    val pillH = 18
+                    val pillY = baseline - 14
+                    g.color = Color(28, 30, 36, 228)
+                    g.fillRoundRect(left, pillY, pillW, pillH, 6, 6)
+                    g.color = Color(layer.wireColor.red, layer.wireColor.green, layer.wireColor.blue, 140)
+                    g.stroke = BasicStroke(1f)
+                    g.drawRoundRect(left, pillY, pillW, pillH, 6, 6)
+                    g.color = Color(236, 240, 246, 240)
+                    g.drawString(label, left + 5, baseline)
+                }
             }
         }
     }
@@ -224,13 +280,15 @@ internal object RigInformationOverlay {
         for (needle in rotationNeedles(model, parameters, viewport, ids, selectedDeformerId, hoveredDeformerId, dimUnselected)) {
             paintRotationNeedle(g, needle.pivot.x, needle.pivot.y, needle.tip.x, needle.tip.y, needle.color, needle.dimmed)
             if (labels && !needle.dimmed) {
-                val label = "${needle.rotation.name} [${needle.rotation.id.raw}]"
-                val left = needle.pivot.x.toInt().coerceAtLeast(0)
-                val baseline = (needle.pivot.y - 10f).toInt().coerceAtLeast(16)
-                g.color = Color(20, 20, 24, 220)
-                g.fillRect(left, baseline - 14, g.fontMetrics.stringWidth(label) + 6, 17)
-                g.color = needle.color
-                g.drawString(label, left + 3, baseline)
+                val label = cleanDeformerLabel(needle.rotation.name)
+                if (label.isNotEmpty()) {
+                    val left = needle.pivot.x.toInt().coerceAtLeast(0)
+                    val baseline = (needle.pivot.y - 10f).toInt().coerceAtLeast(16)
+                    g.color = Color(20, 20, 24, 210)
+                    g.fillRect(left, baseline - 14, g.fontMetrics.stringWidth(label) + 6, 17)
+                    g.color = needle.color
+                    g.drawString(label, left + 3, baseline)
+                }
             }
         }
     }
@@ -270,12 +328,11 @@ internal object RigInformationOverlay {
             val isSelected = selectedDeformerId != null && rotation.id.raw == selectedDeformerId
             val isHovered = hoveredDeformerId != null && rotation.id.raw == hoveredDeformerId && !isSelected
             val isDimmed = dimUnselected && !isSelected && !isHovered
-            val baseColor = ComponentPalette.strong(rotation.id.raw)
             val color = when {
-                isSelected -> baseColor.brighter()
-                isHovered -> Color(0, 210, 255, 230)
-                isDimmed -> Color(baseColor.red, baseColor.green, baseColor.blue, 90)
-                else -> baseColor
+                isSelected -> Color(DEFORMER_ACCENT_COLOR.red, DEFORMER_ACCENT_COLOR.green, DEFORMER_ACCENT_COLOR.blue, 235)
+                isHovered -> DEFORMER_HOVER_COLOR
+                isDimmed -> DEFORMER_OUTLINE_DIMMED
+                else -> Color(200, 212, 228, 120)
             }
             out += RotationNeedle(rotation, pivot, tip, color, isDimmed)
         }

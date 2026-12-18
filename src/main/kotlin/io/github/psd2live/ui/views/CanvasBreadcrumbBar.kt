@@ -257,7 +257,9 @@ internal fun hasCanvasBreadcrumb(
 	editor: CanvasEditor,
 	selectedLayerId: String?,
 	selectedDeformerId: String?,
+	showBreadcrumb: Boolean = false,
 ): Boolean {
+	if (!showBreadcrumb) return false
 	if (topSessionBarActive(editor)) return false
 	if (editor.hierarchyMode == EditHierarchyMode.SKELETON && editor.skeletonSelected) return false
 	if (selectedLayerId == null && selectedDeformerId == null) return false
@@ -314,12 +316,14 @@ internal fun BoxScope.CanvasBreadcrumbBarOverlay(
 	endBarWidth: Int,
 	focus: () -> Unit,
 	top: Dp = 8.dp,
+	showBreadcrumb: Boolean = false,
 ) {
 	val state = editor.state
 	val rig = state.previewModel?.rig
 	val sessionActive = topSessionBarActive(editor)
 	val hiddenBySkeleton = editor.hierarchyMode == EditHierarchyMode.SKELETON && editor.skeletonSelected
 	val chain = remember(
+		showBreadcrumb,
 		rig,
 		state.hierarchyParentOverrides,
 		selectedLayerId,
@@ -328,7 +332,7 @@ internal fun BoxScope.CanvasBreadcrumbBarOverlay(
 		sessionActive,
 		hiddenBySkeleton,
 	) {
-		if (rig == null || sessionActive || hiddenBySkeleton) null
+		if (!showBreadcrumb || rig == null || sessionActive || hiddenBySkeleton) null
 		else resolveBreadcrumbChain(
 			puppet = rig.puppet,
 			ownLayerIdByDrawableId = rig.ownLayerIdByDrawableId,
@@ -340,10 +344,14 @@ internal fun BoxScope.CanvasBreadcrumbBarOverlay(
 		)
 	}
 
-	val visible = chain != null
+	val visible = showBreadcrumb && chain != null
 	val lastChain = remember { arrayOfNulls<BreadcrumbChain>(1) }
-	if (chain != null) lastChain[0] = chain
-	val shownChain = chain ?: lastChain[0]
+	if (!showBreadcrumb) {
+		lastChain[0] = null
+	} else if (chain != null) {
+		lastChain[0] = chain
+	}
+	val shownChain = if (showBreadcrumb) (chain ?: lastChain[0]) else null
 
 	val density = LocalDensity.current
 	val startInset = with(density) { (modeBarWidth + 8.dp.roundToPx()).toDp() }
@@ -355,8 +363,8 @@ internal fun BoxScope.CanvasBreadcrumbBarOverlay(
 		enter = slideInVertically(tween(Motion.Expand, easing = FastOutSlowInEasing)) { -it } + fadeIn(tween(Motion.Fold)),
 		exit = slideOutVertically(tween(Motion.Instant, easing = FastOutLinearInEasing)) { -it } + fadeOut(tween(Motion.Instant)),
 	) {
-		val activeChain = shownChain ?: return@AnimatedVisibility
 		val activeRig = rig ?: return@AnimatedVisibility
+		val activeChain = shownChain ?: return@AnimatedVisibility
 		SubcomposeLayout(Modifier.fillMaxWidth()) { constraints ->
 			val loose = Constraints(maxHeight = constraints.maxHeight)
 			val margin = 8.dp.roundToPx()

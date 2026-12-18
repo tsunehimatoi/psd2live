@@ -17,12 +17,18 @@ internal class WireItem(
 /** The mesh wireframe guide as GPU line and point batches, in the style the Java2D guide pass drew it. */
 internal object MeshWireframe {
 	private val HALO = argb(140, 12, 13, 16)
+	private val SILHOUETTE_HALO = argb(76, 12, 13, 16)
 
 	/** Each index array's unique edges as vertex pairs, kept while the array is alive. */
 	private val edgeCache = WeakHashMap<IntArray, IntArray>()
 
 	/** Each index array's boundary (silhouette) edges appearing in exactly one triangle. */
 	private val boundaryCache = WeakHashMap<IntArray, IntArray>()
+
+	/** Continuous ordered boundary polylines/loops chained from [boundaryEdges]. */
+	internal class BoundaryChain(val vertices: IntArray, val closed: Boolean)
+
+	private val boundaryChainCache = WeakHashMap<IntArray, List<BoundaryChain>>()
 
 	fun strokeWidth(item: WireItem): Float = when {
 		item.selected -> 1.6f
@@ -63,20 +69,34 @@ internal object MeshWireframe {
 		return OverlayScene(lines)
 	}
 
-	/** Crisp outer-contour silhouette for hovered meshes, replacing heavy full-triangle colour washes. */
+	/** Smooth outer-contour silhouette for hovered meshes using chained [PolylineBatch] loops with round joins. */
 	fun hoverSilhouette(geometry: RigDeformedGeometry, drawables: List<Drawable>, colorArgb: Int): List<OverlayItem> {
 		if (drawables.isEmpty() || colorArgb == 0) return emptyList()
-		val items = ArrayList<OverlayItem>(drawables.size * 2)
+		val items = ArrayList<OverlayItem>(drawables.size * 4)
 		for (drawable in drawables) {
 			val mesh = drawable.mesh ?: continue
 			val world = geometry.worldPositions[drawable.id] ?: continue
-			val edges = boundaryEdges(mesh.indices)
-			val drawn = edgeSegments(world, edges)
-			if (drawn.isEmpty()) continue
-			items += LineBatch(HALO, 3.0f, drawn)
-			items += LineBatch(colorArgb, 1.5f, drawn)
+			val vertexCount = world.size / 2
+			val chains = boundaryChains(mesh.indices)
+			for (chain in chains) {
+				val pts = chainPoints(world, vertexCount, chain.vertices)
+				if (pts.size < 4) continue
+				items += PolylineBatch(SILHOUETTE_HALO, 2.3f, pts, chain.closed)
+				items += PolylineBatch(colorArgb, 1.3f, pts, chain.closed)
+			}
 		}
 		return items
+	}
+
+	private fun chainPoints(world: FloatArray, vertexCount: Int, vertices: IntArray): FloatArray {
+		val out = FloatArray(vertices.size * 2)
+		var n = 0
+		for (v in vertices) {
+			if (v !in 0 until vertexCount) continue
+			out[n++] = world[v * 2]
+			out[n++] = world[v * 2 + 1]
+		}
+		return if (n == out.size) out else out.copyOf(n)
 	}
 
 	private fun edgeSegments(world: FloatArray, edges: IntArray): FloatArray {
@@ -135,6 +155,71 @@ internal object MeshWireframe {
 				}
 			}
 			out.toIntArray()
+		}
+	}
+
+	/**
+	 * Chains [boundaryEdges] into continuous ordered polylines/loops so GPU ([PolylineBatch]) and Compose ([Path])
+	 * can stroke smooth anti-aliased contours with round joins instead of choppy disconnected segments.
+	 */
+	fun boundaryChains(indices: IntArray): List<BoundaryChain> = synchronized(boundaryChainCache) {
+		boundaryChainCache.getOrPut(indices) {
+			val edges = boundaryEdges(indices)
+			val edgeCount = edges.size / 2
+			if (edgeCount == 0) return@getOrPut emptyList()
+			val adj = HashMap<Int, ArrayList<Int>>(edgeCount * 2)
+			for (e in 0 until edgeCount) {
+				val a = edges[e * 2]
+				val b = edges[e * 2 + 1]
+				adj.getOrPut(a) { ArrayList(2) }.add(e)
+				adj.getOrPut(b) { ArrayList(2) }.add(e)
+			}
+			val used = BooleanArray(edgeCount)
+			val chains = ArrayList<BoundaryChain>()
+
+			fun otherEnd(edgeIdx: Int, v: Int): Int {
+				val a = edges[edgeIdx * 2]
+				val b = edges[edgeIdx * 2 + 1]
+				return if (a == v) b else a
+			}
+
+			fun traceFrom(startEdge: Int, startVertex: Int) {
+				used[startEdge] = true
+				val verts = ArrayList<Int>(16)
+				verts.add(startVertex)
+				var curr = otherEnd(startEdge, startVertex)
+				verts.add(curr)
+				while (curr != startVertex) {
+					val incident = adj[curr] ?: break
+					var nextEdge = -1
+					for (e in incident) {
+						if (!used[e]) { nextEdge = e; break }
+					}
+					if (nextEdge < 0) break
+					used[nextEdge] = true
+					curr = otherEnd(nextEdge, curr)
+					if (curr == startVertex) {
+						chains.add(BoundaryChain(verts.toIntArray(), closed = true))
+						return
+					}
+					verts.add(curr)
+				}
+				val closed = verts.size >= 3 && curr == startVertex
+				chains.add(BoundaryChain(verts.toIntArray(), closed = closed))
+			}
+
+			// First trace open chains starting from odd/degree-1 vertices so open paths stay intact.
+			for ((v, incident) in adj) {
+				if (incident.size == 1) {
+					val e = incident[0]
+					if (!used[e]) traceFrom(e, v)
+				}
+			}
+			// Then trace all remaining closed loops (and any branched components).
+			for (e in 0 until edgeCount) {
+				if (!used[e]) traceFrom(e, edges[e * 2])
+			}
+			chains
 		}
 	}
 

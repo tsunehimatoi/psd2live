@@ -134,3 +134,14 @@ fun IconPathHardness(
 	}
 	pathIconBase()
 }
+
+/** Breadcrumb bar: a horizontal strip with hierarchy chevrons. */
+@Composable
+fun IconBreadcrumb(
+	tint: Color,
+	modifier: Modifier = Modifier.size(14.dp),
+) = GridIcon(modifier, tint) {
+	panel(2f, 5.2f, 14f, 7.6f, 1.4f)
+	outline(path { m(6.4f, 7.2f); l(8.4f, 9f); l(6.4f, 10.8f) }, ICON_FINE)
+	outline(path { m(10.2f, 7.2f); l(12.2f, 9f); l(10.2f, 10.8f) }, ICON_FINE)
+}

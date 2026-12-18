@@ -68,6 +68,46 @@ internal val SOFT_SELECTION = ToggleOption("soft.selection", "editor.softSelecti
 internal val SOFT_RADIUS = SliderOption("soft.radius", "editor.softRadius", OptionUnit.PX, { 1f..it },
     { it.softRadius }, { e, v -> e.softRadius = v }, logarithmic = true, role = OptionRole.SIZE)
 
+internal val INFLATE_MODE = ChoiceOption(
+    id = "inflate.mode",
+    labelKey = "editor.tool.inflate",
+    choices = { io.github.psd2live.ui.InflateMode.entries },
+    label = { _, mode ->
+        when (mode) {
+            io.github.psd2live.ui.InflateMode.PIN -> tr("tool.inflate.mode.pin")
+            io.github.psd2live.ui.InflateMode.BRUSH -> tr("tool.inflate.mode.brush")
+        }
+    },
+    get = { it.inflateMode },
+    set = { e, mode -> e.selectInflateMode(mode) },
+    inline = true,
+    place = OptionPlace.TOP,
+)
+
+internal val INFLATE_PIN_RADIUS = SliderOption(
+    id = "inflate.pin.radius",
+    labelKey = "tool.inflate.radius",
+    unit = OptionUnit.PX,
+    bounds = { 10f..it },
+    get = { it.inflatePinRadius },
+    set = { e, v -> e.updateInflatePinRadius(v) },
+    logarithmic = true,
+    role = OptionRole.SIZE,
+    place = OptionPlace.TOP,
+)
+
+internal val INFLATE_PIN_STRENGTH = SliderOption(
+    id = "inflate.pin.strength",
+    labelKey = "tool.inflate.strength",
+    unit = OptionUnit.PERCENT,
+    bounds = { -1f..1f },
+    get = { it.inflatePinStrength },
+    set = { e, v -> e.updateInflatePinStrength(v) },
+    step = 0.05f,
+    role = OptionRole.STRENGTH,
+    place = OptionPlace.TOP,
+)
+
 internal val INFLATE_DIRECTION = ChoiceOption("brush.inflate", "editor.tool.inflate", { listOf(false, true) },
     { _, shrink -> tr(if (shrink) "editor.inflate.shrink" else "editor.inflate.grow") },
     { it.inflateInvert }, { e, shrink -> e.inflateInvert = shrink })
@@ -531,7 +571,7 @@ private fun MutableList<ToolOption>.addPointModes(editor: CanvasEditor) {
     if (mesh && (editor.tool in SELECTION_TOOLS || editor.tool == CanvasTool.TRANSFORM)) add(ELEMENT_MODE)
     when (editor.tool) {
         CanvasTool.BRUSH_SELECT -> add(BRUSH_RADIUS)
-        CanvasTool.BRUSH, CanvasTool.SMOOTH, CanvasTool.INFLATE -> {
+        CanvasTool.BRUSH, CanvasTool.SMOOTH -> {
             add(BRUSH_TIP)
             add(BRUSH_RADIUS)
             add(BRUSH_STRENGTH)
@@ -539,8 +579,31 @@ private fun MutableList<ToolOption>.addPointModes(editor: CanvasEditor) {
             if (editor.brushShape != BrushShape.CIRCLE) add(BRUSH_ANGLE)
             add(BRUSH_FALLOFF)
             add(BRUSH_CONNECTED)
-            if (editor.tool == CanvasTool.INFLATE) add(INFLATE_DIRECTION)
             if (!editing) add(NoteOption("brush.switchHint", { tr("editor.brush.switchTargetHint") }, place = OptionPlace.BAR))
+        }
+        CanvasTool.INFLATE -> {
+            add(INFLATE_MODE)
+            if (editor.inflateMode == io.github.psd2live.ui.InflateMode.PIN) {
+                add(INFLATE_PIN_RADIUS)
+                add(INFLATE_PIN_STRENGTH)
+                add(ActionOption("inflate.pin.apply", "editor.apply",
+                    { it.editable && it.hasActiveInflatePin }, { it.confirmInflatePin() },
+                    OptionIcon.CONFIRM, primary = true, place = OptionPlace.TOP))
+                add(ActionOption("inflate.pin.cancel", "action.cancel",
+                    { !it.busy && it.hasActiveInflatePin }, { it.cancelInflatePin() },
+                    OptionIcon.CANCEL, place = OptionPlace.TOP))
+                add(BRUSH_FALLOFF)
+            } else {
+                add(BRUSH_TIP)
+                add(BRUSH_RADIUS)
+                add(BRUSH_STRENGTH)
+                add(BRUSH_HARDNESS)
+                if (editor.brushShape != BrushShape.CIRCLE) add(BRUSH_ANGLE)
+                add(BRUSH_FALLOFF)
+                add(BRUSH_CONNECTED)
+                add(INFLATE_DIRECTION)
+                if (!editing) add(NoteOption("brush.switchHint", { tr("editor.brush.switchTargetHint") }, place = OptionPlace.BAR))
+            }
         }
         CanvasTool.SUBDIVIDE -> {
             add(BRUSH_RADIUS)

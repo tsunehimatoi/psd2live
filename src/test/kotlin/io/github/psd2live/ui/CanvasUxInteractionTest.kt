@@ -1,0 +1,497 @@
+package io.github.psd2live.ui
+
+import androidx.compose.ui.geometry.Offset
+import io.github.psd2live.document.CanvasViewport
+import io.github.psd2live.scenario.Characters
+import io.github.psd2live.ui.state.DesktopWorkspace
+import io.github.psd2live.ui.state.PSD2LiveViewModel
+import io.github.psd2live.ui.state.ShortcutAction
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class CanvasUxInteractionTest {
+
+    @TempDir
+    lateinit var temp: Path
+
+    private suspend fun withHeadEditor(
+        block: suspend (PSD2LiveViewModel, CanvasEditor, CanvasViewport) -> Unit,
+    ) {
+        withContext(Dispatchers.Main) {
+            PSD2LiveViewModel().use { vm ->
+                DesktopWorkspace(vm, temp.resolve("store-${System.nanoTime()}")).use { workspace ->
+                    vm.attachWorkspace(workspace)
+                    val path = Characters.headPsd(temp)
+                    workspace.importPsd(path.toString(), discardUnsaved = true)
+                    withTimeout(30_000L) {
+                        while (vm.state.value.previewModel == null || vm.state.value.isBusy) delay(10L)
+                    }
+                    val preview = requireNotNull(vm.state.value.previewModel)
+                    val editor = vm.canvasEditorFor(vm.state.value.activeCanvas.id)
+                    val viewport = CanvasViewport(
+                        scale = 1.0,
+                        offsetX = 400.0,
+                        offsetY = 400.0,
+                        canvasWidth = preview.analysis.source.widthPx.toFloat(),
+                        canvasHeight = preview.analysis.source.heightPx.toFloat(),
+                    )
+                    editor.viewport = viewport
+                    block(vm, editor, viewport)
+                }
+            }
+        }
+    }
+
+    /** Finds a screen position that hits at least [minCount] overlapping ArtMeshes, or the first mesh center. */
+    private fun findOverlappingScreenPoint(
+        editor: CanvasEditor,
+        viewport: CanvasViewport,
+        minCount: Int = 2,
+    ): Pair<Offset, List<String>> {
+        val preview = requireNotNull(editor.state.previewModel)
+        var bestPos = Offset(viewport.offsetX.toFloat(), viewport.offsetY.toFloat())
+        var bestLayers = emptyList<String>()
+        for (layerId in editor.state.effectiveVisibleLayerIds) {
+            val target = editor.target(preview.rig.puppet, layerId, null) ?: continue
+            if (target.kind != "mesh") continue
+            val pts = editor.screen(target.geometry.points, target, viewport)
+            if (pts.isEmpty()) continue
+            val center = Offset(pts.map { it.x }.average().toFloat(), pts.map { it.y }.average().toFloat())
+            val candidates = editor.layerCandidates(center, viewport)
+            if (candidates.size > bestLayers.size) {
+                bestLayers = candidates
+                bestPos = center
+            }
+            if (bestLayers.size >= minCount) break
+        }
+        return bestPos to bestLayers
+    }
+
+    @Test
+    fun doubleClickEntersAndExitsElementFocusWithoutHijackingEditModeOrCycling() = runBlocking {
+        withHeadEditor { _, editor, viewport ->
+            val (hitPos, layers) = findOverlappingScreenPoint(editor, viewport, minCount = 1)
+            assertTrue(layers.isNotEmpty(), "Expected at least one pickable ArtMesh in head fixture")
+            val topLayer = layers.first()
+
+            assertEquals(EditHierarchyMode.DEFORM, editor.hierarchyMode)
+            assertEquals(CanvasFocusLevel.OBJECT, editor.focusLevel)
+
+            // Double-click ArtMesh in Object Focus -> enters Element Focus in DEFORM (NOT EDIT Rest topology!).
+            assertTrue(editor.doubleClick(hitPos, viewport))
+            assertEquals(EditHierarchyMode.DEFORM, editor.hierarchyMode, "Double-click must NOT switch to Rest EDIT mode")
+            assertEquals(CanvasFocusLevel.ELEMENT, editor.focusLevel)
+            assertTrue(editor.inElementFocus)
+            assertEquals(topLayer, editor.state.selectedLayerId)
+
+            // Double-clicking on-object in Element Focus immediately exits back to Object Focus (and NEVER cycles to layers behind it).
+            assertTrue(editor.doubleClick(hitPos, viewport))
+            assertEquals(CanvasFocusLevel.OBJECT, editor.focusLevel)
+            assertTrue(editor.inObjectFocus)
+            assertEquals(EditHierarchyMode.DEFORM, editor.hierarchyMode)
+            assertEquals(topLayer, editor.state.selectedLayerId)
+
+            // Re-enter Element Focus via double-click on ArtMesh, then double-click empty canvas -> also exits cleanly.
+            assertTrue(editor.doubleClick(hitPos, viewport))
+            assertEquals(CanvasFocusLevel.ELEMENT, editor.focusLevel)
+            val emptyPos = Offset(-2000f, -2000f)
+            assertTrue(editor.doubleClick(emptyPos, viewport))
+            assertEquals(CanvasFocusLevel.OBJECT, editor.focusLevel)
+            assertTrue(editor.inObjectFocus)
+            assertEquals(EditHierarchyMode.DEFORM, editor.hierarchyMode)
+
+            // In EDIT (Mesh Topology) mode: double-clicking on-object OR empty space immediately exits to DEFORM + OBJECT.
+            editor.setHierarchyMode(EditHierarchyMode.EDIT)
+            assertEquals(EditHierarchyMode.EDIT, editor.hierarchyMode)
+            assertTrue(editor.doubleClick(hitPos, viewport))
+            assertEquals(EditHierarchyMode.DEFORM, editor.hierarchyMode)
+            assertEquals(CanvasFocusLevel.OBJECT, editor.focusLevel)
+
+            editor.setHierarchyMode(EditHierarchyMode.EDIT)
+            assertEquals(EditHierarchyMode.EDIT, editor.hierarchyMode)
+            assertTrue(editor.doubleClick(emptyPos, viewport))
+            assertEquals(EditHierarchyMode.DEFORM, editor.hierarchyMode)
+            assertEquals(CanvasFocusLevel.OBJECT, editor.focusLevel)
+        }
+    }
+
+    @Test
+    fun elementFocusEmptyClickOnlyClearsVerticesAndNeverJumpsObject() = runBlocking {
+        withHeadEditor { _, editor, viewport ->
+            val (hitPos, layers) = findOverlappingScreenPoint(editor, viewport, minCount = 1)
+            assertTrue(layers.isNotEmpty())
+            val topLayer = layers.first()
+
+            assertTrue(editor.doubleClick(hitPos, viewport))
+            assertTrue(editor.inElementFocus)
+            editor.vertices = setOf(0, 1)
+            assertEquals(setOf(0, 1), editor.vertices)
+
+            // Click empty canvas in Element Focus -> clears vertex selection ONLY; stays in Element Focus on same object.
+            val emptyPos = Offset(-2000f, -2000f)
+            editor.press(emptyPos, viewport, shift = false, alt = false, ctrl = false)
+            editor.release()
+
+            assertTrue(editor.vertices.isEmpty(), "Empty-canvas click in Element Focus should clear vertex selection")
+            assertTrue(editor.inElementFocus, "Empty-canvas click must stay in Element Focus")
+            assertEquals(topLayer, editor.state.selectedLayerId, "Empty-canvas click in Element Focus must keep focused object")
+        }
+    }
+
+    @Test
+    fun altClickOpensPickMenuAndSelectsCandidateCleanly() = runBlocking {
+        withHeadEditor { _, editor, viewport ->
+            val (hitPos, layers) = findOverlappingScreenPoint(editor, viewport, minCount = 1)
+            assertTrue(layers.isNotEmpty())
+            assertTrue(editor.inObjectFocus)
+
+            // Alt + Primary Click in Object Focus opens floating Pick Menu.
+            editor.press(hitPos, viewport, shift = false, alt = true, ctrl = false)
+            val menu = editor.pickMenu
+            assertNotNull(menu, "Alt+Click over ArtMesh should open Pick Menu")
+            assertTrue(menu.candidates.isNotEmpty())
+            assertEquals(layers.first(), menu.candidates.first { it.kind == PickCandidateKind.MESH }.id)
+
+            // Selecting a candidate picks it and dismisses the menu.
+            val chosen = menu.candidates.last()
+            editor.selectPickCandidate(chosen)
+            assertNull(editor.pickMenu)
+            if (chosen.pick.deformerId != null) {
+                assertEquals(chosen.pick.deformerId, editor.state.selectedDeformerId)
+            } else {
+                assertEquals(chosen.pick.layerId, editor.state.selectedLayerId)
+            }
+        }
+    }
+
+    @Test
+    fun ctrlClickPenetratesAndStepsThroughOverlappingCandidatesWithFeedback() = runBlocking {
+        withHeadEditor { vm, editor, viewport ->
+            val (hitPos, layers) = findOverlappingScreenPoint(editor, viewport, minCount = 2)
+            assertTrue(layers.isNotEmpty())
+
+            // Start from nothing or a parent deformer if available.
+            val firstDeformer = editor.state.previewModel?.rig?.puppet?.deformers?.firstOrNull()
+            if (firstDeformer != null) {
+                vm.selectDeformer(firstDeformer.id.raw)
+            }
+
+            // First Ctrl+Click penetrates parent deformer directly to topmost ArtMesh.
+            editor.press(hitPos, viewport, shift = false, alt = false, ctrl = true)
+            assertNull(editor.state.selectedDeformerId)
+            assertEquals(layers[0], editor.state.selectedLayerId)
+            val fb1 = editor.transientFeedback
+            assertNotNull(fb1)
+            assertTrue(fb1.text.startsWith("1/${layers.size}:"), "Expected 1/${layers.size} feedback, got ${fb1.text}")
+
+            if (layers.size >= 2) {
+                // Second Ctrl+Click at same spot steps to candidate 2.
+                editor.press(hitPos, viewport, shift = false, alt = false, ctrl = true)
+                assertEquals(layers[1], editor.state.selectedLayerId)
+                assertNotEquals(layers[0], editor.state.selectedLayerId)
+                val fb2 = editor.transientFeedback
+                assertNotNull(fb2)
+                assertTrue(fb2.text.startsWith("2/${layers.size}:"), "Expected 2/${layers.size} feedback, got ${fb2.text}")
+            }
+        }
+    }
+
+    @Test
+    fun tabTogglesObjectAndElementFocusAndFiveStageEscapeChainIsDeterministic() = runBlocking {
+        withHeadEditor { vm, editor, viewport ->
+            val (hitPos, layers) = findOverlappingScreenPoint(editor, viewport, minCount = 1)
+            assertTrue(layers.isNotEmpty())
+            val topLayer = layers.first()
+
+            editor.objects = setOf(topLayer)
+            vm.selectLayer(topLayer)
+            assertTrue(editor.inObjectFocus)
+
+            // Tab toggles Object -> Element -> Object in DEFORM mode.
+            assertTrue(editor.toggleFocusLevel())
+            assertTrue(editor.inElementFocus)
+            assertEquals(EditHierarchyMode.DEFORM, editor.hierarchyMode)
+
+            assertTrue(editor.toggleFocusLevel())
+            assertTrue(editor.inObjectFocus)
+
+            // Enter Element Focus and set up state for all 5 Escape stages.
+            assertTrue(editor.toggleFocusLevel())
+            editor.vertices = setOf(0, 1)
+            editor.marquee = listOf(Offset(0f, 0f), Offset(10f, 10f))
+
+            // Stage 1: Cancel active gesture/marquee/pick menu.
+            assertEquals(EscapeStage.CANCEL_GESTURE, editor.handleEscape())
+            assertTrue(editor.marquee.isEmpty())
+            assertEquals(setOf(0, 1), editor.vertices)
+
+            // Stage 2: Clear vertex selection in Element Focus.
+            assertEquals(EscapeStage.CLEAR_VERTICES, editor.handleEscape())
+            assertTrue(editor.vertices.isEmpty())
+            assertTrue(editor.inElementFocus)
+
+            // Stage 3: Exit Element Focus back to Object Focus.
+            assertEquals(EscapeStage.EXIT_ELEMENT_FOCUS, editor.handleEscape())
+            assertTrue(editor.inObjectFocus)
+
+            // Stage 4: Exit non-default mode (EDIT) back to DEFORM.
+            editor.setHierarchyMode(EditHierarchyMode.EDIT)
+            assertEquals(EditHierarchyMode.EDIT, editor.hierarchyMode)
+            assertEquals(EscapeStage.EXIT_TO_DEFORM, editor.handleEscape())
+            assertEquals(EditHierarchyMode.DEFORM, editor.hierarchyMode)
+
+            // Stage 5: Clear object selection.
+            assertEquals(EscapeStage.CLEAR_OBJECTS, editor.handleEscape())
+            assertTrue(editor.objects.isEmpty())
+            assertNull(editor.state.selectedLayerId)
+            assertNull(editor.state.selectedDeformerId)
+
+            // Extra Esc when everything is clean is a safe no-op.
+            assertEquals(EscapeStage.NONE, editor.handleEscape())
+        }
+    }
+
+    @Test
+    fun springLoadedToolLatchDistinguishesShortTapFromHold() {
+        val latch = SpringLoadedToolLatch(thresholdMs = 220L)
+
+        // Short tap (< 220ms) on B (Brush): switches permanently (returns null on KeyUp).
+        assertTrue(latch.onKeyDown(ShortcutAction.TOOL_BRUSH, CanvasTool.SELECT, CanvasTool.BRUSH, nowMs = 1000L))
+        // Key repeat while held is ignored.
+        assertFalse(latch.onKeyDown(ShortcutAction.TOOL_BRUSH, CanvasTool.BRUSH, CanvasTool.BRUSH, nowMs = 1050L))
+        assertNull(latch.onKeyUp(ShortcutAction.TOOL_BRUSH, nowMs = 1120L))
+
+        // Hold (>= 220ms) on L (Lasso): restores previous tool (SELECT) on KeyUp.
+        assertTrue(latch.onKeyDown(ShortcutAction.TOOL_LASSO_SELECT, CanvasTool.SELECT, CanvasTool.LASSO_SELECT, nowMs = 2000L))
+        assertEquals(CanvasTool.SELECT, latch.onKeyUp(ShortcutAction.TOOL_LASSO_SELECT, nowMs = 2300L))
+
+        // Used mid-hold on W (Brush Select) even if released quickly: restores previous tool.
+        assertTrue(latch.onKeyDown(ShortcutAction.TOOL_BRUSH_SELECT, CanvasTool.SELECT, CanvasTool.BRUSH_SELECT, nowMs = 3000L))
+        latch.markUsed()
+        assertEquals(CanvasTool.SELECT, latch.onKeyUp(ShortcutAction.TOOL_BRUSH_SELECT, nowMs = 3100L))
+    }
+
+    @Test
+    fun parameterSwitchScrubAndReconcilePreserveElementFocusAndEditMode() = runBlocking {
+        withHeadEditor { vm, editor, viewport ->
+            val (hitPos, layers) = findOverlappingScreenPoint(editor, viewport, minCount = 1)
+            assertTrue(layers.isNotEmpty())
+            val topLayer = layers.first()
+            val params = requireNotNull(vm.state.value.previewModel).rig.puppet.parameters
+            assertTrue(params.isNotEmpty(), "Expected at least one parameter in head fixture")
+            val paramA = params.first()
+            val paramB = params.last()
+
+            // 1. Element Focus: switching/scrubbing parameters and reconciling with document must NEVER exit Element Focus.
+            assertTrue(editor.doubleClick(hitPos, viewport))
+            assertEquals(EditHierarchyMode.DEFORM, editor.hierarchyMode)
+            assertEquals(CanvasFocusLevel.ELEMENT, editor.focusLevel)
+            editor.vertices = setOf(0, 1)
+
+            vm.beginParameterScrub()
+            vm.setParameterValueFromPanel(paramA.id, (paramA.min + paramA.max) * 0.5f + 0.1f)
+            editor.reconcileWithDocument()
+            assertEquals(CanvasFocusLevel.ELEMENT, editor.focusLevel, "Scrubbing parameter must preserve Element Focus")
+            assertEquals(setOf(0, 1), editor.vertices, "Scrubbing parameter must preserve vertex selection")
+            vm.endParameterScrub()
+            editor.reconcileWithDocument()
+            assertEquals(CanvasFocusLevel.ELEMENT, editor.focusLevel, "Ending parameter scrub must preserve Element Focus")
+            assertEquals(topLayer, editor.state.selectedLayerId)
+
+            vm.setParameterValueFromPanel(paramB.id, paramB.max)
+            editor.reconcileWithDocument()
+            assertEquals(CanvasFocusLevel.ELEMENT, editor.focusLevel, "Switching active parameter must preserve Element Focus")
+            assertEquals(setOf(0, 1), editor.vertices)
+
+            // 2. EDIT mode: switching/scrubbing parameters and reconciling must NEVER exit EDIT mode.
+            editor.setHierarchyMode(EditHierarchyMode.EDIT)
+            assertEquals(EditHierarchyMode.EDIT, editor.hierarchyMode)
+            editor.vertices = setOf(0)
+
+            vm.setParameterValueFromPanel(paramA.id, paramA.default)
+            editor.reconcileWithDocument()
+            assertEquals(EditHierarchyMode.EDIT, editor.hierarchyMode, "Parameter change must preserve EDIT mode")
+            assertEquals(setOf(0), editor.vertices)
+        }
+    }
+
+    @Test
+    fun editRequiredToolsOutsideEditModeFallIntoObjectSelectionLogic() = runBlocking {
+        withHeadEditor { _, editor, viewport ->
+            val (hitPos, layers) = findOverlappingScreenPoint(editor, viewport, minCount = 1)
+            assertTrue(layers.isNotEmpty())
+            val topLayer = layers.first()
+
+            val fallbackTools = listOf(
+                CanvasTool.LASSO_SELECT,
+                CanvasTool.BRUSH_SELECT,
+                CanvasTool.SUBDIVIDE,
+                CanvasTool.MESH_POINT,
+                CanvasTool.ARTMESH_SPLIT,
+                CanvasTool.CREATE_DEFORM_PATH,
+                CanvasTool.GLUE,
+                CanvasTool.WEIGHT_PAINT,
+                CanvasTool.BRUSH,
+            )
+            for (t in fallbackTools) {
+                editor.setHierarchyMode(EditHierarchyMode.DEFORM)
+                editor.exitElementFocus()
+                editor.objects = emptySet()
+                editor.selectLayer(null)
+                editor.tool = t
+
+                assertTrue(editor.press(hitPos, viewport, shift = false, alt = false, ctrl = false))
+                editor.release()
+
+                assertEquals(
+                    topLayer,
+                    editor.state.selectedLayerId,
+                    "Tool $t outside edit mode should fall into object selection and pick $topLayer",
+                )
+            }
+        }
+    }
+
+    /** Finds a screen position on [layerId] that picks [layerId] on top and is away from vertices of [avoidLayers]. */
+    private fun findNonVertexProbeOnLayer(
+        editor: CanvasEditor,
+        viewport: CanvasViewport,
+        layerId: String,
+        avoidLayers: Set<String>,
+    ): Offset? {
+        val preview = requireNotNull(editor.state.previewModel)
+        val target = editor.target(preview.rig.puppet, layerId, null) ?: return null
+        val pts = editor.screen(target.geometry.points, target, viewport)
+        if (pts.isEmpty() || target.indices.size < 3) return null
+        val avoidPts = avoidLayers.flatMap { id ->
+            val t = editor.target(preview.rig.puppet, id, null) ?: return@flatMap emptyList()
+            editor.screen(t.geometry.points, t, viewport)
+        }
+        val candidates = ArrayList<Offset>()
+        for (face in 0 until target.indices.size / 3) {
+            val a = pts[target.indices[face * 3]]
+            val b = pts[target.indices[face * 3 + 1]]
+            val c = pts[target.indices[face * 3 + 2]]
+            candidates += Offset((a.x + b.x + c.x) / 3f, (a.y + b.y + c.y) / 3f)
+        }
+        candidates += Offset(pts.map { it.x }.average().toFloat(), pts.map { it.y }.average().toFloat())
+        return candidates
+            .filter { p -> editor.layerCandidates(p, viewport).firstOrNull() == layerId }
+            .maxByOrNull { p -> avoidPts.minOfOrNull { (it - p).getDistance() } ?: Float.MAX_VALUE }
+            ?.takeIf { p -> avoidPts.all { (it - p).getDistance() > 11f } }
+    }
+
+    @Test
+    fun inEditArtMeshHoverShiftAddAltRemoveAndDirectSwitchInElementFocusAndEditMode() = runBlocking {
+        withHeadEditor { vm, editor, viewport ->
+            val preview = requireNotNull(editor.state.previewModel)
+            // Hide deformers so ArtMesh picks are unambiguous.
+            vm.setCanvasViewOptions(
+                vm.state.value.activeCanvas.id,
+                editor.state.activeTabView.copy(showWarp = false, showRotation = false),
+                io.github.psd2live.ui.state.CanvasMode.EDIT,
+            )
+            // Use a larger viewport scale so triangle interiors are comfortably > 11px away from vertices.
+            val zoomedViewport = viewport.copy(scale = 2.5)
+            editor.viewport = zoomedViewport
+
+            val meshLayers = editor.state.effectiveVisibleLayerIds.filter { id ->
+                editor.target(preview.rig.puppet, id, null)?.kind == "mesh"
+            }
+            var pair: Pair<Pair<String, Offset>, Pair<String, Offset>>? = null
+            outer@ for (a in meshLayers) {
+                for (b in meshLayers) {
+                    if (a == b) continue
+                    val probeA = findNonVertexProbeOnLayer(editor, zoomedViewport, a, setOf(a, b)) ?: continue
+                    val probeB = findNonVertexProbeOnLayer(editor, zoomedViewport, b, setOf(a, b)) ?: continue
+                    pair = (a to probeA) to (b to probeB)
+                    break@outer
+                }
+            }
+            assertNotNull(pair, "Expected two distinct ArtMeshes with non-vertex interior probes")
+            val (layerA, posA) = pair.first
+            val (layerB, posB) = pair.second
+
+            // 1. Element Focus (DEFORM + ELEMENT)
+            editor.objects = setOf(layerA)
+            assertTrue(editor.enterElementFocus())
+            assertTrue(editor.inElementFocus)
+            editor.tool = CanvasTool.SELECT
+
+            // Hovering non-edited ArtMesh B highlights it.
+            editor.updateHover(posB, zoomedViewport)
+            assertEquals(layerB, editor.hoveredPick?.layerId, "Hovering non-edited ArtMesh in Element Focus should set hoveredPick")
+
+            // Shift + Left Click on B adds B to active edit set in-place.
+            editor.press(posB, zoomedViewport, shift = true, alt = false, ctrl = false)
+            editor.release()
+            assertTrue(editor.inElementFocus, "Shift+add must stay in Element Focus")
+            assertEquals(setOf(layerA, layerB), editor.objects)
+            assertEquals(setOf(layerA, layerB), editor.state.selectedLayerIds)
+
+            // Alt + Left Click on B removes B from active edit set in-place (>1 mesh edited).
+            editor.press(posB, zoomedViewport, shift = false, alt = true, ctrl = false)
+            editor.release()
+            assertTrue(editor.inElementFocus, "Alt+remove must stay in Element Focus")
+            assertEquals(setOf(layerA), editor.objects)
+            assertEquals(setOf(layerA), editor.state.selectedLayerIds)
+
+            // Single Left Click on non-edited B switches active edited target to B WITHOUT exiting Element Focus.
+            editor.vertices = setOf(0)
+            editor.press(posB, zoomedViewport, shift = false, alt = false, ctrl = false)
+            editor.release()
+            assertTrue(editor.inElementFocus, "Direct click on another ArtMesh must stay in Element Focus")
+            assertEquals(setOf(layerB), editor.objects)
+            assertEquals(layerB, editor.state.selectedLayerId)
+            assertTrue(editor.vertices.isEmpty(), "Switching target clears previous vertex selection")
+
+            // Empty canvas click still clears vertices only and stays in Element Focus on B.
+            editor.vertices = setOf(0)
+            editor.press(Offset(-2000f, -2000f), zoomedViewport, shift = false, alt = false, ctrl = false)
+            editor.release()
+            assertTrue(editor.inElementFocus)
+            assertEquals(layerB, editor.state.selectedLayerId)
+            assertTrue(editor.vertices.isEmpty())
+
+            // 2. EDIT (Mesh Topology) mode
+            editor.setHierarchyMode(EditHierarchyMode.EDIT)
+            assertEquals(EditHierarchyMode.EDIT, editor.hierarchyMode)
+            editor.tool = CanvasTool.SELECT
+
+            // Hovering A highlights A.
+            editor.updateHover(posA, zoomedViewport)
+            assertEquals(layerA, editor.hoveredPick?.layerId, "Hovering non-edited ArtMesh in EDIT mode should set hoveredPick")
+
+            // Shift + Left Click adds A in-place.
+            editor.press(posA, zoomedViewport, shift = true, alt = false, ctrl = false)
+            editor.release()
+            assertEquals(EditHierarchyMode.EDIT, editor.hierarchyMode)
+            assertEquals(setOf(layerB, layerA), editor.objects)
+
+            // Alt + Left Click removes A in-place.
+            editor.press(posA, zoomedViewport, shift = false, alt = true, ctrl = false)
+            editor.release()
+            assertEquals(EditHierarchyMode.EDIT, editor.hierarchyMode)
+            assertEquals(setOf(layerB), editor.objects)
+
+            // Single Left Click switches to A WITHOUT exiting EDIT mode.
+            editor.press(posA, zoomedViewport, shift = false, alt = false, ctrl = false)
+            editor.release()
+            assertEquals(EditHierarchyMode.EDIT, editor.hierarchyMode)
+            assertEquals(setOf(layerA), editor.objects)
+            assertEquals(layerA, editor.state.selectedLayerId)
+        }
+    }
+}

@@ -481,7 +481,7 @@ internal object RigCanvasSupport {
 	 * with the deformer it sits on. Being a fraction of the canvas rather than a fixed count of its units
 	 * also keeps it the same *visual* size across documents authored at different resolutions.
 	 */
-	private const val DEFORMER_CORNER_LEG_RATIO = 0.012f
+	private const val DEFORMER_CORNER_LEG_RATIO = 0.0085f
 
 	/**
 	 * How much larger each mark sharing a corner is than the one inside it, as a fraction of the base leg.
@@ -490,10 +490,10 @@ internal object RigCanvasSupport {
 	 * one corner marked out at several scales rather than as several marks that happen to be near each
 	 * other.
 	 */
-	private const val DEFORMER_CORNER_NEST = 0.7f
+	private const val DEFORMER_CORNER_NEST = 0.45f
 
-	/** Screen-pixel offset placing Warp corner badges slightly outside the top-left corner handle. */
-	private const val DEFORMER_CORNER_OFFSET_PX = -12
+	/** Corner tab aligns flush with the deformer's top-left corner (no floating offset). */
+	private const val DEFORMER_CORNER_OFFSET_PX = 0
 
 	/**
 	 * A warp's outline for its corner mark: where its lattice actually is, how many cells across it is,
@@ -630,16 +630,18 @@ internal object RigCanvasSupport {
 		val w = (bounds.width * viewport.scale).toInt().coerceAtLeast(2)
 		val h = (bounds.height * viewport.scale).toInt().coerceAtLeast(2)
 
-		g.color = color
 		if (isDashed) {
-			g.stroke = BasicStroke(stroke, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10f, floatArrayOf(4f, 4f), 0f)
+			// Clean solid low-alpha stroke (no dashed outlines).
+			g.color = Color(color.red, color.green, color.blue, (color.alpha * 0.72f).toInt().coerceIn(40, 220))
+			g.stroke = BasicStroke(stroke, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
 			g.drawRect(x, y, w, h)
 		} else {
-			g.stroke = BasicStroke(stroke)
+			g.color = color
+			g.stroke = BasicStroke(stroke, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
 			g.drawRect(x, y, w, h)
 			val cl = minOf(cornerBracketLength, w / 3, h / 3)
 			if (cl > 2) {
-				g.stroke = BasicStroke(stroke * 1.5f)
+				g.stroke = BasicStroke(stroke * 1.35f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
 				// Top-left
 				g.drawLine(x, y, x + cl, y)
 				g.drawLine(x, y, x, y + cl)
