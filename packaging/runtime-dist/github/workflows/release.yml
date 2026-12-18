@@ -1,0 +1,419 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version without leading v (e.g. 1.7.0)"
+        required: true
+        type: string
+      prerelease:
+        description: "Mark GitHub Release as pre-release"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  id-token: write
+
+concurrency:
+  group: p2l-runtime-release-${{ github.event.inputs.version || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Prepare release
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+      prerelease: ${{ steps.ver.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve and validate version
+        id: ver
+        shell: bash
+        env:
+          INPUT_VER: ${{ inputs.version }}
+          INPUT_PRE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            VERSION="${INPUT_VER#v}"
+            PRE="$INPUT_PRE"
+          else
+            VERSION="${GITHUB_REF_NAME#v}"
+            if [[ "$VERSION" == *-* ]]; then PRE="true"; else PRE="false"; fi
+          fi
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid semver: '$VERSION'"
+            exit 1
+          fi
+          MAJOR=$(grep -E '^#define P2L_ABI_VERSION_MAJOR ' include/p2l_runtime.h | awk '{print $3}')
+          MINOR=$(grep -E '^#define P2L_ABI_VERSION_MINOR ' include/p2l_runtime.h | awk '{print $3}')
+          if [[ "$VERSION" != "${MAJOR}.${MINOR}."* ]]; then
+            echo "::error::Release version $VERSION does not match header ABI ${MAJOR}.${MINOR}.x"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRE" >> "$GITHUB_OUTPUT"
+
+  build-native:
+    name: Build ${{ matrix.platform }} (${{ matrix.variant_name }})
+    needs: prepare
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Windows x64
+          - platform: windows-x64
+            runner: windows-latest
+            os: windows
+            arch: x86_64
+            target: x86_64-pc-windows-msvc
+            variant_name: p2lrt
+            variant_suffix: ""
+            features: ""
+          - platform: windows-x64
+            runner: windows-latest
+            os: windows
+            arch: x86_64
+            target: x86_64-pc-windows-msvc
+            variant_name: cubism-host
+            variant_suffix: "-cubism-host"
+            features: "--features cubism-host"
+          # Windows arm64
+          - platform: windows-arm64
+            runner: windows-latest
+            os: windows
+            arch: arm64
+            target: aarch64-pc-windows-msvc
+            variant_name: p2lrt
+            variant_suffix: ""
+            features: ""
+          - platform: windows-arm64
+            runner: windows-latest
+            os: windows
+            arch: arm64
+            target: aarch64-pc-windows-msvc
+            variant_name: cubism-host
+            variant_suffix: "-cubism-host"
+            features: "--features cubism-host"
+          # Linux x86_64 (Ubuntu 22.04 for broad glibc compatibility)
+          - platform: linux-x86_64
+            runner: ubuntu-22.04
+            os: linux
+            arch: x86_64
+            target: x86_64-unknown-linux-gnu
+            variant_name: p2lrt
+            variant_suffix: ""
+            features: ""
+          - platform: linux-x86_64
+            runner: ubuntu-22.04
+            os: linux
+            arch: x86_64
+            target: x86_64-unknown-linux-gnu
+            variant_name: cubism-host
+            variant_suffix: "-cubism-host"
+            features: "--features cubism-host"
+          # Linux aarch64
+          - platform: linux-aarch64
+            runner: ubuntu-22.04-arm
+            os: linux
+            arch: arm64
+            target: aarch64-unknown-linux-gnu
+            variant_name: p2lrt
+            variant_suffix: ""
+            features: ""
+          - platform: linux-aarch64
+            runner: ubuntu-22.04-arm
+            os: linux
+            arch: arm64
+            target: aarch64-unknown-linux-gnu
+            variant_name: cubism-host
+            variant_suffix: "-cubism-host"
+            features: "--features cubism-host"
+          # macOS universal2 (arm64 + x86_64)
+          - platform: macos-universal
+            runner: macos-15
+            os: macos
+            arch: universal
+            target: universal
+            variant_name: p2lrt
+            variant_suffix: ""
+            features: ""
+          - platform: macos-universal
+            runner: macos-15
+            os: macos
+            arch: universal
+            target: universal
+            variant_name: cubism-host
+            variant_suffix: "-cubism-host"
+            features: "--features cubism-host"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target == 'universal' && 'aarch64-apple-darwin,x86_64-apple-darwin' || matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.platform }}-${{ matrix.variant_name }}
+
+      - name: Build runtime & Godot GDExtension
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          OS_NAME: ${{ matrix.os }}
+          ARCH_NAME: ${{ matrix.arch }}
+          TARGET: ${{ matrix.target }}
+          FEATURES: ${{ matrix.features }}
+          SUFFIX: ${{ matrix.variant_suffix }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          STAGE="dist/p2lrt-sdk-v${VERSION}-${PLATFORM}${SUFFIX}"
+          mkdir -p "$STAGE/include" "$STAGE/lib/cmake/P2lRuntime" "$STAGE/lib/pkgconfig" "dist/godot" "dist/unity"
+          cp include/p2l_runtime.h "$STAGE/include/"
+          cp LICENSE THIRD_PARTY_NOTICES.md "$STAGE/"
+          sed "s/@VERSION@/${VERSION}/g" cmake/P2lRuntimeConfig.cmake.in > "$STAGE/lib/cmake/P2lRuntime/P2lRuntimeConfig.cmake"
+          sed "s/@VERSION@/${VERSION}/g" pkg-config/p2l_runtime.pc.in > "$STAGE/lib/pkgconfig/p2l_runtime.pc"
+
+          if [[ "$TARGET" == "universal" ]]; then
+            cargo test --release $FEATURES
+            cargo build --release --lib --target aarch64-apple-darwin $FEATURES
+            cargo build --release --lib --target x86_64-apple-darwin $FEATURES
+            lipo -create target/aarch64-apple-darwin/release/libp2l_runtime.dylib target/x86_64-apple-darwin/release/libp2l_runtime.dylib -output "$STAGE/lib/libp2l_runtime.dylib"
+            lipo -create target/aarch64-apple-darwin/release/libp2l_runtime.a target/x86_64-apple-darwin/release/libp2l_runtime.a -output "$STAGE/lib/libp2l_runtime.a"
+            install_name_tool -id "@rpath/libp2l_runtime.dylib" "$STAGE/lib/libp2l_runtime.dylib"
+            cp "$STAGE/lib/libp2l_runtime.dylib" "dist/unity/libp2l_runtime.dylib"
+
+            (cd godot && cargo build --release --target aarch64-apple-darwin $FEATURES && cargo build --release --target x86_64-apple-darwin $FEATURES)
+            lipo -create godot/target/aarch64-apple-darwin/release/libp2l_godot.dylib godot/target/x86_64-apple-darwin/release/libp2l_godot.dylib -output "dist/godot/libp2l_godot.dylib"
+            install_name_tool -id "@rpath/libp2l_godot.dylib" "dist/godot/libp2l_godot.dylib"
+          else
+            if [[ "$ARCH_NAME" != "arm64" || "$OS_NAME" != "windows" ]]; then
+              if [[ "$OS_NAME" == "windows" ]]; then
+                cargo test --release --target "$TARGET" $FEATURES -- --test-threads=1
+              else
+                cargo test --release --target "$TARGET" $FEATURES
+              fi
+            fi
+            cargo build --release --lib --target "$TARGET" $FEATURES
+            (cd godot && cargo build --release --target "$TARGET" $FEATURES)
+
+            if [[ "$OS_NAME" == "windows" ]]; then
+              cp "target/$TARGET/release/p2l_runtime.dll" "$STAGE/lib/"
+              cp "target/$TARGET/release/p2l_runtime.dll.lib" "$STAGE/lib/"
+              cp "target/$TARGET/release/p2l_runtime.lib" "$STAGE/lib/"
+              cp "target/$TARGET/release/p2l_runtime.dll" "dist/unity/p2l_runtime.dll"
+              cp "godot/target/$TARGET/release/p2l_godot.dll" "dist/godot/p2l_godot.dll"
+            else
+              cp "target/$TARGET/release/libp2l_runtime.so" "$STAGE/lib/"
+              cp "target/$TARGET/release/libp2l_runtime.a" "$STAGE/lib/"
+              cp "target/$TARGET/release/libp2l_runtime.so" "dist/unity/libp2l_runtime.so"
+              cp "godot/target/$TARGET/release/libp2l_godot.so" "dist/godot/libp2l_godot.so"
+            fi
+          fi
+
+          mkdir -p dist/archives
+          if [[ "$OS_NAME" == "windows" ]]; then
+            pwsh -NoProfile -Command "Compress-Archive -Path '$STAGE' -DestinationPath 'dist/archives/p2lrt-sdk-v${VERSION}-${PLATFORM}${SUFFIX}.zip' -Force"
+          else
+            tar -czf "dist/archives/p2lrt-sdk-v${VERSION}-${PLATFORM}${SUFFIX}.tar.gz" -C dist "p2lrt-sdk-v${VERSION}-${PLATFORM}${SUFFIX}"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.platform }}-${{ matrix.variant_name }}
+          path: |
+            dist/archives/*
+            dist/godot/*
+            dist/unity/*
+          if-no-files-found: error
+
+  build-wasm:
+    name: Build Web / WASM
+    needs: prepare
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: wasm
+
+      - name: Build both WASM variants and stage npm package
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/web
+          cargo build --release --lib --target wasm32-unknown-unknown
+          cp target/wasm32-unknown-unknown/release/p2l_runtime.wasm dist/web/p2l_runtime.wasm
+
+          cargo build --release --lib --target wasm32-unknown-unknown --features cubism-host
+          cp target/wasm32-unknown-unknown/release/p2l_runtime.wasm dist/web/p2l_runtime_cubism_host.wasm
+
+          cp web/p2l.js web/index.d.ts LICENSE THIRD_PARTY_NOTICES.md README.md dist/web/
+          sed "s/@VERSION@/${VERSION}/g" web/package.json > dist/web/package.json
+
+          tar -czf "dist/p2lrt-web-v${VERSION}.tar.gz" -C dist/web .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: |
+            dist/web/**
+            dist/p2lrt-web-*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    name: Assemble & Publish
+    needs: [prepare, build-native, build-wasm]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Assemble Godot Addons, Unity UPM, and SHA256SUMS
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+
+          # 1. Copy C SDK archives & Web archive
+          find artifacts -path '*/archives/*' -type f -exec cp {} release-assets/ \;
+          cp artifacts/web-dist/p2lrt-web-v${VERSION}.tar.gz release-assets/
+
+          # 2. Package Godot 4 Addon zips (standard + cubism-host)
+          for variant in p2lrt cubism-host; do
+            suffix=""; [[ "$variant" == "cubism-host" ]] && suffix="-cubism-host"
+            gdir="stage/godot-${variant}/addons/p2l_character"
+            mkdir -p "$gdir/bin/windows/x86_64" "$gdir/bin/windows/arm64" "$gdir/bin/linux/x86_64" "$gdir/bin/linux/arm64" "$gdir/bin/macos"
+            cp godot/p2l.gdextension "$gdir/"
+            cp LICENSE THIRD_PARTY_NOTICES.md "$gdir/"
+            cp "artifacts/native-windows-x64-${variant}/godot/p2l_godot.dll" "$gdir/bin/windows/x86_64/"
+            cp "artifacts/native-windows-arm64-${variant}/godot/p2l_godot.dll" "$gdir/bin/windows/arm64/"
+            cp "artifacts/native-linux-x86_64-${variant}/godot/libp2l_godot.so" "$gdir/bin/linux/x86_64/"
+            cp "artifacts/native-linux-aarch64-${variant}/godot/libp2l_godot.so" "$gdir/bin/linux/arm64/"
+            cp "artifacts/native-macos-universal-${variant}/godot/libp2l_godot.dylib" "$gdir/bin/macos/"
+            (cd "stage/godot-${variant}" && zip -rq "../../release-assets/p2lrt-godot-v${VERSION}${suffix}.zip" addons)
+          done
+
+          # 3. Package Unity UPM tarballs (standard + cubism-host)
+          for variant in p2lrt cubism-host; do
+            suffix=""; [[ "$variant" == "cubism-host" ]] && suffix="-cubism-host"
+            udir="stage/unity-${variant}/package"
+            mkdir -p "$udir/Runtime/Scripts" "$udir/Runtime/Plugins/Windows/x86_64" "$udir/Runtime/Plugins/Windows/arm64" \
+                     "$udir/Runtime/Plugins/Linux/x86_64" "$udir/Runtime/Plugins/Linux/arm64" "$udir/Runtime/Plugins/macOS" "$udir/Editor"
+            sed "s/@VERSION@/${VERSION}/g" bindings/unity/package.json > "$udir/package.json"
+            cp LICENSE THIRD_PARTY_NOTICES.md "$udir/"
+            cp bindings/csharp/P2lNative.cs bindings/csharp/P2l.cs bindings/unity/P2LCharacter.cs "$udir/Runtime/Scripts/"
+            cp bindings/unity/Runtime/PSD2Live.Runtime.asmdef "$udir/Runtime/"
+            cp bindings/unity/Editor/PSD2Live.Runtime.Editor.asmdef bindings/unity/Editor/P2lrtImporter.cs "$udir/Editor/"
+            cp "artifacts/native-windows-x64-${variant}/unity/p2l_runtime.dll" "$udir/Runtime/Plugins/Windows/x86_64/"
+            cp "artifacts/native-windows-arm64-${variant}/unity/p2l_runtime.dll" "$udir/Runtime/Plugins/Windows/arm64/"
+            cp "artifacts/native-linux-x86_64-${variant}/unity/libp2l_runtime.so" "$udir/Runtime/Plugins/Linux/x86_64/"
+            cp "artifacts/native-linux-aarch64-${variant}/unity/libp2l_runtime.so" "$udir/Runtime/Plugins/Linux/arm64/"
+            cp "artifacts/native-macos-universal-${variant}/unity/libp2l_runtime.dylib" "$udir/Runtime/Plugins/macOS/"
+            tar -czf "release-assets/com.psd2live.runtime-${VERSION}${suffix}.tgz" -C "stage/unity-${variant}" package
+          done
+
+          # 4. Compliance audit on all assembled release assets
+          if find release-assets stage -iname '*Live2DCubismCore*' | grep -q .; then
+            echo "::error::Cubism SDK binary detected in release assets!"
+            exit 1
+          fi
+
+          # 5. Checksums
+          (cd release-assets && sha256sum * > SHA256SUMS.txt)
+
+      - name: Update Unity UPM branch (upm + upm-v<version>)
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          UPM_WORK=$(mktemp -d)
+          cp -r stage/unity-p2lrt/package/. "$UPM_WORK/"
+          cd "$UPM_WORK"
+          git init -b upm
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "chore(upm): release com.psd2live.runtime v${VERSION}"
+          git tag -f "upm-v${VERSION}"
+          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          git push -f origin upm
+          git push -f origin "upm-v${VERSION}"
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          PRE: ${{ needs.prepare.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          NOTES="PSD2Live runtime \`${TAG}\` (MIT License).
+
+          Includes both **standard pure \`.p2lrt\`** and optional **\`-cubism-host\`** (dynamic-loading hooks only; no Cubism SDK binaries bundled) packages for:
+          - C/C++ SDKs (Windows x64/arm64, macOS universal2, Linux x86_64/aarch64)
+          - Godot 4.3+ GDExtension Addon
+          - Unity UPM (\`com.psd2live.runtime\`, also available via \`#upm\` / \`#upm-v${VERSION}\`)
+          - WebAssembly + WebGL player (\`p2lrt-web-v${VERSION}.tar.gz\`)"
+
+          PRE_FLAG=""
+          [[ "$PRE" == "true" ]] && PRE_FLAG="--prerelease"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* --title "p2l-runtime ${TAG}" --notes "$NOTES" $PRE_FLAG
+          fi
+
+      - name: Publish to npm (when vars.ENABLE_NPM_PUBLISH == 'true')
+        if: vars.ENABLE_NPM_PUBLISH == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Run npm publish
+        if: vars.ENABLE_NPM_PUBLISH == 'true'
+        working-directory: artifacts/web-dist/web
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          npm publish --access public --provenance
+
+      - name: Publish to crates.io (when vars.ENABLE_CRATES_PUBLISH == 'true')
+        if: vars.ENABLE_CRATES_PUBLISH == 'true'
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          cargo publish --locked

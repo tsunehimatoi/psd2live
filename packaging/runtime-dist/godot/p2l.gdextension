@@ -1,0 +1,16 @@
+[configuration]
+entry_symbol = "gdext_rust_init"
+compatibility_minimum = 4.3
+reloadable = true
+
+[libraries]
+windows.debug.x86_64 = "res://addons/p2l_character/bin/windows/x86_64/p2l_godot.dll"
+windows.release.x86_64 = "res://addons/p2l_character/bin/windows/x86_64/p2l_godot.dll"
+windows.debug.arm64 = "res://addons/p2l_character/bin/windows/arm64/p2l_godot.dll"
+windows.release.arm64 = "res://addons/p2l_character/bin/windows/arm64/p2l_godot.dll"
+linux.debug.x86_64 = "res://addons/p2l_character/bin/linux/x86_64/libp2l_godot.so"
+linux.release.x86_64 = "res://addons/p2l_character/bin/linux/x86_64/libp2l_godot.so"
+linux.debug.arm64 = "res://addons/p2l_character/bin/linux/arm64/libp2l_godot.so"
+linux.release.arm64 = "res://addons/p2l_character/bin/linux/arm64/libp2l_godot.so"
+macos.debug = "res://addons/p2l_character/bin/macos/libp2l_godot.dylib"
+macos.release = "res://addons/p2l_character/bin/macos/libp2l_godot.dylib"

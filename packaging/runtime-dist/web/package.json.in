@@ -1,0 +1,46 @@
+{
+  "name": "p2l-runtime",
+  "version": "@VERSION@",
+  "description": "MIT-licensed WebAssembly + WebGL runtime for playing .p2lrt rigs compiled by PSD2Live.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./p2l.js",
+  "module": "./p2l.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./p2l.js"
+    },
+    "./p2l_runtime.wasm": "./p2l_runtime.wasm",
+    "./p2l_runtime_cubism_host.wasm": "./p2l_runtime_cubism_host.wasm",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "p2l.js",
+    "index.d.ts",
+    "p2l_runtime.wasm",
+    "p2l_runtime_cubism_host.wasm",
+    "README.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/@DIST_REPO@.git"
+  },
+  "homepage": "https://github.com/@DIST_REPO@#web--typescript-npm",
+  "bugs": {
+    "url": "https://github.com/@DIST_REPO@/issues"
+  },
+  "keywords": [
+    "psd2live",
+    "p2lrt",
+    "wasm",
+    "webgl",
+    "2d",
+    "rig",
+    "animation",
+    "live2d"
+  ]
+}

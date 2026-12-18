@@ -1,0 +1,10 @@
+prefix=${pcfiledir}/../..
+exec_prefix=${prefix}
+libdir=${exec_prefix}/lib
+includedir=${prefix}/include
+
+Name: p2l_runtime
+Description: PSD2Live .p2lrt runtime with unified C ABI
+Version: @VERSION@
+Libs: -L${libdir} -lp2l_runtime
+Cflags: -I${includedir}

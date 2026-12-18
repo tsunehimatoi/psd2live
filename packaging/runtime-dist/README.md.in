@@ -1,0 +1,83 @@
+# p2l-runtime
+
+Standalone MIT-licensed runtime for playing `.p2lrt` rigs compiled by [PSD2Live](https://github.com/tsunehimatoi/psd2live) — deformation, physics, cloth/hair XPBD simulation, procedural behaviors, logic graph VM, hit testing, and software/GPU rendering through one backward-compatible C ABI.
+
+> [!NOTE]
+> This repository is an **automated MIT distribution mirror** synced from [`psd2live/runtime`](https://github.com/tsunehimatoi/psd2live/tree/main/runtime).
+> Please submit code pull requests to the main `psd2live` repository.
+
+## Build Variants
+
+Every release provides two prebuilt variants:
+
+1. **Standard (default, pure `.p2lrt`)**: Plays `.p2lrt` rigs with zero third-party SDK dependencies.
+2. **Optional `-cubism-host` variant**: Built with `--features cubism-host`. Adds dynamic-loading hooks so existing `p2l_rig_load*` / `p2l_model_load*` callers can also load `.moc3` / `.model3.json` / `.zip` models when paired with a **user-supplied** official `Live2DCubismCore` library (`p2l_set_cubism_core`, `CUBISM_CORE_LIBRARY`, or `CUBISM_SDK_ROOT`). No Cubism SDK binaries are bundled.
+
+## Quick Start
+
+### C / C++ / Unreal
+Download `p2lrt-sdk-v<version>-<os>-<arch>.{zip,tar.gz}` from [Releases](https://github.com/tsunehimatoi/p2l-runtime/releases).
+
+Each archive contains:
+- `include/p2l_runtime.h`
+- `lib/` (shared library, static library, and import `.lib` on Windows)
+- `lib/cmake/P2lRuntime/P2lRuntimeConfig.cmake` (`find_package(P2lRuntime REQUIRED)`)
+- `lib/pkgconfig/p2l_runtime.pc`
+
+```c
+#include "p2l_runtime.h"
+
+if (!P2L_ABI_COMPATIBLE(p2l_abi_version())) {
+    /* Runtime library is older than the header */
+}
+```
+
+See `examples/c/render_example.c` for a complete end-to-end sample.
+
+### Web / TypeScript (npm)
+```bash
+npm install p2l-runtime
+```
+
+```ts
+import { P2LPlayer } from "p2l-runtime";
+import wasmUrl from "p2l-runtime/p2l_runtime.wasm?url";
+
+const player = await P2LPlayer.create(canvas, wasmUrl, "/models/character.p2lrt");
+player.play("Idle");
+player.lookAt(0.4, 0.1);
+```
+
+For optional `.moc3` host loading in the browser (alongside user-loaded `live2dcubismcore.min.js`), load `p2l-runtime/p2l_runtime_cubism_host.wasm`.
+
+### Godot 4 (GDExtension)
+Download `p2lrt-godot-v<version>.zip` (or `-cubism-host.zip`) from Releases and extract `addons/p2l_character/` into your Godot 4.3+ project. Add a `P2LCharacter` node and assign your `.p2lrt` file to **Rig Path**.
+
+### Unity (UPM)
+Install via Unity Package Manager using the `upm` branch (or a specific release tag `upm-v<version>`):
+
+```text
+https://github.com/tsunehimatoi/p2l-runtime.git#upm
+```
+
+Or download `com.psd2live.runtime-<version>.tgz` from Releases and install from tarball in Package Manager.
+
+### Rust (crates.io)
+```toml
+[dependencies]
+p2l-runtime = "@VERSION@"
+```
+
+## Building from Source
+
+```bash
+# Pure .p2lrt runtime (default)
+cargo build --release --lib
+
+# With optional Cubism host dynamic-loading layer
+cargo build --release --lib --features cubism-host
+```
+
+## License
+
+MIT License. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

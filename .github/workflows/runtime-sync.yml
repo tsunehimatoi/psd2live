@@ -1,0 +1,130 @@
+# Syncs `runtime/` + `p2l.js` + distribution templates to the standalone MIT `p2l-runtime` repository.
+# Triggered automatically when pushing a `runtime-v*` tag, or manually via workflow_dispatch.
+#
+# Required repository secret in `psd2live`:
+#   RUNTIME_DIST_TOKEN — Fine-grained PAT (or GitHub App token) with `contents: write` and `workflows: write`
+#                        on the target `p2l-runtime` repository.
+# Optional repository variable:
+#   RUNTIME_DIST_REPO  — Defaults to `<owner>/p2l-runtime`.
+name: Sync runtime distribution
+
+on:
+  push:
+    tags:
+      - "runtime-v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Runtime version without leading v (e.g. 1.7.0)"
+        required: true
+        type: string
+      push_tag:
+        description: "Push v<version> tag to p2l-runtime to trigger its Release workflow"
+        required: false
+        type: boolean
+        default: true
+      dry_run:
+        description: "Stage and audit only (do not push to p2l-runtime)"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runtime-sync-${{ github.event.inputs.version || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Stage, audit, and sync to p2l-runtime
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    env:
+      DIST_REPO: ${{ vars.RUNTIME_DIST_REPO || format('{0}/p2l-runtime', github.repository_owner) }}
+      MAIN_REPO: ${{ github.repository }}
+    steps:
+      - name: Checkout main repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve version
+        id: ver
+        shell: bash
+        env:
+          INPUT_VER: ${{ inputs.version }}
+          INPUT_PUSH_TAG: ${{ inputs.push_tag }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            VERSION="${INPUT_VER#v}"
+            PUSH_TAG="$INPUT_PUSH_TAG"
+            DRY_RUN="$INPUT_DRY_RUN"
+          else
+            VERSION="${GITHUB_REF_NAME#runtime-v}"
+            PUSH_TAG="true"
+            DRY_RUN="false"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+          echo "push_tag=$PUSH_TAG" >> "$GITHUB_OUTPUT"
+          echo "dry_run=$DRY_RUN" >> "$GITHUB_OUTPUT"
+
+      - name: Stage and audit MIT distribution tree
+        run: |
+          python3 .github/scripts/sync_runtime_dist.py \
+            --version "${{ steps.ver.outputs.version }}" \
+            --out "$RUNNER_TEMP/p2l-runtime-stage" \
+            --dist-repo "$DIST_REPO" \
+            --main-repo "$MAIN_REPO"
+
+      - name: Push to standalone distribution repository
+        if: steps.ver.outputs.dry_run != 'true'
+        shell: bash
+        env:
+          TOKEN: ${{ secrets.RUNTIME_DIST_TOKEN }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          PUSH_TAG: ${{ steps.ver.outputs.push_tag }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$TOKEN" ]]; then
+            echo "::error::Missing secret RUNTIME_DIST_TOKEN (needs contents:write and workflows:write on $DIST_REPO)."
+            exit 1
+          fi
+
+          WORK="$RUNNER_TEMP/p2l-runtime-git"
+          git clone "https://x-access-token:${TOKEN}@github.com/${DIST_REPO}.git" "$WORK"
+          cd "$WORK"
+
+          # Handle brand-new empty repository cleanly
+          if git show-ref --verify --quiet refs/remotes/origin/main; then
+            git checkout -B main origin/main
+          else
+            git checkout --orphan main
+          fi
+
+          # Replace tracked content cleanly while preserving .git
+          find . -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
+          cp -a "$RUNNER_TEMP/p2l-runtime-stage/." .
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(sync): p2l-runtime v${VERSION} (from ${MAIN_REPO}@${SOURCE_SHA:0:12})"
+          fi
+          git push origin main
+
+          if [[ "$PUSH_TAG" == "true" ]]; then
+            git tag -f "$TAG" -m "p2l-runtime ${TAG} (from ${MAIN_REPO}@${SOURCE_SHA:0:12})"
+            git push origin "refs/tags/${TAG}" --force
+          fi

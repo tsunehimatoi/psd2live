@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  audit-and-test:
+    name: Test (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x86_64
+            runner: ubuntu-22.04
+          - name: Windows x64
+            runner: windows-latest
+          - name: macOS arm64
+            runner: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: MIT & SDK compliance audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Ensure no Cubism SDK binaries or GPL repository files leaked into this MIT repo
+          if find . -maxdepth 4 \( -iname '*Live2DCubismCore*' -o -iname '*umamo*' \) | grep -q .; then
+            echo "::error::Forbidden Cubism SDK binary or non-MIT module found!"
+            exit 1
+          fi
+          test -f LICENSE
+          grep -q "MIT License" LICENSE
+
+      - name: Test default (pure .p2lrt)
+        run: cargo test --release
+
+      - name: Test optional cubism-host feature
+        run: cargo test --release --features cubism-host
+
+      - name: Check WASM builds (both variants)
+        run: |
+          cargo build --release --lib --target wasm32-unknown-unknown
+          cargo build --release --lib --target wasm32-unknown-unknown --features cubism-host
+
+      - name: Check Godot 4 GDExtension build (both variants)
+        working-directory: godot
+        run: |
+          cargo build --release
+          cargo build --release --features cubism-host

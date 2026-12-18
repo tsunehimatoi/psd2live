@@ -1,0 +1,18 @@
+{
+  "name": "PSD2Live.Runtime.Editor",
+  "rootNamespace": "PSD2Live.Runtime.Editor",
+  "references": [
+    "PSD2Live.Runtime"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

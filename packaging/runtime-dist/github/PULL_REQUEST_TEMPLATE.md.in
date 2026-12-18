@@ -1,0 +1,12 @@
+<!--
+This repository (`p2l-runtime`) is an automated MIT distribution mirror synced from `psd2live/runtime`.
+Direct pull requests here cannot be merged because changes would be overwritten on the next sync.
+
+Please open your pull request against the main repository instead:
+https://github.com/@MAIN_REPO@/pulls
+-->
+
+### Please submit pull requests to `@MAIN_REPO@`
+
+This repository is automatically synced from `runtime/` in [`@MAIN_REPO@`](https://github.com/@MAIN_REPO@).
+To contribute code, bindings, or documentation changes, please open a pull request in `@MAIN_REPO@`.
