@@ -429,7 +429,7 @@ internal fun DockWorkspaceView(
                     onToggleExpanded = { AppSettings.workspaceTabRailExpanded = !railExpanded },
                     onExpand = { AppSettings.workspaceTabRailExpanded = true },
                     onResetLayout = onResetLayout,
-                    modifier = Modifier.width(railWidth).fillMaxHeight().graphicsLayer().tutorialTarget(TutorialTargetId.WORKSPACE_STRIP),
+                    modifier = Modifier.width(railWidth).fillMaxHeight().graphicsLayer { clip = true }.tutorialTarget(TutorialTargetId.WORKSPACE_STRIP),
                 )
                 Spacer(Modifier.width(Spacing.Margin))
                 workspaceBody(Modifier.weight(1f).fillMaxHeight())
@@ -437,7 +437,7 @@ internal fun DockWorkspaceView(
         } else {
             Column(Modifier.fillMaxSize().background(colors.windowBackground)) {
                 Row(
-                    Modifier.fillMaxWidth().height(26.dp).graphicsLayer().tutorialTarget(TutorialTargetId.WORKSPACE_STRIP),
+                    Modifier.fillMaxWidth().height(26.dp).graphicsLayer { clip = true }.tutorialTarget(TutorialTargetId.WORKSPACE_STRIP),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     // The strip shows no pose; its chips' positioning callbacks would ask for the whole window on each.
@@ -671,11 +671,11 @@ private fun DockTree(node: DockNode, session: DockSession, modifier: Modifier, w
             }
             if (node.horizontal) Row(Modifier.fillMaxSize()) {
                 DockTree(node.first, session, Modifier.weight(node.ratio).fillMaxHeight(), window, state, viewModel, content)
-                Box(splitter.width(Spacing.Gap).fillMaxHeight())
+                Box(splitter.width(Spacing.Gap).fillMaxHeight().graphicsLayer { clip = true })
                 DockTree(node.second, session, Modifier.weight(1f - node.ratio).fillMaxHeight(), window, state, viewModel, content)
             } else Column(Modifier.fillMaxSize()) {
                 DockTree(node.first, session, Modifier.weight(node.ratio).fillMaxWidth(), window, state, viewModel, content)
-                Box(splitter.height(Spacing.Gap).fillMaxWidth())
+                Box(splitter.height(Spacing.Gap).fillMaxWidth().graphicsLayer { clip = true })
                 DockTree(node.second, session, Modifier.weight(1f - node.ratio).fillMaxWidth(), window, state, viewModel, content)
             }
         }
@@ -711,12 +711,15 @@ private fun DockTree(node: DockNode, session: DockSession, modifier: Modifier, w
         }
     }) {
         val cornerMaskColor = if (state.canvasBackground.windowTransparent) Color.Transparent else colors.windowBackground
-        Column(Modifier.fillMaxSize().panelCardWithoutLayer(
-            cornerRadius = Corners.Panel,
-            panelBackground = colors.panelBackground,
-            maskBackground = cornerMaskColor,
-            borderColor = colors.divider,
-        )) {
+        Column(Modifier
+            .fillMaxSize()
+            .then(if (!isCanvasModule(node.selected)) Modifier.graphicsLayer { clip = true } else Modifier)
+            .panelCardWithoutLayer(
+                cornerRadius = Corners.Panel,
+                panelBackground = colors.panelBackground,
+                maskBackground = cornerMaskColor,
+                borderColor = colors.divider,
+            )) {
             val single = node.modules.size == 1
             if (single) {
                 DockHeader(node.selected, session, Modifier.fillMaxWidth(), state, viewModel, standalone = true)
@@ -1007,6 +1010,7 @@ private fun DockJunctionOverlay(root: DockNode, session: DockSession, window: ja
                 Box(Modifier.offset {
                     IntOffset((junction.center.x - halfHandle).roundToInt(), (junction.center.y - halfHandle).roundToInt())
                 }.size(handle)
+                    .graphicsLayer { clip = true }
                     .hoverable(interaction)
                     .pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR)))
                     .drawBehind {
@@ -1376,18 +1380,18 @@ private fun DockModuleContent(
 				vm.editorForFocusedCanvas().beginTreeCreate(kind, relation, isDeformer, target)
 			},
 		)
-		"skeleton" -> Box(Modifier.fillMaxSize().graphicsLayer()) { SkeletonTreeView(poseless, vm) }
-		"history" -> HistoryTreeView(poseless, vm, Modifier.fillMaxSize().graphicsLayer())
-		"log" -> BottomLogDock(poseless, vm, Modifier.fillMaxSize().graphicsLayer(), fillDock = true)
+		"skeleton" -> Box(Modifier.fillMaxSize().graphicsLayer { clip = true }) { SkeletonTreeView(poseless, vm) }
+		"history" -> HistoryTreeView(poseless, vm, Modifier.fillMaxSize().graphicsLayer { clip = true })
+		"log" -> BottomLogDock(poseless, vm, Modifier.fillMaxSize().graphicsLayer { clip = true }, fillDock = true)
 		"animationEditor" -> AnimationEditorView(state, vm)
 		"logicGraph" -> LogicGraphPanel(state, vm)
-		"settings" -> Box(Modifier.fillMaxSize().graphicsLayer()) {
+		"settings" -> Box(Modifier.fillMaxSize().graphicsLayer { clip = true }) {
             if (poseless.rigEdits.modifierStack != null) ModelPresetsSection(poseless, vm)
             else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                 ModelPresetsSection(poseless, vm)
             }
 		}
-		"layers" -> Box(Modifier.fillMaxSize().graphicsLayer()) { LayersTableView(poseless, vm) }
+		"layers" -> Box(Modifier.fillMaxSize().graphicsLayer { clip = true }) { LayersTableView(poseless, vm) }
 		"parameters" -> ParametersListView(state, vm)
 		"tools" -> ToolDetailsView(vm.canvasEditorFor(state.activeCanvas.id), vm, state)
 		"mesh" -> MeshPanelView(state, vm)
@@ -1399,7 +1403,7 @@ private fun DockModuleContent(
 		"shadow" -> io.github.psd2live.ui.views.shadow.ShadowPanelView(vm, state)
 		"atlas" -> io.github.psd2live.ui.views.texture.AtlasPageView(state, vm)
 		"texture" -> io.github.psd2live.ui.views.texture.TextureInspectorPanel(state, vm)
-		"materials" -> Box(Modifier.fillMaxSize().graphicsLayer()) { MaterialsPanel(state, vm) }
+		"materials" -> Box(Modifier.fillMaxSize().graphicsLayer { clip = true }) { MaterialsPanel(state, vm) }
 	}
 }
 

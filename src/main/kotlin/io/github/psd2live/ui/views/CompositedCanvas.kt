@@ -16,6 +16,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onLayoutRectChanged
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import io.github.psd2live.render.CompositedView
@@ -61,7 +64,12 @@ internal fun CompositedCanvas(
 	}
 	// The draw lambda is the remembered view's: a recomposition hands the modifier the same one, so Compose does
 	// not draw (and the compositor replay) the window again just because this canvas composed.
-	Spacer(modifier.drawBehind(view.composeDraw))
+	Spacer(
+		modifier
+			.onGloballyPositioned(view.onPositioned)
+			.onLayoutRectChanged(throttleMillis = 0, debounceMillis = 0, callback = view.onRectChanged)
+			.drawBehind(view.composeDraw),
+	)
 }
 
 internal class CompositedDraw(
@@ -90,6 +98,7 @@ internal class CompositedDraw(
 	private var disposed = false
 	private var picture: Picture? = null
 	private var cachedView: CompositedView? = null
+	private var lastCoords: androidx.compose.ui.layout.LayoutCoordinates? = null
 	private var lastLeft = Float.NaN
 	private var lastTop = Float.NaN
 	private var lastWidth = -1f
@@ -98,6 +107,46 @@ internal class CompositedDraw(
 	private var lastFontScale = -1f
 	private var lastDirection: LayoutDirection? = null
 	private var unregisterGpuHolder: (() -> Unit)? = null
+
+	val onPositioned: (androidx.compose.ui.layout.LayoutCoordinates) -> Unit = { coords ->
+		lastCoords = coords
+		if (coords.isAttached) syncPositionIfMoved(coords.positionInWindow())
+	}
+
+	val onRectChanged: (androidx.compose.ui.spatial.RelativeLayoutBounds) -> Unit = { bounds ->
+		val pos = lastCoords?.takeIf { it.isAttached }?.positionInWindow()
+			?: bounds.positionInWindow.let { Offset(it.x.toFloat(), it.y.toFloat()) }
+		syncPositionIfMoved(pos)
+	}
+
+	private fun syncPositionIfMoved(pos: Offset) {
+		val windowGpu = gpu ?: return
+		if (!shown || disposed || !enabled.value || !windowGpu.composited.value) return
+		val prev = cachedView ?: return
+		if (lastWidth <= 0f || lastHeight <= 0f || lastDensity <= 0f) return
+		val dir = lastDirection ?: return
+		if (kotlin.math.abs(pos.x - lastLeft) <= 0.05f && kotlin.math.abs(pos.y - lastTop) <= 0.05f) return
+		lastLeft = pos.x
+		lastTop = pos.y
+		val drawDensity = Density(lastDensity, lastFontScale)
+		val holeSize = Size(lastWidth, lastHeight)
+		val next = CompositedView(
+			left = pos.x,
+			top = pos.y,
+			width = prev.width,
+			height = prev.height,
+			order = order,
+			layer = layer,
+			stale = { isStale() },
+			prepare = { prepare(drawDensity, dir, holeSize) },
+			isEmpty = { picture?.approximateOpCount == 0 },
+		) { target, _ ->
+			paint(target, drawDensity, dir, holeSize)
+		}
+		cachedView = next
+		windowGpu.showView(viewId, next)
+		windowGpu.requestRedraw()
+	}
 
 	fun start() {
 		observer.start()
@@ -157,7 +206,7 @@ internal class CompositedDraw(
 	val composeDraw: DrawScope.() -> Unit = {
 		val gpu = gpu
 		if (gpu != null && enabled.value && gpu.composited.value && gpu.compositing) {
-			val at = origin.value
+			val at = lastCoords?.takeIf { it.isAttached }?.positionInWindow() ?: origin.value
 			val d = density
 			val fs = fontScale
 			val drawDensity = Density(d, fs)

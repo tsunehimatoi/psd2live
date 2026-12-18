@@ -70,7 +70,7 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
     val drag = remember { ParameterDragState() }
     val preview = rememberGraphicsLayer()
     val listState = rememberLazyListState()
-    var container by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val container = remember { LayoutCoordsBox() }
     var expected by remember { mutableStateOf<String?>(null) }
     val folderIds = remember(nodes) { nodes.filter { it.name != null }.map { it.id } }
 
@@ -88,7 +88,7 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
         renaming = id; renameDraft = tr("parameters.newFolderName")
     }
     fun startDrag(layout: ParamItemLayout, position: Offset, row: LayoutCoordinates) {
-        val parent = container ?: return
+        val parent = container.value ?: return
         if (!enabled || !parent.isAttached || !row.isAttached) return
         val top = parent.localPositionOf(row, Offset.Zero).y
         val measured = bounds[layout.key] ?: layout.copy(top = top, bottom = top + row.size.height)
@@ -197,7 +197,7 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
             style = typography.caption,
             modifier = Modifier.padding(Spacing.Margin),
         )
-        Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { container = it }
+        Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { container.value = it }
             .onPointerEvent(PointerEventType.Move) { event ->
                 if (drag.isPressed) event.changes.firstOrNull()?.let { drag.onMove(it.position, bounds.values) }
             }
@@ -239,18 +239,22 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                     val name = entry.name
                     val descendants = entry.descendants
                     val layout = entry.layout
-                    var rowCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+                    val rowCoords = remember { LayoutCoordsBox() }
                     DisposableEffect(node.id, ordering) { onDispose { bounds.remove(node.id) } }
                     Box(Modifier.fillMaxWidth().parameterDragRow(layout, drag, bounds.values, preview)
                         .onPointerEvent(PointerEventType.Press) { event ->
                             if (event.button == PointerButton.Primary && !drag.isPressed) drag.suppressClick = false
                         }
                         .onGloballyPositioned { row ->
-                            rowCoords = row
-                            val parent = container
+                            rowCoords.value = row
+                            val parent = container.value
                             if (parent != null && parent.isAttached && row.isAttached) {
                                 val top = parent.localPositionOf(row, Offset.Zero).y
-                                bounds[node.id] = layout.copy(top = top, bottom = top + row.size.height)
+                                val bottom = top + row.size.height
+                                val prev = bounds[node.id]
+                                if (prev == null || kotlin.math.abs(prev.top - top) > 0.05f || kotlin.math.abs(prev.bottom - bottom) > 0.05f) {
+                                    bounds[node.id] = layout.copy(top = top, bottom = bottom)
+                                }
                             }
                         }) {
                         if (node.name != null) ParameterFolderRow(

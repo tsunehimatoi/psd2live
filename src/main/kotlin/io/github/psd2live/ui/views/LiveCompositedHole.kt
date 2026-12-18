@@ -17,9 +17,12 @@ import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onLayoutRectChanged
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.spatial.RelativeLayoutBounds
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import io.github.psd2live.render.CompositedView
@@ -135,6 +138,7 @@ internal fun LiveCompositedHole(
 	Spacer(
 		modifier
 			.onGloballyPositioned(holder.onPositioned)
+			.onLayoutRectChanged(throttleMillis = 0, debounceMillis = 0, callback = holder.onRectChanged)
 			.drawBehind(holder.composeDraw),
 	)
 }
@@ -172,6 +176,7 @@ internal class LiveHoleHolder(
 	private var lastClipWidth = Float.NaN
 	private var lastClipHeight = Float.NaN
 	private var cachedView: CompositedView? = null
+	private var lastCoords: LayoutCoordinates? = null
 
 	private val paintCallback: (Canvas, io.github.psd2live.render.GpuFrame?) -> Unit = { target, _ ->
 		if (!disposed) {
@@ -271,9 +276,10 @@ internal class LiveHoleHolder(
 		}
 	}
 
-	val onPositioned: (androidx.compose.ui.layout.LayoutCoordinates) -> Unit = { coords ->
+	val onPositioned: (LayoutCoordinates) -> Unit = { coords ->
 		if (!disposed) {
 			if (coords.isAttached) {
+				lastCoords = coords
 				val pos = coords.positionInWindow()
 				val bounds = coords.boundsInWindow()
 				updatePositionedBounds(
@@ -288,6 +294,7 @@ internal class LiveHoleHolder(
 					nodeHeight = coords.size.height.toFloat(),
 				)
 			} else {
+				lastCoords = null
 				updatePositionedBounds(
 					isAttached = false,
 					posX = 0f,
@@ -299,6 +306,27 @@ internal class LiveHoleHolder(
 					nodeWidth = 0f,
 					nodeHeight = 0f,
 				)
+			}
+		}
+	}
+
+	/**
+	 * Catches ancestor `RenderNode` (`Modifier.graphicsLayer`) translations (`OwnedLayer.move`) where Compose shifts an
+	 * enclosing dock panel without re-measuring or dispatching `onGloballyPositioned` on its descendants.
+	 */
+	val onRectChanged: (RelativeLayoutBounds) -> Unit = { rect ->
+		if (!disposed) {
+			val coords = lastCoords
+			if (coords != null && coords.isAttached) {
+				val pos = rect.positionInWindow
+				if (!attached ||
+					abs(pos.x - unclippedX) > 0.5f ||
+					abs(pos.y - unclippedY) > 0.5f ||
+					abs(rect.width - fullWidth) > 0.5f ||
+					abs(rect.height - fullHeight) > 0.5f
+				) {
+					onPositioned(coords)
+				}
 			}
 		}
 	}
@@ -375,6 +403,7 @@ internal class LiveHoleHolder(
 
 	fun dispose() {
 		disposed = true
+		lastCoords = null
 		val wasShown = shown
 		hide()
 		if (wasShown) gpu?.requestRedraw()
@@ -647,6 +676,143 @@ internal class SkiaMonoValuePainter(
 	}
 }
 
+/** Pre-shaped monospace axis tick label (`TextBlob` for ASCII numbers, `TextLine` fallback) reusable across all rows. */
+internal class PreparedSkiaAxisLabel(
+	val text: String,
+	val blob: TextBlob?,
+	val line: TextLine?,
+	val width: Float,
+	val height: Float,
+	val topBaselineOffset: Float,
+) : AutoCloseable {
+	fun draw(canvas: Canvas, left: Float, top: Float, paint: Paint) {
+		val baselineY = top + topBaselineOffset
+		if (blob != null) {
+			canvas.drawTextBlob(blob, left, baselineY, paint)
+		} else if (line != null) {
+			canvas.drawTextLine(line, left, baselineY, paint)
+		}
+	}
+
+	override fun close() {
+		blob?.close()
+		line?.close()
+	}
+}
+
+/**
+ * Zero-HarfBuzz ASCII glyph-table cache for parameter track & 2D pad axis labels (`"-30"`, `"0"`, `"30"`, etc.).
+ * Eliminates per-row `rememberTextMeasurer()` Paragraph shaping on scroll and `PictureRecorder` rebuilds on width resize.
+ */
+internal class SkiaAxisFontCache(
+	private val bold: Boolean = false,
+	private val maxEntries: Int = 256,
+) : AutoCloseable {
+	private val blobBuilder = TextBlobBuilder()
+	private var font: Font? = null
+	private var quantizedSize = -1
+	private var lineHeight = 0f
+	private var topBaseline = 0f
+	private val asciiGlyphs = ShortArray(128)
+	private val asciiWidths = FloatArray(128)
+	private var asciiReady = false
+	private val glyphScratch = arrayOfNulls<ShortArray>(32)
+	private val xposScratch = arrayOfNulls<FloatArray>(32)
+	private val entries = object : LinkedHashMap<String, PreparedSkiaAxisLabel>(64, 0.75f, true) {
+		override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, PreparedSkiaAxisLabel>?): Boolean {
+			if (size > maxEntries) {
+				eldest?.value?.close()
+				return true
+			}
+			return false
+		}
+	}
+
+	fun get(text: String, fontSizePx: Float): PreparedSkiaAxisLabel {
+		val qSize = (fontSizePx * 20f + 0.5f).toInt().coerceAtLeast(1)
+		val activeFont = ensureFont(qSize, qSize / 20f)
+		entries[text]?.let { return it }
+		val len = text.length
+		var useAscii = asciiReady && len in 1 until glyphScratch.size
+		if (useAscii) {
+			for (i in 0 until len) {
+				val ch = text[i].code
+				if (ch !in 32..126 || asciiGlyphs[ch] == 0.toShort()) {
+					useAscii = false
+					break
+				}
+			}
+		}
+		val created = if (useAscii) {
+			val glyphs = glyphScratch[len] ?: ShortArray(len).also { glyphScratch[len] = it }
+			val xpos = xposScratch[len] ?: FloatArray(len).also { xposScratch[len] = it }
+			var x = 0f
+			for (i in 0 until len) {
+				val ch = text[i].code
+				glyphs[i] = asciiGlyphs[ch]
+				xpos[i] = x
+				x += asciiWidths[ch]
+			}
+			val blob = blobBuilder.appendRunPosH(activeFont, glyphs, xpos, 0f).build()
+			PreparedSkiaAxisLabel(text, blob, null, x, lineHeight, topBaseline)
+		} else {
+			val line = TextLine.make(text, activeFont)
+			PreparedSkiaAxisLabel(text, null, line, line.width, lineHeight, topBaseline)
+		}
+		entries[text] = created
+		return created
+	}
+
+	internal fun cachedCountForTest(): Int = entries.size
+
+	private fun ensureFont(qSize: Int, sizePx: Float): Font {
+		val existing = font
+		if (existing != null && qSize == quantizedSize) return existing
+		clearEntries()
+		existing?.close()
+		val typeface = if (bold) LiveSkiaFonts.monospaceBoldTypeface else LiveSkiaFonts.monospaceTypeface
+		val created = Font(typeface, sizePx).apply {
+			edging = FontEdging.SUBPIXEL_ANTI_ALIAS
+			isSubpixel = true
+			if (bold && typeface === LiveSkiaFonts.monospaceTypeface) isEmboldened = true
+		}
+		val metrics = created.metrics
+		topBaseline = -metrics.ascent
+		lineHeight = (-metrics.ascent + metrics.descent).coerceAtLeast(sizePx)
+		for (c in 32..126) {
+			asciiGlyphs[c] = created.getUTF32Glyph(c)
+		}
+		val measured = created.getWidths(asciiGlyphs)
+		System.arraycopy(measured, 0, asciiWidths, 0, 128)
+		asciiReady = true
+		font = created
+		quantizedSize = qSize
+		return created
+	}
+
+	private fun clearEntries() {
+		for (entry in entries.values) entry.close()
+		entries.clear()
+	}
+
+	override fun close() {
+		clearEntries()
+		blobBuilder.close()
+		font?.close()
+		font = null
+		quantizedSize = -1
+	}
+}
+
+/** Thread-local shared axis label caches so all parameter tracks and 2D pads share pre-built `TextBlob`s lock-free. */
+internal object SharedSkiaAxisLabels {
+	private val normalLocal = ThreadLocal.withInitial { SkiaAxisFontCache(bold = false) }
+	private val boldLocal = ThreadLocal.withInitial { SkiaAxisFontCache(bold = true) }
+
+	fun get(text: String, fontSizePx: Float, highlighted: Boolean): PreparedSkiaAxisLabel =
+		(if (highlighted) boldLocal.get() else normalLocal.get()).get(text, fontSizePx)
+}
+
 /** Provides shared monospace / sans fonts for direct Skia painting helpers (like PendulumCanvas). */
 internal object LiveSkiaFonts {
 	val monospaceTypeface: Typeface by lazy {
@@ -658,6 +824,16 @@ internal object LiveSkiaFonts {
 			?: mgr.matchFamilyStyle("Courier New", FontStyle.NORMAL)
 			?: mgr.matchFamilyStyle(null, FontStyle.NORMAL)
 			?: Typeface.makeEmpty()
+	}
+
+	val monospaceBoldTypeface: Typeface by lazy {
+		val mgr = FontMgr.default
+		mgr.matchFamilyStyle("Consolas", FontStyle.BOLD)
+			?: mgr.matchFamilyStyle("Menlo", FontStyle.BOLD)
+			?: mgr.matchFamilyStyle("DejaVu Sans Mono", FontStyle.BOLD)
+			?: mgr.matchFamilyStyle("monospace", FontStyle.BOLD)
+			?: mgr.matchFamilyStyle("Courier New", FontStyle.BOLD)
+			?: monospaceTypeface
 	}
 
 	val uiTypeface: Typeface by lazy {

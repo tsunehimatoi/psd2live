@@ -667,7 +667,7 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 							onShowHistory = { viewModel.showHistoryModule() },
 						)
 					}
-					Box(Modifier.fillMaxWidth().graphicsLayer()) {
+					Box(Modifier.fillMaxWidth().graphicsLayer { clip = true }) {
 					AppTitleBar(
 						canScanMeshSplits = state.canCheckMeshSplits,
 						window = window,
@@ -779,7 +779,7 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 					if (task == null) {
 						// The bar shows no pose: a dragged slider or a playing preview leaves it (and its tooltip area, whose
 						// positioning callback asks for the whole window again) as it was.
-						StatusBar(withoutPose(state), viewModel, Modifier.graphicsLayer().tutorialTarget(TutorialTargetId.STATUS_BAR))
+						StatusBar(withoutPose(state), viewModel, Modifier.graphicsLayer { clip = true }.tutorialTarget(TutorialTargetId.STATUS_BAR))
 					} else {
 						Spacer(Modifier.fillMaxWidth().height(24.dp).tutorialTarget(TutorialTargetId.STATUS_BAR))
 					}

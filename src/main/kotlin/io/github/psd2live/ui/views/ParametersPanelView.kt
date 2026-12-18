@@ -540,7 +540,7 @@ internal fun ParametersListView(
 	// Plain HashMap rather than SnapshotStateMap: scrolling updates row Y bounds on every frame, and must never
 	// invalidate composition scopes while not dragging.
 	val itemBoundsMap = remember { HashMap<String, ParamItemLayout>() }
-	var containerCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+	val containerCoordinates = remember { LayoutCoordsBox() }
 	var keyOwnersHover by remember { mutableStateOf<ParameterKeyOwnersHover?>(null) }
 	var keyOwnersPopupHovered by remember { mutableStateOf(false) }
 	var shownKeyOwnersHover by remember { mutableStateOf<ParameterKeyOwnersHover?>(null) }
@@ -569,7 +569,7 @@ internal fun ParametersListView(
 		trackCoords: LayoutCoordinates?,
 		localY: Float,
 	) {
-		val parent = containerCoordinates
+		val parent = containerCoordinates.value
 		if (trackCoords == null || parent == null || !trackCoords.isAttached || !parent.isAttached) {
 			keyOwnersHover = null
 			return
@@ -713,7 +713,7 @@ internal fun ParametersListView(
 				Box(
 					modifier = Modifier
 						.fillMaxSize()
-						.onGloballyPositioned { containerCoordinates = it }
+						.onGloballyPositioned { containerCoordinates.value = it }
 						// The name divider is one column through every row, so the list hovers and drags it
 						// as a whole and the highlight runs unbroken across folders and row gaps.
 						.onPointerEvent(PointerEventType.Move, pass = PointerEventPass.Initial) { event ->
@@ -811,13 +811,15 @@ internal fun ParametersListView(
 									.parameterDragRow(layout, dragState, itemBoundsMap.values, dragPreview)
 
 									.onGloballyPositioned { coords ->
-										val parent = containerCoordinates
+										val parent = containerCoordinates.value
 										if (parent != null && parent.isAttached && coords.isAttached) {
 											val topLeft = parent.localPositionOf(coords, Offset.Zero)
-											itemBoundsMap[key] = layout.copy(
-												top = topLeft.y,
-												bottom = topLeft.y + coords.size.height,
-											)
+											val top = topLeft.y
+											val bottom = top + coords.size.height
+											val prev = itemBoundsMap[key]
+											if (prev == null || abs(prev.top - top) > 0.05f || abs(prev.bottom - bottom) > 0.05f) {
+												itemBoundsMap[key] = layout.copy(top = top, bottom = bottom)
+											}
 										}
 									},
 							) {
@@ -864,7 +866,7 @@ internal fun ParametersListView(
 												if (offset != null) folderMenuOffset = offset
 											},
 											onDragPress = { localPos, rowCoords ->
-												val parent = containerCoordinates
+												val parent = containerCoordinates.value
 												if (parent != null && rowCoords.isAttached && parent.isAttached) {
 													val containerPos = parent.localPositionOf(rowCoords, localPos)
 													val topLeft = parent.localPositionOf(rowCoords, Offset.Zero)
@@ -905,7 +907,7 @@ internal fun ParametersListView(
 												}
 											},
 											onDragPress = { localPos, rowCoords ->
-												val parent = containerCoordinates
+												val parent = containerCoordinates.value
 												if (parent != null && rowCoords.isAttached && parent.isAttached) {
 													val containerPos = parent.localPositionOf(rowCoords, localPos)
 													val topLeft = parent.localPositionOf(rowCoords, Offset.Zero)
@@ -962,7 +964,7 @@ internal fun ParametersListView(
 												}
 											},
 											onDragPress = { localPos, rowCoords ->
-												val parent = containerCoordinates
+												val parent = containerCoordinates.value
 												if (parent != null && rowCoords.isAttached && parent.isAttached) {
 													val containerPos = parent.localPositionOf(rowCoords, localPos)
 													val topLeft = parent.localPositionOf(rowCoords, Offset.Zero)
@@ -1212,19 +1214,19 @@ internal fun buildParameterPanelRows(
 @Composable
 internal fun ParameterDragHandle(
 	onDragPress: (localPos: Offset, rowCoords: LayoutCoordinates) -> Unit,
-	rowCoords: LayoutCoordinates?,
+	rowCoords: LayoutCoordsBox,
 ) {
 	val colors = LocalToolColors.current
-	var handleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+	val handleCoords = remember { LayoutCoordsBox() }
 	Box(
 		modifier = Modifier
 			.size(ParamRowHandleWidth)
-			.onGloballyPositioned { handleCoords = it }
+			.onGloballyPositioned { handleCoords.value = it }
 			.pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR)))
 			.onPointerEvent(PointerEventType.Press) { event ->
 				if (event.button != PointerButton.Primary) return@onPointerEvent
-				val row = rowCoords ?: return@onPointerEvent
-				val handle = handleCoords
+				val row = rowCoords.value ?: return@onPointerEvent
+				val handle = handleCoords.value
 				val localInHandle = event.changes.firstOrNull()?.position ?: Offset.Zero
 				val localInRow = if (handle != null && handle.isAttached && row.isAttached) {
 					row.localPositionOf(handle, localInHandle)
@@ -1265,7 +1267,7 @@ internal fun ParameterFolderRow(
 	val typography = LocalToolTypography.current
 	val interactionSource = remember { MutableInteractionSource() }
 	val isHovered by interactionSource.collectIsHoveredAsState()
-	var rowCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+	val rowCoords = remember { LayoutCoordsBox() }
 	val renameFocus = remember { FocusRequester() }
 	var customColorOpen by remember { mutableStateOf(false) }
 	var customDraftArgb by remember { mutableStateOf(0xFFB3D4FF.toInt()) }
@@ -1280,7 +1282,7 @@ internal fun ParameterFolderRow(
 	Row(
 		modifier = Modifier
 			.fillMaxWidth()
-			.onGloballyPositioned { rowCoords = it }
+			.onGloballyPositioned { rowCoords.value = it }
 			.background(
 				labelTint
 					?: when {
@@ -1654,7 +1656,6 @@ internal fun ParameterTrack(
 	drawAlpha: Float = 1f,
 ) {
 	val colors = LocalToolColors.current
-	val labelMeasurer = rememberTextMeasurer()
 	val changeValue by rememberUpdatedState(onValueChange)
 	val hoverKeyCb by rememberUpdatedState(onHoverKey)
 	val valueNow by rememberUpdatedState(value)
@@ -1667,7 +1668,7 @@ internal fun ParameterTrack(
 	val markValues = remember(marks) { FloatArray(marks.size) { marks[it].value } }
 	val marksState by rememberUpdatedState(marks)
 	var hoverKey by remember { mutableStateOf<Float?>(null) }
-	var trackCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+	val trackCoords = remember { LayoutCoordsBox() }
 
 	val insetDp = ParamTrackInsetHorizontal
 	val keyRadiusDp = ParamKeyRadius
@@ -1698,7 +1699,7 @@ internal fun ParameterTrack(
 
 	val pointerModifier = modifier
 		.height(28.dp)
-		.onGloballyPositioned { trackCoords = it }
+		.onGloballyPositioned { trackCoords.value = it }
 		.pointerHoverIcon(
 			if (enabled) PointerIcon(Cursor.getPredefinedCursor(Cursor.CROSSHAIR_CURSOR))
 			else PointerIcon.Default,
@@ -1717,7 +1718,7 @@ internal fun ParameterTrack(
 			val key = hitKey(x, size.width.toFloat(), inset, 10.dp.toPx())
 			if (key != hoverKey) {
 				hoverKey = key
-				hoverKeyCb?.invoke(key, trackCoords, size.height * 0.62f)
+				hoverKeyCb?.invoke(key, trackCoords.value, size.height * 0.62f)
 			}
 		}
 		.onPointerEvent(PointerEventType.Exit) {
@@ -1760,258 +1761,119 @@ internal fun ParameterTrack(
 			}
 		}
 
-	val preparedLabels = remember(marks, highlightedKeys, hoverKey, colors.textMuted, colors.accent, labelMeasurer) {
-		val baseStyle = TextStyle(color = colors.textMuted, fontSize = 8.sp, fontFamily = FontFamily.Monospace)
-		val hiStyle = baseStyle.copy(color = colors.accent, fontWeight = FontWeight.SemiBold)
-		marks.map { mark ->
-			val hovered = hoverKey != null && abs(hoverKey!! - mark.value) < 1e-4f
-			val highlighted = highlightedKeys.any { abs(it - mark.value) < EPS_KEY }
-			val priority = when {
-				hovered -> 2
-				highlighted -> 1
-				else -> 0
-			}
-			val style = if (highlighted || hovered) hiStyle else baseStyle
-			PreparedAxisMark(mark.value, hovered, priority, labelMeasurer.measure(formatAxisValue(mark.value), style))
-		}.sortedWith(compareByDescending<PreparedAxisMark> { it.priority }.thenBy { it.value })
+	val markHighlighted = remember(marks, highlightedKeys) {
+		BooleanArray(marks.size) { idx ->
+			val mv = marks[idx].value
+			highlightedKeys.any { abs(it - mv) < EPS_KEY }
+		}
+	}
+	val preparedMarks = remember(marks, markHighlighted, hoverKey) {
+		buildPreparedTrackAxisMarks(marks, markHighlighted, hoverKey)
+	}
+	val resources = remember { DirectTrackSkiaResources() }
+	DisposableEffect(resources) {
+		onDispose { resources.close() }
+	}
+	val trackColorArgb = colors.textMuted.copy(alpha = 0.55f).toSkiaArgb()
+	val keyStrokeArgb = colors.textMuted.copy(alpha = 0.85f).toSkiaArgb()
+	val panelBgArgb = colors.panelBackground.toSkiaArgb()
+	val accentArgb = colors.accent.toSkiaArgb()
+	val accentHaloArgb = colors.accent.copy(alpha = 0.22f).toSkiaArgb()
+	val textMutedArgb = colors.textMuted.toSkiaArgb()
+	val disabledArgb = colors.textDisabled.toSkiaArgb()
+
+	fun paintTrack(
+		canvas: org.jetbrains.skia.Canvas,
+		width: Float,
+		height: Float,
+		d: Float,
+		fs: Float,
+		fillBg: Boolean,
+		applyAlphaLayer: Boolean,
+		currentVal: Float,
+	) {
+		resources.drawTrack(
+			canvas = canvas,
+			width = width,
+			height = height,
+			density = d,
+			fontScale = fs,
+			valueStart = valueRange.start,
+			valueEnd = valueRange.endInclusive,
+			span = span,
+			currentValue = currentVal,
+			enabled = enabled,
+			thumbShape = thumbShape,
+			marks = marks,
+			markValues = markValues,
+			markHighlighted = markHighlighted,
+			preparedMarks = preparedMarks,
+			hoverKey = hoverKey,
+			insetDpValue = insetDp.value,
+			keyRadiusDpValue = keyRadiusDp.value,
+			thumbRadiusDpValue = thumbRadiusDp.value,
+			fillBg = fillBg,
+			holeBgArgb = holeBgArgb,
+			applyAlphaLayer = applyAlphaLayer,
+			drawAlpha = drawAlpha,
+			trackColorArgb = trackColorArgb,
+			keyStrokeArgb = keyStrokeArgb,
+			panelBgArgb = panelBgArgb,
+			accentArgb = accentArgb,
+			accentHaloArgb = accentHaloArgb,
+			textMutedArgb = textMutedArgb,
+			disabledArgb = disabledArgb,
+		)
 	}
 
 	if (holeGpu != null && holeViewId != null && holeGpu.composited.value) {
-		val resources = remember { TrackSkiaResources() }
-		val staticKey = TrackStaticKey(valueRange.start, valueRange.endInclusive, marks, highlightedKeys, hoverKey, colors)
-		val accentArgb = colors.accent.toSkiaArgb()
-		val disabledArgb = colors.textDisabled.toSkiaArgb()
-
-		fun DrawScope.drawTrackStaticLayer() {
-			val inset = insetDp.toPx()
-			val keyR = keyRadiusDp.toPx()
-			val thumbR = thumbRadiusDp.toPx()
-			val cy = size.height - thumbR - 1.dp.toPx()
-			val trackColor = colors.textMuted.copy(alpha = 0.55f)
-			val keyStroke = colors.textMuted.copy(alpha = 0.85f)
-
-			drawLine(
-				color = trackColor,
-				start = Offset(inset, cy),
-				end = Offset(size.width - inset, cy),
-				strokeWidth = 1.2.dp.toPx(),
-				cap = StrokeCap.Round,
-			)
-
-			for (mark in marks) {
-				val highlighted = highlightedKeys.any { abs(it - mark.value) < EPS_KEY }
-				val mx = xOf(size.width, mark.value, inset)
-				val hovered = hoverKey != null && abs(hoverKey!! - mark.value) < 1e-4f
-				val r = if (hovered) keyR * 1.35f else keyR
-
-				when (mark.shape) {
-					SliderKeyShape.Circle -> {
-						if (hovered) drawCircle(colors.accent.copy(alpha = 0.22f), r * 1.8f, Offset(mx, cy))
-						if (highlighted) {
-							drawCircle(colors.panelBackground, r + 1.dp.toPx(), Offset(mx, cy))
-							drawCircle(colors.accent, r, Offset(mx, cy))
-						} else {
-							drawCircle(colors.panelBackground, r, Offset(mx, cy))
-							drawCircle(keyStroke, r, Offset(mx, cy), style = Stroke(width = 1.15.dp.toPx()))
-						}
-					}
-					SliderKeyShape.Square -> {
-						if (hovered) drawCircle(colors.accent.copy(alpha = 0.22f), r * 1.8f, Offset(mx, cy))
-						val tl = Offset(mx - r, cy - r)
-						val sz = Size(r * 2f, r * 2f)
-						val cr = CornerRadius(r * 0.25f)
-						if (highlighted) {
-							val pad = 1.dp.toPx()
-							drawRoundRect(
-								colors.panelBackground,
-								Offset(tl.x - pad, tl.y - pad),
-								Size(sz.width + pad * 2f, sz.height + pad * 2f),
-								cr,
-							)
-							drawRoundRect(colors.accent, tl, sz, cr)
-						} else {
-							drawRoundRect(colors.panelBackground, tl, sz, cr)
-							drawRoundRect(keyStroke, tl, sz, cr, style = Stroke(width = 1.15.dp.toPx()))
-						}
-					}
-				}
-			}
-			val minLabelGap = 1.dp.toPx()
-			val placedLabelSpans = ArrayList<ClosedFloatingPointRange<Float>>(preparedLabels.size)
-			for (item in preparedLabels) {
-				val w = item.layout.size.width.toFloat()
-				val x = xOf(size.width, item.value, inset) - w * 0.5f
-				val end = x + w
-				if (!item.hovered && placedLabelSpans.any { x < it.endInclusive + minLabelGap && end + minLabelGap > it.start }) continue
-				drawText(textLayoutResult = item.layout, topLeft = Offset(x, 0f))
-				placedLabelSpans += x..end
-			}
-		}
-
-		fun drawTrackContent(canvas: org.jetbrains.skia.Canvas, width: Float, height: Float, d: Float, fs: Float, fillBg: Boolean) {
-			if (fillBg) {
-				resources.paint.color = holeBgArgb
-				canvas.drawRect(SkiaRect.makeWH(width, height), resources.paint)
-			}
-			val needAlphaLayer = drawAlpha < 0.99f
-			if (needAlphaLayer) {
-				resources.layerPaint.alpha = (drawAlpha * 255f + 0.5f).toInt().coerceIn(0, 255)
-				canvas.saveLayer(0f, 0f, width, height, resources.layerPaint)
-			}
-			try {
-				resources.staticCache.draw(canvas, width, height, d, fs, staticKey) {
-					drawTrackStaticLayer()
-				}
-				val inset = insetDp.value * d
-				val thumbR = thumbRadiusDp.value * d
-				val cy = height - thumbR - 1f * d
-				val v = valueNow().coerceIn(valueRange.start, valueRange.endInclusive)
-				val thumbX = xOf(width, v, inset)
-				var onKey = false
-				for (i in markValues.indices) {
-					if (abs(markValues[i] - v) < EPS_KEY) {
-						onKey = true
-						break
-					}
-				}
-				if (!enabled) {
-					resources.paint.color = disabledArgb
-					canvas.drawCircle(thumbX, cy, thumbR, resources.paint)
-				} else {
-					resources.paint.color = accentArgb
-					when (thumbShape) {
-						SliderKeyShape.Circle -> {
-							canvas.drawCircle(thumbX, cy, thumbR, resources.paint)
-							if (onKey) {
-								canvas.drawCircle(thumbX, cy, thumbR * 0.42f, resources.whitePaint)
-							}
-						}
-						SliderKeyShape.Square -> {
-							val cr = thumbR * 0.25f
-							canvas.drawRRect(SkiaRRect.makeXYWH(thumbX - thumbR, cy - thumbR, thumbR * 2f, thumbR * 2f, cr), resources.paint)
-							if (onKey) {
-								val innerR = thumbR * 0.42f
-								val icr = innerR * 0.25f
-								canvas.drawRRect(SkiaRRect.makeXYWH(thumbX - innerR, cy - innerR, innerR * 2f, innerR * 2f, icr), resources.whitePaint)
-							}
-						}
-					}
-				}
-			} finally {
-				if (needAlphaLayer) canvas.restore()
-			}
-		}
-
 		LiveCompositedHole(
 			modifier = pointerModifier,
 			gpu = holeGpu,
 			viewId = holeViewId,
 			enabled = holeEnabled,
-			closeables = resources,
 			onFallbackDraw = {
 				drawIntoCanvas { canvas ->
-					drawTrackContent(canvas.nativeCanvas, size.width, size.height, density, fontScale, fillBg = false)
+					paintTrack(
+						canvas = canvas.nativeCanvas,
+						width = size.width,
+						height = size.height,
+						d = density,
+						fs = fontScale,
+						fillBg = false,
+						applyAlphaLayer = true,
+						currentVal = valueNow(),
+					)
 				}
 			},
 			onSkiaDraw = { canvas, w, h, d, fs ->
-				drawTrackContent(canvas, w, h, d, fs, fillBg = true)
+				paintTrack(
+					canvas = canvas,
+					width = w,
+					height = h,
+					d = d,
+					fs = fs,
+					fillBg = true,
+					applyAlphaLayer = true,
+					currentVal = valueNow(),
+				)
 			},
 		)
 		return
 	}
 
 	Canvas(modifier = pointerModifier.alpha(drawAlpha)) {
-		val inset = insetDp.toPx()
-		val keyR = keyRadiusDp.toPx()
-		val thumbR = thumbRadiusDp.toPx()
-		val cy = size.height - thumbR - 1.dp.toPx()
-		val trackColor = colors.textMuted.copy(alpha = 0.55f)
-		val keyStroke = colors.textMuted.copy(alpha = 0.85f)
-		val value = value().coerceIn(valueRange.start, valueRange.endInclusive)
-		val onKey = marks.any { abs(it.value - value) < EPS_KEY }
-
-		// Horizontal track line
-		drawLine(
-			color = trackColor,
-			start = Offset(inset, cy),
-			end = Offset(size.width - inset, cy),
-			strokeWidth = 1.2.dp.toPx(),
-			cap = StrokeCap.Round,
-		)
-
-		for (mark in marks) {
-			val highlighted = highlightedKeys.any { abs(it - mark.value) < EPS_KEY }
-			val mx = xOf(size.width, mark.value, inset)
-			val hovered = hoverKey != null && abs(hoverKey!! - mark.value) < 1e-4f
-			val r = if (hovered) keyR * 1.35f else keyR
-
-			when (mark.shape) {
-				SliderKeyShape.Circle -> {
-					if (hovered) drawCircle(colors.accent.copy(alpha = 0.22f), r * 1.8f, Offset(mx, cy))
-					if (highlighted) {
-						drawCircle(colors.panelBackground, r + 1.dp.toPx(), Offset(mx, cy))
-						drawCircle(colors.accent, r, Offset(mx, cy))
-					} else {
-						// Hollow key dot: mask background so track line doesn't cut through, then hollow stroke
-						drawCircle(colors.panelBackground, r, Offset(mx, cy))
-						drawCircle(keyStroke, r, Offset(mx, cy), style = Stroke(width = 1.15.dp.toPx()))
-					}
-				}
-				SliderKeyShape.Square -> {
-					if (hovered) drawCircle(colors.accent.copy(alpha = 0.22f), r * 1.8f, Offset(mx, cy))
-					val tl = Offset(mx - r, cy - r)
-					val sz = Size(r * 2f, r * 2f)
-					val cr = CornerRadius(r * 0.25f)
-					if (highlighted) {
-						val pad = 1.dp.toPx()
-						drawRoundRect(
-							colors.panelBackground,
-							Offset(tl.x - pad, tl.y - pad),
-							Size(sz.width + pad * 2f, sz.height + pad * 2f),
-							cr,
-						)
-						drawRoundRect(colors.accent, tl, sz, cr)
-					} else {
-						drawRoundRect(colors.panelBackground, tl, sz, cr)
-						drawRoundRect(keyStroke, tl, sz, cr, style = Stroke(width = 1.15.dp.toPx()))
-					}
-				}
-			}
-		}
-		val minLabelGap = 1.dp.toPx()
-		val placedLabelSpans = ArrayList<ClosedFloatingPointRange<Float>>(preparedLabels.size)
-		for (item in preparedLabels) {
-			val w = item.layout.size.width.toFloat()
-			val x = xOf(size.width, item.value, inset) - w * 0.5f
-			val end = x + w
-			if (!item.hovered && placedLabelSpans.any { x < it.endInclusive + minLabelGap && end + minLabelGap > it.start }) continue
-			drawText(textLayoutResult = item.layout, topLeft = Offset(x, 0f))
-			placedLabelSpans += x..end
-		}
-
-		val thumbX = xOf(size.width, value, inset)
-		if (!enabled) {
-			drawCircle(colors.textDisabled, thumbR, Offset(thumbX, cy))
-		} else {
-			// Thumb: solid accent circle + white center dot if onKey (Cubism keyform indicator)
-			when (thumbShape) {
-				SliderKeyShape.Circle -> {
-					drawCircle(colors.accent, thumbR, Offset(thumbX, cy))
-					if (onKey) {
-						drawCircle(Color.White, thumbR * 0.42f, Offset(thumbX, cy))
-					}
-				}
-				SliderKeyShape.Square -> {
-					val tl = Offset(thumbX - thumbR, cy - thumbR)
-					val sz = Size(thumbR * 2f, thumbR * 2f)
-					val cr = CornerRadius(thumbR * 0.25f)
-					drawRoundRect(colors.accent, tl, sz, cr)
-					if (onKey) {
-						val innerR = thumbR * 0.42f
-						drawRoundRect(Color.White, Offset(thumbX - innerR, cy - innerR), Size(innerR * 2f, innerR * 2f), CornerRadius(innerR * 0.25f))
-					}
-				}
-			}
+		drawIntoCanvas { canvas ->
+			paintTrack(
+				canvas = canvas.nativeCanvas,
+				width = size.width,
+				height = size.height,
+				d = density,
+				fs = fontScale,
+				fillBg = false,
+				applyAlphaLayer = false,
+				currentVal = value(),
+			)
 		}
 	}
 }
@@ -2146,13 +2008,13 @@ private fun ParameterRowItem(
 	}
 	val rowBgArgb = if (isLocked) compositeOverArgb(colors.selection.copy(alpha = 0.22f).toSkiaArgb(), rowParentBgArgb) else rowParentBgArgb
 	val sliderMarks = remember(keyMarks) { keyMarks.toSliderMarks() }
-	var rowCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+	val rowCoords = remember { LayoutCoordsBox() }
 	val canLink = nextSiblingParam != null
 
 	Row(
 		modifier = Modifier
 			.fillMaxWidth()
-			.onGloballyPositioned { rowCoords = it }
+			.onGloballyPositioned { rowCoords.value = it }
 			.background(if (isLocked) colors.selection.copy(alpha = 0.22f) else Color.Transparent)
 			.padding(start = (2 + depth * ParamRowDepthIndent).dp, end = 0.dp, top = 1.dp, bottom = 1.dp)
 			.height(30.dp),
@@ -2272,12 +2134,12 @@ private fun LinkedParameterPad(
 			}
 		}
 	}
-	var rowCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+	val rowCoords = remember { LayoutCoordsBox() }
 
 	Row(
 		modifier = Modifier
 			.fillMaxWidth()
-			.onGloballyPositioned { rowCoords = it }
+			.onGloballyPositioned { rowCoords.value = it }
 			.padding(start = (2 + depth * ParamRowDepthIndent).dp, end = 0.dp, top = 3.dp, bottom = 3.dp)
 			.height(padHeight),
 		verticalAlignment = Alignment.CenterVertically,
@@ -2389,21 +2251,21 @@ private fun PadHeightHandle(
 	val currentPadHeight by rememberUpdatedState(padHeight)
 	val changePadHeight by rememberUpdatedState(onPadHeightChange)
 	val finishPadHeight by rememberUpdatedState(onPadHeightChangeFinished)
-	var resizeCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+	val resizeCoords = remember { LayoutCoordsBox() }
 	val resizeInteraction = remember { MutableInteractionSource() }
 	val resizeHovered by resizeInteraction.collectIsHoveredAsState()
 	var resizing by remember { mutableStateOf(false) }
 	TooltipArea(tooltip = { ParameterTooltip(tr("parameters.padHeightTooltip")) }) {
 		Box(
 			Modifier.fillMaxWidth().height(ParamRowDividerWidth)
-				.onGloballyPositioned { resizeCoords = it }
+				.onGloballyPositioned { resizeCoords.value = it }
 				.hoverable(resizeInteraction)
 				.semantics { contentDescription = tr("parameters.padHeightTooltip") }
 				.pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(Cursor.S_RESIZE_CURSOR)))
 				.pointerInput(density) {
 					awaitEachGesture {
 						val down = awaitFirstDown()
-						val splitter = resizeCoords ?: return@awaitEachGesture
+						val splitter = resizeCoords.value ?: return@awaitEachGesture
 						if (!splitter.isAttached) return@awaitEachGesture
 						val startMouseY = splitter.positionInWindow().y + down.position.y
 						val startHeight = currentPadHeight
@@ -2633,8 +2495,7 @@ internal fun ParameterPad2D(
 	val vMax by rememberUpdatedState(vertical.max)
 
 	var hoverKey by remember { mutableStateOf<Pair<Float, Float>?>(null) }
-	var padCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-	val labelMeasurer = rememberTextMeasurer()
+	val padCoords = remember { LayoutCoordsBox() }
 
 	// Same horizontal inset as ParameterTrack so the pad's x range lines up with the sliders above and below.
 	val insetHorizontalDp = ParamTrackInsetHorizontal
@@ -2643,7 +2504,7 @@ internal fun ParameterPad2D(
 	val thumbRadiusDp = ParamThumbRadius
 
 	val padModifier = modifier
-		.onGloballyPositioned { padCoords = it }
+		.onGloballyPositioned { padCoords.value = it }
 		.pointerHoverIcon(if (xLocked && yLocked) PointerIcon.Default
 			else PointerIcon(Cursor.getPredefinedCursor(Cursor.CROSSHAIR_CURSOR)))
 		.onPointerEvent(PointerEventType.Move) { event ->
@@ -2677,7 +2538,7 @@ internal fun ParameterPad2D(
 				hoverKey = best
 				if (best != null) {
 					val py = insetY + ((if(reverseYNow)best.second-vMin else vMax-best.second) / spanY).coerceIn(0f, 1f) * h
-					hoverKeyCb?.invoke(best.first, best.second, padCoords, py)
+					hoverKeyCb?.invoke(best.first, best.second, padCoords.value, py)
 				} else {
 					hoverKeyCb?.invoke(null, null, null, 0f)
 				}
@@ -2734,298 +2595,147 @@ internal fun ParameterPad2D(
 			}
 		}
 
-	val preparedPadLabels = remember(xKeyList, yKeyList, highlightedX, highlightedY, hoverKey, colors.textMuted, colors.accent, labelMeasurer) {
-		val baseStyle = TextStyle(color = colors.textMuted, fontSize = 8.sp, fontFamily = FontFamily.Monospace)
-		val hiStyle = baseStyle.copy(color = colors.accent, fontWeight = FontWeight.SemiBold)
-		val xPrepared = xKeyList.map { kx ->
-			val hi = highlightedX.any { abs(it - kx) < EPS_KEY } || (hoverKey != null && abs(hoverKey!!.first - kx) < 1e-4f)
-			PreparedAxisMark(kx, hi, 0, labelMeasurer.measure(formatAxisValue(kx), if (hi) hiStyle else baseStyle))
+	val xLabelTexts = remember(xKeyArray) { Array(xKeyArray.size) { formatAxisValue(xKeyArray[it]) } }
+	val yLabelTexts = remember(yKeyArray) { Array(yKeyArray.size) { formatAxisValue(yKeyArray[it]) } }
+	val xKeyBlendFlags = remember(xKeyArray, blendX) { BooleanArray(xKeyArray.size) { xKeyArray[it] in blendX } }
+	val yKeyBlendFlags = remember(yKeyArray, blendY) { BooleanArray(yKeyArray.size) { yKeyArray[it] in blendY } }
+	val xKeyMatches = remember(xKeyArray, highlightedX) {
+		BooleanArray(xKeyArray.size) { idx ->
+			val kx = xKeyArray[idx]
+			highlightedX.any { abs(it - kx) < EPS_KEY }
 		}
-		val yPrepared = yKeyList.map { ky ->
-			val hi = highlightedY.any { abs(it - ky) < EPS_KEY } || (hoverKey != null && abs(hoverKey!!.second - ky) < 1e-4f)
-			PreparedAxisMark(ky, hi, 0, labelMeasurer.measure(formatAxisValue(ky), if (hi) hiStyle else baseStyle))
+	}
+	val yKeyMatches = remember(yKeyArray, highlightedY) {
+		BooleanArray(yKeyArray.size) { idx ->
+			val ky = yKeyArray[idx]
+			highlightedY.any { abs(it - ky) < EPS_KEY }
 		}
-		xPrepared to yPrepared
 	}
 	val neutralX = remember(xKeyList, horizontal.default) { xKeyList.minByOrNull { abs(it - horizontal.default) } }
 	val neutralY = remember(yKeyList, vertical.default) { yKeyList.minByOrNull { abs(it - vertical.default) } }
 
-	if (holeGpu != null && holeViewId != null && holeGpu.composited.value) {
-		val resources = remember { PadSkiaResources() }
-		val staticKey = PadStaticKey(
-			horizontal.min, horizontal.max, vertical.min, vertical.max,
-			xKeyList, yKeyList, blendX, blendY, highlightedX, highlightedY,
-			hoverKey, reverseY, colors,
+	val resources = remember { DirectPadSkiaResources() }
+	DisposableEffect(resources) {
+		onDispose { resources.close() }
+	}
+	val borderColorArgb = colors.textMuted.copy(alpha = 0.50f).toSkiaArgb()
+	val gridColorArgb = colors.textMuted.copy(alpha = 0.40f).toSkiaArgb()
+	val keyStrokeArgb = colors.textMuted.copy(alpha = 0.85f).toSkiaArgb()
+	val panelBgArgb = colors.panelBackground.toSkiaArgb()
+	val accentArgb = colors.accent.toSkiaArgb()
+	val accentHaloArgb = colors.accent.copy(alpha = 0.22f).toSkiaArgb()
+	val textMutedArgb = colors.textMuted.toSkiaArgb()
+	val disabledArgb = colors.textDisabled.toSkiaArgb()
+
+	fun paintPad(
+		canvas: org.jetbrains.skia.Canvas,
+		width: Float,
+		height: Float,
+		d: Float,
+		fs: Float,
+		fillBg: Boolean,
+		applyAlphaLayer: Boolean,
+		curX: Float,
+		curY: Float,
+	) {
+		resources.drawPad(
+			canvas = canvas,
+			width = width,
+			height = height,
+			density = d,
+			fontScale = fs,
+			hMin = horizontal.min,
+			hMax = horizontal.max,
+			vMin = vertical.min,
+			vMax = vertical.max,
+			xVal = curX,
+			yVal = curY,
+			xLocked = xLocked,
+			yLocked = yLocked,
+			reverseY = reverseY,
+			xKeyArray = xKeyArray,
+			yKeyArray = yKeyArray,
+			xLabelTexts = xLabelTexts,
+			yLabelTexts = yLabelTexts,
+			xKeyBlendFlags = xKeyBlendFlags,
+			yKeyBlendFlags = yKeyBlendFlags,
+			xKeyMatches = xKeyMatches,
+			yKeyMatches = yKeyMatches,
+			hasHiX = highlightedX.isNotEmpty(),
+			hasHiY = highlightedY.isNotEmpty(),
+			neutralX = neutralX,
+			neutralY = neutralY,
+			hoveredPair = hoverKey,
+			insetHorizontalDpValue = insetHorizontalDp.value,
+			insetVerticalDpValue = insetVerticalDp.value,
+			keyRadiusDpValue = keyRadiusDp.value,
+			thumbRadiusDpValue = thumbRadiusDp.value,
+			fillBg = fillBg,
+			holeBgArgb = holeBgArgb,
+			applyAlphaLayer = applyAlphaLayer,
+			drawAlpha = drawAlpha,
+			borderColorArgb = borderColorArgb,
+			gridColorArgb = gridColorArgb,
+			keyStrokeArgb = keyStrokeArgb,
+			panelBgArgb = panelBgArgb,
+			accentArgb = accentArgb,
+			accentHaloArgb = accentHaloArgb,
+			textMutedArgb = textMutedArgb,
+			disabledArgb = disabledArgb,
 		)
-		val accentArgb = colors.accent.toSkiaArgb()
-		val disabledArgb = colors.textDisabled.toSkiaArgb()
+	}
 
-		fun DrawScope.drawPadStaticLayer() {
-			val insetX = insetHorizontalDp.toPx()
-			val insetY = insetVerticalDp.toPx()
-			val padW = (size.width - 2f * insetX).coerceAtLeast(1f)
-			val padH = (size.height - 2f * insetY).coerceAtLeast(1f)
-			val spanX = (horizontal.max - horizontal.min).takeIf { it > 1e-4f } ?: 1f
-			val spanY = (vertical.max - vertical.min).takeIf { it > 1e-4f } ?: 1f
-			val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 2.dp.toPx()), 0f)
-			val borderColor = colors.textMuted.copy(alpha = 0.50f)
-
-			fun xPx(v: Float) = insetX + ((v - horizontal.min) / spanX).coerceIn(0f, 1f) * padW
-			fun yPx(v: Float) = insetY + ((if (reverseY) v - vertical.min else vertical.max - v) / spanY).coerceIn(0f, 1f) * padH
-
-			drawRect(
-				color = borderColor,
-				topLeft = Offset(insetX, insetY),
-				size = Size(padW, padH),
-				style = Stroke(width = 1.dp.toPx(), pathEffect = dash),
-			)
-
-			val gridColor = colors.textMuted.copy(alpha = 0.40f)
-			for (kx in xKeyList) {
-				val x = xPx(kx)
-				if (abs(x - insetX) > 2.5f && abs(x - (insetX + padW)) > 2.5f) {
-					drawLine(gridColor, Offset(x, insetY), Offset(x, insetY + padH), 1.dp.toPx(), pathEffect = dash)
-				}
-			}
-			for (ky in yKeyList) {
-				val y = yPx(ky)
-				if (abs(y - insetY) > 2.5f && abs(y - (insetY + padH)) > 2.5f) {
-					drawLine(gridColor, Offset(insetX, y), Offset(insetX + padW, y), 1.dp.toPx(), pathEffect = dash)
-				}
-			}
-
-			val topY = 1.dp.toPx()
-			for (item in preparedPadLabels.first) {
-				drawText(textLayoutResult = item.layout, topLeft = Offset(xPx(item.value) - item.layout.size.width * 0.5f, topY))
-			}
-			val leftX = insetX + ParamKeyRadius.toPx() + 2.dp.toPx()
-			for (item in preparedPadLabels.second) {
-				drawText(textLayoutResult = item.layout, topLeft = Offset(leftX, yPx(item.value) - item.layout.size.height * 0.5f))
-			}
-
-			val keyStroke = colors.textMuted.copy(alpha = 0.85f)
-			val keyR = keyRadiusDp.toPx()
-
-			for (kx in xKeyList) {
-				val isBlendX = kx in blendX
-				val matchX = highlightedX.any { abs(it - kx) < EPS_KEY }
-				for (ky in yKeyList) {
-					val matchY = highlightedY.any { abs(it - ky) < EPS_KEY }
-					val highlighted = when {
-						highlightedX.isNotEmpty() && highlightedY.isNotEmpty() -> matchX && matchY
-						highlightedX.isNotEmpty() -> matchX && neutralY != null && abs(ky - neutralY) < EPS_KEY
-						highlightedY.isNotEmpty() -> neutralX != null && abs(kx - neutralX) < EPS_KEY && matchY
-						else -> false
-					}
-					val px = xPx(kx)
-					val py = yPx(ky)
-					val isBlend = isBlendX || ky in blendY
-					val hovered = hoverKey?.let { abs(it.first - kx) < 1e-4f && abs(it.second - ky) < 1e-4f } == true
-					val r = if (hovered) keyR * 1.35f else keyR
-
-					if (hovered) drawCircle(colors.accent.copy(alpha = 0.22f), r * 1.8f, Offset(px, py))
-					if (isBlend) {
-						val tl = Offset(px - r, py - r)
-						val sz = Size(r * 2f, r * 2f)
-						val cr = CornerRadius(r * 0.25f)
-						if (highlighted) {
-							val pad = 1.dp.toPx()
-							drawRoundRect(
-								colors.panelBackground,
-								Offset(tl.x - pad, tl.y - pad),
-								Size(sz.width + pad * 2f, sz.height + pad * 2f),
-								cr,
-							)
-							drawRoundRect(colors.accent, tl, sz, cr)
-						} else {
-							drawRoundRect(colors.panelBackground, tl, sz, cr)
-							drawRoundRect(keyStroke, tl, sz, cr, style = Stroke(width = 1.15.dp.toPx()))
-						}
-					} else {
-						if (highlighted) {
-							drawCircle(colors.panelBackground, r + 1.dp.toPx(), Offset(px, py))
-							drawCircle(colors.accent, r, Offset(px, py))
-						} else {
-							drawCircle(colors.panelBackground, r, Offset(px, py))
-							drawCircle(keyStroke, r, Offset(px, py), style = Stroke(width = 1.15.dp.toPx()))
-						}
-					}
-				}
-			}
-		}
-
-		fun drawPadContent(canvas: org.jetbrains.skia.Canvas, width: Float, height: Float, d: Float, fs: Float, fillBg: Boolean) {
-			if (fillBg) {
-				resources.paint.color = holeBgArgb
-				canvas.drawRect(SkiaRect.makeWH(width, height), resources.paint)
-			}
-			val needAlphaLayer = drawAlpha < 0.99f
-			if (needAlphaLayer) {
-				resources.layerPaint.alpha = (drawAlpha * 255f + 0.5f).toInt().coerceIn(0, 255)
-				canvas.saveLayer(0f, 0f, width, height, resources.layerPaint)
-			}
-			try {
-				resources.staticCache.draw(canvas, width, height, d, fs, staticKey) {
-					drawPadStaticLayer()
-				}
-				val insetX = insetHorizontalDp.value * d
-				val insetY = insetVerticalDp.value * d
-				val padW = (width - 2f * insetX).coerceAtLeast(1f)
-				val padH = (height - 2f * insetY).coerceAtLeast(1f)
-				val spanX = (horizontal.max - horizontal.min).takeIf { it > 1e-4f } ?: 1f
-				val spanY = (vertical.max - vertical.min).takeIf { it > 1e-4f } ?: 1f
-				val xVal = xValueNow()
-				val yVal = yValueNow()
-				val hx = insetX + ((xVal - horizontal.min) / spanX).coerceIn(0f, 1f) * padW
-				val hy = insetY + ((if (reverseY) yVal - vertical.min else vertical.max - yVal) / spanY).coerceIn(0f, 1f) * padH
-				var onKeyX = false
-				for (i in xKeyArray.indices) {
-					if (abs(xKeyArray[i] - xVal) < EPS_KEY) { onKeyX = true; break }
-				}
-				var onKeyY = false
-				if (onKeyX) {
-					for (i in yKeyArray.indices) {
-						if (abs(yKeyArray[i] - yVal) < EPS_KEY) { onKeyY = true; break }
-					}
-				}
-				val onKey = onKeyX && onKeyY
-				val thumbR = thumbRadiusDp.value * d
-				resources.paint.color = if (xLocked && yLocked) disabledArgb else accentArgb
-				canvas.drawCircle(hx, hy, thumbR, resources.paint)
-				if (onKey && (!xLocked || !yLocked)) {
-					canvas.drawCircle(hx, hy, thumbR * 0.42f, resources.whitePaint)
-				}
-			} finally {
-				if (needAlphaLayer) canvas.restore()
-			}
-		}
-
+	if (holeGpu != null && holeViewId != null && holeGpu.composited.value) {
 		LiveCompositedHole(
 			modifier = padModifier,
 			gpu = holeGpu,
 			viewId = holeViewId,
 			enabled = holeEnabled,
-			closeables = resources,
 			onFallbackDraw = {
 				drawIntoCanvas { canvas ->
-					drawPadContent(canvas.nativeCanvas, size.width, size.height, density, fontScale, fillBg = false)
+					paintPad(
+						canvas = canvas.nativeCanvas,
+						width = size.width,
+						height = size.height,
+						d = density,
+						fs = fontScale,
+						fillBg = false,
+						applyAlphaLayer = true,
+						curX = xValueNow(),
+						curY = yValueNow(),
+					)
 				}
 			},
 			onSkiaDraw = { canvas, w, h, d, fs ->
-				drawPadContent(canvas, w, h, d, fs, fillBg = true)
+				paintPad(
+					canvas = canvas,
+					width = w,
+					height = h,
+					d = d,
+					fs = fs,
+					fillBg = true,
+					applyAlphaLayer = true,
+					curX = xValueNow(),
+					curY = yValueNow(),
+				)
 			},
 		)
 		return
 	}
 
 	Canvas(modifier = padModifier.alpha(drawAlpha)) {
-		val insetX = insetHorizontalDp.toPx()
-		val insetY = insetVerticalDp.toPx()
-		val padW = (size.width - 2f * insetX).coerceAtLeast(1f)
-		val padH = (size.height - 2f * insetY).coerceAtLeast(1f)
-		val spanX = (horizontal.max - horizontal.min).takeIf { it > 1e-4f } ?: 1f
-		val spanY = (vertical.max - vertical.min).takeIf { it > 1e-4f } ?: 1f
-		val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 2.dp.toPx()), 0f)
-		val borderColor = colors.textMuted.copy(alpha = 0.50f)
-
-		fun xPx(v: Float) = insetX + ((v - horizontal.min) / spanX).coerceIn(0f, 1f) * padW
-		fun yPx(v: Float) = insetY + ((if(reverseY) v-vertical.min else vertical.max-v) / spanY).coerceIn(0f, 1f) * padH
-
-		// Dashed boundary rectangle matching Cubism 2D Pad (clean, no tinted fill background)
-		drawRect(
-			color = borderColor,
-			topLeft = Offset(insetX, insetY),
-			size = Size(padW, padH),
-			style = Stroke(width = 1.dp.toPx(), pathEffect = dash),
-		)
-
-		// Inner grid dashed lines (only between boundaries)
-		val gridColor = colors.textMuted.copy(alpha = 0.40f)
-		for (kx in xKeyList) {
-			val x = xPx(kx)
-			if (abs(x - insetX) > 2.5f && abs(x - (insetX + padW)) > 2.5f) {
-				drawLine(gridColor, Offset(x, insetY), Offset(x, insetY + padH), 1.dp.toPx(), pathEffect = dash)
-			}
-		}
-		for (ky in yKeyList) {
-			val y = yPx(ky)
-			if (abs(y - insetY) > 2.5f && abs(y - (insetY + padH)) > 2.5f) {
-				drawLine(gridColor, Offset(insetX, y), Offset(insetX + padW, y), 1.dp.toPx(), pathEffect = dash)
-			}
-		}
-
-		val topY = 1.dp.toPx()
-		for (item in preparedPadLabels.first) {
-			drawText(textLayoutResult = item.layout, topLeft = Offset(xPx(item.value) - item.layout.size.width * 0.5f, topY))
-		}
-		val leftX = insetX + ParamKeyRadius.toPx() + 2.dp.toPx()
-		for (item in preparedPadLabels.second) {
-			drawText(textLayoutResult = item.layout, topLeft = Offset(leftX, yPx(item.value) - item.layout.size.height * 0.5f))
-		}
-
-		val xValue = xValue()
-		val yValue = yValue()
-		val hx = xPx(xValue)
-		val hy = yPx(yValue)
-		val keyStroke = colors.textMuted.copy(alpha = 0.85f)
-		val keyR = keyRadiusDp.toPx()
-		val thumbR = thumbRadiusDp.toPx()
-		val onKey = xKeyList.any { abs(it - xValue) < EPS_KEY } &&
-			yKeyList.any { abs(it - yValue) < EPS_KEY }
-
-		// Draw key dots at all intersections (filled accent for the selected component's keyforms, hollow otherwise)
-		for (kx in xKeyList) {
-			val isBlendX = kx in blendX
-			val matchX = highlightedX.any { abs(it - kx) < EPS_KEY }
-			for (ky in yKeyList) {
-				val matchY = highlightedY.any { abs(it - ky) < EPS_KEY }
-				val highlighted = when {
-					highlightedX.isNotEmpty() && highlightedY.isNotEmpty() -> matchX && matchY
-					highlightedX.isNotEmpty() -> matchX && neutralY != null && abs(ky - neutralY) < EPS_KEY
-					highlightedY.isNotEmpty() -> neutralX != null && abs(kx - neutralX) < EPS_KEY && matchY
-					else -> false
-				}
-				val px = xPx(kx)
-				val py = yPx(ky)
-				val isBlend = isBlendX || ky in blendY
-				val hovered = hoverKey?.let { abs(it.first - kx) < 1e-4f && abs(it.second - ky) < 1e-4f } == true
-				val r = if (hovered) keyR * 1.35f else keyR
-
-				if (hovered) drawCircle(colors.accent.copy(alpha = 0.22f), r * 1.8f, Offset(px, py))
-				if (isBlend) {
-					val tl = Offset(px - r, py - r)
-					val sz = Size(r * 2f, r * 2f)
-					val cr = CornerRadius(r * 0.25f)
-					if (highlighted) {
-						val pad = 1.dp.toPx()
-						drawRoundRect(
-							colors.panelBackground,
-							Offset(tl.x - pad, tl.y - pad),
-							Size(sz.width + pad * 2f, sz.height + pad * 2f),
-							cr,
-						)
-						drawRoundRect(colors.accent, tl, sz, cr)
-					} else {
-						drawRoundRect(colors.panelBackground, tl, sz, cr)
-						drawRoundRect(keyStroke, tl, sz, cr, style = Stroke(width = 1.15.dp.toPx()))
-					}
-				} else {
-					if (highlighted) {
-						drawCircle(colors.panelBackground, r + 1.dp.toPx(), Offset(px, py))
-						drawCircle(colors.accent, r, Offset(px, py))
-					} else {
-						drawCircle(colors.panelBackground, r, Offset(px, py))
-						drawCircle(keyStroke, r, Offset(px, py), style = Stroke(width = 1.15.dp.toPx()))
-					}
-				}
-			}
-		}
-
-		// Handle (thumb): solid accent circle + white core when on-key
-		val handleColor = if (xLocked && yLocked) colors.textDisabled else colors.accent
-		drawCircle(handleColor, thumbR, Offset(hx, hy))
-		if (onKey && (!xLocked || !yLocked)) {
-			drawCircle(Color.White, thumbR * 0.42f, Offset(hx, hy))
+		drawIntoCanvas { canvas ->
+			paintPad(
+				canvas = canvas.nativeCanvas,
+				width = size.width,
+				height = size.height,
+				d = density,
+				fs = fontScale,
+				fillBg = false,
+				applyAlphaLayer = false,
+				curX = xValue(),
+				curY = yValue(),
+			)
 		}
 	}
 }
@@ -3090,8 +2800,8 @@ private fun EditableParameterName(
     var dialogFromMenu by remember(param.id) { mutableStateOf(false) }
     var menuOpen by remember(param.id) { mutableStateOf(false) }
     var menuAt by remember(param.id) { mutableStateOf(Offset.Zero) }
-    var menuAnchor by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    var nameCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val menuAnchor = remember { LayoutCoordsBox() }
+    val nameCoordinates = remember { LayoutCoordsBox() }
     val restorePanelFocus = LocalParameterPanelFocus.current
     val editable = rowState.editable
     val menuEnabled = rowState.menuEnabled
@@ -3099,7 +2809,7 @@ private fun EditableParameterName(
     val physicsOutput = param.id.raw in physics.outputs
     val controlled = param.id.raw in physics.controlled
     val colors = LocalToolColors.current
-    Box(Modifier.onGloballyPositioned { menuAnchor = it }) {
+    Box(Modifier.onGloballyPositioned { menuAnchor.value = it }) {
     TooltipArea(
         tooltip = { ParameterTooltip(param.name + if (physicsOutput) " · " +
             tr(if (controlled) "parameters.physicsControlled" else "parameters.physicsOutput") else "") },
@@ -3116,7 +2826,7 @@ private fun EditableParameterName(
         locked = locked,
         modifier = Modifier
             .weight(1f)
-            .onGloballyPositioned { nameCoordinates = it }
+            .onGloballyPositioned { nameCoordinates.value = it }
             .semantics {
                 contentDescription = param.name + " — " + tr("parameters.properties") +
                     if (related) " — " + tr("parameters.related") else ""
@@ -3129,8 +2839,8 @@ private fun EditableParameterName(
                 if (event.button == PointerButton.Secondary && editable) {
                     // The menu opens at the press: translate it from the name into the layout that holds the popup.
                     val click = event.changes.firstOrNull()?.position ?: Offset.Zero
-                    val anchor = menuAnchor
-                    val name = nameCoordinates
+                    val anchor = menuAnchor.value
+                    val name = nameCoordinates.value
                     menuAt = if (anchor != null && name != null && anchor.isAttached && name.isAttached)
                         anchor.localPositionOf(name, click) else click
                     menuOpen = true
@@ -3435,71 +3145,5 @@ private class ParameterValueSkiaResources : AutoCloseable {
 	override fun close() {
 		painter.close()
 		bgPaint.close()
-	}
-}
-
-private class PreparedAxisMark(
-	val value: Float,
-	val hovered: Boolean,
-	val priority: Int,
-	val layout: TextLayoutResult,
-)
-
-private data class TrackStaticKey(
-	val min: Float,
-	val max: Float,
-	val marks: List<SliderKeyMark>,
-	val highlightedKeys: List<Float>,
-	val hoverKey: Float?,
-	val colors: io.github.psd2live.ui.theme.ToolColors,
-)
-
-private class TrackSkiaResources : AutoCloseable {
-	val staticCache = SkiaStaticLayerCache()
-	val paint = SkiaPaint().apply { isAntiAlias = true }
-	val whitePaint = SkiaPaint().apply {
-		isAntiAlias = true
-		color = 0xFFFFFFFF.toInt()
-	}
-	val layerPaint = SkiaPaint()
-
-	override fun close() {
-		staticCache.close()
-		paint.close()
-		whitePaint.close()
-		layerPaint.close()
-	}
-}
-
-private data class PadStaticKey(
-	val hMin: Float,
-	val hMax: Float,
-	val vMin: Float,
-	val vMax: Float,
-	val xKeys: List<Float>,
-	val yKeys: List<Float>,
-	val blendX: Set<Float>,
-	val blendY: Set<Float>,
-	val highlightedX: List<Float>,
-	val highlightedY: List<Float>,
-	val hoverKey: Pair<Float, Float>?,
-	val reverseY: Boolean,
-	val colors: io.github.psd2live.ui.theme.ToolColors,
-)
-
-private class PadSkiaResources : AutoCloseable {
-	val staticCache = SkiaStaticLayerCache()
-	val paint = SkiaPaint().apply { isAntiAlias = true }
-	val whitePaint = SkiaPaint().apply {
-		isAntiAlias = true
-		color = 0xFFFFFFFF.toInt()
-	}
-	val layerPaint = SkiaPaint()
-
-	override fun close() {
-		staticCache.close()
-		paint.close()
-		whitePaint.close()
-		layerPaint.close()
 	}
 }

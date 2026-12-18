@@ -184,7 +184,11 @@ fun BottomLogDock(
 		Toolkit.getDefaultToolkit().systemClipboard.setContents(selection, selection)
 	}
 
-	var splitterCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+	val splitterCoords = remember { LayoutCoordsBox() }
+	val logHeightBatchKey = remember { Any() }
+	DisposableEffect(logHeightBatchKey) {
+		onDispose { io.github.psd2live.render.FrameInputBatcher.cancelKey(logHeightBatchKey) }
+	}
 	val expanded = state.logPanelExpanded || fillDock
 	val imageCount = remember(state.logEntries) { state.logEntries.count { it.imageBytes != null } }
 	val filterTabs = listOf(
@@ -211,27 +215,33 @@ fun BottomLogDock(
 					.fillMaxWidth()
 					.height(4.dp)
 					.background(colors.divider)
-					.onGloballyPositioned { splitterCoords = it }
+					.onGloballyPositioned { splitterCoords.value = it }
 					.pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(Cursor.N_RESIZE_CURSOR)))
 					.pointerInput(density) {
 						awaitEachGesture {
 							val down = awaitFirstDown()
-							val splitter = splitterCoords ?: return@awaitEachGesture
+							val splitter = splitterCoords.value ?: return@awaitEachGesture
 							if (!splitter.isAttached) return@awaitEachGesture
 							val startMouseY = splitter.positionInWindow().y + down.position.y
 							val startHeight = viewModel.state.value.logPanelHeight
-							while (true) {
-								val event = awaitPointerEvent()
-								val change = event.changes.firstOrNull { it.id == down.id } ?: break
-								if (!change.pressed) break
-								change.consume()
-								if (splitter.isAttached) {
-									val currentMouseY = splitter.positionInWindow().y + change.position.y
-									val deltaYPx = currentMouseY - startMouseY
-									val deltaDp = with(density) { (-deltaYPx).toDp() }.value
-									val newHeight = (startHeight + deltaDp).coerceIn(80f, 450f)
-									viewModel.setLogPanelHeight(newHeight)
+							try {
+								while (true) {
+									val event = awaitPointerEvent()
+									val change = event.changes.firstOrNull { it.id == down.id } ?: break
+									if (!change.pressed) break
+									change.consume()
+									if (splitter.isAttached) {
+										val currentMouseY = splitter.positionInWindow().y + change.position.y
+										val deltaYPx = currentMouseY - startMouseY
+										val deltaDp = with(density) { (-deltaYPx).toDp() }.value
+										val newHeight = (startHeight + deltaDp).coerceIn(80f, 450f)
+										io.github.psd2live.render.FrameInputBatcher.setLatest(logHeightBatchKey) {
+											viewModel.setLogPanelHeight(newHeight)
+										}
+									}
 								}
+							} finally {
+								io.github.psd2live.render.FrameInputBatcher.flushKey(logHeightBatchKey)
 							}
 						}
 					},
@@ -355,11 +365,14 @@ private fun OverflowFilterTabs(
 		}
 	}
 	var maxPx by remember { mutableIntStateOf(0) }
-	val effectiveMaxPx = if (maxPx > 0) maxPx else Int.MAX_VALUE
 	val selectedIndex = items.indexOfFirst { it.filter == selected }.coerceAtLeast(0)
-	val (visible, overflow) = remember(items, widths, effectiveMaxPx, ellipsisWidthPx, selectedIndex) {
-		pickVisibleFilterTabs(items, widths, effectiveMaxPx, ellipsisWidthPx, selectedIndex)
+	val partition by remember(items, widths, ellipsisWidthPx, selectedIndex) {
+		derivedStateOf {
+			val effectiveMaxPx = if (maxPx > 0) maxPx else Int.MAX_VALUE
+			pickVisibleFilterTabs(items, widths, effectiveMaxPx, ellipsisWidthPx, selectedIndex)
+		}
 	}
+	val (visible, overflow) = partition
 
 	Row(
 		modifier = modifier
@@ -783,6 +796,10 @@ private fun LogColumnHeader(
 								},
 						)
 						if (!isMessage) {
+							val colResizeBatchKey = remember(column) { Any() }
+							DisposableEffect(colResizeBatchKey) {
+								onDispose { io.github.psd2live.render.FrameInputBatcher.cancelKey(colResizeBatchKey) }
+							}
 							Box(
 								modifier = Modifier
 									.align(Alignment.CenterEnd)
@@ -794,12 +811,21 @@ private fun LogColumnHeader(
 										var moved = 0f
 										detectHorizontalDragGestures(
 											onDragStart = { start = current.width(column); moved = 0f },
-											onDragEnd = { commit() },
-											onDragCancel = { commit() },
+											onDragEnd = {
+												io.github.psd2live.render.FrameInputBatcher.flushKey(colResizeBatchKey)
+												commit()
+											},
+											onDragCancel = {
+												io.github.psd2live.render.FrameInputBatcher.flushKey(colResizeBatchKey)
+												commit()
+											},
 										) { pointer, delta ->
 											pointer.consume()
 											moved += delta
-											change(current.resized(column, start + with(density) { moved.toDp() }.value))
+											val targetWidth = start + with(density) { moved.toDp() }.value
+											io.github.psd2live.render.FrameInputBatcher.setLatest(colResizeBatchKey) {
+												change(current.resized(column, targetWidth))
+											}
 										}
 									},
 								contentAlignment = Alignment.Center,

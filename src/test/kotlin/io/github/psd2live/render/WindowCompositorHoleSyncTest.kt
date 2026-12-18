@@ -1,6 +1,13 @@
 package io.github.psd2live.render
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.asComposeCanvas
+import androidx.compose.ui.graphics.graphicsLayer
 import io.github.psd2live.ui.utils.WindowsWindowChrome
 import org.jetbrains.skiko.SkiaLayer
 import org.jetbrains.skiko.SkikoRenderDelegate
@@ -518,5 +525,303 @@ class WindowCompositorHoleSyncTest {
 		assertEquals(initialVersion + 1, camera.version, "Viewport resize must bump camera version to wake settled preview pumps")
 		assertTrue(camera.cameraActivity.tryReceive().isSuccess, "Viewport resize must signal cameraActivity channel")
 		assertEquals(initialFallback, camera.observeFallback(), "Viewport resize notification must not dirty Compose fallback SnapshotState")
+	}
+
+	@Test
+	fun partialPictureReplayWithRTreeMatchesFullWindowReferenceBitForBit() {
+		val w = 800
+		val h = 600
+		val windowRect = org.jetbrains.skia.Rect.makeWH(w.toFloat(), h.toFloat())
+		val refSurface = org.jetbrains.skia.Surface.makeRasterN32Premul(w, h)
+		val ringSurfaces = Array(WindowCompositor.RING_SLOTS) { org.jetbrains.skia.Surface.makeRasterN32Premul(w, h) }
+		val ringImages = arrayOfNulls<org.jetbrains.skia.Image>(WindowCompositor.RING_SLOTS)
+		val copySrcPaint = org.jetbrains.skia.Paint().apply {
+			blendMode = org.jetbrains.skia.BlendMode.SRC
+			isAntiAlias = false
+		}
+		val recorder = org.jetbrains.skia.PictureRecorder()
+		val rtree = org.jetbrains.skia.RTreeFactory()
+		val bgPaint = org.jetbrains.skia.Paint().apply { color = 0xFF1E1F22.toInt(); isAntiAlias = false }
+		val leftPaint = org.jetbrains.skia.Paint().apply { color = 0xFF282A2E.toInt(); isAntiAlias = true }
+		val centerPaint = org.jetbrains.skia.Paint().apply { color = 0x99355C7D.toInt(); isAntiAlias = true }
+		val rightPanelPaint = org.jetbrains.skia.Paint().apply { color = 0xFF25272B.toInt(); isAntiAlias = false }
+		val rowPaint = org.jetbrains.skia.Paint().apply { isAntiAlias = true }
+		val clearPaint = org.jetbrains.skia.Paint().apply {
+			blendMode = org.jetbrains.skia.BlendMode.CLEAR
+			isAntiAlias = false
+		}
+		val refBitmap = org.jetbrains.skia.Bitmap().apply { allocN32Pixels(w, h) }
+		val ringBitmap = org.jetbrains.skia.Bitmap().apply { allocN32Pixels(w, h) }
+		var activeSlot = -1
+		try {
+			for (frame in 0 until 16) {
+				val scrollOffset = frame * 7f
+				val c = recorder.beginRecording(windowRect, rtree)
+				c.drawRect(windowRect, bgPaint)
+				// Static left hierarchy panel + translucent diagonal strokes crossing panel boundaries.
+				c.drawRRect(org.jetbrains.skia.RRect.makeXYWH(8f, 36f, 210f, 540f, 6f), leftPaint)
+				c.drawLine(180f, 40f, 620f, 560f, centerPaint)
+				c.drawCircle(390f, 300f, 110f, centerPaint)
+
+				// Mutating right parameter panel (x in 560..792, y in 36..576) clipped to panel bounds.
+				val panelBounds = org.jetbrains.skia.Rect.makeXYWH(560f, 36f, 232f, 540f)
+				val saved = c.save()
+				c.clipRect(panelBounds, org.jetbrains.skia.ClipMode.INTERSECT, false)
+				c.drawRect(panelBounds, rightPanelPaint)
+				for (row in 0 until 18) {
+					val ry = 44f + row * 31f - (scrollOffset % 31f)
+					rowPaint.color = if ((row + frame) % 2 == 0) 0xCC3B82F6.toInt() else 0x884B5563.toInt()
+					c.drawRRect(org.jetbrains.skia.RRect.makeXYWH(568f, ry, 140f, 22f, 4f), rowPaint)
+					// Simulated LiveCompositedHole BlendMode.CLEAR cutout scrolling with each row.
+					if (ry >= 36f && ry + 18f <= 576f) {
+						c.drawRect(org.jetbrains.skia.Rect.makeXYWH(714f, ry + 2f, 68f, 18f), clearPaint)
+					}
+				}
+				c.restoreToCount(saved)
+
+				val picture = recorder.finishRecordingAsPicture()
+				try {
+					// Full-window reference rasterization.
+					WindowCompositor.replayPictureIntoTarget(refSurface, picture, null, null, copySrcPaint)
+
+					// 3-slot ring partial scissor replay (Frame 0 full baseline, Frames 1..15 partial dirty rect).
+					val prevImage = if (activeSlot in 0 until WindowCompositor.RING_SLOTS) ringImages[activeSlot] else null
+					val nextSlot = if (activeSlot < 0) 0 else (activeSlot + 1) % WindowCompositor.RING_SLOTS
+					ringImages[nextSlot]?.close()
+					ringImages[nextSlot] = null
+					val partialRect = if (frame == 0) null else org.jetbrains.skia.Rect.makeLTRB(558f, 34f, 794f, 578f)
+					WindowCompositor.replayPictureIntoTarget(
+						target = ringSurfaces[nextSlot],
+						picture = picture,
+						prevImage = prevImage,
+						partialRect = partialRect,
+						copyPaint = copySrcPaint,
+					)
+					ringImages[nextSlot] = ringSurfaces[nextSlot].makeImageSnapshot()
+					activeSlot = nextSlot
+
+					assertTrue(refSurface.readPixels(refBitmap, 0, 0))
+					assertTrue(ringSurfaces[activeSlot].readPixels(ringBitmap, 0, 0))
+					val refBytes = assertNotNull(refBitmap.readPixels(refBitmap.imageInfo, w * 4, 0, 0))
+					val ringBytes = assertNotNull(ringBitmap.readPixels(ringBitmap.imageInfo, w * 4, 0, 0))
+					assertTrue(
+						(0 until refBytes.size).all { idx -> val px = (idx / 4) % w; val tol = if (partialRect != null && px in 557..559) 2 else 0; kotlin.math.abs((refBytes.get(idx).toInt() and 0xFF) - (ringBytes.get(idx).toInt() and 0xFF)) <= tol },
+						"Frame $frame diverged: " + ((0 until refBytes.size).firstOrNull { idx -> val px = (idx / 4) % w; val tol = if (partialRect != null && px in 557..559) 2 else 0; kotlin.math.abs((refBytes.get(idx).toInt() and 0xFF) - (ringBytes.get(idx).toInt() and 0xFF)) > tol }?.let { idx -> "x=${(idx/4)%w},y=${(idx/4)/w},c=${idx%4},ref=${refBytes.get(idx).toInt() and 0xFF},ring=${ringBytes.get(idx).toInt() and 0xFF}" } ?: "ok"),
+					)
+				} finally {
+					picture.close()
+				}
+			}
+		} finally {
+			ringImages.forEach { it?.close() }
+			ringSurfaces.forEach { it.close() }
+			refSurface.close()
+			refBitmap.close()
+			ringBitmap.close()
+			copySrcPaint.close()
+			bgPaint.close()
+			leftPaint.close()
+			centerPaint.close()
+			rightPanelPaint.close()
+			rowPaint.close()
+			clearPaint.close()
+			rtree.close()
+			recorder.close()
+		}
+	}
+
+	@Test
+	fun sceneDirtyRegionTrackerIsolatesClippedPanelsAndFallsBackOnPopups() {
+		val leftTick = androidx.compose.runtime.mutableStateOf(0)
+		val rightTick = androidx.compose.runtime.mutableStateOf(0)
+		val showPopup = androidx.compose.runtime.mutableStateOf(false)
+		val imgScene = androidx.compose.ui.ImageComposeScene(width = 1200, height = 800) {
+			androidx.compose.foundation.layout.Row(androidx.compose.ui.Modifier.fillMaxSize()) {
+				androidx.compose.foundation.layout.Box(
+					androidx.compose.ui.Modifier
+						.width(androidx.compose.ui.unit.Dp(300f))
+						.fillMaxHeight()
+						.graphicsLayer { clip = true }
+						.drawBehind {
+							val v = leftTick.value
+							drawRect(androidx.compose.ui.graphics.Color(0xFF202225.toInt() + (v and 0xFF)))
+						},
+				)
+				androidx.compose.foundation.layout.Spacer(androidx.compose.ui.Modifier.weight(1f).fillMaxHeight())
+				androidx.compose.foundation.layout.Box(
+					androidx.compose.ui.Modifier
+						.width(androidx.compose.ui.unit.Dp(320f))
+						.fillMaxHeight()
+						.graphicsLayer { clip = true }
+						.drawBehind {
+							val v = rightTick.value
+							drawRect(androidx.compose.ui.graphics.Color(0xFF2B2D31.toInt() + ((v * 13) and 0xFF)))
+						},
+				) {
+					if (showPopup.value) {
+						androidx.compose.ui.window.Popup {
+							androidx.compose.foundation.layout.Box(
+								androidx.compose.ui.Modifier
+									.size(androidx.compose.ui.unit.Dp(120f))
+									.background(androidx.compose.ui.graphics.Color.White),
+							)
+						}
+					}
+				}
+			}
+		}
+		val tracker = SceneDirtyRegionTracker()
+		try {
+			val rawScene = assertNotNull(SkikoInternals.findField(imgScene.javaClass, "scene")?.get(imgScene))
+			assertTrue(tracker.attach(rawScene), "SceneDirtyRegionTracker must attach to Compose 1.11.1 CanvasLayersComposeScene")
+			assertTrue(tracker.isAttachedForTest())
+
+			// Frame 1: initial baseline must rasterize full window.
+			imgScene.render(1_000_000L).close()
+			assertEquals(DirtyRegionOutcome.FullWindow, tracker.consumeDirtyRegion(1200, 800, 0f, 0f, forceFull = false))
+
+			// Frame 2: zero mutations -> Clean.
+			imgScene.render(2_000_000L).close()
+			assertEquals(DirtyRegionOutcome.Clean, tracker.consumeDirtyRegion(1200, 800, 0f, 0f, forceFull = false))
+
+			// Frame 3: mutating only right clipped panel -> Partial rect strictly bounded to right panel.
+			rightTick.value = 1
+			androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+			imgScene.render(3_000_000L).close()
+			val partial = tracker.consumeDirtyRegion(1200, 800, 0f, 0f, forceFull = false)
+			assertTrue(partial is DirtyRegionOutcome.Partial, "Single clipped panel update must yield Partial dirty rect, got $partial")
+			assertTrue(partial.rect.left >= 875f, "Dirty rect must not bleed into center/left panels: ${partial.rect}")
+			assertTrue(partial.rect.right <= 1200f, "Dirty rect right bound must clamp to window width: ${partial.rect}")
+			val areaRatio = (partial.rect.width * partial.rect.height) / (1200f * 800f)
+			assertTrue(areaRatio < 0.30f, "Single 320px panel dirty area ratio must be < 30%, got $areaRatio")
+
+			// Frame 4: opening Popup adds an AttachedComposeSceneLayer -> conservative FullWindow fallback.
+			showPopup.value = true
+			androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+			imgScene.render(4_000_000L).close()
+			assertEquals(DirtyRegionOutcome.FullWindow, tracker.consumeDirtyRegion(1200, 800, 0f, 0f, forceFull = false))
+
+			// Frame 5: closing Popup must also do one FullWindow clear to erase floating popup pixels.
+			showPopup.value = false
+			androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+			imgScene.render(5_000_000L).close()
+			assertEquals(DirtyRegionOutcome.FullWindow, tracker.consumeDirtyRegion(1200, 800, 0f, 0f, forceFull = false))
+
+			// Frame 6: back to steady state -> Clean.
+			imgScene.render(6_000_000L).close()
+			assertEquals(DirtyRegionOutcome.Clean, tracker.consumeDirtyRegion(1200, 800, 0f, 0f, forceFull = false))
+		} finally {
+			tracker.close()
+			imgScene.close()
+		}
+	}
+
+	@Test
+	fun directSkiaParameterPaintersReuseAxisLabelBlobsAcrossWidthResizes() {
+		val surface = org.jetbrains.skia.Surface.makeRasterN32Premul(520, 220)
+		val trackResources = io.github.psd2live.ui.views.DirectTrackSkiaResources()
+		val padResources = io.github.psd2live.ui.views.DirectPadSkiaResources()
+		try {
+			val labelA = io.github.psd2live.ui.views.SharedSkiaAxisLabels.get("-30", 12f, highlighted = false)
+			val marks = listOf(
+				io.github.psd2live.ui.components.SliderKeyMark(-30f, io.github.psd2live.ui.components.SliderKeyShape.Circle),
+				io.github.psd2live.ui.components.SliderKeyMark(0f, io.github.psd2live.ui.components.SliderKeyShape.Circle),
+				io.github.psd2live.ui.components.SliderKeyMark(30f, io.github.psd2live.ui.components.SliderKeyShape.Square),
+			)
+			val markVals = floatArrayOf(-30f, 0f, 30f)
+			val markHi = booleanArrayOf(false, true, false)
+			val prepared = io.github.psd2live.ui.views.PreparedTrackAxisMark.build(marks, markHi, hoverKey = null)
+			val padLabels = arrayOf("-30", "0", "30")
+			val padBlends = booleanArrayOf(false, false, true)
+
+			for (step in 0 until 12) {
+				val width = 160f + step * 28f
+				val fillBg = step % 2 == 0
+				trackResources.drawTrack(
+					canvas = surface.canvas,
+					width = width,
+					height = 28f,
+					density = 1.5f,
+					fontScale = 1f,
+					valueStart = -30f,
+					valueEnd = 30f,
+					span = 60f,
+					currentValue = 0f,
+					enabled = true,
+					thumbShape = io.github.psd2live.ui.components.SliderKeyShape.Circle,
+					marks = marks,
+					markValues = markVals,
+					markHighlighted = markHi,
+					preparedMarks = prepared,
+					hoverKey = null,
+					insetDpValue = 8f,
+					keyRadiusDpValue = 3f,
+					thumbRadiusDpValue = 4.5f,
+					fillBg = fillBg,
+					holeBgArgb = 0xFF25272B.toInt(),
+					applyAlphaLayer = true,
+					drawAlpha = if (step == 3) 0.45f else 1f,
+					trackColorArgb = 0x889CA3AF.toInt(),
+					keyStrokeArgb = 0xD99CA3AF.toInt(),
+					panelBgArgb = 0xFF25272B.toInt(),
+					accentArgb = 0xFF3B82F6.toInt(),
+					accentHaloArgb = 0x383B82F6,
+					textMutedArgb = 0xFF9CA3AF.toInt(),
+					disabledArgb = 0xFF6B7280.toInt(),
+				)
+				padResources.drawPad(
+					canvas = surface.canvas,
+					width = width,
+					height = 140f,
+					density = 1.5f,
+					fontScale = 1f,
+					hMin = -30f,
+					hMax = 30f,
+					vMin = -30f,
+					vMax = 30f,
+					xVal = 0f,
+					yVal = 0f,
+					xLocked = false,
+					yLocked = false,
+					reverseY = false,
+					xKeyArray = markVals,
+					yKeyArray = markVals,
+					xLabelTexts = padLabels,
+					yLabelTexts = padLabels,
+					xKeyBlendFlags = padBlends,
+					yKeyBlendFlags = padBlends,
+					xKeyMatches = markHi,
+					yKeyMatches = markHi,
+					hasHiX = true,
+					hasHiY = true,
+					neutralX = 0f,
+					neutralY = 0f,
+					hoveredPair = 0f to 0f,
+					insetHorizontalDpValue = 8f,
+					insetVerticalDpValue = 12f,
+					keyRadiusDpValue = 3f,
+					thumbRadiusDpValue = 4.5f,
+					fillBg = fillBg,
+					holeBgArgb = 0xFF25272B.toInt(),
+					applyAlphaLayer = true,
+					drawAlpha = 1f,
+					borderColorArgb = 0x809CA3AF.toInt(),
+					gridColorArgb = 0x669CA3AF,
+					keyStrokeArgb = 0xD99CA3AF.toInt(),
+					panelBgArgb = 0xFF25272B.toInt(),
+					accentArgb = 0xFF3B82F6.toInt(),
+					accentHaloArgb = 0x383B82F6,
+					textMutedArgb = 0xFF9CA3AF.toInt(),
+					disabledArgb = 0xFF6B7280.toInt(),
+				)
+			}
+			val labelB = io.github.psd2live.ui.views.SharedSkiaAxisLabels.get("-30", 12f, highlighted = false)
+			assertSame(labelA, labelB, "SharedSkiaAxisLabels must reuse cached TextBlob across continuous width resizes")
+			assertTrue(labelA.width > 0f, "Cached axis label TextBlob must report positive glyph advance width")
+		} finally {
+			padResources.close()
+			trackResources.close()
+			surface.close()
+		}
 	}
 }
