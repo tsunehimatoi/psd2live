@@ -197,13 +197,21 @@ internal class ProjectRepository(
 						require(Files.isRegularFile(original)) { "Original source is unavailable: $original" }
 						sourceEntryName = if (original.fileName.toString().endsWith(".cmo3", true)) "source/original.cmo3" else "source/original.psd"
 						val expectedSha = capture.auxiliary[OwnedProjectSource.KEY]?.jsonObject?.get("sha256")?.jsonPrimitive?.content
-						if (expectedSha != null) {
-							require(ProjectArchive.Digests.of(sourceEntryName, original).sha256 == expectedSha) {
+						val actualSha = if (expectedSha != null) {
+							val measured = ProjectArchive.Digests.of(sourceEntryName, original).sha256
+							require(measured == expectedSha) {
 								"Owned original source bytes no longer match their descriptor"
 							}
+							measured
+						} else if (canReuseSession && existingSession.hasEntry(sourceEntryName) &&
+							existingSession.storedIndex.meta(sourceEntryName)?.size == Files.size(original)
+						) {
+							ProjectArchive.Digests.of(sourceEntryName, original).sha256
+						} else {
+							null
 						}
-						sourceArchiveEntry = if (canReuseSession && existingSession!!.hasEntry(sourceEntryName) &&
-							expectedSha != null && existingSession.manifest.files[sourceEntryName] == expectedSha
+						sourceArchiveEntry = if (canReuseSession && existingSession.hasEntry(sourceEntryName) &&
+							actualSha != null && existingSession.manifest.files[sourceEntryName] == actualSha
 						) {
 							ProjectFormatV3.ArchiveSourceEntry.ZipCopy(sourceEntryName, existingSession.zipFile, sourceEntryName, existingSession)
 						} else {
@@ -238,12 +246,13 @@ internal class ProjectRepository(
 					staged(3)
 
 					// Packfiles: incremental reuse or auto-repack
+					var needsAutoRepack = false
 					if (canReuseSession) {
 						val composite = overlayStore as CompositeV3ObjectStore
 						val pending = composite.pendingInputs()
 						val existingPackCount = existingSession!!.packEntryPairs.size
 						val projectedPackCount = existingPackCount + if (pending.isNotEmpty()) 1 else 0
-						val needsAutoRepack = projectedPackCount > ProjectFormatV3.AUTO_REPACK_MAX_PACKS
+						needsAutoRepack = projectedPackCount > ProjectFormatV3.AUTO_REPACK_MAX_PACKS
 
 						if (needsAutoRepack) {
 							val reachableWithPaths = MerkleTreeV3.collectReachableWithPaths(
@@ -304,7 +313,12 @@ internal class ProjectRepository(
 					}
 					staged(4)
 
-					// Assets (newly staged blobs + existing session assets)
+					// Assets (reuse existing session assets in-place first, then add newly staged blobs)
+					if (canReuseSession) {
+						for (assetEntry in existingSession!!.listEntriesWithPrefix("assets/")) {
+							addEntry(ProjectFormatV3.ArchiveSourceEntry.ZipCopy(assetEntry, existingSession.zipFile, assetEntry, existingSession))
+						}
+					}
 					val stagedBlobs = stagingProject.resolve("blobs")
 					if (Files.isDirectory(stagedBlobs)) {
 						Files.walk(stagedBlobs).use { paths ->
@@ -312,11 +326,6 @@ internal class ProjectRepository(
 								val rel = stagedBlobs.relativize(file).toString().replace('\\', '/')
 								addEntry(ProjectFormatV3.ArchiveSourceEntry.FilePath("assets/$rel", file))
 							}
-						}
-					}
-					if (canReuseSession) {
-						for (assetEntry in existingSession!!.listEntriesWithPrefix("assets/")) {
-							addEntry(ProjectFormatV3.ArchiveSourceEntry.ZipCopy(assetEntry, existingSession.zipFile, assetEntry, existingSession))
 						}
 					}
 
@@ -438,7 +447,7 @@ internal class ProjectRepository(
 								if (existingDesc != null) {
 									val ep = existingDesc.entryPath
 									val reusedEntryPath = if (!ep.isNullOrBlank() && sourceSession.hasEntry(ep)) {
-										addEntry(ProjectFormatV3.ArchiveSourceEntry.ZipCopy(ep, sourceSession.zipFile, ep))
+										addEntry(ProjectFormatV3.ArchiveSourceEntry.ZipCopy(ep, sourceSession.zipFile, ep, sourceSession))
 										ep
 									} else {
 										null
@@ -484,25 +493,47 @@ internal class ProjectRepository(
 					staged(6)
 					caller.ensureActive()
 
-					// If replacing the currently open v3 archive on Windows, close session in beforeReplace right before atomic move, then reopen.
+					// If replacing the currently open v3 archive: prefer O(delta) Append-Only ZIP when eligible
+					// (zero copy of unchanged entries, bounded dead space); fall back to full rewrite on repack/compaction.
 					if (replacingOpenArchive) {
+						val useAppendOnly = canReuseSession && !needsAutoRepack &&
+							ProjectFormatV3.canAppendInPlace(existingSession, entries)
 						var sessionClosedForReplace = false
 						try {
-							ProjectFormatV3.writeStoredArchive(
-								target = destination,
-								projectId = capture.projectId,
-								entries = entries,
-								requiredCapabilities = requiredCaps,
-								optionalCapabilities = optionalCaps,
-								schemaRegistry = schemaRegistry,
-								pluginReferences = pluginRefs,
-								progress = { progress.report(ProjectStage.PACKING, it) },
-								beforeReplace = {
-									caller.ensureActive()
-									existingSession!!.close()
-									sessionClosedForReplace = true
-								},
-							)
+							if (useAppendOnly) {
+								ProjectFormatV3.appendStoredArchive(
+									target = destination,
+									projectId = capture.projectId,
+									existingSession = existingSession,
+									entries = entries,
+									requiredCapabilities = requiredCaps,
+									optionalCapabilities = optionalCaps,
+									schemaRegistry = schemaRegistry,
+									pluginReferences = pluginRefs,
+									progress = { progress.report(ProjectStage.PACKING, it) },
+									beforeAppend = {
+										caller.ensureActive()
+										existingSession.close()
+										sessionClosedForReplace = true
+									},
+								)
+							} else {
+								ProjectFormatV3.writeStoredArchive(
+									target = destination,
+									projectId = capture.projectId,
+									entries = entries,
+									requiredCapabilities = requiredCaps,
+									optionalCapabilities = optionalCaps,
+									schemaRegistry = schemaRegistry,
+									pluginReferences = pluginRefs,
+									progress = { progress.report(ProjectStage.PACKING, it) },
+									beforeReplace = {
+										caller.ensureActive()
+										existingSession.close()
+										sessionClosedForReplace = true
+									},
+								)
+							}
 							capture.store.attachV3Session(V3ArchiveSession.open(destination))
 						} catch (failure: Throwable) {
 							if (sessionClosedForReplace) {
@@ -648,9 +679,10 @@ internal class ProjectRepository(
 		progress: ProjectProgress = ProjectProgress.NONE,
 	): OpenedProject = saves.withLock {
 		val normalized = path.toAbsolutePath().normalize()
-		// Probe the archive once; if it is already v3, hand the open ZipFile and parsed manifest directly to openV3.
+		// Probe the archive once; recover any interrupted append first, then hand open ZipFile + manifest to openV3.
 		val probe: Triple<Int, ZipFile, JsonObject>? = withContext(Dispatchers.IO) {
 			if (!Files.isRegularFile(normalized)) return@withContext null
+			ProjectFormatV3.recoverInterruptedAppendIfNeeded(normalized)
 			val zip = runCatching { ZipFile(normalized.toFile()) }.getOrNull() ?: return@withContext null
 			val parsed = runCatching {
 				val entry = zip.getEntry(ProjectArchive.MANIFEST) ?: return@runCatching null

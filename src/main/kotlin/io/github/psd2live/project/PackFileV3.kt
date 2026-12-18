@@ -602,21 +602,35 @@ internal class FileSliceRandomAccess(
 }
 
 /**
+ * Metadata for a `STORED` ZIP entry parsed from the Central Directory.
+ */
+internal data class StoredZipEntryMeta(
+	val localOffset: Long,
+	val size: Long,
+	val crc: Long,
+)
+
+/**
  * Lazy index of `STORED` ZIP entries built from a single sequential Central Directory read.
  * Avoids N random local-header `pread` syscalls on archive open; resolves each entry's exact
  * `(dataOffset, size)` on first access and caches it lock-free in a [java.util.concurrent.ConcurrentHashMap].
  */
 internal class ZipStoredEntryIndex(
 	private val channel: FileChannel,
-	private val localHeaders: Map<String, Pair<Long, Long>>,
+	private val localHeaders: Map<String, StoredZipEntryMeta>,
 ) {
 	private val resolved = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Long>>()
 	internal val entryNames: Set<String> get() = localHeaders.keys
 
+	/** Returns the Central Directory metadata for [entryName], or null if not a `STORED` entry. */
+	fun meta(entryName: String): StoredZipEntryMeta? = localHeaders[entryName]
+
 	/** Returns `(dataOffset, size)` for [entryName], or null if it is not a `STORED` entry. */
 	fun locate(entryName: String): Pair<Long, Long>? {
 		resolved[entryName]?.let { return it }
-		val (localOffset, uncompSize) = localHeaders[entryName] ?: return null
+		val entryMeta = localHeaders[entryName] ?: return null
+		val localOffset = entryMeta.localOffset
+		val uncompSize = entryMeta.size
 		val localHdr = ByteArray(30)
 		ZipStoredEntryLocator.readFully(channel, localOffset, localHdr)
 		val lh = ByteBuffer.wrap(localHdr).order(ByteOrder.LITTLE_ENDIAN)
@@ -663,8 +677,8 @@ internal object ZipStoredEntryLocator {
 	fun buildIndex(ch: FileChannel): ZipStoredEntryIndex =
 		ZipStoredEntryIndex(ch, parseCentralDirectoryStored(ch))
 
-	private fun parseCentralDirectoryStored(ch: FileChannel): Map<String, Pair<Long, Long>> {
-		val result = HashMap<String, Pair<Long, Long>>()
+	private fun parseCentralDirectoryStored(ch: FileChannel): Map<String, StoredZipEntryMeta> {
+		val result = HashMap<String, StoredZipEntryMeta>()
 		val fileSize = ch.size()
 		if (fileSize < 22) return emptyMap()
 		// Locate End of Central Directory (EOCD)
@@ -718,7 +732,8 @@ internal object ZipStoredEntryLocator {
 			if (cd.int != 0x02014b50) break
 			cd.position(cd.position() + 6)
 			val method = cd.short.toInt() and 0xFFFF
-			cd.position(cd.position() + 8)
+			cd.position(cd.position() + 4)
+			val crc = cd.int.toLong() and 0xFFFFFFFFL
 			val compSize32 = cd.int.toLong() and 0xFFFFFFFFL
 			val uncompSize32 = cd.int.toLong() and 0xFFFFFFFFL
 			val nameLen = cd.short.toInt() and 0xFFFF
@@ -751,7 +766,7 @@ internal object ZipStoredEntryLocator {
 					}
 				}
 			}
-			result[nameBytes.decodeToString()] = localOffset to uncompSize
+			result[nameBytes.decodeToString()] = StoredZipEntryMeta(localOffset, uncompSize, crc)
 		}
 		return result
 	}

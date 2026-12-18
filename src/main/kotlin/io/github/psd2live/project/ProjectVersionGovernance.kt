@@ -234,6 +234,7 @@ internal object ProjectFormatDetector {
 
 	fun detect(file: Path): DetectedProjectFormat? = runCatching {
 		if (!Files.isRegularFile(file)) return null
+		ProjectFormatV3.recoverInterruptedAppendIfNeeded(file)
 		ZipFile(file.toFile()).use { zip ->
 			val entry = zip.getEntry(ProjectArchive.MANIFEST) ?: return null
 			val manifest = zip.getInputStream(entry).use {

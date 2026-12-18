@@ -27,6 +27,16 @@ internal class ZipWriter(private val channel: FileChannel) {
 	}
 
 	/**
+	 * Registers an entry that already exists in [channel] at [offset] without writing any new local header or payload.
+	 * Used by Append-Only ZIP incremental saves so unchanged entries remain untouched in place while the new
+	 * Central Directory references them at their original offsets.
+	 */
+	fun addExisting(name: String, method: Int, crc: Long, size: Long, compressedSize: Long, offset: Long) {
+		check(!finished) { "Archive finished already" }
+		entries += Entry(name.encodeToByteArray(), method, crc, size, compressedSize, offset)
+	}
+
+	/**
 	 * Adds an entry of [size] bytes whose stored bytes [write] streams to the channel, returning their CRC-32; the
 	 * local header is completed afterwards with the CRC and the stored length.
 	 */

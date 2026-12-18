@@ -11,8 +11,8 @@
 
 - **Outer `STORED` ZIP**: Every v3 outer ZIP entry is written with `STORED` compression to eliminate double compression and allow O(1) random seeking. Entries are sorted by name, `manifest.json` is always the final entry, and ZIP64 is used automatically when classic ZIP limits are exceeded.
 - **Seekable Zstd Packfiles**: Content-addressed objects live in `objects/pack/pack-<id>.p2lp` (data frames) and `.p2li` (sorted 256-bucket fan-out index). Frames use Zstd compression with automatic pure-JVM Deflate fallback when native JNI is unavailable; float arrays use IEEE-754 byte-shuffle encoding (`BINARY_FLOAT_JSON`) for higher compression ratios.
-- **Incremental Save and Auto-Repack**: Routine saves reuse existing packfile bytes verbatim and append only new objects. Auto-repack runs when the pack count exceeds 8 or the loose object ratio exceeds 20%.
-- **Atomic Replacement**: Writes go to a temporary file in the same directory, `fsync` and verify the SHA-256 manifest inventory, then atomically replace the target. On failure or cancellation, the temporary file is removed and the original file remains intact.
+- **Incremental Save and Auto-Repack**: Saving back to an open v3 project uses **Append-Only ZIP**, leaving unchanged entries (original PSD, existing packfiles, `assets/`, etc.) untouched in place while appending only new delta objects, updated metadata, a new Central Directory, and EOCD with incremental verification. Full compaction/repack runs automatically when the pack count exceeds 8, the loose object ratio exceeds 20%, or dead space exceeds 20% (and at least 1 MiB).
+- **Atomic Commit and Crash Recovery**: Full rewrites/repacks write to a sibling temporary file, `fsync`, verify the full SHA-256 manifest inventory, and atomically replace the target. Append-only saves never overwrite previously committed bytes and recover from interrupted writes by truncating back to the previous valid commit via a sibling recovery journal (with EOCD tail-scan fallback).
 
 ## Archive Layout (v3)
 

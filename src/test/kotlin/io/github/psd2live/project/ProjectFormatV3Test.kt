@@ -423,4 +423,139 @@ class ProjectFormatV3Test {
 		store.closeV3Session()
 		assertContentEquals(rigBytes, RigObjects.get(rigHash))
 	}
+
+	@Test
+	fun appendOnlyIncrementalSavePreservesPrefixBytesAndUnchangedOffsets() = runBlocking<Unit> {
+		val project = SyntheticProject(temp.resolve("append-only"), layers = 3, size = 16, revisions = 2)
+		val archive = temp.resolve("append-only.psd2live")
+		val repo = ProjectRepository(writeHeadCache = false)
+		repo.save(project.capture(), archive)
+
+		val prefixBefore = Files.readAllBytes(archive)
+		val offsetsBefore = java.nio.channels.FileChannel.open(archive, StandardOpenOption.READ).use { ch ->
+			val idx = ZipStoredEntryLocator.buildIndex(ch)
+			idx.entryNames.associateWith { idx.meta(it)!! }
+		}
+		val originalSourceMeta = assertNotNull(offsetsBefore["source/original.psd"])
+		val initialPackEntry = offsetsBefore.keys.first { it.startsWith(ProjectFormatV3.OBJECTS_PACK_PREFIX) && it.endsWith(".p2lp") }
+		val initialPackMeta = assertNotNull(offsetsBefore[initialPackEntry])
+
+		// Open, commit one new revision, and save back to the same archive (triggers Append-Only ZIP path).
+		repo.open(archive).use { opened ->
+			val head = opened.history.head()
+			val nextDoc = head.snapshot.copy(settings = buildJsonObject { put("appendStep", 1) })
+			val rev = WorkspaceRevisions.of(nextDoc)
+			opened.history.commit(head.node.id, nextDoc, rev, rev, "Append step 1", "user")
+			repo.save(
+				ProjectSaveCapture(opened.projectId, opened.history.state(), opened.presentation, opened.source, opened.store),
+				archive,
+			)
+		}
+
+		// No crash journal left behind.
+		assertFalse(Files.exists(ProjectFormatV3.appendJournalPath(archive)))
+
+		// File grew strictly by appending after previous EOF; all previous bytes are untouched bit-for-bit.
+		val bytesAfter = Files.readAllBytes(archive)
+		assertTrue(bytesAfter.size > prefixBefore.size, "Expected append-only save to grow archive past previous EOF")
+		assertContentEquals(prefixBefore, bytesAfter.copyOfRange(0, prefixBefore.size))
+
+		// Reused entries keep their exact original local header offsets in the new Central Directory.
+		val offsetsAfter = java.nio.channels.FileChannel.open(archive, StandardOpenOption.READ).use { ch ->
+			val idx = ZipStoredEntryLocator.buildIndex(ch)
+			idx.entryNames.associateWith { idx.meta(it)!! }
+		}
+		assertEquals(originalSourceMeta, offsetsAfter["source/original.psd"])
+		assertEquals(initialPackMeta, offsetsAfter[initialPackEntry])
+
+		// Standard ZipFile reads the appended archive cleanly with all entries STORED.
+		ZipFile(archive.toFile()).use { zip ->
+			for (e in zip.entries()) {
+				assertEquals(ZipEntry.STORED, e.method, "Expected STORED entry for ${e.name}")
+			}
+		}
+
+		// Reopen decodes all 3 revisions cleanly.
+		repo.open(archive).use { reopened ->
+			assertEquals(3, reopened.history.nodes().size)
+			assertEquals(1, reopened.history.head().snapshot.settings["appendStep"]?.toString()?.toInt())
+		}
+	}
+
+	@Test
+	fun crashRecoveryTruncatesInterruptedAppendUsingJournal() = runBlocking<Unit> {
+		val project = SyntheticProject(temp.resolve("recover-journal"), layers = 2, size = 8, revisions = 2)
+		val archive = temp.resolve("recover-journal.psd2live")
+		val repo = ProjectRepository(writeHeadCache = false)
+		repo.save(project.capture(), archive)
+
+		val committedBytes = Files.readAllBytes(archive)
+		val tailLen = minOf(committedBytes.size, 64)
+		val tailCrc = java.util.zip.CRC32().apply {
+			update(committedBytes, committedBytes.size - tailLen, tailLen)
+		}.value
+
+		// Simulate power loss mid-append: journal exists + 4 KiB of half-written trailing garbage.
+		val journalPath = ProjectFormatV3.appendJournalPath(archive)
+		Files.writeString(
+			journalPath,
+			buildJsonObject {
+				put("version", 1)
+				put("prevSize", committedBytes.size.toLong())
+				put("tailLen", tailLen)
+				put("prevTailCrc", tailCrc)
+			}.toString(),
+		)
+		val partialGarbage = ByteArray(4096) { (it * 13 + 7).toByte() }
+		Files.write(archive, partialGarbage, StandardOpenOption.APPEND)
+
+		// Opening recovers automatically, truncates back to committedSize, and removes the journal.
+		repo.open(archive).use { reopened ->
+			assertEquals(2, reopened.history.nodes().size)
+		}
+		assertFalse(Files.exists(journalPath))
+		assertContentEquals(committedBytes, Files.readAllBytes(archive))
+	}
+
+	@Test
+	fun crashRecoveryTruncatesTrailingGarbageWithoutJournalSidecar() = runBlocking<Unit> {
+		val project = SyntheticProject(temp.resolve("recover-tail"), layers = 2, size = 8, revisions = 2)
+		val archive = temp.resolve("recover-tail.psd2live")
+		val repo = ProjectRepository(writeHeadCache = false)
+		repo.save(project.capture(), archive)
+
+		val committedBytes = Files.readAllBytes(archive)
+		// Append 128 KiB (> 64 KiB ZIP EOCD comment window) without any journal sidecar.
+		val garbage = ByteArray(128 * 1024) { (it * 29 + 3).toByte() }
+		Files.write(archive, garbage, StandardOpenOption.APPEND)
+		assertFailsWith<Exception> { ZipFile(archive.toFile()).use { } }
+
+		// ProjectRepository.open detects the broken EOCD, scans back to the last valid PSD2Live EOCD, and recovers.
+		repo.open(archive).use { reopened ->
+			assertEquals(2, reopened.history.nodes().size)
+		}
+		assertContentEquals(committedBytes, Files.readAllBytes(archive))
+	}
+
+	@Test
+	fun appendInPlaceTriggersCompactionWhenDeadSpaceExceedsThreshold() = runBlocking<Unit> {
+		val project = SyntheticProject(temp.resolve("compact-dead"), layers = 2, size = 8, revisions = 2)
+		val archive = temp.resolve("compact-dead.psd2live")
+		val repo = ProjectRepository(writeHeadCache = false)
+		repo.save(project.capture(), archive)
+
+		V3ArchiveSession.open(archive).use { session ->
+			// Passing a single small entry means almost the entire existing archive would become dead space.
+			val tinyEntries = listOf(ProjectFormatV3.ArchiveSourceEntry.Bytes("workspace.json", "{}".encodeToByteArray()))
+			assertFalse(
+				ProjectFormatV3.canAppendInPlace(
+					existingSession = session,
+					entries = tinyEntries,
+					maxDeadRatio = 0.20,
+					minDeadBytes = 1024L,
+				),
+				"Expected dead space ratio check to reject append-only and trigger clean compaction",
+			)
+		}
+	}
 }
