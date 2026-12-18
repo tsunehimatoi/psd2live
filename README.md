@@ -5,10 +5,11 @@
 
 # PSD2Live
 
-**开源的 2D 角色绑定与动画编辑器**
+**自由开源的 2D 绑定与动画套件**
 
-兼顾桌面手工编辑、AI 协作与分层 PSD 自动起手，<br>
-再导出到 Cubism、VTube Studio、自带运行时、网页、游戏引擎或视频。
+为创作者、AI 与开发者提供开放完整的底层能力<br>
+既可在桌面编辑器中独立创作、辅以轻量的自动起手<br>
+也可通过无头引擎接入 Agent 管线、以开源运行时嵌入应用与渲染宿主，并兼容 Cubism 生态
 
 [![Release](https://img.shields.io/github/v/release/tsunehimatoi/psd2live?label=%E4%B8%8B%E8%BD%BD)](https://github.com/tsunehimatoi/psd2live/releases/latest)
 [![License](https://img.shields.io/badge/license-GPL--3.0%20%2F%20MIT-blue)](#许可)

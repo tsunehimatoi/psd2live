@@ -5,10 +5,11 @@
 
 # PSD2Live
 
-**오픈소스 2D 캐릭터 리깅 및 애니메이션 편집기**
+**자유 오픈소스 2D 리깅 & 애니메이션 스위트**
 
-데스크톱 수동 편집, AI 협업, 레이어 분리 PSD 자동 생성을 함께 지원하며,<br>
-Cubism, VTube Studio, 내장 런타임, 웹, 게임 엔진, 동영상으로 내보냅니다.
+창작자, AI, 개발자를 위한 개방적이고 완전한 기반 역량 제공<br>
+가벼운 자동 초기 세팅을 곁들여 데스크톱 에디터에서 단독 제작하거나,<br>
+헤드리스 엔진으로 Agent 파이프라인에 연결하고 오픈 런타임을 앱 및 렌더링 호스트에 임베드 가능 — Cubism 생태계 호환
 
 [![Release](https://img.shields.io/github/v/release/tsunehimatoi/psd2live?label=%EB%8B%A4%EC%9A%B4%EB%A1%9C%EB%93%9C)](https://github.com/tsunehimatoi/psd2live/releases/latest)
 [![License](https://img.shields.io/badge/license-GPL--3.0%20%2F%20MIT-blue)](#라이선스)

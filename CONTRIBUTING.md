@@ -5,6 +5,8 @@ Thank you for contributing to PSD2Live! This guide is designed for both **human 
 - 中文开发文档：[`docs/zh/guide/DEVELOPMENT.md`](docs/zh/guide/DEVELOPMENT.md)
 - English developer guide: [`docs/en/guide/DEVELOPMENT.md`](docs/en/guide/DEVELOPMENT.md)
 - Plugin development & hot reload: [`docs/en/guide/PLUGIN_DEVELOPMENT.md`](docs/en/guide/PLUGIN_DEVELOPMENT.md) / [`docs/zh/guide/PLUGIN_DEVELOPMENT.md`](docs/zh/guide/PLUGIN_DEVELOPMENT.md)
+- Community Discussions: [GitHub Discussions](https://github.com/tsunehimatoi/psd2live/discussions)
+- Code of Conduct: [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)
 - Security & plugin trust policy: [`SECURITY.md`](SECURITY.md)
 
 ---
@@ -69,8 +71,9 @@ Use `./gradlew` on Linux/macOS and `.\gradlew.bat` on Windows (JDK 25 required).
 
 ## 3. Workflow: Issues, Branches, Commits & Pull Requests
 
-### Filing Issues
-Use the structured templates under `.github/ISSUE_TEMPLATE/`:
+### Filing Issues & Asking Questions
+- For usage questions, rigging tips, showcases, or open-ended ideas, start a thread in [GitHub Discussions](https://github.com/tsunehimatoi/psd2live/discussions).
+- For bugs and concrete proposals, use the structured templates under `.github/ISSUE_TEMPLATE/`:
 - **Bug Report** for crashes, UI glitches, or wrong behavior;
 - **Export / Rig Issue** for `moc3`/`cmo3`/`p2lrt`/video or rigging quality problems;
 - **Plugin / Hot-Reload Issue** for algorithm plugin packaging, runtime, or `plugin_dev_*` problems;

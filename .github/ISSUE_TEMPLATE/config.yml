@@ -1,8 +1,11 @@
 blank_issues_enabled: false
 contact_links:
+  - name: GitHub Discussions (Q&A, Showcase & Ideas)
+    url: https://github.com/tsunehimatoi/psd2live/discussions
+    about: Ask usage questions, share models or plugins, and discuss open-ended ideas with the community.
   - name: Documentation Index
-    url: https://github.com/tsunehimatoi/psd2live/blob/main/docs/README.md
+    url: https://github.com/tsunehimatoi/psd2live/blob/master/docs/README.md
     about: Browse user guides, glossary, workflows, MCP authoring, and plugin development docs.
   - name: Security Policy
-    url: https://github.com/tsunehimatoi/psd2live/blob/main/SECURITY.md
+    url: https://github.com/tsunehimatoi/psd2live/blob/master/SECURITY.md
     about: Please report security vulnerabilities privately rather than in public issues.

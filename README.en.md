@@ -5,10 +5,11 @@
 
 # PSD2Live
 
-**Open-source 2D character rigging and animation editor**
+**The Free and Open-Source 2D Rigging & Animation Suite**
 
-Built for desktop manual editing, AI collaboration, and layered PSD auto-generation,<br>
-exporting to Cubism, VTube Studio, the bundled runtime, web, game engines, or video.
+Open, full-stack core capabilities for creators, AI, and developers<br>
+Author standalone in the desktop editor with lightweight auto-rigging to get started,<br>
+or plug into Agent pipelines headlessly and embed the open runtime into apps & rendering hosts — compatible with the Cubism ecosystem
 
 [![Release](https://img.shields.io/github/v/release/tsunehimatoi/psd2live?label=Download)](https://github.com/tsunehimatoi/psd2live/releases/latest)
 [![License](https://img.shields.io/badge/license-GPL--3.0%20%2F%20MIT-blue)](#license)
