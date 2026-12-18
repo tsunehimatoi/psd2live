@@ -488,6 +488,82 @@ interface WorkspaceGenerationUpdatePort {
     suspend fun updateGeneration(state: String, author: MutationAuthor = MutationAuthor.AGENT): JsonObject
 }
 
+/** Descriptor for an embedded v3 plugin awaiting user trust. */
+data class ProjectUntrustedPluginInfo(
+    val pluginId: String,
+    val version: String,
+    val sha256: String,
+    val sizeBytes: Long,
+) {
+    val shortSha256: String get() = sha256.take(12)
+}
+
+/** External artifact reference declared by an `external-only` heavy plugin. */
+data class ProjectExternalArtifactInfo(
+    val artifactId: String,
+    val sha256: String,
+    val sourceRef: String,
+    val sizeBytes: Long,
+    val kind: String,
+)
+
+/** Status metadata for an `external-only` heavy plugin referenced by an opened v3 project. */
+data class ProjectExternalPluginInfo(
+    val pluginId: String,
+    val version: String,
+    val sha256: String,
+    val sizeBytes: Long,
+    val installedLocally: Boolean,
+    val externalArtifacts: List<ProjectExternalArtifactInfo> = emptyList(),
+)
+
+/** Snapshot of embedded v3 plugin trust and external-only plugin status for the current project. */
+data class ProjectEmbeddedPluginsStatus(
+    val projectId: String?,
+    val pendingUntrusted: List<ProjectUntrustedPluginInfo> = emptyList(),
+    val externalOnly: List<ProjectExternalPluginInfo> = emptyList(),
+)
+
+/** Metadata for a cross-project Rig object clipboard package written by [WorkspaceProjectParityPort.copyProjectObjectsToClipboard]. */
+data class CrossProjectClipboardCopyInfo(
+    val clipId: String,
+    val sourceProjectId: String?,
+    val copiedAt: Long,
+)
+
+/** Outcome of pasting objects from the cross-project clipboard into the current project. */
+data class CrossProjectClipboardPasteInfo(
+    val result: WorkspaceMutationResult,
+    val pastedCount: Int,
+    val createdParameterCount: Int,
+)
+
+/**
+ * Optional UI-parity project operations (detached copy open, v3 embedded plugin trust, cross-project clipboard).
+ * Default implementations keep existing test fakes and minimal backends source-compatible.
+ */
+interface WorkspaceProjectParityPort {
+    suspend fun openProjectCopyAt(path: java.nio.file.Path, discardUnsaved: Boolean = false): WorkspaceMutationResult =
+        throw IllegalStateException("Opening a detached project copy is not available on this workspace backend")
+
+    fun embeddedPluginsStatus(): ProjectEmbeddedPluginsStatus = ProjectEmbeddedPluginsStatus(projectId = null)
+
+    suspend fun trustProjectEmbeddedPlugins(sha256s: List<String>) {}
+
+    fun keepProjectUntrustedPluginsMaterialized() {}
+
+    suspend fun copyProjectObjectsToClipboard(targets: List<String>): CrossProjectClipboardCopyInfo? =
+        throw IllegalStateException("Cross-project object clipboard is not available on this workspace backend")
+
+    suspend fun pasteProjectObjectsFromClipboard(
+        targetParent: String? = null,
+        summary: String = "Paste objects from cross-project clipboard",
+        author: MutationAuthor = MutationAuthor.AGENT,
+        expectedState: String? = null,
+    ): CrossProjectClipboardPasteInfo =
+        throw IllegalStateException("Cross-project object clipboard is not available on this workspace backend")
+}
+
 /** Composition at the host boundary only. Command consumers depend on the relevant narrow port. */
 interface WorkspaceBackend :
     WorkspacePersistencePort,
@@ -514,6 +590,7 @@ interface WorkspaceBackend :
     WorkspaceOutputPort,
     WorkspaceHistoryPort,
     WorkspaceProjectLifecycle,
+    WorkspaceProjectParityPort,
     WorkspaceDocumentPort,
     WorkspaceAuxiliaryPort,
     WorkspaceCanvasVisibilityPort

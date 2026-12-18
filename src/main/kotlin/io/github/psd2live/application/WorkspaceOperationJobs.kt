@@ -2,6 +2,15 @@ package io.github.psd2live.application
 
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+
+/** Coroutine-scoped sink for receiving incremental job progress updates (e.g. MCP notifications/progress or GUI observer). */
+internal class WorkspaceProgressSink(
+    val onProgress: suspend (progress: Float, message: String, stepIndex: Int?, stepTotal: Int?) -> Unit,
+) : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<WorkspaceProgressSink>
+}
 
 /** Every background operation inherits the trusted expectation and shares the process-owned runner. */
 internal suspend fun startWorkspaceOperationJob(workspace: WorkspaceStatePort, jobs: WorkspaceJobs, operation: String,

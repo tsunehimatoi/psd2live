@@ -52,15 +52,26 @@ internal object WorkspaceObservationResultSchemas {
         "assumption" to s.handle(), "scope" to s.handle())
     private val coverage = s.obj(coverageFields, coverageFields.keys - "uncoveredPixelBounds")
 
+    private val captureOutputFields = mapOf(
+        "output_mode" to s.choices("inline", "file", "both"),
+        "file_path" to s.handle(),
+        "file_paths" to s.array(s.handle()),
+    )
+
+    private fun withCaptureOutput(schema: JsonObject): JsonObject {
+        val props = schema["properties"]?.jsonObject ?: return schema
+        return JsonObject(schema + ("properties" to JsonObject(props + captureOutputFields)))
+    }
+
     fun forOperation(id: String): JsonObject? = when (id) {
-        "view_render_layer", "view_render_context", "view_render_model" -> view
-        "view_render_poses" -> sheet(versions = false, physics = false)
-        "view_render_pad" -> WorkspacePadSheet.resultSchema
-        "view_compare_history" -> sheet(versions = true, physics = false)
-        "view_compare_hd" -> s.obj(mapOf("layer_id" to s.handle(), "scale" to s.integer(1, 4),
-            "rect" to s.vector(4), "images" to s.array(s.choices("original", "candidate"), 2, 2)))
-        "view_sample_motion" -> sheet(versions = false, physics = true)
-        "view_check_coverage" -> s.obj(mapOf("view" to view, "coverage" to coverage))
+        "view_render_layer", "view_render_context", "view_render_model" -> withCaptureOutput(view)
+        "view_render_poses" -> withCaptureOutput(sheet(versions = false, physics = false))
+        "view_render_pad" -> withCaptureOutput(WorkspacePadSheet.resultSchema)
+        "view_compare_history" -> withCaptureOutput(sheet(versions = true, physics = false))
+        "view_compare_hd" -> withCaptureOutput(s.obj(mapOf("layer_id" to s.handle(), "scale" to s.integer(1, 4),
+            "rect" to s.vector(4), "images" to s.array(s.choices("original", "candidate"), 2, 2))))
+        "view_sample_motion" -> withCaptureOutput(sheet(versions = false, physics = true))
+        "view_check_coverage" -> withCaptureOutput(s.obj(mapOf("view" to view, "coverage" to coverage)))
         else -> null
     }
 }

@@ -127,6 +127,11 @@ internal class WorkspaceHost<V>(
         if (state != before.state) throw WorkspaceConflict(state, before.state)
         return documentCommands.previewRegeneration(before.projectId, before.state, edits)
     }
+    override suspend fun dryRunDocumentEdits(state: String, edits: List<WorkspaceDocumentOperation>): JsonObject {
+        val before = captureForMutation()
+        if (state != before.state) throw WorkspaceConflict(state, before.state)
+        return documentCommands.dryRunBatch(before.projectId, before.state, edits)
+    }
     override suspend fun applyDocumentEdits(state: String, summary: String, edits: List<WorkspaceDocumentOperation>,
                                             author: MutationAuthor): WorkspaceMutationResult = WorkspaceEditObservation.observe(state, summary) { editMutex.withLock {
         require(edits.size in 1..128) { "Use 1..128 edits" }
@@ -630,7 +635,56 @@ internal class WorkspaceHost<V>(
         crossProjectPaste.copyFromCurrentProject(targets)
 
     internal suspend fun pasteObjectsFromCrossProjectClipboard(targetParent: String?, summary: String) =
-        crossProjectPaste.pasteIntoCurrentProject(targetParent, summary)
+        editMutex.withLock {
+            val before = captureForMutation()
+            val current = presentation.current()
+            val outcome = crossProjectPaste.pasteIntoCurrentProject(
+                targetParent = targetParent,
+                summary = summary,
+                author = MutationAuthor.USER,
+                expectedCapture = before,
+                beforeCommit = { _, document, model -> showCommit(model, document, summary, current) },
+            )
+            if (outcome.result.applied) {
+                scheduleHistoryPersistence(before.projectId)
+                presentation.historyChanged(history())
+                outcome.model?.let { presentation.modelPublished(it) }
+            }
+            outcome
+        }
+
+    override suspend fun copyProjectObjectsToClipboard(targets: List<String>): CrossProjectClipboardCopyInfo? =
+        copyObjectsToCrossProjectClipboard(targets)?.let {
+            CrossProjectClipboardCopyInfo(it.clipId, it.sourceProjectId, it.copiedAt)
+        }
+
+    override suspend fun pasteProjectObjectsFromClipboard(
+        targetParent: String?,
+        summary: String,
+        author: MutationAuthor,
+        expectedState: String?,
+    ): CrossProjectClipboardPasteInfo = editMutex.withLock {
+        val before = captureForMutation()
+        expectedState?.let { requireExpected(it, before) }
+        val current = presentation.current()
+        val effectiveAuthor = mutationAuthor(author)
+        if (current.facts().generating || current.facts().saving || recoveringProjectId != null ||
+            (current.facts().analyzing && effectiveAuthor != MutationAuthor.USER)
+        ) throw WorkspaceBusy()
+        val outcome = crossProjectPaste.pasteIntoCurrentProject(
+            targetParent = targetParent,
+            summary = summary,
+            author = effectiveAuthor,
+            expectedCapture = before,
+            beforeCommit = { _, document, model -> showCommit(model, document, summary, current) },
+        )
+        if (outcome.result.applied) {
+            scheduleHistoryPersistence(before.projectId)
+            presentation.historyChanged(history())
+            outcome.model?.let { presentation.modelPublished(it) }
+        }
+        CrossProjectClipboardPasteInfo(outcome.result, outcome.pastedCount, outcome.createdParameterCount)
+    }
     private val sourceImporter = WorkspaceSourceImporter(runtime, { document -> previewBuilder.build(document) },
         initialWorkspaceIds = { presentation.current().facts().workspaceIds })
     private val cmo3Importer = WorkspaceCmo3Importer(runtime, { document, current -> previewBuilder.build(document, current) },
@@ -2385,6 +2439,41 @@ internal class WorkspaceHost<V>(
         }
         rememberProjectDirectory(tempDir)
         return openedResult(installed)
+    }
+
+    override suspend fun openProjectCopyAt(path: Path, discardUnsaved: Boolean): WorkspaceMutationResult =
+        openProjectAsCopy(path, discardUnsaved)
+
+    override fun embeddedPluginsStatus(): ProjectEmbeddedPluginsStatus {
+        val pending = _pendingUntrustedPlugins.value
+        val external = _externalOnlyPlugins.value
+        val projectId = pending?.projectId ?: runtime.state.value.capture?.projectId
+        return ProjectEmbeddedPluginsStatus(
+            projectId = projectId,
+            pendingUntrusted = pending?.plugins.orEmpty().map {
+                ProjectUntrustedPluginInfo(it.pluginId, it.version, it.sha256, it.sizeBytes)
+            },
+            externalOnly = external.map { status ->
+                ProjectExternalPluginInfo(
+                    pluginId = status.pluginId,
+                    version = status.version,
+                    sha256 = status.sha256,
+                    sizeBytes = status.sizeBytes,
+                    installedLocally = status.installedLocally,
+                    externalArtifacts = status.externalArtifacts.map { art ->
+                        ProjectExternalArtifactInfo(art.artifactId, art.sha256, art.sourceRef, art.sizeBytes, art.kind)
+                    },
+                )
+            },
+        )
+    }
+
+    override suspend fun trustProjectEmbeddedPlugins(sha256s: List<String>) {
+        trustEmbeddedPlugins(sha256s)
+    }
+
+    override fun keepProjectUntrustedPluginsMaterialized() {
+        keepUntrustedPluginsMaterialized()
     }
 
     /** Reads the archive [path] and installs it as the workspace's project. */

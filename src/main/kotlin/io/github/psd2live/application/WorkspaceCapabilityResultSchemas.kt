@@ -6,8 +6,11 @@ import kotlinx.serialization.json.*
 internal object WorkspaceCapabilityResultSchemas {
     private val s = WorkspaceResultSchema
     private val metadata = linkedMapOf("id" to s.handle(), "description" to s.handle(),
-        "kind" to s.choices(*WorkspaceOperationKind.entries.map { it.name.lowercase() }.toTypedArray())) +
+        "kind" to s.choices(*WorkspaceOperationKind.entries.map { it.name.lowercase() }.toTypedArray()),
+        "capability" to s.choices(*OperationCapability.entries.map { it.key }.toTypedArray()),
+        "abi_version" to s.handle()) +
         listOf("workspace_bound", "batchable", "job_backed", "read_only", "idempotent", "destructive").associateWith { s.boolean() }
+    private val metadataRequired = metadata.keys - "abi_version"
 
     private fun ref(name: String) = buildJsonObject { put("\$ref", "#/\$defs/$name") }
     private fun array(value: JsonObject, minimum: Int = 0) = JsonObject(s.array(value) + ("minItems" to JsonPrimitive(minimum)))
@@ -29,7 +32,7 @@ internal object WorkspaceCapabilityResultSchemas {
 
     val list = s.obj(
         mapOf(
-            "items" to s.array(s.obj(metadata)),
+            "items" to s.array(s.obj(metadata, metadataRequired)),
             "total" to s.integer(0),
             "next" to s.integer(1),
             "domains" to s.dictionary(s.integer(1)),
@@ -38,8 +41,8 @@ internal object WorkspaceCapabilityResultSchemas {
     )
     private val contracts = mapOf("request_schema" to ref("schema"), "output_schema" to ref("schema"))
     val detail = JsonObject(s.union(listOf(
-        s.obj(metadata + contracts + ("job_backed" to s.constant(false))),
-        s.obj(metadata + contracts + mapOf("job_backed" to s.constant(true), "job_result_schema" to ref("schema"))),
+        s.obj(metadata + contracts + ("job_backed" to s.constant(false)), metadataRequired + contracts.keys),
+        s.obj(metadata + contracts + mapOf("job_backed" to s.constant(true), "job_result_schema" to ref("schema")), metadataRequired + contracts.keys + "job_result_schema"),
     )) + ("\$defs" to buildJsonObject { put("schema", schema); put("json_value", jsonValue) }))
 
     fun forOperation(id: String): JsonObject? = when (id) {

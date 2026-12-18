@@ -97,6 +97,21 @@ class AppInstanceRegistry(
     private val file: Path = directory.resolve("$currentInstanceId.json")
     private var watchJob: Job? = null
 
+    /** Owner-only token file path for this instance (`<directory>/<instanceId>.token`). */
+    fun tokenFile(): Path = tokenFile(directory, currentInstanceId)
+
+    /** Writes this instance's MCP bearer token into an owner-only `.token` file next to the instance record. */
+    @Synchronized
+    fun writeToken(token: String): Path {
+        if (closed.get()) return tokenFile()
+        return writeTokenFile(directory, currentInstanceId, token)
+    }
+
+    /** Deletes this instance's `.token` file if present. */
+    fun deleteToken() {
+        deleteTokenFile(directory, currentInstanceId)
+    }
+
     @Synchronized
     fun publish(transform: (RunningInstanceInfo) -> RunningInstanceInfo = { it }) {
         if (closed.get()) return
@@ -155,6 +170,7 @@ class AppInstanceRegistry(
                     } else {
                         runCatching { Files.deleteIfExists(entry) }
                         runCatching { Files.deleteIfExists(directory.resolve("${parsed.instanceId}.lock")) }
+                        runCatching { Files.deleteIfExists(tokenFile(directory, parsed.instanceId)) }
                     }
                 }
             }
@@ -228,43 +244,114 @@ class AppInstanceRegistry(
         watchJob?.cancel()
         watchJob = null
         runCatching { Files.deleteIfExists(file) }
+        runCatching { deleteToken() }
     }
 
     private fun writeRecord(target: Path, info: RunningInstanceInfo) {
-        Files.createDirectories(directory)
-        val payload = encodeRecord(info).toString()
-        val temp = Files.createTempFile(directory, ".inst-", ".tmp")
-        try {
-            restrictPermissions(temp)
-            Files.writeString(temp, payload, Charsets.UTF_8)
-            retryWindowsMove(temp, target)
-            restrictPermissions(target)
-        } catch (t: Throwable) {
-            runCatching { Files.deleteIfExists(temp) }
-            throw t
-        }
-    }
-
-    private fun retryWindowsMove(source: Path, target: Path) {
-        val isWindows = System.getProperty("os.name").orEmpty().lowercase().contains("win")
-        val delays = longArrayOf(15L, 30L, 60L, 100L)
-        var attempt = 0
-        while (true) {
-            try {
-                Files.move(source, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-                return
-            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-                Files.move(source, target, StandardCopyOption.REPLACE_EXISTING)
-                return
-            } catch (failure: java.nio.file.FileSystemException) {
-                if (!isWindows || attempt >= delays.size) throw failure
-                Thread.sleep(delays[attempt++])
-            }
-        }
+        writeRestrictedText(directory, target, encodeRecord(info).toString(), ".inst-")
     }
 
     companion object {
         fun defaultDirectory(): Path = Path.of(System.getProperty("user.home"), ".psd2live", "instances")
+
+        private val SAFE_INSTANCE_ID = Regex("[A-Za-z0-9._-]{1,128}")
+
+        internal fun isValidInstanceId(instanceId: String): Boolean =
+            SAFE_INSTANCE_ID.matches(instanceId) && instanceId != "." && instanceId != ".." && ".." !in instanceId
+
+        fun tokenFile(directory: Path = defaultDirectory(), instanceId: String): Path {
+            require(isValidInstanceId(instanceId)) { "Invalid instanceId: $instanceId" }
+            val root = directory.toAbsolutePath().normalize()
+            val resolved = root.resolve("$instanceId.token").normalize()
+            require(resolved.parent == root) { "instanceId escapes registry directory: $instanceId" }
+            return resolved
+        }
+
+        /** Writes [token] atomically to an owner-only `<instanceId>.token` file in [directory]. */
+        fun writeTokenFile(directory: Path = defaultDirectory(), instanceId: String, token: String): Path {
+            require(instanceId.isNotBlank()) { "instanceId must not be blank" }
+            require(token.isNotBlank()) { "token must not be blank" }
+            val target = tokenFile(directory, instanceId)
+            writeRestrictedText(directory, target, token, ".tok-")
+            return target
+        }
+
+        /** Reads the bearer token for [instanceId] from `<directory>/<instanceId>.token`, or null if absent/empty. */
+        fun readTokenFile(directory: Path = defaultDirectory(), instanceId: String): String? {
+            if (!isValidInstanceId(instanceId)) return null
+            val target = tokenFile(directory, instanceId)
+            if (!Files.isRegularFile(target)) return null
+            return runCatching { Files.readString(target, Charsets.UTF_8).trim().takeIf { it.isNotEmpty() } }.getOrNull()
+        }
+
+        /** Removes `<directory>/<instanceId>.token` if it exists. */
+        fun deleteTokenFile(directory: Path = defaultDirectory(), instanceId: String) {
+            if (!isValidInstanceId(instanceId)) return
+            runCatching { Files.deleteIfExists(tokenFile(directory, instanceId)) }
+        }
+
+        /**
+         * Lists all live instances in [directory] (pruning dead entries and their stale `.lock`/`.token` files)
+         * without registering the calling process itself. Sorted with most recently active first.
+         */
+        fun listLiveInstances(
+            directory: Path = defaultDirectory(),
+            isProcessAlive: (Long, String) -> Boolean = Companion::defaultIsProcessAlive,
+        ): List<RunningInstanceInfo> {
+            if (!Files.isDirectory(directory)) return emptyList()
+            val live = ArrayList<RunningInstanceInfo>()
+            runCatching {
+                Files.list(directory).use { stream ->
+                    stream.filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".json") }.forEach { entry ->
+                        val parsed = readRecord(entry)
+                        if (parsed == null) {
+                            runCatching { Files.deleteIfExists(entry) }
+                            return@forEach
+                        }
+                        if (isProcessAlive(parsed.pid, parsed.startInstant)) {
+                            live += parsed.copy(isCurrent = false)
+                        } else {
+                            runCatching { Files.deleteIfExists(entry) }
+                            runCatching { Files.deleteIfExists(directory.resolve("${parsed.instanceId}.lock")) }
+                            runCatching { Files.deleteIfExists(tokenFile(directory, parsed.instanceId)) }
+                        }
+                    }
+                }
+            }
+            return live.sortedByDescending { it.lastActiveAt }
+        }
+
+        private fun writeRestrictedText(directory: Path, target: Path, payload: String, tempPrefix: String) {
+            Files.createDirectories(directory)
+            val temp = Files.createTempFile(directory, tempPrefix, ".tmp")
+            try {
+                restrictPermissions(temp)
+                Files.writeString(temp, payload, Charsets.UTF_8)
+                retryWindowsMove(temp, target)
+                restrictPermissions(target)
+            } catch (t: Throwable) {
+                runCatching { Files.deleteIfExists(temp) }
+                throw t
+            }
+        }
+
+        private fun retryWindowsMove(source: Path, target: Path) {
+            val isWindows = System.getProperty("os.name").orEmpty().lowercase().contains("win")
+            val delays = longArrayOf(15L, 30L, 60L, 100L)
+            var attempt = 0
+            while (true) {
+                try {
+                    Files.move(source, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                    return
+                } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                    Files.move(source, target, StandardCopyOption.REPLACE_EXISTING)
+                    return
+                } catch (failure: java.nio.file.FileSystemException) {
+                    if (!isWindows || attempt >= delays.size) throw failure
+                    Thread.sleep(delays[attempt++])
+                }
+            }
+        }
 
         fun newInstanceId(kind: String = RunningInstanceInfo.KIND_GUI): String {
             val pid = ProcessHandle.current().pid()
@@ -309,8 +396,10 @@ class AppInstanceRegistry(
 
         internal fun readRecord(path: Path): RunningInstanceInfo? = runCatching {
             val json = Json.parseToJsonElement(Files.readString(path, Charsets.UTF_8)).jsonObject
+            val instanceId = json.getValue("instanceId").jsonPrimitive.content
+            if (!isValidInstanceId(instanceId)) return null
             RunningInstanceInfo(
-                instanceId = json.getValue("instanceId").jsonPrimitive.content,
+                instanceId = instanceId,
                 pid = json.getValue("pid").jsonPrimitive.longOrNull ?: return null,
                 startInstant = json["startInstant"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 kind = json["kind"]?.jsonPrimitive?.contentOrNull ?: RunningInstanceInfo.KIND_GUI,
@@ -327,7 +416,7 @@ class AppInstanceRegistry(
             )
         }.getOrNull()
 
-        private fun restrictPermissions(path: Path) {
+        internal fun restrictPermissions(path: Path) {
             val posix = Files.getFileAttributeView(path, PosixFileAttributeView::class.java)
             if (posix != null) {
                 runCatching { posix.setPermissions(PosixFilePermissions.fromString("rw-------")) }

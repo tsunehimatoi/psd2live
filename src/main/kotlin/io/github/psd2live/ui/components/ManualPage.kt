@@ -52,10 +52,10 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.psd2live.help.HelpCatalog
 import io.github.psd2live.i18n.I18n
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.state.Keymap
-import io.github.psd2live.ui.state.Manual
 import io.github.psd2live.ui.state.ShortcutAction
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.ToolColors
@@ -146,7 +146,7 @@ internal fun manualInline(
 	text: String,
 	colors: ToolColors,
 	keymap: Keymap,
-	titles: Map<String, Manual.Text>,
+	titles: Map<String, HelpCatalog.Text>,
 	onOpenPage: (String) -> Unit,
 ): AnnotatedString = buildAnnotatedString {
 	val keyStyle = SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, color = colors.accent, background = colors.controlBackground)
@@ -159,7 +159,7 @@ internal fun manualInline(
 			code.isNotEmpty() -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = colors.controlBackground)) { append(code) }
 			link.isNotEmpty() -> {
 				val label = linkText.ifEmpty { titles[link]?.title ?: link }
-				val target = Manual.page(link)
+				val target = HelpCatalog.page(link)
 				if (target != null && target.opens) {
 					withLink(LinkAnnotation.Clickable(link, TextLinkStyles(SpanStyle(color = colors.accent, textDecoration = TextDecoration.Underline),
 						hoveredStyle = SpanStyle(color = colors.accentHover, textDecoration = TextDecoration.Underline))) { onOpenPage(link) }) { append(label) }
@@ -181,7 +181,7 @@ internal fun manualInline(
 
 /** The chip in a page's heading that says how it compares with Cubism, in the status' colour. */
 @Composable
-internal fun ManualStatusTag(status: Manual.Status, modifier: Modifier = Modifier) {
+internal fun ManualStatusTag(status: HelpCatalog.Status, modifier: Modifier = Modifier) {
 	val color = manualStatusColor(status)
 	Text(tr(status.labelKey), fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1, softWrap = false,
 		modifier = modifier.clip(RoundedCornerShape(3.dp)).background(color.copy(alpha = 0.16f)).padding(horizontal = 6.dp, vertical = 1.dp))
@@ -189,13 +189,13 @@ internal fun ManualStatusTag(status: Manual.Status, modifier: Modifier = Modifie
 
 /** A status' colour: the manual contents' gutter bars and the page heading's chip. */
 @Composable
-internal fun manualStatusColor(status: Manual.Status): Color {
+internal fun manualStatusColor(status: HelpCatalog.Status): Color {
 	val colors = LocalToolColors.current
 	return when (status) {
-		Manual.Status.SAME -> colors.success
-		Manual.Status.DIFFERENT -> colors.warning
-		Manual.Status.EXCLUSIVE -> colors.accent
-		Manual.Status.MISSING -> colors.textDisabled
+		HelpCatalog.Status.SAME -> colors.success
+		HelpCatalog.Status.DIFFERENT -> colors.warning
+		HelpCatalog.Status.EXCLUSIVE -> colors.accent
+		HelpCatalog.Status.MISSING -> colors.textDisabled
 	}
 }
 
@@ -205,7 +205,7 @@ internal fun manualStatusColor(status: Manual.Status): Color {
  */
 @Composable
 internal fun ManualPageContent(
-	page: Manual.Page,
+	page: HelpCatalog.Page,
 	keymap: Keymap,
 	onOpenPage: (String) -> Unit,
 	onOpenUrl: (String) -> Unit,
@@ -215,7 +215,7 @@ internal fun ManualPageContent(
 ) {
 	val colors = LocalToolColors.current
 	val language = I18n.currentLanguage
-	val texts = remember(language) { Manual.texts(language) }
+	val texts = remember(language) { HelpCatalog.texts(language) }
 	val text = texts[page.id]
 	val typography = io.github.psd2live.ui.theme.LocalToolTypography.current
 	val bodyStyle = typography.caption.copy(fontSize = 11.5.sp, lineHeight = 17.sp, color = colors.textPrimary)
@@ -223,14 +223,14 @@ internal fun ManualPageContent(
 	val blocks = remember(text?.body) { parseManualBlocks(text?.body.orEmpty()) }
 	// The page's step-by-step tutorials and paths gather in its heading, top right; the text keeps the rest.
 	val tutorials = blocks.filter { it is ManualBlock.Tutorial || it is ManualBlock.Path }
-	val cubism = Manual.cubismUrl(page, language)
+	val cubism = HelpCatalog.cubismUrl(page, language)
 
 	Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
 		Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
 			// Where it is: the folders, as the Cubism pages' breadcrumb.
 			val trail = remember(page.id, language) {
-				listOf(tr(if (page.root == Manual.Root.MANUAL) "help.tab.manual" else "help.tab.tutorials")) +
-					Manual.ancestors(page.id).map { texts[it.id]?.title ?: it.id }
+				listOf(tr(if (page.root == HelpCatalog.Root.MANUAL) "help.tab.manual" else "help.tab.tutorials")) +
+					HelpCatalog.ancestors(page.id).map { texts[it.id]?.title ?: it.id }
 			}
 			Text(trail.joinToString("  ›  "), style = typography.caption.copy(fontSize = 10.sp), color = colors.textMuted)
 			Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -245,7 +245,7 @@ internal fun ManualPageContent(
 					append("   ")
 					withLink(LinkAnnotation.Clickable("cubism", TextLinkStyles(SpanStyle(color = colors.accent),
 						hoveredStyle = SpanStyle(color = colors.accentHover, textDecoration = TextDecoration.Underline))) { onOpenUrl(cubism) }) {
-						append(tr(if (page.root == Manual.Root.MANUAL) "help.manual.cubismPage" else "help.manual.cubismTutorial") + " ↗")
+						append(tr(if (page.root == HelpCatalog.Root.MANUAL) "help.manual.cubismPage" else "help.manual.cubismTutorial") + " ↗")
 					}
 				}
 			}, style = typography.caption.copy(fontSize = 10.5.sp, lineHeight = 15.sp), color = colors.textMuted)
@@ -329,13 +329,13 @@ internal fun ManualPageContent(
 		}
 	}
 	page.embed?.let { embed(it) }
-	Manual.operations[page.id]?.let { ids ->
+	HelpCatalog.operations[page.id]?.let { ids ->
 		val described = ids.mapNotNull { id -> operations.firstOrNull { it.id == id } }
 		if (described.isNotEmpty()) ManualOperationsSection(described)
 	}
 
 	// The pages before and after this one, as the Cubism pages end.
-	val order = remember(page.root) { Manual.readingOrder(page.root) }
+	val order = remember(page.root) { HelpCatalog.readingOrder(page.root) }
 	val index = order.indexOfFirst { it.id == page.id }
 	if (index >= 0) {
 		Divider(color = colors.divider, thickness = 1.dp)
@@ -444,6 +444,11 @@ private fun ManualOperationsSection(operations: List<AgentOperationDoc>) {
 				Text(operation.id, style = typography.monoSmall.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold), color = colors.accent)
 				ManualChip(tr("help.manual.mcp.kind.${operation.kind}"), colors.textMuted)
 				if (operation.jobBacked) ManualChip(tr("help.manual.mcp.job"), colors.warning)
+				when (operation.capability) {
+					"cubism" -> ManualChip("cubism", colors.success)
+					"p2lrt" -> ManualChip(operation.abiVersion?.let { "p2lrt $it" } ?: "p2lrt", colors.accent)
+					"dev" -> ManualChip("dev", colors.highlight)
+				}
 				val compact = when {
 					operation.coreOperation == null -> operation.coreTool
 					operation.coreTool == "workspace_call" -> "workspace_call · operation=${operation.coreOperation}"
@@ -454,6 +459,12 @@ private fun ManualOperationsSection(operations: List<AgentOperationDoc>) {
 			}
 			if (open) Column(Modifier.fillMaxWidth().padding(start = 25.dp, end = 8.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
 				Text(operation.description, style = bodyStyle)
+				Text(
+					tr("help.manual.mcp.cli", cliCallSyntax(operation)),
+					style = typography.monoSmall.copy(fontSize = 10.sp),
+					color = colors.textMuted,
+					modifier = Modifier.clip(RoundedCornerShape(3.dp)).background(colors.controlBackground).padding(horizontal = 6.dp, vertical = 3.dp),
+				)
 				if (operation.fields.isNotEmpty()) {
 					Column(Modifier.fillMaxWidth().border(BorderStroke(1.dp, colors.divider))) {
 						val header = listOf(tr("help.manual.mcp.field"), tr("help.manual.mcp.type"), tr("help.manual.mcp.about"))
@@ -478,4 +489,13 @@ private fun ManualOperationsSection(operations: List<AgentOperationDoc>) {
 			}
 		}
 	}
+}
+
+/** Compact `psd2live call` invocation hint shown alongside MCP syntax in [ManualOperationsSection]. */
+internal fun cliCallSyntax(operation: AgentOperationDoc): String {
+	val required = operation.fields.filter { it.required && it.name != "state" }
+	if (required.isEmpty()) return "psd2live call ${operation.id}"
+	val flags = required.take(3).joinToString(" ") { "--${it.name.replace('_', '-')} <${it.name}>" }
+	val suffix = if (required.size > 3) " ..." else ""
+	return "psd2live call ${operation.id} $flags$suffix"
 }

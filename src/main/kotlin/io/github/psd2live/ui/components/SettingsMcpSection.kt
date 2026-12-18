@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.psd2live.agent.*
 import io.github.psd2live.i18n.tr
+import io.github.psd2live.ui.theme.Corners
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.ui.utils.DesktopUtils
@@ -58,13 +59,23 @@ internal fun SettingsMcpSection(onOpenHelpPage: ((String) -> Unit)? = null) {
 	var enabled by remember(saved) { mutableStateOf(saved.enabled) }
 	var portText by remember(saved) { mutableStateOf(saved.port.toString()) }
 	var token by remember(saved) { mutableStateOf(saved.token) }
-	var profile by remember(saved) { mutableStateOf(saved.profile) }
+	var shape by remember(saved) { mutableStateOf(saved.shape) }
+	var capabilityScope by remember(saved) { mutableStateOf(saved.scope) }
+	var strictScope by remember(saved) { mutableStateOf(saved.strictScope) }
 	var tokenVisible by remember { mutableStateOf(false) }
 	var applying by remember { mutableStateOf(false) }
 	var client by remember { mutableStateOf(AgentMcpClient.CLAUDE_CODE) }
 	var copied by remember { mutableStateOf<String?>(null) }
 
-	val draft = AgentMcpSettings(enabled, portText.trim().toIntOrNull() ?: -1, token.trim(), profile)
+	val draft = AgentMcpSettings(
+		enabled = enabled,
+		port = portText.trim().toIntOrNull() ?: -1,
+		token = token.trim(),
+		profile = shape.toLegacyProfile(),
+		shape = shape,
+		scope = capabilityScope,
+		strictScope = strictScope,
+	)
 	val problem = draft.problem()
 	val dirty = draft != saved
 	val proxyPath = remember {
@@ -129,8 +140,8 @@ internal fun SettingsMcpSection(onOpenHelpPage: ((String) -> Unit)? = null) {
 							style = typography.mono.copy(fontSize = 10.5.sp, lineHeight = 15.sp),
 							color = colors.codeString,
 							modifier = Modifier.fillMaxWidth()
-								.background(colors.codeBackground, RoundedCornerShape(4.dp))
-								.border(BorderStroke(1.dp, colors.divider), RoundedCornerShape(4.dp))
+								.background(colors.codeBackground, RoundedCornerShape(Corners.Control))
+								.border(BorderStroke(1.dp, colors.divider), RoundedCornerShape(Corners.Control))
 								.padding(10.dp),
 						)
 					}
@@ -167,12 +178,64 @@ internal fun SettingsMcpSection(onOpenHelpPage: ((String) -> Unit)? = null) {
 				CompactButton(tr("dialog.agent.copy"), { copy(token, tr("dialog.agent.token")) }, height = 22.dp)
 			}
 		}
-		SettingsRow(tr("dialog.agent.tools")) {
+		SettingsRow(tr("settings.mcp.shape")) {
 			Column(Modifier.padding(top = 3.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-				ProfileOption(profile == AgentToolProfile.CORE, tr("dialog.agent.profile.core"),
-					tr("dialog.agent.profile.coreDesc", CORE_TOOL_COUNT.toString()), !applying) { profile = AgentToolProfile.CORE }
-				ProfileOption(profile == AgentToolProfile.FULL, tr("dialog.agent.profile.full"),
-					tr("dialog.agent.profile.fullDesc"), !applying) { profile = AgentToolProfile.FULL }
+				ProfileOption(
+					selected = shape == AgentToolShape.MINIMAL,
+					title = tr("settings.mcp.shape.minimal"),
+					description = tr("settings.mcp.shape.minimalDesc"),
+					enabled = !applying,
+				) { shape = AgentToolShape.MINIMAL }
+				ProfileOption(
+					selected = shape == AgentToolShape.GROUPED,
+					title = tr("settings.mcp.shape.grouped"),
+					description = tr("settings.mcp.shape.groupedDesc", CORE_TOOL_COUNT.toString()),
+					enabled = !applying,
+				) { shape = AgentToolShape.GROUPED }
+				ProfileOption(
+					selected = shape == AgentToolShape.FLAT,
+					title = tr("settings.mcp.shape.flat"),
+					description = tr("settings.mcp.shape.flatDesc"),
+					enabled = !applying,
+				) { shape = AgentToolShape.FLAT }
+			}
+		}
+		SettingsRow(tr("settings.mcp.scope")) {
+			Column(Modifier.padding(top = 3.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+				ProfileOption(
+					selected = capabilityScope == AgentCapabilityScope.CUBISM,
+					title = tr("settings.mcp.scope.cubism"),
+					description = tr("settings.mcp.scope.cubismDesc"),
+					enabled = !applying,
+				) { capabilityScope = AgentCapabilityScope.CUBISM }
+				ProfileOption(
+					selected = capabilityScope == AgentCapabilityScope.P2LRT,
+					title = tr("settings.mcp.scope.p2lrt"),
+					description = tr("settings.mcp.scope.p2lrtDesc"),
+					enabled = !applying,
+				) { capabilityScope = AgentCapabilityScope.P2LRT }
+				ProfileOption(
+					selected = capabilityScope == AgentCapabilityScope.ALL,
+					title = tr("settings.mcp.scope.all"),
+					description = tr("settings.mcp.scope.allDesc"),
+					enabled = !applying,
+				) { capabilityScope = AgentCapabilityScope.ALL }
+			}
+		}
+		SettingsRow(tr("settings.mcp.strictScope")) {
+			Column(Modifier.padding(top = 3.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+				CompactCheckbox(
+					checked = strictScope,
+					onCheckedChange = { strictScope = it },
+					label = tr("settings.mcp.strictScope.label"),
+					enabled = !applying,
+				)
+				Text(
+					text = tr("settings.mcp.strictScope.desc"),
+					style = typography.caption.copy(fontSize = 10.sp, lineHeight = 13.sp),
+					color = colors.textMuted,
+					modifier = Modifier.padding(start = 20.dp),
+				)
 			}
 		}
 		Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -185,7 +248,12 @@ internal fun SettingsMcpSection(onOpenHelpPage: ((String) -> Unit)? = null) {
 				}
 			}
 			CompactButton(tr("dialog.agent.revert"), onClick = {
-				enabled = saved.enabled; portText = saved.port.toString(); token = saved.token; profile = saved.profile
+				enabled = saved.enabled
+				portText = saved.port.toString()
+				token = saved.token
+				shape = saved.shape
+				capabilityScope = saved.scope
+				strictScope = saved.strictScope
 			}, enabled = dirty && !applying, height = 22.dp)
 			CompactButton(tr(if (applying) "dialog.agent.applying" else "dialog.agent.apply"), onClick = ::apply,
 				enabled = problem == null && !applying && (dirty || status is AgentMcpStatus.Failed), isPrimary = true, height = 22.dp)

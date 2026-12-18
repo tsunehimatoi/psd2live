@@ -36,9 +36,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.psd2live.agent.AgentOperationDoc
+import io.github.psd2live.help.HelpCatalog
+import io.github.psd2live.help.HelpEntryKind
+import io.github.psd2live.help.HelpSearchIndex
 import io.github.psd2live.i18n.I18n
 import io.github.psd2live.i18n.tr
-import io.github.psd2live.ui.state.Manual
 import io.github.psd2live.ui.theme.handCursor
 import io.github.psd2live.ui.views.PageNavGroup
 import io.github.psd2live.ui.state.Keymap
@@ -89,7 +91,7 @@ internal fun HelpPanel(
 			copied = false
 		}
 	}
-	val manualPage = Manual.page(page)?.takeIf { tab == HelpTab.MANUAL || tab == HelpTab.TUTORIALS }
+	val manualPage = HelpCatalog.page(page)?.takeIf { tab == HelpTab.MANUAL || tab == HelpTab.TUTORIALS }
 	Column(Modifier.fillMaxSize()) {
 		when {
 			manualPage?.embed == "shortcuts" -> PanelToolbar(search = PanelSearch(query, { query = it }, tr("help.shortcuts.filter"))) {
@@ -144,39 +146,38 @@ internal fun HelpPanel(
 @Composable
 internal fun HelpNav(selected: HelpTab, page: String, onSelect: (HelpTab) -> Unit, onOpenPage: (String) -> Unit) {
 	val language = I18n.currentLanguage
-	val texts = remember(language) { Manual.texts(language) }
+	val texts = remember(language) { HelpCatalog.texts(language) }
 	var query by remember { mutableStateOf("") }
 	val expanded = remember { mutableStateListOf<String>() }
-	LaunchedEffect(page) { Manual.ancestors(page).forEach { if (it.id !in expanded) expanded += it.id } }
+	LaunchedEffect(page) { HelpCatalog.ancestors(page).forEach { if (it.id !in expanded) expanded += it.id } }
 	val inTree = selected == HelpTab.MANUAL || selected == HelpTab.TUTORIALS
 	val others = HelpTab.entries.filter { it != HelpTab.MANUAL && it != HelpTab.TUTORIALS }
 	fun title(id: String) = texts[id]?.title ?: id
 	val needle = query.trim()
-	val matches = if (needle.isEmpty()) emptyList() else {
-		val titleMatches = Manual.pages.filter { title(it.id).contains(needle, ignoreCase = true) }
-		val titleIds = titleMatches.mapTo(hashSetOf()) { it.id }
-		val bodyOrOpMatches = Manual.pages.filter { page ->
-			page.id !in titleIds && (
-				(texts[page.id]?.body?.contains(needle, ignoreCase = true) == true) ||
-				Manual.operations[page.id].orEmpty().any { op -> op.contains(needle, ignoreCase = true) }
-			)
-		}
-		titleMatches + bodyOrOpMatches
+	val matches = remember(needle, language) {
+		if (needle.isEmpty()) emptyList()
+		else HelpSearchIndex.search(
+			query = needle,
+			language = language,
+			kinds = setOf(HelpEntryKind.MANUAL, HelpEntryKind.TUTORIAL),
+			includeUnopened = true,
+			limit = HelpCatalog.pages.size,
+		).mapNotNull { HelpCatalog.page(it.id) }
 	}
 
 	// What the arrow keys step through: the rows shown that open.
-	fun visible(nodes: List<Manual.Node>): List<String> = nodes.flatMap { node ->
+	fun visible(nodes: List<HelpCatalog.Node>): List<String> = nodes.flatMap { node ->
 		when (node) {
-			is Manual.Folder -> if (node.id in expanded) visible(node.children) else emptyList()
-			is Manual.Page -> if (node.opens) listOf(node.id) else emptyList()
+			is HelpCatalog.Folder -> if (node.id in expanded) visible(node.children) else emptyList()
+			is HelpCatalog.Page -> if (node.opens) listOf(node.id) else emptyList()
 		}
 	}
 	val stops: List<Any> = if (needle.isNotEmpty()) matches.filter { it.opens }.map { it.id }
-		else Manual.Root.entries.flatMap { visible(Manual.trees[it].orEmpty()) } + others
+		else HelpCatalog.Root.entries.flatMap { visible(HelpCatalog.trees[it].orEmpty()) } + others
 	val current: Any = if (inTree) page else selected
 
 	@Composable
-	fun PageRow(node: Manual.Page, depth: Int) = PageNavItem(
+	fun PageRow(node: HelpCatalog.Page, depth: Int) = PageNavItem(
 		label = title(node.id),
 		selected = inTree && node.id == page,
 		enabled = node.opens,
@@ -188,10 +189,10 @@ internal fun HelpNav(selected: HelpTab, page: String, onSelect: (HelpTab) -> Uni
 	)
 
 	@Composable
-	fun Tree(nodes: List<Manual.Node>, depth: Int) {
+	fun Tree(nodes: List<HelpCatalog.Node>, depth: Int) {
 		nodes.forEach { node ->
 			when (node) {
-				is Manual.Folder -> {
+				is HelpCatalog.Folder -> {
 					val open = node.id in expanded
 					PageNavItem(
 						label = title(node.id),
@@ -204,18 +205,18 @@ internal fun HelpNav(selected: HelpTab, page: String, onSelect: (HelpTab) -> Uni
 					)
 					if (open) Tree(node.children, depth + 1)
 				}
-				is Manual.Page -> PageRow(node, depth)
+				is HelpCatalog.Page -> PageRow(node, depth)
 			}
 		}
 	}
 
 	Column(Modifier.fillMaxSize()) {
-		val folders = remember { Manual.trees.values.flatMap { Manual.flatten(it) }.filterIsInstance<Manual.Folder>().map { it.id } }
+		val folders = remember { HelpCatalog.trees.values.flatMap { HelpCatalog.flatten(it) }.filterIsInstance<HelpCatalog.Folder>().map { it.id } }
 		PanelToolbar(iconCount = 2, search = PanelSearch(query, { query = it }, tr("help.manual.filter"))) {
 			Spacer(Modifier.weight(1f))
 			PanelExpandCollapseButtons(
 				onExpandAll = { expanded.clear(); expanded += folders },
-				onCollapseAll = { expanded.clear(); expanded += Manual.ancestors(page).map { it.id }.filter { inTree } },
+				onCollapseAll = { expanded.clear(); expanded += HelpCatalog.ancestors(page).map { it.id }.filter { inTree } },
 				enabled = needle.isEmpty(),
 			)
 		}
@@ -232,9 +233,9 @@ internal fun HelpNav(selected: HelpTab, page: String, onSelect: (HelpTab) -> Uni
 				if (matches.isEmpty()) PageNavGroup(tr("help.manual.noMatch"))
 				matches.forEach { PageRow(it, 0) }
 			} else {
-				Manual.Root.entries.forEach { root ->
-					PageNavGroup(tr(if (root == Manual.Root.MANUAL) "help.tab.manual" else "help.tab.tutorials"))
-					Tree(Manual.trees[root].orEmpty(), 0)
+				HelpCatalog.Root.entries.forEach { root ->
+					PageNavGroup(tr(if (root == HelpCatalog.Root.MANUAL) "help.tab.manual" else "help.tab.tutorials"))
+					Tree(HelpCatalog.trees[root].orEmpty(), 0)
 				}
 				PageNavGroup(tr("help.nav.more"))
 				others.forEach { tab -> PageNavItem(tr(tab.labelKey), tab == selected, onClick = { onSelect(tab) }, flush = true) }
@@ -250,7 +251,7 @@ private fun ManualLegend() {
 	val colors = LocalToolColors.current
 	val typography = LocalToolTypography.current
 	FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-		Manual.Status.entries.forEach { status ->
+		HelpCatalog.Status.entries.forEach { status ->
 			BarTooltip(tr(status.labelKey + ".desc")) {
 				// Each entry is a small piece of a row: the gutter bar, the row's pale wash, the word.
 				val color = manualStatusColor(status)

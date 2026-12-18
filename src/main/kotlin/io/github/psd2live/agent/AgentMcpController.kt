@@ -13,6 +13,9 @@ data class AgentMcpSettings(
     val port: Int = DEFAULT_MCP_PORT,
     val token: String,
     val profile: AgentToolProfile = AgentToolProfile.CORE,
+    val shape: AgentToolShape = AgentToolShape.fromProfile(profile),
+    val scope: AgentCapabilityScope = AgentCapabilityScope.ALL,
+    val strictScope: Boolean = false,
 ) {
     /** The reason these settings cannot start an endpoint, or null when they can. */
     fun problem(): AgentMcpSettingsProblem? = when {
@@ -36,11 +39,17 @@ class PreferencesAgentMcpSettingsStore(
     override fun load(): AgentMcpSettings {
         val token = preferences.get(TOKEN_KEY, null)?.takeIf(AgentMcpCredentials::isValidToken)
             ?: AgentMcpCredentials.generateToken().also { preferences.put(TOKEN_KEY, it) }
+        val profile = AgentToolProfile.fromKey(preferences.get(PROFILE_KEY, null)) ?: AgentToolProfile.CORE
+        val shape = AgentToolShape.fromKey(preferences.get(SHAPE_KEY, null)) ?: AgentToolShape.fromProfile(profile)
+        val scope = AgentCapabilityScope.fromKey(preferences.get(SCOPE_KEY, null)) ?: AgentCapabilityScope.ALL
         return AgentMcpSettings(
             enabled = preferences.getBoolean(ENABLED_KEY, true),
             port = preferences.getInt(PORT_KEY, DEFAULT_MCP_PORT).takeIf { it in 1024..65535 } ?: DEFAULT_MCP_PORT,
             token = token,
-            profile = AgentToolProfile.fromKey(preferences.get(PROFILE_KEY, null)) ?: AgentToolProfile.CORE,
+            profile = shape.toLegacyProfile(),
+            shape = shape,
+            scope = scope,
+            strictScope = preferences.getBoolean(STRICT_SCOPE_KEY, false),
         )
     }
 
@@ -48,7 +57,10 @@ class PreferencesAgentMcpSettingsStore(
         preferences.putBoolean(ENABLED_KEY, settings.enabled)
         preferences.putInt(PORT_KEY, settings.port)
         preferences.put(TOKEN_KEY, settings.token)
-        preferences.put(PROFILE_KEY, settings.profile.key)
+        preferences.put(PROFILE_KEY, settings.shape.toLegacyProfile().key)
+        preferences.put(SHAPE_KEY, settings.shape.key)
+        preferences.put(SCOPE_KEY, settings.scope.key)
+        preferences.putBoolean(STRICT_SCOPE_KEY, settings.strictScope)
         runCatching { preferences.flush() }
     }
 
@@ -56,6 +68,9 @@ class PreferencesAgentMcpSettingsStore(
         const val TOKEN_KEY = "agent_mcp_bearer_token"
         const val PORT_KEY = "agent_mcp_port"
         const val PROFILE_KEY = "agent_mcp_profile"
+        const val SHAPE_KEY = "agent_mcp_shape"
+        const val SCOPE_KEY = "agent_mcp_scope"
+        const val STRICT_SCOPE_KEY = "agent_mcp_strict_scope"
         const val ENABLED_KEY = "agent_mcp_enabled"
     }
 }
@@ -105,7 +120,20 @@ class AgentMcpController(
         service?.close()
         service = null
         val status = if (!settings.enabled) AgentMcpStatus.Stopped else {
-            val next = AgentMcpService(workspace, AgentMcpConfig(host, settings.port, settings.token, settings.profile), operations, observer)
+            val next = AgentMcpService(
+                workspace = workspace,
+                config = AgentMcpConfig(
+                    host = host,
+                    port = settings.port,
+                    token = settings.token,
+                    profile = settings.shape.toLegacyProfile(),
+                    shape = settings.shape,
+                    scope = settings.scope,
+                    strictScope = settings.strictScope,
+                ),
+                operations = operations,
+                observer = observer,
+            )
             try {
                 AgentMcpStatus.Running(next.start()).also { service = next }
             } catch (failure: Exception) {

@@ -45,9 +45,10 @@ internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<R
         val context = currentCoroutineContext()
         val batch = context[WorkspaceBatchJobExecution]
         require(batch == null || batch.edits == edits) { "A nested document command cannot replace the active batch" }
-        val prepared = RigBuildProfile.stage("document edit: prepare candidate") {
-            prepare(projectId, state, edits, resources)
+        val preparedBatch = RigBuildProfile.stage("document edit: prepare candidate") {
+            prepareBatch(projectId, state, edits, resources)
         }
+        val prepared = preparedBatch.prepared
         val geometry = RigBuildProfile.stage("document edit: validate geometry") { checkGeometry(prepared) }
         if (!geometry.safe) throw GeometrySafetyRejectedException(geometry)
         val diagnostics = geometry.takeIf { it.affectedTargets.isNotEmpty() }?.toJson()
@@ -59,8 +60,55 @@ internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<R
                 changedPoses(captured, prepared.draft, model).takeIf { it.isNotEmpty() }?.let(poses)
             }).copy(geometryDiagnostics = diagnostics)
         // No suspension between the authoritative CAS and retaining its complete public result.
-        batch?.committed(mutationResult(before, result, summary, edits))
+        batch?.committed(mutationResult(before, result, summary, preparedBatch.resolvedEdits))
         result
+    }
+
+    /** Same candidate preparation, variable resolution, rebuild and geometry check as commit, without publishing state or history. */
+    suspend fun dryRunBatch(projectId: String, state: String, edits: List<WorkspaceDocumentOperation>): JsonObject {
+        require(edits.size in 1..128) { "Use 1..128 edits" }
+        require(edits.all { it.operation in WorkspaceDocumentEdits.supported || it.operation == "modifier_rebind" }) { "Batch contains an unsupported document operation" }
+        val (_, resources) = runtime.withCapture { capture ->
+            if (capture.state != state) throw WorkspaceConflict(state, capture.state)
+            require(capture.projectId == projectId) { "Operation targets another project" }
+            capture to if (edits.any { it.operation in WorkspaceAssetLayerEdits.supported && it.operation != "layer_finalize_placement" })
+                requireNotNull(assetResources) { "Asset resources are required" }.invoke(capture) else null
+        }
+        val preparedBatch = prepareBatch(projectId, state, edits, resources)
+        val prepared = preparedBatch.prepared
+        try {
+            val geometry = checkGeometry(prepared)
+            val before = prepared.before
+            val candidateRevision = WorkspaceRevisions.of(prepared.draft.document)
+            val wouldChange = candidateRevision != before.revision
+            val changed = if (!wouldChange) emptyList() else preparedBatch.stepResults.flatMap { it.changed }.distinct()
+            val hasTexture = preparedBatch.resolvedEdits.any { it.operation in WorkspaceTextureEdits.supported }
+            return buildJsonObject {
+                put("project_id", before.projectId)
+                put("state", before.state)
+                put("previous_state", before.state)
+                put("history_node_id", before.historyHead)
+                put("revision", before.revision)
+                put("candidate_revision", candidateRevision)
+                put("dry_run", true)
+                put("applied", false)
+                put("would_change", wouldChange)
+                put("edit_count", edits.size)
+                put("created", JsonArray(preparedBatch.created.map(::JsonPrimitive)))
+                put("changed", JsonArray(changed.map(::JsonPrimitive)))
+                put("step_results", JsonArray(preparedBatch.stepResults.map(WorkspaceBatchStepResult::toJson)))
+                if (geometry.affectedTargets.isNotEmpty() || !geometry.safe) {
+                    put("geometry_diagnostics", geometry.toJson())
+                }
+                if (hasTexture) {
+                    put("atlas_fit", prepared.model.atlas.fit)
+                    put("notices", JsonArray(atlasBudgetNotices(prepared.model.atlas, prepared.model.config.effectiveAtlasBudget(),
+                        prepared.draft.document.textureOverrides).map(::JsonPrimitive)))
+                }
+            }
+        } finally {
+            prepared.model.modifierBuildOwner?.takeUnless { it.published }?.close()
+        }
     }
 
     /** Same preparation and gate as commit, without projection, CAS, history or resource publication. */
@@ -72,21 +120,25 @@ internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<R
         require(edits.filter { it.operation in setOf("canvas_warp", "canvas_rotation", "canvas_glue") }
             .all { !it.request["id"]?.jsonPrimitive?.contentOrNull.isNullOrBlank() }) { "Preview creation requires an explicit id; reuse it when committing" }
         val prepared = prepare(projectId, state, edits, null)
-        val report = checkGeometry(prepared)
-        val before = prepared.before
-        val revision = WorkspaceRevisions.of(prepared.draft.document)
-        val wouldChange = revision != before.revision
-        return buildJsonObject {
-            put("project_id", JsonPrimitive(before.projectId))
-            put("state", JsonPrimitive(before.state))
-            put("history_node_id", JsonPrimitive(before.historyHead))
-            put("revision", JsonPrimitive(before.revision))
-            put("candidate_revision", JsonPrimitive(revision))
-            put("dry_run", JsonPrimitive(true))
-            put("would_change", JsonPrimitive(wouldChange))
-            put("would_commit", JsonPrimitive(wouldChange && report.safe))
-            put("changed", JsonArray(createdObjectIds(before.model.rig.puppet, prepared.model.rig.puppet).map(::JsonPrimitive)))
-            put("diagnostics", report.toJson())
+        return try {
+            val report = checkGeometry(prepared)
+            val before = prepared.before
+            val revision = WorkspaceRevisions.of(prepared.draft.document)
+            val wouldChange = revision != before.revision
+            buildJsonObject {
+                put("project_id", JsonPrimitive(before.projectId))
+                put("state", JsonPrimitive(before.state))
+                put("history_node_id", JsonPrimitive(before.historyHead))
+                put("revision", JsonPrimitive(before.revision))
+                put("candidate_revision", JsonPrimitive(revision))
+                put("dry_run", JsonPrimitive(true))
+                put("would_change", JsonPrimitive(wouldChange))
+                put("would_commit", JsonPrimitive(wouldChange && report.safe))
+                put("changed", JsonArray(createdObjectIds(before.model.rig.puppet, prepared.model.rig.puppet).map(::JsonPrimitive)))
+                put("diagnostics", report.toJson())
+            }
+        } finally {
+            prepared.model.modifierBuildOwner?.takeUnless { it.published }?.close()
         }
     }
 
@@ -102,37 +154,41 @@ internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<R
             "Regeneration preview supports document operations other than asset layer placement" }
         val prepared = prepare(projectId, state, edits, null)
         val before = prepared.before
-        return runInterruptible(Dispatchers.Default) {
-            val revision = WorkspaceRevisions.of(prepared.draft.document)
-            val wouldChange = revision != before.revision
-            val earlier = before.model.config.rigEdits.authoringJournal
-            val journal = prepared.model.config.rigEdits.authoringJournal
-            val boundary = (0 until minOf(earlier.size, journal.size)).firstOrNull { earlier[it] !== journal[it] && earlier[it] != journal[it] }
-                ?: minOf(earlier.size, journal.size)
-            val authored by lazy { before.model.authored }
-            buildJsonObject {
-                put("project_id", JsonPrimitive(before.projectId))
-                put("state", JsonPrimitive(before.state))
-                put("history_node_id", JsonPrimitive(before.historyHead))
-                put("revision", JsonPrimitive(before.revision))
-                put("candidate_revision", JsonPrimitive(revision))
-                put("dry_run", JsonPrimitive(true))
-                put("would_change", JsonPrimitive(wouldChange))
-                put("checkpoints", JsonArray((boundary until journal.size).filter { io.github.psd2live.core.RigCheckpoint.isRecord(journal[it]) }.map { index ->
-                    val record = journal[index]
-                    val key = io.github.psd2live.core.RigCheckpoint.decode(record).bindingKey
-                    // The authored rig the edit started from, stored unchanged, is a checkpoint before new entries.
-                    val materialized = io.github.psd2live.core.MaterializedRigCodec.index(authored, key) == record["authored"]
-                    buildJsonObject {
-                        put("index", JsonPrimitive(index))
-                        put("kind", JsonPrimitive(if (materialized) "materialized" else "regeneration"))
-                        put("issues", WorkspaceGenerationUpdate.issues(io.github.psd2live.core.RigCheckpoint.issues(record)))
-                    }
-                }))
-                put("added", JsonArray(createdObjectIds(before.model.rig.puppet, prepared.model.rig.puppet).map(::JsonPrimitive)))
-                put("removed", JsonArray(createdObjectIds(prepared.model.rig.puppet, before.model.rig.puppet).map(::JsonPrimitive)))
-                prepared.model.rig.modifierReport?.get("entries")?.let { put("modifiers", it) }
+        return try {
+            runInterruptible(Dispatchers.Default) {
+                val revision = WorkspaceRevisions.of(prepared.draft.document)
+                val wouldChange = revision != before.revision
+                val earlier = before.model.config.rigEdits.authoringJournal
+                val journal = prepared.model.config.rigEdits.authoringJournal
+                val boundary = (0 until minOf(earlier.size, journal.size)).firstOrNull { earlier[it] !== journal[it] && earlier[it] != journal[it] }
+                    ?: minOf(earlier.size, journal.size)
+                val authored by lazy { before.model.authored }
+                buildJsonObject {
+                    put("project_id", JsonPrimitive(before.projectId))
+                    put("state", JsonPrimitive(before.state))
+                    put("history_node_id", JsonPrimitive(before.historyHead))
+                    put("revision", JsonPrimitive(before.revision))
+                    put("candidate_revision", JsonPrimitive(revision))
+                    put("dry_run", JsonPrimitive(true))
+                    put("would_change", JsonPrimitive(wouldChange))
+                    put("checkpoints", JsonArray((boundary until journal.size).filter { io.github.psd2live.core.RigCheckpoint.isRecord(journal[it]) }.map { index ->
+                        val record = journal[index]
+                        val key = io.github.psd2live.core.RigCheckpoint.decode(record).bindingKey
+                        // The authored rig the edit started from, stored unchanged, is a checkpoint before new entries.
+                        val materialized = io.github.psd2live.core.MaterializedRigCodec.index(authored, key) == record["authored"]
+                        buildJsonObject {
+                            put("index", JsonPrimitive(index))
+                            put("kind", JsonPrimitive(if (materialized) "materialized" else "regeneration"))
+                            put("issues", WorkspaceGenerationUpdate.issues(io.github.psd2live.core.RigCheckpoint.issues(record)))
+                        }
+                    }))
+                    put("added", JsonArray(createdObjectIds(before.model.rig.puppet, prepared.model.rig.puppet).map(::JsonPrimitive)))
+                    put("removed", JsonArray(createdObjectIds(prepared.model.rig.puppet, before.model.rig.puppet).map(::JsonPrimitive)))
+                    prepared.model.rig.modifierReport?.get("entries")?.let { put("modifiers", it) }
+                }
             }
+        } finally {
+            prepared.model.modifierBuildOwner?.takeUnless { it.published }?.close()
         }
     }
 
@@ -169,15 +225,46 @@ internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<R
         }
     }
 
+    private class PreparedBatch(
+        val prepared: WorkspacePreparedDraft<RigPreviewModel>,
+        val resolvedEdits: List<WorkspaceDocumentOperation>,
+        val stepResults: List<WorkspaceBatchStepResult>,
+        val created: List<String>,
+    )
+
     private suspend fun prepare(projectId: String, state: String, edits: List<WorkspaceDocumentOperation>,
-                                resources: WorkspaceAssetWorkflow?): WorkspacePreparedDraft<RigPreviewModel> {
+                                resources: WorkspaceAssetWorkflow?): WorkspacePreparedDraft<RigPreviewModel> =
+        prepareBatch(projectId, state, edits, resources).prepared
+
+    private suspend fun prepareBatch(projectId: String, state: String, edits: List<WorkspaceDocumentOperation>,
+                                     resources: WorkspaceAssetWorkflow?): PreparedBatch {
+        WorkspaceBatchVariables.validateAliases(edits)
         val context = currentCoroutineContext()
         val batch = context[WorkspaceBatchJobExecution]
         val draftInputs = WorkspaceModifierDraftInputs()
-        val draftEdits = edits.mapIndexed { index, operation ->
+        val resolvedEdits = arrayOfNulls<WorkspaceDocumentOperation>(edits.size)
+        val stepResults = arrayOfNulls<WorkspaceBatchStepResult>(edits.size)
+        val aliases = HashMap<String, WorkspaceBatchStepResult>()
+        val draftEdits = edits.mapIndexed { index, rawOperation ->
             WorkspaceDraftEdit<RigPreviewModel> { draft, model ->
                 draftInputs.pipeline = null
                 batch?.preparing(index)
+                val priorSteps = (0 until index).mapNotNull { stepResults[it] }
+                val resolvedRequest = WorkspaceBatchVariables.resolveRequest(index, rawOperation, priorSteps, aliases)
+                val operation = rawOperation.copy(request = resolvedRequest)
+                resolvedEdits[index] = operation
+                val noopStep = WorkspaceBatchStepResult(
+                    index = index,
+                    alias = operation.alias,
+                    operation = operation.operation,
+                    applied = false,
+                    created = emptyList(),
+                    changed = emptyList(),
+                    notices = emptyList(),
+                    primaryTarget = inferRequestTarget(operation),
+                )
+                stepResults[index] = noopStep
+                operation.alias?.let { aliases[it] = noopStep }
                 if (operation.operation == "settings_update") {
                     // Settings also release authored poses; both stay in this member's private candidate.
                     val next = runInterruptible(Dispatchers.Default) {
@@ -205,9 +292,19 @@ internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<R
         }
         val prepared = withContext(draftInputs) {
             runtime.prepareDraft(projectId, state, draftEdits,
-                editFailure = { index, failure -> WorkspaceBatchEditException(index, edits[index].operation, failure) },
+                editFailure = { index, failure ->
+                    if (failure is WorkspaceBatchEditException) failure
+                    else {
+                        val field = when (failure) {
+                            is WorkspaceValidationException -> failure.fieldPath
+                            is WorkspaceRequestValidationException -> failure.fieldPath
+                            else -> null
+                        }
+                        WorkspaceBatchEditException(index, edits[index].operation, failure, alias = edits[index].alias, field = field)
+                    }
+                },
                 validateEdit = { index, before, previousModel, candidate, model ->
-                    val edit = edits[index]
+                    val edit = resolvedEdits[index] ?: edits[index]
                     try {
                         if (edit.operation == WorkspaceModifierUpgrade.OPERATION) WorkspaceModifierUpgrade.validateUpgrade(before, candidate, model)
                         if (WorkspaceMaterialEdits.targetedPlacement(edit)) WorkspaceMaterialEdits.validatePlacement(edit, before, candidate, model)
@@ -216,13 +313,28 @@ internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<R
                         model.modifierBuildOwner?.takeUnless { it.published }?.close()
                         throw failure
                     }
+                    val stepCreated = stepCreatedObjectIds(before, previousModel.rig.puppet, candidate, model.rig.puppet)
+                    val stepChanged = stepChangedObjectIds(before, previousModel.rig.puppet, candidate, model.rig.puppet, edit, stepCreated)
+                    val outcome = WorkspaceBatchStepResult(
+                        index = index,
+                        alias = edit.alias,
+                        operation = edit.operation,
+                        applied = true,
+                        created = stepCreated,
+                        changed = stepChanged,
+                        notices = emptyList(),
+                        primaryTarget = stepCreated.firstOrNull() ?: inferRequestTarget(edit) ?: stepChanged.firstOrNull(),
+                    )
+                    stepResults[index] = outcome
+                    edit.alias?.let { aliases[it] = outcome }
                 })
         }
+        val finalResolved = edits.indices.map { resolvedEdits[it] ?: edits[it] }
         runInterruptible(Dispatchers.Default) {
             WorkspaceAssetLayerEdits.validate(prepared.before.document, prepared.draft.document, prepared.model)
             try {
                 WorkspaceModifierEdits.validateAppliedContent(prepared.before.model, prepared.model)
-                val strokeOp = edits.singleOrNull()?.takeIf { it.operation in WorkspaceCanvasDeformEdits.supported }
+                val strokeOp = finalResolved.singleOrNull()?.takeIf { it.operation in WorkspaceCanvasDeformEdits.supported }
                 if (strokeOp != null) {
                     val stage = strokeOp.request[io.github.psd2live.core.GeometryEditStages.FIELD]?.jsonPrimitive?.contentOrNull ?: "auto"
                     val targets = strokeOp.request["stroke"]?.jsonObject?.get("targets")?.jsonArray.orEmpty().mapNotNull { raw ->
@@ -238,16 +350,21 @@ internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<R
                         prepared.draft.document, prepared.model, JsonArray(targets))
                 }
             } catch (failure: IllegalArgumentException) {
-                val index = edits.lastIndex
-                throw WorkspaceBatchEditException(index, edits[index].operation, failure)
+                val index = finalResolved.lastIndex
+                throw WorkspaceBatchEditException(index, finalResolved[index].operation, failure, alias = finalResolved[index].alias)
             }
             // Tile moves and densities land on their spots or not at all, as the same single commands do; a batch that
             // also lays the atlas out anew (budget, packing, new pixels) places tiles by its own rule.
-            val operations = edits.mapTo(HashSet()) { it.operation }
+            val operations = finalResolved.mapTo(HashSet()) { it.operation }
             if (operations.any { it in WorkspaceTextureEdits.placementEdits } && operations.none { it in WorkspaceTextureEdits.relayoutEdits })
                 WorkspaceTextureEdits.requireKept(prepared.before.document, prepared.before.model, prepared.draft.document, prepared.model)
         }
-        return prepared
+        val finalSteps = edits.indices.map { idx ->
+            stepResults[idx] ?: WorkspaceBatchStepResult(idx, edits[idx].alias, edits[idx].operation, false, emptyList(), emptyList())
+        }
+        val batchCreated = stepCreatedObjectIds(prepared.before.document, prepared.before.model.rig.puppet, prepared.draft.document, prepared.model.rig.puppet)
+        batch?.recordSteps(finalSteps, batchCreated)
+        return PreparedBatch(prepared, finalResolved, finalSteps, batchCreated)
     }
 
     private suspend fun normalizeCandidate(document: WorkspaceDocument, model: RigPreviewModel, retainPaintBake: Boolean = false): WorkspaceDocument {
@@ -404,6 +521,75 @@ internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<R
                 puppet.parameters.forEach { add("parameter:${it.id.raw}") }
             }
             return (ids(after) - ids(before)).toList()
+        }
+
+        internal fun stepCreatedObjectIds(
+            beforeDoc: WorkspaceDocument,
+            beforePuppet: PuppetModel,
+            afterDoc: WorkspaceDocument,
+            afterPuppet: PuppetModel,
+        ): List<String> = buildList {
+            addAll(createdObjectIds(beforePuppet, afterPuppet))
+            val beforeLayers = beforeDoc.source.layers.mapTo(HashSet()) { it.id.raw }
+            afterDoc.source.layers.forEach { if (it.id.raw !in beforeLayers) add("layer:${it.id.raw}") }
+            val beforeMaterials = beforeDoc.layout.materials.items.mapTo(HashSet()) { it.id }
+            afterDoc.layout.materials.items.forEach { if (it.id !in beforeMaterials) add("material:${it.id}") }
+            val beforeMotions = io.github.psd2live.core.MotionCatalog.entries(beforeDoc.rigEdits).mapTo(HashSet()) { it.id }
+            io.github.psd2live.core.MotionCatalog.entries(afterDoc.rigEdits).forEach { if (it.id !in beforeMotions) add("motion:${it.id}") }
+            val beforePhysics = beforeDoc.rigEdits.physicsEdits.mapTo(HashSet()) { it.id }
+            afterDoc.rigEdits.physicsEdits.forEach { if (it.id !in beforePhysics) add("physics:${it.id}") }
+            val beforeSims = beforeDoc.rigEdits.simEdits.mapTo(HashSet()) { it.id }
+            afterDoc.rigEdits.simEdits.forEach { if (it.id !in beforeSims) add("simulation:${it.id}") }
+            val beforeSwings = beforeDoc.rigEdits.swingEdits.mapTo(HashSet()) { it.id }
+            afterDoc.rigEdits.swingEdits.forEach { if (it.id !in beforeSwings) add("swing:${it.id}") }
+        }.distinct()
+
+        internal fun stepChangedObjectIds(
+            beforeDoc: WorkspaceDocument,
+            beforePuppet: PuppetModel,
+            afterDoc: WorkspaceDocument,
+            afterPuppet: PuppetModel,
+            edit: WorkspaceDocumentOperation,
+            stepCreated: List<String>,
+        ): List<String> = buildList {
+            listOf("layer_id", "parameter_id", "target", "id", "path_id", "instance_id").forEach { field ->
+                (edit.request[field] as? JsonPrimitive)?.takeIf { it.isString }?.content?.let(::add)
+            }
+            addAll(beforeDoc.deletedLayerIds - afterDoc.deletedLayerIds)
+            addAll(afterDoc.deletedLayerIds - beforeDoc.deletedLayerIds)
+            addAll(stepCreated)
+            val afterLayers = afterDoc.source.layers.mapTo(HashSet()) { it.id.raw }
+            beforeDoc.source.layers.forEach { if (it.id.raw !in afterLayers) add("layer:${it.id.raw}") }
+            afterDoc.layout.materials.items.forEach { item ->
+                if (beforeDoc.layout.materials.item(item.id)?.let { it !== item } == true) add("material:${item.id}")
+            }
+            if (beforeDoc.layout.reference != afterDoc.layout.reference) add("reference")
+            if (beforeDoc.layout.drawingKit != afterDoc.layout.drawingKit) add("drawing_kit")
+            addAll(WorkspaceSidecarEdits.changed(beforeDoc, beforePuppet, afterDoc, afterPuppet))
+        }.distinct()
+
+        internal fun inferRequestTarget(edit: WorkspaceDocumentOperation): String? {
+            fun str(key: String) = (edit.request[key] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
+            str("target")?.let { return it }
+            str("parameter_id")?.let { return "parameter:$it" }
+            str("layer_id")?.let { return "layer:$it" }
+            str("path_id")?.let { return "path:$it" }
+            str("instance_id")?.let { return "modifier:$it" }
+            str("id")?.let { id ->
+                val prefix = when {
+                    edit.operation == "canvas_warp" -> "warp:"
+                    edit.operation == "canvas_rotation" -> "rotation:"
+                    edit.operation == "canvas_glue" -> "glue:"
+                    edit.operation.startsWith("motion_") -> "motion:"
+                    edit.operation.startsWith("physics_") -> "physics:"
+                    edit.operation.startsWith("simulation_") -> "simulation:"
+                    edit.operation.startsWith("swing_") -> "swing:"
+                    edit.operation.startsWith("material_") -> "material:"
+                    else -> ""
+                }
+                return if (':' in id) id else "$prefix$id"
+            }
+            return null
         }
     }
 }

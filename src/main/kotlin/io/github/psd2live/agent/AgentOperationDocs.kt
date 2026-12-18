@@ -18,6 +18,8 @@ data class AgentOperationDoc(
 	/** The `op` a family tool takes for it, or the `operation` workspace_call takes; null when [coreTool] is the operation. */
 	val coreOperation: String?,
 	val fields: List<AgentOperationField>,
+	val capability: String = "core",
+	val abiVersion: String? = null,
 )
 
 /** A request field: its [type] in short form (`string`, `integer 0…64`, `"a" | "b"`, `array<object>` …). */
@@ -41,6 +43,8 @@ internal fun agentOperationDocs(definitions: List<WorkspaceOperationDefinition>)
 		coreTool = tool,
 		coreOperation = op,
 		fields = requestFields(definition.requestSchema),
+		capability = definition.capability.key,
+		abiVersion = definition.abiVersion,
 	)
 }
 

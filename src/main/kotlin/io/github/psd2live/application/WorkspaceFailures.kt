@@ -18,6 +18,19 @@ internal class WorkspaceGeneratedCopyEdit(val copy: String, val original: String
 internal class WorkspaceCheckTimeout : IllegalStateException("Disconnected mesh check timed out")
 internal class WorkspaceOutputContractFailure(val operation: String, val validation: WorkspaceValidationException) :
     IllegalStateException("Operation $operation returned an invalid result: ${validation.message}", validation)
+internal class WorkspaceRequestValidationException(
+    val fieldPath: String,
+    message: String,
+    val expectedSchema: JsonObject? = null,
+    cause: Throwable? = null,
+) : IllegalArgumentException(message, cause)
+internal class WorkspaceCapabilityDisabledException(
+    val operation: String,
+    val capability: OperationCapability,
+    val activeScope: String,
+) : IllegalStateException(
+    "Operation '$operation' requires capability '${capability.key}', which is disabled under strict scope '$activeScope'.",
+)
 
 /** The same machine-readable failure is retained by jobs and returned by transport adapters. */
 @ConsistentCopyVisibility
@@ -29,7 +42,14 @@ internal data class WorkspaceFailure private constructor(
     fun toJson(): JsonObject = JsonObject(details + mapOf("code" to JsonPrimitive(code), "message" to JsonPrimitive(message)))
 
     companion object {
-        fun from(failure: Throwable): WorkspaceFailure {
+        private val STATE_TOKEN_REGEX = Regex("^[^:]+:\\d+:\\d+$")
+
+        internal fun looksLikeHistoryNodeId(expectedState: String, actualState: String): Boolean =
+            expectedState.isNotBlank() &&
+                !STATE_TOKEN_REGEX.matches(expectedState) &&
+                STATE_TOKEN_REGEX.matches(actualState)
+
+        fun from(failure: Throwable, schema: JsonObject? = null): WorkspaceFailure {
             require(failure !is CancellationException) { "Cancellation is a terminal job state, not a failure" }
             // Worker pools and coroutine adapters can wrap Errors. Classify by type throughout the
             // cause chain, never by a JVM's implementation-specific message such as "Java heap space".
@@ -48,37 +68,46 @@ internal data class WorkspaceFailure private constructor(
                 else "The operation exceeded the stack limit. Reduce the model hierarchy depth, then retry.",
                 buildJsonObject { put("exception_type", resourceFailure.javaClass.name) },
             )
+            fun JsonObjectBuilder.putBatchFailure(batch: WorkspaceBatchEditException) {
+                put("edit_index", batch.index)
+                put("edit_operation", batch.editOperation)
+                put("rolled_back", true)
+                putJsonObject("failed_step") {
+                    put("index", batch.index)
+                    batch.alias?.let { put("as", it) }
+                    put("operation", batch.editOperation)
+                    batch.field?.let { put("field", it) }
+                }
+            }
             val conversion = generateSequence(failure) { it.cause }.take(8)
                 .filterIsInstance<WorkspaceModifierConversionMismatch>().firstOrNull()
             if (conversion != null) return WorkspaceFailure("modifier_conversion_mismatch", conversion.message.orEmpty(), buildJsonObject {
                 put("fields", JsonArray(conversion.fields.map(::JsonPrimitive)))
                 put("objects", conversion.objects)
-                if (failure is WorkspaceBatchEditException) {
-                    put("edit_index", failure.index)
-                    put("edit_operation", failure.editOperation)
-                }
+                if (failure is WorkspaceBatchEditException) putBatchFailure(failure)
             })
             // A batch member's refusal keeps its own category.
             val notGenerated = generateSequence(failure) { it.cause }.take(8).firstOrNull { it is WorkspaceNotGenerated }
             if (notGenerated != null) return WorkspaceFailure("not_generated", notGenerated.message ?: "Not generated",
-                if (failure is WorkspaceBatchEditException) buildJsonObject { put("edit_index", failure.index); put("edit_operation", failure.editOperation) }
+                if (failure is WorkspaceBatchEditException) buildJsonObject { putBatchFailure(failure) }
                 else JsonObject(emptyMap()))
             val copyEdit = generateSequence(failure) { it.cause }.take(8).firstOrNull { it is WorkspaceGeneratedCopyEdit } as WorkspaceGeneratedCopyEdit?
             if (copyEdit != null) return WorkspaceFailure("generated_copy", copyEdit.message ?: "Generated copy", buildJsonObject {
                 put("target", copyEdit.copy); put("original", copyEdit.original)
-                if (failure is WorkspaceBatchEditException) { put("edit_index", failure.index); put("edit_operation", failure.editOperation) }
+                if (failure is WorkspaceBatchEditException) putBatchFailure(failure)
             })
             // A refusal of a named kind keeps its category, inside a batch member too.
             val refusal = generateSequence(failure) { it.cause }.take(8).firstOrNull { it is io.github.psd2live.core.RigRefusal } as io.github.psd2live.core.RigRefusal?
             if (refusal != null) return WorkspaceFailure(refusal.code.json, refusal.message ?: refusal.code.json, buildJsonObject {
                 refusal.target?.let { put("target", it) }
-                if (failure is WorkspaceBatchEditException) { put("edit_index", failure.index); put("edit_operation", failure.editOperation) }
+                if (failure is WorkspaceBatchEditException) putBatchFailure(failure)
             })
             val code = when (failure) {
                 is io.github.psd2live.core.GeometrySafetyRejectedException -> "geometry_unsafe"
                 is WorkspaceBatchEditException -> "invalid_edit"
                 is WorkspaceTileCollision -> "tile_collides"
-                is WorkspaceValidationException -> "invalid_request"
+                is WorkspaceRequestValidationException, is WorkspaceValidationException -> "invalid_request"
+                is WorkspaceCapabilityDisabledException -> "capability_disabled"
                 is WorkspaceOutputContractFailure -> "output_contract"
                 is WorkspaceConflict -> "state_conflict"
                 is WorkspaceProjectConflict -> "project_conflict"
@@ -95,12 +124,30 @@ internal data class WorkspaceFailure private constructor(
             val details = buildJsonObject {
                 when (failure) {
                     is io.github.psd2live.core.GeometrySafetyRejectedException -> put("diagnostics", failure.safetyReport.toJson())
-                    is WorkspaceValidationException -> put("field", failure.fieldPath)
+                    is WorkspaceRequestValidationException -> {
+                        put("field", failure.fieldPath)
+                        (failure.expectedSchema ?: schema?.let { resolveFieldExpectedSchema(it, failure.fieldPath) })
+                            ?.let { put("expected_schema", it) }
+                    }
+                    is WorkspaceValidationException -> {
+                        put("field", failure.fieldPath)
+                        schema?.let { resolveFieldExpectedSchema(it, failure.fieldPath) }
+                            ?.let { put("expected_schema", it) }
+                    }
+                    is WorkspaceCapabilityDisabledException -> {
+                        put("operation", failure.operation)
+                        put("capability", failure.capability.key)
+                        put("active_scope", failure.activeScope)
+                        put(
+                            "recovery_hint",
+                            "Enable capability '${failure.capability.key}' by switching scope (e.g. X-PSD2Live-Scope: ${if (failure.capability == OperationCapability.DEV) "all" else "p2lrt"}) or disabling strict_scope.",
+                        )
+                    }
                     is WorkspaceOutputContractFailure -> {
                         put("field", failure.validation.fieldPath); put("operation", failure.operation)
                     }
                     is WorkspaceBatchEditException -> {
-                        put("edit_index", failure.index); put("edit_operation", failure.editOperation)
+                        putBatchFailure(failure)
                     }
                     is WorkspaceTileCollision -> put("layer_ids", JsonArray(failure.layerIds.map(::JsonPrimitive)))
                     is WorkspaceProjectConflict -> {
@@ -109,10 +156,102 @@ internal data class WorkspaceFailure private constructor(
                     }
                     is WorkspaceConflict -> {
                         put("expected_state", failure.expectedState); put("actual_state", failure.actualState)
+                        if (looksLikeHistoryNodeId(failure.expectedState, failure.actualState)) {
+                            put(
+                                "recovery_hint",
+                                "Passed value '${failure.expectedState}' looks like a history_node_id or ref, not an opaque state token. " +
+                                    "Pass the 'state' field from workspace_overview, workspace_inspect, or the previous write (current state: '${failure.actualState}').",
+                            )
+                        }
                     }
                 }
             }
             return WorkspaceFailure(code, failure.message ?: "Operation failed", details)
         }
     }
+}
+
+/**
+ * Resolves the sub-schema for [fieldPath] (e.g. `arguments.request.edits[0].mode` or `request.scale`)
+ * inside [rootSchema], returning null when no specific field sub-schema can be located.
+ */
+internal fun resolveFieldExpectedSchema(rootSchema: JsonObject, fieldPath: String): JsonObject? {
+    val segments = parseSchemaPath(fieldPath)
+    if (segments.isEmpty()) return null
+    val start = if (segments.first() == "arguments" && "request" in rootSchema["properties"]?.jsonObject.orEmpty()) {
+        segments.drop(1)
+    } else if (segments.first() == "arguments" && segments.getOrNull(1) == "request") {
+        segments.drop(2)
+    } else if (segments.first() == "request" && "request" !in rootSchema["properties"]?.jsonObject.orEmpty()) {
+        segments.drop(1)
+    } else {
+        segments
+    }
+    if (start.isEmpty()) return rootSchema
+    return walkSchema(rootSchema, rootSchema, start)
+}
+
+private fun parseSchemaPath(fieldPath: String): List<String> {
+    if (fieldPath.isBlank()) return emptyList()
+    val out = mutableListOf<String>()
+    for (part in fieldPath.split('.')) {
+        if (part.isEmpty()) continue
+        var idx = 0
+        val bracket = part.indexOf('[')
+        if (bracket < 0) {
+            out += part
+        } else {
+            if (bracket > 0) out += part.substring(0, bracket)
+            idx = bracket
+            while (idx < part.length && part[idx] == '[') {
+                val close = part.indexOf(']', idx)
+                if (close < 0) break
+                out += "[]"
+                idx = close + 1
+            }
+        }
+    }
+    return out
+}
+
+private fun walkSchema(root: JsonObject, current: JsonObject, segments: List<String>, depth: Int = 0): JsonObject? {
+    if (depth > 16) return null
+    val resolved = deref(root, current)
+    if (segments.isEmpty()) return resolved
+    val head = segments.first()
+    val tail = segments.drop(1)
+    if (head == "[]") {
+        val items = resolved["items"] as? JsonObject ?: return null
+        return walkSchema(root, items, tail, depth + 1)
+    }
+    val props = resolved["properties"] as? JsonObject
+    val direct = props?.get(head) as? JsonObject
+    if (direct != null && direct.isNotEmpty()) {
+        return walkSchema(root, direct, tail, depth + 1)
+    }
+    val branches = resolved["oneOf"]?.jsonArray
+    if (branches != null) {
+        val matches = branches.mapNotNull { branch ->
+            (branch as? JsonObject)?.let { walkSchema(root, it, segments, depth + 1) }
+        }
+        if (matches.size == 1) return matches.single()
+        if (matches.isNotEmpty()) {
+            val distinct = matches.distinct()
+            return if (distinct.size == 1) distinct.single() else buildJsonObject { put("oneOf", JsonArray(distinct)) }
+        }
+    }
+    val addProps = resolved["additionalProperties"] as? JsonObject
+    if (addProps != null) return walkSchema(root, addProps, tail, depth + 1)
+    return direct?.takeIf { it.isNotEmpty() }
+}
+
+private fun deref(root: JsonObject, schema: JsonObject): JsonObject {
+    var cur = schema
+    repeat(8) {
+        val ref = cur["\$ref"]?.jsonPrimitive?.contentOrNull ?: return cur
+        if (!ref.startsWith("#/\$defs/")) return cur
+        val key = ref.removePrefix("#/\$defs/")
+        cur = root["\$defs"]?.jsonObject?.get(key) as? JsonObject ?: return cur
+    }
+    return cur
 }

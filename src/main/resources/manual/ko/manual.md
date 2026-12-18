@@ -2184,3 +2184,51 @@ PSD2Live는 인프로세스 JVM(`jvm-inprocess-v1`), 인프로세스 WASM(`wasm-
 1. **설정 → 에셋 브리지**에서 브리지 도구 또는 서비스 설정을 구성합니다.
 2. 외부 PNG 소재를 가져와 캔버스 기준 프레임이나 랜드마크에 정렬합니다.
 3. 대상 레이어에 반영한 뒤 [[update-generated-rig]] 또는 [[layout-project]]로 리깅을 이어 갑니다.
+
+
+@@ mcp-workflows | PSD2Live MCP 워크플로 레시피
+## 1. 열린 모델 검사 및 정밀 편집
+1. `workspace_overview` 또는 `workspace_inspect`를 호출해 `project_id`, `state`, 계층 구조, 파라미터를 읽습니다.
+2. 편집 전 `view(op=render_model)`로 렌더링해 시각 기준선을 확보합니다.
+3. `author_axis`, `author_physics` 또는 `workspace_apply_edits`로 원자적 일괄 편집을 수행합니다(위험한 편집은 먼저 `workspace_preview_edits` / `dry_run`으로 확인).
+4. `view(op=render_model)`로 다시 렌더링해 비교하고, 필요하면 `history(op=checkout)`으로 되돌립니다.
+## 2. 빈 Layout 프로젝트 -> 전체 리깅
+1. `project(op=create)`로 빈 Layout 프로젝트를 생성합니다.
+2. `asset_import_png`와 `layer_place`(`core` / `grouped` 프로필에서는 `workspace_call` 경유)로 레이어를 가져와 배치합니다.
+3. `rig_generate`로 편집 가능한 전체 리깅으로 변환합니다(기존 기본 메시를 유지하며 바인딩을 3방향 병합).
+## 3. 물리 및 2D 천 시뮬레이션 -> 베이크
+1. `modifier(op=add/update)` 또는 `simulation(op=put)`으로 구성합니다.
+2. `simulation(op=bake)`로 파라미터와 진자에 베이크합니다(비동기 `[job]`, `job(op=wait)`로 대기).
+## 4. 대상 형식으로 내보내기
+1. 최신 `state`와 함께 `project(op=export_target)`(Cubism 모델은 `project(op=export_model)`)을 실행합니다.
+2. `[job]` 완료를 기다린 뒤 반환된 파일과 손실/저하 보고서를 확인합니다.
+## 5. 알고리즘 플러그인 개발 및 핫 리로드 루프
+1. 호스트 계약과 SDK 확인: `plugin_dev(op=contract)`.
+2. 스캐폴딩(`plugin_dev(op=scaffold)`) 또는 기존 소스 등록(`plugin_dev(op=register)`, `mode=managed_build` 또는 `built_package`).
+3. 디스크 소스 수정 -> `plugin_dev(op=build)` -> 불변 `CANDIDATE` `artifact_id` 생성.
+4. `modifier(op=code_plan, artifact_id=...)` -> 기능/의존성/설정 스키마를 검증하고 5분 유효 `plan_token` 발급.
+5. `modifier(op=code_apply, state=..., plan_token=..., request_id=...)` -> 단일 히스토리 노드 원자 전환(아티팩트를 영구 `ADOPTED`로 승격, `history(op=checkout)`으로 실행 취소 가능).
+6. `plugin_dev(op=export)`로 공유 가능한 ZIP 내보내기.
+
+@@ mcp-glossary | PSD2Live MCP 용어집
+- `state`: 현재 리비전을 나타내는 불투명 낙관적 동시성(CAS) 토큰입니다. 쓰기 작업에 필수이며, 각 쓰기 후 반환된 새 `state`를 이어서 전달합니다.
+- `history_node_id`: 분기형 히스토리 트리의 노드 식별자입니다. `history_node_id`를 `state`로 전달하지 마세요.
+- `kind:id` 대상: `mesh:`, `warp:`, `rotation:`, `part:`, `glue:` 접두사가 붙은 객체 주소입니다. 현지화된 표시 이름 대신 `workspace_overview`의 언어 독립적 `target` ID 또는 `role`을 사용하세요(헤드리스에서는 `--locale` / `PSD2LIVE_LOCALE`로 표시 언어도 고정 가능).
+- `Layout project`: `rig_generate` 호출 전에 레이어를 배치하고 칠할 수 있는 사전 리깅 초안 프로젝트입니다.
+- `Modifier stack`: 명시적 순서가 있는 알고리즘 스택(`modifier` 패밀리)입니다. 구버전 리그는 `modifier(op=convert)`로 전환할 수 있습니다.
+- `CANDIDATE` / `ADOPTED` 개발 아티팩트: `plugin_dev(op=build)`가 24시간 유효 `CANDIDATE`를 생성하고, `modifier(op=code_apply)`가 영구 `ADOPTED`로 승격해 실행 취소·다시 열기 시에도 재현됩니다.
+- `plan_token`: `modifier(op=code_plan)`이 발급하고 `modifier(op=code_apply)`가 소비하는 5분 유효 HMAC-SHA256 서명 토큰입니다.
+- `DOCUMENT` 대 `PIXELS`: 메시 간격 단위 모드(`DOCUMENT`는 2048 px 문서로 정규화, `PIXELS`는 원본 픽셀 사용).
+
+@@ mcp-errors | PSD2Live MCP 오류 코드 및 복구
+| 오류 코드 | 원인 | 복구 방법 |
+|---|---|---|
+| `state_conflict` | 오래된 `state`를 전달했습니다(다른 편집이 먼저 발생). 응답에 `actual_state`가 포함됩니다. | `workspace_inspect` / `workspace_overview`(또는 `actual_state`)로 상태를 새로 고치고 변경을 조정한 뒤 새 `request_id`로 재시도하세요. |
+| `project_conflict` | `project_id`가 현재 열린 프로젝트와 일치하지 않습니다. | `workspace_overview`를 호출해 활성 `project_id`를 확인하세요. |
+| `request_id_reused` | 같은 `request_id`를 다른 인수와 함께 보냈습니다. | 유실된 응답을 복구하려면 원래 인수를 그대로 재전송하고, 새 편집이면 새 `request_id`를 생성하세요. |
+| `unsaved_changes` | 저장되지 않은 변경 사항이 있는 프로젝트를 전환하거나 닫으려 했습니다. | 먼저 `project(op=save)`로 저장하거나, 의도한 경우 `discard_unsaved: true`를 전달하세요. |
+| `not_generated` | `rig_generate` 이전의 Layout 프로젝트에서 리그 전용 작업을 호출했습니다. | 먼저 `rig_generate`를 호출하거나 Layout/레이어 작업을 사용하세요. |
+| `generated_copy` | 생성기가 소유한 복사본을 허용되지 않는 방식으로 직접 변경하려 했습니다. | 소유 모디파이어/생성기 또는 지원되는 오버라이드 채널을 통해 편집하세요. |
+| `geometry_unsafe` | 변형 또는 메시 편집으로 퇴화되거나 뒤집힌 지오메트리가 생성되었습니다. | 변형 폭을 줄이고 케이지/메시 경계를 확인하거나 `workspace_preview_edits`로 먼저 시험하세요. |
+| `modifier_conversion_mismatch` | `modifier(op=convert)` 후보 결과가 구버전 리그 출력과 일치하지 않았습니다. | 보고된 차이 세부 정보를 확인한 뒤 재시도하거나 모디파이어를 수동 조정하세요. |
+| `invalid_request` / `invalid_edit` | 스키마 위반 또는 도메인 제약 실패. | `workspace_get_operation`으로 정확한 스키마를 확인하고 해당 필드를 수정하세요. |

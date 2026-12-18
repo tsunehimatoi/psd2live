@@ -2183,3 +2183,51 @@ PSD2Live 支持通过算法插件扩展修改器栈，涵盖进程内 JVM（`jvm
 1. 在 **设置 → 素材桥接** 配置桥接工具或服务参数。
 2. 导入外部 PNG 素材并在画布上对齐参考框或特征点。
 3. 确认融合效果后写入目标图层，再通过 [[update-generated-rig]] 或 [[layout-project]] 继续绑定。
+
+
+@@ mcp-workflows | PSD2Live MCP 工作流配方
+## 1. 检查并精修已打开的模型
+1. 调用 `workspace_overview` 或 `workspace_inspect` 读取 `project_id`、`state`、层级结构与参数。
+2. 编辑前先用 `view(op=render_model)` 渲染，建立视觉基线。
+3. 使用 `author_axis`、`author_physics` 编写高阶意图编辑，或用 `workspace_apply_edits` 提交原子批处理（高风险改动先用 `workspace_preview_edits` / `dry_run` 预演）。
+4. 再次调用 `view(op=render_model)` 对比效果；如需回退可调用 `history(op=checkout)`。
+## 2. 空白 Layout 工程 -> 完整 Rig
+1. 通过 `project(op=create)` 创建空白 Layout 工程。
+2. 通过 `asset_import_png` 与 `layer_place`（在 `core` / `grouped` 模式下经 `workspace_call` 调用）导入并摆放图层。
+3. 调用 `rig_generate` 生成完整可编辑模型（保留既有基础网格并三方合并绑定与参数）。
+## 3. 物理与 2D 布料模拟 -> 烘焙
+1. 通过 `modifier(op=add/update)` 或 `simulation(op=put)` 配置物理与模拟参数。
+2. 调用 `simulation(op=bake)` 烘焙到参数与摆锤（异步 `[job]`，用 `job(op=wait)` 等待完成）。
+## 4. 导出到目标格式
+1. 携带最新 `state` 运行 `project(op=export_target)`（导出 Cubism 模型可用 `project(op=export_model)`）。
+2. 等待 `[job]` 完成，检查返回文件列表以及损耗/降级报告。
+## 5. 算法插件开发与热重载闭环
+1. 查看宿主契约与 SDK：`plugin_dev(op=contract)`。
+2. 脚手架创建（`plugin_dev(op=scaffold)`）或登记已有源码（`plugin_dev(op=register)`，支持 `mode=managed_build` 或 `built_package`）。
+3. 修改磁盘源码 -> `plugin_dev(op=build)` -> 封装不可变 `CANDIDATE` `artifact_id`。
+4. `modifier(op=code_plan, artifact_id=...)` -> 校验能力/依赖/配置 Schema 并签发 5 分钟有效的 `plan_token`。
+5. `modifier(op=code_apply, state=..., plan_token=..., request_id=...)` -> 单历史节点原子切换（将制品晋升为永久 `ADOPTED`，可通过 `history(op=checkout)` 撤销）。
+6. 使用 `plugin_dev(op=export)` 导出可分享的 ZIP 包。
+
+@@ mcp-glossary | PSD2Live MCP 术语表
+- `state`：表示当前修订版本的不透明乐观锁（CAS）令牌。所有写入操作必须传入，并在每次写入后链式传递新返回的 `state`。
+- `history_node_id`：分支式历史树中的节点标识符。切勿将 `history_node_id` 当作 `state` 传入。
+- `kind:id` 目标地址：带前缀的对象标识符（`mesh:`、`warp:`、`rotation:`、`part:`、`glue:`）。始终使用 `workspace_overview` 返回的语言无关 `target` ID 或 `role` 定位对象，而不是本地化显示名（无头模式下也可用 `--locale` / `PSD2LIVE_LOCALE` 固定显示语言）。
+- `Layout project`：生成绑定前的草稿工程，可在调用 `rig_generate` 前自由排版与绘制图层。
+- `Modifier stack`：显式有序算法修改器栈（`modifier` 家族）。旧版工程可通过 `modifier(op=convert)` 迁移。
+- `CANDIDATE` / `ADOPTED` 开发制品：`plugin_dev(op=build)` 生成 24 小时有效的 `CANDIDATE`；`modifier(op=code_apply)` 将其晋升为永久 `ADOPTED`，确保撤销/重做与重新打开都能稳定重放。
+- `plan_token`：由 `modifier(op=code_plan)` 签发、供 `modifier(op=code_apply)` 消费的 5 分钟 HMAC-SHA256 签名令牌。
+- `DOCUMENT` 与 `PIXELS`：网格间距单位模式（`DOCUMENT` 归一化到 2048 px 文档尺度；`PIXELS` 使用原始像素）。
+
+@@ mcp-errors | PSD2Live MCP 错误码与恢复
+| 错误码 | 原因 | 恢复方式 |
+|---|---|---|
+| `state_conflict` | 传入了过期的 `state`（期间发生了其他编辑），响应包含 `actual_state`。 | 调用 `workspace_inspect` / `workspace_overview`（或读取 `actual_state`）刷新状态，协调改动后使用新的 `request_id` 重试。 |
+| `project_conflict` | `project_id` 与当前打开的工程不匹配。 | 调用 `workspace_overview` 确认当前活跃的 `project_id`。 |
+| `request_id_reused` | 同一个 `request_id` 被用于不同的请求参数。 | 若要恢复丢失响应请传回完全一致的原参数；若是新编辑请生成新的 `request_id`。 |
+| `unsaved_changes` | 切换或关闭包含未保存修改的工程。 | 先调用 `project(op=save)` 保存，或在确认放弃时传入 `discard_unsaved: true`。 |
+| `not_generated` | 在尚未执行 `rig_generate` 的 Layout 工程上调用了仅限绑定模型的接口。 | 先调用 `rig_generate`，或改用 Layout/图层接口。 |
+| `generated_copy` | 试图以不被允许的方式直接修改生成器拥有的副本。 | 通过所属修改器/生成器或支持的覆盖通道进行编辑。 |
+| `geometry_unsafe` | 变形或网格编辑产生了退化或翻转的非法几何。 | 减小变形幅度、检查笼/网格边界，或先用 `workspace_preview_edits` 试跑。 |
+| `modifier_conversion_mismatch` | `modifier(op=convert)` 候选结果与旧版模型输出不一致。 | 查看返回的差异详情后再重试或手动调整修改器。 |
+| `invalid_request` / `invalid_edit` | 参数不符合 Schema 或违反领域约束。 | 调用 `workspace_get_operation` 查看精确 Schema 并修正出错字段。 |

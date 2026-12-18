@@ -2,8 +2,79 @@ package io.github.psd2live.application
 
 import io.github.psd2live.project.MutationAuthor
 import kotlinx.serialization.json.*
+import java.nio.file.Path
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 
 internal enum class WorkspaceOperationKind { QUERY, DOCUMENT, SESSION, PROJECT, OUTPUT }
+
+/** Runtime/export capability tier for an operation, orthogonal to MCP tool publication shape. */
+enum class OperationCapability(val key: String) {
+    /** Project/workspace/view/history/job/source/layout/help fundamentals independent of target runtime. */
+    CORE("core"),
+
+    /** Standard Live2D Cubism compatible authoring (cmo3/moc3/model3/physics3/motion3/exp3/pose3). */
+    CUBISM("cubism"),
+
+    /** Native p2lrt runtime extensions (ABI 1.6 SURF/TOCH/GRPH/COLL, live 2D simulation, interior/shadow). */
+    P2LRT("p2lrt"),
+
+    /** Algorithm plugin development, modifier stack management, and hot-reload loop. */
+    DEV("dev");
+
+    companion object {
+        fun fromKey(key: String?): OperationCapability? =
+            entries.firstOrNull { it.key.equals(key?.trim(), ignoreCase = true) }
+    }
+}
+
+/** Per-session capability & capture view propagated from transport adapters via coroutine context. */
+internal data class WorkspaceSessionView(
+    val shape: String = "grouped",
+    val scope: String = "all",
+    val capabilities: Set<OperationCapability> = OperationCapability.entries.toSet(),
+    val strictScope: Boolean = false,
+    val captureDirectory: Path? = null,
+) : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<WorkspaceSessionView>
+}
+
+internal fun inferOperationCapability(id: String): OperationCapability = when {
+    id == "rig_generate" -> OperationCapability.CORE
+    id == "simulation_bake" || id == "simulation_clear_bake" -> OperationCapability.CUBISM
+    id.startsWith("plugin_") || id.startsWith("modifier_") -> OperationCapability.DEV
+    id.startsWith("surface_") ||
+        id.startsWith("touch_policy_") ||
+        id.startsWith("logic_graph_") ||
+        id.startsWith("collider_") ||
+        id.startsWith("simulation_") ||
+        id.startsWith("interior_") ||
+        id.startsWith("shadow_") -> OperationCapability.P2LRT
+    id.startsWith("project_") ||
+        id.startsWith("workspace_") ||
+        id.startsWith("view_") ||
+        id.startsWith("history_") ||
+        id.startsWith("job_") ||
+        id.startsWith("layer_") ||
+        id.startsWith("source_") ||
+        id.startsWith("material_") ||
+        id.startsWith("atlas_") ||
+        id.startsWith("settings_") ||
+        id.startsWith("snapshot_") ||
+        id.startsWith("help_") ||
+        id.startsWith("asset_") ||
+        id.startsWith("reference_") -> OperationCapability.CORE
+    else -> OperationCapability.CUBISM
+}
+
+internal fun inferOperationAbiVersion(id: String, capability: OperationCapability): String? =
+    if (capability == OperationCapability.P2LRT && (
+            id.startsWith("surface_") ||
+            id.startsWith("touch_policy_") ||
+            id.startsWith("logic_graph_") ||
+            id.startsWith("collider_")
+        )
+    ) "1.6" else null
 
 /** One definition drives publication, validation, capability discovery and adapter contract tests. */
 internal data class WorkspaceOperationDefinition(
@@ -20,6 +91,8 @@ internal data class WorkspaceOperationDefinition(
     val resultSchema: JsonObject,
     val jobResultSchema: JsonObject? = null,
     val summary: String = defaultOperationSummary(description),
+    val capability: OperationCapability = inferOperationCapability(id),
+    val abiVersion: String? = inferOperationAbiVersion(id, capability),
 ) {
     init {
         require(Regex("[a-z][a-z0-9]*(?:_[a-z0-9]+)+").matches(id)) { "Use a domain_operation identifier" }
@@ -44,6 +117,8 @@ internal data class WorkspaceOperationDefinition(
 
     fun toJson(includeSchema: Boolean = false): JsonObject = buildJsonObject {
         put("id", id); put("description", description); put("kind", kind.name.lowercase())
+        put("capability", capability.key)
+        abiVersion?.let { put("abi_version", it) }
         put("workspace_bound", workspaceBound); put("batchable", batchable); put("job_backed", jobBacked)
         put("read_only", kind == WorkspaceOperationKind.QUERY)
         put("idempotent", idempotent); put("destructive", destructive)
@@ -112,7 +187,16 @@ internal class WorkspaceOperationRegistry(private val requests: WorkspaceRequest
 
     suspend fun invoke(id: String, request: JsonObject, context: WorkspaceOperationContext): WorkspaceOperationOutput {
         val entry = requireEntry(id)
-        validateOperationSchema(request, entry.definition.requestSchema)
+        try {
+            validateOperationSchema(request, entry.definition.requestSchema)
+        } catch (failure: WorkspaceValidationException) {
+            throw WorkspaceRequestValidationException(
+                fieldPath = failure.fieldPath,
+                message = failure.message ?: "Invalid request",
+                expectedSchema = resolveFieldExpectedSchema(entry.definition.requestSchema, failure.fieldPath),
+                cause = failure,
+            )
+        }
         val action: suspend () -> WorkspaceOperationOutput = {
             val output = entry.execute(request, context)
             validateWorkspaceResult(id, entry.definition.resultSchema, output.data)

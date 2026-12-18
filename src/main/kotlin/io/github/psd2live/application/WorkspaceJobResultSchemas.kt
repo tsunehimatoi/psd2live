@@ -23,9 +23,34 @@ internal object WorkspaceJobResultSchemas {
             "added" to s.array(s.handle()), "removed" to s.array(s.handle()), "modifiers" to WorkspaceModifierSchemas.reportEntries)
         return s.obj(fields, fields.keys - "modifiers")
     }
-    private val batch = s.obj(lifecycleFields + mapOf("edit_count" to s.integer(1, 128), "changed" to s.array(s.handle()),
-        "geometry_diagnostics" to WorkspaceGeometrySafetySchemas.report, "atlas_fit" to s.number(0, 1), "notices" to s.array(s.string())),
-        lifecycleFields.keys + setOf("edit_count", "changed"))
+    private val batchStepResult = s.obj(
+        linkedMapOf(
+            "index" to s.integer(0),
+            "as" to s.handle(),
+            "operation" to s.handle(),
+            "applied" to s.boolean(),
+            "created" to s.array(s.handle()),
+            "changed" to s.array(s.handle()),
+            "notices" to s.array(s.string()),
+        ),
+        setOf("index", "operation", "applied", "created", "changed", "notices"),
+    )
+    private val batch = s.obj(
+        lifecycleFields + mapOf(
+            "previous_state" to s.handle(),
+            "dry_run" to s.boolean(),
+            "candidate_revision" to s.handle(),
+            "would_change" to s.boolean(),
+            "edit_count" to s.integer(1, 128),
+            "created" to s.array(s.handle()),
+            "changed" to s.array(s.handle()),
+            "step_results" to s.array(batchStepResult),
+            "geometry_diagnostics" to WorkspaceGeometrySafetySchemas.report,
+            "atlas_fit" to s.number(0, 1),
+            "notices" to s.array(s.string()),
+        ),
+        lifecycleFields.keys + setOf("edit_count", "changed"),
+    )
     private val modelExport = s.obj(mapOf("state" to s.handle(), "revision" to s.handle(),
         "files" to s.array(s.obj(mapOf("path" to s.handle(), "bytes" to s.integer(0)))), "warnings" to s.array(s.string())))
     private val targetExport = s.obj(mapOf("state" to s.handle(), "revision" to s.handle(), "target" to s.handle(), "compiler" to s.string(),
@@ -36,7 +61,7 @@ internal object WorkspaceJobResultSchemas {
     private val results = linkedMapOf(
         "project_import_psd" to source, "project_create_artwork" to source, "project_import_cmo3" to lifecycle, "project_import_layout" to lifecycle,
         "project_reload_psd" to lifecycle,
-        "project_open" to lifecycle, "project_save" to lifecycle, "project_save_as" to lifecycle,
+        "project_open" to lifecycle, "project_open_copy" to lifecycle, "project_save" to lifecycle, "project_save_as" to lifecycle,
         "project_export_model" to modelExport, "project_export_target" to targetExport, "project_export_psd" to psdExport, "workspace_apply_edits" to batch,
         "workspace_preview_edits" to WorkspaceGeometrySafetySchemas.preview,
         "workspace_preview_regeneration" to regenerationPreview,
@@ -81,24 +106,33 @@ internal object WorkspaceJobResultSchemas {
 
     fun result(operation: String): JsonObject = results[operation] ?: error("Background operation has no result contract: $operation")
 
+    private val jobStep = s.obj(
+        linkedMapOf(
+            "index" to s.integer(0),
+            "total" to s.integer(1),
+            "operation" to s.handle(),
+            "stage" to s.handle(),
+        ),
+    )
+
     private val base = linkedMapOf(
         "id" to s.handle(), "operation" to s.choices(*results.keys.toTypedArray()), "project_id" to s.handle(),
         "input_state" to s.handle(), "progress" to s.number(0, 1), "message" to s.string(),
-        "created_at" to s.handle(), "updated_at" to s.handle(),
+        "created_at" to s.handle(), "updated_at" to s.handle(), "elapsed_ms" to s.integer(0),
     )
 
     fun snapshot(operation: String? = null, includeResult: Boolean = true): JsonObject {
         val operations = if (operation == null) results else mapOf(operation to result(operation))
         val fields = base + ("operation" to s.choices(*operations.keys.toTypedArray()))
-        fun branch(status: JsonObject, terminal: Boolean, extra: Map<String, JsonObject> = emptyMap()): JsonObject {
+        fun branch(status: JsonObject, terminal: Boolean, extra: Map<String, JsonObject> = emptyMap(), optional: Set<String> = emptySet()): JsonObject {
             val all = fields + mapOf("status" to status, "terminal" to s.constant(terminal)) + extra
-            return s.obj(all, all.keys - "project_id")
+            return s.obj(all, all.keys - "project_id" - "elapsed_ms" - optional)
         }
         val completed = if (includeResult) operations.map { (id, schema) ->
             branch(s.constant("completed"), true, mapOf("operation" to s.constant(id), "result" to schema))
         } else listOf(branch(s.constant("completed"), true))
         return s.union(listOf(
-            branch(s.choices("queued", "running", "cancelling"), false),
+            branch(s.choices("queued", "running", "cancelling"), false, mapOf("current_step" to jobStep), optional = setOf("current_step")),
             branch(s.constant("cancelled"), true),
             branch(s.constant("failed"), true, mapOf("error" to s.failure)),
         ) + completed)

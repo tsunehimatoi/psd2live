@@ -13,7 +13,7 @@ import io.github.psd2live.rig.model.Parameter
 import io.github.psd2live.document.ParameterKind
 
 /** A request is a pure candidate edit; it has no paths, jobs, UI projection or history effects. */
-data class WorkspaceDocumentOperation(val operation: String, val request: JsonObject)
+data class WorkspaceDocumentOperation(val operation: String, val request: JsonObject, val alias: String? = null)
 
 interface WorkspaceDocumentPort {
     suspend fun applyDocumentEdits(state: String, summary: String, edits: List<WorkspaceDocumentOperation>,
@@ -21,6 +21,9 @@ interface WorkspaceDocumentPort {
     suspend fun previewDocumentEdits(state: String, edits: List<WorkspaceDocumentOperation>): JsonObject
     /** [WorkspaceDocumentCommands.previewRegeneration] on the current workspace. */
     suspend fun previewRegeneration(state: String, edits: List<WorkspaceDocumentOperation>): JsonObject
+    /** Dry-run [edits] with full candidate preparation, variable resolution, and validation without committing. */
+    suspend fun dryRunDocumentEdits(state: String, edits: List<WorkspaceDocumentOperation>): JsonObject =
+        throw UnsupportedOperationException("dry_run is not supported by this WorkspaceDocumentPort")
 }
 
 internal object WorkspaceDocumentEdits {

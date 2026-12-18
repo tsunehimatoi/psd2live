@@ -2181,3 +2181,51 @@ PSD2Live はプロセス内 JVM（`jvm-inprocess-v1`）、プロセス内 WASM�
 1. **設定 → アセットブリッジ** で接続先やツール設定を行います。
 2. 外部 PNG 素材を読み込み、キャンバス上の参照枠やランドマークに合わせます。
 3. 対象レイヤーへ反映し、[[update-generated-rig]] または [[layout-project]] でリギングを続けます。
+
+
+@@ mcp-workflows | PSD2Live MCP ワークフローレシピ
+## 1. 開いているモデルの検査と微調整
+1. `workspace_overview` または `workspace_inspect` で `project_id`、`state`、階層、パラメータを取得します。
+2. 編集前に `view(op=render_model)` でレンダリングし、視覚的な基準を作成します。
+3. `author_axis`、`author_physics`、または `workspace_apply_edits` で原子的なバッチ編集を行います（リスクのある編集は先に `workspace_preview_edits` / `dry_run` で確認）。
+4. 再度 `view(op=render_model)` で比較し、必要に応じて `history(op=checkout)` で戻します。
+## 2. 空の Layout プロジェクト -> フルリグ
+1. `project(op=create)` で空の Layout プロジェクトを作成します。
+2. `asset_import_png` と `layer_place`（`core` / `grouped` プロファイルでは `workspace_call` 経由）でレイヤーを読み込み配置します。
+3. `rig_generate` で編集可能なフルリグへ変換します（既存ベースメッシュを維持しつつバインディングを 3 方向マージ）。
+## 3. 物理演算と 2D クロスシミュレーション -> ベイク
+1. `modifier(op=add/update)` または `simulation(op=put)` で設定します。
+2. `simulation(op=bake)` でパラメータと振り子へベイクします（非同期 `[job]` のため `job(op=wait)` で待機）。
+## 4. ターゲット形式への書き出し
+1. 最新の `state` を指定して `project(op=export_target)`（Cubism 向けは `project(op=export_model)`）を実行します。
+2. `[job]` 完了を待ち、出力ファイルと劣化・非対応レポートを確認します。
+## 5. アルゴリズムプラグイン開発とホットリロード循環
+1. ホスト契約と SDK を確認します：`plugin_dev(op=contract)`。
+2. ひな形生成（`plugin_dev(op=scaffold)`）または既存ソース登録（`plugin_dev(op=register)`、`mode=managed_build` または `built_package`）。
+3. ソースを編集 -> `plugin_dev(op=build)` -> 不変の `CANDIDATE` `artifact_id` を生成します。
+4. `modifier(op=code_plan, artifact_id=...)` -> 機能・依存・設定 Schema を検証し 5 分有効の `plan_token` を発行します。
+5. `modifier(op=code_apply, state=..., plan_token=..., request_id=...)` -> 単一履歴ノードで原子切替（アーティファクトを永続 `ADOPTED` へ昇格、`history(op=checkout)` で元に戻せます）。
+6. `plugin_dev(op=export)` で配布用 ZIP を書き出します。
+
+@@ mcp-glossary | PSD2Live MCP 用語集
+- `state`：現在のリビジョンを表す不透明な楽観的排他（CAS）トークン。書き込み操作で必須であり、各書き込みで返された新しい `state` を連鎖させて渡します。
+- `history_node_id`：分岐履歴ツリーのノード識別子。`history_node_id` を `state` として渡さないでください。
+- `kind:id` ターゲット：`mesh:`、`warp:`、`rotation:`、`part:`、`glue:` の接頭辞を持つオブジェクトアドレス。ローカライズされた表示名ではなく、`workspace_overview` が返す言語非依存の `target` ID や `role` を使用してください（ヘッドレスでは `--locale` / `PSD2LIVE_LOCALE` で表示言語も固定できます）。
+- `Layout project`：`rig_generate` 実行前にレイヤーの配置やペイントを行えるドラフトプロジェクト。
+- `Modifier stack`：明示的な順序付きアルゴリズムスタック（`modifier` ファミリー）。旧リグは `modifier(op=convert)` で移行できます。
+- `CANDIDATE` / `ADOPTED` 開発アーティファクト：`plugin_dev(op=build)` が 24 時間有効の `CANDIDATE` を生成し、`modifier(op=code_apply)` が永続 `ADOPTED` へ昇格して取り消し・再オープン時の再現性を保ちます。
+- `plan_token`：`modifier(op=code_plan)` が発行し `modifier(op=code_apply)` が消費する 5 分有効の HMAC-SHA256 署名トークン。
+- `DOCUMENT` と `PIXELS`：メッシュ間隔の単位モード（`DOCUMENT` は 2048 px 基準へ正規化、`PIXELS` は元画像ピクセルを使用）。
+
+@@ mcp-errors | PSD2Live MCP エラーコードと復旧
+| エラーコード | 原因 | 復旧手順 |
+|---|---|---|
+| `state_conflict` | 古い `state` を渡した（他の編集が先に発生）。応答に `actual_state` が含まれます。 | `workspace_inspect` / `workspace_overview`（または `actual_state`）で最新状態を取得し、変更を調整して新しい `request_id` で再試行します。 |
+| `project_conflict` | `project_id` が現在開いているプロジェクトと一致しません。 | `workspace_overview` で現在の `project_id` を確認します。 |
+| `request_id_reused` | 同じ `request_id` を異なる引数で送信しました。 | 応答回収には完全一致する元引数を再送し、新しい編集には新しい `request_id` を生成します。 |
+| `unsaved_changes` | 未保存の変更がある状態でプロジェクトを切替・終了しようとしました。 | 先に `project(op=save)` で保存するか、破棄が意図通りなら `discard_unsaved: true` を指定します。 |
+| `not_generated` | `rig_generate` 前の Layout プロジェクトでリグ専用操作を呼び出しました。 | 先に `rig_generate` を実行するか、Layout/レイヤー操作を使用します。 |
+| `generated_copy` | ジェネレーター所有のコピーを許可されない方法で直接変更しようとしました。 | 所有元のモディファイア/ジェネレーター、または対応するオーバーライド経路で編集します。 |
+| `geometry_unsafe` | 変形やメッシュ編集により退化・反転した不正なジオメトリが生じました。 | 変形量を抑え、ケージやメッシュ境界を確認し、`workspace_preview_edits` で試走します。 |
+| `modifier_conversion_mismatch` | `modifier(op=convert)` 候補が旧リグ出力と一致しませんでした。 | 返された差分詳細を確認してから再試行または手動調整します。 |
+| `invalid_request` / `invalid_edit` | Schema 違反またはドメイン制約違反。 | `workspace_get_operation` で正確な Schema を確認し、該当フィールドを修正します。 |

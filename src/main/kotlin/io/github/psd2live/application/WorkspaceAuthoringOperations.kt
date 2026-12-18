@@ -14,11 +14,19 @@ import io.github.psd2live.document.PartRole
 import io.github.psd2live.core.MotionClips
 import io.github.psd2live.algorithms.motion.MotionEvent
 import io.github.psd2live.algorithms.simulation.SimMaterialPreset
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.serialization.json.*
+import java.nio.file.Path
 import java.util.UUID
 
 /** Domain operations call application commands directly; no transport handler is constructed. */
-internal fun registerAuthoringOperations(registry: WorkspaceOperationRegistry, workspace: WorkspaceBackend, commands: WorkspaceCommands, jobs: WorkspaceJobs) {
+internal fun registerAuthoringOperations(
+    registry: WorkspaceOperationRegistry,
+    workspace: WorkspaceBackend,
+    commands: WorkspaceCommands,
+    jobs: WorkspaceJobs,
+    captureDirectory: Path = WorkspaceViewCaptureSandbox.defaultCaptureDirectory(),
+) {
     val directNames = mapOf("inspect" to "workspace_inspect", "layer" to "layer_classify", "settings" to "settings_update",
         "layer_mesh" to "layer_mesh_update", "deform" to "rig_deform", "form" to "keyform_apply",
         "rig" to "rig_create_warp", "model_preset" to "model_apply_preset", "vertex_group" to "vertex_group_update",
@@ -211,11 +219,13 @@ internal fun registerAuthoringOperations(registry: WorkspaceOperationRegistry, w
         WorkspaceOperationOutput(workspace.updateGeneration(request.text("state")))
     }
 
-    registerJsonOperation("inspect", "Read project context, find objects/layers/parameters, or inspect one kind:id's direct axes, channels and parent (also its organizational part and the static fields rig_edit_structure writes: opacity, colors, draw order, blend mode, clipping masks, culling, selectable, user data, quad). scope=generation lists what waits for rig_generate. No point arrays. Query and page before expanding.",
+    registerJsonOperation("inspect", "Read project context, find objects/layers/parameters, or inspect one kind:id's direct axes, channels, parent, mesh_stats (on mesh targets) and static fields. scope=generation lists what waits for rig_generate. Supports compact summaries for modifiers, motions, expressions and materials, plus optional parent/role filters on objects/layers. No point arrays. Query and page before expanding.",
         buildJsonObject {
-            put("scope", choices("project", "settings", "preview", "generation", "objects", "layers", "parameters", "physics", "swings", "paths", "simulations", "interiors", "vertex_groups", "surfaces", "touch_policies", "colliders", "logic_graph"))
+            put("scope", choices("project", "settings", "preview", "generation", "objects", "layers", "parameters", "physics", "swings", "paths", "simulations", "interiors", "vertex_groups", "surfaces", "touch_policies", "colliders", "logic_graph", "modifiers", "motions", "expressions", "materials"))
             put("query", string())
             put("target", string())
+            putJsonObject("parent") { put("type", "string"); put("minLength", 1); put("description", "Optional parent filter for scope=objects (parent deformer/part ID, or 'root'/'none' for top-level) or scope=layers (group path or parent deformer ID).") }
+            putJsonObject("role") { put("type", "string"); put("minLength", 1); put("description", "Optional semantic role filter for scope=layers or scope=objects (e.g. 'hair', 'eye', 'mouth').") }
             putJsonObject("offset") { put("type", "integer"); put("minimum", 0); put("description", "0-based page offset (minimum 0, default 0).") }
             putJsonObject("limit") { put("type", "integer"); put("minimum", 1); put("description", "Maximum items per page (minimum 1, default 24, unbounded).") }
         }) { a ->
@@ -522,7 +532,24 @@ internal fun registerAuthoringOperations(registry: WorkspaceOperationRegistry, w
     fun registerCommandOperations(name: String, description: String, variants: Map<String, String>, mutating: Boolean) {
         variants.forEach { (mode, commandId) ->
             val command = commands.get(commandId)
-            val properties = JsonObject(command.schema.properties.filterKeys { it != "task_id" && !(commandId == "asset_import_png" && it == "png_base64") })
+            val baseProperties = command.schema.properties.filterKeys { it != "task_id" && !(commandId == "asset_import_png" && it == "png_base64") }
+            val properties = if (name == "view") {
+                JsonObject(baseProperties + mapOf(
+                    "output_mode" to buildJsonObject {
+                        put("type", "string")
+                        put("enum", JsonArray(listOf("inline", "file", "both").map(::JsonPrimitive)))
+                        put("default", "inline")
+                        put("description", "Image delivery mode: 'inline' returns ImageContent (default), 'file' writes PNGs into the capture sandbox without inline Base64, 'both' writes files and returns inline ImageContent.")
+                    },
+                    "output_path" to buildJsonObject {
+                        put("type", "string")
+                        put("minLength", 1)
+                        put("description", "Optional relative path inside the capture sandbox directory when output_mode is 'file' or 'both'. Path traversal and absolute paths are rejected.")
+                    },
+                ))
+            } else {
+                JsonObject(baseProperties)
+            }
             val required = command.schema.required.filter { it != "task_id" } +
                 if (commandId == "asset_import_png") listOf("png_path") else emptyList()
             val id = when (commandId) {
@@ -537,9 +564,34 @@ internal fun registerAuthoringOperations(registry: WorkspaceOperationRegistry, w
                 else -> WorkspaceOperationKind.DOCUMENT
             }
             register(id, command.description.ifBlank { "$description Operation: $mode." }, objectSchema(properties, required), kind) { input ->
-                val result = commands.invoke(commandId, input)
+                val outputMode = if (name == "view") input["output_mode"]?.jsonPrimitive?.contentOrNull ?: "inline" else "inline"
+                val outputPath = if (name == "view") input["output_path"]?.jsonPrimitive?.contentOrNull else null
+                if (name == "view" && outputMode == "inline" && outputPath != null) {
+                    throw IllegalArgumentException("output_path requires output_mode='file' or 'both'")
+                }
+                val commandInput = if (name == "view" && ("output_mode" in input || "output_path" in input)) {
+                    JsonObject(input - "output_mode" - "output_path")
+                } else {
+                    input
+                }
+                val result = commands.invoke(commandId, commandInput)
                 val value = result.data
-                if ("historyNodeId" !in value) result else result.copy(data = normalizedAuthoringMutation(value, id))
+                val normalized = if ("historyNodeId" !in value) result else result.copy(data = normalizedAuthoringMutation(value, id))
+                if (name == "view" && outputMode != "inline") {
+                    val sandboxDir = currentCoroutineContext()[WorkspaceSessionView]?.captureDirectory ?: captureDirectory
+                    val written = WorkspaceViewCaptureSandbox.writeCaptures(sandboxDir, id, normalized.images, outputPath)
+                    val extra = buildJsonObject {
+                        put("output_mode", outputMode)
+                        written.firstOrNull()?.let { put("file_path", it.toString()) }
+                        if (written.isNotEmpty()) put("file_paths", JsonArray(written.map { JsonPrimitive(it.toString()) }))
+                    }
+                    WorkspaceOperationOutput(
+                        data = JsonObject(normalized.data + extra),
+                        images = if (outputMode == "file") emptyList() else normalized.images,
+                    )
+                } else {
+                    normalized
+                }
             }
         }
     }

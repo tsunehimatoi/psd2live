@@ -16,6 +16,13 @@ internal object WorkspaceInspectionResultSchemas {
     private val axes = s.dictionary(s.array(s.number()))
     private val pathFields = mapOf("id" to s.handle(), "level" to s.integer(), "width" to s.number(), "hardness" to s.number(),
         "closed" to s.boolean(), "pointCount" to s.integer(0))
+    private val meshStats = s.obj(mapOf(
+        "vertices" to s.integer(0),
+        "triangles" to s.integer(0),
+        "outline_edges" to s.integer(0),
+        "bounds" to s.vector(4),
+        "texel_density" to s.number(),
+    ), setOf("vertices", "triangles", "outline_edges", "bounds"))
     private val objectFields = mapOf("target" to s.handle(), "name" to s.string(), "parent" to s.handle(), "visible" to s.boolean(),
         "forms" to s.integer(0), "axes" to axes,
         "channels" to s.array(s.obj(mapOf("channel" to s.handle(), "value" to s.string(), "axes" to axes), setOf("channel", "value"))),
@@ -24,6 +31,7 @@ internal object WorkspaceInspectionResultSchemas {
             "blend_mode" to s.choices(*io.github.psd2live.rig.model.BlendMode.entries.map { it.name }.toTypedArray()),
             "masked_by" to s.array(s.handle()), "invert_mask" to s.boolean(), "culling" to s.boolean(),
             "selectable" to s.boolean(), "user_data" to s.string(), "quad" to s.boolean()), setOf("selectable")),
+        "mesh_stats" to meshStats,
         "paths" to s.array(s.obj(pathFields), 1, Int.MAX_VALUE),
         "inherited" to s.array(s.obj(mapOf("target" to s.handle(), "name" to s.string(), "parameters" to s.array(s.handle())))))
     private val preview = s.obj(mapOf("values" to s.dictionary(s.number()), "locked" to s.array(s.handle())))
@@ -51,6 +59,22 @@ internal object WorkspaceInspectionResultSchemas {
     private val parameter = s.obj(mapOf("id" to s.handle(), "name" to s.string(), "min" to s.number(), "max" to s.number(), "default" to s.number(), "repeat" to s.boolean()))
     private val group = s.obj(mapOf("target" to s.handle(), "name" to s.string(),
         "kind" to s.choices(*VertexGroupKind.entries.map { it.jsonName }.toTypedArray()), "vertices" to s.integer(0), "weighted" to s.integer(0), "max" to s.number()))
+    private val modifierSummary = s.obj(mapOf(
+        "id" to s.handle(), "type" to s.handle(), "name" to s.string(), "enabled" to s.boolean(),
+        "applied" to s.boolean(), "status" to s.string(), "group" to s.handle(),
+    ), setOf("id", "type", "enabled", "applied"))
+    private val motionSummary = s.obj(mapOf(
+        "id" to s.handle(), "name" to s.string(), "builtin" to s.string(), "duration" to s.number(),
+        "fps" to s.number(), "loop" to s.boolean(), "enabled" to s.boolean(), "curves" to s.integer(0), "events" to s.integer(0),
+    ), setOf("id", "name", "duration", "fps", "loop", "enabled", "curves", "events"))
+    private val expressionSummary = s.obj(mapOf(
+        "id" to s.handle(), "name" to s.string(), "fade_in" to s.number(), "fade_out" to s.number(), "entries" to s.integer(0),
+    ))
+    private val materialSummary = s.obj(mapOf(
+        "id" to s.handle(), "name" to s.string(), "folder_id" to s.handle(), "kind" to s.choices("raster", "vector"),
+        "width" to s.integer(0), "height" to s.integer(0), "references" to s.integer(0),
+        "tags" to s.array(s.string()), "reference" to s.constant(true),
+    ), setOf("id", "name", "kind", "width", "height", "references", "tags"))
     private fun page(scope: String, item: JsonObject) = scoped(scope,
         mapOf("items" to s.array(item), "total" to s.integer(0), "next" to s.integer(1)), setOf("items", "total"))
     private val inspect = s.union(listOf(
@@ -79,6 +103,7 @@ internal object WorkspaceInspectionResultSchemas {
             "refreshable" to s.array(s.handle()), "reference_layers" to s.array(s.handle())), setOf("generated")),
         page("objects", s.obj(objectRowFields, objectRowFields.keys - "layerId")), page("layers", layer), page("parameters", parameter),
         page("paths", s.obj(pathFields + ("target" to s.handle()))), page("vertex_groups", group),
+        page("modifiers", modifierSummary), page("motions", motionSummary), page("expressions", expressionSummary), page("materials", materialSummary),
     ))
     fun forOperation(id: String): JsonObject? = if (id == "workspace_inspect") inspect else null
 }

@@ -2,6 +2,7 @@ package io.github.psd2live.agent
 
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.types.*
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 
 /** The only translation needed for application operations: the catalog's published schema and native output. */
@@ -16,6 +17,27 @@ internal fun installOperationTools(server: Server, catalog: AgentToolCatalog) {
                 required = tool.inputSchema["required"]?.jsonArray?.map { it.jsonPrimitive.content }),
             outputSchema = outputSchema,
             toolAnnotations = tool.annotations,
-        ) { call -> tool.handler(call.arguments) }
+        ) { call ->
+            val progressToken = call.meta?.progressToken
+            if (progressToken == null) {
+                tool.handler(call.arguments)
+            } else {
+                val bridge = AgentMcpProgressBridge { progress, total, message ->
+                    runCatching {
+                        notification(
+                            ProgressNotification(
+                                ProgressNotificationParams(
+                                    progressToken = progressToken,
+                                    progress = progress,
+                                    total = total,
+                                    message = message,
+                                ),
+                            ),
+                        )
+                    }
+                }
+                withContext(bridge) { tool.handler(call.arguments) }
+            }
+        }
     }
 }

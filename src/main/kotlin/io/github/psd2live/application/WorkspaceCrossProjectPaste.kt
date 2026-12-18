@@ -31,6 +31,7 @@ internal class WorkspaceCrossProjectPaste(
         val result: WorkspaceMutationResult,
         val pastedCount: Int,
         val createdParameterCount: Int,
+        val model: RigPreviewModel? = null,
     )
 
     /** Extracts [targets] from the currently loaded project and writes a portable package to [clipboard]. */
@@ -57,10 +58,12 @@ internal class WorkspaceCrossProjectPaste(
         targetParent: String? = null,
         summary: String = "Paste objects from another project",
         author: MutationAuthor = MutationAuthor.USER,
+        expectedCapture: WorkspaceCapture<RigPreviewModel>? = null,
+        beforeCommit: (WorkspaceCapture<RigPreviewModel>, WorkspaceDocument, RigPreviewModel) -> Unit = { _, _, _ -> },
     ): PasteOutcome {
         val pkg = runInterruptible(Dispatchers.IO) { clipboard.readLatestObjectPackage() }
             ?: throw IllegalStateException("Cross-project clipboard is empty")
-        val before = runtime.capture()
+        val before = expectedCapture ?: runtime.capture()
         var pastedCount = 0
         var createdParams = 0
         val committed = commands.executeCandidate(
@@ -124,15 +127,17 @@ internal class WorkspaceCrossProjectPaste(
                 )
                 candidate
             },
+            beforeCommit = beforeCommit,
         )
         val mutation = WorkspaceMutationResult(
             committed.capture.historyHead,
             committed.capture.revision,
             emptyList(),
             summary,
+            applied = committed.applied,
             state = committed.capture.state,
             projectId = committed.capture.projectId,
         )
-        return PasteOutcome(mutation, pastedCount, createdParams)
+        return PasteOutcome(mutation, pastedCount, createdParams, committed.capture.model)
     }
 }

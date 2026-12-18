@@ -47,17 +47,28 @@ internal val AGENT_TOOL_FAMILIES = listOf(
     AgentToolFamily("plugin_dev", "Discover host plugin contracts, scaffold Kotlin/Gradle projects, register/build dev plugins (managed_build or built_package), or export installable ZIPs. Hot-reload loop: plugin_dev(register/build) -> modifier(code_plan) -> modifier(code_apply)."),
     AgentToolFamily("source_paint", "Paint one gesture on a source layer in canvas units: brush, pencil, eraser, bucket, shape or clear."),
     AgentToolFamily("snapshot", "Save, rename, delete, apply, read or list named parameter poses. Does not change rig history."),
-    AgentToolFamily("history", "List the branching history, move HEAD to a node, or add an explicit checkpoint.") { it.startsWith("annotation") },
+    AgentToolFamily("history", "List and navigate branching history (list, log, status, checkout, undo, redo, checkpoint), " +
+        "manage branches and tags, diff revisions, cherry-pick, reset, squash, or run GC.") { it.startsWith("annotation") },
     AgentToolFamily("project", "Open, import, reload the PSD of, create, save or export the project. Switching projects rejects unsaved changes unless discard_unsaved is true."),
     AgentToolFamily("job", "Read, wait for, cancel or list process-local background jobs."),
+    AgentToolFamily("help", "Search built-in PSD2Live manual pages, tutorials, and registered operations, or read any manual page as Markdown."),
 )
 
-/** Operations the core profile publishes as their own tools. */
+/** Operations the grouped (legacy core) shape publishes as their own tools. */
 internal val CORE_OPERATIONS: Set<String> = linkedSetOf(
     "workspace_overview", "workspace_inspect", "workspace_list_operations", "workspace_get_operation",
-    "workspace_apply_edits", "workspace_preview_edits", "rig_deform", "keyform_apply",
+    "workspace_capabilities", "workspace_apply_edits", "workspace_preview_edits", "rig_deform", "keyform_apply",
     "author_axis", "author_physics", "author_compile",
 )
+
+/** Operations the minimal shape publishes as their own tools. */
+internal val MINIMAL_OPERATIONS: Set<String> = linkedSetOf(
+    "workspace_overview", "workspace_inspect", "workspace_list_operations", "workspace_get_operation",
+    "workspace_capabilities", "workspace_apply_edits", "workspace_preview_edits",
+)
+
+/** Families the minimal shape publishes directly alongside [MINIMAL_OPERATIONS] and [CALL_TOOL]. */
+internal val MINIMAL_FAMILIES: Set<String> = linkedSetOf("view", "history")
 
 /** The core tools: single operations, families and workspace_call. */
 internal val CORE_TOOL_COUNT = CORE_OPERATIONS.size + AGENT_TOOL_FAMILIES.size + 1
@@ -147,9 +158,17 @@ internal fun AgentToolFamily.description(members: List<WorkspaceOperationDefinit
         if (required.isNotEmpty()) append(": ").append(required.joinToString(", "))
         if ("oneOf" in request) append(" (variants)")
         if (member.jobBacked) append(" [job]")
+        member.capabilityBadge()?.let { append(" ").append(it) }
         val shortSummary = member.summary.takeIf { it.isNotBlank() }?.let {
             if (it.length <= 96) it else it.take(93).trimEnd() + "..."
         }
         if (shortSummary != null) append(" — ").append(shortSummary)
     }
+}
+
+internal fun WorkspaceOperationDefinition.capabilityBadge(): String? = when (capability) {
+    io.github.psd2live.application.OperationCapability.P2LRT ->
+        if (abiVersion != null) "[p2lrt abi=$abiVersion]" else "[p2lrt]"
+    io.github.psd2live.application.OperationCapability.DEV -> "[dev]"
+    else -> null
 }

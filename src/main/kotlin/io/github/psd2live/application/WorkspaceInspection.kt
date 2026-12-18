@@ -2,6 +2,7 @@ package io.github.psd2live.application
 
 import io.github.psd2live.core.interior.issue
 import io.github.psd2live.project.WorkspaceKeyformTargetRef
+import io.github.psd2live.rig.edit.MeshTopology
 import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.*
 
@@ -35,7 +36,38 @@ internal fun WorkspaceQueries.inspect(a: JsonObject): JsonObject {
                 if (channel.axes.isNotEmpty()) putJsonObject("axes") { channel.axes.forEach { axis -> put(axis.parameterId, JsonArray(axis.keys.map(::JsonPrimitive))) } }
             }) } }
             if (ref.kind == "mesh") {
-                val paths = queries.currentPuppet()?.deformPaths?.filter { it.drawableId.raw == ref.id }.orEmpty()
+                val puppet = queries.currentPuppet()
+                val drawable = puppet?.drawables?.firstOrNull { it.id.raw == ref.id }
+                drawable?.mesh?.let { mesh ->
+                    val outlineEdges = MeshTopology.edgeUses(mesh.indices).count { it.value.size == 1 }
+                    val p = mesh.positions
+                    val bounds = if (p.size >= 2) {
+                        var minX = Float.POSITIVE_INFINITY
+                        var minY = Float.POSITIVE_INFINITY
+                        var maxX = Float.NEGATIVE_INFINITY
+                        var maxY = Float.NEGATIVE_INFINITY
+                        for (i in p.indices step 2) {
+                            val x = p[i]; val y = p[i + 1]
+                            if (x < minX) minX = x; if (x > maxX) maxX = x
+                            if (y < minY) minY = y; if (y > maxY) maxY = y
+                        }
+                        listOf(minX, minY, maxX, maxY)
+                    } else {
+                        listOf(0f, 0f, 0f, 0f)
+                    }
+                    val model = queries.hitAreaModel()
+                    val layerId = model?.rig?.layerIdByDrawableId?.get(ref.id)
+                    val sourceLayer = layerId?.let { id -> model.analysis.layers.firstOrNull { it.source.id.raw == id }?.source }
+                    val texelDensity = sourceLayer?.let { WorkspaceViewRenderer.texelsPerUnit(it) }?.takeIf { it.isFinite() }
+                    putJsonObject("mesh_stats") {
+                        put("vertices", mesh.vertexCount)
+                        put("triangles", mesh.triangleCount)
+                        put("outline_edges", outlineEdges)
+                        putJsonArray("bounds") { bounds.forEach { add(JsonPrimitive(it)) } }
+                        texelDensity?.let { put("texel_density", it) }
+                    }
+                }
+                val paths = puppet?.deformPaths?.filter { it.drawableId.raw == ref.id }.orEmpty()
                 if (paths.isNotEmpty()) {
                     putJsonArray("paths") {
                         paths.forEach { p ->
@@ -135,19 +167,59 @@ internal fun WorkspaceQueries.inspect(a: JsonObject): JsonObject {
             }
             "logic_graph" -> put("logic_graph", WorkspaceRuntimeExtensionEdits.logicGraphJson(queries.runtimeExtensions().logicGraph))
             else -> {
+                val parentFilter = a["parent"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                val roleFilter = a["role"]?.jsonPrimitive?.contentOrNull?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+                val normalizedParent = parentFilter?.substringAfter(':')
+                val parentIsRoot = parentFilter.equals("root", ignoreCase = true) || parentFilter.equals("none", ignoreCase = true)
                 val items = when (scope) {
-                    "objects" -> queries.listRigObjectSummaries().map { row -> JsonObject(row - "id" - "kind" + ("target" to JsonPrimitive("${row.getValue("kind").jsonPrimitive.content}:${row.getValue("id").jsonPrimitive.content}"))) }
-                    "layers" -> snapshot.layers.filterNot { it.deleted }.map { layer -> buildJsonObject {
-                        put("id", layer.id); put("name", layer.sourceName); put("visible", layer.visible)
-                        put("role", layer.semanticTag); put("side", layer.side)
-                        put("type", layer.classificationType); put("parameter", layer.parameterBinding)
-                        put("switch_id", layer.switchId)
-                        putJsonArray("tags") { layer.tags.forEach { add(JsonPrimitive(it)) } }
-                        if (layer.pending) put("pending", true)
-                        layer.materialId?.let { put("material_id", it) }
-                        put("mesh", queries.layerMeshSettings(layer.id))
-                        putJsonArray("bounds") { listOf(layer.opaqueBounds.left, layer.opaqueBounds.top, layer.opaqueBounds.right, layer.opaqueBounds.bottom).forEach { add(JsonPrimitive(it)) } }
-                    } }
+                    "objects" -> {
+                        val layerRoles = snapshot.layers.filterNot { it.deleted }.associate { it.id to it.semanticTag.lowercase() }
+                        queries.listRigObjectSummaries().map { row ->
+                            JsonObject(row - "id" - "kind" + ("target" to JsonPrimitive("${row.getValue("kind").jsonPrimitive.content}:${row.getValue("id").jsonPrimitive.content}")))
+                        }.filter { row ->
+                            val parentId = row["parentId"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.contentOrNull
+                            val layerId = row["layerId"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.contentOrNull
+                            val matchesParent = when {
+                                parentFilter == null -> true
+                                parentIsRoot -> parentId == null
+                                else -> parentId == parentFilter || parentId == normalizedParent
+                            }
+                            val matchesRole = roleFilter == null || (layerId != null && layerRoles[layerId] == roleFilter)
+                            matchesParent && matchesRole
+                        }
+                    }
+                    "layers" -> {
+                        val model = queries.hitAreaModel()
+                        val deformerParentByLayer = model?.rig?.puppet?.drawables.orEmpty().mapNotNull { drawable ->
+                            val layerId = model?.rig?.ownLayerIdByDrawableId?.get(drawable.id.raw)
+                                ?: model?.rig?.layerIdByDrawableId?.get(drawable.id.raw)
+                                ?: return@mapNotNull null
+                            layerId to drawable.parentDeformerId?.raw
+                        }.toMap()
+                        snapshot.layers.filterNot { it.deleted }.filter { layer ->
+                            val matchesRole = roleFilter == null || layer.semanticTag.lowercase() == roleFilter
+                            val deformerParent = deformerParentByLayer[layer.id]
+                            val matchesParent = when {
+                                parentFilter == null -> true
+                                parentIsRoot -> layer.groupPath.isBlank() && deformerParent == null
+                                else -> layer.groupPath.equals(parentFilter, ignoreCase = true) ||
+                                    layer.groupPath.split('/').any { it.equals(parentFilter, ignoreCase = true) } ||
+                                    deformerParent == parentFilter ||
+                                    deformerParent == normalizedParent
+                            }
+                            matchesRole && matchesParent
+                        }.map { layer -> buildJsonObject {
+                            put("id", layer.id); put("name", layer.sourceName); put("visible", layer.visible)
+                            put("role", layer.semanticTag); put("side", layer.side)
+                            put("type", layer.classificationType); put("parameter", layer.parameterBinding)
+                            put("switch_id", layer.switchId)
+                            putJsonArray("tags") { layer.tags.forEach { add(JsonPrimitive(it)) } }
+                            if (layer.pending) put("pending", true)
+                            layer.materialId?.let { put("material_id", it) }
+                            put("mesh", queries.layerMeshSettings(layer.id))
+                            putJsonArray("bounds") { listOf(layer.opaqueBounds.left, layer.opaqueBounds.top, layer.opaqueBounds.right, layer.opaqueBounds.bottom).forEach { add(JsonPrimitive(it)) } }
+                        } }
+                    }
                     "parameters" -> snapshot.parameters.map { p -> buildJsonObject { put("id", p.id); put("name", p.name); put("min", p.min); put("max", p.max); put("default", p.default); put("repeat", p.repeat) } }
                     "paths" -> queries.currentPuppet()?.deformPaths.orEmpty().map { p -> buildJsonObject {
                         put("id", p.id); put("target", "mesh:${p.drawableId.raw}"); put("level", p.editLevel)
@@ -158,6 +230,45 @@ internal fun WorkspaceQueries.inspect(a: JsonObject): JsonObject {
                         put("vertices", g.weights.size); put("weighted", g.weights.count { it > 0f })
                         put("max", g.weights.maxOrNull() ?: 0f)
                     } }
+                    "modifiers" -> if (!snapshot.loaded) emptyList() else {
+                        queries.modifierStack()["entries"]?.jsonArray.orEmpty().map { raw ->
+                            val entry = raw.jsonObject
+                            buildJsonObject {
+                                put("id", entry.getValue("id").jsonPrimitive.content)
+                                put("type", entry["type"]?.jsonPrimitive?.contentOrNull ?: "unknown")
+                                entry["name"]?.jsonPrimitive?.contentOrNull?.let { put("name", it) }
+                                put("enabled", entry["enabled"]?.jsonPrimitive?.booleanOrNull ?: true)
+                                put("applied", entry["applied"]?.jsonPrimitive?.booleanOrNull ?: false)
+                                entry["status"]?.jsonPrimitive?.contentOrNull?.let { put("status", it) }
+                                entry["group"]?.jsonPrimitive?.contentOrNull?.let { put("group", it) }
+                            }
+                        }
+                    }
+                    "motions" -> queries.motionClips().map { clip -> buildJsonObject {
+                        put("id", clip.id); put("name", clip.name)
+                        clip.builtin?.let { put("builtin", it) }
+                        put("duration", clip.duration); put("fps", clip.fps); put("loop", clip.loop)
+                        put("enabled", clip.enabled); put("curves", clip.curves.size); put("events", clip.events.size)
+                    } }
+                    "expressions" -> if (!snapshot.loaded) emptyList() else {
+                        queries.modelSidecars().expressions.map { expr -> buildJsonObject {
+                            put("id", expr.id); put("name", expr.name)
+                            put("fade_in", expr.fadeIn); put("fade_out", expr.fadeOut)
+                            put("entries", expr.entries.size)
+                        } }
+                    }
+                    "materials" -> queries.layoutState()?.let { layout ->
+                        val refs = WorkspaceMaterialQueries.references(layout)
+                        layout.layout.materials.items.map { item -> buildJsonObject {
+                            put("id", item.id); put("name", item.name)
+                            item.folderId?.let { put("folder_id", it) }
+                            put("kind", item.kind.name.lowercase())
+                            put("width", item.raster.width); put("height", item.raster.height)
+                            put("references", refs[item.id].orEmpty().size)
+                            putJsonArray("tags") { item.tags.sorted().forEach { add(JsonPrimitive(it)) } }
+                            if (item.reference) put("reference", true)
+                        } }
+                    }.orEmpty()
                     else -> error("Unknown inspect scope")
                 }.filter { a["query"]?.jsonPrimitive?.content?.let { query -> it.toString().contains(query, ignoreCase = true) } ?: true }
                 val offset = a["offset"]?.jsonPrimitive?.int ?: 0; val limit = a["limit"]?.jsonPrimitive?.int ?: 24

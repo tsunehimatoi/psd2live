@@ -214,6 +214,9 @@
   - external-application-integration different cubism=external-application-integration
   - external-application-integration-api different cubism=external-application-integration-api
   - external-application-integration-api-list different cubism=external-application-integration-api-list
+  - mcp-workflows exclusive
+  - mcp-glossary exclusive
+  - mcp-errors exclusive
   - plugins exclusive
   - asset-bridge exclusive
 + viewer

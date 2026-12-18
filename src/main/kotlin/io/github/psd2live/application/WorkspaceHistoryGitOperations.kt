@@ -666,6 +666,15 @@ internal object WorkspaceHistoryGitSchemas {
 		),
 	)
 
+	val historyStep = s.obj(
+		identity + mapOf(
+			"revision" to s.handle(),
+			"applied" to s.boolean(),
+			"previous_node_id" to s.handle(),
+			"steps_applied" to s.integer(0),
+		),
+	)
+
 	val historySquash = s.obj(
 		identity + mapOf(
 			"revision" to s.handle(),
@@ -1033,6 +1042,112 @@ internal fun registerHistoryGitOperations(
 				put("active_branch", result.activeBranch?.let(::JsonPrimitive) ?: JsonNull)
 			},
 		)
+	}
+
+	registry.register(
+		WorkspaceOperationDefinition(
+			id = "history_undo",
+			description = "Move HEAD backward by steps (default 1) along parent commits. Returns applied=false when already at the root commit.",
+			requestSchema = reqSchema(
+				mapOf(
+					"steps" to intRange(1, 100),
+				),
+			),
+			kind = WorkspaceOperationKind.DOCUMENT,
+			resultSchema = WorkspaceHistoryGitSchemas.historyStep,
+		),
+	) { request, context ->
+		val requestedSteps = request["steps"]?.jsonPrimitive?.intOrNull ?: 1
+		val history = workspace.history()
+		val byId = history.nodes.associateBy { it.id }
+		var cursor = history.headNodeId
+		var appliedSteps = 0
+		while (appliedSteps < requestedSteps) {
+			val parent = byId[cursor]?.parentId ?: break
+			cursor = parent
+			appliedSteps++
+		}
+		if (appliedSteps == 0) {
+			val snap = workspace.snapshot()
+			val headNode = byId[history.headNodeId]
+			WorkspaceOperationOutput(
+				buildJsonObject {
+					put("project_id", requireNotNull(snap.projectId))
+					put("state", snap.state)
+					put("history_node_id", history.headNodeId)
+					put("revision", headNode?.revisionId ?: snap.revisionId ?: history.headNodeId)
+					put("applied", false)
+					put("previous_node_id", history.headNodeId)
+					put("steps_applied", 0)
+				},
+			)
+		} else {
+			val checked = workspace.checkoutHistory(cursor, context.author)
+			WorkspaceOperationOutput(
+				buildJsonObject {
+					put("project_id", requireNotNull(checked.projectId))
+					put("state", requireNotNull(checked.state))
+					put("history_node_id", checked.historyNodeId)
+					put("revision", checked.revisionId)
+					put("applied", true)
+					put("previous_node_id", history.headNodeId)
+					put("steps_applied", appliedSteps)
+				},
+			)
+		}
+	}
+
+	registry.register(
+		WorkspaceOperationDefinition(
+			id = "history_redo",
+			description = "Move HEAD forward by steps (default 1) along the most recent child commit. Returns applied=false when HEAD has no child commits.",
+			requestSchema = reqSchema(
+				mapOf(
+					"steps" to intRange(1, 100),
+				),
+			),
+			kind = WorkspaceOperationKind.DOCUMENT,
+			resultSchema = WorkspaceHistoryGitSchemas.historyStep,
+		),
+	) { request, context ->
+		val requestedSteps = request["steps"]?.jsonPrimitive?.intOrNull ?: 1
+		val history = workspace.history()
+		val childrenByParent = history.nodes.groupBy { it.parentId }
+		var cursor = history.headNodeId
+		var appliedSteps = 0
+		while (appliedSteps < requestedSteps) {
+			val next = childrenByParent[cursor]?.lastOrNull()?.id ?: break
+			cursor = next
+			appliedSteps++
+		}
+		if (appliedSteps == 0) {
+			val snap = workspace.snapshot()
+			val headNode = history.nodes.firstOrNull { it.id == history.headNodeId }
+			WorkspaceOperationOutput(
+				buildJsonObject {
+					put("project_id", requireNotNull(snap.projectId))
+					put("state", snap.state)
+					put("history_node_id", history.headNodeId)
+					put("revision", headNode?.revisionId ?: snap.revisionId ?: history.headNodeId)
+					put("applied", false)
+					put("previous_node_id", history.headNodeId)
+					put("steps_applied", 0)
+				},
+			)
+		} else {
+			val checked = workspace.checkoutHistory(cursor, context.author)
+			WorkspaceOperationOutput(
+				buildJsonObject {
+					put("project_id", requireNotNull(checked.projectId))
+					put("state", requireNotNull(checked.state))
+					put("history_node_id", checked.historyNodeId)
+					put("revision", checked.revisionId)
+					put("applied", true)
+					put("previous_node_id", history.headNodeId)
+					put("steps_applied", appliedSteps)
+				},
+			)
+		}
 	}
 
 	registry.register(

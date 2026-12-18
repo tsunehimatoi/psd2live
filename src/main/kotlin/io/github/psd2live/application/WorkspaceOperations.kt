@@ -8,14 +8,15 @@ import kotlinx.coroutines.withContext
 /** Process-owned operations and jobs are shared by all desktop MCP sessions. */
 internal class WorkspaceOperations(private val workspace: WorkspaceBackend,
                                    presetLibrary: WorkspacePhysicsPresetLibrary = WorkspacePhysicsPresetLibrary.shared,
-                                   private val instanceRegistry: AppInstanceRegistry? = null) : AutoCloseable {
+                                   private val instanceRegistry: AppInstanceRegistry? = null,
+                                   val captureDirectory: java.nio.file.Path = WorkspaceViewCaptureSandbox.defaultCaptureDirectory()) : AutoCloseable {
     private val requests = WorkspaceRequestExecutor(workspace)
     val registry = WorkspaceOperationRegistry(requests)
     private val jobs = WorkspaceJobs()
 
     init {
         val commands = WorkspaceCommands(workspace)
-        registerAuthoringOperations(registry, workspace, commands, jobs)
+        registerAuthoringOperations(registry, workspace, commands, jobs, captureDirectory)
         registerCanvasWeightOperations(registry, workspace)
         registerCanvasDeformOperations(registry, workspace)
         registerDrawOrderOperations(registry, workspace)
@@ -47,7 +48,11 @@ internal class WorkspaceOperations(private val workspace: WorkspaceBackend,
         registerPhysicsPresetLibraryOperations(registry, presetLibrary)
         registerRigModuleOperations(registry, workspace)
         registerHistoryGitOperations(registry, workspace, jobs)
+        registerHelpOperations(registry)
+        registerAgentExtrasOperations(registry, workspace, jobs, captureDirectory)
+        registerProjectParityOperations(registry, workspace, jobs)
         registerInstanceAwarenessOperations()
+        registerCapabilitiesOperation()
         for ((id, commandId) in mapOf("project_import_psd" to "asset_import_psd", "project_create_artwork" to "asset_create_artwork")) {
             val command = commands.get(commandId)
             register(id, "Create a new source project from ${if (id == "project_import_psd") "an absolute PSD path" else "placed local raster layers"}. Unsaved changes are rejected unless discard_unsaved=true. Source reading, isolated rebuilding and installation run in a process-owned job; use job_wait/job_get for the committed project and state.",
@@ -121,18 +126,22 @@ internal class WorkspaceOperations(private val workspace: WorkspaceBackend,
                 }
             }
         }
-        register("workspace_list_operations", "Discover supported operations and their business kind. Filter by domain, kind or query words and page; items carry the first sentence of each description, and workspace_get_operation returns the whole description with the exact schema.",
+        register("workspace_list_operations", "Discover supported operations and their business kind. Filter by domain, kind, capability or query words and page; items carry the first sentence of each description, and workspace_get_operation returns the whole description with the exact schema.",
             schema(mapOf("domain" to string(), "kind" to buildJsonObject {
                 put("type", "string"); put("enum", JsonArray(WorkspaceOperationKind.entries.map { JsonPrimitive(it.name.lowercase()) }))
+            }, "capability" to buildJsonObject {
+                put("type", "string"); put("enum", JsonArray(OperationCapability.entries.map { JsonPrimitive(it.key) }))
             }, "query" to buildJsonObject {
                 put("type", "string"); put("minLength", 1)
                 put("description", "Words that must all occur in the operation ID or description, ignoring case.")
             }, "offset" to integer(0, Int.MAX_VALUE), "limit" to integer(1, Int.MAX_VALUE))), WorkspaceOperationKind.QUERY) { request ->
             val domain = request["domain"]?.jsonPrimitive?.content
             val kind = request["kind"]?.jsonPrimitive?.content
+            val capability = request["capability"]?.jsonPrimitive?.content
             val words = request["query"]?.jsonPrimitive?.content?.lowercase()?.split(Regex("[\\s_]+"))?.filter(String::isNotEmpty).orEmpty()
             val matching = registry.definitions().filter { (domain == null || it.id.startsWith("${domain}_")) &&
                 (kind == null || it.kind.name.lowercase() == kind) &&
+                (capability == null || it.capability.key == capability) &&
                 words.all { word -> word in it.id.replace('_', ' ') || word in it.description.lowercase() } }
             val offset = request["offset"]?.jsonPrimitive?.int ?: 0
             val limit = request["limit"]?.jsonPrimitive?.int ?: 24
@@ -147,7 +156,7 @@ internal class WorkspaceOperations(private val workspace: WorkspaceBackend,
                 }))
                 put("total", matching.size)
                 if (offset.toLong() + limit < matching.size) put("next", offset + limit)
-                if (domain == null && kind == null && words.isEmpty() && offset == 0) {
+                if (domain == null && kind == null && capability == null && words.isEmpty() && offset == 0) {
                     put("domains", buildJsonObject { domains.forEach { (k, v) -> put(k, v) } })
                 }
             })
@@ -214,7 +223,23 @@ internal class WorkspaceOperations(private val workspace: WorkspaceBackend,
             schema(mapOf("id" to string(), "timeout_ms" to buildJsonObject {
                 put("type", "integer"); put("minimum", 0); put("maximum", 30000)
             }), listOf("id")), WorkspaceOperationKind.QUERY) { request ->
-            output(jobs.wait(request.text("id"), request["timeout_ms"]?.jsonPrimitive?.long ?: 30000))
+            val progressSink = currentCoroutineContext()[WorkspaceProgressSink]
+            output(
+                jobs.wait(
+                    id = request.text("id"),
+                    timeoutMillis = request["timeout_ms"]?.jsonPrimitive?.long ?: 30000,
+                    onProgress = progressSink?.let { sink ->
+                        { snap ->
+                            sink.onProgress(
+                                snap.progress,
+                                snap.message,
+                                snap.currentStep?.index,
+                                snap.currentStep?.total,
+                            )
+                        }
+                    },
+                ),
+            )
         }
         register("job_cancel", "Request cancellation of a running job. A completed commit stays completed; inspect the returned terminal status before retrying.",
             schema(mapOf("id" to string()), listOf("id")), WorkspaceOperationKind.SESSION, workspaceBound = false) { request ->
@@ -304,6 +329,66 @@ internal class WorkspaceOperations(private val workspace: WorkspaceBackend,
         }
     }
 
+    private fun registerCapabilitiesOperation() {
+        val s = WorkspaceResultSchema
+        val resultSchema = s.obj(
+            linkedMapOf(
+                "mcp_api_version" to s.handle(),
+                "app_version" to s.handle(),
+                "p2lrt_abi_version" to s.handle(),
+                "shape" to s.choices("minimal", "grouped", "flat"),
+                "scope" to s.choices("cubism", "p2lrt", "all"),
+                "scopes" to s.array(s.choices(*OperationCapability.entries.map { it.key }.toTypedArray())),
+                "strict_scope" to s.boolean(),
+                "cubism_core_available" to s.boolean(),
+                "export_targets" to s.array(s.handle()),
+                "capture_directory" to s.handle(),
+                "operation_counts" to s.dictionary(s.integer(0)),
+            ),
+        )
+        registry.register(
+            WorkspaceOperationDefinition(
+                id = "workspace_capabilities",
+                description = "Inspect server/session capabilities: MCP API version, p2lrt ABI version, active tool shape and capability scope, strict_scope guard, Cubism Core availability, export targets, capture sandbox directory, and operation counts per capability.",
+                requestSchema = schema(emptyMap()),
+                kind = WorkspaceOperationKind.QUERY,
+                workspaceBound = false,
+                resultSchema = resultSchema,
+                capability = OperationCapability.CORE,
+            ),
+        ) { _, _ ->
+            val session = currentCoroutineContext()[WorkspaceSessionView] ?: WorkspaceSessionView(captureDirectory = captureDirectory)
+            val effectiveCaptureDir = (session.captureDirectory ?: captureDirectory).toAbsolutePath().normalize()
+            val exportTargets = io.github.psd2live.core.ExportService.registry(io.github.psd2live.document.PipelineConfig()).targets
+                .filterNot { it.id in io.github.psd2live.core.ExportService.experimental }
+                .map { it.id }
+            val counts = OperationCapability.entries.associateWith { cap ->
+                registry.definitions().count { it.capability == cap }
+            }
+            val cubismCoreAvailable = runCatching { io.github.psd2live.core.P2lrtPreviewSession.cubismHostAvailable }.getOrDefault(false)
+            WorkspaceOperationOutput(
+                buildJsonObject {
+                    put("mcp_api_version", MCP_API_VERSION)
+                    put("app_version", io.github.psd2live.AppVersion.value)
+                    put("p2lrt_abi_version", P2LRT_ABI_VERSION)
+                    put("shape", session.shape)
+                    put("scope", session.scope)
+                    put("scopes", JsonArray(session.capabilities.map { JsonPrimitive(it.key) }))
+                    put("strict_scope", session.strictScope)
+                    put("cubism_core_available", cubismCoreAvailable)
+                    put("export_targets", JsonArray(exportTargets.map(::JsonPrimitive)))
+                    put("capture_directory", effectiveCaptureDir.toString())
+                    put("operation_counts", buildJsonObject { counts.forEach { (cap, count) -> put(cap.key, count) } })
+                },
+            )
+        }
+    }
+
+    companion object {
+        const val MCP_API_VERSION = "2.0"
+        const val P2LRT_ABI_VERSION = "1.6"
+    }
+
     private fun register(id: String, description: String, schema: JsonObject, kind: WorkspaceOperationKind,
                          jobBacked: Boolean = false, workspaceBound: Boolean = kind != WorkspaceOperationKind.QUERY, execute: suspend (JsonObject) -> WorkspaceOperationOutput) {
         registry.register(WorkspaceOperationDefinition(id, description, schema, kind, jobBacked = jobBacked, workspaceBound = workspaceBound,
@@ -338,6 +423,18 @@ internal fun WorkspaceJobSnapshot.toJson(includeResult: Boolean = true): JsonObj
     put("input_state", inputState); put("status", status.name.lowercase()); put("terminal", status.terminal)
     put("progress", progress); put("message", message)
     put("created_at", createdAt.toString()); put("updated_at", updatedAt.toString())
+    val endTime = if (status.terminal) updatedAt else maxOf(updatedAt, java.time.Instant.now())
+    put("elapsed_ms", java.time.Duration.between(createdAt, endTime).toMillis().coerceAtLeast(0L))
+    if (!status.terminal) {
+        currentStep?.let { step ->
+            putJsonObject("current_step") {
+                put("index", step.index)
+                put("total", step.total)
+                put("operation", step.operation)
+                put("stage", step.stage)
+            }
+        }
+    }
     if (includeResult) result?.let { put("result", it.data) }
     error?.let { put("error", it.toJson()) }
 }

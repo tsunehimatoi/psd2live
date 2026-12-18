@@ -632,7 +632,7 @@ object WorkspaceViewRenderer {
 		return image to png
 	}
 
-	private fun encodePng(image: BufferedImage): ByteArray = ByteArrayOutputStream().use { bytes ->
+	fun encodePng(image: BufferedImage): ByteArray = ByteArrayOutputStream().use { bytes ->
 		check(ImageIO.write(image, "png", bytes)) { "PNG writer is unavailable" }
 		bytes.toByteArray()
 	}
@@ -775,10 +775,332 @@ object WorkspaceViewRenderer {
 
 	private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
+	/** Pure-CPU offscreen render of one motion frame at [parameters] without requiring native Cubism Core. */
+	fun renderMotionFrame(
+		model: RigPreviewModel,
+		parameters: Map<String, Float>,
+		includeLayerIds: Set<String>,
+		frame: WorkspaceViewFrame,
+		background: WorkspaceViewBackground,
+		targetLongEdge: Int,
+		hiddenReferenceLayerIds: Set<String> = emptySet(),
+	): BufferedImage {
+		require(targetLongEdge in 64..2048) { "target_long_edge must be between 64 and 2048" }
+		val effectiveIncluded = includeLayerIds - hiddenReferenceLayerIds
+		val typedParameters = parameters.mapKeys { ParameterId(it.key) }
+		val geometry = RigCanvasSupport.evaluateExact(model, typedParameters)
+		val drawableBounds = RigCanvasSupport.boundsByDrawable(geometry)
+		val boundsByLayer = boundsByLayer(model, drawableBounds)
+		val resolvedFrame = resolveFrame(frame, boundsByLayer)
+		val canvasWidth = model.analysis.source.widthPx.coerceAtLeast(1).toFloat()
+		val canvasHeight = model.analysis.source.heightPx.coerceAtLeast(1).toFloat()
+		val target = targetRaster(resolvedFrame.viewRect, targetLongEdge, canvasWidth, canvasHeight)
+		val image = when (background) {
+			WorkspaceViewBackground.TRANSPARENT -> BufferedImage(target.width, target.height, BufferedImage.TYPE_INT_ARGB)
+			WorkspaceViewBackground.CHECKERBOARD -> checkerboard(target.width, target.height)
+		}
+		paintReferenceLayers(image, model, geometry, target.viewport, effectiveIncluded)
+		val graphics = image.createGraphics()
+		try {
+			graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+			RigCanvasSupport.paintTexturedRig(graphics, model, geometry, target.viewport, visibleLayerIds = effectiveIncluded)
+		} finally {
+			graphics.dispose()
+		}
+		return image
+	}
+
+	/** Compose a timestamp-labelled contact sheet PNG from rendered motion frames. */
+	fun composeMotionContactSheet(frames: List<Pair<Double, BufferedImage>>): BufferedImage {
+		require(frames.isNotEmpty()) { "At least one motion frame is required" }
+		val rawTileW = frames.first().second.width.coerceAtLeast(1)
+		val rawTileH = frames.first().second.height.coerceAtLeast(1)
+		val cols = kotlin.math.ceil(sqrt(frames.size.toDouble())).toInt().coerceIn(1, 8)
+		val rows = (frames.size + cols - 1) / cols
+		val pad = 4
+		val maxSheetSide = 8192
+		val maxSheetPixels = 32_000_000L
+		var scale = 1.0
+		val rawOutW = cols * rawTileW + (cols + 1) * pad
+		val rawOutH = rows * rawTileH + (rows + 1) * pad
+		if (rawOutW > maxSheetSide) scale = minOf(scale, maxSheetSide.toDouble() / rawOutW)
+		if (rawOutH > maxSheetSide) scale = minOf(scale, maxSheetSide.toDouble() / rawOutH)
+		val rawPixels = rawOutW.toLong() * rawOutH.toLong()
+		if (rawPixels > maxSheetPixels) scale = minOf(scale, sqrt(maxSheetPixels.toDouble() / rawPixels.toDouble()))
+		val tileW = (rawTileW * scale).roundToInt().coerceAtLeast(16)
+		val tileH = (rawTileH * scale).roundToInt().coerceAtLeast(16)
+		val outW = cols * tileW + (cols + 1) * pad
+		val outH = rows * tileH + (rows + 1) * pad
+		val sheet = BufferedImage(outW, outH, BufferedImage.TYPE_INT_ARGB)
+		val g = sheet.createGraphics()
+		try {
+			g.color = Color(0x1E, 0x20, 0x24, 0xFF)
+			g.fillRect(0, 0, outW, outH)
+			g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+			g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+			g.font = java.awt.Font(java.awt.Font.SANS_SERIF, java.awt.Font.BOLD, 11)
+			frames.forEachIndexed { idx, (time, img) ->
+				val col = idx % cols
+				val row = idx / cols
+				val x = pad + col * (tileW + pad)
+				val y = pad + row * (tileH + pad)
+				g.drawImage(img, x, y, tileW, tileH, null)
+				val text = "#$idx %.2fs".format(java.util.Locale.ROOT, time)
+				label(g, text, x + 4, y + g.fontMetrics.ascent + 3, Color.WHITE)
+			}
+		} finally {
+			g.dispose()
+		}
+		return sheet
+	}
+
+	/** Pure-JVM animated GIF encoder using standard javax.imageio GIF writer. */
+	fun encodeAnimatedGif(frames: List<BufferedImage>, delayMs: Int, loop: Boolean = true): ByteArray {
+		require(frames.isNotEmpty()) { "At least one frame is required for GIF" }
+		val writers = ImageIO.getImageWritersByFormatName("gif")
+		check(writers.hasNext()) { "No GIF ImageWriter available in this JVM" }
+		val writer = writers.next()
+		val out = ByteArrayOutputStream()
+		val delayCentiseconds = (delayMs / 10).coerceAtLeast(1)
+		try {
+			ImageIO.createImageOutputStream(out).use { ios ->
+				writer.output = ios
+				val param = writer.defaultWriteParam
+				val imageType = javax.imageio.ImageTypeSpecifier.createFromBufferedImageType(BufferedImage.TYPE_INT_ARGB)
+				val streamMeta = writer.getDefaultStreamMetadata(param)
+				writer.prepareWriteSequence(streamMeta)
+				for ((idx, frame) in frames.withIndex()) {
+					val meta = writer.getDefaultImageMetadata(imageType, param)
+					val formatName = meta.nativeMetadataFormatName
+					val root = meta.getAsTree(formatName) as javax.imageio.metadata.IIOMetadataNode
+					fun child(name: String): javax.imageio.metadata.IIOMetadataNode {
+						for (i in 0 until root.length) {
+							if (root.item(i).nodeName.equals(name, ignoreCase = true)) {
+								return root.item(i) as javax.imageio.metadata.IIOMetadataNode
+							}
+						}
+						return javax.imageio.metadata.IIOMetadataNode(name).also { root.appendChild(it) }
+					}
+					val gce = child("GraphicControlExtension")
+					gce.setAttribute("disposalMethod", "restoreToBackgroundColor")
+					gce.setAttribute("userInputFlag", "FALSE")
+					gce.setAttribute("transparentColorFlag", "FALSE")
+					gce.setAttribute("delayTime", delayCentiseconds.toString())
+					gce.setAttribute("transparentColorIndex", "0")
+					if (idx == 0 && loop) {
+						val appExtensions = child("ApplicationExtensions")
+						val appNode = javax.imageio.metadata.IIOMetadataNode("ApplicationExtension")
+						appNode.setAttribute("applicationID", "NETSCAPE")
+						appNode.setAttribute("authenticationCode", "2.0")
+						appNode.userObject = byteArrayOf(0x1, 0x0, 0x0)
+						appExtensions.appendChild(appNode)
+					}
+					meta.setFromTree(formatName, root)
+					writer.writeToSequence(javax.imageio.IIOImage(frame, null, meta), param)
+				}
+				writer.endWriteSequence()
+			}
+		} finally {
+			writer.dispose()
+		}
+		return out.toByteArray()
+	}
+
+	/** Pure-JVM APNG encoder assembling standard PNG frames with acTL, fcTL and fdAT chunks. */
+	fun encodeApng(frames: List<BufferedImage>, delayMs: Int, loop: Boolean = true): ByteArray {
+		require(frames.isNotEmpty()) { "At least one frame is required for APNG" }
+		val width = frames.first().width
+		val height = frames.first().height
+		require(frames.all { it.width == width && it.height == height }) { "All APNG frames must share identical dimensions" }
+		val delayNum = delayMs.coerceIn(1, 65535)
+		val delayDen = 1000
+		val out = ByteArrayOutputStream()
+		val pngSig = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+		out.write(pngSig)
+
+		fun writeIntBE(buf: ByteArrayOutputStream, v: Int) {
+			buf.write((v ushr 24) and 0xFF)
+			buf.write((v ushr 16) and 0xFF)
+			buf.write((v ushr 8) and 0xFF)
+			buf.write(v and 0xFF)
+		}
+		fun writeShortBE(buf: ByteArrayOutputStream, v: Int) {
+			buf.write((v ushr 8) and 0xFF)
+			buf.write(v and 0xFF)
+		}
+		fun writeChunk(type: String, data: ByteArray) {
+			val typeBytes = type.toByteArray(Charsets.US_ASCII)
+			writeIntBE(out, data.size)
+			out.write(typeBytes)
+			out.write(data)
+			val crc = java.util.zip.CRC32()
+			crc.update(typeBytes)
+			crc.update(data)
+			writeIntBE(out, crc.value.toInt())
+		}
+		fun extractChunks(png: ByteArray): List<Pair<String, ByteArray>> {
+			val chunks = mutableListOf<Pair<String, ByteArray>>()
+			var pos = 8
+			while (pos + 12 <= png.size) {
+				val len = ((png[pos].toInt() and 0xFF) shl 24) or
+					((png[pos + 1].toInt() and 0xFF) shl 16) or
+					((png[pos + 2].toInt() and 0xFF) shl 8) or
+					(png[pos + 3].toInt() and 0xFF)
+				val type = String(png, pos + 4, 4, Charsets.US_ASCII)
+				val data = png.copyOfRange(pos + 8, pos + 8 + len)
+				chunks += type to data
+				pos += 12 + len
+			}
+			return chunks
+		}
+		fun fctl(seq: Int): ByteArray = ByteArrayOutputStream().apply {
+			writeIntBE(this, seq)
+			writeIntBE(this, width)
+			writeIntBE(this, height)
+			writeIntBE(this, 0) // x_offset
+			writeIntBE(this, 0) // y_offset
+			writeShortBE(this, delayNum)
+			writeShortBE(this, delayDen)
+			write(1) // dispose_op = APNG_DISPOSE_OP_BACKGROUND
+			write(0) // blend_op = APNG_BLEND_OP_SOURCE
+		}.toByteArray()
+
+		val firstChunks = extractChunks(encodePng(frames.first()))
+		val ihdr = firstChunks.first { it.first == "IHDR" }.second
+		writeChunk("IHDR", ihdr)
+		val actl = ByteArrayOutputStream().apply {
+			writeIntBE(this, frames.size)
+			writeIntBE(this, if (loop) 0 else 1)
+		}.toByteArray()
+		writeChunk("acTL", actl)
+
+		var seq = 0
+		writeChunk("fcTL", fctl(seq++))
+		firstChunks.filter { it.first == "IDAT" }.forEach { writeChunk("IDAT", it.second) }
+
+		for (i in 1 until frames.size) {
+			val chunks = extractChunks(encodePng(frames[i]))
+			writeChunk("fcTL", fctl(seq++))
+			chunks.filter { it.first == "IDAT" }.forEach { (_, idat) ->
+				val fdat = ByteArrayOutputStream(idat.size + 4).apply {
+					writeIntBE(this, seq++)
+					write(idat)
+				}.toByteArray()
+				writeChunk("fdAT", fdat)
+			}
+		}
+		writeChunk("IEND", ByteArray(0))
+		return out.toByteArray()
+	}
+
 	private val ANNOTATION_COLORS = listOf(
 		Color(0x00, 0xD8, 0xFF),
 		Color(0xFF, 0xC1, 0x07),
 		Color(0xFF, 0x5C, 0x93),
 		Color(0x7C, 0xFF, 0x6B),
 	)
+}
+
+/** Sandboxed PNG writer for `view_*` operations when `output_mode` is `file` or `both`. */
+object WorkspaceViewCaptureSandbox {
+	private val DRIVE_PREFIX = Regex("^[A-Za-z]:")
+
+	fun defaultCaptureDirectory(): java.nio.file.Path =
+		java.nio.file.Path.of(System.getProperty("user.home"), ".psd2live", "captures")
+
+	fun writeCaptures(
+		sandboxDir: java.nio.file.Path,
+		operationId: String,
+		images: List<ByteArray>,
+		requestedRelativePath: String? = null,
+	): List<java.nio.file.Path> = writeFiles(sandboxDir, operationId, images, "png", requestedRelativePath)
+
+	fun writeFiles(
+		sandboxDir: java.nio.file.Path,
+		operationId: String,
+		payloads: List<ByteArray>,
+		extension: String,
+		requestedRelativePath: String? = null,
+	): List<java.nio.file.Path> {
+		if (payloads.isEmpty()) return emptyList()
+		val ext = extension.trim().lowercase().removePrefix(".")
+		require(ext.matches(Regex("[a-z0-9]{1,8}"))) { "Invalid file extension: $extension" }
+		val root = sandboxDir.toAbsolutePath().normalize()
+		java.nio.file.Files.createDirectories(root)
+		val realRoot = root.toRealPath()
+		return payloads.mapIndexed { index, bytes ->
+			val target = resolveSafePath(root, realRoot, operationId, bytes, requestedRelativePath, index, payloads.size, ext)
+			java.nio.file.Files.write(target, bytes)
+			target.toAbsolutePath().normalize()
+		}
+	}
+
+	internal fun resolveSafePath(
+		sandboxRoot: java.nio.file.Path,
+		realRoot: java.nio.file.Path,
+		operationId: String,
+		png: ByteArray,
+		requestedRelativePath: String?,
+		index: Int,
+		total: Int,
+		extension: String = "png",
+	): java.nio.file.Path {
+		val ext = extension.lowercase().removePrefix(".")
+		val relative = if (requestedRelativePath == null) {
+			val sha = MessageDigest.getInstance("SHA-256").digest(png).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+			val suffix = if (total > 1) "_$index" else ""
+			"${operationId}_${sha.take(12)}$suffix.$ext"
+		} else {
+			validateRelativePath(requestedRelativePath)
+			val trimmed = requestedRelativePath.trim()
+			val withExt = if (trimmed.endsWith(".$ext", ignoreCase = true)) trimmed else "$trimmed.$ext"
+			if (total <= 1) withExt else withExt.dropLast(ext.length + 1) + "_$index.$ext"
+		}
+		val candidate = sandboxRoot.resolve(relative).normalize()
+		require(candidate.startsWith(sandboxRoot) && candidate != sandboxRoot) {
+			"output_path must resolve inside the capture sandbox directory: $requestedRelativePath"
+		}
+		val parent = candidate.parent ?: sandboxRoot
+		var ancestor: java.nio.file.Path? = parent
+		while (ancestor != null && ancestor != sandboxRoot) {
+			require(!java.nio.file.Files.isSymbolicLink(ancestor)) {
+				"output_path escapes the capture sandbox directory via symlink: $requestedRelativePath"
+			}
+			if (java.nio.file.Files.exists(ancestor, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+				require(ancestor.toRealPath().startsWith(realRoot)) {
+					"output_path escapes the capture sandbox directory via symlink: $requestedRelativePath"
+				}
+				break
+			}
+			ancestor = ancestor.parent
+		}
+		java.nio.file.Files.createDirectories(parent)
+		val realParent = parent.toRealPath()
+		require(realParent.startsWith(realRoot)) {
+			"output_path escapes the capture sandbox directory via symlink: $requestedRelativePath"
+		}
+		require(!java.nio.file.Files.isSymbolicLink(candidate)) {
+			"output_path cannot target a symlink inside the capture sandbox directory: $requestedRelativePath"
+		}
+		if (java.nio.file.Files.exists(candidate, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+			require(candidate.toRealPath().startsWith(realRoot)) {
+				"output_path cannot target a path outside the capture sandbox directory: $requestedRelativePath"
+			}
+		}
+		return candidate
+	}
+
+	private fun validateRelativePath(raw: String) {
+		val trimmed = raw.trim()
+		require(trimmed.isNotEmpty()) { "output_path must not be blank" }
+		require('\u0000' !in trimmed) { "output_path contains illegal NUL character" }
+		require(!trimmed.startsWith("/") && !trimmed.startsWith("\\") && !DRIVE_PREFIX.containsMatchIn(trimmed)) {
+			"output_path must be a relative path inside the capture sandbox directory: $raw"
+		}
+		val parsed = runCatching { java.nio.file.Path.of(trimmed) }
+			.getOrElse { throw IllegalArgumentException("Invalid output_path: $raw", it) }
+		require(!parsed.isAbsolute) {
+			"output_path must be a relative path inside the capture sandbox directory: $raw"
+		}
+	}
 }

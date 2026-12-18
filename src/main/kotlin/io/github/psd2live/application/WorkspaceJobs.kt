@@ -23,6 +23,13 @@ internal data class WorkspaceOperationOutput(
     val images: List<ByteArray> = emptyList(),
 )
 
+internal data class WorkspaceJobStep(
+    val index: Int,
+    val total: Int,
+    val operation: String,
+    val stage: String,
+)
+
 internal data class WorkspaceJobSnapshot(
     val id: String,
     val operation: String,
@@ -35,6 +42,7 @@ internal data class WorkspaceJobSnapshot(
     val updatedAt: Instant,
     val result: WorkspaceOperationOutput? = null,
     val error: WorkspaceFailure? = null,
+    val currentStep: WorkspaceJobStep? = null,
 )
 
 /** A durable commit may finish just before a cancellable dispatcher handoff. */
@@ -57,11 +65,12 @@ internal fun io.github.psd2live.project.WorkspaceMutationResult.lifecycleResult(
     put("applied", applied)
 }
 
-internal class WorkspaceJobContext internal constructor(private val update: (Float, String) -> Unit) : AbstractCoroutineContextElement(Key) {
+internal class WorkspaceJobContext internal constructor(private val update: (Float, String, WorkspaceJobStep?) -> Unit) : AbstractCoroutineContextElement(Key) {
+    internal constructor(update: (Float, String) -> Unit) : this({ fraction, message, _ -> update(fraction, message) })
     companion object Key : CoroutineContext.Key<WorkspaceJobContext>
-    fun progress(fraction: Float, message: String) {
+    fun progress(fraction: Float, message: String, step: WorkspaceJobStep? = null) {
         require(fraction.isFinite() && fraction in 0f..1f) { "Job progress must be within 0..1" }
-        update(fraction, message)
+        update(fraction, message, step)
     }
 
     suspend fun checkpoint() = currentCoroutineContext().ensureActive()
@@ -100,26 +109,32 @@ internal class WorkspaceJobs(
             try {
                 ensureActive()
                 change(state) { it.copy(status = WorkspaceJobStatus.RUNNING, message = "Running") }
-                val context = WorkspaceJobContext { progress, message ->
+                val context = WorkspaceJobContext { progress, message, step ->
                     // Stages of a batch may each report from zero; the published fraction never moves back.
-                    change(state) { it.copy(progress = maxOf(progress, it.progress), message = message) }
+                    change(state) {
+                        it.copy(
+                            progress = maxOf(progress, it.progress),
+                            message = message,
+                            currentStep = step ?: it.currentStep,
+                        )
+                    }
                 }
                 val result = withContext(context) { context.action() }
                 validate(result)
                 // The action owns its commit boundary. Cancellation after a committed result is too
                 // late; do not label a successfully committed workspace operation as rolled back.
-                change(state) { it.copy(status = WorkspaceJobStatus.COMPLETED, progress = 1f, message = "Completed", result = result) }
+                change(state) { it.copy(status = WorkspaceJobStatus.COMPLETED, progress = 1f, message = "Completed", result = result, currentStep = null) }
             } catch (cancelled: CancellationException) {
                 val committed = completion.result
                 change(state) { if (committed != null) it.copy(status = WorkspaceJobStatus.COMPLETED, progress = 1f,
-                    message = "Completed", result = committed) else it.copy(status = WorkspaceJobStatus.CANCELLED, message = "Cancelled") }
+                    message = "Completed", result = committed, currentStep = null) else it.copy(status = WorkspaceJobStatus.CANCELLED, message = "Cancelled", currentStep = null) }
                 throw cancelled
             } catch (failure: Throwable) {
                 // An Error (out of memory, stack overflow) still ends the job; otherwise waiters never see a terminal state.
                 val committed = completion.result
                 change(state) { if (committed != null) it.copy(status = WorkspaceJobStatus.COMPLETED, progress = 1f,
-                    message = "Completed", result = committed) else it.copy(status = WorkspaceJobStatus.FAILED,
-                    message = "Failed", error = WorkspaceFailure.from(failure)) }
+                    message = "Completed", result = committed, currentStep = null) else it.copy(status = WorkspaceJobStatus.FAILED,
+                    message = "Failed", error = WorkspaceFailure.from(failure), currentStep = null) }
             }
         }
         // A lazily scheduled job may be cancelled before its body starts, so its catch is insufficient.
@@ -147,11 +162,36 @@ internal class WorkspaceJobs(
         entries.values.map { it.state.value }.filter { projectId == null || it.projectId == projectId }
     }
 
-    suspend fun wait(id: String, timeoutMillis: Long = 30_000): WorkspaceJobSnapshot {
+    suspend fun wait(
+        id: String,
+        timeoutMillis: Long = 30_000,
+        onProgress: (suspend (WorkspaceJobSnapshot) -> Unit)? = null,
+    ): WorkspaceJobSnapshot {
         require(timeoutMillis in 0..30_000) { "Wait timeout must be within 0..30000 ms" }
         val state = synchronized(lock) { requireEntry(id).state }
-        if (timeoutMillis == 0L || state.value.status.terminal) return state.value
-        return withTimeoutOrNull(timeoutMillis) { state.first { it.status.terminal } } ?: state.value
+        if (timeoutMillis == 0L || state.value.status.terminal) {
+            val snap = state.value
+            if (onProgress != null && snap.status.terminal) runCatching { onProgress(snap) }
+            return snap
+        }
+        return withTimeoutOrNull(timeoutMillis) {
+            if (onProgress == null) {
+                state.first { it.status.terminal }
+            } else {
+                var lastFraction = -1f
+                var lastMessage: String? = null
+                var lastStep: WorkspaceJobStep? = null
+                state.first { snap ->
+                    if (snap.progress != lastFraction || snap.message != lastMessage || snap.currentStep != lastStep || snap.status.terminal) {
+                        lastFraction = snap.progress
+                        lastMessage = snap.message
+                        lastStep = snap.currentStep
+                        runCatching { onProgress(snap) }
+                    }
+                    snap.status.terminal
+                }
+            }
+        } ?: state.value
     }
 
     fun cancel(id: String): WorkspaceJobSnapshot = synchronized(lock) {

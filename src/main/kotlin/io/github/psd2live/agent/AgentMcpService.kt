@@ -2,6 +2,11 @@ package io.github.psd2live.agent
 
 import io.github.psd2live.application.WorkspaceBackend
 import io.github.psd2live.application.WorkspaceOperations
+import io.github.psd2live.application.helpErrorsMarkdown
+import io.github.psd2live.application.helpGlossaryMarkdown
+import io.github.psd2live.application.helpIndexMarkdown
+import io.github.psd2live.application.helpPageMarkdown
+import io.github.psd2live.application.helpWorkflowsMarkdown
 import io.github.psd2live.application.toJson
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
@@ -58,6 +63,9 @@ import java.security.SecureRandom
 import java.util.Base64
 
 private const val MCP_SESSION_ID_HEADER = "mcp-session-id"
+const val MCP_SHAPE_HEADER = "X-PSD2Live-Shape"
+const val MCP_SCOPE_HEADER = "X-PSD2Live-Scope"
+const val MCP_STRICT_SCOPE_HEADER = "X-PSD2Live-Strict-Scope"
 // A 4096 x 4096 RGBA PNG can approach 64 MiB; Base64 adds another third, plus JSON overhead.
 internal const val DEFAULT_MCP_MAX_REQUEST_BODY_BYTES = 96L * 1024 * 1024
 private const val SHUTDOWN_GRACE_MILLIS = 100L
@@ -77,6 +85,10 @@ data class AgentMcpConfig(
     /** When true and [port] > 0 is already in use, probe consecutive ports up to [maxPortProbeCount]. */
     val autoPortFallback: Boolean = true,
     val maxPortProbeCount: Int = DEFAULT_MAX_PORT_PROBE_COUNT,
+    val shape: AgentToolShape = AgentToolShape.fromProfile(profile),
+    val scope: AgentCapabilityScope = AgentCapabilityScope.ALL,
+    val strictScope: Boolean = false,
+    val captureDirectory: Path? = null,
 ) {
     init {
         require(maxRequestBodyBytes > 0) { "MCP request body limit must be positive" }
@@ -95,6 +107,9 @@ data class AgentMcpConnectionInfo(
 	val profile: AgentToolProfile = AgentToolProfile.CORE,
 	val preferredPort: Int = java.net.URI(endpoint).port,
 	val portFallback: Boolean = false,
+	val shape: AgentToolShape = AgentToolShape.fromProfile(profile),
+	val scope: AgentCapabilityScope = AgentCapabilityScope.ALL,
+	val strictScope: Boolean = false,
 ) {
 	val port: Int get() = java.net.URI(endpoint).port
 }
@@ -125,7 +140,16 @@ class AgentMcpService internal constructor(
 
 	fun start(): AgentMcpConnectionInfo {
 		check(engine == null) { "Agent MCP service is already running" }
-		val catalog = AgentToolCatalog(operations.registry, workspace, config.profile, observer)
+		val catalog = AgentToolCatalog(
+			registry = operations.registry,
+			workspace = workspace,
+			profile = config.shape.toLegacyProfile(),
+			observer = observer,
+			shape = config.shape,
+			scope = config.scope,
+			strictScope = config.strictScope,
+			captureDirectory = config.captureDirectory,
+		)
 		val candidates = candidatePorts(config.port, config.autoPortFallback, config.maxPortProbeCount)
 		var lastBindFailure: Throwable? = null
 		for (candidatePort in candidates) {
@@ -139,7 +163,16 @@ class AgentMcpService internal constructor(
 				shutdownGracePeriod = SHUTDOWN_GRACE_MILLIS
 				shutdownTimeout = SHUTDOWN_TIMEOUT_MILLIS
 			}) {
-				configureAgentMcp(workspace, config.token, config.maxRequestBodyBytes, catalog) {
+				configureAgentMcp(
+					workspace = workspace,
+					authToken = config.token,
+					maxRequestBodyBytes = config.maxRequestBodyBytes,
+					catalog = catalog,
+					operations = operations,
+					captureDirectory = config.captureDirectory,
+					onRequestStart = { inFlightRequestsRef.incrementAndGet() },
+					onRequestEnd = { inFlightRequestsRef.decrementAndGet() },
+				) {
 					lastActivityNanosRef.set(System.nanoTime())
 				}
 			}
@@ -156,9 +189,12 @@ class AgentMcpService internal constructor(
 				val info = AgentMcpConnectionInfo(
 					endpoint = "http://${config.host}:$actualPort/mcp",
 					token = config.token,
-					profile = config.profile,
+					profile = config.shape.toLegacyProfile(),
 					preferredPort = preferred,
 					portFallback = config.port > 0 && actualPort != config.port,
+					shape = config.shape,
+					scope = config.scope,
+					strictScope = config.strictScope,
 				).also { connectionInfo = it }
 				config.runtimeFile?.let { file ->
 					runCatching { writeRuntimeFile(file, currentPid, info) }.onSuccess {
@@ -228,6 +264,11 @@ internal fun writeRuntimeFile(path: Path, pid: Long, info: AgentMcpConnectionInf
 		put("pid", pid)
 		put("endpoint", info.endpoint)
 		put("profile", info.profile.key)
+		put("mcp_api_version", WorkspaceOperations.MCP_API_VERSION)
+		put("p2lrt_abi_version", WorkspaceOperations.P2LRT_ABI_VERSION)
+		put("shape", info.shape.key)
+		put("scope", info.scope.key)
+		put("strict_scope", info.strictScope)
 	}.toString()
 	val temp = if (parent != null && Files.getFileAttributeView(parent, PosixFileAttributeView::class.java) != null) {
 		Files.createTempFile(parent, ".mcp-runtime-", ".tmp",
@@ -299,11 +340,17 @@ internal fun Application.configureAgentMcp(
 	authToken: String,
 	maxRequestBodyBytes: Long,
 	catalog: AgentToolCatalog,
+	operations: WorkspaceOperations? = null,
+	captureDirectory: Path? = null,
+	onRequestStart: (() -> Unit)? = null,
+	onRequestEnd: (() -> Unit)? = null,
 	onActivity: (() -> Unit)? = null,
 ) {
 	require(AgentMcpCredentials.isValidToken(authToken)) { "Agent MCP bearer token is invalid" }
+	val transports = ConcurrentMap<String, StreamableHttpServerTransport>()
+	val sessionCatalogs = ConcurrentMap<String, AgentToolCatalog>()
 	install(ContentNegotiation) { json(McpJson) }
-    installExactToolPublication(catalog)
+	installExactToolPublication { sessionId -> sessionId?.let(sessionCatalogs::get) ?: catalog }
 	install(SSE)
 	install(Authentication) {
 		bearer("agent-mcp-bearer") {
@@ -313,62 +360,129 @@ internal fun Application.configureAgentMcp(
 		}
 	}
 
-	val transports = ConcurrentMap<String, StreamableHttpServerTransport>()
 	val diagnostics = AgentSessionDiagnostics(catalog.observer)
 	monitor.subscribe(ApplicationStopping) { diagnostics.serverStopping() }
 	monitor.subscribe(ApplicationStopped) {
 		diagnostics.serverStopped()
 		transports.clear()
+		sessionCatalogs.clear()
 	}
 	routing {
 		authenticate("agent-mcp-bearer") {
 			route("/mcp") {
 				sse {
+					onRequestStart?.invoke()
 					onActivity?.invoke()
-					val transport = findTransport(call.request.header(MCP_SESSION_ID_HEADER), transports)
-					if (transport == null) {
-						call.respond(HttpStatusCode.NotFound, "MCP session not found")
-						return@sse
+					try {
+						val transport = findTransport(call.request.header(MCP_SESSION_ID_HEADER), transports)
+						if (transport == null) {
+							call.respond(HttpStatusCode.NotFound, "MCP session not found")
+							return@sse
+						}
+						transport.handleRequest(this, call)
+					} finally {
+						onActivity?.invoke()
+						onRequestEnd?.invoke()
 					}
-					transport.handleRequest(this, call)
-					onActivity?.invoke()
 				}
 
 				post {
+					onRequestStart?.invoke()
 					onActivity?.invoke()
-					val sessionId = call.request.header(MCP_SESSION_ID_HEADER)
-					val transport = if (sessionId == null) {
-						createTransport(workspace, transports, maxRequestBodyBytes, catalog, diagnostics)
-					} else {
-						findTransport(sessionId, transports)
+					try {
+						val sessionId = call.request.header(MCP_SESSION_ID_HEADER)
+						val transport = if (sessionId == null) {
+							val sessionCatalog = try {
+								resolveSessionCatalog(
+									shapeRaw = call.request.header(MCP_SHAPE_HEADER) ?: call.request.queryParameters["shape"],
+									scopeRaw = call.request.header(MCP_SCOPE_HEADER) ?: call.request.queryParameters["scope"],
+									strictRaw = call.request.header(MCP_STRICT_SCOPE_HEADER) ?: call.request.queryParameters["strict_scope"],
+									defaultCatalog = catalog,
+									operations = operations,
+									workspace = workspace,
+									captureDirectory = captureDirectory,
+								)
+							} catch (invalid: IllegalArgumentException) {
+								call.respond(HttpStatusCode.BadRequest, invalid.message ?: "Invalid MCP session override")
+								return@post
+							}
+							createTransport(workspace, transports, sessionCatalogs, maxRequestBodyBytes, sessionCatalog, diagnostics)
+						} else {
+							findTransport(sessionId, transports)
+						}
+						if (transport == null) {
+							call.respond(HttpStatusCode.NotFound, "MCP session not found")
+							return@post
+						}
+						transport.handleRequest(null, call)
+					} finally {
+						onActivity?.invoke()
+						onRequestEnd?.invoke()
 					}
-					if (transport == null) {
-						call.respond(HttpStatusCode.NotFound, "MCP session not found")
-						return@post
-					}
-					transport.handleRequest(null, call)
-					onActivity?.invoke()
 				}
 
 				delete {
+					onRequestStart?.invoke()
 					onActivity?.invoke()
-					val sessionId = call.request.header(MCP_SESSION_ID_HEADER)
-					val transport = findTransport(sessionId, transports)
-					if (transport == null) {
-						call.respond(HttpStatusCode.NotFound, "MCP session not found")
-						return@delete
-					}
-					diagnostics.deleteRequested(requireNotNull(sessionId))
 					try {
-						transport.handleRequest(null, call)
+						val sessionId = call.request.header(MCP_SESSION_ID_HEADER)
+						val transport = findTransport(sessionId, transports)
+						if (transport == null) {
+							call.respond(HttpStatusCode.NotFound, "MCP session not found")
+							return@delete
+						}
+						diagnostics.deleteRequested(requireNotNull(sessionId))
+						try {
+							transport.handleRequest(null, call)
+						} finally {
+							diagnostics.deleteFinished(sessionId)
+						}
 					} finally {
-						diagnostics.deleteFinished(sessionId)
 						onActivity?.invoke()
+						onRequestEnd?.invoke()
 					}
 				}
 			}
 		}
 	}
+}
+
+internal fun resolveSessionCatalog(
+	shapeRaw: String?,
+	scopeRaw: String?,
+	strictRaw: String?,
+	defaultCatalog: AgentToolCatalog,
+	operations: WorkspaceOperations?,
+	workspace: WorkspaceBackend,
+	captureDirectory: Path? = null,
+): AgentToolCatalog {
+	val shape = shapeRaw?.takeIf { it.isNotBlank() }?.let { raw ->
+		AgentToolShape.fromKey(raw) ?: throw IllegalArgumentException("Unknown MCP shape '$raw'; expected minimal, grouped (or core), or flat (or full)")
+	} ?: defaultCatalog.shape
+	val scope = scopeRaw?.takeIf { it.isNotBlank() }?.let { raw ->
+		AgentCapabilityScope.fromKey(raw) ?: throw IllegalArgumentException("Unknown MCP scope '$raw'; expected cubism, p2lrt, or all")
+	} ?: defaultCatalog.scope
+	val strictScope = strictRaw?.takeIf { it.isNotBlank() }?.let { raw ->
+		when (raw.trim().lowercase()) {
+			"true", "1", "yes" -> true
+			"false", "0", "no" -> false
+			else -> throw IllegalArgumentException("Invalid MCP strict_scope '$raw'; expected true or false")
+		}
+	} ?: defaultCatalog.strictScope
+	if (shape == defaultCatalog.shape && scope == defaultCatalog.scope && strictScope == defaultCatalog.strictScope) {
+		return defaultCatalog
+	}
+	val registry = operations?.registry ?: return defaultCatalog
+	return AgentToolCatalog(
+		registry = registry,
+		workspace = workspace,
+		profile = shape.toLegacyProfile(),
+		observer = defaultCatalog.observer,
+		shape = shape,
+		scope = scope,
+		strictScope = strictScope,
+		captureDirectory = captureDirectory,
+	)
 }
 
 private fun findTransport(
@@ -379,6 +493,7 @@ private fun findTransport(
 private suspend fun createTransport(
 	workspace: WorkspaceBackend,
 	transports: ConcurrentMap<String, StreamableHttpServerTransport>,
+	sessionCatalogs: ConcurrentMap<String, AgentToolCatalog>,
     maxRequestBodyBytes: Long,
     catalog: AgentToolCatalog,
     diagnostics: AgentSessionDiagnostics,
@@ -389,10 +504,19 @@ private suspend fun createTransport(
 	transport.setOnSessionInitialized { sessionId ->
 		diagnostics.opened(sessionId)
 		transports[sessionId] = transport
+		sessionCatalogs[sessionId] = catalog
 	}
-	transport.setOnSessionClosed { sessionId -> transports.remove(sessionId) }
+	transport.setOnSessionClosed { sessionId ->
+		transports.remove(sessionId)
+		sessionCatalogs.remove(sessionId)
+	}
 	val server = createAgentMcpServer(workspace, catalog)
-	server.onClose { transport.sessionId?.let(transports::remove) }
+	server.onClose {
+		transport.sessionId?.let { id ->
+			transports.remove(id)
+			sessionCatalogs.remove(id)
+		}
+	}
 	val session = server.createSession(transport)
 	session.onInitialized {
 		transport.sessionId?.let { id ->
@@ -400,7 +524,12 @@ private suspend fun createTransport(
 			diagnostics.initialized(id, client)
 		}
 	}
-	session.onClose { transport.sessionId?.let(diagnostics::closed) }
+	session.onClose {
+		transport.sessionId?.let { id ->
+			sessionCatalogs.remove(id)
+			diagnostics.closed(id)
+		}
+	}
 	return transport
 }
 
@@ -416,7 +545,7 @@ internal fun createAgentMcpServer(workspace: WorkspaceBackend, catalog: AgentToo
 				tools = ServerCapabilities.Tools(listChanged = false),
 			),
 		),
-		instructions = agentInstructions(catalog.profile),
+		instructions = agentInstructions(catalog.shape, catalog.scope, catalog.strictScope),
 	)
 
 	server.addResource(
@@ -436,7 +565,7 @@ internal fun createAgentMcpServer(workspace: WorkspaceBackend, catalog: AgentToo
 		mimeType = "text/markdown",
 	) { request ->
 		ReadResourceResult(
-			contents = listOf(TextResourceContents(MCP_WORKFLOWS_DOC, request.uri, "text/markdown")),
+			contents = listOf(TextResourceContents(helpWorkflowsMarkdown(), request.uri, "text/markdown")),
 		)
 	}
 	server.addResource(
@@ -446,7 +575,7 @@ internal fun createAgentMcpServer(workspace: WorkspaceBackend, catalog: AgentToo
 		mimeType = "text/markdown",
 	) { request ->
 		ReadResourceResult(
-			contents = listOf(TextResourceContents(MCP_GLOSSARY_DOC, request.uri, "text/markdown")),
+			contents = listOf(TextResourceContents(helpGlossaryMarkdown(), request.uri, "text/markdown")),
 		)
 	}
 	server.addResource(
@@ -456,7 +585,31 @@ internal fun createAgentMcpServer(workspace: WorkspaceBackend, catalog: AgentToo
 		mimeType = "text/markdown",
 	) { request ->
 		ReadResourceResult(
-			contents = listOf(TextResourceContents(MCP_ERRORS_DOC, request.uri, "text/markdown")),
+			contents = listOf(TextResourceContents(helpErrorsMarkdown(), request.uri, "text/markdown")),
+		)
+	}
+	server.addResource(
+		uri = "psd2live://docs/index",
+		name = "PSD2Live manual and tutorial index",
+		description = "Table of contents for all built-in PSD2Live manual and tutorial pages.",
+		mimeType = "text/markdown",
+	) { request ->
+		ReadResourceResult(
+			contents = listOf(TextResourceContents(helpIndexMarkdown(), request.uri, "text/markdown")),
+		)
+	}
+	server.addResourceTemplate(
+		uriTemplate = "psd2live://docs/page/{page_id}",
+		name = "PSD2Live manual or tutorial page",
+		description = "Read any built-in PSD2Live manual or tutorial page as Markdown by page_id.",
+		mimeType = "text/markdown",
+	) { request, params ->
+		val pageId = params["page_id"]?.takeIf { it.isNotBlank() }
+			?: request.uri.removePrefix("psd2live://docs/page/").substringBefore('?')
+		val markdown = helpPageMarkdown(pageId)
+			?: throw IllegalArgumentException("Unknown or unavailable help page: $pageId")
+		ReadResourceResult(
+			contents = listOf(TextResourceContents(markdown, request.uri, "text/markdown")),
 		)
 	}
 
@@ -464,82 +617,37 @@ internal fun createAgentMcpServer(workspace: WorkspaceBackend, catalog: AgentToo
     return server
 }
 
-private val MCP_WORKFLOWS_DOC = """
-# PSD2Live MCP Workflow Recipes
-
-## 1. Inspect & Refine an Open Model
-1. Call `workspace_overview` or `workspace_inspect` to read `project_id`, `state`, hierarchy, and parameters.
-2. Render before editing with `view(op=render)` to establish a visual baseline.
-3. Author multi-step edits cleanly with `author_axis`, `author_physics`, or batch atomic edits with `workspace_apply_edits` (test risky edits with `workspace_preview_edits` / `dry_run` first).
-4. Re-render with `view(op=render)` and compare; roll back with `history(op=checkout)` if needed.
-
-## 2. Blank Layout Project -> Full Rig
-1. `project(op=create)` creates a blank Layout project.
-2. Import and place layers via `asset_import_png` + `layer_place` (via `workspace_call` in `core` profile).
-3. Convert to a full editable rig with `rig_generate` (preserves existing base meshes and three-way merges bindings).
-
-## 3. Physics & 2D Cloth Simulation -> Bake
-1. Configure via `modifier(op=add/update)` or `simulation(op=put)`.
-2. Bake into parameters and pendulums with `simulation(op=bake)` (async `[job]`; wait via `job(op=wait)`).
-
-## 4. Export to Targets
-1. Run `project(op=export_target)` (or `project(op=export_model)` for Cubism) with the latest `state`.
-2. Wait for `[job]` completion and inspect the returned files and loss/degradation report.
-
-## 5. Algorithm Plugin Development & Hot-Reload Loop
-1. Inspect host contract & SDK: `plugin_dev(op=contract)`.
-2. Scaffold (`plugin_dev(op=scaffold)`) or register existing source (`plugin_dev(op=register)` with `mode=managed_build` or `built_package`).
-3. Edit source on disk -> `plugin_dev(op=build)` -> seals immutable `CANDIDATE` `artifact_id`.
-4. `modifier(op=code_plan, artifact_id=...)` -> validates capabilities/deps/configSchema and issues a 5-min `plan_token`.
-5. `modifier(op=code_apply, state=..., plan_token=..., request_id=...)` -> atomic single-history-node swap (promotes artifact to permanent `ADOPTED`; undoable via `history(op=checkout)`).
-6. Export shareable ZIP with `plugin_dev(op=export)`.
-""".trimIndent()
-
-private val MCP_GLOSSARY_DOC = """
-# PSD2Live MCP Glossary
-
-- `state`: Opaque optimistic-concurrency (CAS) token representing the current revision. Required for writes; chain the new `state` returned by each write.
-- `history_node_id`: Node identifier in the branching history tree. Never pass `history_node_id` as `state`.
-- `kind:id` targets: Object addresses prefixed with `mesh:`, `warp:`, `rotation:`, `part:`, or `glue:`. Always address deformers by their locale-independent `target` ID or `role` from `workspace_overview` rather than localized display `name` (in headless mode, `--locale` / `PSD2LIVE_LOCALE` also pins display names).
-- `Layout project`: A pre-rig draft project where layers can be arranged/painted before calling `rig_generate`.
-- `Modifier stack`: Ordered explicit algorithmic stack (`modifier` family). Legacy rigs can be migrated via `modifier(op=convert)`.
-- `CANDIDATE` / `ADOPTED` dev artifacts: `plugin_dev(op=build)` seals a `CANDIDATE` (24h TTL); `modifier(op=code_apply)` promotes it to permanent `ADOPTED` so undo/redo and reopen always replay cleanly.
-- `plan_token`: Short-lived (5 min) HMAC-SHA256 signed token issued by `modifier(op=code_plan)` and consumed by `modifier(op=code_apply)`.
-- `DOCUMENT` vs `PIXELS`: Mesh spacing unit modes (`DOCUMENT` normalizes to a 2048 px document; `PIXELS` uses raw source pixels).
-""".trimIndent()
-
-private val MCP_ERRORS_DOC = """
-# PSD2Live MCP Error Codes & Recovery
-
-| Error Code | Cause | Recovery Action |
-| --- | --- | --- |
-| `state_conflict` | Passed stale `state` (another edit occurred). Response includes `actual_state`. | Refresh via `workspace_inspect` / `workspace_overview` (or read `actual_state`), reconcile changes, and retry with a new `request_id`. |
-| `project_conflict` | `project_id` does not match the currently open project. | Call `workspace_overview` to confirm active `project_id`. |
-| `request_id_reused` | Same `request_id` sent with different arguments. | Reuse the exact original arguments to recover a lost response, or generate a new `request_id` for a new edit. |
-| `unsaved_changes` | Switching/closing a project with unsaved edits. | Save via `project(op=save)` first, or pass `discard_unsaved: true` if intentional. |
-| `not_generated` | Rig-only operation called on a Layout project before `rig_generate`. | Call `rig_generate` first, or use Layout/layer operations. |
-| `generated_copy` | Attempted to mutate a generator-owned copy directly in a disallowed way. | Edit via the owning modifier/generator or supported override channel. |
-| `geometry_unsafe` | Deformation/mesh edit produced invalid or inverted geometry. | Reduce deformation amplitude, inspect cage/mesh bounds, or test with `workspace_preview_edits`. |
-| `modifier_conversion_mismatch` | `modifier(op=convert)` candidate did not match the legacy rig output. | Inspect reported diff details before retrying or editing modifiers manually. |
-| `invalid_request` / `invalid_edit` | Schema violation or domain constraint failure. | Inspect exact schema with `workspace_get_operation` and fix offending fields. |
-""".trimIndent()
-
-private fun agentInstructions(profile: AgentToolProfile): String {
-    val discovery = when (profile) {
-        AgentToolProfile.CORE -> """
-            ## Startup & Discovery (`core` profile)
+internal fun agentInstructions(
+	shape: AgentToolShape,
+	scope: AgentCapabilityScope = AgentCapabilityScope.ALL,
+	strictScope: Boolean = false,
+): String {
+    val scopeNote = "Active capability scope: `${scope.key}`" +
+        if (strictScope) " (strict_scope enabled: out-of-scope operations are rejected)." else "."
+    val discovery = when (shape) {
+        AgentToolShape.MINIMAL -> """
+            ## Startup & Discovery (`minimal` shape)
+            - $scopeNote Inspect server capabilities via `workspace_capabilities`.
+            - Start with `workspace_overview` and `workspace_inspect` to read `project_id`, `state`, hierarchy, and motion ownership.
+            - Use `view` and `history` directly; discover all other operations via `workspace_list_operations` + `workspace_get_operation` and invoke them through `workspace_call`.
+            - Wrap tool arguments in a `request` object. Writes require the latest opaque `state`; `request_id` and `project_id` may be omitted. Background `[job]` ops wait up to `wait_ms` and return a `job_id` for `job_wait` if still running.
+        """
+        AgentToolShape.GROUPED -> """
+            ## Startup & Discovery (`grouped` / `core` shape)
+            - $scopeNote Inspect server capabilities via `workspace_capabilities`.
             - Start with `workspace_overview` and `workspace_inspect` to read `project_id`, `state`, hierarchy, and motion ownership.
             - High-level builders: `author_axis` (parameter + keyforms) and `author_physics` (physics group + fit) compile multi-step edits into one history step.
-            - Family tools (`view`, `parameter`, `motion`, `modifier`, `plugin`, `plugin_dev`, `project`, `job`, etc.) run `<family>_<op>` via `op`; their descriptions list each op's required fields and summary.
+            - Family tools (`view`, `parameter`, `motion`, `history`, `project`, `job`, etc.) run `<family>_<op>` via `op`; their descriptions list each op's required fields and summary.
             - Other operations run through `workspace_call`. Use `workspace_list_operations` (returns `domains` counts on unfiltered first page) and `workspace_get_operation` for exact schemas.
-            - Wrap tool arguments in a `request` object. Writes require the latest opaque `state`; `request_id` and `project_id` may be omitted in `core` mode. Background `[job]` ops wait up to `wait_ms` and return a `job_id` for `job(op=wait)` if still running.
+            - Wrap tool arguments in a `request` object. Writes require the latest opaque `state`; `request_id` and `project_id` may be omitted in `grouped` mode. Background `[job]` ops wait up to `wait_ms` and return a `job_id` for `job(op=wait)` if still running.
         """
-        AgentToolProfile.FULL -> """
-            ## Startup & Discovery (`full` profile)
+        AgentToolShape.FLAT -> """
+            ## Startup & Discovery (`flat` / `full` shape)
+            - $scopeNote Inspect server capabilities via `workspace_capabilities`.
             - Start with `workspace_overview` / `workspace_inspect` and discover operations via `workspace_list_operations` (returns `domains` counts on unfiltered first page) + `workspace_get_operation`.
             - Wrap all tool arguments in a `request` object matching the published exact schema.
             - All mutations require `request_id`; workspace-bound mutations also require `project_id` and the latest opaque `state`. Use `project_id: null` only when creating/importing into an unloaded workspace.
-            - Retry identical arguments and `request_id` to recover a disconnected call; use a new `request_id` for changed arguments. Background `[job]` ops return job handles for `job_wait`/`job_get`/`job_cancel`.
+            - Retry identical arguments and `request_id` to recover a disconnected call; use a new `request_id` for changed arguments. Background `[job]` ops return job handles by default, or accept optional `wait_ms` (0..30000) to wait synchronously before returning.
         """
     }.trimIndent()
     return discovery + "\n\n" + """
@@ -547,10 +655,12 @@ private fun agentInstructions(profile: AgentToolProfile): String {
         - Chain the returned `project_id` and `state` after every write. Never pass `history_node_id` as `state`.
         - Group related edits into one undoable history node via `workspace_apply_edits` (preview safely with `workspace_preview_edits`).
         - Prefer existing deformer/parameter owners; add a fitted Warp only for independent motion. Deform broad fields, not isolated vertices.
-        - Compare actual `view(op=render)` frames to verify visual results; structural validity and visual appearance are distinct.
+        - Compare actual `view(op=render_model)` frames to verify visual results; structural validity and visual appearance are distinct.
 
         ## Help Resources (Read On Demand)
         - `psd2live://project/current/manifest` — live open project manifest (JSON).
+        - `psd2live://docs/index` — table of contents for all built-in manual and tutorial pages.
+        - `psd2live://docs/page/{page_id}` — read any built-in manual or tutorial page as Markdown.
         - `psd2live://docs/workflows` — step-by-step recipes (PSD refine, Layout -> `rig_generate`, simulation bake, export, plugin hot-reload loop `plugin_dev(build) -> modifier(code_plan) -> modifier(code_apply)`).
         - `psd2live://docs/glossary` — canonical terms (`state`, `kind:id`, modifier stack, `plan_token`, `CANDIDATE`/`ADOPTED`).
         - `psd2live://docs/errors` — `WorkspaceFailure` error codes and exact recovery actions.

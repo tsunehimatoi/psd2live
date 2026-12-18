@@ -39,20 +39,66 @@ internal object WorkspaceResultSchema {
         fun branch(code: JsonObject, details: Map<String, JsonObject> = emptyMap()) =
             obj(linkedMapOf("code" to code, "message" to string()) + details)
         val objectIds = obj(mapOf("count" to integer(0), "ids" to array(handle(), 0, 8)))
+        val failedStep = obj(
+            linkedMapOf(
+                "index" to integer(0),
+                "as" to handle(),
+                "operation" to handle(),
+                "field" to string(),
+            ),
+            setOf("index", "operation"),
+        )
+        val batchFailureFields = mapOf(
+            "edit_index" to integer(0),
+            "edit_operation" to handle(),
+            "failed_step" to failedStep,
+            "rolled_back" to boolean(),
+        )
         val conversion = mapOf("code" to constant("modifier_conversion_mismatch"), "message" to string(),
             "fields" to array(handle()), "objects" to dictionary(obj(mapOf(
                 "added" to objectIds, "removed" to objectIds, "changed" to objectIds, "order_changed" to boolean()))))
         union(listOf(
-            obj(conversion + mapOf("edit_index" to integer(0), "edit_operation" to handle()), conversion.keys),
+            obj(conversion + batchFailureFields, conversion.keys),
             branch(constant("geometry_unsafe"), mapOf("diagnostics" to WorkspaceGeometrySafetySchemas.report)),
-            branch(constant("invalid_request"), mapOf("field" to string())),
+            obj(
+                linkedMapOf(
+                    "code" to constant("invalid_request"),
+                    "message" to string(),
+                    "field" to string(),
+                    "expected_schema" to buildJsonObject { put("type", "object"); put("additionalProperties", true) },
+                    "recovery_hint" to string(),
+                ),
+                setOf("code", "message", "field"),
+            ),
+            obj(
+                linkedMapOf(
+                    "code" to constant("capability_disabled"),
+                    "message" to string(),
+                    "operation" to handle(),
+                    "capability" to choices(*OperationCapability.entries.map { it.key }.toTypedArray()),
+                    "active_scope" to handle(),
+                    "recovery_hint" to string(),
+                ),
+                setOf("code", "message", "operation", "capability", "active_scope", "recovery_hint"),
+            ),
             branch(constant("output_contract"), mapOf("field" to string(), "operation" to handle())),
-            branch(constant("invalid_edit"), mapOf("edit_index" to integer(0), "edit_operation" to handle())),
+            obj(linkedMapOf("code" to constant("invalid_edit"), "message" to string()) + batchFailureFields, setOf("code", "message", "edit_index", "edit_operation")),
+            obj(linkedMapOf("code" to constant("not_generated"), "message" to string()) + batchFailureFields, setOf("code", "message")),
+            obj(linkedMapOf("code" to constant("generated_copy"), "message" to string(), "target" to handle(), "original" to handle()) + batchFailureFields, setOf("code", "message", "target", "original")),
             branch(constant("tile_collides"), mapOf("layer_ids" to array(handle()))),
-            branch(constant("state_conflict"), mapOf("expected_state" to string(), "actual_state" to string())),
+            obj(
+                linkedMapOf(
+                    "code" to constant("state_conflict"),
+                    "message" to string(),
+                    "expected_state" to string(),
+                    "actual_state" to string(),
+                    "recovery_hint" to string(),
+                ),
+                setOf("code", "message", "expected_state", "actual_state"),
+            ),
             branch(constant("project_conflict"), mapOf("expected_project" to nullable(string()), "actual_project" to nullable(string()))),
             obj(linkedMapOf("code" to choices(*io.github.psd2live.core.RigRefusal.Code.entries.map { it.json }.toTypedArray()),
-                "message" to string(), "target" to handle(), "edit_index" to integer(0), "edit_operation" to handle()), setOf("code", "message")),
+                "message" to string(), "target" to handle()) + batchFailureFields, setOf("code", "message")),
             branch(choices("request_id_reused", "unsaved_changes", "workspace_busy", "permission_denied", "io_error",
                 "invalid_argument", "invalid_state", "operation_failed")),
         ))
