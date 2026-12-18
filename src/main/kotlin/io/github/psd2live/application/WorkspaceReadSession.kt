@@ -187,6 +187,7 @@ internal class WorkspaceReadSession(
     override fun listSwings(): List<RigSwingEdit> = SwingCatalog.entries(capture().document.rigEdits)
     override fun hitAreas() = capture().document.rigEdits.hitAreas
     override fun hitAreaModel() = read.runtime.capture?.model
+    override fun runtimeExtensions() = read.runtime.capture?.document?.rigEdits ?: io.github.psd2live.document.RigEditOverlay.Empty
     override fun layoutState(): WorkspaceLayoutState? = read.runtime.capture?.document?.let { document ->
         WorkspaceLayoutState(document.layout, document.source.layers, WorkspaceLayoutPreview.pendingIds(document), document.deletedLayerIds,
             document.source.widthPx, document.source.heightPx)

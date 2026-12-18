@@ -196,11 +196,15 @@ data class RigEditOverlay(
     val dynamicSurfaces: List<RigDynamicSurface> = emptyList(),
     /** Authored dual-mode C/GLSL expression script & state machines (`GRPH` chunk). */
     val logicGraph: RigLogicGraphEdit? = null,
+    /** Standalone 2.5D collision capsules and spheres (`COLL` v2 chunk). */
+    val colliders: List<RigCollider> = emptyList(),
 ) {
 	init {
         modifierStack?.let({ RigModifierHooks.validator?.invoke(it) })
         RigHitAreaSpec.problem(hitAreas)?.let { throw IllegalArgumentException(it) }
         expressions?.let(ModelSidecarSpecs::validated)
+        require(colliders.map { it.id }.distinct().size == colliders.size) { "Duplicate collider IDs" }
+        require(dynamicSurfaces.map { it.id }.distinct().size == dynamicSurfaces.size) { "Duplicate dynamic surface IDs" }
         require(motionClips.map { it.id }.distinct().size == motionClips.size) { "Duplicate motion IDs" }
         require(motionClips.mapNotNull { it.builtin?.lowercase() }.let { it.distinct().size == it.size }) { "A generated motion has one override" }
 		require(warpEdits.map { it.id }.distinct().size == warpEdits.size) { "Duplicate Warp IDs" }

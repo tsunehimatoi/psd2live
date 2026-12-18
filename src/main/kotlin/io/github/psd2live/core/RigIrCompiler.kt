@@ -126,54 +126,115 @@ internal object RigIrCompiler {
                     TileArt(tile.raw, raster.width, raster.height, Bytes.wrap(raster.rgba))
                 } else if (config.rigEdits.modifierStack != null) rig.modifierRasterAssets else emptyList(),
             ),
-            advanced = advanced(rig, config, base, simulations).let { baseAdv ->
-                val simIndexById = baseAdv.simulations.withIndex().associate { it.value.id to it.index }
-                baseAdv.copy(
+            advanced = applyRuntimeExtensions(
+                base = base,
+                config = config,
+                meshOnly = meshOnly,
+                advanced = advanced(rig, config, base, simulations).copy(
                     expressions = if (meshOnly || !includeExpressions) emptyList() else RuntimeExtras.expressions(config.rigEdits, parameterIds(rig)),
                     hitAreas = RuntimeExtras.hitAreas(puppet, analysis, rig.layerIdByDrawableId),
                     pose = if (meshOnly) null else RuntimeExtras.pose(config.rigEdits, puppet.parts.mapTo(HashSet()) { it.id.raw }),
-                    touchPolicies = config.rigEdits.touchPolicies,
-                    meshColliders = config.rigEdits.meshColliders.map {
-                        val mask = if (it.simIds.isEmpty()) -1 else {
-                            var bits = 0
-                            for (sid in it.simIds) {
-                                val idx = simIndexById[sid]
-                                if (idx != null && idx in 0..31) bits = bits or (1 shl idx)
-                            }
-                            bits
-                        }
-                        io.github.psd2live.format.model.MeshColliderIR(
-                            it.meshId, it.friction, it.margin, it.mode,
-                            it.extendTop, it.extendBottom, it.extendLeft, it.extendRight,
-                            it.stiffness, it.restitution, it.normalAngle, mask,
-                            it.openEdges, it.inside,
-                        )
-                    },
-                    dynamicSurfaces = config.rigEdits.dynamicSurfaces.map {
-                        io.github.psd2live.format.model.DynamicSurfaceIR(it.id, it.meshId, it.tlU, it.tlV, it.trU, it.trV, it.brU, it.brV, it.blU, it.blV)
-                    },
-                    logicGraph = if (meshOnly) null else config.rigEdits.logicGraph?.takeIf { !it.isEmpty }?.let { edit ->
-                        val machines = edit.machines.map { sm ->
-                            io.github.psd2live.format.model.StateMachineIR(
-                                id = sm.id,
-                                initialState = sm.initialState,
-                                states = sm.states.map { st ->
-                                    io.github.psd2live.format.model.SmStateIR(
-                                        id = st.id,
-                                        clip = st.clipId,
-                                        layer = st.layer,
-                                        fadeIn = st.fadeIn,
-                                        onFinish = st.onFinish,
-                                        expression = st.expressionId,
-                                    )
-                                },
-                            )
-                        }
-                        io.github.psd2live.core.graph.LogicGraphScript.compile(edit.script, machines).graph.takeIf { !it.isEmpty }
-                    },
+                ),
+            ),
+            hitAreas = RigHitAreas.toIr(config.rigEdits.hitAreas),
+        )
+    }
+
+    private fun applyRuntimeExtensions(
+        base: RigIR,
+        config: PipelineConfig,
+        meshOnly: Boolean,
+        advanced: AdvancedIR,
+        simAliases: Map<String, Set<String>> = emptyMap(),
+    ): AdvancedIR {
+        val meshVertices = base.meshes.associate { it.id to (it.geometry?.positions?.size?.div(2) ?: 0) }
+        val knownDeformers = (base.deformers.map { it.id } + advanced.virtualBones.map { it.id }).toHashSet()
+        val simIndexById = LinkedHashMap<String, Int>()
+        advanced.simulations.forEachIndexed { idx, sim ->
+            simIndexById[sim.id] = idx
+            simAliases[sim.id]?.forEach { alias -> simIndexById.putIfAbsent(alias, idx) }
+        }
+        val existingColliderIds = advanced.colliders.mapTo(HashSet()) { it.id }
+        val standalone = config.rigEdits.colliders.filter { c ->
+            c.id !in existingColliderIds &&
+                (c.meshId == null || (meshVertices[c.meshId] ?: 0) > maxOf(c.vertexA, c.vertexB)) &&
+                (c.deformerId == null || c.deformerId in knownDeformers)
+        }
+        val standaloneIr = standalone.map { c ->
+            io.github.psd2live.format.model.ColliderIR(
+                id = c.id,
+                capsule = c.capsule,
+                deformer = c.deformerId,
+                mesh = c.meshId,
+                vertexA = c.vertexA,
+                vertexB = c.vertexB,
+                ax = c.ax,
+                ay = c.ay,
+                bx = c.bx,
+                by = c.by,
+                radiusA = c.radiusA,
+                radiusB = c.radiusB,
+                friction = c.friction,
+                mode = c.mode,
+                stiffness = c.stiffness,
+                restitution = c.restitution,
+                normalAngle = c.normalAngle,
+                openArcStart = c.openArcStart,
+                openArcSweep = c.openArcSweep,
+                inside = c.inside,
+            )
+        }
+        val simulationsWithStandalone = if (standalone.isEmpty() || advanced.simulations.isEmpty()) {
+            advanced.simulations
+        } else {
+            advanced.simulations.map { sim ->
+                val aliases = (simAliases[sim.id].orEmpty() + sim.id)
+                val extraIds = standalone.filter { c -> c.simIds.isEmpty() || c.simIds.any { it in aliases } }.map { it.id }
+                if (extraIds.isEmpty()) sim else sim.copy(colliders = (sim.colliders + extraIds).distinct())
+            }
+        }
+        return advanced.copy(
+            simulations = simulationsWithStandalone,
+            colliders = advanced.colliders + standaloneIr,
+            touchPolicies = config.rigEdits.touchPolicies.filterKeys { it in meshVertices },
+            meshColliders = config.rigEdits.meshColliders.filter { it.meshId in meshVertices }.map {
+                val mask = if (it.simIds.isEmpty()) -1 else {
+                    var bits = 0
+                    for (sid in it.simIds) {
+                        val idx = simIndexById[sid]
+                        if (idx != null && idx in 0..31) bits = bits or (1 shl idx)
+                    }
+                    bits
+                }
+                io.github.psd2live.format.model.MeshColliderIR(
+                    it.meshId, it.friction, it.margin, it.mode,
+                    it.extendTop, it.extendBottom, it.extendLeft, it.extendRight,
+                    it.stiffness, it.restitution, it.normalAngle, mask,
+                    it.openEdges, it.inside,
                 )
             },
-            hitAreas = RigHitAreas.toIr(config.rigEdits.hitAreas),
+            dynamicSurfaces = config.rigEdits.dynamicSurfaces.filter { it.meshId in meshVertices }.map {
+                io.github.psd2live.format.model.DynamicSurfaceIR(it.id, it.meshId, it.tlU, it.tlV, it.trU, it.trV, it.brU, it.brV, it.blU, it.blV)
+            },
+            logicGraph = if (meshOnly) null else config.rigEdits.logicGraph?.takeIf { !it.isEmpty }?.let { edit ->
+                val machines = edit.machines.map { sm ->
+                    io.github.psd2live.format.model.StateMachineIR(
+                        id = sm.id,
+                        initialState = sm.initialState,
+                        states = sm.states.map { st ->
+                            io.github.psd2live.format.model.SmStateIR(
+                                id = st.id,
+                                clip = st.clipId,
+                                layer = st.layer,
+                                fadeIn = st.fadeIn,
+                                onFinish = st.onFinish,
+                                expression = st.expressionId,
+                            )
+                        },
+                    )
+                }
+                io.github.psd2live.core.graph.LogicGraphScript.compile(edit.script, machines).graph.takeIf { !it.isEmpty }
+            },
         )
     }
 
@@ -184,6 +245,7 @@ internal object RigIrCompiler {
             .mapTo(HashSet()) { it.getValue("id").jsonPrimitive.content }
         val parameters = output.parameters.mapTo(HashSet()) { it.id }
         val groups = output.physics.groups.mapTo(HashSet()) { it.id }
+        val simAliases = LinkedHashMap<String, Set<String>>()
         val exported = stack.instances.filter { it.type == "simulation" && it.enabled }.mapNotNull { instance ->
             val source = runCatching { RigSimEdit.fromJson(instance.config) }.getOrNull() ?: return@mapNotNull null
             if (!source.enabled) return@mapNotNull null
@@ -194,18 +256,21 @@ internal object RigIrCompiler {
                 val outputId = instance.outputId("physics:$index")
                 if (outputId in groups) pendulum.id to outputId else null
             }.toMap()
-            val scene = SimExport.export(rig.puppet, listOf(edit.copy(id = instance.outputId("simulation"))), parameters, aliases.keys)
+            val outSimId = instance.outputId("simulation")
+            simAliases[outSimId] = linkedSetOf(outSimId, instance.id, source.id)
+            val scene = SimExport.export(rig.puppet, listOf(edit.copy(id = outSimId)), parameters, aliases.keys)
             Triple(
                 scene.simulations.map { simulation -> simulation.copy(physicsGroups = simulation.physicsGroups.map(aliases::getValue)) },
                 scene.colliders,
                 scene.walls,
             )
         }
-        return advanced.copy(
+        val withSims = advanced.copy(
             simulations = exported.flatMap { it.first },
             colliders = exported.flatMap { it.second },
             wallColliders = exported.flatMap { it.third },
         )
+        return applyRuntimeExtensions(output, config, authoredMeshOnly(config), withSims, simAliases)
     }
 
 	/**

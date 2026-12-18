@@ -41,6 +41,53 @@ data class RigMeshCollider(
 	}
 }
 
+/**
+ * Standalone 2.5D collision capsule or sphere (`COLL` v2 chunk), independent of any single simulation's obstacle list.
+ * Bound to [meshId] ([vertexA]..[vertexB] with canvas-space local offsets [ax],[ay]..[bx],[by] rotating rigidly with the
+ * mesh), or to [deformerId] (deformer/virtual-bone local coordinates [ax],[ay]..[bx],[by]), or unbound in static canvas
+ * space (`x` right, `y` down). Empty [simIds] attaches the collider to all exported simulations.
+ */
+data class RigCollider(
+	val id: String,
+	val capsule: Boolean = false,
+	val deformerId: String? = null,
+	val meshId: String? = null,
+	val vertexA: Int = 0,
+	val vertexB: Int = 0,
+	val ax: Float = 0f,
+	val ay: Float = 0f,
+	val bx: Float = 0f,
+	val by: Float = 0f,
+	val radiusA: Float,
+	val radiusB: Float = radiusA,
+	val friction: Float = 0f,
+	/** 0 = Exclude, 1 = SideEnvelope, 2 = OneWay barrier, 3 = Contain, 4 = ForceField cushion. */
+	val mode: Int = 0,
+	val stiffness: Float = 1f,
+	val restitution: Float = 0f,
+	val normalAngle: Float = 90f,
+	val openArcStart: Float = 0f,
+	val openArcSweep: Float = 0f,
+	val inside: Boolean = false,
+	val simIds: List<String> = emptyList(),
+) {
+	init {
+		require(id.isNotBlank()) { "Collider id must not be blank" }
+		require(deformerId == null || deformerId.isNotBlank()) { "Collider deformerId must not be blank" }
+		require(meshId == null || meshId.isNotBlank()) { "Collider meshId must not be blank" }
+		require(deformerId == null || meshId == null) { "Collider cannot bind to both deformerId and meshId" }
+		require(vertexA >= 0 && vertexB >= 0) { "Collider vertex indices must be non-negative" }
+		require(listOf(ax, ay, bx, by).all(Float::isFinite)) { "Collider coordinates must be finite" }
+		require(radiusA.isFinite() && radiusA > 0f && radiusB.isFinite() && radiusB > 0f) { "Collider radii must be positive" }
+		require(friction.isFinite() && friction in 0f..1f) { "Collider friction must be in 0..1" }
+		require(mode in 0..4) { "Collider mode must be in 0..4" }
+		require(stiffness.isFinite() && stiffness in 0.05f..1f) { "Collider stiffness must be in 0.05..1" }
+		require(restitution.isFinite() && restitution in 0f..1f) { "Collider restitution must be in 0..1" }
+		require(normalAngle.isFinite()) { "Collider normalAngle must be finite" }
+		require(openArcStart.isFinite() && openArcSweep.isFinite() && openArcSweep in 0f..360f) { "Collider open arc must be finite and in 0..360" }
+	}
+}
+
 /** An embedded dynamic surface (phone/monitor/tablet screen) bound to an ArtMesh with 4-corner UV calibration. */
 data class RigDynamicSurface(
 	val id: String,
@@ -153,6 +200,57 @@ internal object RuntimeExtensionSpecs {
 		openEdges = json["openEdges"]?.jsonArray?.mapNotNull { it.jsonPrimitive.intOrNull }.orEmpty(),
 		inside = json["inside"]?.jsonPrimitive?.booleanOrNull ?: false,
 	)
+
+	fun colliderToJson(c: RigCollider): JsonObject = buildJsonObject {
+		put("id", c.id)
+		if (c.capsule) put("capsule", true)
+		c.deformerId?.let { put("deformerId", it) }
+		c.meshId?.let { put("meshId", it) }
+		if (c.vertexA != 0) put("vertexA", c.vertexA)
+		if (c.vertexB != 0) put("vertexB", c.vertexB)
+		if (c.ax != 0f) put("ax", c.ax)
+		if (c.ay != 0f) put("ay", c.ay)
+		if (c.bx != 0f) put("bx", c.bx)
+		if (c.by != 0f) put("by", c.by)
+		put("radiusA", c.radiusA)
+		if (c.radiusB != c.radiusA) put("radiusB", c.radiusB)
+		if (c.friction != 0f) put("friction", c.friction)
+		if (c.mode != 0) put("mode", c.mode)
+		if (c.stiffness != 1f) put("stiffness", c.stiffness)
+		if (c.restitution != 0f) put("restitution", c.restitution)
+		if (c.normalAngle != 90f) put("normalAngle", c.normalAngle)
+		if (c.openArcStart != 0f) put("openArcStart", c.openArcStart)
+		if (c.openArcSweep > 0f) put("openArcSweep", c.openArcSweep)
+		if (c.inside) put("inside", true)
+		if (c.simIds.isNotEmpty()) putJsonArray("simIds") { c.simIds.forEach { add(it) } }
+	}
+
+	fun colliderFromJson(json: JsonObject): RigCollider {
+		val radiusA = json.getValue("radiusA").jsonPrimitive.float
+		return RigCollider(
+			id = json.getValue("id").jsonPrimitive.content,
+			capsule = json["capsule"]?.jsonPrimitive?.booleanOrNull ?: false,
+			deformerId = json["deformerId"]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank),
+			meshId = json["meshId"]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank),
+			vertexA = json["vertexA"]?.jsonPrimitive?.intOrNull ?: 0,
+			vertexB = json["vertexB"]?.jsonPrimitive?.intOrNull ?: 0,
+			ax = json["ax"]?.jsonPrimitive?.floatOrNull ?: 0f,
+			ay = json["ay"]?.jsonPrimitive?.floatOrNull ?: 0f,
+			bx = json["bx"]?.jsonPrimitive?.floatOrNull ?: 0f,
+			by = json["by"]?.jsonPrimitive?.floatOrNull ?: 0f,
+			radiusA = radiusA,
+			radiusB = json["radiusB"]?.jsonPrimitive?.floatOrNull ?: radiusA,
+			friction = (json["friction"]?.jsonPrimitive?.floatOrNull ?: 0f).coerceIn(0f, 1f),
+			mode = json["mode"]?.jsonPrimitive?.intOrNull?.coerceIn(0, 4) ?: 0,
+			stiffness = (json["stiffness"]?.jsonPrimitive?.floatOrNull ?: 1f).coerceIn(0.05f, 1f),
+			restitution = (json["restitution"]?.jsonPrimitive?.floatOrNull ?: 0f).coerceIn(0f, 1f),
+			normalAngle = json["normalAngle"]?.jsonPrimitive?.floatOrNull ?: 90f,
+			openArcStart = json["openArcStart"]?.jsonPrimitive?.floatOrNull ?: 0f,
+			openArcSweep = (json["openArcSweep"]?.jsonPrimitive?.floatOrNull ?: 0f).coerceIn(0f, 360f),
+			inside = json["inside"]?.jsonPrimitive?.booleanOrNull ?: false,
+			simIds = json["simIds"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty(),
+		)
+	}
 
 	fun surfaceToJson(s: RigDynamicSurface): JsonObject = buildJsonObject {
 		put("id", s.id)

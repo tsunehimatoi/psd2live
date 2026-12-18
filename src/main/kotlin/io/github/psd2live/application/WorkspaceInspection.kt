@@ -125,6 +125,15 @@ internal fun WorkspaceQueries.inspect(a: JsonObject): JsonObject {
                 }
             }
             "preview" -> put("preview", queries.previewSession())
+            "surfaces" -> put("surfaces", WorkspaceRuntimeExtensionEdits.listSurfacesJson(queries.runtimeExtensions(), queries.hitAreaModel()))
+            "touch_policies" -> put("policies", WorkspaceRuntimeExtensionEdits.listTouchPoliciesJson(queries.runtimeExtensions(), queries.hitAreaModel()))
+            "colliders" -> {
+                val ext = queries.runtimeExtensions()
+                val model = queries.hitAreaModel()
+                put("colliders", WorkspaceRuntimeExtensionEdits.listCollidersJson(ext, model))
+                put("mesh_colliders", WorkspaceRuntimeExtensionEdits.listMeshCollidersJson(ext, model))
+            }
+            "logic_graph" -> put("logic_graph", WorkspaceRuntimeExtensionEdits.logicGraphJson(queries.runtimeExtensions().logicGraph))
             else -> {
                 val items = when (scope) {
                     "objects" -> queries.listRigObjectSummaries().map { row -> JsonObject(row - "id" - "kind" + ("target" to JsonPrimitive("${row.getValue("kind").jsonPrimitive.content}:${row.getValue("id").jsonPrimitive.content}"))) }

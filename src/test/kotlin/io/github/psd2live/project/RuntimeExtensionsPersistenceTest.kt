@@ -23,6 +23,26 @@ class RuntimeExtensionsPersistenceTest {
 			openEdges = listOf(0, 2),
 			inside = true,
 		)
+		val capsule = RigCollider(
+			id = "torso_guard",
+			capsule = true,
+			deformerId = "spine_rot",
+			ax = -12f,
+			ay = -40f,
+			bx = 12f,
+			by = 40f,
+			radiusA = 26f,
+			radiusB = 30f,
+			friction = 0.25f,
+			mode = 1,
+			stiffness = 0.8f,
+			restitution = 0.1f,
+			normalAngle = 95f,
+			openArcStart = 15f,
+			openArcSweep = 60f,
+			inside = true,
+			simIds = listOf("skirt", "coat"),
+		)
 		val surface = RigDynamicSurface("phone", "phone_screen", 0.05f, 0.05f, 0.95f, 0.05f, 0.95f, 0.95f, 0.05f, 0.95f)
 		val graph = RigLogicGraphEdit(
 			script = "param.AngleZ += smooth_damp(input.stroke_speed * 10.0, 0.15);",
@@ -44,6 +64,7 @@ class RuntimeExtensionsPersistenceTest {
 		)
 
 		assertEquals(collider, RuntimeExtensionSpecs.meshColliderFromJson(RuntimeExtensionSpecs.meshColliderToJson(collider)))
+		assertEquals(capsule, RuntimeExtensionSpecs.colliderFromJson(RuntimeExtensionSpecs.colliderToJson(capsule)))
 		assertEquals(surface, RuntimeExtensionSpecs.surfaceFromJson(RuntimeExtensionSpecs.surfaceToJson(surface)))
 		assertEquals(graph, RuntimeExtensionSpecs.logicGraphFromJson(RuntimeExtensionSpecs.logicGraphToJson(graph)))
 
@@ -55,6 +76,7 @@ class RuntimeExtensionsPersistenceTest {
 					put("hand", TouchPolicy.OCCLUDER)
 				})
 				putJsonArray("meshColliders") { add(RuntimeExtensionSpecs.meshColliderToJson(collider)) }
+				putJsonArray("colliders") { add(RuntimeExtensionSpecs.colliderToJson(capsule)) }
 				putJsonArray("dynamicSurfaces") { add(RuntimeExtensionSpecs.surfaceToJson(surface)) }
 				put("logicGraph", RuntimeExtensionSpecs.logicGraphToJson(graph))
 			}
@@ -67,6 +89,7 @@ class RuntimeExtensionsPersistenceTest {
 			assertEquals(TouchPolicy.PASSTHROUGH, rigEdits.getValue("touchPolicies").jsonObject.getValue("eyebrow").jsonPrimitive.int)
 			assertEquals(TouchPolicy.OCCLUDER, rigEdits.getValue("touchPolicies").jsonObject.getValue("hand").jsonPrimitive.int)
 			assertEquals(listOf(collider), rigEdits.getValue("meshColliders").jsonArray.map { RuntimeExtensionSpecs.meshColliderFromJson(it.jsonObject) })
+			assertEquals(listOf(capsule), rigEdits.getValue("colliders").jsonArray.map { RuntimeExtensionSpecs.colliderFromJson(it.jsonObject) })
 			assertEquals(listOf(surface), rigEdits.getValue("dynamicSurfaces").jsonArray.map { RuntimeExtensionSpecs.surfaceFromJson(it.jsonObject) })
 			assertEquals(graph, RuntimeExtensionSpecs.logicGraphFromJson(rigEdits.getValue("logicGraph").jsonObject))
 		} finally {

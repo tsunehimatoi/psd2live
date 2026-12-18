@@ -63,6 +63,13 @@ internal object WorkspaceInspectionResultSchemas {
             "glues" to s.array(s.obj(mapOf("key" to s.handle(), "pairs" to s.integer(0)))))),
         scoped("settings", mapOf("settings" to WorkspaceSettingsResultTypes.settings)),
         scoped("preview", mapOf("preview" to preview)),
+        scoped("surfaces", mapOf("surfaces" to s.array(WorkspaceRuntimeExtensionSchemas.surfaceItem))),
+        scoped("touch_policies", mapOf("policies" to s.array(WorkspaceRuntimeExtensionSchemas.touchItem))),
+        scoped("colliders", mapOf(
+            "colliders" to s.array(WorkspaceRuntimeExtensionSchemas.colliderItem),
+            "mesh_colliders" to s.array(WorkspaceRuntimeExtensionSchemas.meshColliderItem),
+        )),
+        scoped("logic_graph", mapOf("logic_graph" to s.obj(WorkspaceRuntimeExtensionSchemas.logicGraphData))),
         scoped("generation", mapOf("generated" to s.boolean(), "pending_layers" to s.array(s.handle()),
             "pending_classifications" to s.array(s.obj(mapOf("layer_id" to s.handle(),
                 "role" to s.choices(*SemanticTag.entries.map { it.name.lowercase() }.toTypedArray()),

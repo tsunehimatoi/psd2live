@@ -343,6 +343,10 @@ data class WorkspaceDocumentDiff(
 				if (a.interiorEffects != b.interiorEffects) add("interiorEffects")
 				if (a.keyformSetEdits != b.keyformSetEdits || a.keyformCopyEdits != b.keyformCopyEdits || a.keyformDeleteEdits != b.keyformDeleteEdits) add("keyformSetEdits")
 				if (a.hitAreas != b.hitAreas) add("hitAreas")
+				if (a.touchPolicies != b.touchPolicies) add("touchPolicies")
+				if (a.dynamicSurfaces != b.dynamicSurfaces) add("dynamicSurfaces")
+				if (a.colliders != b.colliders || a.meshColliders != b.meshColliders) add("colliders")
+				if (a.logicGraph != b.logicGraph) add("logicGraph")
 				if (a.motionClips != b.motionClips) add("clips")
 				if (a.parameterEdits != b.parameterEdits || a.deletedParameterIds != b.deletedParameterIds) add("parameters")
 				if (a.simEdits != b.simEdits) add("bakes")
@@ -469,6 +473,21 @@ internal object WorkspaceCherryPicker {
 		}
 		if (sourceParent.rigEdits.hitAreas != source.rigEdits.hitAreas) {
 			nextRig = nextRig.copy(hitAreas = source.rigEdits.hitAreas)
+		}
+		if (sourceParent.rigEdits.touchPolicies != source.rigEdits.touchPolicies) {
+			nextRig = nextRig.copy(touchPolicies = source.rigEdits.touchPolicies)
+		}
+		if (sourceParent.rigEdits.dynamicSurfaces != source.rigEdits.dynamicSurfaces) {
+			nextRig = nextRig.copy(dynamicSurfaces = source.rigEdits.dynamicSurfaces)
+		}
+		if (sourceParent.rigEdits.colliders != source.rigEdits.colliders) {
+			nextRig = nextRig.copy(colliders = source.rigEdits.colliders)
+		}
+		if (sourceParent.rigEdits.meshColliders != source.rigEdits.meshColliders) {
+			nextRig = nextRig.copy(meshColliders = source.rigEdits.meshColliders)
+		}
+		if (sourceParent.rigEdits.logicGraph != source.rigEdits.logicGraph) {
+			nextRig = nextRig.copy(logicGraph = source.rigEdits.logicGraph)
 		}
 		if (sourceParent.rigEdits.motionClips != source.rigEdits.motionClips) {
 			nextRig = nextRig.copy(motionClips = source.rigEdits.motionClips)

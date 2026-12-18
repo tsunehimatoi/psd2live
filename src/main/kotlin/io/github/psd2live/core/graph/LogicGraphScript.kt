@@ -351,7 +351,45 @@ object LogicGraphScript {
 			}
 		}
 
+		private fun resolveSmIndex(tok: Token): Int {
+			val idx = when (tok.kind) {
+				Kind.NUMBER -> tok.text.toIntOrNull() ?: -1
+				Kind.STRING, Kind.IDENT -> machines.indexOfFirst { it.id == tok.text }
+				else -> -1
+			}
+			if (idx !in machines.indices) {
+				errors += "Line ${tok.line}: unknown state machine '${tok.text}'"
+				return -1
+			}
+			return idx
+		}
+
 		private fun parseCall(name: String): Int {
+			if (name == "state_is") {
+				val smTok = next()
+				expect(Kind.COMMA, "','")
+				val stTok = next()
+				expect(Kind.RPAREN, "')'")
+				val smIdx = resolveSmIndex(smTok)
+				if (smIdx < 0) return emitConst(0f)
+				val sm = machines[smIdx]
+				val stIdx = when (stTok.kind) {
+					Kind.NUMBER -> stTok.text.toIntOrNull() ?: -1
+					Kind.STRING, Kind.IDENT -> sm.states.indexOfFirst { it.id == stTok.text }
+					else -> -1
+				}
+				if (stIdx !in sm.states.indices) {
+					errors += "Line ${stTok.line}: unknown state '${stTok.text}' in state machine '${sm.id}'"
+					return emitConst(0f)
+				}
+				return allocReg().also { ops += GraphOpIR.ReadState(smIdx, stIdx, it) }
+			}
+			if (name == "state_time") {
+				val smTok = next()
+				expect(Kind.RPAREN, "')'")
+				val smIdx = resolveSmIndex(smTok)
+				return if (smIdx >= 0) allocReg().also { ops += GraphOpIR.ReadStateTime(smIdx, it) } else emitConst(0f)
+			}
 			val args = ArrayList<Int>()
 			if (peek().kind != Kind.RPAREN) {
 				args += parseExpr()

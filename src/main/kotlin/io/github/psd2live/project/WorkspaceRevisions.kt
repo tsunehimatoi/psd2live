@@ -83,6 +83,7 @@ internal object WorkspaceRevisions {
 		if (rig.expressions == null) strip(", expressions=null")
 		if (rig.touchPolicies.isEmpty()) strip(", touchPolicies={}")
 		if (rig.meshColliders.isEmpty()) strip(", meshColliders=[]")
+		if (rig.colliders.isEmpty()) strip(", colliders=[]")
 		if (rig.dynamicSurfaces.isEmpty()) strip(", dynamicSurfaces=[]")
 		if (rig.logicGraph == null) strip(", logicGraph=null")
 		// A motion clip without events reads as clips did before they had them.

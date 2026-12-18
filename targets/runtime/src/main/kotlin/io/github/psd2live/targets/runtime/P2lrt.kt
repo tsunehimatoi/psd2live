@@ -403,23 +403,25 @@ public object P2lrt {
 		private fun advanced(): List<Triple<String, Int, () -> Unit>> {
 			val arcs = AdvancedData.arcs(ir)
 			val skins = AdvancedData.skins(ir)
-			val bones = (skins.flatMap { it.bones } + arcs.map { it.deformer }).distinct()
-			// The virtual bones the skins and arcs use, and the ones above them.
 			val byId = ir.advanced.virtualBones.associateBy { it.id }
+			// Simulations whose meshes and parameters all made it into the file, and the colliders they or standalone COLL entries use.
+			val sims = ir.advanced.simulations.filter { sim ->
+				sim.targets.all { it.mesh in meshIndex } && sim.particles.anchorMesh.all { it.isEmpty() || it in meshIndex } &&
+					sim.statics.all { st -> st.parameter in parameterIndex && st.offsets.keys.all { it in meshIndex } }
+			}
+			val colliders = ir.advanced.colliders.filter { c ->
+				(sims.any { c.id in it.colliders } || '#' !in c.id) &&
+					(c.mesh == null || c.mesh in meshIndex) &&
+					(c.deformer == null || c.deformer in deformerIndex || c.deformer in byId)
+			}
+			val bones = (skins.flatMap { it.bones } + arcs.map { it.deformer } + colliders.mapNotNull { it.deformer }.filter { it in byId }).distinct()
+			// The virtual bones the skins, arcs, and colliders use, and the ones above them.
 			val needed = HashSet<String>()
 			fun need(id: String?) { if (id != null && id in byId && needed.add(id)) need(byId.getValue(id).parent) }
 			bones.forEach(::need)
 			val virtual = ir.advanced.virtualBones.filter { it.id in needed }
 			val virtualIndex = virtual.withIndex().associate { it.value.id to deformers.size + it.index }
 			fun bone(id: String?): Int = id?.let { virtualIndex[it] } ?: deformer(id)
-			// Simulations whose meshes and parameters all made it into the file, and the colliders they use.
-			val sims = ir.advanced.simulations.filter { sim ->
-				sim.targets.all { it.mesh in meshIndex } && sim.particles.anchorMesh.all { it.isEmpty() || it in meshIndex } &&
-					sim.statics.all { st -> st.parameter in parameterIndex && st.offsets.keys.all { it in meshIndex } }
-			}
-			val colliders = ir.advanced.colliders.filter { c ->
-				sims.any { c.id in it.colliders } && (c.mesh == null || c.mesh in meshIndex) && (c.deformer == null || c.deformer in deformerIndex)
-			}
 			val colliderIndex = colliders.withIndex().associate { it.value.id to it.index }
 			val groupIndex = ir.physics.groups.withIndex().associate { it.value.id to it.index }
 			return buildList {

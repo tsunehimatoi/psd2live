@@ -213,7 +213,7 @@ internal fun registerAuthoringOperations(registry: WorkspaceOperationRegistry, w
 
     registerJsonOperation("inspect", "Read project context, find objects/layers/parameters, or inspect one kind:id's direct axes, channels and parent (also its organizational part and the static fields rig_edit_structure writes: opacity, colors, draw order, blend mode, clipping masks, culling, selectable, user data, quad). scope=generation lists what waits for rig_generate. No point arrays. Query and page before expanding.",
         buildJsonObject {
-            put("scope", choices("project", "settings", "preview", "generation", "objects", "layers", "parameters", "physics", "swings", "paths", "simulations", "interiors", "vertex_groups"))
+            put("scope", choices("project", "settings", "preview", "generation", "objects", "layers", "parameters", "physics", "swings", "paths", "simulations", "interiors", "vertex_groups", "surfaces", "touch_policies", "colliders", "logic_graph"))
             put("query", string())
             put("target", string())
             putJsonObject("offset") { put("type", "integer"); put("minimum", 0); put("description", "0-based page offset (minimum 0, default 0).") }

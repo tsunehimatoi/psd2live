@@ -26,6 +26,10 @@ internal val AGENT_TOOL_FAMILIES = listOf(
     AgentToolFamily("motion", "Read and edit motion clips and their parameter timelines: clips, keys, curves, poses, events and generated presets."),
     AgentToolFamily("expression", "Read and edit the model's expressions (exp3): create from a pose or snapshot, set entries with Add/Multiply/Overwrite blends and fades."),
     AgentToolFamily("hit_area", "Set up, order, delete or test the model's hit areas (model3 HitAreas): name meshes, add the Head/Body preset, test a point at a pose."),
+    AgentToolFamily("surface", "Configure ABI 1.6 embedded dynamic surfaces (SURF): bind video/screen/UI ArtMeshes with 4-corner UV calibration."),
+    AgentToolFamily("touch_policy", "Configure ABI 1.6 per-mesh touch policies (TOCH): passthrough, interactive or occluder hit-test overrides."),
+    AgentToolFamily("logic_graph", "Author, compile or inspect the ABI 1.6 AOT logic graph and state machines (GRPH): C/GLSL expression scripts, visual nodes and transitions."),
+    AgentToolFamily("collider", "Create, update, delete or list standalone ABI 1.6 COLL v2 2.5D collision capsules/spheres and MCOL ArtMesh 2D CCD colliders."),
     AgentToolFamily("pose", "Read and edit the pose (pose3): groups of parts of which one shows at a time, with linked parts and the switch fade."),
     AgentToolFamily("skeleton", "Read, infer and edit the authored skeleton (bones, binding, enable) and solve FK/IK poses.") {
         it.startsWith("draft_")

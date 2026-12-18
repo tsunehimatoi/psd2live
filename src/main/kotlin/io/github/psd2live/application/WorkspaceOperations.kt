@@ -20,6 +20,7 @@ internal class WorkspaceOperations(private val workspace: WorkspaceBackend,
         registerCanvasDeformOperations(registry, workspace)
         registerDrawOrderOperations(registry, workspace)
         registerHitAreaOperations(registry, workspace, workspace)
+        registerRuntimeExtensionOperations(registry, workspace, workspace)
         registerObjectOperations(registry, workspace)
         registerWarpControlOperations(registry, workspace, jobs)
         registerMeshTopologyOperations(registry, workspace)

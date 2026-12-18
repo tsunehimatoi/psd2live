@@ -805,6 +805,7 @@ internal class WorkspaceStore(
             if (document.rigEdits.hitAreas.isNotEmpty()) putJsonArray("hitAreas") { document.rigEdits.hitAreas.forEach { add(RigHitAreaSpec.toJson(it)) } }
             if (document.rigEdits.touchPolicies.isNotEmpty()) put("touchPolicies", JsonObject(document.rigEdits.touchPolicies.mapValues { JsonPrimitive(it.value) }))
             if (document.rigEdits.meshColliders.isNotEmpty()) putJsonArray("meshColliders") { document.rigEdits.meshColliders.forEach { add(RuntimeExtensionSpecs.meshColliderToJson(it)) } }
+            if (document.rigEdits.colliders.isNotEmpty()) putJsonArray("colliders") { document.rigEdits.colliders.forEach { add(RuntimeExtensionSpecs.colliderToJson(it)) } }
             if (document.rigEdits.dynamicSurfaces.isNotEmpty()) putJsonArray("dynamicSurfaces") { document.rigEdits.dynamicSurfaces.forEach { add(RuntimeExtensionSpecs.surfaceToJson(it)) } }
             document.rigEdits.logicGraph?.takeIf { !it.isEmpty }?.let { put("logicGraph", RuntimeExtensionSpecs.logicGraphToJson(it)) }
 			putJsonArray("parameters") {
@@ -958,6 +959,7 @@ internal class WorkspaceStore(
             hitAreas = rigEditObject.optionalArray("hitAreas").map { RigHitAreaSpec.fromJson(it.jsonObject) },
             touchPolicies = rigEditObject["touchPolicies"]?.jsonObject?.mapValues { it.value.jsonPrimitive.intOrNull ?: 0 }.orEmpty(),
             meshColliders = rigEditObject.optionalArray("meshColliders").map { RuntimeExtensionSpecs.meshColliderFromJson(it.jsonObject) },
+            colliders = rigEditObject.optionalArray("colliders").map { RuntimeExtensionSpecs.colliderFromJson(it.jsonObject) },
             dynamicSurfaces = rigEditObject.optionalArray("dynamicSurfaces").map { RuntimeExtensionSpecs.surfaceFromJson(it.jsonObject) },
             logicGraph = rigEditObject["logicGraph"]?.jsonObject?.let(RuntimeExtensionSpecs::logicGraphFromJson),
 			parameterEdits = rigEditObject.optionalArray("parameters").map { element ->
