@@ -2,12 +2,20 @@ package io.github.psd2live
 
 import io.github.psd2live.agent.AgentToolProfile
 import io.github.psd2live.agent.DEFAULT_MCP_PORT
+import io.github.psd2live.application.AppInstanceRegistry
+import io.github.psd2live.application.RunningInstanceInfo
+import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.AclFileAttributeView
+import java.nio.file.attribute.PosixFileAttributeView
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.Locale
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class HeadlessMcpCliTest {
 	@Test
@@ -126,5 +134,105 @@ class HeadlessMcpCliTest {
 	fun `export cli help and targets succeed without GUI`() {
 		assertEquals(0, ExportCli.run(listOf("export", "--help")))
 		assertEquals(0, ExportCli.run(listOf("targets")))
+	}
+
+	@Test
+	fun `mcp parses shape scope strict-scope and capture-dir flags and env fallbacks`() {
+		val parsed = requireNotNull(
+			HeadlessMcp.parseOptions(
+				listOf(
+					"mcp",
+					"--shape", "flat",
+					"--scope", "cubism",
+					"--strict-scope",
+					"--capture-dir", "custom-captures",
+				),
+				emptyMap(),
+			),
+		)
+		assertEquals("flat", parsed.shape)
+		assertEquals(AgentToolProfile.FULL, parsed.profile)
+		assertEquals("cubism", parsed.scope)
+		assertTrue(parsed.strictScope)
+		assertEquals(Path.of("custom-captures").toAbsolutePath(), parsed.captureDir)
+
+		val minimal = requireNotNull(HeadlessMcp.parseOptions(listOf("mcp", "--shape", "minimal"), emptyMap()))
+		assertEquals("minimal", minimal.shape)
+		assertEquals(AgentToolProfile.CORE, minimal.profile)
+
+		val fromEnv = requireNotNull(
+			HeadlessMcp.parseOptions(
+				listOf("mcp"),
+				mapOf(
+					HeadlessMcp.ENV_SHAPE to "grouped",
+					HeadlessMcp.ENV_SCOPE to "p2lrt",
+					HeadlessMcp.ENV_STRICT_SCOPE to "true",
+					HeadlessMcp.ENV_CAPTURE_DIR to "env-captures",
+				),
+			),
+		)
+		assertEquals("grouped", fromEnv.shape)
+		assertEquals(AgentToolProfile.CORE, fromEnv.profile)
+		assertEquals("p2lrt", fromEnv.scope)
+		assertTrue(fromEnv.strictScope)
+		assertEquals(Path.of("env-captures").toAbsolutePath(), fromEnv.captureDir)
+
+		assertFailsWith<IllegalArgumentException> {
+			HeadlessMcp.parseOptions(listOf("mcp", "--shape", "unknown"), emptyMap())
+		}
+		assertFailsWith<IllegalArgumentException> {
+			HeadlessMcp.parseOptions(listOf("mcp", "--scope", "invalid"), emptyMap())
+		}
+	}
+
+	@Test
+	fun `instance registry writes owner-only token file and cleans up on close and prune`() {
+		val dir = Files.createTempDirectory("psd2live-token-test-")
+		try {
+			val registry = AppInstanceRegistry(
+				directory = dir,
+				currentInstanceId = "headless-test-1",
+				kind = RunningInstanceInfo.KIND_HEADLESS,
+			)
+			val secret = "t".repeat(48)
+			val tokenPath = registry.writeToken(secret)
+			assertTrue(Files.isRegularFile(tokenPath))
+			assertEquals(secret, AppInstanceRegistry.readTokenFile(dir, "headless-test-1"))
+
+			val posix = Files.getFileAttributeView(tokenPath, PosixFileAttributeView::class.java)
+			if (posix != null) {
+				assertEquals("rw-------", PosixFilePermissions.toString(posix.readAttributes().permissions()))
+			} else {
+				val acl = Files.getFileAttributeView(tokenPath, AclFileAttributeView::class.java)
+				if (acl != null) {
+					assertEquals(1, acl.acl.size)
+					assertEquals(acl.owner, acl.acl.single().principal())
+				}
+			}
+
+			registry.close()
+			assertFalse(Files.exists(tokenPath))
+			assertNull(AppInstanceRegistry.readTokenFile(dir, "headless-test-1"))
+
+			// Dead instance entry + stale token file are pruned by listLiveInstances.
+			val deadId = "headless-dead-999"
+			Files.writeString(
+				dir.resolve("$deadId.json"),
+				AppInstanceRegistry.encodeRecord(
+					RunningInstanceInfo(instanceId = deadId, pid = 999999L, startInstant = "2020-01-01T00:00:00Z", kind = RunningInstanceInfo.KIND_HEADLESS),
+				).toString(),
+			)
+			val deadToken = AppInstanceRegistry.writeTokenFile(dir, deadId, "stale-token")
+			assertTrue(Files.exists(deadToken))
+
+			val live = AppInstanceRegistry.listLiveInstances(dir) { _, _ -> false }
+			assertTrue(live.isEmpty())
+			assertFalse(Files.exists(deadToken))
+			assertFalse(Files.exists(dir.resolve("$deadId.json")))
+		} finally {
+			Files.walk(dir).use { stream ->
+				stream.sorted(Comparator.reverseOrder()).forEach { runCatching { Files.deleteIfExists(it) } }
+			}
+		}
 	}
 }

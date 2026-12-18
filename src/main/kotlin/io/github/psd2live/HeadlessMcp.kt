@@ -1,15 +1,18 @@
 package io.github.psd2live
 
+import io.github.psd2live.agent.AgentCapabilityScope
 import io.github.psd2live.agent.AgentMcpConfig
 import io.github.psd2live.agent.AgentMcpCredentials
 import io.github.psd2live.agent.AgentMcpService
 import io.github.psd2live.agent.AgentToolProfile
+import io.github.psd2live.agent.AgentToolShape
 import io.github.psd2live.agent.DEFAULT_MCP_PORT
 import io.github.psd2live.application.AppInstanceRegistry
 import io.github.psd2live.application.HeadlessPresentation
 import io.github.psd2live.application.RunningInstanceInfo
 import io.github.psd2live.application.WorkspaceHost
 import io.github.psd2live.application.WorkspaceOperations
+import io.github.psd2live.application.WorkspaceViewCaptureSandbox
 import io.github.psd2live.core.CubismSdkPreviewSession
 import java.nio.file.Files
 import java.nio.file.Path
@@ -29,6 +32,10 @@ internal object HeadlessMcp {
 	internal const val ENV_TOKEN = "PSD2LIVE_MCP_TOKEN"
 	internal const val ENV_STORE = "PSD2LIVE_MCP_STORE"
 	internal const val ENV_PROFILE = "PSD2LIVE_MCP_PROFILE"
+	internal const val ENV_SHAPE = "PSD2LIVE_MCP_SHAPE"
+	internal const val ENV_SCOPE = "PSD2LIVE_MCP_SCOPE"
+	internal const val ENV_STRICT_SCOPE = "PSD2LIVE_MCP_STRICT_SCOPE"
+	internal const val ENV_CAPTURE_DIR = "PSD2LIVE_MCP_CAPTURE_DIR"
 	internal const val ENV_RUNTIME_FILE = "PSD2LIVE_MCP_RUNTIME_FILE"
 	internal const val ENV_PID_FILE = "PSD2LIVE_MCP_PID_FILE"
 	internal const val ENV_LOCALE = "PSD2LIVE_LOCALE"
@@ -37,9 +44,11 @@ internal object HeadlessMcp {
 	internal const val ENV_INSTANCES_DIR = "PSD2LIVE_MCP_INSTANCES_DIR"
 
 	internal const val USAGE = """Usage:
-  psd2live mcp [--port N] [--token T] [--store DIR] [--profile core|full] [--runtime-file FILE]
-               [--pid-file FILE] [--instances-dir DIR] [--no-register-instance]
+  psd2live mcp [--port N] [--token T] [--store DIR] [--profile core|full] [--shape minimal|grouped|flat]
+               [--scope cubism|p2lrt|all] [--strict-scope] [--capture-dir DIR]
+               [--runtime-file FILE] [--pid-file FILE] [--instances-dir DIR] [--no-register-instance]
                [--locale TAG] [--parent-pid PID] [--idle-timeout SEC]
+  psd2live mcp stdio [--instance ID | --project PATH | --endpoint URL] [--token T]
 
 Starts a headless Streamable HTTP MCP server bound to 127.0.0.1 without opening a GUI window.
 All options can also be provided via environment variables (CLI flags take precedence).
@@ -48,7 +57,11 @@ Options & Defaults:
   --port N               Port to bind (env: PSD2LIVE_MCP_PORT; default: 23871; 0 for ephemeral)
   --token T              Bearer token, 32..256 URL-safe chars (env: PSD2LIVE_MCP_TOKEN; default: auto-generated)
   --store DIR            Isolated workspace store directory (env: PSD2LIVE_MCP_STORE; default: ~/psd2live-mcp)
-  --profile core|full    Toolset mode: `core` folds ops into families; `full` exposes all ops (env: PSD2LIVE_MCP_PROFILE; default: core)
+  --profile core|full    Legacy alias for toolset shape: `core`->grouped, `full`->flat (env: PSD2LIVE_MCP_PROFILE; default: core)
+  --shape S              Toolset shape: minimal|grouped|flat (env: PSD2LIVE_MCP_SHAPE; default: grouped)
+  --scope S              Capability scope: cubism|p2lrt|all (env: PSD2LIVE_MCP_SCOPE; default: all)
+  --strict-scope         Reject out-of-scope operations even via workspace_call (env: PSD2LIVE_MCP_STRICT_SCOPE)
+  --capture-dir DIR      Sandbox directory for file-mode view captures (env: PSD2LIVE_MCP_CAPTURE_DIR)
   --runtime-file FILE    Write connection metadata JSON to FILE (env: PSD2LIVE_MCP_RUNTIME_FILE; omitted by default)
   --pid-file FILE        Write current PID to FILE and remove on exit (env: PSD2LIVE_MCP_PID_FILE)
   --instances-dir DIR    Multi-instance registry directory (env: PSD2LIVE_MCP_INSTANCES_DIR; default: ~/.psd2live/instances)
@@ -70,16 +83,22 @@ Exit codes: 0 clean shutdown, 1 startup/runtime failure, 2 usage error."""
 	private const val MONITOR_POLL_MILLIS = 1_000L
 
 	private val SUPPORTED_VALUE_FLAGS = setOf(
-		"--port", "--token", "--store", "--profile", "--runtime-file",
-		"--pid-file", "--instances-dir", "--locale", "--parent-pid", "--idle-timeout",
+		"--port", "--token", "--store", "--profile", "--shape", "--scope", "--capture-dir",
+		"--runtime-file", "--pid-file", "--instances-dir", "--locale", "--parent-pid", "--idle-timeout",
 	)
-	private val SUPPORTED_BOOL_FLAGS = setOf("--no-register-instance")
+	private val SUPPORTED_BOOL_FLAGS = setOf("--no-register-instance", "--strict-scope")
+	internal val VALID_SHAPES = setOf("minimal", "grouped", "flat")
+	internal val VALID_SCOPES = setOf("cubism", "p2lrt", "all")
 
 	internal data class Options(
 		val port: Int = DEFAULT_MCP_PORT,
 		val token: String? = null,
 		val store: Path? = null,
 		val profile: AgentToolProfile = AgentToolProfile.CORE,
+		val shape: String = "grouped",
+		val scope: String = "all",
+		val strictScope: Boolean = false,
+		val captureDir: Path? = null,
 		val runtimeFile: Path? = null,
 		val pidFile: Path? = null,
 		val instancesDir: Path? = null,
@@ -88,6 +107,22 @@ Exit codes: 0 clean shutdown, 1 startup/runtime failure, 2 usage error."""
 		val parentPid: Long? = null,
 		val idleTimeoutSeconds: Long? = null,
 	)
+
+	internal fun normalizeShape(raw: String): Pair<String, AgentToolProfile> = when (raw.trim().lowercase(Locale.ROOT)) {
+		"minimal" -> "minimal" to AgentToolProfile.CORE
+		"grouped", "core" -> "grouped" to AgentToolProfile.CORE
+		"flat", "full" -> "flat" to AgentToolProfile.FULL
+		else -> throw IllegalArgumentException("Unknown shape/profile: $raw (expected minimal, grouped, flat, core, or full)")
+	}
+
+	internal fun normalizeScope(raw: String): String {
+		val normalized = raw.trim().lowercase(Locale.ROOT)
+		require(normalized in VALID_SCOPES) { "Unknown scope: $raw (expected cubism, p2lrt, or all)" }
+		return normalized
+	}
+
+	private fun parseEnvBoolean(raw: String?): Boolean =
+		raw?.trim()?.lowercase(Locale.ROOT) in setOf("1", "true", "yes", "on")
 
 	/** Parses `mcp` CLI arguments with environment fallbacks, or returns null when `--help`/`-h` was requested. */
 	internal fun parseOptions(arguments: List<String>, env: Map<String, String> = System.getenv()): Options? {
@@ -116,9 +151,18 @@ Exit codes: 0 clean shutdown, 1 startup/runtime failure, 2 usage error."""
 		val port = resolveOption("--port", ENV_PORT)?.let { raw ->
 			raw.toIntOrNull()?.takeIf { it in 0..65535 } ?: throw IllegalArgumentException("Invalid port: $raw")
 		} ?: DEFAULT_MCP_PORT
-		val profile = resolveOption("--profile", ENV_PROFILE)?.let {
-			requireNotNull(AgentToolProfile.fromKey(it)) { "Unknown profile: $it" }
-		} ?: AgentToolProfile.CORE
+		val rawShapeOrProfile = values["--shape"]
+			?: values["--profile"]
+			?: env[ENV_SHAPE]?.trim()?.takeIf { it.isNotEmpty() }
+			?: env[ENV_PROFILE]?.trim()?.takeIf { it.isNotEmpty() }
+		val (shape, profile) = if (rawShapeOrProfile != null) {
+			normalizeShape(rawShapeOrProfile)
+		} else {
+			"grouped" to AgentToolProfile.CORE
+		}
+		val scope = resolveOption("--scope", ENV_SCOPE)?.let(::normalizeScope) ?: "all"
+		val strictScope = "--strict-scope" in flags || parseEnvBoolean(env[ENV_STRICT_SCOPE])
+		val captureDir = resolveOption("--capture-dir", ENV_CAPTURE_DIR)?.let { Path.of(it).toAbsolutePath() }
 		val locale = resolveOption("--locale", ENV_LOCALE)?.let { raw ->
 			val parsed = Locale.forLanguageTag(raw.replace('_', '-'))
 			require(parsed.language.isNotEmpty()) { "Invalid locale: $raw" }
@@ -135,6 +179,10 @@ Exit codes: 0 clean shutdown, 1 startup/runtime failure, 2 usage error."""
 			token = resolveOption("--token", ENV_TOKEN),
 			store = resolveOption("--store", ENV_STORE)?.let { Path.of(it).toAbsolutePath() },
 			profile = profile,
+			shape = shape,
+			scope = scope,
+			strictScope = strictScope,
+			captureDir = captureDir,
 			runtimeFile = resolveOption("--runtime-file", ENV_RUNTIME_FILE)?.let { Path.of(it).toAbsolutePath() },
 			pidFile = resolveOption("--pid-file", ENV_PID_FILE)?.let { Path.of(it).toAbsolutePath() },
 			instancesDir = resolveOption("--instances-dir", ENV_INSTANCES_DIR)?.let { Path.of(it).toAbsolutePath() },
@@ -161,7 +209,7 @@ Exit codes: 0 clean shutdown, 1 startup/runtime failure, 2 usage error."""
 		parsed.locale?.let { Locale.setDefault(it) }
 		val store = parsed.store ?: Path.of(System.getProperty("user.home"), "psd2live-mcp").toAbsolutePath()
 		Files.createDirectories(store)
-		val instanceId = AppInstanceRegistry.newInstanceId()
+		val instanceId = AppInstanceRegistry.newInstanceId(RunningInstanceInfo.KIND_HEADLESS)
 		val instanceRegistry = if (parsed.registerInstance) {
 			AppInstanceRegistry(
 				directory = parsed.instancesDir ?: AppInstanceRegistry.defaultDirectory(),
@@ -174,7 +222,13 @@ Exit codes: 0 clean shutdown, 1 startup/runtime failure, 2 usage error."""
 		val presentation = HeadlessPresentation()
 		val host = WorkspaceHost(presentation, store, instanceId = instanceId, instanceRegistry = instanceRegistry)
 		presentation.attach(host, instanceRegistry)
-		val operations = WorkspaceOperations(host, instanceRegistry = instanceRegistry)
+		val operations = WorkspaceOperations(
+			workspace = host,
+			instanceRegistry = instanceRegistry,
+			captureDirectory = parsed.captureDir ?: WorkspaceViewCaptureSandbox.defaultCaptureDirectory(),
+		)
+		val shape = AgentToolShape.fromKey(parsed.shape) ?: AgentToolShape.fromProfile(parsed.profile)
+		val scope = AgentCapabilityScope.fromKey(parsed.scope) ?: AgentCapabilityScope.ALL
 		// Do not write the default ~/.psd2live/mcp-runtime.json unless explicitly requested, so a headless session
 		// never overwrites a running editor's discovery metadata or mismatches its stored preferences token.
 		val service = AgentMcpService(host, AgentMcpConfig(
@@ -182,8 +236,14 @@ Exit codes: 0 clean shutdown, 1 startup/runtime failure, 2 usage error."""
 			token = parsed.token ?: AgentMcpCredentials.generateToken(),
 			profile = parsed.profile,
 			runtimeFile = parsed.runtimeFile,
+			shape = shape,
+			scope = scope,
+			strictScope = parsed.strictScope,
+			captureDirectory = parsed.captureDir,
 		), operations)
 		val connection = service.start()
+		// Write owner-only token file before publishing endpoint so CLI clients discovering the instance can authenticate immediately.
+		instanceRegistry?.writeToken(connection.token)
 		instanceRegistry?.updateMcp(connection.endpoint, parsed.profile.key)
 		parsed.pidFile?.let { file ->
 			file.parent?.let { Files.createDirectories(it) }
@@ -216,6 +276,7 @@ Exit codes: 0 clean shutdown, 1 startup/runtime failure, 2 usage error."""
 			runCatching { operations.close() }
 			runCatching { host.close() }
 			runCatching { presentation.close() }
+			runCatching { instanceRegistry?.deleteToken() }
 			runCatching { instanceRegistry?.close() }
 			parsed.pidFile?.let { runCatching { Files.deleteIfExists(it) } }
 			watchdog.interrupt()

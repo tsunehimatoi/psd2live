@@ -38,11 +38,23 @@ internal fun runHeadlessCli(command: List<String>) {
 		exitProcess(1)
 	}
 	if (command.first() == "mcp") {
+		if (command.getOrNull(1) == "stdio") {
+			exitProcess(StdioMcpCli.run(command))
+		}
 		// A failure to start must end the process: the workspace's threads would keep it alive otherwise.
 		exitProcess(runCatching { HeadlessMcp.run(command) }.getOrElse { failure ->
 			System.err.println(failure.message ?: failure.javaClass.simpleName)
 			1
 		})
+	}
+	if (command.first() == "server") {
+		exitProcess(ServerCli.run(command))
+	}
+	if (command.first() == "call") {
+		exitProcess(CallCli.run(command))
+	}
+	if (command.first() == "help") {
+		exitProcess(HelpCli.run(command))
 	}
 	if (command.first() == "export" || command.first() == "targets") {
 		exitProcess(ExportCli.run(command))
