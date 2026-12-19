@@ -44,10 +44,22 @@ jobs:
           grep -q "MIT License" LICENSE
 
       - name: Test default (pure .p2lrt)
-        run: cargo test --release
+        shell: bash
+        run: |
+          if [[ "${{ runner.os }}" == "Windows" ]]; then
+            cargo test --release -- --test-threads=1
+          else
+            cargo test --release
+          fi
 
       - name: Test optional cubism-host feature
-        run: cargo test --release --features cubism-host
+        shell: bash
+        run: |
+          if [[ "${{ runner.os }}" == "Windows" ]]; then
+            cargo test --release --features cubism-host -- --test-threads=1
+          else
+            cargo test --release --features cubism-host
+          fi
 
       - name: Check WASM builds (both variants)
         run: |
