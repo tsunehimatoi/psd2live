@@ -254,6 +254,42 @@ class ReadmeShotsTool {
 			SwingUtilities.invokeAndWait { vm.openWorkspacePreset(WorkspacePreset.PHYSICS) }
 			idle()
 			capture("40-physics")
+			// Logic Graph panel with an interactive pet logic script lifted to visual nodes + state machine.
+			runCatching {
+				val sampleScript = """
+					float stroke = smoothstep(0.1, 0.8, input.stroke_speed);
+					param.ParamAngleZ += smooth_damp(stroke * 12.0, 0.15);
+					expr.blush = input.stroke_speed > 0.5;
+					if (input.cloth_tension > 0.6) {
+					    state.main = "annoyed";
+					}
+				""".trimIndent()
+				val machines = listOf(
+					io.github.psd2live.document.RigLogicMachine(
+						id = "main",
+						initialState = "idle",
+						states = listOf(
+							io.github.psd2live.document.RigLogicState(id = "idle", clipId = firstClipId ?: "Idle", layer = 0, fadeIn = 0.25f),
+							io.github.psd2live.document.RigLogicState(id = "annoyed", clipId = firstClipId ?: "Idle", layer = 1, fadeIn = 0.15f, onFinish = "idle", expressionId = "angry"),
+						),
+					),
+				)
+				val lifted = io.github.psd2live.core.graph.LogicGraphModel.fromScript(sampleScript, machines)
+				val graphEdit = io.github.psd2live.document.RigLogicGraphEdit(
+					script = sampleScript,
+					machines = lifted.machines,
+					nodes = lifted.nodes,
+					links = lifted.links,
+				)
+				SwingUtilities.invokeAndWait {
+					vm.openWorkspacePreset(WorkspacePreset.EDIT)
+					vm.updateLogicGraph(graphEdit)
+					vm.openLogicGraph()
+				}
+				idle()
+				Thread.sleep(600)
+				capture("40-logic-graph")
+			}.onFailure { log.appendLine("logic-graph shot failed: ${it.message}") }
 			SwingUtilities.invokeAndWait { vm.showStartPage(StartSection.RECENT) }
 			Thread.sleep(800)
 			capture("01-start-recent")

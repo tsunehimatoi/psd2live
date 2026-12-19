@@ -1,291 +1,258 @@
 <div align="center">
 
 <!-- lang: zh en ko ja -->
-> [中文](README.md) · [English](README.en.md) · [한국어](README.ko.md) · **日本語**
+<sub>[中文](README.md) · [English](README.en.md) · [한국어](README.ko.md) · **日本語**</sub>
 
 # PSD2Live
 
-**自由でオープンソースの 2D リギング＆アニメーションスイート**
-
+**自由でオープンソースの 2D リギング＆アニメーションスイート**<br>
 クリエイター・AI・開発者に、開かれた完全な基盤機能を提供<br>
 軽量な自動セットアップを添えてデスクトップエディタで単独制作できるほか、<br>
 ヘッドレスエンジンとして Agent パイプラインへ接続し、オープンランタイムをアプリや描画ホストへ組み込み可能 —— Cubism エコシステム互換
 
-[![Release](https://img.shields.io/github/v/release/tsunehimatoi/psd2live?label=%E3%83%80%E3%82%A6%E3%83%B3%E3%83%AD%E3%83%BC%E3%83%89)](https://github.com/tsunehimatoi/psd2live/releases/latest)
-[![License](https://img.shields.io/badge/license-GPL--3.0%20%2F%20MIT-blue)](#ライセンス)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)](#ダウンロード)
-[![Formats](https://img.shields.io/badge/moc3%20%2F%20cmo3-3.0%20%E2%80%93%205.3-ff6b9d)](#書き出しと再生)
-[![MCP](https://img.shields.io/badge/MCP-Local%20Server-8a63d2)](#agentmcp-との接続)
+[![Release](https://img.shields.io/github/v/release/tsunehimatoi/psd2live?style=flat-square&label=%E3%83%AA%E3%83%AA%E3%83%BC%E3%82%B9&labelColor=1f2937&color=2563eb)](https://github.com/tsunehimatoi/psd2live/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/tsunehimatoi/psd2live/total?style=flat-square&label=%E3%83%80%E3%82%A6%E3%83%B3%E3%83%AD%E3%83%BC%E3%83%89&labelColor=1f2937&color=059669)](https://github.com/tsunehimatoi/psd2live/releases)
+[![Stars](https://img.shields.io/github/stars/tsunehimatoi/psd2live?style=flat-square&label=Stars&labelColor=1f2937&color=d97706)](https://github.com/tsunehimatoi/psd2live/stargazers)
+[![License](https://img.shields.io/badge/GPL--3.0%20%2F%20MIT-475569?style=flat-square&label=%E3%83%A9%E3%82%A4%E3%82%BB%E3%83%B3%E3%82%B9&labelColor=1f2937)](#ライセンス)
 
-[ダウンロード](https://github.com/tsunehimatoi/psd2live/releases/latest) · [クイックスタート](#クイックスタート) · [ドキュメント](docs/ja/README.md) · [更新履歴](docs/ja/CHANGELOG.md) · [ロードマップ](docs/ja/ROADMAP.md)
+[**ダウンロード**](https://github.com/tsunehimatoi/psd2live/releases/latest) &nbsp;·&nbsp; [クイックスタート](#クイックスタート) &nbsp;·&nbsp; [ドキュメント](docs/ja/README.md) &nbsp;·&nbsp; [更新履歴](docs/ja/CHANGELOG.md) &nbsp;·&nbsp; [Discussions](https://github.com/tsunehimatoi/psd2live/discussions) &nbsp;·&nbsp; [**README4AGENT**](README4AGENT.md)
+
+<br>
+
+<img src="docs/imgs/readme/workspace-edit.webp" alt="PSD2Live デスクトップエディター：統合リギングキャンバス、階層ツリーと関係バッジ、非破壊モディファイアスタック、レイヤーパネル" width="900">
 
 </div>
 
-**PSD2Live は、無料かつオープンソースの 2D キャラクターリギング＆アニメーションスイートです。** 素材とペイント、メッシュと変形、リギング、シミュレーション、アニメーション、AI 協業（MCP とプラグイン拡張）、マルチターゲット書き出しまで 2D キャラクター制作パイプライン全体に対応します。空キャンバスから手動で制作することも、PSD から初版を自動生成することも、AI と同じプロジェクトを共同編集することもでき、すべての変更は分岐履歴と再再生可能な編集として保存されます。
+| 対象 | 主な用途 | ジャンプ |
+| --- | --- | --- |
+| **クリエイター** | 2D リギング、布シミュレーション、ロジックグラフ、アニメーションを単独完結（軽量な自動セットアップ併用可） | [デスクトップエディター](#デスクトップエディター) |
+| **AI と自動化** | デスクトップ・コンパニオン・ヘッドレス CLI / MCP から共通の基盤エンジンと分岐履歴を操作 | [ヘッドレスエンジンと Agent](#ヘッドレスエンジンと-agent) · [README4AGENT](README4AGENT.md) |
+| **開発者とホスト** | MIT ライセンスの Rust ランタイム `p2lrt` を組み込み、または Cubism 等の各形式へ書き出し | [p2lrt オープンランタイム](#p2lrt-オープンランタイム) · [書き出しと互換性](#書き出しと互換性) |
 
 > [!NOTE]
-> PSD2Live は単体で完結するリギング＆アニメーション環境です。編集とリアルタイムプレビューは組み込みのオープンソース `p2lrt` ランタイムで動作し、非破壊モディファイア、2D シミュレーション、ワールドライトの自動影などの拡張機能は書き出し時にネイティブ構造へベイクされ、納品モデルは PSD2Live に依存しません。
+> **デモ素材について**：本ページに掲載するキャラクター例とインタラクティブデモは、パイプラインおよびランタイム機能を示す目的で AI または自動処理により直接生成したもので、手作業による調整は行っていません。実際の制作では、仕上がり品質を高めるために人手による調整・仕上げが不可欠であり、これらのデモはモデル品質の上限を示すものではありません。
 
-## 対象ユーザー
-
-| 目的・立場 | PSD2Live でできること |
-| --- | --- |
-| **独立した 2D リギング＆アニメーションエディターが欲しい** | Cubism Editor なしで編集・プレビュー・`.moc3` / `.cmo3` 書き出しが可能。内蔵ペイント、随時素材追加、SVG ベクターレイヤー、非破壊モディファイア、物理シミュレーション、アニメーション機能を搭載 |
-| **AI との協業や自動化ワークフローを組みたい** | ローカル MCP サーバーが UI と同一のコマンド・分岐履歴を共有。視覚的な検視、ヘッドレス実行、コードによるモディファイア開発に対応し、いつでも巻き戻せる退路を確保 |
-| **経験者で、反復的な初期作業を減らしたい** | メッシュ・デフォーマ階層・顔パラメータ・影・物理を自動生成し、キャンバス上で個別に仕上げられます。手動の修正は再再生可能な編集として保存され、再生成後も維持されます |
-| **未経験で、まず動くモデルを作りたい** | 命名ルールに沿ってレイヤーを分け、読み込んでプリセットを選ぶだけで待機・まばたき・うなずき・髪物理付きのモデルを作成可能。アプリ内のヘルプと対話チュートリアルで段階的に学べます |
-| **自作アプリやゲームに組み込みたい** | オープンソースの Rust ランタイム `p2lrt` により、C / C++、.NET、Android、Web、Godot へ組み込めます（ソフトウェアレンダラー内蔵）。動画・連番画像・Spine・glTF・Unity（実験的）への書き出しにも対応します |
+---
 
 ## デスクトップエディター
 
-自動生成を使わず、独立した 2D リギング＆アニメーションエディターとして使うだけでも完結した作業環境を提供します。
+独立して完結する 2D リギング＆アニメーション制作環境——空キャンバス、単体／複数画像、SVG、階層 PSD、`.cmo3` から開始でき、すべての編集を再再生可能な分岐履歴として保存します。
 
-- **画像編集ソフトのように随時素材と参考画像を追加**：パーツ追加のたびに PSD 全体を読み込み直す必要はありません。空キャンバスから開始したり、新しい画像を ArtMesh として階層ツリーへ直接ドラッグ＆ドロップしたり、特定ポーズに固定した参考画像を見ながら造形を調整できます。
-- **エディター内で直接ペイント**：ブラシ、消しゴム、選択範囲、単色輪郭塗り、縁取りを内蔵し、隠れ部分の描き足しや輪郭修正のために外部ペイントソフトへ切り替える必要がありません。元のメッシュ範囲を超えた場合はそのままメッシュを再構築できます。
-- **ネイティブ SVG ベクター素材と高解像度化**：SVG をそのまま素材に使え、実行時に必要に応じてラスタライズされるため解像度変更やグループ分割が自在です。ビットマップレイヤーでもテクスチャ高画質化（`Ctrl+U`）や 2× SVG 試作に対応します。
-- **自由に組み合わせられるプリセット体系**：好みの出発点を自由に選択・組み合わせ・オン／オフ・調整でき、確定時にいつでもネイティブ構造へ「適用」できます。経験者は**プリセットを一切入れずゼロから始める**こともできます。
-- **キャンバス＆リギングツール**：前後分割、独立メッシュ分割、変形パス、変形ブラシ、全ピクセル被覆の適応自動メッシュ。
-- **布・影の生成とアニメーションツール**：ツールを使って 2D 布・髪シミュレーション（カプセル障害物・布の織り目方向ペイント対応）やワールドライトの自動影を手軽に生成できます。アニメーション面ではパラメータコントローラー録画、モーションテンプレート再割り当て、物理・ローカル WAV 音声リップシンクのベイクに対応します。
-- **最適化された性能と描画設定**：高フレームレート GPU リアルタイム合成に対応。Windows では内蔵 GPU / 外部 GPU を自由に指定でき、レンダリング経路（GPU / ハイブリッド / 全ソフトウェア）、アンチエイリアス、テクスチャフィルタ、品質プリセット、フレームレート上限、省電力モードを切り替えられます。v3 プロジェクト形式により高速起動・差分保存・非ブロッキング履歴圧縮通知に対応します。
-- **一括自動化＆カスタムワークスペース**：画像の一括書き出し／差し替えと自動化（CLI・素材ブリッジ・ComfyUI ブリッジ）、カスタムショートカット、ドッキング可能な複数ワークスペース、`F1` 対話チュートリアル。
+<table>
+<tr>
+<td width="33.3%" valign="top"><img src="docs/imgs/readme/workspace-animation.webp" alt="アニメーションワークスペース：マルチトラックドープシート、カーブ、リアルタイムプレビュー"><br><sub><b>アニメーション＆タイムライン</b>：マルチトラック編集、録画、WAV リップシンク</sub></td>
+<td width="33.3%" valign="top"><img src="docs/imgs/readme/workspace-logic.webp" alt="ロジックノードグラフエディター、ステートマシン、ボーンオーバーレイ"><br><sub><b>ロジックグラフ＆状態機械</b>：ノード／スクリプト両対応、ランタイムへコンパイル</sub></td>
+<td width="33.3%" valign="top"><img src="docs/imgs/readme/workspace-texture.webp" alt="テクスチャワークスペース：アトラス配置とメモリ予算パネル"><br><sub><b>テクスチャアトラス＆予算</b>：複数ページ配置、レイヤー別密度と VRAM 見積もり</sub></td>
+</tr>
+</table>
 
-## AI 協業
+- **素材管理と内蔵ペイント**：パーツ追加・ネイティブ SVG・ポーズ参考画像を随時ドロップでき、ブラシ、選択、輪郭線、テクスチャ強化を内蔵。
+- **非破壊モディファイアと分岐履歴**：モディファイアを自由に重ねて調整・アップグレードし、確定時にネイティブ要素へ適用可能。Git 風の分岐比較と巻き戻しに対応。
+- **高効率なキャンバスと階層管理**：オブジェクト／要素フォーカス、ラジアルメニュー、ベジェメッシュ分割、マスク・グルー・前後分割の三視点関係管理。
+- **ネイティブ GPU プレビュー**：Direct3D 12、Metal、OpenGL、ソフトウェア描画を `p2lrt` で統一駆動し、ローカル導入した公式 SDK との比較表示にも対応。
+- **バッチ処理とカスタマイズ**：画像一括書き出し／差し替え（CLI・アセットブリッジ・ComfyUI ブリッジ）、ショートカット設定、ドッキングレイアウト、`F1` チュートリアル。
+
+### 適応流線メッシュ
+
+統一流線トポロジーエンジンが暗部シワ中心線・ホモトピー骨格・切り抜きゼロの外包を組み合わせ、低ポリゴンと複雑な輪郭追従を両立。取り込み時・キャンバス上でレイヤー別に主幹とエッジ帯密度を調整できます。
+
+![代表的な Live2D パーツに対する適応流線メッシュのトポロジー例：眉、顔、瞳孔と虹彩、ロング後髪、襟付きトップス、プリーツスカート、袖付き腕、湾曲テール](docs/imgs/readme/mesh-showcase.webp)
+
+![主幹予算と多層輪郭エッジ帯の分離比較：プリーツスカートの主幹予算 50% / 100% / 200%、顔の 1 / 2 / 3 層エッジ帯](docs/imgs/readme/mesh-budgets.webp)
+
+### 物理と 2D 布シミュレーション
+
+メッシュ上に固定ウェイトと空間コライダーを直接ペイントし、髪・スカート・袖・リボンの自然な遅れ揺れと揺り戻しを駆動。Cubism 書き出し時はネイティブキーフォームと振り子へ自動ベイクされ、`p2lrt` 拡張モードではリアルタイム XPBD ソルバーが直接計算します。
+
+![2D 布・髪シミュレーション比較（上から：tml / ds、左から：OFF / Cubism ベイク / p2lrt 拡張モードリアルタイム XPBD / 頂点固定ウェイトマップ）](docs/imgs/readme/sim-strip.webp)
+
+### 軽量な自動セットアップ
+
+素早く土台を作りたいときは、階層 PSD（中・英・日・韓のレイヤー名を自動認識）を取り込むだけで適応メッシュ、VTS 基準の頭部回転（`AngleX ±30°` / `AngleY ±20°`）、表情パラメータ、自動シャドウ、基本モーションと物理を生成できます。内蔵プリセットはすべて元画像のメッシュとデフォーマで駆動され、手動調整は再生成後も保持されます。
+
+![頭部パラメータ空間：サンプル 2 体の AngleX ±30・AngleY ±20 の 9 組み合わせにおける自動セットアップ結果](docs/imgs/readme/rig-head.webp)
+
+<details>
+<summary>表情パラメータ自動セットアップの比較を開く</summary>
+
+<br>
+
+![表情パラメータ：ニュートラル、まばたき、笑顔、驚き、怒り、悲しみの 6 状態](docs/imgs/readme/rig-face.webp)
+
+</details>
+
+---
+
+## ヘッドレスエンジンと Agent
 
 > [!NOTE]
-> 現時点で LLM は人間の美意識に沿ったオリジナルキャラクターの創作能力を備えていないため、利用者側にも一定の理解が不可欠です（動画やアプリ内蔵のヘルプ・チュートリアルから学べます）。AI 協業において PSD2Live は AI に可能な限りの能力・ツール・退路をすべて与え、その発揮を制限しません。結果に満足できない場合、ボトルネックは現在の LLM 自体の審美能力の不足にあり、そこは現時点では人間の側で補う必要があります。
+> PSD2Live は**完全な基盤機能のみを提供し、モデリング用 Skill・美的方針・画像生成モデルは内蔵しません**。任意の Agent や外部 Skill と組み合わせつつ、同じ分岐履歴ツリー上でいつでもレビュー・引き継ぎ・復元できます。AI Agent 向けのリリース選定・CLI / MCP 操作・マルチプロセス管理は [**README4AGENT.md**](README4AGENT.md) をご覧ください。
 
-- **人間と同一の基盤インターフェース**：ローカル MCP サーバーはデスクトップ UI と同じプロジェクトコマンド・状態機械を直接呼び出し、メッシュ・デフォーマ・パラメータ・モディファイア・素材（レイヤー PNG の一括書き出し／差し替えを含む）・書き出しまで全機能を開放します。
-- **視覚・検視ツール**：構造化取得（`workspace_overview`、`workspace_inspect`）に加え、任意パラメータ姿勢での描画画像や部分ビュー・参考比較ツールを提供し、視覚能力を持つ Agent が画面を見て確認できます。
-- **マルチプラットフォーム・ヘッドレス実行**：Windows / Linux / macOS に対応し、デスクトップや GPU のない Linux 環境でもヘッドレス＋ソフトウェアレンダリングで動作するため、**クラウド Agent（Grok Bot、Dot など）**が Linux マシンやサーバー上で自由にプロジェクト操作と書き出しを行えます。普段使っているクラウドのアシスタントに PSD2Live を渡して、自分自身の姿を作らせてみることもできます（いまのところは不完全ながらもどこか可愛らしい GIF で返ってくることが多いでしょうが、LLM の将来は誰にも分かりません。ニッチ領域での創発にも少し期待できるかもしれません）。
-- **退路としての Git 風履歴ツリー**：AI の各ステップは人間の編集と同じ分岐履歴ツリーに記録され、ドライラン（`workspace_preview_edits`）、アトミック一括コミット（`workspace_apply_edits`）、MCP 経由のブランチ・ログ・差分・巻き戻しに対応します。AI が大きく方向を外れても任意の地点へ戻せます。
-- **コードでプラグインを作成（Mod のように）**：プラグインシステムは独立した JAR、WebAssembly モジュール、分離外部プロセスの重量級 AI / Python プラグインに対応し、高いコード表現力と多様性を備えます。AI がコード生成能力を活かして独自のリギング・ジオメトリ変形・物理・一括処理プラグインを書いてホットロードできるほか、自作プラグインの改変や共有も行えます（10 MB 以下の軽量外部プラグインは v3 プロジェクトへ埋め込まれ、未知のプラグインは信頼確認が表示されます。プロジェクトやプラグインの配布元を信頼できると確認したうえで許可してください）。
+デスクトップ・コンパニオン・純粋ヘッドレスの 3 形態で、完全に同一の編集コマンド・ステートマシン・分岐履歴を共有します。
 
-## 自動生成と機能検証
+| 実行形態 | 主な用途 | 接続方法 |
+| --- | --- | --- |
+| **デスクトップ協調** | クリエイターがリアルタイム画面を見ながら AI と共同編集 | ローカル MCP を既定で待ち受け。**設定 → MCP** から設定をコピー |
+| **デスクトップコンパニオン** | Agent 主導で必要なときだけプレビューや単体パネルを表示 | `psd2live companion` でトレイ常駐。オンデマンド表示からフルエディターへ展開 |
+| **純粋ヘッドレス** | サーバー、CI、コンテナ、クラウド Agent | ヘッドレスポータブル版または Fat JAR。ソフトウェア描画とネイティブ `mcp stdio` に対応 |
 
-レイヤー分けされた PSD の読み込み時に日・英・中・韓のレイヤー名を認識し、適応メッシュ、3×3 の 9 点スタイル化首振り（VTS 標準 `AngleX ±30°` / `AngleY ±20°`）、頭・体のデフォーマ階層、顔パラメータ、ワールドライト影、待機 / まばたき / うなずき / 首振りモーション、髪物理、布シミュレーションを自動生成します。読み込み時にプリセットなしの手動モデリングも選べます。
+- **監査可能で安全な協業**：人と AI の編集が同じ分岐履歴に入り、ドライラン検証・原子的バッチコミット・差分比較・即時ロールバックに対応。
+- **完全な CLI と MCP**：複数インスタンスのデーモン管理（`server`）、コマンド実行（`call`）、オフラインマニュアル検索（`help`）、ネイティブ Stdio 接続を標準搭載（詳細は [MCP 利用と API](docs/ja/agent/MCP_AUTHORING.md)）。
+- **コードプラグイン拡張**：JAR・WebAssembly・外部プロセスで独自のリギング、ジオメトリ、物理、バッチ処理プラグインを作成しホットリロード可能。
 
-以下の画像は[サンプルリポジトリ](https://github.com/tsunehimatoi/psd2live-examples)の 2 つの PSD をもとにしています（体の動きのアニメーションには別の長身キャラクタープロジェクトを使用）。いずれも読み込み時に「フル」プリセットを選んだのみで**手動修正は行っておらず**、髪とスカートはベイク済みのシミュレーションです。テスト画像は CLI の書き出し結果から生成し、UI スクリーンショットは実際のエディターウィンドウの描画フレームです。
+---
 
-### エディター
+## p2lrt オープンランタイム
 
-<table>
-<tr>
-<td width="50%" valign="top"><img src="docs/imgs/readme/workspace-edit.webp" alt="編集ワークスペース：左のワークスペース一覧と階層ツリー、中央の編集キャンバス、右の非破壊モディファイアスタックとレイヤーパネル"><br><sub><b>編集とモディファイア</b>：階層ツリー・キャンバス・非破壊モディファイアスタック。パラメータ調整、一括アップグレード、ネイティブ構造への適用に対応</sub></td>
-<td width="50%" valign="top"><img src="docs/imgs/readme/workspace-animation.webp" alt="アニメーションワークスペース：モーション・表情一覧、プレビューキャンバス、パラメータパネル、アニメーションエディター"><br><sub><b>アニメーション</b>：モーション・表情一覧とリアルタイムプレビュー。タイムライン編集、コントローラー録画、テンプレート適用、WAV リップシンクベイクに対応</sub></td>
-</tr>
-<tr>
-<td width="50%" valign="top"><img src="docs/imgs/readme/workspace-texture.webp" alt="テクスチャワークスペース：アトラスページ上のタイル配置、モデルプレビュー、テクスチャパネル"><br><sub><b>テクスチャ</b>：アトラス上にタイルを配置し、レイヤーごとのテクスチャ密度を設定</sub></td>
-<td width="50%" valign="top"><img src="docs/imgs/readme/start-screen.webp" alt="スタート画面：統合された「開く」、空キャンバスから開始、プロジェクトグリッド、右のファイル情報"><br><sub><b>スタート</b>：<code>.psd2live</code> / <code>.psd</code> / <code>.cmo3</code> を統合的に開くか空キャンバスから開始。種類絞り込み・並び替え・ファイル詳細表示に対応</sub></td>
-</tr>
-</table>
+[`runtime/`](runtime/) は独立した MIT ライセンスの Rust ランタイムです。エディターのリアルタイム GPU／ソフトウェアプレビューと外部ホスト組み込みの双方を駆動し、納品モデルは PSD2Live に依存しません。
 
-### 物理とシミュレーション
+### リアルタイムインタラクティブデモ
 
-体の角度を上下・左右・楕円の順に 1 周ずつ動かしています。髪・スカート・袖・リボンはベイク済みシミュレーションで駆動され、上下動や向き変更に遅れて揺れ、停止後に揺り戻ります。左側は各パーツの固定点ウェイトです（1 は体に固定、0 は完全自由、中間値は割合に応じて追従）。
-
-<p align="center"><img src="docs/imgs/readme/star-orbit.webp" alt="左：各シミュレーションパーツ（後ろ髪・前髪・スカート・袖・リボン）の固定点ウェイト。右：体の角度で上下・左右・楕円に動かしたときの髪と布の追従と揺れ" width="785"></p>
-
-<p align="center"><img src="docs/imgs/readme/sim-skirt.webp" alt="スカートの拡大比較：同じ体の X / Y 運動に対し、左はシミュレーションオフで剛体的に追従、右はベイク済み布シミュレーションで遅れて揺り戻る" width="660"></p>
-
-### 自動リギング
-
-読み込むだけで頭部と顔パーツの完全なリグが得られます。顔のワープ、顔パーツ平面、髪と体の追従が同じ生成デフォーマ階層で連動します。
-
-2D メッシュリギングは可能な限り**変形**によって表現すべきだと考えており、組み込みプリセットの効果はすべて元画像の変形から作られています。理論上は差分（別画像の表示切り替え）で表情を作ることもできますが、差分の乱用には賛同せず、本当に必要な場面でのみ使うべきだという立場です。
-
-![頭部パラメータ空間：2 体のサンプルキャラクターにおける AngleX ±30・AngleY ±20 の 9 ポーズ（自動生成・手動修正なし）](docs/imgs/readme/rig-head.webp)
-
-![顔パラメータ：通常・まばたき・笑顔・驚き・怒り・悲しみの 6 状態](docs/imgs/readme/rig-face.webp)
-
-### 自動メッシュトポロジー
-
-メッシュはテクスチャ輪郭に沿って生成され、穴・細い橋・先端も個別にループ化されます。パラメータは全体とレイヤー個別の 2 段階で調整できます。
-
-![トポロジー負荷テスト：20 個の円穴・28 本の放射スロット・6 穴ハブ・12 本の細いスポーク・4 本の先細り触手を含む合成レイヤーへの自動メッシュ追従と拡大](docs/imgs/readme/mesh-stress.webp)
-
-![エッジリング数と内部充填のパラメータ行列：行は 1 / 2 / 3 層の輪郭リング、列は段階ポアソン・適応四分木・輪郭敷き詰め・三角フラクタルの 4 充填方式](docs/imgs/readme/mesh-params.webp)
-
-![ラップパラメータ：間隔 2–10 ピクセルの 26 本の髪束に対するラップ幅 0 / 3 / 8 / 20 のメッシュ比較。幅が大きいほど狭い隙間が統合され頂点数が減少](docs/imgs/readme/mesh-wrap.webp)
+単一の `.p2lrt` モデルでインタラクティブ機能を実演しています。**Web（WASM / WebGL）・デスクトップ・Unity・Godot・Android** で統一して組み込めます（図中のカーソルは仮想マウス）：
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="docs/imgs/readme/mesh-real.webp" alt="エディター内のサンプルキャラクターのロングカール髪に対する自動メッシュ"><br><sub><b>実素材</b>：ロングカールの髪束ごとに輪郭ループが生成される</sub></td>
-<td width="50%" valign="top"><img src="docs/imgs/readme/sim-weights-hair.webp" alt="シミュレーションモードでの後ろ髪の固定点ウェイト表示（上部が赤＝固定、下部に向かって青＝自由）"><br><sub><b>頂点ウェイト</b>：シミュレーションモードで同じメッシュ上に固定点ウェイトを表示・ペイント（赤が固定、青が自由）</sub></td>
+<td width="42%" align="center" valign="middle"><img src="docs/imgs/readme/runtime-interactive.webp" alt="p2lrt ランタイム総合デモ：外部動的テクスチャサーフェス、XPBD 布つまみ操作と衝突、ピクセル精度ヒットテスト、内蔵ロジックグラフ" width="310"></td>
+<td width="58%" valign="top">
+
+- **動的外部テクスチャサーフェス**：外部フレームストリームをモデルパーツへ直接投影し、変形・ブレンドモード・マスク切り抜き・UV クリック返却にネイティブ参加（操作可能な画面・状態パネル・瞳の映り込みなど）。
+- **インタラクティブ布＆衝突**：リアルタイム XPBD の髪・布シミュレーションとソフトつまみ操作、2.5D コライダーによる貫通防止。
+- **高精度ピックと内蔵ロジック**：ピクセル単位のアルファヒット判定を内蔵ロジックグラフおよびステートマシンへ直結し、モデル内部で表情・口形・状態遷移を制御。
+- **純 Rust / WASM 統一パイプライン**：評価・操作・描画を単一パイプラインで完結させ、外部 DOM オーバーレイや不要な読み戻しを排除。
+
+</td>
 </tr>
 </table>
 
-### p2lrt ランタイムの一致性
+- **コア評価とモーション**：デフォーマ、ブレンドシェイプ、グルー、振り子物理、多層モーション合成、複数表情の併用、まばたき・呼吸・視線・音声リップシンクに対応。
+- **ネイティブ GPU／ソフトウェア描画**：Metal・Direct3D 12・ソフトウェアラスタライザーを内蔵し、18 種のカラーブレンド・正反転マスク・入れ子隔離グループを再現。
+- **統一 `.moc3` ホスト層**：利用者が独自に入手した公式 `Live2DCubismCore` を組み合わせ、同一 API で `.p2lrt` と `.moc3` の両方を読み込み可能。
+- **マルチプラットフォーム配布**：C / C++ [`p2l_runtime.h`](runtime/include/p2l_runtime.h)、.NET / Unity、Android、WebAssembly Web プレイヤー、Godot 4 `P2LCharacter`（[`runtime/godot/`](runtime/godot/)）、独立 MIT リポジトリ [`p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime) を提供（[言語バインディング一覧](runtime/bindings/README.md)）。
 
-Rust ランタイムはエディターの基準ポーズと軌跡を忠実に再現します。ジオメトリ・物理・シミュレーションが一致し、異なる圧縮エンコーディングでも同じ結果が得られます。
+<table>
+<tr>
+<td width="50%" align="center"><img src="docs/imgs/readme/runtime-web.webp" alt="ブラウザ上の Web プレイヤーでサンプルキャラクターを再生"><br><sub>Web プレイヤー（WebAssembly + WebGL）</sub></td>
+<td width="50%" align="center"><img src="docs/imgs/readme/runtime-godot.webp" alt="Godot 4 の P2LCharacter ノードでサンプルキャラクターを表示"><br><sub>Godot 4 ノード</sub></td>
+</tr>
+</table>
 
-![ランタイムとエディター評価器の一致性：リグの最大頂点誤差分布と物理・シミュレーションの一致](docs/imgs/readme/runtime-conformance.webp)
+<details>
+<summary>p2lrt の評価一致性と 18 種ブレンドモードのホスト比較を開く</summary>
 
-![各ホスト間のブレンドモード一致性：18 種のカラーブレンドモード、乗算 / スクリーン色、マスクと反転マスク、隔離パーツグループ、5 種のアルファ合成モード](docs/imgs/readme/runtime-blend.webp)
+<br>
 
-## Cubism との関係
+![ランタイムとエディター評価器の一致性比較](docs/imgs/readme/runtime-conformance.webp)
 
-PSD2Live は Cubism Editor なしで動作しつつ、Cubism 形式との互換性を保ちます。各機能は Cubism への対応度に応じて 3 段階に分かれます。
+![18 種カラーブレンド、マスク、隔離グループ、アルファ合成のホスト間一致性比較](docs/imgs/readme/runtime-blend.webp)
 
-| 区分 | 意味 | 例 |
+</details>
+
+仕様詳細は[ランタイム仕様](docs/ja/spec/RUNTIME.md)と [`.p2lrt` 2.0 フォーマット](docs/ja/spec/P2LRT_V2.md)を参照してください。
+
+---
+
+## 書き出しと互換性
+
+すべての書き出しは中立 IR を経由してコンパイルされ、損失レポートを生成します。`Ctrl+G` で Cubism 形式（3.0–5.3、既定 5.0）を書き出し、その他の形式は **ファイル → 形式を指定して書き出し** または `psd2live export` から利用できます。
+
+| 出力先 | 出力内容 |
+| --- | --- |
+| **Cubism Editor** | `.cmo3` プロジェクト（モーションあり時は `.can3` 同梱）。公式エディターで継続編集可能 |
+| **Cubism ランタイム / VTS** | `.model3.json` + `.moc3` 一式。VTube Studio 向けは `.vtube.json` とホットキーを自動生成 |
+| **独自アプリ / エンジン / Web** | `.p2lrt` モデルまたはそのまま開ける WebGL 再生ページ |
+| **画像・動画・階層 PSD** | PNG 連番、スプライトシート、GIF、ffmpeg 経由の APNG / WebP / MP4 / WebM / ProRes 4444、ポーズ済み／元レイヤー PSD |
+| **実験的** | Spine 4.2、DragonBones 5.5、glTF 2.0（CLI）；Unity プレハブ（GUI） |
+
+`.moc3` / `.cmo3` 書き出し時の互換レベル（ダウングレード項目は損失レポートに記録されます）：
+
+| 段階 | 意味 | 対象機能 |
 | :---: | --- | --- |
-| **ロスレス** | Cubism がネイティブ対応、または編集工程のみに影響 | メッシュ、デフォーマ、パラメータ、物理、モーション、ブラシ、ペイント、分割、自動生成 |
-| **ベイク** | Cubism にはないが、キーフォーム・パラメータ・振り子へベイク可能 | 布 / 髪シミュレーション、揺れ生成、ジオメトリモディファイア、自動影 |
-| **ランタイム専用** | ベイク不可。p2lrt ランタイム、Web、Godot、ラスタ書き出しのみで有効 | 計画中の動的ライトやスタイル化表現（[ロードマップ](docs/ja/ROADMAP.md)を参照） |
+| **無損失** | Cubism ネイティブ対応、または編集時のみ作用 | メッシュ、デフォーマ、パラメータ、振り子物理、モーション；ペイント、分割、自動セットアップ |
+| **ベイク** | 書き出し時にネイティブキーフォームや振り子へ焼き込み | 布・髪シミュレーション、揺れ生成、ジオメトリモディファイア、自動シャドウ |
+| **ランタイム専用** | ベイク不可。`p2lrt`・Web・Godot・ラスタ書き出しで動作 | 深度対応タッチと遮蔽、ロジックグラフと状態機械、2.5D 衝突とソフトつまみ、動的外部テクスチャサーフェス |
 
-`.moc3` / `.cmo3` へ書き出す際、後者 2 区分は対象バージョン（Cubism 3.0 – 5.3）に合わせて降格され、ロスレポートに記録されます。
+> 日常の作業には `.psd2live` プロジェクト（元素材と全分岐履歴を保持）を保存してください。書き出し時の `.psd2live.json` は診断レポートです。全対応表は[書き出しターゲット](docs/ja/spec/EXPORT_TARGETS.md)を参照してください。
+
+---
 
 ## ダウンロード
 
-最新版は [Releases](https://github.com/tsunehimatoi/psd2live/releases/latest) からダウンロードできます。各バージョンの変更点は[更新履歴](docs/ja/CHANGELOG.md)をご覧ください。
+最新版は [Releases](https://github.com/tsunehimatoi/psd2live/releases/latest) から取得できます。変更内容は[更新履歴](docs/ja/CHANGELOG.md)をご覧ください。
 
-| プラットフォーム | パッケージ | 説明 |
+| プラットフォーム | パッケージ | 備考 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | ポータブル ZIP、EXE | Java ランタイム同梱・使用 GPU 指定に対応。展開またはインストール後すぐ起動でき、ffmpeg 同梱の `-ffmpeg` 版もあります |
-| Windows 11 ARM64 | ポータブル ZIP、EXE | Java およびネイティブ `p2lrt` ランタイム同梱。展開またはインストール後すぐ起動可能 |
-| Linux x86_64 / arm64 | Deb、tar.gz | Java およびネイティブ `p2lrt` ランタイム同梱。X11 / GLX およびネイティブ Wayland に対応。tar.gz は展開後 `PSD2Live/bin/PSD2Live` を実行 |
-| macOS 13 以降 | DMG | Java ランタイム同梱。開いて「アプリケーション」へドラッグします。未公証のため、ダウンロード後は Finder で右クリックして開いてください |
+| Windows x64 / ARM64 | ポータブル ZIP、EXE、ヘッドレス ZIP | ランタイム同梱。x64 は ffmpeg 同梱版あり。ヘッドレス版は CLI / MCP 自動化向け |
+| Linux x86_64 / arm64 | Deb、tar.gz、ヘッドレス tar.gz | ランタイム同梱。X11 とネイティブ Wayland に対応 |
+| macOS 13 以降 | DMG、ヘッドレス tar.gz | ランタイム同梱。未公証時は Finder から右クリックで起動 |
+| クロスプラットフォームヘッドレス | `PSD2Live-*-headless.jar` | ローカル Java 25+ が必要。CI・サーバー・Agent パイプライン向け |
 
 <details>
-<summary>アップグレード、アンインストール、Linux での注意点</summary>
+<summary>アップグレードとアンインストールについて</summary>
 
-- **アップグレード**：既存インストール先へそのまま上書きでき、パスを再指定する必要はありません。3.1.x 以前の EXE / MSI 版は自動で削除され、同じディレクトリを引き継ぎます。
-- **アンインストール**：既定では設定とワークスペースデータを保持します。アンインストール時に PSD2Live データを併せて削除することも選べます。保存済みプロジェクトやインストール先に置いたユーザーファイルは常に保持されます。
+- **アップグレード**：既存フォルダへ上書きインストールするだけで更新できます（3.1.x 以前の導入も自動移行）。
+- **アンインストール**：既定で設定とプロジェクトファイルを保持します（アプリデータの削除も選択可能）。
 
 </details>
 
 ## クイックスタート
 
-1. **レイヤー分けされた PSD を用意する**。手元に素材がない場合は、[TML サンプル ZIP](https://github.com/tsunehimatoi/psd2live-examples/releases/download/assets-v1/tml-1.0.0.zip) をダウンロード・展開し、`tml/psd-input/tml.psd` を使ってください。
-2. **読み込んでプリセットを選ぶ**。スタート画面で **開く**（`.psd2live` / `.psd` / `.cmo3` 対応）をクリックするか、PSD をウィンドウへ直接ドラッグ＆ドロップします。読み込みウィザードでモード選択（自動生成／手動リギング）・分割・部位と左右の割り当て・プリセット・顔のスタイルを順に確認します。初回は「スタイル化（推奨）」と「標準」のまま、「顔のスタイル」ページで「完了」を押してプロジェクトを作成します。
-3. **モーションを試し、1 か所編集する**。「プレビュー」ワークスペースに切り替えて **Nod**（うなずき）や **Blink**（まばたき）を再生し、「編集」へ戻ってメッシュを 1 つ選び、インスペクターで不透明度スライダーを動かしてみます。
-4. **保存・再読み込み・書き出し**。`Ctrl+S` で `.psd2live` を保存し、「ファイル → プロジェクトを開く」（`Ctrl+O`）で同じファイルを開いて先ほどの変更が残っていることを確認します。`Ctrl+G` で `.cmo3`（編集用）または `.model3.json` + `.moc3`（ランタイム用フォルダー）を書き出せます。
+1. **開始点を選ぶ**：スタート画面で **空のキャンバスから始める** を選んで素材を自由に組むか、`.psd2live` / `.cmo3` / 階層 `.psd` を開きます（試用には [TML サンプル ZIP](https://github.com/tsunehimatoi/psd2live-examples/releases/download/assets-v1/tml-1.0.0.zip) の `tml/psd-input/tml.psd` を利用可能）。
+2. **ウィザードで準備**：PSD 取り込み時に自動生成／手動制作を選び、分割・部位判定・メッシュ密度を事前調整します。
+3. **プレビューと仕上げ**：プレビューでモーションやインタラクションを確認し、編集キャンバスでメッシュ・ウェイト・デフォーマを精修します。
+4. **保存と書き出し**：`Ctrl+S` で `.psd2live` 保存、`Ctrl+G` で `.cmo3` / `.moc3` 書き出し、**ファイル → 形式を指定して書き出し** で `.p2lrt`・Web・動画を出力します。
 
-アプリ内で `F1` を押すと「ヘルプ」からインタラクティブチュートリアルを開けます。詳しい手順やよくあるつまずきは[操作クイックガイド](docs/ja/guide/USER_GUIDE.md)をご覧ください。一通り試したら[アルゴリズムプラグイン](docs/ja/guide/ALGORITHM_PLUGINS.md)も試せます。
+`F1` で内蔵インタラクティブチュートリアルを開けます。詳細は[ユーザーガイド](docs/ja/guide/USER_GUIDE.md)と [PSD レイヤー仕様](docs/ja/spec/PSD_LAYER_SPEC.md)を参照してください。
 
-### 素材の準備
+## ソースからビルド
 
-自動生成の品質は PSD のレイヤー分けに大きく左右されます。
-
-- 白目・瞳孔・上まつげを分け、瞳孔はまぶたに隠れる部分まで描いておく
-- 開き口素材を用意する（または上歯・下歯・舌を分ける）
-- 前髪と後ろ髪を分け、隠れる部分に描き足しを残す
-- 体はほぼ正面直立とし、レイヤー効果やテキストは事前にラスタライズしておく
-
-完全な命名一覧は [PSD 素材と命名規則](docs/ja/spec/PSD_LAYER_SPEC.md)を参照してください。自動認識されなかったレイヤーも保持され、画面上で手動指定できます。
-
-## 書き出しと再生
-
-| 出力先 | 出力内容 |
-| --- | --- |
-| **Cubism Editor** | `.cmo3` モデルプロジェクト（モーションありの場合は `.can3` 同梱）。公式エディターでの確認・仕上げ用 |
-| **Cubism ランタイム** | `.model3.json` + `.moc3` + テクスチャ・物理・モーションなどのファイル群。`.model3.json` から読み込み |
-| **VTube Studio** | `.moc3` ファイル群と `.vtube.json`。フェイストラッキングを標準パラメータへ割り当て、各モーションにホットキーを設定 |
-| **自作アプリ / エンジン / Web** | `.p2lrt` モデル。C / C++、.NET、Unity、Godot、Android で利用可能。ブラウザーで直接開ける WebGL プレイヤーも出力可能 |
-| **画像と動画** | PNG 連番、スプライトシート、GIF、さらに ffmpeg 経由の APNG、アニメーション WebP、MP4、WebM、ProRes 4444 |
-| **PSD** | 現在のポーズでのレイヤー付き PSD、または生成レイヤーを含むソース PSD |
-| **実験的** | Spine 4.2、DragonBones 5.5、glTF 2.0（CLI から書き出し）、Unity プレハブ（**ファイル → 別形式で書き出し**） |
-
-`Ctrl+G` で Cubism 形式（対象バージョン 3.0 – 5.3、既定 5.0）を書き出せます。その他の形式は **ファイル → 別形式で書き出し** から選べます。詳しくは[書き出しターゲット](docs/ja/spec/EXPORT_TARGETS.md)を参照してください。
-
-> [!IMPORTANT]
-> 作業を続ける場合は必ず `.psd2live` プロジェクトとして保存してください。元の PSD、素材、設定、すべての編集、履歴分岐が含まれます。書き出し時に添えられる `.psd2live.json` は診断レポートにすぎません。正式納品の前に対象エディターや実行環境で必ず確認してください（対応範囲は[書き出しターゲット](docs/ja/spec/EXPORT_TARGETS.md)を参照）。
-
-## p2lrt ランタイム
-
-[`runtime/`](runtime/) は書き出した `.p2lrt` モデルを再生するオープンソース（MIT）の Rust ランタイムです。エディターのソフトウェアプレビューも同じライブラリで評価しています。
-
-| 項目 | 内容 |
-| --- | --- |
-| **コア評価** | ワープ / 回転変形、ブレンドシェイプ、グルー、パーツと描画順、不透明度・カラーチャンネル。エディターとポーズ単位で一致 |
-| **物理とモーション** | `physics3.json` 準拠の振り子物理（風力・安定化対応）。最大 16 レイヤーの優先度付きモーション重ね合わせ、イベント、パーツ / 全体不透明度カーブ、複数表情の同時適用 |
-| **プロシージャル挙動** | まばたき、呼吸、視線追従、リップシンク（音声駆動対応）。ホスト側からモーションの上に外部パラメータを重ね可能 |
-| **高度な拡張** | オプションで有効化：関節ランタイムスキニング、精密リンク、XPBD リアルタイム布・髪と衝突。無効時はコア評価と一致 |
-| **レンダリング** | ヘッダーの描画ルールに従ってホスト側で描画するか、内蔵ソフトウェアレンダラー `p2l_render` で RGBA 画像を出力。全ブレンドモード・マスク・隔離グループ・カリングに対応 |
-| **ホスト統合** | 読み取り専用モデルを複数インスタンスで共有可能。段階更新、当たり判定領域、ログ、カスタムアロケーターに対応。内部エラーはそのハンドルのみを無効化 |
-| **ファイル形式** | `.p2lrt` 2.0 チャンクコンテナ。コアチャンクは moc3 と 1 対 1 対応、拡張チャンクは任意。deflate / zstd 圧縮と決定的な書き出しに対応 |
-| **導入方法** | C / C++ [`p2l_runtime.h`](runtime/include/p2l_runtime.h)（Unreal でも利用可能）、.NET / Unity バインディング、Android、WebAssembly Web プレイヤー、Godot 4 ノード `P2LCharacter`（[`runtime/godot/`](runtime/godot/)）。詳しくは[他言語・プラットフォームバインディング](runtime/bindings/README.md)を参照 |
-
-<table>
-<tr>
-<td width="50%" align="center"><img src="docs/imgs/readme/runtime-web.webp" alt="ブラウザー上でサンプルキャラクターを再生する Web プレイヤー（下部にモーション・表情・リップシンク操作）"><br><sub>Web プレイヤー（WebAssembly + WebGL）</sub></td>
-<td width="50%" align="center"><img src="docs/imgs/readme/runtime-godot.webp" alt="Godot 4 の P2LCharacter ノードで表示したサンプルキャラクター"><br><sub>Godot 4 ノード</sub></td>
-</tr>
-</table>
-
-仕様と評価ルールは[ランタイム](docs/ja/spec/RUNTIME.md)および [`.p2lrt` 2.0 フォーマット](docs/ja/spec/P2LRT_V2.md)を参照してください。
-
-## Agent（MCP）との接続
-
-1. MCP サーバーは既定で有効になっており、PSD2Live の起動と同時に `http://127.0.0.1:23871/mcp` で待ち受けます。**設定 → MCP**（タイトルバー右側の歯車）から無効化したり、ポート・アクセストークン・公開ツールセット（既定はコンパクト）を変更できます。アクセストークンはローカルのユーザー設定に保存されます。
-2. 利用するホストに合わせたコマンドや設定（Claude Code、Codex、汎用 JSON）をコピーします。Stdio のみ対応のホストでは [`tools/mcp_proxy.py`](tools/mcp_proxy.py) を使います。
-3. Agent には最初に `workspace_overview` でプロジェクト概要を、`workspace_inspect` で個別オブジェクトを取得させます。ツール一覧に出ていない操作は `workspace_list_operations` で探し、`workspace_call` 経由で呼び出します。
-
-複数の編集は `workspace_apply_edits` でアトミックにコミットでき、事前に `workspace_preview_edits` でドライランすることもできます。インターフェースの詳細は [MCP の利用とインターフェース](docs/ja/agent/MCP_AUTHORING.md)、モディファイアスタックの使い方は[プリセットとモディファイア](docs/ja/guide/MODIFIERS.md)を参照してください。
-
-> [!NOTE]
-> MCP 自体は画像生成を行いません。新規イラスト素材の生成にはホスト側の画像生成機能が必要です。
-
-## ソースからのビルド
-
-JDK 25 が必要です（Windows 配布パッケージは JetBrains Runtime 25 を使用。詳細は[開発とコマンドライン](docs/ja/guide/DEVELOPMENT.md)）。Gradle はリポジトリ同梱の Wrapper を使います。Rust（cargo、rustc 1.87 以上）がインストールされていれば Rust ランタイムも同時にビルドされ、未導入時は組み込み評価器へフォールバックします。macOS 13 以降では `./gradlew packageDmg` でランタイム同梱の DMG を作成できます。
+JDK 25（Windows リリースは JetBrains Runtime 25 同梱）と付属の Gradle Wrapper を使用します。Rust 1.87+ がある環境ではネイティブ `p2lrt` ランタイムが自動ビルドされ、未導入時は内蔵評価器へフォールバックします。
 
 ```bash
-# GUI を起動（Windows: .\gradlew.bat run または run-gui.bat）
+# デスクトップエディターを起動（Windows：.\gradlew.bat run または run-gui.bat）
 ./gradlew run
 
-# CLI で PSD からモデルを直接生成
+# サンプルを取得して CLI から生成・書き出し
 python tools/examples/fetch.py --case tml
 ./gradlew run --args="--input examples/tml/psd-input/tml.psd --output build/example-output"
-
-# プロジェクトを他形式（例：GIF）へ書き出し
 ./gradlew run --args="export model.psd2live --target gif --set clip=Nod"
 
-# テスト実行 / 現在の OS 向けパッケージ作成
+# テスト実行 / 現在 OS 向けインストーラー生成
 ./gradlew test
 ./gradlew packageDistributionForCurrentOS
 ```
 
-CLI 引数、モジュール構成、任意のビルドオプションについては[開発とコマンドライン](docs/ja/guide/DEVELOPMENT.md)を参照してください。
+ビルド引数やモジュール構成は[開発と CLI](docs/ja/guide/DEVELOPMENT.md)を参照してください。
 
 ## ドキュメント
 
-| 入門・基本操作 | リギング・アニメーション | リファレンス |
-| --- | --- | --- |
-| [操作クイックガイド](docs/ja/guide/USER_GUIDE.md) | [ボーンとポーズ](docs/ja/guide/SKELETON.md) | [PSD 素材と命名規則](docs/ja/spec/PSD_LAYER_SPEC.md) |
-| [キャンバス編集](docs/ja/guide/CANVAS_EDITOR.md) | [揺れ生成](docs/ja/guide/SWING.md) | [デフォーマとパラメータ](docs/ja/spec/DEFORMER_AND_PARAMETER_SPEC.md) |
-| [素材と Layout](docs/ja/guide/LAYOUT.md) | [物理演算](docs/ja/guide/PHYSICS.md) | [書き出しターゲット](docs/ja/spec/EXPORT_TARGETS.md) |
-| [前後分割](docs/ja/guide/DEPTH_SPLIT.md) | [シミュレーションとベイク](docs/ja/guide/SIMULATION.md) | [ランタイム](docs/ja/spec/RUNTIME.md) · [`.p2lrt` 2.0](docs/ja/spec/P2LRT_V2.md) |
-| [アニメーション録画・テンプレート・ベイク](docs/ja/guide/ANIMATION.md) | [アルゴリズムプラグイン](docs/ja/guide/ALGORITHM_PLUGINS.md) | [プロジェクト形式](docs/ja/spec/PROJECT_FORMAT.md) · [ドキュメント層](docs/ja/spec/DOCUMENT_LAYER.md) |
-| [プリセットとモディファイア](docs/ja/guide/MODIFIERS.md) | [MCP の利用とインターフェース](docs/ja/agent/MCP_AUTHORING.md) | [アルゴリズムプラグインプロトコル](docs/ja/spec/ALGORITHM_PLUGIN_PROTOCOL.md) |
-| [開発とコマンドライン](docs/ja/guide/DEVELOPMENT.md) | | [Rig プリセットアーキテクチャ](docs/ja/spec/RIG_PRESETS.md) |
+- **入門と編集**：[ユーザーガイド](docs/ja/guide/USER_GUIDE.md) · [キャンバス編集](docs/ja/guide/CANVAS_EDITOR.md) · [素材と Layout](docs/ja/guide/LAYOUT.md) · [前後分割](docs/ja/guide/DEPTH_SPLIT.md) · [アニメーションとベイク](docs/ja/guide/ANIMATION.md) · [プリセットとモディファイア](docs/ja/guide/MODIFIERS.md)
+- **リギング・物理・拡張**：[スケルトンとポーズ](docs/ja/guide/SKELETON.md) · [揺れ生成](docs/ja/guide/SWING.md) · [物理](docs/ja/guide/PHYSICS.md) · [シミュレーションとベイク](docs/ja/guide/SIMULATION.md) · [MCP 利用と API](docs/ja/agent/MCP_AUTHORING.md) · [アルゴリズムプラグイン](docs/ja/guide/ALGORITHM_PLUGINS.md) · [プラグイン開発](docs/ja/guide/PLUGIN_DEVELOPMENT.md)
+- **フォーマットと技術仕様**：[PSD レイヤー仕様](docs/ja/spec/PSD_LAYER_SPEC.md) · [デフォーマとパラメータ](docs/ja/spec/DEFORMER_AND_PARAMETER_SPEC.md) · [書き出しターゲット](docs/ja/spec/EXPORT_TARGETS.md) · [ランタイム](docs/ja/spec/RUNTIME.md) · [`.p2lrt` 2.0](docs/ja/spec/P2LRT_V2.md) · [プロジェクト形式](docs/ja/spec/PROJECT_FORMAT.md) · [プラグインプロトコル](docs/ja/spec/ALGORITHM_PLUGIN_PROTOCOL.md)
 
-すべてのドキュメントは[ドキュメント目次](docs/ja/README.md)、サンプル素材・プロジェクト・制作事例・Prompt / Skill は[サンプルリポジトリ](https://github.com/tsunehimatoi/psd2live-examples)、今後の方向性は[ロードマップ](docs/ja/ROADMAP.md)をご覧ください。
+全一覧は[ドキュメント目次](docs/ja/README.md)、サンプルと事例は[サンプルリポジトリ](https://github.com/tsunehimatoi/psd2live-examples)、今後の計画は[ロードマップ](docs/ja/ROADMAP.md)をご覧ください。
 
-## コントリビュート
+## コントリビューション
 
-Issue 報告、再現可能な PSD の提供、ドキュメント修正、コード改善を歓迎します。
-
-素材・プロジェクト・制作ノウハウ・Prompt・Skill の共有は[サンプルリポジトリへの投稿](https://github.com/tsunehimatoi/psd2live-examples/issues/new/choose)でも受け付けています。
-
-- **不具合報告**：バージョン、OS、再現手順、期待される結果と実際の結果、ログパネルの関連記録を添えてください。
-- **コードの提出**：変更に関連するテスト（`./gradlew test`）を実行してください。新しい編集機能はプロジェクトへ保存でき、再読み込み後に再再生できる必要があります（[開発とコマンドライン](docs/ja/guide/DEVELOPMENT.md)を参照）。
+- **[GitHub Issues](https://github.com/tsunehimatoi/psd2live/issues)**：再現可能な不具合や書き出し／リギングの退行報告（バージョン・OS・再現手順・ログを添えてください）。
+- **[GitHub Discussions](https://github.com/tsunehimatoi/psd2live/discussions)**：利用相談（`Q&A`）、作品共有（`Showcase`）、プラグイン交流（`Plugins & Modifiers`）、設計提案（`RFCs`）。
+- **おすすめの貢献領域**：`plugin-sdk` による独立アルゴリズム／モディファイアプラグイン開発、`p2lrt` の軽量ホスト実装例、[サンプルリポジトリ](https://github.com/tsunehimatoi/psd2live-examples/issues/new/choose)へのオープン素材・トポロジー基準の投稿、4 言語ドキュメント改善。
+- **プルリクエスト**：事前に [CONTRIBUTING.md](CONTRIBUTING.md) を確認し、関連テスト（`./gradlew test`）を実行してください。新しい編集機能はプロジェクト保存と再再生に対応する必要があります。
 
 ## ライセンス
 
 | 対象 | ライセンス |
 | --- | --- |
-| アプリ本体、アルゴリズム契約と組み込みアルゴリズムモジュール（`algorithm-api`、`algorithm-worker`、`algorithms/*`）、Cubism / PSD 書き出しターゲット（`targets/cubism`、`targets/psd`） | [GPL-3.0](LICENSE) |
-| 中立リグ IR `format-model`、参照評価器 `format-eval`、書き出しコンパイル基盤 `format-compile`、その他の書き出しターゲット（`targets/raster`、`targets/runtime`、`targets/web`、`targets/spine`、`targets/dragonbones`、`targets/gltf`、`targets/unity`）、Rust ランタイム `runtime/`（`runtime/godot/` を含む） | MIT（単独再利用可） |
+| アプリ本体、アルゴリズム契約と内蔵モジュール（`algorithm-api`、`algorithm-worker`、`algorithms/*`）、Cubism・PSD 書き出しターゲット（`targets/cubism`、`targets/psd`） | [GPL-3.0](LICENSE) |
+| 中立リグ IR `format-model`、参照評価器 `format-eval`、書き出しコンパイラ `format-compile`、その他書き出しターゲット（`targets/raster`、`targets/runtime`、`targets/web`、`targets/spine`、`targets/dragonbones`、`targets/gltf`、`targets/unity`）、Rust ランタイム `runtime/`（`runtime/godot/` 含む） | MIT（単独再利用可） |
 
-アプリ全体は GPL-3.0 で配布されます。各モジュールのライセンスは各 `LICENSE` および[書き出しターゲット](docs/ja/spec/EXPORT_TARGETS.md)を参照してください。サードパーティ製コンポーネントは [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)、サンプル素材の利用条件は各説明に従ってください。
+アプリ全体は GPL-3.0 で配布されます。各モジュールの `LICENSE`、[書き出しターゲット](docs/ja/spec/EXPORT_TARGETS.md)、および [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) を参照してください。
 
-### サードパーティ形式およびコンポーネントに関する注意事項（Notice）
+### サードパーティ形式とコンポーネントに関する注記（Notice）
 
-本プロジェクトは独立したオープンソースツールであり、Live2D Inc. といかなる提携・協賛・許諾関係もありません。本リポジトリおよび配布パッケージには、Live2D Cubism SDK のバイナリ、ヘッダー、その他の専有コンポーネントは一切含まれず、再配布も行いません。`Live2D`、`Cubism` などの名称および標識は Live2D Inc. の商標であり、形式間の相互運用性の説明にのみ使用しています。
+本プロジェクトは独立したオープンソースツールであり、Live2D Inc. とは一切の提携・後援・公認関係にありません。本リポジトリおよびリリース物には、Live2D Cubism SDK のバイナリ・ヘッダー・プロプライエタリコンポーネントは一切含まれず、配布も行いません。`Live2D`・`Cubism` 等の名称および標章は Live2D Inc. の商標であり、形式互換の説明のみを目的として記載しています。
 
-本プロジェクトはいかなるサードパーティ製ソフトウェアや商用配布ライセンスを代替するものでもありません。ご自身で公式ランタイムライブラリを読み込む場合（[SDK 導入と Host ビルド案内](docs/ja/guide/EXTERNAL_SDK_SETUP.md)を参照）、または `.moc3` などの関連形式を使用する場合は、必ず公式経路からコンポーネントを入手し、Live2D Inc. の適用される許諾契約および著作権規定に準拠してご利用・配布してください。
+本プロジェクトは、いかなる第三者ソフトウェアや商用配布ライセンスも代替するものではありません。公式ランタイムライブラリをご自身で組み込む場合（詳細は [外部 SDK セットアップ](docs/ja/guide/EXTERNAL_SDK_SETUP.md)）や `.moc3` 等の関連形式を利用する場合は、必ず公式チャネルから入手し、Live2D Inc. の該当ライセンス契約および著作権規定を遵守してください。
 
-例：
 - `PSD → PSD2Live → .p2lrt`（`p2lrt` ランタイムは MIT ライセンス）
-- `PSD → PSD2Live → .moc3`（関連する EULA が適用）
-- `PSD → PSD2Live → .cmo3 → Live2D Cubism Editor → PSD2Live → .p2lrt`（関連する EULA が適用）
+- `PSD → PSD2Live → .moc3`（該当 EULA が適用されます）
+- `PSD → PSD2Live → .cmo3 → Live2D Cubism Editor → PSD2Live → .p2lrt`（該当 EULA が適用されます）

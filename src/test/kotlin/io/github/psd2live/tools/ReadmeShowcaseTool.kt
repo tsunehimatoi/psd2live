@@ -3,6 +3,7 @@ import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.RigIrMapper
 
 import io.github.psd2live.core.AdaptiveMeshGenerator
+import io.github.psd2live.core.applyTo
 import io.github.psd2live.core.CanvasDensity
 import io.github.psd2live.document.MeshEdgeMode
 import io.github.psd2live.document.MeshFillAlgorithm
@@ -227,7 +228,7 @@ class ReadmeShowcaseTool {
 		val shape = medallion
 		val meshed = mesh(shape, baseSettings)
 		val (image, g) = canvas(1600, 1000)
-		header(g, 40, 30, "Topology stress test", "One synthetic layer: 20 piercings, 28 slots, 6-hole hub, 12 hairline spokes, 4 tapering tendrils  ·  texture trace, default fill")
+		header(g, 40, 30, "Topology stress test (StreamlineMesher)", "One synthetic layer: 20 piercings, 28 slots, 6-hole hub, 12 hairline spokes, 4 tapering tendrils  ·  EDT + homotopic skeleton")
 		panel(g, 40, 110, 820, shape, meshed, 0.0, 0.0, 400.0, "Full layer", stats(meshed), line = 0.9f)
 		// Close-ups: the pierced ring with its bridges, the hub, and a tendril tip.
 		panel(g, 900, 110, 300, shape, meshed, 248.0, 52.0, 70.0, "Ring piercings", "20 round holes, r 8.8", line = 1.3f, dot = 2.2)
@@ -235,7 +236,7 @@ class ReadmeShowcaseTool {
 		panel(g, 900, 494, 300, shape, meshed, 150.0, 244.0, 64.0, "Curved spokes", "hairline bridges between rings", line = 1.3f, dot = 2.2)
 		panel(g, 1240, 494, 300, shape, meshed, 188.0, 60.0, 64.0, "Slot ring", "28 radial slots", line = 1.3f, dot = 2.2)
 		g.font = Look.mono(13f); g.color = Look.meta
-		g.drawString("layer 400 × 400 units  ·  raster 2000 × 2000 px  ·  edge spacing 6  ·  interior 18", 900, 900)
+		g.drawString("layer 400 × 400 units  ·  raster 2000 × 2000 px  ·  backbone 6  ·  fill 18", 900, 900)
 		g.drawString("each piercing, slot and gap is traced as its own outline loop (${meshed.mesh.boundaryLoops.size} loops)", 900, 924)
 		g.dispose()
 		write(image, "mesh-stress")
@@ -244,22 +245,27 @@ class ReadmeShowcaseTool {
 	@Test fun meshParams() {
 		requireTools()
 		val shape = ornament
-		val fills = listOf(MeshFillAlgorithm.GRADED_POISSON, MeshFillAlgorithm.ADAPTIVE_QUADTREE, MeshFillAlgorithm.CONTOUR_PAVING, MeshFillAlgorithm.TRIANGLE_FRACTAL)
+		data class Preset(val name: String, val edgeSpacing: Float, val interiorSpacing: Float)
+		val presets = listOf(
+			Preset("Coarse", 11f, 52f),
+			Preset("Balanced", 7f, 32f),
+			Preset("Dense", 4.5f, 20f),
+			Preset("Fine", 3.2f, 13f),
+		)
 		val edges = listOf(MeshEdgeMode.SINGLE, MeshEdgeMode.DOUBLE, MeshEdgeMode.TRIPLE)
 		val cell = 330; val gap = 18; val left = 140; val top = 140
-		val (image, g) = canvas(left + fills.size * (cell + gap) + 22, top + edges.size * (cell + 54 + gap) + 20)
-		header(g, 40, 30, "Edge rows × interior fill", "Rows: outline rings (1 / 2 / 3) joined by fixed strips; columns: interior fill  ·  amber = innermost ring, green = middle ring")
+		val (image, g) = canvas(left + presets.size * (cell + gap) + 22, top + edges.size * (cell + 54 + gap) + 20)
+		header(g, 40, 30, "StreamlineMesher: edge bands × density budget", "Rows: contour edge bands (1 / 2 / 3 rings); columns: backbone & interior density  ·  amber = innermost ring, green = middle ring")
 		g.font = Look.font(15f, bold = true); g.color = Look.title
-		val fillNames = listOf("Graded Poisson", "Adaptive quadtree", "Contour paving", "Triangle fractal")
-		fills.indices.forEach { c -> g.drawString(fillNames[c], left + c * (cell + gap) + 12, top - 14) }
+		presets.indices.forEach { c -> g.drawString(presets[c].name, left + c * (cell + gap) + 12, top - 14) }
 		val edgeNames = listOf("1 ring", "2 rings", "3 rings")
 		for ((r, edge) in edges.withIndex()) {
 			g.font = Look.font(15f, bold = true); g.color = Look.title
 			g.drawString(edgeNames[r], 40, top + r * (cell + 54 + gap) + cell / 2)
-			for ((c, fill) in fills.withIndex()) {
-				val meshed = mesh(shape, MeshSettings(maxEdgeDistance = 7f, interiorDensity = 22f, edgeMode = edge, edgeWidth = 9f, fillAlgorithm = fill))
+			for ((c, preset) in presets.withIndex()) {
+				val meshed = mesh(shape, MeshSettings(maxEdgeDistance = preset.edgeSpacing, interiorDensity = preset.interiorSpacing, edgeMode = edge, edgeWidth = 9f))
 				panel(g, left + c * (cell + gap), top + r * (cell + 54 + gap), cell, shape, meshed, 0.0, 0.0, 300.0,
-					"${edgeNames[r]} · ${fillNames[c]}", stats(meshed), line = 1.0f, rows = true)
+					"${edgeNames[r]} · ${preset.name}", stats(meshed), line = 1.0f, rows = true)
 			}
 		}
 		g.dispose()
@@ -584,5 +590,468 @@ class ReadmeShowcaseTool {
 		}
 		File(dir, "pins.txt").writeText(notes.toString())
 		println(notes)
+	}
+
+	/**
+	 * Unified 2-row x 4-column animated simulation showcase strip (tml, ds x Off, Baked, Extended p2lrt,
+	 * Pin Weights), driven by an identical looping body orbit (Body X / Y / Z). Writes
+	 * build/tools/readme-plates/sim-strip.webp (and a preview still sim-strip-still.png).
+	 *
+	 * Override sample PSDs via PSD2LIVE_SIM_SAMPLES="tml=...,ds=...".
+	 */
+	@Test fun simStrip() {
+		requireTools()
+		val runtime = requireNotNull(io.github.psd2live.format.eval.P2lRuntime.load()) { "p2l_runtime native library is required" }
+		val spec = setting("PSD2LIVE_SIM_SAMPLES",
+			"tml=examples/tml/psd-input/tml.psd,ds=examples/ds/psd-input/ds.psd")
+		val entries = spec.split(',').mapNotNull { token ->
+			val t = token.trim()
+			if (t.isEmpty()) null else t.substringBefore('=').trim() to java.nio.file.Path.of(t.substringAfter('=').trim())
+		}
+		require(entries.isNotEmpty()) { "No samples configured in PSD2LIVE_SIM_SAMPLES" }
+
+		val fps = setting("PSD2LIVE_SIM_FPS", "20").toInt()
+		val totalFrames = fps * 4 // 4.0 s seamless loop
+		val dt = 1f / fps
+		val subSteps = 2
+		val subDt = dt / subSteps
+
+		fun orbit(t: Float): Triple<Float, Float, Float> {
+			return when {
+				t < 1.10f -> {
+					val u = t / 1.10f
+					Triple(0f, (-10.0 * sin(2 * PI * u)).toFloat(), 0f)
+				}
+				t < 2.20f -> {
+					val u = (t - 1.10f) / 1.10f
+					Triple((9.5 * sin(2 * PI * u)).toFloat(), 0f, (4.5 * sin(2 * PI * u)).toFloat())
+				}
+				t < 3.60f -> {
+					val u = t - 2.20f
+					val env = sin(PI * u / 1.40)
+					val w = 2 * PI * u / 0.70
+					Triple((9.5 * env * sin(w)).toFloat(), (-10.0 * env * cos(w)).toFloat(), (4.0 * env * sin(w)).toFloat())
+				}
+				else -> Triple(0f, 0f, 0f)
+			}
+		}
+
+		fun phaseLabel(t: Float): String = when {
+			t < 1.10f -> "Up / Down"
+			t < 2.20f -> "Left / Right"
+			t < 3.60f -> "Ellipse"
+			else -> "Settle"
+		}
+
+		// Canvas layout: 880 x 1034 (matches GitHub README column width cleanly)
+		val pageW = 880
+		val padX = 20
+		val cardW = pageW - padX * 2 // 840
+		val cellW = 198
+		val cellH = 264
+		val cellGap = 8
+		val innerPadX = 12 // 12 + 4*198 + 3*8 + 12 = 840
+		val innerPadTop = 10
+		val footerH = 26
+		val rowH = innerPadTop + cellH + footerH // 300
+		val rowGap = 10
+		val headerTop = 16
+		val colHeaderY = 82
+		val rowsTop = 100
+		val pageH = rowsTop + entries.size * rowH + (entries.size - 1) * rowGap + 18
+
+		val ss = 2
+		val ssW = cellW * ss
+		val ssH = cellH * ss
+
+		data class PreparedRow(
+			val name: String,
+			val summary: String,
+			val offFrames: List<BufferedImage>,
+			val bakedFrames: List<BufferedImage>,
+			val extFrames: List<BufferedImage>,
+			val weightImage: BufferedImage,
+		)
+
+		val ramp = listOf(0x2A48E0, 0x22B8D8, 0x3CC84A, 0xE8D030, 0xE83A2A).map {
+			floatArrayOf((it shr 16 and 255).toFloat(), (it shr 8 and 255).toFloat(), (it and 255).toFloat())
+		}
+		fun heatRgb(w: Float): IntArray {
+			val x = w.coerceIn(0f, 1f) * (ramp.size - 1)
+			val i = x.toInt().coerceAtMost(ramp.size - 2)
+			val t = x - i
+			return intArrayOf(
+				(ramp[i][0] + (ramp[i + 1][0] - ramp[i][0]) * t).toInt(),
+				(ramp[i][1] + (ramp[i + 1][1] - ramp[i][1]) * t).toInt(),
+				(ramp[i][2] + (ramp[i + 1][2] - ramp[i][2]) * t).toInt(),
+			)
+		}
+
+		fun rgbaToImage(rgba: ByteArray, w: Int, h: Int): BufferedImage {
+			val img = BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB)
+			val argb = IntArray(w * h)
+			for (i in argb.indices) {
+				val r = rgba[i * 4].toInt() and 0xff
+				val g = rgba[i * 4 + 1].toInt() and 0xff
+				val b = rgba[i * 4 + 2].toInt() and 0xff
+				val a = rgba[i * 4 + 3].toInt() and 0xff
+				argb[i] = (a shl 24) or (r shl 16) or (g shl 8) or b
+			}
+			img.setRGB(0, 0, w, h, argb, 0, w)
+			return img
+		}
+
+		fun downscaleCell(src: BufferedImage): BufferedImage {
+			val out = BufferedImage(cellW, cellH, BufferedImage.TYPE_INT_ARGB)
+			val g = out.createGraphics()
+			g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
+			g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
+			g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+			g.color = Color(0xf2, 0xf4, 0xf8)
+			g.fillRect(0, 0, cellW, cellH)
+			g.drawImage(src, 0, 0, cellW, cellH, null)
+			g.dispose()
+			return out
+		}
+
+		val preparedRows = entries.map { (name, psdPath) ->
+			println("simStrip: preparing $name from $psdPath")
+			val initial = io.github.psd2live.core.PSD2LivePipeline().buildPreview(
+				psdPath,
+				io.github.psd2live.document.PipelineConfig(hairSimulationFront = true, hairSimulationBack = true),
+			)
+			val base = initial.baseRig
+			var overlay = initial.config.rigEdits
+			for (preset in listOf(
+				io.github.psd2live.core.sim.ModelPresets.Preset.BACK_HAIR,
+				io.github.psd2live.core.sim.ModelPresets.Preset.FRONT_HAIR,
+				io.github.psd2live.core.sim.ModelPresets.Preset.CLOTHING,
+			)) {
+				val applied = runCatching {
+					io.github.psd2live.core.sim.ModelPresets.apply(
+						overlay,
+						overlay.applyTo(base.puppet, base.primitiveSkins),
+						initial.analysis,
+						initial.rig.layerIdByDrawableId,
+						preset,
+					)
+				}.getOrElse {
+					println("simStrip: $name preset ${preset.jsonName} skipped: ${it.message}")
+					null
+				} ?: continue
+				overlay = applied.overlay
+			}
+			require(overlay.simEdits.isNotEmpty()) { "$name produced no simulations" }
+			for (sim in overlay.simEdits.toList()) {
+				val unbaked = io.github.psd2live.core.sim.SimAuthoring.unbakedModel(overlay, base.puppet, sim.id, base.primitiveSkins)
+				val bake = io.github.psd2live.core.sim.SimBaker.bake(
+					RigIrMapper.toIr(unbaked),
+					sim,
+					io.github.psd2live.core.sim.SimBaker.Options(physicsFps = overlay.physicsFps),
+				)
+				println("simStrip: $name baked ${sim.id} (${sim.kind}, ${sim.targets.size} meshes): ${bake.modes.size} modes, fit=${"%.3f".format(bake.fit)}")
+				overlay = io.github.psd2live.core.sim.SimAuthoring.withBake(overlay, sim.id, bake)
+			}
+			val finalPuppet = overlay.applyTo(base.puppet, base.primitiveSkins)
+			val finalConfig = initial.config.copy(rigEdits = overlay, generatePhysics = true)
+			val finalPreview = initial.copy(rig = initial.rig.copy(puppet = finalPuppet), config = finalConfig)
+
+			// Compute clean full-figure framing with generous horizontal sway margin and no ankle clipping.
+			val body = bodyRect(finalPreview, margin = 0.02f)
+			val restWorld = io.github.psd2live.rig.model.RigDeformationEvaluator().evaluate(finalPuppet, emptyMap()).worldPositions
+			val simDrawableIds = overlay.simEdits.flatMapTo(HashSet()) { it.targets }
+			var simMinX = Float.POSITIVE_INFINITY; var simMaxX = Float.NEGATIVE_INFINITY
+			var simMinY = Float.POSITIVE_INFINITY; var simMaxY = Float.NEGATIVE_INFINITY
+			for (id in simDrawableIds) {
+				val pts = restWorld[DrawableId(id)] ?: continue
+				for (i in 0 until pts.size step 2) {
+					val x = pts[i]; val y = -pts[i + 1] // canvas y down
+					if (x < simMinX) simMinX = x; if (x > simMaxX) simMaxX = x
+					if (y < simMinY) simMinY = y; if (y > simMaxY) simMaxY = y
+				}
+			}
+			val topY = min(body.top, simMinY) - body.height * 0.03f
+			val bottomY = max(body.bottom, simMaxY) + body.height * 0.03f
+			val spanH = bottomY - topY
+			val minW = max(body.width, (simMaxX - simMinX) * 1.18f) * 1.08f
+			val cx = (body.left + body.right) * 0.5f
+			val scale = min(ssW / minW, ssH / spanH)
+			val tx = ssW * 0.5f - cx * scale
+			val ty = ssH * 0.5f - (topY + bottomY) * 0.5f * scale
+			val transform = floatArrayOf(scale, 0f, 0f, scale, tx, ty)
+
+			val ir = io.github.psd2live.core.RigIrCompiler.compile(finalPreview, tileArt = false, simulations = true)
+			val rgba = ByteArray(ssW * ssH * 4)
+
+			val offFrames = ArrayList<BufferedImage>(totalFrames)
+			val bakedFrames = ArrayList<BufferedImage>(totalFrames)
+			val extFrames = ArrayList<BufferedImage>(totalFrames)
+			lateinit var restShot: BufferedImage
+
+			runtime.load(ir).use { rig ->
+				rig.behaviors(0)
+				val avail = rig.advancedAvailable
+				println("simStrip: $name p2lrt advancedAvailable=$avail (${overlay.simEdits.size} sims)")
+				val defaults = rig.defaults
+				val pIdx = rig.parameterIds.withIndex().associate { it.value to it.index }
+				fun setOrbit(bx: Float, by: Float, bz: Float) {
+					val v = defaults.copyOf()
+					pIdx["ParamBodyAngleX"]?.let { v[it] = bx }
+					pIdx["ParamBodyAngleY"]?.let { v[it] = by }
+					pIdx["ParamBodyAngleZ"]?.let { v[it] = bz }
+					rig.values = v
+				}
+
+				// Rest pose for weight backdrop.
+				rig.setAdvanced(0)
+				rig.values = defaults.copyOf()
+				rig.evaluate()
+				check(rig.render(rgba, ssW, ssH, transform, straight = true, keep = false))
+				restShot = rgbaToImage(rgba, ssW, ssH)
+
+				// Pass 1: Off (rigid follow, no physics, no simulation)
+				rig.setAdvanced(0)
+				for (f in 0 until totalFrames) {
+					val (bx, by, bz) = orbit(f * dt)
+					setOrbit(bx, by, bz)
+					rig.evaluate()
+					check(rig.render(rgba, ssW, ssH, transform, straight = true, keep = false))
+					offFrames += downscaleCell(rgbaToImage(rgba, ssW, ssH))
+				}
+
+				// Pass 2: Baked (Cubism-equivalent baked simulation keyforms + pendulums)
+				rig.setAdvanced(0)
+				rig.resetPhysics()
+				rig.values = defaults.copyOf()
+				rig.stabilizePhysics()
+				for (f in 0 until totalFrames) {
+					for (s in 0 until subSteps) {
+						val (bx, by, bz) = orbit(f * dt + s * subDt)
+						setOrbit(bx, by, bz)
+						rig.updateStages(subDt, io.github.psd2live.format.eval.P2lRuntime.STAGE_PHYSICS)
+					}
+					check(rig.render(rgba, ssW, ssH, transform, straight = true, keep = false))
+					bakedFrames += downscaleCell(rgbaToImage(rgba, ssW, ssH))
+				}
+
+				// Pass 3: Extended (p2lrt live XPBD cloth & hair simulation + collisions)
+				rig.setAdvanced(avail)
+				rig.resetPhysics()
+				rig.resetSimulation()
+				rig.values = defaults.copyOf()
+				rig.stabilizePhysics()
+				// Warm-up at rest so gravity settles cloth & hair smoothly before frame 0.
+				repeat(36) {
+					rig.values = defaults.copyOf()
+					rig.updateStages(1f / 60f, io.github.psd2live.format.eval.P2lRuntime.STAGE_PHYSICS or io.github.psd2live.format.eval.P2lRuntime.STAGE_SIM)
+				}
+				for (f in 0 until totalFrames) {
+					for (s in 0 until subSteps) {
+						val (bx, by, bz) = orbit(f * dt + s * subDt)
+						setOrbit(bx, by, bz)
+						rig.updateStages(subDt, io.github.psd2live.format.eval.P2lRuntime.STAGE_PHYSICS or io.github.psd2live.format.eval.P2lRuntime.STAGE_SIM)
+					}
+					check(rig.render(rgba, ssW, ssH, transform, straight = true, keep = false))
+					extFrames += downscaleCell(rgbaToImage(rgba, ssW, ssH))
+				}
+			}
+
+			// Column 4: Combined Pin Weights overlay (all simulated hair + cloth meshes in draw order on faded rest silhouette).
+			val weightCanvas = BufferedImage(ssW, ssH, BufferedImage.TYPE_INT_ARGB)
+			run {
+				val wg = weightCanvas.createGraphics()
+				wg.color = Color(0xf2, 0xf4, 0xf8)
+				wg.fillRect(0, 0, ssW, ssH)
+				wg.composite = java.awt.AlphaComposite.getInstance(java.awt.AlphaComposite.SRC_OVER, 0.28f)
+				wg.drawImage(restShot, 0, 0, null)
+				wg.dispose()
+
+				// Collect pin weights per drawable from each simulation scene.
+				val pinByDrawable = LinkedHashMap<String, FloatArray>()
+				val irModel = RigIrMapper.toIr(finalPuppet)
+				for (sim in overlay.simEdits) {
+					val scene = io.github.psd2live.core.sim.SimScene.build(irModel, sim)
+					for ((id, offset) in scene.offsets) {
+						val mesh = finalPuppet.drawables.firstOrNull { it.id.raw == id }?.mesh ?: continue
+						pinByDrawable[id] = FloatArray(mesh.vertexCount) { scene.solver.pinWeight[offset + it] }
+					}
+				}
+				val ordered = finalPuppet.drawables.filter { it.id.raw in pinByDrawable }.sortedBy { it.drawOrder }
+				val wires = ArrayList<FloatArray>()
+				val heatAlpha = 0.88f
+				for (drawable in ordered) {
+					val mesh = drawable.mesh ?: continue
+					val p = restWorld[drawable.id] ?: continue
+					val w = pinByDrawable.getValue(drawable.id.raw)
+					val px = FloatArray(p.size) { if (it % 2 == 0) p[it] * scale + tx else -p[it] * scale + ty }
+					for (t in 0 until mesh.triangleCount) {
+						val a = mesh.indices[t * 3]; val b = mesh.indices[t * 3 + 1]; val c = mesh.indices[t * 3 + 2]
+						val ax = px[a * 2]; val ay = px[a * 2 + 1]
+						val bx = px[b * 2]; val by = px[b * 2 + 1]
+						val cx2 = px[c * 2]; val cy2 = px[c * 2 + 1]
+						val denom = (by - cy2) * (ax - cx2) + (cx2 - bx) * (ay - cy2)
+						if (abs(denom) < 1e-6f) continue
+						val y0 = max(0, min(ay, min(by, cy2)).toInt())
+						val y1 = min(ssH - 1, max(ay, max(by, cy2)).toInt() + 1)
+						val x0 = max(0, min(ax, min(bx, cx2)).toInt())
+						val x1 = min(ssW - 1, max(ax, max(bx, cx2)).toInt() + 1)
+						for (py in y0..y1) for (pxi in x0..x1) {
+							val fx = pxi + 0.5f; val fy = py + 0.5f
+							val l1 = ((by - cy2) * (fx - cx2) + (cx2 - bx) * (fy - cy2)) / denom
+							val l2 = ((cy2 - ay) * (fx - cx2) + (ax - cx2) * (fy - cy2)) / denom
+							val l3 = 1f - l1 - l2
+							if (l1 < -1e-4f || l2 < -1e-4f || l3 < -1e-4f) continue
+							val rgb = heatRgb(l1 * w[a] + l2 * w[b] + l3 * w[c])
+							val bg = weightCanvas.getRGB(pxi, py)
+							val br = (bg shr 16) and 0xff; val bgc = (bg shr 8) and 0xff; val bb = bg and 0xff
+							val nr = (rgb[0] * heatAlpha + br * (1f - heatAlpha)).toInt().coerceIn(0, 255)
+							val ng = (rgb[1] * heatAlpha + bgc * (1f - heatAlpha)).toInt().coerceIn(0, 255)
+							val nb = (rgb[2] * heatAlpha + bb * (1f - heatAlpha)).toInt().coerceIn(0, 255)
+							weightCanvas.setRGB(pxi, py, (255 shl 24) or (nr shl 16) or (ng shl 8) or nb)
+						}
+						wires += floatArrayOf(ax, ay, bx, by, cx2, cy2)
+					}
+				}
+				val lg = weightCanvas.createGraphics()
+				lg.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+				lg.color = Color(255, 255, 255, 72)
+				lg.stroke = BasicStroke(0.9f)
+				for (t in wires) {
+					lg.draw(Line2D.Float(t[0], t[1], t[2], t[3]))
+					lg.draw(Line2D.Float(t[2], t[3], t[4], t[5]))
+					lg.draw(Line2D.Float(t[4], t[5], t[0], t[1]))
+				}
+				lg.dispose()
+			}
+			val weightCell = downscaleCell(weightCanvas)
+			val partLabels = overlay.simEdits.map { it.id.removePrefix("preset_").replace('_', ' ') }.joinToString(" · ")
+			PreparedRow(name, "$partLabels  (${overlay.simEdits.size} sims)", offFrames, bakedFrames, extFrames, weightCell)
+		}
+
+		// Render static plate background (header, legend, column headers, row frames, and static Col 4 Pin Weights).
+		val (basePlate, bg) = canvas(pageW, pageH)
+		bg.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_ON)
+		bg.color = Look.accent; bg.fillRect(padX, headerTop + 4, 4, 32)
+		bg.font = Look.font(18f, bold = true); bg.color = Look.title
+		bg.drawString("2D Cloth & Hair Simulation — Off · Baked · Extended (p2lrt) · Pin Weights", padX + 14, headerTop + 21)
+		bg.font = Look.font(12f); bg.color = Look.meta
+		bg.drawString("Same body orbit (Body X / Y / Z) across ${entries.size} models  ·  Cubism baked keyforms vs. live p2lrt XPBD", padX + 14, headerTop + 40)
+
+		// Pin weight colorbar legend on top right.
+		val barW = 92; val barH = 10
+		val barX = pageW - padX - barW - 42
+		val barY = headerTop + 14
+		for (i in 0 until barW) {
+			val c = heatRgb(i.toFloat() / (barW - 1))
+			bg.color = Color(c[0], c[1], c[2])
+			bg.fillRect(barX + i, barY, 1, barH)
+		}
+		bg.color = Look.border; bg.drawRect(barX, barY, barW, barH)
+		bg.font = Look.mono(10.5f); bg.color = Look.meta
+		bg.drawString("0 Free", barX - 42, barY + 9)
+		bg.drawString("1 Pin", barX + barW + 6, barY + 9)
+
+		// Column titles aligned above the 4 viewports.
+		val colHeaders = listOf(
+			Triple("Off", "rigid follow", Look.meta),
+			Triple("Baked", "Cubism keyforms", Look.accent),
+			Triple("Extended (p2lrt)", "live XPBD", Look.row2),
+			Triple("Pin Weights", "hair + cloth", Look.row3),
+		)
+		for ((c, ch) in colHeaders.withIndex()) {
+			val cx = padX + innerPadX + c * (cellW + cellGap)
+			bg.font = Look.font(13f, bold = true); bg.color = ch.third
+			bg.drawString(ch.first, cx + 2, colHeaderY + 8)
+			val wTitle = bg.fontMetrics.stringWidth(ch.first)
+			bg.font = Look.font(11f); bg.color = Look.meta
+			bg.drawString(" · ${ch.second}", cx + 2 + wTitle, colHeaderY + 8)
+		}
+
+		for ((r, row) in preparedRows.withIndex()) {
+			val ry = rowsTop + r * (rowH + rowGap)
+			bg.color = Look.panel
+			bg.fill(RoundRectangle2D.Double(padX.toDouble(), ry.toDouble(), cardW.toDouble(), rowH.toDouble(), 10.0, 10.0))
+			bg.color = Look.border
+			bg.draw(RoundRectangle2D.Double(padX + 0.5, ry + 0.5, cardW - 1.0, rowH - 1.0, 10.0, 10.0))
+
+			// Draw static Col 4 Pin Weights with rounded clip.
+			val wx = padX + innerPadX + 3 * (cellW + cellGap)
+			val wy = ry + innerPadTop
+			val oldClip = bg.clip
+			bg.clip = RoundRectangle2D.Double(wx.toDouble(), wy.toDouble(), cellW.toDouble(), cellH.toDouble(), 6.0, 6.0)
+			bg.drawImage(row.weightImage, wx, wy, null)
+			bg.clip = oldClip
+
+			// Row footer label.
+			bg.font = Look.font(13f, bold = true); bg.color = Look.title
+			bg.drawString(row.name, padX + innerPadX + 2, ry + innerPadTop + cellH + 18)
+			val nw = bg.fontMetrics.stringWidth(row.name)
+			bg.font = Look.mono(11.5f); bg.color = Look.meta
+			bg.drawString("  ·  ${row.summary}", padX + innerPadX + 2 + nw, ry + innerPadTop + cellH + 18)
+		}
+		bg.dispose()
+
+		// Stream all frames directly to ffmpeg -> animated WebP.
+		val outDir = output("readme-plates")
+		val outWebp = File(outDir, "sim-strip.webp")
+		val ffmpeg = setting("PSD2LIVE_FFMPEG", "ffmpeg")
+		val command = listOf(
+			ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+			"-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "${pageW}x$pageH", "-r", fps.toString(), "-i", "-",
+			"-c:v", "libwebp_anim", "-lossless", "0", "-quality", setting("PSD2LIVE_SIM_QUALITY", "74"),
+			"-method", "4", "-loop", "0", outWebp.absolutePath,
+		)
+		val process = ProcessBuilder(command).redirectErrorStream(true).start()
+		val log = StringBuilder()
+		val reader = Thread { process.inputStream.bufferedReader().forEachLine { log.appendLine(it) } }.apply { isDaemon = true; start() }
+		val frameImg = BufferedImage(pageW, pageH, BufferedImage.TYPE_INT_RGB)
+		val rgbRow = ByteArray(pageW * pageH * 3)
+		val intBuf = IntArray(pageW * pageH)
+		val stillFrame = (fps * 1.45f).toInt().coerceIn(0, totalFrames - 1) // mid left-right sway peak
+
+		process.outputStream.buffered().use { stdin ->
+			for (f in 0 until totalFrames) {
+				val fg = frameImg.createGraphics()
+				fg.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+				fg.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_LCD_HRGB)
+				fg.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_ON)
+				fg.drawImage(basePlate, 0, 0, null)
+
+				val t = f * dt
+				val phase = phaseLabel(t)
+				for ((r, row) in preparedRows.withIndex()) {
+					val ry = rowsTop + r * (rowH + rowGap)
+					val cy = ry + innerPadTop
+					val cols = listOf(row.offFrames[f], row.bakedFrames[f], row.extFrames[f])
+					for ((c, img) in cols.withIndex()) {
+						val cx = padX + innerPadX + c * (cellW + cellGap)
+						val prevClip = fg.clip
+						fg.clip = RoundRectangle2D.Double(cx.toDouble(), cy.toDouble(), cellW.toDouble(), cellH.toDouble(), 6.0, 6.0)
+						fg.drawImage(img, cx, cy, null)
+						fg.clip = prevClip
+					}
+				}
+				// Phase indicator on top-right below colorbar.
+				fg.font = Look.mono(11f); fg.color = Look.meta
+				val phaseText = "motion: $phase"
+				val pw = fg.fontMetrics.stringWidth(phaseText)
+				fg.drawString(phaseText, pageW - padX - pw, headerTop + 40)
+				fg.dispose()
+
+				if (f == stillFrame) ImageIO.write(frameImg, "png", File(outDir, "sim-strip-still.png"))
+
+				frameImg.getRGB(0, 0, pageW, pageH, intBuf, 0, pageW)
+				var j = 0
+				for (rgb in intBuf) {
+					rgbRow[j++] = (rgb shr 16).toByte()
+					rgbRow[j++] = (rgb shr 8).toByte()
+					rgbRow[j++] = rgb.toByte()
+				}
+				stdin.write(rgbRow)
+			}
+		}
+		val exit = process.waitFor(); reader.join()
+		check(exit == 0) { "ffmpeg failed ($exit): $log" }
+		println("wrote ${outWebp.absolutePath} (${outWebp.length() / 1024} KB, ${pageW}x$pageH, $totalFrames frames @ $fps fps)")
 	}
 }

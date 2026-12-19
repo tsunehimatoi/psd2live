@@ -1,274 +1,242 @@
 <div align="center">
 
 <!-- lang: zh en ko ja -->
-> **中文** · [English](README.en.md) · [한국어](README.ko.md) · [日本語](README.ja.md)
+<sub>**中文** · [English](README.en.md) · [한국어](README.ko.md) · [日本語](README.ja.md)</sub>
 
 # PSD2Live
 
-**自由开源的 2D 绑定与动画套件**
-
+**自由开源的 2D 绑定与动画套件**<br>
 为创作者、AI 与开发者提供开放完整的底层能力<br>
 既可在桌面编辑器中独立创作、辅以轻量的自动起手<br>
 也可通过无头引擎接入 Agent 管线、以开源运行时嵌入应用与渲染宿主，并兼容 Cubism 生态
 
-[![Release](https://img.shields.io/github/v/release/tsunehimatoi/psd2live?label=%E4%B8%8B%E8%BD%BD)](https://github.com/tsunehimatoi/psd2live/releases/latest)
-[![License](https://img.shields.io/badge/license-GPL--3.0%20%2F%20MIT-blue)](#许可)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)](#下载)
-[![Formats](https://img.shields.io/badge/moc3%20%2F%20cmo3-3.0%20%E2%80%93%205.3-ff6b9d)](#导出与播放)
-[![MCP](https://img.shields.io/badge/MCP-Local%20Server-8a63d2)](#连接-agentmcp)
+[![Release](https://img.shields.io/github/v/release/tsunehimatoi/psd2live?style=flat-square&label=%E7%89%88%E6%9C%AC&labelColor=1f2937&color=2563eb)](https://github.com/tsunehimatoi/psd2live/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/tsunehimatoi/psd2live/total?style=flat-square&label=%E4%B8%8B%E8%BD%BD&labelColor=1f2937&color=059669)](https://github.com/tsunehimatoi/psd2live/releases)
+[![Stars](https://img.shields.io/github/stars/tsunehimatoi/psd2live?style=flat-square&label=Stars&labelColor=1f2937&color=d97706)](https://github.com/tsunehimatoi/psd2live/stargazers)
+[![License](https://img.shields.io/badge/GPL--3.0%20%2F%20MIT-475569?style=flat-square&label=%E8%AE%B8%E5%8F%AF&labelColor=1f2937)](#许可)
 
-[下载](https://github.com/tsunehimatoi/psd2live/releases/latest) · [快速开始](#快速开始) · [文档](docs/README.md) · [更新日志](docs/zh/CHANGELOG.md) · [路线图](docs/zh/ROADMAP.md)
+[**下载**](https://github.com/tsunehimatoi/psd2live/releases/latest) &nbsp;·&nbsp; [快速开始](#快速开始) &nbsp;·&nbsp; [文档](docs/README.md) &nbsp;·&nbsp; [更新日志](docs/zh/CHANGELOG.md) &nbsp;·&nbsp; [讨论区](https://github.com/tsunehimatoi/psd2live/discussions) &nbsp;·&nbsp; [**README4AGENT**](README4AGENT.md)
+
+<br>
+
+<img src="docs/imgs/readme/workspace-edit.webp" alt="PSD2Live 桌面编辑器：统一绑定画布、层级树与关系标识、非破坏性修改器栈与图层面板" width="900">
 
 </div>
 
-**PSD2Live 是一款免费开源的 2D 角色绑定与动画套件。** 它覆盖完整的 2D 角色制作管线——素材与绘画、网格与变形、绑定、模拟、动画、AI 协作（MCP 与插件扩展）以及多目标编译导出。你可以从空画布手工制作，也可以从分层 PSD 自动生成初版，或与 AI 共同维护同一个工程；所有修改都以可重放的编辑和分支历史保存。
+| 面向 | 核心用途 | 跳转 |
+| --- | --- | --- |
+| **创作者** | 独立完成 2D 绑定、布料模拟、逻辑图与动画精修，需要时辅以轻量自动起手 | [桌面编辑器](#桌面编辑器) |
+| **AI 与自动化** | 通过桌面、伴侣或无头 CLI / MCP 驱动完整底层引擎与可回退分支历史 | [无头引擎与 Agent](#无头引擎与-agent) · [README4AGENT](README4AGENT.md) |
+| **开发者与宿主** | 嵌入 MIT 开源 Rust 运行时 `p2lrt`，或编译导出 Cubism 与多种开放格式 | [p2lrt 开源运行时](#p2lrt-开源运行时) · [导出与兼容](#导出与兼容) |
 
 > [!NOTE]
-> PSD2Live 是独立完整的绑定与动画环境，编辑与实时预览由内置开源运行时 `p2lrt` 驱动；非破坏性修改器、2D 模拟、世界光照阴影等扩展功能在导出时烘焙为原生变形器、参数、关键形与摆锤，交付的模型不依赖 PSD2Live。
+> **关于演示素材**：本页中的角色示例与交互演示均由 AI 或自动流程直接生成、未经人工介入，仅用于展示管线与运行时能力。在实际制作中，人工介入与精修仍是提升成片质量的关键环节，演示效果不代表模型质量上限。
 
-## 适合谁
-
-| 你是 | PSD2Live 能做的 |
-| --- | --- |
-| **需要独立的 2D 绑定与动画编辑器** | 不依赖 Cubism Editor 即可编辑、预览和导出 `.moc3` / `.cmo3`；内置绘画、增补素材、SVG 矢量图层、非破坏性修改器、物理模拟与动画工具 |
-| **希望与 AI 协作或跑自动化流程** | 本地 MCP 服务与界面共用同一套底层命令与分支历史树，支持视觉检视、无头运行和代码化修改器插件；在给予 AI 完整能力的同时保留随时回退的退路 |
-| **有经验，想省掉重复起手工作** | 网格、变形器链、五官参数、阴影与物理一键生成，再在画布上逐项精修；手工修改以可重放的编辑保存，重新生成后依然有效 |
-| **零基础，想快速得到一个能动的模型** | 按命名规范分好图层，导入后选预设即可得到带待机、眨眼、点头、头发物理的模型，直接导出给 VTube Studio 或网页；也可通过程序内帮助与交互教程逐步上手 |
-| **要把角色放进自己的程序** | 开源 Rust 运行时 `p2lrt`：C / C++、.NET、Android、网页与 Godot 均可接入，自带软件渲染器；也可导出视频、序列帧与 Spine、glTF、Unity（实验性） |
+---
 
 ## 桌面编辑器
 
-即使不使用自动生成，PSD2Live 也可以作为独立的 2D 绑定与动画编辑器使用，覆盖完整的日常建模与精修工作流：
-
-- **像 PS 一样随时导入素材与参考图**：无需为了新增部件重新导入整份 PSD，可从空画布开始，或随时拖入新图片作为 ArtMesh 放进层级树，并添加参考图固定在指定姿态下对照修形。
-- **编辑器内直接绘画**：内置画笔、橡皮、选区、纯色轮廓填充与边缘描边，补画遮挡或修改边缘无需外部绘画软件参与；应用绘画超出原网格范围时可直接重建网格。
-- **原生 SVG 矢量素材与高清化**：支持直接使用 SVG 作为素材，运行时按需渲染为位图并随时调整清晰度或按组拆分；位图层另支持纹理增强（`Ctrl+U`）与 2× SVG 试转。
-- **可自由搭配的预设体系**：自由选择、组合、开关、调参并定制喜欢的起点，定稿时随时「应用」固化为原生对象；有经验的用户也**可以不加任何预设从零开始**。
-- **画布与绑定工具**：前后分层、按独立网格拆分、变形路径、形变笔刷、完整像素覆盖的自适应自动网格。
-- **布料、阴影与动画工具**：利用工具方便地生成 2D 布料与头发模拟（含胶囊障碍物与纹理方向绘制）以及世界光照自动阴影；动画方面支持参数控制器录制、动画模板重映射、物理与本地 WAV 音频口型烘焙。
-- **优化的性能与画面控制**：高帧率 GPU 实时合成；Windows 下可自由指定核显或独显，支持切换渲染路径（GPU / 混合 / 全软件）、抗锯齿、纹理过滤、画质预设、帧率上限与省电模式。v3 工程格式支持快速打开、增量保存与非阻塞历史压缩提醒。
-- **批处理与自定义工作区**：图片批量导出导入与自动化（CLI / 素材桥接 / ComfyUI 桥接）、自定义快捷键、可停靠多工作区和 `F1` 交互教程。
-
-## AI 协作
-
-> [!NOTE]
-> 就目前而言，LLM 还不具备创作审美对齐人类的原创角色的能力，因此不可避免地需要使用者具备一定的基本理解（可通过视频或程序内置帮助与教程学习）。对于 AI 协作，PSD2Live 给予 AI 所有可能的能力、工具与退路，不限制其发挥；若结果不满意，瓶颈在于当前 LLM 自身的审美能力缺失，这一环目前仍需由创作者自行填补。
-
-- **与人类相同的底层接口**：本地 MCP 服务直接调用与桌面界面同一套工程命令与状态机，网格、变形器、参数、修改器、素材（含图层 PNG 批量导出与替换）及导出能力全部开放。
-- **视觉与检视工具**：除结构化查询（`workspace_overview`、`workspace_inspect`）外，额外提供按任意参数姿态渲染画面、局部视图与参考对照工具，让具备视觉能力的 Agent 可以看图核对。
-- **多平台无头运行**：支持 Windows、Linux 与 macOS，可在无桌面或无 GPU 的 Linux 环境下以无头模式和软件渲染运行，让**云端 Agent（如 Grok Bot、Dot 等）**可以在 Linux 电脑或服务器上自由操作工程与导出。你可以发给你的云端小助手试试，让它用 PSD2Live 为自己制作一个形象（目前大概率会可爱地以一个不完美的 GIF 形式给你看，但 LLM 的能力未来谁知道呢？小众语料的涌现也许也可以期待）。
-- **Git 风格历史树作为退路**：AI 的每一步与人类编辑进入同一棵分支历史树，支持试运行（`workspace_preview_edits`）、原子批量提交（`workspace_apply_edits`）以及 MCP 下的分支、日志、对比与回退；即使 AI 出错走得很远，也能随时恢复。
-- **用代码编写插件（类似 Mod）**：插件系统支持独立的 JAR 包、WebAssembly 模块以及运行在隔离外部进程中的重型 AI / Python 插件，具备完整的代码表达力与多样性。AI 可以发挥代码能力，按需编写自定义绑定、几何变形、物理或批处理插件并热加载进流程；你也可以自由改造和分享自己的插件（10 MB 以内的轻量外部插件可随 v3 工程内嵌携带；陌生的插件会提示信任，请在确认你可以信任项目或插件来源的情况下点击确认）。
-
-## 自动起手与能力验证
-
-导入分层 PSD 时可识别中 / 英 / 日 / 韩图层名，自动生成自适应网格、3×3 九点风格化转头（VTS 标准 `AngleX ±30°` / `AngleY ±20°`）、头身变形器链、五官参数、世界光照阴影、待机 / 眨眼 / 点头 / 摇头动作、头发物理与布料模拟；也可选择手动建模跳过预设。
-
-以下图片基于[示例仓库](https://github.com/tsunehimatoi/psd2live-examples)中的两份 PSD（身体运动动图另用一份长腿角色工程）：两份示例均在导入时选用「完整」预设、**未经手工修改**，头发与裙摆为烘焙后的模拟。测试图由命令行导出结果生成，界面截图取自真实编辑器窗口的渲染帧。
-
-### 编辑器
+独立完整的 2D 绑定与动画创作环境——支持从空画布、单图 / 多图、SVG、分层 PSD 或 `.cmo3` 起步，所有编辑以可重放记录与分支历史保存。
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="docs/imgs/readme/workspace-edit.webp" alt="编辑工作区：左侧工作区导航与层级树、中间编辑画布、右侧非破坏性修改器栈与图层面板"><br><sub><b>编辑与修改器</b>：层级树、画布与非破坏性修改器栈，支持调参、一键升级或应用固化为原生结构</sub></td>
-<td width="50%" valign="top"><img src="docs/imgs/readme/workspace-animation.webp" alt="动画工作区：动作与表情列表、预览画布、参数面板与动画编辑器"><br><sub><b>动画</b>：动作与表情列表、实时预览与参数面板，支持时间轴、参数录制、模板套用与 WAV 口型烘焙</sub></td>
-</tr>
-<tr>
-<td width="50%" valign="top"><img src="docs/imgs/readme/workspace-texture.webp" alt="纹理工作区：纹理集页面上的图块排布、模型预览与纹理面板"><br><sub><b>纹理</b>：在纹理集上排布图块，逐层设定纹理密度</sub></td>
-<td width="50%" valign="top"><img src="docs/imgs/readme/start-screen.webp" alt="开始页：统一打开入口、从空画布开始、项目网格浏览与右侧文件信息"><br><sub><b>开始</b>：统一打开 <code>.psd2live</code> / <code>.psd</code> / <code>.cmo3</code> 或从空画布开始，按类型筛选排序并查看文件详情</sub></td>
+<td width="33.3%" valign="top"><img src="docs/imgs/readme/workspace-animation.webp" alt="动画工作区：多轨关键帧摄影表、曲线与实时预览"><br><sub><b>动画与时间轴</b>：多轨摄影表、曲线录制与 WAV 口型烘焙</sub></td>
+<td width="33.3%" valign="top"><img src="docs/imgs/readme/workspace-logic.webp" alt="逻辑节点图编辑器、状态机与骨骼覆盖"><br><sub><b>逻辑图与状态机</b>：双模式节点图 / 脚本，编译至运行时执行</sub></td>
+<td width="33.3%" valign="top"><img src="docs/imgs/readme/workspace-texture.webp" alt="纹理工作区：纹理集排布与预算面板"><br><sub><b>纹理集与预算</b>：多页图集排布、逐层密度与显存估算</sub></td>
 </tr>
 </table>
 
-### 物理与模拟
+- **素材与内建绘画**：随时拖入新部件、SVG 矢量图层与姿态参考图，内置画笔、选区、描边与纹理增强。
+- **非破坏性修改器与分支历史**：自由叠加、调参并一键升级修改器，定稿时按需固化为原生对象；支持 Git 风格分支对比与回退。
+- **高效画布与层级管理**：对象 / 元素聚焦、径向饼菜单、贝塞尔网格分割，以及遮罩 / 胶水 / 景深三视图关系管理。
+- **多端原生 GPU 预览**：Direct3D 12、Metal、OpenGL 与软件渲染统一由 `p2lrt` 驱动，并支持本地安装官方 SDK 同屏比对。
+- **批处理与自定义**：支持图片批量导出 / 替换（CLI、素材桥接、ComfyUI 桥接）、自定义快捷键、可停靠工作区与 `F1` 交互教程。
 
-身体角度依次上下、左右、沿椭圆运动各一轮。头发、裙子、袖子与蝴蝶结由烘焙后的模拟带动，随起伏与转向滞后摆动，停下后回摆。左侧是各部件的 pin 权重：1 跟随身体，0 完全自由，中间值按比例牵引。
+### 自适应流线网格
 
-<p align="center"><img src="docs/imgs/readme/star-orbit.webp" alt="左：各模拟部件（后发、前发、裙子、袖子、蝴蝶结）的 pin 权重；右：身体角度驱动角色依次上下、左右、椭圆运动，头发与布料随之滞后摆动" width="785"></p>
+统一流线拓扑引擎结合暗褶中心线、同伦骨架与零裁切外包络，兼顾低面数与复杂轮廓贴合，并支持在导入阶段与画布中逐层预调主干和轮廓边带密度。
 
-<p align="center"><img src="docs/imgs/readme/sim-skirt.webp" alt="裙摆特写动图：同样的身体 X / Y 运动，左侧关闭模拟，裙摆僵硬跟随身体；右侧开启烘焙后的布料模拟，裙摆滞后并回摆" width="660"></p>
+![自适应流线网格在典型 Live2D 部件上的拓扑展示：眉毛、脸皮、瞳孔、长后发、翻领上衣、百褶裙、手臂与尾鳍](docs/imgs/readme/mesh-showcase.webp)
 
-### 自动绑定
+![解耦主干预算与多层轮廓边带对比：百褶裙主干预算 50% / 100% / 200%，以及脸皮 1 / 2 / 3 圈轮廓边带](docs/imgs/readme/mesh-budgets.webp)
 
-导入即得完整的头部与五官绑定：面部 Warp、五官平面、头发与身体跟随由同一条生成的变形器链驱动。
+### 物理与 2D 布料模拟
 
-本人认为 2D 网格绑定应该尽可能通过**变形**来实现效果，因此自带预设的效果都是从原图变形得来的。理论上可以用差分（切换不同图片显示）来实现表情变化，但我不认同差分的滥用，只在必要的时候使用差分。
+在网格上直接绘制固定点权重与空间碰撞区，驱动头发、裙摆、袖子与丝带自然滞后并回摆；导出 Cubism 时自动烘焙为原生关键形与摆锤，在 `p2lrt` 扩展模式下则由实时 XPBD 求解器直接驱动。
 
-![头部参数空间：两个示例角色在 AngleX ±30、AngleY ±20 九个组合下的姿态，均为自动生成、未经手工修改](docs/imgs/readme/rig-head.webp)
+![2D 布料与头发模拟对比（自上而下：tml / ds；自左向右：关闭模拟 / Cubism 烘焙 / p2lrt 扩展模式实时 XPBD / 顶点固定权重图）](docs/imgs/readme/sim-strip.webp)
+
+### 轻量自动起手
+
+需要快速搭建基础框架时，导入分层 PSD（自动识别中 / 英 / 日 / 韩图层名）即可生成自适应网格、VTS 标准转头（`AngleX ±30°` / `AngleY ±20°`）、五官参数、自动阴影、基础动作与物理；内置预设均基于原图网格与变形器驱动，后续手工精修在重新生成后依然保留。
+
+![头部参数空间：两个示例角色在 AngleX ±30、AngleY ±20 九个组合下的自动起手姿态](docs/imgs/readme/rig-head.webp)
+
+<details>
+<summary>展开查看五官参数自动起手效果</summary>
+
+<br>
 
 ![五官参数：中性、眨眼、笑眼、惊讶、生气、难过六种状态](docs/imgs/readme/rig-face.webp)
 
-### 自动 Mesh 拓扑
+</details>
 
-网格按纹理轮廓生成，孔洞、细桥与尖端各自成环，参数在全局与逐层两级可调。
+---
 
-![拓扑压力测试：一张合成图层包含 20 个圆孔、28 条径向槽、6 孔轮毂、12 根细辐条与 4 条渐细卷须，自动网格逐一贴合；右侧为局部特写](docs/imgs/readme/mesh-stress.webp)
+## 无头引擎与 Agent
 
-![边缘层数与内部填充的参数矩阵：行为 1 / 2 / 3 层轮廓环，列为分级泊松、自适应四叉树、轮廓铺砌、三角分形四种填充，每格标注顶点数、三角形数与耗时](docs/imgs/readme/mesh-params.webp)
+> [!NOTE]
+> PSD2Live **只提供完备的底层基础能力，本身不内置建模 Skill、审美策略或图像生成模型**。你可以自由搭配偏好的 Agent 或外部 Skill，在同一棵可回退的分支历史树上随时审阅、接手或还原。面向 AI Agent 的发行包选型、CLI / MCP 协议与多进程指南见 [**README4AGENT.md**](README4AGENT.md)。
 
-![包络参数：26 根间距 2–10 像素的发丝在包络宽度 0、3、8、20 下的网格，宽度越大，窄缝合并为同一轮廓，顶点越少](docs/imgs/readme/mesh-wrap.webp)
+桌面、伴侣与无头三种形态共用完全一致的工程命令、状态机与分支历史：
+
+| 运行形态 | 适用场景 | 接入方式 |
+| --- | --- | --- |
+| **桌面协同** | 创作者边看边改，与 AI 共享实时画布 | 默认监听本地 MCP，在 **设置 → MCP** 复制配置 |
+| **桌面伴侣** | Agent 主导流程，按需弹出预览或单个面板 | `psd2live companion` 托盘常驻，支持按需弹窗与一键展开主编辑器 |
+| **纯无头引擎** | 服务器、CI、容器与云端 Agent | 独立无头便携包或跨平台 Fat JAR，支持软件渲染与原生 `mcp stdio` |
+
+- **安全可控的协作流**：AI 与人工编辑写入同一棵分支历史树，支持干跑预检、原子批量提交、分支对比与一键回退。
+- **完备 CLI 与 MCP 接入**：提供多实例守护进程管理（`server`）、参数调用（`call`）、离线手册检索（`help`）与原生 Stdio 接入，详见 [MCP 使用与接口](docs/zh/agent/MCP_AUTHORING.md)。
+- **代码插件扩展**：支持以 JAR、WebAssembly 或外部进程编写自定义绑定、几何、物理与批处理插件并热加载。
+
+---
+
+## p2lrt 开源运行时
+
+[`runtime/`](runtime/) 是独立 MIT 许可的 Rust 运行时，用于将 `.p2lrt` 模型嵌入自有应用、桌面伴侣、网页与游戏引擎；编辑器的实时 GPU 与软件预览均由同一套库驱动，交付模型不依赖 PSD2Live。
+
+### 实时交互演示
+
+单个 `.p2lrt` 模型展示 `p2lrt` 交互运行时核心特性，均可在 **Web（WASM / WebGL）、桌面端、Unity、Godot、Android** 中统一集成（图中光标为虚拟鼠标）：
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="docs/imgs/readme/mesh-real.webp" alt="编辑器中示例角色长卷发的自动网格"><br><sub><b>实际素材</b>：示例角色的长卷发，轮廓沿每一缕卷发分布</sub></td>
-<td width="50%" valign="top"><img src="docs/imgs/readme/sim-weights-hair.webp" alt="模拟模式下后发的固定点权重，顶部红色为固定，向下渐变为蓝色"><br><sub><b>顶点权重</b>：模拟模式在同一网格上显示与刷写固定点权重（红为固定，蓝为自由）</sub></td>
+<td width="42%" align="center" valign="middle"><img src="docs/imgs/readme/runtime-interactive.webp" alt="p2lrt 运行时综合演示：动态纹理表面映射、XPBD 布料拉扯与碰撞、像素级点击测试与内置逻辑图" width="310"></td>
+<td width="58%" valign="top">
+
+- **动态外部纹理表面**：外部帧流直接映射到模型部件，原生参与形变、混合模式、遮罩裁切与 UV 点击回传（如可点击屏幕、状态面板或瞳孔画面折射）。
+- **实时布料与碰撞交互**：XPBD 头发 / 布料实时求解，支持直接抓取回弹与 2.5D 碰撞体防穿模。
+- **精准拾取与内置逻辑**：像素级 Alpha 点击测试直连内置逻辑图与状态机，在模型内直接驱动表情、口型与状态流转。
+- **纯 Rust / WASM 统一管线**：单管线完成求值、交互与渲染，无外部 DOM / UI 叠加层与额外回读开销。
+
+</td>
 </tr>
 </table>
 
-### p2lrt 运行时一致性
+- **核心求值与动作**：支持变形器、混合形、Glue、摆锤物理、多层动作叠加、多表情并存及眨眼 / 呼吸 / 视线 / 口型驱动。
+- **原生 GPU 与软件渲染**：内置 Metal、Direct3D 12 与软件渲染器，覆盖 18 种颜色混合模式、正反相遮罩与嵌套隔离组。
+- **统一 `.moc3` Host 层**：可选搭配用户自行获取的官方 `Live2DCubismCore`，用同一套 API 加载 `.p2lrt` 与 `.moc3`。
+- **多端分发与绑定**：提供 C / C++ [`p2l_runtime.h`](runtime/include/p2l_runtime.h)、.NET / Unity、Android、WebAssembly 网页播放器、Godot 4 `P2LCharacter`（[`runtime/godot/`](runtime/godot/)）与独立 MIT 分发仓 [`p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime)（见[多语言绑定](runtime/bindings/README.md)）。
 
-Rust 运行时逐一重放编辑器的参考姿势与轨迹；几何、物理、模拟全部一致，不同文件编码读出相同结果。
+<table>
+<tr>
+<td width="50%" align="center"><img src="docs/imgs/readme/runtime-web.webp" alt="网页播放器在浏览器中播放示例角色"><br><sub>网页播放器（WebAssembly + WebGL）</sub></td>
+<td width="50%" align="center"><img src="docs/imgs/readme/runtime-godot.webp" alt="Godot 4 中的 P2LCharacter 节点"><br><sub>Godot 4 节点</sub></td>
+</tr>
+</table>
 
-![运行时与编辑器求值器的一致性：绑定最大顶点误差分布以及物理与模拟一致性](docs/imgs/readme/runtime-conformance.webp)
+<details>
+<summary>展开查看 p2lrt 求值一致性与 18 种混合模式跨宿主对比</summary>
 
-![混合模式在各宿主上的一致性：18 种颜色混合模式、乘算 / 屏幕色、遮罩与反向遮罩、隔离部件组和 5 种透明度合成模式](docs/imgs/readme/runtime-blend.webp)
+<br>
 
-## 与 Cubism 的关系
+![运行时与编辑器求值器的一致性对比](docs/imgs/readme/runtime-conformance.webp)
 
-PSD2Live 不依赖 Cubism Editor 运行，同时与 Cubism 格式保持兼容。每项能力按它能否进入 Cubism 分三档：
+![18 种颜色混合模式、遮罩、隔离组与透明度合成跨宿主一致性对比](docs/imgs/readme/runtime-blend.webp)
 
-| 档位 | 含义 | 例子 |
+</details>
+
+技术细节见[运行时规范](docs/zh/spec/RUNTIME.md)与 [`.p2lrt` 2.0 格式](docs/zh/spec/P2LRT_V2.md)。
+
+---
+
+## 导出与兼容
+
+所有导出统一经中立 IR 编译并生成损失报告；按 `Ctrl+G` 导出 Cubism 格式（3.0–5.3，默认 5.0），其余目标在 **文件 → 导出为** 或命令行 `psd2live export` 中调用。
+
+| 目标 | 输出内容 |
+| --- | --- |
+| **Cubism Editor** | `.cmo3` 工程（含动作时附带 `.can3`），可在官方编辑器中继续精修 |
+| **Cubism 运行时 / VTS** | `.model3.json` + `.moc3` 文件族；VTube Studio 目标自动生成 `.vtube.json` 映射与热键 |
+| **自有应用 / 引擎 / 网页** | `.p2lrt` 模型包或可直接打开的 WebGL 播放页面 |
+| **图片、视频与分层 PSD** | PNG 序列帧、精灵表、GIF；经 ffmpeg 输出 APNG / WebP / MP4 / WebM / ProRes 4444；按当前姿势或源图层导出 PSD |
+| **实验性** | Spine 4.2、DragonBones 5.5、glTF 2.0（CLI）；Unity 预制体（GUI） |
+
+导出至 `.moc3` / `.cmo3` 时按保真方式分为三档（降级项写入损失报告）：
+
+| 档位 | 含义 | 涵盖能力 |
 | :---: | --- | --- |
-| **无损** | Cubism 原生支持，或只影响编辑过程 | 网格、变形器、参数、物理、动作；笔刷、绘画、拆分、自动生成 |
-| **烘焙** | Cubism 没有，但能烘焙成关键形、参数或摆锤 | 布料 / 头发模拟、摇摆生成、几何修改器、自动阴影 |
-| **仅运行时** | 无法烘焙，只在自带运行时、网页、Godot 和光栅导出中生效 | 规划中的动态光照与风格化渲染，见[路线图](docs/zh/ROADMAP.md) |
+| **无损** | Cubism 原生支持，或仅作用于编辑期 | 网格、变形器、参数、摆锤物理、动作；绘画、拆分与自动起手 |
+| **烘焙** | 导出时烘焙为原生关键形、参数或摆锤 | 布料 / 头发模拟、摇摆生成、几何修改器、自动阴影 |
+| **仅运行时** | 无法烘焙，在 `p2lrt`、网页、Godot 与光栅导出中生效 | 深度触摸与遮挡、逻辑图与状态机、2.5D 碰撞与软抓取、动态外部纹理表面 |
 
-导出 `.moc3` / `.cmo3` 时，后两档的内容按目标版本（Cubism 3.0 – 5.3）降级，并写进损失报告。
+> 日常迭代请保存 `.psd2live` 工程（含源素材与完整分支历史）；导出的 `.psd2live.json` 仅为诊断报告，完整支持矩阵见[导出目标](docs/zh/spec/EXPORT_TARGETS.md)。
+
+---
 
 ## 下载
 
-在 [Releases](https://github.com/tsunehimatoi/psd2live/releases/latest) 下载最新版本，各版本变化见[更新日志](docs/zh/CHANGELOG.md)。
+在 [Releases](https://github.com/tsunehimatoi/psd2live/releases/latest) 获取最新版本，变更记录见[更新日志](docs/zh/CHANGELOG.md)。
 
-| 平台 | 安装包 | 说明 |
+| 平台 | 发行包 | 说明 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | 便携版 ZIP、EXE | 自带 Java 运行时，支持指定显卡选择，解压或安装后直接运行；另有内置 ffmpeg 的 `-ffmpeg` 版本 |
-| Windows 11 ARM64 | 便携版 ZIP、EXE | 自带 Java 与 `p2lrt` 原生运行时，解压或安装后直接运行 |
-| Linux x86_64 / arm64 | Deb、tar.gz | 自带 Java 与 `p2lrt` 原生运行时，支持 X11 / GLX 与原生 Wayland 窗口；tar.gz 解压后运行 `PSD2Live/bin/PSD2Live` |
-| macOS 13 及以上 | DMG | 自带 Java 运行时，打开后拖进“应用程序”；未公证时从网络下载后在访达中右键打开 |
+| Windows x64 / ARM64 | 便携版 ZIP、EXE、无头便携版 ZIP | 自带运行时，x64 另提供内置 ffmpeg 版；无头版用于 CLI / MCP 自动化 |
+| Linux x86_64 / arm64 | Deb、tar.gz、无头便携版 tar.gz | 自带运行时，支持 X11 与原生 Wayland |
+| macOS 13+ | DMG、无头便携版 tar.gz | 自带运行时，未公证时在访达中右键打开 |
+| 跨平台无头包 | `PSD2Live-*-headless.jar` | 需本机 Java 25+，面向 CI、服务器与 Agent 管线 |
 
 <details>
-<summary>升级、卸载与 Linux 说明</summary>
+<summary>升级与卸载说明</summary>
 
-- **升级**：安装到已安装的目录，无需再选路径；3.1.x 及更早的 EXE / MSI 安装会被自动移除并沿用原目录。
-- **卸载**：默认保留设置与工作区数据；卸载时可选择一并删除 PSD2Live 数据。已保存的工程文件和用户放在安装目录里的文件始终保留。
+- **升级**：安装到原有目录即可；3.1.x 及更早版本的安装会被自动迁移并沿用原目录。
+- **卸载**：默认保留用户设置与工程文件，可按需选择清除应用数据。
 
 </details>
 
 ## 快速开始
 
-1. **准备分层 PSD**。没有自己的素材时，[下载 TML 示例 ZIP](https://github.com/tsunehimatoi/psd2live-examples/releases/download/assets-v1/tml-1.0.0.zip)，解压并使用 `tml/psd-input/tml.psd`。
-2. **导入并选预设**。在开始页点击 **打开**（支持 `.psd2live` / `.psd` / `.cmo3`），或把 PSD 直接拖进窗口。导入引导依次选择模式（算法自动生成 / 手动建模）、拆分、部位与左右归属、预设和脸部风格。第一次可保留「风格化（推荐）」和「标准」，在「脸部风格」页点「完成」建项目。
-3. **试动作、做一处修改**。切到「预览」工作区播放 **Nod**（点头）或 **Blink**（眨眼），再回到「编辑」，选一个网格，在「检视面板」拖动不透明度滑块。
-4. **保存、重开、导出**。按 `Ctrl+S` 保存 `.psd2live`，再用「文件 → 打开项目」（`Ctrl+O`）打开同一文件，核对刚才的修改。按 `Ctrl+G` 导出 `.cmo3`（工程）或 `.model3.json` + `.moc3`（运行时目录）。
+1. **选择起点**：在开始页选择 **从空画布开始** 自由拼装素材，或 **打开** `.psd2live` / `.cmo3` / 分层 `.psd`（体验示例可[下载 TML 示例包](https://github.com/tsunehimatoi/psd2live-examples/releases/download/assets-v1/tml-1.0.0.zip)，使用 `tml/psd-input/tml.psd`）。
+2. **引导建项**：导入 PSD 时可选择自动起手或手动建模，并在向导中预调拆分、部位归属与网格密度。
+3. **预览与精修**：在预览视图检查动作与交互效果，回到编辑画布逐项精修网格、权重与变形器。
+4. **保存与导出**：`Ctrl+S` 保存 `.psd2live` 工程，`Ctrl+G` 导出 `.cmo3` / `.moc3`，或在 **文件 → 导出为** 输出 `.p2lrt`、网页与视频。
 
-按 `F1` 可在程序「帮助」中打开交互教程。完整步骤和常见卡点见[操作速查](docs/zh/guide/USER_GUIDE.md)。完成后可试[算法插件](docs/zh/guide/ALGORITHM_PLUGINS.md)。
-
-### 准备素材
-
-自动生成的质量主要取决于 PSD 分层：
-
-- 眼白、瞳孔、上睫毛分层，瞳孔保留被眼皮遮住的部分；
-- 提供张嘴素材（或分出上牙、下牙、舌头）；
-- 前发与后发分开，为遮挡区域留余量；
-- 身体基本正立，图层效果与文字事先栅格化。
-
-完整命名表见 [PSD 素材与命名](docs/zh/spec/PSD_LAYER_SPEC.md)。未识别的图层会保留，可在界面中手动指定类型。
-
-## 导出与播放
-
-| 去向 | 输出 |
-| --- | --- |
-| **Cubism Editor** | `.cmo3` 模型工程（含动作时附带 `.can3`），在官方编辑器中检查与精修 |
-| **Cubism 运行时** | `.model3.json` + `.moc3` + 纹理、物理、动作等文件族，从 `.model3.json` 加载 |
-| **VTube Studio** | `.moc3` 文件族加 `.vtube.json`，面部跟踪映射到标准参数，每个动作一个热键 |
-| **自己的程序 / 引擎 / 网页** | `.p2lrt` 模型，用于 C / C++、.NET、Unity、Godot、Android，或可直接在浏览器打开的 WebGL 播放页面 |
-| **图片与视频** | PNG 序列帧、精灵表、GIF；APNG、WebP 动图、MP4、WebM、ProRes 4444（经 ffmpeg） |
-| **PSD** | 按当前姿势输出分层 PSD，或导出含生成图层的源 PSD |
-| **实验性** | Spine 4.2、DragonBones 5.5、glTF 2.0 经命令行导出；Unity 预制体在 **文件 → 导出为** 中 |
-
-`Ctrl+G` 导出 Cubism 格式，目标版本可选 3.0 – 5.3（默认 5.0）；其余在 **文件 → 导出为** 中。详见[导出目标](docs/zh/spec/EXPORT_TARGETS.md)。
-
-> [!IMPORTANT]
-> 继续工作请保存 `.psd2live` 工程，它包含原始 PSD、素材、设置、全部编辑与历史分支；导出时附带的 `.psd2live.json` 只是诊断报告。正式交付前请在目标编辑器和运行环境中检查，支持范围见[导出目标](docs/zh/spec/EXPORT_TARGETS.md)。
-
-## p2lrt 运行时
-
-[`runtime/`](runtime/) 是开源（MIT）的 Rust 运行时，播放导出的 `.p2lrt` 模型。编辑器的软件预览由同一个库求值。
-
-| 项目 | 说明 |
-| --- | --- |
-| **核心求值** | Warp / Rotation 变形、混合形、Glue、部件与绘制顺序、透明度与颜色通道；与编辑器求值逐姿势一致 |
-| **物理与动作** | 按 `physics3.json` 语义的摆锤物理，含风力与稳定；最多 16 层动作按优先级叠加，支持事件与部件 / 整体透明度曲线；多个表情可同时生效 |
-| **程序化行为** | 眨眼、呼吸、视线跟随、口型（可由音频驱动）；宿主层可在动作之上叠加外部参数 |
-| **高级扩展** | 可选开启：关节运行时蒙皮、精确链接、XPBD 实时布料与头发及碰撞；关闭时结果与核心求值一致 |
-| **渲染** | 宿主按头文件绘制规则自行绘制，或调用内置软件渲染器 `p2l_render` 输出 RGBA 图像；支持全部混合模式、遮罩、隔离组与剔除 |
-| **宿主集成** | 只读模型供多实例共享；分阶段更新、点击区域、日志与自定义内存分配器；内部错误只使该句柄失效 |
-| **文件格式** | `.p2lrt` 2.0 分块容器，核心块与 moc3 一一对应，扩展块可选；支持 deflate / zstd 压缩，确定性写出 |
-| **接入方式** | C / C++ [`p2l_runtime.h`](runtime/include/p2l_runtime.h)（可用于 Unreal）、.NET / Unity 绑定、Android、WebAssembly 网页播放器、Godot 4 节点 `P2LCharacter`（[`runtime/godot/`](runtime/godot/)），见[其他语言与平台](runtime/bindings/README.md) |
-
-<table>
-<tr>
-<td width="50%" align="center"><img src="docs/imgs/readme/runtime-web.webp" alt="网页播放器在浏览器中播放示例角色，下方有动作、表情和口型控件"><br><sub>网页播放器（WebAssembly + WebGL）</sub></td>
-<td width="50%" align="center"><img src="docs/imgs/readme/runtime-godot.webp" alt="Godot 4 中的 P2LCharacter 节点显示示例角色"><br><sub>Godot 4 节点</sub></td>
-</tr>
-</table>
-
-格式与求值规则见[运行时](docs/zh/spec/RUNTIME.md)与 [`.p2lrt` 2.0 格式](docs/zh/spec/P2LRT_V2.md)。
-
-## 连接 Agent（MCP）
-
-1. MCP 服务默认开启，随 PSD2Live 启动监听 `http://127.0.0.1:23871/mcp`。打开 **设置 → MCP**（标题栏右侧的齿轮）可关闭它，或设置端口、访问令牌和发布的工具集（默认精简）。访问令牌保存在本机用户偏好中。
-2. 复制与你的宿主对应的命令或配置（Claude Code、Codex、通用 JSON）。只支持 Stdio 的宿主使用 [`tools/mcp_proxy.py`](tools/mcp_proxy.py)。
-3. 让 Agent 先用 `workspace_overview` 读取工程概况、`workspace_inspect` 查看单个对象；未列为工具的操作用 `workspace_list_operations` 查找、经 `workspace_call` 调用。
-
-多项编辑可用 `workspace_apply_edits` 原子提交，也可先用 `workspace_preview_edits` 试运行。接口说明见 [MCP 使用与接口](docs/zh/agent/MCP_AUTHORING.md)，修改器栈用法见[预设与修改器](docs/zh/guide/MODIFIERS.md)。
-
-> [!NOTE]
-> MCP 本身不生成图片，新增素材需要宿主具备图像生成能力。
+按 `F1` 打开内置交互教程；详细操作见[操作速查](docs/zh/guide/USER_GUIDE.md)与 [PSD 素材与命名](docs/zh/spec/PSD_LAYER_SPEC.md)。
 
 ## 从源码构建
 
-需要 JDK 25（Windows 发布包使用 JetBrains Runtime 25，见[开发与命令行](docs/zh/guide/DEVELOPMENT.md)），Gradle 使用仓库自带的 Wrapper。安装了 Rust（cargo，rustc 1.87 及以上）时会同时构建 Rust 运行时；无 cargo 时可回退到内置求值器。macOS 13 及以上用 `./gradlew packageDmg` 打出带运行时的 DMG。
+需要 JDK 25（Windows 发行包使用 JetBrains Runtime 25），Gradle 使用仓库自带 Wrapper；本机安装 Rust 1.87+ 时会自动构建 `p2lrt` 原生运行时，缺失时自动回退至内置求值器。
 
 ```bash
-# 启动 GUI（Windows：.\gradlew.bat run 或 run-gui.bat）
+# 启动桌面编辑器（Windows：.\gradlew.bat run 或 run-gui.bat）
 ./gradlew run
 
-# 命令行直接从 PSD 生成模型
+# 拉取示例并从命令行生成 / 导出
 python tools/examples/fetch.py --case tml
 ./gradlew run --args="--input examples/tml/psd-input/tml.psd --output build/example-output"
-
-# 把工程导出为其他格式，例如 GIF
 ./gradlew run --args="export model.psd2live --target gif --set clip=Nod"
 
-# 运行测试 / 打当前平台安装包
+# 运行测试 / 打包当前平台安装产物
 ./gradlew test
 ./gradlew packageDistributionForCurrentOS
 ```
 
-完整 CLI 参数、模块结构与可选编译项见[开发与命令行](docs/zh/guide/DEVELOPMENT.md)。
+更多构建参数与模块说明见[开发与命令行](docs/zh/guide/DEVELOPMENT.md)。
 
 ## 文档
 
-| 上手 | 绑定与动画 | 参考 |
-| --- | --- | --- |
-| [操作速查](docs/zh/guide/USER_GUIDE.md) | [骨骼与姿态](docs/zh/guide/SKELETON.md) | [PSD 素材与命名](docs/zh/spec/PSD_LAYER_SPEC.md) |
-| [画布编辑](docs/zh/guide/CANVAS_EDITOR.md) | [摇摆生成](docs/zh/guide/SWING.md) | [变形器与参数](docs/zh/spec/DEFORMER_AND_PARAMETER_SPEC.md) |
-| [素材与 Layout](docs/zh/guide/LAYOUT.md) | [物理](docs/zh/guide/PHYSICS.md) | [导出目标](docs/zh/spec/EXPORT_TARGETS.md) |
-| [前后分层](docs/zh/guide/DEPTH_SPLIT.md) | [模拟与烘焙](docs/zh/guide/SIMULATION.md) | [运行时](docs/zh/spec/RUNTIME.md) · [`.p2lrt` 2.0](docs/zh/spec/P2LRT_V2.md) |
-| [动画录制、模板与烘焙](docs/zh/guide/ANIMATION.md) | [算法插件](docs/zh/guide/ALGORITHM_PLUGINS.md) | [工程格式](docs/zh/spec/PROJECT_FORMAT.md) · [文档层](docs/zh/spec/DOCUMENT_LAYER.md) |
-| [预设与修改器](docs/zh/guide/MODIFIERS.md) | [MCP 使用与接口](docs/zh/agent/MCP_AUTHORING.md) | [算法插件协议](docs/zh/spec/ALGORITHM_PLUGIN_PROTOCOL.md) |
-| [开发与命令行](docs/zh/guide/DEVELOPMENT.md) | | [Rig 预设架构](docs/zh/spec/RIG_PRESETS.md) |
+- **上手与编辑**：[操作速查](docs/zh/guide/USER_GUIDE.md) · [画布编辑](docs/zh/guide/CANVAS_EDITOR.md) · [素材与 Layout](docs/zh/guide/LAYOUT.md) · [前后分层](docs/zh/guide/DEPTH_SPLIT.md) · [动画与烘焙](docs/zh/guide/ANIMATION.md) · [预设与修改器](docs/zh/guide/MODIFIERS.md)
+- **绑定、模拟与扩展**：[骨骼与姿态](docs/zh/guide/SKELETON.md) · [摇摆生成](docs/zh/guide/SWING.md) · [物理](docs/zh/guide/PHYSICS.md) · [模拟与烘焙](docs/zh/guide/SIMULATION.md) · [MCP 接口](docs/zh/agent/MCP_AUTHORING.md) · [算法插件](docs/zh/guide/ALGORITHM_PLUGINS.md) · [插件开发](docs/zh/guide/PLUGIN_DEVELOPMENT.md)
+- **格式与技术规范**：[PSD 素材规范](docs/zh/spec/PSD_LAYER_SPEC.md) · [变形器与参数](docs/zh/spec/DEFORMER_AND_PARAMETER_SPEC.md) · [导出目标](docs/zh/spec/EXPORT_TARGETS.md) · [运行时](docs/zh/spec/RUNTIME.md) · [`.p2lrt` 2.0](docs/zh/spec/P2LRT_V2.md) · [工程格式](docs/zh/spec/PROJECT_FORMAT.md) · [插件协议](docs/zh/spec/ALGORITHM_PLUGIN_PROTOCOL.md)
 
-全部文档见[文档目录](docs/README.md)，示例素材、工程、制作案例、Prompt 与 Skill 见[示例仓库](https://github.com/tsunehimatoi/psd2live-examples)，后续方向见[路线图](docs/zh/ROADMAP.md)。
+完整索引见[文档目录](docs/README.md)，示例工程与案例见[示例仓库](https://github.com/tsunehimatoi/psd2live-examples)，后续规划见[路线图](docs/zh/ROADMAP.md)。
 
 ## 参与贡献
 
-欢迎提交 Issue、可复现的 PSD、文档修正与代码改进。
-
-也欢迎向[示例仓库投稿](https://github.com/tsunehimatoi/psd2live-examples/issues/new/choose)，分享素材、工程、制作经验、Prompt 或 Skill。
-
-- **报告问题**：附上版本、操作系统、复现步骤、预期与实际效果，以及日志面板中的相关记录。
-- **提交代码**：先运行与改动相关的测试（`./gradlew test`）；新的编辑功能需要能随工程保存并在重开后重放，见[开发与命令行](docs/zh/guide/DEVELOPMENT.md)。
+- **[GitHub Issues](https://github.com/tsunehimatoi/psd2live/issues)**：反馈可复现的软件缺陷、导出或绑定回归（请附版本、系统、复现步骤与日志）。
+- **[GitHub Discussions](https://github.com/tsunehimatoi/psd2live/discussions)**：使用答疑（`Q&A`）、作品展示（`Showcase`）、插件交流（`Plugins & Modifiers`）与方案讨论（`RFCs`）。
+- **推荐贡献方向**：基于 `plugin-sdk` 开发独立算法 / 修改器插件；基于 `p2lrt` 编写轻量宿主集成示例；向[示例仓库](https://github.com/tsunehimatoi/psd2live-examples/issues/new/choose)投稿开放授权立绘、拓扑基准或改进四语文档。
+- **提交代码**：请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 并运行相关测试（`./gradlew test`）；新编辑能力须支持随工程保存与重放。
 
 ## 许可
 
@@ -277,7 +245,7 @@ python tools/examples/fetch.py --case tml
 | 应用本体、算法契约与内置算法模块（`algorithm-api`、`algorithm-worker`、`algorithms/*`）、Cubism 与 PSD 导出目标（`targets/cubism`、`targets/psd`） | [GPL-3.0](LICENSE) |
 | 中立绑定 IR `format-model`、参考求值器 `format-eval`、导出编译框架 `format-compile`、其余导出目标（`targets/raster`、`targets/runtime`、`targets/web`、`targets/spine`、`targets/dragonbones`、`targets/gltf`、`targets/unity`）、Rust 运行时 `runtime/`（含 `runtime/godot/`） | MIT，可单独复用 |
 
-应用整体以 GPL-3.0 发布，各模块许可见其 `LICENSE` 与[导出目标](docs/zh/spec/EXPORT_TARGETS.md)。第三方组件见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，示例素材的使用条件见各自说明。
+应用整体以 GPL-3.0 发布，各模块许可见对应 `LICENSE` 与[导出目标](docs/zh/spec/EXPORT_TARGETS.md)，第三方声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ### 第三方格式与组件说明（Notice）
 
@@ -285,7 +253,6 @@ python tools/examples/fetch.py --case tml
 
 本项目不替代任何第三方软件或商业发行许可。如您选择自行加载官方运行库（详见 [SDK 安装与 Host 编译说明](docs/zh/guide/EXTERNAL_SDK_SETUP.md)）或使用 `.moc3` 等相关格式，请务必自行通过官方渠道获取组件，并确保您的使用及分发行为符合 Live2D Inc. 的适用许可协议及相关版权规定。
 
-示例：
 - `PSD → PSD2Live → .p2lrt`（`p2lrt` 运行时为 MIT 许可）
 - `PSD → PSD2Live → .moc3`（适用相关 EULA）
 - `PSD → PSD2Live → .cmo3 → Live2D Cubism Editor → PSD2Live → .p2lrt`（适用相关 EULA）
