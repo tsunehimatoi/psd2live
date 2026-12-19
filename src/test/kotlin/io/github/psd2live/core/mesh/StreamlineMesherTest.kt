@@ -547,4 +547,65 @@ class StreamlineMesherTest {
 		assertEquals(2.1f, merged.streamline.edgeBandStepRatio)
 		assertEquals(3200, merged.streamline.maxInteriorVertices)
 	}
+
+	@Test
+	fun collinearCreaseGapBridgesIntoUnbrokenStructureChain() {
+		// 360x360 dark cloth sheet with two parallel vertical pleats (x=110 and x=250);
+		// the left pleat has a brief mid-stroke fade (y in 168..188) that splits hysteresis thresholding.
+		// Collinear crease bridging must reconnect the left pleat into one unbroken structureEdges chain
+		// without bridging sideways across to the parallel right pleat.
+		val w = 360; val h = 360
+		val rgba = blankRgba(w, h)
+		for (y in 20 until 340) {
+			for (x in 20 until 340) {
+				val onLeftUpper = abs(x - 110) <= 1 && y in 36..167
+				val onLeftLower = abs(x - 110) <= 1 && y in 189..324
+				val onLeftFade = abs(x - 110) <= 1 && y in 168..188
+				val onRight = abs(x - 250) <= 1 && y in 36..324
+				when {
+					onLeftUpper || onLeftLower || onRight -> putPixel(rgba, w, x, y, 22, 24, 30, 255)
+					onLeftFade -> putPixel(rgba, w, x, y, 52, 54, 62, 255)
+					else -> putPixel(rgba, w, x, y, 64, 66, 76, 255)
+				}
+			}
+		}
+		val mesh = assertNotNull(AdaptiveMeshGenerator.generate(w, h, rgba, 8, MeshSettings(maxEdgeDistance = 6f), unitScale = 1.0f))
+		val adj = HashMap<Int, MutableSet<Int>>()
+		var i = 0
+		while (i + 1 < mesh.structureEdges.size) {
+			val u = mesh.structureEdges[i]; val v = mesh.structureEdges[i + 1]
+			adj.getOrPut(u) { HashSet() }.add(v)
+			adj.getOrPut(v) { HashSet() }.add(u)
+			i += 2
+		}
+		// Find structure vertices on upper (y < 140) and lower (y > 220) halves of the left pleat (x ~ 110).
+		val upperLeft = adj.keys.filter { idx -> abs(mesh.positions[idx * 2] - 110f) <= 8f && mesh.positions[idx * 2 + 1] in 50f..140f }
+		val lowerLeft = adj.keys.filter { idx -> abs(mesh.positions[idx * 2] - 110f) <= 8f && mesh.positions[idx * 2 + 1] in 220f..310f }
+		assertTrue(upperLeft.isNotEmpty() && lowerLeft.isNotEmpty(), "Both halves of left pleat should be extracted")
+
+		// BFS strictly along structureEdges within the left-pleat corridor (x in 92..128) must reach lowerLeft from upperLeft!
+		val visited = HashSet<Int>()
+		val q = ArrayDeque<Int>()
+		for (u in upperLeft) { visited += u; q += u }
+		var reachedLower = false
+		while (q.isNotEmpty()) {
+			val cur = q.removeFirst()
+			if (cur in lowerLeft) { reachedLower = true; break }
+			for (nb in adj[cur].orEmpty()) {
+				if (nb !in visited && abs(mesh.positions[nb * 2] - 110f) <= 18f) {
+					visited += nb
+					q += nb
+				}
+			}
+		}
+		assertTrue(reachedLower, "Left pleat must stay connected across the mid-stroke fade as unbroken structureEdges")
+
+		// Verify no spurious horizontal bridge connects the two parallel pleats (x=110 <-> x=250).
+		val crossBridge = (0 until mesh.structureEdges.size step 2).any { k ->
+			val x0 = mesh.positions[mesh.structureEdges[k] * 2]
+			val x1 = mesh.positions[mesh.structureEdges[k + 1] * 2]
+			(x0 < 150f && x1 > 210f) || (x1 < 150f && x0 > 210f)
+		}
+		assertTrue(!crossBridge, "Parallel pleats must never bridge sideways across each other")
+	}
 }
